@@ -196,7 +196,7 @@ For a LeakSanitizer failure in a C project, `ownership_trace` holds evidence fro
   - `not-localised`: no probe found the block unreachable before the program exited. `released_at` is still reported.
 - `returned_to`: the call site `function` returned to. It is omitted when the callee was inlined.
 
-The repair prompt shows the same evidence with an explicit label. It does not identify which `return` statement ran.
+The repair prompt shows the same evidence with an explicit label. It does not identify which `return` statement ran. The code under test runs in the traced process, so it can forge or suppress this evidence (for example by appending lines to the trace log through its inherited file descriptor, or by printing probe markers or LeakSanitizer-shaped lines on stderr): the evidence can then be wrong or missing, but the verdict is not affected.
 
 There are two ways for an agent to fix code:
 

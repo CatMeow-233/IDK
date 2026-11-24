@@ -50,3 +50,5 @@ namespace），Lean C **不會假裝已啟用沙箱**：
   對 Lean 而言，kernel + `leanchecker` + 公理檢查是後盾。這類 lexer 值得以差分模糊測試持續檢驗。
 * （V2）WP 的 smoke test 在 prover 逾時時視為通過（這是 Frama-C 的語意）；請保持 `wp.prover_timeout_s` 小。
   功能性目標仍然必須被證明為 Valid，逾時永遠不會讓目標通過。
+* LeakSanitizer 失敗的 ownership trace 只是證據：受測程式碼執行在被追蹤的行程中，能偽造或隱藏證據（經由繼承的日誌檔案描述符
+  附加行，或在 stderr 輸出探針 / 寫入失敗標記與形似 LSan 的行）。證據可能錯誤或缺漏，判定不受影響。

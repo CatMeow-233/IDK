@@ -196,7 +196,7 @@ C 项目出现 LeakSanitizer 失败时，`ownership_trace` 保存对该泄漏测
   - `not-localised`：程序结束前没有任何检查发现它不可达。仍会报告 `released_at`。
 - `returned_to`：`function` 返回到的调用点；被内联的函数不提供。
 
-修复 prompt 会以明确标签显示同样的证据。它不会指出执行的是哪一行 `return`。
+修复 prompt 会以明确标签显示同样的证据。它不会指出执行的是哪一行 `return`。被测代码运行在被追踪的进程中，因此它能伪造或隐藏这些证据（例如通过继承的文件描述符向追踪日志追加行，或在 stderr 输出探针标记或形似 LeakSanitizer 的行）：证据可能因此错误或缺失，但判定不受影响。
 
 agent 修正代码有两种方式：
 
