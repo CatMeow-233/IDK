@@ -9,7 +9,7 @@ from leanc.backends.cbmc.argv import Mode, compile_translation
 from leanc.backends.cbmc.entered_files import compared_entries
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import (
-    CBMC_BANNER_PREFIX, PINNED_BUILD_TIME, output_problem, prefixed_literal_problem, preprocess_argv, without_banner,
+    CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, reach_sites, vacuity_divergence
@@ -20,7 +20,9 @@ from leanc.foundation.status import Outcome
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["BUILD_SUBDIR", "PREPROCESSED_SUFFIX", "ProgramInputs", "cprover_declaration_problem", "prepare_inputs"]
+__all__ = [
+    "BUILD_SUBDIR", "PREPROCESSED_SUFFIX", "ProgramInputs", "checked_unit_path", "cprover_declaration_problem", "prepare_inputs",
+]
 
 BUILD_SUBDIR = "cbmc"
 PREPROCESSED_SUFFIX = ".i"
@@ -81,7 +83,7 @@ def _preprocessed(
 ) -> str | ToolProblem:
     what = _what(source, vacuity)
     argv = preprocess_argv(ctx, source, vacuity=vacuity)
-    proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx), env_extra=PINNED_BUILD_TIME)
+    proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx), env_extra=pinned_build_time(ctx))
     log_name = ctx.log_name(STAGE, f"preprocess{WITH_DEFINE if vacuity else ''} {source}")
     invocations.append(proc.to_invocation(TOOL, ctx.run_dir, log_name))
     problem = auxiliary_run_problem(what, proc, limits)
@@ -157,6 +159,11 @@ def _target(source: str) -> str | None:
     if posixpath.isabs(stem) or stem == PARENT_DIR or stem.startswith(PARENT_DIR + posixpath.sep):
         return None
     return stem + PREPROCESSED_SUFFIX
+
+
+def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
+    target = _target(source)
+    return None if target is None else Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR / target
 
 
 def _unit(

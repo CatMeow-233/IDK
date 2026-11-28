@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib import resources
@@ -72,6 +73,7 @@ class BackendContext:
     sandbox: Sandbox
     tools: Toolchain
     options: VerifyOptions = field(default_factory=VerifyOptions)
+    build_epoch_s: int = 0
     _counter: int = 0
 
     @property
@@ -162,6 +164,7 @@ def make_context(
         sandbox=detect_sandbox(options.sandbox_preference),
         tools=toolchain(spec.compile.compiler),
         options=options,
+        build_epoch_s=int(time.time()),
     )
 
 

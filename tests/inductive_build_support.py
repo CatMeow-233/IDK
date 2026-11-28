@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from goto_pipeline_support import MANDATORY_CHECK_FLAGS, PROPERTY_HOLDS, tool
+from inductive_replay_support import cbmc_checked
 
 from leanc.backends.inductive import InductiveBuild, build_inductive
 from leanc.specs.model import Spec
@@ -98,7 +99,7 @@ def no_contracts() -> str:
 
 
 def built(ctx: BackendContext) -> InductiveBuild:
-    return build_inductive(ctx)
+    return build_inductive(cbmc_checked(ctx))
 
 
 def cbmc_properties(program: Path, *, checks: bool) -> dict[str, list[str]]:

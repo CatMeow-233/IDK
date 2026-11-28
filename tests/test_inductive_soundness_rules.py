@@ -4,6 +4,7 @@ import json
 
 import pytest
 from inductive_build_support import TALLY, TALLY_HEADER, capture_context, tally_context
+from inductive_replay_support import cbmc_checked
 from inductive_soundness_support import (
     RING_FUNCTION,
     below_contract,
@@ -98,14 +99,14 @@ def test_a_side_effect_hidden_in_a_protected_header_macro_never_reaches_the_clau
 )
 def test_capture_by_an_editable_leanc_function_is_an_error(tmp_path, source, shift, name):
     ctx = tally_context(tmp_path, source=TALLY / "src" / source, contracts=shifted_tally_contracts(shift))
-    result = run_inductive(ctx)
+    result = run_inductive(cbmc_checked(ctx))
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR
     assert only_codes(result) == {Reason.TOOL_ERROR}
     assert RESERVED_IN_EDITABLE in result.summary and f"{name} uses the leanc_ prefix reserved" in result.summary
 
 
 def test_capture_of_a_trusted_harness_function_by_an_editable_static_is_an_error(tmp_path):
-    result = run_inductive(capture_context(tmp_path))
+    result = run_inductive(cbmc_checked(capture_context(tmp_path)))
     assert result.outcome is Outcome.ERROR and only_codes(result) == {Reason.TOOL_ERROR}
     assert f"helper$link1 (src/ed.c:3) {LINK_RENAME} helper" in result.summary
 

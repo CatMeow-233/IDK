@@ -41,7 +41,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   變成 `__CPROVER_assert(0, ...)`；探針「成立」= 不可達 = vacuous。
   每個可編輯原始檔與 harness 在有無 `-DLEANC_VACUITY_CHECK` 時的前處理結果，除探針展開外必須相同，
   否則為 `TOOL_ERROR`（vacuity 執行看到的會是另一個程式）。前處理在任何 CBMC 執行之前各做一次
-  （`SOURCE_DATE_EPOCH=0`），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
+  （`SOURCE_DATE_EPOCH` 為執行開始時讀取的一次時鐘值），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
   `cbmc --preprocess` 在前處理器失敗時仍以 0 結束：stderr 有 `PREPROCESSING ERROR` 行、輸出不是有效 UTF-8
   或沒有該原始檔本身的 linemarker 時為 `TOOL_ERROR`（inductive 關卡也一樣）。
   前處理文字中來自專案檔案的行出現 `L`、`u`、`U` 或 `u8` 前綴常值（CBMC 的解碼與 clang 不同）時也是 `TOOL_ERROR`（inductive 關卡也一樣）。

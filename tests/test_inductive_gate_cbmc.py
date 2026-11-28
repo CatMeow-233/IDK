@@ -12,7 +12,7 @@ from inductive_gate_support import (
     iset_context,
     record_gate,
 )
-from inductive_replay_support import load_recording
+from inductive_replay_support import cbmc_checked, load_recording
 
 from leanc.backends.inductive import build_inductive, run_inductive
 from leanc.backends.inductive.program import BuildMode
@@ -42,7 +42,7 @@ def tally_gate(tmp_path, *, harness="branches.c", functions=("tally_below", "tal
     project = {"harness": harness, "contracts": contracts}
     if source is not None:
         project["source"] = TALLY / "src" / source
-    return run_inductive(tally_context(tmp_path, data=data, **project))
+    return run_inductive(cbmc_checked(tally_context(tmp_path, data=data, **project)))
 
 
 def _shape(entries):
@@ -62,14 +62,14 @@ def test_tally_passes_and_the_recorded_cbmc_outputs_match_the_installed_tools(tm
 
 
 def test_iset_fixed_lower_bound_is_proved_for_the_claimed_functions(tmp_path):
-    result = run_inductive(iset_context(tmp_path, "fixed"))
+    result = run_inductive(cbmc_checked(iset_context(tmp_path, "fixed")))
     assert result.outcome is Outcome.PASS, result.summary
     assert [loop["cbmc_loop"] for loop in result.details["scope"]["loops"]] == ["lower_bound.0"]
     assert f"{ISET_LOOP} in lower_bound()" in "\n".join(result.details["assumptions"])
 
 
 def test_iset_buggy_midpoint_is_inconclusive_with_step_and_termination_codes(tmp_path):
-    result = run_inductive(iset_context(tmp_path, "buggy"))
+    result = run_inductive(cbmc_checked(iset_context(tmp_path, "buggy")))
     assert result.outcome is Outcome.INCONCLUSIVE and result.status is Status.UNKNOWN
     found = codes(result)
     assert {Reason.INDUCTIVE_STEP_FAILED, Reason.SUSPECTED_NON_TERMINATION, Reason.PROPERTY_UNPROVED} <= set(found)
@@ -114,7 +114,7 @@ def test_the_return_only_harness_passes_with_the_terminating_source(tmp_path):
 def test_the_gate_passes_in_the_bwrap_sandbox(tmp_path, needs_bwrap):
     options = VerifyOptions(sandbox_preference="auto")
     ctx = tally_context(tmp_path, harness="return_only.c", data=tally_spec_data(BELOW), contracts=below_contract(6), options=options)
-    result = run_inductive(ctx)
+    result = run_inductive(cbmc_checked(ctx))
     assert result.outcome is Outcome.PASS, result.summary
     assert {invocation.sandbox for invocation in result.invocations} == {"bwrap"}
     assert result.details["sandbox"] == "bwrap"
@@ -176,7 +176,7 @@ def without_no_library(argv):
 
 
 def built_argvs(ctx):
-    build = build_inductive(ctx)
+    build = build_inductive(cbmc_checked(ctx))
     assert build.built, build.problem
     steps = ToolSteps.start(ctx)
     unwind = inductive_unwind(ctx.spec, build.contracts)

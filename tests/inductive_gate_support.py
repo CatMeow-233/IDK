@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from inductive_build_support import BOUNDED_HARNESS, CONTRACTS, INDUCTIVE_HARNESS, PIPELINE_FIXTURES
-from inductive_replay_support import RECORDINGS, Recorder, Replayer, load_recording, to_placeholders
+from inductive_replay_support import (
+    RECORDINGS, Recorder, Replayer, cbmc_checked, load_recording, to_placeholders, write_checked_texts,
+)
 
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.models import StageResult
@@ -106,7 +108,7 @@ def compact_cbmc_stdout(stdout: str) -> str:
 
 
 def record_gate(ctx: BackendContext) -> tuple[StageResult, list[dict[str, Any]]]:
-    recorder = Recorder(ctx)
+    recorder = Recorder(cbmc_checked(ctx))
     ctx.run = recorder
     result = run_inductive(ctx)
     for entry, label in zip(recorder.entries, result.details["argv"]):
@@ -121,6 +123,7 @@ def load_gate_recording() -> list[dict[str, Any]]:
 
 
 def replay_gate(ctx: BackendContext, entries: list[dict[str, Any]]) -> tuple[StageResult, Replayer]:
+    write_checked_texts(ctx, entries)
     replayer = Replayer(ctx, entries)
     ctx.run = replayer
     return run_inductive(ctx), replayer

@@ -17,16 +17,20 @@ from inductive_build_support import (
     tally_context,
     tally_spec_data,
 )
-from inductive_replay_support import GOTO_CC, NO_OUTPUT_FILE, OUTPUT_FLAG, START_ERROR, load_recording, mutated, replay_build
+from inductive_replay_support import (
+    GOTO_CC, NO_OUTPUT_FILE, OUTPUT_FLAG, START_ERROR, load_recording, mutated, replay_build, write_checked_texts,
+)
 
 from leanc.backends.cbmc.compile_flags import cbmc_preprocessor_macro_args
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, NOT_UTF8_OUTPUT, PREFIXED_LITERAL_IN_TEXT, PREPROCESSING_ERROR_MARKER, SILENT_PREPROCESSING_FAILURE,
 )
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE
+from leanc.backends.cbmc.program_inputs import checked_unit_path
 from leanc.backends.inductive import BuildMode, build_inductive
 from leanc.backends.inductive.harness_calls import return_probe_label
 from leanc.backends.inductive.link import GOTO_CC_VERBOSITY
+from leanc.backends.inductive.preprocess import CHECKED_TEXT_DIFFERS, CHECKED_TEXT_MISSING
 from leanc.backends.inductive.loops import DFCC_ARGS
 from leanc.backends.inductive.program import TRUSTED_HARNESS_STEM, TRUSTED_MODELS_STEM
 from leanc.foundation.reasons import Reason
@@ -459,3 +463,18 @@ def test_written_units_carry_clauses_and_probes(ctx, recording):
         assert f'"{label}"' in vacuity_harness
     verify_harness = (build.verify.linked.parent / f"{TRUSTED_HARNESS_STEM}.i").read_text(encoding="utf-8")
     assert "leanc_return:" not in verify_harness
+
+
+def test_an_editable_text_the_cbmc_gate_did_not_check_never_builds(ctx, recording):
+    build, _ = replay_build(ctx, recording, checked_texts=False)
+    assert not build.built and build.problem.outcome is Outcome.ERROR
+    assert CHECKED_TEXT_MISSING in build.problem.summary
+
+
+def test_an_editable_text_that_changed_since_the_cbmc_gate_never_builds(ctx, recording):
+    write_checked_texts(ctx, recording)
+    checked = checked_unit_path(ctx, TALLY_SOURCE)
+    checked.write_text(checked.read_text(encoding="utf-8") + "int leanc_changed;\n", encoding="utf-8")
+    build, _ = replay_build(ctx, recording, checked_texts=False)
+    assert not build.built and build.problem.outcome is Outcome.ERROR
+    assert CHECKED_TEXT_DIFFERS in build.problem.summary

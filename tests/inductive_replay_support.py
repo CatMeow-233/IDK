@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.cbmc.execution import cbmc_limits, snapshot_cwd
+from leanc.backends.cbmc.preprocess import pinned_build_time, preprocess_argv, without_banner
+from leanc.backends.cbmc.program_inputs import checked_unit_path
 from leanc.backends.inductive import InductiveBuild, build_inductive
 from leanc.foundation.runner import ProcResult
 from leanc.toolchain.context import BackendContext, leanc_include_dir, leanc_runtime_dir
@@ -25,6 +28,7 @@ KEPT_LOCATION_FIELDS = ("file", "line")
 RECORDED_FIELDS = ("exit_code", "signal", "timed_out", "output_truncated", "stdout", "stderr")
 NO_OUTPUT_FILE = "no_output_file"
 START_ERROR = "error"
+EDITABLE_PREPROCESS_LABEL = "preprocess editable "
 
 
 def _real(path: Path) -> str:
@@ -93,8 +97,19 @@ class Recorder:
         return proc
 
 
+def cbmc_checked(ctx: BackendContext) -> BackendContext:
+    for rel in ctx.spec.sources.editable:
+        argv = preprocess_argv(ctx, rel, vacuity=False)
+        proc = ctx.run(argv, limits=cbmc_limits(ctx), cwd=snapshot_cwd(ctx), env_extra=pinned_build_time(ctx))
+        text, path = without_banner(proc.stdout), checked_unit_path(ctx, rel)
+        if text is not None and path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+    return ctx
+
+
 def record_build(ctx: BackendContext) -> tuple[InductiveBuild, list[dict[str, Any]]]:
-    recorder = Recorder(ctx)
+    recorder = Recorder(cbmc_checked(ctx))
     ctx.run = recorder
     result = build_inductive(ctx)
     for entry, label in zip(recorder.entries, result.argv):
@@ -157,7 +172,22 @@ def mutated(entries: list[dict[str, Any]], label: str, change: Mutation) -> list
     return copied
 
 
-def replay_build(ctx: BackendContext, entries: list[dict[str, Any]]) -> tuple[InductiveBuild, Replayer]:
+def write_checked_texts(ctx: BackendContext, entries: list[dict[str, Any]]) -> None:
+    for entry in entries:
+        if not entry["label"].startswith(EDITABLE_PREPROCESS_LABEL):
+            continue
+        text = without_banner(from_placeholders(ctx, entry["stdout"]))
+        path = checked_unit_path(ctx, entry["label"].removeprefix(EDITABLE_PREPROCESS_LABEL))
+        if text is not None and path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+
+def replay_build(
+    ctx: BackendContext, entries: list[dict[str, Any]], *, checked_texts: bool = True
+) -> tuple[InductiveBuild, Replayer]:
+    if checked_texts:
+        write_checked_texts(ctx, entries)
     replayer = Replayer(ctx, entries)
     ctx.run = replayer
     return build_inductive(ctx), replayer

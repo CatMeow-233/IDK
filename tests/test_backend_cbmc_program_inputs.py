@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,8 @@ pytestmark = pytest.mark.usefixtures("needs_cbmc")
 ENOUGH_UNWIND = 10
 RAW_VERIFY_OUTPUT = "../../raw/cbmc-verify.json"
 PINNED_DATE_TIME = '"Jan  1 1970" " " "00:00:00"'
+SECOND_DAY_EPOCH_S = 86400 + 3600
+SECOND_DAY_DATE_TIME = '"Jan  2 1970" " " "01:00:00"'
 PREPROCESSED_HARNESS = "harness/h.i"
 SHADOW_FORMS = ["param", "local", "function_param", "file_scope", "file_object"]
 MODE_DIRS = {"verify": "verify", "vacuity": "vacuity", "coverage": "verify"}
@@ -70,6 +73,7 @@ def test_a_harness_armed_by_the_raw_verify_output_sees_the_state_before_the_veri
 
 def test_the_build_clock_is_pinned_in_every_preprocessed_text(tmp_path):
     ctx = _context(tmp_path, "count_zeros_build_time_harness")
+    ctx.build_epoch_s = 0
     result = run_cbmc(ctx)
     for mode in ("verify", "vacuity"):
         text = (ctx.build_dir / BUILD_SUBDIR / mode / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
@@ -139,3 +143,13 @@ def test_a_project_header_cannot_reach_the_library_models_of_the_preprocessed_ru
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.FAIL, result.summary
     assert any("precondition" in failure.id for failure in result.failures), [failure.id for failure in result.failures]
+
+
+def test_the_preprocessed_texts_read_the_run_clock_of_the_context(tmp_path):
+    ctx = _context(tmp_path, "count_zeros_build_time_harness")
+    assert abs(ctx.build_epoch_s - time.time()) < 3600
+    ctx.build_epoch_s = SECOND_DAY_EPOCH_S
+    run_cbmc(ctx)
+    for mode in ("verify", "vacuity"):
+        text = (ctx.build_dir / BUILD_SUBDIR / mode / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
+        assert SECOND_DAY_DATE_TIME in text, mode

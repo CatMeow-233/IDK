@@ -7,12 +7,13 @@ from leanc.toolchain.context import BackendContext
 __all__ = [
     "CBMC_BANNER_PREFIX",
     "NOT_UTF8_OUTPUT",
-    "PINNED_BUILD_TIME",
+    "BUILD_EPOCH_VARIABLE",
     "PREPROCESSING_ERROR_MARKER",
     "PREFIXED_LITERAL_IN_TEXT",
     "PREPROCESS_FLAG",
     "SILENT_PREPROCESSING_FAILURE",
     "output_problem",
+    "pinned_build_time",
     "prefixed_literal_problem",
     "preprocess_argv",
     "without_banner",
@@ -20,7 +21,7 @@ __all__ = [
 
 CBMC_BANNER_PREFIX = "CBMC version"
 PREPROCESS_FLAG = "--preprocess"
-PINNED_BUILD_TIME = {"SOURCE_DATE_EPOCH": "0"}
+BUILD_EPOCH_VARIABLE = "SOURCE_DATE_EPOCH"
 PREPROCESSING_ERROR_MARKER = "PREPROCESSING ERROR"
 REPLACEMENT_CHARACTER = "\ufffd"
 STDERR_EXCERPT_LINES = 3
@@ -42,6 +43,10 @@ def preprocess_argv(ctx: BackendContext, source: str, *, vacuity: bool) -> list[
     if not cbmc:
         raise ValueError("cbmc is not available (ctx.tools.cbmc is None)")
     return [cbmc, PREPROCESS_FLAG, *cbmc_source_args(ctx), *([VACUITY_DEFINE] if vacuity else []), source]
+
+
+def pinned_build_time(ctx: BackendContext) -> dict[str, str]:
+    return {BUILD_EPOCH_VARIABLE: str(ctx.build_epoch_s)}
 
 
 def without_banner(stdout: str) -> str | None:

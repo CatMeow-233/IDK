@@ -36,6 +36,7 @@ from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, r
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
     UnitRole,
+    checked_text_problem,
     inductive_models_path,
     preprocess_unit,
 )
@@ -177,6 +178,9 @@ class _Builder:
             unit = preprocess_unit(self.steps, UnitRole.EDITABLE, rel)
             if isinstance(unit, BuildProblem):
                 return unit
+            checked = checked_text_problem(self.ctx, rel, unit.text)
+            if checked is not None:
+                return checked
             self.editable.append(EditableUnit(index, rel, unit.text, _snapshot_text(self.ctx, rel)))
         for mode in BuildMode:
             unit = preprocess_unit(self.steps, UnitRole.HARNESS, self.inductive.harness, vacuity=mode is BuildMode.VACUITY)

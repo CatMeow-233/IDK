@@ -16,6 +16,7 @@ from inductive_build_support import (
     tally_spec_data,
 )
 from inductive_gate_support import codes
+from inductive_replay_support import cbmc_checked
 
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.models import FailureReport, StageResult
@@ -72,7 +73,7 @@ def below_context(
 
 
 def below_gate(tmp_path: Path, contracts: str, **project: Any) -> StageResult:
-    return run_inductive(below_context(tmp_path, contracts, **project))
+    return run_inductive(cbmc_checked(below_context(tmp_path, contracts, **project)))
 
 
 def ring_spec_data() -> dict[str, Any]:
@@ -103,7 +104,7 @@ def ring_gate(tmp_path: Path, harness: str, *, fixture: Path = RING, source: str
     (root / CONTRACTS).parent.mkdir(parents=True, exist_ok=True)
     (root / CONTRACTS).write_text(NO_LOOPS, encoding="utf-8")
     spec = Spec.model_validate(ring_spec_data())
-    return run_inductive(make_context(spec, root, tmp_path / "run", VerifyOptions(sandbox_preference="none")))
+    return run_inductive(cbmc_checked(make_context(spec, root, tmp_path / "run", VerifyOptions(sandbox_preference="none"))))
 
 
 def failing(result: StageResult, property_prefix: str) -> list[FailureReport]:
