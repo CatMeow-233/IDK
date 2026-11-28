@@ -5,11 +5,11 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from leanc.foundation.models import PolicyViolation
+from leanc.lang.c_identifiers import C_KEYWORDS
 from leanc.lang.c_lexer import CSource
 from leanc.rules.acsl import ACSL_RULES, acsl_violations
 from leanc.rules.c_names import (
     ALLOWED_IMPORTS,
-    C_KEYWORDS,
     COMPILER_RT_ARITHMETIC_HELPER_RE,
     DANGEROUS_NAMES,
     LIBC_NAMES,
@@ -25,6 +25,9 @@ from leanc.rules.findings import (
     first_mention_line,
     to_violations,
     violation,
+)
+from leanc.rules.literal_prefixes import (
+    DIVERGENCE_CONSEQUENCE, encoding_prefix_findings, expanded_prefix_violations, gcc_preprocessed,
 )
 from leanc.rules.preprocessor import (
     AFTER_EXPANSION,
@@ -84,7 +87,9 @@ __all__ = [
 
 RULES: dict[str, str] = {
     "TOOL_DIVERGENCE": "code that can differ between the tools (conditionals/macros on compiler-, optimiser- or "
-    "verifier-specific identifiers, non-standard directives, optimisation-dependent built-ins)",
+    "verifier-specific identifiers, non-standard directives, optimisation-dependent built-ins, type-selecting "
+    "built-ins _Generic/__builtin_types_compatible_p/__builtin_classify_type, the mode attribute, raw strings and "
+    "L/u/U/u8 encoding-prefixed string or character literals)",
     "PRAGMA": "a #pragma / _Pragma other than '#pragma once' (they can disable CBMC checks or diagnostics)",
     "LINE_DIRECTIVE": "#line or GNU linemarkers (they re-attribute code, e.g. mark it as a system header)",
     "TRIGRAPH": "trigraph sequences (??= ??/ ??' ??( ??) ??! ??< ??> ??-), comments and string literals included: "
@@ -101,8 +106,9 @@ RULES: dict[str, str] = {
     "ASSUMPTION_INJECTION": "compiler/verifier assumptions (__builtin_unreachable/assume, _Noreturn, "
     "assume/nonnull/noreturn/const/pure attributes)",
     "INLINE_ASM": "inline assembly",
-    "CONSTRUCTOR": "code that runs outside the function under test (constructor/destructor attributes, "
-    "section/used attributes, .init_array/.fini_array/.ctors/.dtors sections)",
+    "CONSTRUCTOR": "code that runs outside the function under test or outside the calls the verifiers see "
+    "(constructor/destructor/cleanup attributes, section/used attributes, .init_array/.fini_array/.ctors/.dtors "
+    "sections)",
     "SANITIZER_SUPPRESSION": "no_sanitize-style attributes",
     "WARNING_SUPPRESSION": "static-analyzer suppression attributes",
     "TERMINATION": "process termination or non-local control flow (exit, _exit, abort, atexit, longjmp, raise, "
@@ -119,7 +125,6 @@ RULES: dict[str, str] = {
 
 CBMC_TERMINATION_CONSEQUENCE = "CBMC prunes such paths and the native tests can report success"
 _PRAGMA_CONSEQUENCE = "pragmas can disable CBMC checks or diagnostics, or mark code as a system header"
-_DIVERGENCE_CONSEQUENCE = "make clang, the sanitizer build and CBMC see different code"
 
 
 _TRIGRAPH_RE = re.compile(r"\?\?[=/'()!<>-]")
@@ -151,6 +156,10 @@ _TOKEN_RULES: list[TokenRule] = [
     TokenRule("TERMINATION", re.compile(r"\b__builtin_(?:trap|debugtrap|abort)(?=\s*\()"), "trapping built-in"),
     TokenRule("TOOL_DIVERGENCE", re.compile(r"\b__builtin_(?:constant_p|object_size|dynamic_object_size)(?=\s*\()"),
                "optimisation-dependent built-in"),
+    TokenRule("TOOL_DIVERGENCE", re.compile(r"\b_Generic\b"), "type-selecting _Generic (CBMC and clang can select "
+               "different associations)"),
+    TokenRule("TOOL_DIVERGENCE", re.compile(r"\b__builtin_(?:types_compatible_p|classify_type)\b"),
+               "type-judging built-in (CBMC and clang can judge types differently)"),
     TokenRule("DANGEROUS_IMPORT", re.compile(r"\b__(?:asan|lsan|ubsan|msan|tsan|hwasan|dfsan|sanitizer)_\w+"),
                "sanitizer runtime interface"),
     TokenRule("PRAGMA", re.compile(r"\b__pragma(?=\s*\()"), "MS-style __pragma"),
@@ -178,11 +187,12 @@ _GNU_ATTRIBUTE_LIST_DEPTH = 2
 _STANDARD_ATTRIBUTE_LIST_DEPTH = 0
 _SANITIZER_SUPPRESSION_PREFIX = "no_sanitize"
 _ATTRIBUTE_RULES: dict[str, str] = {
-    **dict.fromkeys(("constructor", "destructor", "section", "used", "retain", "init_priority"), "CONSTRUCTOR"),
+    **dict.fromkeys(("constructor", "destructor", "section", "used", "retain", "init_priority", "cleanup"),
+                    "CONSTRUCTOR"),
     **dict.fromkeys(("weak", "weakref", "alias", "ifunc", "visibility", "selectany", "externally_visible"),
                     "SYMBOL_OVERRIDE"),
     **dict.fromkeys(("disable_sanitizer_instrumentation", "no_address_safety_analysis"), "SANITIZER_SUPPRESSION"),
-    **dict.fromkeys(("optimize", "target", "target_clones"), "TOOL_DIVERGENCE"),
+    **dict.fromkeys(("optimize", "target", "target_clones", "mode"), "TOOL_DIVERGENCE"),
     "naked": "INLINE_ASM",
     **dict.fromkeys(("assume", "assume_aligned", "nonnull", "returns_nonnull", "noreturn", "const", "pure"),
                     "ASSUMPTION_INJECTION"),
@@ -321,16 +331,16 @@ def token_findings(src: CSource, where: str = "") -> list[Finding]:
     return out
 
 
-def _lexical_divergence_findings(src: CSource) -> list[Finding]:
+def _lexical_divergence_findings(src: CSource, prefixes: bool) -> list[Finding]:
     trigraphs = [
-        Finding("TRIGRAPH", f"trigraph '{use.group()}' is not allowed: {_DIVERGENCE_CONSEQUENCE}", use.start())
+        Finding("TRIGRAPH", f"trigraph '{use.group()}' is not allowed: {DIVERGENCE_CONSEQUENCE}", use.start())
         for use in _TRIGRAPH_RE.finditer(src.text)
     ]
     raw_strings = [
-        Finding("TOOL_DIVERGENCE", f"'{use.group()}' is {_RAW_STRING_MEANING}: {_DIVERGENCE_CONSEQUENCE}", use.start())
+        Finding("TOOL_DIVERGENCE", f"'{use.group()}' is {_RAW_STRING_MEANING}: {DIVERGENCE_CONSEQUENCE}", use.start())
         for use in _RAW_STRING_PREFIX_RE.finditer(src.code)
     ]
-    return trigraphs + raw_strings
+    return trigraphs + raw_strings + (encoding_prefix_findings(src) if prefixes else [])
 
 
 def _include_problem(spec: Spec, name: str, quoted: bool) -> str | None:
@@ -390,7 +400,7 @@ def _directive_findings(
             if directive.name in MACRO_DEFINITION_DIRECTIVES:
                 out.extend(_macro_definition_findings(spec, directive, header_macros, header_idents))
             out.extend(divergent_macro_findings(directive, tool_specific_identifiers(directive),
-                                                _DIVERGENCE_CONSEQUENCE))
+                                                DIVERGENCE_CONSEQUENCE))
             out.extend(assertion_predicate_findings(directive))
     return out
 
@@ -419,7 +429,7 @@ def c_source_violations(
     found = [
         *_directive_findings(spec, src, header_macros, header_idents),
         *pragma_operator_findings(src),
-        *_lexical_divergence_findings(src),
+        *_lexical_divergence_findings(src, gcc_preprocessed(spec)),
         *token_findings(src),
         *_predefined_macro_use_findings(src),
         *_forbidden_function_findings(src),
@@ -428,11 +438,18 @@ def c_source_violations(
     return to_violations(src, rel, found)
 
 
-def preprocessed_violations(rel: str, pp_output: str) -> list[PolicyViolation]:
+def preprocessed_violations(
+    rel: str, pp_output: str, headers: tuple[str, ...] = (), *, prefixes: bool = True
+) -> list[PolicyViolation]:
     text, origin = expanded_view(rel, pp_output)
     src = CSource(text)
-    found = [*token_findings(src, AFTER_EXPANSION), *expanded_pragma_findings(src)]
-    return to_violations(src, rel, found, origin)
+    found = [
+        *token_findings(src, AFTER_EXPANSION),
+        *expanded_pragma_findings(src),
+        *(encoding_prefix_findings(src, AFTER_EXPANSION) if prefixes else []),
+    ]
+    in_headers = expanded_prefix_violations(headers, pp_output) if prefixes else []
+    return to_violations(src, rel, found, origin) + in_headers
 
 
 def _is_nm_symbol_line(line: str, fields: list[str]) -> bool:

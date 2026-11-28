@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib import resources
@@ -12,12 +13,15 @@ from leanc.foundation.hashing import sha256_bytes
 from leanc.foundation.runner import Limits, ProcResult, minimal_env, run_command
 from leanc.foundation.sandbox import Sandbox, SandboxMounts, detect_sandbox
 from leanc.foundation.text import safe_name
-from leanc.foundation.workspace import Workspace
+from leanc.foundation.workspace import Workspace, normalize_relpath
 from leanc.specs.model import Spec
 from leanc.toolchain.environment import Toolchain, toolchain
 
 PROJECT_MARKER = "leanc.yaml"
 LOG_NAME_MAX_LENGTH = 60
+SNAPSHOT_MTIME_BASE_S = 946684800
+SNAPSHOT_MTIME_STRIDE_S = 2
+NANOSECONDS_PER_SECOND = 1_000_000_000
 
 SandboxPreference = Literal["auto", "none"]
 
@@ -69,6 +73,7 @@ class BackendContext:
     sandbox: Sandbox
     tools: Toolchain
     options: VerifyOptions = field(default_factory=VerifyOptions)
+    build_epoch_s: int = 0
     _counter: int = 0
 
     @property
@@ -145,9 +150,9 @@ def make_context(
     raw = run_dir / "raw"
     for d in (snapshot, build, raw, run_dir / "logs"):
         d.mkdir(parents=True, exist_ok=True)
-    files = list(dict.fromkeys([*spec.editable_paths(), *spec.protected_paths()]))
-    existing = [f for f in files if ws.exists(f)]
+    existing = [f for f in snapshot_files(spec) if ws.exists(f)]
     ws.copy_into(existing, snapshot)
+    stamp_snapshot(spec, snapshot)
     return BackendContext(
         spec=spec,
         project_root=Path(project_root),
@@ -159,7 +164,29 @@ def make_context(
         sandbox=detect_sandbox(options.sandbox_preference),
         tools=toolchain(spec.compile.compiler),
         options=options,
+        build_epoch_s=int(time.time()),
     )
+
+
+def snapshot_files(spec: Spec) -> list[str]:
+    return list(dict.fromkeys(normalize_relpath(rel) for rel in [*spec.editable_paths(), *spec.protected_paths()]))
+
+
+def _present_snapshot_files(spec: Spec, snapshot: Path) -> list[tuple[str, Path]]:
+    return [(rel, snapshot / rel) for rel in snapshot_files(spec) if (snapshot / rel).is_file()]
+
+
+def stamp_snapshot(spec: Spec, snapshot: Path) -> None:
+    for index, (_, path) in enumerate(_present_snapshot_files(spec, snapshot)):
+        stamp = (SNAPSHOT_MTIME_BASE_S + index * SNAPSHOT_MTIME_STRIDE_S) * NANOSECONDS_PER_SECOND
+        os.utime(path, ns=(stamp, stamp))
+
+
+def shared_mtime_seconds(spec: Spec, snapshot: Path) -> list[tuple[str, ...]]:
+    by_second: dict[int, list[str]] = {}
+    for rel, path in _present_snapshot_files(spec, snapshot):
+        by_second.setdefault(path.stat().st_mtime_ns // NANOSECONDS_PER_SECOND, []).append(rel)
+    return [tuple(group) for group in by_second.values() if len(group) > 1]
 
 
 def snapshot_hashes(ctx: BackendContext) -> dict[str, str]:

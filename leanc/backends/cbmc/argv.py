@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Sequence
 from typing import Literal
 
 from leanc.backends.cbmc.compile_flags import (
@@ -28,6 +29,8 @@ CHECK_FLAGS: dict[str, str] = {
 }
 
 VACUITY_DEFINE = "-DLEANC_VACUITY_CHECK"
+UNWINDING_ASSERTIONS = "--unwinding-assertions"
+NO_SELF_LOOPS_TO_ASSUMPTIONS = "--no-self-loops-to-assumptions"
 COVERAGE_CRITERION = ("--cover", "location")
 MALLOC_MAY_FAIL_FLAGS = ("--malloc-may-fail", "--malloc-fail-null")
 NO_MALLOC_MAY_FAIL_FLAG = "--no-malloc-may-fail"
@@ -59,7 +62,7 @@ def _property_check_flags(spec: Spec) -> list[str]:
 
 def _mode_args(spec: Spec, mode: Mode) -> list[str]:
     if mode == "vacuity":
-        return [VACUITY_DEFINE]
+        return []
     if mode == "verify":
         return _property_check_flags(spec)
     return list(COVERAGE_CRITERION)
@@ -88,29 +91,36 @@ def _memory_model_args(verification: VerificationConfig, cbmc_version: str | Non
     return args
 
 
-def build_cbmc_argv(ctx: BackendContext, *, mode: Mode = "verify") -> list[str]:
-    if mode not in MODES:
-        raise ValueError(f"unknown CBMC mode {mode!r} (expected one of {', '.join(MODES)})")
-    cbmc = ctx.tools.cbmc
-    if not cbmc:
-        raise ValueError("cbmc is not available (ctx.tools.cbmc is None)")
-    spec = ctx.spec
-    verification = spec.verification
-    compile_options = compile_translation(spec)
-    argv: list[str] = [
-        cbmc,
-        *spec.sources.editable,
-        verification.harness,
+def cbmc_source_args(ctx: BackendContext) -> list[str]:
+    compile_options = compile_translation(ctx.spec)
+    return [
         *compile_options.include_args,
         *ctx.include_args(),
         f"-I{os.path.abspath(ctx.include_dir)}",
         *compile_options.macro_args,
         *compile_options.semantic_args,
+    ]
+
+
+def build_cbmc_argv(ctx: BackendContext, *, mode: Mode = "verify", inputs: Sequence[str]) -> list[str]:
+    if mode not in MODES:
+        raise ValueError(f"unknown CBMC mode {mode!r} (expected one of {', '.join(MODES)})")
+    cbmc = ctx.tools.cbmc
+    if not cbmc:
+        raise ValueError("cbmc is not available (ctx.tools.cbmc is None)")
+    if not inputs:
+        raise ValueError("the CBMC run needs the preprocessed translation units")
+    spec = ctx.spec
+    verification = spec.verification
+    argv: list[str] = [
+        cbmc,
+        *inputs,
+        *compile_translation(spec).semantic_args,
         *_mode_args(spec, mode),
         *_unwind_args(verification),
     ]
     if _cbmc_accepts_unwinding_assertions(mode):
-        argv.append("--unwinding-assertions")
+        argv += [UNWINDING_ASSERTIONS, NO_SELF_LOOPS_TO_ASSUMPTIONS]
     argv += _memory_model_args(verification, ctx.tools.cbmc_version)
     argv.append("--json-ui")
     return argv

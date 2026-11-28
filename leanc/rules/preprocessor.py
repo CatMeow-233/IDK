@@ -16,21 +16,26 @@ __all__ = [
     "TOOL_DEPENDENT_PREDEFINED_MACRO_RE",
     "UNCHECKED_DIRECTIVES",
     "Directive",
+    "EnteredFile",
     "IncludedHeader",
+    "Linemarker",
     "assertion_predicate_findings",
     "computed_include_findings",
     "defined_macro",
     "defined_macro_names",
     "divergent_macro_findings",
+    "entered_files",
     "expanded_pragma_findings",
     "expanded_view",
     "has_linemarker_for",
     "identifiers",
     "include_path_problem",
+    "line_origins",
     "included_header",
     "irregular_directive_findings",
     "is_irregular",
     "is_tool_specific_macro",
+    "linemarker",
     "normalized_header_path",
     "parse_directives",
     "pragma_directive_findings",
@@ -66,6 +71,10 @@ _PLAIN_STRING_ARGUMENT_RE = re.compile(r'\(\s*"((?:[^"\\\n]|\\.)*)"\s*\)')
 _TOOL_SPECIFIC_IDENT_RE = re.compile(r"\b(__\w+|_[A-Z]\w*|LEANC_\w*|NDEBUG)\b")
 _IDENTIFIER_RE = re.compile(r"\b[A-Za-z_]\w*\b")
 _LINEMARKER_RE = re.compile(r'^#\s*(\d+)\s+"((?:[^"\\]|\\.)*)"')
+_ENTERING_LINEMARKER_RE = re.compile(r'^#\s*\d+\s+"((?:[^"\\]|\\.)*)"((?:[ \t]+\d+)*)[ \t]*$')
+ENTER_FILE_FLAG = "1"
+SYSTEM_HEADER_FLAG = "3"
+PSEUDO_FILE_OPEN = "<"
 _LINEMARKER_ESCAPE_RE = re.compile(r'\\(\\|"|t|n|[0-7]{3})')
 _LINEMARKER_SIMPLE_ESCAPES = {"\\": b"\\", '"': b'"', "t": b"\t", "n": b"\n"}
 OCTAL_BASE = 8
@@ -202,8 +211,9 @@ def normalized_header_path(name: str) -> str:
 
 def _non_header_files(spec: Spec) -> list[str]:
     harness = [spec.verification.harness] if spec.verification else []
+    inductive = [spec.inductive.harness, spec.inductive.contracts] if spec.inductive else []
     driver = [spec.tests.driver] if spec.tests.driver else []
-    return [*harness, *spec.sources.editable] + driver
+    return [*harness, *inductive, *spec.sources.editable] + driver
 
 
 def _protected_header_spellings(spec: Spec) -> set[str]:
@@ -267,6 +277,18 @@ def _unescaped_linemarker_file(spelling: str) -> str:
     return unescaped.decode(FILE_NAME_ENCODING, FILE_NAME_ERRORS)
 
 
+class Linemarker(NamedTuple):
+    line: int
+    file: str
+
+
+def linemarker(line: str) -> Linemarker | None:
+    marker = _LINEMARKER_RE.match(line)
+    if marker is None:
+        return None
+    return Linemarker(int(marker.group(1)), _unescaped_linemarker_file(marker.group(2)))
+
+
 def _norm_linemarker(path: str) -> str:
     return posixpath.normpath(path.replace("\\", "/") if os.name == "nt" else path)
 
@@ -274,10 +296,40 @@ def _norm_linemarker(path: str) -> str:
 def has_linemarker_for(rel: str, pp_output: str) -> bool:
     expected = posixpath.normpath(rel)
     for line in pp_output.split("\n"):
-        marker = _LINEMARKER_RE.match(line)
-        if marker and _norm_linemarker(_unescaped_linemarker_file(marker.group(2))) == expected:
+        marker = linemarker(line)
+        if marker is not None and _norm_linemarker(marker.file) == expected:
             return True
     return False
+
+
+class EnteredFile(NamedTuple):
+    name: str
+    system: bool
+
+
+def _entered_file(line: str) -> EnteredFile | None:
+    marker = _ENTERING_LINEMARKER_RE.match(line)
+    flags = marker.group(2).split() if marker is not None else []
+    if marker is None or flags[:1] != [ENTER_FILE_FLAG]:
+        return None
+    name = _unescaped_linemarker_file(marker.group(1))
+    if name.startswith(PSEUDO_FILE_OPEN):
+        return None
+    return EnteredFile(name, SYSTEM_HEADER_FLAG in flags[1:])
+
+
+def entered_files(pp_output: str) -> list[EnteredFile]:
+    return [entry for entry in map(_entered_file, pp_output.split("\n")) if entry is not None]
+
+
+def line_origins(pp_output: str) -> list[Linemarker]:
+    origins: list[Linemarker] = []
+    current = Linemarker(0, "")
+    for line in pp_output.split("\n"):
+        marker = linemarker(line)
+        origins.append(marker or current)
+        current = Linemarker(marker.line, marker.file) if marker is not None else Linemarker(current.line + 1, current.file)
+    return origins
 
 
 def expanded_view(rel: str, pp_output: str) -> tuple[str, list[int]]:
@@ -287,10 +339,9 @@ def expanded_view(rel: str, pp_output: str) -> tuple[str, list[int]]:
     current_line = 0
     expected = posixpath.normpath(rel)
     for line in pp_output.split("\n"):
-        marker = _LINEMARKER_RE.match(line)
-        if marker:
-            current_line = int(marker.group(1))
-            current_file = _unescaped_linemarker_file(marker.group(2))
+        marker = linemarker(line)
+        if marker is not None:
+            current_line, current_file = marker
             continue
         if current_file is not None and _norm_linemarker(current_file) == expected:
             lines.append(line)

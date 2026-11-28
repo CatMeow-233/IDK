@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from leanc.backends.clang import define_args, sandbox_visible_path
+from leanc.backends.clang import preprocess_argv, sandbox_visible_path
 from leanc.backends.flag_arity import probe_flag_arity
 from leanc.backends.object_tools import (
     DEMANGLER_CANDIDATES, NM_CANDIDATES, find_section_tools, first_tool,
@@ -43,7 +43,7 @@ from leanc.rules.predefined_macros import MacroDefinition, divergent_macro_use_v
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.rules.source import source_violations
 from leanc.rules.symbol_types import STRONG_TEXT_TYPE, UNDEFINED_TYPES, defined_elsewhere, is_defined_global
-from leanc.toolchain.context import BackendContext
+from leanc.toolchain.context import BackendContext, shared_mtime_seconds
 from leanc.toolchain.cxx import compiler
 from leanc.toolchain.tools import find_tool
 
@@ -59,6 +59,11 @@ NO_LINEMARKER = "the output has no GNU linemarker for the file, so the after-exp
 NULL_SECTION = "NULL"
 
 GCC_CANDIDATES = ("gcc",)
+SHARED_MTIME_SECOND = (
+    "share a modification second in the snapshot: gcc (cbmc --preprocess, goto-cc, Frama-C) skips a file whose "
+    "bytes and second match a #pragma once or #import-ed file it entered, while clang enters it, so the verified "
+    "text would not be the compiled unit"
+)
 PREDEFINED_MACROS_STEP = "predefined-macros"
 C_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT"})
 CPP_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT", "EXCEPTIONS", "CPP_RUNTIME", "TERMINATION"})
@@ -139,6 +144,7 @@ class _IntegrityGate(ABC):
 
     def run(self) -> StageResult:
         self.load_headers()
+        self.check_snapshot_mtimes()
         self.check_flag_arity()
         for rel in self.spec.sources.editable:
             self.check_file(rel)
@@ -153,6 +159,12 @@ class _IntegrityGate(ABC):
                 self.headers[header] = path.read_text(encoding="utf-8", errors="replace")
             else:
                 self.problems.append(f"protected header {header} is missing from the snapshot")
+
+    def check_snapshot_mtimes(self) -> None:
+        if not gcc_preprocessed_verifiers(self.spec):
+            return
+        for group in shared_mtime_seconds(self.spec, self.snapshot):
+            self.problems.append(f"{', '.join(group)} {SHARED_MTIME_SECOND}")
 
     def run_tool(self, tool: str, argv: list[str], rel: str, what: str, stdin: bytes | None = None) -> str | None:
         proc = self.ctx.run(argv, limits=self.limits, cwd=self.snapshot, stdin_data=stdin)
@@ -204,15 +216,7 @@ class _IntegrityGate(ABC):
         self.check_sections(rel, real_object, checked)
 
     def check_preprocessed(self, rel: str, entry: dict) -> None:
-        argv = [
-            self.compiler_path,
-            f"-std={self.spec.language.standard}",
-            *self.spec.compile.flags,
-            *define_args(self.spec.compile.defines),
-            *self.ctx.include_args(),
-            "-E",
-            rel,
-        ]
+        argv = preprocess_argv(self.compiler_path, self.ctx, rel)
         entry["argv"]["preprocess"] = argv
         preprocessed = self.run_tool(self.compiler_name, argv, rel, "preprocess")
         if preprocessed is None:
@@ -426,7 +430,8 @@ class _CIntegrityGate(_IntegrityGate):
         return source_violations(self.spec, rel, text, headers=self.headers)
 
     def preprocessed_violations(self, rel: str, preprocessed: str) -> list[PolicyViolation]:
-        return preprocessed_violations(rel, preprocessed)
+        prefixes = bool(gcc_preprocessed_verifiers(self.spec))
+        return preprocessed_violations(rel, preprocessed, tuple(self.spec.sources.headers), prefixes=prefixes)
 
     def collect_symbols(self, rel: str, real_object: str, checked: _CheckedFile) -> None:
         if not self.nm:
