@@ -4,7 +4,9 @@ import os
 from dataclasses import dataclass
 from enum import Enum
 
-from leanc.backends.cbmc.preprocess import CBMC_BANNER_PREFIX, PINNED_BUILD_TIME, output_problem, preprocess_argv, without_banner
+from leanc.backends.cbmc.preprocess import (
+    CBMC_BANNER_PREFIX, PINNED_BUILD_TIME, output_problem, prefixed_literal_problem, preprocess_argv, without_banner,
+)
 from leanc.backends.inductive.problems import BuildProblem, tool_error
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.lang.c_lexer import CSource
@@ -56,4 +58,7 @@ def preprocess_unit(
         return tool_error(f"cbmc --preprocess output of {source} has no linemarker for {source} itself")
     if CSource(text).text != text:
         return tool_error(f"cbmc --preprocess output of {source} still has a line splice")
+    prefixed = prefixed_literal_problem(source, text) if role is not UnitRole.MODELS else None
+    if prefixed is not None:
+        return tool_error(f"cbmc --preprocess output of {source} {prefixed}")
     return PreprocessedUnit(role, source, text, vacuity)

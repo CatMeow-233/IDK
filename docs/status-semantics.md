@@ -44,6 +44,11 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   （`SOURCE_DATE_EPOCH=0`），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
   `cbmc --preprocess` 在前處理器失敗時仍以 0 結束：stderr 有 `PREPROCESSING ERROR` 行、輸出不是有效 UTF-8
   或沒有該原始檔本身的 linemarker 時為 `TOOL_ERROR`（inductive 關卡也一樣）。
+  前處理文字中來自專案檔案的行出現 `L`、`u`、`U` 或 `u8` 前綴常值（CBMC 的解碼與 clang 不同）時也是 `TOOL_ERROR`（inductive 關卡也一樣）。
+  每個可編輯原始檔還會以編譯關卡的選項跑一次 `clang -E`：clang 與 `cbmc --preprocess` 依序進入的專案檔案不同
+  （CBMC 未收到的引入搜尋選項、header map、gcc 略過的標頭檔）時為 `TOOL_ERROR`。`compile.flags` 含強制引入
+  （`-include`、`-imacros` 等）時，通過的 `cbmc` / `inductive` 關卡改為 `INCONCLUSIVE`（`UNKNOWN`）。
+  快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
   vacuity 文字中的每個探針位置都要在同一檔案、行與標籤上被 CBMC 回報，否則為 vacuous（`UNKNOWN`）；
   宣告 `__CPROVER_` 名稱（例如名為 `__CPROVER_assert` 的參數）的程式為 `TOOL_ERROR`。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。

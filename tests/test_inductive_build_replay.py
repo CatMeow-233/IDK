@@ -20,7 +20,9 @@ from inductive_build_support import (
 from inductive_replay_support import GOTO_CC, NO_OUTPUT_FILE, OUTPUT_FLAG, START_ERROR, load_recording, mutated, replay_build
 
 from leanc.backends.cbmc.compile_flags import cbmc_preprocessor_macro_args
-from leanc.backends.cbmc.preprocess import CBMC_BANNER_PREFIX, NOT_UTF8_OUTPUT, PREPROCESSING_ERROR_MARKER, SILENT_PREPROCESSING_FAILURE
+from leanc.backends.cbmc.preprocess import (
+    CBMC_BANNER_PREFIX, NOT_UTF8_OUTPUT, PREFIXED_LITERAL_IN_TEXT, PREPROCESSING_ERROR_MARKER, SILENT_PREPROCESSING_FAILURE,
+)
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE
 from leanc.backends.inductive import BuildMode, build_inductive
 from leanc.backends.inductive.harness_calls import return_probe_label
@@ -281,6 +283,8 @@ def test_macro_named_clause_is_rejected(tmp_path):
         (HARNESS_PREPROCESS, SILENT_FAILURE, Outcome.ERROR, SILENT_PREPROCESSING_FAILURE),
         ("preprocess models inductive_models.c", SILENT_FAILURE, Outcome.ERROR, SILENT_PREPROCESSING_FAILURE),
         (EDITABLE_PREPROCESS, edit_stdout(lambda text: text + 'static const char tag[] = "\ufffd";\n'), Outcome.ERROR, NOT_UTF8_OUTPUT),
+        (EDITABLE_PREPROCESS, edit_stdout(lambda text: text + 'static const int tag[] = L"ab";\n'), Outcome.ERROR, PREFIXED_LITERAL_IN_TEXT),
+        (HARNESS_PREPROCESS, edit_stdout(lambda text: text + "static const unsigned long k = sizeof(u'a');\n"), Outcome.ERROR, PREFIXED_LITERAL_IN_TEXT),
         (EDITABLE_PREPROCESS, edit_stdout(lambda text: text.replace('"src/tally.c"', '"src/other.c"')), Outcome.ERROR, "no linemarker"),
         ("preprocess models inductive_models.c", set_fields(exit_code=2), Outcome.ERROR, "exit code 2"),
         ("verify compile trusted_1_harness", set_fields(exit_code=1, stderr="error: x"), Outcome.ERROR, "trusted unit"),

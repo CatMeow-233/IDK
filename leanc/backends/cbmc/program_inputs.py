@@ -7,7 +7,9 @@ from pathlib import Path
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
-from leanc.backends.cbmc.preprocess import CBMC_BANNER_PREFIX, PINNED_BUILD_TIME, output_problem, preprocess_argv, without_banner
+from leanc.backends.cbmc.preprocess import (
+    CBMC_BANNER_PREFIX, PINNED_BUILD_TIME, output_problem, prefixed_literal_problem, preprocess_argv, without_banner,
+)
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, reach_sites, vacuity_divergence
 from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
@@ -92,6 +94,9 @@ def _preprocessed(
         return ToolProblem(Outcome.ERROR, f"{what} did not start its output with a '{CBMC_BANNER_PREFIX}' line")
     if not has_linemarker_for(source, text):
         return ToolProblem(Outcome.ERROR, f"{what} printed no linemarker for {source} itself")
+    prefixed = prefixed_literal_problem(source, text)
+    if prefixed is not None:
+        return ToolProblem(Outcome.ERROR, f"{what} {prefixed}")
     return text
 
 
