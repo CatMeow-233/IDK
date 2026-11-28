@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
+from leanc.backends.cbmc.entered_files import compared_entries
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, PINNED_BUILD_TIME, output_problem, prefixed_literal_problem, preprocess_argv, without_banner,
@@ -16,7 +17,7 @@ from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
-from leanc.rules.preprocessor import entered_project_files, has_linemarker_for
+from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext
 
 __all__ = ["BUILD_SUBDIR", "PREPROCESSED_SUFFIX", "ProgramInputs", "cprover_declaration_problem", "prepare_inputs"]
@@ -127,7 +128,7 @@ def _entered_files_problem(
     clang_text = _clang_text(ctx, limits, source, invocations)
     if isinstance(clang_text, ToolProblem):
         return clang_text
-    by_clang, by_cbmc = entered_project_files(clang_text), entered_project_files(text)
+    by_clang, by_cbmc = compared_entries(ctx, clang_text), compared_entries(ctx, text)
     if by_clang == by_cbmc:
         return None
     first = _first_difference(by_clang, by_cbmc)

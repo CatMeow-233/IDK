@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from leanc.foundation.models import PolicyViolation
 from leanc.lang.c_lexer import CSource
 from leanc.rules.findings import Finding, to_violations
-from leanc.rules.preprocessor import AFTER_EXPANSION, entered_project_files, expanded_view
+from leanc.rules.preprocessor import AFTER_EXPANSION, entered_files, expanded_view
 
 __all__ = [
     "DIVERGENCE_CONSEQUENCE",
@@ -50,4 +50,5 @@ def expanded_prefix_violations(rels: Iterable[str], pp_output: str) -> list[Poli
 
 
 def verified_text_prefix_violations(source: str, pp_output: str) -> list[PolicyViolation]:
-    return expanded_prefix_violations(dict.fromkeys([source, *entered_project_files(pp_output)]), pp_output)
+    project = [entry.name for entry in entered_files(pp_output) if not entry.system]
+    return expanded_prefix_violations(dict.fromkeys([source, *project]), pp_output)

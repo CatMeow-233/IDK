@@ -101,3 +101,9 @@ def test_a_literal_pasted_in_the_harness_is_an_error_for_cbmc(needs_cbmc, tmp_pa
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert PREFIXED_LITERAL_IN_TEXT in result.summary and "harness/h.c:2" in result.summary
+
+
+def test_the_verified_text_scan_reads_headers_entered_by_absolute_path():
+    text = '# 0 "harness/h.c"\n# 1 "/proc/self/cwd/include/tag.h" 1\nstatic const int TAG[] = L"ab";\n# 2 "harness/h.c" 2\n'
+    found = verified_text_prefix_violations("harness/h.c", text)
+    assert [(v.file, v.line) for v in found] == [("/proc/self/cwd/include/tag.h", 1)]
