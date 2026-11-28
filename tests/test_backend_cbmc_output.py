@@ -4,7 +4,7 @@ import json
 import stat
 from pathlib import Path
 
-from cbmc_replay_support import DIVERGENCE_PREPROCESS_RUNS, FRONTEND_PASSTHROUGH, SYMBOL_TABLE_RUNS, VACUITY_RUN_TEST
+from cbmc_replay_support import CLANG_PREPROCESS_RUNS, DIVERGENCE_PREPROCESS_RUNS, FRONTEND_PASSTHROUGH, SYMBOL_TABLE_RUNS, VACUITY_RUN_TEST
 from cbmc_support import FIX, _fake_tools, make_cbmc_project
 
 from leanc.backends.cbmc import (
@@ -135,7 +135,7 @@ def test_vacuity_run_timeout_is_timeout(tmp_path):
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT and res.status is Status.TIMEOUT
     assert "vacuity run" in res.summary and "timed out" in res.summary
-    assert [i.timed_out for i in res.invocations] == [False] * (DIVERGENCE_PREPROCESS_RUNS + 1 + SYMBOL_TABLE_RUNS) + [True]
+    assert [i.timed_out for i in res.invocations] == [False] * (DIVERGENCE_PREPROCESS_RUNS + CLANG_PREPROCESS_RUNS + 1 + SYMBOL_TABLE_RUNS) + [True]
     assert res.details["vacuity"]["status"] == "skipped"
 
 

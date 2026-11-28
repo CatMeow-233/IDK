@@ -212,7 +212,7 @@ def test_ndebug_in_flags_cannot_disable_harness_assertions(tmp_path, needs_cbmc)
                                function="arr_get")
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.PASS, res.summary
-    assert not any("NDEBUG" in arg for invocation in res.invocations for arg in invocation.argv)
+    assert not any("NDEBUG" in arg for invocation in res.invocations if invocation.tool == "cbmc" for arg in invocation.argv)
     assert any("would disable harness assertions: -DNDEBUG" in a for a in res.details["assumptions"])
 
 

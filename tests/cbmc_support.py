@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import stat
 from pathlib import Path
 
 from leanc.specs.model import Spec
@@ -8,6 +9,8 @@ from leanc.toolchain.context import BackendContext, make_context
 from leanc.toolchain.environment import Toolchain
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "cbmc"
+PASSTHROUGH_CLANG = '#!/bin/sh\nfor a in "$@"; do last="$a"; done\necho "# 1 \\"$last\\""\ncat "$last"\n'
+EXECUTABLE = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 
 FUNCTIONS = {
     "arr_get": "int arr_get(const int *arr, size_t len, size_t idx, int *out)",
@@ -50,5 +53,15 @@ def make_cbmc_project(
     return make_context(spec, root, tmp_path / "run")
 
 
+def passthrough_clang(ctx: BackendContext) -> str:
+    path = ctx.run_dir / "fake-clang" / "clang"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(PASSTHROUGH_CLANG)
+    path.chmod(path.stat().st_mode | EXECUTABLE)
+    return str(path)
+
+
 def _fake_tools(ctx: BackendContext, cbmc: str | None = "/opt/cbmc/bin/cbmc") -> None:
-    ctx.tools = Toolchain(clang=None, cbmc=cbmc, clang_version=None, cbmc_version="5.95.1 (cbmc-5.95.1)" if cbmc else None)
+    ctx.tools = Toolchain(
+        clang=passthrough_clang(ctx), cbmc=cbmc, clang_version=None, cbmc_version="5.95.1 (cbmc-5.95.1)" if cbmc else None
+    )

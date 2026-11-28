@@ -80,7 +80,7 @@ def test_every_example_harness_preprocesses_to_the_same_program_in_both_builds(t
     invocations = []
     inputs = prepare_inputs(ctx, cbmc_limits(ctx), invocations, with_vacuity=True)
     assert isinstance(inputs, ProgramInputs), inputs.summary
-    assert len(invocations) == 2 * (len(spec.sources.editable) + 1)
+    assert len(invocations) == 2 * (len(spec.sources.editable) + 1) + len(spec.sources.editable)
     assert inputs.sites and all(site.origin is not None for site in inputs.sites)
     if spec.inductive is not None:
         verify, vacuity = (_preprocessed_harness(ctx, spec.inductive.harness, mode) for mode in (False, True))

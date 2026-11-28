@@ -4,7 +4,7 @@ import dataclasses
 import json
 import re
 
-from cbmc_replay_support import DIVERGENCE_PREPROCESS_RUNS, SYMBOL_TABLE_RUNS, checking_runs
+from cbmc_replay_support import CLANG_PREPROCESS_RUNS, DIVERGENCE_PREPROCESS_RUNS, SYMBOL_TABLE_RUNS, checking_runs
 from cbmc_support import _fake_tools, make_cbmc_project
 
 from leanc.backends.cbmc import execution as cbmc_execution
@@ -47,9 +47,9 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         raw = ctx.raw_dir / f"cbmc-{mode}.json"
         assert raw.is_file()
         json.loads(raw.read_text())
-    assert [i.tool for i in res.invocations] == ["cbmc"] * (2 + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS)
-    assert ["--preprocess" in i.argv for i in res.invocations] == [*[True] * DIVERGENCE_PREPROCESS_RUNS, False, False, False]
-    assert ["--show-symbol-table" in i.argv for i in res.invocations] == [False] * (DIVERGENCE_PREPROCESS_RUNS + 1) + [True, False]
+    assert [i.tool for i in res.invocations] == ["cbmc", "clang"] + ["cbmc"] * (1 + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS)
+    assert ["--preprocess" in i.argv for i in res.invocations] == [True, False, *[True] * (DIVERGENCE_PREPROCESS_RUNS - 1), False, False, False]
+    assert ["--show-symbol-table" in i.argv for i in res.invocations] == [False] * (DIVERGENCE_PREPROCESS_RUNS + 2) + [True, False]
     assert all(i.exit_code is not None and i.stdout_path for i in res.invocations)
     assert res.invocations[0].sandbox == ctx.sandbox.kind
     text = " ".join(d["assumptions"])
@@ -295,7 +295,7 @@ def test_coverage_details(tmp_path, needs_cbmc):
     assert set(res.details["argv"]) == {"verify", "vacuity", "coverage"}
     assert "--cover" in res.details["argv"]["coverage"]
     assert (ctx.raw_dir / "cbmc-coverage.json").is_file()
-    assert len(res.invocations) == 3 + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS
+    assert len(res.invocations) == 3 + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + CLANG_PREPROCESS_RUNS
 
 
 def test_coverage_reveals_branch_the_harness_never_takes(tmp_path, needs_cbmc):
