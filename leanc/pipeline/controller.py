@@ -37,6 +37,7 @@ from leanc.toolchain.context import (
     make_context,
     new_run_id,
     snapshot_hashes,
+    stamp_snapshot,
 )
 from leanc.toolchain.environment import environment_info
 
@@ -229,6 +230,7 @@ def _write_candidate_into_snapshot(spec: Spec, ctx: BackendContext, candidate: d
         dest = ctx.snapshot_dir / norm
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(content, encoding="utf-8")
+    stamp_snapshot(spec, ctx.snapshot_dir)
 
 
 def _approval_stage(spec: Spec, approval: ApprovalCheck, duration_s: float) -> StageResult:
