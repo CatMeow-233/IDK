@@ -40,6 +40,10 @@ CLANG_TOOL = "clang"
 ENTERED_FILES_RULE_ID = "entered-files"
 MAX_LISTED_ENTERED_FILES = 5
 NOTHING_ENTERED = "nothing"
+ALIASED_ENTRY_CONSEQUENCE = (
+    "through /proc or /dev, a path that names another file for the tool than for Lean C, so the files the two "
+    "preprocessors enter cannot be compared; no verdict is possible"
+)
 ENTERED_FILES_CONSEQUENCE = (
     "so CBMC would check other header text than clang compiles (an include-search or forced-include option of "
     "compile.flags CBMC does not apply, a header map, a module map, or a file gcc skips as a #pragma once twin); "
@@ -130,7 +134,12 @@ def _entered_files_problem(
     clang_text = _clang_text(ctx, limits, source, invocations)
     if isinstance(clang_text, ToolProblem):
         return clang_text
-    by_clang, by_cbmc = compared_entries(ctx, clang_text), compared_entries(ctx, text)
+    clang_entries, cbmc_entries = compared_entries(ctx, clang_text), compared_entries(ctx, text)
+    aliased = list(dict.fromkeys([*clang_entries.aliased, *cbmc_entries.aliased]))
+    if aliased:
+        summary = f"clang -E or cbmc --preprocess of {source} enters {_shown(aliased)} {ALIASED_ENTRY_CONSEQUENCE}"
+        return ToolProblem(Outcome.ERROR, summary, [_entered_files_diagnostic(source, summary)])
+    by_clang, by_cbmc = list(clang_entries.files), list(cbmc_entries.files)
     if by_clang == by_cbmc:
         return None
     first = _first_difference(by_clang, by_cbmc)
@@ -138,10 +147,11 @@ def _entered_files_problem(
         f"clang -E and cbmc --preprocess of {source} enter different project files from entry {first + 1} "
         f"(clang: {_shown(by_clang[first:])}; cbmc: {_shown(by_cbmc[first:])}), {ENTERED_FILES_CONSEQUENCE}"
     )
-    diagnostic = Diagnostic(
-        tool=TOOL, rule_id=ENTERED_FILES_RULE_ID, severity="error", message=summary, location=Location(file=source)
-    )
-    return ToolProblem(Outcome.ERROR, summary, [diagnostic])
+    return ToolProblem(Outcome.ERROR, summary, [_entered_files_diagnostic(source, summary)])
+
+
+def _entered_files_diagnostic(source: str, summary: str) -> Diagnostic:
+    return Diagnostic(tool=TOOL, rule_id=ENTERED_FILES_RULE_ID, severity="error", message=summary, location=Location(file=source))
 
 
 def _divergence_problem(role: str, source: str, divergence: Divergence) -> ToolProblem:

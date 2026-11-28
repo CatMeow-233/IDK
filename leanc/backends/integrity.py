@@ -39,7 +39,6 @@ from leanc.rules.cpp_rules import (
     defines_target, header_facts,
 )
 from leanc.rules.findings import dedupe_key, unique_id, violation
-from leanc.rules.literal_prefixes import protected_file_violations
 from leanc.rules.predefined_macros import MacroDefinition, divergent_macro_use_violations, parse_predefined_macros
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.rules.source import source_violations
@@ -423,15 +422,6 @@ class _CIntegrityGate(_IntegrityGate):
     def load_headers(self) -> None:
         super().load_headers()
         self.header_identifiers = c_header_facts(self.headers).idents
-        for rel in self.gcc_read_protected_files():
-            path = self.snapshot / rel
-            if path.is_file():
-                self.violations += protected_file_violations(rel, path.read_text(encoding="utf-8", errors="replace"))
-
-    def gcc_read_protected_files(self) -> list[str]:
-        harnesses = [self.spec.verification.harness] if self.spec.verification else []
-        inductive = [self.spec.inductive.harness] if self.spec.inductive is not None else []
-        return list(dict.fromkeys([*self.spec.sources.headers, *harnesses, *inductive]))
 
     def lex(self, text: str) -> CSource:
         return CSource(text)
@@ -440,7 +430,8 @@ class _CIntegrityGate(_IntegrityGate):
         return source_violations(self.spec, rel, text, headers=self.headers)
 
     def preprocessed_violations(self, rel: str, preprocessed: str) -> list[PolicyViolation]:
-        return preprocessed_violations(rel, preprocessed, tuple(self.spec.sources.headers))
+        prefixes = bool(gcc_preprocessed_verifiers(self.spec))
+        return preprocessed_violations(rel, preprocessed, tuple(self.spec.sources.headers), prefixes=prefixes)
 
     def collect_symbols(self, rel: str, real_object: str, checked: _CheckedFile) -> None:
         if not self.nm:

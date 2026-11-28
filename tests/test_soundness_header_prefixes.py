@@ -10,7 +10,9 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.preprocess import PREFIXED_LITERAL_IN_TEXT
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.c_rules import preprocessed_violations
-from leanc.rules.literal_prefixes import protected_file_violations, verified_text_prefix_violations
+from leanc.backends.verifier_macros import VERIFIER_PREPROCESSORS
+from leanc.rules.literal_prefixes import verified_text_prefix_violations
+from leanc.specs.model import GCC_PREPROCESSED_GATES
 
 DIVERGENCE_RULE = "TOOL_DIVERGENCE"
 HEADER = "include/safe_array.h"
@@ -33,10 +35,8 @@ VERIFIED_TEXT = "\n".join([
     '# 3 "harness/h.c" 2',
     "static const unsigned long K = sizeof(u'a');",
 ])
-HARNESS = "harness/safe_array_get_harness.c"
 DRIVER = "tests/test_safe_array_get.c"
 PREFIXED_OBJECT = 'const int TAG[] = L"ab";\n'
-LISTED_INC = "include/tag.inc"
 PASTED_HARNESS_LITERAL = '#define LEANC_WIDEN(s) L ## s\nstatic const int leanc_wide[] = LEANC_WIDEN("ab");\n'
 
 
@@ -64,34 +64,32 @@ def test_header_lines_are_read_only_for_listed_headers():
     assert (only.rule, only.file, only.line) == (DIVERGENCE_RULE, "include/h.h", 1)
 
 
-def test_header_text_rule_ignores_comments_strings_and_dead_branches():
-    assert protected_file_violations(HEADER, HEADER_INERT) == []
-    assert [v.rule for v in protected_file_violations(HEADER, HEADER_OBJECT)] == [DIVERGENCE_RULE]
-
-
-def test_prefixed_literal_in_the_harness_fails_integrity(example_copy, needs_clang, tmp_path):
-    shipped = (EXAMPLES / EXAMPLE / HARNESS).read_text()
-    result = integrity_gate(example_copy, tmp_path, extra_files={HARNESS: PREFIXED_OBJECT + shipped})
-    assert result.outcome is Outcome.FAIL, result.summary
-    assert {d.location.file for d in by_rule(result, DIVERGENCE_RULE)} == {HARNESS}
-
-
 def test_the_clang_only_test_driver_may_hold_prefixed_literals(example_copy, needs_clang, tmp_path):
     shipped = (EXAMPLES / EXAMPLE / DRIVER).read_text()
     result = integrity_gate(example_copy, tmp_path, extra_files={DRIVER: PREFIXED_OBJECT + shipped})
     assert by_rule(result, DIVERGENCE_RULE) == []
 
 
-def test_listed_header_of_any_suffix_is_scanned(example_copy, needs_clang, tmp_path):
-    edits = {"headers: [include/safe_array.h]": f"headers: [include/safe_array.h, {LISTED_INC}]"}
-    result = integrity_gate(example_copy, tmp_path, spec_edits=edits, extra_files={LISTED_INC: PREFIXED_OBJECT})
-    assert result.outcome is Outcome.FAIL, result.summary
-    assert {d.location.file for d in by_rule(result, DIVERGENCE_RULE)} == {LISTED_INC}
+def test_the_verified_text_scan_reads_every_line_whatever_its_origin():
+    found = verified_text_prefix_violations(VERIFIED_TEXT)
+    assert sorted((v.file, v.line) for v in found) == [("/usr/include/wchar.h", 1), ("harness/h.c", 3), ("include/tag.h", 1)]
 
 
-def test_the_verified_text_scan_reads_project_lines_only():
-    found = verified_text_prefix_violations("harness/h.c", VERIFIED_TEXT)
-    assert sorted((v.file, v.line) for v in found) == [("harness/h.c", 3), ("include/tag.h", 1)]
+def test_a_line_directive_or_a_system_flag_does_not_hide_a_literal():
+    moved = '# 0 "harness/h.c"\n# 1 "include/tag.h" 1\n# 1 "safe_array_tag.def"\nstatic const int TAG[] = L"ab";\n'
+    flagged = '# 0 "harness/h.c"\n# 1 "include/tag.h" 1 3\nstatic const int TAG[] = L"ab";\n'
+    assert [(v.file, v.line) for v in verified_text_prefix_violations(moved)] == [("safe_array_tag.def", 1)]
+    assert [(v.file, v.line) for v in verified_text_prefix_violations(flagged)] == [("include/tag.h", 1)]
+
+
+def test_the_prefix_rule_binds_only_specs_with_a_gcc_based_verifier(example_copy, needs_clang, tmp_path):
+    edits = {"gates: [compile, static_analysis, sanitizer, cbmc]": "gates: [compile, static_analysis, sanitizer]"}
+    result = integrity_gate(example_copy, tmp_path, spec_edits=edits, extra_files={HEADER: shipped_header_with(HEADER_OBJECT)})
+    assert by_rule(result, DIVERGENCE_RULE) == []
+
+
+def test_the_gcc_preprocessed_gates_are_the_verifier_preprocessors():
+    assert GCC_PREPROCESSED_GATES == {preprocessor.gate for preprocessor in VERIFIER_PREPROCESSORS}
 
 
 def test_a_literal_pasted_in_the_harness_is_an_error_for_cbmc(needs_cbmc, tmp_path: Path):
@@ -105,5 +103,5 @@ def test_a_literal_pasted_in_the_harness_is_an_error_for_cbmc(needs_cbmc, tmp_pa
 
 def test_the_verified_text_scan_reads_headers_entered_by_absolute_path():
     text = '# 0 "harness/h.c"\n# 1 "/proc/self/cwd/include/tag.h" 1\nstatic const int TAG[] = L"ab";\n# 2 "harness/h.c" 2\n'
-    found = verified_text_prefix_violations("harness/h.c", text)
+    found = verified_text_prefix_violations(text)
     assert [(v.file, v.line) for v in found] == [("/proc/self/cwd/include/tag.h", 1)]

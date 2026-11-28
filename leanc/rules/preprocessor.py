@@ -30,6 +30,7 @@ __all__ = [
     "has_linemarker_for",
     "identifiers",
     "include_path_problem",
+    "line_origins",
     "included_header",
     "irregular_directive_findings",
     "is_irregular",
@@ -311,7 +312,7 @@ def _entered_file(line: str) -> EnteredFile | None:
     flags = marker.group(2).split() if marker is not None else []
     if marker is None or flags[:1] != [ENTER_FILE_FLAG]:
         return None
-    name = _norm_linemarker(_unescaped_linemarker_file(marker.group(1)))
+    name = _unescaped_linemarker_file(marker.group(1))
     if name.startswith(PSEUDO_FILE_OPEN):
         return None
     return EnteredFile(name, SYSTEM_HEADER_FLAG in flags[1:])
@@ -319,6 +320,16 @@ def _entered_file(line: str) -> EnteredFile | None:
 
 def entered_files(pp_output: str) -> list[EnteredFile]:
     return [entry for entry in map(_entered_file, pp_output.split("\n")) if entry is not None]
+
+
+def line_origins(pp_output: str) -> list[Linemarker]:
+    origins: list[Linemarker] = []
+    current = Linemarker(0, "")
+    for line in pp_output.split("\n"):
+        marker = linemarker(line)
+        origins.append(marker or current)
+        current = Linemarker(marker.line, marker.file) if marker is not None else Linemarker(current.line + 1, current.file)
+    return origins
 
 
 def expanded_view(rel: str, pp_output: str) -> tuple[str, list[int]]:

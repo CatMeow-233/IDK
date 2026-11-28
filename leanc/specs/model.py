@@ -46,6 +46,7 @@ MANDATORY_CHECKS: tuple[str, ...] = (
 GateName = Literal["compile", "static_analysis", "sanitizer", "cbmc", "inductive", "wp", "lean"]
 DEFAULT_V1_GATES: tuple[str, ...] = ("compile", "static_analysis", "sanitizer", "cbmc")
 INDUCTIVE_GATE: str = "inductive"
+GCC_PREPROCESSED_GATES: frozenset[str] = frozenset({"cbmc", "wp"})
 OPT_IN_V2_GATES: tuple[str, ...] = ("wp", "lean")
 GATE_ORDER: tuple[str, ...] = DEFAULT_V1_GATES + (INDUCTIVE_GATE,) + OPT_IN_V2_GATES
 C_SUFFIXES = (".c",)

@@ -70,7 +70,7 @@ def output_problem(stdout: str, stderr: str) -> str | None:
 
 
 def prefixed_literal_problem(source: str, text: str) -> str | None:
-    found = verified_text_prefix_violations(source, text)
+    found = verified_text_prefix_violations(text)
     if not found:
         return None
     shown = ", ".join(f"{item.file}:{item.line}" for item in found[:MAX_LISTED_LITERALS])

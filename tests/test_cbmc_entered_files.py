@@ -7,8 +7,8 @@ import pytest
 from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.entered_files import compared_entries
-from leanc.backends.cbmc.program_inputs import ENTERED_FILES_CONSEQUENCE, ENTERED_FILES_RULE_ID
+from leanc.backends.cbmc.entered_files import ComparedEntries, compared_entries
+from leanc.backends.cbmc.program_inputs import ALIASED_ENTRY_CONSEQUENCE, ENTERED_FILES_CONSEQUENCE, ENTERED_FILES_RULE_ID
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.preprocessor import EnteredFile, entered_files
 from leanc.specs.model import Spec
@@ -18,6 +18,7 @@ EDITABLE = "src/impl.c"
 SKEW_HEADERS = {"include/a/skew.h": "#define LEANC_SKEW 0\n", "include/b/skew.h": "#define LEANC_SKEW 1\n"}
 SKEW_INCLUDE = '#include "skew.h"\n'
 QUOTE_DIR_FLAG = "-iquoteinclude/b"
+PARENT_CLIMB = "../" * 40
 PROC_QUOTE_FLAGS = ["-I/proc/self/cwd/include/a", "-iquote/proc/self/cwd/include/b"]
 PREPROCESSED = "\n".join([
     '# 1 "src/impl.c"',
@@ -37,7 +38,7 @@ PREPROCESSED = "\n".join([
 def test_entered_files_keep_every_named_entry_in_order_with_its_system_flag():
     assert entered_files(PREPROCESSED) == [
         EnteredFile("/usr/include/stdint.h", True),
-        EnteredFile("include/b/skew.h", False),
+        EnteredFile("./include/a/../b/skew.h", False),
         EnteredFile('include/esc"aped.h', False),
         EnteredFile("include/system_like.h", True),
         EnteredFile("C:/abs/win.h", False),
@@ -52,18 +53,26 @@ def _resolution_context(tmp_path: Path) -> SimpleNamespace:
     return SimpleNamespace(project_root=root, run_dir=run, snapshot_dir=run / "snapshot")
 
 
-def test_entries_are_resolved_as_the_tools_saw_them(tmp_path):
+def test_entries_are_resolved_from_the_snapshot_and_compared_once(tmp_path):
     ctx = _resolution_context(tmp_path)
     build = ctx.run_dir.resolve() / "build" / "x.h"
     text = "\n".join([
-        '# 1 "/proc/self/cwd/include/a.h" 1',
-        '# 1 "/proc/thread-self/cwd/include/../include/b.h" 1 3',
+        '# 1 "include/../include/a.h" 1',
+        '# 1 "./include/b.h" 1 3',
         '# 1 "/usr/include/stdio.h" 1 3 4',
         '# 1 "/usr/include/plain.h" 1',
         f'# 1 "{build}" 1 3',
-        '# 1 "include/c.h" 1 3',
+        '# 1 "include/a.h" 1',
     ])
-    assert compared_entries(ctx, text) == ["include/a.h", "include/b.h", "/usr/include/plain.h", str(build), "include/c.h"]
+    assert compared_entries(ctx, text) == ComparedEntries(
+        ("include/a.h", "include/b.h", "/usr/include/plain.h", str(build)), ()
+    )
+
+
+@pytest.mark.parametrize("name", ["/proc/self/cwd/include/a.h", "/proc/1/cwd/include/a.h", "/dev/fd/3", PARENT_CLIMB + "proc/self/cwd/a.h"])
+def test_entries_through_proc_or_dev_cannot_be_compared(tmp_path, name):
+    entries = compared_entries(_resolution_context(tmp_path), f'# 1 "{name}" 1 3')
+    assert entries == ComparedEntries((), (name,))
 
 
 def _skew_project(tmp_path: Path, flags: list[str]) -> BackendContext:
@@ -99,4 +108,4 @@ def test_the_same_headers_without_the_quote_directory_pass(tmp_path):
 def test_absolute_paths_through_the_working_directory_are_compared(tmp_path):
     result = run_cbmc(_skew_project(tmp_path, PROC_QUOTE_FLAGS))
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
-    assert "(clang: include/b/skew.h, include/cbmc_fx.h; cbmc: include/a/skew.h, include/cbmc_fx.h)" in result.summary
+    assert ALIASED_ENTRY_CONSEQUENCE in result.summary and "/proc/self/cwd/include/b/skew.h" in result.summary

@@ -26,7 +26,9 @@ from leanc.rules.findings import (
     to_violations,
     violation,
 )
-from leanc.rules.literal_prefixes import DIVERGENCE_CONSEQUENCE, encoding_prefix_findings, expanded_prefix_violations
+from leanc.rules.literal_prefixes import (
+    DIVERGENCE_CONSEQUENCE, encoding_prefix_findings, expanded_prefix_violations, gcc_preprocessed,
+)
 from leanc.rules.preprocessor import (
     AFTER_EXPANSION,
     C_HEADER_SUFFIX,
@@ -329,7 +331,7 @@ def token_findings(src: CSource, where: str = "") -> list[Finding]:
     return out
 
 
-def _lexical_divergence_findings(src: CSource) -> list[Finding]:
+def _lexical_divergence_findings(src: CSource, prefixes: bool) -> list[Finding]:
     trigraphs = [
         Finding("TRIGRAPH", f"trigraph '{use.group()}' is not allowed: {DIVERGENCE_CONSEQUENCE}", use.start())
         for use in _TRIGRAPH_RE.finditer(src.text)
@@ -338,7 +340,7 @@ def _lexical_divergence_findings(src: CSource) -> list[Finding]:
         Finding("TOOL_DIVERGENCE", f"'{use.group()}' is {_RAW_STRING_MEANING}: {DIVERGENCE_CONSEQUENCE}", use.start())
         for use in _RAW_STRING_PREFIX_RE.finditer(src.code)
     ]
-    return trigraphs + raw_strings + encoding_prefix_findings(src)
+    return trigraphs + raw_strings + (encoding_prefix_findings(src) if prefixes else [])
 
 
 def _include_problem(spec: Spec, name: str, quoted: bool) -> str | None:
@@ -427,7 +429,7 @@ def c_source_violations(
     found = [
         *_directive_findings(spec, src, header_macros, header_idents),
         *pragma_operator_findings(src),
-        *_lexical_divergence_findings(src),
+        *_lexical_divergence_findings(src, gcc_preprocessed(spec)),
         *token_findings(src),
         *_predefined_macro_use_findings(src),
         *_forbidden_function_findings(src),
@@ -436,15 +438,18 @@ def c_source_violations(
     return to_violations(src, rel, found)
 
 
-def preprocessed_violations(rel: str, pp_output: str, headers: tuple[str, ...] = ()) -> list[PolicyViolation]:
+def preprocessed_violations(
+    rel: str, pp_output: str, headers: tuple[str, ...] = (), *, prefixes: bool = True
+) -> list[PolicyViolation]:
     text, origin = expanded_view(rel, pp_output)
     src = CSource(text)
     found = [
         *token_findings(src, AFTER_EXPANSION),
         *expanded_pragma_findings(src),
-        *encoding_prefix_findings(src, AFTER_EXPANSION),
+        *(encoding_prefix_findings(src, AFTER_EXPANSION) if prefixes else []),
     ]
-    return to_violations(src, rel, found, origin) + expanded_prefix_violations(headers, pp_output)
+    in_headers = expanded_prefix_violations(headers, pp_output) if prefixes else []
+    return to_violations(src, rel, found, origin) + in_headers
 
 
 def _is_nm_symbol_line(line: str, fields: list[str]) -> bool:
