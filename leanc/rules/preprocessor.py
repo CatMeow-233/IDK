@@ -23,6 +23,7 @@ __all__ = [
     "defined_macro",
     "defined_macro_names",
     "divergent_macro_findings",
+    "entered_project_files",
     "expanded_pragma_findings",
     "expanded_view",
     "has_linemarker_for",
@@ -68,6 +69,9 @@ _PLAIN_STRING_ARGUMENT_RE = re.compile(r'\(\s*"((?:[^"\\\n]|\\.)*)"\s*\)')
 _TOOL_SPECIFIC_IDENT_RE = re.compile(r"\b(__\w+|_[A-Z]\w*|LEANC_\w*|NDEBUG)\b")
 _IDENTIFIER_RE = re.compile(r"\b[A-Za-z_]\w*\b")
 _LINEMARKER_RE = re.compile(r'^#\s*(\d+)\s+"((?:[^"\\]|\\.)*)"')
+_ENTERING_LINEMARKER_RE = re.compile(r'^#\s*\d+\s+"((?:[^"\\]|\\.)*)"((?:[ \t]+\d+)*)[ \t]*$')
+ENTER_FILE_FLAG = "1"
+PSEUDO_FILE_OPEN = "<"
 _LINEMARKER_ESCAPE_RE = re.compile(r'\\(\\|"|t|n|[0-7]{3})')
 _LINEMARKER_SIMPLE_ESCAPES = {"\\": b"\\", '"': b'"', "t": b"\t", "n": b"\n"}
 OCTAL_BASE = 8
@@ -293,6 +297,20 @@ def has_linemarker_for(rel: str, pp_output: str) -> bool:
         if marker is not None and _norm_linemarker(marker.file) == expected:
             return True
     return False
+
+
+def _entered_file(line: str) -> str | None:
+    marker = _ENTERING_LINEMARKER_RE.match(line)
+    if marker is None or marker.group(2).split()[:1] != [ENTER_FILE_FLAG]:
+        return None
+    name = _norm_linemarker(_unescaped_linemarker_file(marker.group(1)))
+    if name.startswith(PSEUDO_FILE_OPEN) or posixpath.isabs(name) or _DRIVE_LETTER_RE.match(name):
+        return None
+    return name
+
+
+def entered_project_files(pp_output: str) -> list[str]:
+    return [name for name in map(_entered_file, pp_output.split("\n")) if name is not None]
 
 
 def expanded_view(rel: str, pp_output: str) -> tuple[str, list[int]]:

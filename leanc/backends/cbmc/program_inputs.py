@@ -10,10 +10,11 @@ from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_ru
 from leanc.backends.cbmc.preprocess import CBMC_BANNER_PREFIX, PINNED_BUILD_TIME, output_problem, preprocess_argv, without_banner
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, reach_sites, vacuity_divergence
+from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
-from leanc.rules.preprocessor import has_linemarker_for
+from leanc.rules.preprocessor import entered_project_files, has_linemarker_for
 from leanc.toolchain.context import BackendContext
 
 __all__ = ["BUILD_SUBDIR", "PREPROCESSED_SUFFIX", "ProgramInputs", "cprover_declaration_problem", "prepare_inputs"]
@@ -30,6 +31,15 @@ HARNESS_ROLE = "harness"
 SYMBOL_TABLE_LOG = "symbol table"
 CPROVER_DECLARATION_RULE_ID = "cprover-declaration"
 MAX_LISTED_DECLARATIONS = 5
+CLANG_TOOL = "clang"
+ENTERED_FILES_RULE_ID = "entered-files"
+MAX_LISTED_ENTERED_FILES = 5
+NOTHING_ENTERED = "nothing"
+ENTERED_FILES_CONSEQUENCE = (
+    "so CBMC would check other header text than clang compiles (an include-search or forced-include option of "
+    "compile.flags CBMC does not apply, a header map, a module map, or a file gcc skips as a #pragma once twin); "
+    "no verdict is possible"
+)
 
 
 @dataclass(frozen=True)
@@ -85,6 +95,47 @@ def _preprocessed(
     return text
 
 
+def _clang_text(ctx: BackendContext, limits: Limits, source: str, invocations: list[ToolInvocation]) -> str | ToolProblem:
+    clang = ctx.tools.clang
+    if not clang:
+        return ToolProblem(Outcome.ERROR, f"clang is not available to compare the project files {source} enters")
+    proc = ctx.run(clang_preprocess_argv(clang, ctx, source), limits=limits, cwd=snapshot_cwd(ctx))
+    invocations.append(proc.to_invocation(CLANG_TOOL, ctx.run_dir, ctx.log_name(STAGE, f"clang preprocess {source}")))
+    problem = auxiliary_run_problem(f"clang -E of {source}", proc, limits)
+    return problem if problem is not None else proc.stdout
+
+
+def _shown(files: list[str]) -> str:
+    listed = ", ".join(files[:MAX_LISTED_ENTERED_FILES])
+    more = f" (+{len(files) - MAX_LISTED_ENTERED_FILES} more)" if len(files) > MAX_LISTED_ENTERED_FILES else ""
+    return listed + more if files else NOTHING_ENTERED
+
+
+def _first_difference(by_clang: list[str], by_cbmc: list[str]) -> int:
+    pairs = zip(by_clang, by_cbmc)
+    return next((index for index, (left, right) in enumerate(pairs) if left != right), min(len(by_clang), len(by_cbmc)))
+
+
+def _entered_files_problem(
+    ctx: BackendContext, limits: Limits, source: str, text: str, invocations: list[ToolInvocation]
+) -> ToolProblem | None:
+    clang_text = _clang_text(ctx, limits, source, invocations)
+    if isinstance(clang_text, ToolProblem):
+        return clang_text
+    by_clang, by_cbmc = entered_project_files(clang_text), entered_project_files(text)
+    if by_clang == by_cbmc:
+        return None
+    first = _first_difference(by_clang, by_cbmc)
+    summary = (
+        f"clang -E and cbmc --preprocess of {source} enter different project files from entry {first + 1} "
+        f"(clang: {_shown(by_clang[first:])}; cbmc: {_shown(by_cbmc[first:])}), {ENTERED_FILES_CONSEQUENCE}"
+    )
+    diagnostic = Diagnostic(
+        tool=TOOL, rule_id=ENTERED_FILES_RULE_ID, severity="error", message=summary, location=Location(file=source)
+    )
+    return ToolProblem(Outcome.ERROR, summary, [diagnostic])
+
+
 def _divergence_problem(role: str, source: str, divergence: Divergence) -> ToolProblem:
     location = Location(file=divergence.origin.file, line=divergence.origin.line) if divergence.origin else Location(file=source)
     summary = f"the {role} {source} {DIVERGENCE_RULE}: {divergence.describe()}"
@@ -111,6 +162,9 @@ def _unit(
     verify = _preprocessed(ctx, limits, source, False, invocations)
     if isinstance(verify, ToolProblem):
         return verify
+    entered = _entered_files_problem(ctx, limits, source, verify, invocations) if role == EDITABLE_ROLE else None
+    if entered is not None:
+        return entered
     if not with_vacuity:
         return _Unit(role, source, target, verify, None)
     vacuity = _preprocessed(ctx, limits, source, True, invocations)

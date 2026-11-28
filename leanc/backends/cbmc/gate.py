@@ -22,6 +22,7 @@ from leanc.backends.cbmc.bodiless import (
 )
 from leanc.backends.cbmc.compile_flags import (
     CompileFlagTranslation,
+    forced_include_reasons,
     platform_architecture,
 )
 from leanc.backends.cbmc.coverage import coverage_by_file
@@ -486,7 +487,7 @@ def _model_gap_reasons(gate: _Gate, split: ViolationSplit) -> list[str]:
     reasons = [unmodelled_reason(unmodelled, split.dependent)] if unmodelled else []
     if gate.undeclared_functions:
         reasons.append(undeclared_reason(gate.undeclared_functions))
-    return reasons
+    return reasons + forced_include_reasons(gate.compile_options)
 
 
 def _pass_summary(gate: _Gate, tally: PropertyTally) -> str:

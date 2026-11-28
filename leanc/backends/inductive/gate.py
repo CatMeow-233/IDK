@@ -5,6 +5,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from leanc.backends.cbmc.argv import compile_translation
+from leanc.backends.cbmc.compile_flags import forced_include_reasons
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
 from leanc.backends.inductive.checks import (
@@ -182,6 +184,8 @@ class _Gate:
         return None
 
     def verdict(self) -> StageResult:
+        forced = forced_include_reasons(compile_translation(self.ctx.spec))
+        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, reason) for reason in forced]
         if self.findings:
             return self.finish(Outcome.INCONCLUSIVE, INCONCLUSIVE_HEAD + findings_summary(self.findings))
         return self.finish(Outcome.PASS, self.pass_summary())

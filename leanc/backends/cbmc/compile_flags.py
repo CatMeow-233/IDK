@@ -10,6 +10,7 @@ from leanc.specs.compile_options import (
     SIGNED_CHAR_ARCHITECTURES,
     CharSignedness,
     has_no_semantic_effect,
+    is_forced_include_option,
 )
 from leanc.specs.model import CompileConfig
 
@@ -176,6 +177,7 @@ class CompileFlagTranslation:
     semantic_args: tuple[str, ...]
     dropped_defines: tuple[str, ...]
     not_applied: tuple[str, ...]
+    forced_includes: tuple[str, ...]
     no_semantic_effect: tuple[str, ...]
     standard: str
     standard_mode: StandardMode | None
@@ -192,6 +194,7 @@ class CompileFlagTranslation:
             "forwarded": [*self.include_args, *self.macro_args, *self.semantic_args],
             "dropped_defines": list(self.dropped_defines),
             "not_applied": list(self.not_applied),
+            "forced_includes": list(self.forced_includes),
             "no_semantic_effect": list(self.no_semantic_effect),
             "standard": self.standard,
             "standard_mode": self.standard_mode.flag if self.standard_mode else None,
@@ -224,6 +227,7 @@ class _Translator:
     macros: _MacroOperations = field(default_factory=_MacroOperations)
     include_args: list[str] = field(default_factory=list)
     not_applied: list[str] = field(default_factory=list)
+    forced_includes: list[str] = field(default_factory=list)
     no_semantic_effect: list[str] = field(default_factory=list)
     char_signedness: CharSignedness | None = None
 
@@ -250,6 +254,8 @@ class _Translator:
             self.no_semantic_effect.append(flag)
         else:
             self.not_applied.append(flag)
+            if is_forced_include_option(flag):
+                self.forced_includes.append(flag)
 
     def semantic_args(self, mode: StandardMode | None) -> list[str]:
         args = []
@@ -272,6 +278,18 @@ JOINED_OPTIONS: dict[str, OptionHandler] = {
     LONG_STANDARD_FLAG_PREFIX: _Translator.select_standard,
 }
 _MACRO_NAME_END_RE = re.compile(r"[=(]")
+
+
+FORCED_INCLUDE_GAP = (
+    "insert text into the translation units clang compiles, but cbmc --preprocess does not apply them, so CBMC "
+    "checked other translation units than the build (no verified verdict)"
+)
+
+
+def forced_include_reasons(translation: CompileFlagTranslation) -> list[str]:
+    if not translation.forced_includes:
+        return []
+    return [f"compile.flags forced include(s) {', '.join(translation.forced_includes)} {FORCED_INCLUDE_GAP}"]
 
 
 def platform_architecture(platform: str | None) -> str | None:
@@ -309,6 +327,7 @@ def translate_compile_options(compile_config: CompileConfig, standard: str) -> C
         semantic_args=tuple(translator.semantic_args(mode)),
         dropped_defines=tuple(spelling for _, spelling in translator.macros.dropped),
         not_applied=tuple(translator.not_applied),
+        forced_includes=tuple(translator.forced_includes),
         no_semantic_effect=tuple(translator.no_semantic_effect),
         standard=translator.standard,
         standard_mode=mode,

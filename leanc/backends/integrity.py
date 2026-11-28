@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from leanc.backends.clang import define_args, sandbox_visible_path
+from leanc.backends.clang import preprocess_argv, sandbox_visible_path
 from leanc.backends.flag_arity import probe_flag_arity
 from leanc.backends.object_tools import (
     DEMANGLER_CANDIDATES, NM_CANDIDATES, find_section_tools, first_tool,
@@ -216,15 +216,7 @@ class _IntegrityGate(ABC):
         self.check_sections(rel, real_object, checked)
 
     def check_preprocessed(self, rel: str, entry: dict) -> None:
-        argv = [
-            self.compiler_path,
-            f"-std={self.spec.language.standard}",
-            *self.spec.compile.flags,
-            *define_args(self.spec.compile.defines),
-            *self.ctx.include_args(),
-            "-E",
-            rel,
-        ]
+        argv = preprocess_argv(self.compiler_path, self.ctx, rel)
         entry["argv"]["preprocess"] = argv
         preprocessed = self.run_tool(self.compiler_name, argv, rel, "preprocess")
         if preprocessed is None:
