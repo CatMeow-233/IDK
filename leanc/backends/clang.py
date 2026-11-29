@@ -43,6 +43,19 @@ def define_args(defines: list[str]) -> list[str]:
     return [d if d.startswith("-D") else f"-D{d}" for d in defines]
 
 
+def preprocess_argv(compiler_path: str, ctx: BackendContext, rel: str) -> list[str]:
+    spec = ctx.spec
+    return [
+        compiler_path,
+        f"-std={spec.language.standard}",
+        *spec.compile.flags,
+        *define_args(spec.compile.defines),
+        *ctx.include_args(),
+        "-E",
+        rel,
+    ]
+
+
 def sandbox_visible_path(path: Path) -> str:
     return os.path.realpath(path)
 

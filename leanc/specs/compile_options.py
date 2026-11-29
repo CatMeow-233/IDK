@@ -99,6 +99,16 @@ NON_OPTION_MESSAGE = (
     "input files, '-' and '--' are not options"
 )
 
+FORCED_INCLUDE_PREFIXES = ("-include", "--include", "-imacros", "--imacros")
+INCLUDE_SEARCH_LONG_PREFIXES = (
+    "--include-directory=",
+    "--include-directory-after=",
+    "--include-prefix=",
+    "--include-with-prefix=",
+    "--include-with-prefix-after=",
+    "--include-with-prefix-before=",
+)
+
 WARNING_OPTION_PREFIX = "-W"
 DIAGNOSTIC_ONLY_FLAGS = frozenset({"-w", "--no-warnings", "-pedantic", "-pedantic-errors"})
 DEBUG_INFO_PREFIX = "-g"
@@ -168,6 +178,10 @@ def is_diagnostic_option(flag: str) -> bool:
     if flag == CONST_STRING_FLAG or flag in MACRO_DEFINING_WARNING_FLAGS:
         return False
     return flag in DIAGNOSTIC_ONLY_FLAGS or flag.startswith(WARNING_OPTION_PREFIX)
+
+
+def is_forced_include_option(flag: str) -> bool:
+    return flag.startswith(FORCED_INCLUDE_PREFIXES) and not flag.startswith(INCLUDE_SEARCH_LONG_PREFIXES)
 
 
 def is_debug_info_option(flag: str) -> bool:
