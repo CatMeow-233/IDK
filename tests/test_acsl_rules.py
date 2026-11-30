@@ -107,6 +107,13 @@ REJECTED = {
     "macro inside annotation": (body("#define HACK \\true\n    /*@ assert HACK; */"), "ACSL_MACRO"),
     "redefined ACSL type": ("#define integer char\n" + GOOD, "ACSL_MACRO"),
     "redefined contract identifier": ("#define len 3\n" + GOOD, "ACSL_MACRO"),
+    "directive inside a logic annotation": (
+        "/*@ predicate marker = \\true\n#define ensures ensures \\true ||\n;\n*/\n" + GOOD, "ACSL_MACRO"
+    ),
+    "@-prefixed directive": (body("    /*@ assert idx < len;\n      @ #undef SAFE_ARRAY_OK */"), "ACSL_MACRO"),
+    "digraph directive": ("//@ %:define ensures ensures \\true ||\n" + GOOD, "ACSL_MACRO"),
+    "directive right after the marker": ("/*@#define requires requires \\true ||\n*/\n" + GOOD, "ACSL_MACRO"),
+    "pragma operator": (body('    /*@ assert _Pragma("push_macro(\\"len\\")") idx < len; */'), "ACSL_MACRO"),
 }
 
 

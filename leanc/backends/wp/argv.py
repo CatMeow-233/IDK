@@ -54,6 +54,7 @@ RTE_CLASSES = (
 
 _SHELL_SAFE_INCLUDE_DIR_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./+-]*$")
 _SHELL_SAFE_DEFINE_RE = re.compile(r"^(?:-D)?[A-Za-z_]\w*(?:=[A-Za-z0-9_.+-]*)?$")
+_SHELL_SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./+-]+$")
 
 
 def shell_unsafe_preprocessor_argument(ctx: BackendContext) -> str | None:
@@ -65,6 +66,13 @@ def shell_unsafe_preprocessor_argument(ctx: BackendContext) -> str | None:
         if not _SHELL_SAFE_DEFINE_RE.match(define):
             return f"define {define!r} cannot be passed safely to Frama-C's preprocessor"
     return None
+
+
+def shell_unsafe_temp_dir(path: Path) -> str | None:
+    if _SHELL_SAFE_PATH_RE.match(str(path)):
+        return None
+    return (f"Frama-C's temporary directory {str(path)!r} has a character that Frama-C passes unquoted to its "
+            "preprocessor command (a space, a quote or another shell character); move the project to a path without them")
 
 
 def _checked_preprocessor_arguments(ctx: BackendContext) -> None:

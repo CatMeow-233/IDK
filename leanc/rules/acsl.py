@@ -32,7 +32,8 @@ ACSL_RULES: dict[str, str] = {
     "function (Frama-C merges it with the approved one), a contract that is not directly attached to the "
     "definition of a static helper function, or \\false in a requires clause",
     "ACSL_MACRO": "macros and ACSL do not mix in editable code: an annotation uses a macro defined in the editable "
-    "file, or the file #defines / #undefs an identifier of the approved ACSL contract or an ACSL type name",
+    "file or holds a preprocessor directive or _Pragma, or the file #defines / #undefs an identifier of the approved "
+    "ACSL contract or an ACSL type name",
 }
 
 WP_GATE = "wp"
@@ -69,6 +70,8 @@ _DEFINE_BODY_RE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)(.*)$", r
 _DECLARATION_BOUNDARY_RE = re.compile(r"[;{}]")
 _DIRECTIVE_LINE_RE = re.compile(r"(?m)^\s*#")
 _STATIC_RE = re.compile(r"\bstatic\b")
+_ANNOTATION_DIRECTIVE_RE = re.compile(r"(?m)^[^\S\n]*(?:#|%:)")
+_PRAGMA_OPERATOR = "_Pragma"
 
 
 @dataclass
@@ -356,6 +359,17 @@ def _file_macro_use_findings(annotation: AcslAnnotation, file_macros: set[str]) 
     ]
 
 
+def _annotation_directive_findings(annotation: AcslAnnotation) -> list[Finding]:
+    directives = [m.end() - 1 for m in _ANNOTATION_DIRECTIVE_RE.finditer(annotation.raw_body)]
+    pragmas = [token.start() for token in _TOKEN_RE.finditer(annotation.body) if token.group() == _PRAGMA_OPERATOR]
+    return [
+        Finding("ACSL_MACRO", ("a preprocessor directive or _Pragma inside an annotation: Frama-C preprocesses "
+                "annotation text a second time, where it would take effect out of sight of the build and could "
+                "rewrite later annotations, the approved contract included"), annotation.body_start + offset)
+        for offset in sorted(directives + pragmas)
+    ]
+
+
 def _is_logic_definition(head: ClauseHead) -> bool:
     return head.word in _LOGIC_HEADS and "behavior" not in head.modifiers
 
@@ -384,6 +398,7 @@ def _annotation_findings(
     for annotation in annotations:
         found.extend(_forbidden_word_findings(annotation))
         found.extend(_file_macro_use_findings(annotation, file_macros))
+        found.extend(_annotation_directive_findings(annotation))
         clauses = parse_clauses(annotation.body)
         if not clauses:
             continue

@@ -99,12 +99,14 @@ def test_the_comparison_reads_project_files_only_in_order(tmp_path):
     swapped = '# 0 "src/impl.c"\n# 1 "include/cfg.h" 1\n# 1 "include/add.h" 1\n'
     aliased = '# 0 "src/impl.c"\n# 1 "/proc/self/cwd/include/cfg.h" 1\n'
     commented = '# 0 "src/impl.c"\n/*\n# 1 "include/add.h" 1\n*/\n# 1 "include/cfg.h" 1\n'
+    backslashed = '# 0 "src/impl.c"\n#define LOCAL_NOTE \\\n# 1 "include/add.h" 1\n# 1 "include/cfg.h" 1\n'
     assert entered_files_problem(ctx, "src/impl.c", clang, frama) is None
     assert ENTERED_FILES_CONSEQUENCE in entered_files_problem(ctx, "src/impl.c", clang, swapped)
     assert "/proc/self/cwd/include/cfg.h" in entered_files_problem(ctx, "src/impl.c", clang, aliased)
     assert "(clang: include/add.h, include/cfg.h; Frama-C: include/cfg.h)" in entered_files_problem(
         ctx, "src/impl.c", clang, commented
     )
+    assert entered_files_problem(ctx, "src/impl.c", clang, backslashed) is None
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
@@ -156,3 +158,10 @@ def test_a_project_header_only_the_system_libc_includes_is_an_error(tmp_path):
     result = run_wp(ctx)
     assert result.outcome is Outcome.ERROR, result.summary
     assert "(clang: include/bits/wordsize.h" in result.summary and "; Frama-C: nothing)" in result.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_project_path_frama_c_cannot_quote_is_an_error_before_it_runs(tmp_path):
+    result = run_wp(_project(tmp_path / "My Projects" / "it's", {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"]))
+    assert result.outcome is Outcome.ERROR and "passes unquoted to its preprocessor command" in result.summary
+    assert not any(invocation.tool == "frama-c" for invocation in result.invocations)

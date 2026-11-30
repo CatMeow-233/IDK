@@ -20,6 +20,7 @@ from leanc.backends.wp.argv import (
     prover_timeout,
     rte_flags,
     shell_unsafe_preprocessor_argument,
+    shell_unsafe_temp_dir,
 )
 from leanc.backends.wp.assumptions import wp_assumptions
 from leanc.backends.wp.build_target import UNQUERIED_BUILD_TARGET, query_build_target
@@ -376,7 +377,7 @@ class _WpRun:
             self._make_work_dirs()
         except OSError as exc:
             return Verdict(Outcome.ERROR, f"cannot prepare the Frama-C run: {exc}")
-        problem = shell_unsafe_preprocessor_argument(ctx)
+        problem = shell_unsafe_preprocessor_argument(ctx) or shell_unsafe_temp_dir(self.work / FRAMA_C_TEXT_DIR)
         if problem is not None:
             return Verdict(Outcome.ERROR, f"cannot prepare the Frama-C run: {problem}")
         self.limits = Limits(
