@@ -52,9 +52,9 @@ RTE_CLASSES = (
     "trap representations of _Bool",
 )
 
-_SHELL_SAFE_INCLUDE_DIR_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./+-]*$")
+_SHELL_SAFE_INCLUDE_DIR_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./+@,-]*$")
 _SHELL_SAFE_DEFINE_RE = re.compile(r"^(?:-D)?[A-Za-z_]\w*(?:=[A-Za-z0-9_.+-]*)?$")
-_SHELL_SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./+-]+$")
+_SHELL_SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./+@,-]+$")
 
 
 def shell_unsafe_preprocessor_argument(ctx: BackendContext) -> str | None:

@@ -177,3 +177,8 @@ def test_a_project_path_frama_c_cannot_quote_is_an_error_before_it_runs(tmp_path
     assert result.outcome is Outcome.ERROR and "passes unquoted to its preprocessor command" in result.summary
     assert not any(invocation.tool == "frama-c" for invocation in result.invocations)
 
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_project_path_with_an_at_sign_and_a_comma_is_proved(tmp_path):
+    result = run_wp(_project(tmp_path / "user@host" / "v1,2", {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"]))
+    assert result.outcome is Outcome.PASS, result.summary
