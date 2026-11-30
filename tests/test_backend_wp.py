@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -310,6 +311,9 @@ def test_no_stale_cache_results_across_runs(tmp_path, needs_framac, monkeypatch)
 
 
 KEPT_UNIT_NAME = "impl.c0001.i"
+KEPT_PASS_SUFFIX = "0002.pp"
+HEADER_INCLUDE_FILE = "-header-include-file"
+ENTERED_NAME_RE = re.compile(r'^# \d+ "([^"]*)" 1', re.MULTILINE)
 
 
 class _FakeRun:
@@ -322,11 +326,14 @@ class _FakeRun:
             return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=0, signal=None, timed_out=False,
                               output_truncated=False, duration_s=0.0, stdout=X86_64_TARGET.triple + "\n", stderr="")
         if "-E" in argv:
+            text = self.clang_text or f'# 1 "{argv[-1]}"\n'
+            entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
+            Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
             return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=0, signal=None, timed_out=False,
-                              output_truncated=False, duration_s=0.0, stdout=self.clang_text or f'# 1 "{argv[-1]}"\n',
-                              stderr="")
+                              output_truncated=False, duration_s=0.0, stdout=text, stderr="")
         if "-wp-report-json" in argv and self.kept:
             Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME).write_text(f'# 0 "{argv[-1]}"\n')
+            Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME + KEPT_PASS_SUFFIX).write_text(f'# 0 "{argv[-1]}"\n')
         if "-wp-report-json" in argv and self.goals is not None:
             Path(argv[argv.index("-wp-report-json") + 1]).write_text(json.dumps(self.goals))
         return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=self.exit_code, signal=None,

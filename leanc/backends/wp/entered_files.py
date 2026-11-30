@@ -3,7 +3,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from leanc.backends.cbmc.entered_files import ComparedEntries, compared_entries
+from leanc.backends.cbmc.entered_files import compare_includes, entered_files_summary, include_trace_argv
+from leanc.backends.clang import preprocess_argv
 from leanc.lang.preprocessed_text import without_comments
 from leanc.rules.preprocessor import linemarker
 from leanc.specs.model import Spec
@@ -12,9 +13,11 @@ from leanc.toolchain.context import BackendContext, snapshot_files
 __all__ = [
     "ENTERED_FILES_CONSEQUENCE",
     "FRAMA_C_TEXT_DIR",
+    "clang_trace_argv",
     "RESERVED_FRAMA_C_PREFIX",
     "entered_files_problem",
     "frama_c_unit_files",
+    "include_list_path",
     "kept_text",
     "reserved_name_problem",
 ]
@@ -23,13 +26,13 @@ FRAMA_C_TEXT_DIR = "cpp"
 KEPT_TEXT_GLOB = "*.i"
 HEAD_LINES = 8
 RESERVED_FRAMA_C_PREFIX = "__fc_"
-MAX_LISTED = 5
-NOTHING = "nothing"
+INCLUDE_LIST_DIR = "includes"
+FRAMA_C_PREPROCESSING = "Frama-C's preprocessing"
+FRAMA_C_LABEL = "Frama-C"
 ENTERED_FILES_CONSEQUENCE = (
     "so WP would prove other header text than clang compiles (a header map in sources.include_dirs, a file gcc "
     "skips, or a header Frama-C finds elsewhere); no verdict"
 )
-ALIASED_CONSEQUENCE = "through /proc or /dev, a path that names another file for the tool than for Lean C; no verdict"
 RESERVED_NAME_CONSEQUENCE = (
     "is named like a header of Frama-C itself (__fc_*): its include search would find the project file in place of "
     "Frama-C's machine model or built-in macros, which clang never reads; rename it"
@@ -71,27 +74,20 @@ def frama_c_unit_files(ctx: BackendContext, kept_dir: Path) -> dict[str, Path]:
     return {unit: path for unit, path in files.items() if unit not in ambiguous}
 
 
-def _shown(files: list[str]) -> str:
-    listed = ", ".join(files[:MAX_LISTED])
-    more = f" (+{len(files) - MAX_LISTED} more)" if len(files) > MAX_LISTED else ""
-    return listed + more if files else NOTHING
+def include_list_path(work: Path, index: int) -> Path:
+    return work / INCLUDE_LIST_DIR / f"unit-{index}.txt"
 
 
-def _first_difference(left: list[str], right: list[str]) -> int:
-    return next((i for i, (a, b) in enumerate(zip(left, right)) if a != b), min(len(left), len(right)))
+def clang_trace_argv(ctx: BackendContext, rel: str, include_list: Path) -> list[str]:
+    include_list.parent.mkdir(parents=True, exist_ok=True)
+    include_list.unlink(missing_ok=True)
+    return include_trace_argv(preprocess_argv(ctx.tools.clang, ctx, rel), include_list)
 
 
-def entered_files_problem(ctx: BackendContext, source: str, clang_text: str, frama_c_text: str) -> str | None:
-    by_clang: ComparedEntries = compared_entries(ctx, without_comments(clang_text), snapshot_only=True)
-    by_frama_c: ComparedEntries = compared_entries(ctx, without_comments(frama_c_text), snapshot_only=True)
-    aliased = list(dict.fromkeys([*by_clang.aliased, *by_frama_c.aliased]))
-    if aliased:
-        return f"clang -E or Frama-C's preprocessing of {source} enters {_shown(aliased)} {ALIASED_CONSEQUENCE}"
-    left, right = list(by_clang.files), list(by_frama_c.files)
-    if left == right:
-        return None
-    first = _first_difference(left, right)
-    return (
-        f"clang -E and Frama-C's preprocessing of {source} enter different project files from entry {first + 1} "
-        f"(clang: {_shown(left[first:])}; Frama-C: {_shown(right[first:])}), {ENTERED_FILES_CONSEQUENCE}"
-    )
+def entered_files_problem(
+    ctx: BackendContext, source: str, clang_text: str, include_list: list[str] | None, frama_c_text: str
+) -> str | None:
+    if include_list is None:
+        return f"clang -E of {source} wrote no include list, {ENTERED_FILES_CONSEQUENCE}"
+    comparison = compare_includes(ctx, source, clang_text, include_list, without_comments(frama_c_text), outside_by_name=True)
+    return entered_files_summary(source, FRAMA_C_PREPROCESSING, FRAMA_C_LABEL, comparison, ENTERED_FILES_CONSEQUENCE)

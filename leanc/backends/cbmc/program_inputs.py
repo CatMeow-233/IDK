@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
-from leanc.backends.cbmc.entered_files import compared_entries
+from leanc.backends.cbmc.entered_files import compare_includes, entered_files_summary, include_trace_argv, read_include_list
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
@@ -20,7 +20,13 @@ from leanc.foundation.status import Outcome
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["BUILD_SUBDIR", "PREPROCESSED_SUFFIX", "ProgramInputs", "cprover_declaration_problem", "prepare_inputs"]
+__all__ = [
+    "BUILD_SUBDIR",
+    "PREPROCESSED_SUFFIX",
+    "ProgramInputs",
+    "cprover_declaration_problem",
+    "prepare_inputs",
+]
 
 BUILD_SUBDIR = "cbmc"
 PREPROCESSED_SUFFIX = ".i"
@@ -36,12 +42,9 @@ CPROVER_DECLARATION_RULE_ID = "cprover-declaration"
 MAX_LISTED_DECLARATIONS = 5
 CLANG_TOOL = "clang"
 ENTERED_FILES_RULE_ID = "entered-files"
-MAX_LISTED_ENTERED_FILES = 5
-NOTHING_ENTERED = "nothing"
-ALIASED_ENTRY_CONSEQUENCE = (
-    "through /proc or /dev, a path that names another file for the tool than for Lean C, so the files the two "
-    "preprocessors enter cannot be compared; no verdict is possible"
-)
+INCLUDE_LIST_DIR = "includes"
+CBMC_PREPROCESS = "cbmc --preprocess"
+CBMC_LABEL = "cbmc"
 ENTERED_FILES_CONSEQUENCE = (
     "so CBMC would check other header text than clang compiles (an include-search or forced-include option of "
     "compile.flags CBMC does not apply, a header map, a module map, or a file gcc skips as a #pragma once twin); "
@@ -105,47 +108,40 @@ def _preprocessed(
     return text
 
 
-def _clang_text(ctx: BackendContext, limits: Limits, source: str, invocations: list[ToolInvocation]) -> str | ToolProblem:
+def _include_list_path(ctx: BackendContext, source: str) -> Path:
+    return ctx.build_dir / BUILD_SUBDIR / INCLUDE_LIST_DIR / f"{posixpath.normpath(source).replace(posixpath.sep, '__')}.txt"
+
+
+def _clang_text(
+    ctx: BackendContext, limits: Limits, source: str, invocations: list[ToolInvocation]
+) -> tuple[str, list[str]] | ToolProblem:
     clang = ctx.tools.clang
     if not clang:
         return ToolProblem(Outcome.ERROR, f"clang is not available to compare the project files {source} enters")
-    proc = ctx.run(clang_preprocess_argv(clang, ctx, source), limits=limits, cwd=snapshot_cwd(ctx))
+    listed = _include_list_path(ctx, source)
+    listed.parent.mkdir(parents=True, exist_ok=True)
+    listed.unlink(missing_ok=True)
+    argv = include_trace_argv(clang_preprocess_argv(clang, ctx, source), listed)
+    proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
     invocations.append(proc.to_invocation(CLANG_TOOL, ctx.run_dir, ctx.log_name(STAGE, f"clang preprocess {source}")))
     problem = auxiliary_run_problem(f"clang -E of {source}", proc, limits)
-    return problem if problem is not None else proc.stdout
-
-
-def _shown(files: list[str]) -> str:
-    listed = ", ".join(files[:MAX_LISTED_ENTERED_FILES])
-    more = f" (+{len(files) - MAX_LISTED_ENTERED_FILES} more)" if len(files) > MAX_LISTED_ENTERED_FILES else ""
-    return listed + more if files else NOTHING_ENTERED
-
-
-def _first_difference(by_clang: list[str], by_cbmc: list[str]) -> int:
-    pairs = zip(by_clang, by_cbmc)
-    return next((index for index, (left, right) in enumerate(pairs) if left != right), min(len(by_clang), len(by_cbmc)))
+    if problem is not None:
+        return problem
+    include_list = read_include_list(listed)
+    if include_list is None:
+        return ToolProblem(Outcome.ERROR, f"clang -E of {source} wrote no include list, {ENTERED_FILES_CONSEQUENCE}")
+    return proc.stdout, include_list
 
 
 def _entered_files_problem(
     ctx: BackendContext, limits: Limits, source: str, text: str, invocations: list[ToolInvocation]
 ) -> ToolProblem | None:
-    clang_text = _clang_text(ctx, limits, source, invocations)
-    if isinstance(clang_text, ToolProblem):
-        return clang_text
-    clang_entries, cbmc_entries = compared_entries(ctx, clang_text), compared_entries(ctx, text)
-    aliased = list(dict.fromkeys([*clang_entries.aliased, *cbmc_entries.aliased]))
-    if aliased:
-        summary = f"clang -E or cbmc --preprocess of {source} enters {_shown(aliased)} {ALIASED_ENTRY_CONSEQUENCE}"
-        return ToolProblem(Outcome.ERROR, summary, [_entered_files_diagnostic(source, summary)])
-    by_clang, by_cbmc = list(clang_entries.files), list(cbmc_entries.files)
-    if by_clang == by_cbmc:
-        return None
-    first = _first_difference(by_clang, by_cbmc)
-    summary = (
-        f"clang -E and cbmc --preprocess of {source} enter different project files from entry {first + 1} "
-        f"(clang: {_shown(by_clang[first:])}; cbmc: {_shown(by_cbmc[first:])}), {ENTERED_FILES_CONSEQUENCE}"
-    )
-    return ToolProblem(Outcome.ERROR, summary, [_entered_files_diagnostic(source, summary)])
+    clang = _clang_text(ctx, limits, source, invocations)
+    if isinstance(clang, ToolProblem):
+        return clang
+    comparison = compare_includes(ctx, source, clang[0], clang[1], text, outside_by_name=False)
+    summary = entered_files_summary(source, CBMC_PREPROCESS, CBMC_LABEL, comparison, ENTERED_FILES_CONSEQUENCE)
+    return None if summary is None else ToolProblem(Outcome.ERROR, summary, [_entered_files_diagnostic(source, summary)])
 
 
 def _entered_files_diagnostic(source: str, summary: str) -> Diagnostic:

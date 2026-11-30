@@ -10,7 +10,7 @@ ANALYZER_MODE_PREFIXES = ("--analyze",)
 INDIRECTION_PREFIXES = ("@", "--config")
 CODE_LOADING_PREFIXES = ("-fplugin", "-fpass-plugin")
 DRIVER_MODE_PREFIXES = ("--driver-mode",)
-FILE_SYSTEM_OVERLAY_PREFIXES = ("-ivfsoverlay", "-vfsoverlay", "--vfsoverlay")
+FILE_SYSTEM_OVERLAY_PREFIXES = ("-ivfsoverlay", "-vfsoverlay", "--vfsoverlay", "-working-directory")
 TOOLCHAIN_REPLACEMENT_PREFIXES = (
     "-B",
     "--prefix",
@@ -77,8 +77,8 @@ NON_OPTION_ENTRIES = frozenset({"-", "--"})
 SANITIZER_CONTROL_MESSAGE = "sanitizers are chosen by tests.sanitizers, not compile.flags"
 TOOL_CONTROL_MESSAGE = (
     "compile.flags must not pass options to an internal tool (frontend, analyzer, LLVM, preprocessor, assembler, "
-    "linker), read options from a file, load plugins, switch the driver mode, overlay the file system or replace the "
-    "toolchain"
+    "linker), read options from a file, load plugins, switch the driver mode, overlay the file system, move the "
+    "directory relative paths are read from or replace the toolchain"
 )
 PREPROCESSOR_OUTPUT_MESSAGE = (
     "compile.flags must not change what the preprocessor prints or stop before code generation: integrity reads "

@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from leanc.backends.clang import preprocess_argv
+from leanc.backends.cbmc.entered_files import read_include_list
 from leanc.backends.termination import (
     OUT_OF_MEMORY_SIGNALS,
     signal_name,
@@ -33,7 +33,8 @@ from leanc.backends.wp.console import (
     warning_facts,
 )
 from leanc.backends.wp.entered_files import (
-    ENTERED_FILES_CONSEQUENCE, FRAMA_C_TEXT_DIR, entered_files_problem, frama_c_unit_files, kept_text, reserved_name_problem,
+    ENTERED_FILES_CONSEQUENCE, FRAMA_C_TEXT_DIR, clang_trace_argv, entered_files_problem, frama_c_unit_files, include_list_path,
+    kept_text, reserved_name_problem,
 )
 from leanc.backends.wp.failures import (
     SourceLines,
@@ -359,11 +360,12 @@ class _WpRun:
             unit = os.path.normpath(rel).replace(os.sep, "/")
             if unit not in files or not self.ctx.tools.clang:
                 return Verdict(Outcome.ERROR, f"no Frama-C or clang text of {rel} to compare, {ENTERED_FILES_CONSEQUENCE}")
-            proc = self._invoke(f"clang-preprocess-{index}", "clang", preprocess_argv(self.ctx.tools.clang, self.ctx, rel), self.limits)
+            listed = include_list_path(self.work, index)
+            proc = self._invoke(f"clang-preprocess-{index}", "clang", clang_trace_argv(self.ctx, rel, listed), self.limits)
             if proc.error or proc.timed_out or proc.output_truncated or proc.exit_code != 0:
                 return Verdict(Outcome.ERROR, f"clang -E of {rel} did not complete, so the files WP read cannot be compared")
             text = kept_text(files[unit])
-            problem = entered_files_problem(self.ctx, rel, proc.stdout, text) or annotation_pass_problem(
+            problem = entered_files_problem(self.ctx, rel, proc.stdout, read_include_list(listed), text) or annotation_pass_problem(
                 rel, text, kept_annotation_pass(files[unit])
             )
             if problem is not None:

@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.entered_files import ComparedEntries, compared_entries
-from leanc.backends.cbmc.program_inputs import ALIASED_ENTRY_CONSEQUENCE, ENTERED_FILES_CONSEQUENCE, ENTERED_FILES_RULE_ID
+from leanc.backends.cbmc.entered_files import ALIASED_ENTRY_CONSEQUENCE
+from leanc.backends.cbmc.program_inputs import ENTERED_FILES_CONSEQUENCE, ENTERED_FILES_RULE_ID
 from leanc.foundation.status import Outcome, Status
-from leanc.rules.preprocessor import EnteredFile, EntrySpan, entered_files, entered_spans, include_guard
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
 
@@ -18,104 +16,8 @@ EDITABLE = "src/impl.c"
 SKEW_HEADERS = {"include/a/skew.h": "#define LEANC_SKEW 0\n", "include/b/skew.h": "#define LEANC_SKEW 1\n"}
 SKEW_INCLUDE = '#include "skew.h"\n'
 QUOTE_DIR_FLAG = "-iquoteinclude/b"
-PARENT_CLIMB = "../" * 40
 PROC_QUOTE_FLAGS = ["-I/proc/self/cwd/include/a", "-iquote/proc/self/cwd/include/b"]
-PREPROCESSED = "\n".join([
-    '# 1 "src/impl.c"',
-    '# 1 "<built-in>" 1',
-    '# 1 "<command line>" 1',
-    '# 1 "/usr/include/stdint.h" 1 3 4',
-    '# 1 "./include/a/../b/skew.h" 1',
-    '# 2 "src/impl.c" 2',
-    '# 1 "include/esc\\"aped.h" 1',
-    '# 7 "include/not_entered.h"',
-    '# 1 "include/system_like.h" 1 3',
-    '# 1 "include/returned.h" 2',
-    '# 1 "C:/abs/win.h" 1',
-])
-
-
-def test_entered_files_keep_every_named_entry_in_order_with_its_system_flag():
-    assert entered_files(PREPROCESSED) == [
-        EnteredFile("/usr/include/stdint.h", True),
-        EnteredFile("./include/a/../b/skew.h", False),
-        EnteredFile('include/esc"aped.h', False),
-        EnteredFile("include/system_like.h", True),
-        EnteredFile("C:/abs/win.h", False),
-    ]
-
-
-def _resolution_context(tmp_path: Path) -> SimpleNamespace:
-    root = tmp_path / "proj"
-    run = root / ".leanc" / "runs" / "r"
-    (run / "snapshot" / "include").mkdir(parents=True)
-    (run / "build").mkdir()
-    return SimpleNamespace(project_root=root, run_dir=run, snapshot_dir=run / "snapshot")
-
-
-def test_entries_are_resolved_from_the_snapshot_and_compared_in_order(tmp_path):
-    ctx = _resolution_context(tmp_path)
-    build = ctx.run_dir.resolve() / "build" / "x.h"
-    text = "\n".join([
-        '# 1 "include/../include/a.h" 1',
-        '# 1 "./include/b.h" 1 3',
-        '# 1 "/usr/include/stdio.h" 1 3 4',
-        '# 1 "/usr/include/plain.h" 1',
-        f'# 1 "{build}" 1 3',
-        '# 1 "include/a.h" 1',
-    ])
-    assert compared_entries(ctx, text) == ComparedEntries(
-        ("include/a.h", "include/b.h", "/usr/include/plain.h", str(build), "include/a.h"), ()
-    )
-
-
-GUARDED = "/* licence */\n#ifndef G_H\n#define G_H\nint g;\n#endif\n"
-NOT_GUARDED = {
-    "else_branch": "#ifndef G_H\n#define G_H\n#else\n#define LEANC_SKEW 1\n#endif\n",
-    "code_after": "#ifndef G_H\n#define G_H\n#endif\nint g;\n",
-    "no_define": "#ifndef G_H\nint g;\n#endif\n",
-}
-REENTRY_TEXT = '# 1 "src/impl.c"\n# 1 "include/g.h" 1\nint g;\n# 2 "src/impl.c" 2\n# 1 "include/g.h" 1\n\n# 3 "src/impl.c" 2\n'
-FILLED_REENTRY_TEXT = REENTRY_TEXT.replace('1\n\n# 3', '1\nint g;\n# 3')
-
-
-def test_entry_spans_know_whether_they_produced_text():
-    text = '# 1 "src/impl.c"\n# 1 "<built-in>" 1\n# 1 "src/impl.c" 2\n# 1 "a.h" 1\n# 1 "b.h" 1\n\n# 2 "a.h" 2\n# 1 "c.h" 1 3\nint c;\n'
-    assert entered_spans(text) == [EntrySpan("a.h", False, False), EntrySpan("b.h", False, True), EntrySpan("c.h", True, False)]
-
-
-@pytest.mark.parametrize("text", [GUARDED, GUARDED.replace("#ifndef G_H", "#if !defined(G_H)")])
-def test_a_whole_file_include_guard_is_recognised(text):
-    assert include_guard(text) == "G_H"
-
-
-@pytest.mark.parametrize("name", sorted(NOT_GUARDED))
-def test_a_file_with_text_outside_its_guard_is_not_guarded(name):
-    assert include_guard(NOT_GUARDED[name]) is None
-
-
-def test_only_an_empty_reentry_of_a_guarded_header_is_left_out(tmp_path):
-    ctx = _resolution_context(tmp_path)
-    (ctx.snapshot_dir / "include" / "g.h").write_text(GUARDED)
-    assert compared_entries(ctx, REENTRY_TEXT).files == ("include/g.h",)
-    assert compared_entries(ctx, FILLED_REENTRY_TEXT).files == ("include/g.h", "include/g.h")
-    (ctx.snapshot_dir / "include" / "g.h").write_text(NOT_GUARDED["else_branch"])
-    assert compared_entries(ctx, REENTRY_TEXT).files == ("include/g.h", "include/g.h")
-
-
-@pytest.mark.parametrize("release", ["#undef G_H\n", '#pragma pop_macro("G_H")\n'])
-def test_a_guard_some_snapshot_file_releases_keeps_every_entry(tmp_path, release):
-    ctx = _resolution_context(tmp_path)
-    (ctx.snapshot_dir / "include" / "g.h").write_text(GUARDED)
-    (ctx.snapshot_dir / "include" / "other.h").write_text(release)
-    assert compared_entries(ctx, REENTRY_TEXT).files == ("include/g.h", "include/g.h")
-
-@pytest.mark.parametrize("name", ["/proc/self/cwd/include/a.h", "/proc/1/cwd/include/a.h", "/dev/fd/3", PARENT_CLIMB + "proc/self/cwd/a.h"])
-def test_entries_through_proc_or_dev_cannot_be_compared(tmp_path, name):
-    entries = compared_entries(_resolution_context(tmp_path), f'# 1 "{name}" 1 3')
-    assert entries == ComparedEntries((), (name,))
-
-
+FIXTURE_HEADERS = "include/cbmc_fx.h, stddef.h, stdint.h"
 def _skew_project(tmp_path: Path, flags: list[str]) -> BackendContext:
     base = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get")
     for rel, text in SKEW_HEADERS.items():
@@ -135,7 +37,7 @@ def test_a_quote_directory_cbmc_does_not_search_is_an_error(tmp_path):
     result = run_cbmc(_skew_project(tmp_path, [QUOTE_DIR_FLAG]))
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert ENTERED_FILES_CONSEQUENCE in result.summary
-    assert "(clang: include/b/skew.h, include/cbmc_fx.h; cbmc: include/a/skew.h, include/cbmc_fx.h)" in result.summary
+    assert f"from include 1 (clang: include/b/skew.h, {FIXTURE_HEADERS}; cbmc: include/a/skew.h, {FIXTURE_HEADERS})" in result.summary
     assert [d.rule_id for d in result.diagnostics] == [ENTERED_FILES_RULE_ID]
 
 
@@ -172,7 +74,7 @@ def _reentry_project(tmp_path: Path, flags: list[str]) -> BackendContext:
 def test_a_reentry_that_finds_another_header_is_an_error(tmp_path):
     result = run_cbmc(_reentry_project(tmp_path, [QUOTE_DIR_FLAG]))
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
-    assert "from entry 3 (clang: include/b/skew.h, include/cbmc_fx.h; cbmc: include/a/skew.h, include/cbmc_fx.h)" in result.summary
+    assert f"from include 3 (clang: include/b/skew.h, {FIXTURE_HEADERS}; cbmc: include/a/skew.h, {FIXTURE_HEADERS})" in result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -196,4 +98,68 @@ def test_a_guarded_header_gcc_enters_again_through_a_sibling_passes(tmp_path):
     source = ctx.snapshot_dir / EDITABLE
     source.write_text(source.read_text().replace(SKEW_INCLUDE, SKEW_INCLUDE + SIBLING_INCLUDES, 1))
     result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+GCC_RELEASED_HEADERS = {
+    "include/a/skew.h": (
+        "#ifndef SKEW_A_H\n#define SKEW_A_H\n#ifdef SKEW_A_SEEN\n#undef LEANC_SKEW\n#define LEANC_SKEW 1\n#endif\n"
+        "#define SKEW_A_SEEN\n#endif\n"
+    ),
+    "include/b/skew.h": "#ifndef SKEW_B_H\n#define SKEW_B_H\n#define LEANC_SKEW 0\n#endif\n",
+    "include/push.h": '#pragma push_macro("SKEW_A_H")\n',
+    "include/pop.h": (
+        "#define LEANC_CAT(a, b) a##b\n#define LEANC_DO(x) _Pragma(#x)\n#define LEANC_PRAGMA(x) LEANC_DO(x)\n"
+        'LEANC_PRAGMA(LEANC_CAT(pop_, macro)("SKEW_A_H"))\n'
+    ),
+}
+GCC_RELEASED_INCLUDES = '#include "push.h"\n#include "a/skew.h"\n#include "b/skew.h"\n#include "pop.h"\n#include "skew.h"\n'
+
+
+def _snapshot_project(tmp_path: Path, flags: list[str], headers: dict[str, str], includes: str) -> BackendContext:
+    ctx = _skew_project(tmp_path, flags)
+    for rel, text in headers.items():
+        (ctx.snapshot_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ctx.snapshot_dir / rel).write_text(text)
+    source = ctx.snapshot_dir / EDITABLE
+    source.write_text(source.read_text().replace(SKEW_INCLUDE, includes, 1))
+    return ctx
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_a_gcc_reentry_of_another_header_than_clang_skipped_is_an_error(tmp_path):
+    result = run_cbmc(_snapshot_project(tmp_path, [QUOTE_DIR_FLAG], GCC_RELEASED_HEADERS, GCC_RELEASED_INCLUDES))
+    assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
+    assert f"from include 6 (clang: {FIXTURE_HEADERS}; cbmc: include/a/skew.h, {FIXTURE_HEADERS})" in result.summary
+
+
+LIMITS_HEADERS = {"include/b/limits.h": "#ifndef LEANC_B_LIMITS_H\n#define LEANC_B_LIMITS_H\n#endif\n"}
+LIMITS_INCLUDES = '#include "b/limits.h"\n#include "limits.h"\n'
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_a_system_header_only_gcc_enters_from_project_code_is_an_error(tmp_path):
+    result = run_cbmc(_snapshot_project(tmp_path, [QUOTE_DIR_FLAG], LIMITS_HEADERS, LIMITS_INCLUDES))
+    assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
+    assert f"from include 3 (clang: {FIXTURE_HEADERS}; cbmc: limits.h, {FIXTURE_HEADERS})" in result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_the_same_system_header_through_both_preprocessors_passes(tmp_path):
+    result = run_cbmc(_snapshot_project(tmp_path, [], LIMITS_HEADERS, LIMITS_INCLUDES))
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+LATE_GUARD_HEADERS = {
+    "include/x.h": "/* licence */\n#ifndef X_H\n#include <stddef.h>\n#define X_H 1\n#endif\n",
+    "include/y.h": '\ufeff#ifndef Y_H\n#define Y_H\n#include "x.h"\n#endif\n',
+    "include/z.h": "#ifndef LEANC_MIN\n#define LEANC_MIN(a, b) ((a) < (b) ? (a) : (b))\n#endif\n",
+    "include/w.h": '#include "z.h"\n',
+}
+LATE_GUARD_INCLUDES = '#include "x.h"\n#include "z.h"\n#include "y.h"\n#include "w.h"\n'
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_guards_of_any_shape_clang_skips_pass(tmp_path):
+    result = run_cbmc(_snapshot_project(tmp_path, [], LATE_GUARD_HEADERS, LATE_GUARD_INCLUDES))
     assert result.outcome is Outcome.PASS, result.summary

@@ -14,6 +14,7 @@ from leanc.backends.wp.entered_files import (
     reserved_name_problem,
 )
 from leanc.foundation.status import Outcome
+from leanc.rules.include_trace import DIRECTIVE_TRACE_SUFFIX
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
 from leanc.toolchain.framac import FramaC
@@ -92,21 +93,31 @@ def test_kept_texts_are_keyed_by_their_main_file(tmp_path):
     assert frama_c_unit_files(ctx, kept) == {}
 
 
-def test_the_comparison_reads_project_files_only_in_order(tmp_path):
+def _clang_trace(*entries: tuple[str, bool]) -> tuple[str, list[str]]:
+    lines = ['# 1 "src/impl.c"']
+    for path, system in entries:
+        lines += [f'#include "{path}"{DIRECTIVE_TRACE_SUFFIX}', f'# 1 "{path}" 1{" 3" if system else ""}', '# 2 "src/impl.c" 2']
+    return "\n".join(lines), [path for path, _ in entries]
+
+
+def _frama_c_text(*paths: str, prefix: str = "") -> str:
+    return '# 0 "src/impl.c"\n' + prefix + "".join(f'# 1 "{path}" 1\n# 2 "src/impl.c" 2\n' for path in paths)
+
+
+def test_the_comparison_reads_project_files_and_libc_names_in_order(tmp_path):
     ctx = _project(tmp_path, {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"])
-    clang = '# 1 "src/impl.c"\n# 1 "include/add.h" 1\n# 1 "/usr/include/stdio.h" 1 3 4\n# 1 "include/cfg.h" 1\n'
-    frama = '# 0 "src/impl.c"\n# 1 "include/add.h" 1\n# 1 "/opt/libc/stdio.h" 1\n# 1 "include/cfg.h" 1\n'
-    swapped = '# 0 "src/impl.c"\n# 1 "include/cfg.h" 1\n# 1 "include/add.h" 1\n'
-    aliased = '# 0 "src/impl.c"\n# 1 "/proc/self/cwd/include/cfg.h" 1\n'
-    commented = '# 0 "src/impl.c"\n/*\n# 1 "include/add.h" 1\n*/\n# 1 "include/cfg.h" 1\n'
-    backslashed = '# 0 "src/impl.c"\n#define LOCAL_NOTE \\\n# 1 "include/add.h" 1\n# 1 "include/cfg.h" 1\n'
-    assert entered_files_problem(ctx, "src/impl.c", clang, frama) is None
-    assert ENTERED_FILES_CONSEQUENCE in entered_files_problem(ctx, "src/impl.c", clang, swapped)
-    assert "/proc/self/cwd/include/cfg.h" in entered_files_problem(ctx, "src/impl.c", clang, aliased)
-    assert "(clang: include/add.h, include/cfg.h; Frama-C: include/cfg.h)" in entered_files_problem(
-        ctx, "src/impl.c", clang, commented
-    )
-    assert entered_files_problem(ctx, "src/impl.c", clang, backslashed) is None
+    clang = _clang_trace(("include/add.h", False), ("/usr/include/stdio.h", True), ("include/cfg.h", False))
+    project_only = _clang_trace(("include/add.h", False), ("include/cfg.h", False))
+    assert entered_files_problem(ctx, "src/impl.c", *clang, _frama_c_text("include/add.h", "/opt/libc/stdio.h", "include/cfg.h")) is None
+    swapped = entered_files_problem(ctx, "src/impl.c", *clang, _frama_c_text("include/cfg.h", "/opt/libc/stdio.h", "include/add.h"))
+    assert ENTERED_FILES_CONSEQUENCE in swapped and "from include 1 (clang: include/add.h" in swapped
+    aliased = entered_files_problem(ctx, "src/impl.c", *project_only, _frama_c_text("/proc/self/cwd/include/cfg.h"))
+    assert "/proc/self/cwd/include/cfg.h" in aliased
+    commented = _frama_c_text("include/cfg.h", prefix='/*\n# 1 "include/add.h" 1\n*/\n')
+    assert "(clang: include/add.h, include/cfg.h; Frama-C: include/cfg.h)" in entered_files_problem(ctx, "src/impl.c", *project_only, commented)
+    backslashed = _frama_c_text("include/add.h", "include/cfg.h", prefix="#define LOCAL_NOTE \\\n")
+    assert entered_files_problem(ctx, "src/impl.c", *project_only, backslashed) is None
+    assert "wrote no include list" in entered_files_problem(ctx, "src/impl.c", project_only[0], None, backslashed)
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
@@ -147,7 +158,7 @@ def test_a_linemarker_frama_c_keeps_in_a_comment_is_not_an_entry(tmp_path):
         (root / "src" / "impl.c").write_text(FORGED_ENTRY_ADD_C)
     result = run_wp(ctx)
     assert result.outcome is Outcome.ERROR, result.summary
-    assert "(clang: include/b/cfg.h, include/a/cfg.h; Frama-C: include/a/cfg.h)" in result.summary
+    assert "from include 2 (clang: include/b/cfg.h, include/a/cfg.h; Frama-C: include/a/cfg.h, include/a/cfg.h)" in result.summary
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
@@ -165,3 +176,4 @@ def test_a_project_path_frama_c_cannot_quote_is_an_error_before_it_runs(tmp_path
     result = run_wp(_project(tmp_path / "My Projects" / "it's", {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"]))
     assert result.outcome is Outcome.ERROR and "passes unquoted to its preprocessor command" in result.summary
     assert not any(invocation.tool == "frama-c" for invocation in result.invocations)
+

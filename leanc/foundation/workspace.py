@@ -104,6 +104,13 @@ class Workspace:
         self.resolve(rel).parent.mkdir(parents=True, exist_ok=True)
         return self.resolve(rel)
 
+    def shared_files(self, rels: list[str]) -> list[tuple[str, ...]]:
+        by_identity: dict[tuple[int, int], list[str]] = {}
+        for rel in rels:
+            status = self.resolve(rel, must_exist=True).stat()
+            by_identity.setdefault((status.st_dev, status.st_ino), []).append(self.normalize(rel))
+        return [tuple(group) for group in by_identity.values() if len(group) > 1]
+
     def copy_into(self, rels: list[str], dest_dir: str | os.PathLike[str]) -> dict[str, Path]:
         dest = Path(dest_dir)
         out: dict[str, Path] = {}

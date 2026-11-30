@@ -9,7 +9,10 @@ from leanc.toolchain.context import BackendContext, make_context
 from leanc.toolchain.environment import Toolchain
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "cbmc"
-PASSTHROUGH_CLANG = '#!/bin/sh\nfor a in "$@"; do last="$a"; done\necho "# 1 \\"$last\\""\ncat "$last"\n'
+PASSTHROUGH_CLANG = (
+    '#!/bin/sh\nfor a in "$@"; do case "$a" in */includes/*.txt) : > "$a";; esac; last="$a"; done\n'
+    'echo "# 1 \\"$last\\""\ncat "$last"\n'
+)
 EXECUTABLE = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 
 FUNCTIONS = {

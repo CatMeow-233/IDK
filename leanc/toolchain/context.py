@@ -74,6 +74,7 @@ class BackendContext:
     tools: Toolchain
     options: VerifyOptions = field(default_factory=VerifyOptions)
     build_epoch_s: int = 0
+    shared_sources: tuple[tuple[str, ...], ...] = ()
     _counter: int = 0
 
     @property
@@ -165,6 +166,7 @@ def make_context(
         tools=toolchain(spec.compile.compiler),
         options=options,
         build_epoch_s=int(time.time()),
+        shared_sources=tuple(ws.shared_files(existing)),
     )
 
 
