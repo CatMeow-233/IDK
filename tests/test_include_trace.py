@@ -182,7 +182,7 @@ def test_an_include_trace_that_does_not_fit_clang_text_is_a_problem(tmp_path, cl
 
 
 def test_a_one_letter_string_in_a_project_file_still_allows_left_out_reentries(tmp_path):
-    ctx = _context(tmp_path, {"include/a.h": 'const char *side = "R";\n/* "LR" */\n'})
+    ctx = _context(tmp_path, {"include/a.h": 'const char *side = "R";\n/* "LR", right??(yes */\n'})
     assert _compare(ctx, _clang(ENTER_A, SKIP_A), _gcc(("include/a.h", "int a;"), ("include/a.h", ""))) == IncludeComparison()
 
 
