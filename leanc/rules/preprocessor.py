@@ -17,8 +17,7 @@ __all__ = [
     "TOOL_DEPENDENT_PREDEFINED_MACRO_RE",
     "UNCHECKED_DIRECTIVES",
     "Directive",
-    "EnteredFile",
-    "EntrySpan",
+    "FlaggedLinemarker",
     "IncludedHeader",
     "Linemarker",
     "Origin",
@@ -27,15 +26,13 @@ __all__ = [
     "defined_macro",
     "defined_macro_names",
     "divergent_macro_findings",
-    "entered_files",
-    "entered_spans",
     "expanded_pragma_findings",
     "expanded_view",
+    "flagged_linemarker",
     "has_linemarker_for",
     "identifiers",
     "include_path_problem",
     "origin_lines",
-    "include_guard",
     "included_header",
     "irregular_directive_findings",
     "is_irregular",
@@ -46,7 +43,6 @@ __all__ = [
     "pragma_directive_findings",
     "pragma_operator_findings",
     "redefinition_findings",
-    "releases_macro",
     "tool_specific_identifiers",
 ]
 
@@ -81,17 +77,6 @@ _ENTERING_LINEMARKER_RE = re.compile(r'^#\s*\d+\s+"((?:[^"\\]|\\.)*)"((?:[ \t]+\
 ENTER_FILE_FLAG = "1"
 RETURN_FILE_FLAG = "2"
 SYSTEM_HEADER_FLAG = "3"
-PSEUDO_FILE_OPEN = "<"
-_GUARD_OPEN_RE = re.compile(
-    r"^#\s*(?:ifndef\s+([A-Za-z_]\w*)|if\s*!\s*defined\s*(?:\(\s*([A-Za-z_]\w*)\s*\)|\s([A-Za-z_]\w*)))\s*$"
-)
-_GUARD_DEFINE_RE = re.compile(r"^#\s*define\s+([A-Za-z_]\w*)(?:\s|$)")
-_CONDITIONAL_OPEN_RE = re.compile(r"^#\s*if(?:n?def)?\b")
-_CONDITIONAL_BRANCH_RE = re.compile(r"^#\s*(?:else|elif|elifdef|elifndef)\b")
-_CONDITIONAL_CLOSE_RE = re.compile(r"^#\s*endif\b")
-_MACRO_DIRECTIVE_NAME_RE = re.compile(r"^[^\S\n]*#[^\S\n]*(define|undef)[^\S\n]+([A-Za-z_]\w*)", re.MULTILINE)
-_GUARDED_FILE_MIN_LINES = 3
-POP_MACRO = "pop_macro"
 _LINEMARKER_ESCAPE_RE = re.compile(r'\\(\\|"|t|n|[0-7]{3})')
 _LINEMARKER_SIMPLE_ESCAPES = {"\\": b"\\", '"': b'"', "t": b"\t", "n": b"\n"}
 OCTAL_BASE = 8
@@ -318,97 +303,28 @@ def has_linemarker_for(rel: str, pp_output: str) -> bool:
     return False
 
 
-class EnteredFile(NamedTuple):
-    name: str
-    system: bool
+class FlaggedLinemarker(NamedTuple):
+    file: str
+    flags: tuple[str, ...]
+
+    @property
+    def enters(self) -> bool:
+        return self.flags[:1] == (ENTER_FILE_FLAG,)
+
+    @property
+    def returns(self) -> bool:
+        return self.flags[:1] == (RETURN_FILE_FLAG,)
+
+    @property
+    def system(self) -> bool:
+        return SYSTEM_HEADER_FLAG in self.flags[1:]
 
 
-def _entered_file(line: str) -> EnteredFile | None:
+def flagged_linemarker(line: str) -> FlaggedLinemarker | None:
     marker = _ENTERING_LINEMARKER_RE.match(line)
-    flags = marker.group(2).split() if marker is not None else []
-    if marker is None or flags[:1] != [ENTER_FILE_FLAG]:
+    if marker is None:
         return None
-    name = _unescaped_linemarker_file(marker.group(1))
-    if name.startswith(PSEUDO_FILE_OPEN):
-        return None
-    return EnteredFile(name, SYSTEM_HEADER_FLAG in flags[1:])
-
-
-def entered_files(pp_output: str) -> list[EnteredFile]:
-    return [entry for entry in map(_entered_file, pp_output.split("\n")) if entry is not None]
-
-
-class EntrySpan(NamedTuple):
-    name: str
-    system: bool
-    empty: bool
-
-
-@dataclass
-class _OpenSpan:
-    name: str
-    system: bool
-    empty: bool = True
-
-
-def _mark_content(spans: list[_OpenSpan], stack: list[int | None]) -> None:
-    if stack and stack[-1] is not None:
-        spans[stack[-1]].empty = False
-
-
-def entered_spans(pp_output: str) -> list[EntrySpan]:
-    spans: list[_OpenSpan] = []
-    stack: list[int | None] = []
-    for line in pp_output.split("\n"):
-        marker = _ENTERING_LINEMARKER_RE.match(line)
-        if marker is None:
-            if line.strip():
-                _mark_content(spans, stack)
-            continue
-        flags = marker.group(2).split()
-        if flags[:1] == [ENTER_FILE_FLAG]:
-            _mark_content(spans, stack)
-            name = _unescaped_linemarker_file(marker.group(1))
-            if name.startswith(PSEUDO_FILE_OPEN):
-                stack.append(None)
-                continue
-            stack.append(len(spans))
-            spans.append(_OpenSpan(name, SYSTEM_HEADER_FLAG in flags[1:]))
-        elif flags[:1] == [RETURN_FILE_FLAG] and stack:
-            stack.pop()
-    return [EntrySpan(span.name, span.system, span.empty) for span in spans]
-
-
-def _guard_name(line: str) -> str | None:
-    opening = _GUARD_OPEN_RE.match(line)
-    return None if opening is None else next(name for name in opening.groups() if name)
-
-
-def include_guard(text: str) -> str | None:
-    lines = [line.strip() for line in CSource(text).code.split("\n") if line.strip()]
-    if len(lines) < _GUARDED_FILE_MIN_LINES:
-        return None
-    name = _guard_name(lines[0])
-    defined = _GUARD_DEFINE_RE.match(lines[1])
-    if name is None or defined is None or defined.group(1) != name:
-        return None
-    depth = 0
-    for index, line in enumerate(lines):
-        if _CONDITIONAL_OPEN_RE.match(line):
-            depth += 1
-        elif depth == 1 and _CONDITIONAL_BRANCH_RE.match(line):
-            return None
-        elif _CONDITIONAL_CLOSE_RE.match(line):
-            depth -= 1
-            if depth == 0 and index != len(lines) - 1:
-                return None
-    return name if depth == 0 else None
-
-
-def releases_macro(src: CSource, name: str) -> bool:
-    mentioned = re.compile(rf"\b{re.escape(name)}\b")
-    undefined = any(m.group(1) == "undef" and m.group(2) == name for m in _MACRO_DIRECTIVE_NAME_RE.finditer(src.code))
-    return undefined or (POP_MACRO in src.nocomment and mentioned.search(src.nocomment) is not None)
+    return FlaggedLinemarker(_unescaped_linemarker_file(marker.group(1)), tuple(marker.group(2).split()))
 
 
 @dataclass(frozen=True)
