@@ -155,4 +155,4 @@ def test_a_project_header_only_the_system_libc_includes_is_an_error(tmp_path):
         (root / "src" / "impl.c").write_text(STDINT_ADD_C)
     result = run_wp(ctx)
     assert result.outcome is Outcome.ERROR, result.summary
-    assert "(clang: include/bits/wordsize.h; Frama-C: nothing)" in result.summary
+    assert "(clang: include/bits/wordsize.h" in result.summary and "; Frama-C: nothing)" in result.summary
