@@ -405,8 +405,7 @@ def include_guard(text: str) -> str | None:
     return name if depth == 0 else None
 
 
-def releases_macro(text: str, name: str) -> bool:
-    src = CSource(text)
+def releases_macro(src: CSource, name: str) -> bool:
     mentioned = re.compile(rf"\b{re.escape(name)}\b")
     undefined = any(m.group(1) == "undef" and m.group(2) == name for m in _MACRO_DIRECTIVE_NAME_RE.finditer(src.code))
     return undefined or (POP_MACRO in src.nocomment and mentioned.search(src.nocomment) is not None)
