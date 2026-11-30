@@ -32,7 +32,7 @@ ACSL_RULES: dict[str, str] = {
     "function (Frama-C merges it with the approved one), a contract that is not directly attached to the "
     "definition of a static helper function, or \\false in a requires clause",
     "ACSL_MACRO": "macros and ACSL do not mix in editable code: an annotation uses a macro defined in the editable "
-    "file or holds a preprocessor directive or _Pragma, or the file #defines / #undefs an identifier of the approved "
+    "file or holds a preprocessor directive, _Pragma or a Frama-C annotation marker (__ANNOT...), or the file #defines / #undefs an identifier of the approved "
     "ACSL contract or an ACSL type name",
 }
 
@@ -72,6 +72,7 @@ _DIRECTIVE_LINE_RE = re.compile(r"(?m)^\s*#")
 _STATIC_RE = re.compile(r"\bstatic\b")
 _ANNOTATION_DIRECTIVE_RE = re.compile(r"(?m)^[^\S\n]*(?:#|%:)")
 _PRAGMA_OPERATOR = "_Pragma"
+_FRAMA_C_ANNOTATION_MARKER = "__ANNOT"
 
 
 @dataclass
@@ -362,11 +363,17 @@ def _file_macro_use_findings(annotation: AcslAnnotation, file_macros: set[str]) 
 def _annotation_directive_findings(annotation: AcslAnnotation) -> list[Finding]:
     directives = [m.end() - 1 for m in _ANNOTATION_DIRECTIVE_RE.finditer(annotation.raw_body)]
     pragmas = [token.start() for token in _TOKEN_RE.finditer(annotation.body) if token.group() == _PRAGMA_OPERATOR]
+    markers = [m.start() for m in re.finditer(_FRAMA_C_ANNOTATION_MARKER, annotation.raw_body)]
     return [
         Finding("ACSL_MACRO", ("a preprocessor directive or _Pragma inside an annotation: Frama-C preprocesses "
                 "annotation text a second time, where it would take effect out of sight of the build and could "
                 "rewrite later annotations, the approved contract included"), annotation.body_start + offset)
         for offset in sorted(directives + pragmas)
+    ] + [
+        Finding("ACSL_MACRO", (f"'{_FRAMA_C_ANNOTATION_MARKER}' inside an annotation: Frama-C marks the annotation "
+                "boundaries of its second preprocessing pass with such names, so the text could be split differently "
+                "from what is written"), annotation.body_start + offset)
+        for offset in markers
     ]
 
 
