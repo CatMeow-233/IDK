@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from leanc.backends.cbmc.entered_files import ComparedEntries, compared_entries
+from leanc.lang.c_lexer import CSource
 from leanc.rules.preprocessor import linemarker
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, snapshot_files
@@ -76,9 +77,13 @@ def _first_difference(left: list[str], right: list[str]) -> int:
     return next((i for i, (a, b) in enumerate(zip(left, right)) if a != b), min(len(left), len(right)))
 
 
+def _without_comments(text: str) -> str:
+    return CSource(text).nocomment
+
+
 def entered_files_problem(ctx: BackendContext, source: str, clang_text: str, frama_c_text: str) -> str | None:
-    by_clang: ComparedEntries = compared_entries(ctx, clang_text, snapshot_only=True)
-    by_frama_c: ComparedEntries = compared_entries(ctx, frama_c_text, snapshot_only=True)
+    by_clang: ComparedEntries = compared_entries(ctx, _without_comments(clang_text), snapshot_only=True)
+    by_frama_c: ComparedEntries = compared_entries(ctx, _without_comments(frama_c_text), snapshot_only=True)
     aliased = list(dict.fromkeys([*by_clang.aliased, *by_frama_c.aliased]))
     if aliased:
         return f"clang -E or Frama-C's preprocessing of {source} enters {_shown(aliased)} {ALIASED_CONSEQUENCE}"

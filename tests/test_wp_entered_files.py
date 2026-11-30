@@ -30,6 +30,13 @@ int add(int a, int b);
 SKEWED_ADD_C = '#include "add.h"\n#include "{cfg}"\n\nint add(int a, int b)\n{{\n    return a + b + LEANC_SKEW;\n}}\n'
 SKEW_ZERO = "#define LEANC_SKEW 0\n"
 SKEW_ONE = "#define LEANC_SKEW 1\n"
+WORDSIZE_H = "#define __WORDSIZE 64\n#define __WORDSIZE_TIME64_COMPAT32 1\n#define __SYSCALL_WORDSIZE 64\n"
+STDINT_ADD_C = '#include "add.h"\n#include <stdint.h>\n\nint add(int a, int b)\n{\n    return a + b;\n}\n'
+GUARDED_SKEW = "#ifndef LEANC_SKEW\n#define LEANC_SKEW {}\n#endif\n"
+FORGED_ENTRY_ADD_C = (
+    '#include "add.h"\n/*\n# 1 "include/b/cfg.h" 1\n*/\n#include "cfg.h"\n#include "a/cfg.h"\n\n'
+    "int add(int a, int b)\n{\n    return a + b + LEANC_SKEW;\n}\n"
+)
 ROOT_HEADER_ERROR = "#error the project root header was read\n"
 FAKE_FRAMA_C = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
 REORDERED_COMMAND = "gcc -E -C -Iinclude %args %1 -o %2"
@@ -91,9 +98,13 @@ def test_the_comparison_reads_project_files_only_in_order(tmp_path):
     frama = '# 0 "src/impl.c"\n# 1 "include/add.h" 1\n# 1 "/opt/libc/stdio.h" 1\n# 1 "include/cfg.h" 1\n'
     swapped = '# 0 "src/impl.c"\n# 1 "include/cfg.h" 1\n# 1 "include/add.h" 1\n'
     aliased = '# 0 "src/impl.c"\n# 1 "/proc/self/cwd/include/cfg.h" 1\n'
+    commented = '# 0 "src/impl.c"\n/*\n# 1 "include/add.h" 1\n*/\n# 1 "include/cfg.h" 1\n'
     assert entered_files_problem(ctx, "src/impl.c", clang, frama) is None
     assert ENTERED_FILES_CONSEQUENCE in entered_files_problem(ctx, "src/impl.c", clang, swapped)
     assert "/proc/self/cwd/include/cfg.h" in entered_files_problem(ctx, "src/impl.c", clang, aliased)
+    assert "(clang: include/add.h, include/cfg.h; Frama-C: include/cfg.h)" in entered_files_problem(
+        ctx, "src/impl.c", clang, commented
+    )
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
@@ -120,3 +131,28 @@ def test_a_header_map_frama_c_ignores_is_an_error(tmp_path):
     assert result.outcome is Outcome.ERROR, result.summary
     assert ENTERED_FILES_CONSEQUENCE in result.summary
     assert "(clang: include/b/cfg.h; Frama-C: include/a/cfg.h)" in result.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_linemarker_frama_c_keeps_in_a_comment_is_not_an_entry(tmp_path):
+    files = {
+        "include/a/cfg.h": GUARDED_SKEW.format(0),
+        "include/b/cfg.h": GUARDED_SKEW.format(1),
+        "include/map.hmap": header_map({"cfg.h": "b/cfg.h"}),
+    }
+    ctx = _project(tmp_path, files, cfg="cfg.h", include_dirs=["include/map.hmap", "include", "include/a"])
+    for root in (ctx.project_root, ctx.snapshot_dir):
+        (root / "src" / "impl.c").write_text(FORGED_ENTRY_ADD_C)
+    result = run_wp(ctx)
+    assert result.outcome is Outcome.ERROR, result.summary
+    assert "(clang: include/b/cfg.h, include/a/cfg.h; Frama-C: include/a/cfg.h)" in result.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_project_header_only_the_system_libc_includes_is_an_error(tmp_path):
+    ctx = _project(tmp_path, {"include/bits/wordsize.h": WORDSIZE_H}, cfg="add.h", include_dirs=["include"])
+    for root in (ctx.project_root, ctx.snapshot_dir):
+        (root / "src" / "impl.c").write_text(STDINT_ADD_C)
+    result = run_wp(ctx)
+    assert result.outcome is Outcome.ERROR, result.summary
+    assert "(clang: include/bits/wordsize.h; Frama-C: nothing)" in result.summary
