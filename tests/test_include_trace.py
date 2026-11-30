@@ -151,6 +151,18 @@ def test_system_headers_from_project_files_are_compared_by_name(tmp_path):
     assert _compare(ctx, clang, gcc) == IncludeComparison()
 
 
+def test_a_system_header_is_compared_by_the_name_the_tool_spelled(tmp_path):
+    ctx = _context(tmp_path)
+    outside = tmp_path / "sys"
+    outside.mkdir()
+    (outside / "real_limits.h").write_text("")
+    (outside / "limits.h").symlink_to(outside / "real_limits.h")
+    clang = ('# 1 "src/impl.c"\n#include <limits.h>' + TRACE + f'\n# 1 "{outside}/limits.h" 1 3\n# 2 "src/impl.c" 2',
+             [f"{outside}/limits.h"])
+    gcc = '# 0 "src/impl.c"\n# 1 "/gcc/include/limits.h" 1 3 4\n# 2 "src/impl.c" 2'
+    assert _compare(ctx, clang, gcc) == IncludeComparison()
+
+
 def test_an_empty_system_reentry_only_clang_makes_is_left_out(tmp_path):
     ctx = _context(tmp_path)
     entered = f'#include <stdarg.h>{TRACE}\n# 1 "/clang/include/stdarg.h" 1 3\n\n# 2 "src/impl.c" 2'
