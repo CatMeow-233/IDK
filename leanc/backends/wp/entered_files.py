@@ -30,8 +30,8 @@ INCLUDE_LIST_DIR = "includes"
 FRAMA_C_PREPROCESSING = "Frama-C's preprocessing"
 FRAMA_C_LABEL = "Frama-C"
 ENTERED_FILES_CONSEQUENCE = (
-    "so WP would prove other header text than clang compiles (a header map in sources.include_dirs, a file gcc "
-    "skips, or a header Frama-C finds elsewhere); no verdict"
+    "so WP would prove other header text than clang compiles (a file gcc skips, or a header Frama-C finds "
+    "elsewhere); no verdict"
 )
 RESERVED_NAME_CONSEQUENCE = (
     "is named like a header of Frama-C itself (__fc_*): its include search would find the project file in place of "
