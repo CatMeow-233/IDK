@@ -8,6 +8,7 @@ import pytest
 from leanc.backends.cbmc.entered_files import (
     ALIASED_ENTRY_CONSEQUENCE,
     IncludeComparison,
+    Verifier,
     compare_includes,
     entered_files_summary,
     include_trace_argv,
@@ -91,7 +92,7 @@ def _context(tmp_path: Path, files: dict[str, str] | None = None) -> SimpleNames
     for rel, text in {"src/impl.c": "int x;\n", "include/a.h": "", "include/b.h": "", **(files or {})}.items():
         (snapshot / rel).parent.mkdir(parents=True, exist_ok=True)
         (snapshot / rel).write_text(text)
-    return SimpleNamespace(snapshot_dir=snapshot)
+    return SimpleNamespace(snapshot_dir=snapshot, run_dir=tmp_path / "run", project_root=tmp_path / "project")
 
 
 def _clang(*steps: tuple[str, str, bool]) -> tuple[str, list[str]]:
@@ -110,8 +111,8 @@ def _gcc(*entries: tuple[str, str]) -> str:
     return "\n".join(lines)
 
 
-def _compare(ctx, clang: tuple[str, list[str]], gcc: str, *, by_name: bool = False) -> IncludeComparison:
-    return compare_includes(ctx, SOURCE, clang[0], clang[1], gcc, outside_by_name=by_name)
+def _compare(ctx, clang: tuple[str, list[str]], gcc: str, *, verifier: Verifier = Verifier.CBMC) -> IncludeComparison:
+    return compare_includes(ctx, SOURCE, clang[0], clang[1], gcc, verifier=verifier)
 
 
 ENTER_A = ("a.h", "include/a.h", True)
@@ -143,32 +144,19 @@ def test_a_header_only_gcc_enters_is_a_difference(tmp_path):
     assert comparison.first_difference == 2 and comparison.by_verifier == ("/usr/include/limits.h",)
 
 
-def test_system_headers_from_project_files_are_compared_by_name(tmp_path):
+def test_system_headers_outside_the_snapshot_are_not_compared(tmp_path):
     ctx = _context(tmp_path)
     clang = ('# 1 "src/impl.c"\n#include <limits.h>' + TRACE + '\n# 1 "/clang/include/limits.h" 1 3\n# 2 "src/impl.c" 2',
              ["/clang/include/limits.h"])
-    gcc = '# 0 "src/impl.c"\n# 1 "/gcc/include/limits.h" 1 3 4\n# 2 "src/impl.c" 2'
+    gcc = '# 0 "src/impl.c"\n# 1 "/gcc/include/limits.h" 1 3 4\n# 1 "/gcc/include/syslimits.h" 1 3 4\n# 2 "src/impl.c" 2'
     assert _compare(ctx, clang, gcc) == IncludeComparison()
 
 
-def test_a_system_header_is_compared_by_the_name_the_tool_spelled(tmp_path):
+def test_frama_c_comparisons_count_only_snapshot_files(tmp_path):
     ctx = _context(tmp_path)
-    outside = tmp_path / "sys"
-    outside.mkdir()
-    (outside / "real_limits.h").write_text("")
-    (outside / "limits.h").symlink_to(outside / "real_limits.h")
-    clang = ('# 1 "src/impl.c"\n#include <limits.h>' + TRACE + f'\n# 1 "{outside}/limits.h" 1 3\n# 2 "src/impl.c" 2',
-             [f"{outside}/limits.h"])
-    gcc = '# 0 "src/impl.c"\n# 1 "/gcc/include/limits.h" 1 3 4\n# 2 "src/impl.c" 2'
-    assert _compare(ctx, clang, gcc) == IncludeComparison()
-
-
-def test_an_empty_system_reentry_only_clang_makes_is_left_out(tmp_path):
-    ctx = _context(tmp_path)
-    entered = f'#include <stdarg.h>{TRACE}\n# 1 "/clang/include/stdarg.h" 1 3\n\n# 2 "src/impl.c" 2'
-    clang = (f'# 1 "src/impl.c"\n{entered}\n{entered}', ["/clang/include/stdarg.h"] * 2)
-    gcc = '# 0 "src/impl.c"\n# 1 "/gcc/include/stdarg.h" 1 3 4\n\n# 2 "src/impl.c" 2'
-    assert _compare(ctx, clang, gcc) == IncludeComparison()
+    gcc = _gcc(("include/a.h", "int a;"), ("/opt/libc/stdio.h", "int p;"))
+    assert _compare(ctx, _clang(ENTER_A), gcc, verifier=Verifier.FRAMA_C) == IncludeComparison()
+    assert _compare(ctx, _clang(ENTER_A), gcc).by_verifier == ("/opt/libc/stdio.h",)
 
 
 def test_a_lexically_divergent_project_file_allows_no_left_out_reentry(tmp_path):
@@ -191,6 +179,26 @@ def test_an_include_trace_that_does_not_fit_clang_text_is_a_problem(tmp_path, cl
         text = text.replace('# 1 "include/b.h" 1', '# 1 "include/a.h" 1')
     comparison = _compare(_context(tmp_path), (text, listed), _gcc())
     assert comparison.trace_problem == problem
+
+
+def test_a_one_letter_string_in_a_project_file_still_allows_left_out_reentries(tmp_path):
+    ctx = _context(tmp_path, {"include/a.h": 'const char *side = "R";\n/* "LR" */\n'})
+    assert _compare(ctx, _clang(ENTER_A, SKIP_A), _gcc(("include/a.h", "int a;"), ("include/a.h", ""))) == IncludeComparison()
+
+
+@pytest.mark.parametrize("marker", ['# 1 "<command line>" 1\n', '#line 7 "include/b.h"\n', "%:line 3\n", "??=line 3\n"])
+def test_a_project_file_that_sets_line_markers_cannot_be_compared(tmp_path, marker):
+    ctx = _context(tmp_path, {"include/a.h": marker})
+    comparison = _compare(ctx, _clang(ENTER_A), _gcc(("include/a.h", "int a;")))
+    assert comparison.unit_problem is not None and comparison.unit_problem.startswith("include/a.h sets line markers")
+
+
+def test_c23_conditionals_stop_only_the_frama_c_comparison(tmp_path):
+    ctx = _context(tmp_path, {"include/a.h": "#if 0\n#elifndef A_SEEN\n#define A_SEEN\n#endif\n"})
+    clang, gcc = _clang(ENTER_A), _gcc(("include/a.h", "int a;"))
+    assert _compare(ctx, clang, gcc) == IncludeComparison()
+    problem = _compare(ctx, clang, gcc, verifier=Verifier.FRAMA_C).unit_problem
+    assert problem is not None and "#elifdef or #elifndef" in problem
 
 
 def test_entries_through_proc_or_dev_cannot_be_compared(tmp_path):

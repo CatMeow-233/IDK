@@ -12,7 +12,9 @@ from leanc.specs.model import Spec
 
 __all__ = [
     "AFTER_EXPANSION",
+    "C23_CONDITIONAL_DIRECTIVES",
     "C_HEADER_SUFFIX",
+    "LINE_CONTROL_DIRECTIVE",
     "MACRO_DEFINITION_DIRECTIVES",
     "TOOL_DEPENDENT_PREDEFINED_MACRO_RE",
     "UNCHECKED_DIRECTIVES",
@@ -43,12 +45,14 @@ __all__ = [
     "pragma_directive_findings",
     "pragma_operator_findings",
     "redefinition_findings",
+    "sets_line_markers",
     "tool_specific_identifiers",
 ]
 
 AFTER_EXPANSION = " (after macro expansion)"
 PRAGMA_ONCE = "once"
 LINE_CONTROL_DIRECTIVE = "line"
+C23_CONDITIONAL_DIRECTIVES = frozenset({"elifdef", "elifndef"})
 MACRO_DEFINITION_DIRECTIVES = frozenset({"define", "undef"})
 UNCHECKED_DIRECTIVES = frozenset({"error", "warning", "else", "endif"})
 _CONDITIONAL_TEST_DIRECTIVES = frozenset({"if", "elif"})
@@ -132,7 +136,12 @@ def is_tool_specific_macro(macro: str) -> bool:
 
 
 def is_irregular(directive: Directive) -> bool:
-    return directive.name == LINE_CONTROL_DIRECTIVE or directive.name not in _STANDARD_DIRECTIVES
+    name = directive.name
+    return name == LINE_CONTROL_DIRECTIVE or name in C23_CONDITIONAL_DIRECTIVES or name not in _STANDARD_DIRECTIVES
+
+
+def sets_line_markers(directive: Directive) -> bool:
+    return directive.name == LINE_CONTROL_DIRECTIVE or directive.name.isdigit()
 
 
 def irregular_directive_findings(directive: Directive) -> list[Finding]:
@@ -147,6 +156,9 @@ def irregular_directive_findings(directive: Directive) -> list[Finding]:
                         "which hides analyzer findings) and are not allowed"), at)]
     if name == LINE_CONTROL_DIRECTIVE:
         return [Finding("LINE_DIRECTIVE", "#line re-attributes code to other files/lines and is not allowed", at)]
+    if name in C23_CONDITIONAL_DIRECTIVES:
+        return [Finding("TOOL_DIVERGENCE", (f"#{name} is a C23 directive: clang and CBMC's gcc honour it, Frama-C's "
+                        "gcc -std=c11 does not, so the tools would read different code"), at)]
     if name in _INCLUDE_ESCAPE_DIRECTIVES:
         return [Finding("INCLUDE_ESCAPE", f"#{name} is not allowed", at)]
     return [Finding("TOOL_DIVERGENCE", f"non-standard directive #{name} (preprocessors disagree on it)", at)]

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import os
-import posixpath
-import re
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from leanc.rules.include_trace import MAIN_FILE, IncludeTrace, TracedSpan, include_trace
+from leanc.rules.include_trace import IncludeTrace, include_trace
+from leanc.rules.unit_text import UnitTextFacts, unit_text_facts
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
@@ -15,6 +14,7 @@ __all__ = [
     "ALIAS_ROOTS",
     "INCLUDE_TRACE_FLAGS",
     "IncludeComparison",
+    "Verifier",
     "compare_includes",
     "entered_files_summary",
     "include_trace_argv",
@@ -27,7 +27,6 @@ INCLUDE_LIST_ENCODING = "utf-8"
 INCLUDE_LIST_ERRORS = "surrogateescape"
 INCLUDE_TRACE_FLAGS = ("-dI", "-w", "-H", "-fshow-skipped-includes")
 HEADER_INCLUDE_FILE_FLAGS = ("-Xclang", "-header-include-file", "-Xclang")
-LEXICAL_DIVERGENCE_RE = re.compile(r"\?\?[=/'()!<>-]|(?<![A-Za-z0-9_])(?:u8|[LuU])?R\"")
 SNAPSHOT_TEXT_ERRORS = "replace"
 MAX_LISTED_INCLUDES = 5
 NOTHING_ENTERED = "nothing"
@@ -35,6 +34,24 @@ ALIASED_ENTRY_CONSEQUENCE = (
     "through /proc or /dev, a path that names another file for the tool than for Lean C, so the files the two "
     "preprocessors enter cannot be compared; no verdict is possible"
 )
+LINE_MARKERS_PROBLEM = (
+    "sets line markers (#line, a GNU linemarker or a ??= trigraph), so the preprocessors' output would not show "
+    "which files they read"
+)
+C23_CONDITIONAL_PROBLEM = "uses #elifdef or #elifndef, which clang honours and Frama-C's gcc -std=c11 does not"
+
+
+class Verifier(Enum):
+    CBMC = "cbmc"
+    FRAMA_C = "frama-c"
+
+    @property
+    def snapshot_only(self) -> bool:
+        return self is Verifier.FRAMA_C
+
+    @property
+    def strict_iso(self) -> bool:
+        return self is Verifier.FRAMA_C
 
 
 class IncludeKind(Enum):
@@ -54,13 +71,13 @@ class ComparedInclude:
     entered: bool
     empty: bool
     reentry: bool
-    system: bool
 
 
 @dataclass(frozen=True)
 class IncludeComparison:
     aliased: tuple[str, ...] = ()
     trace_problem: str | None = None
+    unit_problem: str | None = None
     first_difference: int | None = None
     by_clang: tuple[str, ...] = ()
     by_verifier: tuple[str, ...] = ()
@@ -85,7 +102,8 @@ def _within(path: str, root: str) -> bool:
 class _Resolver:
     cwd: str
     snapshot: str
-    outside_by_name: bool
+    owned: tuple[str, ...]
+    snapshot_only: bool
     aliased: list[str] = field(default_factory=list)
 
     def resolved(self, name: str) -> str:
@@ -98,15 +116,12 @@ class _Resolver:
     def in_snapshot(self, path: str) -> bool:
         return _within(path, self.snapshot) and path != self.snapshot
 
-    def parent_in_snapshot(self, spans: list[TracedSpan], parent: int | None) -> bool:
-        return parent == MAIN_FILE or (parent is not None and self.in_snapshot(self.resolved(spans[parent].name)))
-
-    def key(self, path: str, spelled: str, system: bool, parent_in_snapshot: bool) -> IncludeKey | None:
+    def key(self, path: str, system: bool) -> IncludeKey | None:
         if self.in_snapshot(path):
             return IncludeKey(IncludeKind.SNAPSHOT, os.path.relpath(path, self.snapshot).replace(os.sep, POSIX_SEPARATOR))
-        if not parent_in_snapshot:
+        if self.snapshot_only or (system and not any(_within(path, root) for root in self.owned)):
             return None
-        return IncludeKey(IncludeKind.OUTSIDE, posixpath.basename(spelled) if system or self.outside_by_name else path)
+        return IncludeKey(IncludeKind.OUTSIDE, path)
 
 
 def _verifier_includes(trace: IncludeTrace, resolver: _Resolver) -> list[ComparedInclude]:
@@ -114,9 +129,9 @@ def _verifier_includes(trace: IncludeTrace, resolver: _Resolver) -> list[Compare
     entered: set[str] = set()
     for span in trace.spans:
         path = resolver.resolved(span.name)
-        key = resolver.key(path, span.name, span.system, resolver.parent_in_snapshot(trace.spans, span.parent))
+        key = resolver.key(path, span.system)
         if key is not None:
-            compared.append(ComparedInclude(key, True, span.empty, path in entered, span.system))
+            compared.append(ComparedInclude(key, True, span.empty, path in entered))
         entered.add(path)
     return compared
 
@@ -136,25 +151,34 @@ def _clang_includes(trace: IncludeTrace, include_list: list[str], resolver: _Res
             system_of[path] = span.system
         elif not reentry:
             return f"clang listed a skipped include of {listed} before entering it"
-        key = resolver.key(path, listed, system_of[path], resolver.parent_in_snapshot(trace.spans, directive.parent))
+        key = resolver.key(path, system_of[path])
         if key is not None:
             empty = directive.span is None or trace.spans[directive.span].empty
-            compared.append(ComparedInclude(key, directive.span is not None, empty, reentry, system_of[path]))
+            compared.append(ComparedInclude(key, directive.span is not None, empty, reentry))
     return compared
 
 
-def _lexically_shared(resolver: _Resolver, traces: tuple[IncludeTrace, ...], source: str) -> bool:
-    paths = {resolver.resolved(source)} | {resolver.resolved(span.name) for trace in traces for span in trace.spans}
-    for path in paths:
-        if resolver.in_snapshot(path) and os.path.isfile(path):
-            text = Path(path).read_text(encoding="utf-8", errors=SNAPSHOT_TEXT_ERRORS)
-            if LEXICAL_DIVERGENCE_RE.search(text):
-                return False
-    return True
+def _unit_files(resolver: _Resolver, traces: tuple[IncludeTrace, ...], source: str) -> list[str]:
+    paths = [resolver.resolved(source), *(resolver.resolved(span.name) for trace in traces for span in trace.spans)]
+    return [path for path in dict.fromkeys(paths) if resolver.in_snapshot(path) and os.path.isfile(path)]
 
 
-def _skippable_by_clang(entry: ComparedInclude) -> bool:
-    return entry.key.kind is IncludeKind.OUTSIDE and entry.system and entry.reentry and entry.empty
+def _unit_facts(resolver: _Resolver, traces: tuple[IncludeTrace, ...], source: str) -> dict[str, UnitTextFacts]:
+    return {
+        os.path.relpath(path, resolver.snapshot).replace(os.sep, POSIX_SEPARATOR): unit_text_facts(
+            Path(path).read_text(encoding="utf-8", errors=SNAPSHOT_TEXT_ERRORS)
+        )
+        for path in _unit_files(resolver, traces, source)
+    }
+
+
+def _unit_problem(facts: dict[str, UnitTextFacts], verifier: Verifier) -> str | None:
+    for rel, fact in facts.items():
+        if fact.sets_line_markers:
+            return f"{rel} {LINE_MARKERS_PROBLEM}"
+        if verifier.strict_iso and fact.c23_conditional:
+            return f"{rel} {C23_CONDITIONAL_PROBLEM}"
+    return None
 
 
 def _shown(entries: list[ComparedInclude], start: int) -> tuple[str, ...]:
@@ -166,8 +190,6 @@ def _merged(clang: list[ComparedInclude], verifier: list[ComparedInclude], drops
     for index, include in enumerate(clang):
         nxt = verifier[position] if position < len(verifier) else None
         matches = nxt is not None and nxt.key == include.key
-        if include.entered and not matches and _skippable_by_clang(include):
-            continue
         if include.entered and not matches:
             return IncludeComparison(first_difference=index, by_clang=_shown(clang, index), by_verifier=_shown(verifier, position))
         if include.entered or (matches and drops and nxt.empty and nxt.reentry):
@@ -178,18 +200,22 @@ def _merged(clang: list[ComparedInclude], verifier: list[ComparedInclude], drops
 
 
 def compare_includes(
-    ctx: BackendContext, source: str, clang_text: str, include_list: list[str], verifier_text: str, *, outside_by_name: bool
+    ctx: BackendContext, source: str, clang_text: str, include_list: list[str], verifier_text: str, *, verifier: Verifier
 ) -> IncludeComparison:
-    resolver = _Resolver(os.path.abspath(ctx.snapshot_dir), os.path.realpath(ctx.snapshot_dir), outside_by_name)
-    clang_trace = include_trace(clang_text, directive_lines=True)
-    verifier_trace = include_trace(verifier_text, directive_lines=False)
-    clang = _clang_includes(clang_trace, include_list, resolver)
-    verifier = _verifier_includes(verifier_trace, resolver)
+    owned = (os.path.realpath(ctx.run_dir), os.path.realpath(ctx.project_root))
+    resolver = _Resolver(os.path.abspath(ctx.snapshot_dir), os.path.realpath(ctx.snapshot_dir), owned, verifier.snapshot_only)
+    traces = (include_trace(clang_text, directive_lines=True), include_trace(verifier_text, directive_lines=False))
+    clang = _clang_includes(traces[0], include_list, resolver)
+    verified = _verifier_includes(traces[1], resolver)
     if resolver.aliased:
         return IncludeComparison(aliased=tuple(dict.fromkeys(resolver.aliased)))
     if isinstance(clang, str):
         return IncludeComparison(trace_problem=clang)
-    return _merged(clang, verifier, _lexically_shared(resolver, (clang_trace, verifier_trace), source))
+    facts = _unit_facts(resolver, traces, source)
+    problem = _unit_problem(facts, verifier)
+    if problem is not None:
+        return IncludeComparison(unit_problem=problem)
+    return _merged(clang, verified, not any(fact.lexically_divergent for fact in facts.values()))
 
 
 def _listed(files: tuple[str, ...]) -> str:
@@ -203,6 +229,8 @@ def entered_files_summary(source: str, verifier: str, label: str, comparison: In
         return f"clang -E or {verifier} of {source} enters {_listed(comparison.aliased)} {ALIASED_ENTRY_CONSEQUENCE}"
     if comparison.trace_problem is not None:
         return f"clang's include trace of {source} cannot be read ({comparison.trace_problem}), {consequence}"
+    if comparison.unit_problem is not None:
+        return f"the includes of {source} cannot be compared: {comparison.unit_problem}, {consequence}"
     if comparison.first_difference is None:
         return None
     return (

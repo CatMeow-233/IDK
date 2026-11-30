@@ -75,6 +75,7 @@ __all__ = [
     "c_header_facts",
     "c_source_violations",
     "check_object_symbols",
+    "lexical_divergence_findings",
     "parse_macho_nm",
     "parse_nm",
     "parse_section_names",
@@ -331,7 +332,7 @@ def token_findings(src: CSource, where: str = "") -> list[Finding]:
     return out
 
 
-def _lexical_divergence_findings(src: CSource, prefixes: bool) -> list[Finding]:
+def lexical_divergence_findings(src: CSource, prefixes: bool) -> list[Finding]:
     trigraphs = [
         Finding("TRIGRAPH", f"trigraph '{use.group()}' is not allowed: {DIVERGENCE_CONSEQUENCE}", use.start())
         for use in _TRIGRAPH_RE.finditer(src.text)
@@ -429,7 +430,7 @@ def c_source_violations(
     found = [
         *_directive_findings(spec, src, header_macros, header_idents),
         *pragma_operator_findings(src),
-        *_lexical_divergence_findings(src, gcc_preprocessed(spec)),
+        *lexical_divergence_findings(src, gcc_preprocessed(spec)),
         *token_findings(src),
         *_predefined_macro_use_findings(src),
         *_forbidden_function_findings(src),

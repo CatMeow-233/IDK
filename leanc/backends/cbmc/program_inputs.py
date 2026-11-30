@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
-from leanc.backends.cbmc.entered_files import compare_includes, entered_files_summary, include_trace_argv, read_include_list
+from leanc.backends.cbmc.entered_files import Verifier, compare_includes, entered_files_summary, include_trace_argv, read_include_list
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
@@ -139,7 +139,7 @@ def _entered_files_problem(
     clang = _clang_text(ctx, limits, source, invocations)
     if isinstance(clang, ToolProblem):
         return clang
-    comparison = compare_includes(ctx, source, clang[0], clang[1], text, outside_by_name=False)
+    comparison = compare_includes(ctx, source, clang[0], clang[1], text, verifier=Verifier.CBMC)
     summary = entered_files_summary(source, CBMC_PREPROCESS, CBMC_LABEL, comparison, ENTERED_FILES_CONSEQUENCE)
     return None if summary is None else ToolProblem(Outcome.ERROR, summary, [_entered_files_diagnostic(source, summary)])
 

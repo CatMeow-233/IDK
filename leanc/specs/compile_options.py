@@ -109,6 +109,20 @@ INCLUDE_SEARCH_LONG_PREFIXES = (
     "--include-with-prefix-before=",
 )
 
+INCLUDE_PATH_PREFIXES = (
+    "--include-directory-after=",
+    "--include-directory=",
+    "-iframeworkwithsysroot",
+    "-isystem-after",
+    "-iframework",
+    "-cxx-isystem",
+    "-idirafter",
+    "-isystem",
+    "-iquote",
+    "-I",
+    "-F",
+)
+
 WARNING_OPTION_PREFIX = "-W"
 DIAGNOSTIC_ONLY_FLAGS = frozenset({"-w", "--no-warnings", "-pedantic", "-pedantic-errors"})
 DEBUG_INFO_PREFIX = "-g"
@@ -235,3 +249,16 @@ def option_value(flag: str) -> str:
 def requested_standard(flags: list[str]) -> str | None:
     standards = [option_value(flag) for flag in flags if is_standard_option(flag)]
     return standards[-1] if standards else None
+
+
+def _include_path_prefix(flag: str) -> str | None:
+    return next((prefix for prefix in INCLUDE_PATH_PREFIXES if flag.startswith(prefix)), None)
+
+
+def include_path_values(flags: list[str]) -> list[str]:
+    values: list[str] = []
+    for flag in flags:
+        prefix = _include_path_prefix(flag)
+        if prefix is not None and flag[len(prefix):]:
+            values.append(flag[len(prefix):])
+    return values

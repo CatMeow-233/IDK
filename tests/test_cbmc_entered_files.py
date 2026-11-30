@@ -17,7 +17,7 @@ SKEW_HEADERS = {"include/a/skew.h": "#define LEANC_SKEW 0\n", "include/b/skew.h"
 SKEW_INCLUDE = '#include "skew.h"\n'
 QUOTE_DIR_FLAG = "-iquoteinclude/b"
 PROC_QUOTE_FLAGS = ["-I/proc/self/cwd/include/a", "-iquote/proc/self/cwd/include/b"]
-FIXTURE_HEADERS = "include/cbmc_fx.h, stddef.h, stdint.h"
+FIXTURE_HEADERS = "include/cbmc_fx.h"
 def _skew_project(tmp_path: Path, flags: list[str]) -> BackendContext:
     base = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get")
     for rel, text in SKEW_HEADERS.items():
@@ -138,13 +138,6 @@ LIMITS_INCLUDES = '#include "b/limits.h"\n#include "limits.h"\n'
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
-def test_a_system_header_only_gcc_enters_from_project_code_is_an_error(tmp_path):
-    result = run_cbmc(_snapshot_project(tmp_path, [QUOTE_DIR_FLAG], LIMITS_HEADERS, LIMITS_INCLUDES))
-    assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
-    assert f"from include 3 (clang: {FIXTURE_HEADERS}; cbmc: limits.h, {FIXTURE_HEADERS})" in result.summary
-
-
-@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 def test_the_same_system_header_through_both_preprocessors_passes(tmp_path):
     result = run_cbmc(_snapshot_project(tmp_path, [], LIMITS_HEADERS, LIMITS_INCLUDES))
     assert result.outcome is Outcome.PASS, result.summary
@@ -163,3 +156,13 @@ LATE_GUARD_INCLUDES = '#include "x.h"\n#include "z.h"\n#include "y.h"\n#include 
 def test_guards_of_any_shape_clang_skips_pass(tmp_path):
     result = run_cbmc(_snapshot_project(tmp_path, [], LATE_GUARD_HEADERS, LATE_GUARD_INCLUDES))
     assert result.outcome is Outcome.PASS, result.summary
+
+
+FORGED_PARENT_HEADERS = {"include/marked.h": '# 1 "<command line>" 1\n#include <limits.h>\n# 2 "include/marked.h" 2\n'}
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_a_project_header_that_writes_a_linemarker_is_an_error(tmp_path):
+    result = run_cbmc(_snapshot_project(tmp_path, [], FORGED_PARENT_HEADERS, '#include "marked.h"\n'))
+    assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
+    assert "the includes of src/impl.c cannot be compared: include/marked.h sets line markers" in result.summary
