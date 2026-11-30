@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.clang import preprocess_argv
 from leanc.backends.termination import (
     OUT_OF_MEMORY_SIGNALS,
     signal_name,
@@ -28,6 +29,9 @@ from leanc.backends.wp.console import (
     contract_merge_warning,
     parse_console,
     warning_facts,
+)
+from leanc.backends.wp.entered_files import (
+    ENTERED_FILES_CONSEQUENCE, FRAMA_C_TEXT_DIR, entered_files_problem, frama_c_unit_texts, reserved_name_problem,
 )
 from leanc.backends.wp.failures import (
     SourceLines,
@@ -207,6 +211,7 @@ class _WpRun:
             self._locate_framac,
             self._check_provers,
             self._read_inputs,
+            self._check_reserved_names,
             self._find_approved_contract,
             self._reject_untrusted_acsl,
             self._prepare_run,
@@ -217,6 +222,7 @@ class _WpRun:
             self._check_process,
             self._read_console,
             self._check_framac_exit,
+            self._compare_entered_files,
             self._load_report,
             self._check_report,
             self._tally_goals,
@@ -341,8 +347,26 @@ class _WpRun:
             "not run because its verdict could not be trusted (the integrity gate reports these violations)",
         )
 
+    def _check_reserved_names(self) -> Verdict | None:
+        problem = reserved_name_problem(self.spec)
+        return None if problem is None else Verdict(Outcome.ERROR, problem)
+
+    def _compare_entered_files(self) -> Verdict | None:
+        texts = frama_c_unit_texts(self.ctx, self.work / FRAMA_C_TEXT_DIR)
+        for index, rel in enumerate(self.spec.sources.editable):
+            unit = os.path.normpath(rel).replace(os.sep, "/")
+            if unit not in texts or not self.ctx.tools.clang:
+                return Verdict(Outcome.ERROR, f"no Frama-C or clang text of {rel} to compare, {ENTERED_FILES_CONSEQUENCE}")
+            proc = self._invoke(f"clang-preprocess-{index}", "clang", preprocess_argv(self.ctx.tools.clang, self.ctx, rel), self.limits)
+            if proc.error or proc.timed_out or proc.output_truncated or proc.exit_code != 0:
+                return Verdict(Outcome.ERROR, f"clang -E of {rel} did not complete, so the files WP read cannot be compared")
+            problem = entered_files_problem(self.ctx, rel, proc.stdout, texts[unit])
+            if problem is not None:
+                return Verdict(Outcome.ERROR, problem)
+        return None
+
     def _make_work_dirs(self) -> None:
-        for directory in (self.raw_root, self.work, self.work / "session", self.work / "out"):
+        for directory in (self.raw_root, self.work, self.work / "session", self.work / "out", self.work / FRAMA_C_TEXT_DIR):
             directory.mkdir(parents=True, exist_ok=True)
 
     def _prepare_run(self) -> Verdict | None:
@@ -366,7 +390,7 @@ class _WpRun:
         self.details["rte_checks"] = list(RTE_CLASSES) + [RTE_EXTRA_CHECK_DESCRIPTIONS[c] for c in extra_checks]
         self.details["rte_flags"] = flags
         self.mounts = ctx.mounts(extra_ro=extra_read_only_mounts(self.fc, list(wp.provers)))
-        self.env = {"PATH": tool_path(self.fc), "WHY3CONFIG": str(self.why3_conf)}
+        self.env = {"PATH": tool_path(self.fc), "WHY3CONFIG": str(self.why3_conf), "TMPDIR": str(self.work / FRAMA_C_TEXT_DIR)}
         self.deadline = time.monotonic() + self.limits.timeout_s
         return None
 

@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from header_map_support import header_map
+
+from leanc.backends.wp import build_wp_argv, run_wp
+from leanc.backends.wp.argv import CPP_COMMAND_FLAG, CPP_COMPLIANT_FLAG, KEEP_TEMP_FILES_FLAG
+from leanc.backends.wp.entered_files import (
+    ENTERED_FILES_CONSEQUENCE,
+    entered_files_problem,
+    frama_c_unit_texts,
+    reserved_name_problem,
+)
+from leanc.foundation.status import Outcome
+from leanc.specs.model import Spec
+from leanc.toolchain.context import BackendContext, make_context
+from leanc.toolchain.framac import FramaC
+
+ADD_H = """\
+#ifndef ADD_H
+#define ADD_H
+/*@ requires -1000 <= a <= 1000 && -1000 <= b <= 1000;
+    assigns \\nothing;
+    ensures \\result == a + b; */
+int add(int a, int b);
+#endif
+"""
+SKEWED_ADD_C = '#include "add.h"\n#include "{cfg}"\n\nint add(int a, int b)\n{{\n    return a + b + LEANC_SKEW;\n}}\n'
+SKEW_ZERO = "#define LEANC_SKEW 0\n"
+SKEW_ONE = "#define LEANC_SKEW 1\n"
+ROOT_HEADER_ERROR = "#error the project root header was read\n"
+FAKE_FRAMA_C = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
+REORDERED_COMMAND = "gcc -E -C -Iinclude %args %1 -o %2"
+
+
+def _project(tmp_path: Path, files: dict[str, str | bytes], *, cfg: str, include_dirs: list[str]) -> BackendContext:
+    root = tmp_path / "proj"
+    contents = {"include/add.h": ADD_H, "src/impl.c": SKEWED_ADD_C.format(cfg=cfg), **files}
+    for rel, text in contents.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(text, bytes):
+            (root / rel).write_bytes(text)
+        else:
+            (root / rel).write_text(text)
+    spec = Spec.model_validate({
+        "spec_id": "wp-entered",
+        "version": 1,
+        "title": "wp entered files",
+        "requirement": "test",
+        "target": {"function": "add", "signature": "int add(int a, int b)", "returns": {"type": "int"}},
+        "sources": {"editable": ["src/impl.c"], "headers": ["include/add.h", *files], "include_dirs": include_dirs},
+        "wp": {"provers": ["alt-ergo"], "prover_timeout_s": 2, "timeout_s": 120},
+        "gates": ["compile", "wp"],
+    })
+    return make_context(spec, root, root / ".leanc" / "runs" / "r1")
+
+
+def test_frama_c_preprocesses_with_the_include_dirs_before_its_own_arguments(tmp_path):
+    ctx = _project(tmp_path, {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"])
+    ctx.spec.compile.defines = ["LEANC_ONLY_CODE=1"]
+    argv = build_wp_argv(ctx, FAKE_FRAMA_C, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)
+    assert CPP_COMPLIANT_FLAG in argv and KEEP_TEMP_FILES_FLAG in argv
+    assert argv[argv.index(CPP_COMMAND_FLAG) + 1] == REORDERED_COMMAND
+    assert "-cpp-extra-args=-DLEANC_ONLY_CODE=1" in argv and not any("-I." in arg for arg in argv)
+
+
+def test_project_files_named_like_frama_c_headers_are_rejected(tmp_path):
+    clean = _project(tmp_path / "a", {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"])
+    reserved = _project(tmp_path / "b", {"include/__fc_machdep.h": SKEW_ZERO}, cfg="__fc_machdep.h", include_dirs=["include"])
+    assert reserved_name_problem(clean.spec) is None
+    assert "include/__fc_machdep.h" in reserved_name_problem(reserved.spec)
+
+
+def test_kept_texts_are_keyed_by_their_main_file(tmp_path):
+    ctx = _project(tmp_path, {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"])
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    main = Path(ctx.snapshot_dir).resolve() / "src" / "impl.c"
+    (kept / "impl.c1234.i").write_text(f'# 0 "{main}"\n# 0 "<built-in>"\nint x;\n')
+    (kept / "impl.c1234.i5678.pp").write_text("annotation text\n")
+    assert list(frama_c_unit_texts(ctx, kept)) == ["src/impl.c"]
+    (kept / "impl.c9999.i").write_text(f'# 0 "{main}"\nint y;\n')
+    assert frama_c_unit_texts(ctx, kept) == {}
+
+
+def test_the_comparison_reads_project_files_only_in_order(tmp_path):
+    ctx = _project(tmp_path, {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"])
+    clang = '# 1 "src/impl.c"\n# 1 "include/add.h" 1\n# 1 "/usr/include/stdio.h" 1 3 4\n# 1 "include/cfg.h" 1\n'
+    frama = '# 0 "src/impl.c"\n# 1 "include/add.h" 1\n# 1 "/opt/libc/stdio.h" 1\n# 1 "include/cfg.h" 1\n'
+    swapped = '# 0 "src/impl.c"\n# 1 "include/cfg.h" 1\n# 1 "include/add.h" 1\n'
+    aliased = '# 0 "src/impl.c"\n# 1 "/proc/self/cwd/include/cfg.h" 1\n'
+    assert entered_files_problem(ctx, "src/impl.c", clang, frama) is None
+    assert ENTERED_FILES_CONSEQUENCE in entered_files_problem(ctx, "src/impl.c", clang, swapped)
+    assert "/proc/self/cwd/include/cfg.h" in entered_files_problem(ctx, "src/impl.c", clang, aliased)
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_project_root_header_no_longer_shadows_the_include_dirs(tmp_path):
+    files = {"include/cfg.h": SKEW_ZERO, "cfg.h": ROOT_HEADER_ERROR}
+    result = run_wp(_project(tmp_path, files, cfg="cfg.h", include_dirs=["include"]))
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_header_named_like_a_frama_c_libc_header_is_the_projects(tmp_path):
+    result = run_wp(_project(tmp_path, {"include/error.h": SKEW_ZERO}, cfg="error.h", include_dirs=["include"]))
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_header_map_frama_c_ignores_is_an_error(tmp_path):
+    files = {
+        "include/a/cfg.h": SKEW_ZERO,
+        "include/b/cfg.h": SKEW_ONE,
+        "include/map.hmap": header_map({"cfg.h": "b/cfg.h"}),
+    }
+    result = run_wp(_project(tmp_path, files, cfg="cfg.h", include_dirs=["include/map.hmap", "include", "include/a"]))
+    assert result.outcome is Outcome.ERROR, result.summary
+    assert ENTERED_FILES_CONSEQUENCE in result.summary
+    assert "(clang: include/b/cfg.h; Frama-C: include/a/cfg.h)" in result.summary

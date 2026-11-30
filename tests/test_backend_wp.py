@@ -135,7 +135,7 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     assert "ALL inputs" in text and "partial correctness" in text and "Typed memory model" in text
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
     assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}
-    assert [i.argv[-1] for i in res.invocations if i.tool == "clang"] == ["-dumpmachine"]
+    assert [i.argv[-1] for i in res.invocations if i.tool == "clang"] == ["-dumpmachine", "src/impl.c"]
 
 
 def test_missing_loop_invariant_is_inconclusive_with_unproved_goals(tmp_path, needs_framac):
@@ -309,15 +309,24 @@ def test_no_stale_cache_results_across_runs(tmp_path, needs_framac, monkeypatch)
     assert not shared.exists()
 
 
+KEPT_UNIT_NAME = "impl.c0001.i"
+
+
 class _FakeRun:
-    def __init__(self, goals, console, *, exit_code=0, timed_out=False, truncated=False):
-        self.goals, self.console = goals, console
+    def __init__(self, goals, console, *, exit_code=0, timed_out=False, truncated=False, kept=True, clang_text=None):
+        self.goals, self.console, self.kept, self.clang_text = goals, console, kept, clang_text
         self.exit_code, self.timed_out, self.truncated = exit_code, timed_out, truncated
 
     def __call__(self, ctx_self, argv, **kw):
         if argv[-1] == DUMP_MACHINE_FLAG:
             return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=0, signal=None, timed_out=False,
                               output_truncated=False, duration_s=0.0, stdout=X86_64_TARGET.triple + "\n", stderr="")
+        if "-E" in argv:
+            return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=0, signal=None, timed_out=False,
+                              output_truncated=False, duration_s=0.0, stdout=self.clang_text or f'# 1 "{argv[-1]}"\n',
+                              stderr="")
+        if "-wp-report-json" in argv and self.kept:
+            Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME).write_text(f'# 0 "{argv[-1]}"\n')
         if "-wp-report-json" in argv and self.goals is not None:
             Path(argv[argv.index("-wp-report-json") + 1]).write_text(json.dumps(self.goals))
         return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=self.exit_code, signal=None,
@@ -355,6 +364,23 @@ def test_fake_consistent_output_passes(fake_framac):
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE))
     assert res.outcome is Outcome.PASS, res.summary
 
+
+def test_fake_unit_text_frama_c_did_not_keep_is_error(fake_framac):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, kept=False))
+    assert res.outcome is Outcome.ERROR and "no Frama-C or clang text of src/impl.c" in res.summary
+
+
+def test_fake_header_clang_enters_and_frama_c_does_not_is_error(fake_framac):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, clang_text='# 1 "src/impl.c"\n# 1 "include/add.h" 1\n'))
+    assert res.outcome is Outcome.ERROR and "(clang: include/add.h; Frama-C: nothing)" in res.summary
+
+
+def test_fake_project_header_named_like_frama_c_is_error(tmp_path, fake_framac):
+    fake_framac(PASSING, PASS_CONSOLE)
+    ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C, header_name="__fc_add.h",
+                       name="reserved")
+    res = run_wp(ctx)
+    assert res.outcome is Outcome.ERROR and res.summary.startswith("include/__fc_add.h is named like a header")
 
 def test_fake_cache_hit_is_error(fake_framac):
     res = run_wp(fake_framac(PASSING, "[wp] [Cache] found:3\n" + PASS_CONSOLE))
@@ -448,7 +474,7 @@ def test_argv_validates_preprocessor_arguments(tmp_path):
     ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C)
     fc = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
     argv = build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)
-    assert "-cpp-extra-args=-Iinclude" in argv and argv[-1] == "src/impl.c"
+    assert argv[argv.index("-cpp-command") + 1] == "gcc -E -C -Iinclude %args %1 -o %2" and argv[-1] == "src/impl.c"
     ctx.spec.compile.defines = ["X=1; rm -rf /"]
     with pytest.raises(ValueError):
         build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)

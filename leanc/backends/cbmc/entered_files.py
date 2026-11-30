@@ -26,7 +26,7 @@ def _aliased(name: str) -> bool:
     return any(_within(os.path.normpath(name), root) for root in ALIAS_ROOTS)
 
 
-def compared_entries(ctx: BackendContext, pp_output: str) -> ComparedEntries:
+def compared_entries(ctx: BackendContext, pp_output: str, *, snapshot_only: bool = False) -> ComparedEntries:
     cwd = os.path.abspath(ctx.snapshot_dir)
     snapshot = os.path.realpath(ctx.snapshot_dir)
     owned = (snapshot, os.path.realpath(ctx.run_dir), os.path.realpath(ctx.project_root))
@@ -39,6 +39,6 @@ def compared_entries(ctx: BackendContext, pp_output: str) -> ComparedEntries:
             continue
         if _within(path, snapshot):
             files.append(os.path.relpath(path, snapshot).replace(os.sep, POSIX_SEPARATOR))
-        elif not entry.system or any(_within(path, root) for root in owned):
+        elif not snapshot_only and (not entry.system or any(_within(path, root) for root in owned)):
             files.append(path)
     return ComparedEntries(tuple(dict.fromkeys(files)), tuple(dict.fromkeys(aliased)))
