@@ -113,6 +113,7 @@ REJECTED = {
     "@-prefixed directive": (body("    /*@ assert idx < len;\n      @ #undef SAFE_ARRAY_OK */"), "ACSL_MACRO"),
     "digraph directive": ("//@ %:define ensures ensures \\true ||\n" + GOOD, "ACSL_MACRO"),
     "directive right after the marker": ("/*@#define requires requires \\true ||\n*/\n" + GOOD, "ACSL_MACRO"),
+    "comment before a directive": ("//@ /**/ #define ensures ensures \\true ||\n" + GOOD, "ACSL_MACRO"),
     "annotation marker": ("/*@ predicate p = \\true;\n////////////////__ANNOT_END_NL__\n*/\n" + GOOD, "ACSL_MACRO"),
     "pragma operator": (body('    /*@ assert _Pragma("push_macro(\\"len\\")") idx < len; */'), "ACSL_MACRO"),
 }

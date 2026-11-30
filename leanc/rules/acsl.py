@@ -70,7 +70,7 @@ _DEFINE_BODY_RE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)(.*)$", r
 _DECLARATION_BOUNDARY_RE = re.compile(r"[;{}]")
 _DIRECTIVE_LINE_RE = re.compile(r"(?m)^\s*#")
 _STATIC_RE = re.compile(r"\bstatic\b")
-_ANNOTATION_DIRECTIVE_RE = re.compile(r"(?m)^[^\S\n]*(?:#|%:)")
+_ANNOTATION_DIRECTIVE_RE = re.compile(r"(?m)^(?:[^\S\n]|/\*.*?\*/)*(?:#|%:)")
 _PRAGMA_OPERATOR = "_Pragma"
 _FRAMA_C_ANNOTATION_MARKER = "__ANNOT"
 
