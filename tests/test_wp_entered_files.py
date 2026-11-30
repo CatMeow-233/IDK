@@ -182,3 +182,13 @@ def test_a_project_path_frama_c_cannot_quote_is_an_error_before_it_runs(tmp_path
 def test_a_project_path_with_an_at_sign_and_a_comma_is_proved(tmp_path):
     result = run_wp(_project(tmp_path / "user@host" / "v1,2", {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"]))
     assert result.outcome is Outcome.PASS, result.summary
+
+
+C23_SKEW = "#if 0\n#elifndef LEANC_NO_SKEW\n#define LEANC_SKEW 1\n#else\n#define LEANC_SKEW 0\n#endif\n"
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_project_header_with_a_c23_conditional_is_an_error(tmp_path):
+    result = run_wp(_project(tmp_path, {"include/cfg.h": C23_SKEW}, cfg="cfg.h", include_dirs=["include"]))
+    assert result.outcome is Outcome.ERROR, result.summary
+    assert "include/cfg.h uses #elifdef or #elifndef" in result.summary

@@ -53,17 +53,21 @@ int add(int a, int b);
 """
 HIDING_ADD_C = '#include "add.h"\n\nint add(int a, int b)\n{\n#define HIDE_NEXT \\/**/\n' + JOINED_STATEMENT + "\n    return a + b;\n}\n"
 PLAIN_ADD_C = '#include "add.h"\n\nint add(int a, int b)\n{\n    return a + b;\n}\n'
+QUOTE_ADD_C = (
+    '#include "add.h"\n\nint add(int a, int b)\n{\n    int k = b;\n#define k (k ^ (a > 999))\n'
+    "    //@ assert 1 == 1 # it's\n    ; //*/\n    return a + k; // '\n#undef k\n}\n"
+)
 
 
 def test_code_lines_keep_code_and_mark_each_annotation():
-    lines = code_lines(PREPROCESSED, macro_lines=True)
+    lines = code_lines(PREPROCESSED, macro_lines=True).lines
     assert lines[0] == "" and lines[1] == ANNOTATION_MARK and lines[2] == ""
     assert lines[3] == ANNOTATION_MARK.join(["int f(int x) { int y = x;", "y = y + 1;", ""])
     assert lines[5] == "return y; }" and lines[7] == ANNOTATION_MARK.join(["int h(void) { return", "0; }"])
 
 
 def test_literals_and_doxygen_groups_are_code():
-    assert code_lines(LITERAL_LINES, macro_lines=True)[0] == LITERAL_LINES.rstrip("\n")
+    assert code_lines(LITERAL_LINES, macro_lines=True).lines[0] == LITERAL_LINES.rstrip("\n")
 
 
 def test_the_text_frama_c_writes_for_annotations_and_macros_is_the_same_code():
@@ -79,6 +83,26 @@ def test_a_statement_frama_c_joins_into_a_macro_is_reported():
 def test_a_define_frama_c_finds_inside_a_line_is_reported():
     problem = annotation_pass_problem("src/a.c", PRAGMA_PREPROCESSED, PRAGMA_PARSED)
     assert problem is not None and "line 1 of its preprocessed text" in problem
+
+
+QUOTED_LINE_ANNOTATION = "  //@ assert 1 == 1 # it's\n  ; //*/\n  *out = arr[(k ^ (len > 9))]; // '\n"
+QUOTED_LINE_ANNOTATION_PARSED = "  /*@ assert 1 == 1 # it's\n  ; //*/\n  *out = arr[((k ^ (len > 9)) ^ (len > 9))]; // '*/\n"
+BROKEN_PRAGMA = "#pragma note don't\nint x;\n"
+
+
+def test_code_an_open_quote_pulls_into_a_line_annotation_is_reported():
+    problem = annotation_pass_problem("src/a.c", QUOTED_LINE_ANNOTATION, QUOTED_LINE_ANNOTATION_PARSED)
+    assert problem is not None and "changed line 2 of its preprocessed text (preprocessed: '; //*/'; parsed: '')" in problem
+
+
+def test_a_literal_that_does_not_end_on_its_line_is_reported():
+    problem = annotation_pass_problem("src/a.c", BROKEN_PRAGMA, BROKEN_PRAGMA)
+    assert problem is not None and "line 1 of Frama-C's preprocessed text of src/a.c has a string or character literal" in problem
+
+
+def test_ghost_code_ends_at_the_comment_close_outside_its_literals():
+    text = '/*@ ghost char *g = "*/"; */ int x;\n'
+    assert code_lines(text, macro_lines=False).lines[0] == ANNOTATION_MARK.join(["", "int x;"])
 
 
 def test_a_missing_or_ambiguous_annotation_pass_text_is_an_error(tmp_path):
@@ -121,3 +145,10 @@ def test_code_frama_c_hides_in_a_macro_is_an_error(tmp_path):
 def test_plain_code_passes_the_annotation_pass_comparison(tmp_path):
     result = run_wp(_project(tmp_path, PLAIN_ADD_C))
     assert result.outcome is Outcome.PASS, result.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_code_frama_c_pulls_into_a_line_annotation_is_an_error(tmp_path):
+    result = run_wp(_project(tmp_path, QUOTE_ADD_C))
+    assert result.outcome is Outcome.ERROR, result.summary
+    assert ANNOTATION_PASS_CONSEQUENCE in result.summary
