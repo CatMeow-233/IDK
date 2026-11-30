@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from leanc.backends.cbmc.entered_files import compare_includes, entered_files_summary, include_trace_argv
+from leanc.backends.cbmc.entered_files import Verifier, compare_includes, entered_files_summary, include_trace_argv
 from leanc.backends.clang import preprocess_argv
 from leanc.lang.preprocessed_text import without_comments
 from leanc.rules.preprocessor import linemarker
@@ -89,5 +89,5 @@ def entered_files_problem(
 ) -> str | None:
     if include_list is None:
         return f"clang -E of {source} wrote no include list, {ENTERED_FILES_CONSEQUENCE}"
-    comparison = compare_includes(ctx, source, clang_text, include_list, without_comments(frama_c_text), outside_by_name=True)
+    comparison = compare_includes(ctx, source, clang_text, include_list, without_comments(frama_c_text), verifier=Verifier.FRAMA_C)
     return entered_files_summary(source, FRAMA_C_PREPROCESSING, FRAMA_C_LABEL, comparison, ENTERED_FILES_CONSEQUENCE)

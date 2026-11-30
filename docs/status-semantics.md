@@ -40,8 +40,9 @@ SPEC_UNAPPROVED > REPAIR_EXHAUSTED > COMPILE_ERROR > COUNTEREXAMPLE_FOUND > RUNT
   或沒有該原始檔本身的 linemarker 時為 `TOOL_ERROR`。
   前處理文字中任何一行出現 `L`、`u`、`U` 或 `u8` 前綴常值（CBMC 的解碼與 clang 不同）時也是 `TOOL_ERROR`。
   每個可編輯原始檔還會以編譯關卡的選項跑一次 `clang -E`（加上 `-dI` 與 include 清單）：clang 與 `cbmc --preprocess`
-  依序進入的檔案不同（CBMC 未收到的引入搜尋選項、header map、gcc 略過的標頭檔、只有一個工具進入的系統標頭檔）時為
-  `TOOL_ERROR`；gcc 再次進入而 clang 略過同一檔案、且未輸出文字的進入不計。`compile.flags` 含強制引入
+  依序進入的專案檔案不同（CBMC 未收到的引入搜尋選項、gcc 略過的標頭檔）時為 `TOOL_ERROR`；gcc 再次進入而 clang 略過同一檔案、
+  且未輸出文字的進入不計。該單元的專案檔案自行寫入行標記（`#line`、GNU linemarker）時也是 `TOOL_ERROR`；
+  作為引入搜尋路徑的檔案（header map）是 integrity 的 `TOOL_ERROR`。`compile.flags` 含強制引入
   （`-include`、`-imacros` 等）時，通過的 `cbmc` 關卡改為 `INCONCLUSIVE`（`UNKNOWN`）。
   快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
   規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。

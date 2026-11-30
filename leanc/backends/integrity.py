@@ -43,6 +43,7 @@ from leanc.rules.predefined_macros import MacroDefinition, divergent_macro_use_v
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.rules.source import source_violations
 from leanc.rules.symbol_types import STRONG_TEXT_TYPE, UNDEFINED_TYPES, defined_elsewhere, is_defined_global
+from leanc.specs.compile_options import include_path_values
 from leanc.toolchain.context import BackendContext, shared_mtime_seconds
 from leanc.toolchain.cxx import compiler
 from leanc.toolchain.tools import find_tool
@@ -63,6 +64,10 @@ SHARED_MTIME_SECOND = (
     "share a modification second in the snapshot: gcc (cbmc --preprocess, Frama-C) skips a file whose "
     "bytes and second match a #pragma once or #import-ed file it entered, while clang enters it, so the verified "
     "text would not be the compiled unit"
+)
+INCLUDE_PATH_IS_FILE = (
+    "is a file in an include-search path: clang reads it as a header map, which the verifiers' gcc ignores, so they "
+    "would check other headers than clang compiles"
 )
 SHARED_SOURCE_FILE = (
     "are one file in the project (hard links), but the snapshot holds a separate copy of each, so a #pragma once "
@@ -150,6 +155,7 @@ class _IntegrityGate(ABC):
         self.load_headers()
         self.check_shared_sources()
         self.check_snapshot_mtimes()
+        self.check_include_paths()
         self.check_flag_arity()
         for rel in self.spec.sources.editable:
             self.check_file(rel)
@@ -174,6 +180,14 @@ class _IntegrityGate(ABC):
             return
         for group in shared_mtime_seconds(self.spec, self.snapshot):
             self.problems.append(f"{', '.join(group)} {SHARED_MTIME_SECOND}")
+
+    def check_include_paths(self) -> None:
+        if not gcc_preprocessed_verifiers(self.spec):
+            return
+        for directory in [*self.spec.sources.include_dirs, *include_path_values(self.spec.compile.flags)]:
+            path = Path(os.path.realpath(self.snapshot / directory))
+            if path.is_relative_to(self.snapshot) and path.is_file():
+                self.problems.append(f"{directory} {INCLUDE_PATH_IS_FILE}")
 
     def run_tool(self, tool: str, argv: list[str], rel: str, what: str, stdin: bytes | None = None) -> str | None:
         proc = self.ctx.run(argv, limits=self.limits, cwd=self.snapshot, stdin_data=stdin)
