@@ -64,6 +64,10 @@ SHARED_MTIME_SECOND = (
     "bytes and second match a #pragma once or #import-ed file it entered, while clang enters it, so the verified "
     "text would not be the compiled unit"
 )
+SHARED_SOURCE_FILE = (
+    "are one file in the project (hard links), but the snapshot holds a separate copy of each, so a #pragma once "
+    "or #import of both names would be entered once by the project build and twice by every gate"
+)
 PREDEFINED_MACROS_STEP = "predefined-macros"
 C_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT"})
 CPP_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT", "EXCEPTIONS", "CPP_RUNTIME", "TERMINATION"})
@@ -144,6 +148,7 @@ class _IntegrityGate(ABC):
 
     def run(self) -> StageResult:
         self.load_headers()
+        self.check_shared_sources()
         self.check_snapshot_mtimes()
         self.check_flag_arity()
         for rel in self.spec.sources.editable:
@@ -159,6 +164,10 @@ class _IntegrityGate(ABC):
                 self.headers[header] = path.read_text(encoding="utf-8", errors="replace")
             else:
                 self.problems.append(f"protected header {header} is missing from the snapshot")
+
+    def check_shared_sources(self) -> None:
+        for group in self.ctx.shared_sources:
+            self.problems.append(f"{', '.join(group)} {SHARED_SOURCE_FILE}")
 
     def check_snapshot_mtimes(self) -> None:
         if not gcc_preprocessed_verifiers(self.spec):
