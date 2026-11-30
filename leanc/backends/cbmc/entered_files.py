@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from dataclasses import dataclass, field
 from enum import Enum
@@ -100,12 +101,12 @@ class _Resolver:
     def parent_in_snapshot(self, spans: list[TracedSpan], parent: int | None) -> bool:
         return parent == MAIN_FILE or (parent is not None and self.in_snapshot(self.resolved(spans[parent].name)))
 
-    def key(self, path: str, system: bool, parent_in_snapshot: bool) -> IncludeKey | None:
+    def key(self, path: str, spelled: str, system: bool, parent_in_snapshot: bool) -> IncludeKey | None:
         if self.in_snapshot(path):
             return IncludeKey(IncludeKind.SNAPSHOT, os.path.relpath(path, self.snapshot).replace(os.sep, POSIX_SEPARATOR))
         if not parent_in_snapshot:
             return None
-        return IncludeKey(IncludeKind.OUTSIDE, os.path.basename(path) if system or self.outside_by_name else path)
+        return IncludeKey(IncludeKind.OUTSIDE, posixpath.basename(spelled) if system or self.outside_by_name else path)
 
 
 def _verifier_includes(trace: IncludeTrace, resolver: _Resolver) -> list[ComparedInclude]:
@@ -113,7 +114,7 @@ def _verifier_includes(trace: IncludeTrace, resolver: _Resolver) -> list[Compare
     entered: set[str] = set()
     for span in trace.spans:
         path = resolver.resolved(span.name)
-        key = resolver.key(path, span.system, resolver.parent_in_snapshot(trace.spans, span.parent))
+        key = resolver.key(path, span.name, span.system, resolver.parent_in_snapshot(trace.spans, span.parent))
         if key is not None:
             compared.append(ComparedInclude(key, True, span.empty, path in entered, span.system))
         entered.add(path)
@@ -135,7 +136,7 @@ def _clang_includes(trace: IncludeTrace, include_list: list[str], resolver: _Res
             system_of[path] = span.system
         elif not reentry:
             return f"clang listed a skipped include of {listed} before entering it"
-        key = resolver.key(path, system_of[path], resolver.parent_in_snapshot(trace.spans, directive.parent))
+        key = resolver.key(path, listed, system_of[path], resolver.parent_in_snapshot(trace.spans, directive.parent))
         if key is not None:
             empty = directive.span is None or trace.spans[directive.span].empty
             compared.append(ComparedInclude(key, directive.span is not None, empty, reentry, system_of[path]))
