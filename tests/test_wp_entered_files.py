@@ -10,7 +10,7 @@ from leanc.backends.wp.argv import CPP_COMMAND_FLAG, CPP_COMPLIANT_FLAG, KEEP_TE
 from leanc.backends.wp.entered_files import (
     ENTERED_FILES_CONSEQUENCE,
     entered_files_problem,
-    frama_c_unit_texts,
+    frama_c_unit_files,
     reserved_name_problem,
 )
 from leanc.foundation.status import Outcome
@@ -87,9 +87,9 @@ def test_kept_texts_are_keyed_by_their_main_file(tmp_path):
     main = Path(ctx.snapshot_dir).resolve() / "src" / "impl.c"
     (kept / "impl.c1234.i").write_text(f'# 0 "{main}"\n# 0 "<built-in>"\nint x;\n')
     (kept / "impl.c1234.i5678.pp").write_text("annotation text\n")
-    assert list(frama_c_unit_texts(ctx, kept)) == ["src/impl.c"]
+    assert frama_c_unit_files(ctx, kept) == {"src/impl.c": kept / "impl.c1234.i"}
     (kept / "impl.c9999.i").write_text(f'# 0 "{main}"\nint y;\n')
-    assert frama_c_unit_texts(ctx, kept) == {}
+    assert frama_c_unit_files(ctx, kept) == {}
 
 
 def test_the_comparison_reads_project_files_only_in_order(tmp_path):

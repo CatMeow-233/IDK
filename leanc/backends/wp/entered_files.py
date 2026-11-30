@@ -14,7 +14,8 @@ __all__ = [
     "FRAMA_C_TEXT_DIR",
     "RESERVED_FRAMA_C_PREFIX",
     "entered_files_problem",
-    "frama_c_unit_texts",
+    "frama_c_unit_files",
+    "kept_text",
     "reserved_name_problem",
 ]
 
@@ -48,23 +49,26 @@ def _main_file(text: str) -> str | None:
     return None
 
 
-def frama_c_unit_texts(ctx: BackendContext, kept_dir: Path) -> dict[str, str]:
+def kept_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def frama_c_unit_files(ctx: BackendContext, kept_dir: Path) -> dict[str, Path]:
     cwd = os.path.abspath(ctx.snapshot_dir)
     snapshot = os.path.realpath(ctx.snapshot_dir)
-    texts: dict[str, str] = {}
+    files: dict[str, Path] = {}
     ambiguous: set[str] = set()
     for path in sorted(kept_dir.glob(KEPT_TEXT_GLOB)):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        main = _main_file(text)
+        main = _main_file(kept_text(path))
         if main is None:
             continue
         resolved = os.path.realpath(os.path.join(cwd, main))
         if resolved.startswith(snapshot.rstrip(os.sep) + os.sep):
             unit = os.path.relpath(resolved, snapshot).replace(os.sep, "/")
-            if unit in texts:
+            if unit in files:
                 ambiguous.add(unit)
-            texts[unit] = text
-    return {unit: text for unit, text in texts.items() if unit not in ambiguous}
+            files[unit] = path
+    return {unit: path for unit, path in files.items() if unit not in ambiguous}
 
 
 def _shown(files: list[str]) -> str:

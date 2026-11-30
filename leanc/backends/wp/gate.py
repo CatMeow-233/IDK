@@ -12,6 +12,7 @@ from leanc.backends.termination import (
     signal_name,
     trusted_tool_terminating_signal,
 )
+from leanc.backends.wp.annotation_pass import annotation_pass_problem, kept_annotation_pass
 from leanc.backends.wp.argv import (
     MACHDEP,
     RTE_CLASSES,
@@ -32,7 +33,7 @@ from leanc.backends.wp.console import (
     warning_facts,
 )
 from leanc.backends.wp.entered_files import (
-    ENTERED_FILES_CONSEQUENCE, FRAMA_C_TEXT_DIR, entered_files_problem, frama_c_unit_texts, reserved_name_problem,
+    ENTERED_FILES_CONSEQUENCE, FRAMA_C_TEXT_DIR, entered_files_problem, frama_c_unit_files, kept_text, reserved_name_problem,
 )
 from leanc.backends.wp.failures import (
     SourceLines,
@@ -353,15 +354,18 @@ class _WpRun:
         return None if problem is None else Verdict(Outcome.ERROR, problem)
 
     def _compare_entered_files(self) -> Verdict | None:
-        texts = frama_c_unit_texts(self.ctx, self.work / FRAMA_C_TEXT_DIR)
+        files = frama_c_unit_files(self.ctx, self.work / FRAMA_C_TEXT_DIR)
         for index, rel in enumerate(self.spec.sources.editable):
             unit = os.path.normpath(rel).replace(os.sep, "/")
-            if unit not in texts or not self.ctx.tools.clang:
+            if unit not in files or not self.ctx.tools.clang:
                 return Verdict(Outcome.ERROR, f"no Frama-C or clang text of {rel} to compare, {ENTERED_FILES_CONSEQUENCE}")
             proc = self._invoke(f"clang-preprocess-{index}", "clang", preprocess_argv(self.ctx.tools.clang, self.ctx, rel), self.limits)
             if proc.error or proc.timed_out or proc.output_truncated or proc.exit_code != 0:
                 return Verdict(Outcome.ERROR, f"clang -E of {rel} did not complete, so the files WP read cannot be compared")
-            problem = entered_files_problem(self.ctx, rel, proc.stdout, texts[unit])
+            text = kept_text(files[unit])
+            problem = entered_files_problem(self.ctx, rel, proc.stdout, text) or annotation_pass_problem(
+                rel, text, kept_annotation_pass(files[unit])
+            )
             if problem is not None:
                 return Verdict(Outcome.ERROR, problem)
         return None
