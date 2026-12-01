@@ -131,6 +131,19 @@ def test_spec_paths_cannot_escape(project):
         parse_spec_text(text)
 
 
+@pytest.mark.parametrize(
+    "path, message",
+    [("<inc/a.c", "pseudo file"), ("src/<built-in>.c", None), ("src/a\nb.c", "control character"), ("src/a\tb.c", "control character")],
+)
+def test_spec_paths_that_tool_output_cannot_name_are_rejected(project, path, message):
+    text = (project / "spec.yaml").read_text().replace("editable: [src/safe_array.c]", f"editable: [{path!r}]".replace("'", '"'))
+    if message is None:
+        assert parse_spec_text(text).sources.editable == [path]
+        return
+    with pytest.raises(SpecError, match=message):
+        parse_spec_text(text)
+
+
 def test_unknown_check_name_is_rejected(project):
     text = (project / "spec.yaml").read_text().replace("checks: [unsigned-overflow, conversion]", "checks: [none]")
     with pytest.raises(SpecError):

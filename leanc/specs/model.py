@@ -17,6 +17,8 @@ PROVER_NAME_RE = re.compile(r"^[A-Za-z0-9_.:+-]{1,40}$")
 LEAN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")
 MAX_UNWIND = 100000
 MAX_PATH_COMPONENT_BYTES = 200
+CONTROL_CHARACTER_RE = re.compile(r"[\x00-\x1f\x7f]")
+PSEUDO_FILE_PREFIX = "<"
 
 CheckName = Literal[
     "bounds",
@@ -46,6 +48,7 @@ MANDATORY_CHECKS: tuple[str, ...] = (
 GateName = Literal["compile", "static_analysis", "sanitizer", "cbmc", "wp", "lean"]
 DEFAULT_V1_GATES: tuple[str, ...] = ("compile", "static_analysis", "sanitizer", "cbmc")
 OPT_IN_V2_GATES: tuple[str, ...] = ("wp", "lean")
+GCC_PREPROCESSED_GATES: frozenset[str] = frozenset({"cbmc", "wp"})
 GATE_ORDER: tuple[str, ...] = DEFAULT_V1_GATES + OPT_IN_V2_GATES
 C_SUFFIXES = (".c",)
 CPP_SUFFIXES = (".cpp", ".cc", ".cxx")
@@ -95,6 +98,10 @@ def _validated_relpath(path: str) -> str:
         raise ValueError(str(exc)) from None
     if any(len(part.encode("utf-8")) > MAX_PATH_COMPONENT_BYTES for part in clean.split("/")):
         raise ValueError(f"path component longer than {MAX_PATH_COMPONENT_BYTES} bytes: {clean!r}")
+    if CONTROL_CHARACTER_RE.search(clean):
+        raise ValueError(f"path has a control character, which tool output cannot quote line by line: {clean!r}")
+    if clean.startswith(PSEUDO_FILE_PREFIX):
+        raise ValueError(f"path starts with '<', the spelling of a preprocessor pseudo file such as <built-in>: {clean!r}")
     return clean
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from leanc.lang.c_lexer import CSource
@@ -11,12 +12,17 @@ from leanc.specs.model import Spec
 
 __all__ = [
     "AFTER_EXPANSION",
+    "C23_CONDITIONAL_DIRECTIVES",
     "C_HEADER_SUFFIX",
+    "LINE_CONTROL_DIRECTIVE",
     "MACRO_DEFINITION_DIRECTIVES",
     "TOOL_DEPENDENT_PREDEFINED_MACRO_RE",
     "UNCHECKED_DIRECTIVES",
     "Directive",
+    "FlaggedLinemarker",
     "IncludedHeader",
+    "Linemarker",
+    "Origin",
     "assertion_predicate_findings",
     "computed_include_findings",
     "defined_macro",
@@ -24,24 +30,29 @@ __all__ = [
     "divergent_macro_findings",
     "expanded_pragma_findings",
     "expanded_view",
+    "flagged_linemarker",
     "has_linemarker_for",
     "identifiers",
     "include_path_problem",
+    "origin_lines",
     "included_header",
     "irregular_directive_findings",
     "is_irregular",
     "is_tool_specific_macro",
+    "linemarker",
     "normalized_header_path",
     "parse_directives",
     "pragma_directive_findings",
     "pragma_operator_findings",
     "redefinition_findings",
+    "sets_line_markers",
     "tool_specific_identifiers",
 ]
 
 AFTER_EXPANSION = " (after macro expansion)"
 PRAGMA_ONCE = "once"
 LINE_CONTROL_DIRECTIVE = "line"
+C23_CONDITIONAL_DIRECTIVES = frozenset({"elifdef", "elifndef"})
 MACRO_DEFINITION_DIRECTIVES = frozenset({"define", "undef"})
 UNCHECKED_DIRECTIVES = frozenset({"error", "warning", "else", "endif"})
 _CONDITIONAL_TEST_DIRECTIVES = frozenset({"if", "elif"})
@@ -66,6 +77,10 @@ _PLAIN_STRING_ARGUMENT_RE = re.compile(r'\(\s*"((?:[^"\\\n]|\\.)*)"\s*\)')
 _TOOL_SPECIFIC_IDENT_RE = re.compile(r"\b(__\w+|_[A-Z]\w*|LEANC_\w*|NDEBUG)\b")
 _IDENTIFIER_RE = re.compile(r"\b[A-Za-z_]\w*\b")
 _LINEMARKER_RE = re.compile(r'^#\s*(\d+)\s+"((?:[^"\\]|\\.)*)"')
+_ENTERING_LINEMARKER_RE = re.compile(r'^#\s*\d+\s+"((?:[^"\\]|\\.)*)"((?:[ \t]+\d+)*)[ \t]*$')
+ENTER_FILE_FLAG = "1"
+RETURN_FILE_FLAG = "2"
+SYSTEM_HEADER_FLAG = "3"
 _LINEMARKER_ESCAPE_RE = re.compile(r'\\(\\|"|t|n|[0-7]{3})')
 _LINEMARKER_SIMPLE_ESCAPES = {"\\": b"\\", '"': b'"', "t": b"\t", "n": b"\n"}
 OCTAL_BASE = 8
@@ -121,7 +136,12 @@ def is_tool_specific_macro(macro: str) -> bool:
 
 
 def is_irregular(directive: Directive) -> bool:
-    return directive.name == LINE_CONTROL_DIRECTIVE or directive.name not in _STANDARD_DIRECTIVES
+    name = directive.name
+    return name == LINE_CONTROL_DIRECTIVE or name in C23_CONDITIONAL_DIRECTIVES or name not in _STANDARD_DIRECTIVES
+
+
+def sets_line_markers(directive: Directive) -> bool:
+    return directive.name == LINE_CONTROL_DIRECTIVE or directive.name.isdigit()
 
 
 def irregular_directive_findings(directive: Directive) -> list[Finding]:
@@ -136,6 +156,9 @@ def irregular_directive_findings(directive: Directive) -> list[Finding]:
                         "which hides analyzer findings) and are not allowed"), at)]
     if name == LINE_CONTROL_DIRECTIVE:
         return [Finding("LINE_DIRECTIVE", "#line re-attributes code to other files/lines and is not allowed", at)]
+    if name in C23_CONDITIONAL_DIRECTIVES:
+        return [Finding("TOOL_DIVERGENCE", (f"#{name} is a C23 directive: clang and CBMC's gcc honour it, Frama-C's "
+                        "gcc -std=c11 does not, so the tools would read different code"), at)]
     if name in _INCLUDE_ESCAPE_DIRECTIVES:
         return [Finding("INCLUDE_ESCAPE", f"#{name} is not allowed", at)]
     return [Finding("TOOL_DIVERGENCE", f"non-standard directive #{name} (preprocessors disagree on it)", at)]
@@ -267,6 +290,18 @@ def _unescaped_linemarker_file(spelling: str) -> str:
     return unescaped.decode(FILE_NAME_ENCODING, FILE_NAME_ERRORS)
 
 
+class Linemarker(NamedTuple):
+    line: int
+    file: str
+
+
+def linemarker(line: str) -> Linemarker | None:
+    marker = _LINEMARKER_RE.match(line)
+    if marker is None:
+        return None
+    return Linemarker(int(marker.group(1)), _unescaped_linemarker_file(marker.group(2)))
+
+
 def _norm_linemarker(path: str) -> str:
     return posixpath.normpath(path.replace("\\", "/") if os.name == "nt" else path)
 
@@ -274,10 +309,55 @@ def _norm_linemarker(path: str) -> str:
 def has_linemarker_for(rel: str, pp_output: str) -> bool:
     expected = posixpath.normpath(rel)
     for line in pp_output.split("\n"):
-        marker = _LINEMARKER_RE.match(line)
-        if marker and _norm_linemarker(_unescaped_linemarker_file(marker.group(2))) == expected:
+        marker = linemarker(line)
+        if marker is not None and _norm_linemarker(marker.file) == expected:
             return True
     return False
+
+
+class FlaggedLinemarker(NamedTuple):
+    file: str
+    flags: tuple[str, ...]
+
+    @property
+    def enters(self) -> bool:
+        return self.flags[:1] == (ENTER_FILE_FLAG,)
+
+    @property
+    def returns(self) -> bool:
+        return self.flags[:1] == (RETURN_FILE_FLAG,)
+
+    @property
+    def system(self) -> bool:
+        return SYSTEM_HEADER_FLAG in self.flags[1:]
+
+
+def flagged_linemarker(line: str) -> FlaggedLinemarker | None:
+    marker = _ENTERING_LINEMARKER_RE.match(line)
+    if marker is None:
+        return None
+    return FlaggedLinemarker(_unescaped_linemarker_file(marker.group(1)), tuple(marker.group(2).split()))
+
+
+@dataclass(frozen=True)
+class Origin:
+    file: str
+    line: int
+
+
+def origin_lines(pp: str) -> list[Origin | None]:
+    origins: list[Origin | None] = []
+    current: str | None = None
+    line = 0
+    for text in pp.split("\n"):
+        marker = linemarker(text)
+        if marker is not None:
+            line, current = marker.line, posixpath.normpath(marker.file)
+            origins.append(None)
+            continue
+        origins.append(None if current is None else Origin(current, line))
+        line += 1
+    return origins
 
 
 def expanded_view(rel: str, pp_output: str) -> tuple[str, list[int]]:
@@ -287,10 +367,9 @@ def expanded_view(rel: str, pp_output: str) -> tuple[str, list[int]]:
     current_line = 0
     expected = posixpath.normpath(rel)
     for line in pp_output.split("\n"):
-        marker = _LINEMARKER_RE.match(line)
-        if marker:
-            current_line = int(marker.group(1))
-            current_file = _unescaped_linemarker_file(marker.group(2))
+        marker = linemarker(line)
+        if marker is not None:
+            current_line, current_file = marker
             continue
         if current_file is not None and _norm_linemarker(current_file) == expected:
             lines.append(line)

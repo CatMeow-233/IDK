@@ -10,7 +10,7 @@ ANALYZER_MODE_PREFIXES = ("--analyze",)
 INDIRECTION_PREFIXES = ("@", "--config")
 CODE_LOADING_PREFIXES = ("-fplugin", "-fpass-plugin")
 DRIVER_MODE_PREFIXES = ("--driver-mode",)
-FILE_SYSTEM_OVERLAY_PREFIXES = ("-ivfsoverlay", "-vfsoverlay", "--vfsoverlay")
+FILE_SYSTEM_OVERLAY_PREFIXES = ("-ivfsoverlay", "-vfsoverlay", "--vfsoverlay", "-working-directory")
 TOOLCHAIN_REPLACEMENT_PREFIXES = (
     "-B",
     "--prefix",
@@ -77,8 +77,8 @@ NON_OPTION_ENTRIES = frozenset({"-", "--"})
 SANITIZER_CONTROL_MESSAGE = "sanitizers are chosen by tests.sanitizers, not compile.flags"
 TOOL_CONTROL_MESSAGE = (
     "compile.flags must not pass options to an internal tool (frontend, analyzer, LLVM, preprocessor, assembler, "
-    "linker), read options from a file, load plugins, switch the driver mode, overlay the file system or replace the "
-    "toolchain"
+    "linker), read options from a file, load plugins, switch the driver mode, overlay the file system, move the "
+    "directory relative paths are read from or replace the toolchain"
 )
 PREPROCESSOR_OUTPUT_MESSAGE = (
     "compile.flags must not change what the preprocessor prints or stop before code generation: integrity reads "
@@ -97,6 +97,30 @@ CONST_STRING_MESSAGE = (
 NON_OPTION_MESSAGE = (
     "every compile.flags entry must be one option with its value joined to it (-I<dir>, -D<name>, -std=<standard>); "
     "input files, '-' and '--' are not options"
+)
+
+FORCED_INCLUDE_PREFIXES = ("-include", "--include", "-imacros", "--imacros")
+INCLUDE_SEARCH_LONG_PREFIXES = (
+    "--include-directory=",
+    "--include-directory-after=",
+    "--include-prefix=",
+    "--include-with-prefix=",
+    "--include-with-prefix-after=",
+    "--include-with-prefix-before=",
+)
+
+INCLUDE_PATH_PREFIXES = (
+    "--include-directory-after=",
+    "--include-directory=",
+    "-iframeworkwithsysroot",
+    "-isystem-after",
+    "-iframework",
+    "-cxx-isystem",
+    "-idirafter",
+    "-isystem",
+    "-iquote",
+    "-I",
+    "-F",
 )
 
 WARNING_OPTION_PREFIX = "-W"
@@ -170,6 +194,10 @@ def is_diagnostic_option(flag: str) -> bool:
     return flag in DIAGNOSTIC_ONLY_FLAGS or flag.startswith(WARNING_OPTION_PREFIX)
 
 
+def is_forced_include_option(flag: str) -> bool:
+    return flag.startswith(FORCED_INCLUDE_PREFIXES) and not flag.startswith(INCLUDE_SEARCH_LONG_PREFIXES)
+
+
 def is_debug_info_option(flag: str) -> bool:
     return flag.startswith(DEBUG_INFO_PREFIX)
 
@@ -221,3 +249,16 @@ def option_value(flag: str) -> str:
 def requested_standard(flags: list[str]) -> str | None:
     standards = [option_value(flag) for flag in flags if is_standard_option(flag)]
     return standards[-1] if standards else None
+
+
+def _include_path_prefix(flag: str) -> str | None:
+    return next((prefix for prefix in INCLUDE_PATH_PREFIXES if flag.startswith(prefix)), None)
+
+
+def include_path_values(flags: list[str]) -> list[str]:
+    values: list[str] = []
+    for flag in flags:
+        prefix = _include_path_prefix(flag)
+        if prefix is not None and flag[len(prefix):]:
+            values.append(flag[len(prefix):])
+    return values
