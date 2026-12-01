@@ -94,8 +94,9 @@ ACSL 契約寫在**受保護標頭**中目標函式的原型前（`/*@ requires 
 `-wp-rte`（執行期錯誤守衛）與 smoke test 一律開啟、不能關閉；WP 快取一律停用。可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、
-`requires \false`、`admit`、`axiom`/`axiomatic`、`inductive`、`ghost`、在註解中使用本檔定義的巨集、`#define`
-批准標頭 ACSL 中用到的識別字或 `integer`/`real`/`boolean`。
+`requires \false`、`admit`、`axiom`/`axiomatic`、`inductive`、`ghost`、在註解中使用本檔定義的巨集、註解中的前處理指令
+（`#define` 等，Frama-C 會對註解文字再做一次前處理）、`_Pragma` 或 Frama-C 的註解界線標記（`__ANNOT...`）、`#define` 批准標頭 ACSL 中用到的識別字或
+`integer`/`real`/`boolean`。
 
 ```yaml
 gates: [compile, static_analysis, sanitizer, cbmc, lean]
