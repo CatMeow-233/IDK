@@ -33,12 +33,13 @@ def make_cbmc_project(
     harness: str,
     function: str,
     compile_defines: list[str] | None = None,
+    header: str = "cbmc_fx",
     **verification,
 ) -> BackendContext:
     root = tmp_path / "proj"
     for d in ("include", "src", "harness"):
         (root / d).mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(FIX / "include" / "cbmc_fx.h", root / "include" / "cbmc_fx.h")
+    shutil.copyfile(FIX / "include" / f"{header}.h", root / "include" / "cbmc_fx.h")
     shutil.copyfile(FIX / "src" / f"{src}.c", root / "src" / "impl.c")
     shutil.copyfile(FIX / "harness" / f"{harness}.c", root / "harness" / "h.c")
     data = {

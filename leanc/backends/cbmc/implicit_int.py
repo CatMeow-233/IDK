@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from leanc.backends.cbmc.argv import compile_translation
+from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESSOR_STANDARDS, STANDARD_FLAG_PREFIX
+from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, STAGE, ToolProblem, snapshot_cwd
+from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, VERIFY_DIR, ProgramInputs
+from leanc.foundation.models import Diagnostic, Location, ToolInvocation
+from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.status import Outcome
+from leanc.toolchain.context import BackendContext
+from leanc.toolchain.tools import find_tool
+
+__all__ = [
+    "GCC",
+    "GCC_TOOL",
+    "IMPLICIT_INT_CONSEQUENCE",
+    "IMPLICIT_INT_RULE_ID",
+    "UNPARSED_RULE_ID",
+    "ImplicitInt",
+    "ImplicitIntCheck",
+    "check_implicit_int",
+    "gcc_check_text",
+    "implicit_int_argv",
+    "implicit_int_reason",
+    "unparsed_reason",
+    "parse_gcc_diagnostics",
+]
+
+GCC = "gcc"
+GCC_TOOL = "gcc"
+IMPLICIT_INT_RULE_ID = "implicit-int"
+UNPARSED_RULE_ID = "implicit-int-unchecked"
+CHECK_SUBDIR = "implicit_int"
+LOG_NAME = "gcc implicit-int check"
+PLAIN_LOCALE = {"LC_ALL": "C"}
+GCC_ERRORS_EXIT_CODE = 1
+WARNING_SEVERITY = "warning"
+UNRECOVERABLE_MARKERS = ("fatal error:", "internal compiler error", "compilation terminated")
+SYSTEM_HEADER_FLAGS = frozenset({"3", "4"})
+CHECK_OPTIONS = ("-fsyntax-only", "-fpermissive", "-Wimplicit-int", "-fdiagnostics-plain-output", "-fno-diagnostics-color")
+IMPLICIT_INT_CONSEQUENCE = (
+    "CBMC 5.95.1 accepts a declaration without a type specifier silently and types it as int, so a nondet_* input "
+    "or a local declared this way covers only int values; give every declaration an explicit type"
+)
+UNPARSED_CONSEQUENCE = (
+    "gcc rejected part of the verified program (CBMC-only syntax or code gcc cannot parse) and skips text after "
+    "each error up to the end of the next function body or further, so implicit-int declarations there, which "
+    "CBMC types as int, are unchecked"
+)
+GCC_NOT_FOUND = (
+    "gcc not found: the CBMC gate cannot check the preprocessed program for implicit-int declarations "
+    "(install gcc); no verdict is possible"
+)
+
+_IMPLICIT_INT_TAG_RE = re.compile(r"\[-W(?:error=)?implicit-int\]\s*$")
+_LOCATED_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+): (?P<severity>[A-Za-z ]+?): (?P<message>.*)$")
+_ERROR_LINE_RE = re.compile(r"(?:^|:\s*)error:\s")
+_SOURCE_ERROR_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+)(?::(?P<column>\d+))?: error: ")
+_LINEMARKER_RE = re.compile(r'^(?P<marker>#\s*\d+\s+"(?:[^"\\]|\\.)*")(?P<flags>(?:\s+\d+)*)\s*$')
+_DIAGNOSTIC_PRAGMA_RE = re.compile(r"^\s*#\s*pragma\s+GCC\s+diagnostic\b")
+
+
+@dataclass(frozen=True)
+class ImplicitInt:
+    file: str | None
+    line: int | None
+    column: int | None
+    severity: str
+    message: str
+
+    def location(self) -> Location | None:
+        return Location(file=self.file, line=self.line, column=self.column) if self.file else None
+
+    def where(self) -> str:
+        location = self.location()
+        return location.short() if location else "unlocated"
+
+    def detail(self) -> dict[str, object]:
+        return {"location": self.where(), "severity": self.severity, "message": self.message}
+
+    def diagnostic(self) -> Diagnostic:
+        return Diagnostic(
+            tool=GCC_TOOL,
+            rule_id=IMPLICIT_INT_RULE_ID,
+            severity=WARNING_SEVERITY,
+            message=f"{self.message}: {IMPLICIT_INT_CONSEQUENCE}",
+            location=self.location(),
+        )
+
+
+@dataclass(frozen=True)
+class GccDiagnostics:
+    implicit_int: tuple[ImplicitInt, ...]
+    errors: tuple[str, ...]
+    unrecoverable: bool
+
+
+@dataclass(frozen=True)
+class ImplicitIntCheck:
+    gcc: str
+    findings: tuple[ImplicitInt, ...]
+    accepted_errors: tuple[str, ...]
+
+    def details(self) -> dict[str, object]:
+        return {"gcc": self.gcc, "gcc_errors": list(self.accepted_errors)}
+
+    def diagnostics(self) -> list[Diagnostic]:
+        unparsed = [_unparsed_diagnostic(line) for line in self.accepted_errors]
+        return [item.diagnostic() for item in self.findings] + unparsed
+
+    def gap_reasons(self) -> list[str]:
+        reasons = [implicit_int_reason(self.findings)] if self.findings else []
+        return reasons + ([unparsed_reason(self.accepted_errors)] if self.accepted_errors else [])
+
+
+def _unparsed_location(line: str) -> Location | None:
+    located = _SOURCE_ERROR_RE.match(line)
+    if located is None:
+        return None
+    column = located.group("column")
+    return Location(file=located.group("file"), line=int(located.group("line")), column=int(column) if column else None)
+
+
+def _unparsed_diagnostic(line: str) -> Diagnostic:
+    return Diagnostic(
+        tool=GCC_TOOL,
+        rule_id=UNPARSED_RULE_ID,
+        severity=WARNING_SEVERITY,
+        message=f"gcc: {line}: {UNPARSED_CONSEQUENCE}",
+        location=_unparsed_location(line),
+    )
+
+
+def _strip_system_flags(line: str) -> str:
+    match = _LINEMARKER_RE.match(line)
+    if match is None:
+        return line
+    flags = [flag for flag in match.group("flags").split() if flag not in SYSTEM_HEADER_FLAGS]
+    return match.group("marker") + "".join(f" {flag}" for flag in flags)
+
+
+def _check_line(line: str) -> str:
+    return "" if _DIAGNOSTIC_PRAGMA_RE.match(line) else _strip_system_flags(line)
+
+
+def gcc_check_text(text: str) -> str:
+    return "\n".join(_check_line(line) for line in text.split("\n"))
+
+
+def _implicit_int(line: str) -> ImplicitInt:
+    text = _IMPLICIT_INT_TAG_RE.sub("", line).strip()
+    located = _LOCATED_RE.match(text)
+    if located is None:
+        return ImplicitInt(None, None, None, WARNING_SEVERITY, text)
+    return ImplicitInt(
+        located.group("file"),
+        int(located.group("line")),
+        int(located.group("column")),
+        located.group("severity"),
+        located.group("message").strip(),
+    )
+
+
+def parse_gcc_diagnostics(stderr: str) -> GccDiagnostics:
+    found: list[ImplicitInt] = []
+    errors: list[str] = []
+    unlocated_errors = False
+    for raw in stderr.splitlines():
+        line = raw.strip()
+        if _IMPLICIT_INT_TAG_RE.search(line):
+            found.append(_implicit_int(line))
+            continue
+        if _SOURCE_ERROR_RE.match(line):
+            errors.append(line)
+        elif _ERROR_LINE_RE.search(line):
+            unlocated_errors = True
+    unrecoverable = unlocated_errors or any(marker in stderr for marker in UNRECOVERABLE_MARKERS)
+    return GccDiagnostics(tuple(found), tuple(errors), unrecoverable)
+
+
+def _preprocessor_standard(ctx: BackendContext) -> str:
+    mode = compile_translation(ctx.spec).standard_mode
+    return STANDARD_FLAG_PREFIX + CBMC_PREPROCESSOR_STANDARDS[mode.flag if mode else CBMC_DEFAULT_MODE]
+
+
+def implicit_int_argv(gcc: str, ctx: BackendContext, unit: str) -> list[str]:
+    return [gcc, _preprocessor_standard(ctx), *CHECK_OPTIONS, unit]
+
+
+def _check_copy(ctx: BackendContext, unit: str) -> str:
+    root = Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR
+    relative = Path(unit).relative_to(root / VERIFY_DIR)
+    target = root / CHECK_SUBDIR / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(gcc_check_text(Path(unit).read_text(encoding="utf-8")), encoding="utf-8")
+    return str(target)
+
+
+def _excerpt(stderr: str) -> str:
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    return "; ".join(lines[-MAX_LISTED_ITEMS:])
+
+
+def _run_problem(what: str, proc: ProcResult, limits: Limits, parsed: GccDiagnostics) -> ToolProblem | None:
+    if proc.error:
+        return ToolProblem(Outcome.ERROR, f"{what} could not be started: {proc.error}; no verdict is possible")
+    if proc.timed_out:
+        return ToolProblem(Outcome.TIMEOUT, f"{what} timed out after {limits.timeout_s:g}s; no verdict is possible")
+    if proc.output_truncated:
+        return ToolProblem(Outcome.ERROR, f"{what} output exceeded {limits.max_output_bytes} bytes; no verdict is possible")
+    if proc.exit_code == 0 and not parsed.unrecoverable:
+        return None
+    if proc.exit_code == GCC_ERRORS_EXIT_CODE and (parsed.errors or parsed.implicit_int) and not parsed.unrecoverable:
+        return None
+    return ToolProblem(
+        Outcome.ERROR,
+        f"{what} failed (exit code {proc.exit_code}) without a complete parse, so implicit-int declarations "
+        f"could go unseen; no verdict is possible: {_excerpt(proc.stderr)}",
+    )
+
+
+def _check_unit(
+    ctx: BackendContext, gcc: str, limits: Limits, unit: str, invocations: list[ToolInvocation]
+) -> GccDiagnostics | ToolProblem:
+    checked = _check_copy(ctx, unit)
+    proc = ctx.run(implicit_int_argv(gcc, ctx, checked), limits=limits, cwd=snapshot_cwd(ctx), env_extra=PLAIN_LOCALE)
+    invocations.append(proc.to_invocation(GCC_TOOL, ctx.run_dir, ctx.log_name(STAGE, f"{LOG_NAME} {Path(unit).name}")))
+    parsed = parse_gcc_diagnostics(proc.stderr)
+    problem = _run_problem(f"gcc -fsyntax-only -Wimplicit-int of {unit}", proc, limits, parsed)
+    return parsed if problem is None else problem
+
+
+def check_implicit_int(
+    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
+) -> ImplicitIntCheck | ToolProblem:
+    gcc = find_tool(GCC)
+    if not gcc:
+        return ToolProblem(Outcome.ERROR, GCC_NOT_FOUND)
+    findings: dict[tuple[object, ...], ImplicitInt] = {}
+    errors: list[str] = []
+    for unit in inputs.verify:
+        parsed = _check_unit(ctx, gcc, limits, unit, invocations)
+        if isinstance(parsed, ToolProblem):
+            return parsed
+        for item in parsed.implicit_int:
+            findings.setdefault((item.file, item.line, item.column, item.message), item)
+        errors.extend(parsed.errors)
+    return ImplicitIntCheck(gcc, tuple(findings.values()), tuple(dict.fromkeys(errors)))
+
+
+def unparsed_reason(errors: tuple[str, ...] | list[str]) -> str:
+    shown = "; ".join(errors[:MAX_LISTED_ITEMS])
+    more = f" (+{len(errors) - MAX_LISTED_ITEMS} more)" if len(errors) > MAX_LISTED_ITEMS else ""
+    return f"gcc reported {len(errors)} error(s) in the verified program ({shown}{more}): " + UNPARSED_CONSEQUENCE
+
+
+def implicit_int_reason(findings: tuple[ImplicitInt, ...] | list[ImplicitInt]) -> str:
+    shown = "; ".join(f"{item.where()}: {item.message}" for item in findings[:MAX_LISTED_ITEMS])
+    more = f" (+{len(findings) - MAX_LISTED_ITEMS} more)" if len(findings) > MAX_LISTED_ITEMS else ""
+    return f"the verified program has {len(findings)} implicit-int declaration(s) ({shown}{more}): " + IMPLICIT_INT_CONSEQUENCE

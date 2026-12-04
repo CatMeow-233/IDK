@@ -79,7 +79,7 @@ def test_mutation_sigabrt_without_invariant_report_keeps_memory_hint(tmp_path):
     assert "internal error" not in res.summary
 
 
-def test_marker_in_a_property_description_keeps_the_pass(tmp_path):
+def test_marker_in_a_property_description_keeps_the_pass(tmp_path, silent_gcc):
     ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get")
     verify = _passing_payload_with_marker_description()
     _fake_tools(ctx, cbmc=replaying_cbmc(tmp_path / "fake", verify, fixture_messages(VACUITY_PAYLOAD)))
@@ -87,7 +87,7 @@ def test_marker_in_a_property_description_keeps_the_pass(tmp_path):
     assert res.outcome is Outcome.PASS, res.summary
 
 
-def test_marker_on_stderr_beside_a_complete_verdict_keeps_the_pass(tmp_path):
+def test_marker_on_stderr_beside_a_complete_verdict_keeps_the_pass(tmp_path, silent_gcc):
     payload = tmp_path / "fake"
     payload.mkdir()
     (payload / "verify.json").write_text(json.dumps(fixture_messages(PASSING_PAYLOAD)))

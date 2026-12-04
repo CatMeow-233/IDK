@@ -40,6 +40,7 @@ from leanc.backends.cbmc.execution import (
     tool_problem,
 )
 from leanc.backends.cbmc.harness import count_harness_assertions
+from leanc.backends.cbmc.implicit_int import ImplicitInt, check_implicit_int
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, cprover_declaration_problem, prepare_inputs
 from leanc.backends.cbmc.properties import (
@@ -100,6 +101,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "unmodelled_violations": [],
         "bodiless_functions": {"modelled": [], "unmodelled": []},
         "undeclared_functions": [],
+        "implicit_int": [],
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
@@ -123,6 +125,8 @@ class _Gate:
     inputs: ProgramInputs | None = None
     bodiless_functions: list[str] = field(default_factory=list)
     undeclared_functions: list[str] = field(default_factory=list)
+    implicit_int: list[ImplicitInt] = field(default_factory=list)
+    implicit_int_gaps: list[str] = field(default_factory=list)
 
     @classmethod
     def start(cls, ctx: BackendContext) -> _Gate:
@@ -156,6 +160,7 @@ class _Gate:
             "unmodelled": self.unmodelled_functions(),
         }
         self.details["undeclared_functions"] = list(self.undeclared_functions)
+        self.details["implicit_int"] = [item.detail() for item in self.implicit_int]
         self.details["assumptions"] = scope_assumptions(
             self.ctx,
             version=self.details.get("cbmc_version"),
@@ -487,6 +492,7 @@ def _model_gap_reasons(gate: _Gate, split: ViolationSplit) -> list[str]:
     reasons = [unmodelled_reason(unmodelled, split.dependent)] if unmodelled else []
     if gate.undeclared_functions:
         reasons.append(undeclared_reason(gate.undeclared_functions))
+    reasons.extend(gate.implicit_int_gaps)
     return reasons + forced_include_reasons(gate.compile_options)
 
 
@@ -519,6 +525,13 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     declared = cprover_declaration_problem(ctx, gate.limits, inputs, gate.invocations)
     if declared is not None:
         return gate.stopped(declared)
+    implicit = check_implicit_int(ctx, gate.limits, inputs, gate.invocations)
+    if isinstance(implicit, ToolProblem):
+        return gate.stopped(implicit)
+    gate.details["implicit_int_check"] = implicit.details()
+    gate.implicit_int.extend(implicit.findings)
+    gate.implicit_int_gaps.extend(implicit.gap_reasons())
+    gate.diagnostics.extend(implicit.diagnostics())
     gate.record_warnings(verify_run)
     results = verify_run.output.results or []
     no_body_callers = gate.record_no_body_properties(results)
