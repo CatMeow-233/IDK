@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import Enum
+
+from leanc.foundation.models import PolicyViolation
+from leanc.lang.c_lexer import CSource
+from leanc.lang.clang_ast import FUNCTION_DECL, CodeOrigin, Reference, UnitAstFacts
+from leanc.rules.c_names import (
+    ALLOWED_IMPORTS,
+    COMPILER_RT_ARITHMETIC_HELPER_RE,
+    LIBC_NAMES,
+    TERMINATION_NAMES,
+    forbidden_definition,
+    is_dangerous_import,
+    is_verifier_hook,
+)
+from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS, CBMC_LIBRARY_MODELS_VERSION
+from leanc.rules.findings import Problem, first_mention_line, violation
+from leanc.rules.iso_c_library import ISO_C_LIBRARY_NAMES, ISO_C_LIBRARY_REVISION
+from leanc.rules.symbol_types import (
+    INDIRECT_FUNCTION_TYPES,
+    UNDEFINED_TYPES,
+    WEAK_DEFINITION_TYPES,
+    WEAK_UNDEFINED_TYPES,
+    has_external_linkage,
+)
+from leanc.specs.model import Spec
+
+__all__ = [
+    "LibraryReason",
+    "ProtectedInterface",
+    "SymbolInterface",
+    "check_object_symbols",
+    "header_called",
+    "protected_interface",
+    "unit_interface",
+]
+
+
+class LibraryReason(Enum):
+    C_LIBRARY = "a C library name"
+    ISO_C = f"an ISO {ISO_C_LIBRARY_REVISION} library name"
+    CBMC_MODEL = f"CBMC {CBMC_LIBRARY_MODELS_VERSION} has a library model for it"
+    HARNESS_SYSTEM_HEADER = "a system header the verification harness includes declares it"
+    DRIVER_SYSTEM_HEADER = "a system header the test driver includes declares it"
+    UNIT_SYSTEM_HEADER = "a system header {unit} includes declares it ({file})"
+    UNIT_CBMC_SYSTEM_HEADER = "a system header an editable file includes declares it in CBMC's gnu-mode preprocessing"
+    CLANG_BUILTIN = "clang knows it as a C library built-in"
+    CLANG_GNU_BUILTIN = "clang knows it as a C library built-in in gnu mode, whatever compile.flags say"
+
+
+@dataclass(frozen=True)
+class ProtectedInterface:
+    project_api: frozenset[str]
+    library: Mapping[str, str]
+    header_declared: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class SymbolInterface:
+    project_api: frozenset[str]
+    library: Mapping[str, str]
+    header_called: frozenset[str]
+    header_declared: frozenset[str] = frozenset()
+
+
+def _library(
+    units: Mapping[str, UnitAstFacts],
+    harness_system: frozenset[str],
+    driver_system: frozenset[str],
+    unit_gnu_system: frozenset[str],
+    gnu_builtins: frozenset[str],
+) -> dict[str, str]:
+    library: dict[str, str] = {}
+    for name in LIBC_NAMES:
+        library.setdefault(name, LibraryReason.C_LIBRARY.value)
+    for name in ISO_C_LIBRARY_NAMES:
+        library.setdefault(name, LibraryReason.ISO_C.value)
+    for name in CBMC_LIBRARY_MODELS:
+        library.setdefault(name, LibraryReason.CBMC_MODEL.value)
+    for name in harness_system:
+        library.setdefault(name, LibraryReason.HARNESS_SYSTEM_HEADER.value)
+    for name in driver_system:
+        library.setdefault(name, LibraryReason.DRIVER_SYSTEM_HEADER.value)
+    for unit, facts in units.items():
+        for name, file in facts.system_declared.items():
+            library.setdefault(name, LibraryReason.UNIT_SYSTEM_HEADER.value.format(unit=unit, file=file))
+    for name in unit_gnu_system:
+        library.setdefault(name, LibraryReason.UNIT_CBMC_SYSTEM_HEADER.value)
+    for facts in units.values():
+        for name in facts.implicit_declared:
+            library.setdefault(name, LibraryReason.CLANG_BUILTIN.value)
+    for name in gnu_builtins:
+        library.setdefault(name, LibraryReason.CLANG_GNU_BUILTIN.value)
+    return library
+
+
+def protected_interface(
+    units: Mapping[str, UnitAstFacts],
+    harness_system: frozenset[str],
+    driver_system: frozenset[str],
+    unit_gnu_system: frozenset[str] = frozenset(),
+    gnu_builtins: frozenset[str] = frozenset(),
+) -> ProtectedInterface:
+    library = _library(units, harness_system, driver_system, unit_gnu_system, gnu_builtins)
+    declared = frozenset().union(*(facts.protected_declared for facts in units.values()))
+    return ProtectedInterface(
+        project_api=frozenset(declared - library.keys()), library=library, header_declared=frozenset(declared)
+    )
+
+
+def _header_use(reference: Reference, declared_in_editable_text: bool) -> bool:
+    if reference.origin is not CodeOrigin.PROTECTED_HEADER:
+        return False
+    if reference.declaration_kind == FUNCTION_DECL:
+        return reference.spelled_call
+    return not declared_in_editable_text
+
+
+def header_called(facts: UnitAstFacts) -> frozenset[str]:
+    called: set[str] = set()
+    for name, references in facts.references.items():
+        counted = [reference for reference in references if reference.origin is not CodeOrigin.SYSTEM]
+        declared_in_editable_text = name in facts.editable_declared
+        if counted and all(_header_use(reference, declared_in_editable_text) for reference in counted):
+            called.add(name)
+    return frozenset(called)
+
+
+def unit_interface(interface: ProtectedInterface, facts: UnitAstFacts) -> SymbolInterface:
+    return SymbolInterface(interface.project_api, interface.library, header_called(facts), interface.header_declared)
+
+
+def _import_problem(
+    name: str, nm_type: str, interface: SymbolInterface | None, defined_elsewhere: set[str]
+) -> Problem | None:
+    if nm_type in WEAK_UNDEFINED_TYPES:
+        return Problem("DANGEROUS_IMPORT", (f"weak undefined reference to '{name}': it resolves differently under "
+                       "the verifier and natively (e.g. __VERIFIER_assume)"))
+    if name in TERMINATION_NAMES:
+        return Problem("TERMINATION", (f"imports '{name}': termination / non-local control flow is not allowed "
+                       "(CBMC prunes such paths; native tests can fake success)"))
+    if is_verifier_hook(name):
+        return Problem("CPROVER_BUILTIN", f"imports verifier hook '{name}'")
+    if is_dangerous_import(name):
+        return Problem("DANGEROUS_IMPORT", f"imports '{name}' (process/network/loader/thread/sanitizer API)")
+    if name in defined_elsewhere or name in ALLOWED_IMPORTS or COMPILER_RT_ARITHMETIC_HELPER_RE.match(name):
+        return None
+    if interface is None or name in interface.project_api or name in interface.header_called:
+        return None
+    if name in interface.header_declared:
+        return Problem("DANGEROUS_IMPORT", (f"imports '{name}': a protected header declares it, but it is a library "
+                       f"name ({interface.library.get(name, LibraryReason.C_LIBRARY.value)}) that is not on the "
+                       "allowlist of library functions CBMC models faithfully, so a protected-header declaration does "
+                       "not admit it; call it from a protected header's own macro or static inline helper, or call an "
+                       f"allowed function; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
+    return Problem("DANGEROUS_IMPORT", (f"imports '{name}', which is not on the allowlist of library functions "
+                   "CBMC models faithfully (a body-less function returns arbitrary values under CBMC) and which no "
+                   "protected header declares (other than library names) or calls from its own macros or static inline "
+                   "helpers; call an allowed function, a non-library function a protected header declares, or call it through such a header macro or "
+                   f"helper; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
+
+
+def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolInterface | None) -> Problem | None:
+    if nm_type in WEAK_DEFINITION_TYPES:
+        return Problem("SYMBOL_OVERRIDE", f"weak definition of '{name}' is not allowed")
+    if nm_type in INDIRECT_FUNCTION_TYPES:
+        return Problem("SYMBOL_OVERRIDE", f"indirect function (ifunc) '{name}' is not allowed")
+    why = forbidden_definition(name)
+    if why:
+        return Problem("SYMBOL_OVERRIDE", f"defines external symbol {name}: {why}")
+    if name == target or interface is None:
+        return None
+    if name in interface.library:
+        return Problem("SYMBOL_OVERRIDE", (f"defines external symbol '{name}', which is a library name "
+                       f"({interface.library[name]}): the definition would replace the library function for the "
+                       "harness, the tests and CBMC; rename it, or make it static"))
+    if name not in interface.project_api:
+        return Problem("SYMBOL_OVERRIDE", (f"defines external symbol '{name}', which no protected header declares "
+                       "(only file-scope declarations with external linkage count: not macros, static or static "
+                       "inline helpers, struct members or parameters); make it static, or declare it in a protected "
+                       "header"))
+    return None
+
+
+def check_object_symbols(
+    spec: Spec,
+    rel: str,
+    symbols: list[tuple[str, str]],
+    *,
+    interface: SymbolInterface | None,
+    defined_elsewhere: set[str],
+    src: CSource | None = None,
+) -> list[PolicyViolation]:
+    out: list[PolicyViolation] = []
+    for name, nm_type in symbols:
+        if nm_type in UNDEFINED_TYPES:
+            problem = _import_problem(name, nm_type, interface, defined_elsewhere)
+        elif has_external_linkage(nm_type):
+            problem = _definition_problem(name, nm_type, spec.target.function, interface)
+        else:
+            continue
+        if problem is not None:
+            out.append(violation(problem.rule, problem.message, rel, first_mention_line(src, name)))
+    return out

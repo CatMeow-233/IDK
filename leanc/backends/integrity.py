@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from leanc.backends.c_interface import InterfaceCollection, collect_c_interface
 from leanc.backends.clang import preprocess_argv, sandbox_visible_path
 from leanc.backends.flag_arity import probe_flag_arity
 from leanc.backends.object_tools import (
@@ -30,9 +31,10 @@ from leanc.lang.c_lexer import CSource
 from leanc.lang.cpp_lexer import CppSource
 from leanc.rules.c_names import ALLOWED_IMPORTS
 from leanc.rules.c_rules import (
-    RULES, c_header_facts, check_object_symbols, parse_macho_nm, parse_nm,
-    parse_section_names, preprocessed_violations, section_name_violations, strip_leading_underscore,
+    RULES, parse_macho_nm, parse_nm, parse_section_names, preprocessed_violations, section_name_violations,
+    strip_leading_underscore,
 )
+from leanc.rules.c_symbols import check_object_symbols
 from leanc.rules.cpp_rules import (
     CPP_ALLOWED_RUNTIME_IMPORTS, CPP_RULES, CPP_RUNTIME_IMPORT_FAMILIES,
     check_cpp_object_symbols, cpp_preprocessed_violations, cpp_source_violations,
@@ -209,9 +211,12 @@ class _IntegrityGate(ABC):
             return
         probed = probe_flag_arity(self.ctx, self.compiler_path, self.compiler_name, self.limits, STAGE)
         self.details["flag_arity"] = probed.details(self.compiler_path)
-        self.problems += probed.problems
-        self.timeouts += probed.timeouts
-        self.invocations += probed.invocations
+        self.absorb(probed)
+
+    def absorb(self, outcome: Any) -> None:
+        self.problems += outcome.problems
+        self.timeouts += outcome.timeouts
+        self.invocations += outcome.invocations
 
     def check_file(self, rel: str) -> None:
         entry: dict[str, Any] = {"source": rel, "checks": [], "argv": {}}
@@ -257,9 +262,7 @@ class _IntegrityGate(ABC):
         outcome, checked = check.run(rel)
         entry["argv"].update(outcome.argv)
         self.violations += outcome.violations
-        self.problems += outcome.problems
-        self.timeouts += outcome.timeouts
-        self.invocations += outcome.invocations
+        self.absorb(outcome)
         if checked:
             entry["checks"].append("stack")
 
@@ -290,9 +293,7 @@ class _IntegrityGate(ABC):
         if not needs_frama_c_builtin_macros(self.spec):
             return True
         built = materialize_builtin_macros(self.ctx, self.limits, STAGE)
-        self.invocations += built.invocations
-        self.problems += built.problems
-        self.timeouts += built.timeouts
+        self.absorb(built)
         return built.available
 
     def predefined_macros(self, tool: str, label: str, argv: list[str]) -> dict[str, MacroDefinition] | None:
@@ -440,11 +441,13 @@ class _CIntegrityGate(_IntegrityGate):
                 "violations": 0,
             }
         )
-        self.header_identifiers: set[str] = set()
+        self.interface: InterfaceCollection | None = None
 
     def load_headers(self) -> None:
         super().load_headers()
-        self.header_identifiers = c_header_facts(self.headers).idents
+        self.interface = collect_c_interface(self.ctx, self.compiler_path, self.limits, STAGE, self.snapshot)
+        self.details["interface"] = self.interface.details
+        self.absorb(self.interface)
 
     def lex(self, text: str) -> CSource:
         return CSource(text)
@@ -476,7 +479,7 @@ class _CIntegrityGate(_IntegrityGate):
             self.spec,
             rel,
             checked.symbols,
-            header_idents=self.header_identifiers,
+            interface=self.interface.for_unit(rel) if self.interface else None,
             defined_elsewhere=elsewhere,
             src=checked.source,
         )

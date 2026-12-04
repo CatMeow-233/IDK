@@ -1,0 +1,379 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any
+
+__all__ = [
+    "FUNCTION_DECL",
+    "VAR_DECL",
+    "ClangAstError",
+    "CodeOrigin",
+    "FileRole",
+    "SYSTEM_ROLES",
+    "Reference",
+    "UnitAstFacts",
+    "implicit_builtin_names",
+    "top_level_declared_names",
+    "unit_ast_facts",
+]
+
+ROOT_KIND = "TranslationUnitDecl"
+KIND_KEY = "kind"
+INNER_KEY = "inner"
+NAME_KEY = "name"
+LOC_KEY = "loc"
+RANGE_KEY = "range"
+BEGIN_KEY = "begin"
+OFFSET_KEY = "offset"
+FILE_KEY = "file"
+TOKEN_LENGTH_KEY = "tokLen"
+COLUMN_KEY = "col"
+SPELLING_KEY = "spellingLoc"
+EXPANSION_KEY = "expansionLoc"
+STORAGE_CLASS_KEY = "storageClass"
+IMPLICIT_KEY = "isImplicit"
+REFERENCED_DECL_KEY = "referencedDecl"
+FUNCTION_DECL = "FunctionDecl"
+VAR_DECL = "VarDecl"
+DECLARATION_KINDS = frozenset({FUNCTION_DECL, VAR_DECL})
+REFERENCE_KIND = "DeclRefExpr"
+ASM_LABEL_KIND = "AsmLabelAttr"
+STATIC_STORAGE = "static"
+CALL_OPEN = b"("
+HORIZONTAL_SPACE = b" \t"
+NAME_ENCODING = "utf-8"
+
+
+class ClangAstError(ValueError):
+    pass
+
+
+class FileRole(Enum):
+    PROTECTED = "protected header"
+    PROJECT = "project file"
+    SYSTEM = "system file"
+    ALIASED = "aliased path"
+    PSEUDO = "pseudo file"
+
+
+SYSTEM_ROLES = frozenset({FileRole.SYSTEM, FileRole.ALIASED})
+
+
+class CodeOrigin(Enum):
+    PROTECTED_HEADER = "protected header code"
+    SYSTEM = "system header code"
+    OTHER = "other code"
+
+
+@dataclass(frozen=True)
+class Reference:
+    origin: CodeOrigin
+    declaration_kind: str
+    spelled_call: bool
+
+
+@dataclass(frozen=True)
+class UnitAstFacts:
+    protected_declared: frozenset[str]
+    system_declared: Mapping[str, str]
+    implicit_declared: frozenset[str]
+    references: Mapping[str, tuple[Reference, ...]]
+    editable_declared: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class _Position:
+    file: str
+    offset: int
+    token_length: int
+
+
+@dataclass(frozen=True)
+class _Located:
+    spelling: _Position | None
+    expansion: _Position | None
+    in_macro: bool
+
+
+@dataclass
+class _Scope:
+    origin: CodeOrigin = CodeOrigin.OTHER
+
+
+@dataclass
+class _Collected:
+    protected_declared: set[str] = field(default_factory=set)
+    system_declared: dict[str, str] = field(default_factory=dict)
+    implicit_declared: set[str] = field(default_factory=set)
+    references: dict[str, list[Reference]] = field(default_factory=dict)
+    editable_declared: set[str] = field(default_factory=set)
+
+
+def _object(value: Any, what: str) -> dict:
+    if not isinstance(value, dict):
+        raise ClangAstError(f"{what} is not a JSON object")
+    return value
+
+
+def _integer(location: dict, key: str) -> int:
+    value = location.get(key)
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ClangAstError(f"location field {key!r} is not a non-negative integer: {location!r}")
+    return value
+
+
+def _text(node: dict, key: str) -> str | None:
+    value = node.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ClangAstError(f"field {key!r} is not a string in a {node.get(KIND_KEY)!r} node")
+    return value
+
+
+def _is_bare_location(value: dict) -> bool:
+    return OFFSET_KEY in value and KIND_KEY not in value
+
+
+def _is_macro_location(value: dict) -> bool:
+    return SPELLING_KEY in value or EXPANSION_KEY in value
+
+
+class _Cursor:
+    def __init__(self) -> None:
+        self.file: str | None = None
+
+    def bare(self, value: Any) -> _Position | None:
+        location = _object(value, "a location")
+        if not location:
+            return None
+        if OFFSET_KEY not in location or COLUMN_KEY not in location or TOKEN_LENGTH_KEY not in location:
+            raise ClangAstError(f"location without offset, col or tokLen: {location!r}")
+        named = _text(location, FILE_KEY)
+        if named is not None:
+            self.file = named
+        if self.file is None:
+            raise ClangAstError(f"location before any file name: {location!r}")
+        return _Position(self.file, _integer(location, OFFSET_KEY), _integer(location, TOKEN_LENGTH_KEY))
+
+    def located(self, value: Any) -> _Located:
+        location = _object(value, "a location")
+        if not _is_macro_location(location):
+            bare = self.bare(location)
+            return _Located(bare, bare, False)
+        decoded: dict[str, _Position | None] = {SPELLING_KEY: None, EXPANSION_KEY: None}
+        for key, part in location.items():
+            if key in decoded:
+                decoded[key] = self.bare(part)
+        return _Located(decoded[SPELLING_KEY], decoded[EXPANSION_KEY], True)
+
+
+class _FactsWalker:
+    def __init__(self, role_of: Callable[[str], FileRole], protected_bytes: Callable[[str], bytes]) -> None:
+        self.role_of = role_of
+        self.protected_bytes = protected_bytes
+        self.cursor = _Cursor()
+        self.collected = _Collected()
+        self.roles: dict[str, FileRole] = {}
+
+    def role(self, position: _Position | None) -> FileRole | None:
+        if position is None:
+            return None
+        if position.file not in self.roles:
+            self.roles[position.file] = self.role_of(position.file)
+        return self.roles[position.file]
+
+    def check_token(self, position: _Position, name: str) -> None:
+        spelled = self.protected_bytes(position.file)[position.offset : position.offset + position.token_length]
+        if spelled != name.encode(NAME_ENCODING):
+            raise ClangAstError(f"{position.file}@{position.offset}: the AST names {name!r} but the file spells {spelled!r}")
+
+    def spelled_call(self, position: _Position) -> bool:
+        following = self.protected_bytes(position.file)[position.offset + position.token_length :]
+        return following.lstrip(HORIZONTAL_SPACE).startswith(CALL_OPEN)
+
+    def both_in(self, located: _Located, roles: frozenset[FileRole]) -> bool:
+        return self.role(located.spelling) in roles and self.role(located.expansion) in roles
+
+    def scope_origin(self, located: _Located) -> CodeOrigin:
+        if self.both_in(located, frozenset({FileRole.PROTECTED})):
+            return CodeOrigin.PROTECTED_HEADER
+        if self.both_in(located, SYSTEM_ROLES):
+            return CodeOrigin.SYSTEM
+        return CodeOrigin.OTHER
+
+    def walk(self, root: dict) -> None:
+        stack: list[_Deferred | _Pending] = [_Pending(child, None, True) for child in reversed(_top_level(root))]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, _Deferred):
+                item.action(item.node, item.value, item.scope, item.top_level)
+            elif isinstance(item.value, list):
+                stack.extend(_Pending(child, item.scope, False) for child in reversed(item.value))
+            elif isinstance(item.value, dict):
+                stack.extend(reversed(self.visit(item.value, item.scope, item.top_level)))
+
+    def visit(self, value: dict, scope: _Scope | None, top_level: bool) -> list[_Deferred | _Pending]:
+        if KIND_KEY not in value:
+            if _is_bare_location(value):
+                self.cursor.bare(value)
+                return []
+            if _is_macro_location(value):
+                self.cursor.located(value)
+                return []
+            return [_Pending(child, scope, False) for child in value.values()]
+        own_scope = _Scope() if top_level else scope
+        pending: list[_Deferred | _Pending] = []
+        for key, child in value.items():
+            if key == LOC_KEY:
+                pending.append(_Deferred(self.declaration, value, child, own_scope, top_level))
+            elif key == RANGE_KEY:
+                pending.append(_Deferred(self.range, value, child, own_scope, top_level))
+            elif isinstance(child, (dict, list)):
+                pending.append(_Pending(child, own_scope, False))
+        return pending
+
+    def declaration(self, node: dict, location: Any, scope: _Scope | None, top_level: bool) -> None:
+        located = self.cursor.located(location)
+        if node.get(KIND_KEY) in DECLARATION_KINDS:
+            self.note_editable_declaration(node, located)
+        if not top_level or scope is None:
+            return
+        scope.origin = self.scope_origin(located)
+        if node.get(KIND_KEY) in DECLARATION_KINDS:
+            self.top_level_declaration(node, located)
+
+    def note_editable_declaration(self, node: dict, located: _Located) -> None:
+        name = _text(node, NAME_KEY)
+        if not name or node.get(IMPLICIT_KEY) is True:
+            return
+        if self.both_in(located, frozenset({FileRole.PROTECTED})) or self.both_in(located, SYSTEM_ROLES):
+            return
+        self.collected.editable_declared.add(name)
+
+    def top_level_declaration(self, node: dict, located: _Located) -> None:
+        name = _text(node, NAME_KEY)
+        if not name:
+            return
+        if node.get(IMPLICIT_KEY) is True:
+            self.collected.implicit_declared.add(name)
+            return
+        if located.spelling is None or located.expansion is None:
+            raise ClangAstError(f"declaration of {name!r} has no location")
+        spelled, expanded = self.role(located.spelling), self.role(located.expansion)
+        if spelled in SYSTEM_ROLES or expanded in SYSTEM_ROLES:
+            where = located.spelling.file if spelled in SYSTEM_ROLES else located.expansion.file
+            self.collected.system_declared.setdefault(name, where)
+        if spelled is not FileRole.PROTECTED or expanded is not FileRole.PROTECTED:
+            return
+        self.check_token(located.spelling, name)
+        if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_asm_label(node):
+            self.collected.protected_declared.add(name)
+
+    def range(self, node: dict, value: Any, scope: _Scope | None, top_level: bool) -> None:
+        bounds = _object(value, "a source range")
+        begin: _Located | None = None
+        for key, part in bounds.items():
+            decoded = self.cursor.located(part)
+            if key == BEGIN_KEY:
+                begin = decoded
+        if node.get(KIND_KEY) == REFERENCE_KIND and begin is not None:
+            self.reference(node, begin, scope)
+
+    def reference(self, node: dict, begin: _Located, scope: _Scope | None) -> None:
+        target = _object(node.get(REFERENCED_DECL_KEY), "referencedDecl")
+        kind = target.get(KIND_KEY)
+        if kind not in DECLARATION_KINDS:
+            return
+        name = _text(target, NAME_KEY)
+        if not name:
+            raise ClangAstError("a reference to a function or variable has no name")
+        self.collected.references.setdefault(name, []).append(self.classify_reference(name, kind, begin, scope))
+
+    def classify_reference(self, name: str, kind: str, begin: _Located, scope: _Scope | None) -> Reference:
+        enclosing = scope.origin if scope is not None else CodeOrigin.OTHER
+        spelled = self.role(begin.spelling)
+        if spelled is FileRole.PROTECTED and begin.spelling is not None:
+            self.check_token(begin.spelling, name)
+        if enclosing is CodeOrigin.SYSTEM or self.both_in(begin, SYSTEM_ROLES):
+            return Reference(CodeOrigin.SYSTEM, kind, False)
+        if spelled is FileRole.PROTECTED and begin.spelling is not None and (
+            begin.in_macro or enclosing is CodeOrigin.PROTECTED_HEADER
+        ):
+            return Reference(CodeOrigin.PROTECTED_HEADER, kind, self.spelled_call(begin.spelling))
+        return Reference(CodeOrigin.OTHER, kind, False)
+
+
+@dataclass(frozen=True)
+class _Pending:
+    value: Any
+    scope: _Scope | None
+    top_level: bool
+
+
+@dataclass(frozen=True)
+class _Deferred:
+    action: Callable[[dict, Any, _Scope | None, bool], None]
+    node: dict
+    value: Any
+    scope: _Scope | None
+    top_level: bool
+
+
+def _has_asm_label(node: dict) -> bool:
+    inner = node.get(INNER_KEY, [])
+    return isinstance(inner, list) and any(isinstance(item, dict) and item.get(KIND_KEY) == ASM_LABEL_KIND for item in inner)
+
+
+def _top_level(root: Any) -> list:
+    tree = _object(root, "the AST root")
+    inner = tree.get(INNER_KEY, [])
+    if tree.get(KIND_KEY) != ROOT_KIND or not isinstance(inner, list):
+        raise ClangAstError(f"the AST root is not a {ROOT_KIND} with an inner list")
+    return inner
+
+
+def _parsed(dump: str) -> dict:
+    try:
+        tree = json.loads(dump)
+    except json.JSONDecodeError as error:
+        raise ClangAstError(f"not valid JSON ({error.msg} at offset {error.pos})") from error
+    except RecursionError as error:
+        raise ClangAstError("nested too deeply for Lean C's JSON reader") from error
+    return _object(tree, "the AST root")
+
+
+def unit_ast_facts(
+    dump: str, role_of: Callable[[str], FileRole], protected_bytes: Callable[[str], bytes]
+) -> UnitAstFacts:
+    walker = _FactsWalker(role_of, protected_bytes)
+    walker.walk(_parsed(dump))
+    collected = walker.collected
+    return UnitAstFacts(
+        protected_declared=frozenset(collected.protected_declared),
+        system_declared=dict(collected.system_declared),
+        implicit_declared=frozenset(collected.implicit_declared),
+        references={name: tuple(found) for name, found in collected.references.items()},
+        editable_declared=frozenset(collected.editable_declared),
+    )
+
+
+def implicit_builtin_names(dump: str) -> frozenset[str]:
+    names: set[str] = set()
+    for node in _top_level(_parsed(dump)):
+        declaration = _object(node, "a top-level node")
+        name = _text(declaration, NAME_KEY)
+        if declaration.get(KIND_KEY) == FUNCTION_DECL and declaration.get(IMPLICIT_KEY) is True and name:
+            names.add(name)
+    return frozenset(names)
+
+
+def top_level_declared_names(dump: str) -> frozenset[str]:
+    names: set[str] = set()
+    for node in _top_level(_parsed(dump)):
+        declaration = _object(node, "a top-level node")
+        name = _text(declaration, NAME_KEY)
+        if declaration.get(KIND_KEY) in DECLARATION_KINDS and name:
+            names.add(name)
+    return frozenset(names)
