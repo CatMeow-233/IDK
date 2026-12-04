@@ -186,18 +186,20 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
     build/
 ```
 
-C 项目出现 LeakSanitizer 失败时，`ownership_trace` 保存对该泄漏测试用例做插桩重放得到的证据。它不参与判定。C++ 和多线程的测试程序不追踪。内容如下：
+C 项目出现 LeakSanitizer 失败时，`ownership_trace` 保存对该泄漏测试用例做插桩重放得到的证据。它不参与判定。C++ 测试程序不追踪。如果某个测试用例的程序从第二个线程、从一个以上的进程（fork）、或从继承了追踪环境的被追踪程序映像的第二次启动中调用被追踪代码或被追踪的分配函数，或者在追踪运行时忙碌时于信号处理函数中执行被追踪代码，`details["ownership_trace"]` 中只会有一条说明而没有证据。fork 出的子进程只有在它是唯一调用过被追踪代码或 `malloc`/`calloc`/`realloc`/`free` 的进程时才保留证据：父进程在 fork 之前或之后做过这类调用就会失去证据。检测不到的情况：从不调用被追踪代码的线程或子进程、去掉追踪环境后程序映像的第二次启动，以及在运行时空闲时执行的信号处理函数。内容如下：
 
 - `allocation`：配置点。
 - `released_at`：同一配置点的内存在其他路径上被释放的位置。
 - `loss` 与 `function`：最后一个引用消失时间的上界。只有在某次检查中被列为 Direct 泄漏才算证据；LeakSanitizer 的扫描是保守的，扫描中仍找到看似指针的值并不能证明任何事。`loss` 是以下之一：
   - `lost-during-call`：该内存在调用 `function` 期间分配，且在 `function` 返回前已不可达，所以是在 `function` 或其被调用者中遗失的。这是唯一的强结论。
   - `unreachable-by-return`：`function` 不在分配时的调用栈上，到它即将返回时已没有任何引用。这不说明是在哪里遗失的。
-  - `unreachable-by-next-event`：在 `function` 返回后的第一个被追踪事件之前，于 `function` 或其调用者中遗失。
+  - `unreachable-by-next-event`：在 `function` 返回后的第一个被追踪事件之前，于 `function` 或其调用者中遗失。如果之后没有被追踪事件，则是在程序结束前遗失；只有当该内存是在这次 `function` 调用期间分配时才会这样判断。
   - `not-localised`：程序结束前没有任何检查发现它不可达。仍会报告 `released_at`。
-- `returned_to`：`function` 返回到的调用点；被内联的函数不提供。
+- `returned_to`：`function` 返回到的调用点；被内联的函数，或从程序映像之外被调用的函数（例如由 libc 调用的 `qsort` 比较函数）不提供。经由内联辅助函数的递归也可能使它缺失。
 
-修复 prompt 会以明确标签显示同样的证据。它不会指出执行的是哪一行 `return`。被测代码运行在被追踪的进程中，因此它能伪造或隐藏这些证据（例如通过继承的文件描述符向追踪日志追加行，或在 stderr 输出探针标记或形似 LeakSanitizer 的行）：证据可能因此错误或缺失，但判定不受影响。
+`details["ownership_trace"]["cases"]` 说明某个失败为什么没有证据。由 `malloc`、`calloc`、`realloc` 以外的分配函数（例如 `strdup`、`aligned_alloc`、`posix_memalign`、`getline`、`asprintf`）分配的泄漏内存不被追踪；这种泄漏会得到说明 "direct leak(s) whose allocation the trace did not record"。在由库代码调用的回调（例如 `qsort` 比较函数）中发生的泄漏，只会匹配到分配调用栈从该回调出发、可经过可编辑的调用者、再进入项目之外栈帧的失败。同一行上两个这样的泄漏如果证据不同，会得到 "conflicting evidence; none attached"。分配调用栈在 20 帧处被截断的失败，只有在该测试用例的每个 direct 泄漏都被追踪并搜索过时，才能按可见的栈帧匹配；这时说明为 "attached (its allocation stack is cut at 20 frames; matched by the visible frames only)"。loss 标签来自 LeakSanitizer 的可达性检查，它对栈的扫描是保守的，所以栈上残留的旧值可能使标签晚于真正的遗失点。
+
+修复 prompt 会以明确标签显示同样的证据。它不会指出执行的是哪一行 `return`。被测代码运行在被追踪的进程中，因此它能伪造或隐藏这些证据（例如通过继承的文件描述符向追踪日志追加行，关闭该描述符后重新打开同一个编号，或在 stderr 输出探针标记、追踪运行时的失败标记或形似 LeakSanitizer 的行）：证据可能因此错误或缺失，但判定不受影响。
 
 agent 修正代码有两种方式：
 
