@@ -170,9 +170,10 @@ def _import_problem(
                        f"name ({interface.library.get(name, LibraryReason.C_LIBRARY.value)}) that is not on the "
                        "allowlist of library functions CBMC models faithfully, so a protected-header declaration does "
                        "not admit it. An edit of the editable files alone can only call an allowed function instead; "
-                       f"otherwise {PROTECTED_CHANGE}: rename the project function in the protected header, the harness "
-                       "and the test driver, or call the library function only from a protected header's own macro or "
-                       f"static inline helper; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
+                       f"otherwise {PROTECTED_CHANGE}: call the library function only from a protected header's own "
+                       "macro or static inline helper, or, if the name is meant to be a project function, rename it in "
+                       "the protected header, the harness and the test driver; allowed: "
+                       f"{', '.join(sorted(ALLOWED_IMPORTS))}"))
     return Problem("DANGEROUS_IMPORT", (f"imports '{name}', which is not on the allowlist of library functions "
                    "CBMC models faithfully (a body-less function returns arbitrary values under CBMC) and which no "
                    "protected header declares (other than library names) or calls from its own macros or static inline "
@@ -190,7 +191,16 @@ def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolI
     why = forbidden_definition(name)
     if why:
         return Problem("SYMBOL_OVERRIDE", f"defines external symbol {name}: {why}")
-    if name == target or interface is None:
+    if interface is None:
+        return None
+    if name == target and name in interface.library:
+        return Problem("SYMBOL_OVERRIDE", (f"defines the target '{name}', which is a library name "
+                       f"({interface.library[name]}): trusted code (the harness, CBMC's library models, the inline "
+                       "functions of system headers) may call the library function by this name and would then run "
+                       "the editable body, so the harness could check the target against itself. An edit of the "
+                       f"editable files cannot fix it; {PROTECTED_CHANGE}: rename the target in the spec, the "
+                       "protected header, the harness and the test driver"))
+    if name == target:
         return None
     if name in interface.library and name in interface.header_declared:
         return Problem("SYMBOL_OVERRIDE", (f"defines external symbol '{name}', which is a library name "

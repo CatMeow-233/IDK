@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from cbmc_model_text_support import call_tokens
 from interface_support import HARNESS_TEXT, LOOP_SOURCE, MACRO_HEADER, SOURCE, InterfaceProject
 
 from leanc.backends.cbmc import harness_definitions, run_cbmc
@@ -20,7 +21,7 @@ from leanc.rules.c_symbols import (
     header_called,
     protected_interface,
 )
-from leanc.rules.c_names import LIBC_NAMES
+from leanc.rules.c_names import LIBC_NAMES, RESERVED_IDENTIFIER_RE
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS, CBMC_LIBRARY_MODELS_VERSION, library_model_names
 from leanc.rules.iso_c_library import ISO_C_LIBRARY_NAMES
 from leanc.specs.loader import load_spec
@@ -35,6 +36,14 @@ HEADER_ALIAS = Reference(CodeOrigin.PROTECTED_HEADER, FUNCTION_DECL, False)
 HEADER_OBJECT = Reference(CodeOrigin.PROTECTED_HEADER, VAR_DECL, False)
 EDITABLE_USE = Reference(CodeOrigin.OTHER, FUNCTION_DECL, False)
 SYSTEM_USE = Reference(CodeOrigin.SYSTEM, FUNCTION_DECL, False)
+MODEL_TEXT_NON_FUNCTION_TOKENS = frozenset(
+    {
+        "defined", "else", "endif", "for", "if", "return", "sizeof", "switch", "while", "unsigned", "void",
+        "va_start", "va_arg", "va_end", "fpclassify", "lpStartAddress", "start_address", "start_routine",
+        "sop0", "sop1", "sop2",
+    }
+)
+MODEL_INTERNAL_HELPERS = frozenset({"pthread_mutex_cleanup", "pthread_rwlock_cleanup"})
 INTERFACE = SymbolInterface(
     project_api=frozenset({TARGET, "api_helper"}),
     library={"strncasecmp": LibraryReason.CBMC_MODEL.value, "ffs": LibraryReason.HARNESS_SYSTEM_HEADER.value},
@@ -62,9 +71,22 @@ def test_definition_rules(spec):
     assert {rule for rule, _ in found.values()} == {"SYMBOL_OVERRIDE"}
 
 
-def test_target_may_carry_a_library_name(spec):
-    library_target = SymbolInterface(frozenset(), {TARGET: LibraryReason.C_LIBRARY.value}, frozenset())
-    assert _messages(spec, [(TARGET, "T")], library_target) == {}
+@pytest.mark.parametrize("reason", [LibraryReason.CBMC_MODEL.value, LibraryReason.GLIBC.value, LibraryReason.HARNESS_SYSTEM_HEADER.value])
+def test_target_may_not_carry_a_library_name(spec, reason):
+    library_target = SymbolInterface(frozenset({TARGET}), {TARGET: reason}, frozenset(), frozenset({TARGET}))
+    rule, message = _messages(spec, [(TARGET, "T")], library_target)[TARGET]
+    assert rule == "SYMBOL_OVERRIDE" and f"defines the target '{TARGET}', which is a library name ({reason})" in message
+    assert "rename the target in the spec, the protected header, the harness and the test driver" in message
+    assert "leanc spec approve" in message and "cannot fix it" in message and "static" not in message
+
+
+def test_target_with_a_non_library_name_is_admitted(spec):
+    plain_target = SymbolInterface(frozenset({TARGET}), {"pow": LibraryReason.CBMC_MODEL.value}, frozenset(), frozenset({TARGET}))
+    assert _messages(spec, [(TARGET, "T")], plain_target) == {}
+
+
+def test_target_without_interface_facts_keeps_only_the_fact_free_rules(spec):
+    assert _messages(spec, [(TARGET, "T")], interface=None) == {}
 
 
 def test_import_rules(spec):
@@ -122,6 +144,19 @@ def test_cbmc_library_model_pin_matches_the_installed_cbmc(needs_cbmc):
         "leanc/rules/cbmc_library_models.py from library_model_names() of that binary"
     )
     assert library_model_names(Path(os.path.realpath(cbmc)).read_bytes()) == CBMC_LIBRARY_MODELS
+
+
+def test_cbmc_library_models_call_only_models_reserved_names_or_known_non_functions(needs_cbmc):
+    cbmc = find_cbmc()
+    version = tool_version(cbmc) or ""
+    assert f"(cbmc-{CBMC_LIBRARY_MODELS_VERSION})" in version, f"installed cbmc is {version!r}: re-check the model call tokens"
+    tokens = call_tokens(Path(os.path.realpath(cbmc)).read_bytes())
+    unexpected = {
+        token for token in tokens - CBMC_LIBRARY_MODELS - MODEL_TEXT_NON_FUNCTION_TOKENS - MODEL_INTERNAL_HELPERS
+        if not RESERVED_IDENTIFIER_RE.match(token)
+    }
+    assert unexpected == set(), f"CBMC's library models call names Lean C does not treat as library names: {sorted(unexpected)}"
+    assert {"pow", "fabs", "fegetround", "exp2", "copysign"} <= tokens
 
 
 def _symbol_table(cbmc: str, directory: Path, name: str, text: str):
@@ -188,7 +223,11 @@ def test_header_declared_library_import_has_its_own_message():
     spec = load_spec(SPEC)
     found = check_object_symbols(spec, "src/a.c", [("strncasecmp", "U")], interface=interface, defined_elsewhere=set())
     assert [v.rule for v in found] == ["DANGEROUS_IMPORT"]
-    assert "a protected header declares it, but it is a library name" in found[0].message
+    message = found[0].message
+    assert "a protected header declares it, but it is a library name" in message
+    helper = message.index("call the library function only from a protected header's own macro or static inline helper")
+    rename = message.index("if the name is meant to be a project function, rename it in the protected header")
+    assert helper < rename and "rename the project function" not in message
 
 
 def test_harness_symbol_table_failures_are_errors(needs_cbmc, needs_clang, tmp_path, monkeypatch):

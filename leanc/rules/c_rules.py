@@ -86,7 +86,7 @@ RULES: dict[str, str] = {
     "SYMBOL_OVERRIDE": "defines or redefines something it must not (libc / verifier hooks such as __assert_fail, "
     "nondet_*, main, reserved names, weak/alias symbols, external symbols that no protected header declares as a "
     "file-scope function or object, library names (C library, ISO C17 library, CBMC library model, declared by a "
-    "system header; the target function itself may carry a library name), "
+    "system header; the target function included), "
     "macros named after libc functions, keywords or interface macros)",
     "OBFUSCATION": "a _Pragma whose argument is not a single plain string literal",
     "INCLUDE_ESCAPE": "#include of something other than a protected header or a system header (leanc.h, '..', "

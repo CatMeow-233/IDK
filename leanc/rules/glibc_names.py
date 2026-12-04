@@ -3,7 +3,7 @@ from __future__ import annotations
 __all__ = ["GLIBC_NAMES", "GLIBC_NAMES_SCAN", "GLIBC_NAMES_SCANNED_HEADERS", "GLIBC_NAMES_VERSION"]
 
 GLIBC_NAMES_VERSION = "2.39"
-GLIBC_NAMES_SCANNED_HEADERS = 232
+GLIBC_NAMES_SCANNED_HEADERS = 233
 GLIBC_NAMES_SCAN = (
     "python -m scripts.glibc_names: each pinned libc6-dev header alone, in three views: clang -std=gnu17 "
     "-D_GNU_SOURCE; gcc -std=gnu17 -D_GNU_SOURCE -E (gcc's own declarations, such as the _Float128 "
@@ -162,12 +162,13 @@ GLIBC_NAMES: frozenset[str] = frozenset(
         "getutline_r", "getutmp", "getutmpx", "getutxent", "getutxid", "getutxline", "getw", "getwc",
         "getwc_unlocked", "getwchar", "getwchar_unlocked", "getwd", "getxattr", "glob", "glob64", "glob_pattern_p",
         "globfree", "globfree64", "gmtime", "gmtime_r", "gnu_dev_major", "gnu_dev_makedev", "gnu_dev_minor",
-        "grantpt", "group_member", "gsignal", "gtty", "hasmntopt", "hcreate", "hcreate_r", "hdestroy", "hdestroy_r",
-        "herror", "hsearch", "hsearch_r", "hstrerror", "htonl", "htons", "hypot", "hypotf", "hypotf128", "hypotf32",
-        "hypotf32x", "hypotf64", "hypotf64x", "hypotl", "iconv", "iconv_close", "iconv_open", "if_freenameindex",
-        "if_indextoname", "if_nameindex", "if_nametoindex", "ilogb", "ilogbf", "ilogbf128", "ilogbf32", "ilogbf32x",
-        "ilogbf64", "ilogbf64x", "ilogbl", "imaxabs", "imaxdiv", "in6addr_any", "in6addr_loopback", "inb", "inb_p",
-        "index", "inet6_opt_append", "inet6_opt_find", "inet6_opt_finish", "inet6_opt_get_val", "inet6_opt_init",
+        "gnu_get_libc_release", "gnu_get_libc_version", "grantpt", "group_member", "gsignal", "gtty", "hasmntopt",
+        "hcreate", "hcreate_r", "hdestroy", "hdestroy_r", "herror", "hsearch", "hsearch_r", "hstrerror", "htonl",
+        "htons", "hypot", "hypotf", "hypotf128", "hypotf32", "hypotf32x", "hypotf64", "hypotf64x", "hypotl",
+        "iconv", "iconv_close", "iconv_open", "if_freenameindex", "if_indextoname", "if_nameindex",
+        "if_nametoindex", "ilogb", "ilogbf", "ilogbf128", "ilogbf32", "ilogbf32x", "ilogbf64", "ilogbf64x",
+        "ilogbl", "imaxabs", "imaxdiv", "in6addr_any", "in6addr_loopback", "inb", "inb_p", "index",
+        "inet6_opt_append", "inet6_opt_find", "inet6_opt_finish", "inet6_opt_get_val", "inet6_opt_init",
         "inet6_opt_next", "inet6_opt_set_val", "inet6_option_alloc", "inet6_option_append", "inet6_option_find",
         "inet6_option_init", "inet6_option_next", "inet6_option_space", "inet6_rth_add", "inet6_rth_getaddr",
         "inet6_rth_init", "inet6_rth_reverse", "inet6_rth_segments", "inet6_rth_space", "inet_addr", "inet_aton",

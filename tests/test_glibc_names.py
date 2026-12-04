@@ -79,7 +79,7 @@ def test_pin_provenance():
     assert GLIBC_NAMES_VERSION == "2.39"
     assert GLIBC_NAMES_SCANNED_HEADERS == len(glibc_names.HEADERS)
     assert not set(glibc_names.HEADERS) & set(glibc_names.HEADERS_NOT_SELF_CONTAINED)
-    assert {"memrchr", "memmem", "strcasestr", "mkfifo", "send", "pause", "glob", "_tolower"} <= GLIBC_NAMES
+    assert {"memrchr", "memmem", "strcasestr", "mkfifo", "send", "pause", "glob", "_tolower", "gnu_get_libc_version"} <= GLIBC_NAMES
     assert not {"_Exit", "__errno_location", "crc32"} & GLIBC_NAMES
 
 

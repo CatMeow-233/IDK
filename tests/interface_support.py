@@ -22,17 +22,7 @@ title: Bounded ASCII case-insensitive equality
 requirement: |
   Return 1 when the first len bytes of x and y are equal ignoring ASCII case, else 0.
 language: {{name: c, standard: c17}}
-target:
-  function: eq_nocase
-  signature: "int eq_nocase(const char *x, const char *y, size_t len)"
-  params:
-    - {{name: x, type: "const char *", description: "string"}}
-    - {{name: y, type: "const char *", description: "string"}}
-    - {{name: len, type: size_t, description: "bytes compared"}}
-  returns:
-    type: int
-    description: "1 if equal ignoring case, else 0"
-contract:
+{target}contract:
   preconditions:
     - {{id: PRE1, text: "x and y are NUL-terminated"}}
   postconditions:
@@ -54,6 +44,18 @@ verification:
   harness: {HARNESS}
   unwind: 5
 gates: [compile, sanitizer, cbmc]
+"""
+
+NOCASE_TARGET = """target:
+  function: eq_nocase
+  signature: "int eq_nocase(const char *x, const char *y, size_t len)"
+  params:
+    - {name: x, type: "const char *", description: "string"}
+    - {name: y, type: "const char *", description: "string"}
+    - {name: len, type: size_t, description: "bytes compared"}
+  returns:
+    type: int
+    description: "1 if equal ignoring case, else 0"
 """
 
 MACRO_HEADER = """#ifndef NOCASE_H
@@ -151,6 +153,7 @@ class InterfaceProject:
     driver: str = DRIVER_TEXT
     flags: tuple[str, ...] = DEFAULT_FLAGS
     extra_headers: dict[str, str] = field(default_factory=dict)
+    target: str = NOCASE_TARGET
 
     def write(self, root: Path) -> Path:
         files = {HEADER: self.header, HARNESS: self.harness, DRIVER: self.driver, **self.sources, **self.extra_headers}
@@ -158,7 +161,7 @@ class InterfaceProject:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(text)
         spec = SPEC_TEMPLATE.format(
-            editable=", ".join(self.sources), flags=", ".join(self.flags), headers=", ".join([HEADER, *self.extra_headers]), DRIVER=DRIVER, HARNESS=HARNESS
+            target=self.target, editable=", ".join(self.sources), flags=", ".join(self.flags), headers=", ".join([HEADER, *self.extra_headers]), DRIVER=DRIVER, HARNESS=HARNESS
         )
         (root / "spec.yaml").write_text(spec)
         return root / "spec.yaml"
