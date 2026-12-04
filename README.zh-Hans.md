@@ -197,7 +197,7 @@ C 项目出现 LeakSanitizer 失败时，`ownership_trace` 保存对该泄漏测
   - `not-localised`：程序结束前没有任何检查发现它不可达。仍会报告 `released_at`。
 - `returned_to`：`function` 返回到的调用点；被内联的函数，或从程序映像之外被调用的函数（例如由 libc 调用的 `qsort` 比较函数）不提供。经由内联辅助函数的递归也可能使它缺失。
 
-`details["ownership_trace"]["cases"]` 说明某个失败为什么没有证据。由 `malloc`、`calloc`、`realloc` 以外的分配函数（例如 `strdup`、`aligned_alloc`、`posix_memalign`、`getline`、`asprintf`）分配的泄漏内存不被追踪；这种泄漏会得到说明 "direct leak(s) whose allocation the trace did not record"。在由库代码调用的回调（例如 `qsort` 比较函数）中发生的泄漏，只会匹配到分配调用栈从该回调出发、可经过可编辑的调用者、再进入项目之外栈帧的失败。同一行上两个这样的泄漏如果证据不同，会得到 "conflicting evidence; none attached"。分配调用栈在 20 帧处被截断的失败，只有在该测试用例的每个 direct 泄漏都被追踪并搜索过时，才能按可见的栈帧匹配；这时说明为 "attached (its allocation stack is cut at 20 frames; matched by the visible frames only)"。loss 标签来自 LeakSanitizer 的可达性检查，它对栈的扫描是保守的，所以栈上残留的旧值可能使标签晚于真正的遗失点。
+`details["ownership_trace"]["cases"]` 说明某个失败为什么没有证据。由 `malloc`、`calloc`、`realloc` 以外的分配函数（例如 `strdup`、`aligned_alloc`、`posix_memalign`、`getline`、`asprintf`）分配的泄漏内存不被追踪；这种泄漏会得到说明 "direct leak(s) whose allocation the trace did not record"。在由库代码调用的回调（例如 `qsort` 比较函数）中发生的泄漏，只会匹配到分配调用栈从该回调出发、可经过可编辑的调用者、再进入项目之外栈帧的失败。同一行上两个这样的泄漏如果证据不同，会得到 "conflicting evidence; none attached"。分配调用栈在 20 帧处被截断的失败，只有在该测试用例的每个 direct 泄漏都被追踪并搜索过时，才能按可见的栈帧匹配；这时说明为 "attached (its allocation stack is cut at 20 frames; matched by the visible frames only)"。同一行上来自多层递归的泄漏会被当作同一个被追踪的分配，因此证据描述的可能是另一层调用，而不是该失败自己的那块内存。loss 标签来自 LeakSanitizer 的可达性检查，它对栈的扫描是保守的，所以栈上残留的旧值可能使标签晚于真正的遗失点。
 
 修复 prompt 会以明确标签显示同样的证据。它不会指出执行的是哪一行 `return`。被测代码运行在被追踪的进程中，因此它能伪造或隐藏这些证据（例如通过继承的文件描述符向追踪日志追加行，关闭该描述符后重新打开同一个编号，或在 stderr 输出探针标记、追踪运行时的失败标记或形似 LeakSanitizer 的行）：证据可能因此错误或缺失，但判定不受影响。
 

@@ -197,7 +197,7 @@ C 專案出現 LeakSanitizer 失敗時，`ownership_trace` 保存對該洩漏測
   - `not-localised`：程式結束前沒有任何檢查發現它不可達。仍會回報 `released_at`。
 - `returned_to`：`function` 返回到的呼叫點；被 inline 的函式，或從程式映像之外被呼叫的函式（例如由 libc 呼叫的 `qsort` 比較函式）不提供。經由 inline 輔助函式的遞迴也可能使它缺漏。
 
-`details["ownership_trace"]["cases"]` 說明某個失敗為什麼沒有證據。由 `malloc`、`calloc`、`realloc` 以外的配置函式（例如 `strdup`、`aligned_alloc`、`posix_memalign`、`getline`、`asprintf`）配置的洩漏記憶體不被追蹤；這種洩漏會得到說明 "direct leak(s) whose allocation the trace did not record"。在由函式庫程式碼呼叫的回呼（例如 `qsort` 比較函式）中發生的洩漏，只會比對到配置呼叫堆疊從該回呼出發、可經過可編輯的呼叫者、再進入專案之外堆疊框的失敗。同一行上兩個這樣的洩漏如果證據不同，會得到 "conflicting evidence; none attached"。配置呼叫堆疊在 20 框處被截斷的失敗，只有在該測試案例的每個 direct 洩漏都被追蹤並搜尋過時，才能依可見的堆疊框比對；這時說明為 "attached (its allocation stack is cut at 20 frames; matched by the visible frames only)"。loss 標籤來自 LeakSanitizer 的可達性檢查，它對堆疊的掃描是保守的，所以堆疊上殘留的舊值可能使標籤晚於真正的遺失點。
+`details["ownership_trace"]["cases"]` 說明某個失敗為什麼沒有證據。由 `malloc`、`calloc`、`realloc` 以外的配置函式（例如 `strdup`、`aligned_alloc`、`posix_memalign`、`getline`、`asprintf`）配置的洩漏記憶體不被追蹤；這種洩漏會得到說明 "direct leak(s) whose allocation the trace did not record"。在由函式庫程式碼呼叫的回呼（例如 `qsort` 比較函式）中發生的洩漏，只會比對到配置呼叫堆疊從該回呼出發、可經過可編輯的呼叫者、再進入專案之外堆疊框的失敗。同一行上兩個這樣的洩漏如果證據不同，會得到 "conflicting evidence; none attached"。配置呼叫堆疊在 20 框處被截斷的失敗，只有在該測試案例的每個 direct 洩漏都被追蹤並搜尋過時，才能依可見的堆疊框比對；這時說明為 "attached (its allocation stack is cut at 20 frames; matched by the visible frames only)"。同一行上來自多層遞迴的洩漏會被當成同一個被追蹤的配置，因此證據描述的可能是另一層呼叫，而不是該失敗自己的那塊記憶體。loss 標籤來自 LeakSanitizer 的可達性檢查，它對堆疊的掃描是保守的，所以堆疊上殘留的舊值可能使標籤晚於真正的遺失點。
 
 修復 prompt 會以明確標籤顯示同樣的證據。它不會指出執行的是哪一行 `return`。受測程式碼執行在被追蹤的行程中，因此它能偽造或隱藏這些證據（例如透過繼承的檔案描述符向追蹤日誌附加行，關閉該描述符後重新開啟同一個編號，或在 stderr 輸出探針標記、追蹤執行期的失敗標記或形似 LeakSanitizer 的行）：證據可能因此錯誤或缺漏，但判定不受影響。
 
