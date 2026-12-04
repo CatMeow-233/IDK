@@ -30,7 +30,7 @@ from leanc.toolchain.context import make_context
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
 LEAK_CASE = {"name": "huge_realloc", "args": ["10"], "expect_stdout": "r=42\n"}
-FULL_DEVICE = Path("/dev/full")
+NO_BYTES = 0
 RUN_TIMEOUT_S = 60
 MEMORY_MB = 1024
 PROBED_EXITS = [1, 2]
@@ -126,7 +126,7 @@ def test_probe_markers_start_a_line_after_partial_stderr_output(trace_binary, tm
 
 
 def test_log_write_failure_on_the_first_write_prints_one_marker(trace_binary, tmp_path):
-    stderr, _ = _run(trace_binary, FULL_DEVICE)
+    stderr, _ = _run(trace_binary, tmp_path / "empty.log", file_size_limit=NO_BYTES)
     assert stderr.splitlines().count(LOG_WRITE_FAILED_MARKER) == 1, stderr
     assert log_write_problem(stderr) == LOG_WRITE_FAILED
 
