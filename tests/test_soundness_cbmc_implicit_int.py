@@ -25,6 +25,10 @@ GCC_REJECTED_HARNESSES = (
     "mul_div_loop_invariant_harness",
     "mul_div_alignas_harness",
 )
+KR_PARAMETER_HARNESS = "mul_div_kr_parameter_harness"
+TYPED_PARAMETER_HARNESS = "mul_div_typed_parameter_harness"
+GNU89 = ["-std=gnu89"]
+NO_CONVERSION_CHECK = ["unsigned-overflow"]
 SYSTEM_HEADER = "cbmc_fx_system_header"
 HEADER_FILE = "include/cbmc_fx.h"
 UNPARSED_HEAD = "gcc reported"
@@ -65,6 +69,7 @@ def _fake_gcc(tmp_path, body: str) -> str:
         ("h.c:6:8: error: type defaults to 'int' in declaration of 'nondet_wide' [-Wimplicit-int]", "h.c:6:8", "error"),
         ("h.c:6:8: error: type defaults to 'int' in declaration of 'x' [-Werror=implicit-int]", "h.c:6:8", "error"),
         ("cc1: warning: something odd [-Wimplicit-int]", "unlocated", "warning"),
+        ("h.c:8:34: warning: type of 'v' defaults to 'int' [-Wmissing-parameter-type]", "h.c:8:34", "warning"),
     ],
 )
 def test_every_tagged_line_is_a_finding(line, location, severity):
@@ -245,3 +250,21 @@ def test_tagged_errors_with_exit_one_are_findings_and_keep_counterexamples(tmp_p
     assert _counterexamples(res)
     assert f"In addition, {REASON_HEAD}" in res.summary
     assert [item["severity"] for item in res.details["implicit_int"]] == ["error"]
+
+
+@needs_gcc
+def test_untyped_kr_parameter_under_gnu89_never_passes(tmp_path, needs_cbmc):
+    res = _run(tmp_path, src=WIDE_BUG, harness=KR_PARAMETER_HARNESS, compile_flags=GNU89, checks=NO_CONVERSION_CHECK)
+    assert res.outcome is Outcome.INCONCLUSIVE, res.summary
+    assert res.summary.startswith("CBMC verdict inconclusive: " + REASON_HEAD)
+    assert _flagged(res) == [(HARNESS_FILE, 8)]
+    assert res.details["implicit_int_check"]["gcc_errors"] == []
+
+
+@needs_gcc
+def test_typed_parameter_under_gnu89_reaches_the_wide_bug(tmp_path, needs_cbmc):
+    res = _run(tmp_path, src=WIDE_BUG, harness=TYPED_PARAMETER_HARNESS, compile_flags=GNU89, checks=NO_CONVERSION_CHECK)
+    assert res.outcome is Outcome.FAIL, res.summary
+    assert _counterexamples(res)
+    assert res.details["implicit_int"] == []
+    assert res.details["implicit_int_check"]["gcc_errors"] == []

@@ -33,6 +33,7 @@ def make_cbmc_project(
     harness: str,
     function: str,
     compile_defines: list[str] | None = None,
+    compile_flags: list[str] | None = None,
     header: str = "cbmc_fx",
     **verification,
 ) -> BackendContext:
@@ -49,7 +50,7 @@ def make_cbmc_project(
         "requirement": "test",
         "target": {"function": function, "signature": FUNCTIONS[function], "returns": {"type": "int"}},
         "sources": {"editable": ["src/impl.c"], "headers": ["include/cbmc_fx.h"], "include_dirs": ["include"]},
-        "compile": {"defines": compile_defines or []},
+        "compile": {"defines": compile_defines or [], "flags": compile_flags or []},
         "verification": {"harness": "harness/h.c", "unwind": 5, "timeout_s": 120, **verification},
         "gates": ["compile", "cbmc"],
     }

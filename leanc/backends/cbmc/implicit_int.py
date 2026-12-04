@@ -42,7 +42,14 @@ GCC_ERRORS_EXIT_CODE = 1
 WARNING_SEVERITY = "warning"
 UNRECOVERABLE_MARKERS = ("fatal error:", "internal compiler error", "compilation terminated")
 SYSTEM_HEADER_FLAGS = frozenset({"3", "4"})
-CHECK_OPTIONS = ("-fsyntax-only", "-fpermissive", "-Wimplicit-int", "-fdiagnostics-plain-output", "-fno-diagnostics-color")
+CHECK_OPTIONS = (
+    "-fsyntax-only",
+    "-fpermissive",
+    "-Wimplicit-int",
+    "-Wmissing-parameter-type",
+    "-fdiagnostics-plain-output",
+    "-fno-diagnostics-color",
+)
 IMPLICIT_INT_CONSEQUENCE = (
     "CBMC 5.95.1 accepts a declaration without a type specifier silently and types it as int, so a nondet_* input "
     "or a local declared this way covers only int values; give every declaration an explicit type"
@@ -57,7 +64,7 @@ GCC_NOT_FOUND = (
     "(install gcc); no verdict is possible"
 )
 
-_IMPLICIT_INT_TAG_RE = re.compile(r"\[-W(?:error=)?implicit-int\]\s*$")
+_IMPLICIT_INT_TAG_RE = re.compile(r"\[-W(?:error=)?(?:implicit-int|missing-parameter-type)\]\s*$")
 _LOCATED_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+): (?P<severity>[A-Za-z ]+?): (?P<message>.*)$")
 _ERROR_LINE_RE = re.compile(r"(?:^|:\s*)error:\s")
 _SOURCE_ERROR_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+)(?::(?P<column>\d+))?: error: ")
