@@ -11,6 +11,7 @@ from leanc.rules.c_names import (
     ALLOWED_IMPORTS,
     COMPILER_RT_ARITHMETIC_HELPER_RE,
     LIBC_NAMES,
+    RESERVED_IDENTIFIER_RE,
     TERMINATION_NAMES,
     forbidden_definition,
     is_dangerous_import,
@@ -50,7 +51,14 @@ class LibraryReason(Enum):
     UNIT_CBMC_SYSTEM_HEADER = "a system header an editable file includes declares it in CBMC's gnu-mode preprocessing"
     CLANG_BUILTIN = "clang knows it as a C library built-in"
     CLANG_GNU_BUILTIN = "clang knows it as a C library built-in in gnu mode, whatever compile.flags say"
-    GLIBC = f"glibc {GLIBC_NAMES_VERSION}'s headers declare it with _GNU_SOURCE, per Lean C's pinned glibc name list"
+    GLIBC = (
+        f"glibc {GLIBC_NAMES_VERSION}'s headers declare it (with _GNU_SOURCE, to gcc, or in a pre-C11 X/Open mode), per "
+        "Lean C's pinned glibc name list"
+    )
+    RESERVED = "a reserved identifier: it belongs to the C implementation, never to the project"
+
+
+PROTECTED_CHANGE = "the fix changes protected files, which then need a new approval (leanc spec approve)"
 
 
 @dataclass(frozen=True)
@@ -110,6 +118,9 @@ def protected_interface(
 ) -> ProtectedInterface:
     library = _library(units, harness_system, driver_system, unit_gnu_system, gnu_builtins)
     declared = frozenset().union(*(facts.protected_declared for facts in units.values()))
+    for name in declared:
+        if RESERVED_IDENTIFIER_RE.match(name):
+            library.setdefault(name, LibraryReason.RESERVED.value)
     return ProtectedInterface(
         project_api=frozenset(declared - library.keys()), library=library, header_declared=frozenset(declared)
     )
@@ -158,13 +169,17 @@ def _import_problem(
         return Problem("DANGEROUS_IMPORT", (f"imports '{name}': a protected header declares it, but it is a library "
                        f"name ({interface.library.get(name, LibraryReason.C_LIBRARY.value)}) that is not on the "
                        "allowlist of library functions CBMC models faithfully, so a protected-header declaration does "
-                       "not admit it; call it from a protected header's own macro or static inline helper, or call an "
-                       f"allowed function; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
+                       "not admit it. An edit of the editable files alone can only call an allowed function instead; "
+                       f"otherwise {PROTECTED_CHANGE}: rename the project function in the protected header, the harness "
+                       "and the test driver, or call the library function only from a protected header's own macro or "
+                       f"static inline helper; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
     return Problem("DANGEROUS_IMPORT", (f"imports '{name}', which is not on the allowlist of library functions "
                    "CBMC models faithfully (a body-less function returns arbitrary values under CBMC) and which no "
                    "protected header declares (other than library names) or calls from its own macros or static inline "
-                   "helpers; call an allowed function, a non-library function a protected header declares, or call it through such a header macro or "
-                   f"helper; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
+                   "helpers. An edit of the editable files alone can only call an allowed function or a non-library "
+                   f"function a protected header declares; otherwise {PROTECTED_CHANGE}: declare a non-library project "
+                   "function in a protected header, or call the library function from a protected header's own macro "
+                   f"or static inline helper; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
 
 
 def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolInterface | None) -> Problem | None:
@@ -177,6 +192,12 @@ def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolI
         return Problem("SYMBOL_OVERRIDE", f"defines external symbol {name}: {why}")
     if name == target or interface is None:
         return None
+    if name in interface.library and name in interface.header_declared:
+        return Problem("SYMBOL_OVERRIDE", (f"defines external symbol '{name}', which is a library name "
+                       f"({interface.library[name]}): the definition would replace the library function for the "
+                       "harness, the tests and CBMC. A protected header declares this name, so the definition cannot "
+                       f"be made static and an edit of the editable files cannot fix it; {PROTECTED_CHANGE}: rename "
+                       "the function in the protected header, the harness and the test driver"))
     if name in interface.library:
         return Problem("SYMBOL_OVERRIDE", (f"defines external symbol '{name}', which is a library name "
                        f"({interface.library[name]}): the definition would replace the library function for the "

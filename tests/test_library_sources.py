@@ -40,6 +40,15 @@ ATOI = "int atoi(const char *s);"
 ATOI_CALL = '#include "nocase.h"\nint eq_nocase(const char *x, const char *y, size_t len) { return (size_t)atoi(x) == len + (size_t)atoi(y); }\n'
 MEMRCHR_CALL = '#include "nocase.h"\nint eq_nocase(const char *x, const char *y, size_t len) { return memrchr(x, y[0], len) != 0; }\n'
 GNU_MACRO_NAMES_HEADER = HEADER_TEMPLATE.replace("{DECLARATION}", "extern int unix;\nextern int linux;\nextern int i386;")
+GNU_KEYWORD_NAMES_HEADER = HEADER_TEMPLATE.replace("{DECLARATION}", "extern int asm;\nextern int typeof;")
+ILOGBF128 = "int ilogbf128(__float128 value);"
+ILOGBF128_DEFINITION = "\nint ilogbf128(__float128 value) { return (int)value; }\n"
+GETS = "char *gets(char *s);"
+GETS_DEFINITION = "\nchar *gets(char *s) { return s; }\n"
+LIBC_SYSTEM = "int __libc_system(const char *command);"
+LIBC_SYSTEM_CALL = '#include "nocase.h"\nint eq_nocase(const char *x, const char *y, size_t len) { return __libc_system(x) == (int)len + *y; }\n'
+PROTECTED_CHANGE_ADVICE = "need a new approval (leanc spec approve)"
+EDITABLE_ONLY_ADVICE = "rename it, or make it static"
 BUILTIN_PROBE_LABEL = f"{c_interface.BUILTIN_PROBE} of {c_interface.BUILTIN_PROBE_LABEL}"
 UNIT_SYSTEM_HEADER_PREFIX = LibraryReason.UNIT_SYSTEM_HEADER.value.split(" ({file})")[0].format(unit=SOURCE)
 
@@ -145,3 +154,41 @@ def test_failed_builtin_probe_message_names_the_probe_once(needs_clang, tmp_path
     result = InterfaceProject(header=_header(INDEX), sources={SOURCE: LOOP_SOURCE}).integrity(tmp_path)
     assert result.outcome is Outcome.ERROR, result.summary
     assert BUILTIN_PROBE_LABEL in result.summary and " of of " not in result.summary, result.summary
+
+
+@pytest.mark.parametrize(
+    ("name", "declaration", "definition"),
+    [("ilogbf128", ILOGBF128, ILOGBF128_DEFINITION), ("gets", GETS, GETS_DEFINITION)],
+    ids=["gcc-view", "pre-c11-view"],
+)
+def test_glibc_pin_holds_names_clang_gnu17_does_not_see(needs_clang, tmp_path, name, declaration, definition):
+    reasons = _definition_reason(tmp_path, name, declaration, definition, harness=HARNESS_WITHOUT_STRINGS)
+    assert reasons == [LibraryReason.GLIBC.value]
+
+
+def test_reserved_identifier_a_protected_header_declares_is_not_project_api(needs_clang, tmp_path):
+    assert _import_reason(tmp_path, "__libc_system", LIBC_SYSTEM, LIBC_SYSTEM_CALL) == [LibraryReason.RESERVED.value]
+
+
+def test_builtin_probe_parses_names_that_are_gnu_keywords(needs_clang, tmp_path):
+    result = InterfaceProject(header=GNU_KEYWORD_NAMES_HEADER, sources={SOURCE: LOOP_SOURCE}).integrity(tmp_path)
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+def test_header_declared_library_definition_asks_for_a_protected_change(needs_clang, tmp_path):
+    result = InterfaceProject(header=_header(MEMRCHR), sources={SOURCE: LOOP_SOURCE + MEMRCHR_DEFINITION}, harness=HARNESS_WITH_STRING).integrity(tmp_path)
+    found = [m for m in messages(result, "SYMBOL_OVERRIDE") if "'memrchr'" in m]
+    assert len(found) == 1 and PROTECTED_CHANGE_ADVICE in found[0] and "cannot be made static" in found[0], found
+    assert EDITABLE_ONLY_ADVICE not in found[0]
+
+
+def test_undeclared_library_definition_keeps_the_editable_advice(needs_clang, tmp_path):
+    result = InterfaceProject(header=_header(""), sources={SOURCE: LOOP_SOURCE + MEMRCHR_DEFINITION}, harness=HARNESS_WITH_STRING).integrity(tmp_path)
+    found = [m for m in messages(result, "SYMBOL_OVERRIDE") if "'memrchr'" in m]
+    assert len(found) == 1 and EDITABLE_ONLY_ADVICE in found[0] and PROTECTED_CHANGE_ADVICE not in found[0], found
+
+
+def test_header_declared_library_import_names_the_protected_change(needs_clang, tmp_path):
+    result = InterfaceProject(header=_header(MEMRCHR), sources={SOURCE: MEMRCHR_CALL}).integrity(tmp_path)
+    found = [m for m in messages(result, "DANGEROUS_IMPORT") if "'memrchr'" in m]
+    assert len(found) == 1 and PROTECTED_CHANGE_ADVICE in found[0] and "the harness and the test driver" in found[0], found

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from leanc.rules.c_names import RESERVED_IDENTIFIER_RE
-from leanc.toolchain.tools import find_clang
+from leanc.toolchain.tools import find_clang, find_tool
 
 REPO = Path(__file__).resolve().parent.parent
 MODULE_PATH = REPO / "leanc" / "rules" / "glibc_names.py"
@@ -19,17 +19,29 @@ EXIT_OK = 0
 EXIT_STALE = 1
 EXIT_SCAN_FAILED = 2
 DECLARATION_KINDS = frozenset({"FunctionDecl", "VarDecl"})
-SCAN_FLAGS = ("-std=gnu17", "-D_GNU_SOURCE", "-x", "c", "-w", "-fsyntax-only", "-Xclang", "-ast-dump=json", "-")
+AST_FLAGS = ("-x", "c", "-w", "-fsyntax-only", "-Xclang", "-ast-dump=json", "-")
+GCC_PREPROCESS_FLAGS = ("-x", "c", "-E", "-")
+GNU_SOURCE = ("-D_GNU_SOURCE",)
+GCC_SPELLINGS_FOR_CLANG = (
+    "-D_Float32=float",
+    "-D_Float64=double",
+    "-D_Float32x=double",
+    "-D_Float64x=long double",
+    "-D_Float128=__float128",
+    "-D__malloc__(...)=__malloc__",
+)
 VERSION_FLAGS = ("-std=gnu17", "-D_GNU_SOURCE", "-x", "c", "-E", "-P", "-")
 VERSION_MARKER = "LEANC_GLIBC_VERSION"
 VERSION_PROBE = f"#include <features.h>\n{VERSION_MARKER} __GLIBC__ . __GLIBC_MINOR__\n"
 VERSION_RE = re.compile(rf"^{VERSION_MARKER} (\d+) \. (\d+)$", re.MULTILINE)
 SCAN_TIMEOUT_S = 120
 SCAN_DESCRIPTION = (
-    "python -m scripts.glibc_names: clang -std=gnu17 -D_GNU_SOURCE -x c -w -fsyntax-only -Xclang -ast-dump=json on "
-    "each pinned libc6-dev header alone; every top-level non-implicit FunctionDecl or VarDecl name of the translation "
-    "unit (kernel headers those headers include count too), minus the reserved identifiers forbidden_definition "
-    "already rejects"
+    "python -m scripts.glibc_names: each pinned libc6-dev header alone, in three views: clang -std=gnu17 -D_GNU_SOURCE; "
+    "gcc -std=gnu17 -D_GNU_SOURCE -E (gcc's own declarations, such as the _Float128 functions) parsed by clang; "
+    "clang -std=gnu99 -D_XOPEN_SOURCE=600 (declarations that C11 or POSIX 2008 removed, such as gets and bsd_signal); each view through "
+    "-x c -w -fsyntax-only -Xclang -ast-dump=json; every top-level non-implicit FunctionDecl or VarDecl name of the "
+    "translation unit (kernel headers those headers include count too), minus the reserved identifiers "
+    "forbidden_definition already rejects"
 )
 DESCRIPTION_CHUNK = 100
 NAMES_PER_LINE_WIDTH = 116
@@ -77,6 +89,26 @@ HEADERS = (
 
 
 @dataclass(frozen=True)
+class ScanView:
+    label: str
+    clang_flags: tuple[str, ...]
+    gcc_flags: tuple[str, ...] = ()
+
+
+VIEWS = (
+    ScanView("clang -std=gnu17 -D_GNU_SOURCE", ("-std=gnu17", *GNU_SOURCE)),
+    ScanView("gcc -std=gnu17 -D_GNU_SOURCE", ("-std=gnu17", *GCC_SPELLINGS_FOR_CLANG), ("-std=gnu17", *GNU_SOURCE)),
+    ScanView("clang -std=gnu99 -D_XOPEN_SOURCE=600", ("-std=gnu99", "-D_XOPEN_SOURCE=600")),
+)
+
+
+@dataclass(frozen=True)
+class Compilers:
+    clang: str
+    gcc: str
+
+
+@dataclass(frozen=True)
 class Regeneration:
     version: str | None
     names: frozenset[str]
@@ -102,8 +134,18 @@ def pinned_names(names: frozenset[str] | set[str]) -> frozenset[str]:
     return frozenset(name for name in names if not RESERVED_IDENTIFIER_RE.match(name))
 
 
-def _compile(clang: str, flags: tuple[str, ...], text: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run([clang, *flags], input=text.encode("utf-8"), capture_output=True, timeout=SCAN_TIMEOUT_S, check=False)
+def _run(argv: list[str], text: bytes) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(argv, input=text, capture_output=True, timeout=SCAN_TIMEOUT_S, check=False)
+
+
+def _compile_view(compilers: Compilers, view: ScanView, text: str) -> subprocess.CompletedProcess[bytes]:
+    source = text.encode("utf-8")
+    if view.gcc_flags:
+        preprocessed = _run([compilers.gcc, *view.gcc_flags, *GCC_PREPROCESS_FLAGS], source)
+        if preprocessed.returncode != 0:
+            return preprocessed
+        source = preprocessed.stdout
+    return _run([compilers.clang, *view.clang_flags, *AST_FLAGS], source)
 
 
 def _include(header: str) -> str:
@@ -111,7 +153,7 @@ def _include(header: str) -> str:
 
 
 def _missing(header: str, stderr: bytes) -> bool:
-    return f"'{header}' file not found".encode() in stderr
+    return f"'{header}' file not found".encode() in stderr or f"{header}: No such file or directory".encode() in stderr
 
 
 def _first_error(stderr: bytes) -> str:
@@ -119,43 +161,65 @@ def _first_error(stderr: bytes) -> str:
     return next((line for line in lines if "error" in line), lines[0] if lines else "no diagnostic")
 
 
+def _tool_failure(what: str, error: subprocess.TimeoutExpired | OSError) -> str:
+    return f"{what}: the compiler did not run to completion ({type(error).__name__}: {error})"
+
+
 def glibc_version(clang: str) -> tuple[str | None, str | None]:
-    proc = _compile(clang, VERSION_FLAGS, VERSION_PROBE)
+    what = "cannot read __GLIBC__ / __GLIBC_MINOR__ from <features.h>"
+    try:
+        proc = _run([clang, *VERSION_FLAGS], VERSION_PROBE.encode("utf-8"))
+    except (subprocess.TimeoutExpired, OSError) as error:
+        return None, _tool_failure(what, error)
     match = VERSION_RE.search(proc.stdout.decode("utf-8", "replace"))
     if proc.returncode != 0 or match is None:
-        return None, f"cannot read __GLIBC__ / __GLIBC_MINOR__ from <features.h>: {_first_error(proc.stderr)}"
+        return None, f"{what}: {_first_error(proc.stderr)}"
     return f"{match.group(1)}.{match.group(2)}", None
 
 
-def _scan_header(clang: str, header: str, scan: _Scan) -> None:
-    proc = _compile(clang, SCAN_FLAGS, _include(header))
+def _scan_header(compilers: Compilers, view: ScanView, header: str, scan: _Scan) -> None:
+    try:
+        proc = _compile_view(compilers, view, _include(header))
+    except (subprocess.TimeoutExpired, OSError) as error:
+        scan.problems.append(_tool_failure(f"<{header}> ({view.label})", error))
+        return
     if _missing(header, proc.stderr):
         scan.problems.append(f"<{header}> is missing: install the libc6-dev headers the pin was made from")
     elif proc.returncode != 0:
-        scan.problems.append(f"<{header}> no longer compiles alone: {_first_error(proc.stderr)}")
+        scan.problems.append(f"<{header}> no longer compiles alone ({view.label}): {_first_error(proc.stderr)}")
     else:
         scan.names |= declared_names(proc.stdout)
 
 
-def _check_not_self_contained(clang: str, header: str, scan: _Scan) -> None:
-    proc = _compile(clang, SCAN_FLAGS, _include(header))
+def _check_not_self_contained(compilers: Compilers, view: ScanView, header: str, scan: _Scan) -> None:
+    try:
+        proc = _compile_view(compilers, view, _include(header))
+    except (subprocess.TimeoutExpired, OSError) as error:
+        scan.problems.append(_tool_failure(f"<{header}> ({view.label})", error))
+        return
     if _missing(header, proc.stderr):
         scan.problems.append(f"<{header}> is missing: install the libc6-dev headers the pin was made from")
     elif proc.returncode == 0:
-        scan.problems.append(f"<{header}> now compiles alone: move it from HEADERS_NOT_SELF_CONTAINED to HEADERS")
+        scan.problems.append(
+            f"<{header}> now compiles alone ({view.label}): move it from HEADERS_NOT_SELF_CONTAINED to HEADERS"
+        )
 
 
 def regenerate(
-    clang: str, headers: tuple[str, ...] = HEADERS, not_self_contained: tuple[str, ...] = HEADERS_NOT_SELF_CONTAINED
+    compilers: Compilers,
+    headers: tuple[str, ...] = HEADERS,
+    not_self_contained: tuple[str, ...] = HEADERS_NOT_SELF_CONTAINED,
+    views: tuple[ScanView, ...] = VIEWS,
 ) -> Regeneration:
     scan = _Scan()
-    version, problem = glibc_version(clang)
+    version, problem = glibc_version(compilers.clang)
     if problem:
         scan.problems.append(problem)
-    for header in headers:
-        _scan_header(clang, header, scan)
-    for header in not_self_contained:
-        _check_not_self_contained(clang, header, scan)
+    for view in views:
+        for header in headers:
+            _scan_header(compilers, view, header, scan)
+        for header in not_self_contained:
+            _check_not_self_contained(compilers, view, header, scan)
     return Regeneration(version, pinned_names(scan.names), tuple(scan.problems))
 
 
@@ -209,14 +273,27 @@ def _differences(current: str, regeneration: Regeneration) -> list[str]:
     return out
 
 
-def check(clang: str | None) -> tuple[int, list[str]]:
-    if clang is None:
-        return EXIT_SCAN_FAILED, ["clang not found: the glibc name pin is regenerated with clang"]
-    regeneration = regenerate(clang)
+def _compilers(clang: str | None, gcc: str | None) -> Compilers | None:
+    return Compilers(clang, gcc) if clang and gcc else None
+
+
+MISSING_COMPILER = "clang and gcc are both required: the glibc name pin is regenerated with clang and with gcc's preprocessor"
+
+
+def check(
+    clang: str | None,
+    gcc: str | None,
+    headers: tuple[str, ...] = HEADERS,
+    not_self_contained: tuple[str, ...] = HEADERS_NOT_SELF_CONTAINED,
+) -> tuple[int, list[str]]:
+    compilers = _compilers(clang, gcc)
+    if compilers is None:
+        return EXIT_SCAN_FAILED, [MISSING_COMPILER]
+    regeneration = regenerate(compilers, headers, not_self_contained)
     if regeneration.problems or regeneration.version is None:
         return EXIT_SCAN_FAILED, list(regeneration.problems)
     current = _pinned_text()
-    if current == render(regeneration.version, regeneration.names):
+    if current == render(regeneration.version, regeneration.names, len(headers)):
         return EXIT_OK, [f"glibc {regeneration.version}: {len(regeneration.names)} names, pin up to date"]
     return EXIT_STALE, [
         (f"{MODULE_PATH.relative_to(REPO)} does not match this host's glibc headers; run python -m scripts.glibc_names "
@@ -225,10 +302,11 @@ def check(clang: str | None) -> tuple[int, list[str]]:
     ]
 
 
-def fix(clang: str | None) -> tuple[int, list[str]]:
-    if clang is None:
-        return EXIT_SCAN_FAILED, ["clang not found: the glibc name pin is regenerated with clang"]
-    regeneration = regenerate(clang)
+def fix(clang: str | None, gcc: str | None) -> tuple[int, list[str]]:
+    compilers = _compilers(clang, gcc)
+    if compilers is None:
+        return EXIT_SCAN_FAILED, [MISSING_COMPILER]
+    regeneration = regenerate(compilers)
     if regeneration.problems or regeneration.version is None:
         return EXIT_SCAN_FAILED, list(regeneration.problems)
     MODULE_PATH.write_text(render(regeneration.version, regeneration.names), encoding="utf-8")
@@ -239,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.glibc_names", description=DESCRIPTION)
     parser.add_argument("--fix", action="store_true", help="rewrite leanc/rules/glibc_names.py from this host")
     args = parser.parse_args(argv)
-    code, lines = (fix if args.fix else check)(find_clang())
+    code, lines = (fix if args.fix else check)(find_clang(), find_tool("gcc"))
     for line in lines:
         print(line, file=sys.stdout if code == EXIT_OK else sys.stderr)
     return code
