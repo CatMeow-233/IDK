@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+from interface_support import DRIVER_TEXT, HARNESS_TEXT, LOOP_SOURCE, SOURCE, InterfaceProject, messages
+
+from leanc.backends import c_interface
+from leanc.foundation.status import Outcome
+from leanc.lang.clang_ast import implicit_builtin_names
+from leanc.rules.c_symbols import LibraryReason
+from leanc.toolchain.tools import find_clang
+
+HEADER_TEMPLATE = """#ifndef NOCASE_H
+#define NOCASE_H
+#include <stddef.h>
+{DECLARATION}
+int eq_nocase(const char *x, const char *y, size_t len);
+#endif
+"""
+STRINGS_INCLUDE = "#include <strings.h>\n"
+STRICT_ONLY_STRINGS = "#ifdef __STRICT_ANSI__\n#include <strings.h>\n#endif\n"
+GNU_ONLY_STRINGS = "#ifndef __STRICT_ANSI__\n#include <strings.h>\n#endif\n"
+HARNESS_WITHOUT_STRINGS = HARNESS_TEXT.replace(STRINGS_INCLUDE, "")
+HARNESS_WITH_STRING = HARNESS_TEXT.replace(STRINGS_INCLUDE, "#include <string.h>\n")
+DRIVER_WITH_STRINGS = STRINGS_INCLUDE + DRIVER_TEXT
+FFS = "int ffs(int value);"
+FFS_DEFINITION = "\nint ffs(int value) { return value; }\n"
+STRSPN = "size_t strspn(const char *s, const char *accept);"
+STRSPN_DEFINITION = "\nsize_t strspn(const char *s, const char *accept) { (void)s; (void)accept; return 0; }\n"
+STRNCASECMP = "int strncasecmp(const char *a, const char *b, size_t n);"
+STRNCASECMP_DEFINITION = "\nint strncasecmp(const char *a, const char *b, size_t n) { (void)n; return *a - *b; }\n"
+INDEX = "char *index(const char *s, int c);"
+INDEX_DEFINITION = "\nchar *index(const char *s, int c) { (void)c; return (char *)s; }\n"
+ROUNDEVEN = "double roundeven(double value);"
+ROUNDEVEN_DEFINITION = "\ndouble roundeven(double value) { return value; }\n"
+MEMRCHR = "void *memrchr(const void *s, int c, size_t n);"
+MEMRCHR_DEFINITION = "\nvoid *memrchr(const void *s, int c, size_t n) { (void)c; (void)n; return (void *)s; }\n"
+ATOI = "int atoi(const char *s);"
+ATOI_CALL = '#include "nocase.h"\nint eq_nocase(const char *x, const char *y, size_t len) { return (size_t)atoi(x) == len + (size_t)atoi(y); }\n'
+MEMRCHR_CALL = '#include "nocase.h"\nint eq_nocase(const char *x, const char *y, size_t len) { return memrchr(x, y[0], len) != 0; }\n'
+GNU_MACRO_NAMES_HEADER = HEADER_TEMPLATE.replace("{DECLARATION}", "extern int unix;\nextern int linux;\nextern int i386;")
+BUILTIN_PROBE_LABEL = f"{c_interface.BUILTIN_PROBE} of {c_interface.BUILTIN_PROBE_LABEL}"
+UNIT_SYSTEM_HEADER_PREFIX = LibraryReason.UNIT_SYSTEM_HEADER.value.split(" ({file})")[0].format(unit=SOURCE)
+
+
+def _header(declaration: str) -> str:
+    return HEADER_TEMPLATE.replace("{DECLARATION}", declaration)
+
+
+def _definition_reason(tmp_path, name: str, declaration: str, definition: str, **fields) -> list[str]:
+    result = InterfaceProject(header=_header(declaration), sources=fields.pop("sources", {SOURCE: LOOP_SOURCE + definition}), **fields).integrity(tmp_path)
+    marker = f"defines external symbol '{name}', which is a library name ("
+    return [m.split(marker, 1)[1].split("): the definition", 1)[0] for m in messages(result, "SYMBOL_OVERRIDE") if marker in m]
+
+
+def _import_reason(tmp_path, name: str, declaration: str, source: str) -> list[str]:
+    result = InterfaceProject(header=_header(declaration), sources={SOURCE: source}).integrity(tmp_path)
+    marker = f"imports '{name}': a protected header declares it, but it is a library name ("
+    return [m.split(marker, 1)[1].split(") that is not", 1)[0] for m in messages(result, "DANGEROUS_IMPORT") if marker in m]
+
+
+def test_c_library_list_names_the_reason_of_a_header_prototyped_import(needs_clang, tmp_path):
+    assert _import_reason(tmp_path, "atoi", ATOI, ATOI_CALL) == [LibraryReason.C_LIBRARY.value]
+
+
+def test_iso_c_list_names_its_reason(needs_clang, tmp_path):
+    reasons = _definition_reason(tmp_path, "strspn", STRSPN, STRSPN_DEFINITION, harness=HARNESS_WITHOUT_STRINGS)
+    assert reasons == [LibraryReason.ISO_C.value]
+
+
+def test_cbmc_model_pin_names_its_reason(needs_clang, tmp_path):
+    reasons = _definition_reason(tmp_path, "strncasecmp", STRNCASECMP, STRNCASECMP_DEFINITION)
+    assert reasons == [LibraryReason.CBMC_MODEL.value]
+
+
+def test_harness_language_standard_view_names_its_reason(needs_clang, tmp_path):
+    harness = HARNESS_TEXT.replace(STRINGS_INCLUDE, STRICT_ONLY_STRINGS)
+    reasons = _definition_reason(tmp_path, "ffs", FFS, FFS_DEFINITION, harness=harness)
+    assert reasons == [LibraryReason.HARNESS_SYSTEM_HEADER.value]
+
+
+def test_harness_cbmc_gnu_mode_view_names_its_reason(needs_clang, tmp_path):
+    harness = HARNESS_TEXT.replace(STRINGS_INCLUDE, GNU_ONLY_STRINGS)
+    reasons = _definition_reason(tmp_path, "ffs", FFS, FFS_DEFINITION, harness=harness)
+    assert reasons == [LibraryReason.HARNESS_SYSTEM_HEADER.value]
+
+
+def test_driver_system_header_names_its_reason(needs_clang, tmp_path):
+    reasons = _definition_reason(tmp_path, "ffs", FFS, FFS_DEFINITION, harness=HARNESS_WITHOUT_STRINGS, driver=DRIVER_WITH_STRINGS)
+    assert reasons == [LibraryReason.DRIVER_SYSTEM_HEADER.value]
+
+
+def test_unit_system_header_names_its_reason(needs_clang, tmp_path):
+    sources = {SOURCE: STRINGS_INCLUDE + LOOP_SOURCE + FFS_DEFINITION}
+    reasons = _definition_reason(tmp_path, "ffs", FFS, "", harness=HARNESS_WITHOUT_STRINGS, sources=sources)
+    assert len(reasons) == 1 and reasons[0].startswith(UNIT_SYSTEM_HEADER_PREFIX + " ("), reasons
+
+
+def test_unit_cbmc_gnu_mode_system_header_names_its_reason(needs_clang, tmp_path):
+    sources = {SOURCE: "#include <string.h>\n" + LOOP_SOURCE + INDEX_DEFINITION}
+    reasons = _definition_reason(tmp_path, "index", INDEX, "", harness=HARNESS_WITHOUT_STRINGS, sources=sources)
+    assert reasons == [LibraryReason.UNIT_CBMC_SYSTEM_HEADER.value]
+
+
+def test_unit_clang_builtin_names_its_reason(needs_clang, tmp_path):
+    reasons = _definition_reason(tmp_path, "roundeven", ROUNDEVEN, ROUNDEVEN_DEFINITION, harness=HARNESS_WITHOUT_STRINGS)
+    assert reasons == [LibraryReason.CLANG_BUILTIN.value]
+
+
+def test_gnu_mode_builtin_probe_names_its_reason(needs_clang, tmp_path):
+    reasons = _definition_reason(tmp_path, "index", INDEX, INDEX_DEFINITION, harness=HARNESS_WITHOUT_STRINGS)
+    assert reasons == [LibraryReason.CLANG_GNU_BUILTIN.value]
+
+
+def test_glibc_pin_names_its_reason_for_a_gnu_source_only_definition(needs_clang, tmp_path):
+    reasons = _definition_reason(tmp_path, "memrchr", MEMRCHR, MEMRCHR_DEFINITION, harness=HARNESS_WITH_STRING)
+    assert reasons == [LibraryReason.GLIBC.value]
+
+
+def test_glibc_pin_names_its_reason_for_a_header_prototyped_import(needs_clang, tmp_path):
+    assert _import_reason(tmp_path, "memrchr", MEMRCHR, MEMRCHR_CALL) == [LibraryReason.GLIBC.value]
+
+
+def test_builtin_probe_parses_names_that_are_gnu_mode_macros(needs_clang, tmp_path):
+    result = InterfaceProject(header=GNU_MACRO_NAMES_HEADER, sources={SOURCE: LOOP_SOURCE}).integrity(tmp_path)
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+@pytest.mark.parametrize("name", ["index", "bzero"])
+def test_builtin_probe_still_reports_gnu_builtins(needs_clang, name):
+    flags = c_interface.BUILTIN_PROBE_FLAGS
+    assert {"-undef", "-fno-gnu-keywords", "-fno-asm"} <= set(flags)
+    assert name in _probe(frozenset({name, "unix", "linux", "asm", "typeof"}))
+
+
+def _probe(names: frozenset[str]) -> frozenset[str]:
+    argv = [find_clang(), "-std=gnu11", *c_interface.BUILTIN_PROBE_FLAGS, *c_interface.AST_DUMP_FLAGS, c_interface.STDIN_SOURCE]
+    proc = subprocess.run(argv, input=c_interface.builtin_probe_text(names), capture_output=True, check=True)
+    return implicit_builtin_names(proc.stdout.decode("utf-8"))
+
+
+def test_failed_builtin_probe_message_names_the_probe_once(needs_clang, tmp_path, monkeypatch):
+    monkeypatch.setattr(c_interface, "builtin_probe_argv", lambda *args: ["clang", "--no-such-option"])
+    result = InterfaceProject(header=_header(INDEX), sources={SOURCE: LOOP_SOURCE}).integrity(tmp_path)
+    assert result.outcome is Outcome.ERROR, result.summary
+    assert BUILTIN_PROBE_LABEL in result.summary and " of of " not in result.summary, result.summary

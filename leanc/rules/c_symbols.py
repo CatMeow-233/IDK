@@ -18,6 +18,7 @@ from leanc.rules.c_names import (
 )
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS, CBMC_LIBRARY_MODELS_VERSION
 from leanc.rules.findings import Problem, first_mention_line, violation
+from leanc.rules.glibc_names import GLIBC_NAMES, GLIBC_NAMES_VERSION
 from leanc.rules.iso_c_library import ISO_C_LIBRARY_NAMES, ISO_C_LIBRARY_REVISION
 from leanc.rules.symbol_types import (
     INDIRECT_FUNCTION_TYPES,
@@ -49,6 +50,7 @@ class LibraryReason(Enum):
     UNIT_CBMC_SYSTEM_HEADER = "a system header an editable file includes declares it in CBMC's gnu-mode preprocessing"
     CLANG_BUILTIN = "clang knows it as a C library built-in"
     CLANG_GNU_BUILTIN = "clang knows it as a C library built-in in gnu mode, whatever compile.flags say"
+    GLIBC = f"glibc {GLIBC_NAMES_VERSION}'s headers declare it with _GNU_SOURCE, per Lean C's pinned glibc name list"
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,8 @@ def _library(
             library.setdefault(name, LibraryReason.CLANG_BUILTIN.value)
     for name in gnu_builtins:
         library.setdefault(name, LibraryReason.CLANG_GNU_BUILTIN.value)
+    for name in GLIBC_NAMES:
+        library.setdefault(name, LibraryReason.GLIBC.value)
     return library
 
 
