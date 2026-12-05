@@ -82,6 +82,7 @@ class UnitAstFacts:
     implicit_declared: frozenset[str]
     references: Mapping[str, tuple[Reference, ...]]
     editable_declared: frozenset[str] = frozenset()
+    protected_declared_in: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,7 @@ class _Collected:
     implicit_declared: set[str] = field(default_factory=set)
     references: dict[str, list[Reference]] = field(default_factory=dict)
     editable_declared: set[str] = field(default_factory=set)
+    protected_declared_in: dict[str, str] = field(default_factory=dict)
 
 
 def _object(value: Any, what: str) -> dict:
@@ -270,6 +272,7 @@ class _FactsWalker:
         self.check_token(located.spelling, name)
         if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_asm_label(node):
             self.collected.protected_declared.add(name)
+            self.collected.protected_declared_in.setdefault(name, located.spelling.file)
 
     def range(self, node: dict, value: Any, scope: _Scope | None, top_level: bool) -> None:
         bounds = _object(value, "a source range")
@@ -356,6 +359,7 @@ def unit_ast_facts(
         implicit_declared=frozenset(collected.implicit_declared),
         references={name: tuple(found) for name, found in collected.references.items()},
         editable_declared=frozenset(collected.editable_declared),
+        protected_declared_in=dict(collected.protected_declared_in),
     )
 
 

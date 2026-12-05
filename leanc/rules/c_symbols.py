@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from leanc.foundation.models import PolicyViolation
@@ -40,6 +40,7 @@ __all__ = [
     "SymbolInterface",
     "check_object_symbols",
     "header_called",
+    "native_definition_candidates",
     "protected_interface",
     "unit_interface",
 ]
@@ -71,6 +72,7 @@ class ProtectedInterface:
     project_api: frozenset[str]
     library: Mapping[str, str]
     header_declared: frozenset[str] = frozenset()
+    declared_in: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,8 @@ class SymbolInterface:
     library: Mapping[str, str]
     header_called: frozenset[str]
     header_declared: frozenset[str] = frozenset()
+    declared_in: Mapping[str, str] = field(default_factory=dict)
+    native_definitions: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 def _library(
@@ -128,9 +132,25 @@ def protected_interface(
     for name in declared:
         if RESERVED_IDENTIFIER_RE.match(name):
             library.setdefault(name, LibraryReason.RESERVED.value)
+    declared_in: dict[str, str] = {}
+    for facts in units.values():
+        for name, file in facts.protected_declared_in.items():
+            declared_in.setdefault(name, file)
     return ProtectedInterface(
-        project_api=frozenset(declared - library.keys()), library=library, header_declared=frozenset(declared)
+        project_api=frozenset(declared - library.keys()),
+        library=library,
+        header_declared=frozenset(declared),
+        declared_in=declared_in,
     )
+
+
+def _reserved_header_name(name: str, library: Mapping[str, str]) -> bool:
+    return library.get(name) == LibraryReason.RESERVED.value
+
+
+def native_definition_candidates(interface: ProtectedInterface, target: str) -> frozenset[str]:
+    reserved = {name for name in interface.header_declared if _reserved_header_name(name, interface.library)}
+    return frozenset((interface.project_api | reserved) - {target})
 
 
 def _header_use(reference: Reference, declared_in_editable_text: bool) -> bool:
@@ -151,8 +171,36 @@ def header_called(facts: UnitAstFacts) -> frozenset[str]:
     return frozenset(called)
 
 
-def unit_interface(interface: ProtectedInterface, facts: UnitAstFacts) -> SymbolInterface:
-    return SymbolInterface(interface.project_api, interface.library, header_called(facts), interface.header_declared)
+def unit_interface(
+    interface: ProtectedInterface, facts: UnitAstFacts, native_definitions: Mapping[str, frozenset[str]] | None = None
+) -> SymbolInterface:
+    return SymbolInterface(
+        interface.project_api,
+        interface.library,
+        header_called(facts),
+        interface.header_declared,
+        interface.declared_in,
+        dict(native_definitions or {}),
+    )
+
+
+def _undefined_natively_problem(name: str, interface: SymbolInterface) -> Problem | None:
+    missing = sorted(driver for driver, defined in interface.native_definitions.items() if name not in defined)
+    if not missing:
+        return None
+    drivers = " or ".join(missing)
+    header = interface.declared_in.get(name, "a protected header")
+    lead = (f"imports '{name}', which {header} declares, but neither another editable file nor {drivers} defines it, so "
+            f"the native program that links the editable code with {drivers} would take '{name}' from a system library "
+            "(the C library, the sanitizer runtime) that the project never named")
+    if _reserved_header_name(name, interface.library):
+        return Problem("DANGEROUS_IMPORT", (f"{lead}. An edit of the editable files can stop using the protected "
+                       "header's macro or static inline helper that calls it (a reserved name may not be defined in "
+                       f"editable code); otherwise {PROTECTED_CHANGE}: define it in {drivers}, and in the verification "
+                       "harness so that CBMC has a body for it"))
+    return Problem("DANGEROUS_IMPORT", (f"{lead}. An edit of the editable files can define it in an editable file, if "
+                   f"it is meant as project code (it is not a library or reserved name); otherwise {PROTECTED_CHANGE}: "
+                   f"define it in {drivers}"))
 
 
 def _import_problem(
@@ -170,8 +218,12 @@ def _import_problem(
         return Problem("DANGEROUS_IMPORT", f"imports '{name}' (process/network/loader/thread/sanitizer API)")
     if name in defined_elsewhere or name in ALLOWED_IMPORTS or COMPILER_RT_ARITHMETIC_HELPER_RE.match(name):
         return None
-    if interface is None or name in interface.project_api or name in interface.header_called:
+    if interface is None:
         return None
+    if name in interface.header_called and not _reserved_header_name(name, interface.library):
+        return None
+    if name in interface.project_api or name in interface.header_called:
+        return _undefined_natively_problem(name, interface)
     if name in interface.header_declared:
         return Problem("DANGEROUS_IMPORT", (f"imports '{name}': a protected header declares it, but it is a library "
                        f"name ({interface.library.get(name, LibraryReason.C_LIBRARY.value)}) that is not on the "
