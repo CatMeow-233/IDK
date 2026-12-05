@@ -139,7 +139,7 @@ def test_reserved_name_only_editable_code_declares_needs_a_driver_definition(spe
     found = _found(spec, EDITABLE_DECLARED_HOOK, _interface({TEST_DRIVER: frozenset({"main"})}, header_called=called))
     assert [violation.rule for violation in found] == ["DANGEROUS_IMPORT"]
     message = found[0].message
-    assert "protected-header code (a macro or a static inline function) calls and no protected header declares" in message
+    assert "calls and no protected header declares at file scope, but neither" in message
     assert f"neither another editable file nor {TEST_DRIVER} defines it" in message
     assert "stop using the protected header's macro" in message and HEADER_FILE not in message
     defined = _interface({TEST_DRIVER: frozenset({EDITABLE_DECLARED_HOOK})}, header_called=called)
@@ -228,7 +228,7 @@ def test_reserved_hook_only_editable_code_declares_needs_the_driver(needs_clang,
     missing = _integrity(tmp_path / "missing", InterfaceProject(header=MACRO_ONLY_HEADER, sources={SOURCE: source}, harness=harness))
     assert missing.outcome is Outcome.FAIL and rules(missing) == {"DANGEROUS_IMPORT"}, missing.summary
     found = messages(missing, "DANGEROUS_IMPORT")
-    assert len(found) == 1 and "'__nocase_trace'" in found[0] and "no protected header declares" in found[0], found
+    assert len(found) == 1 and "'__nocase_trace'" in found[0] and "no protected header declares at file scope" in found[0], found
     assert len(_native_runs(missing)) == 2, _native_runs(missing)
     defined = _integrity(tmp_path / "defined", InterfaceProject(header=MACRO_ONLY_HEADER, sources={SOURCE: source}, driver=driver, harness=harness))
     assert defined.outcome is Outcome.PASS, defined.summary

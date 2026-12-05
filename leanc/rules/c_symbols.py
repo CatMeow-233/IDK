@@ -192,7 +192,8 @@ def unit_interface(
 def _header_origin(name: str, interface: SymbolInterface) -> str:
     if name in interface.header_declared:
         return f"{interface.declared_in.get(name, 'a protected header')} declares"
-    return "protected-header code (a macro or a static inline function) calls and no protected header declares"
+    return ("protected-header code (a macro or a static inline function) calls and no protected header declares at "
+            "file scope")
 
 
 def _undefined_natively_problem(name: str, interface: SymbolInterface) -> Problem | None:
