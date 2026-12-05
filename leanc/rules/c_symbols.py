@@ -17,9 +17,13 @@ from leanc.rules.c_names import (
     is_dangerous_import,
     is_verifier_hook,
 )
-from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS, CBMC_LIBRARY_MODELS_VERSION
+from leanc.rules.cbmc_library_models import (
+    CBMC_LIBRARY_MODELS,
+    CBMC_LIBRARY_MODELS_VERSION,
+    CBMC_MODEL_INTERNAL_HELPERS,
+)
 from leanc.rules.findings import Problem, first_mention_line, violation
-from leanc.rules.glibc_names import GLIBC_NAMES, GLIBC_NAMES_VERSION
+from leanc.rules.glibc_names import GLIBC_NAMES, GLIBC_NAMES_LIBRARIES, GLIBC_NAMES_VERSION
 from leanc.rules.iso_c_library import ISO_C_LIBRARY_NAMES, ISO_C_LIBRARY_REVISION
 from leanc.rules.symbol_types import (
     INDIRECT_FUNCTION_TYPES,
@@ -45,6 +49,7 @@ class LibraryReason(Enum):
     C_LIBRARY = "a C library name"
     ISO_C = f"an ISO {ISO_C_LIBRARY_REVISION} library name"
     CBMC_MODEL = f"CBMC {CBMC_LIBRARY_MODELS_VERSION} has a library model for it"
+    CBMC_MODEL_HELPER = f"CBMC {CBMC_LIBRARY_MODELS_VERSION}'s library models define and call it internally"
     HARNESS_SYSTEM_HEADER = "a system header the verification harness includes declares it"
     DRIVER_SYSTEM_HEADER = "a system header the test driver includes declares it"
     UNIT_SYSTEM_HEADER = "a system header {unit} includes declares it ({file})"
@@ -52,8 +57,8 @@ class LibraryReason(Enum):
     CLANG_BUILTIN = "clang knows it as a C library built-in"
     CLANG_GNU_BUILTIN = "clang knows it as a C library built-in in gnu mode, whatever compile.flags say"
     GLIBC = (
-        f"glibc {GLIBC_NAMES_VERSION}'s headers declare it (with _GNU_SOURCE, to gcc, or in a pre-C11 X/Open mode), per "
-        "Lean C's pinned glibc name list"
+        f"glibc {GLIBC_NAMES_VERSION}'s headers declare it (with _GNU_SOURCE, to gcc, or in a pre-C11 X/Open mode) or its "
+        f"shared libraries ({', '.join(GLIBC_NAMES_LIBRARIES)}) export it, per Lean C's pinned glibc name list"
     )
     RESERVED = "a reserved identifier: it belongs to the C implementation, never to the project"
 
@@ -90,6 +95,8 @@ def _library(
         library.setdefault(name, LibraryReason.ISO_C.value)
     for name in CBMC_LIBRARY_MODELS:
         library.setdefault(name, LibraryReason.CBMC_MODEL.value)
+    for name in CBMC_MODEL_INTERNAL_HELPERS:
+        library.setdefault(name, LibraryReason.CBMC_MODEL_HELPER.value)
     for name in harness_system:
         library.setdefault(name, LibraryReason.HARNESS_SYSTEM_HEADER.value)
     for name in driver_system:

@@ -192,3 +192,24 @@ def test_header_declared_library_import_names_the_protected_change(needs_clang, 
     result = InterfaceProject(header=_header(MEMRCHR), sources={SOURCE: MEMRCHR_CALL}).integrity(tmp_path)
     found = [m for m in messages(result, "DANGEROUS_IMPORT") if "'memrchr'" in m]
     assert len(found) == 1 and PROTECTED_CHANGE_ADVICE in found[0] and "the harness and the test driver" in found[0], found
+
+
+CAPSET = "int capset(void *hdr, const void *data);"
+CAPSET_DEFINITION = "\nint capset(void *hdr, const void *data) { (void)hdr; (void)data; return 0; }\n"
+CAPSET_CALL = '#include "nocase.h"\nint eq_nocase(const char *x, const char *y, size_t len) { return capset((void *)x, y) == (int)len; }\n'
+RWLOCK_CLEANUP = "extern int pthread_rwlock_cleanup;"
+RWLOCK_CLEANUP_DEFINITION = "\nint pthread_rwlock_cleanup = 0;\n"
+
+
+def test_glibc_export_only_name_is_a_library_name_to_define(needs_clang, tmp_path):
+    reasons = _definition_reason(tmp_path, "capset", CAPSET, CAPSET_DEFINITION, harness=HARNESS_WITHOUT_STRINGS)
+    assert reasons == [LibraryReason.GLIBC.value]
+
+
+def test_glibc_export_only_name_is_a_library_name_to_import(needs_clang, tmp_path):
+    assert _import_reason(tmp_path, "capset", CAPSET, CAPSET_CALL) == [LibraryReason.GLIBC.value]
+
+
+def test_cbmc_model_internal_helper_is_a_library_name_to_define(needs_clang, tmp_path):
+    reasons = _definition_reason(tmp_path, "pthread_rwlock_cleanup", RWLOCK_CLEANUP, RWLOCK_CLEANUP_DEFINITION, harness=HARNESS_WITHOUT_STRINGS)
+    assert reasons == [LibraryReason.CBMC_MODEL_HELPER.value]

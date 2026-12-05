@@ -10,11 +10,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from leanc.rules.c_names import RESERVED_IDENTIFIER_RE
+from scripts.glibc_exports import LIBRARIES, exports_description, scan_exports
 from leanc.toolchain.tools import find_clang, find_tool
 
 REPO = Path(__file__).resolve().parent.parent
 MODULE_PATH = REPO / "leanc" / "rules" / "glibc_names.py"
-DESCRIPTION = "check (and --fix) the pinned glibc name list in leanc/rules/glibc_names.py against this host's glibc headers"
+DESCRIPTION = (
+    "check (and --fix) the pinned glibc name list in leanc/rules/glibc_names.py against this host's glibc headers and "
+    "shared libraries"
+)
 EXIT_OK = 0
 EXIT_STALE = 1
 EXIT_SCAN_FAILED = 2
@@ -40,8 +44,8 @@ SCAN_DESCRIPTION = (
     "gcc -std=gnu17 -D_GNU_SOURCE -E (gcc's own declarations, such as the _Float128 functions) parsed by clang; "
     "clang -std=gnu99 -D_XOPEN_SOURCE=600 (declarations that C11 or POSIX 2008 removed, such as gets and bsd_signal); each view through "
     "-x c -w -fsyntax-only -Xclang -ast-dump=json; every top-level non-implicit FunctionDecl or VarDecl name of the "
-    "translation unit (kernel headers those headers include count too), minus the reserved identifiers "
-    "forbidden_definition already rejects"
+    "translation unit (kernel headers those headers include count too), "
+    f"{exports_description()}; minus the reserved identifiers forbidden_definition already rejects"
 )
 DESCRIPTION_CHUNK = 100
 NAMES_PER_LINE_WIDTH = 116
@@ -107,6 +111,7 @@ VIEWS = (
 class Compilers:
     clang: str
     gcc: str
+    nm: str
 
 
 @dataclass(frozen=True)
@@ -211,6 +216,7 @@ def regenerate(
     headers: tuple[str, ...] = HEADERS,
     not_self_contained: tuple[str, ...] = HEADERS_NOT_SELF_CONTAINED,
     views: tuple[ScanView, ...] = VIEWS,
+    libraries: tuple[str, ...] = LIBRARIES,
 ) -> Regeneration:
     scan = _Scan()
     version, problem = glibc_version(compilers.clang)
@@ -221,6 +227,9 @@ def regenerate(
             _scan_header(compilers, view, header, scan)
         for header in not_self_contained:
             _check_not_self_contained(compilers, view, header, scan)
+    exports = scan_exports(compilers.clang, compilers.nm, libraries)
+    scan.names |= exports.names
+    scan.problems += exports.problems
     return Regeneration(version, pinned_names(scan.names), tuple(scan.problems))
 
 
@@ -242,13 +251,23 @@ def _description_lines() -> str:
     return "\n".join(f"    {json.dumps(chunk)}" for chunk in chunks)
 
 
-def render(version: str, names: frozenset[str], header_count: int = len(HEADERS)) -> str:
+def _tuple_text(items: tuple[str, ...]) -> str:
+    joined = ", ".join(json.dumps(item) for item in items)
+    return f"({joined},)" if len(items) == 1 else f"({joined})"
+
+
+def render(
+    version: str, names: frozenset[str], header_count: int = len(HEADERS), libraries: tuple[str, ...] = LIBRARIES
+) -> str:
     body = "\n".join(_name_lines(names))
     return (
         "from __future__ import annotations\n\n"
-        '__all__ = ["GLIBC_NAMES", "GLIBC_NAMES_SCAN", "GLIBC_NAMES_SCANNED_HEADERS", "GLIBC_NAMES_VERSION"]\n\n'
+        "__all__ = [\n"
+        '    "GLIBC_NAMES",\n    "GLIBC_NAMES_LIBRARIES",\n    "GLIBC_NAMES_SCAN",\n'
+        '    "GLIBC_NAMES_SCANNED_HEADERS",\n    "GLIBC_NAMES_VERSION",\n]\n\n'
         f'GLIBC_NAMES_VERSION = "{version}"\n'
         f"GLIBC_NAMES_SCANNED_HEADERS = {header_count}\n"
+        f"GLIBC_NAMES_LIBRARIES: tuple[str, ...] = {_tuple_text(libraries)}\n"
         f"GLIBC_NAMES_SCAN = (\n{_description_lines()}\n)\n\n"
         f"{NAMES_ASSIGNMENT}    {{\n"
         f"{body}\n"
@@ -274,27 +293,32 @@ def _differences(current: str, regeneration: Regeneration) -> list[str]:
     return out
 
 
-def _compilers(clang: str | None, gcc: str | None) -> Compilers | None:
-    return Compilers(clang, gcc) if clang and gcc else None
+def _compilers(clang: str | None, gcc: str | None, nm: str | None) -> Compilers | None:
+    return Compilers(clang, gcc, nm) if clang and gcc and nm else None
 
 
-MISSING_COMPILER = "clang and gcc are both required: the glibc name pin is regenerated with clang and with gcc's preprocessor"
+MISSING_COMPILER = (
+    "clang, gcc and nm are all required: the glibc name pin is regenerated with clang, gcc's preprocessor and nm's "
+    "listing of the glibc shared libraries"
+)
 
 
 def check(
     clang: str | None,
     gcc: str | None,
+    nm: str | None,
     headers: tuple[str, ...] = HEADERS,
     not_self_contained: tuple[str, ...] = HEADERS_NOT_SELF_CONTAINED,
+    libraries: tuple[str, ...] = LIBRARIES,
 ) -> tuple[int, list[str]]:
-    compilers = _compilers(clang, gcc)
+    compilers = _compilers(clang, gcc, nm)
     if compilers is None:
         return EXIT_SCAN_FAILED, [MISSING_COMPILER]
-    regeneration = regenerate(compilers, headers, not_self_contained)
+    regeneration = regenerate(compilers, headers, not_self_contained, VIEWS, libraries)
     if regeneration.problems or regeneration.version is None:
         return EXIT_SCAN_FAILED, list(regeneration.problems)
     current = _pinned_text()
-    if current == render(regeneration.version, regeneration.names, len(headers)):
+    if current == render(regeneration.version, regeneration.names, len(headers), libraries):
         return EXIT_OK, [f"glibc {regeneration.version}: {len(regeneration.names)} names, pin up to date"]
     return EXIT_STALE, [
         (f"{MODULE_PATH.relative_to(REPO)} does not match this host's glibc headers; run python -m scripts.glibc_names "
@@ -303,8 +327,8 @@ def check(
     ]
 
 
-def fix(clang: str | None, gcc: str | None) -> tuple[int, list[str]]:
-    compilers = _compilers(clang, gcc)
+def fix(clang: str | None, gcc: str | None, nm: str | None) -> tuple[int, list[str]]:
+    compilers = _compilers(clang, gcc, nm)
     if compilers is None:
         return EXIT_SCAN_FAILED, [MISSING_COMPILER]
     regeneration = regenerate(compilers)
@@ -318,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.glibc_names", description=DESCRIPTION)
     parser.add_argument("--fix", action="store_true", help="rewrite leanc/rules/glibc_names.py from this host")
     args = parser.parse_args(argv)
-    code, lines = (fix if args.fix else check)(find_clang(), find_tool("gcc"))
+    code, lines = (fix if args.fix else check)(find_clang(), find_tool("gcc"), find_tool("nm"))
     for line in lines:
         print(line, file=sys.stdout if code == EXIT_OK else sys.stderr)
     return code

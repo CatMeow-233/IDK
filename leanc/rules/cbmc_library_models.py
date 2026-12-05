@@ -5,6 +5,7 @@ import re
 __all__ = [
     "CBMC_LIBRARY_MODELS",
     "CBMC_LIBRARY_MODELS_VERSION",
+    "CBMC_MODEL_INTERNAL_HELPERS",
     "library_model_names",
 ]
 
@@ -12,6 +13,8 @@ CBMC_LIBRARY_MODELS_VERSION = "5.95.1"
 CBMC_LIBRARY_MODEL_MARKER = re.compile(rb'#line 1 "<builtin-library-([^>"]*)>"')
 C_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MODEL_NAME_ENCODING = "ascii"
+
+CBMC_MODEL_INTERNAL_HELPERS: frozenset[str] = frozenset({"pthread_mutex_cleanup", "pthread_rwlock_cleanup"})
 
 CBMC_LIBRARY_MODELS: frozenset[str] = frozenset(
     {

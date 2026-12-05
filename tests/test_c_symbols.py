@@ -22,7 +22,12 @@ from leanc.rules.c_symbols import (
     protected_interface,
 )
 from leanc.rules.c_names import LIBC_NAMES, RESERVED_IDENTIFIER_RE
-from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS, CBMC_LIBRARY_MODELS_VERSION, library_model_names
+from leanc.rules.cbmc_library_models import (
+    CBMC_LIBRARY_MODELS,
+    CBMC_LIBRARY_MODELS_VERSION,
+    CBMC_MODEL_INTERNAL_HELPERS,
+    library_model_names,
+)
 from leanc.rules.iso_c_library import ISO_C_LIBRARY_NAMES
 from leanc.specs.loader import load_spec
 from leanc.toolchain.context import VerifyOptions, make_context
@@ -43,7 +48,6 @@ MODEL_TEXT_NON_FUNCTION_TOKENS = frozenset(
         "sop0", "sop1", "sop2",
     }
 )
-MODEL_INTERNAL_HELPERS = frozenset({"pthread_mutex_cleanup", "pthread_rwlock_cleanup"})
 INTERFACE = SymbolInterface(
     project_api=frozenset({TARGET, "api_helper"}),
     library={"strncasecmp": LibraryReason.CBMC_MODEL.value, "ffs": LibraryReason.HARNESS_SYSTEM_HEADER.value},
@@ -54,6 +58,10 @@ INTERFACE = SymbolInterface(
 @pytest.fixture
 def spec():
     return load_spec(SPEC)
+
+
+def unit_interface_of(interface):
+    return SymbolInterface(interface.project_api, interface.library, frozenset(), interface.header_declared)
 
 
 def _messages(spec, symbols, interface=INTERFACE, elsewhere=frozenset()):
@@ -130,6 +138,15 @@ def test_protected_interface_removes_library_names():
     assert "strspn" in interface.library and "ffs" in interface.library
 
 
+def test_cbmc_model_internal_helpers_are_library_names(spec):
+    interface = protected_interface({"src/x.c": UnitAstFacts(frozenset(CBMC_MODEL_INTERNAL_HELPERS), {}, frozenset(), {})}, frozenset(), frozenset())
+    assert interface.project_api == frozenset()
+    assert {interface.library[name] for name in CBMC_MODEL_INTERNAL_HELPERS} == {LibraryReason.CBMC_MODEL_HELPER.value}
+    found = _messages(spec, [(name, "D") for name in sorted(CBMC_MODEL_INTERNAL_HELPERS)], unit_interface_of(interface))
+    assert set(found) == CBMC_MODEL_INTERNAL_HELPERS and {rule for rule, _ in found.values()} == {"SYMBOL_OVERRIDE"}
+    assert all(LibraryReason.CBMC_MODEL_HELPER.value in message for _, message in found.values())
+
+
 def test_cbmc_library_model_pin_contents():
     assert len(CBMC_LIBRARY_MODELS) == 486
     assert {"strncasecmp", "memcpy", "strdup", "getenv"} <= CBMC_LIBRARY_MODELS
@@ -152,10 +169,12 @@ def test_cbmc_library_models_call_only_models_reserved_names_or_known_non_functi
     assert f"(cbmc-{CBMC_LIBRARY_MODELS_VERSION})" in version, f"installed cbmc is {version!r}: re-check the model call tokens"
     tokens = call_tokens(Path(os.path.realpath(cbmc)).read_bytes())
     unexpected = {
-        token for token in tokens - CBMC_LIBRARY_MODELS - MODEL_TEXT_NON_FUNCTION_TOKENS - MODEL_INTERNAL_HELPERS
+        token for token in tokens - CBMC_LIBRARY_MODELS - MODEL_TEXT_NON_FUNCTION_TOKENS
         if not RESERVED_IDENTIFIER_RE.match(token)
     }
-    assert unexpected == set(), f"CBMC's library models call names Lean C does not treat as library names: {sorted(unexpected)}"
+    assert unexpected == CBMC_MODEL_INTERNAL_HELPERS, (
+        f"CBMC's library models define or call non-model names other than CBMC_MODEL_INTERNAL_HELPERS: {sorted(unexpected)}"
+    )
     assert {"pow", "fabs", "fegetround", "exp2", "copysign"} <= tokens
 
 
