@@ -144,13 +144,18 @@ def protected_interface(
     )
 
 
-def _reserved_header_name(name: str, library: Mapping[str, str]) -> bool:
-    return library.get(name) == LibraryReason.RESERVED.value
+def _implementation_name(name: str, library: Mapping[str, str]) -> bool:
+    if not RESERVED_IDENTIFIER_RE.match(name):
+        return False
+    return library.get(name, LibraryReason.RESERVED.value) == LibraryReason.RESERVED.value
 
 
-def native_definition_candidates(interface: ProtectedInterface, target: str) -> frozenset[str]:
-    reserved = {name for name in interface.header_declared if _reserved_header_name(name, interface.library)}
-    return frozenset((interface.project_api | reserved) - {target})
+def native_definition_candidates(
+    interface: ProtectedInterface, header_called_names: frozenset[str], target: str
+) -> frozenset[str]:
+    reached = interface.header_declared | header_called_names
+    implementation = {name for name in reached if _implementation_name(name, interface.library)}
+    return frozenset((interface.project_api | implementation) - {target})
 
 
 def _header_use(reference: Reference, declared_in_editable_text: bool) -> bool:
@@ -184,16 +189,21 @@ def unit_interface(
     )
 
 
+def _header_origin(name: str, interface: SymbolInterface) -> str:
+    if name in interface.header_declared:
+        return f"{interface.declared_in.get(name, 'a protected header')} declares"
+    return "protected-header code (a macro or a static inline function) calls and no protected header declares"
+
+
 def _undefined_natively_problem(name: str, interface: SymbolInterface) -> Problem | None:
     missing = sorted(driver for driver, defined in interface.native_definitions.items() if name not in defined)
     if not missing:
         return None
     drivers = " or ".join(missing)
-    header = interface.declared_in.get(name, "a protected header")
-    lead = (f"imports '{name}', which {header} declares, but neither another editable file nor {drivers} defines it, so "
-            f"the native program that links the editable code with {drivers} would take '{name}' from a system library "
-            "(the C library, the sanitizer runtime) that the project never named")
-    if _reserved_header_name(name, interface.library):
+    lead = (f"imports '{name}', which {_header_origin(name, interface)}, but neither another editable file nor "
+            f"{drivers} defines it, so the native program that links the editable code with {drivers} would take "
+            f"'{name}' from a system library (the C library, the sanitizer runtime) that the project never named")
+    if _implementation_name(name, interface.library):
         return Problem("DANGEROUS_IMPORT", (f"{lead}. An edit of the editable files can stop using the protected "
                        "header's macro or static inline helper that calls it (a reserved name may not be defined in "
                        f"editable code); otherwise {PROTECTED_CHANGE}: define it in {drivers}, and in the verification "
@@ -220,7 +230,7 @@ def _import_problem(
         return None
     if interface is None:
         return None
-    if name in interface.header_called and not _reserved_header_name(name, interface.library):
+    if name in interface.header_called and not _implementation_name(name, interface.library):
         return None
     if name in interface.project_api or name in interface.header_called:
         return _undefined_natively_problem(name, interface)

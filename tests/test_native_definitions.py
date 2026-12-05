@@ -28,6 +28,7 @@ VECTOR_DRIVER = "the Lean vector driver tests/v.c"
 HEADER_FILE = "include/api.h"
 PROJECT_NAME = "proj_note"
 HOOK = "__proj_trace"
+EDITABLE_DECLARED_HOOK = "__proj_run"
 LIBRARY_HELPER = "strncasecmp"
 CALLED_PROJECT_NAME = "proj_called"
 NOTE_HEADER = """#ifndef NOCASE_H
@@ -57,6 +58,10 @@ int eq_nocase(const char *x, const char *y, size_t len);
 #endif
 """
 HOOK_SOURCE = NOTE_SOURCE.replace("nocase_note((int)len);", "NOCASE_TRACE((int)len);")
+HOOK_PROTOTYPE = "void __nocase_trace(int v);\n"
+MACRO_ONLY_HEADER = HOOK_HEADER.replace(HOOK_PROTOTYPE, "")
+FILE_SCOPE_DECLARATION_SOURCE = HOOK_SOURCE.replace('#include "nocase.h"\n', '#include "nocase.h"\n' + HOOK_PROTOTYPE)
+BLOCK_SCOPE_DECLARATION_SOURCE = HOOK_SOURCE.replace("{\n    NOCASE_TRACE", "{\n    " + HOOK_PROTOTYPE + "    NOCASE_TRACE")
 NOTE_DEFINITION = '#include "nocase.h"\nvoid nocase_note(int v) { (void)v; }\n'
 HOOK_DEFINITION = '#include "nocase.h"\nvoid __nocase_trace(int v) { (void)v; }\n'
 EQ_ONLY_HEADER = """#ifndef NOCASE_H
@@ -129,6 +134,25 @@ def test_reserved_header_hook_needs_a_driver_definition(spec):
     assert _found(spec, HOOK, _interface({TEST_DRIVER: frozenset({HOOK})}, header_called={HOOK})) == []
 
 
+def test_reserved_name_only_editable_code_declares_needs_a_driver_definition(spec):
+    called = {EDITABLE_DECLARED_HOOK}
+    found = _found(spec, EDITABLE_DECLARED_HOOK, _interface({TEST_DRIVER: frozenset({"main"})}, header_called=called))
+    assert [violation.rule for violation in found] == ["DANGEROUS_IMPORT"]
+    message = found[0].message
+    assert "protected-header code (a macro or a static inline function) calls and no protected header declares" in message
+    assert f"neither another editable file nor {TEST_DRIVER} defines it" in message
+    assert "stop using the protected header's macro" in message and HEADER_FILE not in message
+    defined = _interface({TEST_DRIVER: frozenset({EDITABLE_DECLARED_HOOK})}, header_called=called)
+    assert _found(spec, EDITABLE_DECLARED_HOOK, defined) == []
+    assert _found(spec, EDITABLE_DECLARED_HOOK, _interface({}, header_called=called)) == []
+
+
+def test_reserved_library_name_through_a_header_macro_stays_admitted(spec):
+    library = {"__errno_location": LibraryReason.UNIT_SYSTEM_HEADER.value}
+    interface = _interface({TEST_DRIVER: frozenset()}, library=library, header_called={"__errno_location"})
+    assert _found(spec, "__errno_location", interface) == []
+
+
 @pytest.mark.parametrize("name", [LIBRARY_HELPER, CALLED_PROJECT_NAME])
 def test_other_header_called_names_stay_admitted(spec, name):
     assert _found(spec, name, _interface({TEST_DRIVER: frozenset()}, header_called={name})) == []
@@ -140,7 +164,9 @@ def test_candidates_are_project_and_reserved_names_other_than_the_target():
         library={HOOK: LibraryReason.RESERVED.value, LIBRARY_HELPER: LibraryReason.CBMC_MODEL.value, "__x": LibraryReason.GLIBC.value},
         header_declared=frozenset({TARGET, PROJECT_NAME, HOOK, LIBRARY_HELPER, "__x"}),
     )
-    assert native_definition_candidates(interface, TARGET) == {PROJECT_NAME, HOOK}
+    assert native_definition_candidates(interface, frozenset(), TARGET) == {PROJECT_NAME, HOOK}
+    called = frozenset({EDITABLE_DECLARED_HOOK, CALLED_PROJECT_NAME, LIBRARY_HELPER, "__x"})
+    assert native_definition_candidates(interface, called, TARGET) == {PROJECT_NAME, HOOK, EDITABLE_DECLARED_HOOK}
 
 
 def test_defined_external_names_count_weak_and_common_definitions():
@@ -192,6 +218,20 @@ def test_reserved_hook_through_a_header_macro_needs_the_driver(needs_clang, tmp_
     missing = _integrity(tmp_path / "missing", InterfaceProject(header=HOOK_HEADER, sources={SOURCE: HOOK_SOURCE}, harness=harness))
     assert missing.outcome is Outcome.FAIL and rules(missing) == {"DANGEROUS_IMPORT"}, missing.summary
     assert "'__nocase_trace'" in messages(missing, "DANGEROUS_IMPORT")[0]
+
+
+@pytest.mark.parametrize("source", [FILE_SCOPE_DECLARATION_SOURCE, BLOCK_SCOPE_DECLARATION_SOURCE], ids=["file-scope", "block-scope"])
+def test_reserved_hook_only_editable_code_declares_needs_the_driver(needs_clang, tmp_path, source):
+    assert HOOK_PROTOTYPE not in MACRO_ONLY_HEADER and source.count(HOOK_PROTOTYPE) == 1
+    harness = HOOK_DEFINITION.replace('#include "nocase.h"\n', "") + HARNESS_TEXT
+    driver = HOOK_DEFINITION.replace('#include "nocase.h"\n', "") + DRIVER_TEXT
+    missing = _integrity(tmp_path / "missing", InterfaceProject(header=MACRO_ONLY_HEADER, sources={SOURCE: source}, harness=harness))
+    assert missing.outcome is Outcome.FAIL and rules(missing) == {"DANGEROUS_IMPORT"}, missing.summary
+    found = messages(missing, "DANGEROUS_IMPORT")
+    assert len(found) == 1 and "'__nocase_trace'" in found[0] and "no protected header declares" in found[0], found
+    assert len(_native_runs(missing)) == 2, _native_runs(missing)
+    defined = _integrity(tmp_path / "defined", InterfaceProject(header=MACRO_ONLY_HEADER, sources={SOURCE: source}, driver=driver, harness=harness))
+    assert defined.outcome is Outcome.PASS, defined.summary
 
 
 def test_a_spec_without_a_native_program_runs_nothing_extra(needs_clang, tmp_path):

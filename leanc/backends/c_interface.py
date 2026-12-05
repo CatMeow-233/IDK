@@ -39,6 +39,7 @@ from leanc.lang.clang_ast import (
 from leanc.rules.c_symbols import (
     ProtectedInterface,
     SymbolInterface,
+    header_called,
     native_definition_candidates,
     protected_interface,
     unit_interface,
@@ -91,7 +92,10 @@ NATIVE_PURPOSE = (
 )
 NO_NM = f"nm / llvm-nm not found: cannot read the names a native driver defines ({NATIVE_PURPOSE})"
 NO_NATIVE_PROGRAM = "the spec has no native program (no tests.driver, no lean.vectors.driver)"
-NO_NATIVE_CANDIDATE = "no protected header declares a project or reserved name other than the target"
+NO_NATIVE_CANDIDATE = (
+    "no protected header declares a project or reserved name other than the target, and protected-header code calls "
+    "no reserved name"
+)
 
 
 class TrustedFile(Enum):
@@ -425,7 +429,8 @@ class _Collector:
         if protected is None:
             return
         drivers = native_drivers(self.ctx.spec)
-        candidates = native_definition_candidates(protected, self.ctx.spec.target.function)
+        called = frozenset().union(*(header_called(facts) for facts in self.result.units.values()))
+        candidates = native_definition_candidates(protected, called, self.ctx.spec.target.function)
         details: dict[str, Any] = {"drivers": {driver_label(rel, programs): rel for rel, programs in drivers.items()}}
         self.result.details["native_definitions"] = details
         if not drivers or not candidates:
