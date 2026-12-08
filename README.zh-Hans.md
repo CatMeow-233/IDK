@@ -37,6 +37,7 @@ leanc doctor                     # 实测 clang、分析器、sanitizers、gcc�
 leanc init demo                                   # 模板：spec.yaml、include/、harness/、tests/、src/、leanc.yaml
 leanc verify demo/spec.yaml                       # SPEC_UNAPPROVED（exit 40）：没有已批准的规格就不声称任何结果
 # 由人审查 demo/spec.yaml、demo/harness/、demo/tests/、demo/include/ 之后：
+leanc spec review demo/spec.yaml                  # 审查画面，含可编辑代码必须定义的名称
 leanc spec approve demo/spec.yaml --by alice      # 交互确认；加 --yes 可跳过
 leanc verify demo/spec.yaml                       # VERIFIED_BOUNDED（exit 0）
 leanc report latest --project-root demo           # Markdown；--format json 输出 JSON
@@ -71,6 +72,8 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 
 给所有 agent 的规则：不得修改受保护文件，也不得代替人执行 `spec approve`。批准就是信任边界。
 
+可编辑代码必须定义的名称。交互式 `spec approve` 的审查画面和 `leanc spec review SPEC` 会列出已批准程序使用、但没有任何已批准文件和函数库定义的函数与对象；只有可编辑代码（AI 编写的部分）能定义它们。目标函数总是第一行。已批准程序从这些名称得到的，就是可编辑代码算出的结果：如果 harness 检查 `crc_two(b) == crc32(0, b, 2)`，而 `crc32` 只在受保护头文件中声明，那么它比较的是可编辑代码与可编辑代码，结果仍可能是 `VERIFIED_BOUNDED`。这个列表只用于显示：它从不阻止批准，也不改变批准记录。它只根据已批准文件（规格、harness、原生驱动程序、受保护头文件及其包含的系统头文件）计算，在一个不含 `sources.editable` 的临时副本中进行，因此可编辑代码无法影响它。harness 用 `cbmc --show-symbol-table` 读取（其函数体和初始化式用到、自身没有函数体也没有初始化式的名称），每个原生驱动程序用 `clang -c`（sanitizer 构建的选项）和 `nm -P` 读取（其未定义符号）。当可编辑代码可以定义某个名称（不是 `main`、`nondet_*` 名称、保留名称，也不在 Lean C 的 C 函数库清单中），且按完整性关卡的同一规则它不是函数库名称时，才会列出。无法读取的程序（工具缺失、工具失败、超时、输出无法解析、文件缺失或读取期间被改动）显示为 `NOT READ` 并附原因，绝不显示为空列表。`spec approve --yes` 不运行任何工具，只多输出一行，指向 `leanc spec review`。C++ 规格不计算这个列表。
+
 ## 命令
 
 | 命令 | 作用 | 创建 run |
@@ -79,6 +82,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `leanc init [DIR] [--template safe-array-get] [--force]` | 由模板创建项目 | 否 |
 | `leanc spec draft --id ID (--requirement TEXT \| --requirement-file F) [--title T] [--force]` | 需求 → `drafts/<id>/` 中不受信任的草案（exit 40） | 仅日志目录 |
 | `leanc spec approve SPEC --by NAME [--note N] [--yes]` | 人工批准（哈希锁定 + 签名） | 否 |
+| `leanc spec review SPEC` | 交互式 `spec approve` 的审查画面，但不批准：规格哈希、批准后的改动、受保护文件及其哈希、可编辑代码必须定义的名称（有已批准程序未能读取时 exit 30） | 否 |
 | `leanc spec status SPEC` | 批准状态、签名有效性、批准后的改动（未批准时 exit 40） | 否 |
 | `leanc spec show SPEC` | 规范化规格、哈希、生效的 CBMC 检查 | 否 |
 | `leanc generate SPEC [--force]` | 为已批准的规格写入 `sources.editable`（exit 0 表示已生成，**尚未**验证；记录的 `status` 是 `UNKNOWN`） | 是 |
@@ -174,6 +178,8 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
   }
 }
 ```
+
+`leanc spec review SPEC --json` 输出 `spec_id`、`version`、`spec_hash`、`changes_since_approval`（首次批准前为 `null`）、`protected_files` 与 `editable_definitions`：`{"complete": bool, "target": str, "names": [{"name", "target", "used_by", "declared_at"}], "programs": [{"program", "tool", "read", "reason", "names"}], "not_computed": str|null}`。列表完整或不适用（C++、既无 harness 也无原生驱动程序）时 exit 0，有已批准程序为 `NOT READ` 时 exit 30。它不向项目写入任何内容。
 
 运行目录结构：
 
@@ -361,6 +367,7 @@ python -m scripts.merge_gate                        # 创建或合并 PR 之前�
 ## 限制
 
 - `VERIFIED_BOUNDED` 受限于已批准的 harness；harness 是否忠实表达需求，仍需由人判断。
+- 可编辑代码必须定义的名称列表（`spec review`、交互式 `spec approve`）不包含只有可编辑代码自己使用的名称。`compile.flags` 中有 `-l` 选项时，若可编辑代码没有定义某个列出的名称，原生程序可能从该函数库取得它。函数库名称按 Lean C 固定的清单分类。
 - sanitizer 只覆盖可信测试实际执行到的路径。
 - CBMC 不对无函数体的函数（如 SIMD intrinsic）建模，也无法套用部分参数（如 `-ffast-math`、`-O2`、`-m*`）：前者使结果不确定，后者作为假设披露。WP 在 Frama-C 的模型下证明代码：Frama-C 未套用的有语义影响的 `compile.flags` 项（如 `-funsigned-char`、`-O2`、`-fwrapv`、`-D`）会使结果无法成为 `PROVED`，因此这样的规格最多是 `UNKNOWN`。默认 `char` 未知是否有符号的构建目标（如 aarch64，也包括 `char` 实为有符号的 arm64 Apple 目标）需要显式的 `-fsigned-char` 才能得到 `PROVED`。与构建目标比较的只有 `char` 符号性：与 Frama-C `x86_64` machdep 的其他机器模型差异（类型大小、`long double`、对齐）不检查。`language.standard` 只披露、不检查：Frama-C 按 C11 解析，那里的其他标准不阻止 `PROVED`。
 - 宏比较只看按名称使用的预定义宏。用记号拼接（`##`）拼出的预定义宏名，以及两边工具中由系统头文件定义且取值不同的宏（例如 `M_PI`：glibc 在 `-std=gnu11` 下定义它，在 `-std=c17` 下不定义），都不会被比较：依据它们分支的代码可能让编译关卡与验证器看到不同的代码。

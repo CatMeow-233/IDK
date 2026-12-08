@@ -37,6 +37,7 @@ All of the following runs offline; no API key is needed.
 leanc init demo                                   # template: spec.yaml, include/, harness/, tests/, src/, leanc.yaml
 leanc verify demo/spec.yaml                       # SPEC_UNAPPROVED (exit 40): nothing is claimed without an approved spec
 # a human reviews demo/spec.yaml, demo/harness/, demo/tests/, demo/include/, then:
+leanc spec review demo/spec.yaml                  # the review screen, with the names the editable code must define
 leanc spec approve demo/spec.yaml --by alice      # interactive confirmation; --yes skips it
 leanc verify demo/spec.yaml                       # VERIFIED_BOUNDED (exit 0)
 leanc report latest --project-root demo           # Markdown; --format json for JSON
@@ -71,6 +72,8 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 
 Rule for any agent: never edit protected files, and never run `spec approve` on a human's behalf. Approval is the trust boundary.
 
+Names the editable code must define. The review screen of the interactive `spec approve`, and `leanc spec review SPEC`, list the functions and objects that the approved programs use and that no approved file and no library defines, so only the editable code (the AI-written part) can define them. The target is always the first row. What the approved programs get from these names is whatever the editable code computes: a harness that checks `crc_two(b) == crc32(0, b, 2)` while `crc32` is only declared in a protected header compares editable code with editable code, and can still end `VERIFIED_BOUNDED`. The list is display only: it never blocks approval and never changes the approval record. It is computed from the approved files only (the spec, the harness, the native drivers, the protected headers and the system headers they include), in a temporary copy without `sources.editable`, so the editable code cannot shape it. The harness is read with `cbmc --show-symbol-table` (the names its function bodies and initialisers use that have no body and no initialiser), each native driver with `clang -c` (the sanitizer build's options) and `nm -P` (its undefined symbols). A name is listed when the editable code may define it (it is not `main`, a `nondet_*` name, a reserved name or on Lean C's C library list) and it is not a library name by the rules integrity uses. A program that cannot be read (tool missing, tool failure, timeout, unreadable output, a file missing or changed while it was read) is shown as `NOT READ` with the reason, never as an empty list. `spec approve --yes` runs no tool; it prints one line that points to `leanc spec review`. For C++ specs the list is not computed.
+
 ## Commands
 
 | Command | Purpose | Creates a run |
@@ -79,6 +82,7 @@ Rule for any agent: never edit protected files, and never run `spec approve` on 
 | `leanc init [DIR] [--template safe-array-get] [--force]` | new project from a template | no |
 | `leanc spec draft --id ID (--requirement TEXT \| --requirement-file F) [--title T] [--force]` | requirement → untrusted draft in `drafts/<id>/` (exit 40) | log directory only |
 | `leanc spec approve SPEC --by NAME [--note N] [--yes]` | human approval (hash-lock + sign) | no |
+| `leanc spec review SPEC` | the review screen of the interactive `spec approve`, without approving: spec hash, changes since approval, protected files with hashes, and the names the editable code must define (exit 30 when an approved program could not be read) | no |
 | `leanc spec status SPEC` | approval state, signature validity, changes since approval (exit 40 when not approved) | no |
 | `leanc spec show SPEC` | normalized spec, hash, effective CBMC checks | no |
 | `leanc generate SPEC [--force]` | write `sources.editable` for an approved spec (exit 0 = generated, **not** verified; the recorded `status` is `UNKNOWN`) | yes |
@@ -174,6 +178,8 @@ Use `--json` and branch on the exit code or on `status`. With exit 2, 70 or 130,
   }
 }
 ```
+
+`leanc spec review SPEC --json` prints `spec_id`, `version`, `spec_hash`, `changes_since_approval` (`null` before the first approval), `protected_files` and `editable_definitions`: `{"complete": bool, "target": str, "names": [{"name", "target", "used_by", "declared_at"}], "programs": [{"program", "tool", "read", "reason", "names"}], "not_computed": str|null}`. It exits 0 when the list is complete or not applicable (C++, no harness and no native driver) and 30 when an approved program was `NOT READ`. It writes nothing into the project.
 
 Run directory layout:
 
@@ -361,6 +367,7 @@ The full suite needs clang-18, gcc, CBMC, bwrap, llvm-symbolizer under /usr/ (pa
 ## Limitations
 
 - `VERIFIED_BOUNDED` is bounded to the approved harness. A human still has to judge whether the harness captures the requirement.
+- The list of names the editable code must define (`spec review`, interactive `spec approve`) leaves out names that only the editable code itself uses. When `compile.flags` has `-l` options, a listed name may come from that library natively when the editable code does not define it. Library names are classified by Lean C's pinned lists.
 - Sanitizers only cover the paths that the trusted tests execute.
 - CBMC does not model body-less functions (such as SIMD intrinsics) or flags it cannot apply (such as `-ffast-math`, `-O2`, `-m*`): the first make the result inconclusive, the second are disclosed as assumptions. WP proves the code under Frama-C's model: a semantic `compile.flags` entry that Frama-C does not apply (such as `-funsigned-char`, `-O2`, `-fwrapv`, `-D`) keeps the result from `PROVED`, so such a spec is at best `UNKNOWN`. A build target whose default `char` is not known to be signed (for example aarch64, but also arm64 Apple targets, whose `char` is signed) needs an explicit `-fsigned-char` for `PROVED`. Only `char` signedness is compared with the build target: other machine-model differences from Frama-C's `x86_64` machdep (type sizes, `long double`, alignment) are not checked. `language.standard` is disclosed, not checked: Frama-C parses C11, and another standard there does not block `PROVED`.
 - The macro comparison sees only predefined macros used by name. A predefined macro name built by token pasting (`##`), and a macro defined by a system header that differs between the tools (for example `M_PI`, which glibc defines under `-std=gnu11` but not under `-std=c17`), are not compared: code that branches on them can make the compile gate and a verifier see different code.
