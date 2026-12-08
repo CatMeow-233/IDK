@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from leanc.backends.approved_programs import approved_program_definitions
@@ -42,8 +43,8 @@ AI_DRAFT_APPROVAL_WARNING = (
 APPROVING_HEADING = "Approving spec"
 REVIEW_HEADING = "Review only (nothing is approved): spec"
 YES_SKIPPED_REVIEW = (
-    "--yes skipped the review screen; `leanc spec review SPEC` shows it, including the names the editable code "
-    "must define"
+    "--yes skipped the review screen; `leanc spec review SPEC` shows it, including the names the approved programs "
+    "take from the editable code"
 )
 
 
@@ -102,12 +103,13 @@ def _review_lines(heading: str, spec: Spec, root: Path, files: dict[str, str], d
     return lines
 
 
-def _definitions(spec: Spec, root: Path, files: dict[str, str]) -> EditableDefinitions:
-    return approved_program_definitions(spec, root, files, VerifyOptions())
+def _definitions(spec: Spec, root: Path, files: dict[str, str], announce: Callable[[str], None] | None) -> EditableDefinitions:
+    return approved_program_definitions(spec, root, files, VerifyOptions(), announce=announce)
 
 
 def _show_review(spec: Spec, root: Path, files: dict[str, str]) -> None:
-    for line in _review_lines(APPROVING_HEADING, spec, root, files, _definitions(spec, root, files)):
+    definitions = _definitions(spec, root, files, _tell_reviewer)
+    for line in _review_lines(APPROVING_HEADING, spec, root, files, definitions):
         _tell_reviewer(line)
 
 
@@ -150,7 +152,7 @@ def cmd_spec_review(args) -> int:
     spec_path, root = spec_and_root(args)
     spec = load_spec(spec_path)
     files = protected_file_hashes(spec, Workspace(root))
-    definitions = _definitions(spec, root, files)
+    definitions = _definitions(spec, root, files, None if args.json else console.err)
     console.emit(
         {
             "spec_id": spec.spec_id,

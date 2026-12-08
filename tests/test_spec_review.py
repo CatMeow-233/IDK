@@ -103,18 +103,20 @@ def test_crc32_oracle_lists_the_target_and_the_oracle(capsys, tmp_path):
     assert rc == 0 and definitions["complete"] is True and definitions["not_computed"] is None
     assert names(definitions) == [TARGET, ORACLE]
     assert entry(definitions, TARGET) == {
-        "name": TARGET, "target": True, "used_by": [HARNESS_LABEL, DRIVER_LABEL], "declared_at": "include/crc.h:4"
+        "name": TARGET, "target": True, "used_by": [HARNESS_LABEL, DRIVER_LABEL], "declared_at": "include/crc.h:4",
+        "replaceable_in": [],
     }
     assert entry(definitions, ORACLE)["used_by"] == [HARNESS_LABEL]
     assert entry(definitions, ORACLE)["declared_at"] == "include/crc.h:3"
     assert program(definitions, HARNESS_LABEL) == {
-        "program": HARNESS_LABEL, "tool": ProgramTool.CBMC.value, "read": True, "reason": None, "names": [ORACLE, TARGET]
+        "program": HARNESS_LABEL, "tool": ProgramTool.CBMC.value, "read": True, "reason": None, "names": [ORACLE, TARGET],
+        "replaceable": [],
     }
     assert program(definitions, DRIVER_LABEL)["names"] == [TARGET]
     rc, text, _ = review(capsys, project)
-    assert rc == 0 and "NOT READ" not in text
+    assert rc == 0 and "NOT READ:" not in text
     assert f"  - {TARGET} (the target); used by {HARNESS_LABEL}, {DRIVER_LABEL}; declared at include/crc.h:4" in text
-    assert "compares editable code with editable code" in text
+    assert "can compare editable code with editable code" in text
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -127,8 +129,8 @@ def test_review_json_shape(capsys, tmp_path):
     definitions = data["editable_definitions"]
     assert set(definitions) == {"complete", "target", "names", "programs", "not_computed"}
     assert definitions["target"] == TARGET
-    assert all(set(e) == {"name", "target", "used_by", "declared_at"} for e in definitions["names"])
-    assert all(set(p) == {"program", "tool", "read", "reason", "names"} for p in definitions["programs"])
+    assert all(set(e) == {"name", "target", "used_by", "declared_at", "replaceable_in"} for e in definitions["names"])
+    assert all(set(p) == {"program", "tool", "read", "reason", "names", "replaceable"} for p in definitions["programs"])
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -166,7 +168,8 @@ def test_an_extern_object(capsys, tmp_path):
     rc, definitions = review_json(capsys, project)
     assert rc == 0 and names(definitions) == [TARGET, ORACLE, OBJECT_NAME]
     assert entry(definitions, OBJECT_NAME) == {
-        "name": OBJECT_NAME, "target": False, "used_by": [HARNESS_LABEL], "declared_at": "include/crc.h:5"
+        "name": OBJECT_NAME, "target": False, "used_by": [HARNESS_LABEL], "declared_at": "include/crc.h:5",
+        "replaceable_in": [],
     }
 
 
@@ -189,7 +192,8 @@ def test_harness_that_includes_an_editable_file_is_not_read(capsys, monkeypatch,
     rc, definitions = review_json(capsys, project)
     assert rc == TOOL_ERROR_EXIT and definitions["complete"] is False
     harness = program(definitions, HARNESS_LABEL)
-    assert harness["read"] is False and harness["reason"] and harness["names"] == []
+    assert harness["read"] is False and harness["names"] == []
+    assert harness["reason"] == f"includes the editable file {SOURCE}: {approved_programs.EDITABLE_CONSEQUENCE}"
     rc, text, _ = review(capsys, project)
     assert rc == TOOL_ERROR_EXIT
     assert f"NOT READ: {HARNESS_LABEL}" in text and "the list may be missing names" in text
@@ -204,7 +208,7 @@ def test_missing_nm_is_not_read_and_approval_still_works(capsys, monkeypatch, tm
     assert rc == TOOL_ERROR_EXIT
     assert program(definitions, DRIVER_LABEL) == {
         "program": DRIVER_LABEL, "tool": ProgramTool.NATIVE.value, "read": False, "reason": approved_programs.NO_NM,
-        "names": [],
+        "names": [], "replaceable": [],
     }
     assert program(definitions, HARNESS_LABEL)["read"] is True
     rc, err = approve_interactively(monkeypatch, capsys, project)
@@ -219,7 +223,7 @@ def test_changed_protected_file_is_not_read(tmp_path):
     shown = {**protected_file_hashes(spec, Workspace(project.root)), HARNESS: "0" * 64}
     definitions = approved_program_definitions(spec, project.root, shown, VerifyOptions())
     assert not definitions.complete
-    assert all(not view.read and view.reason == f"{HARNESS} changed while it was read; run again"
+    assert all(not view.read and view.reason == f"{HARNESS} changed while it was read, or is also an editable path; run again"
                for view in definitions.programs)
 
 
@@ -234,13 +238,13 @@ def _approval_state(root: Path) -> tuple[dict, dict]:
 def test_approval_record_and_ledger_do_not_depend_on_the_review(capsys, monkeypatch, tmp_path):
     shown = write_project(tmp_path / "shown")
     rc, err = approve_interactively(monkeypatch, capsys, shown)
-    assert rc == 0 and "Names the editable code must define" in err
+    assert rc == 0 and "Names the approved programs take from the editable code" in err
     first = _approval_state(shown.root)
     failing = write_project(tmp_path / "failing")
     with monkeypatch.context() as patched:
         patched.setattr(approved_programs, "first_tool", lambda names, finder: None)
         rc, err = approve_interactively(patched, capsys, failing)
-    assert rc == 0 and "NOT READ" in err
+    assert rc == 0 and "NOT READ:" in err
     second = _approval_state(failing.root)
     skipped = write_project(tmp_path / "skipped")
     assert main(["spec", "approve", skipped.spec, "--by", "reviewer", "--yes"]) == 0
@@ -255,8 +259,9 @@ def test_yes_runs_no_tool_and_points_at_the_review(capsys, monkeypatch, tmp_path
     monkeypatch.setattr(BackendContext, "run", lambda self, argv, **kwargs: calls.append(argv))
     project = write_project(tmp_path / "p")
     assert main(["spec", "approve", project.spec, "--by", "reviewer", "--yes"]) == 0
-    out = capsys.readouterr().out
-    assert calls == []
+    captured = capsys.readouterr()
+    out = captured.out
+    assert calls == [] and "Reading the approved programs" not in captured.out + captured.err
     assert "--yes skipped the review screen; `leanc spec review SPEC` shows it" in out
     assert main(["spec", "approve", project.spec, "--by", "reviewer", "--yes", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)

@@ -522,14 +522,21 @@ def collect_c_interface(
 
 
 def collect_approved_library_facts(
-    ctx: BackendContext, compiler: str | None, limits: Limits, stage: str, snapshot: Path, probe_names: frozenset[str]
+    ctx: BackendContext,
+    compiler: str | None,
+    limits: Limits,
+    stage: str,
+    read_files: frozenset[str],
+    probe_names: frozenset[str],
 ) -> InterfaceCollection:
     if not compiler:
         collection = InterfaceCollection(expected_units=())
         collection.problems.append(NO_COMPILER)
         return collection
-    collector = _Collector(ctx, compiler, limits, stage, snapshot, expected_units=())
-    for trusted, rel in _trusted_files(ctx).items():
+    collector = _Collector(ctx, compiler, limits, stage, ctx.snapshot_dir, expected_units=())
+    files = {trusted: rel for trusted, rel in _trusted_files(ctx).items() if rel in read_files}
+    collector.result.expected_trusted = tuple(files)
+    for trusted, rel in files.items():
         collector.trusted(trusted, rel)
     collector.probe_builtins(probe_names, APPROVED_PROBE_LABEL)
     return collector.result

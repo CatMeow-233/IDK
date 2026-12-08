@@ -99,7 +99,7 @@ def _add_spec_commands(sub) -> None:
     _add_common(st)
     st.set_defaults(func=cmd_spec_status)
     sr = ssub.add_parser(
-        "review", help="show the approval review screen, including the names the editable code must define (approves nothing)"
+        "review", help="show the approval review screen, including the names the approved programs take from the editable code (approves nothing)"
     )
     _add_common(sr)
     sr.set_defaults(func=cmd_spec_review)

@@ -9,6 +9,8 @@ from leanc.rules.c_names import forbidden_definition
 
 __all__ = [
     "CPP_NOT_COMPUTED",
+    "REVIEW_BUDGET_S",
+    "REVIEW_STEP_CAP_S",
     "EditableDefinitions",
     "EditableName",
     "ProgramReading",
@@ -22,24 +24,43 @@ __all__ = [
 ]
 
 CPP_NOT_COMPUTED = "not computed for C++ projects"
+REVIEW_STEP_CAP_S = 30
+REVIEW_BUDGET_S = 120
 HEADING = (
-    "Names the editable code must define: the functions and objects the approved programs use that no approved "
-    "file and no library defines, so only the editable code (the AI-written part) can define them:"
+    "Names the approved programs take from the editable code (functions and objects by link-level name; the "
+    "editable code is the AI-written part): names an approved program uses that no approved file defines and that "
+    "are no library name, so only the editable code can define them, and names a native driver defines only "
+    "weakly (weak, common or similar), so a definition in the editable code replaces the driver's own:"
 )
 MEANING = (
-    "What this means: what the approved programs get from these names is whatever the editable code computes, so a "
-    "check that compares the target with one of them compares editable code with editable code."
+    "What this means: what the approved programs get from these names is what the editable code defines, so a check "
+    "that compares the target with one of them can compare editable code with editable code."
 )
 LIMITS = (
-    "Limits: names that only the editable code itself uses are not listed; with -l options in compile.flags a listed "
-    "name may come from that library natively when the editable code does not define it; library names are "
-    "classified by Lean C's pinned lists."
+    "Limits:",
+    "link-level names only (no macros, types or file-local names); names that only the editable code itself uses "
+    "are not listed",
+    "the editable files are never read: each is replaced by a placeholder that fails any #include of it, so an "
+    "approved program that includes an editable file is NOT READ; other ways to read a file (such as .incbin in "
+    "inline assembly) are not detected",
+    "every named program is read whatever spec.gates says",
+    "a tentative definition in the harness (int g;) counts as the harness's own definition and is not listed (the "
+    "cbmc gate stops with ERROR when the editable code also defines it)",
+    "with -l options in compile.flags a listed name may come from that library natively when the editable code "
+    "does not define it; library names are classified by Lean C's pinned lists",
+    "Mach-O objects: weak and common definitions are read from nm -m text by the same rules; this is not tested on "
+    "macOS",
+    f"each tool step stops after {REVIEW_STEP_CAP_S} s and the whole reading after {REVIEW_BUDGET_S} s, whatever "
+    "verification.timeout_s says; a program not read in time is NOT READ",
+    "a signal that kills Lean C (SIGTERM, SIGKILL) can leave a /tmp/leanc-review-* directory behind",
 )
 NO_PROGRAM = "No approved program to read (no verification harness, no test driver, no Lean vector driver)."
 MAY_MISS = "the list may be missing names"
 TARGET_MARK = "the target"
 UNUSED_TARGET = "no approved program that was read uses it"
+REPLACEABLE = "defines it weakly (weak, common or similar): if the editable code defines it, that definition replaces"
 INDENT = "  "
+LIMIT_BULLET = INDENT + "- "
 
 
 class ProgramTool(Enum):
@@ -53,6 +74,7 @@ class ProgramReading:
     tool: ProgramTool
     needed: frozenset[str] | None
     reason: str | None = None
+    replaceable: frozenset[str] = frozenset()
 
     @property
     def read(self) -> bool:
@@ -66,6 +88,7 @@ class ProgramView:
     read: bool
     reason: str | None
     names: tuple[str, ...]
+    replaceable: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -74,6 +97,7 @@ class EditableName:
     is_target: bool
     used_by: tuple[str, ...]
     declared_at: str | None
+    replaceable_in: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -93,11 +117,13 @@ class EditableDefinitions:
 
 
 def unread(readings: Iterable[ProgramReading], reason: str) -> list[ProgramReading]:
-    return [replace(reading, needed=None, reason=reading.reason or reason) for reading in readings]
+    return [
+        replace(reading, needed=None, replaceable=frozenset(), reason=reading.reason or reason) for reading in readings
+    ]
 
 
 def definable_needed_names(readings: Iterable[ProgramReading]) -> frozenset[str]:
-    needed = frozenset().union(*(reading.needed or frozenset() for reading in readings))
+    needed = frozenset().union(*((reading.needed or frozenset()) | reading.replaceable for reading in readings))
     return frozenset(name for name in needed if forbidden_definition(name) is None)
 
 
@@ -107,7 +133,8 @@ def _for_editable(name: str, library: Mapping[str, str]) -> bool:
 
 def _view(reading: ProgramReading, library: Mapping[str, str]) -> ProgramView:
     names = sorted(name for name in reading.needed or () if _for_editable(name, library))
-    return ProgramView(reading.label, reading.tool, reading.read, reading.reason, tuple(names))
+    replaceable = sorted(name for name in reading.replaceable if _for_editable(name, library))
+    return ProgramView(reading.label, reading.tool, reading.read, reading.reason, tuple(names), tuple(replaceable))
 
 
 def classified_definitions(
@@ -115,11 +142,18 @@ def classified_definitions(
 ) -> EditableDefinitions:
     readings = list(readings)
     views = tuple(_view(reading, library) for reading in readings)
-    names = sorted({name for view in views for name in view.names} - {target})
+    names = sorted({name for view in views for name in (*view.names, *view.replaceable)} - {target})
     target_users = tuple(reading.label for reading in readings if target in (reading.needed or ()))
-    entries = [EditableName(target, True, target_users, declared_at.get(target))]
+    target_replaceable = tuple(reading.label for reading in readings if target in reading.replaceable)
+    entries = [EditableName(target, True, target_users, declared_at.get(target), target_replaceable)]
     entries += [
-        EditableName(name, False, tuple(view.label for view in views if name in view.names), declared_at.get(name))
+        EditableName(
+            name,
+            False,
+            tuple(view.label for view in views if name in view.names),
+            declared_at.get(name),
+            tuple(view.label for view in views if name in view.replaceable),
+        )
         for name in names
     ]
     return EditableDefinitions(target, views, tuple(entries))
@@ -131,7 +165,11 @@ def not_computed_definitions(target: str, reason: str) -> EditableDefinitions:
 
 def _row(entry: EditableName) -> str:
     parts = [entry.name + (f" ({TARGET_MARK})" if entry.is_target else "")]
-    parts.append("used by " + ", ".join(entry.used_by) if entry.used_by else UNUSED_TARGET)
+    if entry.used_by:
+        parts.append("used by " + ", ".join(entry.used_by))
+    parts.extend(f"{label} {REPLACEABLE} the driver's own" for label in entry.replaceable_in)
+    if not entry.used_by and not entry.replaceable_in:
+        parts.append(UNUSED_TARGET)
     if entry.declared_at:
         parts.append(f"declared at {entry.declared_at}")
     return INDENT + "- " + "; ".join(parts)
@@ -148,10 +186,14 @@ def _program_lines(definitions: EditableDefinitions) -> list[str]:
     return lines
 
 
+def _limit_lines() -> list[str]:
+    return [LIMITS[0], *(LIMIT_BULLET + limit for limit in LIMITS[1:])]
+
+
 def definitions_lines(definitions: EditableDefinitions) -> list[str]:
     if definitions.not_computed is not None:
-        return [f"Names the editable code must define: {definitions.not_computed}."]
-    return [HEADING, *(_row(entry) for entry in definitions.names), MEANING, *_program_lines(definitions), LIMITS]
+        return [f"Names the approved programs take from the editable code: {definitions.not_computed}."]
+    return [HEADING, *(_row(entry) for entry in definitions.names), MEANING, *_program_lines(definitions), *_limit_lines()]
 
 
 def definitions_json(definitions: EditableDefinitions) -> dict[str, Any]:
@@ -159,11 +201,24 @@ def definitions_json(definitions: EditableDefinitions) -> dict[str, Any]:
         "complete": definitions.complete,
         "target": definitions.target,
         "names": [
-            {"name": e.name, "target": e.is_target, "used_by": list(e.used_by), "declared_at": e.declared_at}
+            {
+                "name": e.name,
+                "target": e.is_target,
+                "used_by": list(e.used_by),
+                "declared_at": e.declared_at,
+                "replaceable_in": list(e.replaceable_in),
+            }
             for e in definitions.names
         ],
         "programs": [
-            {"program": v.label, "tool": v.tool.value, "read": v.read, "reason": v.reason, "names": list(v.names)}
+            {
+                "program": v.label,
+                "tool": v.tool.value,
+                "read": v.read,
+                "reason": v.reason,
+                "names": list(v.names),
+                "replaceable": list(v.replaceable),
+            }
             for v in definitions.programs
         ],
         "not_computed": definitions.not_computed,

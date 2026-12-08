@@ -149,11 +149,16 @@ def write_project(
     driver: str | None = DRIVER_TEXT,
     header_extra: str = "",
     source: str | None = SOURCE_TEXT,
+    spec_edits: tuple[tuple[str, str], ...] = (),
+    extra_files: dict[str, str] | None = None,
 ) -> Project:
     spec = SPEC_HEAD + (SPEC_TESTS if driver is not None else "")
     spec += SPEC_VERIFICATION if harness is not None else ""
     spec += FULL_GATES if harness is not None and driver is not None else COMPILE_GATE
-    files = {"spec.yaml": spec, HEADER: HEADER_TEXT.replace("{extra}", header_extra)}
+    for old, new in spec_edits:
+        assert old in spec
+        spec = spec.replace(old, new)
+    files = {"spec.yaml": spec, HEADER: HEADER_TEXT.replace("{extra}", header_extra), **(extra_files or {})}
     if harness is not None:
         files[HARNESS] = harness
     if driver is not None:
