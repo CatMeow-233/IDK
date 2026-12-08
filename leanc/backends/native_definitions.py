@@ -9,7 +9,7 @@ from leanc.backends.object_tools import ObjectFormat
 from leanc.backends.sanitizer.build import instrumented_compile_flags
 from leanc.backends.sanitizer.plan import sanitizer_plan
 from leanc.rules.c_rules import parse_macho_nm, parse_nm, strip_leading_underscore
-from leanc.rules.symbol_types import is_defined_global
+from leanc.rules.symbol_types import UNDEFINED_TYPES, is_defined_global
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext
 
@@ -24,6 +24,7 @@ __all__ = [
     "driver_object_argv",
     "driver_symbols_argv",
     "native_drivers",
+    "undefined_external_names",
 ]
 
 SAVE_TEMPS_PREFIXES = ("-save-temps", "--save-temps")
@@ -74,11 +75,23 @@ def _unreadable_lines(listing: str) -> list[str]:
     return [line for line in listing.splitlines() if line.strip() and not NM_POSIX_LINE_RE.match(line)]
 
 
-def defined_external_names(listing: str, fmt: ObjectFormat) -> frozenset[str] | None:
+def _listed_symbols(listing: str, fmt: ObjectFormat) -> list[tuple[str, str]] | None:
     if fmt == "macho":
-        symbols = strip_leading_underscore(parse_macho_nm(listing))
-    elif _unreadable_lines(listing):
+        return strip_leading_underscore(parse_macho_nm(listing))
+    if _unreadable_lines(listing):
         return None
-    else:
-        symbols = parse_nm(listing)
+    return parse_nm(listing)
+
+
+def defined_external_names(listing: str, fmt: ObjectFormat) -> frozenset[str] | None:
+    symbols = _listed_symbols(listing, fmt)
+    if symbols is None:
+        return None
     return frozenset(name for name, kind in symbols if is_defined_global(kind))
+
+
+def undefined_external_names(listing: str, fmt: ObjectFormat) -> frozenset[str] | None:
+    symbols = _listed_symbols(listing, fmt)
+    if symbols is None:
+        return None
+    return frozenset(name for name, kind in symbols if kind in UNDEFINED_TYPES)

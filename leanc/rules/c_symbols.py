@@ -40,6 +40,7 @@ __all__ = [
     "SymbolInterface",
     "check_object_symbols",
     "header_called",
+    "library_reasons",
     "native_definition_candidates",
     "protected_interface",
     "unit_interface",
@@ -85,7 +86,7 @@ class SymbolInterface:
     native_definitions: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
-def _library(
+def library_reasons(
     units: Mapping[str, UnitAstFacts],
     harness_system: frozenset[str],
     driver_system: frozenset[str],
@@ -127,7 +128,7 @@ def protected_interface(
     unit_gnu_system: frozenset[str] = frozenset(),
     gnu_builtins: frozenset[str] = frozenset(),
 ) -> ProtectedInterface:
-    library = _library(units, harness_system, driver_system, unit_gnu_system, gnu_builtins)
+    library = library_reasons(units, harness_system, driver_system, unit_gnu_system, gnu_builtins)
     declared = frozenset().union(*(facts.protected_declared for facts in units.values()))
     for name in declared:
         if RESERVED_IDENTIFIER_RE.match(name):
