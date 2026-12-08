@@ -28,9 +28,11 @@ REVIEW_STEP_CAP_S = 30
 REVIEW_BUDGET_S = 120
 HEADING = (
     "Names the approved programs take from the editable code (functions and objects by link-level name; the "
-    "editable code is the AI-written part): names an approved program uses that no approved file defines and that "
-    "are no library name, so only the editable code can define them, and names a native driver defines only "
-    "weakly (weak, common or similar), so a definition in the editable code replaces the driver's own:"
+    "editable code is the AI-written part), per program: names an approved program uses that no approved file "
+    "linked into that program defines and that are no library name, so in that program only the editable code can "
+    "define them (another approved program may define the same name for itself), and names a native driver defines "
+    "only in a non-strong form (weak, common, unique, indirect, absolute or another kind), so a definition in the "
+    "editable code may replace the driver's own or clash with it at link time:"
 )
 MEANING = (
     "What this means: what the approved programs get from these names is what the editable code defines, so a check "
@@ -40,9 +42,11 @@ LIMITS = (
     "Limits:",
     "link-level names only (no macros, types or file-local names); names that only the editable code itself uses "
     "are not listed",
-    "the editable files are never read: each is replaced by a placeholder that fails any #include of it, so an "
-    "approved program that includes an editable file is NOT READ; other ways to read a file (such as .incbin in "
-    "inline assembly) are not detected",
+    "the editable files are never read: each is replaced by a placeholder that fails any #include and any assembler "
+    ".include of it, so an approved program that includes an editable file is NOT READ; other ways to read a file "
+    "(such as .incbin in inline assembly) are not detected",
+    "a driver definition in an explicit COMDAT group (assembly .section with comdat) reads as a strong definition and "
+    "is not listed, although an editable definition in the same group can replace it",
     "every named program is read whatever spec.gates says",
     "a tentative definition in the harness (int g;) counts as the harness's own definition and is not listed (the "
     "cbmc gate stops with ERROR when the editable code also defines it)",
@@ -58,7 +62,10 @@ NO_PROGRAM = "No approved program to read (no verification harness, no test driv
 MAY_MISS = "the list may be missing names"
 TARGET_MARK = "the target"
 UNUSED_TARGET = "no approved program that was read uses it"
-REPLACEABLE = "defines it weakly (weak, common or similar): if the editable code defines it, that definition replaces"
+REPLACEABLE = (
+    "defines it only in a non-strong form (weak, common, unique, indirect, absolute or another kind): a definition in "
+    "the editable code may replace the driver's own or clash with it"
+)
 INDENT = "  "
 LIMIT_BULLET = INDENT + "- "
 
@@ -167,7 +174,7 @@ def _row(entry: EditableName) -> str:
     parts = [entry.name + (f" ({TARGET_MARK})" if entry.is_target else "")]
     if entry.used_by:
         parts.append("used by " + ", ".join(entry.used_by))
-    parts.extend(f"{label} {REPLACEABLE} the driver's own" for label in entry.replaceable_in)
+    parts.extend(f"{label} {REPLACEABLE}" for label in entry.replaceable_in)
     if not entry.used_by and not entry.replaceable_in:
         parts.append(UNUSED_TARGET)
     if entry.declared_at:

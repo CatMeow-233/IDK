@@ -28,17 +28,18 @@ Lean C 把所有產物分成三類：
 互動式 `leanc spec approve`（未加 `--yes`）在確認提示前顯示審查畫面；`leanc spec review <spec>` 顯示同一畫面但不批准任何東西
 （列表完整或不適用時 exit 0，有已批准程式未能讀取時 exit 30）。畫面依連結層名稱（函式與物件的外部名稱；不含巨集、型別、檔案內區域名稱）列出兩類列：
 
-* 已批准程式（harness、原生驅動程式）使用、沒有任何已批准檔案定義、也不是函式庫名稱的名稱：只有可編輯程式碼（AI 撰寫的部分）能定義它們；
-* 原生驅動程式只做弱定義的名稱（`nm -P` 類型不是強定義 `T`、`D`、`B`、`R`，不是區域字母 `a b d g n p r s t`，也不是未定義的 `U`、`w`、`v`；
-  例如弱定義 `W`/`V`、common `C`/`c`、unique `u`、間接 `i`/`I`、未知字母）：連結時可編輯程式碼中的強定義會取代驅動程式自己的定義。
+* 已批准程式（harness、原生驅動程式）使用、連結進該程式的已批准檔案都沒有定義、也不是函式庫名稱的名稱：在該程式中只有可編輯程式碼（AI 撰寫的部分）能定義它們（依程式判斷，另一個已批准程式可能自己定義同一名稱）；
+* 原生驅動程式只以非強定義形式定義的名稱（`nm -P` 類型不是強定義 `T`、`D`、`B`、`R`，不是區域字母 `a b d g n p r s t`，也不是未定義的 `U`、`w`、`v`；
+  例如弱定義 `W`/`V`、common `C`/`c`、unique `u`、間接 `i`/`I`、絕對 `A`、未知字母）：連結時可編輯程式碼中的強定義可能取代驅動程式自己的定義（弱定義、common），也可能與之衝突。
 
 目標函式總是第一列。已批准程式從這些名稱得到的，就是可編輯程式碼定義的內容：harness 或驅動程式若拿目標函式與其中一個名稱比較，可能比較的是可編輯程式碼與可編輯程式碼。
 
 * 只用於顯示：不阻止批准，不改變批准紀錄、帳本或 `spec approve` 的 JSON，也不改變任何驗證結果。
 * 只讀已批准的內容：在暫存目錄（`/tmp/leanc-review-*`，結束後刪除）建立快照，只複製受保護檔；每個可編輯路徑（`sources.editable`、`lean.proofs`）放一個佔位檔，
-  第一行是 `#error leanc-spec-review-editable-file <path>`。專案的可編輯檔從不被開啟或 stat，因此其內容、是否存在、類型和大小都不影響列表與執行時間。
-  已批准程式若包含可編輯檔（包括經由 `__has_include` 或包含搜尋順序），會在佔位檔上失敗，顯示為 `NOT READ`（includes the editable file ...）；
-  以 `#include` 以外的方式讀取檔案（例如內嵌組合語言的 `.incbin`）不會被發現。
+  第一行是 `#error leanc-spec-review-editable-file <path>`，第二行是 `.error "leanc-spec-review-editable-file <path>"`。專案的可編輯檔從不被開啟或 stat，因此其內容、是否存在、類型和大小都不影響列表與執行時間。
+  已批准程式若包含可編輯檔（包括經由 `__has_include`、包含搜尋順序或內嵌組合語言的組譯器 `.include`），會在佔位檔上失敗，顯示為 `NOT READ`（includes the editable file ...）；
+  以 `#include` 和組譯器 `.include` 以外的方式讀取檔案（例如內嵌組合語言的 `.incbin`）不會被發現。
+  明確 COMDAT 群組（組合語言 `.section` 加 `comdat`）中的驅動程式定義讀作強定義，不會列出，儘管同一群組中的可編輯定義可以取代它。
 * harness 以 `cbmc --show-symbol-table` 讀取（harness 的暫定定義如 `int g;` 算作 harness 自己的定義，不列出；可編輯程式碼也定義它時 cbmc 關卡為 `ERROR`），
   原生驅動程式以 `clang -c`（sanitizer 建置的選項）與 `nm -P` 讀取；只編譯與檢視，不執行專案的任何程式。函式庫名稱的分類與完整性關卡相同（`leanc/rules/c_symbols.py`），只是事實只來自已讀取的已批准程式。
 * 不論 `spec.gates` 如何，每個指定的程式都會被讀取；`spec.gates` 中沒有關卡使用的程式（harness：cbmc；測試驅動程式：sanitizer；Lean 向量驅動程式：lean）為 `NOT READ` 時，原因會說明。

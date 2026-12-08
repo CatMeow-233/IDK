@@ -64,6 +64,7 @@ SNAPSHOT_FAILED = "the approved files could not be copied for reading"
 PLACEHOLDER_FAILED = "the placeholders for the editable files could not be written"
 CLASSIFIER_FAILED = "the library names could not be collected, so no name can be classified"
 BUDGET_USED = "the review's time budget of {budget:g} s was used up before this was read"
+LIBRARY_BUDGET_USED = "the review's time budget of {budget:g} s was used up before the library names were collected"
 EDITABLE_CONSEQUENCE = "what it takes from that file is editable code, so its names cannot be listed"
 ANNOUNCEMENT = "Reading the approved programs (compile and inspect only, nothing is run); this takes at most {budget:g} s."
 
@@ -88,7 +89,7 @@ def harness_label(rel: str) -> str:
 
 
 def editable_placeholder(rel: str) -> str:
-    return f"#error {PLACEHOLDER_MARKER} {rel}\n"
+    return f'#error {PLACEHOLDER_MARKER} {rel}\n.error "{PLACEHOLDER_MARKER} {rel}"\n'
 
 
 def _included_editable(output: str, editable: Iterable[str]) -> list[str]:
@@ -179,6 +180,9 @@ class _ReviewContext(BackendContext):
 
     def budget_used(self) -> str:
         return BUDGET_USED.format(budget=self.budget_s)
+
+    def library_budget_used(self) -> str:
+        return LIBRARY_BUDGET_USED.format(budget=self.budget_s)
 
     def run(self, argv: list[str], *, limits: Limits, **options) -> ProcResult:
         remaining = self.remaining()
@@ -274,7 +278,7 @@ class _Reader:
 
     def library(self, programs: list[_Program], readings: list[ProgramReading]) -> Mapping[str, str] | str:
         if self.ctx.remaining() <= 0:
-            return self.ctx.budget_used()
+            return f"{CLASSIFIER_FAILED}: {self.ctx.library_budget_used()}"
         first_included = self.start_step()
         read_files = frozenset(program.rel for program, reading in zip(programs, readings) if reading.read)
         collection = collect_approved_library_facts(
@@ -284,8 +288,10 @@ class _Reader:
             included = self.included_since(first_included)
             if included is not None:
                 return f"{CLASSIFIER_FAILED}: an approved program {_includes_editable(included)}"
+            if self.ctx.budget_hit:
+                return f"{CLASSIFIER_FAILED}: {self.ctx.library_budget_used()}"
             problems = [*collection.timeouts, *collection.problems][:MAX_LISTED_PROBLEMS]
-            return f"{CLASSIFIER_FAILED}: {self.failure('; '.join(problems) or 'incomplete facts', first_included)}"
+            return f"{CLASSIFIER_FAILED}: {'; '.join(problems) or 'incomplete facts'}"
         return library_reasons(
             {},
             collection.trusted.get(TrustedFile.HARNESS, frozenset()),

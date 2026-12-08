@@ -31,9 +31,18 @@ from review_support import (
 
 from leanc.backends import approved_programs
 from leanc.backends.approved_programs import ReviewLimits, approved_program_definitions, stripped_spec
+from leanc.backends.c_interface import InterfaceCollection
 from leanc.backends.native_definitions import driver_symbols
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.workspace import Workspace
+from leanc.rules.editable_definitions import (
+    REPLACEABLE,
+    REVIEW_STEP_CAP_S,
+    ProgramReading,
+    ProgramTool,
+    classified_definitions,
+    definitions_lines,
+)
 from leanc.rules.symbol_types import is_replaceable_definition
 from leanc.specs.approval import protected_file_hashes
 from leanc.specs.loader import load_spec
@@ -73,6 +82,10 @@ TENTATIVE_HARNESS = OWN_ORACLE_HARNESS.replace(
 HELPER_EDITABLE = (("editable: [src/crc.c]", "editable: [src/crc.c, src/helper.c]"),)
 COMPILE_ONLY_GATES = (("gates: [compile, sanitizer, cbmc]", "gates: [compile]"),)
 FAKE_LATER_S = 1_000_000.0
+STRONG_ORACLE_DRIVER = WEAK_ORACLE_DRIVER.replace("__attribute__((weak)) ", "")
+ASM_INCLUDE_DRIVER = DRIVER_TEXT.replace('#include "crc.h"\n', '#include "crc.h"\n__asm__(".include \\"src/crc.c\\"");\n')
+LONG_VERIFY_TIMEOUT = (("timeout_s: 120", "timeout_s: 600"),)
+OLD_OVERSTRONG_CLAIMS = ("that no approved file defines", "so only the editable code can define them", "that definition replaces")
 
 
 def _review_subprocess(spec: Path) -> tuple[int, dict]:
@@ -124,7 +137,7 @@ def test_weak_driver_definition_is_replaceable(capsys, tmp_path):
     assert entry(definitions, ORACLE)["used_by"] == [] and entry(definitions, ORACLE)["replaceable_in"] == [DRIVER_LABEL]
     assert program(definitions, DRIVER_LABEL)["replaceable"] == [ORACLE]
     rc, text, _ = review(capsys, project)
-    assert f"  - {ORACLE}; {DRIVER_LABEL} defines it weakly (weak, common or similar): if the editable code defines it" in text
+    assert f"  - {ORACLE}; {DRIVER_LABEL} {REPLACEABLE}" in text
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -244,7 +257,7 @@ def test_used_budget_leaves_the_remaining_programs_not_read(monkeypatch, tmp_pat
     monkeypatch.setattr(approved_programs._Reader, "harness", harness_then_late)
     definitions = approved_program_definitions(spec, project.root, shown, VerifyOptions(), ReviewLimits(clock=clock))
     used = approved_programs.BUDGET_USED.format(budget=approved_programs.REVIEW_BUDGET_S)
-    assert [(view.read, view.reason) for view in definitions.programs] == [(False, used), (False, used)]
+    assert [(view.read, view.reason) for view in definitions.programs] == [(False, _library_budget_reason()), (False, used)]
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -302,3 +315,111 @@ def test_interactive_approve_announces_the_reading(capsys, monkeypatch, tmp_path
     assert rc == 0 and isinstance(data, dict) and err == ""
     assert names(data["editable_definitions"]) == [TARGET, ORACLE]
     assert HARNESS in data["protected_files"] and DRIVER in data["protected_files"]
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_name_another_approved_program_defines_is_listed_per_program(capsys, tmp_path):
+    project = write_project(tmp_path / "p", driver=STRONG_ORACLE_DRIVER)
+    rc, definitions = review_json(capsys, project)
+    assert rc == 0 and definitions["complete"] is True and names(definitions) == [TARGET, ORACLE]
+    assert entry(definitions, ORACLE)["used_by"] == [HARNESS_LABEL] and entry(definitions, ORACLE)["replaceable_in"] == []
+    rc, text, _ = review(capsys, project)
+    assert "no approved file linked into that program defines" in text and "in that program only" in text
+    assert not any(claim in text for claim in OLD_OVERSTRONG_CLAIMS)
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_driver_assembler_include_of_an_editable_file_is_not_read(capsys, tmp_path):
+    project = write_project(tmp_path / "p", harness=OWN_ORACLE_HARNESS, driver=ASM_INCLUDE_DRIVER)
+    rc, definitions = review_json(capsys, project)
+    assert rc == TOOL_ERROR_EXIT and definitions["complete"] is False
+    assert program(definitions, DRIVER_LABEL)["reason"] == (
+        f"includes the editable file {SOURCE}: {approved_programs.EDITABLE_CONSEQUENCE}"
+    )
+    assert program(definitions, HARNESS_LABEL)["read"] is True
+
+
+def test_replaceable_row_says_replace_or_clash():
+    reading = ProgramReading(DRIVER_LABEL, ProgramTool.NATIVE, frozenset({TARGET}), replaceable=frozenset({ORACLE}))
+    text = "\n".join(definitions_lines(classified_definitions(TARGET, [reading], {}, {})))
+    assert f"  - {ORACLE}; {DRIVER_LABEL} {REPLACEABLE}" in text
+    assert "may replace the driver's own or clash with it" in text and "unique, indirect, absolute" in text
+    assert not any(claim in text for claim in OLD_OVERSTRONG_CLAIMS)
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_harness_steps_use_the_review_step_cap_not_the_verify_timeout(monkeypatch, tmp_path):
+    project = write_project(tmp_path / "p", spec_edits=LONG_VERIFY_TIMEOUT)
+    spec = load_spec(project.spec)
+    assert spec.verification is not None and spec.verification.timeout_s > REVIEW_STEP_CAP_S
+    shown = protected_file_hashes(spec, Workspace(project.root))
+    original = BackendContext.run
+    seen = []
+
+    def recording_run(self, argv, *, limits, **kwargs):
+        seen.append((Path(argv[0]).name, limits.timeout_s))
+        return original(self, argv, limits=limits, **kwargs)
+
+    monkeypatch.setattr(BackendContext, "run", recording_run)
+    definitions = approved_program_definitions(spec, project.root, shown, VerifyOptions())
+    assert definitions.complete
+    cbmc_steps = [timeout for tool, timeout in seen if tool.startswith("cbmc")]
+    assert cbmc_steps and max(timeout for _, timeout in seen) <= REVIEW_STEP_CAP_S
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_hash_check_runs_after_the_placeholders_are_written(monkeypatch, tmp_path):
+    project = write_project(tmp_path / "p")
+    spec = load_spec(project.spec)
+    shown = protected_file_hashes(spec, Workspace(project.root))
+    write_placeholders = approved_programs._write_placeholders
+
+    def placeholders_over_a_protected_file(spec, snapshot):
+        write_placeholders(spec, snapshot)
+        (snapshot / HARNESS).write_text("int clobbered;\n", encoding="utf-8")
+
+    monkeypatch.setattr(approved_programs, "_write_placeholders", placeholders_over_a_protected_file)
+    definitions = approved_program_definitions(spec, project.root, shown, VerifyOptions())
+    assert definitions.programs and all(not view.read for view in definitions.programs)
+    assert all(view.reason.startswith(f"{HARNESS} changed while it was read") for view in definitions.programs)
+
+
+def _library_budget_reason() -> str:
+    used = approved_programs.LIBRARY_BUDGET_USED.format(budget=approved_programs.REVIEW_BUDGET_S)
+    return f"{approved_programs.CLASSIFIER_FAILED}: {used}"
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_budget_used_after_every_program_was_read_names_the_library_step(monkeypatch, tmp_path):
+    project = write_project(tmp_path / "p")
+    spec = load_spec(project.spec)
+    shown = protected_file_hashes(spec, Workspace(project.root))
+    clock = _FakeClock()
+    driver = approved_programs._Reader.driver
+
+    def driver_then_late(reader, program):
+        found = driver(reader, program)
+        clock.now = FAKE_LATER_S
+        return found
+
+    monkeypatch.setattr(approved_programs._Reader, "driver", driver_then_late)
+    definitions = approved_program_definitions(spec, project.root, shown, VerifyOptions(), ReviewLimits(clock=clock))
+    assert [(view.read, view.reason) for view in definitions.programs] == [(False, _library_budget_reason())] * 2
+    assert not any("before this was read" in view.reason for view in definitions.programs)
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_library_step_cut_by_the_budget_names_the_library_step(monkeypatch, tmp_path):
+    project = write_project(tmp_path / "p")
+    spec = load_spec(project.spec)
+    shown = protected_file_hashes(spec, Workspace(project.root))
+
+    def collection_cut_by_the_budget(ctx, *args):
+        ctx.budget_hit = True
+        collection = InterfaceCollection(expected_units=())
+        collection.timeouts.append("clang -E timed out")
+        return collection
+
+    monkeypatch.setattr(approved_programs, "collect_approved_library_facts", collection_cut_by_the_budget)
+    definitions = approved_program_definitions(spec, project.root, shown, VerifyOptions())
+    assert [(view.read, view.reason) for view in definitions.programs] == [(False, _library_budget_reason())] * 2
