@@ -85,6 +85,11 @@ def test_target_comes_first_even_when_no_program_needs_it():
     assert any("no approved program that was read uses it" in line for line in definitions_lines(definitions))
 
 
+def test_target_used_by_comes_from_the_needs_even_for_a_library_name():
+    definitions = classified_definitions(TARGET, _readings({TARGET}), {TARGET: "a library name"}, {})
+    assert definitions.names[0].used_by == (HARNESS_LABEL,)
+
+
 def test_unread_keeps_the_reason_a_program_already_has():
     failed = ProgramReading(DRIVER_LABEL, ProgramTool.NATIVE, None, "nm missing")
     readings = unread([*_readings({TARGET}), failed], "classifier failed")
@@ -176,7 +181,10 @@ def test_reserved_library_and_runtime_names_are_never_listed(capsys, tmp_path):
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
-def test_harness_that_includes_an_editable_file_is_not_read(capsys, tmp_path):
+def test_harness_that_includes_an_editable_file_is_not_read(capsys, monkeypatch, tmp_path):
+    temporary = tmp_path / "tmp"
+    temporary.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
     project = write_project(tmp_path / "p", harness=EDITABLE_INCLUDING_HARNESS)
     rc, definitions = review_json(capsys, project)
     assert rc == TOOL_ERROR_EXIT and definitions["complete"] is False
@@ -185,6 +193,7 @@ def test_harness_that_includes_an_editable_file_is_not_read(capsys, tmp_path):
     rc, text, _ = review(capsys, project)
     assert rc == TOOL_ERROR_EXIT
     assert f"NOT READ: {HARNESS_LABEL}" in text and "the list may be missing names" in text
+    assert list(temporary.iterdir()) == []
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")

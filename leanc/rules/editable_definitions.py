@@ -113,11 +113,14 @@ def _view(reading: ProgramReading, library: Mapping[str, str]) -> ProgramView:
 def classified_definitions(
     target: str, readings: Iterable[ProgramReading], library: Mapping[str, str], declared_at: Mapping[str, str]
 ) -> EditableDefinitions:
+    readings = list(readings)
     views = tuple(_view(reading, library) for reading in readings)
     names = sorted({name for view in views for name in view.names} - {target})
-    entries = [
-        EditableName(name, name == target, tuple(view.label for view in views if name in view.names), declared_at.get(name))
-        for name in [target, *names]
+    target_users = tuple(reading.label for reading in readings if target in (reading.needed or ()))
+    entries = [EditableName(target, True, target_users, declared_at.get(target))]
+    entries += [
+        EditableName(name, False, tuple(view.label for view in views if name in view.names), declared_at.get(name))
+        for name in names
     ]
     return EditableDefinitions(target, views, tuple(entries))
 
