@@ -36,7 +36,6 @@ from leanc.backends.native_definitions import driver_symbols
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.workspace import Workspace
 from leanc.rules.editable_definitions import (
-    REPLACEABLE,
     REVIEW_STEP_CAP_S,
     ProgramReading,
     ProgramTool,
@@ -85,6 +84,20 @@ FAKE_LATER_S = 1_000_000.0
 STRONG_ORACLE_DRIVER = WEAK_ORACLE_DRIVER.replace("__attribute__((weak)) ", "")
 ASM_INCLUDE_DRIVER = DRIVER_TEXT.replace('#include "crc.h"\n', '#include "crc.h"\n__asm__(".include \\"src/crc.c\\"");\n')
 LONG_VERIFY_TIMEOUT = (("timeout_s: 120", "timeout_s: 600"),)
+WEAK_ORACLE_ROW = (
+    f"  - {ORACLE}; {DRIVER_LABEL} defines it only in a non-strong form (weak, common, unique, indirect, absolute or "
+    "another kind): a definition in the editable code may replace the driver's own or clash with it"
+)
+HEADER_ORACLE = "ref_sum"
+HEADER_ORACLE_DEFINITION = (
+    f"unsigned long {HEADER_ORACLE}(const unsigned char *b) {{ return (unsigned long)b[0] + b[1]; }}\n"
+)
+HEADER_ORACLE_HARNESS = OWN_ORACLE_HARNESS.replace("assert(r == oracle(b));", f"assert(r == {HEADER_ORACLE}(b));")
+HARNESS_FILE_ORACLE_HARNESS = HEADER_ORACLE_HARNESS.replace("int main(void)\n", HEADER_ORACLE_DEFINITION + "int main(void)\n")
+HEADER_ORACLE_ROW = (
+    f"  - {HEADER_ORACLE}; {HARNESS_LABEL} defines it in a file other than the harness file itself: the editable code "
+    "can compile the same definition, and CBMC keeps one body for both; declared at include/crc.h:5"
+)
 OLD_OVERSTRONG_CLAIMS = ("that no approved file defines", "so only the editable code can define them", "that definition replaces")
 
 
@@ -137,7 +150,7 @@ def test_weak_driver_definition_is_replaceable(capsys, tmp_path):
     assert entry(definitions, ORACLE)["used_by"] == [] and entry(definitions, ORACLE)["replaceable_in"] == [DRIVER_LABEL]
     assert program(definitions, DRIVER_LABEL)["replaceable"] == [ORACLE]
     rc, text, _ = review(capsys, project)
-    assert f"  - {ORACLE}; {DRIVER_LABEL} {REPLACEABLE}" in text
+    assert WEAK_ORACLE_ROW in text.splitlines()
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -212,6 +225,23 @@ def test_harness_tentative_definition_is_the_harness_own(capsys, tmp_path):
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_harness_definition_from_a_protected_header_is_replaceable(capsys, tmp_path):
+    project = write_project(tmp_path / "p", harness=HEADER_ORACLE_HARNESS, header_extra=HEADER_ORACLE_DEFINITION)
+    rc, definitions = review_json(capsys, project)
+    assert rc == 0 and definitions["complete"] is True and names(definitions) == [TARGET, HEADER_ORACLE]
+    listed = entry(definitions, HEADER_ORACLE)
+    assert listed["used_by"] == [] and listed["replaceable_in"] == [HARNESS_LABEL]
+    assert program(definitions, HARNESS_LABEL)["replaceable"] == [HEADER_ORACLE]
+    assert program(definitions, DRIVER_LABEL)["replaceable"] == []
+    rc, text, _ = review(capsys, project)
+    assert HEADER_ORACLE_ROW in text.splitlines()
+    own = write_project(tmp_path / "q", harness=HARNESS_FILE_ORACLE_HARNESS, driver=None)
+    rc, definitions = review_json(capsys, own)
+    assert rc == 0 and names(definitions) == [TARGET]
+    assert program(definitions, HARNESS_LABEL)["replaceable"] == []
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("kind", ["fifo", "oversized", "directory"])
 @pytest.mark.parametrize("rel", [LEAN_PROOF, LEAN_SOURCE])
 def test_unusable_editable_path_does_not_change_the_list(tmp_path, kind, rel):
@@ -249,8 +279,8 @@ def test_used_budget_leaves_the_remaining_programs_not_read(monkeypatch, tmp_pat
     clock = _FakeClock()
     harness = approved_programs._Reader.harness
 
-    def harness_then_late(reader):
-        found = harness(reader)
+    def harness_then_late(reader, program):
+        found = harness(reader, program)
         clock.now = FAKE_LATER_S
         return found
 
@@ -342,7 +372,7 @@ def test_driver_assembler_include_of_an_editable_file_is_not_read(capsys, tmp_pa
 def test_replaceable_row_says_replace_or_clash():
     reading = ProgramReading(DRIVER_LABEL, ProgramTool.NATIVE, frozenset({TARGET}), replaceable=frozenset({ORACLE}))
     text = "\n".join(definitions_lines(classified_definitions(TARGET, [reading], {}, {})))
-    assert f"  - {ORACLE}; {DRIVER_LABEL} {REPLACEABLE}" in text
+    assert WEAK_ORACLE_ROW in text.splitlines()
     assert "may replace the driver's own or clash with it" in text and "unique, indirect, absolute" in text
     assert not any(claim in text for claim in OLD_OVERSTRONG_CLAIMS)
 

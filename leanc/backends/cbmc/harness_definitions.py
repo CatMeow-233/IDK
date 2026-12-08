@@ -12,6 +12,7 @@ from leanc.toolchain.context import BackendContext
 __all__ = [
     "HARNESS_DEFINITION_RULE_ID",
     "cbmc_symbol_table",
+    "external_definitions",
     "harness_definition_problem",
     "harness_symbol_table",
     "shadowed_harness_definitions",
@@ -29,7 +30,7 @@ SHADOWED_CONSEQUENCE = (
 )
 
 
-def _definitions(table: SymbolTable) -> dict[str, Symbol]:
+def external_definitions(table: SymbolTable) -> dict[str, Symbol]:
     return {
         symbol.name: symbol
         for symbol in table.values()
@@ -38,8 +39,8 @@ def _definitions(table: SymbolTable) -> dict[str, Symbol]:
 
 
 def shadowed_harness_definitions(harness: SymbolTable, editable: SymbolTable) -> list[str]:
-    harness_defined = _definitions(harness)
-    editable_defined = _definitions(editable)
+    harness_defined = external_definitions(harness)
+    editable_defined = external_definitions(editable)
     shadowed = []
     for name in sorted(harness_defined.keys() & editable_defined.keys()):
         in_harness, in_editable = harness_defined[name], editable_defined[name]

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from leanc.backends.c_interface import TrustedFile, collect_approved_library_facts
 from leanc.backends.cbmc.execution import ToolProblem, auxiliary_run_problem, cbmc_limits
-from leanc.backends.cbmc.harness_definitions import harness_symbol_table
+from leanc.backends.cbmc.harness_definitions import external_definitions, harness_symbol_table
 from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.native_definitions import (
     READABLE_OBJECT_FORMATS,
@@ -158,6 +158,15 @@ def _where(file: str, line: str | None, snapshot: Path) -> str:
     return f"{file}:{line}" if line else file
 
 
+def _defined_outside_the_harness_file(table: SymbolTable, harness: str, snapshot: Path) -> frozenset[str]:
+    own = os.path.normpath(harness)
+    return frozenset(
+        name
+        for name, symbol in external_definitions(table).items()
+        if os.path.normpath(_where(str(symbol.file), None, snapshot)) != own
+    )
+
+
 def _declared_at(table: SymbolTable, snapshot: Path) -> dict[str, str]:
     return {
         name: _where(str(symbol.file), symbol.line, snapshot)
@@ -234,12 +243,12 @@ class _Reader:
         if not (self.ctx.snapshot_dir / program.rel).is_file():
             return ProgramReading(program.label, program.tool, None, f"{program.rel} is missing")
         first_included = self.start_step()
-        found = self.harness() if program.tool is ProgramTool.CBMC else self.driver(program)
+        found = self.harness(program) if program.tool is ProgramTool.CBMC else self.driver(program)
         if isinstance(found, str):
             return ProgramReading(program.label, program.tool, None, self.failure(found, first_included))
         return ProgramReading(program.label, program.tool, found.needed, replaceable=found.replaceable)
 
-    def harness(self) -> DriverSymbols | str:
+    def harness(self, program: _Program) -> DriverSymbols | str:
         if not self.ctx.tools.cbmc:
             return NO_CBMC
         limits = replace(cbmc_limits(self.ctx), timeout_s=self.limits.timeout_s)
@@ -247,7 +256,8 @@ class _Reader:
         if isinstance(table, ToolProblem):
             return _problem_text(table)
         self.declared_at = _declared_at(table, self.ctx.snapshot_dir)
-        return DriverSymbols(needed=_harness_needs(table), replaceable=frozenset())
+        shared = _defined_outside_the_harness_file(table, program.rel, self.ctx.snapshot_dir)
+        return DriverSymbols(needed=_harness_needs(table), replaceable=shared)
 
     def run(self, what: str, argv: list[str]) -> str | ToolProblem:
         proc = self.ctx.run(argv, limits=self.limits, cwd=self.ctx.snapshot_dir)

@@ -30,28 +30,36 @@ HEADING = (
     "Names the approved programs take from the editable code (functions and objects by link-level name; the "
     "editable code is the AI-written part), per program: names an approved program uses that no approved file "
     "linked into that program defines and that are no library name, so in that program only the editable code can "
-    "define them (another approved program may define the same name for itself), and names a native driver defines "
+    "define them (another approved program may define the same name for itself); names a native driver defines "
     "only in a non-strong form (weak, common, unique, indirect, absolute or another kind), so a definition in the "
-    "editable code may replace the driver's own or clash with it at link time:"
+    "editable code may replace the driver's own or clash with it at link time; and names the verification harness "
+    "defines in a file other than the harness file itself (as a rule a protected header), which the editable code "
+    "can compile too, so CBMC keeps one body for both:"
 )
 MEANING = (
-    "What this means: what the approved programs get from these names is what the editable code defines, so a check "
-    "that compares the target with one of them can compare editable code with editable code."
+    "What this means: what the approved programs get from these names is, or can be, what the editable code "
+    "defines, so a check that compares the target with one of them can compare editable code with editable code."
 )
 LIMITS = (
     "Limits:",
     "link-level names only (no macros, types or file-local names); names that only the editable code itself uses "
     "are not listed",
-    "the editable files are never read: each is replaced by a placeholder that fails any #include and any assembler "
-    ".include of it, so an approved program that includes an editable file is NOT READ; other ways to read a file "
-    "(such as .incbin in inline assembly) are not detected",
+    "a complete list means every named program was read by these rules, not that no other route exists",
+    "Lean C does not open the editable files: each is replaced by a placeholder that fails a #include of it (and, as "
+    "best effort, a plain assembler .include), so an approved program that includes an editable file is NOT READ; "
+    "inline assembly in an approved program can still read a file unnoticed (.incbin, assembler macros)",
+    "the tools read a copy inside the sandbox; without a working sandbox (no bwrap) an approved file that includes "
+    "a path outside the copy, such as an absolute path into the project, is read from there, and what that file "
+    "declares counts as library names",
+    "linker inputs named in compile.flags (a -T linker script, -L and -l libraries) are not read: a listed name may "
+    "come from such a library when the editable code does not define it, and a linker script can bind a name a "
+    "driver defines strongly to another definition",
     "a driver definition in an explicit COMDAT group (assembly .section with comdat) reads as a strong definition and "
     "is not listed, although an editable definition in the same group can replace it",
+    "a definition in the harness file itself (also a tentative one, int g;) counts as the harness's own and is not "
+    "listed: the cbmc gate stops with ERROR when the editable code defines the name at another location",
     "every named program is read whatever spec.gates says",
-    "a tentative definition in the harness (int g;) counts as the harness's own definition and is not listed (the "
-    "cbmc gate stops with ERROR when the editable code also defines it)",
-    "with -l options in compile.flags a listed name may come from that library natively when the editable code "
-    "does not define it; library names are classified by Lean C's pinned lists",
+    "library names are classified by Lean C's pinned lists",
     "Mach-O objects: weak and common definitions are read from nm -m text by the same rules; this is not tested on "
     "macOS",
     f"each tool step stops after {REVIEW_STEP_CAP_S} s and the whole reading after {REVIEW_BUDGET_S} s, whatever "
@@ -62,9 +70,13 @@ NO_PROGRAM = "No approved program to read (no verification harness, no test driv
 MAY_MISS = "the list may be missing names"
 TARGET_MARK = "the target"
 UNUSED_TARGET = "no approved program that was read uses it"
-REPLACEABLE = (
+REPLACEABLE_IN_DRIVER = (
     "defines it only in a non-strong form (weak, common, unique, indirect, absolute or another kind): a definition in "
     "the editable code may replace the driver's own or clash with it"
+)
+REPLACEABLE_IN_HARNESS = (
+    "defines it in a file other than the harness file itself: the editable code can compile the same definition, and "
+    "CBMC keeps one body for both"
 )
 INDENT = "  "
 LIMIT_BULLET = INDENT + "- "
@@ -73,6 +85,9 @@ LIMIT_BULLET = INDENT + "- "
 class ProgramTool(Enum):
     CBMC = "cbmc --show-symbol-table"
     NATIVE = "clang -c and nm"
+
+
+REPLACEABLE = {ProgramTool.CBMC: REPLACEABLE_IN_HARNESS, ProgramTool.NATIVE: REPLACEABLE_IN_DRIVER}
 
 
 @dataclass(frozen=True)
@@ -170,11 +185,11 @@ def not_computed_definitions(target: str, reason: str) -> EditableDefinitions:
     return EditableDefinitions(target, (), (EditableName(target, True, (), None),), reason)
 
 
-def _row(entry: EditableName) -> str:
+def _row(entry: EditableName, tools: Mapping[str, ProgramTool]) -> str:
     parts = [entry.name + (f" ({TARGET_MARK})" if entry.is_target else "")]
     if entry.used_by:
         parts.append("used by " + ", ".join(entry.used_by))
-    parts.extend(f"{label} {REPLACEABLE}" for label in entry.replaceable_in)
+    parts.extend(f"{label} {REPLACEABLE[tools[label]]}" for label in entry.replaceable_in)
     if not entry.used_by and not entry.replaceable_in:
         parts.append(UNUSED_TARGET)
     if entry.declared_at:
@@ -200,7 +215,9 @@ def _limit_lines() -> list[str]:
 def definitions_lines(definitions: EditableDefinitions) -> list[str]:
     if definitions.not_computed is not None:
         return [f"Names the approved programs take from the editable code: {definitions.not_computed}."]
-    return [HEADING, *(_row(entry) for entry in definitions.names), MEANING, *_program_lines(definitions), *_limit_lines()]
+    tools = {view.label: view.tool for view in definitions.programs}
+    rows = [_row(entry, tools) for entry in definitions.names]
+    return [HEADING, *rows, MEANING, *_program_lines(definitions), *_limit_lines()]
 
 
 def definitions_json(definitions: EditableDefinitions) -> dict[str, Any]:
