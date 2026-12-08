@@ -41,6 +41,7 @@ from leanc.rules.editable_definitions import (
     ProgramTool,
     classified_definitions,
     definitions_lines,
+    unread,
 )
 from leanc.specs.approval import LEDGER_FILE, approvals_dir, check_approval, leanc_home, protected_file_hashes
 from leanc.specs.loader import load_spec
@@ -82,6 +83,12 @@ def test_target_comes_first_even_when_no_program_needs_it():
     definitions = classified_definitions(TARGET, _readings(set()), {}, {})
     assert [(e.name, e.used_by) for e in definitions.names] == [(TARGET, ())]
     assert any("no approved program that was read uses it" in line for line in definitions_lines(definitions))
+
+
+def test_unread_keeps_the_reason_a_program_already_has():
+    failed = ProgramReading(DRIVER_LABEL, ProgramTool.NATIVE, None, "nm missing")
+    readings = unread([*_readings({TARGET}), failed], "classifier failed")
+    assert [r.reason for r in readings] == ["classifier failed", "nm missing"]
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")

@@ -93,7 +93,7 @@ class EditableDefinitions:
 
 
 def unread(readings: Iterable[ProgramReading], reason: str) -> list[ProgramReading]:
-    return [replace(reading, needed=None, reason=reason) for reading in readings]
+    return [replace(reading, needed=None, reason=reading.reason or reason) for reading in readings]
 
 
 def definable_needed_names(readings: Iterable[ProgramReading]) -> frozenset[str]:

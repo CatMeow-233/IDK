@@ -82,7 +82,7 @@ def _approved_only(spec: Spec) -> Spec:
 
 
 def _remove_editable(spec: Spec, snapshot: Path) -> None:
-    for rel in spec.sources.editable:
+    for rel in spec.editable_paths():
         (snapshot / rel).unlink(missing_ok=True)
 
 
@@ -195,18 +195,22 @@ class _Reader:
         )
 
 
+def _unread_all(spec: Spec, reason: str) -> EditableDefinitions:
+    placeholders = [ProgramReading(p.label, p.tool, None) for p in _programs(spec)]
+    return classified_definitions(spec.target.function, unread(placeholders, reason), {}, {})
+
+
 def _read_all(spec: Spec, root: Path, shown_hashes: Mapping[str, str], options: VerifyOptions, run_dir: Path) -> EditableDefinitions:
     target = spec.target.function
     programs = _programs(spec)
-    placeholders = [ProgramReading(p.label, p.tool, None) for p in programs]
     try:
         ctx = make_context(_approved_only(spec), root, run_dir, options)
     except (WorkspaceError, OSError) as exc:
-        return classified_definitions(target, unread(placeholders, f"{SNAPSHOT_FAILED} ({exc})"), {}, {})
+        return _unread_all(spec, f"{SNAPSHOT_FAILED} ({exc})")
     _remove_editable(spec, ctx.snapshot_dir)
     changed = _changed_file(ctx.snapshot_dir, shown_hashes)
     if changed is not None:
-        return classified_definitions(target, unread(placeholders, f"{changed} changed while it was read; run again"), {}, {})
+        return _unread_all(spec, f"{changed} changed while it was read; run again")
     reader = _Reader(ctx)
     readings = [reader.read(program) for program in programs]
     if not any(reading.read for reading in readings):
@@ -224,5 +228,9 @@ def approved_program_definitions(
         return not_computed_definitions(spec.target.function, CPP_NOT_COMPUTED)
     if not _programs(spec):
         return classified_definitions(spec.target.function, [], {}, {})
-    with tempfile.TemporaryDirectory(prefix=THROWAWAY_PREFIX) as throwaway:
-        return _read_all(spec, root, shown_hashes, options, Path(throwaway) / RUN_SUBDIR)
+    try:
+        throwaway = tempfile.TemporaryDirectory(prefix=THROWAWAY_PREFIX)
+    except OSError as exc:
+        return _unread_all(spec, f"{SNAPSHOT_FAILED} ({exc})")
+    with throwaway as directory:
+        return _read_all(spec, root, shown_hashes, options, Path(directory) / RUN_SUBDIR)
