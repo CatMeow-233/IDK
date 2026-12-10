@@ -1,0 +1,44 @@
+leanc_spec: 1
+spec_id: eq-nocase
+version: 1
+title: Bounded ASCII case-insensitive equality
+requirement: |
+  Return 1 when the first len bytes of x and y are equal ignoring ASCII case (stopping at a NUL), else 0.
+language: {name: c, standard: c17}
+target:
+  function: lead_digits
+  signature: "size_t lead_digits(const char *s)"
+  params:
+    - {name: s, type: "const char *", description: "NUL-terminated string"}
+  returns:
+    type: size_t
+    description: "number of leading ASCII digits"
+contract:
+  preconditions:
+    - {id: PRE1, text: "s is NUL-terminated"}
+  postconditions:
+    - {id: POST1, text: "result == strspn(s, \"0123456789\")"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds read", checks: [bounds, pointer]}
+sources:
+  editable: [src/nocase.c]
+  headers: [include/nocase.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic, -ffreestanding]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_nocase.c
+  cases:
+    - {name: eq, args: [eq]}
+    - {name: ne, args: [ne]}
+    - {name: short, args: [short]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/nocase_harness.c
+  checks: [unsigned-overflow]
+  unwind: 5
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

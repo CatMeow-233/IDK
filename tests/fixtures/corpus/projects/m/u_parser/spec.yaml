@@ -1,0 +1,47 @@
+leanc_spec: 1
+spec_id: u-parser
+version: 1
+title: u_parser
+requirement: |
+  Implement parse_uint as declared in the header.
+language: {name: c, standard: c17}
+target:
+  function: parse_uint
+  signature: "int parse_uint(const char *s, size_t len, unsigned *out)"
+  params:
+    - {name: s, type: "const char *", description: "s"}
+    - {name: len, type: "size_t", description: "len"}
+    - {name: out, type: "unsigned *", description: "out"}
+  returns:
+    type: int
+    description: "see header"
+contract:
+  preconditions:
+    - {id: PRE1, text: "pointer arguments are valid"}
+  postconditions:
+    - {id: POST1, text: "result matches the reference model"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/parse.c]
+  headers: [include/parse.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_main.c
+  cases:
+    - {name: good, args: [good]}
+    - {name: bad, args: [bad]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/harness.c
+  checks: [unsigned-overflow]
+  unwind: 5
+  input_bounds:
+    - {name: n, note: "small"}
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

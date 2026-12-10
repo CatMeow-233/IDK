@@ -1,0 +1,42 @@
+leanc_spec: 1
+spec_id: low-bit
+version: 1
+title: Index of the lowest set bit
+requirement: |
+  Return the 1-based index of the least significant set bit of v, or 0 when v is 0 (same as ffs).
+language: {name: c, standard: c17}
+target:
+  function: low_bit
+  signature: "int low_bit(int v)"
+  params:
+    - {name: v, type: int, description: "any int"}
+  returns:
+    type: int
+    description: "1-based index of the lowest set bit, 0 if none"
+contract:
+  postconditions:
+    - {id: POST1, text: "result == ffs(v)"}
+  safety:
+    - {id: SAFE1, text: "no undefined shift", checks: [undefined-shift]}
+sources:
+  editable: [src/lowbit.c]
+  headers: [include/lowbit.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_lowbit.c
+  cases:
+    - {name: one, args: [one]}
+    - {name: eight, args: [eight]}
+    - {name: zero, args: [zero]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/lowbit_harness.c
+  checks: [signed-overflow]
+  unwind: 33
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

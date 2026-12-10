@@ -1,0 +1,48 @@
+leanc_spec: 1
+spec_id: eq-nocase
+version: 1
+title: Bounded ASCII case-insensitive equality
+requirement: |
+  Return 1 when the first len bytes of x and y are equal ignoring ASCII case (stopping at a NUL), else 0.
+language: {name: c, standard: c17}
+target:
+  function: eq_nocase
+  signature: "int eq_nocase(const char *x, const char *y, size_t len)"
+  params:
+    - {name: x, type: "const char *", description: "NUL-terminated string"}
+    - {name: y, type: "const char *", description: "NUL-terminated string"}
+    - {name: len, type: size_t, description: "maximum number of bytes compared"}
+  returns:
+    type: int
+    description: "1 if equal ignoring case, else 0"
+contract:
+  preconditions:
+    - {id: PRE1, text: "x and y are NUL-terminated"}
+  postconditions:
+    - {id: POST1, text: "result == (strncasecmp(x, y, len) == 0)"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds read", checks: [bounds, pointer]}
+sources:
+  editable: [src/nocase.c, src/ref.c]
+  headers: [include/nocase.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_nocase.c
+  cases:
+    - {name: eq, args: [eq]}
+    - {name: ne, args: [ne]}
+    - {name: short, args: [short]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/nocase_harness.c
+  checks: [unsigned-overflow]
+  unwind: 5
+  input_bounds:
+    - {name: len, note: "0..3"}
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

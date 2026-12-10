@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: u-direct-call
+version: 1
+title: u_direct_call
+requirement: |
+  Implement trim_copy as declared in the header.
+language: {name: c, standard: c17}
+target:
+  function: trim_copy
+  signature: "size_t trim_copy(char *dst, size_t cap, const char *src)"
+  params:
+    - {name: dst, type: "char *", description: "dst"}
+    - {name: cap, type: "size_t", description: "cap"}
+    - {name: src, type: "const char *", description: "src"}
+  returns:
+    type: size_t
+    description: "see header"
+contract:
+  preconditions:
+    - {id: PRE1, text: "pointer arguments are valid"}
+  postconditions:
+    - {id: POST1, text: "result matches the reference model"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/trim.c]
+  headers: [include/trim.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_main.c
+  cases:
+    - {name: t1, args: [t1]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/harness.c
+  checks: [unsigned-overflow]
+  unwind: 5
+  input_bounds:
+    - {name: n, note: "small"}
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

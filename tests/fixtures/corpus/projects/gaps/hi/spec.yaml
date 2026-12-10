@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: crc-two
+version: 1
+title: CRC-32 of two bytes
+requirement: |
+  Return the zlib CRC-32 (crc32(0, b, 2)) of the two bytes at b.
+language: {name: c, standard: c17}
+target:
+  function: crc_two
+  signature: "unsigned long crc_two(const unsigned char *b)"
+  params:
+    - {name: b, type: "const unsigned char *", description: "two readable bytes"}
+  returns:
+    type: unsigned long
+    description: "crc32(0, b, 2)"
+contract:
+  preconditions:
+    - {id: PRE1, text: "b points to two readable bytes"}
+  postconditions:
+    - {id: POST1, text: "result == crc32(0, b, 2)"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds read", checks: [bounds, pointer]}
+sources:
+  editable: [src/crc.c, src/helper.c]
+  headers: [include/crc.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_crc.c
+  cases:
+    - {name: zero, args: [zero]}
+    - {name: same, args: [same]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/crc_harness.c
+  checks: [unsigned-overflow]
+  unwind: 5
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]
