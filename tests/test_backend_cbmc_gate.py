@@ -53,10 +53,12 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         ["cbmc", "clang"] + ["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS + ["cbmc"]
     )
     assert ["--preprocess" in i.argv for i in res.invocations] == (
-        [True, False, *[True] * (DIVERGENCE_PREPROCESS_RUNS - 1), False, False] + [False] * IMPLICIT_INT_RUNS + [False]
+        [True, False, *[True] * (DIVERGENCE_PREPROCESS_RUNS - 1), False, *[False] * SYMBOL_TABLE_RUNS]
+        + [False] * IMPLICIT_INT_RUNS
+        + [False]
     )
     assert ["--show-symbol-table" in i.argv for i in res.invocations] == (
-        [False] * (DIVERGENCE_PREPROCESS_RUNS + 2) + [True] + [False] * IMPLICIT_INT_RUNS + [False]
+        [False] * (DIVERGENCE_PREPROCESS_RUNS + 2) + [True] * SYMBOL_TABLE_RUNS + [False] * IMPLICIT_INT_RUNS + [False]
     )
     assert all(i.exit_code is not None and i.stdout_path for i in res.invocations)
     assert res.invocations[0].sandbox == ctx.sandbox.kind

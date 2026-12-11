@@ -40,6 +40,7 @@ from leanc.backends.cbmc.execution import (
     tool_problem,
 )
 from leanc.backends.cbmc.harness import count_harness_assertions
+from leanc.backends.cbmc.harness_definitions import harness_definition_problem
 from leanc.backends.cbmc.implicit_int import ImplicitInt, check_implicit_int
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, cprover_declaration_problem, prepare_inputs
@@ -525,6 +526,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     declared = cprover_declaration_problem(ctx, gate.limits, inputs, gate.invocations)
     if declared is not None:
         return gate.stopped(declared)
+    shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
+    if shadowed is not None:
+        return gate.stopped(shadowed)
     implicit = check_implicit_int(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(implicit, ToolProblem):
         return gate.stopped(implicit)

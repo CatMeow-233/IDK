@@ -55,12 +55,12 @@ from leanc.lang.c_lexer import CSource
 from leanc.pipeline import doctor
 from leanc.rules.c_names import ALLOWED_IMPORTS
 from leanc.rules.c_rules import (
-    check_object_symbols,
     parse_macho_nm,
     parse_section_names,
     section_name_violations,
     strip_leading_underscore,
 )
+from leanc.rules.c_symbols import SymbolInterface, check_object_symbols
 from leanc.rules.predefined_macros import GCC_MISSING
 from leanc.rules.preprocessor import expanded_view, has_linemarker_for
 from leanc.rules.stack_checks import unbounded_stack_scan
@@ -281,9 +281,9 @@ def test_macho_symbol_normalization_and_platform_allowed_imports():
 
     spec = load_spec(SAFE_SPEC_PATH)
     ok_symbols = [("safe_array_get", "T"), ("__assert_rtn", "U"), ("_wassert", "U"), ("__error", "U"), ("_errno", "U")]
-    assert check_object_symbols(spec, "src/safe_array.c", ok_symbols, header_idents=set(), defined_elsewhere=set()) == []
+    assert check_object_symbols(spec, "src/safe_array.c", ok_symbols, interface=SymbolInterface(frozenset(), {}, frozenset()), defined_elsewhere=set()) == []
     bad = check_object_symbols(
-        spec, "src/safe_array.c", [("safe_array_get", "T"), ("system", "U")], header_idents=set(), defined_elsewhere=set()
+        spec, "src/safe_array.c", [("safe_array_get", "T"), ("system", "U")], interface=SymbolInterface(frozenset(), {}, frozenset()), defined_elsewhere=set()
     )
     assert [v.rule for v in bad] == ["DANGEROUS_IMPORT"]
 
