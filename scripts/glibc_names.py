@@ -9,7 +9,7 @@ import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from leanc.rules.c_names import RESERVED_IDENTIFIER_RE
+from leanc.lang.c_identifiers import RESERVED_IDENTIFIER_RE
 from scripts.glibc_exports import LIBRARIES, exports_description, scan_exports
 from leanc.toolchain.tools import find_clang, find_tool
 
