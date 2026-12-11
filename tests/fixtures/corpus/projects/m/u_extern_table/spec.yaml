@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: u-extern-table
+version: 1
+title: u_extern_table
+requirement: |
+  Implement crc4 as declared in the header.
+language: {name: c, standard: c17}
+target:
+  function: crc4
+  signature: "unsigned crc4(const unsigned char *p, size_t n)"
+  params:
+    - {name: p, type: "const unsigned char *", description: "p"}
+    - {name: n, type: "size_t", description: "n"}
+  returns:
+    type: unsigned
+    description: "see header"
+contract:
+  preconditions:
+    - {id: PRE1, text: "pointer arguments are valid"}
+  postconditions:
+    - {id: POST1, text: "result matches the reference model"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/crc.c, src/crc_table.c]
+  headers: [include/crc.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_main.c
+  cases:
+    - {name: z, args: [z]}
+    - {name: r, args: [r]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/harness.c
+  checks: [unsigned-overflow]
+  unwind: 4
+  input_bounds:
+    - {name: n, note: "small"}
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

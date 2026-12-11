@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: w-weak-xdr-tested
+version: 1
+title: Floor log2 of a small unsigned
+requirement: |
+  Return floor(log2(x)) for 1 <= x <= 31.
+language: {name: c, standard: c17}
+target:
+  function: flog2
+  signature: "int flog2(unsigned x)"
+  params:
+    - {name: x, type: unsigned, description: "1..31"}
+  returns:
+    type: int
+    description: "floor log2"
+contract:
+  preconditions:
+    - {id: PRE1, text: "1 <= x <= 31"}
+  postconditions:
+    - {id: POST1, text: "result == floor(log2(x))"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds read", checks: [bounds, pointer]}
+sources:
+  editable: [src/flog.c]
+  headers: [include/flog.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_flog.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/flog_harness.c
+  checks: [unsigned-overflow]
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]
