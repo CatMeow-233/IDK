@@ -62,7 +62,7 @@ def test_reason_values_are_the_d15_codes_plus_two():
     assert len(Reason) == len(D15_CODES) + len(CODES_ADDED_TO_D15)
 
 
-def test_recorded_counterexample_gives_gate_failed(tmp_path):
+def test_recorded_counterexample_gives_gate_failed(tmp_path, silent_gcc):
     stage = _replayed(tmp_path, "arr_get_off_by_one.verify.json")
     assert stage.outcome is Outcome.FAIL
     codes = _codes_of(stage)
@@ -70,7 +70,7 @@ def test_recorded_counterexample_gives_gate_failed(tmp_path):
     assert codes[0].detail == stage.summary
 
 
-def test_recorded_vacuous_run_gives_one_vacuous_harness_code_per_probe_failure(tmp_path):
+def test_recorded_vacuous_run_gives_one_vacuous_harness_code_per_probe_failure(tmp_path, silent_gcc):
     stage = _replayed(tmp_path, PASSING_VERIFY, "arr_get_contradictory.vacuity.json")
     assert stage.outcome is Outcome.INCONCLUSIVE
     codes = _codes_of(stage)
@@ -82,13 +82,13 @@ def test_recorded_vacuous_run_gives_one_vacuous_harness_code_per_probe_failure(t
     assert 'LEANC_REACH("after_call")' in codes[0].detail
 
 
-def test_recorded_parse_error_gives_tool_error(tmp_path):
+def test_recorded_parse_error_gives_tool_error(tmp_path, silent_gcc):
     stage = _replayed(tmp_path, "syntax_error.verify.json")
     assert stage.outcome is Outcome.ERROR
     assert _pairs(_codes_of(stage)) == [(Reason.TOOL_ERROR, CBMC)]
 
 
-def test_recorded_pass_gives_no_code(tmp_path):
+def test_recorded_pass_gives_no_code(tmp_path, silent_gcc):
     stage = _replayed(tmp_path, PASSING_VERIFY)
     assert stage.outcome is Outcome.PASS
     assert stage_reason_codes(stage) == []
