@@ -111,7 +111,8 @@ lean:                                      # Lean 4（可選；需要 lean 與 l
   timeout_s: 300
 ```
 
-Lean 關卡在沙箱中以 kernel 檢查證明（`Elab.async false`），以 `leanchecker` 重新 replay，且只接受
+Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import `Lean` 的獨立程式，以 `lean --run` 執行，用 `importModules`
+把編譯後的規格與證明模組當資料載入，不執行其中任何程式碼，證明檔無法改變 checker 的名稱解析），以 `leanchecker` 重新 replay，且只接受
 `propext`、`Classical.choice`、`Quot.sound` 三個公理；`sorry`、`native_decide`、自訂 axiom 都會使定理「未證明」。
 向量 driver 必須在成功時印出恰好一行 `LEANC-VECTORS-CHECKED <n>`，不符時印 `LEANC-VECTOR-MISMATCH k=v ...`。
 Lean 結果是關於**模型**的，不會把 C 的判決提升為 `PROVED`。
