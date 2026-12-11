@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from leanc.foundation.models import PolicyViolation
 from leanc.lang.c_lexer import CSource
 from leanc.rules.findings import Finding, to_violations, violation
-from leanc.rules.preprocessor import AFTER_EXPANSION, expanded_view, line_origins
+from leanc.rules.preprocessor import AFTER_EXPANSION, expanded_view, origin_lines
 from leanc.specs.model import GCC_PREPROCESSED_GATES, Spec
 
 __all__ = [
@@ -52,9 +52,10 @@ def expanded_prefix_violations(rels: Iterable[str], pp_output: str) -> list[Poli
 
 def verified_text_prefix_violations(pp_output: str) -> list[PolicyViolation]:
     src = CSource(pp_output)
-    origins = line_origins(pp_output)
+    origins = origin_lines(pp_output)
     found: list[PolicyViolation] = []
     for finding in encoding_prefix_findings(src, IN_VERIFIED_TEXT):
         origin = origins[src.line_of(finding.offset) - 1]
-        found.append(violation(finding.rule, finding.message, origin.file or None, origin.line or None))
+        file, line = (origin.file, origin.line) if origin is not None else (None, None)
+        found.append(violation(finding.rule, finding.message, file, line))
     return found

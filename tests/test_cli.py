@@ -22,8 +22,8 @@ def run(capsys, *argv) -> tuple[int, dict | str]:
 
 @pytest.mark.parametrize(
     "cmd",
-    [[], ["doctor"], ["init"], ["spec"], ["spec", "draft"], ["spec", "approve"], ["spec", "status"], ["spec", "show"],
-     ["generate"], ["verify"], ["repair"], ["run"], ["report"]],
+    [[], ["doctor"], ["init"], ["spec"], ["spec", "draft"], ["spec", "approve"], ["spec", "status"], ["spec", "review"],
+     ["spec", "show"], ["generate"], ["verify"], ["repair"], ["run"], ["report"]],
 )
 def test_every_command_has_help(cmd, capsys):
     with pytest.raises(SystemExit) as exc:

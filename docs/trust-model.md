@@ -23,6 +23,40 @@ Lean C 把所有產物分成三類：
 版本規則：內容與目前已批准內容不同時，`version` 必須嚴格遞增；相同內容可重複批准（冪等）。
 `leanc spec status` 會顯示自上次批准以來的欄位層級差異。
 
+### 審查畫面：已批准程式從可編輯程式碼取得的名稱
+
+互動式 `leanc spec approve`（未加 `--yes`）在確認提示前顯示審查畫面；`leanc spec review <spec>` 顯示同一畫面但不批准任何東西
+（列表完整或不適用時 exit 0，有已批准程式未能讀取時 exit 30）。畫面依連結層名稱（函式與物件的外部名稱；不含巨集、型別、檔案內區域名稱）依程式列出三類列：
+
+* 已批准程式（harness、原生驅動程式）使用、連結進該程式的已批准檔案都沒有定義、也不是函式庫名稱的名稱：在該程式中只有可編輯程式碼（AI 撰寫的部分）能定義它們（依程式判斷，另一個已批准程式可能自己定義同一名稱）；
+* 原生驅動程式只以非強定義形式定義的名稱（`nm -P` 類型不是強定義 `T`、`D`、`B`、`R`，不是區域字母 `a b d g n p r s t`，也不是未定義的 `U`、`w`、`v`；
+  例如弱定義 `W`/`V`、common `C`/`c`、unique `u`、間接 `i`/`I`、絕對 `A`、未知字母）：連結時可編輯程式碼中的強定義可能取代驅動程式自己的定義（弱定義、common），也可能與之衝突；
+* harness 在 harness 檔以外的檔案（通常是受保護標頭檔）中定義的外部名稱：可編輯程式碼也能編譯同一定義，CBMC 對兩者只保留一個本體，而本體中的 static 函式或巨集可能綁定到可編輯程式碼那一份。
+  兩個定義位置相同，所以 cbmc 關卡的「harness 定義被遮蔽」檢查不會停止。
+
+目標函式總是第一列。已批准程式從這些名稱得到的，就是或可能是可編輯程式碼定義的內容：harness 或驅動程式若拿目標函式與其中一個名稱比較，可能比較的是可編輯程式碼與可編輯程式碼。
+
+* 只用於顯示：不阻止批准，不改變批准紀錄、帳本或 `spec approve` 的 JSON，也不改變任何驗證結果。
+* 「完整」只表示每個指定的程式都已依這些規則讀取，不表示可編輯程式碼沒有其他途徑進入已批准程式（見下方限制）。
+* 只讀已批准的內容：在暫存目錄（`/tmp/leanc-review-*`，結束後刪除）建立快照，只複製受保護檔；每個可編輯路徑（`sources.editable`、`lean.proofs`）放一個佔位檔，
+  第一行是 `#error leanc-spec-review-editable-file <path>`，第二行是 `.error "leanc-spec-review-editable-file <path>"`。Lean C 從不開啟或 stat 專案的可編輯檔，沙箱內的工具只看得到快照、系統目錄和工具自身所在的目錄，
+  因此只要專案不在這些目錄之內，其內容、是否存在、類型和大小都不影響列表與執行時間。
+  已批准程式若以 `#include` 包含可編輯檔（包括經由 `__has_include` 或包含搜尋順序），會在佔位檔上失敗，顯示為 `NOT READ`（includes the editable file ...）；
+  內嵌組合語言中一般的組譯器 `.include` 也同樣失敗，但只是盡力而為：已批准程式中的內嵌組合語言仍可能不被發現地讀取檔案（`.incbin`、先以組譯器巨集重新定義 `.error` 再 `.include`）。
+* harness 以 `cbmc --show-symbol-table` 讀取（harness 檔自身中的定義，包括暫定定義如 `int g;`，算作 harness 自己的定義，不列出；可編輯程式碼在另一位置定義該名稱時 cbmc 關卡為 `ERROR`），
+  原生驅動程式以 `clang -c`（sanitizer 建置的選項）與 `nm -P` 讀取；只編譯與檢視，不執行專案的任何程式。函式庫名稱的分類與完整性關卡相同（`leanc/rules/c_symbols.py`），只是事實只來自已讀取的已批准程式。
+* 不論 `spec.gates` 如何，每個指定的程式都會被讀取；`spec.gates` 中沒有關卡使用的程式（harness：cbmc；測試驅動程式：sanitizer；Lean 向量驅動程式：lean）為 `NOT READ` 時，原因會說明。
+* 寫入佔位檔之後，快照中每個受保護檔的 SHA-256 必須等於畫面顯示的雜湊，否則所有程式為 `NOT READ`。
+* 無法讀取的程式（工具缺失、工具失敗、逾時、輸出無法解析、檔案缺失、包含可編輯檔）顯示為 `NOT READ` 並附原因，絕不顯示為空列表。
+* 每個工具步驟最多 30 秒，整個讀取最多 120 秒（與 `verification.timeout_s` 無關）；未能及時讀取的程式為 `NOT READ`，預算在收集函式庫名稱時用完則所有程式為 `NOT READ`。工具啟動前在 stderr 輸出一行說明上限。
+* `spec approve --yes` 不執行任何工具，只多輸出一行，指向 `leanc spec review`。C++ 規格不計算。
+* 限制：只有可編輯程式碼自己使用的名稱不列出；`compile.flags` 中指定的連結器輸入（`-T` 連結器腳本、`-L` 和 `-l` 函式庫）不會被讀取：列出的名稱在原生程式中可能來自這樣的函式庫，
+  連結器腳本也可以把驅動程式強定義的名稱綁定到另一個定義；明確 COMDAT 群組（組合語言 `.section` 加 `comdat`）中的驅動程式定義讀作強定義，不會列出，儘管同一群組中的可編輯定義可以取代它；
+  沒有可用的沙箱（無 bwrap）時，已批准檔案若包含快照之外的路徑（例如指向專案的絕對路徑），會從那裡讀取，該檔案宣告的名稱算作函式庫名稱；函式庫名稱依 Lean C 固定的清單分類；
+  Mach-O 目的檔的弱定義與 common 定義依同樣規則從 `nm -m` 文字讀取，未在 macOS 上測試；讀取期間若訊號終止 Lean C（SIGTERM、SIGKILL），可能留下 `/tmp/leanc-review-*`。
+* 關卡不會阻止上述情形：已批准的 harness 或驅動程式從可編輯程式碼取得對照內容（只使用的名稱、被取代的弱定義或 common 定義、被包含的可編輯檔、受保護標頭檔中的定義、
+  `compile.flags` 的連結器輸入、讀取檔案的內嵌組合語言）時，專案仍可能在目標函式錯誤的情況下得到 `VERIFIED_BOUNDED`；批准前須由人判斷。
+
 ## 驗證前檢查（每次 verify）
 
 `check_approval` 在 **快照** 上檢查，任何一項失敗即 `SPEC_UNAPPROVED`：
@@ -41,7 +75,7 @@ Lean C 把所有產物分成三類：
 | 在原始碼加 `__CPROVER_assume` / `LEANC_ASSUME` / `__builtin_assume` / `__builtin_unreachable` | `CPROVER_BUILTIN` / `ASSUMPTION_INJECTION` |
 | 降低驗證強度（關閉 `--signed-overflow-check`、縮小 unwind、縮小輸入範圍） | 檢查類別、unwind、輸入限制都在已批准規格/harness 中；`MANDATORY_CHECKS` 不能被規格關閉；修復代理只能改原始碼 |
 | 讓 harness 變成 vacuous（例如讓函式 `exit(0)` / `abort()` 或無窮迴圈） | 完整性關卡拒絕 `exit`/`_exit`/`abort`/`atexit`… 匯入（CBMC 把它們建模為 `assume(false)`，會悄悄刪掉輸入）；探針以 CBMC property 為單位計算，任何一個不可達 → `UNKNOWN`；無窮迴圈 → unwinding assertion 失敗 → `UNKNOWN`；都不算改善 |
-| 覆寫 harness 依賴的符號（`__assert_fail` 讓所有 assert 消失、`nondet_*` 縮小輸入空間、`main`、libc 函式） | 完整性關卡：物件檔的外部符號必須是介面標頭宣告的名稱；保留名稱、`nondet_*`、弱符號一律拒絕 |
+| 覆寫 harness 依賴的符號（`__assert_fail` 讓所有 assert 消失、`nondet_*` 縮小輸入空間、`main`、libc 函式） | 完整性關卡：可編輯程式碼的外部定義必須是目標函式，或受保護標頭檔在檔案作用域以外部連結宣告的函式或物件；巨集、`static` 與 `static inline` 輔助函式、結構成員和參數都不算。它絕不能是函式庫名稱，目標函式也不例外（受信任的程式碼會依名稱呼叫函式庫函式：CBMC 的 `exp2` 模型呼叫 `pow`，`copysign` 模型呼叫 `fabs`，glibc 標頭在 harness 定義 `__OPTIMIZE__` 時提供的 inline `atof` 呼叫 `strtod`；名為這些名稱的目標函式會在 harness 的 oracle 內部執行。修正是在 spec、受保護標頭檔、harness 和測試驅動程式中為目標函式改名並重新核准）：Lean C 的 C 函式庫清單、ISO C17 函式庫名稱、CBMC 5.95.1 有模型的函式及其模型內部定義並呼叫的 `pthread_mutex_cleanup`、`pthread_rwlock_cleanup`、harness、測試驅動程式或可編輯單元的系統標頭宣告的名稱（語言標準與 CBMC 的 gnu 模式）、clang 認得的 C 函式庫內建函式（在該單元中，以及不論 `compile.flags`，在 gnu 模式下對受保護標頭檔宣告的每個名稱），以及 glibc 2.39 標頭宣告或 `libc.so.6`、`libm.so.6`、`libresolv.so.2` 以預設符號版本匯出的 3,011 個名稱的固定清單（`leanc/rules/glibc_names.py`；clang 與 gcc 在 `_GNU_SOURCE` 下的檢視，加上 clang 在 C11 之前的 X/Open 模式，再加上匯出檢視）。受保護標頭檔宣告的保留名稱永遠不是專案 API：可編輯程式碼直接呼叫它為 `DANGEROUS_IMPORT`，但受保護標頭檔自己的巨集或 `static inline` 輔助函式仍可呼叫它；經由這種巨集或輔助函式呼叫、且不因其他理由是函式庫名稱的保留名稱（不論在哪裡宣告，或完全沒有宣告），以及只因受保護標頭檔宣告而成為專案 API 的匯入，在沒有其他可編輯檔案定義它時，必須由 spec 指定的每個原生驅動程式（`tests.driver`、`lean.vectors.driver`）定義，即使 `gates` 不含建置該驅動程式的關卡（完整性關卡以 sanitizer 建置的編譯選項加 `-c` 編譯驅動程式並以 `nm -P` 讀取其外部定義），否則為 `DANGEROUS_IMPORT`，因為原生程式會從系統函式庫取得該名稱。保留名稱、`nondet_*`、`main` 和弱符號一律拒絕。信任規則：受保護標頭檔中的檔案作用域外部宣告允許可編輯程式碼定義並呼叫該名稱，除非 Lean C 把它辨識為函式庫名稱；沒有任何檔案包含的其他函式庫的函式（即使 `compile.flags` 以 `-l` 連結該函式庫）不會被辨識，不在固定標頭清單中的標頭與特性巨集之後的宣告（例如 `_REGEX_RE_COMP` 下的 `re_comp`、`re_exec`，兩者現在經由匯出檢視在清單中）也不掃描（實測：受保護標頭檔宣告 zlib 的 `crc32` 原型、harness 以它為 oracle、可編輯程式碼以與目標相同的錯誤定義它，結果為 `VERIFIED_BOUNDED`，main 亦同）。CBMC 關卡：若可編輯程式碼在不同檔案和行定義了驗證 harness 也定義的函式或物件，關卡為 `ERROR`，執行以 `TOOL_ERROR`（結束碼 30）結束，因為 CBMC 會默默只保留一個本體 |
 | 讓不同工具看到不同程式（`#ifdef __clang__`、`__OPTIMIZE__`、`__CPROVER__`、`LEANC_VACUITY_CHECK`、`NDEBUG`） | 完整性關卡拒絕在前處理指令中使用保留識別字/工具巨集 |
 | 以巨集組出 `_Pragma(CPROVER check disable ...)` 關閉檢查、`#line`/linemarker 偽裝成系統標頭以隱藏分析器警告、`__VERIFIER_assume` | 完整性關卡（前處理後掃描 + 指令規則） |
 | 在建構子中 `atexit(_exit(0))` 偽造測試結果 / 躲過 LSan | 拒絕 `.init_array`/`.ctors` 與 `atexit`/`_exit` 匯入；未通過則不執行測試 |
@@ -64,7 +98,7 @@ Lean C 把所有產物分成三類：
 |---|---|---|
 | ACSL 契約（受保護標頭中目標函式原型前） | 可信（批准、雜湊鎖定） | WP 只對它證明；可編輯檔中目標函式的任何契約都被拒絕（Frama-C 會合併契約，`requires \false` 會讓一切 vacuous） |
 | 可編輯 C 中的 ACSL | 不受信任 | 只允許 loop invariant/assigns/variant、assert/check、static helper 契約、非遞迴有本體的 predicate/logic、lemma；`admit`、`axiom`、`ghost`、`inductive`、巨集展開技巧一律拒絕 |
-| Lean 模型與定理敘述 | 可信（批准、雜湊鎖定） | 由產生的可信 checker 確認證明常數的型別**正好**是批准的敘述 |
+| Lean 模型與定理敘述 | 可信（批准、雜湊鎖定） | 由可信 checker 確認證明常數的型別**正好**是批准的敘述；checker 原始碼只 import `Lean`、以 `lean --run` 執行，規格與證明模組由 `importModules` 當資料載入（不執行初始化程式、不載入擴充），因此證明檔定義的名稱不能改變 checker 的意義；收集公理時走訪同名常數在每個已載入模組中的副本（`importModules` 對重複的定理只保留一份本體）；編譯後模組中若有常數的儲存名稱與其內容所載名稱不一致，或同一名稱在同一模組內儲存兩次，所有定理都不算已證明；checker 的輸入由 gate 寫入的 JSON 請求檔傳入，panic 視為 ERROR |
 | Lean 證明 | 不受信任（AI 撰寫） | kernel 檢查 + `leanchecker` replay；只接受 `propext`/`Classical.choice`/`Quot.sound`；禁止 `sorry`、`axiom`、`unsafe`、`native_decide`、`set_option`（少數除外）、metaprogramming、新 instance/notation/macro；在沙箱中編譯（Lean 編譯期可以執行程式碼） |
 | C++ 原始碼 | 不受信任 | C++ 完整性規則：禁止例外、RTTI、coroutine、全域建構子、`[[noreturn]]`、取代 `operator new/delete`、寫入 `std`、`#include` 前的 `#define`；外部符號必須由受保護標頭宣告 |
 

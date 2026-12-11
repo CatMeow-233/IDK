@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from leanc.backends.counterexample.properties import REACH_PREFIX
 from leanc.lang.c_lexer import CSource
-from leanc.rules.loop_sites import Origin, origin_lines
+from leanc.rules.preprocessor import Origin, origin_lines
 
 __all__ = [
     "DIVERGENCE_RULE",

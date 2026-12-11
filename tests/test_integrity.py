@@ -15,11 +15,11 @@ from leanc.repair.policy import check_candidate, check_generated
 from leanc.rules.c_names import ALLOWED_IMPORTS
 from leanc.rules.c_rules import (
     RULES,
-    check_object_symbols,
     parse_nm,
     preprocessed_violations,
     section_violations,
 )
+from leanc.rules.c_symbols import SymbolInterface, check_object_symbols
 from leanc.rules.definitions import defined_functions
 from leanc.rules.source import source_violations
 from leanc.specs.loader import load_spec
@@ -33,6 +33,7 @@ FIX = Path(__file__).resolve().parent / "fixtures" / "integrity"
 
 SAFE = ("safe_array_get", "src/safe_array.c")
 RATIO = ("div_by_zero", "src/safe_ratio.c")
+SAFE_ARRAY_INTERFACE = SymbolInterface(frozenset({"safe_array_get"}), {}, frozenset())
 
 REPROS = [
     ("cand_assertfail.c", SAFE, {"SYMBOL_OVERRIDE"}),
@@ -392,7 +393,7 @@ def test_check_object_symbols_unit(spec):
         "exit U\nfork U\n__lsan_disable U\nstrtol U\n__VERIFIER_assume w\nnondet_int U\n"
     )
     vs = check_object_symbols(
-        spec, "src/safe_array.c", syms, header_idents={"safe_array_get", "size_t"}, defined_elsewhere={"ring_count"}
+        spec, "src/safe_array.c", syms, interface=SAFE_ARRAY_INTERFACE, defined_elsewhere={"ring_count"}
     )
     by_name = {}
     for v in vs:

@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: u-strict-c11
+version: 1
+title: u_strict_c11
+requirement: |
+  Implement sat_add as declared in the header.
+language: {name: c, standard: c11}
+target:
+  function: sat_add
+  signature: "int sat_add(int a, int b)"
+  params:
+    - {name: a, type: "int", description: "a"}
+    - {name: b, type: "int", description: "b"}
+  returns:
+    type: int
+    description: "see header"
+contract:
+  preconditions:
+    - {id: PRE1, text: "pointer arguments are valid"}
+  postconditions:
+    - {id: POST1, text: "result matches the reference model"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/sat.c]
+  headers: [include/sat.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_main.c
+  cases:
+    - {name: big, args: [big]}
+    - {name: small, args: [small]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/harness.c
+  checks: [unsigned-overflow]
+  unwind: 3
+  input_bounds:
+    - {name: n, note: "small"}
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

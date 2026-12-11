@@ -1,0 +1,10 @@
+#ifndef CRC_H
+#define CRC_H
+
+unsigned long crc32(unsigned long crc, const unsigned char *buf, unsigned int len);
+
+unsigned long crc_two(const unsigned char *b);
+
+unsigned long ref_sum(const unsigned char *b);
+
+#endif

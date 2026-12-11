@@ -109,7 +109,8 @@ OWNERSHIP_LOSS_TEXT: dict[str, str] = {
     ),
     "unreachable-by-return": "no reference to it remained by the time {function} was about to return",
     "unreachable-by-next-event": (
-        "it was lost in {function} or in its caller before the first traced event after {function} returned{returned_to}"
+        "it was lost in {function} or in its caller before the first traced event after {function} returned{returned_to}, "
+        "or before the program exited if no traced event followed"
     ),
     "not-localised": "no probe before the program exited found it unreachable, so the loss is not localised",
 }

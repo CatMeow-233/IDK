@@ -4,7 +4,7 @@
 |---|---|---|---|
 | `VERIFIED_BOUNDED` | 0 | 在**已批准的 harness、其輸入限制、unwind 界限與所啟用的檢查類別**下，CBMC 找不到違反；所有迴圈已完全展開（unwinding assertions 通過）；所有 `LEANC_REACH` 探針可達（非 vacuous）；其他必要關卡也通過 | 所有必要關卡 PASS，包含 `cbmc`，且不含 `wp` 與 `inductive`（`wp` 也 PASS 時為 `PROVED`，`inductive` 也 PASS 時為 `VERIFIED_INDUCTIVE`） |
 | `VERIFIED_INDUCTIVE` | 0 | **只由 opt-in 的 `inductive` 關卡產生**：`VERIFIED_BOUNDED` 的所有條件都成立，而且 CBMC 以 DFCC 迴圈契約（`goto-instrument --dfcc main --apply-loop-contracts`）證明：受保護的 inductive harness 中照原樣撰寫的 `main()` 的每一次執行（每條路徑最多呼叫一次 claimed 函式，即 `inductive.functions` 中的函式），都滿足在該路徑上執行到的 harness 斷言，且只檢查強制檢查類別（`MANDATORY_CHECKS`）；契約檔中每個帶契約的迴圈都以歸納法證明（invariant 在進入時成立並被一步保持、只寫入 assigns 列出的物件、decreases 每步嚴格遞減）；vacuity 執行到達所有探針。非 const 的 static 物件從任意值開始，記憶體配置總是成功。範圍見下方「`VERIFIED_INDUCTIVE` 的範圍」；**永遠不會被提升為 `PROVED`** | 所有必要關卡 PASS，包含 `cbmc` 與 `inductive`，且不含 `wp` |
-| `PROVED` | 0 | **只由 V2 的 `wp` 關卡產生**：Frama-C/WP 證明了已批准（寫在受保護標頭中）的 ACSL 契約的所有證明義務與所有執行期錯誤守衛（`-wp-rte`），smoke test 沒有發現矛盾的前置條件或死碼，WP 套用了每一項有語意影響的 `compile.flags` 以及建置的 `char` 有號性，且其他必要關卡全部通過。對所有滿足前置條件的輸入成立（不受 unwind 界限限制），但只相對於該契約、WP 的 Typed 記憶體模型、x86_64 機器模型、Frama-C libc 規格與所列 prover；除非規格要求 termination，否則是部分正確性。CBMC（包括 `inductive` 關卡）與 Lean 都不會產生此狀態 | 必要的 `wp` 關卡 PASS 且其他必要關卡 PASS |
+| `PROVED` | 0 | **只由 V2 的 `wp` 關卡產生**：Frama-C/WP 證明了已批准（寫在受保護標頭中）的 ACSL 契約的所有證明義務與所有執行期錯誤守衛（`-wp-rte`），smoke test 沒有發現矛盾的前置條件或死碼，WP 套用了每一項有語意影響的 `compile.flags` 以及建置的 `char` 有號性，Frama-C 前處理進入的快照檔案與 `clang -E` 依序相同（Frama-C 先搜尋 `sources.include_dirs`；不同或缺少前處理文字時 `wp` 為 `TOOL_ERROR`），且其他必要關卡全部通過。對所有滿足前置條件的輸入成立（不受 unwind 界限限制），但只相對於該契約、WP 的 Typed 記憶體模型、x86_64 機器模型、Frama-C libc 規格與所列 prover；除非規格要求 termination，否則是部分正確性。CBMC（包括 `inductive` 關卡）與 Lean 都不會產生此狀態 | 必要的 `wp` 關卡 PASS 且其他必要關卡 PASS |
 | `COMPILE_ERROR` | 10 | 原始碼無法編譯，或無法與可信測試 driver 連結 | compile 關卡失敗；sanitizer 建置失敗；Lean 向量 driver 建置失敗 |
 | `STATIC_ANALYSIS_WARNING` | 11 | Clang Static Analyzer 回報問題且政策為 `block`；或強制的原始碼完整性關卡（`leanc-integrity`）發現驗證敵對構造 | static_analysis / integrity 關卡 FAIL |
 | `RUNTIME_TEST_FAILED` | 12 | 可信測試在 ASan/UBSan/LSan 下失敗（sanitizer 報告或結果與預期不符） | sanitizer 關卡 FAIL；lean 關卡 FAIL（向量 driver 的執行失敗：C 實作與 Lean 模型不符、sanitizer 報告、結束碼非 0 或輸出超過上限） |
@@ -44,11 +44,14 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   （`SOURCE_DATE_EPOCH` 為執行開始時讀取的一次時鐘值），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
   `cbmc --preprocess` 在前處理器失敗時仍以 0 結束：stderr 有 `PREPROCESSING ERROR` 行、輸出不是有效 UTF-8
   或沒有該原始檔本身的 linemarker 時為 `TOOL_ERROR`（inductive 關卡也一樣）。
-  前處理文字中來自專案檔案的行出現 `L`、`u`、`U` 或 `u8` 前綴常值（CBMC 的解碼與 clang 不同）時也是 `TOOL_ERROR`（inductive 關卡也一樣）。
-  每個可編輯原始檔還會以編譯關卡的選項跑一次 `clang -E`：clang 與 `cbmc --preprocess` 依序進入的專案檔案不同
-  （CBMC 未收到的引入搜尋選項、header map、gcc 略過的標頭檔）時為 `TOOL_ERROR`。`compile.flags` 含強制引入
+  前處理文字中任何一行出現 `L`、`u`、`U` 或 `u8` 前綴常值（CBMC 的解碼與 clang 不同）時也是 `TOOL_ERROR`（inductive 關卡也一樣）。
+  每個可編輯原始檔還會以編譯關卡的選項跑一次 `clang -E`（加上 `-dI` 與 include 清單）：clang 與 `cbmc --preprocess`
+  依序進入的專案檔案不同（CBMC 未收到的引入搜尋選項、gcc 略過的標頭檔）時為 `TOOL_ERROR`；gcc 再次進入而 clang 略過同一檔案、
+  且未輸出文字的進入不計。該單元的專案檔案自行寫入行標記（`#line`、GNU linemarker）時也是 `TOOL_ERROR`；
+  作為引入搜尋路徑的檔案（header map）是 integrity 的 `TOOL_ERROR`。`compile.flags` 含強制引入
   （`-include`、`-imacros` 等）時，通過的 `cbmc` / `inductive` 關卡改為 `INCONCLUSIVE`（`UNKNOWN`）。
   快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
+  規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。
   vacuity 文字中的每個探針位置都要在同一檔案、行與標籤上被 CBMC 回報，否則為 vacuous（`UNKNOWN`）；
   宣告 `__CPROVER_` 名稱（例如名為 `__CPROVER_assert` 的參數）的程式為 `TOOL_ERROR`。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。

@@ -13,7 +13,7 @@ from leanc.backends.cbmc.vacuity_divergence import (
     reach_sites,
     vacuity_divergence,
 )
-from leanc.rules.loop_sites import Origin
+from leanc.rules.preprocessor import Origin
 from leanc.toolchain.context import leanc_include_dir
 
 REACH_DEFINITION_RE = re.compile(r"^#\s*define\s+LEANC_REACH\(label\)\s+(.*?)\s*$", re.MULTILINE)

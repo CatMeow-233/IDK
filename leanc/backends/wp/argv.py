@@ -19,6 +19,11 @@ FRAMA_C_UNDEFINED_MACROS: tuple[str, ...] = (
 )
 FRAMA_C_PREPROCESSOR_MODE_ARGS: tuple[str, ...] = ("-D__FRAMAC__", "-nostdinc", "-undef")
 FRAMA_C_IMACROS_FLAG = "-imacros"
+CPP_COMMAND_FLAG = "-cpp-command"
+CPP_COMPLIANT_FLAG = "-cpp-frama-c-compliant"
+KEEP_TEMP_FILES_FLAG = "-keep-temp-files"
+CPP_COMMAND_HEAD = "gcc -E -C"
+CPP_COMMAND_TAIL = "%args %1 -o %2"
 FRAMA_C_STANDARD_ARG = "-std=c11"
 ALWAYS_ON_RTE_FLAG = "-warn-invalid-pointer"
 FATAL_KERNEL_WARNINGS = ("annot-error=abort", "typing:implicit-function-declaration=abort")
@@ -47,8 +52,9 @@ RTE_CLASSES = (
     "trap representations of _Bool",
 )
 
-_SHELL_SAFE_INCLUDE_DIR_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./+-]*$")
+_SHELL_SAFE_INCLUDE_DIR_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./+@,-]*$")
 _SHELL_SAFE_DEFINE_RE = re.compile(r"^(?:-D)?[A-Za-z_]\w*(?:=[A-Za-z0-9_.+-]*)?$")
+_SHELL_SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./+@,-]+$")
 
 
 def shell_unsafe_preprocessor_argument(ctx: BackendContext) -> str | None:
@@ -62,13 +68,28 @@ def shell_unsafe_preprocessor_argument(ctx: BackendContext) -> str | None:
     return None
 
 
-def preprocessor_args(ctx: BackendContext) -> list[str]:
+def shell_unsafe_temp_dir(path: Path) -> str | None:
+    if _SHELL_SAFE_PATH_RE.match(str(path)):
+        return None
+    return (f"Frama-C's temporary directory {str(path)!r} has a character that Frama-C passes unquoted to its "
+            "preprocessor command (a space, a quote or another shell character); move the project to a path without them")
+
+
+def _checked_preprocessor_arguments(ctx: BackendContext) -> None:
     problem = shell_unsafe_preprocessor_argument(ctx)
     if problem is not None:
         raise ValueError(problem)
-    spec = ctx.spec
-    includes = [f"-I{directory}" for directory in spec.sources.include_dirs]
-    return includes + preprocessor_define_args(spec.compile.defines)
+
+
+def cpp_command(ctx: BackendContext) -> str:
+    _checked_preprocessor_arguments(ctx)
+    includes = [f"-I{directory}" for directory in ctx.spec.sources.include_dirs]
+    return " ".join([CPP_COMMAND_HEAD, *includes, CPP_COMMAND_TAIL])
+
+
+def code_preprocessor_args(ctx: BackendContext) -> list[str]:
+    _checked_preprocessor_arguments(ctx)
+    return preprocessor_define_args(ctx.spec.compile.defines)
 
 
 def preprocessor_define_args(defines: list[str]) -> list[str]:
@@ -121,13 +142,15 @@ def build_wp_argv(
 ) -> list[str]:
     spec = ctx.spec
     wp = spec.wp
-    cpp = preprocessor_args(ctx)
+    command = cpp_command(ctx)
+    defines = code_preprocessor_args(ctx)
     flags, _ = rte_flags(ctx)
     argv: list[str] = [fc.frama_c, "-machdep", MACHDEP]
     for warning in FATAL_KERNEL_WARNINGS:
         argv += ["-kernel-warn-key", warning]
-    if cpp:
-        argv.append("-cpp-extra-args=" + " ".join(cpp))
+    argv += [CPP_COMPLIANT_FLAG, CPP_COMMAND_FLAG, command, KEEP_TEMP_FILES_FLAG]
+    if defines:
+        argv.append("-cpp-extra-args=" + " ".join(defines))
     argv += flags
     argv += [
         "-wp",

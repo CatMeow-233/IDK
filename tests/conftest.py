@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import shutil
+import stat
 from pathlib import Path
 
 import pytest
 
+from leanc.backends.cbmc import implicit_int
 from leanc.backends.sanitizer.plan import find_llvm_symbolizer
 from leanc.foundation.sandbox import detect_sandbox
 from leanc.toolchain.framac import MIN_FRAMAC_MAJOR, find_framac, framac_version_key
@@ -14,6 +16,7 @@ CPUINFO = Path("/proc/cpuinfo")
 AVX2_CPU_FLAG = " avx2"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
+SILENT_GCC = "#!/bin/sh\nexit 0\n"
 
 
 @pytest.fixture(autouse=True)
@@ -90,3 +93,12 @@ def example_copy(tmp_path):
         return dst
 
     return _copy
+
+
+@pytest.fixture
+def silent_gcc(tmp_path_factory, monkeypatch):
+    path = tmp_path_factory.mktemp("silent_gcc") / "gcc"
+    path.write_text(SILENT_GCC)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(implicit_int, "find_tool", lambda name: str(path))
+    return str(path)

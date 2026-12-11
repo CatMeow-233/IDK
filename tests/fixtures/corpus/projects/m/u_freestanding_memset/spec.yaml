@@ -1,0 +1,45 @@
+leanc_spec: 1
+spec_id: u-freestanding-memset
+version: 1
+title: u_freestanding_memset
+requirement: |
+  Implement buf_clear as declared in the header.
+language: {name: c, standard: c17}
+target:
+  function: buf_clear
+  signature: "int buf_clear(unsigned char *b, size_t n)"
+  params:
+    - {name: b, type: "unsigned char *", description: "b"}
+    - {name: n, type: "size_t", description: "n"}
+  returns:
+    type: int
+    description: "see header"
+contract:
+  preconditions:
+    - {id: PRE1, text: "pointer arguments are valid"}
+  postconditions:
+    - {id: POST1, text: "result matches the reference model"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/fs.c]
+  headers: [include/fs.h]
+  include_dirs: [include]
+compile:
+  flags: [-ffreestanding, -Wall]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_main.c
+  cases:
+    - {name: c1, args: [c1]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/harness.c
+  checks: [unsigned-overflow]
+  unwind: 4
+  input_bounds:
+    - {name: n, note: "small"}
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

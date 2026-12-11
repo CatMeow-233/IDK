@@ -106,7 +106,9 @@ def test_write_strings_is_rejected():
 
 
 @pytest.mark.parametrize(
-    "flag", ["--driver-mode=cl", "--driver-mode=g++", "--driver-mode", "-ivfsoverlayo.yaml", "-vfsoverlayo.yaml"]
+    "flag",
+    ["--driver-mode=cl", "--driver-mode=g++", "--driver-mode", "-ivfsoverlayo.yaml", "-vfsoverlayo.yaml",
+     "-working-directory=w", "-working-directory"],
 )
 def test_driver_mode_and_file_system_overlays_are_rejected(flag):
     assert flag_rejection(["-Wall", flag]).message == TOOL_CONTROL_MESSAGE

@@ -9,6 +9,14 @@ from leanc.backends.sanitizer.ownership_log import Event, ProbeKey
 
 MAX_TRACED_ALLOCATIONS = 16
 THREAD_EVENT = "T"
+PROCESS_EVENT = "P"
+REENTRY_EVENT = "S"
+SEVERAL_THREADS = "the test program called traced code from several threads; ownership tracing supports single-threaded programs only"
+SEVERAL_PROCESSES = "the test program called traced code from a second process (fork); ownership tracing supports single-process programs only"
+REENTERED_RUNTIME = (
+    "traced code ran while the trace runtime was busy on the same thread (for example in a signal handler); "
+    "its events are missing"
+)
 OUTSIDE_IMAGE = 0
 LOST_DURING_CALL = "lost-during-call"
 UNREACHABLE_BY_RETURN = "unreachable-by-return"
@@ -58,6 +66,7 @@ class OwnershipLossFinding:
     loss: str
     frame: FrameRecord | None
     inlined: bool = False
+    leaves_image: bool = False
 
 
 def _allocate(run: TraceRun, stack: list[int], position: int, pointer: int, size: int, site: int) -> None:
@@ -103,7 +112,11 @@ def _apply(run: TraceRun, stack: list[int], position: int, event: Event) -> str 
     elif event.kind == "F":
         _free(run, values[0], values[1])
     elif event.kind == THREAD_EVENT:
-        return "the test program called traced code from several threads; ownership tracing supports single-threaded programs only"
+        return SEVERAL_THREADS
+    elif event.kind == PROCESS_EVENT:
+        return SEVERAL_PROCESSES
+    elif event.kind == REENTRY_EVENT:
+        return REENTERED_RUNTIME
     elif event.probe is not None:
         run.probe_positions[event.probe] = position
     return None
@@ -141,9 +154,13 @@ def call_chain(run: TraceRun, allocation: Allocation) -> tuple[int, ...]:
         frame = run.frames[index]
         if frame.call_site == OUTSIDE_IMAGE:
             break
-        if not is_inlined(run, frame):
+        if not shares_parent_call_site(run, frame):
             chain.append(frame.call_site)
     return tuple(chain)
+
+
+def leaves_image(run: TraceRun, allocation: Allocation) -> bool:
+    return any(run.frames[index].call_site == OUTSIDE_IMAGE for index in allocation.frames)
 
 
 @dataclass
@@ -151,10 +168,12 @@ class LeakSelection:
     allocations: list[Allocation] = field(default_factory=list)
     indirect_only: int = 0
     dropped: int = 0
+    untraced: int = 0
+    reachable_at_leaking_sites: int = 0
 
 
 def leaked_allocations(run: TraceRun, direct: frozenset[int], indirect: frozenset[int] = frozenset()) -> LeakSelection:
-    selection = LeakSelection()
+    selection = LeakSelection(untraced=len(direct - run.live.keys()))
     seen: set[tuple[int, tuple[int, ...]]] = set()
     for pointer, index in sorted(run.live.items(), key=lambda item: item[1]):
         allocation = run.allocations[index]
@@ -171,11 +190,20 @@ def leaked_allocations(run: TraceRun, direct: frozenset[int], indirect: frozense
             selection.dropped += 1
             continue
         selection.allocations.append(allocation)
+    leaking_sites = {run.allocations[run.live[p]].site for p in direct if p in run.live}
+    selection.reachable_at_leaking_sites = sum(
+        1 for p, i in run.live.items() if p not in direct and p not in indirect and run.allocations[i].site in leaking_sites
+    )
     return selection
 
 
-def is_inlined(run: TraceRun, frame: FrameRecord) -> bool:
+def shares_parent_call_site(run: TraceRun, frame: FrameRecord) -> bool:
     return frame.parent is not None and run.frames[frame.parent].call_site == frame.call_site
+
+
+def is_inlined(run: TraceRun, frame: FrameRecord) -> bool:
+    parent = run.frames[frame.parent] if frame.parent is not None else None
+    return parent is not None and parent.call_site == frame.call_site and parent.function != frame.function
 
 
 def release_summary(runs: list[TraceRun]) -> dict[int, list[int]]:

@@ -6,7 +6,7 @@ from typing import Any
 from leanc.backends.cbmc.symbol_table import cprover_declarations, parse_symbol_table
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.backends.cbmc.vacuity_sites import unreported_sites
-from leanc.rules.loop_sites import Origin
+from leanc.rules.preprocessor import Origin
 
 HARNESS = "harness/h.c"
 BUILT_IN = "<built-in-additions>"

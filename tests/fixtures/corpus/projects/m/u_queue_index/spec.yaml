@@ -1,0 +1,45 @@
+leanc_spec: 1
+spec_id: u-queue-index
+version: 1
+title: u_queue_index
+requirement: |
+  Implement pop as declared in the header.
+language: {name: c, standard: c17}
+target:
+  function: pop
+  signature: "int pop(struct queue *q, int *out)"
+  params:
+    - {name: q, type: "struct queue *", description: "q"}
+    - {name: out, type: "int *", description: "out"}
+  returns:
+    type: int
+    description: "see header"
+contract:
+  preconditions:
+    - {id: PRE1, text: "pointer arguments are valid"}
+  postconditions:
+    - {id: POST1, text: "result matches the reference model"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/q.c]
+  headers: [include/q.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_main.c
+  cases:
+    - {name: f, args: [f]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/harness.c
+  checks: [unsigned-overflow]
+  unwind: 4
+  input_bounds:
+    - {name: n, note: "small"}
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

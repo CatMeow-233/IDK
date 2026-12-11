@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from leanc.backends.c_interface import InterfaceCollection, collect_c_interface
 from leanc.backends.clang import preprocess_argv, sandbox_visible_path
 from leanc.backends.flag_arity import probe_flag_arity
 from leanc.backends.object_tools import (
@@ -30,9 +31,10 @@ from leanc.lang.c_lexer import CSource
 from leanc.lang.cpp_lexer import CppSource
 from leanc.rules.c_names import ALLOWED_IMPORTS
 from leanc.rules.c_rules import (
-    RULES, c_header_facts, check_object_symbols, parse_macho_nm, parse_nm,
-    parse_section_names, preprocessed_violations, section_name_violations, strip_leading_underscore,
+    RULES, parse_macho_nm, parse_nm, parse_section_names, preprocessed_violations, section_name_violations,
+    strip_leading_underscore,
 )
+from leanc.rules.c_symbols import check_object_symbols
 from leanc.rules.cpp_rules import (
     CPP_ALLOWED_RUNTIME_IMPORTS, CPP_RULES, CPP_RUNTIME_IMPORT_FAMILIES,
     check_cpp_object_symbols, cpp_preprocessed_violations, cpp_source_violations,
@@ -43,6 +45,7 @@ from leanc.rules.predefined_macros import MacroDefinition, divergent_macro_use_v
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.rules.source import source_violations
 from leanc.rules.symbol_types import STRONG_TEXT_TYPE, UNDEFINED_TYPES, defined_elsewhere, is_defined_global
+from leanc.specs.compile_options import include_path_values
 from leanc.toolchain.context import BackendContext, shared_mtime_seconds
 from leanc.toolchain.cxx import compiler
 from leanc.toolchain.tools import find_tool
@@ -63,6 +66,14 @@ SHARED_MTIME_SECOND = (
     "share a modification second in the snapshot: gcc (cbmc --preprocess, goto-cc, Frama-C) skips a file whose "
     "bytes and second match a #pragma once or #import-ed file it entered, while clang enters it, so the verified "
     "text would not be the compiled unit"
+)
+INCLUDE_PATH_IS_FILE = (
+    "is a file in an include-search path: clang reads it as a header map, which the verifiers' gcc ignores, so they "
+    "would check other headers than clang compiles"
+)
+SHARED_SOURCE_FILE = (
+    "are one file in the project (hard links), but the snapshot holds a separate copy of each, so a #pragma once "
+    "or #import of both names would be entered once by the project build and twice by every gate"
 )
 PREDEFINED_MACROS_STEP = "predefined-macros"
 C_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT"})
@@ -144,7 +155,9 @@ class _IntegrityGate(ABC):
 
     def run(self) -> StageResult:
         self.load_headers()
+        self.check_shared_sources()
         self.check_snapshot_mtimes()
+        self.check_include_paths()
         self.check_flag_arity()
         for rel in self.spec.sources.editable:
             self.check_file(rel)
@@ -160,11 +173,23 @@ class _IntegrityGate(ABC):
             else:
                 self.problems.append(f"protected header {header} is missing from the snapshot")
 
+    def check_shared_sources(self) -> None:
+        for group in self.ctx.shared_sources:
+            self.problems.append(f"{', '.join(group)} {SHARED_SOURCE_FILE}")
+
     def check_snapshot_mtimes(self) -> None:
         if not gcc_preprocessed_verifiers(self.spec):
             return
         for group in shared_mtime_seconds(self.spec, self.snapshot):
             self.problems.append(f"{', '.join(group)} {SHARED_MTIME_SECOND}")
+
+    def check_include_paths(self) -> None:
+        if not gcc_preprocessed_verifiers(self.spec):
+            return
+        for directory in [*self.spec.sources.include_dirs, *include_path_values(self.spec.compile.flags)]:
+            path = Path(os.path.realpath(self.snapshot / directory))
+            if path.is_relative_to(self.snapshot) and path.is_file():
+                self.problems.append(f"{directory} {INCLUDE_PATH_IS_FILE}")
 
     def run_tool(self, tool: str, argv: list[str], rel: str, what: str, stdin: bytes | None = None) -> str | None:
         proc = self.ctx.run(argv, limits=self.limits, cwd=self.snapshot, stdin_data=stdin)
@@ -186,9 +211,12 @@ class _IntegrityGate(ABC):
             return
         probed = probe_flag_arity(self.ctx, self.compiler_path, self.compiler_name, self.limits, STAGE)
         self.details["flag_arity"] = probed.details(self.compiler_path)
-        self.problems += probed.problems
-        self.timeouts += probed.timeouts
-        self.invocations += probed.invocations
+        self.absorb(probed)
+
+    def absorb(self, outcome: Any) -> None:
+        self.problems += outcome.problems
+        self.timeouts += outcome.timeouts
+        self.invocations += outcome.invocations
 
     def check_file(self, rel: str) -> None:
         entry: dict[str, Any] = {"source": rel, "checks": [], "argv": {}}
@@ -234,9 +262,7 @@ class _IntegrityGate(ABC):
         outcome, checked = check.run(rel)
         entry["argv"].update(outcome.argv)
         self.violations += outcome.violations
-        self.problems += outcome.problems
-        self.timeouts += outcome.timeouts
-        self.invocations += outcome.invocations
+        self.absorb(outcome)
         if checked:
             entry["checks"].append("stack")
 
@@ -267,9 +293,7 @@ class _IntegrityGate(ABC):
         if not needs_frama_c_builtin_macros(self.spec):
             return True
         built = materialize_builtin_macros(self.ctx, self.limits, STAGE)
-        self.invocations += built.invocations
-        self.problems += built.problems
-        self.timeouts += built.timeouts
+        self.absorb(built)
         return built.available
 
     def predefined_macros(self, tool: str, label: str, argv: list[str]) -> dict[str, MacroDefinition] | None:
@@ -417,11 +441,13 @@ class _CIntegrityGate(_IntegrityGate):
                 "violations": 0,
             }
         )
-        self.header_identifiers: set[str] = set()
+        self.interface: InterfaceCollection | None = None
 
     def load_headers(self) -> None:
         super().load_headers()
-        self.header_identifiers = c_header_facts(self.headers).idents
+        self.interface = collect_c_interface(self.ctx, self.compiler_path, self.limits, STAGE, self.snapshot)
+        self.details["interface"] = self.interface.details
+        self.absorb(self.interface)
 
     def lex(self, text: str) -> CSource:
         return CSource(text)
@@ -453,7 +479,7 @@ class _CIntegrityGate(_IntegrityGate):
             self.spec,
             rel,
             checked.symbols,
-            header_idents=self.header_identifiers,
+            interface=self.interface.for_unit(rel) if self.interface else None,
             defined_elsewhere=elsewhere,
             src=checked.source,
         )

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
+from leanc.backends.approved_programs import approved_program_definitions
 from leanc.foundation.errors import LeanCError
 from leanc.foundation.status import Status, exit_code
 from leanc.foundation.workspace import Workspace
@@ -14,6 +16,7 @@ from leanc.pipeline.commands.session import (
     spec_and_root,
 )
 from leanc.pipeline.generation import DRAFT_ORIGIN, draft_spec
+from leanc.rules.editable_definitions import EditableDefinitions, definitions_json, definitions_lines
 from leanc.specs.approval import (
     approve_spec,
     approved_snapshot,
@@ -28,6 +31,7 @@ from leanc.specs.loader import (
     spec_to_yaml,
 )
 from leanc.specs.model import Spec
+from leanc.toolchain.context import VerifyOptions
 
 APPROVAL_CONFIRMATION = "approve"
 SHOWN_SPEC_CHANGES = 50
@@ -35,6 +39,12 @@ SHOWN_HASH_CHARS = 16
 AI_DRAFT_APPROVAL_WARNING = (
     "leanc: WARNING: this spec is an AI DRAFT (provenance.origin: ai-draft). Approving makes it, its harness "
     "and its tests the trusted verification standard."
+)
+APPROVING_HEADING = "Approving spec"
+REVIEW_HEADING = "Review only (nothing is approved): spec"
+YES_SKIPPED_REVIEW = (
+    "--yes skipped the review screen; `leanc spec review SPEC` shows it, including the names the approved programs "
+    "take from the editable code"
 )
 
 
@@ -76,17 +86,31 @@ def _tell_reviewer(message: str, **print_options) -> None:
     print(message, file=sys.stderr, **print_options)
 
 
-def _show_review(spec: Spec, root: Path, files: dict[str, str]) -> None:
-    _tell_reviewer(f"Approving spec {spec.spec_id} v{spec.version} (sha256 {spec_hash(spec)})")
+def _changes_since_approval(spec: Spec, root: Path) -> list[str] | None:
     previous = approved_snapshot(root, spec.spec_id)
-    if previous:
-        changes = diff_spec_dicts(previous, spec_canonical_dict(spec))
-        _tell_reviewer("changes since the last approved version:" if changes else "no field changes since last approval")
-        for change in changes[:SHOWN_SPEC_CHANGES]:
-            _tell_reviewer("  " + change)
-    _tell_reviewer("protected files (these become trusted and hash-locked):")
-    for path, digest in files.items():
-        _tell_reviewer(f"  {path}  {digest[:SHOWN_HASH_CHARS]}")
+    return diff_spec_dicts(previous, spec_canonical_dict(spec)) if previous else None
+
+
+def _review_lines(heading: str, spec: Spec, root: Path, files: dict[str, str], definitions: EditableDefinitions) -> list[str]:
+    lines = [f"{heading} {spec.spec_id} v{spec.version} (sha256 {spec_hash(spec)})"]
+    changes = _changes_since_approval(spec, root)
+    if changes is not None:
+        lines.append("changes since the last approved version:" if changes else "no field changes since last approval")
+        lines.extend("  " + change for change in changes[:SHOWN_SPEC_CHANGES])
+    lines.append("protected files (these become trusted and hash-locked):")
+    lines.extend(f"  {path}  {digest[:SHOWN_HASH_CHARS]}" for path, digest in files.items())
+    lines.extend(definitions_lines(definitions))
+    return lines
+
+
+def _definitions(spec: Spec, root: Path, files: dict[str, str], announce: Callable[[str], None] | None) -> EditableDefinitions:
+    return approved_program_definitions(spec, root, files, VerifyOptions(), announce=announce)
+
+
+def _show_review(spec: Spec, root: Path, files: dict[str, str]) -> None:
+    definitions = _definitions(spec, root, files, _tell_reviewer)
+    for line in _review_lines(APPROVING_HEADING, spec, root, files, definitions):
+        _tell_reviewer(line)
 
 
 def _reviewer_confirms() -> bool:
@@ -118,7 +142,30 @@ def cmd_spec_approve(args) -> int:
     )
     for path, digest in files.items():
         console.info(f"  locked {path}  {digest[:SHOWN_HASH_CHARS]}")
+    if args.yes:
+        console.info(YES_SKIPPED_REVIEW)
     return 0
+
+
+def cmd_spec_review(args) -> int:
+    console = Console(args.json)
+    spec_path, root = spec_and_root(args)
+    spec = load_spec(spec_path)
+    files = protected_file_hashes(spec, Workspace(root))
+    definitions = _definitions(spec, root, files, None if args.json else console.err)
+    console.emit(
+        {
+            "spec_id": spec.spec_id,
+            "version": spec.version,
+            "spec_hash": spec_hash(spec),
+            "changes_since_approval": _changes_since_approval(spec, root),
+            "protected_files": files,
+            "editable_definitions": definitions_json(definitions),
+        }
+    )
+    for line in _review_lines(REVIEW_HEADING, spec, root, files, definitions):
+        console.info(line)
+    return exit_code(Status.TOOL_ERROR) if definitions.missing_programs else 0
 
 
 def cmd_spec_status(args) -> int:

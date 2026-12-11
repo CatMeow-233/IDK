@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from integrity_support import SOURCE, compiled_integrity
 
-from leanc.backends.integrity import SHARED_MTIME_SECOND
+from leanc.backends.integrity import SHARED_MTIME_SECOND, SHARED_SOURCE_FILE
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline.controller import _write_candidate_into_snapshot
 from leanc.specs.loader import load_spec
@@ -38,6 +38,14 @@ def _twin_spec(root: Path) -> Spec:
         "sources": {"editable": [EDITABLE], "headers": list(TWIN_HEADERS), "include_dirs": ["include"]},
         "gates": ["compile"],
     })
+
+
+def _hard_linked_twins(root: Path) -> Spec:
+    spec = _twin_spec(root)
+    first, second = (root / rel for rel in TWIN_HEADERS)
+    second.unlink()
+    os.link(first, second)
+    return spec
 
 
 def _seconds(snapshot: Path, rels: list[str]) -> list[int]:
@@ -98,3 +106,19 @@ def test_integrity_is_an_error_when_two_snapshot_files_share_a_second(example_co
     result = compiled_integrity(ctx)
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert f"{SOURCE}, {INTEGRITY_HEADER} {SHARED_MTIME_SECOND}" in result.summary
+
+
+def test_hard_linked_spec_files_are_recorded_as_one_file(tmp_path):
+    root = tmp_path / "proj"
+    assert make_context(_twin_spec(root), root, tmp_path / "copies").shared_sources == ()
+    ctx = make_context(_hard_linked_twins(root), root, tmp_path / "links")
+    assert ctx.shared_sources == (TWIN_HEADERS,)
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_integrity_is_an_error_for_hard_linked_spec_files(tmp_path):
+    root = tmp_path / "proj"
+    ctx = make_context(_hard_linked_twins(root), root, tmp_path / "run")
+    result = compiled_integrity(ctx)
+    assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
+    assert f"{', '.join(TWIN_HEADERS)} {SHARED_SOURCE_FILE}" in result.summary

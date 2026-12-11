@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: g1-asm-label-header
+version: 1
+title: t2_pow_exp2_oracle
+requirement: |
+  Compute pow.
+language: {name: c, standard: c17}
+target:
+  function: mypow
+  signature: "double mypow(double x, double y)"
+  params:
+    - {name: x, type: double, description: "input"}
+  returns:
+    type: double
+    description: "result"
+contract:
+  preconditions:
+    - {id: PRE1, text: "y is an integer in 0..10"}
+  postconditions:
+    - {id: POST1, text: "result is x to the power y"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds read", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_m.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/m_harness.c
+  checks: [unsigned-overflow]
+  unwind: 14
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

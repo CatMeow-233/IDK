@@ -9,19 +9,14 @@ from leanc.lang.c_identifiers import C_KEYWORDS
 from leanc.lang.c_lexer import CSource
 from leanc.rules.acsl import ACSL_RULES, acsl_violations
 from leanc.rules.c_names import (
-    ALLOWED_IMPORTS,
-    COMPILER_RT_ARITHMETIC_HELPER_RE,
     DANGEROUS_NAMES,
     LIBC_NAMES,
     TERMINATION_NAMES,
     forbidden_definition,
-    is_dangerous_import,
-    is_verifier_hook,
 )
 from leanc.rules.definitions import defined_functions
 from leanc.rules.findings import (
     Finding,
-    Problem,
     first_mention_line,
     to_violations,
     violation,
@@ -57,13 +52,6 @@ from leanc.rules.preprocessor import (
     tool_specific_identifiers,
 )
 from leanc.rules.stack_checks import MAX_STACK_FRAME_BYTES, STACK_FRAME_RULE
-from leanc.rules.symbol_types import (
-    INDIRECT_FUNCTION_TYPES,
-    UNDEFINED_TYPES,
-    WEAK_DEFINITION_TYPES,
-    WEAK_UNDEFINED_TYPES,
-    has_external_linkage,
-)
 from leanc.specs.model import Spec
 
 __all__ = [
@@ -74,7 +62,7 @@ __all__ = [
     "TokenRule",
     "c_header_facts",
     "c_source_violations",
-    "check_object_symbols",
+    "lexical_divergence_findings",
     "parse_macho_nm",
     "parse_nm",
     "parse_section_names",
@@ -96,7 +84,9 @@ RULES: dict[str, str] = {
     "clang in ISO C modes and Frama-C (gcc -std=c11) replace them while CBMC preprocesses in gcc's gnu modes "
     "without them, so a `??/` that ends a comment hides the next line from one side only",
     "SYMBOL_OVERRIDE": "defines or redefines something it must not (libc / verifier hooks such as __assert_fail, "
-    "nondet_*, main, reserved names, weak/alias symbols, external symbols not declared by the protected headers, "
+    "nondet_*, main, reserved names, weak/alias symbols, external symbols that no protected header declares as a "
+    "file-scope function or object, library names (C library, ISO C17 library, CBMC library model, declared by a "
+    "system header; the target function included), "
     "macros named after libc functions, keywords or interface macros)",
     "OBFUSCATION": "a _Pragma whose argument is not a single plain string literal",
     "INCLUDE_ESCAPE": "#include of something other than a protected header or a system header (leanc.h, '..', "
@@ -114,7 +104,9 @@ RULES: dict[str, str] = {
     "TERMINATION": "process termination or non-local control flow (exit, _exit, abort, atexit, longjmp, raise, "
     "signal, __builtin_trap, ...): CBMC prunes such paths, native tests report success",
     "DANGEROUS_IMPORT": "imports a function that is not on the allowlist of faithfully modelled library functions "
-    "(process, network, dynamic loading, threads, sanitizer control, weak references, anything unmodelled)",
+    "(process, network, dynamic loading, threads, sanitizer control, weak references, anything unmodelled); a "
+    "non-library function a protected header declares, or a function only a protected header's own macro or static "
+    "inline code calls, is also allowed",
     "MISSING_TARGET": "no editable object defines the target function",
     "UNBOUNDED_STACK": "variable-length arrays or alloca: CBMC has no model of stack limits, so an input-sized "
     "stack allocation verifies while crashing natively",
@@ -331,7 +323,7 @@ def token_findings(src: CSource, where: str = "") -> list[Finding]:
     return out
 
 
-def _lexical_divergence_findings(src: CSource, prefixes: bool) -> list[Finding]:
+def lexical_divergence_findings(src: CSource, prefixes: bool) -> list[Finding]:
     trigraphs = [
         Finding("TRIGRAPH", f"trigraph '{use.group()}' is not allowed: {DIVERGENCE_CONSEQUENCE}", use.start())
         for use in _TRIGRAPH_RE.finditer(src.text)
@@ -429,7 +421,7 @@ def c_source_violations(
     found = [
         *_directive_findings(spec, src, header_macros, header_idents),
         *pragma_operator_findings(src),
-        *_lexical_divergence_findings(src, gcc_preprocessed(spec)),
+        *lexical_divergence_findings(src, gcc_preprocessed(spec)),
         *token_findings(src),
         *_predefined_macro_use_findings(src),
         *_forbidden_function_findings(src),
@@ -492,64 +484,6 @@ def parse_macho_nm(output: str) -> list[tuple[str, str]]:
         match = _MACHO_NM_LINE_RE.match(line)
         if match:
             out.append((match.group("name"), _macho_symbol_kind(match.group("where"), match.group("binding"))))
-    return out
-
-
-def _import_problem(
-    name: str, nm_type: str, header_idents: set[str], defined_elsewhere: set[str]
-) -> Problem | None:
-    if nm_type in WEAK_UNDEFINED_TYPES:
-        return Problem("DANGEROUS_IMPORT", (f"weak undefined reference to '{name}': it resolves differently under "
-                       "the verifier and natively (e.g. __VERIFIER_assume)"))
-    if name in TERMINATION_NAMES:
-        return Problem("TERMINATION", (f"imports '{name}': termination / non-local control flow is not allowed "
-                       "(CBMC prunes such paths; native tests can fake success)"))
-    if is_verifier_hook(name):
-        return Problem("CPROVER_BUILTIN", f"imports verifier hook '{name}'")
-    if is_dangerous_import(name):
-        return Problem("DANGEROUS_IMPORT", f"imports '{name}' (process/network/loader/thread/sanitizer API)")
-    if (name in defined_elsewhere or name in header_idents or name in ALLOWED_IMPORTS
-            or COMPILER_RT_ARITHMETIC_HELPER_RE.match(name)):
-        return None
-    return Problem("DANGEROUS_IMPORT", (f"imports '{name}', which is not on the allowlist of library functions "
-                   "CBMC models faithfully (a body-less function returns arbitrary values under CBMC); allowed: "
-                   f"{', '.join(sorted(ALLOWED_IMPORTS))}"))
-
-
-def _definition_problem(name: str, nm_type: str, allowed_definitions: set[str]) -> Problem | None:
-    if nm_type in WEAK_DEFINITION_TYPES:
-        return Problem("SYMBOL_OVERRIDE", f"weak definition of '{name}' is not allowed")
-    if nm_type in INDIRECT_FUNCTION_TYPES:
-        return Problem("SYMBOL_OVERRIDE", f"indirect function (ifunc) '{name}' is not allowed")
-    why = forbidden_definition(name)
-    if why:
-        return Problem("SYMBOL_OVERRIDE", f"defines external symbol {name}: {why}")
-    if name not in allowed_definitions:
-        return Problem("SYMBOL_OVERRIDE", (f"defines external symbol '{name}', which the protected headers do not "
-                       "declare; make it static"))
-    return None
-
-
-def check_object_symbols(
-    spec: Spec,
-    rel: str,
-    symbols: list[tuple[str, str]],
-    *,
-    header_idents: set[str],
-    defined_elsewhere: set[str],
-    src: CSource | None = None,
-) -> list[PolicyViolation]:
-    allowed_definitions = header_idents | {spec.target.function}
-    out: list[PolicyViolation] = []
-    for name, nm_type in symbols:
-        if nm_type in UNDEFINED_TYPES:
-            problem = _import_problem(name, nm_type, header_idents, defined_elsewhere)
-        elif has_external_linkage(nm_type):
-            problem = _definition_problem(name, nm_type, allowed_definitions)
-        else:
-            continue
-        if problem is not None:
-            out.append(violation(problem.rule, problem.message, rel, first_mention_line(src, name)))
     return out
 
 

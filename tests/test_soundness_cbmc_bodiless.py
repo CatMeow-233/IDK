@@ -161,7 +161,7 @@ def test_never_pass_with_unmodelled_callee(tmp_path):
     assert res.details["vacuity"]["status"] == "ok"
 
 
-def test_modelled_bodiless_functions_keep_the_pass(tmp_path):
+def test_modelled_bodiless_functions_keep_the_pass(tmp_path, silent_gcc):
     modelled = ["__builtin_expect", "__builtin_prefetch", "nondet_extra"]
     verify = _with_warnings(fixture_messages(PASSING_PAYLOAD), modelled)
     res = _run(tmp_path, verify, src="arr_get_ok")
@@ -171,7 +171,7 @@ def test_modelled_bodiless_functions_keep_the_pass(tmp_path):
     assert not any("NOT modelled" in a for a in res.details["assumptions"])
 
 
-def test_replay_without_bodiless_functions_is_unchanged(tmp_path):
+def test_replay_without_bodiless_functions_is_unchanged(tmp_path, silent_gcc):
     res = _run(tmp_path / "ok", fixture_messages(PASSING_PAYLOAD), src="arr_get_ok")
     assert res.outcome is Outcome.PASS, res.summary
     assert res.details["bodiless_functions"] == {"modelled": [], "unmodelled": []}

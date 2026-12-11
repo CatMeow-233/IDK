@@ -9,7 +9,10 @@ from leanc.toolchain.context import BackendContext, make_context
 from leanc.toolchain.environment import Toolchain
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "cbmc"
-PASSTHROUGH_CLANG = '#!/bin/sh\nfor a in "$@"; do last="$a"; done\necho "# 1 \\"$last\\""\ncat "$last"\n'
+PASSTHROUGH_CLANG = (
+    '#!/bin/sh\nfor a in "$@"; do case "$a" in */includes/*.txt) : > "$a";; esac; last="$a"; done\n'
+    'echo "# 1 \\"$last\\""\ncat "$last"\n'
+)
 EXECUTABLE = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 
 FUNCTIONS = {
@@ -30,12 +33,14 @@ def make_cbmc_project(
     harness: str,
     function: str,
     compile_defines: list[str] | None = None,
+    compile_flags: list[str] | None = None,
+    header: str = "cbmc_fx",
     **verification,
 ) -> BackendContext:
     root = tmp_path / "proj"
     for d in ("include", "src", "harness"):
         (root / d).mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(FIX / "include" / "cbmc_fx.h", root / "include" / "cbmc_fx.h")
+    shutil.copyfile(FIX / "include" / f"{header}.h", root / "include" / "cbmc_fx.h")
     shutil.copyfile(FIX / "src" / f"{src}.c", root / "src" / "impl.c")
     shutil.copyfile(FIX / "harness" / f"{harness}.c", root / "harness" / "h.c")
     data = {
@@ -45,7 +50,7 @@ def make_cbmc_project(
         "requirement": "test",
         "target": {"function": function, "signature": FUNCTIONS[function], "returns": {"type": "int"}},
         "sources": {"editable": ["src/impl.c"], "headers": ["include/cbmc_fx.h"], "include_dirs": ["include"]},
-        "compile": {"defines": compile_defines or []},
+        "compile": {"defines": compile_defines or [], "flags": compile_flags or []},
         "verification": {"harness": "harness/h.c", "unwind": 5, "timeout_s": 120, **verification},
         "gates": ["compile", "cbmc"],
     }

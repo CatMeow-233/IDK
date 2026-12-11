@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: u-logmacro
+version: 1
+title: u_logmacro
+requirement: |
+  Implement stack_push as declared in the header.
+language: {name: c, standard: c17}
+target:
+  function: stack_push
+  signature: "int stack_push(struct stack *s, int x)"
+  params:
+    - {name: s, type: "struct stack *", description: "s"}
+    - {name: x, type: "int", description: "x"}
+  returns:
+    type: int
+    description: "see header"
+contract:
+  preconditions:
+    - {id: PRE1, text: "pointer arguments are valid"}
+  postconditions:
+    - {id: POST1, text: "result matches the reference model"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/stack.c]
+  headers: [include/stack.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_main.c
+  cases:
+    - {name: ok, args: [ok]}
+    - {name: full, args: [full]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/harness.c
+  checks: [unsigned-overflow]
+  unwind: 4
+  input_bounds:
+    - {name: n, note: "small"}
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]
