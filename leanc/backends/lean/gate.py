@@ -7,11 +7,18 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-from leanc.backends.lean.checker import CHECKER_FILE, checker_reports, render_checker
+from leanc.backends.lean.checker import (
+    CHECKER_ENVIRONMENT,
+    CHECKER_FILE,
+    CHECKER_REQUEST_FILE,
+    CHECKER_SOURCE,
+    checker_load_failure,
+    checker_request,
+    parse_checker_output,
+)
 from leanc.backends.lean.messages import (
     errors_of,
     message_diagnostic,
-    message_location,
     parse_lean_messages,
 )
 from leanc.backends.lean.steps import (
@@ -52,7 +59,6 @@ FILE_REJECTED_BY_REPLAY = "rejected by the independent kernel replay (leanchecke
 REPLAY_OK = "ok"
 REPLAY_REJECTED = "rejected"
 DIAGNOSED_SEVERITIES = ("error", "warning")
-IMPORT_ERROR_LINES = (None, 1)
 NONCE_BYTES = 8
 MAX_FIRST_ERROR_CHARS = 200
 MAX_IMPORT_ERROR_CHARS = 300
@@ -81,10 +87,6 @@ def _toolchain_module_clash(tc: LeanToolchain, layout: LeanLayout) -> str | None
         if os.path.exists(os.path.join(tc.lib_dir, top + ".olean")) or os.path.isdir(os.path.join(tc.lib_dir, top)):
             return module
     return None
-
-
-def _is_import_error(message: dict) -> bool:
-    return (message_location(message) or Location()).line in IMPORT_ERROR_LINES
 
 
 def _compile_failure_reason(proc, errors: list[dict]) -> str:
@@ -387,35 +389,36 @@ class _LeanRun:
             self._report_replay_rejection(proof, proc, raw)
         return kept
 
-    def _write_checker(self, nonce: str, compiled: list[CompiledProof]) -> Path:
+    def _write_checker(self, nonce: str, outputs: list[Path], compiled: list[CompiledProof]) -> Path:
         check_dir = self.out_root / "check"
         check_dir.mkdir()
-        source = render_checker(
+        (check_dir / CHECKER_FILE).write_text(CHECKER_SOURCE, encoding="utf-8")
+        request = checker_request(
             nonce,
+            [str(path) for path in outputs],
             self.layout.spec_module,
             [proof.module for proof in compiled],
             [(t.statement, t.proof) for t in self.lean.theorems],
         )
-        (check_dir / CHECKER_FILE).write_text(source, encoding="utf-8")
+        (check_dir / CHECKER_REQUEST_FILE).write_text(request, encoding="utf-8")
         return check_dir
 
     def _check_theorems(self, compiled: list[CompiledProof], spec_out: Path) -> None:
         nonce = secrets.token_hex(NONCE_BYTES)
-        check_dir = self._write_checker(nonce, compiled)
         outputs = [spec_out, *(proof.out_dir for proof in compiled)]
+        check_dir = self._write_checker(nonce, outputs, compiled)
         proc, raw = self.runner.run(
             "check-theorems",
-            [self.tc.lean, "--root=.", "--json", f"--memory={LEAN_HEAP_MB}", CHECKER_FILE],
+            [self.tc.lean, f"--memory={LEAN_HEAP_MB}", "--run", CHECKER_FILE, CHECKER_REQUEST_FILE],
             cwd=check_dir,
-            lean_path=outputs,
+            lean_path=[],
             ro=[check_dir, *outputs],
             rw=[],
+            extra_env=CHECKER_ENVIRONMENT,
         )
         checker_ref = run_relative(self.ctx, raw)
         self.details["checker"] = {"file": run_relative(self.ctx, check_dir / CHECKER_FILE), "raw": checker_ref}
-        messages, _ = parse_lean_messages(proc.stdout)
-        reports = checker_reports(messages, nonce, len(self.theorems))
-        self._judge_checker_run(proc, errors_of(messages), reports, compiled)
+        reports = self._judge_checker_run(proc, nonce, compiled)
         failed_files = {rel: state for rel, state in self.file_state.items() if state != FILE_COMPILED}
         for index, theorem in enumerate(self.theorems):
             report = reports.get(index)
@@ -427,27 +430,39 @@ class _LeanRun:
             unproved_theorem_failure(t, self.lean, checker_ref) for t in self.theorems if not t.proved
         ]
 
-    def _judge_checker_run(self, proc, errors: list[dict], reports: dict[int, dict], compiled: list) -> None:
+    def _judge_checker_run(self, proc, nonce: str, compiled: list) -> dict[int, dict]:
         if proc.output_truncated:
             raise GateAbort(Outcome.ERROR, "the trusted checker's output exceeded the output limit")
-        if len(reports) != len(self.theorems):
-            self._explain_missing_reports(proc, errors, compiled)
-        elif errors or proc.exit_code != 0:
-            shown = excerpt(str(errors[0].get("data")) if errors else proc.stderr)
-            raise GateAbort(Outcome.ERROR, f"the trusted Lean checker reported errors: {shown}")
+        sig = untrusted_program_terminating_signal(proc)
+        if sig is not None or proc.exit_code != 0:
+            unloadable = checker_load_failure(proc.stderr)
+            if sig is None and unloadable is not None and self._replay_rejected_a_module():
+                self._explain_import_error(unloadable, compiled)
+                return {}
+            why = f"terminated by signal {sig}" if sig is not None else f"exit code {proc.exit_code}"
+            raise GateAbort(
+                Outcome.ERROR, f"the trusted Lean checker failed ({why}: {excerpt(proc.stderr or proc.stdout)})"
+            )
+        output = parse_checker_output(proc.stdout, nonce, len(self.theorems))
+        if output.import_error is not None:
+            self._explain_import_error(output.import_error, compiled)
+            return {}
+        if len(output.reports) != len(self.theorems):
+            raise GateAbort(
+                Outcome.ERROR,
+                f"the trusted Lean checker failed (reported {len(output.reports)} of {len(self.theorems)} theorem(s))",
+            )
+        return output.reports
 
-    def _explain_missing_reports(self, proc, errors: list[dict], compiled: list) -> None:
-        import_errors = [m for m in errors if _is_import_error(m)]
-        if errors and len(import_errors) == len(errors) and compiled:
-            why = excerpt(str(errors[0].get("data")), MAX_IMPORT_ERROR_CHARS)
-            for theorem in self.theorems:
-                theorem.reason = f"the proof modules cannot be imported together: {why}"
-            return
-        if errors:
-            why = excerpt(str(errors[0].get("data")))
-        else:
-            why = f"exit code {proc.exit_code}: " + excerpt(proc.stderr or proc.stdout)
-        raise GateAbort(Outcome.ERROR, f"the trusted Lean checker failed ({why})")
+    def _replay_rejected_a_module(self) -> bool:
+        return REPLAY_REJECTED in self.details["replay"]["modules"].values()
+
+    def _explain_import_error(self, message: str, compiled: list) -> None:
+        if not compiled:
+            raise GateAbort(Outcome.ERROR, f"the trusted Lean checker failed ({excerpt(message)})")
+        why = excerpt(message, MAX_IMPORT_ERROR_CHARS)
+        for theorem in self.theorems:
+            theorem.reason = f"the proof modules cannot be imported together: {why}"
 
     def _refuse_unusable_statements(self) -> None:
         spec_errors = [t for t in self.theorems if t.spec_error]

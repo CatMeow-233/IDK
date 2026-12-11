@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 MAX_EVENTS = 1_000_000
@@ -13,6 +14,12 @@ LOG_LINE_END = "\n"
 CHECK_MARKER = "LEANC-OWNERSHIP-CHECK"
 LOG_WRITE_FAILED_MARKER = "LEANC-OWNERSHIP-LOG-WRITE-FAILED"
 LOG_WRITE_FAILED = "the trace runtime could not write the ownership log (events after the failed write are missing)"
+LOG_OPEN_FAILED_MARKER = "LEANC-OWNERSHIP-LOG-OPEN-FAILED"
+LOG_OPEN_FAILED = (
+    "the trace runtime could not start a fresh ownership log (the path already existed, was not a regular file "
+    "or could not be opened, for example because the test program started a traced program image a second time; "
+    "or the runtime could not map its shared process record)"
+)
 TRUNCATED_LOG = "the ownership log ends inside a line (a write of the trace runtime was cut short)"
 PHASE_IN = "in"
 PHASE_AFTER = "after"
@@ -24,6 +31,8 @@ _EVENT_RES = {
     "E": re.compile(rf"^E ({HEX}) ({HEX})$"),
     "X": re.compile(rf"^X ({DECIMAL}) ({HEX}) ({HEX})$"),
     "T": re.compile(r"^T$"),
+    "P": re.compile(r"^P$"),
+    "S": re.compile(r"^S$"),
 }
 _CHECK_RE = re.compile(rf"^C ({DECIMAL}) ({PHASE_IN}|{PHASE_AFTER}) ([01])$")
 _CHECK_MARKER_RE = re.compile(rf"^{CHECK_MARKER} ({DECIMAL}) ({PHASE_IN}|{PHASE_AFTER})$")
@@ -72,11 +81,24 @@ def log_write_problem(stderr: str) -> str | None:
     return LOG_WRITE_FAILED if LOG_WRITE_FAILED_MARKER in stderr.splitlines() else None
 
 
+def log_open_problem(stderr: str) -> str | None:
+    return LOG_OPEN_FAILED if LOG_OPEN_FAILED_MARKER in stderr.splitlines() else None
+
+
+def _lines(text: str) -> Iterator[str]:
+    start = 0
+    end = text.find(LOG_LINE_END)
+    while end != -1:
+        yield text[start:end]
+        start = end + 1
+        end = text.find(LOG_LINE_END, start)
+
+
 def parse_events(text: str) -> list[Event] | str:
     if text and not text.endswith(LOG_LINE_END):
         return TRUNCATED_LOG
     events: list[Event] = []
-    for number, line in enumerate(text.split(LOG_LINE_END)[:-1], 1):
+    for number, line in enumerate(_lines(text), 1):
         event = _event(line)
         if event is None:
             return f"line {number} of the ownership log is not a trace event"

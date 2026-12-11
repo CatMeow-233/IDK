@@ -81,7 +81,7 @@ def test_leak_failures_carry_the_ownership_trace(traced, needs_symbolizer):
     assert "ownership-trace-run" in {i.tool for i in sanitizer.invocations}
 
 
-def _attach_forged(candidates, failures, project_files):
+def _attach_forged(candidates, failures, scope):
     for failure in failures:
         failure.ownership_trace = FORGED_TRACE
     return ["forged"]

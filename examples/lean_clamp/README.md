@@ -38,7 +38,8 @@ leanc run examples/lean_clamp/spec.yaml --provider mock --regenerate   # => VERI
   `unsafe`/`opaque`/`partial`、`@[extern]`/`@[implemented_by]`、`native_decide`、`set_option debug.*`、
   `#eval`/`run_cmd`/`initialize`/`macro`/`syntax`/`notation`、`instance`/`export`、
   以及 spec 模組、其他證明模組、`Init`、`Std` 以外的 `import`。
-- 產生的可信任檢查器以 `addDecl` 讓 **Lean 核心（kernel）** 檢查「證明常數的型別 ≡ 批准的敘述」
+- 可信任檢查器是只 import `Lean` 的獨立程式（`lean --run`），以 `importModules` 把編譯後的 spec 與證明模組當資料載入
+  （不執行其中任何程式碼，證明檔定義的名稱無法改變檢查器），讓 **Lean 核心（kernel）** 檢查「證明常數的型別 ≡ 批准的敘述」
   （不經名稱解析），並收集證明依賴的公理：只接受 `propext`、`Classical.choice`、`Quot.sound`。
   `sorryAx`、`Lean.ofReduceBool`（native_decide）、`Lean.trustCompiler` 或自訂公理 → 未證明。
 - `leanchecker` 對證明模組做獨立的 kernel replay（偵測未經 kernel 檢查而進入環境的宣告）。
