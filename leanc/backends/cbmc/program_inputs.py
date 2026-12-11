@@ -23,6 +23,7 @@ from leanc.toolchain.context import BackendContext
 __all__ = [
     "BUILD_SUBDIR",
     "PREPROCESSED_SUFFIX",
+    "VERIFY_DIR",
     "ProgramInputs",
     "cprover_declaration_problem",
     "prepare_inputs",

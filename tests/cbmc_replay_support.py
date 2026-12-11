@@ -6,6 +6,7 @@ from pathlib import Path
 
 from cbmc_support import FIX, make_cbmc_project
 
+from leanc.backends.cbmc.implicit_int import GCC_TOOL
 from leanc.backends.cbmc.program_inputs import CLANG_TOOL
 from leanc.foundation.models import StageResult, ToolInvocation
 from leanc.specs.model import Spec
@@ -17,6 +18,7 @@ EXECUTABLE_BITS = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 DIVERGENCE_PREPROCESS_RUNS = 4
 CLANG_PREPROCESS_RUNS = 1
 SYMBOL_TABLE_RUNS = 1
+IMPLICIT_INT_RUNS = 2
 MARKED_SOURCE = 'echo "# 1 \\"$last\\""; cat "$last"'
 FRONTEND_PASSTHROUGH = (
     'for a in "$@"; do last="$a"; done\n'
@@ -29,7 +31,7 @@ VACUITY_RUN_TEST = 'VAC=\nfor a in "$@"; do case "$a" in */cbmc/vacuity/*) VAC=1
 
 
 def is_frontend_run(invocation: ToolInvocation) -> bool:
-    return bool(FRONTEND_FLAGS & set(invocation.argv)) or invocation.tool == CLANG_TOOL
+    return bool(FRONTEND_FLAGS & set(invocation.argv)) or invocation.tool in (CLANG_TOOL, GCC_TOOL)
 
 
 def checking_runs(result: StageResult) -> list[ToolInvocation]:
