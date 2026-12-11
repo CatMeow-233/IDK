@@ -37,6 +37,7 @@ leanc doctor                     # 實測 clang、分析器、sanitizers、gcc�
 leanc init demo                                   # 範本：spec.yaml、include/、harness/、tests/、src/、leanc.yaml
 leanc verify demo/spec.yaml                       # SPEC_UNAPPROVED（exit 40）：沒有已批准的規格就不宣稱任何結果
 # 由人審查 demo/spec.yaml、demo/harness/、demo/tests/、demo/include/ 之後：
+leanc spec review demo/spec.yaml                  # 審查畫面，含已批准程式從可編輯程式碼取得的名稱
 leanc spec approve demo/spec.yaml --by alice      # 互動確認；加 --yes 可略過
 leanc verify demo/spec.yaml                       # VERIFIED_BOUNDED（exit 0）
 leanc report latest --project-root demo           # Markdown；--format json 輸出 JSON
@@ -71,6 +72,8 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 
 給所有 agent 的規則：不得修改受保護檔，也不得代替人執行 `spec approve`。批准就是信任邊界。
 
+已批准程式從可編輯程式碼取得的名稱。互動式 `spec approve` 的審查畫面和 `leanc spec review SPEC` 依連結層名稱（不含巨集、型別和檔案內區域名稱）列出函式與物件，依程式分三類列：已批准程式使用、連結進該程式的已批准檔案都沒有定義、且不是函式庫名稱的名稱，在該程式中只有可編輯程式碼（AI 撰寫的部分）能定義它們（另一個已批准程式可能自己定義同一名稱）；原生驅動程式只以非強定義形式定義的名稱（`nm -P` 類型不是強定義 `T`、`D`、`B`、`R`，不是區域字母，也不是未定義的 `U`、`w`、`v`：弱定義 `W`/`V`、common `C`、unique `u`、間接 `i`、絕對 `A`、未知字母），連結時可編輯程式碼中的定義可能取代驅動程式自己的定義，也可能與之衝突；以及 harness 在 harness 檔以外的檔案（通常是受保護標頭檔）中定義的名稱，可編輯程式碼也能編譯同一定義，CBMC 對兩者只保留一個函式本體（這時 cbmc 關卡不會停止，因為兩個定義的位置相同）。目標函式總是第一列。已批准程式從這些名稱得到的，就是或可能是可編輯程式碼定義的內容：如果 harness 檢查 `crc_two(b) == crc32(0, b, 2)`，而 `crc32` 只在受保護標頭檔中宣告，或者測試驅動程式與它自己的 `__attribute__((weak))` `crc32` 比較，那麼它可能比較的是可編輯程式碼與可編輯程式碼，結果仍可能是 `VERIFIED_BOUNDED`。這個列表只用於顯示：它從不阻止批准，也不改變批准紀錄、帳本、`spec approve` 的 JSON 或任何驗證結果。列表完整只表示每個指定的程式都已依這些規則讀取，不表示可編輯程式碼沒有其他途徑進入已批准程式（見「限制」）。它在一個暫存副本（`/tmp/leanc-review-*`，結束後刪除）中計算；副本中有受保護檔，並在每個可編輯路徑（`sources.editable` 和 `lean.proofs`）放一個佔位檔，其第一行是 `#error leanc-spec-review-editable-file <path>`，第二行是 `.error "leanc-spec-review-editable-file <path>"`。Lean C 從不開啟可編輯檔，沙箱內的工具只看得到副本、系統目錄和工具自身所在的目錄，因此只要專案不在這些目錄之內，可編輯檔的內容、是否存在、類型和大小既不影響列表，也不影響執行時間。以 `#include` 包含可編輯檔的已批准程式（也包括經由 `__has_include` 或包含搜尋順序）會在佔位檔上失敗，顯示為 `NOT READ`（「includes the editable file ...」）；內嵌組合語言中一般的組譯器 `.include` 也同樣失敗，但只是盡力而為：已批准程式中的內嵌組合語言仍可能不被發現地讀取檔案（`.incbin`、組譯器巨集）。harness 用 `cbmc --show-symbol-table` 讀取（其函式本體和初始化式用到、自身沒有本體也沒有初始化式的名稱，以及位置在 harness 檔之外的外部定義；harness 檔自身中的定義，包括暫定定義如 `int g;`，算作 harness 自己的定義，可編輯程式碼在另一位置定義該名稱時 cbmc 關卡以 `ERROR` 停止），每個原生驅動程式用 `clang -c`（sanitizer 建置的選項）和 `nm -P` 讀取。不論 `spec.gates` 如何，每個指定的程式都會被讀取；`spec.gates` 中沒有關卡使用的程式為 `NOT READ` 時，原因會說明這一點。當可編輯程式碼可以定義某個名稱（不是 `main`、`nondet_*` 名稱、保留名稱，也不在 Lean C 的 C 函式庫清單中），且依完整性關卡的同一規則它不是函式庫名稱時，才會列出。無法讀取的程式（工具缺失、工具失敗、逾時、輸出無法解析、檔案缺失或讀取期間被修改、包含了可編輯檔）顯示為 `NOT READ` 並附原因，絕不顯示為空列表。每個工具步驟最多 30 秒，整個讀取最多 120 秒，與 `verification.timeout_s` 無關；未能及時讀取的程式為 `NOT READ`。工具啟動前，互動式 `spec approve`（以及文字模式的 `spec review`）向 stderr 輸出一行，說明這個上限。`spec approve --yes` 不執行任何工具，只多輸出一行，指向 `leanc spec review`。C++ 規格不計算這個列表。
+
 ## 指令
 
 | 指令 | 作用 | 建立 run |
@@ -79,6 +82,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `leanc init [DIR] [--template safe-array-get] [--force]` | 由範本建立專案 | 否 |
 | `leanc spec draft --id ID (--requirement TEXT \| --requirement-file F) [--title T] [--force]` | 需求 → `drafts/<id>/` 中不受信任的草案（exit 40） | 僅日誌目錄 |
 | `leanc spec approve SPEC --by NAME [--note N] [--yes]` | 人工批准（雜湊鎖定 + 簽章） | 否 |
+| `leanc spec review SPEC` | 互動式 `spec approve` 的審查畫面，但不批准：規格雜湊、批准後的變更、受保護檔及其雜湊、已批准程式從可編輯程式碼取得的名稱（有已批准程式未能讀取時 exit 30） | 否 |
 | `leanc spec status SPEC` | 批准狀態、簽章有效性、批准後的變更（未批准時 exit 40） | 否 |
 | `leanc spec show SPEC` | 正規化規格、雜湊、有效的 CBMC 檢查 | 否 |
 | `leanc generate SPEC [--force]` | 為已批准的規格寫入 `sources.editable`（exit 0 表示已生成，**尚未**驗證；記錄的 `status` 是 `UNKNOWN`） | 是 |
@@ -174,6 +178,8 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
   }
 }
 ```
+
+`leanc spec review SPEC --json` 輸出 `spec_id`、`version`、`spec_hash`、`changes_since_approval`（首次批准前為 `null`）、`protected_files` 與 `editable_definitions`：`{"complete": bool, "target": str, "names": [{"name", "target", "used_by", "declared_at", "replaceable_in"}], "programs": [{"program", "tool", "read", "reason", "names", "replaceable"}], "not_computed": str|null}`。`used_by` 列出使用該名稱、而連結進其中的已批准檔案都沒有定義它的程式；`replaceable_in` 列出只以非強定義形式定義該名稱的原生驅動程式，以及在 harness 檔以外的檔案中定義該名稱的 harness；`programs[].names` 和 `programs[].replaceable` 是每個程式的這幾類名稱。每個指定的程式都已讀取時 `complete` 為 true。列表完整或不適用（C++、既無 harness 也無原生驅動程式）時 exit 0，有已批准程式為 `NOT READ` 時 exit 30。它不向專案寫入任何內容。
 
 執行目錄結構：
 
@@ -363,6 +369,8 @@ python -m scripts.merge_gate                        # 建立或合併 PR 之前�
 ## 限制
 
 - `VERIFIED_BOUNDED` 受限於已批准的 harness；harness 是否忠實表達需求，仍需由人判斷。
+- 已批准程式從可編輯程式碼取得的名稱列表（`spec review`、互動式 `spec approve`）只涵蓋連結層名稱，不包含只有可編輯程式碼自己使用的名稱。每個指定的程式都已依其規則讀取時列表即為完整；它並不顯示可編輯程式碼進入已批准程式的所有途徑。`compile.flags` 中指定的連結器輸入（`-T` 連結器腳本、`-L` 和 `-l` 函式庫）不會被讀取：若可編輯程式碼沒有定義某個列出的名稱，它可能來自這樣的函式庫，而連結器腳本可以把驅動程式強定義的名稱綁定到另一個定義。已批准程式中讀取檔案的內嵌組合語言（`.incbin`、先以組譯器巨集重新定義 `.error` 再 `.include`）不會被發現。明確 COMDAT 群組中的驅動程式定義讀作強定義，不會列出，儘管同一群組中的可編輯定義可以取代它。沒有可用的沙箱（無 bwrap）時，已批准檔案若包含暫存副本之外的路徑（例如指向專案的絕對路徑），會從那裡讀取，該檔案宣告的名稱算作函式庫名稱。函式庫名稱依 Lean C 固定的清單分類。Mach-O 目的檔：弱定義和 common 定義依同樣規則從 `nm -m` 文字讀取；這一點未在 macOS 上測試。讀取期間若有訊號終止 Lean C（SIGTERM、SIGKILL），可能留下 `/tmp/leanc-review-*` 目錄。
+- 已批准的 harness 或測試驅動程式可以從可編輯程式碼取得它用來對照的內容，而沒有關卡會阻止：它只使用的名稱（`crc32` 的情形）、它自己的弱定義或 common 定義在連結時被可編輯程式碼的定義取代、它包含的可編輯檔、可編輯程式碼也會編譯的受保護標頭檔中的定義、`compile.flags` 中指定的連結器腳本或函式庫、讀取檔案的內嵌組合語言。這樣的專案可能在目標函式錯誤時仍得到 `VERIFIED_BOUNDED`。`leanc spec review` 會列出第一、第二和第四種，並把被包含的可編輯檔報告為 `NOT READ`；批准前須由人判斷。
 - sanitizer 只涵蓋可信測試實際執行到的路徑。
 - CBMC 不對無函式本體的函式（如 SIMD intrinsic）建模，也無法套用部分參數（如 `-ffast-math`、`-O2`、`-m*`）：前者使結果不確定，後者作為假設揭露。WP 在 Frama-C 的模型下證明程式碼：Frama-C 未套用的有語意影響的 `compile.flags` 項（如 `-funsigned-char`、`-O2`、`-fwrapv`、`-D`）會使結果無法成為 `PROVED`，因此這樣的規格最多是 `UNKNOWN`。預設 `char` 未知是否有號的建置目標（如 aarch64，也包括 `char` 實為有號的 arm64 Apple 目標）需要明確的 `-fsigned-char` 才能得到 `PROVED`。與建置目標比較的只有 `char` 有號性：與 Frama-C `x86_64` machdep 的其他機器模型差異（型別大小、`long double`、對齊）不檢查。`language.standard` 只揭露、不檢查：Frama-C 以 C11 解析，那裡的其他標準不阻止 `PROVED`。
 - 巨集比較只看按名稱使用的預先定義巨集。用記號拼接（`##`）拼出的預先定義巨集名，以及兩邊工具中由系統標頭定義且取值不同的巨集（例如 `M_PI`：glibc 在 `-std=gnu11` 下定義它，在 `-std=c17` 下不定義），都不會被比較：依據它們分支的程式碼可能讓編譯關卡與驗證器看到不同的程式碼。

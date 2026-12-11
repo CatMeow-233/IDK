@@ -27,6 +27,7 @@ __all__ = [
     "ProgramInputs",
     "cprover_declaration_problem",
     "prepare_inputs",
+    "preprocessed_harness",
 ]
 
 BUILD_SUBDIR = "cbmc"
@@ -226,6 +227,15 @@ def prepare_inputs(
     vacuity = tuple(_write(root / VACUITY_DIR, unit.target, unit.vacuity) for unit in units if unit.vacuity is not None)
     sites = tuple(site for unit in units if unit.vacuity is not None for site in reach_sites(unit.vacuity))
     return ProgramInputs(verify, vacuity, sites)
+
+
+def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:
+    if ctx.spec.verification is None:
+        raise ValueError("the spec has no verification harness")
+    unit = _unit(ctx, limits, HARNESS_ROLE, ctx.spec.verification.harness, False, invocations)
+    if isinstance(unit, ToolProblem):
+        return unit
+    return _write(Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR, unit.target, unit.verify)
 
 
 def _declaration_problem(declared: list[str]) -> ToolProblem:

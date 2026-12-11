@@ -53,6 +53,7 @@ __all__ = [
     "INTERFACE_MAX_OUTPUT_BYTES",
     "InterfaceCollection",
     "TrustedFile",
+    "collect_approved_library_facts",
     "collect_c_interface",
     "file_role",
 ]
@@ -80,6 +81,7 @@ PREPROCESS = "preprocessing"
 SYSTEM_AST = "system-header AST"
 BUILTIN_PROBE = "built-in probe"
 BUILTIN_PROBE_LABEL = "the names protected headers declare"
+APPROVED_PROBE_LABEL = "the names the approved programs need"
 BUILTIN_PROBE_FLAGS = ("-undef", "-fno-gnu-keywords", "-fno-asm", "-x", "c", "-w")
 BUILTIN_PROBE_OUTPUT = "builtin-probe"
 NO_COMPILER = "clang not found: cannot collect the protected-header interface facts"
@@ -312,7 +314,15 @@ def system_ast_argv(
 
 
 class _Collector:
-    def __init__(self, ctx: BackendContext, compiler: str, limits: Limits, stage: str, snapshot: Path) -> None:
+    def __init__(
+        self,
+        ctx: BackendContext,
+        compiler: str,
+        limits: Limits,
+        stage: str,
+        snapshot: Path,
+        expected_units: tuple[str, ...] | None = None,
+    ) -> None:
         self.ctx = ctx
         self.compiler = compiler
         self.limits = Limits(timeout_s=limits.timeout_s, max_output_bytes=INTERFACE_MAX_OUTPUT_BYTES)
@@ -323,7 +333,8 @@ class _Collector:
         self.raw_dir = ctx.raw_dir / stage
         self.raw_dir.mkdir(parents=True, exist_ok=True)
         self.result = InterfaceCollection(
-            expected_units=tuple(ctx.spec.sources.editable), expected_trusted=tuple(_trusted_files(ctx))
+            expected_units=tuple(ctx.spec.sources.editable) if expected_units is None else expected_units,
+            expected_trusted=tuple(_trusted_files(ctx)),
         )
         self.result.details.update({"checked": False, "argv": {}, "raw": []})
 
@@ -411,18 +422,21 @@ class _Collector:
         if set(self.result.units) != set(self.result.expected_units):
             return
         declared = frozenset().union(*(facts.protected_declared for facts in self.result.units.values()))
-        if not declared:
+        self.probe_builtins(declared, BUILTIN_PROBE_LABEL)
+
+    def probe_builtins(self, names: frozenset[str], label: str) -> None:
+        if not names:
             self.result.gnu_builtins = frozenset()
             return
         output = self.output_dir / f"{BUILTIN_PROBE_OUTPUT}{SYNTAX_SUFFIX}"
         argv = builtin_probe_argv(self.compiler, self.ctx, output)
-        dump = self.run(BUILTIN_PROBE, BUILTIN_PROBE_LABEL, argv, stdin=builtin_probe_text(declared))
+        dump = self.run(BUILTIN_PROBE, label, argv, stdin=builtin_probe_text(names))
         if dump is None:
             return
         try:
             self.result.gnu_builtins = implicit_builtin_names(dump)
         except ClangAstError as error:
-            self.unreadable(BUILTIN_PROBE, BUILTIN_PROBE_LABEL, error)
+            self.unreadable(BUILTIN_PROBE, label, error)
 
     def native_definitions(self) -> None:
         protected = self.result.protected()
@@ -504,4 +518,25 @@ def collect_c_interface(
         collector.trusted(trusted, rel)
     collector.native_definitions()
     collector.summarize()
+    return collector.result
+
+
+def collect_approved_library_facts(
+    ctx: BackendContext,
+    compiler: str | None,
+    limits: Limits,
+    stage: str,
+    read_files: frozenset[str],
+    probe_names: frozenset[str],
+) -> InterfaceCollection:
+    if not compiler:
+        collection = InterfaceCollection(expected_units=())
+        collection.problems.append(NO_COMPILER)
+        return collection
+    collector = _Collector(ctx, compiler, limits, stage, ctx.snapshot_dir, expected_units=())
+    files = {trusted: rel for trusted, rel in _trusted_files(ctx).items() if rel in read_files}
+    collector.result.expected_trusted = tuple(files)
+    for trusted, rel in files.items():
+        collector.trusted(trusted, rel)
+    collector.probe_builtins(probe_names, APPROVED_PROBE_LABEL)
     return collector.result

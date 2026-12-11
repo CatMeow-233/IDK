@@ -2,14 +2,21 @@ from __future__ import annotations
 
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
-from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.program_inputs import ProgramInputs, preprocessed_harness
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, Symbol, SymbolTable, parse_symbol_table
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["HARNESS_DEFINITION_RULE_ID", "harness_definition_problem", "shadowed_harness_definitions"]
+__all__ = [
+    "HARNESS_DEFINITION_RULE_ID",
+    "cbmc_symbol_table",
+    "external_definitions",
+    "harness_definition_problem",
+    "harness_symbol_table",
+    "shadowed_harness_definitions",
+]
 
 HARNESS_DEFINITION_RULE_ID = "harness-definition-shadowed"
 HARNESS_PART = "harness"
@@ -23,7 +30,7 @@ SHADOWED_CONSEQUENCE = (
 )
 
 
-def _definitions(table: SymbolTable) -> dict[str, Symbol]:
+def external_definitions(table: SymbolTable) -> dict[str, Symbol]:
     return {
         symbol.name: symbol
         for symbol in table.values()
@@ -32,8 +39,8 @@ def _definitions(table: SymbolTable) -> dict[str, Symbol]:
 
 
 def shadowed_harness_definitions(harness: SymbolTable, editable: SymbolTable) -> list[str]:
-    harness_defined = _definitions(harness)
-    editable_defined = _definitions(editable)
+    harness_defined = external_definitions(harness)
+    editable_defined = external_definitions(editable)
     shadowed = []
     for name in sorted(harness_defined.keys() & editable_defined.keys()):
         in_harness, in_editable = harness_defined[name], editable_defined[name]
@@ -42,7 +49,7 @@ def shadowed_harness_definitions(harness: SymbolTable, editable: SymbolTable) ->
     return shadowed
 
 
-def _table(
+def cbmc_symbol_table(
     ctx: BackendContext, limits: Limits, units: tuple[str, ...], label: str, invocations: list[ToolInvocation]
 ) -> SymbolTable | ToolProblem:
     cbmc = ctx.tools.cbmc
@@ -62,10 +69,10 @@ def _table(
 def _mode_problem(
     ctx: BackendContext, limits: Limits, units: tuple[str, ...], mode: str, invocations: list[ToolInvocation]
 ) -> ToolProblem | None:
-    harness = _table(ctx, limits, units[-1:], f"{HARNESS_PART} ({mode})", invocations)
+    harness = cbmc_symbol_table(ctx, limits, units[-1:], f"{HARNESS_PART} ({mode})", invocations)
     if isinstance(harness, ToolProblem):
         return harness
-    editable = _table(ctx, limits, units[:-1], f"{EDITABLE_PART} ({mode})", invocations)
+    editable = cbmc_symbol_table(ctx, limits, units[:-1], f"{EDITABLE_PART} ({mode})", invocations)
     if isinstance(editable, ToolProblem):
         return editable
     shadowed = shadowed_harness_definitions(harness, editable)
@@ -86,3 +93,10 @@ def harness_definition_problem(
     ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
 ) -> ToolProblem | None:
     return _mode_problem(ctx, limits, inputs.verify, VERIFY_LABEL, invocations)
+
+
+def harness_symbol_table(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> SymbolTable | ToolProblem:
+    harness = preprocessed_harness(ctx, limits, invocations)
+    if isinstance(harness, ToolProblem):
+        return harness
+    return cbmc_symbol_table(ctx, limits, (harness,), HARNESS_PART, invocations)

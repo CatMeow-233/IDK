@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
@@ -9,11 +10,12 @@ from leanc.backends.object_tools import ObjectFormat
 from leanc.backends.sanitizer.build import instrumented_compile_flags
 from leanc.backends.sanitizer.plan import sanitizer_plan
 from leanc.rules.c_rules import parse_macho_nm, parse_nm, strip_leading_underscore
-from leanc.rules.symbol_types import is_defined_global
+from leanc.rules.symbol_types import UNDEFINED_TYPES, is_defined_global, is_replaceable_definition
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
+    "DriverSymbols",
     "NATIVE_COMPILE",
     "NATIVE_SYMBOLS",
     "NativeProgram",
@@ -22,6 +24,7 @@ __all__ = [
     "defined_external_names",
     "driver_label",
     "driver_object_argv",
+    "driver_symbols",
     "driver_symbols_argv",
     "native_drivers",
 ]
@@ -34,6 +37,12 @@ NM_POSIX_FORMAT = "-P"
 NM_MACHO_FORMAT = "-m"
 READABLE_OBJECT_FORMATS: frozenset[ObjectFormat] = frozenset({"elf", "macho"})
 NM_POSIX_LINE_RE = re.compile(r"^\S+ [A-Za-z?-](?: [0-9a-fA-F]+)?(?: [0-9a-fA-F]+)? *$")
+
+
+@dataclass(frozen=True)
+class DriverSymbols:
+    needed: frozenset[str]
+    replaceable: frozenset[str]
 
 
 class NativeProgram(Enum):
@@ -74,11 +83,25 @@ def _unreadable_lines(listing: str) -> list[str]:
     return [line for line in listing.splitlines() if line.strip() and not NM_POSIX_LINE_RE.match(line)]
 
 
-def defined_external_names(listing: str, fmt: ObjectFormat) -> frozenset[str] | None:
+def _listed_symbols(listing: str, fmt: ObjectFormat) -> list[tuple[str, str]] | None:
     if fmt == "macho":
-        symbols = strip_leading_underscore(parse_macho_nm(listing))
-    elif _unreadable_lines(listing):
+        return strip_leading_underscore(parse_macho_nm(listing))
+    if _unreadable_lines(listing):
         return None
-    else:
-        symbols = parse_nm(listing)
+    return parse_nm(listing)
+
+
+def defined_external_names(listing: str, fmt: ObjectFormat) -> frozenset[str] | None:
+    symbols = _listed_symbols(listing, fmt)
+    if symbols is None:
+        return None
     return frozenset(name for name, kind in symbols if is_defined_global(kind))
+
+
+def driver_symbols(listing: str, fmt: ObjectFormat) -> DriverSymbols | None:
+    symbols = _listed_symbols(listing, fmt)
+    if symbols is None:
+        return None
+    needed = frozenset(name for name, kind in symbols if kind in UNDEFINED_TYPES)
+    replaceable = frozenset(name for name, kind in symbols if is_replaceable_definition(kind))
+    return DriverSymbols(needed, replaceable)

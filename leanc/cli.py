@@ -16,6 +16,7 @@ from leanc.pipeline.commands.setup import cmd_doctor, cmd_init
 from leanc.pipeline.commands.spec import (
     cmd_spec_approve,
     cmd_spec_draft,
+    cmd_spec_review,
     cmd_spec_show,
     cmd_spec_status,
 )
@@ -97,6 +98,11 @@ def _add_spec_commands(sub) -> None:
     st = ssub.add_parser("status", help="show approval status and changes since approval")
     _add_common(st)
     st.set_defaults(func=cmd_spec_status)
+    sr = ssub.add_parser(
+        "review", help="show the approval review screen, including the names the approved programs take from the editable code (approves nothing)"
+    )
+    _add_common(sr)
+    sr.set_defaults(func=cmd_spec_review)
     sh = ssub.add_parser("show", help="print the normalised spec, its hash and effective checks")
     _add_common(sh)
     sh.set_defaults(func=cmd_spec_show)
