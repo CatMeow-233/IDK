@@ -66,7 +66,7 @@ def _without_vacuity_run(result: StageResult) -> bool:
     return "vacuity" not in result.details["argv"] and result.details["vacuity"]["status"] == "skipped"
 
 
-def test_the_passthrough_control_passes(tmp_path):
+def test_the_passthrough_control_passes(tmp_path, silent_gcc):
     result = run_cbmc(_context(tmp_path, PASSTHROUGH))
     assert result.outcome is Outcome.PASS, result.summary
 
