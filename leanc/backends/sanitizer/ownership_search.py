@@ -12,12 +12,16 @@ from leanc.backends.sanitizer.ownership_analysis import (
     TraceRun,
     call_chain,
     is_inlined,
+    leaves_image,
 )
 from leanc.backends.sanitizer.ownership_log import PHASE_AFTER, PHASE_IN, ProbeKey
 
 MAX_SEARCH_ROUNDS = 3
 MAX_PROBED_EXITS = 64
 PHASES_IN_TIME_ORDER = (PHASE_IN, PHASE_AFTER)
+DIVERGED_REPLAY = "the probe replay diverged from the recording run"
+RELEASED_IN_PROBE = "the probe replay released a block the recording run leaked"
+PROBES_NOT_RUN = "the probe replay did not run exactly the requested probes"
 
 
 @dataclass
@@ -27,6 +31,7 @@ class LossSearch:
     low: int = 0
     high: int = -1
     found: ProbeKey | None = None
+    after_never_ran: ProbeKey | None = None
     sampled: set[int] = field(default_factory=set)
 
     @property
@@ -83,6 +88,8 @@ def narrow(search: LossSearch, probed: set[int], probes: dict[ProbeKey, frozense
         return
     listed = _first_listed(search, probed, probes)
     if listed is None:
+        if visible[-1] == len(search.candidates) - 1:
+            search.after_never_ran = _missing_after_probe(search.candidates[-1], probes)
         search.low = visible[-1] + 1
         return
     index, key = listed
@@ -92,24 +99,51 @@ def narrow(search: LossSearch, probed: set[int], probes: dict[ProbeKey, frozense
     search.high = index - 1
 
 
+def _missing_after_probe(ordinal: int, probes: dict[ProbeKey, frozenset[int]]) -> ProbeKey | None:
+    after = ProbeKey(ordinal, PHASE_AFTER)
+    return after if ProbeKey(ordinal, PHASE_IN) in probes and after not in probes else None
+
+
+def _lost_after_last_event(run: TraceRun, search: LossSearch) -> ProbeKey | None:
+    key = search.after_never_ran
+    if key is None:
+        return None
+    frame_index = run.exit_frames.get(key.exit_ordinal)
+    return key if frame_index is not None and frame_index in search.allocation.frames else None
+
+
 def classify(run: TraceRun, search: LossSearch) -> OwnershipLossFinding:
     allocation = search.allocation
     chain = call_chain(run, allocation)
-    key = search.found
+    key = search.found or _lost_after_last_event(run, search)
     frame_index = run.exit_frames.get(key.exit_ordinal) if key else None
+    cut = leaves_image(run, allocation)
     if key is None or frame_index is None:
-        return OwnershipLossFinding(allocation, chain, NOT_LOCALISED, None)
+        return OwnershipLossFinding(allocation, chain, NOT_LOCALISED, None, leaves_image=cut)
     frame = run.frames[frame_index]
     inlined = is_inlined(run, frame)
     if key.phase != PHASE_IN:
-        return OwnershipLossFinding(allocation, chain, UNREACHABLE_BY_NEXT_EVENT, frame, inlined)
+        return OwnershipLossFinding(allocation, chain, UNREACHABLE_BY_NEXT_EVENT, frame, inlined, cut)
     loss = LOST_DURING_CALL if frame_index in allocation.frames else UNREACHABLE_BY_RETURN
-    return OwnershipLossFinding(allocation, chain, loss, frame, inlined)
+    return OwnershipLossFinding(allocation, chain, loss, frame, inlined, cut)
 
 
-def replay_matches(record: TraceRun, probe: TraceRun, allocations: list[Allocation]) -> str | None:
-    if record.signature != probe.signature:
-        return "the probe replay diverged from the recording run"
-    if any(probe.allocations[a.order].pointer != a.pointer for a in allocations):
-        return "the probe replay allocated at different addresses"
-    return None
+def probe_counterparts(record: TraceRun, probe: TraceRun, allocations: list[Allocation]) -> dict[int, int] | str:
+    if record.signature != probe.signature or len(record.allocations) != len(probe.allocations):
+        return DIVERGED_REPLAY
+    counterparts: dict[int, int] = {}
+    for allocation in allocations:
+        counterpart = probe.allocations[allocation.order]
+        if probe.live.get(counterpart.pointer) != allocation.order:
+            return RELEASED_IN_PROBE
+        counterparts[counterpart.pointer] = allocation.pointer
+    return counterparts
+
+
+def in_record_terms(probes: dict[ProbeKey, frozenset[int]], counterparts: dict[int, int]) -> dict[ProbeKey, frozenset[int]]:
+    return {key: frozenset(counterparts[p] for p in leaked if p in counterparts) for key, leaked in probes.items()}
+
+
+def probes_ran(probed: list[int], probes: dict[ProbeKey, frozenset[int]]) -> str | None:
+    ran = {key.exit_ordinal for key in probes if key.phase == PHASE_IN}
+    return None if ran == set(probed) else PROBES_NOT_RUN
