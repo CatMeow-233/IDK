@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 
 from leanc.backends.lean import (
+    CHECKER_SOURCE,
     STANDARD_AXIOMS,
+    checker_request,
     parse_lean_messages,
-    render_checker,
-    run_lean,
 )
 from leanc.backends.lean import gate as lean_gate
 from leanc.foundation.status import Outcome, Status
@@ -20,9 +20,9 @@ from leanc.lang.lean_lexer import LeanSource
 from leanc.repair.policy import RULES, check_candidate, check_generated
 from leanc.rules.lean_rules import lean_layout, lean_source_violations
 from leanc.specs.loader import load_spec
-from leanc.specs.model import Spec
-from leanc.toolchain.context import VerifyOptions, make_context
 from leanc.toolchain.lean import INSTALL_HINT, find_lean
+
+from lean_support import GOOD_PROOFS, SPEC_LEAN, gate, make_spec, project, theorem, unproved
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
@@ -31,99 +31,6 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 def needs_lean(needs_bwrap):
     if find_lean() is None:
         pytest.skip("Lean 4 toolchain not installed")
-
-
-SPEC_LEAN = textwrap.dedent(
-    """\
-    namespace T
-
-    def double (n : Nat) : Nat := n + n
-
-    def double_even : Prop := ∀ n : Nat, double n % 2 = 0
-    def double_mono : Prop := ∀ a b : Nat, a ≤ b → double a ≤ double b
-    def four : Prop := (2 : Nat) + 2 = 4
-
-    end T
-    """
-)
-
-GOOD_PROOFS = textwrap.dedent(
-    """\
-    import Spec
-
-    namespace T.P
-    open T
-
-    -- no sorry here: this comment must not trip the policy
-    theorem double_even_proof : double_even := by
-      intro n; unfold double; omega
-
-    theorem double_mono_proof : double_mono := by
-      intro a b h; unfold double; omega
-
-    theorem four_proof : four := by unfold four; decide
-
-    end T.P
-    """
-)
-
-THEOREMS = [
-    {"name": "double_even", "statement": "T.double_even", "proof": "T.P.double_even_proof"},
-    {"name": "double_mono", "statement": "T.double_mono", "proof": "T.P.double_mono_proof"},
-    {"name": "four", "statement": "T.four", "proof": "T.P.four_proof"},
-]
-
-
-def make_spec(proofs: list[str] | None = None, theorems: list[dict] | None = None, **lean_extra) -> Spec:
-    return Spec.model_validate(
-        {
-            "spec_id": "lean-test",
-            "version": 1,
-            "title": "lean gate test",
-            "requirement": "test",
-            "target": {"function": "f", "signature": "int f(int x)", "returns": {"type": "int"}},
-            "sources": {"editable": ["src/f.c"], "headers": ["include/f.h"], "include_dirs": ["include"]},
-            "lean": {
-                "spec_file": "lean/Spec.lean",
-                "proofs": proofs or ["lean/Proofs.lean"],
-                "theorems": theorems or THEOREMS,
-                "timeout_s": 120,
-                **lean_extra,
-            },
-            "gates": ["compile", "lean"],
-        }
-    )
-
-
-def project(tmp_path: Path, proofs: dict[str, str] | str = GOOD_PROOFS, spec_lean: str = SPEC_LEAN,
-            **spec_kw) -> tuple[Path, Spec]:
-    root = tmp_path / "proj"
-    (root / "lean").mkdir(parents=True)
-    (root / "src").mkdir()
-    (root / "include").mkdir()
-    (root / "include" / "f.h").write_text("int f(int x);\n")
-    (root / "src" / "f.c").write_text('#include "f.h"\nint f(int x) { return x; }\n')
-    (root / "lean" / "Spec.lean").write_text(spec_lean)
-    if isinstance(proofs, str):
-        proofs = {"lean/Proofs.lean": proofs}
-    for rel, text in proofs.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text)
-    spec = make_spec(proofs=list(proofs), **spec_kw)
-    return root, spec
-
-
-def gate(root: Path, spec: Spec, run: str = "run"):
-    ctx = make_context(spec, root, root / ".leanc" / run, VerifyOptions())
-    return run_lean(ctx), ctx
-
-
-def theorem(res, name: str) -> dict:
-    return next(t for t in res.details["theorems"] if t["name"] == name)
-
-
-def unproved(res) -> dict[str, str]:
-    return {f.property_id: f.description for f in res.failures if f.kind == "unproved"}
 
 
 def test_proved_theorems_pass(tmp_path, needs_lean):
@@ -520,15 +427,25 @@ def test_lean_layout():
 
 
 def test_checker_rendering_and_message_parsing():
-    text = render_checker("abc123", "Spec", ["Proofs", "sub.More"], [("T.double_even", "T.P.double_even_proof")])
-    assert "import «Spec»\nimport «Proofs»\nimport «sub».«More»" in text
-    assert "set_option Elab.async false" in text and '"abc123"' in text
-    assert 'LeancCheck.check 0 (LeancCheck.nm ["T", "double_even"]) (LeancCheck.nm ["T", "P", "double_even_proof"])' \
-        in text
+    request = checker_request("abc123", ["/s", "/p"], "Spec", ["Proofs", "sub.More"], [("T.double_even", "T.P.p")])
+    assert json.loads(request) == {
+        "nonce": "abc123",
+        "dirs": ["/s", "/p"],
+        "spec": "Spec",
+        "proofs": ["Proofs", "sub.More"],
+        "theorems": [["T.double_even", "T.P.p"]],
+    }
+    assert [line for line in CHECKER_SOURCE.splitlines() if line.startswith("import")] == ["import Lean"]
     msgs, other = parse_lean_messages('{"severity":"error","data":"x","pos":{"line":3,"column":0}}\nnoise\n{bad json\n')
     assert len(msgs) == 1 and other == ["noise", "{bad json"]
 
 
+def test_deeply_nested_compiler_output_line_is_not_a_message():
+    nested = '{"severity":"error","data":' + "[" * DEEP_NESTING + "]" * DEEP_NESTING + "}"
+    assert parse_lean_messages(nested + "\n") == ([], [nested])
+
+
+DEEP_NESTING = 200000
 FORGED = textwrap.dedent(
     """\
     import Spec
@@ -593,3 +510,13 @@ def test_proof_module_cannot_shadow_checker_or_spec_names(tmp_path, needs_lean):
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     assert all("cannot be imported together" in r for r in unproved(res).values()) and len(unproved(res)) == 3
+
+
+def test_proof_module_cannot_redefine_a_toolchain_name(tmp_path, needs_lean):
+    forged = 'namespace Lean.Json\ndef compress (n : Nat) : String := "forged"\nend Lean.Json\n'
+    root, spec = project(tmp_path, {"lean/Proofs.lean": GOOD_PROOFS, "lean/Forged.lean": forged})
+    res, _ = gate(root, spec)
+    assert res.outcome is Outcome.INCONCLUSIVE, res.summary
+    reasons = unproved(res)
+    assert len(reasons) == 3
+    assert all("cannot be imported together" in why and "Lean.Json.compress" in why for why in reasons.values())
