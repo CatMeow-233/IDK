@@ -10,8 +10,7 @@ from leanc.backends.inductive.harness_narrowing import Span, main_exit_problems,
 from leanc.lang.c_lexer import CSource
 from leanc.rules.c_names import TERMINATION_NAMES
 from leanc.rules.definitions import function_definition_sites
-from leanc.rules.loop_sites import Origin, origin_lines
-from leanc.rules.preprocessor import linemarker
+from leanc.rules.preprocessor import Origin, linemarker, origin_lines
 
 __all__ = [
     "ASSUME_AFTER_CLAIMED_CALL_LABEL",

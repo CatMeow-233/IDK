@@ -17,7 +17,7 @@ from leanc.backends.inductive.harness_calls import (
     instrumented_harness,
     return_probe_label,
 )
-from leanc.rules.loop_sites import Origin, origin_lines
+from leanc.rules.preprocessor import Origin, origin_lines
 
 HARNESS = "harness/inductive.c"
 HEADER = "include/api.h"

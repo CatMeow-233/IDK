@@ -28,7 +28,7 @@ from leanc.foundation.inductive_scope import HARNESS_NARROWING
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
-from leanc.rules.loop_sites import Origin
+from leanc.rules.preprocessor import Origin
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.model import MANDATORY_CHECKS
 

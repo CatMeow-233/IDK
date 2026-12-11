@@ -9,7 +9,7 @@ from enum import Enum
 from leanc.lang.c_lexer import CSource
 from leanc.rules.definitions import function_definition_sites
 from leanc.rules.loop_contracts import LoopContract
-from leanc.rules.preprocessor import linemarker
+from leanc.rules.preprocessor import Origin, origin_lines
 
 __all__ = [
     "CONTRACTABLE_KEYWORDS",
@@ -22,7 +22,6 @@ __all__ = [
     "LoopSite",
     "LoopSiteMatch",
     "MatchedLoop",
-    "Origin",
     "SiteProblem",
     "SiteProblemKind",
     "annotate",
@@ -33,7 +32,6 @@ __all__ = [
     "loop_probe_insertion",
     "loop_probe_label",
     "loop_sites",
-    "origin_lines",
     "probe_statement",
 ]
 
@@ -51,27 +49,6 @@ _LOOP_KEYWORD_RE = re.compile(rf"\b(?:{'|'.join(LOOP_KEYWORDS)})\b")
 _NON_SPACE_RE = re.compile(r"\S")
 _PRINTABLE_ASCII = range(0x20, 0x7F)
 _LITERAL_ESCAPES = {'"': '\\"', "\\": "\\\\", "?": "\\?"}
-
-
-@dataclass(frozen=True)
-class Origin:
-    file: str
-    line: int
-
-
-def origin_lines(pp: str) -> list[Origin | None]:
-    origins: list[Origin | None] = []
-    current: str | None = None
-    line = 0
-    for text in pp.split("\n"):
-        marker = linemarker(text)
-        if marker is not None:
-            line, current = marker.line, posixpath.normpath(marker.file)
-            origins.append(None)
-            continue
-        origins.append(None if current is None else Origin(current, line))
-        line += 1
-    return origins
 
 
 class SiteProblemKind(str, Enum):
