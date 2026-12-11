@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import textwrap
+from pathlib import Path
+
+from leanc.backends.lean import run_lean
+from leanc.specs.model import Spec
+from leanc.toolchain.context import VerifyOptions, make_context
+
+SPEC_LEAN = textwrap.dedent(
+    """\
+    namespace T
+
+    def double (n : Nat) : Nat := n + n
+
+    def double_even : Prop := ∀ n : Nat, double n % 2 = 0
+    def double_mono : Prop := ∀ a b : Nat, a ≤ b → double a ≤ double b
+    def four : Prop := (2 : Nat) + 2 = 4
+
+    end T
+    """
+)
+
+GOOD_PROOFS = textwrap.dedent(
+    """\
+    import Spec
+
+    namespace T.P
+    open T
+
+    -- no sorry here: this comment must not trip the policy
+    theorem double_even_proof : double_even := by
+      intro n; unfold double; omega
+
+    theorem double_mono_proof : double_mono := by
+      intro a b h; unfold double; omega
+
+    theorem four_proof : four := by unfold four; decide
+
+    end T.P
+    """
+)
+
+THEOREMS = [
+    {"name": "double_even", "statement": "T.double_even", "proof": "T.P.double_even_proof"},
+    {"name": "double_mono", "statement": "T.double_mono", "proof": "T.P.double_mono_proof"},
+    {"name": "four", "statement": "T.four", "proof": "T.P.four_proof"},
+]
+
+
+def make_spec(proofs: list[str] | None = None, theorems: list[dict] | None = None, **lean_extra) -> Spec:
+    return Spec.model_validate(
+        {
+            "spec_id": "lean-test",
+            "version": 1,
+            "title": "lean gate test",
+            "requirement": "test",
+            "target": {"function": "f", "signature": "int f(int x)", "returns": {"type": "int"}},
+            "sources": {"editable": ["src/f.c"], "headers": ["include/f.h"], "include_dirs": ["include"]},
+            "lean": {
+                "spec_file": "lean/Spec.lean",
+                "proofs": proofs or ["lean/Proofs.lean"],
+                "theorems": theorems or THEOREMS,
+                "timeout_s": 120,
+                **lean_extra,
+            },
+            "gates": ["compile", "lean"],
+        }
+    )
+
+
+def project(tmp_path: Path, proofs: dict[str, str] | str = GOOD_PROOFS, spec_lean: str = SPEC_LEAN,
+            **spec_kw) -> tuple[Path, Spec]:
+    root = tmp_path / "proj"
+    (root / "lean").mkdir(parents=True)
+    (root / "src").mkdir()
+    (root / "include").mkdir()
+    (root / "include" / "f.h").write_text("int f(int x);\n")
+    (root / "src" / "f.c").write_text('#include "f.h"\nint f(int x) { return x; }\n')
+    (root / "lean" / "Spec.lean").write_text(spec_lean)
+    if isinstance(proofs, str):
+        proofs = {"lean/Proofs.lean": proofs}
+    for rel, text in proofs.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    spec = make_spec(proofs=list(proofs), **spec_kw)
+    return root, spec
+
+
+def gate(root: Path, spec: Spec, run: str = "run"):
+    ctx = make_context(spec, root, root / ".leanc" / run, VerifyOptions())
+    return run_lean(ctx), ctx
+
+
+def theorem(res, name: str) -> dict:
+    return next(t for t in res.details["theorems"] if t["name"] == name)
+
+
+def unproved(res) -> dict[str, str]:
+    return {f.property_id: f.description for f in res.failures if f.kind == "unproved"}

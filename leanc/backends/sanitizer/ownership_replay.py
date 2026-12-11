@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import os
 import stat
 from collections.abc import Callable
@@ -9,10 +10,12 @@ from pathlib import Path
 from leanc.backends.sanitizer.ownership_analysis import TraceRun, build_trace
 from leanc.backends.sanitizer.ownership_build import STAGE
 from leanc.backends.sanitizer.ownership_log import (
+    MAX_LEAKED_OBJECTS,
     LeakedObjects,
     ProbeKey,
     leaked_objects_at_exit,
     leaked_objects_per_probe,
+    log_open_problem,
     log_write_problem,
     parse_events,
 )
@@ -34,7 +37,12 @@ REPORT_OBJECTS_OPTION = "report_objects=1"
 MAX_LOG_BYTES = 32 * 1024 * 1024
 ASAN_OPTIONS = "ASAN_OPTIONS"
 COMPACT_REPORT_OPTION = "malloc_context_size=2"
+PLAIN_REPORT_OPTION = "color=never"
 CASE_STEM_MAX_LENGTH = 60
+PHASES_PER_PROBED_EXIT = 2
+REPORT_BYTES_PER_LEAKED_OBJECT = 48
+REPORT_OVERHEAD_BYTES = 4096
+MAX_PROBE_OUTPUT_BYTES = 64 * 1024 * 1024
 DEFAULT_CASE_STEM = "case"
 
 
@@ -117,6 +125,8 @@ def replay_env(inputs: OwnershipInputs, log_path: Path, probed: list[int] | None
     _with_option(env, LSAN_OPTIONS, REPORT_OBJECTS_OPTION)
     _with_option(env, LSAN_OPTIONS, COMPACT_REPORT_OPTION)
     _with_option(env, ASAN_OPTIONS, COMPACT_REPORT_OPTION)
+    _with_option(env, LSAN_OPTIONS, PLAIN_REPORT_OPTION)
+    _with_option(env, ASAN_OPTIONS, PLAIN_REPORT_OPTION)
     env[LOG_PATH_ENV] = str(log_path)
     if probed is not None:
         env[PROBED_EXITS_ENV] = ",".join(str(o) for o in probed)
@@ -130,6 +140,17 @@ def _stem(session: ReplaySession, index: int, case: TestCase, probed: list[int] 
     return f"{session.replays_started:03d}-{index:02d}-{name}-{mode}"
 
 
+def probe_output_budget(case_limit: int, probed_count: int) -> int:
+    report_bytes = MAX_LEAKED_OBJECTS * REPORT_BYTES_PER_LEAKED_OBJECT + REPORT_OVERHEAD_BYTES
+    return max(case_limit, min(case_limit + PHASES_PER_PROBED_EXIT * probed_count * report_bytes, MAX_PROBE_OUTPUT_BYTES))
+
+
+def replay_limits(case_limits: Limits, probed: list[int] | None) -> Limits:
+    if probed is None:
+        return case_limits
+    return dataclasses.replace(case_limits, max_output_bytes=probe_output_budget(case_limits.max_output_bytes, len(probed)))
+
+
 def _run_program(session: ReplaySession, index: int, case: TestCase, probed: list[int] | None):
     ctx = session.inputs.ctx
     stem = _stem(session, index, case, probed)
@@ -138,7 +159,7 @@ def _run_program(session: ReplaySession, index: int, case: TestCase, probed: lis
     log_path = Path(os.path.realpath(case_dir)) / LOG_FILE
     proc = ctx.run(
         [str(session.binary), *case.args],
-        limits=session.inputs.case_limits(case),
+        limits=replay_limits(session.inputs.case_limits(case), probed),
         cwd=case_dir,
         env_extra=replay_env(session.inputs, log_path, probed),
         stdin_data=case.stdin.encode("utf-8") if case.stdin is not None else None,
@@ -153,6 +174,9 @@ def replay(session: ReplaySession, index: int, case: TestCase, probed: list[int]
     proc, log_path, stem = _run_program(session, index, case, probed)
     if proc.error or proc.timed_out or proc.output_truncated:
         return Replay(problem=f"replay did not complete ({proc.error or 'timeout or output limit'})")
+    open_failure = log_open_problem(proc.stderr)
+    if open_failure:
+        return Replay(problem=open_failure)
     log = read_trace_log(log_path)
     if log.problem:
         return Replay(problem=log.problem)
