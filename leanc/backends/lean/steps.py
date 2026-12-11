@@ -83,10 +83,11 @@ class StepRunner:
     def _budget_text(self) -> str:
         return f"{self.ctx.timeout(self.ctx.spec.lean.timeout_s):g}s"
 
-    def _environment(self, lean_path: list[Path]) -> dict[str, str]:
+    def _environment(self, lean_path: list[Path], extra_env: dict[str, str]) -> dict[str, str]:
         return {
             "LEAN_PATH": os.pathsep.join([self.tc.lib_dir, *(str(path) for path in lean_path)]),
             "PATH": f"{os.path.join(self.tc.prefix, 'bin')}{os.pathsep}{DEFAULT_PATH}",
+            **extra_env,
         }
 
     def _record(self, what: str, argv: list[str], cwd: Path, proc: ProcResult) -> Path:
@@ -119,6 +120,7 @@ class StepRunner:
         rw: list[Path],
         tool: str = "lean",
         max_output: int = MAX_LEAN_OUTPUT_BYTES,
+        extra_env: dict[str, str] | None = None,
     ) -> tuple[ProcResult, Path]:
         left = self.remaining()
         if left <= 0:
@@ -127,7 +129,7 @@ class StepRunner:
         limits = Limits(
             timeout_s=left, memory_mb=LEAN_ADDRESS_SPACE_MB, max_output_bytes=max_output, max_file_mb=LEAN_MAX_FILE_MB
         )
-        proc = self.ctx.run(argv, limits=limits, cwd=cwd, env_extra=self._environment(lean_path), mounts=mounts)
+        proc = self.ctx.run(argv, limits=limits, cwd=cwd, env_extra=self._environment(lean_path, extra_env or {}), mounts=mounts)
         self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, self.ctx.log_name(STAGE, what)))
         raw = self._record(what, argv, cwd, proc)
         if proc.error:

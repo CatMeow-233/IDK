@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+from leanc.foundation.errors import JSON_LOAD_ERRORS
 from leanc.foundation.models import Diagnostic, Location, Severity
 
 SEVERITY_BY_LEAN_SEVERITY: dict[str, Severity] = {"error": "error", "warning": "warning"}
@@ -13,7 +14,7 @@ MAX_MESSAGE_CHARS = 2000
 def json_object(text: str) -> dict | None:
     try:
         value = json.loads(text)
-    except ValueError:
+    except JSON_LOAD_ERRORS:
         value = None
     return value if isinstance(value, dict) else None
 
