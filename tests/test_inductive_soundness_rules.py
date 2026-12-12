@@ -17,6 +17,7 @@ from inductive_soundness_support import (
 )
 
 from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.program import REDEFINITION_RULE
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
 
@@ -27,7 +28,8 @@ MACRO_TALLY_LOOP_LINE = 8
 CAPTURE_MEMCPY_LOOP_LINE = 17
 REJECTED_CONTRACTS = "the loop contracts in inductive/loops.json are rejected"
 RESERVED_IN_EDITABLE = "editable code uses names reserved for the inserted checks"
-LINK_RENAME = "is a link-time rename of the trusted symbol"
+DEFINED_TWICE = "is defined by the trusted units at"
+COPY_MODELS_FILE = "inductive_models.c"
 SLOPPY_RULE = f"LEANC_ASSUME after the call of the claimed function {RING_FUNCTION}"
 RING_INVARIANT_ASSERTION = "assertion r->fill < 16"
 RING_PEEK_BOUND = "upper bound in r->data"
@@ -108,13 +110,15 @@ def test_capture_by_an_editable_leanc_function_is_an_error(tmp_path, source, shi
 def test_capture_of_a_trusted_harness_function_by_an_editable_static_is_an_error(tmp_path):
     result = run_inductive(cbmc_checked(capture_context(tmp_path)))
     assert result.outcome is Outcome.ERROR and only_codes(result) == {Reason.TOOL_ERROR}
-    assert f"helper$link1 (src/ed.c:3) {LINK_RENAME} helper" in result.summary
+    assert REDEFINITION_RULE in result.summary
+    assert f"helper {DEFINED_TWICE} harness/h.c:6 and by the editable sources at src/ed.c:3" in result.summary
 
 
 def test_capture_of_a_copy_model_by_a_macro_named_editable_static_is_an_error(tmp_path):
     result = below_gate(tmp_path, below_contract(CAPTURE_MEMCPY_LOOP_LINE), source="capture_memcpy.c")
     assert result.outcome is Outcome.ERROR and only_codes(result) == {Reason.TOOL_ERROR}
-    assert f"memcpy$link1 (src/tally.c:6) {LINK_RENAME} memcpy" in result.summary
+    assert REDEFINITION_RULE in result.summary and f"memcpy {DEFINED_TWICE} " in result.summary
+    assert f"{COPY_MODELS_FILE}:3 and by the editable sources at src/tally.c:6" in result.summary
 
 
 def test_a_sloppy_harness_assumption_after_the_claimed_call_is_an_error(tmp_path):

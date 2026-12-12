@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from inductive_soundness_support import RING_PREDICATES, only_codes, ring_gate
 
+from leanc.backends.inductive.program import REDEFINITION_RULE
 from leanc.backends.inductive.scope import EDITABLE_FIRST_RULE
 from leanc.backends.inductive.symbols import RENAME_REMEDY
 from leanc.foundation.reasons import Reason
@@ -100,8 +101,9 @@ def test_editable_calls_after_the_claimed_call_and_mutable_editable_objects_keep
 
 def test_a_static_editable_function_named_like_a_static_harness_function_stays_an_error_with_a_remedy(tmp_path):
     result = ring_gate(tmp_path, "static_twin.c", fixture=RING_PREDICATES)
-    assert _is_harness_error(result, "breaks the trusted-symbol rules"), result.summary
-    assert "ring_room$link1 (src/ring.c:" in result.summary and RENAME_REMEDY in result.summary
+    assert _is_harness_error(result, REDEFINITION_RULE), result.summary
+    assert "ring_room is defined by the trusted units at harness/" in result.summary
+    assert "and by the editable sources at src/ring.c:" in result.summary and RENAME_REMEDY in result.summary
 
 
 def test_the_scope_of_a_pass_states_that_editable_code_never_runs_before_the_claimed_call(tmp_path):
