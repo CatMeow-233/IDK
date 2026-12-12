@@ -32,6 +32,7 @@ from leanc.backends.inductive.harness_calls import (
     return_probe_label,
     body_references,
 )
+from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
@@ -51,6 +52,7 @@ from leanc.backends.inductive.program import (
     compile_trusted,
     editable_stem,
     link_program,
+    redefinition_problem,
     undeclared_problem,
     write_unit,
 )
@@ -223,6 +225,10 @@ class _Builder:
         self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY])
         return None
 
+    def check_harness_declarations(self) -> BuildProblem | None:
+        texts = {mode: unit.text for mode, unit in self.harness.items()}
+        return harness_implicit_int_problem(self.steps, self.root, self.inductive.harness, texts)
+
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
         if match.problems:
@@ -269,6 +275,9 @@ class _Builder:
             if mode is BuildMode.VACUITY and problem.reason is Reason.CONTRACT_REJECTED:
                 return tool_error(f"the vacuity build failed after the verify build succeeded: {problem.summary}")
             return problem
+        redefined = redefinition_problem(self.steps, mode, trusted, editable, compiles)
+        if redefined is not None:
+            return redefined
         return link_program(self.steps, mode, trusted, editable, self.ctx.spec.sources.editable, compiles)
 
     def checked_link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:
@@ -337,7 +346,14 @@ class _Builder:
         return BuiltProgram(program.mode, program.path, output)
 
     def build(self) -> BuildProblem | None:
-        for step in (self.load_contracts, self.preprocess, self.check_editable_entry_point, self.check_harness, self.match_sites):
+        for step in (
+            self.load_contracts,
+            self.preprocess,
+            self.check_editable_entry_point,
+            self.check_harness,
+            self.check_harness_declarations,
+            self.match_sites,
+        ):
             problem = step()
             if problem is not None:
                 return problem

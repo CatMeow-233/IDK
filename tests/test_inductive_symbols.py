@@ -11,8 +11,10 @@ from leanc.backends.inductive.symbols import (
     RENAME_REMEDY,
     capture_problems,
     claimed_problems,
+    redefined_trusted,
     return_kinds,
     trusted_definitions,
+    unit_definitions,
 )
 
 HARNESS = "harness/inductive.c"
@@ -195,3 +197,71 @@ def test_unreadable_return_type_is_reported():
     linked = {**LINKED, "tally_below": symbol(HARNESS_MODULE, EDITABLE, "3", returns=None)}
     assert "not readable" in return_kinds(parsed(linked), ["tally_below"])
     assert "not readable" in return_kinds(parsed(LINKED), ["absent"])
+
+
+def _trusted_unit(**entries: dict[str, Any]) -> SymbolTable:
+    return trusted_definitions(parsed(entries), HARNESS_MODULE)
+
+
+@pytest.mark.parametrize(
+    "editable_entry",
+    [
+        symbol(EDITABLE_MODULE, EDITABLE, "9"),
+        symbol(EDITABLE_MODULE, EDITABLE, "9", local=True),
+        symbol(EDITABLE_MODULE, EDITABLE, "9", value="nil", static=True, type_id="signedbv", returns=None),
+        symbol(EDITABLE_MODULE, EDITABLE, "9", value="constant", static=True, type_id="signedbv", returns=None),
+        symbol(EDITABLE_MODULE, HARNESS, "4"),
+    ],
+)
+@pytest.mark.parametrize(
+    "trusted_entry",
+    [
+        symbol(HARNESS_MODULE, HARNESS, "4"),
+        symbol(HARNESS_MODULE, HARNESS, "4", local=True),
+        symbol(HARNESS_MODULE, HARNESS, "4", value="nil", static=True, type_id="signedbv", returns=None),
+    ],
+)
+def test_a_name_both_a_trusted_unit_and_an_editable_unit_define_is_reported_whatever_the_linkage(
+    trusted_entry, editable_entry
+):
+    problems = redefined_trusted(parsed({"shared": editable_entry}), [_trusted_unit(shared=trusted_entry)])
+    where = f"{editable_entry['location']['namedSub']['file']['id']}:{editable_entry['location']['namedSub']['line']['id']}"
+    assert problems == [f"shared is defined by the trusted units at {HARNESS}:4 and by the editable sources at {where}"]
+
+
+@pytest.mark.parametrize(
+    "editable_name, editable_entry",
+    [
+        ("shared", symbol(EDITABLE_MODULE, EDITABLE, "9", value="nil", static=True, extern=True, type_id="signedbv")),
+        ("shared", symbol(EDITABLE_MODULE, EDITABLE, "9", value="nil")),
+        ("shared", symbol(EDITABLE_MODULE, EDITABLE, "9", is_type=True)),
+        ("shared", symbol(EDITABLE_MODULE, "<built-in-additions>", "9")),
+        ("user::shared", symbol(EDITABLE_MODULE, EDITABLE, "9", value="nil", static=True, type_id="signedbv")),
+        ("other", symbol(EDITABLE_MODULE, EDITABLE, "9")),
+    ],
+)
+def test_declarations_types_locals_and_other_names_are_not_redefinitions(editable_name, editable_entry):
+    trusted = _trusted_unit(shared=symbol(HARNESS_MODULE, HARNESS, "4"))
+    assert redefined_trusted(parsed({editable_name: editable_entry}), [trusted]) == []
+
+
+def test_every_trusted_unit_is_compared_and_names_are_listed_in_order():
+    models = trusted_definitions(parsed({"memcpy": symbol("trusted_0_models", "models.c", "2")}), "trusted_0_models")
+    harness = _trusted_unit(zeta=symbol(HARNESS_MODULE, HARNESS, "4"), alpha=symbol(HARNESS_MODULE, HARNESS, "5"))
+    editable = parsed({name: symbol(EDITABLE_MODULE, EDITABLE, "9") for name in ("zeta", "memcpy", "alpha")})
+    assert [problem.split()[0] for problem in redefined_trusted(editable, [models, harness])] == ["memcpy", "alpha", "zeta"]
+
+
+def test_unit_definitions_keep_file_local_and_tentative_definitions():
+    kept = unit_definitions(
+        parsed(
+            {
+                "fn": symbol(EDITABLE_MODULE, EDITABLE),
+                "hidden": symbol(EDITABLE_MODULE, EDITABLE, local=True),
+                "tentative": symbol(EDITABLE_MODULE, EDITABLE, value="nil", static=True, type_id="signedbv"),
+                "declared": symbol(EDITABLE_MODULE, EDITABLE, value="nil", static=True, extern=True, type_id="signedbv"),
+                "fn::1::x": symbol(EDITABLE_MODULE, EDITABLE, value="nil", static=True, type_id="signedbv"),
+            }
+        )
+    )
+    assert sorted(kept) == ["fn", "hidden", "tentative"]

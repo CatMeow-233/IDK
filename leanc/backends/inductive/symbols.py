@@ -12,8 +12,10 @@ __all__ = [
     "RESERVED_PREFIX",
     "capture_problems",
     "claimed_problems",
+    "redefined_trusted",
     "return_kinds",
     "trusted_definitions",
+    "unit_definitions",
 ]
 
 VOID_TYPE_ID = "empty"
@@ -25,12 +27,28 @@ RENAME_REMEDY = (
 )
 
 
-def trusted_definitions(table: SymbolTable, module: str) -> SymbolTable:
+def unit_definitions(table: SymbolTable) -> SymbolTable:
     return {
         name: symbol
         for name, symbol in table.items()
-        if symbol.module == module and symbol.is_global_name and not symbol.is_type and symbol.real_file and symbol.defines
+        if symbol.is_global_name and not symbol.is_type and symbol.real_file and symbol.defines
     }
+
+
+def trusted_definitions(table: SymbolTable, module: str) -> SymbolTable:
+    return {name: symbol for name, symbol in unit_definitions(table).items() if symbol.module == module}
+
+
+def redefined_trusted(editable: SymbolTable, trusted_units: Iterable[SymbolTable]) -> list[str]:
+    defined = unit_definitions(editable)
+    problems = []
+    for trusted in trusted_units:
+        for name in sorted(defined.keys() & trusted.keys()):
+            problems.append(
+                f"{name} is defined by the trusted units at {trusted[name].where()} and by the editable sources at "
+                f"{defined[name].where()}"
+            )
+    return problems
 
 
 def _binding_problem(trusted: Symbol, linked: Symbol | None) -> str | None:

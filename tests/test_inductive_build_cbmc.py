@@ -114,19 +114,27 @@ def test_undeclared_call_in_editable_code_is_inconclusive(tmp_path):
     assert build.problem.reason is Reason.UNDECLARED_FUNCTION and "helper_without_prototype" in build.problem.describe()
 
 
-def test_editable_static_named_like_a_trusted_function_is_caught_with_trusted_units_first(tmp_path):
+def _unit_of(build, step: str) -> str:
+    return next(arg for arg in build.argv[step] if arg.endswith(".i"))
+
+
+def test_editable_static_named_like_a_trusted_function_is_caught_before_linking(tmp_path):
     build = built(capture_context(tmp_path))
     assert build.problem.outcome is Outcome.ERROR
-    assert "helper$link1" in build.problem.describe()
+    assert "helper is defined by the trusted units at harness/h.c:6 and by the editable sources at src/ed.c:3" in (
+        build.problem.describe()
+    )
+    assert "verify link" not in build.argv
 
 
-def test_editable_static_named_like_a_trusted_function_is_caught_with_editable_units_first(tmp_path):
+@pytest.mark.parametrize("trusted_first", [True, False])
+def test_editable_static_named_like_a_trusted_function_is_caught_in_both_link_orders(tmp_path, trusted_first):
     build = built(capture_context(tmp_path))
-    verify_dir = build.argv["verify link"]
-    units = [arg for arg in verify_dir if arg.endswith(".i")]
-    trusted_units, editable_units = units[:2], units[2:]
-    output = str(tmp_path / "editable_first.goto")
-    linked = run_tool([tool("goto-cc"), "-o", output, *editable_units, *trusted_units], tmp_path / "proj")
+    trusted_units = [_unit_of(build, f"verify compile {stem}") for stem in (TRUSTED_MODELS_STEM, TRUSTED_HARNESS_STEM)]
+    editable_units = [_unit_of(build, "verify compile editable")]
+    order = [*trusted_units, *editable_units] if trusted_first else [*editable_units, *trusted_units]
+    output = str(tmp_path / "linked.goto")
+    linked = run_tool([tool("goto-cc"), "-o", output, *order], tmp_path / "proj")
     assert linked.returncode == 0, linked.stderr
     table = parse_symbol_table(run_tool([tool("goto-instrument"), "--show-symbol-table", "--json-ui", output], tmp_path).stdout)
     definitions = []
@@ -136,8 +144,9 @@ def test_editable_static_named_like_a_trusted_function_is_caught_with_editable_u
         single = parse_symbol_table(run_tool([tool("goto-instrument"), "--show-symbol-table", "--json-ui", alone], tmp_path).stdout)
         definitions.append(trusted_definitions(single, unit.rsplit("/", 1)[-1].removesuffix(".i")))
     problems = capture_problems(table, definitions, ["src/ed.c"])
-    assert any("trusted symbol helper defined at harness/h.c" in problem for problem in problems)
     assert any("helper$link" in problem for problem in problems)
+    if not trusted_first:
+        assert any("trusted symbol helper defined at harness/h.c" in problem for problem in problems)
 
 
 A15 = Path(__file__).resolve().parent / "fixtures" / "inductive" / "attack"

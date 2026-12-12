@@ -9,7 +9,7 @@ from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.inductive.link import Undeclared, compile_units, read_symbol_table, undeclared_functions
 from leanc.backends.inductive.problems import BuildProblem, contract_rejected, inconclusive, tool_error
 from leanc.backends.inductive.steps import StepRun, ToolSteps, output_excerpt
-from leanc.backends.inductive.symbols import capture_problems, trusted_definitions
+from leanc.backends.inductive.symbols import RENAME_REMEDY, capture_problems, redefined_trusted, trusted_definitions
 from leanc.foundation.reasons import Reason
 
 TRUSTED_MODELS_STEM = "trusted_0_models"
@@ -19,6 +19,11 @@ UNIT_SUFFIX = ".i"
 PROGRAM_SUFFIX = ".goto"
 LINKED_PROGRAM = "program.goto"
 EDITABLE_PROGRAM = "editable.goto"
+REDEFINITION_RULE = (
+    "editable code defines a name the trusted units (the inductive harness with its headers, the copy models) "
+    "define, and goto-cc keeps one definition per name without a message, so the checked program is not the one "
+    f"the files spell ({RENAME_REMEDY})"
+)
 
 
 class BuildMode(str, Enum):
@@ -96,6 +101,32 @@ def compile_editable(
     if contracted:
         return contract_rejected(summary)
     return tool_error(summary)
+
+
+def _editable_unit_table(steps: ToolSteps, mode: BuildMode, unit: Path, compiles: list[StepRun]) -> SymbolTable | BuildProblem:
+    output = unit.with_suffix(PROGRAM_SUFFIX)
+    run = compile_units(steps, f"{mode.value} compile {unit.stem}", output, [unit])
+    compiles.append(run)
+    problem = steps.run_problem(run)
+    if problem is not None:
+        return problem
+    if run.proc.exit_code != 0:
+        return tool_error(_compile_failure(run, f"the editable unit {unit.stem} on its own"))
+    return read_symbol_table(steps, f"{mode.value} symbols {unit.stem}", output)
+
+
+def redefinition_problem(
+    steps: ToolSteps, mode: BuildMode, trusted: Sequence[TrustedUnit], editable: Sequence[Path], compiles: list[StepRun]
+) -> BuildProblem | None:
+    redefined: list[str] = []
+    for unit in editable:
+        table = _editable_unit_table(steps, mode, unit, compiles)
+        if isinstance(table, BuildProblem):
+            return table
+        redefined += redefined_trusted(table, [item.definitions for item in trusted])
+    if not redefined:
+        return None
+    return tool_error(f"{REDEFINITION_RULE} ({mode.value} build)", redefined)
 
 
 def link_program(

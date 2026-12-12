@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,12 +19,17 @@ from leanc.toolchain.tools import find_tool
 __all__ = [
     "GCC",
     "GCC_TOOL",
+    "LOG_NAME",
+    "PLAIN_LOCALE",
+    "GccRunner",
     "IMPLICIT_INT_CONSEQUENCE",
     "IMPLICIT_INT_RULE_ID",
     "UNPARSED_RULE_ID",
+    "CheckedText",
     "ImplicitInt",
     "ImplicitIntCheck",
     "check_implicit_int",
+    "check_implicit_int_texts",
     "gcc_check_text",
     "implicit_int_argv",
     "implicit_int_reason",
@@ -98,6 +104,14 @@ class ImplicitInt:
             message=f"{self.message}: {IMPLICIT_INT_CONSEQUENCE}",
             location=self.location(),
         )
+
+
+@dataclass(frozen=True)
+class CheckedText:
+    described: str
+    log_label: str
+    text: str
+    copy: Path
 
 
 @dataclass(frozen=True)
@@ -199,13 +213,15 @@ def implicit_int_argv(gcc: str, ctx: BackendContext, unit: str) -> list[str]:
     return [gcc, _preprocessor_standard(ctx), *CHECK_OPTIONS, unit]
 
 
-def _check_copy(ctx: BackendContext, unit: str) -> str:
+def _check_copy_path(ctx: BackendContext, unit: str) -> Path:
     root = Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR
-    relative = Path(unit).relative_to(root / VERIFY_DIR)
-    target = root / CHECK_SUBDIR / relative
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(gcc_check_text(Path(unit).read_text(encoding="utf-8")), encoding="utf-8")
-    return str(target)
+    return root / CHECK_SUBDIR / Path(unit).relative_to(root / VERIFY_DIR)
+
+
+def _write_check_copy(checked: CheckedText) -> str:
+    checked.copy.parent.mkdir(parents=True, exist_ok=True)
+    checked.copy.write_text(gcc_check_text(checked.text), encoding="utf-8")
+    return str(checked.copy)
 
 
 def _excerpt(stderr: str) -> str:
@@ -231,33 +247,59 @@ def _run_problem(what: str, proc: ProcResult, limits: Limits, parsed: GccDiagnos
     )
 
 
-def _check_unit(
-    ctx: BackendContext, gcc: str, limits: Limits, unit: str, invocations: list[ToolInvocation]
+GccRunner = Callable[[CheckedText, list[str]], ProcResult]
+
+
+def _checked_run(
+    ctx: BackendContext, gcc: str, limits: Limits, checked: CheckedText, runner: GccRunner
 ) -> GccDiagnostics | ToolProblem:
-    checked = _check_copy(ctx, unit)
-    proc = ctx.run(implicit_int_argv(gcc, ctx, checked), limits=limits, cwd=snapshot_cwd(ctx), env_extra=PLAIN_LOCALE)
-    invocations.append(proc.to_invocation(GCC_TOOL, ctx.run_dir, ctx.log_name(STAGE, f"{LOG_NAME} {Path(unit).name}")))
+    proc = runner(checked, implicit_int_argv(gcc, ctx, _write_check_copy(checked)))
     parsed = parse_gcc_diagnostics(proc.stderr)
-    problem = _run_problem(f"gcc -fsyntax-only -Wimplicit-int of {unit}", proc, limits, parsed)
+    problem = _run_problem(f"gcc -fsyntax-only -Wimplicit-int of {checked.described}", proc, limits, parsed)
     return parsed if problem is None else problem
 
 
-def check_implicit_int(
-    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
+def check_implicit_int_texts(
+    ctx: BackendContext, limits: Limits, texts: Iterable[CheckedText], runner: GccRunner
 ) -> ImplicitIntCheck | ToolProblem:
     gcc = find_tool(GCC)
     if not gcc:
         return ToolProblem(Outcome.ERROR, GCC_NOT_FOUND)
     findings: dict[tuple[object, ...], ImplicitInt] = {}
     errors: list[str] = []
-    for unit in inputs.verify:
-        parsed = _check_unit(ctx, gcc, limits, unit, invocations)
+    for checked in texts:
+        parsed = _checked_run(ctx, gcc, limits, checked, runner)
         if isinstance(parsed, ToolProblem):
             return parsed
         for item in parsed.implicit_int:
             findings.setdefault((item.file, item.line, item.column, item.message), item)
         errors.extend(parsed.errors)
     return ImplicitIntCheck(gcc, tuple(findings.values()), tuple(dict.fromkeys(errors)))
+
+
+def _verify_units(ctx: BackendContext, inputs: ProgramInputs) -> Iterator[CheckedText]:
+    for unit in inputs.verify:
+        yield CheckedText(unit, Path(unit).name, Path(unit).read_text(encoding="utf-8"), _check_copy_path(ctx, unit))
+
+
+@dataclass(frozen=True)
+class _CbmcStageRunner:
+    ctx: BackendContext
+    limits: Limits
+    invocations: list[ToolInvocation]
+
+    def __call__(self, checked: CheckedText, argv: list[str]) -> ProcResult:
+        ctx = self.ctx
+        proc = ctx.run(argv, limits=self.limits, cwd=snapshot_cwd(ctx), env_extra=PLAIN_LOCALE)
+        log_name = ctx.log_name(STAGE, f"{LOG_NAME} {checked.log_label}")
+        self.invocations.append(proc.to_invocation(GCC_TOOL, ctx.run_dir, log_name))
+        return proc
+
+
+def check_implicit_int(
+    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
+) -> ImplicitIntCheck | ToolProblem:
+    return check_implicit_int_texts(ctx, limits, _verify_units(ctx, inputs), _CbmcStageRunner(ctx, limits, invocations))
 
 
 def unparsed_reason(errors: tuple[str, ...] | list[str]) -> str:

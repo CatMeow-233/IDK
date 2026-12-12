@@ -38,7 +38,10 @@ from leanc.foundation.status import Outcome
 from leanc.rules.loop_sites import function_probe_label, loop_probe_label
 from leanc.toolchain.context import BackendContext
 
-TOOL_RUNS = 20
+TOOL_RUNS = 26
+PREPROCESS_RUNS = 4
+HARNESS_IMPLICIT_INT_RUNS = 2
+RUNS_BEFORE_SITE_MATCHING = PREPROCESS_RUNS + HARNESS_IMPLICIT_INT_RUNS
 CONTRACTED_LINES = (6, 18, 29)
 HARNESS_PREPROCESS = "preprocess harness harness/inductive.c"
 HARNESS_VACUITY_PREPROCESS = "preprocess harness vacuity harness/inductive.c"
@@ -140,7 +143,7 @@ def test_vacuity_harness_is_preprocessed_with_the_vacuity_define(ctx, recording)
 
 
 MACRO_FLAGS = ["-funsigned-char", "-std=gnu99", "-DW=3"]
-GOTO_CC_RUNS = 7
+GOTO_CC_RUNS = 9
 
 
 def contains_slice(argv: list[str], part: list[str]) -> bool:
@@ -246,7 +249,7 @@ def test_claimed_function_without_editable_definition_is_a_tool_error(tmp_path, 
     build, replayer = replayed(context, entries)
     assert build.problem.outcome is Outcome.ERROR
     assert "tally_extra must have exactly one definition in the editable sources, found 0" in build.problem.describe()
-    assert len(replayer.calls) == 4
+    assert len(replayer.calls) == RUNS_BEFORE_SITE_MATCHING
 
 
 def test_claimed_function_defined_twice_is_a_tool_error(ctx, recording):
@@ -333,7 +336,7 @@ def test_contract_on_a_line_without_loop_is_rejected(tmp_path, recording):
     context.tools = measured_toolchain()
     build, replayer = replayed(context, recording)
     assert build.problem.reason is Reason.CONTRACT_REJECTED and "src/tally.c:7" in build.problem.describe()
-    assert len(replayer.calls) == 4
+    assert len(replayer.calls) == RUNS_BEFORE_SITE_MATCHING
 
 
 def test_link_rename_of_a_trusted_symbol_is_a_tool_error(ctx, recording):
@@ -400,7 +403,7 @@ def test_harness_rule_violation_is_a_tool_error_before_compiling(ctx, recording)
     entries = mutated(recording, HARNESS_PREPROCESS, edit_stdout(second_main))
     build, replayer = replayed(ctx, mutated(entries, HARNESS_VACUITY_PREPROCESS, edit_stdout(second_main)))
     assert build.problem.outcome is Outcome.ERROR and "main is referenced" in build.problem.describe()
-    assert len(replayer.calls) == 4
+    assert len(replayer.calls) == PREPROCESS_RUNS
 
 
 @pytest.mark.parametrize("label", [HARNESS_PREPROCESS, HARNESS_VACUITY_PREPROCESS])
@@ -411,7 +414,7 @@ def test_harness_text_that_differs_between_the_builds_is_a_tool_error_before_com
     build, replayer = replayed(ctx, mutated(recording, label, edit_stdout(extra_statement)))
     assert build.problem.outcome is Outcome.ERROR, build.problem
     assert DIVERGENCE_RULE in build.problem.describe()
-    assert len(replayer.calls) == 4
+    assert len(replayer.calls) == PREPROCESS_RUNS
 
 
 def test_harness_without_reach_probe_is_a_tool_error_before_compiling(ctx, recording):
@@ -419,7 +422,7 @@ def test_harness_without_reach_probe_is_a_tool_error_before_compiling(ctx, recor
     harness.write_text(harness.read_text(encoding="utf-8").replace("LEANC_REACH(", "(void)("), encoding="utf-8")
     build, replayer = replayed(ctx, recording)
     assert build.problem.outcome is Outcome.ERROR and "no LEANC_REACH probe" in build.problem.describe()
-    assert len(replayer.calls) == 4
+    assert len(replayer.calls) == PREPROCESS_RUNS
 
 
 def test_vacuity_build_with_different_claimed_calls_is_a_tool_error(ctx, recording):
