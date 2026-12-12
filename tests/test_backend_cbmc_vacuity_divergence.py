@@ -9,9 +9,9 @@ from cbmc_support import FIX, make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.preprocess import PREPROCESS_FLAG
+from leanc.backends.cbmc.preprocess import PREPROCESS_FLAG, preprocess_argv, without_banner
 from leanc.backends.cbmc.program_inputs import ProgramInputs, prepare_inputs
-from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID
+from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, vacuity_divergence
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
@@ -42,6 +42,11 @@ def _with_editable_only_header(tmp_path: Path) -> BackendContext:
 
 def _c_example_specs() -> list[Path]:
     return [path for path in sorted(EXAMPLES.glob("*/spec*.yaml")) if load_spec(path).language.name == "c"]
+
+
+def _preprocessed_harness(ctx: BackendContext, harness: str, vacuity: bool) -> str | None:
+    proc = ctx.run(preprocess_argv(ctx, harness, vacuity=vacuity), limits=cbmc_limits(ctx), cwd=ctx.snapshot_dir.resolve())
+    return without_banner(proc.stdout)
 
 
 def test_the_control_harness_passes_after_both_preprocessings_of_each_unit(tmp_path):
@@ -77,3 +82,7 @@ def test_every_example_harness_preprocesses_to_the_same_program_in_both_builds(t
     assert isinstance(inputs, ProgramInputs), inputs.summary
     assert len(invocations) == 2 * (len(spec.sources.editable) + 1) + len(spec.sources.editable)
     assert inputs.sites and all(site.origin is not None for site in inputs.sites)
+    if spec.inductive is not None:
+        verify, vacuity = (_preprocessed_harness(ctx, spec.inductive.harness, mode) for mode in (False, True))
+        assert verify is not None and vacuity is not None and vacuity != verify
+        assert vacuity_divergence(verify, vacuity) is None

@@ -5,13 +5,13 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from leanc.foundation.models import PolicyViolation
+from leanc.lang.c_identifiers import RESERVED_IDENTIFIER_RE
 from leanc.lang.c_lexer import CSource
 from leanc.lang.clang_ast import FUNCTION_DECL, CodeOrigin, Reference, UnitAstFacts
 from leanc.rules.c_names import (
     ALLOWED_IMPORTS,
     COMPILER_RT_ARITHMETIC_HELPER_RE,
     LIBC_NAMES,
-    RESERVED_IDENTIFIER_RE,
     TERMINATION_NAMES,
     forbidden_definition,
     is_dangerous_import,
@@ -53,6 +53,7 @@ class LibraryReason(Enum):
     CBMC_MODEL = f"CBMC {CBMC_LIBRARY_MODELS_VERSION} has a library model for it"
     CBMC_MODEL_HELPER = f"CBMC {CBMC_LIBRARY_MODELS_VERSION}'s library models define and call it internally"
     HARNESS_SYSTEM_HEADER = "a system header the verification harness includes declares it"
+    INDUCTIVE_HARNESS_SYSTEM_HEADER = "a system header the inductive harness includes declares it"
     DRIVER_SYSTEM_HEADER = "a system header the test driver includes declares it"
     UNIT_SYSTEM_HEADER = "a system header {unit} includes declares it ({file})"
     UNIT_CBMC_SYSTEM_HEADER = "a system header an editable file includes declares it in CBMC's gnu-mode preprocessing"
@@ -92,6 +93,7 @@ def library_reasons(
     driver_system: frozenset[str],
     unit_gnu_system: frozenset[str],
     gnu_builtins: frozenset[str],
+    inductive_harness_system: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
     library: dict[str, str] = {}
     for name in LIBC_NAMES:
@@ -104,6 +106,8 @@ def library_reasons(
         library.setdefault(name, LibraryReason.CBMC_MODEL_HELPER.value)
     for name in harness_system:
         library.setdefault(name, LibraryReason.HARNESS_SYSTEM_HEADER.value)
+    for name in inductive_harness_system:
+        library.setdefault(name, LibraryReason.INDUCTIVE_HARNESS_SYSTEM_HEADER.value)
     for name in driver_system:
         library.setdefault(name, LibraryReason.DRIVER_SYSTEM_HEADER.value)
     for unit, facts in units.items():
@@ -127,8 +131,9 @@ def protected_interface(
     driver_system: frozenset[str],
     unit_gnu_system: frozenset[str] = frozenset(),
     gnu_builtins: frozenset[str] = frozenset(),
+    inductive_harness_system: frozenset[str] = frozenset(),
 ) -> ProtectedInterface:
-    library = library_reasons(units, harness_system, driver_system, unit_gnu_system, gnu_builtins)
+    library = library_reasons(units, harness_system, driver_system, unit_gnu_system, gnu_builtins, inductive_harness_system)
     declared = frozenset().union(*(facts.protected_declared for facts in units.values()))
     for name in declared:
         if RESERVED_IDENTIFIER_RE.match(name):

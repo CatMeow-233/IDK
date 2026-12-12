@@ -9,11 +9,13 @@ from pathlib import Path
 from leanc.backends.analyzer import run_static_analysis
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.clang import run_compile
+from leanc.backends.inductive import run_inductive
 from leanc.backends.integrity import run_integrity
 from leanc.backends.lean import run_lean
 from leanc.backends.sanitizer import run_sanitizer_tests, sanitizer_plan
 from leanc.backends.wp import run_wp
 from leanc.foundation.errors import LeanCError, WorkspaceError
+from leanc.foundation.inductive_scope import COVERED_EXECUTIONS, HARNESS_NARROWING, SUBOBJECT_GAP, UNREACHED_STATES
 from leanc.foundation.models import (
     ApprovalCheck,
     StageResult,
@@ -22,11 +24,12 @@ from leanc.foundation.models import (
 )
 from leanc.foundation.status import Outcome, Status, outcome_to_status, worst
 from leanc.foundation.workspace import Workspace, normalize_relpath
+from leanc.pipeline.reason_codes import derive_reason_codes
 from leanc.reports.json_report import atomic_write_text, write_json
 from leanc.reports.markdown import render_verification_md
 from leanc.specs.approval import check_approval
 from leanc.specs.loader import load_spec
-from leanc.specs.model import GATE_ORDER, Spec
+from leanc.specs.model import GATE_ORDER, INDUCTIVE_GATE, MANDATORY_CHECKS, Spec
 from leanc.toolchain.context import (
     BackendContext,
     VerifyOptions,
@@ -78,6 +81,23 @@ PROVED_REASON = (
     "and every runtime-error guard"
 )
 VERIFIED_BOUNDED_REASON = "all required gates passed; CBMC found no violation within the approved bounds"
+VERIFIED_INDUCTIVE_REASON = (
+    "all required gates passed; CBMC found no violation within the approved bounds, and the inductive gate showed "
+    f"that {COVERED_EXECUTIONS} and the mandatory check classes only ({', '.join(MANDATORY_CHECKS)}), with every "
+    "contracted loop proved by induction (invariant, assigns, decreases), non-const static objects starting "
+    f"arbitrary and allocations assumed to succeed; {HARNESS_NARROWING}; not proved: functions that are not claimed, "
+    f"{UNREACHED_STATES} and the extra verification.checks classes, for which only the bounded CBMC result holds; "
+    f"known gaps: {SUBOBJECT_GAP}, and calls of CBMC library models such as strlen, strcpy, strncpy and strncat "
+    "make the gate fail closed (incomplete, never a pass); this is not PROVED"
+)
+INDUCTIVE_LIMITATION = (
+    "The inductive gate (VERIFIED_INDUCTIVE, never PROVED) holds only in this sense: "
+    f"{COVERED_EXECUTIONS} and the mandatory check classes only ({', '.join(MANDATORY_CHECKS)}), with every "
+    "contracted loop proved by induction; non-const static objects start arbitrary and allocations are assumed to "
+    f"succeed. Note: {HARNESS_NARROWING}. Not covered: functions that are not claimed, {UNREACHED_STATES} and the extra "
+    f"verification.checks classes, for which only the bounded CBMC result holds. Known gaps: {SUBOBJECT_GAP}; "
+    "calls of CBMC library models such as strlen make the gate fail closed."
+)
 NO_FORMAL_GATE_REASONS = [
     "no formal verification gate (cbmc or wp) is required by the spec; "
     "dynamic and static checks alone cannot establish VERIFIED_BOUNDED"
@@ -85,8 +105,8 @@ NO_FORMAL_GATE_REASONS = [
 FORMAL_GATE_DID_NOT_PASS_REASON = "formal gate did not pass"
 
 MANDATORY_GATE_AFTER_COMPILE = "integrity"
-FORMAL_GATES = ("cbmc", "wp", "lean")
-GATES_ANALYSING_OR_EXECUTING_CANDIDATE_CODE = ("sanitizer", "cbmc", "wp", "lean")
+FORMAL_GATES = ("cbmc", INDUCTIVE_GATE, "wp", "lean")
+GATES_ANALYSING_OR_EXECUTING_CANDIDATE_CODE = ("sanitizer", "cbmc", INDUCTIVE_GATE, "wp", "lean")
 EXCLUDED_BY_GATES_OPTION = "excluded by --gates (the result cannot be VERIFIED_BOUNDED)"
 PROTECTED_FILE_CHANGED = "a protected file changed during verification"
 COMPILATION_FAILED = "compilation did not succeed"
@@ -103,6 +123,7 @@ _GATE_RUNNERS: dict[str, Callable[[BackendContext], StageResult]] = {
     "static_analysis": run_static_analysis,
     "sanitizer": run_sanitizer_tests,
     "cbmc": run_cbmc,
+    INDUCTIVE_GATE: run_inductive,
     "integrity": run_integrity,
     "wp": run_wp,
     "lean": run_lean,
@@ -172,6 +193,10 @@ def _unapproved_reasons(stages: list[StageResult]) -> list[str]:
     return reasons
 
 
+def _required_stage_passed(stages: list[StageResult], name: str) -> bool:
+    return any(s.stage == name and s.required and s.outcome is Outcome.PASS for s in stages)
+
+
 def aggregate(stages: list[StageResult], approved: bool) -> tuple[Status, list[str]]:
     if not approved:
         return Status.SPEC_UNAPPROVED, _unapproved_reasons(stages)
@@ -190,6 +215,8 @@ def aggregate(stages: list[StageResult], approved: bool) -> tuple[Status, list[s
     formal = next((s for s in stages if s.stage == "cbmc"), None)
     if formal is None:
         return Status.UNKNOWN, list(NO_FORMAL_GATE_REASONS)
+    if formal.outcome is Outcome.PASS and _required_stage_passed(stages, INDUCTIVE_GATE):
+        return Status.VERIFIED_INDUCTIVE, [VERIFIED_INDUCTIVE_REASON]
     if formal.outcome is Outcome.PASS:
         return Status.VERIFIED_BOUNDED, [VERIFIED_BOUNDED_REASON]
     return Status.UNKNOWN, [FORMAL_GATE_DID_NOT_PASS_REASON]
@@ -337,6 +364,8 @@ def _limitations(spec: Spec, ctx: BackendContext, approval: ApprovalCheck, stage
         limitations.append(WP_LIMITATION)
     if "lean" in spec.gates:
         limitations.append(LEAN_LIMITATION)
+    if INDUCTIVE_GATE in spec.gates:
+        limitations.append(INDUCTIVE_LIMITATION)
     limitations.extend(memory_limitations(spec, stages))
     if not ctx.sandbox.active:
         limitations.append(f"no sandbox available: {ctx.sandbox.note}")
@@ -386,6 +415,7 @@ def verify(
         spec_hash=approval.spec_hash,
         status=status,
         reasons=reasons,
+        reason_codes=derive_reason_codes(stages, status),
         approval=approval,
         stages=stages,
         source_hashes=snapshot_hashes(ctx),

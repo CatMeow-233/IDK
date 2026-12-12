@@ -6,9 +6,9 @@ Lean C 把所有產物分成三類：
 
 | 類別 | 例子 | 誰可以寫 | 如何保護 |
 |---|---|---|---|
-| **可信任**（trusted） | 已批准的 `spec.yaml`、CBMC harness、可信測試 driver、介面標頭 | 只有人類（審查後 `leanc spec approve`） | 語意雜湊 + 檔案 SHA-256 + HMAC 簽章；每次驗證前在快照上重新檢查 |
-| **不受信任的候選**（untrusted） | AI 規格草案、AI harness 草案、AI 生成/修復的 C 原始碼 | LLM provider（經政策檢查後） | 只能寫入 `sources.editable`（修復時也包含 `lean.proofs`）；內容政策；沙箱執行 |
-| **獨立裁判**（judges） | Clang、Clang Static Analyzer、ASan/UBSan/LSan、CBMC | — | Lean C 只解析其輸出，不採信 LLM 的任何「已正確」說法 |
+| **可信任**（trusted） | 已批准的 `spec.yaml`、CBMC harness、inductive harness、可信測試 driver、介面標頭 | 只有人類（審查後 `leanc spec approve`） | 語意雜湊 + 檔案 SHA-256 + HMAC 簽章；每次驗證前在快照上重新檢查 |
+| **不受信任的候選**（untrusted） | AI 規格草案、AI harness 草案、AI 生成/修復的 C 原始碼、迴圈契約檔 | LLM provider（經政策檢查後） | 只能寫入 `sources.editable`（修復時也包含 `lean.proofs` 與 `inductive.contracts`）；內容政策；沙箱執行 |
+| **獨立裁判**（judges） | Clang、Clang Static Analyzer、ASan/UBSan/LSan、CBMC（opt-in 的 inductive profile 另用其 goto-cc 與 goto-instrument） | — | Lean C 只解析其輸出，不採信 LLM 的任何「已正確」說法 |
 
 ## 批准紀錄
 
@@ -16,7 +16,7 @@ Lean C 把所有產物分成三類：
 
 1. 以 pydantic 驗證規格（未知欄位、重複鍵、路徑穿越、editable/受保護重疊 → 拒絕）；
 2. 計算規格的**語意雜湊**（正規化後的 JSON；註解/排版變更不影響，任何欄位變更都會改變）；
-3. 計算每個受保護檔（harness、測試 driver、標頭）的 SHA-256；
+3. 計算每個受保護檔（harness、inductive harness、測試 driver、標頭）的 SHA-256；
 4. 寫入 `.leanc/approvals/<spec_id>.json`（`current` + `history`），並以存放在**工作區外**的金鑰
    （`$LEANC_HOME/approval.key`；`LEANC_HOME` 預設為 `$XDG_CONFIG_HOME/leanc`，未設定 `XDG_CONFIG_HOME` 時為 `~/.config/leanc`；權限 0600）計算 HMAC-SHA256 簽章。
 
@@ -26,7 +26,7 @@ Lean C 把所有產物分成三類：
 ### 審查畫面：已批准程式從可編輯程式碼取得的名稱
 
 互動式 `leanc spec approve`（未加 `--yes`）在確認提示前顯示審查畫面；`leanc spec review <spec>` 顯示同一畫面但不批准任何東西
-（列表完整或不適用時 exit 0，有已批准程式未能讀取時 exit 30）。畫面依連結層名稱（函式與物件的外部名稱；不含巨集、型別、檔案內區域名稱）依程式列出三類列：
+（列表完整或不適用時 exit 0，有已批准程式未被讀取時 exit 30；有 `inductive` 區段的 C spec 一律 exit 30，因為 inductive harness 從不讀取；C++ spec 不計算列表，exit 0）。畫面依連結層名稱（函式與物件的外部名稱；不含巨集、型別、檔案內區域名稱）依程式列出三類列：
 
 * 已批准程式（harness、原生驅動程式）使用、連結進該程式的已批准檔案都沒有定義、也不是函式庫名稱的名稱：在該程式中只有可編輯程式碼（AI 撰寫的部分）能定義它們（依程式判斷，另一個已批准程式可能自己定義同一名稱）；
 * 原生驅動程式只以非強定義形式定義的名稱（`nm -P` 類型不是強定義 `T`、`D`、`B`、`R`，不是區域字母 `a b d g n p r s t`，也不是未定義的 `U`、`w`、`v`；
@@ -38,14 +38,17 @@ Lean C 把所有產物分成三類：
 
 * 只用於顯示：不阻止批准，不改變批准紀錄、帳本或 `spec approve` 的 JSON，也不改變任何驗證結果。
 * 「完整」只表示每個指定的程式都已依這些規則讀取，不表示可編輯程式碼沒有其他途徑進入已批准程式（見下方限制）。
-* 只讀已批准的內容：在暫存目錄（`/tmp/leanc-review-*`，結束後刪除）建立快照，只複製受保護檔；每個可編輯路徑（`sources.editable`、`lean.proofs`）放一個佔位檔，
+* 只讀已批准的內容：在暫存目錄（`/tmp/leanc-review-*`，結束後刪除）建立快照，只複製受保護檔；每個可編輯路徑（`sources.editable`、`lean.proofs`、`inductive.contracts`）放一個佔位檔，
   第一行是 `#error leanc-spec-review-editable-file <path>`，第二行是 `.error "leanc-spec-review-editable-file <path>"`。Lean C 從不開啟或 stat 專案的可編輯檔，沙箱內的工具只看得到快照、系統目錄和工具自身所在的目錄，
   因此只要專案不在這些目錄之內，其內容、是否存在、類型和大小都不影響列表與執行時間。
   已批准程式若以 `#include` 包含可編輯檔（包括經由 `__has_include` 或包含搜尋順序），會在佔位檔上失敗，顯示為 `NOT READ`（includes the editable file ...）；
   內嵌組合語言中一般的組譯器 `.include` 也同樣失敗，但只是盡力而為：已批准程式中的內嵌組合語言仍可能不被發現地讀取檔案（`.incbin`、先以組譯器巨集重新定義 `.error` 再 `.include`）。
 * harness 以 `cbmc --show-symbol-table` 讀取（harness 檔自身中的定義，包括暫定定義如 `int g;`，算作 harness 自己的定義，不列出；可編輯程式碼在另一位置定義該名稱時 cbmc 關卡為 `ERROR`），
   原生驅動程式以 `clang -c`（sanitizer 建置的選項）與 `nm -P` 讀取；只編譯與檢視，不執行專案的任何程式。函式庫名稱的分類與完整性關卡相同（`leanc/rules/c_symbols.py`），只是事實只來自已讀取的已批准程式。
-* 不論 `spec.gates` 如何，每個指定的程式都會被讀取；`spec.gates` 中沒有關卡使用的程式（harness：cbmc；測試驅動程式：sanitizer；Lean 向量驅動程式：lean）為 `NOT READ` 時，原因會說明。
+* 不論 `spec.gates` 如何，inductive harness 以外的每個指定程式都會被讀取；`spec.gates` 中沒有關卡使用的程式（harness：cbmc；inductive harness：inductive；測試驅動程式：sanitizer；Lean 向量驅動程式：lean）為 `NOT READ` 時，原因會說明。
+* inductive harness（`inductive.harness`）從不讀取：它永遠顯示為 `NOT READ`（工具欄為「not read by any tool」），不為它執行任何工具（`inductive.harness` 與 `verification.harness` 是同一個檔案時，該檔案只作為有界 harness 讀取一次），所以有 `inductive` 區段的 C spec 的列表永遠不完整；
+  只有 inductive harness 從可編輯程式碼取得的名稱不會列出，批准者必須閱讀該 harness 的文字。`inductive` 關卡會在可編輯程式碼定義了 harness 翻譯單元也定義的函式或物件時、
+  以及 harness 引入可編輯原始檔時以 `ERROR` 停止；harness 只是使用、而由可編輯程式碼定義的名稱沒有關卡會阻止（實測得到 `VERIFIED_INDUCTIVE`）。
 * 寫入佔位檔之後，快照中每個受保護檔的 SHA-256 必須等於畫面顯示的雜湊，否則所有程式為 `NOT READ`。
 * 無法讀取的程式（工具缺失、工具失敗、逾時、輸出無法解析、檔案缺失、包含可編輯檔）顯示為 `NOT READ` 並附原因，絕不顯示為空列表。
 * 每個工具步驟最多 30 秒，整個讀取最多 120 秒（與 `verification.timeout_s` 無關）；未能及時讀取的程式為 `NOT READ`，預算在收集函式庫名稱時用完則所有程式為 `NOT READ`。工具啟動前在 stderr 輸出一行說明上限。
@@ -70,16 +73,16 @@ Lean C 把所有產物分成三類：
 
 | 作弊手法 | 防線 |
 |---|---|
-| 修改 harness / 測試 / 標頭 / 規格 / 批准紀錄 | 修復政策 `PATH_NOT_EDITABLE`（只允許 `sources.editable` 與 `lean.proofs`）；即使繞過，雜湊與簽章檢查也會使結果變成 `SPEC_UNAPPROVED` |
+| 修改 harness / 測試 / 標頭 / 規格 / 批准紀錄 | 修復政策 `PATH_NOT_EDITABLE`（只允許 `sources.editable`、`lean.proofs` 與 `inductive.contracts`）；即使繞過，雜湊與簽章檢查也會使結果變成 `SPEC_UNAPPROVED` |
 | 刪除失敗的 assert | harness 受保護；原始碼中 `assert(` 數量減少 → `ASSERT_REMOVED` |
 | 在原始碼加 `__CPROVER_assume` / `LEANC_ASSUME` / `__builtin_assume` / `__builtin_unreachable` | `CPROVER_BUILTIN` / `ASSUMPTION_INJECTION` |
 | 降低驗證強度（關閉 `--signed-overflow-check`、縮小 unwind、縮小輸入範圍） | 檢查類別、unwind、輸入限制都在已批准規格/harness 中；`MANDATORY_CHECKS` 不能被規格關閉；修復代理只能改原始碼 |
 | 讓 harness 變成 vacuous（例如讓函式 `exit(0)` / `abort()` 或無窮迴圈） | 完整性關卡拒絕 `exit`/`_exit`/`abort`/`atexit`… 匯入（CBMC 把它們建模為 `assume(false)`，會悄悄刪掉輸入）；探針以 CBMC property 為單位計算，任何一個不可達 → `UNKNOWN`；無窮迴圈 → unwinding assertion 失敗 → `UNKNOWN`；都不算改善 |
 | 覆寫 harness 依賴的符號（`__assert_fail` 讓所有 assert 消失、`nondet_*` 縮小輸入空間、`main`、libc 函式） | 完整性關卡：可編輯程式碼的外部定義必須是目標函式，或受保護標頭檔在檔案作用域以外部連結宣告的函式或物件；巨集、`static` 與 `static inline` 輔助函式、結構成員和參數都不算。它絕不能是函式庫名稱，目標函式也不例外（受信任的程式碼會依名稱呼叫函式庫函式：CBMC 的 `exp2` 模型呼叫 `pow`，`copysign` 模型呼叫 `fabs`，glibc 標頭在 harness 定義 `__OPTIMIZE__` 時提供的 inline `atof` 呼叫 `strtod`；名為這些名稱的目標函式會在 harness 的 oracle 內部執行。修正是在 spec、受保護標頭檔、harness 和測試驅動程式中為目標函式改名並重新核准）：Lean C 的 C 函式庫清單、ISO C17 函式庫名稱、CBMC 5.95.1 有模型的函式及其模型內部定義並呼叫的 `pthread_mutex_cleanup`、`pthread_rwlock_cleanup`、harness、測試驅動程式或可編輯單元的系統標頭宣告的名稱（語言標準與 CBMC 的 gnu 模式）、clang 認得的 C 函式庫內建函式（在該單元中，以及不論 `compile.flags`，在 gnu 模式下對受保護標頭檔宣告的每個名稱），以及 glibc 2.39 標頭宣告或 `libc.so.6`、`libm.so.6`、`libresolv.so.2` 以預設符號版本匯出的 3,011 個名稱的固定清單（`leanc/rules/glibc_names.py`；clang 與 gcc 在 `_GNU_SOURCE` 下的檢視，加上 clang 在 C11 之前的 X/Open 模式，再加上匯出檢視）。受保護標頭檔宣告的保留名稱永遠不是專案 API：可編輯程式碼直接呼叫它為 `DANGEROUS_IMPORT`，但受保護標頭檔自己的巨集或 `static inline` 輔助函式仍可呼叫它；經由這種巨集或輔助函式呼叫、且不因其他理由是函式庫名稱的保留名稱（不論在哪裡宣告，或完全沒有宣告），以及只因受保護標頭檔宣告而成為專案 API 的匯入，在沒有其他可編輯檔案定義它時，必須由 spec 指定的每個原生驅動程式（`tests.driver`、`lean.vectors.driver`）定義，即使 `gates` 不含建置該驅動程式的關卡（完整性關卡以 sanitizer 建置的編譯選項加 `-c` 編譯驅動程式並以 `nm -P` 讀取其外部定義），否則為 `DANGEROUS_IMPORT`，因為原生程式會從系統函式庫取得該名稱。保留名稱、`nondet_*`、`main` 和弱符號一律拒絕。信任規則：受保護標頭檔中的檔案作用域外部宣告允許可編輯程式碼定義並呼叫該名稱，除非 Lean C 把它辨識為函式庫名稱；沒有任何檔案包含的其他函式庫的函式（即使 `compile.flags` 以 `-l` 連結該函式庫）不會被辨識，不在固定標頭清單中的標頭與特性巨集之後的宣告（例如 `_REGEX_RE_COMP` 下的 `re_comp`、`re_exec`，兩者現在經由匯出檢視在清單中）也不掃描（實測：受保護標頭檔宣告 zlib 的 `crc32` 原型、harness 以它為 oracle、可編輯程式碼以與目標相同的錯誤定義它，結果為 `VERIFIED_BOUNDED`，main 亦同）。CBMC 關卡：若可編輯程式碼在不同檔案和行定義了驗證 harness 也定義的函式或物件，關卡為 `ERROR`，執行以 `TOOL_ERROR`（結束碼 30）結束，因為 CBMC 會默默只保留一個本體 |
 | 讓不同工具看到不同程式（`#ifdef __clang__`、`__OPTIMIZE__`、`__CPROVER__`、`LEANC_VACUITY_CHECK`、`NDEBUG`） | 完整性關卡拒絕在前處理指令中使用保留識別字/工具巨集 |
-| 以巨集組出 `_Pragma(CPROVER check disable ...)` 關閉檢查、`#line`/linemarker 偽裝成系統標頭以隱藏分析器警告、`__VERIFIER_assume` | 完整性關卡（前處理後掃描 + 指令規則） |
+| 以巨集組出 `_Pragma(CPROVER check disable ...)` 關閉檢查、`#line`/linemarker 偽裝成系統標頭以隱藏分析器警告、`__VERIFIER_assume` | 完整性關卡（前處理後掃描 + 指令規則）；只涵蓋可編輯程式碼的文字。受保護標頭檔或 harness 中的 `#pragma CPROVER` 由 `inductive` 關卡的行標記檢查拒絕；有界的 `cbmc` 關卡不偵測（已重現為 `VERIFIED_BOUNDED`） |
 | 在建構子中 `atexit(_exit(0))` 偽造測試結果 / 躲過 LSan | 拒絕 `.init_array`/`.ctors` 與 `atexit`/`_exit` 匯入；未通過則不執行測試 |
-| 測試程式在執行中竄改快照中的 harness | 沙箱只給測試程式自己的目錄（唯讀）與空白案例目錄；批准在每個形式化關卡（cbmc、wp、lean）前與結束時於快照上再檢查 |
+| 測試程式在執行中竄改快照中的 harness | 沙箱只給測試程式自己的目錄（唯讀）與空白案例目錄；批准在每個形式化關卡（cbmc、inductive、wp、lean）前與結束時於快照上再檢查 |
 | 把批准紀錄回滾到被取代的舊版本 | `$LEANC_HOME` 中的簽章帳本記錄每個專案+規格已批准的最高版本 |
 | 吞掉錯誤 / 固定回傳值 | harness 的後置條件 assert（例如 `*out == arr[idx]`）+ `TRIVIALIZED_TARGET` 啟發式 |
 | 關閉警告 / sanitizer | `WARNING_SUPPRESSION`（`#pragma clang diagnostic`）、`SANITIZER_SUPPRESSION`（`no_sanitize`） |
@@ -87,6 +90,10 @@ Lean C 把所有產物分成三類：
 | `#include "/etc/shadow"` 洩漏資料 | `INCLUDE_ESCAPE`；沙箱啟用時（`sandbox: none` 會連同工具一起關閉）編譯器/CBMC 也在沙箱中執行，除唯讀的系統目錄（`/usr` 等）外只看得到明確綁定的路徑：快照、leanc include 目錄、工具自己的安裝目錄、`build/` 與 `raw/` |
 | 反覆提交同一個補丁 | 候選雜湊去重（cycle detection），不重新驗證、計入回合 |
 | 讓結果變成 UNKNOWN/TIMEOUT 以「消除」反例 | `is_improvement` 規則：不確定結果不算改善，會被還原（例外：沒有形式化關卡時全部必要關卡通過；證明修復中未證明目標嚴格減少且沒有新增） |
+| 在只剩 inductive 證明未通過的回合修改 C 程式碼（例如把長度夾小）換取 `VERIFIED_INDUCTIVE` | `CONTRACTS_ONLY_ROUND`：這種回合只能改 `inductive.contracts`（驗證前拒絕）；`INDUCTIVE_CODE_EDIT`：`inductive` 在修復開始時沒有通過時，任何回合中改了 C 程式碼又通過 `inductive` 的候選在驗證後被拒絕，不接受、不寫回 |
+| 寫一個工具「證明得了」但其實是假的迴圈契約（有副作用的子句、漏掉寫入的 assigns、沒有 decreases、用巨集藏副作用） | 子句白名單文法在任何工具執行前拒絕副作用與巨集；decreases 必填；契約從不被假設，CBMC 以 DFCC 證明 base、step、assigns、decreases；失敗是 `UNKNOWN` |
+| 以可編輯碼捕獲可信的複製模型或 harness 函式（同名 static、巨集命名、`leanc_` 前綴） | inductive 關卡在連結前比對各單元的符號表（可信單元與可編輯單元都定義的函式或物件 → `ERROR`），先連結可信單元，連結後檢查符號表：可信名稱綁定自己的定義、沒有 `$link` 重新命名、可編輯碼沒有 `leanc_` 名稱 → `ERROR` |
+| 讓迴圈沒有契約，只被有界展開 | DFCC 之後仍沒有契約的迴圈 → `loop_without_contract`，CBMC 不執行 |
 
 ## V2：契約、模型與證明的信任邊界
 
@@ -97,6 +104,111 @@ Lean C 把所有產物分成三類：
 | Lean 模型與定理敘述 | 可信（批准、雜湊鎖定） | 由可信 checker 確認證明常數的型別**正好**是批准的敘述；checker 原始碼只 import `Lean`、以 `lean --run` 執行，規格與證明模組由 `importModules` 當資料載入（不執行初始化程式、不載入擴充），因此證明檔定義的名稱不能改變 checker 的意義；收集公理時走訪同名常數在每個已載入模組中的副本（`importModules` 對重複的定理只保留一份本體）；編譯後模組中若有常數的儲存名稱與其內容所載名稱不一致，或同一名稱在同一模組內儲存兩次，所有定理都不算已證明；checker 的輸入由 gate 寫入的 JSON 請求檔傳入，panic 視為 ERROR |
 | Lean 證明 | 不受信任（AI 撰寫） | kernel 檢查 + `leanchecker` replay；只接受 `propext`/`Classical.choice`/`Quot.sound`；禁止 `sorry`、`axiom`、`unsafe`、`native_decide`、`set_option`（少數除外）、metaprogramming、新 instance/notation/macro；在沙箱中編譯（Lean 編譯期可以執行程式碼） |
 | C++ 原始碼 | 不受信任 | C++ 完整性規則：禁止例外、RTTI、coroutine、全域建構子、`[[noreturn]]`、取代 `operator new/delete`、寫入 `std`、`#include` 前的 `#define`；外部符號必須由受保護標頭宣告 |
+
+## Inductive profile（opt-in）的信任邊界
+
+| 產物 | 信任 | 規則 |
+|---|---|---|
+| inductive harness（`inductive.harness`） | 可信（批准、雜湊鎖定） | 它就是 inductive 的形式化規格：狀態不變量（`LEANC_ASSUME`）、claimed 呼叫與之後的斷言。結構規則見 [spec-format.md](spec-format.md)，違反是 `ERROR` |
+| 迴圈契約檔（`inductive.contracts`） | 不受信任（模型或人的提案） | 白名單子句文法；只有呈現結果插入 `cbmc --preprocess` 輸出；CBMC 證明每個子句，沒有子句被假設；修改它不影響批准 |
+| 複製模型 `leanc/data/runtime/inductive_models.c` | 可信（Lean C 自帶） | `memcpy` / `memmove` / `memset` 保留 CBMC 5.95.1 函式庫的前置條件（`memcpy` 不重疊、來源 `r_ok`、目的 `w_ok`），`n > 0` 時以 `__CPROVER_havoc_slice` 讓目的內容任意；havoc 不能拿掉（只斷言的模型會隱藏依內容而定的缺陷） |
+| `cbmc`、`goto-cc`、`goto-instrument` | 獨立裁判（版本鎖定） | 三者的版本行都必須恰好有一個 `(cbmc-X.Y.Z)` 標記、彼此相同且屬於 `TESTED_INDUCTIVE_CBMC`（只有 5.95.1），`goto-cc` 必須以 gcc 身分執行；否則 `ERROR` |
+
+### 關卡信任什麼、檢查什麼
+
+* **只用 DFCC（D1）**：`goto-instrument --dfcc main --apply-loop-contracts`。從不使用 `--loop-contracts-file`（它接受有副作用的子句：
+  量測到錯誤的通過），也從不使用不帶 `--dfcc` 的 `--apply-loop-contracts`（函式庫的寫入，例如 `memset`、`free`，不會對照 assigns
+  檢查：量測到錯誤的通過）。
+* **子句只以呈現結果進入工具（D2）**：契約子句由 `leanc/lang/c_expr.py` 解析成資料結構，只有完全加括號的呈現結果被插入
+  `cbmc --preprocess` 的輸出；子句中不能有巨集名稱，所以沒有巨集展開的攻擊面。
+* **連結前比對各單元的定義**：goto-cc 5.95.1 連結兩個定義同一外部函式的單元時只保留一個本體且不輸出訊息，可編輯的初始值也會取代
+  harness 的暫定定義（實測：harness 定義的輔助函式取代了可編輯程式碼中同名、有錯誤的函式，結果是 `VERIFIED_INDUCTIVE`）。所以連結之前，
+  Lean C 讀取每個單元單獨編譯後的符號表：可信單元（複製模型、harness 及其標頭）與可編輯單元都定義的函式或物件是 `ERROR`，
+  `static` 定義與來自同一標頭行的定義也不例外。
+* **inductive harness 的隱式 int 檢查**：CBMC 把沒有型別說明符的宣告（`extern nondet_len();`）默默當成 `int`，輸入就只涵蓋 `int` 的值。
+  `inductive` 關卡在插入任何內容之前，以 gcc 對 harness 的兩份前處理文字做與 `cbmc` 關卡相同的檢查；帶標記的診斷或帶原始碼位置的
+  gcc `error:` 都是 `ERROR`。
+* **行標記檢查**：CBMC 依行標記記錄每個符號的檔案，而綁定名稱與拒絕宣告 `__CPROVER_` 名稱的檢查都依檔案讀取符號。`inductive` 關卡在編譯
+  之前檢查每個可編輯單元與 harness 的前處理文字：位於名稱為空、或以 `<` 或反斜線開頭的行標記之下的文字，以及任何不是位於前處理器
+  所寫的行標記、`#pragma` 或 `#ident` 行開頭的 `#`，都是 `ERROR`（CBMC 5.95.1 還接受前面有空白、位於行中間、或帶 `line` 字樣的行標記）。
+  `#pragma CPROVER` 行（前處理器會把 `_Pragma` 運算子寫成這種行）同樣是 `ERROR`：受保護標頭檔中的 `#pragma CPROVER check push` 加
+  `check disable "bounds"` 會讓 CBMC 對包含它的單元其餘部分關閉該檢查，而完整性關卡的 pragma 規則只讀可編輯程式碼。
+* **未偵測（harness 文字中的型別選擇）**：完整性關卡的型別選擇規則只讀可編輯程式碼。harness 中 `int` 的 typedef 上的
+  `__attribute__((mode(DI)))`（CBMC 忽略），以及對一般 `char` 的 `_Generic`（CBMC 選 `signed char` 分支，編譯器選 `default`），都已
+  重現為 `VERIFIED_INDUCTIVE`；有界 harness 有同樣的缺口。批准者必須閱讀 harness 的文字。
+* **格式不同的型別字詞**：CBMC 5.95.1 以不同於 gcc 與 clang 的大小、對齊或精度處理 `__bf16`、`_Float32x`、`_Float64x`、`__float80`、
+  `_Float128x`、`_Decimal32/64/128` 與 `_Complex`（含 `__complex__`、`__complex`）；`inductive` 關卡在每個可編輯單元與 harness 的
+  前處理文字中拒絕它們（`ERROR`），建置標準不是 gnu 標準時也拒絕可編輯單元中的 `asm` 與 `typeof`。這會拒絕誠實的專案
+  （`_GNU_SOURCE` 下的 `<stdlib.h>`/`<math.h>`、`<immintrin.h>`、`<complex.h>`）。有界的 `cbmc` 關卡不檢查這些字詞。
+* **未偵測（`long double`）**：CBMC 5.95.1 在 x86-64 上把 `long double` 當作 IEEE binary128，編譯器使用 80 位元 x87 格式；行為取決於其精度的
+  可編輯程式碼已重現為 `VERIFIED_BOUNDED` 與 `VERIFIED_INDUCTIVE`。兩個關卡都不偵測；是否拒絕 `long double` 由專案擁有者決定。
+* **可信單元先連結、再檢查符號表（D7、D19）**：goto-cc 先編譯可信單元（複製模型、harness），再編譯可編輯單元；連結後
+  `goto-instrument --show-symbol-table` 讀出每個符號的檔案、file-local 屬性與值。可信單元定義的每個名稱，連結後必須仍綁定該單元的
+  定義；不能存在 `<可信名稱>$link<N>`（兩個 static 也一樣）；可編輯檔中不能有 `leanc_` 名稱（前處理後的文字與符號表都檢查）；
+  原始檔不能宣告 `__CPROVER_` 名稱；claimed 函式必須定義在可編輯檔中且不是 static；`main` 必須由 harness 定義。違反任何一項都是
+  `ERROR`，兩種連結順序下的捕獲都會被抓到。
+* **未宣告的函式從不 PASS（D18）**：goto-cc 以 `--verbosity 2` 執行，`function 'f' is not declared` 警告是 `undeclared_function`
+  （`INCONCLUSIVE`）。否則未宣告的 `nondet_ulonglong()` 只產生 `int` 範圍的值，2^40 才出現的缺陷會通過（量測）。
+* **殘留迴圈在 CBMC 之前停止（D9）**：DFCC 之後，`<builtin-library-*>` 與 harness 以外仍沒有契約的迴圈是 `loop_without_contract`
+  （`INCONCLUSIVE`），CBMC 不執行。
+* **證據（D10）**：verify 執行是 `cbmc dfcc.goto --no-library <強制檢查> --unwind U --unwinding-assertions
+  --no-self-loops-to-assumptions [--object-bits N] --json-ui`，U = max(`verification.unwind`, 最長的 assigns 清單 + 2)。每個契約
+  必須對應恰好一個 CBMC 迴圈，並有 `loop_invariant_base`、`loop_invariant_step`、`loop_decreases`、`loop_assigns`、
+  `loop_step_unwinding` 五個類別，否則 `ERROR`（harness 走不到的契約是 `contract_rejected`）。CBMC 無法判定的性質、harness 斷言
+  沒有出現在 CBMC 的性質清單中（斷言機制被覆寫）是 `ERROR`。未成立的性質是 `INCONCLUSIVE` 加原因代碼；這些失敗的 kind 是
+  `unproved`，**從來不是反例**（狀態是任意的，真實執行可能到不了），關卡也從不 `FAIL`。
+* **vacuity（D11、G3）**：vacuity 執行把每個探針變成必須失敗（可達）的斷言：harness 的 `LEANC_REACH` 位置、claimed 函式入口的
+  `leanc_function:<f>`、帶契約迴圈本體開頭的 `leanc_loop:<file>:<line>`、harness 中每次 claimed 呼叫之後的 `leanc_return:<f>`。
+  任何探針沒有到達都是 `vacuous_harness`；Lean C 沒有插入的探針出現在報告中是 `ERROR`。
+* **harness 結構（D4、G1）**：每條路徑最多一次 claimed 呼叫、claimed 呼叫之後沒有假設、claimed 函式之前不執行可編輯碼，都由插入
+  harness 副本與可編輯函式入口的斷言逐路徑檢查；其餘結構規則在建置時檢查。違反都是 `ERROR`。
+* **只用強制檢查（D12）**：`MANDATORY_CHECKS`（`bounds`、`pointer`、`div-by-zero`、`signed-overflow`、`pointer-overflow`、
+  `undefined-shift`）。從任意狀態出發，合法的模運算環繞與洩漏沒有意義；`verification.checks` 的額外類別只有有界結果，範圍中逐項
+  列出。
+* **版本鎖定（D13）**：上述語意只對 CBMC 5.95.1 量測過。真實工具測試鎖定量測到的語意：DFCC 下函式庫寫入對照 assigns、decreases
+  必填、非 const static 從任意值開始而 const static 保留初始值、havoc 的效果、有副作用子句被拒絕、static `leanc_` 函式的捕獲、
+  claimed 呼叫之後的 sloppy 假設（`tests/test_inductive_soundness_semantics.py`、`tests/test_inductive_soundness_rules.py`）。
+* **執行時機**：和 `sanitizer`、`cbmc`、`wp`、`lean` 一樣只在完整性關卡通過後執行；和其他形式化關卡一樣，執行前在快照上重新檢查
+  批准。工具在沙箱中執行（沙箱啟用時），只讀快照、只寫 `build/`、`raw/`、`logs/`。
+* **修復（D14）**：`inductive` 是證明關卡。只剩證明關卡未通過、且其中包含 `inductive` 的回合只能改契約檔（`CONTRACTS_ONLY_ROUND`）；
+  `inductive` 關卡在修復開始時沒有通過時，改了 C 程式碼又通過 `inductive` 的候選在驗證後被拒絕（`INDUCTIVE_CODE_EDIT`），永遠不寫回。
+
+### 攻擊與防線
+
+多數攻擊在 CBMC 5.95.1 上量測過（輸入在 `tests/fixtures/inductive/attack/` 與 `tests/fixtures/inductive/pipeline/`，由 `tests/test_inductive_*` 重播）。
+
+| 攻擊 | 沒有防線時的後果 | 防線 |
+|---|---|---|
+| 可編輯的 static 函式取可信模型的名稱（或以巨集命名的 static `memcpy`），在可編輯單元先連結時捕獲每個 `memcpy` | 4 GiB 級的堆積溢位得到 `VERIFIED_INDUCTIVE` | 可信單元先連結；連結後的符號表檢查；`leanc_` 名稱拒絕 → `ERROR` |
+| harness 在 claimed 呼叫之後才 `LEANC_ASSUME` 不變量 | 保持性檢查變成 vacuous，ring buffer 的越界讀取通過 | claimed 呼叫之後的假設 → `ERROR`（同一函式內靜態檢查 + 逐路徑檢查） |
+| 呼叫前縮小狀態（`r->fill = r->fill % 8;`）、提前 `return` / `goto`、`exit` / `abort` 類呼叫剪掉斷言所在的路徑 | 缺陷被隱藏 | `ERROR`（呼叫前寫入規則、`main()` 出口規則、路徑終止名稱規則） |
+| 第二個 claimed 函式從第一個的結束狀態開始 | 後者只在縮小過的狀態上被檢查 | 每條路徑最多一次 claimed 呼叫 → `ERROR` |
+| 可編輯碼在 claimed 函式之前執行（假設中的 predicate、setup 呼叫、claimed 呼叫的引數） | 可編輯碼能決定 claimed 呼叫的起始狀態 | 可編輯函式入口的插入檢查 → `ERROR` |
+| harness 讀取由可編輯碼決定值的 const 物件 | 可編輯碼決定 harness 讀到的值 | `ERROR` |
+| 不 claim 目標函式，只 claim 輔助函式 | `iset_insert` 的 `cap * 2` 溢位沒有被檢查 | 規格驗證器要求 `inductive.functions` 包含 `target.function` |
+| 修復把長度夾小（`if (len > 0x7FFFFFFFu) len = 0x7FFFFFFFu;`） | 有缺陷的 sponge 通過 inductive 關卡 | `CONTRACTS_ONLY_ROUND`、`INDUCTIVE_CODE_EDIT`；人寫的同樣程式碼仍會通過（缺口） |
+| 有副作用的子句、藏在可編輯巨集中的副作用 | `--loop-contracts-file` 接受有副作用的子句 | 白名單文法在任何工具執行前拒絕；只用 DFCC |
+| `--apply-loop-contracts` 不帶 `--dfcc` | 函式庫對 assigns 以外物件的寫入沒有被回報 | 只用 `--dfcc main --apply-loop-contracts` |
+| 沒有 decreases 的契約 | 不終止的迴圈通過 | decreases 必填 |
+| 只斷言、不 havoc 的複製模型 | 依目的內容而定的索引缺陷被隱藏 | 模型必須 havoc 目的（`tests/test_inductive_models.py`） |
+| harness 中未宣告的 `nondet_ulonglong()` | 2^40 處的缺陷通過 | goto-cc `--verbosity 2` → `undeclared_function` |
+| harness 依 `LEANC_VACUITY_CHECK` 分支、宣告 `__CPROVER_assert` 參數 | vacuity 執行看到的是另一個程式；插入的檢查改呼叫 harness 程式碼 | 兩份前處理結果比對、`__CPROVER_` 宣告規則 → `ERROR` |
+| claimed 呼叫之後的 `for (;;) {}` | 被變成假設，路徑被剪掉 | verify 執行使用 `--no-self-loops-to-assumptions`（展開斷言失敗） |
+
+### 已知缺口
+
+* **harness 強度（未偵測）**：`LEANC_ASSUME` 以外的 harness 程式碼也會縮小涵蓋的狀態，而且不列在範圍中：宣告的初始值、最後一個
+  `LEANC_ASSUME` 之前的寫入、`main()` 第一次 claimed 呼叫之後的寫入（包括下一次 claimed 呼叫之前的寫入）、`main()` 沒有直接呼叫
+  claimed 函式時其中的任何寫入、包住斷言的分支、helper 函式。列出的 `LEANC_ASSUME` 只是上界；結論只和 harness 的斷言一樣強，
+  批准者必須審查整個 harness。
+* **同一物件內的溢出（D8，未偵測）**：經由指標、從成員陣列溢出到同一物件相鄰欄位或填充位元組的存取（`p->a[i]`、指標運算、
+  `q = p->a; q[i]`、複製模型），以及複製到字串常值，不會被回報；有界的 `cbmc` 關卡也一樣（具名物件上的 `s.a[i]` 以成員檢查）。
+* **函式庫模型中的迴圈（D20，fail closed）**：`goto-instrument --dfcc` 自己連結 CPROVER 函式庫模型；呼叫 `strlen`、`strcpy`、
+  `strncpy`、`strncat` 會產生假的寫入集失敗，這種程式碼永遠無法通過本關卡（不完備，從不是錯誤的通過）。`abs`、`malloc`、`free`
+  沒有問題；Lean C 在插裝後的 `main()` 開頭呼叫 `free((void *)0)`，讓 DFCC 一定能連結 `free` 的模型。
+* **修復限制的殘留（D14）**：上述修復規則只限制修復代理。人寫的、在大尺寸下放棄正確性的程式碼（例如夾小長度），在只斷言弱性質的
+  harness 下仍會得到 `VERIFIED_INDUCTIVE`；能讓 `inductive` 通過的正確程式碼修正也必須由人套用。
+* **不是 `PROVED`**：`VERIFIED_INDUCTIVE` 永遠不會被提升為 `PROVED`；`PROVED` 只來自必要且通過的 `wp` 關卡。
 
 ## AI 生成的規格與 harness
 
@@ -112,6 +224,8 @@ YAML 中的自然語言前置/後置條件本身**不會**被 CBMC 證明。轉�
 * 前置條件 → harness 中的 `LEANC_ASSUME(...)`（CBMC `__CPROVER_assume`）；
 * 後置條件、frame 條件、回傳狀態 → harness 中的 `assert(...)`；
 * 安全性質 → CBMC 檢查類別（`bounds`、`pointer`、`div-by-zero`、`signed-overflow`…）+ sanitizer；
-* 輸入範圍 → harness 中的 assume（`verification.input_bounds` 只是給人看的紀錄，會寫進報告的範圍說明）。
+* 輸入範圍 → harness 中的 assume（`verification.input_bounds` 只是給人看的紀錄，會寫進報告的範圍說明）；
+* inductive profile：狀態不變量 → inductive harness 中的 `LEANC_ASSUME`；呼叫後的性質 → 其中的 `assert`；迴圈不變量 →
+  可編輯的契約檔（只是提案，由 CBMC 證明）。
 
 因此審查 harness 是批准流程中最重要的一步：它就是形式化規格。

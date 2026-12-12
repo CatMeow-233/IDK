@@ -58,7 +58,11 @@ LIMITS = (
     "is not listed, although an editable definition in the same group can replace it",
     "a definition in the harness file itself (also a tentative one, int g;) counts as the harness's own and is not "
     "listed: the cbmc gate stops with ERROR when the editable code defines the name at another location",
-    "every named program is read whatever spec.gates says",
+    "the inductive harness (inductive.harness) is never read: it is always NOT READ, so the list of a project with an "
+    "inductive section is never complete, and a name only that harness takes from the editable code is not listed; "
+    "the inductive gate stops with ERROR when the editable code defines a function or object that the inductive "
+    "harness's own unit (the harness file and what it includes) also defines",
+    "every named program other than the inductive harness is read whatever spec.gates says",
     "library names are classified by Lean C's pinned lists",
     "Mach-O objects: weak and common definitions are read from nm -m text by the same rules; this is not tested on "
     "macOS",
@@ -66,7 +70,10 @@ LIMITS = (
     "verification.timeout_s says; a program not read in time is NOT READ",
     "a signal that kills Lean C (SIGTERM, SIGKILL) can leave a /tmp/leanc-review-* directory behind",
 )
-NO_PROGRAM = "No approved program to read (no verification harness, no test driver, no Lean vector driver)."
+NO_PROGRAM = (
+    "No approved program to read (no verification harness, no inductive harness, no test driver, no Lean vector "
+    "driver)."
+)
 MAY_MISS = "the list may be missing names"
 TARGET_MARK = "the target"
 UNUSED_TARGET = "no approved program that was read uses it"
@@ -85,6 +92,7 @@ LIMIT_BULLET = INDENT + "- "
 class ProgramTool(Enum):
     CBMC = "cbmc --show-symbol-table"
     NATIVE = "clang -c and nm"
+    NEVER_READ = "not read by any tool"
 
 
 REPLACEABLE = {ProgramTool.CBMC: REPLACEABLE_IN_HARNESS, ProgramTool.NATIVE: REPLACEABLE_IN_DRIVER}

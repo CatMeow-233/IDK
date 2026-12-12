@@ -25,6 +25,7 @@ __all__ = [
     "PREPROCESSED_SUFFIX",
     "VERIFY_DIR",
     "ProgramInputs",
+    "checked_unit_path",
     "cprover_declaration_problem",
     "prepare_inputs",
     "preprocessed_harness",
@@ -165,6 +166,11 @@ def _target(source: str) -> str | None:
     if posixpath.isabs(stem) or stem == PARENT_DIR or stem.startswith(PARENT_DIR + posixpath.sep):
         return None
     return stem + PREPROCESSED_SUFFIX
+
+
+def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
+    target = _target(source)
+    return None if target is None else Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR / target
 
 
 def _unit(

@@ -61,14 +61,14 @@ verification:                       # CBMC
   unwindset: {}                     # 例如 {"sum_array.0": 17}
   input_bounds:                     # 記錄用：寫入報告的驗證範圍；實際限制在 harness 的 LEANC_ASSUME
     - {name: len, min: "0", max: "8"}
-  malloc_may_fail: false            # true：malloc 可回傳 NULL
+  malloc_may_fail: false            # true：malloc 可回傳 NULL（不能與 inductive 關卡一起使用）
   object_bits: null
   vacuity_check: true               # false → 結果只能是 UNKNOWN
   coverage: false                   # true：額外執行 --cover location 並報告未覆蓋行
   timeout_s: 300
   memory_mb: 4096
 
-gates: [compile, static_analysis, sanitizer, cbmc]   # 必要驗證關卡；沒有 cbmc 也沒有 wp 時最多 UNKNOWN
+gates: [compile, static_analysis, sanitizer, cbmc]   # 必要驗證關卡；沒有 cbmc 也沒有 wp 時最多 UNKNOWN；opt-in 的 inductive 見下文
 repair: {max_rounds: 5, max_changed_lines: 200}
 provenance: {origin: human}         # human | ai-draft（AI 草案）
 ```
@@ -117,6 +117,75 @@ Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import `L
 向量 driver 必須在成功時印出恰好一行 `LEANC-VECTORS-CHECKED <n>`，不符時印 `LEANC-VECTOR-MISMATCH k=v ...`。
 Lean 結果是關於**模型**的，不會把 C 的判決提升為 `PROVED`。
 
+## Inductive profile（opt-in，只支援 C）
+
+完整範例：[`examples/inductive_sponge`](../examples/inductive_sponge/README.md)。
+
+```yaml
+inductive:                                  # 可選；沒有這個區段時，規格的正規形式與雜湊不變
+  harness: harness/sponge_inductive.c       # 受保護：含 main() 的 inductive harness
+  contracts: inductive/loops.json           # 可編輯：迴圈契約檔（.json）；檔案不存在 = 沒有契約
+  functions: [sponge_absorb]                # claimed 函式：不重複的 C 識別字，必須包含 target.function
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]
+```
+
+* 沒有設定的 `inductive` 區段不會出現在規格的正規形式中（`specs/loader.py` 的
+  `SECTIONS_ABSENT_FROM_CANONICAL_FORM_WHEN_UNSET`），所以沒有這個區段的規格，雜湊、批准與判定都不變；加入區段會改變雜湊，
+  需要重新批准。
+* `harness` 是受保護檔（批准時雜湊鎖定，生成與修復不能寫）。`contracts` 必須以 `.json` 結尾、不能在 `.leanc/` 內；它是可編輯檔
+  （修復可以寫，`generate` 不寫，不計入批准的雜湊），規格檔本身不能同時是契約檔（批准會拒絕）。`functions` 至少一項、不可重複，
+  必須包含 `target.function`；每個 claimed 函式在可編輯原始碼中恰好有一個非 static 的定義，並且被 harness 直接呼叫。
+* 關卡 `inductive` 需要 `inductive` 區段與 `cbmc` 關卡（`VERIFIED_INDUCTIVE` 需要 `cbmc` PASS）。
+  `verification.malloc_may_fail: true` 會被規格驗證器拒絕（本版本不支援：malloc 失敗旗標只在 DFCC 步驟有作用，交給之後的 cbmc 會被忽略），
+  關卡本身遇到它也回報 `ERROR`。
+* 關卡也使用 `verification` 區段的 `unwind`（harness 與函式庫迴圈的展開界限，至少為最長的 assigns 清單 + 2）、`object_bits`
+  （同時交給 goto-cc 與 cbmc）、`timeout_s` 與 `memory_mb`（每一次工具執行的上限，乘上 `--timeout-scale`；逾時為 `TIMEOUT`）。
+* 需要 `cbmc`、`goto-cc`、`goto-instrument`（`LEANC_CBMC`、`LEANC_GOTO_CC`、`LEANC_GOTO_INSTRUMENT`），三者都必須是經過測試的
+  CBMC 5.95.1（`toolchain/cprover.py` 的 `TESTED_INDUCTIVE_CBMC`），否則關卡為 `ERROR`。
+
+### 契約檔（`inductive.contracts`）
+
+```json
+{"loops": [
+  {"file": "src/sponge.c", "line": 35,
+   "invariant": ["i <= len", "s->fill < 144"],
+   "assigns": ["i", "__CPROVER_object_whole(s)"],
+   "decreases": "len - i"}
+]}
+```
+
+* 嚴格 JSON：重複鍵、多餘鍵、缺少鍵與錯誤型別一律拒絕（規則 `LOOP_CONTRACT`，關卡回報 `contract_rejected`）。五個鍵都必填：
+  `file` 必須是 `sources.editable` 中的檔案；`line`（1 到 10,000,000 的整數）是 `for` / `while` 關鍵字所在的原始行；
+  `invariant` 與 `assigns` 各 1 到 16 項；`decreases` 必填（沒有 decreases 時，不終止的迴圈也會通過）。`(file, line)` 不可重複，
+  最多 64 個迴圈，整個檔案最多 1,048,576 個字元。
+* 契約的位置：在該檔案的 `cbmc --preprocess` 輸出中，linemarker 來源為該行的 `for` / `while` / `do` / `goto` 關鍵字必須恰好一個；
+  它必須是 `for` 或 `while`、寫在該原始行上（不是巨集展開出來的迴圈）、`( )` 標頭在同一檔案中結束、本體是 `{` 區塊
+  （不是 `;`，也不是 `<%`）。其他情況都是 `contract_rejected`，從不猜測。
+* claimed 呼叫會到達的每個迴圈（harness 與 CBMC 函式庫之外）都需要契約：DFCC 之後仍沒有契約的迴圈是 `loop_without_contract`，
+  CBMC 不會執行。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
+* 契約只是提案：CBMC 證明 invariant 在進入時成立、從任意滿足 invariant 的狀態走一步後仍成立、迴圈只寫入 assigns 列出的物件
+  （包括被呼叫函式的寫入）、decreases 每步嚴格遞減；沒有任何子句被假設。
+
+### 子句文法
+
+每個子句以白名單文法解析（`leanc/lang/c_expr_lexer.py`、`leanc/lang/c_expr.py`），只有完全加括號的呈現結果被插入
+`build/` 下的 `cbmc --preprocess` 輸出；原始文字從不交給工具。
+
+* 允許：識別字（區域變數、參數、全域變數、成員名稱）；整數常數（十進位、十六進位、八進位，可加 `u` / `l` / `ll` 後綴；
+  有號十進位最大 2^63 − 1，其他最大 2^64 − 1）；二元運算子 `||`、`&&`、`|`、`^`、`&`、`==`、`!=`、`<`、`<=`、`>`、`>=`、`<<`、
+  `>>`、`+`、`-`、`*`、`/`、`%`；一元 `-`、`!`、`~`、`*`；成員 `.` / `->`、索引 `[ ]`、括號；轉型到整數型別（`int`、
+  `unsigned long`、`size_t`、`uint32_t`…）。
+* `invariant` 中可用 `__CPROVER_loop_entry(<lvalue>)`（不可巢狀）。`assigns` 的每一項是 lvalue（名稱、成員、索引、`*p`），
+  或 `__CPROVER_object_whole(<指標>)`、`__CPROVER_object_upto(<指標>, <位元組數>)`（逗號只能出現在這裡）。這三個內建名稱不能
+  出現在其他位置。
+* 拒絕：函式呼叫、指定與複合指定、`++` / `--`、`?:`、逗號運算子、取址 `&`、一元 `+`、`sizeof` 與其他 C 關鍵字、量詞
+  （`__CPROVER_forall`、`__CPROVER_exists`）、大括號（statement expression、compound literal、區塊）、註解、digraph、浮點常數、
+  字串與字元常值、轉型以外的型別名稱與非整數轉型、保留識別字（`__*`、`_[A-Z]*`）、以 `nondet_`、`LEANC_`、`leanc_` 開頭的名稱、
+  巨集名稱：`sources.editable` 中 `#define` 的名稱，以及 `NULL`、`true`、`false`、`bool`、`EOF`、`errno`、`CHAR_BIT`、`offsetof`
+  與 `INT_MAX`、`SIZE_MAX`、`UINT32_MAX` 等界限巨集。子句不做巨集展開，請直接寫數值（例如 `144` 而不是 `SPONGE_RATE`）；受保護
+  標頭中的巨集名稱在插入的位置不會展開，goto-cc 編譯失敗，結果同樣是 `contract_rejected`。只允許可列印 ASCII 與空白。
+* 上限：每個子句 500 個字元、256 個記號、巢狀深度 32。
+
 ## CBMC 檢查類別
 
 | 名稱 | CBMC 旗標 | 強制 |
@@ -136,6 +205,7 @@ Lean 結果是關於**模型**的，不會把 C 的判決提升為 `PROVED`。
 | `enum-range` | `--enum-range-check` | |
 
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
+`inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
 `--unwinding-assertions` 在 verify 與 vacuity 執行中永遠開啟（`coverage: true` 的額外執行不帶，該執行不影響判決），後面緊接 `--no-self-loops-to-assumptions`：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
 規格中沒有「任意額外 CBMC 參數」欄位，避免以旗標削弱驗證。
 
@@ -162,6 +232,80 @@ int main(void) {
 * `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義（`coverage: true` 可協助發現）。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
 
+### inductive harness（`inductive.harness`）
+
+```c
+int main(void)
+{
+    struct sponge *s = malloc(sizeof(struct sponge));
+    LEANC_ASSUME(s != NULL);
+    LEANC_ASSUME(s->fill < SPONGE_RATE);          /* 狀態不變量，其餘欄位任意 */
+    size_t len = nondet_size_t();
+    LEANC_ASSUME(len <= ((size_t)1 << 48));
+    uint8_t *data = malloc(len);
+    LEANC_ASSUME(data != NULL);
+    int rc = sponge_absorb(s, data, len);         /* claimed 呼叫：之後不能再有假設 */
+    LEANC_REACH("absorb_returned");
+    assert(rc == SPONGE_OK);
+    assert(s->fill < SPONGE_RATE);
+    free(data);
+    free(s);
+    return 0;
+}
+```
+
+* `main()` 只定義一次且在 harness 檔中；它以 `LEANC_ASSUME` 在任意狀態上假設狀態不變量，直接呼叫 claimed 函式，在呼叫之後斷言，
+  且至少有一個 `LEANC_REACH`（沒有就是 `ERROR`）。harness 本身可以使用巨集與 `nondet_*`；每個 `nondet_*` 都要宣告
+  （goto-cc 以 `--verbosity 2` 執行，`function 'f' is not declared` 警告是 `undeclared_function`，`UNKNOWN`）。
+* 每條路徑最多一次 claimed 呼叫（harness 中的呼叫）：Lean C 在 harness 副本的每次 claimed 呼叫前插入
+  `__CPROVER_assert(leanc_claimed_calls == 0, "leanc_claimed_call:<f>")`，所以任何 claimed 函式都不會從另一次 claimed 呼叫的結束
+  狀態開始。要涵蓋多個函式，就用分支讓每條路徑只呼叫其中一個。違反是 `ERROR`。
+* claimed 呼叫之後不能有假設（`LEANC_ASSUME` 或 `__VERIFIER_assume`）：同一函式內位於第一次 claimed 呼叫之後的假設在建置時拒絕，
+  其他路徑上的假設由插入的 `leanc_assume_after_claimed_call` 斷言逐路徑檢查；假設中也不能呼叫 claimed 函式。違反是 `ERROR`。
+* 探針：vacuity 執行除了 harness 的每個 `LEANC_REACH` 位置，還要到達每個 claimed 函式入口的 `leanc_function:<f>`、每個帶契約迴圈
+  本體開頭的 `leanc_loop:<file>:<line>`，以及 harness 中每次 claimed 呼叫返回之後的 `leanc_return:<f>`；任何一個沒到達都是
+  `vacuous_harness`（`UNKNOWN`）。
+* 其他 `ERROR`：claimed 函式以直接呼叫以外的方式使用（取址、函式指標、同名遮蔽）或從未被呼叫；函式本體中參考 `main`；
+  進入 claimed 函式之前執行了任何可編輯函式（假設中的可編輯 predicate、setup 呼叫、claimed 呼叫的引數；每個可編輯函式都會被插入
+  入口檢查）；`main()` 中除了唯一一個位於最後的頂層 `return` 以外的 `return`，或 `main()` 中的 `goto`；`main()` 中從最後一個
+  `LEANC_ASSUME`（沒有就從開頭）到第一次直接 claimed 呼叫結束之間的 `=`、複合指定、`++`、`--`（一般宣告 `T x = ...;` 的 `=` 除外）；
+  harness 翻譯單元（包括它引入的標頭）在函式本體中，或在檔案範圍當作值（例如函式指標初始值）使用 `exit`、`abort`、`_Exit`、
+  `quick_exit`、`longjmp`、`raise` 等完整性關卡的終止 / 非區域跳躍名稱，以及 `err`、`errx`、`verr`、`verrx`（CBMC 會默默剪掉這些
+  路徑）；任何 `leanc_` 開頭的名稱（不分大小寫）；讀取可編輯原始碼定義、且 inductive 執行保留其初始值的物件（const 或含 const 成分）；
+  引入可編輯原始檔；有無 `-DLEANC_VACUITY_CHECK` 的兩份前處理結果除 `LEANC_REACH` 展開外不同；宣告 `__CPROVER_` 名稱。
+* harness 翻譯單元（包括它引入的標頭）中不能有 gcc 標記為沒有型別說明符的宣告（如 `extern nondet_len();`、沒有型別的 K&R 參數），也不能有 gcc
+  無法剖析的 CBMC 專用語法（`__CPROVER_bool`、量詞、契約）：`inductive` 關卡在插入任何內容之前，以 gcc 對 harness 的兩份前處理文字做與
+  `cbmc` 關卡相同的檢查，帶 `[-Wimplicit-int]` / `[-Wmissing-parameter-type]` 標記的診斷或帶原始碼位置的 gcc `error:` 都是 `ERROR`。CBMC 建置把 `char`
+  當成無號時 gcc 會收到 `-funsigned-char`。只寫參數名稱而沒有型別的原型（`long f(x);`）只得到不帶標記的 gcc 警告，不會被報告。
+* harness 翻譯單元與每個可編輯單元的前處理文字（包括標頭，不含字面值）不能含有 CBMC 5.95.1 讀作關鍵字或不帶訊息地丟棄、而 gcc 與
+  clang 讀作一般名稱的詞：`__CPROVER_` 關鍵字（`__CPROVER_thread_local`、`__CPROVER_bool` 等）、`__declspec`、`_declspec`、
+  `__offsetof__`、單獨的 `offsetof`、`__cdecl`、`__cdecl__`、`_cdecl`、`__stdcall`、`_stdcall`、`__fastcall`、`_fastcall`、
+  `__thiscall`、`__vectorcall`、`__clrcall`、`__w64`、不是作為屬性名稱的 `__aligned` / `__aligned__`、gnu89/gnu90 規格中的
+  `restrict`、建置標準不是 gnu 標準時可編輯單元中的 `asm` 與 `typeof`，以及任何其他沒有被呼叫的 `__CPROVER_` 名稱；違反是 `ERROR`（名為 `__CPROVER_thread_local` 的 `typedef` 會讓輸入在 CBMC
+  中變成 `int`，名為 `__w64` 的欄位會從結構中消失）。CBMC 5.95.1 以不同大小、對齊或精度處理的型別字詞同樣是 `ERROR`：`__bf16`、`_Float32x`、
+  `_Float64x`、`__float80`、`_Float128x`、`_Decimal32`、`_Decimal64`、`_Decimal128`、`_Complex`、`__complex__`、`__complex`（glibc 在
+  `_GNU_SOURCE` 下的 `<stdlib.h>`、`<math.h>` 宣告 `_Float32x`/`_Float64x` 函式，`<immintrin.h>` 使用 `__bf16`，`<complex.h>` 使用
+  `_Complex`；這樣的專案得不到 inductive 判定）。`long double` 不被拒絕：CBMC 以 binary128 計算它，編譯器使用 x87 80 位元格式，未偵測。不偵測：以其他方式讓 CBMC 與編譯器讀出不同型別的 harness 宣告（CBMC 5.95.1
+  忽略 `int` 的 typedef 上的 `__attribute__((mode(DI)))`；在 `_Generic` 中 CBMC 把一般的 `char` 當作 `signed char`，所以
+  `_Generic((char)0, signed char: (size_t)100, default: (size_t)1 << 48)` 在 CBMC 中是 100、在編譯器中是 2^48；兩者都已重現為
+  `VERIFIED_INDUCTIVE`；有界 harness 有同樣的缺口）。
+* harness 翻譯單元（複製模型也一樣）與可編輯單元不能定義同一個函式或物件，`static` 定義與同一標頭中的定義也不例外：goto-cc 連結時
+  對每個名稱只保留一個定義且不輸出訊息，所以連結前先比對各單元的符號表，違反是 `ERROR`（請為可編輯的那個改名）。受保護標頭中定義、且 harness 與可編輯原始檔都包含的 C99
+  `inline` 函式會因此被拒絕，即使可編輯原始檔帶有它的 `extern inline` 宣告。定義位置不指向任何檔案的函式或物件（只有
+  `#line 1 "<reference>"` 這樣的行指示才會把定義放在那裡）也是 `ERROR`，除非它是 CBMC 5.95.1 自己定義的 28 個物件之一；位於這種位置、名稱帶 `__CPROVER_` 前綴的參數或區域變數同樣是 `ERROR`。
+  前處理文字也在編譯之前檢查：位於名稱為空、或以 `<` 或反斜線開頭的行標記之下的文字，以及任何不是位於前處理器所寫的行標記、`#pragma`
+  或 `#ident` 行開頭的 `#`，都是 `ERROR`（在這種位置重新宣告內建函式，例如 `void __CPROVER_havoc_slice(void *, unsigned char);`，
+  任何符號檢查都看不到）。`#pragma CPROVER` 行（包括由 `_Pragma` 寫出的）也是 `ERROR`：它會讓 CBMC 對其後的文字關閉自己的檢查，
+  即使它位於受保護標頭檔中。
+* inductive harness 引入的系統標頭所宣告的名稱是函式庫名稱：可編輯程式碼定義它們時完整性關卡為 `SYMBOL_OVERRIDE`，與驗證 harness 相同。
+* 批准審查畫面（`spec review`、互動式 `spec approve`）從不讀取 inductive harness：它永遠顯示為 `NOT READ`，所以它使用了哪些由可編輯
+  程式碼定義的名稱，必須由批准者從 harness 文字判斷（有 `inductive` 區段的 C spec，`spec review` 一律 exit 30；C++ spec 不計算列表）。
+* verify 執行使用 `--no-self-loops-to-assumptions`：呼叫之後的 `for (;;) {}` 是展開斷言失敗（`INCONCLUSIVE`），不是被剪掉的路徑。
+* 列出的 `LEANC_ASSUME` / `__VERIFIER_assume` 逐條寫進範圍，但只是涵蓋狀態的上界：宣告的初始值、最後一個 `LEANC_ASSUME` 之前的
+  寫入、第一次 claimed 呼叫之後的寫入、`main()` 沒有直接呼叫 claimed 函式時其中的任何寫入、包住斷言的分支與 helper 函式都會進一步
+  縮小涵蓋的狀態，且不會被偵測。結論只和斷言一樣強：請斷言功能性的後置條件，而不只是回傳碼。
+* inductive 執行不檢查洩漏（強制檢查類別不含 `memory-leak`）。
+
 ## 專案設定 `leanc.yaml`（可選）
 
 ```yaml
@@ -183,4 +327,5 @@ sandbox: auto         # auto | none
 | `LEANC_LLM_JSON_MODE=1` | 送出 `response_format: json_object` |
 | `LEANC_HOME` | 批准金鑰與帳本目錄（預設 `$XDG_CONFIG_HOME/leanc`，未設定 `XDG_CONFIG_HOME` 時為 `~/.config/leanc`） |
 | `LEANC_CLANG` / `LEANC_CBMC` | 指定工具路徑 |
+| `LEANC_GOTO_CC` / `LEANC_GOTO_INSTRUMENT` | 指定 `inductive` 關卡的 goto-cc 與 goto-instrument 路徑（必須與 cbmc 同為 5.95.1） |
 | `LEANC_CLANGXX` / `LEANC_FRAMAC` / `LEANC_LEAN` | 指定 clang++、frama-c（需 ≥ 27，含 WP）、lean 的路徑 |

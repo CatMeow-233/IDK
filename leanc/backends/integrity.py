@@ -63,7 +63,7 @@ NULL_SECTION = "NULL"
 
 GCC_CANDIDATES = ("gcc",)
 SHARED_MTIME_SECOND = (
-    "share a modification second in the snapshot: gcc (cbmc --preprocess, Frama-C) skips a file whose "
+    "share a modification second in the snapshot: gcc (cbmc --preprocess, goto-cc, Frama-C) skips a file whose "
     "bytes and second match a #pragma once or #import-ed file it entered, while clang enters it, so the verified "
     "text would not be the compiled unit"
 )
