@@ -128,6 +128,12 @@ Lean C 把所有產物分成三類：
 * **inductive harness 的隱式 int 檢查**：CBMC 把沒有型別說明符的宣告（`extern nondet_len();`）默默當成 `int`，輸入就只涵蓋 `int` 的值。
   `inductive` 關卡在插入任何內容之前，以 gcc 對 harness 的兩份前處理文字做與 `cbmc` 關卡相同的檢查；帶標記的診斷或帶原始碼位置的
   gcc `error:` 都是 `ERROR`。
+* **行標記檢查**：CBMC 依行標記記錄每個符號的檔案，而綁定名稱與拒絕宣告 `__CPROVER_` 名稱的檢查都依檔案讀取符號。`inductive` 關卡在編譯
+  之前檢查每個可編輯單元與 harness 的前處理文字：位於名稱為空、或以 `<` 或反斜線開頭的行標記之下的文字，以及任何不是位於前處理器
+  所寫的行標記、`#pragma` 或 `#ident` 行開頭的 `#`，都是 `ERROR`（CBMC 5.95.1 還接受前面有空白、位於行中間、或帶 `line` 字樣的行標記）。
+* **未偵測（harness 文字中的型別選擇）**：完整性關卡的型別選擇規則只讀可編輯程式碼。harness 中 `int` 的 typedef 上的
+  `__attribute__((mode(DI)))`（CBMC 忽略），以及對一般 `char` 的 `_Generic`（CBMC 選 `signed char` 分支，編譯器選 `default`），都已
+  重現為 `VERIFIED_INDUCTIVE`；有界 harness 有同樣的缺口。批准者必須閱讀 harness 的文字。
 * **可信單元先連結、再檢查符號表（D7、D19）**：goto-cc 先編譯可信單元（複製模型、harness），再編譯可編輯單元；連結後
   `goto-instrument --show-symbol-table` 讀出每個符號的檔案、file-local 屬性與值。可信單元定義的每個名稱，連結後必須仍綁定該單元的
   定義；不能存在 `<可信名稱>$link<N>`（兩個 static 也一樣）；可編輯檔中不能有 `leanc_` 名稱（前處理後的文字與符號表都檢查）；

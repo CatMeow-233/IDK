@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from goto_pipeline_support import run_tool, tool
+from goto_pipeline_support import GOTO_CC_MACHINE, run_tool, tool
 from inductive_build_support import TALLY, TALLY_HEADER, built, tally_context, tally_spec_data
 
 from leanc.backends.cbmc.symbol_table import parse_symbol_table
@@ -31,7 +31,6 @@ PLAIN_NAME = "probe_plain_name"
 PROBE_UNIT = "probe.i"
 PROBE_PROGRAM = "probe.goto"
 GCC_STRICT = ["-fsyntax-only", "-Werror", "-Wall", "-Wextra", "-Wno-unused-variable"]
-GOTO_CC_MACHINE = ["-D__CPROVER__", "-m64", "-D__LP64__", "-D__x86_64", "-D__x86_64__", "-D_LP64", "-D__amd64__", "-D__amd64"]
 DROPPED_FIELD_SOURCE = TALLY / "src" / "dropped_field.c"
 DROPPED_FIELD_LINE = 36
 HEADER_FIELD_LINE = 10

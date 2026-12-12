@@ -34,6 +34,7 @@ from leanc.backends.inductive.harness_calls import (
     body_references,
 )
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
+from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
@@ -203,6 +204,9 @@ class _Builder:
         reserved = [problem for unit in self.editable for problem in reserved_identifier_problems(unit.pp)]
         if reserved:
             return tool_error("editable code uses names reserved for the inserted checks", reserved)
+        markers = [f"{unit.rel}: {problem}" for unit in self.editable for problem in line_marker_problems(unit.pp)]
+        if markers:
+            return tool_error(f"editable code or a header it includes {LINE_MARKER_RULE}", markers)
         gcc_names = gcc_names_for(self.ctx.spec)
         words = [problem for unit in self.editable for problem in cbmc_only_word_problems(unit.pp, gcc_names)]
         if words:
@@ -221,6 +225,9 @@ class _Builder:
             included = editable_includes(unit.text, self.ctx.spec.sources.editable)
             if included:
                 return tool_error(f"the inductive harness {harness} ({mode.value} build) includes editable code", included)
+            markers = line_marker_problems(unit.text)
+            if markers:
+                return tool_error(f"the inductive harness {harness} ({mode.value} build) {LINE_MARKER_RULE}", markers)
             words = cbmc_only_word_problems(unit.text, gcc_names_for(self.ctx.spec))
             if words:
                 return tool_error(f"the inductive harness {harness} ({mode.value} build) {WORD_RULE}", words)

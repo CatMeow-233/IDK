@@ -28,6 +28,7 @@ LOOP_PROPERTY_CLASSES = (
 )
 IGNORED_CLAUSE_WARNING = "ignoring"
 PROPERTY_ID_PARTS = 3
+GOTO_CC_MACHINE = ["-D__CPROVER__", "-m64", "-D__LP64__", "-D__x86_64", "-D__x86_64__", "-D_LP64", "-D__amd64__", "-D__amd64"]
 MAIN_WRAPPER = "void {entry}(void);\nint main(void)\n{{\n    {entry}();\n    return 0;\n}}\n"
 
 
