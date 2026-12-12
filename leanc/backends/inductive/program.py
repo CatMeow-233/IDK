@@ -9,7 +9,14 @@ from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.inductive.link import Undeclared, compile_units, read_symbol_table, undeclared_functions
 from leanc.backends.inductive.problems import BuildProblem, contract_rejected, inconclusive, tool_error
 from leanc.backends.inductive.steps import StepRun, ToolSteps, output_excerpt
-from leanc.backends.inductive.symbols import RENAME_REMEDY, capture_problems, redefined_trusted, trusted_definitions
+from leanc.backends.inductive.symbols import (
+    RENAME_REMEDY,
+    UNLOCATED_RULE,
+    capture_problems,
+    redefined_trusted,
+    trusted_definitions,
+    unlocated_definitions,
+)
 from leanc.foundation.reasons import Reason
 
 TRUSTED_MODELS_STEM = "trusted_0_models"
@@ -73,6 +80,16 @@ def _compile_failure(run: StepRun, what: str) -> str:
     return f"goto-cc could not compile {what} (exit code {run.proc.exit_code})" + (f": {excerpt}" if excerpt else "")
 
 
+def _located_table(steps: ToolSteps, mode: BuildMode, unit: Path, what: str) -> SymbolTable | BuildProblem:
+    table = read_symbol_table(steps, f"{mode.value} symbols {unit.stem}", unit.with_suffix(PROGRAM_SUFFIX))
+    if isinstance(table, BuildProblem):
+        return table
+    unlocated = unlocated_definitions(table)
+    if unlocated:
+        return tool_error(f"{what} {UNLOCATED_RULE} ({mode.value} build)", unlocated)
+    return table
+
+
 def compile_trusted(steps: ToolSteps, mode: BuildMode, unit: Path, compiles: list[StepRun]) -> TrustedUnit | BuildProblem:
     output = unit.with_suffix(PROGRAM_SUFFIX)
     run = compile_units(steps, f"{mode.value} compile {unit.stem}", output, [unit])
@@ -82,7 +99,7 @@ def compile_trusted(steps: ToolSteps, mode: BuildMode, unit: Path, compiles: lis
         return problem
     if run.proc.exit_code != 0:
         return tool_error(_compile_failure(run, f"the trusted unit {unit.stem} on its own"))
-    table = read_symbol_table(steps, f"{mode.value} symbols {unit.stem}", output)
+    table = _located_table(steps, mode, unit, f"the trusted unit {unit.stem}")
     if isinstance(table, BuildProblem):
         return table
     return TrustedUnit(unit, trusted_definitions(table, unit.stem))
@@ -112,7 +129,7 @@ def _editable_unit_table(steps: ToolSteps, mode: BuildMode, unit: Path, compiles
         return problem
     if run.proc.exit_code != 0:
         return tool_error(_compile_failure(run, f"the editable unit {unit.stem} on its own"))
-    return read_symbol_table(steps, f"{mode.value} symbols {unit.stem}", output)
+    return _located_table(steps, mode, unit, f"the editable unit {unit.stem}")
 
 
 def redefinition_problem(

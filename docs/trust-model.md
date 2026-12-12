@@ -26,7 +26,7 @@ Lean C 把所有產物分成三類：
 ### 審查畫面：已批准程式從可編輯程式碼取得的名稱
 
 互動式 `leanc spec approve`（未加 `--yes`）在確認提示前顯示審查畫面；`leanc spec review <spec>` 顯示同一畫面但不批准任何東西
-（列表完整或不適用時 exit 0，有已批准程式未被讀取時 exit 30；有 `inductive` 區段的 spec 一律 exit 30，因為 inductive harness 從不讀取）。畫面依連結層名稱（函式與物件的外部名稱；不含巨集、型別、檔案內區域名稱）依程式列出三類列：
+（列表完整或不適用時 exit 0，有已批准程式未被讀取時 exit 30；有 `inductive` 區段的 C spec 一律 exit 30，因為 inductive harness 從不讀取；C++ spec 不計算列表，exit 0）。畫面依連結層名稱（函式與物件的外部名稱；不含巨集、型別、檔案內區域名稱）依程式列出三類列：
 
 * 已批准程式（harness、原生驅動程式）使用、連結進該程式的已批准檔案都沒有定義、也不是函式庫名稱的名稱：在該程式中只有可編輯程式碼（AI 撰寫的部分）能定義它們（依程式判斷，另一個已批准程式可能自己定義同一名稱）；
 * 原生驅動程式只以非強定義形式定義的名稱（`nm -P` 類型不是強定義 `T`、`D`、`B`、`R`，不是區域字母 `a b d g n p r s t`，也不是未定義的 `U`、`w`、`v`；
@@ -46,7 +46,7 @@ Lean C 把所有產物分成三類：
 * harness 以 `cbmc --show-symbol-table` 讀取（harness 檔自身中的定義，包括暫定定義如 `int g;`，算作 harness 自己的定義，不列出；可編輯程式碼在另一位置定義該名稱時 cbmc 關卡為 `ERROR`），
   原生驅動程式以 `clang -c`（sanitizer 建置的選項）與 `nm -P` 讀取；只編譯與檢視，不執行專案的任何程式。函式庫名稱的分類與完整性關卡相同（`leanc/rules/c_symbols.py`），只是事實只來自已讀取的已批准程式。
 * 不論 `spec.gates` 如何，inductive harness 以外的每個指定程式都會被讀取；`spec.gates` 中沒有關卡使用的程式（harness：cbmc；inductive harness：inductive；測試驅動程式：sanitizer；Lean 向量驅動程式：lean）為 `NOT READ` 時，原因會說明。
-* inductive harness（`inductive.harness`）從不讀取：它永遠顯示為 `NOT READ`（工具欄為「not read by any tool」），不為它執行任何工具，所以有 `inductive` 區段的 spec 的列表永遠不完整；
+* inductive harness（`inductive.harness`）從不讀取：它永遠顯示為 `NOT READ`（工具欄為「not read by any tool」），不為它執行任何工具（`inductive.harness` 與 `verification.harness` 是同一個檔案時，該檔案只作為有界 harness 讀取一次），所以有 `inductive` 區段的 C spec 的列表永遠不完整；
   只有 inductive harness 從可編輯程式碼取得的名稱不會列出，批准者必須閱讀該 harness 的文字。`inductive` 關卡會在可編輯程式碼定義了 harness 翻譯單元也定義的函式或物件時、
   以及 harness 引入可編輯原始檔時以 `ERROR` 停止；harness 只是使用、而由可編輯程式碼定義的名稱沒有關卡會阻止（實測得到 `VERIFIED_INDUCTIVE`）。
 * 寫入佔位檔之後，快照中每個受保護檔的 SHA-256 必須等於畫面顯示的雜湊，否則所有程式為 `NOT READ`。

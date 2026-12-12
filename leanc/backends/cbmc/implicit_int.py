@@ -7,7 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import compile_translation
-from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESSOR_STANDARDS, STANDARD_FLAG_PREFIX
+from leanc.backends.cbmc.compile_flags import (
+    CBMC_DEFAULT_MODE,
+    CBMC_PREPROCESSOR_STANDARDS,
+    STANDARD_FLAG_PREFIX,
+    cbmc_host_profile,
+    gcc_char_signedness_args,
+)
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, STAGE, ToolProblem, snapshot_cwd
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, VERIFY_DIR, ProgramInputs
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
@@ -204,13 +210,15 @@ def parse_gcc_diagnostics(stderr: str) -> GccDiagnostics:
     return GccDiagnostics(tuple(found), tuple(errors), unrecoverable)
 
 
-def _preprocessor_standard(ctx: BackendContext) -> str:
-    mode = compile_translation(ctx.spec).standard_mode
-    return STANDARD_FLAG_PREFIX + CBMC_PREPROCESSOR_STANDARDS[mode.flag if mode else CBMC_DEFAULT_MODE]
+def _typing_options(ctx: BackendContext) -> list[str]:
+    translation = compile_translation(ctx.spec)
+    mode = translation.standard_mode
+    standard = STANDARD_FLAG_PREFIX + CBMC_PREPROCESSOR_STANDARDS[mode.flag if mode else CBMC_DEFAULT_MODE]
+    return [standard, *gcc_char_signedness_args(translation, cbmc_host_profile())]
 
 
 def implicit_int_argv(gcc: str, ctx: BackendContext, unit: str) -> list[str]:
-    return [gcc, _preprocessor_standard(ctx), *CHECK_OPTIONS, unit]
+    return [gcc, *_typing_options(ctx), *CHECK_OPTIONS, unit]
 
 
 def _check_copy_path(ctx: BackendContext, unit: str) -> Path:

@@ -18,6 +18,7 @@ from leanc.backends.inductive.annotation import (
     vacuity_text,
     verify_text,
 )
+from leanc.backends.inductive.cbmc_only_words import WORD_RULE, cbmc_only_word_problems, gcc_names_for
 from leanc.backends.inductive.editable_entry import editable_includes, entry_flags, uninstrumented_functions
 from leanc.backends.inductive.editable_objects import editable_constant_objects, harness_constant_problems
 from leanc.backends.inductive.harness_calls import (
@@ -202,6 +203,10 @@ class _Builder:
         reserved = [problem for unit in self.editable for problem in reserved_identifier_problems(unit.pp)]
         if reserved:
             return tool_error("editable code uses names reserved for the inserted checks", reserved)
+        gcc_names = gcc_names_for(self.ctx.spec)
+        words = [problem for unit in self.editable for problem in cbmc_only_word_problems(unit.pp, gcc_names)]
+        if words:
+            return tool_error(f"editable code or a header it includes {WORD_RULE}", words)
         return None
 
     def check_harness(self) -> BuildProblem | None:
@@ -216,6 +221,9 @@ class _Builder:
             included = editable_includes(unit.text, self.ctx.spec.sources.editable)
             if included:
                 return tool_error(f"the inductive harness {harness} ({mode.value} build) includes editable code", included)
+            words = cbmc_only_word_problems(unit.text, gcc_names_for(self.ctx.spec))
+            if words:
+                return tool_error(f"the inductive harness {harness} ({mode.value} build) {WORD_RULE}", words)
             layout = harness_layout(unit.text, self.claimed, harness)
             if layout.problems:
                 return tool_error(f"the inductive harness {harness} ({mode.value} build) breaks the harness rules", layout.problems)

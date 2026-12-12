@@ -4,27 +4,91 @@ import posixpath
 import re
 from collections.abc import Iterable, Mapping, Sequence
 
-from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, Symbol, SymbolTable
+from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, CPROVER_PREFIX, Symbol, SymbolTable
 from leanc.backends.inductive.harness_calls import ENTRY_POINT, ReturnKind
 
 __all__ = [
+    "CBMC_BUILTIN_DEFINITIONS",
     "RENAME_REMEDY",
     "RESERVED_PREFIX",
+    "UNLOCATED_RULE",
     "capture_problems",
     "claimed_problems",
     "redefined_trusted",
     "return_kinds",
     "trusted_definitions",
     "unit_definitions",
+    "unlocated_definitions",
 ]
 
 VOID_TYPE_ID = "empty"
+POINTEE_OBJECT_SUFFIX = "$object"
 RESERVED_PREFIX = "leanc_"
 LINK_RENAME_RE = re.compile(r"^(?P<base>.+)\$link\d+$")
 RENAME_REMEDY = (
     "a name the harness translation unit defines, its headers included, must not be defined again by the editable "
     "sources, not even as a static: rename the editable one"
 )
+
+
+CBMC_ARCHITECTURE_FACTS = (
+    "NULL_is_zero",
+    "alignment",
+    "arch",
+    "bool_width",
+    "char_is_unsigned",
+    "char_width",
+    "double_width",
+    "endianness",
+    "int_width",
+    "long_double_width",
+    "long_int_width",
+    "long_long_int_width",
+    "memory_operand_size",
+    "os",
+    "pointer_width",
+    "short_int_width",
+    "single_width",
+    "wchar_t_is_unsigned",
+    "wchar_t_width",
+    "word_size",
+)
+CBMC_BUILTIN_DEFINITIONS = frozenset(
+    {
+        f"{CPROVER_PREFIX}_start",
+        f"{CPROVER_PREFIX}initialize",
+        f"{CPROVER_PREFIX}constant_infinity_uint",
+        f"{CPROVER_PREFIX}dead_object",
+        f"{CPROVER_PREFIX}deallocated",
+        f"{CPROVER_PREFIX}max_malloc_size",
+        f"{CPROVER_PREFIX}memory_leak",
+        f"{CPROVER_PREFIX}rounding_mode",
+        *(f"{CPROVER_PREFIX}architecture_{fact}" for fact in CBMC_ARCHITECTURE_FACTS),
+    }
+)
+UNLOCATED_RULE = (
+    "holds, at a location that names no file (only a line directive puts code there), a definition that is not one "
+    "of the objects CBMC 5.95.1 itself defines there, or a parameter or local named like a CBMC built-in; the checks "
+    "that bind every name to the unit defining it and that reject declared CBMC built-ins read symbols by file, so "
+    "no inductive verdict is possible (remove the line directive)"
+)
+
+
+def _unlocated_definition(symbol: Symbol) -> bool:
+    return symbol.is_global_name and not symbol.is_type and symbol.defines and symbol.name not in CBMC_BUILTIN_DEFINITIONS
+
+
+def _unlocated_builtin_shadow(symbol: Symbol) -> bool:
+    named_like_a_builtin = symbol.base_name.startswith(CPROVER_PREFIX) or symbol.scoped_name.startswith(CPROVER_PREFIX)
+    return not symbol.is_global_name and named_like_a_builtin and not symbol.name.endswith(POINTEE_OBJECT_SUFFIX)
+
+
+def unlocated_definitions(table: SymbolTable) -> list[str]:
+    return [
+        f"{name} is {'defined' if symbol.is_global_name else 'declared'} at {symbol.where()}"
+        for name, symbol in sorted(table.items())
+        if not symbol.real_file and (_unlocated_definition(symbol) or _unlocated_builtin_shadow(symbol))
+    ]
 
 
 def unit_definitions(table: SymbolTable) -> SymbolTable:

@@ -9,7 +9,7 @@ from inductive_build_support import TALLY, built, tally_context, tally_spec_data
 from inductive_replay_support import START_ERROR, load_recording, mutated, replay_build
 
 from leanc.backends.cbmc import implicit_int
-from leanc.backends.cbmc.implicit_int import GCC_NOT_FOUND, IMPLICIT_INT_CONSEQUENCE
+from leanc.backends.cbmc.implicit_int import CHECK_OPTIONS, GCC_NOT_FOUND, IMPLICIT_INT_CONSEQUENCE, implicit_int_argv
 from leanc.backends.inductive import BuildMode
 from leanc.backends.inductive import build as inductive_build
 from leanc.backends.inductive.harness_implicit_int import CHECK_SUBDIR, UNCHECKED_HARNESS, implicit_int_label
@@ -22,6 +22,17 @@ IMPLICIT_HEADER = "include/implicit_inputs.h"
 COMPILE_STEP_PREFIX = "verify compile"
 TAGGED_LINE = "harness/inductive.c:9:8: warning: type defaults to 'int' in declaration of 'forged' [-Wimplicit-int]\n"
 LOCATED_ERROR = "harness/inductive.c:9:5: error: unknown type name 'forged_t'\n"
+UNSIGNED_CHAR_HARNESS = "char_sign_static.c"
+UNSIGNED_CHAR = "-funsigned-char"
+GCC = "gcc"
+CHECKED_UNIT = "harness.i"
+CHAR_FLAG_CASES = [
+    ([], []),
+    ([UNSIGNED_CHAR], [UNSIGNED_CHAR]),
+    (["-fno-signed-char"], [UNSIGNED_CHAR]),
+    ([UNSIGNED_CHAR, "-fsigned-char"], []),
+    (["-fsigned-char", UNSIGNED_CHAR], [UNSIGNED_CHAR]),
+]
 
 
 def implicit_build(tmp_path, harness: str):
@@ -66,7 +77,8 @@ def test_goto_cc_builds_the_implicit_int_harness_when_the_gcc_check_is_skipped(t
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-def test_cbmc_only_syntax_gcc_rejects_in_the_inductive_harness_is_an_error(tmp_path):
+def test_cbmc_only_syntax_gcc_rejects_is_an_error_of_the_gcc_check_when_the_word_check_is_skipped(tmp_path, monkeypatch):
+    monkeypatch.setattr(inductive_build, "cbmc_only_word_problems", lambda *args: [])
     build = implicit_build(tmp_path, "cprover_bool.c")
     assert build.problem.outcome is Outcome.ERROR and UNCHECKED_HARNESS in build.problem.summary
     assert "gcc reported 1 error(s)" in build.problem.describe() and "__CPROVER_bool" in build.problem.describe()
@@ -145,4 +157,31 @@ def test_a_gcc_run_without_a_complete_parse_gives_no_verdict(ctx, recording, fie
     build = replayed_with(ctx, recording, BuildMode.VACUITY, **fields)
     assert build.problem.outcome is outcome and build.problem.reason is reason
     assert needle in build.problem.describe() and "vacuity build" in build.problem.describe()
+    assert not compiled_anything(build)
+
+
+def char_flag_data(flags: list[str]) -> dict[str, Any]:
+    data = tally_spec_data(BELOW)
+    data["compile"] = {"flags": flags}
+    return data
+
+
+@pytest.mark.parametrize("flags, char_options", CHAR_FLAG_CASES)
+def test_the_gcc_check_types_char_as_the_cbmc_build_does(tmp_path, flags, char_options):
+    context = tally_context(tmp_path, data=char_flag_data(flags))
+    assert implicit_int_argv(GCC, context, CHECKED_UNIT) == [GCC, "-std=gnu11", *char_options, *CHECK_OPTIONS, CHECKED_UNIT]
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_a_harness_that_asserts_unsigned_char_builds_under_the_flag_that_makes_it_true(tmp_path):
+    build = built(tally_context(tmp_path, harness=UNSIGNED_CHAR_HARNESS, data=char_flag_data([UNSIGNED_CHAR])))
+    assert build.built, build.problem
+    assert all(UNSIGNED_CHAR in build.argv[implicit_int_label(mode)] for mode in BuildMode)
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_same_harness_is_an_error_when_char_is_signed(tmp_path):
+    build = built(tally_context(tmp_path, harness=UNSIGNED_CHAR_HARNESS, data=char_flag_data([])))
+    assert build.problem.outcome is Outcome.ERROR and UNCHECKED_HARNESS in build.problem.summary
+    assert "static assertion failed" in build.problem.describe()
     assert not compiled_anything(build)

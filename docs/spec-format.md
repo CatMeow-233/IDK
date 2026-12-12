@@ -273,14 +273,24 @@ int main(void)
   `quick_exit`、`longjmp`、`raise` 等完整性關卡的終止 / 非區域跳躍名稱，以及 `err`、`errx`、`verr`、`verrx`（CBMC 會默默剪掉這些
   路徑）；任何 `leanc_` 開頭的名稱（不分大小寫）；讀取可編輯原始碼定義、且 inductive 執行保留其初始值的物件（const 或含 const 成分）；
   引入可編輯原始檔；有無 `-DLEANC_VACUITY_CHECK` 的兩份前處理結果除 `LEANC_REACH` 展開外不同；宣告 `__CPROVER_` 名稱。
-* harness 翻譯單元（包括它引入的標頭）中不能有沒有型別說明符的宣告（如 `extern nondet_len();`、沒有型別的 K&R 參數），也不能有 gcc
+* harness 翻譯單元（包括它引入的標頭）中不能有 gcc 標記為沒有型別說明符的宣告（如 `extern nondet_len();`、沒有型別的 K&R 參數），也不能有 gcc
   無法剖析的 CBMC 專用語法（`__CPROVER_bool`、量詞、契約）：`inductive` 關卡在插入任何內容之前，以 gcc 對 harness 的兩份前處理文字做與
-  `cbmc` 關卡相同的檢查，帶 `[-Wimplicit-int]` / `[-Wmissing-parameter-type]` 標記的診斷或帶原始碼位置的 gcc `error:` 都是 `ERROR`。
+  `cbmc` 關卡相同的檢查，帶 `[-Wimplicit-int]` / `[-Wmissing-parameter-type]` 標記的診斷或帶原始碼位置的 gcc `error:` 都是 `ERROR`。CBMC 建置把 `char`
+  當成無號時 gcc 會收到 `-funsigned-char`。只寫參數名稱而沒有型別的原型（`long f(x);`）只得到不帶標記的 gcc 警告，不會被報告。
+* harness 翻譯單元與每個可編輯單元的前處理文字（包括標頭，不含字面值）不能含有 CBMC 5.95.1 讀作關鍵字或不帶訊息地丟棄、而 gcc 與
+  clang 讀作一般名稱的詞：`__CPROVER_` 關鍵字（`__CPROVER_thread_local`、`__CPROVER_bool` 等）、`__declspec`、`_declspec`、
+  `__offsetof__`、單獨的 `offsetof`、`__cdecl`、`__cdecl__`、`_cdecl`、`__stdcall`、`_stdcall`、`__fastcall`、`_fastcall`、
+  `__thiscall`、`__vectorcall`、`__clrcall`、`__w64`、不是作為屬性名稱的 `__aligned` / `__aligned__`、gnu89/gnu90 規格中的
+  `restrict`，以及任何其他沒有被呼叫的 `__CPROVER_` 名稱；違反是 `ERROR`（名為 `__CPROVER_thread_local` 的 `typedef` 會讓輸入在 CBMC
+  中變成 `int`，名為 `__w64` 的欄位會從結構中消失）。不偵測：以其他方式讓 CBMC 與編譯器讀出不同型別的 harness 宣告（CBMC 5.95.1
+  忽略 `int` 的 typedef 上的 `__attribute__((mode(DI)))`；有界 harness 有同樣的缺口）。
 * harness 翻譯單元（複製模型也一樣）與可編輯單元不能定義同一個函式或物件，`static` 定義與同一標頭中的定義也不例外：goto-cc 連結時
-  對每個名稱只保留一個定義且不輸出訊息，所以連結前先比對各單元的符號表，違反是 `ERROR`（請為可編輯的那個改名）。
+  對每個名稱只保留一個定義且不輸出訊息，所以連結前先比對各單元的符號表，違反是 `ERROR`（請為可編輯的那個改名）。受保護標頭中定義、且 harness 與可編輯原始檔都包含的 C99
+  `inline` 函式會因此被拒絕，即使可編輯原始檔帶有它的 `extern inline` 宣告。定義位置不指向任何檔案的函式或物件（只有
+  `#line 1 "<reference>"` 這樣的行指示才會把定義放在那裡）也是 `ERROR`，除非它是 CBMC 5.95.1 自己定義的 28 個物件之一；位於這種位置、名稱帶 `__CPROVER_` 前綴的參數或區域變數同樣是 `ERROR`。
 * inductive harness 引入的系統標頭所宣告的名稱是函式庫名稱：可編輯程式碼定義它們時完整性關卡為 `SYMBOL_OVERRIDE`，與驗證 harness 相同。
 * 批准審查畫面（`spec review`、互動式 `spec approve`）從不讀取 inductive harness：它永遠顯示為 `NOT READ`，所以它使用了哪些由可編輯
-  程式碼定義的名稱，必須由批准者從 harness 文字判斷。
+  程式碼定義的名稱，必須由批准者從 harness 文字判斷（有 `inductive` 區段的 C spec，`spec review` 一律 exit 30；C++ spec 不計算列表）。
 * verify 執行使用 `--no-self-loops-to-assumptions`：呼叫之後的 `for (;;) {}` 是展開斷言失敗（`INCONCLUSIVE`），不是被剪掉的路徑。
 * 列出的 `LEANC_ASSUME` / `__VERIFIER_assume` 逐條寫進範圍，但只是涵蓋狀態的上界：宣告的初始值、最後一個 `LEANC_ASSUME` 之前的
   寫入、第一次 claimed 呼叫之後的寫入、`main()` 沒有直接呼叫 claimed 函式時其中的任何寫入、包住斷言的分支與 helper 函式都會進一步

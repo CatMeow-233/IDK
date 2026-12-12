@@ -112,6 +112,7 @@ class TrustedView(Enum):
 
 
 CBMC_HARNESSES = frozenset({TrustedFile.HARNESS, TrustedFile.INDUCTIVE_HARNESS})
+NEVER_REVIEWED_TRUSTED_FILES = frozenset({TrustedFile.INDUCTIVE_HARNESS})
 TRUSTED_VIEWS: dict[TrustedFile, tuple[TrustedView, ...]] = {
     TrustedFile.HARNESS: (TrustedView.LANGUAGE_STANDARD, TrustedView.CBMC_GNU_MODE),
     TrustedFile.INDUCTIVE_HARNESS: (TrustedView.LANGUAGE_STANDARD, TrustedView.CBMC_GNU_MODE),
@@ -540,7 +541,11 @@ def collect_approved_library_facts(
         collection.problems.append(NO_COMPILER)
         return collection
     collector = _Collector(ctx, compiler, limits, stage, ctx.snapshot_dir, expected_units=())
-    files = {trusted: rel for trusted, rel in _trusted_files(ctx).items() if rel in read_files}
+    files = {
+        trusted: rel
+        for trusted, rel in _trusted_files(ctx).items()
+        if rel in read_files and trusted not in NEVER_REVIEWED_TRUSTED_FILES
+    }
     collector.result.expected_trusted = tuple(files)
     for trusted, rel in files.items():
         collector.trusted(trusted, rel)

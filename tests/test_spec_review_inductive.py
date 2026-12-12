@@ -7,6 +7,7 @@ import pytest
 from review_support import (
     DRIVER_LABEL,
     FULL_GATES,
+    HARNESS,
     HARNESS_LABEL,
     ORACLE,
     TARGET,
@@ -40,6 +41,7 @@ INDUCTIVE_ONLY_NAME = "crc_check"
 INDUCTIVE_SECTION = (
     f"inductive:\n  harness: {INDUCTIVE_HARNESS}\n  contracts: {INDUCTIVE_CONTRACTS}\n  functions: [{TARGET}]\n"
 )
+SHARED_HARNESS_SECTION = f"inductive:\n  harness: {HARNESS}\n  contracts: {INDUCTIVE_CONTRACTS}\n  functions: [{TARGET}]\n"
 INDUCTIVE_GATES = "gates: [compile, sanitizer, cbmc, inductive]\n"
 INDUCTIVE_HARNESS_TEXT = """#include <assert.h>
 #include "leanc.h"
@@ -130,6 +132,26 @@ def test_inductive_harness_costs_no_tool_run(capsys, monkeypatch, tmp_path):
     assert rc == TOOL_ERROR_EXIT
     assert _tool_names(runs) == _tool_names(plain)
     assert not any(INDUCTIVE_HARNESS in argument for argv in runs for argument in argv)
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_inductive_harness_at_the_verification_harness_path_costs_no_tool_run(capsys, monkeypatch, tmp_path):
+    runs = _recorded_tool_runs(monkeypatch)
+    rc, _ = review_json(capsys, write_project(tmp_path / "plain", header_extra=HEADER_EXTRA))
+    plain = list(runs)
+    runs.clear()
+    assert rc == 0 and plain
+    shared = write_project(
+        tmp_path / "shared",
+        header_extra=HEADER_EXTRA,
+        spec_edits=((FULL_GATES, SHARED_HARNESS_SECTION + INDUCTIVE_GATES),),
+        extra_files={INDUCTIVE_CONTRACTS: CONTRACTS_TEXT},
+    )
+    rc, definitions = review_json(capsys, shared)
+    assert rc == TOOL_ERROR_EXIT
+    assert _tool_names(runs) == _tool_names(plain)
+    assert program(definitions, inductive_harness_label(HARNESS))["read"] is False
+    assert program(definitions, HARNESS_LABEL)["read"]
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")

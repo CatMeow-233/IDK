@@ -8,6 +8,7 @@ import pytest
 from leanc.backends.inductive.harness_calls import ReturnKind
 from leanc.backends.cbmc.symbol_table import SymbolTable, parse_symbol_table
 from leanc.backends.inductive.symbols import (
+    CBMC_BUILTIN_DEFINITIONS,
     RENAME_REMEDY,
     capture_problems,
     claimed_problems,
@@ -15,6 +16,7 @@ from leanc.backends.inductive.symbols import (
     return_kinds,
     trusted_definitions,
     unit_definitions,
+    unlocated_definitions,
 )
 
 HARNESS = "harness/inductive.c"
@@ -265,3 +267,45 @@ def test_unit_definitions_keep_file_local_and_tentative_definitions():
         )
     )
     assert sorted(kept) == ["fn", "hidden", "tentative"]
+
+
+PSEUDO_FILE = "<reference>"
+BUILTIN_FILE = "<built-in-additions>"
+
+
+def test_a_definition_without_a_real_file_is_unlocated_unless_cbmc_defines_that_name_itself():
+    table = parsed(
+        {
+            **HARNESS_ALONE,
+            "__CPROVER__start": symbol("", None),
+            "__CPROVER_initialize": symbol(HARNESS_MODULE, BUILTIN_FILE),
+            "__CPROVER_architecture_os": symbol(HARNESS_MODULE, "<builtin-architecture-strings>", value="constant", static=True),
+            "__CPROVER_assert": symbol(HARNESS_MODULE, BUILTIN_FILE, "2"),
+            "__CPROVER_custom": symbol(HARNESS_MODULE, BUILTIN_FILE, "3"),
+            "__CPROVER_assume": symbol(HARNESS_MODULE, BUILTIN_FILE, value="nil"),
+            "hidden": symbol(HARNESS_MODULE, PSEUDO_FILE, "3"),
+            "nowhere": symbol(HARNESS_MODULE, None),
+            "tentative": symbol(HARNESS_MODULE, PSEUDO_FILE, "7", value="nil", static=True, type_id="signedbv", returns=None),
+            "declared_only": symbol(HARNESS_MODULE, PSEUDO_FILE, "4", value="nil"),
+            "tag-hidden": symbol(HARNESS_MODULE, PSEUDO_FILE, "5", is_type=True, type_id="struct", returns=None),
+            "hidden::1::local": symbol(HARNESS_MODULE, PSEUDO_FILE, "6", type_id="signedbv", returns=None),
+            "helper::__CPROVER_assert": symbol(HARNESS_MODULE, BUILTIN_FILE, "8", value="nil", type_id="pointer", returns=None),
+            "helper::__CPROVER_assert$object": symbol(HARNESS_MODULE, None, value="nil", type_id="empty", returns=None),
+            "helper::1::__CPROVER_assume": symbol(HARNESS_MODULE, PSEUDO_FILE, "9", value="nil", type_id="pointer", returns=None),
+            "helper::located::__CPROVER_assume": symbol(HARNESS_MODULE, HARNESS, "9", value="nil", type_id="pointer", returns=None),
+        }
+    )
+    assert unlocated_definitions(table) == [
+        "__CPROVER_assert is defined at <built-in-additions>:2",
+        "__CPROVER_custom is defined at <built-in-additions>:3",
+        "helper::1::__CPROVER_assume is declared at <reference>:9",
+        "helper::__CPROVER_assert is declared at <built-in-additions>:8",
+        "hidden is defined at <reference>:3",
+        "nowhere is defined at no location",
+        "tentative is defined at <reference>:7",
+    ]
+
+
+def test_every_listed_built_in_definition_carries_the_cprover_prefix():
+    assert len(CBMC_BUILTIN_DEFINITIONS) == 28
+    assert all(name.startswith("__CPROVER_") for name in CBMC_BUILTIN_DEFINITIONS)
