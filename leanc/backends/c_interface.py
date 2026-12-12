@@ -102,6 +102,7 @@ NO_NATIVE_CANDIDATE = (
 
 class TrustedFile(Enum):
     HARNESS = "verification harness"
+    INDUCTIVE_HARNESS = "inductive harness"
     DRIVER = "test driver"
 
 
@@ -110,8 +111,10 @@ class TrustedView(Enum):
     CBMC_GNU_MODE = "CBMC gnu mode"
 
 
+CBMC_HARNESSES = frozenset({TrustedFile.HARNESS, TrustedFile.INDUCTIVE_HARNESS})
 TRUSTED_VIEWS: dict[TrustedFile, tuple[TrustedView, ...]] = {
     TrustedFile.HARNESS: (TrustedView.LANGUAGE_STANDARD, TrustedView.CBMC_GNU_MODE),
+    TrustedFile.INDUCTIVE_HARNESS: (TrustedView.LANGUAGE_STANDARD, TrustedView.CBMC_GNU_MODE),
     TrustedFile.DRIVER: (TrustedView.LANGUAGE_STANDARD,),
 }
 
@@ -199,6 +202,7 @@ class InterfaceCollection:
                 self.trusted.get(TrustedFile.DRIVER, frozenset()),
                 frozenset().union(*self.unit_gnu_system.values()),
                 self.gnu_builtins or frozenset(),
+                self.trusted.get(TrustedFile.INDUCTIVE_HARNESS, frozenset()),
             )
         return self.resolved
 
@@ -214,6 +218,8 @@ def _trusted_files(ctx: BackendContext) -> dict[TrustedFile, str]:
     files: dict[TrustedFile, str] = {}
     if spec.verification is not None and spec.verification.harness:
         files[TrustedFile.HARNESS] = spec.verification.harness
+    if spec.inductive is not None:
+        files[TrustedFile.INDUCTIVE_HARNESS] = spec.inductive.harness
     if spec.tests.driver:
         files[TrustedFile.DRIVER] = spec.tests.driver
     return files
@@ -251,7 +257,7 @@ def trusted_preprocess_argv(
 ) -> list[str]:
     spec = ctx.spec
     build_flags = BASE_FLAGS if trusted is TrustedFile.DRIVER else ()
-    macros = HARNESS_MACROS if trusted is TrustedFile.HARNESS else ()
+    macros = HARNESS_MACROS if trusted in CBMC_HARNESSES else ()
     return [
         compiler,
         f"-std={spec.language.standard}",
