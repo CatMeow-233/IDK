@@ -18,7 +18,12 @@ from leanc.backends.inductive.annotation import (
     vacuity_text,
     verify_text,
 )
-from leanc.backends.inductive.cbmc_only_words import WORD_RULE, cbmc_only_word_problems, gcc_names_for
+from leanc.backends.inductive.cbmc_only_words import (
+    WORD_RULE,
+    cbmc_only_word_problems,
+    compiler_names_for,
+    gcc_names_for,
+)
 from leanc.backends.inductive.editable_entry import editable_includes, entry_flags, uninstrumented_functions
 from leanc.backends.inductive.editable_objects import editable_constant_objects, harness_constant_problems
 from leanc.backends.inductive.harness_calls import (
@@ -207,8 +212,8 @@ class _Builder:
         markers = [f"{unit.rel}: {problem}" for unit in self.editable for problem in line_marker_problems(unit.pp)]
         if markers:
             return tool_error(f"editable code or a header it includes {LINE_MARKER_RULE}", markers)
-        gcc_names = gcc_names_for(self.ctx.spec)
-        words = [problem for unit in self.editable for problem in cbmc_only_word_problems(unit.pp, gcc_names)]
+        names = compiler_names_for(self.ctx.spec)
+        words = [problem for unit in self.editable for problem in cbmc_only_word_problems(unit.pp, names)]
         if words:
             return tool_error(f"editable code or a header it includes {WORD_RULE}", words)
         return None

@@ -281,8 +281,11 @@ int main(void)
   clang 讀作一般名稱的詞：`__CPROVER_` 關鍵字（`__CPROVER_thread_local`、`__CPROVER_bool` 等）、`__declspec`、`_declspec`、
   `__offsetof__`、單獨的 `offsetof`、`__cdecl`、`__cdecl__`、`_cdecl`、`__stdcall`、`_stdcall`、`__fastcall`、`_fastcall`、
   `__thiscall`、`__vectorcall`、`__clrcall`、`__w64`、不是作為屬性名稱的 `__aligned` / `__aligned__`、gnu89/gnu90 規格中的
-  `restrict`，以及任何其他沒有被呼叫的 `__CPROVER_` 名稱；違反是 `ERROR`（名為 `__CPROVER_thread_local` 的 `typedef` 會讓輸入在 CBMC
-  中變成 `int`，名為 `__w64` 的欄位會從結構中消失）。不偵測：以其他方式讓 CBMC 與編譯器讀出不同型別的 harness 宣告（CBMC 5.95.1
+  `restrict`、建置標準不是 gnu 標準時可編輯單元中的 `asm` 與 `typeof`，以及任何其他沒有被呼叫的 `__CPROVER_` 名稱；違反是 `ERROR`（名為 `__CPROVER_thread_local` 的 `typedef` 會讓輸入在 CBMC
+  中變成 `int`，名為 `__w64` 的欄位會從結構中消失）。CBMC 5.95.1 以不同大小、對齊或精度處理的型別字詞同樣是 `ERROR`：`__bf16`、`_Float32x`、
+  `_Float64x`、`__float80`、`_Float128x`、`_Decimal32`、`_Decimal64`、`_Decimal128`、`_Complex`、`__complex__`、`__complex`（glibc 在
+  `_GNU_SOURCE` 下的 `<stdlib.h>`、`<math.h>` 宣告 `_Float32x`/`_Float64x` 函式，`<immintrin.h>` 使用 `__bf16`，`<complex.h>` 使用
+  `_Complex`；這樣的專案得不到 inductive 判定）。`long double` 不被拒絕：CBMC 以 binary128 計算它，編譯器使用 x87 80 位元格式，未偵測。不偵測：以其他方式讓 CBMC 與編譯器讀出不同型別的 harness 宣告（CBMC 5.95.1
   忽略 `int` 的 typedef 上的 `__attribute__((mode(DI)))`；在 `_Generic` 中 CBMC 把一般的 `char` 當作 `signed char`，所以
   `_Generic((char)0, signed char: (size_t)100, default: (size_t)1 << 48)` 在 CBMC 中是 100、在編譯器中是 2^48；兩者都已重現為
   `VERIFIED_INDUCTIVE`；有界 harness 有同樣的缺口）。
@@ -292,7 +295,8 @@ int main(void)
   `#line 1 "<reference>"` 這樣的行指示才會把定義放在那裡）也是 `ERROR`，除非它是 CBMC 5.95.1 自己定義的 28 個物件之一；位於這種位置、名稱帶 `__CPROVER_` 前綴的參數或區域變數同樣是 `ERROR`。
   前處理文字也在編譯之前檢查：位於名稱為空、或以 `<` 或反斜線開頭的行標記之下的文字，以及任何不是位於前處理器所寫的行標記、`#pragma`
   或 `#ident` 行開頭的 `#`，都是 `ERROR`（在這種位置重新宣告內建函式，例如 `void __CPROVER_havoc_slice(void *, unsigned char);`，
-  任何符號檢查都看不到）。
+  任何符號檢查都看不到）。`#pragma CPROVER` 行（包括由 `_Pragma` 寫出的）也是 `ERROR`：它會讓 CBMC 對其後的文字關閉自己的檢查，
+  即使它位於受保護標頭檔中。
 * inductive harness 引入的系統標頭所宣告的名稱是函式庫名稱：可編輯程式碼定義它們時完整性關卡為 `SYMBOL_OVERRIDE`，與驗證 harness 相同。
 * 批准審查畫面（`spec review`、互動式 `spec approve`）從不讀取 inductive harness：它永遠顯示為 `NOT READ`，所以它使用了哪些由可編輯
   程式碼定義的名稱，必須由批准者從 harness 文字判斷（有 `inductive` 區段的 C spec，`spec review` 一律 exit 30；C++ spec 不計算列表）。

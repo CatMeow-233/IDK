@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from goto_pipeline_support import GOTO_CC_MACHINE, run_tool, tool
-from inductive_build_support import TALLY, TALLY_HEADER, built, tally_context, tally_spec_data
+from goto_pipeline_support import GOTO_CC_MACHINE, cbmc_preprocessed, run_tool, tool
+from inductive_build_support import INDUCTIVE_HARNESS, TALLY, TALLY_HEADER, built, tally_context, tally_spec_data
 
 from leanc.backends.cbmc.symbol_table import cprover_declarations, parse_symbol_table
 from leanc.backends.inductive import build as inductive_build
@@ -51,7 +51,40 @@ UNWRITTEN_FORMS = [
     ('# 96 "harness/inductive.c" x', "a # line the preprocessor does not write"),
     ('#include "tally.h"', "a # line the preprocessor does not write"),
     ('const char *s = R"x(a)x"; # 9 "<raw>"', "a # that does not start the line"),
+    ("#pragmaCPROVER check push", "a # line the preprocessor does not write"),
+    ("# pragma CPROVER check push", "a # line the preprocessor does not write"),
+    (" #pragma CPROVER check push", "a # that does not start the line"),
 ]
+CPROVER_PRAGMAS = [
+    "#pragma CPROVER check push",
+    '#pragma CPROVER check disable "bounds"',
+    '#pragma CPROVER check enable "pointer"',
+    "#pragma\tCPROVER check pop",
+    "#pragma  CPROVER check push",
+    "#pragma\x08CPROVER check push",
+    "#pragma CPROVERB",
+]
+OTHER_PRAGMAS = [
+    "#pragma GCC diagnostic push",
+    "#pragma pack(1)",
+    "#pragma STDC FP_CONTRACT ON",
+    "#pragma cprover check push",
+    "#pragma once",
+]
+PUSH_AND_DISABLE_BOUNDS = '#pragma CPROVER check push\n#pragma CPROVER check disable "bounds"\n'
+PUSH_AND_DISABLE_BOUNDS_WITH_TABS = '#pragma\tCPROVER check push\n#pragma\tCPROVER check disable "bounds"\n'
+LOWER_CASE_PUSH_AND_DISABLE = '#pragma cprover check push\n#pragma cprover check disable "bounds"\n'
+QUIET_HEADER_MARKER = '# 1 "include/quiet.h" 1\n'
+BACK_IN_THE_UNIT_MARKER = '# 2 "probe.c" 2\n'
+READ_PAST_THE_END = "int probe(int i)\n{\n    int a[4] = {0};\n    return a[4 + (i & 0)];\n}\nint main(void)\n{\n    return probe(0);\n}\n"
+BOUNDS_CHECK = "--bounds-check"
+NOTHING_REPORTED = "VERIFICATION SUCCESSFUL"
+VIOLATION_REPORTED = "VERIFICATION FAILED"
+PRAGMA_OPERATOR_SOURCE = "operator.c"
+PRAGMA_OPERATORS = '_Pragma("CPROVER check push") _Pragma("CPROVER check disable \\"bounds\\"")\nint probe;\n'
+HEADER_PRAGMAS = "\n" + PUSH_AND_DISABLE_BOUNDS
+HARNESS_OPERATORS = '_Pragma("CPROVER check push")\n_Pragma("CPROVER check disable \\"bounds\\"")\n'
+CPROVER_PRAGMA_KIND = "a #pragma CPROVER line"
 FORMS_GOTO_CC_HONOURS = [
     (' # 7 "<macro>"\nint probe;\n', "<macro>"),
     ('int before; # 70 "<mid>"\nint probe;\n', "<mid>"),
@@ -200,4 +233,96 @@ def test_the_declaring_header_builds_without_a_message_when_the_marker_check_is_
     monkeypatch.setattr(inductive_build, "line_marker_problems", lambda pp: [])
     header = (TALLY / TALLY_HEADER).read_text(encoding="utf-8").replace("\n#endif", HEADER_DECLARATION + "\n#endif")
     build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={TALLY_HEADER: header}))
+    assert build.built, build.problem
+
+
+@pytest.mark.parametrize("line", CPROVER_PRAGMAS)
+def test_a_cprover_pragma_line_is_reported(line):
+    assert problems(f"{line}\n") == [f"preprocessed line {FIRST_TEXT_LINE}: {CPROVER_PRAGMA_KIND}: {line.strip()}"]
+
+
+@pytest.mark.parametrize("line", OTHER_PRAGMAS)
+def test_a_pragma_cbmc_ignores_is_accepted(line):
+    assert problems(f"{line}\nint after;\n") == []
+
+
+def bounds_check_verdict(tmp_path, pragmas: str) -> str:
+    text = REAL_UNIT_MARKER + QUIET_HEADER_MARKER + pragmas + BACK_IN_THE_UNIT_MARKER + READ_PAST_THE_END
+    (tmp_path / PROBE_UNIT).write_text(text, encoding="utf-8")
+    compiled = run_tool([tool("goto-cc"), *GOTO_CC_MACHINE, "-std=gnu11", "-o", PROBE_PROGRAM, PROBE_UNIT], tmp_path)
+    assert compiled.returncode == 0, compiled.stderr
+    checked = run_tool([tool("cbmc"), PROBE_PROGRAM, BOUNDS_CHECK], tmp_path)
+    verdicts = [verdict for verdict in (NOTHING_REPORTED, VIOLATION_REPORTED) if verdict in checked.stdout]
+    assert len(verdicts) == 1, checked.stdout[-2000:]
+    return verdicts[0]
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+@pytest.mark.parametrize("pragmas", [PUSH_AND_DISABLE_BOUNDS, PUSH_AND_DISABLE_BOUNDS_WITH_TABS])
+def test_a_cprover_pragma_under_a_header_marker_silences_the_bounds_check_of_the_unit_and_the_rule_reports_it(tmp_path, pragmas):
+    assert bounds_check_verdict(tmp_path, pragmas) == NOTHING_REPORTED
+    found = line_marker_problems(REAL_UNIT_MARKER + QUIET_HEADER_MARKER + pragmas)
+    assert len(found) == pragmas.count("\n") and all(CPROVER_PRAGMA_KIND in problem for problem in found)
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+@pytest.mark.parametrize("pragmas", ["", LOWER_CASE_PUSH_AND_DISABLE])
+def test_cbmc_reports_the_read_past_the_end_without_a_cprover_pragma_and_the_rule_accepts_the_text(tmp_path, pragmas):
+    assert bounds_check_verdict(tmp_path, pragmas) == VIOLATION_REPORTED
+    assert line_marker_problems(REAL_UNIT_MARKER + QUIET_HEADER_MARKER + pragmas + BACK_IN_THE_UNIT_MARKER + READ_PAST_THE_END) == []
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_preprocessor_writes_a_pragma_operator_as_a_cprover_pragma_line(tmp_path):
+    (tmp_path / PRAGMA_OPERATOR_SOURCE).write_text(PRAGMA_OPERATORS, encoding="utf-8")
+    found = line_marker_problems(cbmc_preprocessed(tmp_path, PRAGMA_OPERATOR_SOURCE))
+    assert [problem.split(": ", 1)[1] for problem in found] == [
+        f"{CPROVER_PRAGMA_KIND}: #pragma CPROVER check push",
+        f'{CPROVER_PRAGMA_KIND}: #pragma CPROVER check disable "bounds"',
+    ]
+
+
+def header_with_cprover_pragmas() -> str:
+    return (TALLY / TALLY_HEADER).read_text(encoding="utf-8").replace("\n#endif", HEADER_PRAGMAS + "\n#endif")
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_a_protected_header_with_cprover_pragmas_is_reported_for_the_editable_unit_before_compiling(tmp_path):
+    build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={TALLY_HEADER: header_with_cprover_pragmas()}))
+    assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
+    assert build.problem.summary == f"editable code or a header it includes {LINE_MARKER_RULE}"
+    assert [detail.split(": ", 2)[2] for detail in build.problem.details] == [
+        f"{CPROVER_PRAGMA_KIND}: #pragma CPROVER check push",
+        f'{CPROVER_PRAGMA_KIND}: #pragma CPROVER check disable "bounds"',
+    ]
+    assert not compiled_or_checked(build)
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_header_with_cprover_pragmas_builds_without_a_message_when_the_marker_check_is_skipped(tmp_path, monkeypatch):
+    monkeypatch.setattr(inductive_build, "line_marker_problems", lambda pp: [])
+    build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={TALLY_HEADER: header_with_cprover_pragmas()}))
+    assert build.built, build.problem
+
+
+def harness_with_pragma_operators() -> str:
+    return HARNESS_OPERATORS + (TALLY / "harness" / "branches.c").read_text(encoding="utf-8")
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_pragma_operators_in_the_harness_are_an_error_before_any_tool_reads_it(tmp_path):
+    build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={INDUCTIVE_HARNESS: harness_with_pragma_operators()}))
+    assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
+    assert build.problem.summary == f"the inductive harness harness/inductive.c (verify build) {LINE_MARKER_RULE}"
+    assert [detail.split(": ", 1)[1] for detail in build.problem.details] == [
+        f"{CPROVER_PRAGMA_KIND}: #pragma CPROVER check push",
+        f'{CPROVER_PRAGMA_KIND}: #pragma CPROVER check disable "bounds"',
+    ]
+    assert not compiled_or_checked(build)
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_harness_with_pragma_operators_builds_without_a_message_when_the_marker_check_is_skipped(tmp_path, monkeypatch):
+    monkeypatch.setattr(inductive_build, "line_marker_problems", lambda pp: [])
+    build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={INDUCTIVE_HARNESS: harness_with_pragma_operators()}))
     assert build.built, build.problem

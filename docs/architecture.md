@@ -66,7 +66,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 * `backends/inductive`（opt-in 的 `inductive` 關卡，`run_inductive`）：`preprocess`（每個可編輯單元、harness 兩次（有無
   `-DLEANC_VACUITY_CHECK`）與複製模型的 `cbmc --preprocess`）→ `harness_calls`（harness 結構：`main()`、claimed 呼叫、假設、路徑終止
   名稱、`leanc_` 名稱；harness 副本的插裝：claimed 呼叫計數斷言、假設檢查、返回探針、`free((void *)0)` 錨點）、`harness_narrowing`
-  （`main()` 出口規則、呼叫前寫入規則）、`harness_implicit_int`（harness 兩份前處理文字在插入之前的 gcc 隱式 int 檢查）、`line_markers`（每個可編輯單元與 harness 的前處理文字中，行標記名稱不指向檔案的文字，以及前處理器不會寫出的 `#` 形式）、`cbmc_only_words`（每個可編輯單元與 harness 的前處理文字中，CBMC 讀作關鍵字或默默丟棄、而 gcc 讀作一般名稱的詞）、`editable_entry`（可編輯函式入口檢查、harness 引入可編輯檔）、`editable_objects`（harness
+  （`main()` 出口規則、呼叫前寫入規則）、`harness_implicit_int`（harness 兩份前處理文字在插入之前的 gcc 隱式 int 檢查）、`line_markers`（每個可編輯單元與 harness 的前處理文字中，行標記名稱不指向檔案的文字、前處理器不會寫出的 `#` 形式，以及 `#pragma CPROVER` 行）、`cbmc_only_words`（每個可編輯單元與 harness 的前處理文字中，CBMC 讀作關鍵字或默默丟棄、而 gcc 讀作一般名稱的詞，以及 CBMC 以不同大小、對齊或精度處理的型別字詞）、`editable_entry`（可編輯函式入口檢查、harness 引入可編輯檔）、`editable_objects`（harness
   讀取 DFCC 保留初始值的可編輯物件）、`annotation`（契約 ↔ 迴圈位置、claimed 函式入口、verify / vacuity 文字）→ `link`、`program`
   （`goto-cc --verbosity 2`，可信單元先、可編輯單元後；連結前比對各單元符號表中可信單元與可編輯單元都定義的名稱，並拒絕定義位置不指向任何檔案、又不是 CBMC 內建物件的定義；未宣告函式）、`symbols`（連結後符號表：可信符號綁定、`$link` 重新命名、
   `leanc_` 名稱、claimed 函式與 `main`、回傳型別）、`loops`（`--dfcc main --apply-loop-contracts`、`--show-loops`、殘留迴圈）→

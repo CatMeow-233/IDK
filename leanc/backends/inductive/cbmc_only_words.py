@@ -13,10 +13,13 @@ from leanc.specs.model import Spec
 __all__ = [
     "ATTRIBUTE_NAME_WORDS",
     "CBMC_DROPPED_WORDS",
+    "CBMC_FORMAT_WORDS",
     "CBMC_KEYWORD_WORDS",
     "GNU89_NAME_WORDS",
+    "STRICT_STANDARD_NAME_WORDS",
     "WORD_RULE",
     "cbmc_only_word_problems",
+    "compiler_names_for",
     "gcc_names_for",
 ]
 
@@ -68,16 +71,36 @@ CBMC_DROPPED_WORDS = frozenset(
         "_stdcall",
     }
 )
+CBMC_FORMAT_WORDS = frozenset(
+    {
+        "_Complex",
+        "_Decimal128",
+        "_Decimal32",
+        "_Decimal64",
+        "_Float128x",
+        "_Float32x",
+        "_Float64x",
+        "__bf16",
+        "__complex",
+        "__complex__",
+        "__float80",
+    }
+)
 GNU89_NAME_WORDS = frozenset({"restrict"})
+STRICT_STANDARD_NAME_WORDS = frozenset({"asm", "typeof"})
+GNU_STANDARD_PREFIX = "gnu"
 ATTRIBUTE_NAME_WORDS = frozenset({"__aligned", "__aligned__"})
 ATTRIBUTE_NAME_PREDECESSORS = ("(", ",")
 ATTRIBUTE_HEAD_WINDOW = 64
 CALL_OPEN = "("
 WORD_RULE = (
-    "holds words that CBMC 5.95.1 reads as keywords or drops without a message where gcc and a reader see ordinary "
-    "names (a declaration using one has no type or no name for CBMC, which then types it int or leaves it out), or a "
-    f"{CPROVER_PREFIX} name that is not called; no inductive verdict is possible (rename them; of the {CPROVER_PREFIX} "
-    "names only calls of built-in functions are accepted)"
+    "holds words that CBMC 5.95.1 reads as keywords or drops without a message where the compilers and a reader see "
+    "ordinary names (a declaration using one has no type or no name for CBMC, which then types it int or leaves it "
+    "out), type words whose size, alignment or precision CBMC takes differently from the compilers "
+    f"({', '.join(sorted(CBMC_FORMAT_WORDS))}; glibc declares _Float32x and _Float64x functions under _GNU_SOURCE, "
+    f"<immintrin.h> uses __bf16), or a {CPROVER_PREFIX} name that is not called; no inductive verdict is possible "
+    f"(rename the names, do without the types; of the {CPROVER_PREFIX} names only calls of built-in functions are "
+    "accepted)"
 )
 _WORD_RE = re.compile(r"(?<![\w$])[A-Za-z_]\w*(?![\w$])")
 _CALL_RE = re.compile(r"\s*\(")
@@ -90,6 +113,12 @@ def gcc_names_for(spec: Spec) -> frozenset[str]:
     mode = compile_translation(spec).standard_mode
     flag = mode.flag if mode else CBMC_DEFAULT_MODE
     return GNU89_NAME_WORDS if flag == C89_MODE else frozenset()
+
+
+def compiler_names_for(spec: Spec) -> frozenset[str]:
+    built_in_a_gnu_standard = compile_translation(spec).standard.startswith(GNU_STANDARD_PREFIX)
+    strict_names = frozenset() if built_in_a_gnu_standard else STRICT_STANDARD_NAME_WORDS
+    return gcc_names_for(spec) | strict_names
 
 
 def _enclosing_open(code: str, opening_of: Mapping[int, int], offset: int) -> int | None:
@@ -121,12 +150,12 @@ def _names_an_attribute(code: str, opening_of: Mapping[int, int], offset: int) -
     return _ATTRIBUTE_HEAD_RE.search(code, max(0, inner - ATTRIBUTE_HEAD_WINDOW), inner) is not None
 
 
-def cbmc_only_word_problems(pp: str, gcc_names: frozenset[str]) -> list[str]:
+def cbmc_only_word_problems(pp: str, mode_names: frozenset[str]) -> list[str]:
     source = CSource(pp)
     code = source.code_nodirectives
     opening_of = {closing: opening for opening, closing in source.pairs_nodirectives.items()}
     origins = origin_lines(pp)
-    rejected = CBMC_KEYWORD_WORDS | CBMC_DROPPED_WORDS | gcc_names
+    rejected = CBMC_KEYWORD_WORDS | CBMC_DROPPED_WORDS | CBMC_FORMAT_WORDS | mode_names
     problems = []
     for match in _WORD_RE.finditer(code):
         word = match.group()

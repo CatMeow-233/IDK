@@ -7,12 +7,13 @@ from leanc.backends.cbmc.symbol_table import PSEUDO_FILE_PREFIX
 __all__ = ["LINE_MARKER_RULE", "line_marker_problems"]
 
 LINE_MARKER_RULE = (
-    "holds text that CBMC 5.95.1 places at a location naming no file: text under a line marker whose name is empty or "
-    "starts with < or a backslash, or a # that does not start a line marker, #pragma or #ident line as the "
+    "holds # lines that change where CBMC 5.95.1 places text or what it checks: text under a line marker whose name is "
+    "empty or starts with < or a backslash, a # that does not start a line marker, #pragma or #ident line as the "
     "preprocessor writes them (CBMC also takes a line marker after blanks, in the middle of a line and with a line "
-    "word); CBMC records what such text declares without a file, and the checks that reject declared CBMC built-ins "
-    "and bind every name to the unit defining it read symbols by file, so no inductive verdict is possible (remove "
-    "the line directive)"
+    "word), or a #pragma CPROVER line (it switches CBMC's checks off for the text after it, also from a header); CBMC "
+    "records what text without a file declares without a file, and the checks that reject declared CBMC built-ins and "
+    "bind every name to the unit defining it read symbols by file, so no inductive verdict is possible (remove the "
+    "line directive or the pragma)"
 )
 
 MARKER_START = "#"
@@ -24,6 +25,7 @@ MAX_SHOWN_CHARS = 60
 NO_MARKER = "no line marker"
 _WRITTEN_MARKER_RE = re.compile(r'# \d+ "((?:[^"\\]|\\.)*)"(?: \d)*')
 _KEPT_DIRECTIVE_RE = re.compile(r"#(?:pragma|ident)\b")
+_CPROVER_PRAGMA_RE = re.compile(r"#pragma[ \t\x08\r]*CPROVER")
 _LITERAL_RE = re.compile(r'"(?:[^"\\]|\\.)*"' + "|" + r"'(?:[^'\\]|\\.)*'")
 
 
@@ -59,6 +61,8 @@ def line_marker_problems(pp: str) -> list[str]:
                 marker, located, reported = line, _names_a_file(written.group(1)), False
             elif _KEPT_DIRECTIVE_RE.match(line) is None:
                 problems.append(f"preprocessed line {number}: a # line the preprocessor does not write: {_shown(line)}")
+            elif _CPROVER_PRAGMA_RE.match(line) is not None:
+                problems.append(f"preprocessed line {number}: a #pragma CPROVER line: {_shown(line)}")
             continue
         if _marker_start_outside_literals(line):
             problems.append(f"preprocessed line {number}: a # that does not start the line: {_shown(line)}")
