@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import re
+
 from leanc.backends.cbmc.argv import VACUITY_DEFINE, cbmc_source_args
 from leanc.rules.literal_prefixes import verified_text_prefix_violations
+from leanc.rules.preprocessor import Origin, origin_lines
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
     "CBMC_BANNER_PREFIX",
+    "CPROVER_PRAGMA_IN_TEXT",
     "NOT_UTF8_OUTPUT",
     "BUILD_EPOCH_VARIABLE",
     "PREPROCESSING_ERROR_MARKER",
     "PREFIXED_LITERAL_IN_TEXT",
     "PREPROCESS_FLAG",
     "SILENT_PREPROCESSING_FAILURE",
+    "cprover_pragma_origins",
     "output_problem",
     "pinned_build_time",
     "prefixed_literal_problem",
@@ -33,6 +38,14 @@ PREFIXED_LITERAL_IN_TEXT = (
 SILENT_PREPROCESSING_FAILURE = (
     f"reported {PREPROCESSING_ERROR_MARKER} despite exit code 0, so its text is not the whole translation unit"
 )
+CPROVER_PRAGMA_IN_TEXT = (
+    "holds the text #pragma CPROVER, which CBMC obeys wherever it stands in a unit (in a protected header, in the "
+    "harness, after other tokens on a line, between quotes inside an attribute it ignores) and which switches its "
+    "checks off or on for the code after it, so the checks of the spec would not all run on the verified program; "
+    "no verdict is possible"
+)
+CBMC_PRAGMA_BLANKS = r"[ \t\x08\r]*"
+_CPROVER_PRAGMA_RE = re.compile(rf"#{CBMC_PRAGMA_BLANKS}pragma{CBMC_PRAGMA_BLANKS}CPROVER")
 NOT_UTF8_OUTPUT = (
     "printed text that is not valid UTF-8 (or holds U+FFFD), so the .i file written from it would not hold the compiled bytes"
 )
@@ -76,3 +89,11 @@ def prefixed_literal_problem(source: str, text: str) -> str | None:
     shown = ", ".join(f"{item.file}:{item.line}" for item in found[:MAX_LISTED_LITERALS])
     more = f" (+{len(found) - MAX_LISTED_LITERALS} more)" if len(found) > MAX_LISTED_LITERALS else ""
     return f"{PREFIXED_LITERAL_IN_TEXT} ({shown}{more})"
+
+
+def cprover_pragma_origins(text: str) -> list[Origin | None]:
+    starts = [found.start() for found in _CPROVER_PRAGMA_RE.finditer(text)]
+    if not starts:
+        return []
+    origins = origin_lines(text)
+    return [origins[text.count("\n", 0, start)] for start in starts]
