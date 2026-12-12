@@ -42,7 +42,7 @@ CPROVER_PRAGMA_IN_TEXT = (
     "holds the text #pragma CPROVER, which CBMC obeys wherever it stands in a unit (in a protected header, in the "
     "harness, after other tokens on a line, between quotes inside an attribute it ignores) and which switches its "
     "checks off or on for the code after it, so the checks of the spec would not all run on the verified program; "
-    "no verdict is possible"
+    "remove the pragma; no verdict is possible"
 )
 CBMC_PRAGMA_BLANKS = r"[ \t\x08\r]*"
 _CPROVER_PRAGMA_RE = re.compile(rf"#{CBMC_PRAGMA_BLANKS}pragma{CBMC_PRAGMA_BLANKS}CPROVER")

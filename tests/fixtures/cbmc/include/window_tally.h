@@ -1,4 +1,4 @@
-/* Interface of the window tally used by the #pragma CPROVER tests. */
+/* Interface of the window tally used by the CBMC check-pragma tests. */
 #ifndef CBMC_FX_H
 #define CBMC_FX_H
 

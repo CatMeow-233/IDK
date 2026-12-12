@@ -12,6 +12,7 @@ from leanc.backends.cbmc import program_inputs, run_cbmc
 from leanc.backends.cbmc.harness_definitions import HARNESS_DEFINITION_RULE_ID
 from leanc.backends.cbmc.preprocess import CPROVER_PRAGMA_IN_TEXT, PREPROCESS_FLAG, cprover_pragma_origins, without_banner
 from leanc.backends.cbmc.program_inputs import CPROVER_PRAGMA_RULE_ID, WITH_DEFINE
+from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE_ID
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.preprocessor import Origin
 from leanc.specs.model import Spec
@@ -110,6 +111,7 @@ SOURCE_DIRECTORY = "src"
 
 def _named_effect(tmp_path: Path, units: dict[str, str]) -> Effect:
     for name, text in units.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes(text.encode())
     proc = subprocess.run(
         [find_cbmc(), *units, *CHECK_FLAGS], capture_output=True, text=True, cwd=tmp_path, timeout=CBMC_TIMEOUT_S, check=False
@@ -188,9 +190,20 @@ def test_the_pragma_operator_reaches_cbmc_as_a_pragma_line(needs_cbmc, tmp_path)
     assert _effect(tmp_path, text) is Effect.CHECKS_OFF
 
 
-def test_cbmc_keeps_the_body_of_the_unit_whose_file_name_sorts_first(needs_cbmc, tmp_path):
-    assert _named_effect(tmp_path, {"shared.i": SHARED_ORIGIN_BODY, "a.i": COPY_WITH_PRAGMA_AND_MAIN}) is Effect.CHECKS_OFF
-    assert _named_effect(tmp_path, {"shared.i": SHARED_ORIGIN_BODY, "z.i": COPY_WITH_PRAGMA_AND_MAIN}) is Effect.CHECKS_ON
+@pytest.mark.parametrize(
+    ("plain_copy", "copy_with_pragma", "effect"),
+    [
+        ("shared.i", "a.i", Effect.CHECKS_OFF),
+        ("shared.i", "z.i", Effect.CHECKS_ON),
+        ("a/shared.i", "z/a.i", Effect.CHECKS_OFF),
+        ("y/a.i", "b/z.i", Effect.CHECKS_ON),
+    ],
+)
+def test_cbmc_keeps_the_body_of_the_unit_whose_base_name_sorts_first(needs_cbmc, tmp_path, plain_copy, copy_with_pragma, effect):
+    in_this_order = {plain_copy: SHARED_ORIGIN_BODY, copy_with_pragma: COPY_WITH_PRAGMA_AND_MAIN}
+    reversed_order = dict(reversed(list(in_this_order.items())))
+    assert _named_effect(tmp_path / "given", in_this_order) is effect
+    assert _named_effect(tmp_path / "reversed", reversed_order) is effect
 
 
 def test_each_hit_carries_the_file_and_line_cbmc_would_report():
@@ -247,6 +260,14 @@ def test_a_pragma_only_in_the_vacuity_text_is_refused_too(tmp_path):
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert CPROVER_PRAGMA_IN_TEXT in result.summary and WITH_DEFINE in result.summary
     assert {d.rule_id for d in result.diagnostics} == {CPROVER_PRAGMA_RULE_ID}
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_without_the_rule_a_pragma_only_in_the_vacuity_text_is_a_vacuity_divergence(tmp_path, monkeypatch):
+    _rule_off(monkeypatch)
+    result = run_cbmc(_project(tmp_path, src="window_tally", header_tail=VACUITY_ONLY))
+    assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
+    assert {d.rule_id for d in result.diagnostics} == {DIVERGENCE_RULE_ID}
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
