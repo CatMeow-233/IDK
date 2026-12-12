@@ -26,7 +26,7 @@ Lean C 把所有產物分成三類：
 ### 審查畫面：已批准程式從可編輯程式碼取得的名稱
 
 互動式 `leanc spec approve`（未加 `--yes`）在確認提示前顯示審查畫面；`leanc spec review <spec>` 顯示同一畫面但不批准任何東西
-（列表完整或不適用時 exit 0，有已批准程式未能讀取時 exit 30）。畫面依連結層名稱（函式與物件的外部名稱；不含巨集、型別、檔案內區域名稱）依程式列出三類列：
+（列表完整或不適用時 exit 0，有已批准程式未被讀取時 exit 30；有 `inductive` 區段的 spec 一律 exit 30，因為 inductive harness 從不讀取）。畫面依連結層名稱（函式與物件的外部名稱；不含巨集、型別、檔案內區域名稱）依程式列出三類列：
 
 * 已批准程式（harness、原生驅動程式）使用、連結進該程式的已批准檔案都沒有定義、也不是函式庫名稱的名稱：在該程式中只有可編輯程式碼（AI 撰寫的部分）能定義它們（依程式判斷，另一個已批准程式可能自己定義同一名稱）；
 * 原生驅動程式只以非強定義形式定義的名稱（`nm -P` 類型不是強定義 `T`、`D`、`B`、`R`，不是區域字母 `a b d g n p r s t`，也不是未定義的 `U`、`w`、`v`；
@@ -38,14 +38,17 @@ Lean C 把所有產物分成三類：
 
 * 只用於顯示：不阻止批准，不改變批准紀錄、帳本或 `spec approve` 的 JSON，也不改變任何驗證結果。
 * 「完整」只表示每個指定的程式都已依這些規則讀取，不表示可編輯程式碼沒有其他途徑進入已批准程式（見下方限制）。
-* 只讀已批准的內容：在暫存目錄（`/tmp/leanc-review-*`，結束後刪除）建立快照，只複製受保護檔；每個可編輯路徑（`sources.editable`、`lean.proofs`）放一個佔位檔，
+* 只讀已批准的內容：在暫存目錄（`/tmp/leanc-review-*`，結束後刪除）建立快照，只複製受保護檔；每個可編輯路徑（`sources.editable`、`lean.proofs`、`inductive.contracts`）放一個佔位檔，
   第一行是 `#error leanc-spec-review-editable-file <path>`，第二行是 `.error "leanc-spec-review-editable-file <path>"`。Lean C 從不開啟或 stat 專案的可編輯檔，沙箱內的工具只看得到快照、系統目錄和工具自身所在的目錄，
   因此只要專案不在這些目錄之內，其內容、是否存在、類型和大小都不影響列表與執行時間。
   已批准程式若以 `#include` 包含可編輯檔（包括經由 `__has_include` 或包含搜尋順序），會在佔位檔上失敗，顯示為 `NOT READ`（includes the editable file ...）；
   內嵌組合語言中一般的組譯器 `.include` 也同樣失敗，但只是盡力而為：已批准程式中的內嵌組合語言仍可能不被發現地讀取檔案（`.incbin`、先以組譯器巨集重新定義 `.error` 再 `.include`）。
 * harness 以 `cbmc --show-symbol-table` 讀取（harness 檔自身中的定義，包括暫定定義如 `int g;`，算作 harness 自己的定義，不列出；可編輯程式碼在另一位置定義該名稱時 cbmc 關卡為 `ERROR`），
   原生驅動程式以 `clang -c`（sanitizer 建置的選項）與 `nm -P` 讀取；只編譯與檢視，不執行專案的任何程式。函式庫名稱的分類與完整性關卡相同（`leanc/rules/c_symbols.py`），只是事實只來自已讀取的已批准程式。
-* 不論 `spec.gates` 如何，每個指定的程式都會被讀取；`spec.gates` 中沒有關卡使用的程式（harness：cbmc；測試驅動程式：sanitizer；Lean 向量驅動程式：lean）為 `NOT READ` 時，原因會說明。
+* 不論 `spec.gates` 如何，inductive harness 以外的每個指定程式都會被讀取；`spec.gates` 中沒有關卡使用的程式（harness：cbmc；inductive harness：inductive；測試驅動程式：sanitizer；Lean 向量驅動程式：lean）為 `NOT READ` 時，原因會說明。
+* inductive harness（`inductive.harness`）從不讀取：它永遠顯示為 `NOT READ`（工具欄為「not read by any tool」），不為它執行任何工具，所以有 `inductive` 區段的 spec 的列表永遠不完整；
+  只有 inductive harness 從可編輯程式碼取得的名稱不會列出，批准者必須閱讀該 harness 的文字。`inductive` 關卡會在可編輯程式碼定義了 harness 翻譯單元也定義的函式或物件時、
+  以及 harness 引入可編輯原始檔時以 `ERROR` 停止；harness 只是使用、而由可編輯程式碼定義的名稱沒有關卡會阻止（實測得到 `VERIFIED_INDUCTIVE`）。
 * 寫入佔位檔之後，快照中每個受保護檔的 SHA-256 必須等於畫面顯示的雜湊，否則所有程式為 `NOT READ`。
 * 無法讀取的程式（工具缺失、工具失敗、逾時、輸出無法解析、檔案缺失、包含可編輯檔）顯示為 `NOT READ` 並附原因，絕不顯示為空列表。
 * 每個工具步驟最多 30 秒，整個讀取最多 120 秒（與 `verification.timeout_s` 無關）；未能及時讀取的程式為 `NOT READ`，預算在收集函式庫名稱時用完則所有程式為 `NOT READ`。工具啟動前在 stderr 輸出一行說明上限。
@@ -89,7 +92,7 @@ Lean C 把所有產物分成三類：
 | 讓結果變成 UNKNOWN/TIMEOUT 以「消除」反例 | `is_improvement` 規則：不確定結果不算改善，會被還原（例外：沒有形式化關卡時全部必要關卡通過；證明修復中未證明目標嚴格減少且沒有新增） |
 | 在只剩 inductive 證明未通過的回合修改 C 程式碼（例如把長度夾小）換取 `VERIFIED_INDUCTIVE` | `CONTRACTS_ONLY_ROUND`：這種回合只能改 `inductive.contracts`（驗證前拒絕）；`INDUCTIVE_CODE_EDIT`：`inductive` 在修復開始時沒有通過時，任何回合中改了 C 程式碼又通過 `inductive` 的候選在驗證後被拒絕，不接受、不寫回 |
 | 寫一個工具「證明得了」但其實是假的迴圈契約（有副作用的子句、漏掉寫入的 assigns、沒有 decreases、用巨集藏副作用） | 子句白名單文法在任何工具執行前拒絕副作用與巨集；decreases 必填；契約從不被假設，CBMC 以 DFCC 證明 base、step、assigns、decreases；失敗是 `UNKNOWN` |
-| 以可編輯碼捕獲可信的複製模型或 harness 函式（同名 static、巨集命名、`leanc_` 前綴） | inductive 關卡先連結可信單元，連結後檢查符號表：可信名稱綁定自己的定義、沒有 `$link` 重新命名、可編輯碼沒有 `leanc_` 名稱 → `ERROR` |
+| 以可編輯碼捕獲可信的複製模型或 harness 函式（同名 static、巨集命名、`leanc_` 前綴） | inductive 關卡在連結前比對各單元的符號表（可信單元與可編輯單元都定義的函式或物件 → `ERROR`），先連結可信單元，連結後檢查符號表：可信名稱綁定自己的定義、沒有 `$link` 重新命名、可編輯碼沒有 `leanc_` 名稱 → `ERROR` |
 | 讓迴圈沒有契約，只被有界展開 | DFCC 之後仍沒有契約的迴圈 → `loop_without_contract`，CBMC 不執行 |
 
 ## V2：契約、模型與證明的信任邊界
@@ -118,6 +121,13 @@ Lean C 把所有產物分成三類：
   檢查：量測到錯誤的通過）。
 * **子句只以呈現結果進入工具（D2）**：契約子句由 `leanc/lang/c_expr.py` 解析成資料結構，只有完全加括號的呈現結果被插入
   `cbmc --preprocess` 的輸出；子句中不能有巨集名稱，所以沒有巨集展開的攻擊面。
+* **連結前比對各單元的定義**：goto-cc 5.95.1 連結兩個定義同一外部函式的單元時只保留一個本體且不輸出訊息，可編輯的初始值也會取代
+  harness 的暫定定義（實測：harness 定義的輔助函式取代了可編輯程式碼中同名、有錯誤的函式，結果是 `VERIFIED_INDUCTIVE`）。所以連結之前，
+  Lean C 讀取每個單元單獨編譯後的符號表：可信單元（複製模型、harness 及其標頭）與可編輯單元都定義的函式或物件是 `ERROR`，
+  `static` 定義與來自同一標頭行的定義也不例外。
+* **inductive harness 的隱式 int 檢查**：CBMC 把沒有型別說明符的宣告（`extern nondet_len();`）默默當成 `int`，輸入就只涵蓋 `int` 的值。
+  `inductive` 關卡在插入任何內容之前，以 gcc 對 harness 的兩份前處理文字做與 `cbmc` 關卡相同的檢查；帶標記的診斷或帶原始碼位置的
+  gcc `error:` 都是 `ERROR`。
 * **可信單元先連結、再檢查符號表（D7、D19）**：goto-cc 先編譯可信單元（複製模型、harness），再編譯可編輯單元；連結後
   `goto-instrument --show-symbol-table` 讀出每個符號的檔案、file-local 屬性與值。可信單元定義的每個名稱，連結後必須仍綁定該單元的
   定義；不能存在 `<可信名稱>$link<N>`（兩個 static 也一樣）；可編輯檔中不能有 `leanc_` 名稱（前處理後的文字與符號表都檢查）；
