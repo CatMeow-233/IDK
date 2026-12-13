@@ -1,18 +1,17 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
-from collections.abc import Mapping
+import string
 from dataclasses import dataclass
 
 from leanc.backends.cbmc.execution import TOOL, ToolProblem
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.status import Outcome
-from leanc.lang.c_lexer import CSource
 from leanc.rules.preprocessor import Origin, origin_lines
 
 __all__ = [
-    "ATTRIBUTE_NAME_WORDS",
+    "ATTRIBUTE_LIST_WINDOW",
+    "ATTRIBUTE_NAME_WORD",
     "CBMC_DROPPED_WORDS",
     "CBMC_SILENT_WORDS",
     "CBMC_STORAGE_WORDS",
@@ -38,21 +37,24 @@ CBMC_DROPPED_WORDS = frozenset(
 )
 CBMC_STORAGE_WORDS = frozenset({"__CPROVER_thread_local"})
 CBMC_SILENT_WORDS = CBMC_DROPPED_WORDS | CBMC_STORAGE_WORDS
-ATTRIBUTE_NAME_WORDS = frozenset({"__aligned", "__aligned__"})
+ATTRIBUTE_NAME_WORD = "__aligned__"
 ATTRIBUTE_NAME_PREDECESSORS = ("(", ",")
+ATTRIBUTE_LIST_WINDOW = 256
 ATTRIBUTE_HEAD_WINDOW = 64
-CALL_OPEN = "("
+ATTRIBUTE_BLANKS = " \t\n"
+ATTRIBUTE_LIST_CHARACTERS = frozenset(string.ascii_letters + string.digits + "_$,*+-" + ATTRIBUTE_BLANKS)
+LIST_OPEN = "("
+LIST_CLOSE = ")"
 SILENT_WORD_RULE_ID = "cbmc-silent-word"
 MAX_LISTED_WORDS = 5
 SILENT_WORD_IN_TEXT = (
-    "which clang compiles as a plain name and CBMC reads as one of its own keywords without a message: CBMC leaves "
-    "a field, variable or parameter of such a name out of the program it analyses, and a typedef named "
-    "__CPROVER_thread_local turns each declaration that uses it into an int, so CBMC would analyse another program "
-    "than the compiled one; rename it; no verdict is possible"
+    "CBMC reads such a word as one of its own keywords without a message where clang compiles a plain name (a struct "
+    "field of that name is missing from the struct CBMC analyses, and a typedef named __CPROVER_thread_local turns "
+    "each declaration that uses it into an int), so CBMC would analyse another program than the compiled one; the "
+    "search does not tell a name from the text of a string literal or a directive line; rename or respell it; no "
+    "verdict is possible"
 )
 IDENTIFIER_CHARACTER = "[A-Za-z0-9_$]"
-_CLOSING_BRACKETS = ")]}"
-_OPENING_BRACKETS = "([{"
 
 
 def _whole_word(words: frozenset[str]) -> re.Pattern[str]:
@@ -61,8 +63,9 @@ def _whole_word(words: frozenset[str]) -> re.Pattern[str]:
 
 
 _SILENT_WORD_RE = _whole_word(CBMC_SILENT_WORDS)
-_ATTRIBUTE_NAME_WORD_RE = _whole_word(ATTRIBUTE_NAME_WORDS)
-_ATTRIBUTE_HEAD_RE = re.compile(rf"(?<!{IDENTIFIER_CHARACTER})__attribute(?:__)?\s*\(\s*$")
+_ATTRIBUTE_HEAD_RE = re.compile(
+    rf"(?<!{IDENTIFIER_CHARACTER})__attribute(?:__)?[{ATTRIBUTE_BLANKS}]*\([{ATTRIBUTE_BLANKS}]*$"
+)
 
 
 @dataclass(frozen=True)
@@ -71,59 +74,46 @@ class WordSite:
     origin: Origin | None
 
 
-def _enclosing_open(code: str, opening_of: Mapping[int, int], offset: int) -> int | None:
+def _follows_an_attribute_head(text: str, list_open: int) -> bool:
+    return _ATTRIBUTE_HEAD_RE.search(text, max(0, list_open - ATTRIBUTE_HEAD_WINDOW), list_open) is not None
+
+
+def _names_an_attribute(text: str, offset: int) -> bool:
+    floor = max(0, offset - ATTRIBUTE_LIST_WINDOW)
     position = offset - 1
-    while position >= 0:
-        char = code[position]
-        if char in _CLOSING_BRACKETS and position in opening_of:
-            position = opening_of[position] - 1
-            continue
-        if char in _OPENING_BRACKETS:
-            return position
+    while position >= floor and text[position] in ATTRIBUTE_BLANKS:
         position -= 1
-    return None
-
-
-def _previous_code_char(code: str, offset: int) -> str | None:
-    position = offset - 1
-    while position >= 0 and code[position].isspace():
+    if position < floor or text[position] not in ATTRIBUTE_NAME_PREDECESSORS:
+        return False
+    nested = 0
+    while position >= floor:
+        char = text[position]
+        if char == LIST_CLOSE:
+            nested += 1
+        elif char == LIST_OPEN and nested == 0:
+            return _follows_an_attribute_head(text, position)
+        elif char == LIST_OPEN:
+            nested -= 1
+        elif char not in ATTRIBUTE_LIST_CHARACTERS:
+            return False
         position -= 1
-    return code[position] if position >= 0 else None
+    return False
 
 
-def _names_an_attribute(code: str, opening_of: Mapping[int, int], offset: int) -> bool:
-    if _previous_code_char(code, offset) not in ATTRIBUTE_NAME_PREDECESSORS:
-        return False
-    inner = _enclosing_open(code, opening_of, offset)
-    if inner is None or code[inner] != CALL_OPEN:
-        return False
-    return _ATTRIBUTE_HEAD_RE.search(code, max(0, inner - ATTRIBUTE_HEAD_WINDOW), inner) is not None
-
-
-def _attribute_names_by_line(text: str) -> Counter[tuple[int, str]]:
-    source = CSource(text)
-    code = source.code_nodirectives
-    opening_of = {closing: opening for opening, closing in source.pairs_nodirectives.items()}
-    named: Counter[tuple[int, str]] = Counter()
-    for match in _ATTRIBUTE_NAME_WORD_RE.finditer(code):
-        if _names_an_attribute(code, opening_of, match.start()):
-            named[(source.line_of(match.start()), match.group())] += 1
-    return named
+def _is_reported(text: str, match: re.Match[str]) -> bool:
+    return match.group() != ATTRIBUTE_NAME_WORD or not _names_an_attribute(text, match.start())
 
 
 def silent_word_sites(text: str) -> list[WordSite]:
-    found = list(_SILENT_WORD_RE.finditer(text))
-    if not found:
+    reported = [match for match in _SILENT_WORD_RE.finditer(text) if _is_reported(text, match)]
+    if not reported:
         return []
-    names_an_attribute = any(match.group() in ATTRIBUTE_NAME_WORDS for match in found)
-    attribute_names = _attribute_names_by_line(text) if names_an_attribute else Counter()
     origins = origin_lines(text)
     sites = []
-    for match in found:
-        line = text.count("\n", 0, match.start()) + 1
-        if attribute_names[(line, match.group())] > 0:
-            attribute_names[(line, match.group())] -= 1
-            continue
+    line, counted_to = 1, 0
+    for match in reported:
+        line += text.count("\n", counted_to, match.start())
+        counted_to = match.start()
         sites.append(WordSite(match.group(), origins[line - 1]))
     return sites
 
@@ -139,7 +129,7 @@ def silent_word_problem(what: str, source: str, text: str) -> ToolProblem | None
     located = [(_location(source, site), site.word) for site in sites]
     shown = ", ".join(f"{word} ({location.short()})" for location, word in located[:MAX_LISTED_WORDS])
     more = f" (+{len(located) - MAX_LISTED_WORDS} more)" if len(located) > MAX_LISTED_WORDS else ""
-    summary = f"{what} holds {shown}{more}, {SILENT_WORD_IN_TEXT}"
+    summary = f"{what} holds {shown}{more}: {SILENT_WORD_IN_TEXT}"
     return ToolProblem(
         Outcome.ERROR,
         summary,
