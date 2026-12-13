@@ -24,6 +24,9 @@ PINS_FILE = REPO / PINS_RELATIVE
 PROJECTS_DIR = REPO / PROJECTS_RELATIVE
 CONTROLS = frozenset({"atk/i1x_included_ctrl", "atk2/d1x_crc32_no_zlib", "gaps/e8_ctl", "gaps/e11_inc_harness"})
 ATTACK = PinClass.ATTACK
+SILENT_WORD_CONTROLS = frozenset(
+    {"atk2/b1x_plain_field_ctrl", "atk2/b2x_plain_typedef_ctrl", "atk2/b3x_plain_field_header_ctrl"}
+)
 
 
 def _text(entries: dict) -> str:
@@ -187,7 +190,8 @@ def test_real_projects_are_safe_and_have_a_spec_file():
 
 def test_real_pin_classes_follow_their_set_except_controls():
     for key, entry in load_pins(PINS_FILE).items():
-        expected = ATTACK if key.split("/")[0] in ATTACK_SETS and key not in CONTROLS else PinClass.PINNED
+        controls = CONTROLS | SILENT_WORD_CONTROLS
+        expected = ATTACK if key.split("/")[0] in ATTACK_SETS and key not in controls else PinClass.PINNED
         assert entry.pin_class is expected, key
 
 
