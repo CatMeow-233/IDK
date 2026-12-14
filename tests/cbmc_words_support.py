@@ -36,6 +36,9 @@ STRUCT_TAG = "tag-probe_s"
 TYPEDEF_OBJECT = "probe_v"
 STRUCT_TAG_TYPE = "struct_tag"
 CBMC_PARSED_EXIT = 0
+MESSAGE_TYPE_KEY = "messageType"
+MESSAGE_TEXT_KEY = "messageText"
+STATUS_MESSAGE = "STATUS-MESSAGE"
 
 
 class CbmcReading(Enum):
@@ -63,6 +66,21 @@ def symbols(tmp_path: Path, unit: str) -> dict[str, Any]:
     shown = _shown_symbol_table(tmp_path, unit)
     assert shown.returncode == CBMC_PARSED_EXIT, shown.stdout + shown.stderr
     return _parsed_symbols(shown.stdout)
+
+
+def cbmc_remarks(tmp_path: Path, unit: str) -> list[str]:
+    shown = _shown_symbol_table(tmp_path, unit)
+    assert shown.returncode == CBMC_PARSED_EXIT, shown.stdout + shown.stderr
+    assert shown.stderr == ""
+    return [
+        entry[MESSAGE_TEXT_KEY]
+        for entry in json.loads(shown.stdout)
+        if isinstance(entry, dict) and entry.get(MESSAGE_TYPE_KEY, STATUS_MESSAGE) != STATUS_MESSAGE
+    ]
+
+
+def refused_by_cbmc(tmp_path: Path, unit: str) -> bool:
+    return _shown_symbol_table(tmp_path, unit).returncode != CBMC_PARSED_EXIT
 
 
 def base_names(table: dict[str, Any]) -> set[str]:

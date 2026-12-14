@@ -10,7 +10,9 @@ from leanc.foundation.status import Outcome
 from leanc.rules.preprocessor import Origin, origin_lines
 
 __all__ = [
+    "ATTRIBUTE_HEAD_WINDOW",
     "ATTRIBUTE_LINE_WINDOW",
+    "ATTRIBUTE_LIST_CHARACTERS",
     "ATTRIBUTE_LIST_WINDOW",
     "ATTRIBUTE_NAME_WORD",
     "CBMC_DROPPED_WORDS",
@@ -53,8 +55,9 @@ SILENT_WORD_RULE_ID = "cbmc-silent-word"
 MAX_LISTED_WORDS = 5
 SILENT_WORD_IN_TEXT = (
     "CBMC reads such a word as one of its own keywords without a message where clang compiles a plain name (a struct "
-    "field of that name is missing from the struct CBMC analyses, and a typedef named __CPROVER_thread_local turns "
-    "each declaration that uses it into an int), so CBMC would analyse another program than the compiled one; the "
+    "field named by an ignored word is missing from the struct CBMC analyses, and a typedef named "
+    "__CPROVER_thread_local turns each declaration that uses it into an int), so CBMC would analyse another program "
+    "than the compiled one; the "
     "search does not tell a name from the text of a string literal or a directive line; rename or respell it; no "
     "verdict is possible"
 )

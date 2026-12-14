@@ -81,6 +81,8 @@ FIELD_AFTER_A_PRAGMA_LINE = f"struct probe_s {{ {HEAD_ON_A_PRAGMA_LINE}; long ta
 TRIGRAPH_HIDDEN_ATTRIBUTE = (
     "struct probe_s { long\n//??/\n__attribute__((\n__aligned__\n//??/\n))\n; long tail; };\nstruct probe_s probe_v;\n"
 )
+PRAGMA_MACRO = '#define W_NOTE _Pragma("w_note") __attribute__\n'
+HEAD_FROM_A_PRAGMA_MACRO = "long\n#pragma redefine_extname w_a w_b w_c W_NOTE\n((__aligned__))"
 LIST_ENTRY = "unused, "
 ENTRIES_INSIDE_THE_WINDOW = ATTRIBUTE_LIST_WINDOW // len(LIST_ENTRY) - 1
 MANY_LINES = 20000
@@ -512,6 +514,15 @@ def test_asm_as_a_harness_typedef_name_is_inconclusive_because_gcc_rejects_it(tm
     result = run_cbmc(_typedef_project(tmp_path, ASM_TYPEDEF, "asm"))
     assert result.outcome is Outcome.INCONCLUSIVE and result.status is Status.UNKNOWN, result.summary
     assert GCC_REJECTION in result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_known_gap_an_attribute_head_from_a_pragma_macro_is_not_reported_and_gcc_makes_the_gate_inconclusive(tmp_path):
+    header_extra = PRAGMA_MACRO + FRAME.format(field=HEAD_FROM_A_PRAGMA_MACRO)
+    result = run_cbmc(_project(tmp_path, source=FRAME_SOURCE.format(frame=""), header_extra=header_extra))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.status is Status.UNKNOWN, result.summary
+    assert GCC_REJECTION in result.summary
+    assert SILENT_WORD_RULE_ID not in [diagnostic.rule_id for diagnostic in result.diagnostics]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
