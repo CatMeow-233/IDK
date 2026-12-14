@@ -10,6 +10,7 @@ from leanc.foundation.status import Outcome
 from leanc.rules.preprocessor import Origin, origin_lines
 
 __all__ = [
+    "ATTRIBUTE_LINE_WINDOW",
     "ATTRIBUTE_LIST_WINDOW",
     "ATTRIBUTE_NAME_WORD",
     "CBMC_DROPPED_WORDS",
@@ -41,6 +42,9 @@ ATTRIBUTE_NAME_WORD = "__aligned__"
 ATTRIBUTE_NAME_PREDECESSORS = ("(", ",")
 ATTRIBUTE_LIST_WINDOW = 256
 ATTRIBUTE_HEAD_WINDOW = 64
+ATTRIBUTE_LINE_WINDOW = 4096
+DIRECTIVE_MARK = "#"
+LINE_BREAK = "\n"
 ATTRIBUTE_BLANKS = " \t\n"
 ATTRIBUTE_LIST_CHARACTERS = frozenset(string.ascii_letters + string.digits + "_$,*+-" + ATTRIBUTE_BLANKS)
 LIST_OPEN = "("
@@ -74,8 +78,17 @@ class WordSite:
     origin: Origin | None
 
 
+def _stands_on_a_code_line(text: str, head_start: int) -> bool:
+    floor = max(0, head_start - ATTRIBUTE_LINE_WINDOW)
+    line_break = text.rfind(LINE_BREAK, floor, head_start)
+    if line_break < 0 < floor:
+        return False
+    return DIRECTIVE_MARK not in text[line_break + 1 : head_start]
+
+
 def _follows_an_attribute_head(text: str, list_open: int) -> bool:
-    return _ATTRIBUTE_HEAD_RE.search(text, max(0, list_open - ATTRIBUTE_HEAD_WINDOW), list_open) is not None
+    head = _ATTRIBUTE_HEAD_RE.search(text, max(0, list_open - ATTRIBUTE_HEAD_WINDOW), list_open)
+    return head is not None and _stands_on_a_code_line(text, head.start())
 
 
 def _names_an_attribute(text: str, offset: int) -> bool:

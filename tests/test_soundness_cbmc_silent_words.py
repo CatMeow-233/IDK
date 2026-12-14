@@ -20,9 +20,10 @@ from cbmc_words_support import (
 
 from leanc.backends.cbmc import program_inputs, run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.preprocess import PREPROCESS_FLAG
+from leanc.backends.cbmc.preprocess import PREPROCESS_FLAG, without_banner
 from leanc.backends.cbmc.program_inputs import WITH_DEFINE, preprocessed_harness
 from leanc.backends.cbmc.silent_words import (
+    ATTRIBUTE_LINE_WINDOW,
     ATTRIBUTE_LIST_WINDOW,
     ATTRIBUTE_NAME_WORD,
     CBMC_DROPPED_WORDS,
@@ -75,6 +76,11 @@ SPLICED_ATTRIBUTE_NAME_IN_A_RAW_STRING = (
     "struct probe_s { long __aligned__; long tail; }; "
     'static const char *probe_a = R"(x" , *probe_b __attribute__((__alig\\\nned__)) = ")";\n'
 )
+HEAD_ON_A_PRAGMA_LINE = "long\n#pragma w_note __attribute__((\n__aligned__"
+FIELD_AFTER_A_PRAGMA_LINE = f"struct probe_s {{ {HEAD_ON_A_PRAGMA_LINE}; long tail; }};\nstruct probe_s probe_v;\n"
+TRIGRAPH_HIDDEN_ATTRIBUTE = (
+    "struct probe_s { long\n//??/\n__attribute__((\n__aligned__\n//??/\n))\n; long tail; };\nstruct probe_s probe_v;\n"
+)
 LIST_ENTRY = "unused, "
 ENTRIES_INSIDE_THE_WINDOW = ATTRIBUTE_LIST_WINDOW // len(LIST_ENTRY) - 1
 MANY_LINES = 20000
@@ -118,6 +124,7 @@ HEADER_DROPPED_FIELD = "long _cdecl"
 PLAIN_FIELD = "long wide"
 EDITABLE_FIELD_LINE = 4
 HEADER_FIELD_LINE = 6
+HEADER_PRAGMA_FIELD_LINE = 8
 KEYWORD_TYPEDEF = f"typedef size_t {STORAGE_WORD};\n"
 PLAIN_TYPEDEF = "typedef size_t tally_count;\n"
 ASM_TYPEDEF = "typedef size_t asm;\n"
@@ -226,6 +233,7 @@ def test_a_longer_or_shorter_identifier_is_not_a_listed_word(name):
         "typedef struct {\n  long long m __attribute__ ((__aligned__ (__alignof__ (long long))));\n} max_align;\n",
         "long v __attribute__((\n    __aligned__(8)\n));\n",
         "long a __attribute__((__aligned__(8))), b __attribute__((__aligned__(16)));\n",
+        "long v\n__attribute__((__aligned__(8)));\n",
     ],
 )
 def test_an_alignment_attribute_name_is_accepted(code):
@@ -251,6 +259,11 @@ def test_an_alignment_attribute_name_is_accepted(code):
         ("long (__aligned__);\n", ["__aligned__"]),
         ("long f(long a, long __aligned);\n", ["__aligned"]),
         (SPLICED_ATTRIBUTE_NAME_IN_A_RAW_STRING, ["__aligned__"]),
+        (FIELD_AFTER_A_PRAGMA_LINE, ["__aligned__"]),
+        ("struct s { long\n#pragma w_note __attribute__((unused,\n__aligned__; };\n", ["__aligned__"]),
+        ("struct s { long\n  #  pragma w_note __attribute__((\n__aligned__; };\n", ["__aligned__"]),
+        ("#pragma w_note __attribute__((__aligned__(8)))\n", ["__aligned__"]),
+        ("int a = '#'; long v __attribute__((__aligned__(8)));\n", ["__aligned__"]),
     ],
 )
 def test_an_alignment_word_outside_the_attribute_name_position_is_reported(code, words):
@@ -282,6 +295,25 @@ def test_an_attribute_name_is_accepted_only_within_the_list_window():
     beyond = f"long v __attribute__(({LIST_ENTRY * (ENTRIES_INSIDE_THE_WINDOW + 1)}__aligned__(8)));\n"
     assert _words(inside) == []
     assert _words(beyond) == ["__aligned__"]
+
+
+def _attribute_at_line_offset(offset: int) -> str:
+    return "x" * (offset - 1) + " __attribute__((__aligned__(8)));\n"
+
+
+def test_an_attribute_head_is_accepted_only_within_the_line_window():
+    assert _words(_attribute_at_line_offset(ATTRIBUTE_LINE_WINDOW - 1)) == []
+    assert _words(_attribute_at_line_offset(ATTRIBUTE_LINE_WINDOW)) == ["__aligned__"]
+    unmarked = silent_word_sites(_attribute_at_line_offset(ATTRIBUTE_LINE_WINDOW + 1))
+    assert [site.word for site in unmarked] == ["__aligned__"]
+
+
+def test_many_attributes_on_one_line_are_scanned_within_the_budget():
+    entries = ", ".join(f"a{index} __attribute__((__aligned__(8)))" for index in range(MANY_LINES))
+    started = time.perf_counter()
+    sites = _sites(f"long {entries};\n")
+    assert time.perf_counter() - started < SCAN_BUDGET_S
+    assert 0 < len(sites) < MANY_LINES and {site.word for site in sites} == {"__aligned__"}
 
 
 def test_many_refused_sites_are_scanned_within_the_budget():
@@ -399,13 +431,32 @@ def test_a_search_that_skipped_literals_would_miss_a_field_cbmc_drops(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_an_attribute_head_on_a_pragma_line_starts_no_attribute_for_clang_or_cbmc(tmp_path):
+    (tmp_path / "probe.c").write_text(FIELD_AFTER_A_PRAGMA_LINE + FIELD_KEPT_FOR_THE_COMPILER, encoding="utf-8")
+    assert run_tool([find_clang(), CLANG_BUILD_STANDARD, "-fsyntax-only", "probe.c"], tmp_path).returncode == 0
+    assert field_names(symbols(tmp_path, FIELD_AFTER_A_PRAGMA_LINE)) == ["tail"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_known_gap_a_trigraph_makes_clang_read_a_field_where_the_preprocessed_text_holds_an_attribute(tmp_path):
+    (tmp_path / "probe.c").write_text(TRIGRAPH_HIDDEN_ATTRIBUTE + FIELD_KEPT_FOR_THE_COMPILER, encoding="utf-8")
+    assert run_tool([find_clang(), CLANG_BUILD_STANDARD, "-fsyntax-only", "probe.c"], tmp_path).returncode == 0
+    (tmp_path / "unit.c").write_text(TRIGRAPH_HIDDEN_ATTRIBUTE, encoding="utf-8")
+    text = without_banner(run_tool([find_cbmc(), PREPROCESS_FLAG, "unit.c"], tmp_path).stdout)
+    assert text is not None and "??/" not in text
+    assert silent_word_sites(text) == []
+    assert field_names(symbols(tmp_path, text)) == ["tail"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 @pytest.mark.parametrize(
     ("fields", "file", "line", "word"),
     [
         ({"editable_field": DROPPED_FIELD}, EDITABLE, EDITABLE_FIELD_LINE, "__w64"),
         ({"header_field": HEADER_DROPPED_FIELD}, HEADER, HEADER_FIELD_LINE, "_cdecl"),
+        ({"header_field": HEAD_ON_A_PRAGMA_LINE}, HEADER, HEADER_PRAGMA_FIELD_LINE, "__aligned__"),
     ],
-    ids=["editable", "protected_header"],
+    ids=["editable", "protected_header", "protected_header_pragma_line"],
 )
 def test_a_dropped_field_is_an_error_before_any_verify_run(tmp_path, fields, file, line, word):
     result = run_cbmc(_frame_project(tmp_path, **fields))
@@ -416,7 +467,9 @@ def test_a_dropped_field_is_an_error_before_any_verify_run(tmp_path, fields, fil
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 @pytest.mark.parametrize(
-    "fields", [{"editable_field": DROPPED_FIELD}, {"header_field": HEADER_DROPPED_FIELD}], ids=["editable", "protected_header"]
+    "fields",
+    [{"editable_field": DROPPED_FIELD}, {"header_field": HEADER_DROPPED_FIELD}, {"header_field": HEAD_ON_A_PRAGMA_LINE}],
+    ids=["editable", "protected_header", "protected_header_pragma_line"],
 )
 def test_the_overflow_behind_a_dropped_field_passes_when_the_word_rule_is_off(tmp_path, monkeypatch, fields):
     _rule_off(monkeypatch)
