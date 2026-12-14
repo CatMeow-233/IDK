@@ -78,6 +78,16 @@ PRAGMA_MACRO_FIELD = (
     '#define W_NOTE _Pragma("w_note") long tail;\n'
     "struct probe_s { long head;\n#pragma redefine_extname w_a w_b w_c W_NOTE\n};\nstruct probe_s probe_v;\n"
 )
+PRAGMA_MACRO_OPEN_LIST = (
+    '#define W_NOTE _Pragma("w_note") __attribute__((unused,\n'
+    "struct probe_s { long head;\n#pragma redefine_extname w_a w_b w_c W_NOTE\nlong a, __aligned__;\n};\n"
+    "struct probe_s probe_v;\n"
+)
+THREE_FIELDS_FOR_THE_COMPILER = '_Static_assert(sizeof(struct probe_s) == 3 * sizeof(long), "three fields");\n'
+LAST_OF_TWO_ALIGNMENTS = "struct probe_s { char c; char v __attribute__((__aligned__(8), __aligned__(2))); };\n"
+LAST_OF_TWO_FOR_CBMC = (
+    'int main(void)\n{\n    __CPROVER_assert(sizeof(struct probe_s) == 4, "the last one for cbmc");\n    return 0;\n}\n'
+)
 FIELD_KEPT_FOR_THE_COMPILER = '_Static_assert(sizeof(struct probe_s) == 2 * sizeof(long), "the field is kept");\n'
 NO_TAIL_FOR_THE_COMPILER = '_Static_assert(sizeof(struct probe_s) == sizeof(long), "no second field");\n'
 WORD_NAMED_FILE = "__w64.c"
@@ -268,6 +278,23 @@ def test_known_gap_a_macro_in_a_pragma_line_puts_an_attribute_head_into_the_prep
     assert silent_word_sites(text) == []
     assert field_names(symbols(tmp_path, text)) == ["tail"]
     assert run_tool(["gcc", "-std=gnu17", "-fsyntax-only", "unit.c"], tmp_path).returncode != 0
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_known_gap_cbmc_takes_the_last_of_two_accepted_alignment_names_where_clang_takes_the_larger(tmp_path):
+    assert silent_word_sites(LAST_OF_TWO_ALIGNMENTS) == []
+    assert _compiles(tmp_path, LAST_OF_TWO_ALIGNMENTS + EXPRESSION_ALIGNED_FOR_THE_COMPILER)
+    (tmp_path / "member.c").write_text(LAST_OF_TWO_ALIGNMENTS + LAST_OF_TWO_FOR_CBMC, encoding="utf-8")
+    assert run_tool([find_cbmc(), "member.c"], tmp_path).returncode == CBMC_VERIFIED_EXIT
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_known_gap_an_open_attribute_list_from_a_pragma_macro_is_not_reported_and_cbmc_cannot_parse_it(tmp_path):
+    assert _compiles(tmp_path, PRAGMA_MACRO_OPEN_LIST + THREE_FIELDS_FOR_THE_COMPILER)
+    text = _cbmc_preprocessed(tmp_path, "unit.c", PRAGMA_MACRO_OPEN_LIST)
+    assert silent_word_sites(text) == []
+    assert run_tool(["gcc", "-std=gnu17", "-fsyntax-only", "unit.c"], tmp_path).returncode == 0
+    assert refused_by_cbmc(tmp_path, text)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
