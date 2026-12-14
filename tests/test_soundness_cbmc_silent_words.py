@@ -308,6 +308,15 @@ def test_a_site_without_an_origin_is_still_a_site_and_is_located_at_the_source()
     assert [(d.rule_id, d.location.file, d.location.line) for d in problem.diagnostics] == [(SILENT_WORD_RULE_ID, EDITABLE, None)]
 
 
+def test_a_word_spelled_several_times_on_one_line_is_one_reported_site():
+    text = EDITABLE_MARKER + 'm("__w64"), m("__w64"), m("__w64");\nlong _cdecl;\n'
+    assert len(silent_word_sites(text)) == 4
+    problem = silent_word_problem(WHAT, EDITABLE, text)
+    assert problem is not None
+    assert problem.summary == f"{WHAT} holds __w64 ({EDITABLE}:1), _cdecl ({EDITABLE}:2): {SILENT_WORD_IN_TEXT}"
+    assert [d.location.line for d in problem.diagnostics] == [1, 2]
+
+
 def test_text_without_a_listed_word_is_no_problem():
     assert silent_word_problem(WHAT, EDITABLE, EDITABLE_MARKER + SHAPES[FIELD].format(name=PLAIN_NAME)) is None
 

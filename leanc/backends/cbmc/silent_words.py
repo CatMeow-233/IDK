@@ -123,7 +123,7 @@ def _location(source: str, site: WordSite) -> Location:
 
 
 def silent_word_problem(what: str, source: str, text: str) -> ToolProblem | None:
-    sites = silent_word_sites(text)
+    sites = list(dict.fromkeys(silent_word_sites(text)))
     if not sites:
         return None
     located = [(_location(source, site), site.word) for site in sites]
