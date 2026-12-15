@@ -269,8 +269,9 @@ class _Unit:
         absent = sorted(BUILTIN_RECORD_TAGS - {record.tag for record in laid_out})
         if absent:
             return self.problem(
-                f"the record layout dump of {what} does not hold struct {absent[0]}, a record clang declares itself in every unit, "
-                "so the options that make clang list the records it completes did not take effect; no layout comparison is possible"
+                f"the record layout dump of {what} does not hold struct {absent[0]}, a record clang declares itself in every "
+                "x86-64 unit: the options that make clang list the records it completes did not take effect, or the unit is "
+                "compiled for another target (-m32, -m16) than the one CBMC models; no layout comparison is possible"
             )
         differences = census_differences(laid_out, direct.listed)
         if not differences:

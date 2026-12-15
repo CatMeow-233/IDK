@@ -8,6 +8,7 @@ from record_layout_support import (
     NO_COMPARISON,
     Shape,
     clang_compiles,
+    clang_index_is_outside_the_window,
     layout_error,
     layout_refusal,
     without_the_layout_step,
@@ -331,4 +332,19 @@ def test_a_record_the_program_defines_under_a_tag_clang_declares_itself_is_refus
 def test_the_census_does_not_count_a_record_under_a_tag_clang_declares_itself(tmp_path, needs_layout_tools, monkeypatch, tag):
     without_the_refusal_of_tags_clang_declares_itself(monkeypatch)
     res = run_cbmc(_record_inside_a_cast_under_the_tag_of_two_others(tag).project(tmp_path))
+    assert res.outcome is Outcome.PASS, res.summary
+
+
+THIRTY_TWO_BIT_TARGET = Shape("", "8 - sizeof(long)", flags=("-m32",))
+NO_RECORD_OF_THE_64_BIT_TARGET = "does not hold struct __va_list_tag"
+
+
+def test_a_unit_compiled_for_another_target_than_cbmc_models_is_refused(tmp_path, needs_layout_tools):
+    assert clang_index_is_outside_the_window(tmp_path, THIRTY_TWO_BIT_TARGET)
+    layout_refusal(run_cbmc(THIRTY_TWO_BIT_TARGET.project(tmp_path)), NO_RECORD_OF_THE_64_BIT_TARGET)
+
+
+def test_without_the_layout_step_cbmc_passes_the_index_of_the_other_target(tmp_path, needs_layout_tools, monkeypatch):
+    without_the_layout_step(monkeypatch)
+    res = run_cbmc(THIRTY_TWO_BIT_TARGET.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary

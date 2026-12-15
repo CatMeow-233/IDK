@@ -26,7 +26,7 @@ UNCHANGED = "-e 's#DW_TAG_nothing#DW_TAG_nothing#'"
 UNREADABLE_LINE = 7
 OWN_ENTRIES_LINES = 18
 REWRITTEN_LISTINGS = {
-    "nothing listed": ("cat > /dev/null", "does not hold struct __NSConstantString_tag, a record clang declares itself in every unit"),
+    "nothing listed": ("cat > /dev/null", "does not hold struct __NSConstantString_tag, a record clang declares itself in every x86-64 unit"),
     "last line missing": ("sed '$d'", "cannot be read: clang's record layout dump ends inside an entry"),
     "cut inside the second entry": ("head -n 12", "cannot be read: clang's record layout dump ends inside an entry"),
     "cut after the records clang declares itself": (f"head -n {OWN_ENTRIES_LINES}", "do not match one for one"),
