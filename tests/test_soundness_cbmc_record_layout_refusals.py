@@ -12,12 +12,15 @@ from record_layout_support import (
 )
 
 from leanc.backends.cbmc import record_layouts, run_cbmc
-from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, RECORD_LAYOUT_RULE_ID
+from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, LISTING_OBJECT_DIR, RECORD_LAYOUT_RULE_ID
+from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
 from leanc.foundation.status import Outcome
 from leanc.rules.line_control import LineControlNames
 
 PLAIN_RECORD = "struct w_frame { int a; char b; };\nstatic struct w_frame keep;"
 PLAIN_INDEX = "keep.b"
+DEBUG_COMPILES_PER_UNIT = 3
+LISTING_OPTION_PREFIX = "-fdump-record-layouts"
 UNCHANGED = "-e 's#DW_TAG_nothing#DW_TAG_nothing#'"
 UNREADABLE_LINE = 7
 REWRITTEN_DUMPS = {
@@ -115,9 +118,17 @@ def test_the_debug_options_follow_compile_flags(tmp_path, needs_layout_tools):
     res = run_cbmc(_project(tmp_path, flags=flags))
     assert res.outcome is Outcome.PASS, res.summary
     compiles = [i.argv for i in res.invocations if DEBUG_INFO_FLAGS[-1] in i.argv]
-    assert len(compiles) == 2
+    assert len(compiles) == DEBUG_COMPILES_PER_UNIT
     for argv in compiles:
         start = argv.index(DEBUG_INFO_FLAGS[0])
         assert tuple(argv[start : start + len(DEBUG_INFO_FLAGS)]) == DEBUG_INFO_FLAGS
         assert all(argv.index(flag) < start for flag in flags)
         assert not any(option.startswith(("-g", "-fdebug", "-fno-debug")) for option in argv[start + len(DEBUG_INFO_FLAGS) :])
+
+
+def test_only_the_record_listing_compile_carries_the_listing_options(tmp_path, needs_layout_tools):
+    res = run_cbmc(_project(tmp_path))
+    assert res.outcome is Outcome.PASS, res.summary
+    carrying = [i.argv for i in res.invocations if any(option.startswith(LISTING_OPTION_PREFIX) for option in i.argv)]
+    assert len(carrying) == 1
+    assert set(LAYOUT_DUMP_FLAGS) <= set(carrying[0]) and f"/layouts/{LISTING_OBJECT_DIR}/" in carrying[0][-1]

@@ -6,14 +6,17 @@ from record_layout_support import (
     cbmc_unit_records,
     clang_accepts,
     clang_dump,
+    clang_layout_dump,
     clang_unit_records,
     layout_assertions,
     named,
 )
 
 from leanc.backends.dwarf_records import DwarfDumpError, clang_records
+from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS, laid_out_records
 from leanc.rules.line_control import line_control_names
-from leanc.rules.record_layout import RecordSet, compare_layouts
+from leanc.rules.record_census import BUILTIN_RECORD_TAGS, ListedRecord, census_differences
+from leanc.rules.record_layout import RecordKind, RecordSet, compare_layouts
 
 SAMPLE = """
 struct plain { char c; int i; short s; long l; };
@@ -76,6 +79,8 @@ RECORD_ENTRY = (
 )
 MINIMAL_DUMP = UNIT_HEADER + UNIT_LINE + UNIT_ENTRY + RECORD_ENTRY
 ATOMIC_ENTRY = "\n0x00000030:   DW_TAG_atomic_type\n                DW_AT_type\t({target})\n"
+ATOMIC_OF_NOTHING = "\n0x00000030:   DW_TAG_atomic_type\n"
+ATOMIC_VECTOR = "typedef int w_vec __attribute__((vector_size(16)));\ntypedef _Atomic w_vec w_shared;\n"
 PLACES = (
     "struct w_fwd;\nstruct w_fwd *w_p;\nstruct\nw_fwd { int z; };\n"
     "struct w_outer { struct { int a; } in; struct { long b; } *far; struct { char c; } items[2]; };\nstruct w_outer w_o;\n"
@@ -248,11 +253,84 @@ def test_atomic_types_over_records_and_complex_numbers_are_listed(tmp_path, need
     assert clang_unit_records(tmp_path, SAMPLE).padded_atomics == ()
 
 
-@pytest.mark.parametrize("target, listed", [('0x00000020 "frame"', ("struct frame",)), ("0x00000030", None), ("0x00000044", None)])
-def test_an_atomic_type_is_followed_to_what_it_wraps(target, listed):
-    dump = MINIMAL_DUMP + ATOMIC_ENTRY.format(target=target)
-    if listed is None:
-        with pytest.raises(DwarfDumpError, match="DW_TAG_atomic_type cannot be read"):
-            clang_records(dump)
-    else:
-        assert clang_records(dump).padded_atomics == listed
+def test_an_atomic_type_is_followed_to_what_it_wraps():
+    assert clang_records(MINIMAL_DUMP + ATOMIC_ENTRY.format(target='0x00000020 "frame"')).padded_atomics == ("struct frame",)
+
+
+@pytest.mark.parametrize("target, reason", [("0x00000030", "a type chain that is too long"), ("0x00000044", "a type reference that names no entry")])
+def test_an_atomic_type_that_leads_nowhere_is_unreadable(target, reason):
+    with pytest.raises(DwarfDumpError, match="DW_TAG_atomic_type cannot be read") as unreadable:
+        clang_records(MINIMAL_DUMP + ATOMIC_ENTRY.format(target=target))
+    assert reason in str(unreadable.value)
+
+
+def test_an_atomic_type_of_nothing_or_of_a_vector_is_listed(tmp_path, needs_dwarfdump):
+    assert clang_records(MINIMAL_DUMP + ATOMIC_OF_NOTHING).padded_atomics == ("void",)
+    assert clang_unit_records(tmp_path, ATOMIC_VECTOR).padded_atomics == ("the type DW_TAG_array_type",)
+
+
+LISTED = (
+    "typedef struct { int a; } w_a, w_b;\nstruct w_t { int z; };\ntypedef const struct { int c; } w_c;\n"
+    "static const struct { int q; } w_tab[1];\nunion w_u { int i; char c; };\n"
+    "int w_f(const w_a *a, const w_b *b, const w_c *c, const struct w_t *t, const union w_u *u)\n"
+    "{ typedef struct { int v; } w_local; w_local v = {1}; return v.v + w_tab[0].q + a->a + b->a + c->c + t->z + u->i; }\n"
+)
+LISTED_RECORDS = {
+    ListedRecord(RecordKind.STRUCT, None, 1, frozenset({"w_a", "w_b"})),
+    ListedRecord(RecordKind.STRUCT, "w_t", 2),
+    ListedRecord(RecordKind.STRUCT, None, 3),
+    ListedRecord(RecordKind.STRUCT, None, 4),
+    ListedRecord(RecordKind.UNION, "w_u", 5),
+    ListedRecord(RecordKind.STRUCT, None, 7, frozenset({"w_local"})),
+}
+EXPRESSION_ONLY = "unsigned w_f(void) { return (unsigned)sizeof(struct w_in { int a; char b; }) + (unsigned)sizeof(struct { long q; }); }\n"
+NEVER_MEASURED = (
+    "void w_g(struct { char c; } *p);\nvoid *w_q = (struct { long q; } *)0;\nextern __typeof__(struct { int t; } *) w_e;\n"
+    "static int w_un(void) { struct w_loc { int a; char b; } v = {1, 2}; return v.a + v.b; }\n"
+)
+VARIADIC = (
+    "#include <stdarg.h>\nint w_sum(int n, ...) { va_list ap; int t = 0; va_start(ap, n); "
+    "while (n-- > 0) t += va_arg(ap, int); va_end(ap); return t; }\n"
+)
+
+
+def _declared(records) -> list:
+    return [record for record in records if record.tag not in BUILTIN_RECORD_TAGS]
+
+
+def test_each_record_is_listed_with_its_line_and_the_typedef_names_that_name_it_directly(tmp_path, needs_dwarfdump):
+    assert set(clang_unit_records(tmp_path, LISTED).listed) == LISTED_RECORDS
+
+
+@pytest.mark.parametrize("text", [SAMPLE, LISTED, PLACES, VARIADIC])
+def test_clang_lists_each_record_it_lays_out_when_none_is_declared_inside_an_expression(tmp_path, needs_dwarfdump, text):
+    laid_out = laid_out_records(clang_layout_dump(tmp_path, text))
+    listed = clang_unit_records(tmp_path, text).listed
+    assert len(_declared(laid_out)) == len(_declared(listed))
+    assert census_differences(laid_out, listed) == []
+
+
+def test_clang_lays_out_and_does_not_list_a_record_declared_inside_an_expression(tmp_path, needs_dwarfdump):
+    laid_out = laid_out_records(clang_layout_dump(tmp_path, EXPRESSION_ONLY))
+    assert [(record.tag, record.line) for record in _declared(laid_out)] == [("w_in", None), (None, 1)]
+    assert clang_unit_records(tmp_path, EXPRESSION_ONLY).listed == ()
+    assert len(census_differences(laid_out, ())) == len(_declared(laid_out))
+
+
+def test_the_layout_dump_holds_records_clang_completes_and_never_needs_a_layout_for(tmp_path, needs_dwarfdump):
+    laid_out = laid_out_records(clang_layout_dump(tmp_path, NEVER_MEASURED))
+    assert [(record.tag, record.line) for record in _declared(laid_out)] == [(None, 1), (None, 2), (None, 3), ("w_loc", None)]
+    assert clang_unit_records(tmp_path, NEVER_MEASURED).listed == ()
+    assert {record.tag for record in laid_out if record.tag in BUILTIN_RECORD_TAGS} == BUILTIN_RECORD_TAGS
+
+
+TRAILING_PACKED = "struct w_wire { char kind; int length; } __attribute__((packed));\nstruct w_wire w_v;\n"
+WIRE = "struct w_wire"
+PACKED_BITS = 40
+UNPACKED_BITS = 64
+
+
+def test_the_listing_options_lay_a_record_out_before_an_attribute_after_its_brace_applies(tmp_path, needs_dwarfdump):
+    measured = clang_unit_records(tmp_path, TRAILING_PACKED).tags[WIRE].size_bits
+    listing = clang_unit_records(tmp_path, TRAILING_PACKED, LAYOUT_DUMP_FLAGS).tags[WIRE].size_bits
+    assert (measured, listing) == (PACKED_BITS, UNPACKED_BITS)

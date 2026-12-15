@@ -7,10 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc import gate as gate_module
+from leanc.backends.cbmc import record_layouts as record_layouts_module
 from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, RECORD_LAYOUT_RULE_ID, RecordLayouts
 from leanc.backends.cbmc.symbol_records import cbmc_records
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
 from leanc.backends.dwarf_records import DEBUG_INFO_ARGS, ClangRecords, DwarfDumpError, clang_records
+from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.record_layout import BITS_PER_BYTE, Record, RecordSet
@@ -23,6 +25,7 @@ CLANG_STANDARD = "-std=c17"
 CBMC_STANDARD = "--c11"
 UNIT = "unit.c"
 OBJECT = "unit.o"
+PROGRAM = "unit"
 TOOL_TIMEOUT_S = 120
 HEADER_FILE = "include/w.h"
 SOURCE_FILE = "src/w.c"
@@ -49,6 +52,7 @@ DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editab
 NO_COMPARISON = "no layout comparison is possible"
 NO_VERDICT = "no verdict is possible"
 EXECUTABLE = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+INDEX_PRINTER = '\n#include <stdio.h>\nint main(void) {{ printf("%zu", (size_t)({index})); return 0; }}\n'
 EVERY_OBJECT = "*"
 PROBED_OBJECT = "*/layouts/probed/*"
 DUMP_REWRITER = (
@@ -111,6 +115,14 @@ def clang_dump(directory: Path, text: str, flags: tuple[str, ...] = ()) -> str:
     dump = _clang_dump(directory, text, flags)
     assert dump is not None, flags
     return dump
+
+
+def clang_layout_dump(directory: Path, text: str, flags: tuple[str, ...] = ()) -> str:
+    (directory / UNIT).write_text(text)
+    argv = [str(toolchain().clang), CLANG_STANDARD, *flags, *DEBUG_INFO_FLAGS, *LAYOUT_DUMP_FLAGS, "-c", UNIT, "-o", OBJECT]
+    compiled = _run(argv, directory)
+    assert compiled.returncode == 0, compiled.stderr
+    return compiled.stdout
 
 
 def clang_unit_records(directory: Path, text: str, flags: tuple[str, ...] = ()) -> ClangRecords:
@@ -211,6 +223,10 @@ def without_the_layout_step(monkeypatch) -> None:
     monkeypatch.setattr(gate_module, "check_record_layouts", lambda *_: RecordLayouts())
 
 
+def without_the_record_census(monkeypatch) -> None:
+    monkeypatch.setattr(record_layouts_module, "census_differences", lambda *_: [])
+
+
 def layout_error(res: StageResult, fragment: str) -> None:
     assert res.outcome is Outcome.ERROR, res.summary
     assert DISAGREEMENT in res.summary and NO_VERDICT in res.summary
@@ -235,3 +251,13 @@ def clang_compiles(tmp_path: Path, shape: Shape, check: str = "") -> bool:
 def clang_index_is_outside_the_window(tmp_path: Path, shape: Shape) -> bool:
     check = f'_Static_assert((size_t)({shape.index}) >= {WINDOW_LENGTH}, "outside the window");\n'
     return clang_compiles(tmp_path, shape, check)
+
+
+def clang_runs_the_index_outside_the_window(tmp_path: Path, shape: Shape) -> bool:
+    root = tmp_path / "native-run"
+    root.mkdir()
+    (root / "w.h").write_text(shape.header)
+    (root / UNIT).write_text(shape.source + INDEX_PRINTER.format(index=shape.index))
+    built = _run([str(toolchain().clang), CLANG_STANDARD, *shape.flags, UNIT, "-o", PROGRAM], root)
+    assert built.returncode == 0, built.stderr
+    return int(_run([str(root / PROGRAM)], root).stdout) >= WINDOW_LENGTH

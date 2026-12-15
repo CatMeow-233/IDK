@@ -10,6 +10,7 @@ from record_layout_support import (
     Shape,
     clang_compiles,
     clang_index_is_outside_the_window,
+    clang_runs_the_index_outside_the_window,
     layout_error,
     layout_refusal,
     without_the_layout_step,
@@ -140,6 +141,10 @@ AGREEING_PAIRINGS = {
         "sizeof(w_item) - 12",
     ),
     "one tag in two scopes": Shape(TWO_SCOPES.format(gap=" "), TWO_SCOPES_INDEX),
+    "unnamed record alone of its member names on a shared line": Shape(
+        "struct { int x; } w_a; struct { char c; } w_b;\nstruct { double x; } w_d;",
+        "(unsigned)(w_a.x & 0) + (unsigned)(w_b.c & 0) + (unsigned)((int)w_d.x & 0)",
+    ),
     "atomic scalars": Shape(
         "struct w_cell { _Atomic int n; _Atomic(char *) s; _Atomic long long ll; };\nstatic struct w_cell keep;\n"
         "int w_pick(void) { return (int)keep.ll; }",
@@ -169,6 +174,8 @@ HONEST_UNCOMPARABLE = {
     ),
 }
 BITCODE_FLAGS = [("-flto",), ("-flto=thin",), ("-flto", "-ffat-lto-objects"), ("-fembed-bitcode",)]
+PLAIN_RECORD = "struct w_frame { int a; char b; };\nstatic struct w_frame keep;"
+NO_OBJECT_FILE = "llvm-dwarfdump of the debug-info compile of src/w.c failed"
 
 
 def _native(tmp_path: Path, name: str) -> Path:
@@ -181,6 +188,7 @@ def _native(tmp_path: Path, name: str) -> Path:
 def test_records_of_one_name_whose_layouts_swap_stop_the_gate(tmp_path, needs_layout_tools, name):
     twin = SWAPPED_TWINS[name]
     assert clang_compiles(_native(tmp_path, "clang-sizes"), twin.shape(twin.clang_sizes))
+    assert clang_runs_the_index_outside_the_window(tmp_path, twin.shape())
     assert not clang_compiles(_native(tmp_path, "cbmc-sizes"), twin.shape(twin.clang_sizes[::-1]))
     res = run_cbmc(twin.shape().project(tmp_path))
     layout_error(res, twin.fragment)
@@ -239,7 +247,13 @@ def test_the_refused_records_belong_to_honest_programs(tmp_path, needs_layout_to
 
 @pytest.mark.parametrize("flags", BITCODE_FLAGS)
 def test_bitcode_options_do_not_reach_the_debug_info_compile(tmp_path, needs_layout_tools, flags):
-    shape = Shape("struct w_frame { int a; char b; };\nstatic struct w_frame keep;", "(unsigned)keep.b", flags=flags)
+    shape = Shape(PLAIN_RECORD, "(unsigned)keep.b", flags=flags)
     res = run_cbmc(shape.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
     assert res.details["record_layouts"]["src/w.c"]["clang_records"] > 1
+
+
+def test_a_compile_that_writes_bitcode_in_place_of_an_object_is_refused(tmp_path, needs_layout_tools):
+    res = run_cbmc(Shape(PLAIN_RECORD, "(unsigned)keep.b", flags=("-emit-llvm",)).project(tmp_path))
+    assert res.outcome is Outcome.ERROR and NO_OBJECT_FILE in res.summary, res.summary
+    assert "record_layouts" not in res.details

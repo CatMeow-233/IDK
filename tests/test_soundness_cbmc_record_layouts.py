@@ -136,8 +136,8 @@ DIVERGENT_TWINS = {
     ),
 }
 RECORDS_ONE_TOOL_LISTS = {
-    "unnamed record inside an expression": (
-        Shape("static unsigned w_width(void) { return (unsigned)sizeof(struct { int a; char b; }); }", "w_width() - 8"),
+    "record only the text CBMC analyses declares": (
+        Shape("#ifndef __clang__\nstruct w_only { int a; };\nstatic struct w_only w_keep;\nint w_pick(void) { return w_keep.a; }\n#endif"),
         ONLY_CBMC_LISTS,
     ),
     "unused static object of an unnamed record type": (Shape("static struct { int a; } w_unused;"), ONLY_CLANG_LISTS),

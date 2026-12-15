@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
+from leanc.rules.record_census import ListedRecord
 from leanc.rules.record_layout import BITS_PER_BYTE, Member, Record, RecordKind, record_label
 
 __all__ = [
@@ -80,6 +81,7 @@ class ClangRecords:
     unit_name: str | None
     objects: Mapping[str, str | None] = field(default_factory=dict)
     padded_atomics: tuple[str, ...] = ()
+    listed: tuple[ListedRecord, ...] = ()
 
     @property
     def has_unit(self) -> bool:
@@ -412,7 +414,24 @@ def clang_records(dump: str) -> ClangRecords:
         except _Unreadable as unreadable:
             raise DwarfDumpError(f"a file-scope {die.tag} cannot be read ({unreadable})") from unreadable
     name = _unit_string(unit, "DW_AT_name")
-    return ClangRecords(tuple(by_offset.values()), typedefs, tags, comp_dir, name, objects, _padded_atomics(reader, types))
+    listed = _listed(reader, types, by_offset)
+    return ClangRecords(tuple(by_offset.values()), typedefs, tags, comp_dir, name, objects, _padded_atomics(reader, types), listed)
+
+
+def _listed(reader: _Reader, types: _Types, by_offset: Mapping[int, Record]) -> tuple[ListedRecord, ...]:
+    names: dict[int, set[str]] = {}
+    for die in reader.dies.values():
+        if die.tag != TYPEDEF_TAG or "DW_AT_name" not in die.attributes:
+            continue
+        try:
+            target = types.target(die)
+            if target is not None and target.offset in by_offset:
+                names.setdefault(target.offset, set()).add(_string(die.attributes["DW_AT_name"]))
+        except _Unreadable as unreadable:
+            raise DwarfDumpError(f"a {TYPEDEF_TAG} cannot be read ({unreadable})") from unreadable
+    return tuple(
+        ListedRecord(record.kind, record.tag, record.line, frozenset(names.get(offset, ()))) for offset, record in by_offset.items()
+    )
 
 
 def _padded_atomics(reader: _Reader, types: _Types) -> tuple[str, ...]:

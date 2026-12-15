@@ -12,11 +12,13 @@ from leanc.backends.cbmc.symbol_records import cbmc_records
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
 from leanc.backends.clang import define_args, preprocess_argv, sandbox_visible_path
 from leanc.backends.dwarf_records import DEBUG_INFO_ARGS, ClangRecords, DwarfDumpError, clang_records
+from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS, LayoutDumpError, laid_out_records
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.line_control import line_control_names
 from leanc.rules.preprocessor import identifiers, origin_lines
+from leanc.rules.record_census import census_differences
 from leanc.rules.record_layout import (
     LayoutFinding,
     Record,
@@ -47,6 +49,7 @@ CBMC_UNIT_DIR = "cbmc"
 CLANG_UNIT_DIR = "clang"
 DIRECT_OBJECT_DIR = "direct"
 PROBED_OBJECT_DIR = "probed"
+LISTING_OBJECT_DIR = "listed"
 OBJECT_SUFFIX = ".o"
 DEBUG_INFO_FLAGS = (
     "-g",
@@ -73,6 +76,12 @@ PROBE_LEAD = "lead"
 PROBE_MEMBER = "member"
 PACK_RESET = "#pragma pack()"
 MAX_LISTED_FINDINGS = 3
+LISTING_RUN_ALONE_FAILS = (
+    "the debug-info compile of the same source succeeded, and this run adds only the options that make clang list every "
+    "record it completes; with them clang lays a record out at its closing brace, before an attribute written after the "
+    "brace applies, so a constant expression that depends on the size, the alignment or a member offset of such a record "
+    "(a _Static_assert on a packed record) can fail in this run alone; no layout comparison is possible"
+)
 PRINTABLE_FROM = 0x20
 CONSEQUENCE = (
     "so CBMC would check the program against other object sizes, member offsets or alignments than the compiled "
@@ -195,13 +204,22 @@ class _Unit:
             sandbox_visible_path(obj),
         ]
 
-    def compiled_records(self, input_args: tuple[str, ...], obj: Path, what: str, files: frozenset[str]) -> ClangRecords | ToolProblem:
+    def compiled(self, input_args: tuple[str, ...], obj: Path, what: str) -> ProcResult | ToolProblem:
         obj.unlink(missing_ok=True)
         compiled = self.run(CLANG_TOOL, self.compile_argv(input_args, obj), what)
         if isinstance(compiled, ToolProblem):
             return compiled
         if not obj.is_file():
             return self.problem(f"{what} wrote no object file")
+        return compiled
+
+    def compiled_records(self, input_args: tuple[str, ...], obj: Path, what: str, files: frozenset[str]) -> ClangRecords | ToolProblem:
+        compiled = self.compiled(input_args, obj, what)
+        if isinstance(compiled, ToolProblem):
+            return compiled
+        return self.listed_records(obj, what, files)
+
+    def listed_records(self, obj: Path, what: str, files: frozenset[str]) -> ClangRecords | ToolProblem:
         dump_what = f"{DWARFDUMP_NAME} of {what}"
         dumped = self.run(DWARFDUMP_NAME, [str(self.ctx.tools.dwarfdump), *DEBUG_INFO_ARGS, sandbox_visible_path(obj)], dump_what)
         if isinstance(dumped, ToolProblem):
@@ -229,6 +247,30 @@ class _Unit:
         if named != os.path.normpath(os.path.join(self.cwd, self.source)):
             return self.problem(f"{what} names its unit {records.unit_name}, not {self.source}")
         return records
+
+    def census_problem(self, direct: ClangRecords) -> ToolProblem | None:
+        what = f"the record-listing compile of {self.source}"
+        listing = self.compiled((*LAYOUT_DUMP_FLAGS, "-c", self.source), self.path(LISTING_OBJECT_DIR, OBJECT_SUFFIX), what)
+        if isinstance(listing, ToolProblem):
+            if listing.outcome is not Outcome.ERROR:
+                return listing
+            return self.problem(f"{listing.summary}; {LISTING_RUN_ALONE_FAILS}")
+        try:
+            laid_out = laid_out_records(listing.stdout)
+        except LayoutDumpError as unreadable:
+            return self.problem(f"the record layout dump of {what} cannot be read: {unreadable}")
+        differences = census_differences(laid_out, direct.listed)
+        if not differences:
+            return None
+        shown = "; ".join(differences[:MAX_LISTED_FINDINGS])
+        more = f" (+{len(differences) - MAX_LISTED_FINDINGS} more)" if len(differences) > MAX_LISTED_FINDINGS else ""
+        return self.problem(
+            f"the records clang completes in {what} and the records the debug information of {self.source} lists do not match one for "
+            f"one: {shown}{more}; clang writes no debug entry for a record declared inside an expression (sizeof, _Alignof, offsetof, "
+            "a cast, a compound literal), inside a parameter list or inside a function it does not emit (an unused static or inline "
+            "function), and lists records it makes itself (a block descriptor), so the records of clang and CBMC cannot be attributed "
+            "to each other; no layout comparison is possible"
+        )
 
     def clang_text(self) -> str | ToolProblem:
         what = f"clang -E of {self.source}"
@@ -414,6 +456,9 @@ class _Unit:
         direct = self.direct_records(files)
         if isinstance(direct, ToolProblem):
             return direct
+        unlisted = self.census_problem(direct)
+        if unlisted is not None:
+            return unlisted
         atomic = self.padded_atomic_problem(direct)
         if atomic is not None:
             return atomic

@@ -160,6 +160,12 @@ def test_records_sharing_a_tag_and_a_place_must_all_agree():
     assert "1 byte for CBMC, 8 bytes for clang" in found[0].detail
 
 
+def test_tagged_records_sharing_a_place_in_clang_alone_must_agree_with_every_candidate():
+    ours = [_narrow("twin", 7), _wide("twin", 9)]
+    assert _kinds(ours, [_narrow("twin", 7), _narrow("twin", 7), _wide("twin", 9)]) == [DIFFERENT, DIFFERENT]
+    assert _kinds(ours, [_narrow("twin", 7), _wide("twin", 9)]) == []
+
+
 def test_a_tagged_record_no_tool_places_alike_is_never_agreement():
     assert _kinds([_narrow("twin", 7), _wide("twin", 9)], [_narrow("twin", 7), _wide("twin", 10)]) == [DIFFERENT, ONLY_CBMC]
     found = _found([_narrow("twin", 7), _wide("twin", 9)], [_narrow("twin", 7), _wide("twin", 10)])
@@ -192,6 +198,21 @@ def test_an_unnamed_record_without_a_place_of_its_own_must_agree_with_every_cand
     assert _kinds(ours, [_narrow(None, 7), _wide(None, 12), _narrow(None, 9, embedded=True)]) == []
     other_names = _record(None, WIDE_BITS, _member("b", 0, WIDE_BITS), line=12)
     assert _kinds([_narrow(None, 7), other_names], [_narrow(None, 7), other_names, _narrow(None, 9)]) == []
+
+
+def test_an_unnamed_record_alone_of_its_member_names_at_its_place_is_compared_there():
+    other_names = _record(None, WIDE_BITS, _member("b", 0, WIDE_BITS), line=7)
+    ours = [_narrow(None, 7), other_names, _wide(None, 9)]
+    assert _kinds(ours, [_narrow(None, 7), other_names, _wide(None, 9)]) == []
+    found = _found(ours, [_wide(None, 7), other_names, _wide(None, 9)])
+    assert [(finding.kind, finding.record.line) for finding in found] == [(DIFFERENT, 7)]
+    assert "1 byte for CBMC, 8 bytes for clang" in found[0].detail and "CBMC keeps" not in found[0].detail
+
+
+def test_member_records_sharing_a_line_that_cbmc_keeps_once_agree():
+    ours = [_narrow(None, 7), _wide(None, 12)]
+    assert _kinds(ours, [_narrow(None, 7, embedded=True), _wide(None, 7, embedded=True), _wide(None, 12)]) == []
+    assert _kinds(ours, [_narrow(None, 7, embedded=True), _wide(None, 7), _wide(None, 12)]) == [DIFFERENT]
 
 
 def test_a_typedef_name_both_tools_list_says_which_record_an_unnamed_one_is():
