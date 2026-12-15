@@ -36,14 +36,23 @@ LABELS = {
     "w_point": TYPEDEF_NAMED,
     "max_align_t": LaidOutRecord("max_align_t"),
 }
+IRGEN_END = "]>\n"
+BIT_FIELD_ENTRY = IRGEN_ENTRY[: -len(IRGEN_END)] + "    <CGBitFieldInfo Offset:0 Size:3 IsSigned:1 StorageSize:8 StorageOffset:0>\n" + IRGEN_END
+OPEN_ENTRY = "\n" + AST_HEADER + "\nType: struct s\n\nLayout: <ASTRecordLayout\n"
 UNREADABLE_DUMPS = {
     "text before the first entry": "warning: something\n" + ENTRY.format(label="struct s"),
+    "text after an entry": ENTRY.format(label="struct s") + "  Size:64\n",
     "entry without a record name": "\n" + AST_HEADER + "\n\n" + LAYOUT,
     "entry cut after its header": ENTRY.format(label="struct s") + "\n" + AST_HEADER,
+    "entry cut after its record name": ENTRY.format(label="struct s") + "\n" + AST_HEADER + "\nType: struct t\n",
+    "entry cut inside its layout lines": ENTRY.format(label="struct s") + OPEN_ENTRY + "  Size:64\n  DataSize:64\n  Alignment:32\n",
+    "code generation entry cut before its end": ENTRY.format(label="struct s") + IRGEN_ENTRY[: -len(IRGEN_END)],
     "label of another shape": ENTRY.format(label="struct s t"),
     "class label": ENTRY.format(label="class s"),
-    "layout line of another shape": ENTRY.format(label="struct s") + "  VBaseOffsets: []>\n",
+    "layout line of another shape": OPEN_ENTRY + "  VBaseOffsets: []>\n",
     "header inside an entry": "\n" + AST_HEADER + "\n" + AST_HEADER + "\nType: struct s\n",
+    "header inside the layout lines of an entry": OPEN_ENTRY + ENTRY.format(label="struct forged"),
+    "header inside a code generation entry": IRGEN_ENTRY[: -len(IRGEN_END)] + ENTRY.format(label="struct forged") + IRGEN_END,
 }
 
 
@@ -66,9 +75,8 @@ def test_a_compile_that_lays_out_nothing_gives_no_records():
     assert laid_out_records("\n\n") == ()
 
 
-def test_a_header_line_inside_a_code_generation_entry_starts_an_entry():
-    forged = IRGEN_ENTRY + AST_HEADER + "\nType: struct forged\n" + IRGEN_HEADER + "\nanything\n"
-    assert laid_out_records(forged) == (LaidOutRecord("struct forged", STRUCT, "forged"),)
+def test_the_bit_field_lines_of_a_code_generation_entry_are_skipped():
+    assert laid_out_records(ENTRY.format(label="struct s") + BIT_FIELD_ENTRY + ENTRY.format(label="w_point")) == (TAGGED, TYPEDEF_NAMED)
 
 
 @pytest.mark.parametrize("name", UNREADABLE_DUMPS)

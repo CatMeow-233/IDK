@@ -21,7 +21,9 @@ _NAME = r"[^\s:()]+"
 _TAGGED_RE = re.compile(rf"^(?P<kind>struct|union) (?P<tag>{_NAME})$")
 _PLACED_RE = re.compile(r"^(?P<kind>struct|union) (?:.*::)?\((?:unnamed|anonymous) at .+:(?P<line>[0-9]+):[0-9]+\)$")
 _TYPEDEF_NAMED_RE = re.compile(rf"^{_NAME}$")
-_LAYOUT_LINE_RE = re.compile(r"^(?:Layout: <ASTRecordLayout|  (?:Size|DataSize|Alignment):[0-9]+|  FieldOffsets: \[[0-9, ]*\]>)?$")
+IRGEN_END = "]>"
+_LAYOUT_LINE_RE = re.compile(r"^(?:Layout: <ASTRecordLayout|  (?:Size|DataSize|Alignment):[0-9]+)?$")
+_LAYOUT_END_RE = re.compile(r"^  FieldOffsets: \[[0-9, ]*\]>$")
 
 
 class LayoutDumpError(ValueError):
@@ -53,6 +55,26 @@ def _laid_out(number: int, line: str) -> LaidOutRecord:
     raise LayoutDumpError(f"line {number} of clang's record layout dump names a record in an unknown way ({label[:MAX_SHOWN_LABEL]})")
 
 
+def _unknown_shape(number: int) -> LayoutDumpError:
+    return LayoutDumpError(f"line {number} of clang's record layout dump has an unknown shape")
+
+
+def _after_layout_line(number: int, line: str) -> _Section:
+    if _LAYOUT_END_RE.match(line) is not None:
+        return _Section.OUTSIDE
+    if _LAYOUT_LINE_RE.match(line) is None:
+        raise _unknown_shape(number)
+    return _Section.LAYOUT
+
+
+def _after_irgen_line(number: int, line: str) -> _Section:
+    if line == IRGEN_END:
+        return _Section.OUTSIDE
+    if line in _SECTION_AFTER:
+        raise LayoutDumpError(f"line {number} of clang's record layout dump starts an entry inside another")
+    return _Section.IRGEN
+
+
 def laid_out_records(text: str) -> tuple[LaidOutRecord, ...]:
     records: list[LaidOutRecord] = []
     section = _Section.OUTSIDE
@@ -60,14 +82,14 @@ def laid_out_records(text: str) -> tuple[LaidOutRecord, ...]:
         if section is _Section.TYPE:
             records.append(_laid_out(number, line))
             section = _Section.LAYOUT
+        elif section is _Section.LAYOUT:
+            section = _after_layout_line(number, line)
+        elif section is _Section.IRGEN:
+            section = _after_irgen_line(number, line)
         elif line in _SECTION_AFTER:
             section = _SECTION_AFTER[line]
-        elif section is _Section.IRGEN:
-            continue
-        elif section is _Section.LAYOUT and _LAYOUT_LINE_RE.match(line) is not None:
-            continue
         elif line:
-            raise LayoutDumpError(f"line {number} of clang's record layout dump has an unknown shape")
-    if section is _Section.TYPE:
+            raise _unknown_shape(number)
+    if section is not _Section.OUTSIDE:
         raise LayoutDumpError("clang's record layout dump ends inside an entry")
     return tuple(records)

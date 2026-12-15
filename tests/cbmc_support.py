@@ -5,14 +5,24 @@ import shutil
 import stat
 from pathlib import Path
 
+from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
+from leanc.rules.record_census import BUILTIN_RECORD_TAGS
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
 from leanc.toolchain.environment import Toolchain
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "cbmc"
+RECORD_LISTING_OPTION = LAYOUT_DUMP_FLAGS[-1]
+OWN_RECORD_ENTRY = (
+    "\n*** Dumping AST Record Layout\nType: struct {tag}\n\nLayout: <ASTRecordLayout\n"
+    "  Size:192\n  DataSize:192\n  Alignment:64\n  FieldOffsets: [0, 32, 64, 128]>\n"
+)
+OWN_RECORDS_LISTING = "".join(OWN_RECORD_ENTRY.format(tag=tag) for tag in sorted(BUILTIN_RECORD_TAGS))
 PASSTHROUGH_CLANG = (
-    '#!/bin/sh\nprev=\nfor a in "$@"; do case "$a" in */includes/*.txt) : > "$a";; esac; '
+    '#!/bin/sh\nprev=\nlisting=\nfor a in "$@"; do case "$a" in */includes/*.txt) : > "$a";; '
+    f'{RECORD_LISTING_OPTION}) listing=1;; esac; '
     '[ "$prev" = "-o" ] && : > "$a"; prev="$a"; last="$a"; done\n'
+    f"if [ -n \"$listing\" ]; then cat <<'LISTED'\n{OWN_RECORDS_LISTING}LISTED\nexit 0\nfi\n"
     'echo "# 1 \\"$last\\""\ncat "$last"\n'
 )
 FAKE_CLANG_VERSION = "clang version 18.1.3"

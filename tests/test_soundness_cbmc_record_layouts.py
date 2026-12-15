@@ -215,6 +215,9 @@ OPEN_GAPS = {
     "atomic record type inside an expression": Shape(
         "struct w_three { unsigned char a[3]; };", "sizeof(_Atomic struct w_three)"
     ),
+    "atomic record returned by a function the unit only declares": Shape(
+        "struct w_three { unsigned char a[3]; };\nstatic _Atomic struct w_three w_make(void);", "sizeof(w_make())"
+    ),
 }
 REFUSED_FLAGS = [
     "-fdebug-prefix-map=/x=/y",

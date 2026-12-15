@@ -59,6 +59,9 @@ DUMP_REWRITER = (
     '#!/bin/sh\nfor a in "$@"; do last="$a"; done\ncase "$last" in\n'
     '{only}) "{real}" "$@" | sed {expression};;\n*) exec "{real}" "$@";;\nesac\n'
 )
+LISTING_REWRITER = (
+    '#!/bin/sh\nfor a in "$@"; do [ "$a" = "{marker}" ] && {{ "{real}" "$@" | {rewriter}; exit 0; }}; done\nexec "{real}" "$@"\n'
+)
 COMPILER_WRITING_NO_DEBUG_OBJECT = '#!/bin/sh\nfor a in "$@"; do [ "$a" = "{marker}" ] && exit 0; done\nexec "{real}" "$@"\n'
 
 
@@ -193,6 +196,11 @@ def _executable(path: Path, text: str) -> str:
 def rewrite_dumps(ctx: BackendContext, expression: str, only: str = EVERY_OBJECT) -> None:
     script = DUMP_REWRITER.format(only=only, real=ctx.tools.dwarfdump, expression=expression)
     ctx.tools = dataclasses.replace(ctx.tools, dwarfdump=_executable(ctx.run_dir / "fake-llvm" / DWARFDUMP_NAME, script))
+
+
+def rewrite_record_listings(ctx: BackendContext, rewriter: str) -> None:
+    script = LISTING_REWRITER.format(marker=LAYOUT_DUMP_FLAGS[-1], real=ctx.tools.clang, rewriter=rewriter)
+    ctx.tools = dataclasses.replace(ctx.tools, clang=_executable(ctx.run_dir / "fake-clang" / "clang", script))
 
 
 def write_no_debug_objects(ctx: BackendContext) -> None:

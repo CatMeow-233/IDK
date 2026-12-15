@@ -266,6 +266,12 @@ class _Unit:
             laid_out = laid_out_records(listing.stdout)
         except LayoutDumpError as unreadable:
             return self.problem(f"the record layout dump of {what} cannot be read: {unreadable}")
+        absent = sorted(BUILTIN_RECORD_TAGS - {record.tag for record in laid_out})
+        if absent:
+            return self.problem(
+                f"the record layout dump of {what} does not hold struct {absent[0]}, a record clang declares itself in every unit, "
+                "so the options that make clang list the records it completes did not take effect; no layout comparison is possible"
+            )
         differences = census_differences(laid_out, direct.listed)
         if not differences:
             return None

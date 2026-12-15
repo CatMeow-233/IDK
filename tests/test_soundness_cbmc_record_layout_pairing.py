@@ -161,6 +161,14 @@ HONEST_REFUSALS = {
         Shape(TWO_SCOPES.format(gap="\n"), TWO_SCOPES_INDEX),
         "CBMC keeps 2 records under this name",
     ),
+    "unnamed records a macro expands on one line for types of different sizes": (
+        Shape(
+            "#define W_OPTIONS W_OPTION(w_level, int) W_OPTION(w_name, const char *) W_OPTION(w_flag, char)\n"
+            "#define W_OPTION(name, type) static struct { type value; int set; } name;\nW_OPTIONS\n#undef W_OPTION\n"
+            "int w_pick(void) { return w_level.value + w_level.set + w_name.set + w_flag.value; }"
+        ),
+        EVERY_CANDIDATE_MUST_AGREE,
+    ),
 }
 HONEST_UNCOMPARABLE = {
     "name with a dollar sign": (Shape("typedef int w$count;\nstatic w$count w_n;\nint w_pick(void) { return w_n; }"), NOT_A_PLAIN_NAME),

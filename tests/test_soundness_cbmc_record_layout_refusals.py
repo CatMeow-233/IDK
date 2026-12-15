@@ -7,6 +7,7 @@ from record_layout_support import (
     SOURCE_FILE,
     layout_project,
     rewrite_dumps,
+    rewrite_record_listings,
     tally_source,
     write_no_debug_objects,
 )
@@ -23,6 +24,13 @@ DEBUG_COMPILES_PER_UNIT = 3
 LISTING_OPTION_PREFIX = "-fdump-record-layouts"
 UNCHANGED = "-e 's#DW_TAG_nothing#DW_TAG_nothing#'"
 UNREADABLE_LINE = 7
+OWN_ENTRIES_LINES = 18
+REWRITTEN_LISTINGS = {
+    "nothing listed": ("cat > /dev/null", "does not hold struct __NSConstantString_tag, a record clang declares itself in every unit"),
+    "last line missing": ("sed '$d'", "cannot be read: clang's record layout dump ends inside an entry"),
+    "cut inside the second entry": ("head -n 12", "cannot be read: clang's record layout dump ends inside an entry"),
+    "cut after the records clang declares itself": (f"head -n {OWN_ENTRIES_LINES}", "do not match one for one"),
+}
 REWRITTEN_DUMPS = {
     "compilation directory outside the snapshot": (
         r"""-e 's#\(DW_AT_comp_dir[[:space:]]*\)("[^"]*")#\1("/elsewhere")#'""",
@@ -83,6 +91,21 @@ def test_debug_information_the_step_cannot_attribute_is_an_error(tmp_path, needs
     ctx = _project(tmp_path)
     rewrite_dumps(ctx, expression, only)
     _error(run_cbmc(ctx), fragment)
+
+
+@pytest.mark.parametrize("name", REWRITTEN_LISTINGS)
+def test_a_record_listing_that_is_not_whole_is_an_error(tmp_path, needs_layout_tools, name):
+    rewriter, fragment = REWRITTEN_LISTINGS[name]
+    ctx = _project(tmp_path)
+    rewrite_record_listings(ctx, rewriter)
+    _error(run_cbmc(ctx), fragment)
+
+
+def test_a_record_listing_passed_through_unchanged_is_accepted(tmp_path, needs_layout_tools):
+    ctx = _project(tmp_path)
+    rewrite_record_listings(ctx, "cat")
+    res = run_cbmc(ctx)
+    assert res.outcome is Outcome.PASS, res.summary
 
 
 def test_a_compile_that_writes_no_object_is_an_error(tmp_path, needs_layout_tools):
