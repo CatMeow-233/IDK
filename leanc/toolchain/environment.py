@@ -9,6 +9,7 @@ from leanc import __version__
 from leanc.foundation.models import EnvironmentInfo, ToolInfo
 from leanc.foundation.sandbox import Sandbox
 from leanc.toolchain.cxx import find_clangxx
+from leanc.toolchain.dwarfdump import DWARFDUMP_NAME, find_llvm_dwarfdump
 from leanc.toolchain.framac import find_framac
 from leanc.toolchain.lean import find_lean
 from leanc.toolchain.tools import find_cbmc, find_clang, tool_version
@@ -22,19 +23,25 @@ class Toolchain:
     cbmc_version: str | None
     clangxx: str | None = None
     clangxx_version: str | None = None
+    dwarfdump: str | None = None
+    dwarfdump_version: str | None = None
 
 
 def toolchain(preferred_compiler: str = "clang") -> Toolchain:
     clang = find_clang(preferred_compiler)
     cbmc = find_cbmc()
     clangxx = find_clangxx(clang)
+    clang_version = tool_version(clang) if clang else None
+    dwarfdump = find_llvm_dwarfdump(clang, clang_version)
     return Toolchain(
         clang=clang,
         cbmc=cbmc,
-        clang_version=tool_version(clang) if clang else None,
+        clang_version=clang_version,
         cbmc_version=tool_version(cbmc) if cbmc else None,
         clangxx=clangxx,
         clangxx_version=tool_version(clangxx) if clangxx else None,
+        dwarfdump=dwarfdump,
+        dwarfdump_version=tool_version(dwarfdump) if dwarfdump else None,
     )
 
 
@@ -62,6 +69,7 @@ def environment_info(sandbox: Sandbox, tc: Toolchain | None = None) -> Environme
         ToolInfo(name="clang", path=tc.clang, version=tc.clang_version, available=bool(tc.clang)),
         ToolInfo(name="cbmc", path=tc.cbmc, version=tc.cbmc_version, available=bool(tc.cbmc)),
         ToolInfo(name="clang++", path=tc.clangxx, version=tc.clangxx_version, available=bool(tc.clangxx)),
+        ToolInfo(name=DWARFDUMP_NAME, path=tc.dwarfdump, version=tc.dwarfdump_version, available=bool(tc.dwarfdump)),
         *_v2_tool_infos(),
     ]
     bw = shutil.which("bwrap")

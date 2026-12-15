@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import Enum
+
+__all__ = [
+    "BITS_PER_BYTE",
+    "LayoutFinding",
+    "LayoutFindingKind",
+    "Member",
+    "Record",
+    "RecordKind",
+    "RecordSet",
+    "compare_layouts",
+    "layout_difference",
+    "record_label",
+    "same_records",
+    "show_bits",
+]
+
+BITS_PER_BYTE = 8
+NOT_AN_ARRAY = -1
+IDENTITY_TAG = "tag"
+IDENTITY_PLACE = "place"
+MAX_LISTED_EXTENTS = 3
+UNNAMED_MEMBER = "<unnamed>"
+NO_EXTENTS = "none"
+UNNAMED_RECORD = "unnamed"
+
+
+class RecordKind(Enum):
+    STRUCT = "struct"
+    UNION = "union"
+
+
+def record_label(kind: RecordKind, tag: str | None) -> str:
+    return f"{kind.value} {tag}" if tag else f"{UNNAMED_RECORD} {kind.value}"
+
+
+@dataclass(frozen=True)
+class Member:
+    path: tuple[str, ...]
+    bit_offset: int
+    bit_size: int
+    bit_field: bool = False
+    element_bits: int | None = None
+    scalar: bool = True
+
+    @property
+    def extent(self) -> tuple[int, int, bool, int]:
+        return (self.bit_offset, self.bit_size, self.bit_field, NOT_AN_ARRAY if self.element_bits is None else self.element_bits)
+
+    @property
+    def span(self) -> tuple[int, int, bool]:
+        return (self.bit_offset, self.bit_size, self.bit_field)
+
+    @property
+    def named(self) -> bool:
+        return bool(self.path) and all(self.path)
+
+    def dotted(self) -> str:
+        return ".".join(part or UNNAMED_MEMBER for part in self.path) or UNNAMED_MEMBER
+
+
+@dataclass(frozen=True)
+class Record:
+    kind: RecordKind
+    tag: str | None
+    file: str | None
+    line: int | None
+    size_bits: int | None
+    members: tuple[Member, ...]
+    label: str
+    problem: str | None = None
+
+    @property
+    def identity(self) -> tuple:
+        if self.tag is not None:
+            return (self.kind, IDENTITY_TAG, self.tag)
+        return (self.kind, IDENTITY_PLACE, self.file, self.line)
+
+    def where(self) -> str:
+        return f"{self.file}:{self.line}" if self.file else "no location"
+
+    def extents(self) -> list[tuple[int, int, bool, int]]:
+        return sorted(member.extent for member in self.members if member.scalar)
+
+    def spans(self) -> dict[tuple[str, ...], frozenset[tuple[int, int, bool]]]:
+        found: dict[tuple[str, ...], set[tuple[int, int, bool]]] = {}
+        for member in self.members:
+            if member.named:
+                found.setdefault(member.path, set()).add(member.span)
+        return {path: frozenset(spans) for path, spans in found.items()}
+
+    def direct_names(self) -> frozenset[str]:
+        return frozenset(member.path[0] for member in self.members if member.named)
+
+
+@dataclass(frozen=True)
+class RecordSet:
+    records: tuple[Record, ...]
+    typedefs: Mapping[str, Record] = field(default_factory=dict)
+
+
+class LayoutFindingKind(Enum):
+    DIFFERENT = "different"
+    UNREADABLE = "unreadable"
+    ONLY_CBMC = "only-cbmc"
+    ONLY_CLANG = "only-clang"
+
+
+@dataclass(frozen=True)
+class LayoutFinding:
+    kind: LayoutFindingKind
+    record: Record
+    detail: str
+    typedef: str | None = None
+
+
+def show_bits(bits: int | None) -> str:
+    if bits is None:
+        return "an unknown size"
+    if bits % BITS_PER_BYTE:
+        return f"{bits} bits"
+    return "1 byte" if bits == BITS_PER_BYTE else f"{bits // BITS_PER_BYTE} bytes"
+
+
+def _show_spans(spans: frozenset[tuple[int, int, bool]]) -> str:
+    return ", ".join(f"offset {show_bits(offset)} size {show_bits(size)}" for offset, size, _ in sorted(spans))
+
+
+def _named_extents(record: Record, extents: Sequence[tuple[int, int, bool, int]]) -> str:
+    shown = []
+    for extent in extents[:MAX_LISTED_EXTENTS]:
+        owner = next((member for member in record.members if member.scalar and member.extent == extent), None)
+        name = owner.dotted() if owner is not None else UNNAMED_MEMBER
+        shown.append(f"{name} at offset {show_bits(extent[0])} size {show_bits(extent[1])}")
+    return ", ".join(shown) or NO_EXTENTS
+
+
+def _name_difference(cbmc: Record, clang: Record) -> str | None:
+    ours, theirs = cbmc.direct_names(), clang.direct_names()
+    if ours == theirs:
+        return None
+    only_cbmc = ", ".join(sorted(ours - theirs)) or NO_EXTENTS
+    only_clang = ", ".join(sorted(theirs - ours)) or NO_EXTENTS
+    return f"member names differ (only CBMC: {only_cbmc}; only clang: {only_clang})"
+
+
+def layout_difference(cbmc: Record, clang: Record, *, strict_names: bool) -> str | None:
+    if cbmc.kind is not clang.kind:
+        return f"a {cbmc.kind.value} for CBMC, a {clang.kind.value} for clang"
+    if cbmc.size_bits != clang.size_bits:
+        return f"{show_bits(cbmc.size_bits)} for CBMC, {show_bits(clang.size_bits)} for clang"
+    ours, theirs = cbmc.spans(), clang.spans()
+    for path in sorted(set(ours) & set(theirs)):
+        if ours[path] != theirs[path]:
+            return f"member {'.'.join(path)} at {_show_spans(ours[path])} for CBMC, at {_show_spans(theirs[path])} for clang"
+    left, right = cbmc.extents(), clang.extents()
+    if left != right:
+        only_cbmc = [extent for extent in left if extent not in right]
+        only_clang = [extent for extent in right if extent not in left]
+        return f"members differ (only CBMC: {_named_extents(cbmc, only_cbmc)}; only clang: {_named_extents(clang, only_clang)})"
+    return _name_difference(cbmc, clang) if strict_names else None
+
+
+def _grouped(records: Sequence[Record]) -> dict[tuple, list[Record]]:
+    grouped: dict[tuple, list[Record]] = {}
+    for record in records:
+        grouped.setdefault(record.identity, []).append(record)
+    return grouped
+
+
+def same_records(left: Sequence[Record], right: Sequence[Record]) -> Record | None:
+    theirs = _grouped(right)
+    for identity, records in _grouped(left).items():
+        candidates = list(theirs.pop(identity, []))
+        for record in records:
+            twin = next((c for c in candidates if _identical(record, c)), None)
+            if twin is None:
+                return record
+            candidates.remove(twin)
+        if candidates:
+            return candidates[0]
+    return next((records[0] for records in theirs.values()), None)
+
+
+def _identical(left: Record, right: Record) -> bool:
+    return (
+        left.problem is None
+        and right.problem is None
+        and left.kind is right.kind
+        and left.size_bits == right.size_bits
+        and sorted(left.members, key=_member_order) == sorted(right.members, key=_member_order)
+    )
+
+
+def _member_order(member: Member) -> tuple:
+    return (member.path, member.extent, member.scalar)
+
+
+@dataclass
+class _Comparison:
+    is_project: Callable[[Record], bool]
+    findings: list[LayoutFinding] = field(default_factory=list)
+
+    def add(self, kind: LayoutFindingKind, record: Record, detail: str, typedef: str | None = None) -> None:
+        self.findings.append(LayoutFinding(kind, record, detail, typedef))
+
+    def identity(self, ours: list[Record], theirs: list[Record]) -> None:
+        project = any(self.is_project(record) for record in (*ours, *theirs))
+        candidates = list(theirs)
+        for record in ours:
+            if record.problem is not None:
+                self.add(LayoutFindingKind.UNREADABLE, record, f"CBMC's type cannot be read ({record.problem})")
+                del candidates[:1]
+            elif not theirs:
+                if project:
+                    self.add(LayoutFindingKind.ONLY_CBMC, record, "clang's debug info has no such record")
+            elif not candidates:
+                self.add(LayoutFindingKind.ONLY_CBMC, record, "CBMC keeps more records under this name than clang's debug info")
+            else:
+                self.pair(record, candidates, project)
+        if project:
+            for record in candidates:
+                self.add(LayoutFindingKind.ONLY_CLANG, record, "CBMC's symbol table has no such record")
+
+    def pair(self, record: Record, candidates: list[Record], project: bool) -> None:
+        unreadable = next((c for c in candidates if c.problem is not None), None)
+        if unreadable is not None:
+            self.add(LayoutFindingKind.UNREADABLE, record, f"clang's debug info cannot be read ({unreadable.problem})")
+            candidates.remove(unreadable)
+            return
+        twin = next((c for c in candidates if layout_difference(record, c, strict_names=project) is None), None)
+        if twin is None:
+            twin = candidates[0]
+            self.add(LayoutFindingKind.DIFFERENT, record, str(layout_difference(record, twin, strict_names=project)))
+        candidates.remove(twin)
+
+    def typedef(self, name: str, ours: Record, theirs: Record) -> None:
+        problem = ours.problem or theirs.problem
+        if problem is not None:
+            self.add(LayoutFindingKind.UNREADABLE, ours, f"the type cannot be read ({problem})", name)
+            return
+        difference = layout_difference(ours, theirs, strict_names=False)
+        if difference is not None:
+            self.add(LayoutFindingKind.DIFFERENT, ours, difference, name)
+
+
+def compare_layouts(cbmc: RecordSet, clang: RecordSet, is_project: Callable[[Record], bool]) -> list[LayoutFinding]:
+    comparison = _Comparison(is_project)
+    theirs = _grouped(clang.records)
+    for identity, records in _grouped(cbmc.records).items():
+        comparison.identity(records, theirs.pop(identity, []))
+    for records in theirs.values():
+        comparison.identity([], records)
+    reported = {id(finding.record) for finding in comparison.findings}
+    for name in sorted(set(cbmc.typedefs) & set(clang.typedefs)):
+        if id(cbmc.typedefs[name]) not in reported:
+            comparison.typedef(name, cbmc.typedefs[name], clang.typedefs[name])
+    return comparison.findings

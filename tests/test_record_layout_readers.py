@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+import pytest
+from record_layout_support import (
+    cbmc_accepts,
+    cbmc_unit_records,
+    clang_accepts,
+    clang_dump,
+    clang_unit_records,
+    layout_assertions,
+    named,
+)
+
+from leanc.backends.dwarf_records import DwarfDumpError, clang_records
+from leanc.rules.line_control import line_control_names
+from leanc.rules.record_layout import RecordSet, compare_layouts
+
+SAMPLE = """
+struct plain { char c; int i; short s; long l; };
+struct nested { struct plain p; char tail; };
+union overlay { int i; char c[6]; double d; };
+struct with_union { char lead; union overlay u; };
+struct arrays { char a[3]; int grid[2][3]; struct plain items[2]; };
+struct pointers { void *p; int (*f)(void); char **pp; };
+struct bits { unsigned a : 3; unsigned b : 13; unsigned : 0; unsigned c : 1; int d; };
+struct packed_one { char c; int i; } __attribute__((packed));
+struct aligned_const { char c; } __attribute__((aligned(16)));
+struct flex { int n; char data[]; };
+struct anon_members { int head; struct { short x; short y; }; union { int i; float f; }; };
+struct floats { float f; double d; _Bool b; };
+enum color { RED, GREEN };
+struct with_enum { enum color c; char after; };
+typedef struct { int a; char b; } typedef_only_t;
+struct uses {
+    struct plain a; struct nested b; union overlay c; struct with_union d; struct arrays e; struct pointers f;
+    struct bits g; struct packed_one h; struct aligned_const i; struct anon_members k; struct floats l;
+    struct with_enum m; typedef_only_t n;
+};
+struct uses anchor;
+struct flex *flex_anchor;
+int main(void) { return (int)sizeof(anchor) + (int)sizeof(*flex_anchor); }
+"""
+SAMPLE_TAGS = (
+    "plain", "nested", "overlay", "with_union", "arrays", "pointers", "bits", "packed_one", "aligned_const", "flex",
+    "anon_members", "floats", "with_enum", "uses",
+)
+BIT_FIELD_MEMBERS = [(("a",), 0, 3, True), (("b",), 3, 13, True), (("c",), 32, 1, True), (("d",), 64, 32, False)]
+STATIC_ASSERTION_FAILED_EXIT = 6
+EMPTY_UNIT = "int only_a_prototype(int);\n"
+TYPE_NAMES = (
+    "typedef void w_fn(void);\ntypedef int w_open[];\ntypedef void w_void;\ntypedef struct w_forward w_forward_t;\n"
+    "typedef int (*w_callback)(int);\ntypedef const unsigned long w_fixed;\ntypedef _Atomic int w_shared;\n"
+    "typedef long double w_real;\ntypedef int w_none[0];\ntypedef double w_grid[2][3];\ntypedef __int128 w_wide;\n"
+    "enum w_color { W_RED, W_GREEN };\ntypedef enum { W_ON, W_OFF } w_small;\ntypedef struct { int a; } w_record_t;\n"
+    "typedef w_record_t w_rows[3];\ntypedef w_open *w_open_p;\nenum w_later;\n"
+    "int main(void) { void local(void); { typedef int w_inner; enum w_block { W_X }; return (int)sizeof(w_inner); } }\n"
+)
+HOSTILE_NAMES = (
+    'int hostile __asm__("a\\nb\\t\\"c\\\\\\\\  DW_AT_byte_size\\t(0x40)");\n'
+    '#line 3 "odd \\"na\\\\me\\"\\n              DW_AT_declaration\\t(true).h"\n'
+    "struct in_odd { int a; };\nstruct in_odd v;\n"
+)
+QUOTED_NAME = '#line 3 "odd \\"q\\" \\\\ name.h"\nstruct in_quoted { int a; };\nstruct in_quoted v;\n'
+UNIT_HEADER = "unit.o:\tfile format elf64-x86-64\n\n.debug_info contents:\n"
+UNIT_LINE = (
+    "0x00000000: Compile Unit: length = 0x00000020, format = DWARF32, version = 0x0005, unit_type = DW_UT_compile, "
+    "abbr_offset = 0x0000, addr_size = 0x08 (next unit at 0x00000024)\n\n"
+)
+UNIT_ENTRY = '0x0000000c: DW_TAG_compile_unit\n              DW_AT_name\t("unit.c")\n              DW_AT_comp_dir\t("/work")\n'
+RECORD_ENTRY = (
+    "\n0x00000020:   DW_TAG_structure_type\n"
+    '                DW_AT_name\t("frame")\n'
+    "                DW_AT_byte_size\t(0x04)\n"
+    '                DW_AT_decl_file\t("/work/unit.c")\n'
+    "                DW_AT_decl_line\t(3)\n"
+)
+MINIMAL_DUMP = UNIT_HEADER + UNIT_LINE + UNIT_ENTRY + RECORD_ENTRY
+
+def _tagged(records) -> list:
+    return [named(records, tag) for tag in SAMPLE_TAGS]
+
+
+def test_the_debug_info_reader_gives_the_sizes_and_offsets_clang_compiles(tmp_path, needs_dwarfdump):
+    records = _tagged(clang_unit_records(tmp_path, SAMPLE).records)
+    lines = [line for record in records for line in layout_assertions(record)]
+    accepted = clang_accepts(tmp_path, SAMPLE + "\n".join(lines) + "\n")
+    assert accepted.returncode == 0, accepted.stderr
+    wrong = lines[0].replace("== ", "== 1 + ")
+    assert clang_accepts(tmp_path, SAMPLE + wrong + "\n").returncode != 0
+
+
+def test_the_symbol_table_reader_gives_the_sizes_and_offsets_cbmc_analyses(tmp_path, needs_cbmc):
+    records = _tagged(cbmc_unit_records(tmp_path, SAMPLE).records)
+    lines = [line for record in records for line in layout_assertions(record)]
+    accepted = cbmc_accepts(tmp_path, SAMPLE + "\n".join(lines) + "\n")
+    assert accepted.returncode == 0, accepted.stdout[-2000:]
+    wrong = lines[0].replace("== ", "== 1 + ")
+    assert cbmc_accepts(tmp_path, SAMPLE + wrong + "\n").returncode == STATIC_ASSERTION_FAILED_EXIT
+
+
+def test_both_readers_describe_every_sample_record_the_same_way(tmp_path, needs_dwarfdump, needs_cbmc):
+    clang = clang_unit_records(tmp_path, SAMPLE)
+    cbmc = cbmc_unit_records(tmp_path, SAMPLE)
+    assert len(clang.records) == len(cbmc.records) > len(SAMPLE_TAGS)
+    assert compare_layouts(cbmc, RecordSet(clang.records, clang.typedefs), lambda record: True) == []
+    assert set(clang.typedefs) == set(cbmc.typedefs) == {"typedef_only_t"}
+    assert set(clang.tags) == {f"{record.kind.value} {record.tag}" for record in _tagged(clang.records)}
+
+
+def test_file_scope_names_of_complete_object_types_are_listed_for_probing(tmp_path, needs_dwarfdump):
+    records = clang_unit_records(tmp_path, TYPE_NAMES)
+    assert set(records.objects) == {
+        "w_callback", "w_fixed", "w_shared", "w_real", "w_none", "w_grid", "w_wide", "enum w_color", "w_small", "w_rows",
+        "w_open_p",
+    }
+    assert set(records.typedefs) == {"w_record_t"}
+    assert {file for file in records.objects.values()} == {str(tmp_path / "unit.c")}
+
+
+def test_bit_fields_keep_their_bit_offsets_in_both_readers(tmp_path, needs_dwarfdump, needs_cbmc):
+    for records in (clang_unit_records(tmp_path, SAMPLE).records, cbmc_unit_records(tmp_path, SAMPLE).records):
+        members = named(records, "bits").members
+        assert [(member.path, member.bit_offset, member.bit_size, member.bit_field) for member in members] == BIT_FIELD_MEMBERS
+
+
+def test_a_unit_without_debug_info_is_an_empty_record_set(tmp_path, needs_dwarfdump):
+    records = clang_unit_records(tmp_path, EMPTY_UNIT)
+    assert not records.has_unit and records.records == () and not records.typedefs and not records.tags
+
+
+def test_a_file_name_with_a_line_break_forges_the_dump_and_is_refused_by_the_line_control_check(tmp_path, needs_dwarfdump):
+    dump = clang_dump(tmp_path, HOSTILE_NAMES)
+    assert '("a\\nb\\t\\"c\\\\\\\\  DW_AT_byte_size\\t(0x40)")' in dump
+    assert "\n              DW_AT_declaration\t(true).h" in dump
+    assert [record.tag for record in clang_records(dump).records] == []
+    assert [record.tag for record in clang_records(clang_dump(tmp_path, HOSTILE_NAMES.replace("\\n", " "))).records] == ["in_odd"]
+    accepted = clang_accepts(tmp_path, HOSTILE_NAMES, ("-E",))
+    assert accepted.returncode == 0
+    assert line_control_names(accepted.stdout).unreadable_lines
+
+
+def test_a_file_name_with_quotes_and_a_backslash_is_read_as_printed(tmp_path, needs_dwarfdump):
+    records = clang_unit_records(tmp_path, QUOTED_NAME)
+    assert named(records.records, "in_quoted").file == str(tmp_path / 'odd "q" \\ name.h')
+    preprocessed = clang_accepts(tmp_path, QUOTED_NAME, ("-E",)).stdout
+    controls = line_control_names(preprocessed)
+    assert controls.unreadable_lines == () and 'odd "q" \\ name.h' in controls.names
+
+
+def test_the_minimal_dump_is_read():
+    records = clang_records(MINIMAL_DUMP)
+    assert (records.comp_dir, records.unit_name) == ("/work", "unit.c")
+    assert [(record.label, record.size_bits, record.file, record.line) for record in records.records] == [
+        ("struct frame", 32, "/work/unit.c", 3)
+    ]
+
+
+@pytest.mark.parametrize(
+    "dump, words",
+    [
+        ("", "0 file header"),
+        (UNIT_HEADER + UNIT_HEADER + UNIT_LINE + UNIT_ENTRY, "2 file header"),
+        (UNIT_HEADER + UNIT_LINE + UNIT_ENTRY + UNIT_LINE + UNIT_ENTRY.replace("0x0000000c", "0x00000030"), "2 unit header"),
+        (UNIT_HEADER + UNIT_LINE, "not one compile unit"),
+        (UNIT_HEADER + UNIT_ENTRY, "0 unit header"),
+        (MINIMAL_DUMP.replace("0x00000020", "0x0000000c"), "goes back to offset"),
+        (MINIMAL_DUMP + '                DW_AT_name\t("again")\n', "repeats DW_AT_name"),
+        (MINIMAL_DUMP + "warning: something odd\n", "unknown shape"),
+        (MINIMAL_DUMP.replace("0x00000020:   DW_TAG", "0x00000020:    DW_TAG"), "unknown indentation"),
+        (MINIMAL_DUMP.replace("0x00000020:   DW_TAG", "0x00000020:       DW_TAG"), "skips a nesting level"),
+        (UNIT_HEADER + UNIT_LINE + RECORD_ENTRY, "starts below the top level"),
+        (UNIT_HEADER + UNIT_LINE + '              DW_AT_name\t("unit.c")\n', "attribute outside an entry"),
+        (MINIMAL_DUMP.replace("              DW_AT_comp_dir\t(\"/work\")\n", ""), "no readable DW_AT_comp_dir"),
+    ],
+)
+def test_a_dump_of_another_shape_is_refused(dump, words):
+    with pytest.raises(DwarfDumpError, match=words):
+        clang_records(dump)
+
+
+@pytest.mark.parametrize(
+    "entry, problem",
+    [
+        (RECORD_ENTRY.replace("(0x04)", "(DW_OP_something)"), "not a number"),
+        (RECORD_ENTRY.replace('("/work/unit.c")', "(1)"), "not a quoted file name"),
+        (RECORD_ENTRY.replace('("frame")', "(frame)"), "not a quoted string"),
+    ],
+)
+def test_a_record_with_an_unreadable_attribute_is_kept_as_unreadable(entry, problem):
+    (record,) = clang_records(UNIT_HEADER + UNIT_LINE + UNIT_ENTRY + entry).records
+    assert problem in str(record.problem)
+
+
+@pytest.mark.parametrize(
+    "line, names, unreadable",
+    [
+        ('# 3 "include/w.h"', {"include/w.h"}, ()),
+        ('# 3 "include/w.h" 1 3 4', {"include/w.h"}, ()),
+        ('  #line 7 "a \\"b\\" \\\\ c.h"', {'a "b" \\ c.h'}, ()),
+        ("#line 9", set(), ()),
+        ("#pragma pack(1)", set(), ()),
+        ("int x = 3;", set(), ()),
+        ('# 3 "a\\nb.h"', set(), (1,)),
+        ('# 3 "a\\012b.h"', set(), (1,)),
+        ('# 3 "a\tb.h"', set(), (1,)),
+        ('# 3 "a.h" trailing', set(), (1,)),
+        ('# 3 "a.h"\r', set(), (1,)),
+        ('#\f3 "a\\x41.h"', set(), (1,)),
+        ('# 3 L"a.h"', set(), (1,)),
+        ('# 3 "unterminated', set(), (1,)),
+    ],
+)
+def test_line_controls_name_files_only_in_the_plain_spelling(line, names, unreadable):
+    controls = line_control_names(line)
+    assert (set(controls.names), controls.unreadable_lines) == (names, unreadable)

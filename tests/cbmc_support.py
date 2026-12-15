@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import stat
 from pathlib import Path
@@ -10,9 +11,22 @@ from leanc.toolchain.environment import Toolchain
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "cbmc"
 PASSTHROUGH_CLANG = (
-    '#!/bin/sh\nfor a in "$@"; do case "$a" in */includes/*.txt) : > "$a";; esac; last="$a"; done\n'
+    '#!/bin/sh\nprev=\nfor a in "$@"; do case "$a" in */includes/*.txt) : > "$a";; esac; '
+    '[ "$prev" = "-o" ] && : > "$a"; prev="$a"; last="$a"; done\n'
     'echo "# 1 \\"$last\\""\ncat "$last"\n'
 )
+FAKE_CLANG_VERSION = "clang version 18.1.3"
+FAKE_LLVM_VERSION = "LLVM version 18.1.3"
+EMPTY_DEBUG_INFO_DUMP = (
+    '#!/bin/sh\nfor a in "$@"; do last="$a"; done\n'
+    "name=$(printf '%s' \"$last\" | sed -e 's#.*/layouts/[a-z]*/##' -e 's#\\.i\\.o$#.c#')\n"
+    "printf '%s:\\tfile format elf64-x86-64\\n\\n.debug_info contents:\\n' \"$last\"\n"
+    "printf '0x00000000: Compile Unit: length = 0x00000020, format = DWARF32, version = 0x0005, unit_type = DW_UT_compile, "
+    "abbr_offset = 0x0000, addr_size = 0x08 (next unit at 0x00000024)\\n\\n'\n"
+    "printf '0x0000000c: DW_TAG_compile_unit\\n              DW_AT_name\\t(\"%s\")\\n"
+    "              DW_AT_comp_dir\\t(\"%s\")\\n' \"$name\" '@SNAPSHOT@'\n"
+)
+SNAPSHOT_PLACEHOLDER = "@SNAPSHOT@"
 EXECUTABLE = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 
 FUNCTIONS = {
@@ -58,15 +72,28 @@ def make_cbmc_project(
     return make_context(spec, root, tmp_path / "run")
 
 
-def passthrough_clang(ctx: BackendContext) -> str:
-    path = ctx.run_dir / "fake-clang" / "clang"
+def _executable(path: Path, text: str) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(PASSTHROUGH_CLANG)
+    path.write_text(text)
     path.chmod(path.stat().st_mode | EXECUTABLE)
     return str(path)
 
 
+def passthrough_clang(ctx: BackendContext) -> str:
+    return _executable(ctx.run_dir / "fake-clang" / "clang", PASSTHROUGH_CLANG)
+
+
+def empty_debug_info_dump(ctx: BackendContext) -> str:
+    snapshot = os.path.realpath(ctx.snapshot_dir)
+    return _executable(ctx.run_dir / "fake-llvm" / "llvm-dwarfdump", EMPTY_DEBUG_INFO_DUMP.replace(SNAPSHOT_PLACEHOLDER, snapshot))
+
+
 def _fake_tools(ctx: BackendContext, cbmc: str | None = "/opt/cbmc/bin/cbmc") -> None:
     ctx.tools = Toolchain(
-        clang=passthrough_clang(ctx), cbmc=cbmc, clang_version=None, cbmc_version="5.95.1 (cbmc-5.95.1)" if cbmc else None
+        clang=passthrough_clang(ctx),
+        cbmc=cbmc,
+        clang_version=FAKE_CLANG_VERSION,
+        cbmc_version="5.95.1 (cbmc-5.95.1)" if cbmc else None,
+        dwarfdump=empty_debug_info_dump(ctx),
+        dwarfdump_version=FAKE_LLVM_VERSION,
     )

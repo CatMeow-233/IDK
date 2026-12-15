@@ -59,6 +59,7 @@ class ProgramInputs:
     verify: tuple[str, ...]
     vacuity: tuple[str, ...]
     sites: tuple[ReachSite, ...]
+    editable: tuple[tuple[str, str], ...] = ()
 
     @property
     def declaring_units(self) -> tuple[str, ...]:
@@ -226,7 +227,8 @@ def prepare_inputs(
     verify = tuple(_write(root / VERIFY_DIR, unit.target, unit.verify) for unit in units)
     vacuity = tuple(_write(root / VACUITY_DIR, unit.target, unit.vacuity) for unit in units if unit.vacuity is not None)
     sites = tuple(site for unit in units if unit.vacuity is not None for site in reach_sites(unit.vacuity))
-    return ProgramInputs(verify, vacuity, sites)
+    editable = tuple((unit.source, path) for unit, path in zip(units, verify) if unit.role == EDITABLE_ROLE)
+    return ProgramInputs(verify, vacuity, sites, editable)
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:

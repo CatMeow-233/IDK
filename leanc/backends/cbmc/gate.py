@@ -44,6 +44,7 @@ from leanc.backends.cbmc.harness_definitions import harness_definition_problem
 from leanc.backends.cbmc.implicit_int import ImplicitInt, check_implicit_int
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, cprover_declaration_problem, prepare_inputs
+from leanc.backends.cbmc.record_layouts import check_record_layouts
 from leanc.backends.cbmc.properties import (
     PropertyTally,
     count_listed_harness_assertions,
@@ -526,6 +527,10 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     declared = cprover_declaration_problem(ctx, gate.limits, inputs, gate.invocations)
     if declared is not None:
         return gate.stopped(declared)
+    layouts = check_record_layouts(ctx, gate.limits, inputs, gate.invocations)
+    if isinstance(layouts, ToolProblem):
+        return gate.stopped(layouts)
+    gate.details["record_layouts"] = layouts.details()
     shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
     if shadowed is not None:
         return gate.stopped(shadowed)

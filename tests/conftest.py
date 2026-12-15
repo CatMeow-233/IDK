@@ -9,6 +9,7 @@ import pytest
 from leanc.backends.cbmc import implicit_int
 from leanc.backends.sanitizer.plan import find_llvm_symbolizer
 from leanc.foundation.sandbox import detect_sandbox
+from leanc.toolchain.dwarfdump import dwarfdump_problem, find_llvm_dwarfdump
 from leanc.toolchain.framac import MIN_FRAMAC_MAJOR, find_framac, framac_version_key
 from leanc.toolchain.tools import find_cbmc, find_clang, tool_version
 
@@ -56,6 +57,15 @@ def needs_symbolizer(needs_clang):
         find_llvm_symbolizer(clang, version, sandbox_active=detect_sandbox("auto").active) is not None,
         "llvm-symbolizer not installed",
     )
+
+
+@pytest.fixture
+def needs_dwarfdump(needs_clang):
+    clang = find_clang()
+    version = tool_version(clang) if clang else None
+    dwarfdump = find_llvm_dwarfdump(clang, version)
+    problem = dwarfdump_problem(dwarfdump, tool_version(dwarfdump) if dwarfdump else None, version)
+    _skip_unless(problem is None, "llvm-dwarfdump of the compiler's LLVM release not installed")
 
 
 @pytest.fixture

@@ -48,6 +48,10 @@ SPEC_UNAPPROVED > REPAIR_EXHAUSTED > COMPILE_ERROR > COUNTEREXAMPLE_FOUND > RUNT
   規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。
   vacuity 文字中的每個探針位置都要在同一檔案、行與標籤上被 CBMC 回報，否則為 vacuous（`UNKNOWN`）；
   宣告 `__CPROVER_` 名稱（例如名為 `__CPROVER_assert` 的參數）的程式為 `TOOL_ERROR`。
+  verify 執行之後，每個可編輯單元中 struct、union 的大小、成員位移、位元欄位位置與對齊，在 clang 的除錯資訊
+  （`llvm-dwarfdump`）與 `cbmc --show-symbol-table` 之間必須一致；不一致（`record-layout` 診斷）、專案記錄只被一個工具列出、
+  `compile.flags` 改寫除錯資訊中的名稱（`-fdebug-prefix-map=`、`-gcodeview` 等），或缺少與 clang 同一 LLVM 主版本的
+  `llvm-dwarfdump` 時為 `TOOL_ERROR`（CBMC 檢查的會是另一種物件大小）。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 
 ## 證明修復（V2）
