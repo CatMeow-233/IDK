@@ -5,14 +5,17 @@ from record_layout_support import (
     EVERY_OBJECT,
     PROBED_OBJECT,
     SOURCE_FILE,
+    held_layout_problem,
     layout_project,
     rewrite_dumps,
     rewrite_record_listings,
+    stall_dumps,
     tally_source,
     write_no_debug_objects,
 )
 
 from leanc.backends.cbmc import record_layouts, run_cbmc
+from leanc.backends.cbmc.gate import RECORD_LAYOUT_PROBLEM
 from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, LISTING_OBJECT_DIR
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
 from leanc.foundation.status import Outcome
@@ -21,6 +24,8 @@ from leanc.rules.line_control import LineControlNames
 PLAIN_RECORD = "struct w_frame { int a; char b; };\nstatic struct w_frame keep;"
 PLAIN_INDEX = "keep.b"
 DEBUG_COMPILES_PER_UNIT = 3
+SHORT_GATE_TIMEOUT_S = 8
+STALL_S = 600
 LISTING_OPTION_PREFIX = "-fdump-record-layouts"
 UNCHANGED = "-e 's#DW_TAG_nothing#DW_TAG_nothing#'"
 UNREADABLE_LINE = 7
@@ -112,6 +117,20 @@ def test_a_compile_that_writes_no_object_is_an_error(tmp_path, needs_layout_tool
     ctx = _project(tmp_path)
     write_no_debug_objects(ctx)
     _error(run_cbmc(ctx), f"the debug-info compile of {SOURCE_FILE} wrote no object file")
+
+
+def test_a_tool_run_of_the_step_that_times_out_is_a_timeout_in_place_of_the_pass(tmp_path, needs_layout_tools):
+    ctx = layout_project(tmp_path, source=tally_source(PLAIN_RECORD, PLAIN_INDEX), timeout_s=SHORT_GATE_TIMEOUT_S)
+    stall_dumps(ctx, STALL_S)
+    res = run_cbmc(ctx)
+    assert res.outcome is Outcome.TIMEOUT, res.summary
+    held_layout_problem(res, f"timed out after {SHORT_GATE_TIMEOUT_S}s")
+    assert res.summary == res.details[RECORD_LAYOUT_PROBLEM]
+
+
+def test_without_the_stalled_tool_the_project_passes_within_the_same_time_limit(tmp_path, needs_layout_tools):
+    ctx = layout_project(tmp_path, source=tally_source(PLAIN_RECORD, PLAIN_INDEX), timeout_s=SHORT_GATE_TIMEOUT_S)
+    assert run_cbmc(ctx).outcome is Outcome.PASS
 
 
 def test_a_line_control_outside_the_plain_shape_is_an_error(tmp_path, needs_layout_tools, monkeypatch):

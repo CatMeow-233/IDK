@@ -11,7 +11,7 @@ from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, ProgramInputs
 from leanc.backends.cbmc.symbol_records import cbmc_records
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
 from leanc.backends.clang import define_args, preprocess_argv, sandbox_visible_path
-from leanc.backends.dwarf_records import DEBUG_INFO_ARGS, ClangRecords, DwarfDumpError, clang_records
+from leanc.backends.dwarf_records import DEBUG_INFO_ARGS, NO_UNIT_ADDRESS_BYTES, ClangRecords, DwarfDumpError, clang_records
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS, LayoutDumpError, laid_out_records
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
@@ -69,6 +69,8 @@ PATH_REWRITING_PREFIXES = (
     "-ffile-compilation-dir",
 )
 RECORD_RENAMING_FLAGS = frozenset({"-gcodeview"})
+MODELLED_OBJECT_FORMAT = "elf64-x86-64"
+MODELLED_ADDRESS_BYTES = 8
 PROBE_NAME = "leanc_layout_probe"
 PROBE_TAG_PREFIX = f"{PROBE_NAME}_"
 PROBE_FILE = "<leanc-layout-probe>"
@@ -118,6 +120,11 @@ class RecordLayouts:
             }
             for source, counts in self.units.items()
         }
+
+
+def compiled_for_the_modelled_target(records: ClangRecords) -> bool:
+    addresses = (NO_UNIT_ADDRESS_BYTES, MODELLED_ADDRESS_BYTES)
+    return records.object_format == MODELLED_OBJECT_FORMAT and records.address_bytes in addresses
 
 
 def _probe_tag(index: int) -> str:
@@ -228,6 +235,12 @@ class _Unit:
             records = clang_records(dumped.stdout)
         except DwarfDumpError as unreadable:
             return self.problem(f"{dump_what} cannot be read: {unreadable}")
+        if not compiled_for_the_modelled_target(records):
+            return self.problem(
+                f"{what} wrote an object of the format {records.object_format} with {records.address_bytes}-byte addresses, not "
+                f"{MODELLED_OBJECT_FORMAT} with {MODELLED_ADDRESS_BYTES}-byte addresses: the unit is compiled for another target "
+                "(-m32, -m16) than the one CBMC models; no layout comparison is possible"
+            )
         if records.comp_dir is None:
             return records
         if os.path.realpath(records.comp_dir) != self.snapshot:
@@ -270,8 +283,8 @@ class _Unit:
         if absent:
             return self.problem(
                 f"the record layout dump of {what} does not hold struct {absent[0]}, a record clang declares itself in every "
-                "x86-64 unit: the options that make clang list the records it completes did not take effect, or the unit is "
-                "compiled for another target (-m32, -m16) than the one CBMC models; no layout comparison is possible"
+                "x86-64 unit: the options that make clang list the records it completes did not take effect; no layout "
+                "comparison is possible"
             )
         differences = census_differences(laid_out, direct.listed)
         if not differences:

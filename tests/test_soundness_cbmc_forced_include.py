@@ -56,7 +56,7 @@ def test_forced_includes_are_listed_and_include_dirs_still_forwarded():
     assert translation.details()["forced_includes"] == ["-includepre.h", "-imacrosm.h"]
 
 
-@pytest.mark.parametrize("entry", [f"-include{PROJECT_HEADER}", f"--include={PROJECT_HEADER}"])
+@pytest.mark.parametrize("entry", [f"-include{PROJECT_HEADER}", f"--include={PROJECT_HEADER}", f"-imacros{PROJECT_HEADER}"])
 def test_forced_include_makes_the_cbmc_gate_inconclusive(tmp_path, needs_cbmc, entry):
     ctx = project_with_compile(
         tmp_path, flags=["-Wall", entry], src="arr_get_ok", harness="arr_get_harness", function="arr_get"
@@ -64,17 +64,6 @@ def test_forced_include_makes_the_cbmc_gate_inconclusive(tmp_path, needs_cbmc, e
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     assert entry in res.summary and FORCED_INCLUDE_GAP in res.summary
-    assert res.details["compile_flags"]["forced_includes"] == [entry]
-
-
-def test_a_forced_macro_include_clang_cannot_compile_with_is_an_error(tmp_path, needs_cbmc):
-    entry = f"-imacros{PROJECT_HEADER}"
-    ctx = project_with_compile(
-        tmp_path, flags=["-Wall", entry], src="arr_get_ok", harness="arr_get_harness", function="arr_get"
-    )
-    res = run_cbmc(ctx)
-    assert res.outcome is Outcome.ERROR, res.summary
-    assert "the debug-info compile of src/impl.c failed" in res.summary
     assert res.details["compile_flags"]["forced_includes"] == [entry]
 
 

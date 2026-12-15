@@ -8,13 +8,15 @@ from record_layout_support import (
     clang_dump,
     clang_layout_dump,
     clang_unit_records,
+    declarations_forging_a_list_entry,
     layout_assertions,
     named,
 )
 
-from leanc.backends.dwarf_records import DwarfDumpError, clang_records
+from leanc.backends.dwarf_records import NO_UNIT_ADDRESS_BYTES, DwarfDumpError, clang_records
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS, laid_out_records
 from leanc.rules.line_control import line_control_names
+from leanc.rules.preprocessor import identifiers
 from leanc.rules.record_census import BUILTIN_RECORD_TAGS, ListedRecord, census_differences
 from leanc.rules.record_layout import RecordKind, RecordSet, compare_layouts
 
@@ -64,7 +66,14 @@ HOSTILE_NAMES = (
     "struct in_odd { int a; };\nstruct in_odd v;\n"
 )
 QUOTED_NAME = '#line 3 "odd \\"q\\" \\\\ name.h"\nstruct in_quoted { int a; };\nstruct in_quoted v;\n'
-UNIT_HEADER = "unit.o:\tfile format elf64-x86-64\n\n.debug_info contents:\n"
+MODELLED_FORMAT = "elf64-x86-64"
+MODELLED_ADDRESS_BYTES = 8
+THIRTY_TWO_BIT = ("-m32",)
+THIRTY_TWO_BIT_FORMAT = "elf32-i386"
+THIRTY_TWO_BIT_ADDRESS_BYTES = 4
+KEPT_RECORD = "struct w_frame { int a; };\nstruct w_frame w_keep;\n"
+VA_LIST_TAG = "__va_list_tag"
+UNIT_HEADER = f"unit.o:\tfile format {MODELLED_FORMAT}\n\n.debug_info contents:\n"
 UNIT_LINE = (
     "0x00000000: Compile Unit: length = 0x00000020, format = DWARF32, version = 0x0005, unit_type = DW_UT_compile, "
     "abbr_offset = 0x0000, addr_size = 0x08 (next unit at 0x00000024)\n\n"
@@ -145,6 +154,25 @@ def test_bit_fields_keep_their_bit_offsets_in_both_readers(tmp_path, needs_dwarf
 def test_a_unit_without_debug_info_is_an_empty_record_set(tmp_path, needs_dwarfdump):
     records = clang_unit_records(tmp_path, EMPTY_UNIT)
     assert not records.has_unit and records.records == () and not records.typedefs and not records.tags
+    assert (records.object_format, records.address_bytes) == (MODELLED_FORMAT, NO_UNIT_ADDRESS_BYTES)
+    other = clang_unit_records(tmp_path, EMPTY_UNIT, THIRTY_TWO_BIT)
+    assert not other.has_unit and (other.object_format, other.address_bytes) == (THIRTY_TWO_BIT_FORMAT, NO_UNIT_ADDRESS_BYTES)
+
+
+def test_the_object_format_and_the_address_size_are_those_of_the_target_clang_compiled_for(tmp_path, needs_dwarfdump):
+    native = clang_unit_records(tmp_path, KEPT_RECORD)
+    other = clang_unit_records(tmp_path, KEPT_RECORD, THIRTY_TWO_BIT)
+    assert (native.object_format, native.address_bytes) == (MODELLED_FORMAT, MODELLED_ADDRESS_BYTES)
+    assert (other.object_format, other.address_bytes) == (THIRTY_TWO_BIT_FORMAT, THIRTY_TWO_BIT_ADDRESS_BYTES)
+
+
+def test_an_attribute_string_with_line_breaks_adds_an_entry_to_the_record_list(tmp_path, needs_dwarfdump):
+    forging = declarations_forging_a_list_entry(VA_LIST_TAG)
+    plain = laid_out_records(clang_layout_dump(tmp_path, KEPT_RECORD, THIRTY_TWO_BIT))
+    forged = laid_out_records(clang_layout_dump(tmp_path, forging, THIRTY_TWO_BIT))
+    assert VA_LIST_TAG not in {record.tag for record in plain}
+    assert VA_LIST_TAG in {record.tag for record in forged}
+    assert VA_LIST_TAG not in identifiers(clang_accepts(tmp_path, forging, ("-E",)).stdout)
 
 
 def test_a_file_name_with_a_line_break_forges_the_dump_and_is_refused_by_the_line_control_check(tmp_path, needs_dwarfdump):
@@ -169,6 +197,7 @@ def test_a_file_name_with_quotes_and_a_backslash_is_read_as_printed(tmp_path, ne
 def test_the_minimal_dump_is_read():
     records = clang_records(MINIMAL_DUMP)
     assert (records.comp_dir, records.unit_name) == ("/work", "unit.c")
+    assert (records.object_format, records.address_bytes) == (MODELLED_FORMAT, MODELLED_ADDRESS_BYTES)
     assert [(record.label, record.size_bits, record.file, record.line) for record in records.records] == [
         ("struct frame", 32, "/work/unit.c", 3)
     ]

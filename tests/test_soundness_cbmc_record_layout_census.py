@@ -6,9 +6,9 @@ import pytest
 from record_layout_support import (
     DISAGREEMENT,
     NO_COMPARISON,
+    PLAIN_HEADER,
     Shape,
     clang_compiles,
-    clang_index_is_outside_the_window,
     clang_runs_the_index_outside_the_window,
     held_layout_problem,
     layout_error,
@@ -39,6 +39,12 @@ FAILS_IN_THE_LISTING_RUN_ALONE = "can fail in this run alone"
 
 
 A_TAG_CLANG_DECLARES_ITSELF = "the tag of a record clang declares itself"
+HEADER_END = "#endif\n"
+HEADER_RECORD_ON_THE_LINE_OF_A_SOURCE_RECORD = Shape(
+    "\n\n\nstruct { char e; int f; } w_object;",
+    "9 - W_HEADER_SIZE",
+    header=PLAIN_HEADER.replace(HEADER_END, f"enum {{ W_HEADER_SIZE = sizeof(struct {{ {ZERO_WIDTH_GAP} }}) }};\n{HEADER_END}"),
+)
 
 
 def _record_inside_a_cast_under_the_tag_of_two_others(tag: str) -> Shape:
@@ -274,6 +280,20 @@ def test_an_unnamed_record_cbmc_keeps_under_an_earlier_one_differs_when_a_declar
     layout_error(run_cbmc(MERGED_UNNAMED.project(tmp_path)), "1 byte for CBMC, 16 bytes for clang")
 
 
+def test_an_unnamed_header_record_clang_does_not_list_is_not_hidden_by_a_source_record_on_its_line(tmp_path, needs_layout_tools):
+    shape = HEADER_RECORD_ON_THE_LINE_OF_A_SOURCE_RECORD
+    assert clang_runs_the_index_outside_the_window(tmp_path, shape)
+    res = run_cbmc(shape.project(tmp_path))
+    layout_refusal(res, UNLISTED)
+    assert NO_CENSUS in res.summary
+
+
+def test_without_the_layout_step_cbmc_passes_the_header_record_on_the_line_of_a_source_record(tmp_path, needs_layout_tools, monkeypatch):
+    without_the_layout_step(monkeypatch)
+    res = run_cbmc(HEADER_RECORD_ON_THE_LINE_OF_A_SOURCE_RECORD.project(tmp_path))
+    assert res.outcome is Outcome.PASS, res.summary
+
+
 def test_open_gap_a_record_a_protected_header_declares_for_cbmc_alone_is_compared_in_place_of_another(tmp_path, needs_layout_tools):
     shape = RECORD_A_HEADER_DECLARES_FOR_CBMC_ALONE
     assert clang_runs_the_index_outside_the_window(tmp_path, shape)
@@ -345,19 +365,4 @@ def test_a_record_the_program_defines_under_a_tag_clang_declares_itself_is_refus
 def test_without_the_tag_refusal_a_record_under_a_tag_clang_declares_itself_passes(tmp_path, needs_layout_tools, monkeypatch, tag):
     without_the_refusal_of_tags_clang_declares_itself(monkeypatch)
     res = run_cbmc(_record_inside_a_cast_under_the_tag_of_two_others(tag).project(tmp_path))
-    assert res.outcome is Outcome.PASS, res.summary
-
-
-THIRTY_TWO_BIT_TARGET = Shape("", "8 - sizeof(long)", flags=("-m32",))
-NO_RECORD_OF_THE_64_BIT_TARGET = "does not hold struct __va_list_tag"
-
-
-def test_a_unit_compiled_for_another_target_than_cbmc_models_is_refused(tmp_path, needs_layout_tools):
-    assert clang_index_is_outside_the_window(tmp_path, THIRTY_TWO_BIT_TARGET)
-    layout_refusal(run_cbmc(THIRTY_TWO_BIT_TARGET.project(tmp_path)), NO_RECORD_OF_THE_64_BIT_TARGET)
-
-
-def test_without_the_layout_step_cbmc_passes_the_index_of_the_other_target(tmp_path, needs_layout_tools, monkeypatch):
-    without_the_layout_step(monkeypatch)
-    res = run_cbmc(THIRTY_TWO_BIT_TARGET.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary

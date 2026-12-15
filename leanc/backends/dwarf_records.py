@@ -10,6 +10,7 @@ from leanc.rules.record_layout import BITS_PER_BYTE, Member, Record, RecordKind,
 
 __all__ = [
     "DEBUG_INFO_ARGS",
+    "NO_UNIT_ADDRESS_BYTES",
     "ClangRecords",
     "DwarfDumpError",
     "clang_records",
@@ -19,7 +20,7 @@ DEBUG_INFO_ARGS = ("--debug-info",)
 DIE_RE = re.compile(r"^0x(?P<offset>[0-9a-f]{8,16}):(?P<indent> +)(?P<tag>DW_TAG_[A-Za-z0-9_]+|NULL)$")
 UNIT_RE = re.compile(r"^0x[0-9a-f]{8,16}: Compile Unit: .*\baddr_size = 0x(?P<address>[0-9a-f]{1,2})\b.*$")
 ATTRIBUTE_RE = re.compile(r"^ +(?P<name>DW_AT_[A-Za-z0-9_]+)\t\((?P<value>.*)$")
-FILE_FORMAT_RE = re.compile(r"^.*:\tfile format \S+$")
+FILE_FORMAT_RE = re.compile(r"^.*:\tfile format (?P<format>\S+)$")
 SECTION_LINE = ".debug_info contents:"
 STRING_RE = re.compile(r'^"(?P<text>(?:[^"\\]|\\.)*)"$')
 NUMBER_RE = re.compile(r"^(?:0x[0-9a-f]+|[0-9]+)$")
@@ -53,6 +54,7 @@ BOUND_ATTRIBUTES = ("DW_AT_count", "DW_AT_upper_bound")
 NULL_ENTRY = "NULL"
 QUOTE = '"'
 FILE_SCOPE_DEPTH = 1
+NO_UNIT_ADDRESS_BYTES = 0
 
 
 class DwarfDumpError(ValueError):
@@ -82,6 +84,8 @@ class ClangRecords:
     objects: Mapping[str, str | None] = field(default_factory=dict)
     padded_atomics: tuple[str, ...] = ()
     listed: tuple[ListedRecord, ...] = ()
+    object_format: str = ""
+    address_bytes: int = NO_UNIT_ADDRESS_BYTES
 
     @property
     def has_unit(self) -> bool:
@@ -97,7 +101,8 @@ class _Reader:
     units: int = 0
     sections: int = 0
     formats: int = 0
-    address_bytes: int = 0
+    object_format: str = ""
+    address_bytes: int = NO_UNIT_ADDRESS_BYTES
     last_offset: int = -1
 
     def line(self, number: int, line: str) -> None:
@@ -119,10 +124,12 @@ class _Reader:
             return
         if line == SECTION_LINE:
             self.sections += 1
-        elif FILE_FORMAT_RE.match(line) is not None:
-            self.formats += 1
-        else:
+            return
+        file_format = FILE_FORMAT_RE.match(line)
+        if file_format is None:
             raise DwarfDumpError(f"line {number} of the debug info dump has an unknown shape")
+        self.formats += 1
+        self.object_format = file_format["format"]
 
     def indented(self, number: int, line: str) -> None:
         attribute = ATTRIBUTE_RE.match(line)
@@ -380,7 +387,7 @@ def clang_records(dump: str) -> ClangRecords:
     if reader.sections != 1 or reader.formats != 1:
         raise DwarfDumpError(f"the debug info dump holds {reader.formats} file header(s) and {reader.sections} debug info section(s), not one of each")
     if not reader.units and not reader.dies:
-        return ClangRecords((), {}, {}, None, None)
+        return ClangRecords((), {}, {}, None, None, object_format=reader.object_format)
     unit = _unit(reader)
     comp_dir = _unit_string(unit, "DW_AT_comp_dir")
     types = _Types(reader.dies, reader.address_bytes)
@@ -415,7 +422,18 @@ def clang_records(dump: str) -> ClangRecords:
             raise DwarfDumpError(f"a file-scope {die.tag} cannot be read ({unreadable})") from unreadable
     name = _unit_string(unit, "DW_AT_name")
     listed = _listed(reader, types, by_offset)
-    return ClangRecords(tuple(by_offset.values()), typedefs, tags, comp_dir, name, objects, _padded_atomics(reader, types), listed)
+    return ClangRecords(
+        tuple(by_offset.values()),
+        typedefs,
+        tags,
+        comp_dir,
+        name,
+        objects,
+        _padded_atomics(reader, types),
+        listed,
+        reader.object_format,
+        reader.address_bytes,
+    )
 
 
 def _listed(reader: _Reader, types: _Types, by_offset: Mapping[int, Record]) -> tuple[ListedRecord, ...]:

@@ -55,8 +55,9 @@ SPEC_UNAPPROVED > REPAIR_EXHAUSTED > COMPILE_ERROR > COUNTEREXAMPLE_FOUND > RUNT
   單元文字寫出 clang 自己宣告的記錄標籤（`__va_list_tag`、`__NSConstantString_tag`）、專案記錄只被一個工具列出、
   記錄無法歸屬到單一 CBMC 記錄（同名或同成員名稱的記錄佈局不同且無法以定義所在的行區分）、專案型別名稱無法由探針拼寫、
   除錯資訊中有 `_Atomic` 的 struct、union 或複數型別、
-  `compile.flags` 改寫除錯資訊中的名稱（`-fdebug-prefix-map=`、`-gcodeview` 等）、除錯資訊無法歸屬或讀懂、CBMC 在探針文字上
+  `compile.flags` 改寫除錯資訊中的名稱（`-fdebug-prefix-map=`、`-gcodeview` 等）、目的檔不是 64 位元 x86-64 ELF（`-m32`、`-m16`）、除錯資訊無法歸屬或讀懂、CBMC 在探針文字上
   執行失敗，或缺少與 clang 同一 LLVM 主版本的 `llvm-dwarfdump` 時，原本會通過的關卡為 `TOOL_ERROR`（CBMC 檢查的會是另一種物件大小）；
+  本步驟的某次工具執行逾時則為 `TIMEOUT`；
   這個步驟只會拿掉「通過」：同一次執行中找到的反例照常回報（`COUNTEREXAMPLE_FOUND`），其他原因造成的 `UNKNOWN` 維持不變
   （例如包含 `<immintrin.h>` 的單元），佈局問題記在 `details["record_layout_problem"]`；佈局有差異時，該反例是按 CBMC 的佈局算出的，與沒有本步驟時相同。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。

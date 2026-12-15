@@ -7,12 +7,24 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc import gate as gate_module
-from leanc.backends.cbmc.gate import NO_PASS_WITHOUT_LAYOUT_AGREEMENT, RECORD_LAYOUT_PROBLEM
 from leanc.backends.cbmc import record_layouts as record_layouts_module
-from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, RECORD_LAYOUT_RULE_ID, RecordLayouts
+from leanc.backends.cbmc.gate import (
+    NO_PASS_WITHOUT_LAYOUT_AGREEMENT,
+    RECORD_LAYOUT_PROBLEM,
+)
+from leanc.backends.cbmc.record_layouts import (
+    DEBUG_INFO_FLAGS,
+    RECORD_LAYOUT_RULE_ID,
+    RecordLayouts,
+)
 from leanc.backends.cbmc.symbol_records import cbmc_records
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
-from leanc.backends.dwarf_records import DEBUG_INFO_ARGS, ClangRecords, DwarfDumpError, clang_records
+from leanc.backends.dwarf_records import (
+    DEBUG_INFO_ARGS,
+    ClangRecords,
+    DwarfDumpError,
+    clang_records,
+)
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
@@ -28,6 +40,7 @@ UNIT = "unit.c"
 OBJECT = "unit.o"
 PROGRAM = "unit"
 TOOL_TIMEOUT_S = 120
+GATE_TIMEOUT_S = 300
 HEADER_FILE = "include/w.h"
 SOURCE_FILE = "src/w.c"
 HARNESS_FILE = "harness/w_harness.c"
@@ -49,6 +62,14 @@ TALLY_BODY = (
 INDEX_PLACEHOLDER = "@INDEX@"
 SAFE_INDEX = "0"
 WINDOW_LENGTH = 4
+HEADER_WITHOUT_A_SIZE_TYPEDEF = (
+    "#ifndef W_H\n#define W_H\n#define size_t __SIZE_TYPE__\nunsigned w_tally(const unsigned char *table, size_t count);\n#endif\n"
+)
+LIST_ENTRY_FORGED_BY_AN_ATTRIBUTE_STRING = (
+    'struct w_forging {{ int a __attribute__((annotate("x\\n]>\\n\\n*** Dumping AST Record Layout\\nType: struct {tag}\\n\\n'
+    "Layout: <ASTRecordLayout\\n  Size:192\\n  DataSize:192\\n  Alignment:64\\n  FieldOffsets: [0, 32, 64, 128]>\\n\\n"
+    '*** Dumping IRgen Record Layout\\nRecord: x"))); }};\nstruct w_forging w_forged;\n'
+)
 UNION_TAIL = "struct w_frame { unsigned short kind; union { char name[14]; unsigned int speed; } body; };"
 DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editable source {SOURCE_FILE}"
 NO_COMPARISON = "no layout comparison is possible"
@@ -64,7 +85,13 @@ DUMP_REWRITER = (
 LISTING_REWRITER = (
     '#!/bin/sh\nfor a in "$@"; do [ "$a" = "{marker}" ] && {{ "{real}" "$@" | {rewriter}; exit 0; }}; done\nexec "{real}" "$@"\n'
 )
+STALLED_TOOL = "#!/bin/sh\nexec sleep {seconds}\n"
 COMPILER_WRITING_NO_DEBUG_OBJECT = '#!/bin/sh\nfor a in "$@"; do [ "$a" = "{marker}" ] && exit 0; done\nexec "{real}" "$@"\n'
+
+
+def declarations_forging_a_list_entry(tag: str) -> str:
+    middle = len(tag) // 2
+    return LIST_ENTRY_FORGED_BY_AN_ATTRIBUTE_STRING.format(tag=f'{tag[:middle]}" "{tag[middle:]}')
 
 
 def tally_source(declarations: str, index: str = SAFE_INDEX) -> str:
@@ -80,6 +107,7 @@ def layout_project(
     flags: tuple[str, ...] = (),
     standard: str = "c17",
     more_sources: tuple[tuple[str, str], ...] = (),
+    timeout_s: int = GATE_TIMEOUT_S,
 ) -> BackendContext:
     root = tmp_path / "proj"
     for name, text in ((HEADER_FILE, header), (SOURCE_FILE, source), (HARNESS_FILE, harness), *more_sources):
@@ -95,7 +123,7 @@ def layout_project(
         "target": {"function": "w_tally", "signature": SIGNATURE, "returns": {"type": "unsigned"}},
         "sources": {"editable": [SOURCE_FILE, *(name for name, _ in more_sources)], "headers": [HEADER_FILE], "include_dirs": ["include"]},
         "compile": {"defines": [], "flags": list(flags)},
-        "verification": {"harness": HARNESS_FILE, "checks": ["unsigned-overflow"], "unwind": 6, "timeout_s": 300},
+        "verification": {"harness": HARNESS_FILE, "checks": ["unsigned-overflow"], "unwind": 6, "timeout_s": timeout_s},
         "gates": ["compile", "cbmc"],
     }
     return make_context(Spec.model_validate(data), root, tmp_path / "run")
@@ -205,6 +233,11 @@ def rewrite_record_listings(ctx: BackendContext, rewriter: str) -> None:
     ctx.tools = dataclasses.replace(ctx.tools, clang=_executable(ctx.run_dir / "fake-clang" / "clang", script))
 
 
+def stall_dumps(ctx: BackendContext, seconds: int) -> None:
+    script = STALLED_TOOL.format(seconds=seconds)
+    ctx.tools = dataclasses.replace(ctx.tools, dwarfdump=_executable(ctx.run_dir / "fake-llvm" / DWARFDUMP_NAME, script))
+
+
 def write_no_debug_objects(ctx: BackendContext) -> None:
     script = COMPILER_WRITING_NO_DEBUG_OBJECT.format(marker=DEBUG_INFO_FLAGS[-1], real=ctx.tools.clang)
     ctx.tools = dataclasses.replace(ctx.tools, clang=_executable(ctx.run_dir / "fake-clang" / "clang", script))
@@ -235,6 +268,10 @@ def without_the_layout_step(monkeypatch) -> None:
 
 def without_the_record_census(monkeypatch) -> None:
     monkeypatch.setattr(record_layouts_module, "census_differences", lambda *_: [])
+
+
+def without_the_target_check(monkeypatch) -> None:
+    monkeypatch.setattr(record_layouts_module, "compiled_for_the_modelled_target", lambda _: True)
 
 
 def without_the_refusal_of_tags_clang_declares_itself(monkeypatch) -> None:

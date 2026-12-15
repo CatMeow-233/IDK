@@ -39,25 +39,61 @@ LABELS = {
 IRGEN_END = "]>\n"
 BIT_FIELD_ENTRY = IRGEN_ENTRY[: -len(IRGEN_END)] + "    <CGBitFieldInfo Offset:0 Size:3 IsSigned:1 StorageSize:8 StorageOffset:0>\n" + IRGEN_END
 OPEN_ENTRY = "\n" + AST_HEADER + "\nType: struct s\n\nLayout: <ASTRecordLayout\n"
+UNKNOWN_SHAPE = "has an unknown shape"
+NO_RECORD_NAME = "does not name the record of its entry"
+ENDS_INSIDE_AN_ENTRY = "ends inside an entry"
+UNKNOWN_NAME = "names a record in an unknown way"
+ENTRY_INSIDE_ANOTHER = "starts an entry inside another"
+LAST_LAYOUT_LINE_END = ">\n"
+OFFSETS_END = "2]>\n"
 UNREADABLE_DUMPS = {
-    "text before the first entry": "warning: something\n" + ENTRY.format(label="struct s"),
-    "text after an entry": ENTRY.format(label="struct s") + "  Size:64\n",
-    "entry without a record name": "\n" + AST_HEADER + "\n\n" + LAYOUT,
-    "entry cut after its header": ENTRY.format(label="struct s") + "\n" + AST_HEADER,
-    "entry cut after its record name": ENTRY.format(label="struct s") + "\n" + AST_HEADER + "\nType: struct t\n",
-    "entry cut inside its layout lines": ENTRY.format(label="struct s") + OPEN_ENTRY + "  Size:64\n  DataSize:64\n  Alignment:32\n",
-    "code generation entry cut before its end": ENTRY.format(label="struct s") + IRGEN_ENTRY[: -len(IRGEN_END)],
-    "label of another shape": ENTRY.format(label="struct s t"),
-    "class label": ENTRY.format(label="class s"),
-    "layout line of another shape": OPEN_ENTRY + "  VBaseOffsets: []>\n",
-    "header inside an entry": "\n" + AST_HEADER + "\n" + AST_HEADER + "\nType: struct s\n",
-    "header inside the layout lines of an entry": OPEN_ENTRY + ENTRY.format(label="struct forged"),
-    "header inside a code generation entry": IRGEN_ENTRY[: -len(IRGEN_END)] + ENTRY.format(label="struct forged") + IRGEN_END,
+    "text before the first entry": ("warning: something\n" + ENTRY.format(label="struct s"), UNKNOWN_SHAPE),
+    "text after an entry": (ENTRY.format(label="struct s") + "  Size:64\n", UNKNOWN_SHAPE),
+    "entry without a record name": ("\n" + AST_HEADER + "\n\n" + LAYOUT, NO_RECORD_NAME),
+    "entry cut after its header": (ENTRY.format(label="struct s") + "\n" + AST_HEADER, ENDS_INSIDE_AN_ENTRY),
+    "entry cut after its record name": (ENTRY.format(label="struct s") + "\n" + AST_HEADER + "\nType: struct t\n", ENDS_INSIDE_AN_ENTRY),
+    "entry cut inside its layout lines": (
+        ENTRY.format(label="struct s") + OPEN_ENTRY + "  Size:64\n  DataSize:64\n  Alignment:32\n",
+        ENDS_INSIDE_AN_ENTRY,
+    ),
+    "entry cut before the end of its last layout line": (ENTRY.format(label="struct s")[: -len(LAST_LAYOUT_LINE_END)], UNKNOWN_SHAPE),
+    "entry cut inside the offsets of its last layout line": (ENTRY.format(label="struct s")[: -len(OFFSETS_END)], UNKNOWN_SHAPE),
+    "code generation entry cut before its end": (ENTRY.format(label="struct s") + IRGEN_ENTRY[: -len(IRGEN_END)], ENDS_INSIDE_AN_ENTRY),
+    "code generation entry cut before its end and followed by a whole entry": (
+        ENTRY.format(label="struct s") + IRGEN_ENTRY[: -len(IRGEN_END)] + ENTRY.format(label="struct t"),
+        ENTRY_INSIDE_ANOTHER,
+    ),
+    "label of another shape": (ENTRY.format(label="struct s t"), UNKNOWN_NAME),
+    "class label": (ENTRY.format(label="class s"), UNKNOWN_NAME),
+    "layout line of another shape": (OPEN_ENTRY + "  VBaseOffsets: []>\n", UNKNOWN_SHAPE),
+    "header inside an entry": ("\n" + AST_HEADER + "\n" + AST_HEADER + "\nType: struct s\n", NO_RECORD_NAME),
+    "header inside the layout lines of an entry": (OPEN_ENTRY + ENTRY.format(label="struct forged"), UNKNOWN_SHAPE),
+    "header inside a code generation entry": (
+        IRGEN_ENTRY[: -len(IRGEN_END)] + ENTRY.format(label="struct forged") + IRGEN_END,
+        ENTRY_INSIDE_ANOTHER,
+    ),
 }
 
 
 def _listed(tag: str | None = None, line: int | None = 5, names: tuple[str, ...] = (), kind: RecordKind = STRUCT) -> ListedRecord:
     return ListedRecord(kind, tag, line, frozenset(names))
+
+
+LISTED_TAG = LaidOutRecord("struct u", STRUCT, "u")
+ON_A_LISTED_LINE = LaidOutRecord("struct (unnamed at a.c:7:9)", STRUCT, None, 7)
+ON_A_LINE_LISTED_WITH_A_TYPEDEF = LaidOutRecord("struct (unnamed at a.c:8:9)", STRUCT, None, 8)
+WHOLE_LIST = (LISTED_TAG, ON_A_LISTED_LINE, ON_A_LINE_LISTED_WITH_A_TYPEDEF)
+WHOLE_DEBUG_INFORMATION = (_listed("u", 9), _listed(None, 7), _listed(None, 8, ("w_named",)))
+RECORDS_THE_DEBUG_INFORMATION_LACKS = {"tagged": TAGGED, "unnamed": PLACED, "named by a typedef": TYPEDEF_NAMED}
+ADDED_ENTRIES = {
+    "record clang declares itself": LaidOutRecord("struct __va_list_tag", STRUCT, "__va_list_tag"),
+    "record of the tag that is not listed": TAGGED,
+    "record of a listed tag": LISTED_TAG,
+    "unnamed record on the line that is not listed": PLACED,
+    "unnamed record on a listed line": ON_A_LISTED_LINE,
+    "record under a listed typedef name": LaidOutRecord("w_named"),
+    "record under a name nothing lists": LaidOutRecord("w_other"),
+}
 
 
 @pytest.mark.parametrize("label", LABELS)
@@ -80,9 +116,22 @@ def test_the_bit_field_lines_of_a_code_generation_entry_are_skipped():
 
 
 @pytest.mark.parametrize("name", UNREADABLE_DUMPS)
-def test_a_layout_dump_of_another_shape_is_refused(name):
-    with pytest.raises(LayoutDumpError):
-        laid_out_records(UNREADABLE_DUMPS[name])
+def test_a_layout_dump_of_another_shape_is_refused_for_its_own_reason(name):
+    dump, reason = UNREADABLE_DUMPS[name]
+    with pytest.raises(LayoutDumpError) as refusal:
+        laid_out_records(dump)
+    assert reason in str(refusal.value)
+
+
+@pytest.mark.parametrize("lacking", RECORDS_THE_DEBUG_INFORMATION_LACKS)
+@pytest.mark.parametrize("added", ADDED_ENTRIES)
+@pytest.mark.parametrize("copies", [1, 2])
+def test_entries_added_to_the_list_do_not_hide_a_record_the_debug_information_lacks(lacking, added, copies):
+    assert census_differences(WHOLE_LIST, WHOLE_DEBUG_INFORMATION) == []
+    additions = [ADDED_ENTRIES[added]] * copies
+    held = [*WHOLE_LIST, RECORDS_THE_DEBUG_INFORMATION_LACKS[lacking]]
+    assert census_differences([*held, *additions], WHOLE_DEBUG_INFORMATION)
+    assert census_differences([*additions, *held], WHOLE_DEBUG_INFORMATION)
 
 
 def test_lists_that_hold_the_same_records_agree():
