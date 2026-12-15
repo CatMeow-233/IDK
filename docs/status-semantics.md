@@ -51,7 +51,8 @@ SPEC_UNAPPROVED > REPAIR_EXHAUSTED > COMPILE_ERROR > COUNTEREXAMPLE_FOUND > RUNT
   verify 執行之後，每個可編輯單元中 struct、union 的大小、成員位移、位元欄位位置與對齊，在 clang 的除錯資訊
   （`llvm-dwarfdump`）與 `cbmc --show-symbol-table` 之間必須一致；不一致（`record-layout` 診斷）、clang 的記錄佈局清單（另一次帶 `-fdump-record-layouts-complete` 的編譯）與除錯資訊不是一對一列出
   相同的記錄（定義在運算式內、參數列內或未被呼叫的 `static`/`inline` 函式內的 struct 或 union；包含 `<emmintrin.h>`、`<immintrin.h>` 等
-  SIMD 標頭檔的單元也在此列）、列出記錄的那次編譯失敗（對右大括號之後才寫 `packed` 的 struct 斷言其大小）、專案記錄只被一個工具列出、
+  SIMD 標頭檔的單元也在此列）、列出記錄的那次編譯失敗（對右大括號之後才寫 `packed` 的 struct 斷言其大小）、
+  單元文字寫出 clang 自己宣告的記錄標籤（`__va_list_tag`、`__NSConstantString_tag`）、專案記錄只被一個工具列出、
   記錄無法歸屬到單一 CBMC 記錄（同名或同成員名稱的記錄佈局不同且無法以定義所在的行區分）、專案型別名稱無法由探針拼寫、
   除錯資訊中有 `_Atomic` 的 struct、union 或複數型別、
   `compile.flags` 改寫除錯資訊中的名稱（`-fdebug-prefix-map=`、`-gcodeview` 等）、除錯資訊無法歸屬或讀懂、CBMC 在探針文字上

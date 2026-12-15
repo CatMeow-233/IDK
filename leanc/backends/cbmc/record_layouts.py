@@ -18,7 +18,7 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.line_control import line_control_names
 from leanc.rules.preprocessor import identifiers, origin_lines
-from leanc.rules.record_census import census_differences
+from leanc.rules.record_census import BUILTIN_RECORD_TAGS, census_differences
 from leanc.rules.record_layout import (
     LayoutFinding,
     Record,
@@ -248,7 +248,14 @@ class _Unit:
             return self.problem(f"{what} names its unit {records.unit_name}, not {self.source}")
         return records
 
-    def census_problem(self, direct: ClangRecords) -> ToolProblem | None:
+    def census_problem(self, direct: ClangRecords, clang_text: str) -> ToolProblem | None:
+        own = sorted(BUILTIN_RECORD_TAGS & identifiers(clang_text))
+        if own:
+            return self.problem(
+                f"clang's preprocessed text of {self.source} spells {own[0]}, the tag of a record clang declares itself; the list "
+                "of the records clang completes does not tell a record of that tag the program defines from clang's own, so "
+                "the records of clang and CBMC cannot be attributed to each other; no layout comparison is possible"
+            )
         what = f"the record-listing compile of {self.source}"
         listing = self.compiled((*LAYOUT_DUMP_FLAGS, "-c", self.source), self.path(LISTING_OBJECT_DIR, OBJECT_SUFFIX), what)
         if isinstance(listing, ToolProblem):
@@ -456,7 +463,7 @@ class _Unit:
         direct = self.direct_records(files)
         if isinstance(direct, ToolProblem):
             return direct
-        unlisted = self.census_problem(direct)
+        unlisted = self.census_problem(direct, clang_text)
         if unlisted is not None:
             return unlisted
         atomic = self.padded_atomic_problem(direct)

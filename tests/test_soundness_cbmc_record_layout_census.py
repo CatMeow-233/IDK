@@ -12,10 +12,12 @@ from record_layout_support import (
     layout_refusal,
     without_the_layout_step,
     without_the_record_census,
+    without_the_refusal_of_tags_clang_declares_itself,
 )
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
+from leanc.rules.record_census import BUILTIN_RECORD_TAGS
 
 ZERO_WIDTH_GAP = "char c; int : 0; char d;"
 ZERO_WIDTH_GAP_AS_CBMC_READS_IT = "char c; char : 8; char : 8; char : 8; char d; char : 8; char : 8; char : 8;"
@@ -31,6 +33,19 @@ NO_DECLARATION_LINE = "without a declaration line"
 NO_CENSUS = "do not match one for one"
 LISTING_RUN_FAILED = "the record-listing compile of src/w.c failed with exit code 1"
 FAILS_IN_THE_LISTING_RUN_ALONE = "can fail in this run alone"
+
+
+MEASURED_GAP_INDEX = f"9 - sizeof(struct w_measured {{ {ZERO_WIDTH_GAP} }})"
+A_TAG_CLANG_DECLARES_ITSELF = "the tag of a record clang declares itself"
+
+
+def _record_inside_a_cast_under_the_tag_of_two_others(tag: str) -> Shape:
+    return Shape(
+        f"void w_decoy(void);\nvoid w_decoy(void) {{ struct {tag} {{ {ZERO_WIDTH_GAP_AS_CBMC_READS_IT} }}; }} "
+        f"static size_t w_v(void) {{ struct\n{tag} {{ {ZERO_WIDTH_GAP} }} v; v.c = 1; v.d = 2; return sizeof v + (size_t)(v.d - v.c - 1); }} "
+        f"void *w_q = (struct {tag} {{ {ALIGNED_HEAD_AS_CBMC_READS_IT} }} *)0;",
+        "9 - w_v()",
+    )
 
 
 @dataclass(frozen=True)
@@ -97,13 +112,8 @@ DECOY_TWINS = {
         UNLISTED_UNNAMED,
     ),
     "tagged record with its tag on the next line, an unused record on its keyword line and a record inside a cast on its tag line": DecoyTwin(
-        Shape(
-            f"void w_decoy(void);\nvoid w_decoy(void) {{ struct w_s {{ {ZERO_WIDTH_GAP_AS_CBMC_READS_IT} }}; }} "
-            f"static size_t w_v(void) {{ struct\nw_s {{ {ZERO_WIDTH_GAP} }} v; v.c = 1; v.d = 2; return sizeof v + (size_t)(v.d - v.c - 1); }} "
-            f"void *w_q = (struct w_s {{ {ALIGNED_HEAD_AS_CBMC_READS_IT} }} *)0;",
-            "9 - w_v()",
-        ),
-        f"9 - sizeof(struct w_measured {{ {ZERO_WIDTH_GAP} }})",
+        _record_inside_a_cast_under_the_tag_of_two_others("w_s"),
+        MEASURED_GAP_INDEX,
         "clang laid out 3 record(s) named struct w_s and its debug information lists 2",
     ),
 }
@@ -307,3 +317,18 @@ def test_a_constant_that_needs_the_trailing_attribute_fails_the_listing_run_and_
 def test_the_program_the_listing_run_fails_on_is_honest(tmp_path, needs_layout_tools, monkeypatch, name):
     without_the_layout_step(monkeypatch)
     assert run_cbmc(SIZE_ASSERTED_AFTER_A_TRAILING_ATTRIBUTE[name].project(tmp_path)).outcome is Outcome.PASS
+
+
+@pytest.mark.parametrize("tag", sorted(BUILTIN_RECORD_TAGS))
+def test_a_record_the_program_defines_under_a_tag_clang_declares_itself_is_refused(tmp_path, needs_layout_tools, tag):
+    shape = _record_inside_a_cast_under_the_tag_of_two_others(tag)
+    assert clang_compiles(tmp_path, shape, OUTSIDE_THE_WINDOW.format(index=MEASURED_GAP_INDEX))
+    res = run_cbmc(shape.project(tmp_path))
+    layout_refusal(res, f"spells {tag}, {A_TAG_CLANG_DECLARES_ITSELF}")
+
+
+@pytest.mark.parametrize("tag", sorted(BUILTIN_RECORD_TAGS))
+def test_the_census_does_not_count_a_record_under_a_tag_clang_declares_itself(tmp_path, needs_layout_tools, monkeypatch, tag):
+    without_the_refusal_of_tags_clang_declares_itself(monkeypatch)
+    res = run_cbmc(_record_inside_a_cast_under_the_tag_of_two_others(tag).project(tmp_path))
+    assert res.outcome is Outcome.PASS, res.summary

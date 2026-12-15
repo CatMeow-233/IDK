@@ -227,6 +227,10 @@ def without_the_record_census(monkeypatch) -> None:
     monkeypatch.setattr(record_layouts_module, "census_differences", lambda *_: [])
 
 
+def without_the_refusal_of_tags_clang_declares_itself(monkeypatch) -> None:
+    monkeypatch.setattr(record_layouts_module, "BUILTIN_RECORD_TAGS", frozenset())
+
+
 def layout_error(res: StageResult, fragment: str) -> None:
     assert res.outcome is Outcome.ERROR, res.summary
     assert DISAGREEMENT in res.summary and NO_VERDICT in res.summary
