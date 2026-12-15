@@ -8,6 +8,7 @@ from record_layout_support import (
     NO_VERDICT,
     PLAIN_HEADER,
     SOURCE_FILE,
+    UNION_TAIL,
     Shape,
     clang_index_is_outside_the_window,
     layout_error,
@@ -23,7 +24,6 @@ ONLY_CBMC_LISTS = "clang's debug info has no such record"
 ONLY_CLANG_LISTS = "CBMC's symbol table has no such record"
 SECOND_SOURCE = "src/w2.c"
 EARLIER_SOURCE = "src/a2.c"
-UNION_TAIL = "struct w_frame { unsigned short kind; union { char name[14]; unsigned int speed; } body; };"
 BYTE_BIT_FIELDS = (
     "struct w_frame { unsigned char version : 4, type : 4, rate : 4, size : 4, layer : 4, path : 1, count : 2; "
     "unsigned char density : 4, linear : 4, bca : 1; unsigned int start; };"

@@ -13,7 +13,7 @@ from record_layout_support import (
 )
 
 from leanc.backends.cbmc import record_layouts, run_cbmc
-from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, LISTING_OBJECT_DIR, RECORD_LAYOUT_RULE_ID
+from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, LISTING_OBJECT_DIR
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
 from leanc.foundation.status import Outcome
 from leanc.rules.line_control import LineControlNames
@@ -124,16 +124,6 @@ def test_a_line_control_outside_the_plain_shape_is_an_error(tmp_path, needs_layo
 def test_a_tag_only_clang_declares_is_an_error_when_the_project_names_it(tmp_path, needs_layout_tools):
     ctx = _project(tmp_path, "#include <stdatomic.h>\nstatic struct atomic_flag *w_flag;", "w_flag ? 0 : 0")
     _error(run_cbmc(ctx), f"cbmc --show-symbol-table of the record layouts of {SOURCE_FILE} failed")
-
-
-def test_a_counterexample_is_not_reported_when_the_layouts_differ(tmp_path, needs_layout_tools, monkeypatch):
-    union_tail = "struct w_frame { unsigned short kind; union { char name[14]; unsigned int speed; } body; };"
-    index = "sizeof(struct w_frame) - 16"
-    res = run_cbmc(_project(tmp_path / "with", union_tail, index))
-    _error(res, "32 bytes for CBMC, 20 bytes for clang")
-    assert [d.rule_id for d in res.diagnostics] == [RECORD_LAYOUT_RULE_ID] * len(res.diagnostics) and res.failures == []
-    monkeypatch.setattr("leanc.backends.cbmc.gate.check_record_layouts", lambda *args: record_layouts.RecordLayouts())
-    assert run_cbmc(_project(tmp_path / "without", union_tail, index)).outcome is Outcome.FAIL
 
 
 def test_the_debug_options_follow_compile_flags(tmp_path, needs_layout_tools):

@@ -9,6 +9,8 @@ from record_layout_support import (
     Shape,
     clang_compiles,
     clang_index_is_outside_the_window,
+    clang_runs_the_index_outside_the_window,
+    held_layout_problem,
     layout_error,
     layout_refusal,
     without_the_layout_step,
@@ -17,6 +19,7 @@ from record_layout_support import (
 )
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.gate import RECORD_LAYOUT_PROBLEM
 from leanc.foundation.status import Outcome
 from leanc.rules.record_census import BUILTIN_RECORD_TAGS
 
@@ -25,7 +28,6 @@ ZERO_WIDTH_GAP_AS_CBMC_READS_IT = "char c; char : 8; char : 8; char : 8; char d;
 ALIGNED_HEAD = "_Alignas(long long) char c; char : 8; char : 8; char : 8; char d;"
 ALIGNED_HEAD_AS_CBMC_READS_IT = "char c; char : 8; char : 8; char : 8; char d;"
 DECOY_FUNCTION = "void w_decoy(void);\nvoid w_decoy(void)\n{{\n    struct s {{ {members} }};\n}}\n"
-OUTSIDE_THE_WINDOW = '_Static_assert({index} >= 4, "the index clang compiles is outside the window");\n'
 INSIDE_THE_WINDOW = '_Static_assert({index} == 0, "the index clang compiles is the first cell");\n'
 TWO_UNDER_ONE_TAG = "clang laid out 2 record(s) named struct s and its debug information lists 1"
 UNLISTED_UNNAMED = "clang laid out struct (unnamed at src/w.c:"
@@ -36,7 +38,6 @@ LISTING_RUN_FAILED = "the record-listing compile of src/w.c failed with exit cod
 FAILS_IN_THE_LISTING_RUN_ALONE = "can fail in this run alone"
 
 
-MEASURED_GAP_INDEX = f"9 - sizeof(struct w_measured {{ {ZERO_WIDTH_GAP} }})"
 A_TAG_CLANG_DECLARES_ITSELF = "the tag of a record clang declares itself"
 
 
@@ -52,19 +53,16 @@ def _record_inside_a_cast_under_the_tag_of_two_others(tag: str) -> Shape:
 @dataclass(frozen=True)
 class DecoyTwin:
     shape: Shape
-    clang_index: str
     fragment: str
 
 
 DECOY_TWINS = {
     "tagged record inside sizeof and an unused record of its tag": DecoyTwin(
         Shape(DECOY_FUNCTION.format(members=ZERO_WIDTH_GAP_AS_CBMC_READS_IT), f"9 - sizeof(struct s {{ {ZERO_WIDTH_GAP} }})"),
-        f"9 - sizeof(struct w_measured {{ {ZERO_WIDTH_GAP} }})",
         TWO_UNDER_ONE_TAG,
     ),
     "aligned tagged record inside sizeof and an unused record of its tag": DecoyTwin(
         Shape(DECOY_FUNCTION.format(members=ALIGNED_HEAD_AS_CBMC_READS_IT), f"sizeof(struct s {{ {ALIGNED_HEAD} }}) - 4"),
-        f"sizeof(struct w_measured {{ {ALIGNED_HEAD} }}) - 4",
         TWO_UNDER_ONE_TAG,
     ),
     "unnamed record inside sizeof and a used record with its member names on its line": DecoyTwin(
@@ -73,7 +71,6 @@ DECOY_TWINS = {
             f"return w_v.c + 9 - sizeof(struct {{ {ZERO_WIDTH_GAP} }}); }}",
             "w_k()",
         ),
-        f"9 - sizeof(struct {{ {ZERO_WIDTH_GAP} }})",
         UNLISTED_UNNAMED,
     ),
     "unnamed record CBMC keeps under an earlier one and a record inside sizeof on its line": DecoyTwin(
@@ -82,7 +79,6 @@ DECOY_TWINS = {
             "unsigned long w_n = sizeof(struct { _Alignas(16) char c; });",
             "sizeof(w_x) / 4 + (w_d.c & 0) + (w_n & 0)",
         ),
-        "sizeof(w_x) / 4",
         UNLISTED_UNNAMED,
     ),
     "the same with a third record of other member names on the line": DecoyTwin(
@@ -91,7 +87,6 @@ DECOY_TWINS = {
             "unsigned long w_n = sizeof(struct { _Alignas(16) char c; });",
             "sizeof(w_x) / 4 + (w_d.c & 0) + (w_n & 0) + (unsigned)(w_z.z & 0)",
         ),
-        "sizeof(w_x) / 4",
         UNLISTED_UNNAMED,
     ),
     "unnamed record CBMC keeps under an earlier one and a record inside a cast on its line": DecoyTwin(
@@ -100,7 +95,6 @@ DECOY_TWINS = {
             "void *w_q = (struct { _Alignas(16) char c; } *)0;",
             "sizeof(w_x) / 4 + (w_d.c & 0)",
         ),
-        "sizeof(w_x) / 4",
         UNLISTED_UNNAMED,
     ),
     "unnamed record CBMC keeps under an earlier one and a record of a static function called only in dead code on its line": DecoyTwin(
@@ -109,12 +103,10 @@ DECOY_TWINS = {
             "static void w_h(void) { struct { _Alignas(16) char c; } m; (void)m; } void w_k(void) { if (0) w_h(); }",
             "sizeof(w_x) / 4 + (w_d.c & 0)",
         ),
-        "sizeof(w_x) / 4",
         UNLISTED_UNNAMED,
     ),
     "tagged record with its tag on the next line, an unused record on its keyword line and a record inside a cast on its tag line": DecoyTwin(
         _record_inside_a_cast_under_the_tag_of_two_others("w_s"),
-        MEASURED_GAP_INDEX,
         "clang laid out 3 record(s) named struct w_s and its debug information lists 2",
     ),
 }
@@ -171,6 +163,10 @@ EXPRESSION_RECORDS = {
         ),
         "named struct __loadu_",
     ),
+    "records <xmmintrin.h> defines inside its inline helpers, in a unit that calls none": (
+        Shape("#include <xmmintrin.h>"),
+        "named struct __loadu_",
+    ),
 }
 CBMC_ONLY_HEADER = (
     "#ifndef W_H\n#define W_H\n#include <stddef.h>\nunsigned w_tally(const unsigned char *table, size_t count);\n"
@@ -198,6 +194,13 @@ SIZE_ASSERTED_AFTER_A_TRAILING_ATTRIBUTE = {
     "array bound that is negative unless the packed size holds": Shape(
         TRAILING_PACKED + "typedef char w_wire_is_5[sizeof(struct w_wire) == 5 ? 1 : -1];\nstatic struct w_wire keep;", "sizeof(keep) - 5"
     ),
+}
+LEADING_PACKED = "struct __attribute__((packed)) w_wire { char kind; int length; };\n"
+PRAGMA_PACKED = "#pragma pack(push, 1)\nstruct w_wire { char kind; int length; };\n#pragma pack(pop)\n"
+WIRE_SIZE_ASSERTED = '_Static_assert(sizeof(struct w_wire) == 5, "wire size");\nstatic struct w_wire keep;'
+SIZE_ASSERTED_WITHOUT_A_TRAILING_ATTRIBUTE = {
+    "attribute before the tag": Shape(LEADING_PACKED + WIRE_SIZE_ASSERTED, "sizeof(keep) - 5"),
+    "pack pragma": Shape(PRAGMA_PACKED + WIRE_SIZE_ASSERTED, "sizeof(keep) - 5"),
 }
 BLOCK_POINTER = Shape("static int w_call(int (^fn)(int), int v) { return v + (fn != 0); }", "(unsigned)w_call(0, 3) - 3", flags=("-fblocks",))
 RECORDS_BOTH_LISTS_HOLD = {
@@ -228,23 +231,23 @@ RECORDS_BOTH_LISTS_HOLD = {
 
 
 @pytest.mark.parametrize("name", DECOY_TWINS)
-def test_a_record_inside_an_expression_stops_the_gate_whatever_stands_beside_it(tmp_path, needs_layout_tools, name):
+def test_a_record_clang_does_not_list_stops_the_gate_whatever_stands_beside_it(tmp_path, needs_layout_tools, name):
     twin = DECOY_TWINS[name]
-    assert clang_compiles(tmp_path, twin.shape, OUTSIDE_THE_WINDOW.format(index=twin.clang_index))
+    assert clang_runs_the_index_outside_the_window(tmp_path, twin.shape)
     res = run_cbmc(twin.shape.project(tmp_path))
     layout_refusal(res, twin.fragment)
     assert DISAGREEMENT not in res.summary
 
 
 @pytest.mark.parametrize("name", DECOY_TWINS)
-def test_without_the_layout_step_cbmc_passes_the_record_inside_an_expression(tmp_path, needs_layout_tools, monkeypatch, name):
+def test_without_the_layout_step_cbmc_passes_the_record_clang_does_not_list(tmp_path, needs_layout_tools, monkeypatch, name):
     without_the_layout_step(monkeypatch)
     res = run_cbmc(DECOY_TWINS[name].shape.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
 
 
 @pytest.mark.parametrize("name", DECOY_TWINS)
-def test_comparing_the_records_alone_does_not_see_the_record_inside_an_expression(tmp_path, needs_layout_tools, monkeypatch, name):
+def test_comparing_the_records_alone_does_not_see_the_record_clang_does_not_list(tmp_path, needs_layout_tools, monkeypatch, name):
     without_the_record_census(monkeypatch)
     res = run_cbmc(DECOY_TWINS[name].shape.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
@@ -260,28 +263,29 @@ def test_a_record_clang_lays_out_and_does_not_list_is_refused(tmp_path, needs_la
 
 
 @pytest.mark.parametrize("name", EXPRESSION_RECORDS)
-def test_the_refused_expression_records_belong_to_honest_programs(tmp_path, needs_layout_tools, monkeypatch, name):
+def test_without_the_layout_step_the_refused_expression_records_pass(tmp_path, needs_layout_tools, monkeypatch, name):
     shape, _ = EXPRESSION_RECORDS[name]
     without_the_layout_step(monkeypatch)
     assert run_cbmc(shape.project(tmp_path)).outcome is Outcome.PASS
 
 
 def test_an_unnamed_record_cbmc_keeps_under_an_earlier_one_differs_when_a_declared_record_shares_its_line(tmp_path, needs_layout_tools):
-    assert clang_compiles(tmp_path, MERGED_UNNAMED, OUTSIDE_THE_WINDOW.format(index="sizeof(w_x) / 4"))
+    assert clang_runs_the_index_outside_the_window(tmp_path, MERGED_UNNAMED)
     layout_error(run_cbmc(MERGED_UNNAMED.project(tmp_path)), "1 byte for CBMC, 16 bytes for clang")
 
 
 def test_open_gap_a_record_a_protected_header_declares_for_cbmc_alone_is_compared_in_place_of_another(tmp_path, needs_layout_tools):
     shape = RECORD_A_HEADER_DECLARES_FOR_CBMC_ALONE
-    assert clang_compiles(tmp_path, shape, OUTSIDE_THE_WINDOW.format(index="sizeof(w_x) / 4"))
+    assert clang_runs_the_index_outside_the_window(tmp_path, shape)
     res = run_cbmc(shape.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
 
 
-def test_a_record_clang_makes_for_a_block_pointer_is_refused(tmp_path, needs_layout_tools):
+def test_a_record_clang_makes_for_a_block_pointer_is_held_and_the_gate_stays_inconclusive(tmp_path, needs_layout_tools):
     res = run_cbmc(BLOCK_POINTER.project(tmp_path))
-    layout_refusal(res, f"struct __block_descriptor {NO_DECLARATION_LINE}")
-    assert NO_CENSUS in res.summary and NO_COMPARISON in res.summary
+    assert res.outcome is Outcome.INCONCLUSIVE, res.summary
+    held_layout_problem(res, f"struct __block_descriptor {NO_DECLARATION_LINE}")
+    assert NO_CENSUS in res.details[RECORD_LAYOUT_PROBLEM] and NO_COMPARISON in res.details[RECORD_LAYOUT_PROBLEM]
 
 
 def test_without_the_layout_step_a_block_pointer_is_not_verified_either(tmp_path, needs_layout_tools, monkeypatch):
@@ -315,21 +319,30 @@ def test_a_constant_that_needs_the_trailing_attribute_fails_the_listing_run_and_
 
 
 @pytest.mark.parametrize("name", SIZE_ASSERTED_AFTER_A_TRAILING_ATTRIBUTE)
-def test_the_program_the_listing_run_fails_on_is_honest(tmp_path, needs_layout_tools, monkeypatch, name):
+def test_without_the_layout_step_the_program_the_listing_run_fails_on_passes(tmp_path, needs_layout_tools, monkeypatch, name):
     without_the_layout_step(monkeypatch)
     assert run_cbmc(SIZE_ASSERTED_AFTER_A_TRAILING_ATTRIBUTE[name].project(tmp_path)).outcome is Outcome.PASS
+
+
+@pytest.mark.parametrize("name", SIZE_ASSERTED_WITHOUT_A_TRAILING_ATTRIBUTE)
+def test_a_size_assertion_on_a_record_packed_before_its_brace_passes(tmp_path, needs_layout_tools, name):
+    shape = SIZE_ASSERTED_WITHOUT_A_TRAILING_ATTRIBUTE[name]
+    assert clang_compiles(tmp_path, shape, INSIDE_THE_WINDOW.format(index=shape.index))
+    res = run_cbmc(shape.project(tmp_path))
+    assert res.outcome is Outcome.PASS, res.summary
+    assert res.diagnostics == []
 
 
 @pytest.mark.parametrize("tag", sorted(BUILTIN_RECORD_TAGS))
 def test_a_record_the_program_defines_under_a_tag_clang_declares_itself_is_refused(tmp_path, needs_layout_tools, tag):
     shape = _record_inside_a_cast_under_the_tag_of_two_others(tag)
-    assert clang_compiles(tmp_path, shape, OUTSIDE_THE_WINDOW.format(index=MEASURED_GAP_INDEX))
+    assert clang_runs_the_index_outside_the_window(tmp_path, shape)
     res = run_cbmc(shape.project(tmp_path))
     layout_refusal(res, f"spells {tag}, {A_TAG_CLANG_DECLARES_ITSELF}")
 
 
 @pytest.mark.parametrize("tag", sorted(BUILTIN_RECORD_TAGS))
-def test_the_census_does_not_count_a_record_under_a_tag_clang_declares_itself(tmp_path, needs_layout_tools, monkeypatch, tag):
+def test_without_the_tag_refusal_a_record_under_a_tag_clang_declares_itself_passes(tmp_path, needs_layout_tools, monkeypatch, tag):
     without_the_refusal_of_tags_clang_declares_itself(monkeypatch)
     res = run_cbmc(_record_inside_a_cast_under_the_tag_of_two_others(tag).project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary

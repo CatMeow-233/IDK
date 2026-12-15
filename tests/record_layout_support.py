@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc import gate as gate_module
+from leanc.backends.cbmc.gate import NO_PASS_WITHOUT_LAYOUT_AGREEMENT, RECORD_LAYOUT_PROBLEM
 from leanc.backends.cbmc import record_layouts as record_layouts_module
 from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, RECORD_LAYOUT_RULE_ID, RecordLayouts
 from leanc.backends.cbmc.symbol_records import cbmc_records
@@ -48,6 +49,7 @@ TALLY_BODY = (
 INDEX_PLACEHOLDER = "@INDEX@"
 SAFE_INDEX = "0"
 WINDOW_LENGTH = 4
+UNION_TAIL = "struct w_frame { unsigned short kind; union { char name[14]; unsigned int speed; } body; };"
 DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editable source {SOURCE_FILE}"
 NO_COMPARISON = "no layout comparison is possible"
 NO_VERDICT = "no verdict is possible"
@@ -239,18 +241,27 @@ def without_the_refusal_of_tags_clang_declares_itself(monkeypatch) -> None:
     monkeypatch.setattr(record_layouts_module, "BUILTIN_RECORD_TAGS", frozenset())
 
 
+def held_layout_problem(res: StageResult, fragment: str) -> None:
+    problem = res.details[RECORD_LAYOUT_PROBLEM]
+    assert fragment in problem, problem
+    assert f"{NO_PASS_WITHOUT_LAYOUT_AGREEMENT}: {problem}" in res.details["notes"]
+    assert "record_layouts" not in res.details
+
+
 def layout_error(res: StageResult, fragment: str) -> None:
     assert res.outcome is Outcome.ERROR, res.summary
     assert DISAGREEMENT in res.summary and NO_VERDICT in res.summary
     assert any(fragment in diagnostic.message for diagnostic in res.diagnostics), [d.message for d in res.diagnostics]
     assert {diagnostic.rule_id for diagnostic in res.diagnostics} == {RECORD_LAYOUT_RULE_ID}
-    assert "record_layouts" not in res.details
+    assert res.details[RECORD_LAYOUT_PROBLEM] == res.summary
+    held_layout_problem(res, DISAGREEMENT)
 
 
 def layout_refusal(res: StageResult, fragment: str) -> None:
     assert res.outcome is Outcome.ERROR, res.summary
     assert fragment in res.summary and NO_COMPARISON in res.summary
-    assert "record_layouts" not in res.details
+    assert res.details[RECORD_LAYOUT_PROBLEM] == res.summary
+    held_layout_problem(res, fragment)
 
 
 def clang_compiles(tmp_path: Path, shape: Shape, check: str = "") -> bool:
