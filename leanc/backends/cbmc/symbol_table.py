@@ -9,6 +9,7 @@ __all__ = [
     "CPROVER_PREFIX",
     "CPROVER_DECLARATION_RULE",
     "SHOW_SYMBOL_TABLE",
+    "SOURCE_LOCATION_KEY",
     "Symbol",
     "SymbolTable",
     "cprover_declarations",

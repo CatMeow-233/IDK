@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from leanc.rules.record_layout import BITS_PER_BYTE, Member, Record, RecordKind, record_label
 
@@ -43,6 +43,10 @@ POINTER_TAG = "DW_TAG_pointer_type"
 ARRAY_TAG = "DW_TAG_array_type"
 SUBRANGE_TAG = "DW_TAG_subrange_type"
 ENUMERATION_TAG = "DW_TAG_enumeration_type"
+ATOMIC_TAG = "DW_TAG_atomic_type"
+BASE_TAG = "DW_TAG_base_type"
+COMPLEX_ENCODING = "DW_ATE_complex_float"
+UNPADDED_ATOMIC_TAGS = frozenset({BASE_TAG, POINTER_TAG, ENUMERATION_TAG})
 ENUMERATION_KEYWORD = "enum"
 BOUND_ATTRIBUTES = ("DW_AT_count", "DW_AT_upper_bound")
 NULL_ENTRY = "NULL"
@@ -75,6 +79,7 @@ class ClangRecords:
     comp_dir: str | None
     unit_name: str | None
     objects: Mapping[str, str | None] = field(default_factory=dict)
+    padded_atomics: tuple[str, ...] = ()
 
     @property
     def has_unit(self) -> bool:
@@ -193,6 +198,7 @@ def _string(text: str) -> str:
 class _Types:
     dies: dict[int, _Die]
     address_bytes: int
+    embedded: set[int] = field(default_factory=set)
 
     def target(self, die: _Die) -> _Die | None:
         if "DW_AT_type" not in die.attributes:
@@ -291,6 +297,7 @@ class _Types:
             target = self.complete(self.typed(child))
             size = self.byte_size(target) * BITS_PER_BYTE
             if target.tag in RECORD_TAGS:
+                self.embedded.add(target.offset)
                 member_path = (*path, name) if name else path
                 if name:
                     found.append(Member(member_path, offset, size, scalar=False))
@@ -298,6 +305,18 @@ class _Types:
             else:
                 found.append(Member((*path, name), offset, size, element_bits=self.element_bits(target)))
         return found
+
+    def padded_atomic(self, die: _Die) -> str | None:
+        target = self.resolved(die)
+        if target is None:
+            return "void"
+        if target.tag in RECORD_TAGS:
+            tag = _string(target.attributes["DW_AT_name"]) if "DW_AT_name" in target.attributes else None
+            return record_label(RECORD_TAGS[target.tag], tag)
+        if target.tag not in UNPADDED_ATOMIC_TAGS or target.attributes.get("DW_AT_encoding") == COMPLEX_ENCODING:
+            name = _string(target.attributes["DW_AT_name"]) if "DW_AT_name" in target.attributes else target.tag
+            return f"the type {name}"
+        return None
 
     @staticmethod
     def bit_field(child: _Die, base: int, path: tuple[str, ...]) -> Member:
@@ -364,13 +383,19 @@ def clang_records(dump: str) -> ClangRecords:
     comp_dir = _unit_string(unit, "DW_AT_comp_dir")
     types = _Types(reader.dies, reader.address_bytes)
     by_offset: dict[int, Record] = {}
-    tags: dict[str, Record] = {}
+    file_scope: list[int] = []
     for die in reader.dies.values():
         if die.tag in RECORD_TAGS and "DW_AT_declaration" not in die.attributes:
-            record = _record(die, types, comp_dir)
-            by_offset[die.offset] = record
-            if die.depth == FILE_SCOPE_DEPTH and record.tag is not None:
-                tags.setdefault(f"{record.kind.value} {record.tag}", record)
+            by_offset[die.offset] = _record(die, types, comp_dir)
+            if die.depth == FILE_SCOPE_DEPTH:
+                file_scope.append(die.offset)
+    for offset in types.embedded & set(by_offset):
+        by_offset[offset] = replace(by_offset[offset], embedded=True)
+    tags: dict[str, Record] = {}
+    for offset in file_scope:
+        record = by_offset[offset]
+        if record.tag is not None:
+            tags.setdefault(f"{record.kind.value} {record.tag}", record)
     typedefs: dict[str, Record] = {}
     objects: dict[str, str | None] = {}
     for die in reader.dies.values():
@@ -386,4 +411,19 @@ def clang_records(dump: str) -> ClangRecords:
                 objects.setdefault(spelled, _file(die, comp_dir))
         except _Unreadable as unreadable:
             raise DwarfDumpError(f"a file-scope {die.tag} cannot be read ({unreadable})") from unreadable
-    return ClangRecords(tuple(by_offset.values()), typedefs, tags, comp_dir, _unit_string(unit, "DW_AT_name"), objects)
+    name = _unit_string(unit, "DW_AT_name")
+    return ClangRecords(tuple(by_offset.values()), typedefs, tags, comp_dir, name, objects, _padded_atomics(reader, types))
+
+
+def _padded_atomics(reader: _Reader, types: _Types) -> tuple[str, ...]:
+    padded: dict[str, None] = {}
+    for die in reader.dies.values():
+        if die.tag != ATOMIC_TAG:
+            continue
+        try:
+            label = types.padded_atomic(die)
+        except _Unreadable as unreadable:
+            raise DwarfDumpError(f"a {ATOMIC_TAG} cannot be read ({unreadable})") from unreadable
+        if label is not None:
+            padded[label] = None
+    return tuple(padded)

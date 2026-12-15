@@ -66,7 +66,9 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         + [False] * IMPLICIT_INT_RUNS
         + [False]
     )
-    assert res.details["record_layouts"]["src/impl.c"]["cbmc_records"] >= 0
+    layouts = res.details["record_layouts"]["src/impl.c"]
+    assert layouts["alignment_probes"] == 1 and layouts["probes"] > layouts["alignment_probes"]
+    assert layouts["cbmc_records"] > 1 and layouts["clang_records"] > 1
     assert all(i.exit_code is not None and i.stdout_path for i in res.invocations)
     assert res.invocations[0].sandbox == ctx.sandbox.kind
     text = " ".join(d["assumptions"])

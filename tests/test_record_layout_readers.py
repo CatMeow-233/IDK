@@ -75,6 +75,20 @@ RECORD_ENTRY = (
     "                DW_AT_decl_line\t(3)\n"
 )
 MINIMAL_DUMP = UNIT_HEADER + UNIT_LINE + UNIT_ENTRY + RECORD_ENTRY
+ATOMIC_ENTRY = "\n0x00000030:   DW_TAG_atomic_type\n                DW_AT_type\t({target})\n"
+PLACES = (
+    "struct w_fwd;\nstruct w_fwd *w_p;\nstruct\nw_fwd { int z; };\n"
+    "struct w_outer { struct { int a; } in; struct { long b; } *far; struct { char c; } items[2]; };\nstruct w_outer w_o;\n"
+    "int main(void) { return w_p ? w_p->z + (int)w_o.far->b : (int)sizeof(w_o); }\n"
+)
+FORWARD_LINE = 1
+KEYWORD_LINE = 3
+TAG_LINE = 4
+ATOMICS = (
+    "struct w_three { unsigned char a[3]; };\ntypedef _Atomic struct w_three w_cell;\ntypedef _Atomic int w_count;\n"
+    "typedef _Atomic(char *) w_text;\ntypedef _Atomic _Complex float w_wave;\ntypedef _Atomic union { int i; } w_either;\n"
+    "enum w_e { W_A };\ntypedef _Atomic enum w_e w_kind;\ntypedef const _Atomic w_cell *w_far;\n"
+)
 
 def _tagged(records) -> list:
     return [named(records, tag) for tag in SAMPLE_TAGS]
@@ -213,3 +227,32 @@ def test_a_record_with_an_unreadable_attribute_is_kept_as_unreadable(entry, prob
 def test_line_controls_name_files_only_in_the_plain_spelling(line, names, unreadable):
     controls = line_control_names(line)
     assert (set(controls.names), controls.unreadable_lines) == (names, unreadable)
+
+
+def test_cbmc_places_a_tagged_record_at_the_keyword_of_its_definition_and_clang_at_its_tag(tmp_path, needs_dwarfdump, needs_cbmc):
+    ours = named(cbmc_unit_records(tmp_path, PLACES).records, "w_fwd")
+    theirs = named(clang_unit_records(tmp_path, PLACES).records, "w_fwd")
+    assert (ours.line, ours.place[1], theirs.place[1]) == (FORWARD_LINE, KEYWORD_LINE, TAG_LINE)
+    assert ours.place[0] == theirs.place[0] == str(tmp_path / "unit.c")
+
+
+def test_records_held_by_value_are_marked_as_embedded(tmp_path, needs_dwarfdump):
+    records = clang_unit_records(tmp_path, PLACES).records
+    embedded = {tuple(sorted(record.direct_names())): record.embedded for record in records if record.tag is None}
+    assert embedded == {("a",): True, ("b",): False, ("c",): False}
+    assert not any(record.embedded for record in records if record.tag is not None)
+
+
+def test_atomic_types_over_records_and_complex_numbers_are_listed(tmp_path, needs_dwarfdump):
+    assert clang_unit_records(tmp_path, ATOMICS).padded_atomics == ("struct w_three", "the type complex", "unnamed union")
+    assert clang_unit_records(tmp_path, SAMPLE).padded_atomics == ()
+
+
+@pytest.mark.parametrize("target, listed", [('0x00000020 "frame"', ("struct frame",)), ("0x00000030", None), ("0x00000044", None)])
+def test_an_atomic_type_is_followed_to_what_it_wraps(target, listed):
+    dump = MINIMAL_DUMP + ATOMIC_ENTRY.format(target=target)
+    if listed is None:
+        with pytest.raises(DwarfDumpError, match="DW_TAG_atomic_type cannot be read"):
+            clang_records(dump)
+    else:
+        assert clang_records(dump).padded_atomics == listed

@@ -50,8 +50,11 @@ SPEC_UNAPPROVED > REPAIR_EXHAUSTED > COMPILE_ERROR > COUNTEREXAMPLE_FOUND > RUNT
   宣告 `__CPROVER_` 名稱（例如名為 `__CPROVER_assert` 的參數）的程式為 `TOOL_ERROR`。
   verify 執行之後，每個可編輯單元中 struct、union 的大小、成員位移、位元欄位位置與對齊，在 clang 的除錯資訊
   （`llvm-dwarfdump`）與 `cbmc --show-symbol-table` 之間必須一致；不一致（`record-layout` 診斷）、專案記錄只被一個工具列出、
-  `compile.flags` 改寫除錯資訊中的名稱（`-fdebug-prefix-map=`、`-gcodeview` 等），或缺少與 clang 同一 LLVM 主版本的
-  `llvm-dwarfdump` 時為 `TOOL_ERROR`（CBMC 檢查的會是另一種物件大小）。
+  記錄無法歸屬到單一 CBMC 記錄（同名或同成員名稱的記錄佈局不同且無法以定義所在的行區分）、專案型別名稱無法由探針拼寫、
+  除錯資訊中有 `_Atomic` 的 struct、union 或複數型別、
+  `compile.flags` 改寫除錯資訊中的名稱（`-fdebug-prefix-map=`、`-gcodeview` 等）、除錯資訊無法歸屬或讀懂、CBMC 在探針文字上
+  執行失敗，或缺少與 clang 同一 LLVM 主版本的 `llvm-dwarfdump` 時為 `TOOL_ERROR`（CBMC 檢查的會是另一種物件大小）；
+  這個 `TOOL_ERROR` 會取代同一次執行中找到的反例（`COUNTEREXAMPLE_FOUND`），因為該反例是按另一種佈局算出的。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 
 ## 證明修復（V2）

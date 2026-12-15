@@ -22,6 +22,8 @@ from leanc.toolchain.tools import clang_major, find_clang, tool_version
 CLANG_18 = "Ubuntu clang version 18.1.3 (1ubuntu1)"
 LLVM_18 = "Ubuntu LLVM version 18.1.3"
 LLVM_17 = "LLVM version 17.0.6"
+CLANG_99 = "clang version 99.0.0"
+LLVM_99 = "LLVM version 99.0.0"
 DOCTOR_CHECK = f"{DWARFDUMP_NAME} (cbmc gate)"
 VERSION_SCRIPT = "#!/bin/sh\necho '{version}'\n"
 
@@ -105,3 +107,38 @@ def test_doctor_reports_a_dwarfdump_of_another_release(tmp_path, monkeypatch, ne
     checks = {check.name: check for check in run_doctor()}
     assert not checks[DOCTOR_CHECK].ok and checks[DOCTOR_CHECK].required
     assert "is not the LLVM release of the compiler" in checks[DOCTOR_CHECK].detail and DWARFDUMP_ENV in checks[DOCTOR_CHECK].fix
+
+
+def _script(path: Path, version: str) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(VERSION_SCRIPT.format(version=version))
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+def test_a_versioned_name_on_the_path_is_found(tmp_path, monkeypatch):
+    monkeypatch.delenv(DWARFDUMP_ENV, raising=False)
+    clang = _script(tmp_path / "compiler" / "clang", CLANG_99)
+    versioned = _script(tmp_path / "path" / f"{DWARFDUMP_NAME}-99", LLVM_99)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'path'}{os.pathsep}{os.environ['PATH']}")
+    assert find_llvm_dwarfdump(clang, CLANG_99) == versioned
+
+
+def test_the_compilers_release_wins_over_an_earlier_candidate(tmp_path, monkeypatch):
+    monkeypatch.delenv(DWARFDUMP_ENV, raising=False)
+    clang = _script(tmp_path / "compiler" / "clang", CLANG_99)
+    _script(tmp_path / "compiler" / DWARFDUMP_NAME, LLVM_17)
+    versioned = _script(tmp_path / "path" / f"{DWARFDUMP_NAME}-99", LLVM_99)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'path'}{os.pathsep}{os.environ['PATH']}")
+    assert find_llvm_dwarfdump(clang, CLANG_99) == versioned
+
+
+def test_without_the_compilers_release_the_first_found_is_returned_and_reported(tmp_path, monkeypatch):
+    monkeypatch.delenv(DWARFDUMP_ENV, raising=False)
+    clang = _script(tmp_path / "compiler" / "clang", CLANG_99)
+    plain = _script(tmp_path / "path" / DWARFDUMP_NAME, LLVM_17)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'path'}{os.pathsep}{os.environ['PATH']}")
+    found = find_llvm_dwarfdump(clang, CLANG_99)
+    assert found == plain
+    problem = dwarfdump_problem(found, tool_version(found), CLANG_99)
+    assert problem is not None and "is not the LLVM release of the compiler" in problem

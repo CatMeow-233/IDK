@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+import pytest
+from record_layout_support import (
+    EVERY_OBJECT,
+    PROBED_OBJECT,
+    SOURCE_FILE,
+    layout_project,
+    rewrite_dumps,
+    tally_source,
+    write_no_debug_objects,
+)
+
+from leanc.backends.cbmc import record_layouts, run_cbmc
+from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, RECORD_LAYOUT_RULE_ID
+from leanc.foundation.status import Outcome
+from leanc.rules.line_control import LineControlNames
+
+PLAIN_RECORD = "struct w_frame { int a; char b; };\nstatic struct w_frame keep;"
+PLAIN_INDEX = "keep.b"
+UNCHANGED = "-e 's#DW_TAG_nothing#DW_TAG_nothing#'"
+UNREADABLE_LINE = 7
+REWRITTEN_DUMPS = {
+    "compilation directory outside the snapshot": (
+        r"""-e 's#\(DW_AT_comp_dir[[:space:]]*\)("[^"]*")#\1("/elsewhere")#'""",
+        EVERY_OBJECT,
+        f"the debug-info compile of {SOURCE_FILE} records the compilation directory /elsewhere, not the project snapshot",
+    ),
+    "unit named after another source": (
+        rf"""-e 's#\(DW_AT_name[[:space:]]*\)("{SOURCE_FILE}")#\1("src/other.c")#'""",
+        EVERY_OBJECT,
+        f"the debug-info compile of {SOURCE_FILE} names its unit src/other.c, not {SOURCE_FILE}",
+    ),
+    "record placed in a file no line marker names": (
+        rf"""-e 's#\(DW_AT_decl_file[[:space:]]*\)("\([^"]*\)/{SOURCE_FILE}")#\1("\2/src/ghost.c")#'""",
+        EVERY_OBJECT,
+        "/src/ghost.c, a file no line marker of the unit names",
+    ),
+    "probed compile with another record size": (
+        r"""-e 's#\(DW_AT_byte_size[[:space:]]*\)(0x08)#\1(0x10)#'""",
+        PROBED_OBJECT,
+        f"holds other records than the compile of the source itself (struct w_frame at {SOURCE_FILE}:2)",
+    ),
+    "probed compile without a compile unit": (
+        "-n -e '1,3p'",
+        PROBED_OBJECT,
+        "holds no compile unit, although it defines the layout probe",
+    ),
+    "dump line of an unknown shape": (
+        "-e '$a garbage'",
+        EVERY_OBJECT,
+        f"llvm-dwarfdump of the debug-info compile of {SOURCE_FILE} cannot be read: line",
+    ),
+}
+
+
+def _project(tmp_path, declarations=PLAIN_RECORD, index=PLAIN_INDEX, flags=()):
+    return layout_project(tmp_path, source=tally_source(declarations, index), flags=flags)
+
+
+def _error(res, fragment):
+    assert res.outcome is Outcome.ERROR, res.summary
+    assert fragment in res.summary, res.summary
+    assert "record_layouts" not in res.details
+
+
+def test_a_dump_passed_through_unchanged_is_accepted(tmp_path, needs_layout_tools):
+    ctx = _project(tmp_path)
+    rewrite_dumps(ctx, UNCHANGED)
+    res = run_cbmc(ctx)
+    assert res.outcome is Outcome.PASS, res.summary
+    counts = res.details["record_layouts"][SOURCE_FILE]
+    assert counts["alignment_probes"] == 1 and counts["probes"] >= 1
+    assert counts["cbmc_records"] >= 2 and counts["clang_records"] >= 2
+
+
+@pytest.mark.parametrize("name", REWRITTEN_DUMPS)
+def test_debug_information_the_step_cannot_attribute_is_an_error(tmp_path, needs_layout_tools, name):
+    expression, only, fragment = REWRITTEN_DUMPS[name]
+    ctx = _project(tmp_path)
+    rewrite_dumps(ctx, expression, only)
+    _error(run_cbmc(ctx), fragment)
+
+
+def test_a_compile_that_writes_no_object_is_an_error(tmp_path, needs_layout_tools):
+    ctx = _project(tmp_path)
+    write_no_debug_objects(ctx)
+    _error(run_cbmc(ctx), f"the debug-info compile of {SOURCE_FILE} wrote no object file")
+
+
+def test_a_line_control_outside_the_plain_shape_is_an_error(tmp_path, needs_layout_tools, monkeypatch):
+    names = LineControlNames(frozenset(), (UNREADABLE_LINE,))
+    monkeypatch.setattr(record_layouts, "line_control_names", lambda text: names)
+    fragment = f"line {UNREADABLE_LINE} of clang's preprocessed text of {SOURCE_FILE} names a file with a control character"
+    _error(run_cbmc(_project(tmp_path)), fragment)
+
+
+def test_a_tag_only_clang_declares_is_an_error_when_the_project_names_it(tmp_path, needs_layout_tools):
+    ctx = _project(tmp_path, "#include <stdatomic.h>\nstatic struct atomic_flag *w_flag;", "w_flag ? 0 : 0")
+    _error(run_cbmc(ctx), f"cbmc --show-symbol-table of the record layouts of {SOURCE_FILE} failed")
+
+
+def test_a_counterexample_is_not_reported_when_the_layouts_differ(tmp_path, needs_layout_tools, monkeypatch):
+    union_tail = "struct w_frame { unsigned short kind; union { char name[14]; unsigned int speed; } body; };"
+    index = "sizeof(struct w_frame) - 16"
+    res = run_cbmc(_project(tmp_path / "with", union_tail, index))
+    _error(res, "32 bytes for CBMC, 20 bytes for clang")
+    assert [d.rule_id for d in res.diagnostics] == [RECORD_LAYOUT_RULE_ID] * len(res.diagnostics) and res.failures == []
+    monkeypatch.setattr("leanc.backends.cbmc.gate.check_record_layouts", lambda *args: record_layouts.RecordLayouts())
+    assert run_cbmc(_project(tmp_path / "without", union_tail, index)).outcome is Outcome.FAIL
+
+
+def test_the_debug_options_follow_compile_flags(tmp_path, needs_layout_tools):
+    flags = ("-g0", "-O1")
+    res = run_cbmc(_project(tmp_path, flags=flags))
+    assert res.outcome is Outcome.PASS, res.summary
+    compiles = [i.argv for i in res.invocations if DEBUG_INFO_FLAGS[-1] in i.argv]
+    assert len(compiles) == 2
+    for argv in compiles:
+        start = argv.index(DEBUG_INFO_FLAGS[0])
+        assert tuple(argv[start : start + len(DEBUG_INFO_FLAGS)]) == DEBUG_INFO_FLAGS
+        assert all(argv.index(flag) < start for flag in flags)
+        assert not any(option.startswith(("-g", "-fdebug", "-fno-debug")) for option in argv[start + len(DEBUG_INFO_FLAGS) :])

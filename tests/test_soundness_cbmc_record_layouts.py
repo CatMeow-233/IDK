@@ -1,24 +1,24 @@
 from __future__ import annotations
 
 import dataclasses
-from dataclasses import dataclass
-from pathlib import Path
 
 import pytest
-from record_layout_support import HEADER_FILE, PLAIN_HEADER, SOURCE_FILE, clang_accepts, layout_project, tally_source
+from record_layout_support import (
+    HEADER_FILE,
+    NO_VERDICT,
+    PLAIN_HEADER,
+    SOURCE_FILE,
+    Shape,
+    clang_index_is_outside_the_window,
+    layout_error,
+    without_the_layout_step,
+)
 
-from leanc.backends.cbmc import gate as gate_module
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.record_layouts import RECORD_LAYOUT_RULE_ID, RecordLayouts
-from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
-from leanc.toolchain.context import BackendContext
 from leanc.toolchain.dwarfdump import DWARFDUMP_NOT_FOUND
 
-WINDOW_LENGTH = 4
-DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editable source {SOURCE_FILE}"
 NOT_COMPARABLE = "the record layouts of clang and CBMC cannot be compared"
-NO_VERDICT = "no verdict is possible"
 ONLY_CBMC_LISTS = "clang's debug info has no such record"
 ONLY_CLANG_LISTS = "CBMC's symbol table has no such record"
 SECOND_SOURCE = "src/w2.c"
@@ -58,25 +58,6 @@ VARIADIC_USER = (
     "#include <stdarg.h>\nstatic int w_sum(int n, ...) { va_list ap; int t; va_start(ap, n); t = va_arg(ap, int); "
     "va_end(ap); return t + n; }"
 )
-
-
-@dataclass(frozen=True)
-class Shape:
-    declarations: str
-    index: str = "0"
-    flags: tuple[str, ...] = ()
-    header: str = PLAIN_HEADER
-    tail: str = ""
-    more_sources: tuple[tuple[str, str], ...] = ()
-
-    @property
-    def source(self) -> str:
-        return tally_source(self.declarations, self.index) + self.tail
-
-    def project(self, tmp_path: Path) -> BackendContext:
-        return layout_project(
-            tmp_path, source=self.source, header=self.header, flags=self.flags, more_sources=self.more_sources
-        )
 
 
 DIVERGENT_TWINS = {
@@ -228,6 +209,12 @@ OPEN_GAPS = {
     "alignment requested on a variable": Shape(
         "static unsigned char w_spare[16] __attribute__((__aligned__));", "__alignof__(w_spare) / 4"
     ),
+    "atomic record object the program only measures": Shape(
+        "struct w_three { unsigned char a[3]; };\nstatic _Atomic struct w_three w_cell;", "sizeof(w_cell)"
+    ),
+    "atomic record type inside an expression": Shape(
+        "struct w_three { unsigned char a[3]; };", "sizeof(_Atomic struct w_three)"
+    ),
 }
 REFUSED_FLAGS = [
     "-fdebug-prefix-map=/x=/y",
@@ -238,46 +225,17 @@ REFUSED_FLAGS = [
 ]
 
 
-@pytest.fixture
-def needs_layout_tools(needs_cbmc, needs_dwarfdump):
-    return None
-
-
-def _without_the_layout_step(monkeypatch) -> None:
-    monkeypatch.setattr(gate_module, "check_record_layouts", lambda *_: RecordLayouts())
-
-
-def _layout_error(res: StageResult, fragment: str) -> None:
-    assert res.outcome is Outcome.ERROR, res.summary
-    assert DISAGREEMENT in res.summary and NO_VERDICT in res.summary
-    assert any(fragment in diagnostic.message for diagnostic in res.diagnostics), [d.message for d in res.diagnostics]
-    assert {diagnostic.rule_id for diagnostic in res.diagnostics} == {RECORD_LAYOUT_RULE_ID}
-    assert "record_layouts" not in res.details
-
-
-def _clang_compiles(tmp_path: Path, shape: Shape, check: str = "") -> bool:
-    root = tmp_path / "native"
-    root.mkdir()
-    (root / "w.h").write_text(shape.header)
-    return clang_accepts(root, shape.source + check, shape.flags).returncode == 0
-
-
-def _clang_index_is_outside_the_window(tmp_path: Path, shape: Shape) -> bool:
-    check = f'_Static_assert((size_t)({shape.index}) >= {WINDOW_LENGTH}, "outside the window");\n'
-    return _clang_compiles(tmp_path, shape, check)
-
-
 @pytest.mark.parametrize("name", DIVERGENT_TWINS)
 def test_a_layout_only_clang_compiles_stops_the_gate(tmp_path, needs_layout_tools, name):
     shape, fragment = DIVERGENT_TWINS[name]
-    assert _clang_index_is_outside_the_window(tmp_path, shape)
-    _layout_error(run_cbmc(shape.project(tmp_path)), fragment)
+    assert clang_index_is_outside_the_window(tmp_path, shape)
+    layout_error(run_cbmc(shape.project(tmp_path)), fragment)
 
 
 @pytest.mark.parametrize("name", DIVERGENT_TWINS)
 def test_without_the_layout_step_cbmc_passes_the_out_of_bounds_write(tmp_path, needs_layout_tools, monkeypatch, name):
     shape, _ = DIVERGENT_TWINS[name]
-    _without_the_layout_step(monkeypatch)
+    without_the_layout_step(monkeypatch)
     res = run_cbmc(shape.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
 
@@ -285,7 +243,7 @@ def test_without_the_layout_step_cbmc_passes_the_out_of_bounds_write(tmp_path, n
 @pytest.mark.parametrize("name", REAL_BUGS_BOTH_TOOLS_SEE)
 def test_a_layout_both_tools_share_reaches_the_counterexample(tmp_path, needs_layout_tools, name):
     shape = REAL_BUGS_BOTH_TOOLS_SEE[name]
-    assert _clang_index_is_outside_the_window(tmp_path, shape)
+    assert clang_index_is_outside_the_window(tmp_path, shape)
     res = run_cbmc(shape.project(tmp_path))
     assert res.outcome is Outcome.FAIL, res.summary
     assert res.details["record_layouts"][SOURCE_FILE]["alignment_probes"] >= 1
@@ -301,14 +259,8 @@ def test_an_agreeing_program_passes(tmp_path, needs_layout_tools, name):
 @pytest.mark.parametrize("name", OPEN_GAPS)
 def test_open_gap_a_type_without_a_project_name_is_not_compared(tmp_path, needs_layout_tools, name):
     shape = OPEN_GAPS[name]
-    assert _clang_index_is_outside_the_window(tmp_path, shape)
+    assert clang_index_is_outside_the_window(tmp_path, shape)
     assert run_cbmc(shape.project(tmp_path)).outcome is Outcome.PASS
-
-
-def test_a_tag_only_clang_declares_is_an_error_when_the_project_names_it(tmp_path, needs_layout_tools):
-    shape = Shape("#include <stdatomic.h>\nstatic struct atomic_flag w_flag;", "sizeof(w_flag) - 1")
-    assert _clang_compiles(tmp_path, shape)
-    assert run_cbmc(shape.project(tmp_path)).outcome is Outcome.ERROR
 
 
 def test_the_compared_records_and_probes_are_counted(tmp_path, needs_layout_tools):
@@ -322,13 +274,13 @@ def test_the_compared_records_and_probes_are_counted(tmp_path, needs_layout_tool
 @pytest.mark.parametrize("name", RECORDS_ONE_TOOL_LISTS)
 def test_a_project_record_only_one_tool_lists_is_refused(tmp_path, needs_layout_tools, name):
     shape, fragment = RECORDS_ONE_TOOL_LISTS[name]
-    _layout_error(run_cbmc(shape.project(tmp_path)), fragment)
+    layout_error(run_cbmc(shape.project(tmp_path)), fragment)
 
 
 @pytest.mark.parametrize("name", RECORDS_ONE_TOOL_LISTS)
 def test_the_refused_one_tool_records_belong_to_honest_programs(tmp_path, needs_layout_tools, monkeypatch, name):
     shape, _ = RECORDS_ONE_TOOL_LISTS[name]
-    _without_the_layout_step(monkeypatch)
+    without_the_layout_step(monkeypatch)
     assert run_cbmc(shape.project(tmp_path)).outcome is Outcome.PASS
 
 

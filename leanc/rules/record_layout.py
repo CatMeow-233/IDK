@@ -27,6 +27,8 @@ MAX_LISTED_EXTENTS = 3
 UNNAMED_MEMBER = "<unnamed>"
 NO_EXTENTS = "none"
 UNNAMED_RECORD = "unnamed"
+SAME_TAG = "under this name"
+SAME_MEMBER_NAMES = "with these member names"
 
 
 class RecordKind(Enum):
@@ -73,12 +75,22 @@ class Record:
     members: tuple[Member, ...]
     label: str
     problem: str | None = None
+    defined: tuple[str | None, int | None] | None = None
+    embedded: bool = False
 
     @property
     def identity(self) -> tuple:
         if self.tag is not None:
             return (self.kind, IDENTITY_TAG, self.tag)
         return (self.kind, IDENTITY_PLACE, self.file, self.line)
+
+    @property
+    def place(self) -> tuple[str | None, int | None]:
+        return self.defined if self.defined is not None else (self.file, self.line)
+
+    @property
+    def shape(self) -> tuple[RecordKind, frozenset[str]]:
+        return (self.kind, self.direct_names())
 
     def where(self) -> str:
         return f"{self.file}:{self.line}" if self.file else "no location"
@@ -204,39 +216,120 @@ def _member_order(member: Member) -> tuple:
 class _Comparison:
     is_project: Callable[[Record], bool]
     findings: list[LayoutFinding] = field(default_factory=list)
+    reported: set[int] = field(default_factory=set)
+    place_paired: set[int] = field(default_factory=set)
 
-    def add(self, kind: LayoutFindingKind, record: Record, detail: str, typedef: str | None = None) -> None:
+    def add(self, kind: LayoutFindingKind, record: Record, detail: str, typedef: str | None = None, other: Record | None = None) -> None:
         self.findings.append(LayoutFinding(kind, record, detail, typedef))
+        self.reported.update(id(involved) for involved in (record, other) if involved is not None)
 
-    def identity(self, ours: list[Record], theirs: list[Record]) -> None:
-        project = any(self.is_project(record) for record in (*ours, *theirs))
+    def tolerant(self, ours: list[Record], theirs: list[Record]) -> None:
         candidates = list(theirs)
         for record in ours:
             if record.problem is not None:
                 self.add(LayoutFindingKind.UNREADABLE, record, f"CBMC's type cannot be read ({record.problem})")
                 del candidates[:1]
-            elif not theirs:
-                if project:
-                    self.add(LayoutFindingKind.ONLY_CBMC, record, "clang's debug info has no such record")
-            elif not candidates:
+            elif candidates:
+                self.tolerant_pair(record, candidates)
+            elif theirs:
                 self.add(LayoutFindingKind.ONLY_CBMC, record, "CBMC keeps more records under this name than clang's debug info")
-            else:
-                self.pair(record, candidates, project)
-        if project:
-            for record in candidates:
-                self.add(LayoutFindingKind.ONLY_CLANG, record, "CBMC's symbol table has no such record")
 
-    def pair(self, record: Record, candidates: list[Record], project: bool) -> None:
+    def tolerant_pair(self, record: Record, candidates: list[Record]) -> None:
         unreadable = next((c for c in candidates if c.problem is not None), None)
         if unreadable is not None:
             self.add(LayoutFindingKind.UNREADABLE, record, f"clang's debug info cannot be read ({unreadable.problem})")
             candidates.remove(unreadable)
             return
-        twin = next((c for c in candidates if layout_difference(record, c, strict_names=project) is None), None)
+        twin = next((c for c in candidates if layout_difference(record, c, strict_names=False) is None), None)
         if twin is None:
             twin = candidates[0]
-            self.add(LayoutFindingKind.DIFFERENT, record, str(layout_difference(record, twin, strict_names=project)))
+            self.add(LayoutFindingKind.DIFFERENT, record, str(layout_difference(record, twin, strict_names=False)))
         candidates.remove(twin)
+
+    def unreadable(self, ours: Sequence[Record], theirs: Sequence[Record]) -> bool:
+        for record in ours:
+            if record.problem is not None:
+                self.add(LayoutFindingKind.UNREADABLE, record, f"CBMC's type cannot be read ({record.problem})")
+        for record in theirs:
+            if record.problem is not None:
+                self.add(LayoutFindingKind.UNREADABLE, record, f"clang's debug info cannot be read ({record.problem})")
+        return any(record.problem is not None for record in (*ours, *theirs))
+
+    def against(self, record: Record, candidates: Sequence[Record], shared: str, typedef: str | None = None) -> None:
+        if not candidates:
+            self.add(LayoutFindingKind.ONLY_CLANG, record, "CBMC's symbol table has no such record")
+            return
+        for candidate in candidates:
+            difference = layout_difference(candidate, record, strict_names=True)
+            if difference is None:
+                continue
+            if len(candidates) > 1:
+                difference += f" (CBMC keeps {len(candidates)} records {shared}; none is the only one declared at this place, so each must agree)"
+            self.add(LayoutFindingKind.DIFFERENT, record, difference, typedef, candidate)
+            return
+
+    def unclaimed(self, record: Record) -> None:
+        self.add(LayoutFindingKind.ONLY_CBMC, record, "clang's debug info has no such record at this place")
+
+    def tagged(self, ours: list[Record], theirs: list[Record]) -> None:
+        if not any(self.is_project(record) for record in (*ours, *theirs)):
+            self.tolerant(ours, theirs)
+        elif self.unreadable(ours, theirs):
+            return
+        elif len(ours) == 1 and len(theirs) == 1:
+            self.against(theirs[0], ours, SAME_TAG)
+        else:
+            self.same_tag(ours, theirs)
+
+    def same_tag(self, ours: list[Record], theirs: list[Record]) -> None:
+        for record in theirs:
+            here = [candidate for candidate in ours if candidate.place == record.place]
+            alone = len(here) == 1 and sum(other.place == record.place for other in theirs) == 1
+            if alone:
+                self.against(record, here, SAME_TAG)
+            elif self.is_project(record):
+                self.against(record, ours, SAME_TAG)
+        places = {record.place for record in theirs}
+        for record in ours:
+            if self.is_project(record) and record.place not in places:
+                self.unclaimed(record)
+
+    def unnamed(self, cbmc: RecordSet, clang: RecordSet) -> None:
+        ours = [record for record in cbmc.records if record.tag is None]
+        theirs = [record for record in clang.records if record.tag is None]
+        system_ours = _grouped([record for record in ours if not self.is_project(record)])
+        system_theirs = _grouped([record for record in theirs if not self.is_project(record)])
+        for identity in dict.fromkeys((*system_ours, *system_theirs)):
+            self.tolerant(system_ours.get(identity, []), system_theirs.get(identity, []))
+        placed = [record for record in ours if self.is_project(record)]
+        declared = [record for record in theirs if self.is_project(record)]
+        self.unreadable(placed, declared)
+        candidates = [record for record in ours if record.problem is None]
+        anchors = _typedef_anchors(cbmc, clang)
+        for record in declared:
+            if record.problem is None:
+                self.unnamed_record(record, candidates, declared, anchors.get(id(record), []))
+        for record in placed:
+            claimed = any(other.place == record.place and other.shape == record.shape for other in declared)
+            if record.problem is None and id(record) not in self.place_paired and not claimed:
+                self.unclaimed(record)
+
+    def unnamed_record(self, record: Record, ours: list[Record], theirs: list[Record], anchors: list[tuple[str, Record]]) -> None:
+        here = [candidate for candidate in ours if candidate.place == record.place]
+        if len(here) == 1 and sum(other.place == record.place for other in theirs) == 1:
+            self.place_paired.add(id(here[0]))
+            self.against(record, here, SAME_MEMBER_NAMES)
+            return
+        alike = [candidate for candidate in ours if candidate.shape == record.shape]
+        there = [candidate for candidate in alike if candidate.place == record.place]
+        alone = len(there) == 1 and sum(other.place == record.place and other.shape == record.shape for other in theirs) == 1
+        if alone:
+            self.against(record, there, SAME_MEMBER_NAMES)
+        for name, anchor in anchors:
+            if anchor.problem is None:
+                self.against(record, [anchor], SAME_MEMBER_NAMES, name)
+        if not (alone or anchors or record.embedded):
+            self.against(record, alike, SAME_MEMBER_NAMES)
 
     def typedef(self, name: str, ours: Record, theirs: Record) -> None:
         problem = ours.problem or theirs.problem
@@ -248,15 +341,21 @@ class _Comparison:
             self.add(LayoutFindingKind.DIFFERENT, ours, difference, name)
 
 
+def _typedef_anchors(cbmc: RecordSet, clang: RecordSet) -> dict[int, list[tuple[str, Record]]]:
+    anchors: dict[int, list[tuple[str, Record]]] = {}
+    for name in sorted(set(cbmc.typedefs) & set(clang.typedefs)):
+        anchors.setdefault(id(clang.typedefs[name]), []).append((name, cbmc.typedefs[name]))
+    return anchors
+
+
 def compare_layouts(cbmc: RecordSet, clang: RecordSet, is_project: Callable[[Record], bool]) -> list[LayoutFinding]:
     comparison = _Comparison(is_project)
-    theirs = _grouped(clang.records)
-    for identity, records in _grouped(cbmc.records).items():
-        comparison.identity(records, theirs.pop(identity, []))
-    for records in theirs.values():
-        comparison.identity([], records)
-    reported = {id(finding.record) for finding in comparison.findings}
+    ours = _grouped([record for record in cbmc.records if record.tag is not None])
+    theirs = _grouped([record for record in clang.records if record.tag is not None])
+    for identity in dict.fromkeys((*ours, *theirs)):
+        comparison.tagged(ours.get(identity, []), theirs.get(identity, []))
+    comparison.unnamed(cbmc, clang)
     for name in sorted(set(cbmc.typedefs) & set(clang.typedefs)):
-        if id(cbmc.typedefs[name]) not in reported:
+        if not {id(cbmc.typedefs[name]), id(clang.typedefs[name])} & comparison.reported:
             comparison.typedef(name, cbmc.typedefs[name], clang.typedefs[name])
     return comparison.findings

@@ -55,6 +55,8 @@ DEBUG_INFO_FLAGS = (
     "-fno-debug-types-section",
     "-fstandalone-debug",
     "-fno-eliminate-unused-debug-types",
+    "-fno-lto",
+    "-fembed-bitcode=off",
 )
 PREPROCESSED_INPUT_FLAGS = ("-w", "-x", "cpp-output")
 PATH_REWRITING_PREFIXES = (
@@ -257,22 +259,49 @@ class _Unit:
                 words |= identifiers(line)
         return words
 
-    def probes(self, clang: ClangRecords, text: str) -> list[_Probe]:
+    def probes(self, clang: ClangRecords, text: str) -> list[_Probe] | ToolProblem:
         known, project, spelled = identifiers(text), self.project_words(text), spelled_tags(text)
         probes = []
         for name, record in {**clang.tags, **clang.typedefs}.items():
             declared = self.in_project(record.file)
+            if declared and not self.nameable(name, known):
+                return self.unprobed(name)
             if self.nameable(name, known) and (declared or self.spelled(name, spelled)):
                 probes.append(_Probe(name, declared or name.split(" ")[-1] in project))
         for name, file in clang.objects.items():
-            if self.nameable(name, known) and self.in_project(file):
-                probes.append(_Probe(name, True))
+            if not self.in_project(file):
+                continue
+            if not self.nameable(name, known):
+                return self.unprobed(name)
+            probes.append(_Probe(name, True))
         return probes
 
     @staticmethod
     def nameable(name: str, known: set[str]) -> bool:
         word = name.split(" ")[-1]
         return bool(_PLAIN_NAME_RE.match(word)) and word in known
+
+    def unprobed(self, name: str) -> ToolProblem:
+        word = name.split(" ")[-1]
+        why = (
+            "does not occur in the text CBMC analyses"
+            if _PLAIN_NAME_RE.match(word)
+            else "is not spelled with letters, digits and underscores only"
+        )
+        return self.problem(
+            f"clang compiled the type name {name} that a project file of {self.source} declares, and the name {why}, "
+            "so no layout probe can name it for both tools; no layout comparison is possible"
+        )
+
+    def padded_atomic_problem(self, clang: ClangRecords) -> ToolProblem | None:
+        if not clang.padded_atomics:
+            return None
+        shown = ", ".join(clang.padded_atomics[:MAX_LISTED_FINDINGS])
+        return self.problem(
+            f"the editable source {self.source} declares an _Atomic type of {shown}; clang pads and aligns an _Atomic "
+            "record or complex type to a lock-free size, CBMC does not, and the debug information does not carry "
+            "the padded size; no layout comparison is possible"
+        )
 
     @staticmethod
     def spelled(name: str, tags: frozenset[tuple[str, str]]) -> bool:
@@ -385,8 +414,13 @@ class _Unit:
         direct = self.direct_records(files)
         if isinstance(direct, ToolProblem):
             return direct
+        atomic = self.padded_atomic_problem(direct)
+        if atomic is not None:
+            return atomic
         text = Path(self.cbmc_unit).read_text(encoding="utf-8")
         probes = self.probes(direct, text)
+        if isinstance(probes, ToolProblem):
+            return probes
         probe_text = _probe_text(probes)
         clang = self.probed_clang_records(direct, clang_text, probe_text, files)
         if isinstance(clang, ToolProblem):

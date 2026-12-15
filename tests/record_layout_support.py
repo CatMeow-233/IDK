@@ -1,15 +1,22 @@
 from __future__ import annotations
 
+import dataclasses
+import stat
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
-from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS
+from leanc.backends.cbmc import gate as gate_module
+from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, RECORD_LAYOUT_RULE_ID, RecordLayouts
 from leanc.backends.cbmc.symbol_records import cbmc_records
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
 from leanc.backends.dwarf_records import DEBUG_INFO_ARGS, ClangRecords, DwarfDumpError, clang_records
+from leanc.foundation.models import StageResult
+from leanc.foundation.status import Outcome
 from leanc.rules.record_layout import BITS_PER_BYTE, Record, RecordSet
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
+from leanc.toolchain.dwarfdump import DWARFDUMP_NAME
 from leanc.toolchain.environment import toolchain
 
 CLANG_STANDARD = "-std=c17"
@@ -37,6 +44,18 @@ TALLY_BODY = (
 )
 INDEX_PLACEHOLDER = "@INDEX@"
 SAFE_INDEX = "0"
+WINDOW_LENGTH = 4
+DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editable source {SOURCE_FILE}"
+NO_COMPARISON = "no layout comparison is possible"
+NO_VERDICT = "no verdict is possible"
+EXECUTABLE = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+EVERY_OBJECT = "*"
+PROBED_OBJECT = "*/layouts/probed/*"
+DUMP_REWRITER = (
+    '#!/bin/sh\nfor a in "$@"; do last="$a"; done\ncase "$last" in\n'
+    '{only}) "{real}" "$@" | sed {expression};;\n*) exec "{real}" "$@";;\nesac\n'
+)
+COMPILER_WRITING_NO_DEBUG_OBJECT = '#!/bin/sh\nfor a in "$@"; do [ "$a" = "{marker}" ] && exit 0; done\nexec "{real}" "$@"\n'
 
 
 def tally_source(declarations: str, index: str = SAFE_INDEX) -> str:
@@ -150,3 +169,69 @@ def clang_accepts(directory: Path, text: str, flags: tuple[str, ...] = ()) -> su
 def cbmc_accepts(directory: Path, text: str, flags: tuple[str, ...] = (CBMC_STANDARD,)) -> subprocess.CompletedProcess[str]:
     (directory / UNIT).write_text(text)
     return _run([str(toolchain().cbmc), UNIT, *flags, *SHOW_SYMBOL_TABLE], directory)
+
+
+def _executable(path: Path, text: str) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | EXECUTABLE)
+    return str(path)
+
+
+def rewrite_dumps(ctx: BackendContext, expression: str, only: str = EVERY_OBJECT) -> None:
+    script = DUMP_REWRITER.format(only=only, real=ctx.tools.dwarfdump, expression=expression)
+    ctx.tools = dataclasses.replace(ctx.tools, dwarfdump=_executable(ctx.run_dir / "fake-llvm" / DWARFDUMP_NAME, script))
+
+
+def write_no_debug_objects(ctx: BackendContext) -> None:
+    script = COMPILER_WRITING_NO_DEBUG_OBJECT.format(marker=DEBUG_INFO_FLAGS[-1], real=ctx.tools.clang)
+    ctx.tools = dataclasses.replace(ctx.tools, clang=_executable(ctx.run_dir / "fake-clang" / "clang", script))
+
+
+@dataclass(frozen=True)
+class Shape:
+    declarations: str
+    index: str = SAFE_INDEX
+    flags: tuple[str, ...] = ()
+    header: str = PLAIN_HEADER
+    tail: str = ""
+    more_sources: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def source(self) -> str:
+        return tally_source(self.declarations, self.index) + self.tail
+
+    def project(self, tmp_path: Path) -> BackendContext:
+        return layout_project(
+            tmp_path, source=self.source, header=self.header, flags=self.flags, more_sources=self.more_sources
+        )
+
+
+def without_the_layout_step(monkeypatch) -> None:
+    monkeypatch.setattr(gate_module, "check_record_layouts", lambda *_: RecordLayouts())
+
+
+def layout_error(res: StageResult, fragment: str) -> None:
+    assert res.outcome is Outcome.ERROR, res.summary
+    assert DISAGREEMENT in res.summary and NO_VERDICT in res.summary
+    assert any(fragment in diagnostic.message for diagnostic in res.diagnostics), [d.message for d in res.diagnostics]
+    assert {diagnostic.rule_id for diagnostic in res.diagnostics} == {RECORD_LAYOUT_RULE_ID}
+    assert "record_layouts" not in res.details
+
+
+def layout_refusal(res: StageResult, fragment: str) -> None:
+    assert res.outcome is Outcome.ERROR, res.summary
+    assert fragment in res.summary and NO_COMPARISON in res.summary
+    assert "record_layouts" not in res.details
+
+
+def clang_compiles(tmp_path: Path, shape: Shape, check: str = "") -> bool:
+    root = tmp_path / "native"
+    root.mkdir()
+    (root / "w.h").write_text(shape.header)
+    return clang_accepts(root, shape.source + check, shape.flags).returncode == 0
+
+
+def clang_index_is_outside_the_window(tmp_path: Path, shape: Shape) -> bool:
+    check = f'_Static_assert((size_t)({shape.index}) >= {WINDOW_LENGTH}, "outside the window");\n'
+    return clang_compiles(tmp_path, shape, check)

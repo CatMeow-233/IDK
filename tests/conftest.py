@@ -69,6 +69,11 @@ def needs_dwarfdump(needs_clang):
 
 
 @pytest.fixture
+def needs_layout_tools(needs_cbmc, needs_dwarfdump):
+    return None
+
+
+@pytest.fixture
 def needs_bwrap():
     _skip_unless(detect_sandbox("auto").active, "functional bwrap sandbox not available")
 

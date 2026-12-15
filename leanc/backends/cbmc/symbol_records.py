@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-from leanc.backends.cbmc.symbol_table import Symbol, SymbolTable
+from leanc.backends.cbmc.symbol_table import SOURCE_LOCATION_KEY, Symbol, SymbolTable
 from leanc.rules.record_layout import Member, Record, RecordKind, RecordSet, record_label
 
 __all__ = ["cbmc_records"]
@@ -142,6 +142,14 @@ def _line(symbol: Symbol) -> int | None:
     return int(symbol.line) if symbol.line and symbol.line.isdecimal() else None
 
 
+def _defined(symbol: Symbol, cwd: str) -> tuple[str | None, int | None] | None:
+    location = _named(symbol.type_node, SOURCE_LOCATION_KEY)
+    file, line = _id(_named(location, "file")), _id(_named(location, "line"))
+    if not file or line is None or not line.isdecimal():
+        return None
+    return (os.path.normpath(os.path.join(cwd, file)), int(line))
+
+
 def _record(symbol: Symbol, types: _Types, cwd: str) -> Record:
     size: int | None = None
     members: tuple[Member, ...] = ()
@@ -153,7 +161,8 @@ def _record(symbol: Symbol, types: _Types, cwd: str) -> Record:
         problem = str(unreadable)
     tag = _id(_named(symbol.type_node, "tag")) or None
     kind = RECORD_KINDS[symbol.type_id]
-    return Record(kind, tag, _file(symbol, cwd), _line(symbol), size, members, record_label(kind, tag), problem)
+    defined = _defined(symbol, cwd) if tag is not None else None
+    return Record(kind, tag, _file(symbol, cwd), _line(symbol), size, members, record_label(kind, tag), problem, defined)
 
 
 def cbmc_records(table: SymbolTable, cwd: str) -> RecordSet:
