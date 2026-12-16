@@ -100,7 +100,7 @@ Common options:
 | `--project-root DIR` | spec, generate, verify, repair, run, report | override project root |
 | `--gates a,b` | verify, repair, run | run a subset of the spec's gates (result at most `UNKNOWN`) |
 | `--fail-fast` | verify, repair, run | stop after the first gate that does not pass |
-| `--timeout-scale X` | verify, repair, run | multiply the tool timeouts (0.01 to 100); fixed limits are not scaled (2 s per prover of a WP smoke test, tool version probes) |
+| `--timeout-scale X` | verify, repair, run | multiply the tool timeouts (0.01 to 100); fixed limits are not scaled, such as the 2 s per prover of a WP smoke test and tool version probes |
 | `--no-sandbox` | verify, repair, run | do not use bwrap; dynamic tests are `SKIPPED` → at most `UNKNOWN` |
 | `--allow-unsandboxed` | verify, repair, run | DANGEROUS: run untrusted test programs without a sandbox (only this flag can do it; `leanc.yaml` cannot) |
 | `--check-unapproved` | verify, repair, run | run the gates for information on an unapproved spec; the status stays `SPEC_UNAPPROVED` |
