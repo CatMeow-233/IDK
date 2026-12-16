@@ -111,7 +111,8 @@ def wp_assumptions(
         "are proof obligations (all proved), not assumptions",
         f"non-vacuity (best effort): all {(details.get('smoke_tests') or {}).get('total', 0)} WP smoke tests passed - "
         "the provers found no inconsistent precondition, behaviour assumption, dead code or dead loop within "
-        f"{SMOKE_TEST_TIMEOUT_S} s per smoke test (a fixed limit; wp.prover_timeout_s does not apply to smoke tests)",
+        f"{SMOKE_TEST_TIMEOUT_S} s per prover per smoke test (a fixed limit; wp.prover_timeout_s does not apply to "
+        "smoke tests)",
         "the result concerns the C source as preprocessed and parsed by Frama-C; compiler correctness and the "
         "platform's actual libc are outside its scope",
     ]

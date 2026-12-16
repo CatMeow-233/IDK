@@ -34,6 +34,7 @@ FRAMA_C_SMOKE_LIMIT_HELP = re.compile(
     rf"^{re.escape(SMOKE_TEST_TIMEOUT_FLAG)} <n>\s.*\(default: (\d+)\)", re.MULTILINE
 )
 PROVER_LIMITS_THAT_LEAVE_THE_SMOKE_LIMIT_ALONE = (1, 10, 600)
+FRAMA_C_HELP_TIMEOUT_S = 60
 SLOW_MACHINE_TIMEOUT_SCALE = 4.0
 
 
@@ -140,10 +141,11 @@ def test_proved_contract_passes(tmp_path, needs_framac):
         assert flag in argv
     assert argv[argv.index("-wp-cache") + 1] == "none"
     assert "-wp-prop=-@terminates,-@decreases" in argv
-    assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == str(SMOKE_TEST_TIMEOUT_S)
+    assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == FRAMA_C_DEFAULT_SMOKE_LIMIT
     assert (ctx.run_dir / d["raw"]["report_json"]).is_file() and (ctx.run_dir / d["raw"]["wp_log"]).is_file()
     text = " ".join(d["assumptions"])
-    assert f"within {SMOKE_TEST_TIMEOUT_S} s per smoke test" in text and "prover_timeout_s does not apply" in text
+    assert f"within {FRAMA_C_DEFAULT_SMOKE_LIMIT} s per prover per smoke test" in text
+    assert "prover_timeout_s does not apply" in text
     assert "ALL inputs" in text and "partial correctness" in text and "Typed memory model" in text
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
     assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}
@@ -512,7 +514,10 @@ def test_the_timeout_scale_stretches_the_prover_limit_and_not_the_smoke_limit(tm
 
 
 def test_the_fixed_smoke_limit_is_the_default_of_the_installed_frama_c(needs_framac):
-    printed = subprocess.run([find_framac().frama_c, "-wp-help"], capture_output=True, text=True, check=True)
+    printed = subprocess.run(
+        [find_framac().frama_c, "-wp-help"],
+        capture_output=True, text=True, check=True, timeout=FRAMA_C_HELP_TIMEOUT_S,
+    )
     assert FRAMA_C_SMOKE_LIMIT_HELP.findall(printed.stdout) == [str(SMOKE_TEST_TIMEOUT_S)]
 
 
