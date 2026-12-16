@@ -48,7 +48,9 @@ namespace），Lean C **不會假裝已啟用沙箱**：
 * （V2）Lean 政策與 C/C++ 規則的 lexer 必須與編譯器的 lexer 一致（巢狀註解、raw/插值字串、數字分隔符…）。
   目前沒有發現可隱藏禁止記號的差異；對 C/C++ 而言，物件檔符號/section 檢查是對**編譯結果**的獨立後盾，
   對 Lean 而言，kernel + `leanchecker` + 公理檢查是後盾。這類 lexer 值得以差分模糊測試持續檢驗。
-* （V2）WP 的 smoke test 在 prover 逾時時視為通過（這是 Frama-C 的語意）；請保持 `wp.prover_timeout_s` 小。
+* （V2）WP 的 smoke test 在 prover 於時限內找不到矛盾時視為通過（這是 Frama-C 的語意）。每個 smoke test 的時限固定為 2 秒
+  （`-wp-smoke-timeout 2`，Frama-C 的預設值），與 `wp.prover_timeout_s`、`--timeout-scale` 無關：prover 需要更久才能找到的矛盾，
+  以及 prover 推不出的矛盾（例如需要數論論證才知道不可滿足的前置條件），都不會被發現，此時 `PROVED` 只是空洞成立。
   功能性目標仍然必須被證明為 Valid，逾時永遠不會讓目標通過。
 * LeakSanitizer 失敗的 ownership trace 只是證據：受測程式碼執行在被追蹤的行程中，能偽造或隱藏證據（經由繼承的日誌檔案描述符
   附加行，關閉該描述符後重新開啟同一個編號，或在 stderr 輸出探針 / 寫入失敗 / 開啟失敗標記與形似 LSan 的行）。證據可能錯誤或缺漏，判定不受影響。

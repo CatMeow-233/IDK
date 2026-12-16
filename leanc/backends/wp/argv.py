@@ -28,6 +28,8 @@ FRAMA_C_STANDARD_ARG = "-std=c11"
 ALWAYS_ON_RTE_FLAG = "-warn-invalid-pointer"
 FATAL_KERNEL_WARNINGS = ("annot-error=abort", "typing:implicit-function-declaration=abort")
 DESELECT_TERMINATION_GOALS = "-wp-prop=-@terminates,-@decreases"
+SMOKE_TEST_TIMEOUT_FLAG = "-wp-smoke-timeout"
+SMOKE_TEST_TIMEOUT_S = 2
 MIN_PROVER_MEMORY_MB = 128
 MAX_PROVER_MEMORY_MB = 1000
 MIN_PROVER_PROCESSES = 2
@@ -156,6 +158,7 @@ def build_wp_argv(
         "-wp",
         "-wp-rte",
         "-wp-smoke-tests",
+        SMOKE_TEST_TIMEOUT_FLAG, str(SMOKE_TEST_TIMEOUT_S),
         "-wp-prover", ",".join(wp.provers),
         "-wp-timeout", str(prover_timeout(ctx)),
         "-wp-memlimit", str(prover_memory_limit_mb(wp.memory_mb)),
