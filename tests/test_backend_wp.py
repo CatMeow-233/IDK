@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import yaml
 from leanc.backends.counterexample import fingerprint
 from leanc.backends.wp import build_wp_argv, goal_kind, parse_console, run_wp
 from leanc.backends.wp import gate as wp_gate
+from leanc.backends.wp.argv import SMOKE_TEST_TIMEOUT_FLAG, SMOKE_TEST_TIMEOUT_S
 from leanc.backends.wp.assumptions import compile_statements
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
 from leanc.backends.wp.compile_flags import classify_wp_compile_flags
@@ -22,10 +24,18 @@ from leanc.toolchain.context import BackendContext, make_context
 from leanc.toolchain.framac import (
     INSTALL_HINT,
     FramaC,
+    find_framac,
 )
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 X86_64_TARGET = BuildTarget("x86_64-pc-linux-gnu", "x86_64")
+FRAMA_C_DEFAULT_SMOKE_LIMIT = "2"
+FRAMA_C_SMOKE_LIMIT_HELP = re.compile(
+    rf"^{re.escape(SMOKE_TEST_TIMEOUT_FLAG)} <n>\s.*\(default: (\d+)\)", re.MULTILINE
+)
+PROVER_LIMITS_THAT_LEAVE_THE_SMOKE_LIMIT_ALONE = (1, 10, 600)
+FRAMA_C_HELP_TIMEOUT_S = 60
+SLOW_MACHINE_TIMEOUT_SCALE = 4.0
 
 
 ADD_H = """\
@@ -131,8 +141,11 @@ def test_proved_contract_passes(tmp_path, needs_framac):
         assert flag in argv
     assert argv[argv.index("-wp-cache") + 1] == "none"
     assert "-wp-prop=-@terminates,-@decreases" in argv
+    assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == FRAMA_C_DEFAULT_SMOKE_LIMIT
     assert (ctx.run_dir / d["raw"]["report_json"]).is_file() and (ctx.run_dir / d["raw"]["wp_log"]).is_file()
     text = " ".join(d["assumptions"])
+    assert f"within {FRAMA_C_DEFAULT_SMOKE_LIMIT} s per prover per smoke test" in text
+    assert "prover_timeout_s does not apply" in text
     assert "ALL inputs" in text and "partial correctness" in text and "Typed memory model" in text
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
     assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}
@@ -477,14 +490,44 @@ def test_goal_kinds():
                       "function": "f", "smoke": True}) == "smoke test"
 
 
+def _wp_argv_without_frama_c(ctx: BackendContext, tmp_path: Path) -> list[str]:
+    fc = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
+    return build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)
+
+
+@pytest.mark.parametrize("prover_timeout_s", PROVER_LIMITS_THAT_LEAVE_THE_SMOKE_LIMIT_ALONE)
+def test_a_smoke_test_gets_the_fixed_limit_whatever_the_prover_limit(tmp_path, prover_timeout_s):
+    contract = ADD_H.format(contract=GOOD_CONTRACT)
+    ctx = make_project(tmp_path, header=contract, src=ADD_C, wp={"prover_timeout_s": prover_timeout_s})
+    argv = _wp_argv_without_frama_c(ctx, tmp_path)
+    assert argv[argv.index("-wp-timeout") + 1] == str(prover_timeout_s)
+    assert argv.count(SMOKE_TEST_TIMEOUT_FLAG) == 1
+    assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == str(SMOKE_TEST_TIMEOUT_S) == FRAMA_C_DEFAULT_SMOKE_LIMIT
+
+
+def test_the_timeout_scale_stretches_the_prover_limit_and_not_the_smoke_limit(tmp_path):
+    ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C, wp={"prover_timeout_s": 2})
+    ctx.options.timeout_scale = SLOW_MACHINE_TIMEOUT_SCALE
+    argv = _wp_argv_without_frama_c(ctx, tmp_path)
+    assert argv[argv.index("-wp-timeout") + 1] == "8"
+    assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == FRAMA_C_DEFAULT_SMOKE_LIMIT
+
+
+def test_the_fixed_smoke_limit_is_the_default_of_the_installed_frama_c(needs_framac):
+    printed = subprocess.run(
+        [find_framac().frama_c, "-wp-help"],
+        capture_output=True, text=True, check=True, timeout=FRAMA_C_HELP_TIMEOUT_S,
+    )
+    assert FRAMA_C_SMOKE_LIMIT_HELP.findall(printed.stdout) == [str(SMOKE_TEST_TIMEOUT_S)]
+
+
 def test_argv_validates_preprocessor_arguments(tmp_path):
     ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C)
-    fc = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
-    argv = build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)
+    argv = _wp_argv_without_frama_c(ctx, tmp_path)
     assert argv[argv.index("-cpp-command") + 1] == "gcc -E -C -Iinclude %args %1 -o %2" and argv[-1] == "src/impl.c"
     ctx.spec.compile.defines = ["X=1; rm -rf /"]
     with pytest.raises(ValueError):
-        build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)
+        _wp_argv_without_frama_c(ctx, tmp_path)
 
 
 def test_example_specs_declare_wp_gate():

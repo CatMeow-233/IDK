@@ -62,7 +62,9 @@ def _add_common(p: argparse.ArgumentParser, *, spec: bool = True, verify: bool =
         g = p.add_argument_group("verification")
         g.add_argument("--gates", help="comma-separated subset of the spec's gates (result cannot be VERIFIED_BOUNDED)")
         g.add_argument("--fail-fast", action="store_true", help="stop after the first gate that does not pass")
-        g.add_argument("--timeout-scale", type=float, default=1.0, help="multiply every tool timeout (default 1.0)")
+        g.add_argument("--timeout-scale", type=float, default=1.0,
+                       help="multiply the tool timeouts (default 1.0); fixed limits are not scaled, "
+                            "such as the 2 s per prover of a WP smoke test and tool version probes")
         g.add_argument("--allow-unsandboxed", action="store_true",
                        help="DANGEROUS: execute untrusted test programs even when no sandbox is available")
         g.add_argument("--no-sandbox", action="store_true",
