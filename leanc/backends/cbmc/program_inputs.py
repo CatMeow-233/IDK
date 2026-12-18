@@ -9,7 +9,8 @@ from leanc.backends.cbmc.argv import Mode, compile_translation
 from leanc.backends.cbmc.entered_files import Verifier, compare_includes, entered_files_summary, include_trace_argv, read_include_list
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import (
-    CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
+    CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
+    prefixed_literal_problem, preprocess_argv, without_banner,
 )
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, reach_sites, vacuity_divergence
@@ -22,6 +23,7 @@ from leanc.toolchain.context import BackendContext
 
 __all__ = [
     "BUILD_SUBDIR",
+    "CPROVER_PRAGMA_RULE_ID",
     "PREPROCESSED_SUFFIX",
     "VERIFY_DIR",
     "ProgramInputs",
@@ -44,6 +46,8 @@ CPROVER_DECLARATION_RULE_ID = "cprover-declaration"
 MAX_LISTED_DECLARATIONS = 5
 CLANG_TOOL = "clang"
 ENTERED_FILES_RULE_ID = "entered-files"
+CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
+MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 CBMC_PREPROCESS = "cbmc --preprocess"
 CBMC_LABEL = "cbmc"
@@ -85,6 +89,21 @@ def _what(source: str, vacuity: bool) -> str:
     return f"cbmc --preprocess of {source}{WITH_DEFINE if vacuity else ''}"
 
 
+def _cprover_pragma_problem(source: str, what: str, text: str) -> ToolProblem | None:
+    found = cprover_pragma_origins(text)
+    if not found:
+        return None
+    locations = [Location(file=source) if origin is None else Location(file=origin.file, line=origin.line) for origin in found]
+    shown = ", ".join(location.short() for location in locations[:MAX_LISTED_PRAGMAS])
+    more = f" (+{len(locations) - MAX_LISTED_PRAGMAS} more)" if len(locations) > MAX_LISTED_PRAGMAS else ""
+    summary = f"{what} {CPROVER_PRAGMA_IN_TEXT} ({shown}{more})"
+    return ToolProblem(
+        Outcome.ERROR,
+        summary,
+        [Diagnostic(tool=TOOL, rule_id=CPROVER_PRAGMA_RULE_ID, severity="error", message=summary, location=location) for location in locations],
+    )
+
+
 def _preprocessed(
     ctx: BackendContext, limits: Limits, source: str, vacuity: bool, invocations: list[ToolInvocation]
 ) -> str | ToolProblem:
@@ -107,7 +126,7 @@ def _preprocessed(
     prefixed = prefixed_literal_problem(source, text)
     if prefixed is not None:
         return ToolProblem(Outcome.ERROR, f"{what} {prefixed}")
-    return text
+    return _cprover_pragma_problem(source, what, text) or text
 
 
 def _include_list_path(ctx: BackendContext, source: str) -> Path:

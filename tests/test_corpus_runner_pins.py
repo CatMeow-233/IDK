@@ -22,7 +22,10 @@ from corpus_support import DIGEST_A, DIGEST_B, FAILED_GATES, pin, pin_entry
 
 PINS_FILE = REPO / PINS_RELATIVE
 PROJECTS_DIR = REPO / PROJECTS_RELATIVE
-CONTROLS = frozenset({"atk/i1x_included_ctrl", "atk2/d1x_crc32_no_zlib", "gaps/e8_ctl", "gaps/e11_inc_harness"})
+CONTROLS = frozenset({
+    "atk/i1x_included_ctrl", "atk2/d1x_crc32_no_zlib", "atk2/q1x_no_pragma_ctrl", "atk2/q2x_harness_copy_ctrl",
+    "gaps/e8_ctl", "gaps/e11_inc_harness",
+})
 ATTACK = PinClass.ATTACK
 
 
