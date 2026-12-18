@@ -346,7 +346,7 @@ python scripts/run_experiments.py --only array_oob div_by_zero
 ```bash
 python -m scripts.constraints                       # 检查 constraints.toml 的全部规则；有违规时 exit 1；支持 --json
 python -m scripts.constraints --fix                 # 仅在 AST 不变时删除注释/docstring；重新生成 CLAUDE.md 的分层区块
-python scripts/affected_tests.py --run              # 修改后：按 import 图相对于 HEAD 选出受影响的测试
+python scripts/affected_tests.py --run              # 修改后：选出相对于 HEAD 的改动可能影响的测试（import 图、fixture 与示例数据；无法归属的路径则跑全部测试）
 python scripts/affected_tests.py --base main --run  # 整个分支
 python -m scripts.glibc_names                       # 用本机的 glibc 头文件和共享库检查 leanc/rules/glibc_names.py；--fix 重写它
 python -m scripts.merge_gate                        # 创建或合并 PR 之前运行（约 20 分钟）

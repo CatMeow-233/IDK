@@ -346,7 +346,7 @@ Checks:
 ```bash
 python -m scripts.constraints                       # all rules from constraints.toml; exit 1 on violations; --json
 python -m scripts.constraints --fix                 # remove comments/docstrings only if the AST stays identical; regenerate the CLAUDE.md layer block
-python scripts/affected_tests.py --run              # after a change: tests selected through the import graph vs HEAD
+python scripts/affected_tests.py --run              # after a change: the tests the change vs HEAD can affect (import graph, fixture and example data; full suite when a path has no attribution)
 python scripts/affected_tests.py --base main --run  # for a whole branch
 python -m scripts.glibc_names                       # check leanc/rules/glibc_names.py against this host's glibc headers and shared libraries; --fix rewrites it
 python -m scripts.merge_gate                        # before creating or merging a PR (~20 min)
