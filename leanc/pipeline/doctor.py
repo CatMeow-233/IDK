@@ -36,6 +36,7 @@ from leanc.specs.approval import leanc_home
 from leanc.specs.model import CompileConfig
 from leanc.toolchain.cprover import TESTED_INDUCTIVE_CBMC, CproverPin, ToolRelease, cprover_pin, pinned_releases_text
 from leanc.toolchain.cxx import find_clangxx
+from leanc.toolchain.dwarfdump import DWARFDUMP_ENV, DWARFDUMP_NAME, dwarfdump_problem, find_llvm_dwarfdump
 from leanc.toolchain.environment import toolchain
 from leanc.toolchain.framac import INSTALL_HINT as WP_HINT
 from leanc.toolchain.framac import find_framac
@@ -43,7 +44,7 @@ from leanc.toolchain.lean import INSTALL_HINT as LEAN_HINT
 from leanc.toolchain.lean import find_lean
 from leanc.toolchain.tools import GOTO_CC_ENV, GOTO_INSTRUMENT_ENV, find_cbmc, find_clang, find_tool, tool_version
 
-APT_HINT = "sudo apt-get install -y clang-18 libclang-rt-18-dev cbmc gcc bubblewrap   (Ubuntu 24.04 / Debian)"
+APT_HINT = "sudo apt-get install -y clang-18 libclang-rt-18-dev llvm-18 cbmc gcc bubblewrap   (Ubuntu 24.04 / Debian)"
 BREW_HINT = "brew install llvm cbmc   (macOS; Xcode Command Line Tools provide clang/nm/otool)"
 WINDOWS_HINT = "winget install LLVM.LLVM   (plus CBMC and MinGW-w64 gcc for the CBMC preprocessor)"
 GCC = "gcc"
@@ -359,6 +360,20 @@ def _clangxx_check(clang: str | None) -> Check:
     )
 
 
+def _dwarfdump_check(clang: str | None) -> Check:
+    clang_version = tool_version(clang) if clang else None
+    dwarfdump = find_llvm_dwarfdump(clang, clang_version)
+    version = tool_version(dwarfdump) if dwarfdump else None
+    problem = dwarfdump_problem(dwarfdump, version, clang_version)
+    return Check(
+        f"{DWARFDUMP_NAME} (cbmc gate)",
+        problem is None,
+        True,
+        f"{dwarfdump}: {version}" if problem is None else problem,
+        "" if problem is None else f"install the LLVM tools of the compiler's release ({_install_hint()}) or set {DWARFDUMP_ENV}",
+    )
+
+
 def _framac_check() -> Check:
     framac = find_framac()
     if not framac:
@@ -429,6 +444,7 @@ def run_doctor(sandbox_preference: str = "auto") -> list[Check]:
     sandbox = detect_sandbox(sandbox_preference)
     checks.extend(_toolchain_checks(clang, cbmc, sandbox, sandbox_preference))
     checks.append(_llm_provider_check())
+    checks.append(_dwarfdump_check(clang))
     checks.append(_clangxx_check(clang))
     checks.append(_framac_check())
     checks.append(_lean_check())

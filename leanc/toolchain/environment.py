@@ -9,6 +9,7 @@ from leanc import __version__
 from leanc.foundation.models import EnvironmentInfo, ToolInfo
 from leanc.foundation.sandbox import Sandbox
 from leanc.toolchain.cxx import find_clangxx
+from leanc.toolchain.dwarfdump import DWARFDUMP_NAME, find_llvm_dwarfdump
 from leanc.toolchain.framac import find_framac
 from leanc.toolchain.lean import find_lean
 from leanc.toolchain.tools import (
@@ -34,6 +35,8 @@ class Toolchain:
     goto_cc_version: str | None = None
     goto_instrument: str | None = None
     goto_instrument_version: str | None = None
+    dwarfdump: str | None = None
+    dwarfdump_version: str | None = None
 
 
 def _version_of(path: str | None) -> str | None:
@@ -46,10 +49,12 @@ def toolchain(preferred_compiler: str = "clang") -> Toolchain:
     clangxx = find_clangxx(clang)
     goto_cc = find_goto_cc()
     goto_instrument = find_goto_instrument()
+    clang_version = _version_of(clang)
+    dwarfdump = find_llvm_dwarfdump(clang, clang_version)
     return Toolchain(
         clang=clang,
         cbmc=cbmc,
-        clang_version=_version_of(clang),
+        clang_version=clang_version,
         cbmc_version=_version_of(cbmc),
         clangxx=clangxx,
         clangxx_version=_version_of(clangxx),
@@ -57,6 +62,8 @@ def toolchain(preferred_compiler: str = "clang") -> Toolchain:
         goto_cc_version=_version_of(goto_cc),
         goto_instrument=goto_instrument,
         goto_instrument_version=_version_of(goto_instrument),
+        dwarfdump=dwarfdump,
+        dwarfdump_version=_version_of(dwarfdump),
     )
 
 
@@ -97,6 +104,7 @@ def environment_info(sandbox: Sandbox, tc: Toolchain | None = None) -> Environme
         ToolInfo(name="cbmc", path=tc.cbmc, version=tc.cbmc_version, available=bool(tc.cbmc)),
         *_cprover_tool_infos(tc),
         ToolInfo(name="clang++", path=tc.clangxx, version=tc.clangxx_version, available=bool(tc.clangxx)),
+        ToolInfo(name=DWARFDUMP_NAME, path=tc.dwarfdump, version=tc.dwarfdump_version, available=bool(tc.dwarfdump)),
         *_v2_tool_infos(),
     ]
     bw = shutil.which("bwrap")

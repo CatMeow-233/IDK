@@ -11,6 +11,7 @@ from leanc.backends.cbmc.program_inputs import CLANG_TOOL
 from leanc.foundation.models import StageResult, ToolInvocation
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
+from leanc.toolchain.dwarfdump import DWARFDUMP_NAME
 
 VACUITY_FLAG = "-DLEANC_VACUITY_CHECK"
 EDITABLE_SOURCE = "src/impl.c"
@@ -19,6 +20,10 @@ DIVERGENCE_PREPROCESS_RUNS = 4
 CLANG_PREPROCESS_RUNS = 1
 SYMBOL_TABLE_RUNS = 3
 IMPLICIT_INT_RUNS = 2
+DECLARATION_TABLE_RUNS = 1
+RECORD_LAYOUT_TOOLS = (CLANG_TOOL, CLANG_TOOL, DWARFDUMP_NAME, CLANG_TOOL, CLANG_TOOL, DWARFDUMP_NAME, "cbmc")
+RECORD_LAYOUT_RUNS = len(RECORD_LAYOUT_TOOLS)
+RECORD_LAYOUT_TABLE_RUN = RECORD_LAYOUT_RUNS - 1
 MARKED_SOURCE = 'echo "# 1 \\"$last\\""; cat "$last"'
 FRONTEND_PASSTHROUGH = (
     'for a in "$@"; do last="$a"; done\n'
@@ -31,7 +36,7 @@ VACUITY_RUN_TEST = 'VAC=\nfor a in "$@"; do case "$a" in */cbmc/vacuity/*) VAC=1
 
 
 def is_frontend_run(invocation: ToolInvocation) -> bool:
-    return bool(FRONTEND_FLAGS & set(invocation.argv)) or invocation.tool in (CLANG_TOOL, GCC_TOOL)
+    return bool(FRONTEND_FLAGS & set(invocation.argv)) or invocation.tool in (CLANG_TOOL, GCC_TOOL, DWARFDUMP_NAME)
 
 
 def checking_runs(result: StageResult) -> list[ToolInvocation]:

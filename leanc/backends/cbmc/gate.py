@@ -44,6 +44,7 @@ from leanc.backends.cbmc.harness_definitions import harness_definition_problem
 from leanc.backends.cbmc.implicit_int import ImplicitInt, check_implicit_int
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, cprover_declaration_problem, prepare_inputs
+from leanc.backends.cbmc.record_layouts import check_record_layouts
 from leanc.backends.cbmc.properties import (
     PropertyTally,
     count_listed_harness_assertions,
@@ -77,6 +78,8 @@ CBMC_NOT_FOUND = (
     "formal verification was not performed"
 )
 NOTHING_CHECKED = "CBMC generated no property to check for this harness and code; nothing was verified"
+RECORD_LAYOUT_PROBLEM = "record_layout_problem"
+NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
 UNMODELLED_RULE = "unmodelled-callee"
 
 
@@ -128,6 +131,7 @@ class _Gate:
     undeclared_functions: list[str] = field(default_factory=list)
     implicit_int: list[ImplicitInt] = field(default_factory=list)
     implicit_int_gaps: list[str] = field(default_factory=list)
+    layout_problem: ToolProblem | None = None
 
     @classmethod
     def start(cls, ctx: BackendContext) -> _Gate:
@@ -189,6 +193,12 @@ class _Gate:
     def stopped(self, problem: ToolProblem) -> StageResult:
         self.diagnostics.extend(problem.diagnostics)
         return self.fail_with(problem)
+
+    def hold_layout_problem(self, problem: ToolProblem) -> None:
+        self.layout_problem = problem
+        self.diagnostics.extend(problem.diagnostics)
+        self.details[RECORD_LAYOUT_PROBLEM] = problem.summary
+        self.note(f"{NO_PASS_WITHOUT_LAYOUT_AGREEMENT}: {problem.summary}")
 
     def execute(self, mode: Mode) -> CbmcRun:
         if self.inputs is None:
@@ -526,6 +536,11 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     declared = cprover_declaration_problem(ctx, gate.limits, inputs, gate.invocations)
     if declared is not None:
         return gate.stopped(declared)
+    layouts = check_record_layouts(ctx, gate.limits, inputs, gate.invocations)
+    if isinstance(layouts, ToolProblem):
+        gate.hold_layout_problem(layouts)
+    else:
+        gate.details["record_layouts"] = layouts.details()
     shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
     if shadowed is not None:
         return gate.stopped(shadowed)
@@ -571,6 +586,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         inconclusive.append(NOTHING_CHECKED)
     if inconclusive:
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive))
+    if gate.layout_problem is not None:
+        return gate.fail_with(gate.layout_problem)
     if verification.coverage:
         _record_informational_coverage(gate)
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))
