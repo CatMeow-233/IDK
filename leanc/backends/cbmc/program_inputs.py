@@ -12,6 +12,7 @@ from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
 )
+from leanc.backends.cbmc.silent_words import silent_word_problem
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, reach_sites, vacuity_divergence
 from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
@@ -179,6 +180,15 @@ def _divergence_problem(role: str, source: str, divergence: Divergence) -> ToolP
     )
 
 
+def _scanned(
+    ctx: BackendContext, limits: Limits, source: str, vacuity: bool, invocations: list[ToolInvocation]
+) -> str | ToolProblem:
+    text = _preprocessed(ctx, limits, source, vacuity, invocations)
+    if isinstance(text, ToolProblem):
+        return text
+    return silent_word_problem(_what(source, vacuity), source, text) or text
+
+
 def _target(source: str) -> str | None:
     stem = posixpath.splitext(posixpath.normpath(source))[0]
     if posixpath.isabs(stem) or stem == PARENT_DIR or stem.startswith(PARENT_DIR + posixpath.sep):
@@ -192,7 +202,7 @@ def _unit(
     target = _target(source)
     if target is None:
         return ToolProblem(Outcome.ERROR, f"the {role} {source} is outside the project, so its preprocessed text has no place")
-    verify = _preprocessed(ctx, limits, source, False, invocations)
+    verify = _scanned(ctx, limits, source, False, invocations)
     if isinstance(verify, ToolProblem):
         return verify
     entered = _entered_files_problem(ctx, limits, source, verify, invocations) if role == EDITABLE_ROLE else None
@@ -200,7 +210,7 @@ def _unit(
         return entered
     if not with_vacuity:
         return _Unit(role, source, target, verify, None)
-    vacuity = _preprocessed(ctx, limits, source, True, invocations)
+    vacuity = _scanned(ctx, limits, source, True, invocations)
     if isinstance(vacuity, ToolProblem):
         return vacuity
     divergence = vacuity_divergence(verify, vacuity)
