@@ -44,7 +44,15 @@ from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 from leanc.toolchain.tools import find_tool
 
-__all__ = ["ReviewLimits", "approved_program_definitions", "editable_placeholder", "harness_label", "stripped_spec"]
+__all__ = [
+    "INDUCTIVE_HARNESS_NEVER_READ",
+    "ReviewLimits",
+    "approved_program_definitions",
+    "editable_placeholder",
+    "harness_label",
+    "inductive_harness_label",
+    "stripped_spec",
+]
 
 STAGE = "review"
 THROWAWAY_PREFIX = "leanc-review-"
@@ -55,6 +63,7 @@ OBJECT_SUFFIX = ".o"
 MAX_LISTED_PROBLEMS = 3
 PLACEHOLDER_MARKER = "leanc-spec-review-editable-file"
 HARNESS_GATE = "cbmc"
+INDUCTIVE_HARNESS_GATE = "inductive"
 NATIVE_PROGRAM_GATES = {NativeProgram.TEST_DRIVER: "sanitizer", NativeProgram.LEAN_VECTOR_DRIVER: "lean"}
 NO_CBMC = "cbmc not found"
 NO_CLANG = "clang not found"
@@ -65,6 +74,9 @@ PLACEHOLDER_FAILED = "the placeholders for the editable files could not be writt
 CLASSIFIER_FAILED = "the library names could not be collected, so no name can be classified"
 BUDGET_USED = "the review's time budget of {budget:g} s was used up before this was read"
 LIBRARY_BUDGET_USED = "the review's time budget of {budget:g} s was used up before the library names were collected"
+INDUCTIVE_HARNESS_NEVER_READ = (
+    "the review never reads the inductive harness; read its text for the names it takes from the editable code"
+)
 EDITABLE_CONSEQUENCE = "what it takes from that file is editable code, so its names cannot be listed"
 ANNOUNCEMENT = "Reading the approved programs (compile and inspect only, nothing is run); this takes at most {budget:g} s."
 
@@ -82,10 +94,15 @@ class _Program:
     tool: ProgramTool
     rel: str
     gates: tuple[str, ...]
+    never_read: str | None = None
 
 
 def harness_label(rel: str) -> str:
     return f"the verification harness {rel}"
+
+
+def inductive_harness_label(rel: str) -> str:
+    return f"the inductive harness {rel}"
 
 
 def editable_placeholder(rel: str) -> str:
@@ -102,11 +119,23 @@ def _includes_editable(rel: str) -> str:
     return f"includes the editable file {rel}: {EDITABLE_CONSEQUENCE}"
 
 
+def _never_read_inductive_harness(rel: str) -> _Program:
+    return _Program(
+        inductive_harness_label(rel),
+        ProgramTool.NEVER_READ,
+        rel,
+        (INDUCTIVE_HARNESS_GATE,),
+        INDUCTIVE_HARNESS_NEVER_READ,
+    )
+
+
 def _programs(spec: Spec) -> list[_Program]:
     programs = []
     if spec.verification is not None and spec.verification.harness:
         harness = spec.verification.harness
         programs.append(_Program(harness_label(harness), ProgramTool.CBMC, harness, (HARNESS_GATE,)))
+    if spec.inductive is not None:
+        programs.append(_never_read_inductive_harness(spec.inductive.harness))
     for rel, kinds in native_drivers(spec).items():
         gates = tuple(NATIVE_PROGRAM_GATES[kind] for kind in kinds)
         programs.append(_Program(driver_label(rel, kinds), ProgramTool.NATIVE, rel, gates))
@@ -238,6 +267,8 @@ class _Reader:
         return self.ctx.budget_used() if self.ctx.budget_hit else reason
 
     def read(self, program: _Program) -> ProgramReading:
+        if program.never_read is not None:
+            return ProgramReading(program.label, program.tool, None, program.never_read)
         if self.ctx.remaining() <= 0:
             return ProgramReading(program.label, program.tool, None, self.ctx.budget_used())
         if not (self.ctx.snapshot_dir / program.rel).is_file():
@@ -327,7 +358,7 @@ def _classified(
 
 def _unread_all(spec: Spec, reason: str) -> EditableDefinitions:
     programs = _programs(spec)
-    placeholders = [ProgramReading(p.label, p.tool, None) for p in programs]
+    placeholders = [ProgramReading(p.label, p.tool, None, p.never_read) for p in programs]
     return _classified(spec, programs, unread(placeholders, reason), {}, {})
 
 
@@ -342,8 +373,9 @@ def _read_all(
 ) -> EditableDefinitions:
     started = review.clock()
     programs = _programs(spec)
+    approved_only = stripped_spec(spec)
     try:
-        ctx = make_context(stripped_spec(spec), root, run_dir, options)
+        ctx = make_context(approved_only, root, run_dir, options, copied=approved_only.protected_paths())
     except (WorkspaceError, OSError) as exc:
         return _unread_all(spec, f"{SNAPSHOT_FAILED} ({exc})")
     try:

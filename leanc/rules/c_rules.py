@@ -5,10 +5,10 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from leanc.foundation.models import PolicyViolation
+from leanc.lang.c_identifiers import C_KEYWORDS
 from leanc.lang.c_lexer import CSource
 from leanc.rules.acsl import ACSL_RULES, acsl_violations
 from leanc.rules.c_names import (
-    C_KEYWORDS,
     DANGEROUS_NAMES,
     LIBC_NAMES,
     TERMINATION_NAMES,

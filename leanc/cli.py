@@ -35,15 +35,38 @@ MIN_TIMEOUT_SCALE = 0.01
 MAX_TIMEOUT_SCALE = 100
 
 EPILOG = """exit codes:
-  0  VERIFIED_BOUNDED / PROVED     10 COMPILE_ERROR         11 STATIC_ANALYSIS_WARNING
-  12 RUNTIME_TEST_FAILED           13 COUNTEREXAMPLE_FOUND  20 UNKNOWN
-  21 TIMEOUT                       30 TOOL_ERROR            40 SPEC_UNAPPROVED
-  50 REPAIR_EXHAUSTED              2  usage/input error     70 internal error
-  130 interrupted (Ctrl-C)
+  0  VERIFIED_BOUNDED / VERIFIED_INDUCTIVE / PROVED
+  10 COMPILE_ERROR                 11 STATIC_ANALYSIS_WARNING  12 RUNTIME_TEST_FAILED
+  13 COUNTEREXAMPLE_FOUND          20 UNKNOWN                  21 TIMEOUT
+  30 TOOL_ERROR                    40 SPEC_UNAPPROVED          50 REPAIR_EXHAUSTED
+  2  usage/input error             70 internal error           130 interrupted (Ctrl-C)
 
 VERIFIED_BOUNDED only means: no violation of the checked properties exists within the
 approved harness, input constraints and unwind bound (all loops fully unwound, harness
 non-vacuous). It is never reported as PROVED.
+
+VERIFIED_INDUCTIVE adds only: every execution of main() of the protected inductive harness
+as written, with at most one call of a claimed function per path, satisfies the harness
+assertions that execute on it and the mandatory check classes only, with every contracted
+loop proved by induction; non-const static objects start arbitrary and allocations are assumed to
+succeed. A return before the end of main(), goto in main(), exit/abort-like calls,
+writes between the last LEANC_ASSUME and the first claimed call, an assumption
+(LEANC_ASSUME or __VERIFIER_assume) after a claimed call, any function of the editable
+sources run before the claimed function is entered (an editable predicate in an
+assumption, a setup call, an argument of the claimed call) and harness reads of editable
+const objects are harness errors. Harness code other than LEANC_ASSUME also narrows the
+covered states and is not listed (declaration initialisers; writes before the last
+LEANC_ASSUME; writes after the first claimed call of main(), before a later claimed call
+included; any write in main() when it calls no claimed function directly; branches around
+the assertions; helper functions): the listed LEANC_ASSUMEs are an upper bound of the
+covered states, not the covered set, so the approver must review the whole harness.
+Functions that are not claimed, states the harness as written does not reach and the extra
+verification.checks classes have only the bounded CBMC result. Known gaps: an access
+through a pointer that overflows a member array into a neighbouring field or the padding of
+the same object (indexing such as p->a[i], pointer arithmetic, a pointer taken from the
+member, the memcpy/memmove/memset models), or a copy into a string literal, is not
+reported; library models such as strlen make the gate fail closed. It is never reported as
+PROVED.
 
 `leanc generate` exits 0 when generation succeeded (the code is NOT verified yet);
 `leanc report` exits with the run's status, or 20 if a successful run's files changed since.

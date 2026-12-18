@@ -14,6 +14,7 @@ from leanc.specs.model import Spec
 
 MAX_SPEC_BYTES = 1024 * 1024
 MAX_DIFF_VALUE_CHARS = 200
+SECTIONS_ABSENT_FROM_CANONICAL_FORM_WHEN_UNSET: tuple[str, ...] = ("inductive",)
 
 
 class _DuplicateKeyRejectingSafeLoader(yaml.SafeLoader):
@@ -39,7 +40,7 @@ _DuplicateKeyRejectingSafeLoader.add_constructor(
 )
 
 
-def _json_object_rejecting_duplicate_keys(members: list[tuple[str, Any]]) -> dict[str, Any]:
+def json_object_rejecting_duplicate_keys(members: list[tuple[str, Any]]) -> dict[str, Any]:
     mapping: dict[str, Any] = {}
     for key, value in members:
         if key in mapping:
@@ -61,7 +62,7 @@ def parse_spec_text(text: str, *, source: str = "<spec>") -> Spec:
         raise SpecError(f"{source}: spec too large")
     try:
         if source.endswith(".json"):
-            data = json.loads(text, object_pairs_hook=_json_object_rejecting_duplicate_keys)
+            data = json.loads(text, object_pairs_hook=json_object_rejecting_duplicate_keys)
         else:
             data = yaml.load(text, Loader=_DuplicateKeyRejectingSafeLoader)
     except YAML_LOAD_ERRORS + JSON_LOAD_ERRORS as exc:
@@ -87,8 +88,13 @@ def load_spec(path: str | Path) -> Spec:
     return parse_spec_text(text, source=str(p))
 
 
+def _is_unset_optional_section(key: str, value: Any) -> bool:
+    return key in SECTIONS_ABSENT_FROM_CANONICAL_FORM_WHEN_UNSET and value is None
+
+
 def spec_canonical_dict(spec: Spec) -> dict[str, Any]:
-    return spec.model_dump(mode="json")
+    dumped = spec.model_dump(mode="json")
+    return {key: value for key, value in dumped.items() if not _is_unset_optional_section(key, value)}
 
 
 def spec_hash(spec: Spec) -> str:

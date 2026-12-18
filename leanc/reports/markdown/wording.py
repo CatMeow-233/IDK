@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from leanc.foundation.inductive_scope import COVERED_EXECUTIONS, HARNESS_NARROWING, SUBOBJECT_GAP, UNREACHED_STATES
 from leanc.foundation.status import Status
 
 STATUS_MEANING: dict[Status, str] = {
@@ -13,6 +14,20 @@ STATUS_MEANING: dict[Status, str] = {
         "bound and those checked property classes. It says nothing about other inputs, larger sizes or "
         "iteration counts, or properties that were not checked, and it is NOT a proof of correctness "
         "(it is never equal to PROVED)."
+    ),
+    Status.VERIFIED_INDUCTIVE: (
+        "Everything VERIFIED_BOUNDED requires holds (CBMC found no violation within the approved bounds and every "
+        f"other required gate passed), and the opt-in `inductive` gate additionally showed that {COVERED_EXECUTIONS} "
+        "and the mandatory check classes only (bounds, pointer, div-by-zero, signed-overflow, pointer-overflow, "
+        "undefined-shift), with every contracted loop of the contracts file proved by induction: its invariant holds "
+        "at entry and is preserved, its writes stay within its assigns clause and its decreases clause shows "
+        "termination. Non-const static objects start arbitrary and allocations are assumed to succeed. Note: "
+        f"{HARNESS_NARROWING}. Not proved: functions that are not claimed, {UNREACHED_STATES} and the extra "
+        f"verification.checks classes; for those only the bounded CBMC result holds. Known gaps: {SUBOBJECT_GAP}; "
+        "calls of CBMC library models such as strlen, strcpy, strncpy and strncat make "
+        "the gate fail closed (it cannot pass: an incompleteness, not a false pass). The result is only as strong "
+        "as the whole harness (its assumptions, its other code and its assertions), and it is NOT a proof against "
+        "a contract (it is never equal to PROVED)."
     ),
     Status.PROVED: (
         "Frama-C/WP (the `wp` gate) discharged every proof obligation of the APPROVED ACSL contract and every "

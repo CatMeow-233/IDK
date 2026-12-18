@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import secrets
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib import resources
@@ -142,6 +143,8 @@ def make_context(
     project_root: Path,
     run_dir: Path,
     options: VerifyOptions | None = None,
+    *,
+    copied: Iterable[str] | None = None,
 ) -> BackendContext:
     options = options or VerifyOptions()
     ws = Workspace(project_root)
@@ -151,7 +154,8 @@ def make_context(
     raw = run_dir / "raw"
     for d in (snapshot, build, raw, run_dir / "logs"):
         d.mkdir(parents=True, exist_ok=True)
-    existing = [f for f in snapshot_files(spec) if ws.exists(f)]
+    wanted = snapshot_files(spec) if copied is None else _distinct_relpaths(copied)
+    existing = [f for f in wanted if ws.exists(f)]
     ws.copy_into(existing, snapshot)
     stamp_snapshot(spec, snapshot)
     return BackendContext(
@@ -170,8 +174,12 @@ def make_context(
     )
 
 
+def _distinct_relpaths(paths: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(normalize_relpath(rel) for rel in paths))
+
+
 def snapshot_files(spec: Spec) -> list[str]:
-    return list(dict.fromkeys(normalize_relpath(rel) for rel in [*spec.editable_paths(), *spec.protected_paths()]))
+    return _distinct_relpaths([*spec.editable_paths(), *spec.protected_paths()])
 
 
 def _present_snapshot_files(spec: Spec, snapshot: Path) -> list[tuple[str, Path]]:

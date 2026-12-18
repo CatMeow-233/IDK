@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from leanc.foundation.inductive_scope import COVERED_EXECUTIONS, HARNESS_NARROWING, SUBOBJECT_GAP, UNREACHED_STATES
 from leanc.foundation.models import FailureReport, VerificationResult
 from leanc.llm.cpp_prompts import cpp_system
 from leanc.llm.prompts.rendering import (
@@ -47,10 +48,14 @@ Explain the root cause of this failure.
 EXPLAIN_SYSTEM = """\
 You explain Lean C verification results to developers. Be precise and never overstate: VERIFIED_BOUNDED means \
 only that no violation of the checked properties exists within the approved harness, input constraints and unwind \
-bound - it is not a proof; UNKNOWN, TIMEOUT and TOOL_ERROR mean no verdict. Never claim a property holds that the \
-tools did not check, and never contradict the reported status. Plain prose, at most about 200 words: what the \
-status means, what failed and where, and what a developer should look at next.
-"""
+bound - it is not a proof; VERIFIED_INDUCTIVE adds only that {covered} and the mandatory check classes only, \
+with every contracted loop proved by induction, non-const static objects starting arbitrary and allocations assumed to \
+succeed - it is not PROVED; {narrowing}; functions that are not claimed, {unreached} and the extra \
+verification.checks classes have only the bounded CBMC result; known gaps: {subobject}, and library models \
+such as strlen make it fail closed; UNKNOWN, TIMEOUT and TOOL_ERROR mean no verdict. Never \
+claim a property holds that the tools did not check, and never contradict the reported status. Plain prose, at \
+most about 200 words: what the status means, what failed and where, and what a developer should look at next.
+""".format(covered=COVERED_EXECUTIONS, narrowing=HARNESS_NARROWING, unreached=UNREACHED_STATES, subobject=SUBOBJECT_GAP)
 
 
 def build_explain_prompt(result: VerificationResult, limits: PromptLimits = DEFAULT_LIMITS) -> Prompt:

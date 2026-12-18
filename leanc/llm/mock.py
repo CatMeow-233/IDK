@@ -12,6 +12,7 @@ from leanc.foundation.errors import (
     ProviderError,
     WorkspaceError,
 )
+from leanc.foundation.inductive_scope import COVERED_EXECUTIONS, HARNESS_NARROWING, SUBOBJECT_GAP, UNREACHED_STATES
 from leanc.foundation.models import FailureReport, ProviderInfo, VerificationResult
 from leanc.foundation.workspace import normalize_relpath
 from leanc.llm.base import (
@@ -25,7 +26,7 @@ from leanc.llm.base import (
 )
 from leanc.llm.parsing import repair_proposal_from_obj
 from leanc.llm.prompts.rendering import render_failure
-from leanc.specs.model import Spec
+from leanc.specs.model import MANDATORY_CHECKS, Spec
 
 MAX_FIXTURE_BYTES = 4 * 1024 * 1024
 MOCK_DISCLAIMER = "mock provider: replayed fixture, not LLM output"
@@ -36,6 +37,13 @@ TESTS_DRAFT_FIXTURE = "tests_draft.c"
 GENERATION_FIXTURE_DIR = "generate"
 EXPLANATION_FIXTURE = "explain.md"
 MAX_SUMMARY_INPUTS = 10
+INDUCTIVE_SUMMARY_SCOPE = (
+    f"VERIFIED_INDUCTIVE holds only in this sense: {COVERED_EXECUTIONS} and the mandatory check classes only "
+    f"({', '.join(MANDATORY_CHECKS)}), with every contracted loop proved by induction; non-const static objects start "
+    f"arbitrary and allocations are assumed to succeed; {HARNESS_NARROWING}; functions that are not claimed, "
+    f"{UNREACHED_STATES} and the extra verification.checks classes have only the bounded CBMC result; known gaps: "
+    f"{SUBOBJECT_GAP}, and library models such as strlen make the gate fail closed; it is not PROVED."
+)
 
 
 def repair_fixture(round_number: int) -> str:
@@ -167,6 +175,8 @@ def deterministic_summary(result: VerificationResult) -> str:
         lines.append(
             "VERIFIED_BOUNDED holds only within the approved harness, input bounds and unwind limit; it is not a proof."
         )
+    if status == "VERIFIED_INDUCTIVE":
+        lines.append(INDUCTIVE_SUMMARY_SCOPE)
     return "\n".join(lines)
 
 

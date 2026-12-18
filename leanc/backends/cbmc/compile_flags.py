@@ -335,6 +335,12 @@ def translate_compile_options(compile_config: CompileConfig, standard: str) -> C
     )
 
 
+def gcc_char_signedness_args(translation: CompileFlagTranslation, profile: CbmcHostProfile | None) -> list[str]:
+    host_default = profile is not None and profile.default_unsigned_char
+    unsigned_char = host_default or translation.char_signedness is CharSignedness.UNSIGNED
+    return [GCC_UNSIGNED_CHAR_FLAG] if unsigned_char else []
+
+
 def cbmc_preprocessor_macro_args(
     compile_config: CompileConfig,
     standard: str,
@@ -349,10 +355,9 @@ def cbmc_preprocessor_macro_args(
         raise ValueError(f"unsupported CBMC host platform/architecture for macro mirror: {host_sys}/{host_arch}")
     translation = translate_compile_options(compile_config, standard)
     mode = translation.standard_mode.flag if translation.standard_mode else CBMC_DEFAULT_MODE
-    unsigned_char = profile.default_unsigned_char or (translation.char_signedness is CharSignedness.UNSIGNED)
     return [
         *profile.base_args,
-        *([GCC_UNSIGNED_CHAR_FLAG] if unsigned_char else []),
+        *gcc_char_signedness_args(translation, profile),
         STANDARD_FLAG_PREFIX + CBMC_PREPROCESSOR_STANDARDS[mode],
         *translation.macro_args,
         *profile.arch_defines,

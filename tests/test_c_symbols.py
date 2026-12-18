@@ -21,7 +21,8 @@ from leanc.rules.c_symbols import (
     header_called,
     protected_interface,
 )
-from leanc.rules.c_names import LIBC_NAMES, RESERVED_IDENTIFIER_RE
+from leanc.lang.c_identifiers import RESERVED_IDENTIFIER_RE
+from leanc.rules.c_names import LIBC_NAMES
 from leanc.rules.cbmc_library_models import (
     CBMC_LIBRARY_MODELS,
     CBMC_LIBRARY_MODELS_VERSION,
