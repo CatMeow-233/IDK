@@ -79,6 +79,7 @@ Lean C 把所有產物分成三類：
 | 讓不同工具看到不同程式（`#ifdef __clang__`、`__OPTIMIZE__`、`__CPROVER__`、`LEANC_VACUITY_CHECK`、`NDEBUG`） | 完整性關卡拒絕在前處理指令中使用保留識別字/工具巨集 |
 | 用 CBMC 會無聲丟棄的字當名稱（欄位 `long __w64;`、`long _cdecl;`，或 harness 裡的 `typedef size_t __CPROVER_thread_local;`），讓 CBMC 分析的結構大小或輸入型別與 clang 編譯出的程式不同 | cbmc 關卡在 CBMC 分析任何東西之前，在每個單元（各可編輯原始檔與 harness，連同含入的標頭檔，含 vacuity 文字）的 `cbmc --preprocess` 輸出中按完整識別字尋找這 9 個字（讀字元而不是 C 語彙單元，不略過字串常值與指令行；只接受緊接在 `__attribute__((` 或 `__attribute((` 的 `((` 之後、或該清單中逗號之後當屬性名稱、在清單中之前只有名稱、數字、逗號、圓括號、`*`、`+`、`-` 和空白（空格、tab、換行）、且該 `__attribute__` 所在行之前沒有 `#` 的 `__aligned__`；已核准檔案中的三字元組或 `#pragma` 行裡的巨集會讓 clang 與 CBMC 讀到不同的文字，CBMC 對部分對齊要求的讀法也與 clang 不同（例如結構成員上參數是運算式的對齊屬性會被忽略），這些本規則都偵測不到）；命中 → `cbmc-silent-word` 診斷，`ERROR`（`TOOL_ERROR`） |
 | 以巨集組出 `_Pragma(CPROVER check disable ...)` 關閉檢查、`#line`/linemarker 偽裝成系統標頭以隱藏分析器警告、`__VERIFIER_assume` | 完整性關卡（前處理後掃描 + 指令規則） |
+| 在受保護標頭檔或 harness 中寫 `#pragma CPROVER check push` 與 `#pragma CPROVER check disable "bounds"`，讓 CBMC 對其後的程式碼關閉檢查 | cbmc 關卡在任何 CBMC 執行前，在每個單元（各可編輯原始檔與 harness，含 vacuity 文字）的 `cbmc --preprocess` 輸出中尋找 `#pragma CPROVER`（含 CBMC 接受的空白寫法、行中位置、被忽略屬性內的引號之間；不略過字串常值）；命中 → `cprover-pragma` 診斷，`ERROR`（`TOOL_ERROR`） |
 | 在建構子中 `atexit(_exit(0))` 偽造測試結果 / 躲過 LSan | 拒絕 `.init_array`/`.ctors` 與 `atexit`/`_exit` 匯入；未通過則不執行測試 |
 | 測試程式在執行中竄改快照中的 harness | 沙箱只給測試程式自己的目錄（唯讀）與空白案例目錄；批准在每個形式化關卡（cbmc、wp、lean）前與結束時於快照上再檢查 |
 | 把批准紀錄回滾到被取代的舊版本 | `$LEANC_HOME` 中的簽章帳本記錄每個專案+規格已批准的最高版本 |

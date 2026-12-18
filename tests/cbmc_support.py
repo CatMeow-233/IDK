@@ -23,6 +23,7 @@ FUNCTIONS = {
     "count_zeros": "size_t count_zeros(const int *a, size_t n)",
     "mul_div": "uint64_t mul_div(uint64_t a, uint64_t b)",
     "point_ratio": "int point_ratio(const struct point *p, int k)",
+    "window_tally": "unsigned window_tally(const unsigned char *table, size_t count)",
 }
 
 
