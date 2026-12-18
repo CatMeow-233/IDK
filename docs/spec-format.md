@@ -84,14 +84,17 @@ gates: [compile, static_analysis, sanitizer] # C++ 不能使用 cbmc / wp（沒�
 gates: [compile, static_analysis, sanitizer, cbmc, wp]
 wp:                                        # Frama-C/WP（只支援 C）
   provers: [alt-ergo, z3]                  # Why3 prover 名稱
-  prover_timeout_s: 10                     # 每個目標；smoke test 也會用滿一次 timeout，請保持小值
+  prover_timeout_s: 10                     # 每個證明目標的 prover 時限；smoke test 不用此值（固定每個 prover 2 秒，見下）
   timeout_s: 600
   memory_mb: 4096
   require_termination: false               # true：每個迴圈都需要 loop variant，並證明終止
 ```
 
 ACSL 契約寫在**受保護標頭**中目標函式的原型前（`/*@ requires ... assigns ... ensures ... */`），因此屬於已批准規格。
-`-wp-rte`（執行期錯誤守衛）與 smoke test 一律開啟、不能關閉；WP 快取一律停用。可編輯的 C 原始碼只能包含：
+`-wp-rte`（執行期錯誤守衛）與 smoke test 一律開啟、不能關閉；WP 快取一律停用。每個 smoke test 中，每個 prover 的時限固定為 2 秒
+（`-wp-smoke-timeout 2`，即 Frama-C 的預設值），不受 `prover_timeout_s` 與 `--timeout-scale` 影響；smoke test 通過代表
+沒有任何 prover 在這 2 秒內證出矛盾（Frama-C 的判定為 timeout、unknown、stepout 或 invalid），所以沒有矛盾的契約在每個
+smoke test 上最多讓每個 prover 各用滿 2 秒。可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、
 `requires \false`、`admit`、`axiom`/`axiomatic`、`inductive`、`ghost`、在註解中使用本檔定義的巨集、註解中的前處理指令

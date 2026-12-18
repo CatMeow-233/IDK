@@ -100,7 +100,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `--project-root DIR` | spec、generate、verify、repair、run、report | 覆盖项目根目录 |
 | `--gates a,b` | verify、repair、run | 只运行规格关卡的子集（结果最多 `UNKNOWN`） |
 | `--fail-fast` | verify、repair、run | 第一个未通过的关卡之后就停止 |
-| `--timeout-scale X` | verify、repair、run | 所有工具超时乘以 X（0.01 到 100） |
+| `--timeout-scale X` | verify、repair、run | 工具超时乘以 X（0.01 到 100）；固定时限不随之缩放，例如 WP smoke test 中每个 prover 的 2 秒、工具版本探测 |
 | `--no-sandbox` | verify、repair、run | 不使用 bwrap；动态测试会 `SKIPPED`，结果最多 `UNKNOWN` |
 | `--allow-unsandboxed` | verify、repair、run | 危险：在没有沙箱的情况下运行不可信的测试程序（只有这个标志能这样做，`leanc.yaml` 不行） |
 | `--check-unapproved` | verify、repair、run | 对未批准的规格运行关卡，结果仅供参考；状态仍是 `SPEC_UNAPPROVED` |
