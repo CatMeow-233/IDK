@@ -17,6 +17,7 @@ from cbmc_words_support import (
     run_tool,
     symbols,
 )
+from record_layout_support import layout_error, without_the_layout_step
 
 from leanc.backends.cbmc import program_inputs, run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
@@ -124,6 +125,7 @@ WIDE_BOUND = "((size_t)1 << 40)"
 DROPPED_FIELD = "long __w64"
 HEADER_DROPPED_FIELD = "long _cdecl"
 PLAIN_FIELD = "long wide"
+FRAME_RECORD = "struct w_frame"
 EDITABLE_FIELD_LINE = 4
 HEADER_FIELD_LINE = 6
 HEADER_PRAGMA_FIELD_LINE = 8
@@ -473,10 +475,24 @@ def test_a_dropped_field_is_an_error_before_any_verify_run(tmp_path, fields, fil
     [{"editable_field": DROPPED_FIELD}, {"header_field": HEADER_DROPPED_FIELD}, {"header_field": HEAD_ON_A_PRAGMA_LINE}],
     ids=["editable", "protected_header", "protected_header_pragma_line"],
 )
-def test_the_overflow_behind_a_dropped_field_passes_when_the_word_rule_is_off(tmp_path, monkeypatch, fields):
+def test_the_overflow_behind_a_dropped_field_passes_when_the_word_rule_and_the_layout_step_are_off(
+    tmp_path, monkeypatch, fields
+):
     _rule_off(monkeypatch)
+    without_the_layout_step(monkeypatch)
     result = run_cbmc(_frame_project(tmp_path, **fields))
     assert result.outcome is Outcome.PASS, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang", "needs_dwarfdump")
+@pytest.mark.parametrize(
+    "fields",
+    [{"editable_field": DROPPED_FIELD}, {"header_field": HEADER_DROPPED_FIELD}, {"header_field": HEAD_ON_A_PRAGMA_LINE}],
+    ids=["editable", "protected_header", "protected_header_pragma_line"],
+)
+def test_with_the_word_rule_off_the_layout_step_still_refuses_the_dropped_field(tmp_path, monkeypatch, fields):
+    _rule_off(monkeypatch)
+    layout_error(run_cbmc(_frame_project(tmp_path, **fields)), FRAME_RECORD)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")

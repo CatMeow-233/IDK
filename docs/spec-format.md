@@ -187,3 +187,4 @@ sandbox: auto         # auto | none
 | `LEANC_HOME` | 批准金鑰與帳本目錄（預設 `$XDG_CONFIG_HOME/leanc`，未設定 `XDG_CONFIG_HOME` 時為 `~/.config/leanc`） |
 | `LEANC_CLANG` / `LEANC_CBMC` | 指定工具路徑 |
 | `LEANC_CLANGXX` / `LEANC_FRAMAC` / `LEANC_LEAN` | 指定 clang++、frama-c（需 ≥ 27，含 WP）、lean 的路徑 |
+| `LEANC_LLVM_DWARFDUMP` | 指定 `llvm-dwarfdump`（LLVM 主版本須與 clang 相同；`cbmc` 關卡用它讀取記錄佈局） |
