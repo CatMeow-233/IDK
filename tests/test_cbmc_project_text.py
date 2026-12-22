@@ -12,7 +12,7 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.program_inputs import CLANG_NOT_FOUND, ProgramInputs, prepare_inputs, preprocessed_harness
 from leanc.backends.cbmc.text_agreement import (
-    PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, project_text_agreement,
+    PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, project_text_agreement, snapshot_file,
 )
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
@@ -260,6 +260,11 @@ def _same_number(ours: str, theirs: str) -> bool:
     return first_difference(*tokens) is None
 
 
+def test_text_of_a_file_name_that_names_no_file_counts_as_project_text(tmp_path):
+    named = snapshot_file(_project(tmp_path))
+    assert [named(name) for name in ("<x>", f"src/../{EDITABLE}", "/usr/include/stdio.h")] == ["<x>", EDITABLE, None]
+
+
 MODULE = "; ModuleID = 'unit'\ndefine i32 @f()\n"
 
 
@@ -268,12 +273,23 @@ def _result(stdout: str = MODULE, **changes) -> ProcResult:
     return ProcResult(argv=["clang"], cwd="", stdout=stdout, **{**given, **changes})
 
 
+def _agreement(tmp_path: Path, results: list[ProcResult], by_clang: str = "int a;", by_cbmc: str = "int b;") -> Agreement | TextProblem:
+    ctx, runs = _project(tmp_path), iter(results)
+    texts = [f'# 1 "{EDITABLE}"\n{text}\n' for text in (by_clang, by_cbmc)]
+    unit = ComparedUnit(EDITABLE, ["clang", "-E", EDITABLE], texts[1], tmp_path / "list", tmp_path / "ir" / "unit.i")
+    return project_text_agreement(ctx, cbmc_limits(ctx), unit, texts[0], lambda label, argv: next(runs))
+
+
 def test_equal_output_that_is_no_module_accepts_nothing(tmp_path):
-    ctx = _project(tmp_path)
-    unit = ComparedUnit(EDITABLE, ["clang", "-E", EDITABLE], f'# 1 "{EDITABLE}"\nint b;\n', tmp_path / "list", tmp_path / "ir" / "unit.i")
-    version = _result("clang version 18.1.3\n")
-    found = project_text_agreement(ctx, cbmc_limits(ctx), unit, f'# 1 "{EDITABLE}"\nint a;\n', lambda label, argv: version)
-    assert isinstance(found, TextProblem)
+    assert isinstance(_agreement(tmp_path, [_result("clang version 18.1.3\n")] * 2), TextProblem)
+
+
+@pytest.mark.parametrize("hidden", ["inline int f(void) { return 9; }"], ids=["inline"])
+def test_code_the_ir_need_not_hold_in_one_text_accepts_nothing(tmp_path, hidden):
+    plain = "int f(void);"
+    assert _agreement(tmp_path, [_result()] * 2, plain, "int f(void); int g;") is Agreement.SAME_IR
+    assert isinstance(_agreement(tmp_path, [_result()] * 2, hidden, plain), TextProblem)
+    assert isinstance(_agreement(tmp_path, [_result()] * 2, plain, hidden), TextProblem)
 
 
 @pytest.mark.parametrize(
@@ -290,11 +306,8 @@ def test_equal_output_that_is_no_module_accepts_nothing(tmp_path):
 )
 @pytest.mark.parametrize("failing_run", [0, 1], ids=["source", "checked text"])
 def test_only_two_complete_equal_compiles_accept_a_difference(tmp_path, second, agreement, failing_run):
-    ctx = _project(tmp_path)
     results = [_result(), _result()]
     results[failing_run] = _result(**second)
-    runs = iter(results)
-    unit = ComparedUnit(EDITABLE, ["clang", "-E", EDITABLE], f'# 1 "{EDITABLE}"\nint b;\n', tmp_path / "list", tmp_path / "ir" / "unit.i")
-    found = project_text_agreement(ctx, cbmc_limits(ctx), unit, f'# 1 "{EDITABLE}"\nint a;\n', lambda label, argv: next(runs))
+    found = _agreement(tmp_path, results)
     assert found is agreement if agreement else isinstance(found, TextProblem)
 
