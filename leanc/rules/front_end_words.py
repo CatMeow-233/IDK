@@ -9,6 +9,7 @@ from leanc.lang.c_lexer import CSource
 from leanc.rules.c_text import (
     FLOAT_CONSTANT,
     LITERAL,
+    LITERAL_RE,
     WORD_RE,
     attribute_spans,
     blanked,
@@ -74,8 +75,13 @@ DECLARED_WITH_A_DIVERGENT_TYPE = "declared by a system header with a type CBMC c
 TYPE_SELECTION = "a construct that selects or judges types, which CBMC does differently from clang"
 SIGNATURE_TEXT = "the function's signature for clang and only its name for CBMC, so its size and text differ"
 IGNORED_ATTRIBUTE = "an attribute CBMC ignores and clang applies"
+UNBALANCED_LITERAL = (
+    "a literal with unbalanced parentheses in an attribute, where CBMC counts parentheses without regard to quotes "
+    "and so ends the attribute at another place than clang"
+)
 UNREADABLE_ATTRIBUTE = "an attribute whose end cannot be found, so its names cannot be checked"
 WAY_OUT = "write the code without it"
+MAX_SHOWN_LITERAL = 40
 
 _ASSERT_FAILURE_RE = re.compile(
     rf"(?<![\w$])__assert_fail\s*\(\s*(?:{LITERAL})\s*,\s*(?:{LITERAL})\s*,\s*\d+\s*,\s*__extension__\s+"
@@ -133,12 +139,26 @@ def _signature_findings(text: str, where: str) -> list[Finding]:
     return [_finding(use.group(), SIGNATURE_TEXT, use.start(), where) for use in _SIGNATURE_RE.finditer(without_assert)]
 
 
-def _attribute_findings(code: str, names: re.Pattern[str], where: str) -> list[Finding]:
+def _parentheses_balance(literal: str) -> bool:
+    depth = 0
+    for char in literal:
+        depth += (char == "(") - (char == ")")
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _attribute_findings(code: str, with_literals: str, names: re.Pattern[str], where: str) -> list[Finding]:
     found: list[Finding] = []
     for head, end in attribute_spans(code):
         if end is None:
             found.append(_finding(head.group(), UNREADABLE_ATTRIBUTE, head.start(), where))
             continue
+        found += [
+            _finding(literal.group()[:MAX_SHOWN_LITERAL], UNBALANCED_LITERAL, head.end() + literal.start(), where)
+            for literal in LITERAL_RE.finditer(with_literals[head.end() : end])
+            if not _parentheses_balance(literal.group())
+        ]
         found += [
             _finding(name.group(), IGNORED_ATTRIBUTE, head.end() + name.start(), where)
             for name in names.finditer(code[head.end() : end])
@@ -184,7 +204,7 @@ def editable_word_findings(src: CSource, where: str = "", preprocessed: str = ""
         *_word_findings(src.code, _WORD_RULES, where),
         *_declared_name_findings(src.code, system_text, where),
         *_signature_findings(src.code, where),
-        *_attribute_findings(src.code, _EDITABLE_ATTRIBUTES_RE, where),
+        *_attribute_findings(src.code, src.nocomment, _EDITABLE_ATTRIBUTES_RE, where),
     ]
 
 
@@ -195,7 +215,7 @@ def verified_text_word_sites(verified_text: str, in_project: Callable[[str], boo
         *_word_findings(code, (*_WORD_RULES, _SELECTION_RULE), ""),
         *_declared_name_findings(code, system_text, ""),
         *_signature_findings(code, ""),
-        *_attribute_findings(code, _VERIFIED_ATTRIBUTES_RE, ""),
+        *_attribute_findings(code, text, _VERIFIED_ATTRIBUTES_RE, ""),
     ]
     line_ends = [line_end.start() for line_end in re.finditer("\n", text)]
     return list(

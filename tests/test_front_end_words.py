@@ -19,6 +19,7 @@ from leanc.rules.front_end_words import (
     SIGNATURE_WORD,
     TYPE_CHANGING_ATTRIBUTES,
     TYPE_SELECTION_WORDS,
+    UNBALANCED_LITERAL,
     UNREADABLE_ATTRIBUTE,
     WordSite,
     verified_text_word_sites,
@@ -31,6 +32,7 @@ GATES_WITHOUT_GCC = ("compile", "static_analysis")
 GATES_WITH_FRAMA_C = ("compile", "wp")
 PLAIN_WORDS = sorted(CLANG_DROPPED_WORDS | DIVERGENT_TYPE_WORDS)
 IGNORED_ATTRIBUTES = sorted(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
+UNBALANCED_ATTRIBUTE = 'int a __attribute__((annotate("))); return 3; int b __attribute__((annotate(")));\n'
 ASSERT_FAILURE = '__assert_fail ("a == \\")\\"", "src/w.c", 5, __extension__ __PRETTY_FUNCTION__)'
 LONG_LIST = "unused, " * 200
 MANY_ATTRIBUTES = 20000
@@ -54,6 +56,7 @@ EDITABLE_CODES = {
     "float16_constant": "double d = 1.5f16;\n",
     "brain_float_builtin": "int a = sizeof(__builtin_ia32_cvtne2ps2bf16_128(b, c)[0]);\n",
     "signature": f"unsigned long s = sizeof({SIGNATURE_WORD});\n",
+    "unbalanced_literal": f"int f(void)\n{{\n    {UNBALANCED_ATTRIBUTE}    return a + b;\n}}\n",
 }
 
 
@@ -189,6 +192,13 @@ def test_an_ignored_attribute_is_found_anywhere_in_its_list(name, attribute):
 def test_an_attribute_whose_end_cannot_be_read_is_reported(text):
     [site] = sites(HEADER_MARKER + text)
     assert UNREADABLE_ATTRIBUTE in site.message
+
+
+@pytest.mark.parametrize("literal", ['")"', '"("', '")("', '"\\")"', "')'", '"a) b (c"'])
+def test_a_literal_with_unbalanced_parentheses_in_an_attribute_is_reported(literal):
+    [site] = sites(f"{HEADER_MARKER}int a __attribute__((annotate({literal})));\n")
+    assert UNBALANCED_LITERAL in site.message
+    assert reported(f"const char *s = {literal};\n") == []
 
 
 def test_the_signature_word_is_accepted_only_as_the_last_argument_of_an_assertion_failure():
