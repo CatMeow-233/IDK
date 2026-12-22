@@ -134,6 +134,16 @@ def test_run_json_carries_the_field_only_when_a_file_changed(capsys, monkeypatch
     assert set(recorded) == set(RunRecord.model_fields) - {"changed_during_run"}
 
 
+def test_a_changed_spec_does_not_hide_a_changed_file(capsys, monkeypatch, project):
+    def edit_both(root: Path) -> None:
+        OFF_BY_ONE(root)
+        append_bytes(SPEC, b"\xff")(root)
+
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, edit_both))
+    _, data = run_json(capsys, "verify", approved_spec(project))
+    assert data["changed_during_run"] == [f"{(project / SPEC).resolve()} (spec unreadable)", SOURCE]
+
+
 def test_a_listed_file_that_appears_while_the_gates_run_withdraws_success(capsys, monkeypatch, project):
     LIST_AN_ABSENT_FILE(project)
     _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, lambda root: (root / ABSENT).write_text("int added;\n")))
