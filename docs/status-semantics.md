@@ -107,7 +107,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 但不能修改受保護的契約、模型與定理敘述。候選碼只有在仍然只剩證明義務、且未證明的目標嚴格變少（沒有新增）時
 才被接受。`wp` 關卡的 `details.compile_flags.not_applied` 非空時不進入證明修復（修改程式碼無法讓該關卡通過），
 修復迴圈直接回報原狀態。`compile.flags` 中有只看規格就能判定會排除已驗證結果的選項（例如 `-ffast-math`）時，`run` 與 `repair`
-不呼叫任何 provider：`run` 需要產生程式碼時以 `UNKNOWN` 停止，修復則回報驗證所得的狀態，訊息指明該選項。
+不呼叫任何 provider：`run` 需要產生程式碼時以 `UNKNOWN` 停止，修復則回報驗證所得的狀態，訊息指明該選項。第一次驗證的 `cbmc`
+關卡已測得某個選項改變所檢查的程式（或無法比較）時，修復同樣不呼叫 provider；若到後續回合才測得，原因寫入該回合的 `note`。
 
 `inductive` 關卡也是證明關卡。只剩證明關卡未通過、且其中包含 `inductive` 的回合只能修改 `inductive.contracts`
 （迴圈契約檔）：改動其他任何檔案，包括 C 原始碼，在驗證前就被拒絕（`CONTRACTS_ONLY_ROUND`），否則模型可以用「把長度夾小」
