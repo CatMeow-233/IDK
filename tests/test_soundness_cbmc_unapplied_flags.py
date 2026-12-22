@@ -115,6 +115,9 @@ OTHER_PROGRAMS = {
     "both macros": (OPTIMISED_SIMD, ("-O2", "-mavx2"), "-mavx2, which CBMC is not given, change the program"),
     "object size known after inlining": (INLINED_OBJECT_SIZE, ("-O2",), "what __builtin_object_size (include/w.h:"),
     "file name": (FILE_NAME, ("-fmacro-prefix-map=include/=x/",), "change the program clang compiles from src/w.c"),
+    "a value that spells another option": (
+        FILE_NAME, ("-fmacro-prefix-map=include/=save-temps/",), "change the program clang compiles from src/w.c"
+    ),
 }
 SAME_PROGRAMS = {
     "every optimisation level": (UNROLLED, ("-O1", "-O2", "-Os")),
@@ -213,6 +216,14 @@ def test_a_unit_that_needs_the_flag_to_compile_is_not_compared(tmp_path, needs_c
     problem = _problem(program.context(tmp_path, ["-U__clang__"]))
     assert problem is not None and problem.outcome is Outcome.INCONCLUSIVE
     assert "-U__clang__ are not given to CBMC, and their effect on src/w.c could not be measured" in problem.summary
+
+
+def test_a_request_for_intermediate_files_writes_none_into_the_snapshot(tmp_path, needs_clang):
+    ctx = CLAMP.context(tmp_path, ["-save-temps", "--save-temps=obj", "-O2", "-mavx2"])
+    files = sorted(ctx.snapshot_dir.rglob("*"))
+    problem = _problem(ctx)
+    assert problem is None, problem.summary
+    assert sorted(ctx.snapshot_dir.rglob("*")) == files
 
 
 @pytest.mark.parametrize("flag", ["-O2", "-mavx2"])

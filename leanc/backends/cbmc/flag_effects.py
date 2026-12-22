@@ -12,6 +12,7 @@ from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, normalize_
 from leanc.backends.cbmc.execution import STAGE, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.clang import define_args
+from leanc.backends.native_definitions import SAVE_TEMPS_PREFIXES
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
@@ -24,7 +25,6 @@ __all__ = ["FRONT_END_ARGS", "static_flag_refusal", "unapplied_flags", "unapplie
 
 CLANG_TOOL = "clang"
 CBMC_GATE = "cbmc"
-SAVE_TEMPS_MARKER = "save-temps"
 FREESTANDING = "-ffreestanding"
 NO_BUILTIN = "-fno-builtin"
 PREPROCESS_ARGS = ("-E", "-w")
@@ -132,7 +132,7 @@ class _Unit:
         argv = [
             str(self.ctx.tools.clang),
             f"-std={spec.language.standard}",
-            *(flag for flag in spec.compile.flags if flag not in left_out and SAVE_TEMPS_MARKER not in flag),
+            *(flag for flag in spec.compile.flags if flag not in left_out and not flag.startswith(SAVE_TEMPS_PREFIXES)),
             *define_args(spec.compile.defines),
             *self.ctx.include_args(),
             *tool_args,
