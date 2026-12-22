@@ -260,7 +260,7 @@ def _build_test_binary(run: _SanitizerRun, layout: _Layout) -> StageResult | Non
     ctx = run.ctx
     binary = layout.binary
     budget_s = ctx.timeout(ctx.spec.compile.timeout_s)
-    program = DriverProgram(ctx, run.plan, ctx.spec.tests.driver, binary, STAGE, run.invocations, budget_s)
+    program = DriverProgram(ctx, run.plan, ctx.spec.tests.driver, binary, STAGE, run.invocations, budget_s, run.details)
     run.program = program
     build_details: dict = {
         "argv": program.argv, "driver_argv": program.driver.argv, "cwd": "snapshot", "binary": _run_relative(ctx, binary)

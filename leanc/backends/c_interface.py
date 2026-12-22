@@ -15,8 +15,8 @@ from leanc.backends.native_definitions import (
     NATIVE_SYMBOLS,
     READABLE_OBJECT_FORMATS,
     NativeProgram,
-    defined_external_names,
     driver_label,
+    driver_symbols,
     driver_symbols_argv,
     native_drivers,
 )
@@ -493,10 +493,11 @@ class _Collector:
         listing = self.run(NATIVE_SYMBOLS, label, driver_symbols_argv(nm, driver.path, fmt), tool=NM_NAME)
         if listing is None:
             return None
-        defined = defined_external_names(listing, fmt)
-        if defined is None:
+        driver.symbols = driver_symbols(listing, fmt)
+        if driver.symbols is None:
             self.result.problems.append(f"{INTERFACE_STEP} facts: {NATIVE_SYMBOLS} of {label} printed lines Lean C cannot read")
-        return defined
+            return None
+        return driver.symbols.defined
 
     def summarize(self) -> None:
         interface = self.result.interface()

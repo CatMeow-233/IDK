@@ -3,12 +3,14 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import sys
 import tempfile
 from pathlib import Path
 
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, define_args
 from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_plan
 from leanc.foundation.models import Diagnostic, Location, PathStep
+from leanc.specs.compile_options import LINKER_SELECTION_PREFIX
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cxx import compiler
 
@@ -16,6 +18,8 @@ BASE_FLAGS: tuple[str, ...] = ("-g", "-O1", "-fno-omit-frame-pointer")
 BUILD_FIDELITY_FLAGS: tuple[str, ...] = ("-fno-builtin", "-fno-optimize-sibling-calls")
 SAVE_TEMPS_PREFIXES = ("-save-temps", "--save-temps")
 COMPILE_ONLY = "-c"
+GNU_LINKER = f"{LINKER_SELECTION_PREFIX}bfd"
+LINK_MAP_SUFFIX = ".map"
 BUILD_BUDGET = "compile.timeout_s (one budget for every step of the build and its checks)"
 BUILD_TOOL = "clang"
 UNDEFINED_REFERENCE_RULE = "undefined-reference"
@@ -73,12 +77,28 @@ def driver_object_argv(compiler: str, ctx: BackendContext, rel: str, output: Pat
     ]
 
 
+def bindings_are_checked(ctx: BackendContext) -> bool:
+    return sys.platform.startswith("linux") and not ctx.spec.language.is_cpp
+
+
+def link_map_path(binary: Path) -> Path:
+    return binary.with_name(f"{binary.name}{LINK_MAP_SUFFIX}")
+
+
+def _link_map_args(ctx: BackendContext, binary: Path) -> list[str]:
+    if not bindings_are_checked(ctx):
+        return []
+    selects_linker = any(flag.startswith(LINKER_SELECTION_PREFIX) for flag in ctx.spec.compile.flags)
+    return [*([GNU_LINKER] if selects_linker else []), "-Xlinker", f"-Map={link_map_path(binary)}"]
+
+
 def build_command(ctx: BackendContext, binary: Path, plan: SanitizerPlan, driver_object: Path) -> list[str]:
     language_driver = compiler(ctx)
     assert language_driver
     return [
         language_driver,
         *instrumented_compile_flags(ctx, plan),
+        *_link_map_args(ctx, binary),
         *ctx.spec.sources.editable,
         os.path.realpath(driver_object),
         "-o",

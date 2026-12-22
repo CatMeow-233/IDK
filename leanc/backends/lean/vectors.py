@@ -236,7 +236,7 @@ class VectorCheck:
             return self._done("timeout", "Lean budget exhausted before building the vector driver")
         budget_s = min(left, ctx.timeout(self.spec.compile.timeout_s))
         invocations = self.runner.invocations
-        program = DriverProgram(ctx, self.plan, self.vectors.driver, self.binary, STAGE, invocations, budget_s)
+        program = DriverProgram(ctx, self.plan, self.vectors.driver, self.binary, STAGE, invocations, budget_s, self.details)
         self.program = program
         argvs = {"argv": program.argv, "driver_argv": program.driver.argv}
         self.details["build"] = {**argvs, "sanitizers": list(self.plan.effective)}

@@ -4,18 +4,32 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from leanc.backends.sanitizer.build import BUILD_TOOL, build_command
+from leanc.backends.native_definitions import NATIVE_SYMBOLS, DriverSymbols, driver_symbols, driver_symbols_argv
+from leanc.backends.object_tools import NM_CANDIDATES, first_tool
+from leanc.backends.sanitizer.build import BUILD_BUDGET, BUILD_TOOL, bindings_are_checked, build_command, link_map_path
 from leanc.backends.sanitizer.driver_object import DriverObject, driver_object
+from leanc.backends.sanitizer.link_evidence import driver_bindings, parse_link_map
 from leanc.backends.sanitizer.plan import SanitizerPlan
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cxx import compiler
+from leanc.toolchain.tools import find_tool
 
 __all__ = ["DriverProgram"]
 
 LINK_STEP = "build"
+NM_NAME = "nm"
+NOT_CHECKED = "not checked: Lean C compares the driver's definitions with the link map only for C programs on Linux"
+NO_EVIDENCE = "it cannot be shown that the approved driver keeps its own definitions in the linked program"
+NO_LINK_MAP = "the linker wrote no link map Lean C can read (it reads GNU ld maps; set GNU ld as clang's linker)"
+NO_SYMBOLS = "Lean C cannot read the symbols of the driver object (nm / llvm-nm missing or failed)"
+CAUSE = (
+    "a linker input of compile.flags (a linker script, a library) can do this, and the tests could then compare the "
+    "editable code with itself or run other code in its place, so no verdict is possible; remove that linker input, or "
+    "rename the name in the approved files"
+)
 
 
 @dataclass
@@ -27,8 +41,10 @@ class DriverProgram:
     stage: str
     invocations: list[ToolInvocation]
     budget_s: float
+    details: dict
     stderr: str = ""
     spent_s: float = 0.0
+    binding_problem: tuple[Outcome, str] | None = None
     driver: DriverObject = field(init=False)
 
     def __post_init__(self) -> None:
@@ -45,6 +61,7 @@ class DriverProgram:
         label: str,
         argv: list[str],
         *,
+        tool: str = BUILD_TOOL,
         env_extra: dict[str, str] | None = None,
         approved_only: Path | None = None,
     ) -> ProcResult:
@@ -54,17 +71,48 @@ class DriverProgram:
         else:
             proc = self.ctx.run(argv, limits=limits, env_extra=env_extra, cwd=Path(os.path.realpath(self.ctx.snapshot_dir)))
         self.spent_s += proc.duration_s
-        self.invocations.append(proc.to_invocation(BUILD_TOOL, self.ctx.run_dir, self.ctx.log_name(self.stage, label)))
+        self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, self.ctx.log_name(self.stage, label)))
         return proc
 
     def build(self) -> ProcResult:
         self.binary.unlink(missing_ok=True)
+        link_map_path(self.binary).unlink(missing_ok=True)
         proc = self.driver.build(self.run)
         self.stderr = proc.stderr
         if proc.ok:
             proc = self.run(LINK_STEP, self.argv)
             self.stderr += proc.stderr
+        if proc.ok:
+            self.binding_problem = self._checked_bindings()
         return proc
 
     def trust_problem(self) -> tuple[Outcome, str] | None:
-        return self.driver.dependence(self.run)
+        return self.binding_problem or self.driver.dependence(self.run)
+
+    def _checked_bindings(self) -> tuple[Outcome, str] | None:
+        if not bindings_are_checked(self.ctx):
+            self.details["driver_bindings"] = NOT_CHECKED
+            return None
+        symbols = self._driver_symbols()
+        if isinstance(symbols, tuple):
+            return symbols
+        map_path = link_map_path(self.binary)
+        text = map_path.read_text(encoding="utf-8", errors="replace") if map_path.is_file() else ""
+        link_map = parse_link_map(text, os.path.realpath(self.driver.path), self.ctx.spec.sources.editable)
+        if link_map is None:
+            return Outcome.ERROR, f"{NO_LINK_MAP}: {NO_EVIDENCE}"
+        roots = [os.path.realpath(path) for path in (self.ctx.project_root, self.ctx.run_dir)]
+        bindings = driver_bindings(link_map, symbols, roots)
+        self.details["driver_bindings"] = {"definitions": len(symbols.placed), "replaced": dict(bindings.replaced)}
+        return (Outcome.ERROR, f"{self.rel}: {'; '.join(bindings.problems)}: {CAUSE}") if bindings.problems else None
+
+    def _driver_symbols(self) -> DriverSymbols | tuple[Outcome, str]:
+        if self.driver.symbols is None:
+            nm = first_tool(NM_CANDIDATES, find_tool)
+            if nm is None:
+                return Outcome.ERROR, f"{NO_SYMBOLS}: {NO_EVIDENCE}"
+            proc = self.run(NATIVE_SYMBOLS, driver_symbols_argv(nm, self.driver.path, "elf"), tool=NM_NAME)
+            if proc.timed_out:
+                return Outcome.TIMEOUT, f"reading the symbols of the driver {self.rel} did not finish within the time left of {BUILD_BUDGET}"
+            self.driver.symbols = driver_symbols(proc.stdout, "elf") if proc.ok else None
+        return self.driver.symbols or (Outcome.ERROR, f"{NO_SYMBOLS}: {NO_EVIDENCE}")

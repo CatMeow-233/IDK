@@ -8,6 +8,7 @@ from pathlib import Path
 from leanc.backends.approved_view import dependence_text, editable_file_among
 from leanc.backends.cbmc.entered_files import HEADER_INCLUDE_FILE_FLAGS, read_include_list
 from leanc.backends.cbmc.preprocess import pinned_build_time
+from leanc.backends.native_definitions import DriverSymbols
 from leanc.backends.sanitizer.build import BUILD_BUDGET, driver_object_argv
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
@@ -39,6 +40,7 @@ class DriverObject:
     rel: str
     directory: Path
     linked: _Compiled | None = None
+    symbols: DriverSymbols | None = None
 
     @property
     def path(self) -> Path:

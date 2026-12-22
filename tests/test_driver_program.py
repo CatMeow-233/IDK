@@ -26,7 +26,7 @@ def _context(tmp_path: Path, driver: str) -> BackendContext:
 
 
 def _program(ctx: BackendContext) -> DriverProgram:
-    return DriverProgram(ctx, sanitizer_plan(["address"]), "tests/driver.c", ctx.build_dir / "bin", "test", [], BUDGET_S)
+    return DriverProgram(ctx, sanitizer_plan(["address"]), "tests/driver.c", ctx.build_dir / "bin", "test", [], BUDGET_S, {})
 
 
 def test_every_step_of_a_build_shares_one_time_budget(needs_clang, tmp_path, monkeypatch):
@@ -36,7 +36,7 @@ def test_every_step_of_a_build_shares_one_time_budget(needs_clang, tmp_path, mon
     monkeypatch.setattr(BackendContext, "run", lambda *a, limits, **k: (granted.append(limits.timeout_s), run(*a, limits=limits, **k))[1])
     assert program.build().ok and program.trust_problem() is None
     assert granted[0] == BUDGET_S and granted == sorted(granted, reverse=True)
-    assert len(set(granted)) == len(granted) == len(program.invocations) == 3
+    assert len(set(granted)) == len(granted) == len(program.invocations) == 4
     assert program.spent_s == pytest.approx(sum(run.duration_s for run in program.invocations), abs=0.01)
 
 
@@ -56,6 +56,7 @@ def test_the_sanitizer_gate_links_the_driver_object_integrity_read(needs_clang, 
     assert result.outcome is Outcome.PASS, result.summary
     assert [run.tool for run in result.invocations] == ["clang", "sanitizer-test", "clang"]
     assert "src/f.c" in result.invocations[0].argv and result.details["build"]["warnings"] == 1
+    assert result.details["driver_bindings"]["definitions"] > 0
 
 
 def test_the_linked_object_stays_in_place_after_the_comparison(needs_clang, tmp_path):

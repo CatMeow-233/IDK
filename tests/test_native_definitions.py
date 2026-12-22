@@ -7,7 +7,7 @@ from integrity_support import compiled_integrity
 from interface_support import DRIVER_TEXT, HARNESS_TEXT, SOURCE, InterfaceProject, messages, rules
 
 from leanc.backends import c_interface
-from leanc.backends.native_definitions import NATIVE_COMPILE, NATIVE_SYMBOLS, defined_external_names
+from leanc.backends.native_definitions import NATIVE_COMPILE, NATIVE_SYMBOLS, SymbolPlace, driver_symbols
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.c_symbols import (
@@ -74,7 +74,19 @@ EQ_ONLY_SOURCE = NOTE_SOURCE.replace("    nocase_note((int)len);\n", "")
 TESTS_BLOCK_START = "tests:\n"
 TESTS_BLOCK_END = "verification:\n"
 BROKEN_DRIVER = DRIVER_TEXT.replace("return 2;\n}", "return 2\n}")
-NM_LISTING = "main T 0 0\nweak_def W 0 0\ncommon_def C 0 4\nlocal_def t 0 0\nimported U\ndata_def D 0 4\n"
+NM_HEADER = """
+
+Symbols from driver.o:
+
+Name                  Value           Class        Type         Size             Line  Section
+"""
+NM_LISTING = NM_HEADER + """main                |0000000000000008|   T  |              FUNC|0000000000000010|     |.text
+weak_def            |0000000000000018|   W  |              FUNC|0000000000000010|     |.text
+common_def          |0000000000000004|   C  |            OBJECT|0000000000000004|     |*COM*
+local_def           |0000000000000000|   t  |              FUNC|0000000000000008|     |.text
+imported            |                |   U  |            NOTYPE|                |     |*UND*
+data_def            |0000000000000000|   D  |            OBJECT|0000000000000004|     |.data.data_def
+"""
 
 
 @pytest.fixture
@@ -169,9 +181,17 @@ def test_candidates_are_project_and_reserved_names_other_than_the_target():
     assert native_definition_candidates(interface, called, TARGET) == {PROJECT_NAME, HOOK, EDITABLE_DECLARED_HOOK}
 
 
-def test_defined_external_names_count_weak_and_common_definitions():
-    assert defined_external_names(NM_LISTING, "elf") == {"main", "weak_def", "common_def", "data_def"}
-    assert defined_external_names(NM_LISTING + "not a symbol line\n", "elf") is None
+def test_driver_symbols_keep_the_place_of_every_external_definition():
+    symbols = driver_symbols(NM_LISTING, "elf")
+    assert symbols is not None
+    assert symbols.defined == {"main", "weak_def", "common_def", "data_def"} == set(symbols.placed)
+    assert symbols.replaceable == {"weak_def", "common_def"} and symbols.needed == {"imported"}
+    assert symbols.placed["weak_def"] == SymbolPlace(".text", 0x18) and symbols.placed["common_def"].section == "*COM*"
+
+
+@pytest.mark.parametrize("listing", ["", NM_LISTING + "not a symbol line\n", NM_LISTING.replace(NM_HEADER, ""), NM_LISTING.replace("|0000000000000018|", "|----------------|")])
+def test_an_unreadable_symbol_listing_is_not_read(listing):
+    assert driver_symbols(listing, "elf") is None
 
 
 def _without_tests(spec_file: Path) -> None:
@@ -260,6 +280,6 @@ def test_an_nm_that_fails_is_an_error(needs_clang, tmp_path, monkeypatch):
 
 
 def test_an_unreadable_nm_listing_is_an_error(needs_clang, tmp_path, monkeypatch):
-    monkeypatch.setattr(c_interface, "defined_external_names", lambda listing, fmt: None)
+    monkeypatch.setattr(c_interface, "driver_symbols", lambda listing, fmt: None)
     result = _integrity(tmp_path, _note_project(driver=NOTE_DEFINITION + DRIVER_TEXT, harness=NOTE_DEFINITION + HARNESS_TEXT))
     assert result.outcome is Outcome.ERROR and "printed lines Lean C cannot read" in result.summary, result.summary
