@@ -4,6 +4,7 @@ from leanc.llm.base import RepairRequest
 from leanc.llm.cpp_prompts import cpp_system
 from leanc.llm.inductive_prompts import contracts_only_note, inductive_feedback, inductive_repair_note
 from leanc.llm.prompts.rendering import (
+    diagnostics_beyond_failures,
     interface_summary,
     render_attempt,
     render_diagnostics,
@@ -66,6 +67,7 @@ REPAIR_ANSWER_INSTRUCTION = (
     '{"root_cause", "rationale", "files": {path: full new content}}.'
 )
 
+DIAGNOSTICS_HEADING = "## Diagnostics (without those that only repeat a failure above)"
 PART_SEPARATOR = "\n\n"
 TRUNCATION_MARK_CHARS = 200
 PROTECTED_BEYOND_SPEC_FILES = ("the spec file", "leanc.h")
@@ -131,9 +133,10 @@ def _round_parts(req: RepairRequest, sources: str) -> list[str]:
 
 def _tool_evidence_parts(req: RepairRequest, limits: PromptLimits) -> list[str]:
     failures = render_failures(req.failures, limits, _files_quotable_in_failure_excerpts(req))
+    diagnostics = diagnostics_beyond_failures(req.diagnostics, req.failures, limits)
     parts = [
         "## Failures reported by the verification tools\n" + failures,
-        "## Diagnostics\n" + render_diagnostics(req.diagnostics, limits),
+        DIAGNOSTICS_HEADING + "\n" + render_diagnostics(diagnostics, limits),
         inductive_feedback(req.spec, req.reason_codes, limits.max_item_chars),
         "## Earlier repair rounds (do not repeat rejected or reverted ideas)\n" + render_history(req.history, limits),
         render_attempt(req.last_attempt, req.round, limits) if req.last_attempt is not None else None,
