@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: byte-ring
+version: 1
+title: byte_ring
+requirement: |
+  See include/byte_ring.h.
+language: {name: c, standard: c17}
+target:
+  function: ring_write
+  signature: "size_t ring_write(struct ring *r, const void *data, size_t len)"
+  returns: {type: "size_t", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as documented in the header and asserted in the harness"}
+sources:
+  editable: [src/byte_ring.c]
+  headers: [include/byte_ring.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_byte_ring.c
+  cases:
+    - {name: fifo, args: [fifo]}
+verification:
+  harness: harness/byte_ring_harness.c
+  checks: [unsigned-overflow, conversion]
+  unwind: 9
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

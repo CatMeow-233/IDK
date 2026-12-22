@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: dispatch
+version: 1
+title: dispatch
+requirement: |
+  See include/dispatch.h.
+language: {name: c, standard: c17}
+target:
+  function: dispatch_run
+  signature: "int dispatch_run(const char *name, int a, int b, int *out)"
+  returns: {type: "int", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as documented in the header and asserted in the harness"}
+sources:
+  editable: [src/dispatch.c]
+  headers: [include/dispatch.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_dispatch.c
+  cases:
+    - {name: commands, args: [commands]}
+verification:
+  harness: harness/dispatch_harness.c
+  checks: [unsigned-overflow, conversion]
+  unwind: 10
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]
