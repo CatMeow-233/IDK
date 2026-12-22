@@ -8,6 +8,8 @@ import pytest
 from record_layout_support import layout_project, without_the_unapplied_flag_step
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.argv import compile_translation
+from leanc.backends.cbmc.compile_flags import normalize_host_architecture
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.findings import UNAPPLIED_FLAGS
 from leanc.backends.cbmc.flag_effects import FRONT_END_ARGS, static_flag_refusal, unapplied_flags_problem
@@ -115,6 +117,14 @@ OTHER_PROGRAMS = {
     "both macros": (OPTIMISED_SIMD, ("-O2", "-mavx2"), "-mavx2, which CBMC is not given, change the program"),
     "object size known after inlining": (INLINED_OBJECT_SIZE, ("-O2",), "what __builtin_object_size (include/w.h:"),
     "file name": (FILE_NAME, ("-fmacro-prefix-map=include/=x/",), "change the program clang compiles from src/w.c"),
+    "predefined macro defined and undefined": (
+        _lanes("defined(__SSE2__)"), ("-D__SSE2__=1", "-U__SSE2__"), "-U__SSE2__, which CBMC is not given, change the program"
+    ),
+    "predefined macro defined as its undefined value": (
+        _lanes("__SSE2__"),
+        ("--define-macro=__SSE2__=0", "--undefine-macro=__SSE2__"),
+        "--undefine-macro=__SSE2__, which CBMC is not given, change the program",
+    ),
     "a value that spells another option": (
         FILE_NAME, ("-fmacro-prefix-map=include/=save-temps/",), "change the program clang compiles from src/w.c"
     ),
@@ -129,6 +139,8 @@ SAME_PROGRAMS = {
     "optimisation switched off": (_lanes("defined(__OPTIMIZE__)"), ("-O0",)),
     "constant without optimisation": (INLINED_CONSTANT, ("-fPIC",)),
     "file name kept": (FILE_NAME, ("-fmacro-prefix-map=/build=.",)),
+    "macro defined again": (_lanes("LIMIT"), ("-DLIMIT=1", "-ULIMIT", "-DLIMIT=1", "-O2")),
+    "assertions switched off and on": (_lanes("defined(NDEBUG)"), ("-DNDEBUG", "-UNDEBUG", "-O2")),
 }
 HARDENED_RELEASE = (
     "-O2", "-fPIC", "-fstack-protector-strong", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=2", "-fzero-call-used-regs=used",
@@ -137,7 +149,7 @@ HARDENED_RELEASE = (
 
 
 def _problem(ctx, invocations=None):
-    flags = tuple(flag for flag in ctx.spec.compile.flags if not flag.startswith("-D"))
+    flags = tuple(compile_translation(ctx.spec).not_applied_on(normalize_host_architecture()))
     return unapplied_flags_problem(ctx, cbmc_limits(ctx), flags, [] if invocations is None else invocations)
 
 

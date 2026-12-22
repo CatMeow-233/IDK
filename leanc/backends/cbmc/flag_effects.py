@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from itertools import zip_longest
 
 from leanc.backends.cbmc.argv import compile_translation
-from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, normalize_host_architecture
+from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, flags_without, normalize_host_architecture
 from leanc.backends.cbmc.execution import STAGE, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.clang import define_args
@@ -132,7 +132,7 @@ class _Unit:
         argv = [
             str(self.ctx.tools.clang),
             f"-std={spec.language.standard}",
-            *(flag for flag in spec.compile.flags if flag not in left_out and not flag.startswith(SAVE_TEMPS_PREFIXES)),
+            *(f for f in flags_without(spec.compile.flags, left_out) if not f.startswith(SAVE_TEMPS_PREFIXES)),
             *define_args(spec.compile.defines),
             *self.ctx.include_args(),
             *tool_args,
