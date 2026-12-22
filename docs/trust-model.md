@@ -59,7 +59,7 @@ Lean C 把所有產物分成三類：
   Mach-O 目的檔的弱定義與 common 定義依同樣規則從 `nm -m` 文字讀取，未在 macOS 上測試；讀取期間若訊號終止 Lean C（SIGTERM、SIGKILL），可能留下 `/tmp/leanc-review-*`。
 * 關卡的對應檢查：`cbmc`、`inductive`、`sanitizer` 與 Lean 測試向量只有在 harness 的前處理文字或驅動程式的目的檔於沒有可編輯檔的 `approved/` 目錄中仍然相同時才會通過，
   所以包含可編輯檔、或以內嵌組合語言讀取它的已批准程式得到 `ERROR`；harness 與可編輯程式碼共用的標頭檔定義在兩者中含義不同時，`cbmc` 關卡也不會通過。
-* 關卡不會阻止其餘情形：已批准的 harness 或驅動程式從可編輯程式碼取得對照內容（只使用的名稱、被取代的弱定義或 common 定義、`compile.flags` 的連結器輸入）時，專案仍可能在目標函式錯誤的情況下得到 `VERIFIED_BOUNDED`；批准前須由人判斷。
+* 關卡不會阻止其餘情形：已批准的 harness 或驅動程式從可編輯程式碼取得對照內容（只使用的名稱、被取代的弱定義或 common 定義、`compile.flags` 的連結器輸入）時，專案仍可能在目標函式錯誤的情況下得到 `VERIFIED_BOUNDED`；批准前須由人判斷。可編輯程式碼經由型別轉換寫入已批准的 `const` 物件（未定義行為）也不會被關卡發現，除非測試執行到該寫入。
 
 ## 驗證前檢查（每次 verify）
 
