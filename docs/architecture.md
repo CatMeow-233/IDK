@@ -42,7 +42,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 | L2 | `leanc/llm` | `base`、`parsing`、`prompts`、`cpp_prompts`、`wp_prompts`、`inductive_prompts`、`mock`、`openai_compat`、`factory` | foundation、specs |
 | L3 | `leanc/backends` | `clang`、`clang_diagnostics`、`flag_arity`、`analyzer`、`sarif`、`sanitizer`、`cbmc`、`counterexample`、`integrity`、`stack_check`、`termination`、`verifier_macros`、`inductive`、`wp`、`lean`、`approved_programs`、`c_interface`、`native_definitions`、`object_tools`、`dwarf_records`、`layout_dump` | foundation、specs、lang、rules、toolchain |
 | L3 | `leanc/repair` | `constructs`、`patch`、`policy` | foundation、specs、lang、rules |
-| L4 | `leanc/pipeline` | `controller`、`reason_codes`、`generation`、`repair_loop`、`inductive_code_guard`、`doctor`、`config`、`commands` | foundation、specs、lang、rules、toolchain、reports、llm、backends、repair |
+| L4 | `leanc/pipeline` | `controller`、`reason_codes`、`generation`、`repair_loop`、`repair_progress`、`attempt_feedback`、`inductive_code_guard`、`doctor`、`config`、`commands` | foundation、specs、lang、rules、toolchain、reports、llm、backends、repair |
 | L5 | `leanc/cli.py`、`leanc/__main__.py` | CLI（argparse）；`__main__` 只依賴 `cli` | 以上全部 |
 
 各層內的分工：
@@ -77,7 +77,8 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
   `unproved`）、`probes`（vacuity 探針判定）、`scope`（範圍敘述與 `details.scope`）、`problems`（建置問題 → 結果）→ `gate`。
 * `repair`：補丁處理（`patch`）與修復 / 生成政策（`policy.check_candidate` / `check_generated`，以 `lang` 與 `rules` 實作）。
 * `pipeline`：驗證控制器、原因代碼（`reason_codes`：由階段資料導出 `VerificationResult.reason_codes`）、程式碼與規格草案生成、
-  修復迴圈與其 inductive 防護（`inductive_code_guard`：`INDUCTIVE_CODE_EDIT`）、`leanc doctor`、專案設定。
+  修復迴圈（`repair_loop`）、候選碼的改善判定（`repair_progress`）、回合紀錄與回饋文字（`attempt_feedback`）、
+  inductive 防護（`inductive_code_guard`：`INDUCTIVE_CODE_EDIT`）、`leanc doctor`、專案設定。
 
 ## 元件對應
 
@@ -92,7 +93,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 | E. Runtime Verification Engine | `leanc/backends/sanitizer/` | ASan/UBSan/LSan 建置可信測試；在 bubblewrap 沙箱中逐案例執行；逾時/輸出/記憶體限制 |
 | F. Formal Verification Engine | `leanc/backends/cbmc/` | CBMC 有界模型檢查；強制檢查類別；unwinding assertions；vacuity 探針；可選覆蓋率；逐一比對可編輯單元的 struct/union 佈局與 clang 的除錯資訊，並以另一次 clang 編譯的記錄清單核對除錯資訊是否列全（`record_layouts`、`symbol_records`、`leanc/backends/dwarf_records.py`、`leanc/backends/layout_dump.py`、`leanc/rules/record_layout.py`、`leanc/rules/record_census.py`）；佈局問題只會取代原本的 `PASS` |
 | G. Counterexample Analyzer | `leanc/backends/counterexample/` | 失敗性質、位置、輸入值、呼叫堆疊、精簡 trace、指紋（fingerprint） |
-| H. Repair Agent | `leanc/pipeline/repair_loop.py`、`leanc/repair/patch/`、`policy.py`、`leanc/llm/*` | 提案 → 補丁 → 政策 → 去重 → 快照驗證 → 改善判定 / 還原 |
+| H. Repair Agent | `leanc/pipeline/repair_loop.py`、`repair_progress.py`、`attempt_feedback.py`、`leanc/repair/patch/`、`policy.py`、`leanc/llm/*` | 提案 → 補丁 → 政策 → 去重 → 快照驗證 → 改善判定 / 還原 |
 | I. Verification Controller | `leanc/pipeline/controller.py` | 關卡順序、略過規則、狀態彙總 |
 | J. Report Generator | `leanc/reports/json_report.py`、`leanc/reports/markdown/` | JSON 摘要、Markdown 報告（依偵測工具分組） |
 | F'. Deductive Verification（V2） | `leanc/backends/wp/`、`leanc/rules/acsl.py`、`leanc/toolchain/framac.py` | Frama-C/WP：受保護標頭中的 ACSL 契約 + `-wp-rte` + smoke test；唯一能產生 `PROVED` 的關卡 |

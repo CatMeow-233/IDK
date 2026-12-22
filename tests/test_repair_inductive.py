@@ -34,17 +34,19 @@ from leanc.foundation.status import Outcome, Status
 from leanc.llm.inductive_prompts import reason_code_text
 from leanc.llm.prompts import build_repair_prompt
 from leanc.pipeline import repair_loop as repair_loop_module
-from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON
-from leanc.pipeline.repair_loop import (
+from leanc.pipeline.attempt_feedback import (
     MAX_PROOF_FEEDBACK_ITEM_CHARS,
     MAX_PROOF_FEEDBACK_ITEMS,
     PROOF_FEEDBACK_HEAD,
+    proof_feedback,
+)
+from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON
+from leanc.pipeline.repair_loop import repair_loop
+from leanc.pipeline.repair_progress import (
     PROOF_GATES,
     contracts_only_round,
     is_improvement,
-    proof_feedback,
     proof_repairable,
-    repair_loop,
 )
 from leanc.repair.policy import CONTRACTS_ONLY_RULE, RULES, check_candidate
 from leanc.rules.loop_contracts import LOOP_CONTRACT_RULE

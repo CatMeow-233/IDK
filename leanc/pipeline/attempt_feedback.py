@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+from leanc.foundation.models import RepairRound, VerificationResult
+from leanc.foundation.status import Status, is_success
+from leanc.llm.inductive_prompts import by_feedback_priority, reason_code_text
+from leanc.pipeline.repair_progress import all_gates_pass
+from leanc.specs.model import INDUCTIVE_GATE
+
+MAX_PROOF_FEEDBACK_ITEMS = 3
+MAX_PROOF_FEEDBACK_ITEM_CHARS = 280
+PROOF_FEEDBACK_HEAD = "; proof feedback: "
+PROOF_FEEDBACK_SEPARATOR = " | "
+INDUCTIVE_ACCEPTED_NOTE = (
+    "accepted (VERIFIED_INDUCTIVE: relative to the protected inductive harness and its claimed functions; "
+    "never PROVED)"
+)
+
+
+def history_entry(r: RepairRound) -> dict:
+    return {
+        "round": r.round,
+        "root_cause": r.root_cause,
+        "files_changed": r.files_changed,
+        "policy_allowed": None if r.policy is None else r.policy.allowed,
+        "policy_violations": [] if r.policy is None else [f"{v.rule}: {v.message}" for v in r.policy.violations],
+        "status_after": None if r.status_after is None else r.status_after.value,
+        "fixed": r.fixed_failures,
+        "introduced": r.introduced_failures,
+        "reverted": r.reverted,
+        "note": r.note,
+    }
+
+
+def accepted_note(vr: VerificationResult) -> str:
+    if vr.status is Status.VERIFIED_INDUCTIVE:
+        return INDUCTIVE_ACCEPTED_NOTE
+    if is_success(vr.status):
+        return "accepted (verified)"
+    if all_gates_pass(vr):
+        return "accepted (all required gates pass; no formal gate)"
+    return "accepted (improvement; continuing)"
+
+
+def reverted_note(rr: RepairRound, vr: VerificationResult, regressions: list[str]) -> str:
+    note = (
+        f"reverted: {vr.status.value} is not an improvement over {rr.status_before.value}"
+        if rr.status_before
+        else "reverted"
+    )
+    if regressions:
+        note += " (gate regression: " + "; ".join(regressions) + ")"
+    return note
+
+
+def proof_feedback(vr: VerificationResult) -> str:
+    codes = by_feedback_priority(code for code in vr.reason_codes if code.stage == INDUCTIVE_GATE)
+    items = [reason_code_text(code)[:MAX_PROOF_FEEDBACK_ITEM_CHARS] for code in codes[:MAX_PROOF_FEEDBACK_ITEMS]]
+    return PROOF_FEEDBACK_HEAD + PROOF_FEEDBACK_SEPARATOR.join(items) if items else ""
