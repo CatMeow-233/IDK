@@ -18,7 +18,7 @@ from leanc.backends.cbmc.execution import (
     messages_excerpt,
     ran_out_of_memory,
 )
-from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.properties import PropertyTally
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import property_class
@@ -32,6 +32,10 @@ from leanc.foundation.status import Outcome
 MAX_SUMMARY_INPUTS = 6
 PARAMETER_PREFIX = "param "
 UNMODELLED_RULE = "unmodelled-callee"
+UNAPPLIED_FLAGS = HeldProblemKind(
+    detail_key="unapplied_flags_problem",
+    consequence="the program CBMC checks is not shown to be the one compile.flags build, so this gate cannot pass",
+)
 
 
 def record_dependent_violations(gate: CbmcGate, dependent: list[DependentViolation]) -> None:
@@ -161,7 +165,8 @@ def counterexample_verdict(
         summary += f"; and {len(counterexamples) - MAX_LISTED_ITEMS} more"
     if unwind_text:
         summary += f". In addition, {unwind_text}"
-    summary += "".join(f". In addition, {reason}" for reason in model_gap_reasons(gate, findings.split))
+    also = [*model_gap_reasons(gate, findings.split), *unapplied_flags_reasons(gate)]
+    summary += "".join(f". In addition, {reason}" for reason in also)
     if tally.undecided:
         summary += f". {len(tally.undecided)} property(ies) could not be decided"
         if ran_out_of_memory(verify_run):
@@ -190,3 +195,8 @@ def model_gap_reasons(gate: CbmcGate, split: ViolationSplit) -> list[str]:
         reasons.append(undeclared_reason(gate.undeclared_functions))
     reasons.extend(gate.gap_reasons)
     return reasons + forced_include_reasons(gate.compile_options)
+
+
+def unapplied_flags_reasons(gate: CbmcGate) -> list[str]:
+    held = gate.details.get(UNAPPLIED_FLAGS.detail_key)
+    return [held] if held else []

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
+from leanc.backends.cbmc.compile_flags import platform_architecture
 from leanc.backends.cbmc.coverage import coverage_by_file
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
+    UNAPPLIED_FLAGS,
     ViolationFindings,
     counterexample_verdict,
     insufficient_unwind_text,
@@ -11,8 +13,10 @@ from leanc.backends.cbmc.findings import (
     record_dependent_violations,
     report_counterexamples,
     report_unwind_failures,
+    unapplied_flags_reasons,
     undecided_verdict,
 )
+from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_problem
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import harness_definition_problem
@@ -147,6 +151,10 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.hold_problem(LAYOUT_AGREEMENT, layouts)
     else:
         gate.details["record_layouts"] = layouts.details()
+    flags = unapplied_flags(gate.compile_options, platform_architecture(gate.platform))
+    flag_problem = unapplied_flags_problem(ctx, gate.limits, flags, gate.invocations)
+    if flag_problem is not None:
+        gate.hold_problem(UNAPPLIED_FLAGS, flag_problem)
     shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
     if shadowed is not None:
         return gate.stopped(shadowed)
@@ -191,6 +199,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if tally.checked == 0 and not inconclusive:
         inconclusive.append(NOTHING_CHECKED)
     if inconclusive:
+        inconclusive += unapplied_flags_reasons(gate)
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive))
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0])

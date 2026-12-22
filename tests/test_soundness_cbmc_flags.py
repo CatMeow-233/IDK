@@ -189,8 +189,8 @@ def test_mutation_unsigned_char_flag_reaches_cbmc(tmp_path, needs_cbmc):
         assert _unapplied_lines(signed) == []
 
 
-def test_unapplied_flags_are_disclosed_without_changing_the_verdict(tmp_path, needs_cbmc):
-    flags = ["-Wall", "-Wextra", "-std=c99", "-Iinclude", "-funsigned-char", "-O2", "-ffast-math", "-mavx2"]
+def test_unapplied_flags_that_keep_the_program_are_disclosed_without_changing_the_verdict(tmp_path, needs_cbmc):
+    flags = ["-Wall", "-Wextra", "-std=c99", "-Iinclude", "-funsigned-char", "-O2", "-mavx2"]
     ctx = project_with_compile(
         tmp_path, flags=flags, src="arr_get_ok", harness="arr_get_harness", function="arr_get", coverage=True
     )
@@ -199,7 +199,7 @@ def test_unapplied_flags_are_disclosed_without_changing_the_verdict(tmp_path, ne
     assert set(res.details["argv"]) == {"verify", "vacuity", "coverage"}
     assert all("--unsigned-char" in argv and "--c99" in argv for argv in res.details["argv"].values())
     (line,) = _unapplied_lines(res)
-    assert line.startswith(UNAPPLIED_LINE + "-O2, -ffast-math, -mavx2 - ")
+    assert line.startswith(UNAPPLIED_LINE + "-O2, -mavx2 - ")
     assert "IEEE-754" in line and "fast-math" in line and "-m ISA" in line and "optimisation" in line
     assert "-Wall" not in line
     assert res.details["compile_flags"]["no_semantic_effect"] == ["-Wall", "-Wextra"]
