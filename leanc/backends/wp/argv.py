@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.specs.model import Spec
@@ -30,9 +31,12 @@ FATAL_KERNEL_WARNINGS = ("annot-error=abort", "typing:implicit-function-declarat
 DESELECT_TERMINATION_GOALS = "-wp-prop=-@terminates,-@decreases"
 SMOKE_TEST_TIMEOUT_FLAG = "-wp-smoke-timeout"
 SMOKE_TEST_TIMEOUT_S = 2
+PROPERTY_REPORT_FLAG = "-report"
+STEP_LIMIT_FLAG = "-wp-steps"
+STEP_RUN_WALL_LIMIT_S = 300
+UNJUDGED_GOAL_TIMEOUT_S = 1
 MIN_PROVER_MEMORY_MB = 128
 MAX_PROVER_MEMORY_MB = 1000
-MIN_PROVER_PROCESSES = 2
 MAX_PROVER_PROCESSES = 8
 
 RTE_EXTRA_FLAGS: dict[str, list[str]] = {
@@ -57,6 +61,12 @@ RTE_CLASSES = (
 _SHELL_SAFE_INCLUDE_DIR_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./+@,-]*$")
 _SHELL_SAFE_DEFINE_RE = re.compile(r"^(?:-D)?[A-Za-z_]\w*(?:=[A-Za-z0-9_.+-]*)?$")
 _SHELL_SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./+@,-]+$")
+
+
+@dataclass(frozen=True)
+class StepLimitedSmokeTests:
+    prover: str
+    steps: int
 
 
 def shell_unsafe_preprocessor_argument(ctx: BackendContext) -> str | None:
@@ -122,16 +132,58 @@ def rte_flags(ctx: BackendContext) -> tuple[list[str], list[str]]:
     return flags, honoured
 
 
+def _scaled_seconds(ctx: BackendContext, seconds: float) -> int:
+    return max(1, int(math.ceil(ctx.timeout(seconds))))
+
+
 def prover_timeout(ctx: BackendContext) -> int:
-    return max(1, int(math.ceil(ctx.timeout(ctx.spec.wp.prover_timeout_s))))
+    return _scaled_seconds(ctx, ctx.spec.wp.prover_timeout_s)
+
+
+def step_run_wall_limit(ctx: BackendContext) -> int:
+    return _scaled_seconds(ctx, STEP_RUN_WALL_LIMIT_S)
+
+
+def usable_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
 
 
 def prover_parallelism() -> int:
-    return max(MIN_PROVER_PROCESSES, min(MAX_PROVER_PROCESSES, os.cpu_count() or MIN_PROVER_PROCESSES))
+    return max(1, min(MAX_PROVER_PROCESSES, usable_cpus()))
 
 
 def prover_memory_limit_mb(gate_memory_mb: int) -> int:
     return max(MIN_PROVER_MEMORY_MB, min(MAX_PROVER_MEMORY_MB, gate_memory_mb // 2))
+
+
+def _prover_args(ctx: BackendContext, step_run: StepLimitedSmokeTests | None) -> list[str]:
+    if step_run is None:
+        return [
+            SMOKE_TEST_TIMEOUT_FLAG, str(SMOKE_TEST_TIMEOUT_S),
+            "-wp-prover", ",".join(ctx.spec.wp.provers),
+            "-wp-timeout", str(prover_timeout(ctx)),
+        ]
+    return [
+        SMOKE_TEST_TIMEOUT_FLAG, str(step_run_wall_limit(ctx)),
+        STEP_LIMIT_FLAG, str(step_run.steps),
+        "-wp-prover", step_run.prover,
+        "-wp-timeout", str(UNJUDGED_GOAL_TIMEOUT_S),
+    ]
+
+
+def _program_args(ctx: BackendContext, fc: FramaC) -> list[str]:
+    defines = code_preprocessor_args(ctx)
+    argv = [fc.frama_c, "-machdep", MACHDEP]
+    for warning in FATAL_KERNEL_WARNINGS:
+        argv += ["-kernel-warn-key", warning]
+    argv += [CPP_COMPLIANT_FLAG, CPP_COMMAND_FLAG, cpp_command(ctx)]
+    return [*argv, "-cpp-extra-args=" + " ".join(defines)] if defines else argv
+
+
+def build_property_report_argv(ctx: BackendContext, fc: FramaC) -> list[str]:
+    return [*_program_args(ctx, fc), "-no-unicode", PROPERTY_REPORT_FLAG, "-report-print-properties", *ctx.spec.sources.editable]
 
 
 def build_wp_argv(
@@ -141,26 +193,19 @@ def build_wp_argv(
     report_json: Path,
     work_dir: Path,
     why3_conf: Path | None,
+    step_run: StepLimitedSmokeTests | None = None,
 ) -> list[str]:
     spec = ctx.spec
     wp = spec.wp
-    command = cpp_command(ctx)
-    defines = code_preprocessor_args(ctx)
     flags, _ = rte_flags(ctx)
-    argv: list[str] = [fc.frama_c, "-machdep", MACHDEP]
-    for warning in FATAL_KERNEL_WARNINGS:
-        argv += ["-kernel-warn-key", warning]
-    argv += [CPP_COMPLIANT_FLAG, CPP_COMMAND_FLAG, command, KEEP_TEMP_FILES_FLAG]
-    if defines:
-        argv.append("-cpp-extra-args=" + " ".join(defines))
-    argv += flags
-    argv += [
+    argv = [
+        *_program_args(ctx, fc),
+        KEEP_TEMP_FILES_FLAG,
+        *flags,
         "-wp",
         "-wp-rte",
         "-wp-smoke-tests",
-        SMOKE_TEST_TIMEOUT_FLAG, str(SMOKE_TEST_TIMEOUT_S),
-        "-wp-prover", ",".join(wp.provers),
-        "-wp-timeout", str(prover_timeout(ctx)),
+        *_prover_args(ctx, step_run),
         "-wp-memlimit", str(prover_memory_limit_mb(wp.memory_mb)),
         "-wp-par", str(prover_parallelism()),
         "-wp-cache", "none",

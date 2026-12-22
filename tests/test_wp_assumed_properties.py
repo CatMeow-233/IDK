@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import pytest
+from wp_support import ADD_C, ADD_H, GOOD_CONTRACT, PASS_CONSOLE, PASSING, fake_framac_installer, fake_goal, make_project
+
+from leanc.backends.wp import run_wp
+from leanc.backends.wp.argv import PROPERTY_REPORT_FLAG
+from leanc.backends.wp.assumed_properties import AssumedProperty, parse_property_report
+from leanc.backends.wp.assumptions import ASSUMED_WITHOUT_PROOF
+from leanc.foundation.status import Outcome
+
+RULE = "-" * 80 + "\n"
+REPORT = (
+    f"[report] Computing properties status...\n{RULE}--- Global Properties\n{RULE}\n"
+    "[  Valid  ] Axiomatic 'Facts'\n            axiomatic Facts\n            by Frama-C kernel.\n"
+    "[ Extern  ] Axiom 'weight_range'\n            axiom weight_range\n            Unverifiable but considered Valid.\n"
+    f"\n{RULE}--- Properties of Function 'read_sensor'\n{RULE}\n"
+    "[ Extern  ] Post-condition for 'big' (\"include/a.h\", line 20)\n            ensures\n            in_range:\n"
+    "              0 <= \\result &&\n              \\result <= 100\n            Unverifiable but considered Valid.\n"
+    "[ Extern  ] Frees/Allocates nothing/nothing \n            allocates \\nothing;\n"
+    "            Unverifiable but considered Valid.\n"
+    f"\n{RULE}--- Status Report Summary\n{RULE}     1 Completely validated\n     3 Considered valid\n     4 Total\n{RULE}"
+)
+READ_SENSOR_CLAUSE = AssumedProperty(
+    "read_sensor", "Post-condition for 'big' (\"include/a.h\", line 20)", "ensures in_range: 0 <= \\result && \\result <= 100"
+)
+UNREADABLE_REPORTS = {
+    "cut before its summary": {"stdout": REPORT.partition("--- Status Report Summary")[0]},
+    "an entry in another form": {"stdout": REPORT.replace("[ Extern  ] Axiom", "[ External ] Axiom")},
+    "empty": {"stdout": ""},
+    "truncated": {"stdout": REPORT, "output_truncated": True},
+    "failed": {"stdout": REPORT, "exit_code": 1},
+    "timed out": {"stdout": REPORT, "timed_out": True, "exit_code": None},
+}
+ASSUMING_H = """\
+#ifndef ADD_H
+#define ADD_H
+#include <stdlib.h>
+#include "FRAMAC_SHARE/sensor.h"
+#define RANGE_AXIOM weight_range
+/*@ axiomatic Weight {
+      logic integer weight(integer n) reads \\nothing;
+      axiom RANGE_AXIOM: \\forall integer n; 0 <= weight(n) <= 100;
+    } */
+/*@ requires -1000 <= a <= 1000 && 0 <= b <= 1000;
+    assigns \\nothing;
+    ensures \\result == a + b;
+    admit ensures \\result != 7; */
+int add(int a, int b);
+#endif
+"""
+SENSOR_H = """\
+/*@ assigns \\nothing;
+    ensures bounded: 0 <= \\result <= 100;
+    behavior cold: assumes n < 0; ensures \\result == 0; */
+int read_sensor(int n);
+"""
+ASSUMING_C = """\
+#include "add.h"
+
+int add(int a, int b)
+{
+    int sensed = read_sensor(a);
+    return a + abs(b) + sensed - sensed;
+}
+"""
+
+
+@pytest.fixture
+def fake_framac(tmp_path, monkeypatch):
+    return fake_framac_installer(tmp_path, monkeypatch)
+
+
+def _assumed_statements(res) -> list[str]:
+    return [text for text in res.details["assumptions"] if ASSUMED_WITHOUT_PROOF in text or "could not be listed" in text]
+
+
+def test_the_property_report_is_read_entry_by_entry():
+    assert parse_property_report(REPORT) == [
+        AssumedProperty(None, "Axiom 'weight_range'", "axiom weight_range"),
+        READ_SENSOR_CLAUSE,
+        AssumedProperty("read_sensor", "Frees/Allocates nothing/nothing", "allocates \\nothing;"),
+    ]
+
+
+def test_a_report_with_nothing_assumed_is_an_empty_list():
+    assert parse_property_report("[report] Computing properties status...\n--- No status to report\n") == []
+    summary = f"--- Status Report Summary\n{RULE}     1 Completely validated\n     1 Total\n"
+    assert parse_property_report(summary) == []
+
+
+@pytest.mark.parametrize("report", UNREADABLE_REPORTS.values(), ids=UNREADABLE_REPORTS)
+def test_an_unreadable_report_is_named_and_never_changes_the_verdict(fake_framac, report):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, property_report=report))
+    assert res.outcome is Outcome.PASS, res.summary
+    (statement,) = _assumed_statements(res)
+    assert "could not be listed" in statement and "read the protected headers" in statement
+
+
+def test_what_no_frama_c_header_spells_is_listed_in_full(fake_framac):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, property_report={"stdout": REPORT}))
+    axiom, contract = _assumed_statements(res)
+    assert axiom.endswith("global annotations: Axiom 'weight_range'")
+    assert "read_sensor(): " in contract and f"{READ_SENSOR_CLAUSE.label}: {READ_SENSOR_CLAUSE.text}" in contract
+
+
+def test_a_function_with_generated_clauses_is_named_and_the_list_is_not_called_empty(fake_framac):
+    console = ("[kernel:annot:missing-spec] src/impl.c:4: Warning: \n  Neither code nor explicit exits and terminates for "
+               "function read_sensor, generating default clauses\n" + PASS_CONSOLE)
+    res = run_wp(fake_framac(PASSING, console))
+    assert res.outcome is Outcome.PASS and not _assumed_statements(res)
+    assert any("clauses generated for: read_sensor" in text for text in res.details["assumptions"])
+
+
+def test_only_a_pass_is_followed_by_the_property_report(fake_framac):
+    unproved = [fake_goal("ensures", passed=False, verdict="timeout"), *PASSING[1:]]
+    res = run_wp(fake_framac(unproved, PASS_CONSOLE.replace("6 / 6", "5 / 6")))
+    assert res.outcome is Outcome.INCONCLUSIVE and res.details["assumed_properties"] is None
+    assert not any(PROPERTY_REPORT_FLAG in i.argv for i in res.invocations)
+
+
+def test_a_proof_that_assumes_nothing_says_so(tmp_path, needs_framac):
+    res = run_wp(make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C))
+    assert res.outcome is Outcome.PASS, res.summary
+    (statement,) = _assumed_statements(res)
+    assert statement.endswith("contracts of functions without a body): none")
+
+
+def test_every_assumed_property_of_the_project_is_listed_and_the_libc_is_counted(tmp_path, needs_framac):
+    ctx = make_project(tmp_path, header=ASSUMING_H, src=ASSUMING_C)
+    sensor = "include/FRAMAC_SHARE/sensor.h"
+    for root in (ctx.project_root, ctx.snapshot_dir):
+        (root / sensor).parent.mkdir()
+        (root / sensor).write_text(SENSOR_H)
+    ctx.spec.sources.headers.append(sensor)
+    res = run_wp(ctx)
+    assert res.outcome is Outcome.PASS, res.summary
+    axiom, sensor_contract, target, library = _assumed_statements(res)
+    assert axiom.endswith("global annotations: Axiom 'weight_range'")
+    assert "read_sensor(): " in sensor_contract
+    for clause in ("ensures bounded: 0 <= \\result <= 100", "Post-condition for 'cold'", "assigns \\nothing;"):
+        assert clause in sensor_contract
+    assert "add(): " in target and "\\result != 7" in target
+    assert "from Frama-C's own headers: the contracts of abs; " in library
+    listed = res.details["assumed_properties"]["frama_c_headers"]
+    assert {item["function"] for item in listed} == {"abs", None}

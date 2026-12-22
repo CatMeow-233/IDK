@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -17,6 +18,10 @@ MAX_VACUITY_CHARS = 400
 class Verdict(NamedTuple):
     outcome: Outcome
     summary: str
+
+
+def first_stop(*steps: Callable[[], Verdict | None]) -> Verdict | None:
+    return next((stop for step in steps if (stop := step()) is not None), None)
 
 
 def excerpt(items: list[str], limit: int = MAX_LISTED) -> str:
@@ -84,10 +89,11 @@ def _reasons_not_proved(evidence: ProofEvidence) -> list[str]:
         )
     if tally.unproved:
         problems.append(_unproved_listing(tally.unproved))
-    if tally.smoke_failed:
+    unreachable = len(evidence.console.unreachable_places)
+    if tally.smoke_failed or unreachable:
         listed = "; ".join(evidence.descriptions("vacuity"))
         problems.append(
-            f"{len(tally.smoke_failed)} smoke test(s) failed - the contract or code is (partly) vacuous: "
+            f"{len(tally.smoke_failed) + unreachable} smoke test(s) failed - the contract or code is (partly) vacuous: "
             f"{listed[:MAX_VACUITY_CHARS]}"
         )
     if evidence.missing_specification:
@@ -98,7 +104,7 @@ def _reasons_not_proved(evidence: ProofEvidence) -> list[str]:
         )
     if tally.non_smoke == 0 or not tally.target_goals:
         problems.append(f"WP generated no proof obligation for {target}() (is it defined in the editable sources?)")
-    if tally.smoke_total == 0:
+    if tally.smoke_total + unreachable == 0:
         problems.append("WP ran no smoke test, so vacuity cannot be excluded")
     return problems
 

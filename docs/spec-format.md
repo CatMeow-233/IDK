@@ -84,7 +84,7 @@ gates: [compile, static_analysis, sanitizer] # C++ 不能使用 cbmc / wp（沒�
 gates: [compile, static_analysis, sanitizer, cbmc, wp]
 wp:                                        # Frama-C/WP（只支援 C）
   provers: [alt-ergo, z3]                  # Why3 prover 名稱
-  prover_timeout_s: 10                     # 每個證明目標的 prover 時限；smoke test 不用此值（固定每個 prover 2 秒，見下）
+  prover_timeout_s: 10                     # 每個證明目標的 prover 時限；smoke test 不用此值（見下）
   timeout_s: 600
   memory_mb: 4096
   require_termination: false               # true：每個迴圈都需要 loop variant，並證明終止
@@ -94,7 +94,14 @@ ACSL 契約寫在**受保護標頭**中目標函式的原型前（`/*@ requires 
 `-wp-rte`（執行期錯誤守衛）與 smoke test 一律開啟、不能關閉；WP 快取一律停用。每個 smoke test 中，每個 prover 的時限固定為 2 秒
 （`-wp-smoke-timeout 2`，即 Frama-C 的預設值），不受 `prover_timeout_s` 與 `--timeout-scale` 影響；smoke test 通過代表
 沒有任何 prover 在這 2 秒內證出矛盾（Frama-C 的判定為 timeout、unknown、stepout 或 invalid），所以沒有矛盾的契約在每個
-smoke test 上最多讓每個 prover 各用滿 2 秒。可編輯的 C 原始碼只能包含：
+smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間，忙碌的機器會讓 prover 做得比較少，因此當所有目標都已證明、
+關卡即將 PASS 時，每個列出的 prover 會再各跑一次 Frama-C，以固定的步數上限（`-wp-steps`）重做同一組 smoke test；步數不受機器負載、
+`prover_timeout_s` 與 `--timeout-scale` 影響。這次 prover 證出矛盾 → 與一般 smoke test 失敗相同（`UNKNOWN`）；prover 沒能在牆鐘上限
+（300 秒 × `--timeout-scale`）內用完步數 → `TIMEOUT`（在較空閒的機器上重跑，或加大 `--timeout-scale`）；prover 當掉或記憶體不足 →
+`TOOL_ERROR`（加大 `memory_mb`）。只有量測過步數上限的 prover 版本可以得到 PASS：Alt-Ergo `v2.6.4-1-g997f541`（opam 的 2.6.5）、
+Z3 4.8.12、CVC5 1.1.2；列出其他 prover 或版本時，證明完成後結果是 `TOOL_ERROR`。只列 Alt-Ergo 時還需要 CVC5：
+Alt-Ergo 的步數上限找不到某些組合式矛盾（例如 7 個座位坐 8 個人），由 CVC5 補上。這些執行都算在 `timeout_s` 之內。
+可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、
 `requires \false`、`admit`、`axiom`/`axiomatic`、`inductive`、`ghost`、在註解中使用本檔定義的巨集、註解中的前處理指令
