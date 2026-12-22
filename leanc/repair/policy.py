@@ -65,7 +65,7 @@ _SOURCE_INTEGRITY_GATE_RULES: dict[str, str] = {
     "TOOL_DIVERGENCE": "code that can differ between clang, the sanitizer build and CBMC (conditionals on "
     "compiler/optimiser/verifier macros, non-standard directives, optimisation-dependent built-ins, _Generic, "
     "__builtin_types_compatible_p, __builtin_classify_type, the mode attribute, words clang and CBMC read "
-    "differently such as _Nonnull, __pascal, _Float16, _Float64x and __PRETTY_FUNCTION__)",
+    "differently such as _Nonnull, __pascal, _Float16, long double, _Complex and __PRETTY_FUNCTION__)",
     "PRAGMA": "a #pragma / _Pragma other than '#pragma once'",
     "LINE_DIRECTIVE": "#line or GNU linemarkers",
     "SYMBOL_OVERRIDE": "defines/redefines libc or verifier hooks (__assert_fail, nondet_*, main, reserved names), "

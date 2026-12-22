@@ -16,6 +16,7 @@ from leanc.rules.c_text import (
     names_declared_with,
     without_certain_literals,
 )
+from leanc.rules.extended_floats import extended_float_uses, mentions_an_extended_float
 from leanc.rules.findings import Finding
 from leanc.rules.preprocessor import SYSTEM_HEADER_FLAG, Origin, flagged_linemarker, linemarker, origin_lines
 
@@ -166,8 +167,12 @@ def _attribute_findings(code: str, with_literals: str, names: re.Pattern[str], w
     return found
 
 
+def _extended_float_findings(code: str, where: str) -> list[Finding]:
+    return [_finding(use.word, use.what, use.offset, where) for use in extended_float_uses(code)]
+
+
 def _uses_a_divergent_type(declaration: str) -> bool:
-    return _DIVERGENT_TYPE_RE.search(declaration) is not None
+    return _DIVERGENT_TYPE_RE.search(declaration) is not None or mentions_an_extended_float(declaration)
 
 
 def _declared_name_findings(code: str, system_text: str, where: str) -> list[Finding]:
@@ -205,6 +210,7 @@ def editable_word_findings(src: CSource, where: str = "", preprocessed: str = ""
         *_declared_name_findings(src.code, system_text, where),
         *_signature_findings(src.code, where),
         *_attribute_findings(src.code, src.nocomment, _EDITABLE_ATTRIBUTES_RE, where),
+        *_extended_float_findings(src.code, where),
     ]
 
 
@@ -216,6 +222,7 @@ def verified_text_word_sites(verified_text: str, in_project: Callable[[str], boo
         *_declared_name_findings(code, system_text, ""),
         *_signature_findings(code, ""),
         *_attribute_findings(code, text, _VERIFIED_ATTRIBUTES_RE, ""),
+        *_extended_float_findings(code, ""),
     ]
     line_ends = [line_end.start() for line_end in re.finditer("\n", text)]
     return list(

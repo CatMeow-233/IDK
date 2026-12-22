@@ -288,7 +288,7 @@ int main(void)
   中變成 `int`，名為 `__w64` 的欄位會從結構中消失）。CBMC 5.95.1 以不同大小、對齊或精度處理的型別字詞同樣是 `ERROR`：`__bf16`、`_Float32x`、
   `_Float64x`、`__float80`、`_Float128x`、`_Decimal32`、`_Decimal64`、`_Decimal128`、`_Complex`、`__complex__`、`__complex`（glibc 在
   `_GNU_SOURCE` 下的 `<stdlib.h>`、`<math.h>` 宣告 `_Float32x`/`_Float64x` 函式，`<immintrin.h>` 使用 `__bf16`，`<complex.h>` 使用
-  `_Complex`；這樣的專案得不到 inductive 判定）。`long double` 不被拒絕：CBMC 以 binary128 計算它，編譯器使用 x87 80 位元格式，未偵測。harness 文字中的 `_Generic`、
+  `_Complex`；這樣的專案得不到 inductive 判定）。harness 文字中的 `long double`、`_Generic`、
   `mode` 屬性、`_Nonnull`、`__pascal`、`_Float16` 等兩個前端讀法不同的字（README「兩個前端讀法不同的字」）同樣是 `ERROR`；有界 harness 中則使
   `cbmc` 關卡為 `INCONCLUSIVE`。
 * harness 翻譯單元（複製模型也一樣）與可編輯單元不能定義同一個函式或物件，`static` 定義與同一標頭中的定義也不例外：goto-cc 連結時
