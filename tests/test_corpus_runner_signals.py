@@ -20,7 +20,7 @@ SECOND_NAME = "second-child-started"
 START_WAIT_S = 30.0
 EXIT_WAIT_S = 30.0
 POLL_S = 0.05
-SPAWNING_S = 2.0
+SPAWNING_S = 3.0
 SPAWNER = (
     "import subprocess, sys, time\n"
     "from pathlib import Path\n"
