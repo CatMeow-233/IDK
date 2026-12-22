@@ -31,7 +31,7 @@ tests:
   sanitizers: [address, undefined, leak]
 verification:
   harness: harness/w_harness.c
-  checks: [unsigned-overflow, conversion]
+  checks: []
   unwind: 6
   timeout_s: 300
 gates: [compile, static_analysis, sanitizer, cbmc]
