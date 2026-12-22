@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from cbmc_replay_support import FRONTEND_PASSTHROUGH, VACUITY_RUN_TEST, fixture_messages, write_executable
+from cbmc_support import _fake_tools, make_cbmc_project
+
+from leanc.backends.cbmc import gate as cbmc_gate
+from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.assumptions import MAX_LISTED_RANGES, UNREACHED_CODE_LABEL, scope_assumptions
+from leanc.backends.cbmc.coverage import SATISFIED_GOAL, UNSATISFIED_GOAL, unreached_code
+from leanc.foundation.models import StageResult
+from leanc.foundation.status import Outcome
+
+SOURCE = "src/impl.c"
+SOURCE_WITH_DEAD_CODE = """#include "cbmc_fx.h"
+
+static int only_from_dead_code(int x) { return x + 1; }
+int never_called(int x)
+{
+    if (x > 3)
+        return 2;
+    return only_from_dead_code(x);
+}
+int arr_get(const int *arr, size_t len, size_t idx, int *out)
+{
+    if (arr == NULL || out == NULL)
+        return ARR_ERR_NULL;
+    if (idx >= len)
+        return ARR_ERR_RANGE;
+    if (len > 1000) {
+        out = NULL;
+        return only_from_dead_code(3);
+    }
+    *out = arr[idx];
+    return ARR_OK;
+}
+"""
+UNREACHED = {SOURCE: {"functions": ["never_called", "only_from_dead_code"], "lines": [13, 17, 18]}}
+SLOW_RUN = "exec sleep 30"
+CRASHING_RUN = "kill -SEGV $$"
+SOLVER_ERROR = {"messageText": "SAT checker ran out of memory", "messageType": "ERROR"}
+
+
+def _statement(result: StageResult) -> str:
+    (statement,) = [text for text in result.details["assumptions"] if text.startswith(UNREACHED_CODE_LABEL)]
+    return statement
+
+
+def _context(tmp_path: Path, **verification):
+    return make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get", **verification)
+
+
+@pytest.mark.parametrize("coverage", [False, True])
+def test_a_pass_names_the_editable_code_the_harness_never_reaches(tmp_path, needs_cbmc, coverage):
+    ctx = _context(tmp_path, coverage=coverage)
+    (ctx.snapshot_dir / SOURCE).write_text(SOURCE_WITH_DEAD_CODE)
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"] == {"files": UNREACHED}
+    assert (
+        f"{UNREACHED_CODE_LABEL} harness/h.c: at least {SOURCE} function(s) never entered: never_called, only_from_dead_code; line(s) 13, 17-18 ("
+        in _statement(result)
+    )
+    assert (result.details["coverage"] is not None) == coverage
+
+
+def test_a_pass_that_reaches_every_line_says_none_found(tmp_path, needs_cbmc):
+    ctx = _context(tmp_path)
+    source = ctx.snapshot_dir / SOURCE
+    source.write_text(source.read_text().replace("    if (arr == NULL || out == NULL) {\n        return ARR_ERR_NULL;\n    }\n", ""))
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"] == {"files": {}}
+    assert f"{UNREACHED_CODE_LABEL} harness/h.c: none found (" in _statement(result)
+
+
+def _with_coverage_action(tmp_path: Path, action: str) -> StageResult:
+    ctx = _context(tmp_path)
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    for mode in ("verify", "vacuity"):
+        (fake / f"{mode}.json").write_text(json.dumps(fixture_messages(f"arr_get_ok.{mode}.json")))
+    script = (
+        f'{FRONTEND_PASSTHROUGH}{VACUITY_RUN_TEST}for a in "$@"; do [ "$a" = "location" ] && {{ {action}; exit 0; }}; done\n'
+        f'if [ -n "$VAC" ]; then cat {fake / "vacuity.json"}; else cat {fake / "verify.json"}; fi'
+    )
+    _fake_tools(ctx, cbmc=write_executable(fake / "cbmc", script))
+    return run_cbmc(ctx)
+
+
+def _echo(messages: list[dict]) -> str:
+    return f"echo '{json.dumps(messages)}'"
+
+
+def _goal(function: str, line: int, status: str, file: str = SOURCE) -> dict:
+    return {"status": status, "sourceLocation": {"file": file, "function": function, "line": str(line)}}
+
+
+@pytest.mark.parametrize(
+    "action,reason",
+    [
+        (SLOW_RUN, "timed out after "),
+        (CRASHING_RUN, "killed by SIGSEGV"),
+        (_echo([{"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}, SOLVER_ERROR]), "reported errors: SAT checker ran out of memory"),
+        (_echo([{"goals": []}]), "reported no location of the editable sources"),
+    ],
+)
+def test_a_coverage_run_without_an_answer_is_not_determined_and_keeps_the_pass(tmp_path, silent_gcc, monkeypatch, action, reason):
+    monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", 1.0)
+    result = _with_coverage_action(tmp_path, action)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert reason in result.details["unreached_code"]["not_determined"]
+    assert f"{UNREACHED_CODE_LABEL} harness/h.c: not determined (" in _statement(result)
+
+
+def test_a_result_that_is_no_pass_has_no_coverage_run(tmp_path, needs_cbmc):
+    ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_contradictory_harness", function="arr_get")
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.INCONCLUSIVE, result.summary
+    assert "coverage" not in result.details["argv"] and result.details["unreached_code"] is None
+    assert not any(text.startswith(UNREACHED_CODE_LABEL) for text in result.details["assumptions"])
+
+
+def test_functions_renamed_by_the_linker_are_judged_per_file():
+    goals = [
+        _goal("step", 1, SATISFIED_GOAL, "src/a.c"),
+        _goal("step$link1", 7, UNSATISFIED_GOAL, "src/b.c"),
+        _goal("run$link2", 9, SATISFIED_GOAL, "src/b.c"),
+        _goal("run$link2", 10, UNSATISFIED_GOAL, "src/b.c"),
+        _goal("main", 3, UNSATISFIED_GOAL, "harness/h.c"),
+    ]
+    assert unreached_code(goals, ["src/a.c", "src/b.c"]) == {"src/b.c": {"functions": ["step"], "lines": [10]}}
+
+
+def test_a_long_list_of_lines_is_cut(tmp_path):
+    lines = list(range(1, 4 * MAX_LISTED_RANGES, 2))
+    unreached = {"files": {SOURCE: {"functions": [], "lines": lines}}}
+    (statement,) = [
+        text
+        for text in scope_assumptions(_context(tmp_path), version=None, unreached_code=unreached)
+        if text.startswith(UNREACHED_CODE_LABEL)
+    ]
+    assert f"{SOURCE} line(s) 1, 3, 5," in statement and f"(+{MAX_LISTED_RANGES} more)" in statement

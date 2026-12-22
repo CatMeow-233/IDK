@@ -43,15 +43,15 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
     assert d["properties_total"] > 0 and d["properties_passed"] == d["properties_total"]
     assert d["properties_failed"] == 0 and d["unwind_failures"] == []
     assert d["cbmc_version"] and re.search(r"\b\d+\.\d+", d["cbmc_version"])
-    assert set(d["argv"]) == {"verify", "vacuity"}
+    assert set(d["argv"]) == {"verify", "vacuity", "coverage"}
     assert d["checks"] == ctx.spec.verification.effective_checks()
     assert d["unwind"] == 5 and d["coverage"] is None
-    for mode in ("verify", "vacuity"):
+    for mode in ("verify", "vacuity", "coverage"):
         raw = ctx.raw_dir / f"cbmc-{mode}.json"
         assert raw.is_file()
         json.loads(raw.read_text())
     before_layouts = ["cbmc", "clang"] + ["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS + DECLARATION_TABLE_RUNS)
-    after_layouts = ["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS + ["cbmc"]
+    after_layouts = ["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS + ["cbmc", "cbmc"]
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
     preprocess_runs = [True, False, *[True] * (DIVERGENCE_PREPROCESS_RUNS - 1)]
     assert ["--preprocess" in i.argv for i in res.invocations] == preprocess_runs + [False] * (
@@ -64,7 +64,7 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         + layout_tables
         + [True] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS)
         + [False] * IMPLICIT_INT_RUNS
-        + [False]
+        + [False, False]
     )
     layouts = res.details["record_layouts"]["src/impl.c"]
     assert layouts["alignment_probes"] == 1 and layouts["probes"] > layouts["alignment_probes"]

@@ -67,6 +67,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
+        "unreached_code": None,
         "cbmc_warnings": [],
         "notes": [],
         "assumptions": [],
@@ -132,6 +133,7 @@ class CbmcGate:
             bodiless=self.details["bodiless_functions"],
             compile_options=self.compile_options,
             unapplied_flags=unapplied,
+            unreached_code=self.details["unreached_code"],
         )
         return StageResult(
             stage=STAGE,
@@ -158,10 +160,10 @@ class CbmcGate:
         self.details[kind.detail_key] = problem.summary
         self.note(f"{kind.consequence}: {problem.summary}")
 
-    def execute(self, mode: Mode) -> CbmcRun:
+    def execute(self, mode: Mode, limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")
-        run = execute_cbmc(self.ctx, mode, self.limits, self.inputs.for_mode(mode))
+        run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode))
         self.invocations.append(run.invocation)
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref
@@ -170,9 +172,9 @@ class CbmcGate:
         self.platform = self.platform or run.output.platform
         return run
 
-    def execute_checked(self, mode: Mode) -> tuple[CbmcRun, ToolProblem | None]:
-        run = self.execute(mode)
-        return run, tool_problem(run, self.limits, self.ctx, expect="result" if mode == "verify" else "goals")
+    def execute_checked(self, mode: Mode, limits: Limits | None = None) -> tuple[CbmcRun, ToolProblem | None]:
+        run = self.execute(mode, limits)
+        return run, tool_problem(run, limits or self.limits, self.ctx, expect="result" if mode == "verify" else "goals")
 
     def record_no_body_properties(self, results: list[dict]) -> set[str]:
         callers: set[str] = set()
