@@ -8,8 +8,10 @@ from pathlib import Path
 from sanitizer_support import DRIVER, GOOD_SRC, make_project, make_spec
 
 from leanc.backends.sanitizer import LIMITATION, run_sanitizer_tests
+from leanc.foundation.models import VerificationResult
 from leanc.foundation.sandbox import Sandbox
 from leanc.foundation.status import Outcome, Status
+from leanc.pipeline.repair_progress import judged_stages
 from leanc.specs.loader import load_spec
 from leanc.toolchain.context import VerifyOptions, make_context
 
@@ -402,6 +404,14 @@ def test_the_check_that_failed_is_quoted_in_the_explanation(tmp_path, needs_clan
     _, res = run_gate(tmp_path, GOOD_SRC, [{"name": "ten"}], driver=driver)
     (failure,) = res.failures
     assert failure.property_id == "exit-code" and failure.explanation.endswith(": FAILED: f(10) == 41")
+
+
+def test_a_failure_names_the_cases_without_a_verdict(tmp_path, needs_clang, needs_bwrap):
+    src = '#include <stdio.h>\n#include "f.h"\nint f(int n) { if (n) fputs("Sanitizer CHECK failed", stderr); return n; }\n'
+    _, res = run_gate(tmp_path, src, [{"name": "none"}, {"name": "one", "args": ["1"]}])
+    assert res.outcome is Outcome.FAIL and res.details["counts"]["errors"] == 1
+    assert "failed: none (test oracle); no verdict for one: sanitizer runtime failure" in res.summary
+    assert "sanitizer" not in judged_stages(VerificationResult(run_id="r", status=Status.UNKNOWN, stages=[res]))
 
 
 def test_output_flood_is_truncated_and_fails(tmp_path, needs_clang, needs_bwrap):

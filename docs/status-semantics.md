@@ -140,9 +140,10 @@ C++ 規格不能使用 cbmc / wp；可用 compile / static_analysis / sanitizer 
 修復過程中，候選碼只有在以下情況被接受為「改善」：達到成功狀態；或所有必要關卡通過（沒有形式化關卡的規格，
 狀態仍為 `UNKNOWN`）；或證明修復中符合上述規則；或仍為確定性失敗且
 排名更好；或狀態相同但失敗數嚴格減少且沒有引入新失敗（以不含行號的指紋做多重集合比較，
-所以只是讓剩下的缺陷換了行號不算「引入」）。先前的失敗只有在它的關卡於候選碼下仍有判決時才算「已修正」：該關卡 PASS 或 FAIL，
-或是 `wp` / `lean` / `inductive` 為 INCONCLUSIVE 且至少列出一項失敗。關卡沒有執行、`ERROR`、`TIMEOUT`、INCONCLUSIVE 的 `cbmc`，
-或沒有列出任何失敗的 INCONCLUSIVE 證明關卡，都不算修正了任何東西；同一規則決定回合紀錄的 `fixed_failures`、改善判定與下一個
+所以只是讓剩下的缺陷換了行號不算「引入」）。先前的失敗只有在它的關卡於候選碼下仍有完整判決時才算「已修正」：該關卡 PASS、檢查完整的 FAIL，
+或是 `wp` / `lean` / `inductive` 為 INCONCLUSIVE 且至少列出一項失敗。關卡沒有執行、`ERROR`、`TIMEOUT`、INCONCLUSIVE 的 `cbmc`、
+沒有列出任何失敗的 INCONCLUSIVE 證明關卡，或留下未檢查部分的 FAIL（測試程式無法建置、有檔案逾時或工具出錯、有完整性檢查無法執行、CBMC 有未決或捨棄的
+性質、有測試案例沒有判決），都不算修正了任何東西；同一規則決定回合紀錄的 `fixed_failures`、改善判定與下一個
 prompt（`inductive` 的原因代碼只要關卡沒有 `ERROR` / `TIMEOUT` / `SKIPPED` 就計入）。此外，任何先前得到確定判決（PASS/FAIL）的必要關卡
 在候選碼下變成 INCONCLUSIVE / TIMEOUT / ERROR / SKIPPED，或新增 unwind / vacuity 失敗，候選碼一律被還原：
 讓程式變成不可驗證永遠不算改善。

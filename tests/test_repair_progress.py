@@ -15,8 +15,9 @@ from inductive_repair_support import (
 
 from leanc.foundation.models import FailureReport, RepairRound, StageResult, VerificationResult
 from leanc.foundation.reasons import Reason
-from leanc.foundation.status import DEFINITE_FAILURES, Outcome, Status
+from leanc.foundation.status import DEFINITE_FAILURES, Outcome, Status, outcome_to_status
 from leanc.pipeline.attempt_feedback import reverted_note
+from leanc.pipeline.controller import aggregate
 from leanc.pipeline.repair_outlook import RULED_OUT
 from leanc.pipeline.repair_progress import (
     PROOF_GATES,
@@ -75,6 +76,37 @@ def test_an_inconclusive_proof_gate_that_lists_no_goal_is_not_progress():
         _with_counterexamples(wp_stage(Outcome.INCONCLUSIVE)), _with_counterexamples(wp_stage(Outcome.INCONCLUSIVE, []))
     )
     assert diff_failures(before, after) == ([], [])
+
+
+def _failing(gate: str, failures: list[FailureReport], status: Status | None = None, **details) -> VerificationResult:
+    status = status or outcome_to_status(gate, Outcome.FAIL)
+    stage = StageResult(stage=gate, outcome=Outcome.FAIL, status=status, failures=failures, details=details)
+    return VerificationResult(run_id="r", status=aggregate([stage], approved=True)[0], stages=[stage])
+
+
+@pytest.mark.parametrize(
+    "gate, unchecked",
+    [
+        ("compile", {"timeouts": ["src/a.c"]}),
+        ("integrity", {"problems": ["sections of src/a.c could not be checked"]}),
+        ("static_analysis", {"timeouts": ["src/a.c"]}),
+        ("static_analysis", {"tool_errors": ["src/a.c: clang crashed"]}),
+        ("sanitizer", {"counts": {"errors": 1}}),
+        ("sanitizer", {"status": Status.COMPILE_ERROR}),
+        ("cbmc", {"properties_unresolved": 1}),
+        ("cbmc", {"properties_unmodelled": 1}),
+        ("lean", {"status": Status.COMPILE_ERROR}),
+    ],
+)
+def test_a_failing_gate_that_left_something_unchecked_fixes_nothing(gate, unchecked):
+    complete = {"timeouts": [], "tool_errors": [], "problems": [], "properties_unresolved": 0, "counts": {"errors": 0}}
+    remaining, unseen = COUNTEREXAMPLES
+    before = _failing(gate, [remaining, unseen], **complete)
+    after = _failing(gate, [remaining], **unchecked)
+    assert diff_failures(before, after) == ([], []) and not is_improvement(before, after)
+    assert _reverted(before, after).endswith(f"(not re-checked: {gate}: FAIL -> FAIL (incomplete))")
+    checked = _failing(gate, [remaining], **complete)
+    assert diff_failures(before, checked) == (_keys(unseen), []) and is_improvement(before, checked)
 
 
 def test_a_fixed_counterexample_counts_when_the_proof_gate_stopped_judging():

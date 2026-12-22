@@ -10,7 +10,7 @@ from inductive_repair_support import failure_code, stage_code
 
 from leanc.foundation.models import FailureReport, ProviderInfo, StageResult, VerificationResult
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
-from leanc.foundation.status import Outcome, is_success, outcome_to_status
+from leanc.foundation.status import Outcome, Status, is_success, outcome_to_status
 from leanc.foundation.workspace import Workspace
 from leanc.llm.base import RepairProposal
 from leanc.pipeline import controller
@@ -56,6 +56,8 @@ def _random_stage(rng: random.Random, gate: str, proofs_only: bool) -> StageResu
     names = rng.sample("abcd", rng.choice((0, 1, 1, 2, 3)))
     kind = "unproved" if gate in PROOF_GATES else "counterexample" if outcome is Outcome.FAIL else "unwind"
     stage = _stage(gate, outcome, names, kind)
+    if outcome is Outcome.FAIL and rng.random() < 0.3:
+        stage.status, stage.details = rng.choice([(Status.COMPILE_ERROR, {}), (stage.status, {"tool_errors": ["crash"]})])
     if gate == INDUCTIVE_GATE:
         probes = [stage_code(Reason.VACUOUS_HARNESS, name) for name in rng.sample("xyz", rng.choice((0, 1, 2)))]
         stage.details[STAGE_REASON_CODES_DETAIL] = [*map(failure_code, stage.failures), *probes]

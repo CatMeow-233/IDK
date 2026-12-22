@@ -162,7 +162,7 @@ def render_attempt(attempt: AttemptFeedback, current_round: int, limits: PromptL
         parts.append("policy violations:\n" + _violation_lines(attempt.violations))
     if attempt.gates_without_verdict:
         shown = (truncate(gate, limits.max_item_chars, label="gate") for gate in attempt.gates_without_verdict)
-        parts.append("gates that reached no verdict on it:\n" + "\n".join(f"- {gate}" for gate in shown))
+        parts.append("gates that reached no complete verdict on it:\n" + "\n".join(f"- {gate}" for gate in shown))
     if attempt.errors:
         parts.append("new errors the tools reported for it:\n" + render_diagnostics(attempt.errors, limits))
     if attempt.failures:
