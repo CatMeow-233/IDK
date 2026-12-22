@@ -379,6 +379,20 @@ def test_proof_feedback_leaves_out_the_codes_of_other_proof_gates(gate):
     assert f"({INDUCTIVE_GATE})" in mixed and f"({gate})" not in mixed
 
 
+def test_a_round_that_keeps_the_counterexample_and_breaks_the_proof_gate_is_reverted(
+    tmp_path, wp_only_project, monkeypatch
+):
+    root, spec = wp_only_project
+    initial = verification(wp_stage(Outcome.INCONCLUSIVE), cbmc=Outcome.FAIL)
+    broken_annotation = verification(wp_stage(Outcome.ERROR, []), cbmc=Outcome.FAIL)
+    monkeypatch.setattr(repair_loop_module, "verify", lambda *args, **kwargs: broken_annotation)
+    provider = RecordingMockProvider(write_mock_rounds(tmp_path / "mock", {SOURCE: _sources(root)[SOURCE] + "\n"}))
+    outcome = repair_loop(root / SPEC_FILE, spec, root, provider, initial, run_dir=tmp_path / "run", max_rounds=1)
+    (reverted,) = outcome.rounds
+    assert reverted.reverted and reverted.fixed_failures == [] and outcome.final is initial
+    assert "not re-checked: wp: INCONCLUSIVE -> ERROR" in reverted.note
+
+
 def test_a_reverted_wp_only_round_keeps_the_plain_reverted_note(tmp_path, wp_only_project, monkeypatch):
     root, spec = wp_only_project
     unproved_goals = verification(wp_stage(Outcome.INCONCLUSIVE))

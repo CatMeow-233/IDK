@@ -12,7 +12,7 @@ from leanc.foundation.redact import redact
 from leanc.foundation.status import REPAIRABLE, Status, is_success
 from leanc.foundation.workspace import Workspace
 from leanc.llm.base import RepairProposal, RepairRequest
-from leanc.pipeline.attempt_feedback import accepted_note, history_entry, proof_feedback, reverted_note
+from leanc.pipeline.attempt_feedback import accepted_note, history_entry, reverted_note
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON, verify
 from leanc.pipeline.inductive_code_guard import BLOCKED_CANDIDATE_DIR, InductiveCodeGuard, blocked_rounds_note
 from leanc.pipeline.repair_progress import (
@@ -22,7 +22,6 @@ from leanc.pipeline.repair_progress import (
     goal_reached,
     is_improvement,
     proof_repairable,
-    stage_regressions,
 )
 from leanc.repair.patch import (
     candidate_hash,
@@ -296,7 +295,6 @@ class _RepairSession:
         rr.verification_path = str((round_dir / "verify" / "verification.json").relative_to(self.run_dir))
         rr.status_after = vr.status
         rr.fixed_failures, rr.introduced_failures = diff_failures(self.best_vr, vr)
-        regressions = stage_regressions(self.best_vr, vr) if not is_success(vr.status) else []
         blocked = self.guard.blocked(self._editable_only(candidate), vr)
         if blocked is not None:
             rr.policy, rr.reverted = blocked, True
@@ -307,7 +305,7 @@ class _RepairSession:
             rr.note = accepted_note(vr)
         else:
             rr.reverted = True
-            rr.note = reverted_note(rr, vr, regressions) + proof_feedback(vr)
+            rr.note = reverted_note(rr, self.best_vr, vr)
         log.info("round %d: %s -> %s (%s)", number, rr.status_before, vr.status, rr.note)
 
     def outcome(self, ws: Workspace, write_back: bool) -> RepairOutcome:

@@ -14,6 +14,7 @@ PROOF_GATES = ("wp", "lean", INDUCTIVE_GATE)
 STAGES_PROGRESSING_BY_REASON_CODES = (INDUCTIVE_GATE,)
 INCONCLUSIVE_FAILURE_KINDS = ("unwind", "vacuity")
 _DEFINITE_OUTCOMES = (Outcome.PASS, Outcome.FAIL)
+_OUTCOMES_WITHOUT_VERDICT = (Outcome.ERROR, Outcome.TIMEOUT, Outcome.SKIPPED)
 INTEGRITY_STAGE = "integrity"
 _LINE_NUMBER_IN_FINGERPRINT_RE = re.compile(r"@(.*?):(?:\d+|\?):")
 _NUMBER_RE = re.compile(r"\d+")
@@ -29,6 +30,18 @@ def _reason_code_key(code: ReasonCode) -> str:
     return f"{code.stage}:{code.code.value}@{where}:{_NUMBER_RE.sub(_NUMBER_PLACEHOLDER, code.detail)}"
 
 
+def _lists_open_goals(stage: StageResult) -> bool:
+    return stage.stage in PROOF_GATES and stage.outcome is Outcome.INCONCLUSIVE and bool(stage.failures)
+
+
+def _definite_stages(vr: VerificationResult) -> frozenset[str]:
+    return frozenset(s.stage for s in vr.stages if s.outcome in _DEFINITE_OUTCOMES)
+
+
+def judged_stages(vr: VerificationResult) -> frozenset[str]:
+    return _definite_stages(vr) | {s.stage for s in vr.stages if _lists_open_goals(s)}
+
+
 def _reason_code_counter(vr: VerificationResult) -> Counter:
     return Counter(
         _reason_code_key(code)
@@ -42,37 +55,49 @@ def _failure_counter(vr: VerificationResult) -> Counter:
     return Counter(compare_key(f) for f in vr.all_failures())
 
 
-def _progress_counter(vr: VerificationResult) -> Counter:
-    return _failure_counter(vr) + _reason_code_counter(vr)
-
-
-def _diff(counted_before: Counter, counted_after: Counter) -> tuple[list[str], list[str]]:
-    fixed = sorted((counted_before - counted_after).elements())
-    introduced = sorted((counted_after - counted_before).elements())
-    return fixed, introduced
+def _stage_failure_counter(vr: VerificationResult, stages: frozenset[str]) -> Counter:
+    return Counter(compare_key(f) for s in vr.stages if s.stage in stages for f in s.failures)
 
 
 def diff_failures(before: VerificationResult, after: VerificationResult) -> tuple[list[str], list[str]]:
-    return _diff(_failure_counter(before), _failure_counter(after))
+    failing = _failure_counter(after)
+    fixed = _stage_failure_counter(before, judged_stages(after)) - failing
+    introduced = failing - _failure_counter(before)
+    return sorted(fixed.elements()), sorted(introduced.elements())
 
 
-def _diff_progress(before: VerificationResult, after: VerificationResult) -> tuple[list[str], list[str]]:
-    return _diff(_progress_counter(before), _progress_counter(after))
+def _reason_codes_are_a_verdict(vr: VerificationResult) -> bool:
+    return not any(
+        s.stage in STAGES_PROGRESSING_BY_REASON_CODES and s.outcome in _OUTCOMES_WITHOUT_VERDICT for s in vr.stages
+    )
+
+
+def _only_fixes(before: VerificationResult, after: VerificationResult) -> bool:
+    fixed, introduced = diff_failures(before, after)
+    codes_before, codes_after = _reason_code_counter(before), _reason_code_counter(after)
+    if introduced or codes_after - codes_before:
+        return False
+    return bool(fixed) or (bool(codes_before - codes_after) and _reason_codes_are_a_verdict(after))
 
 
 def _inconclusive_failure_counter(vr: VerificationResult) -> Counter:
     return Counter(compare_key(f) for f in vr.all_failures() if f.kind in INCONCLUSIVE_FAILURE_KINDS)
 
 
+def _transition(stage_before: StageResult, after: VerificationResult) -> str:
+    stage_after = after.stage(stage_before.stage)
+    after_outcome = stage_after.outcome.value if stage_after else "missing"
+    return f"{stage_before.stage}: {stage_before.outcome.value} -> {after_outcome}"
+
+
+def gates_not_rechecked(before: VerificationResult, after: VerificationResult) -> list[str]:
+    settled = _definite_stages(before) | judged_stages(after)
+    return [_transition(s, after) for s in _required_gates(before) if s.failures and s.stage not in settled]
+
+
 def stage_regressions(before: VerificationResult, after: VerificationResult) -> list[str]:
-    regressions: list[str] = []
-    for stage_before in before.stages:
-        if stage_before.stage == "spec" or not stage_before.required or stage_before.outcome not in _DEFINITE_OUTCOMES:
-            continue
-        stage_after = after.stage(stage_before.stage)
-        if stage_after is None or stage_after.outcome not in _DEFINITE_OUTCOMES:
-            after_outcome = stage_after.outcome.value if stage_after else "missing"
-            regressions.append(f"{stage_before.stage}: {stage_before.outcome.value} -> {after_outcome}")
+    lost = _definite_stages(before) - _definite_stages(after)
+    regressions = [_transition(s, after) for s in _required_gates(before) if s.stage in lost]
     introduced = _inconclusive_failure_counter(after) - _inconclusive_failure_counter(before)
     for key in introduced.elements():
         regressions.append(f"introduced inconclusive result {key}")
@@ -118,19 +143,12 @@ def contracts_only_round(vr: VerificationResult) -> bool:
 
 
 def _is_proof_improvement(before: VerificationResult, after: VerificationResult) -> bool:
-    if not proof_repairable(after):
-        return False
-    fixed, introduced = _diff_progress(before, after)
-    return bool(fixed) and not introduced
+    return proof_repairable(after) and _only_fixes(before, after)
 
 
 def _passes(vr: VerificationResult, stage: str) -> bool:
     result = vr.stage(stage)
     return result is not None and result.outcome is Outcome.PASS
-
-
-def _stage_failure_counter(vr: VerificationResult, stages: frozenset[str]) -> Counter:
-    return Counter(compare_key(f) for s in vr.stages if s.stage in stages for f in s.failures)
 
 
 def _gates_run_despite_integrity(vr: VerificationResult) -> frozenset[str]:
@@ -164,7 +182,4 @@ def is_improvement(before: VerificationResult, after: VerificationResult) -> boo
         return True
     if rank(after.status) < rank(before.status):
         return False
-    fixed, introduced = _diff_progress(before, after)
-    return bool(fixed) and not introduced and sum(_progress_counter(after).values()) < sum(
-        _progress_counter(before).values()
-    )
+    return _only_fixes(before, after)

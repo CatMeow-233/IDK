@@ -3,7 +3,7 @@ from __future__ import annotations
 from leanc.foundation.models import RepairRound, VerificationResult
 from leanc.foundation.status import Status, is_success
 from leanc.llm.inductive_prompts import by_feedback_priority, reason_code_text
-from leanc.pipeline.repair_progress import all_gates_pass
+from leanc.pipeline.repair_progress import all_gates_pass, gates_not_rechecked, stage_regressions
 from leanc.specs.model import INDUCTIVE_GATE
 
 MAX_PROOF_FEEDBACK_ITEMS = 3
@@ -41,15 +41,17 @@ def accepted_note(vr: VerificationResult) -> str:
     return "accepted (improvement; continuing)"
 
 
-def reverted_note(rr: RepairRound, vr: VerificationResult, regressions: list[str]) -> str:
-    note = (
-        f"reverted: {vr.status.value} is not an improvement over {rr.status_before.value}"
-        if rr.status_before
-        else "reverted"
-    )
-    if regressions:
-        note += " (gate regression: " + "; ".join(regressions) + ")"
-    return note
+def reverted_note(rr: RepairRound, before: VerificationResult, after: VerificationResult) -> str:
+    note = f"reverted: {after.status.value} is not an improvement over {before.status.value}"
+    if rr.fixed_failures or rr.introduced_failures:
+        note += f" (fixed {len(rr.fixed_failures)}, introduced {len(rr.introduced_failures)})"
+    for label, entries in (
+        ("gate regression", stage_regressions(before, after)),
+        ("not re-checked", gates_not_rechecked(before, after)),
+    ):
+        if entries:
+            note += f" ({label}: {'; '.join(entries)})"
+    return note + proof_feedback(after)
 
 
 def proof_feedback(vr: VerificationResult) -> str:

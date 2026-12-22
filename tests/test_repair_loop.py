@@ -77,6 +77,7 @@ def test_loop_rejects_cheats_reverts_regressions_and_accepts_real_fix(buggy_proj
     assert any(v.rule in ("PATH_NOT_EDITABLE", "PATCH_INVALID") for v in r[1].policy.violations)
     assert not r[2].policy.allowed and any(v.rule == "NO_CHANGE" for v in r[2].policy.violations)
     assert r[3].status_after is Status.COMPILE_ERROR and r[3].reverted
+    assert r[3].fixed_failures == [] and r[3].introduced_failures, "gates that did not run fixed nothing"
     assert r[4].status_after is Status.VERIFIED_BOUNDED and not r[4].reverted
     assert r[4].fixed_failures, "the fixed counterexample must be listed"
     assert len(provider.requests[4].history) == 4, "earlier rounds are passed to the provider"
