@@ -113,7 +113,7 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     assert "ALL inputs" in text and "partial correctness" in text and "Typed memory model" in text
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
     assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}
-    assert [i.argv[-1] for i in res.invocations if i.tool == "clang"] == ["-dumpmachine", "src/impl.c"]
+    assert [i.argv[-1] for i in res.invocations if i.tool == "clang"] == ["-dumpmachine", "src/impl.c", "src/impl.c"]
 
 
 def test_missing_loop_invariant_is_inconclusive_with_unproved_goals(tmp_path, needs_framac):

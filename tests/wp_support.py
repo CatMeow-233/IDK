@@ -64,7 +64,9 @@ def make_project(
 
 KEPT_UNIT_NAME = "impl.c0001.i"
 KEPT_PASS_SUFFIX = "0002.pp"
+KEPT_MACHDEP_DIR = "__fc_machdep0003.dir"
 HEADER_INCLUDE_FILE = "-header-include-file"
+DUMPED_MACRO_RE = re.compile(r"^#define .*", re.MULTILINE)
 ENTERED_NAME_RE = re.compile(r'^# \d+ "([^"]*)" 1', re.MULTILINE)
 
 
@@ -92,8 +94,10 @@ class FakeRun:
     def answer(self, argv, kw) -> ProcResult:
         if self.kept:
             unit = Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME)
-            unit.write_text(self.unit_text.format(unit=argv[-1]))
-            unit.with_name(KEPT_UNIT_NAME + KEPT_PASS_SUFFIX).write_text(self.unit_text.format(unit=argv[-1]))
+            unit.with_name(KEPT_MACHDEP_DIR).mkdir(exist_ok=True)
+            text = self.unit_text.format(unit=argv[-1])
+            unit.write_text(text)
+            unit.with_name(KEPT_UNIT_NAME + KEPT_PASS_SUFFIX).write_text(DUMPED_MACRO_RE.sub("", text))
         if self.goals is not NO_REPORT:
             Path(argv[argv.index("-wp-report-json") + 1]).write_text(json.dumps(self.goals))
         return _finished(argv, kw, stdout=self.console, exit_code=self.exit_code, timed_out=self.timed_out,
@@ -110,8 +114,9 @@ class FakeFramaC:
             return _finished(argv, kw, stdout=X86_64_TARGET.triple + "\n")
         if "-E" in argv:
             text = self.clang_text or f'# 1 "{argv[-1]}"\n'
-            entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
-            Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
+            if HEADER_INCLUDE_FILE in argv:
+                entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
+                Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
             return _finished(argv, kw, stdout=text)
         if PROPERTY_REPORT_FLAG in argv:
             return _finished(argv, kw, **self.property_report)

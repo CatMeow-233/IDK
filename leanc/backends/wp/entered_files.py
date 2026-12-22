@@ -19,6 +19,7 @@ __all__ = [
     "entered_files_problem",
     "frama_c_unit_files",
     "include_list_path",
+    "kept_machdep_directory",
     "kept_text",
     "reserved_name_problem",
     "without_machdep_directory",
@@ -61,6 +62,10 @@ def kept_text(path: Path) -> str:
 
 def without_machdep_directory(text: str, kept_dir: Path) -> str:
     return re.sub(re.escape(f"{kept_dir}/{MACHDEP_DIR_PREFIX}") + r"[^/\"]*", MACHDEP_DIR_PREFIX, text)
+
+
+def kept_machdep_directory(kept_dir: Path) -> Path | None:
+    return next(kept_dir.glob(MACHDEP_DIR_PREFIX + "*"), None)
 
 
 def frama_c_unit_files(ctx: BackendContext, kept_dir: Path) -> dict[str, Path]:
