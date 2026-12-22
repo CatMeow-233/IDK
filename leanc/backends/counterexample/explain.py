@@ -60,6 +60,10 @@ _UNWIND_CONSEQUENCE = (
     "requires a re-approved spec; it is not a defect of the code under test unless the loop "
     "should terminate sooner."
 )
+_REPEATED_ITERATIONS_NOTE = (
+    "In the trace, the last {count} iteration(s) of this loop wrote the same values as the iteration before them, so "
+    "they changed nothing for these inputs: check whether the loop makes progress before raising the bound."
+)
 _VACUITY_CONSEQUENCE = (
     "The harness assumptions (LEANC_ASSUME) or the code make this point "
     "unreachable, so every check after it holds vacuously and proves nothing. The harness or its "
@@ -124,7 +128,7 @@ def _explain_violation(failure: FailureReport, where: str) -> str:
     return " ".join(parts)
 
 
-def _explain_insufficient_unwind(failure: FailureReport, where: str, unwind: int | None) -> str:
+def _explain_insufficient_unwind(failure: FailureReport, where: str, unwind: int | None, repeated: int) -> str:
     unwound = "recursion" if property_class(failure.property_id, failure.description) == "recursion" else "loop"
     bound = f"the unwind bound {unwind}" if unwind is not None else "the unwind bound"
     parts = [
@@ -135,16 +139,20 @@ def _explain_insufficient_unwind(failure: FailureReport, where: str, unwind: int
     ]
     if failure.inputs:
         parts.append(f"For example: {_format_inputs(failure.inputs)}.")
+    if repeated:
+        parts.append(_REPEATED_ITERATIONS_NOTE.format(count=repeated))
     parts.append(_UNWIND_CONSEQUENCE)
     return " ".join(parts)
 
 
-def explain_counterexample(failure: FailureReport, *, unwind: int | None = None) -> str:
+def explain_counterexample(
+    failure: FailureReport, *, unwind: int | None = None, repeated_iterations: int = 0
+) -> str:
     where = f" at {failure.location.short()}" if failure.location else ""
     if failure.kind == "counterexample":
         return _explain_violation(failure, where)
     if failure.kind == "unwind":
-        return _explain_insufficient_unwind(failure, where, unwind)
+        return _explain_insufficient_unwind(failure, where, unwind, repeated_iterations)
     if failure.kind == "vacuity":
         return f"{failure.description}{where}. {_VACUITY_CONSEQUENCE}"
     rule = f" ({failure.property_id})" if failure.property_id else ""

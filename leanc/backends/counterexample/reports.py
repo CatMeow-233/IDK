@@ -63,6 +63,7 @@ def unwind_failure(
     unwind: int | None = None,
     harness: str | None = None,
     target_function: str | None = None,
+    repeated_iterations: int = 0,
 ) -> FailureReport:
     fields = as_dict(result)
     property_id = str(fields.get("property") or "unknown.unwind")
@@ -79,7 +80,7 @@ def unwind_failure(
         trace=summarize_trace(steps, max_steps=MAX_UNWIND_TRACE_STEPS) if steps else [],
         raw_ref=raw_ref,
     )
-    failure.explanation = explain_counterexample(failure, unwind=unwind)
+    failure.explanation = explain_counterexample(failure, unwind=unwind, repeated_iterations=repeated_iterations)
     return failure
 
 
