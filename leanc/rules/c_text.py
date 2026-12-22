@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import NamedTuple
 
 from leanc.lang.c_identifiers import C_KEYWORDS
 
 __all__ = [
-    "DIRECTIVE_LINE_RE",
     "FLOAT_CONSTANT",
     "LITERAL",
     "LITERAL_RE",
@@ -17,7 +16,6 @@ __all__ = [
     "LineSpan",
     "attribute_spans",
     "blanked",
-    "group_end",
     "has_uncertain_literal_ends",
     "is_directive",
     "lines_where",
@@ -32,7 +30,6 @@ FLOAT_CONSTANT = (
     r"|0[xX](?:[0-9a-fA-F]++\.?[0-9a-fA-F]*+|\.[0-9a-fA-F]++)[pP][+-]?\d++)"
 )
 WORD_RE = re.compile(r"(?<![\w$])[A-Za-z_]\w*(?![\w$])")
-DIRECTIVE_LINE_RE = re.compile(r"(^[^\S\n]*#[^\n]*)\n", re.MULTILINE)
 TRIGRAPH_START = "??"
 LINE_BREAK = "\n"
 DIRECTIVE_MARK = "#"
@@ -42,6 +39,8 @@ _ATTRIBUTE_HEAD_RE = re.compile(r"(?<![\w$])__attribute(?:__)?(?![\w$])")
 _GROUP_OPEN_RE = re.compile(r"\s*\(")
 _GROUP_TOKEN_RE = re.compile(rf"{LITERAL}|[()]|(?P<{UNREADABLE}>[\"'])")
 _DECLARATION_END_RE = re.compile(r"[;{}]")
+_TYPEDEF_RE = re.compile(r"\btypedef\b")
+_RECORD_HEAD_RE = re.compile(r"\b(?:struct|union)(?:\s+([A-Za-z_]\w*))?\s*$")
 _DECLARATION_TOKEN_RE = re.compile(r"[A-Za-z_]\w*|\S")
 _DECLARATOR_FOLLOWERS = frozenset({"(", "[", ",", "=", ":", "", "__attribute__", "__asm__"})
 _NOT_DECLARED = C_KEYWORDS | {"__attribute__", "__asm__", "__extension__", "__typeof", "__typeof__"}
@@ -55,6 +54,19 @@ class AttributeSpan(NamedTuple):
 class LineSpan(NamedTuple):
     start: int
     end: int
+
+
+class _Scope(NamedTuple):
+    tag: str | None
+    is_body: bool
+
+
+class _Declaration(NamedTuple):
+    text: str
+    scope: _Scope
+
+    def names_a_type(self) -> bool:
+        return self.scope.tag is not None or _TYPEDEF_RE.search(self.text) is not None
 
 
 def blanked(found: re.Match[str]) -> str:
@@ -96,7 +108,7 @@ def _touches(lines: list[LineSpan], start: int, end: int) -> bool:
     return index < len(lines) and lines[index].start < end
 
 
-def group_end(code: str, start: int) -> int | None:
+def _group_end(code: str, start: int) -> int | None:
     if _GROUP_OPEN_RE.match(code, start) is None:
         return None
     depth = 0
@@ -114,7 +126,7 @@ def attribute_spans(code: str, unreadable: list[LineSpan]) -> Iterator[Attribute
     for head in _ATTRIBUTE_HEAD_RE.finditer(code):
         if head.start() < covered:
             continue
-        end = group_end(code, head.end())
+        end = _group_end(code, head.end())
         if end is None or _touches(unreadable, head.start(), end):
             yield AttributeSpan(head, None)
             return
@@ -122,21 +134,59 @@ def attribute_spans(code: str, unreadable: list[LineSpan]) -> Iterator[Attribute
         covered = end
 
 
+def _without_attributes(code: str) -> str:
+    kept: list[str] = []
+    covered = 0
+    for head, end in attribute_spans(code, []):
+        if end is None:
+            break
+        kept += [code[covered : head.start()], " " * (end - head.start())]
+        covered = end
+    return "".join([*kept, code[covered:]])
+
+
 def _declared_names(declaration: str) -> Iterator[str]:
-    tokens = [*_DECLARATION_TOKEN_RE.findall(declaration), ""]
+    tokens = [*_DECLARATION_TOKEN_RE.findall(_without_attributes(declaration)), ""]
     depth = 0
     for index, token in enumerate(tokens[:-1]):
         depth += (token == "(") - (token == ")")
         points_to_a_function = tokens[max(0, index - 2) : index] == ["(", "*"]
         if points_to_a_function or (depth == 0 and tokens[index + 1] in _DECLARATOR_FOLLOWERS):
-            yield token
+            if token.isidentifier() and token not in _NOT_DECLARED:
+                yield token
+
+
+def _declarations(system_text: str) -> Iterator[_Declaration]:
+    scopes = [_Scope(tag=None, is_body=False)]
+    start = 0
+    for end in _DECLARATION_END_RE.finditer(system_text):
+        text = system_text[start : end.start()]
+        start = end.end()
+        yield _Declaration(text, scopes[-1])
+        if end.group() == "{":
+            record = _RECORD_HEAD_RE.search(text)
+            scopes.append(_Scope(record and record.group(1), is_body=record is None))
+        elif end.group() == "}" and len(scopes) > 1:
+            scopes.pop()
+
+
+def _listed_names(declarations: Iterable[_Declaration]) -> set[str]:
+    return {
+        name
+        for text, scope in declarations
+        for name in (_declared_names(text) if scope.tag is None else [scope.tag])
+    }
 
 
 def names_declared_with(system_text: str, uses_the_type: Callable[[str], bool]) -> frozenset[str]:
-    return frozenset(
-        name
-        for declaration in _DECLARATION_END_RE.split(DIRECTIVE_LINE_RE.sub(r"\1;", system_text))
-        if uses_the_type(declaration)
-        for name in _declared_names(declaration)
-        if name.isidentifier() and name not in _NOT_DECLARED
-    )
+    declarations = list(_declarations(system_text))
+    words = [frozenset(WORD_RE.findall(declaration.text)) for declaration in declarations]
+    names: set[str] = set()
+    types: set[str] = set()
+    found = [declaration for declaration in declarations if uses_the_type(declaration.text)]
+    while found:
+        names |= _listed_names(found)
+        new_types = _listed_names(filter(_Declaration.names_a_type, found)) - types
+        types |= new_types
+        found = [item for item, used in zip(declarations, words) if not (item.scope.is_body or used.isdisjoint(new_types))]
+    return frozenset(names)

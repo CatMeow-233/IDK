@@ -92,6 +92,10 @@ def reported(text: str) -> list[tuple[str, int]]:
     return [(site.message.split("'")[1], site.origin.line) for site in sites(HEADER_MARKER + text)]
 
 
+def reported_words(text: str) -> set[str]:
+    return {site.message.split("'")[1] for site in sites(text)}
+
+
 def editable_findings(text: str, gates: tuple[str, ...] = ("compile", "cbmc")) -> list[str]:
     found = c_source_violations(window_spec(gates), EDITABLE, text)
     return [item.message for item in found if item.rule == FRONT_END_WORD_RULE]
@@ -178,6 +182,39 @@ def test_a_name_a_system_header_declares_with_a_divergent_type_is_found_in_edita
     text = f'# 1 "{EDITABLE}"\n{SYSTEM_FLOATS}# 3 "{EDITABLE}" 2\nint a = sizeof(f32xsqrtf64(1.0));\n'
     [found] = [item for item in preprocessed_violations(EDITABLE, text) if item.rule == FRONT_END_WORD_RULE]
     assert found.line == 3 and "'f32xsqrtf64'" in found.message
+
+
+@pytest.mark.parametrize(
+    ("declared", "names"),
+    [
+        ("union w_wide { _Float64x d; struct { int e; } ieee; };\nunion w_plain { double d; int e; };\n", {"w_wide"}),
+        ("typedef struct { _Float64x d; int e; } w_untagged;\n", {"d"}),
+        ("struct w_outer { struct { _Float64x d; } inner; int e; };\n", {"d"}),
+        ("struct __attribute__((packed)) w_packed { _Float64x d; };\n", {"d"}),
+        ("typedef _Float64x w_type;\nextern w_type w_make(int);\nint w_count;\n", {"w_type", "w_make"}),
+        ("union w_wide { _Float64x d; };\nstruct w_outer { union w_wide v; };\nextern struct w_outer w_box;\n", {"w_wide", "w_outer", "w_box"}),
+        ("typedef union w_wide w_type;\nunion w_wide { _Float64x d; };\nint w_count;\n", {"w_wide", "w_type"}),
+        ("extern _Float64x w_make(int w_count);\nextern int e(int w_count, int d) { int pack = w_make(d); }\n", {"w_make"}),
+        (
+            "typedef _Float64x w_type;\nstatic inline w_type w_make(int d) { w_type e = pack(d); return (w_type) w_count(e); }\n",
+            {"w_type", "w_make"},
+        ),
+        ("static inline double e(int n) { _Float64x d = n; return d; }\nextern double w_count(double d);\n", {"d"}),
+        ("typedef _Float64x w_type;\nextern w_count __attribute__((__const__)) w_cast(w_type d) __attribute__((unused));\n", {"w_type", "w_cast"}),
+        ("static inline int w_g(void) { int e; { e = 1; } return e; }\nextern _Float64x w_after(int);\n", {"w_after"}),
+        ("} } int e; extern _Float64x w_after(int);\n", {"w_after"}),
+        ("#pragma pack(push)\nextern _Float64x w_after(int);\n#pragma pack(pop)\n", {"w_after"}),
+    ],
+    ids=[
+        "tagged_record", "untagged_record", "record_in_a_record", "record_with_an_attribute", "through_a_typedef",
+        "through_a_record", "typedef_before_the_record",
+        "names_beside_a_function", "names_in_a_body", "local_named_as_a_parameter", "type_before_an_attribute", "after_a_body", "open_body", "pragma_lines",
+    ],
+)
+def test_the_names_a_system_header_ties_to_a_divergent_type(declared, names):
+    words = {word: line for line, word in enumerate(sorted({*names, "w_plain", "d", "e", "pack", "w_count", "w_untagged"}), 1)}
+    text = f'{HEADER_MARKER}# 1 "{SYSTEM_HEADER}" 1 3 4\n{declared}# 1 "{HEADER}" 2\n' + "".join(f"{word};\n" for word in words)
+    assert reported_words(text) == names
 
 
 @pytest.mark.parametrize("name", IGNORED_ATTRIBUTES)

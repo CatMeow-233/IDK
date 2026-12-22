@@ -221,7 +221,7 @@ def _unit_text(preprocessed: str, in_project: Callable[[str], bool]) -> _UnitTex
         if name_reads_as_code or (marker is None and not in_system_header):
             project.append(line)
             origins.append(origin)
-        elif marker is None:
+        elif not is_directive(line):
             system.append(line)
     return _UnitText("\n".join(project), origins, "\n".join(system))
 
