@@ -70,7 +70,8 @@ UNOPTIMISED_IR_FLAGS = (
     STANDARD_OUTPUT,
 )
 INCOMPLETE_TYPE = "leanc_gcc_float_type"
-GCC_FLOAT_TYPES = f"typedef struct {INCOMPLETE_TYPE} _Float32, _Float64, _Float32x, _Float64x, _Float128;\n"
+GCC_FLOAT_TYPES = ("_Float32", "_Float64", "_Float32x", "_Float64x", "_Float128")
+GCC_FLOAT_DECLARATIONS = f"typedef struct {INCOMPLETE_TYPE} {', '.join(GCC_FLOAT_TYPES)};\n"
 IR_START = "; ModuleID = "
 _IR_FILE_NAME_RE = re.compile(r"^(?:; ModuleID = |source_filename = ).*$", re.MULTILINE)
 _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE = re.compile(
@@ -159,7 +160,7 @@ def _file_text(ctx: BackendContext) -> Callable[[str], str | None]:
 
 
 def _compilable_by_clang(gcc_text: str) -> str:
-    return GCC_FLOAT_TYPES + _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE.sub(lambda found: found[1] or "", gcc_text)
+    return GCC_FLOAT_DECLARATIONS + _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE.sub(lambda found: found[1] or "", gcc_text)
 
 
 def _unoptimised_ir(limits: Limits, run: ClangRun, label: str, argv: list[str]) -> str | None:
@@ -228,9 +229,10 @@ def project_text_agreement(
     outside = _macro_read_outside(ctx, project_file, clang_view, unit.checked_text)
     if difference is None and outside is None:
         return Agreement.SAME_TOKENS
+    names_gcc_type = any(token.text in GCC_FLOAT_TYPES for token in by_cbmc)
     if outside is not None:
         by_clang, by_cbmc = (project_tokens(text, str, directive_lines=False) for text in (clang_view, unit.checked_text))
-    hidden = _hides_code_from_ir(by_clang) or _hides_code_from_ir(by_cbmc)
+    hidden = names_gcc_type or _hides_code_from_ir(by_clang) or _hides_code_from_ir(by_cbmc)
     if not hidden and _compiles_to_the_same_ir(limits, unit, run):
         return Agreement.SAME_IR
     return _macro_problem(unit.source, outside) if difference is None else _text_problem(unit.source, difference)

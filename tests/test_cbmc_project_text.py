@@ -121,6 +121,11 @@ OTHER_PROGRAMS = {
         [],
     ),
     "type only gcc has": (FLOAT_TYPE, "sizeof(w_real) == 8 ? 3 : 9", []),
+    "selection on a type only gcc has": (
+        _branch("defined(__clang__)", "#define W_SAME 0", "#define W_SAME __builtin_types_compatible_p(_Float32x, float)"),
+        "W_SAME ? 9 : 3",
+        [],
+    ),
     "type only gcc has completed": (f"struct {INCOMPLETE_TYPE} {{ double real; }};\n{FLOAT_TYPE}", "sizeof(w_real) == 8 ? 3 : 9", []),
     "glibc attribute in a string": (
         _branch("defined(__clang__)", '#define W_TAG ""', '#define W_TAG "__attribute__ ((__malloc__ (free, 1)))"'),
