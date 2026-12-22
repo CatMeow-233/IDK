@@ -17,7 +17,6 @@ REFERENCE = "DeclRefExpr"
 STRING = "StringLiteral"
 ATTRIBUTE_SUFFIX = "Attr"
 CASTS = frozenset({"ImplicitCastExpr", "CStyleCastExpr"})
-BINARY = "BinaryOperator"
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 SUBSCRIPT = "ArraySubscriptExpr"
 PARENTHESES = "ParenExpr"
@@ -25,7 +24,6 @@ SAME_OBJECT_KINDS = CASTS | {PARENTHESES, COMPOUND_ASSIGNMENT}
 ASSIGN = "="
 COMMA = ","
 SHIFT_ASSIGNMENTS = frozenset({"<<=", ">>="})
-POINTER_MARK = "*"
 VOLATILE = "volatile"
 INT_BITS = 32
 NOT_A_BIT_FIELD = 1 << INT_BITS
@@ -210,10 +208,6 @@ def _uses_of(name: str, text: str) -> list[int]:
     return [use.start() for use in re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", text)]
 
 
-def _is_pointer(spelled: str) -> bool:
-    return POINTER_MARK in spelled
-
-
 def _underlying(values: list[int], packed: bool) -> _Integer | None:
     low, high = min(values), max(values)
     for bits in SIGNED_NAMES if packed else (INT_BITS,):
@@ -322,18 +316,14 @@ class _Operands:
                 self.converted(node, children[0])
             elif kind == COMPOUND_ASSIGNMENT:
                 self.assigned(node, *children)
-            elif kind == SUBSCRIPT or (kind == BINARY and _is_pointer(_spelled(node.get("type")))):
-                for child in children:
-                    self.indexed(child)
+            elif kind == SUBSCRIPT:
+                self.indexed(children)
 
     def constant_or_text(self, node: dict) -> None:
         if node["kind"] == REFERENCE:
             if node["referencedDecl"]["id"] not in self.enums.retyped:
                 return
-            kind = self.enums.of(node)
-            if kind is None:
-                raise EnumOperandError(f"clang gives an enumerator the type {_spelled(node.get('type'))}")
-            self.cast(node, kind)
+            self.cast(node, INTEGERS[_spelled(node.get("type"))])
         self.shown.append((_offset(node, "begin"), _end(node)))
 
     def constant_not_shown(self) -> str | None:
@@ -353,19 +343,17 @@ class _Operands:
         if not still_an_enum and not narrow_bit_field:
             self.cast(operand, source)
 
-    def indexed(self, operand: dict) -> None:
-        kind = self.enums.of(operand)
-        if kind is not None and kind.enum:
-            self.cast(operand, kind)
+    def indexed(self, operands: list[dict]) -> None:
+        for operand in operands:
+            kind = self.enums.of(operand)
+            if kind is not None and kind.enum:
+                self.cast(operand, kind)
 
     def assigned(self, node: dict, target: dict, amount: dict) -> None:
         kind, computed = self.enums.of(target), self.enums.integer(_spelled(node.get("computeLHSType")))
-        if kind is None or not kind.enum:
-            if _is_pointer(_spelled(target.get("type"))):
-                self.indexed(amount)
-        elif kind.bits == INT_BITS and computed == INT:
+        if kind is None or not kind.enum or (kind.bits == INT_BITS and computed == INT):
             return
-        elif kind.bits == INT_BITS and computed == UNSIGNED_INT and node.get("opcode") not in SHIFT_ASSIGNMENTS:
+        if kind.bits == INT_BITS and computed == UNSIGNED_INT and node.get("opcode") not in SHIFT_ASSIGNMENTS:
             self.cast(amount, computed)
         elif computed is None or self.bit_width(target) >= INT_BITS:
             volatile = f"{VOLATILE} " if VOLATILE in target["type"]["qualType"].split() else ""

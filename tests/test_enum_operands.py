@@ -47,7 +47,7 @@ FORMS = [
     Form("r.k - 1 < 0", False), Form("(long)r.k", False), Form("(r.k += 3, r.k + 0L)", False), Form("((r.k) &= 2L, r.k)", False),
     Form("(r.k /= 2L, r.k + 0L)", False), Form("(r.k %= 3u, r.k)", False), Form("(r.k >>= 1, r.k)", False),
     Form("(r.w /= 2, r.w + 0L)"), Form("(r.w %= 3u, r.w + 0L)", False), Form("(r.w += b, r.w + 0L)", False), Form("(r.w += p, r.w + 0L)"),
-    Form("(v >>= 1, v)"), Form("(v %= 3, v)"), Form("(a *= 0.5, a)"),
+    Form("(v >>= 1, v)"), Form("(v %= 3, v)"), Form("(a *= 0.5, a)"), Form("(r.c >>= 1, r.c)"),
     Form("({ __typeof__(a) k = a & 3; const int *c = table + 4; c -= k; c += k; *(c - k); })", False),
     Form("({ __typeof__(a) k = a & 1; const int (*c)[2] = pairs; c += k; (*c)[1] + (*(pairs + k))[0]; })", False),
     Form("({ const int *c = table; c += (a & 1) + 1; *c; })", False), Form("(a |= 4, a == 4)", False),
@@ -183,9 +183,11 @@ def test_code_that_still_reads_the_sign_of_an_enum_type_is_an_error(tmp_path, fu
     assert SIGN_STILL_READ in _problem(tmp_path, f"enum u {{ A, B }};\n{function}\n")
 
 
-@pytest.mark.parametrize("tag", ["u", "u$"])
-def test_an_enum_type_wider_than_int_is_an_error(tmp_path, tag):
-    summary = _problem(tmp_path, f"enum {tag} {{ A, B = 0x100000000 }};\nint f(enum {tag} a) {{ return a == B; }}\n")
+@pytest.mark.parametrize(
+    "tag, use", [("u", "int f(enum u a) { return a == B; }"), ("u$", "int f(enum u$ a) { return a == B; }"), ("u", "enum { C = ((enum u)0 - 1 > 0) ? 9 : 2 };")]
+)
+def test_an_enum_type_wider_than_int_is_an_error(tmp_path, tag, use):
+    summary = _problem(tmp_path, f"enum {tag} {{ A, B = 0x100000000 }};\n{use}\n")
     assert f"the enum {tag} has an enumerator that fits neither int nor unsigned int" in summary
 
 

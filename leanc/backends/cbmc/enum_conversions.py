@@ -119,8 +119,6 @@ def enum_operands_converted(
     ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
 ) -> str | ToolProblem:
     unit = _Unit(ctx, limits, source, directory, run)
-    if not ctx.tools.clang:
-        return unit.problem("clang is not available")
     requested = [SHORT_ENUM_FLAGS[entry] for entry in ctx.spec.compile.flags if entry in SHORT_ENUM_FLAGS]
     if requested and requested[-1]:
         return unit.problem(SHORT_ENUMS_PROBLEM)
