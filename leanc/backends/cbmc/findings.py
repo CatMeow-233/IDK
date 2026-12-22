@@ -94,9 +94,7 @@ def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: Cbm
     unwind = spec.verification.unwind
     reports = []
     for result in tally.unwinding_failed:
-        location = location_from_cbmc(result.get("sourceLocation"))
-        in_editable_code = location is not None and location.file in spec.sources.editable
-        repeated = repeated_iterations(result) if in_editable_code else 0
+        repeated = 0 if gate.unmodelled_functions() else repeated_iterations(result, spec.sources.editable)
         failure = unwind_failure(
             result,
             raw_ref=verify_run.raw_ref,

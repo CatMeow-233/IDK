@@ -1,7 +1,9 @@
-#include <stdlib.h>
 #include <string.h>
 
-unsigned nondet_unsigned(void);
+unsigned device_status(void);
+unsigned device_flags(void);
+void read_frame(char *frame);
+void read_bytes(char *bytes, size_t length);
 
 void stuck_while(unsigned n)
 {
@@ -44,6 +46,27 @@ void stuck_call(unsigned n)
 void stuck_empty(unsigned n)
 {
     while (n > 3) {
+    }
+}
+
+void stuck_nested(unsigned n)
+{
+    unsigned x = 0;
+    while (x < n) {
+        for (unsigned i = 0; i < 2; i++) {
+        }
+        x = x / 2;
+    }
+}
+
+void stuck_recursive(unsigned depth, unsigned n)
+{
+    unsigned x = 0;
+    while (x < n) {
+        if (depth > 0) {
+            stuck_recursive(depth - 1, depth);
+        }
+        x = depth > 0 ? 0 : n;
     }
 }
 
@@ -91,29 +114,34 @@ void toggling(unsigned n)
     }
 }
 
-void fresh_input(unsigned n)
+void polling_status(void)
 {
-    while (nondet_unsigned() < n) {
+    unsigned status;
+    do {
+        status = device_status();
+    } while (status == 0);
+}
+
+void polling_flags(void)
+{
+    unsigned flags = 0;
+    while ((flags & 1u) == 0) {
+        flags = device_flags();
     }
 }
 
-int main(void)
+void polling_frame(void)
 {
-    char text[9] = "abcdefgh";
-    size_t length = nondet_unsigned();
-    __CPROVER_assume(length >= 4 && length <= 8);
-    switch (nondet_unsigned()) {
-    case 0: stuck_while(50); break;
-    case 1: stuck_do(50); break;
-    case 2: stuck_for(50); break;
-    case 3: stuck_call(50); break;
-    case 4: stuck_empty(50); break;
-    case 5: moving_while(50); break;
-    case 6: moving_static(50); break;
-    case 7: moving_shadowed(50); break;
-    case 8: moving_through_memmove(text, length); break;
-    case 9: toggling(50); break;
-    default: fresh_input(50); break;
-    }
-    return 0;
+    char frame[4];
+    do {
+        read_frame(frame);
+    } while (frame[0] == 0);
+}
+
+void polling_bytes(void)
+{
+    char bytes[4];
+    do {
+        read_bytes(bytes, sizeof bytes);
+    } while (bytes[0] == 0);
 }

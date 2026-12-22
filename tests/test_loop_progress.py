@@ -16,11 +16,13 @@ from leanc.pipeline.repair_loop import STALLED_LOOP_NOTE, repair_loop
 from leanc.specs.loader import load_spec
 from leanc.toolchain.tools import find_cbmc
 
-LOOPS = "loops_with_and_without_progress.c"
+LOOPS, STUBS = "loops_with_and_without_progress.c", "loops_with_and_without_progress_harness.c"
 UNWIND = 5
 CHANGED_NOTHING = "changed nothing"
 LOOP_UNWIND_SPEC = Path(__file__).resolve().parent.parent / "examples" / "loop_unwind" / "spec.yaml"
-LOOP_LINE = {"file": "src/a.c", "function": "f", "line": "3"}
+EDITABLE = "src/a.c"
+LOOP_LINE = {"file": EDITABLE, "function": "f", "line": "3"}
+CALL, RETURN = ({"stepType": kind, "function": {"identifier": "f"}} for kind in ("function-call", "function-return"))
 
 
 @pytest.fixture(scope="module")
@@ -29,8 +31,9 @@ def failed_loops(tmp_path_factory) -> dict[str, dict]:
         pytest.skip("cbmc not installed")
     work = tmp_path_factory.mktemp("loops")
     shutil.copyfile(FIX / "src" / LOOPS, work / LOOPS)
+    shutil.copyfile(FIX / "harness" / STUBS, work / STUBS)
     bounds = ["--unwind", str(UNWIND), "--unwinding-assertions", "--no-self-loops-to-assumptions"]
-    shown = run_tool([find_cbmc(), LOOPS, *bounds, "--trace", "--json-ui"], work)
+    shown = run_tool([find_cbmc(), LOOPS, STUBS, *bounds, "--trace", "--json-ui"], work)
     results = next(entry["result"] for entry in json.loads(shown.stdout) if "result" in entry)
     return {
         result["property"].partition(".")[0]: result
@@ -39,17 +42,23 @@ def failed_loops(tmp_path_factory) -> dict[str, dict]:
     }
 
 
-@pytest.mark.parametrize("name", ["stuck_while", "stuck_do", "stuck_for", "stuck_call", "stuck_empty"])
-def test_a_loop_that_writes_the_same_values_again_is_counted(failed_loops, name):
-    assert UNWIND - 3 <= repeated_iterations(failed_loops[name]) < UNWIND
-
-
 @pytest.mark.parametrize(
     "name",
-    ["moving_while", "moving_static", "moving_shadowed", "moving_through_memmove", "toggling", "fresh_input"],
+    ["stuck_while", "stuck_do", "stuck_for", "stuck_call", "stuck_empty", "stuck_nested", "stuck_recursive"],
 )
-def test_a_loop_that_changes_something_or_reads_new_input_is_not_counted(failed_loops, name):
-    assert repeated_iterations(failed_loops[name]) == 0
+def test_a_loop_that_writes_the_same_values_again_is_counted(failed_loops, name):
+    assert UNWIND - 3 <= repeated_iterations(failed_loops[name], {LOOPS}) < UNWIND
+
+
+@pytest.mark.parametrize("name", ["moving_while", "moving_static", "moving_shadowed", "moving_through_memmove", "toggling"])
+def test_a_loop_that_changes_something_is_not_counted(failed_loops, name):
+    assert repeated_iterations(failed_loops[name], {LOOPS}) == 0
+
+
+@pytest.mark.parametrize("name", ["polling_status", "polling_flags", "polling_frame", "polling_bytes"])
+def test_a_loop_that_asks_a_harness_stub_for_new_input_is_not_counted(failed_loops, name):
+    assert repeated_iterations(failed_loops[name], {LOOPS}) == 0
+    assert repeated_iterations(failed_loops[name], {LOOPS, STUBS}) > 0
 
 
 def _write(value: object, name: str = "x") -> dict:
@@ -63,20 +72,31 @@ def _result(*iterations: list[dict], before: tuple[dict, ...] = ()) -> dict:
     return {"property": "f.unwind.0", "sourceLocation": LOOP_LINE, "trace": [*before, *steps, failure]}
 
 
+def _repeated(*iterations: list[dict], before: tuple[dict, ...] = ()) -> int:
+    return repeated_iterations(_result(*iterations, before=before), {EDITABLE})
+
+
 def test_only_the_last_iterations_of_the_failing_call_count():
     one, two = [_write({"data": "1"})], [_write({"data": "2"})]
-    call = {"stepType": "function-call", "function": {"identifier": "f"}}
     earlier_call = tuple(_result(one, one, one)["trace"][:-1])
-    assert repeated_iterations(_result(two, one, one, one)) == 2
-    assert repeated_iterations(_result(one, one, two)) == 0
-    assert repeated_iterations(_result(one)) == 0
-    assert repeated_iterations(_result(one, before=(call, *earlier_call, call))) == 0
+    assert _repeated(two, one, one, one) == 2
+    assert _repeated(one, one, two) == 0
+    assert _repeated(one) == 0
+    assert _repeated(one, before=(CALL, *earlier_call, RETURN, CALL)) == 0
+    assert _repeated(one, one, before=(RETURN,)) == 1
 
 
 def test_a_value_the_trace_does_not_show_is_never_called_unchanged():
     hidden = [_write({"elements": [{"index": 0, "value": {"name": "unknown"}}]})]
-    assert repeated_iterations(_result(hidden, hidden, hidden)) == 0
-    assert repeated_iterations({}) == repeated_iterations(None) == repeated_iterations({"trace": [1, "x"]}) == 0
+    assert _repeated(hidden, hidden, hidden) == 0
+    assert all(repeated_iterations(result, {EDITABLE}) == 0 for result in ({}, None, {"trace": [1, "x"]}))
+
+
+def test_a_step_without_a_place_is_compared_and_one_outside_the_editable_files_is_not():
+    unplaced = [{"stepType": "assignment", "lhs": "x", "value": {"data": "1"}}]
+    outside = [{**unplaced[0], "sourceLocation": {**LOOP_LINE, "file": "harness/h.c"}}]
+    assert _repeated(unplaced, unplaced) == 1
+    assert _repeated(outside, outside) == 0
 
 
 def test_the_gate_points_at_the_code_and_keeps_its_verdict(tmp_path, needs_cbmc):
@@ -98,6 +118,16 @@ def test_a_loop_of_the_harness_gets_the_bound_message_only(tmp_path, needs_cbmc)
     )
     result = run_cbmc(ctx)
     assert result.details["unwind_failures"][0]["property"] == "main.unwind.0", result.summary
+    assert CHANGED_NOTHING not in result.summary + result.failures[0].explanation
+
+
+def test_a_loop_that_may_read_from_a_function_without_a_body_gets_the_bound_message_only(tmp_path, needs_cbmc):
+    ctx = make_cbmc_project(
+        tmp_path, src="count_zeros_waits_for_device", harness="count_zeros_harness", function="count_zeros", unwind=10
+    )
+    result = run_cbmc(ctx)
+    assert result.details["bodiless_functions"]["unmodelled"] == ["device_status"], result.summary
+    assert result.details["unwind_failures"][0]["property"] == "count_zeros.unwind.0"
     assert CHANGED_NOTHING not in result.summary + result.failures[0].explanation
 
 
