@@ -48,6 +48,7 @@ OTHER_TEXT = '# 0 "{unit}"\nint other;\n'
 
 STEP_LIMIT_FLAG = "-wp-steps"
 STARVED_PROOF_RUNS = {"alt-ergo": (6, 1_000), "cvc5": (6, 20_000), "z3": (7, 200_000)}
+LOOP_STEPS_BEYOND_THE_CPU_LIMIT = 30_000_000
 Z3_NEEDS_44_MILLION_STEPS = {"values": 9, "holes": 8, "ordered": 3}
 
 
@@ -122,8 +123,10 @@ def test_a_failure_of_a_goal_the_repeated_run_does_not_judge_changes_nothing(fak
         fake_run({}),
         fake_run({DEAD_CODE_GOAL: "unknown"}),
         fake_run({SMOKE_GOAL: "unknown", DEAD_CODE_GOAL: "unknown"}),
+        fake_run({}, proof_goals=[*PROOF_GOALS, fake_goal(SMOKE_GOAL)]),
     ],
-    ids=["goal missing", "goal added", "smoke test missing", "smoke test replaced", "smoke test added"],
+    ids=["goal missing", "goal added", "smoke test missing", "smoke test replaced", "smoke test added",
+         "smoke test reported as a proof goal"],
 )
 def test_a_repeated_run_that_covers_other_goals_is_error(fake_framac, repeated):
     res = _verify(fake_framac, repeated)
@@ -223,7 +226,7 @@ def _cpu_seconds_of_children() -> float:
 
 def test_a_prover_that_used_its_cpu_time_gives_no_answer(tmp_path):
     before = _cpu_seconds_of_children()
-    ran = _run_limited(tmp_path, "while :; do :; done")
+    ran = _run_limited(tmp_path, f"i=0; while [ $i -lt {LOOP_STEPS_BEYOND_THE_CPU_LIMIT} ]; do i=$((i+1)); done")
     assert (ran.returncode, ran.stdout) == (0, "Timeout\nunknown\n")
     assert _cpu_seconds_of_children() - before > SMOKE_TEST_CPU_LIMIT_S - 1
 
