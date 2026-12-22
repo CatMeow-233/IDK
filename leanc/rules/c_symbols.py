@@ -41,7 +41,6 @@ __all__ = [
     "check_object_symbols",
     "header_called",
     "library_reasons",
-    "native_definition_candidates",
     "protected_interface",
     "unit_interface",
 ]
@@ -85,6 +84,7 @@ class SymbolInterface:
     header_declared: frozenset[str] = frozenset()
     declared_in: Mapping[str, str] = field(default_factory=dict)
     native_definitions: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    native_replaceable: Mapping[str, frozenset[str]] = field(default_factory=dict)
     inline_file_local_use: Mapping[str, str] = field(default_factory=dict)
 
 
@@ -157,14 +157,6 @@ def _implementation_name(name: str, library: Mapping[str, str]) -> bool:
     return library.get(name, LibraryReason.RESERVED.value) == LibraryReason.RESERVED.value
 
 
-def native_definition_candidates(
-    interface: ProtectedInterface, header_called_names: frozenset[str], target: str
-) -> frozenset[str]:
-    reached = interface.header_declared | header_called_names
-    implementation = {name for name in reached if _implementation_name(name, interface.library)}
-    return frozenset((interface.project_api | implementation) - {target})
-
-
 def _header_use(reference: Reference, declared_in_editable_text: bool) -> bool:
     if reference.origin is not CodeOrigin.PROTECTED_HEADER:
         return False
@@ -184,7 +176,10 @@ def header_called(facts: UnitAstFacts) -> frozenset[str]:
 
 
 def unit_interface(
-    interface: ProtectedInterface, facts: UnitAstFacts, native_definitions: Mapping[str, frozenset[str]] | None = None
+    interface: ProtectedInterface,
+    facts: UnitAstFacts,
+    native_definitions: Mapping[str, frozenset[str]],
+    native_replaceable: Mapping[str, frozenset[str]],
 ) -> SymbolInterface:
     return SymbolInterface(
         interface.project_api,
@@ -192,7 +187,8 @@ def unit_interface(
         header_called(facts),
         interface.header_declared,
         interface.declared_in,
-        dict(native_definitions or {}),
+        native_definitions,
+        native_replaceable,
         facts.inline_file_local_use,
     )
 
@@ -261,6 +257,18 @@ def _import_problem(
                    f"or static inline helper; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
 
 
+def _replaced_driver_definition(name: str, target: str, interface: SymbolInterface) -> Problem | None:
+    drivers = sorted(driver for driver, replaceable in interface.native_replaceable.items() if name in replaceable)
+    if not drivers:
+        return None
+    editable_fix = "cannot fix it;" if name == target else "can remove the definition; otherwise"
+    return Problem("SYMBOL_OVERRIDE", (f"defines external symbol '{name}', which {' and '.join(drivers)} defines as a weak "
+                   "or common symbol: the linker takes the editable definition instead of the approved one, so the driver "
+                   f"could compare the editable code with itself. An edit of the editable files {editable_fix} "
+                   f"{PROTECTED_CHANGE}: remove the weak or common definition from the driver, or rename it there (an "
+                   "object of a header that both files include can be declared extern in the header)"))
+
+
 def _header_inline_problem(name: str, interface: SymbolInterface) -> Problem | None:
     used = interface.inline_file_local_use.get(name)
     if used is None:
@@ -282,9 +290,9 @@ def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolI
         return Problem("SYMBOL_OVERRIDE", f"defines external symbol {name}: {why}")
     if interface is None:
         return None
-    borrowed = _header_inline_problem(name, interface)
-    if borrowed is not None:
-        return borrowed
+    bound_elsewhere = _replaced_driver_definition(name, target, interface) or _header_inline_problem(name, interface)
+    if bound_elsewhere is not None:
+        return bound_elsewhere
     if name == target and name in interface.library:
         return Problem("SYMBOL_OVERRIDE", (f"defines the target '{name}', which is a library name "
                        f"({interface.library[name]}): trusted code (the harness, CBMC's library models, the inline "

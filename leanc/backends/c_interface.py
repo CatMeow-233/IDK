@@ -14,6 +14,7 @@ from leanc.backends.native_definitions import (
     NATIVE_COMPILE,
     NATIVE_SYMBOLS,
     READABLE_OBJECT_FORMATS,
+    DriverSymbols,
     NativeProgram,
     driver_label,
     driver_symbols,
@@ -38,8 +39,6 @@ from leanc.lang.clang_ast import (
 from leanc.rules.c_symbols import (
     ProtectedInterface,
     SymbolInterface,
-    header_called,
-    native_definition_candidates,
     protected_interface,
     unit_interface,
 )
@@ -87,15 +86,11 @@ NO_COMPILER = "clang not found: cannot collect the protected-header interface fa
 TRUSTED_FILE_PURPOSE = "Lean C reads the declarations of the system headers it includes as library names"
 NM_NAME = "nm"
 NATIVE_PURPOSE = (
-    "Lean C reads which header-declared names it defines, because the native program takes every name the editable "
-    "code imports and the project does not define from a system library"
+    "Lean C reads which names it defines, because the native program takes every name the editable code imports and the "
+    "project does not define from a system library, and an editable definition replaces a weak or common one"
 )
 NO_NM = f"nm / llvm-nm not found: cannot read the names a native driver defines ({NATIVE_PURPOSE})"
 NO_NATIVE_PROGRAM = "the spec has no native program (no tests.driver, no lean.vectors.driver)"
-NO_NATIVE_CANDIDATE = (
-    "no protected header declares a project or reserved name other than the target, and protected-header code calls "
-    "no reserved name"
-)
 
 
 class TrustedFile(Enum):
@@ -166,7 +161,7 @@ class InterfaceCollection:
     unit_gnu_system: dict[str, frozenset[str]] = field(default_factory=dict)
     gnu_builtins: frozenset[str] | None = None
     expected_trusted: tuple[TrustedFile, ...] = ()
-    native: dict[str, frozenset[str]] | None = None
+    native: dict[str, DriverSymbols] | None = None
     invocations: list[ToolInvocation] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     timeouts: list[str] = field(default_factory=list)
@@ -209,7 +204,13 @@ class InterfaceCollection:
         interface = self.interface()
         if interface is None:
             return None
-        return unit_interface(interface, self.units[rel], self.native)
+        native = self.native or {}
+        return unit_interface(
+            interface,
+            self.units[rel],
+            {label: symbols.defined for label, symbols in native.items()},
+            {label: symbols.replaceable for label, symbols in native.items()},
+        )
 
 
 def _trusted_files(ctx: BackendContext) -> dict[TrustedFile, str]:
@@ -452,32 +453,29 @@ class _Collector:
             self.unreadable(BUILTIN_PROBE, label, error)
 
     def native_definitions(self) -> None:
-        protected = self.result.protected()
-        if protected is None:
+        if not self.result.facts_complete:
             return
         drivers = native_drivers(self.ctx.spec)
-        called = frozenset().union(*(header_called(facts) for facts in self.result.units.values()))
-        candidates = native_definition_candidates(protected, called, self.ctx.spec.target.function)
         details: dict[str, Any] = {"drivers": {driver_label(rel, programs): rel for rel, programs in drivers.items()}}
         self.result.details["native_definitions"] = details
-        if not drivers or not candidates:
-            details["collected"] = NO_NATIVE_PROGRAM if not drivers else NO_NATIVE_CANDIDATE
+        if not drivers:
+            details["collected"] = NO_NATIVE_PROGRAM
             self.result.native = {}
             return
         nm = first_tool(NM_CANDIDATES, find_tool)
         if nm is None:
             self.result.problems.append(f"{INTERFACE_STEP} facts: {NO_NM}")
             return
-        native: dict[str, frozenset[str]] = {}
+        native: dict[str, DriverSymbols] = {}
         for rel, programs in drivers.items():
-            defined = self.driver_definitions(nm, rel, programs)
-            if defined is None:
+            symbols = self.driver_definitions(nm, rel, programs)
+            if symbols is None:
                 return
-            native[driver_label(rel, programs)] = defined
-        details["collected"] = {label: len(names) for label, names in native.items()}
+            native[driver_label(rel, programs)] = symbols
+        details["collected"] = {label: len(symbols.defined) for label, symbols in native.items()}
         self.result.native = native
 
-    def driver_definitions(self, nm: str, rel: str, programs: tuple[NativeProgram, ...]) -> frozenset[str] | None:
+    def driver_definitions(self, nm: str, rel: str, programs: tuple[NativeProgram, ...]) -> DriverSymbols | None:
         label = driver_label(rel, programs)
         if not (self.snapshot / rel).is_file():
             self.result.problems.append(f"{INTERFACE_STEP} facts: {label} is missing from the snapshot ({NATIVE_PURPOSE})")
@@ -496,8 +494,7 @@ class _Collector:
         driver.symbols = driver_symbols(listing, fmt)
         if driver.symbols is None:
             self.result.problems.append(f"{INTERFACE_STEP} facts: {NATIVE_SYMBOLS} of {label} printed lines Lean C cannot read")
-            return None
-        return driver.symbols.defined
+        return driver.symbols
 
     def summarize(self) -> None:
         interface = self.result.interface()
