@@ -19,6 +19,7 @@ HARNESS_HEAD = (
     '#include <assert.h>\n#include <stddef.h>\n#include "leanc.h"\n#include "w.h"\n'
     "float nondet_float(void);\nunsigned short nondet_ushort(void);\nint main(void)\n{\n"
 )
+NESTED_HEADER = "include/lanes.h"
 HARNESS_TAIL = '    LEANC_REACH("called");\n    return 0;\n}\n'
 SLOW_COMPILER = '#!/bin/sh\nsleep 1.1\nexec "{real}" "$@"\n'
 STALLED_COMPILER = "#!/bin/sh\nexec sleep 60\n"
@@ -31,16 +32,21 @@ class Program:
     body: str
     checks: str = ""
     declarations: str = ""
+    more_units: tuple[tuple[str, str], ...] = ()
+    nested_header: str = ""
 
     def context(self, tmp_path, flags):
         header = f"#ifndef W_H\n#define W_H\n#include <stddef.h>\n#include <stdint.h>\n{self.declarations}{self.signature};\n#endif\n"
-        return layout_project(
+        ctx = layout_project(
             tmp_path,
             source=f'#include "w.h"\n{self.signature}\n{{\n{self.body}}}\n',
             header=header,
             harness=HARNESS_HEAD + self.checks + HARNESS_TAIL,
             flags=tuple(flags),
+            more_sources=self.more_units,
         )
+        (ctx.snapshot_dir / NESTED_HEADER).write_text(self.nested_header)
+        return ctx
 
 
 DIFFERENCE_OF_SQUARES = Program(
@@ -62,7 +68,8 @@ LOCAL_ENUM = Program(
     "    enum code { CODE_A, CODE_B, CODE_C };\n    enum code code = (enum code)raw;\n    return code > CODE_C ? -1 : (int)code;\n",
 )
 FAST_INTEGER = Program("unsigned long scale(uint_fast16_t sample)", "    return (uint_fast16_t)(sample * 100u);\n")
-SQUARE_ROOT = Program("double root(double x)", "    return __builtin_sqrt(x);\n")
+BUILTIN_SQUARE_ROOT = Program("double root(double x)", "    return __builtin_sqrt(x);\n")
+LIBRARY_SQUARE_ROOT = Program("double root(double x)", "    return sqrt(x);\n", declarations="#include <math.h>\n")
 LANES_CHOSEN_BY = "#if {condition}\n#define LANES 8u\n#else\n#define LANES 4u\n#endif\n"
 LANE_BODY = "    unsigned char marks[4] = {0, 0, 0, 0};\n    marks[n % LANES] = 1;\n    return (unsigned)marks[0] + marks[1] + marks[2] + marks[3];\n"
 
@@ -70,6 +77,10 @@ LANE_BODY = "    unsigned char marks[4] = {0, 0, 0, 0};\n    marks[n % LANES] = 
 def _lanes(condition: str) -> Program:
     declarations = LANES_CHOSEN_BY.format(condition=condition)
     return Program("unsigned lanes(unsigned n)", LANE_BODY, "    assert(lanes(nondet_uint()) == 1u);\n", declarations)
+
+
+def _contracted_by(pragma: str) -> Program:
+    return dataclasses.replace(DIFFERENCE_OF_SQUARES, declarations=f"#pragma {pragma}\n")
 
 
 INLINED_CONSTANT = Program(
@@ -82,6 +93,9 @@ INLINED_OBJECT_SIZE = Program(
     "int pick(void)",
     "    char cells[4] = {0};\n    return sized(cells);\n",
     declarations="static inline int sized(const char *p)\n{\n    return __builtin_object_size(p, 0) == 4;\n}\n",
+)
+INLINED_DYNAMIC_OBJECT_SIZE = dataclasses.replace(
+    INLINED_OBJECT_SIZE, declarations=INLINED_OBJECT_SIZE.declarations.replace("_object_size", "_dynamic_object_size")
 )
 FILE_NAME = Program("unsigned long pick(void)", "    return sizeof name;\n", declarations="static const char name[] = __FILE__;\n")
 CLAMP = Program(
@@ -96,6 +110,22 @@ UNROLLED = Program(
     "int clamp(int v)", "    while (v > 100) {\n        v = v - 1000 > 100 ? v - 1000 : 100;\n    }\n    return v;\n"
 )
 
+VECTORISED = Program(
+    "unsigned total(const unsigned *cells)",
+    "    unsigned sum = 0;\n    for (int i = 0; i < 1024; i++) {\n        sum += cells[i];\n    }\n    return sum;\n",
+    declarations="#include <stdlib.h>\n#include <string.h>\n",
+)
+SYSTEM_HEADER_CODE = dataclasses.replace(
+    CLAMP,
+    declarations='#pragma GCC system_header\n#include "lanes.h"\n',
+    nested_header=LANES_CHOSEN_BY.format(condition="defined(__OPTIMIZE__)") + "static const unsigned lanes = LANES;\n",
+)
+SECOND_UNIT = dataclasses.replace(
+    CLAMP, more_units=(("src/second.c", "#ifdef __AVX2__\nint lanes = 8;\n#else\nint lanes = 4;\n#endif\n"),)
+)
+LAST_LINES = dataclasses.replace(
+    CLAMP, body=CLAMP.body + "#ifdef __OPTIMIZE__\n}\nint extra(void)\n{\n    return 1;\n#endif\n"
+)
 MACROS_OF_BOTH_KINDS = _lanes("defined(_REENTRANT) || defined(__AVX2__)")
 OPTIMISED_SIMD = _lanes("defined(__OPTIMIZE__) && defined(__AVX2__)")
 ACCEPTED_WITHOUT_THE_STEP = {
@@ -113,11 +143,24 @@ OTHER_PROGRAMS = {
     "short enum": (LOCAL_ENUM, ("-fshort-enums",), "change the program clang compiles from src/w.c"),
     "freestanding fast integers": (FAST_INTEGER, ("-ffreestanding",), "change the program clang compiles from src/w.c"),
     "evaluation method": (DIFFERENCE_OF_SQUARES, ("-ffp-eval-method=extended",), "change the program clang compiles from src/w.c"),
-    "no errno": (SQUARE_ROOT, ("-fno-math-errno",), "change the program clang compiles from src/w.c"),
-    "no errno, freestanding": (SQUARE_ROOT, ("-ffreestanding", "-fno-math-errno"), "change the program clang compiles from src/w.c"),
+    "fma4": (DIFFERENCE_OF_SQUARES, ("-mfma4",), "add -ffp-contract=off"),
+    "contraction allowed by a pragma": (
+        _contracted_by("clang fp contract(fast)"), ("-mfma", "-ffp-contract=off"), "no pragma that allows contraction"
+    ),
+    "imprecise by a pragma": (
+        _contracted_by("float_control(precise, off)"), ("-mfma", "-ffp-contract=off"), "no pragma that allows contraction"
+    ),
+    "no errno": (LIBRARY_SQUARE_ROOT, ("-fno-math-errno",), "change the program clang compiles from src/w.c"),
+    "no errno, freestanding": (BUILTIN_SQUARE_ROOT, ("-ffreestanding", "-fno-math-errno"), "change the program clang compiles from src/w.c"),
     "both macros": (OPTIMISED_SIMD, ("-O2", "-mavx2"), "-mavx2, which CBMC is not given, change the program"),
     "object size known after inlining": (INLINED_OBJECT_SIZE, ("-O2",), "what __builtin_object_size (include/w.h:"),
+    "dynamic object size known after inlining": (
+        INLINED_DYNAMIC_OBJECT_SIZE, ("-O2",), "what __builtin_dynamic_object_size (include/w.h:"
+    ),
     "file name": (FILE_NAME, ("-fmacro-prefix-map=include/=x/",), "change the program clang compiles from src/w.c"),
+    "a value that spells another option": (
+        FILE_NAME, ("-fmacro-prefix-map=include/=save-temps/",), "change the program clang compiles from src/w.c"
+    ),
     "predefined macro defined and undefined": (
         _lanes("defined(__SSE2__)"), ("-D__SSE2__=1", "-U__SSE2__"), "-U__SSE2__, which CBMC is not given, change the program"
     ),
@@ -126,9 +169,9 @@ OTHER_PROGRAMS = {
         ("--define-macro=__SSE2__=0", "--undefine-macro=__SSE2__"),
         "--undefine-macro=__SSE2__, which CBMC is not given, change the program",
     ),
-    "a value that spells another option": (
-        FILE_NAME, ("-fmacro-prefix-map=include/=save-temps/",), "change the program clang compiles from src/w.c"
-    ),
+    "project header marked as a system header": (SYSTEM_HEADER_CODE, ("-O2",), "project's own code (include/lanes.h:"),
+    "last lines of the unit": (LAST_LINES, ("-O2",), "change the preprocessed text"),
+    "second unit": (SECOND_UNIT, ("-mavx2",), "change the program clang compiles from src/second.c"),
 }
 SAME_PROGRAMS = {
     "every optimisation level": (UNROLLED, ("-O1", "-O2", "-Os")),
@@ -140,8 +183,9 @@ SAME_PROGRAMS = {
     "optimisation switched off": (_lanes("defined(__OPTIMIZE__)"), ("-O0",)),
     "constant without optimisation": (INLINED_CONSTANT, ("-fPIC",)),
     "file name kept": (FILE_NAME, ("-fmacro-prefix-map=/build=.",)),
+    "vectorised loop and inline functions of the C library": (VECTORISED, ("-O3", "-mavx2")),
     "macro defined again": (_lanes("LIMIT"), ("-DLIMIT=1", "-ULIMIT", "-DLIMIT=1", "-O2")),
-    "assertions switched off and on": (_lanes("defined(NDEBUG)"), ("-DNDEBUG", "-UNDEBUG", "-O2")),
+    "assertions switched off and on": (_lanes("defined(NDEBUG)"), ("-DNDEBUG", "-UNDEBUG")),
 }
 HARDENED_RELEASE = (
     "-O2", "-fPIC", "-fstack-protector-strong", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=2", "-fzero-call-used-regs=used",
@@ -210,6 +254,13 @@ def test_a_counterexample_names_the_flag_that_rules_out_a_verdict(tmp_path, need
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.FAIL, res.summary
     assert res.summary.startswith("CBMC found") and res.summary.endswith(f". In addition, {static_flag_refusal(ctx.spec)}")
+
+
+def test_an_inconclusive_verdict_names_the_flag_too(tmp_path, needs_layout_tools):
+    ctx = dataclasses.replace(CLAMP, checks="    LEANC_ASSUME(0);\n").context(tmp_path, ["-ffast-math"])
+    res = run_cbmc(ctx)
+    assert res.outcome is Outcome.INCONCLUSIVE and res.summary.startswith("CBMC verdict inconclusive: ")
+    assert res.summary.endswith(f"; {static_flag_refusal(ctx.spec)}")
 
 
 def test_the_unapplied_flags_are_the_only_cause_of_a_clang_front_end_run(tmp_path, needs_layout_tools):
