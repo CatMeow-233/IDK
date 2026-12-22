@@ -206,6 +206,10 @@ def test_provers_whose_cpu_time_cannot_be_limited_are_no_evidence(fake_framac, m
     assert res.outcome is Outcome.ERROR and "CPU time cannot be limited" in res.summary
 
 
+def test_the_cpu_time_of_a_smoke_test_is_at_least_twice_its_wall_clock_limit():
+    assert SMOKE_TEST_CPU_LIMIT_S >= 2 * SMOKE_TEST_TIMEOUT_S
+
+
 def _run_limited(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:
     prover = tmp_path / "the prover's directory" / "prover"
     prover.parent.mkdir()
