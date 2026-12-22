@@ -19,6 +19,7 @@ MARKER = '# 1 "a.c"\n'
 TRACED_INCLUDE = "#include <stdio.h> /* clang -E -dI */\n"
 SECONDS_FOR_HOSTILE_TEXT = 20.0
 HOSTILE_REPEATS = 20000
+ABOVE_HALF = "1.0000000000000001110231494954629083427022351315827108919620513916015625"
 FAILURE = '__assert_fail ("n > 0", "a.c", {line}, __extension__ __PRETTY_FUNCTION__)'
 
 
@@ -48,12 +49,10 @@ SAME_PROGRAM = {
     "hexadecimal and decimal long": ("x = 9223372036854775807L;", "x = 0x7fffffffffffffffL;"),
     "suffix case": ("x = 1ul;", "x = 1UL;"),
     "octal": ("x = 017;", "x = 15;"),
-    "binary": ("x = 0b101u;", "x = 5U;"),
     "DBL_MAX": ("d = 1.7976931348623157e+308;", "d = ((double)1.79769313486231570814527423731704357e+308L);"),
     "DBL_MIN": ("d = 2.2250738585072014e-308;", "d = ((double)2.22507385850720138309023271733240406e-308L);"),
     "DBL_TRUE_MIN": ("d = 4.9406564584124654e-324;", "d = ((double)4.94065645841246544176568792868221372e-324L);"),
     "FLT_MAX": ("f = 3.40282347e+38F;", "f = 3.40282346638528859811704183484516925e+38F;"),
-    "hexadecimal float": ("d = 0x1.8p1;", "d = 3.0;"),
     "strict and gnu assert": (_strict_assert(), _gnu_assert()),
     "assert line of a call on two lines": (_gnu_assert(line=3), _gnu_assert(line=4)),
     "assert in an assert": (_strict_assert(f"f({_strict_assert()[:-1]}, 1)"), _gnu_assert(f"f({_gnu_assert()[:-1]}, 1)")),
@@ -71,6 +70,9 @@ OTHER_PROGRAM = {
         "d = 1.0000000000000002;",
         "d = ((double)1.00000000000000011102230246251565404236316680908203126L);",
     ),
+    "long double only x87 rounds down": ("d = 1.0;", f"d = ((double){ABOVE_HALF}L);"),
+    "long double only binary128 rounds up": ("d = 1.0000000000000002;", f"d = ((double){ABOVE_HALF}L);"),
+    "long double in a longer expression": ("d = 1.5 x);", "d = ((double)1.5L * x);"),
     "assert condition": (_strict_assert(), _gnu_assert("n > 1")),
     "assert whose two conditions differ": (_strict_assert(), _gnu_assert("n > 0", "n > 1")),
     "assert text": (_strict_assert(), _gnu_assert().replace('"n > 0"', '"n > 1"')),
@@ -140,7 +142,7 @@ def test_only_the_clang_trace_drops_its_include_lines():
 @pytest.mark.parametrize(
     "literal",
     ["08", "09u", "1" * 5000, "0x" + "f" * 5000, "0" * 5000, "1e2000000", "1e-2000000", "1" * 5000 + ".5", "0x1p99999999",
-     "1e" + "9" * 5000, "1e400", "1e-400", "0x1p-1999", "0x.p1", "1.0L", "1.0q", "0x1g", "18446744073709551616", "1'000"],
+     "1e" + "9" * 5000, "1e400", "1e-400", "0b101", "0x1.8p1", "1.0L", "1.0q", "0x1g", "18446744073709551616", "1'000"],
 )
 def test_a_number_the_rules_do_not_cover_keeps_its_spelling(literal):
     started = time.monotonic()
