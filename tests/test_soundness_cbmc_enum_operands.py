@@ -21,6 +21,7 @@ BODY = (
     "    {objects}\n    return {condition} ? {outside}u : (unsigned)count;\n}}\n"
 )
 CONVERTED_DIR = "verify_converted"
+OPTIONAL_CHECKS = ["unsigned-overflow", "conversion"]
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,10 @@ FALSE_SUCCESSES = {
     "packed": Shape(
         "typedef enum __attribute__((packed)) { W_LOW, W_HIGH = 200 } w_level;", "w_level mode = count == 1 ? W_HIGH : W_LOW;", condition="mode > 100"
     ),
+    "operand of an enumerator": Shape(f"{TAGGED}\nenum {{ W_LAST = ((enum w_mode)0 - 1 > 0) ? 9 : 2 }};", "(void)table;", condition="W_LAST > 5"),
+    "enumerator after one that does not fit int": Shape(
+        "enum { W_ALL = 0xffffffffu, W_FIRST = 1 };", "(void)table;", condition="(int)count - 5 - W_FIRST < 0"
+    ),
     "division in place": Shape(TAGGED, "enum w_mode mode = (enum w_mode)(count + 0xfffffff0u); mode /= 2;", condition="mode + 0L > 0"),
 }
 HARNESS_WITH_ENUM = HARNESS.replace("int main(void)\n{", f"{TAGGED}\nint main(void)\n{{\n    enum w_mode mode = nondet_bool() ? W_ON : W_OFF;")
@@ -75,7 +80,9 @@ unsigned w_tally(const unsigned char *table, size_t count)
     entry.ops |= W_SYNC;
     for (w_level level = W_LOW; level < W_COUNT; level++) {
         if (level < (w_level)count) {
-            total += table[level];
+            const unsigned char *item = table;
+            item += level;
+            total += *item;
         }
     }
     int previous = entry.level - 1;
@@ -106,13 +113,31 @@ def test_without_the_conversions_the_gate_passes(tmp_path, monkeypatch):
     assert FALSE_SUCCESSES["tagged"].run(tmp_path).outcome is Outcome.PASS
 
 
-def test_ordinary_enum_code_passes_with_every_optional_arithmetic_check(tmp_path):
+def test_ordinary_enum_code_passes(tmp_path):
     ctx = layout_project(tmp_path, source=HONEST_SOURCE)
-    ctx.spec.verification.checks = ["unsigned-overflow", "conversion"]
+    ctx.spec.verification.checks = []
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.PASS, res.summary
     assert ENUM_AGREEMENT.detail_key not in res.details
     assert any(f"/{CONVERTED_DIR}/src/w.i" in argument for argument in res.details["argv"]["verify"])
+
+
+def test_enum_code_with_the_conversions_written_out_passes_the_optional_arithmetic_checks(tmp_path):
+    ctx = layout_project(tmp_path, source=HONEST_SOURCE.replace("a - b", "(int)a - (int)b").replace("~W_WRITE", "~(unsigned)W_WRITE"))
+    ctx.spec.verification.checks = OPTIONAL_CHECKS
+    res = run_cbmc(ctx)
+    assert res.outcome is Outcome.PASS, res.summary
+
+
+@pytest.mark.parametrize("mode_type", ["enum w_mode", "unsigned"])
+def test_a_requested_overflow_check_fails_for_an_enum_operand_as_for_unsigned_int(tmp_path, mode_type):
+    source = BODY.format(
+        declarations=TAGGED, objects=f"{mode_type} mode = {PICK}; unsigned below = mode - 1; (void)below; (void)table;", condition="count > 9", outside=OUTSIDE
+    )
+    ctx = layout_project(tmp_path, source=source)
+    ctx.spec.verification.checks = OPTIONAL_CHECKS[:1]
+    res = run_cbmc(ctx)
+    assert res.outcome is Outcome.FAIL and "arithmetic overflow on unsigned - in" in res.summary, res.summary
 
 
 def test_the_harness_is_converted_like_the_code(tmp_path, monkeypatch):

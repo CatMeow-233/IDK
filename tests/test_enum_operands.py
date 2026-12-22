@@ -1,13 +1,32 @@
 from __future__ import annotations
 
+import subprocess
+
 import pytest
-from enum_operand_support import Form, converted, enum_context, refuted_forms, same_value_program
+from enum_operand_support import (
+    ENUM_DECLARATIONS,
+    INTEGER_DECLARATIONS,
+    TOOL_TIMEOUT_S,
+    Form,
+    checked_program,
+    converted,
+    enum_context,
+    failed_optional_checks,
+    refuted_forms,
+    same_value_program,
+)
 
 from leanc.backends.cbmc import enum_conversions as conversions_module
-from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID, MEANING_CHANGED, SHORT_ENUMS_PROBLEM, SIGN_STILL_READ
+from leanc.backends.cbmc.enum_conversions import (
+    ENUM_RULE_ID,
+    MEANING_CHANGED,
+    NOT_CONVERTIBLE_IN_PLACE,
+    SHORT_ENUMS_PROBLEM,
+    SIGN_STILL_READ,
+)
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import EnumRewrite, uses_enum_type
+from leanc.rules.enum_operands import EnumRewrite, may_read_enums_differently
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
 
@@ -25,30 +44,48 @@ FORMS = [
     Form("!a + (a && b)", False), Form("({ int n = a - 1; n < 0; })", False), Form("({ int n = a - b; n; })", False),
     Form("({ int n = 0; switch (a) { case A1: n = 1; break; default: n = 2; } n; })", False),
     Form("({ int n = 0; switch (a) { case 5 ... 7: n = 1; break; default: n = 2; } n; })", False),
-    Form("r.k - 1 < 0", False), Form("(long)r.k", False), Form("(r.k += 3, r.k + 0L)", False), Form("((r.k) &= 2L, r.k)", False), Form("(r.w += 1L, r.w + 0L)", False),
-    Form("(a |= 4, a == 4)", False),
+    Form("r.k - 1 < 0", False), Form("(long)r.k", False), Form("(r.k += 3, r.k + 0L)", False), Form("((r.k) &= 2L, r.k)", False),
+    Form("(r.k /= 2L, r.k + 0L)", False), Form("(r.k %= 3u, r.k)", False), Form("(r.k >>= 1, r.k)", False),
+    Form("(r.w /= 2, r.w + 0L)"), Form("(r.w %= 3u, r.w + 0L)", False), Form("(r.w += b, r.w + 0L)", False), Form("(r.w += p, r.w + 0L)"),
+    Form("(v >>= 1, v)"), Form("(v %= 3, v)"), Form("(a *= 0.5, a)"),
+    Form("({ const int *c = table; c += a & 3; *c; })", False), Form("({ const int *c = table + 4; c -= a & 3; *c; })", False),
+    Form("({ const int *c = table; c += (a & 1) + 1; *c; })", False), Form("({ const int (*c)[2] = pairs; c += a & 1; (*c)[1]; })", False),
+    Form("(*(pairs + (a & 1)))[0]", False), Form("(a |= 4, a == 4)", False),
     Form("s < 0", False), Form("s - 1L", False), Form("s / 2", False), Form("(s >>= 1, s)", False), Form("H0 - 1 < 0", False),
 ]
 RESIDUAL_SIGN_READS = {
     "typeof an operand": "int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; }",
     "size of a variable-length array": "int f(enum u a) { int v[a + 1L]; return sizeof v > 8; }",
     "built-in function with an operand of its own type": "int f(enum u a) { int out; return __builtin_add_overflow(a, -1, &out); }",
-    "type selection": "int f(enum u a) { return _Generic(a - 1, unsigned: 1, int: 2); }",
+    "type selection": "int f(enum u a) { return _Generic(a, unsigned: 1, int: 2); }",
     "function no other code calls": "static int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; }",
     "C99 inline function": "inline int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; } int g(enum u a) { return f(a); }",
 }
 NO_ENUM_TYPE = {
     "no enumeration": 'const char *enumerate(void) { return "an enumeration"; }',
-    "constants only": "enum { SIZE = 4, NEXT = SIZE + 1 };\nint f(int a) { return a - SIZE; }",
+    "constants only": "enum { SIZE = 4, NEXT = SIZE + 1, LAST, };\nint f(int a) { return a - SIZE; }",
+    "int expressions": "enum { A = 1 << 4, B = (3 | 1) * 2, C = -(5), D = 0x7fffffff, E = 7, F };\nint f(int a) { return a - B; }",
     "tag nobody uses": '# 3 "/usr/include/x.h" 3 4\nenum tag\n  {\n    X =\n# 4 "/usr/include/x.h" 3 4\n        1,\n    Y\n  };\nint f(int a) { return a - X; }',
 }
-ENUM_TYPE = {
+READ_DIFFERENTLY = {
     "object of the definition": "enum { A, B } x;",
     "later use of the tag": "enum u { A, B };\nint f(enum u x) { return x; }",
     "typedef": "typedef enum { A, B } u;",
     "operand of sizeof": "int f(void) { return sizeof(enum { A }); }",
+    "operand of an enumerator": "enum u { A, B };\nenum { LAST = ((enum u)0 - 1 > 0) ? 9 : 2 };",
+    "enumerator after one that does not fit int": "enum { ALL = 0xffffffff, FIRST = 1 };",
+    "decimal number that does not fit int": "enum { ALL = 2147483648, FIRST = 1 };",
+    "number counted past the largest int": "enum { TOP = 0x7fffffff, NEXT, FIRST = 1 };",
+    "expression counted past the largest int": "enum { TOP = (1 << 30) - 1 + (1 << 30), NEXT, FIRST = 1 };",
+    "enumerator of another enumeration": "enum { NEXT = OTHER, FIRST = 1 };",
+    "unsigned number": "enum { TOP = 3u - 4, FIRST = 1 };",
+    "size": "enum { TOP = sizeof(int) - 5, FIRST = 1 };",
     "definition opened in a string": 'const char *s = "enum {"; int f(enum u x) { return x; }; const char *t = "};";',
 }
+
+
+ENUMERATORS = "enum { LOW = 1, WIDE = 0xffffffffu, WIDER = 0x100000000, NEXT_LOW = 2, BELOW = -1 };\n"
+TRUE_OF_THE_ENUMERATORS = ["0 - NEXT_LOW < 0", "0 - WIDE < 0", "BELOW / 2 == 0 && sizeof(BELOW - 1) == 4", "0 - (LOW ? NEXT_LOW : BELOW) < 0L"]
 
 
 def _problem(tmp_path, text: str, flags: tuple[str, ...] = ()) -> str:
@@ -68,14 +105,77 @@ def test_cbmc_computes_with_converted_enum_operands_as_with_their_integer_types(
     assert wrong == {form.expression for form in FORMS if form.wrong_as_written}
 
 
+def test_the_optional_checks_fail_for_an_enum_operand_as_for_its_integer_type(tmp_path):
+    text = checked_program(FORMS, ENUM_DECLARATIONS)
+    result, _ = converted(enum_context(tmp_path), text)
+    assert isinstance(result, str), result.summary
+    expected = failed_optional_checks(tmp_path, checked_program(FORMS, INTEGER_DECLARATIONS))
+    assert failed_optional_checks(tmp_path, result) == expected
+    assert len(expected - failed_optional_checks(tmp_path, text)) > len(expected) / 2
+
+
 @pytest.mark.parametrize("text", NO_ENUM_TYPE.values(), ids=NO_ENUM_TYPE.keys())
-def test_a_text_without_enum_types_is_recognised(text):
-    assert not uses_enum_type(text)
+def test_a_text_whose_enums_both_tools_read_alike_is_recognised(text):
+    assert not may_read_enums_differently(text)
 
 
-@pytest.mark.parametrize("text", ENUM_TYPE.values(), ids=ENUM_TYPE.keys())
-def test_a_text_with_an_enum_type_is_recognised(text):
-    assert uses_enum_type(text)
+@pytest.mark.parametrize("text", READ_DIFFERENTLY.values(), ids=READ_DIFFERENTLY.keys())
+def test_a_text_cbmc_may_read_differently_is_recognised(text):
+    assert may_read_enums_differently(text)
+
+
+def test_an_enumerator_after_one_that_does_not_fit_int_keeps_the_type_clang_gives_it(tmp_path):
+    asserts = "".join(f'_Static_assert({truth}, "");\n' for truth in TRUE_OF_THE_ENUMERATORS)
+    in_the_build, _ = converted(enum_context(tmp_path / "build"), ENUMERATORS + asserts)
+    assert isinstance(in_the_build, str), in_the_build.summary
+    claims = " ".join(f'__CPROVER_assert({truth}, "form {index}");' for index, truth in enumerate(TRUE_OF_THE_ENUMERATORS))
+    text = f'{ENUMERATORS}const char *names = "LOW WIDE";\nint main(void) {{ {claims} return 0; }}\n'
+    result, runs = converted(enum_context(tmp_path / "cbmc"), text)
+    assert isinstance(result, str), result.summary
+    assert len(runs) == 3
+    assert refuted_forms(tmp_path, text) == set(range(len(TRUE_OF_THE_ENUMERATORS)))
+    assert refuted_forms(tmp_path, result) == set()
+
+
+@pytest.mark.parametrize(
+    "name, why", [("LOW", "does not show every use of that name"), ("LOW$", "does not show every use of that name"), ("Lé", "is not ASCII")]
+)
+def test_an_enumerator_cbmc_retypes_where_the_syntax_tree_is_silent_is_an_error(tmp_path, name, why):
+    text = f"enum {{ TOP = 0x80000000, {name} = 1 }};\nchar buffer[(0 - {name} < 0) + 1];\nint f(void) {{ return buffer[0]; }}\n"
+    assert why in _problem(tmp_path, text)
+
+
+def test_constants_without_an_enum_operand_need_one_clang_run(tmp_path):
+    text = "enum { SIZE = sizeof(int), NEXT };\nint f(int a) { return a - NEXT; }\n"
+    result, runs = converted(enum_context(tmp_path), text)
+    assert result == text and len(runs) == 1
+
+
+def test_a_number_in_an_attribute_is_not_the_value_of_the_enumerator(tmp_path):
+    text = 'enum u { A __attribute__((annotate("level", -5))), B };\nint f(enum u a) { return a - 1 > 0; }\n'
+    result, _ = converted(enum_context(tmp_path), text)
+    assert result == text.replace("return a", "return ((unsigned int)(a))")
+
+
+@pytest.mark.parametrize("declared", ["enum u : unsigned;", "enum u : unsigned char { A };", "enum u : unsigned long { A };"])
+def test_an_enum_type_that_names_its_underlying_type_is_an_error(tmp_path, declared):
+    assert "names its underlying type" in _problem(tmp_path, f"{declared}\nint f(enum u a) {{ return a - 1 > 0; }}\n")
+
+
+def test_the_type_flags_and_the_preprocessing_standard_reach_clang(tmp_path):
+    ctx = enum_context(tmp_path, ("-Wall", "-funsigned-char", "-ftrapv"))
+    result, runs = converted(ctx, "enum u { A, B };\nint f(enum u a) { return a + 1 > 1; }\n")
+    assert isinstance(result, str) and len(runs) == 4
+    for argv in runs:
+        assert {"-std=gnu11", "-funsigned-char"} <= set(argv) and not {"-Wall", "-ftrapv"} & set(argv)
+
+
+def test_the_system_headers_gcc_preprocessed_are_read(tmp_path):
+    source = "#define _GNU_SOURCE\n#include <math.h>\n#include <stdlib.h>\n#include <wchar.h>\nenum u { A, B };\nint f(enum u a) { return a - 1 > 0; }\n"
+    preprocessed = subprocess.run(["gcc", "-std=gnu11", "-E", "-"], input=source, capture_output=True, text=True, timeout=TOOL_TIMEOUT_S, check=True)
+    result, _ = converted(enum_context(tmp_path), preprocessed.stdout)
+    assert isinstance(result, str), result.summary
+    assert "((unsigned int)(a)) - 1 > 0" in result
 
 
 @pytest.mark.parametrize("function", RESIDUAL_SIGN_READS.values(), ids=RESIDUAL_SIGN_READS.keys())
@@ -83,9 +183,10 @@ def test_code_that_still_reads_the_sign_of_an_enum_type_is_an_error(tmp_path, fu
     assert SIGN_STILL_READ in _problem(tmp_path, f"enum u {{ A, B }};\n{function}\n")
 
 
-def test_an_enum_type_wider_than_int_is_an_error(tmp_path):
-    summary = _problem(tmp_path, "enum u { A, B = 0x100000000 };\nint f(enum u a) { return a == B; }\n")
-    assert "the enum u has an enumerator that fits neither int nor unsigned int" in summary
+@pytest.mark.parametrize("tag", ["u", "u$"])
+def test_an_enum_type_wider_than_int_is_an_error(tmp_path, tag):
+    summary = _problem(tmp_path, f"enum {tag} {{ A, B = 0x100000000 }};\nint f(enum {tag} a) {{ return a == B; }}\n")
+    assert f"the enum {tag} has an enumerator that fits neither int nor unsigned int" in summary
 
 
 def test_constants_wider_than_int_are_allowed_next_to_an_enum_type(tmp_path):
@@ -106,9 +207,9 @@ def test_two_enum_types_of_one_name_and_different_signs_are_an_error(tmp_path):
     assert "enum u names enum types of different sizes or signs" in _problem(tmp_path, text)
 
 
-def test_a_sign_reading_assignment_to_a_bit_field_as_wide_as_int_is_an_error(tmp_path):
-    text = "enum u { A };\nstruct s { enum u k : 32; };\nvoid f(struct s *p) { p->k /= 2; }\n"
-    assert "address of bit-field requested" in _problem(tmp_path, text)
+@pytest.mark.parametrize("function", ["void f(struct s *p) { p->k >>= 1; }", "void f(struct s *p) { p->k += 1L; }", "int f(int x) { register enum u a = x; a >>= 1; return a; }"])
+def test_an_in_place_operator_without_an_address_to_convert_is_an_error(tmp_path, function):
+    assert NOT_CONVERTIBLE_IN_PLACE in _problem(tmp_path, f"enum u {{ A }};\nstruct s {{ enum u k : 32; }};\n{function}\n")
 
 
 def test_code_clang_cannot_compile_is_an_error(tmp_path):
@@ -137,7 +238,7 @@ def test_atomic_enum_objects_and_the_macros_of_gcc_are_read(tmp_path):
     exchange = "__extension__ ({ __auto_type p = (&c); __typeof__ ((void)0, *p) t = (B); __atomic_exchange_n (p, t, 5); })"
     text = f"enum u {{ A, B }};\n_Atomic enum u c;\n_Atomic (enum u) d;\nint f(void) {{ d -= 1; return {exchange} - 1 > 0; }}\n"
     result, _ = converted(enum_context(tmp_path), text)
-    assert result == text.replace(exchange, f"((unsigned int)({exchange}))")
+    assert result == text.replace("d -= 1", "d -= ((unsigned int)(1))").replace(exchange, f"((unsigned int)({exchange}))")
 
 
 def test_offsets_count_bytes(tmp_path):

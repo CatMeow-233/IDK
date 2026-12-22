@@ -11,7 +11,7 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import uses_enum_type
+from leanc.rules.enum_operands import may_read_enums_differently
 
 __all__ = ["converted_harness_texts"]
 
@@ -25,7 +25,7 @@ def converted_harness_texts(
         return steps.run(CLANG_TOOL, what, argv, dump_limits=limits).proc
 
     text: str | ToolProblem = with_probes
-    if uses_enum_type(with_probes):
+    if may_read_enums_differently(with_probes):
         text = enum_operands_converted(steps.ctx, steps.limits, harness, with_probes, root / ENUM_OPERANDS_DIR, run)
     if isinstance(text, ToolProblem):
         return timed_out(text.summary) if text.outcome is Outcome.TIMEOUT else tool_error(text.summary)

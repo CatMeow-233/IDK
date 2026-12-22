@@ -22,7 +22,7 @@ from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import uses_enum_type
+from leanc.rules.enum_operands import may_read_enums_differently
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext
 
@@ -297,7 +297,7 @@ def prepare_inputs(
     for unit in units:
         suffix, read = "", unit
         _write(root / VERIFY_DIR, unit.target, unit.verify)
-        if uses_enum_type(unit.verify):
+        if may_read_enums_differently(unit.verify):
             converted = _enum_operands_converted(ctx, limits, unit, invocations)
             if isinstance(converted, ToolProblem):
                 problems.append(converted)

@@ -20,6 +20,7 @@ CLANG_TOOL = "clang"
 ENUM_RULE_ID = "enum-operands"
 MAX_DUMP_BYTES = 512 * 1024 * 1024
 TYPE_OPTION_PREFIXES = ("-f", "-m")
+SIGNED_OVERFLOW_TRAP = "-ftrapv"
 SHORT_ENUM_FLAGS = {"-fshort-enums": True, "-fno-short-enums": False}
 GCC_TEXT_FLAGS = (
     "-undef",
@@ -41,13 +42,17 @@ CONVERTED = "converted.c"
 WITH_SIGNED_ENUMS = "signed_enums.c"
 NO_ENUM_AGREEMENT = (
     "CBMC computes with an enum operand as int, clang and gcc as unsigned int when no enumerator is negative, and Lean C "
-    "could not show that CBMC computes with the enum operands of this unit as the build does"
+    "could not show that CBMC computes with the enum types and enumerators of this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
 SIGN_STILL_READ = (
-    "after the conversions clang's code still depends on the sign of an enum type (a typeof, an array size or a built-in "
-    "function that takes an enum operand); cast the operand to unsigned int there"
+    "after the explicit conversions clang's code still depends on the sign of an enum type; Lean C does not convert every enum "
+    "operand (for example not in a typeof, an array size, a built-in function or inline assembly); cast it to unsigned int there"
+)
+NOT_CONVERTIBLE_IN_PLACE = (
+    "clang does not compile the text with the explicit conversions; an in-place operator on a register object or an enum "
+    "bit-field cannot be converted, write `x = x >> 1` instead of `x >>= 1`"
 )
 
 ClangRunner = Callable[[str, list[str], Limits], ProcResult]
@@ -71,7 +76,9 @@ class _Unit:
         path.write_text(text, encoding="utf-8")
         mode = compile_translation(self.ctx.spec).standard_mode
         standard = STANDARD_FLAG_PREFIX + CBMC_PREPROCESSOR_STANDARDS[mode.flag if mode else CBMC_DEFAULT_MODE]
-        type_options = [entry for entry in self.ctx.spec.compile.flags if entry.startswith(TYPE_OPTION_PREFIXES)]
+        type_options = [
+            entry for entry in self.ctx.spec.compile.flags if entry.startswith(TYPE_OPTION_PREFIXES) and entry != SIGNED_OVERFLOW_TRAP
+        ]
         argv = [
             str(self.ctx.tools.clang), standard, *type_options, *GCC_TEXT_FLAGS, *QUIET_FLAGS, *flags, sandbox_visible_path(path),
         ]
@@ -79,7 +86,10 @@ class _Unit:
         what = f"clang {'tree' if flags is TREE_FLAGS else 'code'} of {self.source} ({name})"
         proc = self.run(what, argv, limits)
         failed = auxiliary_run_problem(what, proc, limits)
-        return proc.stdout if failed is None else self.problem(failed.summary, failed.outcome)
+        if failed is None:
+            return proc.stdout
+        refused_conversion = name == CONVERTED and failed.outcome is Outcome.ERROR
+        return self.problem(f"{NOT_CONVERTIBLE_IN_PLACE}: {failed.summary}" if refused_conversion else failed.summary, failed.outcome)
 
     def converted(self, text: str) -> str | ToolProblem:
         view = clang_view(text)
@@ -90,6 +100,8 @@ class _Unit:
             rewrite = enum_rewrite(tree, view)
         except EnumOperandError as unreadable:
             return self.problem(str(unreadable))
+        if not rewrite.operands and not rewrite.signed_types:
+            return text
         code = self.output(AS_WRITTEN, view, CODE_FLAGS)
         converted = self.output(CONVERTED, rewrite.converted(view), CODE_FLAGS) if rewrite.operands else code
         signed = self.output(WITH_SIGNED_ENUMS, rewrite.with_signed_enums(view), CODE_FLAGS) if rewrite.signed_types else converted

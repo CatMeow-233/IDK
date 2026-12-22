@@ -2,36 +2,33 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["EnumOperandError", "EnumRewrite", "clang_view", "enum_rewrite", "same_code", "uses_enum_type"]
+__all__ = ["EnumOperandError", "EnumRewrite", "clang_view", "enum_rewrite", "may_read_enums_differently", "same_code"]
 
 ENUM_DECL = "EnumDecl"
 ENUM_CONSTANT_DECL = "EnumConstantDecl"
 CONSTANT_EXPR = "ConstantExpr"
 TYPEDEF_DECL = "TypedefDecl"
 FIELD_DECL = "FieldDecl"
-RECOVERY_EXPR = "RecoveryExpr"
+REFERENCE = "DeclRefExpr"
+STRING = "StringLiteral"
+ATTRIBUTE_SUFFIX = "Attr"
 CASTS = frozenset({"ImplicitCastExpr", "CStyleCastExpr"})
 BINARY = "BinaryOperator"
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 SUBSCRIPT = "ArraySubscriptExpr"
-UNARY = "UnaryOperator"
 PARENTHESES = "ParenExpr"
-CONDITIONAL = "ConditionalOperator"
-SWITCH = "SwitchStmt"
-SAME_VALUE_KINDS = frozenset({
-    PARENTHESES, "StmtExpr", "CompoundStmt", "BinaryConditionalOperator", "OpaqueValueExpr", "GenericSelectionExpr",
-    "ChooseExpr", CONSTANT_EXPR,
-})
-SIGN_READING_OPERATORS = frozenset({"<", ">", "<=", ">=", "/", "%", ">>"})
-SIGN_FREE_OPERATORS = frozenset({"+", "-", "*", "&", "|", "^", "<<", ","})
-SIGN_FREE_UNARY_OPERATORS = frozenset({"+", "-", "~", "__extension__"})
-SIGN_READING_ASSIGNMENTS = frozenset({"/=", "%=", ">>="})
-POINTER_SUFFIX = "*"
+SAME_OBJECT_KINDS = CASTS | {PARENTHESES, COMPOUND_ASSIGNMENT}
+ASSIGN = "="
+COMMA = ","
+SHIFT_ASSIGNMENTS = frozenset({"<<=", ">>="})
+POINTER_MARK = "*"
+VOLATILE = "volatile"
 INT_BITS = 32
+NOT_A_BIT_FIELD = 1 << INT_BITS
 SIGNED_NAMES = {8: "signed char", 16: "short", INT_BITS: "int"}
 UNSIGNED_NAMES = {8: "unsigned char", 16: "unsigned short", INT_BITS: "unsigned int"}
 SIGNED_ENUMERATOR = "leanc_signed_enum"
@@ -40,7 +37,11 @@ SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
 FILE_NAME_LINES = ("; ModuleID", "source_filename")
 
 _WORD_RE = re.compile(r"\benum\b")
-_DEFINITION_WITHOUT_OBJECT_RE = re.compile(r"\benum\b(?:\s+[A-Za-z_]\w*)?\s*\{[^{};\"']*\}\s*;")
+_CONSTANTS_ONLY_RE = re.compile(r"\benum\b(?:\s+[A-Za-z_]\w*)?\s*\{(?P<body>(?:(?!\benum\b)[^{};\"'])*)\}\s*;")
+_SMALL_ENUMERATOR_RE = re.compile(
+    r"\s*(?P<name>\w+)\s*(?P<start>=\s*(?:-?\s*(?:0[xX][0-9a-fA-F]{1,7}|\d{1,9})(?![\w.])|(?P<near>[A-Za-z_]\w*)(?:\s*[-+]\s*\d{1,3}\b)?)\s*)?"
+)
+_INT_ENUMERATOR_RE = re.compile(r"\s*\w+\s*=(?:(?:0[xX][0-7]?[0-9a-fA-F]{1,7}|1?\d{1,9})(?![\w.])|[-+*/%<>&|^~!?:=()\s])+")
 _LINE_MARKER_RE = re.compile(r"^[ \t]*#[ \t]*\d+[ \t]+\"[^\n]*$", re.MULTILINE)
 _ATOMIC_RE = re.compile(r"\b_Atomic\b(?P<specifier>(?=\s*\())?")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
@@ -69,6 +70,7 @@ INTEGERS = {
         _Integer("unsigned int", 32, False), *(_Integer(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
     )
 }
+INT, UNSIGNED_INT = INTEGERS["int"], INTEGERS["unsigned int"]
 
 
 @dataclass(frozen=True)
@@ -116,12 +118,34 @@ def clang_view(text: str) -> str:
     return _ATOMIC_RE.sub(_without_atomic, unmarked).encode("latin-1").decode("utf-8")
 
 
+def _every_constant_is_int(body: str) -> bool:
+    small: set[str] = set()
+    counted_from_small = True
+    for enumerator in body.rstrip().removesuffix(",").split(","):
+        found = _SMALL_ENUMERATOR_RE.fullmatch(enumerator)
+        if found is not None and (found["near"] is None or found["near"] in small):
+            if found["start"] is None and not counted_from_small:
+                return False
+            counted_from_small = True
+            small.add(found["name"])
+        elif _INT_ENUMERATOR_RE.fullmatch(enumerator) is not None:
+            counted_from_small = False
+        else:
+            return False
+    return True
+
+
+def _blanked_if_every_constant_is_int(definition: re.Match[str]) -> str:
+    return _blanked(definition) if _every_constant_is_int(definition["body"]) else definition.group()
+
+
 def _type_uses(text: str) -> str:
-    return _DEFINITION_WITHOUT_OBJECT_RE.sub(_blanked, _LINE_MARKER_RE.sub(_blanked, text))
+    return _CONSTANTS_ONLY_RE.sub(_blanked, _LINE_MARKER_RE.sub(_blanked, text))
 
 
-def uses_enum_type(text: str) -> bool:
-    return _WORD_RE.search(_type_uses(text)) is not None
+def may_read_enums_differently(text: str) -> bool:
+    unmarked = _LINE_MARKER_RE.sub(_blanked, text)
+    return _WORD_RE.search(_CONSTANTS_ONLY_RE.sub(_blanked_if_every_constant_is_int, unmarked)) is not None
 
 
 def same_code(left: str, right: str, *, whatever_the_sign: bool = False) -> bool:
@@ -165,11 +189,29 @@ def _end(node: dict) -> int:
     return _offset(node, "end") + length
 
 
-def _enumerator_value(node: dict, previous: int) -> int:
-    for part in _nodes(node):
-        if part.get("kind") == CONSTANT_EXPR and "value" in part:
-            return int(part["value"])
-    return previous + 1
+def _constant_of(node: dict) -> int | None:
+    expression = next((child for child in _children(node) if not child["kind"].endswith(ATTRIBUTE_SUFFIX)), None)
+    while expression is not None and expression["kind"] in CASTS:
+        expression = _children(expression)[0]
+    if expression is None:
+        return None
+    if expression["kind"] != CONSTANT_EXPR or "value" not in expression:
+        raise EnumOperandError(f"clang gave no value for {node.get('name')}")
+    return int(expression["value"])
+
+
+def _fits_int(value: int) -> bool:
+    return -(1 << INT_BITS - 1) <= value < 1 << INT_BITS - 1
+
+
+def _uses_of(name: str, text: str) -> list[int]:
+    if not name.isascii():
+        raise EnumOperandError(f"the name {name} of an enum or enumerator that CBMC types differently is not ASCII")
+    return [use.start() for use in re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", text)]
+
+
+def _is_pointer(spelled: str) -> bool:
+    return POINTER_MARK in spelled
 
 
 def _underlying(values: list[int], packed: bool) -> _Integer | None:
@@ -187,7 +229,8 @@ class _Enums:
     text: str
     names: dict[str, set[_Integer]] = field(default_factory=dict)
     signed_types: list[_Wrap] = field(default_factory=list)
-    bit_fields: set[str] = field(default_factory=set)
+    bit_widths: dict[str, int] = field(default_factory=dict)
+    retyped: dict[str, dict] = field(default_factory=dict)
 
     @classmethod
     def declared(cls, root: dict, text: str) -> _Enums:
@@ -195,12 +238,14 @@ class _Enums:
         uses = _type_uses(enums.text)
         by_id: dict[str, _Integer] = {}
         for node in _nodes(root):
+            if node.get("fixedUnderlyingType"):
+                raise EnumOperandError("an enum type names its underlying type, which CBMC ignores")
             if node.get("kind") == ENUM_DECL and any(child["kind"] == ENUM_CONSTANT_DECL for child in _children(node)):
                 kind = enums.define(node, uses)
                 if kind is not None:
                     by_id[node["id"]] = kind
             elif node.get("kind") == FIELD_DECL and node.get("isBitfield"):
-                enums.bit_fields.add(node["id"])
+                enums.bit_widths[node["id"]] = _constant_of(node) or 0
             elif node.get("kind") == TYPEDEF_DECL:
                 owned = {(part.get("ownedTagDecl") or {}).get("id") for part in _nodes(node)}
                 for identity in owned & by_id.keys():
@@ -211,11 +256,15 @@ class _Enums:
         constants = [child for child in _children(node) if child["kind"] == ENUM_CONSTANT_DECL]
         values: list[int] = []
         for constant in constants:
-            values.append(_enumerator_value(constant, values[-1] if values else -1))
+            stated = _constant_of(constant)
+            values.append(stated if stated is not None else values[-1] + 1 if values else 0)
+        first_wide = next((index for index, value in enumerate(values) if not _fits_int(value)), len(values))
+        if first_wide < len(values) - 1:
+            self.retyped.update((constant["id"], constant) for constant in constants[first_wide:])
         kind = _underlying(values, any(child["kind"] == "PackedAttr" for child in _children(node)))
         begin, tag = _offset(node, "begin"), node.get("name")
         if kind is None:
-            if uses.startswith("enum", begin) or (tag and re.search(rf"\b{re.escape(tag)}\b", uses)):
+            if uses.startswith("enum", begin) or (tag and _uses_of(tag, uses)):
                 raise EnumOperandError(
                     f"the {f'enum {tag}' if tag else 'unnamed enum'} has an enumerator that fits neither int nor unsigned int "
                     "and is used as a type; CBMC computes with its objects as int"
@@ -234,8 +283,6 @@ class _Enums:
         kinds = self.names.get(name, set())
         if len(kinds) > 1:
             raise EnumOperandError(f"{name} names enum types of different sizes or signs")
-        if not kinds and (tagged or unnamed):
-            raise EnumOperandError(f"clang uses {spelled}, a type without a definition Lean C can read")
         return next(iter(kinds), None) or INTEGERS.get(spelled)
 
     def of(self, node: dict) -> _Integer | None:
@@ -245,12 +292,13 @@ class _Enums:
 @dataclass
 class _Operands:
     enums: _Enums
-    wraps: dict[tuple[int, int], _Wrap] = field(default_factory=dict)
+    wraps: dict[tuple[int, int, str], _Wrap] = field(default_factory=dict)
     bit_fields: dict[int, _Wrap] = field(default_factory=dict)
+    shown: list[tuple[int, int]] = field(default_factory=list)
 
     def wrap(self, node: dict, opening: str, closing: str) -> None:
         begin, end = _offset(node, "begin"), _end(node)
-        self.wraps.setdefault((begin, end), _Wrap(begin, end, opening, closing))
+        self.wraps.setdefault((begin, end, opening), _Wrap(begin, end, opening, closing))
 
     def cast(self, node: dict, kind: _Integer) -> None:
         self.wrap(node, f"(({kind.name})(", "))")
@@ -264,64 +312,69 @@ class _Operands:
             self.bit_fields.setdefault(begin, _Wrap(begin, name, f"__typeof__(({kind.name})sizeof(", ")) "))
 
     def read(self, root: dict) -> None:
-        pending = [(root, False)]
-        while pending:
-            node, sign_read = pending.pop()
-            if node["kind"] == RECOVERY_EXPR:
-                raise EnumOperandError("clang could not type an expression")
-            if node["kind"] == FIELD_DECL and node.get("isBitfield"):
+        for node in _nodes(root):
+            kind, children = node["kind"], _children(node)
+            if kind == FIELD_DECL and node.get("isBitfield"):
                 self.bit_field(node)
-            pending.extend(self.parts(node, sign_read))
+            elif kind in (REFERENCE, STRING) and self.enums.retyped:
+                self.constant_or_text(node)
+            elif kind in CASTS and len(children) == 1:
+                self.converted(node, children[0])
+            elif kind == COMPOUND_ASSIGNMENT:
+                self.assigned(node, *children)
+            elif kind == SUBSCRIPT or (kind == BINARY and _is_pointer(_spelled(node.get("type")))):
+                for child in children:
+                    self.indexed(child)
 
-    def parts(self, node: dict, sign_read: bool) -> Iterable[tuple[dict, bool]]:
-        kind, children = node["kind"], _children(node)
-        if kind in CASTS and len(children) == 1:
-            return [(children[0], self.converted(node, children[0], sign_read))]
-        if kind in SAME_VALUE_KINDS or (kind == UNARY and node.get("opcode") in SIGN_FREE_UNARY_OPERATORS):
-            return [(child, sign_read) for child in children]
-        if kind == SWITCH:
-            return [(child, any(part.get("isGNURange") for part in _nodes(node))) for child in children]
-        if kind == CONDITIONAL:
-            return [(child, sign_read and index > 0) for index, child in enumerate(children)]
-        if kind == SUBSCRIPT or (kind == BINARY and _spelled(node.get("type")).endswith(POINTER_SUFFIX)):
-            return [(child, self.indexed(child)) for child in children]
-        if kind == BINARY:
-            operator = node.get("opcode")
-            read = operator in SIGN_READING_OPERATORS or (sign_read and operator in SIGN_FREE_OPERATORS)
-            return [(child, read) for child in children]
-        if kind == COMPOUND_ASSIGNMENT and len(children) == 2:
-            self.assigned(node, children[0])
-            return [(children[0], False), (children[1], node.get("opcode") in SIGN_READING_ASSIGNMENTS)]
-        return [(child, False) for child in children]
+    def constant_or_text(self, node: dict) -> None:
+        if node["kind"] == REFERENCE:
+            if node["referencedDecl"]["id"] not in self.enums.retyped:
+                return
+            kind = self.enums.of(node)
+            if kind is None:
+                raise EnumOperandError(f"clang gives an enumerator the type {_spelled(node.get('type'))}")
+            self.cast(node, kind)
+        self.shown.append((_offset(node, "begin"), _end(node)))
 
-    def converted(self, node: dict, operand: dict, sign_read: bool) -> bool:
+    def constant_not_shown(self) -> str | None:
+        declared = {constant["loc"].get("offset") for constant in self.enums.retyped.values()}
+        for name in sorted({constant["name"] for constant in self.enums.retyped.values()}):
+            for use in _uses_of(name, self.enums.text):
+                if use not in declared and not any(begin <= use < end for begin, end in self.shown):
+                    return name
+        return None
+
+    def converted(self, node: dict, operand: dict) -> None:
         target, source = self.enums.of(node), self.enums.of(operand)
-        if source is None:
-            return True
-        widened = target is None or target.bits > source.bits
-        promoted = target is not None and not target.enum and not target.signed and target.bits == source.bits
-        if source.enum and (widened or (promoted and sign_read and not source.signed)):
-            self.cast(operand, source)
-        return widened
-
-    def indexed(self, operand: dict) -> bool:
-        kind = self.enums.of(operand)
-        if kind is not None and kind.enum and not kind.signed:
-            self.cast(operand, kind)
-        return True
-
-    def assigned(self, node: dict, target: dict) -> None:
-        kind, computed = self.enums.of(target), self.enums.integer(_spelled(node.get("computeLHSType")))
-        if kind is None or not kind.enum or (computed == INTEGERS["int"] and kind.bits == INT_BITS):
+        if source is None or not source.enum:
             return
-        sign_read = computed is None or node.get("opcode") in SIGN_READING_ASSIGNMENTS
-        if sign_read or not (computed.bits == kind.bits or self.is_bit_field(target)):
-            self.wrap(target, f"(*({kind.name} *)&(", "))")
+        still_an_enum = target is not None and target.enum and target.bits <= source.bits
+        narrow_bit_field = target == INT and source.bits == INT_BITS and self.bit_width(operand) < INT_BITS
+        if not still_an_enum and not narrow_bit_field:
+            self.cast(operand, source)
 
-    def is_bit_field(self, target: dict) -> bool:
-        while target["kind"] == PARENTHESES:
-            target = _children(target)[0]
-        return target.get("referencedMemberDecl") in self.enums.bit_fields
+    def indexed(self, operand: dict) -> None:
+        kind = self.enums.of(operand)
+        if kind is not None and kind.enum:
+            self.cast(operand, kind)
+
+    def assigned(self, node: dict, target: dict, amount: dict) -> None:
+        kind, computed = self.enums.of(target), self.enums.integer(_spelled(node.get("computeLHSType")))
+        if kind is None or not kind.enum:
+            if _is_pointer(_spelled(target.get("type"))):
+                self.indexed(amount)
+        elif kind.bits == INT_BITS and computed == INT:
+            return
+        elif kind.bits == INT_BITS and computed == UNSIGNED_INT and node.get("opcode") not in SHIFT_ASSIGNMENTS:
+            self.cast(amount, computed)
+        elif computed is None or self.bit_width(target) >= INT_BITS:
+            volatile = f"{VOLATILE} " if VOLATILE in target["type"]["qualType"].split() else ""
+            self.wrap(target, f"(*({volatile}{kind.name} *)&(", "))")
+
+    def bit_width(self, operand: dict) -> int:
+        while operand["kind"] in SAME_OBJECT_KINDS or operand.get("opcode") in (ASSIGN, COMMA):
+            operand = _children(operand)[-1 if operand.get("opcode") == COMMA else 0]
+        return self.enums.bit_widths.get(operand.get("referencedMemberDecl"), NOT_A_BIT_FIELD)
 
 
 def _parsed(dump: str) -> dict:
@@ -339,4 +392,11 @@ def enum_rewrite(dump: str, text: str) -> EnumRewrite:
     enums = _Enums.declared(root, text)
     operands = _Operands(enums)
     operands.read(root)
-    return EnumRewrite(tuple(operands.wraps.values()), (*enums.signed_types, *operands.bit_fields.values()))
+    hidden = operands.constant_not_shown()
+    if hidden is not None:
+        raise EnumOperandError(
+            f"the enum of {hidden} goes on after an enumerator that does not fit int, so CBMC can give {hidden} another type than "
+            "clang, and clang's syntax tree does not show every use of that name; declare the enumerators that fit int first"
+        )
+    signed_types = (*enums.signed_types, *operands.bit_fields.values()) if _WORD_RE.search(_type_uses(text)) else ()
+    return EnumRewrite(tuple(operands.wraps.values()), signed_types)
