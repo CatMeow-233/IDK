@@ -76,6 +76,24 @@ FALLTHROUGH = _branch(
 )
 FALLTHROUGH += "\nstatic inline size_t w_slot(size_t at) { switch (at) { case 1: W_NEXT; default: return 3; } }"
 
+SHIFT = _branch("defined(__clang__)", "#define W_TWICE(x) ((x) << 1)", "#define W_TWICE(x) ((int)((unsigned)(x) << 1))")
+SHIFT_IN = "\n{} static inline size_t w_slot(int at) {{ return (size_t)(W_TWICE(at) + 5); }}"
+OTHER_LIFETIME = _branch("defined(__clang__)", "#define W_OPEN {\n#define W_SHUT }", "#define W_OPEN\n#define W_SHUT")
+OTHER_LIFETIME += (
+    "\nstatic inline size_t w_slot(size_t at) { size_t *last = &at; W_OPEN size_t own = 3; last = &own; W_SHUT return *last; }"
+)
+
+UNDEFINED_FOR_CLANG_ONLY = {
+    "lifetime": (OTHER_LIFETIME, "w_slot(1)"),
+    "shift": (SHIFT + SHIFT_IN.format(""), "w_slot(-1)"),
+    "shift no sanitizer reports": (SHIFT + SHIFT_IN.format('__attribute__((no_sanitize("undefined", "integer")))'), "w_slot(-1)"),
+    "folded overflow": (
+        _branch("defined(__clang__)", "#define W_LEAST (2147483647 + 1)", "#define W_LEAST (-2147483647 - 1)"),
+        "W_LEAST < 0 ? 3 : 2",
+    ),
+    "unsigned wrap": (_branch("defined(__clang__)", "#define W_SLOT (4294967295u + 4u)", "#define W_SLOT 3u"), "W_SLOT"),
+}
+
 OTHER_PROGRAMS = {
     "compiler branch": (SLOT_MACRO, "W_SLOT", []),
     "standard branch": (_branch("__STDC_VERSION__ >= 201710L", "#define W_SLOT 9", "#define W_SLOT 3"), "W_SLOT", ["-std=c17"]),
@@ -85,10 +103,9 @@ OTHER_PROGRAMS = {
     "C99 inline when optimised": (C99_INLINE, "w_slot()", ["-O2"]),
     "gnu inline": (GNU_INLINE, "w_slot()", []),
     "gnu inline when optimised": (GNU_INLINE, "w_slot()", ["-O2"]),
-    "attribute name in a string": (
-        _branch("defined(__clang__)", '#define W_TAG "nocallback ab "', '#define W_TAG "ab nocallback "')
-        + "\nstatic inline size_t w_slot(void) { static char tag[] = W_TAG; return tag[0] == 'n' ? 9 : 3; }",
-        "w_slot()",
+    "leaf attribute in a string": (
+        _branch("defined(__clang__)", '#define W_TAG "__nothrow__))"', '#define W_TAG "__nothrow__ , __leaf__))"'),
+        "sizeof(W_TAG) == 14 ? 9 : 3",
         [],
     ),
     "glibc attribute in a string": (
@@ -126,6 +143,12 @@ def test_text_that_only_one_tool_reads_is_a_problem(tmp_path, header, slot, flag
     found = _agreements(_project(tmp_path, header, slot, flags=flags))[EDITABLE]
     assert isinstance(found, TextProblem), found
     assert f"clang -E and cbmc --preprocess of {EDITABLE} print different project text at {found.location.short()}" in found.reason
+
+
+@pytest.mark.parametrize("header, slot", UNDEFINED_FOR_CLANG_ONLY.values(), ids=UNDEFINED_FOR_CLANG_ONLY)
+@pytest.mark.parametrize("flags", [[], ["-std=c17", "-O2"]], ids=["defaults", "c17-O2"])
+def test_undefined_behaviour_in_the_text_of_clang_only_is_a_problem(tmp_path, header, slot, flags):
+    assert isinstance(_agreements(_project(tmp_path, header, slot, flags=flags))[EDITABLE], TextProblem)
 
 
 @pytest.mark.parametrize("header, slot", HARMLESS_BRANCHES.values(), ids=HARMLESS_BRANCHES)
@@ -284,8 +307,10 @@ def test_equal_output_that_is_no_module_accepts_nothing(tmp_path):
     assert isinstance(_agreement(tmp_path, [_result("clang version 18.1.3\n")] * 2), TextProblem)
 
 
-@pytest.mark.parametrize("hidden", ["inline int f(void) { return 9; }"], ids=["inline"])
-def test_code_the_ir_need_not_hold_in_one_text_accepts_nothing(tmp_path, hidden):
+@pytest.mark.parametrize(
+    "hidden", ["inline int f(void) { return 9; }", '__attribute__((__no_sanitize__("shift"))) int f(void);'], ids=["inline", "no_sanitize"]
+)
+def test_code_the_ir_need_not_show_in_one_text_accepts_nothing(tmp_path, hidden):
     plain = "int f(void);"
     assert _agreement(tmp_path, [_result()] * 2, plain, "int f(void); int g;") is Agreement.SAME_IR
     assert isinstance(_agreement(tmp_path, [_result()] * 2, hidden, plain), TextProblem)

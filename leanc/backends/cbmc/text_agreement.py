@@ -14,7 +14,9 @@ from leanc.backends.cbmc.harness_view import PREPROCESS_ONLY
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.project_tokens import TokenDifference, first_difference, names_external_inline, project_tokens
+from leanc.rules.project_tokens import (
+    Token, TokenDifference, first_difference, names_external_inline, names_sanitizer_exemption, project_tokens,
+)
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
@@ -49,7 +51,10 @@ PROJECT_TEXT_CONSEQUENCE = (
 PSEUDO_FILE_PREFIX = "<"
 PREPROCESSED_INPUT = ("-fno-trigraphs", "-x", "cpp-output")
 STANDARD_OUTPUT = "-"
+TRAPPING_SANITIZERS = "undefined,integer,float-divide-by-zero"
 UNOPTIMISED_IR_FLAGS = (
+    f"-fsanitize=address,{TRAPPING_SANITIZERS}",
+    f"-fsanitize-trap={TRAPPING_SANITIZERS}",
     "-w",
     "-Wno-error",
     "-Wno-implicit-function-declaration",
@@ -63,10 +68,11 @@ UNOPTIMISED_IR_FLAGS = (
 )
 IR_START = "; ModuleID = "
 _IR_FILE_NAME_RE = re.compile(r"^(?:; ModuleID = |source_filename = ).*$", re.MULTILINE)
-_IR_ATTRIBUTES_RE = re.compile(r"^(?:; Function Attrs: |attributes #\d+ = \{).*$", re.MULTILINE)
-_NO_CALLBACK_HINT_RE = re.compile(r"\bnocallback ")
-_GLIBC_DEALLOCATOR_RE = re.compile(r"__attribute__ \(\(__malloc__ \(\w+, \d+\)\)\)")
-_QUOTES_RE = re.compile("[\"']")
+_LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE = re.compile(
+    r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')"""
+    r"|__attribute__ \(\((?:__malloc__ \(\w+, \d+\)|__leaf__)\)\)"
+    r"|(?<=__nothrow__) , __leaf__(?=\)\))"
+)
 
 ClangRun = Callable[[str, list[str]], ProcResult]
 
@@ -139,18 +145,15 @@ def snapshot_file(ctx: BackendContext) -> Callable[[str], str | None]:
     return _SnapshotFiles(os.path.abspath(ctx.snapshot_dir), os.path.realpath(ctx.snapshot_dir))
 
 
-def _without_deallocators(text: str) -> str:
-    return "\n".join(
-        line if _QUOTES_RE.search(line) else _GLIBC_DEALLOCATOR_RE.sub("", line) for line in text.split("\n")
-    )
+def _without_gcc_only_attributes(text: str) -> str:
+    return _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE.sub(lambda found: found[1] or "", text)
 
 
 def _unoptimised_ir(limits: Limits, run: ClangRun, label: str, argv: list[str]) -> str | None:
     proc = run(label, argv)
     if auxiliary_run_problem(label, proc, limits) is not None or not proc.stdout.startswith(IR_START):
         return None
-    named = _IR_FILE_NAME_RE.sub("", proc.stdout)
-    return _IR_ATTRIBUTES_RE.sub(lambda line: _NO_CALLBACK_HINT_RE.sub("", line.group()), named)
+    return _IR_FILE_NAME_RE.sub("", proc.stdout)
 
 
 def _compiles_to_the_same_ir(limits: Limits, unit: ComparedUnit, run: ClangRun) -> bool:
@@ -161,9 +164,13 @@ def _compiles_to_the_same_ir(limits: Limits, unit: ComparedUnit, run: ClangRun) 
     if compiled is None:
         return False
     unit.ir_input.parent.mkdir(parents=True, exist_ok=True)
-    unit.ir_input.write_text(_without_deallocators(unit.checked_text), encoding="utf-8")
+    unit.ir_input.write_text(_without_gcc_only_attributes(unit.checked_text), encoding="utf-8")
     argv = [*view, *UNOPTIMISED_IR_FLAGS, *PREPROCESSED_INPUT, str(unit.ir_input)]
     return _unoptimised_ir(limits, run, f"clang IR of the CBMC text of {source}", argv) == compiled
+
+
+def _hides_code_from_ir(tokens: list[Token]) -> bool:
+    return names_external_inline(tokens) or names_sanitizer_exemption(tokens)
 
 
 def _text_problem(source: str, difference: TokenDifference) -> TextProblem:
@@ -189,7 +196,7 @@ def project_text_agreement(
     difference = first_difference(by_clang, by_cbmc)
     if difference is None:
         return Agreement.SAME_TOKENS
-    unseen_in_ir = names_external_inline(by_clang) or names_external_inline(by_cbmc)
-    if not unseen_in_ir and _compiles_to_the_same_ir(limits, unit, run):
+    hidden = _hides_code_from_ir(by_clang) or _hides_code_from_ir(by_cbmc)
+    if not hidden and _compiles_to_the_same_ir(limits, unit, run):
         return Agreement.SAME_IR
     return _text_problem(unit.source, difference)
