@@ -39,7 +39,17 @@ Answer with ONLY a JSON object (no prose, no markdown fences):
 The "files" object must contain exactly the requested target paths and nothing else.
 """
 
+MAX_REFUSAL_CHARS = 12_000
+REFUSED_ANSWER_HEADING = "## Your last answer was refused: correct it, and do not send it again"
 CODEGEN_ANSWER_INSTRUCTION = 'Answer with ONLY the JSON object {"files": {...}, "notes": "..."}.'
+
+
+def _refused_answer(req: CodeGenRequest, limits: PromptLimits) -> str | None:
+    if not req.refusal:
+        return None
+    files, _ = render_files(req.refused_files, limits.max_file_chars, limits.max_total_source_chars, label="answer")
+    refusal = truncate(req.refusal, MAX_REFUSAL_CHARS, label="refusal")
+    return f"{REFUSED_ANSWER_HEADING}\n{refusal}" + (f"\n\nThe refused files:\n{files}" if req.refused_files else "")
 
 
 def build_codegen_prompt(req: CodeGenRequest, limits: PromptLimits = DEFAULT_LIMITS) -> Prompt:
@@ -55,6 +65,7 @@ def build_codegen_prompt(req: CodeGenRequest, limits: PromptLimits = DEFAULT_LIM
         render_code_rules(req.code_rules),
         wp_note(spec, generation=True),
         "## Files to write (exactly these paths)\n" + targets,
+        _refused_answer(req, limits),
         CODEGEN_ANSWER_INSTRUCTION,
     ]
     user = PART_SEPARATOR.join(part for part in parts if part)

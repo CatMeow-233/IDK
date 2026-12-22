@@ -38,6 +38,8 @@ class CodeGenRequest:
     headers: dict[str, str]
     targets: list[str]
     code_rules: tuple[str, ...] = ()
+    refusal: str = ""
+    refused_files: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

@@ -87,7 +87,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `leanc spec review SPEC` | 互動式 `spec approve` 的審查畫面，但不批准：規格雜湊、批准後的變更、受保護檔及其雜湊、已批准程式從可編輯程式碼取得的名稱（有已批准程式未被讀取時 exit 30；有 `inductive` 區段的 C spec 一律如此） | 否 |
 | `leanc spec status SPEC` | 批准狀態、簽章有效性、批准後的變更（未批准時 exit 40） | 否 |
 | `leanc spec show SPEC` | 正規化規格、雜湊、有效的 CBMC 檢查 | 否 |
-| `leanc generate SPEC [--force]` | 為已批准的規格寫入 `sources.editable`（exit 0 表示已生成，**尚未**驗證；記錄的 `status` 是 `UNKNOWN`） | 是 |
+| `leanc generate SPEC [--force]` | 為已批准的規格寫入 `sources.editable`（exit 0 表示已生成，**尚未**驗證；記錄的 `status` 是 `UNKNOWN`）。被政策拒絕的回答會連同違規項目送回模型，無法解析的回答連同解析錯誤重試一次：最多 3 次回答，重複的回答會結束生成 | 是 |
 | `leanc verify SPEC` | 對目前的原始碼執行各驗證關卡 | 是 |
 | `leanc repair SPEC [--max-rounds N] [--no-write]` | 先驗證，再進行反例驅動的修復迴圈（`--max-rounds`：0 到 20） | 是 |
 | `leanc run SPEC [--regenerate] [--no-repair] [--max-rounds N] [--no-write]` | 規格檢查 → 生成（若不存在）→ 驗證 → 修復 → 再驗證 → 報告（`--max-rounds`：0 到 20） | 是 |

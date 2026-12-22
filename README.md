@@ -87,7 +87,7 @@ Names the approved programs take from the editable code. The review screen of th
 | `leanc spec review SPEC` | the review screen of the interactive `spec approve`, without approving: spec hash, changes since approval, protected files with hashes, and the names the approved programs take from the editable code (exit 30 when an approved program was not read, which is always so for a C spec with an `inductive` section) | no |
 | `leanc spec status SPEC` | approval state, signature validity, changes since approval (exit 40 when not approved) | no |
 | `leanc spec show SPEC` | normalized spec, hash, effective CBMC checks | no |
-| `leanc generate SPEC [--force]` | write `sources.editable` for an approved spec (exit 0 = generated, **not** verified; the recorded `status` is `UNKNOWN`) | yes |
+| `leanc generate SPEC [--force]` | write `sources.editable` for an approved spec (exit 0 = generated, **not** verified; the recorded `status` is `UNKNOWN`). An answer the policy refuses is sent back to the model with its violations, an unreadable one once with the parse error: at most 3 answers, and a repeated answer ends the attempt | yes |
 | `leanc verify SPEC` | run the verifier gates on the current sources | yes |
 | `leanc repair SPEC [--max-rounds N] [--no-write]` | verify, then a counterexample-driven repair loop (`--max-rounds`: 0 to 20) | yes |
 | `leanc run SPEC [--regenerate] [--no-repair] [--max-rounds N] [--no-write]` | spec check → generate (if missing) → verify → repair → re-verify → report (`--max-rounds`: 0 to 20) | yes |
