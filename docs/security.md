@@ -19,7 +19,7 @@ Lean C 分析並執行 AI 生成的程式碼，因此把它當成潛在惡意輸
 | 13 | 程式完整性 | 強制 `integrity` 關卡：物件檔外部符號白名單（介面標頭）、匯入白名單（libc 子集；其中 `memchr`、`strnlen`、`strstr`、`fputc`、`putc` 沒有 CBMC 模型，用到時 `cbmc` 無法通過）、禁止 constructor/destructor/cleanup 屬性與 section、禁止 `_Generic`、`__builtin_types_compatible_p`、`__builtin_classify_type` 與 `mode` 屬性（CBMC 與 clang 的型別判斷不同）、禁止依工具而異的前處理、`#pragma`、`#line`、`__VERIFIER_*`；未通過時 sanitizer、cbmc、inductive、wp、lean 一律不執行 |
 | 14 | 專案設定不能讓不可信程式在無沙箱下執行 | `leanc.yaml` 中的 `allow_unsandboxed` 被忽略（並警告）；只有 `--allow-unsandboxed` 旗標能在無沙箱時執行測試；`sandbox: none` 會連同工具（編譯器、分析器、CBMC、Frama-C）一起關閉 bwrap，並使 sanitizer / lean 關卡 `SKIPPED`（`UNKNOWN`） |
 | 15 | 符號連結 | `.leanc`、`.leanc/runs`、`.leanc/approvals` 不得為符號連結；`init` 與草案寫入都經 `Workspace`（拒絕 symlink） |
-| 16 | 終端機與報告的文字 | 主控台、`report.md`、`verification.md`、`leanc.log` 把控制字元（換行與定位字元除外）顯示為 `\xNN`（`leanc.foundation.text.visible_controls`）；執行摘要的每個欄位只佔一行，所以斷言文字不能偽造 `STATUS` 行 |
+| 16 | 終端機與報告的文字 | 主控台、`report.md`、`verification.md`、`leanc.log` 把控制字元（換行與定位字元除外）顯示為 `\xNN`（`leanc.foundation.text.visible_controls`）；執行摘要的每個欄位與每則日誌訊息只佔一行，所以斷言文字不能在其中偽造 `STATUS` 行 |
 
 ## 沒有沙箱時
 

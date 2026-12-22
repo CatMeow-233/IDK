@@ -42,6 +42,9 @@ class Console:
 
 
 class _RedactingFormatter(logging.Formatter):
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        return flatten(redact(super().formatMessage(record)))
+
     def format(self, record: logging.LogRecord) -> str:
         return visible_controls(redact(super().format(record)))
 

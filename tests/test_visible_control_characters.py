@@ -23,7 +23,7 @@ SHOWN_ESCAPE_SEQUENCE = r"\x1b[2J"
 STATUS_LINE = "STATUS    "
 FAKE_STATUS = f"{STATUS_LINE}{Status.VERIFIED_BOUNDED.value}"
 FAKE_STATUS_ON_ITS_OWN_LINE = f"x\r\n{FAKE_STATUS}\n"
-SECRET = "approval\x1bkey-0123456789"
+SECRET = "approval\x1bkey\n0123456789"
 CLEAR_SCREEN_AND_SWALLOW_THE_REST = f"{ESCAPE_SEQUENCE}\x1b[H{FAKE_STATUS}\x1bP"
 SPOOFING_ASSERTIONS = f"""
     assert(idx != 3 || "{CLEAR_SCREEN_AND_SWALLOW_THE_REST}"[0] == 'x');
@@ -72,7 +72,7 @@ def test_text_for_people_shows_control_characters(sink, capsys):
 
 
 @pytest.mark.parametrize("render", [_log_line, lambda text: finish_document([text])], ids=["run log", "report"])
-def test_a_secret_with_a_control_character_is_still_masked(render, monkeypatch):
+def test_a_secret_with_a_control_character_and_a_newline_is_still_masked(render, monkeypatch):
     monkeypatch.setenv("LEANC_APPROVAL_KEY", SECRET)
     assert render(f"key {SECRET} end").strip() == f"key {REDACTED} end"
 
@@ -91,6 +91,14 @@ def test_no_field_of_a_run_prints_its_own_status_line(tmp_path, capsys):
     assert _status_lines(shown) == [f"{STATUS_LINE}{Status.COUNTEREXAMPLE_FOUND.value}"]
 
 
+def test_a_log_message_is_one_line_and_a_traceback_keeps_its_lines():
+    message = ("leanc", logging.INFO, "", 0, "gate cbmc: %s", (FAKE_STATUS_ON_ITS_OWN_LINE,))
+    assert _RedactingFormatter().format(logging.LogRecord(*message, None)) == f"gate cbmc: x {FAKE_STATUS}"
+    error = RuntimeError("first\nsecond")
+    logged = _RedactingFormatter().format(logging.LogRecord(*message, (type(error), error, None)))
+    assert logged.splitlines() == [f"gate cbmc: x {FAKE_STATUS}", "RuntimeError: first", "second"]
+
+
 def test_assertion_text_of_untrusted_code_cannot_fake_a_status(example_copy, capsys, needs_toolchain):
     project = example_copy("safe_array_get")
     source = project / "src/safe_array.c"
@@ -107,4 +115,5 @@ def test_assertion_text_of_untrusted_code_cannot_fake_a_status(example_copy, cap
     assert set(texts) == {"stdout", "leanc.log", "report.md", "verification.md"}
     for name, text in texts.items():
         assert SHOWN_ESCAPE_SEQUENCE in text and RAW_CONTROL_RE.search(text) is None, name
-    assert _status_lines(shown) == [f"{STATUS_LINE}{Status.COUNTEREXAMPLE_FOUND.value}"]
+        real = [f"{STATUS_LINE}{Status.COUNTEREXAMPLE_FOUND.value}"] if name == "stdout" else []
+        assert _status_lines(text) == real, name
