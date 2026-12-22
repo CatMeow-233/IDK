@@ -64,7 +64,7 @@ verification:                       # CBMC
   malloc_may_fail: false            # true：malloc 可回傳 NULL（不能與 inductive 關卡一起使用）
   object_bits: null
   vacuity_check: true               # false → 結果只能是 UNKNOWN
-  coverage: false                   # true：額外執行 --cover location 並報告未覆蓋行
+  coverage: false                   # true：--cover location 執行不縮短時限，並逐檔列出覆蓋數與未覆蓋行
   timeout_s: 300
   memory_mb: 4096
 
@@ -209,7 +209,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
-`--unwinding-assertions` 在 verify 執行中永遠開啟，verify 與 vacuity 執行都帶 `--no-self-loops-to-assumptions`（vacuity 執行是 `--cover assertion`，CBMC 不允許它與 `--unwinding-assertions` 並用；`coverage: true` 的額外執行兩者都不帶，且不影響判決）：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
+`--unwinding-assertions` 在 verify 執行中永遠開啟，verify 與 vacuity 執行都帶 `--no-self-loops-to-assumptions`（vacuity 執行是 `--cover assertion`，CBMC 不允許它與 `--unwinding-assertions` 並用；通過時的 `--cover location` 執行兩者都不帶，且不影響判決）：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
 規格中沒有「任意額外 CBMC 參數」欄位，避免以旗標削弱驗證。
 
 ## Harness 撰寫規範
@@ -235,7 +235,7 @@ int main(void) {
   寫成蘊含的斷言 `assert(!p || q)` 只要該行到得了就算到達；`p` 從不成立時不會被發現，請改寫成 `if (p) { LEANC_REACH("..."); assert(q); }`。
 * 每個 `nondet_*` 都要有宣告：`leanc.h` 宣告了 `nondet_int`、`nondet_uint`、`nondet_long`、`nondet_ulong`、`nondet_llong`、`nondet_size_t`、`nondet_char`、`nondet_uchar`、`nondet_short`、`nondet_bool`、`nondet_int32_t`、`nondet_uint32_t`、`nondet_int64_t`、`nondet_uint64_t`，其他的在 harness 中以明確的回傳型別宣告（如 `unsigned long long nondet_ulonglong(void);`）。CBMC 把未宣告的函式當成回傳 `int`，輸入只涵蓋 `int` 的值；CBMC 的 `function 'f' is not declared` 警告會使 `cbmc` 關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。沒有型別說明符的宣告（如 `extern nondet_wide();`，或沒有型別的 K&R 參數）會被 CBMC 默默當成 `int`；`cbmc` 關卡以 gcc `-Wimplicit-int -Wmissing-parameter-type` 檢查每個前處理後的單元，任何帶這兩個標記的診斷都列為 `implicit-int`，關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。gcc 遇到語法錯誤會略過其後的內容，因此 gcc 回報的任何帶原始碼位置的 `error:`（例如 CBMC 專用語法 `__CPROVER_bool`、契約、迴圈不變式，或 `-std=gnu89` 下的 C99 `for` 宣告）也會使關卡不會 PASS（無違規時為 `INCONCLUSIVE`；違規仍是反例），列於 `details.implicit_int_check.gcc_errors`。這三處的「違規仍是反例」仍受無函式本體規則限制：函式沒有函式本體、且不是 `nondet_*`、`__CPROVER*`、`__builtin_prefetch`、`__builtin_expect` 時，路徑中對名為 `return_value_<f>` 的變數（CBMC 存放呼叫回傳值的暫存變數，程式中同名的變數也算）有賦值的違規，以及 CBMC 自己針對它回報的 `<caller>.no-body.<f>` 屬性違規，都是 `unmodelled-callee` 診斷，不是反例，不論失敗的檢查是否依賴該值（未宣告或沒有型別說明符的函式若沒有函式本體也一樣；CBMC 何時寫入該暫存變數，見 README.zh-Hant.md「關卡規則」表的「無函式本體的函式（CBMC）」列）。明確寫成 `int nondet_x(void);` 仍只涵蓋 `int` 的值（harness 即規格，屬設計行為）。
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。
-* `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義（`coverage: true` 可協助發現）。
+* `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義；通過時報告會列出 harness 從未到達的可編輯函式與行，可協助發現。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
 
 ### inductive harness（`inductive.harness`）

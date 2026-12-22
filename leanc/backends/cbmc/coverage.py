@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, PROPERTY_VIOLATED, CbmcOutput
+from leanc.backends.cbmc.symbol_table import without_link_suffix
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Location
 
@@ -75,3 +76,24 @@ def coverage_by_file(goals: list[dict], files: list[str]) -> dict[str, dict]:
     for file in files:
         stats[file]["uncovered_lines"] = sorted(uncovered_lines[file] - covered_lines[file])
     return stats
+
+
+def _function_of(goal: dict) -> tuple[str, str] | None:
+    location = location_from_cbmc(goal.get("sourceLocation"))
+    if location is None or not location.file or not location.function:
+        return None
+    return location.file, without_link_suffix(location.function)
+
+
+def unreached_code(goals: list[dict], files: list[str]) -> dict[str, dict]:
+    functions = {function for goal in goals if (function := _function_of(goal)) is not None}
+    entered = {_function_of(goal) for goal in goals if goal.get("status") == SATISFIED_GOAL}
+    stats = coverage_by_file([goal for goal in goals if _function_of(goal) in entered], files)
+    unreached = {
+        file: {
+            "functions": sorted(name for source, name in functions - entered if source == file),
+            "lines": stats[file]["uncovered_lines"],
+        }
+        for file in files
+    }
+    return {file: entry for file, entry in unreached.items() if entry["functions"] or entry["lines"]}

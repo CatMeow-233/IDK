@@ -10,6 +10,9 @@ UNAPPLIED_FLAGS_CONSEQUENCE = (
     "contraction), no -m ISA/target features, no optimisation effects, default C semantics for every other "
     "option; behaviour that depends on these flags is not covered"
 )
+MAX_LISTED_RANGES = 20
+UNREACHED_CODE_LABEL = "editable code never reached from"
+UNREACHED_CODE_BASIS = "cbmc --cover location; code after an assumption that blocks every path is not recognised"
 
 
 def _bound_text(bound: InputBound) -> str:
@@ -107,6 +110,31 @@ def _assertion_statement(harness: str, assertions: dict) -> str:
     )
 
 
+def _line_ranges(lines: list[int]) -> str:
+    ranges: list[list[int]] = []
+    for line in lines:
+        if ranges and line == ranges[-1][1] + 1:
+            ranges[-1][1] = line
+        else:
+            ranges.append([line, line])
+    shown = ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in ranges[:MAX_LISTED_RANGES])
+    return shown + (f" (+{len(ranges) - MAX_LISTED_RANGES} more)" if len(ranges) > MAX_LISTED_RANGES else "")
+
+
+def _unreached_in_file(file: str, functions: list[str], lines: list[int]) -> str:
+    parts = [f"function(s) never entered: {', '.join(functions)}"] if functions else []
+    parts += [f"line(s) {_line_ranges(lines)}"] if lines else []
+    return f"{file} " + "; ".join(parts)
+
+
+def _unreached_code_statement(harness: str, unreached: dict) -> str:
+    label = f"{UNREACHED_CODE_LABEL} {harness}"
+    if "not_determined" in unreached:
+        return f"{label}: not determined ({unreached['not_determined']})"
+    files = [_unreached_in_file(file, **entry) for file, entry in sorted(unreached["files"].items())]
+    return f"{label}: " + (f"at least {'; '.join(files)}" if files else "none found") + f" ({UNREACHED_CODE_BASIS})"
+
+
 def scope_assumptions(
     ctx: BackendContext,
     *,
@@ -116,6 +144,7 @@ def scope_assumptions(
     bodiless: dict[str, list[str]] | None = None,
     compile_options: CompileFlagTranslation | None = None,
     unapplied_flags: list[str] | None = None,
+    unreached_code: dict | None = None,
 ) -> list[str]:
     verification = ctx.spec.verification
     statements = [
@@ -140,6 +169,8 @@ def scope_assumptions(
         statements.append(f"non-vacuity: all {probe_count} LEANC_REACH probe(s) of the harness are reachable")
         if "assertions" in vacuity:
             statements.append(_assertion_statement(verification.harness, vacuity["assertions"]))
+    if unreached_code is not None:
+        statements.append(_unreached_code_statement(verification.harness, unreached_code))
     statements += _bodiless_statements(bodiless or {})
     if compile_options is not None:
         statements += _compile_statements(compile_options, list(unapplied_flags or []))
