@@ -90,6 +90,7 @@ def test_every_refusal_is_planted_and_the_code_behaves_as_before(tmp_path):
     assert refusals == REFUSALS
     (tmp_path / f"{SWITCH_MODULE}.py").write_text(SWITCH_SOURCE)
     (tmp_path / "leanc").mkdir()
+    (tmp_path / "leanc" / "__init__.py").write_text("")
     (tmp_path / MODULE).write_text(text)
     (tmp_path / "test_rule.py").write_text(TESTS)
     argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_rule.py"]
