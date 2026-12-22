@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import os
+import subprocess
 import textwrap
 from pathlib import Path
 
-from leanc.backends.lean import run_lean
+from leanc.backends.lean import CHECKER_SOURCE, run_lean
+from leanc.backends.lean import gate as lean_gate
+from leanc.backends.lean.steps import module_olean_path
 from leanc.specs.model import Spec
 from leanc.toolchain.context import VerifyOptions, make_context
+from leanc.toolchain.lean import find_lean
 
+FORGE_TIMEOUT_S = 300
 CHECKER_IMPORT_LINES = ["import Lean.CoreM", "import Lean.Util.CollectAxioms"]
 SPEC_LEAN = textwrap.dedent(
     """\
@@ -99,3 +105,46 @@ def theorem(res, name: str) -> dict:
 
 def unproved(res) -> dict[str, str]:
     return {f.property_id: f.description for f in res.failures if f.kind == "unproved"}
+
+
+def patched_source(replacements: list[tuple[str, str]]) -> str:
+    source = CHECKER_SOURCE
+    for old, new in replacements:
+        assert source.count(old) == 1, old
+        source = source.replace(old, new)
+    return source
+
+
+def forge_olean(olean: Path, work: Path, source: str, *arguments: str) -> None:
+    tc = find_lean()
+    work.mkdir()
+    (work / "Forge.lean").write_text(source, encoding="utf-8")
+    forged = work / "forged.olean"
+    run = subprocess.run(
+        [tc.lean, "--run", "Forge.lean", str(olean), str(forged), *arguments],
+        cwd=work, env={"LEAN_PATH": tc.lib_dir, "PATH": os.environ["PATH"]},
+        capture_output=True, text=True, timeout=FORGE_TIMEOUT_S, check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    os.replace(forged, olean)
+
+
+def module_olean(proofs, module: str) -> Path:
+    proof = next(proof for proof in proofs if proof.module == module)
+    return proof.out_dir / module_olean_path(proof.module)
+
+
+def untouched(proofs, spec_out: Path, work: Path) -> None:
+    return None
+
+
+def tamper(monkeypatch, work: Path, *, before_replay=untouched, after_replay=untouched) -> None:
+    replay = lean_gate._LeanRun._replay_in_kernel
+
+    def tampered_replay(self, compiled, spec_out):
+        before_replay(compiled, spec_out, work)
+        kept = replay(self, compiled, spec_out)
+        after_replay(kept, spec_out, work)
+        return kept
+
+    monkeypatch.setattr(lean_gate._LeanRun, "_replay_in_kernel", tampered_replay)

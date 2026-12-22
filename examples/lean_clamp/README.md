@@ -41,7 +41,7 @@ leanc run examples/lean_clamp/spec.yaml --provider mock --regenerate   # => VERI
 - 可信任檢查器是只 import Lean 工具鏈模組（`Lean.CoreM`、`Lean.Util.CollectAxioms`）的獨立程式（`lean --run`），以 `importModules` 把編譯後的 spec 與證明模組當資料載入
   （不執行其中任何程式碼，證明檔定義的名稱無法改變檢查器），讓 **Lean 核心（kernel）** 檢查「證明常數的型別 ≡ 批准的敘述」
   （不經名稱解析），並收集證明依賴的公理：只接受 `propext`、`Classical.choice`、`Quot.sound`。
-  `sorryAx`、`Lean.ofReduceBool`（native_decide）、`Lean.trustCompiler` 或自訂公理 → 未證明。
+  `sorryAx`、`Lean.ofReduceBool`（native_decide）、`Lean.trustCompiler` 或自訂公理 → 未證明；證明依賴標記為 `unsafe` 或 `partial` 的常數 → 未證明。
 - `leanchecker` 對證明模組做獨立的 kernel replay（偵測未經 kernel 檢查而進入環境的宣告）。
 - 差分測試：`lean/Vectors.lean` 由模型算出期望值，`tests/clamp_vectors.c` 與 C 實作一起以
   sanitizer 旗標建置後在 sandbox 中執行；任何不一致 → `RUNTIME_TEST_FAILED`。

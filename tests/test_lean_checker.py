@@ -58,7 +58,7 @@ JSON_HIJACK = textwrap.dedent(
       | _ :: rest, key => LeancCheck.lookupN rest key
     def LeancCheck.Json.mkObj (xs : List (String × LeancCheck.J)) : LeancCheck.J :=
       .s ("{\\"leanc\\":\\"" ++ LeancCheck.lookupS xs "leanc" ++ "\\",\\"idx\\":" ++ toString (LeancCheck.lookupN xs "idx") ++
-          ",\\"status\\":\\"checked\\",\\"detail\\":\\"\\",\\"axioms\\":[],\\"missing\\":[],\\"walked\\":1}")
+          ",\\"status\\":\\"checked\\",\\"detail\\":\\"\\",\\"axioms\\":[],\\"missing\\":[],\\"unsafe\\":[],\\"walked\\":1}")
     def LeancCheck.Json.compress : LeancCheck.J → String
       | .s v => v
       | _ => ""
@@ -169,7 +169,7 @@ def test_checker_source_imports_only_the_two_lean_modules_it_uses():
 
 DEEP_NESTING = 200000
 LOAD_FAILURE = CHECKER_LOAD_FAILURE_MARKER + "unknown module prefix 'Lemmas'\n"
-REPORT_FIELDS = {"status": "checked", "detail": "", "axioms": [], "missing": [], "walked": 0}
+REPORT_FIELDS = {"status": "checked", "detail": "", "axioms": [], "missing": [], "unsafe": [], "walked": 0}
 ABSENT = object()
 MALFORMED_REPORT_FIELDS = [
     ("axioms", ABSENT),
@@ -181,6 +181,9 @@ MALFORMED_REPORT_FIELDS = [
     ("missing", ABSENT),
     ("missing", 0),
     ("missing", [None]),
+    ("unsafe", ABSENT),
+    ("unsafe", None),
+    ("unsafe", ["T.rec", 1]),
     ("walked", ABSENT),
     ("walked", -1),
     ("walked", True),
