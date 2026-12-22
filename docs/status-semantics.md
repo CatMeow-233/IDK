@@ -34,7 +34,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 關卡只讀快照。`verify`、`repair`、`run` 在記錄成功之前，把規格（正規化後的雜湊）與規格所列的每個檔案（位元組）與工作區比較，
 驗證時不存在的檔案必須仍不存在（符號連結視同不存在，與建立快照時相同）；有任何不同時，該次執行的狀態是 `UNKNOWN`（exit 20），`changed_during_run` 與 `messages` 列出檔案。`verify/verification.json` 與
-`verification.status`、`exit_code`、`reasons`、`reason_codes` 仍是**快照**的判定，`verification.success` 為 `false`。失敗狀態不變。
+`verification.status`、`verification.exit_code`、`verification.reasons`、`verification.reason_codes` 仍是**快照**的判定，`verification.success` 為 `false`。失敗狀態不變。
 
 修復以初次驗證讀到的位元組為準：可編輯檔在修復開始前已改變時不執行任何回合（狀態仍是初次驗證的失敗狀態）；在修復期間改變時不寫回任何檔案，
 修復後的原始碼留在 `verified-candidate/`。只有 `--no-write` 而未寫回的候選不做這項比較：它的成功只說明該候選，訊息也註明工作區未經驗證。
