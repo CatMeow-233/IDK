@@ -37,6 +37,7 @@ class CodeGenRequest:
     spec_yaml: str
     headers: dict[str, str]
     targets: list[str]
+    code_rules: tuple[str, ...] = ()
 
 
 @dataclass
@@ -72,6 +73,7 @@ class RepairRequest:
     protected_context: dict[str, str] = field(default_factory=dict)
     reason_codes: list[ReasonCode] = field(default_factory=list)
     contracts_only: bool = False
+    code_rules: tuple[str, ...] = ()
     last_attempt: AttemptFeedback | None = None
 
 

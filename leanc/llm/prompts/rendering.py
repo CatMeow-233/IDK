@@ -30,6 +30,7 @@ MAX_ATTEMPT_FAILURES = 4
 MAX_ATTEMPT_ERRORS = 10
 MAX_ATTEMPT_VIOLATIONS = 10
 MIN_SHARED_STEPS = 3
+CODE_RULES_HEADING = "## Rules for the code (an answer that breaks one is refused before any test or proof runs)"
 LAST_ATTEMPT_HEADING = (
     "## The last candidate that was checked: round {number} (NOT accepted: the sources above do not contain it, and "
     "the line numbers below are its own)"
@@ -252,6 +253,10 @@ def render_verification(result: VerificationResult, limits: PromptLimits = DEFAU
         lines.append("limitations:")
         lines.extend(f"- {x}" for x in result.limitations)
     return "\n".join(lines)
+
+
+def render_code_rules(rules: tuple[str, ...]) -> str | None:
+    return "\n- ".join([CODE_RULES_HEADING, *rules]) if rules else None
 
 
 def interface_summary(spec: Spec) -> str:

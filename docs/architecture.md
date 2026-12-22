@@ -41,7 +41,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 | L2 | `leanc/toolchain` | `tools`、`cxx`、`framac`、`lean`、`dwarfdump`、`environment`、`cprover`、`context` | foundation、specs |
 | L2 | `leanc/llm` | `base`、`parsing`、`prompts`、`cpp_prompts`、`wp_prompts`、`inductive_prompts`、`mock`、`openai_compat`、`factory` | foundation、specs |
 | L3 | `leanc/backends` | `clang`、`clang_diagnostics`、`flag_arity`、`analyzer`、`sarif`、`sanitizer`、`cbmc`、`counterexample`、`integrity`、`stack_check`、`termination`、`verifier_macros`、`inductive`、`wp`、`lean`、`approved_programs`、`c_interface`、`native_definitions`、`object_tools`、`dwarf_records`、`layout_dump` | foundation、specs、lang、rules、toolchain |
-| L3 | `leanc/repair` | `constructs`、`patch`、`policy` | foundation、specs、lang、rules |
+| L3 | `leanc/repair` | `constructs`、`patch`、`policy`、`code_rules` | foundation、specs、lang、rules |
 | L4 | `leanc/pipeline` | `controller`、`reason_codes`、`generation`、`repair_loop`、`repair_progress`、`repair_outlook`、`attempt_feedback`、`inductive_code_guard`、`doctor`、`config`、`commands` | foundation、specs、lang、rules、toolchain、reports、llm、backends、repair |
 | L5 | `leanc/cli.py`、`leanc/__main__.py` | CLI（argparse）；`__main__` 只依賴 `cli` | 以上全部 |
 
@@ -75,7 +75,8 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
   `build`（verify 與 vacuity 兩個程式）→ `steps`（工具執行、限制、逾時）、`runs`（cbmc argv：強制檢查、unwind）、`checks`（harness
   規則斷言、無法判定的性質、harness 斷言數量）、`evidence`（契約 ↔ CBMC 迴圈與五個迴圈類別）、`findings`（原因代碼、kind
   `unproved`）、`probes`（vacuity 探針判定）、`scope`（範圍敘述與 `details.scope`）、`problems`（建置問題 → 結果）→ `gate`。
-* `repair`：補丁處理（`patch`）與修復 / 生成政策（`policy.check_candidate` / `check_generated`，以 `lang` 與 `rules` 實作）。
+* `repair`：補丁處理（`patch`）與修復 / 生成政策（`policy.check_candidate` / `check_generated`，以 `lang` 與 `rules` 實作）；
+  `code_rules` 把同一份規則表與可呼叫的函式庫函式轉成生成與修復 prompt 的規則清單（只限 C，由 `pipeline` 放進請求）。
 * `pipeline`：驗證控制器、原因代碼（`reason_codes`：由階段資料導出 `VerificationResult.reason_codes`）、程式碼與規格草案生成、
   修復迴圈（`repair_loop`）、候選碼的改善判定（`repair_progress`）、提早停止（`repair_outlook`）、回合紀錄與給下一個
   prompt 的回饋（`attempt_feedback`：最近一個被拒絕或還原的候選碼的差異、政策違規、新的錯誤與失敗、沒有判決的關卡摘要）、

@@ -19,6 +19,7 @@ from leanc.foundation.workspace import Workspace
 from leanc.lang.c_lexer import CSource
 from leanc.llm.base import CodeGenRequest, SpecDraftRequest
 from leanc.llm.parsing import require_valid_unicode
+from leanc.repair.code_rules import code_rules
 from leanc.repair.policy import check_generated
 from leanc.rules.definitions import find_function_definitions
 from leanc.specs.approval import check_approval
@@ -119,7 +120,10 @@ def generate_sources(
     if not targets:
         return GenerationRecord(provider=provider.info, files={}, note="all editable sources already exist (use --force to regenerate)")
     headers = {h: ws.read_text(h) for h in spec.sources.headers}
-    response = provider.generate_code(CodeGenRequest(spec=spec, spec_yaml=spec_to_yaml(spec), headers=headers, targets=targets))
+    request = CodeGenRequest(
+        spec=spec, spec_yaml=spec_to_yaml(spec), headers=headers, targets=targets, code_rules=code_rules(spec, generation=True)
+    )
+    response = provider.generate_code(request)
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "generation-response.txt").write_text(redact(response.raw_response or ""), encoding="utf-8")
     files = dict(response.files)

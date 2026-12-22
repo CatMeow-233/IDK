@@ -267,7 +267,7 @@ leanc spec draft --id my-func --requirement "实现一个……" --provider open
 leanc run path/to/spec.yaml --provider openai --json
 ```
 
-prompt 位于 `leanc/llm/prompts/`。评估模型时，请自行记录模型、温度与 prompt 版本。
+prompt 位于 `leanc/llm/prompts/`。对 C 规格，生成和修复 prompt 会事先列出规则：可编辑代码可以调用的库函数，以及策略检查和完整性关卡的规则，直接取自检查器自己的表（`leanc/repair/code_rules.py`）。评估模型时，请自行记录模型、温度与 prompt 版本。
 
 ## 配置
 

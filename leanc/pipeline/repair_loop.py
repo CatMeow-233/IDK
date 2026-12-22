@@ -24,6 +24,7 @@ from leanc.pipeline.repair_progress import (
     is_improvement,
     proof_repairable,
 )
+from leanc.repair.code_rules import code_rules
 from leanc.repair.patch import (
     candidate_hash,
     changed_paths,
@@ -236,6 +237,7 @@ class _RepairSession:
             protected_context=self.trusted.protected_context,
             reason_codes=list(self.best_vr.reason_codes),
             contracts_only=contracts_only_round(self.best_vr),
+            code_rules=code_rules(self.spec, generation=False),
             last_attempt=self.last_attempt,
         )
 

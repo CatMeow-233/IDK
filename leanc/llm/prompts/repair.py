@@ -7,12 +7,14 @@ from leanc.llm.prompts.rendering import (
     diagnostics_beyond_failures,
     interface_summary,
     render_attempt,
+    render_code_rules,
     render_diagnostics,
     render_failures,
     render_history,
 )
 from leanc.llm.prompts.text import (
     DEFAULT_LIMITS,
+    PART_SEPARATOR,
     Prompt,
     PromptLimits,
     fence,
@@ -39,7 +41,7 @@ the documented interface, parameter types or return codes.
 5. NEVER suppress diagnostics: no #pragma clang/GCC diagnostic, no __attribute__((no_sanitize...)), no #line \
 tricks, no redefinition of standard library or header macros, no main().
 6. Make the MINIMAL change that fixes the ROOT CAUSE of the reported failures, keep correct behaviour everywhere \
-else, stay within standard C17, and do not reformat unrelated code.
+else, stay within standard C17 and the library functions the request allows, and do not reformat unrelated code.
 
 Answer with ONLY a JSON object (no prose, no markdown fences):
 {"root_cause": "<one or two sentences>", "rationale": "<why the change fixes the root cause without weakening \
@@ -68,7 +70,6 @@ REPAIR_ANSWER_INSTRUCTION = (
 )
 
 DIAGNOSTICS_HEADING = "## Diagnostics (without those that only repeat a failure above)"
-PART_SEPARATOR = "\n\n"
 TRUNCATION_MARK_CHARS = 200
 PROTECTED_BEYOND_SPEC_FILES = ("the spec file", "leanc.h")
 EDITABLE_HEADING = "## Editable files (the ONLY files you may change)"
@@ -106,7 +107,12 @@ def _changeable_paths(req: RepairRequest) -> tuple[str, list[str]]:
 def _session_parts(req: RepairRequest, limits: PromptLimits) -> list[str]:
     spec = req.spec
     protected = sorted(set(spec.protected_paths()))
-    notes = (LEAN_PROOF_RULES if spec.lean is not None else None, wp_repair_note(spec), inductive_repair_note(spec))
+    notes = (
+        render_code_rules(req.code_rules),
+        LEAN_PROOF_RULES if spec.lean is not None else None,
+        wp_repair_note(spec),
+        inductive_repair_note(spec),
+    )
     return [
         f"## Repair session for spec `{spec.spec_id}` v{spec.version}: {spec.title}",
         "## Requirement (informative)\n" + fence(truncate(req.requirement, limits.max_requirement_chars, label="requirement")),

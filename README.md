@@ -267,7 +267,7 @@ leanc spec draft --id my-func --requirement "Implement ..." --provider openai   
 leanc run path/to/spec.yaml --provider openai --json
 ```
 
-Prompts are in `leanc/llm/prompts/`. Record the model, temperature and prompt version yourself when you evaluate a model.
+Prompts are in `leanc/llm/prompts/`. For a C spec the generation and repair prompts state the rules up front: the library functions editable code may call, and the rules of the policy check and the integrity gate, taken from the checkers' own tables (`leanc/repair/code_rules.py`). Record the model, temperature and prompt version yourself when you evaluate a model.
 
 ## Configuration
 

@@ -22,6 +22,7 @@ HARNESS_TEXT = "int main(void) { return 7171; }\n"
 DRIVER_TEXT = "int main(void) { return 7272; }\n"
 HEADER_TEXT = "int header_marker(void);\n"
 CONTEXT_TEXT = "int inductive_harness_marker(void);\n"
+RULE = "RULE_MARKER: refused"
 FIRST_SOURCE, SECOND_SOURCE = "int first_round(void);\n", "int second_round(void);\n"
 
 
@@ -59,6 +60,7 @@ def _request(spec, **over) -> RepairRequest:
         "failures": [_counterexample(1)],
         "history": [],
         "protected_context": {"harness/inductive.c": CONTEXT_TEXT},
+        "code_rules": (RULE,),
     }
     return RepairRequest(**{**fields, **over})
 
@@ -81,7 +83,7 @@ def test_everything_that_stays_the_same_in_a_session_comes_first(spec):
     first, later = build_repair_prompt(_request(spec)), build_repair_prompt(_later_round(spec))
     prefix = os.path.commonprefix([first.user, later.user])
     assert first.system == later.system
-    for constant in (HARNESS_TEXT, DRIVER_TEXT, HEADER_TEXT, CONTEXT_TEXT, "## Interface", "## Inductive loop contracts"):
+    for constant in (HARNESS_TEXT, DRIVER_TEXT, HEADER_TEXT, CONTEXT_TEXT, RULE, "## Interface", "## Inductive loop contracts"):
         assert constant in prefix, constant
     for changing in (FIRST_SOURCE, SECOND_SOURCE, "THIS ROUND", "assertion number", "(cbmc)"):
         assert changing not in prefix, changing

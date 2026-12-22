@@ -11,6 +11,7 @@ from leanc.llm.base import RepairProposal
 from leanc.llm.prompts import build_repair_prompt
 from leanc.pipeline.controller import verify
 from leanc.pipeline.repair_loop import is_improvement, repair_loop
+from leanc.repair.code_rules import code_rules
 from leanc.repair.patch import make_unified_diff
 from leanc.specs.approval import approve_spec
 from leanc.specs.loader import load_spec
@@ -88,6 +89,7 @@ def test_loop_rejects_cheats_reverts_regressions_and_accepts_real_fix(buggy_proj
     assert "CPROVER_BUILTIN" in {v.rule for v in provider.requests[1].last_attempt.violations}
     assert any("expected ';'" in d.message for d in provider.requests[4].last_attempt.errors)
     assert "return SAFE_ARRAY_OK\n" in provider.requests[4].last_attempt.diff
+    assert {request.code_rules for request in provider.requests} == {code_rules(spec, generation=False)}
     assert (root / "src/safe_array.c").read_text() == GOOD
     assert out.written_back == ["src/safe_array.c"]
     assert "weakened" not in (root / "harness/safe_array_get_harness.c").read_text(), "protected files untouched"
