@@ -78,7 +78,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 * `repair`：補丁處理（`patch`）與修復 / 生成政策（`policy.check_candidate` / `check_generated`，以 `lang` 與 `rules` 實作）。
 * `pipeline`：驗證控制器、原因代碼（`reason_codes`：由階段資料導出 `VerificationResult.reason_codes`）、程式碼與規格草案生成、
   修復迴圈（`repair_loop`）、候選碼的改善判定（`repair_progress`）、提早停止（`repair_outlook`）、回合紀錄與給下一個
-  prompt 的回饋（`attempt_feedback`：最近一個被拒絕或還原的候選碼的差異、政策違規、新的錯誤與失敗、執行了卻沒有完整判決的關卡摘要）、
+  prompt 的回饋（`attempt_feedback`：最近一個被拒絕或還原的候選碼的差異、政策違規、新的或位置不同的錯誤與失敗、執行了卻沒有完整判決的關卡摘要）、
   inductive 防護（`inductive_code_guard`：`INDUCTIVE_CODE_EDIT`）、`leanc doctor`、專案設定。
 
 ## 元件對應
