@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import shutil
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,8 +32,10 @@ from leanc.foundation.workspace import Workspace
 from leanc.llm.base import RepairProposal, RepairRequest
 from leanc.llm.inductive_prompts import by_feedback_priority, reason_code_text
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON, verify
+from leanc.pipeline.freshness import changed_files, status_for_workspace
 from leanc.pipeline.inductive_code_guard import BLOCKED_CANDIDATE_DIR, InductiveCodeGuard, blocked_rounds_note
 from leanc.pipeline.reason_codes import stage_reason_codes
+from leanc.pipeline.write_back import write_back_sources
 from leanc.repair.patch import (
     candidate_hash,
     changed_paths,
@@ -76,6 +77,7 @@ class RepairOutcome:
     final: VerificationResult
     rounds: list[RepairRound] = field(default_factory=list)
     written_back: list[str] = field(default_factory=list)
+    changed_during_run: list[str] = field(default_factory=list)
     message: str = ""
 
 
@@ -380,19 +382,6 @@ def _save_sources(directory: Path, sources: dict[str, str]) -> None:
         dest.write_text(content, encoding="utf-8")
 
 
-def _write_back(ws: Workspace, sources: dict[str, str], backup: Path) -> list[str]:
-    written: list[str] = []
-    for rel, content in sources.items():
-        if ws.exists(rel):
-            backup_file = backup / rel
-            backup_file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ws.resolve(rel, must_exist=True), backup_file)
-        if not ws.exists(rel) or ws.read_text(rel) != content:
-            ws.write_text(rel, content)
-            written.append(rel)
-    return written
-
-
 class _RepairSession:
     def __init__(
         self,
@@ -413,6 +402,7 @@ class _RepairSession:
         self.trusted = trusted
         self.run_dir = run_dir
         self.options = options
+        self.initial = initial
         self.best_vr = initial
         self.best_sources = sources
         self.base_run_id = initial.run_id
@@ -540,10 +530,26 @@ class _RepairSession:
         )
         return RepairOutcome(status=Status.REPAIR_EXHAUSTED, final=self.best_vr, rounds=self.rounds, message=message)
 
+    def _write_back_refused(self, changed: list[str], verified_dir: Path) -> RepairOutcome:
+        return RepairOutcome(
+            status=status_for_workspace(self.best_vr.status, changed),
+            final=self.best_vr,
+            rounds=self.rounds,
+            changed_during_run=changed,
+            message=(
+                f"{', '.join(changed)} changed while the run was working: nothing was written back and the workspace "
+                f"is NOT verified; the repaired sources ({self.best_vr.status.value}) are in {verified_dir}"
+            ),
+        )
+
     def _goal_outcome(self, ws: Workspace, write_back: bool) -> RepairOutcome:
         verified_dir = self.run_dir / "verified-candidate"
         _save_sources(verified_dir, self.best_sources)
-        written = _write_back(ws, self.best_sources, self.run_dir / "backup" / "before-writeback") if write_back else []
+        changed = changed_files(ws, self.initial, self.spec.editable_paths()) if write_back else []
+        if changed:
+            return self._write_back_refused(changed, verified_dir)
+        backup = self.run_dir / "backup" / "before-writeback"
+        written = write_back_sources(ws, self.best_sources, backup) if write_back else []
         message = (
             f"verified after {len(self.rounds)} repair round(s){_success_scope(self.best_vr)}; verified sources "
             f"saved in {verified_dir}"
@@ -574,6 +580,10 @@ def repair_loop(
     unrepairable = _unrepairable_outcome(initial, max_rounds)
     if unrepairable is not None:
         return unrepairable
+    changed = changed_files(ws, initial, spec.editable_paths())
+    if changed:
+        message = f"repair not started: {', '.join(changed)} changed after the initial verification read it; run again"
+        return RepairOutcome(status=initial.status, final=initial, changed_during_run=changed, message=message)
     try:
         sources, trusted = _read_repair_inputs(spec, ws)
     except LeanCError as exc:

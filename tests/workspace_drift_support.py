@@ -18,10 +18,6 @@ def no_edit(_root: Path) -> None:
     return None
 
 
-def write_text(rel: str, text: str) -> Edit:
-    return lambda root: (root / rel).write_text(text)
-
-
 def append_bytes(rel: str, data: bytes) -> Edit:
     return lambda root: (root / rel).write_bytes((root / rel).read_bytes() + data)
 

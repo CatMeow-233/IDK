@@ -128,6 +128,7 @@ def _repair_and_record(
     rec.repair_rounds = outcome.rounds
     rec.verification = outcome.final
     rec.status = outcome.status
+    rec.changed_during_run = outcome.changed_during_run
     rec.messages.append(outcome.message)
     if outcome.written_back:
         what = "verified" if is_success(outcome.status) else "repaired (all required gates pass, NOT formally verified)"
