@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
+from inductive_gate_support import codes
+from inductive_replay_support import cbmc_checked
+
+from leanc.backends.cbmc.enum_conversions import SIGN_STILL_READ
+from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.program_inputs import prepare_inputs
+from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.preprocess import NO_CONVERTED_TEXT
+from leanc.foundation.models import StageResult
+from leanc.foundation.reasons import Reason
+from leanc.foundation.status import Outcome
+from leanc.toolchain.context import BackendContext
+
+pytestmark = [pytest.mark.usefixtures("needs_cbmc"), pytest.mark.usefixtures("needs_toolchain")]
+
+BELOW = ("tally_below",)
+LOOP_LINE = 7
+MODES = "enum tally_mode { TALLY_OFF, TALLY_ON };"
+SOURCE = f"""#include "tally.h"
+{MODES}
+int tally_below(const int *a, int n, int x)
+{{
+    int c = 0;
+    enum tally_mode mode = x == 7 ? TALLY_ON : TALLY_OFF;
+    for (int i = 0; i < n; i++) {{
+        if (a[i] < x) {{
+            c++;
+        }}
+    }}
+    return @CONDITION@ ? -1 : c;
+}}
+"""
+CONTRACT = {
+    "file": "src/tally.c", "line": LOOP_LINE, "invariant": ["0 <= i", "i <= n", "0 <= c", "c <= i"],
+    "assigns": ["i", "c"], "decreases": "n - i",
+}
+RETURN_ONLY = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
+HARNESS_ASSERTION = "assert(0 <= c && c <= n);"
+NEVER_IN_CBMC = "mode - 2 >= 0"
+NEVER_IN_C = "mode + 1 < 1"
+
+
+def _context(tmp_path: Path, condition: str, harness: str = RETURN_ONLY) -> BackendContext:
+    tmp_path.mkdir(exist_ok=True)
+    source = tmp_path / "tally.c"
+    source.write_text(SOURCE.replace("@CONDITION@", condition), encoding="utf-8")
+    return tally_context(
+        tmp_path, data=tally_spec_data(BELOW), source=source, contracts=json.dumps({"loops": [CONTRACT]}), extra={INDUCTIVE_HARNESS: harness}
+    )
+
+
+def _gate(ctx: BackendContext) -> StageResult:
+    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    return run_inductive(ctx)
+
+
+def _harness_with(assertion: str, declaration: str = "enum tally_mode mode = nondet_bool() ? TALLY_ON : TALLY_OFF;") -> str:
+    return RETURN_ONLY.replace("int main(void)", f"{MODES}\nint main(void)").replace(HARNESS_ASSERTION, f"{declaration} {assertion}")
+
+
+def test_enum_operands_of_the_editable_code_are_computed_as_in_the_build(tmp_path):
+    honest = _gate(_context(tmp_path / "honest", NEVER_IN_C))
+    assert honest.outcome is Outcome.PASS, honest.summary
+    wrong = _gate(_context(tmp_path / "wrong", NEVER_IN_CBMC))
+    assert wrong.outcome is Outcome.INCONCLUSIVE and codes(wrong) == [Reason.PROPERTY_UNPROVED], wrong.summary
+
+
+def test_enum_operands_of_the_harness_are_computed_as_in_the_build(tmp_path):
+    result = _gate(_context(tmp_path, NEVER_IN_C, _harness_with(f"assert(!({NEVER_IN_CBMC}) && c <= n);")))
+    assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.PROPERTY_UNPROVED], result.summary
+
+
+def test_a_harness_whose_enum_operands_cannot_be_converted_is_an_error(tmp_path):
+    declaration = "__typeof__((enum tally_mode)0 - 1) wide = 0;"
+    result = _gate(_context(tmp_path, NEVER_IN_C, _harness_with("assert(wide - 1 < 0 || c <= n);", declaration)))
+    assert result.outcome is Outcome.ERROR and SIGN_STILL_READ in result.summary
+
+
+def test_an_editable_unit_the_cbmc_gate_did_not_convert_is_an_error(tmp_path):
+    result = run_inductive(cbmc_checked(_context(tmp_path, NEVER_IN_C)))
+    assert result.outcome is Outcome.ERROR and NO_CONVERTED_TEXT in result.summary

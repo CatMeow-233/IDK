@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -38,13 +38,14 @@ from leanc.backends.inductive.harness_calls import (
     return_probe_label,
     body_references,
 )
+from leanc.backends.inductive.harness_enum_operands import converted_harness_texts
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
     UnitRole,
-    checked_text_problem,
+    checked_text,
     inductive_models_path,
     preprocess_unit,
 )
@@ -187,10 +188,10 @@ class _Builder:
             unit = preprocess_unit(self.steps, UnitRole.EDITABLE, rel)
             if isinstance(unit, BuildProblem):
                 return unit
-            checked = checked_text_problem(self.ctx, rel, unit.text)
-            if checked is not None:
-                return checked
-            self.editable.append(EditableUnit(index, rel, unit.text, _snapshot_text(self.ctx, rel)))
+            text = checked_text(self.ctx, rel, unit.text)
+            if isinstance(text, BuildProblem):
+                return text
+            self.editable.append(EditableUnit(index, rel, text, _snapshot_text(self.ctx, rel)))
         for mode in BuildMode:
             unit = preprocess_unit(self.steps, UnitRole.HARNESS, self.inductive.harness, vacuity=mode is BuildMode.VACUITY)
             if isinstance(unit, BuildProblem):
@@ -226,6 +227,10 @@ class _Builder:
         divergence = vacuity_divergence(self.harness[BuildMode.VERIFY].text, self.harness[BuildMode.VACUITY].text)
         if divergence is not None:
             return tool_error(f"the inductive harness {harness} {DIVERGENCE_RULE}", [divergence.describe()])
+        converted = converted_harness_texts(self.steps, self.root, harness, self.harness[BuildMode.VACUITY].text)
+        if isinstance(converted, BuildProblem):
+            return converted
+        self.harness = {mode: replace(unit, text=converted[mode]) for mode, unit in self.harness.items()}
         for mode, unit in self.harness.items():
             included = editable_includes(unit.text, self.ctx.spec.sources.editable)
             if included:
