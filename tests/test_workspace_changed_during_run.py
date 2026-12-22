@@ -23,6 +23,8 @@ from leanc.pipeline import controller
 from leanc.pipeline.commands import workflow
 from leanc.pipeline.freshness import changed_files
 from leanc.reports.json_report import read_run_record
+from leanc.specs.loader import load_spec
+from leanc.toolchain.context import make_context, snapshot_hashes
 
 SOURCE = "src/safe_array.c"
 HEADER = "include/safe_array.h"
@@ -155,6 +157,15 @@ def test_a_listed_symlink_that_no_gate_read_is_no_change(capsys, monkeypatch, pr
     _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, no_edit))
     exit_status, data = run_json(capsys, "verify", approved_spec(project))
     assert exit_status == 0 and "changed_during_run" not in data
+
+
+def test_side_files_of_a_tool_in_the_snapshot_are_not_verified_files(project, tmp_path):
+    ctx = make_context(load_spec(project / SPEC), project, tmp_path / "run")
+    before = snapshot_hashes(ctx)
+    (ctx.snapshot_dir / "safe_array.d").write_text("safe_array.o: src/safe_array.c\n")
+    (ctx.snapshot_dir / "src/safe_array.opt.yaml").write_text("--- !Passed\n")
+    assert snapshot_hashes(ctx) == before == {rel: sha256_file(project / rel) for rel in before}
+    assert {SOURCE, HEADER} < set(before)
 
 
 def _report(capsys, run_dir: str, output_format: str) -> tuple[int, str]:
