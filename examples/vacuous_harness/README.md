@@ -12,8 +12,8 @@ LEANC_ASSUME(len <= MAX_LEN);   /* MAX_LEN = 4，儲存空間大小 */
 
 沒有任何執行能到達函式呼叫，因此單純執行 `cbmc` 會印出 **VERIFICATION SUCCESSFUL** ——
 所有 assert 都「成立」，但這是空洞的成立。Lean C 以 `-DLEANC_VACUITY_CHECK` 重跑 CBMC，
-每個 `LEANC_REACH` 探針變成 `__CPROVER_assert(0, "leanc_reach:…")`：CBMC 報告探針 SUCCESS
-（= 不可達），於是結果是 `UNKNOWN`（vacuous），而不是 `VERIFIED_BOUNDED`。
+每個 `LEANC_REACH` 探針變成 `__CPROVER_assert(0, "leanc_reach:…")`，並以 `--cover assertion` 求出哪些探針到得了：
+CBMC 報告探針的目標 `FAILED`（= 不可達），於是結果是 `UNKNOWN`（vacuous），而不是 `VERIFIED_BOUNDED`。
 
 | 檔案 | 角色 | 信任 |
 |---|---|---|
@@ -39,7 +39,7 @@ leanc verify examples/vacuous_harness/spec_fixed_harness.yaml  # => COUNTEREXAMP
 | 執行 | 結果 |
 |---|---|
 | `cbmc`（原 harness，含所有檢查） | `VERIFICATION SUCCESSFUL`，0/37 個性質失敗 |
-| `cbmc -DLEANC_VACUITY_CHECK`（原 harness） | `after_call`, `null_input`, `out_of_range`, `in_range` 皆 SUCCESS = **不可達** |
+| `cbmc -DLEANC_VACUITY_CHECK --cover assertion`（原 harness） | `after_call`, `null_input`, `out_of_range`, `in_range` 皆 `FAILED` = **不可達** |
 | `cbmc`（修正後 harness） | `array_read.pointer_dereference`：`pointer outside object bounds in arr[idx]`（`src/array_read.c:11`），反例 `len=4, idx=4`；以及 harness 的 `rc == ARRAY_READ_ERR_RANGE`、`out_cell == out_before`（`len=1, idx=1`） |
 
 重點：`UNKNOWN` 不可修復 —— 錯的是已批准的 harness，修正它需要人類審查並批准新規格；
