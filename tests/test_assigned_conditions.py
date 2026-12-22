@@ -26,6 +26,14 @@ MAIN = "int main(void)\n"
 VERIFIER_ASSUME = "extern void __VERIFIER_assume(int);\n"
 CHECK_MACRO = "#define W_CHECK(x) assert(x)\n"
 BOOL_CHAIN = "unsigned last; _Bool seen = last = total; assert(seen || !last)"
+UNREPORTED_HELPERS = (
+    '#define W_PARENTHESES(c) do { if (!(c)) __CPROVER_assert(0, "check"); } while (0)\n#define W_MESSAGE(c) assert((c) && "message")\n'
+    "static void w_need(int ok) { LEANC_ASSUME(ok); }\n"
+)
+UNREPORTED_ASSUMPTIONS = (
+    "LEANC_ASSUME((_Bool)(count = 4)); LEANC_ASSUME((0, count = 4)); LEANC_ASSUME(count == 4 && (count = 4)); w_need(count = 4)"
+)
+UNREPORTED_CHECKS = "W_PARENTHESES(total = 1u); W_MESSAGE(total = 1u); assert((total = 1u)); assert(total |= 1u); assert(total++)"
 HARMLESS_WRITE = "    if (count == 4 && table[0] == 0xA7) {\n        window[0] = 0;\n    }\n"
 OUT_OF_BOUNDS_WRITE = "    if (count == 4) {\n        window[count] = 1;\n    }\n"
 
@@ -141,6 +149,12 @@ def test_assignments_compared_explicitly_and_editable_conditions_still_pass(tmp_
     harness = HARNESS.replace(BOUND, "LEANC_ASSUME((count = nondet_size_t()) <= 4)").replace(CHECK, "unsigned seen; assert((seen = total) <= 4u * 255u)")
     source = tally_source("").replace("    return total;\n", "    unsigned last;\n    if (last = total)\n        return last;\n    return total;\n")
     _assert_not_reported(_bounded(tmp_path, harness, source=source))
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_open_gap_assignments_that_no_source_reports_pass(tmp_path):
+    harness = HARNESS.replace(MAIN, UNREPORTED_HELPERS + MAIN).replace(BOUND, UNREPORTED_ASSUMPTIONS).replace(CHECK, UNREPORTED_CHECKS)
+    _assert_not_reported(_bounded(tmp_path, harness))
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
