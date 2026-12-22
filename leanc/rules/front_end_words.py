@@ -13,6 +13,8 @@ from leanc.rules.c_text import (
     WORD_RE,
     attribute_spans,
     blanked,
+    has_uncertain_literal_ends,
+    lines_where,
     names_declared_with,
     without_certain_literals,
 )
@@ -150,7 +152,7 @@ def _parentheses_balance(literal: str) -> bool:
 
 def _attribute_findings(code: str, with_literals: str, names: re.Pattern[str], where: str) -> list[Finding]:
     found: list[Finding] = []
-    for head, end in attribute_spans(code):
+    for head, end in attribute_spans(code, lines_where(code, has_uncertain_literal_ends)):
         if end is None:
             found.append(_finding(head.group(), UNREADABLE_ATTRIBUTE, head.start(), where))
             continue

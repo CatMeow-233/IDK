@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
@@ -13,9 +14,12 @@ __all__ = [
     "LITERAL_RE",
     "WORD_RE",
     "AttributeSpan",
+    "LineSpan",
     "attribute_spans",
     "blanked",
     "group_end",
+    "has_uncertain_literal_ends",
+    "lines_where",
     "names_declared_with",
     "without_certain_literals",
 ]
@@ -23,8 +27,8 @@ __all__ = [
 LITERAL = r'"(?:[^"\\\n]|\\.)*"' r"|'(?:[^'\\\n]|\\.)*'"
 LITERAL_RE = re.compile(LITERAL)
 FLOAT_CONSTANT = (
-    r"(?<![\w.])(?:(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|\d+[eE][+-]?\d+"
-    r"|0[xX](?:[0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)[pP][+-]?\d+)"
+    r"(?<![\w.])(?:(?:\d++\.\d*+|\.\d++)(?:[eE][+-]?\d++)?|\d++[eE][+-]?\d++"
+    r"|0[xX](?:[0-9a-fA-F]++\.?[0-9a-fA-F]*+|\.[0-9a-fA-F]++)[pP][+-]?\d++)"
 )
 WORD_RE = re.compile(r"(?<![\w$])[A-Za-z_]\w*(?![\w$])")
 DIRECTIVE_LINE_RE = re.compile(r"(^[^\S\n]*#[^\n]*)\n", re.MULTILINE)
@@ -46,6 +50,11 @@ class AttributeSpan(NamedTuple):
     end: int | None
 
 
+class LineSpan(NamedTuple):
+    start: int
+    end: int
+
+
 def blanked(found: re.Match[str]) -> str:
     return " " * len(found.group())
 
@@ -55,14 +64,30 @@ def _masked(literal: re.Match[str]) -> str:
     return spelling[0] + " " * (len(spelling) - 2) + spelling[-1]
 
 
-def _has_certain_literal_ends(line: str) -> bool:
-    return TRIGRAPH_START not in line and _QUOTE_RE.search(LITERAL_RE.sub("", line)) is None
+def has_uncertain_literal_ends(line: str) -> bool:
+    return TRIGRAPH_START in line or _QUOTE_RE.search(LITERAL_RE.sub("", line)) is not None
 
 
 def without_certain_literals(text: str) -> str:
     return LINE_BREAK.join(
-        LITERAL_RE.sub(_masked, line) if _has_certain_literal_ends(line) else line for line in text.split(LINE_BREAK)
+        line if has_uncertain_literal_ends(line) else LITERAL_RE.sub(_masked, line) for line in text.split(LINE_BREAK)
     )
+
+
+def lines_where(text: str, holds: Callable[[str], bool]) -> list[LineSpan]:
+    found: list[LineSpan] = []
+    start = 0
+    for line in text.split(LINE_BREAK):
+        end = start + len(line)
+        if holds(line):
+            found.append(LineSpan(start, end))
+        start = end + len(LINE_BREAK)
+    return found
+
+
+def _touches(lines: list[LineSpan], start: int, end: int) -> bool:
+    index = bisect_left(lines, start, key=lambda line: line.end)
+    return index < len(lines) and lines[index].start < end
 
 
 def group_end(code: str, start: int) -> int | None:
@@ -78,19 +103,13 @@ def group_end(code: str, start: int) -> int | None:
     return None
 
 
-def _on_certain_lines(code: str, start: int, end: int) -> bool:
-    line_end = code.find(LINE_BREAK, end)
-    lines = code[code.rfind(LINE_BREAK, 0, start) + 1 : len(code) if line_end < 0 else line_end]
-    return all(map(_has_certain_literal_ends, lines.split(LINE_BREAK)))
-
-
-def attribute_spans(code: str) -> Iterator[AttributeSpan]:
+def attribute_spans(code: str, unreadable: list[LineSpan]) -> Iterator[AttributeSpan]:
     covered = 0
     for head in _ATTRIBUTE_HEAD_RE.finditer(code):
         if head.start() < covered:
             continue
         end = group_end(code, head.end())
-        if end is None or not _on_certain_lines(code, head.start(), end):
+        if end is None or _touches(unreadable, head.start(), end):
             yield AttributeSpan(head, None)
             return
         yield AttributeSpan(head, end)

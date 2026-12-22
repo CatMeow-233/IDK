@@ -8,6 +8,7 @@ from front_end_words_support import EDITABLE, HARNESS, HEADER, clang_accepts, wi
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID, front_end_words
 from leanc.foundation.status import Outcome, Status
+from leanc.lang.c_lexer import CSource
 from leanc.rules.c_rules import c_source_violations, preprocessed_violations
 from leanc.rules.front_end_words import (
     CLANG_DROPPED_WORDS,
@@ -22,6 +23,7 @@ from leanc.rules.front_end_words import (
     UNBALANCED_LITERAL,
     UNREADABLE_ATTRIBUTE,
     WordSite,
+    editable_word_findings,
     verified_text_word_sites,
 )
 from leanc.rules.preprocessor import AFTER_EXPANSION, Origin
@@ -35,8 +37,17 @@ IGNORED_ATTRIBUTES = sorted(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_
 UNBALANCED_ATTRIBUTE = 'int a __attribute__((annotate("))); return 3; int b __attribute__((annotate(")));\n'
 ASSERT_FAILURE = '__assert_fail ("a == \\")\\"", "src/w.c", 5, __extension__ __PRETTY_FUNCTION__)'
 LONG_LIST = "unused, " * 200
-MANY_ATTRIBUTES = 20000
+MANY = 20000
+MANY_DIGITS = 200000
 SCAN_BUDGET_S = 20
+LONG_LINES = {
+    "digits": ("1" * MANY_DIGITS, 0),
+    "hexadecimal_digits": ("0x" + "1" * MANY_DIGITS, 0),
+    "exponents": ("1e+" * MANY_DIGITS, 0),
+    "attributes": ("(a __attribute__((unused, aligned(8)))) " * MANY, 0),
+    "attributes_in_each_other": ("__attribute__((" * MANY + "))" * MANY, 0),
+    "attributes_without_an_end": ("__attribute__((" * MANY, 1),
+}
 HONEST_TEXTS = [
     "int mode = 1;\nint cleanup(int mode);\nint r = cleanup(mode);\n",
     "int f(void) __attribute__((unused));\nint cleanup(int mode)\n{\n    return mode;\n}\n",
@@ -244,11 +255,19 @@ def test_a_site_in_two_units_is_listed_once_and_the_reason_counts_the_rest(tmp_p
     assert front_end_words(ctx, [HEADER_MARKER + "int a;\n"]).gap_reasons() == []
 
 
-def test_many_attributes_are_read_within_the_budget():
-    text = HEADER_MARKER + "int a __attribute__((unused, aligned(8)));\n" * MANY_ATTRIBUTES
+@pytest.mark.parametrize("shape", sorted(LONG_LINES))
+def test_a_long_line_is_read_within_the_budget(shape):
+    text, count = LONG_LINES[shape]
     started = time.perf_counter()
-    assert sites(text) == []
-    assert sites(HEADER_MARKER + "int a __attribute__((\n" * MANY_ATTRIBUTES)[0].origin == Origin(HEADER, 1)
+    assert len(sites(f"{HEADER_MARKER}{text}\n")) == count
+    assert len(editable_word_findings(CSource(f"#define W_LONG {text}\n"))) == count
+    assert time.perf_counter() - started < SCAN_BUDGET_S
+
+
+def test_an_attribute_on_each_of_many_lines_is_read_within_the_budget():
+    started = time.perf_counter()
+    assert sites(HEADER_MARKER + "int a __attribute__((unused, aligned(8)));\n" * MANY) == []
+    assert sites(HEADER_MARKER + "int a __attribute__((\n" * MANY)[0].origin == Origin(HEADER, 1)
     assert time.perf_counter() - started < SCAN_BUDGET_S
 
 
