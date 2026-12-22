@@ -23,7 +23,11 @@ FAILED_IR = {"label": "clang IR", "tool": "clang", "exit_code": 1, "signal": Non
 BOUND = "n <= 1000000"
 OTHER_BOUND = "n <= 1000"
 ENTERED_HEADER = TALLY_HEADER + "\n"
-TOOL_BOUND = "#ifdef __clang__\n#define TALLY_MOST 1000000\n#else\n#define TALLY_MOST 1000\n#endif\n"
+BOUND_BY_TOOL = "#ifdef __clang__\n#define TALLY_MOST {}\n#else\n#define TALLY_MOST {}\n#endif\n"
+LIBRARY_TYPE_BY_TOOL = (
+    "#ifndef __clang__\n#undef __WINT_TYPE__\n#define __WINT_TYPE__ unsigned short\n#endif\n"
+    "#define __need_wint_t\n#include <stddef.h>\n#define TALLY_MOST (int)(wint_t)1000000\n"
+)
 REGION = "#pragma region tally\n#pragma endregion\n"
 FIRST_COMPILE = "verify compile trusted_0_models"
 
@@ -87,9 +91,14 @@ def _with_header(tmp_path: Path, branch: str, bound: str = BOUND) -> BackendCont
     return tally_context(tmp_path, extra={TALLY_HEADER: branch + header, INDUCTIVE_HARNESS: harness})
 
 
+@pytest.mark.parametrize(
+    "branch",
+    [BOUND_BY_TOOL.format("1000000", "1000"), BOUND_BY_TOOL.format("((-1 << 1) + 1000002)", "(-2 + 1000002)"), LIBRARY_TYPE_BY_TOOL],
+    ids=["value", "undefined behaviour", "library type"],
+)
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
-def test_a_header_bound_under_a_clang_test_gives_no_inductive_verdict(tmp_path):
-    result = run_inductive(cbmc_checked(_with_header(tmp_path, TOOL_BOUND, "n <= TALLY_MOST")))
+def test_a_header_bound_under_a_clang_test_gives_no_inductive_verdict(tmp_path, branch):
+    result = run_inductive(cbmc_checked(_with_header(tmp_path, branch, "n <= TALLY_MOST")))
     assert result.outcome is Outcome.ERROR, result.summary
     assert Reason.PROJECT_TEXT_DIFFERS in {code.code for code in stage_reason_codes(result)}
 
