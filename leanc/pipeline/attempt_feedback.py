@@ -29,6 +29,7 @@ MAX_ROOT_CAUSE_CHARS = 400
 LEAN_TOOL = "lean"
 SAME_REASON = "the same reason holds for:"
 ERROR_SEVERITY = "error"
+TEST_ORACLE_KIND = "test-oracle"
 INDUCTIVE_ACCEPTED_NOTE = (
     "accepted (VERIFIED_INDUCTIVE: relative to the protected inductive harness and its claimed functions; "
     "never PROVED)"
@@ -93,20 +94,28 @@ def proof_feedback(vr: VerificationResult) -> str:
     return PROOF_FEEDBACK_HEAD + PROOF_FEEDBACK_SEPARATOR.join(items) if items else ""
 
 
-def _new_failures(best: VerificationResult, attempt: VerificationResult) -> list[FailureReport]:
-    def evidence(failure: FailureReport) -> tuple:
-        inputs = tuple((item.name, item.value) for item in failure.inputs)
-        return compare_key(failure), failure.description, inputs
+def _place(finding: FailureReport | Diagnostic) -> str:
+    return "" if finding.location is None else finding.location.short()
 
-    known_keys = {compare_key(failure) for failure in best.all_failures()}
-    unmatched = Counter(evidence(failure) for failure in best.all_failures())
+
+def _evidence(failure: FailureReport) -> tuple:
+    inputs = tuple((item.name, item.value) for item in failure.inputs)
+    failed_check = failure.explanation if failure.kind == TEST_ORACLE_KIND else ""
+    return compare_key(failure), failure.description, inputs, failed_check
+
+
+def _new_failures(best: VerificationResult, attempt: VerificationResult) -> list[FailureReport]:
+    known = best.all_failures()
+    known_keys, known_evidence = set(map(compare_key, known)), set(map(_evidence, known))
+    unmatched = Counter((_evidence(failure), _place(failure)) for failure in known)
     new = []
     for failure in attempt.all_failures():
-        if unmatched[evidence(failure)] > 0:
-            unmatched[evidence(failure)] -= 1
+        shown_for_best = (_evidence(failure), _place(failure))
+        if unmatched[shown_for_best] > 0:
+            unmatched[shown_for_best] -= 1
         else:
             new.append(failure)
-    return sorted(new, key=lambda failure: (not failure.trace, compare_key(failure) in known_keys))
+    return sorted(new, key=lambda f: (_evidence(f) in known_evidence, not f.trace, compare_key(f) in known_keys))
 
 
 def _one_per_lean_reason(failures: Iterable[FailureReport]) -> list[FailureReport]:
@@ -124,13 +133,15 @@ def _one_per_lean_reason(failures: Iterable[FailureReport]) -> list[FailureRepor
 
 
 def _new_errors(best: VerificationResult, attempt: VerificationResult) -> list[Diagnostic]:
-    known = {(d.tool, d.message) for stage in best.stages for d in stage.diagnostics}
-    return [
+    known = {(d.tool, d.message, _place(d)) for stage in best.stages for d in stage.diagnostics}
+    known_messages = {(tool, message) for tool, message, _ in known}
+    new = [
         d
         for stage in attempt.stages
         for d in stage.diagnostics
-        if d.severity == ERROR_SEVERITY and (d.tool, d.message) not in known
+        if d.severity == ERROR_SEVERITY and (d.tool, d.message, _place(d)) not in known
     ]
+    return sorted(new, key=lambda d: (d.tool, d.message) in known_messages)
 
 
 def _gates_without_verdict(vr: VerificationResult) -> list[str]:

@@ -14,6 +14,7 @@ from leanc.foundation.models import (
     CounterexampleInput,
     Diagnostic,
     FailureReport,
+    Location,
     PolicyDecision,
     PolicyViolation,
     RepairRound,
@@ -48,6 +49,21 @@ def _counterexample(name: str, value: str = "1", traced: bool = True) -> Failure
     )
 
 
+def _failed_check(check: str) -> FailureReport:
+    return FailureReport(
+        id="sanitizer:all:test-oracle:exit-code",
+        kind="test-oracle",
+        tool="test-oracle",
+        property_id="exit-code",
+        description="test case 'all': exit code 1, expected 0",
+        explanation=f"last stderr lines: FAILED: {check}",
+    )
+
+
+def _at_line(finding: FailureReport | Diagnostic, line: int) -> FailureReport | Diagnostic:
+    return finding.model_copy(update={"location": Location(file="src/a.c", line=line)})
+
+
 def _lean_failure(theorem: str) -> FailureReport:
     description = f"Lean theorem '{theorem}' is not proved by {theorem}_proof\n{LEAN_REASON}"
     return FailureReport(
@@ -67,9 +83,28 @@ def test_the_attempt_shows_only_what_the_best_result_does_not_show():
     assert [(f.property_id, f.inputs[0].value) for f in feedback.failures] == [("moved", "7"), ("new", "1")]
 
 
-def test_a_candidate_that_changed_no_finding_is_said_to_leave_the_failures():
-    same = verification(cbmc=Outcome.FAIL, cbmc_failures=[_counterexample("old")])
+def test_nothing_new_is_said_only_when_every_finding_is_the_same():
+    same = verification(cbmc=Outcome.FAIL, cbmc_failures=[_failed_check("push"), _counterexample("old")])
+    same.stages[1].diagnostics = [Diagnostic(tool="clang", severity="error", message="expected ';'")]
     assert NOTHING_NEW in render_attempt(attempt_feedback(ROUND, DIFF, same, same), ROUND.round + 1)
+
+
+def test_another_failed_check_with_the_same_exit_code_is_shown():
+    best, attempt = (verification(cbmc=Outcome.FAIL, cbmc_failures=[_failed_check(c)]) for c in ("push", "pop"))
+    text = render_attempt(attempt_feedback(ROUND, DIFF, best, attempt), ROUND.round + 1)
+    assert "FAILED: pop" in text and NOTHING_NEW not in text
+
+
+def test_a_finding_at_another_place_is_shown_after_the_new_ones():
+    old, new = _counterexample("old"), _counterexample("new", traced=False)
+    best = verification(cbmc=Outcome.FAIL, cbmc_failures=[_at_line(old, 11)])
+    attempt = verification(cbmc=Outcome.FAIL, cbmc_failures=[_at_line(old, 51), _at_line(new, 60)])
+    known, unknown = (Diagnostic(tool="clang", severity="error", message=text) for text in ("expected ';'", "unknown"))
+    best.stages[1].diagnostics = [_at_line(known, 11)]
+    attempt.stages[1].diagnostics = [_at_line(known, 51), _at_line(known, 11), _at_line(unknown, 12)]
+    feedback = attempt_feedback(ROUND, DIFF, best, attempt)
+    assert feedback.failures == [_at_line(new, 60), _at_line(old, 51)]
+    assert feedback.errors == [_at_line(unknown, 12), _at_line(known, 51)]
 
 
 def test_a_repeated_failure_is_shown_when_it_occurs_more_often():
@@ -79,13 +114,15 @@ def test_a_repeated_failure_is_shown_when_it_occurs_more_often():
     assert len(attempt_feedback(ROUND, DIFF, best, attempt).failures) == 1
 
 
-def test_the_attempt_shows_new_errors_and_the_summary_of_every_gate_without_a_verdict():
+def test_the_attempt_shows_new_errors_and_the_summary_of_every_gate_that_ran_without_a_verdict():
     stopped = "Frama-C failed: unexpected token 'loop'"
     known, new = (Diagnostic(tool="clang", severity="error", message=text) for text in ("known", "new"))
     warning = Diagnostic(tool="clang", severity="warning", message="unused")
     best = verification(wp_stage(Outcome.INCONCLUSIVE))
     best.stages[1].diagnostics = [known]
-    attempt = verification(StageResult(stage="wp", outcome=Outcome.ERROR, summary=stopped), cbmc=Outcome.TIMEOUT)
+    not_run = StageResult(stage="lean", outcome=Outcome.SKIPPED, summary="skipped: compilation did not succeed")
+    failed = StageResult(stage="wp", outcome=Outcome.ERROR, summary=stopped)
+    attempt = verification(failed, not_run, cbmc=Outcome.TIMEOUT)
     attempt.stages[1].diagnostics = [known, warning, new]
     feedback = attempt_feedback(ROUND, DIFF, best, attempt)
     assert feedback.errors == [new]

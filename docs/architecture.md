@@ -79,7 +79,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
   `code_rules` 把同一份規則表與可呼叫的函式庫函式轉成生成與修復 prompt 的規則清單（只限 C，由 `pipeline` 放進請求）。
 * `pipeline`：驗證控制器、原因代碼（`reason_codes`：由階段資料導出 `VerificationResult.reason_codes`）、程式碼與規格草案生成、
   修復迴圈（`repair_loop`）、候選碼的改善判定（`repair_progress`）、提早停止（`repair_outlook`）、回合紀錄與給下一個
-  prompt 的回饋（`attempt_feedback`：最近一個被拒絕或還原的候選碼的差異、政策違規、新的錯誤與失敗、沒有判決的關卡摘要）、
+  prompt 的回饋（`attempt_feedback`：最近一個被拒絕或還原的候選碼的差異、政策違規、新的或位置不同的錯誤與失敗、執行了卻沒有完整判決的關卡摘要）、
   inductive 防護（`inductive_code_guard`：`INDUCTIVE_CODE_EDIT`）、`leanc doctor`、專案設定。
 
 ## 元件對應
@@ -134,7 +134,7 @@ verification.json / verification.md
    （`gates` 不含 `compile`）時它們一律 `SKIPPED`（未經檢查的程式不會被執行、模型檢查或證明）。
    `integrity` 的 `FAIL` 得 `STATIC_ANALYSIS_WARNING`（工具名 `leanc-integrity`），`ERROR` 得 `TOOL_ERROR`，
    `TIMEOUT` 得 `TIMEOUT`；`static_analysis` 照常執行。
-3. 除第 2 點外，其餘關卡互不阻擋（盡量蒐集資訊給修復代理），`--fail-fast` 可改變。修復回合另有提早停止：某個關卡沒有通過後，
+3. 除第 2 點外，其餘關卡互不阻擋（盡量蒐集資訊給修復代理），`--fail-fast` 可改變。修復回合另有提早停止：每個關卡執行後，
    若剩下的關卡不論結果如何都無法讓候選碼成為改善（以改善判定本身對每種最佳結果試算，`repair_outlook`），它們就是 `SKIPPED`。
    一般的 `verify` 與修復前的第一次驗證不受影響。
 4. 彙總狀態取「最差」者；確定性缺陷優先於不確定結果（見 [status-semantics.md](status-semantics.md)）。

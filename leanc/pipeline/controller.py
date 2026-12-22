@@ -319,7 +319,7 @@ class _GateSequence:
     def _consider_giving_up(self, gates_left: list[str]) -> None:
         if self.give_up is None or self.blocked_reason or not gates_left:
             return
-        if self.stages[-1].outcome not in (Outcome.PASS, Outcome.SKIPPED):
+        if self.stages[-1].outcome is not Outcome.SKIPPED:
             self.blocked_reason = self.give_up(self.stages, gates_left)
 
     def _recheck_approval(self, when: str) -> bool:

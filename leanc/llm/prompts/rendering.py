@@ -35,7 +35,11 @@ LAST_ATTEMPT_HEADING = (
     "## The last candidate that was checked: round {number} (NOT accepted: the sources above do not contain it, and "
     "the line numbers below are its own)"
 )
-NOTHING_NEW = "The tools reported nothing new for it: failures reported above remained."
+NOTHING_NEW = (
+    "Every error and failure the tools reported for it is also reported, at the same place, for the sources above."
+)
+ATTEMPT_ERRORS_HEAD = "errors the tools reported for it that are new or at another place:\n"
+ATTEMPT_FAILURES_HEAD = "its failures that are new, have new evidence or are at another place:\n"
 NO_CANDIDATE_SINCE = "The later round(s) {numbers} gave no other candidate to check; their notes above say why."
 
 
@@ -220,12 +224,12 @@ def render_attempt(attempt: AttemptFeedback, current_round: int, limits: PromptL
         parts.append("policy violations:\n" + _violation_lines(attempt.violations))
     if attempt.gates_without_verdict:
         shown = (truncate(gate, limits.max_item_chars, label="gate") for gate in attempt.gates_without_verdict)
-        parts.append("gates that reached no verdict on it:\n" + "\n".join(f"- {gate}" for gate in shown))
+        parts.append("gates that reached no complete verdict on it:\n" + "\n".join(f"- {gate}" for gate in shown))
     errors = diagnostics_beyond_failures(attempt.errors, attempt.failures, limits)
     if errors:
-        parts.append("new errors the tools reported for it:\n" + render_diagnostics(errors, limits))
+        parts.append(ATTEMPT_ERRORS_HEAD + render_diagnostics(errors, limits))
     if attempt.failures:
-        parts.append("its failures that are new or have new evidence:\n" + render_failures(attempt.failures, limits))
+        parts.append(ATTEMPT_FAILURES_HEAD + render_failures(attempt.failures, limits))
     return "\n".join(parts)
 
 

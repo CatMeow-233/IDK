@@ -16,6 +16,9 @@ INCONCLUSIVE_FAILURE_KINDS = ("unwind", "vacuity")
 _DEFINITE_OUTCOMES = (Outcome.PASS, Outcome.FAIL)
 _OUTCOMES_WITHOUT_VERDICT = (Outcome.ERROR, Outcome.TIMEOUT, Outcome.SKIPPED)
 INTEGRITY_STAGE = "integrity"
+COMPILE_STAGE = "compile"
+DETAILS_OF_UNCHECKED_PARTS = ("timeouts", "tool_errors", "problems", "properties_unresolved", "properties_unmodelled")
+INCOMPLETE = " (incomplete)"
 _LINE_NUMBER_IN_FINGERPRINT_RE = re.compile(r"@(.*?):(?:\d+|\?):")
 _NUMBER_RE = re.compile(r"\d+")
 _NUMBER_PLACEHOLDER = "#"
@@ -38,8 +41,20 @@ def _definite_stages(vr: VerificationResult) -> frozenset[str]:
     return frozenset(s.stage for s in vr.stages if s.outcome in _DEFINITE_OUTCOMES)
 
 
+def _build_failed(stage: StageResult) -> bool:
+    return stage.stage != COMPILE_STAGE and stage.status is Status.COMPILE_ERROR
+
+
+def _is_incomplete_failure(stage: StageResult) -> bool:
+    if stage.outcome is not Outcome.FAIL:
+        return False
+    cases_without_verdict = stage.details.get("counts", {}).get("errors")
+    return _build_failed(stage) or any((cases_without_verdict, *map(stage.details.get, DETAILS_OF_UNCHECKED_PARTS)))
+
+
 def judged_stages(vr: VerificationResult) -> frozenset[str]:
-    return _definite_stages(vr) | {s.stage for s in vr.stages if _lists_open_goals(s)}
+    judged = _definite_stages(vr) | {s.stage for s in vr.stages if _lists_open_goals(s)}
+    return judged - {s.stage for s in vr.stages if _is_incomplete_failure(s)}
 
 
 def _reason_code_counter(vr: VerificationResult) -> Counter:
@@ -87,16 +102,21 @@ def _inconclusive_failure_counter(vr: VerificationResult) -> Counter:
 def _transition(stage_before: StageResult, after: VerificationResult) -> str:
     stage_after = after.stage(stage_before.stage)
     after_outcome = stage_after.outcome.value if stage_after else "missing"
-    return f"{stage_before.stage}: {stage_before.outcome.value} -> {after_outcome}"
+    incomplete = INCOMPLETE if stage_after and _is_incomplete_failure(stage_after) else ""
+    return f"{stage_before.stage}: {stage_before.outcome.value} -> {after_outcome}{incomplete}"
+
+
+def _lost_verdicts(before: VerificationResult, after: VerificationResult) -> frozenset[str]:
+    return _definite_stages(before) - _definite_stages(after)
 
 
 def gates_not_rechecked(before: VerificationResult, after: VerificationResult) -> list[str]:
-    settled = _definite_stages(before) | judged_stages(after)
+    settled = _lost_verdicts(before, after) | judged_stages(after)
     return [_transition(s, after) for s in _required_gates(before) if s.failures and s.stage not in settled]
 
 
 def stage_regressions(before: VerificationResult, after: VerificationResult) -> list[str]:
-    lost = _definite_stages(before) - _definite_stages(after)
+    lost = _lost_verdicts(before, after)
     regressions = [_transition(s, after) for s in _required_gates(before) if s.stage in lost]
     introduced = _inconclusive_failure_counter(after) - _inconclusive_failure_counter(before)
     for key in introduced.elements():
