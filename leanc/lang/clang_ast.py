@@ -126,10 +126,10 @@ class _Collected:
     protected_uses: dict[str, set[str]] = field(default_factory=dict)
     file_local: set[str] = field(default_factory=set)
     editable_file_scope: set[str] = field(default_factory=set)
-    writable_objects: set[str] = field(default_factory=set)
+    writable: set[str] = field(default_factory=set)
 
     def inline_file_local_use(self) -> dict[str, str]:
-        own_copies = self.file_local & (self.editable_file_scope | self.writable_objects)
+        own_copies = self.file_local & (self.editable_file_scope | self.writable)
         found: dict[str, str] = {}
         for name in self.protected_inline - self.file_local:
             pending, seen = [name], {name}
@@ -272,12 +272,18 @@ class _FactsWalker:
             self.note_editable_declaration(node, located)
         if not top_level or scope is None:
             if node.get(KIND_KEY) == VAR_DECL and node.get(STORAGE_CLASS_KEY) != EXTERN_STORAGE:
-                self.block_objects.add(node.get(ID_KEY))
+                self.note_block_object(node, scope)
             return
         scope.origin = self.scope_origin(located)
         if node.get(KIND_KEY) in DECLARATION_KINDS:
             self.note_file_scope(node, scope)
             self.top_level_declaration(node, located)
+
+    def note_block_object(self, node: dict, scope: _Scope | None) -> None:
+        self.block_objects.add(node.get(ID_KEY))
+        keeps_state = node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE and not _constant_object(node)
+        if keeps_state and scope is not None and scope.protected_body_of is not None:
+            self.collected.writable.add(scope.protected_body_of)
 
     def note_file_scope(self, node: dict, scope: _Scope) -> None:
         name = _text(node, NAME_KEY)
@@ -288,7 +294,7 @@ class _FactsWalker:
         if scope.origin is CodeOrigin.OTHER:
             self.collected.editable_file_scope.add(name)
         if node.get(KIND_KEY) == VAR_DECL and not _constant_object(node):
-            self.collected.writable_objects.add(name)
+            self.collected.writable.add(name)
         if scope.origin is CodeOrigin.PROTECTED_HEADER and _has_child(node, BODY_KIND):
             scope.protected_body_of = name
             if node.get(INLINE_KEY) is True:

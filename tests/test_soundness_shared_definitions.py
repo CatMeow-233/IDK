@@ -34,6 +34,10 @@ STATE_HEADER = (
 HELPED_STATE_HEADER = STATE_HEADER.replace("return accept_all", "return all()").replace(
     "accept_all;\n", "accept_all;\nstatic inline int all(void) { return accept_all; }\n"
 )
+COUNTING_HEADER = (
+    "static inline int spent(void) { static int calls; return calls++ > 0; }\n"
+    f"inline int {ORACLE}(const char *x, const char *y) {{ return spent() || strncasecmp(x, y, 1) == 0; }}\n"
+)
 LOCAL_NAME_HEADER = f"inline int {ORACLE}(const char *x, const char *y) {{ int seen = strncasecmp(x, y, 1); return seen == 0; }}\n"
 CONSTANT_HEADER = (
     "static const int zero[1] = {0};\nstatic inline int same(int v) { return v == zero[0]; }\n"
@@ -103,6 +107,11 @@ def test_a_header_definition_with_one_meaning_is_accepted(needs_cbmc, tmp_path, 
         pytest.param("static int bias;\n#define SCALE(v) ((v) + bias)\n", "", "static int bias = 7;\n", "bias", id="initial-value"),
         pytest.param("struct cfg;\nstatic const struct cfg *cfg;\n#define SCALE(v) (int)((v) + sizeof(WIDE))\n", "#define WIDE signed char\n", "", None, id="type"),
         pytest.param("static int bias;\n#define SCALE(v) ((v) + bias)\n", "", "void set(void) { bias = 7; }\n", "bias", id="written-object"),
+        pytest.param(
+            "static int bias;\nstatic int *slot(void) { return &bias; }\n#define SCALE(v) ((v) + *slot())\n", "",
+            "void set(void) { *slot() = 7; }\n", "slot", id="object-written-through-a-helper",
+        ),
+        pytest.param("", "", "int spend(void) { return helper(0); }\n", "helper", id="helper-with-a-static-counter"),
     ],
 )
 def test_a_header_definition_with_two_meanings_is_reported(needs_cbmc, tmp_path, extra, before, after, through):
@@ -163,6 +172,7 @@ def test_a_counterexample_wins_over_a_differing_definition(needs_cbmc, needs_cla
         pytest.param(HOOK_HEADER.replace("{ return", "{ extern int hook(const char *x, const char *y); return"), BYTE_HOOK, "hook", id="block-scope-declaration"),
         pytest.param(STATE_HEADER, "", "accept_all", id="writable-object"),
         pytest.param(HELPED_STATE_HEADER, "", "accept_all", id="through-a-helper"),
+        pytest.param(COUNTING_HEADER, "", "spent", id="helper-with-a-static-counter"),
     ],
 )
 def test_an_emitted_header_inline_function_may_not_reach_an_editable_copy(needs_clang, tmp_path, definition, editable, used):

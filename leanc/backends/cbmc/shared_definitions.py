@@ -5,7 +5,14 @@ from dataclasses import dataclass
 from itertools import combinations
 from typing import Any
 
-from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, CPROVER_PREFIX, SOURCE_LOCATION_KEY, Symbol, SymbolTable
+from leanc.backends.cbmc.symbol_table import (
+    CODE_TYPE_ID,
+    CPROVER_PREFIX,
+    LOCAL_SCOPE_SEPARATOR,
+    SOURCE_LOCATION_KEY,
+    Symbol,
+    SymbolTable,
+)
 
 __all__ = ["UnitTable", "differing_definitions", "external_definitions"]
 
@@ -58,8 +65,9 @@ def _incomplete_type(symbol: Symbol) -> bool:
     return symbol.is_type and _named(symbol.type_node, INCOMPLETE_KEY) is not None
 
 
-def _writable_object_of_one_file(symbol: Symbol) -> bool:
-    if not (symbol.file_local and symbol.static_lifetime and symbol.is_global_name):
+def _writable_object_of_one_file(symbol: Symbol, table: SymbolTable) -> bool:
+    owner = table.get(symbol.name.split(LOCAL_SCOPE_SEPARATOR, 1)[0])
+    if not symbol.static_lifetime or (owner is not None and not owner.file_local):
         return False
     held = symbol.type_node
     while isinstance(held, Mapping) and held.get(ID_KEY) == ARRAY_TYPE_ID and held.get(SUB_KEY):
@@ -97,9 +105,20 @@ def _first_difference(root: str, left: UnitTable, right: UnitTable, reached: set
     return None
 
 
-def _outside_use(unit: UnitTable, reached: set[str], objects: set[str]) -> tuple[str, str] | None:
+def _ways_to_own_copies(table: SymbolTable, reached: set[str]) -> set[str]:
+    ways = {name for name in reached if _writable_object_of_one_file(table[name], table)}
+    pending = list(ways)
+    while pending:
+        used = pending.pop()
+        found = {name for name in reached - ways if used in table[name].value_symbols and not table[name].has_external_name}
+        ways |= found
+        pending.extend(found)
+    return ways
+
+
+def _outside_use(unit: UnitTable, reached: set[str], ways: set[str]) -> tuple[str, str] | None:
     for name, symbol in unit.symbols.items():
-        used = objects & symbol.value_symbols
+        used = ways & symbol.value_symbols
         if used and name not in reached and not name.startswith(CPROVER_PREFIX):
             return min(used), name
     return None
@@ -113,11 +132,11 @@ def _pair_differences(left: UnitTable, right: UnitTable, names: Iterable[str]) -
         if through is not None:
             reason = "" if through == name else f": it uses {_shown(through, left, right)}, which differs"
             found.append(_shown(name, left, right) + reason)
-    objects = {name for name in reached if _writable_object_of_one_file(left.symbols[name])}
-    for unit in (left, right) if objects else ():
-        use = _outside_use(unit, reached, objects)
+    ways = _ways_to_own_copies(left.symbols, reached)
+    for unit in (left, right) if ways else ():
+        use = _outside_use(unit, reached, ways)
         if use is not None:
-            found.append(f"{_shown(use[0], left, right)}: each file has its own copy of this object, and {use[1]} of {unit.label} also uses it")
+            found.append(f"{_shown(use[0], left, right)}: each file has its own writable copy, and {use[1]} of {unit.label} also uses it")
     return found
 
 

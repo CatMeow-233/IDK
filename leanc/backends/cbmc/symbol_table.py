@@ -8,6 +8,7 @@ __all__ = [
     "CODE_TYPE_ID",
     "CPROVER_PREFIX",
     "CPROVER_DECLARATION_RULE",
+    "LOCAL_SCOPE_SEPARATOR",
     "SHOW_SYMBOL_TABLE",
     "SOURCE_LOCATION_KEY",
     "Symbol",
