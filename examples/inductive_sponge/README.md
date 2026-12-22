@@ -120,5 +120,5 @@ leanc run spec.yaml --provider mock --regenerate    # => VERIFIED_INDUCTIVE（0 
 任何作者寫的、把長度截斷到 `2^31 - 1` 的版本（違反「任意長度」與 POST3）一樣會得到 `VERIFIED_INDUCTIVE`；
 只有在 harness 斷言功能後置條件（例如所有 `len` 位元組都被吸收）時才能排除這種版本。
 
-成本（CBMC 5.95.1，本機）：`inductive` 關卡約 70 s（verify run 約 35 s，vacuity run 約 35 s）；bounded CBMC 不到 1 s。
+成本（CBMC 5.95.1，本機，CPU 時間）：`inductive` 關卡的 verify run 約 35 s，只判定探針的 vacuity run 約 11 s；bounded CBMC 不到 1 s。
 `verification.timeout_s: 600` 是每次工具呼叫的上限；逾時是 `TIMEOUT`，從來不是部分通過。
