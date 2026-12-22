@@ -230,6 +230,12 @@ class CSource:
     def line_of(self, offset: int) -> int:
         return self._lines[bisect.bisect_right(self._offs, offset) - 1]
 
+    def raw_offset(self, offset: int) -> int:
+        checkpoint = bisect.bisect_right(self._offs, offset) - 1
+        line = self._lines[checkpoint]
+        line_start = self._raw_newlines[line - 2] + 1 if line > 1 else 0
+        return line_start + offset - self._offs[checkpoint]
+
     def raw_line_of(self, offset: int) -> int:
         return bisect.bisect_right(self._raw_newlines, offset - 1) + 1
 
