@@ -22,6 +22,8 @@ REL = "src/safe_array.c"
 GOOD = (EXAMPLES / EX / REL).read_text()
 HEADERS = {"include/safe_array.h": (EXAMPLES / EX / "include/safe_array.h").read_text()}
 TARGET_DEF = "int safe_array_get(const int *arr"
+CONTRACT = "/*@ ensures \\result == 0; */\n"
+STATIC_HELPER = "static int id(int n) { return n; }\n"
 
 
 @pytest.fixture(scope="module")
@@ -35,6 +37,10 @@ def rules(spec, text, headers=HEADERS):
 
 def body(stmt: str) -> str:
     return GOOD.replace("    *out = arr[idx];", stmt + "\n    *out = arr[idx];")
+
+
+def before_target(code: str) -> str:
+    return GOOD.replace(TARGET_DEF, code + TARGET_DEF)
 
 
 def helper(contract: str, decl: str = "static int id(int n)") -> str:
@@ -66,6 +72,8 @@ ALLOWED = {
     "    lemma tw: \\forall integer x; twice(x) == x + x;\n"
     "    check lemma tw2: twice(1) == 2; */\n" + GOOD,
     "ACSL-looking string": GOOD + 'static const char *s = "/*@ admit \\\\false; */";\n',
+    "empty annotation": "//@\n" + GOOD,
+    "macro that no contract uses": "#define LIMIT 4\n" + GOOD,
     "plain comment with @": GOOD + "/* @ admit \\false; */\n/** @brief doc */\n",
 }
 
@@ -89,6 +97,21 @@ REJECTED = {
         GOOD.replace(TARGET_DEF, "/*@ ensures \\result == 0; */\nsize_t strlen(const char *s);\n" + TARGET_DEF),
         "ACSL_CONTRACT",
     ),
+    "contract on a prototype before a static helper": (
+        before_target(CONTRACT + "size_t strlen(const char *s);\n" + STATIC_HELPER), "ACSL_CONTRACT"
+    ),
+    "directive between contract and helper": (
+        before_target(CONTRACT + "#include <string.h>\n" + STATIC_HELPER), "ACSL_CONTRACT"
+    ),
+    "annotation between contract and helper": (
+        before_target(CONTRACT + "//@ predicate zero(integer x) = x == 0;\n" + STATIC_HELPER), "ACSL_CONTRACT"
+    ),
+    "contract after the last definition": (GOOD + CONTRACT + "size_t strlen(const char *s);\n", "ACSL_CONTRACT"),
+    "contract on a static target": (before_target(CONTRACT + "static "), "ACSL_CONTRACT"),
+    "contract on a helper renamed by a macro": (
+        before_target("#define id strlen\n" + CONTRACT + STATIC_HELPER), "ACSL_CONTRACT"
+    ),
+    "macro that names the target": ("#define AGAIN int safe_array_get(void);\n" + GOOD, "ACSL_CONTRACT"),
     "non-static helper": (helper("/*@ ensures \\result == n; */", "int id(int n)"), "ACSL_CONTRACT"),
     "requires false on helper": (helper("/*@ requires n > 0 && \\false; */"), "ACSL_CONTRACT"),
     "admit assertion": (body("    /*@ admit idx < len; */"), "ACSL_FORBIDDEN"),
@@ -99,8 +122,23 @@ REJECTED = {
     "axiomatic": (GOOD + "/*@ axiomatic A { axiom bad: \\false; } */\n", "ACSL_FORBIDDEN"),
     "inductive": ("/*@ inductive P(integer x) { case c: \\forall integer x; P(x); } */\n" + GOOD, "ACSL_FORBIDDEN"),
     "recursive logic": ("/*@ logic integer f(integer x) = f(x) + 1; */\n" + GOOD, "ACSL_FORBIDDEN"),
+    "loop clause in a helper contract": (helper("/*@ requires n >= 0; loop invariant n > 0; */"), "ACSL_FORBIDDEN"),
+    "lemma for a behaviour": ("/*@ for b: lemma l: \\true; */\n" + GOOD, "ACSL_FORBIDDEN"),
+    "lemma in a behaviour": ("/*@ lemma a: \\true; behavior b: lemma c: \\true; */\n" + GOOD, "ACSL_FORBIDDEN"),
+    "type after a lemma": ("/*@ lemma a: \\true; type t = integer; */\n" + GOOD, "ACSL_FORBIDDEN"),
+    "predicate with a modifier": ("/*@ check predicate p(integer x) = x == 0; */\n" + GOOD, "ACSL_FORBIDDEN"),
     "abstract predicate": ("//@ predicate P(integer x);\n" + GOOD, "ACSL_FORBIDDEN"),
+    "module without a final semicolon": ("/*@ module M { logic integer one = 1; } */\n" + GOOD, "ACSL_FORBIDDEN"),
+    "annotation after an escaped quote": (
+        'static const char *q = "\\""; /*@ admit lemma cheat: \\false; */\n' + GOOD, "ACSL_FORBIDDEN"
+    ),
+    "annotation after an unpaired quote": (
+        "#if 0\ndon't\n#endif\n/*@ admit lemma cheat: \\false; */\n" + GOOD, "ACSL_FORBIDDEN"
+    ),
     "ghost code": (body("    //@ ghost int g = 0;"), "ACSL_FORBIDDEN"),
+    "loop clause outside the subset": (body("    /*@ loop pragma UNROLL 3; */"), "ACSL_FORBIDDEN"),
+    "statement extension": (body("    /*@ calls safe_array_get; */"), "ACSL_FORBIDDEN"),
+    "checked statement contract": (body("    /*@ check ensures \\true; */"), "ACSL_FORBIDDEN"),
     "statement contract": (body("    /*@ requires idx < len; ensures \\true; */"), "ACSL_FORBIDDEN"),
     "global invariant": ("/*@ global invariant gi: 1 == 1; */\n" + GOOD, "ACSL_FORBIDDEN"),
     "type definition": ("/*@ type t = integer; */\n" + GOOD, "ACSL_FORBIDDEN"),
@@ -155,6 +193,13 @@ def test_target_contract_is_found_in_protected_header():
     assert c.clauses["ensures"] == 6 and c.behaviors == ["null_input", "out_of_range", "in_range"]
     plain = {"include/safe_array.h": (EXAMPLES / "safe_array_get/include/safe_array.h").read_text()}
     assert target_contracts("safe_array_get", plain) == []
+
+
+@pytest.mark.parametrize("between", ["int other(void);\n", "#include <stddef.h>\n"])
+def test_a_contract_that_is_not_directly_before_the_target_is_not_its_contract(between):
+    prototype = f"{TARGET_DEF}, size_t len);\n"
+    assert len(target_contracts("safe_array_get", {"api.h": CONTRACT + prototype})) == 1
+    assert target_contracts("safe_array_get", {"api.h": CONTRACT + between + prototype}) == []
 
 
 def test_repair_prompt_explains_the_acsl_rules_for_wp_specs(spec):
