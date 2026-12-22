@@ -30,6 +30,12 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.alone)
 
 
+def _start_clean(patch: pytest.MonkeyPatch, home: Path) -> None:
+    patch.setenv("LEANC_HOME", str(home))
+    for var in PROVIDER_VARIABLES:
+        patch.delenv(var, raising=False)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _new_leanc_home(tmp_path_factory):
     root = tmp_path_factory.mktemp("leanc_homes")
@@ -41,16 +47,14 @@ def _new_leanc_home(tmp_path_factory):
         return home
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("LEANC_HOME", str(_new()))
-        for var in PROVIDER_VARIABLES:
-            patch.delenv(var, raising=False)
+        _start_clean(patch, _new())
         yield _new
 
 
 @pytest.fixture(autouse=True)
 def _isolated_leanc_home(_new_leanc_home, monkeypatch):
     home = _new_leanc_home()
-    monkeypatch.setenv("LEANC_HOME", str(home))
+    _start_clean(monkeypatch, home)
     yield home
 
 

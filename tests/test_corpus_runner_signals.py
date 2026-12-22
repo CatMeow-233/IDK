@@ -23,8 +23,9 @@ CHILD = (
     "import os, subprocess, sys, time\n"
     "from pathlib import Path\n"
     "record = Path(sys.argv[1])\n"
-    "grandchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], start_new_session=True)\n"
-    "(record / 'pids.tmp').write_text(f'{os.getpid()} {grandchild.pid}')\n"
+    "sleep = [sys.executable, '-c', 'import time; time.sleep(120)']\n"
+    "in_the_group, in_its_own_session = subprocess.Popen(sleep), subprocess.Popen(sleep, start_new_session=True)\n"
+    "(record / 'pids.tmp').write_text(f'{os.getpid()} {in_the_group.pid} {in_its_own_session.pid}')\n"
     "os.rename(record / 'pids.tmp', record / 'pids')\n"
     "time.sleep(120)\n"
 )
@@ -93,12 +94,12 @@ def started(tmp_path):
 def test_signal_kills_children_cancels_pending_and_removes_work(started, signum):
     driver, record, work_root = started
     _wait_for(record / PIDS_NAME)
-    child, grandchild = (int(pid) for pid in (record / PIDS_NAME).read_text().split())
+    pids = [int(pid) for pid in (record / PIDS_NAME).read_text().split()]
     driver.send_signal(signum)
     out, err = driver.communicate(timeout=EXIT_WAIT_S)
     assert driver.returncode == 128 + signum, err
     assert "CORPUS" not in out and f"interrupted by {signal.Signals(signum).name}" in err
-    assert wait_gone(child) and wait_gone(grandchild)
+    assert len(pids) == 3 and all(wait_gone(pid) for pid in pids)
     assert list(work_root.iterdir()) == []
     assert (record / CALLS_NAME).read_text(encoding="utf-8").split() == KEYS[:1]
     assert not (record / SECOND_NAME).exists()
