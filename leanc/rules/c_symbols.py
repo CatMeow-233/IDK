@@ -11,7 +11,10 @@ from leanc.lang.clang_ast import FUNCTION_DECL, CodeOrigin, Reference, UnitAstFa
 from leanc.rules.c_names import (
     ALLOWED_IMPORTS,
     COMPILER_RT_ARITHMETIC_HELPER_RE,
+    CTYPE_TABLE_FUNCTIONS,
     LIBC_NAMES,
+    LIBRARY_FUNCTIONS_WITH_CBMC_MODEL,
+    LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL,
     TERMINATION_NAMES,
     forbidden_definition,
     is_dangerous_import,
@@ -67,6 +70,16 @@ class LibraryReason(Enum):
 
 
 PROTECTED_CHANGE = "the fix changes protected files, which then need a new approval (leanc spec approve)"
+ALLOWED_LIBRARY_NAMES = (
+    f"allowed: {', '.join(sorted(LIBRARY_FUNCTIONS_WITH_CBMC_MODEL))}, and what assert(), errno, stdout and stderr "
+    f"expand to; also admitted, but CBMC {CBMC_LIBRARY_MODELS_VERSION} has no body for them, so a call keeps the cbmc "
+    f"gate from passing: {', '.join(sorted(LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL))}"
+)
+CTYPE_PROBLEM = (
+    "imports '{name}', the C library's character table behind the <ctype.h> macros: CBMC has no model of it, and a "
+    "wrapper in a protected header does not help, because it imports the same table. {use}. An edit of the editable "
+    "files can fix it: write an explicit range test instead, for example c >= '0' && c <= '9'"
+)
 
 
 @dataclass(frozen=True)
@@ -244,19 +257,34 @@ def _import_problem(
     if name in interface.header_declared:
         return Problem("DANGEROUS_IMPORT", (f"imports '{name}': a protected header declares it, but it is a library "
                        f"name ({interface.library.get(name, LibraryReason.C_LIBRARY.value)}) that is not on the "
-                       "allowlist of library functions CBMC models faithfully, so a protected-header declaration does "
-                       "not admit it. An edit of the editable files alone can only call an allowed function instead; "
-                       f"otherwise {PROTECTED_CHANGE}: call the library function only from a protected header's own "
-                       "macro or static inline helper, or, if the name is meant to be a project function, rename it in "
-                       "the protected header, the harness and the test driver; allowed: "
-                       f"{', '.join(sorted(ALLOWED_IMPORTS))}"))
-    return Problem("DANGEROUS_IMPORT", (f"imports '{name}', which is not on the allowlist of library functions "
-                   "CBMC models faithfully (a body-less function returns arbitrary values under CBMC) and which no "
-                   "protected header declares (other than library names) or calls from its own macros or static inline "
-                   "helpers. An edit of the editable files alone can only call an allowed function or a non-library "
-                   f"function a protected header declares; otherwise {PROTECTED_CHANGE}: declare a non-library project "
-                   "function in a protected header, or call the library function from a protected header's own macro "
-                   f"or static inline helper; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
+                       "allowlist of library functions, so a protected-header declaration does not admit it. An edit "
+                       "of the editable files alone can only call an allowed function instead; otherwise "
+                       f"{PROTECTED_CHANGE}: {_approved_library_call(name)}, or, if the name is meant to be a project "
+                       "function, rename it in the protected header, the harness and the test driver; "
+                       f"{ALLOWED_LIBRARY_NAMES}"))
+    wrapped = _approved_library_call(name) if name in interface.library else "declare the project function in a protected header"
+    return Problem("DANGEROUS_IMPORT", (f"imports '{name}', which is not on the allowlist of library functions and "
+                   "which no protected header declares (other than library names) or calls from its own macros or static "
+                   "inline helpers. An edit of the editable files alone can only call an allowed function, a static "
+                   "helper or a non-library function a protected header declares; otherwise "
+                   f"{PROTECTED_CHANGE}: {wrapped}; {ALLOWED_LIBRARY_NAMES}"))
+
+
+def _approved_library_call(name: str) -> str:
+    call = "call the library function only from a protected header's own macro or static inline helper"
+    if name in CBMC_LIBRARY_MODELS:
+        return call
+    return (f"{call}, and for the cbmc gate define '{name}' in the verification harness, because CBMC "
+            f"{CBMC_LIBRARY_MODELS_VERSION} has no model of it: that body becomes part of the approved specification, and "
+            "the verdict is only as good as it")
+
+
+def _ctype_violation(name: str, rel: str, src: CSource | None) -> PolicyViolation:
+    lines = {function: first_mention_line(src, function) for function in CTYPE_TABLE_FUNCTIONS[name]}
+    used = [function for function, line in lines.items() if line is not None]
+    use = f"This file uses {', '.join(used)}" if used else "This file reaches it through a protected header"
+    first = min((line for line in lines.values() if line is not None), default=None)
+    return violation("DANGEROUS_IMPORT", CTYPE_PROBLEM.format(name=name, use=use), rel, first)
 
 
 def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolInterface | None) -> Problem | None:
@@ -313,6 +341,10 @@ def check_object_symbols(
             problem = _definition_problem(name, nm_type, spec.target.function, interface)
         else:
             continue
-        if problem is not None:
+        if problem is None:
+            continue
+        if problem.rule == "DANGEROUS_IMPORT" and name in CTYPE_TABLE_FUNCTIONS:
+            out.append(_ctype_violation(name, rel, src))
+        else:
             out.append(violation(problem.rule, problem.message, rel, first_mention_line(src, name)))
     return out

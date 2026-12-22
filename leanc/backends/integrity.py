@@ -44,6 +44,7 @@ from leanc.rules.findings import dedupe_key, unique_id, violation
 from leanc.rules.predefined_macros import MacroDefinition, divergent_macro_use_violations, parse_predefined_macros
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.rules.source import source_violations
+from leanc.rules.stack_checks import C_UNBOUNDED_STACK_REASON
 from leanc.rules.symbol_types import STRONG_TEXT_TYPE, UNDEFINED_TYPES, defined_elsewhere, is_defined_global
 from leanc.specs.compile_options import include_path_values
 from leanc.toolchain.context import BackendContext, shared_mtime_seconds
@@ -425,7 +426,7 @@ class _IntegrityGate(ABC):
 class _CIntegrityGate(_IntegrityGate):
     rules = RULES
     compiler_name = "clang"
-    stack_violation_reason = "CBMC cannot model stack exhaustion"
+    stack_violation_reason = C_UNBOUNDED_STACK_REASON
     symbol_evidence_rules = C_SYMBOL_EVIDENCE_RULES
     code_under_test = "the code under test"
     passed_prefix = "source integrity OK"
