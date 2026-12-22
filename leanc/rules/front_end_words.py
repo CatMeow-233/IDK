@@ -7,19 +7,23 @@ from typing import NamedTuple
 
 from leanc.lang.c_lexer import CSource
 from leanc.rules.c_text import (
+    ATTRIBUTE_HEAD_RE,
     FLOAT_CONSTANT,
     LITERAL,
     LITERAL_RE,
+    UNREADABLE_LIST,
     WORD_RE,
     LineSpan,
-    attribute_spans,
     blanked,
+    group_spans,
     has_uncertain_literal_ends,
     is_directive,
     lines_where,
     names_declared_with,
     without_certain_literals,
+    without_directives,
 )
+from leanc.rules.extended_floats import extended_float_uses, mentions_an_extended_float
 from leanc.rules.findings import Finding
 from leanc.rules.preprocessor import SYSTEM_HEADER_FLAG, Origin, flagged_linemarker, linemarker, origin_lines
 
@@ -88,10 +92,6 @@ IGNORED_ATTRIBUTE = "an attribute clang applies and CBMC ignores, at least in so
 UNBALANCED_LITERAL = (
     "a literal with unbalanced parentheses in an attribute, where CBMC counts parentheses without regard to quotes "
     "and so ends the attribute at another place than clang"
-)
-UNREADABLE_ATTRIBUTE = (
-    "an attribute whose end is not certain (it has none, or it reaches a line with a directive, '??' or an unpaired "
-    "quote), so its names cannot be checked"
 )
 WAY_OUT = "write the code without it"
 MAX_SHOWN_LITERAL = 40
@@ -177,9 +177,9 @@ def _attribute_findings(
     code: str, with_literals: str, unreadable: list[LineSpan], names: re.Pattern[str], where: str
 ) -> list[Finding]:
     found: list[Finding] = []
-    for head, end in attribute_spans(code, unreadable):
+    for head, end in group_spans(code, ATTRIBUTE_HEAD_RE, unreadable):
         if end is None:
-            found.append(_finding(head.group(), UNREADABLE_ATTRIBUTE, head.start(), where))
+            found.append(_finding(head.group(), UNREADABLE_LIST, head.start(), where))
             continue
         found += [
             _finding(literal.group()[:MAX_SHOWN_LITERAL], UNBALANCED_LITERAL, head.end() + literal.start(), where)
@@ -193,8 +193,12 @@ def _attribute_findings(
     return found
 
 
+def _extended_float_findings(code: str, unreadable: list[LineSpan], where: str) -> list[Finding]:
+    return [_finding(use.word, use.what, use.offset, where) for use in extended_float_uses(code, unreadable)]
+
+
 def _uses_a_divergent_type(declaration: str) -> bool:
-    return _DIVERGENT_TYPE_RE.search(declaration) is not None
+    return _DIVERGENT_TYPE_RE.search(declaration) is not None or mentions_an_extended_float(declaration)
 
 
 def _declared_name_findings(code: str, system_text: str, where: str) -> list[Finding]:
@@ -237,6 +241,7 @@ def editable_word_findings(src: CSource, where: str = "", preprocessed: str = ""
         *_word_findings(src.code, _EDITABLE_RULES, where),
         *_declared_name_findings(src.code, system_text, where),
         *_attribute_findings(src.code, src.nocomment, uncertain, _EDITABLE_ATTRIBUTES_RE, where),
+        *_extended_float_findings(src.code, uncertain, where),
     ]
 
 
@@ -248,6 +253,7 @@ def verified_text_word_sites(verified_text: str, in_project: Callable[[str], boo
         *_word_findings(code, _VERIFIED_RULES, ""),
         *_declared_name_findings(code, system_text, ""),
         *_attribute_findings(code, text, unreadable, _VERIFIED_ATTRIBUTES_RE, ""),
+        *_extended_float_findings(without_directives(code), unreadable, ""),
     ]
     line_ends = [line_end.start() for line_end in re.finditer("\n", text)]
     return list(

@@ -13,6 +13,7 @@ from record_layout_support import (
     clang_index_is_outside_the_window,
     layout_error,
     without_the_layout_step,
+    without_the_word_rule,
 )
 
 from leanc.backends.cbmc import run_cbmc
@@ -43,7 +44,6 @@ TYPE_NAMES_OF_EVERY_KIND = "\n".join(
         "typedef int (*w_callback)(int);",
         "typedef const unsigned long w_fixed;",
         "typedef _Atomic int w_shared;",
-        "typedef long double w_real;",
         "typedef int w_none[0];",
         "typedef double w_grid[2][3];",
         "typedef __int128 w_wide;",
@@ -174,6 +174,7 @@ REAL_BUGS_BOTH_TOOLS_SEE = {
 }
 AGREEING_PROGRAMS = {
     "type names of every kind": Shape(TYPE_NAMES_OF_EVERY_KIND),
+    "typedef of long double": Shape("typedef long double w_real;"),
     "long double member": Shape("struct w_frame { long double x; char c; };\nstatic struct w_frame keep;", "(unsigned)keep.c"),
     "variadic function": Shape(VARIADIC_USER),
     "local record in use": Shape(
@@ -219,6 +220,12 @@ OPEN_GAPS = {
         "struct w_three { unsigned char a[3]; };\nstatic _Atomic struct w_three w_make(void);", "sizeof(w_make())"
     ),
 }
+SHAPES_OF_REFUSED_TYPES = {
+    "typedef of a complex type": DIVERGENT_TWINS["typedef of a complex type"][0],
+    "typedef of long double": AGREEING_PROGRAMS["typedef of long double"],
+    "long double member": AGREEING_PROGRAMS["long double member"],
+    "alignment of a complex type": OPEN_GAPS["alignment of a complex type"],
+}
 REFUSED_FLAGS = [
     "-fdebug-prefix-map=/x=/y",
     "-ffile-prefix-map=/x=/y",
@@ -228,7 +235,20 @@ REFUSED_FLAGS = [
 ]
 
 
+@pytest.fixture
+def word_rule_off_for_refused_types(name, monkeypatch):
+    if name in SHAPES_OF_REFUSED_TYPES:
+        without_the_word_rule(monkeypatch)
+
+
+@pytest.mark.parametrize("name", SHAPES_OF_REFUSED_TYPES)
+def test_a_type_the_word_rule_refuses_keeps_the_gate_from_passing(tmp_path, needs_layout_tools, name):
+    res = run_cbmc(SHAPES_OF_REFUSED_TYPES[name].project(tmp_path))
+    assert res.outcome is Outcome.INCONCLUSIVE and res.details["front_end_words"], res.summary
+
+
 @pytest.mark.parametrize("name", DIVERGENT_TWINS)
+@pytest.mark.usefixtures("word_rule_off_for_refused_types")
 def test_a_layout_only_clang_compiles_stops_the_gate(tmp_path, needs_layout_tools, name):
     shape, fragment = DIVERGENT_TWINS[name]
     assert clang_index_is_outside_the_window(tmp_path, shape)
@@ -236,6 +256,7 @@ def test_a_layout_only_clang_compiles_stops_the_gate(tmp_path, needs_layout_tool
 
 
 @pytest.mark.parametrize("name", DIVERGENT_TWINS)
+@pytest.mark.usefixtures("word_rule_off_for_refused_types")
 def test_without_the_layout_step_cbmc_passes_the_out_of_bounds_write(tmp_path, needs_layout_tools, monkeypatch, name):
     shape, _ = DIVERGENT_TWINS[name]
     without_the_layout_step(monkeypatch)
@@ -253,6 +274,7 @@ def test_a_layout_both_tools_share_reaches_the_counterexample(tmp_path, needs_la
 
 
 @pytest.mark.parametrize("name", AGREEING_PROGRAMS)
+@pytest.mark.usefixtures("word_rule_off_for_refused_types")
 def test_an_agreeing_program_passes(tmp_path, needs_layout_tools, name):
     res = run_cbmc(AGREEING_PROGRAMS[name].project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
@@ -260,6 +282,7 @@ def test_an_agreeing_program_passes(tmp_path, needs_layout_tools, name):
 
 
 @pytest.mark.parametrize("name", OPEN_GAPS)
+@pytest.mark.usefixtures("word_rule_off_for_refused_types")
 def test_open_gap_a_type_without_a_project_name_is_not_compared(tmp_path, needs_layout_tools, name):
     shape = OPEN_GAPS[name]
     assert clang_index_is_outside_the_window(tmp_path, shape)

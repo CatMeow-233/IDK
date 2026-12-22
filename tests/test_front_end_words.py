@@ -10,6 +10,7 @@ from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_
 from leanc.foundation.status import Outcome, Status
 from leanc.lang.c_lexer import CSource
 from leanc.rules.c_rules import c_source_violations, preprocessed_violations
+from leanc.rules.c_text import UNREADABLE_LIST
 from leanc.rules.front_end_words import (
     CLANG_DROPPED_WORDS,
     DEDUCED_TYPE_WORD,
@@ -23,7 +24,6 @@ from leanc.rules.front_end_words import (
     TYPE_CHANGING_ATTRIBUTES,
     TYPE_SELECTION_WORDS,
     UNBALANCED_LITERAL,
-    UNREADABLE_ATTRIBUTE,
     WordSite,
     editable_word_findings,
     verified_text_word_sites,
@@ -254,7 +254,7 @@ def test_an_ignored_attribute_is_found_anywhere_in_its_list(name, attribute):
 )
 def test_an_attribute_whose_end_cannot_be_read_is_reported(text):
     [site] = sites(HEADER_MARKER + text)
-    assert UNREADABLE_ATTRIBUTE in site.message
+    assert UNREADABLE_LIST in site.message
 
 
 @pytest.mark.parametrize(
@@ -338,7 +338,7 @@ def test_a_long_line_is_read_within_the_budget(shape):
     text, count = LONG_LINES[shape]
     started = time.perf_counter()
     assert len(sites(f"{HEADER_MARKER}{text}\n")) == count
-    assert len(editable_word_findings(CSource(f"#define W_LONG {text}\n"))) == count
+    assert len(set(editable_word_findings(CSource(f"#define W_LONG {text}\n")))) == count
     assert time.perf_counter() - started < SCAN_BUDGET_S
 
 

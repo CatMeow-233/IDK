@@ -8,6 +8,7 @@ from pathlib import Path
 
 from leanc.backends.cbmc import gate as gate_module
 from leanc.backends.cbmc import record_layouts as record_layouts_module
+from leanc.backends.cbmc.front_end_words import FrontEndWords
 from leanc.backends.cbmc.gate import (
     NO_PASS_WITHOUT_LAYOUT_AGREEMENT,
     RECORD_LAYOUT_PROBLEM,
@@ -264,6 +265,10 @@ class Shape:
 
 def without_the_layout_step(monkeypatch) -> None:
     monkeypatch.setattr(gate_module, "check_record_layouts", lambda *_: RecordLayouts())
+
+
+def without_the_word_rule(monkeypatch) -> None:
+    monkeypatch.setattr(gate_module, "check_front_end_words", lambda *_: FrontEndWords(()))
 
 
 def without_the_record_census(monkeypatch) -> None:

@@ -12,15 +12,19 @@ __all__ = [
     "LITERAL",
     "LITERAL_RE",
     "WORD_RE",
-    "AttributeSpan",
+    "ATTRIBUTE_HEAD_RE",
+    "UNREADABLE_LIST",
+    "GroupSpan",
     "LineSpan",
-    "attribute_spans",
     "blanked",
+    "group_spans",
     "has_uncertain_literal_ends",
     "is_directive",
     "lines_where",
     "names_declared_with",
     "without_certain_literals",
+    "without_directives",
+    "without_groups",
 ]
 
 LITERAL = r'"(?:[^"\\\n]|\\.)*"' r"|'(?:[^'\\\n]|\\.)*'"
@@ -34,8 +38,12 @@ TRIGRAPH_START = "??"
 LINE_BREAK = "\n"
 DIRECTIVE_MARK = "#"
 UNREADABLE = "unreadable"
+UNREADABLE_LIST = (
+    "followed by a list whose end is not certain (it has none, or it reaches a line with a directive, '??' or an "
+    "unpaired quote), so the list cannot be checked"
+)
 _QUOTE_RE = re.compile(r"[\"']")
-_ATTRIBUTE_HEAD_RE = re.compile(r"(?<![\w$])__attribute(?:__)?(?![\w$])")
+ATTRIBUTE_HEAD_RE = re.compile(r"(?<![\w$])__attribute(?:__)?(?![\w$])")
 _GROUP_OPEN_RE = re.compile(r"\s*\(")
 _GROUP_TOKEN_RE = re.compile(rf"{LITERAL}|[()]|(?P<{UNREADABLE}>[\"'])")
 _DECLARATION_END_RE = re.compile(r"[;{}]")
@@ -46,7 +54,7 @@ _DECLARATOR_FOLLOWERS = frozenset({"(", "[", ",", "=", ":", "", "__attribute__",
 _NOT_DECLARED = C_KEYWORDS | {"__attribute__", "__asm__", "__extension__", "__typeof", "__typeof__"}
 
 
-class AttributeSpan(NamedTuple):
+class GroupSpan(NamedTuple):
     head: re.Match[str]
     end: int | None
 
@@ -92,6 +100,10 @@ def without_certain_literals(text: str) -> str:
     )
 
 
+def without_directives(text: str) -> str:
+    return LINE_BREAK.join(" " * len(line) if is_directive(line) else line for line in text.split(LINE_BREAK))
+
+
 def lines_where(text: str, holds: Callable[[str], bool]) -> list[LineSpan]:
     found: list[LineSpan] = []
     start = 0
@@ -121,23 +133,23 @@ def _group_end(code: str, start: int) -> int | None:
     return None
 
 
-def attribute_spans(code: str, unreadable: list[LineSpan]) -> Iterator[AttributeSpan]:
+def group_spans(code: str, heads: re.Pattern[str], unreadable: list[LineSpan]) -> Iterator[GroupSpan]:
     covered = 0
-    for head in _ATTRIBUTE_HEAD_RE.finditer(code):
+    for head in heads.finditer(code):
         if head.start() < covered:
             continue
         end = _group_end(code, head.end())
         if end is None or _touches(unreadable, head.start(), end):
-            yield AttributeSpan(head, None)
+            yield GroupSpan(head, None)
             return
-        yield AttributeSpan(head, end)
+        yield GroupSpan(head, end)
         covered = end
 
 
-def _without_attributes(code: str) -> str:
+def without_groups(code: str, groups: Iterable[GroupSpan]) -> str:
     kept: list[str] = []
     covered = 0
-    for head, end in attribute_spans(code, []):
+    for head, end in groups:
         if end is None:
             break
         kept += [code[covered : head.start()], " " * (end - head.start())]
@@ -146,7 +158,8 @@ def _without_attributes(code: str) -> str:
 
 
 def _declared_names(declaration: str) -> Iterator[str]:
-    tokens = [*_DECLARATION_TOKEN_RE.findall(_without_attributes(declaration)), ""]
+    plain = without_groups(declaration, group_spans(declaration, ATTRIBUTE_HEAD_RE, []))
+    tokens = [*_DECLARATION_TOKEN_RE.findall(plain), ""]
     depth = 0
     for index, token in enumerate(tokens[:-1]):
         depth += (token == "(") - (token == ")")
