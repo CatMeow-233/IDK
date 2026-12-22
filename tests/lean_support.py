@@ -7,6 +7,7 @@ from leanc.backends.lean import run_lean
 from leanc.specs.model import Spec
 from leanc.toolchain.context import VerifyOptions, make_context
 
+CHECKER_IMPORT_LINES = ["import Lean.CoreM", "import Lean.Util.CollectAxioms"]
 SPEC_LEAN = textwrap.dedent(
     """\
     namespace T

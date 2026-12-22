@@ -38,7 +38,7 @@ PROOF_COLLECT = "  let axs := union axs (axiomsOf checked proof)\n"
 STATEMENT_WALK = "let (saxs, smiss, _) := walk env dups stmt"
 PROOF_WALK = "let (axs, miss, n) := walk checked dups proof"
 NO_WALK = "(#[], #[], 0)"
-LEAN_IMPORT = "import Lean\n"
+LAST_IMPORT = "import Lean.Util.CollectAxioms\n"
 WALKED_FIELD = "walked := n }"
 PANIC_WALKED_FIELD = "walked := n + (#[] : Array Nat)[0]! }"
 SORRY_HELPER_PROOFS = GOOD_PROOFS.replace(
@@ -89,7 +89,7 @@ FORGE_SOURCE = textwrap.dedent(
 )
 ONE_AXIOM_SOURCE = {
     "walk-only": [(STATEMENT_COLLECT, ""), (PROOF_COLLECT, "")],
-    "collect-only": [(LEAN_IMPORT, LEAN_IMPORT + "set_option linter.unusedVariables false\n"),
+    "collect-only": [(LAST_IMPORT, LAST_IMPORT + "set_option linter.unusedVariables false\n"),
                      (STATEMENT_WALK, f"let (saxs, smiss, _) : Array Name × Array Name × Nat := {NO_WALK}"),
                      (PROOF_WALK, f"let (axs, miss, n) : Array Name × Array Name × Nat := {NO_WALK}")],
 }

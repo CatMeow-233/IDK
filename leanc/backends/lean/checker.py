@@ -62,7 +62,8 @@ def checker_request(
 
 
 CHECKER_SOURCE = """\
-import Lean
+import Lean.CoreM
+import Lean.Util.CollectAxioms
 
 namespace LeancCheck
 open Lean

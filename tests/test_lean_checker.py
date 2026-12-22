@@ -15,7 +15,7 @@ from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.lean import find_lean
 
-from lean_support import GOOD_PROOFS, THEOREMS, gate, project, theorem, unproved
+from lean_support import CHECKER_IMPORT_LINES, GOOD_PROOFS, THEOREMS, gate, project, theorem, unproved
 
 NONCE = "00ff00ff00ff00ff"
 TRIVIAL_PROOFS = textwrap.dedent(
@@ -162,8 +162,8 @@ def test_checker_axiom_whitelist_matches_standard_axioms():
     assert tuple(name.strip().lstrip("`") for name in whitelist.split(",")) == STANDARD_AXIOMS
 
 
-def test_checker_source_imports_only_lean():
-    assert [line for line in CHECKER_SOURCE.splitlines() if line.startswith("import")] == ["import Lean"]
+def test_checker_source_imports_only_the_two_lean_modules_it_uses():
+    assert [line for line in CHECKER_SOURCE.splitlines() if line.startswith("import")] == CHECKER_IMPORT_LINES
     assert "--" not in CHECKER_SOURCE and "/-" not in CHECKER_SOURCE
 
 
