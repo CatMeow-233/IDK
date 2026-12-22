@@ -92,6 +92,21 @@ def _bodiless_statements(bodiless: dict[str, list[str]]) -> list[str]:
     return statements
 
 
+def _assertion_statement(harness: str, assertions: dict) -> str:
+    reached, meant_unreachable = assertions["reached"], assertions["meant_unreachable"]
+    marked = (
+        f"; {len(meant_unreachable)} constant-false assertion(s) ({', '.join(meant_unreachable)}) mark lines that no execution reaches"
+        if meant_unreachable
+        else ""
+    )
+    if not reached:
+        return f"assertions of {harness}: none is reached by an execution, so only the property classes above were checked{marked}"
+    return (
+        f"assertions of {harness}: {reached} line(s) are each reached by at least one execution{marked}; whether the "
+        "premise of an implication inside an assertion ever holds is not checked"
+    )
+
+
 def scope_assumptions(
     ctx: BackendContext,
     *,
@@ -123,6 +138,8 @@ def scope_assumptions(
     if vacuity is not None and vacuity.get("status") == "ok":
         probe_count = len(vacuity.get("properties") or vacuity.get("probes") or {})
         statements.append(f"non-vacuity: all {probe_count} LEANC_REACH probe(s) of the harness are reachable")
+        if "assertions" in vacuity:
+            statements.append(_assertion_statement(verification.harness, vacuity["assertions"]))
     statements += _bodiless_statements(bodiless or {})
     if compile_options is not None:
         statements += _compile_statements(compile_options, list(unapplied_flags or []))
