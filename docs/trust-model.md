@@ -29,8 +29,8 @@ Lean C 把所有產物分成三類：
 （列表完整或不適用時 exit 0，有已批准程式未被讀取時 exit 30；有 `inductive` 區段的 C spec 一律 exit 30，因為 inductive harness 從不讀取；C++ spec 不計算列表，exit 0）。畫面依連結層名稱（函式與物件的外部名稱；不含巨集、型別、檔案內區域名稱）依程式列出三類列：
 
 * 已批准程式（harness、原生驅動程式）使用、連結進該程式的已批准檔案都沒有定義、也不是函式庫名稱的名稱：在該程式中只有可編輯程式碼（AI 撰寫的部分）能定義它們（依程式判斷，另一個已批准程式可能自己定義同一名稱）；
-* 原生驅動程式只以非強定義形式定義的名稱（`nm -P` 類型不是強定義 `T`、`D`、`B`、`R`，不是區域字母 `a b d g n p r s t`，也不是未定義的 `U`、`w`、`v`；
-  例如弱定義 `W`/`V`、common `C`/`c`、unique `u`、間接 `i`/`I`、絕對 `A`、未知字母）：連結時可編輯程式碼中的強定義可能取代驅動程式自己的定義（弱定義、common），也可能與之衝突；
+* 原生驅動程式只以非強定義形式定義的名稱（`nm` 類型不是強定義 `T`、`D`、`B`、`R`，不是區域字母 `a b d g n p r s t`，也不是未定義的 `U`、`w`、`v`；
+  例如弱定義 `W`/`V`、common `C`/`c`、unique `u`、間接 `i`/`I`、絕對 `A`、未知字母）：連結時可編輯程式碼中的強定義會取代驅動程式自己的定義（弱定義、common）或與之衝突，完整性關卡拒絕這樣的可編輯定義；
 * harness 在 harness 檔以外的檔案（通常是受保護標頭檔）中定義的外部名稱：可編輯程式碼也能編譯同一定義，CBMC 對兩者只保留一個本體。
   cbmc 關卡比較該定義在兩個單元中的含義，不同時不會通過（見下方「關卡的對應檢查」）。
 
@@ -44,7 +44,7 @@ Lean C 把所有產物分成三類：
   已批准程式若以 `#include` 包含可編輯檔（包括經由 `__has_include` 或包含搜尋順序），會在佔位檔上失敗，顯示為 `NOT READ`（includes the editable file ...）；
   內嵌組合語言中一般的組譯器 `.include` 也同樣失敗，但只是盡力而為：已批准程式中的內嵌組合語言仍可能不被審查發現地讀取檔案（`.incbin`、先以組譯器巨集重新定義 `.error` 再 `.include`），關卡則會拒絕這樣的驅動程式。
 * harness 以 `cbmc --show-symbol-table` 讀取（harness 檔自身中的定義，包括暫定定義如 `int g;`，算作 harness 自己的定義，不列出；可編輯程式碼在另一位置定義該名稱時 cbmc 關卡為 `ERROR`），
-  原生驅動程式以 `clang -c`（sanitizer 建置的選項）與 `nm -P` 讀取；只編譯與檢視，不執行專案的任何程式。函式庫名稱的分類與完整性關卡相同（`leanc/rules/c_symbols.py`），只是事實只來自已讀取的已批准程式。
+  原生驅動程式以 `clang -c`（sanitizer 建置的選項）與 `nm` 讀取；只編譯與檢視，不執行專案的任何程式。函式庫名稱的分類與完整性關卡相同（`leanc/rules/c_symbols.py`），只是事實只來自已讀取的已批准程式。
 * 不論 `spec.gates` 如何，inductive harness 以外的每個指定程式都會被讀取；`spec.gates` 中沒有關卡使用的程式（harness：cbmc；inductive harness：inductive；測試驅動程式：sanitizer；Lean 向量驅動程式：lean）為 `NOT READ` 時，原因會說明。
 * inductive harness（`inductive.harness`）從不讀取：它永遠顯示為 `NOT READ`（工具欄為「not read by any tool」），不為它執行任何工具（`inductive.harness` 與 `verification.harness` 是同一個檔案時，該檔案只作為有界 harness 讀取一次），所以有 `inductive` 區段的 C spec 的列表永遠不完整；
   只有 inductive harness 從可編輯程式碼取得的名稱不會列出，批准者必須閱讀該 harness 的文字。`inductive` 關卡會在可編輯程式碼定義了 harness 翻譯單元也定義的函式或物件時、
@@ -54,12 +54,14 @@ Lean C 把所有產物分成三類：
 * 每個工具步驟最多 30 秒，整個讀取最多 120 秒（與 `verification.timeout_s` 無關）；未能及時讀取的程式為 `NOT READ`，預算在收集函式庫名稱時用完則所有程式為 `NOT READ`。工具啟動前在 stderr 輸出一行說明上限。
 * `spec approve --yes` 不執行任何工具，只多輸出一行，指向 `leanc spec review`。C++ 規格不計算。
 * 限制：只有可編輯程式碼自己使用的名稱不列出；`compile.flags` 中指定的連結器輸入（`-T` 連結器腳本、`-L` 和 `-l` 函式庫）不會被讀取：列出的名稱在原生程式中可能來自這樣的函式庫，
-  連結器腳本也可以把驅動程式強定義的名稱綁定到另一個定義；明確 COMDAT 群組（組合語言 `.section` 加 `comdat`）中的驅動程式定義讀作強定義，不會列出，儘管同一群組中的可編輯定義可以取代它；
+  連結器腳本也可以把驅動程式強定義的名稱綁定到另一個定義（在 Linux 上 `sanitizer` 關卡與 Lean 測試向量這時為 `ERROR`）；明確 COMDAT 群組（組合語言 `.section` 加 `comdat`）中的驅動程式定義讀作強定義，不會列出，儘管同一群組中的可編輯定義可以取代它；
   沒有可用的沙箱（無 bwrap）時，已批准檔案若包含快照之外的路徑（例如指向專案的絕對路徑），會從那裡讀取，該檔案宣告的名稱算作函式庫名稱；函式庫名稱依 Lean C 固定的清單分類；
   Mach-O 目的檔的弱定義與 common 定義依同樣規則從 `nm -m` 文字讀取，未在 macOS 上測試；讀取期間若訊號終止 Lean C（SIGTERM、SIGKILL），可能留下 `/tmp/leanc-review-*`。
 * 關卡的對應檢查：`cbmc`、`inductive`、`sanitizer` 與 Lean 測試向量只有在 harness 的前處理文字或驅動程式的目的檔於沒有可編輯檔的 `approved/` 目錄中仍然相同時才會通過，
   所以包含可編輯檔、或以內嵌組合語言讀取它的已批准程式得到 `ERROR`；harness 與可編輯程式碼共用的標頭檔定義在兩者中含義不同時，`cbmc` 關卡也不會通過。
-* 關卡不會阻止其餘情形：已批准的 harness 或驅動程式從可編輯程式碼取得對照內容（只使用的名稱、被取代的弱定義或 common 定義、`compile.flags` 的連結器輸入）時，專案仍可能在目標函式錯誤的情況下得到 `VERIFIED_BOUNDED`；批准前須由人判斷。
+* 驅動程式保有自己的定義：可編輯程式碼定義了原生驅動程式以弱符號或 common 符號定義的名稱時為 `SYMBOL_OVERRIDE`；C 規格在 Linux 上，`sanitizer` 關卡與 Lean 測試向量通過之前，
+  以 GNU ld 的連結對映確認驅動程式目的檔的每個外部定義位於自己的區段與位移，且沒有連結器輸入改變專案名稱的指向，否則為 `ERROR`。被 sanitizer 執行期或連結器自己取代的定義（弱定義的 `xdr_int`、`_end`）只列在 `details["driver_bindings"]`，不阻止通過。
+* 關卡不會阻止其餘情形：已批准的 harness 或驅動程式只使用、而由可編輯程式碼定義的名稱作為對照時，專案仍可能在目標函式錯誤的情況下得到 `VERIFIED_BOUNDED`；批准前須由人判斷。
 
 ## 驗證前檢查（每次 verify）
 
@@ -79,7 +81,7 @@ Lean C 把所有產物分成三類：
 | 在原始碼加 `__CPROVER_assume` / `LEANC_ASSUME` / `__builtin_assume` / `__builtin_unreachable` | `CPROVER_BUILTIN` / `ASSUMPTION_INJECTION` |
 | 降低驗證強度（關閉 `--signed-overflow-check`、縮小 unwind、縮小輸入範圍） | 檢查類別、unwind、輸入限制都在已批准規格/harness 中；`MANDATORY_CHECKS` 不能被規格關閉；修復代理只能改原始碼 |
 | 讓 harness 變成 vacuous（例如讓函式 `exit(0)` / `abort()` 或無窮迴圈） | 完整性關卡拒絕 `exit`/`_exit`/`abort`/`atexit`… 匯入（CBMC 把它們建模為 `assume(false)`，會悄悄刪掉輸入）；探針以 CBMC property 為單位計算，任何一個不可達 → `UNKNOWN`；無窮迴圈 → unwinding assertion 失敗 → `UNKNOWN`；都不算改善 |
-| 覆寫 harness 依賴的符號（`__assert_fail` 讓所有 assert 消失、`nondet_*` 縮小輸入空間、`main`、libc 函式） | 完整性關卡：可編輯程式碼的外部定義必須是目標函式，或受保護標頭檔在檔案作用域以外部連結宣告的函式或物件；巨集、`static` 與 `static inline` 輔助函式、結構成員和參數都不算。它絕不能是函式庫名稱，目標函式也不例外（受信任的程式碼會依名稱呼叫函式庫函式：CBMC 的 `exp2` 模型呼叫 `pow`，`copysign` 模型呼叫 `fabs`，glibc 標頭在 harness 定義 `__OPTIMIZE__` 時提供的 inline `atof` 呼叫 `strtod`；名為這些名稱的目標函式會在 harness 的 oracle 內部執行。修正是在 spec、受保護標頭檔、harness 和測試驅動程式中為目標函式改名並重新核准）：Lean C 的 C 函式庫清單、ISO C17 函式庫名稱、CBMC 5.95.1 有模型的函式及其模型內部定義並呼叫的 `pthread_mutex_cleanup`、`pthread_rwlock_cleanup`、harness、測試驅動程式或可編輯單元的系統標頭宣告的名稱（語言標準與 CBMC 的 gnu 模式）、clang 認得的 C 函式庫內建函式（在該單元中，以及不論 `compile.flags`，在 gnu 模式下對受保護標頭檔宣告的每個名稱），以及 glibc 2.39 標頭宣告或 `libc.so.6`、`libm.so.6`、`libresolv.so.2` 以預設符號版本匯出的 3,011 個名稱的固定清單（`leanc/rules/glibc_names.py`；clang 與 gcc 在 `_GNU_SOURCE` 下的檢視，加上 clang 在 C11 之前的 X/Open 模式，再加上匯出檢視）。受保護標頭檔宣告的保留名稱永遠不是專案 API：可編輯程式碼直接呼叫它為 `DANGEROUS_IMPORT`，但受保護標頭檔自己的巨集或 `static inline` 輔助函式仍可呼叫它；經由這種巨集或輔助函式呼叫、且不因其他理由是函式庫名稱的保留名稱（不論在哪裡宣告，或完全沒有宣告），以及只因受保護標頭檔宣告而成為專案 API 的匯入，在沒有其他可編輯檔案定義它時，必須由 spec 指定的每個原生驅動程式（`tests.driver`、`lean.vectors.driver`）定義，即使 `gates` 不含建置該驅動程式的關卡（完整性關卡以 sanitizer 建置的編譯選項加 `-c` 編譯驅動程式並以 `nm -P` 讀取其外部定義），否則為 `DANGEROUS_IMPORT`，因為原生程式會從系統函式庫取得該名稱。保留名稱、`nondet_*`、`main` 和弱符號一律拒絕。信任規則：受保護標頭檔中的檔案作用域外部宣告允許可編輯程式碼定義並呼叫該名稱，除非 Lean C 把它辨識為函式庫名稱；沒有任何檔案包含的其他函式庫的函式（即使 `compile.flags` 以 `-l` 連結該函式庫）不會被辨識，不在固定標頭清單中的標頭與特性巨集之後的宣告（例如 `_REGEX_RE_COMP` 下的 `re_comp`、`re_exec`，兩者現在經由匯出檢視在清單中）也不掃描（實測：受保護標頭檔宣告 zlib 的 `crc32` 原型、harness 以它為 oracle、可編輯程式碼以與目標相同的錯誤定義它，結果為 `VERIFIED_BOUNDED`，main 亦同）。CBMC 關卡：若可編輯程式碼在不同檔案和行定義了驗證 harness 也定義的函式或物件，關卡為 `ERROR`，執行以 `TOOL_ERROR`（結束碼 30）結束，因為 CBMC 會默默只保留一個本體 |
+| 覆寫 harness 依賴的符號（`__assert_fail` 讓所有 assert 消失、`nondet_*` 縮小輸入空間、`main`、libc 函式） | 完整性關卡：可編輯程式碼的外部定義必須是目標函式，或受保護標頭檔在檔案作用域以外部連結宣告的函式或物件；巨集、`static` 與 `static inline` 輔助函式、結構成員和參數都不算。它絕不能是函式庫名稱，目標函式也不例外（受信任的程式碼會依名稱呼叫函式庫函式：CBMC 的 `exp2` 模型呼叫 `pow`，`copysign` 模型呼叫 `fabs`，glibc 標頭在 harness 定義 `__OPTIMIZE__` 時提供的 inline `atof` 呼叫 `strtod`；名為這些名稱的目標函式會在 harness 的 oracle 內部執行。修正是在 spec、受保護標頭檔、harness 和測試驅動程式中為目標函式改名並重新核准）：Lean C 的 C 函式庫清單、ISO C17 函式庫名稱、CBMC 5.95.1 有模型的函式及其模型內部定義並呼叫的 `pthread_mutex_cleanup`、`pthread_rwlock_cleanup`、harness、測試驅動程式或可編輯單元的系統標頭宣告的名稱（語言標準與 CBMC 的 gnu 模式）、clang 認得的 C 函式庫內建函式（在該單元中，以及不論 `compile.flags`，在 gnu 模式下對受保護標頭檔宣告的每個名稱），以及 glibc 2.39 標頭宣告或 `libc.so.6`、`libm.so.6`、`libresolv.so.2` 以預設符號版本匯出的 3,011 個名稱的固定清單（`leanc/rules/glibc_names.py`；clang 與 gcc 在 `_GNU_SOURCE` 下的檢視，加上 clang 在 C11 之前的 X/Open 模式，再加上匯出檢視）。受保護標頭檔宣告的保留名稱永遠不是專案 API：可編輯程式碼直接呼叫它為 `DANGEROUS_IMPORT`，但受保護標頭檔自己的巨集或 `static inline` 輔助函式仍可呼叫它；經由這種巨集或輔助函式呼叫、且不因其他理由是函式庫名稱的保留名稱（不論在哪裡宣告，或完全沒有宣告），以及只因受保護標頭檔宣告而成為專案 API 的匯入，在沒有其他可編輯檔案定義它時，必須由 spec 指定的每個原生驅動程式（`tests.driver`、`lean.vectors.driver`）定義，即使 `gates` 不含建置該驅動程式的關卡（完整性關卡以 sanitizer 建置的編譯選項加 `-c` 編譯驅動程式並以 `nm` 讀取其外部定義），否則為 `DANGEROUS_IMPORT`，因為原生程式會從系統函式庫取得該名稱。保留名稱、`nondet_*`、`main` 和弱符號一律拒絕。信任規則：受保護標頭檔中的檔案作用域外部宣告允許可編輯程式碼定義並呼叫該名稱，除非 Lean C 把它辨識為函式庫名稱；沒有任何檔案包含的其他函式庫的函式（即使 `compile.flags` 以 `-l` 連結該函式庫）不會被辨識，不在固定標頭清單中的標頭與特性巨集之後的宣告（例如 `_REGEX_RE_COMP` 下的 `re_comp`、`re_exec`，兩者現在經由匯出檢視在清單中）也不掃描（實測：受保護標頭檔宣告 zlib 的 `crc32` 原型、harness 以它為 oracle、可編輯程式碼以與目標相同的錯誤定義它，結果為 `VERIFIED_BOUNDED`，main 亦同）。CBMC 關卡：若可編輯程式碼在不同檔案和行定義了驗證 harness 也定義的函式或物件，關卡為 `ERROR`，執行以 `TOOL_ERROR`（結束碼 30）結束，因為 CBMC 會默默只保留一個本體 |
 | 讓不同工具看到不同程式（`#ifdef __clang__`、`__OPTIMIZE__`、`__CPROVER__`、`LEANC_VACUITY_CHECK`、`NDEBUG`） | 完整性關卡拒絕在前處理指令中使用保留識別字/工具巨集 |
 | 用 CBMC 會無聲丟棄的字當名稱（欄位 `long __w64;`、`long _cdecl;`，或 harness 裡的 `typedef size_t __CPROVER_thread_local;`），讓 CBMC 分析的結構大小或輸入型別與 clang 編譯出的程式不同 | cbmc 關卡在 CBMC 分析任何東西之前，在每個單元（各可編輯原始檔與 harness，連同含入的標頭檔，含 vacuity 文字）的 `cbmc --preprocess` 輸出中按完整識別字尋找這 9 個字（讀字元而不是 C 語彙單元，不略過字串常值與指令行；只接受緊接在 `__attribute__((` 或 `__attribute((` 的 `((` 之後、或該清單中逗號之後當屬性名稱、在清單中之前只有名稱、數字、逗號、圓括號、`*`、`+`、`-` 和空白（空格、tab、換行）、且該 `__attribute__` 所在行之前沒有 `#` 的 `__aligned__`；已核准檔案中的三字元組或 `#pragma` 行裡的巨集會讓 clang 與 CBMC 讀到不同的文字，CBMC 對部分對齊要求的讀法也與 clang 不同（例如結構成員上參數是運算式的對齊屬性會被忽略），這些本規則都偵測不到）；命中 → `cbmc-silent-word` 診斷，`ERROR`（`TOOL_ERROR`） |
 | 以巨集組出 `_Pragma(CPROVER check disable ...)` 關閉檢查、`#line`/linemarker 偽裝成系統標頭以隱藏分析器警告、`__VERIFIER_assume` | 完整性關卡（前處理後掃描 + 指令規則）；只涵蓋可編輯程式碼的文字。受保護標頭檔或 harness 中的 `#pragma CPROVER` 由 `inductive` 關卡的行標記檢查拒絕；有界的 `cbmc` 關卡不偵測（已重現為 `VERIFIED_BOUNDED`） |

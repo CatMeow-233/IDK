@@ -70,6 +70,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   且它用到的可寫檔案內區域物件不得被其他程式碼使用；否則原本會通過的關卡為 `TOOL_ERROR`（診斷 `shared-definition-differs`，`details["shared_definition_problem"]`），反例同樣照常回報。
 * **已批准檔案不得依賴可編輯檔**：`cbmc`、`inductive`、`sanitizer` 與 Lean 測試向量在通過之前，於只含受保護檔的 `approved/` 目錄中再讀一次 harness 或再編譯一次驅動程式；
   前處理文字或目的檔不同、或其中任一個進入可編輯檔時為 `TOOL_ERROR`，逾時為 `TIMEOUT`。測試失敗、反例與 `UNKNOWN` 不受影響。
+* **驅動程式必須使用自己的定義**（C，Linux）：連結後的測試程式把已批准驅動程式定義的名稱綁定到其他程式碼、或連結器輸入改變專案名稱的指向時，原本會通過的 `sanitizer` 關卡與 Lean 測試向量為 `TOOL_ERROR`；
+  無法讀取連結對映時也是。驅動程式的編譯、連結與這些檢查共用一個 `compile.timeout_s` 時限，逾時為 `TIMEOUT`。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、

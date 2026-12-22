@@ -54,7 +54,8 @@ LIMITS = (
     "declares counts as library names",
     "linker inputs named in compile.flags (a -T linker script, -L and -l libraries) are not read: a listed name may "
     "come from such a library when the editable code does not define it, and a linker script can bind a name a "
-    "driver defines strongly to another definition",
+    "driver defines strongly to another definition (the sanitizer gate and the Lean vectors then stop with ERROR for "
+    "a C project on Linux)",
     "a driver definition in an explicit COMDAT group (assembly .section with comdat) reads as a strong definition and "
     "is not listed, although an editable definition in the same group can replace it",
     "a definition in the harness file itself (also a tentative one, int g;) counts as the harness's own and is not "
