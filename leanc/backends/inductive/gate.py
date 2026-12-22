@@ -27,6 +27,7 @@ from leanc.backends.inductive.findings import (
     property_findings,
     reason_codes,
 )
+from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem
 from leanc.backends.inductive.program import BuildMode
@@ -85,9 +86,12 @@ class _Gate:
             }
         )
 
+    def record_argv(self, steps: ToolSteps) -> None:
+        self.details["argv"].update({label: argv for label, argv in steps.argv.items() if label not in self.details["argv"]})
+
     def record(self, mode: BuildMode, checked: CheckedRun, steps: ToolSteps) -> None:
         self.invocations.append(checked.run.invocation)
-        self.details["argv"].update({label: argv for label, argv in steps.argv.items() if label not in self.details["argv"]})
+        self.record_argv(steps)
         self.details["raw"][mode.value] = checked.run.raw_ref
         self.diagnostics.extend(checked.diagnostics)
         self.runs.version = self.runs.version or checked.version
@@ -183,11 +187,20 @@ class _Gate:
         self.findings += judgement.findings
         return None
 
-    def verdict(self) -> StageResult:
+    def approved_harness_problem(self, steps: ToolSteps) -> BuildProblem | None:
+        problem = approved_harness_problem(steps, self.ctx.spec.inductive.harness, self.build.harness_unit)
+        self.invocations.append(steps.invocations[-1])
+        self.record_argv(steps)
+        return problem
+
+    def verdict(self, steps: ToolSteps) -> StageResult:
         forced = forced_include_reasons(compile_translation(self.ctx.spec))
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, reason) for reason in forced]
         if self.findings:
             return self.finish(Outcome.INCONCLUSIVE, INCONCLUSIVE_HEAD + findings_summary(self.findings))
+        dependent = self.approved_harness_problem(steps)
+        if dependent is not None:
+            return self.stop(dependent)
         return self.finish(Outcome.PASS, self.pass_summary())
 
     def pass_summary(self) -> str:
@@ -241,4 +254,4 @@ def run_inductive(ctx: BackendContext) -> StageResult:
         problem = step(steps)
         if problem is not None:
             return gate.stop(problem)
-    return gate.verdict()
+    return gate.verdict(steps)

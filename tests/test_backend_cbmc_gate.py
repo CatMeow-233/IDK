@@ -5,7 +5,7 @@ import json
 import re
 
 from cbmc_replay_support import (
-    CLANG_PREPROCESS_RUNS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, RECORD_LAYOUT_RUNS,
+    APPROVED_TEXT_RUNS, CLANG_PREPROCESS_RUNS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, RECORD_LAYOUT_RUNS,
     RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, checking_runs,
 )
 from cbmc_support import _fake_tools, make_cbmc_project
@@ -51,12 +51,13 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         assert raw.is_file()
         json.loads(raw.read_text())
     before_layouts = ["cbmc", "clang"] + ["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS + DECLARATION_TABLE_RUNS)
-    after_layouts = ["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS + ["cbmc"]
+    vacuity_and_approved_text = ["cbmc", "cbmc"]
+    after_layouts = ["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS + vacuity_and_approved_text
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
     preprocess_runs = [True, False, *[True] * (DIVERGENCE_PREPROCESS_RUNS - 1)]
     assert ["--preprocess" in i.argv for i in res.invocations] == preprocess_runs + [False] * (
-        len(res.invocations) - len(preprocess_runs)
-    )
+        len(res.invocations) - len(preprocess_runs) - APPROVED_TEXT_RUNS
+    ) + [True] * APPROVED_TEXT_RUNS
     layout_tables = [False] * RECORD_LAYOUT_TABLE_RUN + [True]
     assert ["--show-symbol-table" in i.argv for i in res.invocations] == (
         [False] * (DIVERGENCE_PREPROCESS_RUNS + 2)
@@ -64,7 +65,7 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         + layout_tables
         + [True] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS)
         + [False] * IMPLICIT_INT_RUNS
-        + [False]
+        + [False] * (1 + APPROVED_TEXT_RUNS)
     )
     layouts = res.details["record_layouts"]["src/impl.c"]
     assert layouts["alignment_probes"] == 1 and layouts["probes"] > layouts["alignment_probes"]
@@ -315,7 +316,7 @@ def test_coverage_details(tmp_path, needs_cbmc):
     assert "--cover" in res.details["argv"]["coverage"]
     assert (ctx.raw_dir / "cbmc-coverage.json").is_file()
     assert len(res.invocations) == (
-        3 + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + CLANG_PREPROCESS_RUNS + IMPLICIT_INT_RUNS + RECORD_LAYOUT_RUNS
+        3 + APPROVED_TEXT_RUNS + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + CLANG_PREPROCESS_RUNS + IMPLICIT_INT_RUNS + RECORD_LAYOUT_RUNS
     )
 
 

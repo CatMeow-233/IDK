@@ -17,7 +17,7 @@ from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import shadowed_definition_problem, shared_definition_problem, unit_symbol_tables
 from leanc.backends.cbmc.implicit_int import check_implicit_int
-from leanc.backends.cbmc.program_inputs import cprover_declaration_problem, prepare_inputs
+from leanc.backends.cbmc.program_inputs import approved_harness_problem, cprover_declaration_problem, prepare_inputs
 from leanc.backends.cbmc.properties import (
     PropertyTally,
     count_listed_harness_assertions,
@@ -204,6 +204,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive))
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0])
+    dependent = approved_harness_problem(ctx, gate.limits, inputs, gate.invocations)
+    if dependent is not None:
+        return gate.stopped(dependent)
     if verification.coverage:
         _record_informational_coverage(gate)
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))
