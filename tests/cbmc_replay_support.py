@@ -20,18 +20,20 @@ DIVERGENCE_PREPROCESS_RUNS = 4
 CLANG_PREPROCESS_RUNS = 1
 SYMBOL_TABLE_RUNS = 3
 IMPLICIT_INT_RUNS = 2
+ASSERTION_LIST_RUNS = 1
 DECLARATION_TABLE_RUNS = 1
 RECORD_LAYOUT_TOOLS = (CLANG_TOOL, CLANG_TOOL, DWARFDUMP_NAME, CLANG_TOOL, CLANG_TOOL, DWARFDUMP_NAME, "cbmc")
 RECORD_LAYOUT_RUNS = len(RECORD_LAYOUT_TOOLS)
 RECORD_LAYOUT_TABLE_RUN = RECORD_LAYOUT_RUNS - 1
 MARKED_SOURCE = 'echo "# 1 \\"$last\\""; cat "$last"'
+LIST_ASSERTIONS = 'for a in "$@"; do [ "$a" = "--show-properties" ] && { %s; exit 0; }; done\n'
 FRONTEND_PASSTHROUGH = (
     'for a in "$@"; do last="$a"; done\n'
     'for a in "$@"; do [ "$a" = "--preprocess" ] && { echo "CBMC version 5.95.1 (cbmc-5.95.1) 64-bit"; '
     f"{MARKED_SOURCE}; exit 0; }}; done\n"
     'for a in "$@"; do [ "$a" = "--show-symbol-table" ] && { echo \'[{"symbolTable": {}}]\'; exit 0; }; done\n'
-)
-FRONTEND_FLAGS = frozenset({"--preprocess", "--show-symbol-table"})
+) + LIST_ASSERTIONS % """echo '[{"properties": []}]'"""
+FRONTEND_FLAGS = frozenset({"--preprocess", "--show-symbol-table", "--show-properties"})
 VACUITY_RUN_TEST = 'VAC=\nfor a in "$@"; do case "$a" in */cbmc/vacuity/*) VAC=1;; esac; done\n'
 
 
@@ -54,14 +56,15 @@ def write_executable(path: Path, script: str) -> str:
     return str(path)
 
 
-def replaying_cbmc(directory: Path, verify: list[dict], vacuity: list[dict]) -> str:
+def replaying_cbmc(directory: Path, verify: list[dict], vacuity: list[dict], list_assertions: str = "") -> str:
     directory.mkdir(parents=True, exist_ok=True)
     verify_path, vacuity_path = directory / "verify.json", directory / "vacuity.json"
     verify_path.write_text(json.dumps(verify))
     vacuity_path.write_text(json.dumps(vacuity))
+    listing = LIST_ASSERTIONS % list_assertions if list_assertions else ""
     return write_executable(
         directory / "cbmc",
-        FRONTEND_PASSTHROUGH + VACUITY_RUN_TEST + f'if [ -n "$VAC" ]; then cat {vacuity_path}; else cat {verify_path}; fi',
+        listing + FRONTEND_PASSTHROUGH + VACUITY_RUN_TEST + f'if [ -n "$VAC" ]; then cat {vacuity_path}; else cat {verify_path}; fi',
     )
 
 

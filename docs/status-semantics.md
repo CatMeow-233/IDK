@@ -2,7 +2,7 @@
 
 | 狀態 | exit | 意義 | 何時出現 |
 |---|---|---|---|
-| `VERIFIED_BOUNDED` | 0 | 在**已批准的 harness、其輸入限制、unwind 界限與所啟用的檢查類別**下，CBMC 找不到違反；所有迴圈已完全展開（unwinding assertions 通過）；所有 `LEANC_REACH` 探針可達（非 vacuous）；其他必要關卡也通過 | 所有必要關卡 PASS，包含 `cbmc`，且不含 `wp` 與 `inductive`（`wp` 也 PASS 時為 `PROVED`，`inductive` 也 PASS 時為 `VERIFIED_INDUCTIVE`） |
+| `VERIFIED_BOUNDED` | 0 | 在**已批准的 harness、其輸入限制、unwind 界限與所啟用的檢查類別**下，CBMC 找不到違反；所有迴圈已完全展開（unwinding assertions 通過）；所有 `LEANC_REACH` 探針可達、harness 的每個斷言都有執行會到達（非 vacuous；條件為常數假的斷言除外）；其他必要關卡也通過 | 所有必要關卡 PASS，包含 `cbmc`，且不含 `wp` 與 `inductive`（`wp` 也 PASS 時為 `PROVED`，`inductive` 也 PASS 時為 `VERIFIED_INDUCTIVE`） |
 | `VERIFIED_INDUCTIVE` | 0 | **只由 opt-in 的 `inductive` 關卡產生**：`VERIFIED_BOUNDED` 的所有條件都成立，而且 CBMC 以 DFCC 迴圈契約（`goto-instrument --dfcc main --apply-loop-contracts`）證明：受保護的 inductive harness 中照原樣撰寫的 `main()` 的每一次執行（每條路徑最多呼叫一次 claimed 函式，即 `inductive.functions` 中的函式），都滿足在該路徑上執行到的 harness 斷言，且只檢查強制檢查類別（`MANDATORY_CHECKS`）；契約檔中每個帶契約的迴圈都以歸納法證明（invariant 在進入時成立並被一步保持、只寫入 assigns 列出的物件、decreases 每步嚴格遞減）；vacuity 執行到達所有探針。非 const 的 static 物件從任意值開始，記憶體配置總是成功。範圍見下方「`VERIFIED_INDUCTIVE` 的範圍」；**永遠不會被提升為 `PROVED`** | 所有必要關卡 PASS，包含 `cbmc` 與 `inductive`，且不含 `wp` |
 | `PROVED` | 0 | **只由 V2 的 `wp` 關卡產生**：Frama-C/WP 證明了已批准（寫在受保護標頭中）的 ACSL 契約的所有證明義務與所有執行期錯誤守衛（`-wp-rte`），smoke test 沒有發現矛盾的前置條件或死碼，WP 套用了每一項有語意影響的 `compile.flags` 以及建置的 `char` 有號性，Frama-C 前處理進入的快照檔案與 `clang -E` 依序相同（Frama-C 先搜尋 `sources.include_dirs`；不同或缺少前處理文字時 `wp` 為 `TOOL_ERROR`），且其他必要關卡全部通過。對所有滿足前置條件的輸入成立（不受 unwind 界限限制），但只相對於該契約、WP 的 Typed 記憶體模型、x86_64 機器模型、Frama-C libc 規格與所列 prover；除非規格要求 termination，否則是部分正確性。CBMC（包括 `inductive` 關卡）與 Lean 都不會產生此狀態 | 必要的 `wp` 關卡 PASS 且其他必要關卡 PASS |
 | `COMPILE_ERROR` | 10 | 原始碼無法編譯，或無法與可信測試 driver 連結 | compile 關卡失敗；sanitizer 建置失敗；Lean 向量 driver 建置失敗 |
@@ -40,11 +40,10 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   所有 assert 都「成立」但沒有意義。Lean C 以 `-DLEANC_VACUITY_CHECK` 重跑，`LEANC_REACH` 探針
   變成 `__CPROVER_assert(0, ...)`，並以一次 `cbmc --cover assertion` 求出每個探針是否有執行會到達；沒有 = 不可達 = vacuous。
   求解器中途放棄（例如記憶體不足）而仍有探針未到達時為 `TOOL_ERROR`。
-  同一次執行也檢查 harness 的每個斷言（受保護標頭檔中由 harness 呼叫的函式也算）：沒有任何執行到達的斷言永遠「成立」，
-  因此是 vacuous（`UNKNOWN`）；條件為常數假的斷言（`assert(0)` 等）表示該行本來就不該到達，不受此限。
-  「到達」只表示至少一次執行走到該行；蘊含式斷言的前提從不成立時不會被發現。
-* **harness 未到達的可編輯程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出「至少」哪些可編輯函式從未進入、
-  哪些行從未到達。這只是揭露，不改變狀態；執行失敗、逾時（時限為 verify 執行所用時間，至少 10 秒）時寫明 not determined。
+  同一次 vacuity 執行也檢查 harness 的每個斷言（`cbmc --show-properties` 對 harness 與它引入的標頭列出的斷言）：
+  沒有任何執行到達的斷言永遠「成立」，因此是 vacuous（`UNKNOWN`）；條件為常數假的斷言（`assert(0)` 等）表示該行本來就不該到達，不受此限。
+  「到達」只表示至少一次執行走到該行。不會被發現的情形：蘊含式斷言的前提從不成立；寫成 `if (!c) assert(0)` 的檢查從未被評估；
+  沒有任何地方引用的 static 函式中的斷言（CBMC 會丟棄該函式）；受保護標頭中的斷言只有可編輯程式碼的那一份被到達。
   每個可編輯原始檔與 harness 在有無 `-DLEANC_VACUITY_CHECK` 時的前處理結果，除探針展開外必須相同，
   否則為 `TOOL_ERROR`（vacuity 執行看到的會是另一個程式）。前處理在任何 CBMC 執行之前各做一次
   （`SOURCE_DATE_EPOCH` 為執行開始時讀取的一次時鐘值），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
@@ -72,6 +71,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   本步驟的某次工具執行逾時則為 `TIMEOUT`；
   這個步驟只會拿掉「通過」：同一次執行中找到的反例照常回報（`COUNTEREXAMPLE_FOUND`），其他原因造成的 `UNKNOWN` 維持不變
   （例如包含 `<immintrin.h>` 的單元），佈局問題記在 `details["record_layout_problem"]`；佈局有差異時，該反例是按 CBMC 的佈局算出的，與沒有本步驟時相同。
+* **harness 未到達的可編輯程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出「至少」哪些可編輯函式從未進入、
+  哪些行從未到達（沒有任何地方引用的 static 函式不會列出）。這只是揭露，不改變狀態；執行失敗、逾時（時限為 verify 執行所用時間，至少 10 秒）時寫明 not determined。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、

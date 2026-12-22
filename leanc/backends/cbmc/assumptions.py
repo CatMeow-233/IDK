@@ -10,9 +10,18 @@ UNAPPLIED_FLAGS_CONSEQUENCE = (
     "contraction), no -m ISA/target features, no optimisation effects, default C semantics for every other "
     "option; behaviour that depends on these flags is not covered"
 )
-MAX_LISTED_RANGES = 20
+MAX_LISTED_PLACES = 20
+CONSTANT_FALSE_LIMIT = (
+    "no execution reaches the assertion itself, but a check written as if (!c) assert(0) looks the same as a line meant "
+    "to be unreachable, so whether such a check is ever evaluated is not shown"
+)
+UNREFERENCED_STATIC_LIMIT = "assertions in a static function that nothing refers to are not counted"
+ASSERTION_REACH_LIMITS = f"whether the premise of an implication inside an assertion ever holds is not checked; {UNREFERENCED_STATIC_LIMIT}"
 UNREACHED_CODE_LABEL = "editable code never reached from"
-UNREACHED_CODE_BASIS = "cbmc --cover location; code after an assumption that blocks every path is not recognised"
+UNREACHED_CODE_BASIS = (
+    "cbmc --cover location; code after an assumption that blocks every path is not recognised, and a static function "
+    "that nothing refers to is not listed"
+)
 
 
 def _bound_text(bound: InputBound) -> str:
@@ -95,19 +104,18 @@ def _bodiless_statements(bodiless: dict[str, list[str]]) -> list[str]:
     return statements
 
 
+def _shortened(items: list[str]) -> str:
+    more = f" (+{len(items) - MAX_LISTED_PLACES} more)" if len(items) > MAX_LISTED_PLACES else ""
+    return ", ".join(items[:MAX_LISTED_PLACES]) + more
+
+
 def _assertion_statement(harness: str, assertions: dict) -> str:
-    reached, meant_unreachable = assertions["reached"], assertions["meant_unreachable"]
-    marked = (
-        f"; {len(meant_unreachable)} constant-false assertion(s) ({', '.join(meant_unreachable)}) mark lines that no execution reaches"
-        if meant_unreachable
-        else ""
-    )
-    if not reached:
-        return f"assertions of {harness}: none is reached by an execution, so only the property classes above were checked{marked}"
-    return (
-        f"assertions of {harness}: {reached} line(s) are each reached by at least one execution{marked}; whether the "
-        "premise of an implication inside an assertion ever holds is not checked"
-    )
+    reached, constant_false = assertions["reached"], assertions["constant_false"]
+    marked = f"; {len(constant_false)} with a constant-false condition ({_shortened(constant_false)}): {CONSTANT_FALSE_LIMIT}" if constant_false else ""
+    if reached:
+        return f"assertions of {harness}: {reached} are each reached by at least one execution{marked}; {ASSERTION_REACH_LIMITS}"
+    alone = "" if constant_false else ", so only the property classes above were checked"
+    return f"assertions of {harness}: none is reached by an execution{alone}{marked}; {UNREFERENCED_STATIC_LIMIT}"
 
 
 def _line_ranges(lines: list[int]) -> str:
@@ -117,8 +125,7 @@ def _line_ranges(lines: list[int]) -> str:
             ranges[-1][1] = line
         else:
             ranges.append([line, line])
-    shown = ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in ranges[:MAX_LISTED_RANGES])
-    return shown + (f" (+{len(ranges) - MAX_LISTED_RANGES} more)" if len(ranges) > MAX_LISTED_RANGES else "")
+    return _shortened([str(first) if first == last else f"{first}-{last}" for first, last in ranges])
 
 
 def _unreached_in_file(file: str, functions: list[str], lines: list[int]) -> str:

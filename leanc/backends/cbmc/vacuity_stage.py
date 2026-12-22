@@ -7,7 +7,7 @@ from typing import Any, Protocol
 from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.assertion_reach import (
     HarnessAssertion,
-    HarnessUnit,
+    harness_assertions,
     judge_assertions,
     listed_assertions,
     unreached_failures,
@@ -79,10 +79,11 @@ def _undecided_assertions_problem(run: CbmcRun, undecided: Sequence[HarnessAsser
     )
 
 
-def _check_assertions(
-    gate: VacuityGate, unit: HarnessUnit, verify_results: Sequence[dict], vacuity_run: CbmcRun
-) -> tuple[ToolProblem | None, list[str]]:
-    reach = judge_assertions(verify_results, vacuity_run.output.results or [], unit)
+def _check_assertions(gate: VacuityGate, harness_unit: str, vacuity_run: CbmcRun) -> tuple[ToolProblem | None, list[str]]:
+    assertions = harness_assertions(gate.ctx, gate.limits, harness_unit, gate.invocations)
+    if isinstance(assertions, ToolProblem):
+        return assertions, []
+    reach = judge_assertions(assertions, vacuity_run.output.results or [])
     gate.details["vacuity"]["assertions"] = reach.details()
     if reach.undecided:
         return _undecided_assertions_problem(vacuity_run, reach.undecided), []
@@ -94,7 +95,7 @@ def _check_assertions(
 
 
 def check_vacuity(
-    gate: VacuityGate, harness_text: str, unit: HarnessUnit, verify_results: Sequence[dict], *, unwind_insufficient: bool
+    gate: VacuityGate, harness_text: str, harness_unit: str, *, unwind_insufficient: bool
 ) -> tuple[ToolProblem | None, list[str]]:
     verification = gate.ctx.spec.verification
     if not verification.vacuity_check:
@@ -124,5 +125,5 @@ def check_vacuity(
         verdict.details["status"] = VACUOUS_STATUS
         reasons.append(unreported_reason(unreported))
     if not reasons and not unwind_insufficient:
-        return _check_assertions(gate, unit, verify_results, vacuity_run)
+        return _check_assertions(gate, harness_unit, vacuity_run)
     return None, [reason + (UNWIND_CUTOFF_SUFFIX if unwind_insufficient else "") for reason in reasons]
