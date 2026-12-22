@@ -76,6 +76,9 @@ UNION_TAIL = "struct w_frame { unsigned short kind; union { char name[14]; unsig
 DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editable source {SOURCE_FILE}"
 NO_COMPARISON = "no layout comparison is possible"
 NO_VERDICT = "no verdict is possible"
+SECOND_ELEMENT = "static unsigned char w_bytes[16]; static unsigned char *w_second = (unsigned char *)(({record} *)w_bytes + 1);\n"
+ELEMENT_DISTANCE = "(size_t)(w_second - w_bytes)"
+STEP_OF_AN_OBJECT = "(size_t)((char *)(&{name} + 1) - (char *)&{name})"
 EXECUTABLE = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 INDEX_PRINTER = '\n#include <stdio.h>\nint main(void) {{ printf("%zu", (size_t)({index})); return 0; }}\n'
 EVERY_OBJECT = "*"
@@ -94,6 +97,14 @@ COMPILER_WRITING_NO_DEBUG_OBJECT = '#!/bin/sh\nfor a in "$@"; do [ "$a" = "{mark
 def declarations_forging_a_list_entry(tag: str) -> str:
     middle = len(tag) // 2
     return LIST_ENTRY_FORGED_BY_AN_ATTRIBUTE_STRING.format(tag=f'{tag[:middle]}" "{tag[middle:]}')
+
+
+def second_element_of(record: str) -> str:
+    return SECOND_ELEMENT.format(record=record)
+
+
+def step_of(name: str) -> str:
+    return STEP_OF_AN_OBJECT.format(name=name)
 
 
 def tally_source(declarations: str, index: str = SAFE_INDEX) -> str:
@@ -270,6 +281,15 @@ def without_the_text_comparison(monkeypatch) -> None:
 
 def without_the_layout_step(monkeypatch) -> None:
     monkeypatch.setattr(gate_module, "check_record_layouts", lambda *_: RecordLayouts())
+
+
+def without_the_constant_check(monkeypatch) -> None:
+    monkeypatch.setattr(gate_module, "check_constants", lambda *_: {})
+
+
+def without_comparing_layouts_and_constants(monkeypatch) -> None:
+    without_the_layout_step(monkeypatch)
+    without_the_constant_check(monkeypatch)
 
 
 def without_the_record_census(monkeypatch) -> None:

@@ -15,7 +15,7 @@ from leanc.backends.cbmc.preprocess import (
 from leanc.backends.cbmc.silent_words import silent_word_problem
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
 from leanc.backends.cbmc.text_agreement import (
-    CLANG_TOOL, Agreement, ClangRun, ComparedUnit, TextProblem, clang_text, project_text_agreement, uncompared_text,
+    CLANG_TOOL, Agreement, ClangRun, ClangView, ComparedUnit, TextProblem, clang_text, project_text_agreement, uncompared_text,
 )
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, reach_sites, vacuity_divergence
 from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
@@ -63,6 +63,7 @@ class ProgramInputs:
     sites: tuple[ReachSite, ...]
     editable: tuple[tuple[str, str], ...] = ()
     project_text: tuple[tuple[str, Agreement | TextProblem], ...] = ()
+    clang_views: tuple[ClangView, ...] = ()
 
     @property
     def declaring_units(self) -> tuple[str, ...]:
@@ -149,12 +150,15 @@ def _compared_unit(ctx: BackendContext, role: str, source: str, target: str, ver
     return ComparedUnit(source, view_argv(str(ctx.tools.clang), ctx, source), verify, _include_list_path(ctx, source), ir_input)
 
 
-def _project_text(ctx: BackendContext, limits: Limits, unit: _Unit, run: ClangRun) -> Agreement | TextProblem:
+def _clang_view(ctx: BackendContext, limits: Limits, unit: _Unit, run: ClangRun) -> ClangView:
     compared = _compared_unit(ctx, unit.role, unit.source, unit.target, unit.verify)
-    view = unit.clang_view or clang_text(ctx, limits, compared, run)
-    if isinstance(view, ToolProblem):
-        return uncompared_text(unit.source, view.summary)
-    return project_text_agreement(ctx, limits, compared, view, run)
+    return ClangView(compared, unit.clang_view or clang_text(ctx, limits, compared, run))
+
+
+def _project_text(ctx: BackendContext, limits: Limits, view: ClangView, run: ClangRun) -> Agreement | TextProblem:
+    if isinstance(view.text, ToolProblem):
+        return uncompared_text(view.unit.source, view.text.summary)
+    return project_text_agreement(ctx, limits, view.unit, view.text, run)
 
 
 def _divergence_problem(role: str, source: str, divergence: Divergence) -> ToolProblem:
@@ -254,8 +258,9 @@ def prepare_inputs(
     sites = tuple(site for unit in units if unit.vacuity is not None for site in reach_sites(unit.vacuity))
     editable = tuple((unit.source, path) for unit, path in zip(units, verify) if unit.role == EDITABLE_ROLE)
     run = _clang_run(ctx, limits, invocations)
-    project_text = tuple((unit.source, _project_text(ctx, limits, unit, run)) for unit in units)
-    return ProgramInputs(verify, vacuity, sites, editable, project_text)
+    views = tuple(_clang_view(ctx, limits, unit, run) for unit in units)
+    project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
+    return ProgramInputs(verify, vacuity, sites, editable, project_text, views)
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:

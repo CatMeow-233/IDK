@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
+from leanc.backends.cbmc.constant_agreement import check_constants
 from leanc.backends.cbmc.coverage import coverage_by_file
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
@@ -194,6 +195,10 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive))
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0])
+    constants = check_constants(ctx, gate.limits, inputs, gate.invocations)
+    if isinstance(constants, ToolProblem):
+        return gate.stopped(constants)
+    gate.details["constants"] = constants
     if verification.coverage:
         _record_informational_coverage(gate)
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))
