@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import signal
 import subprocess
 import sys
 import tempfile
@@ -7,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from interrupt_support import SENDERS, assert_everything_stopped, driver_with_sleepers, sleeping_suite
 from scripts.gate.approvals import (
     APPROVE,
     _probe,
@@ -25,6 +28,27 @@ HEAD = "a" * 40
 BASE = "b" * 40
 OTHER = "c" * 40
 PASSING_JUNIT = '<testsuites><testsuite name="pytest" tests="3" failures="0" errors="0" skipped="0"/></testsuites>'
+EXIT_CODE_OF_SIGNAL = {signal.SIGINT: -signal.SIGINT, signal.SIGTERM: 128 + signal.SIGTERM}
+INTERRUPTED_GATE = """
+import json, os, sys
+from pathlib import Path
+from scripts import merge_gate
+from scripts.gate.environment import run_command
+from scripts.gate.model import Step, StepResult
+
+class GitWithoutRepository:
+    def __init__(self, root):
+        self.root = root
+
+    def head(self):
+        return "a" * 40
+
+def one_step(git, state, remote, branch):
+    return [Step("full-suite", lambda: StepResult(run_command(json.loads(sys.argv[1]), Path.cwd(), os.environ) == 0))]
+
+merge_gate.Git, merge_gate.build_steps = GitWithoutRepository, one_step
+raise SystemExit(merge_gate.main([]))
+"""
 
 
 class FakeGit:
@@ -103,13 +127,13 @@ def test_all_steps_run_in_order_and_pass(tmp_path):
     runner = Recorder()
     passed, state, approval_calls = _gate(tmp_path, FakeGit(), runner)
     assert passed and tuple(name for name, _, _ in state.results) == GATE_ORDER
-    assert [call[1:3] for call in runner.calls] == [["-m", "scripts.constraints"], ["-m", "pytest"], ["-m", "scripts.run_experiments"]]
+    assert [call[1:3] for call in runner.calls] == [["-m", "scripts.constraints"], ["-m", "scripts.sharded_suite"], ["-m", "scripts.run_experiments"]]
     assert approval_calls == [BASE]
 
 
 @pytest.mark.parametrize(
     "failing, stops_at, commands_run",
-    [("scripts.constraints", "constraints", 1), ("pytest", "full-suite", 2), ("run_experiments", "experiments", 3)],
+    [("scripts.constraints", "constraints", 1), ("sharded_suite", "full-suite", 2), ("run_experiments", "experiments", 3)],
 )
 def test_gate_stops_at_the_first_failing_command(tmp_path, failing, stops_at, commands_run):
     runner = Recorder(failing)
@@ -224,3 +248,13 @@ def test_experiments_fail_when_no_example_is_selected(tmp_path):
         cwd=REPO, capture_output=True, text=True, check=False,
     )
     assert proc.returncode == 1 and "nothing was verified" in proc.stderr
+
+
+@pytest.mark.parametrize("send", SENDERS)
+@pytest.mark.parametrize("signum", EXIT_CODE_OF_SIGNAL)
+def test_an_interrupted_gate_stops_the_suite_with_its_shards_and_tools(tmp_path, send, signum):
+    suite = sleeping_suite(tmp_path, tmp_path / "junit.xml")
+    with driver_with_sleepers([sys.executable, "-c", INTERRUPTED_GATE, json.dumps(suite)], tmp_path, sleepers=2) as (driver, _):
+        send(driver, signum)
+        out, _ = assert_everything_stopped(driver, tmp_path, EXIT_CODE_OF_SIGNAL[signum])
+    assert "MERGE GATE" not in out

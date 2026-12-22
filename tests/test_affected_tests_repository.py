@@ -3,7 +3,6 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from affected_tests_support import ALL_TESTS, ALWAYS_RUN_ONLY_PATHS, TREE, write_files
@@ -65,7 +64,7 @@ OWNERSHIP_RUNTIME_TESTS = {
     "tests/test_ownership_runtime.py",
     "tests/test_ownership_trace.py",
 }
-PYTEST_EXIT_CODE = 3
+SUITE_EXIT_CODE = 3
 
 
 @pytest.fixture
@@ -214,18 +213,21 @@ def test_the_command_names_the_path_that_forces_the_full_suite(tree, monkeypatch
     assert set(captured.out.split()) == ALL_TESTS
 
 
-def test_the_command_runs_pytest_on_the_selection_and_returns_its_exit_code(tree, monkeypatch, capsys):
+def test_the_command_becomes_a_sharded_suite_run_of_the_selection(tree, monkeypatch, capsys):
     started = []
 
-    def record(argv, **options):
-        started.append((argv, options))
-        return SimpleNamespace(returncode=PYTEST_EXIT_CODE)
+    def record(program, argv):
+        started.append((program, argv, Path.cwd()))
+        raise SystemExit(SUITE_EXIT_CODE)
 
+    monkeypatch.chdir(tree.parent)
     monkeypatch.setattr(affected_tests, "REPO", tree)
     monkeypatch.setattr(affected_tests, "_changed_files", lambda base: ["tests/test_plain.py"])
-    monkeypatch.setattr(affected_tests.subprocess, "run", record)
+    monkeypatch.setattr(affected_tests.os, "execv", record)
     monkeypatch.setattr("sys.argv", ["affected_tests.py", "--run"])
-    assert affected_tests.main() == PYTEST_EXIT_CODE
+    with pytest.raises(SystemExit) as ended:
+        affected_tests.main()
+    assert ended.value.code == SUITE_EXIT_CODE
     selected = sorted([*ALWAYS_RUN, "tests/test_plain.py"])
-    assert started == [([sys.executable, "-m", "pytest", "-q", *selected], {"cwd": tree, "check": False})]
+    assert started == [(sys.executable, [sys.executable, "-m", "scripts.sharded_suite", *selected], tree)]
     assert capsys.readouterr().out.split() == selected

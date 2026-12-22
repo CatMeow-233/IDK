@@ -363,10 +363,11 @@ Checks:
 ```bash
 python -m scripts.constraints                       # all rules from constraints.toml; exit 1 on violations; --json
 python -m scripts.constraints --fix                 # remove comments/docstrings only if the AST stays identical; regenerate the CLAUDE.md layer block
-python scripts/affected_tests.py --run              # after a change: the tests the change vs HEAD can affect (import graph, fixture and example data; full suite when a path has no attribution)
+python scripts/affected_tests.py --run              # after a change: the tests the change vs HEAD can affect (import graph, fixture and example data; full suite when a path has no attribution), run with scripts.sharded_suite
 python scripts/affected_tests.py --base main --run  # for a whole branch
 python -m scripts.glibc_names                       # check leanc/rules/glibc_names.py against this host's glibc headers and shared libraries; --fix rewrites it
-python -m scripts.merge_gate                        # before creating or merging a PR (~20 min)
+python -m scripts.sharded_suite                     # the full suite in several pytest processes (--jobs N, default the CPU count); test files as arguments restrict it
+python -m scripts.merge_gate                        # before creating or merging a PR; runs the full suite and every example, so allow plenty of time
 python -m scripts.corpus                            # regression corpus: every project in tests/fixtures/corpus vs pins.json; must print CORPUS PASS projects=<n> (exit 0)
 python -m scripts.corpus --pin-changes-since main   # after a pins.json change: exit 0 only if every change is allowed without the owner
 ```
@@ -378,10 +379,12 @@ python -m scripts.corpus --pin-changes-since main   # after a pins.json change: 
 1. Fetch the base with an explicit refspec. The checkout must be committed, HEAD must differ from the base, and HEAD must contain the base.
 2. Check out the pinned HEAD into a fresh temporary worktree. Every later step runs there, with all `PYTEST_*`/`PYTHON*` variables stripped, and the gate verifies that `leanc` is imported from that worktree.
 3. Run `python -m scripts.constraints`.
-4. Run the full suite. The junit report must show more than 0 tests with no failures, errors or skips; a skip means a required tool is missing.
+4. Run the full suite with `python -m scripts.sharded_suite`: groups of test files in parallel, then the tests that run Frama-C, with nothing beside them. The tests that ran must be exactly those that one plain `pytest --collect-only` lists, and the merged junit report must show more than 0 tests with no failures, errors or skips; a skip means a required tool is missing. A test process that crashes, is killed or writes no report fails the step.
 5. Run `python -m scripts.run_experiments`, which must report N/N with N > 0.
 6. Check approval compatibility: for every example directory unchanged since the base, an approval made with the base code must still be valid under the HEAD code. At least one example directory must be unchanged, otherwise the step fails.
 7. Confirm the worktree is still at the pinned HEAD and clean.
+
+SIGINT or SIGTERM stops the running step with all its tools and removes the worktree.
 
 On success it prints `MERGE GATE PASS head=<sha> base=<sha>`. Right before merging, fetch and confirm that the remote base still equals that base sha (otherwise run the gate again), then merge only that head sha (`expectedHeadSha`, merge commit). Any new commit requires running the gate again.
 

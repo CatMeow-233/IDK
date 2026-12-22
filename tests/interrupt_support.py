@@ -28,6 +28,30 @@ record.with_suffix(".tmp").rename(record.with_suffix(".pids"))
 time.sleep(120)
 """
 
+SLEEPING_TEST = """
+import os, subprocess, sys
+
+def test_sleep():
+    subprocess.run([sys.executable, "-c", os.environ["SLEEPER"], os.environ["RECORD"]])
+"""
+SUITE_DRIVER = """
+import sys
+from pathlib import Path
+from scripts import sharded_suite
+
+sharded_suite.REPO = Path(sys.argv[1])
+raise SystemExit(sharded_suite.main(["--jobs", "2", "--junitxml", sys.argv[2]]))
+"""
+
+
+def sleeping_suite(tmp_path: Path, junit: Path) -> list[str]:
+    project = tmp_path / "sleeping"
+    project.mkdir()
+    (project / "pyproject.toml").write_text("[tool.pytest.ini_options]\nmarkers = ['alone: x']\n")
+    for name in ("a", "b"):
+        (project / f"test_{name}.py").write_text(SLEEPING_TEST)
+    return [sys.executable, "-c", SUITE_DRIVER, str(project), str(junit)]
+
 
 def signal_process(driver: subprocess.Popen, signum: int) -> None:
     driver.send_signal(signum)

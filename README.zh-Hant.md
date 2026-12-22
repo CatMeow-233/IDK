@@ -363,10 +363,11 @@ python -m scripts.run_experiments --only array_oob div_by_zero
 ```bash
 python -m scripts.constraints                       # 檢查 constraints.toml 的全部規則；有違規時 exit 1；支援 --json
 python -m scripts.constraints --fix                 # 只在 AST 不變時刪除註解/docstring；重新產生 CLAUDE.md 的分層區塊
-python scripts/affected_tests.py --run              # 修改後：選出相對於 HEAD 的改動可能影響的測試（import 圖、fixture 與範例資料；無法歸屬的路徑則跑全部測試）
+python scripts/affected_tests.py --run              # 修改後：選出相對於 HEAD 的改動可能影響的測試（import 圖、fixture 與範例資料；無法歸屬的路徑則跑全部測試），用 scripts.sharded_suite 執行
 python scripts/affected_tests.py --base main --run  # 整個分支
 python -m scripts.glibc_names                       # 用本機的 glibc 標頭和共享函式庫檢查 leanc/rules/glibc_names.py；--fix 重寫它
-python -m scripts.merge_gate                        # 建立或合併 PR 之前執行（約 20 分鐘）
+python -m scripts.sharded_suite                     # 用多個 pytest 行程執行全部測試（--jobs N，預設為 CPU 數）；可用測試檔案作參數縮小範圍
+python -m scripts.merge_gate                        # 建立或合併 PR 之前執行；會執行全部測試和每個範例，請預留充足時間
 python -m scripts.corpus                            # 迴歸語料：tests/fixtures/corpus 中每個專案對照 pins.json；必須輸出 CORPUS PASS projects=<n>（結束碼 0）
 python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之後：只有每個變化都無需擁有者決定時才以 0 結束
 ```
@@ -378,10 +379,12 @@ python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之後：
 1. 用明確的 refspec 取得基準分支。要求所有改動都已提交、HEAD 與基準不同，且 HEAD 包含基準分支。
 2. 把固定下來的 HEAD 檢出到一個全新的暫存 worktree。之後每一步都在其中執行，並去除所有 `PYTEST_*`/`PYTHON*` 環境變數；閘門會確認 `leanc` 是從這個 worktree 匯入的。
 3. 執行 `python -m scripts.constraints`。
-4. 執行完整測試。junit 報告必須顯示測試數大於 0，且沒有失敗、錯誤或略過；出現略過代表缺少必要的工具。
+4. 用 `python -m scripts.sharded_suite` 執行完整測試：先平行執行各組測試檔案，再單獨執行使用 Frama-C 的測試，期間沒有其他測試同時執行。實際執行的測試必須與一次普通的 `pytest --collect-only` 列出的完全一致；合併後的 junit 報告必須顯示測試數大於 0，且沒有失敗、錯誤或略過；出現略過代表缺少必要的工具。測試行程當掉、被終止或沒有寫出報告，這一步就失敗。
 5. 執行 `python -m scripts.run_experiments`，必須回報 N/N 且 N > 0。
 6. 檢查批准相容性：對每個自基準分支以來未改動的範例目錄，用基準程式碼做出的批准，在 HEAD 程式碼下必須仍然有效。至少要有一個範例目錄未改動，否則這一步失敗。
 7. 確認 worktree 仍在固定的 HEAD 上且沒有被改動。
+
+SIGINT 或 SIGTERM 會停止執行中的步驟及其所有工具，並刪除 worktree。
 
 成功時輸出 `MERGE GATE PASS head=<sha> base=<sha>`。合併之前要先取得遠端，確認遠端基準分支仍等於輸出中的 base sha（否則重新執行閘門），然後只合併輸出中的 head sha（使用 `expectedHeadSha` 和 merge commit）。之後有任何新 commit，都必須重新執行閘門。
 

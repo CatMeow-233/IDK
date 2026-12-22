@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from interrupt_support import SENDERS, assert_everything_stopped, driver_with_sleepers
+from interrupt_support import SENDERS, assert_everything_stopped, driver_with_sleepers, sleeping_suite
 from leanc.specs.loader import load_spec
 from scripts.corpus_calls import REPO, STOP_SIGNALS
 from scripts.gate.junit import judge_junit, read_junit
@@ -54,32 +54,14 @@ DEFECTS = {
     "run-twice": (SELECTED_BY_BOTH_LANES, "1 run but not collected, or run twice"),
     "bytes-that-are-no-text": ("import os\ndef test_f():\n    os.write(2, b'\\xff')\n    assert False\n", "1 failed"),
 }
-SLEEPING = (
-    "import os, subprocess, sys\ndef test_s():\n"
-    "    subprocess.run([sys.executable, '-c', os.environ['SLEEPER'], os.environ['RECORD']])\n"
-)
-DRIVER = """
-import sys
-from pathlib import Path
-from scripts import sharded_suite
-
-sharded_suite.REPO = Path(sys.argv[1])
-raise SystemExit(sharded_suite.main(["--jobs", "2", "--junitxml", sys.argv[2]]))
-"""
-
-
-def _project(tmp_path: Path, files: dict[str, str]) -> Path:
+def _suite(tmp_path: Path, capfd, files: dict[str, str]) -> tuple[int, str, Path]:
     tests = tmp_path / "project" / "tests"
     tests.mkdir(parents=True)
     (tests.parent / "pyproject.toml").write_text(PYPROJECT)
     for name, text in files.items():
         (tests / name).write_text(text, encoding="utf-8")
-    return tests.parent
-
-
-def _suite(tmp_path: Path, capfd, files: dict[str, str]) -> tuple[int, str, Path]:
     junit = tmp_path / "junit.xml"
-    code = run_suite(_project(tmp_path, files), TWO_JOBS, [], junit)
+    code = run_suite(tests.parent, TWO_JOBS, [], junit)
     return code, capfd.readouterr().out, junit
 
 
@@ -125,13 +107,13 @@ def test_pytest_variables_of_the_caller_do_not_reach_the_shards(tmp_path, capfd,
 @pytest.mark.parametrize("send", SENDERS)
 @pytest.mark.parametrize("signum", STOP_SIGNALS)
 def test_an_interrupt_stops_every_shard_and_tool_and_writes_no_report(tmp_path, send, signum):
-    project = _project(tmp_path, {"test_a.py": SLEEPING, "test_b.py": SLEEPING, "test_c.py": ONLY_ALONE})
-    argv = [sys.executable, "-c", DRIVER, str(project), str(tmp_path / "junit.xml")]
+    junit = tmp_path / "junit.xml"
+    argv = sleeping_suite(tmp_path, junit)
     with driver_with_sleepers(argv, tmp_path, sleepers=2) as (driver, _):
         send(driver, signum)
         out, err = assert_everything_stopped(driver, tmp_path, 128 + signum)
     assert "SUITE FAIL interrupted" in err and "SUITE PASS" not in out and "shard alone" not in out
-    assert not (tmp_path / "junit.xml").exists()
+    assert not junit.exists()
 
 
 @pytest.mark.parametrize("arguments", [["--jobs", "0"], ["tests/test_a.py::test_x"], ["--deselect", "tests/test_a.py"]])
