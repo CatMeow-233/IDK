@@ -41,11 +41,23 @@ def count(text) -> int:
     if not text:
         return 0
     return len(text)
+
+
+def shown(text) -> str:
+    return f"the text {text} is refused"
+
+
+def helped(text) -> list[str]:
+    found = []
+    if text == "bad":
+        found.append(shown(text))
+    return found
 '''
 REFUSALS = [
     f"{MODULE}:{place}"
     for place in (
         "Reader.name:6", "problem:12", "problem:12#2", "problem:12#3", "problem:14", "words:21", "words:23", "words:26",
+        "helped:41",
     )
 ]
 TESTS = '''import pytest
@@ -66,8 +78,20 @@ def test_problem(text):
 def test_words():
     assert rule.words("bad") == ["bad word bad", "counted bad"]
     assert len(rule.words("ok!")) == 2
+
+
+def test_helped():
+    assert rule.helped("bad") == ["the text bad is refused"]
 '''
 WEAKER_TESTS = TESTS.replace(', "two" * 100000', "").replace("    assert len(rule.words(\"ok!\")) == 2\n", "")
+TESTS_THAT_STOP_WHEN_IMPORTED = """from leanc import rule
+
+assert rule.problem("three")
+
+
+def test_nothing():
+    pass
+"""
 TESTS_THAT_FAIL = "def test_fails():\n    assert False\n"
 
 
@@ -100,7 +124,8 @@ def test_every_refusal_is_planted_and_the_code_behaves_as_before(tmp_path):
 def test_tests_that_need_every_refusal_give_exit_0(judged):
     code, lines = judged(TESTS)
     assert code == 0, lines
-    assert sorted(lines[:-1]) == sorted(f"noticed {refusal}" for refusal in REFUSALS)
+    assert lines[0] == f"{MODULE}: {len(REFUSALS)} refusals"
+    assert sorted(lines[1:-1]) == sorted(f"noticed {refusal}" for refusal in REFUSALS)
     assert lines[-1] == f"REFUSAL FAULTS {len(REFUSALS)} refusals, 0 not noticed"
 
 
@@ -111,6 +136,25 @@ def test_an_unneeded_refusal_is_named_and_gives_exit_1(judged):
         f"NOT NOTICED {REFUSALS[2]}: not reached by any test",
         f"NOT NOTICED {REFUSALS[7]}: not reached by any test",
     ]
+
+
+def test_a_fault_that_stops_pytest_without_a_failed_test_is_not_noticed(judged):
+    code, lines = judged(TESTS_THAT_STOP_WHEN_IMPORTED)
+    assert code == 1
+    assert f"NOT NOTICED {REFUSALS[4]}: pytest exit 2: " in "\n".join(lines)
+
+
+def test_a_fault_run_out_of_time_is_not_noticed(judged, monkeypatch):
+    monkeypatch.setattr(refusal_faults, "FAULT_TIMEOUT_S", 0)
+    code, lines = judged(TESTS)
+    assert code == 1
+    assert sum("timed out after 0 seconds" in line for line in lines) == len(REFUSALS), lines
+
+
+def test_a_module_without_a_refusal_gives_exit_2(judged, capsys):
+    judged(TESTS_THAT_FAIL)
+    assert refusal_faults.main([MODULE, "leanc/__init__.py", "--tests", "tests/test_rule.py"]) == 2
+    assert capsys.readouterr().out.splitlines()[-1].endswith("finds no refusal in leanc/__init__.py")
 
 
 @pytest.mark.parametrize("tests", [TESTS_THAT_FAIL, "def test_reaches_no_refusal():\n    pass\n"])
