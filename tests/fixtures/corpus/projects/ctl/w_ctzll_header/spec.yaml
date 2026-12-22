@@ -1,0 +1,44 @@
+leanc_spec: 1
+spec_id: w-ctzll-header
+version: 1
+title: window tally
+requirement: |
+  Add up the first count bytes of a table of four bytes; a count above four gives zero.
+language: {name: c, standard: c17}
+target:
+  function: w_tally
+  signature: "unsigned w_tally(const unsigned char *table, size_t count)"
+  params:
+    - {name: table, type: "const unsigned char *", description: "four readable bytes"}
+    - {name: count, type: size_t, description: "number of bytes to add; above 4 the result is 0"}
+  returns:
+    type: unsigned
+    description: "sum of the first count bytes, or 0 when count is above 4"
+contract:
+  preconditions:
+    - {id: PRE1, text: "table points to 4 readable bytes"}
+  postconditions:
+    - {id: POST1, text: "result is at most 4 * 255"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: none, args: [a]}
+    - {name: three, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [unsigned-overflow]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]
