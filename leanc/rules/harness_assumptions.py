@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from leanc.rules.preprocessor import Origin, linemarker
 from leanc.rules.unit_view import Scope, UnitView, unclassified_reference
 
-__all__ = ["ASSUME_BUILTINS", "AssumeSite", "assume_sites", "assumption_texts"]
+__all__ = ["ASSUME_BUILTINS", "ASSUME_SPELLINGS", "AssumeSite", "assume_sites", "assumption_texts", "spelled"]
 
 ASSUME_BUILTIN = "__CPROVER_assume"
 VERIFIER_ASSUME_BUILTIN = "__VERIFIER_assume"
@@ -49,11 +49,14 @@ def assume_sites(view: UnitView) -> tuple[list[AssumeSite], list[str]]:
     return assumes, problems
 
 
+def spelled(pp: str, start: int, end: int) -> str:
+    code = " ".join(line for line in pp[start:end].split("\n") if linemarker(line.strip()) is None)
+    return " ".join(code.split())
+
+
 def assumption_texts(pp: str, assumes: Iterable[AssumeSite]) -> tuple[str, ...]:
     texts = []
     for assume in assumes:
         where = f"{assume.origin.file}:{assume.origin.line}" if assume.origin else "?"
-        lines = pp[assume.open + 1 : assume.close].split("\n")
-        code = " ".join(line for line in lines if linemarker(line.strip()) is None)
-        texts.append(f"{where}: {' '.join(code.split())}")
+        texts.append(f"{where}: {spelled(pp, assume.open + 1, assume.close)}")
     return tuple(texts)
