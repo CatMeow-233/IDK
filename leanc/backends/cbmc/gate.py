@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
 
-from leanc.backends.cbmc.assertion_reach import HarnessUnit
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
@@ -19,7 +17,7 @@ from leanc.backends.cbmc.findings import (
 )
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
-from leanc.backends.cbmc.harness_definitions import unshadowed_harness_symbols
+from leanc.backends.cbmc.harness_definitions import harness_definition_problem
 from leanc.backends.cbmc.implicit_int import check_implicit_int
 from leanc.backends.cbmc.program_inputs import cprover_declaration_problem, prepare_inputs
 from leanc.backends.cbmc.properties import (
@@ -178,9 +176,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.hold_problem(LAYOUT_AGREEMENT, layouts)
     else:
         gate.details["record_layouts"] = layouts.details()
-    harness_symbols = unshadowed_harness_symbols(ctx, gate.limits, inputs, gate.invocations)
-    if isinstance(harness_symbols, ToolProblem):
-        return gate.stopped(harness_symbols)
+    shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
+    if shadowed is not None:
+        return gate.stopped(shadowed)
     implicit = check_implicit_int(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(implicit, ToolProblem):
         return gate.stopped(implicit)
@@ -214,9 +212,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         if unexplained:
             return undecided_verdict(gate, tally, verify_run)
 
-    checked_harness = Path(inputs.verify[-1]).read_text(encoding="utf-8")
-    unit = HarnessUnit.build(verification.harness, ctx.spec.sources.headers, harness_symbols, checked_harness)
-    vacuity_problem, vacuity_reasons = check_vacuity(gate, harness_text, unit, results, unwind_insufficient=bool(unwind_reports))
+    vacuity_problem, vacuity_reasons = check_vacuity(
+        gate, harness_text, inputs.verify[-1], unwind_insufficient=bool(unwind_reports)
+    )
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
         also = ". Also: " + "; ".join(inconclusive) if inconclusive else ""

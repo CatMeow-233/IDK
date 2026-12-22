@@ -110,7 +110,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 ```
 snapshot/   ← 規格列出的檔案（editable + 受保護檔）的複本；工具只讀這裡
 build/      ← 物件檔、SARIF、測試執行檔（沙箱預設只把 build/ 與 raw/ 掛載為可寫）
-raw/        ← 原始機器可讀輸出（cbmc-verify.json、cbmc-vacuity.json、inductive-verify.json、inductive-vacuity.json、*.sarif）
+raw/        ← 原始機器可讀輸出（cbmc-verify.json、cbmc-vacuity.json、cbmc-coverage.json、inductive-verify.json、inductive-vacuity.json、*.sarif）
 logs/       ← 每次工具呼叫的 stdout/stderr（已遮蔽憑證）
 verification.json / verification.md
 ```

@@ -9,7 +9,7 @@ from cbmc_support import _fake_tools, make_cbmc_project
 
 from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.assumptions import MAX_LISTED_RANGES, UNREACHED_CODE_LABEL, scope_assumptions
+from leanc.backends.cbmc.assumptions import MAX_LISTED_PLACES, UNREACHED_CODE_LABEL, scope_assumptions
 from leanc.backends.cbmc.coverage import SATISFIED_GOAL, UNSATISFIED_GOAL, unreached_code
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
@@ -136,11 +136,11 @@ def test_functions_renamed_by_the_linker_are_judged_per_file():
 
 
 def test_a_long_list_of_lines_is_cut(tmp_path):
-    lines = list(range(1, 4 * MAX_LISTED_RANGES, 2))
+    lines = list(range(1, 4 * MAX_LISTED_PLACES, 2))
     unreached = {"files": {SOURCE: {"functions": [], "lines": lines}}}
     (statement,) = [
         text
         for text in scope_assumptions(_context(tmp_path), version=None, unreached_code=unreached)
         if text.startswith(UNREACHED_CODE_LABEL)
     ]
-    assert f"{SOURCE} line(s) 1, 3, 5," in statement and f"(+{MAX_LISTED_RANGES} more)" in statement
+    assert f"{SOURCE} line(s) 1, 3, 5," in statement and f"(+{MAX_LISTED_PLACES} more)" in statement

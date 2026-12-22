@@ -5,7 +5,7 @@ import json
 import re
 
 from cbmc_replay_support import (
-    CLANG_PREPROCESS_RUNS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, RECORD_LAYOUT_RUNS,
+    ASSERTION_LIST_RUNS, CLANG_PREPROCESS_RUNS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, RECORD_LAYOUT_RUNS,
     RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, checking_runs,
 )
 from cbmc_support import _fake_tools, make_cbmc_project
@@ -51,7 +51,8 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         assert raw.is_file()
         json.loads(raw.read_text())
     before_layouts = ["cbmc", "clang"] + ["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS + DECLARATION_TABLE_RUNS)
-    after_layouts = ["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS + ["cbmc", "cbmc"]
+    after_layouts = ["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS
+    after_layouts += ["cbmc"] * (1 + ASSERTION_LIST_RUNS + 1)
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
     preprocess_runs = [True, False, *[True] * (DIVERGENCE_PREPROCESS_RUNS - 1)]
     assert ["--preprocess" in i.argv for i in res.invocations] == preprocess_runs + [False] * (
@@ -63,8 +64,7 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         + [True] * DECLARATION_TABLE_RUNS
         + layout_tables
         + [True] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS)
-        + [False] * IMPLICIT_INT_RUNS
-        + [False, False]
+        + [False] * (IMPLICIT_INT_RUNS + 1 + ASSERTION_LIST_RUNS + 1)
     )
     layouts = res.details["record_layouts"]["src/impl.c"]
     assert layouts["alignment_probes"] == 1 and layouts["probes"] > layouts["alignment_probes"]
@@ -166,7 +166,7 @@ def test_insufficient_unwind_is_inconclusive(tmp_path, needs_cbmc):
     assert "not sound" in res.summary and "re-approved spec" in res.summary
     assert res.details["unwind_failures"][0]["property"] == "count_zeros.unwind.0"
     assert res.details["properties_failed"] == 0
-    assert res.details["vacuity"]["status"] == "ok"
+    assert res.details["vacuity"]["status"] == "ok" and "assertions" not in res.details["vacuity"]
     assert [d.rule_id for d in res.diagnostics] == ["unwind"]
 
 
@@ -316,6 +316,7 @@ def test_coverage_details(tmp_path, needs_cbmc):
     assert (ctx.raw_dir / "cbmc-coverage.json").is_file()
     assert len(res.invocations) == (
         3 + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + CLANG_PREPROCESS_RUNS + IMPLICIT_INT_RUNS + RECORD_LAYOUT_RUNS
+        + ASSERTION_LIST_RUNS
     )
 
 

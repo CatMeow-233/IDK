@@ -13,14 +13,15 @@ __all__ = [
     "HARNESS_DEFINITION_RULE_ID",
     "cbmc_symbol_table",
     "external_definitions",
+    "harness_definition_problem",
     "harness_symbol_table",
     "shadowed_harness_definitions",
-    "unshadowed_harness_symbols",
 ]
 
 HARNESS_DEFINITION_RULE_ID = "harness-definition-shadowed"
 HARNESS_PART = "harness"
 EDITABLE_PART = "editable sources"
+VERIFY_LABEL = "verify"
 MAX_LISTED_NAMES = 5
 SHADOWED_CONSEQUENCE = (
     "CBMC keeps one body for a name that two translation units define and says nothing at its default verbosity, so "
@@ -65,18 +66,18 @@ def cbmc_symbol_table(
     return ToolProblem(Outcome.ERROR, f"{what}: {table}") if isinstance(table, str) else table
 
 
-def unshadowed_harness_symbols(
-    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
-) -> SymbolTable | ToolProblem:
-    harness = cbmc_symbol_table(ctx, limits, inputs.verify[-1:], f"{HARNESS_PART} (verify)", invocations)
+def _mode_problem(
+    ctx: BackendContext, limits: Limits, units: tuple[str, ...], mode: str, invocations: list[ToolInvocation]
+) -> ToolProblem | None:
+    harness = cbmc_symbol_table(ctx, limits, units[-1:], f"{HARNESS_PART} ({mode})", invocations)
     if isinstance(harness, ToolProblem):
         return harness
-    editable = cbmc_symbol_table(ctx, limits, inputs.verify[:-1], f"{EDITABLE_PART} (verify)", invocations)
+    editable = cbmc_symbol_table(ctx, limits, units[:-1], f"{EDITABLE_PART} ({mode})", invocations)
     if isinstance(editable, ToolProblem):
         return editable
     shadowed = shadowed_harness_definitions(harness, editable)
     if not shadowed:
-        return harness
+        return None
     shown = "; ".join(shadowed[:MAX_LISTED_NAMES])
     more = f" (+{len(shadowed) - MAX_LISTED_NAMES} more)" if len(shadowed) > MAX_LISTED_NAMES else ""
     summary = f"editable code defines what the verification harness defines: {shown}{more}; {SHADOWED_CONSEQUENCE}; no verdict is possible"
@@ -86,6 +87,12 @@ def unshadowed_harness_symbols(
         for item in shadowed
     ]
     return ToolProblem(Outcome.ERROR, summary, diagnostics)
+
+
+def harness_definition_problem(
+    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
+) -> ToolProblem | None:
+    return _mode_problem(ctx, limits, inputs.verify, VERIFY_LABEL, invocations)
 
 
 def harness_symbol_table(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> SymbolTable | ToolProblem:
