@@ -19,6 +19,7 @@ DEFAULT_OR_STRICTER_SEMANTICS = (
     "-f(signed-zeros|trapping-math|math-errno)",
     "-fno-(short-enums|short-wchar|pack-struct|common)",
     "-m64",
+    "-mfpmath=sse",
 )
 CODE_GENERATION = (
     "-f(no-)?(pic|PIC|pie|PIE|plt|semantic-interposition)",
@@ -52,6 +53,8 @@ CODE_GENERATION = (
 TOOL_OUTPUT = (
     "-pipe",
     "-v",
+    "-fstack-usage",
+    "-f?integrated-as",
     "-Q[ny]",
     "--?save-temps(=(cwd|obj))?",
     "-f(no-)?(debug-types-section|standalone-debug|limit-debug-info|debug-macro)",

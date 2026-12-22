@@ -180,6 +180,7 @@ SAME_PROGRAMS = {
     "data model flags without effect": (CLAMP, ("-fshort-enums", "-malign-double", "-mlong-double-64", "-UPREDEFINED", "-fno-math-errno")),
     "fma without contraction": (DIFFERENCE_OF_SQUARES, ("-O2", "-march=x86-64-v3", "-ffp-contract=off")),
     "avx2 without fma": (DIFFERENCE_OF_SQUARES, ("-O2", "-mavx2")),
+    "defaults spelled out and tool output": (DIFFERENCE_OF_SQUARES, ("-mfpmath=sse", "-integrated-as", "-fstack-usage")),
     "optimisation switched off": (_lanes("defined(__OPTIMIZE__)"), ("-O0",)),
     "constant without optimisation": (INLINED_CONSTANT, ("-fPIC",)),
     "file name kept": (FILE_NAME, ("-fmacro-prefix-map=/build=.",)),
