@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.coverage import coverage_by_file
+from leanc.backends.cbmc.enum_conversions import NO_ENUM_AGREEMENT
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
     ViolationFindings,
@@ -38,6 +39,7 @@ CBMC_NOT_FOUND = (
 NOTHING_CHECKED = "CBMC generated no property to check for this harness and code; nothing was verified"
 RECORD_LAYOUT_PROBLEM = "record_layout_problem"
 NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
+ENUM_AGREEMENT = HeldProblemKind(detail_key="enum_operand_problem", consequence=NO_ENUM_AGREEMENT)
 LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence=NO_PASS_WITHOUT_LAYOUT_AGREEMENT)
 
 
@@ -147,6 +149,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.hold_problem(LAYOUT_AGREEMENT, layouts)
     else:
         gate.details["record_layouts"] = layouts.details()
+    if inputs.unconverted is not None and not gate.held_problems:
+        gate.hold_problem(ENUM_AGREEMENT, inputs.unconverted)
     shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
     if shadowed is not None:
         return gate.stopped(shadowed)

@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import os
 import posixpath
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
 from leanc.backends.cbmc.entered_files import Verifier, compare_includes, entered_files_summary, include_trace_argv, read_include_list
+from leanc.backends.cbmc.enum_conversions import CLANG_TOOL, enum_operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
@@ -14,11 +15,14 @@ from leanc.backends.cbmc.preprocess import (
 )
 from leanc.backends.cbmc.silent_words import silent_word_problem
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
-from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, reach_sites, vacuity_divergence
+from leanc.backends.cbmc.vacuity_divergence import (
+    DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, normalised_vacuity_text, reach_sites, vacuity_divergence,
+)
 from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
-from leanc.foundation.runner import Limits
+from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.enum_operands import uses_enum_type
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext
 
@@ -29,6 +33,7 @@ __all__ = [
     "VERIFY_DIR",
     "ProgramInputs",
     "checked_unit_path",
+    "converted_unit_path",
     "cprover_declaration_problem",
     "prepare_inputs",
     "preprocessed_harness",
@@ -39,6 +44,8 @@ PREPROCESSED_SUFFIX = ".i"
 WITH_DEFINE = " with LEANC_VACUITY_CHECK"
 VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
+CONVERTED_SUFFIX = "_converted"
+ENUM_OPERANDS_DIR = "enum_operands"
 VACUITY_MODE: Mode = "vacuity"
 PARENT_DIR = ".."
 EDITABLE_ROLE = "editable source"
@@ -46,7 +53,6 @@ HARNESS_ROLE = "harness"
 SYMBOL_TABLE_LOG = "symbol table"
 CPROVER_DECLARATION_RULE_ID = "cprover-declaration"
 MAX_LISTED_DECLARATIONS = 5
-CLANG_TOOL = "clang"
 ENTERED_FILES_RULE_ID = "entered-files"
 CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
@@ -66,6 +72,7 @@ class ProgramInputs:
     vacuity: tuple[str, ...]
     sites: tuple[ReachSite, ...]
     editable: tuple[tuple[str, str], ...] = ()
+    unconverted: ToolProblem | None = None
 
     @property
     def declaring_units(self) -> tuple[str, ...]:
@@ -198,9 +205,18 @@ def _target(source: str) -> str | None:
     return stem + PREPROCESSED_SUFFIX
 
 
+def _build_root(ctx: BackendContext) -> Path:
+    return Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR
+
+
 def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
     target = _target(source)
-    return None if target is None else Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR / target
+    return None if target is None else _build_root(ctx) / VERIFY_DIR / target
+
+
+def converted_unit_path(ctx: BackendContext, source: str) -> Path | None:
+    target = _target(source)
+    return None if target is None else _build_root(ctx) / f"{VERIFY_DIR}{CONVERTED_SUFFIX}" / target
 
 
 def _unit(
@@ -245,6 +261,24 @@ def _collision(units: list[_Unit]) -> ToolProblem | None:
     return None
 
 
+def _enum_operands_converted(
+    ctx: BackendContext, limits: Limits, unit: _Unit, invocations: list[ToolInvocation]
+) -> _Unit | ToolProblem:
+    def run(what: str, argv: list[str], run_limits: Limits) -> ProcResult:
+        proc = ctx.run(argv, limits=run_limits, cwd=snapshot_cwd(ctx))
+        invocations.append(proc.to_invocation(CLANG_TOOL))
+        return proc
+
+    whole = unit.verify if unit.vacuity is None else unit.vacuity
+    directory = _build_root(ctx) / ENUM_OPERANDS_DIR / unit.target
+    text = enum_operands_converted(ctx, limits, unit.source, whole, directory, run)
+    if isinstance(text, ToolProblem):
+        return text
+    if unit.vacuity is None:
+        return replace(unit, verify=text)
+    return replace(unit, verify=normalised_vacuity_text(text), vacuity=text)
+
+
 def prepare_inputs(
     ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation], *, with_vacuity: bool
 ) -> ProgramInputs | ToolProblem:
@@ -258,12 +292,23 @@ def prepare_inputs(
     collision = _collision(units)
     if collision is not None:
         return collision
-    root = Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR
-    verify = tuple(_write(root / VERIFY_DIR, unit.target, unit.verify) for unit in units)
-    vacuity = tuple(_write(root / VACUITY_DIR, unit.target, unit.vacuity) for unit in units if unit.vacuity is not None)
+    root = _build_root(ctx)
+    verify, vacuity, problems = [], [], []
+    for unit in units:
+        suffix, read = "", unit
+        _write(root / VERIFY_DIR, unit.target, unit.verify)
+        if uses_enum_type(unit.verify):
+            converted = _enum_operands_converted(ctx, limits, unit, invocations)
+            if isinstance(converted, ToolProblem):
+                problems.append(converted)
+            else:
+                suffix, read = CONVERTED_SUFFIX, converted
+        verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
+        if read.vacuity is not None:
+            vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))
     sites = tuple(site for unit in units if unit.vacuity is not None for site in reach_sites(unit.vacuity))
     editable = tuple((unit.source, path) for unit, path in zip(units, verify) if unit.role == EDITABLE_ROLE)
-    return ProgramInputs(verify, vacuity, sites, editable)
+    return ProgramInputs(tuple(verify), tuple(vacuity), sites, editable, next(iter(problems), None))
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:
@@ -272,7 +317,7 @@ def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[
     unit = _unit(ctx, limits, HARNESS_ROLE, ctx.spec.verification.harness, False, invocations)
     if isinstance(unit, ToolProblem):
         return unit
-    return _write(Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR, unit.target, unit.verify)
+    return _write(_build_root(ctx) / VERIFY_DIR, unit.target, unit.verify)
 
 
 def _declaration_problem(declared: list[str]) -> ToolProblem:

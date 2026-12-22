@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc import gate as gate_module
+from leanc.backends.cbmc import program_inputs as program_inputs_module
 from leanc.backends.cbmc import record_layouts as record_layouts_module
 from leanc.backends.cbmc.gate import (
     NO_PASS_WITHOUT_LAYOUT_AGREEMENT,
@@ -264,6 +265,10 @@ class Shape:
 
 def without_the_layout_step(monkeypatch) -> None:
     monkeypatch.setattr(gate_module, "check_record_layouts", lambda *_: RecordLayouts())
+
+
+def without_the_enum_conversions(monkeypatch) -> None:
+    monkeypatch.setattr(program_inputs_module, "uses_enum_type", lambda _: False)
 
 
 def without_the_record_census(monkeypatch) -> None:

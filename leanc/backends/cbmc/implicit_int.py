@@ -15,7 +15,7 @@ from leanc.backends.cbmc.compile_flags import (
     gcc_char_signedness_args,
 )
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, STAGE, ToolProblem, snapshot_cwd
-from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, VERIFY_DIR, ProgramInputs
+from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, ProgramInputs
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
@@ -223,7 +223,7 @@ def implicit_int_argv(gcc: str, ctx: BackendContext, unit: str) -> list[str]:
 
 def _check_copy_path(ctx: BackendContext, unit: str) -> Path:
     root = Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR
-    return root / CHECK_SUBDIR / Path(unit).relative_to(root / VERIFY_DIR)
+    return root.joinpath(CHECK_SUBDIR, *Path(unit).relative_to(root).parts[1:])
 
 
 def _write_check_copy(checked: CheckedText) -> str:

@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from leanc.backends.cbmc.argv import compile_translation
+from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESSOR_STANDARDS, STANDARD_FLAG_PREFIX
+from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
+from leanc.backends.clang import sandbox_visible_path
+from leanc.foundation.models import Diagnostic, Location
+from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.status import Outcome
+from leanc.rules.enum_operands import EnumOperandError, clang_view, enum_rewrite, same_code
+from leanc.toolchain.context import BackendContext
+
+__all__ = ["CLANG_TOOL", "ENUM_RULE_ID", "NO_ENUM_AGREEMENT", "ClangRunner", "enum_operands_converted"]
+
+CLANG_TOOL = "clang"
+ENUM_RULE_ID = "enum-operands"
+MAX_DUMP_BYTES = 512 * 1024 * 1024
+TYPE_OPTION_PREFIXES = ("-f", "-m")
+SHORT_ENUM_FLAGS = {"-fshort-enums": True, "-fno-short-enums": False}
+GCC_TEXT_FLAGS = (
+    "-undef",
+    "-D__malloc__(...)=__malloc__",
+    "-D_Float32=float",
+    "-D_Float64=double",
+    "-D_Float32x=double",
+    "-D_Float64x=long double",
+    "-D_Float128=__float128",
+)
+QUIET_FLAGS = ("-Wno-everything", "-fno-color-diagnostics", "-fno-caret-diagnostics")
+TREE_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
+CODE_FLAGS = (
+    "-O1", "-Xclang", "-disable-llvm-passes", "-fno-strict-aliasing", "-femit-all-decls", "-fdiscard-value-names",
+    "-S", "-emit-llvm", "-o", "-",
+)
+AS_WRITTEN = "as_written.c"
+CONVERTED = "converted.c"
+WITH_SIGNED_ENUMS = "signed_enums.c"
+NO_ENUM_AGREEMENT = (
+    "CBMC computes with an enum operand as int, clang and gcc as unsigned int when no enumerator is negative, and Lean C "
+    "could not show that CBMC computes with the enum operands of this unit as the build does"
+)
+SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
+MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
+SIGN_STILL_READ = (
+    "after the conversions clang's code still depends on the sign of an enum type (a typeof, an array size or a built-in "
+    "function that takes an enum operand); cast the operand to unsigned int there"
+)
+
+ClangRunner = Callable[[str, list[str], Limits], ProcResult]
+
+
+@dataclass(frozen=True)
+class _Unit:
+    ctx: BackendContext
+    limits: Limits
+    source: str
+    directory: Path
+    run: ClangRunner
+
+    def problem(self, why: str, outcome: Outcome = Outcome.ERROR) -> ToolProblem:
+        summary = f"{self.source}: {NO_ENUM_AGREEMENT}: {why}; no verdict is possible"
+        diagnostic = Diagnostic(tool=TOOL, rule_id=ENUM_RULE_ID, severity="error", message=summary, location=Location(file=self.source))
+        return ToolProblem(outcome, summary, [diagnostic])
+
+    def output(self, name: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
+        path = self.directory / name
+        path.write_text(text, encoding="utf-8")
+        mode = compile_translation(self.ctx.spec).standard_mode
+        standard = STANDARD_FLAG_PREFIX + CBMC_PREPROCESSOR_STANDARDS[mode.flag if mode else CBMC_DEFAULT_MODE]
+        type_options = [entry for entry in self.ctx.spec.compile.flags if entry.startswith(TYPE_OPTION_PREFIXES)]
+        argv = [
+            str(self.ctx.tools.clang), standard, *type_options, *GCC_TEXT_FLAGS, *QUIET_FLAGS, *flags, sandbox_visible_path(path),
+        ]
+        limits = replace(self.limits, max_output_bytes=MAX_DUMP_BYTES)
+        what = f"clang {'tree' if flags is TREE_FLAGS else 'code'} of {self.source} ({name})"
+        proc = self.run(what, argv, limits)
+        failed = auxiliary_run_problem(what, proc, limits)
+        return proc.stdout if failed is None else self.problem(failed.summary, failed.outcome)
+
+    def converted(self, text: str) -> str | ToolProblem:
+        view = clang_view(text)
+        tree = self.output(AS_WRITTEN, view, TREE_FLAGS)
+        if isinstance(tree, ToolProblem):
+            return tree
+        try:
+            rewrite = enum_rewrite(tree, view)
+        except EnumOperandError as unreadable:
+            return self.problem(str(unreadable))
+        code = self.output(AS_WRITTEN, view, CODE_FLAGS)
+        converted = self.output(CONVERTED, rewrite.converted(view), CODE_FLAGS) if rewrite.operands else code
+        signed = self.output(WITH_SIGNED_ENUMS, rewrite.with_signed_enums(view), CODE_FLAGS) if rewrite.signed_types else converted
+        for module in (code, converted, signed):
+            if isinstance(module, ToolProblem):
+                return module
+        if not same_code(code, converted):
+            return self.problem(MEANING_CHANGED)
+        if not same_code(converted, signed, whatever_the_sign=True):
+            return self.problem(SIGN_STILL_READ)
+        return rewrite.converted(text)
+
+
+def enum_operands_converted(
+    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
+) -> str | ToolProblem:
+    unit = _Unit(ctx, limits, source, directory, run)
+    if not ctx.tools.clang:
+        return unit.problem("clang is not available")
+    requested = [SHORT_ENUM_FLAGS[entry] for entry in ctx.spec.compile.flags if entry in SHORT_ENUM_FLAGS]
+    if requested and requested[-1]:
+        return unit.problem(SHORT_ENUMS_PROBLEM)
+    directory.mkdir(parents=True, exist_ok=True)
+    return unit.converted(text)
