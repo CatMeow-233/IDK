@@ -34,13 +34,16 @@ from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.gate_state import STAGE, WpGate
 from leanc.backends.wp.goals import ContractApplication, contract_application
 from leanc.backends.wp.installation import (
+    detected_prover_paths,
     extra_read_only_mounts,
     is_automatic_prover,
     prover_executable,
     tool_path,
     why3_config_provers,
 )
-from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict
+from leanc.backends.wp.smoke_budgets import step_run_provers, uncalibrated_problem
+from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
+from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
 from leanc.foundation.models import StageResult
 from leanc.foundation.redact import redact
 from leanc.foundation.runner import Limits
@@ -73,8 +76,7 @@ def _untrusted_acsl(ctx: BackendContext, snapshot: Path, headers: dict[str, str]
 
 class _WpRun(WpGate):
     def decide(self) -> Verdict:
-        run = FramaCRun(self)
-        steps = (
+        stop = first_stop(
             self._check_spec,
             self._locate_framac,
             self._check_provers,
@@ -85,28 +87,29 @@ class _WpRun(WpGate):
             self._prepare_run,
             self._detect_why3_provers,
             self._classify_compile_flags,
-            run.execute,
-            self._compare_entered_files,
-            run.read_report,
         )
-        for step in steps:
-            stop = step()
-            if stop is not None:
-                return stop
-        self._record_warning_facts(run)
-        contract = self._report_failures(run)
-        return final_verdict(
-            ProofEvidence(
-                target=self.target,
-                tally=run.tally,
-                console=run.console,
-                failures=self.failures,
-                missing_specification=self.details["missing_specification"],
-                contract=contract,
-                require_termination=self.wp.require_termination,
-                provers=list(self.wp.provers),
-            )
+        return stop or self._decide_from_runs()
+
+    def _decide_from_runs(self) -> Verdict:
+        proof = FramaCRun(self)
+        stop = first_stop(proof.execute, lambda: self._compare_entered_files(proof), proof.read_report)
+        if stop is not None:
+            return stop
+        self._record_warning_facts(proof)
+        evidence = ProofEvidence(
+            target=self.target,
+            tally=proof.tally,
+            console=proof.console,
+            failures=self.failures,
+            missing_specification=self.details["missing_specification"],
+            contract=self._report_failures(proof),
+            require_termination=self.wp.require_termination,
+            provers=list(self.wp.provers),
         )
+        verdict = final_verdict(evidence)
+        if verdict.outcome is not Outcome.PASS:
+            return verdict
+        return self._check_step_budgets() or repeat_smoke_tests(self, proof) or final_verdict(evidence)
 
     def _check_spec(self) -> Verdict | None:
         if self.wp is None:
@@ -152,6 +155,15 @@ class _WpRun(WpGate):
             executable = prover_executable(fc, prover)
             if executable:
                 self.details["prover_versions"][prover] = tool_version(executable, "--version")
+        return None
+
+    def _check_step_budgets(self) -> Verdict | None:
+        for prover in step_run_provers(self.wp.provers):
+            detected = detected_prover_paths(prover, self.details["provers_detected"])
+            paths = detected or [prover_executable(self.fc, prover)]
+            problem = uncalibrated_problem(prover, [tool_version(path, "--version") for path in paths if path])
+            if problem is not None:
+                return Verdict(Outcome.ERROR, problem)
         return None
 
     def _read_inputs(self) -> Verdict | None:
@@ -201,8 +213,8 @@ class _WpRun(WpGate):
         problem = reserved_name_problem(self.spec)
         return None if problem is None else Verdict(Outcome.ERROR, problem)
 
-    def _compare_entered_files(self) -> Verdict | None:
-        files = frama_c_unit_files(self.ctx, self.work / FRAMA_C_TEXT_DIR)
+    def _compare_entered_files(self, run: FramaCRun) -> Verdict | None:
+        files = frama_c_unit_files(self.ctx, run.text_dir)
         for index, rel in enumerate(self.spec.sources.editable):
             unit = os.path.normpath(rel).replace(os.sep, "/")
             if unit not in files or not self.ctx.tools.clang:
@@ -219,15 +231,12 @@ class _WpRun(WpGate):
                 return Verdict(Outcome.ERROR, problem)
         return None
 
-    def _make_work_dirs(self) -> None:
-        for directory in (self.raw_root, self.work, self.work / "session", self.work / "out", self.work / FRAMA_C_TEXT_DIR):
-            directory.mkdir(parents=True, exist_ok=True)
-
     def _prepare_run(self) -> Verdict | None:
         ctx = self.ctx
         wp = self.wp
         try:
-            self._make_work_dirs()
+            self.raw_root.mkdir(parents=True, exist_ok=True)
+            (self.work / FRAMA_C_TEXT_DIR).mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             return Verdict(Outcome.ERROR, f"cannot prepare the Frama-C run: {exc}")
         problem = shell_unsafe_preprocessor_argument(ctx) or shell_unsafe_temp_dir(self.work / FRAMA_C_TEXT_DIR)
@@ -244,7 +253,7 @@ class _WpRun(WpGate):
         flags, extra_checks = rte_flags(ctx)
         self.details["rte_checks"] = list(RTE_CLASSES) + [RTE_EXTRA_CHECK_DESCRIPTIONS[c] for c in extra_checks]
         self.details["rte_flags"] = flags
-        self.mounts = ctx.mounts(extra_ro=extra_read_only_mounts(self.fc, list(wp.provers)))
+        self.mounts = ctx.mounts(extra_ro=extra_read_only_mounts(self.fc, step_run_provers(wp.provers)))
         self.env = {"PATH": tool_path(self.fc), "WHY3CONFIG": str(self.why3_conf), "TMPDIR": str(self.work / FRAMA_C_TEXT_DIR)}
         self.deadline = time.monotonic() + self.limits.timeout_s
         return None
@@ -281,7 +290,7 @@ class _WpRun(WpGate):
 
     def _report_failures(self, run: FramaCRun) -> ContractApplication:
         lines = SourceLines(self.snapshot)
-        report_ref = self.details["raw"].get("report_json")
+        report_ref = run.report_ref
         tried = ", ".join(self.wp.provers)
         tally = run.tally
         self.failures += [refuted_goal_failure(entry, lines, report_ref) for entry in tally.invalid]

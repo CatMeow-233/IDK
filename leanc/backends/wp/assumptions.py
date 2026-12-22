@@ -52,6 +52,17 @@ def _library_scope(generated_clauses: list[str]) -> str:
     return assumed + generated
 
 
+def _non_vacuity_evidence(smoke_tests: dict) -> str:
+    budgets = ", ".join(f"{run['prover']} {run['steps']} steps" for run in smoke_tests.get("step_runs") or [])
+    return (
+        f"non-vacuity (best effort): all {smoke_tests.get('total', 0)} WP smoke tests passed - the provers found no "
+        "inconsistent precondition, behaviour assumption, dead code or dead loop, neither within "
+        f"{SMOKE_TEST_TIMEOUT_S} s per prover per smoke test (a fixed limit; wp.prover_timeout_s does not apply to "
+        f"smoke tests) nor within a step budget per smoke test that a busy machine cannot shorten ({budgets}); a "
+        "contradiction that takes a prover longer, or that it cannot derive, is not found"
+    )
+
+
 def _build_standard(spec: Spec) -> str:
     return requested_standard(spec.compile.flags) or spec.language.standard
 
@@ -109,10 +120,7 @@ def wp_assumptions(
         _library_scope(details.get("library_functions_with_generated_clauses") or []),
         "loop invariants, loop variants, assertions and helper-function contracts written in the editable sources "
         "are proof obligations (all proved), not assumptions",
-        f"non-vacuity (best effort): all {(details.get('smoke_tests') or {}).get('total', 0)} WP smoke tests passed - "
-        "the provers found no inconsistent precondition, behaviour assumption, dead code or dead loop within "
-        f"{SMOKE_TEST_TIMEOUT_S} s per prover per smoke test (a fixed limit; wp.prover_timeout_s does not apply to "
-        "smoke tests)",
+        _non_vacuity_evidence(details.get("smoke_tests") or {}),
         "the result concerns the C source as preprocessed and parsed by Frama-C; compiler correctness and the "
         "platform's actual libc are outside its scope",
     ]

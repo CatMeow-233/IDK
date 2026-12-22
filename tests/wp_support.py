@@ -2,10 +2,15 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
+from itertools import chain, repeat
 from pathlib import Path
 
 from leanc.backends.wp import gate as wp_gate
+from leanc.backends.wp.argv import STEP_LIMIT_FLAG
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
+from leanc.backends.wp.installation import prover_family
+from leanc.backends.wp.smoke_budgets import STEP_BUDGETS
 from leanc.foundation.runner import ProcResult
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -63,29 +68,51 @@ HEADER_INCLUDE_FILE = "-header-include-file"
 ENTERED_NAME_RE = re.compile(r'^# \d+ "([^"]*)" 1', re.MULTILINE)
 
 
-class FakeFramaC:
-    def __init__(self, goals, console, *, exit_code=0, timed_out=False, truncated=False, kept=True, clang_text=None):
-        self.goals, self.console, self.kept, self.clang_text = goals, console, kept, clang_text
-        self.exit_code, self.timed_out, self.truncated = exit_code, timed_out, truncated
+UNIT_TEXT = '# 0 "{unit}"\n'
+NO_REPORT = None
 
-    def __call__(self, ctx_self, argv, **kw):
+
+def _finished(argv, kw, *, stdout="", **outcome) -> ProcResult:
+    outcome = {"exit_code": 0, "timed_out": False, "output_truncated": False, **outcome}
+    return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), signal=None, duration_s=0.1, stdout=stdout, stderr="",
+                      **outcome)
+
+
+@dataclass(frozen=True)
+class FakeRun:
+    goals: object
+    console: str
+    exit_code: int = 0
+    timed_out: bool = False
+    truncated: bool = False
+    kept: bool = True
+    unit_text: str = UNIT_TEXT
+
+    def answer(self, argv, kw) -> ProcResult:
+        if self.kept:
+            unit = Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME)
+            unit.write_text(self.unit_text.format(unit=argv[-1]))
+            unit.with_name(KEPT_UNIT_NAME + KEPT_PASS_SUFFIX).write_text(self.unit_text.format(unit=argv[-1]))
+        if self.goals is not NO_REPORT:
+            Path(argv[argv.index("-wp-report-json") + 1]).write_text(json.dumps(self.goals))
+        return _finished(argv, kw, stdout=self.console, exit_code=self.exit_code, timed_out=self.timed_out,
+                         output_truncated=self.truncated)
+
+
+class FakeFramaC:
+    def __init__(self, proof: FakeRun, step_runs: list[FakeRun], clang_text: str | None):
+        self.proof, self.clang_text = proof, clang_text
+        self.step_runs = chain(step_runs, repeat(step_runs[-1]))
+
+    def __call__(self, argv, kw) -> ProcResult:
         if argv[-1] == DUMP_MACHINE_FLAG:
-            return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=0, signal=None, timed_out=False,
-                              output_truncated=False, duration_s=0.0, stdout=X86_64_TARGET.triple + "\n", stderr="")
+            return _finished(argv, kw, stdout=X86_64_TARGET.triple + "\n")
         if "-E" in argv:
             text = self.clang_text or f'# 1 "{argv[-1]}"\n'
             entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
             Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
-            return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=0, signal=None, timed_out=False,
-                              output_truncated=False, duration_s=0.0, stdout=text, stderr="")
-        if "-wp-report-json" in argv and self.kept:
-            Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME).write_text(f'# 0 "{argv[-1]}"\n')
-            Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME + KEPT_PASS_SUFFIX).write_text(f'# 0 "{argv[-1]}"\n')
-        if "-wp-report-json" in argv and self.goals is not None:
-            Path(argv[argv.index("-wp-report-json") + 1]).write_text(json.dumps(self.goals))
-        return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=self.exit_code, signal=None,
-                          timed_out=self.timed_out, output_truncated=self.truncated, duration_s=0.1,
-                          stdout=self.console, stderr="")
+            return _finished(argv, kw, stdout=text)
+        return (next(self.step_runs) if STEP_LIMIT_FLAG in argv else self.proof).answer(argv, kw)
 
 
 def fake_goal(name, *, passed=True, verdict="valid", smoke=False, **kw):
@@ -93,21 +120,38 @@ def fake_goal(name, *, passed=True, verdict="valid", smoke=False, **kw):
             "function": "add", "smoke": smoke, "passed": passed, "verdict": verdict, "provers": [], **kw}
 
 
-PASSING = [fake_goal("ensures"), fake_goal("assigns"), fake_goal("assert_rte_signed_overflow"),
-           fake_goal("wp_smoke_default_requires", smoke=True, verdict="timeout")]
-PASS_CONSOLE = "[wp] 4 goals scheduled\n[wp] Proved goals:    6 / 6\n  Terminating:     1\n  Unreachable:     1\n" \
-               "  Qed:             3\n  Smoke Tests:     1 / 1\n"
+SMOKE_GOAL = "wp_smoke_default_requires"
+PROOF_GOALS = [fake_goal("ensures"), fake_goal("assigns"), fake_goal("assert_rte_signed_overflow")]
+
+
+def fake_run(smoke_verdicts: dict[str, str], *, proof_goals=PROOF_GOALS, **outcome) -> FakeRun:
+    tests = [fake_goal(name, smoke=True, verdict=verdict, passed=verdict != "valid")
+             for name, verdict in smoke_verdicts.items()]
+    passed = sum(goal["passed"] for goal in (*proof_goals, *tests))
+    total = len(proof_goals) + len(tests)
+    console = (
+        f"[wp] {total} goals scheduled\n[wp] Proved goals:    {passed + 2} / {total + 2}\n  Terminating:     1\n"
+        "  Unreachable:     1\n  Qed:             3\n"
+        f"  Smoke Tests:     {sum(test['passed'] for test in tests)} / {len(tests)}\n"
+    )
+    return FakeRun([*proof_goals, *tests], console, **outcome)
+
+
+PASSING = fake_run({SMOKE_GOAL: "timeout"}).goals
+PASS_CONSOLE = fake_run({SMOKE_GOAL: "timeout"}).console
 
 
 def fake_framac_installer(tmp_path, monkeypatch):
-    fc = FramaC(frama_c="/fake/bin/frama-c", real="/fake/bin/frama-c", bin_dir="/fake/bin", prefix="/fake",
-                       why3=None)
+    fc = FramaC(frama_c="/fake/bin/frama-c", real="/fake/bin/frama-c", bin_dir="/fake/bin", prefix="/fake", why3=None)
+    versions = {f"/fake/bin/{family}": budget.version for family, budget in STEP_BUDGETS.items()}
     monkeypatch.setattr(wp_gate, "find_framac", lambda: fc)
-    monkeypatch.setattr(wp_gate, "tool_version", lambda path, flag="--version": "33.0 (Arsenic)")
+    monkeypatch.setattr(wp_gate, "prover_executable", lambda fc, prover: f"/fake/bin/{prover_family(prover)}")
+    monkeypatch.setattr(wp_gate, "tool_version", lambda path, flag="--version": versions.get(path, "33.0 (Arsenic)"))
 
-    def install(goals, console, **kw):
-        fake = FakeFramaC(goals, console, **kw)
-        monkeypatch.setattr(BackendContext, "run", lambda self, argv, **kwargs: fake(self, argv, **kwargs))
-        return make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C)
+    def install(goals, console, *, step_runs=None, clang_text=None, provers=("alt-ergo",), **outcome):
+        fake = FakeFramaC(FakeRun(goals, console, **outcome), step_runs or [fake_run({SMOKE_GOAL: "stepout"})], clang_text)
+        monkeypatch.setattr(BackendContext, "run", lambda self, argv, **kwargs: fake(argv, kwargs))
+        return make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C,
+                            wp={"provers": list(provers)})
 
     return install

@@ -51,6 +51,9 @@ namespace），Lean C **不會假裝已啟用沙箱**：
 * （V2）WP 的 smoke test 在沒有任何 prover 於時限內證出矛盾時視為通過（這是 Frama-C 的語意）。時限固定為每個 smoke test、每個 prover 2 秒
   （`-wp-smoke-timeout 2`，Frama-C 的預設值），與 `wp.prover_timeout_s`、`--timeout-scale` 無關：prover 需要更久才能找到的矛盾，
   以及 prover 推不出的矛盾（例如需要數論論證才知道不可滿足的前置條件），都不會被發現，此時 `PROVED` 只是空洞成立。
+  這 2 秒是牆鐘時間；為了不讓忙碌的機器削弱這項檢查，PASS 之前每個 prover 會以固定步數（`-wp-steps`）單獨重做全部 smoke test，
+  結果必須是用完步數或自行結束，否則是 `TIMEOUT` 或 `TOOL_ERROR`。仍取決於負載的只剩：需要的步數超過該上限、但在空閒機器上
+  2 秒內找得到的矛盾（量測過的矛盾契約中沒有這種情況）。
   功能性目標仍然必須被證明為 Valid，逾時永遠不會讓目標通過。
 * LeakSanitizer 失敗的 ownership trace 只是證據：受測程式碼執行在被追蹤的行程中，能偽造或隱藏證據（經由繼承的日誌檔案描述符
   附加行，關閉該描述符後重新開啟同一個編號，或在 stderr 輸出探針 / 寫入失敗 / 開啟失敗標記與形似 LSan 的行）。證據可能錯誤或缺漏，判定不受影響。

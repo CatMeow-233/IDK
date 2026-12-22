@@ -17,9 +17,12 @@ _WHY3_PROVER_SECTIONS = ("partial_prover]", "prover]")
 _WHY3_PROVER_FIELD_RE = re.compile(r'(?m)^(name|version|path|alternative)\s*=\s*"([^"]*)"')
 
 
+def prover_family(prover: str) -> str:
+    return prover.split(":", 1)[0].lower()
+
+
 def is_automatic_prover(prover: str) -> bool:
-    family = prover.split(":", 1)[0].lower()
-    return family not in REPLAYING_OR_INTERACTIVE_PROVERS and prover.lower() not in REPLAYING_OR_INTERACTIVE_PROVERS
+    return prover_family(prover) not in REPLAYING_OR_INTERACTIVE_PROVERS and prover.lower() not in REPLAYING_OR_INTERACTIVE_PROVERS
 
 
 def tool_path(fc: FramaC) -> str:
@@ -27,7 +30,7 @@ def tool_path(fc: FramaC) -> str:
 
 
 def prover_executable(fc: FramaC, prover: str) -> str | None:
-    return shutil.which(prover.split(":", 1)[0].lower(), path=tool_path(fc))
+    return shutil.which(prover_family(prover), path=tool_path(fc))
 
 
 def framac_share_dir(fc: FramaC) -> str:
@@ -67,3 +70,8 @@ def why3_config_provers(conf_text: str) -> list[dict]:
         if entry.get("name"):
             provers.append(entry)
     return provers
+
+
+def detected_prover_paths(prover: str, detected: list[dict]) -> list[str]:
+    family = prover_family(prover)
+    return [entry["path"] for entry in detected if entry["name"].lower() == family and entry.get("path")]

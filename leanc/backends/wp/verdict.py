@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -17,6 +18,10 @@ MAX_VACUITY_CHARS = 400
 class Verdict(NamedTuple):
     outcome: Outcome
     summary: str
+
+
+def first_stop(*steps: Callable[[], Verdict | None]) -> Verdict | None:
+    return next((stop for step in steps if (stop := step()) is not None), None)
 
 
 def excerpt(items: list[str], limit: int = MAX_LISTED) -> str:

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
+from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, signal_name, trusted_tool_terminating_signal
-from leanc.backends.wp.argv import build_wp_argv
+from leanc.backends.wp.argv import StepLimitedSmokeTests, build_wp_argv
 from leanc.backends.wp.console import ConsoleSummary, contract_merge_warning, parse_console
-from leanc.backends.wp.gate_state import WpGate
+from leanc.backends.wp.entered_files import FRAMA_C_TEXT_DIR
+from leanc.backends.wp.gate_state import STAGE, WpGate
 from leanc.backends.wp.goals import GoalTally, is_goal_list, tally_goals
 from leanc.backends.wp.installation import framac_share_dir
 from leanc.backends.wp.verdict import MAX_LISTED, Verdict, excerpt
@@ -37,16 +40,30 @@ def _rejected_contract_merge(merge: str) -> Verdict:
 class FramaCRun:
     def __init__(self, gate: WpGate):
         self.gate = gate
-        self.details: dict[str, Any] = gate.details
-        self.report = gate.raw_root / "wp-report.json"
+        self.record: dict[str, Any] = gate.details
+        self.name = STAGE
+        self.work = gate.work
+        self.report_key = "report_json"
+        self.report_ref: str | None = None
+        self.provers = list(gate.wp.provers)
+        self.step_run: StepLimitedSmokeTests | None = None
+        self.purpose = ""
         self.proc: ProcResult
         self.console = ConsoleSummary()
         self.goals: list[dict] = []
         self.tally = GoalTally()
 
+    @property
+    def report(self) -> Path:
+        return self.gate.raw_root / f"{self.name}-report.json"
+
+    @property
+    def text_dir(self) -> Path:
+        return self.work / FRAMA_C_TEXT_DIR
+
     def execute(self) -> Verdict | None:
         return (
-            self._remove_stale_report()
+            self._prepare_directories()
             or self._run()
             or self._check_process()
             or self._read_console()
@@ -56,17 +73,24 @@ class FramaCRun:
     def read_report(self) -> Verdict | None:
         return self._load_report() or self._check_report() or self._tally_goals() or self._check_goal_consistency()
 
-    def _remove_stale_report(self) -> Verdict | None:
+    def _prepare_directories(self) -> Verdict | None:
         try:
+            for directory in (self.work / "session", self.work / "out", self.text_dir):
+                directory.mkdir(parents=True, exist_ok=True)
             self.report.unlink(missing_ok=True)
         except OSError as exc:
-            return Verdict(Outcome.ERROR, f"cannot remove a stale WP report {self.report}: {exc}")
+            return Verdict(Outcome.ERROR, f"cannot prepare the Frama-C run: {exc}")
         return None
 
     def _run(self) -> Verdict | None:
         gate = self.gate
         argv = build_wp_argv(
-            gate.ctx, gate.fc, report_json=self.report, work_dir=gate.work, why3_conf=gate.why3_conf_used
+            gate.ctx,
+            gate.fc,
+            report_json=self.report,
+            work_dir=self.work,
+            why3_conf=gate.why3_conf_used,
+            step_run=self.step_run,
         )
         limits = Limits(
             timeout_s=gate.remaining_s(),
@@ -74,7 +98,8 @@ class FramaCRun:
             max_output_bytes=gate.limits.max_output_bytes,
             max_file_mb=gate.limits.max_file_mb,
         )
-        self.proc = gate.invoke("wp", "frama-c", argv, limits)
+        env = {"TMPDIR": str(self.text_dir), **pinned_build_time(gate.ctx)}
+        self.proc = gate.invoke(self.name, "frama-c", argv, limits, env)
         return None
 
     def _console_text(self) -> str:
@@ -87,8 +112,9 @@ class FramaCRun:
         if proc.timed_out:
             return Verdict(
                 Outcome.TIMEOUT,
-                f"Frama-C/WP timed out after {self.gate.limits.timeout_s:g}s (wp.timeout_s={self.gate.wp.timeout_s:g}, "
-                f"timeout scale {self.gate.ctx.options.timeout_scale:g}); no verdict",
+                f"Frama-C/WP timed out after {self.gate.limits.timeout_s:g}s{self.purpose} "
+                f"(wp.timeout_s={self.gate.wp.timeout_s:g}, timeout scale {self.gate.ctx.options.timeout_scale:g}); "
+                "no verdict",
             )
         if proc.output_truncated:
             return Verdict(
@@ -101,16 +127,16 @@ class FramaCRun:
         self.console = parse_console(console_text)
         merge = contract_merge_warning(console_text)
         if merge is not None:
-            self.details["contract_merge"] = merge[:MAX_MERGE_RECORD_CHARS]
+            self.record["contract_merge"] = merge[:MAX_MERGE_RECORD_CHARS]
             return _rejected_contract_merge(merge)
         console = self.console
-        self.details["console"] = {
+        self.record["console"] = {
             "proved": console.proved,
             "total": console.total,
             "categories": console.categories,
             "smoke": list(console.smoke) if console.smoke else None,
         }
-        self.details["warnings"] = console.warnings[:MAX_RECORDED_WARNINGS]
+        self.record["warnings"] = console.warnings[:MAX_RECORDED_WARNINGS]
         return None
 
     def _check_framac_exit(self) -> Verdict | None:
@@ -144,7 +170,8 @@ class FramaCRun:
             self.goals = []
         except (OSError, ValueError) as exc:
             return Verdict(Outcome.ERROR, f"cannot parse the WP JSON report: {exc}")
-        self.details["raw"]["report_json"] = self.gate.ctx.relrun(self.report) if self.report.is_file() else None
+        self.report_ref = self.gate.ctx.relrun(self.report) if self.report.is_file() else None
+        self.gate.details["raw"][self.report_key] = self.report_ref
         return None
 
     def _check_report(self) -> Verdict | None:
@@ -169,12 +196,19 @@ class FramaCRun:
             self.goals, target=self.gate.target, snapshot=str(self.gate.snapshot), share=framac_share_dir(self.gate.fc)
         )
         self.tally = tally
-        self.details["goals"] = tally.entries
-        self.details["goals_by_verdict"] = tally.by_verdict
-        self.details["smoke_tests"] = {"passed": tally.smoke_passed, "total": tally.smoke_total}
-        self.details["goals_total"] = self.console.total
-        self.details["goals_proved"] = self.console.proved
+        self._record_goals()
         return None
+
+    def _record_goals(self) -> None:
+        tally = self.tally
+        self.record["goals"] = tally.entries
+        self.record["goals_by_verdict"] = tally.by_verdict
+        self.record["smoke_tests"] = {"passed": tally.smoke_passed, "total": tally.smoke_total}
+        self.record["goals_total"] = self.console.total
+        self.record["goals_proved"] = self.console.proved
+
+    def judged_prover_failures(self) -> list[dict]:
+        return self.tally.prover_failed
 
     def _check_goal_consistency(self) -> Verdict | None:
         console = self.console
@@ -195,7 +229,7 @@ class FramaCRun:
         return self._prover_failure()
 
     def _prover_failure(self) -> Verdict | None:
-        failed = self.tally.prover_failed
+        failed = self.judged_prover_failures()
         if not failed:
             return None
         names = ", ".join(str(entry["goal"]) for entry in failed[:MAX_LISTED])
@@ -203,6 +237,6 @@ class FramaCRun:
         return Verdict(
             Outcome.ERROR,
             f"prover failure on {len(failed)} goal(s) ({names}): the prover crashed, ran out of memory "
-            f"(wp.memory_mb={self.gate.wp.memory_mb}) or is not usable ({', '.join(self.gate.wp.provers)})"
+            f"(wp.memory_mb={self.gate.wp.memory_mb}) or is not usable ({', '.join(self.provers)})"
             f"{on_smoke_test}; no verdict",
         )
