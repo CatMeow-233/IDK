@@ -100,7 +100,7 @@ def _pytest(root: Path, *arguments: str) -> tuple[int, str, str]:
 
 
 def _collect(root: Path, paths: list[str]) -> list[str] | str:
-    code, out, err = _pytest(root, "--collect-only", *paths)
+    code, out, err = _pytest(root, "--collect-only", "--disable-warnings", *paths)
     return f"pytest --collect-only exit {code}\n{(out + err)[-SHOWN_OUTPUT_CHARS:]}" if code else collected_tests(out)
 
 
