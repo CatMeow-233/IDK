@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from leanc import __version__
+from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.foundation.errors import ProviderError
 from leanc.foundation.models import RunRecord, VerificationResult
 from leanc.foundation.status import REPAIRABLE, Status, is_success
@@ -27,6 +28,8 @@ from leanc.pipeline.repair_loop import proof_repairable, repair_loop
 from leanc.specs.approval import check_approval
 from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
+
+FLAG_REMEDY = "no edit of the code changes that; remove the options in a new spec version and approve it"
 
 
 def _record(command: str, run_id: str, status: Status, spec_path: Path, spec: Spec, root: Path, **fields) -> RunRecord:
@@ -96,11 +99,21 @@ def _needs_repair_provider(initial: VerificationResult) -> bool:
     return not is_success(initial.status) and (initial.status in REPAIRABLE or proof_repairable(initial))
 
 
+def _flags_allow_success(rec: RunRecord, spec: Spec, step: str) -> bool:
+    refusal = static_flag_refusal(spec)
+    if refusal is None:
+        return True
+    rec.messages.append(f"{step} not attempted, no provider was called: {refusal}; {FLAG_REMEDY}")
+    return False
+
+
 def _repair_and_record(
     args, rec: RunRecord, spec_path: Path, spec: Spec, root: Path, run_dir: Path, initial: VerificationResult
 ) -> None:
     provider = None
     if _needs_repair_provider(initial):
+        if not _flags_allow_success(rec, spec, "repair"):
+            return
         try:
             provider = make_provider(args, root, run_dir)
         except ProviderError as exc:
@@ -206,7 +219,9 @@ def cmd_run(args) -> int:
         if args.check_unapproved:
             _record_unapproved_check(args, rec, spec_path, root, run_id, run_dir)
         return finish_run(rec, run_dir, console)
-    if _sources_to_generate(args, spec, root) and not _generation_succeeded(args, rec, spec, root, run_dir):
+    if _sources_to_generate(args, spec, root) and not (
+        _flags_allow_success(rec, spec, "generation") and _generation_succeeded(args, rec, spec, root, run_dir)
+    ):
         return finish_run(rec, run_dir, console)
     initial = _verify_sources(args, spec_path, root, run_id, run_dir)
     rec.initial_verification = initial

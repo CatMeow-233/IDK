@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from leanc.backends.approved_programs import approved_program_definitions
+from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.foundation.errors import LeanCError
 from leanc.foundation.status import Status, exit_code
 from leanc.foundation.workspace import Workspace
@@ -36,8 +37,9 @@ from leanc.toolchain.context import VerifyOptions
 APPROVAL_CONFIRMATION = "approve"
 SHOWN_SPEC_CHANGES = 50
 SHOWN_HASH_CHARS = 16
+WARNING_HEAD = "leanc: WARNING: "
 AI_DRAFT_APPROVAL_WARNING = (
-    "leanc: WARNING: this spec is an AI DRAFT (provenance.origin: ai-draft). Approving makes it, its harness "
+    f"{WARNING_HEAD}this spec is an AI DRAFT (provenance.origin: ai-draft). Approving makes it, its harness "
     "and its tests the trusted verification standard."
 )
 APPROVING_HEADING = "Approving spec"
@@ -86,6 +88,12 @@ def _tell_reviewer(message: str, **print_options) -> None:
     print(message, file=sys.stderr, **print_options)
 
 
+def _warn_of_refused_flags(spec: Spec) -> None:
+    refusal = static_flag_refusal(spec)
+    if refusal is not None:
+        _tell_reviewer(f"{WARNING_HEAD}{refusal}")
+
+
 def _changes_since_approval(spec: Spec, root: Path) -> list[str] | None:
     previous = approved_snapshot(root, spec.spec_id)
     return diff_spec_dicts(previous, spec_canonical_dict(spec)) if previous else None
@@ -127,6 +135,7 @@ def cmd_spec_approve(args) -> int:
     files = protected_file_hashes(spec, ws)
     if spec.provenance.origin == DRAFT_ORIGIN:
         _tell_reviewer(AI_DRAFT_APPROVAL_WARNING)
+    _warn_of_refused_flags(spec)
     if not args.yes:
         if not sys.stdin.isatty():
             raise LeanCError("refusing to approve non-interactively; review the spec and pass --yes")
@@ -152,6 +161,7 @@ def cmd_spec_review(args) -> int:
     spec_path, root = spec_and_root(args)
     spec = load_spec(spec_path)
     files = protected_file_hashes(spec, Workspace(root))
+    _warn_of_refused_flags(spec)
     definitions = _definitions(spec, root, files, None if args.json else console.err)
     console.emit(
         {
