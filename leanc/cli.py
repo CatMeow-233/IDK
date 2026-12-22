@@ -9,6 +9,7 @@ import traceback
 from leanc import __version__
 from leanc.foundation.errors import LeanCError
 from leanc.foundation.status import EXIT_INTERNAL, EXIT_USAGE
+from leanc.foundation.text import visible_controls
 from leanc.pipeline.commands.console import FILE_ONLY_LEVEL, LOGGER_NAME, setup_logging
 from leanc.pipeline.commands.report import cmd_report
 from leanc.pipeline.commands.session import record_aborted_run
@@ -227,7 +228,7 @@ def _run_command(argv: list[str] | None) -> int:
         return int(args.func(args))
     except LeanCError as exc:
         log.log(FILE_ONLY_LEVEL, "error: %s", exc)
-        print(f"leanc: error: {exc}", file=sys.stderr)
+        print(visible_controls(f"leanc: error: {exc}"), file=sys.stderr)
         _record_aborted_run_or_report(str(exc))
         return EXIT_USAGE
     except KeyboardInterrupt:

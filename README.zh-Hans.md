@@ -207,6 +207,8 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
     build/
 ```
 
+控制台文字、`report.md`、`verification.md` 与 `leanc.log` 会把控制字符（换行与制表符除外）显示为 `\xNN`，因此取自被测代码的文字不能改写终端画面。`raw/`、`logs/` 下的文件与 JSON 输出中的值不做这种转换。
+
 C 项目出现 LeakSanitizer 失败时，`ownership_trace` 保存对该泄漏测试用例做插桩重放得到的证据。它不参与判定。C++ 测试程序不追踪。如果某个测试用例的程序从第二个线程、从一个以上的进程（fork）、或从继承了追踪环境的被追踪程序映像的第二次启动中调用被追踪代码或被追踪的分配函数，或者在追踪运行时忙碌时于信号处理函数中执行被追踪代码，`details["ownership_trace"]` 中只会有一条说明而没有证据。fork 出的子进程只有在它是唯一调用过被追踪代码或 `malloc`/`calloc`/`realloc`/`free` 的进程时才保留证据：父进程在 fork 之前或之后做过这类调用就会失去证据。检测不到的情况：从不调用被追踪代码或被追踪分配函数的线程或子进程、去掉追踪环境后程序映像的第二次启动，以及在运行时空闲时执行的信号处理函数。内容如下：
 
 - `allocation`：配置点。

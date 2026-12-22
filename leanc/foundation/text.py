@@ -5,6 +5,7 @@ from typing import Any
 
 LONE_SURROGATE_RE = re.compile("[\ud800-\udfff]")
 NUL = "\x00"
+CONTROL_CHARACTER_EXCEPT_NEWLINE_AND_TAB_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 SAFE_NAME_MAX_LENGTH = 80
 SAFE_NAME_EXTRA_CHARS = "-_."
 SAFE_NAME_REPLACEMENT = "_"
@@ -20,6 +21,14 @@ def utf8_safe(text: str) -> str:
 
 def has_lone_surrogate(text: str) -> bool:
     return LONE_SURROGATE_RE.search(text) is not None
+
+
+def _visible_control(match: re.Match[str]) -> str:
+    return f"\\x{ord(match.group()):02x}"
+
+
+def visible_controls(text: str) -> str:
+    return CONTROL_CHARACTER_EXCEPT_NEWLINE_AND_TAB_RE.sub(_visible_control, text)
 
 
 def _children(value: Any, path: str) -> list[tuple[Any, str]]:
