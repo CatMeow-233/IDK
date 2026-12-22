@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from leanc.foundation.hashing import sha256_bytes
 from leanc.foundation.runner import Limits, ProcResult, minimal_env, run_command
@@ -78,6 +78,7 @@ class BackendContext:
     options: VerifyOptions = field(default_factory=VerifyOptions)
     build_epoch_s: int = 0
     shared_sources: tuple[tuple[str, ...], ...] = ()
+    driver_objects: dict[str, Any] = field(default_factory=dict)
     _counter: int = 0
 
     @property

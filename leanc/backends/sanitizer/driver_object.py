@@ -1,23 +1,26 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.approved_view import dependence_text, editable_file_among
 from leanc.backends.cbmc.entered_files import HEADER_INCLUDE_FILE_FLAGS, read_include_list
 from leanc.backends.cbmc.preprocess import pinned_build_time
-from leanc.backends.sanitizer.build import BUILD_TOOL, driver_object_argv
-from leanc.foundation.models import ToolInvocation
-from leanc.foundation.runner import Limits, ProcResult
+from leanc.backends.sanitizer.build import BUILD_BUDGET, driver_object_argv
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
+from leanc.foundation.text import safe_name
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["DriverObject"]
+__all__ = ["DriverObject", "StepRun", "driver_object"]
 
+StepRun = Callable[..., ProcResult]
+OBJECTS_DIR = "drivers"
 OBJECT_NAME = "driver.o"
 HEADER_LIST_NAME = "headers.txt"
-LIST_HEADERS_FLAG = "-H"
+LIST_SYSTEM_HEADERS_FLAGS = ("-Xclang", "-sys-header-deps")
 COMPILATION_DIR_FLAG = "-ffile-compilation-dir="
 LINK_OPTIONS_MAY_BE_UNUSED = "-Wno-unused-command-line-argument"
 
@@ -35,9 +38,7 @@ class DriverObject:
     compiler: str
     rel: str
     directory: Path
-    stage: str
-    invocations: list[ToolInvocation]
-    linked: _Compiled = field(init=False)
+    linked: _Compiled | None = None
 
     @property
     def path(self) -> Path:
@@ -53,36 +54,46 @@ class DriverObject:
             *driver_object_argv(self.compiler, self.ctx, self.rel, self.path),
             LINK_OPTIONS_MAY_BE_UNUSED,
             f"{COMPILATION_DIR_FLAG}{os.path.realpath(self.ctx.snapshot_dir)}",
-            LIST_HEADERS_FLAG,
+            *LIST_SYSTEM_HEADERS_FLAGS,
             *HEADER_INCLUDE_FILE_FLAGS,
             os.path.realpath(self.header_list),
         ]
 
-    def build(self, limits: Limits) -> ProcResult:
-        self.directory.mkdir(parents=True, exist_ok=True)
-        self.linked = self._compiled(limits)
+    def build(self, run: StepRun) -> ProcResult:
+        if self.linked is None or not self.linked.proc.ok:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            self.linked = self._compiled(run)
         return self.linked.proc
 
-    def _compiled(self, limits: Limits, *, approved: bool = False, pinned: bool = False) -> _Compiled:
+    def _compiled(self, run: StepRun, *, approved: bool = False, pinned: bool = False) -> _Compiled:
         self.path.unlink(missing_ok=True)
         self.header_list.unlink(missing_ok=True)
-        clock = pinned_build_time(self.ctx) if pinned else None
-        if approved:
-            proc = self.ctx.run_approved(self.argv, limits=limits, env_extra=clock, written=self.directory)
-        else:
-            proc = self.ctx.run(self.argv, limits=limits, env_extra=clock)
         label = f"driver object{' approved files only' if approved else ''}{' pinned time' if pinned else ''}"
-        self.invocations.append(proc.to_invocation(BUILD_TOOL, self.ctx.run_dir, self.ctx.log_name(self.stage, label)))
+        proc = run(
+            label,
+            self.argv,
+            env_extra=pinned_build_time(self.ctx) if pinned else None,
+            approved_only=self.directory if approved else None,
+        )
         content = self.path.read_bytes() if proc.ok and self.path.is_file() else None
         return _Compiled(proc, content, read_include_list(self.header_list))
 
-    def dependence(self, limits: Limits) -> tuple[Outcome, str] | None:
-        beside, alone = self.linked, self._compiled(limits, approved=True)
+    def dependence(self, run: StepRun) -> tuple[Outcome, str] | None:
+        linked = self.linked
+        assert linked is not None
+        beside, alone = linked, self._compiled(run, approved=True)
         if alone.content != beside.content:
-            beside, alone = self._compiled(limits, pinned=True), self._compiled(limits, approved=True, pinned=True)
+            beside, alone = self._compiled(run, pinned=True), self._compiled(run, approved=True, pinned=True)
+        if linked.content is not None:
+            self.path.write_bytes(linked.content)
         if beside.proc.timed_out or alone.proc.timed_out:
-            return Outcome.TIMEOUT, f"compiling the driver {self.rel} without the editable files timed out after {limits.timeout_s:g}s"
-        entered = editable_file_among(self.ctx, self.linked.headers or ())
-        if entered or self.linked.headers is None or alone.content is None or alone.content != beside.content:
+            return Outcome.TIMEOUT, f"compiling the driver {self.rel} without the editable files did not finish within the time left of {BUILD_BUDGET}"
+        entered = editable_file_among(self.ctx, linked.headers or ())
+        if entered or linked.headers is None or alone.content is None or alone.content != beside.content:
             return Outcome.ERROR, dependence_text(f"the object of the driver {self.rel}", entered, alone.proc.stderr)
         return None
+
+
+def driver_object(ctx: BackendContext, compiler: str, rel: str) -> DriverObject:
+    directory = ctx.build_dir / OBJECTS_DIR / f"{len(ctx.driver_objects):02d}-{safe_name(rel)}"
+    return ctx.driver_objects.setdefault(rel, DriverObject(ctx, compiler, rel, directory))

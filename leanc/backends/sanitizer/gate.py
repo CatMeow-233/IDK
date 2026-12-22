@@ -11,7 +11,7 @@ from pathlib import Path
 
 from leanc.backends.clang import MISSING_SOURCE_RULE
 from leanc.backends.sanitizer.build import (
-    build_command,
+    BUILD_BUDGET,
     compiler_crash_reported,
     parse_build_diagnostics,
 )
@@ -20,7 +20,7 @@ from leanc.backends.sanitizer.control_scan import (
     SANITIZER_CONTROL_RULE,
     scan_sanitizer_control,
 )
-from leanc.backends.sanitizer.driver_object import DriverObject
+from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.backends.sanitizer.judge import (
     CaseStatus,
     CaseVerdict,
@@ -139,11 +139,7 @@ class _SanitizerRun:
     seen_ids: set[str] = field(default_factory=set)
     control: list[Diagnostic] = field(default_factory=list)
     tally: _CaseTally = field(default_factory=_CaseTally)
-    driver: DriverObject | None = None
-
-    @property
-    def build_limits(self) -> Limits:
-        return Limits(timeout_s=self.ctx.timeout(self.ctx.spec.compile.timeout_s))
+    program: DriverProgram | None = None
 
     def result(self, outcome: Outcome, summary: str, status_override: Status | None = None) -> StageResult:
         return StageResult(
@@ -240,11 +236,6 @@ def _report_sanitizer_control(run: _SanitizerRun, layout: _Layout) -> None:
         )
 
 
-def _discard_stale_binary(binary: Path) -> None:
-    if binary.exists():
-        binary.unlink()
-
-
 def _build_failure(run: _SanitizerRun, proc: ProcResult, build_diagnostics: list[Diagnostic], raw_ref: str) -> StageResult:
     run.diagnostics.extend(build_diagnostics)
     first = next((d for d in build_diagnostics if d.severity == "error"), None)
@@ -268,27 +259,22 @@ def _build_failure(run: _SanitizerRun, proc: ProcResult, build_diagnostics: list
 def _build_test_binary(run: _SanitizerRun, layout: _Layout) -> StageResult | None:
     ctx = run.ctx
     binary = layout.binary
-    _discard_stale_binary(binary)
-    run.driver = DriverObject(ctx, compiler(ctx), ctx.spec.tests.driver, layout.out_root / "driver", STAGE, run.invocations)
-    argv = build_command(ctx, binary, run.plan, run.driver.path)
+    budget_s = ctx.timeout(ctx.spec.compile.timeout_s)
+    program = DriverProgram(ctx, run.plan, ctx.spec.tests.driver, binary, STAGE, run.invocations, budget_s)
+    run.program = program
     build_details: dict = {
-        "argv": list(argv), "driver_argv": run.driver.argv, "cwd": "snapshot", "binary": _run_relative(ctx, binary)
+        "argv": program.argv, "driver_argv": program.driver.argv, "cwd": "snapshot", "binary": _run_relative(ctx, binary)
     }
     run.details["build"] = build_details
-    proc = run.driver.build(run.build_limits)
-    stderr = proc.stderr
-    if proc.ok:
-        proc = ctx.run(argv, limits=run.build_limits, cwd=layout.snapshot)
-        run.invocations.append(proc.to_invocation("clang", ctx.run_dir, ctx.log_name(STAGE, "build")))
-        stderr += proc.stderr
+    proc = program.build()
     build_raw = layout.raw_root / "build.stderr.txt"
-    build_raw.write_text(redact(stderr), encoding="utf-8")
+    build_raw.write_text(redact(program.stderr), encoding="utf-8")
     build_details.update({"exit_code": proc.exit_code, "raw": _run_relative(ctx, build_raw)})
     if proc.error:
         return run.result(Outcome.ERROR, f"sanitizer build could not start: {proc.error}")
     if proc.timed_out:
-        return run.result(Outcome.TIMEOUT, f"sanitizer build timed out after {run.build_limits.timeout_s:g}s")
-    build_diagnostics = parse_build_diagnostics(stderr, base_dir=str(layout.snapshot))
+        return run.result(Outcome.TIMEOUT, f"sanitizer build timed out after {budget_s:g}s, {BUILD_BUDGET}")
+    build_diagnostics = parse_build_diagnostics(program.stderr, base_dir=str(layout.snapshot))
     crash_signal = untrusted_program_terminating_signal(proc)
     if crash_signal is not None or compiler_crash_reported(proc.stderr):
         why = f"terminated by {signal_name(crash_signal)}" if crash_signal is not None else "compiler crash reported"
@@ -460,9 +446,9 @@ def _final_result(run: _SanitizerRun) -> StageResult:
         return run.result(Outcome.TIMEOUT, f"test case(s) timed out: {', '.join(run.tally.timed_out)}")
     if run.tally.errors:
         return run.result(Outcome.ERROR, "; ".join(run.tally.errors))
-    dependence = run.driver.dependence(run.build_limits)
-    if dependence is not None:
-        return run.result(*dependence)
+    problem = run.program.trust_problem()
+    if problem is not None:
+        return run.result(*problem)
     sanitizers = "+".join(run.plan.effective) or "no"
     where = f"sandbox: {ctx.sandbox.kind}" if ctx.sandbox.active else "UNSANDBOXED"
     return run.result(Outcome.PASS, f"{total}/{total} test case(s) passed under {sanitizers} sanitizer(s) ({where})")

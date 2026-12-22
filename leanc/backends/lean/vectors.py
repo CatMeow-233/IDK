@@ -26,8 +26,7 @@ from leanc.backends.sanitizer import (
     sanitizer_plan,
     scan_sanitizer_control,
 )
-from leanc.backends.sanitizer.build import instrumented_program_argv
-from leanc.backends.sanitizer.driver_object import DriverObject
+from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.backends.termination import (
     is_cpu_limit_signal,
     untrusted_program_terminating_signal,
@@ -51,7 +50,6 @@ MAX_REPORTED_MISMATCHES = 20
 DRIVER_MAX_FILE_MB = 64
 SANITIZER_FINDING_SUFFIX = " [Lean test vectors]"
 MAX_BLOCKED_LISTED = 3
-MIN_BUILD_TIMEOUT_S = 1.0
 MAX_VECTOR_INPUTS = 20
 MAX_INPUT_VALUE_CHARS = 200
 MAX_VECTOR_TEXT_CHARS = 300
@@ -113,7 +111,7 @@ class VectorCheck:
         self.run_budget = 0.0
         self.raw_ref = ""
         self.driver_run: ProcResult
-        self.driver_object: DriverObject
+        self.program: DriverProgram
 
     def _done(self, status: VectorStatus, summary: str, **extra) -> dict:
         self.details.update(status=status, summary=summary, **extra)
@@ -209,14 +207,6 @@ class VectorCheck:
             "set LEANC_CLANG",
         )
 
-    def _build_argv(self) -> list[str]:
-        assert self.cc
-        return instrumented_program_argv(self.cc, self.ctx, self.plan, self.driver_object.path, self.binary)
-
-    def _build_limits(self) -> Limits:
-        left = max(MIN_BUILD_TIMEOUT_S, self.runner.remaining())
-        return Limits(timeout_s=min(left, self.ctx.timeout(self.spec.compile.timeout_s)))
-
     def _build_failed(self, build: ProcResult, stderr: str, build_log: Path) -> dict:
         build_diagnostics = parse_build_diagnostics(stderr, base_dir=str(self.snapshot))
         self.diagnostics.extend(build_diagnostics)
@@ -241,27 +231,24 @@ class VectorCheck:
         ctx = self.ctx
         self.plan = sanitizer_plan(self.spec.tests.sanitizers)
         self.bin_dir.mkdir(exist_ok=True)
-        assert self.cc
-        driver = DriverObject(ctx, self.cc, self.vectors.driver, self.vector_dir / "driver", STAGE, self.runner.invocations)
-        self.driver_object = driver
-        argv = self._build_argv()
-        self.details["build"] = {"argv": argv, "driver_argv": driver.argv, "sanitizers": list(self.plan.effective)}
-        if self.runner.remaining() <= 0:
+        left = self.runner.remaining()
+        if left <= 0:
             return self._done("timeout", "Lean budget exhausted before building the vector driver")
-        build = driver.build(self._build_limits())
-        stderr = build.stderr
-        if build.ok:
-            build = ctx.run(argv, limits=self._build_limits(), cwd=self.snapshot)
-            self.runner.invocations.append(build.to_invocation("clang", ctx.run_dir, ctx.log_name(STAGE, "vectors-build")))
-            stderr += build.stderr
+        budget_s = min(left, ctx.timeout(self.spec.compile.timeout_s))
+        invocations = self.runner.invocations
+        program = DriverProgram(ctx, self.plan, self.vectors.driver, self.binary, STAGE, invocations, budget_s)
+        self.program = program
+        argvs = {"argv": program.argv, "driver_argv": program.driver.argv}
+        self.details["build"] = {**argvs, "sanitizers": list(self.plan.effective)}
+        build = program.build()
         build_log = self.raw_root / "vectors-build.stderr.txt"
-        build_log.write_text(redact(stderr), encoding="utf-8")
+        build_log.write_text(redact(program.stderr), encoding="utf-8")
         if build.error:
             return self._done("error", f"the vector driver build could not start: {build.error}")
         if build.timed_out:
             return self._done("timeout", "building the vector driver timed out")
         if build.exit_code != 0 or not self.binary.is_file():
-            return self._build_failed(build, stderr, build_log)
+            return self._build_failed(build, program.stderr, build_log)
         return None
 
     def _run_driver(self) -> dict | None:
@@ -424,7 +411,7 @@ class VectorCheck:
                 "error",
                 f"the vector driver checked {count} of {self.vector_count} vector(s); the vector run is not conclusive",
             )
-        dependence = self.driver_object.dependence(self._build_limits())
-        if dependence is not None:
-            return self._done("timeout" if dependence[0] is Outcome.TIMEOUT else "error", dependence[1])
+        problem = self.program.trust_problem()
+        if problem is not None:
+            return self._done("timeout" if problem[0] is Outcome.TIMEOUT else "error", problem[1])
         return self._done("pass", f"{count}/{self.vector_count} test vector(s) agree with the model")

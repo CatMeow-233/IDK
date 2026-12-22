@@ -16,6 +16,7 @@ BASE_FLAGS: tuple[str, ...] = ("-g", "-O1", "-fno-omit-frame-pointer")
 BUILD_FIDELITY_FLAGS: tuple[str, ...] = ("-fno-builtin", "-fno-optimize-sibling-calls")
 SAVE_TEMPS_PREFIXES = ("-save-temps", "--save-temps")
 COMPILE_ONLY = "-c"
+BUILD_BUDGET = "compile.timeout_s (one budget for every step of the build and its checks)"
 BUILD_TOOL = "clang"
 UNDEFINED_REFERENCE_RULE = "undefined-reference"
 MULTIPLE_DEFINITION_RULE = "multiple-definition"
@@ -72,9 +73,9 @@ def driver_object_argv(compiler: str, ctx: BackendContext, rel: str, output: Pat
     ]
 
 
-def instrumented_program_argv(
-    language_driver: str, ctx: BackendContext, plan: SanitizerPlan, driver_object: Path, binary: Path
-) -> list[str]:
+def build_command(ctx: BackendContext, binary: Path, plan: SanitizerPlan, driver_object: Path) -> list[str]:
+    language_driver = compiler(ctx)
+    assert language_driver
     return [
         language_driver,
         *instrumented_compile_flags(ctx, plan),
@@ -83,12 +84,6 @@ def instrumented_program_argv(
         "-o",
         str(binary),
     ]
-
-
-def build_command(ctx: BackendContext, binary: Path, plan: SanitizerPlan, driver_object: Path) -> list[str]:
-    language_driver = compiler(ctx)
-    assert language_driver
-    return instrumented_program_argv(language_driver, ctx, plan, driver_object, binary)
 
 
 def compiler_crash_reported(stderr: str) -> bool:

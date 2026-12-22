@@ -21,7 +21,8 @@ from leanc.backends.native_definitions import (
     native_drivers,
 )
 from leanc.backends.object_tools import NM_CANDIDATES, first_tool, object_format
-from leanc.backends.sanitizer.build import BASE_FLAGS, SAVE_TEMPS_PREFIXES, driver_object_argv
+from leanc.backends.sanitizer.build import BASE_FLAGS, SAVE_TEMPS_PREFIXES
+from leanc.backends.sanitizer.driver_object import driver_object
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import redacted_excerpt
 from leanc.foundation.runner import Limits, ProcResult
@@ -85,7 +86,6 @@ BUILTIN_PROBE_OUTPUT = "builtin-probe"
 NO_COMPILER = "clang not found: cannot collect the protected-header interface facts"
 TRUSTED_FILE_PURPOSE = "Lean C reads the declarations of the system headers it includes as library names"
 NM_NAME = "nm"
-NATIVE_OBJECT_SUFFIX = ".o"
 NATIVE_PURPOSE = (
     "Lean C reads which header-declared names it defines, because the native program takes every name the editable "
     "code imports and the project does not define from a system library"
@@ -344,10 +344,18 @@ class _Collector:
         self.result.details.update({"checked": False, "argv": {}, "raw": []})
 
     def run(self, what: str, label: str, argv: list[str], stdin: bytes | None = None, tool: str = COMPILER_NAME) -> str | None:
+        return self.usable_output(what, label, self.completed(what, label, argv, stdin, tool))
+
+    def completed(
+        self, what: str, label: str, argv: list[str], stdin: bytes | None = None, tool: str = COMPILER_NAME
+    ) -> ProcResult:
         self.result.details["argv"][f"{what} {label}"] = argv
         proc = self.ctx.run(argv, limits=self.limits, cwd=self.snapshot, stdin_data=stdin)
         self.result.invocations.append(proc.to_invocation(tool))
         self.record(what, label, proc)
+        return proc
+
+    def usable_output(self, what: str, label: str, proc: ProcResult) -> str | None:
         if proc.timed_out:
             self.result.timeouts.append(f"{INTERFACE_STEP} facts: {what} of {label} timed out")
             return None
@@ -474,14 +482,15 @@ class _Collector:
         if not (self.snapshot / rel).is_file():
             self.result.problems.append(f"{INTERFACE_STEP} facts: {label} is missing from the snapshot ({NATIVE_PURPOSE})")
             return None
-        output = self.output_dir / f"native-{safe_name(rel)}{NATIVE_OBJECT_SUFFIX}"
-        if self.run(NATIVE_COMPILE, label, driver_object_argv(self.compiler, self.ctx, rel, output)) is None:
+        driver = driver_object(self.ctx, self.compiler, rel)
+        compiled = driver.build(lambda _, argv, **options: self.completed(NATIVE_COMPILE, label, argv))
+        if self.usable_output(NATIVE_COMPILE, label, compiled) is None:
             return None
-        fmt = object_format(str(output))
+        fmt = object_format(str(driver.path))
         if fmt not in READABLE_OBJECT_FORMATS:
             self.result.problems.append(f"{INTERFACE_STEP} facts: {NATIVE_COMPILE} of {label} is {fmt}, not a machine-code object file")
             return None
-        listing = self.run(NATIVE_SYMBOLS, label, driver_symbols_argv(nm, output, fmt), tool=NM_NAME)
+        listing = self.run(NATIVE_SYMBOLS, label, driver_symbols_argv(nm, driver.path, fmt), tool=NM_NAME)
         if listing is None:
             return None
         defined = defined_external_names(listing, fmt)
