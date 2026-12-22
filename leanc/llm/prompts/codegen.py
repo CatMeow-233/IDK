@@ -13,6 +13,7 @@ from leanc.llm.prompts.text import (
     render_files,
     truncate,
 )
+from leanc.llm.wp_prompts import wp_note
 
 CODEGEN_SYSTEM = """\
 You are the code generator of Lean C, a spec-first pipeline for C17. Your output is NOT trusted: it will be \
@@ -52,6 +53,7 @@ def build_codegen_prompt(req: CodeGenRequest, limits: PromptLimits = DEFAULT_LIM
         f"directories: {', '.join(spec.sources.include_dirs) or '(none)'}",
         "## Protected headers (read-only; #include them, do not copy or change them)\n" + headers,
         render_code_rules(req.code_rules),
+        wp_note(spec, generation=True),
         "## Files to write (exactly these paths)\n" + targets,
         CODEGEN_ANSWER_INSTRUCTION,
     ]

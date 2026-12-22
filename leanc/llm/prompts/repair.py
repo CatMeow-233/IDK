@@ -22,7 +22,7 @@ from leanc.llm.prompts.text import (
     render_files,
     truncate,
 )
-from leanc.llm.wp_prompts import wp_repair_note
+from leanc.llm.wp_prompts import wp_note
 
 REPAIR_SYSTEM = """\
 You are the repair agent of Lean C, a spec-first verification pipeline for C17. The code you change is checked by \
@@ -110,7 +110,7 @@ def _session_parts(req: RepairRequest, limits: PromptLimits) -> list[str]:
     notes = (
         render_code_rules(req.code_rules),
         LEAN_PROOF_RULES if spec.lean is not None else None,
-        wp_repair_note(spec),
+        wp_note(spec, generation=False),
         inductive_repair_note(spec),
     )
     return [
