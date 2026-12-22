@@ -31,6 +31,7 @@ FATAL_KERNEL_WARNINGS = ("annot-error=abort", "typing:implicit-function-declarat
 DESELECT_TERMINATION_GOALS = "-wp-prop=-@terminates,-@decreases"
 SMOKE_TEST_TIMEOUT_FLAG = "-wp-smoke-timeout"
 SMOKE_TEST_TIMEOUT_S = 2
+PROPERTY_REPORT_FLAG = "-report"
 STEP_LIMIT_FLAG = "-wp-steps"
 STEP_RUN_WALL_LIMIT_S = 300
 UNJUDGED_GOAL_TIMEOUT_S = 1
@@ -172,6 +173,19 @@ def _prover_args(ctx: BackendContext, step_run: StepLimitedSmokeTests | None) ->
     ]
 
 
+def _program_args(ctx: BackendContext, fc: FramaC) -> list[str]:
+    defines = code_preprocessor_args(ctx)
+    argv = [fc.frama_c, "-machdep", MACHDEP]
+    for warning in FATAL_KERNEL_WARNINGS:
+        argv += ["-kernel-warn-key", warning]
+    argv += [CPP_COMPLIANT_FLAG, CPP_COMMAND_FLAG, cpp_command(ctx)]
+    return [*argv, "-cpp-extra-args=" + " ".join(defines)] if defines else argv
+
+
+def build_property_report_argv(ctx: BackendContext, fc: FramaC) -> list[str]:
+    return [*_program_args(ctx, fc), "-no-unicode", PROPERTY_REPORT_FLAG, "-report-print-properties", *ctx.spec.sources.editable]
+
+
 def build_wp_argv(
     ctx: BackendContext,
     fc: FramaC,
@@ -183,17 +197,11 @@ def build_wp_argv(
 ) -> list[str]:
     spec = ctx.spec
     wp = spec.wp
-    command = cpp_command(ctx)
-    defines = code_preprocessor_args(ctx)
     flags, _ = rte_flags(ctx)
-    argv: list[str] = [fc.frama_c, "-machdep", MACHDEP]
-    for warning in FATAL_KERNEL_WARNINGS:
-        argv += ["-kernel-warn-key", warning]
-    argv += [CPP_COMPLIANT_FLAG, CPP_COMMAND_FLAG, command, KEEP_TEMP_FILES_FLAG]
-    if defines:
-        argv.append("-cpp-extra-args=" + " ".join(defines))
-    argv += flags
-    argv += [
+    argv = [
+        *_program_args(ctx, fc),
+        KEEP_TEMP_FILES_FLAG,
+        *flags,
         "-wp",
         "-wp-rte",
         "-wp-smoke-tests",

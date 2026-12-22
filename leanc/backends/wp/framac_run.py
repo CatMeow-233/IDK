@@ -14,7 +14,7 @@ from leanc.backends.wp.goals import GoalTally, is_goal_list, tally_goals
 from leanc.backends.wp.installation import framac_share_dir
 from leanc.backends.wp.verdict import MAX_LISTED, Verdict, excerpt
 from leanc.foundation.redact import redact
-from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.framac import INSTALL_HINT
 
@@ -92,14 +92,8 @@ class FramaCRun:
             why3_conf=gate.why3_conf_used,
             step_run=self.step_run,
         )
-        limits = Limits(
-            timeout_s=gate.remaining_s(),
-            memory_mb=gate.limits.memory_mb,
-            max_output_bytes=gate.limits.max_output_bytes,
-            max_file_mb=gate.limits.max_file_mb,
-        )
         env = {"TMPDIR": str(self.text_dir), **pinned_build_time(gate.ctx)}
-        self.proc = gate.invoke(self.name, "frama-c", argv, limits, env)
+        self.proc = gate.invoke(self.name, "frama-c", argv, gate.remaining_limits(), env)
         return None
 
     def _console_text(self) -> str:

@@ -15,6 +15,7 @@ from leanc.backends.wp.argv import (
     shell_unsafe_preprocessor_argument,
     shell_unsafe_temp_dir,
 )
+from leanc.backends.wp.assumed_properties import list_assumed_properties
 from leanc.backends.wp.build_target import query_build_target
 from leanc.backends.wp.compile_flags import COMPILE_FLAGS_DETAIL, classify_wp_compile_flags
 from leanc.backends.wp.console import warning_facts
@@ -110,7 +111,10 @@ class _WpRun(WpGate):
         verdict = final_verdict(evidence)
         if verdict.outcome is not Outcome.PASS:
             return verdict
-        return self._check_step_budgets() or repeat_smoke_tests(self, proof) or final_verdict(evidence)
+        verdict = self._check_step_budgets() or repeat_smoke_tests(self, proof) or final_verdict(evidence)
+        if verdict.outcome is Outcome.PASS:
+            self.details["assumed_properties"] = list_assumed_properties(self, proof)
+        return verdict
 
     def _check_spec(self) -> Verdict | None:
         if self.wp is None:

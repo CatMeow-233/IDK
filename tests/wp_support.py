@@ -7,7 +7,7 @@ from itertools import chain, repeat
 from pathlib import Path
 
 from leanc.backends.wp import gate as wp_gate
-from leanc.backends.wp.argv import STEP_LIMIT_FLAG
+from leanc.backends.wp.argv import PROPERTY_REPORT_FLAG, STEP_LIMIT_FLAG
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
 from leanc.backends.wp.installation import prover_family
 from leanc.backends.wp.smoke_budgets import STEP_BUDGETS
@@ -70,6 +70,7 @@ ENTERED_NAME_RE = re.compile(r'^# \d+ "([^"]*)" 1', re.MULTILINE)
 
 UNIT_TEXT = '# 0 "{unit}"\n'
 NO_REPORT = None
+NOTHING_ASSUMED = {"stdout": "[report] Computing properties status...\n--- No status to report\n"}
 
 
 def _finished(argv, kw, *, stdout="", **outcome) -> ProcResult:
@@ -100,8 +101,8 @@ class FakeRun:
 
 
 class FakeFramaC:
-    def __init__(self, proof: FakeRun, step_runs: list[FakeRun], clang_text: str | None):
-        self.proof, self.clang_text = proof, clang_text
+    def __init__(self, proof: FakeRun, step_runs: list[FakeRun], clang_text: str | None, property_report: dict):
+        self.proof, self.clang_text, self.property_report = proof, clang_text, property_report
         self.step_runs = chain(step_runs, repeat(step_runs[-1]))
 
     def __call__(self, argv, kw) -> ProcResult:
@@ -112,6 +113,8 @@ class FakeFramaC:
             entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
             Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
             return _finished(argv, kw, stdout=text)
+        if PROPERTY_REPORT_FLAG in argv:
+            return _finished(argv, kw, **self.property_report)
         return (next(self.step_runs) if STEP_LIMIT_FLAG in argv else self.proof).answer(argv, kw)
 
 
@@ -148,8 +151,10 @@ def fake_framac_installer(tmp_path, monkeypatch):
     monkeypatch.setattr(wp_gate, "prover_executable", lambda fc, prover: f"/fake/bin/{prover_family(prover)}")
     monkeypatch.setattr(wp_gate, "tool_version", lambda path, flag="--version": versions.get(path, "33.0 (Arsenic)"))
 
-    def install(goals, console, *, step_runs=None, clang_text=None, provers=("alt-ergo",), **outcome):
-        fake = FakeFramaC(FakeRun(goals, console, **outcome), step_runs or [fake_run({SMOKE_GOAL: "stepout"})], clang_text)
+    def install(goals, console, *, step_runs=None, clang_text=None, provers=("alt-ergo",),
+                property_report=NOTHING_ASSUMED, **outcome):
+        fake = FakeFramaC(FakeRun(goals, console, **outcome), step_runs or [fake_run({SMOKE_GOAL: "stepout"})], clang_text,
+                          property_report)
         monkeypatch.setattr(BackendContext, "run", lambda self, argv, **kwargs: fake(argv, kwargs))
         return make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C,
                             wp={"provers": list(provers)})

@@ -11,6 +11,7 @@ WHY3_VERSION_PREFIX = "Why3 platform, version "
 NOT_CHECKED_BY_RTE = "reads of uninitialised memory, pointer alignment (\\aligned), function-pointer validity"
 MACHINE_MODEL_FACTS = "32-bit int, 64-bit long and pointers, signed char, little-endian"
 DUMP_MACHINE_DESCRIPTION = "clang -dumpmachine"
+ASSUMED_WITHOUT_PROOF = "ASSUMED WITHOUT PROOF and visible to the proof"
 UNAPPLIED_FLAGS_CONSEQUENCE = (
     "Frama-C preprocesses with its own machdep, C11, the include directories and compile.defines only; "
     "behaviour that depends on these flags is not covered by the proof"
@@ -42,14 +43,46 @@ def _termination_scope(require_termination: bool) -> str:
     )
 
 
-def _library_scope(generated_clauses: list[str]) -> str:
+def _assumed_contracts_scope(generated_clauses: list[str]) -> str:
     generated = (
         " (default exits/terminates clauses generated for: " + ", ".join(generated_clauses) + ")"
         if generated_clauses
         else ""
     )
-    assumed = "library calls are justified by Frama-C's libc ACSL specifications, which are assumed, not proved"
-    return assumed + generated
+    return (
+        "calls of functions without a body rest on the ACSL contracts of those functions (Frama-C's libc or a "
+        "protected header), which are assumed, not proved" + generated + "; logic definitions of the protected headers "
+        "are taken as written"
+    )
+
+
+def _described(item: dict) -> str:
+    return f"{item['label']}: {item['text']}" if item["function"] else item["label"]
+
+
+def assumed_property_statements(listing: dict, generated_clauses: list[str]) -> list[str]:
+    if listing["problem"]:
+        return [
+            f"the ACSL properties Frama-C assumes without proof could not be listed ({listing['problem']}): read the "
+            "protected headers for axioms, admitted clauses and contracts of functions without a body"
+        ]
+    owners = dict.fromkeys(item["function"] for item in listing["project"])
+    statements = [
+        f"{ASSUMED_WITHOUT_PROOF}, {f'{owner}()' if owner else 'global annotations'}: "
+        + "; ".join(_described(item) for item in listing["project"] if item["function"] == owner)
+        for owner in owners
+    ]
+    library = listing["frama_c_headers"]
+    if library:
+        functions = ", ".join(dict.fromkeys(item["function"] for item in library if item["function"])) or "none"
+        axioms = sum(item["function"] is None for item in library)
+        statements.append(
+            f"{ASSUMED_WITHOUT_PROOF}, from Frama-C's own headers: the contracts of {functions}; {axioms} axiom(s) (all "
+            "listed in the wp stage's details.assumed_properties)"
+        )
+    if not statements and not generated_clauses:
+        return [f"{ASSUMED_WITHOUT_PROOF} (axioms, admitted clauses, contracts of functions without a body): none"]
+    return statements
 
 
 def _non_vacuity_evidence(smoke_tests: dict) -> str:
@@ -104,6 +137,7 @@ def wp_assumptions(
         return _no_guarantee(target, outcome)
     contracts = ", ".join(f"{c['file']}:{c['line']}" for c in details.get("contract", [])) or "?"
     provers = ", ".join(f"{p} {details['prover_versions'].get(p) or ''}".strip() for p in wp.provers)
+    generated_clauses = details.get("library_functions_with_generated_clauses") or []
     why3_version = (details.get("why3_version") or "?").replace(WHY3_VERSION_PREFIX, "")
     statements = [
         f"deductive proof with Frama-C {details.get('frama_c_version') or '?'} / WP (Why3 "
@@ -117,7 +151,8 @@ def wp_assumptions(
         "under WP's Typed memory model (memory is accessed through its declared types; casts between "
         "incompatible pointer types are not modelled) and Frama-C's machine model "
         f"{details.get('machdep')} ({MACHINE_MODEL_FACTS})",
-        _library_scope(details.get("library_functions_with_generated_clauses") or []),
+        _assumed_contracts_scope(generated_clauses),
+        *assumed_property_statements(details["assumed_properties"], generated_clauses),
         "loop invariants, loop variants, assertions and helper-function contracts written in the editable sources "
         "are proof obligations (all proved), not assumptions",
         _non_vacuity_evidence(details.get("smoke_tests") or {}),
