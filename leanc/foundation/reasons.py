@@ -9,6 +9,7 @@ class Reason(str, Enum):
     VACUITY_UNCHECKED = "vacuity_unchecked"
     UNMODELLED_CALLEE = "unmodelled_callee"
     UNDECLARED_FUNCTION = "undeclared_function"
+    HARNESS_CONDITION_ASSIGNS = "harness_condition_assigns"
     FRAMA_C_MODEL_ONLY_PROOF = "frama_c_model_only_proof"
     SUSPECTED_NON_TERMINATION = "suspected_non_termination"
     INDUCTIVE_STEP_FAILED = "inductive_step_failed"
