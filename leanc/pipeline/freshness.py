@@ -8,6 +8,7 @@ from leanc.foundation.models import RunRecord, VerificationResult
 from leanc.foundation.status import Status, is_success
 from leanc.foundation.workspace import Workspace
 from leanc.specs.loader import load_spec, spec_hash
+from leanc.toolchain.context import snapshot_files
 
 STALE_SUCCESS_STATUS = Status.UNKNOWN
 UNREADABLE_FILE = "unreadable"
@@ -24,12 +25,14 @@ def changed_files(ws: Workspace, verified: VerificationResult, rels: Iterable[st
     return [rel for rel in rels if _current_hash(ws, rel) != verified.source_hashes.get(rel)]
 
 
-def _stale_spec(spec_path: str, verified_hash: str) -> list[str]:
+def _spec_drift_and_listed_files(spec_path: str, verified_hash: str) -> tuple[list[str], list[str]]:
     try:
         current = load_spec(spec_path)
     except LeanCError:
-        return [f"{spec_path} (spec unreadable)"]
-    return [f"{spec_path} (spec content)"] if spec_hash(current) != verified_hash else []
+        return [f"{spec_path} (spec unreadable)"], []
+    if spec_hash(current) != verified_hash:
+        return [f"{spec_path} (spec content)"], []
+    return [], snapshot_files(current)
 
 
 def stale_files(record: RunRecord) -> list[str]:
@@ -40,8 +43,10 @@ def stale_files(record: RunRecord) -> list[str]:
         ws = Workspace(record.project_root)
     except LeanCError:
         return sorted(vr.source_hashes)
-    stale = _stale_spec(record.spec_path, vr.spec_hash) if record.spec_path and vr.spec_hash else []
-    return stale + changed_files(ws, vr, vr.source_hashes)
+    drift, listed = [], []
+    if record.spec_path and vr.spec_hash:
+        drift, listed = _spec_drift_and_listed_files(record.spec_path, vr.spec_hash)
+    return drift + changed_files(ws, vr, dict.fromkeys([*vr.source_hashes, *listed]))
 
 
 def status_for_workspace(status: Status, stale: list[str]) -> Status:

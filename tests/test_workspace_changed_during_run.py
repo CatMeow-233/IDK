@@ -27,6 +27,8 @@ from leanc.reports.json_report import read_run_record
 SOURCE = "src/safe_array.c"
 HEADER = "include/safe_array.h"
 SPEC = "spec.yaml"
+ABSENT = "src/not_written_yet.c"
+LIST_AN_ABSENT_FILE = replace_text(SPEC, f"editable: [{SOURCE}]", f"editable: [{SOURCE}, {ABSENT}]")
 OFF_BY_ONE = replace_text(SOURCE, "idx >= len", "idx > len")
 
 
@@ -128,6 +130,31 @@ def test_run_json_carries_the_field_only_when_a_file_changed(capsys, monkeypatch
     _, data = run_json(capsys, "verify", approved_spec(project))
     recorded = json.loads((Path(data["run_dir"]) / "run.json").read_text())
     assert set(recorded) == set(RunRecord.model_fields) - {"changed_during_run"}
+
+
+def test_a_listed_file_that_appears_while_the_gates_run_withdraws_success(capsys, monkeypatch, project):
+    LIST_AN_ABSENT_FILE(project)
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, lambda root: (root / ABSENT).write_text("int added;\n")))
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    _assert_withdrawn(exit_status, data, [ABSENT])
+
+
+def test_report_is_stale_when_a_listed_file_appears_after_the_run(capsys, monkeypatch, project):
+    LIST_AN_ABSENT_FILE(project)
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, no_edit))
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    assert exit_status == 0 and _report(capsys, data["run_dir"], "json")[0] == 0
+    (project / ABSENT).write_text("int added;\n")
+    exit_status, shown = _report(capsys, data["run_dir"], "json")
+    assert exit_status == 20 and json.loads(shown)["stale_files"] == [ABSENT]
+
+
+def test_a_listed_symlink_that_no_gate_read_is_no_change(capsys, monkeypatch, project):
+    LIST_AN_ABSENT_FILE(project)
+    (project / ABSENT).symlink_to(project / SOURCE)
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, no_edit))
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    assert exit_status == 0 and "changed_during_run" not in data
 
 
 def _report(capsys, run_dir: str, output_format: str) -> tuple[int, str]:
