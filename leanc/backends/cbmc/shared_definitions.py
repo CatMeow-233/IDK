@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Any
@@ -8,10 +8,10 @@ from typing import Any
 from leanc.backends.cbmc.symbol_table import (
     CODE_TYPE_ID,
     CPROVER_PREFIX,
-    LOCAL_SCOPE_SEPARATOR,
     SOURCE_LOCATION_KEY,
     Symbol,
     SymbolTable,
+    source_place,
 )
 
 __all__ = ["UnitTable", "differing_definitions", "external_definitions"]
@@ -20,10 +20,13 @@ ID_KEY = "id"
 SUB_KEY = "sub"
 NAMED_SUB_KEY = "namedSub"
 IDENTIFIER_KEY = "identifier"
+TYPE_KEY = "type"
 INCOMPLETE_KEY = "incomplete"
 CONSTANT_KEY = "#constant"
 ARRAY_TYPE_ID = "array"
+COMPOUND_LITERAL_ID = "compound_literal"
 LOCATION_KEYS = frozenset({SOURCE_LOCATION_KEY, "#end_location"})
+PARAMETER_NAME_KEYS = frozenset({"#base_name", "#identifier"})
 ABSENT = "absent"
 
 
@@ -42,37 +45,60 @@ def _named(node: Any, key: str) -> Any:
     return named.get(key) if isinstance(named, Mapping) else None
 
 
-def _same_content(left: Any, right: Any, referenced: set[str]) -> bool:
-    pending = [(left, right)]
+def _first_mismatch(left: Any, right: Any, ignored: frozenset[str], referenced: set[str], place: str) -> str | None:
+    pending = [(left, right, place)]
     while pending:
-        here, there = pending.pop()
+        here, there, place = pending.pop()
         if isinstance(here, list) and isinstance(there, list) and len(here) == len(there):
-            pending.extend(zip(here, there))
+            pending.extend((*pair, place) for pair in zip(here, there))
         elif isinstance(here, Mapping) and isinstance(there, Mapping):
-            keys = here.keys() - LOCATION_KEYS
-            if keys != there.keys() - LOCATION_KEYS:
-                return False
+            place = source_place(_named(here, SOURCE_LOCATION_KEY)) or place
+            keys = [key for key in here if key not in ignored]
+            if set(keys) != there.keys() - ignored:
+                return place
             identifier = _named(here, IDENTIFIER_KEY)
             if here.get(ID_KEY) and isinstance(identifier, Mapping):
                 referenced.add(str(identifier.get(ID_KEY)))
-            pending.extend((here[key], there[key]) for key in keys)
+            pending.extend((here[key], there[key], place) for key in keys)
         elif here != there:
-            return False
-    return True
+            return place
+    return None
+
+
+def _symbol_mismatch(here: Symbol, there: Symbol, referenced: set[str]) -> str | None:
+    if here.file_local != there.file_local:
+        return here.where()
+    return _first_mismatch(here.type_node, there.type_node, LOCATION_KEYS, referenced, here.where()) or _first_mismatch(
+        here.value_node, there.value_node, LOCATION_KEYS | PARAMETER_NAME_KEYS, referenced, here.where()
+    )
 
 
 def _incomplete_type(symbol: Symbol) -> bool:
     return symbol.is_type and _named(symbol.type_node, INCOMPLETE_KEY) is not None
 
 
-def _writable_object_of_one_file(symbol: Symbol, table: SymbolTable) -> bool:
-    owner = table.get(symbol.name.split(LOCAL_SCOPE_SEPARATOR, 1)[0])
-    if not symbol.static_lifetime or (owner is not None and not owner.file_local):
-        return False
-    held = symbol.type_node
-    while isinstance(held, Mapping) and held.get(ID_KEY) == ARRAY_TYPE_ID and held.get(SUB_KEY):
+def _constant(held: Any) -> bool:
+    while isinstance(held, Mapping) and held.get(ID_KEY) == ARRAY_TYPE_ID and held.get(SUB_KEY) and _named(held, CONSTANT_KEY) is None:
         held = held[SUB_KEY][0]
-    return _named(held, CONSTANT_KEY) is None
+    return _named(held, CONSTANT_KEY) is not None
+
+
+def _literal_types(value: Any) -> Iterator[Any]:
+    pending = [value]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, list):
+            pending.extend(node)
+        elif isinstance(node, Mapping):
+            if node.get(ID_KEY) == COMPOUND_LITERAL_ID:
+                yield _named(node, TYPE_KEY)
+            pending.extend(node.values())
+
+
+def _writable_object_of_one_file(symbol: Symbol) -> bool:
+    if not symbol.static_lifetime or symbol.has_external_name:
+        return False
+    return not all(map(_constant, (symbol.type_node, *_literal_types(symbol.value_node))))
 
 
 def _shown(name: str, left: UnitTable, right: UnitTable) -> str:
@@ -91,22 +117,22 @@ def _first_difference(root: str, left: UnitTable, right: UnitTable, reached: set
             continue
         followed.add(name)
         if here is None or there is None:
-            return name
+            return f"it uses {_shown(name, left, right)}"
         if name != root and here.has_external_name and there.has_external_name:
             continue
         reached.add(name)
         if _incomplete_type(here) or _incomplete_type(there):
             continue
         referenced: set[str] = set()
-        contents = [[symbol.file_local, symbol.type_node, symbol.value_node] for symbol in (here, there)]
-        if not _same_content(*contents, referenced):
-            return name
-        pending.extend(referenced)
+        place = _symbol_mismatch(here, there, referenced)
+        if place is not None:
+            return f"{'' if name == root else f'it uses {_shown(name, left, right)}, which '}differs at {place}"
+        pending.extend(sorted(referenced))
     return None
 
 
 def _ways_to_own_copies(table: SymbolTable, reached: set[str]) -> set[str]:
-    ways = {name for name in reached if _writable_object_of_one_file(table[name], table)}
+    ways = {name for name in reached if _writable_object_of_one_file(table[name])}
     pending = list(ways)
     while pending:
         used = pending.pop()
@@ -128,11 +154,10 @@ def _pair_differences(left: UnitTable, right: UnitTable, names: Iterable[str]) -
     found: list[str] = []
     reached: set[str] = set()
     for name in sorted(names):
-        through = _first_difference(name, left, right, reached)
-        if through is not None:
-            reason = "" if through == name else f": it uses {_shown(through, left, right)}, which differs"
-            found.append(_shown(name, left, right) + reason)
-    ways = _ways_to_own_copies(left.symbols, reached)
+        difference = _first_difference(name, left, right, reached)
+        if difference is not None:
+            found.append(f"{_shown(name, left, right)}: {difference}")
+    ways = set() if found else _ways_to_own_copies(left.symbols, reached)
     for unit in (left, right) if ways else ():
         use = _outside_use(unit, reached, ways)
         if use is not None:

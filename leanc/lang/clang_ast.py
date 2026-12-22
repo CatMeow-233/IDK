@@ -41,6 +41,7 @@ FUNCTION_DECL = "FunctionDecl"
 VAR_DECL = "VarDecl"
 DECLARATION_KINDS = frozenset({FUNCTION_DECL, VAR_DECL})
 REFERENCE_KIND = "DeclRefExpr"
+COMPOUND_LITERAL_KIND = "CompoundLiteralExpr"
 ASM_LABEL_KIND = "AsmLabelAttr"
 STATIC_STORAGE = "static"
 EXTERN_STORAGE = "extern"
@@ -52,7 +53,9 @@ QUALIFIED_TYPE_KEYS = ("desugaredQualType", "qualType")
 CALL_OPEN = b"("
 HORIZONTAL_SPACE = b" \t"
 NAME_ENCODING = "utf-8"
-CONSTANT_OBJECT_TYPE_RE = re.compile(r"const [^*()]*$|.*\*const(\[[0-9]*\])*$")
+CONSTANT_OBJECT_TYPE_RE = re.compile(
+    r"const ([^*()]|\(unnamed [^()]*\))*$|.*\*const(\[[0-9]*\])*$|[^()]*(\(\*)*\(\*const(\[[0-9]*\])*\)"
+)
 
 
 class ClangAstError(ValueError):
@@ -111,7 +114,8 @@ class _Located:
 @dataclass
 class _Scope:
     origin: CodeOrigin = CodeOrigin.OTHER
-    protected_body_of: str | None = None
+    protected_definition: str | None = None
+    protected_object: str | None = None
 
 
 @dataclass
@@ -282,8 +286,12 @@ class _FactsWalker:
     def note_block_object(self, node: dict, scope: _Scope | None) -> None:
         self.block_objects.add(node.get(ID_KEY))
         keeps_state = node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE and not _constant_object(node)
-        if keeps_state and scope is not None and scope.protected_body_of is not None:
-            self.collected.writable.add(scope.protected_body_of)
+        if keeps_state and scope is not None and scope.protected_definition is not None:
+            self.collected.writable.add(scope.protected_definition)
+
+    def note_compound_literal(self, node: dict, scope: _Scope) -> None:
+        if scope.protected_object is not None and not _constant_object(node):
+            self.collected.writable.add(scope.protected_object)
 
     def note_file_scope(self, node: dict, scope: _Scope) -> None:
         name = _text(node, NAME_KEY)
@@ -293,10 +301,12 @@ class _FactsWalker:
             self.collected.file_local.add(name)
         if scope.origin is CodeOrigin.OTHER:
             self.collected.editable_file_scope.add(name)
-        if node.get(KIND_KEY) == VAR_DECL and not _constant_object(node):
+        is_object = node.get(KIND_KEY) == VAR_DECL
+        if is_object and not _constant_object(node):
             self.collected.writable.add(name)
-        if scope.origin is CodeOrigin.PROTECTED_HEADER and _has_child(node, BODY_KIND):
-            scope.protected_body_of = name
+        if scope.origin is CodeOrigin.PROTECTED_HEADER and (is_object or _has_child(node, BODY_KIND)):
+            scope.protected_definition = name
+            scope.protected_object = name if is_object else None
             if node.get(INLINE_KEY) is True:
                 self.collected.protected_inline.add(name)
 
@@ -337,6 +347,8 @@ class _FactsWalker:
                 begin = decoded
         if node.get(KIND_KEY) == REFERENCE_KIND and begin is not None:
             self.reference(node, begin, scope)
+        elif node.get(KIND_KEY) == COMPOUND_LITERAL_KIND and scope is not None:
+            self.note_compound_literal(node, scope)
 
     def reference(self, node: dict, begin: _Located, scope: _Scope | None) -> None:
         target = _object(node.get(REFERENCED_DECL_KEY), "referencedDecl")
@@ -347,8 +359,8 @@ class _FactsWalker:
         if not name:
             raise ClangAstError("a reference to a function or variable has no name")
         self.collected.references.setdefault(name, []).append(self.classify_reference(name, kind, begin, scope))
-        if scope is not None and scope.protected_body_of is not None and target.get(ID_KEY, name) not in self.block_objects:
-            self.collected.protected_uses.setdefault(scope.protected_body_of, set()).add(name)
+        if scope is not None and scope.protected_definition is not None and target.get(ID_KEY, name) not in self.block_objects:
+            self.collected.protected_uses.setdefault(scope.protected_definition, set()).add(name)
 
     def classify_reference(self, name: str, kind: str, begin: _Located, scope: _Scope | None) -> Reference:
         enclosing = scope.origin if scope is not None else CodeOrigin.OTHER
