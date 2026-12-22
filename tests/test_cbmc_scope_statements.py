@@ -5,6 +5,7 @@ from record_layout_support import HARNESS, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import INPUT_BOUND_LABEL, harness_assumptions_statement
+from leanc.backends.cbmc.static_state import static_state_statement
 from leanc.foundation.status import Outcome
 from leanc.specs.model import InputBound
 from leanc.toolchain.context import BackendContext
@@ -13,6 +14,18 @@ BOUND_LINE = "    LEANC_ASSUME(count <= 4);\n"
 HARNESS_FILE = "harness/w_harness.c"
 OLD_STYLE_HELPER = "static void old_style(value) int value;\n{\n    LEANC_ASSUME(value > 0);\n}\n"
 MAIN = "int main(void)\n"
+STATIC_STATE_START = "the editable sources define non-const objects with static storage duration"
+CONSTANT_OBJECTS = (
+    "typedef const unsigned w_weight;\nstatic const unsigned w_scale = 1;\nstatic const unsigned w_table[2][2] = {{0, 0}, {0, 0}};\n"
+    "static w_weight w_typed[2] = {0, 0};\nstatic const char *const w_name = \"w\";\nextern int w_elsewhere;\n"
+)
+CONSTANTS_READ = "    unsigned total = w_scale - 1u + w_table[1][0] + w_typed[1] + (w_name[0] == 'x');\n"
+STATE_OBJECTS = "static unsigned w_calls;\nstatic const char *w_last = \"w\";\nunsigned w_seen[2];\n"
+STATE_USED = (
+    "    static unsigned w_local;\n    w_calls = w_calls + 1u;\n    w_last = \"x\";\n    w_seen[0] = w_calls;\n    w_local = 1u;\n"
+    "    unsigned total = (w_last[0] == 'w') + w_local - 1u;\n"
+)
+TOTAL_LINE = "    unsigned total = 0;\n"
 
 
 def _project(tmp_path, harness: str = HARNESS, source: str = tally_source("")) -> BackendContext:
@@ -54,3 +67,22 @@ def test_an_assumption_that_cannot_be_classified_is_not_reported_as_an_empty_lis
     assert f"harness assumptions of {HARNESS_FILE}: not listed" in statement
     assert "neither a recognised function body" in statement
     assert result.details["harness_assumptions"]["unclassified"]
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_writable_static_objects_of_the_editable_file_are_named(tmp_path):
+    result = run_cbmc(_project(tmp_path, source=tally_source(STATE_OBJECTS).replace(TOTAL_LINE, STATE_USED)))
+    assert result.outcome is Outcome.PASS, result.summary
+    objects = ["w_calls (src/w.c:2)", "w_last (src/w.c:3)", "w_local (src/w.c:9)", "w_seen (src/w.c:4)"]
+    assert result.details["static_state"] == objects
+    (statement,) = _statements(result, STATIC_STATE_START)
+    assert statement == static_state_statement(objects)
+    assert "covers only the call sequences the harness makes, starting from the initial values" in statement
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_constant_and_harness_objects_are_no_editable_state(tmp_path):
+    harness = HARNESS.replace(MAIN, "static unsigned harness_calls;\n" + MAIN).replace(BOUND_LINE, BOUND_LINE + "    harness_calls++;\n")
+    result = run_cbmc(_project(tmp_path, harness, tally_source(CONSTANT_OBJECTS).replace(TOTAL_LINE, CONSTANTS_READ)))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["static_state"] == [] and not _statements(result, STATIC_STATE_START)

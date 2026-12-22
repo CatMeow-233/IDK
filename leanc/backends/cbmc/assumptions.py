@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 from leanc.backends.cbmc.bodiless import UNMODELLED_CONSEQUENCE
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation
+from leanc.backends.cbmc.static_state import static_state_statement
 from leanc.specs.model import InputBound
 from leanc.toolchain.context import BackendContext
 
@@ -122,6 +123,7 @@ def scope_assumptions(
     compile_options: CompileFlagTranslation | None = None,
     unapplied_flags: list[str] | None = None,
     harness_assumptions: dict[str, list[str]] | None = None,
+    static_state: list[str] | None = None,
 ) -> list[str]:
     verification = ctx.spec.verification
     statements = [
@@ -137,6 +139,8 @@ def scope_assumptions(
     if harness_assumptions is not None:
         statements.append(_listed_assumptions_statement(verification.harness, harness_assumptions))
     statements += [f"{INPUT_BOUND_LABEL}: {_bound_text(bound)}" for bound in verification.input_bounds]
+    if static_state:
+        statements.append(static_state_statement(static_state))
     statements += _model_statements(ctx)
     if platform:
         statements.append(f"C semantics as modelled by CBMC for {platform}")

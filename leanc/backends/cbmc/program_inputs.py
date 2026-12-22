@@ -13,7 +13,9 @@ from leanc.backends.cbmc.preprocess import (
     prefixed_literal_problem, preprocess_argv, without_banner,
 )
 from leanc.backends.cbmc.silent_words import silent_word_problem
-from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
+from leanc.backends.cbmc.symbol_table import (
+    CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, SymbolTable, cprover_declarations, parse_symbol_table,
+)
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, reach_sites, vacuity_divergence
 from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
@@ -30,6 +32,7 @@ __all__ = [
     "ProgramInputs",
     "checked_unit_path",
     "cprover_declaration_problem",
+    "declared_symbols",
     "prepare_inputs",
     "preprocessed_harness",
 ]
@@ -286,9 +289,9 @@ def _declaration_problem(declared: list[str]) -> ToolProblem:
     )
 
 
-def cprover_declaration_problem(
+def declared_symbols(
     ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
-) -> ToolProblem | None:
+) -> SymbolTable | ToolProblem:
     cbmc = ctx.tools.cbmc
     if not cbmc:
         raise ValueError("cbmc is not available (ctx.tools.cbmc is None)")
@@ -302,5 +305,9 @@ def cprover_declaration_problem(
     table = parse_symbol_table(proc.stdout)
     if isinstance(table, str):
         return ToolProblem(Outcome.ERROR, f"{what}: {table}")
+    return table
+
+
+def cprover_declaration_problem(table: SymbolTable) -> ToolProblem | None:
     declared = cprover_declarations(table)
     return _declaration_problem(declared) if declared else None

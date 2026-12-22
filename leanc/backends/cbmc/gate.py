@@ -19,13 +19,14 @@ from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import harness_definition_problem
 from leanc.backends.cbmc.implicit_int import check_implicit_int
-from leanc.backends.cbmc.program_inputs import cprover_declaration_problem, prepare_inputs
+from leanc.backends.cbmc.program_inputs import cprover_declaration_problem, declared_symbols, prepare_inputs
 from leanc.backends.cbmc.properties import (
     PropertyTally,
     count_listed_harness_assertions,
     tally_properties,
 )
 from leanc.backends.cbmc.record_layouts import check_record_layouts
+from leanc.backends.cbmc.static_state import editable_static_objects
 from leanc.backends.cbmc.vacuity_stage import check_vacuity, vacuity_run_wanted
 from leanc.foundation.models import Diagnostic, Location, StageResult
 from leanc.foundation.status import Outcome
@@ -142,9 +143,11 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)
-    declared = cprover_declaration_problem(ctx, gate.limits, inputs, gate.invocations)
+    symbols = declared_symbols(ctx, gate.limits, inputs, gate.invocations)
+    declared = symbols if isinstance(symbols, ToolProblem) else cprover_declaration_problem(symbols)
     if declared is not None:
         return gate.stopped(declared)
+    gate.details["static_state"] = editable_static_objects(symbols, ctx.spec.sources.editable)
     layouts = check_record_layouts(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(layouts, ToolProblem):
         gate.hold_problem(LAYOUT_AGREEMENT, layouts)

@@ -70,6 +70,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
         "harness_assumptions": None,
+        "static_state": [],
         "cbmc_warnings": [],
         "notes": [],
         "assumptions": [],
@@ -136,6 +137,7 @@ class CbmcGate:
             compile_options=self.compile_options,
             unapplied_flags=unapplied,
             harness_assumptions=self.details["harness_assumptions"],
+            static_state=self.details["static_state"],
         )
         return StageResult(
             stage=STAGE,

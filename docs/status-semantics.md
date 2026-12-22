@@ -75,6 +75,15 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   原因代碼 `inductive_step_failed` / `suspected_non_termination` / `unwind_insufficient` / `unmodelled_callee` / `property_unproved`，
   永遠不是反例。
 
+## `VERIFIED_BOUNDED` 不涵蓋的事
+
+`cbmc` 階段的 `details.assumptions`（以及 `verification.json` 的 `assumptions`）逐條說明，不影響判定：
+
+* **harness 的假設**：從 verify 執行讀取的前處理文字列出每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界；
+  `verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
+* **可編輯程式碼的靜態狀態**：可編輯原始檔定義非 const、靜態儲存期的物件時（`details.static_state`），逐一列出名稱與位置。這些物件在呼叫之間保留值，
+  而結果只涵蓋 harness 所做的呼叫順序，從它們的初始值開始。
+
 ## `VERIFIED_INDUCTIVE` 的範圍
 
 `verification.json` 的 `assumptions` 逐條列出範圍（`inductive` 階段的 `details.assumptions` 與 `details.scope`），報告與
