@@ -66,6 +66,8 @@ UNOPTIMISED_IR_FLAGS = (
     "-o",
     STANDARD_OUTPUT,
 )
+INCOMPLETE_TYPE = "leanc_gcc_float_type"
+GCC_FLOAT_TYPES = f"typedef struct {INCOMPLETE_TYPE} _Float32, _Float64, _Float32x, _Float64x, _Float128;\n"
 IR_START = "; ModuleID = "
 _IR_FILE_NAME_RE = re.compile(r"^(?:; ModuleID = |source_filename = ).*$", re.MULTILINE)
 _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE = re.compile(
@@ -145,8 +147,8 @@ def snapshot_file(ctx: BackendContext) -> Callable[[str], str | None]:
     return _SnapshotFiles(os.path.abspath(ctx.snapshot_dir), os.path.realpath(ctx.snapshot_dir))
 
 
-def _without_gcc_only_attributes(text: str) -> str:
-    return _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE.sub(lambda found: found[1] or "", text)
+def _compilable_by_clang(gcc_text: str) -> str:
+    return GCC_FLOAT_TYPES + _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE.sub(lambda found: found[1] or "", gcc_text)
 
 
 def _unoptimised_ir(limits: Limits, run: ClangRun, label: str, argv: list[str]) -> str | None:
@@ -160,11 +162,13 @@ def _compiles_to_the_same_ir(limits: Limits, unit: ComparedUnit, run: ClangRun) 
     *view, preprocess_only, source = unit.view_argv
     if preprocess_only != PREPROCESS_ONLY:
         raise ValueError(f"not a preprocessing command line: {unit.view_argv}")
+    if INCOMPLETE_TYPE in unit.checked_text:
+        return False
     compiled = _unoptimised_ir(limits, run, f"clang IR of {source}", [*view, *UNOPTIMISED_IR_FLAGS, source])
     if compiled is None:
         return False
     unit.ir_input.parent.mkdir(parents=True, exist_ok=True)
-    unit.ir_input.write_text(_without_gcc_only_attributes(unit.checked_text), encoding="utf-8")
+    unit.ir_input.write_text(_compilable_by_clang(unit.checked_text), encoding="utf-8")
     argv = [*view, *UNOPTIMISED_IR_FLAGS, *PREPROCESSED_INPUT, str(unit.ir_input)]
     return _unoptimised_ir(limits, run, f"clang IR of the CBMC text of {source}", argv) == compiled
 

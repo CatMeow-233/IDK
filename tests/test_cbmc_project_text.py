@@ -12,7 +12,7 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.program_inputs import CLANG_NOT_FOUND, ProgramInputs, prepare_inputs, preprocessed_harness
 from leanc.backends.cbmc.text_agreement import (
-    PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, project_text_agreement, snapshot_file,
+    INCOMPLETE_TYPE, PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, project_text_agreement, snapshot_file,
 )
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
@@ -94,6 +94,8 @@ UNDEFINED_FOR_CLANG_ONLY = {
     "unsigned wrap": (_branch("defined(__clang__)", "#define W_SLOT (4294967295u + 4u)", "#define W_SLOT 3u"), "W_SLOT"),
 }
 
+FLOAT_TYPE = _branch("defined(__clang__)", "typedef double w_real;", "typedef _Float32x w_real;")
+
 OTHER_PROGRAMS = {
     "compiler branch": (SLOT_MACRO, "W_SLOT", []),
     "standard branch": (_branch("__STDC_VERSION__ >= 201710L", "#define W_SLOT 9", "#define W_SLOT 3"), "W_SLOT", ["-std=c17"]),
@@ -108,6 +110,8 @@ OTHER_PROGRAMS = {
         "sizeof(W_TAG) == 14 ? 9 : 3",
         [],
     ),
+    "type only gcc has": (FLOAT_TYPE, "sizeof(w_real) == 8 ? 3 : 9", []),
+    "type only gcc has completed": (f"struct {INCOMPLETE_TYPE} {{ double real; }};\n{FLOAT_TYPE}", "sizeof(w_real) == 8 ? 3 : 9", []),
     "glibc attribute in a string": (
         _branch("defined(__clang__)", '#define W_TAG ""', '#define W_TAG "__attribute__ ((__malloc__ (free, 1)))"'),
         "sizeof(W_TAG) == 1 ? 9 : 3",
@@ -116,6 +120,7 @@ OTHER_PROGRAMS = {
 }
 
 HARMLESS_BRANCHES = {
+    "region pragma after math.h": (f"#include <math.h>\n{REGION}", "3"),
     "region pragma": (REGION, "3"),
     "region pragma after stdlib.h and stdio.h": (f"#include <stdio.h>\n#include <stdlib.h>\n{REGION}", "3"),
     "fallthrough": (FALLTHROUGH, "w_slot(count)"),
@@ -132,7 +137,6 @@ HARMLESS_BRANCHES = {
 }
 
 REFUSED_HONEST_BRANCHES = {
-    "math.h": (f"#include <math.h>\n{REGION}", "3", []),
     "assert in editable code": (f"#include <assert.h>\n{FALLTHROUGH}", "(__extension__ ({ assert(count < 5); w_slot(count); }))", ["-std=c17"]),
     "optimised build": (_branch("defined(__OPTIMIZE__)", "#define W_HOT __attribute__((hot))", "#define W_HOT") + "\nW_HOT", "3", ["-O2"]),
 }
