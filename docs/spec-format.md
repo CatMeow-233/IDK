@@ -35,7 +35,7 @@ sources:
 compile:
   compiler: clang
   flags: [-Wall, -Wextra, -Wpedantic]
-  defines: []                       # 例如 ["WIDTH=8"]；有 cbmc 關卡時只能含字母、數字、_ @ % + = : , . / - ~ 與空白（不能寫 (4 * 2)）
+  defines: []                       # 例如 ["WIDTH=8"]；cbmc 關卡（與 spec review 讀取 harness 時）只接受字母、數字、_ @ % + = : , . / - ~ 與空格，不能寫 (4 * 2)
   warnings_policy: report           # report | block（block：有 warning 即 COMPILE_ERROR）
   timeout_s: 60
 
