@@ -84,6 +84,25 @@ SWAP_RECURSOR_RULES = textwrap.dedent(
       return 0
     """
 )
+TWO_SPEC = "namespace T\ndef same : Prop := 2 = 2\nend T\n"
+TWO_PROOFS = "import Spec\ndef T.P.two : Nat := 2\ntheorem T.P.same_proof : T.same := (rfl : T.P.two = 2)\n"
+TWO = [{"name": "same", "statement": "T.same", "proof": "T.P.same_proof"}]
+PROOF_DEFINITION = "T.P.two"
+FLAG_DEFINITION_PARTIAL = textwrap.dedent(
+    """\
+    import Lean
+    open Lean
+
+    def main (args : List String) : IO UInt32 := do
+      let [src, dst, modName, definition] := args | return 2
+      let (mod, _) ← readModuleData src
+      let constants := mod.constants.map fun ci => match ci with
+        | .defnInfo v => if v.name == definition.toName then .defnInfo { v with safety := .partial } else ci
+        | _ => ci
+      saveModuleData dst modName.toName { mod with constants }
+      return 0
+    """
+)
 
 
 @pytest.fixture
@@ -104,6 +123,11 @@ def _swap_in_proofs(monkeypatch, work: Path, flagged: str) -> None:
 def _swap_in_spec(proofs, spec_out: Path, work: Path) -> None:
     olean = spec_out / module_olean_path(SPEC_MODULE)
     forge_olean(olean, work / "forge", SWAP_RECURSOR_RULES, SPEC_MODULE, SPEC_RECURSOR, FLAGGED)
+
+
+def _flag_partial_in_proofs(proofs, spec_out: Path, work: Path) -> None:
+    olean = module_olean(proofs, PROOF_MODULE)
+    forge_olean(olean, work / "forge", FLAG_DEFINITION_PARTIAL, PROOF_MODULE, PROOF_DEFINITION)
 
 
 def _never_gate(tmp_path: Path):
@@ -139,6 +163,15 @@ def test_the_untouched_module_does_not_prove_the_false_statement(tmp_path, needs
     res = _never_gate(tmp_path)
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     assert "the kernel rejected the proof" in unproved(res)["never"]
+
+
+def test_a_proof_through_a_definition_flagged_partial_behind_the_replay_is_not_proved(tmp_path, needs_lean, monkeypatch):
+    tamper(monkeypatch, tmp_path, after_replay=_flag_partial_in_proofs)
+    root, spec = project(tmp_path, TWO_PROOFS, spec_lean=TWO_SPEC, theorems=TWO)
+    res, _ = gate(root, spec)
+    assert res.details["replay"]["modules"] == {PROOF_MODULE: "ok"}
+    assert res.outcome is Outcome.INCONCLUSIVE, res.summary
+    assert f"no kernel replay checks them): ['{PROOF_DEFINITION}']" in unproved(res)["same"]
 
 
 def test_a_statement_through_an_unsafe_recursor_is_a_spec_error(tmp_path, needs_lean, monkeypatch):
