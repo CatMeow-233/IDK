@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 from record_layout_support import HARNESS, layout_project, tally_source
 
@@ -9,6 +11,7 @@ from leanc.backends.cbmc.static_state import static_state_statement
 from leanc.foundation.status import Outcome
 from leanc.specs.model import InputBound
 from leanc.toolchain.context import BackendContext
+from leanc.toolchain.environment import toolchain
 
 BOUND_LINE = "    LEANC_ASSUME(count <= 4);\n"
 HARNESS_FILE = "harness/w_harness.c"
@@ -26,6 +29,11 @@ STATE_USED = (
     "    unsigned total = (w_last[0] == 'w') + w_local - 1u;\n"
 )
 TOTAL_LINE = "    unsigned total = 0;\n"
+MISALIGNED_READ = "    unsigned char bytes[8] = {0};\n    unsigned total = (unsigned)*(const int *)(bytes + 1);\n"
+UNINITIALISED_READ = "    unsigned total;\n    if (count > 4) {\n        total = 1;\n    }\n    total = total == 3u ? 0u : 0u;\n"
+NATIVE_MAIN = "int main(void) { unsigned char table[4] = {0}; return (int)w_tally(table, 0); }\n"
+SANITIZED_BUILD = ("-g", "-fsanitize=address,undefined,leak", "-fno-sanitize-recover=all")
+MISALIGNED_REPORT = "load of misaligned address"
 
 
 def _project(tmp_path, harness: str = HARNESS, source: str = tally_source("")) -> BackendContext:
@@ -86,3 +94,30 @@ def test_constant_and_harness_objects_are_no_editable_state(tmp_path):
     result = run_cbmc(_project(tmp_path, harness, tally_source(CONSTANT_OBJECTS).replace(TOTAL_LINE, CONSTANTS_READ)))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["static_state"] == [] and not _statements(result, STATIC_STATE_START)
+
+
+def _sanitized_run(ctx: BackendContext) -> subprocess.CompletedProcess[str]:
+    root = ctx.project_root
+    (root / "native.c").write_text('#include "w.h"\n' + NATIVE_MAIN)
+    program = root / "native"
+    argv = [str(toolchain().clang), *SANITIZED_BUILD, "-Iinclude", "src/w.c", "native.c", "-o", str(program)]
+    subprocess.run(argv, cwd=root, check=True, capture_output=True)
+    return subprocess.run([str(program)], cwd=root, check=False, capture_output=True, text=True)
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_open_gap_a_misaligned_int_read_passes_although_ubsan_reports_it(tmp_path):
+    ctx = _project(tmp_path, source=tally_source("").replace(TOTAL_LINE, MISALIGNED_READ))
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    native = _sanitized_run(ctx)
+    assert native.returncode != 0 and MISALIGNED_REPORT in native.stderr
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_open_gap_a_read_of_an_uninitialised_object_passes_in_cbmc_and_under_the_sanitizers(tmp_path):
+    ctx = _project(tmp_path, source=tally_source("").replace(TOTAL_LINE, UNINITIALISED_READ))
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    native = _sanitized_run(ctx)
+    assert (native.returncode, native.stderr) == (0, "")

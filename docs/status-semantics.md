@@ -77,12 +77,16 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 ## `VERIFIED_BOUNDED` 不涵蓋的事
 
-`cbmc` 階段的 `details.assumptions`（以及 `verification.json` 的 `assumptions`）逐條說明，不影響判定：
+報告以 `assumptions`（前兩項）與 `limitations`（後兩項）說明以下各點；它們不影響判定：
 
 * **harness 的假設**：從 verify 執行讀取的前處理文字列出每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界；
   `verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
 * **可編輯程式碼的靜態狀態**：可編輯原始檔定義非 const、靜態儲存期的物件時（`details.static_state`），逐一列出名稱與位置。這些物件在呼叫之間保留值，
   而結果只涵蓋 harness 所做的呼叫順序，從它們的初始值開始。
+* **未對齊的存取（未偵測）**：`cbmc` 與 `inductive` 關卡沒有對齊檢查。經由沒有對齊其型別的指標存取（`*(const int *)(buf + 1)`）是未定義行為，
+  只有 UBSan 會回報，而且只在測試執行到的輸入上。需要對齊的向量載入目前會被拒絕，但只是記錄佈局比對的副作用。
+* **讀取未初始化的記憶體（未偵測）**：CBMC 給這種值一個任意值，讀取本身不回報（只有依賴該值的檢查會失敗）；ASan、UBSan、LSan 不偵測它
+  （沒有使用 MemorySanitizer）；`wp` 也不檢查。靜態分析器只找得到其中一部分。
 
 ## `VERIFIED_INDUCTIVE` 的範圍
 
