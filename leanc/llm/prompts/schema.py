@@ -35,7 +35,8 @@ SCHEMA_RULES: tuple[str, ...] = (
     "Harness: a C file with main() that #includes \"leanc.h\" and the interface header, obtains inputs from "
     "nondet_*() functions, constrains them ONLY by the stated preconditions with LEANC_ASSUME(cond), calls the "
     "target, checks postconditions with assert(), and has at least one LEANC_REACH(\"label\") probe after the call "
-    "(ideally one per branch) so a vacuous harness is detected.",
+    "(ideally one per branch) so a vacuous harness is detected. Every assert() must be on a line some execution "
+    "reaches (otherwise UNKNOWN); write assert(0) only where a line is meant to be unreachable.",
     "Test driver: a C file with main(int argc, char **argv) that runs the case named argv[1] and returns 0 on success.",
     "Unknown keys are rejected anywhere in the spec.",
 )

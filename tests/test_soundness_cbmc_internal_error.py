@@ -28,6 +28,7 @@ INVARIANT_REPORT = "\n".join(
 )
 ABORT = "kill -ABRT $$"
 MARKER = "Invariant check failed"
+FIRST_ASSERTION = "assertion rc == ARR_OK"
 PASSING_PAYLOAD = "arr_get_ok.verify.json"
 VACUITY_PAYLOAD = "arr_get_ok.vacuity.json"
 
@@ -42,11 +43,12 @@ def _run(tmp_path, script: str):
     return run_cbmc(ctx)
 
 
-def _passing_payload_with_marker_description() -> list[dict]:
-    messages = fixture_messages(PASSING_PAYLOAD)
+def _with_marker_in_the_first_assertion(payload: str) -> list[dict]:
+    messages = fixture_messages(payload)
     for message in messages:
-        for result in message.get("result", [])[:1]:
-            result["description"] = f"{MARKER}: harness text quoting a CBMC message"
+        for result in message.get("result", message.get("goals", [])):
+            if result["description"] == FIRST_ASSERTION:
+                result["description"] = f"{MARKER}: harness text quoting a CBMC message"
     return messages
 
 
@@ -81,8 +83,9 @@ def test_mutation_sigabrt_without_invariant_report_keeps_memory_hint(tmp_path):
 
 def test_marker_in_a_property_description_keeps_the_pass(tmp_path, silent_gcc):
     ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get")
-    verify = _passing_payload_with_marker_description()
-    _fake_tools(ctx, cbmc=replaying_cbmc(tmp_path / "fake", verify, fixture_messages(VACUITY_PAYLOAD)))
+    payloads = [_with_marker_in_the_first_assertion(payload) for payload in (PASSING_PAYLOAD, VACUITY_PAYLOAD)]
+    assert all(MARKER in json.dumps(payload) for payload in payloads)
+    _fake_tools(ctx, cbmc=replaying_cbmc(tmp_path / "fake", *payloads))
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.PASS, res.summary
 

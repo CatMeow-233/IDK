@@ -40,6 +40,9 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   所有 assert 都「成立」但沒有意義。Lean C 以 `-DLEANC_VACUITY_CHECK` 重跑，`LEANC_REACH` 探針
   變成 `__CPROVER_assert(0, ...)`，並以一次 `cbmc --cover assertion` 求出每個探針是否有執行會到達；沒有 = 不可達 = vacuous。
   求解器中途放棄（例如記憶體不足）而仍有探針未到達時為 `TOOL_ERROR`。
+  同一次執行也檢查 harness 的每個斷言（受保護標頭檔中由 harness 呼叫的函式也算）：沒有任何執行到達的斷言永遠「成立」，
+  因此是 vacuous（`UNKNOWN`）；條件為常數假的斷言（`assert(0)` 等）表示該行本來就不該到達，不受此限。
+  「到達」只表示至少一次執行走到該行；蘊含式斷言的前提從不成立時不會被發現。
   每個可編輯原始檔與 harness 在有無 `-DLEANC_VACUITY_CHECK` 時的前處理結果，除探針展開外必須相同，
   否則為 `TOOL_ERROR`（vacuity 執行看到的會是另一個程式）。前處理在任何 CBMC 執行之前各做一次
   （`SOURCE_DATE_EPOCH` 為執行開始時讀取的一次時鐘值），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。

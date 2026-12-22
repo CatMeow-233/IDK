@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import posixpath
-import re
 from collections.abc import Iterable, Mapping, Sequence
 
-from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, CPROVER_PREFIX, Symbol, SymbolTable
+from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, CPROVER_PREFIX, LINK_RENAME_RE, Symbol, SymbolTable
 from leanc.backends.inductive.harness_calls import ENTRY_POINT, ReturnKind
 
 __all__ = [
@@ -24,12 +23,10 @@ __all__ = [
 VOID_TYPE_ID = "empty"
 POINTEE_OBJECT_SUFFIX = "$object"
 RESERVED_PREFIX = "leanc_"
-LINK_RENAME_RE = re.compile(r"^(?P<base>.+)\$link\d+$")
 RENAME_REMEDY = (
     "a name the harness translation unit defines, its headers included, must not be defined again by the editable "
     "sources, not even as a static: rename the editable one"
 )
-
 
 CBMC_ARCHITECTURE_FACTS = (
     "NULL_is_zero",
