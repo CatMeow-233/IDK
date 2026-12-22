@@ -6,9 +6,11 @@ from record_layout_support import (
     Shape,
     clang_index_is_outside_the_window,
     declarations_forging_a_list_entry,
+    held_layout_problem,
     layout_refusal,
     without_the_layout_step,
     without_the_target_check,
+    without_the_text_comparison,
 )
 
 from leanc.backends.cbmc import run_cbmc
@@ -45,6 +47,19 @@ TYPE_SIZES_NO_RECORD_CARRIES = {
 }
 
 
+@pytest.fixture
+def layout_step_alone(monkeypatch):
+    without_the_text_comparison(monkeypatch)
+
+
+@pytest.mark.parametrize("name", OTHER_TARGETS)
+def test_a_unit_for_another_target_is_not_verified_whether_or_not_clang_finds_its_library_headers(tmp_path, needs_layout_tools, name):
+    res = run_cbmc(OTHER_TARGETS[name].project(tmp_path))
+    assert res.outcome in (Outcome.ERROR, Outcome.INCONCLUSIVE), res.summary
+    held_layout_problem(res, ANOTHER_TARGET)
+
+
+@pytest.mark.usefixtures("layout_step_alone")
 @pytest.mark.parametrize("name", OTHER_TARGETS)
 def test_a_unit_compiled_for_another_target_than_cbmc_models_is_refused(tmp_path, needs_layout_tools, name):
     shape = OTHER_TARGETS[name]
@@ -52,6 +67,7 @@ def test_a_unit_compiled_for_another_target_than_cbmc_models_is_refused(tmp_path
     layout_refusal(run_cbmc(shape.project(tmp_path)), ANOTHER_TARGET)
 
 
+@pytest.mark.usefixtures("layout_step_alone")
 @pytest.mark.parametrize("name", OTHER_TARGETS)
 def test_without_the_layout_step_cbmc_passes_the_index_of_the_other_target(tmp_path, needs_layout_tools, monkeypatch, name):
     without_the_layout_step(monkeypatch)
@@ -59,6 +75,7 @@ def test_without_the_layout_step_cbmc_passes_the_index_of_the_other_target(tmp_p
     assert res.outcome is Outcome.PASS, res.summary
 
 
+@pytest.mark.usefixtures("layout_step_alone")
 def test_without_the_target_check_the_plain_unit_of_the_other_target_lacks_a_record_of_the_modelled_one(
     tmp_path, needs_layout_tools, monkeypatch
 ):
@@ -66,6 +83,7 @@ def test_without_the_target_check_the_plain_unit_of_the_other_target_lacks_a_rec
     layout_refusal(run_cbmc(PLAIN_THIRTY_TWO_BIT_UNIT.project(tmp_path)), NO_RECORD_OF_THE_64_BIT_TARGET)
 
 
+@pytest.mark.usefixtures("layout_step_alone")
 def test_without_the_target_check_a_forged_list_entry_passes_the_unit_of_the_other_target(tmp_path, needs_layout_tools, monkeypatch):
     without_the_target_check(monkeypatch)
     res = run_cbmc(FORGING_THIRTY_TWO_BIT_UNIT.project(tmp_path))

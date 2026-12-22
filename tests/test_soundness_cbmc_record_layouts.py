@@ -11,8 +11,10 @@ from record_layout_support import (
     UNION_TAIL,
     Shape,
     clang_index_is_outside_the_window,
+    held_layout_problem,
     layout_error,
     without_the_layout_step,
+    without_the_text_comparison,
 )
 
 from leanc.backends.cbmc import run_cbmc
@@ -135,11 +137,10 @@ DIVERGENT_TWINS = {
         "4 bytes for CBMC, 8 bytes for clang",
     ),
 }
+RECORD_ONLY_THE_TEXT_OF_CBMC_DECLARES = Shape(
+    "#ifndef __clang__\nstruct w_only { int a; };\nstatic struct w_only w_keep;\nint w_pick(void) { return w_keep.a; }\n#endif"
+)
 RECORDS_ONE_TOOL_LISTS = {
-    "record only the text CBMC analyses declares": (
-        Shape("#ifndef __clang__\nstruct w_only { int a; };\nstatic struct w_only w_keep;\nint w_pick(void) { return w_keep.a; }\n#endif"),
-        ONLY_CBMC_LISTS,
-    ),
     "unused static object of an unnamed record type": (Shape("static struct { int a; } w_unused;"), ONLY_CLANG_LISTS),
     "unused local record": (
         Shape("static unsigned w_width(void) { struct w_local { int a; }; return 4; }", "w_width() - 4"),
@@ -285,6 +286,23 @@ def test_the_refused_one_tool_records_belong_to_honest_programs(tmp_path, needs_
     shape, _ = RECORDS_ONE_TOOL_LISTS[name]
     without_the_layout_step(monkeypatch)
     assert run_cbmc(shape.project(tmp_path)).outcome is Outcome.PASS
+
+
+def test_a_record_only_the_text_of_cbmc_declares_is_refused_by_the_layout_step_and_by_the_text_comparison(tmp_path, needs_layout_tools):
+    res = run_cbmc(RECORD_ONLY_THE_TEXT_OF_CBMC_DECLARES.project(tmp_path))
+    assert res.outcome is Outcome.INCONCLUSIVE and "print different project text" in res.summary, res.summary
+    held_layout_problem(res, ONLY_CBMC_LISTS)
+
+
+def test_the_layout_step_alone_refuses_a_record_only_the_text_of_cbmc_declares(tmp_path, needs_layout_tools, monkeypatch):
+    without_the_text_comparison(monkeypatch)
+    layout_error(run_cbmc(RECORD_ONLY_THE_TEXT_OF_CBMC_DECLARES.project(tmp_path)), ONLY_CBMC_LISTS)
+
+
+def test_without_both_steps_a_record_only_the_text_of_cbmc_declares_passes(tmp_path, needs_layout_tools, monkeypatch):
+    without_the_text_comparison(monkeypatch)
+    without_the_layout_step(monkeypatch)
+    assert run_cbmc(RECORD_ONLY_THE_TEXT_OF_CBMC_DECLARES.project(tmp_path)).outcome is Outcome.PASS
 
 
 def test_a_record_named_like_a_probe_is_an_error(tmp_path, needs_layout_tools):

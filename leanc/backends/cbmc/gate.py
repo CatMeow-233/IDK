@@ -135,7 +135,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     inputs = prepare_inputs(ctx, gate.limits, gate.invocations, with_vacuity=vacuity_run_wanted(verification, harness_text))
     if isinstance(inputs, ToolProblem):
         return gate.stopped(inputs)
-    gate.inputs = inputs
+    gate.use_inputs(inputs)
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)

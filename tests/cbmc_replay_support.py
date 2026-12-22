@@ -7,7 +7,7 @@ from pathlib import Path
 from cbmc_support import FIX, make_cbmc_project
 
 from leanc.backends.cbmc.implicit_int import GCC_TOOL
-from leanc.backends.cbmc.program_inputs import CLANG_TOOL
+from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.foundation.models import StageResult, ToolInvocation
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -17,7 +17,7 @@ VACUITY_FLAG = "-DLEANC_VACUITY_CHECK"
 EDITABLE_SOURCE = "src/impl.c"
 EXECUTABLE_BITS = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 DIVERGENCE_PREPROCESS_RUNS = 4
-CLANG_PREPROCESS_RUNS = 1
+CLANG_PREPROCESS_RUNS = 2
 SYMBOL_TABLE_RUNS = 3
 IMPLICIT_INT_RUNS = 2
 DECLARATION_TABLE_RUNS = 1

@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+from leanc.backends.cbmc.entered_files import Verifier, compare_includes, entered_files_summary, include_trace_argv, read_include_list
+from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
+from leanc.backends.cbmc.harness_view import PREPROCESS_ONLY
+from leanc.foundation.models import Diagnostic, Location
+from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.status import Outcome
+from leanc.rules.project_tokens import TokenDifference, first_difference, names_external_inline, project_tokens
+from leanc.toolchain.context import BackendContext
+
+__all__ = [
+    "CLANG_TOOL",
+    "ENTERED_FILES_CONSEQUENCE",
+    "ENTERED_FILES_RULE_ID",
+    "PROJECT_TEXT_RULE_ID",
+    "Agreement",
+    "ClangRun",
+    "ComparedUnit",
+    "TextProblem",
+    "clang_text",
+    "project_text_agreement",
+    "snapshot_file",
+    "uncompared_text",
+]
+
+CLANG_TOOL = "clang"
+ENTERED_FILES_RULE_ID = "entered-files"
+PROJECT_TEXT_RULE_ID = "project-text"
+CBMC_PREPROCESS = "cbmc --preprocess"
+CBMC_LABEL = "cbmc"
+ENTERED_FILES_CONSEQUENCE = (
+    "so CBMC would check other header text than clang compiles (an include-search or forced-include option of "
+    "compile.flags CBMC does not apply, a header map, a module map, or a file gcc skips as a #pragma once twin); "
+    "no verdict is possible"
+)
+PROJECT_TEXT_CONSEQUENCE = (
+    "so CBMC checked another program text than clang reads (a branch on a compiler, standard or verifier macro in an "
+    "approved file, a trigraph, or a library macro the two tools define differently); no verified verdict"
+)
+PSEUDO_FILE_PREFIX = "<"
+PREPROCESSED_INPUT = ("-fno-trigraphs", "-x", "cpp-output")
+STANDARD_OUTPUT = "-"
+UNOPTIMISED_IR_FLAGS = (
+    "-w",
+    "-Wno-error",
+    "-Wno-implicit-function-declaration",
+    "-g0",
+    "-S",
+    "-emit-llvm",
+    "-Xclang",
+    "-disable-llvm-passes",
+    "-o",
+    STANDARD_OUTPUT,
+)
+IR_START = "; ModuleID = "
+_IR_FILE_NAME_RE = re.compile(r"^(?:; ModuleID = |source_filename = ).*$", re.MULTILINE)
+_IR_ATTRIBUTES_RE = re.compile(r"^(?:; Function Attrs: |attributes #\d+ = \{).*$", re.MULTILINE)
+_NO_CALLBACK_HINT_RE = re.compile(r"\bnocallback ")
+_GLIBC_DEALLOCATOR_RE = re.compile(r"__attribute__ \(\(__malloc__ \(\w+, \d+\)\)\)")
+_QUOTES_RE = re.compile("[\"']")
+
+ClangRun = Callable[[str, list[str]], ProcResult]
+
+
+class Agreement(str, Enum):
+    SAME_TOKENS = "same tokens"
+    SAME_IR = "same clang IR"
+
+
+@dataclass(frozen=True)
+class ComparedUnit:
+    source: str
+    view_argv: list[str]
+    checked_text: str
+    include_list: Path
+    ir_input: Path
+
+
+@dataclass(frozen=True)
+class TextProblem:
+    source: str
+    reason: str
+    location: Location
+
+    def detail(self) -> dict[str, Any]:
+        return {"source": self.source, "location": self.location.model_dump(mode="json"), "reason": self.reason}
+
+    def diagnostic(self) -> Diagnostic:
+        return Diagnostic(tool=TOOL, rule_id=PROJECT_TEXT_RULE_ID, severity="warning", message=self.reason, location=self.location)
+
+
+def clang_text(ctx: BackendContext, limits: Limits, unit: ComparedUnit, run: ClangRun) -> str | ToolProblem:
+    source, listed = unit.source, unit.include_list
+    listed.parent.mkdir(parents=True, exist_ok=True)
+    listed.unlink(missing_ok=True)
+    proc = run(f"clang preprocess {source}", include_trace_argv(unit.view_argv, listed))
+    problem = auxiliary_run_problem(f"clang -E of {source}", proc, limits)
+    if problem is not None:
+        return problem
+    include_list = read_include_list(listed)
+    if include_list is None:
+        return ToolProblem(Outcome.ERROR, f"clang -E of {source} wrote no include list, {ENTERED_FILES_CONSEQUENCE}")
+    comparison = compare_includes(ctx, source, proc.stdout, include_list, unit.checked_text, verifier=Verifier.CBMC)
+    summary = entered_files_summary(source, CBMC_PREPROCESS, CBMC_LABEL, comparison, ENTERED_FILES_CONSEQUENCE)
+    if summary is not None:
+        return ToolProblem(Outcome.ERROR, summary, [_entered_files_diagnostic(source, summary)])
+    return proc.stdout
+
+
+def _entered_files_diagnostic(source: str, summary: str) -> Diagnostic:
+    return Diagnostic(tool=TOOL, rule_id=ENTERED_FILES_RULE_ID, severity="error", message=summary, location=Location(file=source))
+
+
+@dataclass
+class _SnapshotFiles:
+    cwd: str
+    root: str
+    known: dict[str, str | None] = field(default_factory=dict)
+
+    def __call__(self, name: str) -> str | None:
+        if name.startswith(PSEUDO_FILE_PREFIX):
+            return name
+        if name not in self.known:
+            path = os.path.realpath(os.path.join(self.cwd, name))
+            self.known[name] = os.path.relpath(path, self.root) if path.startswith(self.root + os.sep) else None
+        return self.known[name]
+
+
+def snapshot_file(ctx: BackendContext) -> Callable[[str], str | None]:
+    return _SnapshotFiles(os.path.abspath(ctx.snapshot_dir), os.path.realpath(ctx.snapshot_dir))
+
+
+def _without_deallocators(text: str) -> str:
+    return "\n".join(
+        line if _QUOTES_RE.search(line) else _GLIBC_DEALLOCATOR_RE.sub("", line) for line in text.split("\n")
+    )
+
+
+def _unoptimised_ir(limits: Limits, run: ClangRun, label: str, argv: list[str]) -> str | None:
+    proc = run(label, argv)
+    if auxiliary_run_problem(label, proc, limits) is not None or not proc.stdout.startswith(IR_START):
+        return None
+    named = _IR_FILE_NAME_RE.sub("", proc.stdout)
+    return _IR_ATTRIBUTES_RE.sub(lambda line: _NO_CALLBACK_HINT_RE.sub("", line.group()), named)
+
+
+def _compiles_to_the_same_ir(limits: Limits, unit: ComparedUnit, run: ClangRun) -> bool:
+    *view, preprocess_only, source = unit.view_argv
+    if preprocess_only != PREPROCESS_ONLY:
+        raise ValueError(f"not a preprocessing command line: {unit.view_argv}")
+    compiled = _unoptimised_ir(limits, run, f"clang IR of {source}", [*view, *UNOPTIMISED_IR_FLAGS, source])
+    if compiled is None:
+        return False
+    unit.ir_input.parent.mkdir(parents=True, exist_ok=True)
+    unit.ir_input.write_text(_without_deallocators(unit.checked_text), encoding="utf-8")
+    argv = [*view, *UNOPTIMISED_IR_FLAGS, *PREPROCESSED_INPUT, str(unit.ir_input)]
+    return _unoptimised_ir(limits, run, f"clang IR of the CBMC text of {source}", argv) == compiled
+
+
+def _text_problem(source: str, difference: TokenDifference) -> TextProblem:
+    location = Location(file=difference.origin.file, line=difference.origin.line)
+    reason = (
+        f"clang -E and {CBMC_PREPROCESS} of {source} print different project text at {location.short()} "
+        f"(clang: {difference.by_clang!r}; CBMC: {difference.by_verifier!r}), {PROJECT_TEXT_CONSEQUENCE}"
+    )
+    return TextProblem(source, reason, location)
+
+
+def uncompared_text(source: str, why: str) -> TextProblem:
+    reason = f"the project text clang reads for {source} cannot be compared with the text CBMC checked: {why}"
+    return TextProblem(source, reason, Location(file=source))
+
+
+def project_text_agreement(
+    ctx: BackendContext, limits: Limits, unit: ComparedUnit, clang_view: str, run: ClangRun
+) -> Agreement | TextProblem:
+    project_file = snapshot_file(ctx)
+    by_clang = project_tokens(clang_view, project_file, directive_lines=True)
+    by_cbmc = project_tokens(unit.checked_text, project_file, directive_lines=False)
+    difference = first_difference(by_clang, by_cbmc)
+    if difference is None:
+        return Agreement.SAME_TOKENS
+    unseen_in_ir = names_external_inline(by_clang) or names_external_inline(by_cbmc)
+    if not unseen_in_ir and _compiles_to_the_same_ir(limits, unit, run):
+        return Agreement.SAME_IR
+    return _text_problem(unit.source, difference)
