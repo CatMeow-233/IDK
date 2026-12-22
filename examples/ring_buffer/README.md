@@ -29,4 +29,4 @@ assertions 通過；8 個探針（`init_null`, `init_bad_capacity`, `push_ok`, `
 Harness 強度的抽查（mutation）：把 `ring_push` 的 `tail >= capacity` 改成 `>`，或把 `ring_stats.c` 中
 `slot()` 的 `idx >= capacity` 改成 `>`，CBMC 都會回報反例（FIFO/peek/sum 斷言失敗與 `r->buf[...]` 越界）。
 
-CBMC 成本（CBMC 5.95.1，本機）：主驗證約 4–5 s，vacuity 約 2–3 s。
+CBMC 成本（CBMC 5.95.1，本機）：主驗證約 4–5 s，vacuity 約 0.6 s。

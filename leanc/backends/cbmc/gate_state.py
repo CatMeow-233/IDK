@@ -172,7 +172,7 @@ class CbmcGate:
 
     def execute_checked(self, mode: Mode) -> tuple[CbmcRun, ToolProblem | None]:
         run = self.execute(mode)
-        return run, tool_problem(run, self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
+        return run, tool_problem(run, self.limits, self.ctx, expect="result" if mode == "verify" else "goals")
 
     def record_no_body_properties(self, results: list[dict]) -> set[str]:
         callers: set[str] = set()

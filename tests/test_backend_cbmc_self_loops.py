@@ -38,8 +38,7 @@ def test_a_loop_that_never_ends_on_admitted_inputs_fails_its_unwinding_assertion
     assert not [failure for failure in result.failures if failure.kind == "counterexample"]
 
 
-@pytest.mark.parametrize("mode", ["verify", "vacuity"])
-def test_both_verdict_runs_keep_self_loops_as_loops(tmp_path, mode):
-    result = _gate(tmp_path, "count_zeros")
-    argv = result.details["argv"][mode]
-    assert argv.index(NO_SELF_LOOPS_TO_ASSUMPTIONS) == argv.index(UNWINDING_ASSERTIONS) + 1
+def test_both_verdict_runs_keep_self_loops_as_loops(tmp_path):
+    argv = _gate(tmp_path, "count_zeros").details["argv"]
+    assert argv["verify"].index(NO_SELF_LOOPS_TO_ASSUMPTIONS) == argv["verify"].index(UNWINDING_ASSERTIONS) + 1
+    assert NO_SELF_LOOPS_TO_ASSUMPTIONS in argv["vacuity"]

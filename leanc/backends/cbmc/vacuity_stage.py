@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Protocol
 
 from leanc.backends.cbmc.argv import Mode
+from leanc.backends.cbmc.coverage import assertion_goals_as_results
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.program_inputs import ProgramInputs
@@ -67,9 +69,11 @@ def check_vacuity(gate: VacuityGate, harness_text: str, unwind_insufficient: boo
     if not vacuity_run_wanted(verification, harness_text):
         gate.details["vacuity"] = {"status": "unchecked", "probes": {}}
         return None, [_no_probes_reason(verification.harness)]
-    vacuity_run, problem = gate.execute_checked("vacuity")
+    cover_run, problem = gate.execute_checked("vacuity")
     if problem is not None:
         return _skipped(gate, "vacuity run failed", problem)
+    results = assertion_goals_as_results(cover_run.output)
+    vacuity_run = replace(cover_run, output=replace(cover_run.output, results=results))
     verdict = evaluate_probes(vacuity_run, harness_text, harness=verification.harness, unwind_insufficient=unwind_insufficient)
     gate.details["vacuity"] = verdict.details
     gate.details["notes"].extend(verdict.notes)
@@ -77,7 +81,7 @@ def check_vacuity(gate: VacuityGate, harness_text: str, unwind_insufficient: boo
         _record_failures(gate, verdict.failures)
         return verdict.problem, []
     sites = gate.inputs.sites if gate.inputs is not None else ()
-    unreported = unreported_sites(vacuity_run.output.results or [], sites, verdict.details.get("unreported_labels", []))
+    unreported = unreported_sites(results, sites, verdict.details.get("unreported_labels", []))
     verdict.details["sites"] = len(sites)
     verdict.details["unreported_sites"] = [site.describe() for site in unreported]
     _record_failures(gate, verdict.failures + site_failures(unreported, vacuity_run.raw_ref, unwind_insufficient))
