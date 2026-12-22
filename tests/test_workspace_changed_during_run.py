@@ -15,10 +15,12 @@ from workspace_drift_support import (
 
 from leanc.cli import main
 from leanc.foundation.hashing import sha256_file
-from leanc.foundation.models import RunRecord
+from leanc.foundation.models import RunRecord, VerificationResult
 from leanc.foundation.status import Status
+from leanc.foundation.workspace import Workspace
 from leanc.pipeline import controller
 from leanc.pipeline.commands import workflow
+from leanc.pipeline.freshness import changed_files
 from leanc.reports.json_report import read_run_record
 
 SOURCE = "src/safe_array.c"
@@ -158,3 +160,17 @@ def test_a_withdrawn_success_stays_withdrawn_when_the_edit_is_undone(capsys, mon
     report = json.loads(shown)
     assert exit_status == 20 and report["stale_files"] == [] and report["changed_during_run"] == [SOURCE]
     assert report["current_status"] == "UNKNOWN" and report["summary"]["success"] is False
+
+
+def test_a_file_that_appears_unreadable_counts_as_changed(tmp_path):
+    (tmp_path / "a.c").write_bytes(b"int a;\n")
+    verified = VerificationResult(
+        run_id="r", status=Status.UNKNOWN, source_hashes={"a.c": sha256_file(tmp_path / "a.c")}
+    )
+    ws = Workspace(tmp_path)
+    assert changed_files(ws, verified, ["a.c", "absent.c"]) == []
+    (tmp_path / "absent.c").symlink_to("a.c")
+    assert changed_files(ws, verified, ["a.c", "absent.c"]) == ["absent.c"]
+    (tmp_path / "a.c").unlink()
+    (tmp_path / "a.c").mkdir()
+    assert changed_files(ws, verified, ["a.c"]) == ["a.c"]
