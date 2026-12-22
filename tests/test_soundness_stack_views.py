@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import dataclasses
+
+import pytest
 from integrity_support import EXAMPLES, by_rule, integrity_gate, shipped, with_flags
 
+from leanc.backends.stack_check import UNBOUNDED_STACK_SCOPES
 from leanc.foundation.status import Outcome
-from leanc.rules.stack_checks import UNBOUNDED_STACK_RULE
+from leanc.rules.stack_checks import UNBOUNDED_STACK_CHECK_FLAGS, UNBOUNDED_STACK_RULE
+from leanc.toolchain.context import BackendContext
 
 HEADER = "include/safe_array.h"
 SHIPPED_HEADER = (EXAMPLES / "safe_array_get" / HEADER).read_text()
@@ -112,3 +117,38 @@ def test_forced_include_pragma_cannot_hide_a_vla_in_a_file_that_needs_flags(exam
              **_headers("include/build.h", "vendor/vendor_config.h")}
     result = integrity_gate(example_copy, tmp_path, source, edits, extra_files=files)
     assert result.outcome is not Outcome.PASS, result.summary
+
+
+def _is_stack_check(argv: list[str]) -> bool:
+    return set(UNBOUNDED_STACK_CHECK_FLAGS) <= set(argv)
+
+
+@pytest.mark.parametrize(
+    "flags,expected_runs",
+    [(("-Wall",), 1), (("-Wall", "-DSCRATCH=1"), 2), (("-Wall", "-isystemvendor"), 3)],
+    ids=["diagnostic-flags", "other-flags", "system-include"],
+)
+def test_views_with_the_same_command_share_one_run(example_copy, needs_clang, tmp_path, flags, expected_runs):
+    result = integrity_gate(example_copy, tmp_path, spec_edits=with_flags(*flags))
+    assert result.outcome is Outcome.PASS, result.summary
+    [entry] = result.details["files"]
+    commands = [entry["argv"][scope.name] for scope in UNBOUNDED_STACK_SCOPES]
+    runs = [invocation.argv for invocation in result.invocations if _is_stack_check(invocation.argv)]
+    assert len(runs) == expected_runs == len({tuple(command) for command in commands})
+    assert all(command in runs for command in commands)
+
+
+@pytest.mark.parametrize("failure", [{"timed_out": True}, {"error": "no such compiler"}, {"exit_code": None}], ids=str)
+def test_every_view_judges_a_shared_failed_run(example_copy, needs_clang, tmp_path, monkeypatch, failure):
+    original = BackendContext.run
+
+    def run(self, argv, **kwargs):
+        proc = original(self, argv, **kwargs)
+        return dataclasses.replace(proc, **failure) if _is_stack_check(argv) else proc
+
+    monkeypatch.setattr(BackendContext, "run", run)
+    result = integrity_gate(example_copy, tmp_path)
+    assert result.outcome is (Outcome.TIMEOUT if "timed_out" in failure else Outcome.ERROR), result.summary
+    for view in ("stack check", "stack-without-compile-flags check"):
+        assert f"{view} of src/safe_array.c" in result.summary
+    assert "stack" not in result.details["files"][0]["checks"]
