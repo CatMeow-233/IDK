@@ -25,6 +25,7 @@ from leanc.rules.preprocessor import SYSTEM_HEADER_FLAG, Origin, flagged_linemar
 
 __all__ = [
     "CLANG_DROPPED_WORDS",
+    "DEDUCED_TYPE_WORD",
     "DIVERGENT_TYPE_WORDS",
     "FRONT_END_WORD_RULE",
     "HIDDEN_CALL_ATTRIBUTES",
@@ -66,6 +67,7 @@ DIVERGENT_TYPE_WORDS = frozenset(
 )
 TYPE_SELECTION_WORDS = frozenset({"_Generic", "__builtin_classify_type", "__builtin_types_compatible_p"})
 SIGNATURE_WORD = "__PRETTY_FUNCTION__"
+DEDUCED_TYPE_WORD = "__auto_type"
 TYPE_CHANGING_ATTRIBUTES = frozenset({"address_space", "ext_vector_type", "matrix_type", "ms_struct"})
 MODE_ATTRIBUTES = frozenset({"mode"})
 HIDDEN_CALL_ATTRIBUTES = frozenset({"cleanup"})
@@ -78,6 +80,7 @@ DIVERGENT_TYPE = "a type CBMC gives another size, precision or promotion than cl
 DECLARED_WITH_A_DIVERGENT_TYPE = "declared by a system header with a type CBMC computes differently from clang"
 TYPE_SELECTION = "a construct that selects or judges types, which CBMC does differently from clang"
 SIGNATURE_TEXT = "the function's signature for clang and only its name for CBMC, so its size and text differ"
+DEDUCED_TYPE = "a word that deduces a type: an array for CBMC where clang takes the pointer its initialiser converts to"
 IGNORED_ATTRIBUTE = "an attribute CBMC ignores and clang applies"
 UNBALANCED_LITERAL = (
     "a literal with unbalanced parentheses in an attribute, where CBMC counts parentheses without regard to quotes "
@@ -94,6 +97,11 @@ _ASSERT_FAILURE_RE = re.compile(
     rf"(?<![\w$])__assert_fail\s*\(\s*(?:{LITERAL})\s*,\s*(?:{LITERAL})\s*,\s*\d+\s*,\s*__extension__\s+"
     rf"{SIGNATURE_WORD}\s*\)"
 )
+_GCC_ATOMIC_POINTER = r"__atomic_(?:compare_exchange|exchange|load|store)_ptr"
+_GCC_ATOMIC_POINTER_USE_RE = re.compile(
+    rf"{DEDUCED_TYPE_WORD}\s+{_GCC_ATOMIC_POINTER}\s*=\s*\(|\*{_GCC_ATOMIC_POINTER}\)"
+    rf"|__atomic_\w+\s*\(\s*{_GCC_ATOMIC_POINTER}\s*,"
+)
 
 
 class WordSite(NamedTuple):
@@ -104,6 +112,7 @@ class WordSite(NamedTuple):
 class _WordRule(NamedTuple):
     pattern: re.Pattern[str]
     what: str
+    accepted_use: re.Pattern[str] | None = None
 
 
 class _UnitText(NamedTuple):
@@ -126,9 +135,15 @@ _WORD_RULES = (
     _WordRule(_DIVERGENT_TYPE_RE, DIVERGENT_TYPE),
     _WordRule(re.compile(DIVERGENT_BUILTIN), DIVERGENT_TYPE),
     _WordRule(re.compile(rf"{FLOAT_CONSTANT}(?:{DIVERGENT_SUFFIXES})(?![\w.])"), DIVERGENT_TYPE),
+    _WordRule(re.compile(_whole_words({SIGNATURE_WORD})), SIGNATURE_TEXT, _ASSERT_FAILURE_RE),
 )
-_SELECTION_RULE = _WordRule(re.compile(_whole_words(TYPE_SELECTION_WORDS)), TYPE_SELECTION)
-_SIGNATURE_RE = re.compile(_whole_words({SIGNATURE_WORD}))
+_DEDUCED_TYPE_RE = re.compile(_whole_words({DEDUCED_TYPE_WORD, _GCC_ATOMIC_POINTER}))
+_EDITABLE_RULES = (*_WORD_RULES, _WordRule(_DEDUCED_TYPE_RE, DEDUCED_TYPE))
+_VERIFIED_RULES = (
+    *_WORD_RULES,
+    _WordRule(_DEDUCED_TYPE_RE, DEDUCED_TYPE, _GCC_ATOMIC_POINTER_USE_RE),
+    _WordRule(re.compile(_whole_words(TYPE_SELECTION_WORDS)), TYPE_SELECTION),
+)
 _EDITABLE_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES)
 _VERIFIED_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
 
@@ -138,12 +153,11 @@ def _finding(word: str, what: str, offset: int, where: str) -> Finding:
 
 
 def _word_findings(text: str, rules: Iterable[_WordRule], where: str) -> list[Finding]:
-    return [_finding(use.group(), rule.what, use.start(), where) for rule in rules for use in rule.pattern.finditer(text)]
-
-
-def _signature_findings(text: str, where: str) -> list[Finding]:
-    without_assert = _ASSERT_FAILURE_RE.sub(blanked, text)
-    return [_finding(use.group(), SIGNATURE_TEXT, use.start(), where) for use in _SIGNATURE_RE.finditer(without_assert)]
+    found: list[Finding] = []
+    for rule in rules:
+        searched = text if rule.accepted_use is None else rule.accepted_use.sub(blanked, text)
+        found += [_finding(use.group(), rule.what, use.start(), where) for use in rule.pattern.finditer(searched)]
+    return found
 
 
 def _parentheses_balance(literal: str) -> bool:
@@ -216,9 +230,8 @@ def editable_word_findings(src: CSource, where: str = "", preprocessed: str = ""
     system_text = _unit_text(preprocessed, lambda file: False).system
     uncertain = lines_where(src.code, has_uncertain_literal_ends)
     return [
-        *_word_findings(src.code, _WORD_RULES, where),
+        *_word_findings(src.code, _EDITABLE_RULES, where),
         *_declared_name_findings(src.code, system_text, where),
-        *_signature_findings(src.code, where),
         *_attribute_findings(src.code, src.nocomment, uncertain, _EDITABLE_ATTRIBUTES_RE, where),
     ]
 
@@ -228,9 +241,8 @@ def verified_text_word_sites(verified_text: str, in_project: Callable[[str], boo
     code = without_certain_literals(text)
     unreadable = lines_where(text, _is_unreadable_in_an_attribute)
     found = [
-        *_word_findings(code, (*_WORD_RULES, _SELECTION_RULE), ""),
+        *_word_findings(code, _VERIFIED_RULES, ""),
         *_declared_name_findings(code, system_text, ""),
-        *_signature_findings(code, ""),
         *_attribute_findings(code, text, unreadable, _VERIFIED_ATTRIBUTES_RE, ""),
     ]
     line_ends = [line_end.start() for line_end in re.finditer("\n", text)]

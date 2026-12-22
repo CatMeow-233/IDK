@@ -17,6 +17,7 @@ from front_end_words_support import (
 
 from leanc.rules.front_end_words import (
     CLANG_DROPPED_WORDS,
+    DEDUCED_TYPE_WORD,
     DIVERGENT_BUILTIN,
     DIVERGENT_TYPE_WORDS,
     HIDDEN_CALL_ATTRIBUTES,
@@ -78,6 +79,11 @@ SELECTION_PROGRAMS = {
     "__builtin_classify_type": program("__builtin_classify_type((_Bool)0)"),
 }
 SIGNATURE_PROGRAM = program(f"sizeof({SIGNATURE_WORD})")
+DEDUCED_TYPE_PROGRAMS = {
+    f"deduced_type_of_{name}": program("sizeof(deduced)", body=f"{DEDUCED_TYPE_WORD} deduced = {initialiser};")
+    for name, initialiser in {"string": '"abc"', "name": "__func__", "literal": "(char[3]){1, 2, 3}"}.items()
+}
+ATOMICS = "#include <stdatomic.h>\nstatic atomic_int hits;"
 UNBALANCED_LITERAL_PROGRAM = program(
     "9",
     body='int a __attribute__((annotate("))); return 3; int b __attribute__((annotate("))); (void)a;',
@@ -90,6 +96,11 @@ DIRECTIVE_PROGRAMS = {
     "file_name_in_attribute": program("9", body=DIRECTIVE_IN_ATTRIBUTE.format(directive=f'line 7 "{CLOSES_AN_ATTRIBUTE}"')),
 }
 AGREED_PROGRAMS = {
+    "atomic_store_and_load": program("atomic_load(&hits)", before=ATOMICS, body="atomic_store(&hits, 7);"),
+    "atomic_exchange": program("atomic_exchange(&hits, 5) * 10 + hits", before=ATOMICS, body="hits = 3;"),
+    "atomic_compare_exchange": program(
+        "atomic_compare_exchange_strong(&hits, &seen, 5) * 10 + hits", before=ATOMICS, body="int seen = 0;"
+    ),
     "vector_size": program("sizeof(quad)", before="typedef float quad __attribute__((vector_size(16)));"),
     "function_name": program("sizeof(__func__) + sizeof(__FUNCTION__)"),
     "float128": program("one + tiny > one", body="volatile __float128 one = 1, tiny = 0x1p-100;"),
@@ -161,8 +172,8 @@ def test_every_refused_type_word_is_measured_or_no_type_for_clang(tmp_path):
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize(
     "text",
-    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DIRECTIVE_PROGRAMS.values(), *SELECTION_PROGRAMS.values()],
-    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DIRECTIVE_PROGRAMS, *SELECTION_PROGRAMS],
+    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DEDUCED_TYPE_PROGRAMS.values(), *DIRECTIVE_PROGRAMS.values(), *SELECTION_PROGRAMS.values()],
+    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DEDUCED_TYPE_PROGRAMS, *DIRECTIVE_PROGRAMS, *SELECTION_PROGRAMS],
 )
 def test_cbmc_computes_another_value_with_each_refused_construct(tmp_path, text):
     assert cbmc_disagrees(tmp_path, text)

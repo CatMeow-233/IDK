@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 
 import pytest
-from front_end_words_support import EDITABLE, HARNESS, HEADER, clang_accepts, window_context, window_spec
+from front_end_words_support import EDITABLE, HARNESS, HEADER, clang_accepts, run_in, window_context, window_spec
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID, front_end_words
@@ -12,6 +12,7 @@ from leanc.lang.c_lexer import CSource
 from leanc.rules.c_rules import c_source_violations, preprocessed_violations
 from leanc.rules.front_end_words import (
     CLANG_DROPPED_WORDS,
+    DEDUCED_TYPE_WORD,
     DECLARED_WITH_A_DIVERGENT_TYPE,
     DIVERGENT_TYPE_WORDS,
     FRONT_END_WORD_RULE,
@@ -36,6 +37,11 @@ PLAIN_WORDS = sorted(CLANG_DROPPED_WORDS | DIVERGENT_TYPE_WORDS)
 IGNORED_ATTRIBUTES = sorted(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
 UNBALANCED_ATTRIBUTE = 'int a __attribute__((annotate("))); return 3; int b __attribute__((annotate(")));\n'
 ASSERT_FAILURE = '__assert_fail ("a == \\")\\"", "src/w.c", 5, __extension__ __PRETTY_FUNCTION__)'
+ATOMIC_POINTERS = [f"__atomic_{name}_ptr" for name in ("store", "load", "exchange", "compare_exchange")]
+ATOMIC_CALLS = (
+    "#include <stdatomic.h>\nint f(atomic_int *a, int b)\n{\n    atomic_store(a, b);\n"
+    "    return atomic_load(a) + atomic_exchange(a, 3) + atomic_compare_exchange_strong(a, &b, 5);\n}\n"
+)
 NAME_THAT_CLOSES_AN_ATTRIBUTE = "w)); return 3; int r __attribute__((.h"
 LONG_LIST = "unused, " * 200
 MANY = 20000
@@ -68,6 +74,7 @@ EDITABLE_CODES = {
     "float16_constant": "double d = 1.5f16;\n",
     "brain_float_builtin": "int a = sizeof(__builtin_ia32_cvtne2ps2bf16_128(b, c)[0]);\n",
     "signature": f"unsigned long s = sizeof({SIGNATURE_WORD});\n",
+    "deduced_type": f'int f(void)\n{{\n    {DEDUCED_TYPE_WORD} name = "abc";\n    return sizeof(name);\n}}\n',
     "unbalanced_literal": f"int f(void)\n{{\n    {UNBALANCED_ATTRIBUTE}    return a + b;\n}}\n",
 }
 
@@ -138,7 +145,7 @@ def test_a_word_from_a_header_macro_is_found_after_expansion_in_editable_code_on
     assert preprocessed_violations(EDITABLE, text, gcc_reads_the_code=False) == []
 
 
-@pytest.mark.parametrize("word", [*PLAIN_WORDS, *sorted(TYPE_SELECTION_WORDS), SIGNATURE_WORD])
+@pytest.mark.parametrize("word", [*PLAIN_WORDS, *sorted(TYPE_SELECTION_WORDS), SIGNATURE_WORD, DEDUCED_TYPE_WORD])
 def test_the_verified_text_is_searched_for_every_word_outside_literals(word):
     assert reported(f"int a;\nint {word} b;\n") == [(word, 2)]
     assert reported(f'const char *s = "{word}", *t = "\\"{word}\\"";\n') == []
@@ -240,6 +247,16 @@ def test_the_signature_word_is_accepted_only_as_the_last_argument_of_an_assertio
     assert reported(f"int a;\nw_len({SIGNATURE_WORD});\n") == [(SIGNATURE_WORD, 2)]
     assert reported(ASSERT_FAILURE.replace("__assert_fail", "w_fail") + ";\n") == [(SIGNATURE_WORD, 1)]
     assert reported(ASSERT_FAILURE.replace("5,", f"sizeof({SIGNATURE_WORD}),") + ";\n") != []
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_atomic_macros_of_gcc_are_accepted_and_another_use_of_their_pointer_is_not(tmp_path):
+    (tmp_path / "atomics.c").write_text(ATOMIC_CALLS, encoding="utf-8")
+    expanded = run_in(tmp_path, ["gcc", "-std=gnu11", "-E", "atomics.c"]).stdout
+    assert expanded.count(DEDUCED_TYPE_WORD) == len(ATOMIC_POINTERS) and sites(expanded) == []
+    for pointer in ATOMIC_POINTERS:
+        assert reported(f'{DEDUCED_TYPE_WORD} {pointer} = ("abc");\nint n = sizeof({pointer});\n') == [(pointer, 2)]
+        assert reported(f'{DEDUCED_TYPE_WORD} {pointer} = "abc";\n') != []
 
 
 @pytest.mark.parametrize(
