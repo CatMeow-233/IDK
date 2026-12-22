@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from leanc.foundation.models import (
     Diagnostic,
     FailureReport,
+    PolicyViolation,
     ProviderInfo,
     ReasonCode,
     VerificationResult,
@@ -45,6 +46,16 @@ class GeneratedCode:
     raw_response: str = ""
 
 
+@dataclass(frozen=True)
+class AttemptFeedback:
+    round: int
+    diff: str
+    violations: list[PolicyViolation] = field(default_factory=list)
+    gates_without_verdict: list[str] = field(default_factory=list)
+    errors: list[Diagnostic] = field(default_factory=list)
+    failures: list[FailureReport] = field(default_factory=list)
+
+
 @dataclass
 class RepairRequest:
     requirement: str
@@ -61,6 +72,7 @@ class RepairRequest:
     protected_context: dict[str, str] = field(default_factory=dict)
     reason_codes: list[ReasonCode] = field(default_factory=list)
     contracts_only: bool = False
+    last_attempt: AttemptFeedback | None = None
 
 
 @dataclass
@@ -108,6 +120,7 @@ class LLMProvider(ABC):
 
 
 __all__ = [
+    "AttemptFeedback",
     "CodeGenRequest",
     "GeneratedCode",
     "LLMProvider",

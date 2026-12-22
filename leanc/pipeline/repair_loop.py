@@ -11,8 +11,8 @@ from leanc.foundation.models import PolicyDecision, PolicyViolation, RepairRound
 from leanc.foundation.redact import redact
 from leanc.foundation.status import REPAIRABLE, Status, is_success
 from leanc.foundation.workspace import Workspace
-from leanc.llm.base import RepairProposal, RepairRequest
-from leanc.pipeline.attempt_feedback import accepted_note, history_entry, reverted_note
+from leanc.llm.base import AttemptFeedback, RepairProposal, RepairRequest
+from leanc.pipeline.attempt_feedback import accepted_note, attempt_feedback, history_entry, reverted_note
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON, verify
 from leanc.pipeline.inductive_code_guard import BLOCKED_CANDIDATE_DIR, InductiveCodeGuard, blocked_rounds_note
 from leanc.pipeline.repair_outlook import RULED_OUT, certainly_rejected
@@ -200,6 +200,7 @@ class _RepairSession:
         self.guard = InductiveCodeGuard.start(spec, initial, sources)
         self.spec_yaml = spec_to_yaml(spec)
         self.rounds: list[RepairRound] = []
+        self.last_attempt: AttemptFeedback | None = None
         self.repair_dir = run_dir / "repair"
         self.repair_dir.mkdir(parents=True, exist_ok=True)
 
@@ -225,6 +226,7 @@ class _RepairSession:
             protected_context=self.trusted.protected_context,
             reason_codes=list(self.best_vr.reason_codes),
             contracts_only=contracts_only_round(self.best_vr),
+            last_attempt=self.last_attempt,
         )
 
     def _editable_only(self, candidate: dict[str, str]) -> dict[str, str]:
@@ -289,6 +291,7 @@ class _RepairSession:
         rr.policy = decision
         if not decision.allowed:
             rr.note = "rejected by repair policy: " + ", ".join(sorted({v.rule for v in decision.violations}))
+            self._remember(rr, candidate, None)
             log.info("round %d rejected by policy: %s", number, rr.note)
             return False
         if rr.candidate_hash in self.seen:
@@ -312,7 +315,16 @@ class _RepairSession:
         else:
             rr.reverted = True
             rr.note = reverted_note(rr, self.best_vr, vr)
+        if rr.reverted:
+            self._remember(rr, candidate, vr)
+        else:
+            self.last_attempt = None
         log.info("round %d: %s -> %s (%s)", number, rr.status_before, vr.status, rr.note)
+
+    def _remember(self, rr: RepairRound, candidate: dict[str, str], vr: VerificationResult | None) -> None:
+        diff = make_unified_diff(self.best_sources, candidate)
+        if diff:
+            self.last_attempt = attempt_feedback(rr, diff, self.best_vr, vr)
 
     def outcome(self, ws: Workspace, write_back: bool) -> RepairOutcome:
         if goal_reached(self.best_vr):

@@ -1,35 +1,60 @@
 from __future__ import annotations
 
-from leanc.foundation.models import RepairRound, VerificationResult
-from leanc.foundation.status import Status, is_success
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import replace
+
+from leanc.foundation.models import Diagnostic, FailureReport, RepairRound, VerificationResult
+from leanc.foundation.status import Outcome, Status, is_success
+from leanc.llm.base import AttemptFeedback
 from leanc.llm.inductive_prompts import by_feedback_priority, reason_code_text
 from leanc.pipeline.repair_outlook import ruled_out_gates
-from leanc.pipeline.repair_progress import all_gates_pass, gates_not_rechecked, stage_regressions
+from leanc.pipeline.repair_progress import (
+    all_gates_pass,
+    compare_key,
+    gates_not_rechecked,
+    judged_stages,
+    stage_regressions,
+)
 from leanc.specs.model import INDUCTIVE_GATE
 
 MAX_PROOF_FEEDBACK_ITEMS = 3
 MAX_PROOF_FEEDBACK_ITEM_CHARS = 280
 PROOF_FEEDBACK_HEAD = "; proof feedback: "
 PROOF_FEEDBACK_SEPARATOR = " | "
+MAX_HISTORY_ITEMS = 3
+MAX_NOTED_ITEMS = 8
+MAX_LISTED_ITEM_CHARS = 120
+MAX_ROOT_CAUSE_CHARS = 400
+LEAN_TOOL = "lean"
+SAME_REASON = "the same reason holds for:"
+ERROR_SEVERITY = "error"
 INDUCTIVE_ACCEPTED_NOTE = (
     "accepted (VERIFIED_INDUCTIVE: relative to the protected inductive harness and its claimed functions; "
     "never PROVED)"
 )
 
 
+def _shown(items: Sequence[str], limit: int = MAX_HISTORY_ITEMS) -> list[str]:
+    more = [f"... {len(items) - limit} more"] if len(items) > limit else []
+    return [item[:MAX_LISTED_ITEM_CHARS] for item in items[:limit]] + more
+
+
 def history_entry(r: RepairRound) -> dict:
-    return {
+    violations = [] if r.policy is None else [f"{v.rule}: {v.message}" for v in r.policy.violations]
+    entry = {
         "round": r.round,
-        "root_cause": r.root_cause,
-        "files_changed": r.files_changed,
-        "policy_allowed": None if r.policy is None else r.policy.allowed,
-        "policy_violations": [] if r.policy is None else [f"{v.rule}: {v.message}" for v in r.policy.violations],
         "status_after": None if r.status_after is None else r.status_after.value,
-        "fixed": r.fixed_failures,
-        "introduced": r.introduced_failures,
         "reverted": r.reverted,
         "note": r.note,
+        "root_cause": r.root_cause[:MAX_ROOT_CAUSE_CHARS],
+        "introduced": _shown(r.introduced_failures),
+        "fixed": _shown(r.fixed_failures),
+        "policy_allowed": None if r.policy is None else r.policy.allowed,
+        "policy_violations": violations,
+        "files_changed": r.files_changed,
     }
+    return {name: value for name, value in entry.items() if value not in (None, "", [])}
 
 
 def accepted_note(vr: VerificationResult) -> str:
@@ -58,11 +83,76 @@ def reverted_note(rr: RepairRound, before: VerificationResult, after: Verificati
         ("not run, the candidate was already ruled out", ruled_out),
     ):
         if entries:
-            note += f" ({label}: {'; '.join(entries)})"
-    return note + proof_feedback(after)
+            note += f" ({label}: {'; '.join(_shown(entries, MAX_NOTED_ITEMS))})"
+    return note if INDUCTIVE_GATE in ruled_out else note + proof_feedback(after)
 
 
 def proof_feedback(vr: VerificationResult) -> str:
     codes = by_feedback_priority(code for code in vr.reason_codes if code.stage == INDUCTIVE_GATE)
     items = [reason_code_text(code)[:MAX_PROOF_FEEDBACK_ITEM_CHARS] for code in codes[:MAX_PROOF_FEEDBACK_ITEMS]]
     return PROOF_FEEDBACK_HEAD + PROOF_FEEDBACK_SEPARATOR.join(items) if items else ""
+
+
+def _new_failures(best: VerificationResult, attempt: VerificationResult) -> list[FailureReport]:
+    def evidence(failure: FailureReport) -> tuple:
+        inputs = tuple((item.name, item.value) for item in failure.inputs)
+        return compare_key(failure), failure.description, inputs
+
+    known_keys = {compare_key(failure) for failure in best.all_failures()}
+    unmatched = Counter(evidence(failure) for failure in best.all_failures())
+    new = []
+    for failure in attempt.all_failures():
+        if unmatched[evidence(failure)] > 0:
+            unmatched[evidence(failure)] -= 1
+        else:
+            new.append(failure)
+    return sorted(new, key=lambda failure: (not failure.trace, compare_key(failure) in known_keys))
+
+
+def _one_per_lean_reason(failures: Iterable[FailureReport]) -> list[FailureReport]:
+    groups: dict[str | int, list[FailureReport]] = {}
+    for number, failure in enumerate(failures):
+        _, _, reason = failure.description.partition("\n")
+        groups.setdefault(reason if failure.tool == LEAN_TOOL and reason else number, []).append(failure)
+    merged = []
+    for first, *others in groups.values():
+        if others:
+            names = ", ".join(str(other.property_id) for other in others)
+            first = first.model_copy(update={"description": f"{first.description}\n{SAME_REASON} {names}"})
+        merged.append(first)
+    return merged
+
+
+def _new_errors(best: VerificationResult, attempt: VerificationResult) -> list[Diagnostic]:
+    known = {(d.tool, d.message) for stage in best.stages for d in stage.diagnostics}
+    return [
+        d
+        for stage in attempt.stages
+        for d in stage.diagnostics
+        if d.severity == ERROR_SEVERITY and (d.tool, d.message) not in known
+    ]
+
+
+def _gates_without_verdict(vr: VerificationResult) -> list[str]:
+    judged = judged_stages(vr)
+    return [
+        f"{stage.stage} {stage.outcome.value}: {stage.summary}"
+        for stage in vr.stages
+        if stage.stage not in judged and stage.outcome is not Outcome.SKIPPED
+    ]
+
+
+def attempt_feedback(
+    rr: RepairRound, diff: str, best: VerificationResult, attempt: VerificationResult | None
+) -> AttemptFeedback:
+    feedback = AttemptFeedback(
+        round=rr.round, diff=diff, violations=[] if rr.policy is None else list(rr.policy.violations)
+    )
+    if attempt is None:
+        return feedback
+    return replace(
+        feedback,
+        gates_without_verdict=_gates_without_verdict(attempt),
+        errors=_new_errors(best, attempt),
+        failures=_one_per_lean_reason(_new_failures(best, attempt)),
+    )

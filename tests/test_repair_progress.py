@@ -17,6 +17,7 @@ from leanc.foundation.models import FailureReport, RepairRound, StageResult, Ver
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import DEFINITE_FAILURES, Outcome, Status
 from leanc.pipeline.attempt_feedback import reverted_note
+from leanc.pipeline.repair_outlook import RULED_OUT
 from leanc.pipeline.repair_progress import (
     PROOF_GATES,
     compare_key,
@@ -132,6 +133,14 @@ def test_the_reverted_note_names_the_gates_whose_failures_were_not_rechecked():
     before = _with_counterexamples(wp_stage(Outcome.INCONCLUSIVE))
     note = _reverted(before, _with_counterexamples(wp_stage(Outcome.ERROR, [])))
     assert note.endswith("(not re-checked: wp: INCONCLUSIVE -> ERROR)") and "fixed" not in note
+
+
+def test_the_reverted_note_does_not_quote_a_gate_that_was_not_run_as_proof_feedback():
+    before = verification(inductive_stage(Outcome.INCONCLUSIVE, [STEP_FAILURE]))
+    skipped = inductive_stage(Outcome.SKIPPED).model_copy(update={"summary": f"skipped: {RULED_OUT}"})
+    note = _reverted(before, verification(skipped, cbmc=Outcome.TIMEOUT))
+    assert note.endswith("(not run, the candidate was already ruled out: inductive)")
+    assert "gate regression: cbmc: PASS -> TIMEOUT" in note and "not re-checked" not in note
 
 
 def test_the_reverted_note_counts_failures_and_names_a_lost_verdict_once():
