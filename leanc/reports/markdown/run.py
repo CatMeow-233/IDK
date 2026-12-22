@@ -46,8 +46,8 @@ from leanc.reports.markdown.wording import MOCK_DISCLAIMER, STATUS_MEANING
 COMMANDS_THAT_REPAIR = ("repair", "run")
 WORKFLOW_STATUS = "Workflow status"
 SNAPSHOT_VERDICT = (
-    "The files in the run directory's snapshot reached {verdict}. The workspace does not hold these files, so this "
-    "is not its verdict."
+    "The run directory's snapshot reached {verdict}. The workspace files or the spec changed during the run, so this "
+    "is not the verdict of the workspace."
 )
 
 

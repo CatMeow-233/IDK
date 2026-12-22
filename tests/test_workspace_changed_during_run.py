@@ -159,6 +159,13 @@ def test_a_listed_symlink_that_no_gate_read_is_no_change(capsys, monkeypatch, pr
     assert exit_status == 0 and "changed_during_run" not in data
 
 
+def test_report_md_is_true_when_only_the_spec_changed(capsys, monkeypatch, project):
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, replace_text(SPEC, "unwind: 9", "unwind: 12")))
+    _, data = run_json(capsys, "verify", approved_spec(project))
+    report = (Path(data["run_dir"]) / "report.md").read_text()
+    assert "snapshot reached `VERIFIED_BOUNDED`. The workspace files or the spec changed during the run" in report
+
+
 def test_side_files_of_a_tool_in_the_snapshot_are_not_verified_files(project, tmp_path):
     ctx = make_context(load_spec(project / SPEC), project, tmp_path / "run")
     before = snapshot_hashes(ctx)
