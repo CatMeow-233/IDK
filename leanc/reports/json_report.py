@@ -281,6 +281,7 @@ def summary(vr: VerificationResult) -> dict[str, Any]:
         "spec_id": vr.spec_id,
         "spec_version": vr.spec_version,
         "spec_hash": vr.spec_hash,
+        "source_hashes": dict(vr.source_hashes),
         "approval": approval,
         "stages": stages,
         "failures": failures,

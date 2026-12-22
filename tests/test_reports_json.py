@@ -116,6 +116,7 @@ def test_summary_every_status(status):
     assert s["exit_code"] == EXIT_CODES[status]
     assert s["success"] is (status in SUCCESS_STATUSES)
     assert (s["spec_id"], s["spec_version"], s["spec_hash"]) == ("safe-array-get", 2, HASH)
+    assert s["source_hashes"] == vr.source_hashes != {}
     assert s["approval"]["approved"] is (status is not Status.SPEC_UNAPPROVED)
     assert isinstance(s["approval"]["reasons"], list)
     assert [x["stage"] for x in s["stages"]] == [x.stage for x in vr.stages]

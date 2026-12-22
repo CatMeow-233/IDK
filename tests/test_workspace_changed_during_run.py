@@ -13,6 +13,7 @@ from workspace_drift_support import (
     run_json,
 )
 
+from leanc.foundation.hashing import sha256_file
 from leanc.foundation.models import RunRecord
 from leanc.foundation.status import Status
 from leanc.pipeline import controller
@@ -91,6 +92,14 @@ def test_every_command_checks_a_success_of_the_first_verification(capsys, monkey
     exit_status, data = run_json(capsys, command[0], spec, *command[1:])
     _assert_withdrawn(exit_status, data, [SOURCE])
     assert not any("--no-write" in message for message in data["messages"])
+
+
+def test_verify_json_names_the_verified_text_of_every_file(capsys, monkeypatch, project):
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, no_edit))
+    _, data = run_json(capsys, "verify", approved_spec(project))
+    hashes = data["verification"]["source_hashes"]
+    assert {SOURCE, HEADER} < set(hashes)
+    assert hashes == {rel: sha256_file(project / rel) for rel in hashes}
 
 
 def test_a_change_that_leaves_the_verified_text_alone_keeps_success(capsys, monkeypatch, project):
