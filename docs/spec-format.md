@@ -288,10 +288,9 @@ int main(void)
   中變成 `int`，名為 `__w64` 的欄位會從結構中消失）。CBMC 5.95.1 以不同大小、對齊或精度處理的型別字詞同樣是 `ERROR`：`__bf16`、`_Float32x`、
   `_Float64x`、`__float80`、`_Float128x`、`_Decimal32`、`_Decimal64`、`_Decimal128`、`_Complex`、`__complex__`、`__complex`（glibc 在
   `_GNU_SOURCE` 下的 `<stdlib.h>`、`<math.h>` 宣告 `_Float32x`/`_Float64x` 函式，`<immintrin.h>` 使用 `__bf16`，`<complex.h>` 使用
-  `_Complex`；這樣的專案得不到 inductive 判定）。`long double` 不被拒絕：CBMC 以 binary128 計算它，編譯器使用 x87 80 位元格式，未偵測。不偵測：以其他方式讓 CBMC 與編譯器讀出不同型別的 harness 宣告（CBMC 5.95.1
-  忽略 `int` 的 typedef 上的 `__attribute__((mode(DI)))`；在 `_Generic` 中 CBMC 把一般的 `char` 當作 `signed char`，所以
-  `_Generic((char)0, signed char: (size_t)100, default: (size_t)1 << 48)` 在 CBMC 中是 100、在編譯器中是 2^48；兩者都已重現為
-  `VERIFIED_INDUCTIVE`；有界 harness 有同樣的缺口）。
+  `_Complex`；這樣的專案得不到 inductive 判定）。`long double` 不被拒絕：CBMC 以 binary128 計算它，編譯器使用 x87 80 位元格式，未偵測。harness 文字中的 `_Generic`、
+  `mode` 屬性、`_Nonnull`、`__pascal`、`_Float16` 等兩個前端讀法不同的字（README「兩個前端讀法不同的字」）同樣是 `ERROR`；有界 harness 中則使
+  `cbmc` 關卡為 `INCONCLUSIVE`。
 * harness 翻譯單元（複製模型也一樣）與可編輯單元不能定義同一個函式或物件，`static` 定義與同一標頭中的定義也不例外：goto-cc 連結時
   對每個名稱只保留一個定義且不輸出訊息，所以連結前先比對各單元的符號表，違反是 `ERROR`（請為可編輯的那個改名）。受保護標頭中定義、且 harness 與可編輯原始檔都包含的 C99
   `inline` 函式會因此被拒絕，即使可編輯原始檔帶有它的 `extern inline` 宣告。定義位置不指向任何檔案的函式或物件（只有

@@ -136,13 +136,15 @@ Lean C 把所有產物分成三類：
   所寫的行標記、`#pragma` 或 `#ident` 行開頭的 `#`，都是 `ERROR`（CBMC 5.95.1 還接受前面有空白、位於行中間、或帶 `line` 字樣的行標記）。
   `#pragma CPROVER` 行（前處理器會把 `_Pragma` 運算子寫成這種行）同樣是 `ERROR`：受保護標頭檔中的 `#pragma CPROVER check push` 加
   `check disable "bounds"` 會讓 CBMC 對包含它的單元其餘部分關閉該檢查，而完整性關卡的 pragma 規則只讀可編輯程式碼。
-* **未偵測（harness 文字中的型別選擇）**：完整性關卡的型別選擇規則只讀可編輯程式碼。harness 中 `int` 的 typedef 上的
-  `__attribute__((mode(DI)))`（CBMC 忽略），以及對一般 `char` 的 `_Generic`（CBMC 選 `signed char` 分支，編譯器選 `default`），都已
-  重現為 `VERIFIED_INDUCTIVE`；有界 harness 有同樣的缺口。批准者必須閱讀 harness 的文字。
+* **兩個前端讀法不同的字**：harness 與受保護標頭檔中的 `_Generic`、`__builtin_types_compatible_p`、`__builtin_classify_type`、`mode` 等 CBMC
+  忽略的屬性、clang 丟棄而 CBMC 保留為名稱的字、`__PRETTY_FUNCTION__`，以及屬性中圓括號不成對的常值，`cbmc` 關卡在 verify 文字的專案行中
+  尋找（`INCONCLUSIVE`），`inductive` 關卡在 harness 的文字中尋找（`ERROR`）；可編輯程式碼中則是完整性關卡的 `TOOL_DIVERGENCE`。系統標頭檔的
+  文字依行標記略過；以 `# 1 "/usr/include/x.h" 3` 行把自己的文字標成系統標頭檔的 harness 未偵測。
 * **格式不同的型別字詞**：CBMC 5.95.1 以不同於 gcc 與 clang 的大小、對齊或精度處理 `__bf16`、`_Float32x`、`_Float64x`、`__float80`、
   `_Float128x`、`_Decimal32/64/128` 與 `_Complex`（含 `__complex__`、`__complex`）；`inductive` 關卡在每個可編輯單元與 harness 的
   前處理文字中拒絕它們（`ERROR`），建置標準不是 gnu 標準時也拒絕可編輯單元中的 `asm` 與 `typeof`。這會拒絕誠實的專案
-  （`_GNU_SOURCE` 下的 `<stdlib.h>`/`<math.h>`、`<immintrin.h>`、`<complex.h>`）。有界的 `cbmc` 關卡不檢查這些字詞。
+  （`_GNU_SOURCE` 下的 `<stdlib.h>`/`<math.h>`、`<immintrin.h>`、`<complex.h>`）。有界的 `cbmc` 關卡只在專案行中拒絕這些字詞（不讀系統標頭檔的宣告），
+  並另外拒絕 `_Float16`；它不拒絕 `_Complex`。
 * **未偵測（`long double`）**：CBMC 5.95.1 在 x86-64 上把 `long double` 當作 IEEE binary128，編譯器使用 80 位元 x87 格式；行為取決於其精度的
   可編輯程式碼已重現為 `VERIFIED_BOUNDED` 與 `VERIFIED_INDUCTIVE`。兩個關卡都不偵測；是否拒絕 `long double` 由專案擁有者決定。
 * **可信單元先連結、再檢查符號表（D7、D19）**：goto-cc 先編譯可信單元（複製模型、harness），再編譯可編輯單元；連結後
