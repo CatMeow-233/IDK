@@ -1,7 +1,7 @@
 # Lean C specification: sponge absorb, verified inductively for every input length (inductive profile).
 leanc_spec: 1
 spec_id: inductive-sponge
-version: 1
+version: 2
 title: Byte sponge absorb (inductive profile)
 requirement: |
   實作一個位元組 sponge：sponge_absorb 把任意長度的資料吸收進 144 位元組的區塊緩衝區，每填滿一個區塊就呼叫
@@ -34,6 +34,7 @@ contract:
     - {id: POST2, text: "otherwise SPONGE_OK, and s->fill < SPONGE_RATE afterwards"}
     - {id: POST3, text: "absorbing a message in pieces leaves the same buffered bytes as absorbing it at once"}
     - {id: POST4, text: "sponge_absorb terminates for every len"}
+    - {id: POST5, text: "after the same message s->acc and s->rounds are the same, however it was cut into pieces and whatever the memory held before sponge_new, so the digest depends only on the message"}
   safety:
     - {id: SAFE1, text: "no out-of-bounds access of s->block, s->acc or data", checks: [bounds, pointer]}
     - {id: SAFE2, text: "no NULL dereference", checks: [pointer]}

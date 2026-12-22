@@ -48,6 +48,10 @@ static void check_chunked_equality(void)
         assert(a->block[k] == b->block[k]);
         assert(a->block[k] == msg[k]);
     }
+    size_t j = nondet_size_t();
+    LEANC_ASSUME(j < SPONGE_OUT);
+    assert(a->acc[j] == b->acc[j]);
+    assert(a->rounds == b->rounds);
     LEANC_REACH("compared");
     sponge_free(a);
     sponge_free(b);

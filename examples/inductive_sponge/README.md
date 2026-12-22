@@ -12,7 +12,7 @@ bounded CBMC 只能探索小長度（本例的 bounded harness 只有 6 位元�
 |---|---|---|
 | `spec.yaml` | 規格（target `sponge_absorb`；`inductive` 區段；gates `compile, static_analysis, sanitizer, cbmc, inductive`） | 批准後鎖定 |
 | `include/sponge.h` | 介面與 `struct sponge`（`block[144]`、`acc[28]`、`fill`、`rounds`） | 受保護 |
-| `harness/sponge_harness.c` | bounded CBMC harness：NULL 參數；6 位元組訊息一次吸收與分 1+2+3 段吸收的緩衝內容相同 | 受保護 |
+| `harness/sponge_harness.c` | bounded CBMC harness：NULL 參數；6 位元組訊息一次吸收與分 1+2+3 段吸收後，緩衝內容、`acc`（任意一個位置）與 `rounds` 相同（POST5；配置的記憶體內容任意，所以 `sponge_new` 漏掉的初始化也會被發現） | 受保護 |
 | `harness/sponge_inductive.c` | inductive harness（`main()`）：`LEANC_ASSUME` 狀態不變量、呼叫一次 `sponge_absorb`、之後 `assert` | 受保護 |
 | `tests/test_sponge.c` | 可信任測試：完整區塊、分段吸收與一次吸收的摘要相同、`sponge_finalize`、NULL 參數 | 受保護 |
 | `src/sponge.c` | 實作（`sponge_mix`、`sponge_new`、`sponge_absorb`、`sponge_finalize`、`sponge_free`） | 可編輯 |
@@ -65,7 +65,8 @@ leanc run spec.yaml --provider mock --regenerate    # => VERIFIED_INDUCTIVE（0 
   （任意 `rounds` 下 `s->rounds++` 與混合加總本來就會以模 2^32 環繞，是刻意的）。
 - harness 假設之外的狀態：`len > 2^48`、`s->fill >= 144`（只透過 API 修改的 sponge 不會出現，見 PRE1）、
   `data == NULL` 的路徑（由 bounded harness 與測試涵蓋）。
-- 摘要的功能正確性、分段吸收的等價性（POST3）：歸納 harness 不斷言這些，只有 bounded harness（6 位元組）與測試涵蓋。
+- 分段吸收的等價性與摘要只取決於訊息（POST3、POST5）：歸納 harness 不斷言這些，只有 bounded harness（6 位元組，比較
+  `sponge_finalize` 之前的狀態）與測試涵蓋。混合與補齊的方式不在契約內，所以沒有固定摘要值的測試。
 - 模型假設：配置永遠成功；static 物件從任意值開始（本例沒有）；`memcpy` / `memmove` / `memset` 由模型取代：
   檢查來源與目的範圍，並讓目的內容變成任意值。
 - 已知缺口 D8（未偵測）：CBMC 只以整個物件檢查經由指標的存取，所以經由指標從成員陣列溢出到同一物件的相鄰欄位
