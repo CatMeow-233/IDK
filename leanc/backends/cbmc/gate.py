@@ -13,6 +13,7 @@ from leanc.backends.cbmc.findings import (
     report_unwind_failures,
     undecided_verdict,
 )
+from leanc.backends.cbmc.front_end_words import check_front_end_words
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import harness_definition_problem
@@ -136,6 +137,10 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if isinstance(inputs, ToolProblem):
         return gate.stopped(inputs)
     gate.inputs = inputs
+    words = check_front_end_words(ctx, inputs)
+    gate.details["front_end_words"] = words.listed()
+    gate.gap_reasons.extend(words.gap_reasons())
+    gate.diagnostics.extend(words.diagnostics())
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)

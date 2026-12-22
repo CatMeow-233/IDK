@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import bisect
+import re
+from collections.abc import Callable, Iterable
+from typing import NamedTuple
+
+from leanc.lang.c_lexer import CSource
+from leanc.rules.c_text import (
+    FLOAT_CONSTANT,
+    WORD_RE,
+    attribute_spans,
+    names_declared_with,
+    without_certain_literals,
+)
+from leanc.rules.findings import Finding
+from leanc.rules.preprocessor import SYSTEM_HEADER_FLAG, Origin, flagged_linemarker, linemarker, origin_lines
+
+__all__ = [
+    "CLANG_DROPPED_WORDS",
+    "DIVERGENT_TYPE_WORDS",
+    "FRONT_END_WORD_RULE",
+    "HIDDEN_CALL_ATTRIBUTES",
+    "MODE_ATTRIBUTES",
+    "TYPE_CHANGING_ATTRIBUTES",
+    "TYPE_SELECTION_WORDS",
+    "WordSite",
+    "editable_word_findings",
+    "verified_text_word_sites",
+]
+
+FRONT_END_WORD_RULE = "TOOL_DIVERGENCE"
+CLANG_DROPPED_WORDS = frozenset(
+    {
+        "_Nonnull",
+        "_Null_unspecified",
+        "_Nullable",
+        "_Nullable_result",
+        "__arm_streaming",
+        "__arm_streaming_compatible",
+        "__module_private__",
+        "__pascal",
+        "__regcall",
+    }
+)
+DIVERGENT_TYPE_WORDS = frozenset(
+    {
+        "_Decimal128",
+        "_Decimal32",
+        "_Decimal64",
+        "_Float128x",
+        "_Float16",
+        "_Float32x",
+        "_Float64x",
+        "__bf16",
+        "__float80",
+    }
+)
+TYPE_SELECTION_WORDS = frozenset({"_Generic", "__builtin_classify_type", "__builtin_types_compatible_p"})
+TYPE_CHANGING_ATTRIBUTES = frozenset({"address_space", "ext_vector_type", "matrix_type", "ms_struct"})
+MODE_ATTRIBUTES = frozenset({"mode"})
+HIDDEN_CALL_ATTRIBUTES = frozenset({"cleanup"})
+
+DIVERGENT_BUILTIN = r"(?<![\w$])__builtin_\w*f16\w*(?![\w$])"
+DIVERGENT_SUFFIXES = "[fF](?:16|32x|64x)|[wW]|[dD][fFdDlL]"
+
+DROPPED_WORD = "a word clang drops and CBMC reads as a name"
+DIVERGENT_TYPE = "a type CBMC gives another size, precision or promotion than clang"
+DECLARED_WITH_A_DIVERGENT_TYPE = "declared by a system header with a type CBMC computes differently from clang"
+TYPE_SELECTION = "a construct that selects or judges types, which CBMC does differently from clang"
+IGNORED_ATTRIBUTE = "an attribute CBMC ignores and clang applies"
+UNREADABLE_ATTRIBUTE = "an attribute whose end cannot be found, so its names cannot be checked"
+WAY_OUT = "write the code without it"
+
+
+class WordSite(NamedTuple):
+    message: str
+    origin: Origin | None
+
+
+class _WordRule(NamedTuple):
+    pattern: re.Pattern[str]
+    what: str
+
+
+class _UnitText(NamedTuple):
+    project: str
+    origins: list[Origin | None]
+    system: str
+
+
+def _whole_words(words: Iterable[str]) -> str:
+    return rf"(?<![\w$])(?:{'|'.join(sorted(words))})(?![\w$])"
+
+
+def _attribute_names(names: Iterable[str]) -> re.Pattern[str]:
+    return re.compile(_whole_words(spelling for name in names for spelling in (name, f"__{name}__")))
+
+
+_DIVERGENT_TYPE_RE = re.compile(_whole_words(DIVERGENT_TYPE_WORDS))
+_WORD_RULES = (
+    _WordRule(re.compile(_whole_words(CLANG_DROPPED_WORDS)), DROPPED_WORD),
+    _WordRule(_DIVERGENT_TYPE_RE, DIVERGENT_TYPE),
+    _WordRule(re.compile(DIVERGENT_BUILTIN), DIVERGENT_TYPE),
+    _WordRule(re.compile(rf"{FLOAT_CONSTANT}(?:{DIVERGENT_SUFFIXES})(?![\w.])"), DIVERGENT_TYPE),
+)
+_SELECTION_RULE = _WordRule(re.compile(_whole_words(TYPE_SELECTION_WORDS)), TYPE_SELECTION)
+_EDITABLE_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES)
+_VERIFIED_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
+
+
+def _finding(word: str, what: str, offset: int, where: str) -> Finding:
+    return Finding(FRONT_END_WORD_RULE, f"'{word}'{where} is {what}; {WAY_OUT}", offset)
+
+
+def _word_findings(text: str, rules: Iterable[_WordRule], where: str) -> list[Finding]:
+    return [_finding(use.group(), rule.what, use.start(), where) for rule in rules for use in rule.pattern.finditer(text)]
+
+
+def _attribute_findings(code: str, names: re.Pattern[str], where: str) -> list[Finding]:
+    found: list[Finding] = []
+    for head, end in attribute_spans(code):
+        if end is None:
+            found.append(_finding(head.group(), UNREADABLE_ATTRIBUTE, head.start(), where))
+            continue
+        found += [
+            _finding(name.group(), IGNORED_ATTRIBUTE, head.end() + name.start(), where)
+            for name in names.finditer(code[head.end() : end])
+        ]
+    return found
+
+
+def _uses_a_divergent_type(declaration: str) -> bool:
+    return _DIVERGENT_TYPE_RE.search(declaration) is not None
+
+
+def _declared_name_findings(code: str, system_text: str, where: str) -> list[Finding]:
+    names = names_declared_with(system_text, _uses_a_divergent_type)
+    uses = [use for use in WORD_RE.finditer(code) if use.group() in names]
+    return [_finding(use.group(), DECLARED_WITH_A_DIVERGENT_TYPE, use.start(), where) for use in uses]
+
+
+def _is_system_marker(line: str) -> bool:
+    marker = flagged_linemarker(line)
+    return marker is not None and SYSTEM_HEADER_FLAG in marker.flags
+
+
+def _unit_text(preprocessed: str, in_project: Callable[[str], bool]) -> _UnitText:
+    project: list[str] = []
+    origins: list[Origin | None] = []
+    system: list[str] = []
+    in_system_header = False
+    for line, origin in zip(preprocessed.split("\n"), origin_lines(preprocessed)):
+        marker = linemarker(line)
+        if marker is not None:
+            in_system_header = _is_system_marker(line) and not in_project(marker.file)
+        elif in_system_header:
+            system.append(line)
+        else:
+            project.append(line)
+            origins.append(origin)
+    return _UnitText("\n".join(project), origins, "\n".join(system))
+
+
+def editable_word_findings(src: CSource, where: str = "", preprocessed: str = "") -> list[Finding]:
+    system_text = _unit_text(preprocessed, lambda file: False).system
+    return [
+        *_word_findings(src.code, _WORD_RULES, where),
+        *_declared_name_findings(src.code, system_text, where),
+        *_attribute_findings(src.code, _EDITABLE_ATTRIBUTES_RE, where),
+    ]
+
+
+def verified_text_word_sites(verified_text: str, in_project: Callable[[str], bool]) -> list[WordSite]:
+    text, origins, system_text = _unit_text(verified_text, in_project)
+    code = without_certain_literals(text)
+    found = [
+        *_word_findings(code, (*_WORD_RULES, _SELECTION_RULE), ""),
+        *_declared_name_findings(code, system_text, ""),
+        *_attribute_findings(code, _VERIFIED_ATTRIBUTES_RE, ""),
+    ]
+    line_ends = [line_end.start() for line_end in re.finditer("\n", text)]
+    return list(
+        dict.fromkeys(
+            WordSite(finding.message, origins[bisect.bisect_left(line_ends, finding.offset)])
+            for finding in sorted(found, key=lambda item: item.offset)
+        )
+    )

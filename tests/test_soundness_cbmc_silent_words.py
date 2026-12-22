@@ -19,8 +19,9 @@ from cbmc_words_support import (
 )
 from record_layout_support import layout_error, without_the_layout_step
 
-from leanc.backends.cbmc import program_inputs, run_cbmc
+from leanc.backends.cbmc import gate, program_inputs, run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.front_end_words import FrontEndWords
 from leanc.backends.cbmc.preprocess import PREPROCESS_FLAG, without_banner
 from leanc.backends.cbmc.program_inputs import WITH_DEFINE, preprocessed_harness
 from leanc.backends.cbmc.silent_words import (
@@ -195,6 +196,7 @@ def _typedef_project(tmp_path: Path, typedef: str, count_type: str) -> BackendCo
 
 def _rule_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(program_inputs, "silent_word_problem", lambda what, source, text: None)
+    monkeypatch.setattr(gate, "check_front_end_words", lambda ctx, inputs: FrontEndWords(()))
 
 
 def _assert_refused(result, file: str, lines: list[int], word: str) -> None:
