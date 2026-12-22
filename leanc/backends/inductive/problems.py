@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from leanc.foundation.models import Location
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
+from leanc.rules.assigned_conditions import AssignedCondition, assigned_conditions_text, refused_conditions
+from leanc.specs.model import Spec
 
 STAGE = "inductive"
 MAX_LISTED_DETAILS = 5
@@ -38,6 +40,14 @@ def timed_out(summary: str) -> BuildProblem:
 
 def inconclusive(reason: Reason, summary: str, details: Iterable[str] = (), location: Location | None = None) -> BuildProblem:
     return BuildProblem(Outcome.INCONCLUSIVE, reason, summary, tuple(details), location)
+
+
+def assigned_conditions_problem(spec: Spec, found: Iterable[AssignedCondition]) -> BuildProblem | None:
+    refused = refused_conditions(found, spec.sources.editable)
+    if not refused or spec.inductive is None:
+        return None
+    summary = f"the inductive harness {spec.inductive.harness} breaks the harness rules: {assigned_conditions_text(refused)}"
+    return BuildProblem(Outcome.ERROR, Reason.HARNESS_CONDITION_ASSIGNS, summary, location=refused[0].location)
 
 
 def contract_rejected(summary: str, details: Iterable[str] = ()) -> BuildProblem:
