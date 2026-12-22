@@ -125,7 +125,7 @@ def test_missing_loop_invariant_is_inconclusive_with_unproved_goals(tmp_path, ne
     assert unproved and all(f.tool == "frama-c-wp" and f.property_id and f.location for f in unproved)
     assert any("post-condition" in f.description for f in unproved)
     assert all("not proved" in f.description and f.explanation for f in unproved)
-    assert {d.rule_id for d in res.diagnostics} == {"unproved"}
+    assert {d.rule_id for d in res.diagnostics} == {"missing-clause", "unproved"}
     for f in unproved:
         assert str(f.location.line) not in f.description.split("`")[0]
         assert fingerprint(f).startswith("frama-c-wp:unproved:")

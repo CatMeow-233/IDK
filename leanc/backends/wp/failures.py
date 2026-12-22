@@ -5,14 +5,20 @@ import re
 from pathlib import Path
 
 from leanc.backends.wp.goals import SMOKE_PREFIX, goal_property
-from leanc.foundation.models import Diagnostic, FailureReport, Location
+from leanc.foundation.models import Diagnostic, FailureReport, Location, Severity
 from leanc.rules.acsl import TargetContract
 
 TOOL = "frama-c-wp"
 MAX_QUOTED_SOURCE_CHARS = 160
+MAX_CONSOLE_MESSAGE_CHARS = 300
+MISSING_CLAUSE_RULE = "missing-clause"
 ELLIPSIS = "..."
 DIAGNOSTIC_RULE_BY_FAILURE_KIND = {"unproved": "unproved", "vacuity": "smoke-test", "counterexample": "invalid"}
 
+_LOCATED_ERROR_RE = re.compile(
+    r"^\[(?:kernel:)?(?P<rule>[\w:.-]+)\] (?P<file>.+?):(?P<line>\d+): (?:Failure: |User Error: |(?=syntax error))(?P<text>.+)$"
+)
+_MISSING_CLAUSE_RE = re.compile(r"^\[wp\] (?P<file>.+?):(?P<line>\d+): Warning: (?P<text>Missing .+)$")
 _ACSL_OPENING_RE = re.compile(r"^(?:/\*@|//@|@)\s*")
 _COMMENT_CLOSING_RE = re.compile(r"\s*\*/$")
 
@@ -177,3 +183,26 @@ def failure_diagnostic(failure: FailureReport) -> Diagnostic:
         message=f"{failure.description} [{failure.property_id}]",
         location=failure.location,
     )
+
+
+def _console_diagnostics(messages: list[str], pattern: re.Pattern[str], severity: Severity) -> list[Diagnostic]:
+    located = [pattern.match(message) for message in dict.fromkeys(messages)]
+    return [
+        Diagnostic(
+            tool=TOOL,
+            rule_id=found.groupdict().get("rule", MISSING_CLAUSE_RULE),
+            severity=severity,
+            message=found["text"][:MAX_CONSOLE_MESSAGE_CHARS],
+            location=Location(file=found["file"], line=int(found["line"])),
+        )
+        for found in located
+        if found
+    ]
+
+
+def located_error_diagnostics(messages: list[str]) -> list[Diagnostic]:
+    return _console_diagnostics(messages, _LOCATED_ERROR_RE, "error")
+
+
+def missing_clause_diagnostics(messages: list[str]) -> list[Diagnostic]:
+    return _console_diagnostics(messages, _MISSING_CLAUSE_RE, "warning")

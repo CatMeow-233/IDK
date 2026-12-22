@@ -9,6 +9,7 @@ from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, signal_name, trust
 from leanc.backends.wp.argv import StepLimitedSmokeTests, build_wp_argv
 from leanc.backends.wp.console import ConsoleSummary, contract_merge_warning, parse_console
 from leanc.backends.wp.entered_files import FRAMA_C_TEXT_DIR
+from leanc.backends.wp.failures import located_error_diagnostics
 from leanc.backends.wp.gate_state import STAGE, WpGate
 from leanc.backends.wp.goals import GoalTally, is_goal_list, tally_goals
 from leanc.backends.wp.installation import framac_share_dir
@@ -141,7 +142,10 @@ class FramaCRun:
             hint = f" (possibly out of memory: wp.memory_mb={self.gate.wp.memory_mb})" if possibly_oom else ""
             return Verdict(Outcome.ERROR, f"Frama-C was killed by {signal_name(sig)}{hint}")
         if self.console.errors or proc.exit_code != 0:
-            shown = excerpt(self.console.errors) or redact(self._console_text().strip())[-MAX_CONSOLE_TAIL:]
+            located = located_error_diagnostics(self.console.messages)
+            self.gate.diagnostics += located
+            errors = [f"{error.location.short()}: {error.message}" for error in located] + self.console.errors
+            shown = excerpt(errors) or redact(self._console_text().strip())[-MAX_CONSOLE_TAIL:]
             return Verdict(
                 Outcome.ERROR,
                 f"Frama-C failed (exit code {proc.exit_code}): {shown} - the program or its ACSL annotations could "

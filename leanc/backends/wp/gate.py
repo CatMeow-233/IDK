@@ -27,6 +27,7 @@ from leanc.backends.wp.failures import (
     SourceLines,
     contract_not_applied_failure,
     failure_diagnostic,
+    missing_clause_diagnostics,
     refuted_goal_failure,
     smoke_test_failure,
     unproved_goal_failure,
@@ -305,6 +306,8 @@ class _WpRun(WpGate):
         ]
         self.failures += [smoke_test_failure(entry, lines, self.target, report_ref) for entry in tally.smoke_failed]
         self.failures += unreachable_code_failures(run.console.unreachable_places, lines, self.details["raw"]["wp_log"])
+        if self.failures:
+            self.diagnostics += missing_clause_diagnostics(run.console.messages)
         self.diagnostics += [failure_diagnostic(failure) for failure in self.failures]
         contract = contract_application(self.contracts, tally.target_goals)
         if not contract.applied:

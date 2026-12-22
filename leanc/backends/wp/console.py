@@ -45,6 +45,7 @@ class ConsoleSummary:
     warnings: list[str] = field(default_factory=list)
     no_goals: bool = False
     unreachable_places: list[tuple[str, int]] = field(default_factory=list)
+    messages: list[str] = field(default_factory=list)
 
     def goals_discharged_without_prover(self) -> int:
         return sum(self.categories.get(category, 0) for category in GOALS_DISCHARGED_WITHOUT_PROVER)
@@ -61,10 +62,10 @@ def parse_console(text: str) -> ConsoleSummary:
     summary = ConsoleSummary()
     lines = text.splitlines()
     _read_last_totals(text, lines, summary)
-    messages = list(_messages(lines))
-    for message in messages:
+    summary.messages = list(_messages(lines))
+    for message in summary.messages:
         _record_message(message, summary)
-    summary.unreachable_places = _smoke_tests_failed_before_scheduling(messages)
+    summary.unreachable_places = _smoke_tests_failed_before_scheduling(summary.messages)
     return summary
 
 
