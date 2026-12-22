@@ -29,7 +29,7 @@ leanc doctor                     # 实测 clang、分析器、sanitizers、gcc�
 
 `leanc doctor` 会实际运行每个工具，并为每项失败的检查给出修复方法；有必需的检查失败时以 exit 30 结束。加上 `--json` 可获得机器可读输出（`{"ok": bool, "checks": [{name, ok, required, detail, fix}]}`）。如果 bubblewrap 沙箱不可用，sanitizer 测试会被跳过，整体状态最多只能是 `UNKNOWN`（见 [安全性](docs/security.md)）。
 
-Ubuntu 24.04 的 `cbmc` 软件包是 CBMC 5.95.1，并同时安装 `goto-cc` 与 `goto-instrument`；只有 opt-in 的 `inductive` 关卡用到它们。doctor 中的 `goto-cc (inductive gate)`、`goto-instrument (inductive gate)` 与 `cbmc release pin (inductive gate)` 三行不是必需检查，因此永远不会造成 exit 30：它们报告这两个工具是否找得到，以及 `cbmc`、`goto-cc`、`goto-instrument` 是否都输出经过测试的版本标记 `(cbmc-5.95.1)`。否则 `inductive` 关卡为 `ERROR`。
+Ubuntu 24.04 的 `cbmc` 软件包是 CBMC 5.95.1，并同时安装 `goto-cc` 与 `goto-instrument`；只有 opt-in 的 `inductive` 关卡用到它们。doctor 中的 `goto-cc (inductive gate)`、`goto-instrument (inductive gate)` 与 `cbmc release pin (inductive gate)` 三行不是必需检查，因此永远不会造成 exit 30：它们报告这两个工具是否找得到，以及 `cbmc`、`goto-cc`、`goto-instrument` 是否都输出经过测试的版本标记 `(cbmc-5.95.1)`。否则 `inductive` 关卡为 `ERROR`。有界的 `cbmc` 关卡与 `wp` 关卡只在 CBMC 5.95.1 与 Frama-C 33.0 上测量过：换用其他版本时它们照常运行，也可以通过，但 `leanc doctor` 与报告的假设会写明这一点。
 
 ## 快速开始
 

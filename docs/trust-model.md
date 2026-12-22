@@ -10,6 +10,9 @@ Lean C 把所有產物分成三類：
 | **不受信任的候選**（untrusted） | AI 規格草案、AI harness 草案、AI 生成/修復的 C 原始碼、迴圈契約檔 | LLM provider（經政策檢查後） | 只能寫入 `sources.editable`（修復時也包含 `lean.proofs` 與 `inductive.contracts`）；內容政策；沙箱執行 |
 | **獨立裁判**（judges） | Clang、Clang Static Analyzer、ASan/UBSan/LSan、CBMC（opt-in 的 inductive profile 另用其 goto-cc 與 goto-instrument）；`llvm-dwarfdump`（讀出 clang 編譯出的記錄佈局，供 `cbmc` 關卡與 CBMC 的佈局比對） | — | Lean C 只解析其輸出，不採信 LLM 的任何「已正確」說法 |
 
+各關卡針對工具差異的規則只在量測過的版本上成立。`inductive` 關卡拒絕 CBMC 5.95.1 以外的版本；`cbmc` 與 `wp` 關卡在其他版本上仍可通過，但報告的假設
+（`cbmc` 另有 `unmeasured-cbmc-release` 警告診斷）與 `leanc doctor` 會寫明該關卡只在 CBMC 5.95.1（`TESTED_BOUNDED_CBMC`）、Frama-C 33.0（`TESTED_FRAMAC`）上量測過。
+
 ## 批准紀錄
 
 `leanc spec approve <spec> --by <name>` 會：

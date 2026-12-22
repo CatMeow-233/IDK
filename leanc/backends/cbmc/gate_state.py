@@ -33,8 +33,10 @@ from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.harness_assumptions import assume_sites, assumption_texts
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
+from leanc.toolchain.cprover import unmeasured_bounded_release
 
 MAX_RECORDED_WARNINGS = 50
+UNMEASURED_RELEASE_RULE_ID = "unmeasured-cbmc-release"
 
 
 @dataclass(frozen=True)
@@ -128,6 +130,9 @@ class CbmcGate:
         }
         self.details["undeclared_functions"] = list(self.undeclared_functions)
         self.details["implicit_int"] = [item.detail() for item in self.implicit_int]
+        unmeasured = unmeasured_bounded_release(self.details["cbmc_version"]) if self.ctx.tools.cbmc else None
+        if unmeasured:
+            self.diagnostics.append(_unmeasured_release_diagnostic(unmeasured))
         self.details["assumptions"] = scope_assumptions(
             self.ctx,
             version=self.details.get("cbmc_version"),
@@ -138,6 +143,7 @@ class CbmcGate:
             unapplied_flags=unapplied,
             harness_assumptions=self.details["harness_assumptions"],
             static_state=self.details["static_state"],
+            unmeasured_release=unmeasured,
         )
         return StageResult(
             stage=STAGE,
@@ -214,6 +220,10 @@ class CbmcGate:
             if undeclared is not None and undeclared not in self.undeclared_functions:
                 self.undeclared_functions.append(undeclared)
                 self.diagnostics.append(_undeclared_diagnostic(undeclared, warning))
+
+
+def _unmeasured_release_diagnostic(text: str) -> Diagnostic:
+    return Diagnostic(tool=TOOL, rule_id=UNMEASURED_RELEASE_RULE_ID, severity="warning", message=text)
 
 
 def _no_body_diagnostic(function: str, warning: dict) -> Diagnostic:

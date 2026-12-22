@@ -124,6 +124,7 @@ def scope_assumptions(
     unapplied_flags: list[str] | None = None,
     harness_assumptions: dict[str, list[str]] | None = None,
     static_state: list[str] | None = None,
+    unmeasured_release: str | None = None,
 ) -> list[str]:
     verification = ctx.spec.verification
     statements = [
@@ -136,6 +137,8 @@ def scope_assumptions(
             f"calling {ctx.spec.target.function}(); executions outside these constraints are not covered"
         ),
     ]
+    if unmeasured_release:
+        statements.append(unmeasured_release)
     if harness_assumptions is not None:
         statements.append(_listed_assumptions_statement(verification.harness, harness_assumptions))
     statements += [f"{INPUT_BOUND_LABEL}: {_bound_text(bound)}" for bound in verification.input_bounds]

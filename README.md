@@ -29,7 +29,7 @@ leanc doctor                     # probes clang, analyzer, sanitizers, gcc, CBMC
 
 `leanc doctor` runs every tool for real and prints a fix for each failed check; it exits 30 when a required check fails. Add `--json` for machine-readable output (`{"ok": bool, "checks": [{name, ok, required, detail, fix}]}`). If the bubblewrap sandbox is unavailable, sanitizer tests are skipped and the overall status can be at most `UNKNOWN` (see [Security](docs/security.md)).
 
-The `cbmc` package of Ubuntu 24.04 is CBMC 5.95.1 and also installs `goto-cc` and `goto-instrument`, which only the opt-in `inductive` gate uses. Their doctor rows `goto-cc (inductive gate)`, `goto-instrument (inductive gate)` and `cbmc release pin (inductive gate)` are not required checks, so they never cause exit 30: they report whether both tools are found and whether `cbmc`, `goto-cc` and `goto-instrument` all print the tested release token `(cbmc-5.95.1)`. Without that, the `inductive` gate is `ERROR`.
+The `cbmc` package of Ubuntu 24.04 is CBMC 5.95.1 and also installs `goto-cc` and `goto-instrument`, which only the opt-in `inductive` gate uses. Their doctor rows `goto-cc (inductive gate)`, `goto-instrument (inductive gate)` and `cbmc release pin (inductive gate)` are not required checks, so they never cause exit 30: they report whether both tools are found and whether `cbmc`, `goto-cc` and `goto-instrument` all print the tested release token `(cbmc-5.95.1)`. Without that, the `inductive` gate is `ERROR`. The bounded `cbmc` gate and the `wp` gate were measured on CBMC 5.95.1 and Frama-C 33.0 only: with another release they still run and can pass, and `leanc doctor` and the report's assumptions say so.
 
 ## Quick start
 
