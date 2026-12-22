@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
@@ -23,6 +25,7 @@ from leanc.backends.counterexample import (
     vacuity_failure,
 )
 from leanc.foundation.models import FailureReport, Location
+from leanc.specs.model import MANDATORY_CHECKS, CheckName
 
 JSON_DIR = Path(__file__).resolve().parent / "fixtures" / "cbmc" / "json"
 HARNESS = "harness/h.c"
@@ -362,6 +365,37 @@ def test_explain_other_kinds():
     assert explain_counterexample(f) == (
         "clang-static-analyzer reported a static failure (core.NullDereference) at src/a.c:3: Dereference of null pointer"
     )
+
+
+UNDEFINED = "undefined behaviour in C"
+DEFINED = "not undefined behaviour"
+
+
+@pytest.mark.parametrize(
+    "operation,verdict,phrase",
+    [
+        ("unsigned to unsigned type conversion in (uint8_t)u", DEFINED, "`conversion`"),
+        ("signed to unsigned type conversion in (uint8_t)i", DEFINED, "`conversion`"),
+        ("unsigned to signed type conversion in (signed int)u", DEFINED, "`conversion`"),
+        ("signed type conversion in (signed short int)i", DEFINED, "`conversion`"),
+        ("signed type conversion in (signed short int)(i + (signed int)(float)k)", DEFINED, "`conversion`"),
+        ("float to signed integer type conversion in (signed int)f", UNDEFINED, "floating-point value"),
+        ("float to unsigned integer type conversion in (unsigned int)f", UNDEFINED, "floating-point value"),
+        ("unsigned - in u - 1u", DEFINED, "`unsigned-overflow`"),
+        ("unsigned unary minus in -u", DEFINED, "`unsigned-overflow`"),
+        ("signed + in i + 1", UNDEFINED, "signed integer operation overflows"),
+        ("signed - in (signed int)((unsigned int)a) - 1", UNDEFINED, "signed integer operation overflows"),
+        ("signed shl in i << 3", UNDEFINED, "signed integer operation overflows"),
+        ("signed unary minus in -i", UNDEFINED, "signed integer operation overflows"),
+        ("floating-point multiplication in d * 2.0", "overflows to infinity", "floating-point operation"),
+    ],
+)
+def test_an_overflow_hint_says_whether_c_defines_the_operation(operation, verdict, phrase):
+    explained = explain_counterexample(_cx("f.overflow.1", f"arithmetic overflow on {operation}"))
+    assert verdict in explained and phrase in explained
+    assert (UNDEFINED in explained) + (DEFINED in explained) <= 1
+    for check in re.findall(r"`([a-z-]+)`", explained):
+        assert check in get_args(CheckName) and check not in MANDATORY_CHECKS
 
 
 def test_robust_to_malformed_results():

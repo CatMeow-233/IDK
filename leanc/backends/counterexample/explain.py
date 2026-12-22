@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from leanc.backends.counterexample.properties import property_class
+from leanc.backends.counterexample.properties import EXPRESSION_SEPARATOR, property_class
 from leanc.foundation.models import CounterexampleInput, FailureReport
 
 MAX_EXPLAINED_INPUTS = 12
@@ -30,6 +30,26 @@ _CLASS_HINTS = {
     "enum-range-check": "An enum-typed expression holds a value outside the enumeration.",
 }
 
+_SIGNED_OVERFLOW_HINT = "A signed integer operation overflows, which is undefined behaviour in C."
+_FLOAT_CONVERSION_HINT = (
+    "A floating-point value is converted to an integer type that cannot represent it, which is undefined behaviour "
+    "in C (C17 6.3.1.4)."
+)
+_OPTIONAL_CONVERSION_HINT = (
+    "An integer is converted to a type that cannot represent it. This is not undefined behaviour: C17 6.3.1.3 defines "
+    "the result (implementation-defined for a signed target type). It is reported because the spec enables the "
+    "optional `conversion` check, which covers explicit casts too. If the truncation is intended, mask the value "
+    "before the cast, for example (uint8_t)(x & 0xff); only the spec owner can drop `conversion` from "
+    "verification.checks (needs a new approval)."
+)
+_OPTIONAL_WRAP_HINT = (
+    "An unsigned integer operation wraps around. This is not undefined behaviour: C17 6.2.5p9 defines the result. It "
+    "is reported because the spec enables the optional `unsigned-overflow` check. If the wrap-around is intended, "
+    "compute in a wider type and mask the result; if an operand is an enum (unsigned when no enumerator is "
+    "negative), cast it to int before subtracting; only the spec owner can drop `unsigned-overflow` from "
+    "verification.checks (needs a new approval)."
+)
+
 _COUNTEREXAMPLE_SCOPE = (
     "The counterexample is a concrete execution under CBMC's C semantics within the approved "
     "harness constraints and bounds; see the raw trace for every step."
@@ -55,13 +75,14 @@ def _dereference_hint(description: str) -> str:
 
 
 def _overflow_hint(description: str) -> str:
-    if "signed" in description and "unsigned" not in description:
-        return "A signed integer operation overflows, which is undefined behaviour in C."
-    if "unsigned" in description:
-        return "An unsigned integer operation wraps around (enabled by the unsigned-overflow check)."
-    if "conversion" in description or "type conversion" in description:
-        return "A value is converted to a type that cannot represent it."
-    if "float" in description:
+    operation = description.split(EXPRESSION_SEPARATOR, 1)[0]
+    if "type conversion" in operation:
+        return _FLOAT_CONVERSION_HINT if "float to" in operation else _OPTIONAL_CONVERSION_HINT
+    if "unsigned" in operation:
+        return _OPTIONAL_WRAP_HINT
+    if "signed" in operation:
+        return _SIGNED_OVERFLOW_HINT
+    if "float" in operation:
         return "A floating-point operation overflows to infinity."
     return "An arithmetic overflow can occur."
 
