@@ -19,6 +19,10 @@ MAX_RECORDED_WARNINGS = 100
 MAX_MERGE_RECORD_CHARS = 300
 MAX_MERGE_SUMMARY_CHARS = 200
 MAX_CONSOLE_TAIL = 400
+SMOKE_TEST_PROVER_FAILURE = (
+    "; a smoke test whose prover failed does not show that the hypotheses are free of contradictions: raise "
+    "wp.memory_mb or simplify the contract"
+)
 
 
 def _rejected_contract_merge(merge: str) -> Verdict:
@@ -182,17 +186,23 @@ class FramaCRun:
                 f"inconsistent WP output: the JSON report lists {len(tally.entries)} goal(s) (+{discharged} "
                 f"discharged without a prover) but the console reports {console.total}; no verdict",
             )
-        if console.smoke is not None and console.smoke != (tally.smoke_passed, tally.smoke_total):
+        if console.smoke is not None and console.smoke != (tally.smoke_reported_passed, tally.smoke_total):
             return Verdict(
                 Outcome.ERROR,
                 f"inconsistent WP output: smoke tests {console.smoke[0]}/{console.smoke[1]} on the "
-                f"console vs {tally.smoke_passed}/{tally.smoke_total} in the JSON report; no verdict",
+                f"console vs {tally.smoke_reported_passed}/{tally.smoke_total} in the JSON report; no verdict",
             )
-        if tally.prover_failed:
-            names = ", ".join(str(entry["goal"]) for entry in tally.prover_failed[:MAX_LISTED])
-            return Verdict(
-                Outcome.ERROR,
-                f"prover failure on {len(tally.prover_failed)} goal(s) ({names}): the prover crashed "
-                f"or is not usable ({', '.join(self.gate.wp.provers)}); no verdict",
-            )
-        return None
+        return self._prover_failure()
+
+    def _prover_failure(self) -> Verdict | None:
+        failed = self.tally.prover_failed
+        if not failed:
+            return None
+        names = ", ".join(str(entry["goal"]) for entry in failed[:MAX_LISTED])
+        on_smoke_test = SMOKE_TEST_PROVER_FAILURE if any(entry["smoke"] for entry in failed) else ""
+        return Verdict(
+            Outcome.ERROR,
+            f"prover failure on {len(failed)} goal(s) ({names}): the prover crashed, ran out of memory "
+            f"(wp.memory_mb={self.gate.wp.memory_mb}) or is not usable ({', '.join(self.gate.wp.provers)})"
+            f"{on_smoke_test}; no verdict",
+        )

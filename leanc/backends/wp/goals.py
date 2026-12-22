@@ -14,6 +14,7 @@ VALID = "valid"
 INVALID = "invalid"
 PROVER_FAILED = "failed"
 NO_VERDICT = "none"
+SMOKE_VERDICTS_WITHOUT_CONTRADICTION = frozenset({"timeout", "unknown", "stepout", INVALID})
 CLAUSE_KINDS: tuple[tuple[str, str], ...] = (
     ("ensures", "post-condition"),
     ("assigns", "assigns clause (frame condition)"),
@@ -128,6 +129,7 @@ class GoalTally:
     entries: list[dict] = field(default_factory=list)
     by_verdict: dict[str, int] = field(default_factory=dict)
     smoke_total: int = 0
+    smoke_reported_passed: int = 0
     smoke_failed: list[dict] = field(default_factory=list)
     invalid: list[dict] = field(default_factory=list)
     prover_failed: list[dict] = field(default_factory=list)
@@ -136,7 +138,8 @@ class GoalTally:
 
     @property
     def smoke_passed(self) -> int:
-        return self.smoke_total - len(self.smoke_failed)
+        undecided = sum(1 for entry in self.prover_failed if entry["smoke"])
+        return self.smoke_total - len(self.smoke_failed) - undecided
 
     @property
     def non_smoke(self) -> int:
@@ -162,8 +165,11 @@ class GoalTally:
 
     def _add_smoke_test(self, entry: dict) -> None:
         self.smoke_total += 1
-        if not entry["passed"]:
+        self.smoke_reported_passed += entry["passed"]
+        if entry["verdict"] == VALID and not entry["passed"]:
             self.smoke_failed.append(entry)
+        elif entry["verdict"] not in SMOKE_VERDICTS_WITHOUT_CONTRADICTION or not entry["passed"]:
+            self.prover_failed.append(entry)
 
 
 def tally_goals(goals: list[dict], *, target: str, snapshot: str, share: str | None) -> GoalTally:
