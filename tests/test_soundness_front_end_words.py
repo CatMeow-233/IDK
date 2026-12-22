@@ -21,6 +21,7 @@ from leanc.rules.front_end_words import (
     DIVERGENT_TYPE_WORDS,
     HIDDEN_CALL_ATTRIBUTES,
     MODE_ATTRIBUTES,
+    SIGNATURE_WORD,
     TYPE_CHANGING_ATTRIBUTES,
     TYPE_SELECTION_WORDS,
 )
@@ -76,6 +77,7 @@ SELECTION_PROGRAMS = {
     "__builtin_types_compatible_p": program("__builtin_types_compatible_p(int (*)(int), int (*)())"),
     "__builtin_classify_type": program("__builtin_classify_type((_Bool)0)"),
 }
+SIGNATURE_PROGRAM = program(f"sizeof({SIGNATURE_WORD})")
 AGREED_PROGRAMS = {
     "vector_size": program("sizeof(quad)", before="typedef float quad __attribute__((vector_size(16)));"),
     "function_name": program("sizeof(__func__) + sizeof(__FUNCTION__)"),
@@ -148,8 +150,8 @@ def test_every_refused_type_word_is_measured_or_no_type_for_clang(tmp_path):
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize(
     "text",
-    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, *SELECTION_PROGRAMS.values()],
-    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", *SELECTION_PROGRAMS],
+    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, *SELECTION_PROGRAMS.values()],
+    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", *SELECTION_PROGRAMS],
 )
 def test_cbmc_computes_another_value_with_each_refused_construct(tmp_path, text):
     assert cbmc_disagrees(tmp_path, text)

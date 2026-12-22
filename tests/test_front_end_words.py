@@ -16,6 +16,7 @@ from leanc.rules.front_end_words import (
     FRONT_END_WORD_RULE,
     HIDDEN_CALL_ATTRIBUTES,
     MODE_ATTRIBUTES,
+    SIGNATURE_WORD,
     TYPE_CHANGING_ATTRIBUTES,
     TYPE_SELECTION_WORDS,
     UNREADABLE_ATTRIBUTE,
@@ -30,6 +31,7 @@ GATES_WITHOUT_GCC = ("compile", "static_analysis")
 GATES_WITH_FRAMA_C = ("compile", "wp")
 PLAIN_WORDS = sorted(CLANG_DROPPED_WORDS | DIVERGENT_TYPE_WORDS)
 IGNORED_ATTRIBUTES = sorted(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
+ASSERT_FAILURE = '__assert_fail ("a == \\")\\"", "src/w.c", 5, __extension__ __PRETTY_FUNCTION__)'
 LONG_LIST = "unused, " * 200
 MANY_ATTRIBUTES = 20000
 SCAN_BUDGET_S = 20
@@ -42,6 +44,7 @@ HONEST_TEXTS = [
     "int x_Float16, _Float16x, my__pascal, _Nonnull_, __pascal2, a$__pascal;\n",
     "unsigned a = 0xF16, b = 0x1Ef16, c = 16;\n",
     "double d = 1.5e16, e = 0x1p16, f = 1.0;\nfloat g = 16.0f;\n__float128 h = 1.0q;\n",
+    f"void f(int a)\n{{\n    if (a) ; else {ASSERT_FAILURE};\n}}\n",
     "const char *n = __func__, *m = __FUNCTION__;\n",
     "unsigned long s = __builtin_choose_expr(1, 2, 3) + __builtin_popcountll(4);\n",
 ]
@@ -50,6 +53,7 @@ EDITABLE_CODES = {
     **{name: f"typedef unsigned t __attribute__((unused, {name}(4)));\n" for name in sorted(TYPE_CHANGING_ATTRIBUTES)},
     "float16_constant": "double d = 1.5f16;\n",
     "brain_float_builtin": "int a = sizeof(__builtin_ia32_cvtne2ps2bf16_128(b, c)[0]);\n",
+    "signature": f"unsigned long s = sizeof({SIGNATURE_WORD});\n",
 }
 
 
@@ -119,7 +123,7 @@ def test_a_word_from_a_header_macro_is_found_after_expansion_in_editable_code_on
     assert preprocessed_violations(EDITABLE, text, gcc_reads_the_code=False) == []
 
 
-@pytest.mark.parametrize("word", [*PLAIN_WORDS, *sorted(TYPE_SELECTION_WORDS)])
+@pytest.mark.parametrize("word", [*PLAIN_WORDS, *sorted(TYPE_SELECTION_WORDS), SIGNATURE_WORD])
 def test_the_verified_text_is_searched_for_every_word_outside_literals(word):
     assert reported(f"int a;\nint {word} b;\n") == [(word, 2)]
     assert reported(f'const char *s = "{word}", *t = "\\"{word}\\"";\n') == []
@@ -187,6 +191,13 @@ def test_an_attribute_whose_end_cannot_be_read_is_reported(text):
     assert UNREADABLE_ATTRIBUTE in site.message
 
 
+def test_the_signature_word_is_accepted_only_as_the_last_argument_of_an_assertion_failure():
+    assert reported(f"int a;\n{ASSERT_FAILURE};\n") == []
+    assert reported(f"int a;\nw_len({SIGNATURE_WORD});\n") == [(SIGNATURE_WORD, 2)]
+    assert reported(ASSERT_FAILURE.replace("__assert_fail", "w_fail") + ";\n") == [(SIGNATURE_WORD, 1)]
+    assert reported(ASSERT_FAILURE.replace("5,", f"sizeof({SIGNATURE_WORD}),") + ";\n") != []
+
+
 @pytest.mark.parametrize(
     ("marker", "searched"),
     [
@@ -236,6 +247,7 @@ FAR_MODE_HEADER = (
     f"    typedef unsigned int w_word __attribute__((unused, annotate(\"{'x' * 300}\"), mode(DI)));\n"
     "    return sizeof(w_word) == 4 ? 3 : 9;\n}\n"
 )
+SIGNATURE_HEADER = f"static inline size_t w_slot(void)\n{{\n    return sizeof({SIGNATURE_WORD}) == 7 ? 3 : 9;\n}}\n"
 GENERIC_BOUND = "#define W_MAX _Generic((char)0, signed char: 3, default: 4)\n"
 W_SLOT = "w_slot()"
 
@@ -245,9 +257,10 @@ W_SLOT = "w_slot()"
     ("project", "file", "word"),
     [
         ({"header": FAR_MODE_HEADER, "index": W_SLOT}, HEADER, "mode"),
+        ({"header": SIGNATURE_HEADER, "index": W_SLOT}, HEADER, SIGNATURE_WORD),
         ({"harness": GENERIC_BOUND, "bound": "W_MAX"}, HARNESS, "_Generic"),
     ],
-    ids=["mode_in_a_header", "generic_bound_in_the_harness"],
+    ids=["mode_in_a_header", "signature_in_a_header", "generic_bound_in_the_harness"],
 )
 def test_the_bounded_gate_does_not_pass_with_a_divergent_word_in_an_approved_file(tmp_path, project, file, word):
     result = run_cbmc(window_context(tmp_path, **project))

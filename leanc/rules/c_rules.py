@@ -79,7 +79,7 @@ RULES: dict[str, str] = {
     "verifier-specific identifiers, non-standard directives, optimisation-dependent built-ins, type-selecting "
     "built-ins _Generic/__builtin_types_compatible_p/__builtin_classify_type, the mode attribute, raw strings, "
     "L/u/U/u8 encoding-prefixed string or character literals, and the words clang and CBMC read differently: "
-    "_Nonnull/_Nullable/__pascal/__regcall, _Float16/_Float32x/_Float64x/__bf16, the "
+    "_Nonnull/_Nullable/__pascal/__regcall, _Float16/_Float32x/_Float64x/__bf16, __PRETTY_FUNCTION__, the "
     "ext_vector_type/address_space/matrix_type/ms_struct attributes)",
     "PRAGMA": "a #pragma / _Pragma other than '#pragma once' (they can disable CBMC checks or diagnostics)",
     "LINE_DIRECTIVE": "#line or GNU linemarkers (they re-attribute code, e.g. mark it as a system header)",

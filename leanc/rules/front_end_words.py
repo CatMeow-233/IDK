@@ -8,8 +8,10 @@ from typing import NamedTuple
 from leanc.lang.c_lexer import CSource
 from leanc.rules.c_text import (
     FLOAT_CONSTANT,
+    LITERAL,
     WORD_RE,
     attribute_spans,
+    blanked,
     names_declared_with,
     without_certain_literals,
 )
@@ -22,6 +24,7 @@ __all__ = [
     "FRONT_END_WORD_RULE",
     "HIDDEN_CALL_ATTRIBUTES",
     "MODE_ATTRIBUTES",
+    "SIGNATURE_WORD",
     "TYPE_CHANGING_ATTRIBUTES",
     "TYPE_SELECTION_WORDS",
     "WordSite",
@@ -57,6 +60,7 @@ DIVERGENT_TYPE_WORDS = frozenset(
     }
 )
 TYPE_SELECTION_WORDS = frozenset({"_Generic", "__builtin_classify_type", "__builtin_types_compatible_p"})
+SIGNATURE_WORD = "__PRETTY_FUNCTION__"
 TYPE_CHANGING_ATTRIBUTES = frozenset({"address_space", "ext_vector_type", "matrix_type", "ms_struct"})
 MODE_ATTRIBUTES = frozenset({"mode"})
 HIDDEN_CALL_ATTRIBUTES = frozenset({"cleanup"})
@@ -68,9 +72,15 @@ DROPPED_WORD = "a word clang drops and CBMC reads as a name"
 DIVERGENT_TYPE = "a type CBMC gives another size, precision or promotion than clang"
 DECLARED_WITH_A_DIVERGENT_TYPE = "declared by a system header with a type CBMC computes differently from clang"
 TYPE_SELECTION = "a construct that selects or judges types, which CBMC does differently from clang"
+SIGNATURE_TEXT = "the function's signature for clang and only its name for CBMC, so its size and text differ"
 IGNORED_ATTRIBUTE = "an attribute CBMC ignores and clang applies"
 UNREADABLE_ATTRIBUTE = "an attribute whose end cannot be found, so its names cannot be checked"
 WAY_OUT = "write the code without it"
+
+_ASSERT_FAILURE_RE = re.compile(
+    rf"(?<![\w$])__assert_fail\s*\(\s*(?:{LITERAL})\s*,\s*(?:{LITERAL})\s*,\s*\d+\s*,\s*__extension__\s+"
+    rf"{SIGNATURE_WORD}\s*\)"
+)
 
 
 class WordSite(NamedTuple):
@@ -105,6 +115,7 @@ _WORD_RULES = (
     _WordRule(re.compile(rf"{FLOAT_CONSTANT}(?:{DIVERGENT_SUFFIXES})(?![\w.])"), DIVERGENT_TYPE),
 )
 _SELECTION_RULE = _WordRule(re.compile(_whole_words(TYPE_SELECTION_WORDS)), TYPE_SELECTION)
+_SIGNATURE_RE = re.compile(_whole_words({SIGNATURE_WORD}))
 _EDITABLE_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES)
 _VERIFIED_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
 
@@ -115,6 +126,11 @@ def _finding(word: str, what: str, offset: int, where: str) -> Finding:
 
 def _word_findings(text: str, rules: Iterable[_WordRule], where: str) -> list[Finding]:
     return [_finding(use.group(), rule.what, use.start(), where) for rule in rules for use in rule.pattern.finditer(text)]
+
+
+def _signature_findings(text: str, where: str) -> list[Finding]:
+    without_assert = _ASSERT_FAILURE_RE.sub(blanked, text)
+    return [_finding(use.group(), SIGNATURE_TEXT, use.start(), where) for use in _SIGNATURE_RE.finditer(without_assert)]
 
 
 def _attribute_findings(code: str, names: re.Pattern[str], where: str) -> list[Finding]:
@@ -167,6 +183,7 @@ def editable_word_findings(src: CSource, where: str = "", preprocessed: str = ""
     return [
         *_word_findings(src.code, _WORD_RULES, where),
         *_declared_name_findings(src.code, system_text, where),
+        *_signature_findings(src.code, where),
         *_attribute_findings(src.code, _EDITABLE_ATTRIBUTES_RE, where),
     ]
 
@@ -177,6 +194,7 @@ def verified_text_word_sites(verified_text: str, in_project: Callable[[str], boo
     found = [
         *_word_findings(code, (*_WORD_RULES, _SELECTION_RULE), ""),
         *_declared_name_findings(code, system_text, ""),
+        *_signature_findings(code, ""),
         *_attribute_findings(code, _VERIFIED_ATTRIBUTES_RE, ""),
     ]
     line_ends = [line_end.start() for line_end in re.finditer("\n", text)]
