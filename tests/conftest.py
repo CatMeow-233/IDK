@@ -20,7 +20,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 SILENT_GCC = "#!/bin/sh\nexit 0\n"
 PRIVATE_DIRECTORY = 0o700
+FRAMA_C_FIXTURE = "needs_framac"
 PROVIDER_VARIABLES = ("LEANC_API_KEY", "OPENAI_API_KEY", "LEANC_BASE_URL", "LEANC_MODEL")
+
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        if FRAMA_C_FIXTURE in item.fixturenames:
+            item.add_marker(pytest.mark.alone)
 
 
 @pytest.fixture(scope="session", autouse=True)

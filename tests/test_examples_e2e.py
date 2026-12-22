@@ -69,6 +69,11 @@ def _assert_codes_only_without_success(payload: dict) -> None:
     assert bool(_reason_codes(payload)) is not is_success(verification_status), _reason_codes(payload)
 
 
+def _case(name: str):
+    uses_wp = "wp" in load_spec(EXAMPLES / name / "spec.yaml").gates
+    return pytest.param(name, marks=pytest.mark.alone if uses_wp else ())
+
+
 def test_every_example_declares_its_verify_reason_codes():
     assert set(EXPECTED_VERIFY_REASON_CODES) == set(CASES)
 
@@ -89,7 +94,7 @@ def _skip_without_v2_tools(name: str) -> None:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", CASES)
+@pytest.mark.parametrize("name", [_case(name) for name in CASES])
 def test_example_statuses(name, tmp_path, capsys, needs_toolchain):
     _skip_without_v2_tools(name)
     exp = yaml.safe_load((EXAMPLES / name / "expected.yaml").read_text())
