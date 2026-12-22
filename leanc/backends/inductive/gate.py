@@ -180,10 +180,14 @@ class _Gate:
         self.record(BuildMode.VACUITY, checked)
         if checked.problem is not None:
             return checked.problem
-        unwind_cut = self.runs.unwind_cut or bool(tally_properties(checked.results).unwinding_failed)
         expected = expected_probes(build.entries, build.contracts, build.claimed_calls)
         judgement = judge_probes(
-            checked.run, self.harness_text(), self.ctx.spec.inductive.harness, expected, unwind_cut, build.reach_sites
+            checked.run,
+            self.harness_text(),
+            self.ctx.spec.inductive.harness,
+            expected,
+            self.runs.unwind_cut,
+            build.reach_sites,
         )
         self.details["vacuity"] = judgement.details
         self.details["notes"].extend(judgement.notes)
