@@ -7,7 +7,7 @@ from itertools import chain, repeat
 from pathlib import Path
 
 from leanc.backends.wp import gate as wp_gate
-from leanc.backends.wp.argv import LONGER_THAN_ANY_RUN_S
+from leanc.backends.wp.argv import ELEVEN_DAYS_S
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
 from leanc.foundation.runner import ProcResult
 from leanc.specs.model import Spec
@@ -115,7 +115,7 @@ class FakeFramaC:
             entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
             Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
             return _finished(argv, kw, stdout=text)
-        return (next(self.cpu_limited_runs) if str(LONGER_THAN_ANY_RUN_S) in argv else self.proof).answer(argv, kw)
+        return (next(self.cpu_limited_runs) if str(ELEVEN_DAYS_S) in argv else self.proof).answer(argv, kw)
 
 
 def fake_goal(name, *, passed=True, verdict="valid", smoke=False, **kw):

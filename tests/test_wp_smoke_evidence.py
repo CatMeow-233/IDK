@@ -25,7 +25,7 @@ from leanc.backends.wp import argv as wp_argv
 from leanc.backends.wp import build_wp_argv, gate_state, run_wp
 from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp.argv import (
-    LONGER_THAN_ANY_RUN_S,
+    ELEVEN_DAYS_S,
     MAX_PROVER_PROCESSES,
     SMOKE_TEST_TIMEOUT_FLAG,
     SMOKE_TEST_TIMEOUT_S,
@@ -264,7 +264,7 @@ def test_the_smoke_test_limits_do_not_depend_on_any_time_setting(tmp_path, prove
     proof, repeated = _argv(ctx, tmp_path, None), _argv(ctx, tmp_path, "z3")
     assert _value(proof, "-wp-prover") == "alt-ergo,z3" and _value(repeated, "-wp-prover") == "z3"
     assert _value(proof, SMOKE_TEST_TIMEOUT_FLAG) == str(SMOKE_TEST_TIMEOUT_S)
-    assert _value(repeated, SMOKE_TEST_TIMEOUT_FLAG) == str(LONGER_THAN_ANY_RUN_S)
+    assert _value(repeated, SMOKE_TEST_TIMEOUT_FLAG) == str(ELEVEN_DAYS_S)
     assert [a for a in repeated if a.startswith("-")] == [a for a in proof if a.startswith("-")]
 
 

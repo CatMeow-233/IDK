@@ -30,7 +30,7 @@ FATAL_KERNEL_WARNINGS = ("annot-error=abort", "typing:implicit-function-declarat
 DESELECT_TERMINATION_GOALS = "-wp-prop=-@terminates,-@decreases"
 SMOKE_TEST_TIMEOUT_FLAG = "-wp-smoke-timeout"
 SMOKE_TEST_TIMEOUT_S = 2
-LONGER_THAN_ANY_RUN_S = 1_000_000
+ELEVEN_DAYS_S = 1_000_000
 UNJUDGED_GOAL_TIMEOUT_S = 1
 MIN_PROVER_MEMORY_MB = 128
 MAX_PROVER_MEMORY_MB = 1000
@@ -149,7 +149,7 @@ def _prover_args(ctx: BackendContext, smoke_test_prover: str | None) -> list[str
             "-wp-timeout", str(prover_timeout(ctx)),
         ]
     return [
-        SMOKE_TEST_TIMEOUT_FLAG, str(LONGER_THAN_ANY_RUN_S),
+        SMOKE_TEST_TIMEOUT_FLAG, str(ELEVEN_DAYS_S),
         "-wp-prover", smoke_test_prover,
         "-wp-timeout", str(UNJUDGED_GOAL_TIMEOUT_S),
     ]
