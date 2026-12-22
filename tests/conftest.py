@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import shutil
 import stat
 from pathlib import Path
@@ -18,14 +19,31 @@ AVX2_CPU_FLAG = " avx2"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 SILENT_GCC = "#!/bin/sh\nexit 0\n"
+PRIVATE_DIRECTORY = 0o700
+PROVIDER_VARIABLES = ("LEANC_API_KEY", "OPENAI_API_KEY", "LEANC_BASE_URL", "LEANC_MODEL")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _new_leanc_home(tmp_path_factory):
+    root = tmp_path_factory.mktemp("leanc_homes")
+    numbers = itertools.count()
+
+    def _new() -> Path:
+        home = root / str(next(numbers))
+        home.mkdir(mode=PRIVATE_DIRECTORY)
+        return home
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("LEANC_HOME", str(_new()))
+        for var in PROVIDER_VARIABLES:
+            patch.delenv(var, raising=False)
+        yield _new
 
 
 @pytest.fixture(autouse=True)
-def _isolated_leanc_home(tmp_path_factory, monkeypatch):
-    home = tmp_path_factory.mktemp("leanc_home")
+def _isolated_leanc_home(_new_leanc_home, monkeypatch):
+    home = _new_leanc_home()
     monkeypatch.setenv("LEANC_HOME", str(home))
-    for var in ("LEANC_API_KEY", "OPENAI_API_KEY", "LEANC_BASE_URL", "LEANC_MODEL"):
-        monkeypatch.delenv(var, raising=False)
     yield home
 
 
