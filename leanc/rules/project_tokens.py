@@ -16,6 +16,7 @@ __all__ = [
     "first_difference",
     "names_external_inline",
     "project_tokens",
+    "with_one_assert_spelling",
 ]
 
 ProjectFile = Callable[[str], str | None]
@@ -55,10 +56,11 @@ class Token(NamedTuple):
     text: str
     origin: Origin
     meaning: str
+    start: int = 0
 
     @classmethod
-    def spelled(cls, text: str, origin: Origin) -> Token:
-        return cls(text, origin, text)
+    def spelled(cls, text: str, origin: Origin, start: int = 0) -> Token:
+        return cls(text, origin, text, start)
 
 
 @dataclass(frozen=True)
@@ -68,20 +70,25 @@ class TokenDifference:
     by_verifier: str
 
 
-def project_tokens(preprocessed: str, project_file: ProjectFile, *, directive_lines: bool) -> list[Token]:
+def project_tokens(
+    preprocessed: str, project_file: ProjectFile, *, directive_lines: bool, code_only: bool = False
+) -> list[Token]:
     tokens: list[Token] = []
     current: str | None = NO_FILE
     number = 0
+    start = 0
     for line in preprocessed.split("\n"):
+        at, start = start, start + len(line) + 1
         marker = linemarker(line) if flagged_linemarker(line) is not None else None
         if marker is not None:
             current, number = project_file(marker.file), marker.line
             continue
         directive = _DIRECTIVE_RE.match(line) is not None
         traced = directive_lines and directive and line.endswith(DIRECTIVE_TRACE_SUFFIX)
-        if current is not None and not traced and _DIAGNOSTIC_PRAGMA_RE.match(line) is None:
+        skipped = traced or (directive and code_only) or _DIAGNOSTIC_PRAGMA_RE.match(line) is not None
+        if current is not None and not skipped:
             origin = Origin(current, number)
-            tokens += [Token.spelled(text, origin) for text in _TOKEN_RE.findall(line)]
+            tokens += [Token.spelled(found.group(), origin, at + found.start()) for found in _TOKEN_RE.finditer(line)]
             if directive:
                 tokens.append(Token.spelled(END_OF_DIRECTIVE, origin))
         number += 1
@@ -161,7 +168,7 @@ def _assert_call(tokens: list[Token], texts: list[str], matching: list[int], at:
     return None
 
 
-def _with_one_assert_spelling(tokens: list[Token]) -> list[Token]:
+def with_one_assert_spelling(tokens: list[Token]) -> list[Token]:
     texts = [token.text for token in tokens]
     failures = [index for index, text in enumerate(texts) if text == ASSERT_FAIL]
     if not failures:
@@ -198,7 +205,7 @@ def _narrowed_long_double(tokens: list[Token], position: int) -> Token | None:
 
 
 def canonical_tokens(tokens: list[Token]) -> list[Token]:
-    asserted = _with_one_assert_spelling(tokens)
+    asserted = with_one_assert_spelling(tokens)
     canonical: list[Token] = []
     position = 0
     while position < len(asserted):

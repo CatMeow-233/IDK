@@ -12,6 +12,7 @@ __all__ = [
     "TracedDirective",
     "TracedSpan",
     "include_trace",
+    "without_directive_trace",
 ]
 
 PSEUDO_FILES = frozenset({"<built-in>", "<command line>", "<command-line>"})
@@ -100,6 +101,10 @@ class _Reader:
 
 def _is_directive_line(line: str) -> bool:
     return line.startswith(DIRECTIVE_START) and line.endswith(DIRECTIVE_TRACE_SUFFIX)
+
+
+def without_directive_trace(pp_output: str) -> str:
+    return LINE_BREAK.join("" if _is_directive_line(line) else line for line in pp_output.split(LINE_BREAK))
 
 
 def include_trace(pp_output: str, *, directive_lines: bool) -> IncludeTrace:
