@@ -87,7 +87,7 @@ def refused_conditions(found: Iterable[AssignedCondition], editable: Iterable[st
     refused: dict[tuple[str | None, int | None], AssignedCondition] = {}
     for item in found:
         file = item.location.file if item.location else None
-        if file is not None and (posixpath.isabs(file) or posixpath.normpath(file) in files):
+        if file is not None and posixpath.normpath(file) in files:
             continue
         refused.setdefault((file, item.location.line if item.location else None), item)
     return list(refused.values())

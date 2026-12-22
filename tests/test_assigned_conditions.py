@@ -75,12 +75,12 @@ def test_gcc_names_only_the_assignment_among_its_parentheses_warnings():
     assert parsed.implicit_int == () and parsed.errors == () and not parsed.unrecoverable
 
 
-def test_only_editable_and_system_files_are_left_out_and_one_line_counts_once():
+def test_only_editable_files_are_left_out_and_one_line_counts_once():
     def at(file: str | None, line: int = 3) -> AssignedCondition:
         return AssignedCondition(Location(file=file, line=line) if file else None, f"from {file}")
 
-    left_out = [at("src/w.c"), at("./src/w.c"), at("/usr/include/w.h")]
-    kept = [at(HARNESS_FILE), at(HEADER_FILE), at("renamed_by_a_line_directive.c"), at(None)]
+    left_out = [at("src/w.c"), at("./src/w.c")]
+    kept = [at(HARNESS_FILE), at(HEADER_FILE), at("renamed_by_a_line_directive.c"), at("/renamed/by/a/line/directive.c"), at(None)]
     assert refused_conditions([*left_out, *kept, at(HARNESS_FILE)], [SOURCE_FILE]) == kept
 
 
