@@ -13,6 +13,7 @@ from workspace_drift_support import (
     run_json,
 )
 
+from leanc.cli import main
 from leanc.foundation.hashing import sha256_file
 from leanc.foundation.models import RunRecord
 from leanc.foundation.status import Status
@@ -124,3 +125,36 @@ def test_run_json_carries_the_field_only_when_a_file_changed(capsys, monkeypatch
     _, data = run_json(capsys, "verify", approved_spec(project))
     recorded = json.loads((Path(data["run_dir"]) / "run.json").read_text())
     assert set(recorded) == set(RunRecord.model_fields) - {"changed_during_run"}
+
+
+def _report(capsys, run_dir: str, output_format: str) -> tuple[int, str]:
+    capsys.readouterr()
+    exit_status = main(["report", run_dir, "--format", output_format])
+    return exit_status, capsys.readouterr().out
+
+
+def test_report_states_the_current_status_of_a_changed_workspace(capsys, monkeypatch, project):
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, no_edit))
+    _, data = run_json(capsys, "verify", approved_spec(project))
+    exit_status, shown = _report(capsys, data["run_dir"], "json")
+    fresh = json.loads(shown)
+    assert exit_status == 0 and fresh["current_status"] == "VERIFIED_BOUNDED" and fresh["summary"]["success"] is True
+    assert "STALE" not in _report(capsys, data["run_dir"], "md")[1]
+    OFF_BY_ONE(project)
+    exit_status, shown = _report(capsys, data["run_dir"], "json")
+    stale = json.loads(shown)
+    assert exit_status == 20 and stale["status"] == "VERIFIED_BOUNDED" and stale["stale_files"] == [SOURCE]
+    assert stale["current_status"] == "UNKNOWN" and stale["summary"]["success"] is False
+    exit_status, shown = _report(capsys, data["run_dir"], "md")
+    assert exit_status == 20 and shown.startswith("**STALE:") and SOURCE in shown.splitlines()[0]
+
+
+def test_a_withdrawn_success_stays_withdrawn_when_the_edit_is_undone(capsys, monkeypatch, project):
+    text = (project / SOURCE).read_bytes()
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, OFF_BY_ONE))
+    _, data = run_json(capsys, "verify", approved_spec(project))
+    (project / SOURCE).write_bytes(text)
+    exit_status, shown = _report(capsys, data["run_dir"], "json")
+    report = json.loads(shown)
+    assert exit_status == 20 and report["stale_files"] == [] and report["changed_during_run"] == [SOURCE]
+    assert report["current_status"] == "UNKNOWN" and report["summary"]["success"] is False
