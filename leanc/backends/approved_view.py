@@ -3,34 +3,40 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable
 
-from leanc.rules.include_trace import include_trace
+from leanc.rules.include_trace import enters_alias, include_trace
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["dependence_text", "editable_file_among", "text_dependence"]
+__all__ = ["CHANGED_WITHOUT_EDITABLE_FILES", "dependence_text", "text_dependence", "unapproved_entry"]
 
 ERROR_MARK = "error:"
 MAX_ERROR_CHARS = 200
+CHANGED_WITHOUT_EDITABLE_FILES = "is another one when the editable files are absent"
 REMEDY = (
     "the editable code could change what it is checked against, so no verdict is possible; put what this file needs into "
     "a protected header"
 )
 
 
-def dependence_text(what: str, entered: str | None, stderr: str) -> str:
+def dependence_text(what: str, how: str, stderr: str) -> str:
     error = next((line.strip()[:MAX_ERROR_CHARS] for line in stderr.splitlines() if ERROR_MARK in line), None)
-    how = f"enters the editable file {entered}" if entered else "is another one when the editable files are absent"
     return f"{what} {how}{f' ({error})' if error else ''}: {REMEDY}"
 
 
-def editable_file_among(ctx: BackendContext, names: Iterable[str]) -> str | None:
+def unapproved_entry(ctx: BackendContext, names: Iterable[str]) -> str | None:
     editable = {
         os.path.realpath(root / rel): rel for root in (ctx.project_root, ctx.snapshot_dir) for rel in ctx.spec.editable_paths()
     }
-    found = (editable.get(os.path.realpath(ctx.snapshot_dir / name)) for name in names)
-    return next((rel for rel in found if rel is not None), None)
+    for name in names:
+        if enters_alias(name, os.path.abspath(ctx.snapshot_dir)):
+            return f"enters {name}, a path through /proc or /dev that can lead to an editable file"
+        rel = editable.get(os.path.realpath(ctx.snapshot_dir / name))
+        if rel is not None:
+            return f"enters the editable file {rel}"
+    return None
 
 
 def text_dependence(ctx: BackendContext, what: str, checked: str, approved: str | None, stderr: str) -> str | None:
-    spans = include_trace(checked, directive_lines=False).spans
-    entered = editable_file_among(ctx, (span.name for span in spans))
-    return dependence_text(what, entered, stderr) if entered or approved != checked else None
+    entry = unapproved_entry(ctx, (span.name for span in include_trace(checked, directive_lines=False).spans))
+    if entry is None and approved == checked:
+        return None
+    return dependence_text(what, entry or CHANGED_WITHOUT_EDITABLE_FILES, stderr)

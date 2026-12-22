@@ -275,10 +275,11 @@ def _build_test_binary(run: _SanitizerRun, layout: _Layout) -> StageResult | Non
         "argv": list(argv), "driver_argv": run.driver.argv, "cwd": "snapshot", "binary": _run_relative(ctx, binary)
     }
     run.details["build"] = build_details
-    proc = run.driver.build(run.build_limits)
+    limits = run.build_limits
+    proc = run.driver.build(limits)
     stderr = proc.stderr
     if proc.ok:
-        proc = ctx.run(argv, limits=run.build_limits, cwd=layout.snapshot)
+        proc = ctx.run(argv, limits=run.driver.limits_left(limits), cwd=layout.snapshot)
         run.invocations.append(proc.to_invocation("clang", ctx.run_dir, ctx.log_name(STAGE, "build")))
         stderr += proc.stderr
     build_raw = layout.raw_root / "build.stderr.txt"
@@ -287,7 +288,7 @@ def _build_test_binary(run: _SanitizerRun, layout: _Layout) -> StageResult | Non
     if proc.error:
         return run.result(Outcome.ERROR, f"sanitizer build could not start: {proc.error}")
     if proc.timed_out:
-        return run.result(Outcome.TIMEOUT, f"sanitizer build timed out after {run.build_limits.timeout_s:g}s")
+        return run.result(Outcome.TIMEOUT, f"sanitizer build timed out after {limits.timeout_s:g}s")
     build_diagnostics = parse_build_diagnostics(stderr, base_dir=str(layout.snapshot))
     crash_signal = untrusted_program_terminating_signal(proc)
     if crash_signal is not None or compiler_crash_reported(proc.stderr):

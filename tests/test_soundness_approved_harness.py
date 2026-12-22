@@ -25,9 +25,10 @@ INCLUDING_HARNESS = HARNESS_TEXT.replace("int main(void)", f'#include "../{SECON
 WRONG_SOURCE = LOOP_SOURCE.replace("return 1;", "return 0;")
 
 
-def _context(project: InterfaceProject, tmp_path: Path):
+def _context(project: InterfaceProject, tmp_path: Path, sandbox: str = "auto"):
     root = tmp_path / "project"
-    return make_context(load_spec(project.write(root)), root, tmp_path / "run", VerifyOptions())
+    options = VerifyOptions(sandbox_preference=sandbox, allow_unsandboxed=True)
+    return make_context(load_spec(project.write(root)), root, tmp_path / "run", options)
 
 
 def test_the_approved_view_holds_the_protected_files_only(tmp_path):
@@ -61,6 +62,21 @@ def test_a_harness_whose_text_needs_an_editable_file_never_passes(needs_cbmc, ne
     result = run_cbmc(_context(project, tmp_path))
     assert result.outcome is Outcome.ERROR and f"the text of the harness {HARNESS} {reason}" in result.summary, result.summary
     assert EDITABLE_DEPENDENCE_RULE_ID in {diagnostic.rule_id for diagnostic in result.diagnostics}
+
+
+@pytest.mark.parametrize(
+    "path, reason",
+    [
+        pytest.param(f"../../snapshot/{SECOND_SOURCE}", f"enters the editable file {SECOND_SOURCE}", id="snapshot"),
+        pytest.param(f"/proc/self/cwd/../snapshot/{SECOND_SOURCE}", "a path through /proc or /dev", id="proc"),
+        pytest.param(f"/proc/self/cwd/../../project/{SECOND_SOURCE}", "a path through /proc or /dev", id="proc-above-its-root"),
+    ],
+)
+def test_without_a_sandbox_an_entered_editable_file_is_still_refused(needs_cbmc, needs_clang, tmp_path, path, reason):
+    harness = INCLUDING_HARNESS.replace(f"../{SECOND_SOURCE}", path)
+    project = InterfaceProject(harness=harness, sources={SOURCE: LOOP_SOURCE, SECOND_SOURCE: SECOND_TEXT})
+    result = run_cbmc(_context(project, tmp_path, sandbox="none"))
+    assert result.outcome is Outcome.ERROR and reason in result.summary, result.summary
 
 
 def test_the_text_with_the_editable_files_present_decides_a_counterexample(needs_cbmc, needs_clang, tmp_path):

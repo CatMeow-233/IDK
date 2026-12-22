@@ -16,6 +16,7 @@ BASE_FLAGS: tuple[str, ...] = ("-g", "-O1", "-fno-omit-frame-pointer")
 BUILD_FIDELITY_FLAGS: tuple[str, ...] = ("-fno-builtin", "-fno-optimize-sibling-calls")
 SAVE_TEMPS_PREFIXES = ("-save-temps", "--save-temps")
 COMPILE_ONLY = "-c"
+INPUT_TYPE_BY_SUFFIX = "-xnone"
 BUILD_TOOL = "clang"
 UNDEFINED_REFERENCE_RULE = "undefined-reference"
 MULTIPLE_DEFINITION_RULE = "multiple-definition"
@@ -79,6 +80,7 @@ def instrumented_program_argv(
         language_driver,
         *instrumented_compile_flags(ctx, plan),
         *ctx.spec.sources.editable,
+        INPUT_TYPE_BY_SUFFIX,
         os.path.realpath(driver_object),
         "-o",
         str(binary),

@@ -248,10 +248,11 @@ class VectorCheck:
         self.details["build"] = {"argv": argv, "driver_argv": driver.argv, "sanitizers": list(self.plan.effective)}
         if self.runner.remaining() <= 0:
             return self._done("timeout", "Lean budget exhausted before building the vector driver")
-        build = driver.build(self._build_limits())
+        limits = self._build_limits()
+        build = driver.build(limits)
         stderr = build.stderr
         if build.ok:
-            build = ctx.run(argv, limits=self._build_limits(), cwd=self.snapshot)
+            build = ctx.run(argv, limits=driver.limits_left(limits), cwd=self.snapshot)
             self.runner.invocations.append(build.to_invocation("clang", ctx.run_dir, ctx.log_name(STAGE, "vectors-build")))
             stderr += build.stderr
         build_log = self.raw_root / "vectors-build.stderr.txt"
