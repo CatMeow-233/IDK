@@ -48,9 +48,9 @@ FORMS = [
     Form("(r.k /= 2L, r.k + 0L)", False), Form("(r.k %= 3u, r.k)", False), Form("(r.k >>= 1, r.k)", False),
     Form("(r.w /= 2, r.w + 0L)"), Form("(r.w %= 3u, r.w + 0L)", False), Form("(r.w += b, r.w + 0L)", False), Form("(r.w += p, r.w + 0L)"),
     Form("(v >>= 1, v)"), Form("(v %= 3, v)"), Form("(a *= 0.5, a)"),
-    Form("({ const int *c = table; c += a & 3; *c; })", False), Form("({ const int *c = table + 4; c -= a & 3; *c; })", False),
-    Form("({ const int *c = table; c += (a & 1) + 1; *c; })", False), Form("({ const int (*c)[2] = pairs; c += a & 1; (*c)[1]; })", False),
-    Form("(*(pairs + (a & 1)))[0]", False), Form("(a |= 4, a == 4)", False),
+    Form("({ __typeof__(a) k = a & 3; const int *c = table + 4; c -= k; c += k; *(c - k); })", False),
+    Form("({ __typeof__(a) k = a & 1; const int (*c)[2] = pairs; c += k; (*c)[1] + (*(pairs + k))[0]; })", False),
+    Form("({ const int *c = table; c += (a & 1) + 1; *c; })", False), Form("(a |= 4, a == 4)", False),
     Form("s < 0", False), Form("s - 1L", False), Form("s / 2", False), Form("(s >>= 1, s)", False), Form("H0 - 1 < 0", False),
 ]
 RESIDUAL_SIGN_READS = {
@@ -205,6 +205,12 @@ def test_short_enums_are_an_error_even_in_a_function(tmp_path):
 def test_two_enum_types_of_one_name_and_different_signs_are_an_error(tmp_path):
     text = "int f(int x) { { enum u { A = -1 } a = x; if (a > 0L) return 1; } enum u { B } b = x; return b > 0L; }\n"
     assert "enum u names enum types of different sizes or signs" in _problem(tmp_path, text)
+
+
+def test_a_bit_field_narrower_than_int_stays_int_through_an_assignment_and_a_comma(tmp_path):
+    text = "enum u { A };\nstruct s { enum u k : 3; };\nint f(struct s *p, int x) { return (p->k = x) - 3 < 0 || (x, p->k) - 3 < 0; }\n"
+    result, _ = converted(enum_context(tmp_path), text)
+    assert result == text
 
 
 @pytest.mark.parametrize("function", ["void f(struct s *p) { p->k >>= 1; }", "void f(struct s *p) { p->k += 1L; }", "int f(int x) { register enum u a = x; a >>= 1; return a; }"])
