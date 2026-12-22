@@ -29,6 +29,7 @@ from leanc.backends.wp.failures import (
     refuted_goal_failure,
     smoke_test_failure,
     unproved_goal_failure,
+    unreachable_code_failures,
 )
 from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.gate_state import STAGE, WpGate
@@ -299,6 +300,7 @@ class _WpRun(WpGate):
             for entry in tally.unproved
         ]
         self.failures += [smoke_test_failure(entry, lines, self.target, report_ref) for entry in tally.smoke_failed]
+        self.failures += unreachable_code_failures(run.console.unreachable_places, lines, self.details["raw"]["wp_log"])
         self.diagnostics += [failure_diagnostic(failure) for failure in self.failures]
         contract = contract_application(self.contracts, tally.target_goals)
         if not contract.applied:

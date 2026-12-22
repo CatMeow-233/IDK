@@ -70,8 +70,8 @@ def _add_contradictions(proof: FramaCRun, run: StepLimitedRun) -> None:
             gate.diagnostics.append(failure_diagnostic(failure))
 
 
-def _goals(run: FramaCRun) -> Counter[tuple[str, bool]]:
-    return Counter((entry["goal"], entry["smoke"]) for entry in run.tally.entries)
+def _goals(run: FramaCRun) -> Counter[tuple[str, int]]:
+    return Counter([*((entry["goal"], entry["smoke"]) for entry in run.tally.entries), *run.console.unreachable_places])
 
 
 def _other_goals_problem(proof: FramaCRun, run: StepLimitedRun) -> Verdict | None:

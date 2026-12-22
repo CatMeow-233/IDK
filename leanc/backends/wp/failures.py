@@ -22,6 +22,10 @@ SMOKE_TEST_EXPLANATION = (
     "approved contract (fixing it needs a re-approved spec); dead code or an inconsistent loop invariant is "
     "a defect of the editable code or its annotations."
 )
+UNREACHABLE_CODE_EXPLANATION = (
+    "No path through the control flow of its function leads to this statement, whatever the inputs are (Frama-C/WP "
+    "finds this without a prover), so nothing about the statement was checked. Remove it, or the jump that cuts it off."
+)
 
 
 class SourceLines:
@@ -110,10 +114,14 @@ def _smoke_test_description(prop: str, behavior: str | None, function: str, show
     return f"smoke test {prop} of {function}() failed{shown}"
 
 
+def _shown_source(lines: SourceLines, file: str | None, line: int | None) -> str:
+    text = lines.quote(file, line)
+    return f": `{text}`" if text else ""
+
+
 def smoke_test_failure(entry: dict, lines: SourceLines, target: str, report_ref: str | None) -> FailureReport:
     function = entry.get("function") or target
-    text = lines.quote(entry["file"], entry["line"])
-    shown = f": `{text}`" if text else ""
+    shown = _shown_source(lines, entry["file"], entry["line"])
     return FailureReport(
         id=f"wp:smoke:{entry['goal']}",
         kind="vacuity",
@@ -124,6 +132,24 @@ def smoke_test_failure(entry: dict, lines: SourceLines, target: str, report_ref:
         explanation=SMOKE_TEST_EXPLANATION,
         raw_ref=report_ref,
     )
+
+
+def unreachable_code_failures(
+    places: list[tuple[str, int]], lines: SourceLines, console_ref: str
+) -> list[FailureReport]:
+    return [
+        FailureReport(
+            id=f"wp:unreachable:{number}:{file}:{line}",
+            kind="vacuity",
+            tool=TOOL,
+            property_id="unreachable-code",
+            description=f"dead code: the control flow never reaches this statement{_shown_source(lines, file, line)}",
+            location=Location(file=file, line=line),
+            explanation=UNREACHABLE_CODE_EXPLANATION,
+            raw_ref=console_ref,
+        )
+        for number, (file, line) in enumerate(places, 1)
+    ]
 
 
 def contract_not_applied_failure(

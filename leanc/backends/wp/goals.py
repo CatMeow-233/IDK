@@ -137,6 +137,10 @@ class GoalTally:
     target_goals: list[dict] = field(default_factory=list)
 
     @property
+    def passed(self) -> int:
+        return sum(entry["passed"] for entry in self.entries)
+
+    @property
     def smoke_entries(self) -> list[dict]:
         return [entry for entry in self.entries if entry["smoke"]]
 

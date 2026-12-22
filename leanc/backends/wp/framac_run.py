@@ -203,7 +203,8 @@ class FramaCRun:
         tally = self.tally
         self.record["goals"] = tally.entries
         self.record["goals_by_verdict"] = tally.by_verdict
-        self.record["smoke_tests"] = {"passed": tally.smoke_passed, "total": tally.smoke_total}
+        smoke_tests = tally.smoke_total + len(self.console.unreachable_places)
+        self.record["smoke_tests"] = {"passed": tally.smoke_passed, "total": smoke_tests}
         self.record["goals_total"] = self.console.total
         self.record["goals_proved"] = self.console.proved
 
@@ -213,12 +214,13 @@ class FramaCRun:
     def _check_goal_consistency(self) -> Verdict | None:
         console = self.console
         tally = self.tally
-        discharged = console.goals_discharged_without_prover()
-        if len(tally.entries) + discharged != console.total:
+        if not self._goal_totals_agree():
             return Verdict(
                 Outcome.ERROR,
-                f"inconsistent WP output: the JSON report lists {len(tally.entries)} goal(s) (+{discharged} "
-                f"discharged without a prover) but the console reports {console.total}; no verdict",
+                f"inconsistent WP output: {tally.passed}/{len(tally.entries)} goals of the JSON report passed "
+                f"(+{console.goals_discharged_without_prover()} discharged without a prover, "
+                f"{len(console.unreachable_places)} smoke tests failed on unreachable code) but the console reports "
+                f"{console.proved}/{console.total}; no verdict",
             )
         if not self._smoke_counts_agree():
             return Verdict(
@@ -227,6 +229,14 @@ class FramaCRun:
                 f"console vs {tally.smoke_reported_passed}/{tally.smoke_total} in the JSON report; no verdict",
             )
         return self._prover_failure()
+
+    def _goal_totals_agree(self) -> bool:
+        console = self.console
+        discharged = console.goals_discharged_without_prover()
+        unreachable = len(console.unreachable_places)
+        if len(self.tally.entries) + discharged + unreachable != console.total:
+            return False
+        return unreachable == 0 or self.tally.passed + discharged == console.proved
 
     def _smoke_counts_agree(self) -> bool:
         if self.console.smoke is None:

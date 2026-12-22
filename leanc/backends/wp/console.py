@@ -29,6 +29,8 @@ _CACHE_HIT_RE = re.compile(r"\bfound\s*:\s*[1-9]")
 _CONTRACT_MERGE_RE = re.compile(r"[^\n]*\n?[^\n]*found two contracts[^\n]*", re.I)
 _MISSING_SPEC_RE = re.compile(r"Neither code nor specification for function (\w+)")
 _GENERATED_CLAUSES_RE = re.compile(r"Neither code nor explicit [\w ,]+? for function (\w+)")
+_GOALS_SCHEDULED_RE = re.compile(r"^\[wp\] \d+ goals? scheduled$")
+_FAILED_SMOKE_TEST_RE = re.compile(r"^\[wp\] (?P<file>.+):(?P<line>\d+): Warning: Failed smoke-test$")
 _MEMORY_MODEL_HYPOTHESIS_RE = re.compile(r"Memory model hypotheses for function '(\w+)':\s*(.*)$")
 
 
@@ -42,6 +44,7 @@ class ConsoleSummary:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     no_goals: bool = False
+    unreachable_places: list[tuple[str, int]] = field(default_factory=list)
 
     def goals_discharged_without_prover(self) -> int:
         return sum(self.categories.get(category, 0) for category in GOALS_DISCHARGED_WITHOUT_PROVER)
@@ -58,9 +61,17 @@ def parse_console(text: str) -> ConsoleSummary:
     summary = ConsoleSummary()
     lines = text.splitlines()
     _read_last_totals(text, lines, summary)
-    for message in _messages(lines):
+    messages = list(_messages(lines))
+    for message in messages:
         _record_message(message, summary)
+    summary.unreachable_places = _smoke_tests_failed_before_scheduling(messages)
     return summary
+
+
+def _smoke_tests_failed_before_scheduling(messages: list[str]) -> list[tuple[str, int]]:
+    scheduled = next((index for index, message in enumerate(messages) if _GOALS_SCHEDULED_RE.match(message)), 0)
+    failed = [_FAILED_SMOKE_TEST_RE.match(message) for message in messages[:scheduled]]
+    return [(place.group("file"), int(place.group("line"))) for place in failed if place]
 
 
 def _read_last_totals(text: str, lines: list[str], summary: ConsoleSummary) -> None:
