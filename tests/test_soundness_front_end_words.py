@@ -20,6 +20,7 @@ from leanc.rules.front_end_words import (
     DEDUCED_TYPE_WORD,
     DIVERGENT_BUILTIN,
     DIVERGENT_TYPE_WORDS,
+    FOLDING_BUILTINS,
     HIDDEN_CALL_ATTRIBUTES,
     MODE_ATTRIBUTES,
     SIGNATURE_WORD,
@@ -73,10 +74,12 @@ FOUR_FLOATS = "typedef float four __attribute__((vector_size(16)));"
 BRAIN_FLOAT_BUILTIN = program("sizeof(+__builtin_ia32_cvtne2ps2bf16_128((four){0}, (four){0})[0])", before=FOUR_FLOATS)
 FLOAT16_CONSTANT = program("sizeof(+1.0f16)")
 NOT_A_TYPE_FOR_CLANG = frozenset({"_Decimal128", "_Decimal32", "_Decimal64", "_Float128x", "__float80"})
-SELECTION_PROGRAMS = {
+MEASURED_BUILTIN_PROGRAMS = {
     "_Generic": program("_Generic((char)0, signed char: 1, default: 2)"),
     "__builtin_types_compatible_p": program("__builtin_types_compatible_p(int (*)(int), int (*)())"),
     "__builtin_classify_type": program("__builtin_classify_type((_Bool)0)"),
+    "__builtin_constant_p": program('__builtin_constant_p("abc")'),
+    "__builtin_object_size": program("__builtin_object_size(block, 0)", body="char block[7];"),
 }
 SIGNATURE_PROGRAM = program(f"sizeof({SIGNATURE_WORD})")
 DEDUCED_TYPE_PROGRAMS = {
@@ -172,8 +175,8 @@ def test_every_refused_type_word_is_measured_or_no_type_for_clang(tmp_path):
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize(
     "text",
-    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DEDUCED_TYPE_PROGRAMS.values(), *DIRECTIVE_PROGRAMS.values(), *SELECTION_PROGRAMS.values()],
-    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DEDUCED_TYPE_PROGRAMS, *DIRECTIVE_PROGRAMS, *SELECTION_PROGRAMS],
+    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DEDUCED_TYPE_PROGRAMS.values(), *DIRECTIVE_PROGRAMS.values(), *MEASURED_BUILTIN_PROGRAMS.values()],
+    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DEDUCED_TYPE_PROGRAMS, *DIRECTIVE_PROGRAMS, *MEASURED_BUILTIN_PROGRAMS],
 )
 def test_cbmc_computes_another_value_with_each_refused_construct(tmp_path, text):
     assert cbmc_disagrees(tmp_path, text)
@@ -208,8 +211,8 @@ def test_every_builtin_that_makes_a_narrow_float_without_being_given_one_is_refu
     assert {name for name in makers if re.fullmatch(DIVERGENT_BUILTIN, name) is None} == set()
 
 
-def test_every_type_selection_word_is_measured():
-    assert set(SELECTION_PROGRAMS) == TYPE_SELECTION_WORDS
+def test_every_type_selection_word_and_folding_builtin_is_measured():
+    assert set(MEASURED_BUILTIN_PROGRAMS) == TYPE_SELECTION_WORDS | FOLDING_BUILTINS
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")

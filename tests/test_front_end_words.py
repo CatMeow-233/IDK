@@ -15,6 +15,7 @@ from leanc.rules.front_end_words import (
     DEDUCED_TYPE_WORD,
     DECLARED_WITH_A_DIVERGENT_TYPE,
     DIVERGENT_TYPE_WORDS,
+    FOLDING_BUILTINS,
     FRONT_END_WORD_RULE,
     HIDDEN_CALL_ATTRIBUTES,
     MODE_ATTRIBUTES,
@@ -145,7 +146,7 @@ def test_a_word_from_a_header_macro_is_found_after_expansion_in_editable_code_on
     assert preprocessed_violations(EDITABLE, text, gcc_reads_the_code=False) == []
 
 
-@pytest.mark.parametrize("word", [*PLAIN_WORDS, *sorted(TYPE_SELECTION_WORDS), SIGNATURE_WORD, DEDUCED_TYPE_WORD])
+@pytest.mark.parametrize("word", [*PLAIN_WORDS, *sorted(TYPE_SELECTION_WORDS | FOLDING_BUILTINS), SIGNATURE_WORD, DEDUCED_TYPE_WORD])
 def test_the_verified_text_is_searched_for_every_word_outside_literals(word):
     assert reported(f"int a;\nint {word} b;\n") == [(word, 2)]
     assert reported(f'const char *s = "{word}", *t = "\\"{word}\\"";\n') == []
