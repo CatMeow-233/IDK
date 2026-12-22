@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+from scripts import refusal_faults
+from scripts.refusal_faults import SWITCH_MODULE, SWITCH_SOURCE, planted
+
+MODULE = "leanc/rule.py"
+RULE = '''from __future__ import annotations
+
+
+class Reader:
+    def name(self, text) -> str:
+        if not text:
+            raise ValueError(f"no name: {text!r}")
+        return f"the name is {text}"
+
+
+def problem(text) -> str | None:
+    if text == "one" or text.startswith("two") or not text:
+        return "this text is refused"
+    elif text == "three":
+        reason = "so is this one"
+        return reason
+    return None
+
+
+def words(text) -> list[str]:
+    found = [f"bad word {word}" for word in text.split() if word == "bad"]
+    for word in text.split():
+        found.append(f"counted {word}")
+    if "!" not in text:
+        return found
+    return [*found, "a shout is refused"]
+
+
+def count(text) -> int:
+    if not text:
+        return 0
+    return len(text)
+'''
+REFUSALS = [
+    f"{MODULE}:{place}"
+    for place in (
+        "Reader.name:6", "problem:12", "problem:12#2", "problem:12#3", "problem:14", "words:21", "words:23", "words:26",
+    )
+]
+TESTS = '''import pytest
+
+from leanc import rule
+
+
+def test_reader():
+    with pytest.raises(ValueError):
+        rule.Reader().name("")
+
+
+@pytest.mark.parametrize("text", ["one", "", "three", "two" * 100000])
+def test_problem(text):
+    assert rule.problem(text)
+
+
+def test_words():
+    assert rule.words("bad") == ["bad word bad", "counted bad"]
+    assert len(rule.words("ok!")) == 2
+'''
+WEAKER_TESTS = TESTS.replace(', "two" * 100000', "").replace("    assert len(rule.words(\"ok!\")) == 2\n", "")
+TESTS_THAT_FAIL = "def test_fails():\n    assert False\n"
+
+
+@pytest.fixture
+def judged(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(refusal_faults, "REPO", tmp_path / "repo")
+
+    def _judged(tests: str, *files: str) -> tuple[int, list[str]]:
+        for path, text in {"leanc/__init__.py": "", MODULE: RULE, "tests/test_rule.py": tests}.items():
+            (tmp_path / "repo" / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / "repo" / path).write_text(text)
+        code = refusal_faults.main([MODULE, "--jobs", "2", "--tests", *(files or ["tests/test_rule.py"])])
+        return code, capsys.readouterr().out.splitlines()
+
+    return _judged
+
+
+def test_every_refusal_is_planted_and_the_code_behaves_as_before(tmp_path):
+    text, refusals = planted(RULE, MODULE)
+    assert refusals == REFUSALS
+    (tmp_path / f"{SWITCH_MODULE}.py").write_text(SWITCH_SOURCE)
+    (tmp_path / "leanc").mkdir()
+    (tmp_path / MODULE).write_text(text)
+    (tmp_path / "test_rule.py").write_text(TESTS)
+    argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_rule.py"]
+    assert subprocess.run(argv, cwd=tmp_path, capture_output=True, check=False).returncode == 0
+
+
+def test_tests_that_need_every_refusal_give_exit_0(judged):
+    code, lines = judged(TESTS)
+    assert code == 0, lines
+    assert sorted(lines[:-1]) == sorted(f"noticed {refusal}" for refusal in REFUSALS)
+    assert lines[-1] == f"REFUSAL FAULTS {len(REFUSALS)} refusals, 0 not noticed"
+
+
+def test_an_unneeded_refusal_is_named_and_gives_exit_1(judged):
+    code, lines = judged(WEAKER_TESTS)
+    assert code == 1
+    assert sorted(line for line in lines if line.startswith("NOT NOTICED")) == [
+        f"NOT NOTICED {REFUSALS[2]}: not reached by any test",
+        f"NOT NOTICED {REFUSALS[7]}: not reached by any test",
+    ]
+
+
+@pytest.mark.parametrize("tests", [TESTS_THAT_FAIL, "def test_reaches_no_refusal():\n    pass\n"])
+def test_a_run_that_says_nothing_gives_exit_2(judged, tests):
+    code, lines = judged(tests)
+    assert code == 2 and "could not run" in lines[-1]
+
+
+def test_only_a_module_path_inside_the_copy_is_changed(judged, tmp_path):
+    judged(TESTS_THAT_FAIL)
+    module = tmp_path / "repo" / MODULE
+    for path in (str(module), f"leanc/../{MODULE}", "leanc/none.py", "tests/test_rule.py"):
+        with pytest.raises(SystemExit) as stopped:
+            refusal_faults.main([path, "--tests", "tests/test_rule.py"])
+        assert stopped.value.code == 2
+    assert module.read_text() == RULE
+    assert not (tmp_path / "repo" / f"{SWITCH_MODULE}.py").exists()
