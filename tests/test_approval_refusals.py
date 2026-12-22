@@ -94,6 +94,19 @@ def test_a_record_of_other_protected_files_is_no_approval(project, monkeypatch):
     assert "set of protected files differs" in _reasons(project)
 
 
+def test_a_changed_version_is_named_as_not_approved(project):
+    spec = project / SPEC_FILE
+    spec.write_text(spec.read_text().replace("version: 1", "version: 2", 1))
+    assert "spec version 2 is not the approved version 1" in _reasons(project)
+
+
+def test_a_record_copied_to_another_spec_id_is_no_approval(project):
+    spec = project / SPEC_FILE
+    spec.write_text(spec.read_text().replace("spec_id: safe-array-get", "spec_id: other-id", 1))
+    (project / RECORD).rename((project / RECORD).with_name("other-id.json"))
+    assert "approval record is for a different spec id" in _reasons(project)
+
+
 def test_changed_content_needs_a_new_version_when_the_ledger_is_lost(project):
     (leanc_home() / LEDGER_FILE).unlink()
     with pytest.raises(ApprovalError, match="spec content changed since version 1"):
