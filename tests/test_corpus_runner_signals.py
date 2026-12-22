@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.corpus_calls import REPO
+from scripts.corpus_calls import REPO, communicate
 from corpus_support import make_projects, pins_for, wait_gone, write_pins
 
 KEYS = ["a/one", "b/two"]
@@ -19,6 +20,15 @@ SECOND_NAME = "second-child-started"
 START_WAIT_S = 30.0
 EXIT_WAIT_S = 30.0
 POLL_S = 0.05
+SPAWNING_S = 2.0
+SPAWNER = (
+    "import subprocess, sys, time\n"
+    "from pathlib import Path\n"
+    "for _ in range(1000):\n"
+    "    subprocess.Popen([sys.argv[1], '60'], start_new_session=True)\n"
+    "    Path('spawning').touch()\n"
+    "    time.sleep(0.005)\n"
+)
 CHILD = (
     "import os, subprocess, sys, time\n"
     "from pathlib import Path\n"
@@ -103,3 +113,18 @@ def test_signal_kills_children_cancels_pending_and_removes_work(started, signum)
     assert list(work_root.iterdir()) == []
     assert (record / CALLS_NAME).read_text(encoding="utf-8").split() == KEYS[:1]
     assert not (record / SECOND_NAME).exists()
+
+
+def _running(program: Path) -> list[int]:
+    return [int(entry.name) for entry in Path("/proc").glob("[0-9]*") if os.path.realpath(entry / "exe") == str(program)]
+
+
+def test_a_child_that_starts_tools_while_it_is_killed_leaves_none_behind(tmp_path):
+    program = tmp_path / "sleep"
+    shutil.copy(shutil.which("sleep"), program)
+    with pytest.raises(subprocess.TimeoutExpired):
+        communicate([sys.executable, "-c", SPAWNER, str(program)], dict(os.environ), tmp_path, SPAWNING_S)
+    left = [pid for pid in _running(program) if not wait_gone(pid)]
+    for pid in left:
+        os.kill(pid, signal.SIGKILL)
+    assert (tmp_path / "spawning").exists() and left == []

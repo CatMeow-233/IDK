@@ -7,6 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from scripts.corpus_calls import SIGNAL_EXIT_BASE
 from scripts.gate.git import Git
 from scripts.gate.model import GateState
 from scripts.gate.steps import build_steps, run_gate
@@ -17,7 +18,6 @@ DEFAULT_BRANCH = "main"
 PASS_BANNER = "MERGE GATE PASS"
 FAIL_BANNER = "MERGE GATE FAIL"
 SCRATCH_PREFIX = "leanc-merge-gate-"
-SIGNAL_EXIT_BASE = 128
 DESCRIPTION = "fix -> test -> merge gate: every step runs on a fresh worktree of the pinned HEAD and must pass"
 
 
