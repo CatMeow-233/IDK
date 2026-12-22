@@ -96,6 +96,10 @@ def _needs_repair_provider(initial: VerificationResult) -> bool:
     return not is_success(initial.status) and (initial.status in REPAIRABLE or proof_repairable(initial))
 
 
+def _candidate_only(args, rec: RunRecord) -> bool:
+    return args.no_write and bool(rec.repair_rounds) and is_success(rec.status)
+
+
 def _repair_and_record(
     args, rec: RunRecord, spec_path: Path, spec: Spec, root: Path, run_dir: Path, initial: VerificationResult
 ) -> None:
@@ -128,7 +132,7 @@ def _repair_and_record(
     if outcome.written_back:
         what = "verified" if is_success(outcome.status) else "repaired (all required gates pass, NOT formally verified)"
         rec.messages.append(f"wrote {what} sources back to the workspace: " + ", ".join(outcome.written_back))
-    elif args.no_write and is_success(outcome.status):
+    elif _candidate_only(args, rec):
         rec.messages.append(
             "--no-write: the verified candidate was NOT written back and the workspace is NOT verified; "
             f"the candidate is in {run_dir / 'verified-candidate'}"
@@ -146,7 +150,7 @@ def cmd_repair(args) -> int:
         "repair", run_id, initial.status, spec_path, spec, root, initial_verification=initial, verification=initial
     )
     _repair_and_record(args, rec, spec_path, spec, root, run_dir, initial)
-    return finish_run(rec, run_dir, console)
+    return finish_run(rec, run_dir, console, candidate_only=_candidate_only(args, rec))
 
 
 def _spec_is_approved(rec: RunRecord, spec: Spec, spec_path: Path, root: Path) -> bool:
@@ -214,4 +218,4 @@ def cmd_run(args) -> int:
     rec.status = initial.status
     if not is_success(initial.status) and not args.no_repair:
         _repair_and_record(args, rec, spec_path, spec, root, run_dir, initial)
-    return finish_run(rec, run_dir, console)
+    return finish_run(rec, run_dir, console, candidate_only=_candidate_only(args, rec))

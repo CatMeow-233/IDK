@@ -53,10 +53,11 @@ def _hash_table(hashes: dict[str, str]) -> list[str]:
     return table(["file", "sha256"], ([code_span(p), code_span(h)] for p, h in sorted(hashes.items())))
 
 
-def scope_section(vr: VerificationResult) -> list[str]:
+def scope_section(vr: VerificationResult, *, of_the_snapshot_only: bool = False) -> list[str]:
     out = ["## Scope & assumptions", ""]
     if is_success(vr.status):
-        out += [f"The {code_span(vr.status.value)} verdict holds **only** within this scope:", ""]
+        owner = " of the run directory's snapshot" if of_the_snapshot_only else ""
+        out += [f"The {code_span(vr.status.value)} verdict{owner} holds **only** within this scope:", ""]
     else:
         out += ["Conditions under which the gates were run (no success is claimed):", ""]
     if vr.assumptions:

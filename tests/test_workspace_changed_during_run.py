@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from workspace_drift_support import (
+    ScriptedVerify,
+    append_bytes,
+    approved_spec,
+    no_edit,
+    replace_text,
+    run_json,
+)
+
+from leanc.foundation.models import RunRecord
+from leanc.foundation.status import Status
+from leanc.pipeline import controller
+from leanc.pipeline.commands import workflow
+from leanc.reports.json_report import read_run_record
+
+SOURCE = "src/safe_array.c"
+HEADER = "include/safe_array.h"
+SPEC = "spec.yaml"
+OFF_BY_ONE = replace_text(SOURCE, "idx >= len", "idx > len")
+
+
+@pytest.fixture
+def project(example_copy) -> Path:
+    return example_copy("safe_array_get")
+
+
+def _scripted(monkeypatch, *steps) -> None:
+    monkeypatch.setattr(workflow, "verify", ScriptedVerify(steps))
+
+
+def _assert_withdrawn(exit_status: int, data: dict, changed: list[str]) -> None:
+    assert exit_status == data["exit_code"] == 20 and data["status"] == "UNKNOWN"
+    assert data["changed_during_run"] == changed
+    assert data["verification"]["status"] == "VERIFIED_BOUNDED" and data["verification"]["success"] is False
+    assert any("not for the current workspace" in message for message in data["messages"])
+
+
+def test_verify_withdraws_success_when_a_source_changes_while_the_gates_run(
+    capsys, monkeypatch, project, needs_toolchain
+):
+    make_context = controller.make_context
+
+    def make_context_then_edit(*args, **kwargs):
+        ctx = make_context(*args, **kwargs)
+        OFF_BY_ONE(project)
+        return ctx
+
+    monkeypatch.setattr(controller, "make_context", make_context_then_edit)
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    _assert_withdrawn(exit_status, data, [SOURCE])
+    run_dir = Path(data["run_dir"])
+    record = read_run_record(run_dir / "run.json")
+    assert record.status is Status.UNKNOWN and record.changed_during_run == [SOURCE]
+    report = (run_dir / "report.md").read_text()
+    assert "**Workflow status: `UNKNOWN`** (exit code 20)" in report
+    assert "snapshot reached `VERIFIED_BOUNDED`" in report
+    assert "Final verification status" not in report and "exit code 0" not in report
+    assert "verdict of the run directory's snapshot holds" in report and "verdict holds" not in report
+
+
+@pytest.mark.parametrize(
+    ("edit", "changed"),
+    [
+        (append_bytes(HEADER, b"\n"), HEADER),
+        (append_bytes(SOURCE, b"/* \xff */\n"), SOURCE),
+        (lambda root: (root / SOURCE).unlink(), SOURCE),
+        (replace_text(SPEC, "unwind: 9", "unwind: 2"), "(spec content)"),
+        (append_bytes(SPEC, b"\xff"), "(spec unreadable)"),
+    ],
+)
+def test_every_kind_of_change_withdraws_success(capsys, monkeypatch, project, edit, changed):
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, edit))
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    _assert_withdrawn(exit_status, data, data["changed_during_run"])
+    (only,) = data["changed_during_run"]
+    assert only.endswith(changed)
+
+
+@pytest.mark.parametrize(
+    "command", [["verify"], ["run"], ["repair"], ["run", "--no-write"], ["repair", "--no-write"]], ids=" ".join
+)
+def test_every_command_checks_a_success_of_the_first_verification(capsys, monkeypatch, project, command):
+    spec = approved_spec(project)
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, OFF_BY_ONE))
+    exit_status, data = run_json(capsys, command[0], spec, *command[1:])
+    _assert_withdrawn(exit_status, data, [SOURCE])
+    assert not any("--no-write" in message for message in data["messages"])
+
+
+def test_a_change_that_leaves_the_verified_text_alone_keeps_success(capsys, monkeypatch, project):
+    def rewrite_same_text_and_comment_the_spec(root: Path) -> None:
+        (root / SOURCE).write_bytes((root / SOURCE).read_bytes())
+        append_bytes(SPEC, b"# reviewed\n")(root)
+
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, rewrite_same_text_and_comment_the_spec))
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    assert exit_status == 0 and data["status"] == "VERIFIED_BOUNDED" and data["verification"]["success"] is True
+    assert "changed_during_run" not in data
+
+
+def test_a_failure_keeps_its_status_when_the_workspace_changed(capsys, monkeypatch, project):
+    _scripted(monkeypatch, (Status.COUNTEREXAMPLE_FOUND, OFF_BY_ONE))
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    assert exit_status == 13 and data["status"] == "COUNTEREXAMPLE_FOUND"
+
+
+def test_run_json_carries_the_field_only_when_a_file_changed(capsys, monkeypatch, project):
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, no_edit))
+    _, data = run_json(capsys, "verify", approved_spec(project))
+    recorded = json.loads((Path(data["run_dir"]) / "run.json").read_text())
+    assert set(recorded) == set(RunRecord.model_fields) - {"changed_during_run"}
