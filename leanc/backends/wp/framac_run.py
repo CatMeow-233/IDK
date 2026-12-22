@@ -6,7 +6,7 @@ from typing import Any
 
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, signal_name, trusted_tool_terminating_signal
-from leanc.backends.wp.argv import StepLimitedSmokeTests, build_wp_argv
+from leanc.backends.wp.argv import build_wp_argv
 from leanc.backends.wp.console import ConsoleSummary, contract_merge_warning, parse_console
 from leanc.backends.wp.entered_files import FRAMA_C_TEXT_DIR
 from leanc.backends.wp.gate_state import STAGE, WpGate
@@ -46,7 +46,8 @@ class FramaCRun:
         self.report_key = "report_json"
         self.report_ref: str | None = None
         self.provers = list(gate.wp.provers)
-        self.step_run: StepLimitedSmokeTests | None = None
+        self.why3_conf = gate.why3_conf_used
+        self.smoke_test_prover: str | None = None
         self.purpose = ""
         self.proc: ProcResult
         self.console = ConsoleSummary()
@@ -89,8 +90,8 @@ class FramaCRun:
             gate.fc,
             report_json=self.report,
             work_dir=self.work,
-            why3_conf=gate.why3_conf_used,
-            step_run=self.step_run,
+            why3_conf=self.why3_conf,
+            smoke_test_prover=self.smoke_test_prover,
         )
         limits = Limits(
             timeout_s=gate.remaining_s(),

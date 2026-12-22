@@ -13,7 +13,7 @@ from leanc.backends.wp import build_wp_argv, goal_kind, parse_console, run_wp
 from leanc.backends.wp.argv import SMOKE_TEST_TIMEOUT_FLAG, SMOKE_TEST_TIMEOUT_S
 from leanc.backends.wp.assumptions import compile_statements
 from leanc.backends.wp.compile_flags import classify_wp_compile_flags
-from leanc.backends.wp.smoke_budgets import step_budget
+from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.source import source_violations
 from leanc.specs.loader import load_spec
@@ -108,8 +108,7 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     text = " ".join(d["assumptions"])
     assert f"within {FRAMA_C_DEFAULT_SMOKE_LIMIT} s per prover per smoke test" in text
     assert "prover_timeout_s does not apply" in text
-    budgets = ", ".join(f"{prover} {step_budget(prover).steps} steps" for prover in ("alt-ergo", "cvc5"))
-    assert f"that a busy machine cannot shorten ({budgets})" in text
+    assert f"repeated every smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU time" in text
     assert "ALL inputs" in text and "partial correctness" in text and "Typed memory model" in text
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
     assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}

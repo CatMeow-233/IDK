@@ -7,10 +7,8 @@ from itertools import chain, repeat
 from pathlib import Path
 
 from leanc.backends.wp import gate as wp_gate
-from leanc.backends.wp.argv import STEP_LIMIT_FLAG
+from leanc.backends.wp.argv import LONGER_THAN_ANY_RUN_S
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
-from leanc.backends.wp.installation import prover_family
-from leanc.backends.wp.smoke_budgets import STEP_BUDGETS
 from leanc.foundation.runner import ProcResult
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -70,6 +68,7 @@ ENTERED_NAME_RE = re.compile(r'^# \d+ "([^"]*)" 1', re.MULTILINE)
 
 UNIT_TEXT = '# 0 "{unit}"\n'
 NO_REPORT = None
+DETECTED_PROVERS = '[partial_prover]\nname = "Alt-Ergo"\npath = "/fake/bin/alt-ergo"\nversion = "2.6.5"\n'
 
 
 def _finished(argv, kw, *, stdout="", **outcome) -> ProcResult:
@@ -87,12 +86,13 @@ class FakeRun:
     truncated: bool = False
     kept: bool = True
     unit_text: str = UNIT_TEXT
+    pass_text: str = UNIT_TEXT
 
     def answer(self, argv, kw) -> ProcResult:
         if self.kept:
             unit = Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME)
             unit.write_text(self.unit_text.format(unit=argv[-1]))
-            unit.with_name(KEPT_UNIT_NAME + KEPT_PASS_SUFFIX).write_text(self.unit_text.format(unit=argv[-1]))
+            unit.with_name(KEPT_UNIT_NAME + KEPT_PASS_SUFFIX).write_text(self.pass_text.format(unit=argv[-1]))
         if self.goals is not NO_REPORT:
             Path(argv[argv.index("-wp-report-json") + 1]).write_text(json.dumps(self.goals))
         return _finished(argv, kw, stdout=self.console, exit_code=self.exit_code, timed_out=self.timed_out,
@@ -100,19 +100,22 @@ class FakeRun:
 
 
 class FakeFramaC:
-    def __init__(self, proof: FakeRun, step_runs: list[FakeRun], clang_text: str | None):
+    def __init__(self, proof: FakeRun, cpu_limited_runs: list[FakeRun], clang_text: str | None):
         self.proof, self.clang_text = proof, clang_text
-        self.step_runs = chain(step_runs, repeat(step_runs[-1]))
+        self.cpu_limited_runs = chain(cpu_limited_runs, repeat(cpu_limited_runs[-1]))
 
     def __call__(self, argv, kw) -> ProcResult:
         if argv[-1] == DUMP_MACHINE_FLAG:
             return _finished(argv, kw, stdout=X86_64_TARGET.triple + "\n")
+        if argv[1:] == ["config", "detect"]:
+            Path(kw["env_extra"]["WHY3CONFIG"]).write_text(DETECTED_PROVERS)
+            return _finished(argv, kw)
         if "-E" in argv:
             text = self.clang_text or f'# 1 "{argv[-1]}"\n'
             entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
             Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
             return _finished(argv, kw, stdout=text)
-        return (next(self.step_runs) if STEP_LIMIT_FLAG in argv else self.proof).answer(argv, kw)
+        return (next(self.cpu_limited_runs) if str(LONGER_THAN_ANY_RUN_S) in argv else self.proof).answer(argv, kw)
 
 
 def fake_goal(name, *, passed=True, verdict="valid", smoke=False, **kw):
@@ -142,14 +145,14 @@ PASS_CONSOLE = fake_run({SMOKE_GOAL: "timeout"}).console
 
 
 def fake_framac_installer(tmp_path, monkeypatch):
-    fc = FramaC(frama_c="/fake/bin/frama-c", real="/fake/bin/frama-c", bin_dir="/fake/bin", prefix="/fake", why3=None)
-    versions = {f"/fake/bin/{family}": budget.version for family, budget in STEP_BUDGETS.items()}
+    fc = FramaC(frama_c="/fake/bin/frama-c", real="/fake/bin/frama-c", bin_dir="/fake/bin", prefix="/fake",
+                why3="/fake/bin/why3")
     monkeypatch.setattr(wp_gate, "find_framac", lambda: fc)
-    monkeypatch.setattr(wp_gate, "prover_executable", lambda fc, prover: f"/fake/bin/{prover_family(prover)}")
-    monkeypatch.setattr(wp_gate, "tool_version", lambda path, flag="--version": versions.get(path, "33.0 (Arsenic)"))
+    monkeypatch.setattr(wp_gate, "tool_version", lambda path, flag="--version": "33.0 (Arsenic)")
 
-    def install(goals, console, *, step_runs=None, clang_text=None, provers=("alt-ergo",), **outcome):
-        fake = FakeFramaC(FakeRun(goals, console, **outcome), step_runs or [fake_run({SMOKE_GOAL: "stepout"})], clang_text)
+    def install(goals, console, *, cpu_limited_runs=None, clang_text=None, provers=("alt-ergo",), **outcome):
+        fake = FakeFramaC(FakeRun(goals, console, **outcome), cpu_limited_runs or [fake_run({SMOKE_GOAL: "unknown"})],
+                          clang_text)
         monkeypatch.setattr(BackendContext, "run", lambda self, argv, **kwargs: fake(argv, kwargs))
         return make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C,
                             wp={"provers": list(provers)})

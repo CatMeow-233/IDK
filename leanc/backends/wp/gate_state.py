@@ -103,6 +103,9 @@ class WpGate:
             duration_s=round(time.monotonic() - self.started, 3),
         )
 
+    def start_time_allowance(self) -> None:
+        self.deadline = time.monotonic() + self.limits.timeout_s
+
     def remaining_s(self) -> float:
         return max(1.0, self.deadline - time.monotonic())
 

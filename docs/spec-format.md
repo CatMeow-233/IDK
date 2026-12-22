@@ -95,12 +95,10 @@ ACSL 契約寫在**受保護標頭**中目標函式的原型前（`/*@ requires 
 （`-wp-smoke-timeout 2`，即 Frama-C 的預設值），不受 `prover_timeout_s` 與 `--timeout-scale` 影響；smoke test 通過代表
 沒有任何 prover 在這 2 秒內證出矛盾（Frama-C 的判定為 timeout、unknown、stepout 或 invalid），所以沒有矛盾的契約在每個
 smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間，忙碌的機器會讓 prover 做得比較少，因此當所有目標都已證明、
-關卡即將 PASS 時，每個列出的 prover 會再各跑一次 Frama-C，以固定的步數上限（`-wp-steps`）重做同一組 smoke test；步數不受機器負載、
-`prover_timeout_s` 與 `--timeout-scale` 影響。這次 prover 證出矛盾 → 與一般 smoke test 失敗相同（`UNKNOWN`）；prover 沒能在牆鐘上限
-（300 秒 × `--timeout-scale`）內用完步數 → `TIMEOUT`（在較空閒的機器上重跑，或加大 `--timeout-scale`）；prover 當掉或記憶體不足 →
-`TOOL_ERROR`（加大 `memory_mb`）。只有量測過步數上限的 prover 版本可以得到 PASS：Alt-Ergo `v2.6.4-1-g997f541`（opam 的 2.6.5）、
-Z3 4.8.12、CVC5 1.1.2；列出其他 prover 或版本時，證明完成後結果是 `TOOL_ERROR`。只列 Alt-Ergo 時還需要 CVC5：
-Alt-Ergo 的步數上限找不到某些組合式矛盾（例如 7 個座位坐 8 個人），由 CVC5 補上。這些執行都算在 `timeout_s` 之內。
+關卡即將 PASS 時，每個列出的 prover 會再各跑一次 Frama-C，重做同一組 smoke test，每個 smoke test 有 4 秒 CPU 時間：等待不計入，
+也不受 `prover_timeout_s` 與 `--timeout-scale` 影響。這次 prover 證出矛盾 → 與一般 smoke test 失敗相同（`UNKNOWN`）；整次執行沒能及時完成 →
+`TIMEOUT`（重跑，或加大 `timeout_s`）；prover 當掉或記憶體不足 → `TOOL_ERROR`（加大 `memory_mb`）。`timeout_s` 是每次執行 Frama-C 的
+時限，所以列出 n 個 prover 時，關卡最多花 1 + n 倍的 `timeout_s`。
 可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、
