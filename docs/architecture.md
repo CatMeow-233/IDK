@@ -42,7 +42,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 | L2 | `leanc/llm` | `base`、`parsing`、`prompts`、`cpp_prompts`、`wp_prompts`、`inductive_prompts`、`mock`、`openai_compat`、`factory` | foundation、specs |
 | L3 | `leanc/backends` | `clang`、`clang_diagnostics`、`flag_arity`、`analyzer`、`sarif`、`sanitizer`、`cbmc`、`counterexample`、`integrity`、`stack_check`、`termination`、`verifier_macros`、`inductive`、`wp`、`lean`、`approved_programs`、`c_interface`、`native_definitions`、`object_tools`、`dwarf_records`、`layout_dump` | foundation、specs、lang、rules、toolchain |
 | L3 | `leanc/repair` | `constructs`、`patch`、`policy` | foundation、specs、lang、rules |
-| L4 | `leanc/pipeline` | `controller`、`reason_codes`、`generation`、`repair_loop`、`inductive_code_guard`、`doctor`、`config`、`commands` | foundation、specs、lang、rules、toolchain、reports、llm、backends、repair |
+| L4 | `leanc/pipeline` | `controller`、`reason_codes`、`generation`、`repair_loop`、`write_back`、`freshness`、`inductive_code_guard`、`doctor`、`config`、`commands` | foundation、specs、lang、rules、toolchain、reports、llm、backends、repair |
 | L5 | `leanc/cli.py`、`leanc/__main__.py` | CLI（argparse）；`__main__` 只依賴 `cli` | 以上全部 |
 
 各層內的分工：
@@ -117,9 +117,10 @@ verification.json / verification.md
 
 批准檢查讀取的是 **snapshot** 中的受保護檔，因此「被檢查雜湊的位元組」就是「被驗證的位元組」，
 避免 time-of-check/time-of-use 差異。修復回合在各自的 `repair/round-N/verify/` 快照中驗證候選碼，
-工作區在迴圈期間不被修改；只有達到成功狀態，或在沒有 `cbmc` / `wp` 關卡的規格中所有必要關卡都通過（狀態仍為 `UNKNOWN`）的候選碼才會寫回，原檔備份在 `backup/before-writeback/`
+工作區在迴圈期間不被修改；只有達到成功狀態，或在沒有 `cbmc` / `wp` 關卡的規格中所有必要關卡都通過（狀態仍為 `UNKNOWN`）的候選碼才會寫回，而且只在每個可編輯檔仍是初次驗證讀到的位元組時寫回（否則不寫任何檔案），原檔備份在 `backup/before-writeback/`
 （`generate --force` / `run --regenerate` 覆寫前的原檔在 `backup/before-generate/`；上述兩種候選碼一律另存於
-`verified-candidate/`）。
+`verified-candidate/`）。記錄成功之前，規格與快照中的每個檔案還會與工作區比較一次；不同時狀態改為 `UNKNOWN`
+（見 [status-semantics.md](status-semantics.md) 的「執行期間工作區被修改」）。
 
 ## 關卡規則
 

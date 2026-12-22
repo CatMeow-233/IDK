@@ -91,7 +91,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `leanc verify SPEC` | 对当前源代码运行各验证关卡 | 是 |
 | `leanc repair SPEC [--max-rounds N] [--no-write]` | 先验证，再进行反例驱动的修复循环（`--max-rounds`：0 到 20） | 是 |
 | `leanc run SPEC [--regenerate] [--no-repair] [--max-rounds N] [--no-write]` | 规格检查 → 生成（若不存在）→ 验证 → 修复 → 再验证 → 报告（`--max-rounds`：0 到 20） | 是 |
-| `leanc report [RUN\|latest] [--format md\|json]` | 显示某次运行的报告；以该次运行的状态作为退出码；若成功的运行之后文件被修改，显示 STALE 并返回 20；状态为 `UNKNOWN`（已生成、尚未验证）的 `generate` 运行返回 0 | 否 |
+| `leanc report [RUN\|latest] [--format md\|json]` | 显示某次运行的报告；以该次运行的状态作为退出码；若成功的运行之后文件被修改，显示 STALE 并返回 20（JSON 输出中为 `current_status`）；状态为 `UNKNOWN`（已生成、尚未验证）的 `generate` 运行返回 0 | 否 |
 
 通用选项：
 
@@ -119,7 +119,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | 11 | `STATIC_ANALYSIS_WARNING` | 在 `policy: block` 下有分析器发现，或违反完整性关卡 |
 | 12 | `RUNTIME_TEST_FAILED` | sanitizer 报告、退出码或输出错误，或 Lean 测试向量不符 |
 | 13 | `COUNTEREXAMPLE_FOUND` | CBMC 找到具体反例（真实的执行路径，即使 unwind 不足也成立），或 Frama-C/WP 的证明器判定某个证明目标不成立（该失败带有目标的位置，但没有输入或路径）。`inductive` 关卡永远不会报告反例 |
-| 20 | `UNKNOWN` | 无法下结论：unwind 不足、harness vacuous、关卡被跳过、只跑关卡子集、没有形式化关卡（C++）、目标未证明、WP 证明所依据的 `compile.flags` 或构建目标的 `char` 符号性未被 Frama-C 套用、`inductive` 关卡为 `INCONCLUSIVE`（循环没有契约、循环契约被拒绝或未证明、性质未证明、探针不可达、函数未声明） |
+| 20 | `UNKNOWN` | 无法下结论：unwind 不足、harness vacuous、关卡被跳过、只跑关卡子集、没有形式化关卡（C++）、目标未证明、WP 证明所依据的 `compile.flags` 或构建目标的 `char` 符号性未被 Frama-C 套用、`inductive` 关卡为 `INCONCLUSIVE`（循环没有契约、循环契约被拒绝或未证明、性质未证明、探针不可达、函数未声明）；另外，运行期间规格或所列文件被修改而撤回的成功 |
 | 21 | `TIMEOUT` | 必需工具超时 |
 | 30 | `TOOL_ERROR` | 工具崩溃或输出无法解析，或 `inductive` 关卡为 `ERROR`（CBMC 工具不是经过测试的版本、违反 harness 规则或可信符号规则）；另外，已建立的 provider 在生成过程中出错或生成的代码被拒绝时（`generate`、`run`），`run` 无法为生成建立 provider 时，以及需要修复但无法建立 provider 时（`repair`、`run`；验证的判定保留在 `initial_status` / `verification.status`，原因在 `messages`），也是这个状态 |
 | 40 | `SPEC_UNAPPROVED` | 当前的规格与受保护文件没有有效批准 |
@@ -175,6 +175,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
   "provider": null, "report": ".../report.md", "messages": ["..."],
   "verification": {
     "status": "...", "success": false, "spec_id": "...", "spec_version": 1, "spec_hash": "...",
+    "source_hashes": {"src/array_lookup.c": "<sha256>", "...": "..."},
     "approval": {"...": "..."},
     "stages": [{"stage": "cbmc", "outcome": "FAIL", "status": "...", "required": true, "invoked": ["cbmc"],
                 "duration_s": 1.2, "summary": "...", "tools": ["cbmc"], "failures": 3}],
@@ -191,6 +192,12 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 ```
 
 `reason_codes`（也在 `verification.json` 中，并列在 `verification.md` 与 `report.md` 的“Reason codes”下）在成功状态下为空。否则它以未通过的必需阶段解释状态（`SPEC_UNAPPROVED` 时以规格检查解释）；每一项有 `code`、`stage`、`location`（或 `null`）与 `detail`。有具体代码的 `INCONCLUSIVE` 阶段只列出具体代码；其他结果先给出通用代码（`gate_failed`、`gate_skipped`、`gate_timeout`、`tool_error`、`gate_inconclusive`）。具体代码有 `unwind_insufficient`、`vacuous_harness`、`vacuity_unchecked`、`unmodelled_callee`、`undeclared_function`、`property_unproved` 与 `frama_c_model_only_proof`，`inductive` 关卡另有 `inductive_step_failed`、`suspected_non_termination`、`contract_rejected` 与 `loop_without_contract`；`no_formal_gate` 标记既没有 `cbmc` 关卡也没有必需 `wp` 关卡的 `UNKNOWN` 规格。请按 `status` 与 `exit_code` 分支；代码说明原因。
+
+`source_hashes` 给出各关卡所读的每个项目文件的 SHA-256，键是相对于项目根目录的路径（修复之后是修复后的文件）；规格由 `spec_hash` 表示。`verify`、`repair` 或 `run` 报告成功之前，会把它们与工作区比较。只要有一个不同，该次运行就以 `status` `UNKNOWN`（exit 20）结束：`changed_during_run` 列出这些文件，`verification.success` 为 `false`，而 `verification.status` 与 `verification.exit_code` 保留快照的判定。使修复无法开始或无法写回的修改也列在 `changed_during_run`；没有内容时不输出该字段。失败的结果不做比较；`--no-write` 未写回的修复后候选也不做比较，它的成功只说明该候选。比较之后的改动检测不到，因此发布源代码的步骤应自行检查，例如把输出存为 `out.json`，在项目根目录运行：
+
+```sh
+jq -r '.verification.source_hashes | to_entries[] | "\(.value)  \(.key)"' out.json | sha256sum --check --strict
+```
 
 `leanc spec review SPEC --json` 输出 `spec_id`、`version`、`spec_hash`、`changes_since_approval`（首次批准前为 `null`）、`protected_files` 与 `editable_definitions`：`{"complete": bool, "target": str, "names": [{"name", "target", "used_by", "declared_at", "replaceable_in"}], "programs": [{"program", "tool", "read", "reason", "names", "replaceable"}], "not_computed": str|null}`。`used_by` 列出使用该名称、而链接进其中的已批准文件都没有定义它的程序；`replaceable_in` 列出只以非强定义形式定义该名称的原生驱动程序，以及在 harness 文件以外的文件中定义该名称的 harness；`programs[].names` 和 `programs[].replaceable` 是每个程序的这几类名称。每个指定的程序都已读取时 `complete` 为 true。inductive harness 永远是 `"read": false`、`"tool": "not read by any tool"` 的程序，所以有 `inductive` 段的 spec 的 `"complete"` 永远是 false。列表完整或不适用（C++、既无 harness 也无原生驱动程序）时 exit 0，有已批准程序为 `NOT READ` 时 exit 30。它不向项目写入任何内容。
 
@@ -225,7 +232,7 @@ C 项目出现 LeakSanitizer 失败时，`ownership_trace` 保存对该泄漏测
 agent 修正代码有两种方式：
 
 1. **外部 agent 循环。** 运行 `leanc verify SPEC --json`，读取 `verification.failures`（位置、输入、性质）与 `raw_ref`。只修改 `sources.editable` 列出的文件（规格有时还包括 `inductive.contracts` 或 `lean.proofs`），然后再验证。遇到 exit 0，或 40（需要人处理）、20/21/30（不是代码缺陷，请看 `reasons` 与 `reason_codes`；`loop_without_contract`、`contract_rejected` 与 `inductive_step_failed` 需要修改 `inductive.contracts`）时停止。
-2. **内置循环。** 运行 `leanc run SPEC --provider openai --json`（或 `repair`）。Lean C 会调用模型、对每个补丁做策略检查，并且只把所有必需关卡都通过的候选写回：验证通过的候选（`VERIFIED_BOUNDED` / `VERIFIED_INDUCTIVE` / `PROVED`），或者在既没有 `cbmc` 也没有 `wp` 关卡的规格中状态仍为 `UNKNOWN` 的候选（`--no-write` 不把修复后的候选写回；在 `run` 中，生成缺少的源文件或以 `--regenerate` 重新生成时仍会写入 `sources.editable`）。
+2. **内置循环。** 运行 `leanc run SPEC --provider openai --json`（或 `repair`）。Lean C 会调用模型、对每个补丁做策略检查，并且只把所有必需关卡都通过的候选写回：验证通过的候选（`VERIFIED_BOUNDED` / `VERIFIED_INDUCTIVE` / `PROVED`），或者在既没有 `cbmc` 也没有 `wp` 关卡的规格中状态仍为 `UNKNOWN` 的候选（`--no-write` 不把修复后的候选写回；在 `run` 中，生成缺少的源文件或以 `--regenerate` 重新生成时仍会写入 `sources.editable`）。运行期间您对可编辑文件的修改会保留：修复不会开始，或者已完成的候选留在该次运行的 `verified-candidate/`（只有在最后一次检查与写入之间那一刻的修改检测不到）。
 
 修复策略会拒绝以下补丁：写入可编辑文件以外的文件、加入 `__CPROVER_*` / `LEANC_*` / `__builtin_assume`、删除 `assert`、抑制警告或 sanitizer、`#include` 逃逸、`system`/`exec`/`fork`/`socket`、inline asm、把目标函数掏空，以及过大的补丁。重复的补丁会被判定为循环。结果变成 `UNKNOWN`/`TIMEOUT` 不算改善。使用 `inductive` 关卡时，契约文件必须通过子句文法（`LOOP_CONTRACT`）；在只剩证明关卡未通过、且其中包含 `inductive` 的轮次，修改其他任何文件都会在验证前被拒绝（`CONTRACTS_ONLY_ROUND`）；而当 `inductive` 关卡在修复会话开始时没有通过时，C 代码与会话开始时不同、且通过 `inductive` 关卡的候选会在验证后被拒绝（`INDUCTIVE_CODE_EDIT`）：它永远不会被接受或写回，其源文件留在 `repair/round-<n>/blocked-candidate/` 供人审查。修复衡量进展时，`inductive` 阶段的原因代码与失败一起计算。
 
