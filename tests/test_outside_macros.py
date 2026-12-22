@@ -38,6 +38,7 @@ def _include_types_after(own: str):
         "#def\\\nine __u\\\n16 char\n",
         "//??/\n#define __u16 char\n",
         "#def??/\nine __u16 char\n",
+        "#/* *??/\n/ */define __u16 char\n",
         "#ifndef __clang__\n#define __u16 char\n#endif\n",
         "/*\n#define __u16 char\n*/\n",
     ],

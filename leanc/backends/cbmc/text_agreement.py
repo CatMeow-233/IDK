@@ -75,7 +75,7 @@ IR_START = "; ModuleID = "
 _IR_FILE_NAME_RE = re.compile(r"^(?:; ModuleID = |source_filename = ).*$", re.MULTILINE)
 _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE = re.compile(
     r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')"""
-    r"|__attribute__ \(\((?:__malloc__ \(\w+, \d+\)|__leaf__)\)\)"
+    r"|__attribute__ \(\(__malloc__ \(\w+, \d+\)\)\)"
     r"|(?<=__nothrow__) , __leaf__(?=\)\))"
 )
 
