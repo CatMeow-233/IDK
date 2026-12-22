@@ -224,7 +224,8 @@ class _Builder:
         has_probes, _ = find_probes(_snapshot_text(self.ctx, harness))
         if not has_probes:
             return tool_error(f"the inductive harness {harness} has no LEANC_REACH probe")
-        divergence = vacuity_divergence(self.harness[BuildMode.VERIFY].text, self.harness[BuildMode.VACUITY].text)
+        as_written = self.harness[BuildMode.VERIFY].text
+        divergence = vacuity_divergence(as_written, self.harness[BuildMode.VACUITY].text)
         if divergence is not None:
             return tool_error(f"the inductive harness {harness} {DIVERGENCE_RULE}", [divergence.describe()])
         converted = converted_harness_texts(self.steps, self.root, harness, self.harness[BuildMode.VACUITY].text)
@@ -247,7 +248,7 @@ class _Builder:
             self.layouts[mode] = layout
         self.result.claimed_calls = self.layouts[BuildMode.VERIFY].calls
         self.result.reach_sites = reach_sites(self.harness[BuildMode.VACUITY].text)
-        self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY])
+        self.result.harness_assumptions = assumption_texts(as_written, harness_layout(as_written, self.claimed, harness))
         return None
 
     def check_harness_declarations(self) -> BuildProblem | None:

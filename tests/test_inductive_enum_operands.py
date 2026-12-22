@@ -77,6 +77,18 @@ def test_enum_operands_of_the_harness_are_computed_as_in_the_build(tmp_path):
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.PROPERTY_UNPROVED], result.summary
 
 
+def test_the_assumptions_are_listed_as_the_harness_writes_them(tmp_path):
+    assumption = "mode <= TALLY_ON"
+    declaration = f"{MODES}\nint main(void)"
+    harness = RETURN_ONLY.replace("int main(void)", declaration).replace(
+        "    LEANC_ASSUME(", f"    enum tally_mode mode = (enum tally_mode)nondet_int();\n    LEANC_ASSUME({assumption});\n    LEANC_ASSUME(", 1
+    )
+    result = _gate(_context(tmp_path, NEVER_IN_C, harness))
+    assert result.outcome is Outcome.PASS, result.summary
+    listed = [text.partition(": ")[2] for text in result.details["scope"]["harness_assumptions"]]
+    assert assumption in listed
+
+
 def test_a_harness_whose_enum_operands_cannot_be_converted_is_an_error(tmp_path):
     declaration = "__typeof__((enum tally_mode)0 - 1) wide = 0;"
     result = _gate(_context(tmp_path, NEVER_IN_C, _harness_with("assert(wide - 1 < 0 || c <= n);", declaration)))
