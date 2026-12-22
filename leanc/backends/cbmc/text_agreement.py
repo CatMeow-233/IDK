@@ -47,7 +47,8 @@ ENTERED_FILES_CONSEQUENCE = (
 )
 PROJECT_TEXT_CONSEQUENCE = (
     "so CBMC checked another program text than clang reads (a branch on a compiler, standard or verifier macro in an "
-    "approved file, a trigraph, or a library macro the two tools define differently); no verified verdict"
+    "approved file, a trigraph, a library macro the two tools define differently, or __LINE__ in a macro call over several "
+    "lines, where clang gives the last line and gcc the first); no verified verdict"
 )
 PSEUDO_FILE_PREFIX = "<"
 SNAPSHOT_TEXT_ERRORS = "replace"

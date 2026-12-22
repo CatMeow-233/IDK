@@ -150,8 +150,11 @@ HARMLESS_BRANCHES = {
     ),
 }
 
+LINE_NUMBER = "#define W_AT(at) w_at((at), __LINE__)\nstatic inline size_t w_at(size_t at, int line) { return line > 0 ? at : 0; }"
+
 REFUSED_HONEST_BRANCHES = {
     "assert in editable code": (f"#include <assert.h>\n{FALLTHROUGH}", "(__extension__ ({ assert(count < 5); w_slot(count); }))", ["-std=c17"]),
+    "line number of a call over several lines": (LINE_NUMBER, "W_AT(3 +\n 0)", []),
     "optimised build": (_branch("defined(__OPTIMIZE__)", "#define W_HOT __attribute__((hot))", "#define W_HOT") + "\nW_HOT", "3", ["-O2"]),
 }
 
