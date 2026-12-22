@@ -33,7 +33,7 @@
 |---|---|
 | C++ 形式化關卡 | ESBMC（clang 前端，支援現代 C++）。在本環境中執行下載的 ESBMC 執行檔未獲許可，因此尚未整合 |
 | 多 TU 靜態分析 | Clang CTU |
-| Harness / 契約審查輔助 | 變異測試、ACSL 契約強度評估（harness 的位置覆蓋率已由 `verification.coverage` 提供） |
+| Harness / 契約審查輔助 | 變異測試已由 `leanc spec strength` 提供（只支援 C），harness 的位置覆蓋率由 `verification.coverage` 提供；未實作：C++ 規格的變異測試 |
 | 更強的隔離 | gVisor / Firecracker / 每次執行一個容器 |
 | inductive profile 的後續 | 只標記不阻擋的審查子代理、原生反例重播 |
 

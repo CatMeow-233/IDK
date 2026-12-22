@@ -70,7 +70,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | 批准 | `leanc spec approve` 把規格的語意雜湊與每個受保護檔的 SHA-256 綁進一筆紀錄，並用 `LEANC_HOME`（預設 `$XDG_CONFIG_HOME/leanc`，未設定 `XDG_CONFIG_HOME` 時為 `~/.config/leanc`）中的金鑰簽章。任何變更都會導致 `SPEC_UNAPPROVED`，直到重新批准為止，而且 `version` 必須遞增。回滾帳本會拒絕已被取代的批准 |
 | 規格草案 | `leanc spec draft` 寫入 `drafts/<id>/`，並標記為 `provenance: ai-draft`。在人工審查並批准之前，它永遠不受信任 |
 | 關卡（gate） | 一個驗證階段：`compile`、`integrity`（強制；在編譯關卡通過後執行）、`static_analysis`、`sanitizer`、`cbmc`、opt-in 的 `inductive`，V2 另有 `wp`、`lean`。必須每個必要關卡都執行且通過，才算成功 |
-| 執行（run） | 每次 `generate` / `verify` / `repair` / `run` 都會建立 `.leanc/runs/<run_id>/`。`spec draft` 會建立 `.leanc/runs/draft-<UTC 時間戳>-<hex>/`，用來存放它的 `leanc.log` 以及真實 provider 的 `llm/` transcript；除非指令中止（見 exit 2），其中不會寫入 `run.json`，所以 `report latest` 會略過它 |
+| 執行（run） | 每次 `generate` / `verify` / `repair` / `run` 都會建立 `.leanc/runs/<run_id>/`。`spec draft` 會建立 `.leanc/runs/draft-<UTC 時間戳>-<hex>/`，用來存放它的 `leanc.log` 以及真實 provider 的 `llm/` transcript；除非指令中止（見 exit 2），其中不會寫入 `run.json`，所以 `report latest` 會略過它。`spec strength` 同樣只建立 `.leanc/runs/strength-<UTC 時間戳>-<hex>/`，內含 `leanc.log` 和 `strength.json` |
 
 給所有 agent 的規則：不得修改受保護檔，也不得代替人執行 `spec approve`。批准就是信任邊界。
 
@@ -85,6 +85,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `leanc spec draft --id ID (--requirement TEXT \| --requirement-file F) [--title T] [--force]` | 需求 → `drafts/<id>/` 中不受信任的草案（exit 40） | 僅日誌目錄 |
 | `leanc spec approve SPEC --by NAME [--note N] [--yes]` | 人工批准（雜湊鎖定 + 簽章） | 否 |
 | `leanc spec review SPEC` | 互動式 `spec approve` 的審查畫面，但不批准：規格雜湊、批准後的變更、受保護檔及其雜湊、已批准程式從可編輯程式碼取得的名稱（有已批准程式未被讀取時 exit 30；有 `inductive` 區段的 C spec 一律如此） | 否 |
+| `leanc spec strength SPEC [--max-mutants N] [--time-budget SECONDS]` | 供審查者參考的證據，只支援 C 規格：小幅改動可編輯的 C 程式碼，列出已批准的測試、harness 或契約放行的改動程式（見下文）；原始碼必須已經通過 | 只有記錄目錄 |
 | `leanc spec status SPEC` | 批准狀態、簽章有效性、批准後的變更（未批准時 exit 40） | 否 |
 | `leanc spec show SPEC` | 正規化規格、雜湊、有效的 CBMC 檢查 | 否 |
 | `leanc generate SPEC [--force]` | 為已批准的規格寫入 `sources.editable`（exit 0 表示已生成，**尚未**驗證；記錄的 `status` 是 `UNKNOWN`） | 是 |
@@ -100,13 +101,21 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `--json` | `report` 以外全部 | stdout 只輸出單一 JSON 物件，日誌寫到 stderr |
 | `-v` | `report` 以外全部 | 詳細日誌寫到 stderr |
 | `--project-root DIR` | spec、generate、verify、repair、run、report | 覆寫專案根目錄 |
-| `--gates a,b` | verify、repair、run | 只執行規格關卡的子集（結果最多 `UNKNOWN`） |
-| `--fail-fast` | verify、repair、run | 第一個未通過的關卡之後就停止 |
-| `--timeout-scale X` | verify、repair、run | 工具逾時乘以 X（0.01 到 100）；固定時限不隨之縮放，例如 WP smoke test 中每個 prover 的 2 秒、工具版本探測 |
-| `--no-sandbox` | verify、repair、run | 不使用 bwrap；動態測試會 `SKIPPED`，結果最多 `UNKNOWN` |
-| `--allow-unsandboxed` | verify、repair、run | 危險：在沒有沙箱的情況下執行不可信的測試程式（只有這個旗標能這樣做，`leanc.yaml` 不行） |
-| `--check-unapproved` | verify、repair、run | 對未批准的規格執行關卡，結果僅供參考；狀態仍是 `SPEC_UNAPPROVED` |
+| `--gates a,b` | spec strength、verify、repair、run | 只執行規格關卡的子集（結果最多 `UNKNOWN`）；對 `spec strength` 是判定改動程式的關卡 |
+| `--fail-fast` | spec strength、verify、repair、run | 第一個未通過的關卡之後就停止 |
+| `--timeout-scale X` | spec strength、verify、repair、run | 工具逾時乘以 X（0.01 到 100）；固定時限不隨之縮放，例如 WP smoke test 中每個 prover 的 2 秒、工具版本探測 |
+| `--no-sandbox` | spec strength、verify、repair、run | 不使用 bwrap；動態測試會 `SKIPPED`，結果最多 `UNKNOWN` |
+| `--allow-unsandboxed` | spec strength、verify、repair、run | 危險：在沒有沙箱的情況下執行不可信的測試程式（只有這個旗標能這樣做，`leanc.yaml` 不行） |
+| `--check-unapproved` | spec strength、verify、repair、run | 對未批准的規格執行關卡，結果僅供參考；狀態仍是 `SPEC_UNAPPROVED`（`spec strength` 沒有狀態，會寫明規格未批准） |
 | `--provider mock\|openai`、`--mock-dir D`、`--llm-timeout S` | spec draft、generate、repair、run | 選擇 LLM |
+
+`leanc spec strength` 給出已批准的檢查沒有發現的具體程式。它需要一份已經通過各判定關卡的實作，所以在生成之後使用；修改 harness、測試或契約後，也可以在重新批准之前加上 `--check-unapproved` 使用。每個改動程式與目前程式碼只在一個函式本體內有一處不同：換一個運算子、常數加一、`if` 恆假或恆真、`return 0`、去掉一條敘述，或者函式從第二次呼叫起立即返回。不能編譯的改動，以及最佳化後（`-O2`）目的檔與原程式相同的改動會被丟棄。其餘的先經過編譯與完整性關卡，再由判定關卡判定：規格中的 `sanitizer` 和 `cbmc`，或 `--gates` 指定的關卡。`inductive`（會同時加入 `cbmc`）、`wp`、`lean` 只有被指定時才執行，與較便宜的關卡同時指定時，只判定所有較便宜的關卡都通過的程式。改動程式依固定的偽隨機順序取用；最多驗證 `--max-mutants` 個（預設 40），超過 `--time-budget` 秒（預設 600）後不再開始新的，但不會中斷正在執行的那一個。`--fail-fast` 在第一個未通過的關卡之後略過該改動程式的其餘關卡：較快，但下面第二份列表會不完整。輸出寫明規格中沒有參與判定的關卡、統計每個判定關卡的結果，並列出：
+
+- 存活者：每個判定關卡都通過這個改動程式；
+- 某個形式化關卡（`cbmc`、`inductive`、`wp`）通過、但另一個關卡沒有通過的程式，例如只有測試發現的改動；
+- 沒有形式化關卡通過、也沒有關卡否定的程式：逾時、工具錯誤，或契約不再得到證明。
+
+存活者不一定是錯誤的程式：它的行為可能與原程式相同，也可能是已批准的文字沒有規定該行為。沒有存活者也不表示規格是完整的：只嘗試了這些小改動。此指令不改變任何判定、批准或專案檔案，無論結果如何都以 0 結束（目前原始碼沒有通過判定關卡時為 2，規格未批准時為 40）。
 
 ## 狀態與結束代碼
 
@@ -124,7 +133,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | 30 | `TOOL_ERROR` | 工具崩潰或輸出無法解析，或 `inductive` 關卡為 `ERROR`（CBMC 工具不是經過測試的版本、違反 harness 規則或可信符號規則）；另外，已建立的 provider 在生成過程中出錯或生成的程式碼被拒絕時（`generate`、`run`），`run` 無法為生成建立 provider 時，以及需要修復但無法建立 provider 時（`repair`、`run`；驗證的判定保留在 `initial_status` / `verification.status`，原因在 `messages`），也是這個狀態 |
 | 40 | `SPEC_UNAPPROVED` | 目前的規格與受保護檔沒有有效批准 |
 | 50 | `REPAIR_EXHAUSTED` | 修復迴圈結束但沒有成功；修復迴圈不改動工作區 |
-| 2 | — | 使用方式或輸入錯誤。若指令此前已建立執行目錄，該次執行會以狀態 `TOOL_ERROR` 記錄，`report` 對它回傳 30 |
+| 2 | — | 使用方式或輸入錯誤。若指令此前已建立執行目錄，該次執行會以狀態 `TOOL_ERROR` 記錄，`report` 對它回傳 30（`spec strength` 從不寫入執行記錄） |
 | 70 | — | 內部錯誤（traceback 寫到 stderr） |
 | 130 | — | 被中斷（Ctrl-C） |
 
@@ -200,6 +209,8 @@ jq -r '.verification.source_hashes | to_entries[] | "\(.value)  \(.key)"' out.js
 ```
 
 `leanc spec review SPEC --json` 輸出 `spec_id`、`version`、`spec_hash`、`changes_since_approval`（首次批准前為 `null`）、`protected_files` 與 `editable_definitions`：`{"complete": bool, "target": str, "names": [{"name", "target", "used_by", "declared_at", "replaceable_in"}], "programs": [{"program", "tool", "read", "reason", "names", "replaceable"}], "not_computed": str|null}`。`used_by` 列出使用該名稱、而連結進其中的已批准檔案都沒有定義它的程式；`replaceable_in` 列出只以非強定義形式定義該名稱的原生驅動程式，以及在 harness 檔以外的檔案中定義該名稱的 harness；`programs[].names` 和 `programs[].replaceable` 是每個程式的這幾類名稱。每個指定的程式都已讀取時 `complete` 為 true。inductive harness 永遠是 `"read": false`、`"tool": "not read by any tool"` 的程式，所以有 `inductive` 區段的 spec 的 `"complete"` 永遠是 false。列表完整或不適用（C++、既無 harness 也無原生驅動程式）時 exit 0，有已批准程式為 `NOT READ` 時 exit 30。它不向專案寫入任何內容。
+
+`leanc spec strength SPEC --json` 輸出它也存為 `strength.json` 的記錄：`spec_id`、`version`、`spec_hash`、`approved`、`source_hashes`、`gates`（判定關卡）、`gates_not_asked`（規格中沒有參與判定的關卡）、`generated`、`not_built`、`unchanged_object`、`not_started`、`stopped_by`（`max-mutants`、`time-budget` 或 `null`）與 `mutants`：`[{"file", "line", "column", "function", "operator", "before", "after", "verdict", "outcomes"}]`。`verdict` 為 `survived`、`formal-gate-passed`、`no-verdict`、`caught` 或 `refused`（被編譯或完整性關卡擋下，所以沒有判定）；`outcomes` 是每個執行過的關卡及其結果。
 
 執行目錄結構：
 
@@ -396,7 +407,7 @@ python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之後：
 
 ## 限制
 
-- `VERIFIED_BOUNDED` 受限於已批准的 harness；harness 是否忠實表達需求，仍需由人判斷。
+- `VERIFIED_BOUNDED` 受限於已批准的 harness；harness 是否忠實表達需求，仍需由人判斷；`leanc spec strength` 給出它會放行的例子，但不能證明它足夠強。
 - 已批准程式從可編輯程式碼取得的名稱列表（`spec review`、互動式 `spec approve`）只涵蓋連結層名稱，不包含只有可編輯程式碼自己使用的名稱。每個指定的程式都已依其規則讀取時列表即為完整；它並不顯示可編輯程式碼進入已批准程式的所有途徑。inductive harness 從不被讀取，所以有 `inductive` 區段的 spec 的列表永遠不完整，而只有 inductive harness 從可編輯程式碼取得的名稱不會列出。`compile.flags` 中指定的連結器輸入（`-T` 連結器腳本、`-L` 和 `-l` 函式庫）不會被讀取：若可編輯程式碼沒有定義某個列出的名稱，它可能來自這樣的函式庫，而連結器腳本可以把驅動程式強定義的名稱綁定到另一個定義。已批准程式中讀取檔案的內嵌組合語言（`.incbin`、先以組譯器巨集重新定義 `.error` 再 `.include`）不會被發現。明確 COMDAT 群組中的驅動程式定義讀作強定義，不會列出，儘管同一群組中的可編輯定義可以取代它。沒有可用的沙箱（無 bwrap）時，已批准檔案若包含暫存副本之外的路徑（例如指向專案的絕對路徑），會從那裡讀取，該檔案宣告的名稱算作函式庫名稱。函式庫名稱依 Lean C 固定的清單分類。Mach-O 目的檔：弱定義和 common 定義依同樣規則從 `nm -m` 文字讀取；這一點未在 macOS 上測試。讀取期間若有訊號終止 Lean C（SIGTERM、SIGKILL），可能留下 `/tmp/leanc-review-*` 目錄。
 - 已批准的 harness 或測試驅動程式可以從可編輯程式碼取得它用來對照的內容，而沒有關卡會阻止：它只使用的名稱（`crc32` 的情形）、它自己的弱定義或 common 定義在連結時被可編輯程式碼的定義取代、它包含的可編輯檔、可編輯程式碼也會編譯的受保護標頭檔中的定義、`compile.flags` 中指定的連結器腳本或函式庫、讀取檔案的內嵌組合語言。這樣的專案可能在目標函式錯誤時仍得到 `VERIFIED_BOUNDED`。`leanc spec review` 會列出第一、第二和第四種，並把被包含的可編輯檔報告為 `NOT READ`；批准前須由人判斷。inductive harness 也有第一種情形，而審查對它什麼都不列，因為從不讀取該 harness：inductive harness 透過只有可編輯程式碼定義的函式來斷言的專案，實測得到 `VERIFIED_INDUCTIVE`，這時檢查是拿可編輯程式碼對照可編輯程式碼。對第三和第四種情形（`#include` 可編輯原始檔、harness 翻譯單元與可編輯單元共有的定義），`inductive` 關卡以 `ERROR` 停止。
 - `VERIFIED_INDUCTIVE` 相對於照原樣撰寫的受保護 inductive harness：它涵蓋其 `main()` 每條路徑最多一次 claimed 呼叫的執行，且只針對強制檢查類別與 harness 斷言。harness 的 `LEANC_ASSUME` 是涵蓋狀態的上界；宣告的初始值、最後一個 `LEANC_ASSUME` 之前或第一次 claimed 呼叫之後的寫入、包住斷言的分支以及 helper 函式會進一步縮小它們，且不回報。斷言弱，結論就弱：`examples/inductive_sponge` 只斷言 `rc == SPONGE_OK` 與 `s->fill < SPONGE_RATE`，所以默默只吸收長輸入一部分的程式碼在那裡不會被發現。
