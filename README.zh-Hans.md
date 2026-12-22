@@ -114,7 +114,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 |---|---|---|
 | 0 | `PROVED` | 必需的 `wp` 关卡证明了已批准的 ACSL 契约与所有 RTE 守卫（smoke test 无异常），且 WP 套用了每一项有语义影响的 `compile.flags` 以及构建的 `char` 符号性。这是 `PROVED` 唯一的来源 |
 | 0 | `VERIFIED_INDUCTIVE` | opt-in：满足 `VERIFIED_BOUNDED` 的全部条件，并且必需的 `inductive` 关卡通过。CBMC 以 DFCC 循环契约证明：受保护的 inductive harness 中按原样编写的 `main()` 的每一次执行（每条路径最多调用一次 claimed 函数，即 `inductive.functions` 中的函数），都满足在该路径上执行到的 harness 断言，且只检查强制检查类别；每个带契约的循环都以归纳法证明（进入时与一步之后的 invariant、assigns、decreases）；非 const 的 static 对象从任意值开始，内存分配总是成功。harness 的 `LEANC_ASSUME` 只是被覆盖状态的上界（harness 的其他代码也会缩小它们，且不报告）；未被 claim 的函数与额外的 `verification.checks` 类别只有有界结果；已知缺口见[限制](#限制)。**永远不会升级为 `PROVED`** |
-| 0 | `VERIFIED_BOUNDED` | 在已批准的 harness、输入界限与 unwind 界限内没有违反；所有循环都已完全展开；harness 不是 vacuous。**永远不会升级为 `PROVED`** |
+| 0 | `VERIFIED_BOUNDED` | 对已批准的 harness 允许的输入，在 unwind 界限内没有违反；所有循环都已完全展开；harness 不是 vacuous。**永远不会升级为 `PROVED`** |
 | 10 | `COMPILE_ERROR` | 编译错误（或在 `warnings_policy: block` 下出现警告） |
 | 11 | `STATIC_ANALYSIS_WARNING` | 在 `policy: block` 下有分析器发现，或违反完整性关卡 |
 | 12 | `RUNTIME_TEST_FAILED` | sanitizer 报告、退出码或输出错误，或 Lean 测试向量不符 |
