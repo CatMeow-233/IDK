@@ -13,15 +13,13 @@ TRUE_ID = "1"
 ARRAY_TYPE_IDS = frozenset({"array", "vector"})
 
 
-def _element_type(node: Any) -> Any:
-    while isinstance(node, dict) and node.get("id") in ARRAY_TYPE_IDS and node.get("sub"):
-        node = node["sub"][0]
-    return node
-
-
 def _is_constant(node: Any) -> bool:
-    parts = [part for part in (node, _element_type(node)) if isinstance(part, dict)]
-    return any(part.get("namedSub", {}).get(CONSTANT_FLAG, {}).get("id") == TRUE_ID for part in parts)
+    while isinstance(node, dict):
+        if node.get("namedSub", {}).get(CONSTANT_FLAG, {}).get("id") == TRUE_ID:
+            return True
+        elements = node.get("sub") if node.get("id") in ARRAY_TYPE_IDS else None
+        node = elements[0] if elements else None
+    return False
 
 
 def _is_writable_static_object(symbol: Symbol) -> bool:

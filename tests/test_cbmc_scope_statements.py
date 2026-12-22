@@ -20,12 +20,15 @@ MAIN = "int main(void)\n"
 STATIC_STATE_START = "the editable sources define non-const objects with static storage duration"
 CONSTANT_OBJECTS = (
     "typedef const unsigned w_weight;\nstatic const unsigned w_scale = 1;\nstatic const unsigned w_table[2][2] = {{0, 0}, {0, 0}};\n"
-    "static w_weight w_typed[2] = {0, 0};\nstatic const char *const w_name = \"w\";\nextern int w_elsewhere;\n"
+    "static w_weight w_typed[2] = {0, 0};\ntypedef unsigned w_row[2];\nstatic const w_row w_rows[2] = {{0, 0}, {0, 0}};\n"
+    "static const char *const w_name = \"w\";\nextern unsigned w_elsewhere;\n"
 )
-CONSTANTS_READ = "    unsigned total = w_scale - 1u + w_table[1][0] + w_typed[1] + (w_name[0] == 'x');\n"
-STATE_OBJECTS = "static unsigned w_calls;\nstatic const char *w_last = \"w\";\nunsigned w_seen[2];\n"
+CONSTANTS_READ = (
+    "    unsigned total = w_scale - 1u + w_table[1][0] + w_typed[1] + w_rows[1][0] + (w_name[0] == 'x') + 0u * w_elsewhere;\n"
+)
+STATE_OBJECTS = "static unsigned w_calls;\nstatic const char *w_last = \"w\";\ntypedef unsigned w_row[2];\nw_row w_seen[2];\n"
 STATE_USED = (
-    "    static unsigned w_local;\n    w_calls = w_calls + 1u;\n    w_last = \"x\";\n    w_seen[0] = w_calls;\n    w_local = 1u;\n"
+    "    static unsigned w_local;\n    w_calls = w_calls + 1u;\n    w_last = \"x\";\n    w_seen[1][0] = w_calls;\n    w_local = 1u;\n"
     "    unsigned total = (w_last[0] == 'w') + w_local - 1u;\n"
 )
 TOTAL_LINE = "    unsigned total = 0;\n"
@@ -81,7 +84,7 @@ def test_an_assumption_that_cannot_be_classified_is_not_reported_as_an_empty_lis
 def test_writable_static_objects_of_the_editable_file_are_named(tmp_path):
     result = run_cbmc(_project(tmp_path, source=tally_source(STATE_OBJECTS).replace(TOTAL_LINE, STATE_USED)))
     assert result.outcome is Outcome.PASS, result.summary
-    objects = ["w_calls (src/w.c:2)", "w_last (src/w.c:3)", "w_local (src/w.c:9)", "w_seen (src/w.c:4)"]
+    objects = ["w_calls (src/w.c:2)", "w_last (src/w.c:3)", "w_local (src/w.c:10)", "w_seen (src/w.c:5)"]
     assert result.details["static_state"] == objects
     (statement,) = _statements(result, STATIC_STATE_START)
     assert statement == static_state_statement(objects)
