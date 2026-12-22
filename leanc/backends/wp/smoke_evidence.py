@@ -3,34 +3,41 @@ from __future__ import annotations
 from collections import Counter
 
 from leanc.backends.wp.annotation_pass import kept_annotation_pass
-from leanc.backends.wp.argv import StepLimitedSmokeTests, step_run_wall_limit
+from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S, cpu_limited_why3_config
 from leanc.backends.wp.entered_files import frama_c_unit_files, kept_text, without_machdep_directory
 from leanc.backends.wp.failures import SourceLines, failure_diagnostic, smoke_test_failure
 from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.gate_state import WpGate
-from leanc.backends.wp.smoke_budgets import step_budget, step_run_provers
-from leanc.backends.wp.verdict import MAX_LISTED, Verdict, first_stop
+from leanc.backends.wp.verdict import Verdict, first_stop
 from leanc.foundation.status import Outcome
 
-WALL_LIMIT_REACHED = "timeout"
 
-
-class StepLimitedRun(FramaCRun):
+class CpuLimitedRun(FramaCRun):
     def __init__(self, gate: WpGate, index: int, prover: str):
         super().__init__(gate)
-        budget = step_budget(prover)
-        self.record = {
-            "prover": prover,
-            "version": budget.version,
-            "steps": budget.steps,
-            "wall_limit_s": step_run_wall_limit(gate.ctx),
-        }
+        self.record = {"prover": prover, "cpu_limit_s": SMOKE_TEST_CPU_LIMIT_S}
         self.name = f"wp-smoke-{index}"
         self.work = gate.work / self.name
         self.report_key = f"{self.name}_report_json"
         self.provers = [prover]
-        self.step_run = StepLimitedSmokeTests(prover, budget.steps)
-        self.purpose = f" while {prover} repeated the smoke tests with a step budget"
+        self.smoke_test_prover = prover
+        self.purpose = (
+            f" after every goal was proved, while {prover} repeated each smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU "
+            "time (a busy machine needs longer for it: run again or raise wp.timeout_s)"
+        )
+
+    def execute(self) -> Verdict | None:
+        self.gate.start_time_allowance()
+        return self._limit_provers() or super().execute()
+
+    def _limit_provers(self) -> Verdict | None:
+        if self.why3_conf is None:
+            return Verdict(Outcome.ERROR, "why3 was not found next to frama-c, so the provers' CPU time cannot be limited")
+        try:
+            self.why3_conf = cpu_limited_why3_config(self.why3_conf, self.work / "provers")
+        except OSError as exc:
+            return Verdict(Outcome.ERROR, f"cannot prepare the CPU-limited provers: {exc}")
+        return None
 
     def _record_goals(self) -> None:
         self.record["goals"] = self.tally.smoke_entries
@@ -40,46 +47,45 @@ class StepLimitedRun(FramaCRun):
 
 
 def repeat_smoke_tests(gate: WpGate, proof: FramaCRun) -> Verdict | None:
-    runs = [StepLimitedRun(gate, index, prover) for index, prover in enumerate(step_run_provers(gate.wp.provers))]
-    gate.details["smoke_tests"]["step_runs"] = [run.record for run in runs]
-    for run in runs:
+    evidence = gate.details["smoke_tests"]
+    evidence["cpu_limited_runs"] = []
+    for index, prover in enumerate(gate.wp.provers):
+        run = CpuLimitedRun(gate, index, prover)
+        evidence["cpu_limited_runs"].append(run.record)
         problem = first_stop(
             run.execute,
             lambda run=run: _other_text_problem(proof, run),
             run.read_report,
             lambda run=run: _other_goals_problem(proof, run),
         )
-        if problem is None:
-            _add_contradictions(proof, run)
-            problem = _starved_problem(run)
-        if problem is not None and not proof.tally.smoke_failed:
+        if problem is not None:
             return problem
-    gate.details["smoke_tests"]["passed"] = proof.tally.smoke_passed
+        if run.tally.smoke_failed:
+            _report_contradictions(proof, run)
+            break
+    evidence["passed"] = proof.tally.smoke_passed
     return None
 
 
-def _add_contradictions(proof: FramaCRun, run: StepLimitedRun) -> None:
+def _report_contradictions(proof: FramaCRun, run: CpuLimitedRun) -> None:
     gate = run.gate
     lines = SourceLines(gate.snapshot)
-    known = {entry["goal"] for entry in proof.tally.smoke_failed}
-    for entry in run.tally.smoke_failed:
-        if entry["goal"] not in known:
-            proof.tally.smoke_failed.append(entry)
-            failure = smoke_test_failure(entry, lines, gate.target, run.report_ref)
-            gate.failures.append(failure)
-            gate.diagnostics.append(failure_diagnostic(failure))
+    proof.tally.smoke_failed += run.tally.smoke_failed
+    failures = [smoke_test_failure(entry, lines, gate.target, run.report_ref) for entry in run.tally.smoke_failed]
+    gate.failures += failures
+    gate.diagnostics += [failure_diagnostic(failure) for failure in failures]
 
 
 def _goals(run: FramaCRun) -> Counter[tuple[str, int]]:
     return Counter([*((entry["goal"], entry["smoke"]) for entry in run.tally.entries), *run.console.unreachable_places])
 
 
-def _other_goals_problem(proof: FramaCRun, run: StepLimitedRun) -> Verdict | None:
+def _other_goals_problem(proof: FramaCRun, run: CpuLimitedRun) -> Verdict | None:
     if _goals(run) == _goals(proof):
         return None
     return Verdict(
         Outcome.ERROR,
-        f"the step-limited run of {run.provers[0]} covers other goals than the proof run, so it does not show that "
+        f"the CPU-limited run of {run.provers[0]} covers other goals than the proof run, so it does not show that "
         "every smoke test was repeated; no verdict",
     )
 
@@ -94,24 +100,11 @@ def _unit_texts(run: FramaCRun) -> dict[str, tuple[str, str]]:
     }
 
 
-def _other_text_problem(proof: FramaCRun, run: StepLimitedRun) -> Verdict | None:
+def _other_text_problem(proof: FramaCRun, run: CpuLimitedRun) -> Verdict | None:
     if _unit_texts(run) == _unit_texts(proof):
         return None
     return Verdict(
         Outcome.ERROR,
-        f"Frama-C read another text of the editable sources in the step-limited run of {run.provers[0]} than in the "
+        f"Frama-C read another text of the editable sources in the CPU-limited run of {run.provers[0]} than in the "
         "proof run, so its smoke tests are not about the proved program; no verdict",
-    )
-
-
-def _starved_problem(run: StepLimitedRun) -> Verdict | None:
-    starved = [entry["goal"] for entry in run.tally.smoke_entries if entry["verdict"] == WALL_LIMIT_REACHED]
-    if not starved:
-        return None
-    return Verdict(
-        Outcome.TIMEOUT,
-        f"every goal was proved, but {run.provers[0]} did not use its step budget within {run.record['wall_limit_s']} s "
-        f"on {len(starved)} smoke test(s) ({', '.join(starved[:MAX_LISTED])}), so nothing that is independent of the "
-        "machine's load shows that the approved contract is free of contradictions; run again on a less busy machine "
-        "or with a larger --timeout-scale",
     )

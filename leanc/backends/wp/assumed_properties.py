@@ -76,7 +76,7 @@ def _names_only_frama_c_headers_spell(gate: WpGate, proof: FramaCRun) -> set[str
 def list_assumed_properties(gate: WpGate, proof: FramaCRun) -> dict[str, Any]:
     argv = build_property_report_argv(gate.ctx, gate.fc)
     env = {"TMPDIR": str(gate.work), **pinned_build_time(gate.ctx)}
-    proc = gate.invoke("wp-assumed-properties", "frama-c", argv, gate.remaining_limits(), env)
+    proc = gate.invoke("wp-assumed-properties", "frama-c", argv, gate.limits, env)
     listed = parse_property_report(proc.stdout) if proc.ok and not proc.output_truncated else None
     if listed is None:
         reason = proc.error or ("it timed out" if proc.timed_out else f"exit {proc.exit_code}, no complete report")

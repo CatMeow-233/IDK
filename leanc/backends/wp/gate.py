@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import time
 from pathlib import Path
 
 from leanc.backends.cbmc.entered_files import read_include_list
@@ -37,14 +36,12 @@ from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.gate_state import STAGE, WpGate
 from leanc.backends.wp.goals import ContractApplication, contract_application
 from leanc.backends.wp.installation import (
-    detected_prover_paths,
     extra_read_only_mounts,
     is_automatic_prover,
     prover_executable,
     tool_path,
     why3_config_provers,
 )
-from leanc.backends.wp.smoke_budgets import step_run_provers, uncalibrated_problem
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
 from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
 from leanc.foundation.models import StageResult
@@ -112,7 +109,7 @@ class _WpRun(WpGate):
         verdict = final_verdict(evidence)
         if verdict.outcome is not Outcome.PASS:
             return verdict
-        verdict = self._check_step_budgets() or repeat_smoke_tests(self, proof) or final_verdict(evidence)
+        verdict = repeat_smoke_tests(self, proof) or final_verdict(evidence)
         if verdict.outcome is Outcome.PASS:
             self.details["assumed_properties"] = list_assumed_properties(self, proof)
         return verdict
@@ -161,15 +158,6 @@ class _WpRun(WpGate):
             executable = prover_executable(fc, prover)
             if executable:
                 self.details["prover_versions"][prover] = tool_version(executable, "--version")
-        return None
-
-    def _check_step_budgets(self) -> Verdict | None:
-        for prover in step_run_provers(self.wp.provers):
-            detected = detected_prover_paths(prover, self.details["provers_detected"])
-            paths = detected or [prover_executable(self.fc, prover)]
-            problem = uncalibrated_problem(prover, [tool_version(path, "--version") for path in paths if path])
-            if problem is not None:
-                return Verdict(Outcome.ERROR, problem)
         return None
 
     def _read_inputs(self) -> Verdict | None:
@@ -259,9 +247,9 @@ class _WpRun(WpGate):
         flags, extra_checks = rte_flags(ctx)
         self.details["rte_checks"] = list(RTE_CLASSES) + [RTE_EXTRA_CHECK_DESCRIPTIONS[c] for c in extra_checks]
         self.details["rte_flags"] = flags
-        self.mounts = ctx.mounts(extra_ro=extra_read_only_mounts(self.fc, step_run_provers(wp.provers)))
+        self.mounts = ctx.mounts(extra_ro=extra_read_only_mounts(self.fc, wp.provers))
         self.env = {"PATH": tool_path(self.fc), "WHY3CONFIG": str(self.why3_conf), "TMPDIR": str(self.work / FRAMA_C_TEXT_DIR)}
-        self.deadline = time.monotonic() + self.limits.timeout_s
+        self.start_time_allowance()
         return None
 
     def _detect_why3_provers(self) -> Verdict | None:

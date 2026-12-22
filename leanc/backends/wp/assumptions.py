@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from leanc.backends.wp.argv import RTE_CLASSES, SMOKE_TEST_TIMEOUT_S
 from leanc.backends.wp.compile_flags import FRAMA_C_STANDARD, WpCompileFlags
+from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
 from leanc.foundation.status import Outcome
 from leanc.specs.compile_options import requested_standard
 from leanc.specs.model import Spec
@@ -86,13 +87,13 @@ def assumed_property_statements(listing: dict, generated_clauses: list[str]) -> 
 
 
 def _non_vacuity_evidence(smoke_tests: dict) -> str:
-    budgets = ", ".join(f"{run['prover']} {run['steps']} steps" for run in smoke_tests.get("step_runs") or [])
     return (
         f"non-vacuity (best effort): all {smoke_tests.get('total', 0)} WP smoke tests passed - the provers found no "
         "inconsistent precondition, behaviour assumption, dead code or dead loop, neither within "
         f"{SMOKE_TEST_TIMEOUT_S} s per prover per smoke test (a fixed limit; wp.prover_timeout_s does not apply to "
-        f"smoke tests) nor within a step budget per smoke test that a busy machine cannot shorten ({budgets}); a "
-        "contradiction that takes a prover longer, or that it cannot derive, is not found"
+        f"smoke tests) nor when each prover repeated every smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU time, which "
+        "waiting on a busy machine does not use up; a contradiction that takes a prover longer, or that it cannot "
+        "derive, is not found"
     )
 
 
