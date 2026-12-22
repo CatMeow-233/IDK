@@ -30,6 +30,8 @@ from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, outcome_to_status
+from leanc.rules.harness_assumptions import assume_sites, assumption_texts
+from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
 
 MAX_RECORDED_WARNINGS = 50
@@ -67,6 +69,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
+        "harness_assumptions": None,
         "cbmc_warnings": [],
         "notes": [],
         "assumptions": [],
@@ -132,6 +135,7 @@ class CbmcGate:
             bodiless=self.details["bodiless_functions"],
             compile_options=self.compile_options,
             unapplied_flags=unapplied,
+            harness_assumptions=self.details["harness_assumptions"],
         )
         return StageResult(
             stage=STAGE,
@@ -173,6 +177,13 @@ class CbmcGate:
     def execute_checked(self, mode: Mode) -> tuple[CbmcRun, ToolProblem | None]:
         run = self.execute(mode)
         return run, tool_problem(run, self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
+
+    def record_harness_assumptions(self, harness_text: str) -> None:
+        assumes, unclassified = assume_sites(UnitView(harness_text))
+        self.details["harness_assumptions"] = {
+            "assumptions": list(assumption_texts(harness_text, assumes)),
+            "unclassified": unclassified,
+        }
 
     def record_no_body_properties(self, results: list[dict]) -> set[str]:
         callers: set[str] = set()

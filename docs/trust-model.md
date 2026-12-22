@@ -227,7 +227,9 @@ YAML 中的自然語言前置/後置條件本身**不會**被 CBMC 證明。轉�
 * 前置條件 → harness 中的 `LEANC_ASSUME(...)`（CBMC `__CPROVER_assume`）；
 * 後置條件、frame 條件、回傳狀態 → harness 中的 `assert(...)`；
 * 安全性質 → CBMC 檢查類別（`bounds`、`pointer`、`div-by-zero`、`signed-overflow`…）+ sanitizer；
-* 輸入範圍 → harness 中的 assume（`verification.input_bounds` 只是給人看的紀錄，會寫進報告的範圍說明）；
+* 輸入範圍 → harness 中的 assume。`verification.input_bounds` 只是給人看的紀錄：報告照原樣寫出並註明沒有與 harness 比對；報告另外逐條列出
+  harness 前處理後的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（檔案、行、條件），作為涵蓋狀態的上界（其他 harness 程式碼可以再縮小它；無法歸類時報告寫明「not listed」，
+  不會印出空清單）；
 * inductive profile：狀態不變量 → inductive harness 中的 `LEANC_ASSUME`；呼叫後的性質 → 其中的 `assert`；迴圈不變量 →
   可編輯的契約檔（只是提案，由 CBMC 證明）。
 

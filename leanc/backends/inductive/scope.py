@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from leanc.backends.cbmc.argv import compile_translation
-from leanc.backends.cbmc.assumptions import UNAPPLIED_FLAGS_CONSEQUENCE
+from leanc.backends.cbmc.assumptions import UNAPPLIED_FLAGS_CONSEQUENCE, harness_assumptions_statement
 from leanc.backends.cbmc.compile_flags import platform_architecture
 from leanc.backends.inductive.build import InductiveBuild
 from leanc.backends.inductive.evidence import EvidencedLoop
@@ -26,11 +26,6 @@ LIBRARY_GAP = (
     + ") fail their loop-contract write-set checks, so such code never passes this gate (INCONCLUSIVE, never a pass)"
 )
 NOT_PROVED = "VERIFIED_INDUCTIVE is not PROVED: PROVED is reached only through a passing required wp gate"
-ASSUMPTIONS_BOUND = (
-    "the LEANC_ASSUMEs and __VERIFIER_assumes only, an upper bound of the covered states; executions outside them "
-    "are not covered"
-)
-NARROWED_BY_HARNESS_CODE = "the other harness code can still narrow the covered states"
 HARNESS_GAP = f"known gap (not detected): {HARNESS_NARROWING}"
 EDITABLE_FIRST_RULE = (
     "checked on every path for each claimed call the harness makes directly: no function of the editable sources "
@@ -70,12 +65,6 @@ def _loops_statement(build: InductiveBuild, loops: Mapping[str, EvidencedLoop]) 
     return f"contracted loops proved by induction (invariant at entry and after one step, assigns, decreases): {shown}"
 
 
-def _assumptions_statement(build: InductiveBuild, harness: str) -> str:
-    if not build.harness_assumptions:
-        return f"harness assumptions of {harness}: none (no LEANC_ASSUME or __VERIFIER_assume; {NARROWED_BY_HARNESS_CODE})"
-    return f"harness assumptions of {harness} ({ASSUMPTIONS_BOUND}): " + "; ".join(build.harness_assumptions)
-
-
 def _checks_statement(ctx: BackendContext) -> str:
     extra = [check for check in ctx.spec.effective_cbmc_checks() if check not in INDUCTIVE_CHECKS]
     statement = (
@@ -110,7 +99,7 @@ def scope_statements(ctx: BackendContext, build: InductiveBuild, inputs: ScopeIn
         ),
         f"claimed functions: {functions}; functions that are not claimed have only the bounded CBMC result",
         _loops_statement(build, inputs.loops),
-        _assumptions_statement(build, harness),
+        harness_assumptions_statement(harness, build.harness_assumptions),
         EDITABLE_FIRST_RULE,
         HARNESS_GAP,
         _checks_statement(ctx),
