@@ -38,31 +38,39 @@ def {KEPT}(refusal):
     return refusal != os.environ.get("{OFF_VARIABLE}")
 """
 NOT_COPIED = shutil.ignore_patterns(".git", ".leanc", "__pycache__")
-FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 COMPREHENSIONS = (ast.ListComp, ast.GeneratorExp)
 SIMPLE_STATEMENTS = (ast.Return, ast.Expr, ast.Assign, ast.AugAssign)
-BLOCK_FIELDS = ("body", "orelse", "finalbody", "handlers", "cases")
+BLOCK_FIELDS = ("body", "orelse", "finalbody", "handlers")
 TEXT_TYPE = "str"
 LIST_TYPE = "list"
 SHOWN_OUTPUT_CHARS = 4000
 DESCRIPTION = (
     "Switch off one refusal of the named leanc modules at a time, in a temporary copy of the tree, and print every "
     "refusal whose loss none of the named tests notices. exit 0: every refusal is noticed, 1: some are not, 2: "
-    "the run says nothing (no refusal, a test that fails without a fault, or an interrupted run)."
+    "the run says nothing (a module without a refusal, a test that fails without a fault, or an interrupted run)."
 )
 
 
-def _builds_a_message(node: ast.AST) -> bool:
+def _return_type(function: ast.FunctionDef) -> str:
+    return ast.unparse(function.returns) if function.returns else ""
+
+
+def _builds_a_message(node: ast.AST, helpers: frozenset[str] = frozenset()) -> bool:
     return any(
-        isinstance(part, ast.JoinedStr) or isinstance(part, ast.Constant) and isinstance(part.value, str) and " " in part.value.strip()
+        isinstance(part, ast.JoinedStr)
+        or isinstance(part, ast.Constant) and isinstance(part.value, str) and " " in part.value.strip()
+        or isinstance(part, ast.Call) and ast.unparse(part.func).rpartition(".")[2] in helpers
         for part in ast.walk(node)
     )
 
 
-def _collected_messages(statement: ast.stmt) -> list[ast.ListComp | ast.GeneratorExp]:
-    if not isinstance(statement, SIMPLE_STATEMENTS):
-        return []
-    return [node for node in ast.walk(statement) if isinstance(node, COMPREHENSIONS) and _builds_a_message(node.elt)]
+def _message_helpers(tree: ast.Module) -> frozenset[str]:
+    return frozenset(
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and _return_type(node) == TEXT_TYPE
+        and any(isinstance(part, ast.Return) and _builds_a_message(part) for part in ast.walk(node))
+    )
 
 
 @dataclass(frozen=True)
@@ -71,23 +79,32 @@ class _Function:
     returns: str
 
     @classmethod
-    def of(cls, node: ast.FunctionDef | ast.AsyncFunctionDef, scope: str) -> _Function:
-        return cls(f"{scope}{node.name}", ast.unparse(node.returns) if node.returns else "")
-
-    def refuses(self, statement: ast.stmt, guarded: bool) -> bool:
-        if isinstance(statement, ast.Raise):
-            return True
-        if self.returns == TEXT_TYPE or not isinstance(statement, SIMPLE_STATEMENTS):
-            return False
-        if isinstance(statement, ast.Assign) and not guarded:
-            return bool(_collected_messages(statement))
-        return _builds_a_message(statement)
+    def of(cls, node: ast.FunctionDef, scope: str) -> _Function:
+        return cls(f"{scope}{node.name}", _return_type(node))
 
 
 @dataclass
 class _Planter:
     module: str
+    helpers: frozenset[str]
     refusals: list[str] = field(default_factory=list)
+
+    def collected_messages(self, statement: ast.stmt) -> list[ast.ListComp | ast.GeneratorExp]:
+        if not isinstance(statement, SIMPLE_STATEMENTS):
+            return []
+        return [
+            node for node in ast.walk(statement)
+            if isinstance(node, COMPREHENSIONS) and _builds_a_message(node.elt, self.helpers)
+        ]
+
+    def refuses(self, function: _Function, statement: ast.stmt, guarded: bool) -> bool:
+        if isinstance(statement, ast.Raise):
+            return True
+        if function.returns == TEXT_TYPE or not isinstance(statement, SIMPLE_STATEMENTS):
+            return False
+        if isinstance(statement, ast.Assign) and not guarded:
+            return bool(self.collected_messages(statement))
+        return _builds_a_message(statement, self.helpers)
 
     def kept(self, function: _Function, node: ast.AST) -> ast.Call:
         name = f"{self.module}:{function.name}:{node.lineno}"
@@ -104,7 +121,7 @@ class _Planter:
         for node in owner.body:
             if isinstance(node, ast.ClassDef):
                 self.functions(node, f"{scope}{node.name}.")
-            elif isinstance(node, FUNCTIONS):
+            elif isinstance(node, ast.FunctionDef):
                 self.block(node, _Function.of(node, scope))
 
     def block(self, owner: ast.AST, function: _Function) -> None:
@@ -112,17 +129,17 @@ class _Planter:
             block = getattr(owner, name, ())
             guarded = isinstance(owner, ast.If) and name == "body"
             for position, statement in enumerate(block):
-                if isinstance(statement, FUNCTIONS):
+                if isinstance(statement, ast.FunctionDef):
                     self.block(statement, _Function.of(statement, f"{function.name}."))
                     continue
-                if isinstance(statement, ast.If) and any(function.refuses(inner, True) for inner in statement.body):
+                if isinstance(statement, ast.If) and any(self.refuses(function, inner, True) for inner in statement.body):
                     statement.test = self.guarded(function, statement.test)
-                elif not guarded and function.refuses(statement, False):
+                elif not guarded and self.refuses(function, statement, False):
                     block[position] = self.switched(statement, function)
                 self.block(statement, function)
 
     def switched(self, statement: ast.stmt, function: _Function) -> ast.stmt:
-        if comprehensions := _collected_messages(statement):
+        if comprehensions := self.collected_messages(statement):
             for generator in (comprehension.generators[-1] for comprehension in comprehensions):
                 generator.ifs = [self.guarded(function, test) for test in generator.ifs] or [self.kept(function, generator.iter)]
             return statement
@@ -132,10 +149,10 @@ class _Planter:
 
 def planted(source: str, module: str) -> tuple[str, list[str]]:
     tree = ast.parse(source)
-    planter = _Planter(module)
+    planter = _Planter(module, _message_helpers(tree))
     planter.functions(tree)
-    first = next(index for index, node in enumerate(tree.body) if not isinstance(node, ast.ImportFrom) or node.module != "__future__")
-    tree.body.insert(first, ast.Import([ast.alias(SWITCH_MODULE)]))
+    after_future = (index for index, node in enumerate(tree.body) if not isinstance(node, ast.ImportFrom) or node.module != "__future__")
+    tree.body.insert(next(after_future, len(tree.body)), ast.Import([ast.alias(SWITCH_MODULE)]))
     return ast.unparse(ast.fix_missing_locations(tree)) + "\n", planter.refusals
 
 
@@ -143,8 +160,8 @@ def _pytest(root: Path, selection: list[str], timeout: float | None, **variables
     env = command_env(root) | variables
     try:
         code, out, err = communicate([sys.executable, *PYTEST, *selection], env, root, timeout, decode_errors="replace")
-    except subprocess.TimeoutExpired:
-        return EXIT_COULD_NOT_RUN, f"no result within {timeout} s"
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return EXIT_COULD_NOT_RUN, str(exc)
     return code, out + err
 
 
@@ -179,6 +196,10 @@ def _run(modules: list[str], selection: list[str], jobs: int, work: Path) -> int
     refusals: list[str] = []
     for module in modules:
         text, found = planted((root / module).read_text(encoding="utf-8"), module)
+        print(f"{module}: {len(found)} refusals", flush=True)
+        if not found:
+            print(f"REFUSAL FAULTS could not run: this script finds no refusal in {module}")
+            return EXIT_COULD_NOT_RUN
         (root / module).write_text(text, encoding="utf-8")
         refusals.extend(found)
     code, output = _pytest(root, selection, None, **{TRACE_VARIABLE: str(trace)})
