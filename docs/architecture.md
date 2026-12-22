@@ -133,7 +133,7 @@ verification.json / verification.md
    （`gates` 不含 `compile`）時它們一律 `SKIPPED`（未經檢查的程式不會被執行、模型檢查或證明）。
    `integrity` 的 `FAIL` 得 `STATIC_ANALYSIS_WARNING`（工具名 `leanc-integrity`），`ERROR` 得 `TOOL_ERROR`，
    `TIMEOUT` 得 `TIMEOUT`；`static_analysis` 照常執行。
-3. 除第 2 點外，其餘關卡互不阻擋（盡量蒐集資訊給修復代理），`--fail-fast` 可改變。修復回合另有提早停止：某個關卡沒有通過後，
+3. 除第 2 點外，其餘關卡互不阻擋（盡量蒐集資訊給修復代理），`--fail-fast` 可改變。修復回合另有提早停止：每個關卡執行後，
    若剩下的關卡不論結果如何都無法讓候選碼成為改善（以改善判定本身對每種最佳結果試算，`repair_outlook`），它們就是 `SKIPPED`。
    一般的 `verify` 與修復前的第一次驗證不受影響。
 4. 彙總狀態取「最差」者；確定性缺陷優先於不確定結果（見 [status-semantics.md](status-semantics.md)）。
