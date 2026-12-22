@@ -8,6 +8,7 @@ from clang_driver_support import cc1_args, minimal_source
 from leanc.backends.cbmc import build_cbmc_argv, run_cbmc
 from leanc.backends.cbmc.preprocess import preprocess_argv
 from leanc.backends.cbmc.compile_flags import (
+    UNDEFINE_OPTIONS,
     cbmc_host_profile,
     flags_without,
     platform_architecture,
@@ -246,7 +247,8 @@ def test_default_flags_add_no_disclosure(tmp_path, needs_cbmc):
 @pytest.mark.parametrize("aliased, canonical", GCC_LONG_ALIASES, ids=lambda flags: " ".join(flags))
 def test_gcc_long_aliases_translate_like_their_short_spellings(aliased, canonical):
     alias, short = _translate(aliased).details(), _translate(canonical).details()
-    assert len(alias.pop("not_applied")) == len(short.pop("not_applied"))
+    for details, flags in ((alias, aliased), (short, canonical)):
+        assert details.pop("not_applied") == [flag for flag in flags if flag.startswith(UNDEFINE_OPTIONS)]
     assert alias == short
 
 
