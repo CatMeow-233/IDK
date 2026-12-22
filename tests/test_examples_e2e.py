@@ -70,7 +70,8 @@ def _assert_codes_only_without_success(payload: dict) -> None:
 
 
 def _case(name: str):
-    uses_wp = "wp" in load_spec(EXAMPLES / name / "spec.yaml").gates
+    expected = yaml.safe_load((EXAMPLES / name / "expected.yaml").read_text())
+    uses_wp = any("wp" in load_spec(EXAMPLES / name / spec).gates for spec in ["spec.yaml", *(expected.get("variants") or {})])
     return pytest.param(name, marks=pytest.mark.alone if uses_wp else ())
 
 

@@ -2,30 +2,25 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
 from interrupt_support import SENDERS, assert_everything_stopped, driver_with_sleepers, sleeping_suite
 from leanc.specs.loader import load_spec
+from scripts import sharded_suite
 from scripts.corpus_calls import REPO, STOP_SIGNALS
 from scripts.gate.junit import judge_junit, read_junit
-from scripts.sharded_suite import ALONE, SHARDS_PER_JOB, case_id, collected_tests, main, run_suite, shards_of
+from scripts.sharded_suite import ALONE, SHARDS_PER_JOB, ShardResult, case_id, collected_tests, main, run_suite, shards_of
 
 TWO_JOBS = 2
 PYPROJECT = "[tool.pytest.ini_options]\ntestpaths = ['tests']\nmarkers = ['alone: x']\n"
 PASSING = "import pytest\n\n@pytest.mark.parametrize('v', ['a b', 'x::y', '\\u00e9[', '<&\"', ''])\ndef test_p(v):\n    pass\n"
 METHOD = "class TestC:\n    def test_m(self):\n        pass\n"
 ONLY_ALONE = "import pytest\n\n@pytest.mark.alone\ndef test_o():\n    pass\n"
-OVERLAP = (
-    "import time\nfrom pathlib import Path\nimport pytest\n"
-    "RUNNING = Path(__file__).parent.parent / 'running'\n"
-    "def _run(name, beside):\n"
-    "    RUNNING.mkdir(exist_ok=True)\n    (RUNNING / name).touch()\n    time.sleep(0.2)\n"
-    "    seen = len(list(RUNNING.iterdir()))\n    (RUNNING / name).unlink()\n    assert beside or seen == 1\n"
-    "def test_beside_others():\n    _run('NAME', True)\n"
-    "@pytest.mark.alone\ndef test_alone():\n    _run('NAME-alone', False)\n"
-)
+WARNING = "import warnings\n\nwarnings.warn('std::move is x')\n"
+ALONE_HEAD_START_S = 1.0
 SECOND_COLLECTION_IS_SMALLER = (
     "from pathlib import Path\nimport pytest\n"
     "MARK = Path(__file__).with_name('collected-once')\nSECOND = MARK.exists()\nMARK.touch()\n"
@@ -52,8 +47,13 @@ DEFECTS = {
     "lost": (SECOND_COLLECTION_IS_SMALLER, "1 collected but not run: tests.test_z::test_v[2]"),
     "added": (SECOND_COLLECTION_IS_LARGER, "run but not collected, or run twice: tests.test_z::test_v[3]"),
     "run-twice": (SELECTED_BY_BOTH_LANES, "1 run but not collected, or run twice"),
-    "bytes-that-are-no-text": ("import os\ndef test_f():\n    os.write(2, b'\\xff')\n    assert False\n", "1 failed"),
+    "exit-3-after-a-clean-report": ("import atexit, os\ndef test_f():\n    atexit.register(os._exit, 3)\n", "shard 2-of-2: exit 3"),
+    "exit-5-after-a-clean-report": ("import atexit, os\ndef test_f():\n    atexit.register(os._exit, 5)\n", "shard 2-of-2: exit 5"),
+    "bytes-that-are-no-text": (
+        "import atexit, os\ndef test_f():\n    atexit.register(os.write, 2, b'\\xff')\n    assert False\n", "1 failed"),
 }
+
+
 def _suite(tmp_path: Path, capfd, files: dict[str, str]) -> tuple[int, str, Path]:
     tests = tmp_path / "project" / "tests"
     tests.mkdir(parents=True)
@@ -66,9 +66,10 @@ def _suite(tmp_path: Path, capfd, files: dict[str, str]) -> tuple[int, str, Path
 
 
 def test_a_clean_suite_passes_and_its_merged_report_holds_every_test(tmp_path, capfd):
-    files = {"test_a.py": PASSING, "test_b.py": METHOD, "test_c.py": PASSING, "test_d.py": ONLY_ALONE}
+    files = {"test_a.py": PASSING, "test_b.py": WARNING + METHOD, "test_c.py": PASSING, "test_d.py": ONLY_ALONE}
     code, out, junit = _suite(tmp_path, capfd, files)
     assert code == 0 and "SUITE PASS collected 12, ran 12, skipped 0" in out
+    assert "s) 1 tests" in out[out.index("PASS shard alone"):]
     verdict = judge_junit(read_junit(junit))
     assert verdict.ok and verdict.detail.startswith("12 tests")
 
@@ -91,11 +92,21 @@ def test_an_empty_suite_fails(tmp_path, capfd):
     assert code == 1 and "SUITE FAIL pytest --collect-only exit 5" in out
 
 
-def test_tests_marked_alone_run_after_the_others_with_nothing_beside_them(tmp_path, capfd):
-    files = {f"test_{name}.py": OVERLAP.replace("NAME", name) for name in ("a", "b", "c")}
-    code, out, _ = _suite(tmp_path, capfd, files)
-    assert code == 0, out
-    assert "PASS shard alone" in out and "3 tests" in out[out.index("shard alone"):]
+def test_the_alone_shard_starts_only_after_every_other_shard_has_ended(tmp_path, capfd, monkeypatch):
+    events: list[str] = []
+    alone_started = threading.Event()
+
+    def record(root, work, shard):
+        events.append(f"start {shard.name}")
+        if shard.name == ALONE:
+            alone_started.set()
+        alone_started.wait(ALONE_HEAD_START_S)
+        events.append(f"end {shard.name}")
+        return ShardResult([], None)
+
+    monkeypatch.setattr(sharded_suite, "_run_shard", record)
+    _suite(tmp_path, capfd, {"test_a.py": PASSING})
+    assert events == ["start 1-of-1", "end 1-of-1", "start alone", "end alone"]
 
 
 def test_pytest_variables_of_the_caller_do_not_reach_the_shards(tmp_path, capfd, monkeypatch):
@@ -158,5 +169,5 @@ def test_every_test_that_runs_frama_c_runs_alone():
     listed = subprocess.run([*argv, "tests/test_examples_e2e.py", *(f"tests/{name}" for name in files)], cwd=REPO,
                             capture_output=True, text=True, check=True).stdout
     examples = {line.partition("[")[2].rstrip("]") for line in listed.splitlines() if "test_example_statuses[" in line}
-    assert examples == {spec.parent.name for spec in (REPO / "examples").glob("*/spec.yaml") if "wp" in load_spec(spec).gates}
+    assert examples == {spec.parent.name for spec in (REPO / "examples").glob("*/spec*.yaml") if "wp" in load_spec(spec).gates}
     assert examples and files and [name for name in files if f"tests/{name}::" not in listed] == []
