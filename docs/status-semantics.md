@@ -38,7 +38,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   提高界限需要新版本的已批准規格（修復代理不能改）。
 * **vacuous harness**：assume 互相矛盾或程式在呼叫後無法到達（`exit`、無窮迴圈、`abort`），
   所有 assert 都「成立」但沒有意義。Lean C 以 `-DLEANC_VACUITY_CHECK` 重跑，`LEANC_REACH` 探針
-  變成 `__CPROVER_assert(0, ...)`；探針「成立」= 不可達 = vacuous。
+  變成 `__CPROVER_assert(0, ...)`，並以一次 `cbmc --cover assertion` 求出每個探針是否有執行會到達；沒有 = 不可達 = vacuous。
+  求解器中途放棄（例如記憶體不足）而仍有探針未到達時為 `TOOL_ERROR`。
   每個可編輯原始檔與 harness 在有無 `-DLEANC_VACUITY_CHECK` 時的前處理結果，除探針展開外必須相同，
   否則為 `TOOL_ERROR`（vacuity 執行看到的會是另一個程式）。前處理在任何 CBMC 執行之前各做一次
   （`SOURCE_DATE_EPOCH` 為執行開始時讀取的一次時鐘值），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
