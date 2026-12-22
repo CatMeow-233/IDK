@@ -165,7 +165,7 @@ def counterexample_verdict(
         summary += f"; and {len(counterexamples) - MAX_LISTED_ITEMS} more"
     if unwind_text:
         summary += f". In addition, {unwind_text}"
-    also = [*model_gap_reasons(gate, findings.split), *unapplied_flags_reasons(gate)]
+    also = [*model_gap_reasons(gate, findings.split), *unapplied_flags_reasons(gate.details)]
     summary += "".join(f". In addition, {reason}" for reason in also)
     if tally.undecided:
         summary += f". {len(tally.undecided)} property(ies) could not be decided"
@@ -197,6 +197,6 @@ def model_gap_reasons(gate: CbmcGate, split: ViolationSplit) -> list[str]:
     return reasons + forced_include_reasons(gate.compile_options)
 
 
-def unapplied_flags_reasons(gate: CbmcGate) -> list[str]:
-    held = gate.details.get(UNAPPLIED_FLAGS.detail_key)
+def unapplied_flags_reasons(details: dict) -> list[str]:
+    held = details.get(UNAPPLIED_FLAGS.detail_key)
     return [held] if held else []

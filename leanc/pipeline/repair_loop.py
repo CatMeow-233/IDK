@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from leanc.backends.cbmc.findings import unapplied_flags_reasons
 from leanc.backends.counterexample import fingerprint
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
 from leanc.foundation.errors import LeanCError, PatchError, ProviderError
@@ -369,6 +370,10 @@ def proof_feedback(vr: VerificationResult) -> str:
     return PROOF_FEEDBACK_HEAD + PROOF_FEEDBACK_SEPARATOR.join(items) if items else ""
 
 
+def flag_refusals(vr: VerificationResult) -> list[str]:
+    return [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
+
+
 def _success_scope(vr: VerificationResult) -> str:
     return f" as VERIFIED_INDUCTIVE ({VERIFIED_INDUCTIVE_REASON})" if vr.status is Status.VERIFIED_INDUCTIVE else ""
 
@@ -527,7 +532,7 @@ class _RepairSession:
             rr.note = _accepted_note(vr)
         else:
             rr.reverted = True
-            rr.note = _reverted_note(rr, vr, regressions) + proof_feedback(vr)
+            rr.note = "; ".join([_reverted_note(rr, vr, regressions) + proof_feedback(vr), *flag_refusals(vr)])
         log.info("round %d: %s -> %s (%s)", number, rr.status_before, vr.status, rr.note)
 
     def outcome(self, ws: Workspace, write_back: bool) -> RepairOutcome:

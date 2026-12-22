@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from leanc import __version__
@@ -24,12 +25,12 @@ from leanc.pipeline.generation import (
     GenerationRejected,
     generate_sources,
 )
-from leanc.pipeline.repair_loop import proof_repairable, repair_loop
+from leanc.pipeline.repair_loop import flag_refusals, proof_repairable, repair_loop
 from leanc.specs.approval import check_approval
 from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
 
-FLAG_REMEDY = "no edit of the code changes that; remove the options in a new spec version and approve it"
+FLAG_REMEDY = "no candidate can be verified while this holds, and compile.flags change only in a new, approved spec version"
 
 
 def _record(command: str, run_id: str, status: Status, spec_path: Path, spec: Spec, root: Path, **fields) -> RunRecord:
@@ -99,9 +100,9 @@ def _needs_repair_provider(initial: VerificationResult) -> bool:
     return not is_success(initial.status) and (initial.status in REPAIRABLE or proof_repairable(initial))
 
 
-def _flags_allow_success(rec: RunRecord, spec: Spec, step: str) -> bool:
-    refusal = static_flag_refusal(spec)
-    if refusal is None:
+def _flags_allow_success(rec: RunRecord, spec: Spec, step: str, measured: Sequence[str] = ()) -> bool:
+    refusal = static_flag_refusal(spec) or "; ".join(measured)
+    if not refusal:
         return True
     rec.messages.append(f"{step} not attempted, no provider was called: {refusal}; {FLAG_REMEDY}")
     return False
@@ -112,7 +113,7 @@ def _repair_and_record(
 ) -> None:
     provider = None
     if _needs_repair_provider(initial):
-        if not _flags_allow_success(rec, spec, "repair"):
+        if not _flags_allow_success(rec, spec, "repair", flag_refusals(initial)):
             return
         try:
             provider = make_provider(args, root, run_dir)

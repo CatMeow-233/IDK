@@ -199,7 +199,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if tally.checked == 0 and not inconclusive:
         inconclusive.append(NOTHING_CHECKED)
     if inconclusive:
-        inconclusive += unapplied_flags_reasons(gate)
+        inconclusive += unapplied_flags_reasons(gate.details)
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive))
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0])
