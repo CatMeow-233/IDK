@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from leanc.backends.cbmc.argv import Mode, compile_translation
+from leanc.backends.cbmc.assumptions import scope_assumptions
+from leanc.backends.cbmc.bodiless import (
+    UNDECLARED_CONSEQUENCE,
+    bodiless_function,
+    is_modelled_bodiless,
+    no_body_property_function,
+    undeclared_function,
+)
+from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, platform_architecture
+from leanc.backends.cbmc.execution import (
+    STAGE,
+    TOOL,
+    CbmcRun,
+    ToolProblem,
+    cbmc_limits,
+    execute_cbmc,
+    tool_problem,
+)
+from leanc.backends.cbmc.implicit_int import ImplicitInt
+from leanc.backends.cbmc.output import program_version
+from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.counterexample.locations import location_from_cbmc
+from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
+from leanc.foundation.runner import Limits
+from leanc.foundation.status import Outcome, outcome_to_status
+from leanc.toolchain.context import BackendContext
+
+MAX_RECORDED_WARNINGS = 50
+
+
+@dataclass(frozen=True)
+class HeldProblemKind:
+    detail_key: str
+    consequence: str
+
+
+def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslation) -> dict[str, Any]:
+    verification = ctx.spec.verification
+    return {
+        "cbmc": ctx.tools.cbmc,
+        "cbmc_version": ctx.tools.cbmc_version,
+        "sandbox": ctx.sandbox.kind,
+        "argv": {},
+        "raw": {},
+        "checks": ctx.spec.effective_cbmc_checks(),
+        "unwind": verification.unwind,
+        "unwindset": dict(verification.unwindset),
+        "malloc_may_fail": verification.malloc_may_fail,
+        "object_bits": verification.object_bits,
+        "properties_total": 0,
+        "properties_passed": 0,
+        "properties_failed": 0,
+        "properties_unresolved": 0,
+        "properties_unmodelled": 0,
+        "unwind_failures": [],
+        "unmodelled_violations": [],
+        "bodiless_functions": {"modelled": [], "unmodelled": []},
+        "undeclared_functions": [],
+        "implicit_int": [],
+        "compile_flags": compile_options.details(),
+        "vacuity": {"status": "skipped", "probes": {}},
+        "coverage": None,
+        "cbmc_warnings": [],
+        "notes": [],
+        "assumptions": [],
+    }
+
+
+@dataclass
+class CbmcGate:
+    ctx: BackendContext
+    limits: Limits
+    compile_options: CompileFlagTranslation
+    details: dict[str, Any]
+    started: float
+    invocations: list[ToolInvocation] = field(default_factory=list)
+    diagnostics: list[Diagnostic] = field(default_factory=list)
+    failures: list[FailureReport] = field(default_factory=list)
+    platform: str | None = None
+    inputs: ProgramInputs | None = None
+    bodiless_functions: list[str] = field(default_factory=list)
+    undeclared_functions: list[str] = field(default_factory=list)
+    implicit_int: list[ImplicitInt] = field(default_factory=list)
+    gap_reasons: list[str] = field(default_factory=list)
+    held_problems: list[ToolProblem] = field(default_factory=list)
+
+    @classmethod
+    def start(cls, ctx: BackendContext) -> CbmcGate:
+        started = time.monotonic()
+        compile_options = compile_translation(ctx.spec)
+        gate = cls(
+            ctx=ctx,
+            limits=cbmc_limits(ctx),
+            compile_options=compile_options,
+            details=_initial_details(ctx, compile_options),
+            started=started,
+        )
+        if compile_options.dropped_defines:
+            gate.note(
+                f"compile define(s) {list(compile_options.dropped_defines)} not passed to CBMC: "
+                "NDEBUG would disable the harness's assert() checks"
+            )
+        return gate
+
+    def note(self, text: str) -> None:
+        self.details["notes"].append(text)
+
+    def unmodelled_functions(self) -> list[str]:
+        return [function for function in self.bodiless_functions if not is_modelled_bodiless(function)]
+
+    def finish(self, outcome: Outcome, summary: str) -> StageResult:
+        unapplied = self.compile_options.not_applied_on(platform_architecture(self.platform))
+        self.details["compile_flags"]["not_applied"] = unapplied
+        self.details["bodiless_functions"] = {
+            "modelled": [function for function in self.bodiless_functions if is_modelled_bodiless(function)],
+            "unmodelled": self.unmodelled_functions(),
+        }
+        self.details["undeclared_functions"] = list(self.undeclared_functions)
+        self.details["implicit_int"] = [item.detail() for item in self.implicit_int]
+        self.details["assumptions"] = scope_assumptions(
+            self.ctx,
+            version=self.details.get("cbmc_version"),
+            platform=self.platform,
+            vacuity=self.details.get("vacuity"),
+            bodiless=self.details["bodiless_functions"],
+            compile_options=self.compile_options,
+            unapplied_flags=unapplied,
+        )
+        return StageResult(
+            stage=STAGE,
+            outcome=outcome,
+            status=outcome_to_status(STAGE, outcome),
+            summary=summary,
+            diagnostics=self.diagnostics,
+            failures=self.failures,
+            invocations=self.invocations,
+            details=self.details,
+            duration_s=round(time.monotonic() - self.started, 3),
+        )
+
+    def fail_with(self, problem: ToolProblem, summary: str | None = None) -> StageResult:
+        return self.finish(problem.outcome, problem.summary if summary is None else summary)
+
+    def stopped(self, problem: ToolProblem) -> StageResult:
+        self.diagnostics.extend(problem.diagnostics)
+        return self.fail_with(problem)
+
+    def hold_problem(self, kind: HeldProblemKind, problem: ToolProblem) -> None:
+        self.held_problems.append(problem)
+        self.diagnostics.extend(problem.diagnostics)
+        self.details[kind.detail_key] = problem.summary
+        self.note(f"{kind.consequence}: {problem.summary}")
+
+    def execute(self, mode: Mode) -> CbmcRun:
+        if self.inputs is None:
+            raise ValueError("the CBMC translation units were not prepared")
+        run = execute_cbmc(self.ctx, mode, self.limits, self.inputs.for_mode(mode))
+        self.invocations.append(run.invocation)
+        self.details["argv"][mode] = run.argv
+        self.details["raw"][mode] = run.raw_ref
+        if not self.details.get("cbmc_version"):
+            self.details["cbmc_version"] = program_version(run.output.program)
+        self.platform = self.platform or run.output.platform
+        return run
+
+    def execute_checked(self, mode: Mode) -> tuple[CbmcRun, ToolProblem | None]:
+        run = self.execute(mode)
+        return run, tool_problem(run, self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
+
+    def record_no_body_properties(self, results: list[dict]) -> set[str]:
+        callers: set[str] = set()
+        for result in results:
+            function = no_body_property_function(result)
+            if function is None:
+                continue
+            if function not in self.bodiless_functions:
+                self.bodiless_functions.append(function)
+                self.diagnostics.append(_no_body_diagnostic(function, result))
+            location = result.get("sourceLocation")
+            if isinstance(location, dict) and isinstance(location.get("function"), str):
+                callers.add(location["function"])
+        return callers
+
+    def record_warnings(self, run: CbmcRun) -> None:
+        for warning in run.output.warnings:
+            text = str(warning.get("messageText", "")).strip()
+            if len(self.details["cbmc_warnings"]) < MAX_RECORDED_WARNINGS:
+                self.details["cbmc_warnings"].append(text)
+            function = bodiless_function(text)
+            if function is not None and function not in self.bodiless_functions:
+                self.bodiless_functions.append(function)
+                self.diagnostics.append(_no_body_diagnostic(function, warning))
+            undeclared = undeclared_function(text)
+            if undeclared is not None and undeclared not in self.undeclared_functions:
+                self.undeclared_functions.append(undeclared)
+                self.diagnostics.append(_undeclared_diagnostic(undeclared, warning))
+
+
+def _no_body_diagnostic(function: str, warning: dict) -> Diagnostic:
+    location = location_from_cbmc(warning.get("sourceLocation"))
+    if is_modelled_bodiless(function):
+        return Diagnostic(
+            tool=TOOL,
+            rule_id="no-body",
+            severity="note",
+            message=f"no body for function {function}: modelled by CBMC as a built-in or nondeterministic input",
+            location=location,
+        )
+    return Diagnostic(
+        tool=TOOL,
+        rule_id="no-body",
+        severity="warning",
+        message=(
+            f"no body for function {function}: CBMC does not model it (arbitrary return value, writes through its "
+            "pointer arguments dropped, its memory accesses unchecked); the CBMC result cannot be a verified verdict"
+        ),
+        location=location,
+    )
+
+
+def _undeclared_diagnostic(function: str, warning: dict) -> Diagnostic:
+    return Diagnostic(
+        tool=TOOL,
+        rule_id="undeclared-function",
+        severity="warning",
+        message=f"function {function} is not declared: " + UNDECLARED_CONSEQUENCE,
+        location=location_from_cbmc(warning.get("sourceLocation")),
+    )
