@@ -33,8 +33,7 @@ TOKEN_ROWS = (
                          "__builtin_return_address", "__builtin_extract_return_addr", "__builtin_stack_save",
                          "__builtin_stack_restore")),
     ("DANGEROUS_IMPORT", ("__asan_poison_memory_region", "__lsan_disable", "__ubsan_on_report", "__msan_unpoison",
-                          "__tsan_acquire", "__hwasan_init", "__dfsan_set_label", "__sanitizer_set_report_path",
-                          "pthread_create", "thrd_create")),
+                          "__tsan_acquire", "__hwasan_init", "__dfsan_set_label", "__sanitizer_set_report_path")),
     ("PRAGMA", ("__pragma",)),
     ("UNBOUNDED_STACK", ("alloca", "_alloca", "__builtin_alloca", "__builtin_alloca_with_align")),
 )
@@ -50,7 +49,9 @@ DANGEROUS_ROWS = (
     "syscall", "ptrace", "socket", "socketpair", "connect", "bind", "listen", "accept", "accept4", "sendto", "recvfrom",
     "prctl", "setrlimit", "mprotect",
 )
-LIBRARY_NAME_ROWS = (("TERMINATION", TERMINATION_ROWS), ("DANGEROUS_IMPORT", DANGEROUS_ROWS))
+LIBRARY_NAME_ROWS = (
+    ("TERMINATION", TERMINATION_ROWS), ("DANGEROUS_IMPORT", (*DANGEROUS_ROWS, "pthread_create", "thrd_create")),
+)
 PREDEFINED_MACRO_ROWS = (
     "__clang__", "__clang_major__", "__GNUC__", "__GNUC_MINOR__", "__OPTIMIZE__", "__OPTIMIZE_SIZE__", "__llvm__",
     "__TIME__", "__DATE__", "__TIMESTAMP__", "__COUNTER__", "__INCLUDE_LEVEL__", "__FILE__", "__BASE_FILE__",
