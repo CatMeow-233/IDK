@@ -220,13 +220,21 @@ class FramaCRun:
                 f"inconsistent WP output: the JSON report lists {len(tally.entries)} goal(s) (+{discharged} "
                 f"discharged without a prover) but the console reports {console.total}; no verdict",
             )
-        if console.smoke is not None and console.smoke != (tally.smoke_reported_passed, tally.smoke_total):
+        if not self._smoke_counts_agree():
             return Verdict(
                 Outcome.ERROR,
                 f"inconsistent WP output: smoke tests {console.smoke[0]}/{console.smoke[1]} on the "
                 f"console vs {tally.smoke_reported_passed}/{tally.smoke_total} in the JSON report; no verdict",
             )
         return self._prover_failure()
+
+    def _smoke_counts_agree(self) -> bool:
+        if self.console.smoke is None:
+            return True
+        passed, total = self.console.smoke
+        not_passed = self.tally.smoke_total - self.tally.smoke_reported_passed
+        counted_per_refuting_prover = not_passed <= total - passed <= not_passed * len(self.provers)
+        return passed == self.tally.smoke_reported_passed and counted_per_refuting_prover
 
     def _prover_failure(self) -> Verdict | None:
         failed = self.judged_prover_failures()
