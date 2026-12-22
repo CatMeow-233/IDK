@@ -6,6 +6,7 @@ from clang_driver_support import cc1_args, minimal_source
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.compile_flags import FORCED_INCLUDE_GAP, translate_compile_options
+from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.foundation.status import Outcome
 from leanc.specs.compile_options import is_forced_include_option
 from leanc.specs.model import CompileConfig
@@ -65,6 +66,8 @@ def test_forced_include_makes_the_cbmc_gate_inconclusive(tmp_path, needs_cbmc, e
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     assert entry in res.summary and FORCED_INCLUDE_GAP in res.summary
     assert res.details["compile_flags"]["forced_includes"] == [entry]
+    refusal = static_flag_refusal(ctx.spec)
+    assert entry in refusal and FORCED_INCLUDE_GAP in refusal and res.summary.count(entry) == 1
 
 
 def test_without_forced_include_the_same_project_passes(tmp_path, needs_cbmc):

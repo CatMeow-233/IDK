@@ -5,8 +5,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from leanc.backends.cbmc.argv import compile_translation
-from leanc.backends.cbmc.compile_flags import forced_include_reasons
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
@@ -185,14 +183,9 @@ class _Gate:
         return None
 
     def verdict(self) -> StageResult:
-        forced = forced_include_reasons(compile_translation(self.ctx.spec))
-        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, reason) for reason in forced]
         if self.findings:
-            return self.inconclusive()
+            return self.finish(Outcome.INCONCLUSIVE, INCONCLUSIVE_HEAD + findings_summary(self.findings))
         return self.finish(Outcome.PASS, self.pass_summary())
-
-    def inconclusive(self) -> StageResult:
-        return self.finish(Outcome.INCONCLUSIVE, INCONCLUSIVE_HEAD + findings_summary(self.findings))
 
     def pass_summary(self) -> str:
         inductive = self.ctx.spec.inductive
@@ -236,7 +229,7 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     if refusal is not None:
         gate.absorb_build(gate.build)
         gate.findings.append(Finding(Reason.GATE_INCONCLUSIVE, refusal))
-        return gate.inconclusive()
+        return gate.verdict()
     build = build_inductive(ctx)
     gate.absorb_build(build)
     if build.problem is not None:

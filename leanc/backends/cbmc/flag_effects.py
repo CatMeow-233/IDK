@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from itertools import zip_longest
 
 from leanc.backends.cbmc.argv import compile_translation
-from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, flags_without, normalize_host_architecture
+from leanc.backends.cbmc.compile_flags import (
+    CompileFlagTranslation,
+    flags_without,
+    forced_include_reasons,
+    normalize_host_architecture,
+)
 from leanc.backends.cbmc.execution import STAGE, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.clang import define_args
@@ -24,7 +29,6 @@ from leanc.toolchain.context import BackendContext
 __all__ = ["FRONT_END_ARGS", "static_flag_refusal", "unapplied_flags", "unapplied_flags_problem"]
 
 CLANG_TOOL = "clang"
-CBMC_GATE = "cbmc"
 FREESTANDING = "-ffreestanding"
 NO_BUILTIN = "-fno-builtin"
 PREPROCESS_ARGS = ("-E", "-w")
@@ -40,7 +44,7 @@ FRONT_END_ARGS = (
     "-o",
     "-",
 )
-REQUIRED_FEATURE = "+sse2"
+OUTPUT_HEADS = ('# 1 "', "; ModuleID = ")
 FUSED_FEATURES = frozenset({"+fma", "+fma4"})
 _TARGET_ATTRIBUTE_RE = re.compile(r' "(?:target-cpu|target-features|tune-cpu)"="[^"]*"')
 _TARGET_FEATURES_RE = re.compile(r'"target-features"="([^"]*)"')
@@ -65,7 +69,8 @@ OTHER_PROGRAM = (
 )
 FUSED_OPERATIONS = (
     "compile.flags {flags}, which CBMC is not given, let clang fuse multiplications and additions of {source} into fma "
-    "instructions, which round once where CBMC rounds twice (no verified verdict); add -ffp-contract=off to keep both roundings"
+    "instructions, which round once where CBMC rounds twice (no verified verdict); add -ffp-contract=off, and no pragma that "
+    "allows contraction, to keep both roundings"
 )
 NOT_COMPARED = (
     "compile.flags {flags} are not given to CBMC, and their effect on {source} could not be measured (no verified "
@@ -83,9 +88,11 @@ def _unknown_effect(flags: Sequence[str]) -> str | None:
 
 
 def static_flag_refusal(spec: Spec) -> str | None:
-    if CBMC_GATE not in spec.gates:
+    if STAGE not in spec.gates:
         return None
-    return _unknown_effect(unapplied_flags(compile_translation(spec), normalize_host_architecture()))
+    translation = compile_translation(spec)
+    unknown = _unknown_effect(unapplied_flags(translation, normalize_host_architecture()))
+    return "; ".join(filter(None, [*forced_include_reasons(translation), unknown])) or None
 
 
 def _project_lines(ctx: BackendContext, preprocessed: str) -> list[tuple[Origin, str]]:
@@ -141,7 +148,10 @@ class _Unit:
         what = " ".join((CLANG_TOOL, tool_args[0], self.source, *(("without", *left_out) if left_out else ())))
         proc = self.ctx.run(argv, limits=self.limits, cwd=snapshot_cwd(self.ctx), env_extra=pinned_build_time(self.ctx))
         self.invocations.append(proc.to_invocation(CLANG_TOOL, self.ctx.run_dir, self.ctx.log_name(STAGE, what)))
-        return auxiliary_run_problem(what, proc, self.limits) or proc.stdout
+        problem = auxiliary_run_problem(what, proc, self.limits)
+        if problem is None and not proc.stdout.startswith(OUTPUT_HEADS):
+            return ToolProblem(Outcome.ERROR, f"{what} printed neither a preprocessed unit nor an LLVM module")
+        return problem or proc.stdout
 
     def with_and_without(
         self, dropped: tuple[str, ...], tool_args: tuple[str, ...], left_out: tuple[str, ...] = ()
@@ -166,12 +176,10 @@ def _program_problem(unit: _Unit, measured: tuple[str, ...]) -> ToolProblem | No
     if isinstance(outputs, ToolProblem):
         return outputs
     built, plain = outputs
-    features = [set(listed.split(",")) for listed in _TARGET_FEATURES_RE.findall(built)]
-    if _TARGET_ATTRIBUTE_RE.sub("", built) != _TARGET_ATTRIBUTE_RE.sub("", plain) or any(
-        REQUIRED_FEATURE not in enabled for enabled in features
-    ):
+    if _TARGET_ATTRIBUTE_RE.sub("", built) != _TARGET_ATTRIBUTE_RE.sub("", plain):
         return _no_pass(OTHER_PROGRAM.format(flags=", ".join(measured), source=unit.source))
-    if any(FUSED_FEATURES & enabled for enabled in features) and _FUSIBLE_OPERATION_RE.search(built):
+    fused = any(FUSED_FEATURES & set(listed.split(",")) for listed in _TARGET_FEATURES_RE.findall(built))
+    if fused and _FUSIBLE_OPERATION_RE.search(built):
         return _no_pass(FUSED_OPERATIONS.format(flags=", ".join(measured), source=unit.source))
     return None
 

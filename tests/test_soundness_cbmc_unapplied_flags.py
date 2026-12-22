@@ -22,6 +22,7 @@ HARNESS_HEAD = (
 HARNESS_TAIL = '    LEANC_REACH("called");\n    return 0;\n}\n'
 SLOW_COMPILER = '#!/bin/sh\nsleep 1.1\nexec "{real}" "$@"\n'
 STALLED_COMPILER = "#!/bin/sh\nexec sleep 60\n"
+SILENT_COMPILER = "#!/bin/sh\nexit 0\n"
 
 
 @dataclass(frozen=True)
@@ -242,6 +243,13 @@ def test_a_request_for_intermediate_files_writes_none_into_the_snapshot(tmp_path
 def test_the_clock_does_not_move_between_the_compared_outputs(tmp_path, needs_clang, flag):
     problem = _problem(_with_compiler(TIMED_CLAMP.context(tmp_path, [flag]), SLOW_COMPILER))
     assert problem is None, problem.summary
+
+
+@pytest.mark.parametrize("flag", ["-O2", "-mavx2"])
+def test_a_compiler_that_prints_nothing_compares_nothing(tmp_path, needs_clang, flag):
+    problem = _problem(_with_compiler(CLAMP.context(tmp_path, [flag]), SILENT_COMPILER))
+    assert problem is not None and problem.outcome is Outcome.INCONCLUSIVE
+    assert f"{flag} are not given to CBMC, and their effect on src/w.c could not be measured" in problem.summary
 
 
 def test_a_comparison_that_times_out_is_a_timeout(tmp_path, needs_clang):
