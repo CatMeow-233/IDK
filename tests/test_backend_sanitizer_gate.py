@@ -387,6 +387,23 @@ def test_sandboxed_test_cannot_touch_other_run_files(tmp_path, needs_clang, need
     assert not os.path.exists(raw_target)
 
 
+def test_the_check_that_failed_is_quoted_in_the_explanation(tmp_path, needs_clang, needs_bwrap):
+    driver = textwrap.dedent(
+        """\
+        #include <stdio.h>
+        #include "f.h"
+        int main(void)
+        {
+            if (f(10) != 41) { fputs("FAILED: f(10) == 41\\n", stderr); return 1; }
+            return 0;
+        }
+        """
+    )
+    _, res = run_gate(tmp_path, GOOD_SRC, [{"name": "ten"}], driver=driver)
+    (failure,) = res.failures
+    assert failure.property_id == "exit-code" and failure.explanation.endswith(": FAILED: f(10) == 41")
+
+
 def test_output_flood_is_truncated_and_fails(tmp_path, needs_clang, needs_bwrap):
     driver = textwrap.dedent(
         """\
