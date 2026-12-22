@@ -11,7 +11,7 @@ from cbmc_support import make_cbmc_project
 from leanc.backends.cbmc import program_inputs, run_cbmc
 from leanc.backends.cbmc.harness_definitions import HARNESS_DEFINITION_RULE_ID
 from leanc.backends.cbmc.preprocess import CPROVER_PRAGMA_IN_TEXT, PREPROCESS_FLAG, cprover_pragma_origins, without_banner
-from leanc.backends.cbmc.program_inputs import EDITABLE_DEPENDENCE_RULE_ID, CPROVER_PRAGMA_RULE_ID, WITH_DEFINE
+from leanc.backends.cbmc.program_inputs import CPROVER_PRAGMA_RULE_ID, WITH_DEFINE
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE_ID
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.preprocessor import Origin
@@ -136,15 +136,11 @@ def _cbmc_text(tmp_path: Path, source: str) -> str:
 
 def _project(tmp_path: Path, *, src: str = "window_tally_overflow", header_tail: str = "") -> BackendContext:
     ctx = make_cbmc_project(tmp_path, src=src, harness="window_tally_harness", function="window_tally", header="window_tally")
-    shipped = (ctx.snapshot_dir / HEADER).read_text()
+    header = ctx.snapshot_dir / HEADER
+    shipped = header.read_text()
     assert shipped.endswith(GUARD_END)
-    _rewrite(ctx, HEADER, shipped[: -len(GUARD_END)] + header_tail + GUARD_END)
+    header.write_bytes((shipped[: -len(GUARD_END)] + header_tail + GUARD_END).encode())
     return ctx
-
-
-def _rewrite(ctx: BackendContext, rel: str, text: str) -> None:
-    for root in (ctx.snapshot_dir, ctx.approved_dir):
-        (root / rel).write_bytes(text.encode())
 
 
 def _first_tail_line(ctx: BackendContext, header_tail: str) -> int:
@@ -153,9 +149,10 @@ def _first_tail_line(ctx: BackendContext, header_tail: str) -> int:
 
 
 def _harness_with(ctx: BackendContext, text: str) -> None:
-    shipped = (ctx.snapshot_dir / HARNESS).read_text()
+    harness = ctx.snapshot_dir / HARNESS
+    shipped = harness.read_text()
     assert shipped.count(HARNESS_LAST_INCLUDE) == 1
-    _rewrite(ctx, HARNESS, shipped.replace(HARNESS_LAST_INCLUDE, HARNESS_LAST_INCLUDE + text))
+    harness.write_text(shipped.replace(HARNESS_LAST_INCLUDE, HARNESS_LAST_INCLUDE + text))
 
 
 def _rule_off(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -319,11 +316,10 @@ def test_a_harness_that_holds_the_pragma_and_enters_the_editable_source_is_refus
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
-def test_without_the_rule_only_the_dependence_rule_refuses_a_harness_copy_that_hides_the_overflow(tmp_path, monkeypatch):
+def test_without_the_rule_the_harness_copy_of_the_editable_source_hides_the_overflow(tmp_path, monkeypatch):
     _rule_off(monkeypatch)
     result = run_cbmc(_harness_including_the_source(tmp_path, PLAIN_PRAGMAS + INCLUDE_BY_DIRECTORY))
-    assert result.outcome is Outcome.ERROR and result.failures == [], result.summary
-    assert {d.rule_id for d in result.diagnostics} == {EDITABLE_DEPENDENCE_RULE_ID}
+    assert result.outcome is Outcome.PASS, result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")

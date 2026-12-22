@@ -44,11 +44,11 @@ def test_build_command_order(tmp_path, needs_clang):
     spec = make_spec([{"name": "ok"}])
     spec.compile.defines = ["FOO=1"]
     ctx = make_context(spec, root, root / ".leanc" / "runs" / "r1")
-    argv = build_command(ctx, Path("/x/test_bin"), sanitizer_plan(spec.tests.sanitizers), Path("/x/driver.o"))
+    argv = build_command(ctx, Path("/x/test_bin"), sanitizer_plan(spec.tests.sanitizers))
     assert argv[1:5] == ["-std=c17", "-g", "-O1", "-fno-omit-frame-pointer"]
     i = argv.index
     assert i("-Wall") < i("-fsanitize=address,undefined") < i("-DFOO=1") < i("-Iinclude") < i("src/f.c")
-    assert argv[-4:] == ["src/f.c", "/x/driver.o", "-o", "/x/test_bin"]
+    assert argv[-4:] == ["src/f.c", "tests/driver.c", "-o", "/x/test_bin"]
 
 
 def test_symbolizer_is_under_usr():

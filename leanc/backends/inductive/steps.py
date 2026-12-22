@@ -53,12 +53,6 @@ class ToolSteps:
 
     def run(self, tool: str, label: str, argv: list[str], env_extra: dict[str, str] | None = None) -> StepRun:
         proc = self.ctx.run(argv, limits=self.limits, cwd=self.cwd, mounts=self.mounts, env_extra=env_extra)
-        return self.recorded(tool, label, argv, proc)
-
-    def run_approved(self, tool: str, label: str, argv: list[str], env_extra: dict[str, str] | None = None) -> StepRun:
-        return self.recorded(tool, label, argv, self.ctx.run_approved(argv, limits=self.limits, env_extra=env_extra))
-
-    def recorded(self, tool: str, label: str, argv: list[str], proc: ProcResult) -> StepRun:
         self.argv[label] = list(argv)
         self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, self.ctx.log_name(STAGE, label)))
         return StepRun(label, proc)

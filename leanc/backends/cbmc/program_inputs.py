@@ -5,7 +5,6 @@ import posixpath
 from dataclasses import dataclass
 from pathlib import Path
 
-from leanc.backends.approved_view import text_dependence
 from leanc.backends.cbmc.argv import Mode, compile_translation
 from leanc.backends.cbmc.entered_files import Verifier, compare_includes, entered_files_summary, include_trace_argv, read_include_list
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
@@ -26,11 +25,9 @@ from leanc.toolchain.context import BackendContext
 __all__ = [
     "BUILD_SUBDIR",
     "CPROVER_PRAGMA_RULE_ID",
-    "EDITABLE_DEPENDENCE_RULE_ID",
     "PREPROCESSED_SUFFIX",
     "VERIFY_DIR",
     "ProgramInputs",
-    "approved_harness_problem",
     "checked_unit_path",
     "cprover_declaration_problem",
     "prepare_inputs",
@@ -51,8 +48,6 @@ CPROVER_DECLARATION_RULE_ID = "cprover-declaration"
 MAX_LISTED_DECLARATIONS = 5
 CLANG_TOOL = "clang"
 ENTERED_FILES_RULE_ID = "entered-files"
-EDITABLE_DEPENDENCE_RULE_ID = "editable-dependence"
-APPROVED_LOG = "preprocess approved files only"
 CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
@@ -278,25 +273,6 @@ def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[
     if isinstance(unit, ToolProblem):
         return unit
     return _write(Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR, unit.target, unit.verify)
-
-
-def approved_harness_problem(
-    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
-) -> ToolProblem | None:
-    harness = ctx.spec.verification.harness
-    proc = ctx.run_approved(preprocess_argv(ctx, harness, vacuity=False), limits=limits, env_extra=pinned_build_time(ctx))
-    invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, f"{APPROVED_LOG} {harness}")))
-    problem = auxiliary_run_problem(f"{_what(harness, False)} without the editable files", proc, limits)
-    if problem is not None:
-        return problem
-    checked = Path(inputs.verify[-1]).read_bytes().decode("utf-8")
-    what = f"the text of the harness {harness}"
-    dependence = text_dependence(ctx, what, checked, without_banner(proc.stdout), proc.stderr)
-    return None if dependence is None else ToolProblem(Outcome.ERROR, dependence, [_dependence_diagnostic(harness, dependence)])
-
-
-def _dependence_diagnostic(harness: str, dependence: str) -> Diagnostic:
-    return Diagnostic(tool=TOOL, rule_id=EDITABLE_DEPENDENCE_RULE_ID, severity="error", message=dependence, location=Location(file=harness))
 
 
 def _declaration_problem(declared: list[str]) -> ToolProblem:

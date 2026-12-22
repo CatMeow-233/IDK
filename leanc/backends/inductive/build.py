@@ -96,7 +96,6 @@ class InductiveBuild:
     claimed_calls: tuple[CallSite, ...] = ()
     entries: tuple[FunctionEntry, ...] = ()
     harness_assumptions: tuple[str, ...] = ()
-    harness_unit: str = ""
     returns: Mapping[str, ReturnKind] = field(default_factory=dict)
     function_probes: tuple[str, ...] = ()
     loop_probes: tuple[str, ...] = ()
@@ -241,7 +240,6 @@ class _Builder:
             if layout.problems:
                 return tool_error(f"the inductive harness {harness} ({mode.value} build) breaks the harness rules", layout.problems)
             self.layouts[mode] = layout
-        self.result.harness_unit = self.harness[BuildMode.VERIFY].text
         self.result.claimed_calls = self.layouts[BuildMode.VERIFY].calls
         self.result.reach_sites = reach_sites(self.harness[BuildMode.VACUITY].text)
         self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY])

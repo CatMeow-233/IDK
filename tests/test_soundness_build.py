@@ -12,7 +12,6 @@ from leanc.backends.sanitizer.build import (
     BUILD_FIDELITY_FLAGS,
     build_command,
 )
-from leanc.backends.sanitizer.driver_object import DriverObject
 from leanc.backends.sanitizer.ownership_build import build_steps
 from leanc.foundation.status import Outcome
 from leanc.specs.model import Language, LeanVectors
@@ -199,12 +198,7 @@ def _vector_argv(ctx, tmp_path: Path) -> list[str]:
     )
     check.cc = compiler(ctx)
     check.plan = sanitizer_plan(ctx.spec.tests.sanitizers)
-    check.driver_object = _driver_object(ctx, tmp_path, VECTOR_DRIVER)
     return check._build_argv()
-
-
-def _driver_object(ctx, tmp_path: Path, rel: str) -> DriverObject:
-    return DriverObject(ctx, compiler(ctx), rel, tmp_path / "driver", "test", [])
 
 
 def test_fidelity_flags_are_the_required_tuple():
@@ -213,9 +207,8 @@ def test_fidelity_flags_are_the_required_tuple():
 
 def test_sanitizer_build_puts_fidelity_flags_after_spec_flags(tmp_path, needs_clang):
     ctx = _context(tmp_path, flags=SPEC_FLAGS)
-    argv = build_command(ctx, Path("/x/test_bin"), sanitizer_plan(ctx.spec.tests.sanitizers), Path("/x/driver.o"))
+    argv = build_command(ctx, Path("/x/test_bin"), sanitizer_plan(ctx.spec.tests.sanitizers))
     _assert_fidelity_after_spec_flags(argv)
-    _assert_fidelity_after_spec_flags(_driver_object(ctx, tmp_path, ctx.spec.tests.driver).argv)
     assert _without_fidelity(argv)[1:7] == ["-std=c17", *BASE_FLAGS, *SPEC_FLAGS]
 
 
@@ -232,9 +225,8 @@ def test_vector_driver_build_shares_the_sanitizer_build_argv(tmp_path, needs_cla
     vector_argv = _vector_argv(ctx, tmp_path)
     _assert_fidelity_after_spec_flags(vector_argv)
     binary = Path(vector_argv[-1])
-    vector_driver, test_driver = (_driver_object(ctx, tmp_path, rel) for rel in (VECTOR_DRIVER, ctx.spec.tests.driver))
-    assert vector_argv == build_command(ctx, binary, sanitizer_plan(ctx.spec.tests.sanitizers), test_driver.path)
-    assert vector_driver.argv == [VECTOR_DRIVER if arg == ctx.spec.tests.driver else arg for arg in test_driver.argv]
+    test_argv = build_command(ctx, binary, sanitizer_plan(ctx.spec.tests.sanitizers))
+    assert vector_argv == [VECTOR_DRIVER if arg == ctx.spec.tests.driver else arg for arg in test_argv]
 
 
 def test_one_constant_governs_every_instrumented_build(tmp_path, needs_clang, monkeypatch):
@@ -242,8 +234,7 @@ def test_one_constant_governs_every_instrumented_build(tmp_path, needs_clang, mo
     monkeypatch.setattr(build, "BUILD_FIDELITY_FLAGS", ())
     steps = _trace_steps(ctx, tmp_path)
     argvs = [
-        build_command(ctx, Path("/x/test_bin"), sanitizer_plan(ctx.spec.tests.sanitizers), Path("/x/driver.o")),
-        _driver_object(ctx, tmp_path, ctx.spec.tests.driver).argv,
+        build_command(ctx, Path("/x/test_bin"), sanitizer_plan(ctx.spec.tests.sanitizers)),
         steps["compile src/f.c"],
         steps["compile tests/driver.c"],
         _vector_argv(ctx, tmp_path),

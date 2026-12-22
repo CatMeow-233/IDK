@@ -8,7 +8,6 @@ __all__ = [
     "CODE_TYPE_ID",
     "CPROVER_PREFIX",
     "CPROVER_DECLARATION_RULE",
-    "LOCAL_SCOPE_SEPARATOR",
     "SHOW_SYMBOL_TABLE",
     "SOURCE_LOCATION_KEY",
     "Symbol",
@@ -53,16 +52,11 @@ class Symbol:
     type_id: str
     return_type_id: str | None
     type_node: Any = field(default=None, compare=False, hash=False, repr=False)
-    value_node: Any = field(default=None, compare=False, hash=False, repr=False)
     value_symbols: frozenset[str] = frozenset()
 
     @property
     def is_global_name(self) -> bool:
         return LOCAL_SCOPE_SEPARATOR not in self.name
-
-    @property
-    def has_external_name(self) -> bool:
-        return self.is_global_name and not self.file_local and not self.is_type
 
     @property
     def defines(self) -> bool:
@@ -134,7 +128,6 @@ def _symbol(name: str, entry: Any) -> Symbol | None:
         type_id=_id(symbol_type) or "",
         return_type_id=_id(return_type) if return_type is not None else None,
         type_node=symbol_type,
-        value_node=entry.get("value"),
         value_symbols=_referenced_symbols(entry.get("value")),
     )
 

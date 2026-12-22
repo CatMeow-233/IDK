@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -43,16 +42,9 @@ DECLARATION_KINDS = frozenset({FUNCTION_DECL, VAR_DECL})
 REFERENCE_KIND = "DeclRefExpr"
 ASM_LABEL_KIND = "AsmLabelAttr"
 STATIC_STORAGE = "static"
-EXTERN_STORAGE = "extern"
-ID_KEY = "id"
-INLINE_KEY = "inline"
-BODY_KIND = "CompoundStmt"
-TYPE_KEY = "type"
-QUALIFIED_TYPE_KEYS = ("desugaredQualType", "qualType")
 CALL_OPEN = b"("
 HORIZONTAL_SPACE = b" \t"
 NAME_ENCODING = "utf-8"
-CONSTANT_OBJECT_TYPE_RE = re.compile(r"const [^*()]*$|.*\*const(\[[0-9]*\])*$")
 
 
 class ClangAstError(ValueError):
@@ -91,7 +83,6 @@ class UnitAstFacts:
     references: Mapping[str, tuple[Reference, ...]]
     editable_declared: frozenset[str] = frozenset()
     protected_declared_in: Mapping[str, str] = field(default_factory=dict)
-    inline_file_local_use: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -111,7 +102,6 @@ class _Located:
 @dataclass
 class _Scope:
     origin: CodeOrigin = CodeOrigin.OTHER
-    protected_body_of: str | None = None
 
 
 @dataclass
@@ -122,25 +112,6 @@ class _Collected:
     references: dict[str, list[Reference]] = field(default_factory=dict)
     editable_declared: set[str] = field(default_factory=set)
     protected_declared_in: dict[str, str] = field(default_factory=dict)
-    protected_inline: set[str] = field(default_factory=set)
-    protected_uses: dict[str, set[str]] = field(default_factory=dict)
-    file_local: set[str] = field(default_factory=set)
-    editable_file_scope: set[str] = field(default_factory=set)
-    writable: set[str] = field(default_factory=set)
-
-    def inline_file_local_use(self) -> dict[str, str]:
-        own_copies = self.file_local & (self.editable_file_scope | self.writable)
-        found: dict[str, str] = {}
-        for name in self.protected_inline - self.file_local:
-            pending, seen = [name], {name}
-            while pending:
-                used = self.protected_uses.get(pending.pop(), set()) & self.file_local
-                if used & own_copies:
-                    found[name] = min(used & own_copies)
-                    break
-                pending.extend(used - seen)
-                seen |= used
-        return found
 
 
 def _object(value: Any, what: str) -> dict:
@@ -207,7 +178,6 @@ class _FactsWalker:
         self.cursor = _Cursor()
         self.collected = _Collected()
         self.roles: dict[str, FileRole] = {}
-        self.block_objects: set[Any] = set()
 
     def role(self, position: _Position | None) -> FileRole | None:
         if position is None:
@@ -271,34 +241,10 @@ class _FactsWalker:
         if node.get(KIND_KEY) in DECLARATION_KINDS:
             self.note_editable_declaration(node, located)
         if not top_level or scope is None:
-            if node.get(KIND_KEY) == VAR_DECL and node.get(STORAGE_CLASS_KEY) != EXTERN_STORAGE:
-                self.note_block_object(node, scope)
             return
         scope.origin = self.scope_origin(located)
         if node.get(KIND_KEY) in DECLARATION_KINDS:
-            self.note_file_scope(node, scope)
             self.top_level_declaration(node, located)
-
-    def note_block_object(self, node: dict, scope: _Scope | None) -> None:
-        self.block_objects.add(node.get(ID_KEY))
-        keeps_state = node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE and not _constant_object(node)
-        if keeps_state and scope is not None and scope.protected_body_of is not None:
-            self.collected.writable.add(scope.protected_body_of)
-
-    def note_file_scope(self, node: dict, scope: _Scope) -> None:
-        name = _text(node, NAME_KEY)
-        if not name:
-            return
-        if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE:
-            self.collected.file_local.add(name)
-        if scope.origin is CodeOrigin.OTHER:
-            self.collected.editable_file_scope.add(name)
-        if node.get(KIND_KEY) == VAR_DECL and not _constant_object(node):
-            self.collected.writable.add(name)
-        if scope.origin is CodeOrigin.PROTECTED_HEADER and _has_child(node, BODY_KIND):
-            scope.protected_body_of = name
-            if node.get(INLINE_KEY) is True:
-                self.collected.protected_inline.add(name)
 
     def note_editable_declaration(self, node: dict, located: _Located) -> None:
         name = _text(node, NAME_KEY)
@@ -324,7 +270,7 @@ class _FactsWalker:
         if spelled is not FileRole.PROTECTED or expanded is not FileRole.PROTECTED:
             return
         self.check_token(located.spelling, name)
-        if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_child(node, ASM_LABEL_KIND):
+        if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_asm_label(node):
             self.collected.protected_declared.add(name)
             self.collected.protected_declared_in.setdefault(name, located.spelling.file)
 
@@ -347,8 +293,6 @@ class _FactsWalker:
         if not name:
             raise ClangAstError("a reference to a function or variable has no name")
         self.collected.references.setdefault(name, []).append(self.classify_reference(name, kind, begin, scope))
-        if scope is not None and scope.protected_body_of is not None and target.get(ID_KEY, name) not in self.block_objects:
-            self.collected.protected_uses.setdefault(scope.protected_body_of, set()).add(name)
 
     def classify_reference(self, name: str, kind: str, begin: _Located, scope: _Scope | None) -> Reference:
         enclosing = scope.origin if scope is not None else CodeOrigin.OTHER
@@ -380,15 +324,9 @@ class _Deferred:
     top_level: bool
 
 
-def _has_child(node: dict, kind: str) -> bool:
+def _has_asm_label(node: dict) -> bool:
     inner = node.get(INNER_KEY, [])
-    return isinstance(inner, list) and any(isinstance(item, dict) and item.get(KIND_KEY) == kind for item in inner)
-
-
-def _constant_object(node: dict) -> bool:
-    qualified = _object(node.get(TYPE_KEY, {}), "a type")
-    spelled = next((qualified[key] for key in QUALIFIED_TYPE_KEYS if key in qualified), "")
-    return bool(CONSTANT_OBJECT_TYPE_RE.match(spelled))
+    return isinstance(inner, list) and any(isinstance(item, dict) and item.get(KIND_KEY) == ASM_LABEL_KIND for item in inner)
 
 
 def _top_level(root: Any) -> list:
@@ -422,7 +360,6 @@ def unit_ast_facts(
         references={name: tuple(found) for name, found in collected.references.items()},
         editable_declared=frozenset(collected.editable_declared),
         protected_declared_in=dict(collected.protected_declared_in),
-        inline_file_local_use=collected.inline_file_local_use(),
     )
 
 

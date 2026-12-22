@@ -261,14 +261,6 @@ def test_driver_must_report_vector_count(clamp_project):
     assert res.outcome is Outcome.ERROR and "LEANC-VECTORS-CHECKED" in res.summary
 
 
-def test_a_vector_driver_that_reads_editable_code_never_passes(clamp_project, needs_bwrap):
-    drv = clamp_project / "tests" / "clamp_vectors.c"
-    drv.write_text('__asm__(".section .rodata\\n.incbin \\"src/clamp.c\\"\\n.previous");\n' + drv.read_text())
-    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
-    assert res.outcome is Outcome.ERROR and res.details["vectors"]["status"] == "error", res.summary
-    assert "the object of the driver tests/clamp_vectors.c is another one" in res.details["vectors"]["summary"]
-
-
 def _approve_and_verify(root: Path, capsys) -> dict:
     from leanc.cli import main
 
