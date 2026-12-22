@@ -4,8 +4,16 @@ import json
 from pathlib import Path
 
 import pytest
-from workspace_drift_support import ScriptedVerify, append_bytes, approved_spec, no_edit, run_json
+from workspace_drift_support import (
+    ScriptedVerify,
+    append_bytes,
+    approved_spec,
+    move_behind_a_symlink,
+    no_edit,
+    run_json,
+)
 
+from leanc.cli import main
 from leanc.foundation.status import Status
 from leanc.foundation.workspace import Workspace
 from leanc.pipeline import controller
@@ -109,6 +117,42 @@ def test_a_file_the_user_creates_during_the_repair_is_never_overwritten(capsys, 
     exit_status, data = run_json(capsys, "repair", approved_spec(project), *MOCK_REPAIR)
     assert exit_status == 20 and data["changed_during_run"] == [OTHER_FILE]
     assert (project / OTHER_FILE).read_bytes() == USER_EDIT
+
+
+def _assert_stopped_by_the_symlink(capsys, project: Path, rel: str) -> None:
+    capsys.readouterr()
+    assert main(["repair", str(project / "spec.yaml"), *MOCK_REPAIR, "--json"]) == 2
+    assert f"symbolic links are not allowed in workspace paths: {rel}" in capsys.readouterr().err
+    (run_json_file,) = (project / ".leanc/runs").glob("*/run.json")
+    record = run_json_file.read_text()
+    assert "changed_during_run" not in record and "run again" not in record
+    assert (project / rel).is_symlink()
+
+
+def test_a_symlinked_source_is_named_as_the_cause(capsys, monkeypatch, project):
+    _script(monkeypatch, project, (Status.COMPILE_ERROR, no_edit), (FIXED, no_edit))
+    move_behind_a_symlink(REPAIRED_FILE)(project)
+    approved_spec(project)
+    _assert_stopped_by_the_symlink(capsys, project, REPAIRED_FILE)
+
+
+def test_a_symlink_the_repair_does_not_touch_is_no_change(capsys, monkeypatch, project):
+    _script(monkeypatch, project, (FOUND_BUG, no_edit), (FIXED, no_edit))
+    move_behind_a_symlink(OTHER_FILE)(project)
+    exit_status, data = run_json(capsys, "repair", approved_spec(project), *MOCK_REPAIR)
+    assert exit_status == 0 and "changed_during_run" not in data
+    assert (project / REPAIRED_FILE).read_text().endswith(REPAIR_MARK)
+
+
+def test_no_file_is_written_when_one_target_became_a_symlink(capsys, monkeypatch, project):
+    texts = {rel: (project / rel).read_text() + REPAIR_MARK for rel in (REPAIRED_FILE, OTHER_FILE)}
+    before = (project / REPAIRED_FILE).read_bytes()
+    (project / OTHER_FILE).unlink()
+    steps = ((Status.COMPILE_ERROR, no_edit), (FIXED, lambda root: (root / OTHER_FILE).symlink_to(root / REPAIRED_FILE)))
+    _script(monkeypatch, project, *steps, files=texts)
+    approved_spec(project)
+    _assert_stopped_by_the_symlink(capsys, project, OTHER_FILE)
+    assert (project / REPAIRED_FILE).read_bytes() == before
 
 
 def test_an_edit_after_the_write_back_withdraws_success(capsys, monkeypatch, project):

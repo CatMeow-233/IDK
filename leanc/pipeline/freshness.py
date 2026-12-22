@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from collections.abc import Iterable
 
 from leanc.foundation.errors import LeanCError
@@ -16,9 +15,9 @@ UNREADABLE_FILE = "unreadable"
 
 def _current_hash(ws: Workspace, rel: str) -> str | None:
     try:
-        return sha256_bytes(ws.read_bytes(rel))
+        return sha256_bytes(ws.read_bytes(rel)) if ws.exists(rel) else None
     except (LeanCError, OSError):
-        return UNREADABLE_FILE if os.path.lexists(ws.root / rel) else None
+        return UNREADABLE_FILE
 
 
 def changed_files(ws: Workspace, verified: VerificationResult, rels: Iterable[str]) -> list[str]:

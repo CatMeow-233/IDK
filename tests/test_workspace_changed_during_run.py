@@ -8,6 +8,7 @@ from workspace_drift_support import (
     ScriptedVerify,
     append_bytes,
     approved_spec,
+    move_behind_a_symlink,
     no_edit,
     replace_text,
     run_json,
@@ -162,15 +163,28 @@ def test_a_withdrawn_success_stays_withdrawn_when_the_edit_is_undone(capsys, mon
     assert report["current_status"] == "UNKNOWN" and report["summary"]["success"] is False
 
 
-def test_a_file_that_appears_unreadable_counts_as_changed(tmp_path):
+@pytest.fixture
+def verified_file(tmp_path) -> tuple[Workspace, VerificationResult]:
     (tmp_path / "a.c").write_bytes(b"int a;\n")
-    verified = VerificationResult(
-        run_id="r", status=Status.UNKNOWN, source_hashes={"a.c": sha256_file(tmp_path / "a.c")}
-    )
-    ws = Workspace(tmp_path)
-    assert changed_files(ws, verified, ["a.c", "absent.c"]) == []
-    (tmp_path / "absent.c").symlink_to("a.c")
-    assert changed_files(ws, verified, ["a.c", "absent.c"]) == ["absent.c"]
-    (tmp_path / "a.c").unlink()
-    (tmp_path / "a.c").mkdir()
+    hashes = {"a.c": sha256_file(tmp_path / "a.c")}
+    return Workspace(tmp_path), VerificationResult(run_id="r", status=Status.UNKNOWN, source_hashes=hashes)
+
+
+def test_a_file_that_is_no_regular_file_any_more_counts_as_changed(verified_file):
+    ws, verified = verified_file
+    assert changed_files(ws, verified, ["a.c", "absent.c", "dir/absent.c"]) == []
+    (ws.root / "absent.c").mkdir()
+    (ws.root / "dir").write_bytes(b"")
+    assert changed_files(ws, verified, ["a.c", "absent.c", "dir/absent.c"]) == ["absent.c", "dir/absent.c"]
+    move_behind_a_symlink("a.c")(ws.root)
     assert changed_files(ws, verified, ["a.c"]) == ["a.c"]
+
+
+def test_a_file_the_system_refuses_to_read_counts_as_changed(monkeypatch, verified_file):
+    ws, verified = verified_file
+
+    def refuse(_self, rel, *_limits):
+        raise PermissionError(13, "Permission denied", rel)
+
+    monkeypatch.setattr(Workspace, "read_bytes", refuse)
+    assert changed_files(ws, verified, ["a.c", "absent.c"]) == ["a.c"]
