@@ -136,10 +136,13 @@ Lean C 把所有產物分成三類：
   所寫的行標記、`#pragma` 或 `#ident` 行開頭的 `#`，都是 `ERROR`（CBMC 5.95.1 還接受前面有空白、位於行中間、或帶 `line` 字樣的行標記）。
   `#pragma CPROVER` 行（前處理器會把 `_Pragma` 運算子寫成這種行）同樣是 `ERROR`：受保護標頭檔中的 `#pragma CPROVER check push` 加
   `check disable "bounds"` 會讓 CBMC 對包含它的單元其餘部分關閉該檢查，而完整性關卡的 pragma 規則只讀可編輯程式碼。
-* **兩個前端讀法不同的字**：harness 與受保護標頭檔中的 `_Generic`、`__builtin_types_compatible_p`、`__builtin_classify_type`、`mode` 等 CBMC
-  忽略的屬性、clang 丟棄而 CBMC 保留為名稱的字、`__PRETTY_FUNCTION__`，以及屬性中圓括號不成對的常值，`cbmc` 關卡在 verify 文字的專案行中
+* **兩個前端讀法不同的字**：harness 與受保護標頭檔中的 `_Generic`、`__builtin_types_compatible_p`、`__builtin_classify_type`、`__auto_type`、
+  `__builtin_constant_p`、`__builtin_object_size`、`mode` 等 CBMC 忽略的屬性、clang 丟棄而 CBMC 保留為名稱的字、`__PRETTY_FUNCTION__`、屬性中圓括號
+  不成對的常值，以及延伸到 `#pragma` 行的屬性，`cbmc` 關卡在 verify 文字的專案行中
   尋找（`INCONCLUSIVE`），`inductive` 關卡在 harness 的文字中尋找（`ERROR`）；可編輯程式碼中則是完整性關卡的 `TOOL_DIVERGENCE`。系統標頭檔的
-  文字依行標記略過；以 `# 1 "/usr/include/x.h" 3` 行把自己的文字標成系統標頭檔的 harness 未偵測。
+  文字依行標記略過；以 `# 1 "/usr/include/x.h" 3` 行把自己的文字標成系統標頭檔的 harness 未偵測；
+  某些運算式在 `sizeof` 或 `typeof` 下的型別也未偵測：兩個比 `int` 窄的同型別運算元的 `c ? a : b`（CBMC 不做整數提升）、`(x, array)`、
+  選中陣列的 `__builtin_choose_expr`；語料 `gaps/c1_conditional_type` 仍為 `VERIFIED_BOUNDED`。
 * **格式不同的型別字詞**：CBMC 5.95.1 以不同於 gcc 與 clang 的大小、對齊或精度處理 `__bf16`、`_Float32x`、`_Float64x`、`__float80`、
   `_Float128x`、`_Decimal32/64/128` 與 `_Complex`（含 `__complex__`、`__complex`）；`inductive` 關卡在每個可編輯單元與 harness 的
   前處理文字中拒絕它們（`ERROR`），建置標準不是 gnu 標準時也拒絕可編輯單元中的 `asm` 與 `typeof`。這會拒絕誠實的專案
