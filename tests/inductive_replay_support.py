@@ -29,6 +29,8 @@ RECORDED_FIELDS = ("exit_code", "signal", "timed_out", "output_truncated", "stdo
 NO_OUTPUT_FILE = "no_output_file"
 START_ERROR = "error"
 EDITABLE_PREPROCESS_LABEL = "preprocess editable "
+INCLUDE_LIST_FLAG = "-header-include-file"
+INCLUDE_LIST = "include_list"
 
 
 def _real(path: Path) -> str:
@@ -93,8 +95,15 @@ class Recorder:
         entry = {"tool": Path(argv[0]).name, **{key: getattr(proc, key) for key in RECORDED_FIELDS}}
         entry["stdout"] = to_placeholders(self.ctx, compact_stdout(proc.stdout))
         entry["stderr"] = to_placeholders(self.ctx, proc.stderr)
+        include_list = _include_list(argv)
+        if include_list is not None:
+            entry[INCLUDE_LIST] = to_placeholders(self.ctx, include_list.read_text(encoding="utf-8"))
         self.entries.append(entry)
         return proc
+
+
+def _include_list(argv: list[str]) -> Path | None:
+    return Path(argv[argv.index(INCLUDE_LIST_FLAG) + 2]) if INCLUDE_LIST_FLAG in argv else None
 
 
 def cbmc_checked(ctx: BackendContext) -> BackendContext:
@@ -147,6 +156,8 @@ class Replayer:
         output = _output_path(argv)
         if output is not None and entry["exit_code"] == 0 and not entry.get(NO_OUTPUT_FILE):
             output.write_bytes(b"")
+        if INCLUDE_LIST in entry:
+            _include_list(argv).write_text(from_placeholders(self.ctx, entry[INCLUDE_LIST]), encoding="utf-8")
         return ProcResult(
             argv=list(argv),
             cwd=str(kwargs.get("cwd", "")),

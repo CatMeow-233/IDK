@@ -39,6 +39,7 @@ from leanc.backends.inductive.harness_calls import (
     body_references,
 )
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
+from leanc.backends.inductive.harness_text import harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
@@ -105,6 +106,7 @@ class InductiveBuild:
     vacuity: BuiltProgram | None = None
     bodiless: tuple[str, ...] = ()
     cprover: str = ""
+    harness_text: str = ""
 
     @property
     def built(self) -> bool:
@@ -114,6 +116,7 @@ class InductiveBuild:
         return {
             "cprover": self.cprover,
             "argv": dict(self.argv),
+            "harness_text": self.harness_text,
             "contracts": [item.contract.location for item in self.contracts],
             "claimed_calls": [{"function": call.function, "location": call.where} for call in self.claimed_calls],
             "probes": {
@@ -249,6 +252,14 @@ class _Builder:
         texts = {mode: unit.text for mode, unit in self.harness.items()}
         return harness_implicit_int_problem(self.steps, self.root, self.inductive.harness, texts)
 
+    def check_harness_text(self) -> BuildProblem | None:
+        text = self.harness[BuildMode.VERIFY].text
+        agreement = harness_text_agreement(self.steps, self.root, self.inductive.harness, text)
+        if isinstance(agreement, BuildProblem):
+            return agreement
+        self.result.harness_text = agreement.value
+        return None
+
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
         if match.problems:
@@ -372,6 +383,7 @@ class _Builder:
             self.check_editable_entry_point,
             self.check_harness,
             self.check_harness_declarations,
+            self.check_harness_text,
             self.match_sites,
         ):
             problem = step()

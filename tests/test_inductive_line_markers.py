@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import pytest
 from goto_pipeline_support import GOTO_CC_MACHINE, cbmc_preprocessed, run_tool, tool
-from inductive_build_support import INDUCTIVE_HARNESS, TALLY, TALLY_HEADER, built, tally_context, tally_spec_data
+from inductive_build_support import (
+    INDUCTIVE_HARNESS, TALLY, TALLY_HEADER, built, skip_harness_text_comparison, tally_context, tally_spec_data,
+)
 
 from leanc.backends.cbmc.symbol_table import cprover_declarations, parse_symbol_table
 from leanc.backends.inductive import build as inductive_build
@@ -212,6 +214,7 @@ def test_a_harness_declaration_of_a_built_in_at_cbmc_s_own_pseudo_file_is_an_err
 @pytest.mark.usefixtures("needs_cbmc")
 def test_the_declaring_harness_builds_without_a_message_when_the_marker_check_is_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(inductive_build, "line_marker_problems", lambda pp: [])
+    skip_harness_text_comparison(monkeypatch)
     build = built(tally_context(tmp_path, harness=DECLARING_HARNESS, data=tally_spec_data(BELOW)))
     assert build.built, build.problem
 
@@ -231,6 +234,7 @@ def test_a_protected_header_declaring_a_built_in_under_a_line_directive_is_repor
 @pytest.mark.usefixtures("needs_cbmc")
 def test_the_declaring_header_builds_without_a_message_when_the_marker_check_is_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(inductive_build, "line_marker_problems", lambda pp: [])
+    skip_harness_text_comparison(monkeypatch)
     header = (TALLY / TALLY_HEADER).read_text(encoding="utf-8").replace("\n#endif", HEADER_DECLARATION + "\n#endif")
     build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={TALLY_HEADER: header}))
     assert build.built, build.problem
