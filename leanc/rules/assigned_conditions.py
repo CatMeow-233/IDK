@@ -23,8 +23,8 @@ CONDITION_SPELLINGS = {**ASSUME_SPELLINGS, **{name: name for name in CHECK_BUILT
 GROUP_OPEN = "("
 MAX_LISTED_CONDITIONS = 3
 ASSIGNED_CONDITION_CONSEQUENCE = (
-    "the assignment changes the object and its value decides the condition, so nothing is compared; write ==, or, if "
-    "the assignment is meant, compare its value explicitly, as in (x = f()) != 0"
+    "such an assignment changes the object and compares nothing; write == if a comparison is meant, otherwise assign in "
+    "a statement of its own or compare the assigned value explicitly, as in (x = f()) != 0"
 )
 _FIRST_LOW_PRECEDENCE_OPERATOR_RE = re.compile(r"[?,]|(?P<assignment>(?:<<|>>|[-+*/%&|^])=(?!=)|(?<![=!<>])=(?!=))")
 
@@ -96,4 +96,7 @@ def refused_conditions(found: Iterable[AssignedCondition], editable: Iterable[st
 def assigned_conditions_text(conditions: list[AssignedCondition]) -> str:
     shown = "; ".join(item.describe() for item in conditions[:MAX_LISTED_CONDITIONS])
     more = f" (+{len(conditions) - MAX_LISTED_CONDITIONS} more)" if len(conditions) > MAX_LISTED_CONDITIONS else ""
-    return f"{len(conditions)} condition(s) of the harness or a protected header assign ({shown}{more}): {ASSIGNED_CONDITION_CONSEQUENCE}"
+    return (
+        f"{len(conditions)} assignment(s) used as a condition or converted to _Bool outside the editable files "
+        f"({shown}{more}): {ASSIGNED_CONDITION_CONSEQUENCE}"
+    )

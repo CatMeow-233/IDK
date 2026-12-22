@@ -25,6 +25,7 @@ CHECK = "assert(total <= 4u * 255u)"
 MAIN = "int main(void)\n"
 VERIFIER_ASSUME = "extern void __VERIFIER_assume(int);\n"
 CHECK_MACRO = "#define W_CHECK(x) assert(x)\n"
+BOOL_CHAIN = "unsigned last; _Bool seen = last = total; assert(seen || !last)"
 HARMLESS_WRITE = "    if (count == 4 && table[0] == 0xA7) {\n        window[0] = 0;\n    }\n"
 OUT_OF_BOUNDS_WRITE = "    if (count == 4) {\n        window[count] = 1;\n    }\n"
 
@@ -94,7 +95,12 @@ def _assert_refused(result: StageResult, file: str, line: int) -> None:
     assert [(code.code, code.location.file, code.location.line) for code in codes] == [(Reason.HARNESS_CONDITION_ASSIGNS, file, line)]
     flagged = [item for item in result.diagnostics if item.rule_id == ASSIGNED_CONDITION_RULE_ID]
     assert [(item.location.file, item.location.line) for item in flagged] == [(file, line)]
-    assert f"{file}:{line}" in result.summary and "(x = f()) != 0" in result.summary
+    assert f"{file}:{line}" in result.summary and "converted to _Bool" in result.summary and "(x = f()) != 0" in result.summary
+
+
+def _assert_not_reported(result: StageResult) -> None:
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["assigned_conditions"] == []
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
@@ -107,6 +113,7 @@ def _assert_refused(result: StageResult, file: str, line: int) -> None:
         (CHECK, "W_CHECK(total = 1u)", CHECK_MACRO, 16),
         (CHECK, '__CPROVER_assert(total = 1u, "total")', "", 15),
         (CHECK, "if (total = 1u) assert(total <= 4u * 255u)", "", 15),
+        (CHECK, BOOL_CHAIN, "", 15),
     ],
 )
 def test_an_assigning_harness_condition_never_passes(tmp_path, old, new, before, line):
@@ -133,9 +140,7 @@ def test_a_protected_header_helper_counts_as_harness_code(tmp_path):
 def test_assignments_compared_explicitly_and_editable_conditions_still_pass(tmp_path):
     harness = HARNESS.replace(BOUND, "LEANC_ASSUME((count = nondet_size_t()) <= 4)").replace(CHECK, "unsigned seen; assert((seen = total) <= 4u * 255u)")
     source = tally_source("").replace("    return total;\n", "    unsigned last;\n    if (last = total)\n        return last;\n    return total;\n")
-    result = _bounded(tmp_path, harness, source=source)
-    assert result.outcome is Outcome.PASS, result.summary
-    assert result.details["assigned_conditions"] == []
+    _assert_not_reported(_bounded(tmp_path, harness, source=source))
 
 
 @pytest.mark.usefixtures("needs_layout_tools")

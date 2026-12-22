@@ -64,7 +64,7 @@ CHECK_OPTIONS = (
     "-fdiagnostics-plain-output",
     "-fno-diagnostics-color",
 )
-ASSIGNED_CONDITION_TEXT = "an assignment used as a truth value (gcc -Wparentheses)"
+ASSIGNED_CONDITION_TEXT = "an assignment used as a truth value or converted to _Bool (gcc -Wparentheses)"
 IMPLICIT_INT_CONSEQUENCE = (
     "CBMC 5.95.1 accepts a declaration without a type specifier silently and types it as int, so a nondet_* input "
     "or a local declared this way covers only int values; give every declaration an explicit type"
