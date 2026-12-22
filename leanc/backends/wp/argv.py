@@ -32,7 +32,6 @@ SMOKE_TEST_TIMEOUT_FLAG = "-wp-smoke-timeout"
 SMOKE_TEST_TIMEOUT_S = 2
 MIN_PROVER_MEMORY_MB = 128
 MAX_PROVER_MEMORY_MB = 1000
-MIN_PROVER_PROCESSES = 2
 MAX_PROVER_PROCESSES = 8
 
 RTE_EXTRA_FLAGS: dict[str, list[str]] = {
@@ -126,8 +125,14 @@ def prover_timeout(ctx: BackendContext) -> int:
     return max(1, int(math.ceil(ctx.timeout(ctx.spec.wp.prover_timeout_s))))
 
 
+def usable_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
 def prover_parallelism() -> int:
-    return max(MIN_PROVER_PROCESSES, min(MAX_PROVER_PROCESSES, os.cpu_count() or MIN_PROVER_PROCESSES))
+    return max(1, min(MAX_PROVER_PROCESSES, usable_cpus()))
 
 
 def prover_memory_limit_mb(gate_memory_mb: int) -> int:

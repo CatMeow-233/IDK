@@ -9,6 +9,7 @@ from leanc.backends.wp.annotation_pass import annotation_pass_problem, kept_anno
 from leanc.backends.wp.argv import (
     RTE_CLASSES,
     RTE_EXTRA_CHECK_DESCRIPTIONS,
+    prover_parallelism,
     prover_timeout,
     rte_flags,
     shell_unsafe_preprocessor_argument,
@@ -239,6 +240,7 @@ class _WpRun(WpGate):
             max_file_mb=MAX_FILE_MB,
         )
         self.details["prover_timeout_s"] = prover_timeout(ctx)
+        self.details["prover_processes"] = prover_parallelism()
         flags, extra_checks = rte_flags(ctx)
         self.details["rte_checks"] = list(RTE_CLASSES) + [RTE_EXTRA_CHECK_DESCRIPTIONS[c] for c in extra_checks]
         self.details["rte_flags"] = flags

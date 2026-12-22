@@ -34,6 +34,7 @@ def _initial_details(ctx: BackendContext) -> dict[str, Any]:
         "prover_versions": {},
         "provers_detected": [],
         "prover_timeout_s": None,
+        "prover_processes": None,
         "require_termination": bool(wp and wp.require_termination),
         "machdep": MACHDEP,
         COMPILE_FLAGS_DETAIL: None,
