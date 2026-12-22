@@ -36,6 +36,7 @@ PLAIN_WORDS = sorted(CLANG_DROPPED_WORDS | DIVERGENT_TYPE_WORDS)
 IGNORED_ATTRIBUTES = sorted(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
 UNBALANCED_ATTRIBUTE = 'int a __attribute__((annotate("))); return 3; int b __attribute__((annotate(")));\n'
 ASSERT_FAILURE = '__assert_fail ("a == \\")\\"", "src/w.c", 5, __extension__ __PRETTY_FUNCTION__)'
+NAME_THAT_CLOSES_AN_ATTRIBUTE = "w)); return 3; int r __attribute__((.h"
 LONG_LIST = "unused, " * 200
 MANY = 20000
 MANY_DIGITS = 200000
@@ -198,11 +199,33 @@ def test_an_ignored_attribute_is_found_anywhere_in_its_list(name, attribute):
         "#pragma w_note __attribute__((\nint a;\n",
         'const char *s = "??", *t __attribute__((unused));\n',
         "#pragma w_note don't __attribute__((unused))\n",
+        "typedef unsigned t __attribute__((unused,\n#pragma w )); int r = ((\n    mode(DI)));\n",
+        "int a __attribute__((unused,\n  #pragma w\n    unused));\n",
+        "int a __attribute__\n#pragma w\n((unused));\n",
+        'int a __attribute__((unused,\n#ident ")) ... (("\n    unused));\n',
+        f'int a __attribute__((unused,\n# 1 "{NAME_THAT_CLOSES_AN_ATTRIBUTE}" 1\n{HEADER_MARKER}    unused));\n',
+        f'int a __attribute__((unused,\n# 1 "/usr/{NAME_THAT_CLOSES_AN_ATTRIBUTE}" 1 3\n{HEADER_MARKER}    unused));\n',
     ],
 )
 def test_an_attribute_whose_end_cannot_be_read_is_reported(text):
     [site] = sites(HEADER_MARKER + text)
     assert UNREADABLE_ATTRIBUTE in site.message
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '#pragma w )\nint a __attribute__((unused));\n#pragma w (\nint b __attribute__((unused));\n',
+        f'int a __attribute__((\n# 3 "include/w (2).h" 3 4\nunused\n{HEADER_MARKER}));\n',
+    ],
+    ids=["directive_between_attributes", "macro_of_a_header_inside_an_attribute"],
+)
+def test_a_line_that_cannot_move_the_end_of_an_attribute_is_accepted(text):
+    assert reported(text) == []
+
+
+def test_a_conditional_inside_an_attribute_of_editable_code_is_accepted():
+    assert editable_findings("int f(void) __attribute__((unused\n#ifdef W_COLD\n, cold\n#endif\n));\n") == []
 
 
 @pytest.mark.parametrize("literal", ['")"', '"("', '")("', '"\\")"', "')'", '"a) b (c"'])

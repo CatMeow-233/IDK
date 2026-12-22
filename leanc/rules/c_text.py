@@ -19,6 +19,7 @@ __all__ = [
     "blanked",
     "group_end",
     "has_uncertain_literal_ends",
+    "is_directive",
     "lines_where",
     "names_declared_with",
     "without_certain_literals",
@@ -34,6 +35,7 @@ WORD_RE = re.compile(r"(?<![\w$])[A-Za-z_]\w*(?![\w$])")
 DIRECTIVE_LINE_RE = re.compile(r"(^[^\S\n]*#[^\n]*)\n", re.MULTILINE)
 TRIGRAPH_START = "??"
 LINE_BREAK = "\n"
+DIRECTIVE_MARK = "#"
 UNREADABLE = "unreadable"
 _QUOTE_RE = re.compile(r"[\"']")
 _ATTRIBUTE_HEAD_RE = re.compile(r"(?<![\w$])__attribute(?:__)?(?![\w$])")
@@ -66,6 +68,10 @@ def _masked(literal: re.Match[str]) -> str:
 
 def has_uncertain_literal_ends(line: str) -> bool:
     return TRIGRAPH_START in line or _QUOTE_RE.search(LITERAL_RE.sub("", line)) is not None
+
+
+def is_directive(line: str) -> bool:
+    return line.lstrip().startswith(DIRECTIVE_MARK)
 
 
 def without_certain_literals(text: str) -> str:

@@ -11,9 +11,11 @@ from leanc.rules.c_text import (
     LITERAL,
     LITERAL_RE,
     WORD_RE,
+    LineSpan,
     attribute_spans,
     blanked,
     has_uncertain_literal_ends,
+    is_directive,
     lines_where,
     names_declared_with,
     without_certain_literals,
@@ -81,7 +83,10 @@ UNBALANCED_LITERAL = (
     "a literal with unbalanced parentheses in an attribute, where CBMC counts parentheses without regard to quotes "
     "and so ends the attribute at another place than clang"
 )
-UNREADABLE_ATTRIBUTE = "an attribute whose end cannot be found, so its names cannot be checked"
+UNREADABLE_ATTRIBUTE = (
+    "an attribute whose end is not certain (it has none, or it reaches a line with a directive, '??' or an unpaired "
+    "quote), so its names cannot be checked"
+)
 WAY_OUT = "write the code without it"
 MAX_SHOWN_LITERAL = 40
 
@@ -150,9 +155,11 @@ def _parentheses_balance(literal: str) -> bool:
     return depth == 0
 
 
-def _attribute_findings(code: str, with_literals: str, names: re.Pattern[str], where: str) -> list[Finding]:
+def _attribute_findings(
+    code: str, with_literals: str, unreadable: list[LineSpan], names: re.Pattern[str], where: str
+) -> list[Finding]:
     found: list[Finding] = []
-    for head, end in attribute_spans(code, lines_where(code, has_uncertain_literal_ends)):
+    for head, end in attribute_spans(code, unreadable):
         if end is None:
             found.append(_finding(head.group(), UNREADABLE_ATTRIBUTE, head.start(), where))
             continue
@@ -192,32 +199,39 @@ def _unit_text(preprocessed: str, in_project: Callable[[str], bool]) -> _UnitTex
         marker = linemarker(line)
         if marker is not None:
             in_system_header = _is_system_marker(line) and not in_project(marker.file)
-        elif in_system_header:
-            system.append(line)
-        else:
+        name_reads_as_code = marker is not None and not _parentheses_balance(line)
+        if name_reads_as_code or (marker is None and not in_system_header):
             project.append(line)
             origins.append(origin)
+        elif marker is None:
+            system.append(line)
     return _UnitText("\n".join(project), origins, "\n".join(system))
+
+
+def _is_unreadable_in_an_attribute(line: str) -> bool:
+    return is_directive(line) or has_uncertain_literal_ends(line)
 
 
 def editable_word_findings(src: CSource, where: str = "", preprocessed: str = "") -> list[Finding]:
     system_text = _unit_text(preprocessed, lambda file: False).system
+    uncertain = lines_where(src.code, has_uncertain_literal_ends)
     return [
         *_word_findings(src.code, _WORD_RULES, where),
         *_declared_name_findings(src.code, system_text, where),
         *_signature_findings(src.code, where),
-        *_attribute_findings(src.code, src.nocomment, _EDITABLE_ATTRIBUTES_RE, where),
+        *_attribute_findings(src.code, src.nocomment, uncertain, _EDITABLE_ATTRIBUTES_RE, where),
     ]
 
 
 def verified_text_word_sites(verified_text: str, in_project: Callable[[str], bool]) -> list[WordSite]:
     text, origins, system_text = _unit_text(verified_text, in_project)
     code = without_certain_literals(text)
+    unreadable = lines_where(text, _is_unreadable_in_an_attribute)
     found = [
         *_word_findings(code, (*_WORD_RULES, _SELECTION_RULE), ""),
         *_declared_name_findings(code, system_text, ""),
         *_signature_findings(code, ""),
-        *_attribute_findings(code, text, _VERIFIED_ATTRIBUTES_RE, ""),
+        *_attribute_findings(code, text, unreadable, _VERIFIED_ATTRIBUTES_RE, ""),
     ]
     line_ends = [line_end.start() for line_end in re.finditer("\n", text)]
     return list(

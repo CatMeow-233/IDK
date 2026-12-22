@@ -82,6 +82,13 @@ UNBALANCED_LITERAL_PROGRAM = program(
     "9",
     body='int a __attribute__((annotate("))); return 3; int b __attribute__((annotate("))); (void)a;',
 )
+DIRECTIVE_IN_ATTRIBUTE = "int a __attribute__((unused,\n#{directive}\nunused)); (void)a;"
+CLOSES_AN_ATTRIBUTE = ")); return 3; int b __attribute__(("
+DIRECTIVE_PROGRAMS = {
+    "pragma_in_attribute": program("9", body=DIRECTIVE_IN_ATTRIBUTE.format(directive=f"pragma w {CLOSES_AN_ATTRIBUTE}")),
+    "ident_in_attribute": program("9", body=DIRECTIVE_IN_ATTRIBUTE.format(directive=f'ident "{CLOSES_AN_ATTRIBUTE}"')),
+    "file_name_in_attribute": program("9", body=DIRECTIVE_IN_ATTRIBUTE.format(directive=f'line 7 "{CLOSES_AN_ATTRIBUTE}"')),
+}
 AGREED_PROGRAMS = {
     "vector_size": program("sizeof(quad)", before="typedef float quad __attribute__((vector_size(16)));"),
     "function_name": program("sizeof(__func__) + sizeof(__FUNCTION__)"),
@@ -154,8 +161,8 @@ def test_every_refused_type_word_is_measured_or_no_type_for_clang(tmp_path):
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize(
     "text",
-    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *SELECTION_PROGRAMS.values()],
-    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *SELECTION_PROGRAMS],
+    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DIRECTIVE_PROGRAMS.values(), *SELECTION_PROGRAMS.values()],
+    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DIRECTIVE_PROGRAMS, *SELECTION_PROGRAMS],
 )
 def test_cbmc_computes_another_value_with_each_refused_construct(tmp_path, text):
     assert cbmc_disagrees(tmp_path, text)
