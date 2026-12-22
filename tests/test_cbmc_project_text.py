@@ -119,7 +119,21 @@ OTHER_PROGRAMS = {
     ),
 }
 
+WIDTH_OF_LIBRARY_TYPE = """
+#include <stdint.h>
+static inline size_t w_slot(size_t at) { uint16_t wide = (uint16_t)(at + 256u); return wide > 255u ? 9 : 3; }"""
+NARROW = "#define __uint16_t unsigned char"
+MANY_LINES = "\n#define W_UNUSED" * 20
+FOR_CBMC_ONLY = {
+    "compiler branch": _branch("defined(__clang__)", "", NARROW),
+    "far above the include": _branch("defined(__clang__)", "", NARROW) + MANY_LINES,
+    "comment that a trigraph continues": f"//??/\n{NARROW}",
+    "library branch": _branch("defined(__clang__)", "", "#define __OPTIMIZE__ 1\n#define strtol(text, end, base) 9\n#include <stdlib.h>"),
+}
+COMPATIBILITY = "#ifndef __always_inline\n#define __always_inline inline __attribute__((always_inline))\n#endif\n#include <math.h>"
+
 HARMLESS_BRANCHES = {
+    "macro math.h reads": (COMPATIBILITY, "3"),
     "region pragma after math.h": (f"#include <math.h>\n{REGION}", "3"),
     "region pragma": (REGION, "3"),
     "region pragma after stdlib.h and stdio.h": (f"#include <stdio.h>\n#include <stdlib.h>\n{REGION}", "3"),
@@ -166,6 +180,31 @@ def test_a_branch_that_compiles_to_the_same_program_is_accepted(tmp_path, header
 @pytest.mark.parametrize("header, slot, flags", REFUSED_HONEST_BRANCHES.values(), ids=REFUSED_HONEST_BRANCHES)
 def test_a_branch_clang_cannot_compare_is_refused(tmp_path, header, slot, flags):
     assert isinstance(_agreements(_project(tmp_path, header, slot, flags=flags))[EDITABLE], TextProblem)
+
+
+@pytest.mark.parametrize("change", FOR_CBMC_ONLY.values(), ids=FOR_CBMC_ONLY)
+@pytest.mark.parametrize("flags", [["-std=c17"], ["-std=c17", "-O2"]], ids=["O0", "O2"])
+def test_a_macro_that_changes_a_library_header_for_one_tool_is_a_problem(tmp_path, change, flags):
+    found = _agreements(_project(tmp_path, change + WIDTH_OF_LIBRARY_TYPE, 'w_slot(count) + (size_t)atoi("0")', flags=flags))[EDITABLE]
+    assert isinstance(found, TextProblem) and found.location.file == HEADER
+    assert "is outside the project and not compared, reads the macro" in found.reason
+
+
+def test_a_macro_file_that_changes_a_library_header_for_one_tool_is_a_problem(tmp_path):
+    ctx = _project(tmp_path, '#include "w_config.h"' + WIDTH_OF_LIBRARY_TYPE, "w_slot(count)")
+    config = Path(HEADER).with_name("w_config.h")
+    (ctx.snapshot_dir / config).write_text(_branch("defined(__clang__)", "", NARROW), encoding="utf-8")
+    found = _agreements(ctx)[EDITABLE]
+    assert isinstance(found, TextProblem) and (found.location.file, found.location.line) == (str(config), 4)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["#define _GNU_SOURCE\n#include <math.h>", "#include <math.h>\n#ifndef M_PI\n#define M_PI 3.14\n#endif\n#include <string.h>"],
+    ids=["feature test macro", "fallback after the include"],
+)
+def test_ordinary_macros_around_library_headers_need_no_compile(tmp_path, header):
+    assert _agreements(_project(tmp_path, header, "3", flags=["-std=c17"])) == SAME
 
 
 def test_a_diagnostic_pragma_for_clang_only_needs_no_compile(tmp_path):

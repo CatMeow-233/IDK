@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import NamedTuple
+
+from leanc.lang.c_lexer import CSource
+from leanc.rules.preprocessor import (
+    MACRO_DEFINITION_DIRECTIVES, Directive, Origin, defined_macro, flagged_linemarker, identifiers, linemarker, parse_directives,
+)
+
+__all__ = ["FEATURE_TEST_MACROS", "MacroRead", "UnitFiles", "project_macro_read"]
+
+FEATURE_TEST_MACROS = frozenset(
+    {
+        "NDEBUG", "_ATFILE_SOURCE", "_BSD_SOURCE", "_DEFAULT_SOURCE", "_FILE_OFFSET_BITS", "_GNU_SOURCE", "_ISOC11_SOURCE",
+        "_ISOC2X_SOURCE", "_ISOC95_SOURCE", "_ISOC99_SOURCE", "_LARGEFILE64_SOURCE", "_LARGEFILE_SOURCE", "_POSIX_C_SOURCE",
+        "_POSIX_SOURCE", "_SVID_SOURCE", "_XOPEN_SOURCE", "_XOPEN_SOURCE_EXTENDED",
+    }
+)
+EVERY_LINE = float("inf")
+TRIGRAPH_BACKSLASH = "??/"
+BACKSLASH = "\\"
+_MACRO_CHANGE_RE = re.compile(r"(?:#|%:)(?:\s|/\*.*?\*/)*(?:define|undef)(?:\s|/\*.*?\*/)+([A-Za-z_]\w*)", re.ASCII | re.DOTALL)
+
+
+class MacroRead(NamedTuple):
+    macro: str
+    changed: Origin
+    reader: str
+
+
+@dataclass(frozen=True)
+class UnitFiles:
+    project_file: Callable[[str], str | None]
+    read: Callable[[str], str | None]
+
+
+class _OutsideText(NamedTuple):
+    read: set[str]
+    named_by_macros: set[str]
+
+
+def _changes(file: str, raw: str) -> list[tuple[str, Origin]]:
+    views = [CSource(text) for text in dict.fromkeys((raw, raw.replace(TRIGRAPH_BACKSLASH, BACKSLASH)))]
+    return [
+        (change[1], Origin(file, view.line_of(change.start())))
+        for view in views
+        for change in _MACRO_CHANGE_RE.finditer(view.text)
+        if change[1] not in FEATURE_TEST_MACROS
+    ]
+
+
+def _named(directive: Directive) -> set[str]:
+    changed = {defined_macro(directive)} if directive.name in MACRO_DEFINITION_DIRECTIVES else set()
+    return identifiers(directive.rest) - changed
+
+
+def _outside_text(raw: str) -> _OutsideText:
+    src = CSource(raw)
+    directives = parse_directives(src.code)
+    by_macros = [_named(directive) for directive in directives if directive.name in MACRO_DEFINITION_DIRECTIVES]
+    read = identifiers(src.code_nodirectives).union(*map(_named, directives))
+    return _OutsideText(read, set().union(*by_macros))
+
+
+@dataclass
+class _Walk:
+    changes: dict[str, list[tuple[str, Origin]]]
+    texts: dict[str, str | None]
+    named_by_macros: set[str]
+    passed: dict[str, float] = field(default_factory=dict)
+    outside: dict[str, _OutsideText] = field(default_factory=dict)
+
+    def leave(self, file: str, line: float) -> None:
+        self.passed[file] = max(self.passed.get(file, 0), line)
+
+    def enter_outside_file(self, name: str) -> MacroRead | None:
+        raw = self.texts[name]
+        if name not in self.outside:
+            self.outside[name] = _outside_text(raw or "")
+        text = self.outside[name]
+        for file, line in self.passed.items():
+            for macro, origin in self.changes[file]:
+                if origin.line < line and (raw is None or macro in text.read or macro in self.named_by_macros):
+                    return MacroRead(macro, origin, name)
+        self.named_by_macros |= text.named_by_macros
+        return None
+
+
+def project_macro_read(preprocessed: str, files: UnitFiles, command_line: str) -> MacroRead | None:
+    lines = [(flagged_linemarker(line), line) for line in preprocessed.split("\n")]
+    texts = {marker.file: files.read(marker.file) for marker, _ in lines if marker is not None}
+    owned = {name: file for name in texts if (file := files.project_file(name)) is not None}
+    changes = {file: _changes(file, texts[name] or "") for name, file in owned.items()}
+    changed = {macro for listed in changes.values() for macro, _ in listed}
+    outside = [raw for name, raw in texts.items() if name not in owned]
+    if None not in outside and changed.isdisjoint(identifiers(command_line).union(*map(identifiers, outside))):
+        return None
+    walk = _Walk(changes, texts, identifiers(command_line))
+    current: str | None = None
+    number = 0
+    for marker, line in lines:
+        if marker is None:
+            number += 1
+            continue
+        if current is not None:
+            walk.leave(current, EVERY_LINE if marker.returns else number)
+        current, number = owned.get(marker.file), linemarker(line).line
+        if current is None and marker.enters and (found := walk.enter_outside_file(marker.file)) is not None:
+            return found
+    return None

@@ -14,6 +14,7 @@ from leanc.backends.cbmc.harness_view import PREPROCESS_ONLY
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.outside_macros import MacroRead, UnitFiles, project_macro_read
 from leanc.rules.project_tokens import (
     Token, TokenDifference, first_difference, names_external_inline, names_sanitizer_exemption, project_tokens,
 )
@@ -49,6 +50,7 @@ PROJECT_TEXT_CONSEQUENCE = (
     "approved file, a trigraph, or a library macro the two tools define differently); no verified verdict"
 )
 PSEUDO_FILE_PREFIX = "<"
+SNAPSHOT_TEXT_ERRORS = "replace"
 PREPROCESSED_INPUT = ("-fno-trigraphs", "-x", "cpp-output")
 STANDARD_OUTPUT = "-"
 TRAPPING_SANITIZERS = "undefined,integer,float-divide-by-zero"
@@ -147,6 +149,14 @@ def snapshot_file(ctx: BackendContext) -> Callable[[str], str | None]:
     return _SnapshotFiles(os.path.abspath(ctx.snapshot_dir), os.path.realpath(ctx.snapshot_dir))
 
 
+def _file_text(ctx: BackendContext) -> Callable[[str], str | None]:
+    def read(name: str) -> str | None:
+        path = Path(os.path.abspath(ctx.snapshot_dir), name)
+        return path.read_text(encoding="utf-8", errors=SNAPSHOT_TEXT_ERRORS) if path.is_file() else None
+
+    return read
+
+
 def _compilable_by_clang(gcc_text: str) -> str:
     return GCC_FLOAT_TYPES + _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE.sub(lambda found: found[1] or "", gcc_text)
 
@@ -177,6 +187,16 @@ def _hides_code_from_ir(tokens: list[Token]) -> bool:
     return names_external_inline(tokens) or names_sanitizer_exemption(tokens)
 
 
+def _macro_problem(source: str, found: MacroRead) -> TextProblem:
+    location = Location(file=found.changed.file, line=found.changed.line)
+    reason = (
+        f"{found.reader}, which is outside the project and not compared, reads the macro {found.macro} that {location.short()} "
+        f"defines or undefines, and clang does not compile its own text of {source} and the {CBMC_PREPROCESS} text to the same "
+        "IR, so the two tools may read different declarations; no verified verdict"
+    )
+    return TextProblem(source, reason, location)
+
+
 def _text_problem(source: str, difference: TokenDifference) -> TextProblem:
     location = Location(file=difference.origin.file, line=difference.origin.line)
     reason = (
@@ -191,6 +211,12 @@ def uncompared_text(source: str, why: str) -> TextProblem:
     return TextProblem(source, reason, Location(file=source))
 
 
+def _macro_read_outside(ctx: BackendContext, project_file: Callable[[str], str | None], *texts: str) -> MacroRead | None:
+    files = UnitFiles(project_file, _file_text(ctx))
+    values = " ".join(entry.partition("=")[2] for entry in (*ctx.spec.compile.flags, *ctx.spec.compile.defines))
+    return next(filter(None, (project_macro_read(text, files, values) for text in texts)), None)
+
+
 def project_text_agreement(
     ctx: BackendContext, limits: Limits, unit: ComparedUnit, clang_view: str, run: ClangRun
 ) -> Agreement | TextProblem:
@@ -198,9 +224,12 @@ def project_text_agreement(
     by_clang = project_tokens(clang_view, project_file, directive_lines=True)
     by_cbmc = project_tokens(unit.checked_text, project_file, directive_lines=False)
     difference = first_difference(by_clang, by_cbmc)
-    if difference is None:
+    outside = _macro_read_outside(ctx, project_file, clang_view, unit.checked_text)
+    if difference is None and outside is None:
         return Agreement.SAME_TOKENS
+    if outside is not None:
+        by_clang, by_cbmc = (project_tokens(text, str, directive_lines=False) for text in (clang_view, unit.checked_text))
     hidden = _hides_code_from_ir(by_clang) or _hides_code_from_ir(by_cbmc)
     if not hidden and _compiles_to_the_same_ir(limits, unit, run):
         return Agreement.SAME_IR
-    return _text_problem(unit.source, difference)
+    return _macro_problem(unit.source, outside) if difference is None else _text_problem(unit.source, difference)
