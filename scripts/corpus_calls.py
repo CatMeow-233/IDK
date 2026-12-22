@@ -7,10 +7,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 from leanc.foundation.status import EXIT_CODES
 
@@ -25,7 +28,10 @@ CORPUS_REVIEWER = "experiment-reviewer"
 CHILD_INTERPRETER_FLAGS = ("-P", "-s")
 UNPARSABLE_KEY = "_unparsable_stdout"
 PYTHON_ENV_PREFIX = "PYTHON"
+PROCESS_TABLE = Path("/proc")
 
+Item = TypeVar("Item")
+Result = TypeVar("Result")
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 SIGNAL_EXIT_BASE = 128
@@ -61,16 +67,35 @@ def child_argv(args: list[str]) -> list[str]:
     return [sys.executable, *CHILD_INTERPRETER_FLAGS, "-m", "leanc", *args]
 
 
-def _signal_group(proc: subprocess.Popen) -> None:
+def _signal_group(group: int, signum: int) -> None:
     try:
-        os.killpg(proc.pid, signal.SIGKILL)
+        os.killpg(group, signum)
     except ProcessLookupError:
         pass
 
 
-def _kill_group(proc: subprocess.Popen) -> None:
-    _signal_group(proc)
-    proc.wait()
+def _groups_of_tree(root: int) -> set[int]:
+    group_of = {root: root}
+    children: dict[int, list[int]] = defaultdict(list)
+    for stat in PROCESS_TABLE.glob("[0-9]*/stat"):
+        try:
+            text = stat.read_text(encoding="utf-8", errors="replace")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        _, parent, group = text.rpartition(")")[2].split()[:3]
+        pid = int(stat.parent.name)
+        group_of[pid] = int(group)
+        children[int(parent)].append(pid)
+    tree = [root]
+    for member in tree:
+        tree.extend(children.pop(member, ()))
+    return {group_of[member] for member in tree}
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    _signal_group(proc.pid, signal.SIGSTOP)
+    for group in _groups_of_tree(proc.pid):
+        _signal_group(group, signal.SIGKILL)
 
 
 def stop_children() -> bool:
@@ -79,7 +104,7 @@ def stop_children() -> bool:
         _STOPPING.set()
         live = list(_LIVE_CHILDREN)
     for proc in live:
-        _signal_group(proc)
+        _kill_tree(proc)
     return first
 
 
@@ -102,28 +127,40 @@ def children_stopped_on_signals() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-def _start_child(argv: list[str], env: dict[str, str], cwd: Path) -> subprocess.Popen:
+def _start_child(argv: list[str], env: dict[str, str], cwd: Path, decode_errors: str) -> subprocess.Popen:
     with _CHILDREN_LOCK:
         if _STOPPING.is_set():
-            raise ChildrenStopped("corpus run is stopping")
+            raise ChildrenStopped("the run is stopping")
         proc = subprocess.Popen(
-            argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+            argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors=decode_errors,
+            start_new_session=True,
         )
         _LIVE_CHILDREN.add(proc)
     return proc
 
 
-def communicate(argv: list[str], env: dict[str, str], cwd: Path, timeout: float) -> tuple[int, str, str]:
-    proc = _start_child(argv, env, cwd)
+def communicate(
+    argv: list[str], env: dict[str, str], cwd: Path, timeout: float | None, decode_errors: str = "strict"
+) -> tuple[int, str, str]:
+    proc = _start_child(argv, env, cwd, decode_errors)
     try:
         out, err = proc.communicate(timeout=timeout)
     except (subprocess.TimeoutExpired, CorpusInterrupted):
-        _kill_group(proc)
+        _kill_tree(proc)
+        proc.wait()
         raise
     finally:
         with _CHILDREN_LOCK:
             _LIVE_CHILDREN.discard(proc)
     return proc.returncode, out, err
+
+
+def run_parallel(function: Callable[[Item], Result], items: Iterable[Item], jobs: int) -> list[Result]:
+    pool = ThreadPoolExecutor(max_workers=jobs)
+    try:
+        return list(pool.map(function, items))
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def parsed_payload(stdout: str) -> dict:

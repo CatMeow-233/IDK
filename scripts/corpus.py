@@ -6,11 +6,10 @@ import json
 import sys
 import tempfile
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from scripts.corpus_calls import REPO, CorpusInterrupted, children_stopped_on_signals
+from scripts.corpus_calls import REPO, CorpusInterrupted, children_stopped_on_signals, run_parallel
 from scripts.corpus_history import (
     PROJECTS_RELATIVE,
     CorpusUsageError,
@@ -110,12 +109,7 @@ def run_all(projects: dict[str, Path], runner: Runner, work: Path, jobs: int) ->
         _report_progress(observation)
         return observation
 
-    pool = ThreadPoolExecutor(max_workers=jobs)
-    try:
-        futures = [pool.submit(one, key) for key in sorted(projects)]
-        return [future.result() for future in futures]
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+    return run_parallel(one, sorted(projects), jobs)
 
 
 def _emit(lines: list[str], summary: str, as_json: bool, payload: dict) -> None:

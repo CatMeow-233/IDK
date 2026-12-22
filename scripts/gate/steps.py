@@ -99,7 +99,7 @@ def build_steps(
         Step("worktree", lambda: _worktree_step(git, state, python, probe)),
         _command_step("constraints", [python, "-m", "scripts.constraints"], state, runner),
         Step("full-suite", lambda: _full_suite_step(python, state, runner)),
-        _command_step("experiments", [python, "scripts/run_experiments.py"], state, runner),
+        _command_step("experiments", [python, "-m", "scripts.run_experiments"], state, runner),
         Step("approval-compatibility", lambda: approval_check(git, state, python)),
         Step("worktree-unchanged", lambda: _worktree_unchanged_step(git, state)),
     ]

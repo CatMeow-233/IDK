@@ -23,7 +23,7 @@ CHILD = (
     "import os, subprocess, sys, time\n"
     "from pathlib import Path\n"
     "record = Path(sys.argv[1])\n"
-    "grandchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+    "grandchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], start_new_session=True)\n"
     "(record / 'pids.tmp').write_text(f'{os.getpid()} {grandchild.pid}')\n"
     "os.rename(record / 'pids.tmp', record / 'pids')\n"
     "time.sleep(120)\n"

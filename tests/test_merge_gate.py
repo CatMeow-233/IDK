@@ -103,7 +103,7 @@ def test_all_steps_run_in_order_and_pass(tmp_path):
     runner = Recorder()
     passed, state, approval_calls = _gate(tmp_path, FakeGit(), runner)
     assert passed and tuple(name for name, _, _ in state.results) == GATE_ORDER
-    assert [call[1:3] for call in runner.calls] == [["-m", "scripts.constraints"], ["-m", "pytest"], ["scripts/run_experiments.py"]]
+    assert [call[1:3] for call in runner.calls] == [["-m", "scripts.constraints"], ["-m", "pytest"], ["-m", "scripts.run_experiments"]]
     assert approval_calls == [BASE]
 
 
@@ -220,7 +220,7 @@ def test_gate_has_no_skip_option():
 
 def test_experiments_fail_when_no_example_is_selected(tmp_path):
     proc = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "run_experiments.py"), "--examples", str(tmp_path), "--out", str(tmp_path / "out")],
-        capture_output=True, text=True, check=False,
+        [sys.executable, "-m", "scripts.run_experiments", "--examples", str(tmp_path), "--out", str(tmp_path / "out")],
+        cwd=REPO, capture_output=True, text=True, check=False,
     )
     assert proc.returncode == 1 and "nothing was verified" in proc.stderr

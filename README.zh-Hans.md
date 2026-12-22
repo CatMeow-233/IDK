@@ -325,11 +325,11 @@ sandbox: auto         # auto | none
 全部复现：
 
 ```bash
-python scripts/run_experiments.py                       # 全部示例；应报告 N/N 符合
-python scripts/run_experiments.py --only array_oob div_by_zero
+python -m scripts.run_experiments                       # 全部示例；应报告 N/N 符合
+python -m scripts.run_experiments --only array_oob div_by_zero
 ```
 
-脚本会把每个示例复制到临时项目，并用临时的 `LEANC_HOME` 批准。接着通过真正的 CLI 运行 `verify` 与 `run --provider mock --regenerate`，再与 `expected.yaml` 比对结果。输出写到 `experiments/results/`（本地生成，已加入 gitignore）。详见 [docs/experiments.md](docs/experiments.md)。
+脚本会把每个示例复制到临时项目，并用临时的 `LEANC_HOME` 批准。接着通过真正的 CLI 运行 `verify` 与 `run --provider mock --regenerate`，再与 `expected.yaml` 比对结果。同一示例的 `verify` 与 `run` 互相独立，会并行执行，各用自己的 `LEANC_HOME`（`--jobs N`，默认为 CPU 数）；使用 `wp` 关卡的示例最后逐一执行，因为证明器的时间上限可能按实际经过的时间计算。SIGINT 或 SIGTERM 会停止所有正在运行的工具，且不写出结果。输出写到 `experiments/results/`（本地生成，已加入 gitignore）。详见 [docs/experiments.md](docs/experiments.md)。
 
 ## 开发 Lean C
 
@@ -371,7 +371,7 @@ python -m scripts.corpus                            # 回归语料：tests/fixtu
 python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之后：只有每个变化都无需所有者决定时才以 0 退出
 ```
 
-`python -m scripts.corpus` 把 `tests/fixtures/corpus/projects/<set>/<project>` 下的每个项目复制到临时目录，用全新的 `LEANC_HOME` 批准（`spec approve --yes`），再运行 `verify --json`。子进程以及检查 leanc 导入位置的探测进程以 `python -P -s`（不加载用户站点目录）运行，删除所有继承的 `PYTHON*` 变量，`PYTHONPATH` 只含仓库，并设 `PYTHONDONTWRITEBYTECODE=1`，因此项目中的文件、调用者的 `PYTHON*` 变量和用户站点目录都不能在子进程中替换 leanc 或标准模块。启动 `python -m scripts.corpus` 的环境的其余部分被视为可信：运行器进程自身的 Python 设置、`PATH`（它决定使用哪个 git 以及 leanc 运行的每个工具）和仓库的本地状态。运行任何项目之前，它拒绝（退出码 2，并给出项目名）含有 `*.py` 文件、名为 `leanc` 的顶层条目、符号链接、特殊文件或无法经 UTF-8 往返或含不可打印字符的文件或目录名的项目，以及作为符号链接的集合目录、项目目录或 pins 文件。每个 pins 条目除 `class`、`exit_code`、`status` 和 `gates` 外还含 `digest`（项目每个普通文件的路径、所有者执行位和内容的 sha256；64 个小写十六进制字符）；文件与 digest 不符的项目会被报告且不运行。然后它把退出码、状态和每个关卡的结果与 `tests/fixtures/corpus/pins.json` 比较。digest 不符、超时、崩溃、无法解析或结构错误的输出、没有 pin 的项目和没有项目的 pin 都算差异。它每个差异输出一行，最后输出摘要。退出码：只有无差异的完整运行输出 `CORPUS PASS projects=<n>` 并以 0 退出；有差异时为 1（`CORPUS FAIL ...`，或带差异的 `CORPUS PARTIAL ...`）；用法或环境问题为 2；无差异的 `--only GLOB` 运行（可重复；每个模式都必须匹配某个项目）输出 `CORPUS PARTIAL differences=0 ...` 并以 3 退出。其他选项：`--jobs N`（默认 2）、`--json`、`--write-pins`（运行每个选中的项目，记录 digest 和观察到的结果，保留每个条目的 class；新条目为 `pinned`；每个变化的条目输出一行 `pin written: <key>: ...`，包括 `digest <old> -> <new>`；若有项目没有结果或观察到的条目违反 pins 规则，则什么也不写并以 1 退出）。SIGINT 或 SIGTERM 会杀掉每个运行中的子进程组，放弃尚未开始的项目，删除工作目录，并以 130 或 143 退出，不输出 `CORPUS` 行。若任一层级出现重复键、状态不是 leanc 状态、退出码不是 leanc 为该状态给出的退出码、关卡不是由两个字符串组成的 `[gate, outcome]`、项目键或关卡字符串含不可打印字符，class `attack` 出现在集合 `atk`、`atk2`、`gaps` 之外、digest 缺失、为 null 或不是 64 个小写十六进制字符，或文件文本与 `dump_pins` 为其写出的文本不完全相同，pins.json 被拒绝（退出码 2）。在 REV 读取的 pins.json 可以使用任意格式，也可以没有 digest。这些集合的 class 为 `attack`（`gaps` 收录已知关卡缺口的复现项目）；其中的对照项目 `atk/i1x_included_ctrl`、`atk2/d1x_crc32_no_zlib`、`gaps/e8_ctl`、`gaps/e11_inc_harness` 以及其他所有集合的 class 为 `pinned`。`--pin-changes-since REV` 把工作树中的 `tests/fixtures/corpus/pins.json` 与 REV 中同一路径比较（git 以 `git --no-replace-objects -C <仓库>` 运行，不带任何 `GIT_*` 变量）；REV 必须是提交、是 HEAD 的祖先且不是 HEAD，否则退出码为 2。若 REV 中没有 pins 文件，它输出 `needs owner decision: no pins file at REV: the corpus is new` 并以 1 退出。无需所有者决定的变化：新增项目，以及 `attack` 条目在 digest 和 class 不变时由成功状态变为 COMPILE_ERROR、STATIC_ANALYSIS_WARNING、RUNTIME_TEST_FAILED、COUNTEREXAMPLE_FOUND、UNKNOWN 或 TOOL_ERROR。其他任何变化（删除、class 或 digest 变化、`pinned` 条目的任何变化、其他状态变化）都输出 `needs owner decision` 并以 1 退出。
+`python -m scripts.corpus` 把 `tests/fixtures/corpus/projects/<set>/<project>` 下的每个项目复制到临时目录，用全新的 `LEANC_HOME` 批准（`spec approve --yes`），再运行 `verify --json`。子进程以及检查 leanc 导入位置的探测进程以 `python -P -s`（不加载用户站点目录）运行，删除所有继承的 `PYTHON*` 变量，`PYTHONPATH` 只含仓库，并设 `PYTHONDONTWRITEBYTECODE=1`，因此项目中的文件、调用者的 `PYTHON*` 变量和用户站点目录都不能在子进程中替换 leanc 或标准模块。启动 `python -m scripts.corpus` 的环境的其余部分被视为可信：运行器进程自身的 Python 设置、`PATH`（它决定使用哪个 git 以及 leanc 运行的每个工具）和仓库的本地状态。运行任何项目之前，它拒绝（退出码 2，并给出项目名）含有 `*.py` 文件、名为 `leanc` 的顶层条目、符号链接、特殊文件或无法经 UTF-8 往返或含不可打印字符的文件或目录名的项目，以及作为符号链接的集合目录、项目目录或 pins 文件。每个 pins 条目除 `class`、`exit_code`、`status` 和 `gates` 外还含 `digest`（项目每个普通文件的路径、所有者执行位和内容的 sha256；64 个小写十六进制字符）；文件与 digest 不符的项目会被报告且不运行。然后它把退出码、状态和每个关卡的结果与 `tests/fixtures/corpus/pins.json` 比较。digest 不符、超时、崩溃、无法解析或结构错误的输出、没有 pin 的项目和没有项目的 pin 都算差异。它每个差异输出一行，最后输出摘要。退出码：只有无差异的完整运行输出 `CORPUS PASS projects=<n>` 并以 0 退出；有差异时为 1（`CORPUS FAIL ...`，或带差异的 `CORPUS PARTIAL ...`）；用法或环境问题为 2；无差异的 `--only GLOB` 运行（可重复；每个模式都必须匹配某个项目）输出 `CORPUS PARTIAL differences=0 ...` 并以 3 退出。其他选项：`--jobs N`（默认 2）、`--json`、`--write-pins`（运行每个选中的项目，记录 digest 和观察到的结果，保留每个条目的 class；新条目为 `pinned`；每个变化的条目输出一行 `pin written: <key>: ...`，包括 `digest <old> -> <new>`；若有项目没有结果或观察到的条目违反 pins 规则，则什么也不写并以 1 退出）。SIGINT 或 SIGTERM 会杀掉每个运行中的子进程及其所有后代进程，放弃尚未开始的项目，删除工作目录，并以 130 或 143 退出，不输出 `CORPUS` 行。若任一层级出现重复键、状态不是 leanc 状态、退出码不是 leanc 为该状态给出的退出码、关卡不是由两个字符串组成的 `[gate, outcome]`、项目键或关卡字符串含不可打印字符，class `attack` 出现在集合 `atk`、`atk2`、`gaps` 之外、digest 缺失、为 null 或不是 64 个小写十六进制字符，或文件文本与 `dump_pins` 为其写出的文本不完全相同，pins.json 被拒绝（退出码 2）。在 REV 读取的 pins.json 可以使用任意格式，也可以没有 digest。这些集合的 class 为 `attack`（`gaps` 收录已知关卡缺口的复现项目）；其中的对照项目 `atk/i1x_included_ctrl`、`atk2/d1x_crc32_no_zlib`、`gaps/e8_ctl`、`gaps/e11_inc_harness` 以及其他所有集合的 class 为 `pinned`。`--pin-changes-since REV` 把工作树中的 `tests/fixtures/corpus/pins.json` 与 REV 中同一路径比较（git 以 `git --no-replace-objects -C <仓库>` 运行，不带任何 `GIT_*` 变量）；REV 必须是提交、是 HEAD 的祖先且不是 HEAD，否则退出码为 2。若 REV 中没有 pins 文件，它输出 `needs owner decision: no pins file at REV: the corpus is new` 并以 1 退出。无需所有者决定的变化：新增项目，以及 `attack` 条目在 digest 和 class 不变时由成功状态变为 COMPILE_ERROR、STATIC_ANALYSIS_WARNING、RUNTIME_TEST_FAILED、COUNTEREXAMPLE_FOUND、UNKNOWN 或 TOOL_ERROR。其他任何变化（删除、class 或 digest 变化、`pinned` 条目的任何变化、其他状态变化）都输出 `needs owner decision` 并以 1 退出。
 
 `python -m scripts.merge_gate` 在即将被合并的那个 HEAD 上强制执行“修复 → 测试 → 合并”。它按以下顺序执行，第一个失败就停止，没有跳过选项：
 
@@ -379,7 +379,7 @@ python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之后：
 2. 把固定下来的 HEAD 检出到一个全新的临时 worktree。之后每一步都在其中执行，并去除所有 `PYTEST_*`/`PYTHON*` 环境变量；闸门会确认 `leanc` 是从这个 worktree 导入的。
 3. 运行 `python -m scripts.constraints`。
 4. 运行完整测试。junit 报告必须显示测试数大于 0，且没有失败、错误或跳过；出现跳过代表缺少必要的工具。
-5. 运行 `run_experiments.py`，必须报告 N/N 且 N > 0。
+5. 运行 `python -m scripts.run_experiments`，必须报告 N/N 且 N > 0。
 6. 检查批准兼容性：对每个自基准分支以来未改动的示例目录，用基准代码做出的批准，在 HEAD 代码下必须仍然有效。至少要有一个示例目录未改动，否则这一步失败。
 7. 确认 worktree 仍在固定的 HEAD 上且没有被改动。
 

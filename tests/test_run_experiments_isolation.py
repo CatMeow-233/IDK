@@ -4,7 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from scripts.run_experiments import CHILD_INTERPRETER_FLAGS, leanc
+from scripts import corpus_calls, run_experiments
+from scripts.corpus_calls import CHILD_INTERPRETER_FLAGS
 
 SHADOW_MODULE = "leanc_experiment_shadow_probe"
 MARKER_NAME = "shadow_ran"
@@ -46,15 +47,15 @@ def test_the_child_interpreter_flags_keep_the_working_directory_off_sys_path(tmp
 
 
 def test_leanc_invokes_the_child_with_the_isolation_flags_before_the_module(monkeypatch, tmp_path):
-    seen: dict[str, list[str]] = {}
+    started: list[list[str]] = []
 
-    def fake_run(argv, **kwargs):
-        seen["argv"] = argv
-        return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+    def fake_communicate(argv, env, cwd, timeout):
+        started.append(argv)
+        return 0, "{}", ""
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    leanc(["verify", "spec.yaml"], {}, tmp_path)
-    argv = seen["argv"]
+    monkeypatch.setattr(corpus_calls, "communicate", fake_communicate)
+    run_experiments.leanc(["verify", "spec.yaml"], {}, tmp_path)
+    argv = started[0]
     assert argv[0] == sys.executable
     module_at = argv.index("-m")
     assert tuple(argv[1:module_at]) == CHILD_INTERPRETER_FLAGS
