@@ -44,7 +44,7 @@ from leanc.toolchain.environment import environment_info
 log = logging.getLogger("leanc.controller")
 
 STANDARD_LIMITATIONS = [
-    "Sanitizer results only cover the paths executed by the trusted test cases; untested paths may still be defective. "
+    "Sanitizer results only cover the paths executed by the trusted test cases; untested paths may still be defective.",
     "AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer do not detect reads of uninitialised memory.",
     "CBMC results are bounded: they hold only for the approved harness, its input constraints, the unwind bound and "
     "the checked property classes, under CBMC's C semantics and memory model.",
