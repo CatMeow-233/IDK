@@ -3,6 +3,7 @@ from __future__ import annotations
 from leanc.foundation.models import RepairRound, VerificationResult
 from leanc.foundation.status import Status, is_success
 from leanc.llm.inductive_prompts import by_feedback_priority, reason_code_text
+from leanc.pipeline.repair_outlook import ruled_out_gates
 from leanc.pipeline.repair_progress import all_gates_pass, gates_not_rechecked, stage_regressions
 from leanc.specs.model import INDUCTIVE_GATE
 
@@ -41,13 +42,20 @@ def accepted_note(vr: VerificationResult) -> str:
     return "accepted (improvement; continuing)"
 
 
+def _without_stages(vr: VerificationResult, names: list[str]) -> VerificationResult:
+    return vr.model_copy(update={"stages": [stage for stage in vr.stages if stage.stage not in names]})
+
+
 def reverted_note(rr: RepairRound, before: VerificationResult, after: VerificationResult) -> str:
     note = f"reverted: {after.status.value} is not an improvement over {before.status.value}"
     if rr.fixed_failures or rr.introduced_failures:
         note += f" (fixed {len(rr.fixed_failures)}, introduced {len(rr.introduced_failures)})"
+    ruled_out = ruled_out_gates(after)
+    ran_before, ran_after = _without_stages(before, ruled_out), _without_stages(after, ruled_out)
     for label, entries in (
-        ("gate regression", stage_regressions(before, after)),
-        ("not re-checked", gates_not_rechecked(before, after)),
+        ("gate regression", stage_regressions(ran_before, ran_after)),
+        ("not re-checked", gates_not_rechecked(ran_before, ran_after)),
+        ("not run, the candidate was already ruled out", ruled_out),
     ):
         if entries:
             note += f" ({label}: {'; '.join(entries)})"

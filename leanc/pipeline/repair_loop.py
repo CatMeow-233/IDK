@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from leanc.foundation.errors import LeanCError, PatchError, ProviderError
-from leanc.foundation.models import PolicyDecision, PolicyViolation, RepairRound, VerificationResult
+from leanc.foundation.models import PolicyDecision, PolicyViolation, RepairRound, StageResult, VerificationResult
 from leanc.foundation.redact import redact
 from leanc.foundation.status import REPAIRABLE, Status, is_success
 from leanc.foundation.workspace import Workspace
@@ -15,6 +15,7 @@ from leanc.llm.base import RepairProposal, RepairRequest
 from leanc.pipeline.attempt_feedback import accepted_note, history_entry, reverted_note
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON, verify
 from leanc.pipeline.inductive_code_guard import BLOCKED_CANDIDATE_DIR, InductiveCodeGuard, blocked_rounds_note
+from leanc.pipeline.repair_outlook import RULED_OUT, certainly_rejected
 from leanc.pipeline.repair_progress import (
     all_gates_pass,
     contracts_only_round,
@@ -249,9 +250,14 @@ class _RepairSession:
             run_id=f"{self.base_run_id}-r{number}",
             candidate=self._editable_only(candidate),
             spec=self.spec,
+            give_up=self._give_up,
         )
         self._judge(rr, number, round_dir, vr, candidate)
         return vr
+
+    def _give_up(self, stages: list[StageResult], gates_left: list[str]) -> str | None:
+        hopeless = certainly_rejected(lambda vr: is_improvement(self.best_vr, vr), stages, gates_left)
+        return RULED_OUT if hopeless else None
 
     def _candidate(self, rr: RepairRound, request: RepairRequest, round_dir: Path) -> dict[str, str] | None:
         try:

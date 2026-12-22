@@ -147,6 +147,10 @@ prompt（`inductive` 的原因代碼只要關卡沒有 `ERROR` / `TIMEOUT` / `SK
 在候選碼下變成 INCONCLUSIVE / TIMEOUT / ERROR / SKIPPED，或新增 unwind / vacuity 失敗，候選碼一律被還原：
 讓程式變成不可驗證永遠不算改善。
 
+提早停止：修復回合中，某個關卡沒有通過後，若剩下的關卡得到任何結果都無法讓候選碼被接受，它們不執行（`SKIPPED`，摘要寫明候選碼
+已被排除）。這種候選碼一定被還原，所以判定不變；回合的狀態只反映已執行的關卡，例如 `RUNTIME_TEST_FAILED` 而不是
+`COUNTEREXAMPLE_FOUND`，回合說明列出未執行的關卡。
+
 例外：候選碼讓 `integrity` 由未通過變為通過時，即使隨後解鎖的關卡（sanitizer、cbmc、inductive、wp、lean）找到反例、
 使狀態排名變差，也算改善；前提是候選碼仍為確定性失敗、沒有上述退化，而且先前已執行的關卡
 （`compile`、`static_analysis`）沒有失去 PASS、也沒有新增失敗。
