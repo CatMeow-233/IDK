@@ -20,6 +20,7 @@ from leanc.pipeline.commands.spec import (
     cmd_spec_show,
     cmd_spec_status,
 )
+from leanc.pipeline.commands.strength import cmd_spec_strength
 from leanc.pipeline.commands.workflow import (
     cmd_generate,
     cmd_repair,
@@ -33,6 +34,10 @@ EXIT_INTERRUPTED = 130
 MAX_REPAIR_ROUNDS = 20
 MIN_TIMEOUT_SCALE = 0.01
 MAX_TIMEOUT_SCALE = 100
+DEFAULT_MAX_MUTANTS = 40
+MAX_MUTANTS = 10000
+DEFAULT_TIME_BUDGET_S = 600
+MAX_TIME_BUDGET_S = 86400
 
 EPILOG = """exit codes:
   0  VERIFIED_BOUNDED / VERIFIED_INDUCTIVE / PROVED
@@ -75,7 +80,13 @@ calls, ...) are reported as STATIC_ANALYSIS_WARNING by the mandatory `integrity`
 """
 
 
-def _add_common(p: argparse.ArgumentParser, *, spec: bool = True, verify: bool = False, provider: bool = False) -> None:
+GATES_HELP = "comma-separated subset of the spec's gates (result cannot be VERIFIED_BOUNDED)"
+JUDGING_GATES_HELP = "comma-separated gates of the spec that judge the changed programs (default: sanitizer,cbmc)"
+
+
+def _add_common(
+    p: argparse.ArgumentParser, *, spec: bool = True, verify: bool = False, provider: bool = False, gates_help: str = GATES_HELP
+) -> None:
     if spec:
         p.add_argument("spec", help="path to the spec (YAML or JSON)")
         p.add_argument("--project-root", help="project root (default: nearest dir with leanc.yaml, else the spec's dir)")
@@ -83,7 +94,7 @@ def _add_common(p: argparse.ArgumentParser, *, spec: bool = True, verify: bool =
     p.add_argument("-v", "--verbose", action="store_true", help="verbose logging to stderr")
     if verify:
         g = p.add_argument_group("verification")
-        g.add_argument("--gates", help="comma-separated subset of the spec's gates (result cannot be VERIFIED_BOUNDED)")
+        g.add_argument("--gates", help=gates_help)
         g.add_argument("--fail-fast", action="store_true", help="stop after the first gate that does not pass")
         g.add_argument("--timeout-scale", type=float, default=1.0,
                        help="multiply the tool timeouts (default 1.0); fixed limits are not scaled, "
@@ -128,6 +139,17 @@ def _add_spec_commands(sub) -> None:
     )
     _add_common(sr)
     sr.set_defaults(func=cmd_spec_review)
+    sg = ssub.add_parser(
+        "strength",
+        help="change the passing editable C code in small ways and list the changed programs that the approved tests, harness or "
+             "contract do not notice (evidence only)",
+    )
+    sg.add_argument("--max-mutants", type=int, default=DEFAULT_MAX_MUTANTS, metavar="N",
+                    help=f"verify at most N changed programs (default {DEFAULT_MAX_MUTANTS})")
+    sg.add_argument("--time-budget", type=float, default=DEFAULT_TIME_BUDGET_S, metavar="SECONDS",
+                    help=f"start no further changed program after this time (default {DEFAULT_TIME_BUDGET_S})")
+    _add_common(sg, verify=True, gates_help=JUDGING_GATES_HELP)
+    sg.set_defaults(func=cmd_spec_strength)
     sh = ssub.add_parser("show", help="print the normalised spec, its hash and effective checks")
     _add_common(sh)
     sh.set_defaults(func=cmd_spec_show)
@@ -201,6 +223,12 @@ def _out_of_range_option(args) -> str | None:
     timeout_scale = getattr(args, "timeout_scale", None)
     if timeout_scale is not None and not (MIN_TIMEOUT_SCALE <= timeout_scale <= MAX_TIMEOUT_SCALE):
         return f"--timeout-scale must be between {MIN_TIMEOUT_SCALE} and {MAX_TIMEOUT_SCALE}"
+    max_mutants = getattr(args, "max_mutants", None)
+    if max_mutants is not None and not (1 <= max_mutants <= MAX_MUTANTS):
+        return f"--max-mutants must be between 1 and {MAX_MUTANTS}"
+    time_budget = getattr(args, "time_budget", None)
+    if time_budget is not None and not (0 < time_budget <= MAX_TIME_BUDGET_S):
+        return f"--time-budget must be more than 0 and at most {MAX_TIME_BUDGET_S}"
     return None
 
 
