@@ -12,11 +12,15 @@ import pytest
 import scripts.corpus_calls
 from interrupt_support import SENDERS, assert_everything_stopped, driver_with_sleepers
 from scripts import run_experiments
-from scripts.corpus_calls import STOP_SIGNALS, LeancRun
+from scripts.corpus_calls import REPO, STOP_SIGNALS, LeancRun
 
 EXPECTED = "verify: UNKNOWN\nrun: VERIFIED_BOUNDED\ndetected_by: []\n"
+VARIANT = "variants:\n  spec_wp.yaml: {verify: UNKNOWN}\n"
+CBMC_SPEC = (REPO / "examples" / "div_by_zero" / "spec.yaml").read_text(encoding="utf-8")
+WP_SPEC = (REPO / "examples" / "wp_safe_array_get" / "spec.yaml").read_text(encoding="utf-8")
 STATUS_OF_COMMAND = {"verify": "UNKNOWN", "run": "VERIFIED_BOUNDED"}
 CBMC_EXAMPLES, WP_EXAMPLES = ["alpha", "gamma"], ["beta", "delta"]
+WP_ONLY_IN_A_VARIANT = "delta"
 JOBS = 3
 RENDEZVOUS_S = 30
 OVERLAP_S = 0.05
@@ -35,11 +39,13 @@ raise SystemExit(run_experiments.main())
 @pytest.fixture
 def examples(tmp_path) -> Path:
     root = tmp_path / "examples"
-    for gate, names in {"cbmc": CBMC_EXAMPLES, "wp": WP_EXAMPLES}.items():
-        for name in names:
-            (root / name).mkdir(parents=True)
-            (root / name / "expected.yaml").write_text(EXPECTED)
-            (root / name / "spec.yaml").write_text(f"gates: [compile, {gate}]\n")
+    for name in CBMC_EXAMPLES + WP_EXAMPLES:
+        (root / name).mkdir(parents=True)
+        (root / name / "expected.yaml").write_text(EXPECTED)
+        (root / name / "spec.yaml").write_text(CBMC_SPEC if name in CBMC_EXAMPLES else WP_SPEC)
+    (root / WP_ONLY_IN_A_VARIANT / "expected.yaml").write_text(EXPECTED + VARIANT)
+    (root / WP_ONLY_IN_A_VARIANT / "spec.yaml").rename(root / WP_ONLY_IN_A_VARIANT / "spec_wp.yaml")
+    (root / WP_ONLY_IN_A_VARIANT / "spec.yaml").write_text(CBMC_SPEC)
     return root
 
 
@@ -103,6 +109,21 @@ def test_a_part_that_fails_makes_only_its_example_a_mismatch(monkeypatch, exampl
     code, results = _main(monkeypatch, examples, leanc)
     assert code == 1 and [row["match"] for row in results["results"]] == [True, False, True, True]
     assert "TimeoutExpired" in results["results"][1]["error"]
+
+
+@pytest.mark.parametrize("spec", [None, "gates:\n"])
+def test_an_example_whose_gates_cannot_be_read_is_one_mismatch(monkeypatch, examples, spec):
+    path = examples / "beta" / "spec.yaml"
+    path.unlink()
+    if spec is not None:
+        path.write_text(spec)
+
+    def leanc(args, env, cwd):
+        return LeancRun(1, {}, "unreadable spec", 0.0) if cwd.name == "beta" else _answer(args)
+
+    code, results = _main(monkeypatch, examples, leanc)
+    assert code == 1 and [row["match"] for row in results["results"]] == [True, False, True, True]
+    assert "unreadable spec" in results["results"][1]["error"]
 
 
 @pytest.mark.parametrize("command", ["verify", "run"])

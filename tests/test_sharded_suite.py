@@ -169,5 +169,5 @@ def test_every_test_that_runs_frama_c_runs_alone():
     listed = subprocess.run([*argv, "tests/test_examples_e2e.py", *(f"tests/{name}" for name in files)], cwd=REPO,
                             capture_output=True, text=True, check=True).stdout
     examples = {line.partition("[")[2].rstrip("]") for line in listed.splitlines() if "test_example_statuses[" in line}
-    assert examples == {spec.parent.name for spec in (REPO / "examples").glob("*/spec.yaml") if "wp" in load_spec(spec).gates}
+    assert examples == {spec.parent.name for spec in (REPO / "examples").glob("*/spec*.yaml") if "wp" in load_spec(spec).gates}
     assert examples and files and [name for name in files if f"tests/{name}::" not in listed] == []

@@ -16,6 +16,8 @@ from pathlib import Path
 import yaml
 
 from leanc import __version__
+from leanc.foundation.errors import SpecError
+from leanc.specs.loader import load_spec
 from leanc.toolchain.environment import toolchain
 from scripts.corpus_calls import (
     REPO,
@@ -184,13 +186,18 @@ def _row(ex: Path, outcomes: list[dict | Exception]) -> dict:
     return row
 
 
-def _uses_wp(ex: Path) -> bool:
-    return WP_GATE in yaml.safe_load((ex / SPEC_NAME).read_text(encoding="utf-8")).get("gates", ())
+def _runs_alone(ex: Path) -> bool:
+    try:
+        specs = [SPEC_NAME, *(_expectations(ex).get("variants") or {})]
+        return any(WP_GATE in load_spec(ex / name).gates for name in specs)
+    except (SpecError, OSError, yaml.YAMLError):
+        return True
 
 
 def _run_all(examples: list[Path], jobs: int) -> list[dict]:
-    beside_others = [(ex, part) for ex in examples if not _uses_wp(ex) for part in PARTS]
-    alone = [(ex, part) for ex in examples if _uses_wp(ex) for part in PARTS]
+    runs_alone = {ex: _runs_alone(ex) for ex in examples}
+    beside_others = [(ex, part) for ex in examples if not runs_alone[ex] for part in PARTS]
+    alone = [(ex, part) for ex in examples if runs_alone[ex] for part in PARTS]
     with children_stopped_on_signals(), tempfile.TemporaryDirectory(prefix="leanc-exp-") as td:
         attempt = partial(_attempt, Path(td))
         outcomes = run_parallel(attempt, beside_others, jobs) + run_parallel(attempt, alone, 1)
