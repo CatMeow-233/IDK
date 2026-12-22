@@ -157,6 +157,12 @@ def test_a_module_without_a_refusal_gives_exit_2(judged, capsys):
     assert capsys.readouterr().out.splitlines()[-1].endswith("finds no refusal in leanc/__init__.py")
 
 
+def test_a_pytest_that_cannot_be_started_gives_exit_2(judged, monkeypatch):
+    monkeypatch.setattr(sys, "executable", "/nonexistent/python")
+    code, lines = judged(TESTS)
+    assert code == 2 and "could not run" in lines[-1]
+
+
 @pytest.mark.parametrize("tests", [TESTS_THAT_FAIL, "def test_reaches_no_refusal():\n    pass\n"])
 def test_a_run_that_says_nothing_gives_exit_2(judged, tests):
     code, lines = judged(tests)
