@@ -18,12 +18,12 @@ from leanc.backends.native_definitions import (
     DriverSymbols,
     NativeProgram,
     driver_label,
-    driver_object_argv,
     driver_symbols,
     driver_symbols_argv,
     native_drivers,
 )
 from leanc.backends.object_tools import NM_CANDIDATES, first_tool, object_format
+from leanc.backends.sanitizer.build import driver_object_argv
 from leanc.foundation.errors import WorkspaceError
 from leanc.foundation.hashing import sha256_bytes
 from leanc.foundation.models import ToolInvocation
