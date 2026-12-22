@@ -7,6 +7,7 @@ import pytest
 from leanc.rules import acsl, c_names, c_rules, lean_rules
 from leanc.rules.source import source_violations
 from leanc.specs.loader import load_spec
+from leanc.specs.model import Spec
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 C_FILE = "src/safe_array.c"
@@ -50,6 +51,18 @@ DANGEROUS_ROWS = (
     "prctl", "setrlimit", "mprotect",
 )
 LIBRARY_NAME_ROWS = (("TERMINATION", TERMINATION_ROWS), ("DANGEROUS_IMPORT", DANGEROUS_ROWS))
+PREDEFINED_MACRO_ROWS = (
+    "__clang__", "__clang_major__", "__GNUC__", "__GNUC_MINOR__", "__OPTIMIZE__", "__OPTIMIZE_SIZE__", "__llvm__",
+    "__TIME__", "__DATE__", "__TIMESTAMP__", "__COUNTER__", "__INCLUDE_LEVEL__", "__FILE__", "__BASE_FILE__",
+    "__FILE_NAME__", "__VERSION__", "__SANITIZE_ADDRESS__", "__has_feature", "__is_identifier", "__NO_INLINE__",
+    "__STDC_HOSTED__",
+)
+STARTUP_SECTION_ROWS = (
+    ".init_array", ".fini_array.65535", ".preinit_array", ".ctors", ".dtors.65535", ".init", ".fini", ".rel.ctors",
+    ".rela.init_array", "__DATA,__mod_init_func", "__mod_term_func", "__TEXT,__init_offsets", "__StaticInit",
+    "__constructor", "__destructor", ".CRT$XCU", ".CRT$XIA", ".CRT$XPA", ".CRT$XTA",
+)
+RESERVED_MODULE_ROWS = ("Init", "Lean", "Std", "Lake", "LeanChecker", "LeanExport", "LeanIR", "Leanc", "LeancCheck")
 SORRY_ROWS = ("sorry", "admit", "sorryAx")
 UNSAFE_ROWS = ("unsafe", "partial", "opaque", "implemented_by", "extern")
 NATIVE_ROWS = (
@@ -91,6 +104,7 @@ def reported():
         (c_rules._ATTRIBUTE_RULES, {word: rule for rule, word in _flat(ATTRIBUTE_ROWS)}),
         (c_names.TERMINATION_NAMES, set(TERMINATION_ROWS)),
         (c_names.DANGEROUS_NAMES, set(DANGEROUS_ROWS)),
+        (lean_rules.RESERVED_MODULE_ROOTS, set(RESERVED_MODULE_ROWS)),
         (lean_rules._SORRY_WORDS, set(SORRY_ROWS)),
         (lean_rules._UNSAFE_WORDS, set(UNSAFE_ROWS)),
         (lean_rules._NATIVE_PARTS, set(NATIVE_ROWS)),
@@ -98,7 +112,7 @@ def reported():
         (lean_rules._INSTANCE_WORDS, set(INSTANCE_ROWS)),
         (set(acsl._FORBIDDEN_WORDS), set(ACSL_ROWS)),
     ],
-    ids=["attributes", "termination", "dangerous", "sorry", "unsafe", "native", "meta", "instance", "acsl"],
+    ids=["attributes", "termination", "dangerous", "modules", "sorry", "unsafe", "native", "meta", "instance", "acsl"],
 )
 def test_the_table_holds_exactly_the_expected_rows(table, rows):
     assert table == rows
@@ -133,6 +147,25 @@ def test_library_name_row(reported, rule, name, use):
     assert {(r, f"'{name}'" in message) for r, message in found} == {(rule, True)}
 
 
+@pytest.mark.parametrize("name", PREDEFINED_MACRO_ROWS)
+def test_predefined_macro_row(reported, name):
+    found = reported(f"int helper(void) {{ return {name}; }}\n")
+    assert {(rule, f"'{name}'" in message) for rule, message in found} == {("TOOL_DIVERGENCE", True)}
+
+
+@pytest.mark.parametrize("name", STARTUP_SECTION_ROWS)
+def test_startup_section_row(name):
+    assert [found.rule for found in c_rules.section_name_violations(C_FILE, [name, ".text"])] == ["CONSTRUCTOR"]
+
+
+@pytest.mark.parametrize("root", RESERVED_MODULE_ROWS)
+def test_reserved_lean_module_row(root):
+    data = load_spec(EXAMPLES / "lean_clamp" / "spec.yaml").model_dump(mode="json")
+    data["lean"]["proofs"] = [f"lean/{root}/Proofs.lean"]
+    with pytest.raises(ValueError, match=f"'{root}.Proofs' clashes with the Lean toolchain"):
+        lean_rules.lean_layout(Spec.model_validate(data))
+
+
 @pytest.mark.parametrize("rule, word", _flat(LEAN_ROWS))
 def test_lean_word_row(rule, word):
     spec = load_spec(EXAMPLES / "lean_clamp" / "spec.yaml")
@@ -140,7 +173,7 @@ def test_lean_word_row(rule, word):
     assert [(v.rule, f"`{word}`" in v.message or word == "axiom") for v in found] == [(rule, True)]
 
 
-@pytest.mark.parametrize("word", SORRY_ROWS)
+@pytest.mark.parametrize("word", [*SORRY_ROWS, "Lean.sorryAx"])
 def test_lean_placeholder_row(word):
     spec = load_spec(EXAMPLES / "lean_clamp" / "spec.yaml")
     found = lean_rules.check_lean_file(spec, LEAN_FILE, "theorem t : p := h\n", f"theorem t : p := {word}\n")
