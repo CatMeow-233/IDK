@@ -10,7 +10,8 @@ from pathlib import Path
 
 from leanc.backends.c_interface import TrustedFile, collect_approved_library_facts
 from leanc.backends.cbmc.execution import ToolProblem, auxiliary_run_problem, cbmc_limits
-from leanc.backends.cbmc.harness_definitions import external_definitions, harness_symbol_table
+from leanc.backends.cbmc.harness_definitions import harness_symbol_table
+from leanc.backends.cbmc.shared_definitions import external_definitions
 from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.native_definitions import (
     READABLE_OBJECT_FORMATS,

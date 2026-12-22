@@ -15,7 +15,7 @@ from leanc.backends.cbmc.findings import (
 )
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
-from leanc.backends.cbmc.harness_definitions import harness_definition_problem
+from leanc.backends.cbmc.harness_definitions import shadowed_definition_problem, shared_definition_problem, unit_symbol_tables
 from leanc.backends.cbmc.implicit_int import check_implicit_int
 from leanc.backends.cbmc.program_inputs import cprover_declaration_problem, prepare_inputs
 from leanc.backends.cbmc.properties import (
@@ -39,6 +39,10 @@ NOTHING_CHECKED = "CBMC generated no property to check for this harness and code
 RECORD_LAYOUT_PROBLEM = "record_layout_problem"
 NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
 LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence=NO_PASS_WITHOUT_LAYOUT_AGREEMENT)
+SHARED_MEANING = HeldProblemKind(
+    detail_key="shared_definition_problem",
+    consequence="CBMC keeps one body for a definition that several files compile, so this gate cannot pass",
+)
 
 
 def _missing_inputs(ctx: BackendContext) -> list[str]:
@@ -147,9 +151,15 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.hold_problem(LAYOUT_AGREEMENT, layouts)
     else:
         gate.details["record_layouts"] = layouts.details()
-    shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
+    tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
+    if isinstance(tables, ToolProblem):
+        return gate.stopped(tables)
+    shadowed = shadowed_definition_problem(ctx, *tables)
     if shadowed is not None:
         return gate.stopped(shadowed)
+    differing = shared_definition_problem(ctx, *tables)
+    if differing is not None:
+        gate.hold_problem(SHARED_MEANING, differing)
     implicit = check_implicit_int(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(implicit, ToolProblem):
         return gate.stopped(implicit)

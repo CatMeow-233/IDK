@@ -85,6 +85,7 @@ class SymbolInterface:
     header_declared: frozenset[str] = frozenset()
     declared_in: Mapping[str, str] = field(default_factory=dict)
     native_definitions: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    inline_file_local_use: Mapping[str, str] = field(default_factory=dict)
 
 
 def library_reasons(
@@ -192,6 +193,7 @@ def unit_interface(
         interface.header_declared,
         interface.declared_in,
         dict(native_definitions or {}),
+        facts.inline_file_local_use,
     )
 
 
@@ -259,6 +261,17 @@ def _import_problem(
                    f"or static inline helper; allowed: {', '.join(sorted(ALLOWED_IMPORTS))}"))
 
 
+def _header_inline_problem(name: str, interface: SymbolInterface) -> Problem | None:
+    used = interface.inline_file_local_use.get(name)
+    if used is None:
+        return None
+    return Problem("SYMBOL_OVERRIDE", (f"emits the external definition of '{name}', an inline function of a protected "
+                   f"header whose body reaches '{used}', a file-local name this editable file declares or can write: "
+                   f"a call of '{name}' in the test driver can bind to this copy and use the editable '{used}' instead "
+                   f"of the driver's own. An edit of the editable files can stop emitting it (no extern declaration of "
+                   f"'{name}'); otherwise {PROTECTED_CHANGE}: make '{name}' static inline"))
+
+
 def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolInterface | None) -> Problem | None:
     if nm_type in WEAK_DEFINITION_TYPES:
         return Problem("SYMBOL_OVERRIDE", f"weak definition of '{name}' is not allowed")
@@ -269,6 +282,9 @@ def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolI
         return Problem("SYMBOL_OVERRIDE", f"defines external symbol {name}: {why}")
     if interface is None:
         return None
+    borrowed = _header_inline_problem(name, interface)
+    if borrowed is not None:
+        return borrowed
     if name == target and name in interface.library:
         return Problem("SYMBOL_OVERRIDE", (f"defines the target '{name}', which is a library name "
                        f"({interface.library[name]}): trusted code (the harness, CBMC's library models, the inline "
