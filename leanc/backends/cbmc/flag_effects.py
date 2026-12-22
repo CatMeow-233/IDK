@@ -49,7 +49,9 @@ FUSED_FEATURES = frozenset({"+fma", "+fma4"})
 _TARGET_ATTRIBUTE_RE = re.compile(r' "(?:target-cpu|target-features|tune-cpu)"="[^"]*"')
 _TARGET_FEATURES_RE = re.compile(r'"target-features"="([^"]*)"')
 _FUSIBLE_OPERATION_RE = re.compile(r'^  [^"\n]*(?:fmuladd\.| contract | fast )', re.MULTILINE)
-_OPTIMISER_ANSWERED_RE = re.compile(r"\b__builtin_(?:constant_p|(?:dynamic_)?object_size)\b")
+_OPTIMISER_DECIDED_RE = re.compile(
+    r"\b__builtin_(?:constant_p|(?:dynamic_)?object_size)\b|#pragma .*\b(?:float_control|reassociate|reciprocal)\b"
+)
 UNKNOWN_EFFECT = (
     "compile.flags {flags} rule out a verified verdict: CBMC is not given them, and they are not on the list of options "
     "known to leave the program CBMC checks equal to the build"
@@ -58,8 +60,8 @@ OTHER_TEXT = (
     "compile.flags {flags}, which CBMC is not given, change the preprocessed text of the project's own code "
     "({where}): CBMC checked other code than the build (no verified verdict)"
 )
-OPTIMISER_ANSWER = (
-    "the optimisation level in compile.flags changes what {word} ({where}) returns, and CBMC is not given it: CBMC "
+OPTIMISER_DECISION = (
+    "the optimisation level in compile.flags changes what {word} ({where}) does, and CBMC is not given it: CBMC "
     "checked other code than the build (no verified verdict)"
 )
 OTHER_PROGRAM = (
@@ -119,11 +121,11 @@ def _first_difference(built: list[tuple[Origin, str]], checked: list[tuple[Origi
     return None
 
 
-def _optimiser_answer(lines: list[tuple[Origin, str]]) -> str | None:
+def _optimiser_decision(lines: list[tuple[Origin, str]]) -> str | None:
     for origin, line in lines:
-        found = _OPTIMISER_ANSWERED_RE.search(line)
+        found = _OPTIMISER_DECIDED_RE.search(line)
         if found:
-            return OPTIMISER_ANSWER.format(word=found.group(), where=f"{origin.file}:{origin.line}")
+            return OPTIMISER_DECISION.format(word=found.group(), where=f"{origin.file}:{origin.line}")
     return None
 
 
@@ -192,7 +194,7 @@ def _text_problem(unit: _Unit, macro_flags: tuple[str, ...], measured: tuple[str
     different = _first_difference(built, plain)
     if different is not None:
         return _no_pass(OTHER_TEXT.format(flags=", ".join(macro_flags), where=f"{different.file}:{different.line}"))
-    return _no_pass(_optimiser_answer(built)) if may_optimise(macro_flags) else None
+    return _no_pass(_optimiser_decision(built)) if may_optimise(macro_flags) else None
 
 
 def unapplied_flags_problem(

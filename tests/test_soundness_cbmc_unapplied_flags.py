@@ -79,7 +79,7 @@ def _lanes(condition: str) -> Program:
     return Program("unsigned lanes(unsigned n)", LANE_BODY, "    assert(lanes(nondet_uint()) == 1u);\n", declarations)
 
 
-def _contracted_by(pragma: str) -> Program:
+def _under_pragma(pragma: str) -> Program:
     return dataclasses.replace(DIFFERENCE_OF_SQUARES, declarations=f"#pragma {pragma}\n")
 
 
@@ -145,10 +145,10 @@ OTHER_PROGRAMS = {
     "evaluation method": (DIFFERENCE_OF_SQUARES, ("-ffp-eval-method=extended",), "change the program clang compiles from src/w.c"),
     "fma4": (DIFFERENCE_OF_SQUARES, ("-mfma4",), "add -ffp-contract=off"),
     "contraction allowed by a pragma": (
-        _contracted_by("clang fp contract(fast)"), ("-mfma", "-ffp-contract=off"), "no pragma that allows contraction"
+        _under_pragma("clang fp contract(fast)"), ("-mfma", "-ffp-contract=off"), "no pragma that allows contraction"
     ),
     "imprecise by a pragma": (
-        _contracted_by("float_control(precise, off)"), ("-mfma", "-ffp-contract=off"), "no pragma that allows contraction"
+        _under_pragma("float_control(precise, off)"), ("-mfma", "-ffp-contract=off"), "no pragma that allows contraction"
     ),
     "no errno": (LIBRARY_SQUARE_ROOT, ("-fno-math-errno",), "change the program clang compiles from src/w.c"),
     "no errno, freestanding": (BUILTIN_SQUARE_ROOT, ("-ffreestanding", "-fno-math-errno"), "change the program clang compiles from src/w.c"),
@@ -156,6 +156,15 @@ OTHER_PROGRAMS = {
     "object size known after inlining": (INLINED_OBJECT_SIZE, ("-O2",), "what __builtin_object_size (include/w.h:"),
     "dynamic object size known after inlining": (
         INLINED_DYNAMIC_OBJECT_SIZE, ("-O2",), "what __builtin_dynamic_object_size (include/w.h:"
+    ),
+    "imprecise by a pragma, without fma": (
+        _under_pragma("float_control(precise, off)"), ("-O2",), "changes what #pragma float_control (include/w.h:"
+    ),
+    "reassociated by a pragma": (
+        _under_pragma("clang fp reassociate(on)"), ("-O2",), "changes what #pragma clang fp reassociate (include/w.h:"
+    ),
+    "divided by a reciprocal": (
+        _under_pragma("clang fp reciprocal(on)"), ("-O2",), "changes what #pragma clang fp reciprocal (include/w.h:"
     ),
     "file name": (FILE_NAME, ("-fmacro-prefix-map=include/=x/",), "change the program clang compiles from src/w.c"),
     "a value that spells another option": (
@@ -181,6 +190,7 @@ SAME_PROGRAMS = {
     "fma without contraction": (DIFFERENCE_OF_SQUARES, ("-O2", "-march=x86-64-v3", "-ffp-contract=off")),
     "avx2 without fma": (DIFFERENCE_OF_SQUARES, ("-O2", "-mavx2")),
     "defaults spelled out and tool output": (DIFFERENCE_OF_SQUARES, ("-mfpmath=sse", "-integrated-as", "-fstack-usage")),
+    "contraction forbidden by a pragma": (_under_pragma("clang fp contract(off)"), ("-O2", "-mfma")),
     "optimisation switched off": (_lanes("defined(__OPTIMIZE__)"), ("-O0",)),
     "constant without optimisation": (INLINED_CONSTANT, ("-fPIC",)),
     "file name kept": (FILE_NAME, ("-fmacro-prefix-map=/build=.",)),
