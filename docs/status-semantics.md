@@ -51,7 +51,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   作為引入搜尋路徑的檔案（header map）是 integrity 的 `TOOL_ERROR`。`compile.flags` 含強制引入
   （`-include`、`-imacros` 等）時，通過的 `cbmc` / `inductive` 關卡改為 `INCONCLUSIVE`（`UNKNOWN`）。
   之後逐記號比較兩邊文字中屬於專案檔案的行（每個可編輯原始檔與 harness；harness 由 `clang -E` 以 gnu 變體的標準與 `-D__CPROVER__` 讀取一次）。
-  差異只有在 clang 把兩份文字編譯成相同的未最佳化 IR 時才接受；否則 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，原因代碼
+  差異只有在 clang 把兩份文字編譯成相同的未最佳化 IR（帶 sanitizer 檢測）時才接受；專案檔案定義或取消定義的巨集若被之後進入的專案外標頭檔
+  讀取（特性測試巨集與 `NDEBUG` 除外），也要求相同的 IR；否則 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，原因代碼
   `project_text_differs`，`details.project_text`），反例仍是反例；`inductive` 關卡對它的 harness 做同樣的比較，有差異時為 `TOOL_ERROR`。
   快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
   規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。
