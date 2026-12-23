@@ -314,7 +314,7 @@ def prepare_inputs(
         editable=tuple((unit.source, path) for unit, path in zip(units, verify) if unit.role == EDITABLE_ROLE),
         project_text=project_text,
         clang_views=views,
-        unconverted=next(iter(problems), None),
+        unconverted=problems[-1] if problems else None,
     )
 
 

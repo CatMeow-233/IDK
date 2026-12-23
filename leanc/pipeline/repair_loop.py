@@ -11,7 +11,14 @@ from leanc.foundation.redact import redact
 from leanc.foundation.status import REPAIRABLE, Status, is_success
 from leanc.foundation.workspace import Workspace
 from leanc.llm.base import AttemptFeedback, RepairProposal, RepairRequest
-from leanc.pipeline.attempt_feedback import accepted_note, attempt_feedback, history_entry, reverted_note
+from leanc.pipeline.attempt_feedback import (
+    SPEC_REMEDY,
+    accepted_note,
+    attempt_feedback,
+    history_entry,
+    refusals_in_approved_files,
+    reverted_note,
+)
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON, verify
 from leanc.pipeline.freshness import changed_files, status_for_workspace
 from leanc.pipeline.inductive_code_guard import BLOCKED_CANDIDATE_DIR, InductiveCodeGuard, blocked_rounds_note
@@ -202,13 +209,15 @@ class _RepairSession:
         self.spec_yaml = spec_to_yaml(spec)
         self.rounds: list[RepairRound] = []
         self.last_attempt: AttemptFeedback | None = None
+        self.stopped_by: list[str] = []
         self.repair_dir = run_dir / "repair"
         self.repair_dir.mkdir(parents=True, exist_ok=True)
 
     def run(self, max_rounds: int) -> None:
         for number in range(1, max_rounds + 1):
             verified = self._round(number)
-            if verified is not None and goal_reached(verified):
+            self.stopped_by = [] if verified is None else refusals_in_approved_files(verified, self.spec)
+            if self.stopped_by or (verified is not None and goal_reached(verified)):
                 break
 
     def _request(self, number: int) -> RepairRequest:
@@ -336,6 +345,8 @@ class _RepairSession:
             f"no verified candidate after {len(self.rounds)} round(s); best status {self.best_vr.status.value}; "
             f"workspace left unchanged{blocked_rounds_note(self.rounds)}"
         )
+        if self.stopped_by:
+            message += f"; stopped early: {'; '.join(self.stopped_by)}; {SPEC_REMEDY}"
         return RepairOutcome(status=Status.REPAIR_EXHAUSTED, final=self.best_vr, rounds=self.rounds, message=message)
 
     def _write_back_refused(self, changed: list[str], verified_dir: Path) -> RepairOutcome:

@@ -169,7 +169,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if inputs.unconverted is not None:
         gate.hold_problem(OPERAND_AGREEMENT, inputs.unconverted)
     flags = unapplied_flags(gate.compile_options, platform_architecture(gate.platform))
-    flag_problem = unapplied_flags_problem(ctx, gate.limits, flags, gate.invocations)
+    flag_problem = unapplied_flags_problem(ctx, gate.limits, flags, inputs, gate.invocations)
     if flag_problem is not None:
         gate.hold_problem(UNAPPLIED_FLAGS, flag_problem)
     shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
