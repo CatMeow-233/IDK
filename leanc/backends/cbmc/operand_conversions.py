@@ -12,6 +12,7 @@ from leanc.backends.clang import sandbox_visible_path
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.address_values import may_use_an_address_as_a_number, refuse_address_values
 from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
 from leanc.rules.c_text import LITERAL_RE, without_directives
 from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
@@ -47,8 +48,8 @@ AS_WRITTEN = "as written"
 CONVERTED = "converted"
 WITH_SIGNED_ENUMS = "with signed enums"
 NO_OPERAND_AGREEMENT = (
-    "CBMC computes some operands, conversions, overflow checks and initialisers otherwise than clang; Lean C could not show that it "
-    "computes this unit as the build does"
+    "CBMC computes some operands, conversions, overflow checks, addresses and initialisers otherwise than clang; Lean C could not show that "
+    "it computes this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
@@ -111,6 +112,7 @@ class _Unit:
             root = parsed_tree(tree)
             refuse_misread_initialisers(root, view)
             refuse_inexact_overflow_checks(root, view)
+            refuse_address_values(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
             checks = float_to_integer_checks(root, view)
         except RefusedCode as refused:
@@ -146,6 +148,7 @@ def may_compute_differently(text: str) -> bool:
         or may_initialise_differently(code)
         or may_check_an_overflow(code)
         or may_convert_a_float(code)
+        or may_use_an_address_as_a_number(code)
     )
 
 

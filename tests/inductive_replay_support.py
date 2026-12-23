@@ -20,6 +20,7 @@ TALLY_RECORDING = RECORDINGS / "tally_build.json"
 RUNTIME_PLACEHOLDER = "@LEANC_RUNTIME@"
 INCLUDE_PLACEHOLDER = "@LEANC_INCLUDE@"
 RUN_PLACEHOLDER = "@RUN@"
+SYNTAX_TREE_ROOT = "TranslationUnitDecl"
 SYMBOL_TABLE_KEY = "symbolTable"
 OUTPUT_FLAG = "-o"
 GOTO_CC = "goto-cc"
@@ -77,6 +78,8 @@ def _compact_symbol(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def compact_stdout(stdout: str) -> str:
+    if stdout.startswith("{") and SYNTAX_TREE_ROOT in stdout:
+        return json.dumps({"kind": SYNTAX_TREE_ROOT})
     if SYMBOL_TABLE_KEY not in stdout:
         return stdout
     messages = json.loads(stdout)

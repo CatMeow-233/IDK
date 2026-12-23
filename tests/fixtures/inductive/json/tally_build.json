@@ -72,6 +72,16 @@
  },
  {
   "exit_code": 0,
+  "label": "clang tree of harness/inductive.c (as written)",
+  "output_truncated": false,
+  "signal": null,
+  "stderr": "",
+  "stdout": "{\"kind\": \"TranslationUnitDecl\"}",
+  "timed_out": false,
+  "tool": "clang"
+ },
+ {
+  "exit_code": 0,
   "label": "verify compile trusted_0_models",
   "output_truncated": false,
   "signal": null,
