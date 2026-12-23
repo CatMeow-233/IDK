@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from interface_support import HARNESS, HARNESS_TEXT, HEADER, LOOP_SOURCE, MACRO_HEADER, SOURCE, InterfaceProject
 
-from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID, ENTRY_REMEDY, PRESENCE_REMEDY
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.gate import APPROVED_MEANING
 from leanc.foundation.runner import Limits
@@ -52,16 +52,17 @@ def test_no_path_reaches_an_editable_file_from_the_approved_view(needs_clang, ne
 
 
 @pytest.mark.parametrize(
-    "header, harness, second, reason",
+    "header, harness, second, reason, remedy",
     [
-        pytest.param(MACRO_HEADER, INCLUDING_HARNESS, SECOND_TEXT, f"enters the editable file {SECOND_SOURCE}", id="include"),
-        pytest.param(GUARDED_HEADER, GUARDED_HARNESS, "", ABSENT, id="presence"),
+        pytest.param(MACRO_HEADER, INCLUDING_HARNESS, SECOND_TEXT, f"enters the editable file {SECOND_SOURCE}", ENTRY_REMEDY, id="include"),
+        pytest.param(GUARDED_HEADER, GUARDED_HARNESS, "", ABSENT, PRESENCE_REMEDY, id="presence"),
     ],
 )
-def test_a_harness_whose_text_needs_an_editable_file_never_passes(needs_cbmc, needs_clang, tmp_path, header, harness, second, reason):
+def test_a_harness_whose_text_needs_an_editable_file_never_passes(needs_cbmc, needs_clang, tmp_path, header, harness, second, reason, remedy):
     project = InterfaceProject(header=header, harness=harness, sources={SOURCE: LOOP_SOURCE, SECOND_SOURCE: second})
     result = run_cbmc(_context(project, tmp_path))
     assert result.outcome is Outcome.ERROR and f"the text of the harness {HARNESS} {reason}" in result.summary, result.summary
+    assert result.summary.endswith(remedy)
     assert EDITABLE_DEPENDENCE_RULE_ID in {diagnostic.rule_id for diagnostic in result.diagnostics}
 
 
