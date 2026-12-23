@@ -156,8 +156,10 @@ def wp_assumptions(
         "loop invariants, loop variants, assertions and helper-function contracts written in the editable sources "
         "are proof obligations (all proved), not assumptions",
         _non_vacuity_evidence(details.get("smoke_tests") or {}),
-        "the result concerns the C source as preprocessed and parsed by Frama-C; compiler correctness and the "
-        "platform's actual libc are outside its scope",
+        "the result concerns the C source as preprocessed and parsed by Frama-C with its own C library headers: the "
+        "project text and the sizes it spells equal the build's, but the values of library macros (SOMAXCONN is 128 "
+        "there and 4096 in glibc) are those headers'; compiler correctness and the platform's actual libc are outside "
+        "its scope",
     ]
     statements += compile_statements(spec, compile_flags)
     statements += [f"WP memory-model hypothesis (assumed): {h}" for h in details.get("memory_model_hypotheses") or []]
