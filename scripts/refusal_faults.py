@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -19,14 +18,12 @@ from scripts.corpus_calls import (
 )
 from scripts.sharded_suite import BESIDE_OTHERS, run_pytest
 
-PYTEST_OPTIONS = ("-x", "--no-header", "--tb=no", "--keep-duplicates", "-m", BESIDE_OTHERS)
+PYTEST_OPTIONS = ("-x", "--no-header", "--tb=no", "-m", BESIDE_OTHERS)
 FAILED_TEST = ("FAILED ", "ERROR ")
 EXIT_TESTS_PASSED = 0
 EXIT_TESTS_FAILED = 1
 EXIT_COULD_NOT_RUN = 2
 FAULT_TIMEOUT_S = 1200
-MAX_TESTS_TRIED_FIRST = 40
-MAX_ARGUMENT_CHARS = 2000
 PACKAGE = "leanc"
 SWITCH_MODULE = "refusal_switch"
 KEPT = "kept"
@@ -39,7 +36,7 @@ def {KEPT}(refusal):
     trace = os.environ.get("{TRACE_VARIABLE}")
     if trace:
         with open(trace, "a", encoding="utf-8") as out:
-            out.write(refusal + "\\t" + os.environ.get("PYTEST_CURRENT_TEST", "") + "\\n")
+            out.write(refusal + "\\n")
     return refusal != os.environ.get("{OFF_VARIABLE}")
 """
 NOT_COPIED = shutil.ignore_patterns(".git", ".leanc", "__pycache__")
@@ -171,29 +168,20 @@ def _pytest(root: Path, selection: list[str], timeout: float | None, **variables
     return code, out + err
 
 
-def _tests_by_refusal(trace: Path) -> dict[str, list[str]]:
-    tests: dict[str, dict[str, None]] = defaultdict(dict)
-    for line in trace.read_text(encoding="utf-8").splitlines() if trace.exists() else ():
-        refusal, _, current = line.partition("\t")
-        tests[refusal][current.rpartition(" (")[0]] = None
-    return {refusal: [test for test in found if test] for refusal, found in tests.items()}
-
-
-def _verdict(root: Path, selection: list[str], tests: dict[str, list[str]], refusal: str) -> tuple[bool, str]:
-    if refusal not in tests:
+def _verdict(root: Path, selection: list[str], reached: frozenset[str], refusal: str) -> tuple[bool, str]:
+    if refusal not in reached:
         return False, "not reached by any test"
-    likely = [test for test in tests[refusal] if len(test) <= MAX_ARGUMENT_CHARS][:MAX_TESTS_TRIED_FIRST]
-    code, output = _pytest(root, [*likely, *selection], FAULT_TIMEOUT_S, **{OFF_VARIABLE: refusal})
+    code, output = _pytest(root, selection, FAULT_TIMEOUT_S, **{OFF_VARIABLE: refusal})
     if code == EXIT_TESTS_PASSED:
-        return False, f"no test fails without it; {len(tests[refusal])} reach it"
+        return False, "no test fails without it"
     failed = [line for line in output.splitlines() if line.startswith(FAILED_TEST)]
     if code == EXIT_TESTS_FAILED and failed:
         return True, failed[0][:SHOWN_TEST_CHARS]
     return False, f"pytest exit {code}: {output[-SHOWN_OUTPUT_CHARS:]}"
 
 
-def _is_noticed(root: Path, selection: list[str], tests: dict[str, list[str]], refusal: str) -> bool:
-    noticed, why = _verdict(root, selection, tests, refusal)
+def _is_noticed(root: Path, selection: list[str], reached: frozenset[str], refusal: str) -> bool:
+    noticed, why = _verdict(root, selection, reached, refusal)
     print(f"{'noticed' if noticed else 'NOT NOTICED'} {refusal}: {why}", flush=True)
     return noticed
 
@@ -212,11 +200,11 @@ def _run(modules: list[str], selection: list[str], jobs: int, work: Path) -> int
         (root / module).write_text(text, encoding="utf-8")
         refusals.extend(found)
     code, output = _pytest(root, selection, None, **{TRACE_VARIABLE: str(trace)})
-    tests = _tests_by_refusal(trace)
-    if code != EXIT_TESTS_PASSED or not tests:
+    reached = frozenset(trace.read_text(encoding="utf-8").splitlines() if trace.exists() else ())
+    if code != EXIT_TESTS_PASSED or not reached:
         print(f"{output[-SHOWN_OUTPUT_CHARS:]}\nREFUSAL FAULTS could not run: the tests fail or reach no refusal without a fault")
         return EXIT_COULD_NOT_RUN
-    missed = run_parallel(partial(_is_noticed, root, selection, tests), refusals, jobs).count(False)
+    missed = run_parallel(partial(_is_noticed, root, selection, reached), refusals, jobs).count(False)
     print(f"REFUSAL FAULTS {len(refusals)} refusals, {missed} not noticed")
     return 1 if missed else 0
 

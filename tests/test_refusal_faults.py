@@ -63,30 +63,21 @@ REFUSALS = [
         "helped:41",
     )
 ]
-FIRST_IN_THE_FILE = "test_that_reaches_no_refusal"
-TEST_ID_TOO_LONG_TO_TRY_FIRST = FIRST_IN_THE_FILE
 FAILING_TESTS = (
-    "test_reader", "test_problem[one]", TEST_ID_TOO_LONG_TO_TRY_FIRST, "test_problem[]", "test_problem[three]",
+    "test_reader", "test_problem[one]", "test_problem[two]", "test_problem[]", "test_problem[three]",
     "test_words", "test_words", "test_words", "test_helped",
 )
-FAILS_WITH_ANY_FAULT = f'''import os
-
-import pytest
+TESTS = '''import pytest
 
 from leanc import rule
 
-
-def {FIRST_IN_THE_FILE}():
-    assert "LEANC_REFUSAL_OFF" not in os.environ
-'''
-TESTS = f'''{FAILS_WITH_ANY_FAULT}
 
 def test_reader():
     with pytest.raises(ValueError):
         rule.Reader().name("")
 
 
-@pytest.mark.parametrize("text", ["one", "", "three", "two" * 100000])
+@pytest.mark.parametrize("text", ["one", "", "three", "two"])
 def test_problem(text):
     assert rule.problem(text)
 
@@ -99,7 +90,7 @@ def test_words():
 def test_helped():
     assert rule.helped("bad") == ["the text bad is refused"]
 '''
-WEAKER_TESTS = TESTS.replace(', "two" * 100000', "").replace("    assert len(rule.words(\"ok!\")) == 2\n", "")
+WEAKER_TESTS = TESTS.replace(', "two"', "").replace("    assert len(rule.words(\"ok!\")) == 2\n", "")
 TESTS_THAT_STOP_WHEN_IMPORTED = """from leanc import rule
 
 assert rule.problem("three")
@@ -108,10 +99,34 @@ assert rule.problem("three")
 def test_nothing():
     pass
 """
-ONLY_AN_ALONE_TEST_FAILS = FAILS_WITH_ANY_FAULT.replace("def ", "@pytest.mark.alone\ndef ") + '''
+ONLY_AN_ALONE_TEST_FAILS = '''import os
+
+import pytest
+
+from leanc import rule
+
+
+@pytest.mark.alone
+def test_that_fails_with_any_fault():
+    assert "LEANC_REFUSAL_OFF" not in os.environ
+
 
 def test_that_needs_no_refusal():
     rule.problem("three")
+'''
+ONLY_REPEATED_OR_REORDERED_TESTS_FAIL = '''from leanc import rule
+
+RAN = []
+
+
+def test_that_runs_first():
+    RAN.append(1)
+    assert len(RAN) == 1
+
+
+def test_that_needs_no_refusal():
+    rule.problem("three")
+    assert RAN
 '''
 TESTS_THAT_FAIL = "def test_fails():\n    assert False\n"
 
@@ -160,16 +175,17 @@ def test_an_unneeded_refusal_is_named_and_gives_exit_1(judged):
     ]
 
 
-def test_a_failing_test_that_is_marked_alone_notices_nothing(judged):
-    code, lines = judged(ONLY_AN_ALONE_TEST_FAILS)
-    assert code == 1 and f"NOT NOTICED {REFUSALS[4]}: no test fails without it; 1 reach it" in lines
+@pytest.mark.parametrize("tests", [ONLY_AN_ALONE_TEST_FAILS, ONLY_REPEATED_OR_REORDERED_TESTS_FAIL])
+def test_a_test_that_would_fail_for_another_reason_notices_nothing(judged, tests):
+    code, lines = judged(tests)
+    assert code == 1 and f"NOT NOTICED {REFUSALS[4]}: no test fails without it" in lines
 
 
 def test_no_more_fault_runs_than_jobs_at_the_same_time(judged, monkeypatch):
     running: list[str] = []
     counted: list[int] = []
 
-    def record(root, selection, tests, refusal):
+    def record(root, selection, reached, refusal):
         running.append(refusal)
         counted.append(len(running))
         time.sleep(OVERLAP_S)
