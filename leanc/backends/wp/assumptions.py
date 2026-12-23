@@ -13,6 +13,10 @@ NOT_CHECKED_BY_RTE = "reads of uninitialised memory, pointer alignment (\\aligne
 MACHINE_MODEL_FACTS = "32-bit int, 64-bit long and pointers, signed char, little-endian"
 DUMP_MACHINE_DESCRIPTION = "clang -dumpmachine"
 ASSUMED_WITHOUT_PROOF = "ASSUMED WITHOUT PROOF and visible to the proof"
+UNDEFINED_LOGIC_READS_NOTHING = (
+    "a predicate or logic function declared there without a definition and without a reads clause is taken not to depend "
+    "on the memory its pointer arguments point to"
+)
 FRAMA_C_WARNING = "Frama-C warned, and the proof may rest on it"
 UNAPPLIED_FLAGS_CONSEQUENCE = (
     "Frama-C preprocesses with its own machdep, C11, the include directories and compile.defines only; "
@@ -54,7 +58,7 @@ def _assumed_contracts_scope(generated_clauses: list[str]) -> str:
     return (
         "calls of functions without a body rest on the ACSL contracts of those functions (Frama-C's libc or a "
         "protected header), which are assumed, not proved" + generated + "; logic definitions of the protected headers "
-        "are taken as written"
+        f"are taken as written, and {UNDEFINED_LOGIC_READS_NOTHING}"
     )
 
 

@@ -22,7 +22,7 @@ from leanc.backends.wp.assumed_properties import (
     inline_assembly,
     parse_property_report,
 )
-from leanc.backends.wp.assumptions import ASSUMED_WITHOUT_PROOF, FRAMA_C_WARNING
+from leanc.backends.wp.assumptions import ASSUMED_WITHOUT_PROOF, FRAMA_C_WARNING, UNDEFINED_LOGIC_READS_NOTHING
 from leanc.backends.wp.console import SKIPPED_RTE_GUARDS
 from leanc.foundation.status import Outcome
 
@@ -100,6 +100,17 @@ int same(int a)
     return u.i + fence(a);
 }
 """
+UNDEFINED_LOGIC_H = """\
+extern int level;
+/*@ axiomatic Order { predicate sorted{L}(int *a); } */
+/*@ axiomatic Sum { logic integer total(int *a); } */
+/*@ axiomatic Level { logic integer current{L} reads level; predicate settled{L}(int *a); } */
+/*@ requires \\valid(a) && \\separated(a, &level) && sorted(a) && total(a) == 3 && settled(a);
+    assigns *a;
+    ensures sorted(a) && total(a) == 3 && settled(a); */
+int put(int *a);
+"""
+UNDEFINED_LOGIC_C = '#include "add.h"\nint put(int *a) { *a = 9; return 0; }\n'
 TRIGONOMETRY_H = """\
 #define THEORY real::Trigonometry
 /*@ import why3: THEORY; */
@@ -236,6 +247,13 @@ def test_a_proof_of_a_wrong_function_names_the_union_and_the_assembly_it_rests_o
     clobber, union = sorted(_warning_statements(res))
     assert "[kernel:asm:clobber] " in clobber and clobber.endswith("(include/add.h:7)")
     assert "[wp:union] " in union and all(f"src/impl.c:{line}" in union for line in (6, 7, 8))
+
+
+def test_frama_c_warns_about_one_of_three_predicates_it_takes_to_ignore_the_written_memory(tmp_path, needs_framac):
+    res = run_wp(make_project(tmp_path, header=UNDEFINED_LOGIC_H, src=UNDEFINED_LOGIC_C, function="put"))
+    assert res.outcome is Outcome.PASS, res.summary
+    assert _warning_statements(res) == [f"{FRAMA_C_WARNING}: [wp] No definition for 'sorted' interpreted as reads nothing"]
+    assert any(UNDEFINED_LOGIC_READS_NOTHING in text for text in res.details["assumptions"])
 
 
 def test_only_a_pass_is_followed_by_the_property_report(fake_framac):
