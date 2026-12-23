@@ -11,19 +11,17 @@ from leanc.backends.cbmc.symbol_table import (
     SOURCE_LOCATION_KEY,
     Symbol,
     SymbolTable,
+    is_constant_type,
+    named_sub,
     source_place,
 )
 
 __all__ = ["UnitTable", "differing_definitions", "external_definitions"]
 
 ID_KEY = "id"
-SUB_KEY = "sub"
-NAMED_SUB_KEY = "namedSub"
 IDENTIFIER_KEY = "identifier"
 TYPE_KEY = "type"
 INCOMPLETE_KEY = "incomplete"
-CONSTANT_KEY = "#constant"
-ARRAY_TYPE_ID = "array"
 COMPOUND_LITERAL_ID = "compound_literal"
 LOCATION_KEYS = frozenset({SOURCE_LOCATION_KEY, "#end_location"})
 PARAMETER_NAME_KEYS = frozenset({"#base_name", "#identifier"})
@@ -40,11 +38,6 @@ def external_definitions(table: SymbolTable) -> dict[str, Symbol]:
     return {name: symbol for name, symbol in table.items() if symbol.has_external_name and symbol.real_file and symbol.defines}
 
 
-def _named(node: Any, key: str) -> Any:
-    named = node.get(NAMED_SUB_KEY) if isinstance(node, Mapping) else None
-    return named.get(key) if isinstance(named, Mapping) else None
-
-
 def _first_mismatch(left: Any, right: Any, ignored: frozenset[str], referenced: set[str], place: str) -> str | None:
     pending = [(left, right, place)]
     while pending:
@@ -52,11 +45,11 @@ def _first_mismatch(left: Any, right: Any, ignored: frozenset[str], referenced: 
         if isinstance(here, list) and isinstance(there, list) and len(here) == len(there):
             pending.extend((*pair, place) for pair in zip(here, there))
         elif isinstance(here, Mapping) and isinstance(there, Mapping):
-            place = source_place(_named(here, SOURCE_LOCATION_KEY)) or place
+            place = source_place(named_sub(here, SOURCE_LOCATION_KEY)) or place
             keys = [key for key in here if key not in ignored]
             if set(keys) != there.keys() - ignored:
                 return place
-            identifier = _named(here, IDENTIFIER_KEY)
+            identifier = named_sub(here, IDENTIFIER_KEY)
             if here.get(ID_KEY) and isinstance(identifier, Mapping):
                 referenced.add(str(identifier.get(ID_KEY)))
             pending.extend((here[key], there[key], place) for key in keys)
@@ -74,13 +67,7 @@ def _symbol_mismatch(here: Symbol, there: Symbol, referenced: set[str]) -> str |
 
 
 def _incomplete_type(symbol: Symbol) -> bool:
-    return symbol.is_type and _named(symbol.type_node, INCOMPLETE_KEY) is not None
-
-
-def _constant(held: Any) -> bool:
-    while isinstance(held, Mapping) and held.get(ID_KEY) == ARRAY_TYPE_ID and held.get(SUB_KEY) and _named(held, CONSTANT_KEY) is None:
-        held = held[SUB_KEY][0]
-    return _named(held, CONSTANT_KEY) is not None
+    return symbol.is_type and named_sub(symbol.type_node, INCOMPLETE_KEY) is not None
 
 
 def _literal_types(value: Any) -> Iterator[Any]:
@@ -91,14 +78,14 @@ def _literal_types(value: Any) -> Iterator[Any]:
             pending.extend(node)
         elif isinstance(node, Mapping):
             if node.get(ID_KEY) == COMPOUND_LITERAL_ID:
-                yield _named(node, TYPE_KEY)
+                yield named_sub(node, TYPE_KEY)
             pending.extend(node.values())
 
 
 def _writable_object_of_one_file(symbol: Symbol) -> bool:
     if not symbol.static_lifetime or symbol.has_external_name:
         return False
-    return not all(map(_constant, (symbol.type_node, *_literal_types(symbol.value_node))))
+    return not all(map(is_constant_type, (symbol.type_node, *_literal_types(symbol.value_node))))
 
 
 def _shown(name: str, left: UnitTable, right: UnitTable) -> str:

@@ -2,28 +2,14 @@ from __future__ import annotations
 
 import posixpath
 from collections.abc import Iterable
-from typing import Any
 
-from leanc.backends.cbmc.symbol_table import Symbol, SymbolTable
+from leanc.backends.cbmc.symbol_table import Symbol, SymbolTable, is_constant_type
 
 __all__ = ["editable_static_objects", "static_state_statement"]
 
-CONSTANT_FLAG = "#constant"
-TRUE_ID = "1"
-ARRAY_TYPE_IDS = frozenset({"array", "vector"})
-
-
-def _is_constant(node: Any) -> bool:
-    while isinstance(node, dict):
-        if node.get("namedSub", {}).get(CONSTANT_FLAG, {}).get("id") == TRUE_ID:
-            return True
-        elements = node.get("sub") if node.get("id") in ARRAY_TYPE_IDS else None
-        node = elements[0] if elements else None
-    return False
-
 
 def _is_writable_static_object(symbol: Symbol) -> bool:
-    return symbol.static_lifetime and symbol.defines and not _is_constant(symbol.type_node)
+    return symbol.static_lifetime and symbol.defines and not is_constant_type(symbol.type_node)
 
 
 def _defined_in(symbol: Symbol, files: frozenset[str]) -> bool:
