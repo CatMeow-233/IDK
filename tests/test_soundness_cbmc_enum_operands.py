@@ -5,9 +5,7 @@ from dataclasses import dataclass
 import pytest
 from record_layout_support import (
     HARNESS,
-    HARNESS_FILE,
     PLAIN_HEADER,
-    SOURCE_FILE,
     layout_project,
     without_the_layout_step,
     without_the_operand_conversions,
