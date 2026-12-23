@@ -15,9 +15,12 @@ from leanc.foundation.hashing import sha256_bytes
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
+from leanc.foundation.text import safe_name
 from leanc.foundation.workspace import Workspace
+from leanc.lang.c_lexer import escape_invisible_characters
 from leanc.pipeline.controller import MANDATORY_GATE_AFTER_COMPILE, verify
 from leanc.rules.mutants import Mutant, source_mutants
+from leanc.rules.stack_checks import STACK_FRAME_CHECK_FLAGS, stack_usage_path
 from leanc.specs.model import GATE_ORDER, INDUCTIVE_GATE, Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context, stamp_snapshot
 
@@ -29,9 +32,12 @@ DEFAULT_JUDGES = ("sanitizer", "cbmc")
 EXPENSIVE_JUDGES = (INDUCTIVE_GATE, "wp", "lean")
 FORMAL_JUDGES = ("cbmc", INDUCTIVE_GATE, "wp")
 CANONICAL_OBJECT_FLAGS = ("-O2", "-g0", "-w")
+FUNCTION_LISTING_FLAGS = (*STACK_FRAME_CHECK_FLAGS, "-Xclang", "-disable-llvm-passes")
 C_ONLY = "leanc spec strength supports C specs only"
 NO_JUDGE = "no gate to judge a changed program; name some of the spec's gates with --gates"
 NOT_PASSING = "the current sources must pass every judging gate before changed programs can be compared with them"
+NOTHING_TO_CHANGE = "no changed program can be made: Lean C recognises no function definition in the editable sources"
+UNLISTED_FUNCTIONS = "clang could not list the compiled functions of"
 PROJECT_CHANGED = "the project changed while leanc spec strength was working; run the command again"
 
 
@@ -100,12 +106,16 @@ class StrengthRun:
         if _verdict(_outcomes(baseline), self.judges) is not Verdict.SURVIVED:
             raise LeanCError(f"{NOT_PASSING}: {self._what_did_not_pass(baseline)}")
         generated = [mutant for rel, text in sources.items() for mutant in source_mutants(rel, text)]
+        if not generated:
+            raise LeanCError(NOTHING_TO_CHANGE)
+        changeable = {mutant.function for mutant in generated}
         judged: list[dict[str, Any]] = []
         dropped: Counter[str] = Counter(unchanged_object=0, not_built=0)
         stop: Stop | None = None
         with tempfile.TemporaryDirectory(dir=self.run_dir) as work:
             ctx = make_context(self.spec, self.root, Path(work), self.options)
             originals = {rel: self._object_digest(ctx, sources, rel) for rel in sources}
+            compiled = {function for rel in sources for function in self._compiled_functions(ctx, rel)}
             for mutant in sorted(generated, key=_mixed_order_key):
                 stop = self._stop(len(judged), deadline)
                 if stop is not None:
@@ -120,6 +130,7 @@ class StrengthRun:
                     judged.append(self._judge(mutant, changed, baseline))
         return {
             **self._heading(baseline),
+            "functions_not_changed": sorted(function for function in compiled if function.rpartition(":")[2] not in changeable),
             "generated": len(generated),
             **dropped,
             "not_started": len(generated) - dropped.total() - len(judged),
@@ -143,11 +154,22 @@ class StrengthRun:
         for path, text in sources.items():
             (ctx.snapshot_dir / path).write_text(text, encoding="utf-8")
         stamp_snapshot(self.spec, ctx.snapshot_dir)
-        obj = ctx.build_dir / "strength.o"
-        obj.unlink(missing_ok=True)
+        obj = self._compiled(ctx, rel, CANONICAL_OBJECT_FLAGS)
+        return sha256_bytes(obj.read_bytes()) if obj else None
+
+    def _compiled_functions(self, ctx: BackendContext, rel: str) -> list[str]:
+        obj = self._compiled(ctx, rel, FUNCTION_LISTING_FLAGS)
+        if obj is None:
+            raise LeanCError(f"{UNLISTED_FUNCTIONS} {rel}")
+        listing = stack_usage_path(obj)
+        rows = listing.read_text(encoding="utf-8", errors="replace").splitlines() if listing.is_file() else []
+        return [escape_invisible_characters(row.partition("\t")[0]) for row in rows]
+
+    def _compiled(self, ctx: BackendContext, rel: str, flags: tuple[str, ...]) -> Path | None:
+        output = ctx.build_dir / f"{safe_name(rel)}.o"
         limits = Limits(timeout_s=ctx.timeout(self.spec.compile.timeout_s))
-        proc = ctx.run([*compile_command(ctx, rel, obj), *CANONICAL_OBJECT_FLAGS], limits=limits)
-        return sha256_bytes(obj.read_bytes()) if proc.exit_code == 0 and obj.is_file() else None
+        proc = ctx.run([*compile_command(ctx, rel, output), *flags], limits=limits)
+        return output if proc.exit_code == 0 else None
 
     def _judge(self, mutant: Mutant, sources: dict[str, str], baseline: VerificationResult) -> dict[str, Any]:
         cheap = [gate for gate in self.judges if gate not in EXPENSIVE_JUDGES] or self.judges

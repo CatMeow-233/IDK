@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import leanc.pipeline.commands.strength as strength_command
 import leanc.pipeline.strength as strength
 from leanc import cli
 from leanc.foundation.hashing import sha256_bytes
@@ -29,6 +30,7 @@ class FakeTools:
         self.judge = judge
         self.gates: list[list[str]] = []
         self.unchanged: dict[str, Outcome] = {}
+        self.approvals: list[bool] = []
 
     def verify(self, spec_path, *, options, candidate, **_unused) -> VerificationResult:
         text = candidate[SOURCE]
@@ -40,7 +42,7 @@ class FakeTools:
             run_id="fake",
             spec_hash="0" * 64,
             status=Status.UNKNOWN,
-            approval=ApprovalCheck(approved=not options.check_unapproved),
+            approval=ApprovalCheck(approved=self.approvals.pop(0) if self.approvals else not options.check_unapproved),
             stages=[StageResult(stage=name, outcome=outcome, summary=name) for name, outcome in outcomes.items()],
             source_hashes={HEADER: sha256_bytes((self.root / HEADER).read_bytes()), SOURCE: sha256_bytes(text.encode())},
         )
@@ -57,13 +59,18 @@ def _approve(root: Path) -> None:
     assert cli.main(["spec", "approve", str(root / "spec.yaml"), "--by", "t", "--yes"]) == 0
 
 
-def _use_fake_tools(monkeypatch, root: Path, judge) -> FakeTools:
+def _use_fake_gates(monkeypatch, root: Path, judge) -> FakeTools:
     tools = FakeTools(root, judge)
     monkeypatch.setattr(strength, "verify", tools.verify)
+    return tools
+
+
+def _use_fake_tools(monkeypatch, root: Path, judge) -> FakeTools:
     monkeypatch.setattr(
         strength.StrengthRun, "_object_digest", lambda self, ctx, sources, rel: sources[rel].replace("SAFE_ARRAY_OK", "0")
     )
-    return tools
+    monkeypatch.setattr(strength.StrengthRun, "_compiled_functions", lambda self, ctx, rel: [f"{rel}:3:safe_array_get"])
+    return _use_fake_gates(monkeypatch, root, judge)
 
 
 def _strength(root: Path, *options: str) -> int:
@@ -99,6 +106,7 @@ def test_a_survivor_is_listed_and_the_project_the_approval_and_the_latest_run_st
     assert "src/safe_array.c:8:13 safe_array_get() comparison: >=  ->  >  [sanitizer PASS, cbmc PASS]" in text
     assert "gates of the spec that were not asked: static_analysis\n" in text
     assert "a survivor is not always a wrong program" in text
+    assert record["functions_not_changed"] == [] and strength_command.NOT_CHANGED not in text
 
 
 def test_a_change_the_harness_misses_is_listed_although_a_test_catches_it(project, monkeypatch, capsys):
@@ -137,6 +145,76 @@ def test_an_expensive_gate_judges_only_what_the_cheap_gates_pass(example_copy, m
 def test_the_inductive_gate_brings_the_cbmc_gate_it_reads():
     spec = load_spec(EXAMPLES / "inductive_sponge" / "spec.yaml")
     assert strength.judging_gates(spec, ["inductive"]) == ["cbmc", "inductive"]
+
+
+REPEATED_LAST = """#include "safe_array.h"
+
+int safe_array_get(const int *arr, size_t len, size_t idx, int *out)
+{
+    size_t last;
+    last = len;
+    last = idx;
+    *out = arr[last];
+    return SAFE_ARRAY_OK;
+}
+"""
+
+
+def test_changes_that_do_not_build_or_vanish_when_optimised_are_dropped(project, needs_clang, monkeypatch, capsys):
+    (project / SOURCE).write_text(REPEATED_LAST, encoding="utf-8")
+    _use_fake_gates(monkeypatch, project, lambda text: PASSING)
+    record = _record(project, capsys)
+    judged = {(line, before) for line, before, _after in _with_verdict(record, "survived")}
+    assert judged == {(4, ""), (7, "last = idx"), (8, "*out = arr[last]")}
+    assert (record["generated"], record["unchanged_object"], record["not_built"]) == (7, 2, 2)
+
+
+UNUSUAL_FUNCTIONS = """#include "safe_array.h"
+#define SAME(name) static int name(int value) { return value; }
+SAME(same)
+static int (is_null)(const void *pointer)
+{
+    return pointer == NULL;
+}
+static __attribute__((always_inline)) inline int beyond(idx, len)
+    size_t idx, len;
+{
+    return idx >= len;
+}
+int safe_array_get(const int *arr, size_t len, size_t idx, int *out)
+{
+    if (is_null(arr) || is_null(out) || beyond(idx, len)) {
+        return SAFE_ARRAY_ERR_NULL;
+    }
+    *out = same(arr[idx]);
+    return SAFE_ARRAY_OK;
+}
+"""
+
+
+def test_compiled_functions_that_no_change_reaches_are_named(project, needs_clang, monkeypatch, capsys):
+    (project / SOURCE).write_text(UNUSUAL_FUNCTIONS, encoding="utf-8")
+    _use_fake_gates(monkeypatch, project, lambda text: PASSING)
+    record = _record(project, capsys)
+    assert {m["function"] for m in record["mutants"]} == {"safe_array_get"}
+    assert record["functions_not_changed"] == [f"{SOURCE}:3:same", f"{SOURCE}:4:is_null", f"{SOURCE}:8:beyond"]
+    assert _strength(project) == 0
+    assert f"{strength_command.NOT_CHANGED}: {', '.join(record['functions_not_changed'])}\n" in capsys.readouterr().out
+
+
+def test_a_failed_function_listing_stops_the_run(project, monkeypatch, capsys):
+    _use_fake_gates(monkeypatch, project, lambda text: PASSING)
+    monkeypatch.setattr(strength.StrengthRun, "_compiled", lambda self, ctx, rel, flags: None)
+    assert _strength(project) == EXIT_USAGE
+    assert f"{strength.UNLISTED_FUNCTIONS} {SOURCE}" in capsys.readouterr().err
+
+
+def test_sources_without_a_recognised_function_are_a_usage_error(project, monkeypatch, capsys):
+    source = project / SOURCE
+    source.write_text(source.read_text(encoding="utf-8").replace("safe_array_get(", "(safe_array_get)("), encoding="utf-8")
+    _use_fake_tools(monkeypatch, project, None)
+    assert _strength(project) == EXIT_USAGE
+    assert strength.NOTHING_TO_CHANGE in capsys.readouterr().err
 
 
 def test_the_cap_and_the_time_budget_stop_the_run_and_are_reported(project, monkeypatch, capsys):
@@ -179,8 +257,15 @@ def test_a_protected_file_edited_during_the_run_stops_it(project, monkeypatch, c
     assert strength.PROJECT_CHANGED in capsys.readouterr().err
 
 
+def test_an_approval_that_changes_during_the_run_stops_it(project, monkeypatch, capsys):
+    _use_fake_tools(monkeypatch, project, lambda text: PASSING).approvals = [True, True, False]
+    assert _strength(project) == EXIT_USAGE
+    assert strength.PROJECT_CHANGED in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
-    "option", [("--max-mutants", "0"), ("--time-budget", "0"), ("--time-budget", "nan"), ("--gates", "wp"), ("--gates", "compile")]
+    "option",
+    [("--max-mutants", "0"), ("--time-budget", "0"), ("--time-budget", "nan"), ("--gates", "sanitizer,wp"), ("--gates", "compile")],
 )
 def test_unusable_options_are_usage_errors(project, option):
     assert _strength(project, *option) == EXIT_USAGE

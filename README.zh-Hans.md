@@ -109,13 +109,13 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `--check-unapproved` | spec strength、verify、repair、run | 对未批准的规格运行关卡，结果仅供参考；状态仍是 `SPEC_UNAPPROVED`（`spec strength` 没有状态，会写明规格未批准） |
 | `--provider mock\|openai`、`--mock-dir D`、`--llm-timeout S` | spec draft、generate、repair、run | 选择 LLM |
 
-`leanc spec strength` 给出已批准的检查没有发现的具体程序。它需要一份已经通过各判定关卡的实现，所以在生成之后使用；修改 harness、测试或契约后，也可以在重新批准之前加上 `--check-unapproved` 使用。每个改动程序与当前代码只在一个函数本体内有一处不同：换一个运算符、常量加一、`if` 恒假或恒真、`return 0`、去掉一条语句，或者函数从第二次调用起立即返回。不能编译的改动，以及优化后（`-O2`）目标文件与原程序相同的改动会被丢弃。其余的先经过编译与完整性关卡，再由判定关卡判定：规格中的 `sanitizer` 和 `cbmc`，或 `--gates` 指定的关卡。`inductive`（会同时加入 `cbmc`）、`wp`、`lean` 只有被指定时才运行，与较便宜的关卡同时指定时，只判定所有较便宜的关卡都通过的程序。改动程序按固定的伪随机顺序取用；最多验证 `--max-mutants` 个（默认 40），超过 `--time-budget` 秒（默认 600）后不再开始新的，但不会中断正在运行的那一个。`--fail-fast` 在第一个未通过的关卡之后跳过该改动程序的其余关卡：较快，但下面第二份列表会不完整。输出写明规格中没有参与判定的关卡、统计每个判定关卡的结果，并列出：
+`leanc spec strength` 给出已批准的检查没有发现的具体程序。它需要一份已经通过各判定关卡的实现，所以在生成之后使用；修改 harness、测试或契约后，也可以在重新批准之前加上 `--check-unapproved` 使用。每个改动程序与当前代码只在一个函数本体内有一处不同：换一个运算符、常量加一、`if` 恒假或恒真、`return 0`、去掉一条语句或一个 `for` 条件，或者函数从第二次调用起立即返回。不能编译的改动，以及优化后（`-O2`）目标文件与原程序相同的改动会被丢弃。其余的先经过编译与完整性关卡，再由判定关卡判定：规格中的 `sanitizer` 和 `cbmc`，或 `--gates` 指定的关卡。`inductive`（会同时加入 `cbmc`）、`wp`、`lean` 只有被指定时才运行，与较便宜的关卡同时指定时，只判定所有较便宜的关卡都通过的程序。改动程序按固定的伪随机顺序取用；最多验证 `--max-mutants` 个（默认 40），超过 `--time-budget` 秒（默认 600）后不再开始新的，但不会中断正在运行的那一个。`--fail-fast` 在第一个未通过的关卡之后跳过该改动程序的其余关卡：较快，但下面第二份列表会不完整。输出写明规格中没有参与判定的关卡，以及保持原样的已编译函数（由宏或头文件写成，或 Lean C 认不出它在源代码中的写法，例如 `int (f)(void) {`），统计每个判定关卡的结果，并列出：
 
 - 存活者：每个判定关卡都通过这个改动程序；
 - 某个形式化关卡（`cbmc`、`inductive`、`wp`）通过、但另一个关卡没有通过的程序，例如只有测试发现的改动；
 - 没有形式化关卡通过、也没有关卡否定的程序：超时、工具错误，或契约不再得到证明。
 
-存活者不一定是错误的程序：它的行为可能与原程序相同，也可能是已批准的文字没有规定该行为。没有存活者也不表示规格是完整的：只尝试了这些小改动。此命令不改变任何判定、批准或项目文件，无论结果如何都以 0 退出（当前源代码没有通过判定关卡时为 2，规格未批准时为 40）。
+存活者不一定是错误的程序：它的行为可能与原程序相同，也可能是已批准的文字没有规定该行为。没有存活者也不表示规格是完整的：只尝试了这些小改动。此命令不改变任何判定、批准或项目文件，无论结果如何都以 0 退出（当前源代码没有通过判定关卡、Lean C 认不出任何可改动的函数，或运行期间批准或可编辑 C 代码以外的所列文件有变化时为 2；规格未批准时为 40）。
 
 ## 状态与退出码
 
@@ -210,7 +210,7 @@ jq -r '.verification.source_hashes | to_entries[] | "\(.value)  \(.key)"' out.js
 
 `leanc spec review SPEC --json` 输出 `spec_id`、`version`、`spec_hash`、`changes_since_approval`（首次批准前为 `null`）、`protected_files` 与 `editable_definitions`：`{"complete": bool, "target": str, "names": [{"name", "target", "used_by", "declared_at", "replaceable_in"}], "programs": [{"program", "tool", "read", "reason", "names", "replaceable"}], "not_computed": str|null}`。`used_by` 列出使用该名称、而链接进其中的已批准文件都没有定义它的程序；`replaceable_in` 列出只以非强定义形式定义该名称的原生驱动程序，以及在 harness 文件以外的文件中定义该名称的 harness；`programs[].names` 和 `programs[].replaceable` 是每个程序的这几类名称。每个指定的程序都已读取时 `complete` 为 true。inductive harness 永远是 `"read": false`、`"tool": "not read by any tool"` 的程序，所以有 `inductive` 段的 spec 的 `"complete"` 永远是 false。列表完整或不适用（C++、既无 harness 也无原生驱动程序）时 exit 0，有已批准程序为 `NOT READ` 时 exit 30。它不向项目写入任何内容。
 
-`leanc spec strength SPEC --json` 输出它也存为 `strength.json` 的记录：`spec_id`、`version`、`spec_hash`、`approved`、`source_hashes`、`gates`（判定关卡）、`gates_not_asked`（规格中没有参与判定的关卡）、`generated`、`not_built`、`unchanged_object`、`not_started`、`stopped_by`（`max-mutants`、`time-budget` 或 `null`）与 `mutants`：`[{"file", "line", "column", "function", "operator", "before", "after", "verdict", "outcomes"}]`。`verdict` 为 `survived`、`formal-gate-passed`、`no-verdict`、`caught` 或 `refused`（被编译或完整性关卡挡下，所以没有判定）；`outcomes` 是每个运行过的关卡及其结果。
+`leanc spec strength SPEC --json` 输出它也存为 `strength.json` 的记录：`spec_id`、`version`、`spec_hash`、`approved`、`source_hashes`、`gates`（判定关卡）、`gates_not_asked`（规格中没有参与判定的关卡）、`functions_not_changed`（每个保持原样的已编译函数的 `"file:line:name"`）、`generated`、`not_built`、`unchanged_object`、`not_started`、`stopped_by`（`max-mutants`、`time-budget` 或 `null`）与 `mutants`：`[{"file", "line", "column", "function", "operator", "before", "after", "verdict", "outcomes"}]`。`verdict` 为 `survived`、`formal-gate-passed`、`no-verdict`、`caught` 或 `refused`（被编译或完整性关卡挡下，所以没有判定）；`outcomes` 是每个运行过的关卡及其结果。
 
 运行目录结构：
 
