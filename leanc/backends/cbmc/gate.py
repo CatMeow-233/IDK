@@ -195,7 +195,11 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)
-    declared = cprover_declaration_problem(ctx, gate.limits, inputs, gate.invocations)
+    tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
+    if isinstance(tables, ToolProblem):
+        return gate.stopped(tables)
+    harness_table, editable_tables = tables
+    declared = cprover_declaration_problem(unit.symbols for unit in (harness_table, *editable_tables))
     if declared is not None:
         return gate.stopped(declared)
     layouts = check_record_layouts(ctx, gate.limits, inputs, gate.invocations)
@@ -209,14 +213,11 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     flag_problem = unapplied_flags_problem(ctx, gate.limits, flags, gate.invocations)
     if flag_problem is not None:
         gate.hold_problem(UNAPPLIED_FLAGS, flag_problem)
-    tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
-    if isinstance(tables, ToolProblem):
-        return gate.stopped(tables)
-    shadowed = shadowed_definition_problem(ctx, *tables)
+    shadowed = shadowed_definition_problem(ctx, harness_table, editable_tables)
     if shadowed is not None:
         return gate.stopped(shadowed)
-    gate.details["static_state"] = editable_static_objects((unit.symbols for unit in tables[1]), ctx.spec.sources.editable)
-    differing = shared_definition_problem(ctx, *tables) if inputs.unconverted is None else None
+    gate.details["static_state"] = editable_static_objects((unit.symbols for unit in editable_tables), ctx.spec.sources.editable)
+    differing = shared_definition_problem(ctx, harness_table, editable_tables) if inputs.unconverted is None else None
     if differing is not None:
         gate.hold_problem(SHARED_MEANING, differing)
     implicit = check_implicit_int(ctx, gate.limits, inputs, gate.invocations)

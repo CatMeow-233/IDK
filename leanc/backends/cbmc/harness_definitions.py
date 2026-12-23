@@ -70,7 +70,9 @@ def unit_symbol_tables(
     ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
 ) -> tuple[UnitTable, list[UnitTable]] | ToolProblem:
     tables = []
-    for label, unit in ((HARNESS_PART, inputs.verify[-1]), *inputs.editable):
+    *editable, harness = inputs.declaring_units
+    sources = [source for source, _ in inputs.editable]
+    for label, unit in ((HARNESS_PART, harness), *zip(sources, editable, strict=True)):
         table = cbmc_symbol_table(ctx, limits, (unit,), label, invocations)
         if isinstance(table, ToolProblem):
             return table

@@ -5,7 +5,7 @@ import json
 import re
 
 from cbmc_replay_support import (
-    APPROVED_TEXT_RUNS, CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS,
+    APPROVED_TEXT_RUNS, CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS,
     PROPERTY_LIST_RUNS, RECORD_LAYOUT_RUNS, RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, checking_runs,
 )
 from cbmc_support import _fake_tools, make_cbmc_project
@@ -51,9 +51,9 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         assert raw.is_file()
         json.loads(raw.read_text())
     preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang"]
-    before_layouts = [*preprocessing, "cbmc", *["cbmc"] * DECLARATION_TABLE_RUNS]
+    before_layouts = [*preprocessing, "cbmc", *["cbmc"] * SYMBOL_TABLE_RUNS]
     after_layouts = [
-        *["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS), *["gcc"] * IMPLICIT_INT_RUNS,
+        *["gcc"] * IMPLICIT_INT_RUNS,
         *["cbmc"] * (PROPERTY_LIST_RUNS + 1), *CONSTANT_TOOLS, *["cbmc"] * APPROVED_TEXT_RUNS, "cbmc",
     ]
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
@@ -61,14 +61,9 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
     assert ["--preprocess" in i.argv for i in res.invocations] == preprocess_runs + [False] * (
         len(res.invocations) - len(preprocess_runs) - APPROVED_TEXT_RUNS - 1
     ) + [True] * APPROVED_TEXT_RUNS + [False]
-    layout_tables = [False] * RECORD_LAYOUT_TABLE_RUN + [True]
-    assert ["--show-symbol-table" in i.argv for i in res.invocations] == (
-        [False] * (len(preprocessing) + 1)
-        + [True] * DECLARATION_TABLE_RUNS
-        + layout_tables
-        + [True] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS)
-        + [False] * (IMPLICIT_INT_RUNS + PROPERTY_LIST_RUNS + 1 + len(CONSTANT_TOOLS) + APPROVED_TEXT_RUNS + 1)
-    )
+    assert [at for at, i in enumerate(res.invocations) if "--show-symbol-table" in i.argv] == [
+        *range(len(preprocessing) + 1, len(before_layouts)), len(before_layouts) + RECORD_LAYOUT_TABLE_RUN
+    ]
     assert d["constants"] == {"src/impl.c": {"certified": 0, "not_compared": []}, "harness/h.c": {"certified": 1, "not_compared": []}}
     layouts = res.details["record_layouts"]["src/impl.c"]
     assert layouts["alignment_probes"] == 1 and layouts["probes"] > layouts["alignment_probes"]
