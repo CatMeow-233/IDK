@@ -11,6 +11,7 @@ from leanc.rules.clang_tree import (
     BIT_FIELD_MARK,
     CASTS,
     COMPOUND_ASSIGNMENT,
+    ENUM_CONSTANT_DECL,
     ENUM_DECL,
     ENUM_WORD,
     FIELD_DECL,
@@ -27,6 +28,7 @@ from leanc.rules.clang_tree import (
     children_outside_partly_filled_arrays,
     constant_of,
     end_offset,
+    enumerators_of,
     hidden_definitions,
     nodes,
     shortened,
@@ -37,7 +39,6 @@ from leanc.rules.clang_tree import (
 
 __all__ = ["FILE_SCOPE", "EnumRewrite", "clang_view", "differing_function", "enum_rewrite", "may_read_enums_differently"]
 
-ENUM_CONSTANT_DECL = "EnumConstantDecl"
 REFERENCE = "DeclRefExpr"
 STRING = "StringLiteral"
 SUBSCRIPT = "ArraySubscriptExpr"
@@ -207,11 +208,7 @@ class _Enums:
         return enums
 
     def define(self, node: dict, uses: str) -> IntegerType | None:
-        constants = [child for child in children(node) if child["kind"] == ENUM_CONSTANT_DECL]
-        values: list[int] = []
-        for constant in constants:
-            stated = constant_of(constant)
-            values.append(stated if stated is not None else values[-1] + 1 if values else 0)
+        constants, values = map(list, zip(*enumerators_of(node)))
         first_wide = next((index for index, value in enumerate(values) if not _fits_int(value)), len(values))
         if first_wide < len(values) - 1:
             self.retyped.update((constant["id"], constant) for constant in constants[first_wide:])

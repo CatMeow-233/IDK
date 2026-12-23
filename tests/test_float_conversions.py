@@ -13,14 +13,16 @@ from record_layout_support import (
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.backends.cbmc.operand_conversions import NESTED_TOO_DEEPLY
 from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.foundation.status import Outcome, Status
-from leanc.rules.clang_tree import INTEGERS, WIDE_INTEGERS
+from leanc.rules.clang_tree import integer_types
 from leanc.rules.float_conversions import CHECKED_VALUE, IN_PLACE, OUT_OF_RANGE, OUTSIDE, UNKNOWN
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
-TYPES = [name for name in (INTEGERS | WIDE_INTEGERS) if name not in ("void", "_Bool", "long long", "unsigned long long")]
+INTEGERS = integer_types(char_is_unsigned=False)
+TYPES = [name for name in INTEGERS if name not in ("void", "_Bool", "long long", "unsigned long long")]
 INSIDE_INT = "lean_c_value > -2147483649.0 && lean_c_value < 2147483648.0"
 CASE = "{declared} = {value}; {kind} to_{index} = from_{index};"
 PLACES = {
@@ -48,7 +50,8 @@ GUARDED = {
     "bounded_loop": "int f(double x) { int r = 0; if (!(x >= 0 && x <= 2)) return 0; for (int i = 0; i < (int)x; i++) r++; return r; }",
 }
 CONSTANTS = [
-    "static const int limits[] = {(int)(0.75 * 1000), -1.5, +2.5f};", "enum { HALF = (int)(9 / 2.0) };", "struct s { int k : (int)3.5; };",
+    "static const int limits[] = {(int)(0.75 * 1000), -1.5, +2.5f};", "enum { HALF = (int)(9 / 2.0) };", "enum { RATE = 44100, NEXT }; static int n = (int)(NEXT * 0.02);",
+    "static int n = (int)((4 * 1024 - 7 / 2) * 1.5f);", "static int n = 2147483583.0f;", "void f(void) { _Static_assert((int)2.5 == 2, \"\"); }", "struct s { int k : (int)3.5; };",
     "int f(int a) { static int n = 2.5; switch (a) { case (int)1e3: return n; } return 2147483647.5; }",
     "unsigned long f(void) { return sizeof((int)1e30) + (int)-(2.0 + 1); }", "_Bool f(double x) { return x; }", "float f(int a, float b) { b += a; return b; }",
 ]
@@ -56,7 +59,15 @@ REFUSED = {
     "static int n = 1e10;": OUTSIDE.format(code="1e10"),
     "int f(void) { return (int)(3e9 - 1); }": OUTSIDE.format(code="(int)(3e9 - 1)"),
     "static unsigned n = -1.0;": OUTSIDE.format(code="-1.0"),
-    "static int n = (int)(3e9 * (1 - 1 / 2));": UNKNOWN.format(code="(int)(3e9 * (1 - 1 / 2))"),
+    "static int n = (int)(3e9 * (1 - 1 / 2));": OUTSIDE.format(code="(int)(3e9 * (1 - 1 / 2))"),
+    "static int n = (int)(float)2147483647;": OUTSIDE.format(code="(int)(float)2147483647"),
+    "static int n = 2147483584.0f;": OUTSIDE.format(code="2147483584.0f"),
+    "int f(void) { return (int)(2147483520.0f + 100.0f); }": OUTSIDE.format(code="(int)(2147483520.0f + 100.0f)"),
+    "static int n = (int)(sizeof(int) * 1.5);": UNKNOWN.format(code="(int)(sizeof(int) * 1.5)"),
+    "static long n = (long)((0u - 1) * 1.0);": UNKNOWN.format(code="(long)((0u - 1) * 1.0)"),
+    "static int n = (int)(-7 / 2 * 1.0);": UNKNOWN.format(code="(int)(-7 / 2 * 1.0)"),
+    "void f(void) { _Static_assert((int)(sizeof(int) * 1.5) == 6, \"\"); }": UNKNOWN.format(code="(int)(sizeof(int) * 1.5)"),
+    "int f(__float128 x) { return (int)x; }": UNKNOWN.format(code="(int)x"),
     "static int n = (int)(1 / 0.0);": UNKNOWN.format(code="(int)(1 / 0.0)"),
     "enum mode { OFF, ON }; enum mode f(double x) { return x; }": UNKNOWN.format(code="x"),
     "int f(int n, double x) { n += x; return n; }": IN_PLACE.format(code="n += x"),
@@ -64,6 +75,7 @@ REFUSED = {
     "enum mode { OFF, ON }; enum mode f(enum mode m) { m *= 0.5; return m; }": IN_PLACE.format(code="m *= 0.5"),
     f"int f(double {CHECKED_VALUE}) {{ return {CHECKED_VALUE}; }}": f"the text holds the name {CHECKED_VALUE}",
 }
+DEEP = 1200
 LEVEL = "static int w_level(double level)\n{{\n    static const int slots[4] = {{0, 1, 2, 3}};\n    if ({outside})\n        return 0;\n    return slots[(int)level];\n}}\n"
 NAN_REACHES_THE_CAST = "level < 0.0 || level >= 4.0"
 NAN_IS_LEFT_OUT = "!(level >= 0.0 && level < 4.0)"
@@ -73,9 +85,9 @@ def checked(tmp_path: Path, text: str) -> str | ToolProblem:
     return converted(enum_context(tmp_path), HEAD + text)[0]
 
 
-def failing_functions(tmp_path: Path, text: str) -> set[str]:
+def failing_functions(tmp_path: Path, text: str, *options: str) -> set[str]:
     (tmp_path / "unit.i").write_text(text, encoding="utf-8")
-    done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "4", "--unwinding-assertions"])
+    done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "4", "--unwinding-assertions", *options])
     assert "VERIFICATION" in done.stdout, done.stdout[-800:]
     return set(re.findall(rf"^\[(\w+)\.assertion\.\d+\] line \d+ {re.escape(OUT_OF_RANGE)}: FAILURE$", done.stdout, re.MULTILINE))
 
@@ -83,7 +95,7 @@ def failing_functions(tmp_path: Path, text: str) -> set[str]:
 def boundary_values() -> list[tuple[str, str]]:
     edges = []
     for name in TYPES:
-        values = (INTEGERS | WIDE_INTEGERS)[name].values
+        values = INTEGERS[name].values
         half = 0.5 if len_in_bits(values) < 53 else 0.0
         edges += [(name, f"{limit}") for limit in (float(values.start) - half, float(values.stop) - half, float(values.stop), 2.0**140, -(2.0**140))]
         edges += [(name, f"{float(values.start) - (1 if half else 2.0**80)}"), (name, "0.0 / zero")]
@@ -142,6 +154,19 @@ def test_a_conversion_that_cannot_be_checked_is_refused(tmp_path, text):
     problem = checked(tmp_path, text)
     assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR and REFUSED[text] in problem.summary
     assert problem.summary.startswith(SOURCE if CHECKED_VALUE in text else f"{SOURCE}:1: ")
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("flag, options, outside", [("-funsigned-char", ["--unsigned-char"], {"below"}), ("-Wall", [], {"above"})])
+def test_the_range_of_char_follows_the_flag(tmp_path, flag, options, outside):
+    text = "char above(double x) { return x; }\nchar below(double x) { return x; }\nint main(void) { above(200.5); below(-5.0); return 0; }\n"
+    result = converted(enum_context(tmp_path, (flag,)), HEAD + text)[0]
+    assert failing_functions(tmp_path, result, *options) == outside
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_a_very_deep_expression_is_an_error(tmp_path):
+    assert NESTED_TOO_DEEPLY in checked(tmp_path, f"int f(double x) {{ return (int)(x{' + 1.0' * DEEP}); }}").summary
 
 
 def level_project(tmp_path: Path, outside: str):

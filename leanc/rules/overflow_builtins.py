@@ -6,9 +6,7 @@ from collections.abc import Iterator
 from leanc.rules.c_text import without_certain_literals
 from leanc.rules.clang_tree import (
     CASTS,
-    INTEGERS,
     PARENTHESES,
-    WIDE_INTEGERS,
     IntegerType,
     RefusedCode,
     children,
@@ -26,7 +24,6 @@ REFERENCE = "DeclRefExpr"
 LITERALS = frozenset({"IntegerLiteral", "CharacterLiteral"})
 ADDRESS_OF = "&"
 POINTER_MARK = "*"
-EXACT_INTEGERS = INTEGERS | WIDE_INTEGERS
 INEXACT = (
     "CBMC converts both operands of `{call}` to {result} before it computes, the build computes with their exact values, and {result} "
     "does not hold every value of `{operand}`, which has the type {type}; check its range and cast it to {result}, or use a wider result"
@@ -46,25 +43,25 @@ def _inner(node: dict) -> dict:
     return node
 
 
-def _values(node: dict) -> range | None:
+def _values(node: dict, integers: dict[str, IntegerType]) -> range | None:
     if node["kind"] in LITERALS:
         return range(int(node["value"]), int(node["value"]) + 1)
     if node["kind"] == PARENTHESES:
-        return _values(*children(node))
-    kind = EXACT_INTEGERS.get(spelled_type(node.get("type")))
+        return _values(*children(node), integers)
+    kind = integers.get(spelled_type(node.get("type")))
     if kind is None:
         return None
-    operand = _values(*children(node)) if node["kind"] in CASTS else None
+    operand = _values(*children(node), integers) if node["kind"] in CASTS else None
     return operand if operand is not None and _holds(kind.values, operand) else kind.values
 
 
-def _result_type(pointer: dict, typedefs: dict[str, set[str]]) -> IntegerType | None:
+def _result_type(pointer: dict, typedefs: dict[str, set[str]], integers: dict[str, IntegerType]) -> IntegerType | None:
     target = _inner(pointer)
     if target.get("opcode") == ADDRESS_OF:
-        return EXACT_INTEGERS.get(spelled_type(children(target)[0].get("type")))
+        return integers.get(spelled_type(children(target)[0].get("type")))
     pointee = spelled_type(pointer.get("type")).removesuffix(POINTER_MARK).strip()
     [name, *others] = typedefs.get(pointee, {pointee})
-    return None if others else EXACT_INTEGERS.get(name)
+    return None if others else integers.get(name)
 
 
 def _calls(root: dict) -> Iterator[tuple[dict, list[dict], dict]]:
@@ -76,7 +73,7 @@ def _calls(root: dict) -> Iterator[tuple[dict, list[dict], dict]]:
                 yield node, arguments, callee
 
 
-def refuse_inexact_overflow_checks(root: dict, text: str) -> None:
+def refuse_inexact_overflow_checks(root: dict, text: str, integers: dict[str, IntegerType]) -> None:
     code = without_certain_literals(text.encode("utf-8").decode("latin-1"))
     spelled = {use.start(): use.group() for use in _NAME_RE.finditer(code)}
     if not spelled:
@@ -84,9 +81,9 @@ def refuse_inexact_overflow_checks(root: dict, text: str) -> None:
     typedefs = typedefs_of(root)
     for call, (*operands, pointer), callee in _calls(root):
         spelled.pop(source_offset(callee), None)
-        result = _result_type(pointer, typedefs)
+        result = _result_type(pointer, typedefs, integers)
         for operand in operands:
-            values = _values(operand)
+            values = _values(operand, integers)
             if result is None or values is None:
                 raise RefusedCode(UNKNOWN_TYPES.format(call=shown_code(text, call)), source_offset(call))
             if not _holds(result.values, values):

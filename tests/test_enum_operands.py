@@ -223,6 +223,13 @@ def test_an_enumerator_and_a_width_of_type_bool_are_read(tmp_path):
     assert result == text.replace("a - YES", "((unsigned int)(a)) - YES")
 
 
+@pytest.mark.parametrize("flag", ["-funsigned-char", "--unsigned-char", "-fno-signed-char"])
+def test_every_spelling_of_an_unsigned_char_reaches_the_enumerators(tmp_path, flag):
+    text = "enum u { A = (char)200 };\nint f(enum u a) { return a - 201 > 0; }\n"
+    result, _ = converted(enum_context(tmp_path, (flag,)), text)
+    assert result == text.replace("return a", "return ((unsigned int)(a))")
+
+
 def test_a_number_in_an_attribute_is_not_the_value_of_the_enumerator(tmp_path):
     text = 'enum u { A __attribute__((annotate("level", -5))), B };\nint f(enum u a) { return a - 1 > 0; }\n'
     result, _ = converted(enum_context(tmp_path), text)

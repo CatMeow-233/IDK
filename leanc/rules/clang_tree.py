@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 __all__ = [
@@ -11,6 +11,7 @@ __all__ = [
     "BOOL",
     "CASTS",
     "COMPOUND_ASSIGNMENT",
+    "ENUM_CONSTANT_DECL",
     "ENUM_DECL",
     "ENUM_WORD",
     "FIELD_DECL",
@@ -22,7 +23,6 @@ __all__ = [
     "PARENTHESES",
     "TYPEDEF_DECL",
     "UNSIGNED_INT",
-    "WIDE_INTEGERS",
     "IntegerType",
     "RefusedCode",
     "Wrap",
@@ -30,8 +30,10 @@ __all__ = [
     "children_outside_partly_filled_arrays",
     "constant_of",
     "end_offset",
+    "enumerators_of",
     "has_source",
     "hidden_definitions",
+    "integer_types",
     "nodes",
     "parsed_tree",
     "shortened",
@@ -43,6 +45,7 @@ __all__ = [
 ]
 
 ENUM_DECL = "EnumDecl"
+ENUM_CONSTANT_DECL = "EnumConstantDecl"
 RECORD_DECL = "RecordDecl"
 FIELD_DECL = "FieldDecl"
 TYPEDEF_DECL = "TypedefDecl"
@@ -98,6 +101,10 @@ WIDE_INTEGERS = {
     kind.name: kind for kind in (IntegerType("__int128", 128), IntegerType("unsigned __int128", 128, signed=False))
 }
 INT, UNSIGNED_INT, BOOL = INTEGERS["int"], INTEGERS["unsigned int"], INTEGERS["_Bool"]
+
+
+def integer_types(*, char_is_unsigned: bool) -> dict[str, IntegerType]:
+    return {**INTEGERS, **WIDE_INTEGERS, "char": replace(INTEGERS["char"], signed=not char_is_unsigned)}
 
 
 @dataclass(frozen=True)
@@ -209,6 +216,15 @@ def constant_of(node: dict) -> int | None:
         raise RefusedCode(f"clang gave no value for {node.get('name')}")
     value = expression["value"]
     return int(TRUTH_VALUES.get(value, value))
+
+
+def enumerators_of(enum: dict) -> list[tuple[dict, int]]:
+    found: list[tuple[dict, int]] = []
+    for constant in children(enum):
+        if constant["kind"] == ENUM_CONSTANT_DECL:
+            stated = constant_of(constant)
+            found.append((constant, stated if stated is not None else found[-1][1] + 1 if found else 0))
+    return found
 
 
 def parsed_tree(dump: str) -> dict:

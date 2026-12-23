@@ -14,13 +14,14 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
 from leanc.rules.bit_field_operands import bit_field_casts
-from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
+from leanc.rules.clang_tree import RefusedCode, Wrap, integer_types, parsed_tree, wrapped
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import Origin, origin_lines
 from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
+from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
@@ -52,6 +53,7 @@ NO_OPERAND_AGREEMENT = (
     "that it computes this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
+NESTED_TOO_DEEPLY = "an expression is nested too deeply to be read; compute it in several statements"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
 SIGN_STILL_READ = (
     "after the explicit conversions clang's code still depends on the sign of an enum type; Lean C does not convert every enum "
@@ -89,7 +91,7 @@ class _Unit:
         type_options = [
             entry
             for entry in without_tool_output(self.ctx.spec.compile.flags)
-            if entry.startswith(TYPE_OPTION_PREFIXES) and entry != SIGNED_OVERFLOW_TRAP
+            if (entry.startswith(TYPE_OPTION_PREFIXES) or is_char_signedness_option(entry)) and entry != SIGNED_OVERFLOW_TRAP
         ]
         argv = [
             str(self.ctx.tools.clang), standard, *type_options, *GCC_TEXT_FLAGS, *QUIET_FLAGS, *flags, sandbox_visible_path(path),
@@ -108,16 +110,19 @@ class _Unit:
         tree = self.output(AS_WRITTEN, view, TREE_FLAGS)
         if isinstance(tree, ToolProblem):
             return tree
+        integers = integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
         try:
             root = parsed_tree(tree)
             refuse_misread_initialisers(root, view)
-            refuse_inexact_overflow_checks(root, view)
+            refuse_inexact_overflow_checks(root, view, integers)
             refuse_address_values(root, view)
             refuse_unprototyped_calls(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
-            checks = float_to_integer_checks(root, view)
+            checks = float_to_integer_checks(root, view, integers)
         except RefusedCode as refused:
             return self.problem(str(refused), origin=None if refused.offset is None else _origin_at(view, text, refused.offset))
+        except RecursionError:
+            return self.problem(NESTED_TOO_DEEPLY)
         checked = (*rewrite.operands, *checks)
         rewrite = rewrite.with_casts(tuple(Wrap(check.begin, check.end, "(", ")") for check in checks))
         if not rewrite.operands and not rewrite.signed_types:

@@ -110,6 +110,16 @@ def test_a_call_with_an_operand_outside_the_result_is_refused_at_its_line(tmp_pa
 
 
 @pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("flag, exact, inexact", [("-funsigned-char", "(unsigned char){0}", "s"), ("-Wall", "s", "(unsigned char){0}")])
+def test_the_range_of_char_follows_the_flag(tmp_path, flag, exact, inexact):
+    accepted, refused = (
+        converted(enum_context(tmp_path, (flag,)), f"int f(char c, signed char s) {{ return __builtin_add_overflow(c, 0, &{result}); }}\n")[0]
+        for result in (exact, inexact)
+    )
+    assert isinstance(accepted, str) and isinstance(refused, ToolProblem) and "does not hold every value of `c`" in refused.summary
+
+
+@pytest.mark.usefixtures("needs_clang")
 def test_types_that_are_not_known_are_refused(tmp_path):
     for call, more in (("__builtin_add_overflow(m, 1u, t)", ""), ("__builtin_add_overflow(b, 1, q)", TWO_TYPES)):
         assert UNKNOWN_TYPES.format(call=call) in judged(tmp_path, call, more).summary
