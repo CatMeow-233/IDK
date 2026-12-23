@@ -103,7 +103,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 * **已批准檔案不得依賴可編輯檔**：`cbmc`、`inductive`、`sanitizer` 與 Lean 測試向量在通過之前，於只含受保護檔的 `approved/` 目錄中再讀一次 harness 或再編譯一次驅動程式；
   前處理文字或目的檔不同、或其中任一個進入可編輯檔（或以經過 `/proc`、`/dev` 的路徑進入任何檔案；`cbmc` 的 harness 這樣做時，文字比對先使結果為 `UNKNOWN`）時為 `TOOL_ERROR`，逾時為 `TIMEOUT`。測試失敗、反例與 `UNKNOWN` 不受影響。
 * **驅動程式必須使用自己的定義**（C，Linux）：連結後的測試程式把已批准驅動程式定義的名稱綁定到其他程式碼、或有連結器腳本參與連結時，原本會通過的 `sanitizer` 關卡與 Lean 測試向量為 `TOOL_ERROR`；
-  無法讀取連結對映時也是。驅動程式的編譯、連結與這些檢查共用一個 `compile.timeout_s` 時限，逾時為 `TIMEOUT`。
+  無法讀取連結對映時也是。integrity 關卡編譯驅動程式的時限為 `compile.timeout_s`；各關卡的連結與上述檢查另外共用一個 `compile.timeout_s`，逾時為 `TIMEOUT`。
 * **harness 的條件會指定**：`assert(rc = E)`、`LEANC_ASSUME(n = 8)` 改寫物件而不是比較它。harness 或不可編輯的標頭檔中的這種條件是 `harness-condition-assigns`
   診斷（`details.assigned_conditions`、原因代碼 `harness_condition_assigns`），關卡不會 PASS；找到的反例照常回報。inductive harness 中是 `ERROR`。
 * **沒有任何執行到達的程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出可編輯原始檔與 harness 檔中「至少」哪些函式從未進入、

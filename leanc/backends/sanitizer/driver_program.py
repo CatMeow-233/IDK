@@ -4,9 +4,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from leanc.backends.native_definitions import NATIVE_SYMBOLS, DriverSymbols, driver_symbols, driver_symbols_argv
-from leanc.backends.object_tools import NM_CANDIDATES, first_tool
-from leanc.backends.sanitizer.build import BUILD_BUDGET, BUILD_TOOL, bindings_are_checked, build_command, link_map_path
+from leanc.backends.sanitizer.build import BUILD_TOOL, bindings_are_checked, build_command, link_map_path
 from leanc.backends.sanitizer.driver_object import DriverObject, driver_object
 from leanc.backends.sanitizer.link_evidence import driver_bindings, linker_script, parse_link_map
 from leanc.backends.sanitizer.plan import SanitizerPlan
@@ -15,12 +13,10 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cxx import compiler
-from leanc.toolchain.tools import find_tool
 
 __all__ = ["DriverProgram"]
 
 LINK_STEP = "build"
-NM_NAME = "nm"
 NOT_CHECKED = "not checked: Lean C compares the driver's definitions with the link map only for C programs on Linux"
 NO_EVIDENCE = "it cannot be shown that the approved driver keeps its own definitions in the linked program"
 NO_LINK_MAP = (
@@ -99,9 +95,9 @@ class DriverProgram:
         if not bindings_are_checked(self.ctx):
             self.details["driver_bindings"] = NOT_CHECKED
             return None
-        symbols = self._driver_symbols()
-        if isinstance(symbols, tuple):
-            return symbols
+        symbols = self.driver.symbols or self.driver.read_symbols(self.run)
+        if symbols is None:
+            return Outcome.ERROR, f"{NO_SYMBOLS}: {NO_EVIDENCE}"
         map_path = link_map_path(self.binary)
         text = map_path.read_text(encoding="utf-8", errors="replace") if map_path.is_file() else ""
         link_map = parse_link_map(text, os.path.realpath(self.driver.path), self.ctx.spec.sources.editable)
@@ -116,14 +112,3 @@ class DriverProgram:
         if bindings.refused is None:
             return None
         return Outcome.ERROR, f"the linked program does not use {self.rel}'s own definition of {bindings.refused}: {CONSEQUENCE}"
-
-    def _driver_symbols(self) -> DriverSymbols | tuple[Outcome, str]:
-        if self.driver.symbols is None:
-            nm = first_tool(NM_CANDIDATES, find_tool)
-            if nm is None:
-                return Outcome.ERROR, f"{NO_SYMBOLS}: {NO_EVIDENCE}"
-            proc = self.run(NATIVE_SYMBOLS, driver_symbols_argv(nm, self.driver.path, "elf"), tool=NM_NAME)
-            if proc.timed_out:
-                return Outcome.TIMEOUT, f"reading the symbols of the driver {self.rel} did not finish within the time left of {BUILD_BUDGET}"
-            self.driver.symbols = driver_symbols(proc.stdout, "elf") if proc.ok else None
-        return self.driver.symbols or (Outcome.ERROR, f"{NO_SYMBOLS}: {NO_EVIDENCE}")

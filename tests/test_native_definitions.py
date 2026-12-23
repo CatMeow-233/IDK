@@ -9,6 +9,7 @@ from interface_support import DRIVER_TEXT, HARNESS_TEXT, SOURCE, InterfaceProjec
 
 from leanc.backends import c_interface
 from leanc.backends.native_definitions import NATIVE_COMPILE, NATIVE_SYMBOLS, SymbolPlace, driver_symbols
+from leanc.backends.sanitizer import driver_object
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.c_symbols import (
@@ -17,7 +18,7 @@ from leanc.rules.c_symbols import (
     check_object_symbols,
 )
 from leanc.specs.loader import load_spec
-from leanc.toolchain.context import VerifyOptions, make_context
+from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
 REPO = Path(__file__).resolve().parent.parent
 SPEC = REPO / "examples" / "safe_array_get" / "spec.yaml"
@@ -25,6 +26,7 @@ TARGET = "safe_array_get"
 TEST_DRIVER = "the test driver tests/t.c"
 VECTOR_DRIVER = "the Lean vector driver tests/v.c"
 EQ_DRIVER = "the test driver tests/test_nocase.c"
+DRIVER_LIMIT_S = 611.0
 HEADER_FILE = "include/api.h"
 PROJECT_NAME = "proj_note"
 HOOK = "__proj_trace"
@@ -204,12 +206,16 @@ def _without_tests(spec_file: Path) -> None:
     spec_file.write_text((text[:start] + text[end:]).replace("gates: [compile, sanitizer, cbmc]", "gates: [compile, cbmc]"))
 
 
-def _integrity(tmp_path: Path, project: InterfaceProject, without_tests: bool = False) -> StageResult:
+def _integrity(
+    tmp_path: Path, project: InterfaceProject, without_tests: bool = False, compile_timeout_s: float | None = None
+) -> StageResult:
     root = tmp_path / "project"
     spec_file = project.write(root)
     if without_tests:
         _without_tests(spec_file)
-    return compiled_integrity(make_context(load_spec(spec_file), root, tmp_path / "run", VerifyOptions()))
+    spec = load_spec(spec_file)
+    spec.compile.timeout_s = compile_timeout_s or spec.compile.timeout_s
+    return compiled_integrity(make_context(spec, root, tmp_path / "run", VerifyOptions()))
 
 
 def _native_runs(result: StageResult) -> list[str]:
@@ -285,14 +291,29 @@ def test_a_driver_that_does_not_compile_is_an_error(needs_clang, tmp_path):
     assert f"{NATIVE_COMPILE} of the test driver tests/test_nocase.c failed" in result.summary, result.summary
 
 
+def test_the_driver_compile_has_the_time_limit_of_the_spec(needs_clang, tmp_path, monkeypatch):
+    run = BackendContext.run
+
+    def stopped_at_its_limit(ctx, argv, *, limits, **rest):
+        proc = run(ctx, argv, limits=limits, **rest)
+        compiles_the_driver = "-c" in argv and "tests/test_nocase.c" in argv
+        return replace(proc, exit_code=None, timed_out=limits.timeout_s == DRIVER_LIMIT_S) if compiles_the_driver else proc
+
+    monkeypatch.setattr(BackendContext, "run", stopped_at_its_limit)
+    project = InterfaceProject(header=EQ_ONLY_HEADER, sources={SOURCE: EQ_ONLY_SOURCE})
+    result = _integrity(tmp_path, project, compile_timeout_s=DRIVER_LIMIT_S)
+    assert result.outcome is Outcome.TIMEOUT, result.summary
+    assert f"{NATIVE_COMPILE} of {EQ_DRIVER} timed out after {DRIVER_LIMIT_S:g} s (compile.timeout_s" in result.summary
+
+
 def test_an_nm_that_fails_is_an_error(needs_clang, tmp_path, monkeypatch):
-    monkeypatch.setattr(c_interface, "driver_symbols_argv", lambda nm, output, fmt: [nm, "--leanc-no-such-option", str(output)])
+    monkeypatch.setattr(driver_object, "driver_symbols_argv", lambda nm, output, fmt: [nm, "--leanc-no-such-option", str(output)])
     result = _integrity(tmp_path, _note_project(driver=NOTE_DEFINITION + DRIVER_TEXT, harness=NOTE_DEFINITION + HARNESS_TEXT))
     assert result.outcome is Outcome.ERROR, result.summary
     assert f"{NATIVE_SYMBOLS} of the test driver tests/test_nocase.c failed" in result.summary, result.summary
 
 
 def test_an_unreadable_nm_listing_is_an_error(needs_clang, tmp_path, monkeypatch):
-    monkeypatch.setattr(c_interface, "driver_symbols", lambda listing, fmt: None)
+    monkeypatch.setattr(driver_object, "driver_symbols", lambda listing, fmt: None)
     result = _integrity(tmp_path, _note_project(driver=NOTE_DEFINITION + DRIVER_TEXT, harness=NOTE_DEFINITION + HARNESS_TEXT))
     assert result.outcome is Outcome.ERROR and "printed lines Lean C cannot read" in result.summary, result.summary

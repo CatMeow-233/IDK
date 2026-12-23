@@ -6,12 +6,14 @@ import pytest
 from integrity_support import compiled_integrity
 from sanitizer_support import DRIVER, GOOD_SRC, make_project, make_spec
 
-from leanc.backends.sanitizer import run_sanitizer_tests, sanitizer_plan
+from leanc.backends.sanitizer import driver_program, run_sanitizer_tests, sanitizer_plan
 from leanc.backends.sanitizer.driver_program import DriverProgram
+from leanc.backends.sanitizer.link_evidence import DriverBindings
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
 BUDGET_S = 100.0
+NOTHING_REPLACED = DriverBindings(None, {})
 PROJECT_FUNCTION = "int noted(int n);\n"
 WARNING_DRIVER = DRIVER.replace("return r ==", "char *kept = &r;\n    return kept && r ==")
 
@@ -48,24 +50,27 @@ def test_a_check_after_the_budget_is_spent_is_a_timeout(needs_clang, tmp_path):
     assert problem is not None and problem[0] is Outcome.TIMEOUT and "one budget for every step" in problem[1]
 
 
-def test_the_sanitizer_gate_links_the_driver_object_integrity_read(needs_clang, needs_bwrap, tmp_path):
+def test_every_program_of_a_run_links_the_object_integrity_read(needs_clang, needs_bwrap, tmp_path):
     ctx = _context(tmp_path, WARNING_DRIVER)
     integrity = compiled_integrity(ctx)
     assert integrity.outcome is Outcome.PASS, integrity.summary
+    (driver,) = ctx.driver_objects.values()
+    read = driver.path.read_bytes()
     result = run_sanitizer_tests(ctx)
-    assert result.outcome is Outcome.PASS, result.summary
+    assert result.outcome is Outcome.PASS and driver.path.read_bytes() == read, result.summary
     assert [run.tool for run in result.invocations] == ["clang", "sanitizer-test", "clang"]
     assert "src/f.c" in result.invocations[0].argv and result.details["build"]["warnings"] == 1
     assert result.details["driver_bindings"]["definitions"] > 0
-
-
-def test_every_program_of_a_run_links_the_object_integrity_read(needs_clang, needs_bwrap, tmp_path):
-    ctx = _context(tmp_path, DRIVER)
-    assert compiled_integrity(ctx).outcome is Outcome.PASS
-    (driver,) = ctx.driver_objects.values()
-    linked = driver.path.read_bytes()
-    assert run_sanitizer_tests(ctx).outcome is Outcome.PASS and driver.path.read_bytes() == linked
     vectors = _program(ctx)
     assert vectors.driver is driver and vectors.build().ok and vectors.trust_problem() is None
     assert [str(driver.path) in run.argv for run in vectors.invocations] == [True, True]
-    assert vectors.invocations[0].argv == vectors.argv and driver.path.read_bytes() == linked
+    assert vectors.invocations[0].argv == vectors.argv and driver.path.read_bytes() == read
+
+
+def test_an_archive_of_the_project_or_of_the_run_counts_as_no_system_library(needs_clang, tmp_path, monkeypatch):
+    ctx = _context(tmp_path, DRIVER)
+    own_places: list[str] = []
+    monkeypatch.setattr(driver_program, "driver_bindings", lambda link_map, symbols, roots: (own_places.extend(roots), NOTHING_REPLACED)[1])
+    program = _program(ctx)
+    assert program.build().ok and program.binding_problem is None
+    assert own_places == [str(ctx.project_root.resolve()), str(ctx.run_dir.resolve())]

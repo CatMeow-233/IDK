@@ -93,24 +93,12 @@ def test_the_driver_object_is_built_and_linked_with_the_flags_of_the_spec(needs_
     assert result.outcome is Outcome.PASS, result.summary
 
 
-def test_the_driver_compile_and_the_program_build_share_one_time_limit(needs_clang, tmp_path, monkeypatch):
-    given: list[float] = []
-    run = BackendContext.run
-
-    def recording_run(ctx, argv, *, limits, **rest):
-        given.append(limits.timeout_s)
-        return run(ctx, argv, limits=limits, **rest)
-
-    monkeypatch.setattr(BackendContext, "run", recording_run)
-    assert _tested(tmp_path, DRIVER).outcome is Outcome.PASS
-    assert given[1] < given[0]
-
-
 @pytest.mark.parametrize(
     "compiler, outcome, reason",
     [
         pytest.param('echo code > "$object"\n', Outcome.ERROR, "left no list of the files", id="no-header-list"),
         pytest.param(FIRST_RUN_ONLY.format(then="exit 1"), Outcome.ERROR, ABSENT, id="only-the-first-compile-works"),
+        pytest.param(FIRST_RUN_ONLY.format(then="exit 0"), Outcome.ERROR, ABSENT, id="only-the-first-compile-writes-an-object"),
         pytest.param(FIRST_RUN_ONLY.format(then="exec sleep 60"), Outcome.TIMEOUT, "did not finish within the time left", id="only-the-first-compile-ends"),
     ],
 )
