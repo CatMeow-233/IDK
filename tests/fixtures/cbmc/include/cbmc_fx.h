@@ -27,6 +27,9 @@ size_t count_zeros(const int *a, size_t n);
 /* (a * b) / b, for b != 0. */
 uint64_t mul_div(uint64_t a, uint64_t b);
 
+/* Allocates n * size zeroed bytes into *out; on an error *out is untouched. */
+int array_new(size_t n, size_t size, unsigned char **out);
+
 /* A struct-typed input, used to check how counterexample values are rendered. */
 struct point {
     int x;

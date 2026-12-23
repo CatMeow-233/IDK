@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -170,10 +171,10 @@ class CbmcGate:
         self.details[kind.detail_key] = problem.summary
         self.note(f"{kind.consequence}: {problem.summary}")
 
-    def execute(self, mode: Mode) -> CbmcRun:
+    def execute(self, mode: Mode, selected: Sequence[str] = ()) -> CbmcRun:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")
-        run = execute_cbmc(self.ctx, mode, self.limits, self.inputs.for_mode(mode))
+        run = execute_cbmc(self.ctx, mode, self.limits, self.inputs.for_mode(mode), selected)
         self.invocations.append(run.invocation)
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref
@@ -182,9 +183,9 @@ class CbmcGate:
         self.platform = self.platform or run.output.platform
         return run
 
-    def execute_checked(self, mode: Mode) -> tuple[CbmcRun, ToolProblem | None]:
-        run = self.execute(mode)
-        return run, tool_problem(run, self.limits, self.ctx, expect="result" if mode == "verify" else "goals")
+    def execute_checked(self, mode: Mode, selected: Sequence[str] = ()) -> tuple[CbmcRun, ToolProblem | None]:
+        run = self.execute(mode, selected)
+        return run, tool_problem(run, self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
 
     def record_harness_assumptions(self, harness_text: str) -> None:
         assumes, unclassified = assume_sites(UnitView(harness_text))

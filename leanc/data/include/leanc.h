@@ -8,8 +8,8 @@
  *   LEANC_REACH("label") vacuity probe.  Lean C re-runs CBMC with
  *                        -DLEANC_VACUITY_CHECK, where every probe becomes
  *                        __CPROVER_assert(0, "leanc_reach:label").  CBMC must
- *                        find an execution that reaches every probe; if none
- *                        does, the code after the probe is unreachable under
+ *                        report the probe as FAILED (= reachable); a probe that
+ *                        "holds" means the code after it is unreachable under
  *                        the assumptions, i.e. the verification would be vacuous.
  *
  * Put at least one LEANC_REACH after the call to the function under
