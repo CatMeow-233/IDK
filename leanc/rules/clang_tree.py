@@ -10,11 +10,14 @@ __all__ = [
     "BIT_FIELD_MARK",
     "CASTS",
     "COMPOUND_ASSIGNMENT",
+    "ENUM_DECL",
     "FIELD_DECL",
     "INT",
     "INTEGERS",
     "INT_BITS",
+    "MEMBER",
     "PARENTHESES",
+    "TYPEDEF_DECL",
     "UNSIGNED_INT",
     "IntegerType",
     "RefusedCode",
@@ -22,22 +25,29 @@ __all__ = [
     "children",
     "constant_of",
     "end_offset",
+    "has_source",
     "nodes",
     "parsed_tree",
+    "shown_code",
     "source_offset",
     "spelled_type",
     "wrapped",
 ]
 
+ENUM_DECL = "EnumDecl"
 FIELD_DECL = "FieldDecl"
+TYPEDEF_DECL = "TypedefDecl"
 BIT_FIELD_MARK = "isBitfield"
 CONSTANT_EXPR = "ConstantExpr"
 CASTS = frozenset({"ImplicitCastExpr", "CStyleCastExpr"})
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 PARENTHESES = "ParenExpr"
+MEMBER = "MemberExpr"
+ELEMENTS_OF_A_PARTLY_FILLED_ARRAY = "array_filler"
 TRANSLATION_UNIT = "TranslationUnitDecl"
 ATTRIBUTE_SUFFIX = "Attr"
 INT_BITS = 32
+MAX_SHOWN_CODE = 60
 LONG_TYPES = ("long", "long long")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 
@@ -91,7 +101,8 @@ def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
 
 
 def children(node: dict) -> list[dict]:
-    return [child for child in node.get("inner") or [] if isinstance(child, dict) and child.get("kind")]
+    listed = [*(node.get(ELEMENTS_OF_A_PARTLY_FILLED_ARRAY) or []), *(node.get("inner") or [])]
+    return [child for child in listed if isinstance(child, dict) and child.get("kind")]
 
 
 def nodes(root: dict) -> Iterator[dict]:
@@ -120,6 +131,15 @@ def end_offset(node: dict) -> int:
     if not isinstance(length, int):
         raise RefusedCode(f"clang gave a {node.get('kind')} no token length")
     return source_offset(node, "end") + length
+
+
+def has_source(node: dict) -> bool:
+    return bool((node.get("range") or {}).get("begin"))
+
+
+def shown_code(text: str, node: dict) -> str:
+    code = " ".join(text.encode("utf-8")[source_offset(node) : end_offset(node)].decode("utf-8", "replace").split())
+    return code if len(code) <= MAX_SHOWN_CODE else f"{code[:MAX_SHOWN_CODE]}..."
 
 
 def constant_of(node: dict) -> int | None:

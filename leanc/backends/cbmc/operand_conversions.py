@@ -11,6 +11,8 @@ from leanc.backends.clang import sandbox_visible_path
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
+from leanc.rules.c_text import LITERAL_RE, without_directives
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
 from leanc.rules.enum_operands import clang_view, enum_rewrite, may_read_enums_differently, same_code
 from leanc.toolchain.context import BackendContext
@@ -41,8 +43,8 @@ AS_WRITTEN = "as_written.c"
 CONVERTED = "converted.c"
 WITH_SIGNED_ENUMS = "signed_enums.c"
 NO_OPERAND_AGREEMENT = (
-    "CBMC computes with an enum operand as int, clang and gcc as unsigned int when no enumerator is negative, and Lean C "
-    "could not show that CBMC computes with the enum types and enumerators of this unit as the build does"
+    "CBMC gives enum operands and the values of bit-fields other types than clang does, and Lean C could not show that CBMC "
+    "computes with those of this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
@@ -97,7 +99,8 @@ class _Unit:
         if isinstance(tree, ToolProblem):
             return tree
         try:
-            rewrite = enum_rewrite(parsed_tree(tree), view)
+            root = parsed_tree(tree)
+            rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
         except RefusedCode as unreadable:
             return self.problem(str(unreadable))
         if not rewrite.operands and not rewrite.signed_types:
@@ -116,7 +119,7 @@ class _Unit:
 
 
 def may_compute_differently(text: str) -> bool:
-    return may_read_enums_differently(text)
+    return may_read_enums_differently(text) or may_hold_a_bit_field(LITERAL_RE.sub("", without_directives(text)))
 
 
 def operands_converted(
