@@ -8,6 +8,7 @@ from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.backends.cbmc.text_agreement import snapshot_file
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.front_end_words import WordSite, verified_text_word_sites
+from leanc.specs.compile_options import CharSignedness, requested_char_signedness
 from leanc.toolchain.context import BackendContext
 
 __all__ = ["DIVERGENT_WORDS", "FRONT_END_WORD_RULE_ID", "FrontEndWords", "check_front_end_words", "front_end_words"]
@@ -50,7 +51,12 @@ class FrontEndWords:
 
 def front_end_words(ctx: BackendContext, texts: list[str]) -> FrontEndWords:
     project_file = snapshot_file(ctx)
-    sites = [site for text in texts for site in verified_text_word_sites(text, lambda name: project_file(name) is not None)]
+    char_is_unsigned = requested_char_signedness(ctx.spec.compile.flags) is CharSignedness.UNSIGNED
+    sites = [
+        site
+        for text in texts
+        for site in verified_text_word_sites(text, lambda name: project_file(name) is not None, char_is_unsigned=char_is_unsigned)
+    ]
     return FrontEndWords(tuple(dict.fromkeys(sites)))
 
 

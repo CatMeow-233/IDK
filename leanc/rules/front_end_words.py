@@ -26,6 +26,7 @@ from leanc.rules.c_text import (
 )
 from leanc.rules.extended_floats import extended_float_uses, mentions_an_extended_float
 from leanc.rules.findings import Finding
+from leanc.rules.literal_escapes import escape_uses
 from leanc.rules.preprocessor import SYSTEM_HEADER_FLAG, Origin, flagged_linemarker, linemarker, origin_lines
 from leanc.rules.typeof_operands import typeof_uses
 
@@ -251,10 +252,13 @@ def editable_word_findings(src: CSource, where: str = "", preprocessed: str = ""
         *_attribute_findings(src.code, src.nocomment, uncertain, _EDITABLE_ATTRIBUTES_RE, where),
         *_use_findings(extended_float_uses(src.code, uncertain), where),
         *_use_findings(typeof_uses(src.code, uncertain), where),
+        *_use_findings(escape_uses(src.nocomment), where),
     ]
 
 
-def verified_text_word_sites(verified_text: str, in_project: Callable[[str], bool]) -> list[WordSite]:
+def verified_text_word_sites(
+    verified_text: str, in_project: Callable[[str], bool], *, char_is_unsigned: bool = False
+) -> list[WordSite]:
     text, origins, system_text = _unit_text(verified_text, in_project)
     code = without_certain_literals(text)
     unreadable = lines_where(text, _is_unreadable_in_an_attribute)
@@ -264,6 +268,7 @@ def verified_text_word_sites(verified_text: str, in_project: Callable[[str], boo
         *_attribute_findings(code, text, unreadable, _VERIFIED_ATTRIBUTES_RE, ""),
         *_use_findings(extended_float_uses(without_directives(code), unreadable), ""),
         *_use_findings(typeof_uses(code, unreadable), ""),
+        *_use_findings(escape_uses(text, char_is_unsigned=char_is_unsigned), ""),
     ]
     line_ends = [line_end.start() for line_end in re.finditer("\n", text)]
     return list(
