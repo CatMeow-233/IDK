@@ -28,9 +28,9 @@ class Finding:
 _CODE_RULES: list[tuple[str, re.Pattern[str], str]] = [
     ("CPROVER_BUILTIN", re.compile(r"\b__CPROVER\w*"), "CBMC built-in"),
     ("CPROVER_BUILTIN", re.compile(r"\bLEANC_(?:ASSUME|REACH|VACUITY_CHECK)\b"), "Lean C harness macro"),
-    ("ASSUMPTION_INJECTION", re.compile(r"\b__builtin_assume\w*(?=\s*\()"), "compiler assumption"),
-    ("ASSUMPTION_INJECTION", re.compile(r"\b__builtin_unreachable(?=\s*\()"), "unreachability assumption"),
-    ("ASSUMPTION_INJECTION", re.compile(r"\b__assume(?=\s*\()"), "compiler assumption"),
+    ("ASSUMPTION_INJECTION", re.compile(r"\b__builtin_assume\w*"), "compiler assumption"),
+    ("ASSUMPTION_INJECTION", re.compile(r"\b__builtin_unreachable\b"), "unreachability assumption"),
+    ("ASSUMPTION_INJECTION", re.compile(r"\b__assume\b"), "compiler assumption"),
     ("ASSUMPTION_INJECTION", re.compile(r"(?<![\w.])(?<!->)\bunreachable(?=\s*\(\s*\))"), "C23 unreachable()"),
     ("WARNING_SUPPRESSION", re.compile(r"\b__clang_analyzer__\b"), "static-analyzer special case"),
     ("WARNING_SUPPRESSION", re.compile(r"\banalyzer_noreturn\b"), "static-analyzer attribute"),
