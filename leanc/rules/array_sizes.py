@@ -14,7 +14,7 @@ CODE_IN_A_SIZE = (
 )
 _TYPEOF_AN_EXPRESSION_RE = re.compile(r"typeof(?= \()")
 _VARIABLE_SIZE_RE = re.compile(r"\[(?!\d*\])")
-_CAST = r"\)[\w$(&*~!+\-\"']"
+_CAST = r"(?<!\*)\)\(|\)[\w$&*~!+\-\"']"
 _CALL = r"(?<![\w$])(?!(?:sizeof|_Alignof|__alignof|__alignof__)\()[\w$]+\("
 _ASSIGNMENT = r"(?<![=!<>])=(?!=)|<<=|>>="
 _CODE_RE = re.compile(rf"\{{|{_CAST}|{_CALL}|{_ASSIGNMENT}")

@@ -20,7 +20,7 @@ HIDDEN = {
 }
 SHOWN = [
     "int v[n]", "int v[(n + 1) * 2]", "int v[t[n - 1]]", "int v[sizeof(int) * n]", "int v[sizeof n + sizeof (n) * n]", "int v[n >= 2 ? n : 2]",
-    "int v[n == 1]", "int v[-n + !n]", "int v[(int)3.5]", "int (*v)[n] = 0", "__typeof__(({ int k[2] = {n}; k[0]; })) *v", "__typeof__(t[n] + g(1)) *v",
+    "int v[n == 1]", "int v[-n + !n]", "int v[(int)3.5]", "int (*v)[n] = 0", "void h(int k, int (*rows)[k], int (*next)(int))", "__typeof__(({ int k[2] = {n}; k[0]; })) *v", "__typeof__(t[n] + g(1)) *v",
 ]
 CALLED = "    unsigned total = w_tally("
 
