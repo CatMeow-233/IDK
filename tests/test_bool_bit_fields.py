@@ -26,6 +26,9 @@ INITIALISED = {
     "struct bits s = ((struct bits){x, x, 2}); s.a + s.b": "(x != 0) + 1",
     "struct nest s = {{x, 1, 2}, 4}; s.in.a + s.in.b + s.c": "(x != 0) + 2",
     "struct bits s[2] = {{2}, {x}}; s[0].a + s[1].a": "1 + (x != 0)",
+    "struct bits s[3] = {{4}}; s[0].a + s[1].a": "1",
+    "static struct bits s[4] = {[1] = {4}}; s[1].a": "1",
+    "struct { struct bits in[2]; } s = {{{.b = p}}}; s.in[0].b": "1",
     "struct bits s = filed; s.a + s.b": "2",
 }
 RIGHT_FOR_AN_UNKNOWN_INTEGER = {0, 1, 3}

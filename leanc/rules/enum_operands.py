@@ -187,7 +187,8 @@ def differing_function(left: str, right: str, *, whatever_the_sign: bool = False
 
 
 def _children(node: dict) -> list[dict]:
-    return [child for child in node.get("inner") or [] if isinstance(child, dict) and child.get("kind")]
+    listed = (value for value in node.values() if isinstance(value, list))
+    return [child for children in listed for child in children if isinstance(child, dict) and child.get("kind")]
 
 
 def _nodes(root: dict) -> Iterator[dict]:
