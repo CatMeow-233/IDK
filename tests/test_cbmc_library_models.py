@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import pytest
+from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_project
+
+from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
+from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS
+from leanc.backends.cbmc.library_models import LIBRARY_MODEL_RULE_ID, model_sections
+from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT
+from leanc.foundation.models import StageResult
+from leanc.foundation.reasons import Reason
+from leanc.foundation.status import Outcome
+from leanc.pipeline.reason_codes import stage_reason_codes
+
+HEADER = (
+    "#ifndef W_H\n#define W_H\n#include <stddef.h>\n{extra}"
+    "unsigned w_tally(const unsigned char *table, size_t count);\n#endif\n"
+)
+SOURCE = (
+    '#include "w.h"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n'
+    "unsigned w_tally(const unsigned char *table, size_t count)\n{{\n"
+    "    char text[5] = {{0}};\n    for (size_t i = 0; i < count && i < 4; i++) {{\n        text[i] = (char)table[i];\n    }}\n"
+    "    {body}\n}}\n"
+)
+OWN_COMPARISON = "int strcmp(const char *left, const char *right) { return left != right; }\n"
+SIGN_ONLY = 'int order = strcmp(text, "b");\n    return order == 0 ? 0 : order < 0 ? 1 : 2;'
+MAGNITUDE = 'static const unsigned rank[3] = {1, 0, 2};\n    return rank[strcmp(text, "b") + 1];'
+LONG_LITERAL = 'return puts("a literal longer than the unwinding bound") < 0;'
+UNTERMINATED = "text[4] = 'x';\n    return fputs(text, stdout) < 0;"
+HEADER_CALL = "#include <math.h>\n#define W_ROOT(value) sqrt(value)\n"
+ROOT = "return W_ROOT((double)count) > 3.0;"
+ROOT_LINE = 11
+NO_LIBRARY_MODELS = {"own": [], "refused": []}
+
+
+def _verified(tmp_path, body: str, *, extra: str = "", harness: str = HARNESS) -> StageResult:
+    return run_cbmc(layout_project(tmp_path, source=SOURCE.format(body=body), header=HEADER.format(extra=extra), harness=harness))
+
+
+def _library_unit(tmp_path):
+    return tmp_path / "run" / "build" / BUILD_SUBDIR / LIBRARY_UNIT
+
+
+def _model_runs(result: StageResult) -> dict[str, bool]:
+    return {mode: any(argument.endswith(LIBRARY_UNIT) for argument in argv) for mode, argv in result.details["argv"].items()}
+
+
+def test_a_program_without_such_a_call_gives_cbmc_the_same_input_as_before(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, "char *copy = malloc(5);\n    memcpy(copy, text, 5);\n    unsigned n = strlen(copy) > 2;\n    free(copy);\n    return n;")
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["library_models"] == NO_LIBRARY_MODELS and not _library_unit(tmp_path).exists()
+    assert _model_runs(result) == {"verify": False, "vacuity": False}
+    assert not any(OWN_MODELS_TEXT in line for line in result.details["assumptions"])
+
+
+def test_code_that_reads_the_sign_only_passes_with_the_own_model(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, SIGN_ONLY)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["library_models"] == {"own": ["strcmp"], "refused": []}
+    assert _library_unit(tmp_path).read_text() == model_sections()["strcmp"]
+    assert _model_runs(result) == {"verify": True, "vacuity": True}
+    assert f"{OWN_MODELS_TEXT}: strcmp" in result.details["assumptions"]
+
+
+def test_the_negated_result_of_a_comparison_does_not_overflow(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, "return -strcmp(text, \"b\") > 0;")
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+@pytest.mark.parametrize("body, function", [(MAGNITUDE, "w_tally"), (UNTERMINATED, "fputs")])
+def test_code_the_c_library_breaks_is_a_counterexample(tmp_path, needs_cbmc, needs_dwarfdump, body, function):
+    result = _verified(tmp_path, body)
+    assert result.outcome is Outcome.FAIL, result.summary
+    assert function in {failure.location.function for failure in result.failures if failure.kind == "counterexample"}
+
+
+def test_a_literal_longer_than_the_unwinding_bound_can_be_printed(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, LONG_LITERAL)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["library_models"]["own"] == ["puts"]
+
+
+def test_a_body_the_harness_gives_a_library_function_stays(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, SIGN_ONLY, harness=HARNESS + OWN_COMPARISON)
+    assert result.details["library_models"] == NO_LIBRARY_MODELS and not _library_unit(tmp_path).exists()
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+def test_a_function_whose_model_is_not_measured_is_refused_with_its_place(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, ROOT, extra=HEADER_CALL)
+    assert result.outcome is Outcome.INCONCLUSIVE and f"{SOURCE_FILE}:{ROOT_LINE}" in result.summary
+    (refused,) = result.details["library_models"]["refused"]
+    assert (refused["function"], refused["location"]["file"], refused["location"]["line"]) == ("sqrt", SOURCE_FILE, ROOT_LINE)
+    assert [item.location.line for item in result.diagnostics if item.rule_id == LIBRARY_MODEL_RULE_ID] == [ROOT_LINE]
+    (code,) = [code for code in stage_reason_codes(result) if code.code is Reason.UNMODELLED_CALLEE]
+    assert code.location.line == ROOT_LINE and code.detail.startswith("sqrt()")
+
+
+def test_the_summary_lists_the_first_refused_calls_and_the_details_all(tmp_path, needs_cbmc, needs_dwarfdump):
+    body = "\n    ".join(f"if (W_ROOT({value}.0) > 2.0) return 1;" for value in range(MAX_LISTED_ITEMS + 2)) + "\n    return 0;"
+    result = _verified(tmp_path, body, extra=HEADER_CALL)
+    assert result.outcome is Outcome.INCONCLUSIVE and result.summary.count("sqrt() is called") == MAX_LISTED_ITEMS
+    assert "2 more library call(s) refused" in result.summary
+    assert len(result.details["library_models"]["refused"]) == MAX_LISTED_ITEMS + 2
+
+
+def test_the_harness_is_held_to_the_same_rule_and_a_counterexample_still_wins(tmp_path, needs_cbmc, needs_dwarfdump):
+    harness = HARNESS.replace("return 0;", 'char *end;\n    (void)strtol("1", &end, 10);\n    return 0;').replace(
+        "#include", "#include <stdlib.h>\n#include", 1
+    )
+    assert _verified(tmp_path / "pass", SIGN_ONLY, harness=harness).outcome is Outcome.INCONCLUSIVE
+    result = _verified(tmp_path / "fail", MAGNITUDE, harness=harness)
+    assert result.outcome is Outcome.FAIL and "strtol()" in result.summary and HARNESS_FILE in result.summary

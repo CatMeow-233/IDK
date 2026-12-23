@@ -153,10 +153,12 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.details["front_end_words"] = words.listed()
     gate.gap_reasons.extend(words.gap_reasons())
     gate.diagnostics.extend(words.diagnostics())
+    symbols = declared_symbols(ctx, gate.limits, inputs, gate.invocations)
+    if not isinstance(symbols, ToolProblem):
+        gate.use_library_models(symbols)
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)
-    symbols = declared_symbols(ctx, gate.limits, inputs, gate.invocations)
     declared = symbols if isinstance(symbols, ToolProblem) else cprover_declaration_problem(symbols)
     if declared is not None:
         return gate.stopped(declared)

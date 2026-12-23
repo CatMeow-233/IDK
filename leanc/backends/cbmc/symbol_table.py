@@ -10,10 +10,14 @@ __all__ = [
     "CPROVER_PREFIX",
     "CPROVER_DECLARATION_RULE",
     "SHOW_SYMBOL_TABLE",
+    "IDENTIFIER_KEY",
     "SOURCE_LOCATION_KEY",
+    "SYMBOL_EXPRESSION_ID",
     "Symbol",
     "SymbolTable",
     "cprover_declarations",
+    "named_part",
+    "node_id",
     "parse_symbol_table",
 ]
 
@@ -50,6 +54,7 @@ class Symbol:
     return_type_id: str | None
     type_node: Any = field(default=None, compare=False, hash=False, repr=False)
     value_symbols: frozenset[str] = frozenset()
+    value_node: Any = field(default=None, compare=False, hash=False, repr=False)
 
     @property
     def is_global_name(self) -> bool:
@@ -74,12 +79,12 @@ class Symbol:
 SymbolTable = dict[str, Symbol]
 
 
-def _named(node: Any, key: str) -> Any:
+def named_part(node: Any, key: str) -> Any:
     named = node.get("namedSub") if isinstance(node, dict) else None
     return named.get(key) if isinstance(named, dict) else None
 
 
-def _id(node: Any) -> str | None:
+def node_id(node: Any) -> str | None:
     value = node.get("id") if isinstance(node, dict) else None
     return value if isinstance(value, str) else None
 
@@ -96,7 +101,7 @@ def _referenced_symbols(value: Any) -> frozenset[str]:
             continue
         named = node.get("namedSub")
         if node.get("id") == SYMBOL_EXPRESSION_ID:
-            identifier = _id(named.get(IDENTIFIER_KEY)) if isinstance(named, dict) else None
+            identifier = node_id(named.get(IDENTIFIER_KEY)) if isinstance(named, dict) else None
             if identifier:
                 found.add(identifier)
         if isinstance(named, dict):
@@ -110,22 +115,23 @@ def _symbol(name: str, entry: Any) -> Symbol | None:
         return None
     location = entry.get("location")
     symbol_type = entry.get("type")
-    return_type = _named(symbol_type, "return_type")
+    return_type = named_part(symbol_type, "return_type")
     return Symbol(
         name=name,
         base_name=str(entry.get("baseName", "")),
         module=str(entry.get("module", "")),
-        file=_id(_named(location, "file")),
-        line=_id(_named(location, "line")),
+        file=node_id(named_part(location, "file")),
+        line=node_id(named_part(location, "line")),
         file_local=entry.get("isFileLocal") is True,
-        has_value=(_id(entry.get("value")) or "") not in NO_VALUE_IDS,
+        has_value=(node_id(entry.get("value")) or "") not in NO_VALUE_IDS,
         static_lifetime=entry.get("isStaticLifetime") is True,
         extern=entry.get("isExtern") is True,
         is_type=entry.get("isType") is True,
-        type_id=_id(symbol_type) or "",
-        return_type_id=_id(return_type) if return_type is not None else None,
+        type_id=node_id(symbol_type) or "",
+        return_type_id=node_id(return_type) if return_type is not None else None,
         type_node=symbol_type,
         value_symbols=_referenced_symbols(entry.get("value")),
+        value_node=entry.get("value"),
     )
 
 

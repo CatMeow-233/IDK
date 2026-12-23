@@ -15,6 +15,7 @@ from leanc.backends.cbmc.bodiless import (
 )
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, platform_architecture
 from leanc.backends.cbmc.execution import (
+    MAX_LISTED_ITEMS,
     STAGE,
     TOOL,
     CbmcRun,
@@ -24,8 +25,10 @@ from leanc.backends.cbmc.execution import (
     tool_problem,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitInt
+from leanc.backends.cbmc.library_models import called_library_functions, library_models, refused_calls
 from leanc.backends.cbmc.output import program_version
-from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
+from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
@@ -71,6 +74,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "implicit_int": [],
         "front_end_words": [],
         "project_text": {"agreement": {}, "problems": []},
+        "library_models": {"own": [], "refused": []},
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
@@ -147,6 +151,7 @@ class CbmcGate:
             harness_assumptions=self.details["harness_assumptions"],
             static_state=self.details["static_state"],
             unmeasured_release=unmeasured,
+            own_models=self.details["library_models"]["own"],
         )
         return StageResult(
             stage=STAGE,
@@ -172,6 +177,21 @@ class CbmcGate:
                 self.details["project_text"]["problems"].append(compared.detail())
             else:
                 self.details["project_text"]["agreement"][source] = compared.value
+
+    def use_library_models(self, table: SymbolTable) -> None:
+        if self.inputs is None:
+            raise ValueError("the CBMC translation units were not prepared")
+        refused = refused_calls(table)
+        self.gap_reasons.extend(call.describe() for call in refused[:MAX_LISTED_ITEMS])
+        if len(refused) > MAX_LISTED_ITEMS:
+            self.gap_reasons.append(f"{len(refused) - MAX_LISTED_ITEMS} more library call(s) refused (details.library_models)")
+        self.diagnostics.extend(call.diagnostic(TOOL) for call in refused)
+        self.details["library_models"]["refused"] = [call.detail() for call in refused]
+        called, defined = called_library_functions([table])
+        models = library_models(called, defined, malloc_may_fail=self.ctx.spec.verification.malloc_may_fail)
+        if models is not None:
+            self.inputs = with_library_models(self.ctx, self.inputs, models.text)
+            self.details["library_models"]["own"] = list(models.functions)
 
     def stopped(self, problem: ToolProblem) -> StageResult:
         self.diagnostics.extend(problem.diagnostics)

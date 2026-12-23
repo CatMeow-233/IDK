@@ -28,6 +28,8 @@ VACUITY_STATUSES_NOT_CHECKED = ("disabled", "unchecked")
 BODILESS_DETAIL = "bodiless_functions"
 UNMODELLED_KEY = "unmodelled"
 UNDECLARED_DETAIL = "undeclared_functions"
+LIBRARY_MODELS_DETAIL = "library_models"
+REFUSED_KEY = "refused"
 PROJECT_TEXT_DETAIL = "project_text"
 TEXT_PROBLEMS_KEY = "problems"
 MODEL_VERDICT_DETAIL = "frama_c_model_verdict"
@@ -73,6 +75,19 @@ def _callee_codes(stage: StageResult) -> list[ReasonCode]:
     )
 
 
+def _refused_library_codes(stage: StageResult) -> list[ReasonCode]:
+    refused = (stage.details.get(LIBRARY_MODELS_DETAIL) or {}).get(REFUSED_KEY) or []
+    return [
+        ReasonCode(
+            code=Reason.UNMODELLED_CALLEE,
+            stage=stage.stage,
+            location=Location.model_validate(call["location"]) if call["location"] else None,
+            detail=f"{call['function']}() {call['reason']}",
+        )
+        for call in refused
+    ]
+
+
 def _project_text_codes(stage: StageResult) -> list[ReasonCode]:
     problems = (stage.details.get(PROJECT_TEXT_DETAIL) or {}).get(TEXT_PROBLEMS_KEY) or []
     return [
@@ -103,6 +118,7 @@ def _derived_codes(stage: StageResult) -> list[ReasonCode]:
         _failure_codes(stage)
         + _vacuity_codes(stage)
         + _callee_codes(stage)
+        + _refused_library_codes(stage)
         + _project_text_codes(stage)
         + _model_only_codes(stage)
     )

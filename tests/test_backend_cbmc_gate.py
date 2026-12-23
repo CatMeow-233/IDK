@@ -51,7 +51,7 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         assert raw.is_file()
         json.loads(raw.read_text())
     preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang"]
-    before_layouts = [*preprocessing, "cbmc", *["cbmc"] * DECLARATION_TABLE_RUNS]
+    before_layouts = [*preprocessing, *["cbmc"] * DECLARATION_TABLE_RUNS, "cbmc"]
     after_layouts = ["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS + ["cbmc", *CONSTANT_TOOLS]
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
     preprocess_runs = [True, False, *[True] * (DIVERGENCE_PREPROCESS_RUNS - 1)]
@@ -60,8 +60,9 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
     )
     layout_tables = [False] * RECORD_LAYOUT_TABLE_RUN + [True]
     assert ["--show-symbol-table" in i.argv for i in res.invocations] == (
-        [False] * (len(preprocessing) + 1)
+        [False] * len(preprocessing)
         + [True] * DECLARATION_TABLE_RUNS
+        + [False]
         + layout_tables
         + [True] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS)
         + [False] * (IMPLICIT_INT_RUNS + 1 + len(CONSTANT_TOOLS))
