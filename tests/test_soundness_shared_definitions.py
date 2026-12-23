@@ -75,6 +75,8 @@ INCLUDE = '#include "h.h"\n'
 HARNESS_MAIN = "int main(void) { struct pt p = {1, 2}; return area(&p, B, 0); }\n"
 EDITABLE_API = "extern inline int area(const struct pt *p, enum mode m, const struct opaque *o);\nint api(int v) { struct pt p = {v, v}; return area(&p, A, 0); }\n"
 HARNESS_BEFORE = "#define WIDE int\n#define FIRST low\n#define SECOND high\nstruct cfg { int first; int second; };\nint lim;\n"
+FREE_SCALE = "#define SCALE(v) (v)\n"
+OPTIONAL_PART = "#ifndef PART\n#define PART\n#endif\n"
 PLAIN_SCALE = "#ifndef SCALE\n#define SCALE(v) helper(v)\n#endif\n"
 
 
@@ -103,6 +105,11 @@ def _differences(directory: Path, extra: str, harness: str, *editable: str) -> l
         pytest.param("", INCLUDE + HARNESS_MAIN, INCLUDE + EDITABLE_API, id="same-text"),
         pytest.param("", "#include <stdlib.h>\nstruct own { int a; };\n" + INCLUDE + HARNESS_MAIN, INCLUDE + EDITABLE_API, id="other-lines-before"),
         pytest.param("", INCLUDE + HARNESS_MAIN, INCLUDE + "struct opaque { int seed; };\n" + EDITABLE_API, id="opaque-type-completed"),
+        pytest.param("", INCLUDE + "struct opaque { int seed; };\n" + HARNESS_MAIN, INCLUDE + EDITABLE_API, id="opaque-type-completed-by-the-harness"),
+        pytest.param(
+            "static inline int plus(int v) { return v + 1; }\n#define SCALE(v) plus(v)\n",
+            INCLUDE + HARNESS_MAIN, INCLUDE + "int other(int v) { return plus(v); }\n" + EDITABLE_API, id="stateless-helper-used-elsewhere",
+        ),
         pytest.param("", INCLUDE + HARNESS_MAIN, INCLUDE + "const int factors[2] = {3, 4};\n" + EDITABLE_API, id="table-defined"),
         pytest.param("", INCLUDE + HARNESS_MAIN, INCLUDE + "static int total;\nint seen(void) { return total++; }\n" + EDITABLE_API, id="local-name-reused"),
         pytest.param("static int bias = 2;\n#define SCALE(v) ((v) + bias)\n", INCLUDE + HARNESS_MAIN, INCLUDE + EDITABLE_API, id="header-object-unused-elsewhere"),
@@ -128,6 +135,12 @@ def test_a_header_definition_with_one_meaning_is_accepted(needs_cbmc, tmp_path, 
             "#define SCALE(v) (v)\ninline int gap(int FIRST, int SECOND) { return low - high; }\n",
             "#define FIRST high\n#define SECOND low\n", "", "gap", id="swapped-parameters",
         ),
+        pytest.param(FREE_SCALE + OPTIONAL_PART + "inline void put(int *p) { *p = 1; PART }\n", "#define PART *p = 2;\n", "", "put", id="longer-body"),
+        pytest.param(OPTIONAL_PART + "#define SCALE(v) (*(PART const int *)&(v))\n", "#define PART volatile\n", "", None, id="volatile-read"),
+        pytest.param(
+            OPTIONAL_PART + "inline int zoom(int v) { return v PART; }\n#define SCALE(v) zoom(v)\n", "#define PART + 1\n", "", "zoom",
+            id="behind-a-function-that-does-not-differ",
+        ),
         pytest.param("static int own(int v);\n#define SCALE(v) own(v)\n", "", "static int own(int v) { return v; }\n", "own", id="function"),
         pytest.param("static int bias;\n#define SCALE(v) ((v) + bias)\n", "", "static int bias = 7;\n", "bias", id="initial-value"),
         pytest.param("struct cfg;\nstatic const struct cfg *cfg;\n#define SCALE(v) (int)((v) + sizeof(WIDE))\n", "#define WIDE signed char\n", "", None, id="type"),
@@ -135,6 +148,10 @@ def test_a_header_definition_with_one_meaning_is_accepted(needs_cbmc, tmp_path, 
         pytest.param(
             "static int bias;\nstatic int *slot(void) { return &bias; }\n#define SCALE(v) ((v) + *slot())\n", "",
             "void set(void) { *slot() = 7; }\n", "slot", id="object-written-through-a-helper",
+        ),
+        pytest.param(
+            "static int bias;\nstatic int *slot(void) { return &bias; }\nstatic int *outer(void) { return slot(); }\n#define SCALE(v) ((v) + *outer())\n",
+            "", "void set(void) { *outer() = 7; }\n", "outer", id="object-written-through-two-helpers",
         ),
         pytest.param("static int *const slot = (int[1]){0};\n#define SCALE(v) ((v) + *slot)\n", "", "void set(void) { *slot = 7; }\n", "slot", id="written-literal"),
         pytest.param("", "", "int spend(void) { return helper(0); }\n", "helper", id="helper-with-a-static-counter"),

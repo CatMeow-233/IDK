@@ -108,19 +108,18 @@ def _shown(name: str, left: UnitTable, right: UnitTable) -> str:
     return f"{name} ({', '.join(places)})"
 
 
-def _first_difference(root: str, left: UnitTable, right: UnitTable, reached: set[str]) -> str | None:
-    pending, followed = [root], set()
+def _first_difference(root: str, left: UnitTable, right: UnitTable, alike: set[str]) -> str | None:
+    pending, compared = [root], set()
     while pending:
         name = pending.pop()
         here, there = left.symbols.get(name), right.symbols.get(name)
-        if name in followed or (here is None and there is None):
+        if name in alike or name in compared or (here is None and there is None):
             continue
-        followed.add(name)
         if here is None or there is None:
             return f"it uses {_shown(name, left, right)}"
         if name != root and here.has_external_name and there.has_external_name:
             continue
-        reached.add(name)
+        compared.add(name)
         if _incomplete_type(here) or _incomplete_type(there):
             continue
         referenced: set[str] = set()
@@ -128,38 +127,39 @@ def _first_difference(root: str, left: UnitTable, right: UnitTable, reached: set
         if place is not None:
             return f"{'' if name == root else f'it uses {_shown(name, left, right)}, which '}differs at {place}"
         pending.extend(sorted(referenced))
+    alike |= compared
     return None
 
 
-def _ways_to_own_copies(table: SymbolTable, reached: set[str]) -> set[str]:
-    ways = {name for name in reached if _writable_object_of_one_file(table[name])}
+def _ways_to_own_copies(table: SymbolTable, alike: set[str]) -> set[str]:
+    ways = {name for name in alike if _writable_object_of_one_file(table[name])}
     pending = list(ways)
     while pending:
         used = pending.pop()
-        found = {name for name in reached - ways if used in table[name].value_symbols and not table[name].has_external_name}
+        found = {name for name in alike - ways if used in table[name].value_symbols and not table[name].has_external_name}
         ways |= found
         pending.extend(found)
     return ways
 
 
-def _outside_use(unit: UnitTable, reached: set[str], ways: set[str]) -> tuple[str, str] | None:
+def _outside_use(unit: UnitTable, alike: set[str], ways: set[str]) -> tuple[str, str] | None:
     for name, symbol in unit.symbols.items():
         used = ways & symbol.value_symbols
-        if used and name not in reached and not name.startswith(CPROVER_PREFIX):
+        if used and name not in alike and not name.startswith(CPROVER_PREFIX):
             return min(used), name
     return None
 
 
 def _pair_differences(left: UnitTable, right: UnitTable, names: Iterable[str]) -> list[str]:
     found: list[str] = []
-    reached: set[str] = set()
+    alike: set[str] = set()
     for name in sorted(names):
-        difference = _first_difference(name, left, right, reached)
+        difference = _first_difference(name, left, right, alike)
         if difference is not None:
             found.append(f"{_shown(name, left, right)}: {difference}")
-    ways = set() if found else _ways_to_own_copies(left.symbols, reached)
+    ways = set() if found else _ways_to_own_copies(left.symbols, alike)
     for unit in (left, right) if ways else ():
-        use = _outside_use(unit, reached, ways)
+        use = _outside_use(unit, alike, ways)
         if use is not None:
             found.append(f"{_shown(use[0], left, right)}: each file has its own writable copy, and {use[1]} of {unit.label} also uses it")
     return found
