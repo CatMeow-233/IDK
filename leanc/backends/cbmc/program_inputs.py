@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
-from leanc.backends.cbmc.operand_conversions import may_compute_differently, operands_converted
+from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.preprocess import (
@@ -296,14 +296,12 @@ def prepare_inputs(
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
     verify, vacuity, problems = [], [], []
     for unit in units:
-        read = unit
-        if may_compute_differently(unit.verify):
-            converted = _operands_converted(ctx, limits, unit, invocations)
-            if isinstance(converted, ToolProblem):
-                problems.append(converted)
-            else:
-                read = converted
-                _write(root / f"{VERIFY_DIR}{CONVERTED_SUFFIX}", unit.target, read.verify)
+        read = _operands_converted(ctx, limits, unit, invocations)
+        if isinstance(read, ToolProblem):
+            problems.append(read)
+            read = unit
+        else:
+            _write(root / f"{VERIFY_DIR}{CONVERTED_SUFFIX}", unit.target, read.verify)
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:

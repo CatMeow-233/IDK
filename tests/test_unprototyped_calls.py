@@ -8,7 +8,7 @@ from record_layout_support import SOURCE_FILE, layout_project, tally_source, wit
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.foundation.status import Outcome
-from leanc.rules.unprototyped_calls import CONVERTED_BY_CBMC, NARROWED_BY_THE_FUNCTION, may_call_without_a_prototype
+from leanc.rules.unprototyped_calls import CONVERTED_BY_CBMC, NARROWED_BY_THE_FUNCTION
 
 HEAD = f'# 1 "{SOURCE}"\n'
 OLD = "static int above(x)\n    double x;\n{\n    return x / 2 > 1;\n}\n"
@@ -40,14 +40,6 @@ ACCEPTED = {
     "a parameter without a list": "int f(int (*test)(int (*)()), int (*other)()) { return test(other); }\n",
     "a result without a list": "int (*get(int a))();\nint f(void) { return get(1)(); }\n",
 }
-QUIET = [
-    "int f(int a) { if (a) { return 1; } for (;;) { a++; } return a; }", "int nondet_x(); int main() { return nondet_x(); }",
-    "int now(void); int f(void) { return now(); } int g(void) { return now ( ) + 1; }",
-]
-LOUD = [
-    OLD, "int g(); int f(void) { return g(1); }", "int g(); int f(void) { return (g)(1); }", "int g(); int f(void) { __typeof__(g) *p = g; return p(1); }",
-    "typedef int t(); int f(t *p) { return p(1); }", "int f(int (*p)()) { return p(1); }",
-]
 NARROWED = {
     "a truth value": ("static int seen(x)\n    _Bool x;\n{\n    return x;\n}\n", "seen(300)", "_Bool"),
     "a float": ("static long seen(level, x)\n    int level;\n    float x;\n{\n    return x;\n}\n", "seen(level, 0x1000001000000001l)", "float"),
@@ -77,7 +69,6 @@ def test_a_call_without_known_parameters_is_refused_at_its_line(tmp_path, case):
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("case", ACCEPTED)
 def test_known_parameters_and_calls_without_arguments_are_accepted(tmp_path, case):
-    assert may_call_without_a_prototype(ACCEPTED[case])
     assert converted(enum_context(tmp_path), HEAD + ACCEPTED[case])[0] == HEAD + ACCEPTED[case]
 
 
@@ -110,11 +101,6 @@ def test_an_argument_that_keeps_its_value_is_accepted(tmp_path):
     text = KEPT + PROBE.format(call=KEPT_CALL)
     assert converted(enum_context(tmp_path), HEAD + text)[0] == HEAD + text
     assert cbmc_agrees(tmp_path, text)
-
-
-def test_only_code_that_can_hold_such_a_call_starts_the_compiler():
-    assert not any(may_call_without_a_prototype(code) for code in QUIET)
-    assert all(may_call_without_a_prototype(code) for code in LOUD)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

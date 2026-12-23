@@ -8,7 +8,7 @@ from enum_operand_support import TOOL_TIMEOUT_S, converted, enum_context, refute
 
 from leanc.backends.cbmc import operand_conversions as conversions_module
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import MEANING_CHANGED, OPERAND_RULE_ID, may_compute_differently
+from leanc.backends.cbmc.operand_conversions import MEANING_CHANGED, OPERAND_RULE_ID
 from leanc.foundation.status import Outcome
 from leanc.rules.bit_field_operands import COMPUTED_OTHERWISE, DEFINED_IN_AN_EXPRESSION, NOT_SHOWN
 from leanc.toolchain.tools import find_clang
@@ -75,15 +75,10 @@ DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
     "struct __attribute__((packed)) h { unsigned b : 3; }": "(void)sizeof(struct __attribute__((packed)) h { unsigned b : 3; }); struct h t; return (t.b = x) - 1 < 0;",
     "struct { struct h { unsigned b : 3; } t; }": "int s[sizeof(struct { struct h { unsigned b : 3; } t; })]; (void)s;",
 }
-NO_BIT_FIELD = [
-    "int f(int a) { switch (a) { case 1: return 2; case 2 ... 3: default: return a ? 1 : 2; } }",
-    "int f(int a) { if (a) goto out; a = a ?: 3; out: return a ? a > 3 ? 1 : 2 : 3; }",
-    'const char *s = "struct s { int a : 3; }";\n# 3 "a: 1.h"\n#pragma w a b : 3\nstruct s { int a; char b[3 ? 4 : 5]; };',
-]
-BIT_FIELDS = [
-    "struct s { unsigned a : 3; };", "struct s { unsigned : 2, a : 3; };", "struct s { int b; unsigned long a\n: sizeof(int); };",
-    "struct s <% uint32_t a : 1 ? 2 : 3; %>;", 'struct s { __attribute__((annotate("?;{"))) unsigned a : 3; };', "union u { u32 a:3, b:4; };",
-    "struct s { __typeof__(1 ? 1u : 2u) a : 3; };",
+HIDDEN_BIT_FIELDS = [
+    "struct s { unsigned : 2, a : 3; }", "struct s { int b; unsigned long a\n: sizeof(int); }", "struct s <% u32 a : 1 ? 2 : 3; %>",
+    'struct s { __attribute__((annotate("?;{"))) unsigned a : 3; }', 'struct s { __attribute__((annotate("a ?? b"))) unsigned a : 3; }',
+    "union u { u32 a:3, b:4; }", "struct s { __typeof__(1 ? 1u : 2u) a : 3; }",
 ]
 
 
@@ -168,7 +163,6 @@ def test_a_bit_field_where_the_syntax_tree_is_silent_is_refused(tmp_path, statem
 def test_a_bit_field_of_a_record_the_syntax_tree_does_not_show_is_refused(tmp_path, definition):
     text = _function(DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER[definition])
     assert DEFINED_IN_AN_EXPRESSION.format(code=definition) in _problem(tmp_path, text)
-    assert may_compute_differently(text.replace(FIELDS, ""))
 
 
 def test_a_record_without_a_bit_field_may_be_defined_in_an_expression(tmp_path):
@@ -216,11 +210,7 @@ def test_a_cast_that_changes_the_meaning_is_refused(tmp_path, monkeypatch):
     assert MEANING_CHANGED in _problem(tmp_path, _function("return (r.low = x) - 3 < 0;"))
 
 
-@pytest.mark.parametrize("text", NO_BIT_FIELD)
-def test_a_text_without_a_bit_field_starts_no_compiler(text):
-    assert not may_compute_differently(text)
-
-
-@pytest.mark.parametrize("text", BIT_FIELDS)
-def test_a_text_with_a_bit_field_is_recognised(text):
-    assert may_compute_differently(text)
+@pytest.mark.parametrize("definition", HIDDEN_BIT_FIELDS)
+def test_every_spelling_of_a_hidden_bit_field_is_refused(tmp_path, definition):
+    text = f"typedef unsigned u32;\nint f(void) {{ return sizeof({definition}); }}\n"
+    assert DEFINED_IN_AN_EXPRESSION.partition("`")[0] in _problem(tmp_path, text)

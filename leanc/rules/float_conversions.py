@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import operator
-import re
 from collections.abc import Iterator
 
-from leanc.rules.c_text import FLOAT_CONSTANT, WORD_RE
 from leanc.rules.clang_tree import (
     CASTS,
     COMPOUND_ASSIGNMENT,
@@ -22,7 +20,7 @@ from leanc.rules.clang_tree import (
     spelled_type,
 )
 
-__all__ = ["OUT_OF_RANGE", "float_to_integer_checks", "may_convert_a_float"]
+__all__ = ["OUT_OF_RANGE", "float_to_integer_checks"]
 
 FLOAT_TO_INTEGER = "FloatingToIntegral"
 FUNCTION_DECL = "FunctionDecl"
@@ -42,28 +40,6 @@ UNKNOWN = (
     "Lean C cannot tell whether the value of `{code}` fits the integer type (a constant outside a function, or an unusual type); "
     "write an integer constant"
 )
-_FLOAT_BUILTIN = r"__builtin_(?!va_|bswap|expect|clz|ctz|popcount|offsetof|free)"
-_FLOAT_RE = re.compile(rf"(?<![\w$])(?:(?:float|(?<!long )double|_Float\d+|__float128)(?![\w$])|{_FLOAT_BUILTIN})|{FLOAT_CONSTANT}")
-_STATEMENT_RE = re.compile(r"[^;{}]++(?P<closed>;)?")
-_EXTERN_RE = re.compile(r"(?<![\w$])extern(?![\w$])(?P<declared>[^(]*)")
-
-
-def may_convert_a_float(code: str) -> bool:
-    declared: list[str] = []
-
-    def without_floats(statement: re.Match[str]) -> str:
-        declaration = _EXTERN_RE.search(statement.group())
-        if statement["closed"] is None or declaration is None or _FLOAT_RE.search(statement.group()) is None:
-            return statement.group()
-        declared.append(declaration["declared"].replace("*", " ").replace(";", " "))
-        return ";"
-
-    code = _STATEMENT_RE.sub(without_floats, code)
-    if _FLOAT_RE.search(code) is not None:
-        return True
-    names = {"".join(words.split()[-1:]) for words in declared}
-    is_plain = all(name.isidentifier() and _FLOAT_RE.fullmatch(name) is None for name in names) and "," not in "".join(declared)
-    return not is_plain or not names.isdisjoint(WORD_RE.findall(code))
 
 
 def _constant(node: dict) -> float | None:

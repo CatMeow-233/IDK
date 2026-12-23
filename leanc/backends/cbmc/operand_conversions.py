@@ -12,20 +12,19 @@ from leanc.backends.clang import sandbox_visible_path
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.address_values import may_use_an_address_as_a_number, refuse_address_values
-from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
-from leanc.rules.c_text import LITERAL_RE, without_directives
+from leanc.rules.address_values import refuse_address_values
+from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
-from leanc.rules.float_conversions import float_to_integer_checks, may_convert_a_float
-from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
-from leanc.rules.overflow_builtins import may_check_an_overflow, refuse_inexact_overflow_checks
+from leanc.rules.float_conversions import float_to_integer_checks
+from leanc.rules.initialisers import refuse_misread_initialisers
+from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import Origin, origin_lines
-from leanc.rules.unprototyped_calls import may_call_without_a_prototype, refuse_unprototyped_calls
+from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "may_compute_differently", "operands_converted"]
+__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "operands_converted"]
 
 OPERAND_RULE_ID = "operand-types"
 MAX_DUMP_BYTES = 512 * 1024 * 1024
@@ -140,19 +139,6 @@ class _Unit:
 
 def _origin_at(view: str, text: str, offset: int) -> Origin | None:
     return origin_lines(text)[view.encode("utf-8").count(b"\n", 0, offset)]
-
-
-def may_compute_differently(text: str) -> bool:
-    code = LITERAL_RE.sub("", without_directives(text))
-    return (
-        may_read_enums_differently(text)
-        or may_hold_a_bit_field(code)
-        or may_initialise_differently(code)
-        or may_check_an_overflow(code)
-        or may_convert_a_float(code)
-        or may_use_an_address_as_a_number(code)
-        or may_call_without_a_prototype(code)
-    )
 
 
 def operands_converted(

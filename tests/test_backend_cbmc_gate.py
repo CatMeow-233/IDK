@@ -5,7 +5,7 @@ import json
 import re
 
 from cbmc_replay_support import (
-    CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, RECORD_LAYOUT_RUNS,
+    CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, OPERAND_TREE_RUNS, RECORD_LAYOUT_RUNS,
     RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, checking_runs,
 )
 from cbmc_support import _fake_tools, make_cbmc_project
@@ -50,7 +50,7 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         raw = ctx.raw_dir / f"cbmc-{mode}.json"
         assert raw.is_file()
         json.loads(raw.read_text())
-    preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang"]
+    preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang", *["clang"] * OPERAND_TREE_RUNS]
     before_layouts = [*preprocessing, "cbmc", *["cbmc"] * DECLARATION_TABLE_RUNS]
     after_layouts = ["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS + ["cbmc", *CONSTANT_TOOLS]
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
@@ -70,7 +70,9 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
     layouts = res.details["record_layouts"]["src/impl.c"]
     assert layouts["alignment_probes"] == 1 and layouts["probes"] > layouts["alignment_probes"]
     assert layouts["cbmc_records"] > 1 and layouts["clang_records"] > 1
-    assert all(i.exit_code is not None and i.stdout_path for i in res.invocations)
+    assert all(i.exit_code is not None for i in res.invocations)
+    unlogged = [i.argv for i in res.invocations if not i.stdout_path]
+    assert len(unlogged) == OPERAND_TREE_RUNS and all("-ast-dump=json" in argv for argv in unlogged)
     assert res.invocations[0].sandbox == ctx.sandbox.kind
     text = " ".join(d["assumptions"])
     assert "unwound at most 5" in text and "unwinding assertions" in text
@@ -317,7 +319,7 @@ def test_coverage_details(tmp_path, needs_cbmc):
     assert (ctx.raw_dir / "cbmc-coverage.json").is_file()
     assert len(res.invocations) == (
         3 + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + CLANG_PREPROCESS_RUNS + IMPLICIT_INT_RUNS + RECORD_LAYOUT_RUNS
-        + len(CONSTANT_TOOLS)
+        + OPERAND_TREE_RUNS + len(CONSTANT_TOOLS)
     )
 
 

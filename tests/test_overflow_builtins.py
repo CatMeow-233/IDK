@@ -7,10 +7,9 @@ from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_pro
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
-from leanc.rules.overflow_builtins import INEXACT, NOT_SHOWN, UNKNOWN_TYPES, may_check_an_overflow
+from leanc.rules.overflow_builtins import INEXACT, NOT_SHOWN, UNKNOWN_TYPES
 
 OPERATIONS = ("add", "sub", "mul")
 BITS_OF_SIGNED = {"signed char": 8, "short": 16, "int": 32, "long": 64, "__int128": 128}
@@ -77,7 +76,6 @@ def exact_program(result: str) -> str:
 
 def judged(tmp_path, call: str, more: str = "") -> str | ToolProblem:
     text = f'# 1 "{SOURCE}"{TYPES}{more}\nint f({PARAMETERS})\n{{\n    return {call};\n}}\n'
-    assert may_compute_differently(text)
     result, _ = converted(enum_context(tmp_path), text)
     return result if isinstance(result, ToolProblem) or result != text else "accepted"
 
@@ -123,8 +121,9 @@ def test_a_use_the_syntax_tree_does_not_show_is_refused(tmp_path):
     assert NOT_SHOWN.format(name="__builtin_add_overflow") in problem.summary
 
 
-def test_only_the_three_functions_are_looked_for():
-    assert not may_check_an_overflow("int f(int a) { int r; return __builtin_sadd_overflow(a, 1, &r) + my__builtin_add_overflow(a); }")
+@pytest.mark.usefixtures("needs_clang")
+def test_a_function_of_the_project_with_a_similar_name_is_accepted(tmp_path):
+    assert judged(tmp_path, "my__builtin_add_overflow(v)", "int my__builtin_add_overflow(int);") == "accepted"
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

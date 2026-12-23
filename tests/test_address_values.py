@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import time
-
 import pytest
 from enum_operand_support import SOURCE, converted, enum_context
 from front_end_words_support import cbmc_disagrees
@@ -9,7 +7,6 @@ from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_pro
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import ADDRESS_VALUE
 
@@ -23,6 +20,12 @@ ADDRESS_VALUES = {
     "int f(void) { return (unsigned)(word)&((struct item *)0)->size; }": "(word)&((struct item *)0)->size",
     "int g(int); int f(int (*p)(int)) { return p != g ? (word)p >> 3 : 0; }": "(word)p",
     "int f(const char *p) { switch (p[0]) { case 1: return (word)p; default: return 0; } }": "(word)p",
+    "int f(const char *p) { word n = 0; n = (__typeof__(n))p; return n & 3; }": "(__typeof__(n))p",
+    "int f(const char *p) { return (__extension__ (word)p & 3) != 0; }": "(word)p",
+    "int f(const char *p) { return ((word)++p & 3) != 1; }": "(word)++p",
+    "int f(const char *p) { return ((unsigned long __attribute__((unused)))p & 3) != 0; }": "(unsigned long __attribute__((unused)))p",
+    "int f(void) { return ((word)\"abcd\") % 4; }": "(word)\"abcd\"",
+    "int f(const char *p) { word n = p; return n & 3; }": "p",
 }
 OTHER_CASTS = [
     "int f(const char *p, const char *q) { return (int)(p - q) + (p < q) + (p == 0) + !p + (int)p[0]; }",
@@ -30,17 +33,13 @@ OTHER_CASTS = [
     "const void *f(const char *p) { return (const void *)((const short *)(const void *)p + 1); }",
     "void __CPROVER_assume(_Bool); int f(const char *p) { __CPROVER_assume(((word)p & 7) == 0); return p[0]; }",
 ]
-WITHOUT_A_CAST = ["int f(int a) { if (a) return a; while (a) a--; return sizeof(int) + g(a) (a); }", "int f(int a) { (void)a; return (int)sizeof(a) + (long)1; }"]
 ALIGNED = "static int w_aligned(const unsigned char *at)\n{\n    return ((__SIZE_TYPE__)at & 3) == 0;\n}\n"
 CALLED = "    unsigned total = w_tally("
-SCAN_BUDGET_S = 20
-MANY = 50000
 
 
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("text", ADDRESS_VALUES)
 def test_an_address_used_as_a_number_is_refused_at_its_line(tmp_path, text):
-    assert may_compute_differently(WORD + text)
     problem, _ = converted(enum_context(tmp_path), HEAD + WORD + text)
     assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR
     assert ADDRESS_VALUE.format(code=ADDRESS_VALUES[text]) in problem.summary and problem.summary.startswith(f"{SOURCE}:2: ")
@@ -51,17 +50,6 @@ def test_an_address_used_as_a_number_is_refused_at_its_line(tmp_path, text):
 def test_pointers_and_assumptions_about_addresses_are_accepted(tmp_path, text):
     result, _ = converted(enum_context(tmp_path), HEAD + WORD + text)
     assert result == HEAD + WORD + text, result
-
-
-@pytest.mark.parametrize("text", WITHOUT_A_CAST)
-def test_code_without_a_cast_to_a_number_starts_no_compiler(text):
-    assert not may_compute_differently(text)
-
-
-def test_many_casts_are_searched_within_the_budget():
-    started = time.perf_counter()
-    may_compute_differently("= (" + "word " * MANY + "\n" + "= (word word " * MANY)
-    assert time.perf_counter() - started < SCAN_BUDGET_S
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")

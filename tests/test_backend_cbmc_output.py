@@ -5,7 +5,7 @@ import stat
 from pathlib import Path
 
 from cbmc_replay_support import (
-    CLANG_PREPROCESS_RUNS, DIVERGENCE_PREPROCESS_RUNS, FRONTEND_PASSTHROUGH, IMPLICIT_INT_RUNS, RECORD_LAYOUT_RUNS, SYMBOL_TABLE_RUNS,
+    CLANG_PREPROCESS_RUNS, DIVERGENCE_PREPROCESS_RUNS, FRONTEND_PASSTHROUGH, IMPLICIT_INT_RUNS, OPERAND_TREE_RUNS, RECORD_LAYOUT_RUNS, SYMBOL_TABLE_RUNS,
     VACUITY_RUN_TEST,
 )
 from cbmc_support import FIX, _fake_tools, make_cbmc_project
@@ -138,7 +138,7 @@ def test_vacuity_run_timeout_is_timeout(tmp_path):
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT and res.status is Status.TIMEOUT
     assert "vacuity run" in res.summary and "timed out" in res.summary
-    frontend_runs = DIVERGENCE_PREPROCESS_RUNS + CLANG_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + IMPLICIT_INT_RUNS + RECORD_LAYOUT_RUNS
+    frontend_runs = DIVERGENCE_PREPROCESS_RUNS + CLANG_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + IMPLICIT_INT_RUNS + OPERAND_TREE_RUNS + RECORD_LAYOUT_RUNS
     assert [i.timed_out for i in res.invocations] == [False] * (frontend_runs + 1) + [True]
     assert res.details["vacuity"]["status"] == "skipped"
 

@@ -4,7 +4,6 @@ import pytest
 from enum_operand_support import converted, enum_context, refuted_forms
 
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.foundation.status import Outcome
 from leanc.rules.bit_field_operands import TRUNCATED
 
@@ -47,16 +46,6 @@ COMPUTED_AS_IN_THE_BUILD = {
     "_Bool s = 0; s |= x; s": "x != 0",
 }
 CUT_TO_ONE_BIT = ["s.a |= x;", "s.a |= x & 4;", "s.b += 1;", "s.a <<= 1;", "s.a ^= 3;", "s.a -= x;", "s.a *= x;", "s.a *= 0.5;", "s.a /= 2.0;"]
-MAY_HOLD_A_BOOL_BIT_FIELD = (
-    "struct s { _Bool a : 1; };",
-    "typedef _Bool flag;\nstruct s { int n; struct { int m; } in;\n# 4 \"x.h\"\n flag a:WIDTH; };",
-    "struct s { __typeof__((X ? (_Bool)1 : 2)) n, : 0; };",
-    "extern _Bool b;\nstruct s { int n; __typeof__(b) a : 1; };",
-)
-NO_BIT_FIELD = (
-    "struct s { _Bool a; };",
-    "int f(_Bool a, int b) { switch (b) { case 1: return a; default: b = 2; } return a ? b : -b; }",
-)
 
 
 def _program(forms: dict[str, str]) -> str:
@@ -88,16 +77,6 @@ def test_an_in_place_operator_whose_value_cbmc_truncates_is_an_error(tmp_path, s
     result, _ = converted(enum_context(tmp_path), f"{TYPES}void f(unsigned x) {{ struct bits s = {{1}}; {statement} }}\n")
     assert isinstance(result, ToolProblem) and result.outcome is Outcome.ERROR
     assert TRUNCATED.format(code=statement.removesuffix(";")) in result.summary
-
-
-@pytest.mark.parametrize("text", MAY_HOLD_A_BOOL_BIT_FIELD)
-def test_a_text_that_may_hold_a_bool_bit_field_is_read_by_clang(text):
-    assert may_compute_differently(text)
-
-
-@pytest.mark.parametrize("text", NO_BIT_FIELD)
-def test_a_text_without_a_bit_field_is_not(text):
-    assert not may_compute_differently(text)
 
 
 def test_a_bool_bit_field_does_not_need_the_size_of_an_enum(tmp_path):

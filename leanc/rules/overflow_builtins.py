@@ -19,7 +19,7 @@ from leanc.rules.clang_tree import (
     typedefs_of,
 )
 
-__all__ = ["may_check_an_overflow", "refuse_inexact_overflow_checks"]
+__all__ = ["refuse_inexact_overflow_checks"]
 
 CALL = "CallExpr"
 REFERENCE = "DeclRefExpr"
@@ -38,10 +38,6 @@ _NAME_RE = re.compile(r"(?<![\w$])__builtin_(?:add|sub|mul)_overflow(?![\w$])")
 
 def _holds(values: range, others: range) -> bool:
     return values.start <= others.start and others.stop <= values.stop
-
-
-def may_check_an_overflow(text: str) -> bool:
-    return _NAME_RE.search(text) is not None
 
 
 def _inner(node: dict) -> dict:

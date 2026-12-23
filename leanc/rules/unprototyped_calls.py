@@ -4,7 +4,7 @@ import re
 
 from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, children, nodes, shown_code, source_offset, spelled_type, typedefs_of
 
-__all__ = ["CONVERTED_BY_CBMC", "NARROWED_BY_THE_FUNCTION", "may_call_without_a_prototype", "refuse_unprototyped_calls"]
+__all__ = ["CONVERTED_BY_CBMC", "NARROWED_BY_THE_FUNCTION", "refuse_unprototyped_calls"]
 
 CALL = "CallExpr"
 REFERENCE = "DeclRefExpr"
@@ -24,19 +24,7 @@ NARROWED_BY_THE_FUNCTION = (
 )
 KEPT_WHEN_NARROWED = {"_Bool": frozenset({"_Bool"}), "float": frozenset({"float", "double"})}
 IMPLICIT_CAST = "ImplicitCastExpr"
-_NAME = r"(?<![\w$])[A-Za-z_$][\w$]*+"
-_OLD_DEFINITION_RE = re.compile(r";\s*(?:\{|<%)")
-_UNNAMED_EMPTY_LIST_RE = re.compile(r"\)\s*\(\s*\)")
-_EMPTY_LIST_RE = re.compile(rf"({_NAME})\s*\(\s*\)")
-_OTHER_USE_RE = re.compile(rf"({_NAME})(?!\s*\(\s*(?:void\s*)?\))")
 _PARAMETER_LIST_RE = re.compile(rf"[^()]*(?:\(\*\s*)*\)?\((?P<{EMPTY_LIST}>\))?")
-
-
-def may_call_without_a_prototype(code: str) -> bool:
-    if _OLD_DEFINITION_RE.search(code) is not None or _UNNAMED_EMPTY_LIST_RE.search(code) is not None:
-        return True
-    without_arguments = set(_EMPTY_LIST_RE.findall(code))
-    return bool(without_arguments) and not without_arguments.isdisjoint(_OTHER_USE_RE.findall(code))
 
 
 def _shows_parameters(function_type: str) -> bool:

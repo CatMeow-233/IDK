@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.cbmc.execution import cbmc_limits, snapshot_cwd
-from leanc.backends.cbmc.operand_conversions import may_compute_differently, operands_converted
+from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.preprocess import pinned_build_time, preprocess_argv, without_banner
 from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path
 from leanc.backends.inductive import InductiveBuild, build_inductive
@@ -130,10 +130,9 @@ def _write_converted(ctx: BackendContext, rel: str, text: str) -> None:
     def run(_: str, argv: list[str], limits: Limits) -> ProcResult:
         return ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
 
-    if may_compute_differently(text):
-        converted = operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run)
-        assert isinstance(converted, str), converted
-        _write(converted_unit_path(ctx, rel), converted)
+    converted = operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run)
+    assert isinstance(converted, str), converted
+    _write(converted_unit_path(ctx, rel), converted)
 
 
 def record_build(ctx: BackendContext) -> tuple[InductiveBuild, list[dict[str, Any]]]:
@@ -207,9 +206,10 @@ def write_checked_texts(ctx: BackendContext, entries: list[dict[str, Any]]) -> N
         if not entry["label"].startswith(EDITABLE_PREPROCESS_LABEL):
             continue
         text = without_banner(from_placeholders(ctx, entry["stdout"]))
-        path = checked_unit_path(ctx, entry["label"].removeprefix(EDITABLE_PREPROCESS_LABEL))
-        if text is not None and path is not None:
-            _write(path, text)
+        rel = entry["label"].removeprefix(EDITABLE_PREPROCESS_LABEL)
+        if text is not None:
+            for path in (checked_unit_path(ctx, rel), converted_unit_path(ctx, rel)):
+                _write(path, text)
 
 
 def replay_build(
