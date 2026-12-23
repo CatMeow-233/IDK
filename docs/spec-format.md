@@ -210,6 +210,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
 `conversion` 對轉換為列舉型別的值不產生檢查（CBMC 5.95.1）。
 可編輯單元與 harness 中每個由浮點值到整數型別的轉換都檢查範圍（NaN 或放不進該型別的值是反例），不需要 `conversion`；`conversion` 本身不回報 NaN。
+在靜態初始值、列舉常數等常數中，這種轉換只能用數字、列舉常數與 `+ - * /`（`sizeof` 等為 `TOOL_ERROR`），而且值必須放得進該型別。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
 `--unwinding-assertions` 在 verify 執行中永遠開啟，verify 與 vacuity 執行都帶 `--no-self-loops-to-assumptions`（vacuity 執行是 `--cover assertion`，CBMC 不允許它與 `--unwinding-assertions` 並用；`coverage: true` 的額外執行兩者都不帶，且不影響判決）：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
 規格中沒有「任意額外 CBMC 參數」欄位，避免以旗標削弱驗證。
