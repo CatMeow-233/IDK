@@ -283,7 +283,7 @@ int main(void)
   引入可編輯原始檔；有無 `-DLEANC_VACUITY_CHECK` 的兩份前處理結果除 `LEANC_REACH` 展開外不同；宣告 `__CPROVER_` 名稱。
 * harness 翻譯單元（包括它引入的標頭）中不能有 gcc 標記為沒有型別說明符的宣告（如 `extern nondet_len();`、沒有型別的 K&R 參數），也不能有 gcc
   無法剖析的 CBMC 專用語法（`__CPROVER_bool`、量詞、契約）：`inductive` 關卡在插入任何內容之前，以 gcc 對 harness 的兩份前處理文字做與
-  `cbmc` 關卡相同的檢查，帶 `[-Wimplicit-int]` / `[-Wmissing-parameter-type]` 標記的診斷或帶原始碼位置的 gcc `error:` 都是 `ERROR`。CBMC 建置把 `char`
+  `cbmc` 關卡相同的檢查，帶 `[-Wimplicit-int]` / `[-Wmissing-parameter-type]` / `[-Wshift-count-overflow]` / `[-Wshift-count-negative]` 標記的診斷或帶原始碼位置的 gcc `error:` 都是 `ERROR`。CBMC 建置把 `char`
   當成無號時 gcc 會收到 `-funsigned-char`。只寫參數名稱而沒有型別的原型（`long f(x);`）只得到不帶標記的 gcc 警告，不會被報告。
 * harness 翻譯單元與每個可編輯單元的前處理文字（包括標頭，不含字面值）不能含有 CBMC 5.95.1 讀作關鍵字或不帶訊息地丟棄、而 gcc 與
   clang 讀作一般名稱的詞：`__CPROVER_` 關鍵字（`__CPROVER_thread_local`、`__CPROVER_bool` 等）、`__declspec`、`_declspec`、
