@@ -151,7 +151,8 @@ class FramaCRun:
         if self.console.errors or proc.exit_code != 0:
             located = located_error_diagnostics(self.console.messages)
             self.gate.diagnostics += located
-            errors = [f"{error.location.short()}: {error.message}" for error in located] + self.console.errors
+            errors = [f"{error.location.short()}: {error.message}" for error in located]
+            errors += [error for error in self.console.errors if not located_error_diagnostics([error])]
             shown = excerpt(errors) or redact(self._console_text().strip())[-MAX_CONSOLE_TAIL:]
             return Verdict(
                 Outcome.ERROR,

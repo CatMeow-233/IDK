@@ -60,6 +60,7 @@ def _report_and_prompt(res) -> tuple[str, str]:
 def test_a_located_error_of_frama_c_is_a_diagnostic(fake_framac, console, rule, line, message):
     res = run_wp(fake_framac(PASSING, console + ABORTED, exit_code=1))
     assert res.outcome is Outcome.ERROR and f"src/impl.c:{line}: {message}" in res.summary
+    assert res.summary.count(message) == 1 and "Frama-C aborted" in res.summary
     (diagnostic,) = res.diagnostics
     assert (diagnostic.severity, diagnostic.rule_id, diagnostic.message) == ("error", rule, message)
     assert (diagnostic.location.file, diagnostic.location.line) == ("src/impl.c", line)
