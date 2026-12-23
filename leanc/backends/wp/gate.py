@@ -44,7 +44,7 @@ from leanc.backends.wp.installation import (
     tool_path,
     why3_config_provers,
 )
-from leanc.backends.wp.model_gaps import MODEL_GAPS_DETAIL, ModelGap, gap_details
+from leanc.backends.wp.model_gaps import MODEL_GAPS_DETAIL, ModelGap, gap_details, gaps_in_code
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
 from leanc.backends.wp.syntax_trees import global_variables, project_declarations
 from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
@@ -80,6 +80,7 @@ def _untrusted_acsl(ctx: BackendContext, snapshot: Path, headers: dict[str, str]
 
 
 class _WpRun(WpGate):
+    code_gaps: list[ModelGap]
     model_gaps: list[ModelGap]
 
     def decide(self) -> Verdict:
@@ -143,6 +144,7 @@ class _WpRun(WpGate):
         if isinstance(declarations, Verdict):
             return declarations
         self.global_variables = global_variables(declarations)
+        self.code_gaps = gaps_in_code(self, declarations)
         return None
 
     def _locate_framac(self) -> Verdict | None:
@@ -292,7 +294,8 @@ class _WpRun(WpGate):
         return None
 
     def _record_model_gaps(self, run: FramaCRun) -> None:
-        self.model_gaps = list(dict.fromkeys(gap for warning in run.console.warnings if (gap := warning_gap(warning))))
+        warned = [gap for warning in run.console.warnings if (gap := warning_gap(warning))]
+        self.model_gaps = list(dict.fromkeys([*warned, *self.code_gaps]))
         self.details[MODEL_GAPS_DETAIL] = gap_details(self, self.model_gaps)
 
     def _record_warning_facts(self, run: FramaCRun) -> None:

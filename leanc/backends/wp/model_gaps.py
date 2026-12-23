@@ -4,6 +4,7 @@ import os
 from typing import Any, NamedTuple
 
 from leanc.backends.wp.gate_state import WpGate
+from leanc.rules.unmodelled_c import unmodelled_code
 
 MODEL_GAPS_DETAIL = "model_gaps"
 
@@ -15,6 +16,17 @@ class ModelGap(NamedTuple):
 
     def __str__(self) -> str:
         return f"{self.file}:{self.line}: {self.problem}" if self.file else self.problem
+
+
+def gaps_in_code(gate: WpGate, declarations: dict[str, list[dict]]) -> list[ModelGap]:
+    return [
+        ModelGap(os.path.normpath(found.file), _line(gate, found.file, found.offset), found.problem)
+        for found in unmodelled_code(declarations)
+    ]
+
+
+def _line(gate: WpGate, file: str, offset: int) -> int:
+    return (gate.snapshot / file).read_bytes().count(b"\n", 0, offset) + 1
 
 
 def gap_details(gate: WpGate, gaps: list[ModelGap]) -> list[dict[str, Any]]:

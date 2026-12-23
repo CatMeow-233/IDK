@@ -12,6 +12,7 @@ from leanc.lang.clang_ast import (
     KIND_KEY,
     NAME_KEY,
     PLACE_KEY,
+    RECORD_DECL,
     SYSTEM_ROLES,
     VAR_DECL,
     ClangAstError,
@@ -21,7 +22,7 @@ from leanc.lang.clang_ast import (
 
 COMPILER_TOOL = "clang"
 OUTSIDE_THE_PROJECT = SYSTEM_ROLES | {FileRole.PSEUDO}
-PURPOSE = "Lean C reads the global variables from it; no verdict"
+PURPOSE = "Lean C reads the global variables and the C constructs that WP models wrongly from it; no verdict"
 
 
 def _unit_declarations(gate: WpGate, compiler: str, rel: str) -> list[dict] | Verdict:
@@ -42,7 +43,8 @@ def _unit_declarations(gate: WpGate, compiler: str, rel: str) -> list[dict] | Ve
     return [
         node
         for node in declarations
-        if file_role(node[PLACE_KEY][0], gate.snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
+        if node[KIND_KEY] == RECORD_DECL
+        or file_role(node[PLACE_KEY][0], gate.snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
     ]
 
 
