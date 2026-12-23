@@ -40,7 +40,7 @@ from leanc.toolchain.framac import FramaC
 
 VERDICTS_WITHOUT_A_CONTRADICTION = ("timeout", "unknown", "stepout", "invalid")
 VERDICTS_OF_A_PROVER_THAT_DID_NOT_RUN = ("failed", "none", "computing", "a verdict of a later Frama-C")
-REMEDY_FOR_A_FAILED_PROVER = "raise wp.memory_mb or simplify the contract"
+REMEDY_FOR_A_FAILED_PROVER = "simplify the contract or drop the prover from wp.provers"
 TWO_PROVERS = ("alt-ergo", "z3")
 FAKE_FRAMA_C = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
 OTHER_TEXT = '# 0 "{unit}"\nint other;\n'
@@ -78,6 +78,8 @@ def test_a_smoke_test_whose_prover_failed_is_no_evidence(fake_framac, verdict):
         res = _verify(fake_framac, *repeated, smoke=(proof,), provers=TWO_PROVERS)
         assert res.outcome is Outcome.ERROR
         assert "prover failure on 1 goal(s)" in res.summary and REMEDY_FOR_A_FAILED_PROVER in res.summary
+        assert "(1000 MB per prover: half of wp.memory_mb=4096, at most 1000)" in res.summary
+        assert ("repeated each smoke test" in res.summary) is (proof == "timeout")
 
 
 def test_a_smoke_test_reported_as_not_passed_without_a_contradiction_is_error(fake_framac):
@@ -187,6 +189,13 @@ def test_provers_whose_cpu_time_cannot_be_limited_are_no_evidence(fake_framac, m
     res = run_wp(ctx)
     assert res.outcome is Outcome.ERROR and "CPU time cannot be limited" in res.summary
     assert not any(i.tool == "frama-c" for i in res.invocations)
+
+
+def test_a_directory_that_runs_no_program_is_named_instead_of_the_prover(fake_framac, monkeypatch):
+    ctx = fake_framac(PASSING, PASS_CONSOLE)
+    monkeypatch.setattr(os, "access", lambda path, mode: False)
+    res = run_wp(ctx)
+    assert res.outcome is Outcome.ERROR and "0-alt-ergo cannot be executed (is the project on a noexec mount?)" in res.summary
 
 
 def test_the_cpu_time_of_a_smoke_test_is_at_least_twice_its_wall_clock_limit():

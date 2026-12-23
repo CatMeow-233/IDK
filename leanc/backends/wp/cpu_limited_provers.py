@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from itertools import count
@@ -32,6 +33,8 @@ def cpu_limited_why3_config(conf: Path, directory: Path) -> Path:
         script = directory / f"{next(numbers)}-{prover.name}"
         script.write_text(LIMITED_PROVER.format(prover=shlex.quote(str(prover))), encoding="utf-8")
         script.chmod(EXECUTABLE_MODE)
+        if not os.access(script, os.X_OK):
+            raise PermissionError(f"{script} cannot be executed (is the project on a noexec mount?)")
         return f'path = "{script}"'
 
     limited_conf = directory / conf.name

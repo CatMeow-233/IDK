@@ -22,8 +22,7 @@ class CpuLimitedRun(FramaCRun):
         self.provers = [prover]
         self.smoke_test_prover = prover
         self.purpose = (
-            f" after every goal was proved, while {prover} repeated each smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU "
-            "time (a busy machine needs longer for it: run again or raise wp.timeout_s)"
+            f" after every goal was proved, while {prover} repeated each smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU time"
         )
 
     def execute(self) -> Verdict | None:

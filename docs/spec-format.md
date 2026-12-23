@@ -97,7 +97,9 @@ ACSL 契約寫在**受保護標頭**中目標函式的原型前（`/*@ requires 
 smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間，忙碌的機器會讓 prover 做得比較少，因此當所有目標都已證明、
 關卡即將 PASS 時，每個列出的 prover 會再各跑一次 Frama-C，重做同一組 smoke test，每個 smoke test 有 4 秒 CPU 時間：等待不計入，
 也不受 `prover_timeout_s` 與 `--timeout-scale` 影響。這次 prover 證出矛盾 → 與一般 smoke test 失敗相同（`UNKNOWN`）；整次執行沒能及時完成 →
-`TIMEOUT`（重跑，或加大 `timeout_s`）；prover 當掉或記憶體不足 → `TOOL_ERROR`（加大 `memory_mb`）。`timeout_s` 是每次執行 Frama-C 的
+`TIMEOUT`（重跑，或加大 `timeout_s`）；prover 當掉或記憶體不足 → `TOOL_ERROR`（簡化契約，或從 `provers` 移除該 prover；
+每個 prover 的記憶體上限是 `memory_mb` 的一半，最多 1000 MB，所以加大 `memory_mb` 只在它小於 2000 時有用）。CPU 時間由執行目錄中的
+小型腳本限制，專案因此不能位於 noexec 掛載（`TOOL_ERROR`）。`timeout_s` 是每次執行 Frama-C 的
 時限，所以列出 n 個 prover 時，關卡最多花 2 + n 倍的 `timeout_s`：
 證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質（不執行 prover）。
 可編輯的 C 原始碼只能包含：

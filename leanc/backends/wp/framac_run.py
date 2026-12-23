@@ -6,7 +6,7 @@ from typing import Any
 
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, signal_name, trusted_tool_terminating_signal
-from leanc.backends.wp.argv import build_wp_argv
+from leanc.backends.wp.argv import MAX_PROVER_MEMORY_MB, build_wp_argv, prover_memory_limit_mb
 from leanc.backends.wp.console import ConsoleSummary, contract_merge_warning, parse_console
 from leanc.backends.wp.entered_files import FRAMA_C_TEXT_DIR
 from leanc.backends.wp.failures import located_error_diagnostics
@@ -24,8 +24,8 @@ MAX_MERGE_RECORD_CHARS = 300
 MAX_MERGE_SUMMARY_CHARS = 200
 MAX_CONSOLE_TAIL = 400
 SMOKE_TEST_PROVER_FAILURE = (
-    "; a smoke test whose prover failed does not show that the hypotheses are free of contradictions: raise "
-    "wp.memory_mb or simplify the contract"
+    "; a smoke test whose prover failed does not show that the hypotheses are free of contradictions: simplify the "
+    "contract or drop the prover from wp.provers"
 )
 
 
@@ -109,8 +109,8 @@ class FramaCRun:
             return Verdict(
                 Outcome.TIMEOUT,
                 f"Frama-C/WP timed out after {self.gate.limits.timeout_s:g}s{self.purpose} "
-                f"(wp.timeout_s={self.gate.wp.timeout_s:g}, timeout scale {self.gate.ctx.options.timeout_scale:g}); "
-                "no verdict",
+                f"(wp.timeout_s={self.gate.wp.timeout_s:g}, timeout scale {self.gate.ctx.options.timeout_scale:g}; a busy "
+                "machine needs longer: run again or raise wp.timeout_s); no verdict",
             )
         if proc.output_truncated:
             return Verdict(
@@ -248,9 +248,10 @@ class FramaCRun:
             return None
         names = ", ".join(str(entry["goal"]) for entry in failed[:MAX_LISTED])
         on_smoke_test = SMOKE_TEST_PROVER_FAILURE if any(entry["smoke"] for entry in failed) else ""
+        memory_mb = self.gate.wp.memory_mb
         return Verdict(
             Outcome.ERROR,
-            f"prover failure on {len(failed)} goal(s) ({names}): the prover crashed, ran out of memory "
-            f"(wp.memory_mb={self.gate.wp.memory_mb}) or is not usable ({', '.join(self.provers)})"
-            f"{on_smoke_test}; no verdict",
+            f"prover failure on {len(failed)} goal(s) ({names}){self.purpose}: the prover crashed, ran out of memory "
+            f"({prover_memory_limit_mb(memory_mb)} MB per prover: half of wp.memory_mb={memory_mb}, at most "
+            f"{MAX_PROVER_MEMORY_MB}) or is not usable ({', '.join(self.provers)}){on_smoke_test}; no verdict",
         )
