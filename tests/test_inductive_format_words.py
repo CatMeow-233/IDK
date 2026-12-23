@@ -21,6 +21,7 @@ from leanc.backends.inductive.cbmc_only_words import (
 )
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_nodes import Unit
 from leanc.specs.model import Spec
 
 BELOW = ("tally_below",)
@@ -267,6 +268,7 @@ def spec_data_with_the_editable_only_header(flags: list[str]) -> dict[str, Any]:
 
 def with_the_raw_text_where_clang_reads_a_keyword(monkeypatch) -> None:
     monkeypatch.setattr(inductive_build, "converted_text", lambda ctx, source: checked_unit_path(ctx, source).read_text(encoding="utf-8"))
+    monkeypatch.setattr(inductive_build, "editable_tree", lambda steps, root, source, text: Unit(source, []))
 
 
 @pytest.mark.usefixtures("needs_cbmc")

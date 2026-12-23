@@ -20,7 +20,7 @@ from leanc.lang.clang_ast import (
     placed_declarations,
 )
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.clang_tree import children, has_source, nodes, source_offset
+from leanc.rules.clang_tree import children, nodes
 from leanc.rules.preprocessor import origin_lines
 
 __all__ = ["AST_DUMP_FLAGS", "MissingTree", "file_role", "project_unit", "unit_declarations"]
@@ -76,7 +76,9 @@ def project_unit(source: str, root: dict, text: str, snapshot: Path) -> Unit:
     line_ends = [found.start() for found in re.finditer(b"\n", text.encode("utf-8"))]
 
     def place(node: dict) -> None:
-        origin = origins[bisect_left(line_ends, source_offset(node))] if has_source(node) else None
+        begin = (node.get("range") or {}).get("begin") or {}
+        offset = begin.get("expansionLoc", begin).get("offset")
+        origin = None if offset is None else origins[bisect_left(line_ends, offset)]
         if origin is not None:
             node[PLACE_KEY] = (origin.file, origin.line)
 

@@ -16,6 +16,7 @@ from leanc.backends.cbmc.program_inputs import converted_unit_path, prepare_inpu
 from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.preprocess import NO_CONVERTED_TEXT
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
@@ -148,11 +149,12 @@ def test_a_harness_whose_enum_operands_cannot_be_converted_is_an_error(tmp_path)
 def test_a_conversion_of_the_harness_that_times_out_is_a_timeout(tmp_path):
     ctx = _context(tmp_path, NEVER_IN_C, _harness_with("assert(mode <= TALLY_ON);"))
     prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
-    run = ctx.run
+    run, trees = ctx.run, []
 
     def stalled(argv: list[str], **how: Any) -> ProcResult:
         proc = run(argv, **how)
-        return replace(proc, timed_out=True, exit_code=None) if "-ast-dump=json" in argv else proc
+        trees.extend(argument for argument in argv if argument == AST_DUMP_FLAGS[-1])
+        return replace(proc, timed_out=True, exit_code=None) if len(trees) > len(ctx.spec.sources.editable) else proc
 
     ctx.run = stalled
     result = run_inductive(ctx)
