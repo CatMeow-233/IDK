@@ -29,11 +29,11 @@ enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, MAX_RUN
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 4096, MAX_CHANGED_BYTES = 1 << 16 };
 enum { POLL_NS = 20 * 1000 * 1000, MS_PER_S = 1000, NS_PER_MS = 1000 * 1000, PAGES_PER_MB = 256, DIGITS = 24 };
 
-enum way { SMALL, NEGATIVE, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO, CONSTANT, NEAR_A_CONSTANT, COPY, RANDOM };
+enum way { SMALL, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO, CONSTANT, COPY, RANDOM };
 
 static const unsigned char WAYS[] = {
-    SMALL, SMALL, SMALL, NEGATIVE, NEAR_THE_OLD, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO,
-    CONSTANT, CONSTANT, CONSTANT, CONSTANT, NEAR_A_CONSTANT, COPY, RANDOM, RANDOM
+    SMALL, SMALL, SMALL, SMALL, NEAR_THE_OLD, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO,
+    CONSTANT, CONSTANT, CONSTANT, CONSTANT, CONSTANT, COPY, RANDOM, RANDOM
 };
 static const uint64_t END_OF_A_RUN = (uint64_t)1 << (SIGCHLD - 1);
 
@@ -275,23 +275,17 @@ static uint64_t spelled_constant(uint64_t which)
 static uint64_t chosen_integer(uint64_t old, size_t width)
 {
     uint64_t value = next_random();
-    uint64_t small = value % ((uint64_t)2 << next_random() % 8);
-    uint64_t step = value % 3 - 1;
     switch (WAYS[next_random() % sizeof WAYS]) {
     case SMALL:
-        return small;
-    case NEGATIVE:
-        return 0 - small;
+        return value % ((uint64_t)2 << next_random() % 8);
     case NEAR_THE_OLD:
         return old + value % 5 - 2;
     case TYPE_LIMIT:
         return value % 3 == 0 ? UINT64_MAX : ((uint64_t)1 << (8 * width - 1)) - value % 2;
     case NEAR_A_POWER_OF_TWO:
-        return ((uint64_t)1 << (value >> 8) % (8 * width)) + step;
+        return ((uint64_t)1 << (value >> 8) % (8 * width)) + value % 3 - 1;
     case CONSTANT:
-        return request.constants != 0 ? spelled_constant(value >> 8) : value;
-    case NEAR_A_CONSTANT:
-        return request.constants != 0 ? spelled_constant(value >> 8) + step : value;
+        return request.constants != 0 ? spelled_constant(value) : value;
     case COPY:
         return seen_count != 0 ? seen[value % (seen_count < MAX_SEEN ? seen_count : MAX_SEEN)] : value;
     default:

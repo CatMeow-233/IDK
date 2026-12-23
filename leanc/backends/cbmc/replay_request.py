@@ -58,7 +58,7 @@ def _constant(found: re.Match) -> int:
         return ord(found["letter"])
     number = found["number"].lower()
     base = 8 if OCTAL_RE.fullmatch(number) else BASE_BY_PREFIX.get(number[:2], 10)
-    return int(number, base) if base != 10 else int(number.lstrip("0") or "0")
+    return int(number, base)
 
 
 def constants_spelled_in(texts: Iterable[str]) -> list[int]:

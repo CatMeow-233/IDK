@@ -26,7 +26,7 @@ int tally_below(const int *a, int n, int x)
             c++;
         }}
     }}
-    return c + (n == {BEYOND_A_BOUNDED_HARNESS} ? BIAS : 0);
+    return c + (n == {BEYOND_A_BOUNDED_HARNESS} ? n * BIAS : 0);
 }}
 """
 

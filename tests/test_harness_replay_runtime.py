@@ -28,7 +28,8 @@ from leanc.toolchain.context import leanc_runtime_dir
 
 COPIES = 400
 PROGRAM_TIMEOUT_S = 60
-IMPOSSIBLE_BOOL_CODE = 69
+OTHER_INPUT_CODE, IMPOSSIBLE_BOOL_CODE = 65, 69
+MAX_CHANGED_BYTES = 1 << 16
 DECLARATIONS = """#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,8 +100,30 @@ def test_copies_reach_limits_constants_and_neighbours(wanted, tmp_path, needs_cl
     assert (identifier, size) == (1, 4) and eval(wanted, {"value": value})
 
 
-@pytest.mark.parametrize("wanted", ["value != value", "value == 2.5", "value > 1.7976931348623157e308", "value == 3"])
-def test_copies_of_floating_values_reach_numbers_and_not_a_number(wanted, tmp_path, needs_clang):
+def test_copies_reach_powers_of_two(tmp_path, needs_clang):
+    body = "    unsigned value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(value < 1024 || value & (value - 1) || value >> 31);"
+    assert run_program(tmp_path, body, record(1, struct.pack("<I", 5), b"u..."))[0] == CONTRADICTION
+
+
+def test_a_value_wider_than_a_word_keeps_its_sign(tmp_path, needs_clang):
+    body = "    __int128 value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(value != -1);"
+    assert run_program(tmp_path, body, record(1, bytes(16), b"s" + b"." * 15))[0] == CONTRADICTION
+
+
+def test_a_copy_fills_only_the_start_of_very_large_memory(tmp_path, needs_clang):
+    body = f"""    char *room = malloc(1 << 20), changed;
+    leanc_replay_input(2, &changed, 1);
+    assert(room[{MAX_CHANGED_BYTES - 1}] == 7 && room[{MAX_CHANGED_BYTES}] == 0);"""
+    path = record(ALLOCATION_ID, b"\7", b"p") + record(2, b"\1", b"u")
+    assert run_program(tmp_path, body, path) == (FINISHED, RunEndings((OTHER_INPUT_CODE, *finished(0).codes)), "")
+
+
+FRACTION = "value > 0 && value < 99 && value != (int)value"
+LARGEST = "1.7976931348623157e308"
+
+
+@pytest.mark.parametrize("wanted", ["value != value", FRACTION, f"value > {LARGEST}", f"value < -{LARGEST}", "value == 3"])
+def test_copies_of_floating_values_reach_fractions_infinities_and_not_a_number(wanted, tmp_path, needs_clang):
     body = f"    double value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(!({wanted}));"
     code, endings, _ = run_program(tmp_path, body, record(1, struct.pack("<d", 1.0), b"f......."))
     assert code == CONTRADICTION and len(endings.codes) > 1
@@ -142,13 +165,22 @@ def test_a_copy_asks_for_values_that_its_path_does_not_hold(tmp_path, needs_clan
     assert (code, report) == (FINISHED, "") and endings.codes[2:] == (FINISHED,) * COPIES
 
 
+ONE_BYTE = record(1, b"\1", b"u")
+
+
 @pytest.mark.parametrize(
-    ("body", "ended", "copies"),
-    [("", FINISHED, COPIES), ("char more; leanc_replay_input(1, &more, 1);", 63, COPIES), ("__CPROVER_assume(0);", 62, 0)],
+    ("path", "body", "ended", "copies"),
+    [
+        (ONE_BYTE, "", FINISHED, COPIES),
+        (ONE_BYTE, "char more; leanc_replay_input(1, &more, 1);", 63, COPIES),
+        (ONE_BYTE * 2, "", 64, COPIES),
+        (ONE_BYTE * 2, "char other; leanc_replay_input(2, &other, 1);", OTHER_INPUT_CODE, COPIES),
+        (ONE_BYTE, "__CPROVER_assume(0);", 62, 0),
+    ],
 )
-def test_no_copy_is_made_of_an_input_that_fails_an_assumption(body, ended, copies, tmp_path, needs_clang):
+def test_no_copy_is_made_of_an_input_that_fails_an_assumption(path, body, ended, copies, tmp_path, needs_clang):
     text = f"    char value;\n    leanc_replay_input(1, &value, 1);\n    {body}"
-    code, endings, _ = run_program(tmp_path, text, record(1, b"\1", b"u"))
+    code, endings, _ = run_program(tmp_path, text, path)
     assert (code, endings.codes) == (FINISHED, (ended, *(FINISHED,) * copies))
 
 

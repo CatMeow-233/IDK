@@ -7,5 +7,5 @@ int tally_below(const int *a, int n, int x)
             c++;
         }
     }
-    return c + (n == 4321 ? TALLY_BIAS : 0);
+    return c + (n == 4321 ? n * TALLY_BIAS : 0);
 }

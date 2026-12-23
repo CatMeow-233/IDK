@@ -90,10 +90,12 @@ def test_no_copy_is_started_after_three_that_were_cut_short(act, tmp_path, monke
     assert of_copies[NO_RESULT] + of_cbmc.get(NO_RESULT, 0) == MAX_RUNS_CUT_SHORT and of_copies[NOT_STARTED] > 0
 
 
-def test_a_run_that_never_ends_does_not_hide_the_contradiction_of_a_later_one(tmp_path, monkeypatch, needs_toolchain):
+def test_an_input_that_never_ends_does_not_hide_the_contradiction_of_a_copy(tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(native_replay, "RUN_LIMIT_S", 0.5)
-    source = WRONG_FOR_ONE_VALUE.replace("    return", f"    if (value == {SPECIAL + 100}) {NEVER_ENDS}\n    return")
-    ctx = replay_project(tmp_path, WIDE, source, BIASED_HEADER)
+    source = WRONG_FOR_ONE_VALUE.replace("    return", f"    if (value == 70 * 701) {NEVER_ENDS}\n    return")
+    two_paths = 'if (value == 70 * 701) {\n        LEANC_REACH("never ends");\n    } else {\n        LEANC_REACH("ends");\n    }\n    '
+    harness = WIDE.replace('LEANC_REACH("called")', two_paths + 'LEANC_REACH("called")')
+    ctx = replay_project(tmp_path, harness, source, BIASED_HEADER)
     result = run_cbmc(ctx)
     codes = run_endings(endings_printed(ctx)).codes
     assert result.outcome is Outcome.INCONCLUSIVE and f"nondet_int()={SPECIAL}" in result.summary
@@ -216,15 +218,24 @@ def test_system_functions_that_the_harness_defines_do_not_reach_the_replay(sourc
     assert FINISHED in run_endings(endings_printed(ctx)).codes
 
 
-OFFSET_BY_HAND = "(int)(unsigned long)&((struct pair *)0)->second"
+def test_a_constant_that_only_a_header_spells_is_tried(tmp_path, needs_toolchain):
+    header = BIASED_HEADER + f"#define SPECIAL {SPECIAL}\n"
+    result = run_cbmc(replay_project(tmp_path, WIDE, BIASED_SOURCE.replace("value == 7", "value == SPECIAL"), header))
+    assert result.outcome is Outcome.INCONCLUSIVE and f"nondet_int()={SPECIAL}" in result.summary
+
+
 PAIR = "struct pair { int first; int second; };\n"
+CONTAINER_BY_HAND = """struct pair whole = {1, 2};
+    int *member = &whole.second;
+    struct pair *container = (struct pair *)((char *)member - (unsigned long)&((struct pair *)0)->second);
+"""
 
 
-def test_an_offset_written_by_hand_is_refused_in_editable_code_only(tmp_path, needs_toolchain):
-    harness = PAIR + SIMPLE.replace("int main(void)\n{\n", f"int main(void)\n{{\n    assert({OFFSET_BY_HAND} == 4);\n")
+def test_a_container_of_written_by_hand_is_refused_in_editable_code_only(tmp_path, needs_toolchain):
+    harness = PAIR + SIMPLE.replace("int main(void)\n{\n", f"int main(void)\n{{\n    {CONTAINER_BY_HAND}    assert(container == &whole);\n")
     in_harness = run_cbmc(replay_project(tmp_path / "harness", harness))
     assert in_harness.outcome is Outcome.PASS and replayed(in_harness)["inputs"]
-    source = SOURCE.replace("value * 2;", f"value * 2 + {OFFSET_BY_HAND} - 4;")
+    source = SOURCE.replace("    return value * 2;", f"    {CONTAINER_BY_HAND}    return value * 2 * (container == &whole);")
     in_source = run_cbmc(replay_project(tmp_path / "source", SIMPLE, source, HEADER + PAIR))
     assert in_source.outcome is Outcome.INCONCLUSIVE and native_replay.UNREPORTED_UNDEFINED_BEHAVIOUR in in_source.summary
 
