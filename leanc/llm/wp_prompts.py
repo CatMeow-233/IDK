@@ -17,9 +17,10 @@ contracts, `\\false` in `requires`, macros inside annotations, `#define` of iden
 contract.
 - Code that WP misreads is refused even when every goal is proved: a union member access, a used bit-field, a \
 conversion between pointers to different types (`void *` included, so no `memset` or `memcpy` on anything but \
-`char`) or one that drops `volatile`, a pointer to a struct member that is stored, returned, indexed, moved or given \
-to a library function (use `p->a[i]` itself), and two parts of one expression of which one may change what the other \
-uses (put a call or a `++` that changes memory in a statement of its own).
+`char`) or one that drops `volatile`, a pointer to a struct member that is stored in memory, returned, indexed, moved \
+or given to a library function, the address of an element of a member array at an index that is not a plain number \
+(`s = &p->a[i]`, `set(&p->a[i])`: write `p->a[i].key = k` itself), and two parts of one expression of which one may \
+change what the other uses (put a call or a `++` that changes memory in a statement of its own).
 - Loop invariants must cover every variable the loop modifies (state its bounds and the property accumulated so \
 far) and be followed by `loop assigns` listing exactly those variables; at loop exit the invariants plus the \
 negated loop condition must imply the post-condition.

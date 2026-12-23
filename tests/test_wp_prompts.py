@@ -33,7 +33,8 @@ def test_both_notes_share_the_annotation_rules():
 
 def test_both_notes_name_the_code_that_wp_misreads():
     note = wp_note(_spec("wp_proof_repair"), generation=True)
-    for shape in ("union", "bit-field", "conversion between pointers", "pointer to a struct member", "two parts of one expression"):
+    for shape in ("union", "bit-field", "conversion between pointers", "pointer to a struct member", "index that is not a plain number",
+                  "two parts of one expression"):
         assert shape in note
 
 
