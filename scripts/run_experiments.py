@@ -225,9 +225,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=str(REPO / "experiments" / "results"))
     ap.add_argument("--only", nargs="*", help="run only these example names")
     args = ap.parse_args(argv)
-    examples = sorted(p.parent for p in Path(args.examples).glob("*/expected.yaml"))
-    if args.only:
-        examples = [e for e in examples if e.name in set(args.only)]
+    example_of = {p.parent.name: p.parent for p in Path(args.examples).glob("*/expected.yaml")}
+    if unknown := sorted(set(args.only or ()) - set(example_of)):
+        ap.error(f"no such example under {args.examples}: {', '.join(unknown)}")
+    examples = [example_of[name] for name in sorted(set(args.only or example_of))]
     if not examples:
         print(f"no examples selected under {args.examples}; nothing was verified", file=sys.stderr)
         return 1

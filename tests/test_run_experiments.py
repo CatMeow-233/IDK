@@ -21,6 +21,21 @@ WP_SPEC = (REPO / "examples" / "wp_safe_array_get" / "spec.yaml").read_text(enco
 STATUS_OF_COMMAND = {"verify": "UNKNOWN", "run": "VERIFIED_BOUNDED"}
 CBMC_EXAMPLES, WP_EXAMPLES = ["alpha", "gamma"], ["beta", "delta"]
 WP_ONLY_IN_A_VARIANT = "delta"
+EXPECTATIONS = {
+    "verify": "UNKNOWN", "run": "VERIFIED_BOUNDED", "detected_by": ["cbmc"], "rejected_rounds": [1],
+    "variants": {"spec_wp.yaml": {"verify": "PROVED"}},
+}
+OBSERVED = {
+    "verify": {"status": "UNKNOWN", "detected_by": ["asan", "cbmc"]},
+    "run": {"status": "VERIFIED_BOUNDED", "rejected_rounds": [1]},
+    "variants": {"spec_wp.yaml": {"status": "PROVED", "expected": "PROVED"}},
+}
+DIFFERENCES = {
+    "variant": {"variants": {"spec_wp.yaml": {"status": "VERIFIED_BOUNDED", "expected": "PROVED"}}},
+    "detecting-tool-missing": {"verify": OBSERVED["verify"] | {"detected_by": ["asan"]}},
+    "no-round-rejected": {"run": OBSERVED["run"] | {"rejected_rounds": []}},
+    "another-round-rejected": {"run": OBSERVED["run"] | {"rejected_rounds": [1, 2]}},
+}
 JOBS = 3
 RENDEZVOUS_S = 30
 OVERLAP_S = 0.05
@@ -49,11 +64,11 @@ def examples(tmp_path) -> Path:
     return root
 
 
-def _main(monkeypatch, examples: Path, leanc, jobs: int = JOBS) -> tuple[int, dict]:
+def _main(monkeypatch, examples: Path, leanc, *options: str, jobs: int = JOBS) -> tuple[int, dict]:
     out = examples.parent / "out"
     monkeypatch.setattr(run_experiments, "leanc", leanc)
     monkeypatch.setattr(scripts.corpus_calls, "leanc", leanc)
-    code = run_experiments.main(["--examples", str(examples), "--out", str(out), "--jobs", str(jobs)])
+    code = run_experiments.main(["--examples", str(examples), "--out", str(out), "--jobs", str(jobs), *options])
     return code, json.loads((out / "results.json").read_text())
 
 
@@ -125,6 +140,20 @@ def test_an_example_whose_gates_cannot_be_read_is_one_mismatch(monkeypatch, exam
     assert "unreadable spec" in results["results"][1]["error"]
 
 
+@pytest.mark.parametrize("difference", DIFFERENCES.values(), ids=DIFFERENCES)
+def test_a_row_matches_only_with_every_expectation_met(difference):
+    assert run_experiments._matches_expectations(OBSERVED, EXPECTATIONS)
+    assert not run_experiments._matches_expectations(OBSERVED | difference, EXPECTATIONS)
+
+
+def test_only_runs_the_named_examples_and_refuses_an_unknown_name(monkeypatch, examples, capsys):
+    code, results = _main(monkeypatch, examples, lambda args, env, cwd: _answer(args), "--only", "gamma", "alpha")
+    assert code == 0 and [row["example"] for row in results["results"]] == ["alpha", "gamma"]
+    with pytest.raises(SystemExit) as refused:
+        run_experiments.main(["--examples", str(examples), "--only", "alpha", "alhpa"])
+    assert refused.value.code == 2 and capsys.readouterr().err.endswith(": alhpa\n")
+
+
 @pytest.mark.parametrize("command", ["verify", "run"])
 def test_a_status_that_differs_is_a_mismatch(monkeypatch, examples, command):
     def leanc(args, env, cwd):
@@ -132,6 +161,12 @@ def test_a_status_that_differs_is_a_mismatch(monkeypatch, examples, command):
 
     code, results = _main(monkeypatch, examples, leanc)
     assert code == 1 and [row["match"] for row in results["results"]] == [True, True, True, False]
+
+
+def test_the_leanc_child_is_the_isolated_one_of_the_corpus_runner():
+    calls = scripts.corpus_calls
+    assert run_experiments.leanc is calls.leanc and run_experiments.leanc_env is calls.leanc_env
+    assert calls.child_argv(["verify"]) == [sys.executable, "-P", "-s", "-m", "leanc", "verify"]
 
 
 @pytest.mark.parametrize("send", SENDERS)
