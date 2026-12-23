@@ -5,7 +5,12 @@ import stat
 from dataclasses import dataclass
 
 import pytest
-from record_layout_support import layout_project, without_the_unapplied_flag_step
+from record_layout_support import (
+    layout_project,
+    without_the_text_comparison,
+    without_the_unapplied_flag_step,
+    without_the_word_rule,
+)
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import compile_translation
@@ -221,12 +226,15 @@ def test_a_flag_that_makes_the_build_another_program_is_never_a_pass(tmp_path, n
     program, flags, reason = ACCEPTED_WITHOUT_THE_STEP[name]
     res = run_cbmc(program.context(tmp_path, flags))
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
-    assert reason in res.summary and res.details[UNAPPLIED_FLAGS.detail_key] == res.summary
+    held = res.details[UNAPPLIED_FLAGS.detail_key]
+    assert reason in held and res.summary.endswith(held)
 
 
 @pytest.mark.parametrize("name", ACCEPTED_WITHOUT_THE_STEP)
 def test_without_the_step_the_other_program_passes(tmp_path, needs_layout_tools, monkeypatch, name):
     without_the_unapplied_flag_step(monkeypatch)
+    without_the_text_comparison(monkeypatch)
+    without_the_word_rule(monkeypatch)
     program, flags, _ = ACCEPTED_WITHOUT_THE_STEP[name]
     res = run_cbmc(program.context(tmp_path, flags))
     assert res.outcome is Outcome.PASS, res.summary
