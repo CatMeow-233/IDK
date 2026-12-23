@@ -5,20 +5,25 @@ import re
 from dataclasses import replace
 from typing import Any, NamedTuple
 
+from leanc.backends.cbmc.constant_agreement import ran_to_its_end
 from leanc.backends.cbmc.execution import ToolProblem, auxiliary_run_problem
 from leanc.backends.cbmc.front_end_words import front_end_words
 from leanc.backends.cbmc.operand_conversions import CODE_FLAGS, MAX_DUMP_BYTES, TREE_FLAGS
-from leanc.backends.cbmc.text_agreement import CLANG_TOOL, preprocessed_input_argv
+from leanc.backends.cbmc.text_agreement import CLANG_TOOL, preprocessed_input_argv, snapshot_file
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, preprocess_argv
 from leanc.backends.wp.entered_files import without_macro_lines
 from leanc.backends.wp.gate_state import WpGate
+from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import FUNCTION_DECL, KIND_KEY, NAME_KEY, PLACE_KEY
-from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.clang_tree import IntegerType, RefusedCode, parsed_tree
 from leanc.rules.enum_operands import (
-    FILE_SCOPE, differing_function, every_constant_is_int, mentions_an_enum, with_constants_of_the_enum_type,
+    FILE_SCOPE, EnumConstants, EnumReading, constant_readings, differing_function, enums_with_unsure_types, every_constant_is_int,
+    mentions_an_enum, type_readings, types_by_constants, with_constants_of_the_enum_type,
 )
 from leanc.rules.include_trace import DIRECTIVE_TRACE_SUFFIX
+from leanc.rules.preprocessor import origin_lines
+from leanc.rules.project_tokens import Token, project_tokens
 from leanc.rules.unmodelled_c import unmodelled_code
 from leanc.specs.compile_options import is_diagnostic_option
 
@@ -40,6 +45,15 @@ ENUM_CONSTANT = (
     "Frama-C gives a constant of an enum type the type of the enum, most often unsigned int, and C gives it int, so here a comparison "
     "with a negative value, a difference or an overflow check is not the one of the compiled program; write (int)NAME for the constant"
 )
+ENUM_IN_A_FUNCTION = (
+    "a constant computed from another one, a constant that does not fit int or the packed attribute can make Frama-C give this enum "
+    "other values or another size than the build, and Lean C can ask Frama-C only about an enum outside a function; define it there"
+)
+ENUMS_READ_AS_ONE = (
+    "an enum of another source has the same constants ({}) and a type of another size or sign, and Frama-C reads the two enums as one; "
+    "give the constants of one enum other names"
+)
+_COMPILE_ERROR_RE = re.compile(r"^([^:\n]+):(\d+):\d+: (?:fatal )?error: ", re.MULTILINE)
 
 
 class ModelGap(NamedTuple):
@@ -55,6 +69,10 @@ class EnumsOfAUnit(NamedTuple):
     as_written: str
     as_frama_c_types_them: str
     are_int_constants: bool
+    constant_readings: list[EnumReading]
+    type_readings: list[EnumReading]
+    types: set[tuple[EnumConstants, IntegerType | None]]
+    unsure: list[ModelGap]
 
 
 def gaps_in_code(gate: WpGate, declarations: dict[str, list[dict]]) -> list[ModelGap]:
@@ -88,26 +106,67 @@ def read_enums(gate: WpGate, codes: dict[str, str]) -> dict[str, EnumsOfAUnit] |
     for source, code in codes.items():
         if not mentions_an_enum(code):
             continue
-        tree = _clang_output(gate, source, code, TREE_FLAGS)
+        tree = _output(gate, source, _clang_run(gate, source, code, TREE_FLAGS))
         if isinstance(tree, ToolProblem):
             return tree
         try:
             root = parsed_tree(tree)
-            read[source] = EnumsOfAUnit(code, with_constants_of_the_enum_type(root, code), every_constant_is_int(root))
+            read[source] = EnumsOfAUnit(
+                as_written=code,
+                as_frama_c_types_them=with_constants_of_the_enum_type(root, code),
+                are_int_constants=every_constant_is_int(root),
+                constant_readings=constant_readings(root),
+                type_readings=type_readings(root),
+                types=types_by_constants(root),
+                unsure=_enums_in_functions(gate, root, code),
+            )
         except RefusedCode as unreadable:
             return ToolProblem(Outcome.ERROR, f"the enum types of {source} cannot be read: {unreadable}; no verdict")
     return read
 
 
+def _enums_in_functions(gate: WpGate, root: dict, code: str) -> list[ModelGap]:
+    origins, project_file = origin_lines(code), snapshot_file(gate.ctx)
+    places = [origins[code.encode().count(b"\n", 0, offset)] for offset in enums_with_unsure_types(root, code)]
+    named = [(place and project_file(place.file), place) for place in places]
+    return [ModelGap(file, place.line, ENUM_IN_A_FUNCTION) for file, place in named if file]
+
+
+def asserted_readings(readings: list[EnumReading], tokens: list[Token]) -> str:
+    places = {token.text: token.origin for token in reversed(tokens)}
+    named = [(places[reading.word], reading) for reading in readings if reading.word in places]
+    return "".join(f'\n# {place.line} "{place.file}"\n{reading.assertion}' for place, reading in named)
+
+
+def enums_read_as_one(units: dict[str, EnumsOfAUnit]) -> list[ModelGap]:
+    gaps: list[ModelGap] = []
+    known: dict[EnumConstants, set[IntegerType | None]] = {}
+    for source, unit in units.items():
+        clashing = {constants for constants, kind in unit.types if known.get(constants, {kind}) != {kind}}
+        gaps += [ModelGap(source, None, ENUMS_READ_AS_ONE.format(", ".join(name for name, _ in constants))) for constants in clashing]
+        for constants, kind in unit.types:
+            known.setdefault(constants, set()).add(kind)
+    return gaps
+
+
 def misread_enum_constants(
     gate: WpGate, source: str, enums: EnumsOfAUnit, declarations: list[dict]
 ) -> list[ModelGap] | ToolProblem:
-    modules = [_clang_output(gate, source, text, CODE_FLAGS) for text in (enums.as_written, enums.as_frama_c_types_them)]
-    failed = next((module for module in modules if isinstance(module, ToolProblem)), None)
-    if failed is not None:
-        return failed
-    function = differing_function(*modules)
-    return [] if function is None else [_gap_of_function(gate, source, function, declarations)]
+    written = _output(gate, source, _clang_run(gate, source, enums.as_written, CODE_FLAGS))
+    if isinstance(written, ToolProblem):
+        return written
+    tokens = project_tokens(enums.as_written, snapshot_file(gate.ctx), code_only=True)
+    readings = asserted_readings([*enums.constant_readings, *enums.type_readings], tokens)
+    proc = _clang_run(gate, source, enums.as_frama_c_types_them + readings, CODE_FLAGS)
+    refused = _COMPILE_ERROR_RE.findall(proc.stderr) if ran_to_its_end(proc) else []
+    if refused:
+        misread = [ModelGap(os.path.normpath(file), int(line), ENUM_CONSTANT) for file, line in dict.fromkeys(refused)]
+        return [*enums.unsure, *misread]
+    typed = _output(gate, source, proc)
+    if isinstance(typed, ToolProblem):
+        return typed
+    function = differing_function(written, typed)
+    return enums.unsure if function is None else [*enums.unsure, _gap_of_function(gate, source, function, declarations)]
 
 
 def _gap_of_function(gate: WpGate, source: str, function: str, declarations: list[dict]) -> ModelGap:
@@ -119,15 +178,22 @@ def _gap_of_function(gate: WpGate, source: str, function: str, declarations: lis
     return ModelGap(os.path.normpath(file), _line(gate, file, offset), ENUM_CONSTANT)
 
 
-def _clang_output(gate: WpGate, source: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
+def _clang_run(gate: WpGate, source: str, text: str, flags: tuple[str, ...]) -> ProcResult:
     path = gate.work / ENUM_TYPES_DIR / "unit.i"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     argv = preprocessed_input_argv(preprocess_argv(gate.ctx.tools.clang, gate.ctx, source), (*CODE_ONLY, *flags), str(path))
-    limits = replace(gate.limits, max_output_bytes=MAX_DUMP_BYTES)
-    proc = gate.ctx.run(argv, limits=limits, cwd=gate.snapshot)
+    proc = gate.ctx.run(argv, limits=_dump_limits(gate), cwd=gate.snapshot)
     gate.invocations.append(proc.to_invocation(CLANG_TOOL))
-    return auxiliary_run_problem(f"the clang run that types the enum constants of {source}", proc, limits) or proc.stdout
+    return proc
+
+
+def _output(gate: WpGate, source: str, proc: ProcResult) -> str | ToolProblem:
+    return auxiliary_run_problem(f"the clang run that types the enum constants of {source}", proc, _dump_limits(gate)) or proc.stdout
+
+
+def _dump_limits(gate: WpGate) -> Limits:
+    return replace(gate.limits, max_output_bytes=MAX_DUMP_BYTES)
 
 
 def _line(gate: WpGate, file: str, offset: int) -> int:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from leanc.backends.cbmc.constant_agreement import CLANG_FLAGS, KINDS, NO_VERDICT, ClangConstants, ran_to_its_end
@@ -18,12 +19,13 @@ from leanc.backends.wp.annotation_agreement import (
     EXPANSION_FLAGS, annotation_tokens, annotations_to_expand, expanded_annotations, parsed_annotations, project_annotations,
 )
 from leanc.backends.wp.argv import GCC_ENUM_TYPES, build_typing_argv
-from leanc.backends.wp.console import parse_console
+from leanc.backends.wp.console import ConsoleSummary, parse_console
 from leanc.backends.wp.entered_files import MACRO_LINES_FLAG, kept_machdep_directory, without_macro_lines
 from leanc.backends.wp.failures import TOOL, located_error_diagnostics
 from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.installation import framac_libc_dir
 from leanc.backends.wp.library_reads import LibraryReads, active_lines, reserved_name_argv, reserved_names
+from leanc.backends.wp.model_gaps import asserted_readings
 from leanc.backends.wp.verdict import Verdict, excerpt
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import ProcResult
@@ -52,6 +54,12 @@ TEXT_CONSEQUENCE = (
 MACRO_CONSEQUENCE = f"so a type, a contract or a macro of the C library can differ from the build's; {NO_VERDICT}"
 CONTRACT_CONSEQUENCE = f"so WP proved another contract than the compiled callers read; {NO_VERDICT}"
 CONSTANT_CONSEQUENCE = f"so WP proved the program with other constants than the compiled code has; {NO_VERDICT}"
+ASSERTION_FAILED = "static assertion failed: "
+ENUM_DIFFERENCE = (
+    "clang and Frama-C do not agree on an enum of {} at {} (clang: {}), "
+    f"{CONSTANT_CONSEQUENCE}; in an enum of the project write (int)NAME for another constant in a definition, and the packed attribute "
+    "after the word enum; a constant or an enum type that Frama-C's C library defines otherwise cannot be used"
+)
 AGREEMENT_DIR = "agreement"
 
 
@@ -91,7 +99,14 @@ class _Unit:
             or self.library_read()
             or self.annotation_difference(annotated, clang_code)
             or self.constant_difference(clang_code)
+            or self.enum_difference()
         )
+
+    @cached_property
+    def proved_contracts(self) -> list[Token]:
+        proved = project_annotations(self.texts.by_frama_c, self.project_file)
+        parsed = parsed_annotations(self.texts.annotation_pass, proved)
+        return annotation_tokens(proved, parsed, self.code_tokens(self.proved_code))
 
     def clang_text_with_frama_c_headers(self) -> str | ToolProblem:
         if self.machdep_directory is None:
@@ -133,7 +148,7 @@ class _Unit:
         return None if found is None else self.text_problem(found.origin, found.finding, MACRO_CONSEQUENCE)
 
     def annotation_difference(self, clang_text: str, clang_code: str) -> ToolProblem | None:
-        proved, shared = (project_annotations(text, self.project_file) for text in (self.texts.by_frama_c, clang_text))
+        shared = project_annotations(clang_text, self.project_file)
         path = self.written("annotations", annotations_to_expand(clang_text, shared), suffix=".c")
         *options, preprocess_only, _ = self.view_argv
         proc = self.clang("clang annotations", [*options, *EXPANSION_FLAGS, preprocess_only, str(path)])
@@ -141,19 +156,17 @@ class _Unit:
         if failed is not None:
             return failed
         by_clang = annotation_tokens(shared, expanded_annotations(proc.stdout), self.code_tokens(clang_code))
-        parsed = parsed_annotations(self.texts.annotation_pass, proved)
-        by_frama_c = annotation_tokens(proved, parsed, self.code_tokens(self.proved_code))
-        difference = first_difference(by_clang, by_frama_c)
+        difference = first_difference(by_clang, self.proved_contracts)
         if difference is None:
-            return self.enum_type_read_as_int(by_frama_c)
+            return self.enum_type_read_as_int()
         spelled = f"clang: {difference.by_clang!r}; Frama-C: {difference.by_verifier!r}"
         return self.text_problem(difference.origin, f"is not annotated as Frama-C reads it ({spelled})", CONTRACT_CONSEQUENCE)
 
-    def enum_type_read_as_int(self, contracts: list[Token]) -> ToolProblem | None:
+    def enum_type_read_as_int(self) -> ToolProblem | None:
         if self.gate.enum_types == GCC_ENUM_TYPES:
             return None
         types = enum_type_names(self.proved_code)
-        named = next((token for token in contracts if token.text in types), None)
+        named = next((token for token in self.proved_contracts if token.text in types), None)
         return named and self.text_problem(named.origin, ENUM_TYPE_READ_AS_INT.format(named.text), CONTRACT_CONSEQUENCE)
 
     def code_tokens(self, code: str) -> list[Token]:
@@ -184,13 +197,9 @@ class _Unit:
         return values if isinstance(values, ToolProblem) else self.refusal_by_frama_c(proved, values)
 
     def refusal_by_frama_c(self, sites: tuple[ConstantSite, ...], values: dict[int, int]) -> ToolProblem | None:
-        path = self.written("frama-c check", rewritten(self.proved_code, dict(enumerate(sites)), array_bound_check(values)))
-        argv = build_typing_argv(self.gate.fc, path, self.gate.enum_types)
-        proc = self.gate.invoke(f"frama-c-check-{self.index}", "frama-c", argv, self.limits, {"TMPDIR": str(path.parent)})
-        refused = auxiliary_run_problem(f"the Frama-C run that confirms the constants of {self.source}", proc, self.limits)
-        if refused is None or not ran_to_its_end(proc):
-            return refused
-        console = parse_console(proc.stdout + "\n" + proc.stderr)
+        console = self.errors_of_frama_c("check", rewritten(self.proved_code, dict(enumerate(sites)), array_bound_check(values)))
+        if not isinstance(console, ConsoleSummary):
+            return console
         located = next(iter(located_error_diagnostics(console.messages)), None)
         if located is None:
             return self.constants.problem(
@@ -203,6 +212,24 @@ class _Unit:
             f"Frama-C on a test of this value: {located.message}), {CONSTANT_CONSEQUENCE}",
             Location(file=place.file, line=place.line),
         )
+
+    def enum_difference(self) -> ToolProblem | None:
+        named = [*self.code_tokens(self.proved_code), *self.proved_contracts]
+        assertions = asserted_readings(self.gate.enum_readings.get(self.source, []), named)
+        console = self.errors_of_frama_c("enum-check", self.proved_code + assertions) if assertions else None
+        if not isinstance(console, ConsoleSummary):
+            return console
+        located = next(iter(located_error_diagnostics(console.messages)), None)
+        place = located.location if located else Location(file=self.source)
+        reading = located.message.removeprefix(ASSERTION_FAILED) if located else excerpt(console.errors)
+        return self.constants.problem(ENUM_DIFFERENCE.format(self.source, place.short(), reading), place)
+
+    def errors_of_frama_c(self, check: str, text: str) -> ConsoleSummary | ToolProblem | None:
+        path = self.written(f"frama-c {check}", text)
+        argv = build_typing_argv(self.gate.fc, path, self.gate.enum_types)
+        proc = self.gate.invoke(f"frama-c-{check}-{self.index}", "frama-c", argv, self.limits, {"TMPDIR": str(path.parent)})
+        refused = auxiliary_run_problem(f"the Frama-C run that confirms the constants of {self.source}", proc, self.limits)
+        return refused if refused is None or not ran_to_its_end(proc) else parse_console(proc.stdout + "\n" + proc.stderr)
 
     def run_clang_on(self, what: str, text: str) -> ProcResult:
         return self.clang(what, preprocessed_input_argv(self.view_argv, CLANG_FLAGS, str(self.written(what, text))))
