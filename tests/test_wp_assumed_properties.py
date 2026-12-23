@@ -16,8 +16,13 @@ from wp_support import (
 
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import PROPERTY_REPORT_FLAG
-from leanc.backends.wp.assumed_properties import AssumedProperty, imported_modules, parse_property_report
-from leanc.backends.wp.assumptions import ASSUMED_WITHOUT_PROOF
+from leanc.backends.wp.assumed_properties import (
+    AssumedProperty,
+    imported_modules,
+    inline_assembly,
+    parse_property_report,
+)
+from leanc.backends.wp.assumptions import ASSUMED_WITHOUT_PROOF, WARNINGS_ABOUT_THE_CODE
 from leanc.foundation.status import Outcome
 
 RULE = "-" * 80 + "\n"
@@ -52,6 +57,42 @@ ANNOTATIONS_WITH_IMPORTS = r"""
 /*@ import Outer; import Outer::Inner \as I; */
 /*@ ensures \result.import == (0 ? 1 : 2); */
 struct s { int import; } read(void);
+"""
+TEXT_WITH_ASSEMBLY = r"""# 1 "src/impl.c"
+#define fence() __asm__("")
+/* asm */ /*@ assert asm: \true; */ const char *asm_name = "asm";
+# 7 "include/a.h" 1
+int f(void) __asm__
+  ("g"); inline void h(void) { asm("" ::: "memory"); __asm volatile("nop"); }
+"""
+UNION_WARNING = (
+    "[wp:union] src/impl.c:9: Warning: \n  Accessing union fields with Hoare model might be unsound.\n"
+    "  Please refer to WP manual.\n"
+)
+MEMORY_MODEL_HYPOTHESIS = "[wp] src/impl.c:3: Warning: \n  Memory model hypotheses for function 'add':\n  requires x;\n"
+PUNNING_H = """\
+extern int counter;
+union word { int i; unsigned char byte[4]; };
+/*@ assigns \\nothing; ensures \\result == 0; */
+static inline int fence(int a)
+{
+    int r = 0;
+    __asm__ ("incl counter(%%rip)" : "=r"(r) : "r"(a) : "memory");
+    return 0;
+}
+/*@ requires 0 <= a <= 10; assigns \\nothing; ensures \\result == a; ensures counter == \\old(counter); */
+int same(int a);
+"""
+PUNNING_C = """\
+#include "add.h"
+int counter;
+int same(int a)
+{
+    union word u;
+    u.i = a;
+    u.byte[0] = 77;
+    return u.i + fence(a);
+}
 """
 TRIGONOMETRY_H = """\
 #define THEORY real::Trigonometry
@@ -141,6 +182,29 @@ def test_a_function_with_generated_clauses_is_named_and_the_list_is_not_called_e
     res = run_wp(fake_framac(PASSING, console))
     assert res.outcome is Outcome.PASS and not _assumed_statements(res)
     assert any("clauses generated for: read_sensor" in text for text in res.details["assumptions"])
+    assert not any(WARNINGS_ABOUT_THE_CODE in text for text in res.details["assumptions"])
+
+
+def test_inline_assembly_is_found_where_it_is_code():
+    assert inline_assembly([TEXT_WITH_ASSEMBLY, TEXT_WITH_ASSEMBLY]) == ["include/a.h:7", "include/a.h:8"]
+
+
+def test_a_warning_about_the_code_is_named_and_the_list_is_not_called_empty(fake_framac):
+    res = run_wp(fake_framac(PASSING, UNION_WARNING * 2 + MEMORY_MODEL_HYPOTHESIS + PASS_CONSOLE))
+    assert res.outcome is Outcome.PASS and not _assumed_statements(res)
+    (statement,) = [text for text in res.details["assumptions"] if WARNINGS_ABOUT_THE_CODE in text]
+    assert statement.count("src/impl.c:9: Warning: Accessing union fields with Hoare model might be unsound.") == 1
+    assert "hypotheses" not in statement and any("(assumed): add: requires x;" in text for text in res.details["assumptions"])
+
+
+def test_a_proof_of_a_wrong_function_names_the_union_and_the_assembly_it_rests_on(tmp_path, needs_framac):
+    ctx = make_project(tmp_path, header=PUNNING_H, src=PUNNING_C, function="same")
+    res = run_wp(ctx)
+    assert res.outcome is Outcome.PASS, res.summary
+    (assembly,) = _assumed_statements(res)
+    assert assembly.endswith("inline assembly changes only the outputs in its operand list: include/add.h:7")
+    (warnings,) = [text for text in res.details["assumptions"] if WARNINGS_ABOUT_THE_CODE in text]
+    assert "[wp:union] src/impl.c:" in warnings and "[kernel:asm:clobber] include/add.h:7:" in warnings
 
 
 def test_only_a_pass_is_followed_by_the_property_report(fake_framac):
@@ -160,7 +224,7 @@ def test_a_proof_that_assumes_nothing_says_so(tmp_path, needs_framac):
     res = run_wp(make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C))
     assert res.outcome is Outcome.PASS, res.summary
     (statement,) = _assumed_statements(res)
-    assert statement.endswith("contracts of functions without a body): none")
+    assert statement.endswith("inline assembly, contracts of functions without a body): none")
 
 
 def test_a_proof_from_the_axioms_of_a_why3_module_names_the_module(tmp_path, needs_framac):

@@ -418,7 +418,7 @@ python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之後：
 - CBMC 5.95.1 對部分一般常值的解碼與 clang 不同，且沒有規則拒絕它們：後接十進位數字的八進位跳脫序列（`"\08"`、`"\1234"`）、`\e` / `\E`，以及 `-funsigned-char` 下大於 0x7f 的字元常數（`'\xff'`）。
 - WP（Frama-C）以自帶的 libc 取代 clang 編譯的系統標頭檔，而 WP 的進入檔案比較只檢查快照中的檔案。因此受保護的標頭檔仍可能在不進入其他專案檔案的情況下讓 clang 與 Frama-C 看到不同的文字：對只有其中一個 libc 具備的標頭檔使用 `__has_include`（glibc 有 `execinfo.h`，Frama-C 的 libc 沒有）。Frama-C 的前處理命令只在 Frama-C 33.0 上量測過；不替換 `%args` 的版本會讓 gcc 因這個字面參數而失敗（`ERROR`）。
 - 堆疊框大小檢查以 `-O0` 度量每個函式。較高 `-O` 下的內聯可能合併堆疊框，呼叫鏈的總深度也不檢查。受保護標頭若依 `__OPTIMIZE__` 選擇函式本體，度量的是 `-O0` 下的版本（可編輯程式碼不能使用 `__OPTIMIZE__`）。受保護標頭若把自己標為系統標頭（`#pragma GCC system_header`，或旗標為 3 的 linemarker），會像以前一樣隱藏自身的 VLA 警告；受保護標頭中的診斷 pragma 也能關閉之後程式碼的 VLA 警告，此時堆疊框檢查只看得到 `-O0` 下產生的函式中的 VLA。
-- `PROVED` 只相對於已批准的 ACSL 契約成立，且以 WP 的記憶體與機器模型為前提。`assumptions` 列出 Frama-C 性質報告中未經證明就採用的內容：受保護標頭裡的每個公理列出名稱，每條 admit 子句與沒有函式本體的函式的每條契約子句完整列出，另外列出它們匯入的每個 Why3 模組的名稱（`import why3: ...`；該報告不含這些模組的公理）；來自 Frama-C 自己標頭的只列函式名稱與公理數量（全部內容在 `wp` 階段的 `details.assumed_properties`）。沒有時寫明 `none`，無法列出時也會說明；判定不受影響。受保護標頭中的遞迴邏輯定義與 inductive 述詞不在該報告中。
+- `PROVED` 只相對於已批准的 ACSL 契約成立，且以 WP 的記憶體與機器模型為前提。`assumptions` 列出 Frama-C 性質報告中未經證明就採用的內容：受保護標頭裡的每個公理列出名稱，每條 admit 子句與沒有函式本體的函式的每條契約子句完整列出，另外列出它們匯入的每個 Why3 模組的名稱（`import why3: ...`；該報告不含這些模組的公理），以及所有內嵌組合語言的位置（Frama-C 認為它只改變其列出的輸出，即使帶有 `"memory"` clobber）；來自 Frama-C 自己標頭的只列函式名稱與公理數量（全部內容在 `wp` 階段的 `details.assumed_properties`）。沒有時寫明 `none`，無法列出時也會說明；判定不受影響。受保護標頭中的遞迴邏輯定義與 inductive 述詞不在該報告中。`assumptions` 也會重複 Frama-C 對程式碼的警告。請特別留意 `[wp:union]` 警告：WP 沒有為 union 各成員共用記憶體建模，因此寫入一個成員再讀取另一個成員的函式即使是錯的，仍可能得到 `PROVED`。
 - 修復政策是縱深防禦（文字規則）；真正的防線是受保護的 harness 加上獨立驗證器。
 - C++20 沒有形式化關卡（CBMC 無法解析現代 C++，ESBMC 尚未整合），因此 C++ 的最佳結果是 `UNKNOWN`。
 - Lean 證明的是模型，它與 C 程式碼之間只透過差分測試向量連結。

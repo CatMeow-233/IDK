@@ -12,6 +12,7 @@ from leanc.backends.wp.entered_files import frama_c_unit_files
 from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.installation import framac_share_dir
+from leanc.lang.c_lexer import CSource
 from leanc.rules.acsl import find_annotations
 from leanc.rules.preprocessor import identifiers, origin_lines
 
@@ -25,6 +26,7 @@ _REPORT_ITEM_RE = re.compile(
 )
 _ASSUMED_TOTAL_RE = re.compile(r"^\s*(\d+) Considered valid$", re.MULTILINE)
 _LABEL_NAME_RE = re.compile(r"^\w+ '(\w+)'")
+_INLINE_ASSEMBLY_RE = re.compile(r"\b(?:asm|__asm__|__asm)\b")
 _IMPORT_WITH_LOADER_RE = re.compile(r"(?:\A|(?<=[;{}]))\s*import\b([^;]*(?<!:):(?!:)[^;]*);")
 
 
@@ -67,6 +69,16 @@ def imported_modules(annotation_passes: list[str]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def inline_assembly(annotation_passes: list[str]) -> list[str]:
+    places: list[str] = []
+    for text in annotation_passes:
+        source, origins = CSource(text), origin_lines(text)
+        for word in _INLINE_ASSEMBLY_RE.finditer(source.code_nodirectives):
+            origin = origins[source.line_of(word.start()) - 1]
+            places.append(f"{origin.file}:{origin.line}")
+    return list(dict.fromkeys(places))
+
+
 def _names_only_frama_c_headers_spell(gate: WpGate, annotation_passes: list[str]) -> set[str]:
     share = framac_share_dir(gate.fc) + "/"
     editable = {str(gate.snapshot / os.path.normpath(rel)) for rel in gate.spec.sources.editable}
@@ -93,6 +105,7 @@ def list_assumed_properties(gate: WpGate, proof: FramaCRun) -> dict[str, Any]:
     return {
         "problem": None,
         "imported_modules": imported_modules(annotation_passes),
+        "inline_assembly": inline_assembly(annotation_passes),
         "project": [asdict(item) for item in listed if item.name not in of_frama_c],
         "frama_c_headers": [asdict(item) for item in listed if item.name in of_frama_c],
     }

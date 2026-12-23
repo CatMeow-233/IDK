@@ -55,6 +55,7 @@ def _initial_details(ctx: BackendContext) -> dict[str, Any]:
         "memory_model_hypotheses": [],
         "library_functions_with_generated_clauses": [],
         "missing_specification": [],
+        "warnings_about_the_code": [],
         "assumed_properties": None,
         "notes": [],
         "assumptions": [],

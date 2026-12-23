@@ -280,6 +280,7 @@ class _WpRun(WpGate):
         self.details["memory_model_hypotheses"] = facts.memory_model_hypotheses
         self.details["missing_specification"] = facts.missing_specification
         self.details["library_functions_with_generated_clauses"] = facts.generated_clauses
+        self.details["warnings_about_the_code"] = facts.other_places
 
     def _report_failures(self, run: FramaCRun) -> ContractApplication:
         lines = SourceLines(self.snapshot)

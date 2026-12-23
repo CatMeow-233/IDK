@@ -3,6 +3,7 @@ from __future__ import annotations
 from leanc.backends.wp.argv import RTE_CLASSES, SMOKE_TEST_TIMEOUT_S
 from leanc.backends.wp.compile_flags import FRAMA_C_STANDARD, WpCompileFlags
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
+from leanc.backends.wp.verdict import excerpt
 from leanc.foundation.status import Outcome
 from leanc.specs.compile_options import requested_standard
 from leanc.specs.model import Spec
@@ -13,6 +14,8 @@ NOT_CHECKED_BY_RTE = "reads of uninitialised memory, pointer alignment (\\aligne
 MACHINE_MODEL_FACTS = "32-bit int, 64-bit long and pointers, signed char, little-endian"
 DUMP_MACHINE_DESCRIPTION = "clang -dumpmachine"
 ASSUMED_WITHOUT_PROOF = "ASSUMED WITHOUT PROOF and visible to the proof"
+WARNINGS_ABOUT_THE_CODE = "Frama-C's warnings about this code, which the proof may rest on"
+MAX_LISTED_WARNINGS = 10
 UNAPPLIED_FLAGS_CONSEQUENCE = (
     "Frama-C preprocesses with its own machdep, C11, the include directories and compile.defines only; "
     "behaviour that depends on these flags is not covered by the proof"
@@ -61,20 +64,28 @@ def _described(item: dict) -> str:
     return f"{item['label']}: {item['text']}" if item["function"] else item["label"]
 
 
-def assumed_property_statements(listing: dict, generated_clauses: list[str]) -> list[str]:
+def assumed_property_statements(listing: dict, generated_clauses: list[str], warnings: list[str]) -> list[str]:
+    warned = [f"{WARNINGS_ABOUT_THE_CODE}: {excerpt(warnings, MAX_LISTED_WARNINGS)}"] if warnings else []
     if listing["problem"]:
         return [
+            *warned,
             f"the ACSL properties Frama-C assumes without proof could not be listed ({listing['problem']}): read the "
-            "protected headers for axioms, imported modules, admitted clauses and contracts of functions without a body"
+            "protected headers for axioms, imported modules, admitted clauses, inline assembly and contracts of "
+            "functions without a body",
         ]
     owners = dict.fromkeys(item["function"] for item in listing["project"])
-    statements = [
+    statements = warned + [
         f"{ASSUMED_WITHOUT_PROOF}, {f'{owner}()' if owner else 'global annotations'}: "
         + "; ".join(_described(item) for item in listing["project"] if item["function"] == owner)
         for owner in owners
     ]
     if listing["imported_modules"]:
         statements.append(f"{ASSUMED_WITHOUT_PROOF}, the axioms of imported modules: " + "; ".join(listing["imported_modules"]))
+    if listing["inline_assembly"]:
+        statements.append(
+            f"{ASSUMED_WITHOUT_PROOF}, inline assembly changes only the outputs in its operand list: "
+            + "; ".join(listing["inline_assembly"])
+        )
     library = listing["frama_c_headers"]
     if library:
         functions = ", ".join(dict.fromkeys(item["function"] for item in library if item["function"])) or "none"
@@ -84,7 +95,10 @@ def assumed_property_statements(listing: dict, generated_clauses: list[str]) -> 
             "listed in the wp stage's details.assumed_properties)"
         )
     if not statements and not generated_clauses:
-        return [f"{ASSUMED_WITHOUT_PROOF} (axioms, imported modules, admitted clauses, contracts of functions without a body): none"]
+        return [
+            f"{ASSUMED_WITHOUT_PROOF} (axioms, imported modules, admitted clauses, inline assembly, contracts of functions "
+            "without a body): none"
+        ]
     return statements
 
 
@@ -155,7 +169,9 @@ def wp_assumptions(
         "incompatible pointer types are not modelled) and Frama-C's machine model "
         f"{details.get('machdep')} ({MACHINE_MODEL_FACTS})",
         _assumed_contracts_scope(generated_clauses),
-        *assumed_property_statements(details["assumed_properties"], generated_clauses),
+        *assumed_property_statements(
+            details["assumed_properties"], generated_clauses, details["warnings_about_the_code"]
+        ),
         "loop invariants, loop variants, assertions and helper-function contracts written in the editable sources "
         "are proof obligations (all proved), not assumptions",
         _non_vacuity_evidence(details.get("smoke_tests") or {}),

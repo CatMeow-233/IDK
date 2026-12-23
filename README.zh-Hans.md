@@ -418,7 +418,7 @@ python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之后：
 - CBMC 5.95.1 对部分普通字面量的解码与 clang 不同，且没有规则拒绝它们：后接十进制数字的八进制转义（`"\08"`、`"\1234"`）、`\e` / `\E`，以及 `-funsigned-char` 下大于 0x7f 的字符常量（`'\xff'`）。
 - WP（Frama-C）以自带的 libc 代替 clang 编译的系统头文件，而 WP 的进入文件比较只检查快照中的文件。因此受保护的头文件仍可能在不进入其他项目文件的情况下让 clang 与 Frama-C 看到不同的文本：对只有其中一个 libc 具备的头文件使用 `__has_include`（glibc 有 `execinfo.h`，Frama-C 的 libc 没有）。Frama-C 的预处理命令只在 Frama-C 33.0 上测量过；不替换 `%args` 的版本会让 gcc 因这个字面参数而失败（`ERROR`）。
 - 栈帧大小检查以 `-O0` 度量每个函数。较高 `-O` 下的内联可能合并栈帧，调用链的总深度也不检查。受保护头文件若依 `__OPTIMIZE__` 选择函数体，度量的是 `-O0` 下的版本（可编辑代码不能使用 `__OPTIMIZE__`）。受保护头文件若把自己标为系统头文件（`#pragma GCC system_header`，或标志为 3 的 linemarker），会像以前一样隐藏自身的 VLA 警告；受保护头文件中的诊断 pragma 也能关闭之后代码的 VLA 警告，此时栈帧检查只看得到 `-O0` 下生成的函数中的 VLA。
-- `PROVED` 只相对于已批准的 ACSL 契约成立，且以 WP 的内存与机器模型为前提。`assumptions` 列出 Frama-C 性质报告中未经证明就采用的内容：受保护头文件里的每个公理列出名称，每条 admit 子句与没有函数体的函数的每条契约子句完整列出，另外列出它们导入的每个 Why3 模块的名称（`import why3: ...`；该报告不含这些模块的公理）；来自 Frama-C 自己头文件的只列函数名与公理数量（全部内容在 `wp` 阶段的 `details.assumed_properties`）。没有时写明 `none`，无法列出时也会说明；判定不受影响。受保护头文件中的递归逻辑定义与 inductive 谓词不在该报告中。
+- `PROVED` 只相对于已批准的 ACSL 契约成立，且以 WP 的内存与机器模型为前提。`assumptions` 列出 Frama-C 性质报告中未经证明就采用的内容：受保护头文件里的每个公理列出名称，每条 admit 子句与没有函数体的函数的每条契约子句完整列出，另外列出它们导入的每个 Why3 模块的名称（`import why3: ...`；该报告不含这些模块的公理），以及所有内联汇编的位置（Frama-C 认为它只改变其列出的输出，即使带有 `"memory"` clobber）；来自 Frama-C 自己头文件的只列函数名与公理数量（全部内容在 `wp` 阶段的 `details.assumed_properties`）。没有时写明 `none`，无法列出时也会说明；判定不受影响。受保护头文件中的递归逻辑定义与 inductive 谓词不在该报告中。`assumptions` 也会重复 Frama-C 对代码的警告。请特别留意 `[wp:union]` 警告：WP 没有为 union 各成员共用内存建模，因此写入一个成员再读取另一个成员的函数即使是错的，仍可能得到 `PROVED`。
 - 修复策略是纵深防御（文本规则）；真正的防线是受保护的 harness 加上独立验证器。
 - C++20 没有形式化关卡（CBMC 无法解析现代 C++，ESBMC 尚未集成），因此 C++ 的最佳结果是 `UNKNOWN`。
 - Lean 证明的是模型，它与 C 代码之间只通过差分测试向量连接。
