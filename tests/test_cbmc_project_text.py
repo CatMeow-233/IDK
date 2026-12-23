@@ -12,7 +12,8 @@ from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.program_inputs import CLANG_NOT_FOUND, ProgramInputs, prepare_inputs, preprocessed_harness
 from leanc.backends.cbmc.text_agreement import (
-    EXTERNAL_INLINE, INCOMPLETE_TYPE, PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, clang_text, project_text_agreement, snapshot_file,
+    EXTERNAL_INLINE, INCOMPLETE_TYPE, OTHER_CODE, PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, clang_text,
+    project_text_agreement, snapshot_file,
 )
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
@@ -166,6 +167,14 @@ HARMLESS_BRANCHES = {
     "attribute before inline": (
         "static __attribute__((always_inline)) inline size_t w_last(void) { return 3; }\n" + FALLTHROUGH, "w_last() + w_slot(count) - 3"
     ),
+    "forced inline": (
+        _branch("defined(__clang__)", "#define W_FORCED static inline", "#define W_FORCED static __inline__ __attribute__((__always_inline__))")
+        + "\nW_FORCED size_t w_slot(size_t at) { return at < 5 ? 3 : 2; }",
+        "w_slot(count)",
+    ),
+    "assembly after a longer text": (
+        FALLTHROUGH + '\nstatic inline void w_relax(void) { __asm__ volatile("pause" ::: "memory"); }', "(w_relax(), w_slot(count))"
+    ),
     "static inline spelling": (
         _branch("__STDC_VERSION__ >= 201710L", "#define W_INLINE static inline", "#define W_INLINE static __inline__")
         + "\nW_INLINE size_t w_slot(void) { return 3; }",
@@ -182,6 +191,7 @@ OPTIMISER_HINTS = {
     "never null": ("returns_nonnull", NO_HINT),
     "freeing function": ("malloc, __malloc__(w_put, 1)", NO_HINT),
     "freeing function beside an older hint": ("__malloc__(w_put, 1)", "__malloc__"),
+    "never inlined": ("noinline", NO_HINT),
 }
 NEWER_THAN_THE_GCC_CLANG_CLAIMS_TO_BE = "__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 3)"
 HINTED = "\nvoid w_put(void *used);\nW_HINT void *w_get(size_t size);\nstatic inline size_t w_slot(void) { return w_get(1) ? 3 : 2; }"
@@ -256,6 +266,12 @@ def test_a_macro_of_the_command_line_that_names_a_project_macro_is_followed(tmp_
 )
 def test_ordinary_macros_around_library_headers_need_no_compile(tmp_path, header):
     assert _agreements(_project(tmp_path, header, "3", flags=["-std=c17"])) == SAME
+
+
+def test_the_function_whose_code_differs_is_named(tmp_path):
+    slot = "static inline size_t w_slot(void) { return W_SLOT; }"
+    found = _agreements(_project(tmp_path, f"{REGION}\n{SLOT_MACRO}\n{slot}", "w_slot()"))[EDITABLE]
+    assert "region" in found.reason and f"{OTHER_CODE}, first in w_slot()" in found.reason
 
 
 def test_a_diagnostic_pragma_for_clang_only_needs_no_compile(tmp_path):

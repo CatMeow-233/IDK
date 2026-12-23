@@ -59,6 +59,8 @@ DEFINED_IN_AN_EXPRESSION = (
 )
 
 _WORD_RE = re.compile(r"\benum\b")
+_ASSEMBLY_POSITION_RE = re.compile(r", !srcloc !(\d+)$", re.MULTILINE)
+_NODE_OF_NUMBERS_RE = re.compile(r"^!(\d+) = !\{i64 \d+(?:, i64 \d+)*\}$", re.MULTILINE)
 _FUNCTION_START_RE = re.compile(r"define [^@]*@\"?([\w$.]+)")
 _ANY_WORD_RE = re.compile(r"[\w$]+")
 _CONSTANTS_ONLY_RE = re.compile(r"\benum\b(?:\s+[A-Za-z_]\w*)?\s*\{(?P<body>(?:(?!\benum\b)[^{};\"'])*)\}\s*;")
@@ -131,7 +133,14 @@ def may_read_enums_differently(text: str) -> bool:
     return _WORD_RE.search(_CONSTANTS_ONLY_RE.sub(_blanked_if_every_constant_is_int, unmarked)) is not None
 
 
+def _without_assembly_positions(module: str) -> str:
+    positions = set(_ASSEMBLY_POSITION_RE.findall(module))
+    code = _ASSEMBLY_POSITION_RE.sub("", module)
+    return _NODE_OF_NUMBERS_RE.sub(lambda node: "" if node[1] in positions else node.group(), code) if positions else code
+
+
 def differing_function(left: str, right: str, *, whatever_the_sign: bool = False) -> str | None:
+    left, right = map(_without_assembly_positions, (left, right))
     if whatever_the_sign:
         left, right = (SIGN_ONLY_WORDS_RE.sub("", module) for module in (left, right))
     function = FILE_SCOPE

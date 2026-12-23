@@ -15,6 +15,7 @@ from leanc.backends.cbmc.harness_view import PREPROCESS_ONLY
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.enum_operands import differing_function
 from leanc.rules.include_trace import without_directive_trace
 from leanc.rules.outside_macros import MacroRead, UnitFiles, project_macro_read
 from leanc.rules.project_tokens import (
@@ -57,7 +58,7 @@ PROJECT_TEXT_CONSEQUENCE = (
     "so CBMC checked another program text than clang reads (a branch on a compiler, standard or verifier macro in an "
     "approved file, a trigraph, a library macro the two tools define differently, an assert() or a branch that NDEBUG switches "
     "off, which CBMC never gets, or __LINE__ in a macro call over several lines, where clang gives the last line and gcc the "
-    "first)"
+    "first; a header can ask __has_builtin and __has_attribute instead of the compiler's version)"
 )
 PSEUDO_FILE_PREFIX = "<"
 NUL = "\0"
@@ -87,7 +88,7 @@ OTHER_CODE = "clang does not compile the two texts to the same code"
 NOT_COMPARED = "the code clang compiles from the two texts cannot be compared: "
 GCC_ONLY_TYPE = "a project file uses a floating-point type only gcc has"
 EXTERNAL_INLINE = "clang can leave out the body of an inline function that is not static"
-OPTIMISER_HINTS = frozenset({"alloc_size", "cold", "hot", "leaf", "malloc", "returns_nonnull"})
+OPTIMISER_HINTS = frozenset({"alloc_size", "always_inline", "cold", "hot", "leaf", "malloc", "noinline", "returns_nonnull"})
 _CODE_FILE_NAME_RE = re.compile(r"^(?:; ModuleID = |source_filename = ).*$", re.MULTILINE)
 _LITERAL_OR_ATTRIBUTE_RE = re.compile(
     r"""(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(?P<head>__attribute__\s*\(\()(?P<items>(?:[^()"']|\([^()"']*\))*+)(?=\)\))"""
@@ -236,7 +237,8 @@ def _code_difference(limits: Limits, unit: ComparedUnit, by_clang: str, by_cbmc:
         if isinstance(compiled, ToolProblem):
             return compiled if compiled.outcome is Outcome.TIMEOUT else NOT_COMPARED + compiled.summary
         code.append(compiled)
-    return None if code[0] == code[1] else OTHER_CODE
+    function = differing_function(*code)
+    return None if function is None else f"{OTHER_CODE}{f', first in {function}()' if function else ''}"
 
 
 def _macro_problem(source: str, found: MacroRead, why: str) -> TextProblem:
