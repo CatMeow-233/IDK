@@ -17,6 +17,7 @@ from leanc.backends.cbmc.bodiless import (
     undeclared_function,
 )
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, platform_architecture
+from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.execution import (
     STAGE,
     TOOL,
@@ -65,6 +66,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "sandbox": ctx.sandbox.kind,
         "argv": {},
         "raw": {},
+        "cost": {},
         "checks": ctx.spec.effective_cbmc_checks(),
         "unwind": verification.unwind,
         "unwindset": dict(verification.unwindset),
@@ -215,6 +217,7 @@ class CbmcGate:
         self.invocations.append(run.invocation)
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref
+        self.details["cost"][mode] = cost_figures(run.output)
         if not self.details.get("cbmc_version"):
             self.details["cbmc_version"] = program_version(run.output.program)
         self.platform = self.platform or run.output.platform

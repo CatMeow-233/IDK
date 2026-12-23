@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal, NamedTuple
 
 from leanc.backends.cbmc.argv import Mode, build_cbmc_argv
+from leanc.backends.cbmc.cost import where_it_stopped
 from leanc.backends.cbmc.output import CbmcOutput, interpret_output
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, trusted_tool_terminating_signal
@@ -31,6 +32,7 @@ INVARIANT_FAILED_MARKER = "Invariant check failed"
 INVARIANT_REPORT_FIELDS = ("File:", "Condition:", "Reason:")
 MAX_INVARIANT_FIELD_CHARS = 300
 INTERNAL_ERROR_RULE = "cbmc-internal-error"
+STOPPED_RUN_RULE = "cbmc-stopped-run"
 
 ExpectedSection = Literal["result", "goals"]
 
@@ -242,6 +244,7 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
             Outcome.TIMEOUT,
             f"{what} timed out after {proc.time_limit} (verification.timeout_s={verification.timeout_s:g}, "
             f"timeout scale {ctx.options.timeout_scale:g}); no verdict",
+            [Diagnostic(tool=TOOL, rule_id=STOPPED_RUN_RULE, message=f"{what} was stopped {where_it_stopped(output)}")],
         )
     if proc.output_truncated:
         return ToolProblem(

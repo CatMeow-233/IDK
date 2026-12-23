@@ -82,6 +82,16 @@ provenance: {origin: human}         # human | ai-draft（AI 草案）
 （cbmc、goto-cc、goto-instrument、gcc、clang），所以在忙碌的機器上等待其他程式不會用掉時限。牆鐘上限是它的四倍；從關卡開始算起過了八倍之後，每次執行只剩
 一倍（牆鐘）。觸及任一上限都是 `TIMEOUT`，訊息寫明是 CPU 時間還是牆鐘時間。其他關卡的 `timeout_s` 是牆鐘時間。
 
+CBMC 分析的規模記在 `details.cost`（每次執行的 `program_steps`、`conditions`、`variables`、`clauses`），這些數字與機器快慢無關。
+CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階段：
+
+| 停在 | 先檢查 |
+|---|---|
+| `while unwinding loops, last at f.0 iteration N` | 該迴圈是否每次都有進展；`unwind` / `unwindset` 是否遠大於需要；harness 的輸入範圍 |
+| `while building the formula for the solver` | harness 的陣列與物件大小、展開次數 |
+| `in the SAT solver` | 寬的乘法、除法與取餘；縮小 harness 的輸入範圍，或把 harness 拆成幾個規格；最後才加大 `timeout_s` |
+| `while reading the program` | `timeout_s` 是否太小 |
+
 ## V2：C++20、Frama-C/WP、Lean 4
 
 ```yaml

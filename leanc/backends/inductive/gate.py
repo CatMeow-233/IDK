@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
+from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
@@ -83,6 +84,7 @@ class _Gate:
                 "harness_assumptions": list(build.harness_assumptions),
                 "check_classes": list(INDUCTIVE_CHECKS),
                 "raw": {},
+                "cost": {},
                 "notes": [],
             }
         )
@@ -93,6 +95,7 @@ class _Gate:
 
     def record(self, mode: BuildMode, checked: CheckedRun) -> None:
         self.details["raw"][mode.value] = checked.run.raw_ref
+        self.details["cost"][mode.value] = cost_figures(checked.run.output)
         self.diagnostics.extend(checked.diagnostics)
         self.runs.version = self.runs.version or checked.version
         self.runs.platform = self.runs.platform or checked.run.output.platform
