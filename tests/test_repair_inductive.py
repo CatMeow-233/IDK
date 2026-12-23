@@ -29,6 +29,7 @@ from inductive_repair_support import (
     write_mock_rounds,
 )
 
+from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
@@ -206,6 +207,12 @@ def test_contracts_only_rounds_are_exactly_the_open_inductive_proof_rounds(resul
 def test_an_inductive_only_unknown_is_proof_repairable():
     result = verification(residual_stage())
     assert result.status is Status.UNKNOWN and proof_repairable(result)
+
+
+def test_no_contract_repairs_an_open_evaluation_order_of_the_inductive_harness():
+    stage = residual_stage()
+    stage.details[EVALUATION_ORDER_DETAIL] = [f"{INDUCTIVE_HARNESS}:9"]
+    assert not proof_repairable(verification(stage))
 
 
 def test_fixing_some_unproved_loop_properties_is_proof_progress():

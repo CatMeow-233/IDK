@@ -6,13 +6,14 @@ import re
 
 from cbmc_replay_support import (
     CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, PROPERTY_LIST_RUNS,
-    RECORD_LAYOUT_RUNS, RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, checking_runs,
+    RECORD_LAYOUT_RUNS, RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, SYNTAX_TREE_RUNS, checking_runs,
 )
 from cbmc_support import _fake_tools, make_cbmc_project
 
 from leanc.backends.cbmc import execution as cbmc_execution
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.counterexample import fingerprint
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.loader import load_spec
 from leanc.toolchain.context import make_context
@@ -53,7 +54,7 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
     preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang"]
     before_layouts = [*preprocessing, "cbmc", *["cbmc"] * DECLARATION_TABLE_RUNS]
     after_layouts = [
-        *["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS), *["gcc"] * IMPLICIT_INT_RUNS,
+        *["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS), *["gcc"] * IMPLICIT_INT_RUNS, *["clang"] * SYNTAX_TREE_RUNS,
         *["cbmc"] * (PROPERTY_LIST_RUNS + 1), *CONSTANT_TOOLS,
     ]
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
@@ -67,13 +68,13 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         + [True] * DECLARATION_TABLE_RUNS
         + layout_tables
         + [True] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS)
-        + [False] * (IMPLICIT_INT_RUNS + PROPERTY_LIST_RUNS + 1 + len(CONSTANT_TOOLS))
+        + [False] * (IMPLICIT_INT_RUNS + SYNTAX_TREE_RUNS + PROPERTY_LIST_RUNS + 1 + len(CONSTANT_TOOLS))
     )
     assert d["constants"] == {"src/impl.c": {"certified": 0, "not_compared": []}, "harness/h.c": {"certified": 1, "not_compared": []}}
     layouts = res.details["record_layouts"]["src/impl.c"]
     assert layouts["alignment_probes"] == 1 and layouts["probes"] > layouts["alignment_probes"]
     assert layouts["cbmc_records"] > 1 and layouts["clang_records"] > 1
-    assert all(i.exit_code is not None and i.stdout_path for i in res.invocations)
+    assert all(i.exit_code is not None and (i.stdout_path or AST_DUMP_FLAGS[-1] in i.argv) for i in res.invocations)
     assert res.invocations[0].sandbox == ctx.sandbox.kind
     text = " ".join(d["assumptions"])
     assert "unwound at most 5" in text and "unwinding assertions" in text
@@ -320,7 +321,7 @@ def test_coverage_details(tmp_path, needs_cbmc):
     assert (ctx.raw_dir / "cbmc-coverage.json").is_file()
     assert len(res.invocations) == (
         3 + PROPERTY_LIST_RUNS + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + CLANG_PREPROCESS_RUNS + IMPLICIT_INT_RUNS
-        + RECORD_LAYOUT_RUNS + len(CONSTANT_TOOLS)
+        + SYNTAX_TREE_RUNS + RECORD_LAYOUT_RUNS + len(CONSTANT_TOOLS)
     )
 
 

@@ -6,6 +6,7 @@ import stat
 from pathlib import Path
 
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.rules.record_census import BUILTIN_RECORD_TAGS
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -22,9 +23,11 @@ FOUR_FOR_EVERY_CONSTANT = (
     'case "$last" in */constants/clang_values/*) grep -o "leanc-constant:[0-9]*" "$last" | '
     'while read -r mark; do printf "x: error: %s\\nx: note: expression evaluates to \'4 == -1\'\\n" "$mark"; done >&2; exit 1;; esac\n'
 )
+EMPTY_SYNTAX_TREE = '{"kind": "TranslationUnitDecl", "inner": []}'
 PASSTHROUGH_CLANG = (
     '#!/bin/sh\nprev=\nlisting=\nfor a in "$@"; do case "$a" in */includes/*.txt) : > "$a";; '
-    f'{RECORD_LISTING_OPTION}) listing=1;; esac; '
+    f'{RECORD_LISTING_OPTION}) listing=1;; '
+    f'''{AST_DUMP_FLAGS[-1]}) echo '{EMPTY_SYNTAX_TREE}'; exit 0;; esac; '''
     '[ "$prev" = "-o" ] && : > "$a"; prev="$a"; last="$a"; done\n'
     f"if [ -n \"$listing\" ]; then cat <<'LISTED'\n{OWN_RECORDS_LISTING}LISTED\nexit 0\nfi\n"
     + FOUR_FOR_EVERY_CONSTANT

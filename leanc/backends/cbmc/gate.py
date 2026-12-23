@@ -5,6 +5,7 @@ from leanc.backends.cbmc.compile_flags import platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.coverage import coverage_by_file
 from leanc.backends.cbmc.enum_conversions import NO_ENUM_AGREEMENT
+from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, NO_FIXED_ORDER_SHOWN, check_evaluation_order
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
     UNAPPLIED_FLAGS,
@@ -48,6 +49,7 @@ RECORD_LAYOUT_PROBLEM = "record_layout_problem"
 NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
 ENUM_AGREEMENT = HeldProblemKind(detail_key="enum_operand_problem", consequence=NO_ENUM_AGREEMENT)
 CONSTANT_AGREEMENT = HeldProblemKind(detail_key="constant_problem", consequence=NO_CONSTANT_AGREEMENT)
+EVALUATION_ORDER = HeldProblemKind(detail_key="evaluation_order_problem", consequence=NO_FIXED_ORDER_SHOWN)
 LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence=NO_PASS_WITHOUT_LAYOUT_AGREEMENT)
 
 
@@ -179,6 +181,13 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.implicit_int.extend(implicit.findings)
     gate.gap_reasons.extend(implicit.gap_reasons())
     gate.diagnostics.extend(implicit.diagnostics())
+    order = check_evaluation_order(ctx, gate.limits, verification.harness, gate.run_clang)
+    if isinstance(order, ToolProblem):
+        gate.hold_problem(EVALUATION_ORDER, order)
+    else:
+        gate.details[EVALUATION_ORDER_DETAIL] = order.listed()
+        gate.gap_reasons.extend(order.gap_reasons())
+        gate.diagnostics.extend(order.diagnostics())
     gate.record_warnings(verify_run)
     results = verify_run.output.results or []
     no_body_callers = gate.record_no_body_properties(results)

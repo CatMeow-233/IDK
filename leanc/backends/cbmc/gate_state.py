@@ -23,15 +23,16 @@ from leanc.backends.cbmc.execution import (
     ToolProblem,
     cbmc_limits,
     execute_cbmc,
+    snapshot_cwd,
     tool_problem,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitInt
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs
-from leanc.backends.cbmc.text_agreement import TextProblem
+from leanc.backends.cbmc.text_agreement import CLANG_TOOL, TextProblem
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
-from leanc.foundation.runner import Limits
+from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.harness_assumptions import listed_assumptions
 from leanc.toolchain.context import BackendContext
@@ -71,6 +72,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "undeclared_functions": [],
         "implicit_int": [],
         "front_end_words": [],
+        "evaluation_order": [],
         "project_text": {"agreement": {}, "problems": []},
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
@@ -185,6 +187,11 @@ class CbmcGate:
         self.diagnostics.extend(problem.diagnostics)
         self.details[kind.detail_key] = problem.summary
         self.note(f"{kind.consequence}: {problem.summary}")
+
+    def run_clang(self, label: str, argv: list[str], limits: Limits) -> ProcResult:
+        proc = self.ctx.run(argv, limits=limits, cwd=snapshot_cwd(self.ctx))
+        self.invocations.append(proc.to_invocation(CLANG_TOOL))
+        return proc
 
     def execute(self, mode: Mode, selected: Sequence[str] = ()) -> CbmcRun:
         if self.inputs is None:
