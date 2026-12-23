@@ -14,7 +14,8 @@ PARTS_OF_A_MEMBER_OFFSET = CASTS | {
 POINTER_TO_INTEGER = "PointerToIntegral"
 ADDRESS_VALUE = (
     "`{code}` uses an address as a number: CBMC gives each object one fixed address, aligned for every type, while the build can give it any "
-    "address its type allows (code for an unaligned address is never reached in CBMC); compare or subtract pointers instead"
+    "address its type allows (code for an unaligned address is never reached in CBMC); compare or subtract pointers instead, or align an "
+    "offset into a buffer whose alignment the harness assumes"
 )
 
 
