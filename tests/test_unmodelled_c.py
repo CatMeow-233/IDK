@@ -50,6 +50,7 @@ EVERYTHING_COMMUTES = {
     "a volatile pointer": "int f(int *volatile *p) { int *volatile q = *p; return *q; }",
 }
 PARTS_THAT_CLASH = {
+    "an arm of a type selection": "int f(int a) { int x = a; return _Generic(a, int: x + next(&x)); }",
     "an element of a partly filled array": "int f(int a) { int x = a, t[4] = { x + next(&x) }; return t[0]; }",
     "a variable marked as an extension": "int f(int a) { int x = a; return x + next(&__extension__ x); }",
     "a read marked as an extension": "int f(int a) { return __extension__ a + a++; }",

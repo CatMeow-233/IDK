@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL
@@ -24,6 +24,7 @@ def _described(site: WordSite) -> str:
 @dataclass(frozen=True)
 class FrontEndWords:
     sites: tuple[WordSite, ...]
+    in_the_harness: tuple[WordSite, ...] = ()
 
     def listed(self) -> list[str]:
         return [_described(site) for site in self.sites]
@@ -55,4 +56,6 @@ def front_end_words(ctx: BackendContext, texts: list[str]) -> FrontEndWords:
 
 
 def check_front_end_words(ctx: BackendContext, inputs: ProgramInputs) -> FrontEndWords:
-    return front_end_words(ctx, [Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed])
+    texts = [Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed]
+    found = front_end_words(ctx, texts)
+    return replace(found, in_the_harness=front_end_words(ctx, texts[-1:]).sites) if found.sites else found

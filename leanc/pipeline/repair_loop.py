@@ -15,8 +15,8 @@ from leanc.pipeline.attempt_feedback import (
     SPEC_REMEDY,
     accepted_note,
     attempt_feedback,
+    harness_problems,
     history_entry,
-    refusals_in_approved_files,
     reverted_note,
 )
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON, verify
@@ -217,7 +217,7 @@ class _RepairSession:
     def run(self, max_rounds: int) -> None:
         for number in range(1, max_rounds + 1):
             verified = self._round(number)
-            self.stopped_by = [] if verified is None else refusals_in_approved_files(verified, self.spec)
+            self.stopped_by = [] if verified is None else harness_problems(verified)
             approval_lost = verified is not None and verified.status is Status.SPEC_UNAPPROVED
             if self.stopped_by or approval_lost or (verified is not None and goal_reached(verified)):
                 break

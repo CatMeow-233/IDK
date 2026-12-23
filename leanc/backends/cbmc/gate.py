@@ -19,7 +19,7 @@ from leanc.backends.cbmc.findings import (
     undecided_verdict,
 )
 from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_problem
-from leanc.backends.cbmc.front_end_words import check_front_end_words
+from leanc.backends.cbmc.front_end_words import FrontEndWords, check_front_end_words
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import editable_symbols
@@ -151,6 +151,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.details["front_end_words"] = words.listed()
     gate.gap_reasons.extend(words.gap_reasons())
     gate.diagnostics.extend(words.diagnostics())
+    for reason in FrontEndWords(words.in_the_harness).gap_reasons():
+        gate.record_unit_problem(verification.harness, reason)
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)

@@ -13,7 +13,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
-from leanc.rules.c_text import LITERAL_RE, without_directives
+from leanc.rules.c_text import LITERAL_RE, has_uncertain_literal_ends, without_directives
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
@@ -40,6 +40,7 @@ QUIET_FLAGS = ("-Wno-everything", "-fno-color-diagnostics", "-fno-caret-diagnost
 TREE_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
 CODE_FLAGS = ("-femit-all-decls", *WHOLE_CODE_FLAGS)
 UNIT_FILE = "unit.c"
+RAW_STRING_START = 'R"'
 AS_WRITTEN = "as written"
 CONVERTED = "converted"
 WITH_SIGNED_ENUMS = "with signed enums"
@@ -73,7 +74,8 @@ class _Unit:
         place = f"{self.source} in {function}()" if function else self.source
         summary = f"{place}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
         location = Location(file=self.source, function=function or None)
-        return ToolProblem(outcome, summary, [Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)])
+        found = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)
+        return ToolProblem(outcome, summary, [found], self.source)
 
     def output(self, version: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
         path = self.directory / UNIT_FILE
@@ -126,7 +128,10 @@ class _Unit:
 
 
 def may_compute_differently(text: str) -> bool:
-    code = LITERAL_RE.sub("", without_directives(text))
+    code = without_directives(text)
+    if RAW_STRING_START in code or has_uncertain_literal_ends(code):
+        return True
+    code = LITERAL_RE.sub("", code)
     return may_read_enums_differently(text) or may_hold_a_bit_field(code) or may_initialise_differently(code)
 
 

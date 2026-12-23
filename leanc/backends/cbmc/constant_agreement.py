@@ -164,7 +164,7 @@ class ClangConstants:
     def problem(self, why: str, location: Location | None = None) -> ToolProblem:
         at = location or Location(file=self.source)
         found = Diagnostic(tool=self.tool, rule_id=CONSTANT_RULE_ID, severity="error", message=why, location=at)
-        return ToolProblem(Outcome.ERROR, why, [found])
+        return ToolProblem(Outcome.ERROR, why, [found], self.source)
 
     def values(self, text: str, sites: Sites) -> dict[int, int] | ToolProblem:
         values = self._proposed(text, sites)
@@ -205,8 +205,8 @@ def check_constants(
     root = Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR
     editable = {source for source, _ in inputs.editable}
     details: dict[str, dict[str, Any]] = {}
-    units = zip(inputs.as_preprocessed, inputs.verify, inputs.clang_views, inputs.project_text, strict=True)
-    for as_preprocessed, checked, view, (source, agreement) in units:
+    units = list(zip(inputs.as_preprocessed, inputs.verify, inputs.clang_views, inputs.project_text, strict=True))
+    for as_preprocessed, checked, view, (source, agreement) in reversed(units):
         unit = _Unit(ctx, limits, view, Path(as_preprocessed).relative_to(root), source in editable, invocations)
         found = unit.certified(agreement, Path(checked).read_bytes().decode("utf-8"))
         if isinstance(found, ToolProblem):
