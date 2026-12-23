@@ -22,8 +22,6 @@ ERROR_MARKERS = (
     "fatal error",
     "Internal error",
 )
-MAX_MEMORY_MODEL_HYPOTHESES = 20
-MAX_HYPOTHESIS_CHARS = 300
 
 _PROVED_RE = re.compile(r"^\[wp\] Proved goals:\s*(\d+)\s*/\s*(\d+)\s*$", re.M)
 _CATEGORY_RE = re.compile(r"^\s+([A-Za-z][\w .:-]*?)\s*:\s*(\d+)(?:\s*/\s*(\d+))?(?:\s*\(.*\))?\s*$")
@@ -151,10 +149,8 @@ def warning_facts(warnings: list[str]) -> WarningFacts:
     facts = WarningFacts()
     for warning in warnings:
         hypothesis = _MEMORY_MODEL_HYPOTHESIS_RE.search(warning)
-        if hypothesis and len(facts.memory_model_hypotheses) < MAX_MEMORY_MODEL_HYPOTHESES:
-            facts.memory_model_hypotheses.append(
-                f"{hypothesis.group(1)}: {hypothesis.group(2)[:MAX_HYPOTHESIS_CHARS]}"
-            )
+        if hypothesis:
+            facts.memory_model_hypotheses.append(f"{hypothesis.group(1)}: {hypothesis.group(2)}")
         missing = _MISSING_SPEC_RE.search(warning)
         if missing and missing.group(1) not in facts.missing_specification:
             facts.missing_specification.append(missing.group(1))

@@ -72,7 +72,10 @@ UNION_WARNING = (
     "  Please refer to WP manual.\n"
 )
 UNDEFINED_PREDICATE_WARNING = "[wp] Warning: No definition for 'sorted' interpreted as reads nothing\n"
-MEMORY_MODEL_HYPOTHESIS = "[wp] src/impl.c:3: Warning: \n  Memory model hypotheses for function 'add':\n  requires x;\n"
+MEMORY_MODEL_HYPOTHESIS = (
+    "[wp] src/impl.c:3: Warning: \n  Memory model hypotheses for function '{function}':\n"
+    + "  requires \\separated(device_register, &device_state);\n" * 9 + "  requires \\valid(last);\n"
+)
 PUNNING_H = """\
 extern int counter;
 union word { int i; unsigned char byte[4]; };
@@ -199,7 +202,7 @@ def test_inline_assembly_is_found_where_it_is_code():
 def test_every_warning_is_named_once_with_all_its_places(fake_framac):
     casts = "".join(CAST_WARNING.format(line=line) for line in range(40, 9, -1))
     unions = "".join(UNION_WARNING.format(line=line) for line in (9, 8, 9))
-    res = run_wp(fake_framac(PASSING, casts + unions + MEMORY_MODEL_HYPOTHESIS + PASS_CONSOLE))
+    res = run_wp(fake_framac(PASSING, casts + unions + PASS_CONSOLE))
     assert res.outcome is Outcome.PASS and not _assumed_statements(res)
     cast, union = _warning_statements(res)
     assert cast.endswith("(" + ", ".join(f"src/impl.c:{line}" for line in range(40, 9, -1)) + ")")
@@ -207,7 +210,14 @@ def test_every_warning_is_named_once_with_all_its_places(fake_framac):
         f"{FRAMA_C_WARNING}: [wp:union] Accessing union fields with Hoare model might be unsound. Please refer to WP "
         "manual. (src/impl.c:9, src/impl.c:8)"
     )
-    assert any("(assumed): add: requires x;" in text for text in res.details["assumptions"])
+
+
+def test_every_memory_model_hypothesis_is_listed_in_full(fake_framac):
+    functions = [f"helper_{number}" for number in range(25)]
+    console = "".join(MEMORY_MODEL_HYPOTHESIS.format(function=name) for name in functions) + PASS_CONSOLE
+    res = run_wp(fake_framac(PASSING, console))
+    listed = [text for text in res.details["assumptions"] if text.endswith("; requires \\valid(last);")]
+    assert [text.split(": ")[1] for text in listed] == functions and not _warning_statements(res)
 
 
 def test_a_warning_without_a_place_is_named_and_the_list_is_not_called_empty(fake_framac):
