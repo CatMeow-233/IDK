@@ -9,7 +9,7 @@ from typing import NamedTuple
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.coverage import UNDECIDED_GOAL
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
-from leanc.backends.cbmc.output import PROPERTY_VIOLATED, parse_cbmc_json
+from leanc.backends.cbmc.output import PROPERTY_VIOLATED, only_message_value
 from leanc.backends.counterexample.explain import explain_counterexample
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import VACUITY_ID_PREFIX
@@ -87,10 +87,11 @@ def harness_assertions(
     problem = auxiliary_run_problem(LISTING, proc, limits)
     if problem is not None:
         return problem
-    messages, unparsable = parse_cbmc_json(proc.stdout)
-    listed = next((message["properties"] for message in messages if "properties" in message), None)
-    if unparsable or not isinstance(listed, list) or not all(isinstance(entry, dict) for entry in listed):
-        return ToolProblem(Outcome.ERROR, f"{LISTING} printed no readable list of properties; no verdict is possible")
+    listed = only_message_value(proc.stdout, "properties", list, LISTING)
+    if isinstance(listed, str):
+        return ToolProblem(Outcome.ERROR, f"{listed}; no verdict is possible")
+    if not all(isinstance(entry, dict) for entry in listed):
+        return ToolProblem(Outcome.ERROR, f"{LISTING} listed a property that is no JSON object; no verdict is possible")
     return listed
 
 

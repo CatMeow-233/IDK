@@ -24,7 +24,7 @@ LAST_CHECK = "    return 0;\n}\n"
 MAIN = "int main(void)\n"
 HEADER_END = "\n#endif\n"
 UNREACHED = "on lines that no execution is shown to reach"
-UNREADABLE_LIST = "printed no readable list of properties"
+LISTED_ERROR = '[{"messageType": "ERROR", "messageText": "broken"}, {"properties": []}]'
 SOLVER_ERROR = {"messageText": "SAT checker ran out of memory", "messageType": "ERROR"}
 
 DEAD_BRANCH = "    if (len > MAX_LEN) {\n        assert(out_cell == out_before + 1);\n    }\n"
@@ -209,16 +209,17 @@ def test_an_assertion_the_solver_did_not_decide_is_an_error(tmp_path, silent_gcc
     "list_assertions,reason",
     [
         ("exit 6", "failed with exit code 6"),
-        ("echo nope", UNREADABLE_LIST),
-        ("echo '[]'", UNREADABLE_LIST),
-        ("""echo '[{"properties": {}}]'""", UNREADABLE_LIST),
-        ("""echo '[{"properties": [3]}]'""", UNREADABLE_LIST),
+        ("echo nope", "is not valid JSON"),
+        ("echo '[]'", "expected one properties list, found 0"),
+        ("""echo '[{"properties": {}}]'""", "expected one properties list, found 1"),
+        (f"echo '{LISTED_ERROR}'", "run reported errors: ['broken']"),
+        ("""echo '[{"properties": [3]}]'""", "listed a property that is no JSON object"),
     ],
 )
 def test_without_the_list_of_harness_assertions_there_is_no_verdict(tmp_path, silent_gcc, list_assertions, reason):
     result = _replayed(tmp_path, fixture_messages("arr_get_ok.vacuity.json"), list_assertions)
     assert result.outcome is Outcome.ERROR, result.summary
-    assert f"cbmc --show-properties of the harness {reason}" in result.summary
+    assert reason in result.summary
 
 
 def _entry(line: int, status: str = "", expression: str = "x", file: str = "harness/h.c") -> dict:
