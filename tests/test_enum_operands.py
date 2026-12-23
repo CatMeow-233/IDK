@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 
 import pytest
 from enum_operand_support import (
@@ -84,6 +85,8 @@ READ_DIFFERENTLY = {
 }
 
 
+NUMBERS_IN_ONE_ENUMERATOR = 26
+SECONDS_FOR_ONE_ENUMERATOR = 5.0
 ENUMERATORS = "enum { LOW = 1, WIDE = 0xffffffffu, WIDER = 0x100000000, NEXT_LOW = 2, BELOW = -1 };\n"
 TRUE_OF_THE_ENUMERATORS = ["0 - NEXT_LOW < 0", "0 - WIDE < 0", "BELOW / 2 == 0 && sizeof(BELOW - 1) == 4", "0 - (LOW ? NEXT_LOW : BELOW) < 0L"]
 
@@ -122,6 +125,14 @@ def test_a_text_whose_enums_both_tools_read_alike_is_recognised(text):
 @pytest.mark.parametrize("text", READ_DIFFERENTLY.values(), ids=READ_DIFFERENTLY.keys())
 def test_a_text_cbmc_may_read_differently_is_recognised(text):
     assert may_read_enums_differently(text)
+
+
+def test_an_enumerator_of_many_numbers_is_read_in_bounded_time():
+    numbers = " | ".join(["0x0000001"] * NUMBERS_IN_ONE_ENUMERATOR)
+    started = time.process_time()
+    assert may_read_enums_differently(f"enum {{ BASE = 1, ALL = {numbers} | BASE }};")
+    assert not may_read_enums_differently(f"enum {{ BASE = 1, ALL = {numbers} }};")
+    assert time.process_time() - started < SECONDS_FOR_ONE_ENUMERATOR
 
 
 def test_an_enumerator_after_one_that_does_not_fit_int_keeps_the_type_clang_gives_it(tmp_path):

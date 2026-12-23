@@ -39,7 +39,7 @@ _CONSTANTS_ONLY_RE = re.compile(r"\benum\b(?:\s+[A-Za-z_]\w*)?\s*\{(?P<body>(?:(
 _SMALL_ENUMERATOR_RE = re.compile(
     r"\s*(?P<name>\w+)\s*(?P<start>=\s*(?:-?\s*(?:0[xX][0-9a-fA-F]{1,7}|\d{1,9})(?![\w.])|(?P<near>[A-Za-z_]\w*)(?:\s*[-+]\s*\d{1,3}\b)?)\s*)?"
 )
-_INT_ENUMERATOR_RE = re.compile(r"\s*\w+\s*=(?:(?:0[xX][0-7]?[0-9a-fA-F]{1,7}|1?\d{1,9})(?![\w.])|[-+*/%<>&|^~!?:=()\s])+")
+_INT_ENUMERATOR_RE = re.compile(r"\s*\w+\s*=(?>(?:0[xX][0-7]?[0-9a-fA-F]{1,7}|1?\d{1,9})(?![\w.])|[-+*/%<>&|^~!?:=()\s])+")
 _LINE_MARKER_RE = re.compile(r"^[ \t]*#[ \t]*\d+[ \t]+\"[^\n]*$", re.MULTILINE)
 _ATOMIC_RE = re.compile(r"\b_Atomic\b(?P<specifier>(?=\s*\())?")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
