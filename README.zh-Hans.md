@@ -386,7 +386,7 @@ python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之后：
 
 成功时输出 `MERGE GATE PASS head=<sha> base=<sha>`。合并之前要先获取远端，确认远端基准分支仍等于输出中的 base sha（否则重新运行闸门），然后只合并输出中的 head sha（使用 `expectedHeadSha` 和 merge commit）。之后有任何新 commit，都必须重新运行闸门。
 
-完整测试需要 clang-18、gcc、CBMC 5.95.1 及其 `goto-cc` 与 `goto-instrument`（使用真实工具的 inductive 测试会运行它们；缺少 goto 工具或使用其他版本会让这些测试失败，绝不跳过）、bwrap、位于 /usr/ 的 llvm-symbolizer 和与 clang 的 LLVM 主版本相同的 llvm-dwarfdump（都在 llvm-18 软件包中），以及支持 AVX2 的 x86-64 CPU（SIMD 测试会执行 AVX2 代码）。WP 测试以及 `wp` 规格的完整性测试需要支持 `-print-machdep-builtin-macros` 的 Frama-C >= 27（已用 33 测试）以及 Alt-Ergo、Z3 与 CVC5；Lean 测试需要 Lean 4。`tests/test_glibc_names.py` 需要 glibc 2.39 及其 libc6-dev 头文件、它们包含的 linux-libc-dev 头文件、`nm` 以及共享库 `libc.so.6`、`libm.so.6` 和 `libresolv.so.2`（`leanc/rules/glibc_names.py` 固定的版本）；在其他 glibc 上它会失败，不会跳过。缺少某个工具时相关测试会被跳过，因此合并闸门需要全部工具。
+完整测试需要 clang-18、gcc、CBMC 5.95.1 及其 `goto-cc` 与 `goto-instrument`（使用真实工具的 inductive 测试会运行它们；缺少 goto 工具或使用其他版本会让这些测试失败，绝不跳过）、bwrap、位于 /usr/ 的 llvm-symbolizer 和与 clang 的 LLVM 主版本相同的 llvm-dwarfdump（都在 llvm-18 软件包中），以及支持 AVX2 的 x86-64 CPU（SIMD 测试会执行 AVX2 代码）。WP 测试以及 `wp` 规格的完整性测试需要支持 `-print-machdep-builtin-macros` 的 Frama-C >= 27（已用 33 测试）以及 Alt-Ergo、Z3 与 CVC5（已安装 Frama-C 而缺少某个 prover 时，用到它的测试会失败，不会跳过）；Lean 测试需要 Lean 4。`tests/test_glibc_names.py` 需要 glibc 2.39 及其 libc6-dev 头文件、它们包含的 linux-libc-dev 头文件、`nm` 以及共享库 `libc.so.6`、`libm.so.6` 和 `libresolv.so.2`（`leanc/rules/glibc_names.py` 固定的版本）；在其他 glibc 上它会失败，不会跳过。缺少某个工具时相关测试会被跳过，因此合并闸门需要全部工具。
 
 ## 限制
 
