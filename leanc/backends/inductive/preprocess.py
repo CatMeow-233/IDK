@@ -8,6 +8,7 @@ from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
 from leanc.backends.cbmc.program_inputs import checked_unit_path
+from leanc.backends.cbmc.shell_text import shell_text_problem
 from leanc.backends.inductive.problems import BuildProblem, tool_error
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.lang.c_lexer import CSource
@@ -50,6 +51,9 @@ def preprocess_unit(
     steps: ToolSteps, role: UnitRole, source: str, *, vacuity: bool = False
 ) -> PreprocessedUnit | BuildProblem:
     argv = preprocess_argv(steps.ctx, source, vacuity=vacuity)
+    shell_text = shell_text_problem(argv)
+    if shell_text is not None:
+        return tool_error(f"cbmc --preprocess of {source} {shell_text}")
     run = steps.run(CproverTool.CBMC.value, _label(role, source, vacuity), argv, env_extra=pinned_build_time(steps.ctx))
     problem = steps.exit_problem(run)
     if problem is not None:
