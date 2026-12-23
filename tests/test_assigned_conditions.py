@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from record_layout_support import HARNESS, HARNESS_FILE, HEADER_FILE, PLAIN_HEADER, SOURCE_FILE, layout_project, tally_source
 
-from leanc.backends.cbmc import gate_state, run_cbmc
+from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.gate_state import ASSIGNED_CONDITION_WARNING
 from leanc.backends.cbmc.implicit_int import ASSIGNED_CONDITION_TEXT, parse_gcc_diagnostics
 from leanc.foundation.models import Location, StageResult
@@ -33,7 +33,8 @@ UNREPORTED_HELPERS = (
 UNREPORTED_ASSUMPTIONS = (
     "LEANC_ASSUME((_Bool)(count = 4)); LEANC_ASSUME((0, count = 4)); LEANC_ASSUME(count == 4 && (count = 4)); w_need(count = 4)"
 )
-UNREPORTED_CHECKS = "W_PARENTHESES(total = 1u); W_MESSAGE(total = 1u); assert((total = 1u)); assert(total |= 1u); assert(total++)"
+UNREPORTED_CHECKS = "W_PARENTHESES(total = 1u); W_MESSAGE(total = 1u); assert((total = 1u)); assert(total |= 1u); assert(total++); "
+UNREPORTED_ATOMIC_CHECK = "_Atomic unsigned shared = total; assert(shared = 1u)"
 HARMLESS_WRITE = "    if (count == 4 && table[0] == 0xA7) {\n        window[0] = 0;\n    }\n"
 OUT_OF_BOUNDS_WRITE = "    if (count == 4) {\n        window[count] = 1;\n    }\n"
 
@@ -130,9 +131,8 @@ def test_an_assigning_harness_condition_never_passes(tmp_path, old, new, before,
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
-def test_the_warning_of_cbmc_refuses_an_assigning_assumption_on_its_own(tmp_path, monkeypatch):
-    monkeypatch.setattr(gate_state, "assigned_condition_sites", lambda pp, view: [])
-    result = _bounded(tmp_path, HARNESS.replace(BOUND, "LEANC_ASSUME((count = 4))"))
+def test_only_the_warning_of_cbmc_reports_an_assignment_in_a_cover_goal(tmp_path):
+    result = _bounded(tmp_path, HARNESS.replace(BOUND, f"{BOUND}; __CPROVER_cover(count = 4)"))
     _assert_refused(result, HARNESS_FILE, 9)
     assert result.details["assigned_conditions"][0]["text"] == ASSIGNED_CONDITION_WARNING
 
@@ -153,7 +153,7 @@ def test_assignments_compared_explicitly_and_editable_conditions_still_pass(tmp_
 
 @pytest.mark.usefixtures("needs_layout_tools")
 def test_open_gap_assignments_that_no_source_reports_pass(tmp_path):
-    harness = HARNESS.replace(MAIN, UNREPORTED_HELPERS + MAIN).replace(BOUND, UNREPORTED_ASSUMPTIONS).replace(CHECK, UNREPORTED_CHECKS)
+    harness = HARNESS.replace(MAIN, UNREPORTED_HELPERS + MAIN).replace(BOUND, UNREPORTED_ASSUMPTIONS).replace(CHECK, UNREPORTED_CHECKS + UNREPORTED_ATOMIC_CHECK)
     _assert_not_reported(_bounded(tmp_path, harness))
 
 

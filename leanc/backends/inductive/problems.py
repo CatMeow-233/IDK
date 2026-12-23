@@ -44,7 +44,7 @@ def inconclusive(reason: Reason, summary: str, details: Iterable[str] = (), loca
 
 def assigned_conditions_problem(spec: Spec, found: Iterable[AssignedCondition]) -> BuildProblem | None:
     refused = refused_conditions(found, spec.sources.editable)
-    if not refused or spec.inductive is None:
+    if not refused:
         return None
     summary = f"the inductive harness {spec.inductive.harness} breaks the harness rules: {assigned_conditions_text(refused)}"
     return BuildProblem(Outcome.ERROR, Reason.HARNESS_CONDITION_ASSIGNS, summary, location=refused[0].location)
