@@ -5,6 +5,7 @@ from dataclasses import replace
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.compile_flags import platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
+from leanc.backends.cbmc.cost import stopped_in_the_solver
 from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
@@ -43,7 +44,7 @@ from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
 VERDICT_EXIT_CODES = (0, 10)
-UNREACHED_CODE_MIN_TIMEOUT_S = 10.0
+UNREACHED_CODE_MIN_TIMEOUT_S = 3.0
 MAX_PATHS_BYTES = 16 * MIB
 
 CBMC_NOT_FOUND = (
@@ -145,6 +146,8 @@ def _covering_run(gate: CbmcGate, verify_run: CbmcRun, limits: Limits) -> tuple[
         gate.note(f"covering paths for the native replay (non-blocking): {problem.summary}")
         if run.output.goals is not None:
             return run, None
+        if not gate.ctx.spec.verification.coverage and run.proc.timed_out and stopped_in_the_solver(run.output):
+            return run, problem
     return gate.execute_checked("coverage", limits=limits)
 
 

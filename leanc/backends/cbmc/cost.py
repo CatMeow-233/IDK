@@ -14,6 +14,7 @@ READING = "while reading the program"
 UNWINDING = "while unwinding loops"
 BUILDING_THE_FORMULA = "while building the formula for the solver"
 SOLVING = "in the SAT solver"
+_SOLVER_AT_WORK_RE = re.compile(r"Solving with |\d+ variables, \d+ clauses")
 _PHASE_STARTS = (
     ("Starting Bounded Model Checking", UNWINDING),
     ("Passing problem to", BUILDING_THE_FORMULA),
@@ -32,6 +33,10 @@ def cost_figures(output: CbmcOutput) -> dict[str, int]:
             if found := pattern.match(text):
                 figures.update({name: int(value) for name, value in found.groupdict().items()})
     return figures
+
+
+def stopped_in_the_solver(output: CbmcOutput) -> bool:
+    return any(_SOLVER_AT_WORK_RE.match(text) for text in _texts(output)[-1:])
 
 
 def where_it_stopped(output: CbmcOutput) -> str:
