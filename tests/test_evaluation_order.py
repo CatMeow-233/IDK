@@ -9,6 +9,7 @@ from leanc.rules.evaluation_order import expressions_without_a_fixed_order
 FIRST_UNIT = "first.c"
 SECOND_UNIT = "second.c"
 DECLARATIONS = """\
+#include <arpa/inet.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
@@ -31,6 +32,9 @@ static unsigned drop(struct sink *s) { free(s->data); return 0; }
 ORDER_DOES_NOT_MATTER = {
     "inputs of a harness": "unsigned f(void) { unsigned v[2] = {nondet_unsigned(), nondet_unsigned()}; return v[0]; }",
     "library functions of their arguments": "int f(const char *s) { return tolower(s[0]) - tolower(s[1]) + (fabs(1.0) > fabs(s[2])); }",
+    "a quotient beside a global variable": "int f(int a) { return (int)count + div(a, 2).quot; }",
+    "macros of the math header": "int f(double *p) { return (p[0] < INFINITY) + !isnan(p[1]) + (p[2] == HUGE_VAL) + (p[3] > (double)NAN); }",
+    "bytes in network order": "unsigned f(struct sink *s) { return htonl(s->len) + ntohl(s->total); }",
     "separate members of one local struct": "void f(char *d, char v) { struct sink s = {d, 0, 0, {0, 0}, 0}; s.data[s.len++] = v; }",
     "separate members behind one pointer": "unsigned f(struct sink *s) { return s->in.len++ + s->in.cap + s->total; }",
     "separate members behind one const pointer": "unsigned f(struct sink *const s) { return ((const struct sink *)s)->total + s->len++; }",

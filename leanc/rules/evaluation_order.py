@@ -49,18 +49,22 @@ POINTER_TYPE_RE = re.compile(r"\*[^*()]*$|\(\*")
 EXPRESSION_KINDS = ("Expr", "Operator")
 CONDITIONALS = frozenset({"ConditionalOperator", "BinaryConditionalOperator"})
 OPERATORS_WITH_A_FIXED_ORDER = frozenset({",", "&&", "||"})
+INTEGER_SUFFIXES = ("", "l", "ll")
 FLOATING_SUFFIXES = ("", "f", "l")
 FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
     {
-        "abs", "labs", "llabs", "__assert_fail", "__errno_location",
+        "abs", "labs", "llabs", "div", "ldiv", "lldiv", "__assert_fail", "__errno_location",
         "htons", "htonl", "ntohs", "ntohl", "__bswap_16", "__bswap_32", "__bswap_64",
-        "__builtin_expect", "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64",
-        "__builtin_clz", "__builtin_clzl", "__builtin_clzll", "__builtin_ctz", "__builtin_ctzl", "__builtin_ctzll",
-        "__builtin_popcount", "__builtin_popcountl", "__builtin_popcountll",
+        "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64", "__builtin_expect", "__builtin_constant_p",
+        "__builtin_isnan", "__builtin_isinf", "__builtin_isinf_sign", "__builtin_isfinite", "__builtin_isnormal",
+        "__builtin_fpclassify",
         *chain(CTYPE_TABLE_FUNCTIONS, *CTYPE_TABLE_FUNCTIONS.values()),
+        *(f"__builtin_{name}{suffix}" for name in ("clz", "ctz", "popcount", "parity", "ffs") for suffix in INTEGER_SUFFIXES),
+        *(f"__builtin_{name}{suffix}" for name in ("inf", "nan", "huge_val", "signbit") for suffix in FLOATING_SUFFIXES),
         *(
-            name + suffix
-            for name in ("fabs", "fmin", "fmax", "floor", "ceil", "trunc", "round")
+            prefix + name + suffix
+            for name in ("fabs", "copysign", "fmin", "fmax", "floor", "ceil", "trunc", "round")
+            for prefix in ("", "__builtin_")
             for suffix in FLOATING_SUFFIXES
         ),
     }
