@@ -16,6 +16,7 @@ __all__ = [
     "first_difference",
     "inline_bodies_clang_may_omit",
     "project_tokens",
+    "tag_defined_twice",
     "with_iso_asserts",
     "with_one_assert_spelling",
 ]
@@ -37,6 +38,9 @@ NARROWED_LIMIT_TOKENS = len(DOUBLE_CAST) + 2
 STATIC = "static"
 LINKAGE_WORDS = frozenset({STATIC, "extern"})
 GROUPED_SPECIFIERS = frozenset({"__attribute__", "__attribute", "_Alignas", "__typeof__", "__typeof", "typeof"})
+TAG_KEYWORDS = frozenset({"struct", "union", "enum"})
+ATTRIBUTE_WORDS = frozenset({"__attribute__", "__attribute"})
+OPENING_BRACES = frozenset({"{", "<%"})
 NO_NAME = ""
 INLINE_WORDS = frozenset({"inline", "__inline", "__inline__"})
 DECLARATION_ENDS = frozenset({";", "{", "}", "#", END_OF_DIRECTIVE})
@@ -109,6 +113,21 @@ def _matching_parentheses(texts: Sequence[str]) -> list[int]:
             matching[index] = opened.pop()
             matching[matching[index]] = index
     return matching
+
+
+def tag_defined_twice(tokens: list[Token]) -> Token | None:
+    texts = [*(token.text for token in tokens), END_OF_TEXT, END_OF_TEXT, END_OF_TEXT]
+    matching = _matching_parentheses(texts)
+    defined: set[str] = set()
+    for at in (at for at, text in enumerate(texts) if text in TAG_KEYWORDS):
+        at += 1
+        while texts[at] in ATTRIBUTE_WORDS and matching[at + 1] > at:
+            at = matching[at + 1] + 1
+        if texts[at + 1] in OPENING_BRACES:
+            if texts[at] in defined:
+                return tokens[at]
+            defined.add(texts[at])
+    return None
 
 
 class _AssertForm(NamedTuple):

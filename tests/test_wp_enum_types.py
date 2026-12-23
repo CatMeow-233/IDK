@@ -382,3 +382,16 @@ def test_two_enums_that_frama_c_merges_and_clang_sizes_otherwise_are_a_gap(tmp_p
     ctx.spec.sources.editable.append("src/other.c")
     gate, stop = compare_with_the_enums_of_the_code(ctx)
     assert gate.code_gaps == ([("src/other.c", None, ENUMS_READ_AS_ONE.format("NONE, FULL"))] if merged else []) and stop is None
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("keyword", ["enum", "struct"])
+def test_a_tag_that_frama_c_looks_up_outside_the_function_is_an_error(tmp_path, keyword):
+    outside, inside = {"enum": ("NONE", "LOW, HIGH = 255"), "struct": ("int kept;", "unsigned char kept;")}[keyword]
+    definitions = f"{keyword} t {{ {outside} }};\nint add(int a, int b) {{ {keyword} t {{ {inside} }} __attribute__((packed));"
+    unit = tmp_path / "unit.i"
+    unit.write_text(f'{definitions} _Static_assert(sizeof({keyword} t) == 4, ""); return a + b; }}\n')
+    assert _frama_c_accepts(unit, GCC_ENUM_TYPES) and not _clang_accepts(unit)
+    source = f'#include "add.h"\n{definitions} {keyword} t *p = 0; return p == 0 ? a + b : 0; }}\n'
+    _, stop = compare_with_the_enums_of_the_code(make_project(tmp_path, header=HEADER, src=source))
+    assert stop.outcome is Outcome.ERROR and "src/impl.c:3 defines the tag t " in stop.summary

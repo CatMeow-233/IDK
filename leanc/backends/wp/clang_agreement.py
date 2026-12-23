@@ -35,7 +35,7 @@ from leanc.rules.constant_sites import ConstantSite, SiteScanError, array_bound_
 from leanc.rules.enum_operands import enum_type_names
 from leanc.rules.include_trace import without_directive_trace
 from leanc.rules.preprocessor import Origin
-from leanc.rules.project_tokens import Token, first_difference, project_tokens
+from leanc.rules.project_tokens import Token, first_difference, project_tokens, tag_defined_twice
 
 __all__ = ["UnitTexts", "disagreement_with_clang"]
 
@@ -51,6 +51,8 @@ TEXT_CONSEQUENCE = (
     "so WP proved another program text than clang compiles (a branch on a compiler, standard, verifier or C library macro "
     f"in an approved header, or a trigraph); {NO_VERDICT}"
 )
+SHARED_TAG = "defines the tag {} of a struct, union or enum a second time, and Frama-C can take the other definition for it"
+TAG_CONSEQUENCE = f"so WP can have proved the function with another type; give one of the two another tag; {NO_VERDICT}"
 MACRO_CONSEQUENCE = f"so a type, a contract or a macro of the C library can differ from the build's; {NO_VERDICT}"
 CONTRACT_CONSEQUENCE = f"so WP proved another contract than the compiled callers read; {NO_VERDICT}"
 CONSTANT_CONSEQUENCE = f"so WP proved the program with other constants than the compiled code has; {NO_VERDICT}"
@@ -95,6 +97,7 @@ class _Unit:
         clang_code = without_macro_lines(clang_text)
         return (
             self.text_difference(clang_code)
+            or self.shared_tag()
             or self.library_branch(clang_text)
             or self.library_read()
             or self.annotation_difference(annotated, clang_code)
@@ -127,6 +130,10 @@ class _Unit:
             return None
         spelled = f"clang: {difference.by_clang!r}; Frama-C: {difference.by_verifier!r}"
         return self.text_problem(difference.origin, f"is not the text Frama-C reads ({spelled})")
+
+    def shared_tag(self) -> ToolProblem | None:
+        tag = tag_defined_twice(project_tokens(self.proved_code, self.shown_file, code_only=True))
+        return tag and self.text_problem(tag.origin, SHARED_TAG.format(tag.text), TAG_CONSEQUENCE)
 
     def library_branch(self, clang_text: str) -> ToolProblem | None:
         built, shared = (active_lines(text, self.project_file) for text in (self.built_text, clang_text))
@@ -168,6 +175,9 @@ class _Unit:
         types = enum_type_names(self.proved_code)
         named = next((token for token in self.proved_contracts if token.text in types), None)
         return named and self.text_problem(named.origin, ENUM_TYPE_READ_AS_INT.format(named.text), CONTRACT_CONSEQUENCE)
+
+    def shown_file(self, name: str) -> str:
+        return self.project_file(name) or name
 
     def code_tokens(self, code: str) -> list[Token]:
         return project_tokens(code, self.project_file)
