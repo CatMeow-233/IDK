@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import textwrap
 from pathlib import Path
 
 import pytest
 
-from leanc.backends.lean import CHECKER_SOURCE
 from leanc.backends.lean import gate as lean_gate
 from leanc.backends.lean.checker import CHECKER_REQUEST_FILE
 from leanc.backends.lean.steps import GateAbort, module_olean_path
@@ -16,7 +14,19 @@ from leanc.backends.lean.theorems import TheoremResult, settle_theorem
 from leanc.foundation.status import Outcome
 from leanc.toolchain.lean import find_lean
 
-from lean_support import GOOD_PROOFS, SPEC_LEAN, THEOREMS, gate, project, theorem, unproved
+from lean_support import (
+    GOOD_PROOFS,
+    SPEC_LEAN,
+    THEOREMS,
+    forge_olean,
+    gate,
+    module_olean,
+    patched_source,
+    project,
+    tamper,
+    theorem,
+    unproved,
+)
 
 SORRY_PROOFS = GOOD_PROOFS.replace("intro n; unfold double; omega", "sorry")
 AXIOM_SPEC = SPEC_LEAN.replace(
@@ -35,10 +45,11 @@ LONG_PROOF_NAME = "p" + "x" * 140000
 LONG_PROOFS = GOOD_PROOFS.replace("end T.P", f"theorem {LONG_PROOF_NAME} : four := four_proof\nend T.P")
 STATEMENT_COLLECT = "  let saxs := union saxs (axiomsOf env stmt)\n"
 PROOF_COLLECT = "  let axs := union axs (axiomsOf checked proof)\n"
-STATEMENT_WALK = "let (saxs, smiss, _) := walk env dups stmt"
-PROOF_WALK = "let (axs, miss, n) := walk checked dups proof"
-NO_WALK = "(#[], #[], 0)"
-LEAN_IMPORT = "import Lean\n"
+STATEMENT_WALK = "let (saxs, smiss, sunsafes, _) := walk env dups stmt"
+PROOF_WALK = "let (axs, miss, unsafes, n) := walk checked dups proof"
+WALK_RESULT = "Array Name × Array Name × Array Name × Nat"
+NO_WALK = "(#[], #[], #[], 0)"
+LAST_IMPORT = "import Lean.Util.CollectAxioms\n"
 WALKED_FIELD = "walked := n }"
 PANIC_WALKED_FIELD = "walked := n + (#[] : Array Nat)[0]! }"
 SORRY_HELPER_PROOFS = GOOD_PROOFS.replace(
@@ -59,7 +70,6 @@ CLASH_SHAPED_DIRS = [
 NOT_A_COMPILED_MODULE = b"not a compiled module\n"
 FORGED_PROOF = "T.P.double_even_proof"
 FORGED_STORED_NAME = "T.P.helper"
-FORGE_TIMEOUT_S = 300
 STORED_ONCE = "once"
 STORED_TWICE = "twice"
 MISFILED_CHECK = "  unless misfiled.isEmpty do\n"
@@ -89,9 +99,9 @@ FORGE_SOURCE = textwrap.dedent(
 )
 ONE_AXIOM_SOURCE = {
     "walk-only": [(STATEMENT_COLLECT, ""), (PROOF_COLLECT, "")],
-    "collect-only": [(LEAN_IMPORT, LEAN_IMPORT + "set_option linter.unusedVariables false\n"),
-                     (STATEMENT_WALK, f"let (saxs, smiss, _) : Array Name × Array Name × Nat := {NO_WALK}"),
-                     (PROOF_WALK, f"let (axs, miss, n) : Array Name × Array Name × Nat := {NO_WALK}")],
+    "collect-only": [(LAST_IMPORT, LAST_IMPORT + "set_option linter.unusedVariables false\n"),
+                     (STATEMENT_WALK, f"let (saxs, smiss, sunsafes, _) : {WALK_RESULT} := {NO_WALK}"),
+                     (PROOF_WALK, f"let (axs, miss, unsafes, n) : {WALK_RESULT} := {NO_WALK}")],
 }
 
 
@@ -99,14 +109,6 @@ ONE_AXIOM_SOURCE = {
 def needs_lean(needs_bwrap):
     if find_lean() is None:
         pytest.skip("Lean 4 toolchain not installed")
-
-
-def patched_source(replacements: list[tuple[str, str]]) -> str:
-    source = CHECKER_SOURCE
-    for old, new in replacements:
-        assert source.count(old) == 1, old
-        source = source.replace(old, new)
-    return source
 
 
 def axiom_theorems() -> list[dict]:
@@ -223,38 +225,19 @@ def test_unknown_checker_status_is_an_error():
 
 
 def _forge(olean: Path, module: str, work: Path, stored_name: str, copies: str, constant: str = FORGED_PROOF) -> None:
-    tc = find_lean()
-    work.mkdir()
-    (work / "Forge.lean").write_text(FORGE_SOURCE, encoding="utf-8")
-    forged = work / "forged.olean"
-    run = subprocess.run(
-        [tc.lean, "--run", "Forge.lean", str(olean), str(forged), module, constant, stored_name, copies],
-        cwd=work, env={"LEAN_PATH": tc.lib_dir, "PATH": os.environ["PATH"]},
-        capture_output=True, text=True, timeout=FORGE_TIMEOUT_S, check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    os.replace(forged, olean)
-
-
-def _module_olean(proofs, module: str = FORGED_MODULE) -> Path:
-    proof = next(proof for proof in proofs if proof.module == module)
-    return proof.out_dir / module_olean_path(proof.module)
-
-
-def _untouched(proofs, spec_out: Path, work: Path) -> None:
-    return None
+    forge_olean(olean, work, FORGE_SOURCE, module, constant, stored_name, copies)
 
 
 def _stored_under_another_name(proofs, spec_out: Path, work: Path) -> None:
-    _forge(_module_olean(proofs), FORGED_MODULE, work / "forge", FORGED_STORED_NAME, STORED_ONCE)
+    _forge(module_olean(proofs, FORGED_MODULE), FORGED_MODULE, work / "forge", FORGED_STORED_NAME, STORED_ONCE)
 
 
 def _stored_twice(proofs, spec_out: Path, work: Path) -> None:
-    _forge(_module_olean(proofs), FORGED_MODULE, work / "forge", FORGED_PROOF, STORED_TWICE)
+    _forge(module_olean(proofs, FORGED_MODULE), FORGED_MODULE, work / "forge", FORGED_PROOF, STORED_TWICE)
 
 
 def _bystander_with_a_false_body(proofs, spec_out: Path, work: Path) -> None:
-    olean = _module_olean(proofs, BYSTANDER_MODULE)
+    olean = module_olean(proofs, BYSTANDER_MODULE)
     _forge(olean, BYSTANDER_MODULE, work / "forge", BYSTANDER_THEOREM, STORED_ONCE, BYSTANDER_THEOREM)
 
 
@@ -270,27 +253,15 @@ def _spec_statement_stored_twice(proofs, spec_out: Path, work: Path) -> None:
 
 def _unreadable(proofs, spec_out: Path, work: Path) -> None:
     work.joinpath("unreadable.olean").write_bytes(NOT_A_COMPILED_MODULE)
-    os.replace(work / "unreadable.olean", _module_olean(proofs))
-
-
-def _tamper(monkeypatch, work: Path, *, before_replay=_untouched, after_replay=_untouched) -> None:
-    replay = lean_gate._LeanRun._replay_in_kernel
-
-    def tampered_replay(self, compiled, spec_out):
-        before_replay(compiled, spec_out, work)
-        kept = replay(self, compiled, spec_out)
-        after_replay(kept, spec_out, work)
-        return kept
-
-    monkeypatch.setattr(lean_gate._LeanRun, "_replay_in_kernel", tampered_replay)
+    os.replace(work / "unreadable.olean", module_olean(proofs, FORGED_MODULE))
 
 
 def _forge_after_replay(monkeypatch, work: Path) -> None:
-    _tamper(monkeypatch, work, after_replay=_stored_under_another_name)
+    tamper(monkeypatch, work, after_replay=_stored_under_another_name)
 
 
 def _forge_before_replay(monkeypatch, work: Path) -> None:
-    _tamper(monkeypatch, work, before_replay=_stored_twice)
+    tamper(monkeypatch, work, before_replay=_stored_twice)
 
 
 FORGERIES = {
@@ -352,7 +323,7 @@ def test_forged_later_proof_module_is_not_proved(tmp_path, needs_lean, monkeypat
 
 
 def test_unreadable_compiled_module_is_a_checker_error(tmp_path, needs_lean, monkeypatch):
-    _tamper(monkeypatch, tmp_path, after_replay=_unreadable)
+    tamper(monkeypatch, tmp_path, after_replay=_unreadable)
     root, spec = project(tmp_path)
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.ERROR, res.summary
@@ -364,7 +335,7 @@ def test_unreadable_compiled_module_is_a_checker_error(tmp_path, needs_lean, mon
 def test_unreadable_module_under_a_directory_named_like_a_name_clash_is_a_checker_error(
     tmp_path, needs_lean, monkeypatch, directory
 ):
-    _tamper(monkeypatch, tmp_path, after_replay=_unreadable)
+    tamper(monkeypatch, tmp_path, after_replay=_unreadable)
     root, spec = project(tmp_path / directory)
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.ERROR, res.summary
@@ -372,7 +343,7 @@ def test_unreadable_module_under_a_directory_named_like_a_name_clash_is_a_checke
 
 
 def test_proof_module_importing_a_replay_rejected_module_is_not_proved(tmp_path, needs_lean, monkeypatch):
-    _tamper(monkeypatch, tmp_path, before_replay=_bystander_with_a_false_body)
+    tamper(monkeypatch, tmp_path, before_replay=_bystander_with_a_false_body)
     root, spec = project(tmp_path, {"lean/Bystander.lean": BYSTANDER_PROOFS, "lean/Proofs.lean": DEPENDENT_PROOFS})
     res, _ = gate(root, spec)
     assert res.details["replay"]["modules"] == {"Bystander": "rejected", "Proofs": "ok"}
@@ -384,7 +355,7 @@ def test_proof_module_importing_a_replay_rejected_module_is_not_proved(tmp_path,
 
 
 def test_replay_rejected_module_nobody_imports_is_reported_and_left_out(tmp_path, needs_lean, monkeypatch):
-    _tamper(monkeypatch, tmp_path, before_replay=_bystander_with_a_false_body)
+    tamper(monkeypatch, tmp_path, before_replay=_bystander_with_a_false_body)
     root, spec = project(tmp_path, {"lean/Bystander.lean": BYSTANDER_PROOFS, "lean/Proofs.lean": GOOD_PROOFS})
     res, ctx = gate(root, spec)
     assert res.details["replay"]["modules"] == {"Bystander": "rejected", "Proofs": "ok"}
@@ -403,7 +374,7 @@ def test_replay_rejected_module_nobody_imports_is_reported_and_left_out(tmp_path
     ids=["another-name", "twice"],
 )
 def test_forged_spec_module_is_not_proved(tmp_path, needs_lean, monkeypatch, forge, refusal):
-    _tamper(monkeypatch, tmp_path, after_replay=forge)
+    tamper(monkeypatch, tmp_path, after_replay=forge)
     root, spec = project(tmp_path)
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary

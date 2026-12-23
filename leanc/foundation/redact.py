@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
+from functools import partial
 
 SECRET_ENV_NAMES = (
     "LEANC_API_KEY",
@@ -19,6 +21,8 @@ _PATTERNS = (
     re.compile(r"(?i)(api[_-]?key\s*[:=]\s*)['\"]?[A-Za-z0-9._\-]{8,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
 )
+
+Redaction = Callable[[str], str]
 
 REDACTED = "[REDACTED]"
 MAX_EXCERPT_CHARS = 300
@@ -43,15 +47,23 @@ def _mask_keeping_label(pattern: re.Pattern[str], text: str) -> str:
     return pattern.sub(REDACTED, text)
 
 
-def redact(text: str, extra_secrets: list[str] | None = None) -> str:
+def _without_secrets(secrets: list[str], text: str) -> str:
     if not text:
         return text
-    for value in (extra_secrets or []) + _secret_values():
-        if value and len(value) >= MIN_SECRET_LENGTH:
-            text = text.replace(value, REDACTED)
+    for value in secrets:
+        text = text.replace(value, REDACTED)
     for pattern in _PATTERNS:
         text = _mask_keeping_label(pattern, text)
     return text
+
+
+def environment_redaction(extra_secrets: list[str] | None = None) -> Redaction:
+    given = [value for value in extra_secrets or [] if value and len(value) >= MIN_SECRET_LENGTH]
+    return partial(_without_secrets, given + _secret_values())
+
+
+def redact(text: str, extra_secrets: list[str] | None = None) -> str:
+    return environment_redaction(extra_secrets)(text) if text else text
 
 
 def redacted_excerpt(text: str, limit: int = MAX_EXCERPT_CHARS) -> str:

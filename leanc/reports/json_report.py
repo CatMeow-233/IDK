@@ -21,7 +21,7 @@ from leanc.foundation.models import (
     StageResult,
     VerificationResult,
 )
-from leanc.foundation.redact import REDACTED, redact
+from leanc.foundation.redact import REDACTED, Redaction, environment_redaction
 from leanc.foundation.status import exit_code, is_success
 from leanc.foundation.text import utf8_safe
 
@@ -93,21 +93,25 @@ def _jsonable(obj: Any) -> Any:
     return str(obj)
 
 
-def redact_data(obj: Any) -> Any:
+def _redact_strings(obj: Any, redact: Redaction) -> Any:
     if isinstance(obj, str):
         return redact(obj)
     if isinstance(obj, dict):
-        return {redact(k) if isinstance(k, str) else k: redact_data(v) for k, v in obj.items()}
+        return {redact(k) if isinstance(k, str) else k: _redact_strings(v, redact) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [redact_data(v) for v in obj]
+        return [_redact_strings(v, redact) for v in obj]
     return obj
 
 
-def _redact_numeric_secrets(obj: Any) -> Any:
+def redact_data(obj: Any) -> Any:
+    return _redact_strings(obj, environment_redaction())
+
+
+def _redact_numeric_secrets(obj: Any, redact: Redaction) -> Any:
     if isinstance(obj, dict):
-        return {k: _redact_numeric_secrets(v) for k, v in obj.items()}
+        return {k: _redact_numeric_secrets(v, redact) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [_redact_numeric_secrets(v) for v in obj]
+        return [_redact_numeric_secrets(v, redact) for v in obj]
     if isinstance(obj, (int, float)) and not isinstance(obj, bool):
         text = json.dumps(obj)
         return REDACTED if redact(text) != text else obj
@@ -126,18 +130,19 @@ def _valid_json(text: str) -> bool:
     return True
 
 
-def _text_redaction_keeping_valid_json(text: str) -> str | None:
+def _text_redaction_keeping_valid_json(text: str, redact: Redaction) -> str | None:
     redacted = redact(text)
     return redacted if redacted == text or _valid_json(redacted) else None
 
 
 def dumps(model: BaseModel | dict | Any) -> str:
-    data = redact_data(_jsonable(model))
-    redacted = _text_redaction_keeping_valid_json(_serialise(data))
+    redact = environment_redaction()
+    data = _redact_strings(_jsonable(model), redact)
+    redacted = _text_redaction_keeping_valid_json(_serialise(data), redact)
     if redacted is not None:
         return redacted
-    text = _serialise(_redact_numeric_secrets(data))
-    redacted = _text_redaction_keeping_valid_json(text)
+    text = _serialise(_redact_numeric_secrets(data, redact))
+    redacted = _text_redaction_keeping_valid_json(text, redact)
     if redacted is not None:
         return redacted
     log.warning("text-level redaction would corrupt the JSON document; keeping per-value redaction")
