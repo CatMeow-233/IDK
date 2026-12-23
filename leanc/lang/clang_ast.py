@@ -32,6 +32,7 @@ __all__ = [
 ROOT_KIND = "TranslationUnitDecl"
 KIND_KEY = "kind"
 INNER_KEY = "inner"
+ARRAY_FILLER_KEY = "array_filler"
 NAME_KEY = "name"
 LOC_KEY = "loc"
 RANGE_KEY = "range"
@@ -404,6 +405,17 @@ def _place(node: dict, cursor: _Cursor) -> None:
             node[PLACE_KEY] = (expansion.file, expansion.offset)
 
 
+def _is_node(value: Any) -> bool:
+    return isinstance(value, dict) and KIND_KEY in value
+
+
+def _gather_children(node: dict) -> None:
+    for key in [key for key, value in node.items() if isinstance(value, list) and any(map(_is_node, value))]:
+        if key not in (INNER_KEY, ARRAY_FILLER_KEY):
+            raise ClangAstError(f"a {node[KIND_KEY]} node holds nodes under the unknown key {key!r}")
+    node[INNER_KEY] = [*node.get(INNER_KEY, []), *node.pop(ARRAY_FILLER_KEY, [])]
+
+
 def placed_declarations(dump: str) -> list[dict]:
     declarations = _top_level(_parsed(dump))
     cursor = _Cursor()
@@ -415,6 +427,7 @@ def placed_declarations(dump: str) -> list[dict]:
         elif isinstance(value, dict):
             if KIND_KEY in value:
                 _place(value, cursor)
+                _gather_children(value)
             elif _is_bare_location(value) or _is_macro_location(value):
                 cursor.located(value)
                 continue

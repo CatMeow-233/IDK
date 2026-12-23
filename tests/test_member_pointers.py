@@ -30,6 +30,7 @@ static int seen(const int *p) { return *p; }
 static int down(int *p, int n) { return n ? down(p, n - 1) : *p; }
 static int along(int *p, int n) { return n ? along(p + 1, n - 1) : *p; }
 static char handed_on(char *p) { char *t = ({ p; }); return t[2]; }
+static char listed(char *p) { char *t[2] = {p}; return t[0][2]; }
 """
 MAY_LEAVE_THE_MEMBER = {
     "a library function": "void f(struct record *r) { strcpy(r->tag, \"ok\"); }",
@@ -53,6 +54,8 @@ MAY_LEAVE_THE_MEMBER = {
     "a stored pointer": "void f(struct ring *q) { q->items = &q->last[0].first; }",
     "a global pointer": "char *f = table[0].tag;",
     "an initializer list": "char f(struct record *r) { char *t[1] = {r->tag}; return t[0][2]; }",
+    "a list with fewer values": "char f(struct record *r) { char *t[2] = {r->tag}; return t[0][2]; }",
+    "a parameter in a list with fewer values": "char f(struct record *r) { return listed(r->tag); }",
     "an integer": "char f(struct record *r) { char *t = (char *)(unsigned long)r->tag; return t[2]; }",
     "a choice": "char f(struct record *r, char *o, int c) { return (c ? r->tag : o)[2]; }",
     "a statement expression": "char f(struct record *r) { return ({ r->tag; })[2]; }",

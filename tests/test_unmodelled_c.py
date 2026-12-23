@@ -20,6 +20,7 @@ static int through(int a) { int seen; seen = noted(a); return seen; }
 int outside(int a);
 extern int shared; extern volatile int device;
 static int added(int a) { shared += a; return a; }
+static int listed(int a) { int t[2] = {shared = a}; return t[0]; }
 struct queue { int *items; int data[4]; int top; struct queue *rest; };
 struct flags { unsigned mode : 3; int plain; };
 typedef struct { unsigned low : 4; } nibble;
@@ -70,6 +71,9 @@ PARTS_THAT_CLASH = {
     "arguments": "int f(int (*g)(int, int), int a) { return g(next(&a), next(&a)); }",
     "an index and a value": "void f(int a) { buffer[next(&a)] = next(&a); }",
     "initializers": "int f(int a) { int t[2] = {next(&a), next(&a)}; return t[0]; }",
+    "initializers of the first elements": "int f(int a) { int t[4] = {next(&a), [2] = next(&a)}; return t[0]; }",
+    "a variable whose address is in a list": "int f(int a) { int *t[2] = {&a}; return a + next(t[0]); }",
+    "calls that change a global in a list": "int f(int a) { return listed(a) - listed(a + 1); }",
     "calls through a pointer": "int f(int (*g)(int)) { return g(1) + g(2); }",
     "calls of a function without a body": "int f(int a) { return outside(a) - outside(a); }",
     "a chosen global beside a call without a body": "int f(int a) { return __builtin_choose_expr(1, shared, a) + outside(a); }",
@@ -90,6 +94,7 @@ USED_BIT_FIELDS = {
     "a member access": ("int f(struct flags *p) { return p->mode; }", "mode"),
     "a positional initializer": ("int f(int a) { struct flags x = {a, 1}; return x.plain; }", "mode"),
     "a designated initializer": ("int f(int a) { struct flags t[1] = {{.mode = a}}; return t[0].plain; }", "mode"),
+    "a list with fewer values": ("int f(int a) { struct flags t[2] = {{a}}; return t[0].plain; }", "mode"),
     "an unnamed record": ("int f(int a) { nibble x = {a}; return sizeof x; }", "low"),
 }
 
@@ -130,6 +135,7 @@ DROPPED_VOLATILE = {
     "a struct typedef": "int f(void) { struct queue *q = (struct queue *)&ring; return q->top; }",
     "a tag named like its typedef": "int f(void) { struct twin *t = (struct twin *)&both; return t->top; }",
     "an array": "int f(void) { int *p = (int *)inputs; return *p; }",
+    "a list with fewer values": "int f(void) { int *t[2] = {(int *)&device}; return *t[0]; }",
     "an integer": "int f(void) { int *p = (int *)(uintptr_t)&device; return *p; }",
     "typeof": "int f(void) { __typeof__(device) *q = &device; int *p = (int *)q; return *p; }",
     "another level": "int f(address *a) { cursor *c = (cursor *)a; return **c; }",

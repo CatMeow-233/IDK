@@ -193,3 +193,14 @@ def test_a_file_name_printed_once_holds_for_the_nodes_after_it():
 def test_a_dump_that_is_no_syntax_tree_is_refused(dump):
     with pytest.raises(ClangAstError):
         placed_declarations(dump)
+
+
+def test_children_under_another_key_are_found_or_the_tree_is_refused():
+    place = {"range": {"begin": {"col": 1, "tokLen": 1, "offset": 0, "file": "a.c"}, "end": {}}}
+    values = {"kind": "InitListExpr", "array_filler": [{"kind": "ImplicitValueInitExpr"}, {"kind": "CallExpr"}]}
+    tree = {"kind": "TranslationUnitDecl", "inner": [{"kind": "VarDecl", **place, "inner": [values]}]}
+    ((read,),) = [variable["inner"] for variable in placed_declarations(json.dumps(tree))]
+    assert [child["kind"] for child in read["inner"]] == ["ImplicitValueInitExpr", "CallExpr"]
+    values["body"] = values.pop("array_filler")
+    with pytest.raises(ClangAstError, match="unknown key 'body'"):
+        placed_declarations(json.dumps(tree))
