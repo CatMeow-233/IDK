@@ -29,6 +29,7 @@ from leanc.specs.loader import parse_spec_text, spec_to_yaml
 from leanc.specs.model import Spec
 
 SPEC_UNAPPROVED_PREFIX = "SPEC_UNAPPROVED"
+EDITED_MEANWHILE = "changed while the model was answering: nothing was written and the edit is kept; run the command again"
 MAX_GENERATION_ATTEMPTS = 3
 DRAFT_ORIGIN = "ai-draft"
 DRAFT_NOTE = "UNTRUSTED AI DRAFT: review spec, harness and tests, then run `leanc spec approve`"
@@ -138,12 +139,16 @@ def _accepted_answer(ws: Workspace, provider, request: CodeGenRequest, run_dir: 
         notes += _drop_unchanged_echoes(request.spec, ws, files, request.targets)
         refusal = _refusal(request.spec, ws, files, request.targets)
         if refusal is None:
-            return files, notes + ([f"answer {attempt} was accepted; the earlier ones were refused"] if attempt > 1 else [])
+            return files, notes + ([f"answer {attempt} was accepted; the earlier ones were refused or unreadable"] if attempt > 1 else [])
         if files in refused:
-            break
+            raise GenerationRejected(f"the model repeated a refused answer: {refusal}", refusal.decision)
         refused.append(files)
         request = replace(request, refusal=str(refusal), refused_files=files)
-    raise refusal
+    raise GenerationRejected(f"no usable answer in {MAX_GENERATION_ATTEMPTS} attempts; the last one: {refusal}", refusal.decision)
+
+
+def _contents(ws: Workspace, rels: list[str]) -> dict[str, bytes | None]:
+    return {rel: ws.read_bytes(rel) if ws.exists(rel) else None for rel in rels}
 
 
 def generate_sources(
@@ -168,7 +173,11 @@ def generate_sources(
         spec=spec, spec_yaml=spec_to_yaml(spec), headers=headers, targets=targets, code_rules=code_rules(spec, generation=True)
     )
     run_dir.mkdir(parents=True, exist_ok=True)
+    before = _contents(ws, targets)
     files, notes = _accepted_answer(ws, provider, request, run_dir)
+    edited = [rel for rel, content in _contents(ws, targets).items() if content != before[rel]]
+    if edited:
+        raise GenerationRejected(f"{', '.join(edited)} {EDITED_MEANWHILE}")
     notes.extend(_write_generated(ws, files, run_dir))
     return GenerationRecord(
         provider=provider.info,
