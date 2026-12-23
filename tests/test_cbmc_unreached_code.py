@@ -193,6 +193,16 @@ def test_a_coverage_run_without_an_answer_is_not_determined_and_keeps_the_pass(t
     assert f"{UNREACHED_CODE_LABEL} harness/h.c: not determined (" in _statement(result)
 
 
+def test_a_run_that_stops_while_it_prints_the_paths_has_given_the_list(tmp_path, silent_gcc, monkeypatch):
+    monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
+    goals_only = json.dumps([{"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}])[:-1]
+    result = _with_coverage_action(tmp_path, f"echo '{goals_only}'; {SLOW_RUN}")
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["arr_get"], "lines": []}}}
+    assert "paths" in result.details["argv"] and "coverage" not in result.details["argv"]
+
+
 @pytest.mark.parametrize(
     "coverage, verify_took_s, allowed_s",
     [(True, 1.0, 40.0), (False, 1.0, 10.0), (False, 25.0, 25.0), (False, 60.0, 40.0)],
@@ -202,12 +212,6 @@ def test_the_time_limit_of_the_coverage_run(tmp_path, coverage, verify_took_s, a
     gate = CbmcGate.start(_context(tmp_path, coverage=coverage, timeout_s=40))
     verify_run = SimpleNamespace(proc=SimpleNamespace(duration_s=verify_took_s))
     assert cbmc_gate._coverage_limits(gate, verify_run) == replace(gate.limits, timeout_s=allowed_s)
-
-
-def test_the_run_that_also_prints_the_paths_never_gets_the_full_limit(tmp_path):
-    gate = CbmcGate.start(_context(tmp_path, coverage=True, timeout_s=40))
-    verify_run = SimpleNamespace(proc=SimpleNamespace(duration_s=1.0))
-    assert cbmc_gate._extra_run_limits(gate, verify_run).timeout_s == cbmc_gate.UNREACHED_CODE_MIN_TIMEOUT_S
 
 
 def test_a_coverage_run_that_was_asked_for_names_the_verify_limit_when_it_stops(tmp_path, silent_gcc):

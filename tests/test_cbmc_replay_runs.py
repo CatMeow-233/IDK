@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import struct
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from native_replay_support import BIASED_HEADER, OWN_END, SIMPLE, replay_project, replayed
 
 from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import native_replay, run_cbmc
+from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.native_replay import NO_RESULT, NOT_STARTED, NOT_TAKEN_OVER, STOPPED_BECAUSE
 from leanc.backends.cbmc.replay_inputs import HEADER as RECORD
@@ -96,6 +98,21 @@ def test_the_printed_paths_do_not_cost_the_list_of_unreached_code(
     assert not kept_twice and (ctx.raw_dir / "cbmc-paths.json").stat().st_size <= cut_at_bytes
 
 
+def test_the_run_that_prints_the_paths_never_gets_the_full_time_limit(tmp_path, monkeypatch):
+    asked = {}
+
+    def without_an_answer(self, mode, selected=(), limits=None):
+        asked[mode] = limits.timeout_s
+        return SimpleNamespace(output=SimpleNamespace(goals=None)), ToolProblem(Outcome.TIMEOUT, "stopped")
+
+    monkeypatch.setattr(CbmcGate, "execute_checked", without_an_answer)
+    monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
+    gate = CbmcGate.start(replay_project(tmp_path, SIMPLE, coverage=True, timeout_s=40))
+    verify_run = SimpleNamespace(proc=SimpleNamespace(duration_s=1.0))
+    _, problem = cbmc_gate._covering_run(gate, verify_run, gate.limits)
+    assert asked == {"paths": cbmc_gate.UNREACHED_CODE_MIN_TIMEOUT_S, "coverage": 40.0} and problem is not None
+
+
 def test_a_path_that_only_the_probe_run_gives_is_replayed(tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: "no covering paths")
     result = passed(run_cbmc(replay_project(tmp_path, ONE_VALUE)))
@@ -115,6 +132,7 @@ def test_an_exit_before_the_end_of_main_is_not_completed(tmp_path, needs_toolcha
     assert NO_RESULT in replayed(result)["not_completed"] and finished(result) == 0
 
 
+TIME_TO_FILL_THE_MEMORY_S = 60.0
 MORE_THAN_THE_MEMORY_LIMIT = """int main(void)
 {
     size_t size = nondet_size_t();
@@ -128,7 +146,9 @@ MORE_THAN_THE_MEMORY_LIMIT = """int main(void)
 """
 
 
-def test_a_run_ends_at_the_memory_limit(tmp_path, needs_toolchain):
+def test_a_run_ends_at_the_memory_limit(tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_replay, "RUN_LIMIT_S", TIME_TO_FILL_THE_MEMORY_S)
+    monkeypatch.setattr(native_replay, "BUDGET_S", 2 * TIME_TO_FILL_THE_MEMORY_S)
     ctx = replay_project(tmp_path, MORE_THAN_THE_MEMORY_LIMIT)
     assert ctx.spec.tests.memory_mb <= 1024
     stopped = replayed(passed(run_cbmc(ctx)))["not_completed"]

@@ -169,7 +169,7 @@ Lean C 把所有產物分成三類：
   文字依行標記略過（harness 自己寫的行標記由專案文字比較拒絕）；
   某些運算式在 `typeof` 下的型別也未偵測：兩個比 `int` 窄的同型別運算元的 `c ? a : b` 與 `a ?: b`（CBMC 不做整數提升）、比較與邏輯運算（CBMC 給 `_Bool`；語料 `gaps/c2_typeof_comparison`）、`(x, array)`、
   選中陣列的 `__builtin_choose_expr`；以 `sizeof` 寫出它們的大小時，由大小常數的核對拒絕（語料 `gaps/c1_conditional_type`）。受保護標頭檔或 harness 中被執行到的
-  `__builtin_unreachable()` 同樣未偵測：CBMC 5.95.1 越過它繼續執行而不檢查（語料 `gaps/u1_unreachable_header`）；
+  `__builtin_unreachable()` 同樣沒有規則偵測：CBMC 5.95.1 越過它繼續執行而不檢查，只有原生重放的輸入執行到它時才會拒絕（語料 `gaps/u1_unreachable_header`）；
   harness 自己給編譯器內建函式寫的函式本體也未偵測，CBMC 忽略它（語料 `gaps/u2_builtin_body_harness`）。
 * **格式不同的型別字詞**：CBMC 5.95.1 以不同於 gcc 與 clang 的大小、對齊或精度處理 `__bf16`、`_Float32x`、`_Float64x`、`__float80`、
   `_Float128x`、`_Decimal32/64/128` 與 `_Complex`（含 `__complex__`、`__complex`）；`inductive` 關卡在每個可編輯單元與 harness 的
