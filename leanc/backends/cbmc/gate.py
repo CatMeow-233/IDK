@@ -26,6 +26,7 @@ from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import shadowed_definition_problem, shared_definition_problem, unit_symbol_tables
 from leanc.backends.cbmc.implicit_int import check_implicit_int
+from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay
 from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.program_inputs import approved_harness_problem, cprover_declaration_problem, prepare_inputs
 from leanc.backends.cbmc.properties import (
@@ -37,12 +38,13 @@ from leanc.backends.cbmc.record_layouts import check_record_layouts
 from leanc.backends.cbmc.static_state import editable_static_objects
 from leanc.backends.cbmc.vacuity_stage import check_vacuity, vacuity_run_wanted
 from leanc.foundation.models import Diagnostic, Location, StageResult
-from leanc.foundation.runner import Limits
+from leanc.foundation.runner import MIB, Limits
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
 VERDICT_EXIT_CODES = (0, 10)
 UNREACHED_CODE_MIN_TIMEOUT_S = 10.0
+MAX_PATHS_BYTES = 16 * MIB
 
 CBMC_NOT_FOUND = (
     "cbmc executable not found (install CBMC, e.g. `apt-get install cbmc`, or set LEANC_CBMC); "
@@ -125,11 +127,25 @@ def _target_without_body(gate: CbmcGate, tally: PropertyTally) -> StageResult:
     )
 
 
-def _coverage_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
-    if gate.ctx.spec.verification.coverage:
-        return gate.limits
+def _extra_run_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
     cap_s = max(UNREACHED_CODE_MIN_TIMEOUT_S, verify_run.proc.duration_s)
     return replace(gate.limits, timeout_s=min(gate.limits.timeout_s, cap_s))
+
+
+def _coverage_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
+    return gate.limits if gate.ctx.spec.verification.coverage else _extra_run_limits(gate, verify_run)
+
+
+def _covering_run(gate: CbmcGate, verify_run: CbmcRun, limits: Limits) -> tuple[CbmcRun, ToolProblem | None]:
+    if reason_not_to_replay(gate.ctx) is None:
+        paths_limits = replace(_extra_run_limits(gate, verify_run), max_output_bytes=MAX_PATHS_BYTES)
+        run, problem = gate.execute_checked("paths", limits=paths_limits)
+        if problem is None:
+            return run, None
+        gate.note(f"covering paths for the native replay (non-blocking): {problem.summary}")
+        if run.output.goals is not None:
+            return run, None
+    return gate.execute_checked("coverage", limits=limits)
 
 
 def _undetermined_coverage(run: CbmcRun, problem: ToolProblem | None, coverage: dict[str, dict]) -> str:
@@ -143,11 +159,11 @@ def _undetermined_coverage(run: CbmcRun, problem: ToolProblem | None, coverage: 
 def _record_unreached_code(gate: CbmcGate, verify_run: CbmcRun) -> None:
     editable = list(gate.ctx.spec.sources.editable)
     limits = _coverage_limits(gate, verify_run)
-    run, problem = gate.execute_checked("coverage", limits=limits)
+    run, problem = _covering_run(gate, verify_run, limits)
     goals = run.output.goals or []
     coverage = coverage_by_file(goals, editable)
     undetermined = _undetermined_coverage(run, problem, coverage)
-    if run.proc.timed_out and limits != gate.limits:
+    if problem is not None and run.proc.timed_out and limits != gate.limits:
         undetermined = COVERAGE_RUN_CAPPED.format(limit_s=limits.timeout_s)
     if undetermined:
         gate.details["unreached_code"] = {"not_determined": undetermined}
@@ -289,4 +305,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
     _record_unreached_code(gate, verify_run)
+    disagreement = native_disagreement(gate)
+    if disagreement is not None:
+        gate.diagnostics.append(disagreement)
+        return gate.finish(Outcome.INCONCLUSIVE, f"CBMC verdict inconclusive: {disagreement.message}")
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))

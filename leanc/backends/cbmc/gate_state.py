@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
-from leanc.backends.cbmc.argv import Mode, compile_translation
+from leanc.backends.cbmc.argv import COVER_MODES, Mode, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
     UNDECLARED_CONSEQUENCE,
@@ -95,6 +95,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "editable_assumptions": None,
         "static_state": [],
         "unreached_code": None,
+        "native_replay": None,
         "assigned_conditions": [],
         "cbmc_warnings": [],
         "notes": [],
@@ -114,6 +115,7 @@ class CbmcGate:
     failures: list[FailureReport] = field(default_factory=list)
     platform: str | None = None
     inputs: ProgramInputs | None = None
+    runs: dict[Mode, CbmcRun] = field(default_factory=dict)
     bodiless_functions: list[str] = field(default_factory=list)
     undeclared_functions: list[str] = field(default_factory=list)
     implicit_int: list[ImplicitInt] = field(default_factory=list)
@@ -172,6 +174,7 @@ class CbmcGate:
             unmeasured_release=unmeasured,
             unreached_code=self.details["unreached_code"],
             own_models=self.details["library_models"]["own"],
+            native_replay=self.details["native_replay"],
         )
         return StageResult(
             stage=STAGE,
@@ -238,6 +241,7 @@ class CbmcGate:
             raise ValueError("the CBMC translation units were not prepared")
         run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode), selected)
         self.invocations.append(run.invocation)
+        self.runs[mode] = run
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref
         if not self.details.get("cbmc_version"):
@@ -249,7 +253,7 @@ class CbmcGate:
         self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None
     ) -> tuple[CbmcRun, ToolProblem | None]:
         run = self.execute(mode, selected, limits)
-        return run, tool_problem(run, limits or self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
+        return run, tool_problem(run, limits or self.limits, self.ctx, expect="goals" if mode in COVER_MODES else "result")
 
     def read_texts(self, inputs: ProgramInputs) -> None:
         texts = [Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed]

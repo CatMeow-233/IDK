@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import re
+import struct
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import Any
+
+from leanc.backends.counterexample.json_fields import as_dict, as_list
+from leanc.backends.counterexample.locations import is_cprover_pseudo_file, location_from_cbmc
+
+__all__ = ["ALLOCATION_ID", "InputKind", "InputSites", "Place", "ReplayInputs", "memory_image", "replay_inputs"]
+
+ALLOCATION_ID = 0
+POINTER_BITS = 64
+BITS_PER_BYTE = 8
+HEADER = "<IIQ"
+UNKNOWN_BIT = "?"
+NO_IMAGE = "!"
+DIGITS_RE = re.compile("[01]+")
+FLOAT_WIDTHS = (32, 64)
+BOOL_TYPE = "_Bool"
+NULL_RE = re.compile(r"NULL|\(\(.*\)NULL\)")
+RETURNED_RE = re.compile(r"return_value_(?P<function>\w+)(?:\$[0-9]+)?")
+NEW_OBJECT_RE = re.compile(r"dynamic_object(?:\$[0-9]+)?")
+FILLED_ALLOCATOR = "malloc"
+REQUESTED_SIZE = "malloc_size"
+CLEARED_ALLOCATOR = "calloc"
+ALLOCATORS = frozenset({FILLED_ALLOCATOR, CLEARED_ALLOCATOR, "realloc"})
+RETURN_VALUE = "goto_symex$$return_value$${function}"
+MODEL_INPUT_PREFIX = "return_value___VERIFIER_nondet_"
+MEMORY_MODELS = frozenset(
+    f"<builtin-library-{name}>" for name in (*ALLOCATORS, "free", "__CPROVER_deallocate", "leanc_allocation_may_fail")
+)
+
+
+@dataclass(frozen=True)
+class Place:
+    file: str
+    line: int
+    name: str
+
+
+@dataclass(frozen=True)
+class InputSites:
+    functions: Mapping[str, int]
+    variables: Mapping[Place, int | None]
+    assigned: Mapping[Place, str]
+    in_order: bool = True
+
+
+class InputKind(IntEnum):
+    BYTES = 0
+    UNKNOWN = 1
+    NULL_POINTER = 2
+
+
+@dataclass(frozen=True)
+class ReplayInputs:
+    data: bytes
+    exact: bool
+
+
+def _bits(value: Any) -> Iterator[str]:
+    described = as_dict(value)
+    name, digits = described.get("name"), str(described.get("binary"))
+    if name == "struct":
+        for member in as_list(described.get("members")):
+            yield from _bits(as_dict(member).get("value"))
+    elif name == "array":
+        for position, element in enumerate(as_list(described.get("elements"))):
+            yield from _bits(as_dict(element).get("value")) if as_dict(element).get("index") == position else NO_IMAGE
+    elif name in ("pointer", "unknown"):
+        yield ("0" if NULL_RE.fullmatch(str(described.get("data"))) else UNKNOWN_BIT) * POINTER_BITS
+    elif not DIGITS_RE.fullmatch(digits) or name not in ("integer", "float"):
+        yield NO_IMAGE
+    elif name == "float" and len(digits) not in FLOAT_WIDTHS:
+        yield UNKNOWN_BIT * len(digits)
+    else:
+        is_true = str(described.get("type")).endswith(BOOL_TYPE) and "1" in digits
+        yield "1".rjust(len(digits), "0") if is_true else digits
+
+
+def memory_image(value: Any) -> tuple[bytes, bool] | None:
+    bits = "".join(reversed(list(_bits(value))))
+    if NO_IMAGE in bits or len(bits) % BITS_PER_BYTE:
+        return None
+    content = int(bits.replace(UNKNOWN_BIT, "0") or "0", 2).to_bytes(len(bits) // BITS_PER_BYTE, "little")
+    return content, UNKNOWN_BIT not in bits
+
+
+@dataclass
+class _Allocation:
+    function: str
+    size: int = 0
+    content: Any = None
+    failed: bool = False
+
+
+@dataclass
+class _Reader:
+    sites: InputSites
+    exact: bool
+    data: bytearray = field(default_factory=bytearray)
+    allocation: _Allocation | None = None
+
+    def put(self, identifier: int, kind: InputKind, content: bytes = b"") -> None:
+        self.data += struct.pack(HEADER, identifier, kind, len(content)) + content
+
+    def put_value(self, identifier: int, value: Any, size: int | None = None) -> None:
+        image = memory_image(value)
+        if image is None or size not in (None, len(image[0])):
+            self.exact = False
+            self.put(identifier, InputKind.UNKNOWN)
+            return
+        content, exact = image
+        self.exact = self.exact and exact
+        self.put(identifier, InputKind.BYTES, content)
+
+    def step(self, step: dict) -> None:
+        kind = step.get("stepType")
+        if kind == "function-call":
+            self.called(step)
+        elif kind == "function-return":
+            self.returned(step)
+        elif kind == "assignment":
+            self.assigned(step, str(step.get("lhs")))
+
+    def called(self, step: dict) -> None:
+        name = as_dict(step.get("function")).get("displayName")
+        location = location_from_cbmc(step.get("sourceLocation"))
+        in_project = location is not None and bool(location.file) and not is_cprover_pseudo_file(location.file)
+        if self.allocation is None and name in ALLOCATORS and in_project:
+            self.allocation = _Allocation(name)
+
+    def returned(self, step: dict) -> None:
+        allocation = self.allocation
+        if allocation is None or as_dict(step.get("function")).get("displayName") != allocation.function:
+            return
+        self.allocation = None
+        if allocation.failed:
+            self.put(ALLOCATION_ID, InputKind.NULL_POINTER)
+        elif allocation.function == FILLED_ALLOCATOR:
+            self.put_value(ALLOCATION_ID, allocation.content, allocation.size)
+        else:
+            self.exact = self.exact and allocation.function == CLEARED_ALLOCATOR
+            self.put(ALLOCATION_ID, InputKind.UNKNOWN)
+
+    def assigned(self, step: dict, target: str) -> None:
+        value = as_dict(step.get("value"))
+        location = location_from_cbmc(step.get("sourceLocation"))
+        if target.startswith(MODEL_INPUT_PREFIX) and location is not None and is_cprover_pseudo_file(location.file):
+            self.exact = self.exact and location.file in MEMORY_MODELS
+            return
+        if self.allocation is not None:
+            if target == REQUESTED_SIZE:
+                image = memory_image(value)
+                self.allocation.size = int.from_bytes(image[0], "little") if image else 0
+            elif NEW_OBJECT_RE.fullmatch(target):
+                self.allocation.content = value
+            elif target == RETURN_VALUE.format(function=self.allocation.function):
+                self.allocation.failed = bool(NULL_RE.fullmatch(str(value.get("data"))))
+            return
+        if step.get("hidden") or location is None or location.file is None or location.line is None:
+            return
+        self.harness_value(Place(location.file, location.line, target), value)
+
+    def harness_value(self, place: Place, value: dict) -> None:
+        returned = RETURNED_RE.fullmatch(place.name)
+        function = self.sites.assigned.get(place) if returned is None else returned["function"]
+        if function in self.sites.functions:
+            self.put_value(self.sites.functions[function], value)
+        elif place in self.sites.variables:
+            identifier = self.sites.variables[place]
+            if identifier is None:
+                self.exact = False
+            else:
+                self.put_value(identifier, value)
+
+
+def replay_inputs(trace: Sequence[dict], sites: InputSites) -> ReplayInputs:
+    reader = _Reader(sites, exact=sites.in_order)
+    for step in trace:
+        reader.step(step)
+    return ReplayInputs(bytes(reader.data), reader.exact)

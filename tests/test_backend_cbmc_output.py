@@ -191,6 +191,13 @@ def test_interpret_output_fields():
     assert syn.results is None and "PARSING ERROR" in syn.error_texts()
 
 
+def test_a_cut_test_suite_keeps_the_goals_and_the_complete_paths():
+    whole = json.dumps([{"goals": [{"goal": "f.coverage.1"}]}, {"tests": [{"trace": [1]}, {"trace": [2]}, {"trace": [3]}]}], indent=2)
+    cut = interpret_output(whole[: whole.index("3")])
+    assert cut.goals == [{"goal": "f.coverage.1"}] and cut.tests == [{"trace": [1]}, {"trace": [2]}]
+    assert cut.parse_error is not None and interpret_output(whole[: whole.index("1")]).goals is None
+
+
 def test_coverage_by_file_on_captured_goals():
     out = interpret_output((FIX / "json" / "count_zeros_dead_code.coverage.json").read_text())
     assert out.goals

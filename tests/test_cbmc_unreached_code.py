@@ -193,6 +193,16 @@ def test_a_coverage_run_without_an_answer_is_not_determined_and_keeps_the_pass(t
     assert f"{UNREACHED_CODE_LABEL} harness/h.c: not determined (" in _statement(result)
 
 
+def test_a_run_that_stops_while_it_prints_the_paths_has_given_the_list(tmp_path, silent_gcc, monkeypatch):
+    monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
+    goals_only = json.dumps([{"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}])[:-1]
+    result = _with_coverage_action(tmp_path, f"echo '{goals_only}'; {SLOW_RUN}")
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["arr_get"], "lines": []}}}
+    assert "paths" in result.details["argv"] and "coverage" not in result.details["argv"]
+
+
 @pytest.mark.parametrize(
     "coverage, verify_took_s, allowed_s",
     [(True, 1.0, 40.0), (False, 1.0, 10.0), (False, 25.0, 25.0), (False, 60.0, 40.0)],
