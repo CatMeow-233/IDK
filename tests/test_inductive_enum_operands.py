@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
@@ -16,6 +18,7 @@ from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.preprocess import NO_CONVERTED_TEXT
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
@@ -95,6 +98,20 @@ def test_a_harness_whose_enum_operands_cannot_be_converted_is_an_error(tmp_path)
     declaration = "__typeof__((enum tally_mode)0 - 1) wide = 0;"
     result = _gate(_context(tmp_path, NEVER_IN_C, _harness_with("assert(wide - 1 < 0 || c <= n);", declaration)))
     assert result.outcome is Outcome.ERROR and SIGN_STILL_READ in result.summary
+
+
+def test_a_conversion_of_the_harness_that_times_out_is_a_timeout(tmp_path):
+    ctx = _context(tmp_path, NEVER_IN_C, _harness_with("assert(mode <= TALLY_ON);"))
+    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    run = ctx.run
+
+    def stalled(argv: list[str], **how: Any) -> ProcResult:
+        proc = run(argv, **how)
+        return replace(proc, timed_out=True, exit_code=None) if "-ast-dump=json" in argv else proc
+
+    ctx.run = stalled
+    result = run_inductive(ctx)
+    assert result.outcome is Outcome.TIMEOUT and f"clang tree of {INDUCTIVE_HARNESS}" in result.summary, result.summary
 
 
 def test_an_editable_unit_the_cbmc_gate_did_not_convert_is_an_error(tmp_path):

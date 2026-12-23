@@ -5,10 +5,12 @@ import re
 from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from itertools import accumulate
+from itertools import accumulate, zip_longest
 from typing import Any
 
-__all__ = ["EnumOperandError", "EnumRewrite", "clang_view", "enum_rewrite", "may_read_enums_differently", "same_code"]
+__all__ = [
+    "FILE_SCOPE", "EnumOperandError", "EnumRewrite", "clang_view", "differing_function", "enum_rewrite", "may_read_enums_differently",
+]
 
 ENUM_DECL = "EnumDecl"
 ENUM_CONSTANT_DECL = "EnumConstantDecl"
@@ -34,9 +36,10 @@ UNSIGNED_NAMES = {8: "unsigned char", 16: "unsigned short", INT_BITS: "unsigned 
 SIGNED_ENUMERATOR = "leanc_signed_enum"
 PLAIN_TYPE_SPECIFIER = "typeof "
 SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
-FILE_NAME_LINES = ("; ModuleID", "source_filename")
+FILE_SCOPE = ""
 
 _WORD_RE = re.compile(r"\benum\b")
+_FUNCTION_START_RE = re.compile(r"define [^@]*@\"?([\w$.]+)")
 _ANY_WORD_RE = re.compile(r"[\w$]+")
 _CONSTANTS_ONLY_RE = re.compile(r"\benum\b(?:\s+[A-Za-z_]\w*)?\s*\{(?P<body>(?:(?!\benum\b)[^{};\"'])*)\}\s*;")
 _SMALL_ENUMERATOR_RE = re.compile(
@@ -149,13 +152,18 @@ def may_read_enums_differently(text: str) -> bool:
     return _WORD_RE.search(_CONSTANTS_ONLY_RE.sub(_blanked_if_every_constant_is_int, unmarked)) is not None
 
 
-def same_code(left: str, right: str, *, whatever_the_sign: bool = False) -> bool:
-    return _code_lines(left, whatever_the_sign) == _code_lines(right, whatever_the_sign)
-
-
-def _code_lines(module: str, whatever_the_sign: bool) -> list[str]:
-    lines = [line for line in module.split("\n") if not line.startswith(FILE_NAME_LINES)]
-    return [SIGN_ONLY_WORDS_RE.sub("", line) for line in lines] if whatever_the_sign else lines
+def differing_function(left: str, right: str, *, whatever_the_sign: bool = False) -> str | None:
+    if whatever_the_sign:
+        left, right = (SIGN_ONLY_WORDS_RE.sub("", module) for module in (left, right))
+    function = FILE_SCOPE
+    for mine, other in zip_longest(left.split("\n"), right.split("\n")):
+        started = _FUNCTION_START_RE.match(mine or "")
+        function = started[1] if started else function
+        if mine != other:
+            return function
+        if mine == "}":
+            function = FILE_SCOPE
+    return None
 
 
 def _children(node: dict) -> list[dict]:
