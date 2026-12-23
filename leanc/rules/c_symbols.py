@@ -49,16 +49,19 @@ __all__ = [
 ]
 
 
+SYSTEM_FILE = "a system header, or a file entered through /proc or /dev, that"
+
+
 class LibraryReason(Enum):
     C_LIBRARY = "a C library name"
     ISO_C = f"an ISO {ISO_C_LIBRARY_REVISION} library name"
     CBMC_MODEL = f"CBMC {CBMC_LIBRARY_MODELS_VERSION} has a library model for it"
     CBMC_MODEL_HELPER = f"CBMC {CBMC_LIBRARY_MODELS_VERSION}'s library models define and call it internally"
-    HARNESS_SYSTEM_HEADER = "a system header the verification harness includes declares it"
-    INDUCTIVE_HARNESS_SYSTEM_HEADER = "a system header the inductive harness includes declares it"
-    DRIVER_SYSTEM_HEADER = "a system header the test driver includes declares it"
-    UNIT_SYSTEM_HEADER = "a system header {unit} includes declares it ({file})"
-    UNIT_CBMC_SYSTEM_HEADER = "a system header an editable file includes declares it in CBMC's gnu-mode preprocessing"
+    HARNESS_SYSTEM_HEADER = f"{SYSTEM_FILE} the verification harness includes declares it"
+    INDUCTIVE_HARNESS_SYSTEM_HEADER = f"{SYSTEM_FILE} the inductive harness includes declares it"
+    DRIVER_SYSTEM_HEADER = f"{SYSTEM_FILE} the test driver includes declares it"
+    UNIT_SYSTEM_HEADER = f"{SYSTEM_FILE} {{unit}} includes declares it ({{file}})"
+    UNIT_CBMC_SYSTEM_HEADER = f"{SYSTEM_FILE} an editable file includes declares it in CBMC's gnu-mode preprocessing"
     CLANG_BUILTIN = "clang knows it as a C library built-in"
     CLANG_GNU_BUILTIN = "clang knows it as a C library built-in in gnu mode, whatever compile.flags say"
     GLIBC = (
