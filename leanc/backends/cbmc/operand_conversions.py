@@ -7,6 +7,7 @@ from pathlib import Path
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESSOR_STANDARDS, STANDARD_FLAG_PREFIX
 from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
+from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS
 from leanc.backends.clang import sandbox_visible_path
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
@@ -14,8 +15,9 @@ from leanc.foundation.status import Outcome
 from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
 from leanc.rules.c_text import LITERAL_RE, without_directives
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
-from leanc.rules.enum_operands import clang_view, enum_rewrite, may_read_enums_differently, same_code
+from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
+from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
 __all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "may_compute_differently", "operands_converted"]
@@ -36,13 +38,11 @@ GCC_TEXT_FLAGS = (
 )
 QUIET_FLAGS = ("-Wno-everything", "-fno-color-diagnostics", "-fno-caret-diagnostics")
 TREE_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
-CODE_FLAGS = (
-    "-O1", "-Xclang", "-disable-llvm-passes", "-fno-strict-aliasing", "-femit-all-decls", "-fdiscard-value-names",
-    "-S", "-emit-llvm", "-o", "-",
-)
-AS_WRITTEN = "as_written.c"
-CONVERTED = "converted.c"
-WITH_SIGNED_ENUMS = "signed_enums.c"
+CODE_FLAGS = ("-femit-all-decls", *WHOLE_CODE_FLAGS)
+UNIT_FILE = "unit.c"
+AS_WRITTEN = "as written"
+CONVERTED = "converted"
+WITH_SIGNED_ENUMS = "with signed enums"
 NO_OPERAND_AGREEMENT = (
     "CBMC gives enum operands and the values of bit-fields other types than clang and sets some unions otherwise, and Lean C could "
     "not show that CBMC computes with those of this unit as the build does"
@@ -69,29 +69,32 @@ class _Unit:
     directory: Path
     run: ClangRunner
 
-    def problem(self, why: str, outcome: Outcome = Outcome.ERROR) -> ToolProblem:
-        summary = f"{self.source}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
-        diagnostic = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=Location(file=self.source))
-        return ToolProblem(outcome, summary, [diagnostic])
+    def problem(self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE) -> ToolProblem:
+        place = f"{self.source} in {function}()" if function else self.source
+        summary = f"{place}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
+        location = Location(file=self.source, function=function or None)
+        return ToolProblem(outcome, summary, [Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)])
 
-    def output(self, name: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
-        path = self.directory / name
+    def output(self, version: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
+        path = self.directory / UNIT_FILE
         path.write_text(text, encoding="utf-8")
         mode = compile_translation(self.ctx.spec).standard_mode
         standard = STANDARD_FLAG_PREFIX + CBMC_PREPROCESSOR_STANDARDS[mode.flag if mode else CBMC_DEFAULT_MODE]
         type_options = [
-            entry for entry in self.ctx.spec.compile.flags if entry.startswith(TYPE_OPTION_PREFIXES) and entry != SIGNED_OVERFLOW_TRAP
+            entry
+            for entry in without_tool_output(self.ctx.spec.compile.flags)
+            if entry.startswith(TYPE_OPTION_PREFIXES) and entry != SIGNED_OVERFLOW_TRAP
         ]
         argv = [
             str(self.ctx.tools.clang), standard, *type_options, *GCC_TEXT_FLAGS, *QUIET_FLAGS, *flags, sandbox_visible_path(path),
         ]
         limits = replace(self.limits, max_output_bytes=MAX_DUMP_BYTES)
-        what = f"clang {'tree' if flags is TREE_FLAGS else 'code'} of {self.source} ({name})"
+        what = f"clang {'tree' if flags is TREE_FLAGS else 'code'} of {self.source} ({version})"
         proc = self.run(what, argv, limits)
         failed = auxiliary_run_problem(what, proc, limits)
         if failed is None:
             return proc.stdout
-        refused_conversion = name == CONVERTED and failed.outcome is Outcome.ERROR
+        refused_conversion = version == CONVERTED and failed.outcome is Outcome.ERROR
         return self.problem(f"{NOT_CONVERTIBLE_IN_PLACE}: {failed.summary}" if refused_conversion else failed.summary, failed.outcome)
 
     def converted(self, text: str) -> str | ToolProblem:
@@ -113,10 +116,12 @@ class _Unit:
         for module in (code, converted, signed):
             if isinstance(module, ToolProblem):
                 return module
-        if not same_code(code, converted):
-            return self.problem(MEANING_CHANGED)
-        if not same_code(converted, signed, whatever_the_sign=True):
-            return self.problem(SIGN_STILL_READ)
+        changed = differing_function(code, converted)
+        if changed is not None:
+            return self.problem(MEANING_CHANGED, function=changed)
+        still_read = differing_function(converted, signed, whatever_the_sign=True)
+        if still_read is not None:
+            return self.problem(SIGN_STILL_READ, function=still_read)
         return rewrite.converted(text)
 
 

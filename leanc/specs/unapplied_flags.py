@@ -119,6 +119,7 @@ _MACROS_ONLY_RE = _any_of(
     TOOL_OUTPUT,
     LINKING,
 )
+_TOOL_OUTPUT_RE = _any_of(TOOL_OUTPUT)
 _FRONT_END_OUTPUT_RE = _any_of(INSTRUCTION_SETS, FRONT_END_SEMANTICS, INCLUDE_SEARCH_AND_UNDEFINITION)
 
 
@@ -128,6 +129,10 @@ def flag_effect(flag: str) -> FlagEffect:
     if _FRONT_END_OUTPUT_RE.fullmatch(flag):
         return FlagEffect.FRONT_END_OUTPUT
     return FlagEffect.UNKNOWN
+
+
+def without_tool_output(flags: Iterable[str]) -> list[str]:
+    return [flag for flag in flags if _TOOL_OUTPUT_RE.fullmatch(flag) is None]
 
 
 def flags_with_effect(flags: Iterable[str], effect: FlagEffect) -> tuple[str, ...]:

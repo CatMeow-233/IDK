@@ -167,9 +167,8 @@ def _clang_view(ctx: BackendContext, limits: Limits, unit: _Unit, run: ClangRun)
 
 
 def _project_text(ctx: BackendContext, limits: Limits, view: ClangView, run: ClangRun) -> Agreement | TextProblem:
-    if isinstance(view.text, ToolProblem):
-        return uncompared_text(view.unit.source, view.text.summary)
-    return project_text_agreement(ctx, limits, view.unit, view.text, run)
+    compared = view.text if isinstance(view.text, ToolProblem) else project_text_agreement(ctx, limits, view.unit, view.text, run)
+    return uncompared_text(view.unit.source, compared.summary) if isinstance(compared, ToolProblem) else compared
 
 
 def _divergence_problem(role: str, source: str, divergence: Divergence) -> ToolProblem:

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import subprocess
 import time
+from dataclasses import replace
 
 import pytest
 from enum_operand_support import (
     ENUM_DECLARATIONS,
     INTEGER_DECLARATIONS,
+    SOURCE,
     TOOL_TIMEOUT_S,
     Form,
     checked_program,
@@ -20,12 +22,15 @@ from enum_operand_support import (
 from leanc.backends.cbmc import operand_conversions as conversions_module
 from leanc.backends.cbmc.operand_conversions import (
     OPERAND_RULE_ID,
+    MAX_DUMP_BYTES,
     MEANING_CHANGED,
     NOT_CONVERTIBLE_IN_PLACE,
     SHORT_ENUMS_PROBLEM,
     SIGN_STILL_READ,
+    operands_converted,
 )
-from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.enum_operands import DEFINED_IN_AN_EXPRESSION, EnumRewrite, may_read_enums_differently
 
@@ -210,6 +215,35 @@ def test_the_type_flags_and_the_preprocessing_standard_reach_clang(tmp_path):
         assert {"-std=gnu11", "-funsigned-char"} <= set(argv) and not {"-Wall", "-ftrapv"} & set(argv)
 
 
+@pytest.mark.parametrize("flag", ["-fstack-usage", "-fembed-bitcode", "-fembed-bitcode=marker"])
+def test_an_option_that_only_adds_output_does_not_change_the_compared_code(tmp_path, flag):
+    result, _ = converted(enum_context(tmp_path, (flag,)), "enum u { A, B };\nint f(enum u a) { return a - 1 > 0; }\n")
+    assert isinstance(result, str), result.summary
+
+
+@pytest.mark.parametrize("failing_run", range(4), ids=["tree", "as written", "converted", "with signed enums"])
+@pytest.mark.parametrize(
+    "change, outcome, shown",
+    [
+        ({"timed_out": True, "exit_code": None}, Outcome.TIMEOUT, "timed out after"),
+        ({"output_truncated": True}, Outcome.ERROR, "was truncated"),
+        ({"exit_code": 1}, Outcome.ERROR, "failed with exit code 1"),
+    ],
+)
+def test_a_clang_run_without_a_result_is_named_with_its_outcome(tmp_path, failing_run, change, outcome, shown):
+    ctx, limits = enum_context(tmp_path), []
+
+    def run(what: str, argv: list[str], given: Limits) -> ProcResult:
+        limits.append(given)
+        proc = ctx.run(argv, limits=given)
+        return replace(proc, **change) if len(limits) == failing_run + 1 else proc
+
+    text = "enum u { A, B };\nint f(enum u a) { return a - 1 > 0; }\n"
+    problem = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", run)
+    assert isinstance(problem, ToolProblem) and problem.outcome is outcome and shown in problem.summary, problem
+    assert {given.max_output_bytes for given in limits} == {MAX_DUMP_BYTES}
+
+
 def test_the_system_headers_gcc_preprocessed_are_read(tmp_path):
     source = "#define _GNU_SOURCE\n#include <math.h>\n#include <stdlib.h>\n#include <wchar.h>\nenum u { A, B };\nint f(enum u a) { return a - 1 > 0; }\n"
     preprocessed = subprocess.run(["gcc", "-std=gnu11", "-E", "-"], input=source, capture_output=True, text=True, timeout=TOOL_TIMEOUT_S, check=True)
@@ -220,7 +254,8 @@ def test_the_system_headers_gcc_preprocessed_are_read(tmp_path):
 
 @pytest.mark.parametrize("function", RESIDUAL_SIGN_READS.values(), ids=RESIDUAL_SIGN_READS.keys())
 def test_code_that_still_reads_the_sign_of_an_enum_type_is_an_error(tmp_path, function):
-    assert SIGN_STILL_READ in _problem(tmp_path, f"enum u {{ A, B }};\n{function}\n")
+    summary = _problem(tmp_path, f"enum u {{ A, B }};\nint other(int a) {{ return a; }}\n{function}\n")
+    assert SIGN_STILL_READ in summary and summary.startswith(f"{SOURCE} in f(): ")
 
 
 @pytest.mark.parametrize("definition", DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER)
