@@ -142,7 +142,7 @@ Lean C 把所有產物分成三類：
   `#pragma CPROVER` 行（前處理器會把 `_Pragma` 運算子寫成這種行）同樣是 `ERROR`：受保護標頭檔中的 `#pragma CPROVER check push` 加
   `check disable "bounds"` 會讓 CBMC 對包含它的單元其餘部分關閉該檢查，而完整性關卡的 pragma 規則只讀可編輯程式碼。
 * **兩個前端讀法不同的字**：harness 與受保護標頭檔中的 `_Generic`、`__builtin_types_compatible_p`、`__builtin_classify_type`、`__auto_type`、
-  `__builtin_constant_p`、`__builtin_object_size`、`mode` 等 CBMC 忽略的屬性、clang 丟棄而 CBMC 保留為名稱的字、`__PRETTY_FUNCTION__`、屬性中圓括號
+  `__builtin_constant_p`、`__builtin_object_size`、CBMC 自己計算而忽略其函式本體的 `__popcnt` 與 `__lzcnt` 系列名稱、`mode` 等 CBMC 忽略的屬性、clang 丟棄而 CBMC 保留為名稱的字、`__PRETTY_FUNCTION__`、屬性中圓括號
   不成對的常值，以及延伸到 `#pragma` 行的屬性，`cbmc` 關卡在 verify 文字的專案行中
   尋找（`INCONCLUSIVE`），`inductive` 關卡在 harness 的文字中尋找（`ERROR`）；可編輯程式碼中則是完整性關卡的 `TOOL_DIVERGENCE`。系統標頭檔的
   文字依行標記略過（harness 自己寫的行標記由專案文字比較拒絕）；

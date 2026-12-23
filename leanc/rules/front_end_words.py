@@ -28,6 +28,7 @@ from leanc.rules.findings import Finding
 from leanc.rules.preprocessor import SYSTEM_HEADER_FLAG, Origin, flagged_linemarker, linemarker, origin_lines
 
 __all__ = [
+    "CBMC_COMPUTED_FUNCTIONS",
     "CLANG_DROPPED_WORDS",
     "DEDUCED_TYPE_WORD",
     "DIVERGENT_TYPE_WORDS",
@@ -72,6 +73,7 @@ DIVERGENT_TYPE_WORDS = frozenset(
 )
 TYPE_SELECTION_WORDS = frozenset({"_Generic", "__builtin_classify_type", "__builtin_types_compatible_p"})
 FOLDING_BUILTINS = frozenset({"__builtin_constant_p", "__builtin_object_size"})
+CBMC_COMPUTED_FUNCTIONS = frozenset({"__lzcnt", "__lzcnt16", "__lzcnt64", "__popcnt", "__popcnt16", "__popcnt64"})
 SIGNATURE_WORD = "__PRETTY_FUNCTION__"
 DEDUCED_TYPE_WORD = "__auto_type"
 TYPE_CHANGING_ATTRIBUTES = frozenset({"address_space", "ext_vector_type", "matrix_type", "ms_struct"})
@@ -86,6 +88,7 @@ DIVERGENT_TYPE = "a type CBMC gives another size, precision or promotion than cl
 DECLARED_WITH_A_DIVERGENT_TYPE = "declared by a system header with a type CBMC computes differently from clang"
 TYPE_SELECTION = "a construct that selects or judges types, which CBMC does differently from clang"
 FOLDED_VALUE = "a built-in function that tells what the tool can compute, which is not the same for clang and CBMC"
+COMPUTED_CALL = "a function name CBMC computes itself, whatever body the program gives it"
 SIGNATURE_TEXT = "the function's signature for clang and only its name for CBMC, so its size and text differ"
 DEDUCED_TYPE = "a word that deduces a type: an array for CBMC where clang takes the pointer its initialiser converts to"
 IGNORED_ATTRIBUTE = "an attribute clang applies and CBMC ignores, at least in some spellings"
@@ -147,6 +150,7 @@ _VERIFIED_RULES = (
     _WordRule(_DEDUCED_TYPE_RE, DEDUCED_TYPE, _GCC_ATOMIC_POINTER_USE_RE),
     _WordRule(re.compile(_whole_words(TYPE_SELECTION_WORDS)), TYPE_SELECTION),
     _WordRule(re.compile(_whole_words(FOLDING_BUILTINS)), FOLDED_VALUE),
+    _WordRule(re.compile(_whole_words(CBMC_COMPUTED_FUNCTIONS)), COMPUTED_CALL),
 )
 _EDITABLE_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES)
 _VERIFIED_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
