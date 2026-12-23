@@ -196,10 +196,12 @@ class _Gate:
         self.findings += judgement.findings
         return None
 
-    def approved_harness(self, steps: ToolSteps) -> BuildProblem | None:
-        if self.findings:
-            return None
-        return approved_harness_problem(steps, self.ctx.spec.inductive.harness, self.build.harness_unit)
+    def check(self, steps: ToolSteps) -> BuildProblem | None:
+        if not self.build.built:
+            raise ValueError("the inductive build reported no problem but produced no programs")
+        self.details["timeout_s_per_run"] = steps.limits.timeout_s
+        self.runs.unwind = inductive_unwind(self.ctx.spec, self.build.contracts)
+        return self.verify(steps) or self.vacuity(steps)
 
     def verdict(self) -> StageResult:
         if self.findings:
@@ -251,13 +253,14 @@ def run_inductive(ctx: BackendContext) -> StageResult:
         return gate.verdict()
     build = build_inductive(ctx)
     gate.absorb_build(build)
-    if build.problem is not None:
+    if build.problem is not None and not build.harness_unit:
         return gate.stop(build.problem)
-    if not build.built:
-        raise ValueError("the inductive build reported no problem but produced no programs")
     steps = ToolSteps.start(ctx)
-    gate.details["timeout_s_per_run"] = steps.limits.timeout_s
-    gate.runs.unwind = inductive_unwind(ctx.spec, build.contracts)
-    problem = gate.verify(steps) or gate.vacuity(steps) or gate.approved_harness(steps)
+    problem = build.problem or gate.check(steps)
+    dependent = approved_harness_problem(steps, ctx.spec.inductive.harness, build.harness_unit)
     gate.absorb_steps(steps)
+    if dependent is not None:
+        gate.diagnostics.extend(dependent.diagnostics)
+    if problem is None and not gate.findings:
+        problem = dependent
     return gate.stop(problem) if problem is not None else gate.verdict()

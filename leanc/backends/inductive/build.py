@@ -212,6 +212,7 @@ class _Builder:
             if isinstance(unit, BuildProblem):
                 return unit
             self.harness[mode] = unit
+        self.result.harness_unit = self.harness[BuildMode.VERIFY].text
         models = preprocess_unit(self.steps, UnitRole.MODELS, inductive_models_path())
         if isinstance(models, BuildProblem):
             return models
@@ -262,7 +263,6 @@ class _Builder:
         assigned = assigned_conditions_problem(self.ctx.spec, assigned_condition_sites(checked, UnitView(checked)))
         if assigned is not None:
             return assigned
-        self.result.harness_unit = checked
         self.result.claimed_calls = self.layouts[BuildMode.VERIFY].calls
         self.result.reach_sites = reach_sites(self.harness[BuildMode.VACUITY].text)
         self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY].assumes)

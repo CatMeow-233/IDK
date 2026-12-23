@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from leanc.foundation.models import Location
+from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.assigned_conditions import AssignedCondition, assigned_conditions_text, refused_conditions
@@ -21,6 +21,7 @@ class BuildProblem:
     summary: str
     details: tuple[str, ...] = ()
     location: Location | None = None
+    diagnostics: tuple[Diagnostic, ...] = ()
 
     def describe(self) -> str:
         if not self.details:

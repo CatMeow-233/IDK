@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
-from leanc.backends.approved_view import text_dependence
+from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
@@ -89,7 +89,9 @@ def approved_harness_problem(steps: ToolSteps, harness: str, checked: str) -> Bu
         return problem
     what = f"the text of the inductive harness {harness}"
     dependence = text_dependence(steps.ctx, what, checked, without_banner(run.proc.stdout), run.proc.stderr)
-    return None if dependence is None else tool_error(dependence)
+    if dependence is None:
+        return None
+    return replace(tool_error(dependence), diagnostics=(dependence_diagnostic(CproverTool.CBMC.value, harness, dependence),))
 
 
 def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildProblem | None:

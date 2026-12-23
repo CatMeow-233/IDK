@@ -133,8 +133,9 @@ def load_gate_recording() -> list[dict[str, Any]]:
 
 def replay_gate(ctx: BackendContext, entries: list[dict[str, Any]]) -> tuple[StageResult, Replayer]:
     write_checked_texts(ctx, entries)
-    replayer = Replayer(ctx, entries)
+    replayer = Replayer(ctx, [entry for entry in entries if entry["label"] != APPROVED_HARNESS_LABEL])
     ctx.run = replayer
+    ctx.run_approved = Replayer(ctx, [entry for entry in entries if entry["label"] == APPROVED_HARNESS_LABEL])
     return run_inductive(ctx), replayer
 
 

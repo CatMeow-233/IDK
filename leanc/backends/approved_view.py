@@ -3,10 +3,18 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable
 
+from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.include_trace import enters_alias, include_trace
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["CHANGED_WITHOUT_EDITABLE_FILES", "EDITABLE_DEPENDENCE_RULE_ID", "dependence_text", "text_dependence", "unapproved_entry"]
+__all__ = [
+    "CHANGED_WITHOUT_EDITABLE_FILES",
+    "EDITABLE_DEPENDENCE_RULE_ID",
+    "dependence_diagnostic",
+    "dependence_text",
+    "text_dependence",
+    "unapproved_entry",
+]
 
 EDITABLE_DEPENDENCE_RULE_ID = "editable-dependence"
 ERROR_MARK = "error:"
@@ -22,6 +30,10 @@ REMEDY = (
 def dependence_text(what: str, how: str, stderr: str) -> str:
     error = next((line.strip()[:MAX_ERROR_CHARS] for line in stderr.splitlines() if ERROR_MARK in line), None)
     return f"{what} {how}{f' ({error})' if error else ''}: {REMEDY}"
+
+
+def dependence_diagnostic(tool: str, file: str, dependence: str) -> Diagnostic:
+    return Diagnostic(tool=tool, rule_id=EDITABLE_DEPENDENCE_RULE_ID, severity="error", message=dependence, location=Location(file=file))
 
 
 def unapproved_entry(ctx: BackendContext, names: Iterable[str]) -> str | None:

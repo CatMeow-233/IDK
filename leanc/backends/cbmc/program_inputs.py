@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID, text_dependence
+from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.enum_conversions import enum_operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
@@ -349,11 +349,7 @@ def approved_harness_problem(
     checked = Path(inputs.as_preprocessed[-1]).read_bytes().decode("utf-8")
     what = f"the text of the harness {harness}"
     dependence = text_dependence(ctx, what, checked, without_banner(proc.stdout), proc.stderr)
-    return None if dependence is None else ToolProblem(Outcome.ERROR, dependence, [_dependence_diagnostic(harness, dependence)])
-
-
-def _dependence_diagnostic(harness: str, dependence: str) -> Diagnostic:
-    return Diagnostic(tool=TOOL, rule_id=EDITABLE_DEPENDENCE_RULE_ID, severity="error", message=dependence, location=Location(file=harness))
+    return None if dependence is None else ToolProblem(Outcome.ERROR, dependence, [dependence_diagnostic(TOOL, harness, dependence)])
 
 
 def _declaration_problem(declared: list[str]) -> ToolProblem:
