@@ -30,7 +30,7 @@ from wp_support import (
     PASS_CONSOLE,
     PASSING,
     X86_64_TARGET,
-    fake_framac_installer,
+    fake_framac,
     make_project,
 )
 
@@ -282,11 +282,6 @@ def test_no_stale_cache_results_across_runs(tmp_path, needs_framac, monkeypatch)
         assert argv[argv.index("-wp-cache") + 1] == "none"
         assert argv[argv.index("-wp-session") + 1].startswith(str(ctx.build_dir))
     assert not shared.exists()
-
-
-@pytest.fixture
-def fake_framac(tmp_path, monkeypatch):
-    return fake_framac_installer(tmp_path, monkeypatch)
 
 
 def test_fake_consistent_output_passes(fake_framac):

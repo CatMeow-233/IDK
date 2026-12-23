@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from itertools import chain, repeat
 from pathlib import Path
 
+import pytest
+
 from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp.argv import ELEVEN_DAYS_S, PROPERTY_REPORT_FLAG
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
@@ -127,6 +129,7 @@ def fake_goal(name, *, passed=True, verdict="valid", smoke=False, **kw):
 
 
 SMOKE_GOAL = "wp_smoke_default_requires"
+DEAD_CODE_GOAL = "wp_smoke_dead_code_s3"
 PROOF_GOALS = [fake_goal("ensures"), fake_goal("assigns"), fake_goal("assert_rte_signed_overflow")]
 
 
@@ -147,7 +150,8 @@ PASSING = fake_run({SMOKE_GOAL: "timeout"}).goals
 PASS_CONSOLE = fake_run({SMOKE_GOAL: "timeout"}).console
 
 
-def fake_framac_installer(tmp_path, monkeypatch):
+@pytest.fixture
+def fake_framac(tmp_path, monkeypatch):
     fc = FramaC(frama_c="/fake/bin/frama-c", real="/fake/bin/frama-c", bin_dir="/fake/bin", prefix="/fake",
                 why3="/fake/bin/why3")
     monkeypatch.setattr(wp_gate, "find_framac", lambda: fc)

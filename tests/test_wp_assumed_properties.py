@@ -8,7 +8,7 @@ from wp_support import (
     PASS_CONSOLE,
     PASSING,
     SMOKE_GOAL,
-    fake_framac_installer,
+    fake_framac,
     fake_goal,
     fake_run,
     make_project,
@@ -94,11 +94,6 @@ int add(int a, int b)
     return a + abs(b) + sensed - sensed;
 }
 """
-
-
-@pytest.fixture
-def fake_framac(tmp_path, monkeypatch):
-    return fake_framac_installer(tmp_path, monkeypatch)
 
 
 def _assumed_statements(res) -> list[str]:

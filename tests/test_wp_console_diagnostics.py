@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from wp_support import ADD_C, ADD_H, GOOD_CONTRACT, PASS_CONSOLE, PASSING, fake_framac_installer, fake_goal, make_project
+from wp_support import ADD_C, ADD_H, GOOD_CONTRACT, PASS_CONSOLE, PASSING, fake_framac, fake_goal, make_project
 
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.console import parse_console
@@ -44,11 +44,6 @@ FAILED_CONSOLES = {
 BROKEN_ANNOTATION = ADD_C.replace(
     "    return a + b;", "    /*@ assert a <= 1000\n        && b <= 1000 */\n    return a + b;"
 )
-
-
-@pytest.fixture
-def fake_framac(tmp_path, monkeypatch):
-    return fake_framac_installer(tmp_path, monkeypatch)
 
 
 def _report_and_prompt(res) -> tuple[str, str]:

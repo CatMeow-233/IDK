@@ -10,12 +10,13 @@ import pytest
 from wp_support import (
     ADD_C,
     ADD_H,
+    DEAD_CODE_GOAL,
     GOOD_CONTRACT,
     PASS_CONSOLE,
     PASSING,
     PROOF_GOALS,
     SMOKE_GOAL,
-    fake_framac_installer,
+    fake_framac,
     fake_goal,
     fake_run,
     make_project,
@@ -41,7 +42,6 @@ from leanc.toolchain.framac import FramaC
 VERDICTS_WITHOUT_A_CONTRADICTION = ("timeout", "unknown", "stepout", "invalid")
 VERDICTS_OF_A_PROVER_THAT_DID_NOT_RUN = ("failed", "none", "computing", "a verdict of a later Frama-C")
 REMEDY_FOR_A_FAILED_PROVER = "raise wp.memory_mb or simplify the contract"
-DEAD_CODE_GOAL = "wp_smoke_dead_code_s3"
 TWO_PROVERS = ("alt-ergo", "z3")
 FAKE_FRAMA_C = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
 OTHER_TEXT = '# 0 "{unit}"\nint other;\n'
@@ -50,11 +50,6 @@ STEP_LIMIT_FLAG = "-wp-steps"
 STARVED_PROOF_RUNS = {"alt-ergo": (6, 1_000), "cvc5": (6, 20_000), "z3": (7, 200_000)}
 LOOP_STEPS_BEYOND_THE_CPU_LIMIT = 30_000_000
 Z3_NEEDS_44_MILLION_STEPS = {"values": 9, "holes": 8, "ordered": 3}
-
-
-@pytest.fixture
-def fake_framac(tmp_path, monkeypatch):
-    return fake_framac_installer(tmp_path, monkeypatch)
 
 
 def _verify(fake_framac, *cpu_limited_runs, smoke=("timeout",), provers=("alt-ergo",)):

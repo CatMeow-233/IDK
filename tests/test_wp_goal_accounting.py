@@ -7,10 +7,11 @@ import pytest
 from wp_support import (
     ADD_C,
     ADD_H,
+    DEAD_CODE_GOAL,
     GOOD_CONTRACT,
     PROOF_GOALS,
     SMOKE_GOAL,
-    fake_framac_installer,
+    fake_framac,
     fake_goal,
     fake_run,
     make_project,
@@ -20,7 +21,6 @@ from leanc.backends.wp import run_wp
 from leanc.foundation.status import Outcome, Status
 
 THREE_PROVERS = ("alt-ergo", "z3", "cvc5")
-DEAD_CODE_GOAL = "wp_smoke_dead_code_s3"
 ONE_REFUTED_OF_TWO = {SMOKE_GOAL: "timeout", DEAD_CODE_GOAL: "valid"}
 UNREFUTED = fake_run({SMOKE_GOAL: "timeout"})
 UNREACHABLE_PLACE = "[wp] src/impl.c:6: Warning: Failed smoke-test\n"
@@ -32,11 +32,6 @@ RETURN_AFTER_EXHAUSTIVE_SWITCH = """\
         return a + b;
     }
     return 0;"""
-
-
-@pytest.fixture
-def fake_framac(tmp_path, monkeypatch):
-    return fake_framac_installer(tmp_path, monkeypatch)
 
 
 def _with_smoke_line(run, passed: int, total: int):
