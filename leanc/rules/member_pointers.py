@@ -4,6 +4,7 @@ import os
 import re
 from collections import defaultdict
 from collections.abc import Iterator
+from itertools import chain
 
 from leanc.lang.clang_ast import KIND_KEY, PLACE_KEY, VAR_DECL
 from leanc.rules.clang_nodes import (
@@ -28,6 +29,7 @@ from leanc.rules.clang_nodes import (
     nodes,
     parts_of_the_object,
     taken_addresses,
+    type_text,
 )
 
 __all__ = ["pointers_out_of_a_member"]
@@ -40,7 +42,8 @@ QUALIFIER_CASTS = frozenset({"NoOp", "BitCast"})
 TESTS = frozenset({"ToVoid", "PointerToBoolean"})
 ASSIGNMENTS = frozenset({BINARY_OPERATOR, COMPOUND_ASSIGNMENT})
 TEST_OPERATORS = frozenset({"!", "==", "!=", "<", ">", "<=", ">=", "&&", "||"})
-ARRAY_BOUNDS_RE = re.compile(r"(?:\[\d*\])+$")
+INTEGER_LITERAL = "IntegerLiteral"
+ARRAY_BOUND_RE = re.compile(r"\[(\d*)\]")
 
 Declared = tuple[str, str]
 
@@ -56,9 +59,19 @@ def _members_of_records_with_one_type(unit: Unit) -> set[Declared]:
         return members
     for record in unit.nodes():
         fields = [node for node in inner(record) if node[KIND_KEY] == FIELD_DECL]
-        if len({ARRAY_BOUNDS_RE.sub("", field["type"]["qualType"]).strip() for field in fields}) == 1:
+        if len({ARRAY_BOUND_RE.sub("", field["type"]["qualType"]).strip() for field in fields}) == 1:
             members |= {(unit.name, field["id"]) for field in fields}
     return members
+
+
+def _may_pass_the_end_of_a_member(subscript: dict) -> bool:
+    operands = inner(subscript)
+    arrays = [inner(operand)[0] for operand in operands if operand.get("castKind") == ARRAY_DECAY]
+    parts = chain.from_iterable(map(parts_of_the_object, arrays))
+    if not any(part[KIND_KEY] == MEMBER or part.get("opcode") == DEREFERENCE for part in parts):
+        return False
+    bound = min((int(size or 0) for array in arrays for size in ARRAY_BOUND_RE.findall(type_text(array))), default=0)
+    return not any(operand[KIND_KEY] == INTEGER_LITERAL and int(operand["value"]) < bound for operand in operands)
 
 
 class _PointerUses:
@@ -98,7 +111,7 @@ class _MemberPointers:
                     for part in parts_of_the_object(inner(address)[0])
                     if part[KIND_KEY] == MEMBER
                 }
-                if members - self.interchangeable and not self._value_stays(uses, address):
+                if members - self.interchangeable and not self._address_stays(uses, address):
                     yield address
 
     def _moves(self, uses: _PointerUses, pointer: Declared) -> bool:
@@ -109,6 +122,10 @@ class _MemberPointers:
         if user[KIND_KEY] == PARENTHESES:
             return self._variable_stays(uses, user)
         return user.get("castKind") == LOAD and self._value_stays(uses, user)
+
+    def _address_stays(self, uses: _PointerUses, address: dict) -> bool:
+        subscripts = [part for part in parts_of_the_object(inner(address)[0]) if part[KIND_KEY] == SUBSCRIPT]
+        return not any(map(_may_pass_the_end_of_a_member, subscripts)) and self._value_stays(uses, address)
 
     def _value_stays(self, uses: _PointerUses, value: dict) -> bool:
         user, position = uses.users[id(value)]
@@ -134,7 +151,7 @@ class _MemberPointers:
     def _object_stays(self, uses: _PointerUses, lvalue: dict) -> bool:
         user, _ = uses.users[id(lvalue)]
         if id(user) in uses.address_ids:
-            return self._value_stays(uses, user)
+            return self._address_stays(uses, user)
         if user[KIND_KEY] in (PARENTHESES, MEMBER, SUBSCRIPT) or user.get("castKind") == ARRAY_DECAY:
             return self._object_stays(uses, user)
         return user.get("castKind") == LOAD or user[KIND_KEY] in ASSIGNMENTS or user.get("opcode") in STEPS

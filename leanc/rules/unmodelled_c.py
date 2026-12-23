@@ -21,6 +21,7 @@ from leanc.rules.clang_nodes import (
     nodes,
     parts_of_the_object,
     taken_addresses,
+    type_text,
     variables,
 )
 from leanc.rules.member_pointers import pointers_out_of_a_member
@@ -89,8 +90,7 @@ CHANGES_MEMORY = _Effects(READS_MEMORY.reads, READS_MEMORY.reads)
 
 
 def _is_scalar(node: dict) -> bool:
-    spelled = node.get("type", {})
-    return SCALAR_TYPE_RE.search(spelled.get("desugaredQualType") or spelled.get("qualType", "")) is not None
+    return SCALAR_TYPE_RE.search(type_text(node)) is not None
 
 
 def _joined(parts: Iterable[_Effects]) -> _Effects:

@@ -17,6 +17,7 @@ struct text { char head[2]; char rest; };
 struct matrix { int cell[9]; };
 struct pair { int first; int second; };
 struct ring { int *items; int data[4]; unsigned head; struct pair last[2]; };
+struct pool { struct outer slots[4]; };
 extern struct record table[3];
 int outside(int *p);
 static int step(int *p) { if (!p) return 0; (*p)++; return *p; }
@@ -30,6 +31,8 @@ static int seen(const int *p) { return *p; }
 static int down(int *p, int n) { return n ? down(p, n - 1) : *p; }
 static int along(int *p, int n) { return n ? along(p + 1, n - 1) : *p; }
 static char handed_on(char *p) { char *t = ({ p; }); return t[2]; }
+static char element(struct bytes *p, int i) { char *t = &p->c[i]; return *t; }
+static int cell(int (*p)[4], int i) { int *t = &(*p)[i]; return *t; }
 static char listed(char *p) { char *t[2] = {p}; return t[0][2]; }
 """
 MAY_LEAVE_THE_MEMBER = {
@@ -49,6 +52,13 @@ MAY_LEAVE_THE_MEMBER = {
     "a scalar member": "char f(struct record r) { short *v = &r.value; v[-1] = 7; return r.tag[1]; }",
     "a nested struct": "short f(struct outer o) { struct bytes *p = &o.head; p[1].c[0] = 7; return o.value; }",
     "a row": "char f(struct outer *o) { char *t = o->grid[1]; return t[2]; }",
+    "an element at an unknown index": "char f(struct record *r, int i) { char *t = &r->tag[i]; return *t; }",
+    "an element at an unknown index for a function": "int f(struct ring *q, int i) { return step(&q->data[i]); }",
+    "the end of an array": "char f(struct record *r) { return *&r->tag[2]; }",
+    "a member of an element at an unknown index": "char f(struct outer *o, int i) { char *t = &o->more[i].c[0]; return *t; }",
+    "a row at an unknown index": "char f(struct outer *o, int i) { char *t = o->grid[i]; return *t; }",
+    "a parameter with an element at an unknown index": "char f(struct outer *o) { return element(&o->head, 2); }",
+    "a pointer to an array": "int f(struct ring *q) { return cell(&q->data, 4); }",
     "a sum": "char f(struct record *r) { return *(r->tag + 2); }",
     "a returned pointer": "char *f(struct record *r) { return r->tag; }",
     "a stored pointer": "void f(struct ring *q) { q->items = &q->last[0].first; }",
@@ -70,6 +80,9 @@ STAYS_IN_THE_MEMBER = {
     "a recursive parameter": "int f(struct ring *q) { return down(&q->data[0], 3); }",
     "a local pointer to one element": "int f(struct ring *q) { struct pair *p = &q->last[0]; p->first = 1; p->second += 2; return p->second; }",
     "parentheses": "int f(struct ring *q) { int *p = (&q->data[0]); *(p) = step((p)); return (q->last[1]).first; }",
+    "the last element": "int f(struct ring *q) { int *p = &q->data[3]; return *p; }",
+    "an element of an array of structs": "int f(int i) { short *p = &table[i].value; return *p; }",
+    "a struct with one member": "short f(struct pool *p, int i) { struct outer *o = &p->slots[i]; o++; return o->value; }",
     "a tested pointer": "int f(struct ring *q) { int *p = &q->data[0]; (void)p; assert(p); return p && p != q->items ? *p : 0; }",
     "a struct of one array": "int f(struct matrix *m) { return sum(m->cell, 9); }",
     "an array beside a member of its element type": "void f(struct text *t) { strcpy(t->head, \"ok\"); }",

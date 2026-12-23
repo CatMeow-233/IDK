@@ -36,6 +36,7 @@ __all__ = [
     "nodes",
     "parts_of_the_object",
     "taken_addresses",
+    "type_text",
     "variables",
 ]
 
@@ -65,6 +66,11 @@ def inner(node: dict) -> list[dict]:
     if node[KIND_KEY] == UNEVALUATED:
         return []
     return [child for child in node.get(INNER_KEY, []) if KIND_KEY in child]
+
+
+def type_text(node: dict) -> str:
+    spelled = node.get("type", {})
+    return spelled.get("desugaredQualType") or spelled.get("qualType", "")
 
 
 def nodes(root: dict) -> Iterator[dict]:
