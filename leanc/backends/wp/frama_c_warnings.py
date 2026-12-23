@@ -21,6 +21,14 @@ HARMLESS_WARNING_KEYS = frozenset(
         "wp:pedantic-assigns",
     }
 )
+INT_OR_UNSIGNED = r"(?:enum \w+ \((?:unsigned )?int\)|(?:unsigned )?int)"
+HARMLESS_TEXTS = {
+    "kernel:attrs": re.compile(r"unexpected statement attribute (?:hot|cold)"),
+    "kernel:typing:variadic": re.compile(
+        rf"Incorrect type for argument \d+\. The argument will be cast from {INT_OR_UNSIGNED} to {INT_OR_UNSIGNED}\."
+        r"|Possible portability issues with enum type for argument \d+ \(use -no-variadic-strict to avoid this warning\)\."
+    ),
+}
 WP_KEY = "wp"
 MESSAGES_ABOUT_AN_UNKNOWN_VALUE_OR_EFFECT = (
     "Missing assigns clause (assigns 'everything' instead)",
@@ -57,6 +65,8 @@ _WARNING_RE = re.compile(r"^\[(?P<key>[\w:.-]+)\] (?:(?P<file>.+?):(?P<line>\d+)
 
 
 def _is_harmless(key: str, text: str) -> bool:
+    if key in HARMLESS_TEXTS:
+        return HARMLESS_TEXTS[key].fullmatch(text) is not None
     return key in HARMLESS_WARNING_KEYS or (key == WP_KEY and text.startswith(HARMLESS_WP_MESSAGES))
 
 

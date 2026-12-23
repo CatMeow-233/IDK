@@ -36,6 +36,7 @@ WARNINGS_THAT_BLOCK_A_PROOF = {
     "a new message": "[wp] src/impl.c:2: Warning: skipped\n",
     "a kernel message without a key": "[kernel] src/impl.c:2: Warning: Too many initializers for array t\n",
 }
+CAST_ARGUMENT = "[kernel:typing:variadic] src/impl.c:2: Warning: Incorrect type for argument 2. The argument will be cast from {} to {}."
 UNUSABLE_SYNTAX_TREES = {
     "another form": ({"stdout": json.dumps({"kind": "FunctionDecl"})}, Outcome.ERROR),
     "failed": ({"exit_code": 1}, Outcome.ERROR),
@@ -82,12 +83,15 @@ int same(int a, int *p);
 """
 HONEST_C = """\
 #include "add.h"
+#include <stdio.h>
 #include <string.h>
+enum state { IDLE, BUSY };
 struct pair { int first; int second; };
 struct record { char tag[2]; short value; int step; };
 int total;
 /*@ requires \\valid(q) && 0 <= *q <= 11; assigns *q; ensures *q == \\old(*q) + 1 && \\result == *q; */
 static int next(int *q) { *q = *q + 1; return *q; }
+__attribute__((cold)) void show(int a, enum state state) { printf("%x %d\\n", a, state); }
 int same(int a, int *p)
 {
     struct pair both = {a, 0};
@@ -158,6 +162,19 @@ def test_a_harmless_message_is_no_gap_only_when_wp_prints_it_first(message):
     assert warning_gap(f"[wp] Warning: {message}") is None
     assert warning_gap(f"[wp] src/impl.c:2: Warning: other {message}") is not None
     assert warning_gap(f"[kernel] src/impl.c:2: Warning: {message}") is not None
+
+
+@pytest.mark.parametrize(("warning", "harmless"), [
+    ("[kernel:attrs] Warning: unexpected statement attribute cold", True),
+    ("[kernel:attrs] Warning: unexpected statement attribute noreturn", False),
+    (CAST_ARGUMENT.format("enum st (unsigned int)", "int"), True), (CAST_ARGUMENT.format("int", "unsigned int"), True),
+    (CAST_ARGUMENT.format("long", "int"), False), (CAST_ARGUMENT.format("int *", "unsigned int *"), False),
+    ("[kernel:typing:variadic] src/impl.c:2: Warning: Possible portability issues with enum type for argument 2 "
+     "(use -no-variadic-strict to avoid this warning).", True),
+    ("[kernel:typing:variadic] src/impl.c:2: Warning: Too many arguments: expected 1, given 2.", False),
+])
+def test_an_argument_that_keeps_its_size_and_a_speed_hint_are_harmless(warning, harmless):
+    assert (warning_gap(warning) is None) is harmless
 
 
 @pytest.mark.parametrize("text", ["Memory model hypotheses for function 'add': requires x", "No definition for 'level' interpreted as reads nothing"])
