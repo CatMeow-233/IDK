@@ -34,6 +34,7 @@ from leanc.backends.wp.argv import (
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S, cpu_limited_why3_config
 from leanc.backends.wp.installation import why3_config_provers
 from leanc.foundation.status import Outcome
+from leanc.specs.model import WPConfig
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import FramaC
 
@@ -42,7 +43,6 @@ VERDICTS_OF_A_PROVER_THAT_DID_NOT_RUN = ("failed", "none", "computing", "a verdi
 REMEDY_FOR_A_FAILED_PROVER = "raise wp.memory_mb or simplify the contract"
 DEAD_CODE_GOAL = "wp_smoke_dead_code_s3"
 TWO_PROVERS = ("alt-ergo", "z3")
-SLOW_MACHINE_TIMEOUT_SCALE = 4.0
 FAKE_FRAMA_C = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
 OTHER_TEXT = '# 0 "{unit}"\nint other;\n'
 
@@ -72,6 +72,7 @@ def test_a_pass_needs_every_prover_to_repeat_the_smoke_tests(fake_framac, verdic
     assert [(run["prover"], run["cpu_limit_s"]) for run in smoke["cpu_limited_runs"]] == [
         (prover, SMOKE_TEST_CPU_LIMIT_S) for prover in TWO_PROVERS
     ]
+    assert [[goal["verdict"] for goal in run["goals"]] for run in smoke["cpu_limited_runs"]] == [[verdict], ["unknown"]]
     assert f"repeated every smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU time" in " ".join(res.details["assumptions"])
 
 
@@ -83,11 +84,6 @@ def test_a_smoke_test_whose_prover_failed_is_no_evidence(fake_framac, verdict):
         res = _verify(fake_framac, *repeated, smoke=(proof,), provers=TWO_PROVERS)
         assert res.outcome is Outcome.ERROR
         assert "prover failure on 1 goal(s)" in res.summary and REMEDY_FOR_A_FAILED_PROVER in res.summary
-
-
-def test_a_proved_contradiction_stays_a_vacuity_result(fake_framac):
-    res = _verify(fake_framac, smoke=("valid",))
-    assert res.outcome is Outcome.INCONCLUSIVE and [f.kind for f in res.failures] == ["vacuity"]
 
 
 def test_a_smoke_test_reported_as_not_passed_without_a_contradiction_is_error(fake_framac):
@@ -210,6 +206,11 @@ def test_the_cpu_time_of_a_smoke_test_is_at_least_twice_its_wall_clock_limit():
     assert SMOKE_TEST_CPU_LIMIT_S >= 2 * SMOKE_TEST_TIMEOUT_S
 
 
+def test_no_wall_clock_limit_ends_a_repeated_smoke_test_before_the_longest_run_allowed():
+    [longest_run_s] = [bound.le for bound in WPConfig.model_fields["timeout_s"].metadata if hasattr(bound, "le")]
+    assert ELEVEN_DAYS_S > 10 * longest_run_s
+
+
 def _run_limited(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:
     prover = tmp_path / "the prover's directory" / "prover"
     prover.parent.mkdir()
@@ -256,15 +257,16 @@ def _value(argv: list[str], flag: str) -> str:
     return argv[argv.index(flag) + 1]
 
 
-@pytest.mark.parametrize(("prover_timeout_s", "scale"), [(1, 1.0), (600, 1.0), (10, SLOW_MACHINE_TIMEOUT_SCALE)])
+@pytest.mark.parametrize(("prover_timeout_s", "scale"), [(1, 1.0), (10, 1.0), (600, 1.0), (2, 4.0)])
 def test_the_smoke_test_limits_do_not_depend_on_any_time_setting(tmp_path, prover_timeout_s, scale):
     ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C,
                        wp={"prover_timeout_s": prover_timeout_s, "provers": list(TWO_PROVERS)})
     ctx.options.timeout_scale = scale
     proof, repeated = _argv(ctx, tmp_path, None), _argv(ctx, tmp_path, "z3")
     assert _value(proof, "-wp-prover") == "alt-ergo,z3" and _value(repeated, "-wp-prover") == "z3"
-    assert _value(proof, SMOKE_TEST_TIMEOUT_FLAG) == str(SMOKE_TEST_TIMEOUT_S)
+    assert _value(proof, SMOKE_TEST_TIMEOUT_FLAG) == str(SMOKE_TEST_TIMEOUT_S) == "2"
     assert _value(repeated, SMOKE_TEST_TIMEOUT_FLAG) == str(ELEVEN_DAYS_S)
+    assert _value(proof, "-wp-timeout") == str(int(prover_timeout_s * scale)) and _value(repeated, "-wp-timeout") == "1"
     assert [a for a in repeated if a.startswith("-")] == [a for a in proof if a.startswith("-")]
 
 

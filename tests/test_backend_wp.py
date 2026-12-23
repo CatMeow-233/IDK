@@ -39,9 +39,7 @@ FRAMA_C_DEFAULT_SMOKE_LIMIT = "2"
 FRAMA_C_SMOKE_LIMIT_HELP = re.compile(
     rf"^{re.escape(SMOKE_TEST_TIMEOUT_FLAG)} <n>\s.*\(default: (\d+)\)", re.MULTILINE
 )
-PROVER_LIMITS_THAT_LEAVE_THE_SMOKE_LIMIT_ALONE = (1, 10, 600)
 FRAMA_C_HELP_TIMEOUT_S = 60
-SLOW_MACHINE_TIMEOUT_SCALE = 4.0
 
 
 SUM_H = """\
@@ -403,24 +401,6 @@ def test_goal_kinds():
 def _wp_argv_without_frama_c(ctx: BackendContext, tmp_path: Path) -> list[str]:
     fc = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
     return build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)
-
-
-@pytest.mark.parametrize("prover_timeout_s", PROVER_LIMITS_THAT_LEAVE_THE_SMOKE_LIMIT_ALONE)
-def test_a_smoke_test_gets_the_fixed_limit_whatever_the_prover_limit(tmp_path, prover_timeout_s):
-    contract = ADD_H.format(contract=GOOD_CONTRACT)
-    ctx = make_project(tmp_path, header=contract, src=ADD_C, wp={"prover_timeout_s": prover_timeout_s})
-    argv = _wp_argv_without_frama_c(ctx, tmp_path)
-    assert argv[argv.index("-wp-timeout") + 1] == str(prover_timeout_s)
-    assert argv.count(SMOKE_TEST_TIMEOUT_FLAG) == 1
-    assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == str(SMOKE_TEST_TIMEOUT_S) == FRAMA_C_DEFAULT_SMOKE_LIMIT
-
-
-def test_the_timeout_scale_stretches_the_prover_limit_and_not_the_smoke_limit(tmp_path):
-    ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C, wp={"prover_timeout_s": 2})
-    ctx.options.timeout_scale = SLOW_MACHINE_TIMEOUT_SCALE
-    argv = _wp_argv_without_frama_c(ctx, tmp_path)
-    assert argv[argv.index("-wp-timeout") + 1] == "8"
-    assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == FRAMA_C_DEFAULT_SMOKE_LIMIT
 
 
 def test_the_fixed_smoke_limit_is_the_default_of_the_installed_frama_c(needs_framac):
