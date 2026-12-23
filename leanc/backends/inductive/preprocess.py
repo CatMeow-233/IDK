@@ -23,8 +23,8 @@ CHECKED_TEXT_DIFFERS = (
     "changed between the gates), so the inductive gate would check another program"
 )
 NO_CONVERTED_TEXT = (
-    "uses an enum type and the cbmc gate wrote no text with explicit enum conversions for it, so the inductive gate "
-    "would compute with its enum operands differently from the build"
+    "holds an enum, a bit-field or an initialiser that CBMC may read differently from clang, and the cbmc gate wrote no converted text "
+    "for it, so the inductive gate would compute differently from the build"
 )
 
 

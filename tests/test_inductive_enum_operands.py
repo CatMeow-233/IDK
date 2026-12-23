@@ -46,12 +46,17 @@ RETURN_ONLY = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
 HARNESS_ASSERTION = "assert(0 <= c && c <= n);"
 NEVER_IN_CBMC = "mode - 2 >= 0"
 NEVER_IN_C = "mode + 1 < 1"
+STATE = "struct tally_state { unsigned level : 3; };"
+SOURCE_WITH_A_BIT_FIELD = SOURCE.replace(MODES, STATE).replace(
+    "enum tally_mode mode = x == 7 ? TALLY_ON : TALLY_OFF;", "struct tally_state state = {0};"
+)
+ALWAYS_IN_C = "(state.level = (unsigned)n) - 8 < 0"
 
 
-def _context(tmp_path: Path, condition: str, harness: str = RETURN_ONLY) -> BackendContext:
+def _context(tmp_path: Path, condition: str, harness: str = RETURN_ONLY, text: str = SOURCE) -> BackendContext:
     tmp_path.mkdir(exist_ok=True)
     source = tmp_path / "tally.c"
-    source.write_text(SOURCE.replace("@CONDITION@", condition), encoding="utf-8")
+    source.write_text(text.replace("@CONDITION@", condition), encoding="utf-8")
     return tally_context(
         tmp_path, data=tally_spec_data(BELOW), source=source, contracts=json.dumps({"loops": [CONTRACT]}), extra={INDUCTIVE_HARNESS: harness}
     )
@@ -62,8 +67,10 @@ def _gate(ctx: BackendContext) -> StageResult:
     return run_inductive(ctx)
 
 
-def _harness_with(assertion: str, declaration: str = "enum tally_mode mode = nondet_bool() ? TALLY_ON : TALLY_OFF;") -> str:
-    return RETURN_ONLY.replace("int main(void)", f"{MODES}\nint main(void)").replace(HARNESS_ASSERTION, f"{declaration} {assertion}")
+def _harness_with(
+    assertion: str, declaration: str = "enum tally_mode mode = nondet_bool() ? TALLY_ON : TALLY_OFF;", types: str = MODES
+) -> str:
+    return RETURN_ONLY.replace("int main(void)", f"{types}\nint main(void)").replace(HARNESS_ASSERTION, f"{declaration} {assertion}")
 
 
 def test_enum_operands_of_the_editable_code_are_computed_as_in_the_build(tmp_path):
@@ -75,6 +82,19 @@ def test_enum_operands_of_the_editable_code_are_computed_as_in_the_build(tmp_pat
 
 def test_enum_operands_of_the_harness_are_computed_as_in_the_build(tmp_path):
     result = _gate(_context(tmp_path, NEVER_IN_C, _harness_with(f"assert(!({NEVER_IN_CBMC}) && c <= n);")))
+    assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.PROPERTY_UNPROVED], result.summary
+
+
+def test_bit_fields_of_the_editable_code_are_computed_as_in_the_build(tmp_path):
+    honest = _gate(_context(tmp_path / "honest", f"!({ALWAYS_IN_C})", text=SOURCE_WITH_A_BIT_FIELD))
+    assert honest.outcome is Outcome.PASS, honest.summary
+    wrong = _gate(_context(tmp_path / "wrong", ALWAYS_IN_C, text=SOURCE_WITH_A_BIT_FIELD))
+    assert wrong.outcome is Outcome.INCONCLUSIVE and codes(wrong) == [Reason.PROPERTY_UNPROVED], wrong.summary
+
+
+def test_bit_fields_of_the_harness_are_computed_as_in_the_build(tmp_path):
+    harness = _harness_with(f"int below = {ALWAYS_IN_C}; assert(!below && c <= n);", "struct tally_state state;", STATE)
+    result = _gate(_context(tmp_path, "0", harness, SOURCE_WITH_A_BIT_FIELD))
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.PROPERTY_UNPROVED], result.summary
 
 
