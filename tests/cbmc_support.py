@@ -88,6 +88,11 @@ def make_cbmc_project(
     return make_context(spec, root, tmp_path / "run")
 
 
+def rewrite_protected(ctx: BackendContext, rel: str, text: str) -> None:
+    for root in (ctx.snapshot_dir, ctx.approved_dir):
+        (root / rel).write_bytes(text.encode())
+
+
 def _executable(path: Path, text: str) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)

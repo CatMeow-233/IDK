@@ -5,6 +5,7 @@ import stat
 from dataclasses import dataclass
 
 import pytest
+from cbmc_support import rewrite_protected
 from record_layout_support import (
     layout_project,
     without_the_text_comparison,
@@ -50,7 +51,7 @@ class Program:
             flags=tuple(flags),
             more_sources=self.more_units,
         )
-        (ctx.snapshot_dir / NESTED_HEADER).write_text(self.nested_header)
+        rewrite_protected(ctx, NESTED_HEADER, self.nested_header)
         return ctx
 
 

@@ -6,7 +6,7 @@ from enum import Enum
 from pathlib import Path
 
 import pytest
-from cbmc_support import make_cbmc_project
+from cbmc_support import make_cbmc_project, rewrite_protected
 
 from leanc.backends.cbmc import program_inputs, run_cbmc
 from leanc.backends.cbmc.harness_definitions import HARNESS_DEFINITION_RULE_ID
@@ -138,13 +138,8 @@ def _project(tmp_path: Path, *, src: str = "window_tally_overflow", header_tail:
     ctx = make_cbmc_project(tmp_path, src=src, harness="window_tally_harness", function="window_tally", header="window_tally")
     shipped = (ctx.snapshot_dir / HEADER).read_text()
     assert shipped.endswith(GUARD_END)
-    _rewrite(ctx, HEADER, shipped[: -len(GUARD_END)] + header_tail + GUARD_END)
+    rewrite_protected(ctx, HEADER, shipped[: -len(GUARD_END)] + header_tail + GUARD_END)
     return ctx
-
-
-def _rewrite(ctx: BackendContext, rel: str, text: str) -> None:
-    for root in (ctx.snapshot_dir, ctx.approved_dir):
-        (root / rel).write_bytes(text.encode())
 
 
 def _first_tail_line(ctx: BackendContext, header_tail: str) -> int:
@@ -155,7 +150,7 @@ def _first_tail_line(ctx: BackendContext, header_tail: str) -> int:
 def _harness_with(ctx: BackendContext, text: str) -> None:
     shipped = (ctx.snapshot_dir / HARNESS).read_text()
     assert shipped.count(HARNESS_LAST_INCLUDE) == 1
-    _rewrite(ctx, HARNESS, shipped.replace(HARNESS_LAST_INCLUDE, HARNESS_LAST_INCLUDE + text))
+    rewrite_protected(ctx, HARNESS, shipped.replace(HARNESS_LAST_INCLUDE, HARNESS_LAST_INCLUDE + text))
 
 
 def _rule_off(monkeypatch: pytest.MonkeyPatch) -> None:

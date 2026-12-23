@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from cbmc_replay_support import fixture_messages, replaying_cbmc
-from cbmc_support import _fake_tools, make_cbmc_project
+from cbmc_support import _fake_tools, make_cbmc_project, rewrite_protected
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assertion_reach import HarnessAssertion, judge_assertions
@@ -174,9 +174,8 @@ def test_a_header_assertion_only_editable_code_uses_is_no_harness_assertion(exam
 
 def test_a_harness_without_assertions_says_so(tmp_path, needs_cbmc):
     ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get")
-    harness = ctx.snapshot_dir / "harness/h.c"
-    kept = [line for line in harness.read_text().splitlines(keepends=True) if "assert(" not in line]
-    harness.write_text("".join(kept))
+    lines = (ctx.snapshot_dir / "harness/h.c").read_text().splitlines(keepends=True)
+    rewrite_protected(ctx, "harness/h.c", "".join(line for line in lines if "assert(" not in line))
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.PASS, result.summary
     assert _assertion_statement(result) == (
