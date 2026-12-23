@@ -124,7 +124,6 @@ def _recheck(runner: StepRunner, work: Path, modules: LoadedModules, theorems: l
         return SecondOpinion(rejection=_message_line(proc, LAST_LINE))
     if proc.exit_code != 0:
         return SecondOpinion(not_rechecked=f"{SECOND_KERNEL_NAME} gave no verdict, {_ending(proc)}: {_message_line(proc, LAST_LINE)}")
-    export.unlink()
     return SecondOpinion()
 
 
@@ -135,6 +134,9 @@ def second_opinion(
         return SecondOpinion(not_rechecked=TOOLS_MISSING)
     work.mkdir()
     try:
-        return _recheck(runner, work, modules, theorems)
+        opinion = _recheck(runner, work, modules, theorems)
     except GateAbort as abort:
-        return SecondOpinion(not_rechecked=abort.summary)
+        opinion = SecondOpinion(not_rechecked=abort.summary)
+    if opinion.rejection is None:
+        (work / EXPORT_FILE).unlink(missing_ok=True)
+    return opinion

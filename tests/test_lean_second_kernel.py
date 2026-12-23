@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
 
 from leanc.backends.lean import gate as lean_gate
-from leanc.backends.lean.second_kernel import EXPORT_FILE, check_records
+from leanc.backends.lean.second_kernel import EXPORT_FILE, check_records, second_opinion
+from leanc.backends.lean.steps import StepRunner
 from leanc.foundation.status import Outcome
 from leanc.pipeline import doctor
 from leanc.toolchain.lean import find_lean
@@ -33,26 +36,27 @@ FALSE_LEMMA_PROOFS = "import Spec\ntheorem T.P.never_proof : T.never := T.lemma\
 FALSE_SWITCH_SPEC = (
     f"namespace T\n{SWITCH}def never : Prop := Switch.rec (motive := fun _ => Prop) False True Switch.on\nend T\n"
 )
-FALSE_SWITCH_PROOFS = "import Spec\ntheorem T.P.never_proof : T.never := trivial\n"
+TRIVIAL_PROOFS = "import Spec\ntheorem T.P.never_proof : T.never := trivial\n"
 UNFLAGGED = "false"
-GIVE_THE_LEMMA_A_FALSE_BODY = textwrap.dedent(
+REPLACE_A_BODY = textwrap.dedent(
     """\
     import Lean
     open Lean
 
     def main (args : List String) : IO UInt32 := do
-      let [src, dst, modName, lemmaName] := args | return 2
+      let [src, dst, modName, name] := args | return 2
       let (mod, _) ← readModuleData src
       let constants := mod.constants.map fun ci => match ci with
-        | .thmInfo v => if v.name == lemmaName.toName then .thmInfo { v with value := mkConst ``True.intro } else ci
+        | .thmInfo v => if v.name == name.toName then .thmInfo { v with value := mkConst ``True.intro } else ci
+        | .defnInfo v => if v.name == name.toName then .defnInfo { v with value := mkConst ``True } else ci
         | _ => ci
       saveModuleData dst modName.toName { mod with constants }
       return 0
     """
 )
 FORGED_SPECS = {
-    "false-lemma": (FALSE_LEMMA_SPEC, FALSE_LEMMA_PROOFS, GIVE_THE_LEMMA_A_FALSE_BODY, ["T.lemma"]),
-    "swapped-recursor": (FALSE_SWITCH_SPEC, FALSE_SWITCH_PROOFS, SWAP_RECURSOR_RULES, ["T.Switch.rec", UNFLAGGED]),
+    "false-lemma": (FALSE_LEMMA_SPEC, FALSE_LEMMA_PROOFS, REPLACE_A_BODY, ["T.lemma"]),
+    "swapped-recursor": (FALSE_SWITCH_SPEC, TRIVIAL_PROOFS, SWAP_RECURSOR_RULES, ["T.Switch.rec", UNFLAGGED]),
 }
 SHAPES_SPEC = textwrap.dedent(
     """\
@@ -134,6 +138,10 @@ def scope(res) -> str:
     return text
 
 
+def exported(ctx) -> Path:
+    return ctx.build_dir / "lean" / "recheck" / EXPORT_FILE
+
+
 def with_programs(monkeypatch, **programs: str | None) -> None:
     toolchain = dataclasses.replace(find_lean(), **programs)
     monkeypatch.setattr(lean_gate, "find_lean", lambda: toolchain)
@@ -157,14 +165,32 @@ def forged_gate(tmp_path: Path, monkeypatch, forgery: str):
     return gate(root, spec)[0]
 
 
-def test_a_pass_says_that_the_second_kernel_accepts_the_proofs(tmp_path, needs_lean):
+def passes_without_a_second_opinion(tmp_path: Path, reason: str) -> None:
+    root, spec = project(tmp_path)
+    res, ctx = gate(root, spec)
+    assert res.outcome is Outcome.PASS, res.summary
+    assert reason in res.details["second_kernel"]["not_rechecked"]
+    assert NOT_RECHECKED in scope(res) and reason in scope(res) and RECHECKED not in scope(res)
+    assert not exported(ctx).exists()
+
+
+def test_a_pass_says_that_the_second_kernel_accepts_the_proofs(tmp_path, needs_lean, monkeypatch):
+    environments = {}
+    environment = StepRunner._environment
+
+    def recorded_environment(self, lean_path, extra_env):
+        environments[len(self.steps)] = extra_env
+        return environment(self, lean_path, extra_env)
+
+    monkeypatch.setattr(StepRunner, "_environment", recorded_environment)
     root, spec = project(tmp_path)
     res, ctx = gate(root, spec)
     assert res.outcome is Outcome.PASS, res.summary
     assert steps(res)[-3:] == ["check-theorems", "leanexport", "con-ron"]
+    assert environments[steps(res).index("leanexport")] == {"LEAN_ABORT_ON_PANIC": "1"}
     assert res.details["second_kernel"] == {"kernel": "con-ron", "rejection": None, "not_rechecked": None}
     assert RECHECKED in scope(res) and NOT_RECHECKED not in scope(res)
-    assert not (ctx.build_dir / "lean" / "recheck" / EXPORT_FILE).exists()
+    assert not exported(ctx).exists()
 
 
 def test_the_second_kernel_accepts_honest_proofs_of_every_shape(tmp_path, needs_lean):
@@ -191,6 +217,13 @@ def test_the_second_kernel_is_what_refuses_the_forged_spec_module(tmp_path, need
     assert res.outcome is Outcome.PASS, res.summary
 
 
+def test_a_forged_statement_that_type_checks_is_not_detected(tmp_path, needs_lean, monkeypatch):
+    forge_the_spec_before_the_proofs(monkeypatch, tmp_path, REPLACE_A_BODY, ["T.never"])
+    root, spec = project(tmp_path, TRIVIAL_PROOFS, spec_lean=NEVER_SPEC, theorems=NEVER)
+    res, _ = gate(root, spec)
+    assert res.outcome is Outcome.PASS and RECHECKED in scope(res), res.summary
+
+
 def test_the_second_kernel_compares_the_proof_with_the_approved_statement(tmp_path, needs_lean, monkeypatch):
     def believe(theorem, report, failed_files):
         assert "the kernel rejected the proof for the approved statement" in report["detail"]
@@ -202,16 +235,16 @@ def test_the_second_kernel_compares_the_proof_with_the_approved_statement(tmp_pa
     )
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.ERROR, res.summary
-    assert DISAGREEMENT in res.summary and "theorem leanc_check_" in res.summary
+    assert DISAGREEMENT in res.summary and re.search(r"theorem leanc_check_[0-9a-f]{16}_0\b", res.summary), res.summary
 
 
 def test_the_exporter_runs_no_code_of_the_proof_modules(tmp_path, needs_lean, monkeypatch):
     monkeypatch.setattr(lean_gate, "lean_source_violations", lambda *a, **k: [])
-    monkeypatch.setattr(Path, "unlink", lambda self: None)
+    monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: None)
     root, spec = project(tmp_path, CODE_AT_LOAD_TIME)
     res, ctx = gate(root, spec)
     assert res.outcome is Outcome.PASS and RECHECKED in scope(res), res.summary
-    assert b"LOADED-BY" not in (ctx.build_dir / "lean" / "recheck" / EXPORT_FILE).read_bytes()
+    assert b"LOADED-BY" not in exported(ctx).read_bytes()
 
 
 @pytest.mark.parametrize(
@@ -230,18 +263,28 @@ def test_proofs_that_could_not_be_rechecked_still_pass_and_the_scope_says_so(
     tmp_path, needs_lean, monkeypatch, programs, reason
 ):
     with_programs(monkeypatch, **programs)
-    root, spec = project(tmp_path)
-    res, _ = gate(root, spec)
-    assert res.outcome is Outcome.PASS, res.summary
-    assert reason in res.details["second_kernel"]["not_rechecked"]
-    assert NOT_RECHECKED in scope(res) and reason in scope(res) and RECHECKED not in scope(res)
+    passes_without_a_second_opinion(tmp_path, reason)
+
+
+@pytest.mark.parametrize(
+    "seconds,reason",
+    [(0.0, "exhausted before leanexport"), (0.1, "leanexport timed out")],
+    ids=["no-time-left", "too-little-time"],
+)
+def test_a_second_kernel_without_enough_time_does_not_block_the_pass(tmp_path, needs_lean, monkeypatch, seconds, reason):
+    def short_of_time(runner, *arguments):
+        runner.deadline = time.monotonic() + seconds
+        return second_opinion(runner, *arguments)
+
+    monkeypatch.setattr(lean_gate, "second_opinion", short_of_time)
+    passes_without_a_second_opinion(tmp_path, reason)
 
 
 def test_a_rejection_blocks_the_pass(tmp_path, needs_lean, monkeypatch):
     with_programs(monkeypatch, second_kernel="/bin/false")
     root, spec = project(tmp_path)
-    res, _ = gate(root, spec)
-    assert res.outcome is Outcome.ERROR and DISAGREEMENT in res.summary
+    res, ctx = gate(root, spec)
+    assert res.outcome is Outcome.ERROR and DISAGREEMENT in res.summary and exported(ctx).exists()
     assert not any(t["proved"] for t in res.details["theorems"]) and "assumptions" not in res.details
 
 
