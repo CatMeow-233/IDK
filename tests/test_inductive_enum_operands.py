@@ -8,7 +8,7 @@ from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tal
 from inductive_gate_support import codes
 from inductive_replay_support import cbmc_checked
 
-from leanc.backends.cbmc.enum_conversions import SIGN_STILL_READ
+from leanc.backends.cbmc.operand_conversions import SIGN_STILL_READ
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.cbmc.text_agreement import Agreement

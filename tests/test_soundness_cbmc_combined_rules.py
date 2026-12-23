@@ -17,10 +17,10 @@ from record_layout_support import (
 )
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID, SIGN_STILL_READ
+from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID, SIGN_STILL_READ
 from leanc.backends.cbmc.findings import UNAPPLIED_FLAGS
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID
-from leanc.backends.cbmc.gate import CONSTANT_AGREEMENT, ENUM_AGREEMENT, LAYOUT_AGREEMENT
+from leanc.backends.cbmc.gate import CONSTANT_AGREEMENT, OPERAND_AGREEMENT, LAYOUT_AGREEMENT
 from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID, Agreement
 from leanc.foundation.status import Outcome
 
@@ -70,7 +70,7 @@ def test_every_held_problem_is_named_where_the_run_would_pass(tmp_path):
     assert res.outcome is Outcome.ERROR, res.summary
     verdict_names_every_held_problem(res)
     assert "32 bytes for CBMC, 20 bytes for clang" in res.details[LAYOUT_AGREEMENT.detail_key]
-    assert SIGN_STILL_READ in res.details[ENUM_AGREEMENT.detail_key] and REFUSED_FLAG in res.details[UNAPPLIED_FLAGS.detail_key]
+    assert SIGN_STILL_READ in res.details[OPERAND_AGREEMENT.detail_key] and REFUSED_FLAG in res.details[UNAPPLIED_FLAGS.detail_key]
     assert "is 32 for CBMC and 20 for clang" in res.details[CONSTANT_AGREEMENT.detail_key]
 
 
@@ -80,7 +80,7 @@ def test_a_size_the_sign_of_an_enum_decides_is_an_enum_problem_and_a_constant_pr
     res = run_cbmc(shape.project(tmp_path))
     assert res.outcome is Outcome.ERROR, res.summary
     verdict_names_every_held_problem(res)
-    assert SIGN_STILL_READ in res.details[ENUM_AGREEMENT.detail_key]
+    assert SIGN_STILL_READ in res.details[OPERAND_AGREEMENT.detail_key]
     assert "is 1 for CBMC and 4 for clang" in res.details[CONSTANT_AGREEMENT.detail_key]
 
 
@@ -141,8 +141,8 @@ def test_words_text_and_flags_are_named_in_one_inconclusive_verdict_and_the_enum
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     assert DIVERGENT_WORDS in res.summary and "__pascal" in res.summary and REFUSED_FLAG in res.summary
     assert [problem["source"] for problem in res.details["project_text"]["problems"]] == [SOURCE_FILE]
-    assert SIGN_STILL_READ in res.details[ENUM_AGREEMENT.detail_key]
-    assert {FRONT_END_WORD_RULE_ID, PROJECT_TEXT_RULE_ID, ENUM_RULE_ID} <= {item.rule_id for item in res.diagnostics}
+    assert SIGN_STILL_READ in res.details[OPERAND_AGREEMENT.detail_key]
+    assert {FRONT_END_WORD_RULE_ID, PROJECT_TEXT_RULE_ID, OPERAND_RULE_ID} <= {item.rule_id for item in res.diagnostics}
 
 
 def test_the_text_checks_read_the_text_without_the_inserted_conversions(tmp_path):
