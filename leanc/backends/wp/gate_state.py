@@ -58,6 +58,7 @@ def _initial_details(ctx: BackendContext) -> dict[str, Any]:
         "missing_specification": [],
         "other_warnings": [],
         "assumed_properties": None,
+        "precondition_witness": None,
         "notes": [],
         "assumptions": [],
     }
@@ -107,12 +108,16 @@ class WpGate:
     def invoke(
         self, what: str, tool: str, argv: list[str], limits: Limits, env: dict[str, str] | None = None
     ) -> ProcResult:
+        environment = {**self.env, **(env or {})}
+        proc = self.ctx.run(argv, limits=limits, cwd=self.snapshot, env_extra=environment, mounts=self.mounts)
+        self.record(what, tool, proc, limits.max_output_bytes)
+        return proc
+
+    def record(self, what: str, tool: str, proc: ProcResult, max_output_bytes: int) -> None:
         ctx = self.ctx
-        proc = ctx.run(argv, limits=limits, cwd=self.snapshot, env_extra={**self.env, **(env or {})}, mounts=self.mounts)
         log = self.raw_root / f"{what}.log"
         log.write_text(redact(proc.stdout + (STDERR_SEPARATOR + proc.stderr if proc.stderr else "")), encoding="utf-8")
         self.details["raw"][f"{what}_log"] = ctx.relrun(log)
-        self.details["argv"][what] = list(argv)
-        note = f"output truncated at {limits.max_output_bytes} bytes" if proc.output_truncated else None
+        self.details["argv"][what] = list(proc.display_argv or proc.argv)
+        note = f"output truncated at {max_output_bytes} bytes" if proc.output_truncated else None
         self.invocations.append(proc.to_invocation(tool, ctx.run_dir, ctx.log_name(STAGE, what), note=note))
-        return proc

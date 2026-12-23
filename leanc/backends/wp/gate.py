@@ -43,6 +43,7 @@ from leanc.backends.wp.installation import (
     tool_path,
     why3_config_provers,
 )
+from leanc.backends.wp.precondition_witness import witness_precondition
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
 from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
 from leanc.foundation.models import StageResult
@@ -118,6 +119,8 @@ class _WpRun(WpGate):
         verdict = self._compare_with_clang(proof) or repeat_smoke_tests(self, proof) or final_verdict(evidence)
         if verdict.outcome is Outcome.PASS:
             self.details["assumed_properties"] = list_assumed_properties(self, proof)
+            seen_by_frama_c = {unit.source: unit.annotation_pass for unit in self.unit_texts}
+            self.details["precondition_witness"] = witness_precondition(self, seen_by_frama_c)
         return verdict
 
     def _check_spec(self) -> Verdict | None:

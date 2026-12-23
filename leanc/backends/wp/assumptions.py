@@ -116,6 +116,24 @@ def _non_vacuity_evidence(smoke_tests: dict) -> str:
     )
 
 
+def precondition_statement(target: str, witness: dict) -> str:
+    requires = witness["requires_clauses"]
+    if requires == 0:
+        return f"precondition: the approved contract of {target}() has no requires clause, so every call satisfies it"
+    if witness["problem"] is not None:
+        return (
+            f"precondition NOT witnessed: no test case is known to call {target}() with every requires clause true "
+            f"({witness['problem']}); this does not show that the contract is contradictory and does not block the pass: "
+            "check that a legal call exists"
+        )
+    cases = ", ".join(case["case"] for case in witness["cases"] if case["problem"] is None)
+    return (
+        f"precondition witnessed (evidence, not proof): the approved test cases {cases} call {target}(), every requires "
+        f"clause that applies to their calls is true, and together they evaluate all {requires} (Frama-C's E-ACSL, in a "
+        "separate gcc build of the test driver and the editable code)"
+    )
+
+
 def _build_standard(spec: Spec) -> str:
     return requested_standard(spec.compile.flags) or spec.language.standard
 
@@ -176,6 +194,7 @@ def wp_assumptions(
         "loop invariants, loop variants, assertions and helper-function contracts written in the editable sources "
         "are proof obligations (all proved), not assumptions",
         _non_vacuity_evidence(details.get("smoke_tests") or {}),
+        precondition_statement(target, details["precondition_witness"]),
         "the result concerns the C source as preprocessed and parsed by Frama-C with its own C library headers: the "
         "project text and the sizes it spells equal the build's, but the values of library macros (SOMAXCONN is 128 "
         "there and 4096 in glibc) and the width and signedness of library types (clock_t is an unsigned 32-bit type there "
