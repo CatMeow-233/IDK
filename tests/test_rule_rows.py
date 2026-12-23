@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from leanc.rules import acsl, c_names, c_rules, lean_rules
+from leanc.lang.c_identifiers import C_KEYWORDS
+from leanc.rules import acsl, c_names, c_rules, lean_rules, preprocessor
 from leanc.rules.source import source_violations
 from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
@@ -49,6 +50,32 @@ DANGEROUS_ROWS = (
     "syscall", "ptrace", "socket", "socketpair", "connect", "bind", "listen", "accept", "accept4", "sendto", "recvfrom",
     "prctl", "setrlimit", "mprotect",
 )
+ALLOWED_IMPORT_ROWS = (
+    "memcpy", "memmove", "memset", "bzero", "memcmp", "memchr", "strlen", "strnlen", "strcmp", "strncmp", "strcpy",
+    "strncpy", "strcat", "strncat", "strchr", "strrchr", "strstr", "malloc", "calloc", "realloc", "free", "abs", "labs",
+    "llabs", "__assert_fail", "__assert_rtn", "_wassert", "printf", "fprintf", "puts", "putchar", "fputs", "fputc",
+    "putc", "stdout", "stderr", "__errno_location", "__error", "_errno", "__stack_chk_fail", "__stack_chk_guard",
+)
+OTHER_LIBC_ROWS = (
+    "assert", "static_assert", "main", "aligned_alloc", "strdup", "strndup", "sprintf", "snprintf", "vprintf",
+    "vfprintf", "vsnprintf", "getchar", "fgets", "fopen", "fclose", "fread", "fwrite", "read", "write", "open", "close",
+    "rand", "srand", "time", "clock", "sleep", "usleep", "atoi", "atol", "strtol", "strtoul", "strtoll", "strtoull",
+    "qsort", "bsearch", "errno", "offsetof", "NULL", "EOF", "true", "false", "bool", "isalpha", "isdigit", "isspace",
+    "toupper", "tolower", "div", "ldiv",
+)
+VERIFIER_HOOK_ROWS = ("__CPROVER", "__VERIFIER", "nondet_")
+C_KEYWORD_ROWS = (
+    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float",
+    "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed", "sizeof",
+    "static", "struct", "switch", "typedef", "union", "unsigned", "void", "volatile", "while", "alignas", "alignof",
+    "typeof", "typeof_unqual", "constexpr", "nullptr", "thread_local",
+)
+INCLUDE_ESCAPE_ROWS = ("include_next", "import", "embed")
+C23_CONDITIONAL_ROWS = ("elifdef", "elifndef")
+DIRECTIVE_ROWS = (
+    "include", "define", "undef", "if", "ifdef", "ifndef", "elif", "elifdef", "elifndef", "else", "endif", "error",
+    "warning", "pragma", "line",
+)
 LIBRARY_NAME_ROWS = (
     ("TERMINATION", TERMINATION_ROWS), ("DANGEROUS_IMPORT", (*DANGEROUS_ROWS, "pthread_create", "thrd_create")),
 )
@@ -77,12 +104,62 @@ META_ROWS = (
     "register_builtin_option", "declare_config_elab", "register_tactic_tag", "grind_propagator",
     "builtin_grind_propagator",
 )
+ALLOWED_ATTRIBUTE_ROWS = (
+    "simp", "reducible", "irreducible", "semireducible", "inline", "noinline", "specialize", "grind", "ext",
+    "induction_eliminator", "cases_eliminator", "elab_as_elim", "match_pattern", "refl", "symm", "inherit_doc",
+    "deprecated", "congr",
+)
+ALLOWED_OPTION_ROWS = (
+    "maxHeartbeats", "maxRecDepth", "synthInstance.maxHeartbeats", "synthInstance.maxSize", "linter.", "pp.",
+)
 INSTANCE_ROWS = ("instance", "export", "unif_hint")
 LEAN_ROWS = (
     ("LEAN_UNSAFE", UNSAFE_ROWS), ("LEAN_NATIVE", (*NATIVE_ROWS, "native", "native_decide")),
     ("LEAN_METAPROGRAM", META_ROWS), ("LEAN_INSTANCE", INSTANCE_ROWS), ("LEAN_AXIOM", ("axiom",)),
 )
 ACSL_ROWS = ("admit", "axiom", "axiomatic", "inductive", "ghost")
+ACSL_CONTRACT_ROWS = (
+    "requires", "ensures", "assigns", "assumes", "terminates", "decreases", "exits", "allocates", "frees", "complete",
+    "disjoint",
+)
+ACSL_LOGIC_ROWS = ("predicate", "logic", "lemma")
+ACSL_OTHER_KEYWORD_ROWS = (
+    "behavior", "behaviors", "loop", "invariant", "variant", "assert", "check", "for", "breaks", "continues", "returns",
+    "type", "global", "model", "volatile", "import", "module", "pragma", "allocation",
+)
+WORD_TABLES = {
+    "attributes": (c_rules._ATTRIBUTE_RULES, {word: rule for rule, words in ATTRIBUTE_ROWS for word in words}),
+    "termination": (c_names.TERMINATION_NAMES, TERMINATION_ROWS),
+    "dangerous": (c_names.DANGEROUS_NAMES, DANGEROUS_ROWS),
+    "allowed-imports": (c_names.ALLOWED_IMPORTS, ALLOWED_IMPORT_ROWS),
+    "libc": (c_names.LIBC_NAMES, (*ALLOWED_IMPORT_ROWS, *TERMINATION_ROWS, *DANGEROUS_ROWS, *OTHER_LIBC_ROWS)),
+    "verifier-hooks": (c_names._VERIFIER_HOOK_PREFIXES, VERIFIER_HOOK_ROWS),
+    "c-keywords": (C_KEYWORDS, C_KEYWORD_ROWS),
+    "directives": (preprocessor._STANDARD_DIRECTIVES, DIRECTIVE_ROWS),
+    "macro-directives": (preprocessor.MACRO_DEFINITION_DIRECTIVES, ("define", "undef")),
+    "test-directives": (preprocessor._CONDITIONAL_TEST_DIRECTIVES, ("if", "elif")),
+    "unchecked-directives": (preprocessor.UNCHECKED_DIRECTIVES, ("error", "warning", "else", "endif")),
+    "c23-conditionals": (preprocessor.C23_CONDITIONAL_DIRECTIVES, C23_CONDITIONAL_ROWS),
+    "include-escapes": (preprocessor._INCLUDE_ESCAPE_DIRECTIVES, INCLUDE_ESCAPE_ROWS),
+    "lean-modules": (lean_rules.RESERVED_MODULE_ROOTS, RESERVED_MODULE_ROWS),
+    "lean-imports": (lean_rules.STANDARD_LEAN_IMPORT_ROOTS, ("Init", "Std")),
+    "lean-sorry": (lean_rules._SORRY_WORDS, SORRY_ROWS),
+    "lean-unsafe": (lean_rules._UNSAFE_WORDS, UNSAFE_ROWS),
+    "lean-native": (lean_rules._NATIVE_PARTS, NATIVE_ROWS),
+    "lean-meta": (lean_rules._META_WORDS, META_ROWS),
+    "lean-hash-commands": (lean_rules._DISPLAY_ONLY_HASH_COMMANDS, ("check", "print", "synth")),
+    "lean-instance": (lean_rules._INSTANCE_WORDS, INSTANCE_ROWS),
+    "lean-attributes": (lean_rules.ALLOWED_ATTRIBUTES, ALLOWED_ATTRIBUTE_ROWS),
+    "lean-attribute-scopes": (lean_rules._ATTRIBUTE_SCOPE_WORDS, ("local", "scoped")),
+    "lean-options": (lean_rules.ALLOWED_OPTIONS, ALLOWED_OPTION_ROWS),
+    "acsl-forbidden": (set(acsl._FORBIDDEN_WORDS), ACSL_ROWS),
+    "acsl-contract": (acsl._CONTRACT_HEADS, ACSL_CONTRACT_ROWS),
+    "acsl-logic": (acsl._LOGIC_HEADS, ACSL_LOGIC_ROWS),
+    "acsl-loop": (acsl._LOOP_HEADS, ("invariant", "assigns", "variant")),
+    "acsl-keywords": (acsl._KEYWORDS, (*ACSL_CONTRACT_ROWS, *ACSL_LOGIC_ROWS, *ACSL_ROWS, *ACSL_OTHER_KEYWORD_ROWS)),
+    "acsl-types": (acsl.ACSL_TYPE_WORDS, ("integer", "real", "boolean")),
+    "acsl-binders": (acsl._BINDERS_WITH_INNER_SEMICOLON, ("\\forall", "\\exists", "\\let", "\\lambda")),
+}
 
 
 def _flat(rows) -> list[tuple[str, str]]:
@@ -99,24 +176,9 @@ def reported():
     return _reported
 
 
-@pytest.mark.parametrize(
-    "table, rows",
-    [
-        (c_rules._ATTRIBUTE_RULES, {word: rule for rule, word in _flat(ATTRIBUTE_ROWS)}),
-        (c_names.TERMINATION_NAMES, set(TERMINATION_ROWS)),
-        (c_names.DANGEROUS_NAMES, set(DANGEROUS_ROWS)),
-        (lean_rules.RESERVED_MODULE_ROOTS, set(RESERVED_MODULE_ROWS)),
-        (lean_rules._SORRY_WORDS, set(SORRY_ROWS)),
-        (lean_rules._UNSAFE_WORDS, set(UNSAFE_ROWS)),
-        (lean_rules._NATIVE_PARTS, set(NATIVE_ROWS)),
-        (lean_rules._META_WORDS, set(META_ROWS)),
-        (lean_rules._INSTANCE_WORDS, set(INSTANCE_ROWS)),
-        (set(acsl._FORBIDDEN_WORDS), set(ACSL_ROWS)),
-    ],
-    ids=["attributes", "termination", "dangerous", "modules", "sorry", "unsafe", "native", "meta", "instance", "acsl"],
-)
+@pytest.mark.parametrize("table, rows", WORD_TABLES.values(), ids=WORD_TABLES)
 def test_the_table_holds_exactly_the_expected_rows(table, rows):
-    assert table == rows
+    assert table == type(table)(rows)
 
 
 @pytest.mark.parametrize("rule, name", _flat(ATTRIBUTE_ROWS))
