@@ -15,6 +15,7 @@ from leanc.lang.clang_ast import (
     top_level_declared_names,
     unit_ast_facts,
 )
+from leanc.rules.clang_tree import RefusedCode, children, parsed_tree
 from leanc.rules.system_spans import system_only_text
 from leanc.toolchain.tools import find_tool
 
@@ -213,3 +214,16 @@ def test_functions_with_a_body_outside_headers_are_the_editable_definitions():
     )
     assert facts.editable_defined == {"defined", "given", "header_macro", "pasted"}
     assert facts.protected_defined_in == {"api": HEADER, "pasted_in_header": HEADER}
+
+
+def test_children_under_another_key_are_found_or_the_tree_is_refused():
+    place = {"range": {"begin": {"col": 1, "tokLen": 1, "offset": 0, "file": "a.c"}, "end": {}}}
+    values = {"kind": "InitListExpr", "array_filler": [{"kind": "ImplicitValueInitExpr"}, {"kind": "CallExpr"}]}
+    tree = {"kind": "TranslationUnitDecl", "inner": [{"kind": "VarDecl", **place, "inner": [values]}]}
+    ((read,),) = map(children, placed_declarations(json.dumps(tree)))
+    assert [child["kind"] for child in children(read)] == ["ImplicitValueInitExpr", "CallExpr"]
+    values["body"] = values.pop("array_filler")
+    with pytest.raises(ClangAstError, match="unknown key 'body'"):
+        placed_declarations(json.dumps(tree))
+    with pytest.raises(RefusedCode, match="unknown key 'body'"):
+        parsed_tree(json.dumps(tree))

@@ -11,6 +11,7 @@ __all__ = [
     "FUNCTION_DECL",
     "INNER_KEY",
     "KIND_KEY",
+    "LISTS_OF_NODES",
     "NAME_KEY",
     "PLACE_KEY",
     "RECORD_DECL",
@@ -24,6 +25,7 @@ __all__ = [
     "SYSTEM_ROLES",
     "Reference",
     "UnitAstFacts",
+    "check_lists_of_nodes",
     "implicit_builtin_names",
     "placed_declarations",
     "top_level_declared_names",
@@ -33,6 +35,7 @@ __all__ = [
 ROOT_KIND = "TranslationUnitDecl"
 KIND_KEY = "kind"
 INNER_KEY = "inner"
+LISTS_OF_NODES = ("array_filler", INNER_KEY)
 NAME_KEY = "name"
 LOC_KEY = "loc"
 RANGE_KEY = "range"
@@ -428,6 +431,16 @@ def _place(node: dict, cursor: _Cursor) -> None:
             node[PLACE_KEY] = (expansion.file, expansion.offset)
 
 
+def _is_node(value: Any) -> bool:
+    return isinstance(value, dict) and KIND_KEY in value
+
+
+def check_lists_of_nodes(node: dict) -> None:
+    for key, value in node.items():
+        if isinstance(value, list) and key not in LISTS_OF_NODES and any(map(_is_node, value)):
+            raise ClangAstError(f"a {node[KIND_KEY]} node holds nodes under the unknown key {key!r}")
+
+
 def placed_declarations(dump: str) -> list[dict]:
     declarations = _top_level(_parsed(dump))
     cursor = _Cursor()
@@ -439,6 +452,7 @@ def placed_declarations(dump: str) -> list[dict]:
         elif isinstance(value, dict):
             if KIND_KEY in value:
                 _place(value, cursor)
+                check_lists_of_nodes(value)
             elif _is_bare_location(value) or _is_macro_location(value):
                 cursor.located(value)
                 continue

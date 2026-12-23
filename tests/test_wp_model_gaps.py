@@ -16,7 +16,7 @@ from leanc.backends.wp.frama_c_warnings import (
     WHAT_TO_DO,
     warning_gap,
 )
-from leanc.backends.wp.model_gaps import ModelGap
+from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline.repair_progress import proof_repairable
@@ -28,6 +28,7 @@ UNION_WARNING = (
 )
 WARNINGS_THAT_BLOCK_A_PROOF = {
     "wp:union": UNION_WARNING.format(place="src/impl.c:2"),
+    "unreadable cast": "[wp] src/impl.c:2: Warning: \n  Cast with incompatible pointers types (source: s*) (target: sint8*)\n",
     "wp:hypothesis": "[wp:hypothesis] src/impl.c:2: Warning: 'bigger' relation must be well-founded\n",
     "unknown attribute": "[kernel:attrs:unknown] src/impl.c:2: Warning: Ignoring unknown attribute: ext_vector_type\n",
     "format string": "[kernel:typing:variadic:format:nonliteral] src/impl.c:2: Warning: Call to function printf\n",
@@ -36,7 +37,7 @@ WARNINGS_THAT_BLOCK_A_PROOF = {
     "a new message": "[wp] src/impl.c:2: Warning: skipped\n",
     "a kernel message without a key": "[kernel] src/impl.c:2: Warning: Too many initializers for array t\n",
 }
-CAST_WARNING = "[wp] {place}Warning: \n  Cast with incompatible pointers types (source: s*) (target: sint8*)\n"
+CAST_ARGUMENT = "[kernel:typing:variadic] src/impl.c:2: Warning: Incorrect type for argument 2. The argument will be cast from {} to {}."
 UNUSABLE_SYNTAX_TREES = {
     "another form": ({"stdout": json.dumps({"kind": "FunctionDecl"})}, Outcome.ERROR),
     "failed": ({"exit_code": 1}, Outcome.ERROR),
@@ -49,6 +50,13 @@ struct s { char c; };
 int same(struct s *p);
 """
 CONTRADICTION_C = '#include "add.h"\nint same(struct s *p) { return 0; }\n'
+FILLED_H = """\
+/*@ assigns ((char *)to)[0 .. n - 1]; */
+void fill(void *to, unsigned long n);
+/*@ requires 0 <= a <= 10; ensures \\result == a; */
+int same(int a);
+"""
+FILLED_C = '#include "add.h"\nint same(int a) { int x = a; fill(&x, sizeof x); return x; }\n'
 SAME_CONTRACT = "/*@ requires 0 <= a <= 10; assigns \\nothing; ensures \\result == a; */\nint same(int a);\n"
 MISREAD_C = """\
 #include "add.h"
@@ -76,12 +84,15 @@ int same(int a, int *p);
 """
 HONEST_C = """\
 #include "add.h"
+#include <stdio.h>
 #include <string.h>
+enum state { IDLE, BUSY };
 struct pair { int first; int second; };
 struct record { char tag[2]; short value; int step; };
 int total;
 /*@ requires \\valid(q) && 0 <= *q <= 11; assigns *q; ensures *q == \\old(*q) + 1 && \\result == *q; */
 static int next(int *q) { *q = *q + 1; return *q; }
+__attribute__((cold)) void show(int a, enum state state) { printf("%x %d\\n", a, state); }
 int same(int a, int *p)
 {
     struct pair both = {a, 0};
@@ -102,10 +113,6 @@ int same(int a, int *p)
     return t[0] + text[1] + *p - a + record.step - 1;
 }
 """
-
-
-def _gap(warning: str) -> ModelGap | None:
-    return warning_gap(warning, lambda file, line: False)
 
 
 def _verified(res) -> VerificationResult:
@@ -146,34 +153,39 @@ def test_a_gap_is_named_beside_an_unproved_goal(fake_framac):
 
 @pytest.mark.parametrize("key", sorted(HARMLESS_WARNING_KEYS))
 def test_a_harmless_key_is_no_gap_and_a_longer_key_is(key):
-    assert _gap(f"[{key}] src/impl.c:2: Warning: text") is None
-    assert _gap(f"[{key}:more] src/impl.c:2: Warning: text") is not None
+    assert warning_gap(f"[{key}] src/impl.c:2: Warning: text") is None
+    assert warning_gap(f"[{key}:more] src/impl.c:2: Warning: text") is not None
 
 
 @pytest.mark.parametrize("message", HARMLESS_WP_MESSAGES)
 def test_a_harmless_message_is_no_gap_only_when_wp_prints_it_first(message):
-    assert _gap(f"[wp] src/impl.c:2: Warning: {message}") is None
-    assert (_gap(f"[wp] Warning: {message}") is None) is (message != UNREADABLE_CAST)
-    assert _gap(f"[wp] src/impl.c:2: Warning: other {message}") is not None
-    assert _gap(f"[kernel] src/impl.c:2: Warning: {message}") is not None
+    assert warning_gap(f"[wp] src/impl.c:2: Warning: {message}") is None
+    assert warning_gap(f"[wp] Warning: {message}") is None
+    assert warning_gap(f"[wp] src/impl.c:2: Warning: other {message}") is not None
+    assert warning_gap(f"[kernel] src/impl.c:2: Warning: {message}") is not None
 
 
-@pytest.mark.parametrize(("place", "outcome"), [("src/impl.c:3: ", Outcome.PASS), ("FRAMAC_SHARE/libc/string.h:4: ", Outcome.PASS),
-                                                ("include/add.h:3: ", Outcome.INCONCLUSIVE), ("include/add.h:5: ", Outcome.INCONCLUSIVE),
-                                                ("include/add.h:6: ", Outcome.PASS), ("", Outcome.INCONCLUSIVE)])
-def test_a_cast_that_wp_cannot_read_is_harmless_only_in_c_code(fake_framac, place, outcome):
-    res = run_wp(fake_framac(PASSING, CAST_WARNING.format(place=place) + PASS_CONSOLE))
-    assert res.outcome is outcome and (WHAT_TO_DO[UNREADABLE_CAST] in res.summary) is (outcome is not Outcome.PASS)
+@pytest.mark.parametrize(("warning", "harmless"), [
+    ("[kernel:attrs] Warning: unexpected statement attribute cold", True),
+    ("[kernel:attrs] Warning: unexpected statement attribute noreturn", False),
+    (CAST_ARGUMENT.format("enum st (unsigned int)", "int"), True), (CAST_ARGUMENT.format("int", "unsigned int"), True),
+    (CAST_ARGUMENT.format("long", "int"), False), (CAST_ARGUMENT.format("int *", "unsigned int *"), False),
+    ("[kernel:typing:variadic] src/impl.c:2: Warning: Possible portability issues with enum type for argument 2 "
+     "(use -no-variadic-strict to avoid this warning).", True),
+    ("[kernel:typing:variadic] src/impl.c:2: Warning: Too many arguments: expected 1, given 2.", False),
+])
+def test_an_argument_that_keeps_its_size_and_a_speed_hint_are_harmless(warning, harmless):
+    assert (warning_gap(warning) is None) is harmless
 
 
 @pytest.mark.parametrize("text", ["Memory model hypotheses for function 'add': requires x", "No definition for 'level' interpreted as reads nothing"])
 def test_a_warning_with_a_known_remedy_names_it(text):
     advice = next(advice for sign, advice in WHAT_TO_DO.items() if sign in text)
-    assert _gap(f"[wp] src/impl.c:2: Warning: {text}").problem == f"[wp] {text}: {advice}"
+    assert warning_gap(f"[wp] src/impl.c:2: Warning: {text}").problem == f"[wp] {text}: {advice}"
 
 
 def test_a_line_with_a_warning_in_another_form_is_a_gap():
-    gap = _gap("[wp] Goal typed_add_ensures: Warning: Target turned to False")
+    gap = warning_gap("[wp] Goal typed_add_ensures: Warning: Target turned to False")
     assert gap is not None and gap.file is None and "Target turned to False" in gap.problem
 
 
@@ -193,6 +205,19 @@ def test_a_used_bit_field_of_a_system_header_is_a_gap_that_repair_cannot_close(t
 def test_a_syntax_tree_that_cannot_be_read_ends_without_a_verdict(fake_framac, answer, outcome):
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree=answer))
     assert res.outcome is outcome and "syntax tree" in res.summary
+
+
+def test_a_lost_side_effect_without_a_place_blocks_the_proof(fake_framac):
+    note = {"stderr": "note: previous initialization is here (side effects may not occur at run time)\n"}
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, initializers=note))
+    assert res.outcome is Outcome.INCONCLUSIVE and OVERRIDDEN_INITIALIZER in res.summary
+    assert res.failures[0].location is None and not proof_repairable(_verified(res))
+
+
+@pytest.mark.parametrize("answer", [{"exit_code": 1}, {"output_truncated": True}, {"timed_out": True, "exit_code": None}])
+def test_preprocessed_text_that_clang_cannot_read_ends_without_a_verdict(fake_framac, answer):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, initializers=answer))
+    assert res.outcome is Outcome.ERROR and "its own preprocessed text of src/impl.c" in res.summary
 
 
 def test_no_clang_is_an_error(fake_framac):
@@ -215,6 +240,13 @@ def test_a_contradiction_that_wp_cannot_read_is_not_proved(tmp_path, needs_frama
     assert res.outcome is Outcome.INCONCLUSIVE and "4/4 goals proved" in res.summary, res.summary
     ((file, line, problem),) = [(gap["file"], gap["line"], gap["problem"]) for gap in res.details["model_gaps"]]
     assert (file, line) == ("include/add.h", 2) and WHAT_TO_DO[UNREADABLE_CAST] in problem
+
+
+def test_a_write_through_a_pointer_that_wp_lost_is_not_proved_away(tmp_path, needs_framac):
+    res = run_wp(make_project(tmp_path, header=FILLED_H, src=FILLED_C, function="same"))
+    assert res.outcome is Outcome.INCONCLUSIVE and "5/5 goals proved" in res.summary, res.summary
+    ((file, line, problem),) = [(gap["file"], gap["line"], gap["problem"]) for gap in res.details["model_gaps"]]
+    assert (file, line) == ("src/impl.c", 2) and WHAT_TO_DO[UNREADABLE_CAST] in problem
 
 
 def test_code_that_wp_misreads_is_not_proved_although_every_goal_is(tmp_path, needs_framac):

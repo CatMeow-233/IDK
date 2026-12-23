@@ -12,11 +12,15 @@ DECLARATIONS = """\
 #include <string.h>
 struct record { char tag[2]; short value; char *name; };
 struct bytes { char c[2]; };
-struct outer { struct bytes head; short value; struct bytes more[3]; char grid[2][2]; };
+struct outer { struct bytes head; short value; struct bytes more[3]; char grid[2][4]; };
 struct text { char head[2]; char rest; };
-struct matrix { int cell[9]; };
+struct matrix { int cell[9]; }; struct links { struct pair *only; struct pair *more[2]; };
 struct pair { int first; int second; };
 struct ring { int *items; int data[4]; unsigned head; struct pair last[2]; };
+struct reg { unsigned enable : 1; unsigned count; };
+struct pool { struct outer slots[4]; };
+#define ALIKE struct { char x[2]; } a; struct { short y; } b;
+struct alike { ALIKE };
 extern struct record table[3];
 int outside(int *p);
 static int step(int *p) { if (!p) return 0; (*p)++; return *p; }
@@ -30,6 +34,9 @@ static int seen(const int *p) { return *p; }
 static int down(int *p, int n) { return n ? down(p, n - 1) : *p; }
 static int along(int *p, int n) { return n ? along(p + 1, n - 1) : *p; }
 static char handed_on(char *p) { char *t = ({ p; }); return t[2]; }
+static char element(struct bytes *p, int i) { char *t = &p->c[i]; return *t; }
+static int cell(int (*p)[4], int i) { int *t = &(*p)[i]; return *t; }
+static char listed(char *p) { char *t[2] = {p}; return t[0][2]; }
 """
 MAY_LEAVE_THE_MEMBER = {
     "a library function": "void f(struct record *r) { strcpy(r->tag, \"ok\"); }",
@@ -48,12 +55,24 @@ MAY_LEAVE_THE_MEMBER = {
     "a scalar member": "char f(struct record r) { short *v = &r.value; v[-1] = 7; return r.tag[1]; }",
     "a nested struct": "short f(struct outer o) { struct bytes *p = &o.head; p[1].c[0] = 7; return o.value; }",
     "a row": "char f(struct outer *o) { char *t = o->grid[1]; return t[2]; }",
+    "an element at an unknown index": "char f(struct record *r, int i) { char *t = &r->tag[i]; return *t; }",
+    "an element at an unknown index for a function": "int f(struct ring *q, int i) { return step(&q->data[i]); }",
+    "the end of an array": "char f(struct record *r) { return *&r->tag[2]; }",
+    "a row past the end": "char f(struct outer *o) { char *t = &o->grid[2][0]; return *t; }",
+    "a member of an element at an unknown index": "char f(struct outer *o, int i) { char *t = &o->more[i].c[0]; return *t; }",
+    "a row at an unknown index": "char f(struct outer *o, int i) { char *t = o->grid[i]; return *t; }",
+    "a parameter with an element at an unknown index": "char f(struct outer *o) { return element(&o->head, 2); }",
+    "a pointer to an array": "int f(struct ring *q) { return cell(&q->data, 4); }",
+    "a struct with a bit-field": "unsigned f(struct reg *r) { unsigned *t = &r->count; return t[-2]; }",
+    "a struct of unnamed types that are printed alike": "char f(struct alike *r) { char *t = r->a.x; return t[2]; }",
+    "a struct of two types with one name": "char f(void) { struct two { struct bytes a; struct bytes { short y; } b; } r; char *t = r.a.c; return t[2]; }",
     "a sum": "char f(struct record *r) { return *(r->tag + 2); }",
     "a returned pointer": "char *f(struct record *r) { return r->tag; }",
     "a stored pointer": "void f(struct ring *q) { q->items = &q->last[0].first; }",
     "a global pointer": "char *f = table[0].tag;",
     "an initializer list": "char f(struct record *r) { char *t[1] = {r->tag}; return t[0][2]; }",
-    "an initializer list with fewer elements": "char f(struct record *r) { char *t[4] = {r->tag}; return t[0][2]; }",
+    "a list with fewer values": "char f(struct record *r) { char *t[2] = {r->tag}; return t[0][2]; }",
+    "a parameter in a list with fewer values": "char f(struct record *r) { return listed(r->tag); }",
     "an integer": "char f(struct record *r) { char *t = (char *)(unsigned long)r->tag; return t[2]; }",
     "a choice": "char f(struct record *r, char *o, int c) { return (c ? r->tag : o)[2]; }",
     "a statement expression": "char f(struct record *r) { return ({ r->tag; })[2]; }",
@@ -68,6 +87,11 @@ STAYS_IN_THE_MEMBER = {
     "a recursive parameter": "int f(struct ring *q) { return down(&q->data[0], 3); }",
     "a local pointer to one element": "int f(struct ring *q) { struct pair *p = &q->last[0]; p->first = 1; p->second += 2; return p->second; }",
     "parentheses": "int f(struct ring *q) { int *p = (&q->data[0]); *(p) = step((p)); return (q->last[1]).first; }",
+    "the last element": "int f(struct ring *q) { int *p = &q->data[3]; return *p; }",
+    "the last element of the last row": "char f(struct outer *o) { char *t = &o->grid[1][3]; return *t; }",
+    "an element of an array of structs": "int f(int i) { short *p = &table[i].value; return *p; }",
+    "a struct with one member": "short f(struct pool *p, int i) { struct outer *o = &p->slots[i]; o++; return o->value; }",
+    "a struct of pointers": "int f(struct links *l) { struct pair **p = l->more; return p[1] == l->only; }",
     "a tested pointer": "int f(struct ring *q) { int *p = &q->data[0]; (void)p; assert(p); return p && p != q->items ? *p : 0; }",
     "a struct of one array": "int f(struct matrix *m) { return sum(m->cell, 9); }",
     "an array beside a member of its element type": "void f(struct text *t) { strcpy(t->head, \"ok\"); }",
@@ -105,3 +129,10 @@ def test_a_function_of_another_editable_file_is_judged_by_its_body(tmp_path, nee
     callee = syntax_tree(tmp_path, "void set(int *p) { *p = 1; } void clear(int *p) { p[0] = p[1] = 0; }\n", OTHER_UNIT)
     ((file, offset, problem),) = unmodelled_code({UNIT: caller, OTHER_UNIT: callee})
     assert (file, problem) == (UNIT, MEMBER_POINTER) and (tmp_path / UNIT).read_text()[:offset].count("\n") == 2
+
+
+def test_a_function_declared_static_is_judged_by_the_body_of_its_own_unit(tmp_path, needs_clang):
+    caller = syntax_tree(tmp_path, "struct s { char a[2]; int b; }; static void set(char *p);\nvoid f(struct s *s) { set(s->a); }\n"
+                                   "void set(char *p) { p[2] = 1; }\n")
+    callee = syntax_tree(tmp_path, "void set(char *p) { *p = 1; }\n", OTHER_UNIT)
+    assert [(item.file, item.problem) for item in unmodelled_code({UNIT: caller, OTHER_UNIT: callee})] == [(UNIT, MEMBER_POINTER)]

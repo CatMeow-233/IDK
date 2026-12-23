@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from itertools import chain
 
@@ -35,10 +36,11 @@ __all__ = [
     "called_function",
     "inner",
     "is_automatic",
+    "is_scalar",
     "nodes",
     "parts_of_the_object",
     "taken_addresses",
-    "unwrapped",
+    "type_text",
     "variables",
 ]
 
@@ -54,30 +56,36 @@ LOAD = "LValueToRValue"
 ARRAY_DECAY = "ArrayToPointerDecay"
 ADDRESS_OF = "&"
 DEREFERENCE = "*"
+SCALAR_TYPE_RE = re.compile(
+    r"\*[^*]*$|^(?:(?:const|volatile|signed|unsigned|char|short|int|long|float|double|_Bool|__int128|enum \w+)(?: |$))+$"
+)
 AUTOMATIC_STORAGE = frozenset({None, "auto", "register"})
 
-FunctionKey = tuple[str | None, str]
+FunctionKey = tuple[str | None, str | None]
 
 
 def inner(node: dict) -> list[dict]:
     return [] if node[KIND_KEY] == UNEVALUATED else clang_tree.children(node)
 
 
+def type_text(node: dict) -> str:
+    spelled = node.get("type", {})
+    return spelled.get("desugaredQualType") or spelled.get("qualType", "")
+
+
+def is_scalar(node: dict) -> bool:
+    return SCALAR_TYPE_RE.search(type_text(node)) is not None
+
+
 def nodes(root: dict) -> Iterator[dict]:
     return clang_tree.nodes(root, inner)
-
-
-def unwrapped(node: dict) -> dict:
-    while node[KIND_KEY] == PARENTHESES:
-        node = inner(node)[0]
-    return node
 
 
 def _parts_inside(node: dict) -> list[dict]:
     if node.get("isArrow") or node.get("opcode") == DEREFERENCE:
         return []
     if node[KIND_KEY] == SUBSCRIPT:
-        return [operand for operand in inner(node) if unwrapped(operand).get("castKind") == ARRAY_DECAY]
+        return [operand for operand in inner(node) if operand.get("castKind") == ARRAY_DECAY]
     return inner(node)
 
 
@@ -104,7 +112,7 @@ def taken_addresses(root: dict) -> list[dict]:
     taken: list[dict] = []
     for node in nodes(root):
         if node[KIND_KEY] == SUBSCRIPT:
-            subscripted |= {id(unwrapped(operand)) for operand in inner(node)}
+            subscripted |= {id(operand) for operand in inner(node)}
         elif node[KIND_KEY] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF:
             taken.append(node)
         elif node.get("castKind") == ARRAY_DECAY and id(node) not in subscripted:
@@ -113,9 +121,9 @@ def taken_addresses(root: dict) -> list[dict]:
 
 
 def called_function(call: dict) -> str | None:
-    callee = unwrapped(inner(call)[0])
-    while callee[KIND_KEY] in CASTS:
-        callee = unwrapped(inner(callee)[0])
+    callee = inner(call)[0]
+    while callee[KIND_KEY] in (PARENTHESES, *CASTS):
+        callee = inner(callee)[0]
     target = callee.get("referencedDecl", {})
     return target[NAME_KEY] if target.get(KIND_KEY) == FUNCTION_DECL else None
 
@@ -124,15 +132,14 @@ class Unit:
     def __init__(self, name: str, declarations: list[dict]):
         self.name = name
         self.declarations = declarations
+        declared = [node for node in declarations if node[KIND_KEY] == FUNCTION_DECL]
         self.functions = {
-            node[NAME_KEY]: node
-            for node in declarations
-            if node[KIND_KEY] == FUNCTION_DECL and any(child[KIND_KEY] == FUNCTION_BODY_KIND for child in inner(node))
+            node[NAME_KEY]: node for node in declared if any(child[KIND_KEY] == FUNCTION_BODY_KIND for child in inner(node))
         }
+        self.static_functions = {node[NAME_KEY] for node in declared if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE}
 
     def nodes(self) -> Iterator[dict]:
         return chain.from_iterable(nodes(declaration) for declaration in self.declarations)
 
-    def key(self, function: str) -> FunctionKey:
-        static = self.functions.get(function, {}).get(STORAGE_CLASS_KEY) == STATIC_STORAGE
-        return (self.name if static else None, function)
+    def key(self, function: str | None) -> FunctionKey:
+        return (self.name if function in self.static_functions else None, function)
