@@ -97,18 +97,21 @@ def test_a_ctype_refusal_keeps_its_identity_when_the_calls_move():
     assert key("int f(int c) { return isdigit(c); }\n") == key("\n\nint f(int c) { return isspace(c) + isdigit(c); }\n")
 
 
-def test_a_range_test_is_the_way_out_and_a_header_wrapper_is_not(needs_clang, tmp_path):
+def test_a_range_test_is_the_way_out_and_a_header_wrapper_of_the_macro_is_not(needs_clang, tmp_path):
     direct = InterfaceProject(sources={SOURCE: DIGIT_SOURCE.replace("{test}", DIGIT_CALL)})
     wrapper = "static inline int nocase_digit(const char *x) { return " + DIGIT_CALL + "; }\nint eq_nocase"
     header = MACRO_HEADER.replace("#include <stddef.h>\n", "#include <ctype.h>\n#include <stddef.h>\n").replace("int eq_nocase", wrapper)
-    wrapped = InterfaceProject(header=header, sources={SOURCE: DIGIT_SOURCE.replace("{test}", "nocase_digit(x)")})
+    through_header = {SOURCE: DIGIT_SOURCE.replace("{test}", "nocase_digit(x)")}
+    wrapped = InterfaceProject(header=header, sources=through_header)
+    function = InterfaceProject(header=header.replace("<ctype.h>\n", "<ctype.h>\n#undef isdigit\n"), sources=through_header)
     explicit = InterfaceProject(sources={SOURCE: DIGIT_SOURCE.replace("{test}", DIGIT_TEST)})
     for name, project in (("direct", direct), ("wrapped", wrapped)):
         result = project.integrity(tmp_path / name)
         (message,) = messages(result, REFUSED)
         assert CTYPE_TABLE in message and ("This file uses isdigit" in message) is (name == "direct"), message
-    passed = explicit.integrity(tmp_path / "explicit")
-    assert passed.outcome is Outcome.PASS, passed.summary
+    for name, project in (("explicit", explicit), ("function", function)):
+        passed = project.integrity(tmp_path / name)
+        assert passed.outcome is Outcome.PASS, passed.summary
 
 
 def test_a_header_wrapper_with_a_harness_body_is_the_way_out_for_an_unmodelled_function(needs_layout_tools, needs_clang, tmp_path):

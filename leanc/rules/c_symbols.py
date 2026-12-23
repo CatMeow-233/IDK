@@ -77,8 +77,8 @@ ALLOWED_LIBRARY_NAMES = (
 )
 CTYPE_PROBLEM = (
     "imports '{name}', the C library's character table behind the <ctype.h> macros: CBMC has no model of it, and a "
-    "wrapper in a protected header does not help, because it imports the same table. {use}. An edit of the editable "
-    "files can fix it: write an explicit range test instead, for example c >= '0' && c <= '9'"
+    "wrapper in a protected header that uses the macro imports the same table. {use}. An edit of the editable files can "
+    "fix it: write an explicit range test instead, for example c >= '0' && c <= '9'"
 )
 
 
