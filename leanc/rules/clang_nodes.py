@@ -114,7 +114,7 @@ def taken_addresses(root: dict) -> list[dict]:
     for node in nodes(root):
         if node[KIND_KEY] == SUBSCRIPT:
             subscripted |= {id(unwrapped(operand)) for operand in inner(node)}
-        elif node.get("opcode") == ADDRESS_OF:
+        elif node[KIND_KEY] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF:
             taken.append(node)
         elif node.get("castKind") == ARRAY_DECAY and id(node) not in subscripted:
             taken.append(node)

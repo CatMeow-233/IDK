@@ -43,6 +43,7 @@ EVERYTHING_COMMUTES = {
     "an assembly statement": "int f(int a) { __asm__ volatile(\"nop\" : : \"r\"(1)); return a + a; }",
     "a condition that steps": "int f(int a) { return (a++ ?: a) + 1; }",
     "errno": "int f(int a) { errno = outside(a); return errno + a; }",
+    "a bitwise and": "int f(int a) { return (a & 1) + outside(2); }",
     "a size": "int f(int a) { return (int)sizeof(a++ + a++); }",
     "bit-fields nobody uses": "int f(struct flags *p) { struct queue q = {0}; return p == 0 && q.top; }",
     "a pointer beside a call that changes what it points to": "int f(struct queue *q) { return next(&q->top) + (q != 0); }",

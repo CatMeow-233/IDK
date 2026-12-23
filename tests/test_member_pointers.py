@@ -73,6 +73,7 @@ STAYS_IN_THE_MEMBER = {
     "a struct of one type": "int f(struct pair *p) { return sum(&p->first, 2); }",
     "elements of an array of structs": "int f(struct pair *t) { struct pair *p = &t[1]; p++; return p->first; }",
     "a pointer that is a member": "int f(struct ring *q) { int *p = q->items; p++; return *p + (int)strlen(table[0].name); }",
+    "a bitwise and": "int f(struct ring *q) { return q->head & (q->data[0] - 1); }",
     "a size": "int f(struct record *r) { return sizeof r->tag + sizeof(&r->tag[1]); }",
     "a local array": "char f(void) { char t[4]; strcpy(t, \"abc\"); return t[0]; }",
 }
