@@ -217,6 +217,12 @@ def test_constants_without_an_enum_operand_need_one_clang_run(tmp_path):
     assert result == text and len(runs) == 1
 
 
+def test_an_enumerator_and_a_width_of_type_bool_are_read(tmp_path):
+    text = "enum u { NO = (_Bool)0, YES = (_Bool)5 };\nstruct s { unsigned k : (_Bool)7; };\nint f(enum u a) { return a - YES < 0; }\n"
+    result, _ = converted(enum_context(tmp_path), text)
+    assert result == text.replace("a - YES", "((unsigned int)(a)) - YES")
+
+
 def test_a_number_in_an_attribute_is_not_the_value_of_the_enumerator(tmp_path):
     text = 'enum u { A __attribute__((annotate("level", -5))), B };\nint f(enum u a) { return a - 1 > 0; }\n'
     result, _ = converted(enum_context(tmp_path), text)
