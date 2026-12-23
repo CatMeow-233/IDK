@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
 from inductive_gate_support import codes
 from inductive_replay_support import cbmc_checked
 
-from leanc.backends.cbmc.enum_conversions import SIGN_STILL_READ
+from leanc.backends.cbmc.operand_conversions import SIGN_STILL_READ
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.cbmc.text_agreement import Agreement
@@ -16,6 +18,7 @@ from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.preprocess import NO_CONVERTED_TEXT
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
@@ -45,13 +48,20 @@ CONTRACT = {
 RETURN_ONLY = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
 HARNESS_ASSERTION = "assert(0 <= c && c <= n);"
 NEVER_IN_CBMC = "mode - 2 >= 0"
+MARK = "struct tally_mark { _Bool seen : 1; };"
+NEVER_IN_C_BUT_IN_CBMC = "!((struct tally_mark){4}).seen"
 NEVER_IN_C = "mode + 1 < 1"
+STATE = "struct tally_state { unsigned level : 3; };"
+SOURCE_WITH_A_BIT_FIELD = SOURCE.replace(MODES, STATE).replace(
+    "enum tally_mode mode = x == 7 ? TALLY_ON : TALLY_OFF;", "struct tally_state state = {0};"
+)
+ALWAYS_IN_C = "(state.level = (unsigned)n) - 8 < 0"
 
 
-def _context(tmp_path: Path, condition: str, harness: str = RETURN_ONLY) -> BackendContext:
+def _context(tmp_path: Path, condition: str, harness: str = RETURN_ONLY, text: str = SOURCE) -> BackendContext:
     tmp_path.mkdir(exist_ok=True)
     source = tmp_path / "tally.c"
-    source.write_text(SOURCE.replace("@CONDITION@", condition), encoding="utf-8")
+    source.write_text(text.replace("@CONDITION@", condition), encoding="utf-8")
     return tally_context(
         tmp_path, data=tally_spec_data(BELOW), source=source, contracts=json.dumps({"loops": [CONTRACT]}), extra={INDUCTIVE_HARNESS: harness}
     )
@@ -62,8 +72,10 @@ def _gate(ctx: BackendContext) -> StageResult:
     return run_inductive(ctx)
 
 
-def _harness_with(assertion: str, declaration: str = "enum tally_mode mode = nondet_bool() ? TALLY_ON : TALLY_OFF;") -> str:
-    return RETURN_ONLY.replace("int main(void)", f"{MODES}\nint main(void)").replace(HARNESS_ASSERTION, f"{declaration} {assertion}")
+def _harness_with(
+    assertion: str, declaration: str = "enum tally_mode mode = nondet_bool() ? TALLY_ON : TALLY_OFF;", types: str = MODES
+) -> str:
+    return RETURN_ONLY.replace("int main(void)", f"{types}\nint main(void)").replace(HARNESS_ASSERTION, f"{declaration} {assertion}")
 
 
 def test_enum_operands_of_the_editable_code_are_computed_as_in_the_build(tmp_path):
@@ -73,8 +85,26 @@ def test_enum_operands_of_the_editable_code_are_computed_as_in_the_build(tmp_pat
     assert wrong.outcome is Outcome.INCONCLUSIVE and codes(wrong) == [Reason.PROPERTY_UNPROVED], wrong.summary
 
 
+def test_a_bool_bit_field_of_the_editable_code_is_initialised_as_in_the_build(tmp_path):
+    result = _gate(_context(tmp_path, NEVER_IN_C_BUT_IN_CBMC, text=SOURCE.replace(MODES, f"{MODES} {MARK}")))
+    assert result.outcome is Outcome.PASS, result.summary
+
+
 def test_enum_operands_of_the_harness_are_computed_as_in_the_build(tmp_path):
     result = _gate(_context(tmp_path, NEVER_IN_C, _harness_with(f"assert(!({NEVER_IN_CBMC}) && c <= n);")))
+    assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.PROPERTY_UNPROVED], result.summary
+
+
+def test_bit_fields_of_the_editable_code_are_computed_as_in_the_build(tmp_path):
+    honest = _gate(_context(tmp_path / "honest", f"!({ALWAYS_IN_C})", text=SOURCE_WITH_A_BIT_FIELD))
+    assert honest.outcome is Outcome.PASS, honest.summary
+    wrong = _gate(_context(tmp_path / "wrong", ALWAYS_IN_C, text=SOURCE_WITH_A_BIT_FIELD))
+    assert wrong.outcome is Outcome.INCONCLUSIVE and codes(wrong) == [Reason.PROPERTY_UNPROVED], wrong.summary
+
+
+def test_bit_fields_of_the_harness_are_computed_as_in_the_build(tmp_path):
+    harness = _harness_with(f"int below = {ALWAYS_IN_C}; assert(!below && c <= n);", "struct tally_state state;", STATE)
+    result = _gate(_context(tmp_path, "0", harness, SOURCE_WITH_A_BIT_FIELD))
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.PROPERTY_UNPROVED], result.summary
 
 
@@ -95,6 +125,20 @@ def test_a_harness_whose_enum_operands_cannot_be_converted_is_an_error(tmp_path)
     declaration = "__typeof__((enum tally_mode)0 - 1) wide = 0;"
     result = _gate(_context(tmp_path, NEVER_IN_C, _harness_with("assert(wide - 1 < 0 || c <= n);", declaration)))
     assert result.outcome is Outcome.ERROR and SIGN_STILL_READ in result.summary
+
+
+def test_a_conversion_of_the_harness_that_times_out_is_a_timeout(tmp_path):
+    ctx = _context(tmp_path, NEVER_IN_C, _harness_with("assert(mode <= TALLY_ON);"))
+    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    run = ctx.run
+
+    def stalled(argv: list[str], **how: Any) -> ProcResult:
+        proc = run(argv, **how)
+        return replace(proc, timed_out=True, exit_code=None) if "-ast-dump=json" in argv else proc
+
+    ctx.run = stalled
+    result = run_inductive(ctx)
+    assert result.outcome is Outcome.TIMEOUT and f"clang tree of {INDUCTIVE_HARNESS}" in result.summary, result.summary
 
 
 def test_an_editable_unit_the_cbmc_gate_did_not_convert_is_an_error(tmp_path):
