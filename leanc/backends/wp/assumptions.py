@@ -65,7 +65,7 @@ def assumed_property_statements(listing: dict, generated_clauses: list[str]) -> 
     if listing["problem"]:
         return [
             f"the ACSL properties Frama-C assumes without proof could not be listed ({listing['problem']}): read the "
-            "protected headers for axioms, admitted clauses and contracts of functions without a body"
+            "protected headers for axioms, imported modules, admitted clauses and contracts of functions without a body"
         ]
     owners = dict.fromkeys(item["function"] for item in listing["project"])
     statements = [
@@ -73,6 +73,8 @@ def assumed_property_statements(listing: dict, generated_clauses: list[str]) -> 
         + "; ".join(_described(item) for item in listing["project"] if item["function"] == owner)
         for owner in owners
     ]
+    if listing["imported_modules"]:
+        statements.append(f"{ASSUMED_WITHOUT_PROOF}, the axioms of imported modules: " + "; ".join(listing["imported_modules"]))
     library = listing["frama_c_headers"]
     if library:
         functions = ", ".join(dict.fromkeys(item["function"] for item in library if item["function"])) or "none"
@@ -82,7 +84,7 @@ def assumed_property_statements(listing: dict, generated_clauses: list[str]) -> 
             "listed in the wp stage's details.assumed_properties)"
         )
     if not statements and not generated_clauses:
-        return [f"{ASSUMED_WITHOUT_PROOF} (axioms, admitted clauses, contracts of functions without a body): none"]
+        return [f"{ASSUMED_WITHOUT_PROOF} (axioms, imported modules, admitted clauses, contracts of functions without a body): none"]
     return statements
 
 
