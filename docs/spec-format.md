@@ -231,11 +231,8 @@ int main(void) {
 ```
 
 * 每個分支至少一個 `LEANC_REACH`，呼叫之後至少一個。任何探針不可達 → `UNKNOWN`（vacuous）。
-* 每個斷言（harness 與它引入的標頭中，`cbmc --show-properties` 列出的 `assert`、`__CPROVER_assert`、`__CPROVER_precondition`）都必須在某次執行會到達的行上，否則 → `UNKNOWN`（vacuous）：到不了的斷言不檢查任何事。
-  刻意標示「不會到達」的行請寫常數為假的條件：`assert(0)`、`assert(false)`、`assert(!"text")`、`assert(0 && "text")`（`__CPROVER_assert` 亦同）。
-  檢查請寫成 `assert(c)`，不要寫成 `if (!c) assert(0)`（包括這樣展開的巨集）：後者與「不會到達」的行無法區分，從未被評估時也不會被發現。
-  沒有任何地方引用的 static 輔助函式會連同其斷言被 CBMC 丟棄，也不會被發現。
-  寫成蘊含的斷言 `assert(!p || q)` 只要該行到得了就算到達；`p` 從不成立時不會被發現，請改寫成 `if (p) { LEANC_REACH("..."); assert(q); }`。
+* 沒有任何執行到達的斷言不檢查任何事，而關卡仍會通過；通過時報告列出 harness 檔中從未到達的行（見 status-semantics.md）。必須到達的分支請在斷言之前放一個探針：
+  `if (rc != OK) { LEANC_REACH("error"); assert(out == NULL); }`；蘊含式 `assert(!p || q)` 也請這樣改寫，否則 `p` 從不成立時不會被發現。
 * 要證明某個界限真的被探索到，在該界限上放一個探針：`if (len == MAX_LEN) LEANC_REACH("len_max");`。harness 的假設比 `MAX_LEN` 更嚴時，
   這個探針不可達，結果是 `UNKNOWN`。`verification.input_bounds` 做不到這一點：它只是文字。
 * 每個 `nondet_*` 都要有宣告：`leanc.h` 宣告了 `nondet_int`、`nondet_uint`、`nondet_long`、`nondet_ulong`、`nondet_llong`、`nondet_size_t`、`nondet_char`、`nondet_uchar`、`nondet_short`、`nondet_bool`、`nondet_int32_t`、`nondet_uint32_t`、`nondet_int64_t`、`nondet_uint64_t`，其他的在 harness 中以明確的回傳型別宣告（如 `unsigned long long nondet_ulonglong(void);`）。CBMC 把未宣告的函式當成回傳 `int`，輸入只涵蓋 `int` 的值；CBMC 的 `function 'f' is not declared` 警告會使 `cbmc` 關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。沒有型別說明符的宣告（如 `extern nondet_wide();`，或沒有型別的 K&R 參數）會被 CBMC 默默當成 `int`；`cbmc` 關卡以 gcc `-Wimplicit-int -Wmissing-parameter-type` 檢查每個前處理後的單元，任何帶這兩個標記的診斷都列為 `implicit-int`，關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。gcc 遇到語法錯誤會略過其後的內容，因此 gcc 回報的任何帶原始碼位置的 `error:`（例如 CBMC 專用語法 `__CPROVER_bool`、契約、迴圈不變式，或 `-std=gnu89` 下的 C99 `for` 宣告）也會使關卡不會 PASS（無違規時為 `INCONCLUSIVE`；違規仍是反例），列於 `details.implicit_int_check.gcc_errors`。這三處的「違規仍是反例」仍受無函式本體規則限制：函式沒有函式本體、且不是 `nondet_*`、`__CPROVER*`、`__builtin_prefetch`、`__builtin_expect` 時，路徑中對名為 `return_value_<f>` 的變數（CBMC 存放呼叫回傳值的暫存變數，程式中同名的變數也算）有賦值的違規，以及 CBMC 自己針對它回報的 `<caller>.no-body.<f>` 屬性違規，都是 `unmodelled-callee` 診斷，不是反例，不論失敗的檢查是否依賴該值（未宣告或沒有型別說明符的函式若沒有函式本體也一樣；CBMC 何時寫入該暫存變數，見 README.zh-Hant.md「關卡規則」表的「無函式本體的函式（CBMC）」列）。明確寫成 `int nondet_x(void);` 仍只涵蓋 `int` 的值（harness 即規格，屬設計行為）。
@@ -246,7 +243,7 @@ int main(void) {
   位於條件更內層的指定、`++` 與 `--`、參數不是 `_Bool` 的 helper 函式（`void check(int ok)`）、會寫入的 helper 函式、
   `__builtin_choose_expr` 之內對列舉物件的指定。
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。實作通過之後，`leanc spec strength <spec>` 會列出測試與 harness 仍放行的小改動（見 trust-model.md）。
-* `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義；通過時報告會列出 harness 從未到達的可編輯函式與行，可協助發現。
+* `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義；通過時報告會列出沒有任何執行到達的函式與行，可協助發現。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
 * harness 與受保護標頭檔必須讓 clang 與 CBMC 讀到相同的程式：依 `__clang__`、`__GNUC__`、`__STDC_VERSION__`、`__OPTIMIZE__`、`__CPROVER__` 等巨集或 `__has_include` 選擇不同的程式碼、三字元序列、把 `__LINE__` 當作值使用且寫成跨多行的巨集呼叫、以及 harness 中的 `#line`，都會使 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，`project_text_differs`），`inductive` 關卡為 `ERROR`；只改變標註或診斷 pragma 的檢測通常可以通過（見 README.zh-Hant.md「關卡規則」表的「程式文字（CBMC）」列）。
 

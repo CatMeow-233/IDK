@@ -20,16 +20,11 @@ ASSUMPTIONS_BOUND = (
 NARROWED_BY_HARNESS_CODE = "the other harness code can still narrow the covered states"
 INPUT_BOUND_LABEL = "input bound (as documented in the spec; not compared with the harness, whose code decides the inputs)"
 MAX_LISTED_PLACES = 20
-CONSTANT_FALSE_LIMIT = (
-    "no execution reaches the assertion itself, but a check written as if (!c) assert(0) looks the same as a line meant "
-    "to be unreachable, so whether such a check is ever evaluated is not shown"
-)
-UNREFERENCED_STATIC_LIMIT = "assertions in a static function that nothing refers to are not counted"
-ASSERTION_REACH_LIMITS = f"whether the premise of an implication inside an assertion ever holds is not checked; {UNREFERENCED_STATIC_LIMIT}"
-UNREACHED_CODE_LABEL = "editable code never reached from"
+UNREACHED_CODE_LABEL = "code that no execution reaches, starting at main() of"
+UNREACHED_HARNESS_CODE = "an assertion in such harness code holds only because no execution evaluates it"
 UNREACHED_CODE_BASIS = (
-    "cbmc --cover location; code after an assumption that blocks every path is not recognised, and a static function "
-    "that nothing refers to is not listed"
+    "cbmc --cover location, editable sources and harness file; not recognised: code after an assumption that blocks every "
+    "path, a branch on a line that another branch reaches, a static function that nothing refers to"
 )
 
 
@@ -130,15 +125,6 @@ def _shortened(items: list[str]) -> str:
     return ", ".join(items[:MAX_LISTED_PLACES]) + more
 
 
-def _assertion_statement(harness: str, assertions: dict) -> str:
-    reached, constant_false = assertions["reached"], assertions["constant_false"]
-    marked = f"; {len(constant_false)} with a constant-false condition ({_shortened(constant_false)}): {CONSTANT_FALSE_LIMIT}" if constant_false else ""
-    if reached:
-        return f"assertions of {harness}: {reached} are each reached by at least one execution{marked}; {ASSERTION_REACH_LIMITS}"
-    alone = "" if constant_false else ", so only the property classes above were checked"
-    return f"assertions of {harness}: none is reached by an execution{alone}{marked}; {UNREFERENCED_STATIC_LIMIT}"
-
-
 def _line_ranges(lines: list[int]) -> str:
     ranges: list[list[int]] = []
     for line in lines:
@@ -160,7 +146,9 @@ def _unreached_code_statement(harness: str, unreached: dict) -> str:
     if "not_determined" in unreached:
         return f"{label}: not determined ({unreached['not_determined']})"
     files = [_unreached_in_file(file, **entry) for file, entry in sorted(unreached["files"].items())]
-    return f"{label}: " + (f"at least {'; '.join(files)}" if files else "none found") + f" ({UNREACHED_CODE_BASIS})"
+    found = f"at least {'; '.join(files)}" if files else "none found"
+    dead_checks = f"; {UNREACHED_HARNESS_CODE}" if harness in unreached["files"] else ""
+    return f"{label}: {found}{dead_checks} ({UNREACHED_CODE_BASIS})"
 
 
 def scope_assumptions(
@@ -201,8 +189,6 @@ def scope_assumptions(
     if vacuity is not None and vacuity.get("status") == "ok":
         probe_count = len(vacuity.get("properties") or vacuity.get("probes") or {})
         statements.append(f"non-vacuity: all {probe_count} LEANC_REACH probe(s) of the harness are reachable")
-        if "assertions" in vacuity:
-            statements.append(_assertion_statement(verification.harness, vacuity["assertions"]))
     if unreached_code is not None:
         statements.append(_unreached_code_statement(verification.harness, unreached_code))
     statements += _bodiless_statements(bodiless or {})

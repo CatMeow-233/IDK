@@ -147,7 +147,8 @@ def _record_unreached_code(gate: CbmcGate, verify_run: CbmcRun) -> None:
         gate.details["unreached_code"] = {"not_determined": undetermined}
         gate.note(f"coverage run failed (non-blocking): {undetermined}")
         return
-    gate.details["unreached_code"] = {"files": unreached_code(goals, editable)}
+    harness = gate.ctx.spec.verification.harness
+    gate.details["unreached_code"] = {"files": unreached_code(goals, [*editable, harness])}
     if gate.ctx.spec.verification.coverage:
         _record_coverage(gate, coverage)
 
@@ -252,9 +253,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         if unexplained:
             return undecided_verdict(gate, tally, verify_run)
 
-    vacuity_problem, vacuity_reasons = check_vacuity(
-        gate, harness_text, inputs.verify[-1], unwind_insufficient=bool(unwind_reports)
-    )
+    vacuity_problem, vacuity_reasons = check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_reports))
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
         also = ". Also: " + "; ".join(inconclusive) if inconclusive else ""
