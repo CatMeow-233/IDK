@@ -18,9 +18,9 @@ from record_layout_support import (
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID, SIGN_STILL_READ
-from leanc.backends.cbmc.findings import UNAPPLIED_FLAGS
+from leanc.backends.cbmc.findings import FIX_THE_OPERANDS_FIRST, OPERAND_AGREEMENT, UNAPPLIED_FLAGS
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID
-from leanc.backends.cbmc.gate import CONSTANT_AGREEMENT, OPERAND_AGREEMENT, LAYOUT_AGREEMENT
+from leanc.backends.cbmc.gate import CONSTANT_AGREEMENT, LAYOUT_AGREEMENT
 from leanc.backends.cbmc.property_selection import SHOW_PROPERTIES_FLAG
 from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID, Agreement
 from leanc.foundation.status import Outcome
@@ -62,6 +62,11 @@ SIZE_OF_AN_ELEMENT = (
 ELEMENT_FOR_BOTH_TOOLS = f"sizeof ( w_args [ kind ] ) at {SOURCE_FILE}:4 is 8 for CBMC and 24 for clang"
 ASSERTED_ENUM = f"#include <assert.h>\n{ENUM_KIND}\nstatic size_t w_pick(enum w_kind kind) {{ assert(kind); return sizeof kind; }}"
 ASSERTED_IN_THE_HARNESS = "    enum w_mode on = W_ON;\n    assert(on);\n"
+STEP_OF_A_BIT_FIELD = "load.level += step"
+RIGHT_BUT_NOT_CONVERTED = (
+    f"{ENUM_KIND}\nstruct w_load {{ unsigned level : 3; }};\nstatic size_t w_pick(enum w_kind kind, int step) "
+    f"{{ struct w_load load = {{0}}; {STEP_OF_A_BIT_FIELD}; return kind > -1 ? 9 : load.level - 1; }}"
+)
 SIZE_THE_SIGN_OF_AN_ENUM_DECIDES = Shape(
     f"{ENUM_KIND}\nstatic size_t w_pick(void) {{ return sizeof(char[(enum w_kind)0 - 1 > 0 ? 4 : 1]); }}", "w_pick()"
 )
@@ -90,6 +95,16 @@ def test_a_size_the_sign_of_an_enum_decides_is_an_enum_problem_and_a_constant_pr
     verdict_names_every_held_problem(res)
     assert SIGN_STILL_READ in res.details[OPERAND_AGREEMENT.detail_key]
     assert "is 1 for CBMC and 4 for clang" in res.details[CONSTANT_AGREEMENT.detail_key]
+
+
+def test_a_counterexample_under_an_operand_problem_names_the_problem(tmp_path):
+    source = tally_source(RIGHT_BUT_NOT_CONVERTED, "w_pick(W_LOW, 1)")
+    res = run_cbmc(layout_project(tmp_path, source=source))
+    assert res.outcome is Outcome.FAIL, res.summary
+    assert f"{SOURCE_FILE}:4: CBMC computes `{STEP_OF_A_BIT_FIELD}` with" in res.summary and FIX_THE_OPERANDS_FIRST in res.summary
+    written_out = source.replace(STEP_OF_A_BIT_FIELD, "load.level = load.level + step")
+    res = run_cbmc(layout_project(tmp_path / "written_out", source=written_out))
+    assert res.outcome is Outcome.PASS, res.summary
 
 
 def test_the_constant_check_reads_the_converted_text_and_places_its_files_like_the_raw_text(tmp_path):

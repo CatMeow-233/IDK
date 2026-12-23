@@ -11,6 +11,8 @@ __all__ = [
     "APPROVED_FILE_PROBLEMS",
     "CHANGED_WITHOUT_EDITABLE_FILES",
     "EDITABLE_DEPENDENCE_RULE_ID",
+    "ENTRY_REMEDY",
+    "PRESENCE_REMEDY",
     "dependence_diagnostic",
     "dependence_text",
     "text_dependence",
@@ -22,16 +24,21 @@ EDITABLE_DEPENDENCE_RULE_ID = "editable-dependence"
 ERROR_MARK = "error:"
 MAX_ERROR_CHARS = 200
 CHANGED_WITHOUT_EDITABLE_FILES = "is another one when the editable files are absent"
-REMEDY = (
-    "the editable code could change what it is checked against, so no verdict is possible; to call a function of an editable "
-    "file, declare it in a protected header and drop static in the editable file; put macros, types and tables this file "
-    "needs into a protected header"
+CONSEQUENCE = "the editable code could change what it is checked against, so no verdict is possible"
+ENTRY_REMEDY = (
+    "to call a function of an editable file, declare it in a protected header and drop static in the editable file; put "
+    "macros, types and tables this file needs into a protected header"
+)
+PRESENCE_REMEDY = (
+    "this file, or a header it includes, asks with __has_include whether an editable file exists, or reads one with .include "
+    "or .incbin of inline assembly: remove that, and put what this file needs into a protected header"
 )
 
 
 def dependence_text(what: str, how: str, stderr: str) -> str:
     error = next((line.strip()[:MAX_ERROR_CHARS] for line in stderr.splitlines() if ERROR_MARK in line), None)
-    return f"{what} {how}{f' ({error})' if error else ''}: {REMEDY}"
+    remedy = PRESENCE_REMEDY if how == CHANGED_WITHOUT_EDITABLE_FILES else ENTRY_REMEDY
+    return f"{what} {how}{f' ({error})' if error else ''}: {CONSEQUENCE}; {remedy}"
 
 
 def dependence_diagnostic(tool: str, file: str, dependence: str) -> Diagnostic:

@@ -12,6 +12,7 @@ from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp.argv import (
     ELEVEN_DAYS_S,
+    GCC_ENUM_TYPES,
     KEEP_TEMP_FILES_FLAG,
     PROPERTY_REPORT_FLAG,
     VARIABLES_IN_MEMORY_FLAG,
@@ -80,13 +81,15 @@ class UnprovedRun(FramaCRun):
         self.proc = gate.invoke(self.name, "frama-c", argv, gate.limits, {"TMPDIR": str(self.text_dir)})
 
 
-def compare_without_proving(ctx: BackendContext) -> Verdict | None:
+def compare_without_proving(ctx: BackendContext, enum_types: str = GCC_ENUM_TYPES) -> Verdict | None:
     gate = wp_gate._WpRun(ctx)
+    gate.enum_types = enum_types
     run = UnprovedRun(gate)
     return first_stop(
         gate._locate_framac,
         gate._prepare_run,
         gate._classify_compile_flags,
+        gate._preprocess_with_clang,
         run.execute,
         lambda: gate._read_clang_texts(run),
         lambda: gate._compare_with_clang(run),

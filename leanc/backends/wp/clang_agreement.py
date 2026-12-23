@@ -17,7 +17,7 @@ from leanc.backends.clang import preprocess_argv
 from leanc.backends.wp.annotation_agreement import (
     EXPANSION_FLAGS, annotation_tokens, annotations_to_expand, expanded_annotations, parsed_annotations, project_annotations,
 )
-from leanc.backends.wp.argv import build_typing_argv
+from leanc.backends.wp.argv import GCC_ENUM_TYPES, build_typing_argv
 from leanc.backends.wp.console import parse_console
 from leanc.backends.wp.entered_files import MACRO_LINES_FLAG, kept_machdep_directory, without_macro_lines
 from leanc.backends.wp.failures import TOOL, located_error_diagnostics
@@ -30,6 +30,7 @@ from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.lang.preprocessed_text import without_comments
 from leanc.rules.constant_sites import ConstantSite, SiteScanError, array_bound_check, constant_sites, rewritten
+from leanc.rules.enum_operands import enum_type_names
 from leanc.rules.include_trace import without_directive_trace
 from leanc.rules.preprocessor import Origin
 from leanc.rules.project_tokens import Token, first_difference, project_tokens
@@ -41,6 +42,9 @@ BEFORE_ASSERT_LINE = ["!=", "0", ",", ASSERT_FILE, ","]
 ASSERT_LINE = "<line of the assert>"
 FRAMA_C_HEADERS_FLAGS = ("-nostdinc", "-w", "-C", MACRO_LINES_FLAG, f"-D__FILE__={ASSERT_FILE}")
 LIBRARY_BRANCH = "belongs to a branch on the C library: clang takes it with only one of the system's headers and Frama-C's"
+ENUM_TYPE_READ_AS_INT = (
+    "holds a contract that names an enum type clang's text does not show ({}), and Frama-C read every enum as int; write `enum NAME` in the contract"
+)
 TEXT_CONSEQUENCE = (
     "so WP proved another program text than clang compiles (a branch on a compiler, standard, verifier or C library macro "
     f"in an approved header, or a trigraph); {NO_VERDICT}"
@@ -117,6 +121,8 @@ class _Unit:
     def library_read(self) -> ToolProblem | None:
         library = LibraryReads(self.gate.ctx, self.project_file, self.built_text, self.proved_text)
         found = library.changed_macro()
+        if found is None and self.gate.enum_types == GCC_ENUM_TYPES:
+            found = library.enum_constant_of_frama_c_only()
         if found is None:
             proc = self.clang("clang reserved names", reserved_name_argv(self.gate.ctx, self.source))
             failed = auxiliary_run_problem(f"the clang run that lists the reserved names of {self.source}", proc, self.limits)
@@ -136,11 +142,19 @@ class _Unit:
             return failed
         by_clang = annotation_tokens(shared, expanded_annotations(proc.stdout), self.code_tokens(clang_code))
         parsed = parsed_annotations(self.texts.annotation_pass, proved)
-        difference = first_difference(by_clang, annotation_tokens(proved, parsed, self.code_tokens(self.proved_code)))
+        by_frama_c = annotation_tokens(proved, parsed, self.code_tokens(self.proved_code))
+        difference = first_difference(by_clang, by_frama_c)
         if difference is None:
-            return None
+            return self.enum_type_read_as_int(by_frama_c)
         spelled = f"clang: {difference.by_clang!r}; Frama-C: {difference.by_verifier!r}"
         return self.text_problem(difference.origin, f"is not annotated as Frama-C reads it ({spelled})", CONTRACT_CONSEQUENCE)
+
+    def enum_type_read_as_int(self, contracts: list[Token]) -> ToolProblem | None:
+        if self.gate.enum_types == GCC_ENUM_TYPES:
+            return None
+        types = enum_type_names(self.proved_code)
+        named = next((token for token in contracts if token.text in types), None)
+        return named and self.text_problem(named.origin, ENUM_TYPE_READ_AS_INT.format(named.text), CONTRACT_CONSEQUENCE)
 
     def code_tokens(self, code: str) -> list[Token]:
         return project_tokens(code, self.project_file)
@@ -171,7 +185,7 @@ class _Unit:
 
     def refusal_by_frama_c(self, sites: tuple[ConstantSite, ...], values: dict[int, int]) -> ToolProblem | None:
         path = self.written("frama-c check", rewritten(self.proved_code, dict(enumerate(sites)), array_bound_check(values)))
-        argv = build_typing_argv(self.gate.fc, path)
+        argv = build_typing_argv(self.gate.fc, path, self.gate.enum_types)
         proc = self.gate.invoke(f"frama-c-check-{self.index}", "frama-c", argv, self.limits, {"TMPDIR": str(path.parent)})
         refused = auxiliary_run_problem(f"the Frama-C run that confirms the constants of {self.source}", proc, self.limits)
         if refused is None or not ran_to_its_end(proc):

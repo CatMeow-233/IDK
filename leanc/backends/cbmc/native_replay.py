@@ -35,6 +35,7 @@ from leanc.backends.sanitizer.build import (
 )
 from leanc.backends.sanitizer.plan import find_llvm_symbolizer, sanitizer_env, sanitizer_plan
 from leanc.backends.sanitizer.runtime_reports import parse_sanitizer_findings
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import MIB, Limits, ProcResult
 from leanc.foundation.sandbox import SandboxMounts
@@ -74,7 +75,7 @@ PLAN = sanitizer_plan(("address", "undefined"))
 HARNESS_PLAN = sanitizer_plan(("address",))
 SAME_UNINITIALISED_BYTES = "-ftrivial-auto-var-init=pattern"
 QUIET_FLAGS = (*DIAGNOSTIC_FLAGS, "-w", "-Wno-error", "-Qunused-arguments")
-TREE_FLAGS = (*QUIET_FLAGS, "-fsyntax-only", "-Xclang", "-ast-dump=json")
+TREE_FLAGS = (*QUIET_FLAGS, *AST_DUMP_FLAGS)
 HARNESS_FLAGS = (
     *QUIET_FLAGS, "-gline-tables-only", "-O0", *BUILD_FIDELITY_FLAGS, *HARNESS_PLAN.compile_flags, SAME_UNINITIALISED_BYTES, "-c", "-o",
 )

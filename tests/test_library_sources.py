@@ -95,6 +95,13 @@ def test_harness_cbmc_gnu_mode_view_names_its_reason(needs_clang, tmp_path):
     assert reasons == [LibraryReason.HARNESS_SYSTEM_HEADER.value]
 
 
+def test_a_source_the_harness_enters_through_proc_is_not_called_a_system_header(needs_clang, tmp_path):
+    harness = HARNESS_TEXT.replace("int main(void)", f'#include "/proc/self/cwd/{SOURCE}"\nint main(void)')
+    result = InterfaceProject(sources={SOURCE: LOOP_SOURCE}, harness=harness).integrity(tmp_path)
+    [message] = messages(result, "SYMBOL_OVERRIDE")
+    assert f"({LibraryReason.HARNESS_SYSTEM_HEADER.value})" in message and "entered through /proc or /dev" in message
+
+
 def test_driver_system_header_names_its_reason(needs_clang, tmp_path):
     reasons = _definition_reason(tmp_path, "ffs", FFS, FFS_DEFINITION, harness=HARNESS_WITHOUT_STRINGS, driver=DRIVER_WITH_STRINGS)
     assert reasons == [LibraryReason.DRIVER_SYSTEM_HEADER.value]

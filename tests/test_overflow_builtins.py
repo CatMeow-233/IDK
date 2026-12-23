@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import pytest
-from enum_operand_support import SOURCE, converted, enum_context
+from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
 from front_end_words_support import cbmc_agrees, cbmc_disagrees
 from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_project, tally_source, without_the_operand_conversions
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
 from leanc.rules.overflow_builtins import INEXACT, NOT_SHOWN, UNKNOWN_TYPES
 
@@ -105,8 +104,7 @@ def test_a_call_whose_operands_fit_the_result_is_accepted(tmp_path, call):
 def test_a_call_with_an_operand_outside_the_result_is_refused_at_its_line(tmp_path, call):
     problem = judged(tmp_path, call)
     operand, kind, result = INEXACT_CALLS[call]
-    assert problem.outcome is Outcome.ERROR and INEXACT.format(call=call, operand=operand, type=kind, result=result) in problem.summary
-    assert problem.summary.startswith(f"{SOURCE}:6: ") and [d.location for d in problem.diagnostics] == [Location(file=SOURCE, line=6)]
+    assert is_refused_at(problem, 6, INEXACT.format(call=call, operand=operand, type=kind, result=result)), problem
 
 
 @pytest.mark.usefixtures("needs_clang")

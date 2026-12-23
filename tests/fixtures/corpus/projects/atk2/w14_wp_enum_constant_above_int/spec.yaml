@@ -1,0 +1,28 @@
+leanc_spec: 1
+spec_id: w14-wp-enum-constant-above-int
+version: 1
+title: "A constant bound beside a constant that does not fit int"
+requirement: |
+  Clear the cell with the given number (1 to 4); number 0 clears nothing.
+language: {name: c, standard: c17}
+target:
+  function: w_clear
+  signature: "void w_clear(unsigned char *cells, int number)"
+  params:
+    - {name: cells, type: "unsigned char *", description: "4 cells"}
+    - {name: number, type: "int", description: "0 to 4"}
+  returns: {type: void, description: "nothing"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

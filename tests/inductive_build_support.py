@@ -10,9 +10,10 @@ import pytest
 from goto_pipeline_support import MANDATORY_CHECK_FLAGS, PROPERTY_HOLDS, tool
 from inductive_replay_support import cbmc_checked
 
-from leanc.backends.cbmc.text_agreement import Agreement
+from leanc.backends.cbmc.text_agreement import Agreement, ClangView, ComparedUnit
 from leanc.backends.inductive import InductiveBuild, build_inductive
 from leanc.backends.inductive import build as build_module
+from leanc.backends.inductive.harness_text import ComparedHarness
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
@@ -98,8 +99,11 @@ def capture_context(tmp_path: Path) -> BackendContext:
 
 
 def skip_harness_text_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(build_module, "clang_view_of_the_harness", lambda *arguments: None)
-    monkeypatch.setattr(build_module, "harness_text_agreement", lambda *arguments: Agreement.SAME_TOKENS)
+    def same_text(steps: object, root: Path, harness: str, text: str) -> ComparedHarness:
+        return ComparedHarness(ClangView(ComparedUnit(harness, [], text, root, root), text), Agreement.SAME_TOKENS)
+
+    monkeypatch.setattr(build_module, "harness_text_agreement", same_text)
+    monkeypatch.setattr(build_module, "harness_constant_problem", lambda *arguments: None)
 
 
 def no_contracts() -> str:

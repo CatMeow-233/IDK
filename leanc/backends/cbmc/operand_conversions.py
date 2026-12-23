@@ -7,7 +7,7 @@ from pathlib import Path
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESSOR_STANDARDS, STANDARD_FLAG_PREFIX
 from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
-from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS
+from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS, snapshot_file
 from leanc.backends.clang import sandbox_visible_path
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_unit
 from leanc.foundation.models import Diagnostic, Location
@@ -22,7 +22,7 @@ from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
-from leanc.rules.preprocessor import Origin, origin_lines
+from leanc.rules.preprocessor import origin_lines
 from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -83,12 +83,21 @@ class _Unit:
     directory: Path
     run: ClangRunner
 
+    def refused(self, code: RefusedCode, view: str, text: str) -> ToolProblem:
+        if code.offset is None:
+            return self.problem(str(code))
+        origin = origin_lines(text)[view.encode("utf-8").count(b"\n", 0, code.offset)]
+        if origin is None:
+            return self.problem(str(code))
+        place = Location(file=snapshot_file(self.ctx)(origin.file) or origin.file, line=origin.line)
+        return self.problem(f"{place.short()}: {code}", place=place)
+
     def problem(
-        self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE, origin: Origin | None = None
+        self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE, place: Location | None = None
     ) -> ToolProblem:
-        location = Location(file=self.source, function=function or None) if origin is None else Location(file=origin.file, line=origin.line)
-        place = f"{self.source} in {function}()" if function else location.short()
-        summary = f"{place}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
+        unit = f"{self.source} in {function}()" if function else self.source
+        summary = f"{unit}: {NO_OPERAND_AGREEMENT}: {why}"
+        location = place or Location(file=self.source, function=function or None)
         found = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)
         return ToolProblem(outcome, summary, [found], self.source)
 
@@ -136,7 +145,7 @@ class _Unit:
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
             checks = float_to_integer_checks(root, view, integers)
         except RefusedCode as refused:
-            return self.problem(str(refused), origin=None if refused.offset is None else _origin_at(view, text, refused.offset))
+            return self.refused(refused, view, text)
         except RecursionError:
             return self.problem(NESTED_TOO_DEEPLY)
         checked = (*rewrite.operands, *checks)
@@ -156,10 +165,6 @@ class _Unit:
         if still_read is not None:
             return self.problem(SIGN_STILL_READ, function=still_read)
         return wrapped(text, checked)
-
-
-def _origin_at(view: str, text: str, offset: int) -> Origin | None:
-    return origin_lines(text)[view.encode("utf-8").count(b"\n", 0, offset)]
 
 
 def operands_converted(

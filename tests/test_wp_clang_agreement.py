@@ -33,7 +33,7 @@ from leanc.backends.wp.clang_agreement import (
     MACRO_CONSEQUENCE,
     TEXT_CONSEQUENCE,
 )
-from leanc.backends.wp.library_reads import HIDDEN_CHANGE, RESERVED_NAME_FLAGS
+from leanc.backends.wp.library_reads import HIDDEN_CHANGE, NUMBER_IN_THE_BUILD, RESERVED_NAME_FLAGS
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
@@ -61,6 +61,7 @@ MACROS_THE_LIBRARY_READS = {
     "a type of Frama-C's library": ("__UINT16_T", "#include <stddef.h>\n#define __UINT16_T unsigned char\n#include <stdint.h>"),
     "a type of the build's library": ("__uint16_t", "#include <sys/types.h>\n#define __uint16_t unsigned char\n#include <stdint.h>"),
     "a contract": ("valid_read_string", "#define valid_read_string(s) \\true\n#include <string.h>"),
+    "a logic function": ("__ANNOT_BACKSLASH__min", "#define __ANNOT_BACKSLASH__min(a, b) 0\n#include <string.h>"),
     "a macro of Frama-C's library": ("SCHAR_MAX", "#include <limits.h>\n#undef SCHAR_MAX\n#define SCHAR_MAX 3"),
     "a macro of the build's library": ("__INT_MAX__", "#include <limits.h>\n#define __INT_MAX__ 3"),
     "a pasted macro": ("W_UL", "#include <stdint.h>\n#define W_UL 4\n#define W_ULL 3\n#define WIDE UINTMAX_C(W_)"),
@@ -432,10 +433,28 @@ def test_a_reserved_name_no_library_macro_reads_does_not_matter(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_constant_that_is_an_enum_constant_only_for_frama_c_is_an_error(tmp_path):
+    header = PLAIN_HEADER.replace("int add(", "#include <fenv.h>\n#include <unistd.h>\nint add(")
+    summary = _comparison(tmp_path, ADD_BODY.format("(a < FE_DIVBYZERO)"), header=header)
+    assert f"names FE_DIVBYZERO, {NUMBER_IN_THE_BUILD}" in summary
+    of_a_member = "struct own { int FE_DIVBYZERO; };\n" + header
+    summary = _comparison(tmp_path / "member", ADD_BODY.format("(a < FE_DIVBYZERO)"), header=of_a_member)
+    assert f" at src/impl.c:5 names FE_DIVBYZERO, {NUMBER_IN_THE_BUILD}" in summary
+    for name, alike in (("both", "(a == _SC_PAGESIZE)"), ("cast", "(a < (int)FE_DIVBYZERO)")):
+        assert _comparison(tmp_path / name, ADD_BODY.format(alike), header=header) is None
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
 def test_a_project_macro_below_the_header_that_names_it_reads_alike(tmp_path):
     lines = "#include <stdint.h>\n#include <string.h>\n#define L 5\n#define TOTAL 6\n#define min(a, b) ((a) < (b) ? (a) : (b))\nint add("
     src = ADD_BODY.format("min(0, UINT64_C(1)) + L + TOTAL")
     assert _comparison(tmp_path, src, header=PLAIN_HEADER.replace("int add(", lines)) is None
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_project_macro_above_a_header_that_only_holds_its_name_with_a_backslash_reads_alike(tmp_path):
+    lines = "#define min(a, b) ((a) < (b) ? (a) : (b))\n#define result 3\n#define old(x) x\n#include <string.h>\nint add("
+    assert _comparison(tmp_path, ADD_BODY.format("min(a, result)"), header=PLAIN_HEADER.replace("int add(", lines)) is None
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

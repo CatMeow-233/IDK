@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import pytest
-from enum_operand_support import SOURCE, converted, enum_context
+from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
 from record_layout_support import HARNESS, HARNESS_FILE, layout_project, tally_source, without_the_operand_conversions
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.execution import ToolProblem
 from leanc.foundation.status import Outcome
 from leanc.rules.array_sizes import CODE_IN_A_SIZE
 
@@ -29,8 +28,7 @@ CALLED = "    unsigned total = w_tally("
 @pytest.mark.parametrize("declared", HIDDEN)
 def test_code_in_the_size_of_an_array_is_refused_at_its_line(tmp_path, declared):
     problem, _ = converted(enum_context(tmp_path), HEAD + FUNCTION.format(declared=declared))
-    assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR
-    assert CODE_IN_A_SIZE.format(type=HIDDEN[declared]) in problem.summary and problem.summary.startswith(f"{SOURCE}:4: ")
+    assert is_refused_at(problem, 4, CODE_IN_A_SIZE.format(type=HIDDEN[declared])), problem
 
 
 @pytest.mark.usefixtures("needs_clang")

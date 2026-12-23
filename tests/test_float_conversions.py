@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from enum_operand_support import SOURCE, converted, enum_context
+from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
 from front_end_words_support import TOOL_TIMEOUT_S, run_in
 from record_layout_support import (
     HARNESS, HARNESS_FILE, PLAIN_HEADER, SIGNATURE, SOURCE_FILE, layout_project, tally_source, without_the_operand_conversions,
@@ -154,7 +154,7 @@ def test_constants_that_fit_and_other_conversions_need_no_check(tmp_path, text):
 def test_a_conversion_that_cannot_be_checked_is_refused(tmp_path, text):
     problem = checked(tmp_path, text)
     assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR and REFUSED[text] in problem.summary
-    assert problem.summary.startswith(SOURCE if CHECKED_VALUE in text else f"{SOURCE}:1: ")
+    assert CHECKED_VALUE in text or is_refused_at(problem, 1, REFUSED[text]), problem
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")

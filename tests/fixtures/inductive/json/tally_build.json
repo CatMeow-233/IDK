@@ -91,6 +91,36 @@
   "tool": "clang"
  },
  {
+  "exit_code": 1,
+  "label": "constants clang values harness/inductive.c",
+  "output_truncated": false,
+  "signal": null,
+  "stderr": "harness/inductive.c:11:149: error: static assertion failed due to requirement 'leanc_constant_0 == -1': leanc-constant:0\nharness/inductive.c:11:166: note: expression evaluates to '4 == -1'\n",
+  "stdout": "",
+  "timed_out": false,
+  "tool": "clang"
+ },
+ {
+  "exit_code": 0,
+  "label": "constants clang check harness/inductive.c",
+  "output_truncated": false,
+  "signal": null,
+  "stderr": "",
+  "stdout": "",
+  "timed_out": false,
+  "tool": "clang"
+ },
+ {
+  "exit_code": 0,
+  "label": "constants cbmc check harness/inductive.c",
+  "output_truncated": false,
+  "signal": null,
+  "stderr": "",
+  "stdout": "[\n  {\n    \"program\": \"CBMC 5.95.1 (cbmc-5.95.1)\"\n  },\n  {\n    \"messageText\": \"CBMC version 5.95.1 (cbmc-5.95.1) 64-bit x86_64 linux\",\n    \"messageType\": \"STATUS-MESSAGE\"\n  },\n  {\n    \"messageText\": \"Parsing @RUN@/build/inductive/constants/cbmc_check/harness.i\",\n    \"messageType\": \"STATUS-MESSAGE\"\n  },\n  {\n    \"messageText\": \"Converting\",\n    \"messageType\": \"STATUS-MESSAGE\"\n  },\n  {\n    \"messageText\": \"Type-checking harness\",\n    \"messageType\": \"STATUS-MESSAGE\"\n  },\n  {\n    \"messageText\": \"Generating GOTO Program\",\n    \"messageType\": \"STATUS-MESSAGE\"\n  },\n  {\n    \"messageText\": \"Adding CPROVER library (x86_64)\",\n    \"messageType\": \"STATUS-MESSAGE\"\n  },\n  {\n    \"messageText\": \"Removal of function pointers and virtual functions\",\n    \"messageType\": \"STATUS-MESSAGE\"\n  },\n{\n  \"loops\": [ ]\n},\n  {\n    \"messageText\": \"Generic Property Instrumentation\",\n    \"messageType\": \"STATUS-MESSAGE\"\n  }\n]\n",
+  "timed_out": false,
+  "tool": "cbmc"
+ },
+ {
   "exit_code": 0,
   "label": "verify compile trusted_0_models",
   "output_truncated": false,

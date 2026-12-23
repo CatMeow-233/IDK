@@ -38,12 +38,13 @@ from leanc.foundation.status import Outcome
 from leanc.rules.loop_sites import function_probe_label, loop_probe_label
 from leanc.toolchain.context import BackendContext
 
-TOOL_RUNS = 29
+TOOL_RUNS = 32
 PREPROCESS_RUNS = 4
 HARNESS_IMPLICIT_INT_RUNS = 2
 HARNESS_TEXT_RUNS = 1
 OPERAND_RUNS = 2
-RUNS_BEFORE_SITE_MATCHING = PREPROCESS_RUNS + HARNESS_IMPLICIT_INT_RUNS + HARNESS_TEXT_RUNS + OPERAND_RUNS
+HARNESS_CONSTANT_RUNS = 3
+RUNS_BEFORE_SITE_MATCHING = PREPROCESS_RUNS + HARNESS_IMPLICIT_INT_RUNS + HARNESS_TEXT_RUNS + OPERAND_RUNS + HARNESS_CONSTANT_RUNS
 CONTRACTED_LINES = (6, 18, 29)
 HARNESS_PREPROCESS = "preprocess harness harness/inductive.c"
 HARNESS_VACUITY_PREPROCESS = "preprocess harness vacuity harness/inductive.c"

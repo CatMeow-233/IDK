@@ -165,7 +165,7 @@ def refuse_misread_initialisers(root: dict, text: str) -> None:
     source = _Text(_without_digraphs(text.encode("utf-8").decode("latin-1")))
     lists = [node for node in nodes(root) if node.get("kind") == INITIALISER_LIST]
     for misplaced in filter(None, map(_string_among_characters, lists)):
-        raise RefusedCode(MISPLACED.format(code=shown_code(text, misplaced)))
+        raise RefusedCode(MISPLACED.format(code=shown_code(text, misplaced)), source_offset(misplaced))
     for node in lists:
         if not source.is_implied(node) and source.is_misread(node):
-            raise RefusedCode(MISREAD.format(code=shown_code(text, node)))
+            raise RefusedCode(MISREAD.format(code=shown_code(text, node)), source_offset(node))

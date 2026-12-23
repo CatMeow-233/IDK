@@ -9,7 +9,9 @@ from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.foundation.models import Location
 from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
 TOOL_TIMEOUT_S = 240
@@ -50,6 +52,15 @@ OPTIONAL_CHECKS = ("unsigned-overflow", "conversion")
 
 _RESULT_RE = re.compile(r"^\[[^\]]+\] line \d+ (?P<form>.*): (?P<verdict>SUCCESS|FAILURE)$", re.MULTILINE)
 _OVERFLOW_RE = re.compile(r"^\[form_(?P<form>\d+)\.overflow\.\d+\] line \d+ (?P<kind>.*?) in .*: FAILURE$", re.MULTILINE)
+
+
+def is_refused_at(problem: object, line: int, why: str) -> bool:
+    return (
+        isinstance(problem, ToolProblem)
+        and problem.outcome is Outcome.ERROR
+        and f": {SOURCE}:{line}: {why}" in problem.summary
+        and [found.location for found in problem.diagnostics] == [Location(file=SOURCE, line=line)]
+    )
 
 
 @dataclass(frozen=True)

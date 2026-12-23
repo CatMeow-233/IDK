@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from leanc.backends.wp.argv import MACHDEP, MEMORY_MODEL, RTE_CLASSES
+from leanc.backends.wp.argv import GCC_ENUM_TYPES, MACHDEP, MEMORY_MODEL, RTE_CLASSES
 from leanc.backends.wp.assumptions import wp_assumptions
 from leanc.backends.wp.build_target import UNQUERIED_BUILD_TARGET
 from leanc.backends.wp.compile_flags import COMPILE_FLAGS_DETAIL, classify_wp_compile_flags
@@ -82,6 +82,7 @@ class WpGate:
         self.fc: FramaC
         self.headers: dict[str, str] = {}
         self.contracts: list[TargetContract] = []
+        self.enum_types = GCC_ENUM_TYPES
         self.global_variables: tuple[str, ...] = ()
         self.code_gaps: list[NamedTuple] = []
         self.limits: Limits

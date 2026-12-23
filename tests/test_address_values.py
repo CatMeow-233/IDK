@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import pytest
-from enum_operand_support import SOURCE, converted, enum_context
+from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
 from front_end_words_support import cbmc_disagrees
 from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_project, tally_source, without_the_operand_conversions
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.execution import ToolProblem
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import ADDRESS_VALUE
 
@@ -41,8 +40,7 @@ CALLED = "    unsigned total = w_tally("
 @pytest.mark.parametrize("text", ADDRESS_VALUES)
 def test_an_address_used_as_a_number_is_refused_at_its_line(tmp_path, text):
     problem, _ = converted(enum_context(tmp_path), HEAD + WORD + text)
-    assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR
-    assert ADDRESS_VALUE.format(code=ADDRESS_VALUES[text]) in problem.summary and problem.summary.startswith(f"{SOURCE}:2: ")
+    assert is_refused_at(problem, 2, ADDRESS_VALUE.format(code=ADDRESS_VALUES[text])), problem
 
 
 @pytest.mark.usefixtures("needs_clang")

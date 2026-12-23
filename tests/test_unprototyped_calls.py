@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from enum_operand_support import SOURCE, converted, enum_context
+from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
 from front_end_words_support import cbmc_agrees, cbmc_disagrees
 from record_layout_support import SOURCE_FILE, layout_project, tally_source, without_the_operand_conversions
 
@@ -59,8 +59,7 @@ W_ABOVE = "static size_t w_above(x)\n    double x;\n{\n    return x / 2 > 1 ? 0 
 @pytest.mark.parametrize("call", THROUGH_AN_EXPRESSION)
 def test_a_call_through_an_expression_is_refused_at_its_line(tmp_path, call):
     problem, _ = converted(enum_context(tmp_path), HEAD + OLD + PROBE.format(call=call))
-    assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR
-    assert problem.summary.startswith(f"{SOURCE}:9: ") and CONVERTED_BY_CBMC.format(code=call) in problem.summary
+    assert is_refused_at(problem, 9, CONVERTED_BY_CBMC.format(code=call)), problem
 
 
 @pytest.mark.usefixtures("needs_clang")
@@ -68,8 +67,7 @@ def test_a_call_through_an_expression_is_refused_at_its_line(tmp_path, call):
 def test_a_call_without_known_parameters_is_refused_at_its_line(tmp_path, case):
     text, call, line = REFUSED[case]
     problem, _ = converted(enum_context(tmp_path), HEAD + text)
-    assert isinstance(problem, ToolProblem) and problem.summary.startswith(f"{SOURCE}:{line}: "), problem
-    assert CONVERTED_BY_CBMC.format(code=call) in problem.summary
+    assert is_refused_at(problem, line, CONVERTED_BY_CBMC.format(code=call)), problem
 
 
 @pytest.mark.usefixtures("needs_clang")

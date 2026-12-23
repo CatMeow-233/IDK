@@ -62,13 +62,27 @@ FORMS = [
     Form("(r.count = x, r.count += 0x3fffffff, r.count)", "x + 0x3fffffff & 0x3fffffff", False), Form("(r.byte = x, r.byte /= -2, r.byte)", f"({LOW} / -2) & 7", False),
     Form("(r.sign = x, r.sign %= 3, r.sign)", f"{SIGN} % 3", False), Form("(r.wide = i, r.wide /= -2, r.wide)", "i / -2L", False),
     Form("(r.kind = E1, r.kind += 1, r.kind)", "2", False),
+    Form("(r.low = x, r.low += i == 3, r.low)", "x + (i == 3) & 7", False), Form("(r.low = x, r.low -= !i, r.low)", "x - !i & 7", False),
+    Form("(r.count = x, r.count *= i > 3, r.count)", "i > 3 ? x & 0x3fffffff : 0", False),
+    Form("(r.low = x, r.low /= (i != 3) || i, r.low)", LOW, False),
 ]
 STORED_OTHERWISE = ["r.low /= i", "(r.low) /= i", "r.low %= i", "r.low /= -2", "r.far %= -2L", "r.half /= i", "r.below /= 2u", "r.half %= (signed char)200", "r.low *= 0.5", "r.byte += 0.5f", "r.full -= 2.5"]
-OVERFLOWS_UNSEEN = ["r.kind *= 0.5", "r.low += i", "r.low -= i", "r.low *= i", "r.low <<= i", "r.low <<= 29", "r.low += (short)i", "r.most += 1", "r.most += r.low", "r.count += 0x40000000", "r.count *= 4", "r.far += (long)i", "r.half <<= 4", "r.half >>= i"]
+OVERFLOWS_UNSEEN = ["r.kind *= 0.5", "r.low += i", "r.low -= i", "r.low *= i", "r.low <<= i", "r.low <<= 29", "r.low += (short)i", "r.most += 1", "r.most += i == 3", "r.most += r.low", "r.count += 0x40000000", "r.count *= 4", "r.far += (long)i", "r.half <<= 4", "r.half >>= i"]
 NAMES_THE_TREE_HIDES = [
     "__typeof__((0, r.low)) t = 9; (void)t;", "__typeof__(x ? p->low : 0) t = 9; (void)t;",
     "char t[sizeof(__typeof__(({ r.kind; })))]; (void)t;", "char t[sizeof(+(r . far = 1))]; (void)t;",
 ]
+MEMBER_PATHS = [
+    "p->low", "( p->low)", "(((p->low) ))", "(p)->low", "((struct other *)0)->low", "q [ 1 ] . low", "(*p).low", "p->in[1].low", "(p->in + 1)->low",
+]
+OTHER_USES_OF_THE_NAME = [
+    "(0, p->low)", "+p->low", "-(p->low)", "~p->low", "p->low + 0", "x ? p->low : 0", "({ p->low; })", "p->low = 1", "p->low++", "p->low <<= 1",
+    "__real__ p->low", "__real__ (p)->low", "sizeof (p)->low", "(unsigned)p->low", "(unsigned)(p)->low", "__builtin_choose_expr(1, p->low, 0)",
+    "same(p)->low", "p->in[p->low].wide[0]", "p->in[\"(\"[0] - '('].low",
+]
+OTHER_RECORDS = """struct other { struct { unsigned low, wide[4]; } in[2]; unsigned low; };
+struct other *same(struct other *);
+unsigned f(struct other *p, struct other *q, int x) { struct fields r; """
 DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
     "struct h { unsigned b : 3; }": "return (((struct h { unsigned b : 3; } *)p)->b = x) - 1 < 0;",
     "union <% unsigned b : 3; %>": "return ((union <% unsigned b : 3; %>){0}.b = x) - 1 < 0;",
@@ -157,6 +171,46 @@ def test_cbmc_misses_an_overflow_the_build_has(tmp_path):
 def test_a_bit_field_where_the_syntax_tree_is_silent_is_refused(tmp_path, statements):
     name = next(name for name in ("low", "far", "kind") if name in statements)
     assert NOT_SHOWN.format(name=name) in _problem(tmp_path, _function(statements))
+
+
+def _use_beside_a_bit_field(operand: str, word: str = "__typeof__") -> str:
+    fields = FIELDS.replace(" enum { E0, E1 } kind : 2;", "")
+    return f"{fields}{OTHER_RECORDS}(void)q; {word}({operand}) t = 0; r.low = x; return t + r.low; }}\n"
+
+
+@pytest.mark.parametrize("operand", MEMBER_PATHS)
+@pytest.mark.parametrize("word", ["typeof", "__typeof__ ", "__typeof"])
+def test_typeof_of_a_plain_member_may_use_the_name_of_a_bit_field(tmp_path, operand, word):
+    text = _use_beside_a_bit_field(operand, word)
+    result, _ = converted(enum_context(tmp_path), text)
+    assert result == text, result
+
+
+@pytest.mark.parametrize("operand", ["r.low", "(r.low)", "p->low", "((p)->low)", "((struct fields *)0)->low", "p[1].low", "(*p).low"])
+def test_clang_refuses_typeof_of_a_bit_field(tmp_path, operand):
+    assert "failed with exit code 1" in _problem(tmp_path, _function(f"__typeof__({operand}) t; (void)sizeof t;"))
+
+
+@pytest.mark.parametrize("operand", OTHER_USES_OF_THE_NAME)
+def test_typeof_of_any_other_use_of_the_name_is_refused(tmp_path, operand):
+    assert NOT_SHOWN.format(name="low") in _problem(tmp_path, _use_beside_a_bit_field(operand))
+
+
+def test_a_bit_field_with_a_name_gcc_prints_in_escapes_is_found(tmp_path):
+    text = (
+        "struct s { unsigned \\U000000e9 : 3, low\\U000000e9 : 3; };\n"
+        "int f(struct s *p, int x) { __typeof__((0, p->{})) end = x; end += 8; return end; }\n"
+    )
+    for name, shown in (("\\U000000e9", "\u00e9"), ("low\\U000000e9", "low\u00e9")):
+        assert NOT_SHOWN.format(name=shown) in _problem(tmp_path, text.replace("{}", name))
+
+
+def test_a_refusal_names_the_file_and_line_of_the_code(tmp_path):
+    text = f'# 1 "src/impl.c"\n# 1 "include/w.h" 1\n{FIELDS}\nstatic void add(struct fields *p, int i)\n{{\n    p->low += i;\n}}\n# 2 "src/impl.c" 2\n'
+    problem, _ = converted(enum_context(tmp_path), text)
+    line = FIELDS.count("\n") + 4
+    assert f": include/w.h:{line}: {COMPUTED_OTHERWISE.format(code='p->low += i')}" in problem.summary
+    assert [(item.location.file, item.location.line) for item in problem.diagnostics] == [("include/w.h", line)]
 
 
 @pytest.mark.parametrize("definition", DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER)
