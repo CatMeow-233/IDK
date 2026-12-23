@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from leanc.backends.wp.argv import MACHDEP, MEMORY_MODEL, RTE_CLASSES
 from leanc.backends.wp.assumptions import wp_assumptions
@@ -81,6 +81,7 @@ class WpGate:
         self.headers: dict[str, str] = {}
         self.contracts: list[TargetContract] = []
         self.global_variables: tuple[str, ...] = ()
+        self.code_gaps: list[NamedTuple] = []
         self.limits: Limits
         self.env: dict[str, str] = {}
         self.mounts = None

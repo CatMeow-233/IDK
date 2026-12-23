@@ -4,6 +4,7 @@ from itertools import chain
 
 from leanc.backends.c_interface import INTERFACE_MAX_OUTPUT_BYTES, file_role, unit_ast_argv
 from leanc.backends.wp.gate_state import WpGate
+from leanc.backends.wp.model_gaps import overridden_initializers
 from leanc.backends.wp.verdict import Verdict
 from leanc.foundation.redact import redacted_excerpt
 from leanc.foundation.runner import Limits
@@ -26,13 +27,16 @@ from leanc.lang.clang_ast import (
 from leanc.rules.clang_nodes import inner, is_automatic, is_scalar, nodes, taken_addresses, type_text, variables
 
 COMPILER_TOOL = "clang"
+NO_WARNINGS = frozenset({"-w", "--no-warnings"})
+WARN_ABOUT_OVERRIDDEN_INITIALIZERS = ("-Wno-error", "-Winitializer-overrides")
 OUTSIDE_THE_PROJECT = SYSTEM_ROLES | {FileRole.PSEUDO}
 TYPE_DECLARATIONS = frozenset({RECORD_DECL, TYPEDEF_DECL})
 PURPOSE = "Lean C reads the global variables and the C constructs that WP models wrongly from it; no verdict"
 
 
 def _unit_declarations(gate: WpGate, compiler: str, rel: str) -> list[dict] | Verdict:
-    argv = unit_ast_argv(compiler, gate.ctx, rel, gate.work / "syntax-tree")
+    *options, source = unit_ast_argv(compiler, gate.ctx, rel, gate.work / "syntax-tree")
+    argv = [*(option for option in options if option not in NO_WARNINGS), *WARN_ABOUT_OVERRIDDEN_INITIALIZERS, source]
     limits = Limits(timeout_s=gate.limits.timeout_s, max_output_bytes=INTERFACE_MAX_OUTPUT_BYTES)
     proc = gate.ctx.run(argv, limits=limits, cwd=gate.snapshot)
     gate.invocations.append(proc.to_invocation(COMPILER_TOOL))
@@ -46,6 +50,7 @@ def _unit_declarations(gate: WpGate, compiler: str, rel: str) -> list[dict] | Ve
         declarations = placed_declarations(proc.stdout)
     except ClangAstError as error:
         return Verdict(Outcome.ERROR, f"the syntax tree clang printed of {rel} cannot be read ({error}): {PURPOSE}")
+    gate.code_gaps += overridden_initializers(proc.stderr)
     return [
         node
         for node in declarations

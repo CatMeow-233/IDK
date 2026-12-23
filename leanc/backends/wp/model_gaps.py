@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, NamedTuple
 
 from leanc.backends.wp.gate_state import WpGate
 from leanc.rules.unmodelled_c import unmodelled_code
 
 MODEL_GAPS_DETAIL = "model_gaps"
+LOST_SIDE_EFFECT_RE = re.compile(r"(?:(.+?):(\d+):)?.*side effects (?:will|may) not occur at run time")
+OVERRIDDEN_INITIALIZER = (
+    "a later initializer sets the same element or member, so the compiled program never evaluates this one, but WP proves "
+    "its side effects; delete it"
+)
 
 
 class ModelGap(NamedTuple):
@@ -23,6 +29,11 @@ def gaps_in_code(gate: WpGate, declarations: dict[str, list[dict]]) -> list[Mode
         ModelGap(os.path.normpath(found.file), _line(gate, found.file, found.offset), found.problem)
         for found in unmodelled_code(declarations)
     ]
+
+
+def overridden_initializers(clang_messages: str) -> list[ModelGap]:
+    notes = [note for line in clang_messages.splitlines() if (note := LOST_SIDE_EFFECT_RE.match(line))]
+    return [ModelGap(note[1] and os.path.normpath(note[1]), note[2] and int(note[2]), OVERRIDDEN_INITIALIZER) for note in notes]
 
 
 def _line(gate: WpGate, file: str, offset: int) -> int:

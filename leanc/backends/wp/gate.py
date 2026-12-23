@@ -80,7 +80,6 @@ def _untrusted_acsl(ctx: BackendContext, snapshot: Path, headers: dict[str, str]
 
 
 class _WpRun(WpGate):
-    code_gaps: list[ModelGap]
     model_gaps: list[ModelGap]
 
     def decide(self) -> Verdict:
@@ -144,7 +143,7 @@ class _WpRun(WpGate):
         if isinstance(declarations, Verdict):
             return declarations
         self.global_variables = global_variables(declarations)
-        self.code_gaps = gaps_in_code(self, declarations)
+        self.code_gaps += gaps_in_code(self, declarations)
         return None
 
     def _locate_framac(self) -> Verdict | None:

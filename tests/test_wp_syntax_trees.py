@@ -3,7 +3,7 @@ from __future__ import annotations
 from wp_support import make_project
 
 from leanc.backends.wp.gate_state import WpGate
-from leanc.backends.wp.model_gaps import gaps_in_code
+from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER, gaps_in_code, overridden_initializers
 from leanc.backends.wp.syntax_trees import global_variables, project_declarations
 from leanc.foundation.runner import Limits
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, RECORD_DECL, TYPEDEF_DECL
@@ -37,3 +37,15 @@ def test_every_editable_file_is_read_with_the_types_of_system_headers(tmp_path, 
     in_memory = ("days", "hidden", "kept", "linked", "other_hidden", "other_total", "same_table", "slots", "total")
     assert global_variables(declarations) == tuple(sorted([*in_memory, *(f"{name}_0" for name in in_memory)]))
     assert gaps_in_code(gate, declarations) == [("src/second.c", 3, UNFIXED_ORDER), ("src/second.c", 4, MEMBER_POINTER)]
+
+
+def test_a_side_effect_of_an_overridden_initializer_is_found_whatever_the_warning_flags(tmp_path, needs_clang):
+    source = "int next(int *p);\nint same(int a) { int t[3] = {[0 ... 2] = 7, [1] = 5};\n    int u[1] = {next(&a), [0] = 5}; return t[0] + u[0]; }\n"
+    ctx = make_project(tmp_path, header=HEADER, src=source, function="same")
+    ctx.spec.compile.flags += ["-w", "-Werror", "-Wno-initializer-overrides"]
+    gate = WpGate(ctx)
+    gate.limits = Limits(timeout_s=60)
+    project_declarations(gate)
+    assert gate.code_gaps == [("src/impl.c", 3, OVERRIDDEN_INITIALIZER)]
+    without_a_place = "note: previous initialization is here (side effects may not occur at run time)"
+    assert overridden_initializers(without_a_place) == [(None, None, OVERRIDDEN_INITIALIZER)]
