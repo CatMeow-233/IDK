@@ -84,6 +84,9 @@ def test_only_the_last_iterations_of_the_failing_call_count():
     assert _repeated(one) == 0
     assert _repeated(one, before=(CALL, *earlier_call, RETURN, CALL)) == 0
     assert _repeated(one, one, before=(RETURN,)) == 1
+    longer = _result(one, one)
+    longer["trace"] += [*two, {"stepType": "failure", "property": "f.assertion.1"}]
+    assert repeated_iterations(longer, {EDITABLE}) == 1
 
 
 def test_a_value_the_trace_does_not_show_is_never_called_unchanged():

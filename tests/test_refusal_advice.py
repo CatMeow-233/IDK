@@ -109,6 +109,7 @@ def test_a_range_test_is_the_way_out_and_a_header_wrapper_of_the_macro_is_not(ne
         result = project.integrity(tmp_path / name)
         (message,) = messages(result, REFUSED)
         assert CTYPE_TABLE in message and ("This file uses isdigit" in message) is (name == "direct"), message
+        assert "header that uses the macro imports the same table" in message and "range test" in message
     for name, project in (("explicit", explicit), ("function", function)):
         passed = project.integrity(tmp_path / name)
         assert passed.outcome is Outcome.PASS, passed.summary
