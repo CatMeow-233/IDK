@@ -437,6 +437,9 @@ def test_a_constant_that_is_an_enum_constant_only_for_frama_c_is_an_error(tmp_pa
     header = PLAIN_HEADER.replace("int add(", "#include <fenv.h>\n#include <unistd.h>\nint add(")
     summary = _comparison(tmp_path, ADD_BODY.format("(a < FE_DIVBYZERO)"), header=header)
     assert f"names FE_DIVBYZERO, {NUMBER_IN_THE_BUILD}" in summary
+    of_a_member = "struct own { int FE_DIVBYZERO; };\n" + header
+    summary = _comparison(tmp_path / "member", ADD_BODY.format("(a < FE_DIVBYZERO)"), header=of_a_member)
+    assert f" at src/impl.c:5 names FE_DIVBYZERO, {NUMBER_IN_THE_BUILD}" in summary
     for name, alike in (("both", "(a == _SC_PAGESIZE)"), ("cast", "(a < (int)FE_DIVBYZERO)")):
         assert _comparison(tmp_path / name, ADD_BODY.format(alike), header=header) is None
 

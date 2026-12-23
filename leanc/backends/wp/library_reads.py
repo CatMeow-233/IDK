@@ -34,6 +34,7 @@ _ANNOTATION_START_RE = re.compile(r"/\*@|//@")
 _LOGIC_NAME_RE = re.compile(r"\\(?=[A-Za-z_])")
 _ENUM_RE = re.compile(r"\benum\b[^{};]*\{([^}]*)\}")
 _ENUM_CONSTANT_RE = re.compile(r"(?:^|,)\s*(\w+)")
+_MACRO_WITH_ANOTHER_TEXT_RE = re.compile(r"^#define (\w+)\b(?! \1$)", re.MULTILINE)
 _DEFINED_NAME_RE = re.compile(r"\s*(\w+)")
 _POP_MACRO_RE = re.compile(r"\bpop_macro\b")
 _RESERVED_NAME_RE = re.compile(r"^(.+?):(\d+):\d+: error: identifier '(\w+)' is reserved", re.MULTILINE)
@@ -109,11 +110,12 @@ class LibraryReads:
 
     def enum_constant_of_frama_c_only(self) -> LibraryRead | None:
         built, proved = (project_tokens(without_macro_lines(text), self.project_file) for text in self.texts)
-        suspects = self._enum_constants(self.texts[1]) - {token.text for token in built}
+        kept_names = {token.text for token in built} - set(_MACRO_WITH_ANOTHER_TEXT_RE.findall(self.texts[0]))
+        suspects = self._enum_constants(self.texts[1]) - kept_names
         words = [token.text for token in proved]
-        for at, token in enumerate(proved):
-            if token.text in suspects and words[max(at - len(INT_CAST), 0) : at] != INT_CAST:
-                return LibraryRead(token.origin, f"names {token.text}, {NUMBER_IN_THE_BUILD}")
+        for at in reversed(range(len(words))):
+            if words[at] in suspects and words[max(at - len(INT_CAST), 0) : at] != INT_CAST:
+                return LibraryRead(proved[at].origin, f"names {words[at]}, {NUMBER_IN_THE_BUILD}")
         return None
 
     def _enum_constants(self, preprocessed: str) -> set[str]:
