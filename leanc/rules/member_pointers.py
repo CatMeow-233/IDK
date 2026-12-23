@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import os
 import re
 from collections import defaultdict
 from collections.abc import Iterator
 
-from leanc.lang.clang_ast import KIND_KEY, RECORD_DECL, VAR_DECL
+from leanc.lang.clang_ast import KIND_KEY, PLACE_KEY, RECORD_DECL, VAR_DECL
 from leanc.rules.clang_nodes import (
     ARRAY_DECAY,
     BINARY_OPERATOR,
@@ -32,6 +33,7 @@ from leanc.rules.clang_nodes import (
 __all__ = ["pointers_out_of_a_member"]
 
 FIELD_DECL = "FieldDecl"
+ALIGNMENT_REQUEST = "AlignedAttr"
 CONDITIONAL = "ConditionalOperator"
 STATEMENTS_WITH_A_CONDITION = frozenset({"IfStmt", "WhileStmt", "DoStmt", "ForStmt"})
 QUALIFIER_CASTS = frozenset({"NoOp", "BitCast"})
@@ -43,8 +45,15 @@ ARRAY_BOUNDS_RE = re.compile(r"(?:\[\d*\])+$")
 Declared = tuple[str, str]
 
 
+def _requests_an_alignment(unit: Unit) -> bool:
+    in_the_project = [node for node in unit.declarations if not os.path.isabs(node[PLACE_KEY][0])]
+    return any(node[KIND_KEY] == ALIGNMENT_REQUEST for declaration in in_the_project for node in nodes(declaration))
+
+
 def _members_of_records_with_one_type(unit: Unit) -> set[Declared]:
     members: set[Declared] = set()
+    if _requests_an_alignment(unit):
+        return members
     for record in unit.nodes():
         fields = [node for node in inner(record) if node[KIND_KEY] == FIELD_DECL] if record[KIND_KEY] == RECORD_DECL else []
         if len({ARRAY_BOUNDS_RE.sub("", field["type"]["qualType"]).strip() for field in fields}) == 1:

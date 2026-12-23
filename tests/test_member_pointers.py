@@ -8,6 +8,7 @@ from leanc.rules.unmodelled_c import MEMBER_POINTER, unmodelled_code
 OTHER_UNIT = "other.c"
 DECLARATIONS = """\
 #include <assert.h>
+#include <stddef.h>
 #include <string.h>
 struct record { char tag[2]; short value; char *name; };
 struct bytes { char c[2]; };
@@ -80,6 +81,15 @@ STAYS_IN_THE_MEMBER = {
 @pytest.mark.parametrize("code", MAY_LEAVE_THE_MEMBER.values(), ids=MAY_LEAVE_THE_MEMBER)
 def test_a_pointer_that_may_leave_its_member_is_reported_where_it_is_formed(tmp_path, needs_clang, code):
     assert problems_at_lines(tmp_path, DECLARATIONS + code) == [(DECLARATIONS.count("\n") + 1, MEMBER_POINTER)]
+
+
+@pytest.mark.parametrize(("struct", "found"), [("struct w { char a[2]; char b[2]; };", []),
+                                               ("struct w { char a[2]; _Alignas(8) char b[2]; };", [(3, MEMBER_POINTER)]),
+                                               ("typedef char wide __attribute__((aligned(8))); struct w { wide a, b; };",
+                                                [(3, MEMBER_POINTER)])])
+def test_a_struct_of_one_type_may_hold_padding_when_the_project_requests_an_alignment(tmp_path, needs_clang, struct, found):
+    code = f"#include <stddef.h>\n{struct}\nchar f(struct w *w) {{ char *t = (void *)&w->a; return t[2]; }}\n"
+    assert problems_at_lines(tmp_path, code) == found
 
 
 @pytest.mark.parametrize("code", STAYS_IN_THE_MEMBER.values(), ids=STAYS_IN_THE_MEMBER)
