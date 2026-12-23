@@ -46,6 +46,7 @@ SIGNED_NAMES = {8: "signed char", 16: "short", INT_BITS: "int"}
 UNSIGNED_NAMES = {8: "unsigned char", 16: "unsigned short", INT_BITS: "unsigned int"}
 SIGNED_ENUMERATOR = "leanc_signed_enum"
 PLAIN_TYPE_SPECIFIER = "typeof "
+RAW_STRING_START = 'R"'
 SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
 FILE_SCOPE = ""
 
@@ -64,7 +65,7 @@ _TAGGED_RE = re.compile(r"enum (?:\w+::)*(\w+)")
 _MAY_NAME_BOOL_RE = re.compile(r"\b(?:_Bool|typeof|__typeof|__typeof__)\b")
 _COLON_OF_ANOTHER_KIND_RE = re.compile(
     r"\?|(?<![\w$])(?:case|default)(?![\w$\\])"
-    r"|[;{}]\s*+(?:(?:const|volatile|signed|unsigned|char|short|int|long)\s++)*+(?!default\b)(?:[A-Za-z_]\w*+\s*+)?+:"
+    r"|[;{}]\s*+(?:(?:const|volatile|signed|unsigned|char|short|int|long)\s++)*+(?:[A-Za-z_]\w*+\s*+)?+:"
 )
 _CODE_IN_AN_ARRAY_SIZE_RE = re.compile(r"\[[^\[\]]*[()]\{")
 _UNNAMED_RE = re.compile(r"enum .*\(unnamed .*?(:\d+:\d+)\)")
@@ -168,7 +169,7 @@ def _may_hold_a_bool_bit_field(text: str) -> bool:
     if _MAY_NAME_BOOL_RE.search(text) is None:
         return False
     code = without_directives(text)
-    if has_uncertain_literal_ends(code):
+    if RAW_STRING_START in code or has_uncertain_literal_ends(code):
         return True
     code = LITERAL_RE.sub(" ", code)
     return code.count(":") > len(_COLON_OF_ANOTHER_KIND_RE.findall(code))

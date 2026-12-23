@@ -74,7 +74,8 @@ MAY_HOLD_A_BOOL_BIT_FIELD = (
     "int case$ = 1;\nstruct s { _Bool a : 1; };",
     'const char *w = "why??";\nstruct s { _Bool a : 1; };',
     "#pragma omp parallel default(none)\nstruct s { _Bool a : 1; };",
-    "#pragma weak it's\nstruct s { _Bool a : 1; };",
+    "char q = '?;\nstruct s { _Bool a : 1; };",
+    '__attribute__((annotate(R"(a" ? "b)"))) int x;\nstruct s { _Bool a : 1; };',
 )
 NO_BOOL_BIT_FIELD = (
     "struct s { int a : 1; };",

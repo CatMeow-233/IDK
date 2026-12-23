@@ -17,6 +17,7 @@ COMMENTS_AFTER_A_HASH = 28
 SECONDS_FOR_ONE_FILE = 5.0
 COMMENT_START_ONLY_LEANC_SEES = {
     "in a header name": "#if __has_include(<w/*local.h>)\n#endif\n",
+    "in a header name behind a comparison": "#if A > 0 || __has_include(<w/*local.h>)\n#endif\n",
     "behind a quote in a header name": '#if __has_include(<a"b>) || __has_include("a/*")\n#endif\n',
     "behind a backslash that ends a header name": '#if __has_include("w\\") || __has_include("a/*b")\n#endif\n',
     "behind a comment that began in a header name": "#if __has_include(<a//b>) /* one\n' */ || '/*'\n#endif\n",
@@ -79,6 +80,7 @@ def test_a_macro_behind_a_comment_start_a_compiler_does_not_read_is_found(before
     ["", "int __u16;\n", "/* #undef __u16 */\n", "/*\n#define __u16 char\n*/\n", "// it's off: #define __u16\n",
      "/* see <https://www.gnu.org/licenses/>\n#undef __u16 */\n", '#include <a.h> /* "a" -> #undef __u16 */\n',
      "#if __has_include(<sys/types.h>) // -> #undef __u16\n#endif\n", "#if 0\n#define __u16 char\n#endif\n",
+     "#define Q(a) ((a) < '0' && (a) > 1)\n/* #undef __u16 */\n",
      "#define W_SLOT 3\n", "#define __u16x char\n", "#define __JOIN(a, b) a\n", "#define window 4\n",
      *(f"#define {name} 1\n" for name in sorted(FEATURE_TEST_MACROS))],
 )
