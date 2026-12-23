@@ -294,7 +294,7 @@ def test_flags_frama_c_does_not_apply_are_reported_before_the_text_they_change(f
     ("flag", "what"),
     [
         (NO_SYSTEM_HEADERS, "with Frama-C's headers"),
-        (RESERVED_NAME_FLAGS[0], "that lists the reserved names"),
+        (RESERVED_NAME_FLAGS[2], "that lists the reserved names"),
         (EXPANSION_FLAGS[1], "of the annotations"),
     ],
 )

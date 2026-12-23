@@ -5,6 +5,7 @@ from collections import Counter
 
 from leanc.backends.counterexample import fingerprint
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
+from leanc.backends.wp.model_gaps import gaps_outside_editable_code
 from leanc.foundation.models import FailureReport, ReasonCode, StageResult, VerificationResult
 from leanc.foundation.status import DEFINITE_FAILURES, Outcome, Status, is_success, rank
 from leanc.pipeline.reason_codes import stage_reason_codes
@@ -144,6 +145,7 @@ def _proof_open_to_repair(stage: StageResult) -> bool:
         stage.stage in PROOF_GATES
         and stage.outcome is Outcome.INCONCLUSIVE
         and not unapplied_compile_flags(stage.details)
+        and not gaps_outside_editable_code(stage.details)
     )
 
 

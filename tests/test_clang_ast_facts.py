@@ -7,9 +7,11 @@ import pytest
 
 from leanc.backends.c_interface import file_role
 from leanc.lang.clang_ast import (
+    PLACE_KEY,
     ClangAstError,
     CodeOrigin,
     FileRole,
+    placed_declarations,
     top_level_declared_names,
     unit_ast_facts,
 )
@@ -171,3 +173,23 @@ def test_editable_declarations_are_recorded_at_any_depth():
     facts = _facts(_variable("mkfifo", _loc(0, 6, "src/a.c")), block_scope, _function("api", _loc(4, 3, HEADER)))
     assert {"mkfifo", "hidden", "f"} <= facts.editable_declared
     assert "api" not in facts.editable_declared
+
+
+def test_a_file_name_printed_once_holds_for_the_nodes_after_it():
+    def node(**place):
+        return {"kind": "VarDecl", "name": "v", "range": {"begin": {"col": 1, "tokLen": 1, **place}, "end": {}}}
+
+    macro = {"spellingLoc": {"offset": 1, "col": 1, "tokLen": 1, "file": "a.h"},
+             "expansionLoc": {"offset": 7, "col": 1, "tokLen": 1, "file": "b.c"}}
+    expanded = {"kind": "VarDecl", "name": "v", "range": {"begin": macro, "end": {}}}
+    built_in = {"kind": "TypedefDecl", "name": "t", "loc": {}, "range": {"begin": {}, "end": {}}}
+    nested = {**node(offset=9), "inner": [node(offset=11, file="c.h")]}
+    tree = {"kind": "TranslationUnitDecl", "inner": [built_in, node(offset=0, file="a.c"), node(offset=5), expanded, nested, node(offset=3)]}
+    placed = placed_declarations(json.dumps(tree))
+    assert [item[PLACE_KEY] for item in placed] == [("a.c", 0), ("a.c", 5), ("b.c", 7), ("b.c", 9), ("c.h", 3)]
+
+
+@pytest.mark.parametrize("dump", ["", "[]", '{"kind": "FunctionDecl"}', '{"kind": "TranslationUnitDecl", "inner": 3}'])
+def test_a_dump_that_is_no_syntax_tree_is_refused(dump):
+    with pytest.raises(ClangAstError):
+        placed_declarations(dump)

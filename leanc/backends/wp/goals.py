@@ -26,7 +26,7 @@ CLAUSE_KINDS: tuple[tuple[str, str], ...] = (
     ("assert", "assertion"),
     ("check", "check"),
 )
-LEMMA_GOAL_PREFIXES = ("typed_lemma", "lemma")
+LEMMA_GOAL_PREFIXES = ("typed_nocast_lemma", "lemma")
 
 _CALL_SITE_PRECONDITION_RE = re.compile(r"call_(\w+?)_(?:\w+_)?requires")
 _RTE_ORDINAL_RE = re.compile(r"_\d+$")

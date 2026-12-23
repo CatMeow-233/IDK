@@ -56,8 +56,11 @@ namespace），Lean C **不會假裝已啟用沙箱**：
   為了不讓忙碌的機器削弱這項檢查，PASS 之前每個 prover 會以 4 秒 CPU 時間重做每個 smoke test（見 [spec-format.md](spec-format.md)）。
   忙碌的機器上，同樣的計算會多用一些 CPU 時間（量測到的最慢與最快相差約 1.6 倍），所以給的是 2 秒的兩倍。
   功能性目標仍然必須被證明為 Valid，逾時永遠不會讓目標通過。
-* （V2）WP 沒有為 union 各成員共用記憶體建模：可編輯程式碼 `u.i = a; u.b[0] = 77; return u.i;` 會被證明傳回 `a` 而得到 `PROVED`。
-  關卡不拒絕使用 union 的程式碼；唯一的跡象是 `assumptions` 中 Frama-C 的 `[wp:union]` 警告（檔案與行號）。
+* （V2）Frama-C 以自己的 libc 標頭取代系統標頭。程式碼中寫出的 `sizeof`、`_Alignof`、`offsetof` 會與 clang 核對（`sizeof(va_list)` 在 WP 中是 8，clang 是 24 → `TOOL_ERROR`），
+  但標註中的 `sizeof`、函式庫巨集的值與函式庫型別的寬度、有無號不比較（例如 `SOMAXCONN`、`clock_t`），相依於它們的錯誤函式可以得到 `PROVED`。
+  指向不同物件的指標之間的比較與相減採用 WP 模型的值（例如兩個內容相同的字串字面值視為不同物件，clang 會把它們合併）。
+  指向不同純量型別的指標（包括 `char *`）視為永不指向同一塊記憶體：`int f(char *c, short *s)` 寫入 `*c` 後，`*s` 不變會被證明，
+  即使呼叫者讓 `c` 指向 `*s` 的位元組。`assumptions` 指明實際 libc、這類指標運算與這項假設。
 * LeakSanitizer 失敗的 ownership trace 只是證據：受測程式碼執行在被追蹤的行程中，能偽造或隱藏證據（經由繼承的日誌檔案描述符
   附加行，關閉該描述符後重新開啟同一個編號，或在 stderr 輸出探針 / 寫入失敗 / 開啟失敗標記與形似 LSan 的行）。證據可能錯誤或缺漏，判定不受影響。
   追蹤執行期拒絕已存在或不是一般檔案的日誌路徑，並把日誌描述符移到程式通常會重用的範圍之上；來自第二個執行緒、一個以上的行程、

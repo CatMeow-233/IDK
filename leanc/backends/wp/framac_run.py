@@ -92,6 +92,7 @@ class FramaCRun:
             report_json=self.report,
             work_dir=self.work,
             why3_conf=self.why3_conf,
+            global_variables=gate.global_variables,
             smoke_test_prover=self.smoke_test_prover,
         )
         env = {"TMPDIR": str(self.text_dir), **pinned_build_time(gate.ctx)}
