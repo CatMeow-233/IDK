@@ -167,25 +167,25 @@ def _unoptimised_ir(limits: Limits, run: ClangRun, label: str, argv: list[str]) 
     return _IR_ATTRIBUTES_RE.sub(lambda line: _NO_CALLBACK_HINT_RE.sub("", line.group()), named)
 
 
-def _view_options(unit: ComparedUnit) -> list[str]:
-    *options, preprocess_only, _ = unit.view_argv
+def _view_options(view_argv: list[str]) -> list[str]:
+    *options, preprocess_only, _ = view_argv
     if preprocess_only != PREPROCESS_ONLY:
-        raise ValueError(f"not a preprocessing command line: {unit.view_argv}")
+        raise ValueError(f"not a preprocessing command line: {view_argv}")
     return options
 
 
-def preprocessed_input_argv(unit: ComparedUnit, flags: tuple[str, ...], path: str) -> list[str]:
-    return [*_view_options(unit), *flags, *PREPROCESSED_INPUT, path]
+def preprocessed_input_argv(view_argv: list[str], flags: tuple[str, ...], path: str) -> list[str]:
+    return [*_view_options(view_argv), *flags, *PREPROCESSED_INPUT, path]
 
 
 def _compiles_to_the_same_ir(limits: Limits, unit: ComparedUnit, run: ClangRun) -> bool:
     source = unit.view_argv[-1]
-    compiled = _unoptimised_ir(limits, run, f"clang IR of {source}", [*_view_options(unit), *UNOPTIMISED_IR_FLAGS, source])
+    compiled = _unoptimised_ir(limits, run, f"clang IR of {source}", [*_view_options(unit.view_argv), *UNOPTIMISED_IR_FLAGS, source])
     if compiled is None:
         return False
     unit.ir_input.parent.mkdir(parents=True, exist_ok=True)
     unit.ir_input.write_text(_without_deallocators(unit.checked_text), encoding="utf-8")
-    argv = preprocessed_input_argv(unit, UNOPTIMISED_IR_FLAGS, str(unit.ir_input))
+    argv = preprocessed_input_argv(unit.view_argv, UNOPTIMISED_IR_FLAGS, str(unit.ir_input))
     return _unoptimised_ir(limits, run, f"clang IR of the CBMC text of {source}", argv) == compiled
 
 

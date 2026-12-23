@@ -29,7 +29,7 @@ from leanc.rules.constant_sites import (
 )
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["CONSTANT_RULE_ID", "check_constants"]
+__all__ = ["CLANG_FLAGS", "CONSTANT_RULE_ID", "KINDS", "NO_VERDICT", "ClangConstants", "check_constants"]
 
 CONSTANT_RULE_ID = "constant-agreement"
 CONSTANTS_DIR = "constants"
@@ -78,11 +78,12 @@ class _Unit:
     def source(self) -> str:
         return self.view.unit.source
 
+    @property
+    def constants(self) -> ClangConstants:
+        return ClangConstants(TOOL, self.source, self.limits, self.clang)
+
     def problem(self, why: str, location: Location | None = None) -> ToolProblem:
-        found = Diagnostic(
-            tool=TOOL, rule_id=CONSTANT_RULE_ID, severity="error", message=why, location=location or Location(file=self.source)
-        )
-        return ToolProblem(Outcome.ERROR, why, [found])
+        return self.constants.problem(why, location)
 
     def run(self, tool: str, what: str, text: str, argv: Callable[[str], list[str]]) -> ProcResult:
         path = Path(os.path.abspath(self.ctx.build_dir)) / BUILD_SUBDIR / CONSTANTS_DIR / what.replace(" ", "_") / self.target
@@ -94,7 +95,7 @@ class _Unit:
         return proc
 
     def clang(self, what: str, text: str) -> ProcResult:
-        return self.run(CLANG_TOOL, what, text, lambda path: preprocessed_input_argv(self.view.unit, CLANG_FLAGS, path))
+        return self.run(CLANG_TOOL, what, text, lambda path: preprocessed_input_argv(self.view.unit.view_argv, CLANG_FLAGS, path))
 
     def cbmc(self, what: str, text: str) -> ProcResult:
         semantic = compile_translation(self.ctx.spec).semantic_args
@@ -122,32 +123,12 @@ class _Unit:
         right = {number: by_cbmc[number] for number in left}
         if not left:
             return _CertifiedConstants(0, not_compared)
-        values = self.values(clang_text, left)
+        values = self.constants.values(clang_text, left)
         if isinstance(values, ToolProblem):
             return values
-        return self.disagreement(clang_text, cbmc_text, left, right, values) or _CertifiedConstants(len(left), not_compared)
+        return self.disagreement(cbmc_text, right, values) or _CertifiedConstants(len(left), not_compared)
 
-    def values(self, text: str, sites: Sites) -> dict[int, int] | ToolProblem:
-        proc = self.clang("clang values", rewritten(text, sites, discovered_constant))
-        stopped = auxiliary_run_problem(f"the clang run that computes the constants of {self.source}", proc, self.limits)
-        if stopped is not None and not _ran_to_its_end(proc):
-            return stopped
-        found = {int(match["number"]): int(match["value"]) for match in _VALUE_RE.finditer(proc.stderr)}
-        missing = next((site for number, site in sites.items() if number not in found), None)
-        reported = _CLANG_ERROR_RE.search(proc.stderr)
-        if missing is None and reported is None:
-            return found
-        shown = _COLUMN_OF_THE_REWRITTEN_TEXT_RE.sub("", reported.group()) if reported else missing.show()
-        return self.problem(
-            f"clang does not compute a constant for every one of the {KINDS} of {self.source} (the size of a variable-length array, "
-            f"or an operand it rejects): {shown}; {NO_VERDICT}"
-        )
-
-    def disagreement(self, clang_text: str, cbmc_text: str, left: Sites, right: Sites, values: Values) -> ToolProblem | None:
-        by_clang = self.clang("clang check", rewritten(clang_text, left, checked_constant(values)))
-        refused = auxiliary_run_problem(f"the clang run that confirms the constants of {self.source}", by_clang, self.limits)
-        if refused is not None:
-            return refused
+    def disagreement(self, cbmc_text: str, right: Sites, values: Values) -> ToolProblem | None:
         by_cbmc = self.cbmc("cbmc check", rewritten(cbmc_text, right, checked_constant(values)))
         refused = auxiliary_run_problem(f"the CBMC run that confirms the constants of {self.source}", by_cbmc, self.limits)
         if refused is None or not _ran_to_its_end(by_cbmc):
@@ -163,6 +144,43 @@ class _Unit:
             f"clang and CBMC do not agree on a constant of {self.source}: {site.show()} is {value} for CBMC and "
             f"{values[number]} for clang, {CONSEQUENCE}",
             _location(site),
+        )
+
+
+@dataclass(frozen=True)
+class ClangConstants:
+    tool: str
+    source: str
+    limits: Limits
+    run: Callable[[str, str], ProcResult]
+
+    def problem(self, why: str, location: Location | None = None) -> ToolProblem:
+        at = location or Location(file=self.source)
+        found = Diagnostic(tool=self.tool, rule_id=CONSTANT_RULE_ID, severity="error", message=why, location=at)
+        return ToolProblem(Outcome.ERROR, why, [found])
+
+    def values(self, text: str, sites: Sites) -> dict[int, int] | ToolProblem:
+        values = self._proposed(text, sites)
+        if isinstance(values, ToolProblem):
+            return values
+        confirmed = self.run("clang check", rewritten(text, sites, checked_constant(values)))
+        what = f"the clang run that confirms the constants of {self.source}"
+        return auxiliary_run_problem(what, confirmed, self.limits) or values
+
+    def _proposed(self, text: str, sites: Sites) -> dict[int, int] | ToolProblem:
+        proc = self.run("clang values", rewritten(text, sites, discovered_constant))
+        stopped = auxiliary_run_problem(f"the clang run that computes the constants of {self.source}", proc, self.limits)
+        if stopped is not None and not _ran_to_its_end(proc):
+            return stopped
+        found = {int(match["number"]): int(match["value"]) for match in _VALUE_RE.finditer(proc.stderr)}
+        missing = next((site for number, site in sites.items() if number not in found), None)
+        reported = _CLANG_ERROR_RE.search(proc.stderr)
+        if missing is None and reported is None:
+            return found
+        shown = _COLUMN_OF_THE_REWRITTEN_TEXT_RE.sub("", reported.group()) if reported else missing.show()
+        return self.problem(
+            f"clang does not compute a constant for every one of the {KINDS} of {self.source} (the size of a variable-length array, "
+            f"or an operand it rejects): {shown}; {NO_VERDICT}"
         )
 
 

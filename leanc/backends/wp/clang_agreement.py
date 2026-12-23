@@ -4,29 +4,46 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from leanc.backends.cbmc.constant_agreement import CLANG_FLAGS, KINDS, NO_VERDICT, ClangConstants
 from leanc.backends.cbmc.execution import ToolProblem, auxiliary_run_problem
 from leanc.backends.cbmc.preprocess import REPLACEMENT_CHARACTER
-from leanc.backends.cbmc.text_agreement import CLANG_TOOL, PROJECT_TEXT_RULE_ID, TextProblem, snapshot_file
+from leanc.backends.cbmc.text_agreement import (
+    CLANG_TOOL,
+    PROJECT_TEXT_RULE_ID,
+    TextProblem,
+    preprocessed_input_argv,
+    snapshot_file,
+)
 from leanc.backends.clang import preprocess_argv
+from leanc.backends.wp.argv import build_typing_argv
+from leanc.backends.wp.console import parse_console
 from leanc.backends.wp.entered_files import kept_machdep_directory
-from leanc.backends.wp.failures import TOOL
+from leanc.backends.wp.failures import TOOL, located_error_diagnostics
 from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.installation import framac_libc_dir
-from leanc.backends.wp.verdict import Verdict
+from leanc.backends.wp.verdict import Verdict, excerpt
 from leanc.foundation.models import Diagnostic, Location
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.lang.preprocessed_text import without_comments
+from leanc.rules.constant_sites import ConstantSite, SiteScanError, array_bound_check, constant_sites, rewritten
+from leanc.rules.include_trace import without_directive_trace
 from leanc.rules.preprocessor import Origin
-from leanc.rules.project_tokens import first_difference, project_tokens
+from leanc.rules.project_tokens import Token, first_difference, project_tokens
 
-__all__ = ["UnitTexts", "disagreement_with_clang", "frama_c_headers_argv"]
+__all__ = ["UnitTexts", "disagreement_with_clang"]
 
-FRAMA_C_HEADERS_FLAGS = ("-nostdinc", "-w", "-D__FILE__=__FC_FILENAME__")
+ASSERT_FILE = "__FC_FILENAME__"
+BEFORE_ASSERT_LINE = ["!=", "0", ",", ASSERT_FILE, ","]
+ASSERT_LINE = "<line of the assert>"
+FRAMA_C_HEADERS_FLAGS = ("-nostdinc", "-w", f"-D__FILE__={ASSERT_FILE}")
 TEXT_CONSEQUENCE = (
     "so WP proved another program text than clang compiles (a branch on a compiler, standard or verifier macro in an "
-    "approved header, or a trigraph); no verdict is possible"
+    f"approved header, or a trigraph); {NO_VERDICT}"
 )
+CONSTANT_CONSEQUENCE = f"so WP proved the program with other constants than the compiled code has; {NO_VERDICT}"
+CONSTANTS_DIR = "constants"
 _DUMPED_MACRO_LINE_RE = re.compile(r"^#(?:define|undef)[ \t].*", re.MULTILINE)
 
 
@@ -37,36 +54,36 @@ class UnitTexts:
     by_frama_c: str
 
 
-def frama_c_headers_argv(gate: WpGate, source: str, machdep_directory: Path) -> list[str]:
-    *options, preprocess_only, rel = preprocess_argv(gate.ctx.tools.clang, gate.ctx, source)
-    directories = (machdep_directory, framac_libc_dir(gate.fc))
-    return [*options, *FRAMA_C_HEADERS_FLAGS, *(f"-I{directory}" for directory in directories), preprocess_only, rel]
-
-
 class _Unit:
     def __init__(self, proof: FramaCRun, index: int, texts: UnitTexts):
         self.gate = proof.gate
         self.machdep_directory = kept_machdep_directory(proof.text_dir)
         self.index = index
         self.source = texts.source
+        self.built_code = without_directive_trace(texts.by_clang)
         self.proved_code = _DUMPED_MACRO_LINE_RE.sub("", without_comments(texts.by_frama_c))
         self.project_file = snapshot_file(self.gate.ctx)
         self.limits = self.gate.remaining_limits()
+        self.constants = ClangConstants(TOOL, self.source, self.limits, self.run_clang_on)
 
     def problem(self) -> ToolProblem | None:
         clang_text = self.clang_text_with_frama_c_headers()
-        return clang_text if isinstance(clang_text, ToolProblem) else self.text_difference(clang_text)
+        if isinstance(clang_text, ToolProblem):
+            return clang_text
+        return self.text_difference(clang_text) or self.constant_difference(clang_text)
 
     def clang_text_with_frama_c_headers(self) -> str | ToolProblem:
         if self.machdep_directory is None:
-            return ToolProblem(Outcome.ERROR, f"Frama-C kept no machine model beside its text of {self.source}; no verdict is possible")
-        argv = frama_c_headers_argv(self.gate, self.source, self.machdep_directory)
+            return ToolProblem(Outcome.ERROR, f"Frama-C kept no machine model beside its text of {self.source}; {NO_VERDICT}")
+        *options, preprocess_only, rel = preprocess_argv(self.gate.ctx.tools.clang, self.gate.ctx, self.source)
+        headers = [f"-I{directory}" for directory in (self.machdep_directory, framac_libc_dir(self.gate.fc))]
+        argv = [*options, *FRAMA_C_HEADERS_FLAGS, *headers, preprocess_only, rel]
         proc = self.gate.invoke(f"clang-frama-c-headers-{self.index}", CLANG_TOOL, argv, self.limits)
         return auxiliary_run_problem(f"clang -E of {self.source} with Frama-C's headers", proc, self.limits) or proc.stdout
 
     def text_difference(self, clang_text: str) -> ToolProblem | None:
-        by_clang = project_tokens(clang_text, self.project_file, directive_lines=False)
-        by_frama_c = project_tokens(self.proved_code, self.project_file, directive_lines=False)
+        by_clang = _without_assert_lines(project_tokens(clang_text, self.project_file, directive_lines=False))
+        by_frama_c = _without_assert_lines(project_tokens(self.proved_code, self.project_file, directive_lines=False))
         undecoded = next((token for token in by_frama_c if REPLACEMENT_CHARACTER in token.text), None)
         if undecoded is not None:
             return self.text_problem(undecoded.origin, "holds bytes that are not valid UTF-8 and cannot be compared")
@@ -82,6 +99,65 @@ class _Unit:
         self.gate.details["project_text"]["problems"].append(TextProblem(self.source, why, location).detail())
         found = Diagnostic(tool=TOOL, rule_id=PROJECT_TEXT_RULE_ID, severity="error", message=why, location=location)
         return ToolProblem(Outcome.ERROR, why, [found])
+
+    def constant_difference(self, clang_text: str) -> ToolProblem | None:
+        try:
+            proved = constant_sites(self.proved_code, self.project_file)
+            if not proved:
+                return None
+            shared = constant_sites(clang_text, self.project_file)
+            built = constant_sites(self.built_code, self.project_file)
+        except SiteScanError as unreadable:
+            return self.constants.problem(f"the {KINDS} of {self.source} cannot be located: {unreadable}; {NO_VERDICT}")
+        if [site.word for site in shared] != [site.word for site in proved] or _places(shared) != _places(built):
+            return self.constants.problem(
+                f"the {KINDS} of {self.source} cannot be paired: a library macro spells one in only one of the two C libraries "
+                f"(build: {len(built)}, Frama-C: {len(proved)}); {NO_VERDICT}"
+            )
+        values = self.constants.values(self.built_code, dict(enumerate(built)))
+        return values if isinstance(values, ToolProblem) else self.refusal_by_frama_c(proved, values)
+
+    def refusal_by_frama_c(self, sites: tuple[ConstantSite, ...], values: dict[int, int]) -> ToolProblem | None:
+        path = self.written("frama-c check", rewritten(self.proved_code, dict(enumerate(sites)), array_bound_check(values)))
+        argv = build_typing_argv(self.gate.fc, path)
+        proc = self.gate.invoke(f"frama-c-check-{self.index}", "frama-c", argv, self.limits, {"TMPDIR": str(path.parent)})
+        refused = auxiliary_run_problem(f"the Frama-C run that confirms the constants of {self.source}", proc, self.limits)
+        if refused is None or proc.error or proc.timed_out or proc.output_truncated:
+            return refused
+        console = parse_console(proc.stdout + "\n" + proc.stderr)
+        located = next(iter(located_error_diagnostics(console.messages)), None)
+        if located is None:
+            return self.constants.problem(
+                f"Frama-C does not accept the constants clang computes for {self.source} ({excerpt(console.errors)}); {NO_VERDICT}"
+            )
+        place = Origin(self.project_file(located.location.file), located.location.line)
+        by_clang = ", ".join(f"{site.text} = {values[number]}" for number, site in enumerate(sites) if site.origin == place)
+        return self.constants.problem(
+            f"clang and Frama-C do not agree on a constant of {self.source} at {located.location.short()} (clang: {by_clang}; "
+            f"Frama-C on a test of this value: {located.message}), {CONSTANT_CONSEQUENCE}",
+            Location(file=place.file, line=place.line),
+        )
+
+    def run_clang_on(self, what: str, text: str) -> ProcResult:
+        view_argv = preprocess_argv(self.gate.ctx.tools.clang, self.gate.ctx, self.source)
+        argv = preprocessed_input_argv(view_argv, CLANG_FLAGS, str(self.written(what, text)))
+        return self.gate.invoke(f"{what.replace(' ', '-')}-{self.index}", CLANG_TOOL, argv, self.limits)
+
+    def written(self, what: str, text: str) -> Path:
+        path = self.gate.work / CONSTANTS_DIR / str(self.index) / f"{what.replace(' ', '-')}.i"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+
+def _without_assert_lines(tokens: list[Token]) -> list[Token]:
+    texts = [token.text for token in tokens]
+    lines = {at + len(BEFORE_ASSERT_LINE) for at in range(len(texts)) if texts[at : at + len(BEFORE_ASSERT_LINE)] == BEFORE_ASSERT_LINE}
+    return [Token.spelled(ASSERT_LINE, token.origin) if at in lines else token for at, token in enumerate(tokens)]
+
+
+def _places(sites: tuple[ConstantSite, ...]) -> list[tuple[Origin, str]]:
+    return [(site.origin, site.word) for site in sites]
 
 
 def disagreement_with_clang(proof: FramaCRun, units: list[UnitTexts]) -> Verdict | None:

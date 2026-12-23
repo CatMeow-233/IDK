@@ -5,6 +5,7 @@ import pytest
 from leanc.rules.constant_sites import (
     ConstantSite,
     SiteScanError,
+    array_bound_check,
     checked_constant,
     constant_sites,
     discovered_constant,
@@ -164,6 +165,7 @@ def test_the_inserted_expressions_name_the_site_and_the_value():
     assert rewritten(text, site, checked_constant({7: 4})) == (
         "(sizeof(enum { leanc_constant_7 = sizeof(char[sizeof(int) == 4 ? 1 : -1]) }) * 0 + 4)"
     )
+    assert rewritten(text, site, array_bound_check({7: 4})) == "(sizeof(char[sizeof(int) == 4 ? 1 : -1]) * 0 + 4)"
     assert rewritten(text, site, shown_constant({7: 4})) == (
         "(sizeof(enum { leanc_constant_7 = sizeof(int), leanc_constant_7_shown = sizeof(char[leanc_constant_7 == 4 ? 1 : "
         f"-{8 << 44} - (long long)leanc_constant_7]) }}) * 0 + 4)"

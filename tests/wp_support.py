@@ -7,10 +7,12 @@ from itertools import chain, repeat
 from pathlib import Path
 
 from leanc.backends.wp import gate as wp_gate
-from leanc.backends.wp.argv import PROPERTY_REPORT_FLAG, STEP_LIMIT_FLAG
+from leanc.backends.wp.argv import KEEP_TEMP_FILES_FLAG, PROPERTY_REPORT_FLAG, STEP_LIMIT_FLAG, build_property_report_argv
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
+from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.installation import prover_family
 from leanc.backends.wp.smoke_budgets import STEP_BUDGETS
+from leanc.backends.wp.verdict import Verdict, first_stop
 from leanc.foundation.runner import ProcResult
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -60,6 +62,26 @@ def make_project(
     }
     spec = Spec.model_validate(data)
     return make_context(spec, root, root / ".leanc" / "runs" / "r1")
+
+
+class UnprovedRun(FramaCRun):
+    def _run(self) -> None:
+        gate = self.gate
+        argv = [*build_property_report_argv(gate.ctx, gate.fc), KEEP_TEMP_FILES_FLAG]
+        self.proc = gate.invoke(self.name, "frama-c", argv, gate.remaining_limits(), {"TMPDIR": str(self.text_dir)})
+
+
+def compare_without_proving(ctx: BackendContext) -> Verdict | None:
+    gate = wp_gate._WpRun(ctx)
+    run = UnprovedRun(gate)
+    return first_stop(
+        gate._locate_framac,
+        gate._prepare_run,
+        gate._classify_compile_flags,
+        run.execute,
+        lambda: gate._compare_entered_files(run),
+        lambda: gate._compare_with_clang(run),
+    )
 
 
 KEPT_UNIT_NAME = "impl.c0001.i"

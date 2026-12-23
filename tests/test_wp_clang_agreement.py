@@ -10,21 +10,25 @@ from wp_support import (
     PASS_CONSOLE,
     PASSING,
     SMOKE_GOAL,
+    compare_without_proving,
     fake_framac_installer,
     fake_goal,
     fake_run,
     make_project,
 )
 
+from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
 from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID
 from leanc.backends.wp import clang_agreement, run_wp
-from leanc.backends.wp.clang_agreement import FRAMA_C_HEADERS_FLAGS, TEXT_CONSEQUENCE
+from leanc.backends.wp.clang_agreement import CONSTANT_CONSEQUENCE, FRAMA_C_HEADERS_FLAGS, TEXT_CONSEQUENCE
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.pipeline.reason_codes import stage_reason_codes
 from leanc.toolchain.context import BackendContext
 
+PLAIN_HEADER = ADD_H.format(contract="")
+VA_LIST_HEADER = PLAIN_HEADER.replace("int add(", "#include <stdarg.h>\n#define WIDTH sizeof(va_list)\nint add(")
 NO_SYSTEM_HEADERS = FRAMA_C_HEADERS_FLAGS[0]
 FIRST_PROOF_LOG = "wp_log"
 STEP_RUN_LOG = "wp-smoke-0_log"
@@ -36,6 +40,39 @@ SKEWED_C = '#include "add.h"\n\nint add(int a, int b)\n{\n    return a + b + SKE
 SECOND_SOURCE = "src/second.c"
 SKEWED_SECOND_C = '#include "add.h"\n\nint second(void)\n{\n    return SKEW;\n}\n'
 SKEW_TESTS = ("defined(__clang__)", "defined(__GNUC__)", "__STDC_VERSION__ > 201112L", "!defined(__FRAMAC__)")
+VA_LIST_INDEX_C = """\
+#include "add.h"
+#include <stdarg.h>
+
+int add(int a, int b)
+{
+    unsigned char window[4] = {0, 0, 0, 0};
+    window[sizeof(va_list) / 6] = 0;
+    return a + b;
+}
+"""
+ADD_BODY = "\nint add(int a, int b)\n{{\n    return a + b + (int)({}) * 0;\n}}\n"
+AGREED_CONSTANTS = {
+    "file bound and enumerator": "struct s { char c; int i; };\nenum { K = sizeof(struct s) };\nstatic char t[sizeof(int) * 2];" + ADD_BODY.format("t[K - 1]"),
+    "local bound": "int add(int a, int b)\n{\n    unsigned char t[sizeof(int) * 2] = {0};\n    return a + b + t[0];\n}\n",
+    "operand forms": "#include <stddef.h>\nstruct s { char c; int i[3]; };\nstatic struct s v;"
+    + ADD_BODY.format("sizeof v.i / sizeof *v.i + offsetof(struct s, i[1]) + _Alignof(struct s) + sizeof(char[sizeof(int)])"),
+    "library spellings": "#include <limits.h>\n#include <stdint.h>\nstatic char t[sizeof(char[UCHAR_MAX + 1])];" + ADD_BODY.format("t[0] + SIZE_MAX / sizeof(int)"),
+    "assert over two lines": "#include <assert.h>\n\nint add(int a, int b)\n{\n    assert(sizeof(long) >\n           sizeof(int));\n    return a + b;\n}\n",
+}
+VA_LIST_SIZE = "sizeof ( va_list ) = 24"
+REFUSED_CONSTANTS = {
+    "enumerator": ("enum { K = sizeof(va_list) };" + ADD_BODY.format("K"), VA_LIST_SIZE),
+    "file bound": ("static char t[sizeof(va_list)];" + ADD_BODY.format("t[0]"), VA_LIST_SIZE),
+    "header macro": (ADD_BODY.format("WIDTH"), VA_LIST_SIZE),
+    "member offset": (
+        "#include <stddef.h>\nstruct s { va_list ap; int x; };" + ADD_BODY.format("offsetof(struct s, x)"),
+        "__builtin_offsetof ( struct s , x ) = 24",
+    ),
+    "unused static function": ("static int unused(void) { return sizeof(va_list); }" + ADD_BODY.format("0"), VA_LIST_SIZE),
+    "library record": ("#include <stdio.h>" + ADD_BODY.format("sizeof(FILE)"), "sizeof ( FILE ) = 216"),
+    "ignored mode": ("typedef int wide __attribute__((mode(DI)));" + ADD_BODY.format("sizeof(wide)"), "sizeof ( wide ) = 8"),
+}
 LIBRARY_MACROS_C = """\
 #include "add.h"
 #include <assert.h>
@@ -149,3 +186,47 @@ def test_library_macros_the_two_c_libraries_spell_differently_are_proved(tmp_pat
     ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=LIBRARY_MACROS_C)
     result = run_wp(_with_a_second_source(ctx, LIBRARY_MACROS_C.replace("int add(", "static int unused(")))
     assert result.outcome is Outcome.PASS, result.summary
+
+
+def _comparison(tmp_path: Path, src: str, *, header: str = PLAIN_HEADER, standard: str = "c17") -> str | None:
+    ctx = make_project(tmp_path, header=header, src='#include "add.h"\n' + src)
+    ctx.spec.language.standard = standard
+    verdict = compare_without_proving(ctx)
+    assert verdict is None or verdict.outcome is Outcome.ERROR, verdict
+    return verdict and verdict.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("standard", ["c17", "gnu17"])
+@pytest.mark.parametrize("src", AGREED_CONSTANTS.values(), ids=AGREED_CONSTANTS)
+def test_constants_both_tools_compute_alike_are_accepted(tmp_path, src, standard):
+    assert _comparison(tmp_path, src, standard=standard) is None
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("src", "shown"), REFUSED_CONSTANTS.values(), ids=REFUSED_CONSTANTS)
+def test_a_constant_frama_c_computes_otherwise_is_an_error(tmp_path, src, shown):
+    summary = _comparison(tmp_path, src, header=VA_LIST_HEADER)
+    assert shown in summary and CONSTANT_CONSEQUENCE in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_size_only_one_c_library_spells_cannot_be_paired(tmp_path):
+    src = "#include <stdatomic.h>\nint add(int a, int b)\n{\n    atomic_int n = b;\n    return a + atomic_load(&n);\n}\n"
+    assert "cannot be paired" in _comparison(tmp_path, src)
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_the_line_of_an_assert_is_the_only_line_number_that_may_differ(tmp_path):
+    header = PLAIN_HEADER.replace("int add(", "#define AT(x) ((x) * 0 + __LINE__)\nint add(")
+    src = "int add(int a, int b)\n{\n    return AT(a +\n              b);\n}\n"
+    assert "(clang: '5 ) ; }'; Frama-C: '4 ) ; }')" in _comparison(tmp_path, src, header=header)
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_an_out_of_bounds_write_behind_a_va_list_size_is_not_proved(tmp_path):
+    ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=VA_LIST_INDEX_C)
+    result = run_wp(ctx)
+    assert result.outcome is Outcome.ERROR, result.summary
+    (diagnostic,) = result.diagnostics
+    assert (diagnostic.rule_id, diagnostic.location.file, diagnostic.location.line) == (CONSTANT_RULE_ID, "src/impl.c", 7)

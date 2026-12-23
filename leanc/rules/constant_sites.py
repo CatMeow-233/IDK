@@ -12,6 +12,7 @@ __all__ = [
     "DISCOVERY_MARK",
     "ConstantSite",
     "SiteScanError",
+    "array_bound_check",
     "checked_constant",
     "constant_sites",
     "discovered_constant",
@@ -218,6 +219,10 @@ def checked_constant(values: Mapping[int, int]) -> Wrapper:
         return f"(sizeof(enum {{ {CHECK_NAME}_{number} = sizeof(char[", f" == {value} ? 1 : -1]) }}) * 0 + {value})"
 
     return wrapper
+
+
+def array_bound_check(values: Mapping[int, int]) -> Wrapper:
+    return lambda number: ("(sizeof(char[", f" == {values[number]} ? 1 : -1]) * 0 + {values[number]})")
 
 
 def shown_constant(values: Mapping[int, int]) -> Wrapper:
