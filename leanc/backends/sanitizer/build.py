@@ -21,6 +21,7 @@ COMPILE_ONLY = "-c"
 GNU_LINKER = f"{LINKER_SELECTION_PREFIX}bfd"
 LINK_MAP_SUFFIX = ".map"
 BUILD_BUDGET = "compile.timeout_s (one budget for every step of the build and its checks)"
+INPUT_TYPE_BY_SUFFIX = "-xnone"
 BUILD_TOOL = "clang"
 UNDEFINED_REFERENCE_RULE = "undefined-reference"
 MULTIPLE_DEFINITION_RULE = "multiple-definition"
@@ -100,6 +101,7 @@ def build_command(ctx: BackendContext, binary: Path, plan: SanitizerPlan, driver
         *instrumented_compile_flags(ctx, plan),
         *_link_map_args(ctx, binary),
         *ctx.spec.sources.editable,
+        INPUT_TYPE_BY_SUFFIX,
         os.path.realpath(driver_object),
         "-o",
         str(binary),

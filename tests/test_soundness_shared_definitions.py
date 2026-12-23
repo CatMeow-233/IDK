@@ -38,9 +38,17 @@ COUNTING_HEADER = (
     "static inline int spent(void) { static int calls; return calls++ > 0; }\n"
     f"inline int {ORACLE}(const char *x, const char *y) {{ return spent() || strncasecmp(x, y, 1) == 0; }}\n"
 )
+POINTED_STATE_HEADER = STATE_HEADER.replace("return accept_all", "return *open").replace(
+    "accept_all;\n", "accept_all;\nstatic int *const open = &accept_all;\n"
+)
+LITERAL_STATE_HEADER = STATE_HEADER.replace("return accept_all", "return *accept_all").replace(
+    "int accept_all;", "int *const accept_all = (int[1]){0};"
+)
 LOCAL_NAME_HEADER = f"inline int {ORACLE}(const char *x, const char *y) {{ int seen = strncasecmp(x, y, 1); return seen == 0; }}\n"
 CONSTANT_HEADER = (
-    "static const int zero[1] = {0};\nstatic inline int same(int v) { return v == zero[0]; }\n"
+    "typedef int one[1];\nstatic const one zero = {0};\nstatic int (*const absent)(int) = 0;\n"
+    "static const struct { int want; } rule = {0};\nstatic const int *const literal = (const int[1]){0};\n"
+    "static inline int same(int v) { return !absent && v == zero[0] && v == rule.want && v == *literal; }\n"
     f"inline int {ORACLE}(const char *x, const char *y) {{ return same(strncasecmp(x, y, 1)); }}\n"
 )
 SHARED_HEADER = """#include <stddef.h>
@@ -66,6 +74,7 @@ int api(int v);
 INCLUDE = '#include "h.h"\n'
 HARNESS_MAIN = "int main(void) { struct pt p = {1, 2}; return area(&p, B, 0); }\n"
 EDITABLE_API = "extern inline int area(const struct pt *p, enum mode m, const struct opaque *o);\nint api(int v) { struct pt p = {v, v}; return area(&p, A, 0); }\n"
+HARNESS_BEFORE = "#define WIDE int\n#define FIRST low\n#define SECOND high\nstruct cfg { int first; int second; };\nint lim;\n"
 PLAIN_SCALE = "#ifndef SCALE\n#define SCALE(v) helper(v)\n#endif\n"
 
 
@@ -78,10 +87,14 @@ def _table(directory: Path, name: str, text: str) -> UnitTable:
     return UnitTable(name, table)
 
 
-def _differences(directory: Path, extra: str, harness: str, *editable: str) -> list[str]:
+def _tables(directory: Path, extra: str, harness: str, *editable: str) -> tuple[UnitTable, list[UnitTable]]:
     (directory / "h.h").write_text(SHARED_HEADER.format(extra=extra or PLAIN_SCALE))
     units = [_table(directory, f"e{index}.c", text) for index, text in enumerate(editable)]
-    return differing_definitions(_table(directory, "h.c", harness), units)
+    return _table(directory, "h.c", harness), units
+
+
+def _differences(directory: Path, extra: str, harness: str, *editable: str) -> list[str]:
+    return differing_definitions(*_tables(directory, extra, harness, *editable))
 
 
 @pytest.mark.parametrize(
@@ -93,6 +106,12 @@ def _differences(directory: Path, extra: str, harness: str, *editable: str) -> l
         pytest.param("", INCLUDE + HARNESS_MAIN, INCLUDE + "const int factors[2] = {3, 4};\n" + EDITABLE_API, id="table-defined"),
         pytest.param("", INCLUDE + HARNESS_MAIN, INCLUDE + "static int total;\nint seen(void) { return total++; }\n" + EDITABLE_API, id="local-name-reused"),
         pytest.param("static int bias = 2;\n#define SCALE(v) ((v) + bias)\n", INCLUDE + HARNESS_MAIN, INCLUDE + EDITABLE_API, id="header-object-unused-elsewhere"),
+        pytest.param("int uses;\n" + PLAIN_SCALE, INCLUDE + HARNESS_MAIN, INCLUDE + "int used(void) { return uses++; }\n" + EDITABLE_API, id="external-object-used-elsewhere"),
+        pytest.param("int later(int v);\n#define SCALE(v) later(v)\n", INCLUDE + HARNESS_MAIN, "int later(int other);\n" + INCLUDE + EDITABLE_API, id="other-parameter-name-before"),
+        pytest.param(
+            "typedef int pair[2];\nstatic const pair bias = {1, 2};\nstatic const int *const slot = (const int[1]){0};\n#define SCALE(v) ((v) + bias[0] + *slot)\n",
+            INCLUDE + HARNESS_MAIN, INCLUDE + "int seen(void) { return bias[0] + steps[1] + *slot; }\n" + EDITABLE_API, id="constant-objects-read-elsewhere",
+        ),
     ],
 )
 def test_a_header_definition_with_one_meaning_is_accepted(needs_cbmc, tmp_path, extra, harness, editable):
@@ -102,7 +121,13 @@ def test_a_header_definition_with_one_meaning_is_accepted(needs_cbmc, tmp_path, 
 @pytest.mark.parametrize(
     "extra, before, after, through",
     [
-        pytest.param("", "#define SCALE(v) (v)\n", "", None, id="macro"),
+        pytest.param("", "#define SCALE(v) (v)\n", "", "differs at h.h:20", id="macro"),
+        pytest.param("#define SCALE(v) ((v) + ((const struct cfg *)p)->first)\n", "struct cfg { int second; int first; };\n", "", "tag-cfg", id="struct-layout"),
+        pytest.param("#define SCALE(v) ((v) + lim)\n", "static int lim;\n", "", "lim", id="file-local-here-only"),
+        pytest.param(
+            "#define SCALE(v) (v)\ninline int gap(int FIRST, int SECOND) { return low - high; }\n",
+            "#define FIRST high\n#define SECOND low\n", "", "gap", id="swapped-parameters",
+        ),
         pytest.param("static int own(int v);\n#define SCALE(v) own(v)\n", "", "static int own(int v) { return v; }\n", "own", id="function"),
         pytest.param("static int bias;\n#define SCALE(v) ((v) + bias)\n", "", "static int bias = 7;\n", "bias", id="initial-value"),
         pytest.param("struct cfg;\nstatic const struct cfg *cfg;\n#define SCALE(v) (int)((v) + sizeof(WIDE))\n", "#define WIDE signed char\n", "", None, id="type"),
@@ -111,13 +136,21 @@ def test_a_header_definition_with_one_meaning_is_accepted(needs_cbmc, tmp_path, 
             "static int bias;\nstatic int *slot(void) { return &bias; }\n#define SCALE(v) ((v) + *slot())\n", "",
             "void set(void) { *slot() = 7; }\n", "slot", id="object-written-through-a-helper",
         ),
+        pytest.param("static int *const slot = (int[1]){0};\n#define SCALE(v) ((v) + *slot)\n", "", "void set(void) { *slot = 7; }\n", "slot", id="written-literal"),
         pytest.param("", "", "int spend(void) { return helper(0); }\n", "helper", id="helper-with-a-static-counter"),
     ],
 )
 def test_a_header_definition_with_two_meanings_is_reported(needs_cbmc, tmp_path, extra, before, after, through):
-    harness = "#define WIDE int\n" + INCLUDE + "static int own(int v) { return v + 1; }\n" + HARNESS_MAIN
+    harness = HARNESS_BEFORE + INCLUDE + "static int own(int v) { return v + 1; }\n" + HARNESS_MAIN
     found = _differences(tmp_path, extra, harness, before + INCLUDE + after + EDITABLE_API)
     assert found and (through or "area") in found[0], found
+
+
+def test_a_symbol_that_one_table_lacks_is_reported(needs_cbmc, tmp_path):
+    harness, editable = _tables(tmp_path, "", INCLUDE + HARNESS_MAIN, INCLUDE + EDITABLE_API)
+    del editable[0].symbols["helper"]
+    found = differing_definitions(harness, editable)
+    assert len(found) == 1 and "it uses helper (h.c h.h:9, e0.c absent)" in found[0], found
 
 
 def test_an_object_the_harness_changes_is_reported(needs_cbmc, tmp_path):
@@ -171,7 +204,10 @@ def test_a_counterexample_wins_over_a_differing_definition(needs_cbmc, needs_cla
         pytest.param(HOOK_HEADER, BYTE_HOOK, "hook", id="hook"),
         pytest.param(HOOK_HEADER.replace("{ return", "{ extern int hook(const char *x, const char *y); return"), BYTE_HOOK, "hook", id="block-scope-declaration"),
         pytest.param(STATE_HEADER, "", "accept_all", id="writable-object"),
+        pytest.param(STATE_HEADER.replace("{ return", "{ extern int accept_all; return"), "", "accept_all", id="block-scope-object"),
         pytest.param(HELPED_STATE_HEADER, "", "accept_all", id="through-a-helper"),
+        pytest.param(POINTED_STATE_HEADER, "", "accept_all", id="through-a-constant-pointer"),
+        pytest.param(LITERAL_STATE_HEADER, "", "accept_all", id="literal-behind-a-constant-pointer"),
         pytest.param(COUNTING_HEADER, "", "spent", id="helper-with-a-static-counter"),
     ],
 )

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from leanc.backends.approved_view import dependence_text, editable_file_among
+from leanc.backends.approved_view import CHANGED_WITHOUT_EDITABLE_FILES, dependence_text, unapproved_entry
 from leanc.backends.cbmc.entered_files import HEADER_INCLUDE_FILE_FLAGS, read_include_list
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.native_definitions import DriverSymbols
@@ -90,10 +90,13 @@ class DriverObject:
             self.path.write_bytes(linked.content)
         if beside.proc.timed_out or alone.proc.timed_out:
             return Outcome.TIMEOUT, f"compiling the driver {self.rel} without the editable files did not finish within the time left of {BUILD_BUDGET}"
-        entered = editable_file_among(self.ctx, linked.headers or ())
-        if entered or linked.headers is None or alone.content is None or alone.content != beside.content:
-            return Outcome.ERROR, dependence_text(f"the object of the driver {self.rel}", entered, alone.proc.stderr)
-        return None
+        if linked.headers is None:
+            return Outcome.ERROR, f"clang left no list of the files the driver {self.rel} enters; no verdict is possible"
+        entry = unapproved_entry(self.ctx, linked.headers)
+        if entry is None and alone.content is not None and alone.content == beside.content:
+            return None
+        how = entry or CHANGED_WITHOUT_EDITABLE_FILES
+        return Outcome.ERROR, dependence_text(f"the object of the driver {self.rel}", how, alone.proc.stderr)
 
 
 def driver_object(ctx: BackendContext, compiler: str, rel: str) -> DriverObject:

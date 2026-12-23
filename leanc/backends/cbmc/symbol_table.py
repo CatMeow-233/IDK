@@ -8,13 +8,13 @@ __all__ = [
     "CODE_TYPE_ID",
     "CPROVER_PREFIX",
     "CPROVER_DECLARATION_RULE",
-    "LOCAL_SCOPE_SEPARATOR",
     "SHOW_SYMBOL_TABLE",
     "SOURCE_LOCATION_KEY",
     "Symbol",
     "SymbolTable",
     "cprover_declarations",
     "parse_symbol_table",
+    "source_place",
 ]
 
 SHOW_SYMBOL_TABLE = ("--show-symbol-table", "--json-ui")
@@ -91,6 +91,11 @@ def _named(node: Any, key: str) -> Any:
 def _id(node: Any) -> str | None:
     value = node.get("id") if isinstance(node, dict) else None
     return value if isinstance(value, str) else None
+
+
+def source_place(location: Any) -> str | None:
+    file = _id(_named(location, "file"))
+    return f"{file}:{_id(_named(location, 'line'))}" if file else None
 
 
 def _referenced_symbols(value: Any) -> frozenset[str]:

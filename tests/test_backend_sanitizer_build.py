@@ -48,7 +48,7 @@ def test_build_command_order(tmp_path, needs_clang):
     assert argv[1:5] == ["-std=c17", "-g", "-O1", "-fno-omit-frame-pointer"]
     i = argv.index
     assert i("-Wall") < i("-fsanitize=address,undefined") < i("-DFOO=1") < i("-Iinclude") < i("src/f.c")
-    assert argv[-4:] == ["src/f.c", "/x/driver.o", "-o", "/x/test_bin"]
+    assert argv[-5:] == ["src/f.c", "-xnone", "/x/driver.o", "-o", "/x/test_bin"]
 
 
 def test_symbolizer_is_under_usr():

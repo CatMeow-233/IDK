@@ -5,9 +5,10 @@ from pathlib import Path
 import pytest
 from sanitizer_support import DRIVER, GOOD_SRC, make_project, make_spec
 
-from leanc.backends.sanitizer import run_sanitizer_tests
+from leanc.backends.sanitizer import run_sanitizer_tests, sanitizer_plan
+from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.foundation.status import Outcome
-from leanc.toolchain.context import VerifyOptions, make_context
+from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
 ABSENT = "is another one when the editable files are absent"
 SECOND_SOURCE = "src/oracle.c"
@@ -17,13 +18,19 @@ TIME_DRIVER = "#include <unistd.h>\n" + DRIVER.replace("int n =", "puts(__DATE__
 BUILD_AND_COMPARISON_RUNS = 3
 PINNED_CLOCK_RUNS = 2
 ASSEMBLED = '__asm__(".section .rodata\\nwant: .incbin \\"{path}\\"\\n.previous");\nint main('
+NEXT_RUN = 'echo run >> "$0.runs"\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && object=$2; shift; done\n'
+FIRST_RUN_ONLY = '[ "$(wc -l < "$0.runs")" = 1 ] || {then}\necho code > "$object"; echo include/f.h > "$1"\n'
+BUDGET_S = 2.0
 PRESENCE = '#if __has_include("oracle.c")\n#define WANT 42\n#else\n#define WANT r\n#endif\nint main('
 
 
-def _tested(tmp_path: Path, driver: str, *, argument: str = "10", sandbox: str = "auto", extra: dict[str, str] | None = None):
+def _tested(
+    tmp_path: Path, driver: str, *, argument: str = "10", sandbox: str = "auto", extra: dict[str, str] | None = None, flags: tuple[str, ...] = ()
+):
     root = make_project(tmp_path / "project", GOOD_SRC, driver.replace(PROJECT, str(tmp_path / "project")))
     spec = make_spec([{"name": "case", "args": [argument]}])
     spec.sources.include_dirs = ["src", "include"]
+    spec.compile.flags = [*spec.compile.flags, *(flag.replace(PROJECT, str(root)) for flag in flags)]
     for rel, text in (extra or {}).items():
         (root / rel).write_text(text)
         (spec.sources.headers if rel.startswith("include/") else spec.sources.editable).append(rel)
@@ -65,12 +72,64 @@ def test_a_driver_of_approved_files_only_passes(needs_clang, tmp_path, driver, s
     assert len([run for run in result.invocations if run.tool == "clang"]) == compiled
 
 
-@pytest.mark.parametrize("path", [f"{PROJECT}/{SECOND_SOURCE}", f"../../snapshot/{SECOND_SOURCE}"], ids=["project", "snapshot"])
-def test_without_a_sandbox_an_entered_editable_file_is_still_named(needs_clang, tmp_path, path):
-    result = _tested(tmp_path, _driver(f'#include "{path}"\nint main('), sandbox="none", extra={SECOND_SOURCE: SECOND_TEXT})
-    assert result.outcome is Outcome.ERROR and f"enters the editable file {SECOND_SOURCE}" in result.summary, result.summary
+@pytest.mark.parametrize(
+    "include, flags, reason",
+    [
+        pytest.param(f'"{PROJECT}/{SECOND_SOURCE}"', (), f"enters the editable file {SECOND_SOURCE}", id="project"),
+        pytest.param(f'"../../snapshot/{SECOND_SOURCE}"', (), f"enters the editable file {SECOND_SOURCE}", id="snapshot"),
+        pytest.param(f"<{SECOND_SOURCE}>", (f"-isystem{PROJECT}",), f"enters the editable file {SECOND_SOURCE}", id="system-directory"),
+        pytest.param(f'"/proc/self/cwd/../snapshot/{SECOND_SOURCE}"', (), "a path through /proc or /dev", id="proc"),
+    ],
+)
+def test_without_a_sandbox_an_entered_editable_file_is_still_refused(needs_clang, tmp_path, include, flags, reason):
+    driver = _driver(f"#include {include}\nint main(")
+    result = _tested(tmp_path, driver, sandbox="none", extra={SECOND_SOURCE: SECOND_TEXT}, flags=flags)
+    assert result.outcome is Outcome.ERROR and reason in result.summary, result.summary
+
+
+@pytest.mark.parametrize("flags", [("-xc",), ("-Werror", "-lm")], ids=["input-language", "link-option"])
+def test_the_driver_object_is_built_and_linked_with_the_flags_of_the_spec(needs_clang, tmp_path, flags):
+    result = _tested(tmp_path, DRIVER, flags=flags)
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+def test_the_driver_compile_and_the_program_build_share_one_time_limit(needs_clang, tmp_path, monkeypatch):
+    given: list[float] = []
+    run = BackendContext.run
+
+    def recording_run(ctx, argv, *, limits, **rest):
+        given.append(limits.timeout_s)
+        return run(ctx, argv, limits=limits, **rest)
+
+    monkeypatch.setattr(BackendContext, "run", recording_run)
+    assert _tested(tmp_path, DRIVER).outcome is Outcome.PASS
+    assert given[1] < given[0]
+
+
+@pytest.mark.parametrize(
+    "compiler, outcome, reason",
+    [
+        pytest.param('echo code > "$object"\n', Outcome.ERROR, "left no list of the files", id="no-header-list"),
+        pytest.param(FIRST_RUN_ONLY.format(then="exit 1"), Outcome.ERROR, ABSENT, id="only-the-first-compile-works"),
+        pytest.param(FIRST_RUN_ONLY.format(then="exec sleep 60"), Outcome.TIMEOUT, "did not finish within the time left", id="only-the-first-compile-ends"),
+    ],
+)
+def test_a_comparison_that_cannot_be_made_never_passes(tmp_path, compiler, outcome, reason):
+    root = make_project(tmp_path / "project", GOOD_SRC)
+    options = VerifyOptions(sandbox_preference="none", allow_unsandboxed=True)
+    ctx = make_context(make_spec([{"name": "case"}]), root, tmp_path / "run", options)
+    script = tmp_path / "compiler"
+    script.write_text(f"#!/bin/sh\n{NEXT_RUN}{compiler}")
+    script.chmod(0o755)
+    program = DriverProgram(ctx, sanitizer_plan(["address"]), "tests/driver.c", ctx.build_dir / "bin", "test", [], BUDGET_S, {})
+    program.driver.compiler = str(script)
+    assert program.driver.build(program.run).ok
+    found = program.driver.dependence(program.run)
+    assert found is not None and found[0] is outcome and reason in found[1], found
 
 
 def test_warnings_of_the_driver_stay_in_the_build_record(needs_clang, tmp_path):
     result = _tested(tmp_path, DRIVER.replace("return r ==", "char *kept = &r;\n    return kept && r =="))
     assert result.outcome is Outcome.PASS and result.details["build"]["warnings"] == 1
+    recorded = Path(tmp_path / "run" / result.details["build"]["raw"]).read_text()
+    assert "warning:" in recorded and "stdio.h" not in recorded
