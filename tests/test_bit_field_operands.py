@@ -164,6 +164,15 @@ def test_a_bit_field_where_the_syntax_tree_is_silent_is_refused(tmp_path, statem
     assert NOT_SHOWN.format(name=name) in _problem(tmp_path, _function(statements))
 
 
+def test_a_bit_field_with_a_name_gcc_prints_in_escapes_is_found(tmp_path):
+    text = (
+        "struct s { unsigned \\U000000e9 : 3, low\\U000000e9 : 3; };\n"
+        "int f(struct s *p, int x) { __typeof__((0, p->{})) end = x; end += 8; return end; }\n"
+    )
+    for name, shown in (("\\U000000e9", "\u00e9"), ("low\\U000000e9", "low\u00e9")):
+        assert NOT_SHOWN.format(name=shown) in _problem(tmp_path, text.replace("{}", name))
+
+
 @pytest.mark.parametrize("definition", DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER)
 def test_a_bit_field_of_a_record_the_syntax_tree_does_not_show_is_refused(tmp_path, definition):
     text = _function(DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER[definition])

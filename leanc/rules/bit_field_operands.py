@@ -67,8 +67,8 @@ DEFINED_IN_AN_EXPRESSION = (
     "defined inside an expression or a parameter list; define the type on its own first"
 )
 _STATEMENT_RE = re.compile(r"[^;{}]+")
-_COLON_OF_OTHER_CODE_RE = re.compile(r"\?|(?<![\w$])(?:case|default)(?![\w$])|^\s*[A-Za-z_$][\w$]*\s*:")
-_NAME = r"[A-Za-z_$\x80-\xff][\w$\x80-\xff]*"
+_COLON_OF_OTHER_CODE_RE = re.compile(r"\?|(?<![\w$])(?:case|default)(?![\w$\\])|^\s*[A-Za-z_$][\w$]*\s*:")
+_NAME = r"[A-Za-z_$\\\x80-\xff][\w$\\\x80-\xff]*"
 _MEMBER_USE_RE = re.compile(rf"(?:->|\.)\s*({_NAME})")
 _SUBSCRIPT = r"\[[^\[\]]*\]"
 _SUBSCRIPT_RE = re.compile(_SUBSCRIPT)
@@ -109,6 +109,11 @@ class _BitField:
             return bits is not None and (computed.signed or not self.declared.signed)
         sum_fits = bits is not None and opcode in ADDITIONS and max(self.width, bits) < INT_BITS - 1
         return product_fits or sum_fits or not computed.signed
+
+
+def _spellings(name: str) -> set[str]:
+    as_gcc_prints_it = "".join(char if char.isascii() else f"\\U{ord(char):08x}" for char in name)
+    return {name.encode("utf-8").decode("latin-1"), as_gcc_prints_it}
 
 
 def _member_uses(code: str) -> dict[int, str]:
@@ -225,8 +230,8 @@ class _Reader:
 
     def name_not_shown(self, code: str) -> str | None:
         known = self.shown | _designated_members(code)
-        names = {member.name.encode("utf-8").decode("latin-1") for member in self.fields.values()}
-        return next((name for offset, name in _member_uses(code).items() if name in names and offset not in known), None)
+        names = {spelled: member.name for member in self.fields.values() for spelled in _spellings(member.name)}
+        return next((names[used] for offset, used in _member_uses(code).items() if used in names and offset not in known), None)
 
 
 def bit_field_casts(root: dict, text: str) -> tuple[Wrap, ...]:
