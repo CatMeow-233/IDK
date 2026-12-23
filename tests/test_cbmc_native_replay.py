@@ -142,7 +142,7 @@ def test_a_check_that_fails_only_in_the_compiled_program_is_a_disagreement(check
     harness = LUCKY.replace(ASSERTION, check)
     found = contradiction(run_cbmc(replay_project(tmp_path, harness, BIASED_SOURCE, BIASED_HEADER)))
     text = "twice the value" if check == BUILT_IN else "doubled == value + value"
-    assert found.startswith(f"harness/h.c:{line_of(harness, check)} ") and f"fails the check `{text}`" in found and "value=7" in found
+    assert found.startswith(f"harness/h.c:{line_of(harness, check)} ") and f"fails the check `{text}`" in found and "(nondet_int()=7)" in found
 
 
 def test_a_check_whose_text_stands_twice_names_both_places(tmp_path, needs_toolchain):
@@ -196,9 +196,9 @@ CALLS_ON_BOTH_SIDES = OWN_END + """int main(void)
 """
 
 
-def test_a_contradiction_says_when_the_run_had_other_values(tmp_path, needs_toolchain):
+def test_a_contradiction_lists_the_values_in_the_order_the_run_got_them(tmp_path, needs_toolchain):
     found = contradiction(run_cbmc(replay_project(tmp_path, CALLS_ON_BOTH_SIDES, BIASED_SOURCE, BIASED_HEADER)))
-    assert "value=0" in found and NOT_TAKEN_OVER in found
+    assert [int(value) & 15 for value in re.findall(r"nondet_uint\(\)=([0-9]+)", found)] == [7, 2]
 
 
 @pytest.mark.parametrize("wrong", [False, True])

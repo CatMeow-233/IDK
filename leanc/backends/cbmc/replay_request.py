@@ -6,12 +6,12 @@ import struct
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from leanc.backends.cbmc.replay_inputs import HEADER, InputSites, ReplayInputs, ValueKind
+from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputSites, ReplayInputs, ValueKind
 
 __all__ = [
-    "MAX_LISTED_INPUTS",
     "MAX_PATHS",
     "MAX_REQUEST_BYTES",
+    "NO_VALUE_SHOWN",
     "ReplayLimits",
     "RunEndings",
     "constants_spelled_in",
@@ -31,6 +31,8 @@ WORD_BYTES = 8
 FLOAT_FORMATS = {4: "<f", 8: "<d"}
 MAX_LISTED_INPUTS = 6
 MAX_LISTED_PARTS = 8
+ALLOCATED = "malloc()"
+NO_VALUE_SHOWN = "it reads no value that can be shown"
 CONSTANT_RE = re.compile(r"(?<![\w.])(?P<number>0[xX][0-9a-fA-F]{1,16}|0[bB][01]{1,64}|[0-9]{1,24})[uUlL]*(?![\w.])|'(?P<letter>[^'\\\n])'")
 OCTAL_RE = re.compile(r"0[0-7]+")
 BASE_BY_PREFIX = {"0x": 16, "0b": 2}
@@ -107,7 +109,7 @@ def run_endings(printed: str) -> RunEndings:
 
 
 def listed_values(taken: bytes, sites: InputSites, paths: Sequence[ReplayInputs]) -> str:
-    names = {number: f"{name}()" for name, number in sites.functions.items()}
+    names = {ALLOCATION_ID: ALLOCATED} | {number: f"{name}()" for name, number in sites.functions.items()}
     names |= {number: place.name for place, number in sites.variables.items() if number is not None}
     shapes = {identifier: shape for inputs in paths for identifier, _, shape in _records(inputs.data, with_shape=True)}
     shown = [
@@ -116,7 +118,7 @@ def listed_values(taken: bytes, sites: InputSites, paths: Sequence[ReplayInputs]
         if identifier in names and len(shapes.get(identifier, "")) == len(content)
     ]
     more = [f"and {len(shown) - MAX_LISTED_INPUTS} more"] if len(shown) > MAX_LISTED_INPUTS else []
-    return ", ".join([*shown[:MAX_LISTED_INPUTS], *more])
+    return ", ".join([*shown[:MAX_LISTED_INPUTS], *more]) or NO_VALUE_SHOWN
 
 
 def _records(data: bytes, *, with_shape: bool) -> Iterable[tuple[int, bytes, str]]:

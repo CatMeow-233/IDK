@@ -14,7 +14,6 @@ from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import InputSites, ReplayInputs, replay_inputs
 from leanc.backends.cbmc.replay_request import (
-    MAX_LISTED_INPUTS,
     MAX_PATHS,
     ReplayLimits,
     RunEndings,
@@ -26,7 +25,6 @@ from leanc.backends.cbmc.replay_request import (
 )
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, ClangView, preprocessed_input_argv
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, sandbox_visible_path
-from leanc.backends.counterexample.inputs import extract_inputs
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import is_reach_probe
 from leanc.backends.counterexample.trace import steps_of
@@ -44,7 +42,16 @@ from leanc.foundation.sandbox import SandboxMounts
 from leanc.rules.clang_tree import RefusedCode
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 
-__all__ = ["CONTRADICTION", "DETAIL_KEY", "FINISHED", "STOPPED_BECAUSE", "native_disagreement", "reason_not_to_replay"]
+__all__ = [
+    "CONTRADICTION",
+    "DETAIL_KEY",
+    "FINISHED",
+    "STOPPED_BECAUSE",
+    "CheckedHarness",
+    "native_disagreement",
+    "reason_not_to_replay",
+    "replay_harness",
+]
 
 DETAIL_KEY = "native_replay"
 NOT_RUN = "not_run"
@@ -101,9 +108,8 @@ DISAGREE = "CBMC and the compiled program disagree: CBMC found no violation, but
 UNREPORTED_UNDEFINED_BEHAVIOUR = "the compiled program has undefined behaviour that CBMC did not report:"
 UNDEFINED_BEHAVIOUR_TOOL = "ubsan"
 CONTRADICTION_TEXT = "{conclusion} with {inputs} the compiled program {finding}"
-CHOSEN_BY_CBMC = "an input that CBMC chose for a path through the harness ({values})"
+CHOSEN_BY_CBMC = "an input that CBMC chose for a path through the harness ({values}),"
 CHANGED_COPY = "an input that Lean C made by changing one that CBMC chose, and that the harness accepts ({values}),"
-OTHER_VALUES = "; the run did not get every value as listed: {why}"
 
 
 @dataclass(frozen=True)
@@ -122,6 +128,7 @@ class CheckedHarness:
     view: ClangView
     checks: Sequence[dict]
     traces: Sequence[Sequence[dict]]
+    run_limit_s: float
 
 
 @dataclass
@@ -207,18 +214,13 @@ class _Replay:
         location = finding.places[0] if len(finding.places) == 1 else None
         return Diagnostic(tool=TOOL, rule_id=RULE_ID, severity="error", message=text, location=location)
 
-    def values_of_the_path(self, trace: Sequence[dict], inputs: ReplayInputs) -> str:
-        values = extract_inputs(trace, self.harness.source, self.ctx.spec.target.function)
-        shown = ", ".join(f"{item.name}={item.value}" for item in values[:MAX_LISTED_INPUTS]) or "it reads no input"
-        return CHOSEN_BY_CBMC.format(values=shown + ("" if inputs.exact else OTHER_VALUES.format(why=NOT_TAKEN_OVER)))
-
     def request(self, paths: Sequence[ReplayInputs]) -> bytes:
         ctx, sources = self.ctx, self.ctx.spec.sources
         texts = [
             (ctx.snapshot_dir / source).read_text(encoding="utf-8", errors="replace")
             for source in (self.harness.source, *sources.editable, *sources.headers)
         ]
-        limits = ReplayLimits(ctx.spec.tests.memory_mb, ctx.timeout(RUN_LIMIT_S), self.seconds_left())
+        limits = ReplayLimits(ctx.spec.tests.memory_mb, ctx.timeout(self.harness.run_limit_s), self.seconds_left())
         return replay_request(
             paths, copies=CHANGED_COPIES, constants=constants_spelled_in(texts), harness_text=texts[0], limits=limits
         )
@@ -238,18 +240,14 @@ class _Replay:
         return proc
 
     def replay(self, sites: InputSites) -> dict | Diagnostic:
-        chosen: dict[ReplayInputs, Sequence[dict]] = {}
-        for trace in self.harness.traces:
-            chosen.setdefault(replay_inputs(trace, sites), trace)
-        paths = paths_that_fit(list(chosen))
+        chosen = list(dict.fromkeys(replay_inputs(trace, sites) for trace in self.harness.traces))
+        paths = paths_that_fit(chosen)
         proc = self.run(self.request(paths)) if self.seconds_left() > 0 else None
         endings = run_endings(proc.stdout) if proc is not None else RunEndings()
         codes = endings.codes
         if proc is not None and proc.exit_code == CONTRADICTION:
-            if 0 < len(codes) <= len(paths):
-                inputs = paths[len(codes) - 1]
-                return self.contradiction(self.values_of_the_path(chosen[inputs], inputs), proc.stderr)
-            return self.contradiction(CHANGED_COPY.format(values=listed_values(endings.taken, sites, paths)), proc.stderr)
+            inputs = CHOSEN_BY_CBMC if len(codes) <= len(paths) else CHANGED_COPY
+            return self.contradiction(inputs.format(values=listed_values(endings.taken, sites, paths)), proc.stderr)
         if proc is None or proc.exit_code != FINISHED or len(codes) < len(paths):
             codes = (NOT_STARTED_CODE if proc is None else NO_RESULT_CODE,) * len(paths)
         chosen_by_cbmc = [_why_not_completed(code, inputs.exact) for code, inputs in zip(codes, paths, strict=False)]
@@ -303,6 +301,7 @@ def native_disagreement(gate: CbmcGate) -> Diagnostic | None:
         view=gate.inputs.clang_views[-1],
         checks=gate.runs["verify"].output.results or [],
         traces=_paths_through_the_harness(gate),
+        run_limit_s=RUN_LIMIT_S,
     )
     replayed = replay_harness(gate.ctx, STAGE, harness, gate.invocations)
     if isinstance(replayed, Diagnostic):

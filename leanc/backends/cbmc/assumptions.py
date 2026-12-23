@@ -180,7 +180,7 @@ def _not_completed(label: str, runs: dict) -> str:
     return f"; {label}: {reasons}" if reasons else ""
 
 
-def _native_replay_statement(replay: dict) -> str:
+def native_replay_statement(replay: dict) -> str:
     if "not_run" in replay:
         return f"{NATIVE_REPLAY_LABEL}: not done, {NOTHING_REPLAYED} ({replay['not_run']})"
     copies = replay["changed_copies"]
@@ -237,7 +237,7 @@ def scope_assumptions(
     if unreached_code is not None:
         statements.append(_unreached_code_statement(verification.harness, unreached_code))
     if native_replay is not None:
-        statements.append(_native_replay_statement(native_replay))
+        statements.append(native_replay_statement(native_replay))
     statements += _bodiless_statements(bodiless or {})
     if compile_options is not None:
         statements += _compile_statements(compile_options, list(unapplied_flags or []))

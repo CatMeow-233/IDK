@@ -29,10 +29,10 @@ enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, MAX_RUN
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 4096, MAX_CHANGED_BYTES = 1 << 16 };
 enum { POLL_NS = 20 * 1000 * 1000, MS_PER_S = 1000, NS_PER_MS = 1000 * 1000 };
 
-enum way { SMALL, NEGATIVE, NEAR_THE_OLD, POWER_OF_TWO, CONSTANT, NEAR_A_CONSTANT, COPY, RANDOM };
+enum way { SMALL, NEGATIVE, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO, CONSTANT, NEAR_A_CONSTANT, COPY, RANDOM };
 
 static const unsigned char WAYS[] = {
-    SMALL, SMALL, SMALL, NEGATIVE, NEAR_THE_OLD, NEAR_THE_OLD, POWER_OF_TWO, POWER_OF_TWO,
+    SMALL, SMALL, SMALL, NEGATIVE, NEAR_THE_OLD, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO,
     CONSTANT, CONSTANT, CONSTANT, CONSTANT, NEAR_A_CONSTANT, COPY, RANDOM, RANDOM
 };
 static const char FAILED_CHECK_MARKER[] = "LEANC-REPLAY-FAILED";
@@ -202,7 +202,9 @@ static uint64_t chosen_integer(uint64_t old, size_t width)
         return 0 - small;
     case NEAR_THE_OLD:
         return old + value % 5 - 2;
-    case POWER_OF_TWO:
+    case TYPE_LIMIT:
+        return value % 3 == 0 ? UINT64_MAX : ((uint64_t)1 << (8 * width - 1)) - value % 2;
+    case NEAR_A_POWER_OF_TWO:
         return ((uint64_t)1 << (value >> 8) % (8 * width)) + step;
     case CONSTANT:
         return request.constants != 0 ? spelled_constant(value >> 8) : value;
@@ -412,7 +414,7 @@ static int replayed(const struct path *path, uint64_t end)
     if (started >= end) {
         return REPLAY_NOT_STARTED;
     }
-    shared->ended_with = 0;
+    shared->ended_with = REPLAY_NO_RESULT;
     shared->logged = 0;
     if (ftruncate(report_fd, 0) != 0 || lseek(report_fd, 0, SEEK_SET) != 0) {
         return REPLAY_NO_RESULT;

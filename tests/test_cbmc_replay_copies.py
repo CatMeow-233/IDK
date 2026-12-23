@@ -13,6 +13,7 @@ from leanc.backends.cbmc.replay_inputs import InputKind, InputSites, Place, Repl
 from leanc.backends.cbmc.replay_request import (
     MAX_PATHS,
     MAX_REQUEST_BYTES,
+    NO_VALUE_SHOWN,
     ReplayLimits,
     RunEndings,
     constants_spelled_in,
@@ -190,10 +191,10 @@ def test_constants_are_read_as_c_spells_them():
 def test_the_values_of_a_copy_are_named_and_shown_by_type():
     sites = InputSites({"nondet_int": 1, "nondet_flag": 3}, {Place("h.c", 4, "point"): 2, Place("h.c", 5, "i"): None}, {})
     point = recorded(2, struct.pack("<dHb5x", 2.5, 65535, -1), b"f.......u.sp....")
-    paths = [ReplayInputs(recorded(1, bytes(4), b"s...") + point + recorded(3, b"\1", b"b"), exact=True)]
+    paths = [ReplayInputs(recorded(1, bytes(4), b"s...") + point + recorded(3, b"\1", b"b") + recorded(0, b"zz", b"uu"), exact=True)]
     taken = recorded(1, b"\xfe\xff\xff\xff") + recorded(0, b"xy") + point[: struct.calcsize(RECORD) + 16] + recorded(3, b"\0")
-    assert listed_values(taken, sites, paths) == "nondet_int()=-2, point={2.5, 65535, -1, 0}, nondet_flag()=0"
-    assert listed_values(taken[:-1], sites, paths).endswith("0}") and listed_values(b"", sites, paths) == ""
+    assert listed_values(taken, sites, paths) == "nondet_int()=-2, malloc()={120, 121}, point={2.5, 65535, -1, 0}, nondet_flag()=0"
+    assert listed_values(taken[:-1], sites, paths).endswith("0}") and listed_values(b"", sites, paths) == NO_VALUE_SHOWN
     assert listed_values(recorded(3, b"\1") * 8, sites, paths) == ", ".join(["nondet_flag()=1"] * 6) + ", and 2 more"
     many = [ReplayInputs(recorded(1, bytes(9), b"u" * 9), exact=True)]
     assert listed_values(recorded(1, bytes(9)), sites, many) == "nondet_int()={0, 0, 0, 0, 0, 0, 0, 0, ...}"

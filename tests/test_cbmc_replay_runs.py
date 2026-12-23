@@ -162,7 +162,7 @@ def test_more_inputs_than_the_limit_are_not_started(tmp_path, monkeypatch, needs
 
 
 def test_no_input_is_started_when_the_time_is_up(tmp_path, needs_clang):
-    harness = CheckedHarness("harness/h.c", None, checks=[], traces=[[]])
+    harness = CheckedHarness("harness/h.c", None, checks=[], traces=[[]], run_limit_s=1.0)
     replay = native_replay._Replay(replay_project(tmp_path, SIMPLE), "cbmc", harness, [], tmp_path, deadline=0.0)
     stopped = {"inputs": 1, "not_completed": {NOT_STARTED: 1}, "changed_copies": {"inputs": 0, "not_completed": {}}}
     assert replay.replay(InputSites({}, {}, {})) == stopped and not replay.invocations
