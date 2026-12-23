@@ -12,6 +12,7 @@ DECLARATIONS = """\
 struct record { char tag[2]; short value; char *name; };
 struct bytes { char c[2]; };
 struct outer { struct bytes head; short value; struct bytes more[3]; char grid[2][2]; };
+struct text { char head[2]; char rest; };
 struct matrix { int cell[9]; };
 struct pair { int first; int second; };
 struct ring { int *items; int data[4]; unsigned head; struct pair last[2]; };
@@ -22,6 +23,8 @@ static int both(struct pair *p) { step(&p->first); return step(&p->second); }
 static int sum(const int *t, int n) { int s = 0; for (int i = 0; i < n; i++) s += t[i]; return s; }
 static char first(struct bytes *p) { return p->c[0]; }
 static char second(struct bytes *p) { char *t = p->c; return t[1]; }
+static char extension(struct bytes *p) { char *t = __extension__ p->c; return t[1]; }
+static int seen(const int *p) { return *p; }
 static int down(int *p, int n) { return n ? down(p, n - 1) : *p; }
 static int along(int *p, int n) { return n ? along(p + 1, n - 1) : *p; }
 static char handed_on(char *p) { char *t = ({ p; }); return t[2]; }
@@ -34,6 +37,7 @@ MAY_LEAVE_THE_MEMBER = {
     "a parameter that is moved": "int f(struct ring *q) { return along(q->data, 9); }",
     "a parameter that is copied": "char f(struct record *r) { return handed_on(r->tag); }",
     "a parameter whose member array is moved": "char f(struct outer *o) { return second(&o->head); }",
+    "a parameter whose member array is marked as an extension": "char f(struct outer *o) { return extension(&o->head); }",
     "a subscripted local pointer": "char f(struct record *r) { char *t = r->tag; return t[2]; }",
     "a moved local pointer": "char f(struct record *r) { char *t = r->tag; t++; return *t; }",
     "a local pointer assigned later": "char f(struct record *r) { char *t; t = r->tag; return *t; }",
@@ -46,6 +50,7 @@ MAY_LEAVE_THE_MEMBER = {
     "a stored pointer": "void f(struct ring *q) { q->items = &q->last[0].first; }",
     "a global pointer": "char *f = table[0].tag;",
     "an initializer list": "char f(struct record *r) { char *t[1] = {r->tag}; return t[0][2]; }",
+    "an integer": "char f(struct record *r) { char *t = (char *)(unsigned long)r->tag; return t[2]; }",
     "a choice": "char f(struct record *r, char *o, int c) { return (c ? r->tag : o)[2]; }",
     "a statement expression": "char f(struct record *r) { return ({ r->tag; })[2]; }",
     "an extension": "char f(struct record *r) { char *t = __extension__ r->tag; return t[2]; }",
@@ -55,10 +60,13 @@ STAYS_IN_THE_MEMBER = {
     "a parameter that is only dereferenced": "int f(struct ring *q) { return step(&q->data[1]) + 1; }",
     "a parameter whose members are passed on": "int f(struct ring *q) { return both(&q->last[1]); }",
     "a parameter whose member array is subscripted": "int f(struct outer *o) { return first(&o->head); }",
+    "a parameter that adds const": "int f(struct ring *q) { return seen(&q->data[1]); }",
     "a recursive parameter": "int f(struct ring *q) { return down(&q->data[0], 3); }",
-    "a local pointer to one element": "int f(struct ring *q) { struct pair *p = &q->last[0]; p->first = 1; return p->second; }",
-    "a tested pointer": "int f(struct ring *q) { int *p = &q->data[0]; assert(p); return p && p != q->items ? *p : 0; }",
+    "a local pointer to one element": "int f(struct ring *q) { struct pair *p = &q->last[0]; p->first = 1; p->second += 2; return p->second; }",
+    "parentheses": "int f(struct ring *q) { int *p = (&q->data[0]); *(p) = step((p)); return (q->last[1]).first; }",
+    "a tested pointer": "int f(struct ring *q) { int *p = &q->data[0]; (void)p; assert(p); return p && p != q->items ? *p : 0; }",
     "a struct of one array": "int f(struct matrix *m) { return sum(m->cell, 9); }",
+    "an array beside a member of its element type": "void f(struct text *t) { strcpy(t->head, \"ok\"); }",
     "a struct of one type": "int f(struct pair *p) { return sum(&p->first, 2); }",
     "elements of an array of structs": "int f(struct pair *t) { struct pair *p = &t[1]; p++; return p->first; }",
     "a pointer that is a member": "int f(struct ring *q) { int *p = q->items; p++; return *p + (int)strlen(table[0].name); }",

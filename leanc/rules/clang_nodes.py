@@ -18,11 +18,13 @@ __all__ = [
     "BINARY_OPERATOR",
     "CALL",
     "CASTS",
+    "COMPOUND_ASSIGNMENT",
     "LOAD",
     "MEMBER",
     "PARAMETER_DECL",
     "PARENTHESES",
     "REFERENCE",
+    "STEPS",
     "SUBSCRIPT",
     "UNARY_OPERATOR",
     "FunctionKey",
@@ -30,7 +32,6 @@ __all__ = [
     "called_function",
     "inner",
     "is_automatic",
-    "is_wrapper",
     "nodes",
     "parts_of_the_object",
     "taken_addresses",
@@ -43,7 +44,9 @@ FUNCTION_BODY = "CompoundStmt"
 CALL = "CallExpr"
 SUBSCRIPT = "ArraySubscriptExpr"
 BINARY_OPERATOR = "BinaryOperator"
+COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 UNARY_OPERATOR = "UnaryOperator"
+STEPS = frozenset({"++", "--"})
 MEMBER = "MemberExpr"
 REFERENCE = "DeclRefExpr"
 PARENTHESES = "ParenExpr"
@@ -52,7 +55,6 @@ CASTS = frozenset({"CStyleCastExpr", "ImplicitCastExpr"})
 LOAD = "LValueToRValue"
 ARRAY_DECAY = "ArrayToPointerDecay"
 ADDRESS_OF = "&"
-EXTENSION_MARKER = "__extension__"
 AUTOMATIC_STORAGE = frozenset({None, "auto", "register"})
 
 FunctionKey = tuple[str | None, str]
@@ -72,12 +74,8 @@ def nodes(root: dict) -> Iterator[dict]:
         stack.extend(reversed(inner(node)))
 
 
-def is_wrapper(node: dict) -> bool:
-    return node[KIND_KEY] == PARENTHESES or node.get("opcode") == EXTENSION_MARKER
-
-
 def unwrapped(node: dict) -> dict:
-    while is_wrapper(node):
+    while node[KIND_KEY] == PARENTHESES:
         node = inner(node)[0]
     return node
 
@@ -116,7 +114,7 @@ def taken_addresses(root: dict) -> list[dict]:
     for node in nodes(root):
         if node[KIND_KEY] == SUBSCRIPT:
             subscripted |= {id(unwrapped(operand)) for operand in inner(node)}
-        elif node.get("opcode") == ADDRESS_OF and node[KIND_KEY] == UNARY_OPERATOR:
+        elif node.get("opcode") == ADDRESS_OF:
             taken.append(node)
         elif node.get("castKind") == ARRAY_DECAY and id(node) not in subscripted:
             taken.append(node)

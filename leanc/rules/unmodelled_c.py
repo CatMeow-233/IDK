@@ -5,12 +5,14 @@ from collections.abc import Iterable, Iterator, Mapping
 from itertools import chain, product
 from typing import NamedTuple
 
-from leanc.lang.clang_ast import FUNCTION_DECL, KIND_KEY, NAME_KEY, PLACE_KEY, RECORD_DECL, TYPEDEF_DECL
+from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, RECORD_DECL, TYPEDEF_DECL
 from leanc.rules.clang_nodes import (
     BINARY_OPERATOR,
     CALL,
+    COMPOUND_ASSIGNMENT,
     LOAD,
     MEMBER,
+    STEPS,
     FunctionKey,
     Unit,
     called_function,
@@ -26,13 +28,11 @@ from leanc.rules.member_pointers import pointers_out_of_a_member
 __all__ = ["BIT_FIELD", "MEMBER_POINTER", "UNFIXED_ORDER", "VOLATILE_DROPPED", "UnmodelledCode", "unmodelled_code"]
 
 INITIALIZER_LIST = "InitListExpr"
-COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 ATOMIC_BUILT_IN = "AtomicExpr"
 INLINE_ASSEMBLY = "AsmStmt"
 EXPRESSION_KINDS = ("Expr", "Operator")
 EXPRESSIONS_WITH_A_FIXED_ORDER = frozenset({"ConditionalOperator", "BinaryConditionalOperator"})
 OPERATORS_WITH_A_FIXED_ORDER = frozenset({",", "&&", "||"})
-STEPS = frozenset({"++", "--"})
 POINTER_CONVERSIONS = frozenset({"NoOp", "BitCast", "PointerToIntegral"})
 LIBRARY_FUNCTIONS_WITHOUT_EFFECT = frozenset(
     {"abs", "labs", "llabs", "__assert_fail", "__errno_location", "__ctype_b_loc"}

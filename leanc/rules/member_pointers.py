@@ -10,17 +10,19 @@ from leanc.rules.clang_nodes import (
     BINARY_OPERATOR,
     CALL,
     CASTS,
+    COMPOUND_ASSIGNMENT,
     LOAD,
     MEMBER,
     PARAMETER_DECL,
+    PARENTHESES,
     REFERENCE,
+    STEPS,
     SUBSCRIPT,
     UNARY_OPERATOR,
     Unit,
     called_function,
     inner,
     is_automatic,
-    is_wrapper,
     nodes,
     parts_of_the_object,
     taken_addresses,
@@ -33,6 +35,7 @@ CONDITIONAL = "ConditionalOperator"
 STATEMENTS_WITH_A_CONDITION = frozenset({"IfStmt", "WhileStmt", "DoStmt", "ForStmt"})
 QUALIFIER_CASTS = frozenset({"NoOp", "BitCast"})
 TESTS = frozenset({"ToVoid", "PointerToBoolean"})
+ASSIGNMENTS = frozenset({BINARY_OPERATOR, COMPOUND_ASSIGNMENT})
 TEST_OPERATORS = frozenset({"!", "==", "!=", "<", ">", "<=", ">=", "&&", "||"})
 ARRAY_BOUNDS_RE = re.compile(r"(?:\[\d*\])+$")
 
@@ -93,14 +96,14 @@ class _MemberPointers:
 
     def _variable_stays(self, uses: _PointerUses, node: dict) -> bool:
         user, _ = uses.users[id(node)]
-        if is_wrapper(user):
+        if user[KIND_KEY] == PARENTHESES:
             return self._variable_stays(uses, user)
         return user.get("castKind") == LOAD and self._value_stays(uses, user)
 
     def _value_stays(self, uses: _PointerUses, value: dict) -> bool:
         user, position = uses.users[id(value)]
         kind, opcode = user[KIND_KEY], user.get("opcode")
-        if is_wrapper(user) or user.get("castKind") in QUALIFIER_CASTS:
+        if kind == PARENTHESES or user.get("castKind") in QUALIFIER_CASTS:
             return self._value_stays(uses, user)
         if kind == CALL:
             return self._parameter_stays(uses.unit, user, position - 1)
@@ -123,8 +126,9 @@ class _MemberPointers:
         user, _ = uses.users[id(lvalue)]
         if id(user) in uses.address_ids:
             return self._value_stays(uses, user)
-        is_part = is_wrapper(user) or user[KIND_KEY] in (MEMBER, SUBSCRIPT) or user.get("castKind") == ARRAY_DECAY
-        return self._object_stays(uses, user) if is_part else True
+        if user[KIND_KEY] in (PARENTHESES, MEMBER, SUBSCRIPT) or user.get("castKind") == ARRAY_DECAY:
+            return self._object_stays(uses, user)
+        return user.get("castKind") == LOAD or user[KIND_KEY] in ASSIGNMENTS or user.get("opcode") in STEPS
 
 
 def pointers_out_of_a_member(units: list[Unit]) -> Iterator[dict]:

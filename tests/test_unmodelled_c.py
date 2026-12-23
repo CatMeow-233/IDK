@@ -45,6 +45,7 @@ EVERYTHING_COMMUTES = {
     "errno": "int f(int a) { errno = outside(a); return errno + a; }",
     "a size": "int f(int a) { return (int)sizeof(a++ + a++); }",
     "bit-fields nobody uses": "int f(struct flags *p) { struct queue q = {0}; return p == 0 && q.top; }",
+    "a pointer beside a call that changes what it points to": "int f(struct queue *q) { return next(&q->top) + (q != 0); }",
     "a volatile pointer": "int f(int *volatile *p) { int *volatile q = *p; return *q; }",
 }
 PARTS_THAT_CLASH = {
@@ -68,12 +69,14 @@ PARTS_THAT_CLASH = {
     "initializers": "int f(int a) { int t[2] = {next(&a), next(&a)}; return t[0]; }",
     "calls through a pointer": "int f(int (*g)(int)) { return g(1) + g(2); }",
     "calls of a function without a body": "int f(int a) { return outside(a) - outside(a); }",
+    "a chosen global beside a call without a body": "int f(int a) { return __builtin_choose_expr(1, shared, a) + outside(a); }",
     "a global beside a call without a body": "int f(int a) { return shared + outside(a); }",
     "calls that change a static variable": "int f(int a) { return through(a) - through(a + 1); }",
     "steps of one variable": "int f(int a) { return a++ + a++; }",
     "a step of the assigned variable": "int f(int a) { a = a++ + 1; return a; }",
     "a step beside a read through a pointer": "int f(int *p) { return *p + (*p)++; }",
     "a member and its step": "int f(struct queue *q) { return q->top++ + q->top; }",
+    "a member behind a moved pointer": "int f(struct queue *p, struct queue *q) { return (p++)->top++ + q->top; }",
     "an assignment beside a reader": "int f(int *p) { return read(p) + (*p = 3); }",
 }
 USED_BIT_FIELDS = {
@@ -121,9 +124,11 @@ DROPPED_VOLATILE = {
     "an integer": "int f(void) { int *p = (int *)(uintptr_t)&device; return *p; }",
     "typeof": "int f(void) { __typeof__(device) *q = &device; int *p = (int *)q; return *p; }",
     "another level": "int f(address *a) { cursor *c = (cursor *)a; return **c; }",
+    "a qualified pointer typedef": "int f(void) { typedef int *place; volatile place *a = 0; volatile int **b = (volatile int **)a; return **b; }",
     "a typedef name with two meanings": "int f(void) { typedef int reg; int *p = (int *)(reg *)inputs; return *p; }",
 }
 KEPT_VOLATILE = {
+    "a typedef of a typedef": "uint32_t f(void) { typedef reg again; again *p = (again *)&clock; return *p; }",
     "a typedef": "uint32_t f(volatile unsigned *p) { return *(reg *)p; }",
     "an added const": "int f(void) { const volatile int *p = &device; return *p; }",
     "an address": "uint32_t f(void) { return *(reg *)(uintptr_t)0x40u; }",
