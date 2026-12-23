@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from leanc.backends.cbmc.argv import Mode, compile_translation
+from leanc.backends.cbmc.argv import COVER_MODES, Mode, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
     UNDECLARED_CONSEQUENCE,
@@ -234,7 +234,7 @@ class CbmcGate:
         self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None
     ) -> tuple[CbmcRun, ToolProblem | None]:
         run = self.execute(mode, selected, limits)
-        return run, tool_problem(run, limits or self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
+        return run, tool_problem(run, limits or self.limits, self.ctx, expect="goals" if mode in COVER_MODES else "result")
 
     def read_texts(self, inputs: ProgramInputs) -> None:
         texts = [Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed]

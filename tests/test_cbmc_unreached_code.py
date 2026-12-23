@@ -204,6 +204,12 @@ def test_the_time_limit_of_the_coverage_run(tmp_path, coverage, verify_took_s, a
     assert cbmc_gate._coverage_limits(gate, verify_run) == replace(gate.limits, timeout_s=allowed_s)
 
 
+def test_the_run_that_also_prints_the_paths_never_gets_the_full_limit(tmp_path):
+    gate = CbmcGate.start(_context(tmp_path, coverage=True, timeout_s=40))
+    verify_run = SimpleNamespace(proc=SimpleNamespace(duration_s=1.0))
+    assert cbmc_gate._extra_run_limits(gate, verify_run).timeout_s == cbmc_gate.UNREACHED_CODE_MIN_TIMEOUT_S
+
+
 def test_a_coverage_run_that_was_asked_for_names_the_verify_limit_when_it_stops(tmp_path, silent_gcc):
     result = _with_coverage_action(tmp_path, SLOW_RUN, coverage=True, timeout_s=2)
     assert result.outcome is Outcome.PASS, result.summary

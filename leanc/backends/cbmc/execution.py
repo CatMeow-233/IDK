@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import signal
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -89,14 +89,19 @@ def execute_cbmc(
     proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
     raw_path = ctx.raw_dir / f"cbmc-{mode}.json"
     raw_path.write_text(proc.stdout, encoding="utf-8")
-    note = f"output truncated at {limits.max_output_bytes} bytes" if proc.output_truncated else None
-    invocation = proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, mode), note=note)
+    raw_ref = ctx.relrun(raw_path)
+    notes = [f"output truncated at {limits.max_output_bytes} bytes"] if proc.output_truncated else []
+    logged = proc
+    if mode == "paths":
+        logged = replace(proc, stdout="")
+        notes.append(f"standard output: {raw_ref}")
+    invocation = logged.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, mode), note="; ".join(notes) or None)
     return CbmcRun(
         mode=mode,
         argv=list(argv),
         proc=proc,
         raw_path=raw_path,
-        raw_ref=ctx.relrun(raw_path),
+        raw_ref=raw_ref,
         output=interpret_output(proc.stdout),
         invocation=invocation,
     )

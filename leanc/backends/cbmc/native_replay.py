@@ -31,9 +31,9 @@ from leanc.backends.sanitizer.runtime_reports import parse_sanitizer_findings
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import MIB, Limits, ProcResult
 from leanc.foundation.sandbox import SandboxMounts
-from leanc.toolchain.context import leanc_runtime_dir
+from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 
-__all__ = ["CONTRADICTION", "DETAIL_KEY", "FINISHED", "STOPPED_BECAUSE", "native_disagreement"]
+__all__ = ["CONTRADICTION", "DETAIL_KEY", "FINISHED", "STOPPED_BECAUSE", "native_disagreement", "reason_not_to_replay"]
 
 DETAIL_KEY = "native_replay"
 RULE_ID = "native-replay"
@@ -203,26 +203,24 @@ def _finding(stderr: str, project_files: set[str], base_dir: str) -> tuple[str, 
 
 
 def _paths_through_the_harness(gate: CbmcGate) -> list[list[dict]]:
-    covering = [test.get("trace") for test in gate.runs["coverage"].output.tests] if "coverage" in gate.runs else []
+    covering = [test.get("trace") for test in gate.runs["paths"].output.tests] if "paths" in gate.runs else []
     probes = gate.runs["vacuity"].output.results or [] if "vacuity" in gate.runs else []
     traces = (*covering, *(result.get("trace") for result in probes if is_reach_probe(result)))
     return [steps_of(trace) for trace in traces if trace]
 
 
-def _reason_not_to_run(gate: CbmcGate, traces: list[list[dict]]) -> str | None:
+def reason_not_to_replay(ctx: BackendContext) -> str | None:
     if not sys.platform.startswith("linux"):
         return NOT_ON_THIS_SYSTEM
-    if SANITIZER_GATE not in gate.ctx.spec.gates:
+    if SANITIZER_GATE not in ctx.spec.gates:
         return NO_SANITIZER_GATE
-    allowed, why = gate.ctx.may_execute_untrusted()
-    if not allowed:
-        return why
-    return None if traces else NO_INPUT
+    allowed, why = ctx.may_execute_untrusted()
+    return None if allowed else why
 
 
 def native_disagreement(gate: CbmcGate) -> Diagnostic | None:
     traces = _paths_through_the_harness(gate)
-    reason = _reason_not_to_run(gate, traces)
+    reason = reason_not_to_replay(gate.ctx) or (None if traces else NO_INPUT)
     if reason is None:
         directory = Path(os.path.realpath(gate.ctx.build_dir)) / BUILD_SUBDIR / REPLAY_DIR
         directory.mkdir(parents=True, exist_ok=True)

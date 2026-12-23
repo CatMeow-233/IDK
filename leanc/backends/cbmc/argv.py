@@ -32,14 +32,16 @@ CHECK_FLAGS: dict[str, str] = {
 VACUITY_DEFINE = "-DLEANC_VACUITY_CHECK"
 UNWINDING_ASSERTIONS = "--unwinding-assertions"
 NO_SELF_LOOPS_TO_ASSUMPTIONS = "--no-self-loops-to-assumptions"
-COVERAGE_ARGS = ("--cover", "location", "--show-test-suite", "--trace")
+COVERAGE_CRITERION = ("--cover", "location")
+PRINT_COVERING_PATHS = ("--show-test-suite", "--trace")
 MALLOC_MAY_FAIL_FLAGS = ("--malloc-may-fail", "--malloc-fail-null")
 NO_MALLOC_MAY_FAIL_FLAG = "--no-malloc-may-fail"
 CBMC_DEFAULT_MALLOC_MAY_FAIL_MAJOR = 6
 _CBMC_MAJOR_RE = re.compile(r"^\s*(\d+)\.")
 
-Mode = Literal["verify", "vacuity", "coverage"]
-MODES: tuple[str, ...] = ("verify", "vacuity", "coverage")
+Mode = Literal["verify", "vacuity", "coverage", "paths"]
+MODES: tuple[str, ...] = ("verify", "vacuity", "coverage", "paths")
+COVER_MODES = ("coverage", "paths")
 
 
 def cbmc_major(version: str | None) -> int | None:
@@ -66,11 +68,11 @@ def _mode_args(spec: Spec, mode: Mode) -> list[str]:
         return []
     if mode == "verify":
         return _property_check_flags(spec)
-    return list(COVERAGE_ARGS)
+    return [*COVERAGE_CRITERION, *(PRINT_COVERING_PATHS if mode == "paths" else ())]
 
 
 def _cbmc_accepts_unwinding_assertions(mode: Mode) -> bool:
-    return mode != "coverage"
+    return mode not in COVER_MODES
 
 
 def _unwind_args(verification: VerificationConfig) -> list[str]:

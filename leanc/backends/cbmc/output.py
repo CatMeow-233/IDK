@@ -15,6 +15,7 @@ ERROR_MESSAGE_TYPE = "ERROR"
 MAX_LISTED_ERRORS = 3
 JSON_KIND_NAMES = {dict: "object", list: "list"}
 CBMC_JSON = json.JSONDecoder(strict=False)
+CUT_TEST_SUITE_RE = re.compile(r'\{\s*"tests":\s*\[')
 
 _VERSION_LINE_RE = re.compile(r"^CBMC version (?P<ver>\S+(?: \([^)]*\))?)\s+(?P<plat>.+)$")
 
@@ -25,22 +26,29 @@ def _skip_separators(text: str, position: int) -> int:
     return position
 
 
+def _complete_items(text: str, position: int) -> tuple[list[dict], int]:
+    items: list[dict] = []
+    while True:
+        position = _skip_separators(text, position)
+        if position >= len(text) or text[position] == "]":
+            return items, position
+        try:
+            item, position = CBMC_JSON.raw_decode(text, position)
+        except ValueError:
+            return items, position
+        if isinstance(item, dict):
+            items.append(item)
+
+
 def _salvage_complete_messages(text: str) -> list[dict]:
     array_start = text.find("[")
     if array_start < 0:
         return []
-    messages: list[dict] = []
-    position = array_start + 1
-    while True:
-        position = _skip_separators(text, position)
-        if position >= len(text) or text[position] == "]":
-            return messages
-        try:
-            message, position = CBMC_JSON.raw_decode(text, position)
-        except ValueError:
-            return messages
-        if isinstance(message, dict):
-            messages.append(message)
+    messages, end = _complete_items(text, array_start + 1)
+    cut_suite = CUT_TEST_SUITE_RE.match(text, end)
+    if cut_suite is not None:
+        messages.append({"tests": _complete_items(text, cut_suite.end())[0]})
+    return messages
 
 
 def parse_cbmc_json(text: str) -> tuple[list[dict], str | None]:
