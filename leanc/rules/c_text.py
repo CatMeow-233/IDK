@@ -16,6 +16,7 @@ __all__ = [
     "UNREADABLE_LIST",
     "GroupSpan",
     "LineSpan",
+    "WordUse",
     "blanked",
     "group_spans",
     "has_uncertain_literal_ends",
@@ -62,6 +63,12 @@ class GroupSpan(NamedTuple):
 class LineSpan(NamedTuple):
     start: int
     end: int
+
+
+class WordUse(NamedTuple):
+    word: str
+    what: str
+    offset: int
 
 
 class _Scope(NamedTuple):
