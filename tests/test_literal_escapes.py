@@ -12,7 +12,7 @@ from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
 from leanc.rules.c_rules import c_source_violations
 from leanc.rules.front_end_words import FRONT_END_WORD_RULE, verified_text_word_sites
-from leanc.rules.literal_escapes import ESCAPE_CHARACTER, LONG_OCTAL, NOT_OCTAL, UNSIGNED_CONSTANT, escape_uses
+from leanc.rules.literal_escapes import ESCAPE_CHARACTER, LONG_OCTAL, NOT_OCTAL, UNSIGNED_CONSTANT, WITH_BRACES, escape_uses
 
 UNSIGNED_CHAR = "-funsigned-char"
 CHECKSUM = "static long probe(void) {{ static const char text[] = {literal}; unsigned sum = sizeof(text); for (unsigned i = 0; i < sizeof(text); i++) sum = sum * 31 + (unsigned char)text[i]; return (long)(sum % 1000003); }}\n"
@@ -20,6 +20,8 @@ VALUE = "static long probe(void) {{ return {constant}; }}\n"
 MISREAD_IN_STRINGS = {
     r'"\1011"': (r"\101", LONG_OCTAL), r'"\08"': (r"\0", LONG_OCTAL), r'"\129"': (r"\12", LONG_OCTAL), r'"a\\\0123"': (r"\012", LONG_OCTAL),
     r'"\8"': (r"\8", NOT_OCTAL), r'"x\9"': (r"\9", NOT_OCTAL), r'"\e[0m"': (r"\e", ESCAPE_CHARACTER), r'"\\\E"': (r"\E", ESCAPE_CHARACTER),
+    r'"\x{41}"': (r"\x{", WITH_BRACES), r'"\o{101}"': (r"\o{", WITH_BRACES), r'"\u{e9}"': (r"\u{", WITH_BRACES),
+    r'"\N{LATIN SMALL LETTER E WITH ACUTE}"': (r"\N{", WITH_BRACES),
 }
 MISREAD_CONSTANTS = {r"'\1011'": r"\101", r"'\08'": r"\0", r"'\8'": r"\8", r"'\e'": r"\e"}
 READ_ALIKE = [
