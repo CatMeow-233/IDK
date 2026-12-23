@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from leanc.rules.outside_macros import FEATURE_TEST_MACROS, UnitFiles, project_macro_read
@@ -10,6 +12,8 @@ FILES = {
     TYPES: "#ifndef _TYPES_H\n#define _TYPES_H 1\n#define __JOIN(a, b) a __PART b\n/* window */\ntypedef unsigned __u16;\n#endif\n",
     WORDS: "__JOIN(int, words);\n",
 }
+COMMENTS_AFTER_A_HASH = 28
+SECONDS_FOR_ONE_FILE = 5.0
 INCLUDE_TYPES_AT = '# 1 "a.c"\n# {line} "a.c"\n# 1 "/usr/include/types.h" 1 3\ntypedef unsigned x;\n# {after} "a.c" 2\n'
 
 
@@ -40,7 +44,8 @@ def _include_types_after(own: str):
         "#def??/\nine __u16 char\n",
         "#/* *??/\n/ */define __u16 char\n",
         "#ifndef __clang__\n#define __u16 char\n#endif\n",
-        "/*\n#define __u16 char\n*/\n",
+        "char *raw = R\"x( \" )x\" \"/*\";\n#define __u16 char\n/* */\n",
+        "int mark = '??'/*';\n#define __u16 char\n/* */\n",
     ],
 )
 def test_a_macro_an_outside_file_reads_later_is_found(change):
@@ -51,11 +56,18 @@ def test_a_macro_an_outside_file_reads_later_is_found(change):
 
 @pytest.mark.parametrize(
     "harmless",
-    ["", "int __u16;\n", "#define W_SLOT 3\n", "#define __u16x char\n", "#define __JOIN(a, b) a\n", "#define window 4\n",
+    ["", "int __u16;\n", "/* #undef __u16 */\n", "/*\n#define __u16 char\n*/\n", "// it's off: #define __u16\n", "#define W_SLOT 3\n", "#define __u16x char\n", "#define __JOIN(a, b) a\n", "#define window 4\n",
      *(f"#define {name} 1\n" for name in sorted(FEATURE_TEST_MACROS))],
 )
 def test_a_macro_no_outside_file_reads_is_not(harmless):
     assert _include_types_after(harmless) is None
+
+
+@pytest.mark.parametrize("last", ["", "int mark = '??';\n"], ids=["certain", "uncertain"])
+def test_a_box_of_comments_is_read_in_bounded_time(last):
+    started = time.process_time()
+    assert _include_types_after("//####\n" + "/* licence */\n" * COMMENTS_AFTER_A_HASH + last) is None
+    assert time.process_time() - started < SECONDS_FOR_ONE_FILE
 
 
 def test_only_a_change_above_the_include_counts():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 
 import pytest
 from enum_operand_support import (
@@ -102,6 +103,10 @@ DEFINED_WHERE_THE_TREE_SHOWS_IT = [
 ]
 
 
+NUMBERS_IN_ONE_ENUMERATOR = 26
+SECONDS_FOR_ONE_ENUMERATOR = 5.0
+ENUMERATORS_AFTER_A_LARGE_ONE = 10_000
+SECONDS_FOR_MANY_ENUMERATORS = 10.0
 ENUMERATORS = "enum { LOW = 1, WIDE = 0xffffffffu, WIDER = 0x100000000, NEXT_LOW = 2, BELOW = -1 };\n"
 TRUE_OF_THE_ENUMERATORS = ["0 - NEXT_LOW < 0", "0 - WIDE < 0", "BELOW / 2 == 0 && sizeof(BELOW - 1) == 4", "0 - (LOW ? NEXT_LOW : BELOW) < 0L"]
 
@@ -142,6 +147,14 @@ def test_a_text_cbmc_may_read_differently_is_recognised(text):
     assert may_read_enums_differently(text)
 
 
+def test_an_enumerator_of_many_numbers_is_read_in_bounded_time():
+    numbers = " | ".join(["0x0000001"] * NUMBERS_IN_ONE_ENUMERATOR)
+    started = time.process_time()
+    assert may_read_enums_differently(f"enum {{ BASE = 1, ALL = {numbers} | BASE }};")
+    assert not may_read_enums_differently(f"enum {{ BASE = 1, ALL = {numbers} }};")
+    assert time.process_time() - started < SECONDS_FOR_ONE_ENUMERATOR
+
+
 def test_an_enumerator_after_one_that_does_not_fit_int_keeps_the_type_clang_gives_it(tmp_path):
     asserts = "".join(f'_Static_assert({truth}, "");\n' for truth in TRUE_OF_THE_ENUMERATORS)
     in_the_build, _ = converted(enum_context(tmp_path / "build"), ENUMERATORS + asserts)
@@ -153,6 +166,15 @@ def test_an_enumerator_after_one_that_does_not_fit_int_keeps_the_type_clang_give
     assert len(runs) == 3
     assert refuted_forms(tmp_path, text) == set(range(len(TRUE_OF_THE_ENUMERATORS)))
     assert refuted_forms(tmp_path, result) == set()
+
+
+def test_many_enumerators_after_one_that_does_not_fit_int_are_read_in_bounded_time(tmp_path):
+    names = [f"K{index}" for index in range(ENUMERATORS_AFTER_A_LARGE_ONE)]
+    text = f"enum {{ TOP = 0x80000000u, {', '.join(f'{name} = 1' for name in names)} }};\nlong v[] = {{{', '.join(names)}}};\n"
+    started = time.process_time()
+    result, _ = converted(enum_context(tmp_path), text)
+    assert isinstance(result, str) and "((int)(K1))" in result
+    assert time.process_time() - started < SECONDS_FOR_MANY_ENUMERATORS
 
 
 @pytest.mark.parametrize(

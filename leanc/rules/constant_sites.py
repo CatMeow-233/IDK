@@ -174,6 +174,8 @@ def _compared_size_words(tokens: list[Token]) -> list[bool]:
 
 
 def constant_sites(text: str, project_file: ProjectFile, *, before_conversion: str | None = None) -> tuple[ConstantSite, ...]:
+    if not any(word in text for word in SITE_WORDS):
+        return ()
     tokens = project_tokens(text, project_file, directive_lines=True, code_only=True)
     operands = _Operands(tokens)
     spelled = [at for at, word in enumerate(operands.words) if word in SITE_WORDS]
