@@ -15,15 +15,15 @@ from leanc.backends.cbmc.compile_flags import (
 )
 from leanc.backends.cbmc.execution import STAGE, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import pinned_build_time
-from leanc.backends.cbmc.text_agreement import CLANG_TOOL, snapshot_file
+from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.text_agreement import CLANG_TOOL, PREPROCESSED_INPUT, Agreement, ClangView, snapshot_file
 from leanc.backends.clang import define_args
-from leanc.backends.native_definitions import SAVE_TEMPS_PREFIXES
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.rules.preprocessor import SYSTEM_HEADER_FLAG, Origin, flagged_linemarker, origin_lines
 from leanc.specs.model import Spec
-from leanc.specs.unapplied_flags import FlagEffect, flags_with_effect, may_optimise
+from leanc.specs.unapplied_flags import FlagEffect, flags_with_effect, may_optimise, without_tool_output
 from leanc.toolchain.context import BackendContext
 
 __all__ = ["FRONT_END_ARGS", "static_flag_refusal", "unapplied_flags", "unapplied_flags_problem"]
@@ -36,6 +36,7 @@ FRONT_END_ARGS = (
     "-S",
     "-Xclang",
     "-disable-llvm-passes",
+    "-fembed-bitcode=off",
     "-w",
     "-g0",
     "-fno-unwind-tables",
@@ -48,9 +49,7 @@ FUSED_FEATURES = frozenset({"+fma", "+fma4"})
 _TARGET_ATTRIBUTE_RE = re.compile(r' "(?:target-cpu|target-features|tune-cpu)"="[^"]*"')
 _TARGET_FEATURES_RE = re.compile(r'"target-features"="([^"]*)"')
 _FUSIBLE_OPERATION_RE = re.compile(r'^  [^"\n]*(?:fmuladd\.| contract | fast )', re.MULTILINE)
-_OPTIMISER_DECIDED_RE = re.compile(
-    r"\b__builtin_(?:constant_p|(?:dynamic_)?object_size)\b|#pragma .*\b(?:float_control|reassociate|reciprocal)\b"
-)
+_OPTIMISER_DECIDED_RE = re.compile(r"#pragma .*\b(?:float_control|reassociate|reciprocal)\b")
 UNKNOWN_EFFECT = (
     "compile.flags {flags} rule out a verified verdict: CBMC is not given them, and they are not on the list of options "
     "known to leave the program CBMC checks equal to the build"
@@ -132,18 +131,24 @@ class _Unit:
     ctx: BackendContext
     limits: Limits
     invocations: list[ToolInvocation]
-    source: str
+    view: ClangView
+    cbmc_text_stands_for_the_source: bool
+
+    @property
+    def source(self) -> str:
+        return self.view.unit.source
 
     def output(self, left_out: tuple[str, ...], tool_args: tuple[str, ...]) -> str | ToolProblem:
         spec = self.ctx.spec
+        compiles_cbmc_text = self.cbmc_text_stands_for_the_source and tool_args != PREPROCESS_ARGS
         argv = [
             str(self.ctx.tools.clang),
             f"-std={spec.language.standard}",
-            *(f for f in flags_without(spec.compile.flags, left_out) if not f.startswith(SAVE_TEMPS_PREFIXES)),
+            *without_tool_output(flags_without(spec.compile.flags, left_out)),
             *define_args(spec.compile.defines),
             *self.ctx.include_args(),
             *tool_args,
-            self.source,
+            *((*PREPROCESSED_INPUT, str(self.view.unit.ir_input)) if compiles_cbmc_text else (self.source,)),
         ]
         what = " ".join((CLANG_TOOL, tool_args[0], self.source, *(("without", *left_out) if left_out else ())))
         proc = self.ctx.run(argv, limits=self.limits, cwd=snapshot_cwd(self.ctx), env_extra=pinned_build_time(self.ctx))
@@ -156,7 +161,7 @@ class _Unit:
     def with_and_without(
         self, dropped: tuple[str, ...], tool_args: tuple[str, ...], left_out: tuple[str, ...] = ()
     ) -> tuple[str, str] | ToolProblem:
-        kept = self.output(left_out, tool_args)
+        kept = self.view.own_text if tool_args == PREPROCESS_ARGS and not left_out else self.output(left_out, tool_args)
         plain = kept if isinstance(kept, ToolProblem) else self.output(left_out + dropped, tool_args)
         if isinstance(plain, ToolProblem):
             outcome = Outcome.TIMEOUT if plain.outcome is Outcome.TIMEOUT else Outcome.INCONCLUSIVE
@@ -196,15 +201,19 @@ def _text_problem(unit: _Unit, macro_flags: tuple[str, ...], measured: tuple[str
 
 
 def unapplied_flags_problem(
-    ctx: BackendContext, limits: Limits, flags: tuple[str, ...], invocations: list[ToolInvocation]
+    ctx: BackendContext, limits: Limits, flags: tuple[str, ...], inputs: ProgramInputs, invocations: list[ToolInvocation]
 ) -> ToolProblem | None:
     unknown = _unknown_effect(flags)
     if unknown is not None:
         return _no_pass(unknown)
     measured = flags_with_effect(flags, FlagEffect.FRONT_END_OUTPUT)
     macro_flags = flags_with_effect(flags, FlagEffect.MACROS_ONLY)
-    for source in ctx.spec.sources.editable:
-        unit = _Unit(ctx, limits, invocations, source)
+    agreements = dict(inputs.project_text)
+    editable = {source for source, _ in inputs.editable}
+    for view in inputs.clang_views:
+        if view.unit.source not in editable:
+            continue
+        unit = _Unit(ctx, limits, invocations, view, agreements[view.unit.source] is Agreement.SAME_IR)
         problem = _program_problem(unit, measured) if measured else None
         if problem is None and macro_flags:
             problem = _text_problem(unit, macro_flags, measured)
