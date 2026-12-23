@@ -12,12 +12,12 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
-from leanc.rules.enum_operands import clang_view, enum_rewrite, same_code
+from leanc.rules.enum_operands import clang_view, enum_rewrite, may_read_enums_differently, same_code
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["ENUM_RULE_ID", "NO_ENUM_AGREEMENT", "ClangRunner", "enum_operands_converted"]
+__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "may_compute_differently", "operands_converted"]
 
-ENUM_RULE_ID = "enum-operands"
+OPERAND_RULE_ID = "operand-types"
 MAX_DUMP_BYTES = 512 * 1024 * 1024
 TYPE_OPTION_PREFIXES = ("-f", "-m")
 SIGNED_OVERFLOW_TRAP = "-ftrapv"
@@ -40,7 +40,7 @@ CODE_FLAGS = (
 AS_WRITTEN = "as_written.c"
 CONVERTED = "converted.c"
 WITH_SIGNED_ENUMS = "signed_enums.c"
-NO_ENUM_AGREEMENT = (
+NO_OPERAND_AGREEMENT = (
     "CBMC computes with an enum operand as int, clang and gcc as unsigned int when no enumerator is negative, and Lean C "
     "could not show that CBMC computes with the enum types and enumerators of this unit as the build does"
 )
@@ -67,8 +67,8 @@ class _Unit:
     run: ClangRunner
 
     def problem(self, why: str, outcome: Outcome = Outcome.ERROR) -> ToolProblem:
-        summary = f"{self.source}: {NO_ENUM_AGREEMENT}: {why}; no verdict is possible"
-        diagnostic = Diagnostic(tool=TOOL, rule_id=ENUM_RULE_ID, severity="error", message=summary, location=Location(file=self.source))
+        summary = f"{self.source}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
+        diagnostic = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=Location(file=self.source))
         return ToolProblem(outcome, summary, [diagnostic])
 
     def output(self, name: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
@@ -115,7 +115,11 @@ class _Unit:
         return rewrite.converted(text)
 
 
-def enum_operands_converted(
+def may_compute_differently(text: str) -> bool:
+    return may_read_enums_differently(text)
+
+
+def operands_converted(
     ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
 ) -> str | ToolProblem:
     unit = _Unit(ctx, limits, source, directory, run)

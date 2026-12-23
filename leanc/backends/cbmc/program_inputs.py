@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
-from leanc.backends.cbmc.enum_conversions import enum_operands_converted
+from leanc.backends.cbmc.operand_conversions import may_compute_differently, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.preprocess import (
@@ -27,7 +27,6 @@ from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import may_read_enums_differently
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext
 
@@ -51,7 +50,7 @@ WITH_DEFINE = " with LEANC_VACUITY_CHECK"
 VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
-ENUM_OPERANDS_DIR = "enum_operands"
+OPERANDS_DIR = "operands"
 VACUITY_MODE: Mode = "vacuity"
 PARENT_DIR = ".."
 EDITABLE_ROLE = "editable source"
@@ -258,7 +257,7 @@ def _collision(units: list[_Unit]) -> ToolProblem | None:
     return None
 
 
-def _enum_operands_converted(
+def _operands_converted(
     ctx: BackendContext, limits: Limits, unit: _Unit, invocations: list[ToolInvocation]
 ) -> _Unit | ToolProblem:
     def run(what: str, argv: list[str], run_limits: Limits) -> ProcResult:
@@ -267,8 +266,8 @@ def _enum_operands_converted(
         return proc
 
     whole = unit.verify if unit.vacuity is None else unit.vacuity
-    directory = _build_root(ctx) / ENUM_OPERANDS_DIR / unit.target
-    text = enum_operands_converted(ctx, limits, unit.source, whole, directory, run)
+    directory = _build_root(ctx) / OPERANDS_DIR / unit.target
+    text = operands_converted(ctx, limits, unit.source, whole, directory, run)
     if isinstance(text, ToolProblem):
         return text
     if unit.vacuity is None:
@@ -299,8 +298,8 @@ def prepare_inputs(
     verify, vacuity, problems = [], [], []
     for unit in units:
         suffix, read = "", unit
-        if may_read_enums_differently(unit.verify):
-            converted = _enum_operands_converted(ctx, limits, unit, invocations)
+        if may_compute_differently(unit.verify):
+            converted = _operands_converted(ctx, limits, unit, invocations)
             if isinstance(converted, ToolProblem):
                 problems.append(converted)
             else:

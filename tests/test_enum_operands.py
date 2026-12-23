@@ -16,9 +16,9 @@ from enum_operand_support import (
     same_value_program,
 )
 
-from leanc.backends.cbmc import enum_conversions as conversions_module
-from leanc.backends.cbmc.enum_conversions import (
-    ENUM_RULE_ID,
+from leanc.backends.cbmc import operand_conversions as conversions_module
+from leanc.backends.cbmc.operand_conversions import (
+    OPERAND_RULE_ID,
     MEANING_CHANGED,
     NOT_CONVERTIBLE_IN_PLACE,
     SHORT_ENUMS_PROBLEM,
@@ -91,7 +91,7 @@ TRUE_OF_THE_ENUMERATORS = ["0 - NEXT_LOW < 0", "0 - WIDE < 0", "BELOW / 2 == 0 &
 def _problem(tmp_path, text: str, flags: tuple[str, ...] = ()) -> str:
     problem, _ = converted(enum_context(tmp_path, flags), text)
     assert isinstance(problem, ToolProblem), problem
-    assert problem.outcome is Outcome.ERROR and [item.rule_id for item in problem.diagnostics] == [ENUM_RULE_ID]
+    assert problem.outcome is Outcome.ERROR and [item.rule_id for item in problem.diagnostics] == [OPERAND_RULE_ID]
     return problem.summary
 
 
