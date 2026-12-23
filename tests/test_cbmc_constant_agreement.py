@@ -250,6 +250,14 @@ VARIABLE_OFFSETS_INTO_ANOTHER_LAYOUT = {
 }
 TYPES_USED_WITHOUT_A_SIZE_WORD = {
     "distance of argument lists": Shape("#include <stdarg.h>\nstatic va_list w_args[2];", "(size_t)((char *)(w_args + 1) - (char *)w_args) / 6"),
+    "typeof of a conditional expression of narrow operands": Shape(
+        "static size_t w_f(int c) { signed char a = 1, b = 2; __typeof__(c ? a : b) v = 260; return (size_t)(v / 65); }", "w_f(1)"
+    ),
+    "typeof of an array after a comma": Shape(
+        "static unsigned char w_a[16];\n"
+        "static size_t w_f(void) { __typeof__((0, w_a)) v[1]; return (size_t)((char *)(v + 1) - (char *)v) / 2; }",
+        "w_f() & 7",
+    ),
 }
 
 
