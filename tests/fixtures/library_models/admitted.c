@@ -60,6 +60,8 @@ static void allocation(void)
     char *cells = calloc((size_t)1 << 63, 2);
     ADMITTED(errno == ENOMEM);
     NEVER(cells != NULL);
+    char *huge = malloc((size_t)1 << 62);
+    NEVER(huge != NULL);
 }
 
 static void output(void)
@@ -98,6 +100,10 @@ static void values(void)
     char *data = malloc(1);
     ADMITTED(data != NULL && *data == 1);
     ADMITTED(data != NULL && *data == 0);
+    char flag = 2;
+    _Bool was_set = __atomic_test_and_set(&flag, __ATOMIC_SEQ_CST);
+    ADMITTED(was_set);
+    ADMITTED(!was_set);
 }
 
 int main(void)
@@ -112,6 +118,7 @@ int main(void)
     case 5: allocation(); break;
     case 6: output(); break;
     case 7: values(); break;
+    case 8: ADMITTED(strcmp(low, high) != strcmp(low, high)); break;
     }
     return 0;
 }

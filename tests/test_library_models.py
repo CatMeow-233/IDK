@@ -34,6 +34,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "library_models"
 AGREEMENT = FIXTURES / "agreement.c"
 VECTORS = FIXTURES / "vectors.c"
 ADMITTED = FIXTURES / "admitted.c"
+VIOLATED = FIXTURES / "violated.c"
 TOOL_TIMEOUT_S = 240
 HELPER_SECTIONS = {"leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails"}
 WITHOUT_AVX = {"GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX512F,-AVX512VL,-AVX512BW,-AVX2"}
@@ -72,7 +73,8 @@ def _results(directory: Path, source: Path, units: list[str], *flags: str) -> di
     proc = _run(argv, directory)
     listed = [message["result"] for message in json.loads(proc.stdout) if "result" in message]
     assert len(listed) == 1, proc.stdout[-2000:]
-    return {result["description"]: result["status"] for result in listed[0]}
+    failed = {result["description"] for result in listed[0] if result["status"] != SUCCESS}
+    return {result["description"]: FAILURE if result["description"] in failed else SUCCESS for result in listed[0]}
 
 
 def test_every_library_function_editable_code_may_call_is_measured_or_answered_by_an_own_model():
@@ -163,6 +165,59 @@ def test_the_own_models_admit_what_the_c_library_does_and_nothing_else(tmp_path,
     assert [text for text, status in results.items() if status != SUCCESS and text not in admitted] == []
 
 
+VIOLATIONS = (
+    "memcmp region 1 readable", "memcmp region 2 readable", "strncat src/dst overlap", "strncat writes into its source",
+    "tolower argument is EOF or an unsigned char", "toupper argument is EOF or an unsigned char",
+    "realloc argument is dynamic object", "double free", "free argument has offset zero",
+    "dereference failure: deallocated dynamic object in *block", "dereference failure: deallocated dynamic object in *emptied",
+    "puts argument points to a string", "puts argument is a terminated string",
+    "fputs argument points to a string", "fputs argument is a terminated string",
+    "fputs stream is a FILE object", "fprintf stream is a FILE object",
+)
+
+
+def test_the_own_models_report_calls_that_break_the_rules_of_the_c_library(tmp_path, needs_cbmc):
+    results = _results(tmp_path, VIOLATED, _with_own_models(tmp_path, VIOLATED), "--unwind", "10", *CHECKS)
+    assert {text: results.get(text) for text in VIOLATIONS} == dict.fromkeys(VIOLATIONS, FAILURE)
+
+
+ALLOCATION_WHERE_ERRNO_IS_READ = """#include <errno.h>
+#include <stdlib.h>
+int main(void)
+{{
+    errno = 0;
+    char *block = {allocation};
+    if ({released}) {{
+        free(block);
+    }}
+    return errno;
+}}
+"""
+LEAK = "dynamically allocated memory never freed"
+
+
+@pytest.mark.parametrize("allocation", ["malloc(1)", "calloc(1, 1)"])
+@pytest.mark.parametrize("released, status", [(0, FAILURE), (1, SUCCESS)])
+def test_a_leak_is_found_where_the_program_reads_errno(tmp_path, needs_cbmc, allocation, released, status):
+    source = tmp_path / "leak.c"
+    source.write_text(ALLOCATION_WHERE_ERRNO_IS_READ.format(allocation=allocation, released=released))
+    results = _results(tmp_path, source, _with_own_models(tmp_path, source), "--memory-leak-check")
+    assert [found for text, found in results.items() if text.startswith(LEAK)] == [status]
+
+
+TWO_COMPARISONS = """#include <string.h>
+static int order(const char *left, const char *right) { return strcmp(left, right); }
+int main(int argc, char **argv) { return order(argv[1], "c") == strcmp("a", "c"); }
+"""
+
+
+@pytest.mark.parametrize("optimisation", ["-O0", "-O2"])
+def test_two_comparisons_of_the_same_strings_differ_in_the_build(tmp_path, needs_clang, optimisation):
+    (tmp_path / "order.c").write_text(TWO_COMPARISONS)
+    assert _run([str(find_clang()), optimisation, "order.c", "-o", "order"], tmp_path).returncode == 0
+    assert _run(["./order", "a"], tmp_path).returncode == 0
+
+
 def test_every_measured_model_is_called_by_a_reference_program(tmp_path, needs_cbmc):
     called = [called_library_functions([_symbol_table(tmp_path, source)])[0] for source in (AGREEMENT, VECTORS, ADMITTED)]
     assert OWN_MODELS | MEASURED_MODELS <= frozenset().union(*called)
@@ -199,10 +254,11 @@ void w_calls(const char *text, struct padded *p, struct nested *n, struct packed
     memcmp(u, "", 1);
     memcmp(text, "abc", 3);
     strtol(text, 0, 10);
+    printf("%s", text ? "yes" : text);
 }
 """
 CALLS_FILE = "calls.c"
-FORMAT_LINES = {13: "%s", 14: "literal format", 15: "fewer arguments", 16: "writes memory", 17: "%.*s", 18: "literal format"}
+FORMAT_LINES = {13: "%s", 14: "literal format", 15: "fewer arguments", 16: "writes memory", 17: "%.*s", 18: "literal format", 25: "%s"}
 PADDED_LINES = (19, 20, 22)
 POINTER_LINE = 8
 
@@ -214,10 +270,18 @@ def test_the_refused_calls_of_a_program_carry_their_place_and_reason(tmp_path, n
     printed = {line: call.reason for (line, function), call in found.items() if function in ("printf", "fprintf")}
     assert set(printed) == {*FORMAT_LINES, POINTER_LINE}
     assert all(FORMAT_LINES[line] in printed[line] and FORMAT_REMEDY in printed[line] for line in FORMAT_LINES)
-    assert {line for (line, function), call in found.items() if function == "memcmp" and call.reason == PADDING_COMPARED} == {*PADDED_LINES}
+    compared = {line: call.reason for (line, function), call in found.items() if function == "memcmp"}
+    assert compared == dict.fromkeys(PADDED_LINES, PADDING_COMPARED)
     assert MODEL_NOT_MEASURED in found[24, "strtol"].reason
     assert found[24, "strtol"].location.function == "w_calls" and found[24, "strtol"].location.file == CALLS_FILE
     assert len(refused) == len(FORMAT_LINES) + 1 + len(PADDED_LINES) + 1
+
+
+def test_a_called_function_without_a_visible_reference_is_refused_without_a_place(tmp_path, needs_cbmc):
+    (tmp_path / CALLS_FILE).write_text(CALLS)
+    table = _symbol_table(tmp_path, Path(CALLS_FILE))
+    declared = {name: table[name] for name in ("strtol", "printf")}
+    assert {call.function: call.location for call in refused_calls(declared)} == dict.fromkeys(declared)
 
 
 HELPERS_REDEFINED = """#include <errno.h>

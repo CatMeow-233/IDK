@@ -31,7 +31,7 @@ SOURCE = (
     "    return w_failed[written != {written}];\n}}\n"
 )
 HARNESS = (
-    '#include <assert.h>\n#include <string.h>\n#include "leanc.h"\n#include "w.h"\n'
+    '#include <assert.h>\n#include <stdio.h>\n#include <string.h>\n#include "leanc.h"\n#include "w.h"\n'
     "struct w_padded {{ char kind; int value; }};\n"
     "int main(void)\n{{\n    int c = nondet_int();\n    int r = w_put(c);\n"
     '    LEANC_REACH("called");\n    assert(r == 0 || r == -1);\n{more}    return 0;\n}}\n'
@@ -39,7 +39,7 @@ HARNESS = (
 COMPARES_PADDING = (
     "    struct w_padded left = {{1, 2}}, right = {{1, 2}};\n    assert(memcmp(&left, &right, 1) == 0);\n".replace("{{", "{").replace("}}", "}")
 )
-COMPARISON_LINE = 13
+COMPARISON_LINE = 14
 
 
 def _gate(tmp_path: Path, written: str, more: str = "") -> StageResult:
@@ -84,6 +84,19 @@ def test_a_result_the_c_library_does_not_give_is_not_proved(tmp_path):
     assert result.outcome is Outcome.INCONCLUSIVE, result.summary
     assert Reason.PROPERTY_UNPROVED in {code.code for code in stage_reason_codes(result)}
     assert any("w_failed" in failure.description for failure in result.failures)
+
+
+COMPARES_KEYS = (
+    "    char key[3] = {0}, other[3] = {0};\n    key[0] = (char)c;\n    assert((memcmp(key, other, 3) == 0) == (key[0] == 0));\n"
+)
+PUTS_A_BUFFER = "    char line[4] = {0, 0, 7, 7};\n    line[0] = (char)c;\n    assert(puts(line) >= -1);\n"
+
+
+@pytest.mark.parametrize("function, more", [("memcmp", COMPARES_KEYS), ("puts", PUTS_A_BUFFER)], ids=["memcmp", "puts"])
+def test_a_loop_of_an_own_model_is_no_obstacle(tmp_path, function, more):
+    result = _gate(tmp_path, "(unsigned char)c", more)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["library_models"] == {"own": sorted([function, "putchar"])}
 
 
 def test_a_refused_call_of_the_inductive_harness_ends_the_gate_with_its_place(tmp_path):

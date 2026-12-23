@@ -104,11 +104,10 @@ __CPROVER_HIDE:;
     int magnitude = __VERIFIER_nondet_int();
     __CPROVER_assume(magnitude > 0);
     for (; n != 0; n--) {
-        if (*left != *right) {
-            return *left < *right ? -magnitude : magnitude;
+        int difference = (*left++) - (*right++);
+        if (difference != 0) {
+            return difference < 0 ? -magnitude : magnitude;
         }
-        left++;
-        right++;
     }
     return 0;
 }
@@ -137,7 +136,7 @@ __CPROVER_HIDE:;
     }
     __CPROVER_assert(
         __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= dst + i || end >= src + j,
-        "strncat src/dst overlap");
+        "strncat writes into its source");
     return dst;
 }
 
@@ -246,16 +245,20 @@ int __VERIFIER_nondet_int(void);
 int puts(const char *s)
 {
 __CPROVER_HIDE:;
+    __CPROVER_bool readable = __CPROVER_r_ok(s, 1);
+    __CPROVER_assert(readable, "puts argument points to a string");
+    if (readable) {
 #pragma CPROVER check push
 #pragma CPROVER check disable "conversion"
-    __CPROVER_size_t last = __CPROVER_OBJECT_SIZE(s) - __CPROVER_POINTER_OFFSET(s) - 1;
+        __CPROVER_size_t left = __CPROVER_OBJECT_SIZE(s) - __CPROVER_POINTER_OFFSET(s);
 #pragma CPROVER check pop
-    if (*s != 0 && s[last] != 0) {
-        __CPROVER_size_t i = 0;
-        while (i <= last && s[i] != 0) {
-            i++;
+        if (s[left - 1] != 0) {
+            const char *next = s;
+            while (left != 0 && *next++ != 0) {
+                left--;
+            }
+            __CPROVER_assert(left != 0, "puts argument is a terminated string");
         }
-        __CPROVER_assert(i <= last, "puts argument is a terminated string");
     }
     leanc_library_errno();
     int result = __VERIFIER_nondet_int();
@@ -273,19 +276,23 @@ int __VERIFIER_nondet_int(void);
 int fputs(const char *s, struct _IO_FILE *stream)
 {
 __CPROVER_HIDE:;
+    __CPROVER_bool readable = __CPROVER_r_ok(s, 1);
+    __CPROVER_assert(readable, "fputs argument points to a string");
+    if (readable) {
 #pragma CPROVER check push
 #pragma CPROVER check disable "conversion"
-    __CPROVER_size_t last = __CPROVER_OBJECT_SIZE(s) - __CPROVER_POINTER_OFFSET(s) - 1;
+        __CPROVER_size_t left = __CPROVER_OBJECT_SIZE(s) - __CPROVER_POINTER_OFFSET(s);
 #pragma CPROVER check pop
-    if (*s != 0 && s[last] != 0) {
-        __CPROVER_size_t i = 0;
-        while (i <= last && s[i] != 0) {
-            i++;
+        if (s[left - 1] != 0) {
+            const char *next = s;
+            while (left != 0 && *next++ != 0) {
+                left--;
+            }
+            __CPROVER_assert(left != 0, "fputs argument is a terminated string");
         }
-        __CPROVER_assert(i <= last, "fputs argument is a terminated string");
     }
     if (stream != stdout && stream != stderr) {
-        (void)*(char *)stream;
+        __CPROVER_assert(__CPROVER_r_ok(stream, 216), "fputs stream is a FILE object");
     }
     leanc_library_errno();
     return __VERIFIER_nondet_int();
@@ -315,7 +322,7 @@ int fprintf(struct _IO_FILE *stream, const char *format, ...)
 __CPROVER_HIDE:;
     (void)*format;
     if (stream != stdout && stream != stderr) {
-        (void)*(char *)stream;
+        __CPROVER_assert(__CPROVER_r_ok(stream, 216), "fprintf stream is a FILE object");
     }
     leanc_library_errno();
     return __VERIFIER_nondet_int();

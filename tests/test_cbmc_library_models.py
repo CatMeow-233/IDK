@@ -28,9 +28,10 @@ SIGN_ONLY = 'int order = strcmp(text, "b");\n    return order == 0 ? 0 : order <
 MAGNITUDE = 'static const unsigned rank[3] = {1, 0, 2};\n    return rank[strcmp(text, "b") + 1];'
 LONG_LITERAL = 'return puts("a literal longer than the unwinding bound") < 0;'
 UNTERMINATED = "text[4] = 'x';\n    return fputs(text, stdout) < 0;"
-HEADER_CALL = "#include <math.h>\n#define W_ROOT(value) sqrt(value)\n"
-ROOT = "return W_ROOT((double)count) > 3.0;"
-ROOT_LINE = 11
+HEADER_CALL = "#include <ctype.h>\n#define W_UPPER(value) (isupper)(value)\n"
+UPPER = "return W_UPPER(text[0]) != 0;"
+UPPER_LINE = 11
+SMALL_STREAM = 'return fputs("x", (FILE *)(void *)text) < 0;'
 NO_LIBRARY_MODELS = {"own": [], "refused": []}
 
 
@@ -68,7 +69,7 @@ def test_the_negated_result_of_a_comparison_does_not_overflow(tmp_path, needs_cb
     assert result.outcome is Outcome.PASS, result.summary
 
 
-@pytest.mark.parametrize("body, function", [(MAGNITUDE, "w_tally"), (UNTERMINATED, "fputs")])
+@pytest.mark.parametrize("body, function", [(MAGNITUDE, "w_tally"), (UNTERMINATED, "fputs"), (SMALL_STREAM, "fputs")])
 def test_code_the_c_library_breaks_is_a_counterexample(tmp_path, needs_cbmc, needs_dwarfdump, body, function):
     result = _verified(tmp_path, body)
     assert result.outcome is Outcome.FAIL, result.summary
@@ -88,19 +89,19 @@ def test_a_body_the_harness_gives_a_library_function_stays(tmp_path, needs_cbmc,
 
 
 def test_a_function_whose_model_is_not_measured_is_refused_with_its_place(tmp_path, needs_cbmc, needs_dwarfdump):
-    result = _verified(tmp_path, ROOT, extra=HEADER_CALL)
-    assert result.outcome is Outcome.INCONCLUSIVE and f"{SOURCE_FILE}:{ROOT_LINE}" in result.summary
+    result = _verified(tmp_path, UPPER, extra=HEADER_CALL)
+    assert result.outcome is Outcome.INCONCLUSIVE and f"{SOURCE_FILE}:{UPPER_LINE}" in result.summary
     (refused,) = result.details["library_models"]["refused"]
-    assert (refused["function"], refused["location"]["file"], refused["location"]["line"]) == ("sqrt", SOURCE_FILE, ROOT_LINE)
-    assert [item.location.line for item in result.diagnostics if item.rule_id == LIBRARY_MODEL_RULE_ID] == [ROOT_LINE]
+    assert (refused["function"], refused["location"]["file"], refused["location"]["line"]) == ("isupper", SOURCE_FILE, UPPER_LINE)
+    assert [item.location.line for item in result.diagnostics if item.rule_id == LIBRARY_MODEL_RULE_ID] == [UPPER_LINE]
     (code,) = [code for code in stage_reason_codes(result) if code.code is Reason.UNMODELLED_CALLEE]
-    assert code.location.line == ROOT_LINE and code.detail.startswith("sqrt()")
+    assert code.location.line == UPPER_LINE and code.detail.startswith("isupper()")
 
 
 def test_the_summary_lists_the_first_refused_calls_and_the_details_all(tmp_path, needs_cbmc, needs_dwarfdump):
-    body = "\n    ".join(f"if (W_ROOT({value}.0) > 2.0) return 1;" for value in range(MAX_LISTED_ITEMS + 2)) + "\n    return 0;"
+    body = "\n    ".join(f"if (W_UPPER(text[{value % 5}]) == {value}) return 1;" for value in range(MAX_LISTED_ITEMS + 2)) + "\n    return 0;"
     result = _verified(tmp_path, body, extra=HEADER_CALL)
-    assert result.outcome is Outcome.INCONCLUSIVE and result.summary.count("sqrt() is called") == MAX_LISTED_ITEMS
+    assert result.outcome is Outcome.INCONCLUSIVE and result.summary.count("isupper() is called") == MAX_LISTED_ITEMS
     assert "2 more library call(s) refused" in result.summary
     assert len(result.details["library_models"]["refused"]) == MAX_LISTED_ITEMS + 2
 
