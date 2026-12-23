@@ -11,6 +11,7 @@ from leanc.rules.preprocessor import Origin, flagged_linemarker, linemarker
 from leanc.rules.project_tokens import Token, project_tokens
 
 __all__ = [
+    "BACKSLASH_WORD",
     "EXPANSION_FLAGS",
     "Annotation",
     "annotation_tokens",

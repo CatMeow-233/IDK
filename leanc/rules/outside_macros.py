@@ -27,6 +27,7 @@ _MACRO_CHANGE_RE = re.compile(r"(?:#|%:)(?:\s|/\*.*?\*/)*+(?:define|undef)(?:\s|
 _RAW_STRING_RE = re.compile(r"\b(?:u8|[LuU])?R\"")
 _COMMENT_START_RE = re.compile(r"/[/*]")
 _QUOTE_OR_COMMENT_START_RE = re.compile(r"[\"']|/[/*]")
+_PARAMETERS_RE = re.compile(r"\s*\w+\(([^()]*)\)")
 ESCAPED_QUOTE = '\\"'
 HEADER_NAME_END = ">"
 
@@ -81,8 +82,10 @@ def _changes(file: str, raw: str) -> list[tuple[str, Origin]]:
 
 
 def _named(directive: Directive) -> set[str]:
-    changed = {defined_macro(directive)} if directive.name in MACRO_DEFINITION_DIRECTIVES else set()
-    return identifiers(directive.rest) - changed
+    if directive.name not in MACRO_DEFINITION_DIRECTIVES:
+        return identifiers(directive.rest)
+    parameters = _PARAMETERS_RE.match(directive.rest)
+    return identifiers(directive.rest) - identifiers(parameters[1] if parameters else "") - {defined_macro(directive)}
 
 
 def _outside_text(raw: str) -> _OutsideText:

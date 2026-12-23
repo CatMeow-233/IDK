@@ -82,7 +82,7 @@ def test_a_macro_behind_a_comment_start_a_compiler_does_not_read_is_found(before
      "/* see <https://www.gnu.org/licenses/>\n#undef __u16 */\n", '#include <a.h> /* "a" -> #undef __u16 */\n',
      "#if __has_include(<sys/types.h>) // -> #undef __u16\n#endif\n", "#if 0\n#define __u16 char\n#endif\n",
      "#define Q(a) ((a) < '0' && (a) > 1)\n/* #undef __u16 */\n",
-     "#define W_SLOT 3\n", "#define __u16x char\n", "#define __JOIN(a, b) a\n", "#define window 4\n",
+     "#define W_SLOT 3\n", "#define __u16x char\n", "#define __JOIN(a, b) a\n", "#define window 4\n", "#define a 5\n", "#define b(x) x\n",
      *(f"#define {name} 1\n" for name in sorted(FEATURE_TEST_MACROS))],
 )
 def test_a_macro_no_outside_file_reads_is_not(harmless):
@@ -114,6 +114,23 @@ def test_a_name_in_the_macro_of_an_earlier_outside_file_counts():
     text = INCLUDE_TYPES_AT.format(line=1, after=2) + '# 3 "a.c"\n# 1 "/usr/include/words.h" 1 3\n# 4 "a.c" 2\n'
     found = _read(own, text)
     assert (found.macro, found.reader) == ("__PART", WORDS)
+
+
+@pytest.mark.parametrize(
+    ("line", "read"),
+    [
+        ("#define __PREREQ(maj, min) ((maj) > 2 || (min))", False),
+        ("#define __PREREQ( maj , /* ) */ \\\nmin ) min ## maj", False),
+        ("#define __PREREQ(maj, min...) min", False),
+        ("#define __LEAST (min)", True),
+        ("#define __LEAST/**/(min) 1", True),
+        ("#define __LEAST(a) min(a, 1)", True),
+        ("#if min", True),
+    ],
+)
+def test_the_parameter_of_an_outside_macro_is_no_read(line, read):
+    found = _read("#define min(a, b) a\n", INCLUDE_TYPES_AT.format(line=2, after=3), **{TYPES: f"{line}\n"})
+    assert (found is not None) is read
 
 
 def test_a_name_in_a_value_of_the_command_line_counts():

@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from leanc.backends.cbmc.text_agreement import PSEUDO_FILE_PREFIX, file_text, macro_read_outside
 from leanc.backends.clang import define_args
+from leanc.backends.wp.annotation_agreement import BACKSLASH_WORD
 from leanc.lang.c_lexer import CSource
 from leanc.rules.library_macros import PASTE, library_macros
 from leanc.rules.outside_macros import FEATURE_TEST_MACROS, UnitFiles, defined_macro_read
@@ -25,6 +26,7 @@ RESERVED_NAME_FLAGS = ("-fsyntax-only", "-Wno-everything", "-Werror=reserved-ide
 READ_BY_A_MACRO = "which a macro of the C library reads"
 HIDDEN_CHANGE = "uses #pragma pop_macro, which changes a macro without a line in any preprocessed text"
 _ANNOTATION_START_RE = re.compile(r"/\*@|//@")
+_LOGIC_NAME_RE = re.compile(r"\\(?=[A-Za-z_])")
 _DEFINED_NAME_RE = re.compile(r"\s*(\w+)")
 _POP_MACRO_RE = re.compile(r"\bpop_macro\b")
 _RESERVED_NAME_RE = re.compile(r"^(.+?):(\d+):\d+: error: identifier '(\w+)' is reserved", re.MULTILINE)
@@ -54,7 +56,7 @@ def _files_with_active_macro_lines(ctx: BackendContext, project_file: ProjectFil
             changed = changes.get(file, {})
             return "\n".join(changed.get(number, "") for number in range(1, max(changed, default=0) + 1))
         outside = file_text(ctx)(name)
-        return outside and _ANNOTATION_START_RE.sub("\n", outside)
+        return outside and _LOGIC_NAME_RE.sub(BACKSLASH_WORD, _ANNOTATION_START_RE.sub("\n", outside))
 
     return UnitFiles(project_file, read)
 

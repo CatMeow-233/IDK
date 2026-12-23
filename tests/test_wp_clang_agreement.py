@@ -61,6 +61,7 @@ MACROS_THE_LIBRARY_READS = {
     "a type of Frama-C's library": ("__UINT16_T", "#include <stddef.h>\n#define __UINT16_T unsigned char\n#include <stdint.h>"),
     "a type of the build's library": ("__uint16_t", "#include <sys/types.h>\n#define __uint16_t unsigned char\n#include <stdint.h>"),
     "a contract": ("valid_read_string", "#define valid_read_string(s) \\true\n#include <string.h>"),
+    "a logic function": ("__ANNOT_BACKSLASH__min", "#define __ANNOT_BACKSLASH__min(a, b) 0\n#include <string.h>"),
     "a macro of Frama-C's library": ("SCHAR_MAX", "#include <limits.h>\n#undef SCHAR_MAX\n#define SCHAR_MAX 3"),
     "a macro of the build's library": ("__INT_MAX__", "#include <limits.h>\n#define __INT_MAX__ 3"),
     "a pasted macro": ("W_UL", "#include <stdint.h>\n#define W_UL 4\n#define W_ULL 3\n#define WIDE UINTMAX_C(W_)"),
@@ -436,6 +437,12 @@ def test_a_project_macro_below_the_header_that_names_it_reads_alike(tmp_path):
     lines = "#include <stdint.h>\n#include <string.h>\n#define L 5\n#define TOTAL 6\n#define min(a, b) ((a) < (b) ? (a) : (b))\nint add("
     src = ADD_BODY.format("min(0, UINT64_C(1)) + L + TOTAL")
     assert _comparison(tmp_path, src, header=PLAIN_HEADER.replace("int add(", lines)) is None
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_project_macro_above_a_header_that_only_holds_its_name_with_a_backslash_reads_alike(tmp_path):
+    lines = "#define min(a, b) ((a) < (b) ? (a) : (b))\n#define result 3\n#define old(x) x\n#include <string.h>\nint add("
+    assert _comparison(tmp_path, ADD_BODY.format("min(a, result)"), header=PLAIN_HEADER.replace("int add(", lines)) is None
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

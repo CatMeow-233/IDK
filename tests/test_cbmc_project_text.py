@@ -175,6 +175,7 @@ HARMLESS_BRANCHES = {
     "assembly after a longer text": (
         FALLTHROUGH + '\nstatic inline void w_relax(void) { __asm__ volatile("pause" ::: "memory"); }', "(w_relax(), w_slot(count))"
     ),
+    "own min above a library header": ("#define min(a, b) ((a) < (b) ? (a) : (b))\n#include <string.h>\n" + FALLTHROUGH, "min(w_slot(count), 9)"),
     "static inline spelling": (
         _branch("__STDC_VERSION__ >= 201710L", "#define W_INLINE static inline", "#define W_INLINE static __inline__")
         + "\nW_INLINE size_t w_slot(void) { return 3; }",

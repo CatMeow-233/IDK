@@ -246,7 +246,7 @@ def _macro_problem(source: str, found: MacroRead, why: str) -> TextProblem:
     reason = (
         f"{found.reader}, which is outside the project and not compared, reads the macro {found.macro} that {location.short()} "
         f"defines or undefines (possibly in a branch neither tool enters), so clang -E and {CBMC_PREPROCESS} of {source} may "
-        f"hold different declarations ({why}); no verified verdict"
+        f"hold different declarations ({why}); define it below the #include; no verified verdict"
     )
     return TextProblem(source, reason, location)
 
