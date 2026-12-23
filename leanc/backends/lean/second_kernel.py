@@ -43,7 +43,7 @@ class SecondOpinion(NamedTuple):
             return f"NOT re-checked by a second kernel ({self.not_rechecked}), which does not block the pass"
         return (
             f"each proof and every declaration under it re-checked by {SECOND_KERNEL_NAME}, a second kernel that shares no "
-            "code with Lean's"
+            f"code with Lean's (it reads what Lean's own {EXPORTER_NAME} wrote)"
         )
 
 

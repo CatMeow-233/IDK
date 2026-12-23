@@ -9,6 +9,7 @@ from leanc.backends.wp import precondition_witness
 from leanc.backends.wp.assumptions import precondition_statement
 from leanc.backends.wp.verdict import first_stop
 from leanc.foundation.status import Outcome
+from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
 
@@ -83,6 +84,11 @@ NOT_WITNESSED = {
                      '{ fprintf(stderr, "\\nLEANC-PRECONDITION true include/f.h:5 n > 9\\n"); return a[0]; }', CALL_ON_THREE,
                      "test case one: a requires clause is false (include/f.h:5 n > 9)"),
 }
+EXAMPLE_WITNESSES = {
+    "wp_contract_violation": ["found", "absent"],
+    "wp_proof_repair": ["basic", "ties", "extremes"],
+    "wp_safe_array_get": ["normal"],
+}
 ENDINGS = {
     "fine": (CALL_ON_THREE, None),
     "no-call": ("return 0;", "no requires clause of f() was evaluated"),
@@ -130,6 +136,14 @@ def test_a_call_that_satisfies_every_requires_clause_is_a_witness(tmp_path, need
     assert [(case["case"], case["problem"]) for case in found["cases"]] == [(case, None) for case in cases]
     statement = precondition_statement("f", found)
     assert statement.startswith(f"precondition witnessed (evidence, not proof): the approved test cases {'; '.join(cases)} call f()")
+
+
+@pytest.mark.parametrize("name,cases", sorted(EXAMPLE_WITNESSES.items()))
+def test_the_shipped_wp_examples_have_a_witness(tmp_path, needs_framac, needs_bwrap, example_copy, name, cases):
+    root = example_copy(name)
+    found = witness(make_context(load_spec(root / "spec.yaml"), root, tmp_path / "run"))
+    assert found["problem"] is None and found["requires_clauses"] > 1, found
+    assert [case["case"] for case in found["cases"] if case["problem"] is None] == cases
 
 
 @pytest.mark.parametrize("name", sorted(NOT_WITNESSED))
