@@ -65,7 +65,6 @@ RESIDUAL_SIGN_READS = {
     "typeof an operand": "int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; }",
     "element of a partly filled array": "int f(enum u a) { int m[3] = {a - 1 < 0}; return m[0]; }",
     "size of a variable-length array": "int f(enum u a) { int v[a + 1L]; return sizeof v > 8; }",
-    "built-in function with an operand of its own type": "int f(enum u a) { int out; return __builtin_add_overflow(a, -1, &out); }",
     "type selection": "int f(enum u a) { return _Generic(a, unsigned: 1, int: 2); }",
     "function no other code calls": "static int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; }",
     "C99 inline function": "inline int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; } int g(enum u a) { return f(a); }",

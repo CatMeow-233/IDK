@@ -66,7 +66,9 @@ _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 
 
 class RefusedCode(ValueError):
-    pass
+    def __init__(self, why: str, offset: int | None = None) -> None:
+        super().__init__(why)
+        self.offset = offset
 
 
 @dataclass(frozen=True)

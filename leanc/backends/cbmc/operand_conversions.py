@@ -17,6 +17,8 @@ from leanc.rules.c_text import LITERAL_RE, without_directives
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
+from leanc.rules.overflow_builtins import may_check_an_overflow, refuse_inexact_overflow_checks
+from leanc.rules.preprocessor import Origin, origin_lines
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
@@ -44,8 +46,8 @@ AS_WRITTEN = "as written"
 CONVERTED = "converted"
 WITH_SIGNED_ENUMS = "with signed enums"
 NO_OPERAND_AGREEMENT = (
-    "CBMC gives enum operands and the values of bit-fields other types than clang, and it sets some unions and _Bool bit-fields otherwise; "
-    "Lean C could not show that CBMC computes with those of this unit as the build does"
+    "CBMC computes some operands, conversions, overflow checks and initialisers otherwise than clang; Lean C could not show that it "
+    "computes this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
@@ -69,10 +71,12 @@ class _Unit:
     directory: Path
     run: ClangRunner
 
-    def problem(self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE) -> ToolProblem:
-        place = f"{self.source} in {function}()" if function else self.source
+    def problem(
+        self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE, origin: Origin | None = None
+    ) -> ToolProblem:
+        location = Location(file=self.source, function=function or None) if origin is None else Location(file=origin.file, line=origin.line)
+        place = f"{self.source} in {function}()" if function else location.short()
         summary = f"{place}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
-        location = Location(file=self.source, function=function or None)
         return ToolProblem(outcome, summary, [Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)])
 
     def output(self, version: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
@@ -105,9 +109,10 @@ class _Unit:
         try:
             root = parsed_tree(tree)
             refuse_misread_initialisers(root, view)
+            refuse_inexact_overflow_checks(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
-        except RefusedCode as unreadable:
-            return self.problem(str(unreadable))
+        except RefusedCode as refused:
+            return self.problem(str(refused), origin=None if refused.offset is None else _origin_at(view, text, refused.offset))
         if not rewrite.operands and not rewrite.signed_types:
             return text
         code = self.output(AS_WRITTEN, view, CODE_FLAGS)
@@ -125,9 +130,13 @@ class _Unit:
         return rewrite.converted(text)
 
 
+def _origin_at(view: str, text: str, offset: int) -> Origin | None:
+    return origin_lines(text)[view.encode("utf-8").count(b"\n", 0, offset)]
+
+
 def may_compute_differently(text: str) -> bool:
     code = LITERAL_RE.sub("", without_directives(text))
-    return may_read_enums_differently(text) or may_hold_a_bit_field(code) or may_initialise_differently(code)
+    return may_read_enums_differently(text) or may_hold_a_bit_field(code) or may_initialise_differently(code) or may_check_an_overflow(code)
 
 
 def operands_converted(
