@@ -48,13 +48,15 @@ CONTRACT = {
 RETURN_ONLY = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
 HARNESS_ASSERTION = "assert(0 <= c && c <= n);"
 NEVER_IN_CBMC = "mode - 2 >= 0"
+MARK = "struct tally_mark { _Bool seen : 1; };"
+NEVER_IN_C_BUT_IN_CBMC = "!((struct tally_mark){4}).seen"
 NEVER_IN_C = "mode + 1 < 1"
 
 
-def _context(tmp_path: Path, condition: str, harness: str = RETURN_ONLY) -> BackendContext:
+def _context(tmp_path: Path, condition: str, harness: str = RETURN_ONLY, declarations: str = "") -> BackendContext:
     tmp_path.mkdir(exist_ok=True)
     source = tmp_path / "tally.c"
-    source.write_text(SOURCE.replace("@CONDITION@", condition), encoding="utf-8")
+    source.write_text(SOURCE.replace("@CONDITION@", condition).replace(f"{MODES}\n", f"{MODES} {declarations}\n"), encoding="utf-8")
     return tally_context(
         tmp_path, data=tally_spec_data(BELOW), source=source, contracts=json.dumps({"loops": [CONTRACT]}), extra={INDUCTIVE_HARNESS: harness}
     )
@@ -74,6 +76,12 @@ def test_enum_operands_of_the_editable_code_are_computed_as_in_the_build(tmp_pat
     assert honest.outcome is Outcome.PASS, honest.summary
     wrong = _gate(_context(tmp_path / "wrong", NEVER_IN_CBMC))
     assert wrong.outcome is Outcome.INCONCLUSIVE and codes(wrong) == [Reason.PROPERTY_UNPROVED], wrong.summary
+
+
+def test_a_bool_bit_field_of_the_editable_code_is_initialised_as_in_the_build(tmp_path):
+    ctx = _context(tmp_path, NEVER_IN_C_BUT_IN_CBMC, declarations=MARK)
+    result = _gate(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
 
 
 def test_enum_operands_of_the_harness_are_computed_as_in_the_build(tmp_path):
