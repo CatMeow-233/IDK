@@ -15,8 +15,6 @@ LOOP_HEAD_STEP = "loop-head"
 LOCATION_STEP = "location-only"
 UNKNOWN_VALUE = '"unknown"'
 
-_Writes = list[tuple[str, str]]
-
 
 def _place(owner: dict) -> tuple:
     location = as_dict(owner.get("sourceLocation"))
@@ -46,17 +44,9 @@ def _iteration_bounds(steps: list[dict], loop: tuple) -> list[int]:
     return [*heads, len(steps)] if heads else marks[LOCATION_STEP]
 
 
-def _writes(steps: list[dict], editable: Collection[str]) -> _Writes | None:
-    writes = []
-    for step in steps:
-        location = location_from_cbmc(step.get("sourceLocation"))
-        outside = location is not None and location.file not in editable
-        value = json.dumps(step.get("value"), sort_keys=True)
-        if outside or UNKNOWN_VALUE in value:
-            return None
-        if step.get("stepType") == "assignment":
-            writes.append((str(step.get("lhs")), value))
-    return writes
+def _is_known_and_editable(step: dict, editable: Collection[str]) -> bool:
+    location = location_from_cbmc(step.get("sourceLocation"))
+    return (location is None or location.file in editable) and UNKNOWN_VALUE not in json.dumps(step.get("value"))
 
 
 def repeated_iterations(unwinding_result: Any, editable: Collection[str]) -> int:
@@ -64,11 +54,10 @@ def repeated_iterations(unwinding_result: Any, editable: Collection[str]) -> int
     trace = steps_of(result.get("trace"))
     steps = trace[: failure_index(trace, result.get("property"))]
     bounds = _iteration_bounds(steps, _place(result))
-    last_first = reversed(list(pairwise(bounds)))
-    iterations = (_writes(steps[start:end], editable) for start, end in last_first)
+    iterations = [steps[start:end] for start, end in pairwise(bounds)]
     repeated = 0
-    for iteration, before_it in pairwise(iterations):
-        if iteration is None or iteration != before_it:
+    for iteration, before_it in pairwise(reversed(iterations)):
+        if iteration != before_it or not all(_is_known_and_editable(step, editable) for step in iteration):
             break
         repeated += 1
     return repeated
