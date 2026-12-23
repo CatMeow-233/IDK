@@ -250,7 +250,7 @@ static void take_changed_bytes(const struct input *input, unsigned char *target,
     size_t period = input->header.size;
     size_t end = size < MAX_CHANGED_BYTES ? size : MAX_CHANGED_BYTES;
     size_t width;
-    if (input->header.kind != INPUT_BYTES || period == 0) {
+    if (period == 0) {
         memset(target, 0, end);
         return;
     }
