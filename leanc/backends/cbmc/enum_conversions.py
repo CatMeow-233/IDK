@@ -39,9 +39,11 @@ UNIT_FILE = "unit.c"
 AS_WRITTEN = "as written"
 CONVERTED = "converted"
 WITH_SIGNED_ENUMS = "with signed enums"
+ENUM_WORD = "enum"
 NO_ENUM_AGREEMENT = (
-    "CBMC computes with an enum operand as int, clang and gcc as unsigned int when no enumerator is negative, and Lean C "
-    "could not show that CBMC computes with the enum types and enumerators of this unit as the build does"
+    "CBMC computes with an enum operand as int, clang and gcc as unsigned int when no enumerator is negative, and CBMC stores the "
+    "lowest bit of a value where C stores its truth in a _Bool bit-field; Lean C could not show that CBMC computes with the enum "
+    "types, enumerators and _Bool bit-fields of this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
@@ -124,7 +126,7 @@ def enum_operands_converted(
 ) -> str | ToolProblem:
     unit = _Unit(ctx, limits, source, directory, run)
     requested = [SHORT_ENUM_FLAGS[entry] for entry in ctx.spec.compile.flags if entry in SHORT_ENUM_FLAGS]
-    if requested and requested[-1]:
+    if requested and requested[-1] and ENUM_WORD in text:
         return unit.problem(SHORT_ENUMS_PROBLEM)
     directory.mkdir(parents=True, exist_ok=True)
     return unit.converted(text)

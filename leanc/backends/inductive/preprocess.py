@@ -11,7 +11,7 @@ from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit
 from leanc.backends.inductive.problems import BuildProblem, tool_error
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.lang.c_lexer import CSource
-from leanc.rules.enum_operands import may_read_enums_differently
+from leanc.rules.enum_operands import needs_conversion
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 from leanc.toolchain.cprover import CproverTool
@@ -85,7 +85,7 @@ def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildPr
 
 
 def converted_text(ctx: BackendContext, source: str, text: str) -> str | BuildProblem:
-    if not may_read_enums_differently(text):
+    if not needs_conversion(text):
         return text
     converted = converted_unit_path(ctx, source)
     if converted is None or not converted.is_file():

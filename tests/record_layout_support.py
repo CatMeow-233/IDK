@@ -297,7 +297,7 @@ def without_the_layout_step(monkeypatch) -> None:
 
 
 def without_the_enum_conversions(monkeypatch) -> None:
-    monkeypatch.setattr(program_inputs_module, "may_read_enums_differently", lambda _: False)
+    monkeypatch.setattr(program_inputs_module, "needs_conversion", lambda _: False)
 
 
 def without_the_word_rule(monkeypatch) -> None:

@@ -9,7 +9,7 @@ from itertools import accumulate, zip_longest
 from typing import Any
 
 __all__ = [
-    "FILE_SCOPE", "EnumOperandError", "EnumRewrite", "clang_view", "differing_function", "enum_rewrite", "may_read_enums_differently",
+    "FILE_SCOPE", "EnumOperandError", "EnumRewrite", "clang_view", "differing_function", "enum_rewrite", "needs_conversion",
 ]
 
 ENUM_DECL = "EnumDecl"
@@ -20,7 +20,11 @@ FIELD_DECL = "FieldDecl"
 REFERENCE = "DeclRefExpr"
 STRING = "StringLiteral"
 ATTRIBUTE_SUFFIX = "Attr"
-CASTS = frozenset({"ImplicitCastExpr", "CStyleCastExpr"})
+INITIALISER_LIST = "InitListExpr"
+IMPLICIT_CAST = "ImplicitCastExpr"
+INTEGER_LITERAL = "IntegerLiteral"
+TO_BOOLEAN = "ToBoolean"
+CASTS = frozenset({IMPLICIT_CAST, "CStyleCastExpr"})
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 SUBSCRIPT = "ArraySubscriptExpr"
 PARENTHESES = "ParenExpr"
@@ -28,6 +32,9 @@ SAME_OBJECT_KINDS = CASTS | {PARENTHESES, COMPOUND_ASSIGNMENT}
 ASSIGN = "="
 COMMA = ","
 SHIFT_ASSIGNMENTS = frozenset({"<<=", ">>="})
+TRUTH_OPERATORS = frozenset({"==", "!=", "<", ">", "<=", ">=", "&&", "||", "!"})
+KEEPS_ZERO_OR_ONE = frozenset({"&=", "/=", "%=", ">>="})
+KEEPS_ZERO_OR_ONE_WITH_A_TRUTH_VALUE = KEEPS_ZERO_OR_ONE | {"|=", "^=", "*=", "-="}
 VOLATILE = "volatile"
 INT_BITS = 32
 NOT_A_BIT_FIELD = 1 << INT_BITS
@@ -50,6 +57,10 @@ _LINE_MARKER_RE = re.compile(r"^[ \t]*#[ \t]*\d+[ \t]+\"[^\n]*$", re.MULTILINE)
 _ATOMIC_RE = re.compile(r"\b_Atomic\b(?P<specifier>(?=\s*\())?")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 _TAGGED_RE = re.compile(r"enum (?:\w+::)*(\w+)")
+_BOOL_RE = re.compile(r"\b_Bool\b")
+_BIT_FIELD_RE = re.compile(
+    r"[;{}]\s*+(?!case\b|default\b)(?:[^;{}?():]|\((?:[^()]|\([^()]*\))*+\))*+:\s*[\w(]"
+)
 _UNNAMED_RE = re.compile(r"enum .*\(unnamed .*?(:\d+:\d+)\)")
 
 
@@ -74,7 +85,7 @@ INTEGERS = {
         _Integer("unsigned int", 32, False), *(_Integer(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
     )
 }
-INT, UNSIGNED_INT = INTEGERS["int"], INTEGERS["unsigned int"]
+INT, UNSIGNED_INT, BOOL = INTEGERS["int"], INTEGERS["unsigned int"], INTEGERS["_Bool"]
 
 
 @dataclass(frozen=True)
@@ -147,8 +158,10 @@ def _type_uses(text: str) -> str:
     return _CONSTANTS_ONLY_RE.sub(_blanked, _LINE_MARKER_RE.sub(_blanked, text))
 
 
-def may_read_enums_differently(text: str) -> bool:
+def needs_conversion(text: str) -> bool:
     unmarked = _LINE_MARKER_RE.sub(_blanked, text)
+    if _BOOL_RE.search(unmarked) is not None and _BIT_FIELD_RE.search(unmarked) is not None:
+        return True
     return _WORD_RE.search(_CONSTANTS_ONLY_RE.sub(_blanked_if_every_constant_is_int, unmarked)) is not None
 
 
@@ -207,6 +220,13 @@ def _constant_of(node: dict) -> int | None:
     if expression["kind"] != CONSTANT_EXPR or "value" not in expression:
         raise EnumOperandError(f"clang gave no value for {node.get('name')}")
     return int(expression["value"])
+
+
+def _is_truth_value(node: dict) -> bool:
+    while node["kind"] in (IMPLICIT_CAST, PARENTHESES) and _spelled(node.get("type")) != BOOL.name:
+        node = _children(node)[0]
+    is_literal = node["kind"] == INTEGER_LITERAL and node.get("value") in ("0", "1")
+    return is_literal or _spelled(node.get("type")) == BOOL.name or node.get("opcode") in TRUTH_OPERATORS
 
 
 def _fits_int(value: int) -> bool:
@@ -340,6 +360,8 @@ class _Operands:
                 self.assigned(node, *children)
             elif kind == SUBSCRIPT:
                 self.indexed(children)
+            elif kind == INITIALISER_LIST:
+                self.initialised(children)
 
     def constant_or_text(self, node: dict) -> None:
         if node["kind"] == REFERENCE:
@@ -374,8 +396,20 @@ class _Operands:
             if kind is not None and kind.enum:
                 self.cast(operand, kind)
 
+    def initialised(self, elements: list[dict]) -> None:
+        for element in elements:
+            if element["kind"] == IMPLICIT_CAST and element.get("castKind", "").endswith(TO_BOOLEAN):
+                self.cast(_children(element)[0], BOOL)
+
     def assigned(self, node: dict, target: dict, amount: dict) -> None:
         kind, computed = self.enums.of(target), self.enums.integer(_spelled(node.get("computeLHSType")))
+        if kind == BOOL and self.bit_width(target) != NOT_A_BIT_FIELD:
+            harmless = KEEPS_ZERO_OR_ONE_WITH_A_TRUTH_VALUE if _is_truth_value(amount) else KEEPS_ZERO_OR_ONE
+            if computed is None or node.get("opcode") not in harmless:
+                raise EnumOperandError(
+                    f"CBMC keeps only the lowest bit of the value that `{node.get('opcode')}` stores in the _Bool bit-field "
+                    f"{target.get('name', '')}; write `x = x | y` instead of `x |= y`"
+                )
         if kind is None or not kind.enum or (kind.bits == INT_BITS and computed == INT):
             return
         if kind.bits == INT_BITS and computed == UNSIGNED_INT and node.get("opcode") not in SHIFT_ASSIGNMENTS:

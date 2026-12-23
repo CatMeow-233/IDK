@@ -32,7 +32,7 @@ from leanc.backends.cbmc.enum_conversions import (
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import EnumRewrite, may_read_enums_differently
+from leanc.rules.enum_operands import EnumRewrite, needs_conversion
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
 
@@ -126,19 +126,19 @@ def test_the_optional_checks_fail_for_an_enum_operand_as_for_its_integer_type(tm
 
 @pytest.mark.parametrize("text", NO_ENUM_TYPE.values(), ids=NO_ENUM_TYPE.keys())
 def test_a_text_whose_enums_both_tools_read_alike_is_recognised(text):
-    assert not may_read_enums_differently(text)
+    assert not needs_conversion(text)
 
 
 @pytest.mark.parametrize("text", READ_DIFFERENTLY.values(), ids=READ_DIFFERENTLY.keys())
 def test_a_text_cbmc_may_read_differently_is_recognised(text):
-    assert may_read_enums_differently(text)
+    assert needs_conversion(text)
 
 
 def test_an_enumerator_of_many_numbers_is_read_in_bounded_time():
     numbers = " | ".join(["0x0000001"] * NUMBERS_IN_ONE_ENUMERATOR)
     started = time.process_time()
-    assert may_read_enums_differently(f"enum {{ BASE = 1, ALL = {numbers} | BASE }};")
-    assert not may_read_enums_differently(f"enum {{ BASE = 1, ALL = {numbers} }};")
+    assert needs_conversion(f"enum {{ BASE = 1, ALL = {numbers} | BASE }};")
+    assert not needs_conversion(f"enum {{ BASE = 1, ALL = {numbers} }};")
     assert time.process_time() - started < SECONDS_FOR_ONE_ENUMERATOR
 
 
