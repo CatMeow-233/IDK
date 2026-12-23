@@ -7,6 +7,7 @@ from sanitizer_support import DRIVER, GOOD_SRC, make_project, make_spec
 
 from leanc.backends.native_definitions import DriverSymbols, SymbolPlace
 from leanc.backends.sanitizer import link_evidence, run_sanitizer_tests
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.sanitizer.driver_program import DRIVER_BINDINGS_RULE_ID
 from leanc.backends.sanitizer.link_evidence import CHOSEN_BY_THE_LINKER, driver_bindings, linker_script, parse_link_map
 from leanc.foundation.status import Outcome
@@ -197,6 +198,7 @@ def test_a_failing_test_wins_over_a_linker_script(needs_clang, needs_bwrap, tmp_
     assert result.outcome is Outcome.FAIL and SCRIPT_REFUSED not in result.summary, result.summary
     (found,) = [item for item in result.diagnostics if item.rule_id == DRIVER_BINDINGS_RULE_ID]
     assert SCRIPT_REFUSED in found.message and found.location.file == "tests/driver.c"
+    assert result.details[APPROVED_FILE_PROBLEMS] == [found.message]
 
 
 def test_a_linker_that_clang_does_not_find_stays_a_build_failure(needs_clang, needs_bwrap, tmp_path):

@@ -254,7 +254,7 @@ int main(void) {
   或明確比較其值：`LEANC_ASSUME((x = nondet_int()) > 0)`、`assert((p = next(it)) != NULL)`、`flag = (n = 0) != 0`。不可編輯的標頭檔中的程式碼也適用。
   不偵測：自帶括號的 `assert((rc = E))`、給引數加括號或取反的檢查巨集（`assert((c) && "msg")`、`if (!(c))`）、指定外面的型別轉換或逗號運算子、`assert(rc |= 1)`、
   位於條件更內層的指定、`++` 與 `--`、參數不是 `_Bool` 的 helper 函式（`void check(int ok)`）、會寫入的 helper 函式、
-  `__builtin_choose_expr` 之內對列舉物件的指定、`assert`、`if`、`while` 或 `for` 中對 `_Atomic` 物件的指定、
+  `__builtin_choose_expr` 之內對列舉物件或位元欄位的指定、`assert`、`if`、`while` 或 `for` 中對 `_Atomic` 物件的指定、
   名稱帶括號的內建函式（`(__VERIFIER_assume)(n = 4)`；此時報告會寫明假設未列出）。
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。實作通過之後，`leanc spec strength <spec>` 會列出測試與 harness 仍放行的小改動（見 trust-model.md）。
 * `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義；通過時報告會列出沒有任何執行到達的函式與行，可協助發現。

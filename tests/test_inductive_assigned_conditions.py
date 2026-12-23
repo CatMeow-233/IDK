@@ -20,6 +20,7 @@ INDUCTIVE_CHECK = "assert(0 <= c && c <= n)"
         (INDUCTIVE_CHECK, '__CPROVER_assert(c = 1, "count")', 17),
         (INDUCTIVE_CHECK, '__CPROVER_precondition(c = 1, "count")', 17),
         (INDUCTIVE_CHECK, '__CPROVER_postcondition(c = 1, "count")', 17),
+        (INDUCTIVE_CHECK, "__CPROVER_cover(c = 1)", 17),
     ],
 )
 def test_an_assigning_condition_of_the_inductive_harness_is_an_error_before_compiling(tmp_path, old, new, line):

@@ -8,6 +8,7 @@ from leanc.rules.include_trace import enters_alias, include_trace
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
+    "APPROVED_FILE_PROBLEMS",
     "CHANGED_WITHOUT_EDITABLE_FILES",
     "EDITABLE_DEPENDENCE_RULE_ID",
     "dependence_diagnostic",
@@ -16,6 +17,7 @@ __all__ = [
     "unapproved_entry",
 ]
 
+APPROVED_FILE_PROBLEMS = "approved_file_problems"
 EDITABLE_DEPENDENCE_RULE_ID = "editable-dependence"
 ERROR_MARK = "error:"
 MAX_ERROR_CHARS = 200
