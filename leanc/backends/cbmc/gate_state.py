@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
@@ -29,18 +30,20 @@ from leanc.backends.cbmc.library_models import called_library_functions, library
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
 from leanc.backends.cbmc.symbol_table import SymbolTable
-from leanc.backends.cbmc.text_agreement import TextProblem
+from leanc.backends.cbmc.text_agreement import TextProblem, snapshot_file
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.harness_assumptions import assume_sites, assumption_texts
+from leanc.rules.preprocessor import flagged_linemarker
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import unmeasured_bounded_release
 
 MAX_RECORDED_WARNINGS = 50
 UNMEASURED_RELEASE_RULE_ID = "unmeasured-cbmc-release"
+HARNESS_PROBLEMS = "harness_problems"
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "front_end_words": [],
         "project_text": {"agreement": {}, "problems": []},
         "library_models": {"own": [], "refused": []},
+        HARNESS_PROBLEMS: [],
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
@@ -175,6 +179,7 @@ class CbmcGate:
                 self.gap_reasons.append(compared.reason)
                 self.diagnostics.append(compared.diagnostic())
                 self.details["project_text"]["problems"].append(compared.detail())
+                self.record_unit_problem(source, compared.reason)
             else:
                 self.details["project_text"]["agreement"][source] = compared.value
 
@@ -202,6 +207,17 @@ class CbmcGate:
         self.diagnostics.extend(problem.diagnostics)
         self.details[kind.detail_key] = problem.summary
         self.note(f"{kind.consequence}: {problem.summary}")
+        self.record_unit_problem(problem.unit, problem.summary)
+
+    def record_unit_problem(self, unit: str | None, reason: str) -> None:
+        if unit == self.ctx.spec.verification.harness and not self.harness_enters_editable_files():
+            self.details[HARNESS_PROBLEMS].append(reason)
+
+    def harness_enters_editable_files(self) -> bool:
+        project_file = snapshot_file(self.ctx)
+        lines = Path(self.inputs.as_preprocessed[-1]).read_text(encoding="utf-8").split("\n")
+        entered = {project_file(marker.file) for line in lines if (marker := flagged_linemarker(line)) is not None}
+        return not entered.isdisjoint(self.ctx.spec.editable_paths())
 
     def execute(self, mode: Mode) -> CbmcRun:
         if self.inputs is None:

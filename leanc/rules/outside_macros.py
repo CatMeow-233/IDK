@@ -25,6 +25,10 @@ TRIGRAPH_BACKSLASH = "??/"
 BACKSLASH = "\\"
 _MACRO_CHANGE_RE = re.compile(r"(?:#|%:)(?:\s|/\*.*?\*/)*+(?:define|undef)(?:\s|/\*.*?\*/)++([A-Za-z_]\w*)", re.ASCII | re.DOTALL)
 _RAW_STRING_RE = re.compile(r"\b(?:u8|[LuU])?R\"")
+_COMMENT_START_RE = re.compile(r"/[/*]")
+_QUOTE_OR_COMMENT_START_RE = re.compile(r"[\"']|/[/*]")
+ESCAPED_QUOTE = '\\"'
+HEADER_NAME_END = ">"
 
 
 class MacroRead(NamedTuple):
@@ -44,9 +48,25 @@ class _OutsideText(NamedTuple):
     named_by_macros: set[str]
 
 
+def _reads_otherwise_as_a_header_name(line: str, without_comments: str) -> bool:
+    if _COMMENT_START_RE.search(line) is None:
+        return False
+    if ESCAPED_QUOTE in without_comments:
+        return True
+    start = 0
+    while (end := line.find(HEADER_NAME_END, start)) >= 0:
+        opened = without_comments.find("<", start, end)
+        if opened >= 0 and _QUOTE_OR_COMMENT_START_RE.search(line, opened, end):
+            return True
+        start = end + 1
+    return False
+
+
 def _without_certain_comments(view: CSource) -> str:
-    lines = view.nocomment.split("\n")
-    uncertain = any(_RAW_STRING_RE.search(line) or has_uncertain_literal_ends(line) for line in lines)
+    uncertain = any(
+        _RAW_STRING_RE.search(kept) or has_uncertain_literal_ends(kept) or _reads_otherwise_as_a_header_name(line, kept)
+        for line, kept in zip(view.text.split("\n"), view.nocomment_in_every_branch.split("\n"), strict=True)
+    )
     return view.text if uncertain else view.nocomment
 
 

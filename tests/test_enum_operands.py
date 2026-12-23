@@ -57,6 +57,7 @@ FORMS = [
     Form("({ __typeof__(a) k = a & 3; const int *c = table + 4; c -= k; c += k; *(c - k); })", False),
     Form("({ __typeof__(a) k = a & 1; const int (*c)[2] = pairs; c += k; (*c)[1] + (*(pairs + k))[0]; })", False),
     Form("({ const int *c = table; c += (a & 1) + 1; *c; })", False), Form("(a |= 4, a == 4)", False),
+    Form("({ long l[3] = {a}; l[0]; })"), Form("({ struct { long l[2]; } l = {{[1] = a}}; l.l[1]; })"),
     Form("s < 0", False), Form("s - 1L", False), Form("s / 2", False), Form("(s >>= 1, s)", False), Form("H0 - 1 < 0", False),
 ]
 RESIDUAL_SIGN_READS = {

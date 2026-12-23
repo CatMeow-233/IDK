@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from itertools import accumulate, zip_longest
 from typing import Any
 
+from leanc.rules.c_text import LITERAL_RE, has_uncertain_literal_ends, without_directives
+
 __all__ = [
     "FILE_SCOPE", "EnumOperandError", "EnumRewrite", "clang_view", "differing_function", "enum_rewrite", "needs_conversion",
 ]
@@ -28,6 +30,8 @@ CASTS = frozenset({IMPLICIT_CAST, "CStyleCastExpr"})
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 SUBSCRIPT = "ArraySubscriptExpr"
 PARENTHESES = "ParenExpr"
+MEMBER = "MemberExpr"
+DEREFERENCE = "*"
 SAME_OBJECT_KINDS = CASTS | {PARENTHESES, COMPOUND_ASSIGNMENT}
 ASSIGN = "="
 COMMA = ","
@@ -42,6 +46,7 @@ SIGNED_NAMES = {8: "signed char", 16: "short", INT_BITS: "int"}
 UNSIGNED_NAMES = {8: "unsigned char", 16: "unsigned short", INT_BITS: "unsigned int"}
 SIGNED_ENUMERATOR = "leanc_signed_enum"
 PLAIN_TYPE_SPECIFIER = "typeof "
+RAW_STRING_START = 'R"'
 SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
 FILE_SCOPE = ""
 
@@ -57,10 +62,12 @@ _LINE_MARKER_RE = re.compile(r"^[ \t]*#[ \t]*\d+[ \t]+\"[^\n]*$", re.MULTILINE)
 _ATOMIC_RE = re.compile(r"\b_Atomic\b(?P<specifier>(?=\s*\())?")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 _TAGGED_RE = re.compile(r"enum (?:\w+::)*(\w+)")
-_BOOL_RE = re.compile(r"\b_Bool\b")
-_BOOL_TYPEDEF_RE = re.compile(r"\btypedef\b[^;]*\b_Bool\b")
 _MAY_NAME_BOOL_RE = re.compile(r"\b(?:_Bool|typeof|__typeof|__typeof__)\b")
-_STATEMENT_WITH_A_COLON_RE = re.compile(r"[;{}]\s*+(?!case\b|default\b)[^;{}:]*+:[^;{}]*+")
+_COLON_OF_ANOTHER_KIND_RE = re.compile(
+    r"\?|(?<![\w$])(?:case|default)(?![\w$\\])"
+    r"|[;{}]\s*+(?:(?:const|volatile|signed|unsigned|char|short|int|long)\s++)*+(?:[A-Za-z_]\w*+\s*+)?+:"
+)
+_CODE_IN_AN_ARRAY_SIZE_RE = re.compile(r"\[[^\[\]]*[()]\{")
 _UNNAMED_RE = re.compile(r"enum .*\(unnamed .*?(:\d+:\d+)\)")
 
 
@@ -159,16 +166,19 @@ def _type_uses(text: str) -> str:
 
 
 def _may_hold_a_bool_bit_field(text: str) -> bool:
-    if _BOOL_RE.search(text) is None:
+    if _MAY_NAME_BOOL_RE.search(text) is None:
         return False
-    has_another_name = _BOOL_TYPEDEF_RE.search(text) is not None
-    return any(has_another_name or _MAY_NAME_BOOL_RE.search(found.group()) for found in _STATEMENT_WITH_A_COLON_RE.finditer(text))
+    code = without_directives(text)
+    if RAW_STRING_START in code or has_uncertain_literal_ends(code):
+        return True
+    code = LITERAL_RE.sub(" ", code)
+    return code.count(":") > len(_COLON_OF_ANOTHER_KIND_RE.findall(code))
 
 
 def needs_conversion(text: str) -> bool:
-    unmarked = _LINE_MARKER_RE.sub(_blanked, text)
-    if _may_hold_a_bool_bit_field(unmarked):
+    if _may_hold_a_bool_bit_field(text):
         return True
+    unmarked = _LINE_MARKER_RE.sub(_blanked, text)
     return _WORD_RE.search(_CONSTANTS_ONLY_RE.sub(_blanked_if_every_constant_is_int, unmarked)) is not None
 
 
@@ -187,7 +197,8 @@ def differing_function(left: str, right: str, *, whatever_the_sign: bool = False
 
 
 def _children(node: dict) -> list[dict]:
-    return [child for child in node.get("inner") or [] if isinstance(child, dict) and child.get("kind")]
+    listed = (value for value in node.values() if isinstance(value, list))
+    return [child for children in listed for child in children if isinstance(child, dict) and child.get("kind")]
 
 
 def _nodes(root: dict) -> Iterator[dict]:
@@ -287,8 +298,8 @@ class _Enums:
                 kind = enums.define(node, uses)
                 if kind is not None:
                     by_id[node["id"]] = kind
-            elif node.get("kind") == FIELD_DECL and node.get("isBitfield"):
-                enums.bit_widths[node["id"]] = _constant_of(node) or 0
+            elif node.get("kind") == FIELD_DECL:
+                enums.bit_widths[node["id"]] = (_constant_of(node) or 0) if node.get("isBitfield") else NOT_A_BIT_FIELD
             elif node.get("kind") == TYPEDEF_DECL:
                 owned = {(part.get("ownedTagDecl") or {}).get("id") for part in _nodes(node)}
                 for identity in owned & by_id.keys():
@@ -357,6 +368,8 @@ class _Operands:
     def read(self, root: dict) -> None:
         for node in _nodes(root):
             kind, children = node["kind"], _children(node)
+            if _CODE_IN_AN_ARRAY_SIZE_RE.search(_spelled(node.get("type"))):
+                raise EnumOperandError("an array size holds a compound literal or a statement expression, which clang's syntax tree does not show")
             if kind == FIELD_DECL and node.get("isBitfield"):
                 self.bit_field(node)
             elif kind in (REFERENCE, STRING) and self.enums.retyped:
@@ -410,12 +423,12 @@ class _Operands:
 
     def assigned(self, node: dict, target: dict, amount: dict) -> None:
         kind, computed = self.enums.of(target), self.enums.integer(_spelled(node.get("computeLHSType")))
-        if kind == BOOL and self.bit_width(target) != NOT_A_BIT_FIELD:
+        if kind == BOOL and not self.is_no_bit_field(target):
             harmless = KEEPS_ZERO_OR_ONE_WITH_A_TRUTH_VALUE if _is_truth_value(amount) else KEEPS_ZERO_OR_ONE
             if computed is None or node.get("opcode") not in harmless:
                 raise EnumOperandError(
-                    f"CBMC keeps only the lowest bit of the value that `{node.get('opcode')}` stores in the _Bool bit-field "
-                    f"{target.get('name', '')}; write `x = x | y` instead of `x |= y`"
+                    f"CBMC keeps only the lowest bit of the value that `{node.get('opcode')}` stores in a _Bool bit-field, which "
+                    f"{target.get('name') or 'its left operand'} is or may be; write `x = x | y` instead of `x |= y`"
                 )
         if kind is None or not kind.enum or (kind.bits == INT_BITS and computed == INT):
             return
@@ -424,6 +437,13 @@ class _Operands:
         elif computed is None or self.bit_width(target) >= INT_BITS:
             volatile = f"{VOLATILE} " if VOLATILE in target["type"]["qualType"].split() else ""
             self.wrap(target, f"(*({volatile}{kind.name} *)&(", "))")
+
+    def is_no_bit_field(self, target: dict) -> bool:
+        while target["kind"] == PARENTHESES:
+            target = _children(target)[0]
+        if target["kind"] == MEMBER:
+            return self.enums.bit_widths.get(target.get("referencedMemberDecl")) == NOT_A_BIT_FIELD
+        return target["kind"] in (REFERENCE, SUBSCRIPT) or target.get("opcode") == DEREFERENCE
 
     def bit_width(self, operand: dict) -> int:
         while operand["kind"] in SAME_OBJECT_KINDS or operand.get("opcode") in (ASSIGN, COMMA):

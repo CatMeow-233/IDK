@@ -4,11 +4,8 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
-from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
-from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID
 from leanc.backends.cbmc.findings import unapplied_flags_reasons
-from leanc.backends.cbmc.front_end_words import FRONT_END_WORD_RULE_ID
-from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID
+from leanc.backends.cbmc.gate_state import HARNESS_PROBLEMS
 from leanc.foundation.models import Diagnostic, FailureReport, RepairRound, VerificationResult
 from leanc.foundation.status import Outcome, Status, is_success
 from leanc.llm.base import AttemptFeedback
@@ -21,7 +18,7 @@ from leanc.pipeline.repair_progress import (
     judged_stages,
     stage_regressions,
 )
-from leanc.specs.model import INDUCTIVE_GATE, Spec
+from leanc.specs.model import INDUCTIVE_GATE
 
 MAX_PROOF_FEEDBACK_ITEMS = 3
 MAX_PROOF_FEEDBACK_ITEM_CHARS = 280
@@ -32,7 +29,6 @@ MAX_NOTED_ITEMS = 8
 MAX_LISTED_ITEM_CHARS = 120
 MAX_ROOT_CAUSE_CHARS = 400
 CBMC_GATE = "cbmc"
-OTHER_PROGRAM_RULES = frozenset({FRONT_END_WORD_RULE_ID, PROJECT_TEXT_RULE_ID, ENUM_RULE_ID, CONSTANT_RULE_ID})
 SPEC_REMEDY = "no candidate can be verified while this holds; compile.flags and approved files change only in a new, approved spec version"
 LEAN_TOOL = "lean"
 SAME_REASON = "the same reason holds for:"
@@ -110,14 +106,8 @@ def flag_refusals(vr: VerificationResult) -> list[str]:
     return [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
 
 
-def refusals_in_approved_files(vr: VerificationResult, spec: Spec) -> list[str]:
-    found = [
-        (d.location.short(), d.message)
-        for stage in vr.stages
-        for d in stage.diagnostics
-        if d.rule_id in OTHER_PROGRAM_RULES and d.location is not None and d.location.file not in spec.editable_paths()
-    ]
-    return [message if place in message else f"{place}: {message}" for place, message in found]
+def harness_problems(vr: VerificationResult) -> list[str]:
+    return [reason for stage in vr.stages for reason in stage.details.get(HARNESS_PROBLEMS, [])]
 
 
 def proof_feedback(vr: VerificationResult) -> str:
