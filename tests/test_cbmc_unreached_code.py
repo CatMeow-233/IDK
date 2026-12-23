@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cbmc_replay_support import FRONTEND_PASSTHROUGH, VACUITY_RUN_TEST, fixture_messages, write_executable
@@ -11,6 +13,7 @@ from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import MAX_LISTED_PLACES, UNREACHED_CODE_LABEL, UNREACHED_HARNESS_CODE, scope_assumptions
 from leanc.backends.cbmc.coverage import SATISFIED_GOAL, unreached_code
+from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 
@@ -116,8 +119,8 @@ def test_a_pass_that_reaches_every_line_says_none_found(tmp_path, needs_cbmc):
     assert f"{UNREACHED_CODE_LABEL} harness/h.c: none found (" in _statement(result)
 
 
-def _with_coverage_action(tmp_path: Path, action: str) -> StageResult:
-    ctx = _context(tmp_path)
+def _with_coverage_action(tmp_path: Path, action: str, **verification) -> StageResult:
+    ctx = _context(tmp_path, **verification)
     fake = tmp_path / "fake"
     fake.mkdir()
     for mode in ("verify", "vacuity"):
@@ -141,7 +144,7 @@ def _goal(function: str, line: int, status: str, file: str = SOURCE) -> dict:
 @pytest.mark.parametrize(
     "action,reason",
     [
-        (SLOW_RUN, "timed out after "),
+        (SLOW_RUN, "stopped after 1 s, the limit of this extra run"),
         (CRASHING_RUN, "killed by SIGSEGV"),
         (_echo([{"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}, SOLVER_ERROR]), "reported errors: SAT checker ran out of memory"),
         (_echo([{"goals": []}]), "reported no location of the editable sources"),
@@ -153,6 +156,23 @@ def test_a_coverage_run_without_an_answer_is_not_determined_and_keeps_the_pass(t
     assert result.outcome is Outcome.PASS, result.summary
     assert reason in result.details["unreached_code"]["not_determined"]
     assert f"{UNREACHED_CODE_LABEL} harness/h.c: not determined (" in _statement(result)
+
+
+@pytest.mark.parametrize(
+    "coverage, verify_took_s, allowed_s",
+    [(True, 1.0, 40.0), (False, 1.0, 10.0), (False, 25.0, 25.0), (False, 60.0, 40.0)],
+    ids=["asked-for", "short-verify-run", "long-verify-run", "at-most-the-verify-limit"],
+)
+def test_the_time_limit_of_the_coverage_run(tmp_path, coverage, verify_took_s, allowed_s):
+    gate = CbmcGate.start(_context(tmp_path, coverage=coverage, timeout_s=40))
+    verify_run = SimpleNamespace(proc=SimpleNamespace(duration_s=verify_took_s))
+    assert cbmc_gate._coverage_limits(gate, verify_run) == replace(gate.limits, timeout_s=allowed_s)
+
+
+def test_a_coverage_run_that_was_asked_for_names_the_verify_limit_when_it_stops(tmp_path, silent_gcc):
+    result = _with_coverage_action(tmp_path, SLOW_RUN, coverage=True, timeout_s=2)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert "timed out after 2s (verification.timeout_s=2" in result.details["unreached_code"]["not_determined"]
 
 
 def test_a_result_that_is_no_pass_has_no_coverage_run(tmp_path, needs_cbmc):
