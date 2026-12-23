@@ -5,11 +5,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from wp_support import make_project
+from wp_support import compare_without_proving, make_project
 
 from leanc.backends.cbmc.operand_conversions import TREE_FLAGS
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import ENUM_TYPES_FLAG, GCC_ENUM_TYPES, INT_ENUM_TYPES, build_typing_argv
+from leanc.backends.wp.clang_agreement import ENUM_TYPE_READ_AS_INT
 from leanc.backends.wp.gate import _WpRun
 from leanc.backends.wp.installation import tool_path
 from leanc.backends.wp.model_gaps import ENUM_CONSTANT, ENUM_TYPES_DIR, ModelGap
@@ -17,7 +18,7 @@ from leanc.backends.wp.verdict import Verdict, first_stop
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
-from leanc.rules.enum_operands import with_constants_of_the_enum_type
+from leanc.rules.enum_operands import names_an_enum_type, with_constants_of_the_enum_type
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import find_framac
 from leanc.toolchain.tools import find_clang
@@ -67,6 +68,26 @@ READ_ALIKE = {
 TYPES_CLANG_DOES_NOT_READ = {
     "a contract": "/*@ requires a == (enum mode)-1; */\n",
     "a macro of a contract": "#define KIND enum mode\n",
+    "a macro on two lines": "#define KIND \\\n    enum mode\n",
+    "a macro that starts with a digraph": "%:define KIND enum mode\n",
+    "a macro with a split word": "#define KIND en\\\num mode\n",
+}
+ENUM_TYPES_ONLY_FRAMA_C_SHOWS = {
+    "a pasted word": ("enum", "#define JOIN(a, b) a##b\n", "JOIN(en, um) mode"),
+    "a type of Frama-C's library": ("idtype_t", "#include <sys/wait.h>\n", "idtype_t"),
+}
+NAMES_NO_TYPE = {
+    "no enum": 'const char *enumerate(void) { return "enumeration"; }',
+    "a word of a literal": 'const char *s = "enum u";',
+    "constants": "enum { A = 1, B = 3u };\nenum tag { C = ',', D = sizeof \"};\", E = '\\'' };\nint f(void) { return A; }",
+}
+NAMES_A_TYPE = {
+    "an object": "enum { A, B } x;",
+    "a tag": "enum u { A, B };\nint f(enum u x) { return x; }",
+    "a typedef": "typedef enum { A, B } u;",
+    "a constant of a cast": "enum u { A };\nenum { B = (enum u)0 - 1 > 0 };",
+    "a definition that a literal seems to end": "enum { A = '\"' } x; const char *s = \"};\";",
+    "a line with an open quote": "enum { A } x; const char *s = \"??/\"};\";",
 }
 IN_THE_SOURCE = {
     "a bound": "return a < MODES;",
@@ -155,6 +176,29 @@ def test_an_enum_type_only_a_contract_can_name_keeps_the_types_of_gcc(tmp_path, 
     assert (gate.enum_types, gate.code_gaps) == (GCC_ENUM_TYPES, [])
     gate, _ = _read(tmp_path / "comment", '#include "add.h"\n/* any enum mode */ int add(int a, int b) { return a + b; }\n')
     assert gate.enum_types == INT_ENUM_TYPES
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("name", "lines", "spelled"), ENUM_TYPES_ONLY_FRAMA_C_SHOWS.values(), ids=ENUM_TYPES_ONLY_FRAMA_C_SHOWS)
+def test_an_enum_type_only_the_expanded_contract_shows_is_an_error_when_enums_are_read_as_int(tmp_path, name, lines, spelled):
+    def summary(contract: str, enum_types: str) -> str | None:
+        header = f"enum mode {{ OFF }};\n{lines}/*@ requires a == {contract}; */\nint add(int a, int b);\n"
+        ctx = make_project(tmp_path / f"{enum_types}-{len(contract)}", header=header, src='#include "add.h"\nint add(int a, int b) { return a; }\n')
+        verdict = compare_without_proving(ctx, enum_types)
+        return verdict and verdict.summary
+
+    assert ENUM_TYPE_READ_AS_INT.format(name) in summary(f"({spelled})-1", INT_ENUM_TYPES)
+    assert summary(f"({spelled})-1", GCC_ENUM_TYPES) is None and summary("OFF", INT_ENUM_TYPES) is None
+
+
+@pytest.mark.parametrize("text", NAMES_NO_TYPE.values(), ids=NAMES_NO_TYPE)
+def test_definitions_of_constants_and_literals_name_no_enum_type(text):
+    assert not names_an_enum_type(text)
+
+
+@pytest.mark.parametrize("text", NAMES_A_TYPE.values(), ids=NAMES_A_TYPE)
+def test_every_use_of_an_enum_as_a_type_is_found(text):
+    assert names_an_enum_type(text)
 
 
 @pytest.mark.usefixtures("needs_clang")

@@ -40,7 +40,10 @@ __all__ = [
     "clang_view",
     "differing_function",
     "enum_rewrite",
+    "enum_type_names",
     "may_read_enums_differently",
+    "mentions_an_enum",
+    "names_an_enum_type",
     "with_constants_of_the_enum_type",
 ]
 
@@ -83,6 +86,8 @@ _ATOMIC_RE = re.compile(r"\b_Atomic\b(?P<specifier>(?=\s*\())?")
 _TAGGED_RE = re.compile(r"enum (?:\w+::)*(\w+)")
 _CODE_IN_AN_ARRAY_SIZE_RE = re.compile(r"\[[^\[\]]*[()]\{")
 _UNNAMED_RE = re.compile(r"enum .*\(unnamed .*?(:\d+:\d+)\)")
+_NAMED_BY_AN_ENUM_RE = re.compile(r"\benum\b[^{};]*(?:\{[^{}]*\})?\s*(\w+)\s*;")
+_BLANK_LITERAL_RE = re.compile(r"([\"']) *\1")
 
 
 @dataclass(frozen=True)
@@ -140,7 +145,19 @@ def _type_uses(text: str) -> str:
 
 def may_read_enums_differently(text: str) -> bool:
     unmarked = _LINE_MARKER_RE.sub(_blanked, text)
-    return _WORD_RE.search(_CONSTANTS_ONLY_RE.sub(_blanked_if_every_constant_is_int, unmarked)) is not None
+    return mentions_an_enum(_CONSTANTS_ONLY_RE.sub(_blanked_if_every_constant_is_int, unmarked))
+
+
+def mentions_an_enum(text: str) -> bool:
+    return _WORD_RE.search(text) is not None
+
+
+def names_an_enum_type(text: str) -> bool:
+    return mentions_an_enum(_type_uses(_BLANK_LITERAL_RE.sub(_blanked, without_certain_literals(text))))
+
+
+def enum_type_names(code: str) -> set[str]:
+    return {ENUM_WORD, *_NAMED_BY_AN_ENUM_RE.findall(code)}
 
 
 def _without_assembly_positions(module: str) -> str:
@@ -367,7 +384,7 @@ def enum_rewrite(root: dict, text: str) -> EnumRewrite:
             f"the enum of {hidden} goes on after an enumerator that does not fit int, so CBMC can give {hidden} another type than "
             "clang, and clang's syntax tree does not show every use of that name; declare the enumerators that fit int first"
         )
-    signed_types = (*enums.signed_types, *operands.bit_fields.values()) if _WORD_RE.search(_type_uses(text)) else ()
+    signed_types = (*enums.signed_types, *operands.bit_fields.values()) if mentions_an_enum(_type_uses(text)) else ()
     return EnumRewrite(tuple(operands.wraps), signed_types)
 
 

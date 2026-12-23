@@ -61,7 +61,7 @@ from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
 from leanc.rules.acsl import acsl_violations, find_annotations, target_contracts
-from leanc.rules.enum_operands import may_read_enums_differently
+from leanc.rules.enum_operands import may_read_enums_differently, names_an_enum_type
 from leanc.rules.include_trace import without_directive_trace
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import INSTALL_HINT, MIN_FRAMAC_MAJOR, find_framac, framac_version_key
@@ -72,19 +72,13 @@ MAX_FILE_MB = 1024
 WHY3_DETECT_TIMEOUT_S = 60.0
 MAX_NOTED_ACSL_VIOLATIONS = 10
 MAX_WHY3_ERROR_TAIL = 300
-ENUM_WORD_RE = re.compile(r"\benum\b")
-MACRO_LINE_RE = re.compile(r"^[ \t]*#[ \t]*define\b.*", re.MULTILINE)
+MACRO_DEFINITION_RE = re.compile(r"^#define .*", re.MULTILINE)
 UNREAD_TEXT_CONSEQUENCE = "so a side effect that a later initializer overrides would go unseen; no verdict"
 NON_AUTOMATIC_PROVER_ADVICE = (
     "which is not an automatic prover that WP starts (script replay / interactive provers could reuse proofs not "
     "produced by this run; qed is WP's own simplifier, which always runs and tries no smoke test); use e.g. alt-ergo, "
     "z3, cvc5"
 )
-
-
-def _names_an_enum_type_unseen_by_clang(text: str) -> bool:
-    unseen = [*MACRO_LINE_RE.findall(text), *(annotation.body for annotation in find_annotations(text))]
-    return any(ENUM_WORD_RE.search(part) is not None for part in unseen)
 
 
 def _untrusted_acsl(ctx: BackendContext, snapshot: Path, headers: dict[str, str]) -> list[str]:
@@ -262,11 +256,7 @@ class _WpRun(WpGate):
     def _read_clang_code(self) -> Verdict | None:
         codes = {rel: without_macro_lines(without_directive_trace(text)) for rel, text in self.clang_texts.items()}
         self.code_gaps += words_read_differently(self, list(codes.values()))
-        sources = [(self.snapshot / rel).read_text(encoding="utf-8", errors="replace") for rel in codes]
-        uses_an_enum_type = any(map(may_read_enums_differently, codes.values())) or any(
-            map(_names_an_enum_type_unseen_by_clang, (*self.headers.values(), *sources))
-        )
-        if not uses_an_enum_type:
+        if not any(map(may_read_enums_differently, codes.values())) and not self._names_an_enum_type(codes):
             self.enum_types = INT_ENUM_TYPES
             return None
         for rel, text in codes.items():
@@ -275,6 +265,12 @@ class _WpRun(WpGate):
                 return Verdict(gaps.outcome, gaps.summary)
             self.code_gaps += gaps
         return None
+
+    def _names_an_enum_type(self, codes: dict[str, str]) -> bool:
+        sources = [(self.snapshot / rel).read_text(encoding="utf-8", errors="replace") for rel in codes]
+        contracts = [annotation.body for text in (*self.headers.values(), *sources) for annotation in find_annotations(text)]
+        macros = [macro for text in self.clang_texts.values() for macro in MACRO_DEFINITION_RE.findall(text)]
+        return any(map(names_an_enum_type, (*codes.values(), *contracts, *macros)))
 
     def _read_clang_texts(self, run: FramaCRun) -> Verdict | None:
         files = frama_c_unit_files(self.ctx, run.text_dir)
