@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Any
 
 __all__ = [
+    "FUNCTION_BODY_KIND",
     "FUNCTION_DECL",
     "INNER_KEY",
     "KIND_KEY",

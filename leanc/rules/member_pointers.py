@@ -29,10 +29,10 @@ from leanc.rules.clang_nodes import (
     parts_of_the_object,
     taken_addresses,
 )
+from leanc.rules.clang_tree import FIELD_DECL
 
 __all__ = ["pointers_out_of_a_member"]
 
-FIELD_DECL = "FieldDecl"
 ALIGNMENT_REQUEST = "AlignedAttr"
 CONDITIONAL = "ConditionalOperator"
 STATEMENTS_WITH_A_CONDITION = frozenset({"IfStmt", "WhileStmt", "DoStmt", "ForStmt"})

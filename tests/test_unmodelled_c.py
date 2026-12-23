@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from clang_tree_support import UNIT, problems_at_lines, syntax_tree
 
-from leanc.rules.unmodelled_c import BIT_FIELD, UNFIXED_ORDER, VOLATILE_DROPPED, unmodelled_code
+from leanc.rules.unmodelled_c import BIT_FIELD, HIDDEN_TYPE, UNFIXED_ORDER, VOLATILE_DROPPED, unmodelled_code
 
 OTHER_UNIT = "other.c"
 DECLARATIONS = """\
@@ -50,6 +50,7 @@ EVERYTHING_COMMUTES = {
     "a volatile pointer": "int f(int *volatile *p) { int *volatile q = *p; return *q; }",
 }
 PARTS_THAT_CLASH = {
+    "an element of a partly filled array": "int f(int a) { int x = a, t[4] = { x + next(&x) }; return t[0]; }",
     "a variable marked as an extension": "int f(int a) { int x = a; return x + next(&__extension__ x); }",
     "a read marked as an extension": "int f(int a) { return __extension__ a + a++; }",
     "an array beside a call that steps it": "int f(int a) { int t[2] = {a, 1}; return t[0] + next(t); }",
@@ -114,7 +115,30 @@ def test_a_used_bit_field_of_a_record_without_any_name_is_reported(tmp_path, nee
     assert (DECLARATIONS.count("\n") + 1, f"bit-field 'odd': {BIT_FIELD}") in found
 
 
+MEMBERS_OF_TYPES_CLANG_DOES_NOT_SHOW = {
+    "a compound literal": "unsigned f(unsigned a) { return ((struct odd { unsigned bit : 3; }){a}).bit; }",
+    "a cast": "int f(void *p) { return ((struct odd { int bit : 3; } *)p)->bit; }",
+    "a size": "int f(int a) { (void)sizeof(struct odd { int bit : 3; }); struct odd x; x.bit = a; return 0; }",
+}
+MEMBERS_OF_TYPES_CLANG_SHOWS = {
+    "an unnamed member": "struct shown { struct { int inside; }; union { int one; }; };\nint f(struct shown *p) { return p->inside + p->one; }",
+    "a system type": "#include <stdlib.h>\nint f(int a) { return div(a, 2).quot; }",
+    "a type of a parameter": "struct shown { int value; };\nint f(struct shown *p) { return ((struct shown){p->value}).value; }",
+}
+
+
+@pytest.mark.parametrize("code", MEMBERS_OF_TYPES_CLANG_DOES_NOT_SHOW.values(), ids=MEMBERS_OF_TYPES_CLANG_DOES_NOT_SHOW)
+def test_a_member_of_a_type_the_tree_does_not_show_is_reported(tmp_path, needs_clang, code):
+    assert _found(tmp_path, code) == [(DECLARATIONS.count("\n") + 1, HIDDEN_TYPE)]
+
+
+@pytest.mark.parametrize("code", MEMBERS_OF_TYPES_CLANG_SHOWS.values(), ids=MEMBERS_OF_TYPES_CLANG_SHOWS)
+def test_a_member_of_a_type_the_tree_shows_is_not_reported(tmp_path, needs_clang, code):
+    assert _found(tmp_path, code) == []
+
+
 DROPPED_VOLATILE = {
+    "a partly filled array": "int f(void) { int *t[4] = { (int *)&device }; return *t[0]; }",
     "a local pointer": "int f(void) { int *p = (int *)&device; return *p - *p; }",
     "a global pointer": "int *const seen = (int *)&device;",
     "another type": "char f(void) { char *p = (char *)&device; return *p; }",

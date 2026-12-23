@@ -23,11 +23,11 @@ from leanc.rules.clang_nodes import (
     taken_addresses,
     variables,
 )
+from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST
 from leanc.rules.member_pointers import pointers_out_of_a_member
 
-__all__ = ["BIT_FIELD", "MEMBER_POINTER", "UNFIXED_ORDER", "VOLATILE_DROPPED", "UnmodelledCode", "unmodelled_code"]
+__all__ = ["BIT_FIELD", "HIDDEN_TYPE", "MEMBER_POINTER", "UNFIXED_ORDER", "VOLATILE_DROPPED", "UnmodelledCode", "unmodelled_code"]
 
-INITIALIZER_LIST = "InitListExpr"
 ATOMIC_BUILT_IN = "AtomicExpr"
 INLINE_ASSEMBLY = "AsmStmt"
 EXPRESSION_KINDS = ("Expr", "Operator")
@@ -49,6 +49,10 @@ SCALAR_TYPE_RE = re.compile(
 BIT_FIELD = (
     "WP gives a bit-field the whole range of its declared type, so it does not see that a value that does not fit is cut "
     "off; use a plain member and mask the value"
+)
+HIDDEN_TYPE = (
+    "this member belongs to a type that is defined inside an expression; clang's syntax tree does not show such a type, so "
+    "Lean C cannot tell whether the member is a bit-field, which WP misreads; define the type on its own first"
 )
 UNFIXED_ORDER = (
     "C does not fix the order in which two parts of this expression are evaluated, and one part changes what the other "
@@ -223,14 +227,22 @@ def _record_words(record: dict, declarations: list[dict]) -> frozenset[str]:
 
 def _used_bit_fields(unit: Unit) -> Iterator[UnmodelledCode]:
     in_unit = list(unit.nodes())
-    initialized = [re.findall(r"\w+", _type_spellings(node)) for node in in_unit if node[KIND_KEY] == INITIALIZER_LIST]
+    initialized = [re.findall(r"\w+", _type_spellings(node)) for node in in_unit if node[KIND_KEY] == INITIALISER_LIST]
     initialized_words = frozenset(chain.from_iterable(initialized))
     for record in in_unit:
         for member in inner(record) if record[KIND_KEY] == RECORD_DECL else []:
-            if member.get("isBitfield") and NAME_KEY in member and (
+            if member.get(BIT_FIELD_MARK) and NAME_KEY in member and (
                 member.get("isReferenced") or _record_words(record, unit.declarations) & initialized_words
             ):
                 yield UnmodelledCode(*member[PLACE_KEY], f"bit-field '{member[NAME_KEY]}': {BIT_FIELD}")
+
+
+def _members_of_hidden_types(unit: Unit) -> Iterator[UnmodelledCode]:
+    in_unit = list(unit.nodes())
+    shown = {node["id"] for node in in_unit if node[KIND_KEY] == FIELD_DECL}
+    for node in in_unit:
+        if node[KIND_KEY] == MEMBER and node["referencedMemberDecl"] not in shown:
+            yield UnmodelledCode(*node[PLACE_KEY], HIDDEN_TYPE)
 
 
 class _VolatileTypes:
@@ -267,6 +279,8 @@ def _dropped_volatile(unit: Unit) -> Iterator[UnmodelledCode]:
 
 def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCode]:
     units = [Unit(name, declared) for name, declared in declarations.items()]
-    by_unit = chain.from_iterable(chain(_used_bit_fields(unit), _dropped_volatile(unit)) for unit in units)
+    by_unit = chain.from_iterable(
+        chain(_used_bit_fields(unit), _members_of_hidden_types(unit), _dropped_volatile(unit)) for unit in units
+    )
     members = (UnmodelledCode(*node[PLACE_KEY], MEMBER_POINTER) for node in pointers_out_of_a_member(units))
     return sorted({*by_unit, *_EvaluationOrder(units).findings(), *members})

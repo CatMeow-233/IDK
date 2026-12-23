@@ -53,6 +53,7 @@ MAY_LEAVE_THE_MEMBER = {
     "a stored pointer": "void f(struct ring *q) { q->items = &q->last[0].first; }",
     "a global pointer": "char *f = table[0].tag;",
     "an initializer list": "char f(struct record *r) { char *t[1] = {r->tag}; return t[0][2]; }",
+    "an initializer list with fewer elements": "char f(struct record *r) { char *t[4] = {r->tag}; return t[0][2]; }",
     "an integer": "char f(struct record *r) { char *t = (char *)(unsigned long)r->tag; return t[2]; }",
     "a choice": "char f(struct record *r, char *o, int c) { return (c ? r->tag : o)[2]; }",
     "a statement expression": "char f(struct record *r) { return ({ r->tag; })[2]; }",

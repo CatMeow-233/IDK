@@ -4,14 +4,16 @@ from collections.abc import Iterator
 from itertools import chain
 
 from leanc.lang.clang_ast import (
+    FUNCTION_BODY_KIND,
     FUNCTION_DECL,
-    INNER_KEY,
     KIND_KEY,
     NAME_KEY,
     STATIC_STORAGE,
     STORAGE_CLASS_KEY,
     VAR_DECL,
 )
+from leanc.rules import clang_tree
+from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES
 
 __all__ = [
     "ARRAY_DECAY",
@@ -41,18 +43,13 @@ __all__ = [
 ]
 
 PARAMETER_DECL = "ParmVarDecl"
-FUNCTION_BODY = "CompoundStmt"
 CALL = "CallExpr"
 SUBSCRIPT = "ArraySubscriptExpr"
 BINARY_OPERATOR = "BinaryOperator"
-COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 UNARY_OPERATOR = "UnaryOperator"
 STEPS = frozenset({"++", "--"})
-MEMBER = "MemberExpr"
 REFERENCE = "DeclRefExpr"
-PARENTHESES = "ParenExpr"
 UNEVALUATED = "UnaryExprOrTypeTraitExpr"
-CASTS = frozenset({"CStyleCastExpr", "ImplicitCastExpr"})
 LOAD = "LValueToRValue"
 ARRAY_DECAY = "ArrayToPointerDecay"
 ADDRESS_OF = "&"
@@ -63,17 +60,11 @@ FunctionKey = tuple[str | None, str]
 
 
 def inner(node: dict) -> list[dict]:
-    if node[KIND_KEY] == UNEVALUATED:
-        return []
-    return [child for child in node.get(INNER_KEY, []) if KIND_KEY in child]
+    return [] if node[KIND_KEY] == UNEVALUATED else clang_tree.children(node)
 
 
 def nodes(root: dict) -> Iterator[dict]:
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        yield node
-        stack.extend(reversed(inner(node)))
+    return clang_tree.nodes(root, inner)
 
 
 def unwrapped(node: dict) -> dict:
@@ -136,7 +127,7 @@ class Unit:
         self.functions = {
             node[NAME_KEY]: node
             for node in declarations
-            if node[KIND_KEY] == FUNCTION_DECL and any(child[KIND_KEY] == FUNCTION_BODY for child in inner(node))
+            if node[KIND_KEY] == FUNCTION_DECL and any(child[KIND_KEY] == FUNCTION_BODY_KIND for child in inner(node))
         }
 
     def nodes(self) -> Iterator[dict]:
