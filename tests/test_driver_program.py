@@ -57,3 +57,15 @@ def test_the_sanitizer_gate_links_the_driver_object_integrity_read(needs_clang, 
     assert [run.tool for run in result.invocations] == ["clang", "sanitizer-test", "clang"]
     assert "src/f.c" in result.invocations[0].argv and result.details["build"]["warnings"] == 1
     assert result.details["driver_bindings"]["definitions"] > 0
+
+
+def test_every_program_of_a_run_links_the_object_integrity_read(needs_clang, needs_bwrap, tmp_path):
+    ctx = _context(tmp_path, DRIVER)
+    assert compiled_integrity(ctx).outcome is Outcome.PASS
+    (driver,) = ctx.driver_objects.values()
+    linked = driver.path.read_bytes()
+    assert run_sanitizer_tests(ctx).outcome is Outcome.PASS and driver.path.read_bytes() == linked
+    vectors = _program(ctx)
+    assert vectors.driver is driver and vectors.build().ok and vectors.trust_problem() is None
+    assert [str(driver.path) in run.argv for run in vectors.invocations] == [True, True]
+    assert vectors.invocations[0].argv == vectors.argv and driver.path.read_bytes() == linked

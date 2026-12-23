@@ -18,6 +18,7 @@ from leanc.backends.cbmc.gate import (
     LAYOUT_AGREEMENT,
     NO_PASS_WITHOUT_LAYOUT_AGREEMENT,
     RECORD_LAYOUT_PROBLEM,
+    SHARED_MEANING,
     UNAPPLIED_FLAGS,
 )
 from leanc.backends.cbmc.record_layouts import (
@@ -327,7 +328,8 @@ def without_the_refusal_of_tags_clang_declares_itself(monkeypatch) -> None:
 
 
 def verdict_names_every_held_problem(res: StageResult) -> None:
-    keys = [kind.detail_key for kind in (LAYOUT_AGREEMENT, ENUM_AGREEMENT, UNAPPLIED_FLAGS, CONSTANT_AGREEMENT)]
+    held_in_order = (LAYOUT_AGREEMENT, ENUM_AGREEMENT, UNAPPLIED_FLAGS, SHARED_MEANING, CONSTANT_AGREEMENT)
+    keys = [kind.detail_key for kind in held_in_order]
     assert res.summary == "; ".join(res.details[key] for key in keys if key in res.details)
 
 
