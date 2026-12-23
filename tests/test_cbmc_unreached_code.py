@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 from cbmc_replay_support import FRONTEND_PASSTHROUGH, VACUITY_RUN_TEST, fixture_messages, write_executable
-from cbmc_support import _fake_tools, make_cbmc_project
+from cbmc_support import _fake_tools, make_cbmc_project, rewrite_protected
 
 from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.assumptions import MAX_LISTED_PLACES, UNREACHED_CODE_LABEL, scope_assumptions
+from leanc.backends.cbmc.assumptions import MAX_LISTED_PLACES, UNREACHED_CODE_LABEL, UNREACHED_HARNESS_CODE, scope_assumptions
 from leanc.backends.cbmc.coverage import SATISFIED_GOAL, UNSATISFIED_GOAL, unreached_code
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
@@ -39,6 +39,31 @@ int arr_get(const int *arr, size_t len, size_t idx, int *out)
 }
 """
 UNREACHED = {SOURCE: {"functions": ["never_called", "only_from_dead_code"], "lines": [13, 17, 18]}}
+HARNESS = "harness/h.c"
+HARNESS_WITH_DEAD_CHECKS = """#include <assert.h>
+#include "cbmc_fx.h"
+#include "leanc.h"
+int main(void)
+{
+    int arr[2] = {1, 2};
+    size_t idx = nondet_size_t();
+    LEANC_ASSUME(idx < 2);
+    int out = 0;
+    int rc = arr_get(arr, 2, idx, &out);
+    LEANC_REACH("called");
+    assert(rc == ARR_OK &&
+           out > 0 &&
+           out < 3);
+    if (rc != ARR_OK)
+        assert(out == 0);
+    if (rc == ARR_ERR_RANGE) {
+        out = 5;
+        assert(
+            out == 6);
+    }
+    return 0;
+}
+"""
 SLOW_RUN = "exec sleep 30"
 CRASHING_RUN = "kill -SEGV $$"
 SOLVER_ERROR = {"messageText": "SAT checker ran out of memory", "messageType": "ERROR"}
@@ -65,6 +90,16 @@ def test_a_pass_names_the_editable_code_the_harness_never_reaches(tmp_path, need
         in _statement(result)
     )
     assert (result.details["coverage"] is not None) == coverage
+
+
+def test_a_pass_names_the_harness_lines_whose_assertions_nothing_evaluates(tmp_path, needs_cbmc):
+    ctx = _context(tmp_path)
+    rewrite_protected(ctx, HARNESS, HARNESS_WITH_DEAD_CHECKS)
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"]["files"][HARNESS] == {"functions": [], "lines": [16, 18, 19]}
+    statement = _statement(result)
+    assert f"{HARNESS} line(s) 16, 18-19" in statement and UNREACHED_HARNESS_CODE in statement
 
 
 def test_a_pass_that_reaches_every_line_says_none_found(tmp_path, needs_cbmc):

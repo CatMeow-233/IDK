@@ -32,8 +32,7 @@ ENUM_OBJECT = "    enum w_mode mode = nondet_bool() ? W_ON : W_OFF;\n    LEANC_A
 CONVERTED_OPERAND = "((unsigned int)(mode)) + 1 > 0"
 HARNESS_WITH_ENUM = HARNESS.replace(ENTRY, f"{ENUM}\n{ENTRY}{ENUM_OBJECT}")
 ADDED_LINE = HARNESS_WITH_ENUM[: HARNESS_WITH_ENUM.index(BOUND) + len(BOUND)].count("\n") + 1
-DEAD_CHECK = "    if (mode > W_ON) assert(mode == 5);\n"
-MARKED_LINE = "    if (mode > W_ON) assert(W_OFF);\n"
+DEAD_CHECK = "    if (mode > W_ON)\n        assert(mode == 5);\n"
 ONE_KEPT_BODY = "#ifndef W_STEP\n#define W_STEP 0\n#endif\ninline unsigned w_step(void) { return W_STEP; }\nextern unsigned w_step(void);"
 SOURCE_ONLY_CHECK = (
     f"#ifdef W_SOURCE\nextern void __VERIFIER_assume(int);\n{ENUM}\n"
@@ -105,20 +104,10 @@ def test_an_assigning_condition_of_a_header_only_the_editable_code_includes_is_f
     assert (code, file) == (Reason.HARNESS_CONDITION_ASSIGNS, HEADER_FILE)
 
 
-def test_a_dead_assertion_on_an_enum_is_vacuous_and_a_constant_false_enumerator_marks_a_line(tmp_path):
-    dead = _checked(tmp_path / "dead", harness=_after_the_bound(DEAD_CHECK))
-    assert dead.outcome is Outcome.INCONCLUSIVE, dead.summary
-    assert _codes(dead) == [(Reason.VACUOUS_HARNESS, HARNESS_FILE, ADDED_LINE)]
-    marked = _checked(tmp_path / "marked", harness=_after_the_bound(MARKED_LINE))
-    assert marked.outcome is Outcome.PASS, marked.summary
-    assert marked.details["vacuity"]["assertions"]["constant_false"] == [f"{HARNESS_FILE}:{ADDED_LINE}"]
-
-
-def test_a_dead_assertion_is_named_although_a_problem_is_held(tmp_path):
-    source = tally_source(UNION_TAIL, "32 - sizeof(struct w_frame)")
-    result = _checked(tmp_path, source=source, harness=_after_the_bound(DEAD_CHECK))
-    assert result.outcome is Outcome.INCONCLUSIVE and "vacuous harness" in result.summary, result.summary
-    assert "32 bytes for CBMC, 20 bytes for clang" in result.details[LAYOUT_AGREEMENT.detail_key]
+def test_an_unreached_check_on_an_enum_is_listed_with_the_line_of_the_harness_as_written(tmp_path):
+    result = _checked(tmp_path, harness=_after_the_bound(DEAD_CHECK))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"]["files"][HARNESS_FILE] == {"functions": [], "lines": [ADDED_LINE + 1]}
 
 
 def test_a_shared_definition_is_a_held_problem_beside_a_layout_and_nothing_is_compared_or_reported_after_it(tmp_path):
@@ -127,7 +116,6 @@ def test_a_shared_definition_is_a_held_problem_beside_a_layout_and_nothing_is_co
     assert result.outcome is Outcome.ERROR, result.summary
     verdict_names_every_held_problem(result)
     assert "w_step" in result.details[SHARED_MEANING.detail_key] and LAYOUT_AGREEMENT.detail_key in result.details
-    assert result.details["vacuity"]["assertions"]["reached"] == 1
     assert result.details["unreached_code"] is None and "coverage" not in result.details["argv"]
     assert EDITABLE_DEPENDENCE_RULE_ID not in {item.rule_id for item in result.diagnostics}
 
