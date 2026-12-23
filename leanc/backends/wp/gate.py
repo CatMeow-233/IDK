@@ -60,8 +60,9 @@ WHY3_DETECT_TIMEOUT_S = 60.0
 MAX_NOTED_ACSL_VIOLATIONS = 10
 MAX_WHY3_ERROR_TAIL = 300
 NON_AUTOMATIC_PROVER_ADVICE = (
-    "which is not an automatic prover (script replay / interactive provers could reuse proofs not produced by "
-    "this run); use e.g. alt-ergo, z3, cvc5"
+    "which is not an automatic prover that WP starts (script replay / interactive provers could reuse proofs not "
+    "produced by this run; qed is WP's own simplifier, which always runs and tries no smoke test); use e.g. alt-ergo, "
+    "z3, cvc5"
 )
 
 

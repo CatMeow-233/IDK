@@ -358,10 +358,9 @@ def test_fake_missing_specification_is_inconclusive(fake_framac):
     assert res.outcome is Outcome.INCONCLUSIVE and "ext" in res.summary
 
 
-def test_non_automatic_prover_is_rejected(tmp_path, fake_framac):
-    ctx = fake_framac(PASSING, PASS_CONSOLE)
-    ctx.spec.wp.provers = ["script"]
-    res = run_wp(ctx)
+@pytest.mark.parametrize("provers", [("script",), ("qed",), ("alt-ergo", "Qed"), ("qed:1",)])
+def test_a_name_that_starts_no_automatic_prover_is_rejected(fake_framac, provers):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, provers=provers))
     assert res.outcome is Outcome.ERROR and "not an automatic prover" in res.summary
 
 

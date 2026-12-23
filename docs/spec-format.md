@@ -83,7 +83,7 @@ gates: [compile, static_analysis, sanitizer] # C++ 不能使用 cbmc / wp（沒�
 ```yaml
 gates: [compile, static_analysis, sanitizer, cbmc, wp]
 wp:                                        # Frama-C/WP（只支援 C）
-  provers: [alt-ergo, z3]                  # Why3 prover 名稱
+  provers: [alt-ergo, z3]                  # Why3 prover 名稱；不可列 qed（WP 內建的化簡器，一定會執行，但不檢查 smoke test）
   prover_timeout_s: 10                     # 每個證明目標的 prover 時限；smoke test 不用此值（見下）
   timeout_s: 600
   memory_mb: 4096
