@@ -179,7 +179,7 @@ def _goal(function: str, line: int, status: str, file: str = SOURCE) -> dict:
 @pytest.mark.parametrize(
     "action,reason",
     [
-        (SLOW_RUN, "stopped after 1 s, the limit of this extra run"),
+        (SLOW_RUN, "stopped after 4 s of wall-clock time, the limit of this extra run"),
         (CRASHING_RUN, "killed by SIGSEGV"),
         (_echo([{"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}, SOLVER_ERROR]), "reported errors: SAT checker ran out of memory"),
         (_echo([{"goals": []}]), "reported no location of the editable sources"),
@@ -217,7 +217,7 @@ def test_the_time_limit_of_the_coverage_run(tmp_path, coverage, verify_took_s, a
 def test_a_coverage_run_that_was_asked_for_names_the_verify_limit_when_it_stops(tmp_path, silent_gcc):
     result = _with_coverage_action(tmp_path, SLOW_RUN, coverage=True, timeout_s=2)
     assert result.outcome is Outcome.PASS, result.summary
-    assert "timed out after 2s (verification.timeout_s=2" in result.details["unreached_code"]["not_determined"]
+    assert "timed out after 8 s of wall-clock time (verification.timeout_s=2" in result.details["unreached_code"]["not_determined"]
 
 
 def test_a_result_that_is_no_pass_has_no_coverage_run(tmp_path, needs_cbmc):

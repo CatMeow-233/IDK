@@ -52,7 +52,7 @@ CBMC_NOT_FOUND = (
 )
 NO_LOCATION_GOAL = "CBMC (coverage run) reported no location of the editable sources"
 COVERAGE_RUN_CAPPED = (
-    "stopped after {limit_s:g} s, the limit of this extra run (the time of the verify run, at least "
+    "stopped after {limit}, the limit of this extra run (the time of the verify run, at least "
     f"{UNREACHED_CODE_MIN_TIMEOUT_S:g} s); verification.coverage: true gives it the full time limit"
 )
 NOTHING_CHECKED = "CBMC generated no property to check for this harness and code; nothing was verified"
@@ -164,7 +164,7 @@ def _record_unreached_code(gate: CbmcGate, verify_run: CbmcRun) -> None:
     coverage = coverage_by_file(goals, editable)
     undetermined = _undetermined_coverage(run, problem, coverage)
     if problem is not None and run.proc.timed_out and limits != gate.limits:
-        undetermined = COVERAGE_RUN_CAPPED.format(limit_s=limits.timeout_s)
+        undetermined = COVERAGE_RUN_CAPPED.format(limit=run.proc.time_limit)
     if undetermined:
         gate.details["unreached_code"] = {"not_determined": undetermined}
         gate.note(f"coverage run failed (non-blocking): {undetermined}")

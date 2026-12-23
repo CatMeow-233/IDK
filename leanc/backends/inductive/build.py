@@ -80,6 +80,7 @@ from leanc.backends.inductive.steps import StepRun, ToolSteps
 from leanc.backends.inductive.symbols import claimed_problems, return_kinds
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.reasons import Reason
+from leanc.foundation.runner import Limits
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
 from leanc.rules.clang_nodes import Unit
@@ -128,6 +129,7 @@ class InductiveBuild:
     harness_text: str = ""
     trees: tuple[Unit, ...] = ()
     library: tuple[str, ...] = ()
+    limits: Limits | None = None
 
     @property
     def built(self) -> bool:
@@ -512,6 +514,7 @@ def build_inductive(ctx: BackendContext) -> InductiveBuild:
         result.problem = tool_error("missing input file(s) in the snapshot", missing)
         return result
     steps = ToolSteps.start(ctx)
+    result.limits = steps.limits
     builder = _Builder(ctx, inductive, steps, result, Path(os.path.abspath(ctx.build_dir)) / BUILD_DIR_NAME)
     result.problem = builder.build()
     result.invocations = steps.invocations

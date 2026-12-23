@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
+from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.properties import tally_properties
@@ -85,6 +86,7 @@ class _Gate:
                 "harness_assumptions": list(build.harness_assumptions),
                 "check_classes": list(INDUCTIVE_CHECKS),
                 "raw": {},
+                "cost": {},
                 "notes": [],
             }
         )
@@ -95,6 +97,7 @@ class _Gate:
 
     def record(self, mode: BuildMode, checked: CheckedRun) -> None:
         self.details["raw"][mode.value] = checked.run.raw_ref
+        self.details["cost"][mode.value] = cost_figures(checked.run.output)
         self.diagnostics.extend(checked.diagnostics)
         self.runs.version = self.runs.version or checked.version
         self.runs.platform = self.runs.platform or checked.run.output.platform
@@ -261,7 +264,7 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     gate.absorb_build(build)
     if build.problem is not None and not build.harness_unit:
         return gate.stop(build.problem)
-    steps = ToolSteps.start(ctx)
+    steps = ToolSteps.start(ctx, build.limits)
     problem = build.problem or gate.check(steps)
     dependent = approved_harness_problem(steps, ctx.spec.inductive.harness, build.harness_unit)
     gate.absorb_steps(steps)

@@ -65,7 +65,7 @@ verification:                       # CBMC
   object_bits: null
   vacuity_check: true               # false → 結果只能是 UNKNOWN
   coverage: false                   # true：--cover location 執行不縮短時限，並逐檔列出覆蓋數與未覆蓋行
-  timeout_s: 300
+  timeout_s: 300                    # cbmc 與 inductive 關卡每次工具執行的 CPU 秒數（見下）
   memory_mb: 4096
 
 gates: [compile, static_analysis, sanitizer, cbmc]   # 必要驗證關卡；沒有 cbmc 也沒有 wp 時最多 UNKNOWN；opt-in 的 inductive 見下文
@@ -77,6 +77,20 @@ provenance: {origin: human}         # human | ai-draft（AI 草案）
 `verification.unwindset` 的鍵、`wp.provers`、`lean.theorems` 的 `statement` / `proof`（Lean 名稱）在載入規格時拒絕；
 `static_analysis.extra_checkers` 在 `static_analysis` 關卡執行分析器之前拒絕（`ERROR`）。已知例外：`spec_id`、
 `target.params[].name` 與 `leanc spec draft --id` 目前仍接受結尾的一個換行（不影響任何關卡的判定；是否收緊由專案負責人決定）。
+
+`verification.timeout_s` 乘上 `--timeout-scale` 後以 CPU 秒計（不足一秒進位），適用於 `cbmc` 與 `inductive` 關卡的每一次工具執行
+（cbmc、goto-cc、goto-instrument、gcc、clang），所以在忙碌的機器上等待其他程式不會用掉時限。牆鐘上限是它的四倍；從關卡開始算起過了八倍之後，每次執行只剩
+一倍（牆鐘）。觸及任一上限都是 `TIMEOUT`，訊息寫明是 CPU 時間還是牆鐘時間。其他關卡的 `timeout_s` 是牆鐘時間。
+
+CBMC 分析的規模記在 `details.cost`（每次執行的 `program_steps`、`conditions`、`variables`、`clauses`），這些數字與機器快慢無關。
+CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階段：
+
+| 停在 | 先檢查 |
+|---|---|
+| `while unwinding loops, last at f.0 iteration N` | 該迴圈是否每次都有進展；`unwind` / `unwindset` 是否遠大於需要；harness 的輸入範圍 |
+| `while building the formula for the solver` | harness 的陣列與物件大小、展開次數 |
+| `in the SAT solver` | 寬的乘法、除法與取餘；縮小 harness 的輸入範圍，或把 harness 拆成幾個規格；最後才加大 `timeout_s` |
+| `while reading the program` | `timeout_s` 是否太小 |
 
 ## V2：C++20、Frama-C/WP、Lean 4
 
@@ -155,7 +169,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   `verification.malloc_may_fail: true` 會被規格驗證器拒絕（本版本不支援：malloc 失敗旗標只在 DFCC 步驟有作用，交給之後的 cbmc 會被忽略），
   關卡本身遇到它也回報 `ERROR`。
 * 關卡也使用 `verification` 區段的 `unwind`（harness 與函式庫迴圈的展開界限，至少為最長的 assigns 清單 + 2）、`object_bits`
-  （同時交給 goto-cc 與 cbmc）、`timeout_s` 與 `memory_mb`（每一次工具執行的上限，乘上 `--timeout-scale`；逾時為 `TIMEOUT`）。
+  （同時交給 goto-cc 與 cbmc）、`timeout_s` 與 `memory_mb`（每一次工具執行的上限；`timeout_s` 的計法與 `cbmc` 關卡相同，逾時為 `TIMEOUT`）。
 * 需要 `cbmc`、`goto-cc`、`goto-instrument`（`LEANC_CBMC`、`LEANC_GOTO_CC`、`LEANC_GOTO_INSTRUMENT`），三者都必須是經過測試的
   CBMC 5.95.1（`toolchain/cprover.py` 的 `TESTED_INDUCTIVE_CBMC`），否則關卡為 `ERROR`。
 
