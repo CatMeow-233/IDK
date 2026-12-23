@@ -162,7 +162,7 @@ class ImplicitIntCheck:
 
 
 def _gcc_location(line: str) -> Location | None:
-    located = _SOURCE_ERROR_RE.match(line) or _PLACE_RE.match(line)
+    located = _PLACE_RE.match(line)
     if located is None:
         return None
     column = located.group("column")

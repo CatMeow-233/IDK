@@ -11,7 +11,7 @@ from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
 from leanc.rules.c_text import UNREADABLE_LIST
 from leanc.rules.front_end_words import FRONT_END_WORD_RULE, editable_word_findings, verified_text_word_sites
-from leanc.rules.typeof_operands import typeof_uses
+from leanc.rules.typeof_operands import SHIFT_IN_A_SIZE, typeof_uses
 
 DECLARATIONS = """
 struct item { char mark; short pair[2]; unsigned char low; _Bool set; struct { long wide; } in; };
@@ -43,6 +43,7 @@ REFUSED = {
 }
 NARROW_TYPED = ["low > 1", "low == tiny", "!low", "low && 1", "low || 0", "low ? low : low", "low ?: low", "__extension__ (low > 1)"]
 ARRAYS = ["(0, pair)", "__builtin_choose_expr(1, pair, 0)"]
+SHIFTED_SIZES = ["char (*)[5 + ((1 << 33) < 0)]", "char [sizeof(char [1 >> 40])]", "__typeof__(char [1 << 33]) *"]
 MANY = 20000
 SCAN_BUDGET_S = 20
 LONG_TEXTS = {
@@ -85,6 +86,17 @@ def test_an_operand_with_another_operator_is_refused(operand):
 def test_cbmc_gives_a_refused_operand_another_type(tmp_path, operand):
     body = f"__typeof__({operand}) v[1]; found = sizeof(v);" if operand in ARRAYS else f"__typeof__({operand}) v = 600; found = v;"
     assert cbmc_disagrees(tmp_path, f"{DECLARATIONS}static long probe(void) {{ long found; {body} return found; }}\n")
+
+
+@pytest.mark.parametrize("operand", SHIFTED_SIZES)
+def test_a_shift_in_an_array_size_is_refused(operand):
+    assert SHIFT_IN_A_SIZE in refused_tokens(f"__typeof__({operand}) b;")
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_cbmc_gives_a_shifted_size_another_value(tmp_path):
+    body = f"static char all[64]; __typeof__({SHIFTED_SIZES[0]}) at = (void *)all; return (char *)(at + 1) - all;"
+    assert cbmc_disagrees(tmp_path, f"static long probe(void) {{ {body} }}\n")
 
 
 def test_the_operand_is_shown_and_each_typeof_is_judged_on_its_own():
