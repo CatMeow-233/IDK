@@ -101,6 +101,20 @@ def test_a_condition_that_names_an_enumeration_is_read(use):
     assert [len(_sites(MARKER + form.replace("sizeof(b)", use))) for form in ASSERT_FORMS.values()] == [1, 1]
 
 
+def test_an_assertion_whose_copies_the_enum_conversion_changed_differently_still_holds_one():
+    text = MARKER + ASSERT_FORMS["gnu mode"]
+    converted = text.replace("sizeof ((", "sizeof (((unsigned)((").replace("offsetof_ok) ?", "offsetof_ok))) ?")
+    assert converted != text and len(_sites(converted)) == 3
+    (site,) = constant_sites(converted, PROJECT_FILES.get, before_conversion=text)
+    assert site.text == "sizeof ( b )" and site.start == converted.rindex("sizeof(b)")
+
+
+def test_a_conversion_that_adds_a_size_word_is_an_error():
+    text = MARKER + "size_t n = sizeof(x);"
+    with pytest.raises(SiteScanError, match="other size words"):
+        constant_sites(text + "size_t m = sizeof(x);", PROJECT_FILES.get, before_conversion=text)
+
+
 def test_a_size_cast_to_void_is_a_site_like_the_sizes_inside_it():
     text = "size_t f(void) { (void)sizeof(enum { K = sizeof(T) }); return K; }"
     assert [site.text for site in _sites(MARKER + text)] == ["sizeof ( enum { K = sizeof ( T ) } )", "sizeof ( T )"]

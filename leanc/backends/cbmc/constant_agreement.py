@@ -103,7 +103,7 @@ class _Unit:
     def certified(self, agreement: Agreement | TextProblem, cbmc_text: str) -> _CertifiedConstants | ToolProblem:
         project_file = snapshot_file(self.ctx)
         try:
-            by_cbmc = constant_sites(cbmc_text, project_file)
+            by_cbmc = constant_sites(cbmc_text, project_file, before_conversion=self.view.unit.checked_text)
             if not by_cbmc:
                 return _CertifiedConstants()
             clang_text = self.view.text_with_the_meaning_of_the_build(agreement)

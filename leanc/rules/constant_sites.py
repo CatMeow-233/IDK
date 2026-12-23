@@ -164,20 +164,26 @@ class _Operands:
         return ConstantSite(first.start, last.start + len(last.text), first.text, text, first.origin)
 
 
-def _with_one_copy_of_assert_conditions(tokens: list[Token]) -> list[Token]:
-    kept = with_one_assert_spelling(tokens)
-    starts = {token.start for token in kept}
+def _compared_size_words(tokens: list[Token]) -> list[bool]:
+    starts = {token.start for token in with_one_assert_spelling(tokens)}
     operands = _Operands(tokens)
     for at, token in enumerate(tokens):
         if token.text == ENUM_WORD and token.start not in starts and operands.defines_enumerators(at):
             raise operands.unreadable(at, "an assert condition that defines an enumerator (glibc writes the condition twice)")
-    return kept
+    return [token.start in starts for token in tokens if token.text in SITE_WORDS]
 
 
-def constant_sites(text: str, project_file: ProjectFile) -> tuple[ConstantSite, ...]:
+def constant_sites(text: str, project_file: ProjectFile, *, before_conversion: str | None = None) -> tuple[ConstantSite, ...]:
     tokens = project_tokens(text, project_file, directive_lines=True, code_only=True)
-    operands = _Operands(_with_one_copy_of_assert_conditions(tokens))
-    sites = tuple(operands.site(at) for at, word in enumerate(operands.words) if word in SITE_WORDS)
+    operands = _Operands(tokens)
+    spelled = [at for at, word in enumerate(operands.words) if word in SITE_WORDS]
+    if before_conversion is None or before_conversion == text:
+        compared = _compared_size_words(tokens)
+    else:
+        compared = _compared_size_words(project_tokens(before_conversion, project_file, directive_lines=True, code_only=True))
+    if len(compared) != len(spelled):
+        raise SiteScanError("the text with converted enum operands holds other size words than the text itself")
+    sites = tuple(operands.site(at) for at, kept in zip(spelled, compared) if kept)
     taken = next((at for at, word in enumerate(operands.words) if word.startswith(CHECK_NAME)), None)
     if sites and taken is not None:
         raise operands.unreadable(taken, f"the name {operands.words[taken]}, which the constant check inserts itself,")

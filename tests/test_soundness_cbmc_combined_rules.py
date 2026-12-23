@@ -52,6 +52,8 @@ SIZE_OF_AN_ELEMENT = (
     "static size_t w_pick(enum w_kind kind) { return sizeof(w_args[kind]) / 6; }"
 )
 ELEMENT_FOR_BOTH_TOOLS = f"sizeof ( w_args [ kind ] ) at {SOURCE_FILE}:4 is 8 for CBMC and 24 for clang"
+ASSERTED_ENUM = f"#include <assert.h>\n{ENUM_KIND}\nstatic size_t w_pick(enum w_kind kind) {{ assert(kind); return sizeof kind; }}"
+ASSERTED_IN_THE_HARNESS = "    enum w_mode on = W_ON;\n    assert(on);\n"
 SIZE_THE_SIGN_OF_AN_ENUM_DECIDES = Shape(
     f"{ENUM_KIND}\nstatic size_t w_pick(void) {{ return sizeof(char[(enum w_kind)0 - 1 > 0 ? 4 : 1]); }}", "w_pick()"
 )
@@ -94,6 +96,13 @@ def test_the_constant_check_reads_the_converted_text_and_places_its_files_like_t
     checked = ctx.build_dir / "cbmc" / "constants" / "cbmc_check"
     for source, conversion in ((SOURCE_FILE, "w_bytes[((unsigned int)(kind))]"), (HARNESS_FILE, "((unsigned int)(mode)) + 1 > 0")):
         assert conversion in (checked / Path(source).with_suffix(".i")).read_text()
+
+
+def test_an_asserted_enum_leaves_the_sizes_of_a_unit_comparable(tmp_path):
+    harness = HARNESS_WITH_ENUM.replace(ENUM_OBJECT, ENUM_OBJECT + ASSERTED_IN_THE_HARNESS)
+    res = run_cbmc(layout_project(tmp_path, source=tally_source(ASSERTED_ENUM, "w_pick(W_HIGH) - 4"), harness=harness))
+    assert res.outcome is Outcome.PASS, res.summary
+    assert {source: found["certified"] for source, found in res.details["constants"].items()} == {SOURCE_FILE: 1, HARNESS_FILE: 0}
 
 
 @pytest.mark.parametrize(
