@@ -61,6 +61,7 @@ REFUSED = {
     "static unsigned n = -1.0;": OUTSIDE.format(code="-1.0"),
     "static int n = (int)(3e9 * (1 - 1 / 2));": OUTSIDE.format(code="(int)(3e9 * (1 - 1 / 2))"),
     "static int n = (int)(float)2147483647;": OUTSIDE.format(code="(int)(float)2147483647"),
+    "enum { LOW = 100, NEXT }; static signed char n = NEXT * 1.27;": OUTSIDE.format(code="NEXT * 1.27"),
     "static int n = 2147483584.0f;": OUTSIDE.format(code="2147483584.0f"),
     "int f(void) { return (int)(2147483520.0f + 100.0f); }": OUTSIDE.format(code="(int)(2147483520.0f + 100.0f)"),
     "static int n = (int)(sizeof(int) * 1.5);": UNKNOWN.format(code="(int)(sizeof(int) * 1.5)"),

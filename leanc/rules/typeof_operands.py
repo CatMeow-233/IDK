@@ -59,7 +59,7 @@ def _sites(code: str, start: int, end: int) -> list[_Site]:
         if token.lastgroup == TYPEOF:
             sites.append(_Site(token.start()))
         elif text in OPENING and kind == TYPEOF:
-            brackets.append(_Bracket(sites[-1], sites[-1], size_in))
+            brackets.append(_Bracket(sites[-1], sites[-1]))
         elif text in OPENING:
             holds_arguments = text == "[" or previous in CLOSING or (kind == NAME and previous not in WORDS_BEFORE_AN_EXPRESSION)
             brackets.append(_Bracket(None if holds_arguments else site, size_in=size_in or (site if text == "[" else None)))
