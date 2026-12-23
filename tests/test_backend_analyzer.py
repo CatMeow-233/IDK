@@ -408,6 +408,15 @@ def test_invalid_checker_name_rejected_without_running(tmp_path):
     assert res.invocations == []
 
 
+def test_a_checker_name_with_a_trailing_newline_is_rejected_without_running(tmp_path):
+    ctx = make_project(
+        tmp_path, {"src/a.c": CLEAN, "include/a.h": HEADER}, static_analysis={"extra_checkers": ["core.DivideZero\n"]}
+    )
+    res = run_static_analysis(ctx)
+    assert res.outcome is Outcome.ERROR and "invalid static_analysis.extra_checkers" in res.summary
+    assert res.invocations == []
+
+
 def test_invalid_checker_name_is_reported_before_the_toolchain_lookup(tmp_path):
     ctx = make_project(
         tmp_path, {"src/a.c": CLEAN, "include/a.h": HEADER}, static_analysis={"extra_checkers": ["core;rm -rf"]}

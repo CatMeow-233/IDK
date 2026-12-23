@@ -67,16 +67,16 @@ _SHELL_SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./+@,-]+$")
 def shell_unsafe_preprocessor_argument(ctx: BackendContext) -> str | None:
     spec = ctx.spec
     for directory in spec.sources.include_dirs:
-        if not _SHELL_SAFE_INCLUDE_DIR_RE.match(directory):
+        if not _SHELL_SAFE_INCLUDE_DIR_RE.fullmatch(directory):
             return f"include directory {directory!r} cannot be passed safely to Frama-C's preprocessor"
     for define in spec.compile.defines:
-        if not _SHELL_SAFE_DEFINE_RE.match(define):
+        if not _SHELL_SAFE_DEFINE_RE.fullmatch(define):
             return f"define {define!r} cannot be passed safely to Frama-C's preprocessor"
     return None
 
 
 def shell_unsafe_temp_dir(path: Path) -> str | None:
-    if _SHELL_SAFE_PATH_RE.match(str(path)):
+    if _SHELL_SAFE_PATH_RE.fullmatch(str(path)):
         return None
     return (f"Frama-C's temporary directory {str(path)!r} has a character that Frama-C passes unquoted to its "
             "preprocessor command (a space, a quote or another shell character); move the project to a path without them")
