@@ -37,6 +37,7 @@ enum { MIXED = -1, ABOVE_INT = 0xffffffffu, BESIDE_MIXED = 1 };
 enum { WIDE = 0x1ffffffffll, BESIDE_WIDE = 1 };
 enum __attribute__((packed)) tight { TIGHT = 1, TIGHTEST = 200 };
 typedef enum { CLOSED = 1 } __attribute__((packed)) closed;
+enum { SUFFIXED = 8u, BELOW_ZERO = SUFFIXED - 9 < 0, SPELLED = ',', SHIFTED = 1ul << SUFFIXED, MEASURED = sizeof(long) };
 """
 AS_WRITTEN, LIKE_GCC = 0, 1
 VALUES = {
@@ -50,12 +51,23 @@ VALUES = {
     "sizeof(TIGHT)": (4, 1),
     "sizeof(CLOSED)": (4, 1),
     "TIGHT - 2 < 0": (1, 1),
+    "SUFFIXED - 9 < 0": (1, 0),
+    "BELOW_ZERO": (1, 0),
+    "SPELLED - 45 < 0": (1, 0),
+    "SHIFTED - 257 < 0": (1, 0),
+    "MEASURED - 9 < 0": (1, 0),
 }
 HEADER = "enum mode { OFF, ON, MODES };\nint add(int a, int b);\n"
 CONSTANTS = "enum { CELLS = 8, EMPTY = 0 };\n"
 READ_ALIKE = {
     "no enum": ("int add(int a, int b) { return a + b; }\n", INT_ENUM_TYPES),
     "constants": (CONSTANTS + "int add(int a, int b) { return a < CELLS ? a - CELLS : -CELLS; }\n", INT_ENUM_TYPES),
+    "constants of every spelling": (
+        "enum { SUFFIXED = 8u, SPELLED = ',', SHIFTED = 1 << SUFFIXED, MEASURED = sizeof(int) };\n"
+        "int add(int a, int b) { return a < SUFFIXED ? a - SHIFTED + SPELLED : b - MEASURED; }\n",
+        INT_ENUM_TYPES,
+    ),
+    "a constant above int": ("enum { ABOVE_INT = 0xffffffffu };\nint add(int a, int b) { return a + b; }\n", GCC_ENUM_TYPES),
     "a switch": (
         '#include "add.h"\nint add(int a, int b) { enum mode m = a; switch (m) { case ON: return b & ON; default: return m < MODES; } }\n',
         GCC_ENUM_TYPES,

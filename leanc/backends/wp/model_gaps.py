@@ -15,7 +15,9 @@ from leanc.backends.wp.gate_state import WpGate
 from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import FUNCTION_DECL, KIND_KEY, NAME_KEY, PLACE_KEY
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
-from leanc.rules.enum_operands import FILE_SCOPE, differing_function, with_constants_of_the_enum_type
+from leanc.rules.enum_operands import (
+    FILE_SCOPE, differing_function, every_constant_is_int, mentions_an_enum, with_constants_of_the_enum_type,
+)
 from leanc.rules.include_trace import DIRECTIVE_TRACE_SUFFIX
 from leanc.rules.unmodelled_c import unmodelled_code
 from leanc.specs.compile_options import is_diagnostic_option
@@ -48,6 +50,12 @@ class ModelGap(NamedTuple):
         return ":".join([*(str(part) for part in (self.file, self.line) if part), f" {self.problem}"]).lstrip()
 
 
+class EnumsOfAUnit(NamedTuple):
+    as_written: str
+    as_frama_c_types_them: str
+    are_int_constants: bool
+
+
 def gaps_in_code(gate: WpGate, declarations: dict[str, list[dict]]) -> list[ModelGap]:
     return [
         ModelGap(os.path.normpath(found.file), _line(gate, found.file, found.offset), found.problem)
@@ -72,19 +80,26 @@ def words_read_differently(gate: WpGate, codes: list[str]) -> list[ModelGap]:
     return [ModelGap(site.origin and site.origin.file, site.origin and site.origin.line, site.message) for site in sites]
 
 
+def read_enums(gate: WpGate, codes: dict[str, str]) -> dict[str, EnumsOfAUnit] | ToolProblem:
+    read: dict[str, EnumsOfAUnit] = {}
+    for source, code in codes.items():
+        if not mentions_an_enum(code):
+            continue
+        tree = _clang_output(gate, source, code, TREE_FLAGS)
+        if isinstance(tree, ToolProblem):
+            return tree
+        try:
+            root = parsed_tree(tree)
+            read[source] = EnumsOfAUnit(code, with_constants_of_the_enum_type(root, code), every_constant_is_int(root))
+        except RefusedCode as unreadable:
+            return ToolProblem(Outcome.ERROR, f"the enum types of {source} cannot be read: {unreadable}; no verdict")
+    return read
+
+
 def misread_enum_constants(
-    gate: WpGate, source: str, code: str, declarations: list[dict]
+    gate: WpGate, source: str, enums: EnumsOfAUnit, declarations: list[dict]
 ) -> list[ModelGap] | ToolProblem:
-    tree = _clang_output(gate, source, code, TREE_FLAGS)
-    if isinstance(tree, ToolProblem):
-        return tree
-    try:
-        as_frama_c_reads_it = with_constants_of_the_enum_type(parsed_tree(tree), code)
-    except RefusedCode as unreadable:
-        return ToolProblem(Outcome.ERROR, f"the enum types of {source} cannot be read: {unreadable}; no verdict")
-    if as_frama_c_reads_it == code:
-        return []
-    modules = [_clang_output(gate, source, text, CODE_FLAGS) for text in (code, as_frama_c_reads_it)]
+    modules = [_clang_output(gate, source, text, CODE_FLAGS) for text in (enums.as_written, enums.as_frama_c_types_them)]
     failed = next((module for module in modules if isinstance(module, ToolProblem)), None)
     if failed is not None:
         return failed

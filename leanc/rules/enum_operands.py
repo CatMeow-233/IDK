@@ -41,6 +41,7 @@ __all__ = [
     "differing_function",
     "enum_rewrite",
     "enum_type_names",
+    "every_constant_is_int",
     "may_read_enums_differently",
     "mentions_an_enum",
     "names_an_enum_type",
@@ -386,6 +387,11 @@ def enum_rewrite(root: dict, text: str) -> EnumRewrite:
         )
     signed_types = (*enums.signed_types, *operands.bit_fields.values()) if mentions_an_enum(_type_uses(text)) else ()
     return EnumRewrite(tuple(operands.wraps), signed_types)
+
+
+def every_constant_is_int(root: dict) -> bool:
+    enums = (_constants(node) for node in nodes(root) if node.get("kind") == ENUM_DECL)
+    return all(_fits_int(value) for constants in enums for value in _values(constants))
 
 
 def with_constants_of_the_enum_type(root: dict, text: str) -> str:

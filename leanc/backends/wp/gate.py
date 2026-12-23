@@ -49,7 +49,7 @@ from leanc.backends.wp.installation import (
     why3_config_provers,
 )
 from leanc.backends.wp.model_gaps import (
-    MODEL_GAPS_DETAIL, ModelGap, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers,
+    MODEL_GAPS_DETAIL, ModelGap, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers, read_enums,
     words_read_differently,
 )
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
@@ -61,7 +61,7 @@ from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
 from leanc.rules.acsl import acsl_violations, find_annotations, target_contracts
-from leanc.rules.enum_operands import may_read_enums_differently, names_an_enum_type
+from leanc.rules.enum_operands import names_an_enum_type
 from leanc.rules.include_trace import without_directive_trace
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import INSTALL_HINT, MIN_FRAMAC_MAJOR, find_framac, framac_version_key
@@ -256,11 +256,14 @@ class _WpRun(WpGate):
     def _read_clang_code(self) -> Verdict | None:
         codes = {rel: without_macro_lines(without_directive_trace(text)) for rel, text in self.clang_texts.items()}
         self.code_gaps += words_read_differently(self, list(codes.values()))
-        if not any(map(may_read_enums_differently, codes.values())) and not self._names_an_enum_type(codes):
+        enums = read_enums(self, codes)
+        if isinstance(enums, ToolProblem):
+            return Verdict(enums.outcome, enums.summary)
+        if all(unit.are_int_constants for unit in enums.values()) and not self._names_an_enum_type(codes):
             self.enum_types = INT_ENUM_TYPES
             return None
-        for rel, text in codes.items():
-            gaps = misread_enum_constants(self, rel, text, self.declarations[rel])
+        for rel, unit in enums.items():
+            gaps = misread_enum_constants(self, rel, unit, self.declarations[rel])
             if isinstance(gaps, ToolProblem):
                 return Verdict(gaps.outcome, gaps.summary)
             self.code_gaps += gaps

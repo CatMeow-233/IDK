@@ -1,0 +1,28 @@
+leanc_spec: 1
+spec_id: w-wp-enum-constant-spellings
+version: 1
+title: "Honest WP proof with a loop and a range check on enum constants that are no plain numbers"
+requirement: |
+  Clear all 8 cells, set cell keep to 1 and return 1; return 0 when keep is no index.
+language: {name: c, standard: c17}
+target:
+  function: w_keep
+  signature: "int w_keep(unsigned char *cells, int keep)"
+  params:
+    - {name: cells, type: "unsigned char *", description: "8 writable cells"}
+    - {name: keep, type: int, description: "index to set, or no index"}
+  returns: {type: int, description: "0 or 1"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
