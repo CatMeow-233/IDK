@@ -6,7 +6,7 @@ from typing import Any
 
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, signal_name, trusted_tool_terminating_signal
-from leanc.backends.wp.argv import StepLimitedSmokeTests, build_wp_argv
+from leanc.backends.wp.argv import build_wp_argv
 from leanc.backends.wp.console import ConsoleSummary, contract_merge_warning, parse_console
 from leanc.backends.wp.entered_files import FRAMA_C_TEXT_DIR
 from leanc.backends.wp.failures import located_error_diagnostics
@@ -15,7 +15,7 @@ from leanc.backends.wp.goals import GoalTally, is_goal_list, tally_goals
 from leanc.backends.wp.installation import framac_share_dir
 from leanc.backends.wp.verdict import MAX_LISTED, Verdict, excerpt
 from leanc.foundation.redact import redact
-from leanc.foundation.runner import ProcResult
+from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.framac import INSTALL_HINT
 
@@ -47,7 +47,8 @@ class FramaCRun:
         self.report_key = "report_json"
         self.report_ref: str | None = None
         self.provers = list(gate.wp.provers)
-        self.step_run: StepLimitedSmokeTests | None = None
+        self.why3_conf = gate.why3_conf_used
+        self.smoke_test_prover: str | None = None
         self.purpose = ""
         self.proc: ProcResult
         self.console = ConsoleSummary()
@@ -90,11 +91,17 @@ class FramaCRun:
             gate.fc,
             report_json=self.report,
             work_dir=self.work,
-            why3_conf=gate.why3_conf_used,
-            step_run=self.step_run,
+            why3_conf=self.why3_conf,
+            smoke_test_prover=self.smoke_test_prover,
+        )
+        limits = Limits(
+            timeout_s=gate.remaining_s(),
+            memory_mb=gate.limits.memory_mb,
+            max_output_bytes=gate.limits.max_output_bytes,
+            max_file_mb=gate.limits.max_file_mb,
         )
         env = {"TMPDIR": str(self.text_dir), **pinned_build_time(gate.ctx)}
-        self.proc = gate.invoke(self.name, "frama-c", argv, gate.remaining_limits(), env)
+        self.proc = gate.invoke(self.name, "frama-c", argv, limits, env)
         return None
 
     def _console_text(self) -> str:
@@ -144,7 +151,8 @@ class FramaCRun:
         if self.console.errors or proc.exit_code != 0:
             located = located_error_diagnostics(self.console.messages)
             self.gate.diagnostics += located
-            errors = [f"{error.location.short()}: {error.message}" for error in located] + self.console.errors
+            errors = [f"{error.location.short()}: {error.message}" for error in located]
+            errors += [error for error in self.console.errors if not located_error_diagnostics([error])]
             shown = excerpt(errors) or redact(self._console_text().strip())[-MAX_CONSOLE_TAIL:]
             return Verdict(
                 Outcome.ERROR,
@@ -231,10 +239,8 @@ class FramaCRun:
     def _goal_totals_agree(self) -> bool:
         console = self.console
         discharged = console.goals_discharged_without_prover()
-        unreachable = len(console.unreachable_places)
-        if len(self.tally.entries) + discharged + unreachable != console.total:
-            return False
-        return unreachable == 0 or self.tally.passed + discharged == console.proved
+        total = len(self.tally.entries) + discharged + len(console.unreachable_places)
+        return (self.tally.passed + discharged, total) == (console.proved, console.total)
 
     def _smoke_counts_agree(self) -> bool:
         if self.console.smoke is None:

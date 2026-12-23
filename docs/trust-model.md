@@ -104,7 +104,7 @@ Lean C 把所有產物分成三類：
 | 產物 | 信任 | 規則 |
 |---|---|---|
 | ACSL 契約（受保護標頭中目標函式原型前） | 可信（批准、雜湊鎖定） | WP 只對它證明；可編輯檔中目標函式的任何契約都被拒絕（Frama-C 會合併契約，`requires \false` 會讓一切 vacuous） |
-| 受保護標頭中的 `axiom`、admit 子句、沒有函式本體的函式的契約 | 可信（批准、雜湊鎖定），未經證明 | WP 直接採用；PASS 之後 Frama-C 的性質報告（`-report`）把它們逐條寫進 `PROVED` 的 `assumptions`（`axiom` 只列名稱），Frama-C 自己標頭的只列函式名稱與數量；無法列出時會明說，判決不變。遞迴邏輯定義與 `inductive` 述詞不在該報告中 |
+| 受保護標頭中的 `axiom`、匯入的 Why3 模組（`import why3: ...`）、admit 子句、沒有函式本體的函式的契約 | 可信（批准、雜湊鎖定），未經證明 | WP 直接採用；PASS 之後 Frama-C 的性質報告（`-report`）把它們逐條寫進 `PROVED` 的 `assumptions`（`axiom` 只列名稱；Why3 模組的公理不在該報告中，模組名稱取自 Frama-C 前處理後的註解），Frama-C 自己標頭的只列函式名稱與數量；無法列出時會明說，判決不變。遞迴邏輯定義與 `inductive` 述詞不在該報告中 |
 | 可編輯 C 中的 ACSL | 不受信任 | 只允許 loop invariant/assigns/variant、assert/check、static helper 契約、非遞迴有本體的 predicate/logic、lemma；`admit`、`axiom`、`ghost`、`inductive`、巨集展開技巧一律拒絕 |
 | Lean 模型與定理敘述 | 可信（批准、雜湊鎖定） | 由可信 checker 確認證明常數的型別**正好**是批准的敘述；checker 原始碼只 import `Lean`、以 `lean --run` 執行，規格與證明模組由 `importModules` 當資料載入（不執行初始化程式、不載入擴充），因此證明檔定義的名稱不能改變 checker 的意義；收集公理時走訪同名常數在每個已載入模組中的副本（`importModules` 對重複的定理只保留一份本體）；編譯後模組中若有常數的儲存名稱與其內容所載名稱不一致，或同一名稱在同一模組內儲存兩次，所有定理都不算已證明；checker 的輸入由 gate 寫入的 JSON 請求檔傳入，panic 視為 ERROR |
 | Lean 證明 | 不受信任（AI 撰寫） | kernel 檢查 + `leanchecker` replay；只接受 `propext`/`Classical.choice`/`Quot.sound`；禁止 `sorry`、`axiom`、`unsafe`、`native_decide`、`set_option`（少數除外）、metaprogramming、新 instance/notation/macro；在沙箱中編譯（Lean 編譯期可以執行程式碼） |

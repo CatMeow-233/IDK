@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import dataclasses
 import os
 import time
 from pathlib import Path
@@ -106,8 +105,11 @@ class WpGate:
             duration_s=round(time.monotonic() - self.started, 3),
         )
 
-    def remaining_limits(self) -> Limits:
-        return dataclasses.replace(self.limits, timeout_s=max(1.0, self.deadline - time.monotonic()))
+    def start_time_allowance(self) -> None:
+        self.deadline = time.monotonic() + self.limits.timeout_s
+
+    def remaining_s(self) -> float:
+        return max(1.0, self.deadline - time.monotonic())
 
     def invoke(
         self, what: str, tool: str, argv: list[str], limits: Limits, env: dict[str, str] | None = None

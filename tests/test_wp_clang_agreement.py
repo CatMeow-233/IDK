@@ -9,6 +9,7 @@ from wp_support import (
     GOOD_CONTRACT,
     PASS_CONSOLE,
     PASSING,
+    PROOF_GOALS,
     SMOKE_GOAL,
     compare_without_proving,
     fake_framac_installer,
@@ -31,9 +32,10 @@ PLAIN_HEADER = ADD_H.format(contract="")
 VA_LIST_HEADER = PLAIN_HEADER.replace("int add(", "#include <stdarg.h>\n#define WIDTH sizeof(va_list)\nint add(")
 NO_SYSTEM_HEADERS = FRAMA_C_HEADERS_FLAGS[0]
 FIRST_PROOF_LOG = "wp_log"
-STEP_RUN_LOG = "wp-smoke-0_log"
+REPEATED_SMOKE_LOG = "wp-smoke-0_log"
 CLANG_TEXT = '# 1 "src/impl.c"\nint limit = 1;\n'
-PROVED_TEXT = '# 0 "{unit}"\n#define LIMIT 1\n/* kept */ int limit = 1;\n'
+DUMPED_MACRO = "#define LIMIT 1"
+PROVED_TEXT = f'# 0 "{{unit}}"\n{DUMPED_MACRO}\n/* kept */ int limit = 1;\n'
 OTHER_TEXT = PROVED_TEXT.replace("= 1", "= 2")
 LATIN_1_TEXT = PROVED_TEXT.replace("1;", '"\ufffd";')
 SKEWED_C = '#include "add.h"\n\nint add(int a, int b)\n{\n    return a + b + SKEW;\n}\n'
@@ -122,9 +124,11 @@ def fake_framac(tmp_path, monkeypatch):
     return fake_framac_installer(tmp_path, monkeypatch)
 
 
-def _project_with_kept_text(install, proved: str, goals: list[dict] = PASSING) -> BackendContext:
-    step_run = fake_run({SMOKE_GOAL: "stepout"}, unit_text=proved)
-    return install(goals, PASS_CONSOLE, step_runs=[step_run], clang_text=CLANG_TEXT, unit_text=proved)
+def _project_with_kept_text(install, proved: str, proof_goals: list[dict] = PROOF_GOALS) -> BackendContext:
+    kept = {"unit_text": proved, "pass_text": proved.replace(DUMPED_MACRO, "")}
+    cpu_limited_run = fake_run({SMOKE_GOAL: "unknown"}, **kept)
+    proof = fake_run({SMOKE_GOAL: "timeout"}, proof_goals=proof_goals)
+    return install(proof.goals, proof.console, cpu_limited_runs=[cpu_limited_run], clang_text=CLANG_TEXT, **kept)
 
 
 def _with_a_second_source(ctx: BackendContext, text: str) -> BackendContext:
@@ -152,11 +156,11 @@ def test_other_project_text_is_an_error_before_the_smoke_tests_are_repeated(fake
     (diagnostic,) = result.diagnostics
     assert (diagnostic.rule_id, diagnostic.location.file, diagnostic.location.line) == (PROJECT_TEXT_RULE_ID, "src/impl.c", 1)
     assert Reason.PROJECT_TEXT_DIFFERS in [code.code for code in stage_reason_codes(result)]
-    assert FIRST_PROOF_LOG in result.details["raw"] and STEP_RUN_LOG not in result.details["raw"]
+    assert FIRST_PROOF_LOG in result.details["raw"] and REPEATED_SMOKE_LOG not in result.details["raw"]
 
 
 def test_other_project_text_does_not_hide_a_refuted_goal(fake_framac):
-    refuted = [*PASSING[1:], fake_goal("ensures", passed=False, verdict="invalid")]
+    refuted = [*PROOF_GOALS[1:], fake_goal("ensures", passed=False, verdict="invalid")]
     result = run_wp(_project_with_kept_text(fake_framac, OTHER_TEXT, refuted))
     assert result.outcome is Outcome.FAIL, result.summary
 
@@ -201,6 +205,15 @@ def test_a_header_branch_only_one_tool_takes_is_an_error(tmp_path, test):
     result = run_wp(make_project(tmp_path, header=_header_with_a_branch(test), src=SKEWED_C))
     assert result.outcome is Outcome.ERROR, result.summary
     assert "at src/impl.c:5" in result.summary and "(clang: '1 ; }'; Frama-C: '0 ; }')" in result.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_time_stamp_the_build_does_not_have_is_an_error(tmp_path):
+    header = ADD_H.format(contract=GOOD_CONTRACT).replace("/*@", "#define SKEW (__TIME__[0] * 0)\n/*@")
+    ctx = make_project(tmp_path, header=header, src=SKEWED_C)
+    ctx.build_epoch_s = 0
+    result = run_wp(ctx)
+    assert result.outcome is Outcome.ERROR and '"00:00:00"' in result.summary, result.summary
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

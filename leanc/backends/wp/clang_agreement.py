@@ -67,7 +67,7 @@ class _Unit:
         self.built_code = _MACRO_LINE_RE.sub("", self.built_text)
         self.proved_code = _MACRO_LINE_RE.sub("", without_comments(texts.by_frama_c))
         self.project_file = snapshot_file(self.gate.ctx)
-        self.limits = self.gate.remaining_limits()
+        self.limits = self.gate.limits
         self.constants = ClangConstants(TOOL, self.source, self.limits, self.run_clang_on)
 
     def problem(self) -> ToolProblem | None:

@@ -1,11 +1,22 @@
 from __future__ import annotations
 
 import pytest
-from wp_support import ADD_C, ADD_H, GOOD_CONTRACT, PASS_CONSOLE, PASSING, fake_framac_installer, fake_goal, make_project
+from wp_support import (
+    ADD_C,
+    ADD_H,
+    GOOD_CONTRACT,
+    PASS_CONSOLE,
+    PASSING,
+    SMOKE_GOAL,
+    fake_framac_installer,
+    fake_goal,
+    fake_run,
+    make_project,
+)
 
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import PROPERTY_REPORT_FLAG
-from leanc.backends.wp.assumed_properties import AssumedProperty, parse_property_report
+from leanc.backends.wp.assumed_properties import AssumedProperty, imported_modules, parse_property_report
 from leanc.backends.wp.assumptions import ASSUMED_WITHOUT_PROOF
 from leanc.foundation.status import Outcome
 
@@ -32,15 +43,34 @@ UNREADABLE_REPORTS = {
     "failed": {"stdout": REPORT, "exit_code": 1},
     "timed out": {"stdout": REPORT, "timed_out": True, "exit_code": None},
 }
+ANNOTATIONS_WITH_IMPORTS = r"""
+/* import why3: not::An_annotation; */
+/*@ import why3: real::Trigonometry; */
+/*@ import \wp::why3: // Frama-C keeps this comment; it ends the line
+      number::Gcd \as G; import why3: real::Trigonometry;*/
+/*@ module Outer { axiom low: \true; import why3 : int::Abs; } */
+/*@ import Outer; import Outer::Inner \as I; */
+/*@ ensures \result.import == (0 ? 1 : 2); */
+struct s { int import; } read(void);
+"""
+TRIGONOMETRY_H = """\
+#define THEORY real::Trigonometry
+/*@ import why3: THEORY; */
+/*@ requires 0 <= a <= 10; assigns \\nothing; ensures Trigonometry::cos(0.0) == 1.0; ensures \\result == a; */
+int same(int a);
+"""
 ASSUMING_H = """\
 #ifndef ADD_H
 #define ADD_H
 #include <stdlib.h>
 #include "FRAMAC_SHARE/sensor.h"
 #define RANGE_AXIOM weight_range
+#define JOINED(a, b) a##b
 /*@ axiomatic Weight {
       logic integer weight(integer n) reads \\nothing;
       axiom RANGE_AXIOM: \\forall integer n; 0 <= weight(n) <= 100;
+      axiom nonnegative: \\forall integer n; 0 <= weight(n);
+      axiom JOINED(ato, i): weight(0) == 0;
     } */
 /*@ requires -1000 <= a <= 1000 && 0 <= b <= 1000;
     assigns \\nothing;
@@ -104,6 +134,12 @@ def test_what_no_frama_c_header_spells_is_listed_in_full(fake_framac):
     assert "read_sensor(): " in contract and f"{READ_SENSOR_CLAUSE.label}: {READ_SENSOR_CLAUSE.text}" in contract
 
 
+def test_modules_loaded_from_outside_the_text_are_named_once():
+    assert imported_modules([ANNOTATIONS_WITH_IMPORTS, ANNOTATIONS_WITH_IMPORTS]) == [
+        "why3: real::Trigonometry", "\\wp::why3: number::Gcd \\as G", "why3 : int::Abs",
+    ]
+
+
 def test_a_function_with_generated_clauses_is_named_and_the_list_is_not_called_empty(fake_framac):
     console = ("[kernel:annot:missing-spec] src/impl.c:4: Warning: \n  Neither code nor explicit exits and terminates for "
                "function read_sensor, generating default clauses\n" + PASS_CONSOLE)
@@ -119,11 +155,25 @@ def test_only_a_pass_is_followed_by_the_property_report(fake_framac):
     assert not any(PROPERTY_REPORT_FLAG in i.argv for i in res.invocations)
 
 
+def test_a_contradiction_that_only_the_repeated_smoke_tests_find_ends_without_the_property_report(fake_framac):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, cpu_limited_runs=[fake_run({SMOKE_GOAL: "valid"})]))
+    assert res.outcome is Outcome.INCONCLUSIVE and [f.kind for f in res.failures] == ["vacuity"]
+    assert not any(PROPERTY_REPORT_FLAG in i.argv for i in res.invocations)
+
+
 def test_a_proof_that_assumes_nothing_says_so(tmp_path, needs_framac):
     res = run_wp(make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C))
     assert res.outcome is Outcome.PASS, res.summary
     (statement,) = _assumed_statements(res)
     assert statement.endswith("contracts of functions without a body): none")
+
+
+def test_a_proof_from_the_axioms_of_a_why3_module_names_the_module(tmp_path, needs_framac):
+    source = '#include "add.h"\nint same(int a) { return a; }\n'
+    res = run_wp(make_project(tmp_path, header=TRIGONOMETRY_H, src=source, function="same", wp={"provers": ["z3"]}))
+    assert res.outcome is Outcome.PASS, res.summary
+    (statement,) = _assumed_statements(res)
+    assert statement.endswith("the axioms of imported modules: why3: real::Trigonometry")
 
 
 def test_every_assumed_property_of_the_project_is_listed_and_the_libc_is_counted(tmp_path, needs_framac):
@@ -135,8 +185,8 @@ def test_every_assumed_property_of_the_project_is_listed_and_the_libc_is_counted
     ctx.spec.sources.headers.append(sensor)
     res = run_wp(ctx)
     assert res.outcome is Outcome.PASS, res.summary
-    axiom, sensor_contract, target, library = _assumed_statements(res)
-    assert axiom.endswith("global annotations: Axiom 'weight_range'")
+    axioms, sensor_contract, target, library = _assumed_statements(res)
+    assert axioms.endswith("global annotations: Axiom 'atoi'; Axiom 'nonnegative'; Axiom 'weight_range'")
     assert "read_sensor(): " in sensor_contract
     for clause in ("ensures bounded: 0 <= \\result <= 100", "Post-condition for 'cold'", "assigns \\nothing;"):
         assert clause in sensor_contract

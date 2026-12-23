@@ -10,7 +10,6 @@ from leanc.rules.acsl import TargetContract
 
 TOOL = "frama-c-wp"
 MAX_QUOTED_SOURCE_CHARS = 160
-MAX_CONSOLE_MESSAGE_CHARS = 300
 MISSING_CLAUSE_RULE = "missing-clause"
 ELLIPSIS = "..."
 DIAGNOSTIC_RULE_BY_FAILURE_KIND = {"unproved": "unproved", "vacuity": "smoke-test", "counterexample": "invalid"}
@@ -192,7 +191,7 @@ def _console_diagnostics(messages: list[str], pattern: re.Pattern[str], severity
             tool=TOOL,
             rule_id=found.groupdict().get("rule", MISSING_CLAUSE_RULE),
             severity=severity,
-            message=found["text"][:MAX_CONSOLE_MESSAGE_CHARS],
+            message=found["text"],
             location=Location(file=found["file"], line=int(found["line"])),
         )
         for found in located

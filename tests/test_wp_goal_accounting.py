@@ -78,12 +78,12 @@ def test_without_a_refuted_smoke_test_the_counts_are_equal_or_the_gate_is_error(
     assert res.outcome is Outcome.ERROR and "inconsistent WP output: smoke tests" in res.summary
 
 
-def test_a_step_run_lists_one_prover_so_it_counts_a_refuted_smoke_test_once(fake_framac):
+def test_a_cpu_limited_run_lists_one_prover_so_it_counts_a_refuted_smoke_test_once(fake_framac):
     proof = fake_run({SMOKE_GOAL: "timeout"})
-    step_run = fake_run({SMOKE_GOAL: "valid"})
-    once = _verdict_of(fake_framac, proof, step_runs=[step_run])
+    repeated = fake_run({SMOKE_GOAL: "valid"})
+    once = _verdict_of(fake_framac, proof, cpu_limited_runs=[repeated])
     assert once.outcome is Outcome.INCONCLUSIVE and [f.kind for f in once.failures] == ["vacuity"]
-    twice = _verdict_of(fake_framac, proof, step_runs=[_with_smoke_line(step_run, 0, 2)])
+    twice = _verdict_of(fake_framac, proof, cpu_limited_runs=[_with_smoke_line(repeated, 0, 2)])
     assert twice.outcome is Outcome.ERROR and "inconsistent WP output: smoke tests" in twice.summary
 
 
@@ -116,6 +116,16 @@ def test_unreachable_code_is_a_vacuity_result(fake_framac):
     assert res.details["smoke_tests"] == {"passed": 1, "total": 2}
 
 
+def test_a_proof_without_a_smoke_test_is_no_pass(fake_framac):
+    res = _verdict_of(fake_framac, fake_run({}))
+    assert res.outcome is Outcome.INCONCLUSIVE and "WP ran no smoke test" in res.summary, res.summary
+
+
+def test_unreachable_code_alone_is_a_failed_smoke_test(fake_framac):
+    res = _verdict_of(fake_framac, _with_unreachable_code(fake_run({})))
+    assert "1 smoke test(s) failed" in res.summary and "WP ran no smoke test" not in res.summary, res.summary
+
+
 def test_unreachable_code_beside_refuted_smoke_tests_is_counted_exactly(fake_framac):
     run = _with_unreachable_code(_with_smoke_line(fake_run(ONE_REFUTED_OF_TWO), 1, 3))
     run = dataclasses.replace(run, console=run.console.replace(" goals scheduled\n", f" goals scheduled\n{UNREACHABLE_PLACE}"))
@@ -138,6 +148,7 @@ def test_two_unreachable_statements_on_one_line_are_two_failures(fake_framac):
         _without_goal(_with_unreachable_code(fake_run(ONE_REFUTED_OF_TWO)), "ensures"),
         _without_goal(fake_run(ONE_REFUTED_OF_TWO), "ensures"),
         _with_unreachable_code(UNREFUTED, proved=1),
+        dataclasses.replace(UNREFUTED, goals=[fake_goal("ensures", passed=False, verdict="timeout"), *UNREFUTED.goals[1:]]),
         dataclasses.replace(UNREFUTED, console=UNREACHABLE_PLACE + UNREFUTED.console),
         dataclasses.replace(UNREFUTED, console=_with_unreachable_code(UNREFUTED).console.replace(" scheduled", "")),
         dataclasses.replace(UNREFUTED, console=_with_unreachable_code(UNREFUTED).console.replace("Failed smoke-test", "x")),
@@ -147,6 +158,7 @@ def test_two_unreachable_statements_on_one_line_are_two_failures(fake_framac):
         "a goal is lost beside refuted and unreachable code",
         "a goal is lost beside a refuted smoke test",
         "the unreachable statement is counted as proved",
+        "a goal the report leaves open is counted as proved",
         "the unreachable statement is not in the total",
         "nothing tells when the smoke test failed",
         "a goal nothing explains",
@@ -163,9 +175,9 @@ def test_a_smoke_test_refuted_by_a_prover_does_not_explain_a_lost_goal(fake_fram
     assert _verdict_of(fake_framac, run).outcome is Outcome.ERROR
 
 
-def test_unreachable_code_that_only_a_step_run_reports_is_error(fake_framac):
-    step_run = _with_unreachable_code(fake_run({SMOKE_GOAL: "stepout"}))
-    res = _verdict_of(fake_framac, UNREFUTED, step_runs=[step_run])
+def test_unreachable_code_that_only_a_cpu_limited_run_reports_is_error(fake_framac):
+    repeated = _with_unreachable_code(fake_run({SMOKE_GOAL: "unknown"}))
+    res = _verdict_of(fake_framac, UNREFUTED, cpu_limited_runs=[repeated])
     assert res.outcome is Outcome.ERROR and "covers other goals" in res.summary
 
 
