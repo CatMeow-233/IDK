@@ -81,7 +81,8 @@ RULES: dict[str, str] = {
     "L/u/U/u8 encoding-prefixed string or character literals, and the words clang and CBMC read differently: "
     "_Nonnull/_Nullable/__pascal/__regcall, _Float16/_Float32x/_Float64x/__bf16, long double and _Complex (sizeof, "
     "_Alignof and _Alignas of long double excepted), __auto_type, __PRETTY_FUNCTION__, the "
-    "ext_vector_type/address_space/matrix_type/ms_struct attributes, a parenthesis inside a literal of an attribute)",
+    "ext_vector_type/address_space/matrix_type/ms_struct attributes, a parenthesis inside a literal of an attribute, "
+    "the range [a ... b] of an array designator)",
     "PRAGMA": "a #pragma / _Pragma other than '#pragma once' (they can disable CBMC checks or diagnostics)",
     "LINE_DIRECTIVE": "#line or GNU linemarkers (they re-attribute code, e.g. mark it as a system header)",
     "TRIGRAPH": "trigraph sequences (??= ??/ ??' ??( ??) ??! ??< ??> ??-), comments and string literals included: "
