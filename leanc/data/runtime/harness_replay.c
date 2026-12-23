@@ -226,7 +226,7 @@ static uint64_t chosen_float(uint64_t old, size_t width)
     if (choice < 4) {
         memcpy(&bits, width == sizeof narrow ? (void *)&narrow : (void *)&number, width);
     } else if (choice < 5) {
-        bits |= width == sizeof narrow ? 0x7F800000u : 0x7FF0000000000000u;
+        bits = (bits & (uint64_t)1 << (8 * width - 1)) | (width == sizeof narrow ? 0x7F800000u : 0x7FF0000000000000u);
     }
     return bits;
 }

@@ -82,7 +82,7 @@ def test_copies_reach_limits_constants_and_neighbours(wanted, tmp_path, needs_cl
     assert (identifier, size) == (1, 4) and eval(wanted, {"value": value})
 
 
-@pytest.mark.parametrize("wanted", ["value != value", "value == 2.5", "value > 1e300", "value == 3"])
+@pytest.mark.parametrize("wanted", ["value != value", "value == 2.5", "value > 1.7976931348623157e308", "value == 3"])
 def test_copies_of_floating_values_reach_numbers_and_not_a_number(wanted, tmp_path, needs_clang):
     body = f"    double value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(!({wanted}));"
     code, endings, _ = run_program(tmp_path, body, record(1, struct.pack("<d", 1.0), b"f......."))
@@ -93,6 +93,19 @@ def test_copies_of_floating_values_reach_numbers_and_not_a_number(wanted, tmp_pa
 def test_a_copy_changes_one_value_or_several(wanted, tmp_path, needs_clang):
     body = f"    int values[2];\n    leanc_replay_input(1, values, sizeof values);\n    assert(!({wanted}));"
     code, _, _ = run_program(tmp_path, body, record(1, struct.pack("<ii", 5, 6), b"s...s..."), constants=(91772,))
+    assert code == CONTRADICTION
+
+
+def test_a_copy_tries_the_neighbours_of_a_value_that_cbmc_chose(tmp_path, needs_clang):
+    body = "    int value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(value != 123456791);"
+    assert run_program(tmp_path, body, record(1, struct.pack("<i", 123456789), b"s..."))[0] == CONTRADICTION
+
+
+def test_a_copy_repeats_a_value_that_the_run_read_before(tmp_path, needs_clang):
+    body = """    unsigned long values[3];
+    leanc_replay_input(1, values, sizeof values);
+    assert(values[0] % 3 == 0 || values[0] < 1ul << 32 || (values[0] != values[1] && values[0] != values[2]));"""
+    code, _, _ = run_program(tmp_path, body, record(1, struct.pack("<QQQ", 5, 6, 7), b"u......." * 3))
     assert code == CONTRADICTION
 
 
