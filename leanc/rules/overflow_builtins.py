@@ -8,7 +8,6 @@ from leanc.rules.clang_tree import (
     CASTS,
     INTEGERS,
     PARENTHESES,
-    TYPEDEF_DECL,
     WIDE_INTEGERS,
     IntegerType,
     RefusedCode,
@@ -17,6 +16,7 @@ from leanc.rules.clang_tree import (
     shown_code,
     source_offset,
     spelled_type,
+    typedefs_of,
 )
 
 __all__ = ["may_check_an_overflow", "refuse_inexact_overflow_checks"]
@@ -62,14 +62,6 @@ def _values(node: dict) -> range | None:
     return operand if operand is not None and _holds(kind.values, operand) else kind.values
 
 
-def _typedefs(root: dict) -> dict[str, set[str]]:
-    named: dict[str, set[str]] = {}
-    for node in nodes(root):
-        if node["kind"] == TYPEDEF_DECL:
-            named.setdefault(node["name"], set()).add(spelled_type(node["type"]))
-    return named
-
-
 def _result_type(pointer: dict, typedefs: dict[str, set[str]]) -> IntegerType | None:
     target = _inner(pointer)
     if target.get("opcode") == ADDRESS_OF:
@@ -93,7 +85,7 @@ def refuse_inexact_overflow_checks(root: dict, text: str) -> None:
     spelled = {use.start(): use.group() for use in _NAME_RE.finditer(code)}
     if not spelled:
         return
-    typedefs = _typedefs(root)
+    typedefs = typedefs_of(root)
     for call, (*operands, pointer), callee in _calls(root):
         spelled.pop(source_offset(callee), None)
         result = _result_type(pointer, typedefs)

@@ -21,6 +21,7 @@ from leanc.rules.float_conversions import float_to_integer_checks, may_convert_a
 from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
 from leanc.rules.overflow_builtins import may_check_an_overflow, refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import Origin, origin_lines
+from leanc.rules.unprototyped_calls import may_call_without_a_prototype, refuse_unprototyped_calls
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
@@ -48,8 +49,8 @@ AS_WRITTEN = "as written"
 CONVERTED = "converted"
 WITH_SIGNED_ENUMS = "with signed enums"
 NO_OPERAND_AGREEMENT = (
-    "CBMC computes some operands, conversions, overflow checks, addresses and initialisers otherwise than clang; Lean C could not show that "
-    "it computes this unit as the build does"
+    "CBMC computes some operands, conversions, calls, overflow checks, addresses and initialisers otherwise than clang; Lean C could not show "
+    "that it computes this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
@@ -113,6 +114,7 @@ class _Unit:
             refuse_misread_initialisers(root, view)
             refuse_inexact_overflow_checks(root, view)
             refuse_address_values(root, view)
+            refuse_unprototyped_calls(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
             checks = float_to_integer_checks(root, view)
         except RefusedCode as refused:
@@ -149,6 +151,7 @@ def may_compute_differently(text: str) -> bool:
         or may_check_an_overflow(code)
         or may_convert_a_float(code)
         or may_use_an_address_as_a_number(code)
+        or may_call_without_a_prototype(code)
     )
 
 

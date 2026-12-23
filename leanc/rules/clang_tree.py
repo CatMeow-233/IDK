@@ -38,6 +38,7 @@ __all__ = [
     "shown_code",
     "source_offset",
     "spelled_type",
+    "typedefs_of",
     "wrapped",
 ]
 
@@ -145,6 +146,14 @@ def spelled_type(described: Any) -> str:
     if not isinstance(described, dict):
         return ""
     return _QUALIFIER_RE.sub("", described.get("desugaredQualType") or described.get("qualType") or "").strip()
+
+
+def typedefs_of(root: dict) -> dict[str, set[str]]:
+    named: dict[str, set[str]] = {}
+    for node in nodes(root):
+        if node["kind"] == TYPEDEF_DECL:
+            named.setdefault(node["name"], set()).add(spelled_type(node["type"]))
+    return named
 
 
 def source_offset(node: dict, key: str = "begin") -> int:
