@@ -66,6 +66,7 @@ _COLON_OF_ANOTHER_KIND_RE = re.compile(
     r"\?|(?<![\w$])(?:case|default)(?![\w$\\])"
     r"|[;{}]\s*+(?:(?:const|volatile|signed|unsigned|char|short|int|long)\s++)*+(?!default\b)(?:[A-Za-z_]\w*+\s*+)?+:"
 )
+_CODE_IN_AN_ARRAY_SIZE_RE = re.compile(r"\[[^\[\]]*[()]\{")
 _UNNAMED_RE = re.compile(r"enum .*\(unnamed .*?(:\d+:\d+)\)")
 
 
@@ -366,6 +367,8 @@ class _Operands:
     def read(self, root: dict) -> None:
         for node in _nodes(root):
             kind, children = node["kind"], _children(node)
+            if _CODE_IN_AN_ARRAY_SIZE_RE.search(_spelled(node.get("type"))):
+                raise EnumOperandError("an array size holds a compound literal or a statement expression, which clang's syntax tree does not show")
             if kind == FIELD_DECL and node.get("isBitfield"):
                 self.bit_field(node)
             elif kind in (REFERENCE, STRING) and self.enums.retyped:

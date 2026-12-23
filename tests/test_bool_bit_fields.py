@@ -86,6 +86,7 @@ NO_BOOL_BIT_FIELD = (
     "typedef struct { int a : 1; } bits;\n_Bool f(int c) { return c ? 1 : 0; }",
 )
 
+CONVERTED_FILED = "{((_Bool)(4)), 4, .b = ((_Bool)(6))}"
 MANY = 100_000
 SECONDS_FOR_ONE_TEXT = 5.0
 
@@ -119,6 +120,14 @@ def test_an_in_place_operator_whose_value_cbmc_truncates_is_an_error(tmp_path, s
     result, _ = converted(enum_context(tmp_path), f"{TYPES}void f(unsigned x) {{ struct bits s = {{1}}; {statement} }}\n")
     assert isinstance(result, ToolProblem) and result.outcome is Outcome.ERROR
     assert f"keeps only the lowest bit of the value that `{operator}` stores" in result.summary
+
+
+@pytest.mark.parametrize("size", ["((struct bits){x}).a + 1", "({ struct bits s = {4}; s.a; }) + 1"])
+def test_a_value_the_syntax_tree_does_not_show_is_an_error(tmp_path, size):
+    result, _ = converted(enum_context(tmp_path), f"{TYPES}int f(unsigned x) {{ int v[{size}]; return sizeof v; }}\n")
+    assert isinstance(result, ToolProblem) and "an array size holds a compound literal" in result.summary
+    allowed = f"{TYPES}int f(int x) {{ __typeof__(({{ int v[2] = {{x}}; v[0]; }})) *p = &x; return *p; }}\n"
+    assert converted(enum_context(tmp_path / "allowed"), allowed)[0] == allowed.replace("{4, 4, .b = 6}", CONVERTED_FILED)
 
 
 def test_an_in_place_operator_on_another_bool_is_left_alone(tmp_path):
