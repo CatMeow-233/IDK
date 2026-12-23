@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from typing import Any
+
+from leanc.backends.cbmc.output import only_message_value
 
 __all__ = [
     "CODE_TYPE_ID",
@@ -18,9 +19,6 @@ __all__ = [
 
 SHOW_SYMBOL_TABLE = ("--show-symbol-table", "--json-ui")
 SYMBOL_TABLE_KEY = "symbolTable"
-MESSAGE_TYPE_KEY = "messageType"
-MESSAGE_TEXT_KEY = "messageText"
-ERROR_MESSAGE_TYPE = "ERROR"
 LOCAL_SCOPE_SEPARATOR = "::"
 PSEUDO_FILE_PREFIX = "<"
 NO_VALUE_IDS = frozenset({"", "nil"})
@@ -28,7 +26,6 @@ CODE_TYPE_ID = "code"
 SYMBOL_EXPRESSION_ID = "symbol"
 IDENTIFIER_KEY = "identifier"
 SOURCE_LOCATION_KEY = "#source_location"
-MAX_LISTED_ERRORS = 3
 CPROVER_PREFIX = "__CPROVER_"
 CPROVER_DECLARATION_RULE = (
     f"declares a name with the {CPROVER_PREFIX} prefix (function, parameter, local, global or typedef); it would "
@@ -133,20 +130,11 @@ def _symbol(name: str, entry: Any) -> Symbol | None:
 
 
 def parse_symbol_table(stdout: str) -> SymbolTable | str:
-    try:
-        messages = json.loads(stdout)
-    except json.JSONDecodeError as exc:
-        return f"the symbol table is not valid JSON ({exc.msg} at offset {exc.pos})"
-    if not isinstance(messages, list):
-        return "the symbol table output is not a JSON list"
-    errors = [m.get(MESSAGE_TEXT_KEY) for m in messages if isinstance(m, dict) and m.get(MESSAGE_TYPE_KEY) == ERROR_MESSAGE_TYPE]
-    if errors:
-        return f"the symbol table run reported errors: {errors[:MAX_LISTED_ERRORS]}"
-    tables = [m[SYMBOL_TABLE_KEY] for m in messages if isinstance(m, dict) and SYMBOL_TABLE_KEY in m]
-    if len(tables) != 1 or not isinstance(tables[0], dict):
-        return f"expected one {SYMBOL_TABLE_KEY} object, found {len(tables)}"
+    listed = only_message_value(stdout, SYMBOL_TABLE_KEY, dict, "the symbol table")
+    if isinstance(listed, str):
+        return listed
     table: SymbolTable = {}
-    for name, entry in tables[0].items():
+    for name, entry in listed.items():
         symbol = _symbol(str(name), entry)
         if symbol is None:
             return f"symbol {name!r} is not a JSON object"

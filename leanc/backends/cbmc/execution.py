@@ -81,8 +81,10 @@ def snapshot_cwd(ctx: BackendContext) -> Path:
     return Path(os.path.abspath(ctx.snapshot_dir))
 
 
-def execute_cbmc(ctx: BackendContext, mode: Mode, limits: Limits, inputs: Sequence[str]) -> CbmcRun:
-    argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs)
+def execute_cbmc(
+    ctx: BackendContext, mode: Mode, limits: Limits, inputs: Sequence[str], selected: Sequence[str] = ()
+) -> CbmcRun:
+    argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs, selected=selected)
     proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
     raw_path = ctx.raw_dir / f"cbmc-{mode}.json"
     raw_path.write_text(proc.stdout, encoding="utf-8")

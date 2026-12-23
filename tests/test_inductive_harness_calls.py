@@ -140,6 +140,28 @@ def test_assumption_with_more_than_one_argument_is_a_problem(arguments):
     assert problems_of(pp) == (f"{HARNESS}:6: __CPROVER_assume must have exactly one argument",)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        '"__VERIFIER" "_assume"',
+        f'"__VERIFIER_"\n# 14 "{HARNESS}"\n"assume"',
+        '"__VERIFIER\\_assume"',
+        '"__VERIFIER\\u005f\\U00000061ssume"',
+    ],
+)
+def test_an_assumption_behind_an_asm_label_is_a_problem(name):
+    alias = f"extern void bounded_by(int) __asm__({name});\n"
+    pp = preprocessed("    int s;\n    step(&s);\n    bounded_by(s > 0);\n    reset(&s);\n", before=alias)
+    (problem,) = problems_of(pp)
+    assert problem.endswith("the string __VERIFIER_assume gives a function that name (asm label or alias attribute)")
+
+
+def test_a_string_of_sixteen_escaped_bytes_is_no_assumption():
+    key = "".join(f"\\x{byte:02x}" for byte in range(len("__CPROVER_assume")))
+    pp = preprocessed("    int s;\n    step(&s);\n    reset(&s);\n", before=f'static const char key[] = "{key}";\n')
+    assert problems_of(pp) == ()
+
+
 @pytest.mark.parametrize("condition", ["f(s, 1) > 0", "(int[]){s, 1}[0] > 0", "s > 0 ? 1 : 0"])
 def test_commas_nested_in_the_assumption_argument_are_allowed(condition):
     pp = preprocessed(f"    int s;\n    __CPROVER_assume({condition});\n    step(&s);\n    reset(&s);\n")

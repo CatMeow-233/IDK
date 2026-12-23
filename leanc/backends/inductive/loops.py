@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import json
 import posixpath
 from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc.bodiless import bodiless_function, is_modelled_bodiless
+from leanc.backends.cbmc.output import only_message_value
 from leanc.backends.inductive.problems import BuildProblem, tool_error
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.toolchain.context import BackendContext
@@ -16,9 +16,6 @@ DFCC_ARGS = ("--dfcc", DFCC_ENTRY, "--apply-loop-contracts")
 SHOW_LOOPS = ("--show-loops", "--json-ui")
 LOOPS_KEY = "loops"
 BUILTIN_LIBRARY_PREFIX = "<builtin-library-"
-MESSAGE_TYPE_KEY = "messageType"
-MESSAGE_TEXT_KEY = "messageText"
-ERROR_MESSAGE_TYPE = "ERROR"
 
 
 @dataclass(frozen=True)
@@ -70,19 +67,10 @@ def _loop(entry: object) -> GotoLoop | None:
 
 
 def parse_loops(stdout: str) -> list[GotoLoop] | str:
-    try:
-        messages = json.loads(stdout)
-    except json.JSONDecodeError as exc:
-        return f"the loop list is not valid JSON ({exc.msg} at offset {exc.pos})"
-    if not isinstance(messages, list):
-        return "the loop list output is not a JSON list"
-    errors = [m.get(MESSAGE_TEXT_KEY) for m in messages if isinstance(m, dict) and m.get(MESSAGE_TYPE_KEY) == ERROR_MESSAGE_TYPE]
-    if errors:
-        return f"goto-instrument reported errors: {errors[:3]}"
-    lists = [m[LOOPS_KEY] for m in messages if isinstance(m, dict) and LOOPS_KEY in m]
-    if len(lists) != 1 or not isinstance(lists[0], list):
-        return f"expected one {LOOPS_KEY} list, found {len(lists)}"
-    loops = [_loop(entry) for entry in lists[0]]
+    listed = only_message_value(stdout, LOOPS_KEY, list, "the loop list")
+    if isinstance(listed, str):
+        return listed
+    loops = [_loop(entry) for entry in listed]
     if any(loop is None for loop in loops):
         return "a loop entry has no name"
     return [loop for loop in loops if loop is not None]

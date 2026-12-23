@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: slist
+version: 1
+title: slist
+requirement: |
+  See include/slist.h.
+language: {name: c, standard: c17}
+target:
+  function: slist_reverse
+  signature: "void slist_reverse(struct slist *l)"
+  returns: {type: "void", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as documented in the header and asserted in the harness"}
+sources:
+  editable: [src/slist.c]
+  headers: [include/slist.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_slist.c
+  cases:
+    - {name: push_reverse, args: [push_reverse]}
+verification:
+  harness: harness/slist_harness.c
+  checks: [unsigned-overflow, conversion]
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

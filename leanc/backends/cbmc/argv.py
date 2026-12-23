@@ -9,6 +9,7 @@ from leanc.backends.cbmc.compile_flags import (
     CompileFlagTranslation,
     translate_compile_options,
 )
+from leanc.backends.cbmc.property_selection import selection_args
 from leanc.specs.model import Spec, VerificationConfig
 from leanc.toolchain.context import BackendContext
 
@@ -102,7 +103,9 @@ def cbmc_source_args(ctx: BackendContext) -> list[str]:
     ]
 
 
-def build_cbmc_argv(ctx: BackendContext, *, mode: Mode = "verify", inputs: Sequence[str]) -> list[str]:
+def build_cbmc_argv(
+    ctx: BackendContext, *, mode: Mode = "verify", inputs: Sequence[str], selected: Sequence[str] = ()
+) -> list[str]:
     if mode not in MODES:
         raise ValueError(f"unknown CBMC mode {mode!r} (expected one of {', '.join(MODES)})")
     cbmc = ctx.tools.cbmc
@@ -121,6 +124,4 @@ def build_cbmc_argv(ctx: BackendContext, *, mode: Mode = "verify", inputs: Seque
     ]
     if _cbmc_accepts_unwinding_assertions(mode):
         argv += [UNWINDING_ASSERTIONS, NO_SELF_LOOPS_TO_ASSUMPTIONS]
-    argv += _memory_model_args(verification, ctx.tools.cbmc_version)
-    argv.append("--json-ui")
-    return argv
+    return [*argv, *_memory_model_args(verification, ctx.tools.cbmc_version), *selection_args(selected), "--json-ui"]

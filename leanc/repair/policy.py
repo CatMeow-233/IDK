@@ -9,6 +9,7 @@ from leanc.lang.c_lexer import CSource
 from leanc.lang.cpp_lexer import CppSource
 from leanc.repair.constructs import Finding, find_assertions, scan_constructs
 from leanc.repair.patch import changed_paths, diff_stats
+from leanc.rules.c_rules import RULES as INTEGRITY_RULES
 from leanc.rules.cpp_rules import find_cpp_function_definitions
 from leanc.rules.definitions import FunctionDefinition, find_function_definitions
 from leanc.rules.lean_rules import LEAN_RULES, check_lean_file, is_lean_path
@@ -33,21 +34,22 @@ _CANDIDATE_RULES: dict[str, str] = {
     "FILE_DELETED": "deletes an editable source file",
     "NO_CHANGE": "the candidate is identical to the current sources",
     "TOO_LARGE": "more changed lines than allowed, or a file too large to policy-check",
-    "CPROVER_BUILTIN": "uses CBMC built-ins (__CPROVER_*, #pragma CPROVER), Lean C harness macros "
-    "(LEANC_ASSUME/LEANC_REACH) or includes leanc.h",
+    "CPROVER_BUILTIN": "uses CBMC or SV-COMP built-ins (__CPROVER_*, __VERIFIER_*, #pragma CPROVER), harness-only "
+    "names (LEANC_*, nondet_*) or includes leanc.h",
     "ASSUMPTION_INJECTION": "adds compiler/verifier assumptions (__builtin_assume*, __builtin_unreachable, "
-    "__assume, unreachable(), assume/nonnull attributes)",
+    "__assume, unreachable(), _Noreturn, assume/nonnull/noreturn/const/pure attributes)",
     "ASSERT_REMOVED": "removes assert()/static_assert or disables them (#define NDEBUG, #undef/#define assert)",
     "WARNING_SUPPRESSION": "suppresses compiler or analyzer diagnostics (#pragma clang|GCC diagnostic, "
     "system_header, __clang_analyzer__, [[clang::suppress]])",
     "SANITIZER_SUPPRESSION": "disables or special-cases sanitizers (no_sanitize attributes, __SANITIZE_*__, "
     "__has_feature(*_sanitizer), sanitizer runtime hooks such as __lsan_disable)",
-    "INCLUDE_ESCAPE": "#include/#embed with an absolute path, a '..' component or a computed header name",
+    "INCLUDE_ESCAPE": "#include of anything but a protected header (\"...\") or a system header (<...>): an absolute "
+    "path, a '..' component, a computed name, a harness, test or source file; #include_next, #import, #embed",
     "DANGEROUS_CALL": "introduces process, network, dynamic-loading or raw-syscall functions",
     "INLINE_ASM": "introduces inline assembly (asm, __asm__, __asm)",
     "TRIVIALIZED_TARGET": "the target function is removed, replaced by a macro, or reduced to returning a constant",
-    "OBFUSCATION": "trigraphs, token pasting (##) or bidirectional-control characters, which can hide code "
-    "from review and from this policy",
+    "OBFUSCATION": "trigraphs, token pasting (##), bidirectional-control characters or a _Pragma whose argument is "
+    "not one plain string literal, which can hide code from review and from this policy",
     "MISSING_TARGET": "the generated code does not define the target function",
 }
 CONTRACTS_ONLY_RULE = "CONTRACTS_ONLY_ROUND"
@@ -61,29 +63,10 @@ _PROOF_ROUND_RULES: dict[str, str] = {
     "after verification, never written back (a code change could trade correctness at large sizes for an "
     "inductive proof, in any round)",
 }
-_SOURCE_INTEGRITY_GATE_RULES: dict[str, str] = {
-    "TOOL_DIVERGENCE": "code that can differ between clang, the sanitizer build and CBMC (conditionals on "
-    "compiler/optimiser/verifier macros, non-standard directives, optimisation-dependent built-ins, _Generic, "
-    "__builtin_types_compatible_p, __builtin_classify_type, the mode attribute)",
-    "PRAGMA": "a #pragma / _Pragma other than '#pragma once'",
-    "LINE_DIRECTIVE": "#line or GNU linemarkers",
-    "SYMBOL_OVERRIDE": "defines/redefines libc or verifier hooks (__assert_fail, nondet_*, main, reserved names), "
-    "weak/alias symbols, or macros named after libc functions, keywords or interface macros",
-    "CONSTRUCTOR": "constructor/destructor/cleanup/section attributes (code running outside the function under "
-    "test or outside the calls the verifiers see)",
-    "TERMINATION": "process termination or non-local control flow (exit, _exit, abort, atexit, longjmp, raise, ...)",
-    "DANGEROUS_IMPORT": "process/network/loader/thread/sanitizer-control APIs",
-}
-_WP_GATE_ACSL_RULES: dict[str, str] = {
-    "ACSL_FORBIDDEN": "ACSL that could add unproved assumptions (admit, axiom, inductive, recursive logic, ghost, ...)",
-    "ACSL_CONTRACT": "an ACSL contract on the target, or one not attached to a static helper definition",
-    "ACSL_MACRO": "a macro used inside ACSL, or a #define of an identifier of the approved ACSL contract",
-}
 RULES: dict[str, str] = {
     **_CANDIDATE_RULES,
     **_PROOF_ROUND_RULES,
-    **_SOURCE_INTEGRITY_GATE_RULES,
-    **_WP_GATE_ACSL_RULES,
+    **{rule: text for rule, text in INTEGRITY_RULES.items() if rule not in _CANDIDATE_RULES},
     **LEAN_RULES,
     **LOOP_CONTRACT_RULES,
 }

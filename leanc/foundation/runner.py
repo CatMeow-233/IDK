@@ -20,7 +20,7 @@ except ImportError:
     resource = None
 
 from leanc.foundation.models import ToolInvocation
-from leanc.foundation.redact import redact
+from leanc.foundation.redact import Redaction, environment_redaction
 from leanc.foundation.sandbox import Sandbox, SandboxKind, SandboxMounts
 
 POSIX_DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -101,9 +101,10 @@ class ProcResult:
         log_name: str | None = None,
         note: str | None = None,
     ) -> ToolInvocation:
+        redact = environment_redaction()
         out_rel = err_rel = None
         if run_dir is not None and log_name:
-            out_rel, err_rel = self._write_redacted_logs(Path(run_dir), log_name)
+            out_rel, err_rel = self._write_redacted_logs(Path(run_dir), log_name, redact)
         notes = [n for n in (note, self.error) if n]
         return ToolInvocation(
             tool=tool,
@@ -120,7 +121,7 @@ class ProcResult:
             note="; ".join(notes) if notes else None,
         )
 
-    def _write_redacted_logs(self, run_dir: Path, log_name: str) -> tuple[str, str]:
+    def _write_redacted_logs(self, run_dir: Path, log_name: str, redact: Redaction) -> tuple[str, str]:
         logs = run_dir / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         out_path = logs / f"{log_name}.stdout.txt"

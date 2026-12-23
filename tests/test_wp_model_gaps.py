@@ -19,7 +19,7 @@ from leanc.backends.wp.frama_c_warnings import (
 from leanc.backends.wp.model_gaps import ModelGap
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
-from leanc.pipeline.repair_loop import proof_repairable
+from leanc.pipeline.repair_progress import proof_repairable
 from leanc.rules.unmodelled_c import BIT_FIELD, MEMBER_POINTER, UNFIXED_ORDER, VOLATILE_DROPPED
 
 UNION_WARNING = (

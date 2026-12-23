@@ -9,6 +9,8 @@ from typing import Any
 from leanc.foundation.models import RepairRound, RunRecord
 from leanc.foundation.redact import redact
 from leanc.foundation.status import Status
+from leanc.foundation.text import visible_controls
+from leanc.reports.markdown.markup import flatten
 
 LOGGER_NAME = "leanc"
 FILE_ONLY_LEVEL = logging.INFO
@@ -29,10 +31,10 @@ class Console:
 
     def info(self, msg: str = "") -> None:
         if not self.as_json:
-            print(msg)
+            print(visible_controls(msg))
 
     def err(self, msg: str) -> None:
-        print(msg, file=sys.stderr)
+        print(visible_controls(msg), file=sys.stderr)
 
     def emit(self, data: Any) -> None:
         if self.as_json:
@@ -40,8 +42,11 @@ class Console:
 
 
 class _RedactingFormatter(logging.Formatter):
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        return flatten(redact(super().formatMessage(record)))
+
     def format(self, record: logging.LogRecord) -> str:
-        return redact(super().format(record))
+        return visible_controls(redact(super().format(record)))
 
 
 def setup_logging(log_file: Path | None, verbose: bool) -> None:
@@ -77,20 +82,20 @@ def print_run_summary(record: RunRecord, run_dir: Path, console: Console) -> Non
     if vr is not None:
         console.info(f"spec      {vr.spec_id} v{vr.spec_version}")
         for stage in vr.stages:
-            console.info(f"  {stage.stage:<16} {stage.outcome.value:<13} {stage.summary[:SHOWN_STAGE_SUMMARY_CHARS]}")
+            console.info(f"  {stage.stage:<16} {stage.outcome.value:<13} {flatten(stage.summary)[:SHOWN_STAGE_SUMMARY_CHARS]}")
         for failure in vr.all_failures()[:SHOWN_FAILURES]:
             location = failure.location.short() if failure.location else "?"
             console.info(
                 f"  ! [{failure.tool}] {failure.kind}: "
-                f"{failure.description[:SHOWN_FAILURE_DESCRIPTION_CHARS]} @ {location}"
+                f"{flatten(failure.description)[:SHOWN_FAILURE_DESCRIPTION_CHARS]} @ {location}"
             )
             if failure.inputs:
                 inputs = ", ".join(f"{i.name}={i.value}" for i in failure.inputs[:SHOWN_INPUTS])
-                console.info("      inputs: " + inputs[:SHOWN_INPUTS_CHARS])
+                console.info("      inputs: " + flatten(inputs)[:SHOWN_INPUTS_CHARS])
     for round_ in record.repair_rounds:
-        console.info(f"  repair round {round_.round}: {_round_verdict(round_)}  {round_.note[:SHOWN_ROUND_NOTE_CHARS]}")
+        console.info(f"  repair round {round_.round}: {_round_verdict(round_)}  {flatten(round_.note)[:SHOWN_ROUND_NOTE_CHARS]}")
     for message in record.messages:
-        console.info(f"note: {message}")
+        console.info(f"note: {flatten(message)}")
     console.info(f"STATUS    {record.status.value}")
     console.info(f"report    {run_dir / 'report.md'}")
     console.info(f"log       {run_dir / 'leanc.log'}")

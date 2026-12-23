@@ -12,7 +12,7 @@ STANDARD_AXIOMS: tuple[str, ...] = ("propext", "Classical.choice", "Quot.sound")
 SORRY_AXIOM = "sorryAx"
 UNDEFINED_PROOF_MARKER = "not defined"
 INVALID_STATEMENT = "invalid statement"
-MAX_LISTED_MISSING_CONSTANTS = 5
+MAX_LISTED_CONSTANTS = 5
 
 
 @dataclass
@@ -40,11 +40,13 @@ class TheoremResult:
         return record
 
 
-def _settle_checked(theorem: TheoremResult, axioms: list[str], missing: list[str]) -> None:
+def _settle_checked(theorem: TheoremResult, axioms: list[str], missing: list[str], unsafe: list[str]) -> None:
     nonstandard = sorted(axiom for axiom in axioms if axiom not in STANDARD_AXIOMS)
     if missing:
+        theorem.reason = f"the proof refers to constants missing from the environment: {missing[:MAX_LISTED_CONSTANTS]}"
+    elif unsafe:
         theorem.reason = (
-            f"the proof refers to constants missing from the environment: {missing[:MAX_LISTED_MISSING_CONSTANTS]}"
+            f"the proof depends on unsafe or partial constants (no kernel replay checks them): {unsafe[:MAX_LISTED_CONSTANTS]}"
         )
     elif nonstandard:
         uses_only_sorry = nonstandard == [SORRY_AXIOM]
@@ -66,11 +68,12 @@ def settle_theorem(theorem: TheoremResult, report: dict, failed_files: dict[str,
     detail = str(report.get("detail") or "")
     axioms = [str(axiom) for axiom in report.get("axioms") or []]
     missing = [str(constant) for constant in report.get("missing") or []]
+    unsafe = [str(constant) for constant in report.get("unsafe") or []]
     theorem.axioms = sorted(axioms)
     if status == CheckerStatus.SPEC_ERROR:
         theorem.spec_error = detail or INVALID_STATEMENT
     elif status == CheckerStatus.CHECKED:
-        _settle_checked(theorem, axioms, missing)
+        _settle_checked(theorem, axioms, missing, unsafe)
     elif status == CheckerStatus.UNPROVED:
         _settle_unproved(theorem, detail, failed_files)
     else:

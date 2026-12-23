@@ -39,4 +39,5 @@ testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
   "slow: slower end-to-end tests",
+  "alone: the result depends on wall-clock time; scripts.sharded_suite runs it with nothing beside it",
 ]

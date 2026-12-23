@@ -8,6 +8,7 @@ import pytest
 from cprover_support import measured_toolchain
 from inductive_build_support import TALLY_SOURCE, tally_context
 from inductive_gate_support import (
+    PROPERTIES_LABEL,
     VACUITY_LABEL,
     VERIFY_LABEL,
     codes,
@@ -22,6 +23,7 @@ from inductive_replay_support import mutated
 from leanc.backends.cbmc.execution import CbmcRun
 from leanc.backends.cbmc.output import interpret_output
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
+from leanc.backends.counterexample.reports import UNWIND_CUTOFF_CAVEAT
 from leanc.backends.inductive import CallSite
 from leanc.backends.inductive.probes import expected_probes, judge_probes
 from leanc.foundation.inductive_scope import HARNESS_NARROWING
@@ -54,6 +56,10 @@ def gate(tmp_path, entries):
 
 def vacuity_edit(entries, transform):
     return mutated(entries, VACUITY_LABEL, results_edit(transform))
+
+
+def program_edit(entries, transform):
+    return mutated(vacuity_edit(entries, transform), PROPERTIES_LABEL, results_edit(transform, "properties"))
 
 
 def set_status(description, status, count=None):
@@ -93,10 +99,17 @@ def test_an_unreached_probe_is_a_vacuous_harness(tmp_path, recording, probe):
 
 
 @pytest.mark.parametrize("probe", PROBES)
-def test_an_unreported_probe_is_a_vacuous_harness(tmp_path, recording, probe):
-    result = gate(tmp_path, vacuity_edit(recording, drop(probe)))
+def test_a_probe_missing_from_the_program_is_a_vacuous_harness(tmp_path, recording, probe):
+    result = gate(tmp_path, program_edit(recording, drop(probe)))
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.VACUOUS_HARNESS]
     assert "not reported" in result.summary
+
+
+@pytest.mark.parametrize("probe", PROBES)
+def test_a_selected_probe_without_a_result_is_an_error(tmp_path, recording, probe):
+    result = gate(tmp_path, vacuity_edit(recording, drop(probe)))
+    assert result.outcome is Outcome.ERROR and codes(result) == [Reason.TOOL_ERROR]
+    assert "gave no result for selected properties: " in result.summary
 
 
 def probe_run(results: list[dict]) -> CbmcRun:
@@ -179,8 +192,9 @@ def test_a_vacuity_run_reporting_no_probe_is_vacuity_unchecked(tmp_path, recordi
     def strip(results):
         results[:] = [result for result in results if not result["description"].startswith("leanc_") or "claimed" in result["description"]]
 
-    edited = mutated(vacuity_edit(recording, strip), VACUITY_LABEL, lambda entry: entry.update(exit_code=EXIT_HOLDS))
+    edited = mutated(program_edit(recording, strip), VACUITY_LABEL, lambda entry: entry.update(exit_code=EXIT_HOLDS))
     result = gate(tmp_path, edited)
+    assert "--property" not in result.details["argv"][VACUITY_LABEL]
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.VACUITY_UNCHECKED]
     assert result.details["vacuity"]["status"] == "unchecked"
 
@@ -204,11 +218,10 @@ def test_a_probe_reported_outside_its_file_is_an_error(tmp_path, recording):
 
 
 def test_vacuity_ignores_contract_failures_of_its_own_run(tmp_path, recording):
-    def fail_step(results):
-        for result in with_class(results, "loop_invariant_step"):
-            result["status"] = VIOLATED
+    def add_failed_step(results):
+        results.append({"property": "tally_below.loop_invariant_step.1", "description": "step", "status": VIOLATED})
 
-    assert gate(tmp_path, vacuity_edit(recording, fail_step)).outcome is Outcome.PASS
+    assert gate(tmp_path, vacuity_edit(recording, add_failed_step)).outcome is Outcome.PASS
 
 
 def failing_step(entries):
@@ -235,6 +248,19 @@ def test_a_vacuity_timeout_after_unproved_properties_keeps_them(tmp_path, record
     assert codes(result) == [Reason.GATE_TIMEOUT, Reason.INDUCTIVE_STEP_FAILED]
     assert [failure.kind for failure in result.failures] == ["unproved"]
     assert "Also found before the gate stopped" in result.summary
+
+
+def test_an_unwinding_cut_of_the_verify_run_is_named_in_a_vacuity_failure(tmp_path, recording):
+    def cut(results):
+        results.append({"property": "f.unwind.1", "description": "unwinding assertion loop 0", "status": VIOLATED})
+
+    unreached = vacuity_edit(recording, set_status("leanc_reach:max_returned", HOLDS))
+    edited = mutated(mutated(unreached, VERIFY_LABEL, results_edit(cut)), VERIFY_LABEL, lambda e: e.update(exit_code=EXIT_VIOLATED))
+    explanations = [
+        next(failure.explanation for failure in gate(tmp_path / name, entries).failures if "vacuity" in failure.id)
+        for name, entries in (("uncut", unreached), ("cut", edited))
+    ]
+    assert explanations[1] == explanations[0] + UNWIND_CUTOFF_CAVEAT
 
 
 def build_edit(label, change):

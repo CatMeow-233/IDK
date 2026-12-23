@@ -81,6 +81,10 @@ def _description(result: dict) -> str:
     return str(result.get("description") or "")
 
 
+def is_probe(entry: dict) -> bool:
+    return is_reach_probe(entry) or _description(entry).startswith(INSERTED_PROBE_PREFIXES)
+
+
 def _inserted(results: Sequence[dict]) -> dict[str, list[dict]]:
     found: dict[str, list[dict]] = {}
     for result in results:
@@ -191,7 +195,7 @@ def judge_probes(
     if judgement.problem is not None:
         return judgement
     results = run.output.results or []
-    if not any(is_reach_probe(result) or _description(result).startswith(INSERTED_PROBE_PREFIXES) for result in results):
+    if not any(is_probe(result) for result in results):
         judgement.details["status"] = UNCHECKED_STATUS
         judgement.findings = [Finding(Reason.VACUITY_UNCHECKED, NO_PROBE_REPORTED)]
         return judgement

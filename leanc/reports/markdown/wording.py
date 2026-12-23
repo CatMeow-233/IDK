@@ -63,8 +63,9 @@ STATUS_MEANING: dict[Status, str] = {
     Status.UNKNOWN: (
         "No verdict could be established. Typical causes: insufficient unwinding (an unwinding assertion "
         "failed), a vacuous harness (a reachability probe was unreachable, or vacuity could not be checked), "
-        "a skipped required gate (excluded by --gates, no sandbox for dynamic tests, an earlier failure), or "
-        "no formal gate in the spec. The absence of reported defects here is NOT evidence of correctness."
+        "a skipped required gate (excluded by --gates, no sandbox for dynamic tests, an earlier failure), no formal "
+        "gate in the spec, or a change of the spec or of a listed file while the run was working. The absence of "
+        "reported defects here is NOT evidence of correctness."
     ),
     Status.TIMEOUT: (
         "A tool exceeded its time limit before finishing (e.g. the CBMC solver or a test run). Nothing can be "
@@ -81,8 +82,8 @@ STATUS_MEANING: dict[Status, str] = {
         "formally verified against a trusted spec; any gate output shown is informational only."
     ),
     Status.REPAIR_EXHAUSTED: (
-        "The repair workflow ended (round limit reached, proposals rejected by policy, no improvement, or a "
-        "cycle) without reaching a successful verification. The workspace was not updated with a verified "
+        "The repair workflow ended (round limit reached, proposals rejected by policy, no improvement, a cycle, "
+        "or an approval that no longer holds) without reaching a successful verification. The workspace was not updated with a verified "
         "candidate; the remaining failures are those of the last accepted verification."
     ),
 }

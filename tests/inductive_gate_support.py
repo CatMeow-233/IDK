@@ -20,8 +20,10 @@ from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
 TALLY_CBMC_RECORDING = RECORDINGS / "tally_cbmc.json"
 VERIFY_LABEL = "verify cbmc"
+PROPERTIES_LABEL = "vacuity properties"
 VACUITY_LABEL = "vacuity cbmc"
-CBMC_LABELS = (VERIFY_LABEL, VACUITY_LABEL)
+CBMC_LABELS = (VERIFY_LABEL, PROPERTIES_LABEL, VACUITY_LABEL)
+KEPT_PROPERTY_FIELDS = ("name", "description")
 KEPT_RESULT_FIELDS = ("property", "description", "status")
 KEPT_LOCATION_FIELDS = ("file", "line", "function")
 VERSION_PREFIX = "CBMC version"
@@ -99,6 +101,8 @@ def compact_cbmc_stdout(stdout: str) -> str:
     for message in json.loads(stdout):
         if "result" in message:
             kept.append({"result": [_compact_result(result) for result in message["result"] if _recorded(result)]})
+        elif "properties" in message:
+            kept.append({"properties": [{key: entry[key] for key in KEPT_PROPERTY_FIELDS} for entry in message["properties"]]})
         elif "messageText" in message:
             if _kept_message(message):
                 kept.append(message)
@@ -129,10 +133,10 @@ def replay_gate(ctx: BackendContext, entries: list[dict[str, Any]]) -> tuple[Sta
     return run_inductive(ctx), replayer
 
 
-def results_edit(transform: Callable[[Results], None]) -> Callable[[dict[str, Any]], None]:
+def results_edit(transform: Callable[[Results], None], key: str = "result") -> Callable[[dict[str, Any]], None]:
     def change(entry: dict[str, Any]) -> None:
         messages = json.loads(entry["stdout"])
-        transform(next(message["result"] for message in messages if "result" in message))
+        transform(next(message[key] for message in messages if key in message))
         entry["stdout"] = json.dumps(messages)
 
     return change

@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: base64
+version: 1
+title: base64
+requirement: |
+  See include/base64.h.
+language: {name: c, standard: c17}
+target:
+  function: base64_encode
+  signature: "size_t base64_encode(const uint8_t *src, size_t len, char *dst)"
+  returns: {type: "size_t", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as documented in the header and asserted in the harness"}
+sources:
+  editable: [src/base64.c]
+  headers: [include/base64.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_base64.c
+  cases:
+    - {name: rfc4648, args: [rfc4648]}
+verification:
+  harness: harness/base64_harness.c
+  checks: [unsigned-overflow, conversion]
+  unwind: 9
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

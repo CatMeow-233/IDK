@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from leanc.backends.cbmc.bodiless import (
+    DependentViolation,
+    ViolationSplit,
+    call_list,
+    undeclared_reason,
+    unmodelled_reason,
+)
+from leanc.backends.cbmc.compile_flags import forced_include_reasons
+from leanc.backends.cbmc.execution import (
+    MAX_LISTED_ITEMS,
+    TOOL,
+    CbmcRun,
+    error_diagnostics,
+    messages_excerpt,
+    ran_out_of_memory,
+)
+from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.properties import PropertyTally
+from leanc.backends.counterexample.locations import location_from_cbmc
+from leanc.backends.counterexample.loop_progress import repeated_iterations
+from leanc.backends.counterexample.properties import property_class
+from leanc.backends.counterexample.reports import (
+    failure_from_cbmc_property,
+    unwind_failure,
+)
+from leanc.foundation.models import Diagnostic, FailureReport, StageResult
+from leanc.foundation.status import Outcome
+
+MAX_SUMMARY_INPUTS = 6
+PARAMETER_PREFIX = "param "
+UNMODELLED_RULE = "unmodelled-callee"
+STALLED_LOOP_TEXT = (
+    "in the trace of {loops} the last iterations changed nothing, so first check in the code whether the loop makes "
+    "progress"
+)
+
+
+def record_dependent_violations(gate: CbmcGate, dependent: list[DependentViolation]) -> None:
+    gate.details["properties_unmodelled"] = len(dependent)
+    for item in dependent:
+        location = location_from_cbmc(item.result.get("sourceLocation"))
+        property_id = item.result.get("property")
+        description = item.result.get("description")
+        gate.details["unmodelled_violations"].append(
+            {
+                "property": property_id,
+                "description": description,
+                "location": location.short() if location else None,
+                "functions": list(item.functions),
+            }
+        )
+        gate.diagnostics.append(
+            Diagnostic(
+                tool=TOOL,
+                rule_id=UNMODELLED_RULE,
+                severity="warning",
+                message=(
+                    f"{description} [{property_id}] is not a counterexample: its trace passes through "
+                    f"{call_list(item.functions)}, which CBMC does not model (no body)"
+                ),
+                location=location,
+            )
+        )
+
+
+def report_counterexamples(gate: CbmcGate, violated: list[dict], verify_run: CbmcRun) -> list[FailureReport]:
+    spec = gate.ctx.spec
+    gate.details["properties_failed"] = len(violated)
+    reports = []
+    for result in violated:
+        failure = failure_from_cbmc_property(
+            result, raw_ref=verify_run.raw_ref, harness=spec.verification.harness, target_function=spec.target.function
+        )
+        reports.append(failure)
+        gate.diagnostics.append(
+            Diagnostic(
+                tool=TOOL,
+                rule_id=property_class(failure.property_id, failure.description),
+                severity="error",
+                message=f"{failure.description} [{failure.property_id}]",
+                location=failure.location,
+            )
+        )
+    gate.failures.extend(reports)
+    return reports
+
+
+def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun) -> list[FailureReport]:
+    spec = gate.ctx.spec
+    unwind = spec.verification.unwind
+    reports = []
+    for result in tally.unwinding_failed:
+        repeated = 0 if gate.unmodelled_functions() else repeated_iterations(result, spec.sources.editable)
+        failure = unwind_failure(
+            result,
+            raw_ref=verify_run.raw_ref,
+            unwind=unwind,
+            harness=spec.verification.harness,
+            target_function=spec.target.function,
+            repeated_iterations=repeated,
+        )
+        reports.append(failure)
+        gate.details["unwind_failures"].append(
+            {
+                "property": failure.property_id,
+                "description": failure.description,
+                "location": failure.location.short() if failure.location else None,
+                "repeated_iterations": repeated,
+            }
+        )
+        gate.diagnostics.append(
+            Diagnostic(
+                tool=TOOL,
+                rule_id="unwind",
+                severity="warning",
+                message=f"{failure.description} [{failure.property_id}]: unwind bound {unwind} is insufficient",
+                location=failure.location,
+            )
+        )
+    gate.failures.extend(reports)
+    return reports
+
+
+def _located(failure: FailureReport) -> str:
+    return f" at {failure.location.short()}" if failure.location else ""
+
+
+def insufficient_unwind_text(gate: CbmcGate, reports: list[FailureReport]) -> str:
+    if not reports:
+        return ""
+    unwind = gate.ctx.spec.verification.unwind
+    stalled = [entry["property"] for entry in gate.details["unwind_failures"] if entry["repeated_iterations"]]
+    loops = ", ".join(f"{failure.property_id}{_located(failure)}" for failure in reports[:MAX_LISTED_ITEMS])
+    return (
+        f"{len(reports)} unwinding assertion(s) failed ({loops}): the unwind bound {unwind} is "
+        "insufficient, so executions needing more iterations were not explored and the result is not sound "
+        "for the input space; raising the bound requires a re-approved spec"
+        + (f"; {STALLED_LOOP_TEXT.format(loops=', '.join(stalled[:MAX_LISTED_ITEMS]))}" if stalled else "")
+    )
+
+
+def _counterexample_summary(failure: FailureReport) -> str:
+    summary = f"{failure.property_id} ({failure.description}){_located(failure)}"
+    parameters = [item for item in failure.inputs if item.name.startswith(PARAMETER_PREFIX)] or failure.inputs
+    if parameters:
+        summary += " with " + ", ".join(
+            f"{item.name.removeprefix(PARAMETER_PREFIX)}={item.value}" for item in parameters[:MAX_SUMMARY_INPUTS]
+        )
+    return summary
+
+
+@dataclass(frozen=True)
+class ViolationFindings:
+    counterexamples: list[FailureReport]
+    split: ViolationSplit
+    unwind_text: str
+
+
+def counterexample_verdict(
+    gate: CbmcGate, findings: ViolationFindings, tally: PropertyTally, verify_run: CbmcRun
+) -> StageResult:
+    counterexamples, unwind_text = findings.counterexamples, findings.unwind_text
+    gate.details["vacuity"] = {"status": "skipped", "probes": {}, "note": "not run: real property violations found"}
+    summary = f"CBMC found {len(counterexamples)} property violation(s) (counterexamples): " + "; ".join(
+        _counterexample_summary(failure) for failure in counterexamples[:MAX_LISTED_ITEMS]
+    )
+    if len(counterexamples) > MAX_LISTED_ITEMS:
+        summary += f"; and {len(counterexamples) - MAX_LISTED_ITEMS} more"
+    if unwind_text:
+        summary += f". In addition, {unwind_text}"
+    summary += "".join(f". In addition, {reason}" for reason in model_gap_reasons(gate, findings.split))
+    if tally.undecided:
+        summary += f". {len(tally.undecided)} property(ies) could not be decided"
+        if ran_out_of_memory(verify_run):
+            summary += f" (CBMC ran out of memory: verification.memory_mb={gate.ctx.spec.verification.memory_mb})"
+    return gate.finish(Outcome.FAIL, summary)
+
+
+def undecided_verdict(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun) -> StageResult:
+    gate.details["vacuity"] = {"status": "skipped", "probes": {}, "note": "not run: undecided properties"}
+    names = ", ".join(f"{result.get('property')} ({result.get('status')})" for result in tally.undecided[:MAX_LISTED_ITEMS])
+    excerpt = messages_excerpt(verify_run.output, verify_run.proc.stderr)
+    out_of_memory = ran_out_of_memory(verify_run)
+    gate.diagnostics.extend(error_diagnostics(verify_run.output, "out-of-memory" if out_of_memory else "cbmc-error"))
+    memory_mb = gate.ctx.spec.verification.memory_mb
+    head = f"CBMC ran out of memory (verification.memory_mb={memory_mb}) and " if out_of_memory else "CBMC "
+    return gate.finish(
+        Outcome.ERROR,
+        f"{head}could not decide {len(tally.undecided)} property(ies): {names}" + (f"; {excerpt}" if excerpt else ""),
+    )
+
+
+def model_gap_reasons(gate: CbmcGate, split: ViolationSplit) -> list[str]:
+    unmodelled = gate.unmodelled_functions()
+    reasons = [unmodelled_reason(unmodelled, split.dependent)] if unmodelled else []
+    if gate.undeclared_functions:
+        reasons.append(undeclared_reason(gate.undeclared_functions))
+    reasons.extend(gate.gap_reasons)
+    return reasons + forced_include_reasons(gate.compile_options)

@@ -10,7 +10,15 @@ from dataclasses import dataclass
 from leanc.foundation.runner import DEFAULT_PATH
 from leanc.toolchain.tools import tool_version
 
-__all__ = ["INSTALL_HINT", "MIN_FRAMAC_MAJOR", "FramaC", "find_framac", "framac_version_key"]
+__all__ = [
+    "INSTALL_HINT",
+    "MIN_FRAMAC_MAJOR",
+    "TESTED_FRAMAC",
+    "FramaC",
+    "find_framac",
+    "framac_version_key",
+    "unmeasured_framac_release",
+]
 
 INSTALL_HINT = (
     "install Frama-C with the WP plug-in and an SMT prover, e.g. `opam install frama-c alt-ergo` "
@@ -35,12 +43,23 @@ def _first_existing(cands: list[str]) -> str | None:
 
 
 MIN_FRAMAC_MAJOR = 27
+TESTED_FRAMAC: tuple[str, ...] = ("33.0",)
 UNKNOWN_VERSION_KEY = (-1, -1)
 
 
 def framac_version_key(version_line: str | None) -> tuple[int, int]:
     m = re.match(r"^\s*(\d+)\.(\d+)", version_line or "")
     return (int(m.group(1)), int(m.group(2))) if m else UNKNOWN_VERSION_KEY
+
+
+def unmeasured_framac_release(version_line: str | None) -> str | None:
+    release = (version_line or "").partition(" ")[0]
+    if release in TESTED_FRAMAC:
+        return None
+    return (
+        f"Frama-C {version_line or '(unknown version)'}: the wp gate was measured on release {', '.join(TESTED_FRAMAC)} only, "
+        "so its checks of the preprocessing, the annotations and the WP report may miss a difference here"
+    )
 
 
 def _exe_names(base: str) -> list[str]:

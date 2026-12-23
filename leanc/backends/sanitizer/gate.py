@@ -433,6 +433,8 @@ def _failure_summary(run: _SanitizerRun, total: int) -> str:
     if run.tally.failed:
         failed = [_failed_case_description(c) for c in run.details["cases"] if c["status"] == CaseStatus.FAIL]
         parts.append(f"{run.tally.failed} of {total} test case(s) failed: " + ", ".join(failed))
+    if run.tally.errors:
+        parts.append(f"no verdict for {'; '.join(run.tally.errors)}")
     if run.control:
         parts.append(f"{len(run.control)} sanitizer-control construct(s) in editable sources")
     return "; ".join(parts)
