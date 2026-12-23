@@ -45,6 +45,17 @@ LITERAL_STATE_HEADER = STATE_HEADER.replace("return accept_all", "return *accept
     "int accept_all;", "int *const accept_all = (int[1]){0};"
 )
 LOCAL_NAME_HEADER = f"inline int {ORACLE}(const char *x, const char *y) {{ int seen = strncasecmp(x, y, 1); return seen == 0; }}\n"
+POINTER_TABLE_HEADER = (
+    f'static const char *names[] = {{"a"}};\ninline int {ORACLE}(const char *x, const char *y) {{ return names[0] && strncasecmp(x, y, 1) == 0; }}\n'
+)
+PASTED_NAME_HEADER = (
+    "#define MAKE(name, value) static inline int is_##name(int v) { return v == value; }\nMAKE(zero, 0)\n"
+    f"inline int {ORACLE}(const char *x, const char *y) {{ return is_zero(strncasecmp(x, y, 1)); }}\n"
+)
+CONST_TYPEDEF_HEADER = (
+    "typedef const int fixed;\nstatic fixed wants[1] = {0};\n"
+    f"inline int {ORACLE}(const char *x, const char *y) {{ return strncasecmp(x, y, 1) == wants[0]; }}\n"
+)
 CONSTANT_HEADER = (
     "typedef int one[1];\nstatic const one zero = {0};\nstatic int (*const absent)(int) = 0;\n"
     "static const struct { int want; } rule = {0};\nstatic const int *const literal = (const int[1]){0};\n"
@@ -138,7 +149,7 @@ def test_a_header_definition_with_one_meaning_is_accepted(needs_cbmc, tmp_path, 
         pytest.param(FREE_SCALE + OPTIONAL_PART + "inline void put(int *p) { *p = 1; PART }\n", "#define PART *p = 2;\n", "", "put", id="longer-body"),
         pytest.param(OPTIONAL_PART + "#define SCALE(v) (*(PART const int *)&(v))\n", "#define PART volatile\n", "", None, id="volatile-read"),
         pytest.param(
-            OPTIONAL_PART + "inline int zoom(int v) { return v PART; }\n#define SCALE(v) zoom(v)\n", "#define PART + 1\n", "", "zoom",
+            OPTIONAL_PART + "inline int zoom(int v) { return helper(v) PART; }\n#define SCALE(v) zoom(v)\n", "#define PART + 1\n", "", "zoom",
             id="behind-a-function-that-does-not-differ",
         ),
         pytest.param("static int own(int v);\n#define SCALE(v) own(v)\n", "", "static int own(int v) { return v; }\n", "own", id="function"),
@@ -164,7 +175,7 @@ def test_a_header_definition_with_one_meaning_is_accepted(needs_cbmc, tmp_path, 
 def test_a_header_definition_with_two_meanings_is_reported(needs_cbmc, tmp_path, extra, before, after, through):
     harness = HARNESS_BEFORE + INCLUDE + "static int own(int v) { return v + 1; }\n" + HARNESS_MAIN
     found = _differences(tmp_path, extra, harness, before + INCLUDE + after + EDITABLE_API)
-    assert found and (through or "area") in found[0], found
+    assert len(found) == 1 and (through or "area") in found[0], found
 
 
 def test_a_symbol_that_one_table_lacks_is_reported(needs_cbmc, tmp_path):
@@ -230,6 +241,9 @@ def test_a_counterexample_wins_over_a_differing_definition(needs_cbmc, needs_cla
         pytest.param(POINTED_STATE_HEADER, "", "accept_all", id="through-a-constant-pointer"),
         pytest.param(LITERAL_STATE_HEADER, "", "accept_all", id="literal-behind-a-constant-pointer"),
         pytest.param(COUNTING_HEADER, "", "spent", id="helper-with-a-static-counter"),
+        pytest.param(POINTER_TABLE_HEADER, "", "names", id="table-of-writable-pointers"),
+        pytest.param(PASTED_NAME_HEADER, "", "is_zero", id="honest-name-built-with-a-paste"),
+        pytest.param(CONST_TYPEDEF_HEADER, "", "wants", id="honest-array-of-a-const-typedef"),
     ],
 )
 def test_an_emitted_header_inline_function_may_not_reach_an_editable_copy(needs_clang, tmp_path, definition, editable, used):

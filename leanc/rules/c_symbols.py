@@ -302,10 +302,12 @@ def _header_inline_problem(name: str, interface: SymbolInterface) -> Problem | N
     if used is None:
         return None
     return Problem("SYMBOL_OVERRIDE", (f"emits the external definition of '{name}', an inline function of a protected "
-                   f"header whose body reaches '{used}', a file-local name this editable file declares or can write: "
-                   f"a call of '{name}' in the test driver can bind to this copy and use the editable '{used}' instead "
-                   f"of the driver's own. An edit of the editable files can stop emitting it (no extern declaration of "
-                   f"'{name}'); otherwise {PROTECTED_CHANGE}: make '{name}' static inline"))
+                   f"header whose body reaches '{used}', a file-local name that this editable file declares, that is or "
+                   "holds a non-const object, or whose origin or const Lean C cannot tell (a name built with ##, const "
+                   f"only through a typedef): a call of '{name}' in the test driver can bind to this copy and use this "
+                   f"file's '{used}' instead of the driver's own. An edit of the editable files can stop emitting it (no "
+                   f"extern declaration of '{name}'); otherwise {PROTECTED_CHANGE}: make '{name}' static inline, or, if "
+                   f"'{used}' is an object, declare it const (a table of pointers: const char *const {used}[])"))
 
 
 def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolInterface | None) -> Problem | None:

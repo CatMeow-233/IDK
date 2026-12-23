@@ -47,7 +47,6 @@ STATIC_STORAGE = "static"
 EXTERN_STORAGE = "extern"
 ID_KEY = "id"
 INLINE_KEY = "inline"
-BODY_KIND = "CompoundStmt"
 TYPE_KEY = "type"
 QUALIFIED_TYPE_KEYS = ("desugaredQualType", "qualType")
 CALL_OPEN = b"("
@@ -135,7 +134,7 @@ class _Collected:
     def inline_file_local_use(self) -> dict[str, str]:
         own_copies = self.file_local & (self.editable_file_scope | self.writable)
         found: dict[str, str] = {}
-        for name in self.protected_inline - self.file_local:
+        for name in self.protected_inline:
             pending, seen = [name], {name}
             while pending:
                 used = self.protected_uses.get(pending.pop(), set()) & self.file_local
@@ -304,7 +303,7 @@ class _FactsWalker:
         is_object = node.get(KIND_KEY) == VAR_DECL
         if is_object and not _constant_object(node):
             self.collected.writable.add(name)
-        if scope.origin is CodeOrigin.PROTECTED_HEADER and (is_object or _has_child(node, BODY_KIND)):
+        if scope.origin is CodeOrigin.PROTECTED_HEADER:
             scope.protected_definition = name
             scope.protected_object = name if is_object else None
             if node.get(INLINE_KEY) is True:
