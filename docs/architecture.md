@@ -4,7 +4,7 @@
 自然語言需求
    │  leanc spec draft（A. Specification Engine，產出「不受信任」草案）
    ▼
-候選規格 drafts/<id>/spec.yaml + harness_draft.c + tests_draft.c   ← provenance.origin: ai-draft
+候選規格 drafts/<id>/spec.yaml + 介面標頭 + harness_draft.c + tests_draft.c   ← provenance.origin: ai-draft
    │  人工審查 → leanc spec approve（雜湊鎖定 + HMAC 簽章）
    ▼
 已批准規格（spec + harness + 可信測試 + 介面標頭 鎖定）

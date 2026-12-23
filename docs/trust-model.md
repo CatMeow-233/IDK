@@ -249,7 +249,8 @@ Lean C 把所有產物分成三類：
 ## AI 生成的規格與 harness
 
 `leanc spec draft` 產出的檔案一律寫在 `drafts/<id>/`，並標記 `provenance.origin: ai-draft` 與
-「UNTRUSTED」檔頭；它們在人工審查並批准之前**不會**被任何驗證採用。批准 AI 草案時，
+「UNTRUSTED」檔頭；它們在人工審查並批准之前**不會**被任何驗證採用。模型給的介面標頭只接受不含 `..` 的相對 `.h` 路徑，
+寫在 `drafts/<id>/` 之下；其他路徑不寫入，列在 `NOTES.md`。規格 schema 拒絕草案時，錯誤與被拒絕的 YAML 會送回 provider 一次。批准 AI 草案時，
 互動式確認會明確警告。系統不會自動批准任何東西；`scripts/run_experiments.py` 與測試會用
 暫時的 `LEANC_HOME` 扮演審查者，批准的是人工撰寫的範例。
 
