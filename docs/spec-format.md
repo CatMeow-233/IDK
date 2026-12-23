@@ -121,6 +121,9 @@ smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間�
 小型腳本限制，專案因此不能位於 noexec 掛載（`TOOL_ERROR`）。`timeout_s` 是每次執行 Frama-C 的
 時限，所以列出 n 個 prover 時，Frama-C 合計最多花 2 + n 倍的 `timeout_s`，每個寫出 `sizeof`、`_Alignof` 或 `offsetof` 的可編輯原始檔再多一次：
 證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質；多出的一次在重做之前核對大小常數（後兩者不執行 prover）。
+PASS 之後，若規格有 `tests` 案例，而且有沙箱（或 `--allow-unsandboxed`），再以 Frama-C 的 `e-acsl-gcc` 建置測試驅動程式與
+可編輯程式碼並執行各案例（合計最多 60 秒，隨 `--timeout-scale` 縮放），逐次計算目標函式的 `requires`：assumptions 列出哪些案例在所有子句皆為真時呼叫目標，否則寫明
+`precondition NOT witnessed` 與原因。這只是證據，不改變判決；「未見證」也不表示契約矛盾。
 可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、
@@ -143,7 +146,9 @@ lean:                                      # Lean 4（可選；需要 lean 與 l
 
 Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import Lean 工具鏈模組（`Lean.CoreM`、`Lean.Util.CollectAxioms`）的獨立程式，以 `lean --run` 執行，用 `importModules`
 把編譯後的規格與證明模組當資料載入，不執行其中任何程式碼，證明檔無法改變 checker 的名稱解析），以 `leanchecker` 重新 replay，且只接受
-`propext`、`Classical.choice`、`Quot.sound` 三個公理；`sorry`、`native_decide`、自訂 axiom 都會使定理「未證明」。
+`propext`、`Classical.choice`、`Quot.sound` 三個公理；`sorry`、`native_decide`、自訂 axiom 都會使定理「未證明」。關卡即將 PASS 時，toolchain 附帶的 `leanexport` 匯出每個證明
+與其依賴的所有宣告，再由第二個 kernel `con-ron`（與 Lean 的 kernel 沒有共用程式碼）從頭檢查，包括「證明的型別就是批准的敘述」：
+它拒絕 → `ERROR`（兩個 kernel 不一致）；工具不存在、逾時或它沒有給出判斷 → 仍然 PASS，assumptions 寫明「NOT re-checked」與原因。
 向量 driver 必須在成功時印出恰好一行 `LEANC-VECTORS-CHECKED <n>`，不符時印 `LEANC-VECTOR-MISMATCH k=v ...`。
 Lean 結果是關於**模型**的，不會把 C 的判決提升為 `PROVED`。
 

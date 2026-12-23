@@ -100,7 +100,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 | I. Verification Controller | `leanc/pipeline/controller.py` | 關卡順序、略過規則、狀態彙總 |
 | J. Report Generator | `leanc/reports/json_report.py`、`leanc/reports/markdown/` | JSON 摘要、Markdown 報告（依偵測工具分組） |
 | F'. Deductive Verification（V2） | `leanc/backends/wp/`、`leanc/rules/acsl.py`、`leanc/rules/unmodelled_c.py`、`leanc/rules/evaluation_order.py`、`leanc/rules/member_pointers.py`、`leanc/toolchain/framac.py` | Frama-C/WP：受保護標頭中的 ACSL 契約 + `-wp-rte` + smoke test；拒絕 WP 模型不涵蓋的程式碼；唯一能產生 `PROVED` 的關卡 |
-| F''. Model Proofs（V2，可選） | `leanc/backends/lean/`、`leanc/rules/lean_rules.py`、`leanc/toolchain/lean.py` | Lean 4 kernel + `leanchecker` 檢查 AI 撰寫的模型證明；差分測試向量連結模型與 C |
+| F''. Model Proofs（V2，可選） | `leanc/backends/lean/`、`leanc/rules/lean_rules.py`、`leanc/toolchain/lean.py` | Lean 4 kernel + `leanchecker` 檢查 AI 撰寫的模型證明，PASS 之前由第二個 kernel 重查（`second_kernel.py`：`leanexport` → `con-ron`）；差分測試向量連結模型與 C |
 | F'''. Inductive Verification（opt-in） | `leanc/backends/inductive/`、`leanc/rules/loop_contracts.py`、`loop_sites.py`、`leanc/lang/c_expr.py`、`leanc/toolchain/cprover.py`、`leanc/data/runtime/inductive_models.c` | CBMC 5.95.1 的 DFCC 迴圈契約：受保護的 inductive harness、可編輯的契約檔、先可信後可編輯的連結與符號表檢查、殘留迴圈、五個迴圈類別、函式 / 迴圈 / 返回探針、只用強制檢查；唯一能產生 `VERIFIED_INDUCTIVE` 的關卡，從不產生 `PROVED`、從不回報反例 |
 | C++20（V2） | `leanc/toolchain/cxx.py`、`leanc/rules/cpp_rules/`、`leanc/lang/cpp_lexer.py`、`leanc/llm/cpp_prompts.py` | clang++ 編譯/分析/sanitizer；C++ 完整性規則；沒有形式化關卡 |
 | 基礎設施 | `leanc/foundation/runner.py`、`sandbox.py`、`workspace.py`、`redact.py` | 無 shell 執行、rlimit、輸出上限、bwrap 沙箱、路徑穿越/符號連結防護、憑證遮蔽 |
