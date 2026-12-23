@@ -14,7 +14,7 @@ struct record { char tag[2]; short value; char *name; };
 struct bytes { char c[2]; };
 struct outer { struct bytes head; short value; struct bytes more[3]; char grid[2][2]; };
 struct text { char head[2]; char rest; };
-struct matrix { int cell[9]; };
+struct matrix { int cell[9]; }; struct links { struct pair *only; struct pair *more[2]; };
 struct pair { int first; int second; };
 struct ring { int *items; int data[4]; unsigned head; struct pair last[2]; };
 struct reg { unsigned enable : 1; unsigned count; };
@@ -89,6 +89,7 @@ STAYS_IN_THE_MEMBER = {
     "the last element": "int f(struct ring *q) { int *p = &q->data[3]; return *p; }",
     "an element of an array of structs": "int f(int i) { short *p = &table[i].value; return *p; }",
     "a struct with one member": "short f(struct pool *p, int i) { struct outer *o = &p->slots[i]; o++; return o->value; }",
+    "a struct of pointers": "int f(struct links *l) { struct pair **p = l->more; return p[1] == l->only; }",
     "a tested pointer": "int f(struct ring *q) { int *p = &q->data[0]; (void)p; assert(p); return p && p != q->items ? *p : 0; }",
     "a struct of one array": "int f(struct matrix *m) { return sum(m->cell, 9); }",
     "an array beside a member of its element type": "void f(struct text *t) { strcpy(t->head, \"ok\"); }",
