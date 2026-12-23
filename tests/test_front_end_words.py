@@ -357,17 +357,17 @@ def test_a_site_in_two_units_is_listed_once_and_the_reason_counts_the_rest(tmp_p
 @pytest.mark.parametrize("shape", sorted(LONG_LINES))
 def test_a_long_line_is_read_within_the_budget(shape):
     text, count = LONG_LINES[shape]
-    started = time.perf_counter()
+    started = time.process_time()
     assert len(sites(f"{HEADER_MARKER}{text}\n")) == count
     assert len(set(editable_word_findings(CSource(f"#define W_LONG {text}\n")))) == count
-    assert time.perf_counter() - started < SCAN_BUDGET_S
+    assert time.process_time() - started < SCAN_BUDGET_S
 
 
 def test_an_attribute_on_each_of_many_lines_is_read_within_the_budget():
-    started = time.perf_counter()
+    started = time.process_time()
     assert sites(HEADER_MARKER + "int a __attribute__((unused, aligned(8)));\n" * MANY) == []
     assert sites(HEADER_MARKER + "int a __attribute__((\n" * MANY)[0].origin == Origin(HEADER, 1)
-    assert time.perf_counter() - started < SCAN_BUDGET_S
+    assert time.process_time() - started < SCAN_BUDGET_S
 
 
 FAR_MODE_HEADER = (

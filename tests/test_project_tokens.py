@@ -150,9 +150,9 @@ def test_a_text_without_a_glibc_assert_is_not_changed(text):
      "1e" + "9" * 5000, "1e400", "1e-400", "0b101", "0x1.8p1", "1.0L", "1.0q", "0x1g", "18446744073709551616", "1'000"],
 )
 def test_a_number_the_rules_do_not_cover_keeps_its_spelling(literal):
-    started = time.monotonic()
+    started = time.process_time()
     assert canonical_number(literal) == literal
-    assert time.monotonic() - started < SECONDS_FOR_HOSTILE_TEXT
+    assert time.process_time() - started < SECONDS_FOR_HOSTILE_TEXT
 
 
 @pytest.mark.parametrize(
@@ -162,9 +162,9 @@ def test_a_number_the_rules_do_not_cover_keeps_its_spelling(literal):
     ids=["open", "close", "assert", "quotes", "escapes", "casts", "floats", "dots"],
 )
 def test_hostile_text_is_compared_in_bounded_time(hostile):
-    started = time.monotonic()
+    started = time.process_time()
     assert _difference(hostile + " a", hostile + " b") is not None
-    assert time.monotonic() - started < SECONDS_FOR_HOSTILE_TEXT
+    assert time.process_time() - started < SECONDS_FOR_HOSTILE_TEXT
 
 
 STATIC_INLINES = (

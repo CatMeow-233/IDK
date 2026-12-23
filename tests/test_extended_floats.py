@@ -244,9 +244,9 @@ def test_masking_keeps_every_offset_and_the_quotes():
 @pytest.mark.parametrize("shape", sorted(LONG_LINES))
 def test_a_long_line_is_read_within_the_budget(shape):
     text, found = LONG_LINES[shape]
-    started = time.perf_counter()
+    started = time.process_time()
     assert used(text) == found
-    assert time.perf_counter() - started < SCAN_BUDGET_S
+    assert time.process_time() - started < SCAN_BUDGET_S
 
 
 @pytest.mark.parametrize("gates", [("compile", "cbmc"), ("compile", "static_analysis")], ids=["cbmc", "no_cbmc"])
