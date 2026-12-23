@@ -33,7 +33,7 @@ leanc run examples/wp_safe_array_get/spec.yaml --provider mock --regenerate   # 
   ACSL 合約，以及 `-wp-rte` 產生的所有執行期錯誤防護（記憶體存取、溢位、指標運算……）；
 * 所有 smoke test 通過（沒有矛盾的前置條件、永不成立的 behavior 或死碼）；
 * `require_termination: true`，終止性也已證明（全正確性）；
-* 前提：WP 的 Typed 記憶體模型、Frama-C 的 x86_64 機器模型、Frama-C libc 規格，以及列出的證明器
+* 前提：WP 的 Typed+nocast 記憶體模型、Frama-C 的 x86_64 機器模型、Frama-C libc 規格，以及列出的證明器
   （Alt-Ergo、Z3）。它證明的是 Frama-C 解析的 C 原始碼，不涵蓋編譯器的正確性。
 
 `PROVED` 只可能來自 `wp` 關卡，而且其他所有必要關卡（compile、integrity、static analysis、sanitizer、

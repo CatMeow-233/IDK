@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cbmc_support import make_cbmc_project
 
-from leanc.backends.cbmc.enum_conversions import enum_operands_converted
+from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.toolchain.context import BackendContext
@@ -93,7 +93,7 @@ class DirectRuns:
 
 def converted(ctx: BackendContext, text: str) -> tuple[str | ToolProblem, list[list[str]]]:
     runs = DirectRuns(ctx, [])
-    return enum_operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", runs), runs.argvs
+    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", runs), runs.argvs
 
 
 def _cbmc_output(directory: Path, text: str, *options: str) -> str:

@@ -8,12 +8,20 @@ from pathlib import Path
 
 import pytest
 
+from leanc.backends.c_interface import AST_DUMP_FLAGS
 from leanc.backends.wp import gate as wp_gate
-from leanc.backends.wp.argv import ELEVEN_DAYS_S, KEEP_TEMP_FILES_FLAG, PROPERTY_REPORT_FLAG, build_property_report_argv
+from leanc.backends.wp.argv import (
+    ELEVEN_DAYS_S,
+    KEEP_TEMP_FILES_FLAG,
+    PROPERTY_REPORT_FLAG,
+    VARIABLES_IN_MEMORY_FLAG,
+    build_property_report_argv,
+)
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
 from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.library_reads import RESERVED_NAME_FLAGS
 from leanc.backends.wp.verdict import Verdict, first_stop
+from leanc.backends.wp.model_gaps import SYNTAX_OF_PREPROCESSED_INPUT
 from leanc.foundation.runner import ProcResult
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -80,7 +88,7 @@ def compare_without_proving(ctx: BackendContext) -> Verdict | None:
         gate._prepare_run,
         gate._classify_compile_flags,
         run.execute,
-        lambda: gate._compare_entered_files(run),
+        lambda: gate._read_clang_texts(run),
         lambda: gate._compare_with_clang(run),
     )
 
@@ -95,12 +103,14 @@ ENTERED_NAME_RE = re.compile(r'^# \d+ "([^"]*)" 1', re.MULTILINE)
 UNIT_TEXT = '# 0 "{unit}"\n'
 NO_REPORT = None
 NOTHING_ASSUMED = {"stdout": "[report] Computing properties status...\n--- No status to report\n"}
+EMPTY_SYNTAX_TREE = {"stdout": json.dumps({"kind": "TranslationUnitDecl", "inner": []})}
+NO_MESSAGES = {}
 DETECTED_PROVERS = '[partial_prover]\nname = "Alt-Ergo"\npath = "/fake/bin/alt-ergo"\nversion = "2.6.5"\n'
 
 
-def _finished(argv, kw, *, stdout="", **outcome) -> ProcResult:
+def _finished(argv, kw, *, stdout="", stderr="", **outcome) -> ProcResult:
     outcome = {"exit_code": 0, "timed_out": False, "output_truncated": False, **outcome}
-    return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), signal=None, duration_s=0.1, stdout=stdout, stderr="",
+    return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), signal=None, duration_s=0.1, stdout=stdout, stderr=stderr,
                       **outcome)
 
 
@@ -128,8 +138,10 @@ class FakeRun:
 
 
 class FakeFramaC:
-    def __init__(self, proof: FakeRun, cpu_limited_runs: list[FakeRun], clang_text: str | None, property_report: dict):
+    def __init__(self, proof: FakeRun, cpu_limited_runs: list[FakeRun], clang_text: str | None, property_report: dict,
+                 syntax_tree: dict, initializers: dict):
         self.proof, self.clang_text, self.property_report = proof, clang_text, property_report
+        self.syntax_tree, self.initializers = {**EMPTY_SYNTAX_TREE, **syntax_tree}, initializers
         self.cpu_limited_runs = chain(cpu_limited_runs, repeat(cpu_limited_runs[-1]))
 
     def __call__(self, argv, kw) -> ProcResult:
@@ -138,13 +150,17 @@ class FakeFramaC:
         if argv[1:] == ["config", "detect"]:
             Path(kw["env_extra"]["WHY3CONFIG"]).write_text(DETECTED_PROVERS)
             return _finished(argv, kw)
+        if AST_DUMP_FLAGS[-1] in argv:
+            return _finished(argv, kw, **self.syntax_tree)
+        if argv[-1] == SYNTAX_OF_PREPROCESSED_INPUT[-1]:
+            return _finished(argv, kw, **self.initializers)
         if "-E" in argv:
             text = self.clang_text or f'# 1 "{argv[-1]}"\n'
             if HEADER_INCLUDE_FILE in argv:
                 entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
                 Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
             return _finished(argv, kw, stdout=text)
-        if RESERVED_NAME_FLAGS[0] in argv:
+        if RESERVED_NAME_FLAGS[2] in argv:
             return _finished(argv, kw)
         if PROPERTY_REPORT_FLAG in argv:
             return _finished(argv, kw, **self.property_report)
@@ -174,6 +190,11 @@ def fake_run(smoke_verdicts: dict[str, str], *, proof_goals=PROOF_GOALS, **outco
     return FakeRun([*proof_goals, *tests], console, **outcome)
 
 
+def variables_in_memory(res) -> list[str]:
+    argv = res.details["argv"]["wp"]
+    return argv[argv.index(VARIABLES_IN_MEMORY_FLAG) + 1].split(",")
+
+
 PASSING = fake_run({SMOKE_GOAL: "timeout"}).goals
 PASS_CONSOLE = fake_run({SMOKE_GOAL: "timeout"}).console
 
@@ -186,9 +207,9 @@ def fake_framac(tmp_path, monkeypatch):
     monkeypatch.setattr(wp_gate, "tool_version", lambda path, flag="--version": "33.0 (Arsenic)")
 
     def install(goals, console, *, cpu_limited_runs=None, clang_text=None, provers=("alt-ergo",),
-                property_report=NOTHING_ASSUMED, **outcome):
+                property_report=NOTHING_ASSUMED, syntax_tree=EMPTY_SYNTAX_TREE, initializers=NO_MESSAGES, **outcome):
         fake = FakeFramaC(FakeRun(goals, console, **outcome), cpu_limited_runs or [fake_run({SMOKE_GOAL: "unknown"})],
-                          clang_text, property_report)
+                          clang_text, property_report, syntax_tree, initializers)
         monkeypatch.setattr(BackendContext, "run", lambda self, argv, **kwargs: fake(argv, kwargs))
         return make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C,
                             wp={"provers": list(provers)})

@@ -10,6 +10,9 @@ from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import FramaC
 
 MACHDEP = "x86_64"
+MEMORY_MODEL = "Typed+nocast"
+VARIABLES_IN_MEMORY_FLAG = "-wp-alias-vars"
+FRAMA_C_LIBC_VARIABLES = ("__fc_errno", "__fc_heap_status", "__fc_stderr", "__fc_stdin", "__fc_stdout")
 FRAMA_C_UNDEFINED_MACROS: tuple[str, ...] = (
     "-U__STDC_IEC_559_COMPLEX__",
     "-U__STDC_IEC_60559_COMPLEX__",
@@ -64,16 +67,16 @@ _SHELL_SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./+@,-]+$")
 def shell_unsafe_preprocessor_argument(ctx: BackendContext) -> str | None:
     spec = ctx.spec
     for directory in spec.sources.include_dirs:
-        if not _SHELL_SAFE_INCLUDE_DIR_RE.match(directory):
+        if not _SHELL_SAFE_INCLUDE_DIR_RE.fullmatch(directory):
             return f"include directory {directory!r} cannot be passed safely to Frama-C's preprocessor"
     for define in spec.compile.defines:
-        if not _SHELL_SAFE_DEFINE_RE.match(define):
+        if not _SHELL_SAFE_DEFINE_RE.fullmatch(define):
             return f"define {define!r} cannot be passed safely to Frama-C's preprocessor"
     return None
 
 
 def shell_unsafe_temp_dir(path: Path) -> str | None:
-    if _SHELL_SAFE_PATH_RE.match(str(path)):
+    if _SHELL_SAFE_PATH_RE.fullmatch(str(path)):
         return None
     return (f"Frama-C's temporary directory {str(path)!r} has a character that Frama-C passes unquoted to its "
             "preprocessor command (a space, a quote or another shell character); move the project to a path without them")
@@ -180,6 +183,7 @@ def build_wp_argv(
     report_json: Path,
     work_dir: Path,
     why3_conf: Path,
+    global_variables: tuple[str, ...] = (),
     smoke_test_prover: str | None = None,
 ) -> list[str]:
     spec = ctx.spec
@@ -190,6 +194,8 @@ def build_wp_argv(
         KEEP_TEMP_FILES_FLAG,
         *flags,
         "-wp",
+        "-wp-model", MEMORY_MODEL,
+        VARIABLES_IN_MEMORY_FLAG, ",".join((*FRAMA_C_LIBC_VARIABLES, *global_variables)),
         "-wp-rte",
         "-wp-smoke-tests",
         *_prover_args(ctx, smoke_test_prover),

@@ -1,0 +1,42 @@
+leanc_spec: 1
+spec_id: u2-builtin-body-harness
+version: 1
+title: bit count
+requirement: |
+  Count the one bits of a byte; the reserved byte 200 counts as 0.
+language: {name: c, standard: c17}
+target:
+  function: p_bits
+  signature: "unsigned p_bits(unsigned x)"
+  params:
+    - {name: x, type: unsigned, description: "at most 255"}
+  returns:
+    type: unsigned
+    description: "number of one bits of x"
+contract:
+  preconditions:
+    - {id: PRE1, text: "x <= 255"}
+  postconditions:
+    - {id: POST1, text: "the result is the number of one bits of x, and 0 for x == 200"}
+  safety:
+    - {id: SAFE1, text: "no undefined behaviour", checks: [bounds, pointer]}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_p.c
+  cases:
+    - {name: one, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/p_harness.c
+  checks: [unsigned-overflow]
+  unwind: 10
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

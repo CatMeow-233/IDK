@@ -5,8 +5,19 @@ import subprocess
 from functools import cache
 from pathlib import Path
 
-from leanc.specs.model import Spec
-from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
+from record_layout_support import (
+    HARNESS as TALLY_HARNESS,
+    HARNESS_FILE,
+    HEADER_FILE,
+    PLAIN_HEADER,
+    SAFE_INDEX,
+    SIGNATURE,
+    SOURCE_FILE,
+    layout_project,
+    tally_source,
+)
+
+from leanc.toolchain.context import BackendContext
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 TOOL_TIMEOUT_S = 120
@@ -24,30 +35,11 @@ BUILTIN_PREFIX = "__builtin_"
 _BUILTIN_TYPE_RE = re.compile(r"FunctionDecl .* implicit (?:used )?(__builtin_\w+) '([^']*)'")
 KNOWN_ATTRIBUTE_MARK = "KNOWN_ATTRIBUTE"
 
-HEADER = "include/w.h"
-EDITABLE = "src/w.c"
-HARNESS = "harness/h.c"
-HEADER_TEXT = "#ifndef W_H\n#define W_H\n#include <stddef.h>\n{extra}unsigned w_tally(const unsigned char *table, size_t count);\n#endif\n"
-SOURCE_TEXT = (
-    '#include "w.h"\n{before}'
-    "unsigned w_tally(const unsigned char *table, size_t count)\n{{\n"
-    "    unsigned char window[4] = {{0, 0, 0, 0}};\n    unsigned total = 0;\n"
-    "    if (count > 4) {{\n        return 0;\n    }}\n"
-    "    for (size_t i = 0; i < count; i++) {{\n        window[i] = table[i];\n    }}\n"
-    "    if (count == 4 && table[0] == 0xA7) {{\n        window[{index}] = 0;\n    }}\n"
-    "    for (size_t i = 0; i < count; i++) {{\n        total += window[i];\n    }}\n"
-    "    return total;\n}}\n"
-)
-HARNESS_TEXT = (
-    '#include <assert.h>\n#include <stddef.h>\n#include "leanc.h"\n#include "w.h"\n{before}'
-    "int main(void)\n{{\n    unsigned char table[4];\n    size_t count = nondet_size_t();\n"
-    "    LEANC_ASSUME(count <= {bound});\n"
-    "    for (size_t i = 0; i < 4; i++) {{\n        table[i] = nondet_uchar();\n    }}\n"
-    "    unsigned total = w_tally(table, count);\n"
-    '    LEANC_REACH("called");\n    assert(total <= 4u * 255u);\n    return 0;\n}}\n'
-)
-CBMC_GATES = ("compile", "cbmc")
-SAFE_INDEX = "3"
+HEADER = HEADER_FILE
+EDITABLE = SOURCE_FILE
+HARNESS = HARNESS_FILE
+HARNESS_MAIN = "int main(void)"
+HARNESS_BOUND = "count <= 4)"
 
 
 def run_in(directory: Path, argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -126,35 +118,12 @@ def cbmc_disagrees(directory: Path, program: str, *options: str) -> bool:
     return cbmc_refutes(directory, program, native_value(directory, program, *options))
 
 
-def window_spec(gates: tuple[str, ...] = CBMC_GATES) -> Spec:
-    return Spec.model_validate(
-        {
-            "spec_id": "front-end-words",
-            "version": 1,
-            "title": "window tally",
-            "requirement": "test",
-            "target": {
-                "function": "w_tally",
-                "signature": "unsigned w_tally(const unsigned char *table, size_t count)",
-                "returns": {"type": "unsigned"},
-            },
-            "sources": {"editable": [EDITABLE], "headers": [HEADER], "include_dirs": ["include"]},
-            "verification": {"harness": HARNESS, "unwind": 6, "timeout_s": TOOL_TIMEOUT_S},
-            "gates": list(gates),
-        }
-    )
-
-
 def window_context(
     tmp_path: Path, *, header: str = "", source: str = "", index: str = SAFE_INDEX, harness: str = "", bound: str = "4"
 ) -> BackendContext:
-    root = tmp_path / "proj"
-    files = {
-        HEADER: HEADER_TEXT.format(extra=header),
-        EDITABLE: SOURCE_TEXT.format(before=source, index=index),
-        HARNESS: HARNESS_TEXT.format(before=harness, bound=bound),
-    }
-    for rel, text in files.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text, encoding="utf-8")
-    return make_context(window_spec(), root, tmp_path / "run", VerifyOptions(sandbox_preference="none"))
+    return layout_project(
+        tmp_path,
+        source=tally_source(source, index),
+        header=PLAIN_HEADER.replace(SIGNATURE, header + SIGNATURE),
+        harness=TALLY_HARNESS.replace(HARNESS_MAIN, harness + HARNESS_MAIN).replace(HARNESS_BOUND, f"count <= {bound})"),
+    )

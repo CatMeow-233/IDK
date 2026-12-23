@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.findings import unapplied_flags_reasons
+from leanc.backends.cbmc.gate_state import HARNESS_PROBLEMS
 from leanc.backends.sanitizer.driver_program import DRIVER_BINDINGS_RULE_ID
 from leanc.foundation.models import Diagnostic, FailureReport, RepairRound, VerificationResult
 from leanc.foundation.status import Outcome, Status, is_success
@@ -29,6 +30,8 @@ MAX_HISTORY_ITEMS = 3
 MAX_NOTED_ITEMS = 8
 MAX_LISTED_ITEM_CHARS = 120
 MAX_ROOT_CAUSE_CHARS = 400
+CBMC_GATE = "cbmc"
+SPEC_REMEDY = "no candidate can be verified while this holds; compile.flags and approved files change only in a new, approved spec version"
 LEAN_TOOL = "lean"
 SAME_REASON = "the same reason holds for:"
 ERROR_SEVERITY = "error"
@@ -91,13 +94,31 @@ def reverted_note(rr: RepairRound, before: VerificationResult, after: Verificati
             note += f" ({label}: {'; '.join(_shown(entries, MAX_NOTED_ITEMS))})"
     if INDUCTIVE_GATE not in ruled_out:
         note += proof_feedback(after)
-    return "; ".join([note, *lasting_refusals(after)])
+    return "; ".join([note, *(_cbmc_without_verdict(after) or flag_refusals(after)), *approved_file_refusals(after)])
+
+
+def _cbmc_without_verdict(vr: VerificationResult) -> list[str]:
+    return [
+        f"{stage.stage} {stage.outcome.value}: {stage.summary}"
+        for stage in vr.stages
+        if stage.stage == CBMC_GATE and stage.outcome in (Outcome.INCONCLUSIVE, Outcome.ERROR)
+    ]
+
+
+def flag_refusals(vr: VerificationResult) -> list[str]:
+    return [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
+
+
+def approved_file_refusals(vr: VerificationResult) -> list[str]:
+    return [found.message for stage in vr.stages for found in stage.diagnostics if found.rule_id in APPROVED_FILE_RULES]
 
 
 def lasting_refusals(vr: VerificationResult) -> list[str]:
-    flags = [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
-    files = [found.message for stage in vr.stages for found in stage.diagnostics if found.rule_id in APPROVED_FILE_RULES]
-    return list(dict.fromkeys(flags + files))
+    return list(dict.fromkeys([*flag_refusals(vr), *harness_problems(vr), *approved_file_refusals(vr)]))
+
+
+def harness_problems(vr: VerificationResult) -> list[str]:
+    return [reason for stage in vr.stages for reason in stage.details.get(HARNESS_PROBLEMS, [])]
 
 
 def proof_feedback(vr: VerificationResult) -> str:

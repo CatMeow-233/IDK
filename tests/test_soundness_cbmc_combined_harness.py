@@ -17,7 +17,7 @@ from record_layout_support import (
 
 from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.gate import ENUM_AGREEMENT, LAYOUT_AGREEMENT, SHARED_MEANING
+from leanc.backends.cbmc.gate import LAYOUT_AGREEMENT, OPERAND_AGREEMENT, SHARED_MEANING
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -134,5 +134,5 @@ def test_a_shared_definition_with_converted_enum_operands_means_the_same_in_ever
 def test_a_unit_whose_enum_operands_cannot_be_converted_is_no_differing_definition(tmp_path):
     harness = HARNESS.replace(BOUND, SHARED_ENUM_CHECK)
     result = _checked(tmp_path, source=tally_source(UNCONVERTIBLE_ENUM), harness=harness, header=_header_with(SHARED_ENUM_BODY))
-    assert result.outcome is Outcome.ERROR and result.summary == result.details[ENUM_AGREEMENT.detail_key]
+    assert result.outcome is Outcome.ERROR and result.summary == result.details[OPERAND_AGREEMENT.detail_key]
     assert SHARED_MEANING.detail_key not in result.details

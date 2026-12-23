@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from typing import Any
+
+from leanc.lang.clang_ast import LISTS_OF_NODES, ClangAstError, check_lists_of_nodes
+
+__all__ = [
+    "BIT_FIELD_MARK",
+    "BOOL",
+    "CASTS",
+    "COMPOUND_ASSIGNMENT",
+    "ENUM_DECL",
+    "ENUM_WORD",
+    "FIELD_DECL",
+    "INT",
+    "INTEGERS",
+    "INITIALISER_LIST",
+    "INT_BITS",
+    "MEMBER",
+    "PARENTHESES",
+    "TYPEDEF_DECL",
+    "UNSIGNED_INT",
+    "IntegerType",
+    "RefusedCode",
+    "Wrap",
+    "children",
+    "constant_of",
+    "end_offset",
+    "has_source",
+    "hidden_definitions",
+    "nodes",
+    "parsed_tree",
+    "shortened",
+    "shown_code",
+    "source_offset",
+    "spelled_type",
+    "wrapped",
+]
+
+ENUM_DECL = "EnumDecl"
+RECORD_DECL = "RecordDecl"
+FIELD_DECL = "FieldDecl"
+TYPEDEF_DECL = "TypedefDecl"
+BIT_FIELD_MARK = "isBitfield"
+CONSTANT_EXPR = "ConstantExpr"
+CASTS = frozenset({"ImplicitCastExpr", "CStyleCastExpr"})
+COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
+PARENTHESES = "ParenExpr"
+MEMBER = "MemberExpr"
+INITIALISER_LIST = "InitListExpr"
+ARM_OF_A_TYPE_SELECTION = "associationKind"
+ENUM_WORD = "enum"
+OPENING_BRACES = ("{", "<%")
+TRANSLATION_UNIT = "TranslationUnitDecl"
+ATTRIBUTE_SUFFIX = "Attr"
+INT_BITS = 32
+MAX_SHOWN_CODE = 60
+LONG_TYPES = ("long", "long long")
+_TAG = r"[^\s{}()\[\];:,=*<]+"
+_DEFINITION_RE = re.compile(rf"(?<![\w$])(?:{ENUM_WORD}|struct|union)(?![\w$])\s*(?:__(?:attribute|declspec)|\[|(?:{_TAG}\s*)?(?::[^;{{}}]*)?(?:\{{|<%))")
+_BRACE_RE = re.compile(r"[{}]|<%|%>")
+_QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
+
+
+class RefusedCode(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class IntegerType:
+    name: str
+    bits: int
+    signed: bool = True
+    enum: bool = False
+
+
+INTEGERS = {
+    kind.name: kind
+    for kind in (
+        IntegerType("void", 0), IntegerType("_Bool", 1, False), IntegerType("char", 8), IntegerType("short", 16), IntegerType("int", 32),
+        IntegerType("signed char", 8), IntegerType("unsigned char", 8, False), IntegerType("unsigned short", 16, False),
+        IntegerType("unsigned int", 32, False), *(IntegerType(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
+    )
+}
+INT, UNSIGNED_INT, BOOL = INTEGERS["int"], INTEGERS["unsigned int"], INTEGERS["_Bool"]
+
+
+@dataclass(frozen=True)
+class Wrap:
+    begin: int
+    end: int
+    opening: str
+    closing: str
+
+    @classmethod
+    def cast(cls, node: dict, kind: IntegerType) -> Wrap:
+        return cls(source_offset(node), end_offset(node), f"(({kind.name})(", "))")
+
+
+def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
+    data = text.encode("utf-8")
+    edits = [edit for order, wrap in enumerate(wraps) for edit in (
+        (wrap.begin, 1, -wrap.end, order, wrap.opening), (wrap.end, 0, -wrap.begin, -order, wrap.closing)
+    )]
+    pieces: list[bytes] = []
+    position = 0
+    for offset, *_, inserted in sorted(edits):
+        pieces += [data[position:offset], inserted.encode("ascii")]
+        position = offset
+    return b"".join([*pieces, data[position:]]).decode("utf-8")
+
+
+def children(node: dict) -> list[dict]:
+    listed = [child for key in LISTS_OF_NODES for child in node.get(key) or [] if isinstance(child, dict)]
+    arms_opened = (children(child) if ARM_OF_A_TYPE_SELECTION in child else [child] for child in listed)
+    return [child for group in arms_opened for child in group if child.get("kind")]
+
+
+def nodes(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterator[dict]:
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        yield node
+        pending.extend(reversed(below(node)))
+
+
+def spelled_type(described: Any) -> str:
+    if not isinstance(described, dict):
+        return ""
+    return _QUALIFIER_RE.sub("", described.get("desugaredQualType") or described.get("qualType") or "").strip()
+
+
+def source_offset(node: dict, key: str = "begin") -> int:
+    offset = ((node.get("range") or {}).get(key) or {}).get("offset")
+    if not isinstance(offset, int):
+        raise RefusedCode(f"clang gave a {node.get('kind')} no plain source position")
+    return offset
+
+
+def end_offset(node: dict) -> int:
+    length = node["range"]["end"].get("tokLen")
+    if not isinstance(length, int):
+        raise RefusedCode(f"clang gave a {node.get('kind')} no token length")
+    return source_offset(node, "end") + length
+
+
+def has_source(node: dict) -> bool:
+    return bool((node.get("range") or {}).get("begin"))
+
+
+def shortened(code: str) -> str:
+    code = " ".join(code.split())
+    return code if len(code) <= MAX_SHOWN_CODE else f"{code[:MAX_SHOWN_CODE]}..."
+
+
+def shown_code(text: str, node: dict) -> str:
+    return shortened(text.encode("utf-8")[source_offset(node) : end_offset(node)].decode("utf-8", "replace"))
+
+
+def _definition_at(code: str, start: int) -> str:
+    depth = 0
+    for brace in _BRACE_RE.finditer(code, start):
+        depth += 1 if brace.group() in OPENING_BRACES else -1
+        if depth == 0:
+            return code[start : brace.end()]
+    return code[start:]
+
+
+def hidden_definitions(root: dict, code: str) -> Iterator[str]:
+    shown = {source_offset(node) for node in nodes(root) if node.get("kind") in (ENUM_DECL, RECORD_DECL) and has_source(node)}
+    for definition in _DEFINITION_RE.finditer(code):
+        if definition.start() not in shown:
+            yield _definition_at(code, definition.start())
+
+
+def constant_of(node: dict) -> int | None:
+    expression = next((child for child in children(node) if not child["kind"].endswith(ATTRIBUTE_SUFFIX)), None)
+    while expression is not None and expression["kind"] in CASTS:
+        expression = children(expression)[0]
+    if expression is None:
+        return None
+    if expression["kind"] != CONSTANT_EXPR or "value" not in expression:
+        raise RefusedCode(f"clang gave no value for {node.get('name')}")
+    return int(expression["value"])
+
+
+def parsed_tree(dump: str) -> dict:
+    try:
+        root = json.loads(dump)
+    except (json.JSONDecodeError, RecursionError) as error:
+        raise RefusedCode(f"clang's syntax tree cannot be read: {error}") from error
+    if not isinstance(root, dict) or root.get("kind") != TRANSLATION_UNIT:
+        raise RefusedCode("clang's syntax tree holds no translation unit")
+    try:
+        for node in nodes(root):
+            check_lists_of_nodes(node)
+    except ClangAstError as error:
+        raise RefusedCode(f"clang's syntax tree cannot be read: {error}") from error
+    return root

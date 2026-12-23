@@ -26,7 +26,6 @@ CLAUSE_KINDS: tuple[tuple[str, str], ...] = (
     ("assert", "assertion"),
     ("check", "check"),
 )
-LEMMA_GOAL_PREFIXES = ("typed_lemma", "lemma")
 
 _CALL_SITE_PRECONDITION_RE = re.compile(r"call_(\w+?)_(?:\w+_)?requires")
 _RTE_ORDINAL_RE = re.compile(r"_\d+$")
@@ -80,7 +79,7 @@ def goal_kind(goal: dict) -> str:
     for prefix, kind in CLAUSE_KINDS:
         if prop.startswith(prefix):
             return kind
-    if str(goal.get("goal", "")).startswith(LEMMA_GOAL_PREFIXES) or prop.startswith("lemma"):
+    if prop.startswith("lemma"):
         return "lemma"
     if "requires" in prop:
         return "precondition"

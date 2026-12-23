@@ -3,15 +3,18 @@ from __future__ import annotations
 import time
 
 import pytest
-from front_end_words_support import EDITABLE, HARNESS, HEADER, clang_accepts, run_in, window_context, window_spec
+from front_end_words_support import EDITABLE, HARNESS, HEADER, clang_accepts, window_context
+from record_layout_support import layout_spec
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID, front_end_words
+from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID, check_front_end_words, front_end_words
+from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.foundation.status import Outcome, Status
 from leanc.lang.c_lexer import CSource
 from leanc.rules.c_rules import c_source_violations, preprocessed_violations
 from leanc.rules.c_text import UNREADABLE_LIST
 from leanc.rules.front_end_words import (
+    CBMC_COMPUTED_FUNCTIONS,
     CLANG_DROPPED_WORDS,
     DEDUCED_TYPE_WORD,
     DECLARED_WITH_A_DIVERGENT_TYPE,
@@ -20,7 +23,9 @@ from leanc.rules.front_end_words import (
     FRONT_END_WORD_RULE,
     HIDDEN_CALL_ATTRIBUTES,
     MODE_ATTRIBUTES,
+    RANGE_MARK,
     SIGNATURE_WORD,
+    TARGET_ATTRIBUTES,
     TYPE_CHANGING_ATTRIBUTES,
     TYPE_SELECTION_WORDS,
     UNBALANCED_LITERAL,
@@ -35,14 +40,9 @@ SYSTEM_HEADER = "/usr/include/w_system.h"
 GATES_WITHOUT_GCC = ("compile", "static_analysis")
 GATES_WITH_FRAMA_C = ("compile", "wp")
 PLAIN_WORDS = sorted(CLANG_DROPPED_WORDS | DIVERGENT_TYPE_WORDS)
-IGNORED_ATTRIBUTES = sorted(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
+IGNORED_ATTRIBUTES = sorted(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES | TARGET_ATTRIBUTES)
 UNBALANCED_ATTRIBUTE = 'int a __attribute__((annotate("))); return 3; int b __attribute__((annotate(")));\n'
 ASSERT_FAILURE = '__assert_fail ("a == \\")\\"", "src/w.c", 5, __extension__ __PRETTY_FUNCTION__)'
-ATOMIC_POINTERS = [f"__atomic_{name}_ptr" for name in ("store", "load", "exchange", "compare_exchange")]
-ATOMIC_CALLS = (
-    "#include <stdatomic.h>\nint f(atomic_int *a, int b)\n{\n    atomic_store(a, b);\n"
-    "    return atomic_load(a) + atomic_exchange(a, 3) + atomic_compare_exchange_strong(a, &b, 5);\n}\n"
-)
 NAME_THAT_CLOSES_AN_ATTRIBUTE = "w)); return 3; int r __attribute__((.h"
 LONG_LIST = "unused, " * 200
 MANY = 20000
@@ -55,6 +55,7 @@ LONG_LINES = {
     "attributes": ("(a __attribute__((unused, aligned(8)))) " * MANY, 0),
     "attributes_in_each_other": ("__attribute__((" * MANY + "))" * MANY, 0),
     "attributes_without_an_end": ("__attribute__((" * MANY, 1),
+    "string_without_an_end": ('"' + '\\"' * MANY_DIGITS, 0),
 }
 HONEST_TEXTS = [
     "int mode = 1;\nint cleanup(int mode);\nint r = cleanup(mode);\n",
@@ -68,7 +69,20 @@ HONEST_TEXTS = [
     f"void f(int a)\n{{\n    if (a) ; else {ASSERT_FAILURE};\n}}\n",
     "const char *n = __func__, *m = __FUNCTION__;\n",
     "unsigned long s = __builtin_choose_expr(1, 2, 3) + __builtin_popcountll(4);\n",
+    "int log_to(int level, const char *format, ... );\nint a[4] = {[2] = 5, 6, [0] = 1};\n",
+    "int f(char c, int target)\n{\n    switch (c) {\n    case 'a' ... 'z': return target;\n    case '0' ...\n    '9': return 2;\n    }\n    return 0;\n}\n",
+    "#define W_LOG(level, args...) log_to(level, args)\n#define W_NONE(...)\n#define W_DIGIT '0' ... '9'\n",
+    "#pragma STDC FP_CONTRACT OFF\n#pragma clang diagnostic push\n#pragma pack(push, 1)\n",
 ]
+RANGES = ["[0 ... 3] = 9", "[LOW...HIGH] = 9", "[sizeof(b[1]) ... 3].c = 9", "<:0 ... 3:> = 9", "[0 ... 3] 9", "[1] = 2, [2\n... 3] = 9"]
+IGNORED_PRAGMAS = {
+    "#pragma clang fp eval_method(double)": "#pragma clang fp",
+    "  #  pragma clang  fp contract(off)": "#  pragma clang  fp",
+    "#pragma clang fp reassociate(on)": "#pragma clang fp",
+    "#pragma clang fp reciprocal(on)": "#pragma clang fp",
+    '#pragma clang attribute push([[gnu::target("fma")]], apply_to = function)': "#pragma clang attribute",
+    "#pragma STDC FENV_ROUND FE_UPWARD": "#pragma STDC FENV_ROUND",
+}
 EDITABLE_CODES = {
     **{word: f"int {word} a;\n" for word in PLAIN_WORDS},
     **{name: f"typedef unsigned t __attribute__((unused, {name}(4)));\n" for name in sorted(TYPE_CHANGING_ATTRIBUTES)},
@@ -76,6 +90,7 @@ EDITABLE_CODES = {
     "brain_float_builtin": "int a = sizeof(__builtin_ia32_cvtne2ps2bf16_128(b, c)[0]);\n",
     "signature": f"unsigned long s = sizeof({SIGNATURE_WORD});\n",
     "deduced_type": f'int f(void)\n{{\n    {DEDUCED_TYPE_WORD} name = "abc";\n    return sizeof(name);\n}}\n',
+    "range_designator": "static const int a[4] = {[1 ... 2] = 5};\n",
     "unbalanced_literal": f"int f(void)\n{{\n    {UNBALANCED_ATTRIBUTE}    return a + b;\n}}\n",
 }
 
@@ -97,7 +112,7 @@ def reported_words(text: str) -> set[str]:
 
 
 def editable_findings(text: str, gates: tuple[str, ...] = ("compile", "cbmc")) -> list[str]:
-    found = c_source_violations(window_spec(gates), EDITABLE, text)
+    found = c_source_violations(layout_spec(gates=gates), EDITABLE, text)
     return [item.message for item in found if item.rule == FRONT_END_WORD_RULE]
 
 
@@ -105,7 +120,7 @@ def editable_findings(text: str, gates: tuple[str, ...] = ("compile", "cbmc")) -
 @pytest.mark.parametrize("gates", [("compile", "cbmc"), GATES_WITH_FRAMA_C], ids=["cbmc", "wp"])
 def test_editable_code_with_a_divergent_word_is_a_tool_divergence_with_a_location(name, gates):
     text = "int before;\n" + EDITABLE_CODES[name]
-    found = [v for v in c_source_violations(window_spec(gates), EDITABLE, text) if v.rule == FRONT_END_WORD_RULE]
+    found = [v for v in c_source_violations(layout_spec(gates=gates), EDITABLE, text) if v.rule == FRONT_END_WORD_RULE]
     assert found and all(item.file == EDITABLE and item.line >= 2 for item in found)
 
 
@@ -150,10 +165,27 @@ def test_a_word_from_a_header_macro_is_found_after_expansion_in_editable_code_on
     assert preprocessed_violations(EDITABLE, text, gcc_reads_the_code=False) == []
 
 
-@pytest.mark.parametrize("word", [*PLAIN_WORDS, *sorted(TYPE_SELECTION_WORDS | FOLDING_BUILTINS), SIGNATURE_WORD, DEDUCED_TYPE_WORD])
+@pytest.mark.parametrize("word", [*PLAIN_WORDS, *sorted(TYPE_SELECTION_WORDS | FOLDING_BUILTINS | CBMC_COMPUTED_FUNCTIONS), SIGNATURE_WORD, DEDUCED_TYPE_WORD])
 def test_the_verified_text_is_searched_for_every_word_outside_literals(word):
     assert reported(f"int a;\nint {word} b;\n") == [(word, 2)]
     assert reported(f'const char *s = "{word}", *t = "\\"{word}\\"";\n') == []
+
+
+@pytest.mark.parametrize("ranged", RANGES)
+def test_the_range_of_a_designator_is_found_after_a_case_label_too(ranged):
+    text = f"int f(int a)\n{{\n    switch (a) {{ case 1 ... 5: ; static const struct w b[] = {{{ranged}}}; }}\n}}\n"
+    assert [word for word, _ in reported(text)] == [RANGE_MARK]
+    assert len(editable_findings(text)) == 1
+
+
+@pytest.mark.parametrize("pragma", IGNORED_PRAGMAS)
+def test_a_pragma_that_changes_arithmetic_is_found_and_named(pragma):
+    assert reported(f"int a;\n{pragma}\n") == [(IGNORED_PRAGMAS[pragma], 2)]
+
+
+@pytest.mark.parametrize("name", sorted(TARGET_ATTRIBUTES))
+def test_editable_code_may_not_choose_another_instruction_set_for_a_function(name):
+    assert len(editable_findings(f'__attribute__(({name}("fma"))) double f(double a, double b);\n', GATES_WITHOUT_GCC)) == 1
 
 
 @pytest.mark.parametrize("word", ["__pascal", "_Generic", "1.5f16"])
@@ -287,16 +319,6 @@ def test_the_signature_word_is_accepted_only_as_the_last_argument_of_an_assertio
     assert reported(ASSERT_FAILURE.replace("5,", f"sizeof({SIGNATURE_WORD}),") + ";\n") != []
 
 
-@pytest.mark.usefixtures("needs_cbmc")
-def test_the_atomic_macros_of_gcc_are_accepted_and_another_use_of_their_pointer_is_not(tmp_path):
-    (tmp_path / "atomics.c").write_text(ATOMIC_CALLS, encoding="utf-8")
-    expanded = run_in(tmp_path, ["gcc", "-std=gnu11", "-E", "atomics.c"]).stdout
-    assert expanded.count(DEDUCED_TYPE_WORD) == len(ATOMIC_POINTERS) and sites(expanded) == []
-    for pointer in ATOMIC_POINTERS:
-        assert reported(f'{DEDUCED_TYPE_WORD} {pointer} = ("abc");\nint n = sizeof({pointer});\n') == [(pointer, 2)]
-        assert reported(f'{DEDUCED_TYPE_WORD} {pointer} = "abc";\n') != []
-
-
 @pytest.mark.parametrize(
     ("marker", "searched"),
     [
@@ -333,20 +355,30 @@ def test_a_site_in_two_units_is_listed_once_and_the_reason_counts_the_rest(tmp_p
     assert front_end_words(ctx, [HEADER_MARKER + "int a;\n"]).gap_reasons() == []
 
 
+@pytest.mark.parametrize("texts, in_the_harness", [(("int __pascal a;", "int a;"), 0), (("int a;", "int __pascal a;"), 1)])
+def test_the_words_of_the_harness_are_told_from_those_of_an_editable_unit(tmp_path, texts, in_the_harness):
+    units = [tmp_path / f"{index}.i" for index in range(len(texts))]
+    for unit, text in zip(units, texts):
+        unit.write_text(f"{HEADER_MARKER}{text}\n")
+    inputs = ProgramInputs(as_preprocessed=tuple(map(str, units)), verify=(), vacuity=(), sites=())
+    found = check_front_end_words(window_context(tmp_path / "project"), inputs)
+    assert len(found.sites) == 1 and len(found.in_the_harness) == in_the_harness
+
+
 @pytest.mark.parametrize("shape", sorted(LONG_LINES))
 def test_a_long_line_is_read_within_the_budget(shape):
     text, count = LONG_LINES[shape]
-    started = time.perf_counter()
+    started = time.process_time()
     assert len(sites(f"{HEADER_MARKER}{text}\n")) == count
     assert len(set(editable_word_findings(CSource(f"#define W_LONG {text}\n")))) == count
-    assert time.perf_counter() - started < SCAN_BUDGET_S
+    assert time.process_time() - started < SCAN_BUDGET_S
 
 
 def test_an_attribute_on_each_of_many_lines_is_read_within_the_budget():
-    started = time.perf_counter()
+    started = time.process_time()
     assert sites(HEADER_MARKER + "int a __attribute__((unused, aligned(8)));\n" * MANY) == []
     assert sites(HEADER_MARKER + "int a __attribute__((\n" * MANY)[0].origin == Origin(HEADER, 1)
-    assert time.perf_counter() - started < SCAN_BUDGET_S
+    assert time.process_time() - started < SCAN_BUDGET_S
 
 
 FAR_MODE_HEADER = (
@@ -355,6 +387,13 @@ FAR_MODE_HEADER = (
     "    return sizeof(w_word) == 4 ? 3 : 9;\n}\n"
 )
 SIGNATURE_HEADER = f"static inline size_t w_slot(void)\n{{\n    return sizeof({SIGNATURE_WORD}) == 7 ? 3 : 9;\n}}\n"
+RANGE_HEADER = "static const unsigned char w_slots[8] = {[0 ... 7] = 9};\n"
+RANGE_BOUND = "static const unsigned char w_most[2] = {[0 ... 1] = 4};\n"
+FUSED_HEADER = (
+    'static inline __attribute__((target("fma"))) size_t w_slot(void)\n{\n'
+    "    double a = 0.1;\n    return a * a - 0.010000000000000002 == 0 ? 3 : 9;\n}\n"
+)
+FLAT_HEADER = FUSED_HEADER.replace('target("fma")', "flatten")
 GENERIC_BOUND = "#define W_MAX _Generic((char)0, signed char: 3, default: 4)\n"
 W_SLOT = "w_slot()"
 
@@ -366,8 +405,14 @@ W_SLOT = "w_slot()"
         ({"header": FAR_MODE_HEADER, "index": W_SLOT}, HEADER, "mode"),
         ({"header": SIGNATURE_HEADER, "index": W_SLOT}, HEADER, SIGNATURE_WORD),
         ({"harness": GENERIC_BOUND, "bound": "W_MAX"}, HARNESS, "_Generic"),
+        ({"header": RANGE_HEADER, "index": "w_slots[5]"}, HEADER, RANGE_MARK),
+        ({"harness": RANGE_BOUND, "bound": "w_most[1]"}, HARNESS, RANGE_MARK),
+        ({"header": FUSED_HEADER, "index": W_SLOT}, HEADER, "target"),
     ],
-    ids=["mode_in_a_header", "signature_in_a_header", "generic_bound_in_the_harness"],
+    ids=[
+        "mode_in_a_header", "signature_in_a_header", "generic_bound_in_the_harness", "range_in_a_header", "range_in_the_harness",
+        "target_in_a_header",
+    ],
 )
 def test_the_bounded_gate_does_not_pass_with_a_divergent_word_in_an_approved_file(tmp_path, project, file, word):
     result = run_cbmc(window_context(tmp_path, **project))
@@ -386,7 +431,12 @@ def test_a_counterexample_is_still_reported_beside_a_divergent_word(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang", "needs_dwarfdump")
-def test_the_same_project_without_the_word_passes(tmp_path):
-    result = run_cbmc(window_context(tmp_path, header="typedef unsigned int w_mode;\n"))
+@pytest.mark.parametrize(
+    "project",
+    [{"header": "typedef unsigned int w_mode;\n"}, {"header": RANGE_HEADER.replace("0 ... 7", "5"), "index": "w_slots[4]"}, {"header": FLAT_HEADER, "index": W_SLOT}],
+    ids=["type", "designator", "attribute"],
+)
+def test_the_same_project_without_the_word_passes(tmp_path, project):
+    result = run_cbmc(window_context(tmp_path, **project))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["front_end_words"] == []

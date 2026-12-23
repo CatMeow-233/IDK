@@ -11,7 +11,14 @@ from leanc.foundation.redact import redact
 from leanc.foundation.status import REPAIRABLE, Status, is_success
 from leanc.foundation.workspace import Workspace
 from leanc.llm.base import AttemptFeedback, RepairProposal, RepairRequest
-from leanc.pipeline.attempt_feedback import accepted_note, attempt_feedback, history_entry, reverted_note
+from leanc.pipeline.attempt_feedback import (
+    SPEC_REMEDY,
+    accepted_note,
+    attempt_feedback,
+    harness_problems,
+    history_entry,
+    reverted_note,
+)
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON, verify
 from leanc.pipeline.freshness import changed_files, status_for_workspace
 from leanc.pipeline.inductive_code_guard import BLOCKED_CANDIDATE_DIR, InductiveCodeGuard, blocked_rounds_note
@@ -203,13 +210,16 @@ class _RepairSession:
         self.spec_yaml = spec_to_yaml(spec)
         self.rounds: list[RepairRound] = []
         self.last_attempt: AttemptFeedback | None = None
+        self.stopped_by: list[str] = []
         self.repair_dir = run_dir / "repair"
         self.repair_dir.mkdir(parents=True, exist_ok=True)
 
     def run(self, max_rounds: int) -> None:
         for number in range(1, max_rounds + 1):
             verified = self._round(number)
-            if verified is not None and (goal_reached(verified) or verified.status is Status.SPEC_UNAPPROVED):
+            self.stopped_by = [] if verified is None else harness_problems(verified)
+            approval_lost = verified is not None and verified.status is Status.SPEC_UNAPPROVED
+            if self.stopped_by or approval_lost or (verified is not None and goal_reached(verified)):
                 break
 
     def _request(self, number: int) -> RepairRequest:
@@ -340,6 +350,7 @@ class _RepairSession:
             f"workspace left unchanged{blocked_rounds_note(self.rounds)}"
             + (APPROVAL_LOST_NOTE if approval_lost else "")
             + (f"; changed while the run was working: {', '.join(changed)}" if changed else "")
+            + (f"; stopped early: {'; '.join(self.stopped_by)}; {SPEC_REMEDY}" if self.stopped_by else "")
         )
         return RepairOutcome(
             status=Status.REPAIR_EXHAUSTED, final=self.best_vr, rounds=self.rounds, changed_during_run=changed, message=message
