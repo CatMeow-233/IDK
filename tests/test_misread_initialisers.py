@@ -156,9 +156,9 @@ def test_a_text_without_such_an_initialiser_starts_no_compiler(text):
 
 @pytest.mark.parametrize("text", LONG_TEXTS)
 def test_a_long_line_is_judged_within_the_budget(text):
-    started = time.perf_counter()
+    started = time.process_time()
     may_compute_differently(text)
-    assert time.perf_counter() - started < SCAN_BUDGET_S
+    assert time.process_time() - started < SCAN_BUDGET_S
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

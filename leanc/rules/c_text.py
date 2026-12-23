@@ -42,7 +42,7 @@ UNREADABLE_LIST = (
     "followed by a list whose end is not certain (it has none, or it reaches a line with a directive, '??' or an "
     "unpaired quote), so the list cannot be checked"
 )
-_QUOTE_RE = re.compile(r"[\"']")
+_LITERAL_OR_OPEN_QUOTE_RE = re.compile(rf"{LITERAL}|(?P<{UNREADABLE}>[\"'])")
 ATTRIBUTE_HEAD_RE = re.compile(r"(?<![\w$])__attribute(?:__)?(?![\w$])")
 _GROUP_OPEN_RE = re.compile(r"\s*\(")
 _GROUP_TOKEN_RE = re.compile(rf"{LITERAL}|[()]|(?P<{UNREADABLE}>[\"'])")
@@ -87,7 +87,7 @@ def _masked(literal: re.Match[str]) -> str:
 
 
 def has_uncertain_literal_ends(line: str) -> bool:
-    return TRIGRAPH_START in line or _QUOTE_RE.search(LITERAL_RE.sub("", line)) is not None
+    return TRIGRAPH_START in line or any(found.lastgroup for found in _LITERAL_OR_OPEN_QUOTE_RE.finditer(line))
 
 
 def is_directive(line: str) -> bool:
