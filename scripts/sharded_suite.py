@@ -32,6 +32,7 @@ NODE_SEPARATOR = "::"
 COLLECTED = re.compile(r"(\d+) tests? collected in .*")
 CASE_TAG = "testcase"
 SUITES_TAG = "testsuites"
+WARNINGS_SUMMARY = re.compile(r"^=+ warnings summary =+$.*", re.MULTILINE | re.DOTALL)
 WORK_PREFIX = "leanc-suite-"
 SHOWN_OUTPUT_CHARS = 20000
 SHOWN_TESTS = 5
@@ -120,9 +121,9 @@ def _run_shard(root: Path, work: Path, shard: Shard) -> ShardResult:
     read = read_suites(report)
     suites = [] if isinstance(read, str) else read
     problem = shard_problem(code, read)
-    print(f"{'FAIL' if problem else 'PASS'} shard {shard.name} ({seconds:.1f}s) {counts_of(suites).tests} tests", flush=True)
-    if problem:
-        print(f"{problem}\n{(out + err)[-SHOWN_OUTPUT_CHARS:]}", flush=True)
+    shown = [problem, (out + err)[-SHOWN_OUTPUT_CHARS:]] if problem else WARNINGS_SUMMARY.findall(out)
+    head = f"{'FAIL' if problem else 'PASS'} shard {shard.name} ({seconds:.1f}s) {counts_of(suites).tests} tests"
+    print("\n".join([head, *shown]), flush=True)
     return ShardResult(suites, problem and f"shard {shard.name}: {problem}")
 
 
@@ -147,7 +148,8 @@ def run_suite(root: Path, jobs: int, paths: list[str], junit: Path | None) -> in
         ElementTree.ElementTree(merged).write(junit, encoding="utf-8", xml_declaration=True)
     problems = [result.problem for result in results if result.problem] + coverage_problems(tests, suites)
     counts = counts_of(suites)
-    print(f"SUITE {'FAIL' if problems else 'PASS'} collected {len(tests)}, ran {counts.tests}, skipped {counts.skipped}", *problems, sep="\n  ")
+    summary = f"collected {len(tests)}, ran {counts.tests}, skipped {counts.skipped} in {root}"
+    print(f"SUITE {'FAIL' if problems else 'PASS'} {summary}", *problems, sep="\n  ")
     return 1 if problems else 0
 
 

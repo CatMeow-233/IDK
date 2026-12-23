@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from leanc.specs.loader import load_spec
 from scripts import sharded_suite
 from scripts.corpus_calls import REPO, STOP_SIGNALS
 from scripts.gate.junit import judge_junit, read_junit
-from scripts.sharded_suite import ALONE, SHARDS_PER_JOB, ShardResult, case_id, collected_tests, main, run_suite, shards_of
+from scripts.sharded_suite import ALONE, SHARDS_PER_JOB, ShardResult, case_id, collected_tests, main, shards_of
 
 TWO_JOBS = 2
 PYPROJECT = "[tool.pytest.ini_options]\ntestpaths = ['tests']\nmarkers = ['alone: x']\n"
@@ -21,6 +22,8 @@ METHOD = "class TestC:\n    def test_m(self):\n        pass\n"
 ONLY_ALONE = "import pytest\n\n@pytest.mark.alone\ndef test_o():\n    pass\n"
 WARNING = "import warnings\n\nwarnings.warn('std::move is x')\n"
 ALONE_HEAD_START_S = 1.0
+OVERLAP_S = 0.05
+MEETING_TIMEOUT_S = 30
 SECOND_COLLECTION_IS_SMALLER = (
     "from pathlib import Path\nimport pytest\n"
     "MARK = Path(__file__).with_name('collected-once')\nSECOND = MARK.exists()\nMARK.touch()\n"
@@ -54,24 +57,33 @@ DEFECTS = {
 }
 
 
-def _suite(tmp_path: Path, capfd, files: dict[str, str]) -> tuple[int, str, Path]:
+def _suite(tmp_path: Path, capfd, files: dict[str, str], *paths: str) -> tuple[int, str, Path]:
     tests = tmp_path / "project" / "tests"
     tests.mkdir(parents=True)
     (tests.parent / "pyproject.toml").write_text(PYPROJECT)
     for name, text in files.items():
         (tests / name).write_text(text, encoding="utf-8")
     junit = tmp_path / "junit.xml"
-    code = run_suite(tests.parent, TWO_JOBS, [], junit)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sharded_suite, "REPO", tests.parent)
+        code = main([f"--jobs={TWO_JOBS}", f"--junitxml={junit}", *paths])
     return code, capfd.readouterr().out, junit
 
 
 def test_a_clean_suite_passes_and_its_merged_report_holds_every_test(tmp_path, capfd):
     files = {"test_a.py": PASSING, "test_b.py": WARNING + METHOD, "test_c.py": PASSING, "test_d.py": ONLY_ALONE}
     code, out, junit = _suite(tmp_path, capfd, files)
-    assert code == 0 and "SUITE PASS collected 12, ran 12, skipped 0" in out
+    assert code == 0 and f"SUITE PASS collected 12, ran 12, skipped 0 in {tmp_path}" in out
     assert "s) 1 tests" in out[out.index("PASS shard alone"):]
+    assert "UserWarning: std::move is x" in out
     verdict = judge_junit(read_junit(junit))
     assert verdict.ok and verdict.detail.startswith("12 tests")
+
+
+def test_every_given_file_runs_and_no_other(tmp_path, capfd):
+    files = {"test_a.py": PASSING, "test_b.py": METHOD, "test_c.py": ONLY_ALONE, "test_d.py": DEFECTS["failure"][0]}
+    code, out, _ = _suite(tmp_path, capfd, files, "tests/test_a.py", "tests/test_b.py", "tests/test_c.py")
+    assert code == 0 and "SUITE PASS collected 7, ran 7, skipped 0" in out
 
 
 @pytest.mark.parametrize("body, problem", DEFECTS.values(), ids=DEFECTS)
@@ -107,6 +119,25 @@ def test_the_alone_shard_starts_only_after_every_other_shard_has_ended(tmp_path,
     monkeypatch.setattr(sharded_suite, "_run_shard", record)
     _suite(tmp_path, capfd, {"test_a.py": PASSING})
     assert events == ["start 1-of-1", "end 1-of-1", "start alone", "end alone"]
+
+
+def test_as_many_shards_as_jobs_run_at_the_same_time_and_no_more(tmp_path, capfd, monkeypatch):
+    running: list[str] = []
+    counted: list[int] = []
+    meeting = threading.Barrier(TWO_JOBS, timeout=MEETING_TIMEOUT_S)
+
+    def record(root, work, shard):
+        if shard.name != ALONE:
+            running.append(shard.name)
+            meeting.wait()
+            counted.append(len(running))
+            time.sleep(OVERLAP_S)
+            running.remove(shard.name)
+        return ShardResult([], None)
+
+    monkeypatch.setattr(sharded_suite, "_run_shard", record)
+    _suite(tmp_path, capfd, {f"test_{number}.py": METHOD for number in range(TWO_JOBS * SHARDS_PER_JOB)})
+    assert len(counted) == TWO_JOBS * SHARDS_PER_JOB and max(counted) == TWO_JOBS
 
 
 def test_pytest_variables_of_the_caller_do_not_reach_the_shards(tmp_path, capfd, monkeypatch):
