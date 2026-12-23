@@ -15,6 +15,7 @@ from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
 from leanc.rules.c_text import LITERAL_RE, without_directives
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
 from leanc.rules.enum_operands import clang_view, enum_rewrite, may_read_enums_differently, same_code
+from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
 from leanc.toolchain.context import BackendContext
 
 __all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "may_compute_differently", "operands_converted"]
@@ -43,8 +44,8 @@ AS_WRITTEN = "as_written.c"
 CONVERTED = "converted.c"
 WITH_SIGNED_ENUMS = "signed_enums.c"
 NO_OPERAND_AGREEMENT = (
-    "CBMC gives enum operands and the values of bit-fields other types than clang does, and Lean C could not show that CBMC "
-    "computes with those of this unit as the build does"
+    "CBMC gives enum operands and the values of bit-fields other types than clang and sets some unions otherwise, and Lean C could "
+    "not show that CBMC computes with those of this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
@@ -100,6 +101,7 @@ class _Unit:
             return tree
         try:
             root = parsed_tree(tree)
+            refuse_misread_initialisers(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
         except RefusedCode as unreadable:
             return self.problem(str(unreadable))
@@ -119,7 +121,8 @@ class _Unit:
 
 
 def may_compute_differently(text: str) -> bool:
-    return may_read_enums_differently(text) or may_hold_a_bit_field(LITERAL_RE.sub("", without_directives(text)))
+    code = LITERAL_RE.sub("", without_directives(text))
+    return may_read_enums_differently(text) or may_hold_a_bit_field(code) or may_initialise_differently(code)
 
 
 def operands_converted(
