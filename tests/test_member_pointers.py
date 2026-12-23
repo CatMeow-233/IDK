@@ -17,7 +17,10 @@ struct text { char head[2]; char rest; };
 struct matrix { int cell[9]; };
 struct pair { int first; int second; };
 struct ring { int *items; int data[4]; unsigned head; struct pair last[2]; };
+struct reg { unsigned enable : 1; unsigned count; };
 struct pool { struct outer slots[4]; };
+#define ALIKE struct { char x[2]; } a; struct { short y; } b;
+struct alike { ALIKE };
 extern struct record table[3];
 int outside(int *p);
 static int step(int *p) { if (!p) return 0; (*p)++; return *p; }
@@ -59,6 +62,9 @@ MAY_LEAVE_THE_MEMBER = {
     "a row at an unknown index": "char f(struct outer *o, int i) { char *t = o->grid[i]; return *t; }",
     "a parameter with an element at an unknown index": "char f(struct outer *o) { return element(&o->head, 2); }",
     "a pointer to an array": "int f(struct ring *q) { return cell(&q->data, 4); }",
+    "a struct with a bit-field": "unsigned f(struct reg *r) { unsigned *t = &r->count; return t[-2]; }",
+    "a struct of unnamed types that are printed alike": "char f(struct alike *r) { char *t = r->a.x; return t[2]; }",
+    "a struct of two types with one name": "char f(void) { struct two { struct bytes a; struct bytes { short y; } b; } r; char *t = r.a.c; return t[2]; }",
     "a sum": "char f(struct record *r) { return *(r->tag + 2); }",
     "a returned pointer": "char *f(struct record *r) { return r->tag; }",
     "a stored pointer": "void f(struct ring *q) { q->items = &q->last[0].first; }",

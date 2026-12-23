@@ -44,6 +44,7 @@ ASSIGNMENTS = frozenset({BINARY_OPERATOR, COMPOUND_ASSIGNMENT})
 TEST_OPERATORS = frozenset({"!", "==", "!=", "<", ">", "<=", ">=", "&&", "||"})
 INTEGER_LITERAL = "IntegerLiteral"
 ARRAY_BOUND_RE = re.compile(r"\[(\d*)\]")
+TYPE_WITH_ONE_MEANING_RE = re.compile(r"(?!.*\b(?:struct|union|enum)\b)[\w ]+|[\w ]+\*[\w* ]*")
 
 Declared = tuple[str, str]
 
@@ -59,7 +60,9 @@ def _members_of_records_with_one_type(unit: Unit) -> set[Declared]:
         return members
     for record in unit.nodes():
         fields = [node for node in inner(record) if node[KIND_KEY] == FIELD_DECL]
-        if len({ARRAY_BOUND_RE.sub("", field["type"]["qualType"]).strip() for field in fields}) == 1:
+        types = {ARRAY_BOUND_RE.sub("", field["type"]["qualType"]) for field in fields}
+        in_one_memory = len(types) == 1 and TYPE_WITH_ONE_MEANING_RE.fullmatch(*types)
+        if (len(fields) == 1 or in_one_memory) and not any("isBitfield" in field for field in fields):
             members |= {(unit.name, field["id"]) for field in fields}
     return members
 
