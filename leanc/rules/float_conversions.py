@@ -64,10 +64,12 @@ class _Constants:
 
     def value(self, node: dict) -> Number | None:
         name, computed = spelled_type(node.get("type")), self.computed(node)
-        if computed is None or name == DOUBLE:
-            return computed if computed is None else float(computed)
+        if computed is None:
+            return None
         if name == FLOAT:
             return c_float(computed).value
+        if name == DOUBLE:
+            return float(computed)
         return computed if name in self.integers and computed in self.integers[name].values else None
 
     def computed(self, node: dict) -> Number | None:

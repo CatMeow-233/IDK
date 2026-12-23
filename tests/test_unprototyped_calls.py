@@ -30,6 +30,7 @@ REFUSED = {
     "a named function type": ("typedef int check();\nint f(check *test) { return test(1) + (*test)(); }\n", "test(1)", 2),
     "a type named by typeof": (f"{OLD_MATCHING}int f(void) {{ __typeof__(above) *p = above; return p(1); }}\n", "p(1)", 6),
     "a result named by typeof": ("static __typeof__(int) above(x) long x; { return x == -1; }\nint f(void) { return (*above)(-1); }\n", "(*above)(-1)", 2),
+    "a result named by typeof, no list": ("__typeof__(int) above();\nint f(void) { return above(1); }\n", "above(1)", 2),
     "a result without a name": ("static struct { int v; } above(x) long x; { __typeof__(above(x)) r = {x == -1}; return r; }\nint f(void) { return (*above)(-1).v; }\n", "(*above)(-1)", 2),
     "a returned pointer": ("int (*get(void))();\nint f(void) { return get()(1); }\n", "get()(1)", 2),
     "a function with a pointer result": ("int (*get())(int);\nint f(void) { return get(1)(2); }\n", "get(1)", 2),
