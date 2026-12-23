@@ -20,10 +20,15 @@ UNDECLARED_CONSEQUENCE = (
     "(leanc.h declares the common nondet_* inputs)"
 )
 
-_NO_BODY_RE = re.compile(r"no body for (?:function|callee) '?([A-Za-z_][\w$]*)'?")
-_UNDECLARED_RE = re.compile(r"function '([A-Za-z_][\w$]*)' is not declared")
-_RETURN_TEMPORARY_RE = re.compile(r"^(?:return_value_|goto_symex\$\$return_value\$\$)(?P<function>[A-Za-z_]\w*)")
-_RETURN_VALUE_IN_TEXT_RE = re.compile(r"\breturn_value_(?P<function>[A-Za-z_]\w*)")
+_IDENTIFIER_CHARACTER = r"[\w$\x80-\U0010ffff]"
+_WHOLE_FUNCTION_NAME = rf"(?P<function>{_IDENTIFIER_CHARACTER}+)"
+_FUNCTION_NAME_BEFORE_SUFFIXES = (
+    rf"(?P<function>{_IDENTIFIER_CHARACTER}+?)(?:\$(?:\d+|object))*(?!{_IDENTIFIER_CHARACTER})"
+)
+_NO_BODY_RE = re.compile(rf"no body for (?:function|callee) '?{_WHOLE_FUNCTION_NAME}")
+_UNDECLARED_RE = re.compile(rf"function '{_WHOLE_FUNCTION_NAME}' is not declared")
+_RETURN_TEMPORARY_RE = re.compile(rf"^(?:return_value_|goto_symex\$\$return_value\$\$){_FUNCTION_NAME_BEFORE_SUFFIXES}")
+_RETURN_VALUE_IN_TEXT_RE = re.compile(rf"\breturn_value_{_FUNCTION_NAME_BEFORE_SUFFIXES}")
 NO_BODY_PROPERTY_MARKER = ".no-body."
 
 
@@ -33,7 +38,7 @@ def is_modelled_bodiless(function: str) -> bool:
 
 def bodiless_function(warning_text: str) -> str | None:
     match = _NO_BODY_RE.search(warning_text)
-    return match.group(1) if match else None
+    return match.group("function") if match else None
 
 
 def no_body_property_function(result: dict) -> str | None:
@@ -57,7 +62,7 @@ def undecided_explained_by_unmodelled(result: dict, unmodelled: frozenset[str], 
 
 def undeclared_function(warning_text: str) -> str | None:
     match = _UNDECLARED_RE.search(warning_text)
-    return match.group(1) if match else None
+    return match.group("function") if match else None
 
 
 def undeclared_reason(functions: list[str]) -> str:
