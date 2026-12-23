@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from typing import Any
+
+__all__ = [
+    "BIT_FIELD_MARK",
+    "CASTS",
+    "COMPOUND_ASSIGNMENT",
+    "FIELD_DECL",
+    "INT",
+    "INTEGERS",
+    "INT_BITS",
+    "PARENTHESES",
+    "UNSIGNED_INT",
+    "IntegerType",
+    "RefusedCode",
+    "Wrap",
+    "children",
+    "constant_of",
+    "end_offset",
+    "nodes",
+    "parsed_tree",
+    "source_offset",
+    "spelled_type",
+    "wrapped",
+]
+
+FIELD_DECL = "FieldDecl"
+BIT_FIELD_MARK = "isBitfield"
+CONSTANT_EXPR = "ConstantExpr"
+CASTS = frozenset({"ImplicitCastExpr", "CStyleCastExpr"})
+COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
+PARENTHESES = "ParenExpr"
+TRANSLATION_UNIT = "TranslationUnitDecl"
+ATTRIBUTE_SUFFIX = "Attr"
+INT_BITS = 32
+LONG_TYPES = ("long", "long long")
+_QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
+
+
+class RefusedCode(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class IntegerType:
+    name: str
+    bits: int
+    signed: bool = True
+    enum: bool = False
+
+
+INTEGERS = {
+    kind.name: kind
+    for kind in (
+        IntegerType("void", 0), IntegerType("_Bool", 1, False), IntegerType("char", 8), IntegerType("short", 16), IntegerType("int", 32),
+        IntegerType("signed char", 8), IntegerType("unsigned char", 8, False), IntegerType("unsigned short", 16, False),
+        IntegerType("unsigned int", 32, False), *(IntegerType(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
+    )
+}
+INT, UNSIGNED_INT = INTEGERS["int"], INTEGERS["unsigned int"]
+
+
+@dataclass(frozen=True)
+class Wrap:
+    begin: int
+    end: int
+    opening: str
+    closing: str
+
+    @classmethod
+    def cast(cls, node: dict, kind: IntegerType) -> Wrap:
+        return cls(source_offset(node), end_offset(node), f"(({kind.name})(", "))")
+
+
+def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
+    data = text.encode("utf-8")
+    edits = [edit for order, wrap in enumerate(wraps) for edit in (
+        (wrap.begin, 1, -wrap.end, order, wrap.opening), (wrap.end, 0, -wrap.begin, -order, wrap.closing)
+    )]
+    pieces: list[bytes] = []
+    position = 0
+    for offset, *_, inserted in sorted(edits):
+        pieces += [data[position:offset], inserted.encode("ascii")]
+        position = offset
+    return b"".join([*pieces, data[position:]]).decode("utf-8")
+
+
+def children(node: dict) -> list[dict]:
+    return [child for child in node.get("inner") or [] if isinstance(child, dict) and child.get("kind")]
+
+
+def nodes(root: dict) -> Iterator[dict]:
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        yield node
+        pending.extend(reversed(children(node)))
+
+
+def spelled_type(described: Any) -> str:
+    if not isinstance(described, dict):
+        return ""
+    return _QUALIFIER_RE.sub("", described.get("desugaredQualType") or described.get("qualType") or "").strip()
+
+
+def source_offset(node: dict, key: str = "begin") -> int:
+    offset = ((node.get("range") or {}).get(key) or {}).get("offset")
+    if not isinstance(offset, int):
+        raise RefusedCode(f"clang gave a {node.get('kind')} no plain source position")
+    return offset
+
+
+def end_offset(node: dict) -> int:
+    length = node["range"]["end"].get("tokLen")
+    if not isinstance(length, int):
+        raise RefusedCode(f"clang gave a {node.get('kind')} no token length")
+    return source_offset(node, "end") + length
+
+
+def constant_of(node: dict) -> int | None:
+    expression = next((child for child in children(node) if not child["kind"].endswith(ATTRIBUTE_SUFFIX)), None)
+    while expression is not None and expression["kind"] in CASTS:
+        expression = children(expression)[0]
+    if expression is None:
+        return None
+    if expression["kind"] != CONSTANT_EXPR or "value" not in expression:
+        raise RefusedCode(f"clang gave no value for {node.get('name')}")
+    return int(expression["value"])
+
+
+def parsed_tree(dump: str) -> dict:
+    try:
+        root = json.loads(dump)
+    except (json.JSONDecodeError, RecursionError) as error:
+        raise RefusedCode(f"clang's syntax tree cannot be read: {error}") from error
+    if not isinstance(root, dict) or root.get("kind") != TRANSLATION_UNIT:
+        raise RefusedCode("clang's syntax tree holds no translation unit")
+    return root

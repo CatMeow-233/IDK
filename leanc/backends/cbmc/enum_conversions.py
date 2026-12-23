@@ -11,7 +11,8 @@ from leanc.backends.clang import sandbox_visible_path
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import EnumOperandError, clang_view, enum_rewrite, same_code
+from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.enum_operands import clang_view, enum_rewrite, same_code
 from leanc.toolchain.context import BackendContext
 
 __all__ = ["ENUM_RULE_ID", "NO_ENUM_AGREEMENT", "ClangRunner", "enum_operands_converted"]
@@ -96,8 +97,8 @@ class _Unit:
         if isinstance(tree, ToolProblem):
             return tree
         try:
-            rewrite = enum_rewrite(tree, view)
-        except EnumOperandError as unreadable:
+            rewrite = enum_rewrite(parsed_tree(tree), view)
+        except RefusedCode as unreadable:
             return self.problem(str(unreadable))
         if not rewrite.operands and not rewrite.signed_types:
             return text
