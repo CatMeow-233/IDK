@@ -30,9 +30,13 @@ from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, outcome_to_status
+from leanc.rules.harness_assumptions import assume_sites, assumption_texts
+from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
+from leanc.toolchain.cprover import unmeasured_bounded_release
 
 MAX_RECORDED_WARNINGS = 50
+UNMEASURED_RELEASE_RULE_ID = "unmeasured-cbmc-release"
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,8 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
+        "harness_assumptions": None,
+        "static_state": [],
         "cbmc_warnings": [],
         "notes": [],
         "assumptions": [],
@@ -124,6 +130,9 @@ class CbmcGate:
         }
         self.details["undeclared_functions"] = list(self.undeclared_functions)
         self.details["implicit_int"] = [item.detail() for item in self.implicit_int]
+        unmeasured = unmeasured_bounded_release(self.details["cbmc_version"]) if self.ctx.tools.cbmc else None
+        if unmeasured:
+            self.diagnostics.append(_unmeasured_release_diagnostic(unmeasured))
         self.details["assumptions"] = scope_assumptions(
             self.ctx,
             version=self.details.get("cbmc_version"),
@@ -132,6 +141,9 @@ class CbmcGate:
             bodiless=self.details["bodiless_functions"],
             compile_options=self.compile_options,
             unapplied_flags=unapplied,
+            harness_assumptions=self.details["harness_assumptions"],
+            static_state=self.details["static_state"],
+            unmeasured_release=unmeasured,
         )
         return StageResult(
             stage=STAGE,
@@ -174,6 +186,13 @@ class CbmcGate:
         run = self.execute(mode)
         return run, tool_problem(run, self.limits, self.ctx, expect="result" if mode == "verify" else "goals")
 
+    def record_harness_assumptions(self, harness_text: str) -> None:
+        assumes, unclassified = assume_sites(UnitView(harness_text))
+        self.details["harness_assumptions"] = {
+            "assumptions": list(assumption_texts(harness_text, assumes)),
+            "unclassified": unclassified,
+        }
+
     def record_no_body_properties(self, results: list[dict]) -> set[str]:
         callers: set[str] = set()
         for result in results:
@@ -201,6 +220,10 @@ class CbmcGate:
             if undeclared is not None and undeclared not in self.undeclared_functions:
                 self.undeclared_functions.append(undeclared)
                 self.diagnostics.append(_undeclared_diagnostic(undeclared, warning))
+
+
+def _unmeasured_release_diagnostic(text: str) -> Diagnostic:
+    return Diagnostic(tool=TOOL, rule_id=UNMEASURED_RELEASE_RULE_ID, severity="warning", message=text)
 
 
 def _no_body_diagnostic(function: str, warning: dict) -> Diagnostic:

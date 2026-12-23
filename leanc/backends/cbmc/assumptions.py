@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from leanc.backends.cbmc.bodiless import UNMODELLED_CONSEQUENCE
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation
+from leanc.backends.cbmc.static_state import static_state_statement
 from leanc.specs.model import InputBound
 from leanc.toolchain.context import BackendContext
 
@@ -10,6 +13,12 @@ UNAPPLIED_FLAGS_CONSEQUENCE = (
     "contraction), no -m ISA/target features, no optimisation effects, default C semantics for every other "
     "option; behaviour that depends on these flags is not covered"
 )
+ASSUMPTIONS_BOUND = (
+    "the LEANC_ASSUMEs and __VERIFIER_assumes only, an upper bound of the covered states; executions outside them "
+    "are not covered"
+)
+NARROWED_BY_HARNESS_CODE = "the other harness code can still narrow the covered states"
+INPUT_BOUND_LABEL = "input bound (as documented in the spec; not compared with the harness, whose code decides the inputs)"
 
 
 def _bound_text(bound: InputBound) -> str:
@@ -23,6 +32,18 @@ def _bound_text(bound: InputBound) -> str:
     else:
         return f"{bound.name}: {bound.note}" if bound.note else f"{bound.name}: no explicit bound"
     return constraint + (f" ({bound.note})" if bound.note else "")
+
+
+def harness_assumptions_statement(harness: str, assumptions: Sequence[str]) -> str:
+    if not assumptions:
+        return f"harness assumptions of {harness}: none (no LEANC_ASSUME or __VERIFIER_assume; {NARROWED_BY_HARNESS_CODE})"
+    return f"harness assumptions of {harness} ({ASSUMPTIONS_BOUND}): " + "; ".join(assumptions)
+
+
+def _listed_assumptions_statement(harness: str, listed: dict[str, list[str]]) -> str:
+    if listed["unclassified"]:
+        return f"harness assumptions of {harness}: not listed, some could not be classified ({'; '.join(listed['unclassified'])})"
+    return harness_assumptions_statement(harness, listed["assumptions"])
 
 
 def _unwinding_statement(ctx: BackendContext, version: str | None) -> str:
@@ -101,6 +122,9 @@ def scope_assumptions(
     bodiless: dict[str, list[str]] | None = None,
     compile_options: CompileFlagTranslation | None = None,
     unapplied_flags: list[str] | None = None,
+    harness_assumptions: dict[str, list[str]] | None = None,
+    static_state: list[str] | None = None,
+    unmeasured_release: str | None = None,
 ) -> list[str]:
     verification = ctx.spec.verification
     statements = [
@@ -113,10 +137,13 @@ def scope_assumptions(
             f"calling {ctx.spec.target.function}(); executions outside these constraints are not covered"
         ),
     ]
-    statements += [
-        "input bound (documented in the spec, enforced by the harness): " + _bound_text(bound)
-        for bound in verification.input_bounds
-    ]
+    if unmeasured_release:
+        statements.append(unmeasured_release)
+    if harness_assumptions is not None:
+        statements.append(_listed_assumptions_statement(verification.harness, harness_assumptions))
+    statements += [f"{INPUT_BOUND_LABEL}: {_bound_text(bound)}" for bound in verification.input_bounds]
+    if static_state:
+        statements.append(static_state_statement(static_state))
     statements += _model_statements(ctx)
     if platform:
         statements.append(f"C semantics as modelled by CBMC for {platform}")

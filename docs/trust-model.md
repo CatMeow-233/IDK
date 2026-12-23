@@ -10,6 +10,9 @@ Lean C 把所有產物分成三類：
 | **不受信任的候選**（untrusted） | AI 規格草案、AI harness 草案、AI 生成/修復的 C 原始碼、迴圈契約檔 | LLM provider（經政策檢查後） | 只能寫入 `sources.editable`（修復時也包含 `lean.proofs` 與 `inductive.contracts`）；內容政策；沙箱執行 |
 | **獨立裁判**（judges） | Clang、Clang Static Analyzer、ASan/UBSan/LSan、CBMC（opt-in 的 inductive profile 另用其 goto-cc 與 goto-instrument）；`llvm-dwarfdump`（讀出 clang 編譯出的記錄佈局，供 `cbmc` 關卡與 CBMC 的佈局比對） | — | Lean C 只解析其輸出，不採信 LLM 的任何「已正確」說法 |
 
+各關卡針對工具差異的規則只在量測過的版本上成立。`inductive` 關卡拒絕 CBMC 5.95.1 以外的版本；`cbmc` 與 `wp` 關卡在其他版本上仍可通過，但報告的假設
+（`cbmc` 另有 `unmeasured-cbmc-release` 警告診斷）與 `leanc doctor` 會寫明該關卡只在 CBMC 5.95.1（`TESTED_BOUNDED_CBMC`）、Frama-C 33.0（`TESTED_FRAMAC`）上量測過。
+
 ## 批准紀錄
 
 `leanc spec approve <spec> --by <name>` 會：
@@ -227,8 +230,12 @@ YAML 中的自然語言前置/後置條件本身**不會**被 CBMC 證明。轉�
 * 前置條件 → harness 中的 `LEANC_ASSUME(...)`（CBMC `__CPROVER_assume`）；
 * 後置條件、frame 條件、回傳狀態 → harness 中的 `assert(...)`；
 * 安全性質 → CBMC 檢查類別（`bounds`、`pointer`、`div-by-zero`、`signed-overflow`…）+ sanitizer；
-* 輸入範圍 → harness 中的 assume（`verification.input_bounds` 只是給人看的紀錄，會寫進報告的範圍說明）；
+* 輸入範圍 → harness 中的 assume。`verification.input_bounds` 只是給人看的紀錄：報告照原樣寫出並註明沒有與 harness 比對；報告另外逐條列出
+  harness 前處理後的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（檔案、行、條件），作為涵蓋狀態的上界（其他 harness 程式碼可以再縮小它；無法歸類時報告寫明「not listed」，
+  不會印出空清單）；
 * inductive profile：狀態不變量 → inductive harness 中的 `LEANC_ASSUME`；呼叫後的性質 → 其中的 `assert`；迴圈不變量 →
   可編輯的契約檔（只是提案，由 CBMC 證明）。
 
 因此審查 harness 是批准流程中最重要的一步：它就是形式化規格。
+檢查類別不包含的未定義行為：指標對齊（未對齊的存取只有 UBSan 在測試執行到的輸入上回報）、讀取未初始化的記憶體（CBMC 視為任意值，sanitizer 不偵測）、
+strict aliasing、`restrict`，以及同一物件內的溢出。

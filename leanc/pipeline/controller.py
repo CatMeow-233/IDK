@@ -45,6 +45,7 @@ log = logging.getLogger("leanc.controller")
 
 STANDARD_LIMITATIONS = [
     "Sanitizer results only cover the paths executed by the trusted test cases; untested paths may still be defective.",
+    "AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer do not detect reads of uninitialised memory.",
     "CBMC results are bounded: they hold only for the approved harness, its input constraints, the unwind bound and "
     "the checked property classes, under CBMC's C semantics and memory model.",
     "Properties that are not encoded as assertions in the approved harness (or as enabled CBMC checks) are not verified.",
@@ -69,8 +70,8 @@ TEST_PATHS_ONLY_LEAK_LIMITATION = (
 )
 NO_LEAK_CHECK_LIMITATION = "no memory-leak check reached a verdict"
 CBMC_MEMORY_MODEL_LIMITATION = (
-    "CBMC does not check pointer alignment, strict aliasing, restrict, or overflows between sub-objects of one "
-    "allocation"
+    "CBMC does not check pointer alignment, strict aliasing, restrict, reads of uninitialised memory (the value read "
+    "is arbitrary, and the read itself is not reported), or overflows between sub-objects of one allocation"
 )
 LEAK_SANITIZER = "leak"
 VERDICT_OUTCOMES = (Outcome.PASS, Outcome.FAIL)

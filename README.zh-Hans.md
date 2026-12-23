@@ -29,7 +29,7 @@ leanc doctor                     # 实测 clang、分析器、sanitizers、gcc�
 
 `leanc doctor` 会实际运行每个工具，并为每项失败的检查给出修复方法；有必需的检查失败时以 exit 30 结束。加上 `--json` 可获得机器可读输出（`{"ok": bool, "checks": [{name, ok, required, detail, fix}]}`）。如果 bubblewrap 沙箱不可用，sanitizer 测试会被跳过，整体状态最多只能是 `UNKNOWN`（见 [安全性](docs/security.md)）。
 
-Ubuntu 24.04 的 `cbmc` 软件包是 CBMC 5.95.1，并同时安装 `goto-cc` 与 `goto-instrument`；只有 opt-in 的 `inductive` 关卡用到它们。doctor 中的 `goto-cc (inductive gate)`、`goto-instrument (inductive gate)` 与 `cbmc release pin (inductive gate)` 三行不是必需检查，因此永远不会造成 exit 30：它们报告这两个工具是否找得到，以及 `cbmc`、`goto-cc`、`goto-instrument` 是否都输出经过测试的版本标记 `(cbmc-5.95.1)`。否则 `inductive` 关卡为 `ERROR`。
+Ubuntu 24.04 的 `cbmc` 软件包是 CBMC 5.95.1，并同时安装 `goto-cc` 与 `goto-instrument`；只有 opt-in 的 `inductive` 关卡用到它们。doctor 中的 `goto-cc (inductive gate)`、`goto-instrument (inductive gate)` 与 `cbmc release pin (inductive gate)` 三行不是必需检查，因此永远不会造成 exit 30：它们报告这两个工具是否找得到，以及 `cbmc`、`goto-cc`、`goto-instrument` 是否都输出经过测试的版本标记 `(cbmc-5.95.1)`。否则 `inductive` 关卡为 `ERROR`。有界的 `cbmc` 关卡与 `wp` 关卡只在 CBMC 5.95.1 与 Frama-C 33.0 上测量过：换用其他版本时它们照常运行，也可以通过，但 `leanc doctor` 与报告的假设会写明这一点。
 
 ## 快速开始
 
@@ -114,7 +114,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 |---|---|---|
 | 0 | `PROVED` | 必需的 `wp` 关卡证明了已批准的 ACSL 契约与所有 RTE 守卫（smoke test 无异常），且 WP 套用了每一项有语义影响的 `compile.flags` 以及构建的 `char` 符号性。这是 `PROVED` 唯一的来源 |
 | 0 | `VERIFIED_INDUCTIVE` | opt-in：满足 `VERIFIED_BOUNDED` 的全部条件，并且必需的 `inductive` 关卡通过。CBMC 以 DFCC 循环契约证明：受保护的 inductive harness 中按原样编写的 `main()` 的每一次执行（每条路径最多调用一次 claimed 函数，即 `inductive.functions` 中的函数），都满足在该路径上执行到的 harness 断言，且只检查强制检查类别；每个带契约的循环都以归纳法证明（进入时与一步之后的 invariant、assigns、decreases）；非 const 的 static 对象从任意值开始，内存分配总是成功。harness 的 `LEANC_ASSUME` 只是被覆盖状态的上界（harness 的其他代码也会缩小它们，且不报告）；未被 claim 的函数与额外的 `verification.checks` 类别只有有界结果；已知缺口见[限制](#限制)。**永远不会升级为 `PROVED`** |
-| 0 | `VERIFIED_BOUNDED` | 在已批准的 harness、输入界限与 unwind 界限内没有违反；所有循环都已完全展开；harness 不是 vacuous。**永远不会升级为 `PROVED`** |
+| 0 | `VERIFIED_BOUNDED` | 对已批准的 harness 允许的输入，在 unwind 界限内没有违反；所有循环都已完全展开；harness 不是 vacuous。**永远不会升级为 `PROVED`** |
 | 10 | `COMPILE_ERROR` | 编译错误（或在 `warnings_policy: block` 下出现警告） |
 | 11 | `STATIC_ANALYSIS_WARNING` | 在 `policy: block` 下有分析器发现，或违反完整性关卡 |
 | 12 | `RUNTIME_TEST_FAILED` | sanitizer 报告、退出码或输出错误，或 Lean 测试向量不符 |
@@ -400,13 +400,14 @@ python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之后：
 
 ## 限制
 
-- `VERIFIED_BOUNDED` 受限于已批准的 harness；harness 是否忠实表达需求，仍需由人判断。
+- `VERIFIED_BOUNDED` 受限于已批准的 harness；harness 是否忠实表达需求，仍需由人判断。报告把 harness 的 `LEANC_ASSUME` 列为被覆盖状态的上界，并只把 `verification.input_bounds` 当作文档原样写出：没有工具拿它与 harness 比对。可编辑源文件定义非 const 的静态存储期对象时，报告会列出它们：结果只涵盖 harness 所做的调用顺序，从这些对象的初始值开始。
 - 已批准程序从可编辑代码取得的名称列表（`spec review`、交互式 `spec approve`）只涵盖链接层名称，不包含只有可编辑代码自己使用的名称。每个指定的程序都已按其规则读取时列表即为完整；它并不显示可编辑代码进入已批准程序的所有途径。inductive harness 从不被读取，所以有 `inductive` 段的 spec 的列表永远不完整，而只有 inductive harness 从可编辑代码取得的名称不会列出。`compile.flags` 中指定的链接器输入（`-T` 链接器脚本、`-L` 和 `-l` 函数库）不会被读取：若可编辑代码没有定义某个列出的名称，它可能来自这样的函数库，而链接器脚本可以把驱动程序强定义的名称绑定到另一个定义。已批准程序中读取文件的内联汇编（`.incbin`、先用汇编器宏重新定义 `.error` 再 `.include`）不会被发现。显式 COMDAT 组中的驱动程序定义读作强定义，不会列出，尽管同一组中的可编辑定义可以取代它。没有可用的沙箱（无 bwrap）时，已批准文件若包含临时副本之外的路径（例如指向项目的绝对路径），会从那里读取，该文件声明的名称算作函数库名称。函数库名称按 Lean C 固定的清单分类。Mach-O 目标文件：弱定义和 common 定义按同样规则从 `nm -m` 文本读取；这一点未在 macOS 上测试。读取期间若有信号终止 Lean C（SIGTERM、SIGKILL），可能留下 `/tmp/leanc-review-*` 目录。
 - 已批准的 harness 或测试驱动程序可以从可编辑代码取得它用来对照的内容，而没有关卡会阻止：它只使用的名称（`crc32` 的情形）、它自己的弱定义或 common 定义在链接时被可编辑代码的定义取代、它包含的可编辑文件、可编辑代码也会编译的受保护头文件中的定义、`compile.flags` 中指定的链接器脚本或函数库、读取文件的内联汇编。这样的项目可能在目标函数错误时仍得到 `VERIFIED_BOUNDED`。`leanc spec review` 会列出第一、第二和第四种，并把被包含的可编辑文件报告为 `NOT READ`；批准前须由人判断。inductive harness 也有第一种情形，而审查对它什么都不列，因为从不读取该 harness：inductive harness 通过只有可编辑代码定义的函数来断言的项目，实测得到 `VERIFIED_INDUCTIVE`，这时检查是拿可编辑代码对照可编辑代码。对第三和第四种情形（`#include` 可编辑源文件、harness 翻译单元与可编辑单元共有的定义），`inductive` 关卡以 `ERROR` 停止。
 - `VERIFIED_INDUCTIVE` 相对于按原样编写的受保护 inductive harness：它涵盖其 `main()` 每条路径最多一次 claimed 调用的执行，且只针对强制检查类别与 harness 断言。harness 的 `LEANC_ASSUME` 是被覆盖状态的上界；声明的初始值、最后一个 `LEANC_ASSUME` 之前或第一次 claimed 调用之后的写入、包住断言的分支以及 helper 函数会进一步缩小它们，且不报告。断言弱，结论就弱：`examples/inductive_sponge` 只断言 `rc == SPONGE_OK` 与 `s->fill < SPONGE_RATE`，所以默默只吸收长输入一部分的代码在那里不会被发现。
 - `inductive` 关卡的已知缺口：经由指针、从成员数组溢出到同一对象相邻字段或填充字节的访问（`p->a[i]`、指针运算、`q = p->a; q[i]`、复制模型），以及复制到字符串常量，都不会被报告（有界的 `cbmc` 关卡有同样的缺口；具名对象上的 `s.a[i]` 会被检查）。调用含循环的 CBMC 函数库模型（`strlen`、`strcpy`、`strncpy`、`strncat`）会使循环契约的写入集检查失败，因此这样的代码永远无法通过该关卡（不完备，但永远不是错误的通过）。
 - `inductive` 关卡的修复规则（`CONTRACTS_ONLY_ROUND`、`INDUCTIVE_CODE_EDIT`）只限制修复代理：人写的、在大尺寸下放弃正确性的代码，在弱 harness 下仍可能得到 `VERIFIED_INDUCTIVE`；而使该关卡通过的正确代码修正必须由人来套用。
 - sanitizer 只覆盖可信测试实际执行到的路径。
+- 未对齐的访问（`*(const int *)(buf + 1)`）是未定义行为，`cbmc` 与 `inductive` 关卡不会报告它：只有 UBSan 会，而且只在测试执行到的输入上。需要对齐的向量加载目前会被拒绝，但只是记录布局步骤的副作用。读取未初始化的内存，CBMC（该值是任意值，读取本身不算违反）、sanitizer（ASan、UBSan、LSan）和 WP 都不报告；静态分析器只能找到其中一部分。
 - CBMC 不对无函数体的函数（如 SIMD intrinsic）建模，也无法套用部分参数（如 `-ffast-math`、`-O2`、`-m*`）：前者使结果不确定，后者作为假设披露。WP 在 Frama-C 的模型下证明代码：Frama-C 未套用的有语义影响的 `compile.flags` 项（如 `-funsigned-char`、`-O2`、`-fwrapv`、`-D`）会使结果无法成为 `PROVED`，因此这样的规格最多是 `UNKNOWN`。默认 `char` 未知是否有符号的构建目标（如 aarch64，也包括 `char` 实为有符号的 arm64 Apple 目标）需要显式的 `-fsigned-char` 才能得到 `PROVED`。与构建目标比较的只有 `char` 符号性：与 Frama-C `x86_64` machdep 的其他机器模型差异（类型大小、`long double`、对齐）不检查。`language.standard` 只披露、不检查：Frama-C 按 C11 解析，那里的其他标准不阻止 `PROVED`。
 - CBMC 5.95.1 在 x86-64 上把 `long double` 按 IEEE binary128 计算，而编译器使用 80 位的 x87 格式：`1.0L + 0x1p-70L == 1.0L` 在编译出的程序中成立，在 CBMC 中不成立。因此，行为取决于 `long double` 精度的代码可能带着 CBMC 看不到的缺陷通过 `cbmc` 与 `inductive` 关卡（已重现为 `VERIFIED_BOUNDED` 与 `VERIFIED_INDUCTIVE`，可编辑代码中有栈溢出）。两个关卡都不检测；`L` 字面量同样受影响，gcc 专有的字面量后缀 `q`、`w`、`f32x`、`f64x`、`df`、`dd`、`dl`（clang 拒绝它们）也是。`inductive` 关卡拒绝 CBMC 以不同格式处理的其他类型词（见 inductive 构建一行）；有界的 `cbmc` 关卡一个也不拒绝（`__bf16`、`_Float32x` 与 `_Complex` 已重现为 `VERIFIED_BOUNDED`）。带标识符的 `#pragma pack(push, name, N)` 被 gcc 与 clang 采用、被 CBMC 5.95.1 忽略，结构体布局因此不同（在单个文件上测得）；不检测。
 - 宏比较只看按名称使用的预定义宏。用记号拼接（`##`）拼出的预定义宏名，以及两边工具中由系统头文件定义且取值不同的宏（例如 `M_PI`：glibc 在 `-std=gnu11` 下定义它，在 `-std=c17` 下不定义），都不会被比较：依据它们分支的代码可能让编译关卡与验证器看到不同的代码。

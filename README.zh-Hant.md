@@ -29,7 +29,7 @@ leanc doctor                     # 實測 clang、分析器、sanitizers、gcc�
 
 `leanc doctor` 會實際執行每個工具，並為每項失敗的檢查給出修復方式；有必要的檢查失敗時以 exit 30 結束。加上 `--json` 可取得機器可讀輸出（`{"ok": bool, "checks": [{name, ok, required, detail, fix}]}`）。若 bubblewrap 沙箱不可用，sanitizer 測試會被略過，整體狀態最多只能是 `UNKNOWN`（見 [安全性](docs/security.md)）。
 
-Ubuntu 24.04 的 `cbmc` 套件是 CBMC 5.95.1，並同時安裝 `goto-cc` 與 `goto-instrument`；只有 opt-in 的 `inductive` 關卡用到它們。doctor 中的 `goto-cc (inductive gate)`、`goto-instrument (inductive gate)` 與 `cbmc release pin (inductive gate)` 三列不是必要檢查，因此永遠不會造成 exit 30：它們回報這兩個工具是否找得到，以及 `cbmc`、`goto-cc`、`goto-instrument` 是否都輸出經過測試的版本標記 `(cbmc-5.95.1)`。否則 `inductive` 關卡為 `ERROR`。
+Ubuntu 24.04 的 `cbmc` 套件是 CBMC 5.95.1，並同時安裝 `goto-cc` 與 `goto-instrument`；只有 opt-in 的 `inductive` 關卡用到它們。doctor 中的 `goto-cc (inductive gate)`、`goto-instrument (inductive gate)` 與 `cbmc release pin (inductive gate)` 三列不是必要檢查，因此永遠不會造成 exit 30：它們回報這兩個工具是否找得到，以及 `cbmc`、`goto-cc`、`goto-instrument` 是否都輸出經過測試的版本標記 `(cbmc-5.95.1)`。否則 `inductive` 關卡為 `ERROR`。有界的 `cbmc` 關卡與 `wp` 關卡只在 CBMC 5.95.1 與 Frama-C 33.0 上量測過：換用其他版本時它們照常執行，也可以通過，但 `leanc doctor` 與報告的假設會寫明這一點。
 
 ## 快速開始
 
@@ -114,7 +114,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 |---|---|---|
 | 0 | `PROVED` | 必要的 `wp` 關卡證明了已批准的 ACSL 契約與所有 RTE 守衛（smoke test 無異常），且 WP 套用了每一項有語意影響的 `compile.flags` 以及建置的 `char` 有號性。這是 `PROVED` 唯一的來源 |
 | 0 | `VERIFIED_INDUCTIVE` | opt-in：滿足 `VERIFIED_BOUNDED` 的全部條件，並且必要的 `inductive` 關卡通過。CBMC 以 DFCC 迴圈契約證明：受保護的 inductive harness 中照原樣撰寫的 `main()` 的每一次執行（每條路徑最多呼叫一次 claimed 函式，即 `inductive.functions` 中的函式），都滿足在該路徑上執行到的 harness 斷言，且只檢查強制檢查類別；每個帶契約的迴圈都以歸納法證明（進入時與一步之後的 invariant、assigns、decreases）；非 const 的 static 物件從任意值開始，記憶體配置總是成功。harness 的 `LEANC_ASSUME` 只是涵蓋狀態的上界（harness 的其他程式碼也會縮小它們，且不回報）；沒有被 claim 的函式與額外的 `verification.checks` 類別只有有界結果；已知缺口見[限制](#限制)。**永遠不會升級為 `PROVED`** |
-| 0 | `VERIFIED_BOUNDED` | 在已批准的 harness、輸入界限與 unwind 界限內沒有違反；所有迴圈都已完全展開；harness 不是 vacuous。**永遠不會升級為 `PROVED`** |
+| 0 | `VERIFIED_BOUNDED` | 對已批准的 harness 允許的輸入，在 unwind 界限內沒有違反；所有迴圈都已完全展開；harness 不是 vacuous。**永遠不會升級為 `PROVED`** |
 | 10 | `COMPILE_ERROR` | 編譯錯誤（或在 `warnings_policy: block` 下出現警告） |
 | 11 | `STATIC_ANALYSIS_WARNING` | 在 `policy: block` 下有分析器發現，或違反完整性關卡 |
 | 12 | `RUNTIME_TEST_FAILED` | sanitizer 回報、exit code 或輸出錯誤，或 Lean 測試向量不符 |
@@ -400,13 +400,14 @@ python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之後：
 
 ## 限制
 
-- `VERIFIED_BOUNDED` 受限於已批准的 harness；harness 是否忠實表達需求，仍需由人判斷。
+- `VERIFIED_BOUNDED` 受限於已批准的 harness；harness 是否忠實表達需求，仍需由人判斷。報告把 harness 的 `LEANC_ASSUME` 列為涵蓋狀態的上界，並只把 `verification.input_bounds` 當作文件原樣寫出：沒有工具拿它與 harness 比對。可編輯原始檔定義非 const 的靜態儲存期物件時，報告會列出它們：結果只涵蓋 harness 所做的呼叫順序，從這些物件的初始值開始。
 - 已批准程式從可編輯程式碼取得的名稱列表（`spec review`、互動式 `spec approve`）只涵蓋連結層名稱，不包含只有可編輯程式碼自己使用的名稱。每個指定的程式都已依其規則讀取時列表即為完整；它並不顯示可編輯程式碼進入已批准程式的所有途徑。inductive harness 從不被讀取，所以有 `inductive` 區段的 spec 的列表永遠不完整，而只有 inductive harness 從可編輯程式碼取得的名稱不會列出。`compile.flags` 中指定的連結器輸入（`-T` 連結器腳本、`-L` 和 `-l` 函式庫）不會被讀取：若可編輯程式碼沒有定義某個列出的名稱，它可能來自這樣的函式庫，而連結器腳本可以把驅動程式強定義的名稱綁定到另一個定義。已批准程式中讀取檔案的內嵌組合語言（`.incbin`、先以組譯器巨集重新定義 `.error` 再 `.include`）不會被發現。明確 COMDAT 群組中的驅動程式定義讀作強定義，不會列出，儘管同一群組中的可編輯定義可以取代它。沒有可用的沙箱（無 bwrap）時，已批准檔案若包含暫存副本之外的路徑（例如指向專案的絕對路徑），會從那裡讀取，該檔案宣告的名稱算作函式庫名稱。函式庫名稱依 Lean C 固定的清單分類。Mach-O 目的檔：弱定義和 common 定義依同樣規則從 `nm -m` 文字讀取；這一點未在 macOS 上測試。讀取期間若有訊號終止 Lean C（SIGTERM、SIGKILL），可能留下 `/tmp/leanc-review-*` 目錄。
 - 已批准的 harness 或測試驅動程式可以從可編輯程式碼取得它用來對照的內容，而沒有關卡會阻止：它只使用的名稱（`crc32` 的情形）、它自己的弱定義或 common 定義在連結時被可編輯程式碼的定義取代、它包含的可編輯檔、可編輯程式碼也會編譯的受保護標頭檔中的定義、`compile.flags` 中指定的連結器腳本或函式庫、讀取檔案的內嵌組合語言。這樣的專案可能在目標函式錯誤時仍得到 `VERIFIED_BOUNDED`。`leanc spec review` 會列出第一、第二和第四種，並把被包含的可編輯檔報告為 `NOT READ`；批准前須由人判斷。inductive harness 也有第一種情形，而審查對它什麼都不列，因為從不讀取該 harness：inductive harness 透過只有可編輯程式碼定義的函式來斷言的專案，實測得到 `VERIFIED_INDUCTIVE`，這時檢查是拿可編輯程式碼對照可編輯程式碼。對第三和第四種情形（`#include` 可編輯原始檔、harness 翻譯單元與可編輯單元共有的定義），`inductive` 關卡以 `ERROR` 停止。
 - `VERIFIED_INDUCTIVE` 相對於照原樣撰寫的受保護 inductive harness：它涵蓋其 `main()` 每條路徑最多一次 claimed 呼叫的執行，且只針對強制檢查類別與 harness 斷言。harness 的 `LEANC_ASSUME` 是涵蓋狀態的上界；宣告的初始值、最後一個 `LEANC_ASSUME` 之前或第一次 claimed 呼叫之後的寫入、包住斷言的分支以及 helper 函式會進一步縮小它們，且不回報。斷言弱，結論就弱：`examples/inductive_sponge` 只斷言 `rc == SPONGE_OK` 與 `s->fill < SPONGE_RATE`，所以默默只吸收長輸入一部分的程式碼在那裡不會被發現。
 - `inductive` 關卡的已知缺口：經由指標、從成員陣列溢出到同一物件相鄰欄位或填充位元組的存取（`p->a[i]`、指標運算、`q = p->a; q[i]`、複製模型），以及複製到字串常值，都不會被回報（有界的 `cbmc` 關卡有同樣的缺口；具名物件上的 `s.a[i]` 會被檢查）。呼叫含迴圈的 CBMC 函式庫模型（`strlen`、`strcpy`、`strncpy`、`strncat`）會使迴圈契約的寫入集檢查失敗，因此這樣的程式碼永遠無法通過該關卡（不完備，但永遠不是錯誤的通過）。
 - `inductive` 關卡的修復規則（`CONTRACTS_ONLY_ROUND`、`INDUCTIVE_CODE_EDIT`）只限制修復代理：人寫的、在大尺寸下放棄正確性的程式碼，在弱 harness 下仍可能得到 `VERIFIED_INDUCTIVE`；而使該關卡通過的正確程式碼修正必須由人來套用。
 - sanitizer 只涵蓋可信測試實際執行到的路徑。
+- 未對齊的存取（`*(const int *)(buf + 1)`）是未定義行為，`cbmc` 與 `inductive` 關卡不會回報它：只有 UBSan 會，而且只在測試執行到的輸入上。需要對齊的向量載入目前會被拒絕，但只是記錄佈局步驟的副作用。讀取未初始化的記憶體，CBMC（該值是任意值，讀取本身不算違反）、sanitizer（ASan、UBSan、LSan）和 WP 都不回報；靜態分析器只找得到其中一部分。
 - CBMC 不對無函式本體的函式（如 SIMD intrinsic）建模，也無法套用部分參數（如 `-ffast-math`、`-O2`、`-m*`）：前者使結果不確定，後者作為假設揭露。WP 在 Frama-C 的模型下證明程式碼：Frama-C 未套用的有語意影響的 `compile.flags` 項（如 `-funsigned-char`、`-O2`、`-fwrapv`、`-D`）會使結果無法成為 `PROVED`，因此這樣的規格最多是 `UNKNOWN`。預設 `char` 未知是否有號的建置目標（如 aarch64，也包括 `char` 實為有號的 arm64 Apple 目標）需要明確的 `-fsigned-char` 才能得到 `PROVED`。與建置目標比較的只有 `char` 有號性：與 Frama-C `x86_64` machdep 的其他機器模型差異（型別大小、`long double`、對齊）不檢查。`language.standard` 只揭露、不檢查：Frama-C 以 C11 解析，那裡的其他標準不阻止 `PROVED`。
 - CBMC 5.95.1 在 x86-64 上把 `long double` 以 IEEE binary128 計算，而編譯器使用 80 位元的 x87 格式：`1.0L + 0x1p-70L == 1.0L` 在編譯出的程式中成立，在 CBMC 中不成立。因此，行為取決於 `long double` 精度的程式碼可能帶著 CBMC 看不到的缺陷通過 `cbmc` 與 `inductive` 關卡（已重現為 `VERIFIED_BOUNDED` 與 `VERIFIED_INDUCTIVE`，可編輯程式碼中有堆疊溢位）。兩個關卡都不偵測；`L` 字面值同樣受影響，gcc 專有的字面值後綴 `q`、`w`、`f32x`、`f64x`、`df`、`dd`、`dl`（clang 拒絕它們）也是。`inductive` 關卡拒絕 CBMC 以不同格式處理的其他型別字詞（見 inductive 建置一列）；有界的 `cbmc` 關卡一個也不拒絕（`__bf16`、`_Float32x` 與 `_Complex` 已重現為 `VERIFIED_BOUNDED`）。帶識別字的 `#pragma pack(push, name, N)` 被 gcc 與 clang 採用、被 CBMC 5.95.1 忽略，結構佈局因此不同（在單一檔案上測得）；不偵測。
 - 巨集比較只看按名稱使用的預先定義巨集。用記號拼接（`##`）拼出的預先定義巨集名，以及兩邊工具中由系統標頭定義且取值不同的巨集（例如 `M_PI`：glibc 在 `-std=gnu11` 下定義它，在 `-std=c17` 下不定義），都不會被比較：依據它們分支的程式碼可能讓編譯關卡與驗證器看到不同的程式碼。

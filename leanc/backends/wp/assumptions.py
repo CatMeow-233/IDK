@@ -6,6 +6,7 @@ from leanc.foundation.status import Outcome
 from leanc.specs.compile_options import requested_standard
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext
+from leanc.toolchain.framac import unmeasured_framac_release
 
 WHY3_VERSION_PREFIX = "Why3 platform, version "
 NOT_CHECKED_BY_RTE = "reads of uninitialised memory, pointer alignment (\\aligned), function-pointer validity"
@@ -117,5 +118,7 @@ def wp_assumptions(
         "platform's actual libc are outside its scope",
     ]
     statements += compile_statements(spec, compile_flags)
+    unmeasured = unmeasured_framac_release(details.get("frama_c_version"))
+    statements += [unmeasured] if unmeasured else []
     statements += [f"WP memory-model hypothesis (assumed): {h}" for h in details.get("memory_model_hypotheses") or []]
     return statements
