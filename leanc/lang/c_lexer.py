@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import NamedTuple
 
-__all__ = ["BIDI_RE", "CSource", "strip_c"]
+__all__ = ["BIDI_RE", "CSource", "escape_invisible_characters", "strip_c"]
 
 _HORIZONTAL_WHITESPACE = r"[^\S\n]*"
 BIDI_RE = re.compile("[‪-‮⁦-⁩‎‏؜]")
@@ -212,7 +212,7 @@ def _shortened_for_display(text: str) -> str:
     return text[: MAX_SHOWN_LINE_CHARS - len(ELLIPSIS)] + ELLIPSIS
 
 
-def _escape_invisible_characters(text: str) -> str:
+def escape_invisible_characters(text: str) -> str:
     return "".join(c if c.isprintable() and not BIDI_RE.match(c) else f"\\u{ord(c):04x}" for c in text)
 
 
@@ -229,6 +229,12 @@ class CSource:
 
     def line_of(self, offset: int) -> int:
         return self._lines[bisect.bisect_right(self._offs, offset) - 1]
+
+    def raw_offset(self, offset: int) -> int:
+        checkpoint = bisect.bisect_right(self._offs, offset) - 1
+        line = self._lines[checkpoint]
+        line_start = self._raw_newlines[line - 2] + 1 if line > 1 else 0
+        return line_start + offset - self._offs[checkpoint]
 
     def raw_line_of(self, offset: int) -> int:
         return bisect.bisect_right(self._raw_newlines, offset - 1) + 1
@@ -258,7 +264,7 @@ class CSource:
         if line not in self._shown:
             lines = self._raw_lines
             original = lines[line - 1] if 1 <= line <= len(lines) else ""
-            text = _escape_invisible_characters(" ".join(original[:MAX_RAW_LINE_CHARS].split()))
+            text = escape_invisible_characters(" ".join(original[:MAX_RAW_LINE_CHARS].split()))
             self._shown[line] = _shortened_for_display(text)
         return self._shown[line]
 

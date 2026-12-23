@@ -11,7 +11,7 @@ CBMC 都把兩個 `.c` 檔一起處理；修復代理也只能改這兩個檔。
 | `spec.yaml` | 規格（target `ring_push`；契約涵蓋全部 8 個函式） | 批准後鎖定 |
 | `include/ring.h` | 介面與表示不變量（`struct ring`） | 受保護 |
 | `harness/ring_harness.c` | CBMC harness：容量 1..3（另含被拒絕的 0 與 > `RING_MAX_CAPACITY`）、5 步任意 push/pop 序列、以線性陣列模型檢查不變量、FIFO 順序、所有觀察函式 | 受保護 |
-| `tests/test_ring.c` | 可信任測試：FIFO、滿/空、多次 wraparound（剛好大小的 heap 儲存區，ASan 可抓越界）、統計、錯誤參數 | 受保護 |
+| `tests/test_ring.c` | 可信任測試：FIFO、滿/空、多次 wraparound（剛好大小的 heap 儲存區，ASan 可抓越界）、統計、錯誤參數、`ring_init` 接受最大容量 `RING_MAX_CAPACITY` | 受保護 |
 | `src/ring.c` | `ring_init`, `ring_push`, `ring_pop` | 可編輯 |
 | `src/ring_stats.c` | `ring_count`, `ring_is_empty`, `ring_is_full`, `ring_peek`, `ring_sum` | 可編輯 |
 | `mock/generate/src/*.c` | Mock 生成（與 `src/` 相同；非真實 LLM 表現） | — |
@@ -28,5 +28,7 @@ assertions 通過；8 個探針（`init_null`, `init_bad_capacity`, `push_ok`, `
 
 Harness 強度的抽查（mutation）：把 `ring_push` 的 `tail >= capacity` 改成 `>`，或把 `ring_stats.c` 中
 `slot()` 的 `idx >= capacity` 改成 `>`，CBMC 都會回報反例（FIFO/peek/sum 斷言失敗與 `r->buf[...]` 越界）。
+把 `ring_init` 的 `capacity > RING_MAX_CAPACITY` 改成 `>=` 時，harness 不會發現（它只涵蓋容量 0..3 與大於上限的值），
+由可信任測試 `init_errors` 發現。`leanc spec strength` 可以找出這類改動。
 
 CBMC 成本（CBMC 5.95.1，本機）：主驗證約 4–5 s，vacuity 約 0.6 s。
