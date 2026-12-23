@@ -119,6 +119,13 @@ def test_a_floating_point_value_outside_the_integer_type_is_unproved(tmp_path):
     assert OUT_OF_RANGE in wrong.summary
 
 
+def test_a_floating_point_value_of_the_harness_is_checked_too(tmp_path):
+    for factor, outcome in (("0.5", Outcome.PASS), ("1e9", Outcome.INCONCLUSIVE)):
+        harness = _harness_with("assert((int)scaled + 1 > 0 && c <= n);", f"double scaled = n * {factor};")
+        result = _gate(_context(tmp_path / outcome.value, NEVER_IN_C, harness))
+        assert result.outcome is outcome and (OUT_OF_RANGE in result.summary) is (outcome is not Outcome.PASS), result.summary
+
+
 def test_the_harness_is_compared_and_its_assumptions_are_listed_as_it_writes_them(tmp_path):
     assumption = "mode <= TALLY_ON"
     declaration = f"{MODES}\nint main(void)"
