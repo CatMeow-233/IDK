@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import NamedTuple
 
-from leanc.lang.c_lexer import CSource
+from leanc.lang.c_lexer import CSource, escape_invisible_characters
 from leanc.rules.definitions import function_definition_sites
 
 __all__ = ["Mutant", "MutationOperator", "source_mutants"]
@@ -113,7 +113,7 @@ def _early_return_from_later_calls(code: str, name_offset: int, body_start: int)
 
 
 def _shown(text: str) -> str:
-    return " ".join(text.split())
+    return escape_invisible_characters(" ".join(text.split()))
 
 
 def _mutant(file: str, source: CSource, function: str, edit: _Edit) -> Mutant:

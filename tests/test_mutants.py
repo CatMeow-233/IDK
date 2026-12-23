@@ -51,6 +51,13 @@ def test_a_fixed_branch_keeps_the_literals_of_its_condition():
     assert _changes(MutationOperator.FORCED_BRANCH) == {(10, condition, f"1 || ({condition})")}
 
 
+def test_control_and_bidirectional_characters_are_shown_escaped():
+    raw = 'int f(int a)\n{\n    if (a == "\x1b[2J\b\u202e"[0]) {\n        a = 1;\n    }\n    return a;\n}\n'
+    (dropped,) = [m for m in source_mutants("a.c", raw) if m.operator is MutationOperator.DROPPED_BRANCH]
+    assert dropped.before == 'a == "\\u001b[2J\\u0008\\u202e"[0]' and dropped.after == f"0 && ({dropped.before})"
+    assert "\x1b[2J\b\u202e" in dropped.text
+
+
 def test_two_changes_on_one_line_have_different_columns():
     assert [m.column for m in source_mutants("a.c", SOURCE) if m.line == 17] == [12]
     assert len({m.column for m in source_mutants("a.c", SOURCE) if m.line == 10 and m.operator is MutationOperator.COMPARISON}) == 2
