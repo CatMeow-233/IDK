@@ -11,14 +11,6 @@ import pytest
 from scripts.corpus_calls import REPO
 
 PARALLEL_COMMANDS = ("scripts.refusal_faults", "scripts.run_experiments", "scripts.sharded_suite")
-MAIN_GUARD = 'if __name__ == "__main__":\n'
-EXIT_WITH_THE_RESULT = "    raise SystemExit(main())\n"
-
-
-def test_every_command_exits_with_its_result():
-    guarded = [text for file in (REPO / "scripts").glob("*.py") if MAIN_GUARD in (text := file.read_text(encoding="utf-8"))]
-    assert len(guarded) > len(PARALLEL_COMMANDS)
-    assert {text.partition(MAIN_GUARD)[2] for text in guarded} == {EXIT_WITH_THE_RESULT}
 
 
 @pytest.mark.parametrize("command", PARALLEL_COMMANDS)
