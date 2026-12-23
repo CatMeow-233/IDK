@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import os
 import re
 import subprocess
 import sys
@@ -49,6 +50,7 @@ MODULE_RUN_FLAG_IN_TEXT = re.compile(rf"(?<!\S){MODULE_RUN_FLAG}(?=\s*(?:{ROOT_M
 PATH_SEPARATOR = "/"
 PATH_PART_IN_TEXT = re.compile(r"[\w.\-]+", re.ASCII)
 IMPORT_KEYWORD = "import"
+SUITE_MODULE = "scripts.sharded_suite"
 DESCRIPTION = (
     "select the tests a change can affect: the import graph of leanc and scripts for Python, the tests that name "
     "a fixture or example directory for data, the full suite for every path without such an attribution"
@@ -524,7 +526,7 @@ def _changed_files(base: str) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--base", default="HEAD", help="git revision to diff against (default: HEAD)")
-    parser.add_argument("--run", action="store_true", help="run pytest on the selection")
+    parser.add_argument("--run", action="store_true", help="run the selection with scripts.sharded_suite")
     args = parser.parse_args()
     selection = Selection(Repository(REPO), tuple(_changed_files(args.base)))
     for path in selection.full_suite_causes:
@@ -532,7 +534,10 @@ def main() -> int:
     print("\n".join(selection.tests))
     if not args.run:
         return 0
-    return subprocess.run([sys.executable, "-m", "pytest", "-q", *selection.tests], cwd=REPO, check=False).returncode
+    sys.stdout.flush()
+    os.chdir(REPO)
+    own_scripts_and_leanc = os.environ | {"PYTHONPATH": str(REPO)}
+    os.execve(sys.executable, [sys.executable, "-m", SUITE_MODULE, *selection.tests], own_scripts_and_leanc)
 
 
 if __name__ == "__main__":

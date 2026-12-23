@@ -35,7 +35,7 @@ sources:
 compile:
   compiler: clang
   flags: [-Wall, -Wextra, -Wpedantic]
-  defines: []
+  defines: []                       # 例如 ["WIDTH=8"]；cbmc 關卡（與 spec review 讀取 harness 時）只接受字母、數字、_ @ % + = : , . / - ~ 與空格，不能寫 (4 * 2)
   warnings_policy: report           # report | block（block：有 warning 即 COMPILE_ERROR）
   timeout_s: 60
 
@@ -83,8 +83,8 @@ gates: [compile, static_analysis, sanitizer] # C++ 不能使用 cbmc / wp（沒�
 ```yaml
 gates: [compile, static_analysis, sanitizer, cbmc, wp]
 wp:                                        # Frama-C/WP（只支援 C）
-  provers: [alt-ergo, z3]                  # Why3 prover 名稱
-  prover_timeout_s: 10                     # 每個證明目標的 prover 時限；smoke test 不用此值（固定每個 prover 2 秒，見下）
+  provers: [alt-ergo, z3]                  # Why3 prover 名稱；不可列 qed（WP 內建的化簡器，一定會執行，但不檢查 smoke test）
+  prover_timeout_s: 10                     # 每個證明目標的 prover 時限；smoke test 不用此值（見下）
   timeout_s: 600
   memory_mb: 4096
   require_termination: false               # true：每個迴圈都需要 loop variant，並證明終止
@@ -94,7 +94,15 @@ ACSL 契約寫在**受保護標頭**中目標函式的原型前（`/*@ requires 
 `-wp-rte`（執行期錯誤守衛）與 smoke test 一律開啟、不能關閉；WP 快取一律停用。每個 smoke test 中，每個 prover 的時限固定為 2 秒
 （`-wp-smoke-timeout 2`，即 Frama-C 的預設值），不受 `prover_timeout_s` 與 `--timeout-scale` 影響；smoke test 通過代表
 沒有任何 prover 在這 2 秒內證出矛盾（Frama-C 的判定為 timeout、unknown、stepout 或 invalid），所以沒有矛盾的契約在每個
-smoke test 上最多讓每個 prover 各用滿 2 秒。可編輯的 C 原始碼只能包含：
+smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間，忙碌的機器會讓 prover 做得比較少，因此當所有目標都已證明、
+關卡即將 PASS 時，每個列出的 prover 會再各跑一次 Frama-C，重做同一組 smoke test，每個 smoke test 有 4 秒 CPU 時間：等待不計入，
+也不受 `prover_timeout_s` 與 `--timeout-scale` 影響。這次 prover 證出矛盾 → 與一般 smoke test 失敗相同（`UNKNOWN`）；整次執行沒能及時完成 →
+`TIMEOUT`（重跑，或加大 `timeout_s`）；prover 當掉或記憶體不足 → `TOOL_ERROR`（簡化契約，或從 `provers` 移除該 prover；
+每個 prover 的記憶體上限是 `memory_mb` 的一半，最多 1000 MB，所以加大 `memory_mb` 只在它小於 2000 時有用）。CPU 時間由執行目錄中的
+小型腳本限制，專案因此不能位於 noexec 掛載（`TOOL_ERROR`）。`timeout_s` 是每次執行 Frama-C 的
+時限，所以列出 n 個 prover 時，Frama-C 合計最多花 2 + n 倍的 `timeout_s`，每個寫出 `sizeof`、`_Alignof` 或 `offsetof` 的可編輯原始檔再多一次：
+證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質；多出的一次在重做之前核對大小常數（後兩者不執行 prover）。
+可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、
 `requires \false`、`admit`、`axiom`/`axiomatic`、`inductive`、`ghost`、在註解中使用本檔定義的巨集、註解中的前處理指令
@@ -210,7 +218,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
 `conversion` 對轉換為列舉型別的值不產生檢查（CBMC 5.95.1）。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
-`--unwinding-assertions` 在 verify 執行中永遠開啟，verify 與 vacuity 執行都帶 `--no-self-loops-to-assumptions`（vacuity 執行是 `--cover assertion`，CBMC 不允許它與 `--unwinding-assertions` 並用；通過時的 `--cover location` 執行兩者都不帶，且不影響判決）：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
+`--unwinding-assertions` 在 verify 與 vacuity 執行中永遠開啟（通過時的 `--cover location` 執行不帶，該執行不影響判決），後面緊接 `--no-self-loops-to-assumptions`：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
 規格中沒有「任意額外 CBMC 參數」欄位，避免以旗標削弱驗證。
 
 ## Harness 撰寫規範
@@ -245,7 +253,7 @@ int main(void) {
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。實作通過之後，`leanc spec strength <spec>` 會列出測試與 harness 仍放行的小改動（見 trust-model.md）。
 * `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義；通過時報告會列出沒有任何執行到達的函式與行，可協助發現。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
-* harness 與受保護標頭檔必須讓 clang 與 CBMC 讀到相同的程式：依 `__clang__`、`__GNUC__`、`__STDC_VERSION__`、`__OPTIMIZE__`、`__CPROVER__` 等巨集或 `__has_include` 選擇不同的程式碼、三字元序列、把 `__LINE__` 當作值使用且寫成跨多行的巨集呼叫、以及 harness 中的 `#line`，都會使 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，`project_text_differs`），`inductive` 關卡為 `ERROR`；只改變標註或診斷 pragma 的檢測通常可以通過（見 README.zh-Hant.md「關卡規則」表的「程式文字（CBMC）」列）。
+* harness 與受保護標頭檔必須讓 clang 與 CBMC 讀到相同的程式：依 `__clang__`、`__GNUC__`、`__STDC_VERSION__`、`__OPTIMIZE__`、`__CPROVER__` 等巨集或 `__has_include` 選擇不同的程式碼、三字元序列、把 `__LINE__` 當作值使用且寫成跨多行的巨集呼叫、以及 harness 中的 `#line`，都會使 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，`project_text_differs`），`inductive` 關卡為 `ERROR`；只改變標註或診斷 pragma 的檢測通常可以通過（見 README.zh-Hant.md「關卡規則」表的「程式文字（CBMC）」列）。含 `wp` 關卡的規格中，受保護標頭檔也必須讓 clang 與 Frama-C 讀到相同的程式（Frama-C 不定義 `__GNUC__` 與 `__clang__`），否則 `wp` 為 `TOOL_ERROR`，只改變標註的檢測也不例外；`compile.defines` 或專案檔案若提供系統標頭檔或函式庫巨集會讀取的名稱（例如 `__WCHAR_TYPE__`、`SCHAR_MAX`、`_FORTIFY_SOURCE`），`wp` 同樣為 `TOOL_ERROR`（同表「程式文字與大小常數（WP）」列）。
 
 ### inductive harness（`inductive.harness`）
 

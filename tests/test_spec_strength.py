@@ -67,7 +67,7 @@ def _use_fake_gates(monkeypatch, root: Path, judge) -> FakeTools:
 
 def _use_fake_tools(monkeypatch, root: Path, judge) -> FakeTools:
     monkeypatch.setattr(
-        strength.StrengthRun, "_object_digest", lambda self, ctx, sources, rel: sources[rel].replace("SAFE_ARRAY_OK", "0")
+        strength.StrengthRun, "_object_digest", lambda self, ctx, sources: sources[SOURCE].replace("SAFE_ARRAY_OK", "0")
     )
     monkeypatch.setattr(strength.StrengthRun, "_compiled_functions", lambda self, ctx, rel: [f"{rel}:3:safe_array_get"])
     return _use_fake_gates(monkeypatch, root, judge)
@@ -106,7 +106,7 @@ def test_a_survivor_is_listed_and_the_project_the_approval_and_the_latest_run_st
     assert "src/safe_array.c:8:13 safe_array_get() comparison: >=  ->  >  [sanitizer PASS, cbmc PASS]" in text
     assert "gates of the spec that were not asked: static_analysis\n" in text
     assert "a survivor is not always a wrong program" in text
-    assert record["functions_not_changed"] == [] and strength_command.NOT_CHANGED not in text
+    assert record["functions_not_judged"] == [] and strength_command.NOT_JUDGED not in text
 
 
 def test_a_change_the_harness_misses_is_listed_although_a_test_catches_it(project, monkeypatch, capsys):
@@ -129,7 +129,8 @@ def test_a_program_refused_before_the_judging_gates_is_not_judged(project, monke
     _use_fake_tools(monkeypatch, project, lambda text: {gate: FAIL})
     assert {m["verdict"] for m in _record(project, capsys)["mutants"]} == {"refused"}
     assert _strength(project) == 0
-    assert "0 changed program(s) judged" in capsys.readouterr().out
+    text = capsys.readouterr().out
+    assert "0 changed program(s) judged" in text and f"{strength_command.NOT_JUDGED}: {SOURCE}:3:safe_array_get\n" in text
 
 
 def test_an_expensive_gate_judges_only_what_the_cheap_gates_pass(example_copy, monkeypatch, capsys):
@@ -202,18 +203,79 @@ int counter_is_null(int value)
 """
 
 
+def _add_second_source(root: Path, text: str) -> None:
+    (root / SECOND_SOURCE).write_text(text, encoding="utf-8")
+    spec = root / "spec.yaml"
+    spec.write_text(spec.read_text(encoding="utf-8").replace(f"[{SOURCE}]", f"[{SOURCE}, {SECOND_SOURCE}]"), encoding="utf-8")
+
+
 def test_compiled_functions_that_no_change_reaches_are_named(project, needs_clang, monkeypatch, capsys):
     (project / SOURCE).write_text(UNUSUAL_FUNCTIONS, encoding="utf-8")
-    (project / SECOND_SOURCE).write_text(SAME_NAME_ELSEWHERE, encoding="utf-8")
-    spec = project / "spec.yaml"
-    spec.write_text(spec.read_text(encoding="utf-8").replace(f"[{SOURCE}]", f"[{SOURCE}, {SECOND_SOURCE}]"), encoding="utf-8")
+    _add_second_source(project, SAME_NAME_ELSEWHERE)
     _use_fake_gates(monkeypatch, project, lambda text: PASSING)
     record = _record(project, capsys, "--check-unapproved")
     changed = {(m["file"], m["function"]) for m in record["mutants"]}
     assert changed == {(SOURCE, "safe_array_get"), (SECOND_SOURCE, "is_null"), (SECOND_SOURCE, "counter_is_null")}
-    assert record["functions_not_changed"] == [f"{SOURCE}:3:same", f"{SOURCE}:4:is_null", f"{SOURCE}:8:beyond"]
+    assert record["functions_not_judged"] == [f"{SOURCE}:3:same", f"{SOURCE}:4:is_null", f"{SOURCE}:8:beyond"]
     assert _strength(project, "--check-unapproved") == 0
-    assert f"{strength_command.NOT_CHANGED}: {', '.join(record['functions_not_changed'])}\n" in capsys.readouterr().out
+    assert f"{strength_command.NOT_JUDGED}: {', '.join(record['functions_not_judged'])}\n" in capsys.readouterr().out
+
+
+INCLUDED_SOURCE = """#ifndef COUNTER
+#define COUNTER
+static inline int beyond(unsigned long idx, unsigned long len)
+{
+    return idx >= len;
+}
+#endif
+"""
+
+
+def test_a_change_of_a_file_that_a_header_includes_counts_in_every_object(project, needs_clang, monkeypatch, capsys):
+    header, source = project / HEADER, project / SOURCE
+    header.write_text(f'{header.read_text(encoding="utf-8")}#include "../{SECOND_SOURCE}"\n', encoding="utf-8")
+    source.write_text(source.read_text(encoding="utf-8").replace("idx >= len", "beyond(idx, len)"), encoding="utf-8")
+    _add_second_source(project, INCLUDED_SOURCE)
+    _use_fake_gates(monkeypatch, project, lambda text: PASSING)
+    record = _record(project, capsys, "--check-unapproved")
+    judged = [(m["file"], m["before"], m["after"]) for m in record["mutants"]]
+    assert (SECOND_SOURCE, ">=", ">") in judged and (SOURCE, "SAFE_ARRAY_OK", "0") not in judged
+    assert record["unchanged_object"] == 1 and record["functions_not_judged"] == []
+
+
+NO_CHANGE_TO_JUDGE = """#include "safe_array.h"
+struct cell { int value; };
+static struct cell pick(const int *arr, size_t idx)
+{
+    return (struct cell){arr[idx]};
+}
+#if 0
+int absent(int value)
+{
+    return value + 1;
+}
+#endif
+int (absent)(int value)
+{
+    return value;
+}
+int safe_array_get(const int *arr, size_t len, size_t idx, int *out)
+{
+    if (arr == NULL || out == NULL || idx >= len) {
+        return SAFE_ARRAY_ERR_NULL;
+    }
+    *out = absent(pick(arr, idx).value);
+    return SAFE_ARRAY_OK;
+}
+"""
+
+
+def test_a_function_of_which_every_change_is_dropped_is_named(project, needs_clang, monkeypatch, capsys):
+    (project / SOURCE).write_text(NO_CHANGE_TO_JUDGE, encoding="utf-8")
+    _use_fake_gates(monkeypatch, project, lambda text: PASSING)
+    record = _record(project, capsys, "--max-mutants", "100")
+    assert {m["function"] for m in record["mutants"]} == {"safe_array_get"} and record["not_started"] == 0
+    assert record["functions_not_judged"] == [f"{SOURCE}:13:absent", f"{SOURCE}:3:pick"]
 
 
 def test_a_failed_function_listing_stops_the_run(project, monkeypatch, capsys):
@@ -238,6 +300,7 @@ def test_the_cap_and_the_time_budget_stop_the_run_and_are_reported(project, monk
     assert capped["not_started"] == capped["generated"] - 3 - capped["unchanged_object"]
     late = _record(project, capsys, "--time-budget", "0.000001")
     assert late["mutants"] == [] and late["stopped_by"] == "time-budget" and late["not_started"] == late["generated"]
+    assert late["functions_not_judged"] == [f"{SOURCE}:3:safe_array_get"]
 
 
 @pytest.mark.parametrize("outcome", [FAIL, Outcome.TIMEOUT, Outcome.SKIPPED])

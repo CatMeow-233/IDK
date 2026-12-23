@@ -4,16 +4,16 @@
 |---|---|---|---|
 | `VERIFIED_BOUNDED` | 0 | 在**已批准的 harness、其輸入限制、unwind 界限與所啟用的檢查類別**下，CBMC 找不到違反；所有迴圈已完全展開（unwinding assertions 通過）；所有 `LEANC_REACH` 探針可達（非 vacuous）；其他必要關卡也通過 | 所有必要關卡 PASS，包含 `cbmc`，且不含 `wp` 與 `inductive`（`wp` 也 PASS 時為 `PROVED`，`inductive` 也 PASS 時為 `VERIFIED_INDUCTIVE`） |
 | `VERIFIED_INDUCTIVE` | 0 | **只由 opt-in 的 `inductive` 關卡產生**：`VERIFIED_BOUNDED` 的所有條件都成立，而且 CBMC 以 DFCC 迴圈契約（`goto-instrument --dfcc main --apply-loop-contracts`）證明：受保護的 inductive harness 中照原樣撰寫的 `main()` 的每一次執行（每條路徑最多呼叫一次 claimed 函式，即 `inductive.functions` 中的函式），都滿足在該路徑上執行到的 harness 斷言，且只檢查強制檢查類別（`MANDATORY_CHECKS`）；契約檔中每個帶契約的迴圈都以歸納法證明（invariant 在進入時成立並被一步保持、只寫入 assigns 列出的物件、decreases 每步嚴格遞減）；vacuity 執行到達所有探針。非 const 的 static 物件從任意值開始，記憶體配置總是成功。範圍見下方「`VERIFIED_INDUCTIVE` 的範圍」；**永遠不會被提升為 `PROVED`** | 所有必要關卡 PASS，包含 `cbmc` 與 `inductive`，且不含 `wp` |
-| `PROVED` | 0 | **只由 V2 的 `wp` 關卡產生**：Frama-C/WP 證明了已批准（寫在受保護標頭中）的 ACSL 契約的所有證明義務與所有執行期錯誤守衛（`-wp-rte`），smoke test 沒有發現矛盾的前置條件或死碼，WP 套用了每一項有語意影響的 `compile.flags` 以及建置的 `char` 有號性，Frama-C 前處理進入的快照檔案與 `clang -E` 依序相同（Frama-C 先搜尋 `sources.include_dirs`；不同或缺少前處理文字時 `wp` 為 `TOOL_ERROR`），且其他必要關卡全部通過。對所有滿足前置條件的輸入成立（不受 unwind 界限限制），但只相對於該契約、WP 的 Typed 記憶體模型、x86_64 機器模型、Frama-C libc 規格與所列 prover；除非規格要求 termination，否則是部分正確性。CBMC（包括 `inductive` 關卡）與 Lean 都不會產生此狀態 | 必要的 `wp` 關卡 PASS 且其他必要關卡 PASS |
+| `PROVED` | 0 | **只由 V2 的 `wp` 關卡產生**：Frama-C/WP 證明了已批准（寫在受保護標頭中）的 ACSL 契約的所有證明義務與所有執行期錯誤守衛（`-wp-rte`），smoke test 沒有發現矛盾的前置條件或死碼（2 秒時限的一次，加上每個 prover 各有 4 秒 CPU 時間的一次），WP 套用了每一項有語意影響的 `compile.flags` 以及建置的 `char` 有號性，Frama-C 前處理進入的快照檔案與 `clang -E` 依序相同（Frama-C 先搜尋 `sources.include_dirs`；不同或缺少前處理文字時 `wp` 為 `TOOL_ERROR`），所證明的專案文字以及其中的 `sizeof`、`_Alignof`、`offsetof` 與 clang 編譯的相同（不同時為 `TOOL_ERROR`；函式庫巨集的值與函式庫型別的寬度、有無號以 Frama-C 的標頭檔為準，不比較），且其他必要關卡全部通過。對所有滿足前置條件的輸入成立（不受 unwind 界限限制），但只相對於該契約、WP 的 Typed 記憶體模型、x86_64 機器模型、Frama-C libc 規格、受保護標頭中的公理、匯入的 Why3 模組、admit 子句、內嵌組合語言列出的輸出與沒有函式本體的函式的契約（逐條列在 `assumptions`，連同 Frama-C 的警告）與所列 prover；除非規格要求 termination，否則是部分正確性。CBMC（包括 `inductive` 關卡）與 Lean 都不會產生此狀態 | 必要的 `wp` 關卡 PASS 且其他必要關卡 PASS |
 | `COMPILE_ERROR` | 10 | 原始碼無法編譯，或無法與可信測試 driver 連結 | compile 關卡失敗；sanitizer 建置失敗；Lean 向量 driver 建置失敗 |
 | `STATIC_ANALYSIS_WARNING` | 11 | Clang Static Analyzer 回報問題且政策為 `block`；或強制的原始碼完整性關卡（`leanc-integrity`）發現驗證敵對構造 | static_analysis / integrity 關卡 FAIL |
 | `RUNTIME_TEST_FAILED` | 12 | 可信測試在 ASan/UBSan/LSan 下失敗（sanitizer 報告或結果與預期不符） | sanitizer 關卡 FAIL；lean 關卡 FAIL（向量 driver 的執行失敗：C 實作與 Lean 模型不符、sanitizer 報告、結束碼非 0 或輸出超過上限） |
 | `COUNTEREXAMPLE_FOUND` | 13 | CBMC 找到具體反例（真實的執行路徑，即使 unwind 不足也成立）；或 `wp` 關卡中有 prover 把某個證明義務判為 INVALID（不是 CBMC 軌跡，也不一定是具體的執行路徑：該義務可能依賴可編輯的 loop invariant 或 helper 契約） | cbmc 關卡 FAIL；wp 關卡 FAIL（`inductive` 關卡從不 FAIL，它的失敗都是 kind `unproved`，不是反例） |
-| `UNKNOWN` | 20 | 無法下結論：unwind 不足、harness vacuous / 無探針 / vacuity 檢查停用、必要關卡被略過（例如沒有沙箱）、沒有形式化關卡（例如 C++ 規格）、WP 目標或 Lean 定理尚未證明、WP 的所有目標都已證明但有 `compile.flags` 項目或建置目標的 `char` 有號性未被 Frama-C 套用（Frama-C 模型下的判決保留在 `wp` 階段的 `details.frama_c_model_verdict`）、`inductive` 關卡 INCONCLUSIVE（迴圈沒有契約、契約被拒絕、歸納步驟或性質未證明、疑似不終止、探針不可達、函式未宣告） | 任一必要關卡 INCONCLUSIVE / SKIPPED；或成功被撤回（見下方「執行期間工作區被修改」） |
-| `TIMEOUT` | 21 | 工具超時（CBMC 求解、測試執行、`inductive` 關卡的任一工具步驟…；逾時永遠不是部分通過） | 任一必要關卡 TIMEOUT |
-| `TOOL_ERROR` | 30 | 工具缺失、崩潰、輸出無法解析、記憶體耗盡、後端內部錯誤；`inductive` 關卡 ERROR（`cbmc`、`goto-cc`、`goto-instrument` 不是經過測試的 5.95.1、違反 harness 規則或可信符號規則、CBMC 無法判定的性質）；也包括 provider 失敗：已建立的 provider 在生成時出錯或生成的程式碼被拒絕（`generate`、`run`），`run` 無法為生成建立 provider，或需要修復時無法建立 provider（`repair`、`run`；驗證判定保留在 `initial_status` / `verification.status`，原因在 `messages`） | 任一必要關卡 ERROR；或上述 provider / 生成失敗 |
+| `UNKNOWN` | 20 | 無法下結論：unwind 不足、harness vacuous / 無探針 / vacuity 檢查停用、必要關卡被略過（例如沒有沙箱）、沒有形式化關卡（例如 C++ 規格）、WP 目標或 Lean 定理尚未證明、WP 的 smoke test 失敗（矛盾的契約、死碼，包括控制流永遠到不了的敘述）、WP 的所有目標都已證明但有 `compile.flags` 項目或建置目標的 `char` 有號性未被 Frama-C 套用（Frama-C 模型下的判決保留在 `wp` 階段的 `details.frama_c_model_verdict`）、`inductive` 關卡 INCONCLUSIVE（迴圈沒有契約、契約被拒絕、歸納步驟或性質未證明、疑似不終止、探針不可達、函式未宣告） | 任一必要關卡 INCONCLUSIVE / SKIPPED；或成功被撤回（見下方「執行期間工作區被修改」） |
+| `TIMEOUT` | 21 | 工具超時（CBMC 求解、測試執行、`inductive` 關卡的任一工具步驟、WP 的 Frama-C 執行…；逾時永遠不是部分通過） | 任一必要關卡 TIMEOUT |
+| `TOOL_ERROR` | 30 | 工具缺失、崩潰、輸出無法解析、記憶體耗盡、後端內部錯誤；`wp` 的 smoke test 中 prover 失敗；`inductive` 關卡 ERROR（`cbmc`、`goto-cc`、`goto-instrument` 不是經過測試的 5.95.1、違反 harness 規則或可信符號規則、CBMC 無法判定的性質）；也包括 provider 失敗：已建立的 provider 在生成時出錯或生成的程式碼被拒絕（`generate`、`run`），`run` 無法為生成建立 provider，或需要修復時無法建立 provider（`repair`、`run`；驗證判定保留在 `initial_status` / `verification.status`，原因在 `messages`） | 任一必要關卡 ERROR；或上述 provider / 生成失敗 |
 | `SPEC_UNAPPROVED` | 40 | 沒有可信任的規格：未批准、規格/harness/測試/標頭被改、簽章無效。**報告中的任何結果都不是驗證結果** | spec 關卡 |
-| `REPAIR_EXHAUSTED` | 50 | 修復達到最大回合數仍未得到成功狀態；工作區未修改，最佳候選碼保存在 `best-candidate/` | repair / run |
+| `REPAIR_EXHAUSTED` | 50 | 修復達到最大回合數，或批准在修復期間失效而提前停止，仍未得到成功狀態；工作區未修改，最佳候選碼保存在 `best-candidate/` | repair / run |
 
 ## 彙總優先順序（最差在前）
 
@@ -36,8 +36,9 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 驗證時不存在的檔案必須仍不存在（符號連結視同不存在，與建立快照時相同）；有任何不同時，該次執行的狀態是 `UNKNOWN`（exit 20），`changed_during_run` 與 `messages` 列出檔案。`verify/verification.json` 與
 `verification.status`、`verification.exit_code`、`verification.reasons`、`verification.reason_codes` 仍是**快照**的判定，`verification.success` 為 `false`。失敗狀態不變。
 
-修復以初次驗證讀到的位元組為準：可編輯檔在修復開始前已改變時不執行任何回合（狀態仍是初次驗證的失敗狀態）；在修復期間改變時不寫回任何檔案，
-修復後的原始碼留在 `verified-candidate/`。只有 `--no-write` 而未寫回的候選不做這項比較：它的成功只說明該候選，訊息也註明工作區未經驗證。
+生成（`generate`、`run`）在寫入之前比較要生成的檔案與第一次詢問模型之前的位元組：有任何不同時不寫任何檔案，以 `TOOL_ERROR` 結束，您的修改保留。
+修復以初次驗證讀到的位元組為準：規格所列的檔案在修復開始前已改變時不執行任何回合（狀態仍是初次驗證的失敗狀態）；可編輯檔在修復期間改變時不寫回任何檔案，
+修復後的原始碼留在 `verified-candidate/`；受保護檔在修復期間改變時批准失效，該回合之後不再執行其他回合。只有 `--no-write` 而未寫回的候選不做這項比較：它的成功只說明該候選，訊息也註明工作區未經驗證。
 
 未偵測的缺口：最後一次比較之後的修改，包括寫回時比較與取代檔案之間的修改。要發佈的檔案應自行與 `verify --json` 的
 `verification.source_hashes` 比對。之後執行的 `leanc report` 會再比較一次：檔案不同的成功執行顯示 STALE，
@@ -54,8 +55,9 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   「最後的迭代沒有改變任何東西」，提示先檢查迴圈是否有進展。這只是提示，不是不終止的證明；狀態與可否修復都不變。
 * **vacuous harness**：assume 互相矛盾或程式在呼叫後無法到達（`exit`、無窮迴圈、`abort`），
   所有 assert 都「成立」但沒有意義。Lean C 以 `-DLEANC_VACUITY_CHECK` 重跑，`LEANC_REACH` 探針
-  變成 `__CPROVER_assert(0, ...)`，並以一次 `cbmc --cover assertion` 求出每個探針是否有執行會到達；沒有 = 不可達 = vacuous。
-  求解器中途放棄（例如記憶體不足）而仍有探針未到達時為 `TOOL_ERROR`。
+  變成 `__CPROVER_assert(0, ...)`，必須失敗（= 可達）；成立 = 不可達 = vacuous。
+  這次執行只判定探針（`cbmc --show-properties` 列出、`--property` 選取），其他斷言不再證明一次；清單無法讀取，
+  或某個選取的探針沒有結果或無法判定（例如記憶體不足）時為 `TOOL_ERROR`。
   每個可編輯原始檔與 harness 在有無 `-DLEANC_VACUITY_CHECK` 時的前處理結果，除探針展開外必須相同，
   否則為 `TOOL_ERROR`（vacuity 執行看到的會是另一個程式）。前處理在任何 CBMC 執行之前各做一次
   （`SOURCE_DATE_EPOCH` 為執行開始時讀取的一次時鐘值），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
@@ -120,8 +122,10 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 報告以 `assumptions`（前兩項）與 `limitations`（後兩項）說明以下各點；它們不影響判定：
 
-* **harness 的假設**：從 verify 執行讀取的前處理文字列出每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界；
-  `verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
+* **程式中的假設**：從 `cbmc --preprocess` 輸出的文字（插入 enum 型別轉換之前）列出 harness 單元的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界。
+  可編輯原始檔前處理後含有的假設（來自受保護標頭檔的巨集或 inline 函式，或 `compile.defines`）另列一條（`details.editable_assumptions`）；
+  其中只有 CBMC 讀得到的（例如 `#ifdef __CPROVER__` 之下的巨集）是兩個工具的專案文字不同，`cbmc` 關卡因此為 INCONCLUSIVE；
+  無法分類的位置（包括以 asm label 或 alias 屬性取得這個名稱的函式）使該條寫成「not listed」。`verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
 * **可編輯程式碼的靜態狀態**：可編輯原始檔定義非 const、靜態儲存期的物件時（`details.static_state`），逐一列出名稱與位置。這些物件在呼叫之間保留值，
   而結果只涵蓋 harness 所做的呼叫順序，從它們的初始值開始。
 * **未對齊的存取（未偵測）**：`cbmc` 與 `inductive` 關卡沒有對齊檢查。經由沒有對齊其型別的指標存取（`*(const int *)(buf + 1)`）是未定義行為，
@@ -177,7 +181,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 `{code, stage, location, detail}`。有具體代碼的 INCONCLUSIVE 關卡只列具體代碼；其他結果先列通用代碼：FAIL → `gate_failed`、
 SKIPPED → `gate_skipped`、TIMEOUT → `gate_timeout`、ERROR → `tool_error`、沒有具體代碼的 INCONCLUSIVE → `gate_inconclusive`。
 具體代碼：`unwind_insufficient`、`vacuous_harness`、`vacuity_unchecked`、`unmodelled_callee`、`undeclared_function`、`harness_condition_assigns`（`inductive` 關卡為 `ERROR` 時也列出）、
-`project_text_differs`（clang 與 CBMC 讀到的專案文字不同）、`property_unproved`、`frama_c_model_only_proof`（WP 在 Frama-C 模型下全部證明，但有未套用的 `compile.flags` 項目），以及只由
+`project_text_differs`（clang 與 CBMC 或 Frama-C 讀到的專案文字不同；`wp` 關卡為 `ERROR`，另有 `tool_error`）、`property_unproved`、`frama_c_model_only_proof`（WP 在 Frama-C 模型下全部證明，但有未套用的 `compile.flags` 項目），以及只由
 `inductive` 關卡產生的 `inductive_step_failed`、`suspected_non_termination`、`contract_rejected`、`loop_without_contract`；
 `no_formal_gate` 表示 `UNKNOWN` 的規格既沒有 `cbmc` 關卡也沒有必要的 `wp` 關卡。`inductive` 關卡自己在 `details.reason_codes`
 提供代碼，其他關卡的代碼由既有的階段資料導出。

@@ -78,7 +78,7 @@ from leanc.foundation.models import ToolInvocation
 from leanc.foundation.reasons import Reason
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
-from leanc.rules.harness_assumptions import assumption_texts
+from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.preprocessor import defined_macro_names
@@ -108,6 +108,7 @@ class InductiveBuild:
     claimed_calls: tuple[CallSite, ...] = ()
     entries: tuple[FunctionEntry, ...] = ()
     harness_assumptions: tuple[str, ...] = ()
+    editable_assumptions: dict[str, list[str]] = field(default_factory=dict)
     harness_unit: str = ""
     returns: Mapping[str, ReturnKind] = field(default_factory=dict)
     function_probes: tuple[str, ...] = ()
@@ -265,6 +266,7 @@ class _Builder:
         self.result.claimed_calls = self.layouts[BuildMode.VERIFY].calls
         self.result.reach_sites = reach_sites(self.harness[BuildMode.VACUITY].text)
         self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY].assumes)
+        self.result.editable_assumptions = listed_assumptions(unit.pp for unit in self.editable)
         return None
 
     def lay_out_harness(self, mode: BuildMode, text: str) -> BuildProblem | None:

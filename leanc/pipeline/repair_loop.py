@@ -36,7 +36,7 @@ from leanc.repair.patch import (
 from leanc.repair.policy import check_candidate
 from leanc.specs.loader import spec_to_yaml
 from leanc.specs.model import Spec
-from leanc.toolchain.context import VerifyOptions
+from leanc.toolchain.context import VerifyOptions, snapshot_files
 
 log = logging.getLogger("leanc.repair")
 
@@ -44,6 +44,7 @@ STALLED_LOOP_NOTE = (
     "; the CBMC trace holds a loop whose last iterations changed nothing: check in the code whether it makes progress "
     "before raising the bound"
 )
+APPROVAL_LOST_NOTE = "; stopped early: the approval of the spec no longer holds, so no further candidate can be verified"
 CRLF = "\r\n"
 LF = "\n"
 
@@ -208,7 +209,7 @@ class _RepairSession:
     def run(self, max_rounds: int) -> None:
         for number in range(1, max_rounds + 1):
             verified = self._round(number)
-            if verified is not None and goal_reached(verified):
+            if verified is not None and (goal_reached(verified) or verified.status is Status.SPEC_UNAPPROVED):
                 break
 
     def _request(self, number: int) -> RepairRequest:
@@ -332,11 +333,17 @@ class _RepairSession:
         if goal_reached(self.best_vr):
             return self._goal_outcome(ws, write_back)
         _save_sources(self.run_dir / "best-candidate", self.best_sources)
+        approval_lost = bool(self.rounds) and self.rounds[-1].status_after is Status.SPEC_UNAPPROVED
+        changed = changed_files(ws, self.initial, snapshot_files(self.spec)) if approval_lost else []
         message = (
             f"no verified candidate after {len(self.rounds)} round(s); best status {self.best_vr.status.value}; "
             f"workspace left unchanged{blocked_rounds_note(self.rounds)}"
+            + (APPROVAL_LOST_NOTE if approval_lost else "")
+            + (f"; changed while the run was working: {', '.join(changed)}" if changed else "")
         )
-        return RepairOutcome(status=Status.REPAIR_EXHAUSTED, final=self.best_vr, rounds=self.rounds, message=message)
+        return RepairOutcome(
+            status=Status.REPAIR_EXHAUSTED, final=self.best_vr, rounds=self.rounds, changed_during_run=changed, message=message
+        )
 
     def _write_back_refused(self, changed: list[str], verified_dir: Path) -> RepairOutcome:
         return RepairOutcome(
@@ -388,7 +395,7 @@ def repair_loop(
     unrepairable = _unrepairable_outcome(initial, max_rounds)
     if unrepairable is not None:
         return unrepairable
-    changed = changed_files(ws, initial, spec.editable_paths())
+    changed = changed_files(ws, initial, snapshot_files(spec))
     if changed:
         message = f"repair not started: {', '.join(changed)} changed after the initial verification read it; run again"
         return RepairOutcome(status=initial.status, final=initial, changed_during_run=changed, message=message)

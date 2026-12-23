@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
 
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.compile_flags import platform_architecture
@@ -27,12 +26,7 @@ from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import shadowed_definition_problem, shared_definition_problem, unit_symbol_tables
 from leanc.backends.cbmc.implicit_int import check_implicit_int
-from leanc.backends.cbmc.program_inputs import (
-    approved_harness_problem,
-    cprover_declaration_problem,
-    declared_symbols,
-    prepare_inputs,
-)
+from leanc.backends.cbmc.program_inputs import approved_harness_problem, cprover_declaration_problem, prepare_inputs
 from leanc.backends.cbmc.properties import (
     PropertyTally,
     count_listed_harness_assertions,
@@ -139,7 +133,7 @@ def _undetermined_coverage(run: CbmcRun, problem: ToolProblem | None, coverage: 
 
 def _record_unreached_code(gate: CbmcGate, verify_run: CbmcRun) -> None:
     editable = list(gate.ctx.spec.sources.editable)
-    run, problem = gate.execute_checked("coverage", _coverage_limits(gate, verify_run))
+    run, problem = gate.execute_checked("coverage", limits=_coverage_limits(gate, verify_run))
     goals = run.output.goals or []
     coverage = coverage_by_file(goals, editable)
     undetermined = _undetermined_coverage(run, problem, coverage)
@@ -186,7 +180,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if isinstance(inputs, ToolProblem):
         return gate.stopped(inputs)
     gate.use_inputs(inputs)
-    gate.read_texts([Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed])
+    gate.read_texts(inputs)
     words = check_front_end_words(ctx, inputs)
     gate.details["front_end_words"] = words.listed()
     gate.gap_reasons.extend(words.gap_reasons())
@@ -194,11 +188,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)
-    symbols = declared_symbols(ctx, gate.limits, inputs, gate.invocations)
-    declared = symbols if isinstance(symbols, ToolProblem) else cprover_declaration_problem(symbols)
+    declared = cprover_declaration_problem(ctx, gate.limits, inputs, gate.invocations)
     if declared is not None:
         return gate.stopped(declared)
-    gate.details["static_state"] = editable_static_objects(symbols, ctx.spec.sources.editable)
     layouts = check_record_layouts(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(layouts, ToolProblem):
         gate.hold_problem(LAYOUT_AGREEMENT, layouts)
@@ -216,6 +208,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     shadowed = shadowed_definition_problem(ctx, *tables)
     if shadowed is not None:
         return gate.stopped(shadowed)
+    gate.details["static_state"] = editable_static_objects((unit.symbols for unit in tables[1]), ctx.spec.sources.editable)
     differing = shared_definition_problem(ctx, *tables)
     if differing is not None:
         gate.hold_problem(SHARED_MEANING, differing)

@@ -8,8 +8,8 @@ from leanc.foundation.runner import DEFAULT_PATH
 from leanc.toolchain.framac import FramaC
 
 ALWAYS_MOUNTED_DIR = "/usr"
-REPLAYING_OR_INTERACTIVE_PROVERS = frozenset(
-    {"none", "script", "tip", "coq", "isabelle", "proofgeneral", "why3ide", "native", "native:alt-ergo"}
+NAMES_THAT_START_NO_AUTOMATIC_PROVER = frozenset(
+    {"none", "qed", "script", "tip", "coq", "isabelle", "proofgeneral", "why3ide", "native", "native:alt-ergo"}
 )
 
 _WHY3_SECTION_START_RE = re.compile(r"(?m)^\[")
@@ -19,7 +19,7 @@ _WHY3_PROVER_FIELD_RE = re.compile(r'(?m)^(name|version|path|alternative)\s*=\s*
 
 def is_automatic_prover(prover: str) -> bool:
     family = prover.split(":", 1)[0].lower()
-    return family not in REPLAYING_OR_INTERACTIVE_PROVERS and prover.lower() not in REPLAYING_OR_INTERACTIVE_PROVERS
+    return family not in NAMES_THAT_START_NO_AUTOMATIC_PROVER and prover.lower() not in NAMES_THAT_START_NO_AUTOMATIC_PROVER
 
 
 def tool_path(fc: FramaC) -> str:
@@ -33,6 +33,10 @@ def prover_executable(fc: FramaC, prover: str) -> str | None:
 def framac_share_dir(fc: FramaC) -> str:
     nested = os.path.join(fc.prefix, "share", "frama-c", "share")
     return nested if os.path.lexists(nested) else os.path.join(fc.prefix, "share", "frama-c")
+
+
+def framac_libc_dir(fc: FramaC) -> str:
+    return os.path.join(framac_share_dir(fc), "libc")
 
 
 def _is_mounted_by_default(directory: str) -> bool:

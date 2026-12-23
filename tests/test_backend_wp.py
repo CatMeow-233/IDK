@@ -10,48 +10,37 @@ import yaml
 
 from leanc.backends.counterexample import fingerprint
 from leanc.backends.wp import build_wp_argv, goal_kind, parse_console, run_wp
-from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp.argv import SMOKE_TEST_TIMEOUT_FLAG, SMOKE_TEST_TIMEOUT_S
 from leanc.backends.wp.assumptions import compile_statements
-from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
 from leanc.backends.wp.compile_flags import classify_wp_compile_flags
-from leanc.foundation.runner import ProcResult
+from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.source import source_violations
 from leanc.specs.loader import load_spec
-from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
 from leanc.toolchain.framac import (
     INSTALL_HINT,
     FramaC,
     find_framac,
 )
+from wp_support import (
+    ADD_C,
+    ADD_H,
+    GOOD_CONTRACT,
+    PASS_CONSOLE,
+    PASSING,
+    X86_64_TARGET,
+    fake_framac,
+    make_project,
+)
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
-X86_64_TARGET = BuildTarget("x86_64-pc-linux-gnu", "x86_64")
 FRAMA_C_DEFAULT_SMOKE_LIMIT = "2"
 FRAMA_C_SMOKE_LIMIT_HELP = re.compile(
     rf"^{re.escape(SMOKE_TEST_TIMEOUT_FLAG)} <n>\s.*\(default: (\d+)\)", re.MULTILINE
 )
-PROVER_LIMITS_THAT_LEAVE_THE_SMOKE_LIMIT_ALONE = (1, 10, 600)
 FRAMA_C_HELP_TIMEOUT_S = 60
-SLOW_MACHINE_TIMEOUT_SCALE = 4.0
 
-
-ADD_H = """\
-#ifndef ADD_H
-#define ADD_H
-{contract}
-int add(int a, int b);
-#endif
-"""
-
-GOOD_CONTRACT = """\
-/*@ requires -1000 <= a <= 1000 && -1000 <= b <= 1000;
-    assigns \\nothing;
-    ensures \\result == a + b; */"""
-
-ADD_C = '#include "add.h"\n\nint add(int a, int b)\n{\n    return a + b;\n}\n'
 
 SUM_H = """\
 #ifndef SUM_H
@@ -92,35 +81,6 @@ SUM_INV = SUM_NOINV.replace(
 )
 
 
-def make_project(
-    tmp_path: Path,
-    *,
-    header: str,
-    src: str,
-    function: str = "add",
-    header_name: str = "add.h",
-    wp: dict | None = None,
-    name: str = "proj",
-) -> BackendContext:
-    root = tmp_path / name
-    (root / "include").mkdir(parents=True, exist_ok=True)
-    (root / "src").mkdir(parents=True, exist_ok=True)
-    (root / "include" / header_name).write_text(header)
-    (root / "src" / "impl.c").write_text(src)
-    data = {
-        "spec_id": "wp-unit",
-        "version": 1,
-        "title": "wp unit test",
-        "requirement": "test",
-        "target": {"function": function, "signature": f"int {function}(...)", "returns": {"type": "int"}},
-        "sources": {"editable": ["src/impl.c"], "headers": [f"include/{header_name}"], "include_dirs": ["include"]},
-        "wp": {"provers": ["alt-ergo"], "prover_timeout_s": 2, "timeout_s": 120, **(wp or {})},
-        "gates": ["compile", "wp"],
-    }
-    spec = Spec.model_validate(data)
-    return make_context(spec, root, root / ".leanc" / "runs" / "r1")
-
-
 def _kinds(res) -> set[str]:
     return {f.kind for f in res.failures}
 
@@ -146,10 +106,12 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     text = " ".join(d["assumptions"])
     assert f"within {FRAMA_C_DEFAULT_SMOKE_LIMIT} s per prover per smoke test" in text
     assert "prover_timeout_s does not apply" in text
+    assert f"repeated every smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU time" in text
     assert "ALL inputs" in text and "partial correctness" in text and "Typed memory model" in text
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
     assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}
-    assert [i.argv[-1] for i in res.invocations if i.tool == "clang"] == ["-dumpmachine", "src/impl.c"]
+    clang_reads = [Path(i.argv[-1]).name for i in res.invocations if i.tool == "clang"]
+    assert clang_reads == ["-dumpmachine", "impl.c", "impl.c", "impl.c", "annotations.c"]
 
 
 def test_missing_loop_invariant_is_inconclusive_with_unproved_goals(tmp_path, needs_framac):
@@ -161,7 +123,7 @@ def test_missing_loop_invariant_is_inconclusive_with_unproved_goals(tmp_path, ne
     assert unproved and all(f.tool == "frama-c-wp" and f.property_id and f.location for f in unproved)
     assert any("post-condition" in f.description for f in unproved)
     assert all("not proved" in f.description and f.explanation for f in unproved)
-    assert {d.rule_id for d in res.diagnostics} == {"unproved"}
+    assert {d.rule_id for d in res.diagnostics} == {"missing-clause", "unproved"}
     for f in unproved:
         assert str(f.location.line) not in f.description.split("`")[0]
         assert fingerprint(f).startswith("frama-c-wp:unproved:")
@@ -323,63 +285,6 @@ def test_no_stale_cache_results_across_runs(tmp_path, needs_framac, monkeypatch)
     assert not shared.exists()
 
 
-KEPT_UNIT_NAME = "impl.c0001.i"
-KEPT_PASS_SUFFIX = "0002.pp"
-HEADER_INCLUDE_FILE = "-header-include-file"
-ENTERED_NAME_RE = re.compile(r'^# \d+ "([^"]*)" 1', re.MULTILINE)
-
-
-class _FakeRun:
-    def __init__(self, goals, console, *, exit_code=0, timed_out=False, truncated=False, kept=True, clang_text=None):
-        self.goals, self.console, self.kept, self.clang_text = goals, console, kept, clang_text
-        self.exit_code, self.timed_out, self.truncated = exit_code, timed_out, truncated
-
-    def __call__(self, ctx_self, argv, **kw):
-        if argv[-1] == DUMP_MACHINE_FLAG:
-            return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=0, signal=None, timed_out=False,
-                              output_truncated=False, duration_s=0.0, stdout=X86_64_TARGET.triple + "\n", stderr="")
-        if "-E" in argv:
-            text = self.clang_text or f'# 1 "{argv[-1]}"\n'
-            entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
-            Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
-            return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=0, signal=None, timed_out=False,
-                              output_truncated=False, duration_s=0.0, stdout=text, stderr="")
-        if "-wp-report-json" in argv and self.kept:
-            Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME).write_text(f'# 0 "{argv[-1]}"\n')
-            Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME + KEPT_PASS_SUFFIX).write_text(f'# 0 "{argv[-1]}"\n')
-        if "-wp-report-json" in argv and self.goals is not None:
-            Path(argv[argv.index("-wp-report-json") + 1]).write_text(json.dumps(self.goals))
-        return ProcResult(argv=list(argv), cwd=str(kw.get("cwd")), exit_code=self.exit_code, signal=None,
-                          timed_out=self.timed_out, output_truncated=self.truncated, duration_s=0.1,
-                          stdout=self.console, stderr="")
-
-
-def _goal(name, *, passed=True, verdict="valid", smoke=False, **kw):
-    return {"goal": f"typed_add_{name}", "property": f"add_{name}", "file": "src/impl.c", "line": 3,
-            "function": "add", "smoke": smoke, "passed": passed, "verdict": verdict, "provers": [], **kw}
-
-
-PASSING = [_goal("ensures"), _goal("assigns"), _goal("assert_rte_signed_overflow"),
-           _goal("wp_smoke_default_requires", smoke=True, verdict="timeout")]
-PASS_CONSOLE = "[wp] 4 goals scheduled\n[wp] Proved goals:    6 / 6\n  Terminating:     1\n  Unreachable:     1\n" \
-               "  Qed:             3\n  Smoke Tests:     1 / 1\n"
-
-
-@pytest.fixture
-def fake_framac(tmp_path, monkeypatch):
-    fc = FramaC(frama_c="/fake/bin/frama-c", real="/fake/bin/frama-c", bin_dir="/fake/bin", prefix="/fake",
-                       why3=None)
-    monkeypatch.setattr(wp_gate, "find_framac", lambda: fc)
-    monkeypatch.setattr(wp_gate, "tool_version", lambda path, flag="--version": "33.0 (Arsenic)")
-
-    def install(goals, console, **kw):
-        fake = _FakeRun(goals, console, **kw)
-        monkeypatch.setattr(BackendContext, "run", lambda self, argv, **kwargs: fake(self, argv, **kwargs))
-        return make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C)
-
-    return install
-
-
 def test_fake_consistent_output_passes(fake_framac):
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE))
     assert res.outcome is Outcome.PASS, res.summary
@@ -447,10 +352,9 @@ def test_fake_missing_specification_is_inconclusive(fake_framac):
     assert res.outcome is Outcome.INCONCLUSIVE and "ext" in res.summary
 
 
-def test_non_automatic_prover_is_rejected(tmp_path, fake_framac):
-    ctx = fake_framac(PASSING, PASS_CONSOLE)
-    ctx.spec.wp.provers = ["script"]
-    res = run_wp(ctx)
+@pytest.mark.parametrize("provers", [("script",), ("qed",), ("alt-ergo", "Qed"), ("qed:1",)])
+def test_a_name_that_starts_no_automatic_prover_is_rejected(fake_framac, provers):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, provers=provers))
     assert res.outcome is Outcome.ERROR and "not an automatic prover" in res.summary
 
 
@@ -492,25 +396,7 @@ def test_goal_kinds():
 
 def _wp_argv_without_frama_c(ctx: BackendContext, tmp_path: Path) -> list[str]:
     fc = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
-    return build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)
-
-
-@pytest.mark.parametrize("prover_timeout_s", PROVER_LIMITS_THAT_LEAVE_THE_SMOKE_LIMIT_ALONE)
-def test_a_smoke_test_gets_the_fixed_limit_whatever_the_prover_limit(tmp_path, prover_timeout_s):
-    contract = ADD_H.format(contract=GOOD_CONTRACT)
-    ctx = make_project(tmp_path, header=contract, src=ADD_C, wp={"prover_timeout_s": prover_timeout_s})
-    argv = _wp_argv_without_frama_c(ctx, tmp_path)
-    assert argv[argv.index("-wp-timeout") + 1] == str(prover_timeout_s)
-    assert argv.count(SMOKE_TEST_TIMEOUT_FLAG) == 1
-    assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == str(SMOKE_TEST_TIMEOUT_S) == FRAMA_C_DEFAULT_SMOKE_LIMIT
-
-
-def test_the_timeout_scale_stretches_the_prover_limit_and_not_the_smoke_limit(tmp_path):
-    ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C, wp={"prover_timeout_s": 2})
-    ctx.options.timeout_scale = SLOW_MACHINE_TIMEOUT_SCALE
-    argv = _wp_argv_without_frama_c(ctx, tmp_path)
-    assert argv[argv.index("-wp-timeout") + 1] == "8"
-    assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == FRAMA_C_DEFAULT_SMOKE_LIMIT
+    return build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf")
 
 
 def test_the_fixed_smoke_limit_is_the_default_of_the_installed_frama_c(needs_framac):

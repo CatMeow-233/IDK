@@ -20,6 +20,8 @@ GOOD = (Path(__file__).resolve().parent.parent / "examples" / "safe_array_get" /
 STOPS_THE_PROCESS = GOOD.replace("return SAFE_ARRAY_ERR_NULL;", "abort();", 1)
 ASSUMES = GOOD.replace("return SAFE_ARRAY_ERR_NULL;", "__builtin_unreachable();", 1)
 MALFORMED = MalformedAnswerError("generate: malformed model answer: no JSON object")
+NOT_UTF8 = b"/* \xff */\n"
+USER_TEXT = b"/* my text */\n"
 OFFLINE = ProviderError("LLM request failed after 4 attempt(s): connection error")
 
 
@@ -60,7 +62,7 @@ def test_a_refused_answer_is_sent_back_with_its_violations_and_the_next_one_is_c
     record = _generate(project, provider, tmp_path)
     root, spec = project
     assert (root / SOURCE).read_text() == GOOD and set(record.files) == {SOURCE}
-    assert "answer 3 was accepted" in record.note
+    assert "answer 3 was accepted; the earlier ones were refused or unreadable" in record.note
     first, second, third = provider.requests
     assert (first.refusal, first.refused_files) == ("", {}) and first.code_rules == code_rules(spec, generation=True)
     assert "generated code rejected by policy" in second.refusal and "TERMINATION" in second.refusal
@@ -77,7 +79,7 @@ def test_a_refused_answer_is_sent_back_with_its_violations_and_the_next_one_is_c
 
 def test_a_repeated_answer_ends_the_generation(project, tmp_path):
     provider = ScriptedGenerator(_source(STOPS_THE_PROCESS), _source(STOPS_THE_PROCESS), _source(GOOD))
-    with pytest.raises(GenerationRejected, match="generated code rejected by policy") as refused:
+    with pytest.raises(GenerationRejected, match="the model repeated a refused answer: generated code rejected by policy") as refused:
         _generate(project, provider, tmp_path)
     assert len(provider.requests) == 2 and {v.rule for v in refused.value.decision.violations} == {"TERMINATION"}
     assert not (project[0] / SOURCE).exists()
@@ -85,8 +87,9 @@ def test_a_repeated_answer_ends_the_generation(project, tmp_path):
 
 def test_the_attempts_are_limited_and_the_last_refusal_is_reported(project, tmp_path):
     provider = ScriptedGenerator(*(_source(f"/* {n} */\n{STOPS_THE_PROCESS}") for n in range(2)), _source(ASSUMES), _source(GOOD))
-    with pytest.raises(GenerationRejected, match="ASSUMPTION_INJECTION"):
+    with pytest.raises(GenerationRejected, match="ASSUMPTION_INJECTION") as refused:
         _generate(project, provider, tmp_path)
+    assert str(refused.value).startswith(f"no usable answer in {MAX_GENERATION_ATTEMPTS} attempts; the last one: ")
     assert len(provider.requests) == MAX_GENERATION_ATTEMPTS and not (project[0] / SOURCE).exists()
 
 
@@ -133,6 +136,23 @@ def test_a_provider_failure_after_a_refused_answer_keeps_the_violations(project,
         _generate(project, provider, tmp_path)
     assert str(failed.value).startswith(str(OFFLINE)) and "TERMINATION" in str(failed.value)
     assert not (project[0] / SOURCE).exists()
+
+
+@pytest.mark.parametrize("existing", [None, GOOD, NOT_UTF8], ids=["absent", "text", "bytes"])
+def test_an_edit_made_while_the_model_answers_is_kept(project, tmp_path, existing):
+    root, spec = project
+    source = root / SOURCE
+    if existing is not None:
+        source.write_bytes(existing if isinstance(existing, bytes) else existing.encode())
+
+    class EditedMeanwhile(ScriptedGenerator):
+        def generate_code(self, request: CodeGenRequest) -> GeneratedCode:
+            source.write_bytes(USER_TEXT)
+            return super().generate_code(request)
+
+    with pytest.raises(GenerationRejected, match=f"{SOURCE} changed while the model was answering"):
+        generate_sources(spec, root, EditedMeanwhile(_source(GOOD)), run_dir=tmp_path / "run", force=True)
+    assert source.read_bytes() == USER_TEXT and not (tmp_path / "run/generated").exists()
 
 
 def test_an_unapproved_spec_never_reaches_the_provider(example_copy, tmp_path):

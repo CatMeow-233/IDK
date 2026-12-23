@@ -1,55 +1,43 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
-import argparse
 import json
-import os
 import platform
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import yaml
 
 from leanc import __version__
-from leanc.foundation.status import EXIT_CODES
+from leanc.foundation.errors import SpecError
+from leanc.specs.loader import load_spec
 from leanc.toolchain.environment import toolchain
+from scripts.corpus_calls import (
+    REPO,
+    CorpusInterrupted,
+    approve,
+    children_stopped_on_signals,
+    leanc,
+    leanc_env,
+    parser_with_jobs,
+    run_parallel,
+)
 
-REPO = Path(__file__).resolve().parent.parent
 DESCRIPTION = (
     "Run `leanc verify` and `leanc run --provider mock` on every examples/<name>/expected.yaml "
-    "(throw-away LEANC_HOME) and compare the observed statuses with the expected ones."
+    "(throw-away LEANC_HOME) and compare the observed statuses with the expected ones. Examples with the wp gate run "
+    "after the others, one at a time: a prover limit that counts wall-clock time must not depend on what runs beside it."
 )
-LEANC_TIMEOUT_S = 900
-CAPTURED_OUTPUT_CHARS = 2000
-STATUS_EXIT_CODES = frozenset(EXIT_CODES.values())
-SECRET_ENV_VARS = ("LEANC_API_KEY", "OPENAI_API_KEY")
-EXPERIMENT_REVIEWER = "experiment-reviewer"
 EXAMPLE_FAILURES = (OSError, RuntimeError, subprocess.SubprocessError, yaml.YAMLError)
+SPEC_NAME = "spec.yaml"
+WP_GATE = "wp"
 
-
-def leanc(args: list[str], env: dict[str, str], cwd: Path, timeout: float = LEANC_TIMEOUT_S) -> tuple[int, dict, float]:
-    t0 = time.monotonic()
-    cp = subprocess.run(
-        [sys.executable, "-m", "leanc", *args, "--json"],
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-    dt = time.monotonic() - t0
-    try:
-        data = json.loads(cp.stdout) if cp.stdout.strip() else {}
-    except json.JSONDecodeError:
-        data = {"_unparsable_stdout": cp.stdout[-CAPTURED_OUTPUT_CHARS:]}
-    if cp.returncode not in STATUS_EXIT_CODES:
-        data["_stderr"] = cp.stderr[-CAPTURED_OUTPUT_CHARS:]
-    return cp.returncode, data, dt
+Task = tuple[Path, str]
 
 
 def detected_tools(payload: dict) -> list[str]:
@@ -61,24 +49,19 @@ def detected_tools(payload: dict) -> list[str]:
     return sorted(tools)
 
 
-def approve(spec: Path, env: dict[str, str], cwd: Path) -> None:
-    rc, data, _ = leanc(["spec", "approve", str(spec), "--by", EXPERIMENT_REVIEWER, "--yes"], env, cwd)
-    if rc != 0:
-        raise RuntimeError(f"approval failed for {spec}: {data}")
-
-
 def _fresh_copy(ex: Path, dst: Path, env: dict[str, str]) -> Path:
     shutil.copytree(ex, dst, ignore=shutil.ignore_patterns(".leanc"))
-    approve(dst / "spec.yaml", env, dst)
+    approve(dst / SPEC_NAME, env, dst)
     return dst
 
 
 def _verify_shipped_sources(vdir: Path, env: dict[str, str]) -> dict:
-    rc, data, dt = leanc(["verify", str(vdir / "spec.yaml")], env, vdir)
+    run = leanc(["verify", str(vdir / SPEC_NAME)], env, vdir)
+    data = run.payload
     return {
         "status": data.get("status"),
-        "exit_code": rc,
-        "seconds": round(dt, 2),
+        "exit_code": run.returncode,
+        "seconds": round(run.seconds, 2),
         "detected_by": detected_tools(data),
         "stages": [
             {"stage": s.get("stage"), "outcome": s.get("outcome")}
@@ -91,18 +74,22 @@ def _verify_variants(vdir: Path, exp: dict, env: dict[str, str]) -> dict:
     variants = {}
     for spec_name, vexp in (exp.get("variants") or {}).items():
         approve(vdir / spec_name, env, vdir)
-        _, data, dt = leanc(["verify", str(vdir / spec_name)], env, vdir)
-        variants[spec_name] = {"status": data.get("status"), "expected": vexp.get("verify"), "seconds": round(dt, 2)}
+        run = leanc(["verify", str(vdir / spec_name)], env, vdir)
+        variants[spec_name] = {
+            "status": run.payload.get("status"),
+            "expected": vexp.get("verify"),
+            "seconds": round(run.seconds, 2),
+        }
     return variants
 
 
 def _run_with_mock_provider(rdir: Path, env: dict[str, str]) -> dict:
-    rc, data, dt = leanc(["run", str(rdir / "spec.yaml"), "--provider", "mock", "--regenerate"], env, rdir)
-    rounds = data.get("repair_rounds") or []
+    run = leanc(["run", str(rdir / SPEC_NAME), "--provider", "mock", "--regenerate"], env, rdir)
+    rounds = run.payload.get("repair_rounds") or []
     return {
-        "status": data.get("status"),
-        "exit_code": rc,
-        "seconds": round(dt, 2),
+        "status": run.payload.get("status"),
+        "exit_code": run.returncode,
+        "seconds": round(run.seconds, 2),
         "repair_rounds": len(rounds),
         "rejected_rounds": [r["round"] for r in rounds if r.get("policy_allowed") is False],
         "violations": sorted({v for r in rounds for v in r.get("violations", [])}),
@@ -120,16 +107,32 @@ def _matches_expectations(row: dict, exp: dict) -> bool:
     return ok
 
 
-def run_example(ex: Path, work: Path, env: dict[str, str]) -> dict:
-    exp = yaml.safe_load((ex / "expected.yaml").read_text(encoding="utf-8")) or {}
-    row: dict = {"example": ex.name, "expected": exp}
+def _expectations(ex: Path) -> dict:
+    return yaml.safe_load((ex / "expected.yaml").read_text(encoding="utf-8")) or {}
+
+
+def _verify_part(ex: Path, work: Path) -> dict:
+    env = leanc_env(work / "verify-homes" / ex.name)
     vdir = _fresh_copy(ex, work / "verify" / ex.name, env)
-    row["verify"] = _verify_shipped_sources(vdir, env)
-    row["variants"] = _verify_variants(vdir, exp, env)
-    rdir = _fresh_copy(ex, work / "run" / ex.name, env)
-    row["run"] = _run_with_mock_provider(rdir, env)
-    row["match"] = _matches_expectations(row, exp)
-    return row
+    return {"verify": _verify_shipped_sources(vdir, env), "variants": _verify_variants(vdir, _expectations(ex), env)}
+
+
+def _run_part(ex: Path, work: Path) -> dict:
+    env = leanc_env(work / "run-homes" / ex.name)
+    return {"run": _run_with_mock_provider(_fresh_copy(ex, work / "run" / ex.name, env), env)}
+
+
+PARTS: dict[str, Callable[[Path, Path], dict]] = {"verify": _verify_part, "run": _run_part}
+
+
+def _attempt(work: Path, task: Task) -> dict | Exception:
+    ex, part = task
+    try:
+        return PARTS[part](ex, work)
+    except EXAMPLE_FAILURES as exc:
+        return exc
+    finally:
+        print(f"{ex.name} {part} finished", file=sys.stderr, flush=True)
 
 
 def _failed_example_row(ex: Path, exc: Exception) -> dict:
@@ -171,26 +174,37 @@ def render_md(rows: list[dict], meta: dict) -> str:
     return "\n".join(lines)
 
 
-def _experiment_env(work: Path) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in SECRET_ENV_VARS}
-    env["LEANC_HOME"] = str(work / "leanc_home")
-    env["PYTHONPATH"] = str(REPO) + os.pathsep + env.get("PYTHONPATH", "")
-    return env
+def _row(ex: Path, outcomes: list[dict | Exception]) -> dict:
+    row: dict = {"example": ex.name, "expected": {}}
+    for outcome in outcomes:
+        if isinstance(outcome, Exception):
+            return _failed_example_row(ex, outcome)
+        row |= outcome
+    row["expected"] = _expectations(ex)
+    row["match"] = _matches_expectations(row, row["expected"])
+    return row
 
 
-def _run_all(examples: list[Path]) -> list[dict]:
-    rows = []
-    with tempfile.TemporaryDirectory(prefix="leanc-exp-") as td:
-        work = Path(td)
-        env = _experiment_env(work)
-        for ex in examples:
-            print(f"== {ex.name}", flush=True)
-            try:
-                row = run_example(ex, work, env)
-            except EXAMPLE_FAILURES as exc:
-                row = _failed_example_row(ex, exc)
-            print(f"   verify={row['verify']['status']} run={row['run']['status']} match={row['match']}", flush=True)
-            rows.append(row)
+def _runs_alone(ex: Path) -> bool:
+    try:
+        specs = [SPEC_NAME, *(_expectations(ex).get("variants") or {})]
+        return any(WP_GATE in load_spec(ex / name).gates for name in specs)
+    except (SpecError, OSError, yaml.YAMLError):
+        return True
+
+
+def _run_all(examples: list[Path], jobs: int) -> list[dict]:
+    runs_alone = {ex: _runs_alone(ex) for ex in examples}
+    beside_others = [(ex, part) for ex in examples if not runs_alone[ex] for part in PARTS]
+    alone = [(ex, part) for ex in examples if runs_alone[ex] for part in PARTS]
+    with children_stopped_on_signals(), tempfile.TemporaryDirectory(prefix="leanc-exp-") as td:
+        attempt = partial(_attempt, Path(td))
+        outcomes = run_parallel(attempt, beside_others, jobs) + run_parallel(attempt, alone, 1)
+    outcome_of = dict(zip(beside_others + alone, outcomes, strict=True))
+    rows = [_row(ex, [outcome_of[ex, part] for part in PARTS]) for ex in examples]
+    for row in rows:
+        print(f"== {row['example']}")
+        print(f"   verify={row['verify']['status']} run={row['run']['status']} match={row['match']}", flush=True)
     return rows
 
 
@@ -205,21 +219,26 @@ def _meta() -> dict:
     }
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(argv: list[str] | None = None) -> int:
+    ap = parser_with_jobs(__file__, DESCRIPTION)
     ap.add_argument("--examples", default=str(REPO / "examples"))
     ap.add_argument("--out", default=str(REPO / "experiments" / "results"))
     ap.add_argument("--only", nargs="*", help="run only these example names")
-    args = ap.parse_args()
-    examples = sorted(p.parent for p in Path(args.examples).glob("*/expected.yaml"))
-    if args.only:
-        examples = [e for e in examples if e.name in set(args.only)]
+    args = ap.parse_args(argv)
+    example_of = {p.parent.name: p.parent for p in Path(args.examples).glob("*/expected.yaml")}
+    if unknown := sorted(set(args.only or ()) - set(example_of)):
+        ap.error(f"no such example under {args.examples}: {', '.join(unknown)}")
+    examples = [example_of[name] for name in sorted(set(args.only or example_of))]
     if not examples:
         print(f"no examples selected under {args.examples}; nothing was verified", file=sys.stderr)
         return 1
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    rows = _run_all(examples)
+    try:
+        rows = _run_all(examples, args.jobs)
+    except CorpusInterrupted as exc:
+        print(f"experiments: {exc}; children killed, no result written", file=sys.stderr)
+        return exc.exit_code
     meta = _meta()
     (out / "results.json").write_text(json.dumps({"meta": meta, "results": rows}, indent=2, ensure_ascii=False), encoding="utf-8")
     (out / "results.md").write_text(render_md(rows, meta), encoding="utf-8")

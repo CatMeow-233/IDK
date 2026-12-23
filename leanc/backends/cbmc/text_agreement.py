@@ -32,6 +32,8 @@ __all__ = [
     "ComparedUnit",
     "TextProblem",
     "clang_text",
+    "file_text",
+    "macro_read_outside",
     "preprocessed_input_argv",
     "project_text_agreement",
     "snapshot_file",
@@ -174,7 +176,7 @@ def snapshot_file(ctx: BackendContext) -> Callable[[str], str | None]:
     return _SnapshotFiles(os.path.abspath(ctx.snapshot_dir), os.path.realpath(ctx.snapshot_dir))
 
 
-def _file_text(ctx: BackendContext) -> Callable[[str], str | None]:
+def file_text(ctx: BackendContext) -> Callable[[str], str | None]:
     def read(name: str) -> str | None:
         path = Path(os.path.abspath(ctx.snapshot_dir), name)
         return path.read_text(encoding="utf-8", errors=SNAPSHOT_TEXT_ERRORS) if path.is_file() else None
@@ -193,27 +195,27 @@ def _unoptimised_ir(limits: Limits, run: ClangRun, label: str, argv: list[str]) 
     return _IR_FILE_NAME_RE.sub("", proc.stdout)
 
 
-def _view_options(unit: ComparedUnit) -> list[str]:
-    *options, preprocess_only, _ = unit.view_argv
+def _view_options(view_argv: list[str]) -> list[str]:
+    *options, preprocess_only, _ = view_argv
     if preprocess_only != PREPROCESS_ONLY:
-        raise ValueError(f"not a preprocessing command line: {unit.view_argv}")
+        raise ValueError(f"not a preprocessing command line: {view_argv}")
     return options
 
 
-def preprocessed_input_argv(unit: ComparedUnit, flags: tuple[str, ...], path: str) -> list[str]:
-    return [*_view_options(unit), *flags, *PREPROCESSED_INPUT, path]
+def preprocessed_input_argv(view_argv: list[str], flags: tuple[str, ...], path: str) -> list[str]:
+    return [*_view_options(view_argv), *flags, *PREPROCESSED_INPUT, path]
 
 
 def _compiles_to_the_same_ir(limits: Limits, unit: ComparedUnit, run: ClangRun) -> bool:
     if INCOMPLETE_TYPE in unit.checked_text:
         return False
     source = unit.view_argv[-1]
-    compiled = _unoptimised_ir(limits, run, f"clang IR of {source}", [*_view_options(unit), *UNOPTIMISED_IR_FLAGS, source])
+    compiled = _unoptimised_ir(limits, run, f"clang IR of {source}", [*_view_options(unit.view_argv), *UNOPTIMISED_IR_FLAGS, source])
     if compiled is None:
         return False
     unit.ir_input.parent.mkdir(parents=True, exist_ok=True)
     unit.ir_input.write_text(_compilable_by_clang(unit.checked_text), encoding="utf-8")
-    argv = preprocessed_input_argv(unit, UNOPTIMISED_IR_FLAGS, str(unit.ir_input))
+    argv = preprocessed_input_argv(unit.view_argv, UNOPTIMISED_IR_FLAGS, str(unit.ir_input))
     return _unoptimised_ir(limits, run, f"clang IR of the CBMC text of {source}", argv) == compiled
 
 
@@ -245,8 +247,7 @@ def uncompared_text(source: str, why: str) -> TextProblem:
     return TextProblem(source, reason, Location(file=source))
 
 
-def _macro_read_outside(ctx: BackendContext, project_file: Callable[[str], str | None], *texts: str) -> MacroRead | None:
-    files = UnitFiles(project_file, _file_text(ctx))
+def macro_read_outside(ctx: BackendContext, files: UnitFiles, *texts: str) -> MacroRead | None:
     values = " ".join(entry.partition("=")[2] for entry in (*ctx.spec.compile.flags, *ctx.spec.compile.defines))
     return next(filter(None, (project_macro_read(text, files, values) for text in texts)), None)
 
@@ -258,7 +259,7 @@ def project_text_agreement(
     by_clang = project_tokens(clang_view, project_file, directive_lines=True)
     by_cbmc = project_tokens(unit.checked_text, project_file, directive_lines=False)
     difference = first_difference(by_clang, by_cbmc)
-    outside = _macro_read_outside(ctx, project_file, clang_view, unit.checked_text)
+    outside = macro_read_outside(ctx, UnitFiles(project_file, file_text(ctx)), clang_view, unit.checked_text)
     if difference is None and outside is None:
         return Agreement.SAME_TOKENS
     names_gcc_type = any(token.text in GCC_FLOAT_TYPES for token in by_cbmc)

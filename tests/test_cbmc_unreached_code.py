@@ -10,7 +10,7 @@ from cbmc_support import _fake_tools, make_cbmc_project, rewrite_protected
 from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import MAX_LISTED_PLACES, UNREACHED_CODE_LABEL, UNREACHED_HARNESS_CODE, scope_assumptions
-from leanc.backends.cbmc.coverage import SATISFIED_GOAL, UNSATISFIED_GOAL, unreached_code
+from leanc.backends.cbmc.coverage import SATISFIED_GOAL, unreached_code
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 
@@ -40,6 +40,7 @@ int arr_get(const int *arr, size_t len, size_t idx, int *out)
 """
 UNREACHED = {SOURCE: {"functions": ["never_called", "only_from_dead_code"], "lines": [13, 17, 18]}}
 HARNESS = "harness/h.c"
+UNSATISFIED_GOAL = "failed"
 HARNESS_WITH_DEAD_CHECKS = """#include <assert.h>
 #include "cbmc_fx.h"
 #include "leanc.h"

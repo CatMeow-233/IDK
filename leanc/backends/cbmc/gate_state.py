@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
@@ -39,7 +40,7 @@ from leanc.rules.assigned_conditions import (
     assigned_conditions_text,
     refused_conditions,
 )
-from leanc.rules.harness_assumptions import assume_sites, assumption_texts
+from leanc.rules.harness_assumptions import listed_assumptions
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import unmeasured_bounded_release
@@ -84,6 +85,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
         "harness_assumptions": None,
+        "editable_assumptions": None,
         "static_state": [],
         "unreached_code": None,
         "assigned_conditions": [],
@@ -157,6 +159,7 @@ class CbmcGate:
             compile_options=self.compile_options,
             unapplied_flags=unapplied,
             harness_assumptions=self.details["harness_assumptions"],
+            editable_assumptions=self.details["editable_assumptions"],
             static_state=self.details["static_state"],
             unmeasured_release=unmeasured,
             unreached_code=self.details["unreached_code"],
@@ -196,10 +199,10 @@ class CbmcGate:
         self.details[kind.detail_key] = problem.summary
         self.note(f"{kind.consequence}: {problem.summary}")
 
-    def execute(self, mode: Mode, limits: Limits | None = None) -> CbmcRun:
+    def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")
-        run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode))
+        run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode), selected)
         self.invocations.append(run.invocation)
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref
@@ -208,20 +211,18 @@ class CbmcGate:
         self.platform = self.platform or run.output.platform
         return run
 
-    def execute_checked(self, mode: Mode, limits: Limits | None = None) -> tuple[CbmcRun, ToolProblem | None]:
-        run = self.execute(mode, limits)
-        return run, tool_problem(run, limits or self.limits, self.ctx, expect="result" if mode == "verify" else "goals")
+    def execute_checked(
+        self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None
+    ) -> tuple[CbmcRun, ToolProblem | None]:
+        run = self.execute(mode, selected, limits)
+        return run, tool_problem(run, limits or self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
 
-    def read_texts(self, texts: Sequence[str]) -> None:
-        views = [UnitView(text) for text in texts]
-        for text, view in zip(texts, views):
-            self.assigned_conditions += assigned_condition_sites(text, view)
-        harness_text = texts[-1]
-        assumes, unclassified = assume_sites(views[-1])
-        self.details["harness_assumptions"] = {
-            "assumptions": list(assumption_texts(harness_text, assumes)),
-            "unclassified": unclassified,
-        }
+    def read_texts(self, inputs: ProgramInputs) -> None:
+        texts = [Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed]
+        self.details["harness_assumptions"] = listed_assumptions(texts[-1:])
+        self.details["editable_assumptions"] = listed_assumptions(texts[:-1])
+        for text in texts:
+            self.assigned_conditions += assigned_condition_sites(text, UnitView(text))
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)

@@ -18,6 +18,10 @@ ASSUMPTIONS_BOUND = (
     "are not covered"
 )
 NARROWED_BY_HARNESS_CODE = "the other harness code can still narrow the covered states"
+EDITABLE_ASSUMPTIONS = (
+    "assumptions in the preprocessed editable sources (they come from protected headers or compile defines, not from the "
+    "harness; executions outside them are not covered either)"
+)
 INPUT_BOUND_LABEL = "input bound (as documented in the spec; not compared with the harness, whose code decides the inputs)"
 MAX_LISTED_PLACES = 20
 UNREACHED_CODE_LABEL = "code that no execution reaches, starting at main() of"
@@ -47,10 +51,19 @@ def harness_assumptions_statement(harness: str, assumptions: Sequence[str]) -> s
     return f"harness assumptions of {harness} ({ASSUMPTIONS_BOUND}): " + "; ".join(assumptions)
 
 
+def _unclassified_text(listed: dict[str, list[str]]) -> str:
+    return f"not listed, some could not be classified ({'; '.join(listed['unclassified'])})"
+
+
 def _listed_assumptions_statement(harness: str, listed: dict[str, list[str]]) -> str:
     if listed["unclassified"]:
-        return f"harness assumptions of {harness}: not listed, some could not be classified ({'; '.join(listed['unclassified'])})"
+        return f"harness assumptions of {harness}: {_unclassified_text(listed)}"
     return harness_assumptions_statement(harness, listed["assumptions"])
+
+
+def editable_assumptions_statements(listed: dict[str, list[str]]) -> list[str]:
+    text = _unclassified_text(listed) if listed["unclassified"] else "; ".join(listed["assumptions"])
+    return [f"{EDITABLE_ASSUMPTIONS}: {text}"] if text else []
 
 
 def _unwinding_statement(ctx: BackendContext, version: str | None) -> str:
@@ -161,6 +174,7 @@ def scope_assumptions(
     compile_options: CompileFlagTranslation | None = None,
     unapplied_flags: list[str] | None = None,
     harness_assumptions: dict[str, list[str]] | None = None,
+    editable_assumptions: dict[str, list[str]] | None = None,
     static_state: list[str] | None = None,
     unmeasured_release: str | None = None,
     unreached_code: dict | None = None,
@@ -180,6 +194,8 @@ def scope_assumptions(
         statements.append(unmeasured_release)
     if harness_assumptions is not None:
         statements.append(_listed_assumptions_statement(verification.harness, harness_assumptions))
+    if editable_assumptions is not None:
+        statements += editable_assumptions_statements(editable_assumptions)
     statements += [f"{INPUT_BOUND_LABEL}: {_bound_text(bound)}" for bound in verification.input_bounds]
     if static_state:
         statements.append(static_state_statement(static_state))

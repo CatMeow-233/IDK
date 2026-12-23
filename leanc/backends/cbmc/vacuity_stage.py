@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Sequence
 from typing import Any, Protocol
 
-from leanc.backends.cbmc.argv import Mode
-from leanc.backends.cbmc.coverage import assertion_goals_as_results
-from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem
+from leanc.backends.cbmc.argv import Mode, build_cbmc_argv
+from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.property_selection import SHOW_PROPERTIES_FLAG, property_list, unanswered_properties
 from leanc.backends.cbmc.vacuity import evaluate_probes
 from leanc.backends.cbmc.vacuity_sites import site_failures, unreported_reason, unreported_sites
+from leanc.backends.counterexample.properties import is_reach_probe
 from leanc.foundation.models import Diagnostic, FailureReport, ToolInvocation
 from leanc.foundation.runner import Limits
+from leanc.foundation.status import Outcome
 from leanc.specs.model import VerificationConfig
 from leanc.toolchain.context import BackendContext
 
@@ -21,6 +23,8 @@ VACUITY_DISABLED = "vacuity check disabled in spec; cannot exclude vacuous verif
 UNWIND_CUTOFF_SUFFIX = " (possibly only because executions beyond the unwind bound were cut off)"
 VACUITY_RULE_ID = "vacuity"
 VACUOUS_STATUS = "vacuous"
+PROPERTY_LIST_LOG = "vacuity-properties"
+PROPERTY_LIST_RUN = "cbmc --show-properties of the vacuity program"
 
 
 class VacuityGate(Protocol):
@@ -32,7 +36,7 @@ class VacuityGate(Protocol):
     failures: list[FailureReport]
     inputs: ProgramInputs | None
 
-    def execute_checked(self, mode: Mode) -> tuple[CbmcRun, ToolProblem | None]: ...
+    def execute_checked(self, mode: Mode, selected: Sequence[str] = ()) -> tuple[CbmcRun, ToolProblem | None]: ...
 
 
 def vacuity_run_wanted(verification: VerificationConfig, harness_text: str) -> bool:
@@ -61,6 +65,35 @@ def _record_failures(gate: VacuityGate, failures: list[FailureReport]) -> None:
         )
 
 
+def _listed_probes(gate: VacuityGate) -> list[str] | ToolProblem:
+    if gate.inputs is None:
+        raise ValueError("the CBMC translation units were not prepared")
+    ctx = gate.ctx
+    argv = [*build_cbmc_argv(ctx, mode="vacuity", inputs=gate.inputs.for_mode("vacuity")), SHOW_PROPERTIES_FLAG]
+    proc = ctx.run(argv, limits=gate.limits, cwd=snapshot_cwd(ctx))
+    gate.invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, PROPERTY_LIST_LOG)))
+    problem = auxiliary_run_problem(PROPERTY_LIST_RUN, proc, gate.limits)
+    if problem is not None:
+        return problem
+    listed = property_list(proc.stdout)
+    if isinstance(listed, str):
+        return ToolProblem(Outcome.ERROR, f"{PROPERTY_LIST_RUN}: {listed}")
+    return [entry["name"] for entry in listed if is_reach_probe(entry)]
+
+
+def _run_over_the_probes(gate: VacuityGate) -> CbmcRun | ToolProblem:
+    probes = _listed_probes(gate)
+    if isinstance(probes, ToolProblem):
+        return probes
+    run, problem = gate.execute_checked("vacuity", probes)
+    if problem is not None:
+        return problem
+    unanswered = unanswered_properties(run.output.results or [], probes)
+    if unanswered:
+        return ToolProblem(Outcome.ERROR, f"CBMC (vacuity run) gave no result for probe(s) {', '.join(unanswered)}")
+    return run
+
+
 def check_vacuity(gate: VacuityGate, harness_text: str, unwind_insufficient: bool) -> tuple[ToolProblem | None, list[str]]:
     verification = gate.ctx.spec.verification
     if not verification.vacuity_check:
@@ -69,11 +102,9 @@ def check_vacuity(gate: VacuityGate, harness_text: str, unwind_insufficient: boo
     if not vacuity_run_wanted(verification, harness_text):
         gate.details["vacuity"] = {"status": "unchecked", "probes": {}}
         return None, [_no_probes_reason(verification.harness)]
-    cover_run, problem = gate.execute_checked("vacuity")
-    if problem is not None:
-        return _skipped(gate, "vacuity run failed", problem)
-    results = assertion_goals_as_results(cover_run.output)
-    vacuity_run = replace(cover_run, output=replace(cover_run.output, results=results))
+    vacuity_run = _run_over_the_probes(gate)
+    if isinstance(vacuity_run, ToolProblem):
+        return _skipped(gate, "vacuity run failed", vacuity_run)
     verdict = evaluate_probes(vacuity_run, harness_text, harness=verification.harness, unwind_insufficient=unwind_insufficient)
     gate.details["vacuity"] = verdict.details
     gate.details["notes"].extend(verdict.notes)
@@ -81,7 +112,7 @@ def check_vacuity(gate: VacuityGate, harness_text: str, unwind_insufficient: boo
         _record_failures(gate, verdict.failures)
         return verdict.problem, []
     sites = gate.inputs.sites if gate.inputs is not None else ()
-    unreported = unreported_sites(results, sites, verdict.details.get("unreported_labels", []))
+    unreported = unreported_sites(vacuity_run.output.results or [], sites, verdict.details.get("unreported_labels", []))
     verdict.details["sites"] = len(sites)
     verdict.details["unreported_sites"] = [site.describe() for site in unreported]
     _record_failures(gate, verdict.failures + site_failures(unreported, vacuity_run.raw_ref, unwind_insufficient))

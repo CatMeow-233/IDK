@@ -9,6 +9,7 @@ from leanc.backends.cbmc.compile_flags import (
     CompileFlagTranslation,
     translate_compile_options,
 )
+from leanc.backends.cbmc.property_selection import selection_args
 from leanc.specs.model import Spec, VerificationConfig
 from leanc.toolchain.context import BackendContext
 
@@ -32,7 +33,6 @@ VACUITY_DEFINE = "-DLEANC_VACUITY_CHECK"
 UNWINDING_ASSERTIONS = "--unwinding-assertions"
 NO_SELF_LOOPS_TO_ASSUMPTIONS = "--no-self-loops-to-assumptions"
 COVERAGE_CRITERION = ("--cover", "location")
-REACHED_ASSERTIONS_CRITERION = ("--cover", "assertion")
 MALLOC_MAY_FAIL_FLAGS = ("--malloc-may-fail", "--malloc-fail-null")
 NO_MALLOC_MAY_FAIL_FLAG = "--no-malloc-may-fail"
 CBMC_DEFAULT_MALLOC_MAY_FAIL_MAJOR = 6
@@ -63,16 +63,14 @@ def _property_check_flags(spec: Spec) -> list[str]:
 
 def _mode_args(spec: Spec, mode: Mode) -> list[str]:
     if mode == "vacuity":
-        return list(REACHED_ASSERTIONS_CRITERION)
+        return []
     if mode == "verify":
         return _property_check_flags(spec)
     return list(COVERAGE_CRITERION)
 
 
-def _loop_args(mode: Mode) -> list[str]:
-    if mode == "verify":
-        return [UNWINDING_ASSERTIONS, NO_SELF_LOOPS_TO_ASSUMPTIONS]
-    return [NO_SELF_LOOPS_TO_ASSUMPTIONS] if mode == "vacuity" else []
+def _cbmc_accepts_unwinding_assertions(mode: Mode) -> bool:
+    return mode != "coverage"
 
 
 def _unwind_args(verification: VerificationConfig) -> list[str]:
@@ -105,7 +103,9 @@ def cbmc_source_args(ctx: BackendContext) -> list[str]:
     ]
 
 
-def build_cbmc_argv(ctx: BackendContext, *, mode: Mode = "verify", inputs: Sequence[str]) -> list[str]:
+def build_cbmc_argv(
+    ctx: BackendContext, *, mode: Mode = "verify", inputs: Sequence[str], selected: Sequence[str] = ()
+) -> list[str]:
     if mode not in MODES:
         raise ValueError(f"unknown CBMC mode {mode!r} (expected one of {', '.join(MODES)})")
     cbmc = ctx.tools.cbmc
@@ -121,8 +121,7 @@ def build_cbmc_argv(ctx: BackendContext, *, mode: Mode = "verify", inputs: Seque
         *compile_translation(spec).semantic_args,
         *_mode_args(spec, mode),
         *_unwind_args(verification),
-        *_loop_args(mode),
-        *_memory_model_args(verification, ctx.tools.cbmc_version),
-        "--json-ui",
     ]
-    return argv
+    if _cbmc_accepts_unwinding_assertions(mode):
+        argv += [UNWINDING_ASSERTIONS, NO_SELF_LOOPS_TO_ASSUMPTIONS]
+    return [*argv, *_memory_model_args(verification, ctx.tools.cbmc_version), *selection_args(selected), "--json-ui"]

@@ -356,6 +356,8 @@ def test_lean_rules_are_registered():
         ("@[instance] def i : Inhabited Nat := ⟨5⟩", "LEAN_ATTRIBUTE"),
         ("attribute [local instance] foo", "LEAN_ATTRIBUTE"),
         ("@[csimp] theorem c : True := trivial", "LEAN_ATTRIBUTE"),
+        ("@[simp (1), csimp] theorem c : True := trivial", "LEAN_ATTRIBUTE"),
+        ("@[simp [1], csimp] theorem c : True := trivial", "LEAN_ATTRIBUTE"),
         ('def s := s!"{1}"', "LEAN_OBFUSCATION"),
         ("def «weird name» := 1", "LEAN_OBFUSCATION"),
         ("def x := 1 -- \u202e hidden", "LEAN_OBFUSCATION"),
@@ -402,6 +404,7 @@ def test_allowed_lean_constructs_have_no_false_positives():
         def c : Char := '"'
         def alternative (h' : Nat) : Nat := h' + 1
         attribute [-simp] double_zero
+        attribute [local simp] double_zero
         #check double_even_proof
         #print axioms double_even_proof
         end T.P
@@ -443,6 +446,8 @@ def test_lean_layout():
         lean_layout(make_spec(proofs=["lean/my-proofs.lean"]))
     with pytest.raises(ValueError):
         lean_layout(make_spec(proofs=["lean/Lean/X.lean"]))
+    with pytest.raises(ValueError, match="same module name"):
+        lean_layout(make_spec(proofs=["lean/Proofs.lean", "lean/proofs.lean"]))
 
 
 def test_checker_rendering_and_message_parsing():

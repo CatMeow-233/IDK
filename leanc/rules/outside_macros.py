@@ -10,7 +10,7 @@ from leanc.rules.preprocessor import (
     MACRO_DEFINITION_DIRECTIVES, Directive, Origin, defined_macro, flagged_linemarker, identifiers, linemarker, parse_directives,
 )
 
-__all__ = ["FEATURE_TEST_MACROS", "MacroRead", "UnitFiles", "project_macro_read"]
+__all__ = ["FEATURE_TEST_MACROS", "MacroRead", "UnitFiles", "defined_macro_read", "project_macro_read"]
 
 FEATURE_TEST_MACROS = frozenset(
     {
@@ -87,6 +87,17 @@ class _Walk:
                     return MacroRead(macro, origin, name)
         self.named_by_macros |= text.named_by_macros
         return None
+
+
+def defined_macro_read(preprocessed: str, files: UnitFiles, defined: dict[str, Origin]) -> MacroRead | None:
+    markers = map(flagged_linemarker, preprocessed.split("\n"))
+    for name in dict.fromkeys(marker.file for marker in markers if marker is not None):
+        raw = files.read(name) if files.project_file(name) is None else ""
+        suspects = defined.keys() if raw is None else defined.keys() & identifiers(raw)
+        read = suspects if raw is None else suspects and suspects & _outside_text(raw).read
+        if read:
+            return MacroRead(min(read), defined[min(read)], name)
+    return None
 
 
 def project_macro_read(preprocessed: str, files: UnitFiles, command_line: str) -> MacroRead | None:

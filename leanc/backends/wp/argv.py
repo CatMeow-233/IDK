@@ -30,9 +30,11 @@ FATAL_KERNEL_WARNINGS = ("annot-error=abort", "typing:implicit-function-declarat
 DESELECT_TERMINATION_GOALS = "-wp-prop=-@terminates,-@decreases"
 SMOKE_TEST_TIMEOUT_FLAG = "-wp-smoke-timeout"
 SMOKE_TEST_TIMEOUT_S = 2
+PROPERTY_REPORT_FLAG = "-report"
+ELEVEN_DAYS_S = 1_000_000
+UNJUDGED_GOAL_TIMEOUT_S = 1
 MIN_PROVER_MEMORY_MB = 128
 MAX_PROVER_MEMORY_MB = 1000
-MIN_PROVER_PROCESSES = 2
 MAX_PROVER_PROCESSES = 8
 
 RTE_EXTRA_FLAGS: dict[str, list[str]] = {
@@ -126,12 +128,49 @@ def prover_timeout(ctx: BackendContext) -> int:
     return max(1, int(math.ceil(ctx.timeout(ctx.spec.wp.prover_timeout_s))))
 
 
+def usable_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
 def prover_parallelism() -> int:
-    return max(MIN_PROVER_PROCESSES, min(MAX_PROVER_PROCESSES, os.cpu_count() or MIN_PROVER_PROCESSES))
+    return min(MAX_PROVER_PROCESSES, usable_cpus())
 
 
 def prover_memory_limit_mb(gate_memory_mb: int) -> int:
     return max(MIN_PROVER_MEMORY_MB, min(MAX_PROVER_MEMORY_MB, gate_memory_mb // 2))
+
+
+def _prover_args(ctx: BackendContext, smoke_test_prover: str | None) -> list[str]:
+    if smoke_test_prover is None:
+        return [
+            SMOKE_TEST_TIMEOUT_FLAG, str(SMOKE_TEST_TIMEOUT_S),
+            "-wp-prover", ",".join(ctx.spec.wp.provers),
+            "-wp-timeout", str(prover_timeout(ctx)),
+        ]
+    return [
+        SMOKE_TEST_TIMEOUT_FLAG, str(ELEVEN_DAYS_S),
+        "-wp-prover", smoke_test_prover,
+        "-wp-timeout", str(UNJUDGED_GOAL_TIMEOUT_S),
+    ]
+
+
+def _program_args(ctx: BackendContext, fc: FramaC) -> list[str]:
+    defines = code_preprocessor_args(ctx)
+    argv = [fc.frama_c, "-machdep", MACHDEP]
+    for warning in FATAL_KERNEL_WARNINGS:
+        argv += ["-kernel-warn-key", warning]
+    argv += [CPP_COMPLIANT_FLAG, CPP_COMMAND_FLAG, cpp_command(ctx)]
+    return [*argv, "-cpp-extra-args=" + " ".join(defines)] if defines else argv
+
+
+def build_property_report_argv(ctx: BackendContext, fc: FramaC) -> list[str]:
+    return [*_program_args(ctx, fc), "-no-unicode", PROPERTY_REPORT_FLAG, "-report-print-properties", *ctx.spec.sources.editable]
+
+
+def build_typing_argv(fc: FramaC, preprocessed: Path) -> list[str]:
+    return [fc.frama_c, "-machdep", MACHDEP, str(preprocessed)]
 
 
 def build_wp_argv(
@@ -140,36 +179,28 @@ def build_wp_argv(
     *,
     report_json: Path,
     work_dir: Path,
-    why3_conf: Path | None,
+    why3_conf: Path,
+    smoke_test_prover: str | None = None,
 ) -> list[str]:
     spec = ctx.spec
     wp = spec.wp
-    command = cpp_command(ctx)
-    defines = code_preprocessor_args(ctx)
     flags, _ = rte_flags(ctx)
-    argv: list[str] = [fc.frama_c, "-machdep", MACHDEP]
-    for warning in FATAL_KERNEL_WARNINGS:
-        argv += ["-kernel-warn-key", warning]
-    argv += [CPP_COMPLIANT_FLAG, CPP_COMMAND_FLAG, command, KEEP_TEMP_FILES_FLAG]
-    if defines:
-        argv.append("-cpp-extra-args=" + " ".join(defines))
-    argv += flags
-    argv += [
+    argv = [
+        *_program_args(ctx, fc),
+        KEEP_TEMP_FILES_FLAG,
+        *flags,
         "-wp",
         "-wp-rte",
         "-wp-smoke-tests",
-        SMOKE_TEST_TIMEOUT_FLAG, str(SMOKE_TEST_TIMEOUT_S),
-        "-wp-prover", ",".join(wp.provers),
-        "-wp-timeout", str(prover_timeout(ctx)),
+        *_prover_args(ctx, smoke_test_prover),
         "-wp-memlimit", str(prover_memory_limit_mb(wp.memory_mb)),
         "-wp-par", str(prover_parallelism()),
         "-wp-cache", "none",
         "-wp-session", str(work_dir / "session"),
         "-wp-out", str(work_dir / "out"),
         "-wp-report-json", str(report_json),
+        "-wp-why3-config", str(why3_conf),
     ]
-    if why3_conf is not None:
-        argv += ["-wp-why3-config", str(why3_conf)]
     if not wp.require_termination:
         argv.append(DESELECT_TERMINATION_GOALS)
     argv += list(spec.sources.editable)

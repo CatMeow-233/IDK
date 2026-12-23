@@ -80,6 +80,12 @@ def test_definition_rules(spec):
     assert {rule for rule, _ in found.values()} == {"SYMBOL_OVERRIDE"}
 
 
+@pytest.mark.parametrize("nm_type, kind", [("W", "weak definition"), ("V", "weak definition"), ("i", "indirect function")])
+def test_the_target_needs_one_strong_direct_definition(spec, nm_type, kind):
+    rule, message = _messages(spec, [(TARGET, nm_type)])[TARGET]
+    assert rule == "SYMBOL_OVERRIDE" and message.startswith(kind)
+
+
 @pytest.mark.parametrize("reason", [LibraryReason.CBMC_MODEL.value, LibraryReason.GLIBC.value, LibraryReason.HARNESS_SYSTEM_HEADER.value])
 def test_target_may_not_carry_a_library_name(spec, reason):
     library_target = SymbolInterface(frozenset({TARGET}), {TARGET: reason}, frozenset(), frozenset({TARGET}))

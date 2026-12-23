@@ -21,6 +21,7 @@ from leanc.llm.mock import MockProvider, repair_fixture
 from leanc.pipeline.controller import aggregate
 from leanc.pipeline.reason_codes import derive_reason_codes
 from leanc.specs.model import INDUCTIVE_GATE, Spec
+from leanc.toolchain.context import snapshot_files
 
 UNPROVED_KIND = "unproved"
 LOOP_FUNCTION = "lower_bound"
@@ -107,7 +108,7 @@ def verification(
 
 
 def of_workspace(result: VerificationResult, root: Path, spec: Spec) -> VerificationResult:
-    present = [rel for rel in spec.editable_paths() if (root / rel).is_file()]
+    present = [rel for rel in snapshot_files(spec) if (root / rel).is_file()]
     result.source_hashes = {rel: sha256_file(root / rel) for rel in present}
     return result
 

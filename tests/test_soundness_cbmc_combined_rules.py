@@ -21,6 +21,7 @@ from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID, SIGN_STILL_READ
 from leanc.backends.cbmc.findings import UNAPPLIED_FLAGS
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID
 from leanc.backends.cbmc.gate import CONSTANT_AGREEMENT, ENUM_AGREEMENT, LAYOUT_AGREEMENT
+from leanc.backends.cbmc.property_selection import SHOW_PROPERTIES_FLAG
 from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID, Agreement
 from leanc.foundation.status import Outcome
 
@@ -35,6 +36,13 @@ HARNESS_WITH_ENUM = HARNESS.replace(ENTRY, f"enum w_mode {{ W_OFF, W_ON }};\n{EN
 UNCONVERTIBLE_HARNESS = HARNESS_WITH_ENUM.replace(ENUM_OBJECT, UNCONVERTIBLE + ENUM_OBJECT)
 DROPPED_WORD = "static inline unsigned w_kept(void) { unsigned kept = 2; { long __pascal (kept); } return kept; }"
 ENUM_HELPER = "enum w_kind { W_LOW, W_HIGH };\nstatic size_t w_pick(enum w_kind kind) { return kind + 1L > 0 ? kind : 9; }"
+PROBE = 'LEANC_REACH("called");'
+PROBE_AN_ENUM_BELOW_ZERO_REACHES = PROBE + ' if (mode - 1 > 1) { LEANC_REACH("wrapped"); }'
+KIND_ASSUMPTION = "kind + 1 > 0"
+GUARD_BOTH_TOOLS_READ = (
+    f"void __VERIFIER_assume(int);\n{ENUM_HELPER.partition(chr(10))[0]}\n"
+    f"static inline void w_kinds(enum w_kind kind) {{ __VERIFIER_assume({KIND_ASSUMPTION}); }}"
+)
 SLOT = "#if{test}\n#define W_SLOT 2\n#else\n#define W_SLOT 3\n#endif"
 HARNESS_OWN_SYSTEM_TEXT = '# 1 "/usr/include/w_own.h" 3\ntypedef unsigned w_narrow __attribute__((mode(QI)));\n# 5 "{harness}"\n{entry}'
 
@@ -152,6 +160,26 @@ def test_the_text_checks_read_the_text_without_the_inserted_conversions(tmp_path
     assert res.details["project_text"]["agreement"] == dict.fromkeys((SOURCE_FILE, HARNESS_FILE), Agreement.SAME_TOKENS.value)
     assert [text.partition(": ")[2] for text in res.details["harness_assumptions"]["assumptions"]] == [ASSUMPTION, "count <= 4"]
     assert all("/verify_converted/" in unit for unit in res.details["argv"]["verify"] if unit.endswith(".i"))
+
+
+def test_the_probe_list_and_the_vacuity_run_read_the_converted_text(tmp_path):
+    harness = HARNESS_WITH_ENUM.replace(PROBE, PROBE_AN_ENUM_BELOW_ZERO_REACHES)
+    ctx = layout_project(tmp_path, source=tally_source(""), harness=harness)
+    ctx.spec.verification.checks = []
+    res = run_cbmc(ctx)
+    assert res.outcome is Outcome.PASS, res.summary
+    (listing,) = [run.argv for run in res.invocations if SHOW_PROPERTIES_FLAG in run.argv]
+    listed, decided = ([part for part in argv if part.endswith(".i")] for argv in (listing, res.details["argv"]["vacuity"]))
+    assert listed == decided and listed[-1].endswith(f"/vacuity_converted/{Path(HARNESS_FILE).with_suffix('.i')}")
+    assert len(res.details["vacuity"]["properties"]) == 2
+
+
+def test_an_assumption_in_a_converted_source_is_listed_as_the_project_spells_it(tmp_path):
+    source = tally_source("static size_t w_pick(void) { w_kinds(W_HIGH); return 0; }", "w_pick()")
+    res = run_cbmc(layout_project(tmp_path, source=source, header=_header_with(GUARD_BOTH_TOOLS_READ)))
+    assert res.outcome is Outcome.PASS, res.summary
+    assert any(unit.endswith("/verify_converted/src/w.i") for unit in res.details["argv"]["verify"])
+    assert [text.partition(": ")[2] for text in res.details["editable_assumptions"]["assumptions"]] == [KIND_ASSUMPTION]
 
 
 def test_a_harness_that_marks_its_own_text_as_a_system_header_never_passes(tmp_path):

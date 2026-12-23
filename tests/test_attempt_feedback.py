@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from inductive_repair_support import (
     DECREASES_FAILURE,
     STEP_FAILURE,
@@ -95,6 +97,14 @@ def test_another_failed_check_with_the_same_exit_code_is_shown():
     assert "FAILED: pop" in text and NOTHING_NEW not in text
 
 
+def test_a_failure_is_new_when_its_reason_changed_but_not_when_only_its_hint_did():
+    old = _lean_failure("bounds")
+    other_reason = old.model_copy(update={"description": old.description.replace(LEAN_REASON, "reason: uses sorry")})
+    other_hint = old.model_copy(update={"explanation": "another hint"})
+    for failure, new in ((other_reason, [other_reason]), (other_hint, [])):
+        assert attempt_feedback(ROUND, DIFF, verification(_lean(old)), verification(_lean(failure))).failures == new
+
+
 def test_a_finding_at_another_place_is_shown_after_the_new_ones():
     old, new = _counterexample("old"), _counterexample("new", traced=False)
     best = verification(cbmc=Outcome.FAIL, cbmc_failures=[_at_line(old, 11)])
@@ -128,6 +138,7 @@ def test_the_attempt_shows_new_errors_and_the_summary_of_every_gate_that_ran_wit
     assert feedback.errors == [new]
     assert feedback.gates_without_verdict == ["cbmc TIMEOUT: ", f"wp ERROR: {stopped}"]
     assert f"- wp ERROR: {stopped}" in render_attempt(feedback, ROUND.round + 1)
+    assert NOTHING_NEW not in render_attempt(replace(feedback, errors=[]), ROUND.round + 1)
 
 
 def test_a_judged_proof_gate_is_shown_through_its_failures():
@@ -142,6 +153,12 @@ def test_a_lean_file_that_does_not_compile_is_one_entry_that_names_every_theorem
     first, second = attempt_feedback(ROUND, DIFF, verification(_lean()), attempt).failures
     assert first.description == f"{_lean_failure('bounds').description}\nthe same reason holds for: identity, monotone"
     assert second == other
+
+
+def test_failures_of_other_tools_with_the_same_second_line_stay_apart():
+    failures = [_counterexample(name).model_copy(update={"description": f"{name}\nin f()"}) for name in ("first", "second")]
+    attempt = verification(cbmc=Outcome.FAIL, cbmc_failures=failures)
+    assert attempt_feedback(ROUND, DIFF, verification(), attempt).failures == failures
 
 
 def test_a_candidate_rejected_by_policy_shows_its_diff_and_violations_only():
