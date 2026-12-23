@@ -61,6 +61,7 @@ class FileRole(Enum):
 
 
 SYSTEM_ROLES = frozenset({FileRole.SYSTEM, FileRole.ALIASED})
+HEADER_ROLES = SYSTEM_ROLES | {FileRole.PROTECTED}
 
 
 class CodeOrigin(Enum):
@@ -243,6 +244,7 @@ class _FactsWalker:
         located = self.cursor.located(location)
         if node.get(KIND_KEY) in DECLARATION_KINDS:
             self.note_editable_declaration(node, located)
+            self.note_function_definition(node, located)
         if not top_level or scope is None:
             return
         scope.origin = self.scope_origin(located)
@@ -256,7 +258,16 @@ class _FactsWalker:
         if self.both_in(located, frozenset({FileRole.PROTECTED})) or self.both_in(located, SYSTEM_ROLES):
             return
         self.collected.editable_declared.add(name)
-        if node.get(KIND_KEY) == FUNCTION_DECL and _has_inner(node, FUNCTION_BODY_KIND):
+
+    def roles_that_name(self, located: _Located) -> frozenset[FileRole | None]:
+        spelled, expanded = self.role(located.spelling), self.role(located.expansion)
+        return frozenset({expanded} if spelled is FileRole.PSEUDO else {spelled, expanded})
+
+    def note_function_definition(self, node: dict, located: _Located) -> None:
+        name = _text(node, NAME_KEY)
+        if not name or node.get(KIND_KEY) != FUNCTION_DECL or not _has_inner(node, FUNCTION_BODY_KIND):
+            return
+        if not self.roles_that_name(located) <= HEADER_ROLES:
             self.collected.editable_defined.add(name)
 
     def top_level_declaration(self, node: dict, located: _Located) -> None:

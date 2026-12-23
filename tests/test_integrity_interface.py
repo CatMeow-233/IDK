@@ -136,6 +136,21 @@ def test_a_static_function_with_a_forbidden_name_is_refused_however_it_is_spelle
     assert message.startswith(("defines function __popcnt(): ", "defines function __builtin_popcount(): ", "defines function memcmp(): "))
 
 
+def _header_with(definitions: str) -> str:
+    return MACRO_HEADER.replace("#endif", definitions + "#endif")
+
+
+PASTED_IN_HEADER = """#define NOCASE_DEFINE_ONES(name) static inline unsigned __ones_##name(unsigned x) { return x & 1u; }
+NOCASE_DEFINE_ONES(low)
+"""
+
+
+@pytest.mark.parametrize("use", ["", "static unsigned low(unsigned x) { return __ones_low(x); }\n"], ids=["unused", "used"])
+def test_control_a_reserved_name_pasted_inside_a_protected_header_is_the_header_s(needs_clang, tmp_path, use):
+    result = _run(tmp_path, header=_header_with(PASTED_IN_HEADER), sources={SOURCE: MACRO_SOURCE + use})
+    assert result.outcome is Outcome.PASS, result.summary
+
+
 def test_control_static_functions_with_project_names_pass_in_every_spelling(needs_clang, tmp_path):
     helpers = "static unsigned (popcnt)(unsigned x) { return x; }\nstatic unsigned halve(x) unsigned x; { return popcnt(x) / 2u; }\n"
     result = _run(tmp_path, sources={SOURCE: MACRO_SOURCE + helpers})

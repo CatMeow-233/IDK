@@ -18,7 +18,10 @@ from leanc.toolchain.tools import find_tool
 
 HEADER = "include/api.h"
 HEADER_TEXT = b"int api(int);\nint other(int);\n#define CALL(x) strncasecmp(x)\n"
-ROLES = {HEADER: FileRole.PROTECTED, "src/a.c": FileRole.PROJECT, "/usr/include/strings.h": FileRole.SYSTEM}
+SCRATCH = "<scratch space>"
+ROLES = {
+    HEADER: FileRole.PROTECTED, "src/a.c": FileRole.PROJECT, "/usr/include/strings.h": FileRole.SYSTEM, SCRATCH: FileRole.PSEUDO
+}
 
 
 def _role(path: str) -> FileRole:
@@ -180,6 +183,10 @@ def test_functions_with_a_body_outside_headers_are_the_editable_definitions():
         _function("strcmp", _loc(0, 6, "/usr/include/strings.h"), inner=[body]),
         _function("prototype", _loc(1, 9, "src/a.c"), inner=[{"id": "0x5", "kind": "ParmVarDecl"}]),
         _function("defined", _loc(30, 7), storageClass="static", inner=[{"id": "0x6", "kind": "ParmVarDecl"}, body]),
-        _function("pasted", {"spellingLoc": _loc(0, 6, "src/a.c"), "expansionLoc": _loc(60, 5)}, inner=[body]),
+        _function("given", {"spellingLoc": _loc(0, 6, "src/a.c"), "expansionLoc": _loc(60, 5)}, inner=[body]),
+        _function("header_macro", {"spellingLoc": _loc(60, 5, HEADER), "expansionLoc": _loc(90, 5, "src/a.c")}, inner=[body]),
+        _function("pasted", {"spellingLoc": _loc(0, 6, SCRATCH), "expansionLoc": _loc(120, 5, "src/a.c")}, inner=[body]),
+        _function("pasted_in_header", {"spellingLoc": _loc(9, 16, SCRATCH), "expansionLoc": _loc(60, 5, HEADER)}, inner=[body]),
+        _function("pasted_in_system", {"spellingLoc": _loc(9, 16, SCRATCH), "expansionLoc": _loc(60, 5, "/usr/include/strings.h")}, inner=[body]),
     )
-    assert facts.editable_defined == {"defined", "pasted"}
+    assert facts.editable_defined == {"defined", "given", "header_macro", "pasted"}
