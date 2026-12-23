@@ -11,6 +11,7 @@ from leanc.rules.clang_nodes import (
     CALL,
     CASTS,
     COMPOUND_ASSIGNMENT,
+    DEREFERENCE,
     LOAD,
     MEMBER,
     PARAMETER_DECL,
@@ -109,7 +110,7 @@ class _MemberPointers:
             return self._parameter_stays(uses.unit, user, position - 1)
         if kind == VAR_DECL:
             return (uses.unit.name, user["id"]) in self.kept_in_place
-        if (kind == UNARY_OPERATOR and opcode == "*") or user.get("isArrow"):
+        if (kind == UNARY_OPERATOR and opcode == DEREFERENCE) or user.get("isArrow"):
             return self._object_stays(uses, user)
         if kind in CASTS:
             return user["castKind"] in TESTS

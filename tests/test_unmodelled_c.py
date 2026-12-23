@@ -40,7 +40,7 @@ EVERYTHING_COMMUTES = {
     "library readers": "int f(const char *s, const char *t) { return (int)(strlen(s) + strlen(t)) + strcmp(s, t); }",
     "a local array": "int f(int a) { int t[3] = {a, doubled(a), 1}; return t[0] + t[1] + doubled(t[2]); }",
     "a character class": "int f(const char *s) { return isdigit((unsigned char)s[0]) && isdigit((unsigned char)s[1]); }",
-    "an assembly statement": "int f(int a) { __asm__ volatile(\"nop\"); return a + a; }",
+    "an assembly statement": "int f(int a) { __asm__ volatile(\"nop\" : : \"r\"(1)); return a + a; }",
     "a condition that steps": "int f(int a) { return (a++ ?: a) + 1; }",
     "errno": "int f(int a) { errno = outside(a); return errno + a; }",
     "a size": "int f(int a) { return (int)sizeof(a++ + a++); }",
@@ -76,7 +76,7 @@ PARTS_THAT_CLASH = {
     "a step of the assigned variable": "int f(int a) { a = a++ + 1; return a; }",
     "a step beside a read through a pointer": "int f(int *p) { return *p + (*p)++; }",
     "a member and its step": "int f(struct queue *q) { return q->top++ + q->top; }",
-    "a member behind a moved pointer": "int f(struct queue *p, struct queue *q) { return (p++)->top++ + q->top; }",
+    "a member behind a moved pointer": "int f(struct queue *p, struct queue *q) { return q->top++ + (p++)->top; }",
     "an assignment beside a reader": "int f(int *p) { return read(p) + (*p = 3); }",
 }
 USED_BIT_FIELDS = {

@@ -166,6 +166,12 @@ def test_a_cast_that_wp_cannot_read_is_harmless_only_in_c_code(fake_framac, plac
     assert res.outcome is outcome and (WHAT_TO_DO[UNREADABLE_CAST] in res.summary) is (outcome is not Outcome.PASS)
 
 
+@pytest.mark.parametrize("text", ["Memory model hypotheses for function 'add': requires x", "No definition for 'level' interpreted as reads nothing"])
+def test_a_warning_with_a_known_remedy_names_it(text):
+    advice = next(advice for sign, advice in WHAT_TO_DO.items() if sign in text)
+    assert _gap(f"[wp] src/impl.c:2: Warning: {text}").problem == f"[wp] {text}: {advice}"
+
+
 def test_a_line_with_a_warning_in_another_form_is_a_gap():
     gap = _gap("[wp] Goal typed_add_ensures: Warning: Target turned to False")
     assert gap is not None and gap.file is None and "Target turned to False" in gap.problem

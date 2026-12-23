@@ -19,6 +19,7 @@ __all__ = [
     "CALL",
     "CASTS",
     "COMPOUND_ASSIGNMENT",
+    "DEREFERENCE",
     "LOAD",
     "MEMBER",
     "PARAMETER_DECL",
@@ -55,6 +56,7 @@ CASTS = frozenset({"CStyleCastExpr", "ImplicitCastExpr"})
 LOAD = "LValueToRValue"
 ARRAY_DECAY = "ArrayToPointerDecay"
 ADDRESS_OF = "&"
+DEREFERENCE = "*"
 AUTOMATIC_STORAGE = frozenset({None, "auto", "register"})
 
 FunctionKey = tuple[str | None, str]
@@ -81,11 +83,9 @@ def unwrapped(node: dict) -> dict:
 
 
 def _parts_inside(node: dict) -> list[dict]:
-    kind = node[KIND_KEY]
-    reads_a_pointer = node.get("castKind") == LOAD or node.get("isArrow") or (kind == UNARY_OPERATOR and node["opcode"] == "*")
-    if reads_a_pointer:
+    if node.get("isArrow") or node.get("opcode") == DEREFERENCE:
         return []
-    if kind == SUBSCRIPT:
+    if node[KIND_KEY] == SUBSCRIPT:
         return [operand for operand in inner(node) if unwrapped(operand).get("castKind") == ARRAY_DECAY]
     return inner(node)
 

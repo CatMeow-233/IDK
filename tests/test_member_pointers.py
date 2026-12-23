@@ -24,6 +24,7 @@ static int sum(const int *t, int n) { int s = 0; for (int i = 0; i < n; i++) s +
 static char first(struct bytes *p) { return p->c[0]; }
 static char second(struct bytes *p) { char *t = p->c; return t[1]; }
 static char extension(struct bytes *p) { char *t = __extension__ p->c; return t[1]; }
+static char from_element(struct bytes *p) { char *t = &p->c[0]; return t[1]; }
 static int seen(const int *p) { return *p; }
 static int down(int *p, int n) { return n ? down(p, n - 1) : *p; }
 static int along(int *p, int n) { return n ? along(p + 1, n - 1) : *p; }
@@ -38,6 +39,7 @@ MAY_LEAVE_THE_MEMBER = {
     "a parameter that is copied": "char f(struct record *r) { return handed_on(r->tag); }",
     "a parameter whose member array is moved": "char f(struct outer *o) { return second(&o->head); }",
     "a parameter whose member array is marked as an extension": "char f(struct outer *o) { return extension(&o->head); }",
+    "a parameter with a moved pointer to an element": "char f(struct outer *o) { return from_element(&o->head); }",
     "a subscripted local pointer": "char f(struct record *r) { char *t = r->tag; return t[2]; }",
     "a moved local pointer": "char f(struct record *r) { char *t = r->tag; t++; return *t; }",
     "a local pointer assigned later": "char f(struct record *r) { char *t; t = r->tag; return *t; }",
