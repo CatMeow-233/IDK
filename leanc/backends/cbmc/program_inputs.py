@@ -12,6 +12,7 @@ from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
 )
+from leanc.backends.cbmc.shell_text import SHELL_TEXT_RULE_ID, shell_text_problem
 from leanc.backends.cbmc.silent_words import silent_word_problem
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, reach_sites, vacuity_divergence
@@ -107,11 +108,18 @@ def _cprover_pragma_problem(source: str, what: str, text: str) -> ToolProblem | 
     )
 
 
+def _shell_text_tool_problem(summary: str) -> ToolProblem:
+    return ToolProblem(Outcome.ERROR, summary, [Diagnostic(tool=TOOL, rule_id=SHELL_TEXT_RULE_ID, severity="error", message=summary)])
+
+
 def _preprocessed(
     ctx: BackendContext, limits: Limits, source: str, vacuity: bool, invocations: list[ToolInvocation]
 ) -> str | ToolProblem:
     what = _what(source, vacuity)
     argv = preprocess_argv(ctx, source, vacuity=vacuity)
+    shell_text = shell_text_problem(argv)
+    if shell_text is not None:
+        return _shell_text_tool_problem(f"{what} {shell_text}")
     proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx), env_extra=pinned_build_time(ctx))
     log_name = ctx.log_name(STAGE, f"preprocess{WITH_DEFINE if vacuity else ''} {source}")
     invocations.append(proc.to_invocation(TOOL, ctx.run_dir, log_name))
