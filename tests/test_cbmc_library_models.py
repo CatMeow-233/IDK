@@ -6,6 +6,7 @@ from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_pro
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS
+from leanc.backends.cbmc.gate_state import HARNESS_PROBLEMS
 from leanc.backends.cbmc.library_models import LIBRARY_MODEL_RULE_ID, model_sections
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT
 from leanc.foundation.models import StageResult
@@ -110,6 +111,9 @@ def test_the_harness_is_held_to_the_same_rule_and_a_counterexample_still_wins(tm
     harness = HARNESS.replace("return 0;", 'char *end;\n    (void)strtol("1", &end, 10);\n    return 0;').replace(
         "#include", "#include <stdlib.h>\n#include", 1
     )
-    assert _verified(tmp_path / "pass", SIGN_ONLY, harness=harness).outcome is Outcome.INCONCLUSIVE
+    refused = _verified(tmp_path / "pass", SIGN_ONLY, harness=harness)
+    assert refused.outcome is Outcome.INCONCLUSIVE
+    (problem,) = refused.details[HARNESS_PROBLEMS]
+    assert problem in refused.summary and problem.startswith(HARNESS_FILE)
     result = _verified(tmp_path / "fail", MAGNITUDE, harness=harness)
     assert result.outcome is Outcome.FAIL and "strtol()" in result.summary and HARNESS_FILE in result.summary

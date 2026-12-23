@@ -191,6 +191,8 @@ class CbmcGate:
         if len(refused) > MAX_LISTED_ITEMS:
             self.gap_reasons.append(f"{len(refused) - MAX_LISTED_ITEMS} more library call(s) refused (details.library_models)")
         self.diagnostics.extend(call.diagnostic(TOOL) for call in refused)
+        for call in refused:
+            self.record_unit_problem(call.location.file if call.location else None, call.describe())
         self.details["library_models"]["refused"] = [call.detail() for call in refused]
         called, defined = called_library_functions([table])
         models = library_models(called, defined, malloc_may_fail=self.ctx.spec.verification.malloc_may_fail)
