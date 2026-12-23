@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from leanc.backends.cbmc.library_models import (
+    ARGUMENTS_NOT_VISIBLE,
     FORMAT_REMEDY,
     MODEL_NOT_MEASURED,
     PADDING_COMPARED,
@@ -255,11 +256,16 @@ void w_calls(const char *text, struct padded *p, struct nested *n, struct packed
     memcmp(text, "abc", 3);
     strtol(text, 0, 10);
     printf("%s", text ? "yes" : text);
+    (&memcmp)(p, p + 1, sizeof *p);
+    (*memcmp)(p, p + 1, sizeof *p);
+    int (*compare)(const void *, const void *, size_t) = memcmp;
+    compare(p, p + 1, sizeof *p);
 }
 """
 CALLS_FILE = "calls.c"
 FORMAT_LINES = {13: "%s", 14: "literal format", 15: "fewer arguments", 16: "writes memory", 17: "%.*s", 18: "literal format", 25: "%s"}
 PADDED_LINES = (19, 20, 22)
+POINTER_LINES = (26, 27, 28)
 POINTER_LINE = 8
 
 
@@ -271,16 +277,16 @@ def test_the_refused_calls_of_a_program_carry_their_place_and_reason(tmp_path, n
     assert set(printed) == {*FORMAT_LINES, POINTER_LINE}
     assert all(FORMAT_LINES[line] in printed[line] and FORMAT_REMEDY in printed[line] for line in FORMAT_LINES)
     compared = {line: call.reason for (line, function), call in found.items() if function == "memcmp"}
-    assert compared == dict.fromkeys(PADDED_LINES, PADDING_COMPARED)
+    assert compared == dict.fromkeys(PADDED_LINES, PADDING_COMPARED) | dict.fromkeys(POINTER_LINES, ARGUMENTS_NOT_VISIBLE)
     assert MODEL_NOT_MEASURED in found[24, "strtol"].reason
     assert found[24, "strtol"].location.function == "w_calls" and found[24, "strtol"].location.file == CALLS_FILE
-    assert len(refused) == len(FORMAT_LINES) + 1 + len(PADDED_LINES) + 1
+    assert len(refused) == len(FORMAT_LINES) + 1 + len(PADDED_LINES) + len(POINTER_LINES) + 1
 
 
 def test_a_called_function_without_a_visible_reference_is_refused_without_a_place(tmp_path, needs_cbmc):
     (tmp_path / CALLS_FILE).write_text(CALLS)
     table = _symbol_table(tmp_path, Path(CALLS_FILE))
-    declared = {name: table[name] for name in ("strtol", "printf")}
+    declared = {name: table[name] for name in ("strtol", "memcmp", "printf")}
     assert {call.function: call.location for call in refused_calls(declared)} == dict.fromkeys(declared)
 
 

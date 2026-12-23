@@ -48,6 +48,9 @@ PADDING_COMPARED = (
     "compares a record with padding bytes, which CBMC sets to zero in an initialiser and copies in an assignment "
     "while the build leaves them unspecified; compare the members instead"
 )
+ARGUMENTS_NOT_VISIBLE = (
+    "is used through a pointer, so it is not visible whether a record with padding bytes is compared; call it by its name"
+)
 
 
 @dataclass(frozen=True)
@@ -193,8 +196,8 @@ def _holds_padding(table: SymbolTable, node: Any, seen: frozenset[str] = frozens
     )
 
 
-def _compares_padding(table: SymbolTable, reference: _Reference) -> bool:
-    pointers = [layer for argument in reference.arguments or () for layer in _without_casts(argument)]
+def _compares_padding(table: SymbolTable, arguments: Iterable[Any]) -> bool:
+    pointers = [layer for argument in arguments for layer in _without_casts(argument)]
     pointees = [part for layer in pointers if node_id(named_part(layer, "type")) == "pointer" for part in _parts(named_part(layer, "type"))]
     return any(_holds_padding(table, pointee) for pointee in pointees)
 
@@ -204,7 +207,9 @@ def _refusal(table: SymbolTable, reference: _Reference) -> str | None:
         problem = _format_problem(reference)
         return f"{problem}; {FORMAT_REMEDY}" if problem else None
     if reference.function == MEMORY_COMPARISON:
-        return PADDING_COMPARED if _compares_padding(table, reference) else None
+        if reference.arguments is None:
+            return ARGUMENTS_NOT_VISIBLE
+        return PADDING_COMPARED if _compares_padding(table, reference.arguments) else None
     return f"is called; {MODEL_NOT_MEASURED}"
 
 
