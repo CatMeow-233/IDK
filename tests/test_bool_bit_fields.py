@@ -77,6 +77,7 @@ MAY_HOLD_A_BOOL_BIT_FIELD = (
     'const char *w = "why??";\nstruct s { _Bool a : 1; };',
     "#pragma omp parallel default(none)\nstruct s { _Bool a : 1; };",
     "char q = '?;\nstruct s { _Bool a : 1; };",
+    "int x = 'a; struct s { _Bool a : 1; }; int y = 'b; int z = 'c;",
     '__attribute__((annotate(R"(a" ? "b)"))) int x;\nstruct s { _Bool a : 1; };',
     'struct s { _Bool __attribute__((annotate(R"(a" ? "b)"))) a : 1; };',
 )
