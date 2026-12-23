@@ -14,6 +14,8 @@ from leanc.lang.clang_ast import (
     NAME_KEY,
     PLACE_KEY,
     RECORD_DECL,
+    STATIC_STORAGE,
+    STORAGE_CLASS_KEY,
     SYSTEM_ROLES,
     TYPEDEF_DECL,
     VAR_DECL,
@@ -21,7 +23,7 @@ from leanc.lang.clang_ast import (
     FileRole,
     placed_declarations,
 )
-from leanc.rules.clang_nodes import is_automatic, nodes
+from leanc.rules.clang_nodes import inner, is_automatic, is_scalar, nodes, taken_addresses, type_text, variables
 
 COMPILER_TOOL = "clang"
 OUTSIDE_THE_PROJECT = SYSTEM_ROLES | {FileRole.PSEUDO}
@@ -65,16 +67,24 @@ def project_declarations(gate: WpGate) -> dict[str, list[dict]] | Verdict:
     return declarations
 
 
-def _static_variables(function: dict) -> list[str]:
-    declared = [node for node in nodes(function) if node[KIND_KEY] == VAR_DECL and not is_automatic(node)]
-    return [f"{function[NAME_KEY]}_{node[NAME_KEY]}" for node in declared]
+def _named_by_frama_c(declaration: dict) -> list[tuple[str, dict]]:
+    if declaration[KIND_KEY] != FUNCTION_DECL:
+        return [(declaration[NAME_KEY], declaration)] if declaration[KIND_KEY] == VAR_DECL else []
+    static = [node for node in nodes(declaration) if node[KIND_KEY] == VAR_DECL and not is_automatic(node)]
+    return [(f"{declaration[NAME_KEY]}_{node[NAME_KEY]}", node) for node in static]
+
+
+def _may_be_pointed_to(variable: dict, addressed: set[str]) -> bool:
+    is_static_scalar = variable.get(STORAGE_CLASS_KEY) == STATIC_STORAGE and is_scalar(variable) and "[" not in type_text(variable)
+    return not is_static_scalar or variable[NAME_KEY] in addressed
 
 
 def global_variables(declarations: dict[str, list[dict]]) -> tuple[str, ...]:
     names: set[str] = set()
-    for node in chain.from_iterable(declarations.values()):
-        if node[KIND_KEY] == VAR_DECL:
-            names.add(node[NAME_KEY])
-        elif node[KIND_KEY] == FUNCTION_DECL:
-            names.update(_static_variables(node))
-    return tuple(sorted(names))
+    for unit in declarations.values():
+        operands = [operand for node in unit for address in taken_addresses(node) for operand in inner(address)]
+        addressed = {variable[NAME_KEY] for operand in operands for variable in variables(operand)}
+        declared = chain.from_iterable(map(_named_by_frama_c, unit))
+        names |= {name for name, variable in declared if _may_be_pointed_to(variable, addressed)}
+    later_copies = {f"{name}_{copy}" for name in names for copy in range(len(declarations) - 1)}
+    return tuple(sorted(names | later_copies))

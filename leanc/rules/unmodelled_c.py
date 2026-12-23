@@ -18,10 +18,10 @@ from leanc.rules.clang_nodes import (
     called_function,
     inner,
     is_automatic,
+    is_scalar,
     nodes,
     parts_of_the_object,
     taken_addresses,
-    type_text,
     variables,
 )
 from leanc.rules.member_pointers import pointers_out_of_a_member
@@ -44,9 +44,6 @@ READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
 UNNAMED_RECORD_WORDS = frozenset({"unnamed", "anonymous"})
 MAYBE_VOLATILE_RE = re.compile(r"\b(?:volatile|typeof)\b")
 QUALIFIED_NAME_RE = re.compile(r"((?:\b(?:const|volatile|restrict) )*)((?:\b(?:struct|union|enum) )?\b[A-Za-z_]\w*)")
-SCALAR_TYPE_RE = re.compile(
-    r"\*[^*]*$|^(?:(?:const|volatile|signed|unsigned|char|short|int|long|float|double|_Bool|__int128|enum \w+)(?: |$))+$"
-)
 BIT_FIELD = (
     "WP gives a bit-field the whole range of its declared type, so it does not see that a value that does not fit is cut "
     "off; use a plain member and mask the value"
@@ -87,10 +84,6 @@ class _Effects(NamedTuple):
 MEMORY = _Location("")
 READS_MEMORY = _Effects(reads=frozenset({MEMORY}))
 CHANGES_MEMORY = _Effects(READS_MEMORY.reads, READS_MEMORY.reads)
-
-
-def _is_scalar(node: dict) -> bool:
-    return SCALAR_TYPE_RE.search(type_text(node)) is not None
 
 
 def _joined(parts: Iterable[_Effects]) -> _Effects:
@@ -192,7 +185,7 @@ class _EvaluationOrder:
         locations = {_Location(variable["id"], private=True) for variable in based_on if variable["id"] in private}
         if locations and len(locations) == len(based_on):
             return frozenset(locations)
-        if not _is_scalar(lvalue):
+        if not is_scalar(lvalue):
             return frozenset({*locations, MEMORY})
         members = [part["referencedMemberDecl"] for part in parts_of_the_object(lvalue) if part[KIND_KEY] == MEMBER]
         names = members[:1] or [variable[NAME_KEY] for variable in based_on]
