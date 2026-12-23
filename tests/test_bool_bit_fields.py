@@ -48,12 +48,15 @@ TRUNCATED = ["s.a |= x;", "s.a |= x & 4;", "s.b += 1;", "s.a <<= 1;", "s.a ^= 3;
 MAY_HOLD_A_BOOL_BIT_FIELD = (
     "struct s { _Bool a : 1; };",
     "typedef _Bool flag;\nstruct s { int n; struct { int m; } in;\n# 4 \"x.h\"\n flag a:WIDTH; };",
-    "struct s { __typeof__((X ? 1 : 2)) n, : 0; _Bool a; };",
+    "struct s { __typeof__((X ? (_Bool)1 : 2)) n, : 0; };",
+    "extern _Bool b;\nstruct s { int n; __typeof__(b) a : 1; };",
 )
 NO_BOOL_BIT_FIELD = (
     "struct s { int a : 1; };",
     "struct s { _Bool a; };",
+    "_Bool nondet_bool(void);\nstruct s { int a : 1; };",
     "int f(_Bool a, int b) { switch (b) { case 1: return a; default: b = 2; } return a ? b : -b; }",
+    "typedef struct { int a : 1; } bits;\n_Bool f(int c) { return c ? 1 : 0; }",
 )
 
 

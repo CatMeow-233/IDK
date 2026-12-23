@@ -58,9 +58,9 @@ _ATOMIC_RE = re.compile(r"\b_Atomic\b(?P<specifier>(?=\s*\())?")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 _TAGGED_RE = re.compile(r"enum (?:\w+::)*(\w+)")
 _BOOL_RE = re.compile(r"\b_Bool\b")
-_BIT_FIELD_RE = re.compile(
-    r"[;{}]\s*+(?!case\b|default\b)(?:[^;{}?():]|\((?:[^()]|\([^()]*\))*+\))*+:\s*[\w(]"
-)
+_BOOL_TYPEDEF_RE = re.compile(r"\btypedef\b[^;]*\b_Bool\b")
+_MAY_NAME_BOOL_RE = re.compile(r"\b(?:_Bool|typeof|__typeof|__typeof__)\b")
+_STATEMENT_WITH_A_COLON_RE = re.compile(r"[;{}]\s*+(?!case\b|default\b)[^;{}:]*+:[^;{}]*+")
 _UNNAMED_RE = re.compile(r"enum .*\(unnamed .*?(:\d+:\d+)\)")
 
 
@@ -158,9 +158,16 @@ def _type_uses(text: str) -> str:
     return _CONSTANTS_ONLY_RE.sub(_blanked, _LINE_MARKER_RE.sub(_blanked, text))
 
 
+def _may_hold_a_bool_bit_field(text: str) -> bool:
+    if _BOOL_RE.search(text) is None:
+        return False
+    has_another_name = _BOOL_TYPEDEF_RE.search(text) is not None
+    return any(has_another_name or _MAY_NAME_BOOL_RE.search(found.group()) for found in _STATEMENT_WITH_A_COLON_RE.finditer(text))
+
+
 def needs_conversion(text: str) -> bool:
     unmarked = _LINE_MARKER_RE.sub(_blanked, text)
-    if _BOOL_RE.search(unmarked) is not None and _BIT_FIELD_RE.search(unmarked) is not None:
+    if _may_hold_a_bool_bit_field(unmarked):
         return True
     return _WORD_RE.search(_CONSTANTS_ONLY_RE.sub(_blanked_if_every_constant_is_int, unmarked)) is not None
 
