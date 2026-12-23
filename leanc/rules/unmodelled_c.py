@@ -65,9 +65,9 @@ VOLATILE_DROPPED = (
 )
 MEMBER_POINTER = (
     "this pointer into a struct may leave its member: it is stored, returned, indexed or moved, here or in a function it "
-    "is passed to, or it points to an element whose index is not a constant inside the array; WP checks it only against "
-    "the whole struct and keeps the memory of each scalar type apart, so it does not see an access that runs from one "
-    "member into another; index the member itself, or pass a pointer to the struct"
+    "is passed to, or it points to an element whose index is not written as a plain number below every bound of the array; "
+    "WP checks it only against the whole struct and keeps the memory of each scalar type apart, so it does not see an "
+    "access that runs from one member into another; index the member itself, or pass a pointer to the struct"
 )
 
 

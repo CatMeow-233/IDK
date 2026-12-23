@@ -12,7 +12,7 @@ DECLARATIONS = """\
 #include <string.h>
 struct record { char tag[2]; short value; char *name; };
 struct bytes { char c[2]; };
-struct outer { struct bytes head; short value; struct bytes more[3]; char grid[2][2]; };
+struct outer { struct bytes head; short value; struct bytes more[3]; char grid[2][4]; };
 struct text { char head[2]; char rest; };
 struct matrix { int cell[9]; }; struct links { struct pair *only; struct pair *more[2]; };
 struct pair { int first; int second; };
@@ -58,6 +58,7 @@ MAY_LEAVE_THE_MEMBER = {
     "an element at an unknown index": "char f(struct record *r, int i) { char *t = &r->tag[i]; return *t; }",
     "an element at an unknown index for a function": "int f(struct ring *q, int i) { return step(&q->data[i]); }",
     "the end of an array": "char f(struct record *r) { return *&r->tag[2]; }",
+    "a row past the end": "char f(struct outer *o) { char *t = &o->grid[2][0]; return *t; }",
     "a member of an element at an unknown index": "char f(struct outer *o, int i) { char *t = &o->more[i].c[0]; return *t; }",
     "a row at an unknown index": "char f(struct outer *o, int i) { char *t = o->grid[i]; return *t; }",
     "a parameter with an element at an unknown index": "char f(struct outer *o) { return element(&o->head, 2); }",
@@ -87,6 +88,7 @@ STAYS_IN_THE_MEMBER = {
     "a local pointer to one element": "int f(struct ring *q) { struct pair *p = &q->last[0]; p->first = 1; p->second += 2; return p->second; }",
     "parentheses": "int f(struct ring *q) { int *p = (&q->data[0]); *(p) = step((p)); return (q->last[1]).first; }",
     "the last element": "int f(struct ring *q) { int *p = &q->data[3]; return *p; }",
+    "the last element of the last row": "char f(struct outer *o) { char *t = &o->grid[1][3]; return *t; }",
     "an element of an array of structs": "int f(int i) { short *p = &table[i].value; return *p; }",
     "a struct with one member": "short f(struct pool *p, int i) { struct outer *o = &p->slots[i]; o++; return o->value; }",
     "a struct of pointers": "int f(struct links *l) { struct pair **p = l->more; return p[1] == l->only; }",
