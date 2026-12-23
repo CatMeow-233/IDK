@@ -1,7 +1,18 @@
 from __future__ import annotations
 
 import pytest
-from wp_support import ADD_C, ADD_H, GOOD_CONTRACT, PASS_CONSOLE, PASSING, fake_framac_installer, fake_goal, make_project
+from wp_support import (
+    ADD_C,
+    ADD_H,
+    GOOD_CONTRACT,
+    PASS_CONSOLE,
+    PASSING,
+    SMOKE_GOAL,
+    fake_framac_installer,
+    fake_goal,
+    fake_run,
+    make_project,
+)
 
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import PROPERTY_REPORT_FLAG
@@ -141,6 +152,12 @@ def test_only_a_pass_is_followed_by_the_property_report(fake_framac):
     unproved = [fake_goal("ensures", passed=False, verdict="timeout"), *PASSING[1:]]
     res = run_wp(fake_framac(unproved, PASS_CONSOLE.replace("6 / 6", "5 / 6")))
     assert res.outcome is Outcome.INCONCLUSIVE and res.details["assumed_properties"] is None
+    assert not any(PROPERTY_REPORT_FLAG in i.argv for i in res.invocations)
+
+
+def test_a_contradiction_that_only_the_repeated_smoke_tests_find_ends_without_the_property_report(fake_framac):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, cpu_limited_runs=[fake_run({SMOKE_GOAL: "valid"})]))
+    assert res.outcome is Outcome.INCONCLUSIVE and [f.kind for f in res.failures] == ["vacuity"]
     assert not any(PROPERTY_REPORT_FLAG in i.argv for i in res.invocations)
 
 

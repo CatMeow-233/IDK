@@ -96,6 +96,8 @@ def _reasons_not_proved(evidence: ProofEvidence) -> list[str]:
             f"{len(tally.smoke_failed) + unreachable} smoke test(s) failed - the contract or code is (partly) vacuous: "
             f"{listed[:MAX_VACUITY_CHARS]}"
         )
+    elif tally.smoke_total == 0:
+        problems.append("WP ran no smoke test, so vacuity cannot be excluded")
     if evidence.missing_specification:
         problems.append(
             "called function(s) with neither code nor ACSL specification ("
@@ -104,8 +106,6 @@ def _reasons_not_proved(evidence: ProofEvidence) -> list[str]:
         )
     if tally.non_smoke == 0 or not tally.target_goals:
         problems.append(f"WP generated no proof obligation for {target}() (is it defined in the editable sources?)")
-    if tally.smoke_total + unreachable == 0:
-        problems.append("WP ran no smoke test, so vacuity cannot be excluded")
     return problems
 
 

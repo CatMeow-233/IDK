@@ -116,6 +116,16 @@ def test_unreachable_code_is_a_vacuity_result(fake_framac):
     assert res.details["smoke_tests"] == {"passed": 1, "total": 2}
 
 
+def test_a_proof_without_a_smoke_test_is_no_pass(fake_framac):
+    res = _verdict_of(fake_framac, fake_run({}))
+    assert res.outcome is Outcome.INCONCLUSIVE and "WP ran no smoke test" in res.summary, res.summary
+
+
+def test_unreachable_code_alone_is_a_failed_smoke_test(fake_framac):
+    res = _verdict_of(fake_framac, _with_unreachable_code(fake_run({})))
+    assert "1 smoke test(s) failed" in res.summary and "WP ran no smoke test" not in res.summary, res.summary
+
+
 def test_unreachable_code_beside_refuted_smoke_tests_is_counted_exactly(fake_framac):
     run = _with_unreachable_code(_with_smoke_line(fake_run(ONE_REFUTED_OF_TWO), 1, 3))
     run = dataclasses.replace(run, console=run.console.replace(" goals scheduled\n", f" goals scheduled\n{UNREACHABLE_PLACE}"))
