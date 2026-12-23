@@ -190,15 +190,29 @@ int safe_array_get(const int *arr, size_t len, size_t idx, int *out)
     return SAFE_ARRAY_OK;
 }
 """
+SECOND_SOURCE = "src/counter.c"
+SAME_NAME_ELSEWHERE = """static int is_null(int value)
+{
+    return value == 0;
+}
+int counter_is_null(int value)
+{
+    return is_null(value);
+}
+"""
 
 
 def test_compiled_functions_that_no_change_reaches_are_named(project, needs_clang, monkeypatch, capsys):
     (project / SOURCE).write_text(UNUSUAL_FUNCTIONS, encoding="utf-8")
+    (project / SECOND_SOURCE).write_text(SAME_NAME_ELSEWHERE, encoding="utf-8")
+    spec = project / "spec.yaml"
+    spec.write_text(spec.read_text(encoding="utf-8").replace(f"[{SOURCE}]", f"[{SOURCE}, {SECOND_SOURCE}]"), encoding="utf-8")
     _use_fake_gates(monkeypatch, project, lambda text: PASSING)
-    record = _record(project, capsys)
-    assert {m["function"] for m in record["mutants"]} == {"safe_array_get"}
+    record = _record(project, capsys, "--check-unapproved")
+    changed = {(m["file"], m["function"]) for m in record["mutants"]}
+    assert changed == {(SOURCE, "safe_array_get"), (SECOND_SOURCE, "is_null"), (SECOND_SOURCE, "counter_is_null")}
     assert record["functions_not_changed"] == [f"{SOURCE}:3:same", f"{SOURCE}:4:is_null", f"{SOURCE}:8:beyond"]
-    assert _strength(project) == 0
+    assert _strength(project, "--check-unapproved") == 0
     assert f"{strength_command.NOT_CHANGED}: {', '.join(record['functions_not_changed'])}\n" in capsys.readouterr().out
 
 

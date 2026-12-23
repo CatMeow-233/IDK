@@ -108,14 +108,17 @@ class StrengthRun:
         generated = [mutant for rel, text in sources.items() for mutant in source_mutants(rel, text)]
         if not generated:
             raise LeanCError(NOTHING_TO_CHANGE)
-        changeable = {mutant.function for mutant in generated}
+        changeable = {(mutant.file, mutant.function) for mutant in generated}
         judged: list[dict[str, Any]] = []
         dropped: Counter[str] = Counter(unchanged_object=0, not_built=0)
         stop: Stop | None = None
         with tempfile.TemporaryDirectory(dir=self.run_dir) as work:
             ctx = make_context(self.spec, self.root, Path(work), self.options)
             originals = {rel: self._object_digest(ctx, sources, rel) for rel in sources}
-            compiled = {function for rel in sources for function in self._compiled_functions(ctx, rel)}
+            not_changed = {
+                function for rel in sources for function in self._compiled_functions(ctx, rel)
+                if (rel, function.rpartition(":")[2]) not in changeable
+            }
             for mutant in sorted(generated, key=_mixed_order_key):
                 stop = self._stop(len(judged), deadline)
                 if stop is not None:
@@ -130,7 +133,7 @@ class StrengthRun:
                     judged.append(self._judge(mutant, changed, baseline))
         return {
             **self._heading(baseline),
-            "functions_not_changed": sorted(function for function in compiled if function.rpartition(":")[2] not in changeable),
+            "functions_not_changed": sorted(not_changed),
             "generated": len(generated),
             **dropped,
             "not_started": len(generated) - dropped.total() - len(judged),
