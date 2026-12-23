@@ -87,6 +87,8 @@ READ_DIFFERENTLY = {
 
 NUMBERS_IN_ONE_ENUMERATOR = 26
 SECONDS_FOR_ONE_ENUMERATOR = 5.0
+ENUMERATORS_AFTER_A_LARGE_ONE = 10_000
+SECONDS_FOR_MANY_ENUMERATORS = 10.0
 ENUMERATORS = "enum { LOW = 1, WIDE = 0xffffffffu, WIDER = 0x100000000, NEXT_LOW = 2, BELOW = -1 };\n"
 TRUE_OF_THE_ENUMERATORS = ["0 - NEXT_LOW < 0", "0 - WIDE < 0", "BELOW / 2 == 0 && sizeof(BELOW - 1) == 4", "0 - (LOW ? NEXT_LOW : BELOW) < 0L"]
 
@@ -146,6 +148,15 @@ def test_an_enumerator_after_one_that_does_not_fit_int_keeps_the_type_clang_give
     assert len(runs) == 3
     assert refuted_forms(tmp_path, text) == set(range(len(TRUE_OF_THE_ENUMERATORS)))
     assert refuted_forms(tmp_path, result) == set()
+
+
+def test_many_enumerators_after_one_that_does_not_fit_int_are_read_in_bounded_time(tmp_path):
+    names = [f"K{index}" for index in range(ENUMERATORS_AFTER_A_LARGE_ONE)]
+    text = f"enum {{ TOP = 0x80000000u, {', '.join(f'{name} = 1' for name in names)} }};\nlong v[] = {{{', '.join(names)}}};\n"
+    started = time.process_time()
+    result, _ = converted(enum_context(tmp_path), text)
+    assert isinstance(result, str) and "((int)(K1))" in result
+    assert time.process_time() - started < SECONDS_FOR_MANY_ENUMERATORS
 
 
 @pytest.mark.parametrize(

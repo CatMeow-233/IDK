@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from bisect import bisect_right
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from itertools import accumulate
 from typing import Any
 
 __all__ = ["EnumOperandError", "EnumRewrite", "clang_view", "enum_rewrite", "may_read_enums_differently", "same_code"]
@@ -35,6 +37,7 @@ SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
 FILE_NAME_LINES = ("; ModuleID", "source_filename")
 
 _WORD_RE = re.compile(r"\benum\b")
+_ANY_WORD_RE = re.compile(r"[\w$]+")
 _CONSTANTS_ONLY_RE = re.compile(r"\benum\b(?:\s+[A-Za-z_]\w*)?\s*\{(?P<body>(?:(?!\benum\b)[^{};\"'])*)\}\s*;")
 _SMALL_ENUMERATOR_RE = re.compile(
     r"\s*(?P<name>\w+)\s*(?P<start>=\s*(?:-?\s*(?:0[xX][0-9a-fA-F]{1,7}|\d{1,9})(?![\w.])|(?P<near>[A-Za-z_]\w*)(?:\s*[-+]\s*\d{1,3}\b)?)\s*)?"
@@ -202,10 +205,21 @@ def _fits_int(value: int) -> bool:
     return -(1 << INT_BITS - 1) <= value < 1 << INT_BITS - 1
 
 
-def _uses_of(name: str, text: str) -> list[int]:
+def _require_ascii(name: str) -> None:
     if not name.isascii():
         raise EnumOperandError(f"the name {name} of an enum or enumerator that CBMC types differently is not ASCII")
-    return [use.start() for use in re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", text)]
+
+
+def _is_used(tag: str, text: str) -> bool:
+    _require_ascii(tag)
+    return re.search(rf"(?<![\w$]){re.escape(tag)}(?![\w$])", text) is not None
+
+
+def _inside_none(spans: list[tuple[int, int]]) -> Callable[[int], bool]:
+    ordered = sorted(spans)
+    starts = [start for start, _ in ordered]
+    ends = [0, *accumulate((end for _, end in ordered), max)]
+    return lambda offset: ends[bisect_right(starts, offset)] <= offset
 
 
 def _underlying(values: list[int], packed: bool) -> _Integer | None:
@@ -258,7 +272,7 @@ class _Enums:
         kind = _underlying(values, any(child["kind"] == "PackedAttr" for child in _children(node)))
         begin, tag = _offset(node, "begin"), node.get("name")
         if kind is None:
-            if uses.startswith("enum", begin) or (tag and _uses_of(tag, uses)):
+            if uses.startswith("enum", begin) or (tag and _is_used(tag, uses)):
                 raise EnumOperandError(
                     f"the {f'enum {tag}' if tag else 'unnamed enum'} has an enumerator that fits neither int nor unsigned int "
                     "and is used as a type; CBMC computes with its objects as int"
@@ -327,12 +341,15 @@ class _Operands:
         self.shown.append((_offset(node, "begin"), _end(node)))
 
     def constant_not_shown(self) -> str | None:
-        declared = {constant["loc"].get("offset") for constant in self.enums.retyped.values()}
-        for name in sorted({constant["name"] for constant in self.enums.retyped.values()}):
-            for use in _uses_of(name, self.enums.text):
-                if use not in declared and not any(begin <= use < end for begin, end in self.shown):
-                    return name
-        return None
+        constants = self.enums.retyped.values()
+        declared = {constant["loc"].get("offset") for constant in constants}
+        names = {constant["name"] for constant in constants}
+        for name in names:
+            _require_ascii(name)
+        not_shown = _inside_none(self.shown)
+        words = _ANY_WORD_RE.finditer(self.enums.text) if names else ()
+        hidden = {word.group() for word in words if word.group() in names and word.start() not in declared and not_shown(word.start())}
+        return min(hidden, default=None)
 
     def converted(self, node: dict, operand: dict) -> None:
         target, source = self.enums.of(node), self.enums.of(operand)
