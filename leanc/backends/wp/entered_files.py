@@ -14,6 +14,7 @@ from leanc.toolchain.context import BackendContext, snapshot_files
 __all__ = [
     "ENTERED_FILES_CONSEQUENCE",
     "FRAMA_C_TEXT_DIR",
+    "MACRO_LINES_FLAG",
     "clang_trace_argv",
     "RESERVED_FRAMA_C_PREFIX",
     "entered_files_problem",
@@ -31,6 +32,7 @@ MACHDEP_DIR_PREFIX = "__fc_machdep"
 HEAD_LINES = 8
 RESERVED_FRAMA_C_PREFIX = "__fc_"
 INCLUDE_LIST_DIR = "includes"
+MACRO_LINES_FLAG = "-dD"
 FRAMA_C_PREPROCESSING = "Frama-C's preprocessing"
 FRAMA_C_LABEL = "Frama-C"
 ENTERED_FILES_CONSEQUENCE = (
@@ -93,7 +95,8 @@ def include_list_path(work: Path, index: int) -> Path:
 def clang_trace_argv(ctx: BackendContext, rel: str, include_list: Path) -> list[str]:
     include_list.parent.mkdir(parents=True, exist_ok=True)
     include_list.unlink(missing_ok=True)
-    return include_trace_argv(preprocess_argv(ctx.tools.clang, ctx, rel), include_list)
+    *options, source = preprocess_argv(ctx.tools.clang, ctx, rel)
+    return include_trace_argv([*options, MACRO_LINES_FLAG, source], include_list)
 
 
 def entered_files_problem(

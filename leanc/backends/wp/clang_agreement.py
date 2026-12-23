@@ -10,6 +10,7 @@ from leanc.backends.cbmc.preprocess import REPLACEMENT_CHARACTER
 from leanc.backends.cbmc.text_agreement import (
     CLANG_TOOL,
     PROJECT_TEXT_RULE_ID,
+    PSEUDO_FILE_PREFIX,
     TextProblem,
     preprocessed_input_argv,
     snapshot_file,
@@ -17,7 +18,7 @@ from leanc.backends.cbmc.text_agreement import (
 from leanc.backends.clang import preprocess_argv
 from leanc.backends.wp.argv import build_typing_argv
 from leanc.backends.wp.console import parse_console
-from leanc.backends.wp.entered_files import kept_machdep_directory
+from leanc.backends.wp.entered_files import MACRO_LINES_FLAG, kept_machdep_directory
 from leanc.backends.wp.failures import TOOL, located_error_diagnostics
 from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.gate_state import WpGate
@@ -37,14 +38,16 @@ __all__ = ["UnitTexts", "disagreement_with_clang"]
 ASSERT_FILE = "__FC_FILENAME__"
 BEFORE_ASSERT_LINE = ["!=", "0", ",", ASSERT_FILE, ","]
 ASSERT_LINE = "<line of the assert>"
-FRAMA_C_HEADERS_FLAGS = ("-nostdinc", "-w", f"-D__FILE__={ASSERT_FILE}")
+FRAMA_C_HEADERS_FLAGS = ("-nostdinc", "-w", MACRO_LINES_FLAG, f"-D__FILE__={ASSERT_FILE}")
+LIBRARY_BRANCH = "belongs to a branch on the C library: clang takes it with only one of the system's headers and Frama-C's"
 TEXT_CONSEQUENCE = (
-    "so WP proved another program text than clang compiles (a branch on a compiler, standard or verifier macro in an "
-    f"approved header, or a trigraph); {NO_VERDICT}"
+    "so WP proved another program text than clang compiles (a branch on a compiler, standard, verifier or C library macro "
+    f"in an approved header, or a trigraph); {NO_VERDICT}"
 )
 CONSTANT_CONSEQUENCE = f"so WP proved the program with other constants than the compiled code has; {NO_VERDICT}"
 CONSTANTS_DIR = "constants"
-_DUMPED_MACRO_LINE_RE = re.compile(r"^#(?:define|undef)[ \t].*", re.MULTILINE)
+MACRO_LINE_STARTS = (["#", "define"], ["#", "undef"])
+_MACRO_LINE_RE = re.compile(r"^#(?:define|undef)[ \t].*", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -60,8 +63,9 @@ class _Unit:
         self.machdep_directory = kept_machdep_directory(proof.text_dir)
         self.index = index
         self.source = texts.source
-        self.built_code = without_directive_trace(texts.by_clang)
-        self.proved_code = _DUMPED_MACRO_LINE_RE.sub("", without_comments(texts.by_frama_c))
+        self.built_text = without_directive_trace(texts.by_clang)
+        self.built_code = _MACRO_LINE_RE.sub("", self.built_text)
+        self.proved_code = _MACRO_LINE_RE.sub("", without_comments(texts.by_frama_c))
         self.project_file = snapshot_file(self.gate.ctx)
         self.limits = self.gate.remaining_limits()
         self.constants = ClangConstants(TOOL, self.source, self.limits, self.run_clang_on)
@@ -70,7 +74,8 @@ class _Unit:
         clang_text = self.clang_text_with_frama_c_headers()
         if isinstance(clang_text, ToolProblem):
             return clang_text
-        return self.text_difference(clang_text) or self.constant_difference(clang_text)
+        clang_code = _MACRO_LINE_RE.sub("", clang_text)
+        return self.text_difference(clang_code) or self.library_branch(clang_text) or self.constant_difference(clang_code)
 
     def clang_text_with_frama_c_headers(self) -> str | ToolProblem:
         if self.machdep_directory is None:
@@ -81,8 +86,8 @@ class _Unit:
         proc = self.gate.invoke(f"clang-frama-c-headers-{self.index}", CLANG_TOOL, argv, self.limits)
         return auxiliary_run_problem(f"clang -E of {self.source} with Frama-C's headers", proc, self.limits) or proc.stdout
 
-    def text_difference(self, clang_text: str) -> ToolProblem | None:
-        by_clang = _without_assert_lines(project_tokens(clang_text, self.project_file, directive_lines=False))
+    def text_difference(self, clang_code: str) -> ToolProblem | None:
+        by_clang = _without_assert_lines(project_tokens(clang_code, self.project_file, directive_lines=False))
         by_frama_c = _without_assert_lines(project_tokens(self.proved_code, self.project_file, directive_lines=False))
         undecoded = next((token for token in by_frama_c if REPLACEMENT_CHARACTER in token.text), None)
         if undecoded is not None:
@@ -93,6 +98,18 @@ class _Unit:
         spelled = f"clang: {difference.by_clang!r}; Frama-C: {difference.by_verifier!r}"
         return self.text_problem(difference.origin, f"is not the text Frama-C reads ({spelled})")
 
+    def library_branch(self, clang_text: str) -> ToolProblem | None:
+        built, shared = self.active_lines(self.built_text), self.active_lines(clang_text)
+        differing = next((origin for origin in (*built, *shared) if built.get(origin) != shared.get(origin)), None)
+        return None if differing is None else self.text_problem(differing, LIBRARY_BRANCH)
+
+    def active_lines(self, clang_text: str) -> dict[Origin, list[str]]:
+        lines: dict[Origin, list[str]] = {}
+        for token in project_tokens(clang_text, self.project_file, directive_lines=False):
+            if not token.origin.file.startswith(PSEUDO_FILE_PREFIX):
+                lines.setdefault(token.origin, []).append(token.text)
+        return {origin: words if words[:2] in MACRO_LINE_STARTS else [] for origin, words in lines.items()}
+
     def text_problem(self, origin: Origin, finding: str) -> ToolProblem:
         location = Location(file=origin.file, line=origin.line)
         why = f"the project text clang reads for {self.source} at {location.short()} {finding}, {TEXT_CONSEQUENCE}"
@@ -100,12 +117,12 @@ class _Unit:
         found = Diagnostic(tool=TOOL, rule_id=PROJECT_TEXT_RULE_ID, severity="error", message=why, location=location)
         return ToolProblem(Outcome.ERROR, why, [found])
 
-    def constant_difference(self, clang_text: str) -> ToolProblem | None:
+    def constant_difference(self, clang_code: str) -> ToolProblem | None:
         try:
             proved = constant_sites(self.proved_code, self.project_file)
             if not proved:
                 return None
-            shared = constant_sites(clang_text, self.project_file)
+            shared = constant_sites(clang_code, self.project_file)
             built = constant_sites(self.built_code, self.project_file)
         except SiteScanError as unreadable:
             return self.constants.problem(f"the {KINDS} of {self.source} cannot be located: {unreadable}; {NO_VERDICT}")

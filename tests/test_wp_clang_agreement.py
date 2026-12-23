@@ -20,7 +20,7 @@ from wp_support import (
 from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
 from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID
 from leanc.backends.wp import clang_agreement, run_wp
-from leanc.backends.wp.clang_agreement import CONSTANT_CONSEQUENCE, FRAMA_C_HEADERS_FLAGS, TEXT_CONSEQUENCE
+from leanc.backends.wp.clang_agreement import CONSTANT_CONSEQUENCE, FRAMA_C_HEADERS_FLAGS, LIBRARY_BRANCH, TEXT_CONSEQUENCE
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
@@ -40,6 +40,35 @@ SKEWED_C = '#include "add.h"\n\nint add(int a, int b)\n{\n    return a + b + SKE
 SECOND_SOURCE = "src/second.c"
 SKEWED_SECOND_C = '#include "add.h"\n\nint second(void)\n{\n    return SKEW;\n}\n'
 SKEW_TESTS = ("defined(__clang__)", "defined(__GNUC__)", "__STDC_VERSION__ > 201112L", "!defined(__FRAMAC__)")
+LIBRARY_TESTS = ("defined(__GLIBC__)", "!__has_include(<__fc_builtin.h>)")
+USUAL_HEADER = """\
+#pragma once
+#define _GNU_SOURCE
+#include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+#if CHAR_BIT != 8 || SIZE_MAX != UINT64_MAX || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "another machine"
+#endif
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
+#define ZERO ((int)0x0u)
+#endif
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b)) /* the smaller one */
+#endif
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+static inline int zero(void) { return MIN(ZERO, INT_MAX); }
+#pragma GCC diagnostic pop
+int add(int a, int b);
+#ifdef __cplusplus
+}
+#endif
+"""
 VA_LIST_INDEX_C = """\
 #include "add.h"
 #include <stdarg.h>
@@ -105,7 +134,7 @@ def _with_a_second_source(ctx: BackendContext, text: str) -> BackendContext:
 
 
 def _header_with_a_branch(test: str) -> str:
-    branch = f"#if {test}\n#define SKEW 1\n#else\n#define SKEW 0\n#endif\n"
+    branch = f"#include <limits.h>\n#if {test}\n#define SKEW 1\n#else\n#define SKEW 0\n#endif\n"
     return ADD_H.format(contract=GOOD_CONTRACT).replace("/*@", branch + "/*@")
 
 
@@ -175,6 +204,14 @@ def test_a_header_branch_only_one_tool_takes_is_an_error(tmp_path, test):
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("test", LIBRARY_TESTS)
+def test_a_header_branch_on_the_c_library_is_an_error(tmp_path, test):
+    result = run_wp(make_project(tmp_path, header=_header_with_a_branch(test), src=SKEWED_C))
+    assert result.outcome is Outcome.ERROR, result.summary
+    assert LIBRARY_BRANCH in result.summary and result.diagnostics[0].location.file == "include/add.h"
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
 def test_every_editable_source_is_compared(tmp_path):
     ctx = make_project(tmp_path, header=_header_with_a_branch(SKEW_TESTS[0]), src=ADD_C)
     result = run_wp(_with_a_second_source(ctx, SKEWED_SECOND_C))
@@ -194,6 +231,12 @@ def _comparison(tmp_path: Path, src: str, *, header: str = PLAIN_HEADER, standar
     verdict = compare_without_proving(ctx)
     assert verdict is None or verdict.outcome is Outcome.ERROR, verdict
     return verdict and verdict.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("standard", ["c99", "c17", "gnu17"])
+def test_the_usual_header_idioms_read_alike(tmp_path, standard):
+    assert _comparison(tmp_path, ADD_BODY.format("zero()"), header=USUAL_HEADER, standard=standard) is None
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
