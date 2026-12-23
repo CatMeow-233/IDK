@@ -1,19 +1,16 @@
 from __future__ import annotations
 
-import subprocess
-
 import pytest
+from clang_tree_support import UNIT, problems_at_lines, syntax_tree
 
-from leanc.backends.c_interface import AST_DUMP_FLAGS
-from leanc.lang.clang_ast import PLACE_KEY, placed_declarations
 from leanc.rules.unmodelled_c import BIT_FIELD, UNFIXED_ORDER, VOLATILE_DROPPED, unmodelled_code
-from leanc.toolchain.tools import find_clang
 
-UNIT = "unit.c"
 OTHER_UNIT = "other.c"
 DECLARATIONS = """\
 #include <assert.h>
+#include <ctype.h>
 #include <errno.h>
+#include <stdint.h>
 #include <string.h>
 static int next(int *p) { *p = *p + 1; return *p; }
 static int doubled(int a) { int twice = a; twice += a; return twice; }
@@ -25,7 +22,11 @@ extern int shared; extern volatile int device;
 struct queue { int *items; int data[4]; int top; struct queue *rest; };
 struct flags { unsigned mode : 3; int plain; };
 typedef struct { unsigned low : 4; } nibble;
-static int buffer[8]; static int count;
+static int buffer[8]; static int count; extern struct queue whole;
+typedef volatile uint32_t reg; typedef struct { reg control; reg status; } port; extern port usart; extern reg clock;
+typedef volatile int *address; typedef int *volatile cursor; typedef volatile struct queue shared_queue;
+extern shared_queue ring; extern volatile int inputs[4];
+static inline int pulse(void) { __asm__ volatile("incl %0" : "+m"(shared)); return 0; }
 """
 EVERYTHING_COMMUTES = {
     "readers": "int f(int a) { return doubled(a) + doubled(a) * read(&a); }",
@@ -38,12 +39,28 @@ EVERYTHING_COMMUTES = {
     "an added result": "int f(int a) { int sum = 0; sum += next(&sum); return sum; }",
     "library readers": "int f(const char *s, const char *t) { return (int)(strlen(s) + strlen(t)) + strcmp(s, t); }",
     "a local array": "int f(int a) { int t[3] = {a, doubled(a), 1}; return t[0] + t[1] + doubled(t[2]); }",
+    "a character class": "int f(const char *s) { return isdigit((unsigned char)s[0]) && isdigit((unsigned char)s[1]); }",
+    "an assembly statement": "int f(int a) { __asm__ volatile(\"nop\"); return a + a; }",
+    "a condition that steps": "int f(int a) { return (a++ ?: a) + 1; }",
     "errno": "int f(int a) { errno = outside(a); return errno + a; }",
     "a size": "int f(int a) { return (int)sizeof(a++ + a++); }",
     "bit-fields nobody uses": "int f(struct flags *p) { struct queue q = {0}; return p == 0 && q.top; }",
     "a volatile pointer": "int f(int *volatile *p) { int *volatile q = *p; return *q; }",
 }
 PARTS_THAT_CLASH = {
+    "a variable marked as an extension": "int f(int a) { int x = a; return x + next(&__extension__ x); }",
+    "a read marked as an extension": "int f(int a) { return __extension__ a + a++; }",
+    "an array beside a call that steps it": "int f(int a) { int t[2] = {a, 1}; return t[0] + next(t); }",
+    "an element beside a call that steps it": "int f(int a) { int t[2] = {a, 1}; return t[1] + next(&t[1]); }",
+    "a member beside a call that steps it": "int f(void) { struct queue q = {0}; return q.top + next(&q.top); }",
+    "a member array beside a call that steps it": "int f(void) { struct queue q = {0}; return q.data[0] + next(q.data); }",
+    "an index of a changed element": "void f(int a) { buffer[a] += next(&a); }",
+    "a subscripted assignment": "int f(int *p, int *q) { return (p = q)[*p]; }",
+    "a struct beside a change of its member": "int f(int (*g)(struct queue, int)) { return g(whole, whole.top = 1); }",
+    "a library function that writes": "int f(char *d, const char *s) { return (int)strlen(d) + (memcpy(d, s, 1) == d); }",
+    "an inline function with assembly": "int f(void) { return shared + pulse(); }",
+    "an assembly operand": "int f(int x) { return x + ({ __asm__(\"\" : \"+r\"(x)); 0; }); }",
+    "an atomic step": "int f(void) { return shared + __atomic_fetch_add(&shared, 1, __ATOMIC_SEQ_CST); }",
     "a variable beside a call that steps it": "int f(int a) { int x = a; return x + next(&x); }",
     "two calls that step a variable": "int f(int a) { return doubled(a) + 10 * next(&a) + next(&a); }",
     "arguments": "int f(int (*g)(int, int), int a) { return g(next(&a), next(&a)); }",
@@ -67,17 +84,8 @@ USED_BIT_FIELDS = {
 }
 
 
-def _syntax_tree(tmp_path, text: str, name: str = UNIT) -> list[dict]:
-    (tmp_path / name).write_text(text)
-    proc = subprocess.run([find_clang(), "-w", "-std=c17", *AST_DUMP_FLAGS, name], cwd=tmp_path, capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
-    return [node for node in placed_declarations(proc.stdout) if node[PLACE_KEY][0] == name]
-
-
-def _found(tmp_path, code: str) -> list[tuple[str, str]]:
-    text = DECLARATIONS + code + "\n"
-    found = unmodelled_code({UNIT: _syntax_tree(tmp_path, text)})
-    return [(text[: item.offset].count("\n") + 1, item.problem) for item in found]
+def _found(tmp_path, code: str) -> list[tuple[int, str]]:
+    return problems_at_lines(tmp_path, DECLARATIONS + code + "\n")
 
 
 @pytest.mark.parametrize("code", EVERYTHING_COMMUTES.values(), ids=EVERYTHING_COMMUTES)
@@ -97,15 +105,48 @@ def test_a_used_bit_field_is_reported_where_it_is_declared(tmp_path, needs_clang
     assert f"{member} : " in DECLARATIONS.splitlines()[line - 1] and problem == f"bit-field '{member}': {BIT_FIELD}"
 
 
-@pytest.mark.parametrize("code", ["int f(void) { int *p = (int *)&device; return *p - *p; }", "int *const seen = (int *)&device;"])
+def test_a_used_bit_field_of_a_record_without_any_name_is_reported(tmp_path, needs_clang):
+    found = _found(tmp_path, "int f(int a) { struct { unsigned odd : 3; } x = {a}; return sizeof x; }")
+    assert (DECLARATIONS.count("\n") + 1, f"bit-field 'odd': {BIT_FIELD}") in found
+
+
+DROPPED_VOLATILE = {
+    "a local pointer": "int f(void) { int *p = (int *)&device; return *p - *p; }",
+    "a global pointer": "int *const seen = (int *)&device;",
+    "another type": "char f(void) { char *p = (char *)&device; return *p; }",
+    "a typedef": "uint32_t f(void) { uint32_t *p = (uint32_t *)&clock; return *p; }",
+    "a member of a typedef": "uint32_t f(void) { return read((int *)&usart.status); }",
+    "a struct typedef": "int f(void) { struct queue *q = (struct queue *)&ring; return q->top; }",
+    "an array": "int f(void) { int *p = (int *)inputs; return *p; }",
+    "an integer": "int f(void) { int *p = (int *)(uintptr_t)&device; return *p; }",
+    "typeof": "int f(void) { __typeof__(device) *q = &device; int *p = (int *)q; return *p; }",
+    "another level": "int f(address *a) { cursor *c = (cursor *)a; return **c; }",
+    "a typedef name with two meanings": "int f(void) { typedef int reg; int *p = (int *)(reg *)inputs; return *p; }",
+}
+KEPT_VOLATILE = {
+    "a typedef": "uint32_t f(volatile unsigned *p) { return *(reg *)p; }",
+    "an added const": "int f(void) { const volatile int *p = &device; return *p; }",
+    "an address": "uint32_t f(void) { return *(reg *)(uintptr_t)0x40u; }",
+    "a comparison": "int f(void) { return &device != 0; }",
+    "a value": "uint32_t f(void) { uint32_t seen = clock; uint32_t *p = &seen; return (uint32_t)*(int *)p; }",
+}
+
+
+@pytest.mark.parametrize("code", DROPPED_VOLATILE.values(), ids=DROPPED_VOLATILE)
 def test_a_pointer_that_loses_volatile_is_reported(tmp_path, needs_clang, code):
-    ((_, problem),) = _found(tmp_path, code)
-    assert problem == VOLATILE_DROPPED
+    assert {problem for _, problem in _found(tmp_path, code)} == {VOLATILE_DROPPED}
 
 
-def test_a_function_of_another_editable_file_is_judged_by_its_body(tmp_path, needs_clang):
-    caller = _syntax_tree(tmp_path, "int g(int a); int h(int a); int f(int a) { return g(a) + g(a); }\n"
-                                    "int k(int a) { return h(a) + h(a); }\n")
-    callee = _syntax_tree(tmp_path, "int seen; int g(int a) { return a; } int h(int a) { seen = a; return a; }\n", OTHER_UNIT)
-    ((file, _, problem),) = unmodelled_code({UNIT: caller, OTHER_UNIT: callee})
-    assert file == UNIT and problem == UNFIXED_ORDER
+@pytest.mark.parametrize("code", KEPT_VOLATILE.values(), ids=KEPT_VOLATILE)
+def test_a_conversion_that_keeps_volatile_is_not_reported(tmp_path, needs_clang, code):
+    assert _found(tmp_path, code) == []
+
+
+def test_a_function_is_judged_by_the_body_that_its_unit_calls(tmp_path, needs_clang):
+    caller = syntax_tree(tmp_path, "int g(int a); int h(int a); static int own(int a) { return a; }\n"
+                                   "int f(int a) { return g(a) + g(a) + own(a) + own(a); }\n"
+                                   "int k(int a) { return h(a) + h(a); }\n")
+    callee = syntax_tree(tmp_path, "int seen; int g(int a) { return a; } int h(int a) { seen = a; return a; }\n"
+                                   "static int own(int a) { seen = a; return a; }\nint m(int a) { return own(a) + own(a); }\n", OTHER_UNIT)
+    found = unmodelled_code({UNIT: caller, OTHER_UNIT: callee})
+    assert [(item.file, item.problem) for item in found] == [(OTHER_UNIT, UNFIXED_ORDER), (UNIT, UNFIXED_ORDER)]

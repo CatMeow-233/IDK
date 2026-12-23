@@ -9,19 +9,23 @@ from leanc.foundation.redact import redacted_excerpt
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import (
+    FUNCTION_DECL,
     KIND_KEY,
     NAME_KEY,
     PLACE_KEY,
     RECORD_DECL,
     SYSTEM_ROLES,
+    TYPEDEF_DECL,
     VAR_DECL,
     ClangAstError,
     FileRole,
     placed_declarations,
 )
+from leanc.rules.clang_nodes import is_automatic, nodes
 
 COMPILER_TOOL = "clang"
 OUTSIDE_THE_PROJECT = SYSTEM_ROLES | {FileRole.PSEUDO}
+TYPE_DECLARATIONS = frozenset({RECORD_DECL, TYPEDEF_DECL})
 PURPOSE = "Lean C reads the global variables and the C constructs that WP models wrongly from it; no verdict"
 
 
@@ -43,7 +47,7 @@ def _unit_declarations(gate: WpGate, compiler: str, rel: str) -> list[dict] | Ve
     return [
         node
         for node in declarations
-        if node[KIND_KEY] == RECORD_DECL
+        if node[KIND_KEY] in TYPE_DECLARATIONS
         or file_role(node[PLACE_KEY][0], gate.snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
     ]
 
@@ -61,6 +65,16 @@ def project_declarations(gate: WpGate) -> dict[str, list[dict]] | Verdict:
     return declarations
 
 
+def _static_variables(function: dict) -> list[str]:
+    declared = [node for node in nodes(function) if node[KIND_KEY] == VAR_DECL and not is_automatic(node)]
+    return [f"{function[NAME_KEY]}_{node[NAME_KEY]}" for node in declared]
+
+
 def global_variables(declarations: dict[str, list[dict]]) -> tuple[str, ...]:
-    nodes = chain.from_iterable(declarations.values())
-    return tuple(sorted({node[NAME_KEY] for node in nodes if node[KIND_KEY] == VAR_DECL}))
+    names: set[str] = set()
+    for node in chain.from_iterable(declarations.values()):
+        if node[KIND_KEY] == VAR_DECL:
+            names.add(node[NAME_KEY])
+        elif node[KIND_KEY] == FUNCTION_DECL:
+            names.update(_static_variables(node))
+    return tuple(sorted(names))

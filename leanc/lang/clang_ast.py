@@ -15,6 +15,7 @@ __all__ = [
     "RECORD_DECL",
     "STATIC_STORAGE",
     "STORAGE_CLASS_KEY",
+    "TYPEDEF_DECL",
     "VAR_DECL",
     "ClangAstError",
     "CodeOrigin",
@@ -47,6 +48,7 @@ REFERENCED_DECL_KEY = "referencedDecl"
 PLACE_KEY = "expandedAt"
 FUNCTION_DECL = "FunctionDecl"
 RECORD_DECL = "RecordDecl"
+TYPEDEF_DECL = "TypedefDecl"
 VAR_DECL = "VarDecl"
 DECLARATION_KINDS = frozenset({FUNCTION_DECL, VAR_DECL})
 REFERENCE_KIND = "DeclRefExpr"
