@@ -216,7 +216,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if shadowed is not None:
         return gate.stopped(shadowed)
     gate.details["static_state"] = editable_static_objects((unit.symbols for unit in tables[1]), ctx.spec.sources.editable)
-    differing = shared_definition_problem(ctx, *tables)
+    differing = shared_definition_problem(ctx, *tables) if inputs.unconverted is None else None
     if differing is not None:
         gate.hold_problem(SHARED_MEANING, differing)
     implicit = check_implicit_int(ctx, gate.limits, inputs, gate.invocations)

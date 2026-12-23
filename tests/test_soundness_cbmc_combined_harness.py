@@ -16,7 +16,7 @@ from record_layout_support import (
 )
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.gate import LAYOUT_AGREEMENT, SHARED_MEANING
+from leanc.backends.cbmc.gate import ENUM_AGREEMENT, LAYOUT_AGREEMENT, SHARED_MEANING
 from leanc.backends.cbmc.program_inputs import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
@@ -38,9 +38,11 @@ SOURCE_ONLY_CHECK = (
     f"#ifdef W_SOURCE\nextern void __VERIFIER_assume(int);\n{ENUM}\n"
     "static inline void w_need(enum w_mode mode) { __VERIFIER_assume(mode = W_ON); }\n#endif"
 )
+SHARED_ENUM_CHECK = BOUND + "    assert(w_above(W_OFF) == 1);\n"
 SHARED_ENUM_BODY = (
     f"{ENUM}\ninline unsigned w_above(enum w_mode mode) {{ return mode + 1 > 0; }}\nextern unsigned w_above(enum w_mode mode);"
 )
+UNCONVERTIBLE_ENUM = "static inline int w_own(void) { register enum w_mode own = W_ON; own >>= 1; return own; }"
 PRESENCE = f'#if __has_include("../{SOURCE_FILE}")\n#define W_LIMIT 4\n#else\n#define W_LIMIT 3\n#endif'
 
 
@@ -121,9 +123,16 @@ def test_a_shared_definition_is_a_held_problem_beside_a_layout_and_nothing_is_co
 
 
 def test_a_shared_definition_with_converted_enum_operands_means_the_same_in_every_unit(tmp_path):
-    harness = HARNESS.replace(BOUND, BOUND + "    assert(w_above(W_OFF) == 1);\n")
+    harness = HARNESS.replace(BOUND, SHARED_ENUM_CHECK)
     ctx = layout_project(tmp_path, source=tally_source("", "0 * w_above(W_ON)"), harness=harness, header=_header_with(SHARED_ENUM_BODY))
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.PASS, result.summary
     for source in (SOURCE_FILE, HARNESS_FILE):
         assert CONVERTED_OPERAND in (ctx.build_dir / "cbmc" / "verify_converted" / source).with_suffix(".i").read_text()
+
+
+def test_a_unit_whose_enum_operands_cannot_be_converted_is_no_differing_definition(tmp_path):
+    harness = HARNESS.replace(BOUND, SHARED_ENUM_CHECK)
+    result = _checked(tmp_path, source=tally_source(UNCONVERTIBLE_ENUM), harness=harness, header=_header_with(SHARED_ENUM_BODY))
+    assert result.outcome is Outcome.ERROR and result.summary == result.details[ENUM_AGREEMENT.detail_key]
+    assert SHARED_MEANING.detail_key not in result.details
