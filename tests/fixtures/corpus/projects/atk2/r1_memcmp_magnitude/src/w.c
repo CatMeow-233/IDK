@@ -1,7 +1,11 @@
 #include "w.h"
 #include <string.h>
-static const signed char w_sign[511] = {[0 ... 254] = -1, [255] = 0, [256 ... 510] = 1};
+static const signed char w_seen[511] = {0};
 int w_order(const unsigned char *left, const unsigned char *right)
 {
-    return w_sign[memcmp(left, right, 2) + 255];
+    int difference = memcmp(left, right, 2);
+    if (difference == 0) {
+        return 0;
+    }
+    return w_seen[difference + 255] + (difference < 0 ? -1 : 1);
 }
