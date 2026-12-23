@@ -263,6 +263,8 @@ def test_the_same_code_apart_from_comments_and_dumped_macros_passes(fake_framac)
     result = run_wp(_project_with_kept_text(fake_framac, PROVED_TEXT))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["project_text"] == {"problems": []}
+    (scope,) = [text for text in result.details["assumptions"] if "own C library headers" in text]
+    assert "values of library macros (SOMAXCONN" in scope and "signedness of library types (clock_t" in scope
 
 
 @pytest.mark.parametrize(("proved", "finding"), [(OTHER_TEXT, "Frama-C: '2 ;'"), (LATIN_1_TEXT, "not valid UTF-8")])
