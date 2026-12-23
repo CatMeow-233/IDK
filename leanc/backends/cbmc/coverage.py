@@ -68,14 +68,21 @@ def _function_of(goal: dict) -> tuple[str, str] | None:
     return location.file, without_link_suffix(location.function)
 
 
+def _own_lines_of_unsatisfied(goals: list[dict]) -> set[tuple[str | None, int]]:
+    located = [location_from_cbmc(goal.get("sourceLocation")) for goal in goals if goal.get("status") != SATISFIED_GOAL]
+    return {(location.file, location.line) for location in located if location is not None and location.line is not None}
+
+
 def unreached_code(goals: list[dict], files: list[str]) -> dict[str, dict]:
     functions = {function for goal in goals if (function := _function_of(goal)) is not None}
     entered = {_function_of(goal) for goal in goals if goal.get("status") == SATISFIED_GOAL}
-    stats = coverage_by_file([goal for goal in goals if _function_of(goal) in entered], files)
+    in_entered_functions = [goal for goal in goals if _function_of(goal) in entered]
+    stats = coverage_by_file(in_entered_functions, files)
+    own_lines = _own_lines_of_unsatisfied(in_entered_functions)
     unreached = {
         file: {
             "functions": sorted(name for source, name in functions - entered if source == file),
-            "lines": stats[file]["uncovered_lines"],
+            "lines": sorted({*stats[file]["uncovered_lines"], *(line for source, line in own_lines if source == file)}),
         }
         for file in files
     }

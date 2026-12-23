@@ -62,6 +62,9 @@ int main(void)
         assert(
             out == 6);
     }
+    for (size_t i = 0; arr[i] == 0; i++)
+        assert(out == 7);
+    if (rc != ARR_OK) assert(out == 8);
     return 0;
 }
 """
@@ -98,9 +101,9 @@ def test_a_pass_names_the_harness_lines_whose_assertions_nothing_evaluates(tmp_p
     rewrite_protected(ctx, HARNESS, HARNESS_WITH_DEAD_CHECKS)
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.PASS, result.summary
-    assert result.details["unreached_code"]["files"][HARNESS] == {"functions": [], "lines": [16, 18, 19]}
+    assert result.details["unreached_code"]["files"][HARNESS] == {"functions": [], "lines": [16, 18, 19, 23, 24]}
     statement = _statement(result)
-    assert f"{HARNESS} line(s) 16, 18-19" in statement and UNREACHED_HARNESS_CODE in statement
+    assert f"{HARNESS} line(s) 16, 18-19, 23-24" in statement and UNREACHED_HARNESS_CODE in statement
 
 
 def test_a_pass_that_reaches_every_line_says_none_found(tmp_path, needs_cbmc):
