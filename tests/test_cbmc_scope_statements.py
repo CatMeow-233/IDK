@@ -7,7 +7,7 @@ from record_layout_support import HARNESS, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import INPUT_BOUND_LABEL, harness_assumptions_statement
-from leanc.backends.cbmc.static_state import static_state_statement
+from leanc.backends.cbmc.static_state import ERRNO, static_state_statement
 from leanc.foundation.status import Outcome
 from leanc.specs.model import InputBound
 from leanc.toolchain.context import BackendContext
@@ -89,6 +89,14 @@ def test_writable_static_objects_of_the_editable_file_are_named(tmp_path):
     (statement,) = _statements(result, STATIC_STATE_START)
     assert statement == static_state_statement(objects)
     assert "covers only the call sequences the harness makes, starting from the initial values" in statement
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_errno_is_named_where_editable_code_uses_it(tmp_path):
+    source = tally_source("#include <errno.h>\n").replace(TOTAL_LINE, "    unsigned total = errno == 0 ? 0 : 5000;\n")
+    result = run_cbmc(_project(tmp_path, source=source))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["static_state"] == [ERRNO] and _statements(result, STATIC_STATE_START) == [static_state_statement([ERRNO])]
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
