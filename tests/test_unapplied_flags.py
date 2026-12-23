@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 from clang_driver_support import cc1_changes, minimal_source, option_spellings
 
+from leanc.backends.cbmc.text_agreement import COMPARED_CODE_FLAGS, ComparedUnit, preprocessed_input_argv
 from leanc.specs.compile_options import flag_rejection, has_no_semantic_effect
 from leanc.specs.unapplied_flags import FlagEffect, flag_effect, flags_with_effect, may_optimise
+from leanc.toolchain.tools import find_tool
 
 SCANNED_PREFIXES = ("-O", "-f", "-m", "-W")
 SPELLINGS_THE_DRIVER_TAKES_IN_TWO_COMPILES = frozenset({"-save-temps", "-fembed-bitcode"})
@@ -48,6 +52,8 @@ SEEN_IN_FRONT_END_OUTPUT = frozenset({
     "-ffloat16-excess-precision=fast", "-fbfloat16-excess-precision=fast", "-ffp-eval-method=double",
     "-fstrict-flex-arrays=3", "-fmacro-prefix-map=a=b", "-funwind-tables=2", "-D__GCC_HAVE_DWARF2_CFI_ASM=1",
 })
+NO_X86_64_CPU = "-mtune=x86-64-v3"
+ONE_PROGRAM_IN_TWO_LAYOUTS = ("int f(int *p) { return p[1] << 1; }\n", "int f(int *p)\n{\n    return (p[1] << 1);\n}\n")
 TARGET_FEATURE_SIGNS = ("+", "-")
 TARGET_FEATURE_OPTIONS = ("-m", "-mno-")
 UNKNOWN = (
@@ -103,6 +109,19 @@ def test_every_measured_option_only_changes_what_the_front_end_output_shows(need
         if changed - SEEN_IN_FRONT_END_OUTPUT:
             unexpected[spelling] = sorted(changed - SEEN_IN_FRONT_END_OUTPUT)
     assert unexpected == {}
+
+
+def test_no_accepted_option_makes_the_compared_code_depend_on_the_layout_of_the_text(needs_clang, tmp_path):
+    accepted = [*_spellings(FlagEffect.MACROS_ONLY), *_spellings(FlagEffect.FRONT_END_OUTPUT), "-fembed-bitcode", "-fembed-bitcode=marker"]
+    options = [spelling for spelling in accepted if spelling != NO_X86_64_CPU]
+    text = tmp_path / "unit.i"
+    unit = ComparedUnit("unit.c", [find_tool("clang"), *options, "-E", "unit.c"], "", tmp_path, text)
+    code = []
+    for layout in ONE_PROGRAM_IN_TWO_LAYOUTS:
+        text.write_text(layout, encoding="utf-8")
+        argv = preprocessed_input_argv(unit, COMPARED_CODE_FLAGS, str(text))
+        code.append(subprocess.run(argv, capture_output=True, text=True, timeout=120, check=True, cwd=tmp_path).stdout)
+    assert "define" in code[0] and code[0] == code[1]
 
 
 @pytest.mark.parametrize("flag", UNKNOWN)

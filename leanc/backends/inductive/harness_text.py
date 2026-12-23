@@ -31,9 +31,9 @@ def harness_text_agreement(steps: ToolSteps, root: Path, harness: str, text: str
         return steps.run(CLANG_TOOL, label, argv).proc
 
     view = clang_text(ctx, steps.limits, unit, run)
-    if isinstance(view, ToolProblem):
-        return timed_out(view.summary) if view.outcome is Outcome.TIMEOUT else tool_error(view.summary)
-    agreement = project_text_agreement(ctx, steps.limits, unit, view, run)
+    agreement = view if isinstance(view, ToolProblem) else project_text_agreement(ctx, steps.limits, unit, view, run)
+    if isinstance(agreement, ToolProblem):
+        return timed_out(agreement.summary) if agreement.outcome is Outcome.TIMEOUT else tool_error(agreement.summary)
     if isinstance(agreement, TextProblem):
         return BuildProblem(Outcome.ERROR, Reason.PROJECT_TEXT_DIFFERS, agreement.reason, location=agreement.location)
     return agreement

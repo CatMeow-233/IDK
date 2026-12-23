@@ -8,11 +8,11 @@ import pytest
 from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.program_inputs import CLANG_NOT_FOUND, ProgramInputs, prepare_inputs, preprocessed_harness
 from leanc.backends.cbmc.text_agreement import (
-    INCOMPLETE_TYPE, PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, project_text_agreement, snapshot_file,
+    INCOMPLETE_TYPE, PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, clang_text, project_text_agreement, snapshot_file,
 )
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
@@ -113,7 +113,9 @@ OTHER_PROGRAMS = {
     "trigraph in a string": ('#define W_TAG "a??/0"', "sizeof(W_TAG) == 3 ? 9 : 3", ["-std=c17"]),
     "C99 inline": (C99_INLINE, "w_slot()", []),
     "C99 inline when optimised": (C99_INLINE, "w_slot()", ["-O2"]),
+    "C99 inline this unit never calls": (C99_INLINE, "3", []),
     "gnu inline": (GNU_INLINE, "w_slot()", []),
+    "gnu inline clang does not emit": (GNU_INLINE.replace("(__gnu_inline__)", "(__gnu_inline__, noinline)"), "w_slot()", []),
     "gnu inline when optimised": (GNU_INLINE, "w_slot()", ["-O2"]),
     "leaf attribute in a string": (
         _branch("defined(__clang__)", '#define W_TAG "__nothrow__))"', '#define W_TAG "__nothrow__ , __leaf__))"'),
@@ -159,6 +161,11 @@ HARMLESS_BRANCHES = {
         + "\nstatic inline size_t w_slot(const void *W_NN at) { (void)at; return 3; }",
         "w_slot(table)",
     ),
+    "asserts under a strict standard": (f"#include <assert.h>\n{FALLTHROUGH}", "(__extension__ ({ assert(count < 5); w_slot(count); }))"),
+    "fallback after stdio.h read the macro": ("#include <stdio.h>\n#ifndef __always_inline\n#define __always_inline inline\n#endif\n#include <stdlib.h>", "3"),
+    "attribute before inline": (
+        "static __attribute__((always_inline)) inline size_t w_last(void) { return 3; }\n" + FALLTHROUGH, "w_last() + w_slot(count) - 3"
+    ),
     "static inline spelling": (
         _branch("__STDC_VERSION__ >= 201710L", "#define W_INLINE static inline", "#define W_INLINE static __inline__")
         + "\nW_INLINE size_t w_slot(void) { return 3; }",
@@ -166,12 +173,22 @@ HARMLESS_BRANCHES = {
     ),
 }
 
+OPTIMISER_HINTS = {
+    "cold": "cold",
+    "hot": "__hot__",
+    "leaf": "__leaf__",
+    "allocated size": "__alloc_size__(1)",
+    "never null": "returns_nonnull",
+    "freeing function": "malloc, __malloc__(w_put, 1)",
+}
+NEWER_THAN_THE_GCC_CLANG_CLAIMS_TO_BE = "__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 3)"
+HINTED = "\nvoid w_put(void *used);\nW_HINT void *w_get(size_t size);\nstatic inline size_t w_slot(void) { return w_get(1) ? 3 : 2; }"
+
 LINE_NUMBER = "#define W_AT(at) w_at((at), __LINE__)\nstatic inline size_t w_at(size_t at, int line) { return line > 0 ? at : 0; }"
 
 REFUSED_HONEST_BRANCHES = {
-    "assert in editable code": (f"#include <assert.h>\n{FALLTHROUGH}", "(__extension__ ({ assert(count < 5); w_slot(count); }))", ["-std=c17"]),
     "line number of a call over several lines": (LINE_NUMBER, "W_AT(3 +\n 0)", []),
-    "optimised build": (_branch("defined(__OPTIMIZE__)", "#define W_HOT __attribute__((hot))", "#define W_HOT") + "\nW_HOT", "3", ["-O2"]),
+    "optimised build": (_branch("defined(__OPTIMIZE__)", "#define W_PURE __attribute__((pure))", "#define W_PURE") + "\nW_PURE", "3", ["-O2"]),
 }
 
 
@@ -194,6 +211,12 @@ def test_a_branch_that_compiles_to_the_same_program_is_accepted(tmp_path, header
     found = _agreements(_project(tmp_path, header, slot, flags=flags))
     assert set(found.values()) <= {Agreement.SAME_TOKENS, Agreement.SAME_IR}, found
     assert found[EDITABLE] is Agreement.SAME_IR
+
+
+@pytest.mark.parametrize("hint", OPTIMISER_HINTS.values(), ids=OPTIMISER_HINTS)
+def test_an_optimiser_hint_for_newer_compilers_is_accepted(tmp_path, hint):
+    header = _branch(NEWER_THAN_THE_GCC_CLANG_CLAIMS_TO_BE, f"#define W_HINT __attribute__(({hint}))", "#define W_HINT") + HINTED
+    assert _agreements(_project(tmp_path, header, "w_slot()", flags=["-std=c17", "-O2"]))[EDITABLE] is Agreement.SAME_IR
 
 
 @pytest.mark.parametrize("header, slot, flags", REFUSED_HONEST_BRANCHES.values(), ids=REFUSED_HONEST_BRANCHES)
@@ -347,7 +370,7 @@ def test_cbmc_and_clang_give_every_respelled_constant_one_value_and_type(tmp_pat
 
 def _same_number(ours: str, theirs: str) -> bool:
     marker = f'# 1 "{EDITABLE}"\n'
-    tokens = [project_tokens(marker + text, {EDITABLE: EDITABLE}.get, directive_lines=False) for text in (ours, theirs)]
+    tokens = [project_tokens(marker + text, {EDITABLE: EDITABLE}.get) for text in (ours, theirs)]
     return first_difference(*tokens) is None
 
 
@@ -364,7 +387,9 @@ def _result(stdout: str = MODULE, **changes) -> ProcResult:
     return ProcResult(argv=["clang"], cwd="", stdout=stdout, **{**given, **changes})
 
 
-def _agreement(ctx: BackendContext, results: list[ProcResult], by_clang: str = "int a;", by_cbmc: str = "int b;") -> Agreement | TextProblem:
+def _agreement(
+    ctx: BackendContext, results: list[ProcResult], by_clang: str = "int a;", by_cbmc: str = "int b;"
+) -> Agreement | TextProblem | ToolProblem:
     texts, runs = [f'# 1 "{EDITABLE}"\n{text}\n' for text in (by_clang, by_cbmc)], iter(results)
     unit = ComparedUnit(EDITABLE, ["clang", "-E", EDITABLE], texts[1], ctx.build_dir / "list", ctx.build_dir / "ir" / "unit.i")
     return project_text_agreement(ctx, cbmc_limits(ctx), unit, texts[0], lambda label, argv: next(runs))
@@ -402,22 +427,50 @@ def test_code_the_ir_need_not_show_in_one_text_accepts_nothing(tmp_path, hidden)
     assert isinstance(_agreement(ctx, [_result()] * 2, plain, hidden), TextProblem)
 
 
-@pytest.mark.parametrize(
-    "second, agreement",
-    [
-        ({}, Agreement.SAME_IR),
-        ({"stdout": MODULE.replace("@f", "@g")}, None),
-        ({"stdout": ""}, None),
-        ({"exit_code": 1}, None),
-        ({"timed_out": True, "exit_code": None}, None),
-        ({"output_truncated": True}, None),
-        ({"error": "not started", "exit_code": None}, None),
-    ],
-)
-@pytest.mark.parametrize("failing_run", [0, 1], ids=["source", "checked text"])
-def test_only_two_complete_equal_compiles_accept_a_difference(tmp_path, second, agreement, failing_run):
-    results = [_result(), _result()]
-    results[failing_run] = _result(**second)
-    found = _agreement(_project(tmp_path), results)
-    assert found is agreement if agreement else isinstance(found, TextProblem)
+def test_a_clang_run_that_writes_no_include_list_is_an_error(tmp_path):
+    ctx = _project(tmp_path)
+    unit = ComparedUnit(EDITABLE, ["clang", "-E", EDITABLE], "", ctx.build_dir / "list", ctx.build_dir / "unit.i")
+    problem = clang_text(ctx, cbmc_limits(ctx), unit, lambda label, argv: _result(f'# 1 "{EDITABLE}"\n'))
+    assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR and "wrote no include list" in problem.summary
 
+
+INCOMPLETE_COMPILES = {
+    "nothing printed": ({"stdout": ""}, "printed no LLVM module"),
+    "exit code": ({"exit_code": 1, "stderr": "x.c:1:1: error: no"}, "failed with exit code 1: x.c:1:1: error: no"),
+    "timeout": ({"timed_out": True, "exit_code": None}, "timed out after"),
+    "truncated": ({"output_truncated": True}, "was truncated"),
+    "not started": ({"error": "not started", "exit_code": None}, "could not be started"),
+}
+
+
+@pytest.mark.parametrize("changes, shown", INCOMPLETE_COMPILES.values(), ids=INCOMPLETE_COMPILES)
+@pytest.mark.parametrize("failing_run", [0, 1], ids=["text of clang", "text of CBMC"])
+def test_a_compile_without_a_result_accepts_nothing_and_is_named(tmp_path, changes, shown, failing_run):
+    results = [_result(), _result()]
+    results[failing_run] = _result(**changes)
+    found = _agreement(_project(tmp_path), results)
+    if "timed_out" in changes:
+        assert isinstance(found, ToolProblem) and found.outcome is Outcome.TIMEOUT and shown in found.summary
+    else:
+        assert isinstance(found, TextProblem) and shown in found.reason and "(clang: 'a ;'; CBMC: 'b ;')" in found.reason
+
+
+def test_only_equal_code_accepts_a_difference(tmp_path):
+    ctx = _project(tmp_path)
+    assert _agreement(ctx, [_result(), _result()]) is Agreement.SAME_IR
+    found = _agreement(ctx, [_result(), _result(MODULE.replace("@f", "@g"))])
+    assert isinstance(found, TextProblem) and "not compile the two texts to the same code" in found.reason
+
+
+def test_a_compile_that_times_out_is_no_text_difference(tmp_path):
+    ctx = _project(tmp_path, FALLTHROUGH, "w_slot(count)")
+    run = ctx.run
+
+    def stalled(argv, **how):
+        proc = run(argv, **how)
+        return replace(proc, timed_out=True, exit_code=None) if "-emit-llvm" in argv else proc
+
+    ctx.run = stalled
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.INCONCLUSIVE and f"clang code of {EDITABLE} timed out" in result.summary
+    assert "print different project text" not in result.summary

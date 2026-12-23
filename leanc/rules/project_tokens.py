@@ -5,7 +5,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from leanc.rules.include_trace import DIRECTIVE_TRACE_SUFFIX
 from leanc.rules.number_literals import canonical_number, double_of_long_double
 from leanc.rules.preprocessor import Origin, flagged_linemarker, linemarker
 
@@ -14,9 +13,9 @@ __all__ = [
     "TokenDifference",
     "canonical_tokens",
     "first_difference",
-    "names_external_inline",
-    "names_sanitizer_exemption",
+    "inline_bodies_clang_may_omit",
     "project_tokens",
+    "with_iso_asserts",
     "with_one_assert_spelling",
 ]
 
@@ -28,13 +27,17 @@ NO_FILE = "<no file>"
 SHOWN_TOKENS = 8
 UNMATCHED = -1
 ASSERT_FAIL = "__assert_fail"
-CANONICAL_ASSERT = "<assert>"
+ISO_ASSERT_START = "("
+ISO_ASSERT_END = f'? (void) (0) : {ASSERT_FAIL} ("", "", 0, __extension__ __PRETTY_FUNCTION__))'
 ASSERT_ARGUMENT_COUNT = 8
 ASSERT_FUNCTION_ARGUMENT = [",", "__extension__", "__PRETTY_FUNCTION__"]
 DOUBLE_CAST = ["(", "(", "double", ")"]
 STATIC = "static"
+LINKAGE_WORDS = frozenset({STATIC, "extern"})
+GROUPED_SPECIFIERS = frozenset({"__attribute__", "__attribute", "_Alignas", "__typeof__", "__typeof", "typeof"})
+NO_NAME = ""
 INLINE_WORDS = frozenset({"inline", "__inline", "__inline__"})
-SANITIZER_EXEMPTION = "no_sanitize"
+DECLARATION_ENDS = frozenset({";", "{", "}", "#", END_OF_DIRECTIVE})
 _WORD = r"A-Za-z0-9_$\x80-\U0010ffff"
 _LITERAL_PREFIX = r"(?:u8|[LuU])?R?"
 _TOKEN_RE = re.compile(
@@ -72,9 +75,7 @@ class TokenDifference:
     by_verifier: str
 
 
-def project_tokens(
-    preprocessed: str, project_file: ProjectFile, *, directive_lines: bool, code_only: bool = False
-) -> list[Token]:
+def project_tokens(preprocessed: str, project_file: ProjectFile, *, code_only: bool = False) -> list[Token]:
     tokens: list[Token] = []
     current: str | None = NO_FILE
     number = 0
@@ -86,8 +87,7 @@ def project_tokens(
             current, number = project_file(marker.file), marker.line
             continue
         directive = _DIRECTIVE_RE.match(line) is not None
-        traced = directive_lines and directive and line.endswith(DIRECTIVE_TRACE_SUFFIX)
-        skipped = traced or (directive and code_only) or _DIAGNOSTIC_PRAGMA_RE.match(line) is not None
+        skipped = (directive and code_only) or _DIAGNOSTIC_PRAGMA_RE.match(line) is not None
         if current is not None and not skipped:
             origin = Origin(current, number)
             tokens += [Token.spelled(found.group(), origin, at + found.start()) for found in _TOKEN_RE.finditer(line)]
@@ -130,13 +130,17 @@ GLIBC_ASSERT_FORMS = (
 )
 
 
-@dataclass(frozen=True)
-class _AssertCall:
+class _AssertCall(NamedTuple):
     start: int
     condition_start: int
     condition_end: int
-    condition_text: Token
     end: int
+
+
+class _Respelled(NamedTuple):
+    start: int
+    end: int
+    spelling: str
 
 
 def _is_failure_call(failure: list[str]) -> bool:
@@ -151,7 +155,7 @@ def _is_failure_call(failure: list[str]) -> bool:
     )
 
 
-def _assert_call(tokens: list[Token], texts: list[str], matching: list[int], at: int) -> _AssertCall | None:
+def _assert_call(texts: list[str], matching: list[int], at: int) -> _AssertCall | None:
     failure_end = matching[at + 1] + 1 if at + 1 < len(texts) else 0
     failure = texts[at:failure_end]
     if not _is_failure_call(failure):
@@ -166,34 +170,43 @@ def _assert_call(tokens: list[Token], texts: list[str], matching: list[int], at:
         end = failure_end + len(tail)
         start = end - len(spelled)
         if start >= 0 and texts[start:end] == spelled:
-            return _AssertCall(start, condition_start, condition_end, tokens[at + 2], end)
+            return _AssertCall(start, condition_start, condition_end, end)
     return None
 
 
-def with_one_assert_spelling(tokens: list[Token]) -> list[Token]:
+def _respelled_asserts(tokens: list[Token]) -> list[_Respelled]:
     texts = [token.text for token in tokens]
     failures = [index for index, text in enumerate(texts) if text == ASSERT_FAIL]
-    if not failures:
-        return tokens
-    matching = _matching_parentheses(texts)
-    calls = [_assert_call(tokens, texts, matching, at) for at in failures]
+    matching = _matching_parentheses(texts) if failures else []
+    calls = [_assert_call(texts, matching, at) for at in failures]
     if None in calls:
-        return tokens
-    starts = {call.start: call for call in calls if call is not None}
-    condition_ends = {call.condition_end: call for call in calls if call is not None}
+        return []
+    starts = [_Respelled(call.start, call.condition_start, ISO_ASSERT_START) for call in calls]
+    ends = [_Respelled(call.condition_end, call.end, ISO_ASSERT_END) for call in calls]
+    outermost: list[_Respelled] = []
+    for part in sorted(starts + ends):
+        if not outermost or part.start >= outermost[-1].end:
+            outermost.append(part)
+    return outermost
+
+
+def with_one_assert_spelling(tokens: list[Token]) -> list[Token]:
     kept: list[Token] = []
     position = 0
-    while position < len(tokens):
-        if position in starts:
-            kept.append(Token.spelled(CANONICAL_ASSERT, tokens[position].origin))
-            position = starts[position].condition_start
-        elif position in condition_ends:
-            kept.append(condition_ends[position].condition_text)
-            position = condition_ends[position].end
-        else:
-            kept.append(tokens[position])
-            position += 1
-    return kept
+    for start, end, spelling in _respelled_asserts(tokens):
+        kept += [*tokens[position:start], Token.spelled(spelling, tokens[start].origin)]
+        position = end
+    return kept + tokens[position:]
+
+
+def with_iso_asserts(preprocessed: str, project_file: ProjectFile) -> str:
+    tokens = project_tokens(preprocessed, project_file)
+    pieces: list[str] = []
+    position = 0
+    for start, end, spelling in _respelled_asserts(tokens):
+        pieces += [preprocessed[position : tokens[start].start], spelling]
+        position = tokens[end - 1].start + len(tokens[end - 1].text)
+    return "".join([*pieces, preprocessed[position:]])
 
 
 def _narrowed_long_double(tokens: list[Token], position: int) -> Token | None:
@@ -245,12 +258,54 @@ def first_difference(clang: list[Token], verifier: list[Token]) -> TokenDifferen
     return _difference(canonical_tokens(clang), canonical_tokens(verifier))
 
 
-def names_external_inline(tokens: list[Token]) -> bool:
-    texts = ["", *(token.text for token in tokens), ""]
-    return any(
-        text in INLINE_WORDS and STATIC not in (texts[at - 1], texts[at + 1]) for at, text in enumerate(texts)
-    )
+class _InlineFunction(NamedTuple):
+    name: str
+    linkage: frozenset[str]
 
 
-def names_sanitizer_exemption(tokens: list[Token]) -> bool:
-    return any(SANITIZER_EXEMPTION in token.text for token in tokens)
+class _Functions(NamedTuple):
+    inline: list[_InlineFunction]
+    used: set[str]
+
+
+def _inline_function(declaration: list[str]) -> _InlineFunction:
+    name = NO_NAME
+    linkage = set()
+    depth = 0
+    for before, text in zip([NO_NAME, *declaration], declaration):
+        if text == "(" and depth == 0 and name == NO_NAME and before not in GROUPED_SPECIFIERS:
+            name = before
+        depth += (text == "(") - (text == ")")
+        if depth == 0 and text in LINKAGE_WORDS:
+            linkage.add(text)
+    return _InlineFunction(name, frozenset(linkage))
+
+
+def _read_functions(tokens: list[Token]) -> _Functions:
+    inline: list[_InlineFunction] = []
+    used: set[str] = set()
+    declaration: list[str] = []
+    depth = 0
+    in_external_body = False
+    for text in [*(token.text for token in tokens), ";"]:
+        if text not in DECLARATION_ENDS:
+            declaration.append(text)
+            if depth > 0 and not in_external_body:
+                used.add(text)
+            continue
+        found = None if INLINE_WORDS.isdisjoint(declaration) else _inline_function(declaration)
+        if found is not None:
+            inline.append(found)
+        if depth == 0:
+            in_external_body = found is not None and STATIC not in found.linkage
+        depth += (text == "{") - (text == "}")
+        declaration = []
+    return _Functions(inline, used)
+
+
+def inline_bodies_clang_may_omit(project: list[Token], unit: list[Token]) -> bool:
+    if any(STATIC not in function.linkage for function in _read_functions(project).inline):
+        return True
+    inline, used = _read_functions(unit)
+    used |= {NO_NAME, *(token.text for token in project)}
+    return any(not function.linkage or (STATIC not in function.linkage and function.name in used) for function in inline)
