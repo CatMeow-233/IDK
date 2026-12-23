@@ -20,6 +20,7 @@ from leanc.rules.front_end_words import (
     FRONT_END_WORD_RULE,
     HIDDEN_CALL_ATTRIBUTES,
     MODE_ATTRIBUTES,
+    RANGE_MARK,
     SIGNATURE_WORD,
     TYPE_CHANGING_ATTRIBUTES,
     TYPE_SELECTION_WORDS,
@@ -68,7 +69,11 @@ HONEST_TEXTS = [
     f"void f(int a)\n{{\n    if (a) ; else {ASSERT_FAILURE};\n}}\n",
     "const char *n = __func__, *m = __FUNCTION__;\n",
     "unsigned long s = __builtin_choose_expr(1, 2, 3) + __builtin_popcountll(4);\n",
+    "int log_to(int level, const char *format, ... );\nint a[4] = {[2] = 5, 6, [0] = 1};\n",
+    "int f(char c, int target)\n{\n    switch (c) {\n    case 'a' ... 'z': return target;\n    case '0' ...\n    '9': return 2;\n    }\n    return 0;\n}\n",
+    "#define W_LOG(level, args...) log_to(level, args)\n#define W_NONE(...)\n#define W_DIGIT '0' ... '9'\n",
 ]
+RANGES = ["[0 ... 3] = 9", "[LOW...HIGH] = 9", "[sizeof(b[1]) ... 3].c = 9", "<:0 ... 3:> = 9", "[0 ... 3] 9", "[1] = 2, [2\n... 3] = 9"]
 EDITABLE_CODES = {
     **{word: f"int {word} a;\n" for word in PLAIN_WORDS},
     **{name: f"typedef unsigned t __attribute__((unused, {name}(4)));\n" for name in sorted(TYPE_CHANGING_ATTRIBUTES)},
@@ -76,6 +81,7 @@ EDITABLE_CODES = {
     "brain_float_builtin": "int a = sizeof(__builtin_ia32_cvtne2ps2bf16_128(b, c)[0]);\n",
     "signature": f"unsigned long s = sizeof({SIGNATURE_WORD});\n",
     "deduced_type": f'int f(void)\n{{\n    {DEDUCED_TYPE_WORD} name = "abc";\n    return sizeof(name);\n}}\n',
+    "range_designator": "static const int a[4] = {[1 ... 2] = 5};\n",
     "unbalanced_literal": f"int f(void)\n{{\n    {UNBALANCED_ATTRIBUTE}    return a + b;\n}}\n",
 }
 
@@ -154,6 +160,13 @@ def test_a_word_from_a_header_macro_is_found_after_expansion_in_editable_code_on
 def test_the_verified_text_is_searched_for_every_word_outside_literals(word):
     assert reported(f"int a;\nint {word} b;\n") == [(word, 2)]
     assert reported(f'const char *s = "{word}", *t = "\\"{word}\\"";\n') == []
+
+
+@pytest.mark.parametrize("ranged", RANGES)
+def test_the_range_of_a_designator_is_found_after_a_case_label_too(ranged):
+    text = f"int f(int a)\n{{\n    switch (a) {{ case 1 ... 5: ; static const struct w b[] = {{{ranged}}}; }}\n}}\n"
+    assert [word for word, _ in reported(text)] == [RANGE_MARK]
+    assert len(editable_findings(text)) == 1
 
 
 @pytest.mark.parametrize("word", ["__pascal", "_Generic", "1.5f16"])
@@ -355,6 +368,8 @@ FAR_MODE_HEADER = (
     "    return sizeof(w_word) == 4 ? 3 : 9;\n}\n"
 )
 SIGNATURE_HEADER = f"static inline size_t w_slot(void)\n{{\n    return sizeof({SIGNATURE_WORD}) == 7 ? 3 : 9;\n}}\n"
+RANGE_HEADER = "static const unsigned char w_slots[8] = {[0 ... 7] = 9};\n"
+RANGE_BOUND = "static const unsigned char w_most[2] = {[0 ... 1] = 4};\n"
 GENERIC_BOUND = "#define W_MAX _Generic((char)0, signed char: 3, default: 4)\n"
 W_SLOT = "w_slot()"
 
@@ -366,8 +381,12 @@ W_SLOT = "w_slot()"
         ({"header": FAR_MODE_HEADER, "index": W_SLOT}, HEADER, "mode"),
         ({"header": SIGNATURE_HEADER, "index": W_SLOT}, HEADER, SIGNATURE_WORD),
         ({"harness": GENERIC_BOUND, "bound": "W_MAX"}, HARNESS, "_Generic"),
+        ({"header": RANGE_HEADER, "index": "w_slots[5]"}, HEADER, RANGE_MARK),
+        ({"harness": RANGE_BOUND, "bound": "w_most[1]"}, HARNESS, RANGE_MARK),
     ],
-    ids=["mode_in_a_header", "signature_in_a_header", "generic_bound_in_the_harness"],
+    ids=[
+        "mode_in_a_header", "signature_in_a_header", "generic_bound_in_the_harness", "range_in_a_header", "range_in_the_harness",
+    ],
 )
 def test_the_bounded_gate_does_not_pass_with_a_divergent_word_in_an_approved_file(tmp_path, project, file, word):
     result = run_cbmc(window_context(tmp_path, **project))
@@ -386,7 +405,12 @@ def test_a_counterexample_is_still_reported_beside_a_divergent_word(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang", "needs_dwarfdump")
-def test_the_same_project_without_the_word_passes(tmp_path):
-    result = run_cbmc(window_context(tmp_path, header="typedef unsigned int w_mode;\n"))
+@pytest.mark.parametrize(
+    "project",
+    [{"header": "typedef unsigned int w_mode;\n"}, {"header": RANGE_HEADER.replace("0 ... 7", "5"), "index": "w_slots[4]"}],
+    ids=["type", "designator"],
+)
+def test_the_same_project_without_the_word_passes(tmp_path, project):
+    result = run_cbmc(window_context(tmp_path, **project))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["front_end_words"] == []

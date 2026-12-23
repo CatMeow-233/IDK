@@ -98,7 +98,31 @@ DIRECTIVE_PROGRAMS = {
     "ident_in_attribute": program("9", body=DIRECTIVE_IN_ATTRIBUTE.format(directive=f'ident "{CLOSES_AN_ATTRIBUTE}"')),
     "file_name_in_attribute": program("9", body=DIRECTIVE_IN_ATTRIBUTE.format(directive=f'line 7 "{CLOSES_AN_ATTRIBUTE}"')),
 }
+RANGE_PROGRAMS = {
+    f"range_{name}": program(value, before=before)
+    for name, (before, value) in {
+        "of_elements": ("static const int slot[4] = {[0 ... 3] = 9};", "slot[2]"),
+        "of_an_unsized_array": ("static const int slot[] = {[1 ... 3] = 9};", "sizeof(slot)"),
+        "before_a_value": ("static const int slot[4] = {[0 ... 1] = 9, 5};", "slot[2]"),
+        "of_records": ("static const struct { int a[3]; } slot[2] = {[0 ... 1].a[1 ... 2] = 9};", "slot[1].a[2]"),
+        "in_old_syntax": ("static const int slot[4] = {[0 ... 3] 9};", "slot[2]"),
+    }.items()
+}
 AGREED_PROGRAMS = {
+    **{
+        f"initialiser_{name}": program(value, before=before)
+        for name, (before, value) in {
+            "goes_back": ("static const int slot[6] = {[4] = 1, [0] = 8, 9, [4] = 7, 6};", "slot[0] * 1000 + slot[1] * 100 + slot[4] * 10 + slot[5]"),
+            "of_nested_members": ("static const struct { int a; struct { int b, c[2]; } d; int e; } slot = {.d.c[0] = 5, 6, 7};", "slot.d.c[0] * 100 + slot.d.c[1] * 10 + slot.e"),
+            "overrides_a_member": ("static const struct { struct { int a, b; } c; } slot = {.c = {1, 2}, .c.b = 5};", "slot.c.a * 10 + slot.c.b"),
+            "in_old_syntax": ("static const struct { int a[3], b; } slot = {b: 7, a: {[1] 5}};", "slot.a[1] * 10 + slot.b"),
+            "without_inner_braces": ("static const struct { int a[2], b; } slot[2] = {1, 2, 3, 4, 5};", "slot[0].b * 100 + slot[1].a[0] * 10 + slot[1].a[1]"),
+            "from_strings": ('static const char slot[][3] = {"ab", "c", [2] = "def"};', "sizeof(slot) * 1000 + slot[1][0] + slot[1][1] + slot[2][2]"),
+            "empty": ("static const struct { int a[2], b; } slot[2] = {{}, {{}, 4}};", "slot[0].b * 10 + slot[1].b"),
+            "of_a_flexible_member": ("static struct { int a; int b[]; } slot = {2, {3, 4}};", "slot.b[1]"),
+        }.items()
+    },
+    "case_range": program("seen", body="int seen = 0; for (int i = 0; i < 9; i++) switch (i) { case 2 ... 4: seen += 10; break; default: seen++; }"),
     "atomic_store_and_load": program("atomic_load(&hits)", before=ATOMICS, body="atomic_store(&hits, 7);"),
     "atomic_exchange": program("atomic_exchange(&hits, 5) * 10 + hits", before=ATOMICS, body="hits = 3;"),
     "atomic_compare_exchange": program(
@@ -175,8 +199,8 @@ def test_every_refused_type_word_is_measured_or_no_type_for_clang(tmp_path):
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize(
     "text",
-    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DEDUCED_TYPE_PROGRAMS.values(), *DIRECTIVE_PROGRAMS.values(), *MEASURED_BUILTIN_PROGRAMS.values()],
-    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DEDUCED_TYPE_PROGRAMS, *DIRECTIVE_PROGRAMS, *MEASURED_BUILTIN_PROGRAMS],
+    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DEDUCED_TYPE_PROGRAMS.values(), *DIRECTIVE_PROGRAMS.values(), *RANGE_PROGRAMS.values(), *MEASURED_BUILTIN_PROGRAMS.values()],
+    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DEDUCED_TYPE_PROGRAMS, *DIRECTIVE_PROGRAMS, *RANGE_PROGRAMS, *MEASURED_BUILTIN_PROGRAMS],
 )
 def test_cbmc_computes_another_value_with_each_refused_construct(tmp_path, text):
     assert cbmc_disagrees(tmp_path, text)

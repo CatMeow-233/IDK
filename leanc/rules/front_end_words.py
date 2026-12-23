@@ -35,6 +35,7 @@ __all__ = [
     "FRONT_END_WORD_RULE",
     "HIDDEN_CALL_ATTRIBUTES",
     "MODE_ATTRIBUTES",
+    "RANGE_MARK",
     "SIGNATURE_WORD",
     "TYPE_CHANGING_ATTRIBUTES",
     "TYPE_SELECTION_WORDS",
@@ -73,6 +74,7 @@ DIVERGENT_TYPE_WORDS = frozenset(
 TYPE_SELECTION_WORDS = frozenset({"_Generic", "__builtin_classify_type", "__builtin_types_compatible_p"})
 FOLDING_BUILTINS = frozenset({"__builtin_constant_p", "__builtin_object_size"})
 SIGNATURE_WORD = "__PRETTY_FUNCTION__"
+RANGE_MARK = "..."
 DEDUCED_TYPE_WORD = "__auto_type"
 TYPE_CHANGING_ATTRIBUTES = frozenset({"address_space", "ext_vector_type", "matrix_type", "ms_struct"})
 MODE_ATTRIBUTES = frozenset({"mode"})
@@ -88,6 +90,7 @@ TYPE_SELECTION = "a construct that selects or judges types, which CBMC does diff
 FOLDED_VALUE = "a built-in function that tells what the tool can compute, which is not the same for clang and CBMC"
 SIGNATURE_TEXT = "the function's signature for clang and only its name for CBMC, so its size and text differ"
 DEDUCED_TYPE = "a word that deduces a type: an array for CBMC where clang takes the pointer its initialiser converts to"
+RANGE_DESIGNATOR = "the range of an array designator, of which CBMC sets only the first element"
 IGNORED_ATTRIBUTE = "an attribute clang applies and CBMC ignores, at least in some spellings"
 UNBALANCED_LITERAL = (
     "a literal with unbalanced parentheses in an attribute, where CBMC counts parentheses without regard to quotes "
@@ -105,6 +108,7 @@ _GCC_ATOMIC_POINTER_USE_RE = re.compile(
     rf"{DEDUCED_TYPE_WORD}\s+{_GCC_ATOMIC_POINTER}\s*=\s*\(|\*{_GCC_ATOMIC_POINTER}\)"
     rf"|__atomic_\w+\s*\(\s*{_GCC_ATOMIC_POINTER}\s*,"
 )
+_DIRECTIVE_OR_CASE_LABEL_RE = re.compile(r"^[^\S\n]*#[^\n]*|(?<![\w$])case(?![\w$])[^{}:;]*", re.MULTILINE)
 
 
 class WordSite(NamedTuple):
@@ -139,6 +143,7 @@ _WORD_RULES = (
     _WordRule(re.compile(DIVERGENT_BUILTIN), DIVERGENT_TYPE),
     _WordRule(re.compile(rf"{FLOAT_CONSTANT}(?:{DIVERGENT_SUFFIXES})(?![\w.])"), DIVERGENT_TYPE),
     _WordRule(re.compile(_whole_words({SIGNATURE_WORD})), SIGNATURE_TEXT, _ASSERT_FAILURE_RE),
+    _WordRule(re.compile(rf"{re.escape(RANGE_MARK)}(?!\s*\))"), RANGE_DESIGNATOR, _DIRECTIVE_OR_CASE_LABEL_RE),
 )
 _DEDUCED_TYPE_RE = re.compile(_whole_words({DEDUCED_TYPE_WORD, _GCC_ATOMIC_POINTER}))
 _EDITABLE_RULES = (*_WORD_RULES, _WordRule(_DEDUCED_TYPE_RE, DEDUCED_TYPE))
