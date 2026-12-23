@@ -9,10 +9,14 @@ from pathlib import Path
 from leanc.backends.cbmc import gate as gate_module
 from leanc.backends.cbmc import program_inputs as program_inputs_module
 from leanc.backends.cbmc import record_layouts as record_layouts_module
+from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID
 from leanc.backends.cbmc.front_end_words import FrontEndWords
 from leanc.backends.cbmc.gate import (
+    ENUM_AGREEMENT,
+    LAYOUT_AGREEMENT,
     NO_PASS_WITHOUT_LAYOUT_AGREEMENT,
     RECORD_LAYOUT_PROBLEM,
+    UNAPPLIED_FLAGS,
 )
 from leanc.backends.cbmc.record_layouts import (
     DEBUG_INFO_FLAGS,
@@ -299,6 +303,11 @@ def without_the_refusal_of_tags_clang_declares_itself(monkeypatch) -> None:
     monkeypatch.setattr(record_layouts_module, "BUILTIN_RECORD_TAGS", frozenset())
 
 
+def verdict_names_every_held_problem(res: StageResult) -> None:
+    keys = [kind.detail_key for kind in (LAYOUT_AGREEMENT, ENUM_AGREEMENT, UNAPPLIED_FLAGS)]
+    assert res.summary == "; ".join(res.details[key] for key in keys if key in res.details)
+
+
 def held_layout_problem(res: StageResult, fragment: str) -> None:
     problem = res.details[RECORD_LAYOUT_PROBLEM]
     assert fragment in problem, problem
@@ -310,15 +319,16 @@ def layout_error(res: StageResult, fragment: str) -> None:
     assert res.outcome is Outcome.ERROR, res.summary
     assert DISAGREEMENT in res.summary and NO_VERDICT in res.summary
     assert any(fragment in diagnostic.message for diagnostic in res.diagnostics), [d.message for d in res.diagnostics]
-    assert {diagnostic.rule_id for diagnostic in res.diagnostics} == {RECORD_LAYOUT_RULE_ID}
-    assert res.details[RECORD_LAYOUT_PROBLEM] == res.summary
+    enum_rule = {ENUM_RULE_ID} if ENUM_AGREEMENT.detail_key in res.details else set()
+    assert {diagnostic.rule_id for diagnostic in res.diagnostics} == {RECORD_LAYOUT_RULE_ID} | enum_rule
+    verdict_names_every_held_problem(res)
     held_layout_problem(res, DISAGREEMENT)
 
 
 def layout_refusal(res: StageResult, fragment: str) -> None:
     assert res.outcome is Outcome.ERROR, res.summary
     assert fragment in res.summary and NO_COMPARISON in res.summary
-    assert res.details[RECORD_LAYOUT_PROBLEM] == res.summary
+    verdict_names_every_held_problem(res)
     held_layout_problem(res, fragment)
 
 

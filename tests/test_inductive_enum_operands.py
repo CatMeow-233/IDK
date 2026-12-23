@@ -11,6 +11,7 @@ from inductive_replay_support import cbmc_checked
 from leanc.backends.cbmc.enum_conversions import SIGN_STILL_READ
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.program_inputs import prepare_inputs
+from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.preprocess import NO_CONVERTED_TEXT
 from leanc.foundation.models import StageResult
@@ -77,7 +78,7 @@ def test_enum_operands_of_the_harness_are_computed_as_in_the_build(tmp_path):
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.PROPERTY_UNPROVED], result.summary
 
 
-def test_the_assumptions_are_listed_as_the_harness_writes_them(tmp_path):
+def test_the_harness_is_compared_and_its_assumptions_are_listed_as_it_writes_them(tmp_path):
     assumption = "mode <= TALLY_ON"
     declaration = f"{MODES}\nint main(void)"
     harness = RETURN_ONLY.replace("int main(void)", declaration).replace(
@@ -87,6 +88,7 @@ def test_the_assumptions_are_listed_as_the_harness_writes_them(tmp_path):
     assert result.outcome is Outcome.PASS, result.summary
     listed = [text.partition(": ")[2] for text in result.details["scope"]["harness_assumptions"]]
     assert assumption in listed
+    assert result.details["harness_text"] == Agreement.SAME_TOKENS.value
 
 
 def test_a_harness_whose_enum_operands_cannot_be_converted_is_an_error(tmp_path):
