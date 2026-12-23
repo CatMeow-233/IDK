@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,7 @@ from leanc.backends.inductive.harness_calls import (
     return_probe_label,
     body_references,
 )
+from leanc.backends.inductive.harness_enum_operands import converted_harness_texts
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
@@ -44,6 +45,7 @@ from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
     UnitRole,
     checked_text_problem,
+    converted_text,
     inductive_models_path,
     preprocess_unit,
 )
@@ -236,18 +238,41 @@ class _Builder:
             words = cbmc_only_word_problems(unit.text, gcc_names_for(self.ctx.spec))
             if words:
                 return tool_error(f"the inductive harness {harness} ({mode.value} build) {WORD_RULE}", words)
-            layout = harness_layout(unit.text, self.claimed, harness)
-            if layout.problems:
-                return tool_error(f"the inductive harness {harness} ({mode.value} build) breaks the harness rules", layout.problems)
-            self.layouts[mode] = layout
+            problem = self.lay_out_harness(mode, unit.text)
+            if problem is not None:
+                return problem
         self.result.claimed_calls = self.layouts[BuildMode.VERIFY].calls
         self.result.reach_sites = reach_sites(self.harness[BuildMode.VACUITY].text)
         self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY].assumes)
         return None
 
+    def lay_out_harness(self, mode: BuildMode, text: str) -> BuildProblem | None:
+        harness = self.inductive.harness
+        layout = harness_layout(text, self.claimed, harness)
+        if layout.problems:
+            return tool_error(f"the inductive harness {harness} ({mode.value} build) breaks the harness rules", layout.problems)
+        self.layouts[mode] = layout
+        return None
+
     def check_harness_declarations(self) -> BuildProblem | None:
         texts = {mode: unit.text for mode, unit in self.harness.items()}
         return harness_implicit_int_problem(self.steps, self.root, self.inductive.harness, texts)
+
+    def convert_enum_operands(self) -> BuildProblem | None:
+        for position, unit in enumerate(self.editable):
+            text = converted_text(self.ctx, unit.rel, unit.pp)
+            if isinstance(text, BuildProblem):
+                return text
+            self.editable[position] = replace(unit, pp=text)
+        texts = converted_harness_texts(self.steps, self.root, self.inductive.harness, self.harness[BuildMode.VACUITY].text)
+        if isinstance(texts, BuildProblem):
+            return texts
+        for mode, text in texts.items():
+            self.harness[mode] = replace(self.harness[mode], text=text)
+            problem = self.lay_out_harness(mode, text)
+            if problem is not None:
+                return problem
+        return None
 
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
@@ -372,6 +397,7 @@ class _Builder:
             self.check_editable_entry_point,
             self.check_harness,
             self.check_harness_declarations,
+            self.convert_enum_operands,
             self.match_sites,
         ):
             problem = step()

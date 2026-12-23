@@ -4,6 +4,7 @@ from pathlib import Path
 
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.coverage import coverage_by_file
+from leanc.backends.cbmc.enum_conversions import NO_ENUM_AGREEMENT
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
     ViolationFindings,
@@ -41,6 +42,7 @@ CBMC_NOT_FOUND = (
 NOTHING_CHECKED = "CBMC generated no property to check for this harness and code; nothing was verified"
 RECORD_LAYOUT_PROBLEM = "record_layout_problem"
 NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
+ENUM_AGREEMENT = HeldProblemKind(detail_key="enum_operand_problem", consequence=NO_ENUM_AGREEMENT)
 LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence=NO_PASS_WITHOUT_LAYOUT_AGREEMENT)
 
 
@@ -139,7 +141,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if isinstance(inputs, ToolProblem):
         return gate.stopped(inputs)
     gate.inputs = inputs
-    gate.record_harness_assumptions(Path(inputs.verify[-1]).read_text(encoding="utf-8"))
+    gate.record_harness_assumptions(Path(inputs.as_preprocessed[-1]).read_text(encoding="utf-8"))
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)
@@ -153,6 +155,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.hold_problem(LAYOUT_AGREEMENT, layouts)
     else:
         gate.details["record_layouts"] = layouts.details()
+    if inputs.unconverted is not None:
+        gate.hold_problem(ENUM_AGREEMENT, inputs.unconverted)
     shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
     if shadowed is not None:
         return gate.stopped(shadowed)
@@ -199,7 +203,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if inconclusive:
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive))
     if gate.held_problems:
-        return gate.fail_with(gate.held_problems[0])
+        return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
     if verification.coverage:
         _record_informational_coverage(gate)
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))
