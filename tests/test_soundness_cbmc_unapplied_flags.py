@@ -195,7 +195,7 @@ SAME_PROGRAMS = {
     "fma without contraction": (DIFFERENCE_OF_SQUARES, ("-O2", "-march=x86-64-v3", "-ffp-contract=off")),
     "avx2 without fma": (DIFFERENCE_OF_SQUARES, ("-O2", "-mavx2")),
     "defaults spelled out and tool output": (DIFFERENCE_OF_SQUARES, ("-mfpmath=sse", "-integrated-as", "-fstack-usage")),
-    "contraction forbidden by a pragma": (_under_pragma("clang fp contract(off)"), ("-O2", "-mfma")),
+    "contraction forbidden by a pragma": (_under_pragma("STDC FP_CONTRACT OFF"), ("-O2", "-mfma")),
     "optimisation switched off": (_lanes("defined(__OPTIMIZE__)"), ("-O0",)),
     "constant without optimisation": (INLINED_CONSTANT, ("-fPIC",)),
     "file name kept": (FILE_NAME, ("-fmacro-prefix-map=/build=.",)),
