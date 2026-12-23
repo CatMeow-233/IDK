@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 from enum_operand_support import converted, enum_context, refuted_forms
 
@@ -53,14 +55,33 @@ MAY_HOLD_A_BOOL_BIT_FIELD = (
     "typedef _Bool flag;\nstruct s { int n; struct { int m; } in;\n# 4 \"x.h\"\n flag a:WIDTH; };",
     "struct s { __typeof__((X ? (_Bool)1 : 2)) n, : 0; };",
     "extern _Bool b;\nstruct s { int n; __typeof__(b) a : 1; };",
+    "_Bool typedef flag;\nstruct s { flag a : 1; };",
+    "struct r { _Bool x; };\ntypedef __typeof__(((struct r *)0)->x) flag;\nstruct s { flag a : 1; };",
+    "typedef __typeof__(__builtin_add_overflow(1, 2, (int *)0)) flag;\nstruct s { flag a : 1; };",
+    'struct s { _Bool __attribute__((deprecated("why; or not?"))) a : 1; };',
+    "struct s <% _Bool a : 1; %>;",
+    "struct s { _Bool : 1, a : 1; };",
+    "struct s { _Bool (a) : 1; };",
+    "struct s { unsigned n : 1, m : 1; _Bool a : 1; };",
+    "struct s { _Bool a : sizeof(struct { char c; }) ? 1 : 2; };",
+    "int f(int c) { switch (c) { default: { struct s { _Bool a : 1; } x = {c}; return c ? x.a : 0; } } }",
+    "int case$ = 1;\nstruct s { _Bool a : 1; };",
+    'const char *w = "why??";\nstruct s { _Bool a : 1; };',
+    "#pragma omp parallel default(none)\nstruct s { _Bool a : 1; };",
+    "#pragma weak it's\nstruct s { _Bool a : 1; };",
 )
 NO_BOOL_BIT_FIELD = (
     "struct s { int a : 1; };",
     "struct s { _Bool a; };",
-    "_Bool nondet_bool(void);\nstruct s { int a : 1; };",
+    "_Bool nondet_bool(void);\nstruct s { int a : 1; const unsigned long b:2; volatile n : 3; int :31; };",
+    "_Bool a, b;\nint f(void) { if (a) goto out; b = a ?: b;\nout: return b ? sizeof(\":\") : ':'; }",
+    "_Bool f(int c) { switch (c) { case 1 ... 3: return 1; case'a': c = 2; default: ; } return 0; }",
     "int f(_Bool a, int b) { switch (b) { case 1: return a; default: b = 2; } return a ? b : -b; }",
     "typedef struct { int a : 1; } bits;\n_Bool f(int c) { return c ? 1 : 0; }",
 )
+
+MANY = 100_000
+SECONDS_FOR_ONE_TEXT = 5.0
 
 
 def _program(forms: dict[str, str]) -> str:
@@ -102,6 +123,13 @@ def test_a_text_that_may_hold_a_bool_bit_field_is_read_by_clang(text):
 @pytest.mark.parametrize("text", NO_BOOL_BIT_FIELD)
 def test_a_text_without_one_is_not(text):
     assert not needs_conversion(text)
+
+
+@pytest.mark.parametrize("unit", ['"typedef" ', "; const x ", "; case "])
+def test_a_text_is_searched_in_linear_time(unit):
+    started = time.process_time()
+    assert not needs_conversion("_Bool f(void);\n" + unit * MANY)
+    assert time.process_time() - started < SECONDS_FOR_ONE_TEXT
 
 
 def test_a_bool_bit_field_does_not_need_the_size_of_an_enum(tmp_path):
