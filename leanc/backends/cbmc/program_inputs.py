@@ -28,6 +28,7 @@ from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_nodes import Unit as SyntaxTree
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext
 
@@ -76,6 +77,7 @@ class ProgramInputs:
     project_text: tuple[tuple[str, Agreement | TextProblem], ...] = ()
     clang_views: tuple[ClangView, ...] = ()
     unconverted: ToolProblem | None = None
+    trees: tuple[SyntaxTree, ...] | None = None
 
     @property
     def declaring_units(self) -> tuple[str, ...]:
@@ -266,7 +268,7 @@ def _collision(units: list[_Unit]) -> ToolProblem | None:
 
 def _operands_converted(
     ctx: BackendContext, limits: Limits, unit: _Unit, invocations: list[ToolInvocation]
-) -> _Unit | ToolProblem:
+) -> tuple[_Unit | ToolProblem, SyntaxTree | None]:
     def run(what: str, argv: list[str], run_limits: Limits) -> ProcResult:
         proc = ctx.run(argv, limits=run_limits, cwd=snapshot_cwd(ctx))
         invocations.append(proc.to_invocation(CLANG_TOOL))
@@ -274,12 +276,13 @@ def _operands_converted(
 
     whole = unit.verify if unit.vacuity is None else unit.vacuity
     directory = _build_root(ctx) / OPERANDS_DIR / unit.target
-    text = operands_converted(ctx, limits, unit.source, whole, directory, run)
+    read = operands_converted(ctx, limits, unit.source, whole, directory, run)
+    text = read.text
     if isinstance(text, ToolProblem):
-        return text
+        return text, read.tree
     if unit.vacuity is None:
-        return replace(unit, verify=text)
-    return replace(unit, verify=normalised_vacuity_text(text), vacuity=text)
+        return replace(unit, verify=text), read.tree
+    return replace(unit, verify=normalised_vacuity_text(text), vacuity=text), read.tree
 
 
 def prepare_inputs(
@@ -302,9 +305,10 @@ def prepare_inputs(
     run = _clang_run(ctx, limits, invocations)
     views = tuple(_clang_view(ctx, limits, unit, run) for unit in units)
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
-    verify, vacuity, problems = [], [], []
+    verify, vacuity, problems, trees = [], [], [], []
     for unit in units:
-        read = _operands_converted(ctx, limits, unit, invocations)
+        read, tree = _operands_converted(ctx, limits, unit, invocations)
+        trees.append(tree)
         if isinstance(read, ToolProblem):
             problems.append(read)
             read = unit
@@ -323,6 +327,7 @@ def prepare_inputs(
         project_text=project_text,
         clang_views=views,
         unconverted=problems[-1] if problems else None,
+        trees=None if None in trees else tuple(trees),
     )
 
 

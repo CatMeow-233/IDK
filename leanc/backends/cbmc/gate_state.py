@@ -24,16 +24,15 @@ from leanc.backends.cbmc.execution import (
     ToolProblem,
     cbmc_limits,
     execute_cbmc,
-    snapshot_cwd,
     tool_problem,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitInt
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs
-from leanc.backends.cbmc.text_agreement import CLANG_TOOL, TextProblem
+from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
-from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.assigned_conditions import (
     ASSIGNED_CONDITION_RULE_ID,
@@ -82,7 +81,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "undeclared_functions": [],
         "implicit_int": [],
         "front_end_words": [],
-        "evaluation_order": [],
+        "evaluation_order": None,
         "project_text": {"agreement": {}, "problems": []},
         APPROVED_FILE_PROBLEMS: [],
         "compile_flags": compile_options.details(),
@@ -209,11 +208,6 @@ class CbmcGate:
     def record_unit_problem(self, unit: str | None, reason: str) -> None:
         if unit == self.ctx.spec.verification.harness:
             self.details[APPROVED_FILE_PROBLEMS].append(reason)
-
-    def run_clang(self, label: str, argv: list[str], limits: Limits) -> ProcResult:
-        proc = self.ctx.run(argv, limits=limits, cwd=snapshot_cwd(self.ctx))
-        self.invocations.append(proc.to_invocation(CLANG_TOOL))
-        return proc
 
     def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:

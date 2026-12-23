@@ -130,7 +130,7 @@ def _write_converted(ctx: BackendContext, rel: str, text: str) -> None:
     def run(_: str, argv: list[str], limits: Limits) -> ProcResult:
         return ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
 
-    converted = operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run)
+    converted = operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run).text
     if isinstance(converted, str):
         _write(converted_unit_path(ctx, rel), converted)
 

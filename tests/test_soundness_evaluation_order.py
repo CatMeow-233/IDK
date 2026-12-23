@@ -9,11 +9,13 @@ import pytest
 from cprover_support import measured_toolchain
 from front_end_words_support import HARNESS, HEADER, window_context
 from inductive_build_support import INDUCTIVE_HARNESS, tally_context
-from inductive_gate_support import SYNTAX_TREE_LABEL_PREFIX, codes, load_gate_recording, replay_gate
-from inductive_replay_support import mutated
+from inductive_gate_support import SYNTAX_TREE_LABEL, codes, load_gate_recording, replay_gate
+from inductive_replay_support import from_placeholders, mutated
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, EVALUATION_ORDER_RULE_ID, NO_FIXED_ORDER_SHOWN
+from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, EVALUATION_ORDER_RULE_ID
+from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
+from leanc.backends.cbmc.preprocess import without_banner
 from leanc.backends.inductive import run_inductive
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.reasons import Reason
@@ -71,7 +73,9 @@ RAISED_BOUND = (
 )
 OUTSIDE_THE_WINDOW = "4"
 CLANG_WITHOUT_TREES = '#!/bin/sh\nfor a in "$@"; do [ "$a" = "{option}" ] && {{ echo "no tree" >&2; exit 1; }}; done\nexec {clang} "$@"\n'
-HARNESS_TREE = SYNTAX_TREE_LABEL_PREFIX + INDUCTIVE_HARNESS
+HARNESS_WITH_PROBES = f"preprocess harness vacuity {INDUCTIVE_HARNESS}"
+MAIN_FUNCTION = "int main(void)"
+HARNESS_TREE = SYNTAX_TREE_LABEL.format(INDUCTIVE_HARNESS)
 
 
 def _trimmed_window(tmp_path: Path, source: str, flags: tuple[str, ...] = ()) -> BackendContext:
@@ -162,8 +166,8 @@ def test_a_missing_syntax_tree_keeps_the_gate_from_passing(tmp_path, needs_layou
     clang.chmod(0o755)
     ctx.tools = replace(ctx.tools, clang=str(clang))
     result = run_cbmc(ctx)
-    assert result.outcome is Outcome.ERROR and "no complete syntax tree of src/w.c (no tree)" in result.summary
-    assert NO_FIXED_ORDER_SHOWN in result.details["evaluation_order_problem"]
+    assert result.outcome is Outcome.ERROR and f"clang tree of {HARNESS} (as written) failed with exit code 1: no tree" in result.summary
+    assert result.details[EVALUATION_ORDER_DETAIL] is None
 
 
 @pytest.fixture
@@ -174,16 +178,20 @@ def inductive_ctx(tmp_path):
 
 
 def test_an_open_order_in_the_inductive_harness_alone_is_reported(inductive_ctx):
-    place = {"offset": 0, "col": 1, "tokLen": 1, "file": INDUCTIVE_HARNESS}
+    entries = load_gate_recording()
+    recorded = next(entry["stdout"] for entry in entries if entry["label"] == HARNESS_WITH_PROBES)
+    text = without_banner(from_placeholders(inductive_ctx, recorded))
+    place = {"offset": text.index(MAIN_FUNCTION), "col": 1, "tokLen": 1}
+    line = (inductive_ctx.snapshot_dir / INDUCTIVE_HARNESS).read_text().split(MAIN_FUNCTION)[0].count("\n") + 1
     variable = {"kind": "DeclRefExpr", "referencedDecl": {"id": "0x1", "kind": "VarDecl", "name": "n"}, "range": {"begin": place}}
     read = {"kind": "ImplicitCastExpr", "castKind": "LValueToRValue", "inner": [variable]}
     step = {"kind": "UnaryOperator", "opcode": "++", "inner": [variable]}
     total = {"kind": "BinaryOperator", "opcode": "+", "inner": [read, step], "range": {"begin": place}}
     body = {"kind": "CompoundStmt", "inner": [total]}
     tree = {"kind": "TranslationUnitDecl", "inner": [{"kind": "FunctionDecl", "name": "main", "range": {"begin": place}, "inner": [body]}]}
-    entries = mutated(load_gate_recording(), HARNESS_TREE, lambda entry: entry.update(stdout=json.dumps(tree)))
+    entries = mutated(entries, HARNESS_TREE, lambda entry: entry.update(stdout=json.dumps(tree)))
     result, _ = replay_gate(inductive_ctx, entries)
-    assert result.outcome is Outcome.INCONCLUSIVE and result.details[EVALUATION_ORDER_DETAIL] == [f"{INDUCTIVE_HARNESS}:1"]
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details[EVALUATION_ORDER_DETAIL] == [f"{INDUCTIVE_HARNESS}:{line}"]
 
 
 @pytest.mark.parametrize(
@@ -192,4 +200,4 @@ def test_an_open_order_in_the_inductive_harness_alone_is_reported(inductive_ctx)
 )
 def test_the_inductive_gate_needs_the_tree_of_its_harness(inductive_ctx, change, outcome):
     result, _ = replay_gate(inductive_ctx, mutated(load_gate_recording(), HARNESS_TREE, lambda entry: entry.update(change)))
-    assert result.outcome is outcome and f"{INDUCTIVE_HARNESS}" in result.summary and NO_FIXED_ORDER_SHOWN in result.summary
+    assert result.outcome is outcome and INDUCTIVE_HARNESS in result.summary and NO_OPERAND_AGREEMENT in result.summary

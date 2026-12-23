@@ -9,12 +9,14 @@ from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESS
 from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
 from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS
 from leanc.backends.clang import sandbox_visible_path
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_unit
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
+from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import RefusedCode, Wrap, integer_types, parsed_tree, wrapped
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
@@ -26,7 +28,7 @@ from leanc.specs.compile_options import CharSignedness, is_char_signedness_optio
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "operands_converted"]
+__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "ReadUnit", "operands_converted", "unit_tree"]
 
 OPERAND_RULE_ID = "operand-types"
 MAX_DUMP_BYTES = 512 * 1024 * 1024
@@ -43,7 +45,6 @@ GCC_TEXT_FLAGS = (
     "-D_Float128=__float128",
 )
 QUIET_FLAGS = ("-Wno-everything", "-fno-color-diagnostics", "-fno-caret-diagnostics")
-TREE_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
 CODE_FLAGS = ("-femit-all-decls", *WHOLE_CODE_FLAGS)
 UNIT_FILE = "unit.c"
 AS_WRITTEN = "as written"
@@ -66,6 +67,12 @@ NOT_CONVERTIBLE_IN_PLACE = (
 )
 
 ClangRunner = Callable[[str, list[str], Limits], ProcResult]
+
+
+@dataclass(frozen=True)
+class ReadUnit:
+    text: str | ToolProblem
+    tree: Unit | None = None
 
 
 @dataclass(frozen=True)
@@ -99,7 +106,7 @@ class _Unit:
             str(self.ctx.tools.clang), standard, *type_options, *GCC_TEXT_FLAGS, *QUIET_FLAGS, *flags, sandbox_visible_path(path),
         ]
         limits = replace(self.limits, max_output_bytes=MAX_DUMP_BYTES)
-        what = f"clang {'tree' if flags is TREE_FLAGS else 'code'} of {self.source} ({version})"
+        what = f"clang {'tree' if flags is AST_DUMP_FLAGS else 'code'} of {self.source} ({version})"
         proc = self.run(what, argv, limits)
         failed = auxiliary_run_problem(what, proc, limits)
         if failed is None:
@@ -107,14 +114,20 @@ class _Unit:
         refused_conversion = version == CONVERTED and failed.outcome is Outcome.ERROR
         return self.problem(f"{NOT_CONVERTIBLE_IN_PLACE}: {failed.summary}" if refused_conversion else failed.summary, failed.outcome)
 
-    def converted(self, text: str) -> str | ToolProblem:
+    def syntax(self, text: str) -> tuple[dict, Unit] | ToolProblem:
+        dump = self.output(AS_WRITTEN, clang_view(text), AST_DUMP_FLAGS)
+        if isinstance(dump, ToolProblem):
+            return dump
+        try:
+            root = parsed_tree(dump)
+            return root, project_unit(self.source, root, text, self.ctx.snapshot_dir)
+        except RefusedCode as unreadable:
+            return self.problem(str(unreadable))
+
+    def converted(self, text: str, root: dict) -> str | ToolProblem:
         view = clang_view(text)
-        tree = self.output(AS_WRITTEN, view, TREE_FLAGS)
-        if isinstance(tree, ToolProblem):
-            return tree
         integers = integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
         try:
-            root = parsed_tree(tree)
             refuse_code_in_array_sizes(root)
             refuse_misread_initialisers(root, view)
             refuse_inexact_overflow_checks(root, view, integers)
@@ -151,10 +164,22 @@ def _origin_at(view: str, text: str, offset: int) -> Origin | None:
 
 def operands_converted(
     ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
-) -> str | ToolProblem:
+) -> ReadUnit:
     unit = _Unit(ctx, limits, source, directory, run)
     requested = [SHORT_ENUM_FLAGS[entry] for entry in ctx.spec.compile.flags if entry in SHORT_ENUM_FLAGS]
     if requested and requested[-1] and may_read_enums_differently(text):
-        return unit.problem(SHORT_ENUMS_PROBLEM)
+        return ReadUnit(unit.problem(SHORT_ENUMS_PROBLEM))
     directory.mkdir(parents=True, exist_ok=True)
-    return unit.converted(text)
+    syntax = unit.syntax(text)
+    if isinstance(syntax, ToolProblem):
+        return ReadUnit(syntax)
+    root, tree = syntax
+    return ReadUnit(unit.converted(text, root), tree)
+
+
+def unit_tree(
+    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
+) -> Unit | ToolProblem:
+    directory.mkdir(parents=True, exist_ok=True)
+    syntax = _Unit(ctx, limits, source, directory, run).syntax(text)
+    return syntax if isinstance(syntax, ToolProblem) else syntax[1]

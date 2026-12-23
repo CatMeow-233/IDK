@@ -6,11 +6,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
-from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, check_evaluation_order
-from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.properties import tally_properties
-from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
 from leanc.backends.inductive.checks import (
     harness_assertion_counts,
@@ -32,7 +30,7 @@ from leanc.backends.inductive.findings import (
 )
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
-from leanc.backends.inductive.problems import STAGE, BuildProblem, timed_out, tool_error
+from leanc.backends.inductive.problems import STAGE, BuildProblem
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.runs import INDUCTIVE_CHECKS, CheckedRun, checked_run, inductive_unwind, listed_properties
 from leanc.backends.inductive.scope import ScopeInputs, no_claim_statements, scope_details, scope_statements
@@ -40,7 +38,6 @@ from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
-from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.evaluation_order import UNFIXED_ORDER
 from leanc.toolchain.context import BackendContext
@@ -207,18 +204,10 @@ class _Gate:
             raise ValueError("the inductive build reported no problem but produced no programs")
         self.details["timeout_s_per_run"] = steps.limits.timeout_s
         self.runs.unwind = inductive_unwind(self.ctx.spec, self.build.contracts)
-        return self.verify(steps) or self.vacuity(steps) or self.evaluation_order(steps)
-
-    def evaluation_order(self, steps: ToolSteps) -> BuildProblem | None:
-        def run(label: str, argv: list[str], limits: Limits) -> ProcResult:
-            return steps.run(CLANG_TOOL, label, argv, dump_limits=limits).proc
-
-        order = check_evaluation_order(self.ctx, steps.limits, self.ctx.spec.inductive.harness, run)
-        if isinstance(order, ToolProblem):
-            return timed_out(order.summary) if order.outcome is Outcome.TIMEOUT else tool_error(order.summary)
+        order = open_order(self.build.trees)
         self.details[EVALUATION_ORDER_DETAIL] = order.listed()
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, UNFIXED_ORDER, place) for place in order.places]
-        return None
+        return self.verify(steps) or self.vacuity(steps)
 
     def verdict(self) -> StageResult:
         if self.findings:

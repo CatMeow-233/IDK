@@ -80,7 +80,7 @@ FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
         ),
     }
 )
-ALLOCATORS_THAT_KEEP_ERRNO_IN_CBMC = frozenset({"malloc", "calloc"})
+FUNCTIONS_WITHOUT_EFFECTS_IN_CBMC = frozenset({"malloc", "calloc", "__CPROVER_assume", "__CPROVER_assert"})
 READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
     {
         "strlen", "strnlen", "strcmp", "strncmp", "memcmp", "memchr", "strchr", "strrchr", "strstr", "strspn", "strcspn",
@@ -187,7 +187,7 @@ class _Verifier(NamedTuple):
 
 
 WP = _Verifier(_wp_memory, FUNCTIONS_OF_THEIR_ARGUMENTS)
-CBMC = _Verifier(lambda lvalue: "", FUNCTIONS_OF_THEIR_ARGUMENTS | ALLOCATORS_THAT_KEEP_ERRNO_IN_CBMC)
+CBMC = _Verifier(lambda lvalue: "", FUNCTIONS_OF_THEIR_ARGUMENTS | FUNCTIONS_WITHOUT_EFFECTS_IN_CBMC)
 
 
 class _UnitNames:

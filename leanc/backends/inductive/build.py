@@ -38,7 +38,7 @@ from leanc.backends.inductive.harness_calls import (
     return_probe_label,
     body_references,
 )
-from leanc.backends.inductive.harness_operands import converted_harness_texts
+from leanc.backends.inductive.harness_operands import converted_harness, editable_tree
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
 from leanc.backends.inductive.harness_text import harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
@@ -78,6 +78,7 @@ from leanc.foundation.models import ToolInvocation
 from leanc.foundation.reasons import Reason
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
+from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
@@ -120,6 +121,7 @@ class InductiveBuild:
     bodiless: tuple[str, ...] = ()
     cprover: str = ""
     harness_text: str = ""
+    trees: tuple[Unit, ...] = ()
 
     @property
     def built(self) -> bool:
@@ -294,11 +296,16 @@ class _Builder:
             text = converted_text(self.ctx, unit.rel)
             if isinstance(text, BuildProblem):
                 return text
+            tree = editable_tree(self.steps, self.root, unit.rel, unit.pp)
+            if isinstance(tree, BuildProblem):
+                return tree
+            self.result.trees += (tree,)
             self.editable[position] = replace(unit, pp=text)
-        texts = converted_harness_texts(self.steps, self.root, self.inductive.harness, self.harness[BuildMode.VACUITY].text)
-        if isinstance(texts, BuildProblem):
-            return texts
-        for mode, text in texts.items():
+        harness = converted_harness(self.steps, self.root, self.inductive.harness, self.harness[BuildMode.VACUITY].text)
+        if isinstance(harness, BuildProblem):
+            return harness
+        self.result.trees += (harness.tree,)
+        for mode, text in harness.texts.items():
             self.harness[mode] = replace(self.harness[mode], text=text)
             problem = self.lay_out_harness(mode, text)
             if problem is not None:

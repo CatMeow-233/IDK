@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import posixpath
+import re
+from bisect import bisect_left
 from pathlib import Path
 from typing import NamedTuple
 
@@ -17,8 +19,11 @@ from leanc.lang.clang_ast import (
     FileRole,
     placed_declarations,
 )
+from leanc.rules.clang_nodes import Unit
+from leanc.rules.clang_tree import children, has_source, nodes, source_offset
+from leanc.rules.preprocessor import origin_lines
 
-__all__ = ["AST_DUMP_FLAGS", "MissingTree", "file_role", "unit_declarations"]
+__all__ = ["AST_DUMP_FLAGS", "MissingTree", "file_role", "project_unit", "unit_declarations"]
 
 AST_DUMP_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
 ALIAS_ROOTS = ("/proc/", "/dev/")
@@ -59,8 +64,27 @@ def unit_declarations(proc: ProcResult, source: str, snapshot: Path) -> list[dic
         declarations = placed_declarations(proc.stdout)
     except ClangAstError as error:
         return MissingTree(f"the syntax tree clang printed of {source} cannot be read ({error})")
-    return [
-        node
-        for node in declarations
-        if node[KIND_KEY] in TYPE_DECLARATIONS or file_role(node[PLACE_KEY][0], snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
-    ]
+    return [node for node in declarations if _is_read(node, node[PLACE_KEY][0], snapshot)]
+
+
+def _is_read(declaration: dict, file: str, snapshot: Path) -> bool:
+    return declaration[KIND_KEY] in TYPE_DECLARATIONS or file_role(file, snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
+
+
+def project_unit(source: str, root: dict, text: str, snapshot: Path) -> Unit:
+    origins = origin_lines(text)
+    line_ends = [found.start() for found in re.finditer(b"\n", text.encode("utf-8"))]
+
+    def place(node: dict) -> None:
+        origin = origins[bisect_left(line_ends, source_offset(node))] if has_source(node) else None
+        if origin is not None:
+            node[PLACE_KEY] = (origin.file, origin.line)
+
+    declarations = []
+    for declaration in children(root):
+        place(declaration)
+        if PLACE_KEY in declaration and _is_read(declaration, declaration[PLACE_KEY][0], snapshot):
+            declarations.append(declaration)
+            for node in nodes(declaration):
+                place(node)
+    return Unit(source, declarations)

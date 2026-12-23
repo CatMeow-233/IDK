@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import operands_converted
+from leanc.backends.cbmc.operand_conversions import ClangRunner, operands_converted, unit_tree
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
 from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
@@ -12,19 +13,37 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_nodes import Unit
 
-__all__ = ["converted_harness_texts"]
+__all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
 
 OPERANDS_DIR = "operands"
 
 
-def converted_harness_texts(
-    steps: ToolSteps, root: Path, harness: str, with_probes: str
-) -> Mapping[BuildMode, str] | BuildProblem:
+@dataclass(frozen=True)
+class ConvertedHarness:
+    texts: Mapping[BuildMode, str]
+    tree: Unit
+
+
+def _clang(steps: ToolSteps) -> ClangRunner:
     def run(what: str, argv: list[str], limits: Limits) -> ProcResult:
         return steps.run(CLANG_TOOL, what, argv, dump_limits=limits).proc
 
-    text = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, run)
-    if isinstance(text, ToolProblem):
-        return timed_out(text.summary) if text.outcome is Outcome.TIMEOUT else tool_error(text.summary)
-    return {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}
+    return run
+
+
+def _build_problem(problem: ToolProblem) -> BuildProblem:
+    return timed_out(problem.summary) if problem.outcome is Outcome.TIMEOUT else tool_error(problem.summary)
+
+
+def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit | BuildProblem:
+    tree = unit_tree(steps.ctx, steps.limits, source, text, root / OPERANDS_DIR, _clang(steps))
+    return _build_problem(tree) if isinstance(tree, ToolProblem) else tree
+
+
+def converted_harness(steps: ToolSteps, root: Path, harness: str, with_probes: str) -> ConvertedHarness | BuildProblem:
+    read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps))
+    if isinstance(read.text, ToolProblem):
+        return _build_problem(read.text)
+    return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(read.text), BuildMode.VACUITY: read.text}, read.tree)

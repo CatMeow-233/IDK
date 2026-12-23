@@ -6,7 +6,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from cbmc_support import EMPTY_SYNTAX_TREE
 from inductive_build_support import BOUNDED_HARNESS, CONTRACTS, INDUCTIVE_HARNESS, PIPELINE_FIXTURES
 from inductive_replay_support import (
     RECORDINGS, Recorder, Replayer, cbmc_checked, load_recording, to_placeholders, write_checked_texts,
@@ -25,7 +24,7 @@ PROPERTIES_LABEL = "vacuity properties"
 VACUITY_LABEL = "vacuity cbmc"
 HARNESS_PREPROCESS_LABEL = f"preprocess harness {INDUCTIVE_HARNESS}"
 APPROVED_HARNESS_LABEL = f"{HARNESS_PREPROCESS_LABEL} without the editable files"
-SYNTAX_TREE_LABEL_PREFIX = "clang syntax tree of "
+SYNTAX_TREE_LABEL = "clang tree of {} (as written)"
 CBMC_LABELS = (VERIFY_LABEL, PROPERTIES_LABEL, VACUITY_LABEL)
 KEPT_PROPERTY_FIELDS = ("name", "description")
 KEPT_RESULT_FIELDS = ("property", "description", "status")
@@ -123,8 +122,6 @@ def record_gate(ctx: BackendContext) -> tuple[StageResult, list[dict[str, Any]]]
         entry["label"] = label
         if label in CBMC_LABELS:
             entry["stdout"] = to_placeholders(ctx, compact_cbmc_stdout(entry["stdout"]))
-        elif label.startswith(SYNTAX_TREE_LABEL_PREFIX):
-            entry["stdout"] = EMPTY_SYNTAX_TREE
     return result, recorder.entries
 
 

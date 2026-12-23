@@ -304,7 +304,7 @@ def without_the_unapplied_flag_step(monkeypatch) -> None:
 
 def without_the_text_comparison(monkeypatch) -> None:
     monkeypatch.setattr(program_inputs_module, "_project_text", lambda *arguments: Agreement.SAME_TOKENS)
-    monkeypatch.setattr(gate_module, "check_evaluation_order", lambda *_: OpenOrder(()))
+    monkeypatch.setattr(gate_module, "open_order", lambda _: OpenOrder(()))
 
 
 def without_the_layout_step(monkeypatch) -> None:
@@ -313,7 +313,7 @@ def without_the_layout_step(monkeypatch) -> None:
 
 
 def without_the_operand_conversions(monkeypatch) -> None:
-    monkeypatch.setattr(program_inputs_module, "_operands_converted", lambda ctx, limits, unit, invocations: unit)
+    monkeypatch.setattr(program_inputs_module, "_operands_converted", lambda ctx, limits, unit, invocations: (unit, None))
 
 
 def without_the_word_rule(monkeypatch) -> None:

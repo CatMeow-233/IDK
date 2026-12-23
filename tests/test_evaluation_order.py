@@ -170,9 +170,11 @@ def test_a_struct_literal_that_reads_a_stored_member_is_reported_for_cbmc_only(t
     [
         "int f(struct sink *s, char **row) { row[s->len] = malloc(4); s->next->next = calloc(1, sizeof *s); return 0; }",
         "int f(void) { return errno + (malloc(1) == 0); }",
+        "void __CPROVER_assume(int); void __CPROVER_assert(int, char *); int nondet_int(void); int pick(int n) "
+        "{ int x = nondet_int(); __CPROVER_assume(x < n); __CPROVER_assert(0, \"probe\"); return x; } int f(void) { return pick(3) - pick(4); }",
     ],
 )
-def test_an_allocator_changes_errno_only_for_the_wp_gate(tmp_path, needs_clang, code):
+def test_an_allocator_and_a_harness_statement_have_an_effect_only_for_the_wp_gate(tmp_path, needs_clang, code):
     assert _lines(tmp_path, code) == set()
     assert _lines(tmp_path, code, expressions_wp_may_order_differently) == {DECLARATIONS.count("\n") + 1}
 
