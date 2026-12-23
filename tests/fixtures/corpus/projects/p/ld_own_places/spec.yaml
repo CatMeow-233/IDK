@@ -22,10 +22,10 @@ contract:
     - {id: SAFE1, text: "no out-of-bounds read", checks: [bounds, pointer]}
 sources:
   editable: [src/crc.c]
-  headers: [include/crc.h, include/crc.ld]
+  headers: [include/crc.h]
   include_dirs: [include]
 compile:
-  flags: [-Wall, -Wextra, -fcommon, -s, -fuse-ld=lld, -Tinclude/crc.ld]
+  flags: [-Wall, -Wextra, -fcommon, -s]
   warnings_policy: report
 static_analysis:
   policy: block
