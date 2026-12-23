@@ -117,8 +117,13 @@ def test_the_advice_for_an_optional_check_appears_only_when_the_spec_enables_it(
     text, _ = _shown(spec, generation=True)
     assert set(spec.verification.checks) >= set(OPTIONAL_CHECK_ADVICE) and set(OPTIONAL_CHECK_ADVICE) <= set(CheckName.__args__)
     assert all(advice in text for advice in OPTIONAL_CHECK_ADVICE.values())
-    without = spec.model_copy(update={"verification": spec.verification.model_copy(update={"checks": []})})
-    assert not any(advice in _shown(without, generation=True)[0] for advice in OPTIONAL_CHECK_ADVICE.values())
+    no_checks = spec.model_copy(update={"verification": spec.verification.model_copy(update={"checks": []})})
+    no_cbmc = spec.model_copy(update={"gates": [gate for gate in spec.gates if gate != "cbmc"]})
+    for without in (no_checks, no_cbmc):
+        assert not any(advice in _shown(without, generation=True)[0] for advice in OPTIONAL_CHECK_ADVICE.values())
+    safety = [spec.contract.safety[0].model_copy(update={"checks": ["conversion"]})]
+    in_contract = no_checks.model_copy(update={"contract": spec.contract.model_copy(update={"safety": safety})})
+    assert OPTIONAL_CHECK_ADVICE["conversion"] in _shown(in_contract, generation=True)[0]
 
 
 def test_every_library_name_in_the_prompt_is_in_its_table():

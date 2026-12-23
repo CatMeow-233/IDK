@@ -137,9 +137,12 @@ def test_compile_defines_admits_the_feature_test_macro(needs_clang, example_copy
     assert accepted.outcome is Outcome.PASS, accepted.summary
 
 
-def test_another_compiler_macro_gets_no_compile_defines_advice(needs_clang, example_copy, tmp_path):
-    refused = integrity_gate(example_copy, tmp_path, "#ifdef __clang__\n#endif\n#define __clang_major__ 1\n" + shipped())
-    assert refused.outcome is Outcome.FAIL and "compile.defines" not in " ".join(messages(refused, "TOOL_DIVERGENCE"))
+@pytest.mark.parametrize(
+    "directives", ["#ifdef __clang__\n#endif\n#define __clang_major__ 1\n", "#ifdef _GNU_SOURCE\n#endif\n#undef _GNU_SOURCE\n"]
+)
+def test_only_the_definition_of_a_feature_test_macro_gets_the_compile_defines_advice(needs_clang, example_copy, tmp_path, directives):
+    refused = messages(integrity_gate(example_copy, tmp_path, directives + shipped()), "TOOL_DIVERGENCE")
+    assert len(refused) == 2 and "compile.defines" not in " ".join(refused)
 
 
 @pytest.mark.parametrize(

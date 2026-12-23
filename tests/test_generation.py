@@ -112,6 +112,14 @@ def test_a_malformed_answer_after_a_refused_one_keeps_the_violations(project, tm
     assert third.refused_files == _source(STOPS_THE_PROCESS)
 
 
+def test_a_malformed_last_answer_is_named_with_the_earlier_refusal(project, tmp_path):
+    provider = ScriptedGenerator(_source(STOPS_THE_PROCESS), _source(ASSUMES), MALFORMED, _source(GOOD))
+    with pytest.raises(ProviderError) as failed:
+        _generate(project, provider, tmp_path)
+    assert str(failed.value).startswith(str(MALFORMED)) and "ASSUMPTION_INJECTION" in str(failed.value)
+    assert len(provider.requests) == MAX_GENERATION_ATTEMPTS
+
+
 def test_a_provider_failure_is_not_retried(project, tmp_path):
     provider = ScriptedGenerator(OFFLINE, _source(GOOD))
     with pytest.raises(ProviderError) as failed:
