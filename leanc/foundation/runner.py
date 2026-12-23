@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import selectors
 import shutil
@@ -9,7 +10,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -41,7 +42,13 @@ PIPE_CHUNK_BYTES = 64 * 1024
 SELECT_POLL_INTERVAL_S = 0.25
 MIN_REAP_WAIT_S = 0.1
 KILLED_CHILD_REAP_TIMEOUT_S = 5
-CPU_HARD_LIMIT_GRACE_S = 1
+CPU_HARD_LIMIT_GRACE_S = 5
+WALL_SECONDS_PER_CPU_SECOND = 4
+SIGNAL_EXIT_STATUS_BASE = 128
+CPU_TIME = "s of CPU time"
+WALL_CLOCK_TIME = "s of wall-clock time"
+CPU_LIMIT_SIGNAL = getattr(signal, "SIGXCPU", None)
+CHILD_ENDED_BY_CPU_LIMIT = "CPU time limit exceeded signal terminated program"
 STDOUT, STDERR, STDIN = "stdout", "stderr", "stdin"
 
 PREEXEC_HOOK_FAILED = subprocess.SubprocessError
@@ -69,6 +76,7 @@ DEFAULT_PATH = _default_path_for()
 class Limits:
     timeout_s: float = 60.0
     cpu_s: int | None = None
+    busy_until: float | None = None
     memory_mb: int | None = None
     max_output_bytes: int = 4 * MIB
     max_file_mb: int | None = 512
@@ -89,6 +97,7 @@ class ProcResult:
     sandbox: SandboxKind = "none"
     error: str | None = None
     display_argv: list[str] = field(default_factory=list)
+    time_limit: str = ""
 
     @property
     def ok(self) -> bool:
@@ -164,6 +173,22 @@ def _within_inherited_hard_limit(limit: int, wanted: int) -> bool:
     assert resource is not None
     _, hard = resource.getrlimit(limit)
     return hard == resource.RLIM_INFINITY or wanted <= hard
+
+
+def _enforced_limits(limits: Limits, now: float) -> Limits:
+    cpu_s = math.ceil(limits.timeout_s)
+    if limits.busy_until is None or resource is None:
+        return limits
+    if not _within_inherited_hard_limit(resource.RLIMIT_CPU, cpu_s + CPU_HARD_LIMIT_GRACE_S):
+        return limits
+    wall_s = max(limits.timeout_s, min(WALL_SECONDS_PER_CPU_SECOND * limits.timeout_s, limits.busy_until - now))
+    return replace(limits, timeout_s=wall_s, cpu_s=cpu_s)
+
+
+def _ended_by_cpu_limit(returncode: int | None, stderr: str) -> bool:
+    if CPU_LIMIT_SIGNAL is None:
+        return False
+    return returncode in (-CPU_LIMIT_SIGNAL, SIGNAL_EXIT_STATUS_BASE + CPU_LIMIT_SIGNAL) or CHILD_ENDED_BY_CPU_LIMIT in stderr
 
 
 def _can_apply_address_space_limit() -> bool:
@@ -480,12 +505,13 @@ def run_command(
     mounts: "SandboxMounts | None" = None,
 ) -> ProcResult:
     display_argv = _validated_argv(argv)
-    limits = limits or Limits()
+    requested = limits or Limits()
     cwd = str(cwd)
     program_env = dict(env) if env is not None else minimal_env()
     launch = _plan_launch(display_argv, cwd, program_env, sandbox, mounts)
 
     start = time.monotonic()
+    limits = _enforced_limits(requested, start)
     try:
         proc = subprocess.Popen(
             launch.argv,
@@ -530,16 +556,23 @@ def run_command(
     proc.stderr.close()
 
     rc = proc.returncode
+    stderr = pump.output[STDERR].decode("utf-8", errors="replace")
+    time_limit = ""
+    if pump_end is _PumpEnd.DEADLINE_PASSED or reap_timed_out:
+        time_limit = f"{math.ceil(limits.timeout_s)} {WALL_CLOCK_TIME}"
+    elif limits is not requested and _ended_by_cpu_limit(rc, stderr):
+        time_limit = f"{limits.cpu_s} {CPU_TIME}"
     return ProcResult(
         argv=launch.argv,
         cwd=cwd,
         exit_code=rc if rc is not None and rc >= 0 else None,
         signal=-rc if rc is not None and rc < 0 else None,
-        timed_out=pump_end is _PumpEnd.DEADLINE_PASSED or reap_timed_out,
+        timed_out=bool(time_limit),
         output_truncated=pump.truncated,
         duration_s=time.monotonic() - start,
         stdout=pump.output[STDOUT].decode("utf-8", errors="replace"),
-        stderr=pump.output[STDERR].decode("utf-8", errors="replace"),
+        stderr=stderr,
         sandbox=launch.sandbox_kind,
         display_argv=display_argv,
+        time_limit=time_limit,
     )

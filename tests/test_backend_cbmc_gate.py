@@ -8,7 +8,7 @@ from cbmc_replay_support import (
     APPROVED_TEXT_RUNS, CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS,
     PROPERTY_LIST_RUNS, RECORD_LAYOUT_RUNS, RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, checking_runs,
 )
-from cbmc_support import _fake_tools, make_cbmc_project
+from cbmc_support import _fake_tools, make_cbmc_project, wall_clock_out_of_reach
 
 from leanc.backends.cbmc import execution as cbmc_execution
 from leanc.backends.cbmc import run_cbmc
@@ -188,24 +188,26 @@ def test_real_failure_dominates_unwind_failure(tmp_path, needs_cbmc):
     assert oob and "outside object bounds" in oob[0].description
 
 
-def test_timeout_on_hard_problem(tmp_path, needs_cbmc):
+def test_timeout_on_hard_problem(tmp_path, needs_cbmc, monkeypatch):
+    wall_clock_out_of_reach(monkeypatch)
     ctx = make_cbmc_project(tmp_path, src="mul_div", harness="mul_div_harness", function="mul_div", timeout_s=2)
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT, res.summary
     assert res.status is Status.TIMEOUT
-    assert "timed out after 2s" in res.summary
+    assert "timed out after 2 s of CPU time" in res.summary
     assert checking_runs(res)[0].timed_out
     assert res.duration_s < 30
     assert (ctx.raw_dir / "cbmc-verify.json").is_file()
     assert res.details["assumptions"]
 
 
-def test_timeout_scale_applies(tmp_path, needs_cbmc):
+def test_timeout_scale_applies(tmp_path, needs_cbmc, monkeypatch):
+    wall_clock_out_of_reach(monkeypatch)
     ctx = make_cbmc_project(tmp_path, src="mul_div", harness="mul_div_harness", function="mul_div", timeout_s=4)
     ctx.options.timeout_scale = 0.25
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT
-    assert "timed out after 1s" in res.summary
+    assert "timed out after 1 s of CPU time" in res.summary
 
 
 def test_cbmc_missing_is_error(tmp_path):

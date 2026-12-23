@@ -5,7 +5,11 @@ import shutil
 import stat
 from pathlib import Path
 
+import pytest
+
+from leanc.backends.cbmc import execution
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
+from leanc.foundation import runner
 from leanc.rules.record_census import BUILTIN_RECORD_TAGS
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -45,6 +49,7 @@ EMPTY_DEBUG_INFO_DUMP = (
     "              DW_AT_comp_dir\\t(\"%s\")\\n' \"$name\" '@SNAPSHOT@'\n"
 )
 SNAPSHOT_PLACEHOLDER = "@SNAPSHOT@"
+UNREACHED_WALL_FACTOR = 200
 EXECUTABLE = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 
 FUNCTIONS = {
@@ -95,6 +100,11 @@ def make_cbmc_project(
 def rewrite_protected(ctx: BackendContext, rel: str, text: str) -> None:
     for root in (ctx.snapshot_dir, ctx.approved_dir):
         (root / rel).write_bytes(text.encode())
+
+
+def wall_clock_out_of_reach(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runner, "WALL_SECONDS_PER_CPU_SECOND", UNREACHED_WALL_FACTOR)
+    monkeypatch.setattr(execution, "GATE_WALL_SECONDS_PER_CPU_SECOND", UNREACHED_WALL_FACTOR)
 
 
 def _executable(path: Path, text: str) -> str:

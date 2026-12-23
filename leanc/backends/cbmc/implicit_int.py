@@ -251,7 +251,7 @@ def _run_problem(what: str, proc: ProcResult, limits: Limits, parsed: GccDiagnos
     if proc.error:
         return ToolProblem(Outcome.ERROR, f"{what} could not be started: {proc.error}; no verdict is possible")
     if proc.timed_out:
-        return ToolProblem(Outcome.TIMEOUT, f"{what} timed out after {limits.timeout_s:g}s; no verdict is possible")
+        return ToolProblem(Outcome.TIMEOUT, f"{what} timed out after {proc.time_limit}; no verdict is possible")
     if proc.output_truncated:
         return ToolProblem(Outcome.ERROR, f"{what} output exceeded {limits.max_output_bytes} bytes; no verdict is possible")
     if proc.exit_code == 0 and not parsed.unrecoverable:

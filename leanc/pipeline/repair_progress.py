@@ -7,6 +7,7 @@ from leanc.backends.counterexample import fingerprint
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
 from leanc.backends.wp.model_gaps import gaps_outside_editable_code
 from leanc.foundation.models import FailureReport, ReasonCode, StageResult, VerificationResult
+from leanc.foundation.runner import CPU_TIME, WALL_CLOCK_TIME
 from leanc.foundation.status import DEFINITE_FAILURES, Outcome, Status, is_success, rank
 from leanc.pipeline.reason_codes import stage_reason_codes
 from leanc.specs.model import INDUCTIVE_GATE
@@ -21,7 +22,7 @@ COMPILE_STAGE = "compile"
 DETAILS_OF_UNCHECKED_PARTS = ("timeouts", "tool_errors", "problems", "properties_unresolved", "properties_unmodelled")
 INCOMPLETE = " (incomplete)"
 _LINE_NUMBER_IN_FINGERPRINT_RE = re.compile(r"@(.*?):(?:\d+|\?):")
-_NUMBER_RE = re.compile(r"\d+")
+_NUMBER_RE = re.compile(rf"\d+ (?:{CPU_TIME}|{WALL_CLOCK_TIME})|\d+")
 _NUMBER_PLACEHOLDER = "#"
 
 

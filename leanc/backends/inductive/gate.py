@@ -256,7 +256,7 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     gate.absorb_build(build)
     if build.problem is not None and not build.harness_unit:
         return gate.stop(build.problem)
-    steps = ToolSteps.start(ctx)
+    steps = ToolSteps.start(ctx, build.limits)
     problem = build.problem or gate.check(steps)
     dependent = approved_harness_problem(steps, ctx.spec.inductive.harness, build.harness_unit)
     gate.absorb_steps(steps)

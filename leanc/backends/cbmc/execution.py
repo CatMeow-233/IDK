@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import signal
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +22,7 @@ STAGE = "cbmc"
 TOOL = "cbmc"
 MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 MAX_LISTED_ITEMS = 3
+GATE_WALL_SECONDS_PER_CPU_SECOND = 8
 OUT_OF_MEMORY_MARKERS = ("out of memory", "bad_alloc", "cannot allocate memory", "memory exhausted")
 SIGNALS_HINTING_OUT_OF_MEMORY = tuple(OUT_OF_MEMORY_SIGNALS)
 INVARIANT_REPORT_BEGIN = "--- begin invariant violation report ---"
@@ -71,8 +73,10 @@ class ToolProblem:
 
 def cbmc_limits(ctx: BackendContext) -> Limits:
     verification = ctx.spec.verification
+    timeout_s = ctx.timeout(verification.timeout_s)
     return Limits(
-        timeout_s=ctx.timeout(verification.timeout_s),
+        timeout_s=timeout_s,
+        busy_until=time.monotonic() + GATE_WALL_SECONDS_PER_CPU_SECOND * timeout_s,
         memory_mb=verification.memory_mb,
         max_output_bytes=MAX_OUTPUT_BYTES,
     )
@@ -106,7 +110,7 @@ def auxiliary_run_problem(what: str, proc: ProcResult, limits: Limits) -> ToolPr
     if proc.error:
         return ToolProblem(Outcome.ERROR, f"{what} could not be started: {proc.error}")
     if proc.timed_out:
-        return ToolProblem(Outcome.TIMEOUT, f"{what} timed out after {limits.timeout_s:g}s; no verdict")
+        return ToolProblem(Outcome.TIMEOUT, f"{what} timed out after {proc.time_limit}; no verdict")
     if proc.output_truncated:
         return ToolProblem(Outcome.ERROR, f"{what} output exceeded {limits.max_output_bytes} bytes and was truncated")
     if proc.exit_code != 0:
@@ -236,7 +240,7 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
     if proc.timed_out:
         return ToolProblem(
             Outcome.TIMEOUT,
-            f"{what} timed out after {limits.timeout_s:g}s (verification.timeout_s={verification.timeout_s:g}, "
+            f"{what} timed out after {proc.time_limit} (verification.timeout_s={verification.timeout_s:g}, "
             f"timeout scale {ctx.options.timeout_scale:g}); no verdict",
         )
     if proc.output_truncated:
