@@ -46,7 +46,6 @@ from leanc.toolchain.context import BackendContext
 TOOL = "cbmc"
 GENERIC_REASONS = {Outcome.ERROR: Reason.TOOL_ERROR, Outcome.TIMEOUT: Reason.GATE_TIMEOUT}
 MAX_SUMMARY_DETAILS = 2
-NATIVE_RUN_LIMIT_S = 0.25
 INCONCLUSIVE_HEAD = "inductive verdict inconclusive (no VERIFIED_INDUCTIVE): "
 ALSO = ". Also found before the gate stopped: "
 PASS_GAPS = (
@@ -218,7 +217,6 @@ class _Gate:
             view=self.build.harness_view,
             checks=self.runs.checks,
             traces=[steps_of(probe["trace"]) for probe in self.runs.probes if probe.get("trace")],
-            run_limit_s=NATIVE_RUN_LIMIT_S,
         )
         replayed = replay_harness(self.ctx, STAGE, harness, self.invocations)
         if isinstance(replayed, Diagnostic):

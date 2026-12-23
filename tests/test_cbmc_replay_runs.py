@@ -11,9 +11,9 @@ from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import native_replay, replay_request, run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.native_replay import NO_RESULT, NOT_STARTED, NOT_TAKEN_OVER, STOPPED_BECAUSE, CheckedHarness
+from leanc.backends.cbmc.native_replay import NO_RESULT, NOT_STARTED, NOT_TAKEN_OVER, STOPPED_BECAUSE
 from leanc.backends.cbmc.replay_inputs import HEADER as RECORD
-from leanc.backends.cbmc.replay_inputs import InputKind, InputSites, replay_inputs
+from leanc.backends.cbmc.replay_inputs import InputKind, replay_inputs
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 
@@ -161,8 +161,14 @@ def test_more_inputs_than_the_limit_are_not_started(tmp_path, monkeypatch, needs
     assert replayed(result)["not_completed"][NOT_STARTED] == replayed(result)["inputs"] - 1 > 0
 
 
-def test_no_input_is_started_when_the_time_is_up(tmp_path, needs_clang):
-    harness = CheckedHarness("harness/h.c", None, checks=[], traces=[[]], run_limit_s=1.0)
-    replay = native_replay._Replay(replay_project(tmp_path, SIMPLE), "cbmc", harness, [], tmp_path, deadline=0.0)
-    stopped = {"inputs": 1, "not_completed": {NOT_STARTED: 1}, "changed_copies": {"inputs": 0, "not_completed": {}}}
-    assert replay.replay(InputSites({}, {}, {})) == stopped and not replay.invocations
+def test_no_input_is_started_when_the_time_is_up(tmp_path, monkeypatch, needs_toolchain):
+    request = native_replay._Replay.request
+
+    def after_the_deadline(replay, paths):
+        replay.deadline = 0.0
+        return request(replay, paths)
+
+    monkeypatch.setattr(native_replay._Replay, "request", after_the_deadline)
+    monkeypatch.setattr(native_replay, "TIME_TO_REPORT_S", 20.0)
+    found = replayed(passed(run_cbmc(replay_project(tmp_path, SIMPLE))))
+    assert found["not_completed"] == {NOT_STARTED: found["inputs"]} and found["changed_copies"]["inputs"] == 0

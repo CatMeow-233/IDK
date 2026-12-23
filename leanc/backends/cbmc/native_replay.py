@@ -16,7 +16,6 @@ from leanc.backends.cbmc.replay_inputs import InputSites, ReplayInputs, replay_i
 from leanc.backends.cbmc.replay_request import (
     MAX_PATHS,
     ReplayLimits,
-    RunEndings,
     constants_spelled_in,
     listed_values,
     paths_that_fit,
@@ -132,7 +131,6 @@ class CheckedHarness:
     view: ClangView
     checks: Sequence[dict]
     traces: Sequence[Sequence[dict]]
-    run_limit_s: float
 
 
 @dataclass
@@ -145,7 +143,7 @@ class _Replay:
     deadline: float
 
     def seconds_left(self) -> float:
-        return self.deadline - time.monotonic()
+        return max(self.deadline - time.monotonic(), 0)
 
     def clang(self, what: str, argv: list[str], *, logged: bool = True) -> ProcResult | str:
         ctx = self.ctx
@@ -224,7 +222,7 @@ class _Replay:
             (ctx.snapshot_dir / source).read_text(encoding="utf-8", errors="replace")
             for source in (self.harness.source, *sources.editable, *sources.headers)
         ]
-        limits = ReplayLimits(ctx.spec.tests.memory_mb, ctx.timeout(self.harness.run_limit_s), self.seconds_left())
+        limits = ReplayLimits(ctx.spec.tests.memory_mb, ctx.timeout(RUN_LIMIT_S), self.seconds_left())
         return replay_request(
             paths, copies=CHANGED_COPIES, constants=constants_spelled_in(texts), harness_text=texts[0], limits=limits
         )
@@ -234,7 +232,7 @@ class _Replay:
         symbolizer = find_llvm_symbolizer(str(ctx.tools.clang), ctx.tools.clang_version, sandbox_active=ctx.sandbox.active)
         proc = ctx.run(
             [str(self.directory / PROGRAM_NAME)],
-            limits=Limits(timeout_s=max(self.seconds_left(), 0) + TIME_TO_REPORT_S),
+            limits=Limits(timeout_s=self.seconds_left() + TIME_TO_REPORT_S),
             cwd=self.directory,
             env_extra=sanitizer_env(PLAN, LIMITED_BY_THE_RUNTIME, symbolizer),
             stdin_data=request,
@@ -246,14 +244,14 @@ class _Replay:
     def replay(self, sites: InputSites) -> dict | Diagnostic:
         chosen = list(dict.fromkeys(replay_inputs(trace, sites) for trace in self.harness.traces))
         paths = paths_that_fit(chosen)
-        proc = self.run(self.request(paths)) if self.seconds_left() > 0 else None
-        endings = run_endings(proc.stdout) if proc is not None else RunEndings()
+        proc = self.run(self.request(paths))
+        endings = run_endings(proc.stdout)
         codes = endings.codes
-        if proc is not None and proc.exit_code == CONTRADICTION:
+        if proc.exit_code == CONTRADICTION:
             inputs = CHOSEN_BY_CBMC if len(codes) <= len(paths) else CHANGED_COPY
             return self.contradiction(inputs.format(values=listed_values(endings.taken, sites, paths)), proc.stderr)
-        if proc is None or proc.exit_code != FINISHED or len(codes) < len(paths):
-            codes = (NOT_STARTED_CODE if proc is None else NO_RESULT_CODE,) * len(paths)
+        if proc.exit_code != FINISHED or len(codes) < len(paths):
+            codes = (NO_RESULT_CODE,) * len(paths)
         chosen_by_cbmc = [_why_not_completed(code, inputs.exact) for code, inputs in zip(codes, paths, strict=False)]
         chosen_by_cbmc += [NOT_STARTED] * (len(chosen) - len(paths))
         copies = [_why_not_completed(code) for code in codes[len(paths) :]]
@@ -305,7 +303,6 @@ def native_disagreement(gate: CbmcGate) -> Diagnostic | None:
         view=gate.inputs.clang_views[-1],
         checks=gate.runs["verify"].output.results or [],
         traces=_paths_through_the_harness(gate),
-        run_limit_s=RUN_LIMIT_S,
     )
     replayed = replay_harness(gate.ctx, STAGE, harness, gate.invocations)
     if isinstance(replayed, Diagnostic):

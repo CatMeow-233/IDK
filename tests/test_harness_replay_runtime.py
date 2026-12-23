@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import struct
 import subprocess
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -54,6 +55,7 @@ def run_program(
     body: str,
     *paths: bytes,
     run_s: float = 5.0,
+    total_s: float = PROGRAM_TIMEOUT_S,
     constants: tuple[int, ...] = (),
     cut: int | None = None,
     plan: SanitizerPlan = HARNESS_PLAN,
@@ -67,7 +69,7 @@ def run_program(
         copies=COPIES,
         constants=constants,
         harness_text=body,
-        limits=ReplayLimits(memory_mb=512, run_s=run_s, total_s=PROGRAM_TIMEOUT_S),
+        limits=ReplayLimits(memory_mb=512, run_s=run_s, total_s=total_s),
     )
     env = sanitizer_env(HARNESS_PLAN, LIMITED_BY_THE_RUNTIME, None)
     proc = subprocess.run([str(program)], input=request[:cut], env=env, capture_output=True, timeout=PROGRAM_TIMEOUT_S, check=False)
@@ -206,6 +208,13 @@ def test_a_bool_that_cbmc_itself_gives_another_byte_in_memory_of_malloc_is_a_fin
     body = "    _Bool *flag = malloc(1);\n    assert(*flag == 0 || *flag == 1);"
     code, endings, _ = run_program(tmp_path, body, record(ALLOCATION_ID, b"\2", b"u"), plan=PLAN)
     assert (code, endings.codes) == (CONTRADICTION, (CONTRADICTION,))
+
+
+def test_no_run_starts_after_the_time_limit_of_the_whole_step(tmp_path, needs_clang):
+    started = time.monotonic()
+    ended = run_program(tmp_path, "    for (;;) { }", record(1, b"\1", b"u"), record(1, b"\2", b"u"), run_s=30, total_s=0.2)
+    assert ended == (FINISHED, RunEndings((NO_RESULT_CODE, NOT_STARTED_CODE)), "") and time.monotonic() - started < 30
+    assert run_program(tmp_path, "", record(1, b"\1", b"u"), total_s=0)[1] == RunEndings((NOT_STARTED_CODE,))
 
 
 @pytest.mark.parametrize("cut", [0, 20, -1])
