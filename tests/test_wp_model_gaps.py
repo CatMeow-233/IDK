@@ -1,15 +1,26 @@
 from __future__ import annotations
 
+import json
+from dataclasses import replace
+
 import pytest
 from wp_support import PASS_CONSOLE, PASSING, fake_framac, fake_goal, make_project, variables_in_memory
 
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import FRAMA_C_LIBC_VARIABLES, PROPERTY_REPORT_FLAG
-from leanc.backends.wp.frama_c_warnings import HARMLESS_WARNING_KEYS, HARMLESS_WP_MESSAGES, warning_gap
+from leanc.backends.wp.assumptions import NOT_CHECKED_BY_RTE, NOT_PROVED_CLAUSES
+from leanc.backends.wp.frama_c_warnings import (
+    HARMLESS_WARNING_KEYS,
+    HARMLESS_WP_MESSAGES,
+    UNREADABLE_CAST,
+    WHAT_TO_DO,
+    warning_gap,
+)
+from leanc.backends.wp.model_gaps import ModelGap
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline.repair_loop import proof_repairable
-from leanc.rules.unmodelled_c import BIT_FIELD, UNFIXED_ORDER, VOLATILE_DROPPED
+from leanc.rules.unmodelled_c import BIT_FIELD, MEMBER_POINTER, UNFIXED_ORDER, VOLATILE_DROPPED
 
 UNION_WARNING = (
     "[wp:union] {place}: Warning: \n  Accessing union fields with Typed model might be unsound.\n"
@@ -25,11 +36,25 @@ WARNINGS_THAT_BLOCK_A_PROOF = {
     "a new message": "[wp] src/impl.c:2: Warning: skipped\n",
     "a kernel message without a key": "[kernel] src/impl.c:2: Warning: Too many initializers for array t\n",
 }
-NOT_A_SYNTAX_TREE = {"kind": "FunctionDecl"}
+CAST_WARNING = "[wp] {place}Warning: \n  Cast with incompatible pointers types (source: s*) (target: sint8*)\n"
+UNUSABLE_SYNTAX_TREES = {
+    "another form": ({"stdout": json.dumps({"kind": "FunctionDecl"})}, Outcome.ERROR),
+    "failed": ({"exit_code": 1}, Outcome.ERROR),
+    "truncated": ({"output_truncated": True}, Outcome.ERROR),
+    "timed out": ({"timed_out": True, "exit_code": None}, Outcome.TIMEOUT),
+}
+CONTRADICTION_H = """\
+struct s { char c; };
+/*@ requires \\valid(p) && ((char *)p)[0] == 1 && ((char *)p)[0] == 2; assigns \\nothing; ensures \\result == 0; */
+int same(struct s *p);
+"""
+CONTRADICTION_C = '#include "add.h"\nint same(struct s *p) { return 0; }\n'
 SAME_CONTRACT = "/*@ requires 0 <= a <= 10; assigns \\nothing; ensures \\result == a; */\nint same(int a);\n"
 MISREAD_C = """\
 #include "add.h"
-extern volatile int device;
+typedef volatile int reg;
+extern reg device;
+struct record { char tag[2]; short value; };
 union word { int i; unsigned char byte[4]; };
 struct flags { unsigned mode : 3; };
 /*@ requires \\valid(p) && 0 <= *p <= 10; assigns *p; ensures *p == \\old(*p) + 1 && \\result == *p; */
@@ -39,6 +64,7 @@ static int punned(int a) { union word u; u.i = a; u.byte[0] = 77; return u.i; }
 static int cut(int a) { struct flags x; x.mode = a + 8; return x.mode; }
 static int ordered(int a) { int x = a; return x + next(&x); }
 static int reread(void) { int *p = (int *)&device; return *p == *p; }
+static int overrun(int a) { struct record r; r.value = (short)a; char *t = r.tag; t[2] = 77; return r.value; }
 int same(int a) { return a; }
 """
 HONEST_H = """\
@@ -52,6 +78,7 @@ HONEST_C = """\
 #include "add.h"
 #include <string.h>
 struct pair { int first; int second; };
+struct record { char tag[2]; short value; int step; };
 int total;
 /*@ requires \\valid(q) && 0 <= *q <= 11; assigns *q; ensures *q == \\old(*q) + 1 && \\result == *q; */
 static int next(int *q) { *q = *q + 1; return *q; }
@@ -62,14 +89,23 @@ int same(int a, int *p)
     char text[4];
     int slot = 0;
     int t[2] = {0, 0};
+    static const int offset[2] = {0, 1};
+    struct record record = {{0, 0}, 0, 0};
+    record.tag[slot] = 1;
+    *p = next(&record.step);
+    *p -= offset[1];
     memset(text, 0, sizeof text);
     total = copy.first;
     *p = next(&total);
     *p = next(&total) - 2;
     t[slot++] = a;
-    return t[0] + text[1];
+    return t[0] + text[1] + *p - a + record.step - 1;
 }
 """
+
+
+def _gap(warning: str) -> ModelGap | None:
+    return warning_gap(warning, lambda file, line: False)
 
 
 def _verified(res) -> VerificationResult:
@@ -110,19 +146,28 @@ def test_a_gap_is_named_beside_an_unproved_goal(fake_framac):
 
 @pytest.mark.parametrize("key", sorted(HARMLESS_WARNING_KEYS))
 def test_a_harmless_key_is_no_gap_and_a_longer_key_is(key):
-    assert warning_gap(f"[{key}] src/impl.c:2: Warning: text") is None
-    assert warning_gap(f"[{key}:more] src/impl.c:2: Warning: text") is not None
+    assert _gap(f"[{key}] src/impl.c:2: Warning: text") is None
+    assert _gap(f"[{key}:more] src/impl.c:2: Warning: text") is not None
 
 
 @pytest.mark.parametrize("message", HARMLESS_WP_MESSAGES)
 def test_a_harmless_message_is_no_gap_only_when_wp_prints_it_first(message):
-    assert warning_gap(f"[wp] src/impl.c:2: Warning: {message}") is None and warning_gap(f"[wp] Warning: {message}") is None
-    assert warning_gap(f"[wp] src/impl.c:2: Warning: other {message}") is not None
-    assert warning_gap(f"[kernel] src/impl.c:2: Warning: {message}") is not None
+    assert _gap(f"[wp] src/impl.c:2: Warning: {message}") is None
+    assert (_gap(f"[wp] Warning: {message}") is None) is (message != UNREADABLE_CAST)
+    assert _gap(f"[wp] src/impl.c:2: Warning: other {message}") is not None
+    assert _gap(f"[kernel] src/impl.c:2: Warning: {message}") is not None
+
+
+@pytest.mark.parametrize(("place", "outcome"), [("src/impl.c:3: ", Outcome.PASS), ("FRAMAC_SHARE/libc/string.h:4: ", Outcome.PASS),
+                                                ("include/add.h:3: ", Outcome.INCONCLUSIVE), ("include/add.h:5: ", Outcome.INCONCLUSIVE),
+                                                ("include/add.h:6: ", Outcome.PASS), ("", Outcome.INCONCLUSIVE)])
+def test_a_cast_that_wp_cannot_read_is_harmless_only_in_c_code(fake_framac, place, outcome):
+    res = run_wp(fake_framac(PASSING, CAST_WARNING.format(place=place) + PASS_CONSOLE))
+    assert res.outcome is outcome and (WHAT_TO_DO[UNREADABLE_CAST] in res.summary) is (outcome is not Outcome.PASS)
 
 
 def test_a_line_with_a_warning_in_another_form_is_a_gap():
-    gap = warning_gap("[wp] Goal typed_add_ensures: Warning: Target turned to False")
+    gap = _gap("[wp] Goal typed_add_ensures: Warning: Target turned to False")
     assert gap is not None and gap.file is None and "Target turned to False" in gap.problem
 
 
@@ -130,17 +175,40 @@ def test_a_used_bit_field_of_a_system_header_is_a_gap_that_repair_cannot_close(t
     header = tmp_path / "ip.h"
     header.write_text("struct ip {\n  unsigned version : 4;\n};\n")
     place = {"begin": {"offset": 14, "col": 3, "tokLen": 8, "file": str(header)}, "end": {}}
-    field = {"kind": "FieldDecl", "name": "version", "isBitfield": True, "isReferenced": True, "range": place}
+    field = {"id": "0x1", "kind": "FieldDecl", "name": "version", "isBitfield": True, "isReferenced": True, "type": {"qualType": "unsigned int"}, "range": place}
     record = {"kind": "RecordDecl", "name": "ip", "range": place, "inner": [field]}
     tree = {"kind": "TranslationUnitDecl", "inner": [record, {"kind": "VarDecl", "name": "environ", "range": place}]}
-    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree=tree))
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree={"stdout": json.dumps(tree)}))
     assert res.outcome is Outcome.INCONCLUSIVE and f"{header}:2: bit-field 'version'" in res.summary
     assert not proof_repairable(_verified(res)) and variables_in_memory(res) == list(FRAMA_C_LIBC_VARIABLES)
 
 
-def test_a_syntax_tree_that_cannot_be_read_is_an_error(fake_framac):
-    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree=NOT_A_SYNTAX_TREE))
-    assert res.outcome is Outcome.ERROR and "syntax tree" in res.summary
+@pytest.mark.parametrize(("answer", "outcome"), UNUSABLE_SYNTAX_TREES.values(), ids=UNUSABLE_SYNTAX_TREES)
+def test_a_syntax_tree_that_cannot_be_read_ends_without_a_verdict(fake_framac, answer, outcome):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree=answer))
+    assert res.outcome is outcome and "syntax tree" in res.summary
+
+
+def test_no_clang_is_an_error(fake_framac):
+    ctx = fake_framac(PASSING, PASS_CONSOLE)
+    ctx.tools = replace(ctx.tools, clang=None)
+    res = run_wp(ctx)
+    assert res.outcome is Outcome.ERROR and "clang not found" in res.summary
+
+
+def test_a_proof_names_what_wp_does_not_check(fake_framac):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE))
+    text = "\n".join(res.details["assumptions"])
+    assert "comparison of pointers into different objects" in NOT_CHECKED_BY_RTE and NOT_CHECKED_BY_RTE in text
+    assert "\\from" in NOT_PROVED_CLAUSES and NOT_PROVED_CLAUSES in text
+    assert "a char pointer included, are taken never to reach the same memory" in text
+
+
+def test_a_contradiction_that_wp_cannot_read_is_not_proved(tmp_path, needs_framac):
+    res = run_wp(make_project(tmp_path, header=CONTRADICTION_H, src=CONTRADICTION_C, function="same"))
+    assert res.outcome is Outcome.INCONCLUSIVE and "4/4 goals proved" in res.summary, res.summary
+    ((file, line, problem),) = [(gap["file"], gap["line"], gap["problem"]) for gap in res.details["model_gaps"]]
+    assert (file, line) == ("include/add.h", 2) and WHAT_TO_DO[UNREADABLE_CAST] in problem
 
 
 def test_code_that_wp_misreads_is_not_proved_although_every_goal_is(tmp_path, needs_framac):
@@ -148,11 +216,11 @@ def test_code_that_wp_misreads_is_not_proved_although_every_goal_is(tmp_path, ne
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     gaps = {(gap["file"], gap["line"], gap["problem"]) for gap in res.details["model_gaps"]}
     lines = {text: number for number, text in enumerate(MISREAD_C.splitlines(), 1)}
-    line_of = {name: next(line for text, line in lines.items() if name in text) for name in ("punned", "mode :", "ordered", "reread")}
+    line_of = {name: next(line for text, line in lines.items() if name in text) for name in ("punned", "mode :", "ordered", "reread", "overrun")}
     assert {("src/impl.c", line_of["mode :"], f"bit-field 'mode': {BIT_FIELD}"), ("src/impl.c", line_of["ordered"], UNFIXED_ORDER),
-            ("src/impl.c", line_of["reread"], VOLATILE_DROPPED)} < gaps
+            ("src/impl.c", line_of["reread"], VOLATILE_DROPPED), ("src/impl.c", line_of["overrun"], MEMBER_POINTER)} < gaps
     (union,) = [gap for gap in gaps if gap[2].startswith("[wp:union]")]
-    assert union[:2] == ("src/impl.c", line_of["punned"]) and len(gaps) == 4
+    assert union[:2] == ("src/impl.c", line_of["punned"]) and len(gaps) == 5
 
 
 def test_the_same_kinds_of_code_written_out_are_proved(tmp_path, needs_framac):

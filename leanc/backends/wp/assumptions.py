@@ -171,9 +171,10 @@ def wp_assumptions(
         + ", ".join(details.get("rte_checks") or RTE_CLASSES)
         + f"; NOT checked: {NOT_CHECKED_BY_RTE}",
         _termination_scope(wp.require_termination),
-        f"under WP's memory model {MEMORY_MODEL} (memory is accessed through its declared types, a pointer converted to "
-        "another pointed-to type has an unknown value, and no separation of pointers is assumed that the contracts do not "
-        "state) and Frama-C's machine model "
+        f"under WP's memory model {MEMORY_MODEL} (memory is accessed through its declared types: pointers to different "
+        "scalar types, a char pointer included, are taken never to reach the same memory; a pointer converted to another "
+        "pointed-to type has an unknown value; no other separation of pointers is assumed that the contracts do not state) "
+        "and Frama-C's machine model "
         f"{details.get('machdep')} ({MACHINE_MODEL_FACTS})",
         f"not proved although a protected header may state them: {NOT_PROVED_CLAUSES}",
         _assumed_contracts_scope(generated_clauses),

@@ -72,7 +72,7 @@ ENTERED_NAME_RE = re.compile(r'^# \d+ "([^"]*)" 1', re.MULTILINE)
 UNIT_TEXT = '# 0 "{unit}"\n'
 NO_REPORT = None
 NOTHING_ASSUMED = {"stdout": "[report] Computing properties status...\n--- No status to report\n"}
-EMPTY_SYNTAX_TREE = {"kind": "TranslationUnitDecl", "inner": []}
+EMPTY_SYNTAX_TREE = {"stdout": json.dumps({"kind": "TranslationUnitDecl", "inner": []})}
 DETECTED_PROVERS = '[partial_prover]\nname = "Alt-Ergo"\npath = "/fake/bin/alt-ergo"\nversion = "2.6.5"\n'
 
 
@@ -108,7 +108,7 @@ class FakeFramaC:
     def __init__(self, proof: FakeRun, cpu_limited_runs: list[FakeRun], clang_text: str | None, property_report: dict,
                  syntax_tree: dict):
         self.proof, self.clang_text, self.property_report = proof, clang_text, property_report
-        self.syntax_tree = syntax_tree
+        self.syntax_tree = {**EMPTY_SYNTAX_TREE, **syntax_tree}
         self.cpu_limited_runs = chain(cpu_limited_runs, repeat(cpu_limited_runs[-1]))
 
     def __call__(self, argv, kw) -> ProcResult:
@@ -118,7 +118,7 @@ class FakeFramaC:
             Path(kw["env_extra"]["WHY3CONFIG"]).write_text(DETECTED_PROVERS)
             return _finished(argv, kw)
         if AST_DUMP_FLAGS[-1] in argv:
-            return _finished(argv, kw, stdout=json.dumps(self.syntax_tree))
+            return _finished(argv, kw, **self.syntax_tree)
         if "-E" in argv:
             text = self.clang_text or f'# 1 "{argv[-1]}"\n'
             entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
