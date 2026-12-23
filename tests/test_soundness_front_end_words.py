@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import re
+
+import pytest
+from front_end_words_support import (
+    cbmc_agrees,
+    cbmc_disagrees,
+    cbmc_refutes,
+    clang_accepts,
+    clang_attributes,
+    clang_builtin_types,
+    clang_keywords,
+    clang_on,
+    native_value,
+)
+
+from leanc.rules.front_end_words import (
+    CLANG_DROPPED_WORDS,
+    DEDUCED_TYPE_WORD,
+    DIVERGENT_BUILTIN,
+    DIVERGENT_TYPE_WORDS,
+    FOLDING_BUILTINS,
+    HIDDEN_CALL_ATTRIBUTES,
+    MODE_ATTRIBUTES,
+    SIGNATURE_WORD,
+    TYPE_CHANGING_ATTRIBUTES,
+    TYPE_SELECTION_WORDS,
+)
+
+CLANG_18_KEYWORDS = frozenset(
+    "_Alignas _Alignof _Atomic _BitInt _Bool _Complex _Decimal128 _Decimal32 _Decimal64 _ExtInt _Float16 _Generic "
+    "_Imaginary _Nonnull _Noreturn _Null_unspecified _Nullable _Nullable_result _Static_assert _Thread_local "
+    "__FUNCTION__ __PRETTY_FUNCTION__ __alignof __alignof__ __arm_in __arm_inout __arm_locally_streaming __arm_new "
+    "__arm_out __arm_preserves __arm_streaming __arm_streaming_compatible __asm __asm__ __attribute __attribute__ "
+    "__auto_type __bf16 __builtin_COLUMN __builtin_FILE __builtin_FILE_NAME __builtin_FUNCTION __builtin_LINE "
+    "__builtin_available __builtin_bit_cast __builtin_choose_expr __builtin_convertvector __builtin_offsetof "
+    "__builtin_omp_required_simd_align __builtin_types_compatible_p __builtin_va_arg __builtin_vectorelements "
+    "__cdecl __complex __complex__ __const __const__ __extension__ __fastcall __float128 __fp16 __func__ __funcref "
+    "__ibm128 __imag __imag__ __inline __inline__ __int128 __is_destructible __is_nothrow_destructible __label__ "
+    "__module_private__ __objc_no __objc_yes __pascal __private_extern__ __real __real__ __regcall __restrict "
+    "__restrict__ __signed __signed__ __stdcall __thiscall __thread __typeof __typeof__ __vectorcall __volatile "
+    "__volatile__ asm auto break case char const continue default do double else enum extern float for goto if "
+    "inline int long register restrict return short signed sizeof static struct switch typedef typeof union "
+    "unsigned void volatile while".split()
+)
+DROPPED_SHAPES = {
+    "specifier": ("static unsigned char slot[3];\nstatic long probe(void) {{ long {word} (slot); return sizeof(slot); }}\n", 8),
+    "pointer": ("static unsigned char slot[3];\nstatic long probe(void) {{ char *{word} (slot); return sizeof(slot); }}\n", 8),
+    "field": (
+        "struct probe_s {{ char a; int {word}; char b; }};\nstatic long probe(void) {{ return sizeof(struct probe_s); }}\n",
+        2,
+    ),
+}
+FUNCTION = "{before}\nstatic long probe(void)\n{{\n    {body}\n    return {value};\n}}\n"
+GLIBC_TYPES = "#include <stdlib.h>"
+
+
+def program(value: str, *, before: str = "", body: str = "") -> str:
+    return FUNCTION.format(before=before, body=body, value=value)
+
+
+DIVERGENT_TYPE_PROGRAMS = {
+    "_Float16": program("sizeof(+one)", body="_Float16 one = 1;"),
+    "_Float32x": program("sizeof(_Float32x)", before=GLIBC_TYPES),
+    "_Float64x": program("sizeof(_Float64x)", before=GLIBC_TYPES),
+    "__bf16": program("near > one", body="float one = 1; __bf16 rounded = (__bf16)1.001953125f; float near = rounded;"),
+}
+FLOAT16_VALUES = program("wide + one + one > wide", body="volatile _Float16 wide = 2048, one = 1;")
+NARROW_FLOAT = "_Float16"
+GNU_MATH = "#define _GNU_SOURCE 1\n#include <math.h>"
+FLOAT32X_NAME = program("sizeof(f32xsqrtf64(1.0))", before=GNU_MATH)
+FOUR_FLOATS = "typedef float four __attribute__((vector_size(16)));"
+BRAIN_FLOAT_BUILTIN = program("sizeof(+__builtin_ia32_cvtne2ps2bf16_128((four){0}, (four){0})[0])", before=FOUR_FLOATS)
+FLOAT16_CONSTANT = program("sizeof(+1.0f16)")
+NOT_A_TYPE_FOR_CLANG = frozenset({"_Decimal128", "_Decimal32", "_Decimal64", "_Float128x", "__float80"})
+MEASURED_BUILTIN_PROGRAMS = {
+    "_Generic": program("_Generic((char)0, signed char: 1, default: 2)"),
+    "__builtin_types_compatible_p": program("__builtin_types_compatible_p(int (*)(int), int (*)())"),
+    "__builtin_classify_type": program("__builtin_classify_type((_Bool)0)"),
+    "__builtin_constant_p": program('__builtin_constant_p("abc")'),
+    "__builtin_object_size": program("__builtin_object_size(block, 0)", body="char block[7];"),
+}
+SIGNATURE_PROGRAM = program(f"sizeof({SIGNATURE_WORD})")
+DEDUCED_TYPE_PROGRAMS = {
+    f"deduced_type_of_{name}": program("sizeof(deduced)", body=f"{DEDUCED_TYPE_WORD} deduced = {initialiser};")
+    for name, initialiser in {"string": '"abc"', "name": "__func__", "literal": "(char[3]){1, 2, 3}"}.items()
+}
+ATOMICS = "#include <stdatomic.h>\nstatic atomic_int hits;"
+UNBALANCED_LITERAL_PROGRAM = program(
+    "9",
+    body='int a __attribute__((annotate("))); return 3; int b __attribute__((annotate("))); (void)a;',
+)
+DIRECTIVE_IN_ATTRIBUTE = "int a __attribute__((unused,\n#{directive}\nunused)); (void)a;"
+CLOSES_AN_ATTRIBUTE = ")); return 3; int b __attribute__(("
+DIRECTIVE_PROGRAMS = {
+    "pragma_in_attribute": program("9", body=DIRECTIVE_IN_ATTRIBUTE.format(directive=f"pragma w {CLOSES_AN_ATTRIBUTE}")),
+    "ident_in_attribute": program("9", body=DIRECTIVE_IN_ATTRIBUTE.format(directive=f'ident "{CLOSES_AN_ATTRIBUTE}"')),
+    "file_name_in_attribute": program("9", body=DIRECTIVE_IN_ATTRIBUTE.format(directive=f'line 7 "{CLOSES_AN_ATTRIBUTE}"')),
+}
+AGREED_PROGRAMS = {
+    "atomic_store_and_load": program("atomic_load(&hits)", before=ATOMICS, body="atomic_store(&hits, 7);"),
+    "atomic_exchange": program("atomic_exchange(&hits, 5) * 10 + hits", before=ATOMICS, body="hits = 3;"),
+    "atomic_compare_exchange": program(
+        "atomic_compare_exchange_strong(&hits, &seen, 5) * 10 + hits", before=ATOMICS, body="int seen = 0;"
+    ),
+    "vector_size": program("sizeof(quad)", before="typedef float quad __attribute__((vector_size(16)));"),
+    "function_name": program("sizeof(__func__) + sizeof(__FUNCTION__)"),
+    "float128": program("one + tiny > one", body="volatile __float128 one = 1, tiny = 0x1p-100;"),
+    "float32_and_float64": program("sizeof(_Float32) * 10 + sizeof(_Float64)", before=GLIBC_TYPES),
+    "choose_expr": program("sizeof(__builtin_choose_expr(1, (char)0, 5L))"),
+    "popcountll": program("__builtin_popcountll(0xffull)"),
+    "ctzll": program("__builtin_ctzll(8ull)"),
+    "balanced_literal": program("3", body='int a __attribute__((deprecated("call w_new() (since 2)"))); (void)a;'),
+}
+MATRIX = "matrix_type"
+MATRIX_OPTION = "-fenable-matrix"
+ATTRIBUTE_PROGRAMS = {
+    "address_space": program("sizeof(far_char *)", before="typedef char far_char __attribute__((address_space(270)));"),
+    "cleanup": program(
+        "seen",
+        before="static int seen;\nstatic void mark(int *p)\n{\n    seen = *p;\n}",
+        body="{ int held __attribute__((cleanup(mark))) = 7; (void)held; }",
+    ),
+    "ext_vector_type": program("sizeof(quad)", before="typedef float quad __attribute__((ext_vector_type(4)));"),
+    MATRIX: program("sizeof(grid)", before="typedef float grid __attribute__((matrix_type(2, 2)));"),
+    "mode": program("sizeof(wide)", before="typedef unsigned wide __attribute__((mode(DI)));"),
+    "ms_struct": program(
+        "sizeof(struct bits)", before="struct bits { char a : 1; int b : 1; } __attribute__((ms_struct));"
+    ),
+}
+ATTRIBUTE_ARGUMENTS = ("", "(4)", "(16)", "(270)", "(DI)", "(2, 2)", '("x")', "(closed)")
+ATTRIBUTE_PROBES = (
+    ("typedef unsigned t{index} {attribute};", "100 * sizeof(t{index}) + _Alignof(t{index})"),
+    ("", "sizeof(t{index} *)"),
+    ("struct b{index} {{ char a : 1; int b : 1; char c; int : 0; char d; }} {attribute};", "sizeof(struct b{index})"),
+    ("struct f{index} {{ char a; int b {attribute}; long c; }};", "sizeof(struct f{index})"),
+    ("enum e{index} {{ A{index}, B{index} }} {attribute};", "sizeof(enum e{index})"),
+)
+APPLIED_OR_COMPARED_ELSEWHERE = frozenset({"aligned", "packed", "vector_size"})
+_SIZE_REMARK_RE = re.compile(r"^probe\.c:(\d+):\d+: .*result type 'int \(\*\)\[(\d+)\]'", re.MULTILINE)
+_ERROR_LINE_RE = re.compile(r"^probe\.c:(\d+):\d+: error: ", re.MULTILINE)
+PLAIN_ATTRIBUTE = "unused"
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_the_keywords_of_the_installed_clang_are_the_measured_ones(tmp_path):
+    assert clang_keywords(tmp_path) == CLANG_18_KEYWORDS
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_the_words_clang_drops_and_cbmc_keeps_are_the_listed_ones(tmp_path):
+    kept_by_cbmc = set()
+    for word in CLANG_18_KEYWORDS:
+        for shape, size in DROPPED_SHAPES.values():
+            text = shape.format(word=word)
+            if clang_accepts(tmp_path, text) and native_value(tmp_path, text) == size and cbmc_refutes(tmp_path, text, size):
+                kept_by_cbmc.add(word)
+    assert kept_by_cbmc == CLANG_DROPPED_WORDS
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("word", sorted(DIVERGENT_TYPE_PROGRAMS))
+def test_cbmc_computes_another_value_with_each_refused_type(tmp_path, word):
+    assert cbmc_disagrees(tmp_path, DIVERGENT_TYPE_PROGRAMS[word])
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_every_refused_type_word_is_measured_or_no_type_for_clang(tmp_path):
+    assert set(DIVERGENT_TYPE_PROGRAMS) | NOT_A_TYPE_FOR_CLANG == DIVERGENT_TYPE_WORDS
+    for word in NOT_A_TYPE_FOR_CLANG:
+        assert clang_on(tmp_path, f"{word} probe;\n", "-fsyntax-only").returncode != 0
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize(
+    "text",
+    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DEDUCED_TYPE_PROGRAMS.values(), *DIRECTIVE_PROGRAMS.values(), *MEASURED_BUILTIN_PROGRAMS.values()],
+    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DEDUCED_TYPE_PROGRAMS, *DIRECTIVE_PROGRAMS, *MEASURED_BUILTIN_PROGRAMS],
+)
+def test_cbmc_computes_another_value_with_each_refused_construct(tmp_path, text):
+    assert cbmc_disagrees(tmp_path, text)
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+@pytest.mark.parametrize("suffix", ["f32x", "f64x", "w"])
+def test_cbmc_gives_a_constant_only_gcc_reads_another_size(tmp_path, suffix):
+    text = program(f"sizeof(1.0{suffix})")
+    assert not clang_accepts(tmp_path, text)
+    assert cbmc_refutes(tmp_path, text, native_value(tmp_path, text, compiler="gcc"))
+
+
+def _narrowed(types: str) -> str:
+    return types.replace("__bf16", NARROW_FLOAT)
+
+
+def _result_and_parameters(signature: str) -> tuple[str, str]:
+    depth = 0
+    for index in range(len(signature) - 1, -1, -1):
+        depth += (signature[index] == ")") - (signature[index] == "(")
+        if depth == 0:
+            return signature[:index], signature[index:]
+    raise ValueError(signature)
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_every_builtin_that_makes_a_narrow_float_without_being_given_one_is_refused(tmp_path):
+    split = {name: _result_and_parameters(signature) for name, signature in clang_builtin_types(tmp_path).items()}
+    makers = {name for name, (result, given) in split.items() if NARROW_FLOAT in _narrowed(result) and NARROW_FLOAT not in _narrowed(given)}
+    assert "__builtin_ia32_cvtne2ps2bf16_128" in makers and "__builtin_huge_valf16" in makers
+    assert {name for name in makers if re.fullmatch(DIVERGENT_BUILTIN, name) is None} == set()
+
+
+def test_every_type_selection_word_and_folding_builtin_is_measured():
+    assert set(MEASURED_BUILTIN_PROGRAMS) == TYPE_SELECTION_WORDS | FOLDING_BUILTINS
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("name", sorted(AGREED_PROGRAMS))
+def test_cbmc_computes_the_value_of_the_build_for_an_accepted_neighbour(tmp_path, name):
+    assert cbmc_agrees(tmp_path, AGREED_PROGRAMS[name])
+
+
+def _probed_sizes(directory, attributes: list[str]) -> dict[tuple[str, int], int]:
+    lines: list[str] = []
+    probes: dict[int, tuple[str, int]] = {}
+    for index, attribute in enumerate(attributes):
+        for probe, (declaration, size) in enumerate(ATTRIBUTE_PROBES):
+            lines.append(declaration.format(index=index, attribute=attribute))
+            lines.append(f"int (*q{len(lines)}(void))[{size.format(index=index)}] {{ return 1; }}")
+            probes[len(lines)] = (attribute, probe)
+    text = "\n".join(lines) + "\n"
+    remarks = clang_on(directory, text, "-fsyntax-only", "-Wint-conversion", "-fno-caret-diagnostics").stderr
+    refused = {int(line) for line in _ERROR_LINE_RE.findall(remarks)}
+    return {probes[int(line)]: int(size) for line, size in _SIZE_REMARK_RE.findall(remarks) if int(line) - 1 not in refused}
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_the_attributes_that_change_a_size_are_the_listed_ones(tmp_path):
+    plain = f"__attribute__(({PLAIN_ATTRIBUTE}))"
+    spelled = {
+        f"__attribute__(({name}{arguments}))": name
+        for name in clang_attributes(tmp_path)
+        for arguments in ATTRIBUTE_ARGUMENTS
+    }
+    sizes = _probed_sizes(tmp_path, [plain, *(text for text in spelled if text != plain)])
+    assert all((plain, probe) in sizes for probe in range(len(ATTRIBUTE_PROBES)))
+    changing = {spelled[text] for (text, probe), size in sizes.items() if size != sizes[(plain, probe)]}
+    assert changing == TYPE_CHANGING_ATTRIBUTES - {MATRIX} | MODE_ATTRIBUTES | APPLIED_OR_COMPARED_ELSEWHERE
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("name", sorted(ATTRIBUTE_PROGRAMS))
+def test_cbmc_computes_another_value_with_each_refused_attribute(tmp_path, name):
+    options = [MATRIX_OPTION] if name == MATRIX else []
+    assert cbmc_disagrees(tmp_path, ATTRIBUTE_PROGRAMS[name], *options)
+
+
+def test_every_refused_attribute_is_measured():
+    assert set(ATTRIBUTE_PROGRAMS) == TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES

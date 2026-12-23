@@ -9,6 +9,7 @@ from pathlib import Path
 from leanc.backends.cbmc import gate as gate_module
 from leanc.backends.cbmc import program_inputs as program_inputs_module
 from leanc.backends.cbmc import record_layouts as record_layouts_module
+from leanc.backends.cbmc.front_end_words import FrontEndWords
 from leanc.backends.cbmc.gate import (
     NO_PASS_WITHOUT_LAYOUT_AGREEMENT,
     RECORD_LAYOUT_PROBLEM,
@@ -274,6 +275,10 @@ def without_the_layout_step(monkeypatch) -> None:
 
 def without_the_enum_conversions(monkeypatch) -> None:
     monkeypatch.setattr(program_inputs_module, "may_read_enums_differently", lambda _: False)
+
+
+def without_the_word_rule(monkeypatch) -> None:
+    monkeypatch.setattr(gate_module, "check_front_end_words", lambda *_: FrontEndWords(()))
 
 
 def without_the_record_census(monkeypatch) -> None:

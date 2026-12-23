@@ -21,6 +21,7 @@ from leanc.rules.findings import (
     to_violations,
     violation,
 )
+from leanc.rules.front_end_words import editable_word_findings
 from leanc.rules.literal_prefixes import (
     DIVERGENCE_CONSEQUENCE, encoding_prefix_findings, expanded_prefix_violations, gcc_preprocessed,
 )
@@ -76,8 +77,11 @@ __all__ = [
 RULES: dict[str, str] = {
     "TOOL_DIVERGENCE": "code that can differ between the tools (conditionals/macros on compiler-, optimiser- or "
     "verifier-specific identifiers, non-standard directives, optimisation-dependent built-ins, type-selecting "
-    "built-ins _Generic/__builtin_types_compatible_p/__builtin_classify_type, the mode attribute, raw strings and "
-    "L/u/U/u8 encoding-prefixed string or character literals)",
+    "built-ins _Generic/__builtin_types_compatible_p/__builtin_classify_type, the mode attribute, raw strings, "
+    "L/u/U/u8 encoding-prefixed string or character literals, and the words clang and CBMC read differently: "
+    "_Nonnull/_Nullable/__pascal/__regcall, _Float16/_Float32x/_Float64x/__bf16, long double and _Complex (sizeof, "
+    "_Alignof and _Alignas of long double excepted), __auto_type, __PRETTY_FUNCTION__, the "
+    "ext_vector_type/address_space/matrix_type/ms_struct attributes, a parenthesis inside a literal of an attribute)",
     "PRAGMA": "a #pragma / _Pragma other than '#pragma once' (they can disable CBMC checks or diagnostics)",
     "LINE_DIRECTIVE": "#line or GNU linemarkers (they re-attribute code, e.g. mark it as a system header)",
     "TRIGRAPH": "trigraph sequences (??= ??/ ??' ??( ??) ??! ??< ??> ??-), comments and string literals included: "
@@ -418,10 +422,12 @@ def c_source_violations(
 ) -> list[PolicyViolation]:
     src = CSource(text)
     header_idents, header_macros = c_header_facts(headers)
+    gcc_reads_the_code = gcc_preprocessed(spec)
     found = [
         *_directive_findings(spec, src, header_macros, header_idents),
         *pragma_operator_findings(src),
-        *lexical_divergence_findings(src, gcc_preprocessed(spec)),
+        *lexical_divergence_findings(src, gcc_reads_the_code),
+        *(editable_word_findings(src) if gcc_reads_the_code else []),
         *token_findings(src),
         *_predefined_macro_use_findings(src),
         *_forbidden_function_findings(src),
@@ -431,16 +437,14 @@ def c_source_violations(
 
 
 def preprocessed_violations(
-    rel: str, pp_output: str, headers: tuple[str, ...] = (), *, prefixes: bool = True
+    rel: str, pp_output: str, headers: tuple[str, ...] = (), *, gcc_reads_the_code: bool = True
 ) -> list[PolicyViolation]:
     text, origin = expanded_view(rel, pp_output)
     src = CSource(text)
-    found = [
-        *token_findings(src, AFTER_EXPANSION),
-        *expanded_pragma_findings(src),
-        *(encoding_prefix_findings(src, AFTER_EXPANSION) if prefixes else []),
-    ]
-    in_headers = expanded_prefix_violations(headers, pp_output) if prefixes else []
+    found = [*token_findings(src, AFTER_EXPANSION), *expanded_pragma_findings(src)]
+    if gcc_reads_the_code:
+        found += [*encoding_prefix_findings(src, AFTER_EXPANSION), *editable_word_findings(src, AFTER_EXPANSION, pp_output)]
+    in_headers = expanded_prefix_violations(headers, pp_output) if gcc_reads_the_code else []
     return to_violations(src, rel, found, origin) + in_headers
 
 

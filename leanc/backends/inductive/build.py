@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, cprover_declarations
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
@@ -238,6 +239,9 @@ class _Builder:
             words = cbmc_only_word_problems(unit.text, gcc_names_for(self.ctx.spec))
             if words:
                 return tool_error(f"the inductive harness {harness} ({mode.value} build) {WORD_RULE}", words)
+            divergent = front_end_words(self.ctx, [unit.text]).listed()
+            if divergent:
+                return tool_error(f"the inductive harness {harness} ({mode.value} build) {DIVERGENT_WORDS}", divergent)
             problem = self.lay_out_harness(mode, unit.text)
             if problem is not None:
                 return problem

@@ -68,6 +68,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "bodiless_functions": {"modelled": [], "unmodelled": []},
         "undeclared_functions": [],
         "implicit_int": [],
+        "front_end_words": [],
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
