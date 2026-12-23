@@ -100,7 +100,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 * **程式中的假設**：從 verify 執行讀取的前處理文字列出 harness 單元的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界。
   可編輯原始檔前處理後含有的假設（來自受保護標頭檔的巨集或 inline 函式，或 `compile.defines`）另列一條（`details.editable_assumptions`）；
-  無法分類的位置（包括以 asm label 取得這個名稱的函式）使該條寫成「not listed」。`verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
+  無法分類的位置（包括以 asm label 或 alias 屬性取得這個名稱的函式）使該條寫成「not listed」。`verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
 * **可編輯程式碼的靜態狀態**：可編輯原始檔定義非 const、靜態儲存期的物件時（`details.static_state`），逐一列出名稱與位置。這些物件在呼叫之間保留值，
   而結果只涵蓋 harness 所做的呼叫順序，從它們的初始值開始。
 * **未對齊的存取（未偵測）**：`cbmc` 與 `inductive` 關卡沒有對齊檢查。經由沒有對齊其型別的指標存取（`*(const int *)(buf + 1)`）是未定義行為，

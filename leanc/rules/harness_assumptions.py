@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -14,10 +13,11 @@ ASSUME_BUILTIN = "__CPROVER_assume"
 VERIFIER_ASSUME_BUILTIN = "__VERIFIER_assume"
 ASSUME_BUILTINS = (ASSUME_BUILTIN, VERIFIER_ASSUME_BUILTIN)
 ASSUME_SPELLINGS = {ASSUME_BUILTIN: "LEANC_ASSUME", VERIFIER_ASSUME_BUILTIN: VERIFIER_ASSUME_BUILTIN}
-HEXADECIMAL, OCTAL = 16, 8
+HEXADECIMAL, OCTAL, CHARACTER_VALUES = 16, 8, 256
+OCTAL_DIGITS_AS_CBMC_READS_THEM = str.maketrans("89", "00")
+_BLANKED_LITERAL_RE = re.compile(r'" *"')
 _BLANKED_LITERALS_RE = re.compile(r'" *"(?:\s*" *")*')
-_LITERAL_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
-_NUMERIC_ESCAPE_RE = re.compile(r"\\(?:x([0-9a-fA-F]+)|([0-7]{1,3}))")
+_ESCAPE_RE = re.compile(r"\\(?:x([0-9a-fA-F]+)|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([0-9]+)|(.))")
 
 
 @dataclass(frozen=True)
@@ -33,18 +33,24 @@ class AssumeSite:
         return ASSUME_SPELLINGS[self.builtin]
 
 
-def _escaped_character(escape: re.Match[str]) -> str:
-    code = int(escape[1], HEXADECIMAL) if escape[1] else int(escape[2], OCTAL)
-    return chr(min(code, sys.maxunicode))
+def _character_as_cbmc_reads_it(escape: re.Match[str]) -> str:
+    *hexadecimal, octal, other = escape.groups("")
+    if other:
+        return other
+    code = int(octal.translate(OCTAL_DIGITS_AS_CBMC_READS_THEM), OCTAL) if octal else int("".join(hexadecimal), HEXADECIMAL)
+    return chr(code % CHARACTER_VALUES)
 
 
 def _quoted_builtins(view: UnitView) -> list[str]:
     problems = []
     for literals in _BLANKED_LITERALS_RE.finditer(view.code):
-        parts = _LITERAL_RE.findall(view.source.nocomment, literals.start(), literals.end())
-        text = "".join(_NUMERIC_ESCAPE_RE.sub(_escaped_character, part) for part in parts)
+        spans = [part.span() for part in _BLANKED_LITERAL_RE.finditer(view.code, *literals.span())]
+        parts = [view.source.nocomment[start + 1 : end - 1] for start, end in spans]
+        text = "".join(_ESCAPE_RE.sub(_character_as_cbmc_reads_it, part) for part in parts)
         if text in ASSUME_BUILTINS:
-            problems.append(f"{view.where(literals.start())}: the string {text} gives a function that name in an asm label")
+            problems.append(
+                f"{view.where(literals.start())}: the string {text} gives a function that name (asm label or alias attribute)"
+            )
     return problems
 
 

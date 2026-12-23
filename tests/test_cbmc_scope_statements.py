@@ -22,7 +22,14 @@ GUARDS = (
     "static inline void w_small(size_t count) { W_GUARD(count < 9); }\nunsigned w_tally"
 )
 WRONG_BEHIND_A_GUARD = "    W_GUARD(count != 3);\n    unsigned total = count == 3 ? 7 : 0;\n    w_small(count);\n"
-ASSUME_ALIASES = ('__asm__("__VERIFIER_assume")', 'asm("__VERIFIER" "_assume")', '__asm__("\\137_VERIFIER\\x5f" "assume")')
+ASSUME_ALIASES = (
+    '__asm__("__VERIFIER_assume")',
+    'asm("__VERIFIER" "_assume")',
+    '__asm__("\\137_VERIFIER\\x5f" "assume")',
+    '__asm__("__VERIFIER_"\n\n\n\n\n\n\n\n\n\n\n"assume")',
+    '__asm__("\\0137_V\\185RIFIER\\_assum\\x165")',
+    '__attribute__((alias("__VERIFIER_assume"))), __VERIFIER_assume(int)',
+)
 STATIC_STATE_START = "the editable sources define non-const objects with static storage duration"
 CONSTANT_OBJECTS = (
     "typedef const unsigned w_weight;\nstatic const unsigned w_scale = 1;\nstatic const unsigned w_table[2][2] = {{0, 0}, {0, 0}};\n"
@@ -100,13 +107,13 @@ def test_an_assumption_that_a_header_macro_puts_into_the_editable_code_is_listed
 
 @pytest.mark.parametrize("alias", ASSUME_ALIASES)
 @pytest.mark.usefixtures("needs_layout_tools")
-def test_an_assumption_behind_an_asm_label_is_not_reported_as_an_empty_list(tmp_path, alias):
+def test_an_assumption_behind_another_function_name_is_not_reported_as_an_empty_list(tmp_path, alias):
     harness = HARNESS.replace(MAIN, f"extern void bounded_by(int) {alias};\n" + MAIN).replace("LEANC_ASSUME", "bounded_by")
     result = run_cbmc(_project(tmp_path, harness))
     assert result.outcome is Outcome.PASS, result.summary
     (statement,) = _statements(result, "harness assumptions of")
     assert f"harness assumptions of {HARNESS_FILE}: not listed" in statement
-    assert f"{HARNESS_FILE}:5: the string __VERIFIER_assume gives a function that name in an asm label" in statement
+    assert f"{HARNESS_FILE}:5: the string __VERIFIER_assume gives a function that name (asm label or alias attribute)" in statement
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
