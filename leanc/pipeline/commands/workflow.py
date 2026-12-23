@@ -9,7 +9,7 @@ from leanc.foundation.errors import ProviderError
 from leanc.foundation.models import RunRecord, VerificationResult
 from leanc.foundation.status import REPAIRABLE, Status, is_success
 from leanc.foundation.workspace import Workspace
-from leanc.pipeline.attempt_feedback import SPEC_REMEDY, flag_refusals, refusals_in_approved_files
+from leanc.pipeline.attempt_feedback import SPEC_REMEDY, flag_refusals, harness_problems
 from leanc.pipeline.commands.console import Console, setup_logging
 from leanc.pipeline.commands.session import (
     GENERATED_UNVERIFIED_STATUS,
@@ -116,7 +116,7 @@ def _repair_and_record(
 ) -> None:
     provider = None
     if _needs_repair_provider(initial):
-        if not _spec_allows_success(rec, spec, "repair", [*flag_refusals(initial), *refusals_in_approved_files(initial, spec)]):
+        if not _spec_allows_success(rec, spec, "repair", [*flag_refusals(initial), *harness_problems(initial)]):
             return
         try:
             provider = make_provider(args, root, run_dir)

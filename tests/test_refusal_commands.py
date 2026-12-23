@@ -5,16 +5,17 @@ from pathlib import Path
 
 import pytest
 from inductive_gate_support import iset_context
-from record_layout_support import layout_spec
+from record_layout_support import SOURCE_FILE, layout_project
 from review_support import write_project
 
+from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
-from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID
+from leanc.backends.cbmc.gate import OPERAND_AGREEMENT
+from leanc.backends.cbmc.gate_state import HARNESS_PROBLEMS, CbmcGate
+from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.backends.inductive import run_inductive
 from leanc.cli import main
-from leanc.foundation.models import Diagnostic, Location, StageResult, VerificationResult
 from leanc.foundation.status import EXIT_CODES, Outcome, Status
-from leanc.pipeline.attempt_feedback import refusals_in_approved_files
 
 REFUSED_FLAG = "-ffast-math"
 OPTIMISED_FLAG = "-O2"
@@ -34,6 +35,28 @@ OTHER_PROGRAM_FOR_CBMC = {
         "enum lv { LV_A, LV_B };\nstatic inline int lv(void) { __typeof__((enum lv)0 - 1) w = 0; return w - 1 < 0; }\n",
         f"{HARNESS_OF_THE_EXAMPLE} in lv(): ",
     ),
+}
+OVERFLOW_TEST_BY_COMPILER = """#ifndef NULL
+#define NULL ((void *)0)
+#endif
+#ifdef __clang__
+static inline int add_wraps(int a, int b) { int r; return __builtin_sadd_overflow(a, b, &r); }
+#else
+static inline int add_wraps(int a, int b) { long long r = (long long)a + b; return r > INT_MAX || r < INT_MIN; }
+#endif
+"""
+ADDS_WITHOUT_A_NULL_CHECK = (
+    '#include "checked_add.h"\nint checked_add(int a, int b, int *out)\n{\n'
+    "    if (add_wraps(a, b)) {\n        return CHECKED_ADD_ERR_OVERFLOW;\n    }\n    *out = a + b;\n    return CHECKED_ADD_OK;\n}\n"
+)
+ADDS_A_LIBRARY_NUMBER = (
+    '#include "checked_add.h"\n#include <stdlib.h>\nint checked_add(int a, int b, int *out)\n{\n'
+    '    if (out == NULL) {\n        return CHECKED_ADD_ERR_NULL;\n    }\n    *out = a + b + atoi("0");\n    return CHECKED_ADD_OK;\n}\n'
+)
+OTHER_TEXT_BY_THE_CODE = {
+    "the first source calls the helper": (ADDS_WITHOUT_A_NULL_CHECK, "", "-Wall"),
+    "the first candidate calls the helper": ("", ADDS_WITHOUT_A_NULL_CHECK, "-Wall"),
+    "the first source gets an inline body of a system header": (ADDS_A_LIBRARY_NUMBER, "", OPTIMISED_FLAG),
 }
 SIZE_ONLY_THE_LAST_STEP_COMPARES = "#include <stdarg.h>\nstatic inline int bytes(void) { return (int)sizeof(va_list); }\n"
 SIZE_NAMED = f"sizeof ( va_list ) at {HEADER_OF_THE_EXAMPLE}:21 is 8 for CBMC and 24 for clang"
@@ -111,7 +134,7 @@ def test_a_reverted_candidate_is_told_the_measured_refusal(capsys, example_copy,
 
 
 @pytest.mark.parametrize("header_code, named", OTHER_PROGRAM_FOR_CBMC.values(), ids=OTHER_PROGRAM_FOR_CBMC)
-def test_a_problem_in_an_approved_file_stops_repair_before_the_provider(capsys, example_copy, needs_toolchain, header_code, named):
+def test_a_problem_of_the_harness_stops_repair_before_the_provider(capsys, example_copy, needs_toolchain, header_code, named):
     project = _approved_example(capsys, example_copy, header_code=header_code)
     rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
     assert rc == EXIT_CODES[Status.COUNTEREXAMPLE_FOUND] and data["provider"] is None and "repair_rounds" not in data
@@ -119,17 +142,33 @@ def test_a_problem_in_an_approved_file_stops_repair_before_the_provider(capsys, 
     assert message.startswith("repair not attempted, no provider was called: ") and named in message
 
 
-def test_only_a_problem_outside_the_editable_files_rules_out_every_candidate():
-    spec = layout_spec()
-    places = {"src/w.c": False, "include/w.h": True, spec.verification.harness: True}
-    found = [Diagnostic(tool="cbmc", rule_id=OPERAND_RULE_ID, severity="error", message="m", location=Location(file=file)) for file in places]
-    other = Diagnostic(tool="cbmc", rule_id="vacuity", severity="error", message="m", location=Location(file="include/w.h"))
-    stage = StageResult(stage="cbmc", outcome=Outcome.ERROR, status=Status.TOOL_ERROR, diagnostics=[*found, other])
-    refusals = refusals_in_approved_files(VerificationResult(run_id="r", status=Status.TOOL_ERROR, stages=[stage]), spec)
-    assert refusals == [f"{file}: m" for file, approved in places.items() if approved]
+@pytest.mark.parametrize("initial, proposed, flag", OTHER_TEXT_BY_THE_CODE.values(), ids=OTHER_TEXT_BY_THE_CODE)
+def test_a_problem_that_depends_on_the_editable_code_leaves_repair_its_rounds(capsys, example_copy, needs_toolchain, initial, proposed, flag):
+    project = _approved_example(capsys, example_copy, flag, OVERFLOW_TEST_BY_COMPILER)
+    source, rounds = project / SOURCE_OF_THE_EXAMPLE, project / "mock" / "repair"
+    source.write_text(initial or source.read_text())
+    if proposed:
+        proposal = json.loads((rounds / "round-1.json").read_text())
+        (rounds / "round-2.json").write_text(json.dumps(proposal))
+        (rounds / "round-1.json").write_text(json.dumps({**proposal, "files": {SOURCE_OF_THE_EXAMPLE: proposed}}))
+    rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
+    assert rc == 0 and data["status"] == Status.VERIFIED_BOUNDED.value, data["messages"]
+    assert len(data["repair_rounds"]) == (2 if proposed else 1)
 
 
-def test_a_problem_in_an_approved_file_that_a_candidate_reveals_ends_the_rounds(capsys, example_copy, needs_toolchain):
+@pytest.mark.parametrize("entered, unit, recorded", [(HEADER_OF_THE_EXAMPLE, 0, False), (HEADER_OF_THE_EXAMPLE, 1, True), (SOURCE_FILE, 1, False)])
+def test_only_a_problem_of_a_harness_without_editable_code_holds_for_every_candidate(tmp_path, entered, unit, recorded):
+    ctx = layout_project(tmp_path, source="int a;\n")
+    harness = ctx.spec.verification.harness
+    text = tmp_path / "harness.i"
+    text.write_text(f'# 1 "{harness}"\n# 1 "{entered}" 1\nint a;\n# 2 "{harness}" 2\n')
+    gate = CbmcGate.start(ctx)
+    gate.use_inputs(ProgramInputs(as_preprocessed=("", str(text)), verify=(), vacuity=(), sites=()))
+    gate.hold_problem(OPERAND_AGREEMENT, ToolProblem(Outcome.ERROR, "why", unit=(SOURCE_FILE, harness)[unit]))
+    assert gate.details[HARNESS_PROBLEMS] == (["why"] if recorded else [])
+
+
+def test_a_problem_of_the_harness_that_a_candidate_reveals_ends_the_rounds(capsys, example_copy, needs_toolchain):
     project = _approved_example(capsys, example_copy, header_code=SIZE_ONLY_THE_LAST_STEP_COMPARES)
     rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
     assert rc == EXIT_CODES[Status.REPAIR_EXHAUSTED]

@@ -52,6 +52,7 @@ SIGNED_ENUMERATOR = "leanc_signed_enum"
 PLAIN_TYPE_SPECIFIER = "typeof "
 SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
 FILE_SCOPE = ""
+CODE_IN_AN_ARRAY_SIZE = "an array size holds a compound literal or a statement expression, which clang's syntax tree does not show"
 DEFINED_IN_AN_EXPRESSION = (
     "CBMC computes with enum operands as int, and clang's syntax tree does not show the enum type `{code}`, which is defined inside an "
     "expression or a parameter list; define the type on its own first"
@@ -68,6 +69,7 @@ _INT_ENUMERATOR_RE = re.compile(r"\s*\w+\s*=(?>(?:0[xX][0-7]?[0-9a-fA-F]{1,7}|1?
 _LINE_MARKER_RE = re.compile(r"^[ \t]*#[ \t]*\d+[ \t]+\"[^\n]*$", re.MULTILINE)
 _ATOMIC_RE = re.compile(r"\b_Atomic\b(?P<specifier>(?=\s*\())?")
 _TAGGED_RE = re.compile(r"enum (?:\w+::)*(\w+)")
+_CODE_IN_AN_ARRAY_SIZE_RE = re.compile(r"\[[^\[\]]*[()]\{")
 _UNNAMED_RE = re.compile(r"enum .*\(unnamed .*?(:\d+:\d+)\)")
 
 
@@ -263,6 +265,8 @@ class _Operands:
     def read(self, root: dict) -> None:
         for node in nodes(root):
             kind, parts = node["kind"], children(node)
+            if _CODE_IN_AN_ARRAY_SIZE_RE.search(spelled_type(node.get("type"))):
+                raise RefusedCode(CODE_IN_AN_ARRAY_SIZE)
             if kind == FIELD_DECL and node.get(BIT_FIELD_MARK):
                 self.bit_field(node)
             elif kind in (REFERENCE, STRING) and self.enums.retyped:

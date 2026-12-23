@@ -8,7 +8,8 @@ from enum_operand_support import converted, enum_context, refuted_forms
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.foundation.status import Outcome
-from leanc.rules.bit_field_operands import TRUNCATED
+from leanc.rules.bit_field_operands import DEFINED_IN_AN_EXPRESSION, TRUNCATED
+from leanc.rules.enum_operands import CODE_IN_AN_ARRAY_SIZE
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
 
@@ -51,7 +52,12 @@ COMPUTED_AS_IN_THE_BUILD = {
     "struct bits s = {1}; s.a >>= x & 3; s.a": "(x & 3) == 0",
     "_Bool s = 0; s |= x; s": "x != 0",
 }
-CUT_TO_ONE_BIT = ["s.a |= x;", "s.a |= x & 4;", "s.b += 1;", "s.a <<= 1;", "s.a ^= 3;", "s.a -= x;", "s.a *= x;", "s.a *= 0.5;", "s.a /= 2.0;"]
+CUT_TO_ONE_BIT = [
+    "s.a |= x;", "s.a |= x & 4;", "s.b += 1;", "s.a <<= 1;", "s.a ^= 3;", "s.a -= x;", "s.a *= x;", "s.a *= 0.5;", "s.a /= 2.0;",
+    "((s.a)) |= x;", "(__extension__ s.a) |= x;", "__builtin_choose_expr(1, s.a, 0) |= x;", "_Generic(x, unsigned: s.a) |= x;",
+]
+A_LATE_TYPE = "(void)sizeof(struct late { _Bool d : 1; }); struct late h; h.d = 1; h.d |= x;"
+OTHER_BOOLS = "_Bool v = 0, w[2] = {0}, *p = &v; struct { _Bool m; union { _Bool n; }; } r = {0}; v |= x; (w[1]) |= x; *p += x; r.m |= x; r.n |= x;"
 MAY_HOLD_A_BOOL_BIT_FIELD = (
     "struct s { _Bool a : 1; };",
     "typedef _Bool flag;\nstruct s { int n; struct { int m; } in;\n# 4 \"x.h\"\n flag a:WIDTH; };",
@@ -70,7 +76,9 @@ MAY_HOLD_A_BOOL_BIT_FIELD = (
     "int case$ = 1;\nstruct s { _Bool a : 1; };",
     'const char *w = "why??";\nstruct s { _Bool a : 1; };',
     "#pragma omp parallel default(none)\nstruct s { _Bool a : 1; };",
-    "#pragma weak it's\nstruct s { _Bool a : 1; };",
+    "char q = '?;\nstruct s { _Bool a : 1; };",
+    '__attribute__((annotate(R"(a" ? "b)"))) int x;\nstruct s { _Bool a : 1; };',
+    'struct s { _Bool __attribute__((annotate(R"(a" ? "b)"))) a : 1; };',
 )
 NO_BIT_FIELD = (
     "struct s { _Bool a; };",
@@ -79,6 +87,7 @@ NO_BIT_FIELD = (
     "int f(_Bool a, int b) { switch (b) { case 1: return a; default: b = 2; } return a ? b : -b; }",
 )
 
+CONVERTED_FILED = "{((_Bool)(4)), 4, .b = ((_Bool)(6))}"
 MANY = 100_000
 SECONDS_FOR_ONE_TEXT = 5.0
 
@@ -112,6 +121,25 @@ def test_an_in_place_operator_whose_value_cbmc_truncates_is_an_error(tmp_path, s
     result, _ = converted(enum_context(tmp_path), f"{TYPES}void f(unsigned x) {{ struct bits s = {{1}}; {statement} }}\n")
     assert isinstance(result, ToolProblem) and result.outcome is Outcome.ERROR
     assert TRUNCATED.format(code=statement.removesuffix(";")) in result.summary
+
+
+def test_a_bool_bit_field_of_a_type_the_syntax_tree_does_not_show_is_an_error(tmp_path):
+    result, _ = converted(enum_context(tmp_path), f"{TYPES}void f(unsigned x) {{ {A_LATE_TYPE} }}\n")
+    assert isinstance(result, ToolProblem) and DEFINED_IN_AN_EXPRESSION.format(code="struct late { _Bool d : 1; }") in result.summary
+
+
+@pytest.mark.parametrize("size", ["((struct bits){x}).a + 1", "({ struct bits s = {4}; s.a; }) + 1"])
+def test_a_value_the_syntax_tree_does_not_show_is_an_error(tmp_path, size):
+    result, _ = converted(enum_context(tmp_path), f"{TYPES}int f(unsigned x) {{ int v[{size}]; return sizeof v; }}\n")
+    assert isinstance(result, ToolProblem) and CODE_IN_AN_ARRAY_SIZE in result.summary
+    allowed = f"{TYPES}int f(int x) {{ __typeof__(({{ int v[2] = {{x}}; v[0]; }})) *p = &x; return *p; }}\n"
+    assert converted(enum_context(tmp_path / "allowed"), allowed)[0] == allowed.replace("{4, 4, .b = 6}", CONVERTED_FILED)
+
+
+def test_an_in_place_operator_on_another_bool_is_left_alone(tmp_path):
+    text = f"{TYPES}void f(unsigned x) {{ {OTHER_BOOLS} }}\n"
+    result, _ = converted(enum_context(tmp_path), text)
+    assert isinstance(result, str), result.summary
 
 
 @pytest.mark.parametrize("text", MAY_HOLD_A_BOOL_BIT_FIELD)

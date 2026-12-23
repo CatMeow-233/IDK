@@ -50,7 +50,8 @@ COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 PARENTHESES = "ParenExpr"
 MEMBER = "MemberExpr"
 INITIALISER_LIST = "InitListExpr"
-ELEMENTS_OF_A_PARTLY_FILLED_ARRAY = "array_filler"
+LISTS_OF_NODES = ("array_filler", "inner")
+ARM_OF_A_TYPE_SELECTION = "associationKind"
 ENUM_WORD = "enum"
 OPENING_BRACES = ("{", "<%")
 TRANSLATION_UNIT = "TranslationUnitDecl"
@@ -113,8 +114,9 @@ def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
 
 
 def children(node: dict) -> list[dict]:
-    listed = [*(node.get(ELEMENTS_OF_A_PARTLY_FILLED_ARRAY) or []), *(node.get("inner") or [])]
-    return [child for child in listed if isinstance(child, dict) and child.get("kind")]
+    listed = [child for key in LISTS_OF_NODES for child in node.get(key) or [] if isinstance(child, dict)]
+    arms_opened = (children(child) if ARM_OF_A_TYPE_SELECTION in child else [child] for child in listed)
+    return [child for group in arms_opened for child in group if child.get("kind")]
 
 
 def nodes(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterator[dict]:

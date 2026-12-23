@@ -34,11 +34,9 @@ from leanc.backends.wp.clang_agreement import (
     TEXT_CONSEQUENCE,
 )
 from leanc.backends.wp.library_reads import HIDDEN_CHANGE, RESERVED_NAME_FLAGS
-from leanc.foundation.models import VerificationResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
-from leanc.foundation.status import Outcome, Status
-from leanc.pipeline.attempt_feedback import refusals_in_approved_files
+from leanc.foundation.status import Outcome
 from leanc.pipeline.reason_codes import stage_reason_codes
 from leanc.toolchain.context import BackendContext
 
@@ -242,12 +240,12 @@ int add(int a, int b)
 
 
 def _project_with_kept_text(
-    install, proved: str, proof_goals: list[dict] = PROOF_GOALS, console_start: str = "", clang_text: str = CLANG_TEXT
+    install, proved: str, proof_goals: list[dict] = PROOF_GOALS, console_start: str = ""
 ) -> BackendContext:
     kept = {"unit_text": proved, "pass_text": proved.replace(DUMPED_MACRO, "")}
     cpu_limited_run = fake_run({SMOKE_GOAL: "unknown"}, **kept)
     proof = fake_run({SMOKE_GOAL: "timeout"}, proof_goals=proof_goals)
-    return install(proof.goals, console_start + proof.console, cpu_limited_runs=[cpu_limited_run], clang_text=clang_text, **kept)
+    return install(proof.goals, console_start + proof.console, cpu_limited_runs=[cpu_limited_run], clang_text=CLANG_TEXT, **kept)
 
 
 def _with_a_second_source(ctx: BackendContext, text: str) -> BackendContext:
@@ -285,16 +283,6 @@ def test_a_model_gap_is_reported_before_the_text_is_compared(fake_framac):
     result = run_wp(ctx)
     assert result.outcome is Outcome.INCONCLUSIVE and "WP's model does not cover this code" in result.summary
     assert result.details["project_text"] == {"problems": []}
-
-
-@pytest.mark.parametrize("place", ["src/impl.c", "include/add.h"])
-def test_repair_stops_only_for_a_difference_in_an_approved_file(fake_framac, place):
-    by_clang, proved = (text.replace("src/impl.c", place).replace("{unit}", place) for text in (CLANG_TEXT, OTHER_TEXT))
-    ctx = _project_with_kept_text(fake_framac, '# 0 "{unit}"\n' + proved, clang_text='# 1 "src/impl.c"\n' + by_clang)
-    result = run_wp(ctx)
-    assert result.outcome is Outcome.ERROR and f"at {place}:1 is not the text Frama-C reads" in result.summary
-    verified = VerificationResult(spec_id="s", spec_hash="h", run_id="r", status=Status.TOOL_ERROR, stages=[result])
-    assert bool(refusals_in_approved_files(verified, ctx.spec)) is (place not in ctx.spec.editable_paths())
 
 
 def test_the_syntax_tree_and_the_compared_text_come_from_one_build(tmp_path):
