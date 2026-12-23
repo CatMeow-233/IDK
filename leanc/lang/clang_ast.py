@@ -302,7 +302,7 @@ class _FactsWalker:
             return
         scope.origin = self.scope_origin(located)
         if node.get(KIND_KEY) in DECLARATION_KINDS:
-            self.note_file_scope(node, scope)
+            self.note_file_scope(node, scope, located)
             self.top_level_declaration(node, located)
 
     def note_block_object(self, node: dict, scope: _Scope | None) -> None:
@@ -315,7 +315,7 @@ class _FactsWalker:
         if scope.protected_object is not None and not _constant_object(node):
             self.collected.writable.add(scope.protected_object)
 
-    def note_file_scope(self, node: dict, scope: _Scope) -> None:
+    def note_file_scope(self, node: dict, scope: _Scope, located: _Located) -> None:
         name = _text(node, NAME_KEY)
         if not name:
             return
@@ -326,7 +326,7 @@ class _FactsWalker:
         is_object = node.get(KIND_KEY) == VAR_DECL
         if is_object and not _constant_object(node):
             self.collected.writable.add(name)
-        if scope.origin is CodeOrigin.PROTECTED_HEADER:
+        if self.roles_that_name(located) == {FileRole.PROTECTED}:
             scope.protected_definition = name
             scope.protected_object = name if is_object else None
             if node.get(INLINE_KEY) is True:
