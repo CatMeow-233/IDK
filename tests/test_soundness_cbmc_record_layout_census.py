@@ -17,6 +17,7 @@ from record_layout_support import (
     second_element_of,
     step_of,
     without_the_layout_step,
+    without_the_operand_conversions,
     without_the_record_census,
     without_the_refusal_of_tags_clang_declares_itself,
 )
@@ -280,6 +281,7 @@ def test_a_record_clang_lays_out_and_does_not_list_is_refused(tmp_path, needs_la
 def test_without_the_layout_step_the_refused_expression_records_pass(tmp_path, needs_layout_tools, monkeypatch, name):
     shape, _ = EXPRESSION_RECORDS[name]
     without_the_layout_step(monkeypatch)
+    without_the_operand_conversions(monkeypatch)
     assert run_cbmc(shape.project(tmp_path)).outcome is Outcome.PASS
 
 
