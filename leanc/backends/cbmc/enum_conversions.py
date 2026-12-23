@@ -71,7 +71,8 @@ class _Unit:
         place = f"{self.source} in {function}()" if function else self.source
         summary = f"{place}: {NO_ENUM_AGREEMENT}: {why}; no verdict is possible"
         location = Location(file=self.source, function=function or None)
-        return ToolProblem(outcome, summary, [Diagnostic(tool=TOOL, rule_id=ENUM_RULE_ID, severity="error", message=summary, location=location)])
+        found = Diagnostic(tool=TOOL, rule_id=ENUM_RULE_ID, severity="error", message=summary, location=location)
+        return ToolProblem(outcome, summary, [found], self.source)
 
     def output(self, version: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
         path = self.directory / UNIT_FILE

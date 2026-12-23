@@ -66,6 +66,7 @@ class ToolProblem:
     outcome: Outcome
     summary: str
     diagnostics: list[Diagnostic] = field(default_factory=list)
+    unit: str | None = None
 
 
 def cbmc_limits(ctx: BackendContext) -> Limits:
