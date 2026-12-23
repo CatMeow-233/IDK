@@ -7,7 +7,8 @@ from front_end_words_support import EDITABLE, HARNESS, HEADER, clang_accepts, wi
 from record_layout_support import layout_spec
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID, front_end_words
+from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID, check_front_end_words, front_end_words
+from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.foundation.status import Outcome, Status
 from leanc.lang.c_lexer import CSource
 from leanc.rules.c_rules import c_source_violations, preprocessed_violations
@@ -318,6 +319,16 @@ def test_a_site_in_two_units_is_listed_once_and_the_reason_counts_the_rest(tmp_p
     [reason] = found.gap_reasons()
     assert DIVERGENT_WORDS in reason and f"{HEADER}:1:" in reason and "(+2 more)" in reason
     assert front_end_words(ctx, [HEADER_MARKER + "int a;\n"]).gap_reasons() == []
+
+
+@pytest.mark.parametrize("texts, in_the_harness", [(("int __pascal a;", "int a;"), 0), (("int a;", "int __pascal a;"), 1)])
+def test_the_words_of_the_harness_are_told_from_those_of_an_editable_unit(tmp_path, texts, in_the_harness):
+    units = [tmp_path / f"{index}.i" for index in range(len(texts))]
+    for unit, text in zip(units, texts):
+        unit.write_text(f"{HEADER_MARKER}{text}\n")
+    inputs = ProgramInputs(as_preprocessed=tuple(map(str, units)), verify=(), vacuity=(), sites=())
+    found = check_front_end_words(window_context(tmp_path / "project"), inputs)
+    assert len(found.sites) == 1 and len(found.in_the_harness) == in_the_harness
 
 
 @pytest.mark.parametrize("shape", sorted(LONG_LINES))
