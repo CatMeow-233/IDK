@@ -37,6 +37,7 @@ __all__ = [
     "MODE_ATTRIBUTES",
     "RANGE_MARK",
     "SIGNATURE_WORD",
+    "TARGET_ATTRIBUTES",
     "TYPE_CHANGING_ATTRIBUTES",
     "TYPE_SELECTION_WORDS",
     "WordSite",
@@ -79,6 +80,7 @@ DEDUCED_TYPE_WORD = "__auto_type"
 TYPE_CHANGING_ATTRIBUTES = frozenset({"address_space", "ext_vector_type", "matrix_type", "ms_struct"})
 MODE_ATTRIBUTES = frozenset({"mode"})
 HIDDEN_CALL_ATTRIBUTES = frozenset({"cleanup"})
+TARGET_ATTRIBUTES = frozenset({"cpu_dispatch", "cpu_specific", "target", "target_clones"})
 
 DIVERGENT_BUILTIN = r"(?<![\w$])__builtin_\w*f16\w*(?![\w$])"
 DIVERGENT_SUFFIXES = "[fF](?:16|32x|64x)|[wW]|[dD][fFdDlL]"
@@ -91,6 +93,9 @@ FOLDED_VALUE = "a built-in function that tells what the tool can compute, which 
 SIGNATURE_TEXT = "the function's signature for clang and only its name for CBMC, so its size and text differ"
 DEDUCED_TYPE = "a word that deduces a type: an array for CBMC where clang takes the pointer its initialiser converts to"
 RANGE_DESIGNATOR = "the range of an array designator, of which CBMC sets only the first element"
+IGNORED_PRAGMA = (
+    "a pragma clang applies to floating-point operations or to whole functions, with macros expanded in some operands, and CBMC ignores"
+)
 IGNORED_ATTRIBUTE = "an attribute clang applies and CBMC ignores, at least in some spellings"
 UNBALANCED_LITERAL = (
     "a literal with unbalanced parentheses in an attribute, where CBMC counts parentheses without regard to quotes "
@@ -152,9 +157,12 @@ _VERIFIED_RULES = (
     _WordRule(_DEDUCED_TYPE_RE, DEDUCED_TYPE, _GCC_ATOMIC_POINTER_USE_RE),
     _WordRule(re.compile(_whole_words(TYPE_SELECTION_WORDS)), TYPE_SELECTION),
     _WordRule(re.compile(_whole_words(FOLDING_BUILTINS)), FOLDED_VALUE),
+    _WordRule(re.compile(r"#\s*pragma\s+(?:clang\s+(?:attribute|fp)|STDC\s+FENV_ROUND)\b"), IGNORED_PRAGMA),
 )
 _EDITABLE_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES)
-_VERIFIED_ATTRIBUTES_RE = _attribute_names(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
+_VERIFIED_ATTRIBUTES_RE = _attribute_names(
+    TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES | TARGET_ATTRIBUTES
+)
 
 
 def _finding(word: str, what: str, offset: int, where: str) -> Finding:

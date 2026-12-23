@@ -21,7 +21,7 @@ from leanc.rules.findings import (
     to_violations,
     violation,
 )
-from leanc.rules.front_end_words import editable_word_findings
+from leanc.rules.front_end_words import TARGET_ATTRIBUTES, editable_word_findings
 from leanc.rules.literal_prefixes import (
     DIVERGENCE_CONSEQUENCE, encoding_prefix_findings, expanded_prefix_violations, gcc_preprocessed,
 )
@@ -188,7 +188,7 @@ _ATTRIBUTE_RULES: dict[str, str] = {
     **dict.fromkeys(("weak", "weakref", "alias", "ifunc", "visibility", "selectany", "externally_visible"),
                     "SYMBOL_OVERRIDE"),
     **dict.fromkeys(("disable_sanitizer_instrumentation", "no_address_safety_analysis"), "SANITIZER_SUPPRESSION"),
-    **dict.fromkeys(("optimize", "target", "target_clones", "mode"), "TOOL_DIVERGENCE"),
+    **dict.fromkeys(("optimize", "mode", *TARGET_ATTRIBUTES), "TOOL_DIVERGENCE"),
     "naked": "INLINE_ASM",
     **dict.fromkeys(("assume", "assume_aligned", "nonnull", "returns_nonnull", "noreturn", "const", "pure"),
                     "ASSUMPTION_INJECTION"),

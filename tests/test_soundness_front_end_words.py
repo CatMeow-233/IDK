@@ -24,6 +24,7 @@ from leanc.rules.front_end_words import (
     HIDDEN_CALL_ATTRIBUTES,
     MODE_ATTRIBUTES,
     SIGNATURE_WORD,
+    TARGET_ATTRIBUTES,
     TYPE_CHANGING_ATTRIBUTES,
     TYPE_SELECTION_WORDS,
 )
@@ -108,6 +109,23 @@ RANGE_PROGRAMS = {
         "in_old_syntax": ("static const int slot[4] = {[0 ... 3] 9};", "slot[2]"),
     }.items()
 }
+SQUARE = "double a = 0.1; return a * a - 0.010000000000000002 != 0;"
+SQUARE_IN_FLOAT = "float a = 0.1f; return a * a != (float)(a * a);"
+FUSED = f"{{attribute}} static long square(void) {{{{ {SQUARE} }}}}"
+FUSED_TARGET = 'target("fma")'
+FUSED_IN_ALL = f"#pragma clang attribute push([[gnu::{FUSED_TARGET}]], apply_to = function)"
+PRAGMA_PROGRAMS = {
+    "target_for_all_functions": program(
+        "square()", before=f"{FUSED_IN_ALL}\n{FUSED.format(attribute='')}\n#pragma clang attribute pop"
+    ),
+    "evaluation_in_double": program("square()", before=f"static long square(void) {{\n#pragma clang fp eval_method(double)\n{SQUARE_IN_FLOAT} }}"),
+    "evaluation_named_by_a_macro": program(
+        "square()", before=f"#define contract eval_method\nstatic long square(void) {{\n#pragma clang fp contract(double)\n{SQUARE_IN_FLOAT} }}"
+    ),
+    "rounding_of_constants": program(
+        "third > 0x1.5555555555555p-2", before="#pragma STDC FENV_ROUND FE_UPWARD\nstatic const double third = 1.0 / 3.0;"
+    ),
+}
 AGREED_PROGRAMS = {
     **{
         f"initialiser_{name}": program(value, before=before)
@@ -123,6 +141,8 @@ AGREED_PROGRAMS = {
         }.items()
     },
     "case_range": program("seen", body="int seen = 0; for (int i = 0; i < 9; i++) switch (i) { case 2 ... 4: seen += 10; break; default: seen++; }"),
+    "contraction_pragma": program("square()", before=f"#pragma STDC FP_CONTRACT ON\n{FUSED.format(attribute='')}"),
+    "code_generation_attributes": program("square()", before=FUSED.format(attribute="__attribute__((flatten, minsize, hot))")),
     "atomic_store_and_load": program("atomic_load(&hits)", before=ATOMICS, body="atomic_store(&hits, 7);"),
     "atomic_exchange": program("atomic_exchange(&hits, 5) * 10 + hits", before=ATOMICS, body="hits = 3;"),
     "atomic_compare_exchange": program(
@@ -139,7 +159,15 @@ AGREED_PROGRAMS = {
 }
 MATRIX = "matrix_type"
 MATRIX_OPTION = "-fenable-matrix"
+SPECIFIC = "cpu_specific(haswell)"
+DISPATCHED = "__attribute__((cpu_dispatch(haswell))) long square(void);"
 ATTRIBUTE_PROGRAMS = {
+    "target": program("square()", before=FUSED.format(attribute=f"__attribute__(({FUSED_TARGET}))")),
+    "target_clones": program("square()", before=f'__attribute__((target_clones("fma", "default"))) long square(void) {{ {SQUARE} }}'),
+    **{
+        name: program("square()", before=f"__attribute__(({SPECIFIC})) long square(void) {{ {SQUARE} }}\n{DISPATCHED}")
+        for name in ("cpu_specific", "cpu_dispatch")
+    },
     "address_space": program("sizeof(far_char *)", before="typedef char far_char __attribute__((address_space(270)));"),
     "cleanup": program(
         "seen",
@@ -199,8 +227,8 @@ def test_every_refused_type_word_is_measured_or_no_type_for_clang(tmp_path):
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize(
     "text",
-    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DEDUCED_TYPE_PROGRAMS.values(), *DIRECTIVE_PROGRAMS.values(), *RANGE_PROGRAMS.values(), *MEASURED_BUILTIN_PROGRAMS.values()],
-    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DEDUCED_TYPE_PROGRAMS, *DIRECTIVE_PROGRAMS, *RANGE_PROGRAMS, *MEASURED_BUILTIN_PROGRAMS],
+    [FLOAT16_VALUES, FLOAT16_CONSTANT, FLOAT32X_NAME, BRAIN_FLOAT_BUILTIN, SIGNATURE_PROGRAM, UNBALANCED_LITERAL_PROGRAM, *DEDUCED_TYPE_PROGRAMS.values(), *DIRECTIVE_PROGRAMS.values(), *RANGE_PROGRAMS.values(), *PRAGMA_PROGRAMS.values(), *MEASURED_BUILTIN_PROGRAMS.values()],
+    ids=["float16_values", "float16_constant", "float32x_name", "brain_float_builtin", "signature", "unbalanced_literal", *DEDUCED_TYPE_PROGRAMS, *DIRECTIVE_PROGRAMS, *RANGE_PROGRAMS, *PRAGMA_PROGRAMS, *MEASURED_BUILTIN_PROGRAMS],
 )
 def test_cbmc_computes_another_value_with_each_refused_construct(tmp_path, text):
     assert cbmc_disagrees(tmp_path, text)
@@ -281,4 +309,4 @@ def test_cbmc_computes_another_value_with_each_refused_attribute(tmp_path, name)
 
 
 def test_every_refused_attribute_is_measured():
-    assert set(ATTRIBUTE_PROGRAMS) == TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES
+    assert set(ATTRIBUTE_PROGRAMS) == TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES | TARGET_ATTRIBUTES

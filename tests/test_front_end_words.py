@@ -22,6 +22,7 @@ from leanc.rules.front_end_words import (
     MODE_ATTRIBUTES,
     RANGE_MARK,
     SIGNATURE_WORD,
+    TARGET_ATTRIBUTES,
     TYPE_CHANGING_ATTRIBUTES,
     TYPE_SELECTION_WORDS,
     UNBALANCED_LITERAL,
@@ -36,7 +37,7 @@ SYSTEM_HEADER = "/usr/include/w_system.h"
 GATES_WITHOUT_GCC = ("compile", "static_analysis")
 GATES_WITH_FRAMA_C = ("compile", "wp")
 PLAIN_WORDS = sorted(CLANG_DROPPED_WORDS | DIVERGENT_TYPE_WORDS)
-IGNORED_ATTRIBUTES = sorted(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES)
+IGNORED_ATTRIBUTES = sorted(TYPE_CHANGING_ATTRIBUTES | MODE_ATTRIBUTES | HIDDEN_CALL_ATTRIBUTES | TARGET_ATTRIBUTES)
 UNBALANCED_ATTRIBUTE = 'int a __attribute__((annotate("))); return 3; int b __attribute__((annotate(")));\n'
 ASSERT_FAILURE = '__assert_fail ("a == \\")\\"", "src/w.c", 5, __extension__ __PRETTY_FUNCTION__)'
 ATOMIC_POINTERS = [f"__atomic_{name}_ptr" for name in ("store", "load", "exchange", "compare_exchange")]
@@ -72,8 +73,15 @@ HONEST_TEXTS = [
     "int log_to(int level, const char *format, ... );\nint a[4] = {[2] = 5, 6, [0] = 1};\n",
     "int f(char c, int target)\n{\n    switch (c) {\n    case 'a' ... 'z': return target;\n    case '0' ...\n    '9': return 2;\n    }\n    return 0;\n}\n",
     "#define W_LOG(level, args...) log_to(level, args)\n#define W_NONE(...)\n#define W_DIGIT '0' ... '9'\n",
+    "#pragma STDC FP_CONTRACT OFF\n#pragma clang diagnostic push\n#pragma pack(push, 1)\n",
 ]
 RANGES = ["[0 ... 3] = 9", "[LOW...HIGH] = 9", "[sizeof(b[1]) ... 3].c = 9", "<:0 ... 3:> = 9", "[0 ... 3] 9", "[1] = 2, [2\n... 3] = 9"]
+IGNORED_PRAGMAS = {
+    "#pragma clang fp eval_method(double)": "#pragma clang fp",
+    "  #  pragma clang  fp contract(off)": "#  pragma clang  fp",
+    '#pragma clang attribute push([[gnu::target("fma")]], apply_to = function)': "#pragma clang attribute",
+    "#pragma STDC FENV_ROUND FE_UPWARD": "#pragma STDC FENV_ROUND",
+}
 EDITABLE_CODES = {
     **{word: f"int {word} a;\n" for word in PLAIN_WORDS},
     **{name: f"typedef unsigned t __attribute__((unused, {name}(4)));\n" for name in sorted(TYPE_CHANGING_ATTRIBUTES)},
@@ -167,6 +175,16 @@ def test_the_range_of_a_designator_is_found_after_a_case_label_too(ranged):
     text = f"int f(int a)\n{{\n    switch (a) {{ case 1 ... 5: ; static const struct w b[] = {{{ranged}}}; }}\n}}\n"
     assert [word for word, _ in reported(text)] == [RANGE_MARK]
     assert len(editable_findings(text)) == 1
+
+
+@pytest.mark.parametrize("pragma", IGNORED_PRAGMAS)
+def test_a_pragma_that_changes_arithmetic_is_found_and_named(pragma):
+    assert reported(f"int a;\n{pragma}\n") == [(IGNORED_PRAGMAS[pragma], 2)]
+
+
+@pytest.mark.parametrize("name", sorted(TARGET_ATTRIBUTES))
+def test_editable_code_may_not_choose_another_instruction_set_for_a_function(name):
+    assert len(editable_findings(f'__attribute__(({name}("fma"))) double f(double a, double b);\n', GATES_WITHOUT_GCC)) == 1
 
 
 @pytest.mark.parametrize("word", ["__pascal", "_Generic", "1.5f16"])
@@ -370,6 +388,11 @@ FAR_MODE_HEADER = (
 SIGNATURE_HEADER = f"static inline size_t w_slot(void)\n{{\n    return sizeof({SIGNATURE_WORD}) == 7 ? 3 : 9;\n}}\n"
 RANGE_HEADER = "static const unsigned char w_slots[8] = {[0 ... 7] = 9};\n"
 RANGE_BOUND = "static const unsigned char w_most[2] = {[0 ... 1] = 4};\n"
+FUSED_HEADER = (
+    'static inline __attribute__((target("fma"))) size_t w_slot(void)\n{\n'
+    "    double a = 0.1;\n    return a * a - 0.010000000000000002 == 0 ? 3 : 9;\n}\n"
+)
+FLAT_HEADER = FUSED_HEADER.replace('target("fma")', "flatten")
 GENERIC_BOUND = "#define W_MAX _Generic((char)0, signed char: 3, default: 4)\n"
 W_SLOT = "w_slot()"
 
@@ -383,9 +406,11 @@ W_SLOT = "w_slot()"
         ({"harness": GENERIC_BOUND, "bound": "W_MAX"}, HARNESS, "_Generic"),
         ({"header": RANGE_HEADER, "index": "w_slots[5]"}, HEADER, RANGE_MARK),
         ({"harness": RANGE_BOUND, "bound": "w_most[1]"}, HARNESS, RANGE_MARK),
+        ({"header": FUSED_HEADER, "index": W_SLOT}, HEADER, "target"),
     ],
     ids=[
         "mode_in_a_header", "signature_in_a_header", "generic_bound_in_the_harness", "range_in_a_header", "range_in_the_harness",
+        "target_in_a_header",
     ],
 )
 def test_the_bounded_gate_does_not_pass_with_a_divergent_word_in_an_approved_file(tmp_path, project, file, word):
@@ -407,8 +432,8 @@ def test_a_counterexample_is_still_reported_beside_a_divergent_word(tmp_path):
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang", "needs_dwarfdump")
 @pytest.mark.parametrize(
     "project",
-    [{"header": "typedef unsigned int w_mode;\n"}, {"header": RANGE_HEADER.replace("0 ... 7", "5"), "index": "w_slots[4]"}],
-    ids=["type", "designator"],
+    [{"header": "typedef unsigned int w_mode;\n"}, {"header": RANGE_HEADER.replace("0 ... 7", "5"), "index": "w_slots[4]"}, {"header": FLAT_HEADER, "index": W_SLOT}],
+    ids=["type", "designator", "attribute"],
 )
 def test_the_same_project_without_the_word_passes(tmp_path, project):
     result = run_cbmc(window_context(tmp_path, **project))
