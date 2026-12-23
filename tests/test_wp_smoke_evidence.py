@@ -82,10 +82,12 @@ def test_a_smoke_test_whose_prover_failed_is_no_evidence(fake_framac, verdict):
         assert ("repeated each smoke test" in res.summary) is (proof == "timeout")
 
 
-def test_a_smoke_test_reported_as_not_passed_without_a_contradiction_is_error(fake_framac):
-    goals = [*PROOF_GOALS, fake_goal(SMOKE_GOAL, smoke=True, verdict="timeout", passed=False)]
-    res = run_wp(fake_framac(goals, fake_run({SMOKE_GOAL: "valid"}).console))
+@pytest.mark.parametrize(("verdict", "passed", "same_counts_as"), [("timeout", False, "valid"), ("valid", True, "timeout")])
+def test_a_smoke_test_whose_verdict_and_result_disagree_is_error(fake_framac, verdict, passed, same_counts_as):
+    goals = [*PROOF_GOALS, fake_goal(SMOKE_GOAL, smoke=True, verdict=verdict, passed=passed)]
+    res = run_wp(fake_framac(goals, fake_run({SMOKE_GOAL: same_counts_as}).console))
     assert res.outcome is Outcome.ERROR and "prover failure" in res.summary
+    assert res.details["smoke_tests"] == {"passed": 0, "total": 1}
 
 
 @pytest.mark.parametrize("refuting_run", [0, 1])
@@ -116,9 +118,10 @@ def test_a_failure_of_a_goal_the_repeated_run_does_not_judge_changes_nothing(fak
         fake_run({DEAD_CODE_GOAL: "unknown"}),
         fake_run({SMOKE_GOAL: "unknown", DEAD_CODE_GOAL: "unknown"}),
         fake_run({}, proof_goals=[*PROOF_GOALS, fake_goal(SMOKE_GOAL)]),
+        fake_run({SMOKE_GOAL: "unknown"}, proof_goals=[*PROOF_GOALS, PROOF_GOALS[0]]),
     ],
     ids=["goal missing", "goal added", "smoke test missing", "smoke test replaced", "smoke test added",
-         "smoke test reported as a proof goal"],
+         "smoke test reported as a proof goal", "goal reported twice"],
 )
 def test_a_repeated_run_that_covers_other_goals_is_error(fake_framac, repeated):
     res = _verify(fake_framac, repeated)
