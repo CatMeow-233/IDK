@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.coverage import coverage_by_file
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
@@ -139,7 +137,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if isinstance(inputs, ToolProblem):
         return gate.stopped(inputs)
     gate.inputs = inputs
-    gate.record_harness_assumptions(Path(inputs.verify[-1]).read_text(encoding="utf-8"))
+    gate.record_assumptions(inputs)
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)

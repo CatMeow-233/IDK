@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from leanc.backends.cbmc.argv import compile_translation
-from leanc.backends.cbmc.assumptions import UNAPPLIED_FLAGS_CONSEQUENCE, harness_assumptions_statement
+from leanc.backends.cbmc.assumptions import (
+    UNAPPLIED_FLAGS_CONSEQUENCE,
+    editable_assumptions_statements,
+    harness_assumptions_statement,
+)
 from leanc.backends.cbmc.compile_flags import platform_architecture
 from leanc.backends.inductive.build import InductiveBuild
 from leanc.backends.inductive.evidence import EvidencedLoop
@@ -100,6 +104,7 @@ def scope_statements(ctx: BackendContext, build: InductiveBuild, inputs: ScopeIn
         f"claimed functions: {functions}; functions that are not claimed have only the bounded CBMC result",
         _loops_statement(build, inputs.loops),
         harness_assumptions_statement(harness, build.harness_assumptions),
+        *editable_assumptions_statements(build.editable_assumptions),
         EDITABLE_FIRST_RULE,
         HARNESS_GAP,
         _checks_statement(ctx),
@@ -154,6 +159,7 @@ def scope_details(
         "property_classes": dict(property_classes),
         "check_classes": list(INDUCTIVE_CHECKS),
         "harness_assumptions": list(build.harness_assumptions),
+        "editable_assumptions": build.editable_assumptions,
         "memory_models": list(MEMORY_MODELS),
         "known_gaps": [HARNESS_GAP, COPY_GAP, LIBRARY_GAP],
         "unwind": inputs.unwind,

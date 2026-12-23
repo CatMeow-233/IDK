@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
@@ -31,8 +32,7 @@ from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, outcome_to_status
-from leanc.rules.harness_assumptions import assume_sites, assumption_texts
-from leanc.rules.unit_view import UnitView
+from leanc.rules.harness_assumptions import listed_assumptions
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import unmeasured_bounded_release
 
@@ -73,6 +73,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
         "harness_assumptions": None,
+        "editable_assumptions": None,
         "static_state": [],
         "cbmc_warnings": [],
         "notes": [],
@@ -143,6 +144,7 @@ class CbmcGate:
             compile_options=self.compile_options,
             unapplied_flags=unapplied,
             harness_assumptions=self.details["harness_assumptions"],
+            editable_assumptions=self.details["editable_assumptions"],
             static_state=self.details["static_state"],
             unmeasured_release=unmeasured,
         )
@@ -187,12 +189,10 @@ class CbmcGate:
         run = self.execute(mode, selected)
         return run, tool_problem(run, self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
 
-    def record_harness_assumptions(self, harness_text: str) -> None:
-        assumes, unclassified = assume_sites(UnitView(harness_text))
-        self.details["harness_assumptions"] = {
-            "assumptions": list(assumption_texts(harness_text, assumes)),
-            "unclassified": unclassified,
-        }
+    def record_assumptions(self, inputs: ProgramInputs) -> None:
+        *editable, harness = (Path(unit).read_text(encoding="utf-8") for unit in inputs.verify)
+        self.details["harness_assumptions"] = listed_assumptions([harness])
+        self.details["editable_assumptions"] = listed_assumptions(editable)
 
     def record_no_body_properties(self, results: list[dict]) -> set[str]:
         callers: set[str] = set()
