@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterator
 
-from leanc.lang.clang_ast import KIND_KEY, PLACE_KEY, RECORD_DECL, VAR_DECL
+from leanc.lang.clang_ast import KIND_KEY, PLACE_KEY, VAR_DECL
 from leanc.rules.clang_nodes import (
     ARRAY_DECAY,
     BINARY_OPERATOR,
@@ -55,7 +55,7 @@ def _members_of_records_with_one_type(unit: Unit) -> set[Declared]:
     if _requests_an_alignment(unit):
         return members
     for record in unit.nodes():
-        fields = [node for node in inner(record) if node[KIND_KEY] == FIELD_DECL] if record[KIND_KEY] == RECORD_DECL else []
+        fields = [node for node in inner(record) if node[KIND_KEY] == FIELD_DECL]
         if len({ARRAY_BOUNDS_RE.sub("", field["type"]["qualType"]).strip() for field in fields}) == 1:
             members |= {(unit.name, field["id"]) for field in fields}
     return members
@@ -119,7 +119,7 @@ class _MemberPointers:
             return self._parameter_stays(uses.unit, user, position - 1)
         if kind == VAR_DECL:
             return (uses.unit.name, user["id"]) in self.kept_in_place
-        if (kind == UNARY_OPERATOR and opcode == DEREFERENCE) or user.get("isArrow"):
+        if opcode == DEREFERENCE or user.get("isArrow"):
             return self._object_stays(uses, user)
         if kind in CASTS:
             return user["castKind"] in TESTS
@@ -128,8 +128,7 @@ class _MemberPointers:
         return (kind == CONDITIONAL and position == 0) or kind in STATEMENTS_WITH_A_CONDITION
 
     def _parameter_stays(self, unit: Unit, call: dict, position: int) -> bool:
-        callee = called_function(call)
-        parameters = self.parameters.get(unit.key(callee), []) if callee else []
+        parameters = self.parameters.get(unit.key(called_function(call)), [])
         return 0 <= position < len(parameters) and parameters[position] in self.kept_in_place
 
     def _object_stays(self, uses: _PointerUses, lvalue: dict) -> bool:

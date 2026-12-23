@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from itertools import chain, product
 from typing import NamedTuple
 
-from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, RECORD_DECL, TYPEDEF_DECL
+from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, TYPEDEF_DECL
 from leanc.rules.clang_nodes import (
     BINARY_OPERATOR,
     CALL,
@@ -182,8 +182,6 @@ class _EvaluationOrder:
 
     def _call_effects(self, unit: Unit, call: dict) -> _Effects:
         callee = called_function(call)
-        if callee is None:
-            return CHANGES_MEMORY
         if callee in LIBRARY_FUNCTIONS_WITHOUT_EFFECT:
             return _Effects()
         return READS_MEMORY if unit.key(callee) in self.changes_nothing else CHANGES_MEMORY
@@ -226,7 +224,7 @@ def _used_bit_fields(unit: Unit) -> Iterator[UnmodelledCode]:
     initialized = [re.findall(r"\w+", _type_spellings(node)) for node in in_unit if node[KIND_KEY] == INITIALIZER_LIST]
     initialized_words = frozenset(chain.from_iterable(initialized))
     for record in in_unit:
-        for member in inner(record) if record[KIND_KEY] == RECORD_DECL else []:
+        for member in inner(record):
             if member.get("isBitfield") and NAME_KEY in member and (
                 member.get("isReferenced") or _record_words(record, unit.declarations) & initialized_words
             ):
