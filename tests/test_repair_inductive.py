@@ -384,7 +384,7 @@ def test_a_round_that_keeps_the_counterexample_and_breaks_the_proof_gate_is_reve
     tmp_path, wp_only_project, monkeypatch
 ):
     root, spec = wp_only_project
-    initial = verification(wp_stage(Outcome.INCONCLUSIVE), cbmc=Outcome.FAIL)
+    initial = of_workspace(verification(wp_stage(Outcome.INCONCLUSIVE), cbmc=Outcome.FAIL), root, spec)
     broken_annotation = verification(wp_stage(Outcome.ERROR, []), cbmc=Outcome.FAIL)
     monkeypatch.setattr(repair_loop_module, "verify", lambda *args, **kwargs: broken_annotation)
     provider = RecordingMockProvider(write_mock_rounds(tmp_path / "mock", {SOURCE: _sources(root)[SOURCE] + "\n"}))
