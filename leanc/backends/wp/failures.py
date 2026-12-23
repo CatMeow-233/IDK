@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from leanc.backends.wp.goals import SMOKE_PREFIX, goal_property
+from leanc.backends.wp.model_gaps import ModelGap
 from leanc.foundation.models import Diagnostic, FailureReport, Location, Severity
 from leanc.rules.acsl import TargetContract
 
@@ -26,6 +27,11 @@ SMOKE_TEST_EXPLANATION = (
     "so every property proved there holds vacuously. An inconsistent requires / assumes is a defect of the "
     "approved contract (fixing it needs a re-approved spec); dead code or an inconsistent loop invariant is "
     "a defect of the editable code or its annotations."
+)
+MODEL_GAP_EXPLANATION = (
+    "WP can prove a wrong statement about this code, because its model of C differs here from what the compiled program "
+    "does. A proof about it is not accepted, whatever the goals say. Change the named code, or the approved contract if "
+    "the place is in a protected header."
 )
 UNREACHABLE_CODE_EXPLANATION = (
     "No path through the control flow of its function leads to this statement, whatever the inputs are (Frama-C/WP "
@@ -154,6 +160,22 @@ def unreachable_code_failures(
             raw_ref=console_ref,
         )
         for number, (file, line) in enumerate(places, 1)
+    ]
+
+
+def model_gap_failures(gaps: list[ModelGap], console_ref: str) -> list[FailureReport]:
+    return [
+        FailureReport(
+            id=f"wp:model-gap:{number}",
+            kind="unproved",
+            tool=TOOL,
+            property_id="model-gap",
+            description=f"not covered by WP's model: {gap.problem}",
+            location=Location(file=gap.file, line=gap.line) if gap.file else None,
+            explanation=MODEL_GAP_EXPLANATION,
+            raw_ref=console_ref,
+        )
+        for number, gap in enumerate(gaps, 1)
     ]
 
 

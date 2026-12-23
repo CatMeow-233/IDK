@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from functools import partial
 from pathlib import Path
 
 from leanc.backends.cbmc.entered_files import read_include_list
@@ -27,11 +28,13 @@ from leanc.backends.wp.failures import (
     contract_not_applied_failure,
     failure_diagnostic,
     missing_clause_diagnostics,
+    model_gap_failures,
     refuted_goal_failure,
     smoke_test_failure,
     unproved_goal_failure,
     unreachable_code_failures,
 )
+from leanc.backends.wp.frama_c_warnings import warning_gap
 from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.gate_state import STAGE, WpGate
 from leanc.backends.wp.goals import ContractApplication, contract_application
@@ -42,7 +45,9 @@ from leanc.backends.wp.installation import (
     tool_path,
     why3_config_provers,
 )
+from leanc.backends.wp.model_gaps import MODEL_GAPS_DETAIL, ModelGap, gap_details, gaps_in_code, is_annotated
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
+from leanc.backends.wp.syntax_trees import global_variables, project_declarations
 from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
 from leanc.foundation.models import StageResult
 from leanc.foundation.redact import redact
@@ -76,6 +81,9 @@ def _untrusted_acsl(ctx: BackendContext, snapshot: Path, headers: dict[str, str]
 
 
 class _WpRun(WpGate):
+    code_gaps: list[ModelGap]
+    model_gaps: list[ModelGap]
+
     def decide(self) -> Verdict:
         stop = first_stop(
             self._check_spec,
@@ -88,6 +96,7 @@ class _WpRun(WpGate):
             self._prepare_run,
             self._detect_why3_provers,
             self._classify_compile_flags,
+            self._read_syntax_trees,
         )
         return stop or self._decide_from_runs()
 
@@ -97,12 +106,14 @@ class _WpRun(WpGate):
         if stop is not None:
             return stop
         self._record_warning_facts(proof)
+        self._record_model_gaps(proof)
         evidence = ProofEvidence(
             target=self.target,
             tally=proof.tally,
             console=proof.console,
             failures=self.failures,
             missing_specification=self.details["missing_specification"],
+            model_gaps=[str(gap) for gap in self.model_gaps],
             contract=self._report_failures(proof),
             require_termination=self.wp.require_termination,
             provers=list(self.wp.provers),
@@ -127,6 +138,14 @@ class _WpRun(WpGate):
         self.invocations += invocations
         self.compile_flags = classify_wp_compile_flags(self.spec.compile.flags, target)
         self.details[COMPILE_FLAGS_DETAIL] = self.compile_flags.details()
+        return None
+
+    def _read_syntax_trees(self) -> Verdict | None:
+        declarations = project_declarations(self)
+        if isinstance(declarations, Verdict):
+            return declarations
+        self.global_variables = global_variables(declarations)
+        self.code_gaps = gaps_in_code(self, declarations)
         return None
 
     def _locate_framac(self) -> Verdict | None:
@@ -275,9 +294,14 @@ class _WpRun(WpGate):
         self.details["provers_detected"] = why3_config_provers(conf_text)
         return None
 
+    def _record_model_gaps(self, run: FramaCRun) -> None:
+        annotated = partial(is_annotated, self)
+        warned = [gap for warning in run.console.warnings if (gap := warning_gap(warning, annotated))]
+        self.model_gaps = list(dict.fromkeys([*warned, *self.code_gaps]))
+        self.details[MODEL_GAPS_DETAIL] = gap_details(self, self.model_gaps)
+
     def _record_warning_facts(self, run: FramaCRun) -> None:
         facts = warning_facts(run.console.warnings)
-        self.details["memory_model_hypotheses"] = facts.memory_model_hypotheses
         self.details["missing_specification"] = facts.missing_specification
         self.details["library_functions_with_generated_clauses"] = facts.generated_clauses
         self.details["other_warnings"] = facts.other
@@ -294,6 +318,7 @@ class _WpRun(WpGate):
         ]
         self.failures += [smoke_test_failure(entry, lines, self.target, report_ref) for entry in tally.smoke_failed]
         self.failures += unreachable_code_failures(run.console.unreachable_places, lines, self.details["raw"]["wp_log"])
+        self.failures += model_gap_failures(self.model_gaps, self.details["raw"]["wp_log"])
         if self.failures:
             self.diagnostics += missing_clause_diagnostics(run.console.messages)
         self.diagnostics += [failure_diagnostic(failure) for failure in self.failures]

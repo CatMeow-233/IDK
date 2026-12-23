@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from leanc.backends.wp.argv import RTE_CLASSES, SMOKE_TEST_TIMEOUT_S
+from leanc.backends.wp.argv import MEMORY_MODEL, RTE_CLASSES, SMOKE_TEST_TIMEOUT_S
 from leanc.backends.wp.compile_flags import FRAMA_C_STANDARD, WpCompileFlags
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
 from leanc.foundation.status import Outcome
@@ -10,7 +10,11 @@ from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import unmeasured_framac_release
 
 WHY3_VERSION_PREFIX = "Why3 platform, version "
-NOT_CHECKED_BY_RTE = "reads of uninitialised memory, pointer alignment (\\aligned), function-pointer validity"
+NOT_CHECKED_BY_RTE = (
+    "reads of uninitialised memory, pointer alignment (\\aligned), function-pointer validity, subtraction and comparison "
+    "of pointers into different objects"
+)
+NOT_PROVED_CLAUSES = "\\from, allocates and frees clauses, global and type invariants"
 MACHINE_MODEL_FACTS = "32-bit int, 64-bit long and pointers, signed char, little-endian"
 DUMP_MACHINE_DESCRIPTION = "clang -dumpmachine"
 ASSUMED_WITHOUT_PROOF = "ASSUMED WITHOUT PROOF and visible to the proof"
@@ -168,9 +172,12 @@ def wp_assumptions(
         + ", ".join(details.get("rte_checks") or RTE_CLASSES)
         + f"; NOT checked: {NOT_CHECKED_BY_RTE}",
         _termination_scope(wp.require_termination),
-        "under WP's Typed memory model (memory is accessed through its declared types; casts between "
-        "incompatible pointer types are not modelled) and Frama-C's machine model "
+        f"under WP's memory model {MEMORY_MODEL} (memory is accessed through its declared types: pointers to different "
+        "scalar types, a char pointer included, are taken never to reach the same memory; a pointer converted to another "
+        "pointed-to type has an unknown value; no other separation of pointers is assumed that the contracts do not state) "
+        "and Frama-C's machine model "
         f"{details.get('machdep')} ({MACHINE_MODEL_FACTS})",
+        f"not proved although a protected header may state them: {NOT_PROVED_CLAUSES}",
         _assumed_contracts_scope(generated_clauses),
         *assumed_property_statements(details["assumed_properties"], generated_clauses, details["other_warnings"]),
         "loop invariants, loop variants, assertions and helper-function contracts written in the editable sources "
@@ -182,5 +189,4 @@ def wp_assumptions(
     statements += compile_statements(spec, compile_flags)
     unmeasured = unmeasured_framac_release(details.get("frama_c_version"))
     statements += [unmeasured] if unmeasured else []
-    statements += [f"WP memory-model hypothesis (assumed): {h}" for h in details.get("memory_model_hypotheses") or []]
     return statements
