@@ -2,28 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from leanc.backends.cbmc.output import PROPERTY_HOLDS, PROPERTY_VIOLATED, CbmcOutput
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Location
 
 MAX_LINE_RANGE_SPAN = 100_000
 SATISFIED_GOAL = "satisfied"
-UNSATISFIED_GOAL = "failed"
-UNDECIDED_GOAL = "UNDECIDED"
-
-
-def _assertion_status(goal: dict, solver_reported_errors: bool) -> str:
-    status = goal.get("status")
-    if status == SATISFIED_GOAL:
-        return PROPERTY_VIOLATED
-    return PROPERTY_HOLDS if status == UNSATISFIED_GOAL and not solver_reported_errors else UNDECIDED_GOAL
-
-
-def assertion_goals_as_results(output: CbmcOutput) -> list[dict]:
-    return [
-        {**goal, "property": goal.get("goal"), "status": _assertion_status(goal, bool(output.errors))}
-        for goal in output.goals or []
-    ]
 
 
 def _parse_line_numbers(line_spec: Any) -> set[int]:

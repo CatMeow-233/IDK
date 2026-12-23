@@ -4,7 +4,7 @@ import posixpath
 from collections.abc import Iterable
 from typing import Any
 
-from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, Symbol, SymbolTable
+from leanc.backends.cbmc.symbol_table import Symbol, SymbolTable
 
 __all__ = ["editable_static_objects", "static_state_statement"]
 
@@ -23,13 +23,12 @@ def _is_constant(node: Any) -> bool:
 
 
 def _is_writable_static_object(symbol: Symbol) -> bool:
-    return (
-        symbol.static_lifetime
-        and not symbol.extern
-        and not symbol.is_type
-        and symbol.type_id != CODE_TYPE_ID
-        and not _is_constant(symbol.type_node)
-    )
+    return symbol.static_lifetime and symbol.defines and not _is_constant(symbol.type_node)
+
+
+def _defined_in(symbol: Symbol, files: frozenset[str]) -> bool:
+    located_at_an_earlier_declaration = symbol.extern
+    return located_at_an_earlier_declaration or (symbol.file is not None and posixpath.normpath(symbol.file) in files)
 
 
 def editable_static_objects(table: SymbolTable, editable: Iterable[str]) -> list[str]:
@@ -37,7 +36,7 @@ def editable_static_objects(table: SymbolTable, editable: Iterable[str]) -> list
     return sorted(
         f"{symbol.base_name} ({symbol.where()})"
         for symbol in table.values()
-        if symbol.file and posixpath.normpath(symbol.file) in files and _is_writable_static_object(symbol)
+        if _is_writable_static_object(symbol) and _defined_in(symbol, files)
     )
 
 

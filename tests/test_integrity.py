@@ -281,6 +281,7 @@ def _src_rules(spec, text: str, **kw) -> set[str]:
         ("#define NDEBUG 1", "TOOL_DIVERGENCE"),
         ("#ident \"x\"", "TOOL_DIVERGENCE"),
         ("#assert machine(x86)", "TOOL_DIVERGENCE"),
+        ("#if #machine(x86)\nint a;\n#endif", "TOOL_DIVERGENCE"),
         ("int v = __clang_major__;", "TOOL_DIVERGENCE"),
         ("int s(int x) { return __builtin_constant_p(x); }", "TOOL_DIVERGENCE"),
         ("#pragma GCC diagnostic ignored \"-Wall\"", "PRAGMA"),
@@ -298,6 +299,7 @@ def _src_rules(spec, text: str, **kw) -> set[str]:
         ("int main(void) { return 0; }", "SYMBOL_OVERRIDE"),
         ("void *memcpy(void *d, const void *s, unsigned long n) { return d; }", "SYMBOL_OVERRIDE"),
         ("static void free(void *p) { (void)p; }", "SYMBOL_OVERRIDE"),
+        ("static int _Helper(void) { return 0; }", "SYMBOL_OVERRIDE"),
         ("extern int any(void) __attribute__((weak));", "SYMBOL_OVERRIDE"),
         ("int y __attribute__((alias(\"x\")));", "SYMBOL_OVERRIDE"),
         ("#define P(x) _Pragma(#x)", "OBFUSCATION"),
@@ -309,6 +311,12 @@ def _src_rules(spec, text: str, **kw) -> set[str]:
         ("#include \"stdio.h\"", "INCLUDE_ESCAPE"),
         ("#include <safe_array_get_harness.c>", "INCLUDE_ESCAPE"),
         ("#include <test_safe_array_get.c>", "INCLUDE_ESCAPE"),
+        ("#include <zlib.c>", "INCLUDE_ESCAPE"),
+        ("#include <../include/evil.h>", "INCLUDE_ESCAPE"),
+        ("#include </etc/evil.h>", "INCLUDE_ESCAPE"),
+        ("#include <C:/evil.h>", "INCLUDE_ESCAPE"),
+        ("#include <sys\\evil.h>", "INCLUDE_ESCAPE"),
+        ("#include <./>", "INCLUDE_ESCAPE"),
         ("#include HDR", "INCLUDE_ESCAPE"),
         ("#include_next <stdio.h>", "INCLUDE_ESCAPE"),
         ("#embed \"data.bin\"", "INCLUDE_ESCAPE"),
@@ -382,6 +390,11 @@ def test_preprocessed_scan_on_synthetic_output():
     got = {(v.rule, v.line) for v in vs}
     assert got == {("PRAGMA", 3), ("TERMINATION", 10)}, vs
     assert all("after macro expansion" in v.message for v in vs)
+
+
+def test_a_pragma_operator_left_after_expansion_is_refused():
+    found = preprocessed_violations("src/x.c", '# 7 "src/x.c"\n_Pragma("once") int x;\n')
+    assert [(v.rule, v.line) for v in found] == [("PRAGMA", 7)]
 
 
 def test_check_object_symbols_unit(spec):

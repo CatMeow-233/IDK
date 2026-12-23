@@ -7,8 +7,6 @@ from typing import get_args
 
 import pytest
 
-from leanc.backends.cbmc.coverage import assertion_goals_as_results
-from leanc.backends.cbmc.output import interpret_output
 from leanc.backends.counterexample import (
     call_stack_at_failure,
     clean_name,
@@ -37,10 +35,6 @@ HARNESS = "harness/h.c"
 def results(name: str) -> list[dict]:
     data = json.loads((JSON_DIR / name).read_text())
     return next(m["result"] for m in data if "result" in m)
-
-
-def vacuity_results(name: str) -> list[dict]:
-    return assertion_goals_as_results(interpret_output((JSON_DIR / name).read_text()))
 
 
 def prop(name: str, property_id: str) -> dict:
@@ -184,7 +178,7 @@ def test_unwinding_and_probe_classification():
     assert is_unwinding_property({"property": "x", "description": "unwinding assertion loop 3"})
     assert not is_unwinding_property({"property": "main.assertion.1", "description": "assertion x"})
     assert not is_unwinding_property(None)
-    vac = vacuity_results("arr_get_contradictory.vacuity.json")
+    vac = results("arr_get_contradictory.vacuity.json")
     probes = [r for r in vac if is_reach_probe(r)]
     assert [(p["description"], p["status"]) for p in probes] == [("leanc_reach:after_call", "SUCCESS")]
 
@@ -213,7 +207,7 @@ def test_property_class(pid, desc, expected):
 
 
 def test_vacuity_failure_report():
-    (r,) = [x for x in vacuity_results("arr_get_contradictory.vacuity.json") if is_reach_probe(x)]
+    (r,) = [x for x in results("arr_get_contradictory.vacuity.json") if is_reach_probe(x)]
     f = vacuity_failure("after_call", result=r, raw_ref="raw/cbmc-vacuity.json")
     assert f.kind == "vacuity" and f.id == "cbmc:vacuity:after_call" and f.property_id == r["property"]
     assert f.location.file == HARNESS

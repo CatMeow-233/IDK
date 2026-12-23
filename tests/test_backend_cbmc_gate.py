@@ -5,8 +5,8 @@ import json
 import re
 
 from cbmc_replay_support import (
-    CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, RECORD_LAYOUT_RUNS,
-    RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, checking_runs,
+    CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DECLARATION_TABLE_RUNS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, PROPERTY_LIST_RUNS,
+    RECORD_LAYOUT_RUNS, RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, checking_runs,
 )
 from cbmc_support import _fake_tools, make_cbmc_project
 
@@ -52,7 +52,10 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         json.loads(raw.read_text())
     preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang"]
     before_layouts = [*preprocessing, "cbmc", *["cbmc"] * DECLARATION_TABLE_RUNS]
-    after_layouts = ["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS) + ["gcc"] * IMPLICIT_INT_RUNS + ["cbmc", *CONSTANT_TOOLS]
+    after_layouts = [
+        *["cbmc"] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS), *["gcc"] * IMPLICIT_INT_RUNS,
+        *["cbmc"] * (PROPERTY_LIST_RUNS + 1), *CONSTANT_TOOLS,
+    ]
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
     preprocess_runs = [True, False, *[True] * (DIVERGENCE_PREPROCESS_RUNS - 1)]
     assert ["--preprocess" in i.argv for i in res.invocations] == preprocess_runs + [False] * (
@@ -64,7 +67,7 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         + [True] * DECLARATION_TABLE_RUNS
         + layout_tables
         + [True] * (SYMBOL_TABLE_RUNS - DECLARATION_TABLE_RUNS)
-        + [False] * (IMPLICIT_INT_RUNS + 1 + len(CONSTANT_TOOLS))
+        + [False] * (IMPLICIT_INT_RUNS + PROPERTY_LIST_RUNS + 1 + len(CONSTANT_TOOLS))
     )
     assert d["constants"] == {"src/impl.c": {"certified": 0, "not_compared": []}, "harness/h.c": {"certified": 1, "not_compared": []}}
     layouts = res.details["record_layouts"]["src/impl.c"]
@@ -316,8 +319,8 @@ def test_coverage_details(tmp_path, needs_cbmc):
     assert "--cover" in res.details["argv"]["coverage"]
     assert (ctx.raw_dir / "cbmc-coverage.json").is_file()
     assert len(res.invocations) == (
-        3 + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + CLANG_PREPROCESS_RUNS + IMPLICIT_INT_RUNS + RECORD_LAYOUT_RUNS
-        + len(CONSTANT_TOOLS)
+        3 + PROPERTY_LIST_RUNS + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + CLANG_PREPROCESS_RUNS + IMPLICIT_INT_RUNS
+        + RECORD_LAYOUT_RUNS + len(CONSTANT_TOOLS)
     )
 
 

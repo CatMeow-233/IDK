@@ -82,8 +82,8 @@ STATUS_MEANING: dict[Status, str] = {
         "formally verified against a trusted spec; any gate output shown is informational only."
     ),
     Status.REPAIR_EXHAUSTED: (
-        "The repair workflow ended (round limit reached, proposals rejected by policy, no improvement, or a "
-        "cycle) without reaching a successful verification. The workspace was not updated with a verified "
+        "The repair workflow ended (round limit reached, proposals rejected by policy, no improvement, a cycle, "
+        "or an approval that no longer holds) without reaching a successful verification. The workspace was not updated with a verified "
         "candidate; the remaining failures are those of the last accepted verification."
     ),
 }

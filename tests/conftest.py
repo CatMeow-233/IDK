@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import stat
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -18,15 +19,35 @@ AVX2_CPU_FLAG = " avx2"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 SILENT_GCC = "#!/bin/sh\nexit 0\n"
+FRAMA_C_FIXTURE = "needs_framac"
+PROVIDER_VARIABLES = ("LEANC_API_KEY", "OPENAI_API_KEY", "LEANC_BASE_URL", "LEANC_MODEL")
+
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        if FRAMA_C_FIXTURE in item.fixturenames:
+            item.add_marker(pytest.mark.alone)
+
+
+def _start_in_a_new_home(patch: pytest.MonkeyPatch, homes: Path) -> Path:
+    home = tempfile.mkdtemp(dir=homes)
+    patch.setenv("LEANC_HOME", home)
+    for var in PROVIDER_VARIABLES:
+        patch.delenv(var, raising=False)
+    return Path(home)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _leanc_homes(tmp_path_factory):
+    homes = tmp_path_factory.mktemp("leanc_homes")
+    with pytest.MonkeyPatch.context() as patch:
+        _start_in_a_new_home(patch, homes)
+        yield homes
 
 
 @pytest.fixture(autouse=True)
-def _isolated_leanc_home(tmp_path_factory, monkeypatch):
-    home = tmp_path_factory.mktemp("leanc_home")
-    monkeypatch.setenv("LEANC_HOME", str(home))
-    for var in ("LEANC_API_KEY", "OPENAI_API_KEY", "LEANC_BASE_URL", "LEANC_MODEL"):
-        monkeypatch.delenv(var, raising=False)
-    yield home
+def _isolated_leanc_home(_leanc_homes, monkeypatch):
+    return _start_in_a_new_home(monkeypatch, _leanc_homes)
 
 
 def _skip_unless(cond: bool, why: str):

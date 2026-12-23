@@ -3,10 +3,10 @@ from __future__ import annotations
 import subprocess
 
 import pytest
-from record_layout_support import HARNESS, layout_project, tally_source
+from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.assumptions import INPUT_BOUND_LABEL, harness_assumptions_statement
+from leanc.backends.cbmc.assumptions import EDITABLE_ASSUMPTIONS, INPUT_BOUND_LABEL, harness_assumptions_statement
 from leanc.backends.cbmc.static_state import static_state_statement
 from leanc.foundation.status import Outcome
 from leanc.specs.model import InputBound
@@ -17,6 +17,18 @@ BOUND_LINE = "    LEANC_ASSUME(count <= 4);\n"
 HARNESS_FILE = "harness/w_harness.c"
 OLD_STYLE_HELPER = "static void old_style(value) int value;\n{\n    LEANC_ASSUME(value > 0);\n}\n"
 MAIN = "int main(void)\n"
+GUARD_BOTH_TOOLS_READ = "void __VERIFIER_assume(int);\n#define W_GUARD(c) __VERIFIER_assume(c)\n"
+GUARD_CBMC_READS = "#ifdef __CPROVER__\n#define W_GUARD(c) __CPROVER_assume(c)\n#else\n#define W_GUARD(c) ((void)0)\n#endif\n"
+GUARDED_HELPER = "static inline void w_small(size_t count) { W_GUARD(count < 9); }\nunsigned w_tally"
+WRONG_BEHIND_A_GUARD = "    W_GUARD(count != 3);\n    unsigned total = count == 3 ? 7 : 0;\n    w_small(count);\n"
+ASSUME_ALIASES = (
+    '__asm__("__VERIFIER_assume")',
+    'asm("__VERIFIER" "_assume")',
+    '__asm__("\\137_VERIFIER\\x5f" "assume")',
+    '__asm__("__VERIFIER_"\n\n\n\n\n\n\n\n\n\n\n"assume")',
+    '__asm__("\\0137_V\\185RIFIER\\_assum\\x165")',
+    '__attribute__((alias("__VERIFIER_assume"))), __VERIFIER_assume(int)',
+)
 STATIC_STATE_START = "the editable sources define non-const objects with static storage duration"
 CONSTANT_OBJECTS = (
     "typedef const unsigned w_weight;\nstatic const unsigned w_scale = 1;\nstatic const unsigned w_table[2][2] = {{0, 0}, {0, 0}};\n"
@@ -39,8 +51,10 @@ SANITIZED_BUILD = ("-g", "-fsanitize=address,undefined,leak", "-fno-sanitize-rec
 MISALIGNED_REPORT = "load of misaligned address"
 
 
-def _project(tmp_path, harness: str = HARNESS, source: str = tally_source("")) -> BackendContext:
-    return layout_project(tmp_path, source=source, harness=harness)
+def _project(
+    tmp_path, harness: str = HARNESS, source: str = tally_source(""), header: str = PLAIN_HEADER
+) -> BackendContext:
+    return layout_project(tmp_path, source=source, harness=harness, header=header)
 
 
 def _statements(result, start: str) -> list[str]:
@@ -80,6 +94,30 @@ def test_an_assumption_that_cannot_be_classified_is_not_reported_as_an_empty_lis
     assert result.details["harness_assumptions"]["unclassified"]
 
 
+@pytest.mark.parametrize(
+    "guard, outcome, helper_line", [(GUARD_BOTH_TOOLS_READ, Outcome.PASS, 6), (GUARD_CBMC_READS, Outcome.INCONCLUSIVE, 9)]
+)
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_an_assumption_that_a_header_macro_puts_into_the_editable_code_is_listed(tmp_path, guard, outcome, helper_line):
+    source = tally_source("").replace(TOTAL_LINE, WRONG_BEHIND_A_GUARD)
+    result = run_cbmc(_project(tmp_path, source=source, header=PLAIN_HEADER.replace("unsigned w_tally", guard + GUARDED_HELPER)))
+    assert result.outcome is outcome, result.summary
+    listed = [f"include/w.h:{helper_line}: count < 9", "src/w.c:6: count != 3"]
+    assert result.details["editable_assumptions"] == {"assumptions": listed, "unclassified": []}
+    assert _statements(result, "assumptions in the preprocessed editable sources") == [f"{EDITABLE_ASSUMPTIONS}: {'; '.join(listed)}"]
+
+
+@pytest.mark.parametrize("alias", ASSUME_ALIASES)
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_an_assumption_behind_another_function_name_is_not_reported_as_an_empty_list(tmp_path, alias):
+    harness = HARNESS.replace(MAIN, f"extern void bounded_by(int) {alias};\n" + MAIN).replace("LEANC_ASSUME", "bounded_by")
+    result = run_cbmc(_project(tmp_path, harness))
+    assert result.outcome is Outcome.PASS, result.summary
+    (statement,) = _statements(result, "harness assumptions of")
+    assert f"harness assumptions of {HARNESS_FILE}: not listed" in statement
+    assert f"{HARNESS_FILE}:5: the string __VERIFIER_assume gives a function that name (asm label or alias attribute)" in statement
+
+
 @pytest.mark.usefixtures("needs_layout_tools")
 def test_writable_static_objects_of_the_editable_file_are_named(tmp_path):
     result = run_cbmc(_project(tmp_path, source=tally_source(STATE_OBJECTS).replace(TOTAL_LINE, STATE_USED)))
@@ -89,6 +127,16 @@ def test_writable_static_objects_of_the_editable_file_are_named(tmp_path):
     (statement,) = _statements(result, STATIC_STATE_START)
     assert statement == static_state_statement(objects)
     assert "covers only the call sequences the harness makes, starting from the initial values" in statement
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_an_object_that_its_definition_calls_extern_is_named_at_its_declaration(tmp_path):
+    header = PLAIN_HEADER.replace("unsigned w_tally", "extern int w_counter, h_counter;\nunsigned w_tally")
+    harness = HARNESS.replace(MAIN, "extern int h_counter = 0;\n" + MAIN)
+    source = tally_source("extern int w_counter = 0;\n").replace(TOTAL_LINE, "    unsigned total = 0u * (unsigned)w_counter++;\n")
+    result = run_cbmc(_project(tmp_path, harness, source, header))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["static_state"] == ["w_counter (include/w.h:4)"]
 
 
 @pytest.mark.usefixtures("needs_layout_tools")

@@ -5,14 +5,19 @@ import re
 from pathlib import Path
 
 from leanc.backends.wp.goals import SMOKE_PREFIX, goal_property
-from leanc.foundation.models import Diagnostic, FailureReport, Location
+from leanc.foundation.models import Diagnostic, FailureReport, Location, Severity
 from leanc.rules.acsl import TargetContract
 
 TOOL = "frama-c-wp"
 MAX_QUOTED_SOURCE_CHARS = 160
+MISSING_CLAUSE_RULE = "missing-clause"
 ELLIPSIS = "..."
 DIAGNOSTIC_RULE_BY_FAILURE_KIND = {"unproved": "unproved", "vacuity": "smoke-test", "counterexample": "invalid"}
 
+_LOCATED_ERROR_RE = re.compile(
+    r"^\[(?:kernel:)?(?P<rule>[\w:.-]+)\] (?P<file>.+?):(?P<line>\d+): (?:Failure: |User Error: |(?=syntax error))(?P<text>.+)$"
+)
+_MISSING_CLAUSE_RE = re.compile(r"^\[wp\] (?P<file>.+?):(?P<line>\d+): Warning: (?P<text>Missing .+)$")
 _ACSL_OPENING_RE = re.compile(r"^(?:/\*@|//@|@)\s*")
 _COMMENT_CLOSING_RE = re.compile(r"\s*\*/$")
 
@@ -21,6 +26,10 @@ SMOKE_TEST_EXPLANATION = (
     "so every property proved there holds vacuously. An inconsistent requires / assumes is a defect of the "
     "approved contract (fixing it needs a re-approved spec); dead code or an inconsistent loop invariant is "
     "a defect of the editable code or its annotations."
+)
+UNREACHABLE_CODE_EXPLANATION = (
+    "No path through the control flow of its function leads to this statement, whatever the inputs are (Frama-C/WP "
+    "finds this without a prover), so nothing about the statement was checked. Remove it, or the jump that cuts it off."
 )
 
 
@@ -110,10 +119,14 @@ def _smoke_test_description(prop: str, behavior: str | None, function: str, show
     return f"smoke test {prop} of {function}() failed{shown}"
 
 
+def _shown_source(lines: SourceLines, file: str | None, line: int | None) -> str:
+    text = lines.quote(file, line)
+    return f": `{text}`" if text else ""
+
+
 def smoke_test_failure(entry: dict, lines: SourceLines, target: str, report_ref: str | None) -> FailureReport:
     function = entry.get("function") or target
-    text = lines.quote(entry["file"], entry["line"])
-    shown = f": `{text}`" if text else ""
+    shown = _shown_source(lines, entry["file"], entry["line"])
     return FailureReport(
         id=f"wp:smoke:{entry['goal']}",
         kind="vacuity",
@@ -124,6 +137,24 @@ def smoke_test_failure(entry: dict, lines: SourceLines, target: str, report_ref:
         explanation=SMOKE_TEST_EXPLANATION,
         raw_ref=report_ref,
     )
+
+
+def unreachable_code_failures(
+    places: list[tuple[str, int]], lines: SourceLines, console_ref: str
+) -> list[FailureReport]:
+    return [
+        FailureReport(
+            id=f"wp:unreachable:{number}:{file}:{line}",
+            kind="vacuity",
+            tool=TOOL,
+            property_id="unreachable-code",
+            description=f"dead code: the control flow never reaches this statement{_shown_source(lines, file, line)}",
+            location=Location(file=file, line=line),
+            explanation=UNREACHABLE_CODE_EXPLANATION,
+            raw_ref=console_ref,
+        )
+        for number, (file, line) in enumerate(places, 1)
+    ]
 
 
 def contract_not_applied_failure(
@@ -151,3 +182,26 @@ def failure_diagnostic(failure: FailureReport) -> Diagnostic:
         message=f"{failure.description} [{failure.property_id}]",
         location=failure.location,
     )
+
+
+def _console_diagnostics(messages: list[str], pattern: re.Pattern[str], severity: Severity) -> list[Diagnostic]:
+    located = [pattern.match(message) for message in dict.fromkeys(messages)]
+    return [
+        Diagnostic(
+            tool=TOOL,
+            rule_id=found.groupdict().get("rule", MISSING_CLAUSE_RULE),
+            severity=severity,
+            message=found["text"],
+            location=Location(file=found["file"], line=int(found["line"])),
+        )
+        for found in located
+        if found
+    ]
+
+
+def located_error_diagnostics(messages: list[str]) -> list[Diagnostic]:
+    return _console_diagnostics(messages, _LOCATED_ERROR_RE, "error")
+
+
+def missing_clause_diagnostics(messages: list[str]) -> list[Diagnostic]:
+    return _console_diagnostics(messages, _MISSING_CLAUSE_RE, "warning")

@@ -31,4 +31,4 @@ Harness 強度的抽查（mutation）：把 `ring_push` 的 `tail >= capacity` �
 把 `ring_init` 的 `capacity > RING_MAX_CAPACITY` 改成 `>=` 時，harness 不會發現（它只涵蓋容量 0..3 與大於上限的值），
 由可信任測試 `init_errors` 發現。`leanc spec strength` 可以找出這類改動。
 
-CBMC 成本（CBMC 5.95.1，本機）：主驗證約 4–5 s，vacuity 約 0.6 s。
+CBMC 成本（CBMC 5.95.1，本機）：主驗證約 4–6 s，vacuity 約 0.7 s。

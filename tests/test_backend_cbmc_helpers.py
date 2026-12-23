@@ -81,8 +81,7 @@ def test_build_argv_vacuity_and_coverage_modes(tmp_path):
     vac = build_cbmc_argv(ctx, mode="vacuity", inputs=UNITS)
     assert VACUITY_DEFINE not in vac and VACUITY_DEFINE in preprocess_argv(ctx, "harness/h.c", vacuity=True)
     assert not [a for a in vac if a.endswith("-check")]
-    assert vac[vac.index("--cover") + 1] == "assertion" and vac[-1] == "--json-ui"
-    assert "--unwinding-assertions" not in vac and "--no-self-loops-to-assumptions" in vac
+    assert "--unwinding-assertions" in vac and vac[-1] == "--json-ui"
     assert "--unwindset" not in vac and "--malloc-may-fail" not in vac and "--object-bits" not in vac
     cov = build_cbmc_argv(ctx, mode="coverage", inputs=UNITS)
     assert cov[cov.index("--cover") + 1] == "location"

@@ -17,7 +17,10 @@ from leanc.toolchain.context import new_run_id
 RECORD_FILE = "strength.json"
 NOT_RUN = "not run"
 UNAPPROVED = "the spec is not approved; --check-unapproved measures it anyway"
-NOT_CHANGED = "compiled functions left as they are (from a macro or a header, or not recognised in the source text)"
+NOT_JUDGED = (
+    "compiled functions of which no changed version was judged (from a macro or a header, not recognised in the source text, every "
+    "change dropped or refused, or none reached before the run stopped)"
+)
 LISTED = {
     Verdict.SURVIVED: "survivors, passed by every judging gate",
     Verdict.FORMAL_GATE_PASSED: "passed by a formal gate, not by every judging gate",
@@ -44,8 +47,8 @@ def strength_lines(record: dict[str, Any]) -> list[str]:
         lines.append("the spec is NOT approved: its tests, harness and contract are measured as they are now")
     if record["gates_not_asked"]:
         lines.append(f"gates of the spec that were not asked: {', '.join(record['gates_not_asked'])}")
-    if record["functions_not_changed"]:
-        lines.append(f"{NOT_CHANGED}: {', '.join(record['functions_not_changed'])}")
+    if record["functions_not_judged"]:
+        lines.append(f"{NOT_JUDGED}: {', '.join(record['functions_not_judged'])}")
     for gate in gates:
         counts = Counter(mutant["outcomes"].get(gate, NOT_RUN) for mutant in judged)
         lines.append(f"  {gate:<10} " + ", ".join(f"{outcome} {count}" for outcome, count in sorted(counts.items())))

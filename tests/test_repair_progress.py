@@ -162,8 +162,9 @@ def _reverted(before: VerificationResult, after: VerificationResult) -> str:
 
 
 def test_the_reverted_note_names_the_gates_whose_failures_were_not_rechecked():
-    before = _with_counterexamples(wp_stage(Outcome.INCONCLUSIVE))
-    note = _reverted(before, _with_counterexamples(wp_stage(Outcome.ERROR, [])))
+    without_a_failure = _proof_stage("lean", Outcome.INCONCLUSIVE), _proof_stage("lean", Outcome.ERROR)
+    before = _with_counterexamples(wp_stage(Outcome.INCONCLUSIVE), without_a_failure[0])
+    note = _reverted(before, _with_counterexamples(wp_stage(Outcome.ERROR, []), without_a_failure[1]))
     assert note.endswith("(not re-checked: wp: INCONCLUSIVE -> ERROR)") and "fixed" not in note
 
 

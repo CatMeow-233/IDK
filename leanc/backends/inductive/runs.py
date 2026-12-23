@@ -6,7 +6,13 @@ from pathlib import Path
 
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, tool_problem
-from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output, only_message_value, program_version
+from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output, program_version
+from leanc.backends.cbmc.property_selection import (
+    SHOW_PROPERTIES_FLAG,
+    property_list,
+    selection_args,
+    unanswered_properties,
+)
 from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
@@ -23,9 +29,6 @@ UNWINDING_ASSERTIONS_FLAG = "--unwinding-assertions"
 NO_SELF_LOOPS_FLAG = "--no-self-loops-to-assumptions"
 OBJECT_BITS_FLAG = "--object-bits"
 JSON_UI_FLAG = "--json-ui"
-SHOW_PROPERTIES_FLAG = "--show-properties"
-PROPERTY_FLAG = "--property"
-PROPERTIES_KEY = "properties"
 PROPERTY_LIST_LABEL = "vacuity properties"
 ASSIGNS_UNWIND_MARGIN = 2
 RUN_LABEL_FORMAT = "{mode} cbmc"
@@ -78,7 +81,7 @@ def cbmc_argv(
         UNWINDING_ASSERTIONS_FLAG,
         *([NO_SELF_LOOPS_FLAG] if mode is BuildMode.VERIFY else []),
         *([OBJECT_BITS_FLAG, str(object_bits)] if object_bits else []),
-        *(part for name in selected for part in (PROPERTY_FLAG, name)),
+        *selection_args(selected),
         JSON_UI_FLAG,
     ]
 
@@ -89,12 +92,8 @@ def listed_properties(steps: ToolSteps, program: Path, unwind: int) -> list[dict
     problem = steps.exit_problem(run)
     if problem is not None:
         return problem
-    listed = only_message_value(run.proc.stdout, PROPERTIES_KEY, list, "the property list")
-    if isinstance(listed, str):
-        return tool_error(f"inductive step '{PROPERTY_LIST_LABEL}': {listed}")
-    if not all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in listed):
-        return tool_error(f"inductive step '{PROPERTY_LIST_LABEL}': a listed property has no name")
-    return listed
+    listed = property_list(run.proc.stdout)
+    return tool_error(f"inductive step '{PROPERTY_LIST_LABEL}': {listed}") if isinstance(listed, str) else listed
 
 
 def run_label(mode: BuildMode) -> str:
@@ -135,7 +134,7 @@ def _exit_problem(run: CbmcRun, results: list[dict]) -> BuildProblem | None:
 
 
 def _unanswered_problem(run: CbmcRun, results: list[dict], selected: Sequence[str]) -> BuildProblem | None:
-    unanswered = sorted(set(selected) - {str(result.get("property")) for result in results})
+    unanswered = unanswered_properties(results, selected)
     if not unanswered:
         return None
     return tool_error(f"CBMC ({run.mode} run) gave no result for selected properties", unanswered)

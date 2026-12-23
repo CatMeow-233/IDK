@@ -66,7 +66,8 @@ def test_a_wp_proof_with_another_frama_c_release_says_so(tmp_path, version, name
     ctx = layout_project(tmp_path, source=tally_source(""))
     ctx.spec.wp = WPConfig()
     flags = classify_wp_compile_flags([], UNQUERIED_BUILD_TARGET)
-    details = {"frama_c_version": version, "prover_versions": {}}
+    listing = {"problem": None, "project": [], "frama_c_headers": [], "imported_modules": [], "inline_assembly": []}
+    details = {"frama_c_version": version, "prover_versions": {}, "assumed_properties": listing, "other_warnings": []}
     statements = wp_assumptions(ctx, details, flags, Outcome.PASS, Outcome.PASS)
     assert (unmeasured_framac_release(version) in statements) is named
 

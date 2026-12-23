@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import posixpath
 import tempfile
 import time
 from collections import Counter
@@ -17,7 +18,6 @@ from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.foundation.text import safe_name
 from leanc.foundation.workspace import Workspace
-from leanc.lang.c_lexer import escape_invisible_characters
 from leanc.pipeline.controller import MANDATORY_GATE_AFTER_COMPILE, verify
 from leanc.rules.mutants import Mutant, source_mutants
 from leanc.rules.stack_checks import STACK_FRAME_CHECK_FLAGS, stack_usage_path
@@ -87,6 +87,11 @@ def _mixed_order_key(mutant: Mutant) -> str:
     return sha256_bytes(f"{mutant.file}:{mutant.start}:{mutant.end}:{mutant.replacement}".encode("utf-8"))
 
 
+def _file_and_name(function: str) -> tuple[str, str]:
+    location, _, name = function.rpartition(":")
+    return posixpath.normpath(location.rpartition(":")[0]), name
+
+
 @dataclass(frozen=True)
 class StrengthRun:
     spec_path: Path
@@ -108,32 +113,29 @@ class StrengthRun:
         generated = [mutant for rel, text in sources.items() for mutant in source_mutants(rel, text)]
         if not generated:
             raise LeanCError(NOTHING_TO_CHANGE)
-        changeable = {(mutant.file, mutant.function) for mutant in generated}
         judged: list[dict[str, Any]] = []
         dropped: Counter[str] = Counter(unchanged_object=0, not_built=0)
         stop: Stop | None = None
         with tempfile.TemporaryDirectory(dir=self.run_dir) as work:
             ctx = make_context(self.spec, self.root, Path(work), self.options)
-            originals = {rel: self._object_digest(ctx, sources, rel) for rel in sources}
-            not_changed = {
-                function for rel in sources for function in self._compiled_functions(ctx, rel)
-                if (rel, function.rpartition(":")[2]) not in changeable
-            }
+            original = self._object_digest(ctx, sources)
+            compiled = {function for rel in sources for function in self._compiled_functions(ctx, rel)}
             for mutant in sorted(generated, key=_mixed_order_key):
                 stop = self._stop(len(judged), deadline)
                 if stop is not None:
                     break
                 changed = {**sources, mutant.file: mutant.text}
-                digest = self._object_digest(ctx, changed, mutant.file)
+                digest = self._object_digest(ctx, changed)
                 if digest is None:
                     dropped["not_built"] += 1
-                elif digest == originals[mutant.file]:
+                elif digest == original:
                     dropped["unchanged_object"] += 1
                 else:
                     judged.append(self._judge(mutant, changed, baseline))
+        reached = {(record["file"], record["function"]) for record in judged if record["verdict"] != Verdict.REFUSED.value}
         return {
             **self._heading(baseline),
-            "functions_not_changed": sorted(not_changed),
+            "functions_not_judged": sorted(function for function in compiled if _file_and_name(function) not in reached),
             "generated": len(generated),
             **dropped,
             "not_started": len(generated) - dropped.total() - len(judged),
@@ -153,12 +155,12 @@ class StrengthRun:
                 candidate=sources, spec=self.spec,
             )
 
-    def _object_digest(self, ctx: BackendContext, sources: dict[str, str], rel: str) -> str | None:
-        for path, text in sources.items():
-            (ctx.snapshot_dir / path).write_text(text, encoding="utf-8")
+    def _object_digest(self, ctx: BackendContext, sources: dict[str, str]) -> str | None:
+        for rel, text in sources.items():
+            (ctx.snapshot_dir / rel).write_text(text, encoding="utf-8")
         stamp_snapshot(self.spec, ctx.snapshot_dir)
-        obj = self._compiled(ctx, rel, CANONICAL_OBJECT_FLAGS)
-        return sha256_bytes(obj.read_bytes()) if obj else None
+        objects = [self._compiled(ctx, rel, CANONICAL_OBJECT_FLAGS) for rel in sources]
+        return sha256_bytes(b"".join(obj.read_bytes() for obj in objects if obj)) if all(objects) else None
 
     def _compiled_functions(self, ctx: BackendContext, rel: str) -> list[str]:
         obj = self._compiled(ctx, rel, FUNCTION_LISTING_FLAGS)
@@ -166,7 +168,7 @@ class StrengthRun:
             raise LeanCError(f"{UNLISTED_FUNCTIONS} {rel}")
         listing = stack_usage_path(obj)
         rows = listing.read_text(encoding="utf-8", errors="replace").splitlines() if listing.is_file() else []
-        return [escape_invisible_characters(row.partition("\t")[0]) for row in rows]
+        return [row.partition("\t")[0] for row in rows]
 
     def _compiled(self, ctx: BackendContext, rel: str, flags: tuple[str, ...]) -> Path | None:
         output = ctx.build_dir / f"{safe_name(rel)}.o"

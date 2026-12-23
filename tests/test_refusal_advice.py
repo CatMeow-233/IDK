@@ -88,6 +88,12 @@ def test_a_ctype_refusal_names_the_macros_and_the_line_of_the_first():
     assert {name for names in CTYPE_TABLE_FUNCTIONS.values() for name in names} <= ISO_C_LIBRARY_NAMES
 
 
+def test_a_definition_of_the_ctype_table_function_is_refused_as_a_definition():
+    spec = load_spec(EXAMPLES / "safe_array_get" / "spec.yaml")
+    (found,) = check_object_symbols(spec, SOURCE, [(CTYPE_TABLE, "T")], interface=UNDECLARED, defined_elsewhere=set())
+    assert found.rule == "SYMBOL_OVERRIDE" and "range test" not in found.message
+
+
 def test_a_ctype_refusal_keeps_its_identity_when_the_calls_move():
     def key(text: str) -> str:
         found = _refusal(CTYPE_TABLE, UNDECLARED, text)
