@@ -3,10 +3,11 @@ from __future__ import annotations
 import re
 
 from leanc.rules.c_text import group_spans, without_groups
-from leanc.rules.clang_tree import RefusedCode, has_source, nodes, shortened, source_offset, spelled_type
+from leanc.rules.clang_tree import RefusedCode, has_source, nodes, shortened, source_offset
 
 __all__ = ["CODE_IN_A_SIZE", "refuse_code_in_array_sizes"]
 
+SIZE_START = "["
 CODE_IN_A_SIZE = (
     "the size of a variable-length array in the type `{type}` holds a cast, a call, an assignment or a compound literal, which clang's "
     "syntax tree does not show there; compute the size in a variable first"
@@ -27,6 +28,7 @@ def _holds_code(spelled: str) -> bool:
 
 def refuse_code_in_array_sizes(root: dict) -> None:
     for node in nodes(root):
-        for spelled in (spelled_type(node.get("type")), spelled_type(node.get("argType"))):
-            if _holds_code(spelled):
+        for described in (node.get("type") or {}, node.get("argType") or {}):
+            spelled = described.get("desugaredQualType") or described.get("qualType") or ""
+            if SIZE_START in spelled and _holds_code(spelled):
                 raise RefusedCode(CODE_IN_A_SIZE.format(type=shortened(spelled)), source_offset(node) if has_source(node) else None)
