@@ -209,7 +209,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
-`--unwinding-assertions` 在 verify 與 vacuity 執行中永遠開啟（`coverage: true` 的額外執行不帶，該執行不影響判決），後面緊接 `--no-self-loops-to-assumptions`：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
+`--unwinding-assertions` 在 verify 執行中永遠開啟，verify 與 vacuity 執行都帶 `--no-self-loops-to-assumptions`（vacuity 執行是 `--cover assertion`，CBMC 不允許它與 `--unwinding-assertions` 並用；`coverage: true` 的額外執行兩者都不帶，且不影響判決）：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
 規格中沒有「任意額外 CBMC 參數」欄位，避免以旗標削弱驗證。
 
 ## Harness 撰寫規範

@@ -37,5 +37,5 @@ leanc verify examples/loop_unwind/spec_full_unwind.yaml  # => VERIFIED_BOUNDED (
 AI 修復代理不能也不會修改規格。注意 `max_len` 探針在 `unwind: 5` 下是不可達的 ——
 這正是「界限不足時驗證什麼都不代表」的直接證據。
 
-CBMC 成本（本機 CBMC 5.95.1）：`spec.yaml` 約 0.2 s；`spec_full_unwind.yaml` 主驗證約 5–8 s、vacuity 約 5 s
+CBMC 成本（本機 CBMC 5.95.1）：`spec.yaml` 約 0.2 s；`spec_full_unwind.yaml` 主驗證約 5–8 s、vacuity 約 0.2 s
 （16 個 64 位元加法鏈的等價性證明）。

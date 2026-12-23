@@ -45,9 +45,10 @@ def test_bounded_vacuity_argv_is_byte_identical(ctx):
         *UNITS,
         "--c11",
         "--unsigned-char",
+        "--cover",
+        "assertion",
         "--unwind",
         "5",
-        "--unwinding-assertions",
         "--no-self-loops-to-assumptions",
         "--json-ui",
     ]
