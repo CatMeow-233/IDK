@@ -28,13 +28,14 @@ CAPTURED_OUTPUT_CHARS = 2000
 STATUS_EXIT_CODES = frozenset(EXIT_CODES.values())
 SECRET_ENV_VARS = ("LEANC_API_KEY", "OPENAI_API_KEY")
 EXPERIMENT_REVIEWER = "experiment-reviewer"
+CHILD_INTERPRETER_FLAGS = ("-P", "-s")
 EXAMPLE_FAILURES = (OSError, RuntimeError, subprocess.SubprocessError, yaml.YAMLError)
 
 
 def leanc(args: list[str], env: dict[str, str], cwd: Path, timeout: float = LEANC_TIMEOUT_S) -> tuple[int, dict, float]:
     t0 = time.monotonic()
     cp = subprocess.run(
-        [sys.executable, "-m", "leanc", *args, "--json"],
+        [sys.executable, *CHILD_INTERPRETER_FLAGS, "-m", "leanc", *args, "--json"],
         cwd=cwd,
         env=env,
         capture_output=True,
