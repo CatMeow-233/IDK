@@ -26,7 +26,6 @@ ASSUME_ALIASES = (
     'asm("__VERIFIER" "_assume")',
     '__asm__("\\137_VERIFIER\\x5f" "assume")',
     '__asm__("__VERIFIER_"\n\n\n\n\n\n\n\n\n\n\n"assume")',
-    '__asm__("\\0137_V\\185RIFIER\\_assum\\x165")',
     '__attribute__((alias("__VERIFIER_assume"))), __VERIFIER_assume(int)',
 )
 STATIC_STATE_START = "the editable sources define non-const objects with static storage duration"
@@ -119,6 +118,15 @@ def test_an_assumption_behind_another_function_name_is_not_reported_as_an_empty_
     (statement,) = _statements(result, "harness assumptions of")
     assert f"harness assumptions of {HARNESS_FILE}: not listed" in statement
     assert f"{HARNESS_FILE}:5: the string __VERIFIER_assume gives a function that name (asm label or alias attribute)" in statement
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_a_function_name_that_only_cbmc_reads_leaves_no_syntax_tree(tmp_path):
+    named = 'extern void bounded_by(int) __asm__("\\0137_V\\185RIFIER\\_assum\\x165");\n'
+    result = run_cbmc(_project(tmp_path, HARNESS.replace(MAIN, named + MAIN).replace("LEANC_ASSUME", "bounded_by")))
+    assert result.outcome is Outcome.ERROR and "no complete syntax tree" in result.summary
+    (statement,) = _statements(result, "harness assumptions of")
+    assert f"harness assumptions of {HARNESS_FILE}: not listed" in statement
 
 
 @pytest.mark.usefixtures("needs_layout_tools")

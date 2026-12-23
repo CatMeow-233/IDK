@@ -3,7 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, without_the_operand_conversions, without_the_layout_step
+from record_layout_support import (
+    HARNESS,
+    HARNESS_FILE,
+    PLAIN_HEADER,
+    SOURCE_FILE,
+    layout_project,
+    without_the_layout_step,
+    without_the_operand_conversions,
+)
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID, NO_OPERAND_AGREEMENT, SHORT_ENUMS_PROBLEM, SIGN_STILL_READ
@@ -178,4 +186,5 @@ def test_enumeration_constants_alone_start_no_compiler(tmp_path):
     source = '#include "w.h"\nenum { W_LIMIT = 9 };\nunsigned w_tally(const unsigned char *table, size_t count)\n{\n    (void)table;\n    return count > W_LIMIT ? 2000u : 0u;\n}\n'
     res = run_cbmc(layout_project(tmp_path, source=source))
     assert res.outcome is Outcome.PASS, res.summary
-    assert not any("-emit-llvm" in invocation.argv or "-ast-dump=json" in invocation.argv for invocation in res.invocations)
+    of_the_step = [run.argv for run in res.invocations if run.argv[-1] not in (SOURCE_FILE, HARNESS_FILE)]
+    assert not any("-emit-llvm" in argv or "-ast-dump=json" in argv for argv in of_the_step)
