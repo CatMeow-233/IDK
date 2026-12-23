@@ -28,6 +28,9 @@ REFUSED = {
     "a pointer": ("int f(int (*test)(), int a)\n{\n    return test(a);\n}\n", "test(a)", 3),
     "a member": ("struct ops { int (*test)(); };\nint f(struct ops *o) { return o->test(2.0f); }\n", "o->test(2.0f)", 2),
     "a named function type": ("typedef int check();\nint f(check *test) { return test(1) + (*test)(); }\n", "test(1)", 2),
+    "a type named by typeof": (f"{OLD_MATCHING}int f(void) {{ __typeof__(above) *p = above; return p(1); }}\n", "p(1)", 6),
+    "a result named by typeof": ("static __typeof__(int) above(x) long x; { return x == -1; }\nint f(void) { return (*above)(-1); }\n", "(*above)(-1)", 2),
+    "a result without a name": ("static struct { int v; } above(x) long x; { __typeof__(above(x)) r = {x == -1}; return r; }\nint f(void) { return (*above)(-1).v; }\n", "(*above)(-1)", 2),
     "a returned pointer": ("int (*get(void))();\nint f(void) { return get()(1); }\n", "get()(1)", 2),
     "a function with a pointer result": ("int (*get())(int);\nint f(void) { return get(1)(2); }\n", "get(1)", 2),
 }
@@ -38,6 +41,8 @@ ACCEPTED = {
     "before a matching prototype": BEFORE + "static int above(int x)\n{\n    return x > 2;\n}\n",
     "no arguments": "int above();\nint (*test)();\nint f(void) { return above() + test() + (*test)(); }\n",
     "a parameter without a list": "int f(int (*test)(int (*)()), int (*other)()) { return test(other); }\n",
+    "a named function type with a list": "typedef int check(int);\nint f(check *test) { return test(1) + (*test)(2); }\n",
+    "a pointer result": "const char *(*pick)(int); struct s { int a; } (*make)(void (*)(int), ...);\nint f(void) { return *pick(1) + make(0, 1).a; }\n",
     "a result without a list": "int (*get(int a))();\nint f(void) { return get(1)(); }\n",
 }
 NARROWED = {

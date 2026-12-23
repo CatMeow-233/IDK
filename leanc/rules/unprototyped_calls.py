@@ -24,17 +24,21 @@ NARROWED_BY_THE_FUNCTION = (
 )
 KEPT_WHEN_NARROWED = {"_Bool": frozenset({"_Bool"}), "float": frozenset({"float", "double"})}
 IMPLICIT_CAST = "ImplicitCastExpr"
-_PARAMETER_LIST_RE = re.compile(rf"[^()]*(?:\(\*\s*)*\)?\((?P<{EMPTY_LIST}>\))?")
+_LIST = rf"\((?P<{EMPTY_LIST}>\))?"
+_LIST_OF_A_POINTER_RE = re.compile(rf"[\w$\s*]*+(?:\(\*\s*)+\){_LIST}")
+_LIST_OF_A_FUNCTION_RE = re.compile(rf"(?!.*(?:typeof|_Atomic|__attribute__|\((?:unnamed|anonymous)))[\w$\s*]*+(?:\(\*\s*)*{_LIST}")
 
 
-def _shows_parameters(function_type: str) -> bool:
-    shown = _PARAMETER_LIST_RE.match(function_type)
+def _shows_parameters(spelled: str, parameter_list: re.Pattern[str] = _LIST_OF_A_FUNCTION_RE) -> bool:
+    shown = parameter_list.match(spelled)
     return shown is not None and shown[EMPTY_LIST] is None
 
 
 def _is_prototyped(callee_type: str, typedefs: dict[str, set[str]]) -> bool:
-    named = typedefs.get(callee_type.removesuffix(POINTER_MARK).strip(), {callee_type})
-    return all(_shows_parameters(spelled) for spelled in named)
+    named = typedefs.get(callee_type.removesuffix(POINTER_MARK).strip())
+    if named is None:
+        return _shows_parameters(callee_type, _LIST_OF_A_POINTER_RE)
+    return all(map(_shows_parameters, named))
 
 
 def _parameters_of_definitions(root: dict) -> dict[str, list[str]]:
