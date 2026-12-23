@@ -44,8 +44,8 @@ AS_WRITTEN = "as written"
 CONVERTED = "converted"
 WITH_SIGNED_ENUMS = "with signed enums"
 NO_OPERAND_AGREEMENT = (
-    "CBMC gives enum operands and the values of bit-fields other types than clang and sets some unions otherwise, and Lean C could "
-    "not show that CBMC computes with those of this unit as the build does"
+    "CBMC gives enum operands and the values of bit-fields other types than clang, and it sets some unions and _Bool bit-fields otherwise; "
+    "Lean C could not show that CBMC computes with those of this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"

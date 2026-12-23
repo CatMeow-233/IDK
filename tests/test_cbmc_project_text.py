@@ -12,7 +12,7 @@ from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.program_inputs import CLANG_NOT_FOUND, ProgramInputs, prepare_inputs, preprocessed_harness
 from leanc.backends.cbmc.text_agreement import (
-    INCOMPLETE_TYPE, PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, clang_text, project_text_agreement, snapshot_file,
+    EXTERNAL_INLINE, INCOMPLETE_TYPE, PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, clang_text, project_text_agreement, snapshot_file,
 )
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
@@ -173,13 +173,15 @@ HARMLESS_BRANCHES = {
     ),
 }
 
+NO_HINT = "__warn_unused_result__"
 OPTIMISER_HINTS = {
-    "cold": "cold",
-    "hot": "__hot__",
-    "leaf": "__leaf__",
-    "allocated size": "__alloc_size__(1)",
-    "never null": "returns_nonnull",
-    "freeing function": "malloc, __malloc__(w_put, 1)",
+    "cold": ("cold", NO_HINT),
+    "hot": ("__hot__", NO_HINT),
+    "leaf": ("__leaf__", NO_HINT),
+    "allocated size": ("__alloc_size__(1)", NO_HINT),
+    "never null": ("returns_nonnull", NO_HINT),
+    "freeing function": ("malloc, __malloc__(w_put, 1)", NO_HINT),
+    "freeing function beside an older hint": ("__malloc__(w_put, 1)", "__malloc__"),
 }
 NEWER_THAN_THE_GCC_CLANG_CLAIMS_TO_BE = "__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 3)"
 HINTED = "\nvoid w_put(void *used);\nW_HINT void *w_get(size_t size);\nstatic inline size_t w_slot(void) { return w_get(1) ? 3 : 2; }"
@@ -213,9 +215,10 @@ def test_a_branch_that_compiles_to_the_same_program_is_accepted(tmp_path, header
     assert found[EDITABLE] is Agreement.SAME_IR
 
 
-@pytest.mark.parametrize("hint", OPTIMISER_HINTS.values(), ids=OPTIMISER_HINTS)
-def test_an_optimiser_hint_for_newer_compilers_is_accepted(tmp_path, hint):
-    header = _branch(NEWER_THAN_THE_GCC_CLANG_CLAIMS_TO_BE, f"#define W_HINT __attribute__(({hint}))", "#define W_HINT") + HINTED
+@pytest.mark.parametrize("newer, older", OPTIMISER_HINTS.values(), ids=OPTIMISER_HINTS)
+def test_an_optimiser_hint_for_newer_compilers_is_accepted(tmp_path, newer, older):
+    hints = [f"#define W_HINT __attribute__(({hint}))" for hint in (newer, older)]
+    header = _branch(NEWER_THAN_THE_GCC_CLANG_CLAIMS_TO_BE, *hints) + HINTED
     assert _agreements(_project(tmp_path, header, "w_slot()", flags=["-std=c17", "-O2"]))[EDITABLE] is Agreement.SAME_IR
 
 
@@ -415,6 +418,15 @@ def test_an_outside_file_that_one_tool_enters_is_read(tmp_path, swapped):
     texts = ["", f'\n# 1 "{outside}" 1 3\nint a;\n# 3 "{EDITABLE}" 2\n']
     found = _agreement(ctx, [_result(), _result("")], *(reversed(texts) if swapped else texts))
     assert isinstance(found, TextProblem) and str(outside) in found.reason
+
+
+def test_an_inline_body_of_an_outside_file_that_clang_can_leave_out_accepts_nothing(tmp_path):
+    ctx, outside = _project(tmp_path), tmp_path / "outside.h"
+    outside.write_text("inline int w_get(void) { return W_PICK; }\n", encoding="utf-8")
+    (ctx.snapshot_dir / EDITABLE).write_text("#define W_PICK a\n", encoding="utf-8")
+    text = f'\n# 1 "{outside}" 1 3\ninline int w_get(void) {{ return a; }}\n# 3 "{EDITABLE}" 2\n'
+    found = _agreement(ctx, [_result(), _result()], text, text)
+    assert isinstance(found, TextProblem) and EXTERNAL_INLINE in found.reason
 
 
 @pytest.mark.parametrize(

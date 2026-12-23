@@ -48,6 +48,8 @@ CONTRACT = {
 RETURN_ONLY = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
 HARNESS_ASSERTION = "assert(0 <= c && c <= n);"
 NEVER_IN_CBMC = "mode - 2 >= 0"
+MARK = "struct tally_mark { _Bool seen : 1; };"
+NEVER_IN_C_BUT_IN_CBMC = "!((struct tally_mark){4}).seen"
 NEVER_IN_C = "mode + 1 < 1"
 STATE = "struct tally_state { unsigned level : 3; };"
 SOURCE_WITH_A_BIT_FIELD = SOURCE.replace(MODES, STATE).replace(
@@ -81,6 +83,11 @@ def test_enum_operands_of_the_editable_code_are_computed_as_in_the_build(tmp_pat
     assert honest.outcome is Outcome.PASS, honest.summary
     wrong = _gate(_context(tmp_path / "wrong", NEVER_IN_CBMC))
     assert wrong.outcome is Outcome.INCONCLUSIVE and codes(wrong) == [Reason.PROPERTY_UNPROVED], wrong.summary
+
+
+def test_a_bool_bit_field_of_the_editable_code_is_initialised_as_in_the_build(tmp_path):
+    result = _gate(_context(tmp_path, NEVER_IN_C_BUT_IN_CBMC, text=SOURCE.replace(MODES, f"{MODES} {MARK}")))
+    assert result.outcome is Outcome.PASS, result.summary
 
 
 def test_enum_operands_of_the_harness_are_computed_as_in_the_build(tmp_path):

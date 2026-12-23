@@ -7,10 +7,12 @@ from dataclasses import dataclass, field
 from leanc.rules.c_text import blanked, without_certain_literals
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK,
+    BOOL,
     COMPOUND_ASSIGNMENT,
     ENUM_DECL,
     ENUM_WORD,
     FIELD_DECL,
+    INITIALISER_LIST,
     INT,
     INTEGERS,
     INT_BITS,
@@ -35,6 +37,7 @@ __all__ = ["bit_field_casts", "may_hold_a_bit_field"]
 
 IMPLICIT_CAST = "ImplicitCastExpr"
 INTEGRAL_CAST = "IntegralCast"
+TO_BOOLEAN = "ToBoolean"
 STATEMENT_EXPRESSION = "StmtExpr"
 INTEGER_LITERAL = "IntegerLiteral"
 PLAIN_OBJECTS = frozenset({"ArraySubscriptExpr", "CompoundLiteralExpr", "DeclRefExpr"})
@@ -44,9 +47,16 @@ ADDITIONS = frozenset({"+=", "-="})
 DIVISIONS = frozenset({"/=", "%="})
 LEFT_SHIFT, RIGHT_SHIFT = "<<=", ">>="
 SHIFTS = frozenset({LEFT_SHIFT, RIGHT_SHIFT})
+TRUTH_OPERATORS = frozenset({"==", "!=", "<", ">", "<=", ">=", "&&", "||", "!"})
+KEEPS_ZERO_OR_ONE = DIVISIONS | {"&=", RIGHT_SHIFT}
+KEEPS_ZERO_OR_ONE_WITH_A_TRUTH_VALUE = KEEPS_ZERO_OR_ONE | {"|=", "^=", "*=", "-="}
 COMPUTED_OTHERWISE = (
     "CBMC computes `{code}` with the declared type of the bit-field, clang with the type it promotes the bit-field to, so the stored "
     "value or the overflow check can differ; write `x = x + y` instead of `x += y`"
+)
+TRUNCATED = (
+    "CBMC keeps only the lowest bit of the value that `{code}` stores in the _Bool bit-field, C its truth; write `x = x | y` instead of "
+    "`x |= y`"
 )
 NOT_SHOWN = (
     "CBMC keeps the width of a bit-field in the type of an expression, and clang's syntax tree does not show every use of the "
@@ -113,6 +123,13 @@ def _designated_members(code: str) -> set[int]:
     }
 
 
+def _is_truth_value(node: dict) -> bool:
+    while node["kind"] in (IMPLICIT_CAST, PARENTHESES) and spelled_type(node.get("type")) != BOOL.name:
+        [node] = children(node)
+    is_literal = node["kind"] == INTEGER_LITERAL and node.get("value") in ("0", "1")
+    return is_literal or spelled_type(node.get("type")) == BOOL.name or node.get("opcode") in TRUTH_OPERATORS
+
+
 def _names_an_unnamed_enum(node: dict) -> bool:
     return node.get("kind") == TYPEDEF_DECL and any((part.get("ownedTagDecl") or {}).get("kind") == ENUM_DECL for part in nodes(node))
 
@@ -155,6 +172,8 @@ class _Reader:
                 self.value_of_statements(node)
             elif kind == COMPOUND_ASSIGNMENT:
                 self.assigned(node, *children(node))
+            elif kind == INITIALISER_LIST:
+                self.initialised(children(node))
 
     def converted(self, node: dict, operand: dict) -> None:
         target, source = (INTEGERS.get(spelled_type(part.get("type"))) for part in (node, operand))
@@ -168,10 +187,18 @@ class _Reader:
         if kind not in (None, INT) and kind.bits >= INT_BITS and self.holds_a_promoted_field(children(block)[-1]):
             self.cast(node, kind)
 
+    def initialised(self, elements: list[dict]) -> None:
+        for element in elements:
+            if element["kind"] == IMPLICIT_CAST and element.get("castKind", "").endswith(TO_BOOLEAN):
+                self.cast(*children(element), BOOL)
+
     def assigned(self, node: dict, target: dict, amount: dict) -> None:
         computed = INTEGERS.get(spelled_type(node.get("computeLHSType")))
         bits = self.shifted_by(amount) if node["opcode"] in SHIFTS else self.bits_of(amount)
+        keeps_a_truth_value = KEEPS_ZERO_OR_ONE_WITH_A_TRUTH_VALUE if _is_truth_value(amount) else KEEPS_ZERO_OR_ONE
         for assigned in self.assigned_fields(target):
+            if assigned.declared == BOOL and (computed is None or node["opcode"] not in keeps_a_truth_value):
+                raise RefusedCode(TRUNCATED.format(code=shown_code(self.text, node)))
             if not assigned.is_computed_alike(node["opcode"], computed, bits):
                 raise RefusedCode(COMPUTED_OTHERWISE.format(code=shown_code(self.text, node)))
 

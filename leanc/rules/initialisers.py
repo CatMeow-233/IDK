@@ -5,11 +5,12 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from leanc.rules.c_text import LITERAL
-from leanc.rules.clang_tree import RefusedCode, children, end_offset, has_source, nodes, shown_code, source_offset, spelled_type
+from leanc.rules.clang_tree import (
+    INITIALISER_LIST, RefusedCode, children, end_offset, has_source, nodes, shown_code, source_offset, spelled_type,
+)
 
 __all__ = ["MISPLACED", "MISREAD", "may_initialise_differently", "refuse_misread_initialisers"]
 
-INITIALISER_LIST = "InitListExpr"
 REPLACED_IN_PART = "DesignatedInitUpdateExpr"
 INITIALISED_MEMBER_OF_A_UNION = "field"
 NO_UNION = ""

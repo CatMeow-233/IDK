@@ -8,6 +8,7 @@ from typing import Any
 
 __all__ = [
     "BIT_FIELD_MARK",
+    "BOOL",
     "CASTS",
     "COMPOUND_ASSIGNMENT",
     "ENUM_DECL",
@@ -15,6 +16,7 @@ __all__ = [
     "FIELD_DECL",
     "INT",
     "INTEGERS",
+    "INITIALISER_LIST",
     "INT_BITS",
     "MEMBER",
     "PARENTHESES",
@@ -48,6 +50,7 @@ CASTS = frozenset({"ImplicitCastExpr", "CStyleCastExpr"})
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 PARENTHESES = "ParenExpr"
 MEMBER = "MemberExpr"
+INITIALISER_LIST = "InitListExpr"
 ELEMENTS_OF_A_PARTLY_FILLED_ARRAY = "array_filler"
 ENUM_WORD = "enum"
 OPENING_BRACES = ("{", "<%")
@@ -82,7 +85,7 @@ INTEGERS = {
         IntegerType("unsigned int", 32, False), *(IntegerType(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
     )
 }
-INT, UNSIGNED_INT = INTEGERS["int"], INTEGERS["unsigned int"]
+INT, UNSIGNED_INT, BOOL = INTEGERS["int"], INTEGERS["unsigned int"], INTEGERS["_Bool"]
 
 
 @dataclass(frozen=True)

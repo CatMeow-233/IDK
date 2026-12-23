@@ -3,7 +3,8 @@ from __future__ import annotations
 import time
 
 import pytest
-from front_end_words_support import EDITABLE, HARNESS, HEADER, clang_accepts, window_context, window_spec
+from front_end_words_support import EDITABLE, HARNESS, HEADER, clang_accepts, window_context
+from record_layout_support import layout_spec
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID, front_end_words
@@ -108,7 +109,7 @@ def reported_words(text: str) -> set[str]:
 
 
 def editable_findings(text: str, gates: tuple[str, ...] = ("compile", "cbmc")) -> list[str]:
-    found = c_source_violations(window_spec(gates), EDITABLE, text)
+    found = c_source_violations(layout_spec(gates=gates), EDITABLE, text)
     return [item.message for item in found if item.rule == FRONT_END_WORD_RULE]
 
 
@@ -116,7 +117,7 @@ def editable_findings(text: str, gates: tuple[str, ...] = ("compile", "cbmc")) -
 @pytest.mark.parametrize("gates", [("compile", "cbmc"), GATES_WITH_FRAMA_C], ids=["cbmc", "wp"])
 def test_editable_code_with_a_divergent_word_is_a_tool_divergence_with_a_location(name, gates):
     text = "int before;\n" + EDITABLE_CODES[name]
-    found = [v for v in c_source_violations(window_spec(gates), EDITABLE, text) if v.rule == FRONT_END_WORD_RULE]
+    found = [v for v in c_source_violations(layout_spec(gates=gates), EDITABLE, text) if v.rule == FRONT_END_WORD_RULE]
     assert found and all(item.file == EDITABLE and item.line >= 2 for item in found)
 
 

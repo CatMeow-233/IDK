@@ -119,6 +119,29 @@ def tally_source(declarations: str, index: str = SAFE_INDEX) -> str:
     return f'#include "w.h"\n{declarations}\n{TALLY_BODY.replace(INDEX_PLACEHOLDER, index)}'
 
 
+def layout_spec(
+    *,
+    flags: tuple[str, ...] = (),
+    standard: str = "c17",
+    more_sources: tuple[str, ...] = (),
+    timeout_s: int = GATE_TIMEOUT_S,
+    gates: tuple[str, ...] = ("compile", "cbmc"),
+) -> Spec:
+    data = {
+        "spec_id": "record-layout-unit",
+        "version": 1,
+        "title": "record layout unit test",
+        "requirement": "test",
+        "language": {"name": "c", "standard": standard},
+        "target": {"function": "w_tally", "signature": SIGNATURE, "returns": {"type": "unsigned"}},
+        "sources": {"editable": [SOURCE_FILE, *more_sources], "headers": [HEADER_FILE], "include_dirs": ["include"]},
+        "compile": {"defines": [], "flags": list(flags)},
+        "verification": {"harness": HARNESS_FILE, "checks": ["unsigned-overflow"], "unwind": 6, "timeout_s": timeout_s},
+        "gates": list(gates),
+    }
+    return Spec.model_validate(data)
+
+
 def layout_project(
     tmp_path: Path,
     *,
@@ -135,19 +158,8 @@ def layout_project(
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    data = {
-        "spec_id": "record-layout-unit",
-        "version": 1,
-        "title": "record layout unit test",
-        "requirement": "test",
-        "language": {"name": "c", "standard": standard},
-        "target": {"function": "w_tally", "signature": SIGNATURE, "returns": {"type": "unsigned"}},
-        "sources": {"editable": [SOURCE_FILE, *(name for name, _ in more_sources)], "headers": [HEADER_FILE], "include_dirs": ["include"]},
-        "compile": {"defines": [], "flags": list(flags)},
-        "verification": {"harness": HARNESS_FILE, "checks": ["unsigned-overflow"], "unwind": 6, "timeout_s": timeout_s},
-        "gates": ["compile", "cbmc"],
-    }
-    return make_context(Spec.model_validate(data), root, tmp_path / "run")
+    spec = layout_spec(flags=flags, standard=standard, more_sources=tuple(name for name, _ in more_sources), timeout_s=timeout_s)
+    return make_context(spec, root, tmp_path / "run")
 
 
 def _run(argv: list[str], directory: Path) -> subprocess.CompletedProcess[str]:
