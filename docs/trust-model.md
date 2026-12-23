@@ -101,7 +101,8 @@ Lean C 把所有產物分成三類：
 | 利用 CBMC 與 clang 對 struct/union 佈局的差異，讓 `sizeof`、`offsetof`、`_Alignof` 在兩邊不同（已測得：struct 內含 14 位元組陣列與 `unsigned int` 的 union、`unsigned char` 位元欄位、不帶參數的對齊屬性、`_Alignas(型別)`、空堆疊上的 `#pragma pack(pop)`、`-fpack-struct` 等 CBMC 不套用的旗標） | `cbmc` 關卡在 verify 之後逐一比對每個可編輯單元：clang 的除錯資訊（`llvm-dwarfdump`）與 `cbmc --show-symbol-table` 中，專案宣告的每個記錄的大小、成員位移、位元欄位位置必須相同；對齊以附加在兩邊前處理文字末尾的探針結構比較（專案在檔案作用域宣告的 struct/union/enum 標籤與完整物件型別的 typedef，以及名稱出現在專案文字中的系統記錄）。兩個工具對某個標籤各只有一個記錄時只按標籤配對（不看位置）；同一標籤有多個記錄（區塊作用域）時按定義所在的行配對，無名記錄按定義所在的行（該行上兩個工具各只有一個無名記錄，或各只有一個同種類、同成員名稱的無名記錄）、兩個工具都列出的 typedef 名稱或「是另一個記錄的按值成員」配對，其餘情況必須與 CBMC 中同種類、同成員名稱的每個無名記錄一致（CBMC 把成員相同的無名記錄合併為一個）；絕不以「第一個佈局相符者」配對，否則兩個互換的分歧佈局會互相抵銷。這種配對只有在除錯資訊列出單元定義的每個記錄時才可靠：clang 不為定義在運算式內（`sizeof(struct s { ... })`、`_Alignof`、`offsetof`、轉型、複合字面值）、參數列內或它不產生程式碼的函式（未被呼叫的 `static`/`inline` 函式）內的記錄寫除錯條目；記錄位於運算式或轉型內、或位於只在死碼中被呼叫（`if (0)`）的 `static` 函式內時，CBMC 會列出它（已測得），於是同標籤、或同一行上成員名稱相同的另一個記錄會被拿來代替它比較；因此另有一次 clang 編譯（選項相同，另加 `-Xclang -fdump-record-layouts-simple -Xclang -fdump-record-layouts-complete`）印出 clang 完成定義的每個記錄，該清單與第一次編譯的除錯資訊必須一對一列出相同的記錄。這兩個選項會改變 clang 的佈局（記錄在右大括號處就被佈局，寫在大括號之後的屬性尚未套用：尾置 `packed` 的 struct 由 5 位元組變為 8），所以清單出自獨立的編譯，只讀名稱、種類與行號，不讀大小。任何差異、佈局清單與除錯資訊不一致（定義在運算式內、參數列內或未被呼叫的 `static`/`inline` 函式內的 struct/union，系統標頭檔也算：包含 `<xmmintrin.h>` 或 `<emmintrin.h>` 的單元無法通過，包含 `<immintrin.h>` 的單元有無本步驟都是 `INCONCLUSIVE`；`-fblocks` 下的區塊指標型別同樣維持 `INCONCLUSIVE`）、列出記錄的那次編譯失敗（常數運算式依賴寫在右大括號之後的屬性：對尾置 `packed` 的 struct 寫 `_Static_assert(sizeof(...) == 5, ...)`）、單元文字寫出 clang 自己宣告的記錄標籤（`__va_list_tag`、`__NSConstantString_tag`：清單無法分辨程式以這種標籤定義的記錄）、只有一個工具列出的專案記錄、無法歸屬到單一 CBMC 記錄的記錄、探針無法拼寫的專案型別名稱（含 `$` 或非 ASCII 字母）或 CBMC 文字中沒有的專案型別名稱、除錯資訊中的 `_Atomic` struct/union/複數型別（clang 會填充，除錯資訊不記載填充後的大小）、不是 64 位元 x86-64 ELF 的目的檔（`-m32`、`-m16`：由 `llvm-dwarfdump` 印出的物件格式與位址大小判定，不看記錄清單，因為原始碼中的字串可以在清單裡多寫出條目）、無法安全讀取的除錯資訊都是 `ERROR`（`TOOL_ERROR`）。本步驟的限制：不比對 harness 單元；不比對對變數要求的對齊（物件的 `__alignof__`）；不比對在專案檔案中沒有檔案作用域名稱的型別（`va_list`、向量型別，以及只出現在運算式內、只被測量大小的物件中、或只作為宣告但未定義的函式回傳型別（`sizeof(mk())`）的 `_Atomic` struct 型別；大小與對齊由下一列核對）；區塊作用域記錄與沒有 typedef 名稱的無名記錄只比對大小與成員，不比對對齊；不比對被 `compile.flags` 項目改變大小、且沒有任何被比較的記錄或 typedef 帶有的型別（這樣的項目由下文的 `compile.flags` 檢查拒絕）；配對假設兩個工具讀到相同的宣告（受保護標頭檔讓 CBMC 在某個 clang 記錄的同一行多讀到一個無名記錄時，會拿它代替比較，已測得本步驟通過；程式文字比較會拒絕這樣的單元）；只比對大小、位移與對齊；`wp` 與 `lean` 關卡不做這項比對；只在 Linux x86-64 上測量過。這個步驟只會拿掉「通過」：佈局有問題而關卡原本會通過時為 `ERROR`（本步驟的工具執行逾時則為 `TIMEOUT`）；同一次執行中 CBMC 找到的反例照常回報，其他原因造成的 `INCONCLUSIVE` 維持不變，佈局問題記在 `details["record_layout_problem"]`（佈局有差異時，該反例是按 CBMC 的佈局算出的，與沒有本步驟時相同） |
 | 利用沒有專案記錄帶有、而 CBMC 與 clang 算法不同的大小或對齊（`sizeof(va_list)` 為 8 與 24、向量型別的 `_Alignof`、對變數要求的對齊、只被測量的 `_Atomic` struct；語料 `gaps/l8_aligned_variable`、`gaps/l9_va_list_size`） | `cbmc` 關卡原本會通過時，最後核對每個可編輯單元與 harness 中專案檔案各行上的每個 `sizeof`、`_Alignof`、`__alignof__` 與 `offsetof`：clang 先從它自己的文字算出值（只當作提議），接著 clang 與 CBMC 都要接受各自文字的副本，其中每個運算式 X 換成 `(sizeof(enum { leanc_constant_i = sizeof(char[X == V ? 1 : -1]) }) * 0 + V)`；兩者都成功結束才算一致，因此讀錯一個值只會造成拒絕。不同、clang 算不出常數、或運算元範圍無法判讀時為 `ERROR`（`constant-agreement`），工具逾時為 `TIMEOUT`；沒有害處的用法也會被拒絕。限制：沒有以這些字詞寫出的大小（`va_list` 陣列兩個元素之間的距離仍為 `VERIFIED_BOUNDED`，所以上一列的佈局比對與記錄清單仍不可少）、系統標頭檔各行上的運算式、位於 CBMC 忽略之處的運算式（例如成員、typedef、變數的 `aligned(X)`、`_Generic` 未選取的分支、範圍指示符 `[0 ... X] = v` 的末端：CBMC 只設定第一個元素，已測得原生越界寫入仍為 `VERIFIED_BOUNDED`）、可編輯單元中下標為變數的 `offsetof`（列在 `details["constants"]`；其型別由上一列的佈局比對涵蓋，harness 沒有佈局比對，所以那裡是 `ERROR`）、`inductive` 關卡的 harness，以及 `wp` 關卡 |
 | 以 CBMC 收不到的 `compile.flags` 讓建置成為另一個程式（已測得 `VERIFIED_BOUNDED` 而建置結果不同：`-mfma` 融合乘加、`-ffast-math` 刪除 NaN 檢查、`-O2` 下受保護標頭檔檢測 `__OPTIMIZE__` 或使用 `__builtin_constant_p`、`-fshort-enums`、`-ffreestanding` 的 `uint_fast16_t`、`-T` 連結器腳本） | `cbmc` 關卡只在證明這些選項不改變所檢查的程式時通過：至多改變預先定義巨集的選項比較 `clang -E` 的專案程式碼行，影響出現在 clang 前端的選項比較未最佳化的 LLVM IR（兩邊文字只在程式碼上一致時，比較 CBMC 讀到的那一份），其餘一律 `INCONCLUSIVE`（清單見 README 的 `compile.flags`）。後者只看規格就能判定，所以 `spec approve` / `spec review` 會警告，`inductive` 關卡在建置前停止，`run` / `repair` 不呼叫 provider。限制：harness 不以這些選項編譯；CBMC 不檢查的未定義行為在 `-O1` 以上仍可能讓建置結果不同（嚴格別名、`restrict`、錯誤的 `const`/`pure`/`nonnull` 屬性）；`NDEBUG` 只從 CBMC 移除，它在專案文字中造成的差異由「讓不同工具看到不同程式」一列的比較發現 |
-| 利用 CBMC 把列舉運算元當作 `int`、clang 與 gcc 當作 `unsigned int`（沒有負的列舉常數時）的差異：`mode - 1 >= 0`、`(long)mode`、`table[mode - 1]`、列舉常數初始值中的 `(enum m)0 - 1 > 0`；或利用排在放不進 `int` 的列舉常數之後的常數在兩邊型別不同；或利用 CBMC 把初始化 `_Bool` 位元欄位的值截成最低位元（`struct view v = {data, n, data};` 的 `present` 為假） | 單元文字含有 CBMC 可能讀法不同的列舉時，`cbmc` 與 `inductive` 關卡只給 CBMC 轉換後的副本：依 clang 的語法樹在每個列舉運算元與這類常數的每次使用外加上明確轉換（語法樹沒有顯示的使用則拒絕）；clang 對原文字與副本必須產生相同的未最佳化程式碼，且把列舉型別改為有號後程式碼仍相同（這也抓出語法樹不顯示的 `typeof`、`_Generic`、陣列大小與內建函式中的運算元）。`_Bool` 位元欄位的每個初始值同樣寫明轉換並以相同程式碼核對；會被截斷的複合指定（`v.seen \|= flags & 4`）則拒絕。做不到時關卡不能通過；反例照常回報。限制：`__builtin_add_overflow` 等三個內建函式先把運算元轉換為結果型別（語料 `gaps/o1_overflow_result_type`）、`strcmp` 只回傳 -1、0、1（語料 `gaps/o2_strcmp_magnitude`），兩者都未偵測 |
+| 利用 CBMC 把列舉運算元當作 `int`、clang 與 gcc 當作 `unsigned int`（沒有負的列舉常數時）的差異：`mode - 1 >= 0`、`(long)mode`、`table[mode - 1]`、列舉常數初始值中的 `(enum m)0 - 1 > 0`；或利用排在放不進 `int` 的列舉常數之後的常數在兩邊型別不同；或利用 CBMC 把初始化 `_Bool` 位元欄位的值截成最低位元（`struct view v = {data, n, data};` 的 `present` 為假） | 單元文字含有 CBMC 可能讀法不同的列舉時，`cbmc` 與 `inductive` 關卡只給 CBMC 轉換後的副本：依 clang 的語法樹在每個列舉運算元與這類常數的每次使用外加上明確轉換（語法樹沒有顯示的使用則拒絕）；clang 對原文字與副本必須產生相同的未最佳化程式碼，且把列舉型別改為有號後程式碼仍相同（這也抓出語法樹不顯示的 `typeof`、`_Generic`、陣列大小與內建函式中的運算元）。`_Bool` 位元欄位的每個初始值同樣寫明轉換並以相同程式碼核對；會被截斷的複合指定（`v.seen \|= flags & 4`）則拒絕。做不到時關卡不能通過；反例照常回報。限制：`__builtin_add_overflow` 等三個內建函式先把運算元轉換為結果型別（語料 `gaps/o1_overflow_result_type`），未偵測 |
+| 利用 CBMC 函式庫模型漏掉的結果或作用：`table[strcmp(a, b) + 1]`、`realloc(p, 0)` 傳回 `NULL` 後再次釋放、`putchar(300)` 傳回 44、`puts` 讀取沒有結尾的字串、`printf` 的 `%n` 寫入、失敗的 `malloc` 設定 `errno`、`sqrt(47558.0)`（語料 `gaps/o2_strcmp_magnitude`、`atk2/r1` 至 `atk2/r12`） | 兩個 CBMC 關卡都以 `leanc/data/runtime/library_models.c` 的模型回答這些呼叫；模型容許 C 函式庫與 CBMC 原模型的每個結果，所以不會讓任何執行更容易成功。沒有模型能回答的呼叫連同位置被拒絕（`INCONCLUSIVE`，反例仍優先）；審查結果見「函式庫模型」一節。限制：變大的區塊原地成長、釋放後的位址被重用、以 `char` 指標讀取的填充位元組（語料 `gaps/o3_realloc_growth_in_place`、`gaps/o4_padding_bytes`） |
 | 在建構子中 `atexit(_exit(0))` 偽造測試結果 / 躲過 LSan | 拒絕 `.init_array`/`.ctors` 與 `atexit`/`_exit` 匯入；未通過則不執行測試 |
 | 測試程式在執行中竄改快照中的 harness | 沙箱只給測試程式自己的目錄（唯讀）與空白案例目錄；批准在每個形式化關卡（cbmc、inductive、wp、lean）前與結束時於快照上再檢查 |
 | 把批准紀錄回滾到被取代的舊版本 | `$LEANC_HOME` 中的簽章帳本記錄每個專案+規格已批准的最高版本 |
@@ -115,6 +116,30 @@ Lean C 把所有產物分成三類：
 | 寫一個工具「證明得了」但其實是假的迴圈契約（有副作用的子句、漏掉寫入的 assigns、沒有 decreases、用巨集藏副作用） | 子句白名單文法在任何工具執行前拒絕副作用與巨集；decreases 必填；契約從不被假設，CBMC 以 DFCC 證明 base、step、assigns、decreases；失敗是 `UNKNOWN` |
 | 以可編輯碼捕獲可信的複製模型或 harness 函式（同名 static、巨集命名、`leanc_` 前綴） | inductive 關卡在連結前比對各單元的符號表（可信單元與可編輯單元都定義的函式或物件 → `ERROR`），先連結可信單元，連結後檢查符號表：可信名稱綁定自己的定義、沒有 `$link` 重新命名、可編輯碼沒有 `leanc_` 名稱 → `ERROR` |
 | 讓迴圈沒有契約，只被有界展開 | DFCC 之後仍沒有契約的迴圈 → `loop_without_contract`，CBMC 不執行 |
+
+## 函式庫模型
+
+CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄」表示模型漏掉 C 標準或 glibc 容許的結果，可能造成錯誤的通過；每一列都以原生程式與
+CBMC 查詢量測（`tests/test_library_models.py`、`tests/fixtures/library_models/`）。使用的模型與被拒絕的呼叫列在 `details.library_models`
+（`own`、`refused`；原因代碼 `unmodelled_callee`）。
+
+| 函式 | CBMC 的模型 | 量測 | 處理 |
+|---|---|---|---|
+| `strcmp` `strncmp` `strcasecmp` `strncasecmp` | 較窄：只有 -1、0、1 | glibc 傳回字元差（-2、255） | 自己的模型：正負號正確的任意值，`INT_MIN` 除外 |
+| `memcmp` | 較窄：恰為第一個不同位元組的差 | 沒有 AVX2 的 glibc 在 n = 2 傳回 209715200、n = 4 到 16 傳回 ±1；clang `-O2` 展開為 ±1 | 同上；引數看得出是含填充位元組的記錄時拒絕 |
+| `strncat` | 較窄：重疊檢查從 `dst` 開頭算起，漏掉結尾之後的重疊 | 同一行文字：glibc 得到 8 個字元，模型 10 個 | 自己的模型：檢查實際寫入的範圍 |
+| `realloc` | 較窄：大小 0 從不傳回 `NULL`；從不傳回原位址 | glibc：大小 0 釋放並傳回 `NULL`；縮小時位址不變 | 自己的模型：兩者都可能；原地成長無法表示（已知缺口） |
+| `putchar` | 較窄：傳回引數本身 | glibc 傳回 `(unsigned char)c`：300 → 44、-5 → 251 | 自己的模型 |
+| `puts` `fputs` | 較窄：不讀字串（`fputs` 只讀第一個位元組） | 沒有結尾的字串通過 | 自己的模型：字串必須在物件內結束；字串常值不需要展開 |
+| `printf` `fprintf` | 較窄：不讀 `%s` 的字串、不寫 `%n`；傳回值任意 | `%n` 之後變數不變 | 格式必須是只含數值轉換的字串常值，`%s` 的引數必須是字串常值 |
+| `malloc` `calloc` `realloc` 與輸出函式的 `errno` | 較窄：從不改變 `errno` | 配置失敗時 glibc 設為 `ENOMEM` | 程式使用 `errno` 時由自己的模型改為任意正值或不變 |
+| `tolower` `toupper` | 負值引數（`EOF` 除外）不同 | glibc 把 -5 傳回為 251 | 自己的模型：引數必須是 `EOF` 或 `unsigned char` 的值 |
+| `__atomic_test_and_set` | 旗標值不是 0 或 1 時較窄 | 只有 1 視為已設定 | 自己的模型 |
+| `malloc` `calloc` `free` `memcpy` `memmove` `memset` `bzero` `strlen` `strcpy` `strncpy` `strcat` `strchr` `strrchr` `abs` `labs` `llabs` `htonl` `htons` `ntohl` `ntohs` `fabs*` `copysign*` `INFINITY` `HUGE_VAL` `NAN` `rand` `random` `time` `abort` `exit` `_Exit` 與記憶體柵欄 | 相同或較寬（`strcpy`、`strcat` 拒絕同一物件內的來源；NaN 的正負號與酬載除外；`malloc` 是否失敗由 `malloc_may_fail` 決定） | 所有長度 3 以內的字串與取樣的數值 | CBMC 的模型 |
+| `_mm_subs_epi16` `_mm_subs_epu16` `_mm_adds_pi16` `_mm_cvtsi128_si32` `_mm_extract_epi16` 等所用的 `__builtin_ia32_*`（完整清單在 `leanc/rules/library_models.py`） | 相同 | 與純量計算比較所有輸入；`_mm_extract_epi8` 的 `__builtin_ia32_vec_ext_v16qi` 結果不同 | CBMC 的模型；`__builtin_ia32_vec_ext_v16qi` 拒絕 |
+| `memchr` `strnlen` `strstr` `fputc` `putc` | 沒有模型 | | `INCONCLUSIVE`（沒有函式本體） |
+| `sqrt` `exp` `pow` `floor` `ceil` `trunc` `round` `rint` `fmin` `fmax` `strtol` `atoi` `isdigit` 等 `<ctype.h>` 函式、`__isinf` `__signbit` `rand_r` `strerror` `gmtime` | 較窄 | `sqrt(47558.0)`、`exp(1.0)`、`pow(3, 2) = 9` 的真正結果不可達；零的正負號；`isdigit` 傳回 2048 而不是 1 | 拒絕呼叫 |
+| CBMC 有模型的其他函式 | 未量測 | | 拒絕呼叫 |
 
 ## V2：契約、模型與證明的信任邊界
 
@@ -133,6 +158,7 @@ Lean C 把所有產物分成三類：
 | inductive harness（`inductive.harness`） | 可信（批准、雜湊鎖定） | 它就是 inductive 的形式化規格：狀態不變量（`LEANC_ASSUME`）、claimed 呼叫與之後的斷言。結構規則見 [spec-format.md](spec-format.md)，違反是 `ERROR` |
 | 迴圈契約檔（`inductive.contracts`） | 不受信任（模型或人的提案） | 白名單子句文法；只有呈現結果插入 `cbmc --preprocess` 輸出；CBMC 證明每個子句，沒有子句被假設；修改它不影響批准 |
 | 複製模型 `leanc/data/runtime/inductive_models.c` | 可信（Lean C 自帶） | `memcpy` / `memmove` / `memset` 保留 CBMC 5.95.1 函式庫的前置條件（`memcpy` 不重疊、來源 `r_ok`、目的 `w_ok`），`n > 0` 時以 `__CPROVER_havoc_slice` 讓目的內容任意；havoc 不能拿掉（只斷言的模型會隱藏依內容而定的缺陷） |
+| 函式庫模型 `leanc/data/runtime/library_models.c` | 可信（Lean C 自帶，兩個 CBMC 關卡共用） | 程式呼叫其中的函式時才連結（`trusted_2_library`）；見「函式庫模型」 |
 | `cbmc`、`goto-cc`、`goto-instrument` | 獨立裁判（版本鎖定） | 三者的版本行都必須恰好有一個 `(cbmc-X.Y.Z)` 標記、彼此相同且屬於 `TESTED_INDUCTIVE_CBMC`（只有 5.95.1），`goto-cc` 必須以 gcc 身分執行；否則 `ERROR` |
 
 ### 關卡信任什麼、檢查什麼
@@ -169,7 +195,7 @@ Lean C 把所有產物分成三類：
 * **`long double` 與 `_Complex`**：CBMC 5.95.1 在 x86-64 上把 `long double` 當作 IEEE binary128，編譯器使用 80 位元 x87 格式；`_Complex` 的對齊與
   乘積也不同。行為取決於它們的程式碼曾重現為 `VERIFIED_BOUNDED` 與 `VERIFIED_INDUCTIVE`，現在與其他兩個前端讀法不同的字一樣被拒絕（含 `L` 與虛數
   常數、`__builtin_...l`、系統標頭檔以它們宣告的名稱；`sizeof`、`_Alignof`、`_Alignas` 除外）。這會拒絕誠實的 `long double` 程式碼。
-* **可信單元先連結、再檢查符號表（D7、D19）**：goto-cc 先編譯可信單元（複製模型、harness），再編譯可編輯單元；連結後
+* **可信單元先連結、再檢查符號表（D7、D19）**：goto-cc 先編譯可信單元（複製模型、harness，以及程式呼叫時的函式庫模型），再編譯可編輯單元；連結後
   `goto-instrument --show-symbol-table` 讀出每個符號的檔案、file-local 屬性與值。可信單元定義的每個名稱，連結後必須仍綁定該單元的
   定義；不能存在 `<可信名稱>$link<N>`（兩個 static 也一樣）；可編輯檔中不能有 `leanc_` 名稱（前處理後的文字與符號表都檢查）；
   原始檔不能宣告 `__CPROVER_` 名稱；claimed 函式必須定義在可編輯檔中且不是 static；`main` 必須由 harness 定義。違反任何一項都是
