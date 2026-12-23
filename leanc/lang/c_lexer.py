@@ -220,9 +220,9 @@ class CSource:
     def __init__(self, raw: str):
         self.raw = raw
         self.text, self._offs, self._lines = _splice_lines(raw)
-        code, nocomment = _blank_comments_and_literal_contents(self.text)
+        code, self.nocomment_in_every_branch = _blank_comments_and_literal_contents(self.text)
         code = _DIGRAPH_RE.sub(lambda m: _DIGRAPHS[m.group()], code)
-        self.code, self.nocomment = _blank_never_compiled_branches(code, nocomment)
+        self.code, self.nocomment = _blank_never_compiled_branches(code, self.nocomment_in_every_branch)
 
         self._line_text: dict[int, str] = {}
         self._shown: dict[int, str] = {}
