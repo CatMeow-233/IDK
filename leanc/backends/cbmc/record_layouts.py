@@ -10,7 +10,7 @@ from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_ru
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, ProgramInputs
 from leanc.backends.cbmc.symbol_records import cbmc_records
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
-from leanc.backends.clang import define_args, preprocess_argv, sandbox_visible_path
+from leanc.backends.clang import define_args, sandbox_visible_path
 from leanc.backends.dwarf_records import DEBUG_INFO_ARGS, NO_UNIT_ADDRESS_BYTES, ClangRecords, DwarfDumpError, clang_records
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS, LayoutDumpError, laid_out_records
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
@@ -156,6 +156,7 @@ class _Unit:
     limits: Limits
     source: str
     cbmc_unit: str
+    clang_text: str
     invocations: list[ToolInvocation]
 
     @property
@@ -261,8 +262,8 @@ class _Unit:
             return self.problem(f"{what} names its unit {records.unit_name}, not {self.source}")
         return records
 
-    def census_problem(self, direct: ClangRecords, clang_text: str) -> ToolProblem | None:
-        own = sorted(BUILTIN_RECORD_TAGS & identifiers(clang_text))
+    def census_problem(self, direct: ClangRecords) -> ToolProblem | None:
+        own = sorted(BUILTIN_RECORD_TAGS & identifiers(self.clang_text))
         if own:
             return self.problem(
                 f"clang's preprocessed text of {self.source} spells {own[0]}, the tag of a record clang declares itself; the list "
@@ -298,13 +299,6 @@ class _Unit:
             "function), and lists records it makes itself (a block descriptor), so the records of clang and CBMC cannot be attributed "
             "to each other; no layout comparison is possible"
         )
-
-    def clang_text(self) -> str | ToolProblem:
-        what = f"clang -E of {self.source}"
-        preprocessed = self.run(CLANG_TOOL, preprocess_argv(str(self.ctx.tools.clang), self.ctx, self.source), what)
-        if isinstance(preprocessed, ToolProblem):
-            return preprocessed
-        return preprocessed.stdout
 
     def file_names(self, text: str) -> frozenset[str] | ToolProblem:
         controls = line_control_names(text)
@@ -377,9 +371,9 @@ class _Unit:
         keyword, _, word = name.rpartition(" ")
         return not keyword or (keyword, word) in tags
 
-    def probed_clang_records(self, direct: ClangRecords, text: str, probe_text: str, files: frozenset[str]) -> ClangRecords | ToolProblem:
+    def probed_clang_records(self, direct: ClangRecords, probe_text: str, files: frozenset[str]) -> ClangRecords | ToolProblem:
         unit = self.path(CLANG_UNIT_DIR)
-        unit.write_text(text + probe_text, encoding="utf-8")
+        unit.write_text(self.clang_text + probe_text, encoding="utf-8")
         what = f"the debug-info compile of clang's preprocessed text of {self.source}"
         input_args = (*PREPROCESSED_INPUT_FLAGS, "-c", sandbox_visible_path(unit))
         records = self.compiled_records(input_args, self.path(PROBED_OBJECT_DIR, OBJECT_SUFFIX), what, files)
@@ -474,16 +468,13 @@ class _Unit:
         return self.problem(summary, diagnostics)
 
     def compared(self) -> _UnitCounts | ToolProblem:
-        clang_text = self.clang_text()
-        if isinstance(clang_text, ToolProblem):
-            return clang_text
-        files = self.file_names(clang_text)
+        files = self.file_names(self.clang_text)
         if isinstance(files, ToolProblem):
             return files
         direct = self.direct_records(files)
         if isinstance(direct, ToolProblem):
             return direct
-        unlisted = self.census_problem(direct, clang_text)
+        unlisted = self.census_problem(direct)
         if unlisted is not None:
             return unlisted
         atomic = self.padded_atomic_problem(direct)
@@ -494,7 +485,7 @@ class _Unit:
         if isinstance(probes, ToolProblem):
             return probes
         probe_text = _probe_text(probes)
-        clang = self.probed_clang_records(direct, clang_text, probe_text, files)
+        clang = self.probed_clang_records(direct, probe_text, files)
         if isinstance(clang, ToolProblem):
             return clang
         cbmc = self.cbmc_record_set(text, probe_text)
@@ -533,8 +524,9 @@ def check_record_layouts(
     if unusable is not None:
         return ToolProblem(Outcome.ERROR, f"the record layouts of clang and CBMC cannot be compared: {unusable}; no verdict is possible")
     layouts = RecordLayouts()
+    views = {view.unit.source: view for view in inputs.clang_views}
     for source, cbmc_unit in inputs.editable:
-        counts = _Unit(ctx, limits, source, cbmc_unit, invocations).compared()
+        counts = _Unit(ctx, limits, source, cbmc_unit, views[source].own_text, invocations).compared()
         if isinstance(counts, ToolProblem):
             return counts
         layouts.units[source] = counts
