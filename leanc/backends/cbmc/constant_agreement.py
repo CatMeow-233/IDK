@@ -153,7 +153,7 @@ class _Unit:
         if number not in right or value == values[number]:
             excerpt = messages_excerpt(interpret_output(by_cbmc.stdout), by_cbmc.stderr)
             return self.problem(f"CBMC does not accept the constants clang computes for {self.source} ({excerpt}); {NO_VERDICT}")
-        site = right[number]
+        site = left[number]
         return self.problem(
             f"clang and CBMC do not agree on a constant of {self.source}: {site.show()} is {value} for CBMC and "
             f"{values[number]} for clang, {CONSEQUENCE}",
