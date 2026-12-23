@@ -17,7 +17,7 @@ from leanc.backends.clang import preprocess_argv
 from leanc.backends.wp.annotation_agreement import (
     EXPANSION_FLAGS, annotation_tokens, annotations_to_expand, expanded_annotations, parsed_annotations, project_annotations,
 )
-from leanc.backends.wp.argv import build_typing_argv
+from leanc.backends.wp.argv import GCC_ENUM_TYPES, build_typing_argv
 from leanc.backends.wp.console import parse_console
 from leanc.backends.wp.entered_files import MACRO_LINES_FLAG, kept_machdep_directory, without_macro_lines
 from leanc.backends.wp.failures import TOOL, located_error_diagnostics
@@ -117,6 +117,8 @@ class _Unit:
     def library_read(self) -> ToolProblem | None:
         library = LibraryReads(self.gate.ctx, self.project_file, self.built_text, self.proved_text)
         found = library.changed_macro()
+        if found is None and self.gate.enum_types == GCC_ENUM_TYPES:
+            found = library.enum_constant_of_frama_c_only()
         if found is None:
             proc = self.clang("clang reserved names", reserved_name_argv(self.gate.ctx, self.source))
             failed = auxiliary_run_problem(f"the clang run that lists the reserved names of {self.source}", proc, self.limits)
@@ -171,7 +173,7 @@ class _Unit:
 
     def refusal_by_frama_c(self, sites: tuple[ConstantSite, ...], values: dict[int, int]) -> ToolProblem | None:
         path = self.written("frama-c check", rewritten(self.proved_code, dict(enumerate(sites)), array_bound_check(values)))
-        argv = build_typing_argv(self.gate.fc, path)
+        argv = build_typing_argv(self.gate.fc, path, self.gate.enum_types)
         proc = self.gate.invoke(f"frama-c-check-{self.index}", "frama-c", argv, self.limits, {"TMPDIR": str(path.parent)})
         refused = auxiliary_run_problem(f"the Frama-C run that confirms the constants of {self.source}", proc, self.limits)
         if refused is None or not ran_to_its_end(proc):

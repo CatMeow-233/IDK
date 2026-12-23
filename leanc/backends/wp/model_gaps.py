@@ -2,11 +2,19 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from typing import Any, NamedTuple
 
-from leanc.backends.clang import DIAGNOSTIC_FLAGS
+from leanc.backends.cbmc.execution import ToolProblem, auxiliary_run_problem
+from leanc.backends.cbmc.operand_conversions import CODE_FLAGS, MAX_DUMP_BYTES, TREE_FLAGS
+from leanc.backends.cbmc.text_agreement import CLANG_TOOL, preprocessed_input_argv
+from leanc.backends.clang import DIAGNOSTIC_FLAGS, preprocess_argv
 from leanc.backends.wp.entered_files import without_macro_lines
 from leanc.backends.wp.gate_state import WpGate
+from leanc.foundation.status import Outcome
+from leanc.lang.clang_ast import FUNCTION_DECL, KIND_KEY, NAME_KEY, PLACE_KEY
+from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.enum_operands import FILE_SCOPE, differing_function, with_constants_of_the_enum_type
 from leanc.rules.include_trace import DIRECTIVE_TRACE_SUFFIX
 from leanc.rules.unmodelled_c import unmodelled_code
 from leanc.specs.compile_options import is_diagnostic_option
@@ -22,6 +30,12 @@ OVERRIDDEN_INITIALIZER = (
     "a later initializer sets the same element or member, so the compiled program never evaluates this one, but WP proves "
     "its side effects; delete it"
 )
+ENUM_TYPES_DIR = "enum-types"
+CODE_ONLY = ("-Wno-everything", "-g0")
+ENUM_CONSTANT = (
+    "Frama-C gives a constant of an enum type the type of the enum, most often unsigned int, and C gives it int, so here a comparison "
+    "with a negative value, a difference or an overflow check is not the one of the compiled program; write (int)NAME for the constant"
+)
 
 
 class ModelGap(NamedTuple):
@@ -30,7 +44,7 @@ class ModelGap(NamedTuple):
     problem: str
 
     def __str__(self) -> str:
-        return f"{self.file}:{self.line}: {self.problem}" if self.file else self.problem
+        return ":".join([*(str(part) for part in (self.file, self.line) if part), f" {self.problem}"]).lstrip()
 
 
 def gaps_in_code(gate: WpGate, declarations: dict[str, list[dict]]) -> list[ModelGap]:
@@ -50,6 +64,46 @@ def overridden_initializers(gate: WpGate, index: int, clang_text: str) -> list[M
         return None
     notes = [note for line in proc.stderr.splitlines() if (note := LOST_SIDE_EFFECT_RE.match(line))]
     return [ModelGap(note[1] and os.path.normpath(note[1]), note[2] and int(note[2]), OVERRIDDEN_INITIALIZER) for note in notes]
+
+
+def misread_enum_constants(
+    gate: WpGate, source: str, code: str, declarations: list[dict]
+) -> list[ModelGap] | ToolProblem:
+    tree = _clang_output(gate, source, code, TREE_FLAGS)
+    if isinstance(tree, ToolProblem):
+        return tree
+    try:
+        as_frama_c_reads_it = with_constants_of_the_enum_type(parsed_tree(tree), code)
+    except RefusedCode as unreadable:
+        return ToolProblem(Outcome.ERROR, f"the enum types of {source} cannot be read: {unreadable}; no verdict")
+    if as_frama_c_reads_it == code:
+        return []
+    modules = [_clang_output(gate, source, text, CODE_FLAGS) for text in (code, as_frama_c_reads_it)]
+    failed = next((module for module in modules if isinstance(module, ToolProblem)), None)
+    if failed is not None:
+        return failed
+    function = differing_function(*modules)
+    return [] if function is None else [_gap_of_function(gate, source, function, declarations)]
+
+
+def _gap_of_function(gate: WpGate, source: str, function: str, declarations: list[dict]) -> ModelGap:
+    defined = (node for node in declarations if node[KIND_KEY] == FUNCTION_DECL and node[NAME_KEY] == function)
+    places = [node[PLACE_KEY] for node in defined]
+    if function == FILE_SCOPE or not places:
+        return ModelGap(source, None, ENUM_CONSTANT)
+    file, offset = places[-1]
+    return ModelGap(os.path.normpath(file), _line(gate, file, offset), ENUM_CONSTANT)
+
+
+def _clang_output(gate: WpGate, source: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
+    path = gate.work / ENUM_TYPES_DIR / "unit.i"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    argv = preprocessed_input_argv(preprocess_argv(gate.ctx.tools.clang, gate.ctx, source), (*CODE_ONLY, *flags), str(path))
+    limits = replace(gate.limits, max_output_bytes=MAX_DUMP_BYTES)
+    proc = gate.ctx.run(argv, limits=limits, cwd=gate.snapshot)
+    gate.invocations.append(proc.to_invocation(CLANG_TOOL))
+    return auxiliary_run_problem(f"the clang run that types the enum constants of {source}", proc, limits) or proc.stdout
 
 
 def _line(gate: WpGate, file: str, offset: int) -> int:

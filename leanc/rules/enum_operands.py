@@ -34,7 +34,15 @@ from leanc.rules.clang_tree import (
     wrapped,
 )
 
-__all__ = ["FILE_SCOPE", "EnumRewrite", "clang_view", "differing_function", "enum_rewrite", "may_read_enums_differently"]
+__all__ = [
+    "FILE_SCOPE",
+    "EnumRewrite",
+    "clang_view",
+    "differing_function",
+    "enum_rewrite",
+    "may_read_enums_differently",
+    "with_constants_of_the_enum_type",
+]
 
 ENUM_CONSTANT_DECL = "EnumConstantDecl"
 REFERENCE = "DeclRefExpr"
@@ -46,8 +54,9 @@ COMMA = ","
 SHIFT_ASSIGNMENTS = frozenset({"<<=", ">>="})
 VOLATILE = "volatile"
 NOT_A_BIT_FIELD = 1 << INT_BITS
-SIGNED_NAMES = {8: "signed char", 16: "short", INT_BITS: "int"}
-UNSIGNED_NAMES = {8: "unsigned char", 16: "unsigned short", INT_BITS: "unsigned int"}
+LONG_BITS = 64
+SIGNED_NAMES = {8: "signed char", 16: "short", INT_BITS: "int", LONG_BITS: "long"}
+UNSIGNED_NAMES = {8: "unsigned char", 16: "unsigned short", INT_BITS: "unsigned int", LONG_BITS: "unsigned long"}
 SIGNED_ENUMERATOR = "leanc_signed_enum"
 PLAIN_TYPE_SPECIFIER = "typeof "
 SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
@@ -57,6 +66,7 @@ DEFINED_IN_AN_EXPRESSION = (
     "CBMC computes with enum operands as int, and clang's syntax tree does not show the enum type `{code}`, which is defined inside an "
     "expression or a parameter list; define the type on its own first"
 )
+NOT_SHOWN = "clang's syntax tree does not show the type of the enum `{code}`; define it on its own, with constants that fit long"
 
 _WORD_RE = re.compile(r"\benum\b")
 _ASSEMBLY_POSITION_RE = re.compile(r", !srcloc !(\d+)$", re.MULTILINE)
@@ -175,9 +185,22 @@ def _inside_none(spans: list[tuple[int, int]]) -> Callable[[int], bool]:
     return lambda offset: ends[bisect_right(starts, offset)] <= offset
 
 
-def _underlying(values: list[int], packed: bool) -> IntegerType | None:
+def _constants(enum: dict) -> list[dict]:
+    return [child for child in children(enum) if child["kind"] == ENUM_CONSTANT_DECL]
+
+
+def _values(constants: list[dict]) -> list[int]:
+    values: list[int] = []
+    for constant in constants:
+        stated = constant_of(constant)
+        values.append(stated if stated is not None else values[-1] + 1 if values else 0)
+    return values
+
+
+def _underlying(enum: dict, values: list[int], widest: int = INT_BITS) -> IntegerType | None:
     low, high = min(values), max(values)
-    for bits in SIGNED_NAMES if packed else (INT_BITS,):
+    narrowest = min(SIGNED_NAMES) if any(child["kind"] == "PackedAttr" for child in children(enum)) else INT_BITS
+    for bits in (bits for bits in SIGNED_NAMES if narrowest <= bits <= widest):
         if low >= 0 and high < 1 << bits:
             return IntegerType(UNSIGNED_NAMES[bits], bits, False, True)
         if low < 0 and low >= -(1 << bits - 1) and high < 1 << bits - 1:
@@ -201,7 +224,7 @@ class _Enums:
         for node in nodes(root):
             if node.get("fixedUnderlyingType"):
                 raise RefusedCode("an enum type names its underlying type, which CBMC ignores")
-            if node.get("kind") == ENUM_DECL and any(child["kind"] == ENUM_CONSTANT_DECL for child in children(node)):
+            if node.get("kind") == ENUM_DECL and _constants(node):
                 kind = enums.define(node, uses)
                 if kind is not None:
                     by_id[node["id"]] = kind
@@ -217,15 +240,12 @@ class _Enums:
         return enums
 
     def define(self, node: dict, uses: str) -> IntegerType | None:
-        constants = [child for child in children(node) if child["kind"] == ENUM_CONSTANT_DECL]
-        values: list[int] = []
-        for constant in constants:
-            stated = constant_of(constant)
-            values.append(stated if stated is not None else values[-1] + 1 if values else 0)
+        constants = _constants(node)
+        values = _values(constants)
         first_wide = next((index for index, value in enumerate(values) if not _fits_int(value)), len(values))
         if first_wide < len(values) - 1:
             self.retyped.update((constant["id"], constant) for constant in constants[first_wide:])
-        kind = _underlying(values, any(child["kind"] == "PackedAttr" for child in children(node)))
+        kind = _underlying(node, values)
         begin, tag = source_offset(node), node.get("name")
         if kind is None:
             if uses.startswith("enum", begin) or (tag and _is_used(tag, uses)):
@@ -349,3 +369,20 @@ def enum_rewrite(root: dict, text: str) -> EnumRewrite:
         )
     signed_types = (*enums.signed_types, *operands.bit_fields.values()) if _WORD_RE.search(_type_uses(text)) else ()
     return EnumRewrite(tuple(operands.wraps), signed_types)
+
+
+def with_constants_of_the_enum_type(root: dict, text: str) -> str:
+    code = _LINE_MARKER_RE.sub(_blanked, text.encode("utf-8").decode("latin-1"))
+    types: list[Wrap] = []
+    for node in nodes(root):
+        if node.get("kind") == ENUM_DECL and (constants := _constants(node)):
+            kind = _underlying(node, _values(constants), LONG_BITS)
+            begin = source_offset(node)
+            brace = code.rfind("{", begin, source_offset(constants[0]))
+            if kind is None or brace < 0:
+                raise RefusedCode(NOT_SHOWN.format(code=shortened(code[begin : end_offset(node)])))
+            types.append(Wrap(brace, brace, f": {kind.name} ", ""))
+    for _, definition in hidden_definitions(root, without_certain_literals(code)):
+        if definition.startswith(ENUM_WORD):
+            raise RefusedCode(NOT_SHOWN.format(code=shortened(definition)))
+    return wrapped(text, types)

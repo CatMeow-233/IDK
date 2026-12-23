@@ -10,6 +10,9 @@ from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import FramaC
 
 MACHDEP = "x86_64"
+ENUM_TYPES_FLAG = "-enums"
+INT_ENUM_TYPES = "int"
+GCC_ENUM_TYPES = "gcc-enums"
 MEMORY_MODEL = "Typed+nocast"
 VARIABLES_IN_MEMORY_FLAG = "-wp-alias-vars"
 FRAMA_C_LIBC_VARIABLES = ("__fc_errno", "__fc_heap_status", "__fc_stderr", "__fc_stdin", "__fc_stdout")
@@ -159,21 +162,25 @@ def _prover_args(ctx: BackendContext, smoke_test_prover: str | None) -> list[str
     ]
 
 
-def _program_args(ctx: BackendContext, fc: FramaC) -> list[str]:
+def _typing_args(fc: FramaC, enum_types: str) -> list[str]:
+    return [fc.frama_c, "-machdep", MACHDEP, ENUM_TYPES_FLAG, enum_types]
+
+
+def _program_args(ctx: BackendContext, fc: FramaC, enum_types: str) -> list[str]:
     defines = code_preprocessor_args(ctx)
-    argv = [fc.frama_c, "-machdep", MACHDEP]
+    argv = _typing_args(fc, enum_types)
     for warning in FATAL_KERNEL_WARNINGS:
         argv += ["-kernel-warn-key", warning]
     argv += [CPP_COMPLIANT_FLAG, CPP_COMMAND_FLAG, cpp_command(ctx)]
     return [*argv, "-cpp-extra-args=" + " ".join(defines)] if defines else argv
 
 
-def build_property_report_argv(ctx: BackendContext, fc: FramaC) -> list[str]:
-    return [*_program_args(ctx, fc), "-no-unicode", PROPERTY_REPORT_FLAG, "-report-print-properties", *ctx.spec.sources.editable]
+def build_property_report_argv(ctx: BackendContext, fc: FramaC, enum_types: str = GCC_ENUM_TYPES) -> list[str]:
+    return [*_program_args(ctx, fc, enum_types), "-no-unicode", PROPERTY_REPORT_FLAG, "-report-print-properties", *ctx.spec.sources.editable]
 
 
-def build_typing_argv(fc: FramaC, preprocessed: Path) -> list[str]:
-    return [fc.frama_c, "-machdep", MACHDEP, str(preprocessed)]
+def build_typing_argv(fc: FramaC, preprocessed: Path, enum_types: str = GCC_ENUM_TYPES) -> list[str]:
+    return [*_typing_args(fc, enum_types), str(preprocessed)]
 
 
 def build_wp_argv(
@@ -183,6 +190,7 @@ def build_wp_argv(
     report_json: Path,
     work_dir: Path,
     why3_conf: Path,
+    enum_types: str = GCC_ENUM_TYPES,
     global_variables: tuple[str, ...] = (),
     smoke_test_prover: str | None = None,
 ) -> list[str]:
@@ -190,7 +198,7 @@ def build_wp_argv(
     wp = spec.wp
     flags, _ = rte_flags(ctx)
     argv = [
-        *_program_args(ctx, fc),
+        *_program_args(ctx, fc, enum_types),
         KEEP_TEMP_FILES_FLAG,
         *flags,
         "-wp",

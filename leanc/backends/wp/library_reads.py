@@ -7,6 +7,7 @@ from typing import NamedTuple
 from leanc.backends.cbmc.text_agreement import PSEUDO_FILE_PREFIX, file_text, macro_read_outside
 from leanc.backends.clang import define_args
 from leanc.backends.wp.annotation_agreement import BACKSLASH_WORD
+from leanc.backends.wp.entered_files import without_macro_lines
 from leanc.lang.c_lexer import CSource
 from leanc.rules.library_macros import PASTE, library_macros
 from leanc.rules.outside_macros import FEATURE_TEST_MACROS, UnitFiles, defined_macro_read
@@ -24,9 +25,15 @@ COMPILE_DEFINES = Origin("compile.defines", 0)
 MACRO_LINE_STARTS = (["#", "define"], ["#", "undef"])
 RESERVED_NAME_FLAGS = ("-fsyntax-only", "-Wno-everything", "-Werror=reserved-identifier", "-ferror-limit=0")
 READ_BY_A_MACRO = "which a macro of the C library reads"
+INT_CAST = ["(", "int", ")"]
+NUMBER_IN_THE_BUILD = (
+    "a constant of an enum type for Frama-C, most often unsigned int, and a number in the build's library, which is an int; write it as (int)NAME"
+)
 HIDDEN_CHANGE = "uses #pragma pop_macro, which changes a macro without a line in any preprocessed text"
 _ANNOTATION_START_RE = re.compile(r"/\*@|//@")
 _LOGIC_NAME_RE = re.compile(r"\\(?=[A-Za-z_])")
+_ENUM_RE = re.compile(r"\benum\b[^{};]*\{([^}]*)\}")
+_ENUM_CONSTANT_RE = re.compile(r"(?:^|,)\s*(\w+)")
 _DEFINED_NAME_RE = re.compile(r"\s*(\w+)")
 _POP_MACRO_RE = re.compile(r"\bpop_macro\b")
 _RESERVED_NAME_RE = re.compile(r"^(.+?):(\d+):\d+: error: identifier '(\w+)' is reserved", re.MULTILINE)
@@ -99,6 +106,25 @@ class LibraryReads:
             if any(name in library.named for library in self.libraries):
                 return LibraryRead(Origin(self.project_file(file) or file, line), f"declares {name}, {READ_BY_A_MACRO}")
         return None
+
+    def enum_constant_of_frama_c_only(self) -> LibraryRead | None:
+        built, proved = (project_tokens(without_macro_lines(text), self.project_file) for text in self.texts)
+        suspects = self._enum_constants(self.texts[1]) - {token.text for token in built}
+        words = [token.text for token in proved]
+        for at, token in enumerate(proved):
+            if token.text in suspects and words[max(at - len(INT_CAST), 0) : at] != INT_CAST:
+                return LibraryRead(token.origin, f"names {token.text}, {NUMBER_IN_THE_BUILD}")
+        return None
+
+    def _enum_constants(self, preprocessed: str) -> set[str]:
+        outside, lines = False, []
+        for line in without_macro_lines(preprocessed).split("\n"):
+            marker = flagged_linemarker(line)
+            if marker is not None:
+                outside = self.project_file(marker.file) is None
+            elif outside:
+                lines.append(line)
+        return {name for body in _ENUM_RE.findall("\n".join(lines)) for name in _ENUM_CONSTANT_RE.findall(body)}
 
     def _project_sources(self) -> Iterator[tuple[str, CSource]]:
         markers = (flagged_linemarker(line) for text in self.texts for line in text.split("\n"))

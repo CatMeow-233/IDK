@@ -33,7 +33,7 @@ from leanc.backends.wp.clang_agreement import (
     MACRO_CONSEQUENCE,
     TEXT_CONSEQUENCE,
 )
-from leanc.backends.wp.library_reads import HIDDEN_CHANGE, RESERVED_NAME_FLAGS
+from leanc.backends.wp.library_reads import HIDDEN_CHANGE, NUMBER_IN_THE_BUILD, RESERVED_NAME_FLAGS
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
@@ -430,6 +430,15 @@ def test_the_standard_of_the_build_decides_which_names_are_declared(tmp_path):
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
 def test_a_reserved_name_no_library_macro_reads_does_not_matter(tmp_path):
     assert _comparison(tmp_path, "#include <errno.h>\nenum { __own = 1 };" + ADD_BODY.format("__own")) is None
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_constant_that_is_an_enum_constant_only_for_frama_c_is_an_error(tmp_path):
+    header = PLAIN_HEADER.replace("int add(", "#include <fenv.h>\n#include <unistd.h>\nint add(")
+    summary = _comparison(tmp_path, ADD_BODY.format("(a < FE_DIVBYZERO)"), header=header)
+    assert f"names FE_DIVBYZERO, {NUMBER_IN_THE_BUILD}" in summary
+    for name, alike in (("both", "(a == _SC_PAGESIZE)"), ("cast", "(a < (int)FE_DIVBYZERO)")):
+        assert _comparison(tmp_path / name, ADD_BODY.format(alike), header=header) is None
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
