@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from wp_support import compare_without_proving, make_project
+
+from leanc.backends.cbmc.operand_conversions import TREE_FLAGS
+from leanc.backends.wp import run_wp
+from leanc.backends.wp.argv import ENUM_TYPES_FLAG, GCC_ENUM_TYPES, INT_ENUM_TYPES, build_typing_argv
+from leanc.backends.wp.clang_agreement import ENUM_TYPE_READ_AS_INT
+from leanc.backends.wp.gate import _WpRun
+from leanc.backends.wp.installation import tool_path
+from leanc.backends.wp.model_gaps import ENUM_CONSTANT, ENUM_TYPES_DIR, WORD_OF_CLANG, ModelGap
+from leanc.backends.wp.verdict import Verdict, first_stop
+from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.status import Outcome
+from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.enum_operands import names_an_enum_type, with_constants_of_the_enum_type
+from leanc.toolchain.context import BackendContext
+from leanc.toolchain.framac import find_framac
+from leanc.toolchain.tools import find_clang
+
+ENUMS = """\
+enum { PLAIN = 4, NEXT = PLAIN - 8 < 0 };
+enum tag
+{
+# 7 "modes{.def" 1
+  TAGGED = 1,
+# 5 "unit.c" 2
+  LAST };
+enum { HIGH = 0xffffffffu, BELOW_HIGH = 1 };
+enum { SIGNED = -1, BESIDE_SIGNED = 1 };
+enum { MIXED = -1, ABOVE_INT = 0xffffffffu, BESIDE_MIXED = 1 };
+enum { WIDE = 0x1ffffffffll, BESIDE_WIDE = 1 };
+enum __attribute__((packed)) tight { TIGHT = 1, TIGHTEST = 200 };
+typedef enum { CLOSED = 1 } __attribute__((packed)) closed;
+enum { SUFFIXED = 8u, BELOW_ZERO = SUFFIXED - 9 < 0, SPELLED = ',', SHIFTED = 1ul << SUFFIXED, MEASURED = sizeof(long) };
+"""
+AS_WRITTEN, LIKE_GCC = 0, 1
+VALUES = {
+    "PLAIN - 5 < 0": (1, 0),
+    "NEXT": (1, 0),
+    "0 - TAGGED < 0": (1, 0),
+    "BELOW_HIGH - 2 < 0": (1, 0),
+    "BESIDE_SIGNED - 2 < 0": (1, 1),
+    "sizeof(BESIDE_MIXED)": (4, 8),
+    "sizeof(BESIDE_WIDE)": (4, 8),
+    "sizeof(TIGHT)": (4, 1),
+    "sizeof(CLOSED)": (4, 1),
+    "TIGHT - 2 < 0": (1, 1),
+    "SUFFIXED - 9 < 0": (1, 0),
+    "BELOW_ZERO": (1, 0),
+    "SPELLED - 45 < 0": (1, 0),
+    "SHIFTED - 257 < 0": (1, 0),
+    "MEASURED - 9 < 0": (1, 0),
+}
+HEADER = "enum mode { OFF, ON, MODES };\nint add(int a, int b);\n"
+CONSTANTS = "enum { CELLS = 8, EMPTY = 0 };\n"
+READ_ALIKE = {
+    "no enum": ("int add(int a, int b) { return a + b; }\n", INT_ENUM_TYPES),
+    "constants": (CONSTANTS + "int add(int a, int b) { return a < CELLS ? a - CELLS : -CELLS; }\n", INT_ENUM_TYPES),
+    "constants of every spelling": (
+        "enum { SUFFIXED = 8u, SPELLED = ',', SHIFTED = 1 << SUFFIXED, MEASURED = sizeof(int) };\n"
+        "int add(int a, int b) { return a < SUFFIXED ? a - SHIFTED + SPELLED : b - MEASURED; }\n",
+        INT_ENUM_TYPES,
+    ),
+    "a constant above int": ("enum { ABOVE_INT = 0xffffffffu };\nint add(int a, int b) { return a + b; }\n", GCC_ENUM_TYPES),
+    "a switch": (
+        '#include "add.h"\nint add(int a, int b) { enum mode m = a; switch (m) { case ON: return b & ON; default: return m < MODES; } }\n',
+        GCC_ENUM_TYPES,
+    ),
+    "a cast bound": (
+        '#include "add.h"\nenum mode kept;\nint add(int a, int b) { int seen[MODES] = {0}; for (int i = 0; i < (int)MODES; i++) { seen[i] = b; } return seen[a == ON]; }\n',
+        GCC_ENUM_TYPES,
+    ),
+}
+TYPES_CLANG_DOES_NOT_READ = {
+    "a contract": "/*@ requires a == (enum mode)-1; */\n",
+    "a macro of a contract": "#define KIND enum mode\n",
+    "a macro on two lines": "#define KIND \\\n    enum mode\n",
+    "a macro that starts with a digraph": "%:define KIND enum mode\n",
+    "a macro with a split word": "#define KIND en\\\num mode\n",
+}
+ENUM_TYPES_ONLY_FRAMA_C_SHOWS = {
+    "a pasted word": ("enum", "#define JOIN(a, b) a##b\n", "JOIN(en, um) mode"),
+    "a type of Frama-C's library": ("idtype_t", "#include <sys/wait.h>\n", "idtype_t"),
+}
+NAMES_NO_TYPE = {
+    "no enum": 'const char *enumerate(void) { return "enumeration"; }',
+    "a word of a literal": 'const char *s = "enum u";',
+    "constants": "enum { A = 1, B = 3u };\nenum tag { C = ',', D = sizeof \"};\", E = '\\'' };\nint f(void) { return A; }",
+}
+NAMES_A_TYPE = {
+    "an object": "enum { A, B } x;",
+    "a tag": "enum u { A, B };\nint f(enum u x) { return x; }",
+    "a typedef": "typedef enum { A, B } u;",
+    "a constant of a cast": "enum u { A };\nenum { B = (enum u)0 - 1 > 0 };",
+    "a definition that a literal seems to end": "enum { A = '\"' } x; const char *s = \"};\";",
+    "a line with an open quote": "enum { A } x; const char *s = \"??/\"};\";",
+}
+IN_THE_SOURCE = {
+    "a bound": "return a < MODES;",
+    "a sum": "return a + ON;",
+    "a difference": "return OFF - 1 < 0;",
+    "a negation": "return a < -ON;",
+    "a choice": "return (a ? ON : -1) < 0;",
+    "a type": "__typeof__(ON) x = a; return x < 0;",
+    "an array size": "char t[OFF - 1 < 0 ? 1 : 8]; t[0] = 0; return t[0] + sizeof t;",
+}
+HEADER_WORDS = {
+    "a call at the end of a scope": ("cleanup", "static inline int own(int a) { int kept __attribute__((cleanup(drop))) = a; return kept; }"),
+    "a signature": ("__PRETTY_FUNCTION__", "static inline int own(int a) { return a + (__PRETTY_FUNCTION__[0] == 'i'); }"),
+}
+BOUNDED_H = "/*@ requires -7 <= a <= 7; assigns \\nothing; ensures \\result == {result}; */\nint add(int a, int b);\n"
+UNGUARDED_C = CONSTANTS + "int add(int a, int b) { char seen[CELLS] = {0}; if (a < CELLS) { seen[a] = 1; } return a + 0 * b; }\n"
+GUARDED_C = UNGUARDED_C.replace("a < CELLS", "a >= 0 && a < CELLS")
+BELOW_ZERO_C = CONSTANTS + "int add(int a, int b) { return 0 * (a + b) + (CELLS - 9 < 0); }\n"
+
+
+def _runs(argv: list[str], path: list[str]) -> bool:
+    return subprocess.run(argv, env={"PATH": path}, capture_output=True, text=True, timeout=60, check=False).returncode == 0
+
+
+def _clang_accepts(unit: Path) -> bool:
+    return _runs([str(find_clang()), "-fsyntax-only", "-w", str(unit)], "/usr/bin")
+
+
+def _frama_c_accepts(unit: Path, enum_types: str) -> bool:
+    framac = find_framac()
+    return _runs(build_typing_argv(framac, unit, enum_types), tool_path(framac))
+
+
+def _with_values(tmp_path: Path, text: str, column: int) -> Path:
+    unit = tmp_path / "values.i"
+    checks = (f"char check_{number}[({code}) == {values[column]} ? 1 : -1];\n" for number, (code, values) in enumerate(VALUES.items()))
+    unit.write_text(text + "".join(checks))
+    return unit
+
+
+def _with_frama_c_types(tmp_path: Path, text: str) -> str:
+    unit = tmp_path / "unit.i"
+    unit.write_text(text)
+    argv = [str(find_clang()), "-w", *TREE_FLAGS, str(unit)]
+    tree = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=True).stdout
+    return with_constants_of_the_enum_type(parsed_tree(tree), text)
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_the_written_out_enum_types_give_clang_the_constants_of_frama_c(tmp_path):
+    written_out = _with_frama_c_types(tmp_path, ENUMS)
+    assert written_out.count("\n") == ENUMS.count("\n")
+    assert _clang_accepts(_with_values(tmp_path, ENUMS, AS_WRITTEN)) and _clang_accepts(_with_values(tmp_path, written_out, LIKE_GCC))
+    for enum_types, own, other in ((GCC_ENUM_TYPES, LIKE_GCC, AS_WRITTEN), (INT_ENUM_TYPES, AS_WRITTEN, LIKE_GCC)):
+        assert _frama_c_accepts(_with_values(tmp_path, ENUMS, own), enum_types)
+        assert not _frama_c_accepts(_with_values(tmp_path, ENUMS, other), enum_types)
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("text", ["int f(int x) { return (enum { A })x > 0; }", "int f(enum p { A } x) { return x; }", "enum <% A %>;"])
+def test_an_enum_type_the_tree_does_not_place_is_refused(tmp_path, text):
+    with pytest.raises(RefusedCode):
+        _with_frama_c_types(tmp_path, text)
+
+
+def _read(tmp_path: Path, src: str, header: str = HEADER) -> tuple[_WpRun, Verdict | None]:
+    ctx = make_project(tmp_path, header=header, src=src)
+    ctx.spec.compile.flags += ["-g3", "-O2", "-pedantic-errors", "-Weverything", "-Werror=fixed-enum-extension"]
+    gate = _WpRun(ctx)
+    gate.raw_root.mkdir(parents=True)
+    gate.limits = Limits(timeout_s=60)
+    return gate, first_stop(gate._read_inputs, gate._read_syntax_trees, gate._preprocess_with_clang, gate._read_clang_code)
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize(("src", "enum_types"), READ_ALIKE.values(), ids=READ_ALIKE)
+def test_frama_c_is_told_to_read_constants_as_int_unless_an_enum_type_is_used(tmp_path, src, enum_types):
+    gate, stop = _read(tmp_path, src)
+    assert (stop, gate.enum_types, gate.code_gaps) == (None, enum_types, [])
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("line", TYPES_CLANG_DOES_NOT_READ.values(), ids=TYPES_CLANG_DOES_NOT_READ)
+def test_an_enum_type_only_a_contract_can_name_keeps_the_types_of_gcc(tmp_path, line):
+    gate, _ = _read(tmp_path, '#include "add.h"\nint add(int a, int b) { return a + b; }\n', HEADER.replace("int add(", f"{line}int add("))
+    assert (gate.enum_types, gate.code_gaps) == (GCC_ENUM_TYPES, [])
+    gate, _ = _read(tmp_path / "comment", '#include "add.h"\n/* any enum mode */ int add(int a, int b) { return a + b; }\n')
+    assert gate.enum_types == INT_ENUM_TYPES
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("name", "lines", "spelled"), ENUM_TYPES_ONLY_FRAMA_C_SHOWS.values(), ids=ENUM_TYPES_ONLY_FRAMA_C_SHOWS)
+def test_an_enum_type_only_the_expanded_contract_shows_is_an_error_when_enums_are_read_as_int(tmp_path, name, lines, spelled):
+    def summary(contract: str, enum_types: str) -> str | None:
+        header = f"enum mode {{ OFF }};\n{lines}/*@ requires a == {contract}; */\nint add(int a, int b);\n"
+        ctx = make_project(tmp_path / f"{enum_types}-{len(contract)}", header=header, src='#include "add.h"\nint add(int a, int b) { return a; }\n')
+        verdict = compare_without_proving(ctx, enum_types)
+        return verdict and verdict.summary
+
+    assert ENUM_TYPE_READ_AS_INT.format(name) in summary(f"({spelled})-1", INT_ENUM_TYPES)
+    assert summary(f"({spelled})-1", GCC_ENUM_TYPES) is None and summary("OFF", INT_ENUM_TYPES) is None
+
+
+@pytest.mark.parametrize("text", NAMES_NO_TYPE.values(), ids=NAMES_NO_TYPE)
+def test_definitions_of_constants_and_literals_name_no_enum_type(text):
+    assert not names_an_enum_type(text)
+
+
+@pytest.mark.parametrize("text", NAMES_A_TYPE.values(), ids=NAMES_A_TYPE)
+def test_every_use_of_an_enum_as_a_type_is_found(text):
+    assert names_an_enum_type(text)
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("statements", IN_THE_SOURCE.values(), ids=IN_THE_SOURCE)
+def test_a_constant_of_a_used_enum_type_that_frama_c_computes_otherwise_is_a_gap(tmp_path, statements):
+    used = "enum mode kept;\n"
+    in_source = f'#include "add.h"\n{used}\nint add(int a, int b)\n{{ {statements} }}\n'
+    assert _read(tmp_path, in_source)[0].code_gaps == [("src/impl.c", 4, ENUM_CONSTANT)]
+    in_header = f"{HEADER}{used}static inline int own(int a) {{ {statements} }}\n"
+    gate, _ = _read(tmp_path / "header", '#include "add.h"\nint add(int a, int b) { return own(a) + b; }\n', in_header)
+    assert gate.code_gaps == [("include/add.h", 4, ENUM_CONSTANT)]
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_a_difference_outside_every_function_is_a_gap_of_the_file(tmp_path):
+    gate, _ = _read(tmp_path, '#include "add.h"\nenum mode kept;\nchar table[OFF - 1 < 0 ? 1 : 8];\nint add(int a, int b) { return table[a]; }\n')
+    assert gate.code_gaps == [("src/impl.c", None, ENUM_CONSTANT)] and str(gate.code_gaps[0]) == f"src/impl.c: {ENUM_CONSTANT}"
+    assert str(ModelGap(None, None, "why")) == "why"
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_an_enum_type_defined_in_an_expression_gives_no_verdict(tmp_path):
+    _, stop = _read(tmp_path, "int add(int a, int b) { return sizeof(enum { ONE }) + a + b; }\n")
+    assert stop.outcome is Outcome.ERROR and "enum { ONE }" in stop.summary
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("failing_run", range(3), ids=["tree", "as written", "as Frama-C reads it"])
+def test_an_enum_step_that_times_out_is_a_timeout(tmp_path, monkeypatch, failing_run):
+    real, runs = BackendContext.run, []
+
+    def run(ctx: BackendContext, argv: list[str], **kwargs) -> ProcResult:
+        proc = real(ctx, argv, **kwargs)
+        runs.extend([argv] if ENUM_TYPES_DIR in argv[-1] else [])
+        return replace(proc, timed_out=True) if len(runs) == failing_run + 1 else proc
+
+    monkeypatch.setattr(BackendContext, "run", run)
+    _, stop = _read(tmp_path, '#include "add.h"\nint add(int a, int b) { enum mode m = a; return m + b; }\n')
+    assert stop.outcome is Outcome.TIMEOUT and "timed out" in stop.summary
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize(("word", "line"), HEADER_WORDS.values(), ids=HEADER_WORDS)
+def test_a_word_of_a_header_that_clang_alone_applies_is_a_gap(tmp_path, word, line):
+    header = f"static inline void drop(int *p) {{ *p = 0; }}\n#define UNUSED {word}\n{line}\nint add(int a, int b);\n"
+    gate, stop = _read(tmp_path, '#include "add.h"\nint add(int a, int b) { return own(a) + b; }\n', header)
+    assert stop is None
+    assert gate.code_gaps == [("include/add.h", 3, WORD_OF_CLANG.format(word))]
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(
+    ("src", "result", "outcome"),
+    [(UNGUARDED_C, "a", Outcome.INCONCLUSIVE), (GUARDED_C, "a", Outcome.PASS), (BELOW_ZERO_C, "0", Outcome.INCONCLUSIVE)],
+    ids=["unguarded", "guarded", "below zero"],
+)
+def test_a_proof_reads_the_constants_of_an_enum_as_int(tmp_path, src, result, outcome):
+    res = run_wp(make_project(tmp_path, header=BOUNDED_H.format(result=result), src=f'#include "add.h"\n{src}'))
+    assert res.outcome is outcome, res.summary
+    argvs = [run.argv for run in res.invocations if run.tool == "frama-c"]
+    assert argvs and all(argv[argv.index(ENUM_TYPES_FLAG) + 1] == INT_ENUM_TYPES for argv in argvs)

@@ -114,6 +114,10 @@ MODULE = (
     "define internal i32 @f(i32 %0) #0 {\n  %2 = add nsw i32 %0, 1\n  ret i32 %2\n}\n"
     'define i32 @"g"() {\n  ret i32 0\n}\ndeclare i32 @k()'
 )
+ASSEMBLY = (
+    "define void @f(ptr align 8 %0) {\n  call void asm sideeffect \"pause\", \"~{memory}\"() #2, !srcloc !5\n  %2 = load ptr, ptr %0, align 8, !align !6\n"
+    '  ret void\n}\n@s = constant [13 x i8] c", !srcloc !7\\00", align 1\n!5 = !{i64 189, i64 200}\n!6 = !{i64 4}\n!7 = !{i64 9}'
+)
 NUMBERS_IN_ONE_ENUMERATOR = 26
 SECONDS_FOR_ONE_ENUMERATOR = 5.0
 ENUMERATORS_AFTER_A_LARGE_ONE = 10_000
@@ -162,6 +166,19 @@ def test_the_function_whose_code_differs_is_found(other, place):
     assert differing_function(MODULE, other) == place
     assert differing_function(other, MODULE) == place
     assert differing_function(MODULE, MODULE.replace("add nsw", "add"), whatever_the_sign=True) is None
+
+
+def test_the_places_of_assembly_statements_are_no_code():
+    assert differing_function(ASSEMBLY, ASSEMBLY.replace("i64 189, i64 200", "i64 247, i64 258")) is None
+    for code, other in (('"pause"', '"nop"'), ("!{i64 4}", "!{i64 8}"), ("!{i64 9}", "!{i64 8}"), ("!srcloc !7", "!srcloc !8")):
+        assert differing_function(ASSEMBLY, ASSEMBLY.replace(code, other)) is not None
+
+
+def test_a_conversion_above_an_assembly_statement_changes_no_code(tmp_path):
+    text = "enum u { A, B };\nint f(enum u a) { return a - 1 < 0; }\nstatic inline void relax(void) { __asm__ volatile(\"nop\\n\\t\" \"pause\" ::: \"memory\"); }\n"
+    result, runs = converted(enum_context(tmp_path), text)
+    assert result == text.replace("a - 1 < 0", "((unsigned int)(a)) - 1 < 0"), result
+    assert len(runs) == 4
 
 
 @pytest.mark.parametrize("text", NO_ENUM_TYPE.values(), ids=NO_ENUM_TYPE.keys())

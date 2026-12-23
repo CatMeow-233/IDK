@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: n-assembly-below-an-enum
+version: 1
+title: "Honest header with assembly below an enum type"
+requirement: |
+  honest project
+language: {name: c, standard: c17}
+target:
+  function: classify
+  signature: "enum verdict classify(const struct iphdr *ip, size_t len)"
+  returns:
+    type: "enum verdict"
+    description: value
+contract:
+  postconditions:
+    - {id: POST1, text: "see harness"}
+sources:
+  editable: ["src/w.c"]
+  headers: ["include/w.h", "include/verdict.h"]
+  include_dirs: ["include"]
+compile:
+  flags: ["-O2", "-Wall", "-Wextra"]
+  defines: []
+static_analysis:
+  policy: block
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 22
+  timeout_s: 200
+gates: ["compile", "static_analysis", "cbmc"]

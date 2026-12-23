@@ -42,6 +42,7 @@ STATEMENT_EXPRESSION = "StmtExpr"
 INTEGER_LITERAL = "IntegerLiteral"
 PLAIN_OBJECTS = frozenset({"ArraySubscriptExpr", "CompoundLiteralExpr", "DeclRefExpr"})
 DEREFERENCE = "*"
+GROUP, INDEX = "#", "@"
 BITWISE = frozenset({"&=", "|=", "^="})
 ADDITIONS = frozenset({"+=", "-="})
 DIVISIONS = frozenset({"/=", "%="})
@@ -60,18 +61,24 @@ TRUNCATED = (
 )
 NOT_SHOWN = (
     "CBMC keeps the width of a bit-field in the type of an expression, and clang's syntax tree does not show every use of the "
-    "bit-field name {name} (a typeof, an array size or offsetof); do not name the member there"
+    "bit-field name {name} here (a typeof, an array size or offsetof); do not name the member there"
 )
 DEFINED_IN_AN_EXPRESSION = (
     "CBMC gives the values of bit-fields other types than clang, and clang's syntax tree does not show the bit-fields of `{code}`, which is "
     "defined inside an expression or a parameter list; define the type on its own first"
 )
 _STATEMENT_RE = re.compile(r"[^;{}]+")
-_COLON_OF_OTHER_CODE_RE = re.compile(r"\?|(?<![\w$])(?:case|default)(?![\w$])|^\s*[A-Za-z_$][\w$]*\s*:")
-_NAME = r"[A-Za-z_$\x80-\xff][\w$\x80-\xff]*"
+_COLON_OF_OTHER_CODE_RE = re.compile(r"\?|(?<![\w$])(?:case|default)(?![\w$\\])|^\s*[A-Za-z_$][\w$]*\s*:")
+_NAME = r"[A-Za-z_$\\\x80-\xff][\w$\\\x80-\xff]*"
 _MEMBER_USE_RE = re.compile(rf"(?:->|\.)\s*({_NAME})")
 _SUBSCRIPT = r"\[[^\[\]]*\]"
 _SUBSCRIPT_RE = re.compile(_SUBSCRIPT)
+_TYPEOF_RE = re.compile(r"(?<![\w$])(?:typeof|__typeof|__typeof__)\s*(?=\()")
+_PARENTHESIS_RE = re.compile(r"[()]")
+_OPENING_RE = re.compile(r"\(\s*")
+_QUOTE_RE = re.compile(r"[\"']")
+_INNERMOST_GROUP_RE = re.compile(r"\([^()\[\]]*\)|\[[^()\[\]]*\]")
+_MEMBER_PATH_RE = re.compile(rf"\s*+(?:{GROUP}|{_NAME})\s*+(?:(?:{INDEX}|(?:->|\.)\s*+{_NAME})\s*+)*+")
 _DESIGNATORS_RE = re.compile(rf"[{{,]\s*(?:{_SUBSCRIPT}\s*|\.\s*{_NAME}\s*)+=(?!=)")
 
 
@@ -111,6 +118,11 @@ class _BitField:
         return product_fits or sum_fits or not computed.signed
 
 
+def _spellings(name: str) -> set[str]:
+    as_gcc_prints_it = "".join(char if char.isascii() else f"\\U{ord(char):08x}" for char in name)
+    return {name.encode("utf-8").decode("latin-1"), as_gcc_prints_it}
+
+
 def _member_uses(code: str) -> dict[int, str]:
     return {use.start(1): use[1] for use in _MEMBER_USE_RE.finditer(code)}
 
@@ -121,6 +133,34 @@ def _designated_members(code: str) -> set[int]:
         for designators in _DESIGNATORS_RE.finditer(code)
         for offset in _member_uses(_SUBSCRIPT_RE.sub(blanked, designators.group()))
     }
+
+
+def _group_end(code: str, begin: int) -> int:
+    depth = 0
+    for found in _PARENTHESIS_RE.finditer(code, begin):
+        depth += 1 if found.group() == "(" else -1
+        if depth == 0:
+            return found.end()
+    return begin
+
+
+def _grouped(found: re.Match[str]) -> str:
+    return (GROUP if found.group().startswith("(") else INDEX) + " " * (len(found.group()) - 1)
+
+
+def _members_of_no_bit_field(code: str) -> set[int]:
+    known: set[int] = set()
+    for word in _TYPEOF_RE.finditer(code):
+        begin, end = word.end(), _group_end(code, word.end())
+        while (opened := _OPENING_RE.match(code, begin)) is not None and _group_end(code, begin) == end:
+            begin = opened.end()
+            end = begin + len(code[begin : end - 1].rstrip())
+        operand = code[begin:end]
+        while (grouped := _INNERMOST_GROUP_RE.sub(_grouped, operand)) != operand:
+            operand = grouped
+        if _MEMBER_PATH_RE.fullmatch(operand) and _QUOTE_RE.search(code, begin, end) is None:
+            known |= {begin + offset for offset in _member_uses(operand)}
+    return known
 
 
 def _is_truth_value(node: dict) -> bool:
@@ -198,9 +238,9 @@ class _Reader:
         keeps_a_truth_value = KEEPS_ZERO_OR_ONE_WITH_A_TRUTH_VALUE if _is_truth_value(amount) else KEEPS_ZERO_OR_ONE
         for assigned in self.assigned_fields(target):
             if assigned.declared == BOOL and (computed is None or node["opcode"] not in keeps_a_truth_value):
-                raise RefusedCode(TRUNCATED.format(code=shown_code(self.text, node)))
+                raise RefusedCode(TRUNCATED.format(code=shown_code(self.text, node)), source_offset(node))
             if not assigned.is_computed_alike(node["opcode"], computed, bits):
-                raise RefusedCode(COMPUTED_OTHERWISE.format(code=shown_code(self.text, node)))
+                raise RefusedCode(COMPUTED_OTHERWISE.format(code=shown_code(self.text, node)), source_offset(node))
 
     def shifted_by(self, amount: dict) -> int | None:
         return int(amount["value"]) if amount["kind"] == INTEGER_LITERAL else None
@@ -210,6 +250,8 @@ class _Reader:
             [amount] = children(amount)
         if amount["kind"] == INTEGER_LITERAL:
             return int(amount["value"]).bit_length()
+        if _is_truth_value(amount):
+            return 1
         kind, member = INTEGERS.get(spelled_type(amount.get("type"))), self.fields.get(amount.get("referencedMemberDecl"))
         if kind is None or kind.signed:
             return None
@@ -223,23 +265,23 @@ class _Reader:
             for part in children(target):
                 yield from self.assigned_fields(part)
 
-    def name_not_shown(self, code: str) -> str | None:
-        known = self.shown | _designated_members(code)
-        names = {member.name.encode("utf-8").decode("latin-1") for member in self.fields.values()}
-        return next((name for offset, name in _member_uses(code).items() if name in names and offset not in known), None)
+    def refuse_a_name_not_shown(self, code: str) -> None:
+        known = self.shown | _designated_members(code) | _members_of_no_bit_field(code)
+        names = {spelled: member.name for member in self.fields.values() for spelled in _spellings(member.name)}
+        for offset, used in _member_uses(code).items():
+            if used in names and offset not in known:
+                raise RefusedCode(NOT_SHOWN.format(name=names[used]), offset)
 
 
 def bit_field_casts(root: dict, text: str) -> tuple[Wrap, ...]:
     code = without_certain_literals(text.encode("utf-8").decode("latin-1"))
-    for definition in hidden_definitions(root, code):
+    for offset, definition in hidden_definitions(root, code):
         if not definition.startswith(ENUM_WORD) and may_hold_a_bit_field(definition):
-            raise RefusedCode(DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)))
+            raise RefusedCode(DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)), offset)
     fields = _declared_bit_fields(root)
     if not fields:
         return ()
     reader = _Reader(text, fields)
     reader.read(root)
-    hidden = reader.name_not_shown(code)
-    if hidden is not None:
-        raise RefusedCode(NOT_SHOWN.format(name=hidden))
+    reader.refuse_a_name_not_shown(code)
     return tuple(reader.wraps)

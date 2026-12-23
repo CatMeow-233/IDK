@@ -32,11 +32,13 @@ from leanc.toolchain.context import BackendContext
 
 __all__ = [
     "CLANG_FLAGS",
+    "CONSTANTS_DIR",
     "CONSTANT_RULE_ID",
     "KINDS",
     "NO_CONSTANT_AGREEMENT",
     "NO_VERDICT",
     "ClangConstants",
+    "ConstantsOfAUnit",
     "check_constants",
     "ran_to_its_end",
 ]
@@ -74,14 +76,15 @@ class _CertifiedConstants:
         return {"certified": self.certified, "not_compared": list(self.not_compared)}
 
 
-@dataclass
-class _Unit:
+@dataclass(frozen=True)
+class ConstantsOfAUnit:
     ctx: BackendContext
     limits: Limits
     view: ClangView
+    directory: Path
     target: Path
     layouts_are_compared: bool
-    invocations: list[ToolInvocation]
+    invoke: Callable[[str, str, list[str]], ProcResult]
 
     @property
     def source(self) -> str:
@@ -95,13 +98,10 @@ class _Unit:
         return self.constants.problem(why, location)
 
     def run(self, tool: str, what: str, text: str, argv: Callable[[str], list[str]]) -> ProcResult:
-        path = Path(os.path.abspath(self.ctx.build_dir)) / BUILD_SUBDIR / CONSTANTS_DIR / what.replace(" ", "_") / self.target
+        path = self.directory / what.replace(" ", "_") / self.target
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-        proc = self.ctx.run(argv(sandbox_visible_path(path)), limits=self.limits, cwd=snapshot_cwd(self.ctx))
-        log_name = self.ctx.log_name(STAGE, f"constants {what} {self.source}")
-        self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, log_name))
-        return proc
+        return self.invoke(tool, f"constants {what} {self.source}", argv(sandbox_visible_path(path)))
 
     def clang(self, what: str, text: str) -> ProcResult:
         return self.run(CLANG_TOOL, what, text, lambda path: preprocessed_input_argv(self.view.unit.view_argv, CLANG_FLAGS, path))
@@ -202,12 +202,19 @@ def _location(site: ConstantSite) -> Location:
 def check_constants(
     ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
 ) -> dict[str, dict[str, Any]] | ToolProblem:
-    root = Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR
+    def invoke(tool: str, label: str, argv: list[str]) -> ProcResult:
+        proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
+        invocations.append(proc.to_invocation(tool, ctx.run_dir, ctx.log_name(STAGE, label)))
+        return proc
+
+    build = Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR
+    directory = build / CONSTANTS_DIR
     editable = {source for source, _ in inputs.editable}
     details: dict[str, dict[str, Any]] = {}
     units = list(zip(inputs.as_preprocessed, inputs.verify, inputs.clang_views, inputs.project_text, strict=True))
     for as_preprocessed, checked, view, (source, agreement) in reversed(units):
-        unit = _Unit(ctx, limits, view, Path(as_preprocessed).relative_to(root), source in editable, invocations)
+        target = Path(as_preprocessed).relative_to(build / VERIFY_DIR)
+        unit = ConstantsOfAUnit(ctx, limits, view, directory, target, source in editable, invoke)
         found = unit.certified(agreement, Path(checked).read_bytes().decode("utf-8"))
         if isinstance(found, ToolProblem):
             return found

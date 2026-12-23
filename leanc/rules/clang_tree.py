@@ -67,7 +67,9 @@ _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 
 
 class RefusedCode(ValueError):
-    pass
+    def __init__(self, why: str, offset: int | None = None):
+        super().__init__(why)
+        self.offset = offset
 
 
 @dataclass(frozen=True)
@@ -170,11 +172,11 @@ def _definition_at(code: str, start: int) -> str:
     return code[start:]
 
 
-def hidden_definitions(root: dict, code: str) -> Iterator[str]:
+def hidden_definitions(root: dict, code: str) -> Iterator[tuple[int, str]]:
     shown = {source_offset(node) for node in nodes(root) if node.get("kind") in (ENUM_DECL, RECORD_DECL) and has_source(node)}
     for definition in _DEFINITION_RE.finditer(code):
         if definition.start() not in shown:
-            yield _definition_at(code, definition.start())
+            yield definition.start(), _definition_at(code, definition.start())
 
 
 def constant_of(node: dict) -> int | None:

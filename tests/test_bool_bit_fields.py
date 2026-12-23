@@ -80,6 +80,8 @@ MAY_HOLD_A_BOOL_BIT_FIELD = (
     "int x = 'a; struct s { _Bool a : 1; }; int y = 'b; int z = 'c;",
     '__attribute__((annotate(R"(a" ? "b)"))) int x;\nstruct s { _Bool a : 1; };',
     'struct s { _Bool __attribute__((annotate(R"(a" ? "b)"))) a : 1; };',
+    "struct s { _Bool case\\U000000e9 : 1; };",
+    "struct s { _Bool default\\U000000e9 : 1; };",
 )
 NO_BIT_FIELD = (
     "struct s { _Bool a; };",

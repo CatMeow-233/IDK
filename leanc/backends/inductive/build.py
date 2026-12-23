@@ -40,7 +40,7 @@ from leanc.backends.inductive.harness_calls import (
 )
 from leanc.backends.inductive.harness_operands import converted_harness_texts
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
-from leanc.backends.inductive.harness_text import harness_text_agreement
+from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
@@ -174,6 +174,7 @@ class _Builder:
     layouts: dict[BuildMode, HarnessLayout] = field(default_factory=dict)
     models_text: str = ""
     models_unit: TrustedUnit | None = None
+    compared_harness: ComparedHarness | None = None
     harness_units: dict[BuildMode, TrustedUnit] = field(default_factory=dict)
     entries: tuple[FunctionEntry, ...] = ()
 
@@ -283,10 +284,11 @@ class _Builder:
 
     def check_harness_text(self) -> BuildProblem | None:
         text = self.harness[BuildMode.VERIFY].text
-        agreement = harness_text_agreement(self.steps, self.root, self.inductive.harness, text)
-        if isinstance(agreement, BuildProblem):
-            return agreement
-        self.result.harness_text = agreement.value
+        compared = harness_text_agreement(self.steps, self.root, self.inductive.harness, text)
+        if isinstance(compared, BuildProblem):
+            return compared
+        self.compared_harness = compared
+        self.result.harness_text = compared.agreement.value
         return None
 
     def convert_operands(self) -> BuildProblem | None:
@@ -304,6 +306,9 @@ class _Builder:
             if problem is not None:
                 return problem
         return None
+
+    def check_harness_constants(self) -> BuildProblem | None:
+        return harness_constant_problem(self.steps, self.root, self.compared_harness, self.harness[BuildMode.VERIFY].text)
 
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
@@ -430,6 +435,7 @@ class _Builder:
             self.check_harness_declarations,
             self.check_harness_text,
             self.convert_operands,
+            self.check_harness_constants,
             self.match_sites,
         ):
             problem = step()

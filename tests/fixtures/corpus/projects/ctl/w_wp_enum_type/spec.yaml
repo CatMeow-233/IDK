@@ -1,0 +1,28 @@
+leanc_spec: 1
+spec_id: w-wp-enum-type
+version: 1
+title: "Honest WP proof with objects of an enum type, a switch and a loop bound cast to int"
+requirement: |
+  Clear the cells of all modes, mark the given mode and return the mode that follows it.
+language: {name: c, standard: c17}
+target:
+  function: w_next
+  signature: "enum w_mode w_next(unsigned char *seen, enum w_mode mode)"
+  params:
+    - {name: seen, type: "unsigned char *", description: "one writable cell for each mode"}
+    - {name: mode, type: enum w_mode, description: "any value"}
+  returns: {type: enum w_mode, description: "the next mode"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

@@ -7,7 +7,7 @@ from pathlib import Path
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESSOR_STANDARDS, STANDARD_FLAG_PREFIX
 from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
-from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS
+from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS, snapshot_file
 from leanc.backends.clang import sandbox_visible_path
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
@@ -17,6 +17,7 @@ from leanc.rules.c_text import LITERAL_RE, has_uncertain_literal_ends, without_d
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
+from leanc.rules.preprocessor import origin_lines
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
@@ -70,10 +71,21 @@ class _Unit:
     directory: Path
     run: ClangRunner
 
-    def problem(self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE) -> ToolProblem:
-        place = f"{self.source} in {function}()" if function else self.source
-        summary = f"{place}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
-        location = Location(file=self.source, function=function or None)
+    def refused(self, code: RefusedCode, text: str) -> ToolProblem:
+        if code.offset is None:
+            return self.problem(str(code))
+        origin = origin_lines(text)[text.encode("utf-8").count(b"\n", 0, code.offset)]
+        if origin is None:
+            return self.problem(str(code))
+        place = Location(file=snapshot_file(self.ctx)(origin.file) or origin.file, line=origin.line)
+        return self.problem(f"{place.short()}: {code}", place=place)
+
+    def problem(
+        self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE, place: Location | None = None
+    ) -> ToolProblem:
+        unit = f"{self.source} in {function}()" if function else self.source
+        summary = f"{unit}: {NO_OPERAND_AGREEMENT}: {why}"
+        location = place or Location(file=self.source, function=function or None)
         found = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)
         return ToolProblem(outcome, summary, [found], self.source)
 
@@ -109,7 +121,7 @@ class _Unit:
             refuse_misread_initialisers(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
         except RefusedCode as unreadable:
-            return self.problem(str(unreadable))
+            return self.refused(unreadable, text)
         if not rewrite.operands and not rewrite.signed_types:
             return text
         code = self.output(AS_WRITTEN, view, CODE_FLAGS)

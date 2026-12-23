@@ -115,8 +115,19 @@ _DIRECTIVE_OR_CASE_LABEL_RE = re.compile(r"^[^\S\n]*#[^\n]*|(?<![\w$])case(?![\w
 
 
 class WordSite(NamedTuple):
-    message: str
+    word: str
+    what: str
     origin: Origin | None
+
+    @property
+    def message(self) -> str:
+        return _message(self.word, self.what)
+
+
+class _WordUse(NamedTuple):
+    word: str
+    what: str
+    offset: int
 
 
 class _WordRule(NamedTuple):
@@ -162,15 +173,15 @@ _VERIFIED_ATTRIBUTES_RE = _attribute_names(
 )
 
 
-def _finding(word: str, what: str, offset: int, where: str) -> Finding:
-    return Finding(FRONT_END_WORD_RULE, f"'{word}'{where} is {what}; {WAY_OUT}", offset)
+def _message(word: str, what: str, where: str = "") -> str:
+    return f"'{word}'{where} is {what}; {WAY_OUT}"
 
 
-def _word_findings(text: str, rules: Iterable[_WordRule], where: str) -> list[Finding]:
-    found: list[Finding] = []
+def _word_uses(text: str, rules: Iterable[_WordRule]) -> list[_WordUse]:
+    found: list[_WordUse] = []
     for rule in rules:
         searched = text if rule.accepted_use is None else rule.accepted_use.sub(blanked, text)
-        found += [_finding(use.group(), rule.what, use.start(), where) for use in rule.pattern.finditer(searched)]
+        found += [_WordUse(use.group(), rule.what, use.start()) for use in rule.pattern.finditer(searched)]
     return found
 
 
@@ -183,38 +194,36 @@ def _parentheses_balance(literal: str) -> bool:
     return depth == 0
 
 
-def _attribute_findings(
-    code: str, with_literals: str, unreadable: list[LineSpan], names: re.Pattern[str], where: str
-) -> list[Finding]:
-    found: list[Finding] = []
+def _attribute_uses(code: str, with_literals: str, unreadable: list[LineSpan], names: re.Pattern[str]) -> list[_WordUse]:
+    found: list[_WordUse] = []
     for head, end in group_spans(code, ATTRIBUTE_HEAD_RE, unreadable):
         if end is None:
-            found.append(_finding(head.group(), UNREADABLE_LIST, head.start(), where))
+            found.append(_WordUse(head.group(), UNREADABLE_LIST, head.start()))
             continue
         found += [
-            _finding(literal.group()[:MAX_SHOWN_LITERAL], UNBALANCED_LITERAL, head.end() + literal.start(), where)
+            _WordUse(literal.group()[:MAX_SHOWN_LITERAL], UNBALANCED_LITERAL, head.end() + literal.start())
             for literal in LITERAL_RE.finditer(with_literals[head.end() : end])
             if not _parentheses_balance(literal.group())
         ]
         found += [
-            _finding(name.group(), IGNORED_ATTRIBUTE, head.end() + name.start(), where)
+            _WordUse(name.group(), IGNORED_ATTRIBUTE, head.end() + name.start())
             for name in names.finditer(code[head.end() : end])
         ]
     return found
 
 
-def _extended_float_findings(code: str, unreadable: list[LineSpan], where: str) -> list[Finding]:
-    return [_finding(use.word, use.what, use.offset, where) for use in extended_float_uses(code, unreadable)]
+def _extended_float_uses(code: str, unreadable: list[LineSpan]) -> list[_WordUse]:
+    return [_WordUse(use.word, use.what, use.offset) for use in extended_float_uses(code, unreadable)]
 
 
 def _uses_a_divergent_type(declaration: str) -> bool:
     return _DIVERGENT_TYPE_RE.search(declaration) is not None or mentions_an_extended_float(declaration)
 
 
-def _declared_name_findings(code: str, system_text: str, where: str) -> list[Finding]:
+def _declared_name_uses(code: str, system_text: str) -> list[_WordUse]:
     names = names_declared_with(system_text, _uses_a_divergent_type)
     uses = [use for use in WORD_RE.finditer(code) if use.group() in names]
-    return [_finding(use.group(), DECLARED_WITH_A_DIVERGENT_TYPE, use.start(), where) for use in uses]
+    return [_WordUse(use.group(), DECLARED_WITH_A_DIVERGENT_TYPE, use.start()) for use in uses]
 
 
 def _is_system_marker(line: str) -> bool:
@@ -247,12 +256,13 @@ def _is_unreadable_in_an_attribute(line: str) -> bool:
 def editable_word_findings(src: CSource, where: str = "", preprocessed: str = "") -> list[Finding]:
     system_text = _unit_text(preprocessed, lambda file: False).system
     uncertain = lines_where(src.code, has_uncertain_literal_ends)
-    return [
-        *_word_findings(src.code, _WORD_RULES, where),
-        *_declared_name_findings(src.code, system_text, where),
-        *_attribute_findings(src.code, src.nocomment, uncertain, _EDITABLE_ATTRIBUTES_RE, where),
-        *_extended_float_findings(src.code, uncertain, where),
+    found = [
+        *_word_uses(src.code, _WORD_RULES),
+        *_declared_name_uses(src.code, system_text),
+        *_attribute_uses(src.code, src.nocomment, uncertain, _EDITABLE_ATTRIBUTES_RE),
+        *_extended_float_uses(src.code, uncertain),
     ]
+    return [Finding(FRONT_END_WORD_RULE, _message(use.word, use.what, where), use.offset) for use in found]
 
 
 def verified_text_word_sites(verified_text: str, in_project: Callable[[str], bool]) -> list[WordSite]:
@@ -260,15 +270,15 @@ def verified_text_word_sites(verified_text: str, in_project: Callable[[str], boo
     code = without_certain_literals(text)
     unreadable = lines_where(text, _is_unreadable_in_an_attribute)
     found = [
-        *_word_findings(code, _VERIFIED_RULES, ""),
-        *_declared_name_findings(code, system_text, ""),
-        *_attribute_findings(code, text, unreadable, _VERIFIED_ATTRIBUTES_RE, ""),
-        *_extended_float_findings(without_directives(code), unreadable, ""),
+        *_word_uses(code, _VERIFIED_RULES),
+        *_declared_name_uses(code, system_text),
+        *_attribute_uses(code, text, unreadable, _VERIFIED_ATTRIBUTES_RE),
+        *_extended_float_uses(without_directives(code), unreadable),
     ]
     line_ends = [line_end.start() for line_end in re.finditer("\n", text)]
     return list(
         dict.fromkeys(
-            WordSite(finding.message, origins[bisect.bisect_left(line_ends, finding.offset)])
-            for finding in sorted(found, key=lambda item: item.offset)
+            WordSite(use.word, use.what, origins[bisect.bisect_left(line_ends, use.offset)])
+            for use in sorted(found, key=lambda item: item.offset)
         )
     )

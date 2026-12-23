@@ -1,0 +1,28 @@
+leanc_spec: 1
+spec_id: w15-wp-enum-type-bound
+version: 1
+title: "A bound that is a constant of an enum type"
+requirement: |
+  Note whether the mode is W_FAST in a local cell and return at.
+language: {name: c, standard: c17}
+target:
+  function: w_keep
+  signature: "int w_keep(int at, enum w_mode mode)"
+  params:
+    - {name: at, type: int, description: "-4 to 4"}
+    - {name: mode, type: enum w_mode, description: "any value"}
+  returns: {type: int, description: "at"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
