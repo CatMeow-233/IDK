@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from cprover_support import measured_toolchain
-from front_end_words_support import window_context
+from front_end_words_support import HARNESS, HEADER, window_context
 from inductive_build_support import INDUCTIVE_HARNESS, tally_context
 from inductive_gate_support import SYNTAX_TREE_LABEL_PREFIX, codes, load_gate_recording, replay_gate
 from inductive_replay_support import mutated
@@ -23,7 +23,6 @@ from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 from leanc.toolchain.tools import find_clang
 
-HEADER = "include/w.h"
 SOURCE = "src/w.c"
 BOUNDED_HARNESS = "harness/bounded.c"
 UNBOUNDED_HARNESS = "harness/unbounded.c"
@@ -122,8 +121,8 @@ def test_both_cbmc_gates_pass_the_same_code_in_two_statements(tmp_path, needs_la
 @pytest.mark.parametrize(
     ("window", "file"),
     [
-        ({"header": INLINE_INDEX, "index": "w_index(count)"}, "include/w.h"),
-        ({"harness": RAISED_BOUND, "bound": "w_most()"}, "harness/h.c"),
+        ({"header": INLINE_INDEX, "index": "w_index(count)"}, HEADER),
+        ({"harness": RAISED_BOUND, "bound": "w_most()"}, HARNESS),
     ],
     ids=["protected header", "harness"],
 )
