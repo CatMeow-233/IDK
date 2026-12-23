@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from typing import NamedTuple
 
 from leanc.rules.c_text import without_certain_literals
 from leanc.rules.clang_tree import (
@@ -10,6 +9,7 @@ from leanc.rules.clang_tree import (
     INTEGERS,
     PARENTHESES,
     TYPEDEF_DECL,
+    WIDE_INTEGERS,
     IntegerType,
     RefusedCode,
     children,
@@ -26,9 +26,7 @@ REFERENCE = "DeclRefExpr"
 LITERALS = frozenset({"IntegerLiteral", "CharacterLiteral"})
 ADDRESS_OF = "&"
 POINTER_MARK = "*"
-EXACT_INTEGERS = {
-    **INTEGERS, "__int128": IntegerType("__int128", 128), "unsigned __int128": IntegerType("unsigned __int128", 128, False),
-}
+EXACT_INTEGERS = INTEGERS | WIDE_INTEGERS
 INEXACT = (
     "CBMC converts both operands of `{call}` to {result} before it computes, the build computes with their exact values, and {result} "
     "does not hold every value of `{operand}`, which has the type {type}; check its range and cast it to {result}, or use a wider result"
@@ -38,16 +36,8 @@ NOT_SHOWN = "clang's syntax tree does not show every use of {name}, whose operan
 _NAME_RE = re.compile(r"(?<![\w$])__builtin_(?:add|sub|mul)_overflow(?![\w$])")
 
 
-class _Range(NamedTuple):
-    low: int
-    high: int
-
-    @classmethod
-    def of(cls, kind: IntegerType) -> _Range:
-        return cls(-(1 << kind.bits - 1), (1 << kind.bits - 1) - 1) if kind.signed else cls(0, (1 << kind.bits) - 1)
-
-    def holds(self, other: _Range) -> bool:
-        return self.low <= other.low and other.high <= self.high
+def _holds(values: range, others: range) -> bool:
+    return values.start <= others.start and others.stop <= values.stop
 
 
 def may_check_an_overflow(text: str) -> bool:
@@ -60,17 +50,16 @@ def _inner(node: dict) -> dict:
     return node
 
 
-def _values(node: dict) -> _Range | None:
+def _values(node: dict) -> range | None:
     if node["kind"] in LITERALS:
-        return _Range(int(node["value"]), int(node["value"]))
+        return range(int(node["value"]), int(node["value"]) + 1)
     if node["kind"] == PARENTHESES:
         return _values(*children(node))
     kind = EXACT_INTEGERS.get(spelled_type(node.get("type")))
     if kind is None:
         return None
-    own = _Range.of(kind)
     operand = _values(*children(node)) if node["kind"] in CASTS else None
-    return operand if operand is not None and own.holds(operand) else own
+    return operand if operand is not None and _holds(kind.values, operand) else kind.values
 
 
 def _typedefs(root: dict) -> dict[str, set[str]]:
@@ -112,7 +101,7 @@ def refuse_inexact_overflow_checks(root: dict, text: str) -> None:
             values = _values(operand)
             if result is None or values is None:
                 raise RefusedCode(UNKNOWN_TYPES.format(call=shown_code(text, call)), source_offset(call))
-            if not _Range.of(result).holds(values):
+            if not _holds(result.values, values):
                 shown = {"call": shown_code(text, call), "operand": shown_code(text, operand), "type": spelled_type(operand["type"])}
                 raise RefusedCode(INEXACT.format(result=result.name, **shown), source_offset(call))
     for offset, name in spelled.items():

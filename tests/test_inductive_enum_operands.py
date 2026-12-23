@@ -12,7 +12,7 @@ from inductive_replay_support import cbmc_checked
 
 from leanc.backends.cbmc.operand_conversions import SIGN_STILL_READ
 from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.program_inputs import prepare_inputs
+from leanc.backends.cbmc.program_inputs import converted_unit_path, prepare_inputs
 from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.preprocess import NO_CONVERTED_TEXT
@@ -20,6 +20,7 @@ from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.float_conversions import OUT_OF_RANGE
 from leanc.toolchain.context import BackendContext
 
 pytestmark = [pytest.mark.usefixtures("needs_cbmc"), pytest.mark.usefixtures("needs_toolchain")]
@@ -56,6 +57,8 @@ SOURCE_WITH_A_BIT_FIELD = SOURCE.replace(MODES, STATE).replace(
     "enum tally_mode mode = x == 7 ? TALLY_ON : TALLY_OFF;", "struct tally_state state = {0};"
 )
 ALWAYS_IN_C = "(state.level = (unsigned)n) - 8 < 0"
+FITS_INT = "(int)(x > 3 ? 3.5 : 1.5) < 0"
+LEAVES_INT = "(int)(x * 4294967296.0) != 0"
 
 
 def _context(tmp_path: Path, condition: str, harness: str = RETURN_ONLY, text: str = SOURCE) -> BackendContext:
@@ -108,6 +111,14 @@ def test_bit_fields_of_the_harness_are_computed_as_in_the_build(tmp_path):
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.PROPERTY_UNPROVED], result.summary
 
 
+def test_a_floating_point_value_outside_the_integer_type_is_unproved(tmp_path):
+    honest = _gate(_context(tmp_path / "honest", FITS_INT))
+    assert honest.outcome is Outcome.PASS, honest.summary
+    wrong = _gate(_context(tmp_path / "wrong", LEAVES_INT))
+    assert wrong.outcome is Outcome.INCONCLUSIVE and codes(wrong) == [Reason.PROPERTY_UNPROVED], wrong.summary
+    assert OUT_OF_RANGE in wrong.summary
+
+
 def test_the_harness_is_compared_and_its_assumptions_are_listed_as_it_writes_them(tmp_path):
     assumption = "mode <= TALLY_ON"
     declaration = f"{MODES}\nint main(void)"
@@ -142,5 +153,7 @@ def test_a_conversion_of_the_harness_that_times_out_is_a_timeout(tmp_path):
 
 
 def test_an_editable_unit_the_cbmc_gate_did_not_convert_is_an_error(tmp_path):
-    result = run_inductive(cbmc_checked(_context(tmp_path, NEVER_IN_C)))
+    ctx = cbmc_checked(_context(tmp_path, NEVER_IN_C))
+    converted_unit_path(ctx, ctx.spec.sources.editable[0]).unlink()
+    result = run_inductive(ctx)
     assert result.outcome is Outcome.ERROR and NO_CONVERTED_TEXT in result.summary

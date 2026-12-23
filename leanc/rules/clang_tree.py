@@ -22,6 +22,7 @@ __all__ = [
     "PARENTHESES",
     "TYPEDEF_DECL",
     "UNSIGNED_INT",
+    "WIDE_INTEGERS",
     "IntegerType",
     "RefusedCode",
     "Wrap",
@@ -79,6 +80,10 @@ class IntegerType:
     signed: bool = True
     enum: bool = False
 
+    @property
+    def values(self) -> range:
+        return range(-(1 << self.bits - 1), 1 << self.bits - 1) if self.signed else range(1 << self.bits)
+
 
 INTEGERS = {
     kind.name: kind
@@ -87,6 +92,9 @@ INTEGERS = {
         IntegerType("signed char", 8), IntegerType("unsigned char", 8, False), IntegerType("unsigned short", 16, False),
         IntegerType("unsigned int", 32, False), *(IntegerType(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
     )
+}
+WIDE_INTEGERS = {
+    kind.name: kind for kind in (IntegerType("__int128", 128), IntegerType("unsigned __int128", 128, signed=False))
 }
 INT, UNSIGNED_INT, BOOL = INTEGERS["int"], INTEGERS["unsigned int"], INTEGERS["_Bool"]
 

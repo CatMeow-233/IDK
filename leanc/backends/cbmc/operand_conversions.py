@@ -14,8 +14,9 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
 from leanc.rules.c_text import LITERAL_RE, without_directives
-from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
+from leanc.rules.float_conversions import float_to_integer_checks, may_convert_a_float
 from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
 from leanc.rules.overflow_builtins import may_check_an_overflow, refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import Origin, origin_lines
@@ -111,8 +112,11 @@ class _Unit:
             refuse_misread_initialisers(root, view)
             refuse_inexact_overflow_checks(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
+            checks = float_to_integer_checks(root, view)
         except RefusedCode as refused:
             return self.problem(str(refused), origin=None if refused.offset is None else _origin_at(view, text, refused.offset))
+        checked = (*rewrite.operands, *checks)
+        rewrite = rewrite.with_casts(tuple(Wrap(check.begin, check.end, "(", ")") for check in checks))
         if not rewrite.operands and not rewrite.signed_types:
             return text
         code = self.output(AS_WRITTEN, view, CODE_FLAGS)
@@ -127,7 +131,7 @@ class _Unit:
         still_read = differing_function(converted, signed, whatever_the_sign=True)
         if still_read is not None:
             return self.problem(SIGN_STILL_READ, function=still_read)
-        return rewrite.converted(text)
+        return wrapped(text, checked)
 
 
 def _origin_at(view: str, text: str, offset: int) -> Origin | None:
@@ -136,7 +140,13 @@ def _origin_at(view: str, text: str, offset: int) -> Origin | None:
 
 def may_compute_differently(text: str) -> bool:
     code = LITERAL_RE.sub("", without_directives(text))
-    return may_read_enums_differently(text) or may_hold_a_bit_field(code) or may_initialise_differently(code) or may_check_an_overflow(code)
+    return (
+        may_read_enums_differently(text)
+        or may_hold_a_bit_field(code)
+        or may_initialise_differently(code)
+        or may_check_an_overflow(code)
+        or may_convert_a_float(code)
+    )
 
 
 def operands_converted(
