@@ -59,7 +59,7 @@ LIBRARY_TESTS = ("defined(__GLIBC__)", "!__has_include(<__fc_builtin.h>)")
 MACROS_THE_LIBRARY_READS = {
     "a type for one tool": ("__UINT16_T", "#ifndef __clang__\n#define __UINT16_T unsigned char\n#endif\n#include <stdint.h>"),
     "a type of Frama-C's library": ("__UINT16_T", "#include <stddef.h>\n#define __UINT16_T unsigned char\n#include <stdint.h>"),
-    "a type of the build's library": ("__uint16_t", "#define __uint16_t unsigned char\n#include <stdint.h>"),
+    "a type of the build's library": ("__uint16_t", "#include <sys/types.h>\n#define __uint16_t unsigned char\n#include <stdint.h>"),
     "a contract": ("valid_read_string", "#define valid_read_string(s) \\true\n#include <string.h>"),
     "a macro of Frama-C's library": ("SCHAR_MAX", "#include <limits.h>\n#undef SCHAR_MAX\n#define SCHAR_MAX 3"),
     "a macro of the build's library": ("__INT_MAX__", "#include <limits.h>\n#define __INT_MAX__ 3"),
