@@ -31,6 +31,7 @@ LIBRARY_TYPE_BY_TOOL = (
     "#define __need_wint_t\n#include <stddef.h>\n#define TALLY_MOST (int)(wint_t)1000000\n"
 )
 SIZE_BOUND = "n <= (int)sizeof({}) - 21"
+SIZE_BESIDE_A_CHECKED_CONVERSION = "(int)(n * 0.5) <= (int)sizeof({}) / 2 - 11"
 SIZE_FOR_BOTH_TOOLS = f"sizeof ( va_list ) at {INDUCTIVE_HARNESS}:10 is 8 for CBMC and 24 for clang"
 REGION = "#pragma region tally\n#pragma endregion\n"
 FIRST_COMPILE = "verify compile trusted_0_models"
@@ -124,8 +125,9 @@ def test_a_pragma_gcc_prints_and_clang_drops_is_accepted(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
-def test_a_size_in_the_harness_that_only_the_build_has_gives_no_inductive_verdict(tmp_path):
-    result = run_inductive(cbmc_checked(_with_header(tmp_path, "#include <stdarg.h>\n", SIZE_BOUND.format("va_list"))))
+@pytest.mark.parametrize("bound", [SIZE_BOUND, SIZE_BESIDE_A_CHECKED_CONVERSION])
+def test_a_size_in_the_harness_that_only_the_build_has_gives_no_inductive_verdict(tmp_path, bound):
+    result = run_inductive(cbmc_checked(_with_header(tmp_path, "#include <stdarg.h>\n", bound.format("va_list"))))
     assert result.outcome is Outcome.ERROR and SIZE_FOR_BOTH_TOOLS in result.summary, result.summary
-    build = built(_with_header(tmp_path / "same", "", SIZE_BOUND.format("long[3]")))
+    build = built(_with_header(tmp_path / "same", "", bound.format("long[3]")))
     assert build.built, build.problem
