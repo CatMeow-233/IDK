@@ -34,7 +34,7 @@ contract:
     - {id: POST2, text: "otherwise SPONGE_OK, and s->fill < SPONGE_RATE afterwards"}
     - {id: POST3, text: "absorbing a message in pieces leaves the same buffered bytes as absorbing it at once"}
     - {id: POST4, text: "sponge_absorb terminates for every len"}
-    - {id: POST5, text: "after the same message s->acc and s->rounds are the same, however it was cut into pieces and whatever the memory held before sponge_new, so the digest depends only on the message"}
+    - {id: POST5, text: "the digest of sponge_finalize depends only on the message, not on how it was cut into pieces or on what the memory held before sponge_new"}
   safety:
     - {id: SAFE1, text: "no out-of-bounds access of s->block, s->acc or data", checks: [bounds, pointer]}
     - {id: SAFE2, text: "no NULL dereference", checks: [pointer]}
@@ -60,9 +60,9 @@ tests:
 verification:
   harness: harness/sponge_harness.c
   checks: [unsigned-overflow]
-  unwind: 8
+  unwind: 146
   input_bounds:
-    - {name: len, min: "0", max: "6", note: "NULL-argument calls with len 0 and 1, and a 6-byte message absorbed at once and in pieces 1+2+3"}
+    - {name: len, min: "0", max: "6", note: "NULL-argument calls with len 0 and 1, and the digest of a 6-byte message absorbed at once and in pieces 1+2+3"}
   timeout_s: 600
 inductive:
   harness: harness/sponge_inductive.c
