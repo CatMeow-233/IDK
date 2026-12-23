@@ -14,6 +14,7 @@ __all__ = [
     "AFTER_EXPANSION",
     "C23_CONDITIONAL_DIRECTIVES",
     "C_HEADER_SUFFIX",
+    "FEATURE_TEST_MACROS",
     "LINE_CONTROL_DIRECTIVE",
     "MACRO_DEFINITION_DIRECTIVES",
     "TOOL_DEPENDENT_PREDEFINED_MACRO_RE",
@@ -87,6 +88,18 @@ OCTAL_BASE = 8
 FILE_NAME_ENCODING = "utf-8"
 FILE_NAME_ERRORS = "surrogateescape"
 _DRIVE_LETTER_RE = re.compile(r"^[A-Za-z]:")
+
+FEATURE_TEST_MACROS = frozenset(
+    {
+        "_GNU_SOURCE", "_DEFAULT_SOURCE", "_BSD_SOURCE", "_SVID_SOURCE", "_POSIX_SOURCE", "_POSIX_C_SOURCE",
+        "_XOPEN_SOURCE", "_XOPEN_SOURCE_EXTENDED", "_ISOC99_SOURCE", "_ISOC11_SOURCE", "_ISOC2X_SOURCE",
+        "_LARGEFILE_SOURCE", "_LARGEFILE64_SOURCE", "_FILE_OFFSET_BITS",
+    }
+)
+FEATURE_TEST_MACRO_ADVICE = (
+    ". An edit of the editable files can drop this feature-test macro and use only what the headers declare without "
+    "it; otherwise set it in compile.defines of the spec, where every tool gets it (needs a new approval)"
+)
 
 TOOL_DEPENDENT_PREDEFINED_MACRO_RE = re.compile(
     r"\b(__clang\w*|__GNUC\w*|__OPTIMIZE\w*|__llvm\w*|__TIME__|__DATE__|__TIMESTAMP__|__COUNTER__|"
@@ -204,8 +217,9 @@ def divergent_macro_findings(directive: Directive, idents: list[str], consequenc
     if not idents:
         return []
     uniq = ", ".join(dict.fromkeys(idents))
+    selects_library_api = directive.name == "define" and defined_macro(directive) in FEATURE_TEST_MACROS
     return [Finding("TOOL_DIVERGENCE", (f"#{directive.name} on {uniq}: compiler-, optimiser- or verifier-specific "
-                    f"macros {consequence}"), directive.offset)]
+                    f"macros {consequence}{FEATURE_TEST_MACRO_ADVICE if selects_library_api else ''}"), directive.offset)]
 
 
 def assertion_predicate_findings(directive: Directive) -> list[Finding]:

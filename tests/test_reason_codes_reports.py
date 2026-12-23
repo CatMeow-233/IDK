@@ -49,7 +49,7 @@ MARKUP_DETAIL = "f() *returns* `x` | <b>"
 def test_summary_adds_reason_codes_and_keeps_every_existing_key(status):
     vr = _vr(status)
     data = summary(vr)
-    assert set(data) == SUMMARY_KEYS_BEFORE_REASON_CODES | {"reason_codes"}
+    assert set(data) == SUMMARY_KEYS_BEFORE_REASON_CODES | {"reason_codes", "source_hashes"}
     assert data["reason_codes"] == [code.model_dump(mode="json") for code in vr.reason_codes]
     assert bool(data["reason_codes"]) is not is_success(status)
 

@@ -96,9 +96,11 @@ static int test_stats(void)
 
 static int test_init_errors(void)
 {
+    static int largest[RING_MAX_CAPACITY];
     int storage[2];
     struct ring r;
     int f = 0;
+    f |= check(ring_init(&r, largest, RING_MAX_CAPACITY) == RING_OK, "largest capacity accepted");
     f |= check(ring_init(&r, storage, 0) == RING_ERR_CAPACITY, "capacity 0");
     f |= check(ring_init(&r, storage, RING_MAX_CAPACITY + 1) == RING_ERR_CAPACITY, "capacity too large");
     f |= check(ring_init(&r, NULL, 2) == RING_ERR_NULL, "NULL storage");

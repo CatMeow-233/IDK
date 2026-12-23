@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from leanc.foundation.errors import ProviderError
+from leanc.foundation.errors import MalformedAnswerError, ProviderError
 from leanc.foundation.models import (
     CounterexampleInput,
     Diagnostic,
@@ -315,13 +315,12 @@ def test_retries_exhausted_with_exponential_backoff(fake, make, spec, sleeps):
 
 
 def test_connection_refused_is_retried_then_reported(sleeps, tmp_path, spec):
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    prov = OpenAICompatProvider(f"http://127.0.0.1:{port}/v1", KEY, "m", max_retries=2, proxy="none", sleep=sleeps.append)
-    with pytest.raises(ProviderError, match="connection error") as ei:
-        prov.generate_code(codegen_req(spec))
+    with socket.socket() as bound_without_listening:
+        bound_without_listening.bind(("127.0.0.1", 0))
+        port = bound_without_listening.getsockname()[1]
+        prov = OpenAICompatProvider(f"http://127.0.0.1:{port}/v1", KEY, "m", max_retries=2, proxy="none", sleep=sleeps.append)
+        with pytest.raises(ProviderError, match="connection error") as ei:
+            prov.generate_code(codegen_req(spec))
     assert "after 3 attempt(s)" in str(ei.value) and len(sleeps) == 2
 
 
@@ -368,9 +367,10 @@ def test_401_is_not_retried_and_never_leaks_the_key(fake, make, spec, tmp_path, 
 )
 def test_malformed_or_failed_responses_raise(fake, make, spec, reply, match):
     fake.push(reply)
-    with pytest.raises(ProviderError, match=match):
+    with pytest.raises(ProviderError, match=match) as raised:
         make(max_retries=0).generate_code(codegen_req(spec))
     assert len(fake.requests) == 1
+    assert isinstance(raised.value, MalformedAnswerError) is ("malformed model answer" in str(raised.value))
 
 
 def test_redirects_are_not_followed(fake, make, spec):

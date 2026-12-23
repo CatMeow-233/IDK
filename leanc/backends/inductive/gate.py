@@ -27,10 +27,10 @@ from leanc.backends.inductive.findings import (
     property_findings,
     reason_codes,
 )
-from leanc.backends.inductive.probes import expected_probes, judge_probes
+from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem
 from leanc.backends.inductive.program import BuildMode
-from leanc.backends.inductive.runs import INDUCTIVE_CHECKS, CheckedRun, checked_run, inductive_unwind
+from leanc.backends.inductive.runs import INDUCTIVE_CHECKS, CheckedRun, checked_run, inductive_unwind, listed_properties
 from leanc.backends.inductive.scope import ScopeInputs, no_claim_statements, scope_details, scope_statements
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
@@ -55,6 +55,7 @@ class _Runs:
     unwind: int = 0
     version: str | None = None
     platform: str | None = None
+    unwind_cut: bool = False
     loops: dict[str, EvidencedLoop] = field(default_factory=dict)
     property_classes: dict[str, int] = field(default_factory=dict)
 
@@ -85,9 +86,11 @@ class _Gate:
             }
         )
 
-    def record(self, mode: BuildMode, checked: CheckedRun, steps: ToolSteps) -> None:
-        self.invocations.append(checked.run.invocation)
-        self.details["argv"].update({label: argv for label, argv in steps.argv.items() if label not in self.details["argv"]})
+    def absorb_steps(self, steps: ToolSteps) -> None:
+        self.invocations.extend(steps.invocations)
+        self.details["argv"].update(steps.argv)
+
+    def record(self, mode: BuildMode, checked: CheckedRun) -> None:
         self.details["raw"][mode.value] = checked.run.raw_ref
         self.diagnostics.extend(checked.diagnostics)
         self.runs.version = self.runs.version or checked.version
@@ -130,12 +133,13 @@ class _Gate:
     def verify(self, steps: ToolSteps) -> BuildProblem | None:
         harness = self.ctx.spec.inductive.harness
         checked = checked_run(steps, BuildMode.VERIFY, self.build.verify.instrumented, self.runs.unwind)
-        self.record(BuildMode.VERIFY, checked, steps)
+        self.record(BuildMode.VERIFY, checked)
         if checked.problem is not None:
             return checked.problem
         results = checked.results
         tally = tally_properties(results)
         self.runs.property_classes = property_class_counts(results)
+        self.runs.unwind_cut = bool(tally.unwinding_failed)
         in_source, listed = harness_assertion_counts(results, self.harness_text(), harness)
         self.details["properties"] = {
             "total": tally.checked,
@@ -167,14 +171,23 @@ class _Gate:
 
     def vacuity(self, steps: ToolSteps) -> BuildProblem | None:
         build = self.build
-        checked = checked_run(steps, BuildMode.VACUITY, build.vacuity.instrumented, self.runs.unwind)
-        self.record(BuildMode.VACUITY, checked, steps)
+        program, unwind = build.vacuity.instrumented, self.runs.unwind
+        listed = listed_properties(steps, program, unwind)
+        if isinstance(listed, BuildProblem):
+            return listed
+        probes = [entry["name"] for entry in listed if is_probe(entry)]
+        checked = checked_run(steps, BuildMode.VACUITY, program, unwind, probes)
+        self.record(BuildMode.VACUITY, checked)
         if checked.problem is not None:
             return checked.problem
-        unwind_cut = bool(tally_properties(checked.results).unwinding_failed)
         expected = expected_probes(build.entries, build.contracts, build.claimed_calls)
         judgement = judge_probes(
-            checked.run, self.harness_text(), self.ctx.spec.inductive.harness, expected, unwind_cut, build.reach_sites
+            checked.run,
+            self.harness_text(),
+            self.ctx.spec.inductive.harness,
+            expected,
+            self.runs.unwind_cut,
+            build.reach_sites,
         )
         self.details["vacuity"] = judgement.details
         self.details["notes"].extend(judgement.notes)
@@ -237,8 +250,6 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     steps = ToolSteps.start(ctx)
     gate.details["timeout_s_per_run"] = steps.limits.timeout_s
     gate.runs.unwind = inductive_unwind(ctx.spec, build.contracts)
-    for step in (gate.verify, gate.vacuity):
-        problem = step(steps)
-        if problem is not None:
-            return gate.stop(problem)
-    return gate.verdict()
+    problem = gate.verify(steps) or gate.vacuity(steps)
+    gate.absorb_steps(steps)
+    return gate.stop(problem) if problem is not None else gate.verdict()

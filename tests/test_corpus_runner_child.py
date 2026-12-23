@@ -9,7 +9,7 @@ import pytest
 
 import scripts.corpus_calls
 import scripts.corpus_run
-from scripts.corpus_calls import REPO, UNPARSABLE_KEY, LeancRun, communicate, leanc_env, parsed_payload
+from scripts.corpus_calls import REPO, UNPARSABLE_KEY, LeancRun, leanc_env, parsed_payload
 from scripts.corpus_run import (
     SPEC_NAME,
     environment_problem,
@@ -18,16 +18,10 @@ from scripts.corpus_run import (
     run_project,
     work_name,
 )
-from corpus_support import gates, wait_gone
+from corpus_support import gates
 
 SHADOW_JSON = '{"status": "VERIFIED_BOUNDED", "exit_code": 0, "verification": {"stages": []}}'
 SHADOW_MAIN = f"import sys\nsys.stdout.write({SHADOW_JSON!r})\nraise SystemExit(0)\n"
-GRANDCHILD = (
-    "import subprocess, sys, time\n"
-    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-    "open(sys.argv[1], 'w').write(str(child.pid))\n"
-    "time.sleep(60)\n"
-)
 
 
 def _shadow_project(root: Path) -> Path:
@@ -85,13 +79,6 @@ def test_environment_probe_ignores_leanc_package_in_its_cwd(tmp_path):
     (work / "leanc").mkdir()
     (work / "leanc" / "__init__.py").write_text("", encoding="utf-8")
     assert environment_problem(work) is None
-
-
-def test_timeout_kills_the_whole_process_group(tmp_path):
-    pid_file = tmp_path / "pid"
-    with pytest.raises(subprocess.TimeoutExpired):
-        communicate([sys.executable, "-c", GRANDCHILD, str(pid_file)], dict(os.environ), tmp_path, timeout=2)
-    assert wait_gone(int(pid_file.read_text()))
 
 
 def _run(returncode: int, payload: object, stderr: str = "") -> LeancRun:

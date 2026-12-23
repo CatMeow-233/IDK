@@ -4,7 +4,7 @@ import json
 import subprocess
 
 import pytest
-from inductive_build_support import CBMC_TIMEOUT_S, TALLY, tally_context, tally_spec_data
+from inductive_build_support import CBMC_TIMEOUT_S, INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
 from inductive_gate_support import (
     CBMC_LABELS,
     TALLY_CBMC_RECORDING,
@@ -15,8 +15,9 @@ from inductive_gate_support import (
 from inductive_replay_support import cbmc_checked, load_recording
 
 from leanc.backends.inductive import build_inductive, run_inductive
+from leanc.backends.inductive.probes import is_probe
 from leanc.backends.inductive.program import BuildMode
-from leanc.backends.inductive.runs import cbmc_argv, inductive_unwind
+from leanc.backends.inductive.runs import cbmc_argv, inductive_unwind, listed_properties
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
@@ -49,8 +50,11 @@ def _shape(entries):
     shape = {}
     for entry in entries:
         if entry["label"] in CBMC_LABELS:
-            results = next(message["result"] for message in json.loads(entry["stdout"]) if "result" in message)
-            shape[entry["label"]] = (entry["exit_code"], sorted((result["property"], result["status"]) for result in results))
+            messages = json.loads(entry["stdout"])
+            results = next((message["result"] for message in messages if "result" in message), [])
+            names = next((message["properties"] for message in messages if "properties" in message), [])
+            answers = sorted((result["property"], result["status"]) for result in results)
+            shape[entry["label"]] = (entry["exit_code"], answers, sorted((entry["name"], entry["description"]) for entry in names))
     return shape
 
 
@@ -111,6 +115,72 @@ def test_the_return_only_harness_passes_with_the_terminating_source(tmp_path):
     assert result.outcome is Outcome.PASS, result.summary
 
 
+LONG_LOOP_AND_UNCALLED_PROBES = '''
+#include <assert.h>
+#include <stdlib.h>
+#include "leanc.h"
+#include "tally.h"
+
+static int unused(void) { LEANC_REACH("unused"); return 1; }
+int uncalled(void) { LEANC_REACH("uncalled"); return 2; }
+
+int main(void)
+{
+    int a[2] = {1, 2};
+    int c = tally_below(a, 2, nondet_int());
+    LEANC_REACH("returned");
+    for (int i = 0; i < 9; i++) {
+        c += i;
+    }
+    LEANC_REACH("behind_the_loop");
+    if (c > 1000) {
+        LEANC_REACH("dead");
+    }
+    return 0;
+}
+'''
+SELECTION_PROJECTS = {
+    "all reached": {"harness": "branches.c", "data": tally_spec_data(), "contracts": None},
+    "never returns": {"source": TALLY / "src" / "assume_end.c"},
+    "infinite loop": {
+        "source": TALLY / "src" / "spin.c",
+        "contracts": below_contract(6, invariant=["0 <= c", "c <= 1"], assigns=["c"], decreases="n"),
+    },
+    "library loop": {"source": TALLY / "src" / "strlen.c"},
+    "long harness loop": {"extra": {INDUCTIVE_HARNESS: LONG_LOOP_AND_UNCALLED_PROBES}},
+}
+
+
+
+@pytest.mark.parametrize("name", sorted(SELECTION_PROJECTS))
+def test_selecting_the_probes_leaves_out_the_other_listed_properties_and_changes_no_result(tmp_path, name):
+    project = {"harness": "return_only.c", "data": tally_spec_data(BELOW), "contracts": below_contract(6), **SELECTION_PROJECTS[name]}
+    ctx = tally_context(tmp_path, **project)
+    build = build_inductive(cbmc_checked(ctx))
+    assert build.built, build.problem
+    steps, unwind = ToolSteps.start(ctx), inductive_unwind(ctx.spec, build.contracts)
+    program = build.vacuity.instrumented
+    listed = listed_properties(steps, program, unwind)
+    probes = [entry["name"] for entry in listed if is_probe(entry)]
+    left_out = {entry["name"] for entry in listed} - set(probes)
+    _, answers = cbmc_statuses(cbmc_argv(steps, BuildMode.VACUITY, program, unwind))
+    _, selected_answers = cbmc_statuses(cbmc_argv(steps, BuildMode.VACUITY, program, unwind, probes))
+    assert selected_answers == [answer for answer in answers if answer[0] not in left_out]
+    assert probes and left_out and set(probes) <= {name for name, _ in selected_answers}
+
+
+def test_probes_that_never_run_make_the_harness_vacuous(tmp_path):
+    ctx = tally_context(
+        tmp_path, data=tally_spec_data(BELOW), contracts=below_contract(6), extra={INDUCTIVE_HARNESS: LONG_LOOP_AND_UNCALLED_PROBES}
+    )
+    result = run_inductive(cbmc_checked(ctx))
+    assert result.outcome is Outcome.INCONCLUSIVE
+    assert {Reason.UNWIND_INSUFFICIENT, Reason.VACUOUS_HARNESS} <= set(codes(result))
+    assert result.details["vacuity"]["probes"] == {
+        "returned": True, "behind_the_loop": False, "dead": False, "unused": False, "uncalled": False,
+    }
+
+
 def test_the_gate_passes_in_the_bwrap_sandbox(tmp_path, needs_bwrap):
     options = VerifyOptions(sandbox_preference="auto")
     ctx = tally_context(tmp_path, harness="return_only.c", data=tally_spec_data(BELOW), contracts=below_contract(6), options=options)
@@ -151,12 +221,6 @@ def test_a_slow_run_times_out_and_never_passes(tmp_path):
     result = tally_gate(tmp_path, timeout_s=1)
     assert result.outcome is Outcome.TIMEOUT and result.status is Status.TIMEOUT
     assert codes(result)[0] is Reason.GATE_TIMEOUT and "timed out" in result.summary
-
-
-def cbmc_statuses(argv):
-    done = subprocess.run(argv, capture_output=True, text=True, timeout=CBMC_TIMEOUT_S, check=False)
-    results = next(message["result"] for message in json.loads(done.stdout) if "result" in message)
-    return done.returncode, sorted((result["property"], result["status"]) for result in results)
 
 
 def cbmc_messages(argv):

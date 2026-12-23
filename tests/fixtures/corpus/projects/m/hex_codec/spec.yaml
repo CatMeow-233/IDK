@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: hex-codec
+version: 1
+title: hex_codec
+requirement: |
+  See include/hex_codec.h.
+language: {name: c, standard: c17}
+target:
+  function: hex_decode
+  signature: "int hex_decode(const char *src, size_t src_len, uint8_t *dst, size_t dst_cap)"
+  returns: {type: "int", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as documented in the header and asserted in the harness"}
+sources:
+  editable: [src/hex_codec.c]
+  headers: [include/hex_codec.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_hex_codec.c
+  cases:
+    - {name: encode, args: [encode]}
+    - {name: decode, args: [decode]}
+verification:
+  harness: harness/hex_codec_harness.c
+  checks: [unsigned-overflow, conversion]
+  unwind: 9
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

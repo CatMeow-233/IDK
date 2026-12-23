@@ -23,6 +23,10 @@ class ProviderError(LeanCError):
     pass
 
 
+class MalformedAnswerError(ProviderError):
+    pass
+
+
 class PatchError(LeanCError):
     pass
 

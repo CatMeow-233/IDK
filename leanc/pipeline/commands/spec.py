@@ -7,6 +7,7 @@ from pathlib import Path
 from leanc.backends.approved_programs import approved_program_definitions
 from leanc.foundation.errors import LeanCError
 from leanc.foundation.status import Status, exit_code
+from leanc.foundation.text import visible_controls
 from leanc.foundation.workspace import Workspace
 from leanc.pipeline.commands.console import Console, setup_logging
 from leanc.pipeline.commands.session import (
@@ -83,7 +84,7 @@ def cmd_spec_draft(args) -> int:
 
 
 def _tell_reviewer(message: str, **print_options) -> None:
-    print(message, file=sys.stderr, **print_options)
+    print(visible_controls(message), file=sys.stderr, **print_options)
 
 
 def _changes_since_approval(spec: Spec, root: Path) -> list[str] | None:

@@ -9,11 +9,11 @@
 | `STATIC_ANALYSIS_WARNING` | 11 | Clang Static Analyzer 回報問題且政策為 `block`；或強制的原始碼完整性關卡（`leanc-integrity`）發現驗證敵對構造 | static_analysis / integrity 關卡 FAIL |
 | `RUNTIME_TEST_FAILED` | 12 | 可信測試在 ASan/UBSan/LSan 下失敗（sanitizer 報告或結果與預期不符） | sanitizer 關卡 FAIL；lean 關卡 FAIL（向量 driver 的執行失敗：C 實作與 Lean 模型不符、sanitizer 報告、結束碼非 0 或輸出超過上限） |
 | `COUNTEREXAMPLE_FOUND` | 13 | CBMC 找到具體反例（真實的執行路徑，即使 unwind 不足也成立）；或 `wp` 關卡中有 prover 把某個證明義務判為 INVALID（不是 CBMC 軌跡，也不一定是具體的執行路徑：該義務可能依賴可編輯的 loop invariant 或 helper 契約） | cbmc 關卡 FAIL；wp 關卡 FAIL（`inductive` 關卡從不 FAIL，它的失敗都是 kind `unproved`，不是反例） |
-| `UNKNOWN` | 20 | 無法下結論：unwind 不足、harness vacuous / 無探針 / vacuity 檢查停用、必要關卡被略過（例如沒有沙箱）、沒有形式化關卡（例如 C++ 規格）、WP 目標或 Lean 定理尚未證明、WP 的 smoke test 失敗（矛盾的契約、死碼，包括控制流永遠到不了的敘述）、WP 的所有目標都已證明但有 `compile.flags` 項目或建置目標的 `char` 有號性未被 Frama-C 套用（Frama-C 模型下的判決保留在 `wp` 階段的 `details.frama_c_model_verdict`）、`inductive` 關卡 INCONCLUSIVE（迴圈沒有契約、契約被拒絕、歸納步驟或性質未證明、疑似不終止、探針不可達、函式未宣告） | 任一必要關卡 INCONCLUSIVE / SKIPPED |
+| `UNKNOWN` | 20 | 無法下結論：unwind 不足、harness vacuous / 無探針 / vacuity 檢查停用、必要關卡被略過（例如沒有沙箱）、沒有形式化關卡（例如 C++ 規格）、WP 目標或 Lean 定理尚未證明、WP 的 smoke test 失敗（矛盾的契約、死碼，包括控制流永遠到不了的敘述）、WP 的所有目標都已證明但有 `compile.flags` 項目或建置目標的 `char` 有號性未被 Frama-C 套用（Frama-C 模型下的判決保留在 `wp` 階段的 `details.frama_c_model_verdict`）、`inductive` 關卡 INCONCLUSIVE（迴圈沒有契約、契約被拒絕、歸納步驟或性質未證明、疑似不終止、探針不可達、函式未宣告） | 任一必要關卡 INCONCLUSIVE / SKIPPED；或成功被撤回（見下方「執行期間工作區被修改」） |
 | `TIMEOUT` | 21 | 工具超時（CBMC 求解、測試執行、`inductive` 關卡的任一工具步驟、WP 的 Frama-C 執行…；逾時永遠不是部分通過） | 任一必要關卡 TIMEOUT |
 | `TOOL_ERROR` | 30 | 工具缺失、崩潰、輸出無法解析、記憶體耗盡、後端內部錯誤；`wp` 的 smoke test 中 prover 失敗；`inductive` 關卡 ERROR（`cbmc`、`goto-cc`、`goto-instrument` 不是經過測試的 5.95.1、違反 harness 規則或可信符號規則、CBMC 無法判定的性質）；也包括 provider 失敗：已建立的 provider 在生成時出錯或生成的程式碼被拒絕（`generate`、`run`），`run` 無法為生成建立 provider，或需要修復時無法建立 provider（`repair`、`run`；驗證判定保留在 `initial_status` / `verification.status`，原因在 `messages`） | 任一必要關卡 ERROR；或上述 provider / 生成失敗 |
 | `SPEC_UNAPPROVED` | 40 | 沒有可信任的規格：未批准、規格/harness/測試/標頭被改、簽章無效。**報告中的任何結果都不是驗證結果** | spec 關卡 |
-| `REPAIR_EXHAUSTED` | 50 | 修復達到最大回合數仍未得到成功狀態；工作區未修改，最佳候選碼保存在 `best-candidate/` | repair / run |
+| `REPAIR_EXHAUSTED` | 50 | 修復達到最大回合數，或批准在修復期間失效而提前停止，仍未得到成功狀態；工作區未修改，最佳候選碼保存在 `best-candidate/` | repair / run |
 
 ## 彙總優先順序（最差在前）
 
@@ -30,15 +30,34 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 確定性缺陷優先於不確定結果：例如 CBMC 超時但靜態分析找到空指標 → `STATIC_ANALYSIS_WARNING`，
 因為已知缺陷是對使用者與修復代理最有用的資訊。
 
+## 執行期間工作區被修改
+
+關卡只讀快照。`verify`、`repair`、`run` 在記錄成功之前，把規格（正規化後的雜湊）與規格所列的每個檔案（位元組）與工作區比較，
+驗證時不存在的檔案必須仍不存在（符號連結視同不存在，與建立快照時相同）；有任何不同時，該次執行的狀態是 `UNKNOWN`（exit 20），`changed_during_run` 與 `messages` 列出檔案。`verify/verification.json` 與
+`verification.status`、`verification.exit_code`、`verification.reasons`、`verification.reason_codes` 仍是**快照**的判定，`verification.success` 為 `false`。失敗狀態不變。
+
+生成（`generate`、`run`）在寫入之前比較要生成的檔案與第一次詢問模型之前的位元組：有任何不同時不寫任何檔案，以 `TOOL_ERROR` 結束，您的修改保留。
+修復以初次驗證讀到的位元組為準：規格所列的檔案在修復開始前已改變時不執行任何回合（狀態仍是初次驗證的失敗狀態）；可編輯檔在修復期間改變時不寫回任何檔案，
+修復後的原始碼留在 `verified-candidate/`；受保護檔在修復期間改變時批准失效，該回合之後不再執行其他回合。只有 `--no-write` 而未寫回的候選不做這項比較：它的成功只說明該候選，訊息也註明工作區未經驗證。
+
+未偵測的缺口：最後一次比較之後的修改，包括寫回時比較與取代檔案之間的修改。要發佈的檔案應自行與 `verify --json` 的
+`verification.source_hashes` 比對。之後執行的 `leanc report` 會再比較一次：檔案不同的成功執行顯示 STALE，
+`current_status` 為 `UNKNOWN`，`summary.success` 為 `false`，exit 20。
+
 ## 「沒有反例」不等於成功
 
 下列情況 CBMC 可能印出 `VERIFICATION SUCCESSFUL`，但 Lean C 回報 `UNKNOWN`：
 
 * **unwind 不足**：`*.unwind.N` 失敗表示有路徑超過界限；在該界限下的「成功」不涵蓋整個輸入空間。
   提高界限需要新版本的已批准規格（修復代理不能改）。
+  若 CBMC trace 中該迴圈的最後幾次迭代只執行可編輯檔案的程式碼（不經過可能讀取新輸入的 harness 樁函式、標頭檔或函式庫模型，
+  程式也沒有呼叫沒有本體的函式），而且寫入與前一次完全相同的值，失敗說明、階段摘要與修復訊息會附註
+  「最後的迭代沒有改變任何東西」，提示先檢查迴圈是否有進展。這只是提示，不是不終止的證明；狀態與可否修復都不變。
 * **vacuous harness**：assume 互相矛盾或程式在呼叫後無法到達（`exit`、無窮迴圈、`abort`），
   所有 assert 都「成立」但沒有意義。Lean C 以 `-DLEANC_VACUITY_CHECK` 重跑，`LEANC_REACH` 探針
-  變成 `__CPROVER_assert(0, ...)`；探針「成立」= 不可達 = vacuous。
+  變成 `__CPROVER_assert(0, ...)`，必須失敗（= 可達）；成立 = 不可達 = vacuous。
+  這次執行只判定探針（`cbmc --show-properties` 列出、`--property` 選取），其他斷言不再證明一次；清單無法讀取，
+  或某個選取的探針沒有結果或無法判定（例如記憶體不足）時為 `TOOL_ERROR`。
   每個可編輯原始檔與 harness 在有無 `-DLEANC_VACUITY_CHECK` 時的前處理結果，除探針展開外必須相同，
   否則為 `TOOL_ERROR`（vacuity 執行看到的會是另一個程式）。前處理在任何 CBMC 執行之前各做一次
   （`SOURCE_DATE_EPOCH` 為執行開始時讀取的一次時鐘值），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
@@ -74,6 +93,20 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   CBMC 不會執行（展開它只會得到有界的結果）。未成立的性質從任意狀態出發，可能在真實執行中無法到達，所以是 kind `unproved`、
   原因代碼 `inductive_step_failed` / `suspected_non_termination` / `unwind_insufficient` / `unmodelled_callee` / `property_unproved`，
   永遠不是反例。
+
+## `VERIFIED_BOUNDED` 不涵蓋的事
+
+報告以 `assumptions`（前兩項）與 `limitations`（後兩項）說明以下各點；它們不影響判定：
+
+* **程式中的假設**：從 verify 執行讀取的前處理文字列出 harness 單元的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界。
+  可編輯原始檔前處理後含有的假設（來自受保護標頭檔的巨集或 inline 函式，或 `compile.defines`）另列一條（`details.editable_assumptions`）；
+  無法分類的位置（包括以 asm label 或 alias 屬性取得這個名稱的函式）使該條寫成「not listed」。`verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
+* **可編輯程式碼的靜態狀態**：可編輯原始檔定義非 const、靜態儲存期的物件時（`details.static_state`），逐一列出名稱與位置。這些物件在呼叫之間保留值，
+  而結果只涵蓋 harness 所做的呼叫順序，從它們的初始值開始。
+* **未對齊的存取（未偵測）**：`cbmc` 與 `inductive` 關卡沒有對齊檢查。經由沒有對齊其型別的指標存取（`*(const int *)(buf + 1)`）是未定義行為，
+  只有 UBSan 會回報，而且只在測試執行到的輸入上。需要對齊的向量載入目前會被拒絕，但只是記錄佈局比對的副作用。
+* **讀取未初始化的記憶體（未偵測）**：CBMC 給這種值一個任意值，讀取本身不回報（只有依賴該值的檢查會失敗）；ASan、UBSan、LSan 不偵測它
+  （沒有使用 MemorySanitizer）；`wp` 也不檢查。靜態分析器只找得到其中一部分。
 
 ## `VERIFIED_INDUCTIVE` 的範圍
 
@@ -140,9 +173,17 @@ C++ 規格不能使用 cbmc / wp；可用 compile / static_analysis / sanitizer 
 修復過程中，候選碼只有在以下情況被接受為「改善」：達到成功狀態；或所有必要關卡通過（沒有形式化關卡的規格，
 狀態仍為 `UNKNOWN`）；或證明修復中符合上述規則；或仍為確定性失敗且
 排名更好；或狀態相同但失敗數嚴格減少且沒有引入新失敗（以不含行號的指紋做多重集合比較，
-所以只是讓剩下的缺陷換了行號不算「引入」）。此外，任何先前得到確定判決（PASS/FAIL）的必要關卡
+所以只是讓剩下的缺陷換了行號不算「引入」）。先前的失敗只有在它的關卡於候選碼下仍有完整判決時才算「已修正」：該關卡 PASS、檢查完整的 FAIL，
+或是 `wp` / `lean` / `inductive` 為 INCONCLUSIVE 且至少列出一項失敗。關卡沒有執行、`ERROR`、`TIMEOUT`、INCONCLUSIVE 的 `cbmc`、
+沒有列出任何失敗的 INCONCLUSIVE 證明關卡，或留下未檢查部分的 FAIL（測試程式無法建置、有檔案逾時或工具出錯、有完整性檢查無法執行、CBMC 有未決或捨棄的
+性質、有測試案例沒有判決），都不算修正了任何東西；同一規則決定回合紀錄的 `fixed_failures`、改善判定與下一個
+prompt（`inductive` 的原因代碼只要關卡沒有 `ERROR` / `TIMEOUT` / `SKIPPED` 就計入）。此外，任何先前得到確定判決（PASS/FAIL）的必要關卡
 在候選碼下變成 INCONCLUSIVE / TIMEOUT / ERROR / SKIPPED，或新增 unwind / vacuity 失敗，候選碼一律被還原：
 讓程式變成不可驗證永遠不算改善。
+
+提早停止：修復回合中，每個關卡執行後，若剩下的關卡得到任何結果都無法讓候選碼被接受，它們不執行（`SKIPPED`，摘要寫明候選碼
+已被排除）。這種候選碼一定被還原，所以判定不變；回合的狀態只反映已執行的關卡，例如 `RUNTIME_TEST_FAILED` 而不是
+`COUNTEREXAMPLE_FOUND`，回合說明列出未執行的關卡。
 
 例外：候選碼讓 `integrity` 由未通過變為通過時，即使隨後解鎖的關卡（sanitizer、cbmc、inductive、wp、lean）找到反例、
 使狀態排名變差，也算改善；前提是候選碼仍為確定性失敗、沒有上述退化，而且先前已執行的關卡

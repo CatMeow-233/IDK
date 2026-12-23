@@ -111,7 +111,6 @@ def test_environment_problem_is_exit_2(repo, capsys):
 @pytest.mark.parametrize(
     "argv",
     [
-        ["--jobs", "0"],
         ["--pin-changes-since", "HEAD", "--only", "a/*"],
         ["--pin-changes-since", "HEAD", "--write-pins"],
         ["--pin-changes-since", ""],

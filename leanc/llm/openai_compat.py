@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from leanc import __version__
-from leanc.foundation.errors import JSON_LOAD_ERRORS, ProviderError
+from leanc.foundation.errors import JSON_LOAD_ERRORS, MalformedAnswerError, ProviderError
 from leanc.foundation.models import (
     FailureReport,
     ProviderInfo,
@@ -489,7 +489,7 @@ class OpenAICompatProvider(LLMProvider):
             return parser(content)
         except ProviderError as exc:
             hint = _CUT_OFF_ANSWER_HINT if finish == FINISH_REASON_CUT_OFF else ""
-            raise ProviderError(self._redact(f"{purpose}: malformed model answer: {exc}{hint}")) from None
+            raise MalformedAnswerError(self._redact(f"{purpose}: malformed model answer: {exc}{hint}")) from None
 
     def generate_spec_draft(self, req: SpecDraftRequest) -> SpecDraft:
         draft = self._complete(build_spec_draft_prompt(req, self.limits), "spec-draft", parse_spec_draft_response)

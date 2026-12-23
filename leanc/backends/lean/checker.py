@@ -20,6 +20,7 @@ CHECKER_STATUS_KEY = "status"
 CHECKER_DETAIL_KEY = "detail"
 CHECKER_AXIOMS_KEY = "axioms"
 CHECKER_MISSING_KEY = "missing"
+CHECKER_UNSAFE_KEY = "unsafe"
 CHECKER_WALKED_KEY = "walked"
 CHECKER_IMPORT_ERROR_KEYS = frozenset({CHECKER_NONCE_KEY, CHECKER_IMPORT_ERROR_KEY})
 REPEATED_KEYS = None
@@ -31,6 +32,7 @@ CHECKER_REPORT_KEYS = frozenset(
         CHECKER_DETAIL_KEY,
         CHECKER_AXIOMS_KEY,
         CHECKER_MISSING_KEY,
+        CHECKER_UNSAFE_KEY,
         CHECKER_WALKED_KEY,
     }
 )
@@ -62,7 +64,8 @@ def checker_request(
 
 
 CHECKER_SOURCE = """\
-import Lean
+import Lean.CoreM
+import Lean.Util.CollectAxioms
 
 namespace LeancCheck
 open Lean
@@ -122,12 +125,13 @@ def projectModulesFailing (env : Environment) (projectMods : Array Name) (holds 
 def moduleList (mods : Array Name) : String := ", ".intercalate (mods.map Name.toString).toList
 
 def walk (env : Environment) (dups : NameMap (Array ConstantInfo)) (root : Name) :
-    Array Name × Array Name × Nat := Id.run do
+    Array Name × Array Name × Array Name × Nat := Id.run do
   let env := env.setExporting false
   let mut todo : Array Name := #[root]
   let mut seen : NameSet := NameSet.empty
   let mut axs : Array Name := #[]
   let mut miss : Array Name := #[]
+  let mut unsafes : Array Name := #[]
   let mut n := 0
   while !todo.isEmpty do
     let c := todo.back!
@@ -137,11 +141,12 @@ def walk (env : Environment) (dups : NameMap (Array ConstantInfo)) (root : Name)
     n := n + 1
     let copies := (env.find? c).toArray ++ (dups.find? c).getD #[]
     if copies.isEmpty then miss := miss.push c
+    if copies.any (fun ci => ci.isUnsafe || ci.isPartial) then unsafes := unsafes.push c
     if copies.any (fun ci => ci matches .axiomInfo _) then axs := axs.push c
     for ci in copies do
       for d in deps ci do
         unless seen.contains d do todo := todo.push d
-  return (axs, miss, n)
+  return (axs, miss, unsafes, n)
 
 def union (a b : Array Name) : Array Name := b.foldl (fun acc x => if nameMem x acc then acc else acc.push x) a
 
@@ -151,6 +156,7 @@ structure Report where
   detail : String
   axs : Array Name := #[]
   miss : Array Name := #[]
+  unsafes : Array Name := #[]
   walked : Nat := 0
 
 def render (nonce : String) (r : Report) : String :=
@@ -158,6 +164,7 @@ def render (nonce : String) (r : Report) : String :=
     ("status", Json.str r.status), ("detail", Json.str r.detail),
     ("axioms", Json.arr (r.axs.map (fun a => Json.str (Name.toString a)))),
     ("missing", Json.arr (r.miss.map (fun a => Json.str (Name.toString a)))),
+    ("unsafe", Json.arr (r.unsafes.map (fun a => Json.str (Name.toString a)))),
     ("walked", Json.num (JsonNumber.fromNat r.walked))]
 
 def standardAxioms : Array Name := #[`propext, `Classical.choice, `Quot.sound]
@@ -185,7 +192,10 @@ def check (env : Environment) (dups : NameMap (Array ConstantInfo)) (idx : Nat) 
     return { idx, status := "spec-error", detail := "the statement is not a `def`" }
   unless sci.type.isProp && sci.levelParams.isEmpty do
     return { idx, status := "spec-error", detail := "the statement is not a `Prop` without universe parameters" }
-  let (saxs, smiss, _) := walk env dups stmt
+  let (saxs, smiss, sunsafes, _) := walk env dups stmt
+  unless sunsafes.isEmpty do
+    return { idx, status := "spec-error", detail := "the statement itself depends on unsafe or partial constants",
+             unsafes := sunsafes }
   let saxs := union saxs (axiomsOf env stmt)
   unless smiss.isEmpty && saxs.all (fun a => nameMem a standardAxioms) do
     return { idx, status := "spec-error", detail := "the statement itself depends on non-standard axioms",
@@ -212,9 +222,9 @@ def check (env : Environment) (dups : NameMap (Array ConstantInfo)) (idx : Nat) 
     | .error e =>
       return { idx, status := "unproved", detail := "the kernel rejected the proof for the approved statement: " ++
                (← (e.toMessageData kernelOptions).toString) }
-  let (axs, miss, n) := walk checked dups proof
+  let (axs, miss, unsafes, n) := walk checked dups proof
   let axs := union axs (axiomsOf checked proof)
-  return { idx, status := "checked", detail := "", axs, miss, walked := n }
+  return { idx, status := "checked", detail := "", axs, miss, unsafes, walked := n }
 
 def nameClash (msg : String) : Bool :=
   msg.startsWith "import " && (msg.splitOn " failed, environment already contains '").length > 1
@@ -334,6 +344,7 @@ def _has_report_shape(report: dict) -> bool:
         and isinstance(report[CHECKER_DETAIL_KEY], str)
         and _is_name_list(report[CHECKER_AXIOMS_KEY])
         and _is_name_list(report[CHECKER_MISSING_KEY])
+        and _is_name_list(report[CHECKER_UNSAFE_KEY])
         and _is_count(report[CHECKER_WALKED_KEY])
     )
 
