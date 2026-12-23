@@ -125,6 +125,16 @@ def test_a_copy_asks_for_values_that_its_path_does_not_hold(tmp_path, needs_clan
     assert (code, report) == (FINISHED, "") and endings.codes[2:] == (FINISHED,) * COPIES
 
 
+@pytest.mark.parametrize(
+    ("body", "ended", "copies"),
+    [("", FINISHED, COPIES), ("char more; leanc_replay_input(1, &more, 1);", 63, COPIES), ("__CPROVER_assume(0);", 62, 0)],
+)
+def test_no_copy_is_made_of_an_input_that_fails_an_assumption(body, ended, copies, tmp_path, needs_clang):
+    text = f"    char value;\n    leanc_replay_input(1, &value, 1);\n    {body}"
+    code, endings, _ = run_program(tmp_path, text, record(1, b"\1", b"u"))
+    assert (code, endings.codes) == (FINISHED, (ended, *(FINISHED,) * copies))
+
+
 def test_an_allocation_fails_in_a_copy_only_where_its_path_fails_one(tmp_path, needs_clang):
     body = """    int fails;
     leanc_replay_input(1, &fails, sizeof fails);
