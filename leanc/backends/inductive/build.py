@@ -10,6 +10,7 @@ from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import ARGUMENT_RULES, called_library_functions, library_models
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
+from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
 from leanc.backends.inductive.annotation import (
     EditableUnit,
@@ -41,7 +42,7 @@ from leanc.backends.inductive.harness_calls import (
 )
 from leanc.backends.inductive.harness_operands import converted_harness, editable_tree
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
-from leanc.backends.inductive.harness_text import harness_text_agreement
+from leanc.backends.inductive.harness_text import clang_view_of_the_harness, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.library_calls import refused_call_problem
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
@@ -130,6 +131,7 @@ class InductiveBuild:
     trees: tuple[Unit, ...] = ()
     library: tuple[str, ...] = ()
     limits: Limits | None = None
+    harness_view: ClangView | None = None
 
     @property
     def built(self) -> bool:
@@ -294,9 +296,11 @@ class _Builder:
 
     def check_harness_text(self) -> BuildProblem | None:
         text = self.harness[BuildMode.VERIFY].text
-        agreement = harness_text_agreement(self.steps, self.root, self.inductive.harness, text)
+        view = clang_view_of_the_harness(self.steps, self.root, self.inductive.harness, text)
+        agreement = view if isinstance(view, BuildProblem) else harness_text_agreement(self.steps, view)
         if isinstance(agreement, BuildProblem):
             return agreement
+        self.result.harness_view = view
         self.result.harness_text = agreement.value
         return None
 

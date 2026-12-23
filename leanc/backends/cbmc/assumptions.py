@@ -37,7 +37,7 @@ UNREACHED_CODE_BASIS = (
 )
 NATIVE_REPLAY_LABEL = "native replay of the inputs that CBMC chose for paths through the harness"
 NATIVE_REPLAY_IS_EVIDENCE = (
-    "in the compiled program without a failed check or a sanitizer report (evidence for these inputs, not a proof that CBMC and "
+    "without a failed check or a sanitizer report in the compiled program (evidence for these inputs, not a proof that CBMC and "
     "the compiled program agree)"
 )
 NOTHING_REPLAYED = "so nothing was compared with the compiled program"
@@ -179,16 +179,25 @@ def _unreached_code_statement(harness: str, unreached: dict) -> str:
     return f"{label}: {found}{dead_checks} ({UNREACHED_CODE_BASIS})"
 
 
-def _native_replay_statement(replay: dict) -> str:
+def _finished(runs: dict) -> int:
+    return runs["inputs"] - sum(runs["not_completed"].values())
+
+
+def _not_completed(label: str, runs: dict) -> str:
+    reasons = "; ".join(f"{count}: {why}" for why, count in runs["not_completed"].items())
+    return f"; {label}: {reasons}" if reasons else ""
+
+
+def native_replay_statement(replay: dict) -> str:
     if "not_run" in replay:
         return f"{NATIVE_REPLAY_LABEL}: not done, {NOTHING_REPLAYED} ({replay['not_run']})"
-    inputs, stopped = replay["inputs"], replay["not_completed"]
-    finished = inputs - sum(stopped.values())
-    result = f"{finished} of {inputs} ran to the end of the harness {NATIVE_REPLAY_IS_EVIDENCE}" if finished else (
-        f"none of {inputs} ran to the end of the harness, {NOTHING_REPLAYED}"
-    )
-    others = "; ".join(f"{count}: {why}" for why, count in stopped.items())
-    return f"{NATIVE_REPLAY_LABEL}: {result}" + (f"; not completed: {others}" if others else "")
+    copies = replay["changed_copies"]
+    counts = f"{_finished(replay) or 'none'} of {replay['inputs']} ran to the end of the harness"
+    if copies["inputs"]:
+        counts += f", and {_finished(copies) or 'none'} of {copies['inputs']} copies of them that Lean C changed"
+    evidence = NATIVE_REPLAY_IS_EVIDENCE if _finished(replay) or _finished(copies) else NOTHING_REPLAYED
+    stopped = _not_completed("not completed", replay) + _not_completed("changed copies not completed", copies)
+    return f"{NATIVE_REPLAY_LABEL}: {counts}, {evidence}{stopped}"
 
 
 def scope_assumptions(
@@ -237,7 +246,7 @@ def scope_assumptions(
     if unreached_code is not None:
         statements.append(_unreached_code_statement(verification.harness, unreached_code))
     if native_replay is not None:
-        statements.append(_native_replay_statement(native_replay))
+        statements.append(native_replay_statement(native_replay))
     statements += _bodiless_statements(bodiless or {})
     if compile_options is not None:
         statements += _compile_statements(compile_options, list(unapplied_flags or []))

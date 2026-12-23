@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, InputSites, Place, memory_image, replay_inputs
+from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, InputSites, MemoryImage, Place, memory_image, replay_inputs
 
 HARNESS = "harness/h.c"
 LIBRARY = "<builtin-library-{name}>"
@@ -37,31 +37,33 @@ FLOATING = {"name": "float", "width": 64, "binary": format(struct.unpack("<Q", s
 
 
 @pytest.mark.parametrize(
-    ("value", "content"),
+    ("value", "content", "shape"),
     [
-        (integer(0x01020304), b"\4\3\2\1"),
-        (integer(-2, 16), b"\xfe\xff"),
-        (integer(0b1001, 8, "_Bool"), b"\1"),
-        (integer(0, 8, "const _Bool"), b"\0"),
-        (FLOATING, struct.pack("<d", 2.5)),
-        (pointer("NULL"), bytes(8)),
-        (pointer("((int *)NULL)"), bytes(8)),
-        (members(a=integer(1, 8), pad=integer(0, 24), b=integer(5)), b"\1\0\0\0\5\0\0\0"),
-        (BIT_FIELDS, bytes([0b110 | 17 << 3, 0, 0, 0])),
-        (elements(integer(7, 8), integer(8, 8)), b"\7\x08"),
-        (elements(), b""),
+        (integer(0x01020304), b"\4\3\2\1", b"s..."),
+        (integer(-2, 16), b"\xfe\xff", b"s."),
+        (integer(9, 16, "const unsigned short int"), b"\x09\0", b"u."),
+        (integer(0b1001, 8, "_Bool"), b"\1", b"b"),
+        (integer(0, 8, "const _Bool"), b"\0", b"b"),
+        (FLOATING, struct.pack("<d", 2.5), b"f......."),
+        (pointer("NULL"), bytes(8), b"p......."),
+        (pointer("((int *)NULL)"), bytes(8), b"p......."),
+        (members(a=integer(1, 8), pad=integer(0, 24), b=integer(5)), b"\1\0\0\0\5\0\0\0", b"ss..s..."),
+        (BIT_FIELDS, bytes([0b110 | 17 << 3, 0, 0, 0]), b"us.."),
+        (elements(integer(7, 8), integer(8, 8)), b"\7\x08", b"ss"),
+        (elements(), b"", b""),
     ],
 )
-def test_the_image_of_a_value_is_its_bytes_in_memory(value, content):
-    assert memory_image(value) == (content, True)
+def test_the_image_of_a_value_is_its_bytes_in_memory(value, content, shape):
+    assert memory_image(value) == MemoryImage(content, shape, exact=True)
 
 
 @pytest.mark.parametrize(
     "value", [pointer("x!0@1"), pointer("((int *)NULL) + 3"), {"name": "unknown"}, {"name": "float", "width": 128, "binary": "1" * 128}]
 )
 def test_a_value_without_a_native_counterpart_is_zero_and_marked(value):
-    content, exact = memory_image(value)
-    assert not exact and content == bytes(len(content)) and len(content) in (8, 16)
+    image = memory_image(value)
+    size = len(image.content)
+    assert image == MemoryImage(bytes(size), b"p".ljust(size, b"."), exact=False) and size in (8, 16)
 
 
 @pytest.mark.parametrize(
@@ -90,8 +92,9 @@ def edge(kind: str, name: str, file: str = HARNESS) -> dict:
     return {"stepType": f"function-{kind}", "function": {"displayName": name}, "sourceLocation": {"file": file, "line": "1"}}
 
 
-def record(identifier: int, content: bytes = b"", kind: InputKind = InputKind.BYTES) -> bytes:
-    return struct.pack("<IIQ", identifier, kind, len(content)) + content
+def record(identifier: int, content: bytes = b"", shape: bytes = b"", kind: InputKind = InputKind.BYTES) -> bytes:
+    assert len(content) == len(shape)
+    return struct.pack("<IIQ", identifier, kind, len(content)) + content + shape
 
 
 def allocation(name: str, *inside: dict, file: str = HARNESS) -> list[dict]:
@@ -129,11 +132,11 @@ def test_values_are_read_in_the_order_of_the_path():
     ]
     read = replay_inputs(trace, SITES)
     expected = [
-        record(3, b"\1\0\0\0"),
-        record(1, b"\2\0\0\0"),
-        record(2, b"\3\0\0\0\4\0\0\0"),
-        record(1, b"\5\0\0\0"),
-        record(3, b"\x08\0\0\0"),
+        record(3, b"\1\0\0\0", b"s..."),
+        record(1, b"\2\0\0\0", b"s..."),
+        record(2, b"\3\0\0\0\4\0\0\0", b"s...s..."),
+        record(1, b"\5\0\0\0", b"s..."),
+        record(3, b"\x08\0\0\0", b"s..."),
     ]
     assert (read.data, read.exact) == (b"".join(expected), True)
 
@@ -147,7 +150,7 @@ NOTHING_KNOWN = record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
     [
         (
             allocation("malloc", requested(1), new_object(ONE_BYTE), result_of("malloc", pointer("dynamic_object"))),
-            record(ALLOCATION_ID, b"\x09"),
+            record(ALLOCATION_ID, b"\x09", b"s"),
             True,
         ),
         (allocation("malloc", result_of("malloc", pointer("NULL"))), record(ALLOCATION_ID, kind=InputKind.NULL_POINTER), True),
@@ -161,10 +164,10 @@ NOTHING_KNOWN = record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
         ([own_model_input("strcmp")], b"", False),
         (
             allocation("malloc", requested(1), own_model_input("leanc_allocation_may_fail"), {**new_object(ONE_BYTE), "hidden": True}),
-            record(ALLOCATION_ID, b"\x09"),
+            record(ALLOCATION_ID, b"\x09", b"s"),
             True,
         ),
-        (allocation("malloc", requested(1), own_model_input("leanc_errno_changed"), new_object(ONE_BYTE)), record(ALLOCATION_ID, b"\x09"), False),
+        (allocation("malloc", requested(1), own_model_input("leanc_errno_changed"), new_object(ONE_BYTE)), record(ALLOCATION_ID, b"\x09", b"s"), False),
         ([assigned("i", integer(1), 9)], b"", False),
         ([assigned("x", {"name": "union"}, 4)], record(3, kind=InputKind.UNKNOWN), False),
     ],

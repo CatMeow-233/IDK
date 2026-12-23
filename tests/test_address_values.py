@@ -17,7 +17,6 @@ ADDRESS_VALUES = {
     "int f(const char *p) { return ((word)(p + 1)) % 4; }": "(word)(p + 1)",
     "int f(int *p, int *q) { return (word)p < (word)q; }": "(word)p",
     "int f(void) { static int a[2]; return (int)(word)a; }": "(word)a",
-    "int f(void) { return (unsigned)(word)&((struct item *)0)->size; }": "(word)&((struct item *)0)->size",
     "int g(int); int f(int (*p)(int)) { return p != g ? (word)p >> 3 : 0; }": "(word)p",
     "int f(const char *p) { switch (p[0]) { case 1: return (word)p; default: return 0; } }": "(word)p",
     "int f(const char *p) { word n = 0; n = (__typeof__(n))p; return n & 3; }": "(__typeof__(n))p",
@@ -30,6 +29,7 @@ ADDRESS_VALUES = {
 OTHER_CASTS = [
     "int f(const char *p, const char *q) { return (int)(p - q) + (p < q) + (p == 0) + !p + (int)p[0]; }",
     "int f(long n) { return (int)n + (unsigned char)(n + 1); }",
+    "int f(void) { return (unsigned)(word)&((struct item *)0)->size; } enum { AT = (word)&((struct item *)0)->size };",
     "const void *f(const char *p) { return (const void *)((const short *)(const void *)p + 1); }",
     "void __CPROVER_assume(_Bool); int f(const char *p) { __CPROVER_assume(((word)p & 7) == 0); return p[0]; }",
 ]

@@ -29,7 +29,8 @@ from leanc.backends.cbmc.native_replay import (
     UNREPORTED_UNDEFINED_BEHAVIOUR,
 )
 from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
-from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, Place, replay_inputs
+from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, Place, ValueKind, replay_inputs
+from leanc.backends.cbmc.replay_request import MAX_PATHS, MAX_REQUEST_BYTES
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import RefusedCode
@@ -141,7 +142,7 @@ def test_a_check_that_fails_only_in_the_compiled_program_is_a_disagreement(check
     harness = LUCKY.replace(ASSERTION, check)
     found = contradiction(run_cbmc(replay_project(tmp_path, harness, BIASED_SOURCE, BIASED_HEADER)))
     text = "twice the value" if check == BUILT_IN else "doubled == value + value"
-    assert found.startswith(f"harness/h.c:{line_of(harness, check)} ") and f"fails the check `{text}`" in found and "value=7" in found
+    assert found.startswith(f"harness/h.c:{line_of(harness, check)} ") and f"fails the check `{text}`" in found and "(nondet_int()=7)" in found
 
 
 def test_a_check_whose_text_stands_twice_names_both_places(tmp_path, needs_toolchain):
@@ -195,9 +196,9 @@ CALLS_ON_BOTH_SIDES = OWN_END + """int main(void)
 """
 
 
-def test_a_contradiction_says_when_the_run_had_other_values(tmp_path, needs_toolchain):
+def test_a_contradiction_lists_the_values_in_the_order_the_run_got_them(tmp_path, needs_toolchain):
     found = contradiction(run_cbmc(replay_project(tmp_path, CALLS_ON_BOTH_SIDES, BIASED_SOURCE, BIASED_HEADER)))
-    assert "value=0" in found and NOT_TAKEN_OVER in found
+    assert [int(value) & 15 for value in re.findall(r"nondet_uint\(\)=([0-9]+)", found)] == [7, 2]
 
 
 @pytest.mark.parametrize("wrong", [False, True])
@@ -343,7 +344,12 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     runtime = (leanc_runtime_dir() / native_replay.RUNTIME_SOURCE).read_text(encoding="utf-8")
     codes = {name: int(value) for name, value in re.findall(r"^    REPLAY_(\w+) = (\d+)", runtime, re.MULTILINE)}
     assert (codes.pop("FINISHED"), codes.pop("CONTRADICTION")) == (FINISHED, CONTRADICTION)
-    assert codes.pop("RUNTIME_STOPPED") not in STOPPED_BECAUSE and set(codes.values()) == set(STOPPED_BECAUSE)
+    assert (codes["NO_RESULT"], codes["NOT_STARTED"]) == (native_replay.NO_RESULT_CODE, native_replay.NOT_STARTED_CODE)
+    assert set(codes.values()) == set(STOPPED_BECAUSE)
+    assert f"MAX_RUNS_CUT_SHORT = {native_replay.MAX_RUNS_CUT_SHORT} }};" in runtime
+    assert f"MAX_PATHS = {MAX_PATHS}, " in runtime and MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
+    leaves = {name: value for name, value in re.findall(r"LEAF_(\w+) = '(.)'", runtime)}
+    assert leaves == {kind.name: kind.value for kind in ValueKind if kind not in (ValueKind.SIGNED, ValueKind.UNSIGNED)}
     kinds = ", ".join(f"INPUT_{kind.name} = {kind.value}" for kind in InputKind)
     assert f"enum input_kind {{ {kinds} }};" in runtime and f"ALLOCATION_ID = {ALLOCATION_ID}," in runtime
 

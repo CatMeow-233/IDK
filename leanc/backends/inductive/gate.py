@@ -6,10 +6,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
+from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
+from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness
 from leanc.backends.cbmc.properties import tally_properties
+from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
 from leanc.backends.inductive.checks import (
     harness_assertion_counts,
@@ -62,6 +65,8 @@ class _Runs:
     unwind_cut: bool = False
     loops: dict[str, EvidencedLoop] = field(default_factory=dict)
     property_classes: dict[str, int] = field(default_factory=dict)
+    checks: list[dict] = field(default_factory=list)
+    probes: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -110,7 +115,8 @@ class _Gate:
         if self.ctx.spec.inductive is not None:
             self.details["scope"] = scope_details(self.ctx, self.build, inputs, self.runs.property_classes)
         if outcome is Outcome.PASS:
-            self.details["assumptions"] = scope_statements(self.ctx, self.build, inputs)
+            statements = scope_statements(self.ctx, self.build, inputs)
+            self.details["assumptions"] = [*statements, native_replay_statement(self.details[DETAIL_KEY])]
         else:
             self.details["assumptions"] = no_claim_statements(outcome)
         return StageResult(
@@ -142,7 +148,7 @@ class _Gate:
         self.record(BuildMode.VERIFY, checked)
         if checked.problem is not None:
             return checked.problem
-        results = checked.results
+        results = self.runs.checks = checked.results
         tally = tally_properties(results)
         self.runs.property_classes = property_class_counts(results)
         self.runs.unwind_cut = bool(tally.unwinding_failed)
@@ -186,6 +192,7 @@ class _Gate:
         self.record(BuildMode.VACUITY, checked)
         if checked.problem is not None:
             return checked.problem
+        self.runs.probes = [result for result in checked.results if is_probe(result)]
         expected = expected_probes(build.entries, build.contracts, build.claimed_calls)
         judgement = judge_probes(
             checked.run,
@@ -211,6 +218,21 @@ class _Gate:
         self.details[EVALUATION_ORDER_DETAIL] = order.listed()
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, UNFIXED_ORDER, place) for place in order.places]
         return self.verify(steps) or self.vacuity(steps)
+
+    def replay_natively(self) -> None:
+        harness = CheckedHarness(
+            source=self.ctx.spec.inductive.harness,
+            view=self.build.harness_view,
+            checks=self.runs.checks,
+            traces=[steps_of(probe["trace"]) for probe in self.runs.probes if probe.get("trace")],
+        )
+        replayed = replay_harness(self.ctx, STAGE, harness, self.invocations)
+        if isinstance(replayed, Diagnostic):
+            self.diagnostics.append(replayed)
+            self.details[CONTRADICTION_DETAIL] = replayed.message
+            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, replayed.message))
+        else:
+            self.details[DETAIL_KEY] = replayed
 
     def verdict(self) -> StageResult:
         if self.findings:
@@ -273,4 +295,8 @@ def run_inductive(ctx: BackendContext) -> StageResult:
         gate.details[APPROVED_FILE_PROBLEMS] = [found.message for found in dependent.diagnostics]
     if problem is None and not gate.findings:
         problem = dependent
-    return gate.stop(problem) if problem is not None else gate.verdict()
+    if problem is not None:
+        return gate.stop(problem)
+    if not gate.findings:
+        gate.replay_natively()
+    return gate.verdict()

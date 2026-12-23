@@ -4,6 +4,7 @@ import re
 from collections import Counter
 
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
+from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL
 from leanc.backends.counterexample import fingerprint
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
 from leanc.backends.wp.model_gaps import gaps_outside_editable_code
@@ -149,6 +150,7 @@ def _proof_open_to_repair(stage: StageResult) -> bool:
         and not unapplied_compile_flags(stage.details)
         and not gaps_outside_editable_code(stage.details)
         and not stage.details.get(EVALUATION_ORDER_DETAIL)
+        and CONTRADICTION_DETAIL not in stage.details
     )
 
 

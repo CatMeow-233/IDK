@@ -7,16 +7,19 @@ from inductive_repair_support import (
     RecordingMockProvider,
     inductive_stage,
     of_workspace,
+    stage_code,
     unproved,
     verification,
     write_mock_rounds,
 )
 
+from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL
 from leanc.foundation.models import StageResult
+from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline import repair_loop as repair_loop_module
 from leanc.pipeline.inductive_code_guard import BLOCKED_CANDIDATE_DIR, InductiveCodeGuard, inductive_open
-from leanc.pipeline.repair_loop import repair_loop
+from leanc.pipeline.repair_loop import SAME_CODE_FAILED_NATIVELY, repair_loop
 from leanc.repair.policy import INDUCTIVE_CODE_EDIT_RULE, RULES
 from leanc.specs.loader import load_spec
 
@@ -53,6 +56,13 @@ def verified_inductive():
     result = verification(inductive_stage(Outcome.PASS))
     assert result.status is Status.VERIFIED_INDUCTIVE
     return result
+
+
+def failed_natively(**others):
+    found = "the compiled program fails for nondet_int()=4321"
+    stage = inductive_stage(Outcome.INCONCLUSIVE, extra_codes=[stage_code(Reason.GATE_INCONCLUSIVE, found)])
+    stage.details[CONTRADICTION_DETAIL] = found
+    return verification(stage, **others)
 
 
 def _run(tmp_path, project, monkeypatch, initial, results, *rounds, max_rounds=MAX_ROUNDS):
@@ -151,3 +161,34 @@ def test_the_guard_is_armed_exactly_when_a_required_inductive_gate_is_open(proje
 def test_a_missing_inductive_stage_arms_the_guard_when_the_spec_has_the_gate(project):
     _, spec = project
     assert inductive_open(spec, verification()) is True
+
+
+def test_no_provider_is_asked_after_the_compiled_code_failed_in_the_inductive_gate(tmp_path, project, monkeypatch):
+    initial = failed_natively()
+    other_contracts = {CONTRACTS: contracts_text(decreases="hi - lo + 1")}
+    outcome, provider = _run(tmp_path, project, monkeypatch, initial, [verified_inductive()], other_contracts)
+    assert outcome.status is Status.UNKNOWN and outcome.final is initial and provider.requests == outcome.rounds == []
+
+
+def test_contracts_that_uncover_a_native_failure_end_the_contracts_only_rounds(tmp_path, project, monkeypatch):
+    initial = verification(inductive_stage(Outcome.INCONCLUSIVE, [STEP_FAILURE]))
+    rounds = [{CONTRACTS: contracts_text(decreases=bound)} for bound in ("hi - lo + 1", "hi - lo + 2")]
+    outcome, provider = _run(tmp_path, project, monkeypatch, initial, [failed_natively(), verified_inductive()], *rounds)
+    assert len(provider.requests) == len(outcome.rounds) == 1 and outcome.rounds[0].reverted
+    assert outcome.status is Status.REPAIR_EXHAUSTED and outcome.message.endswith(SAME_CODE_FAILED_NATIVELY)
+
+
+def test_other_contracts_for_code_that_failed_natively_at_the_start_are_not_verified(tmp_path, project, monkeypatch):
+    initial = failed_natively(cbmc=Outcome.FAIL)
+    outcome, _ = _run(tmp_path, project, monkeypatch, initial, [], {CONTRACTS: contracts_text(decreases="hi - lo + 1")}, max_rounds=1)
+    assert initial.status is Status.COUNTEREXAMPLE_FOUND and SAME_CODE_FAILED_NATIVELY in outcome.rounds[0].note
+
+
+def test_code_that_failed_natively_is_not_verified_again_with_other_contracts(tmp_path, project, monkeypatch):
+    root, _ = project
+    initial = verification(inductive_stage(Outcome.PASS), cbmc=Outcome.FAIL)
+    changed = {SOURCE: (root / SOURCE).read_text(encoding="utf-8") + "\n"}
+    rounds = (changed, {**changed, CONTRACTS: contracts_text(decreases="hi - lo + 1")})
+    outcome, _ = _run(tmp_path, project, monkeypatch, initial, [failed_natively(), verified_inductive()], *rounds, max_rounds=2)
+    assert outcome.status is Status.REPAIR_EXHAUSTED and outcome.final is initial
+    assert outcome.rounds[1].status_after is None and SAME_CODE_FAILED_NATIVELY in outcome.rounds[1].note
