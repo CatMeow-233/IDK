@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -9,12 +10,14 @@ __all__ = [
     "CODE_TYPE_ID",
     "CPROVER_PREFIX",
     "CPROVER_DECLARATION_RULE",
+    "LINK_RENAME_RE",
     "SHOW_SYMBOL_TABLE",
     "SOURCE_LOCATION_KEY",
     "Symbol",
     "SymbolTable",
     "cprover_declarations",
     "parse_symbol_table",
+    "without_link_suffix",
 ]
 
 SHOW_SYMBOL_TABLE = ("--show-symbol-table", "--json-ui")
@@ -26,6 +29,7 @@ CODE_TYPE_ID = "code"
 SYMBOL_EXPRESSION_ID = "symbol"
 IDENTIFIER_KEY = "identifier"
 SOURCE_LOCATION_KEY = "#source_location"
+LINK_RENAME_RE = re.compile(r"^(?P<base>.+)\$link\d+$")
 CPROVER_PREFIX = "__CPROVER_"
 CPROVER_DECLARATION_RULE = (
     f"declares a name with the {CPROVER_PREFIX} prefix (function, parameter, local, global or typedef); it would "
@@ -72,6 +76,11 @@ class Symbol:
 
 
 SymbolTable = dict[str, Symbol]
+
+
+def without_link_suffix(name: str) -> str:
+    renamed = LINK_RENAME_RE.match(name)
+    return renamed["base"] if renamed else name
 
 
 def _named(node: Any, key: str) -> Any:

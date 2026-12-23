@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.compile_flags import platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
-from leanc.backends.cbmc.coverage import coverage_by_file
+from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
 from leanc.backends.cbmc.enum_conversions import NO_ENUM_AGREEMENT
-from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
+from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
     UNAPPLIED_FLAGS,
     ViolationFindings,
@@ -36,15 +37,18 @@ from leanc.backends.cbmc.record_layouts import check_record_layouts
 from leanc.backends.cbmc.static_state import editable_static_objects
 from leanc.backends.cbmc.vacuity_stage import check_vacuity, vacuity_run_wanted
 from leanc.foundation.models import Diagnostic, Location, StageResult
+from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
 VERDICT_EXIT_CODES = (0, 10)
+UNREACHED_CODE_MIN_TIMEOUT_S = 10.0
 
 CBMC_NOT_FOUND = (
     "cbmc executable not found (install CBMC, e.g. `apt-get install cbmc`, or set LEANC_CBMC); "
     "formal verification was not performed"
 )
+NO_LOCATION_GOAL = "CBMC (coverage run) reported no location of the editable sources"
 NOTHING_CHECKED = "CBMC generated no property to check for this harness and code; nothing was verified"
 RECORD_LAYOUT_PROBLEM = "record_layout_problem"
 NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
@@ -109,13 +113,37 @@ def _target_without_body(gate: CbmcGate, tally: PropertyTally) -> StageResult:
     )
 
 
-def _record_informational_coverage(gate: CbmcGate) -> None:
-    coverage_run, problem = gate.execute_checked("coverage")
+def _coverage_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
+    if gate.ctx.spec.verification.coverage:
+        return gate.limits
+    cap_s = max(UNREACHED_CODE_MIN_TIMEOUT_S, verify_run.proc.duration_s)
+    return replace(gate.limits, timeout_s=min(gate.limits.timeout_s, cap_s))
+
+
+def _undetermined_coverage(run: CbmcRun, problem: ToolProblem | None, coverage: dict[str, dict]) -> str:
     if problem is not None:
-        gate.details["coverage_error"] = problem.summary
-        gate.note(f"coverage run failed (non-blocking): {problem.summary}")
+        return problem.summary
+    if run.output.errors:
+        return f"CBMC (coverage run) reported errors: {messages_excerpt(run.output, run.proc.stderr)}"
+    return "" if any(stats["goals"] for stats in coverage.values()) else NO_LOCATION_GOAL
+
+
+def _record_unreached_code(gate: CbmcGate, verify_run: CbmcRun) -> None:
+    editable = list(gate.ctx.spec.sources.editable)
+    run, problem = gate.execute_checked("coverage", _coverage_limits(gate, verify_run))
+    goals = run.output.goals or []
+    coverage = coverage_by_file(goals, editable)
+    undetermined = _undetermined_coverage(run, problem, coverage)
+    if undetermined:
+        gate.details["unreached_code"] = {"not_determined": undetermined}
+        gate.note(f"coverage run failed (non-blocking): {undetermined}")
         return
-    coverage = coverage_by_file(coverage_run.output.goals or [], list(gate.ctx.spec.sources.editable))
+    gate.details["unreached_code"] = {"files": unreached_code(goals, editable)}
+    if gate.ctx.spec.verification.coverage:
+        _record_coverage(gate, coverage)
+
+
+def _record_coverage(gate: CbmcGate, coverage: dict[str, dict]) -> None:
     gate.details["coverage"] = coverage
     for file, stats in coverage.items():
         never_reached = stats["uncovered_lines"]
@@ -208,7 +236,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         if unexplained:
             return undecided_verdict(gate, tally, verify_run)
 
-    vacuity_problem, vacuity_reasons = check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_reports))
+    vacuity_problem, vacuity_reasons = check_vacuity(
+        gate, harness_text, inputs.verify[-1], unwind_insufficient=bool(unwind_reports)
+    )
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
         also = ". Also: " + "; ".join(inconclusive) if inconclusive else ""
@@ -225,6 +255,5 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.details["constants"] = constants
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
-    if verification.coverage:
-        _record_informational_coverage(gate)
+    _record_unreached_code(gate, verify_run)
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))

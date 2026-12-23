@@ -62,9 +62,9 @@ STATUS_MEANING: dict[Status, str] = {
     ),
     Status.UNKNOWN: (
         "No verdict could be established. Typical causes: insufficient unwinding (an unwinding assertion "
-        "failed), a vacuous harness (a reachability probe was unreachable, or vacuity could not be checked), "
-        "a skipped required gate (excluded by --gates, no sandbox for dynamic tests, an earlier failure), no formal "
-        "gate in the spec, or a change of the spec or of a listed file while the run was working. The absence of "
+        "failed), a vacuous harness (no execution reaches one of its probes or assertions, or vacuity could not be "
+        "checked), a skipped required gate (excluded by --gates, no sandbox for dynamic tests, an earlier failure), no "
+        "formal gate in the spec, or a change of the spec or of a listed file while the run was working. The absence of "
         "reported defects here is NOT evidence of correctness."
     ),
     Status.TIMEOUT: (
