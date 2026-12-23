@@ -9,6 +9,7 @@ __all__ = [
     "ANNOTATION_PASS_SUFFIX",
     "CodeLines",
     "annotation_pass_problem",
+    "annotation_spans",
     "code_lines",
     "kept_annotation_pass",
 ]
@@ -25,6 +26,7 @@ GHOST_KEYWORD = "ghost"
 MAX_QUOTED_CHARS = 80
 _MACRO_LINE_RE = re.compile(r"#(?:define|undef)[ \t]")
 _GHOST_START_RE = re.compile(r"[ \t\r\n@]*ghost\b")
+_PLAIN_RUN_RE = re.compile(r"[^\"'/\n#]*")
 _NEWLINE = "\n"
 _QUOTES = "\"'"
 _BLOCK_OPEN = "/*"
@@ -46,6 +48,7 @@ class _Reader:
     position: int = 0
     out: list[str] = field(default_factory=list)
     broken_literal_line: int | None = None
+    annotations: list[slice] = field(default_factory=list)
 
     def at(self, literal: str) -> bool:
         return self.text.startswith(literal, self.position)
@@ -116,6 +119,7 @@ def _is_ghost(reader: _Reader) -> bool:
 
 
 def _annotation(reader: _Reader, opener: str) -> None:
+    start = reader.position
     reader.out.append(ANNOTATION_MARK)
     reader.move(len(opener) + 1, keep=False)
     end = _BLOCK_CLOSE if opener == _BLOCK_OPEN else _NEWLINE
@@ -123,6 +127,7 @@ def _annotation(reader: _Reader, opener: str) -> None:
         _c_code_until(reader, end)
     else:
         reader.move_to(_find(reader, end, include=end != _NEWLINE), keep=False)
+    reader.annotations.append(slice(start, reader.position))
 
 
 def _opens_annotation(reader: _Reader, opener: str) -> bool:
@@ -146,17 +151,26 @@ def _step(reader: _Reader) -> None:
         else:
             reader.move_to(_find(reader, _NEWLINE, include=False), keep=True)
     else:
-        reader.move(1, keep=True)
+        reader.move_to(_PLAIN_RUN_RE.match(reader.text, reader.position + 1).end(), keep=True)
 
 
 def _normalised(line: str) -> str:
     return ANNOTATION_MARK.join(part.strip() for part in line.split(ANNOTATION_MARK))
 
 
-def code_lines(text: str, *, macro_lines: bool) -> CodeLines:
+def _read(text: str, *, macro_lines: bool) -> _Reader:
     reader = _Reader(text, macro_lines)
     while not reader.done():
         _step(reader)
+    return reader
+
+
+def annotation_spans(text: str, *, macro_lines: bool) -> list[slice]:
+    return _read(text, macro_lines=macro_lines).annotations
+
+
+def code_lines(text: str, *, macro_lines: bool) -> CodeLines:
+    reader = _read(text, macro_lines=macro_lines)
     lines = [_normalised(line) for line in "".join(reader.out).split(_NEWLINE)]
     return CodeLines(lines, reader.broken_literal_line)
 

@@ -222,13 +222,13 @@ class _WpRun(WpGate):
             proc = self.invoke(f"clang-preprocess-{index}", "clang", clang_trace_argv(self.ctx, rel, listed), self.limits)
             if proc.error or proc.timed_out or proc.output_truncated or proc.exit_code != 0:
                 return Verdict(Outcome.ERROR, f"clang -E of {rel} did not complete, so the files WP read cannot be compared")
-            text = kept_text(files[unit])
-            problem = entered_files_problem(self.ctx, rel, proc.stdout, read_include_list(listed), text) or annotation_pass_problem(
-                rel, text, kept_annotation_pass(files[unit])
-            )
+            text, annotation_pass = kept_text(files[unit]), kept_annotation_pass(files[unit])
+            entered = read_include_list(listed)
+            problem = entered_files_problem(self.ctx, rel, proc.stdout, entered, text)
+            problem = problem or annotation_pass_problem(rel, text, annotation_pass)
             if problem is not None:
                 return Verdict(Outcome.ERROR, problem)
-            self.unit_texts.append(UnitTexts(rel, proc.stdout, text))
+            self.unit_texts.append(UnitTexts(rel, proc.stdout, text, annotation_pass))
         return None
 
     def _compare_with_clang(self, run: FramaCRun) -> Verdict | None:

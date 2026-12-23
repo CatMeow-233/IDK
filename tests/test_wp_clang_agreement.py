@@ -22,13 +22,13 @@ from wp_support import (
 from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
 from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID
 from leanc.backends.wp import clang_agreement, run_wp
+from leanc.backends.wp.annotation_agreement import EXPANSION_FLAGS
 from leanc.backends.wp.clang_agreement import (
     CONSTANT_CONSEQUENCE,
     CONTRACT_CONSEQUENCE,
     FRAMA_C_HEADERS_FLAGS,
     LIBRARY_BRANCH,
     MACRO_CONSEQUENCE,
-    OTHER_DECLARATION,
     TEXT_CONSEQUENCE,
 )
 from leanc.backends.wp.library_reads import HIDDEN_CHANGE, RESERVED_NAME_FLAGS
@@ -76,11 +76,66 @@ CAPTURED_LIBRARY_NAMES = {
     "glibc's errno": ("__errno_location", "int *(*__errno_location)(void) = 0;"),
     "a pasted name": ("__fc_errno", "int JOIN(__fc_, errno) = 0;"),
 }
-LIMITS_BY_COMPILER = {
-    "a branch": ("LIMIT", "#ifdef __clang__\n#define LIMIT 8\n#else\n#define LIMIT 4\n#endif"),
-    "a change for one tool": ("LIMIT", "#define LIMIT 4\n#ifdef __clang__\n#undef LIMIT\n#define LIMIT 8\n#endif"),
-    "another macro": ("BASE", "#ifdef __GNUC__\n#define BASE 8\n#endif\n#ifndef BASE\n#define BASE 4\n#endif\n#define LIMIT (BASE - 1)"),
+LIMIT_BY_COMPILER = "#ifdef __clang__\n#define LIMIT 8\n#else\n#define LIMIT 4\n#endif"
+CONTRACT = "/*@ requires 0 <= a <= {limit} && 0 <= b <= {limit}; */"
+CONTRACTS_BY_COMPILER = {
+    "a branch": f"{LIMIT_BY_COMPILER}\n{CONTRACT.format(limit='LIMIT')}",
+    "a change for one tool": "#define LIMIT 4\n#ifdef __clang__\n#undef LIMIT\n#define LIMIT 8\n#endif\n" + CONTRACT.format(limit="LIMIT"),
+    "another macro": f"{LIMIT_BY_COMPILER}\n#define BOUND (LIMIT - 0)\n{CONTRACT.format(limit='BOUND')}",
+    "a pasted name": f"{LIMIT_BY_COMPILER}\n#define NAMED(part) LIM ## part\n{CONTRACT.format(limit='NAMED(IT)')}",
+    "a comment before it": f"{LIMIT_BY_COMPILER}\n/* contracts start with //@ or */ {CONTRACT.format(limit='LIMIT')}",
+    "a string before it": f'{LIMIT_BY_COMPILER}\nextern const char tag[sizeof "//@"]; {CONTRACT.format(limit="LIMIT")}',
+    "a macro line in a comment": f"{LIMIT_BY_COMPILER}\n/*\n#define LIMIT 4\n*/\n{CONTRACT.format(limit='LIMIT')}",
+    "a line marker in a comment": f'{LIMIT_BY_COMPILER}\n/*\n# 7 "/usr/include/none.h" 3\n*/\n{CONTRACT.format(limit="LIMIT")}',
+    "a directive inside it": CONTRACT.format(limit="\n#ifdef __clang__\n8\n#else\n4\n#endif\n"),
+    "a contract for one tool": f"#ifndef __clang__\n{CONTRACT.format(limit=4)}\n#endif",
 }
+CONTRACTS_OF_OTHER_PROTOTYPES = (
+    "#ifdef __clang__\n/*@ requires a == 0; */\nint add(int a, int b);\nint sub(int a, int b);\n#else\n"
+    "int add(int a, int b);\n/*@ requires a == 0; */\nint sub(int a, int b);\n#endif\n"
+)
+ONE_CONTRACT_IN_BOTH_BRANCHES = "#ifdef __clang__\n{annotated}#else\n{annotated}#endif\n".format(
+    annotated="/*@ requires a == 0; */\nint add(int a, int b);\n"
+)
+ANNOTATION_STYLES_H = """\
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#ifdef __GNUC__
+#define PURE __attribute__((pure))
+#else
+#define PURE
+#endif
+#define LIMIT \\
+  4
+#define AT_MOST(x, y) ((x) <= (y))
+#define JOIN(a, b) a ## b
+#define valid 7
+/*@{*/
+/** the caller's part */
+/*@ // it isn't "free"
+  @ requires 0 <= a && AT_MOST(a,
+  @    LIMIT) && b < UINT64_C(5) + JOIN(1, 0);
+  @ requires 'a' != '\\'' && \\valid(&errno);
+  @ assigns __fc_errno;
+  @ ensures ∀ integer i; 0 ≤ i < 2 ⇒ i < 3;
+  @*/
+int add(int a, int b); // see PURE
+"""
+ANNOTATION_STYLES_C = """\
+static const char tag[] = "//@ see PURE";
+
+int add(int a, int b)
+{
+    //@ ghost int seen = a; // it's a ghost
+    /*@ ghost
+        seen++; */
+    //@ assert (seen == a + 1);
+    assert(a <= LIMIT);
+    errno = 0;
+    return tag[0] ? a : b;
+}
+"""
 USUAL_HEADER = """\
 #pragma once
 #define _GNU_SOURCE
@@ -243,6 +298,7 @@ def test_flags_frama_c_does_not_apply_are_reported_before_the_text_they_change(f
     [
         (NO_SYSTEM_HEADERS, "with Frama-C's headers"),
         (RESERVED_NAME_FLAGS[0], "that lists the reserved names"),
+        (EXPANSION_FLAGS[1], "of the annotations"),
     ],
 )
 def test_a_clang_run_that_fails_is_no_agreement(fake_framac, monkeypatch, outcome, expected, flag, what):
@@ -366,24 +422,29 @@ def test_a_project_macro_below_the_header_that_names_it_reads_alike(tmp_path):
     assert _comparison(tmp_path, src, header=PLAIN_HEADER.replace("int add(", lines)) is None
 
 
-def _header_with_a_limit(lines: str) -> str:
-    contract = "/*@ requires 0 <= a <= LIMIT && 0 <= b <= LIMIT; */"
-    return ADD_H.format(contract=contract).replace(contract, f"{lines}\n{contract}")
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("annotated", CONTRACTS_BY_COMPILER.values(), ids=CONTRACTS_BY_COMPILER)
+def test_a_contract_that_depends_on_the_compiler_is_an_error(tmp_path, annotated):
+    summary = _comparison(tmp_path, ADD_BODY.format("0"), header=PLAIN_HEADER.replace("int add(", f"{annotated}\nint add("))
+    assert "is not annotated as Frama-C reads it (clang: " in summary and CONTRACT_CONSEQUENCE in summary
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
-@pytest.mark.parametrize(("macro", "lines"), LIMITS_BY_COMPILER.values(), ids=LIMITS_BY_COMPILER)
-def test_a_contract_limit_that_depends_on_the_compiler_is_an_error(tmp_path, macro, lines):
-    summary = _comparison(tmp_path, ADD_BODY.format("0"), header=_header_with_a_limit(lines))
-    assert f"changes the macro {macro}, which an annotation reads" in summary and CONTRACT_CONSEQUENCE in summary
+def test_a_contract_limit_from_the_spec_that_depends_on_the_compiler_is_an_error(tmp_path):
+    header = PLAIN_HEADER.replace("int add(", f"{LIMIT_BY_COMPILER}\n{CONTRACT.format(limit='BOUND')}\nint add(")
+    summary = _comparison(tmp_path, ADD_BODY.format("0"), header=header, defines=["BOUND=LIMIT"])
+    assert "at include/add.h:9 is not annotated as Frama-C reads it (clang: '8 && 0 <=" in summary
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
-def test_a_contract_that_depends_on_the_compiler_is_an_error(tmp_path):
-    prototype = "/*@ requires 0 <= a <= {}; */\nint add(int a, int b);\n"
-    header = f"#ifdef __clang__\n{prototype.format(8)}#else\n{prototype.format(4)}#endif\n"
-    summary = _comparison(tmp_path, ADD_BODY.format("0"), header=header)
-    assert f"at include/add.h:6 {OTHER_DECLARATION}" in summary and CONTRACT_CONSEQUENCE in summary
+def test_a_contract_of_another_prototype_is_an_error(tmp_path):
+    summary = _comparison(tmp_path, ADD_BODY.format("0"), header=CONTRACTS_OF_OTHER_PROTOTYPES)
+    assert "clang: '<annotation after token 0> requires" in summary and "Frama-C: '<annotation after token 10> requires" in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_one_contract_in_both_branches_reads_alike(tmp_path):
+    assert _comparison(tmp_path, ADD_BODY.format("0"), header=ONE_CONTRACT_IN_BOTH_BRANCHES) is None
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
@@ -392,9 +453,10 @@ def test_annotated_statements_with_macro_calls_over_several_lines_read_alike(tmp
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
-def test_a_macro_by_compiler_no_annotation_reads_does_not_matter(tmp_path):
-    lines = "#ifdef __GNUC__\n#define PURE __attribute__((pure))\n#else\n#define PURE\n#endif\n#define LIMIT \\\n  4"
-    assert _comparison(tmp_path, ADD_BODY.format("0"), header=_header_with_a_limit(lines)) is None
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+def test_annotations_of_every_style_read_alike(tmp_path, line_end):
+    header, src = (text.replace("\n", line_end) for text in (ANNOTATION_STYLES_H, ANNOTATION_STYLES_C))
+    assert _comparison(tmp_path, src, header=header) is None
 
 
 def _comparison(
