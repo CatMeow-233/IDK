@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from sanitizer_support import DRIVER, GOOD_SRC, make_project, make_spec
 
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.sanitizer import run_sanitizer_tests, sanitizer_plan
 from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.foundation.status import Outcome
@@ -60,7 +61,9 @@ def test_a_driver_whose_object_needs_an_editable_file_never_passes(needs_clang, 
 
 def test_the_driver_built_beside_the_editable_files_decides_a_failing_test(needs_clang, needs_bwrap, tmp_path):
     result = _tested(tmp_path, _driver(PRESENCE, check="r == WANT"), argument="11", extra={SECOND_SOURCE: SECOND_TEXT})
-    assert result.outcome is Outcome.FAIL, result.summary
+    assert result.outcome is Outcome.FAIL and ABSENT not in result.summary, result.summary
+    (found,) = [item for item in result.diagnostics if item.rule_id == EDITABLE_DEPENDENCE_RULE_ID]
+    assert ABSENT in found.message and found.location.file == "tests/driver.c"
 
 
 @pytest.mark.parametrize("sandbox", ["auto", "none"])

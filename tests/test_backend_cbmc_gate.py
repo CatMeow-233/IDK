@@ -53,14 +53,13 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
     preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang"]
     before_layouts = [*preprocessing, "cbmc", *["cbmc"] * SYMBOL_TABLE_RUNS]
     after_layouts = [
-        *["gcc"] * IMPLICIT_INT_RUNS,
-        *["cbmc"] * (PROPERTY_LIST_RUNS + 1), *CONSTANT_TOOLS, *["cbmc"] * APPROVED_TEXT_RUNS, "cbmc",
+        *["cbmc"] * APPROVED_TEXT_RUNS, *["gcc"] * IMPLICIT_INT_RUNS, *["cbmc"] * (PROPERTY_LIST_RUNS + 1), *CONSTANT_TOOLS, "cbmc",
     ]
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
-    preprocess_runs = [True, False, *[True] * (DIVERGENCE_PREPROCESS_RUNS - 1)]
-    assert ["--preprocess" in i.argv for i in res.invocations] == preprocess_runs + [False] * (
-        len(res.invocations) - len(preprocess_runs) - APPROVED_TEXT_RUNS - 1
-    ) + [True] * APPROVED_TEXT_RUNS + [False]
+    to_layouts = len(before_layouts) + len(RECORD_LAYOUT_TOOLS)
+    assert [at for at, i in enumerate(res.invocations) if "--preprocess" in i.argv] == [
+        *(at for at in range(len(preprocessing)) if preprocessing[at] == "cbmc"), *range(to_layouts, to_layouts + APPROVED_TEXT_RUNS)
+    ]
     assert [at for at, i in enumerate(res.invocations) if "--show-symbol-table" in i.argv] == [
         *range(len(preprocessing) + 1, len(before_layouts)), len(before_layouts) + RECORD_LAYOUT_TABLE_RUN
     ]

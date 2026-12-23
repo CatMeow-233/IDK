@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.lean import (
     CHECKER_SOURCE,
     STANDARD_AXIOMS,
@@ -15,6 +16,7 @@ from leanc.backends.lean import (
     parse_lean_messages,
 )
 from leanc.backends.lean import gate as lean_gate
+from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.foundation.status import Outcome, Status
 from leanc.lang.lean_lexer import LeanSource
 from leanc.repair.policy import RULES, check_candidate, check_generated
@@ -241,9 +243,18 @@ def test_example_with_full_proofs_passes_with_vectors(clamp_project):
     assert "not a proof of the C code" in res.details["assumptions"][0]
 
 
-def test_vector_mismatch_is_fail(clamp_project):
-    src = clamp_project / "src" / "clamp.c"
+def _change_a_result(project: Path) -> None:
+    src = project / "src" / "clamp.c"
     src.write_text(src.read_text().replace("if (r > hi) {", "if (r >= hi && hi > 1000) {\n        r = hi - 1;\n    }\n    if (r > hi) {"))
+
+
+def _let_the_vector_driver_read_the_source(project: Path) -> None:
+    drv = project / "tests" / "clamp_vectors.c"
+    drv.write_text('__asm__(".section .rodata\\n.incbin \\"src/clamp.c\\"\\n.previous");\n' + drv.read_text())
+
+
+def test_vector_mismatch_is_fail(clamp_project):
+    _change_a_result(clamp_project)
     spec = load_spec(clamp_project / "spec.yaml")
     res, _ = gate(clamp_project, spec)
     assert res.outcome is Outcome.FAIL and res.status is Status.RUNTIME_TEST_FAILED
@@ -262,9 +273,22 @@ def test_driver_must_report_vector_count(clamp_project):
     assert res.outcome is Outcome.ERROR and "LEANC-VECTORS-CHECKED" in res.summary
 
 
+def test_a_mismatch_wins_over_a_vector_driver_that_reads_editable_code(clamp_project, needs_bwrap):
+    _change_a_result(clamp_project)
+    _let_the_vector_driver_read_the_source(clamp_project)
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
+    assert res.outcome is Outcome.FAIL and "vector-mismatch" in {f.property_id for f in res.failures}, res.summary
+    assert EDITABLE_DEPENDENCE_RULE_ID in {item.rule_id for item in res.diagnostics}
+
+
+def test_a_vector_driver_that_could_not_be_compared_in_time_is_a_timeout(clamp_project, monkeypatch):
+    monkeypatch.setattr(DriverProgram, "trust_problem", lambda self, diagnostics: (Outcome.TIMEOUT, "no time left"))
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
+    assert res.outcome is Outcome.TIMEOUT and "no time left" in res.summary, res.summary
+
+
 def test_a_vector_driver_that_reads_editable_code_never_passes(clamp_project, needs_bwrap):
-    drv = clamp_project / "tests" / "clamp_vectors.c"
-    drv.write_text('__asm__(".section .rodata\\n.incbin \\"src/clamp.c\\"\\n.previous");\n' + drv.read_text())
+    _let_the_vector_driver_read_the_source(clamp_project)
     res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
     assert res.outcome is Outcome.ERROR and res.details["vectors"]["status"] == "error", res.summary
     assert "the object of the driver tests/clamp_vectors.c is another one" in res.details["vectors"]["summary"]

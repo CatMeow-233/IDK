@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 from interface_support import HARNESS, HARNESS_TEXT, HEADER, LOOP_SOURCE, MACRO_HEADER, SOURCE, InterfaceProject
 
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.program_inputs import EDITABLE_DEPENDENCE_RULE_ID
+from leanc.backends.cbmc.gate import APPROVED_MEANING
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.specs.loader import load_spec
@@ -83,3 +84,5 @@ def test_the_text_with_the_editable_files_present_decides_a_counterexample(needs
     project = InterfaceProject(header=GUARDED_HEADER, harness=GUARDED_HARNESS, sources={SOURCE: WRONG_SOURCE})
     result = run_cbmc(_context(project, tmp_path))
     assert result.outcome is Outcome.FAIL, result.summary
+    assert EDITABLE_DEPENDENCE_RULE_ID in {diagnostic.rule_id for diagnostic in result.diagnostics}
+    assert ABSENT in result.details[APPROVED_MEANING.detail_key]

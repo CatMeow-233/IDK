@@ -62,6 +62,10 @@ SHARED_MEANING = HeldProblemKind(
     detail_key="shared_definition_problem",
     consequence="CBMC keeps one body for a definition that several files compile, so this gate cannot pass",
 )
+APPROVED_MEANING = HeldProblemKind(
+    detail_key="approved_harness_problem",
+    consequence="the harness is not shown to mean the same without the editable files, so this gate cannot pass",
+)
 
 
 def _missing_inputs(ctx: BackendContext) -> list[str]:
@@ -220,6 +224,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     differing = shared_definition_problem(ctx, harness_table, editable_tables) if inputs.unconverted is None else None
     if differing is not None:
         gate.hold_problem(SHARED_MEANING, differing)
+    dependent = approved_harness_problem(ctx, gate.limits, inputs, gate.invocations)
+    if dependent is not None:
+        gate.hold_problem(APPROVED_MEANING, dependent)
     implicit = check_implicit_int(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(implicit, ToolProblem):
         return gate.stopped(implicit)
@@ -271,8 +278,5 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.details["constants"] = constants
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
-    dependent = approved_harness_problem(ctx, gate.limits, inputs, gate.invocations)
-    if dependent is not None:
-        return gate.stopped(dependent)
     _record_unreached_code(gate, verify_run)
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))

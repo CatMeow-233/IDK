@@ -442,13 +442,13 @@ def _final_result(run: _SanitizerRun) -> StageResult:
     ctx = run.ctx
     total = len(ctx.spec.tests.cases)
     run.details["counts"] = _counts(run, total)
+    problem = run.program.trust_problem(run.diagnostics)
     if run.control or run.tally.failed:
         return run.result(Outcome.FAIL, _failure_summary(run, total))
     if run.tally.timed_out:
         return run.result(Outcome.TIMEOUT, f"test case(s) timed out: {', '.join(run.tally.timed_out)}")
     if run.tally.errors:
         return run.result(Outcome.ERROR, "; ".join(run.tally.errors))
-    problem = run.program.trust_problem()
     if problem is not None:
         return run.result(*problem)
     sanitizers = "+".join(run.plan.effective) or "no"

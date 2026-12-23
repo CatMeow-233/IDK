@@ -9,7 +9,7 @@ from leanc.foundation.errors import ProviderError
 from leanc.foundation.models import RunRecord, VerificationResult
 from leanc.foundation.status import REPAIRABLE, Status, is_success
 from leanc.foundation.workspace import Workspace
-from leanc.pipeline.attempt_feedback import flag_refusals
+from leanc.pipeline.attempt_feedback import lasting_refusals
 from leanc.pipeline.commands.console import Console, setup_logging
 from leanc.pipeline.commands.session import (
     GENERATED_UNVERIFIED_STATUS,
@@ -31,7 +31,7 @@ from leanc.specs.approval import check_approval
 from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
 
-FLAG_REMEDY = "no candidate can be verified while this holds, and compile.flags change only in a new, approved spec version"
+LASTING_REMEDY = "no candidate can be verified while this holds, and compile.flags and the approved files change only with a new approval"
 
 
 def _record(command: str, run_id: str, status: Status, spec_path: Path, spec: Spec, root: Path, **fields) -> RunRecord:
@@ -105,11 +105,11 @@ def _candidate_only(args, rec: RunRecord) -> bool:
     return args.no_write and bool(rec.repair_rounds) and is_success(rec.status)
 
 
-def _flags_allow_success(rec: RunRecord, spec: Spec, step: str, measured: Sequence[str] = ()) -> bool:
+def _success_is_possible(rec: RunRecord, spec: Spec, step: str, measured: Sequence[str] = ()) -> bool:
     refusal = static_flag_refusal(spec) or "; ".join(measured)
     if not refusal:
         return True
-    rec.messages.append(f"{step} not attempted, no provider was called: {refusal}; {FLAG_REMEDY}")
+    rec.messages.append(f"{step} not attempted, no provider was called: {refusal}; {LASTING_REMEDY}")
     return False
 
 
@@ -118,7 +118,7 @@ def _repair_and_record(
 ) -> None:
     provider = None
     if _needs_repair_provider(initial):
-        if not _flags_allow_success(rec, spec, "repair", flag_refusals(initial)):
+        if not _success_is_possible(rec, spec, "repair", lasting_refusals(initial)):
             return
         try:
             provider = make_provider(args, root, run_dir)
@@ -227,7 +227,7 @@ def cmd_run(args) -> int:
             _record_unapproved_check(args, rec, spec_path, root, run_id, run_dir)
         return finish_run(rec, run_dir, console)
     if _sources_to_generate(args, spec, root) and not (
-        _flags_allow_success(rec, spec, "generation") and _generation_succeeded(args, rec, spec, root, run_dir)
+        _success_is_possible(rec, spec, "generation") and _generation_succeeded(args, rec, spec, root, run_dir)
     ):
         return finish_run(rec, run_dir, console)
     initial = _verify_sources(args, spec_path, root, run_id, run_dir)

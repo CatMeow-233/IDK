@@ -36,7 +36,7 @@ def test_every_step_of_a_build_shares_one_time_budget(needs_clang, tmp_path, mon
     granted: list[float] = []
     run = BackendContext.run
     monkeypatch.setattr(BackendContext, "run", lambda *a, limits, **k: (granted.append(limits.timeout_s), run(*a, limits=limits, **k))[1])
-    assert program.build().ok and program.trust_problem() is None
+    assert program.build().ok and program.trust_problem([]) is None
     assert granted[0] == BUDGET_S and granted == sorted(granted, reverse=True)
     assert len(set(granted)) == len(granted) == len(program.invocations) == 4
     assert program.spent_s == pytest.approx(sum(run.duration_s for run in program.invocations), abs=0.01)
@@ -46,7 +46,7 @@ def test_a_check_after_the_budget_is_spent_is_a_timeout(needs_clang, tmp_path):
     program = _program(_context(tmp_path, DRIVER))
     assert program.build().ok
     program.spent_s = program.budget_s
-    problem = program.trust_problem()
+    problem = program.trust_problem([])
     assert problem is not None and problem[0] is Outcome.TIMEOUT and "one budget for every step" in problem[1]
 
 
@@ -62,7 +62,7 @@ def test_every_program_of_a_run_links_the_object_integrity_read(needs_clang, nee
     assert "src/f.c" in result.invocations[0].argv and result.details["build"]["warnings"] == 1
     assert result.details["driver_bindings"]["definitions"] > 0
     vectors = _program(ctx)
-    assert vectors.driver is driver and vectors.build().ok and vectors.trust_problem() is None
+    assert vectors.driver is driver and vectors.build().ok and vectors.trust_problem([]) is None
     assert [str(driver.path) in run.argv for run in vectors.invocations] == [True, True]
     assert vectors.invocations[0].argv == vectors.argv and driver.path.read_bytes() == read
 

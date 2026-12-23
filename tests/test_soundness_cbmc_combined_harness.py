@@ -15,9 +15,9 @@ from record_layout_support import (
     verdict_names_every_held_problem,
 )
 
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.gate import ENUM_AGREEMENT, LAYOUT_AGREEMENT, SHARED_MEANING
-from leanc.backends.cbmc.program_inputs import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome

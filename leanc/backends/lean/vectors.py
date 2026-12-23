@@ -359,6 +359,7 @@ class VectorCheck:
         self._report_sanitizer_findings(findings, mismatches)
         self._report_mismatches(mismatches)
         self.details["mismatches"] = len(mismatches)
+        problem = self.program.trust_problem(self.diagnostics)
         if findings or mismatches:
             return self._done("fail", self._disagreement_summary(findings, mismatches))
         if proc.output_truncated:
@@ -367,7 +368,7 @@ class VectorCheck:
             return self._done("timeout", f"the vector driver did not finish within {self.run_budget:.0f}s")
         if proc.exit_code != 0:
             return self._driver_failed(proc, sig)
-        return self._judge_vector_count(proc)
+        return self._judge_vector_count(proc, problem)
 
     def _output_limit_exceeded(self) -> dict:
         self.failures.append(
@@ -397,7 +398,7 @@ class VectorCheck:
         )
         return self._done("fail", f"the vector driver failed ({got})")
 
-    def _judge_vector_count(self, proc: ProcResult) -> dict:
+    def _judge_vector_count(self, proc: ProcResult, problem: tuple[Outcome, str] | None) -> dict:
         checked = _CHECKED_RE.findall(proc.stdout)
         if len(checked) != 1 or not _is_vector_count(checked[0]):
             return self._done(
@@ -411,7 +412,6 @@ class VectorCheck:
                 "error",
                 f"the vector driver checked {count} of {self.vector_count} vector(s); the vector run is not conclusive",
             )
-        problem = self.program.trust_problem()
         if problem is not None:
             return self._done("timeout" if problem[0] is Outcome.TIMEOUT else "error", problem[1])
         return self._done("pass", f"{count}/{self.vector_count} test vector(s) agree with the model")

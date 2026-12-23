@@ -8,10 +8,11 @@ from pathlib import Path
 import pytest
 from cbmc_support import make_cbmc_project, rewrite_protected
 
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc import program_inputs, run_cbmc
 from leanc.backends.cbmc.harness_definitions import HARNESS_DEFINITION_RULE_ID
 from leanc.backends.cbmc.preprocess import CPROVER_PRAGMA_IN_TEXT, PREPROCESS_FLAG, cprover_pragma_origins, without_banner
-from leanc.backends.cbmc.program_inputs import EDITABLE_DEPENDENCE_RULE_ID, CPROVER_PRAGMA_RULE_ID, WITH_DEFINE
+from leanc.backends.cbmc.program_inputs import CPROVER_PRAGMA_RULE_ID, WITH_DEFINE
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE_ID
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.preprocessor import Origin

@@ -6,14 +6,16 @@ from collections.abc import Iterable
 from leanc.rules.include_trace import enters_alias, include_trace
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["CHANGED_WITHOUT_EDITABLE_FILES", "dependence_text", "text_dependence", "unapproved_entry"]
+__all__ = ["CHANGED_WITHOUT_EDITABLE_FILES", "EDITABLE_DEPENDENCE_RULE_ID", "dependence_text", "text_dependence", "unapproved_entry"]
 
+EDITABLE_DEPENDENCE_RULE_ID = "editable-dependence"
 ERROR_MARK = "error:"
 MAX_ERROR_CHARS = 200
 CHANGED_WITHOUT_EDITABLE_FILES = "is another one when the editable files are absent"
 REMEDY = (
-    "the editable code could change what it is checked against, so no verdict is possible; put what this file needs into "
-    "a protected header"
+    "the editable code could change what it is checked against, so no verdict is possible; to call a function of an editable "
+    "file, declare it in a protected header and drop static in the editable file; put macros, types and tables this file "
+    "needs into a protected header"
 )
 
 

@@ -4,18 +4,20 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.sanitizer.build import BUILD_TOOL, bindings_are_checked, build_command, link_map_path
 from leanc.backends.sanitizer.driver_object import DriverObject, driver_object
 from leanc.backends.sanitizer.link_evidence import driver_bindings, linker_script, parse_link_map
 from leanc.backends.sanitizer.plan import SanitizerPlan
-from leanc.foundation.models import ToolInvocation
+from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cxx import compiler
 
-__all__ = ["DriverProgram"]
+__all__ = ["DRIVER_BINDINGS_RULE_ID", "DriverProgram"]
 
+DRIVER_BINDINGS_RULE_ID = "driver-bindings"
 LINK_STEP = "build"
 NOT_CHECKED = "not checked: Lean C compares the driver's definitions with the link map only for C programs on Linux"
 NO_EVIDENCE = "it cannot be shown that the approved driver keeps its own definitions in the linked program"
@@ -88,8 +90,13 @@ class DriverProgram:
             self.binding_problem = self._checked_bindings()
         return proc
 
-    def trust_problem(self) -> tuple[Outcome, str] | None:
-        return self.binding_problem or self.driver.dependence(self.run)
+    def trust_problem(self, diagnostics: list[Diagnostic]) -> tuple[Outcome, str] | None:
+        problem = self.binding_problem or self.driver.dependence(self.run)
+        if problem is not None and problem[0] is Outcome.ERROR:
+            rule_id = EDITABLE_DEPENDENCE_RULE_ID if self.binding_problem is None else DRIVER_BINDINGS_RULE_ID
+            location = Location(file=self.rel)
+            diagnostics.append(Diagnostic(tool=BUILD_TOOL, rule_id=rule_id, severity="error", message=problem[1], location=location))
+        return problem
 
     def _checked_bindings(self) -> tuple[Outcome, str] | None:
         if not bindings_are_checked(self.ctx):

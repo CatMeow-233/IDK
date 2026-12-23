@@ -4,7 +4,9 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.findings import unapplied_flags_reasons
+from leanc.backends.sanitizer.driver_program import DRIVER_BINDINGS_RULE_ID
 from leanc.foundation.models import Diagnostic, FailureReport, RepairRound, VerificationResult
 from leanc.foundation.status import Outcome, Status, is_success
 from leanc.llm.base import AttemptFeedback
@@ -31,6 +33,7 @@ LEAN_TOOL = "lean"
 SAME_REASON = "the same reason holds for:"
 ERROR_SEVERITY = "error"
 TEST_ORACLE_KIND = "test-oracle"
+APPROVED_FILE_RULES = frozenset({EDITABLE_DEPENDENCE_RULE_ID, DRIVER_BINDINGS_RULE_ID})
 INDUCTIVE_ACCEPTED_NOTE = (
     "accepted (VERIFIED_INDUCTIVE: relative to the protected inductive harness and its claimed functions; "
     "never PROVED)"
@@ -88,11 +91,12 @@ def reverted_note(rr: RepairRound, before: VerificationResult, after: Verificati
             note += f" ({label}: {'; '.join(_shown(entries, MAX_NOTED_ITEMS))})"
     if INDUCTIVE_GATE not in ruled_out:
         note += proof_feedback(after)
-    return "; ".join([note, *flag_refusals(after)])
+    return "; ".join([note, *lasting_refusals(after)])
 
 
-def flag_refusals(vr: VerificationResult) -> list[str]:
-    return [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
+def lasting_refusals(vr: VerificationResult) -> list[str]:
+    flags = [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
+    return flags + [found.message for stage in vr.stages for found in stage.diagnostics if found.rule_id in APPROVED_FILE_RULES]
 
 
 def proof_feedback(vr: VerificationResult) -> str:

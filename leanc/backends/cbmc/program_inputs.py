@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from leanc.backends.approved_view import text_dependence
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID, text_dependence
 from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.enum_conversions import enum_operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
@@ -35,7 +35,6 @@ from leanc.toolchain.context import BackendContext
 __all__ = [
     "BUILD_SUBDIR",
     "CPROVER_PRAGMA_RULE_ID",
-    "EDITABLE_DEPENDENCE_RULE_ID",
     "PREPROCESSED_SUFFIX",
     "VERIFY_DIR",
     "ProgramInputs",
@@ -60,7 +59,6 @@ EDITABLE_ROLE = "editable source"
 HARNESS_ROLE = "harness"
 CPROVER_DECLARATION_RULE_ID = "cprover-declaration"
 MAX_LISTED_DECLARATIONS = 5
-EDITABLE_DEPENDENCE_RULE_ID = "editable-dependence"
 APPROVED_LOG = "preprocess approved files only"
 CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
