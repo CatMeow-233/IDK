@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import os
+import re
+
+from leanc.backends.wp.console import SKIPPED_RTE_GUARDS
+from leanc.backends.wp.model_gaps import ModelGap
+
+HARMLESS_WARNING_KEYS = frozenset(
+    {
+        "kernel:CERT:EXP:46",
+        "kernel:CERT:MSC:37",
+        "kernel:annot:missing-spec",
+        "kernel:asm:clobber",
+        "kernel:parser:decimal-float",
+        "kernel:parser:unsupported",
+        "kernel:typing:implicit-conv-void-ptr",
+        "kernel:typing:incompatible-pointer-types",
+        "kernel:typing:incompatible-types-call",
+        "kernel:typing:int-conversion",
+        "wp:pedantic-assigns",
+    }
+)
+WP_KEY = "wp"
+MESSAGES_ABOUT_AN_UNKNOWN_VALUE_OR_EFFECT = (
+    "Cast with incompatible pointers types",
+    "Missing assigns clause (assigns 'everything' instead)",
+    "Missing 'calls' for ",
+    "Allocation, initialization and danglingness not yet implemented",
+    "\\valid_function not yet implemented",
+    "\\aligned not yet implemented",
+)
+MESSAGES_ABOUT_THE_CLAUSES_IN_USE = (
+    "No default assigns clause, using ",
+    "Missing terminates clause on call to ",
+    "Missing decreases clause on recursive function ",
+    "Unknown callee, considering non-terminating call",
+    "Loop variant is always trivially verified ",
+)
+FAILED_SMOKE_TEST = "Failed smoke-test"
+HARMLESS_WP_MESSAGES = (*MESSAGES_ABOUT_AN_UNKNOWN_VALUE_OR_EFFECT, *MESSAGES_ABOUT_THE_CLAUSES_IN_USE, FAILED_SMOKE_TEST)
+UNION_KEY = "wp:union"
+UNDEFINED_LOGIC_TEXT = "interpreted as reads nothing"
+WHAT_TO_DO = {
+    UNION_KEY: "WP does not model that the members of a union share memory; use a struct with one member for each value",
+    UNDEFINED_LOGIC_TEXT: "give the logic function or predicate a reads clause or a definition in the protected header",
+}
+OTHER_WARNING = "a warning that Lean C does not know to be harmless; change the code it is about"
+
+_WARNING_RE = re.compile(r"^\[(?P<key>[\w:.-]+)\] (?:(?P<file>.+?):(?P<line>\d+): )?Warning: (?P<text>.*)$")
+
+
+def _is_harmless(key: str, text: str) -> bool:
+    return key in HARMLESS_WARNING_KEYS or (key == WP_KEY and text.startswith(HARMLESS_WP_MESSAGES))
+
+
+def warning_gap(warning: str) -> ModelGap | None:
+    if warning in SKIPPED_RTE_GUARDS:
+        return None
+    parts = _WARNING_RE.match(warning)
+    if parts is None:
+        return ModelGap(None, None, f"{warning}: {OTHER_WARNING}")
+    if _is_harmless(parts["key"], parts["text"]):
+        return None
+    advice = next((advice for sign, advice in WHAT_TO_DO.items() if sign == parts["key"] or sign in parts["text"]), OTHER_WARNING)
+    line = int(parts["line"]) if parts["line"] else None
+    file = os.path.normpath(parts["file"]) if parts["file"] else None
+    return ModelGap(file, line, f"[{parts['key']}] {parts['text'].rstrip('.')}: {advice}")

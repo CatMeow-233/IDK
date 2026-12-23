@@ -185,5 +185,4 @@ def wp_assumptions(
         "platform's actual libc are outside its scope",
     ]
     statements += compile_statements(spec, compile_flags)
-    statements += [f"WP memory-model hypothesis (assumed): {h}" for h in details.get("memory_model_hypotheses") or []]
     return statements

@@ -33,7 +33,6 @@ _MISSING_SPEC_RE = re.compile(r"Neither code nor specification for function (\w+
 _GENERATED_CLAUSES_RE = re.compile(r"Neither code nor explicit [\w ,]+? for function (\w+)")
 _GOALS_SCHEDULED_RE = re.compile(r"^\[wp\] \d+ goals? scheduled$")
 _FAILED_SMOKE_TEST_RE = re.compile(r"^\[wp\] (?P<file>.+):(?P<line>\d+): Warning: Failed smoke-test$")
-_MEMORY_MODEL_HYPOTHESIS_RE = re.compile(r"Memory model hypotheses for function '(\w+)':\s*(.*)$")
 
 
 @dataclass
@@ -55,7 +54,6 @@ class ConsoleSummary:
 
 @dataclass
 class WarningFacts:
-    memory_model_hypotheses: list[str] = field(default_factory=list)
     missing_specification: list[str] = field(default_factory=list)
     generated_clauses: list[str] = field(default_factory=list)
     other: list[str] = field(default_factory=list)
@@ -148,16 +146,13 @@ def _one_entry_per_text(warnings: list[str]) -> list[str]:
 def warning_facts(warnings: list[str]) -> WarningFacts:
     facts = WarningFacts()
     for warning in warnings:
-        hypothesis = _MEMORY_MODEL_HYPOTHESIS_RE.search(warning)
-        if hypothesis:
-            facts.memory_model_hypotheses.append(f"{hypothesis.group(1)}: {hypothesis.group(2)}")
         missing = _MISSING_SPEC_RE.search(warning)
         if missing and missing.group(1) not in facts.missing_specification:
             facts.missing_specification.append(missing.group(1))
         generated = _GENERATED_CLAUSES_RE.search(warning)
         if generated and generated.group(1) not in facts.generated_clauses:
             facts.generated_clauses.append(generated.group(1))
-        if not (hypothesis or missing or generated or warning in SKIPPED_RTE_GUARDS):
+        if not (missing or generated or warning in SKIPPED_RTE_GUARDS):
             facts.other.append(warning)
     facts.other = _one_entry_per_text(facts.other)
     return facts

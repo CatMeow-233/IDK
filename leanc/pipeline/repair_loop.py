@@ -10,6 +10,7 @@ from pathlib import Path
 
 from leanc.backends.counterexample import fingerprint
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
+from leanc.backends.wp.model_gaps import gaps_outside_editable_code
 from leanc.foundation.errors import LeanCError, PatchError, ProviderError
 from leanc.foundation.models import (
     FailureReport,
@@ -158,6 +159,7 @@ def _proof_open_to_repair(stage: StageResult) -> bool:
         stage.stage in PROOF_GATES
         and stage.outcome is Outcome.INCONCLUSIVE
         and not unapplied_compile_flags(stage.details)
+        and not gaps_outside_editable_code(stage.details)
     )
 
 
