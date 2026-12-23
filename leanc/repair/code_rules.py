@@ -5,6 +5,7 @@ from leanc.rules.acsl import ACSL_RULES
 from leanc.rules.c_names import LIBRARY_FUNCTIONS_WITH_CBMC_MODEL, LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL
 from leanc.rules.lean_rules import LEAN_RULES
 from leanc.rules.loop_contracts import LOOP_CONTRACT_RULES
+from leanc.rules.optional_checks import WAYS_TO_KEEP_AN_INTENDED_RESULT
 from leanc.specs.model import INDUCTIVE_GATE, Spec
 
 RULES_ABOUT_AN_EDIT = frozenset({"FILE_DELETED", "NO_CHANGE", "TOO_LARGE"})
@@ -17,10 +18,11 @@ WRITING_ADVICE = (
     "No variable-length arrays: pass an array of run-time size as a flat pointer and its sizes, not as T a[n][k].",
 )
 OPTIONAL_CHECK_ADVICE = {
-    "conversion": "This spec enables the `conversion` check: a cast that changes the value is a violation, so mask "
-    "first, for example (uint8_t)(x & 0xff).",
+    "conversion": "This spec enables the `conversion` check: a cast that changes the value is a violation. If that is "
+    f"intended, {WAYS_TO_KEEP_AN_INTENDED_RESULT['conversion']}.",
     "unsigned-overflow": "This spec enables the `unsigned-overflow` check: unsigned wrap-around is a violation, also "
-    "in `while (n--)`, so compute in a wider type and mask the result, or test before you decrement.",
+    "in `while (n--)`: test n before you decrement it. If the wrap-around is intended, "
+    f"{WAYS_TO_KEEP_AN_INTENDED_RESULT['unsigned-overflow']}.",
 }
 
 

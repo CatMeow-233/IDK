@@ -4,6 +4,7 @@ from collections.abc import Iterable
 
 from leanc.backends.counterexample.properties import EXPRESSION_SEPARATOR, property_class
 from leanc.foundation.models import CounterexampleInput, FailureReport
+from leanc.rules.optional_checks import WAYS_TO_KEEP_AN_INTENDED_RESULT
 
 MAX_EXPLAINED_INPUTS = 12
 
@@ -35,19 +36,24 @@ _FLOAT_CONVERSION_HINT = (
     "A floating-point value is converted to an integer type that cannot represent it, which is undefined behaviour "
     "in C (C17 6.3.1.4)."
 )
-_OPTIONAL_CONVERSION_HINT = (
-    "An integer is converted to a type that cannot represent it. This is not undefined behaviour: C17 6.3.1.3 defines "
-    "the result (implementation-defined for a signed target type). It is reported because the spec enables the "
-    "optional `conversion` check, which covers explicit casts too. If the truncation is intended, mask the value "
-    "before the cast, for example (uint8_t)(x & 0xff); only the spec owner can drop `conversion` from "
-    "verification.checks (needs a new approval)."
+_OPTIONAL_CHECK_WAYS = (
+    " It is reported because the spec enables the optional `{check}` check. If the result is intended, {way}. Only the "
+    "spec owner can drop `{check}`, from verification.checks and from contract.safety (needs a new approval)."
 )
-_OPTIONAL_WRAP_HINT = (
-    "An unsigned integer operation wraps around. This is not undefined behaviour: C17 6.2.5p9 defines the result. It "
-    "is reported because the spec enables the optional `unsigned-overflow` check. If the wrap-around is intended, "
-    "compute in a wider type and mask the result; if an operand is an enum (unsigned when no enumerator is "
-    "negative), cast it to int before subtracting; only the spec owner can drop `unsigned-overflow` from "
-    "verification.checks (needs a new approval)."
+
+
+def _optional_check_hint(meaning: str, check: str) -> str:
+    return meaning + _OPTIONAL_CHECK_WAYS.format(check=check, way=WAYS_TO_KEEP_AN_INTENDED_RESULT[check])
+
+
+_OPTIONAL_CONVERSION_HINT = _optional_check_hint(
+    "An integer is converted, perhaps by an explicit cast, to a type that cannot represent it. This is not undefined "
+    "behaviour: C17 6.3.1.3 defines the result (implementation-defined for a signed target type).",
+    "conversion",
+)
+_OPTIONAL_WRAP_HINT = _optional_check_hint(
+    "An unsigned integer operation wraps around. This is not undefined behaviour: C17 6.2.5p9 defines the result.",
+    "unsigned-overflow",
 )
 
 _COUNTEREXAMPLE_SCOPE = (

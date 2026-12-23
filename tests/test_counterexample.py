@@ -25,6 +25,7 @@ from leanc.backends.counterexample import (
     vacuity_failure,
 )
 from leanc.foundation.models import FailureReport, Location
+from leanc.rules.optional_checks import WAYS_TO_KEEP_AN_INTENDED_RESULT
 from leanc.specs.model import MANDATORY_CHECKS, CheckName
 
 JSON_DIR = Path(__file__).resolve().parent / "fixtures" / "cbmc" / "json"
@@ -396,6 +397,8 @@ def test_an_overflow_hint_says_whether_c_defines_the_operation(operation, verdic
     assert (UNDEFINED in explained) + (DEFINED in explained) <= 1
     for check in re.findall(r"`([a-z-]+)`", explained):
         assert check in get_args(CheckName) and check not in MANDATORY_CHECKS
+        assert WAYS_TO_KEEP_AN_INTENDED_RESULT[check] in explained
+        assert f"drop `{check}`, from verification.checks and from contract.safety" in explained
 
 
 def test_robust_to_malformed_results():
