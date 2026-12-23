@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK,
     CASTS,
     COMPOUND_ASSIGNMENT,
+    ENUM_DECL,
     FIELD_DECL,
     INT,
     INTEGERS,
     INT_BITS,
     PARENTHESES,
+    TYPEDEF_DECL,
     UNSIGNED_INT,
     IntegerType,
     RefusedCode,
@@ -27,9 +29,7 @@ from leanc.rules.clang_tree import (
 
 __all__ = ["EnumRewrite", "clang_view", "enum_rewrite", "may_read_enums_differently", "same_code"]
 
-ENUM_DECL = "EnumDecl"
 ENUM_CONSTANT_DECL = "EnumConstantDecl"
-TYPEDEF_DECL = "TypedefDecl"
 REFERENCE = "DeclRefExpr"
 STRING = "StringLiteral"
 SUBSCRIPT = "ArraySubscriptExpr"
@@ -62,6 +62,9 @@ _UNNAMED_RE = re.compile(r"enum .*\(unnamed .*?(:\d+:\d+)\)")
 class EnumRewrite:
     operands: tuple[Wrap, ...]
     signed_types: tuple[Wrap, ...]
+
+    def with_casts(self, casts: tuple[Wrap, ...]) -> EnumRewrite:
+        return replace(self, operands=(*self.operands, *casts))
 
     def converted(self, text: str) -> str:
         return wrapped(text, self.operands)

@@ -4,10 +4,10 @@ import os
 from dataclasses import dataclass
 from enum import Enum
 
+from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
-from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path
 from leanc.backends.inductive.problems import BuildProblem, tool_error
 from leanc.backends.inductive.steps import ToolSteps

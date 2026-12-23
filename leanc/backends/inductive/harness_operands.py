@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from leanc.backends.cbmc.operand_conversions import may_compute_differently, operands_converted
 from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.operand_conversions import may_compute_differently, operands_converted
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
 from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error

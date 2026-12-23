@@ -38,7 +38,7 @@ FORMS = [
     Form("(a += 1L, a > 5)"), Form("h > 5"), Form("(long)h"), Form("t - 1 < 0"), Form("p > 100"), Form("p == 200"), Form("(int)p"),
     Form("(p += 3, p + 0)"), Form("(p /= 3, p + 0)"), Form("q == 60000"), Form("q + 1L"), Form("v > 5"), Form("r.w > 5", False),
     Form("r.c - 1 < 0"), Form("r.m[1] > 5"), Form("*z - 1 < 0"), Form("(double)a > 0"), Form("a * 1.0 > 0"), Form("(double)s < 0"),
-    Form("({ __auto_type l = a; l > 5; })"), Form("({ __typeof__(a) l = b; l > 5; })"), Form("({ int l = i; l /= a | 1; l; }) > 0"),
+    Form("({ int m[3] = {a - 1 < 0}; m[0]; })"), Form("({ __auto_type l = a; l > 5; })"), Form("({ __typeof__(a) l = b; l > 5; })"), Form("({ int l = i; l /= a | 1; l; }) > 0"),
     Form("(a & 3) == 3 ? table[(a & 3) + 1] : *(table + (a & 3))", False), Form("(table + 4)[a - x]", False),
     Form("(a & ~1) == 4", False), Form("a == b", False), Form("a != -1", False), Form("(int)a", False), Form("(short)(a - 1)", False),
     Form("!a + (a && b)", False), Form("({ int n = a - 1; n < 0; })", False), Form("({ int n = a - b; n; })", False),
