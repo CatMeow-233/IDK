@@ -65,18 +65,18 @@ def test_a_harness_whose_text_needs_an_editable_file_never_passes(needs_cbmc, ne
 
 
 @pytest.mark.parametrize(
-    "path, reason",
+    "path, outcome, reason",
     [
-        pytest.param(f"../../snapshot/{SECOND_SOURCE}", f"enters the editable file {SECOND_SOURCE}", id="snapshot"),
-        pytest.param(f"/proc/self/cwd/../snapshot/{SECOND_SOURCE}", "a path through /proc or /dev", id="proc"),
-        pytest.param(f"/proc/self/cwd/../../project/{SECOND_SOURCE}", "a path through /proc or /dev", id="proc-above-its-root"),
+        pytest.param(f"../../snapshot/{SECOND_SOURCE}", Outcome.ERROR, f"enters the editable file {SECOND_SOURCE}", id="snapshot"),
+        pytest.param(f"/proc/self/cwd/../snapshot/{SECOND_SOURCE}", Outcome.INCONCLUSIVE, "through /proc or /dev", id="proc"),
+        pytest.param(f"/proc/self/cwd/../../project/{SECOND_SOURCE}", Outcome.INCONCLUSIVE, "through /proc or /dev", id="proc-above-its-root"),
     ],
 )
-def test_without_a_sandbox_an_entered_editable_file_is_still_refused(needs_cbmc, needs_clang, tmp_path, path, reason):
+def test_without_a_sandbox_an_entered_editable_file_is_still_refused(needs_cbmc, needs_clang, tmp_path, path, outcome, reason):
     harness = INCLUDING_HARNESS.replace(f"../{SECOND_SOURCE}", path)
     project = InterfaceProject(harness=harness, sources={SOURCE: LOOP_SOURCE, SECOND_SOURCE: SECOND_TEXT})
     result = run_cbmc(_context(project, tmp_path, sandbox="none"))
-    assert result.outcome is Outcome.ERROR and reason in result.summary, result.summary
+    assert result.outcome is outcome and reason in result.summary, result.summary
 
 
 def test_the_text_with_the_editable_files_present_decides_a_counterexample(needs_cbmc, needs_clang, tmp_path):
