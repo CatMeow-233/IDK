@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from leanc.rules.number_literals import canonical_number, double_of_long_double
+from leanc.rules.number_literals import canonical_number
 from leanc.rules.project_tokens import (
     END_OF_DIRECTIVE,
     END_OF_TEXT,
@@ -19,7 +19,6 @@ PROJECT_FILES = {"a.c": "a.c", "include/a.h": "include/a.h"}
 MARKER = '# 1 "a.c"\n'
 SECONDS_FOR_HOSTILE_TEXT = 20.0
 HOSTILE_REPEATS = 20000
-ABOVE_HALF = "1.0000000000000001110231494954629083427022351315827108919620513916015625"
 FAILURE = '__assert_fail ("n > 0", "a.c", {line}, __extension__ __PRETTY_FUNCTION__)'
 
 
@@ -67,12 +66,7 @@ OTHER_PROGRAM = {
     "float against double": ("d = 1.5F;", "d = 1.5;"),
     "long double against double": ("d = 1.5L;", "d = 1.5;"),
     "neighbouring doubles": ("d = 0.1;", "d = 0.10000000000000002;"),
-    "long double rounded twice": (
-        "d = 1.0000000000000002;",
-        "d = ((double)1.00000000000000011102230246251565404236316680908203126L);",
-    ),
-    "long double only x87 rounds down": ("d = 1.0;", f"d = ((double){ABOVE_HALF}L);"),
-    "long double only binary128 rounds up": ("d = 1.0000000000000002;", f"d = ((double){ABOVE_HALF}L);"),
+    "narrowed long double that is no limit of gcc": ("d = 1.5;", "d = ((double)1.5L);"),
     "long double in a longer expression": ("d = 1.5 x);", "d = ((double)1.5L * x);"),
     "assert condition": (_strict_assert(), _gnu_assert("n > 1")),
     "assert whose two conditions differ": (_strict_assert(), _gnu_assert("n > 0", "n > 1")),
@@ -158,7 +152,6 @@ def test_a_text_without_a_glibc_assert_is_not_changed(text):
 def test_a_number_the_rules_do_not_cover_keeps_its_spelling(literal):
     started = time.monotonic()
     assert canonical_number(literal) == literal
-    assert double_of_long_double(literal + "L") is None
     assert time.monotonic() - started < SECONDS_FOR_HOSTILE_TEXT
 
 
