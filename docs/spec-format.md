@@ -244,7 +244,7 @@ int main(void) {
   或明確比較其值：`LEANC_ASSUME((x = nondet_int()) > 0)`、`assert((p = next(it)) != NULL)`、`flag = (n = 0) != 0`。不可編輯的標頭檔中的程式碼也適用。
   不偵測：自帶括號的 `assert((rc = E))`、給引數加括號或取反的檢查巨集（`assert((c) && "msg")`、`if (!(c))`）、指定外面的型別轉換或逗號運算子、`assert(rc |= 1)`、
   位於條件更內層的指定、`++` 與 `--`、參數不是 `_Bool` 的 helper 函式（`void check(int ok)`）、會寫入的 helper 函式、
-  被 `#line` 冠以可編輯檔案名稱的 harness 文字。
+  `__builtin_choose_expr` 之內對列舉物件的指定。
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。實作通過之後，`leanc spec strength <spec>` 會列出測試與 harness 仍放行的小改動（見 trust-model.md）。
 * `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義；通過時報告會列出 harness 從未到達的可編輯函式與行，可協助發現。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。

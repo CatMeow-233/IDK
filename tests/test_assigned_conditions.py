@@ -45,7 +45,7 @@ def _sites(statement: str) -> list[str]:
 
 @pytest.mark.parametrize(
     "condition",
-    ["n = 8", "(n = 8)", "(( n = 8 ))", "p = next()", "s->n = 8", "a[i == 1] = 2", "n = m == 3", "n = m ? 1 : 2", "n |= 1", "n <<= 1", "n -= 1"],
+    ["n = 8", "(n = 8)", "(( n = 8 ))", "__extension__ (n = 8)", "(__extension__((n = 8)))", "p = next()", "s->n = 8", "a[i == 1] = 2", "n = m == 3", "n = m ? 1 : 2", "n |= 1", "n <<= 1", "n -= 1"],
 )
 def test_an_outermost_assignment_is_found_in_every_condition_builtin(condition):
     spelled = " ".join(condition.split())
@@ -60,7 +60,7 @@ def test_an_outermost_assignment_is_found_in_every_condition_builtin(condition):
     [
         "n == 8", "n <= 8", "n >= 8", "n != 8", "(n = next()) <= 8", "(p = next()) != 0", "ok(n = 8)", "a[n = 1]", "m ? (n = 1) : 0",
         "({ int t; t = n; t > 0; })", "((struct s){ .n = 1 }).n", "c == '='", 'same(s, "a = b")', "n << 1 >= 2", "n == -8", "n == *p",
-        "n == 8 && (n = 8)", "!(n = 8)", "n++",
+        "n == 8 && (n = 8)", "!(n = 8)", "n++", "__extension__ (n = 8) == 8",
     ],
 )
 def test_other_conditions_are_not_assignments(condition):

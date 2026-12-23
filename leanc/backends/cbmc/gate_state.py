@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -212,10 +212,12 @@ class CbmcGate:
         run = self.execute(mode, limits)
         return run, tool_problem(run, limits or self.limits, self.ctx, expect="result" if mode == "verify" else "goals")
 
-    def read_harness(self, harness_text: str) -> None:
-        view = UnitView(harness_text)
-        self.assigned_conditions += assigned_condition_sites(harness_text, view)
-        assumes, unclassified = assume_sites(view)
+    def read_texts(self, texts: Sequence[str]) -> None:
+        views = [UnitView(text) for text in texts]
+        for text, view in zip(texts, views):
+            self.assigned_conditions += assigned_condition_sites(text, view)
+        harness_text = texts[-1]
+        assumes, unclassified = assume_sites(views[-1])
         self.details["harness_assumptions"] = {
             "assumptions": list(assumption_texts(harness_text, assumes)),
             "unclassified": unclassified,

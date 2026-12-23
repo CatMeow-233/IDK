@@ -185,7 +185,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if isinstance(inputs, ToolProblem):
         return gate.stopped(inputs)
     gate.use_inputs(inputs)
-    gate.read_harness(Path(inputs.as_preprocessed[-1]).read_text(encoding="utf-8"))
+    gate.read_texts([Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed])
     words = check_front_end_words(ctx, inputs)
     gate.details["front_end_words"] = words.listed()
     gate.gap_reasons.extend(words.gap_reasons())

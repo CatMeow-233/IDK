@@ -21,6 +21,7 @@ ASSIGNED_CONDITION_RULE_ID = "harness-condition-assigns"
 CHECK_BUILTINS = ("__CPROVER_assert", "__CPROVER_precondition", "__CPROVER_postcondition")
 CONDITION_SPELLINGS = {**ASSUME_SPELLINGS, **{name: name for name in CHECK_BUILTINS}}
 GROUP_OPEN = "("
+EXTENSION_PREFIX = "__extension__"
 MAX_LISTED_CONDITIONS = 3
 ASSIGNED_CONDITION_CONSEQUENCE = (
     "such an assignment changes the object and compares nothing; write == if a comparison is meant, otherwise assign in "
@@ -55,6 +56,9 @@ def _without_parentheses(view: UnitView, start: int, end: int) -> tuple[int, int
     while True:
         text = view.code[start:end]
         first = start + len(text) - len(text.lstrip())
+        if view.code.startswith(EXTENSION_PREFIX, first):
+            start = first + len(EXTENSION_PREFIX)
+            continue
         last = start + len(text.rstrip()) - 1
         if view.code[first : first + 1] != GROUP_OPEN or view.pairs.get(first) != last:
             return start, end
