@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -9,6 +10,8 @@ from scripts import refusal_faults
 from scripts.refusal_faults import SWITCH_MODULE, SWITCH_SOURCE, planted
 
 MODULE = "leanc/rule.py"
+JOBS = 2
+OVERLAP_S = 0.05
 RULE = '''from __future__ import annotations
 
 
@@ -60,10 +63,23 @@ REFUSALS = [
         "helped:41",
     )
 ]
-TESTS = '''import pytest
+FIRST_IN_THE_FILE = "test_that_reaches_no_refusal"
+TEST_ID_TOO_LONG_TO_TRY_FIRST = FIRST_IN_THE_FILE
+FAILING_TESTS = (
+    "test_reader", "test_problem[one]", TEST_ID_TOO_LONG_TO_TRY_FIRST, "test_problem[]", "test_problem[three]",
+    "test_words", "test_words", "test_words", "test_helped",
+)
+FAILS_WITH_ANY_FAULT = f'''import os
+
+import pytest
 
 from leanc import rule
 
+
+def {FIRST_IN_THE_FILE}():
+    assert "LEANC_REFUSAL_OFF" not in os.environ
+'''
+TESTS = f'''{FAILS_WITH_ANY_FAULT}
 
 def test_reader():
     with pytest.raises(ValueError):
@@ -92,6 +108,11 @@ assert rule.problem("three")
 def test_nothing():
     pass
 """
+ONLY_AN_ALONE_TEST_FAILS = FAILS_WITH_ANY_FAULT.replace("def ", "@pytest.mark.alone\ndef ") + '''
+
+def test_that_needs_no_refusal():
+    rule.problem("three")
+'''
 TESTS_THAT_FAIL = "def test_fails():\n    assert False\n"
 
 
@@ -103,7 +124,7 @@ def judged(tmp_path, monkeypatch, capsys):
         for path, text in {"leanc/__init__.py": "", MODULE: RULE, "tests/test_rule.py": tests}.items():
             (tmp_path / "repo" / path).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / "repo" / path).write_text(text)
-        code = refusal_faults.main([MODULE, "--jobs", "2", "--tests", *(files or ["tests/test_rule.py"])])
+        code = refusal_faults.main([MODULE, "--jobs", str(JOBS), "--tests", *(files or ["tests/test_rule.py"])])
         return code, capsys.readouterr().out.splitlines()
 
     return _judged
@@ -125,7 +146,8 @@ def test_tests_that_need_every_refusal_give_exit_0(judged):
     code, lines = judged(TESTS)
     assert code == 0, lines
     assert lines[0] == f"{MODULE}: {len(REFUSALS)} refusals"
-    assert sorted(lines[1:-1]) == sorted(f"noticed {refusal}" for refusal in REFUSALS)
+    for refusal, test in zip(REFUSALS, FAILING_TESTS, strict=True):
+        assert any(line.startswith(f"noticed {refusal}: FAILED tests/test_rule.py::{test}") for line in lines), lines
     assert lines[-1] == f"REFUSAL FAULTS {len(REFUSALS)} refusals, 0 not noticed"
 
 
@@ -136,6 +158,27 @@ def test_an_unneeded_refusal_is_named_and_gives_exit_1(judged):
         f"NOT NOTICED {REFUSALS[2]}: not reached by any test",
         f"NOT NOTICED {REFUSALS[7]}: not reached by any test",
     ]
+
+
+def test_a_failing_test_that_is_marked_alone_notices_nothing(judged):
+    code, lines = judged(ONLY_AN_ALONE_TEST_FAILS)
+    assert code == 1 and f"NOT NOTICED {REFUSALS[4]}: no test fails without it; 1 reach it" in lines
+
+
+def test_no_more_fault_runs_than_jobs_at_the_same_time(judged, monkeypatch):
+    running: list[str] = []
+    counted: list[int] = []
+
+    def record(root, selection, tests, refusal):
+        running.append(refusal)
+        counted.append(len(running))
+        time.sleep(OVERLAP_S)
+        running.remove(refusal)
+        return True
+
+    monkeypatch.setattr(refusal_faults, "_is_noticed", record)
+    assert judged(TESTS)[0] == 0
+    assert len(counted) == len(REFUSALS) and max(counted) <= JOBS
 
 
 def test_a_fault_that_stops_pytest_without_a_failed_test_is_not_noticed(judged):

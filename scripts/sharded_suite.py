@@ -23,7 +23,6 @@ from scripts.corpus_calls import (
 from scripts.gate.environment import command_env
 from scripts.gate.junit import counts_of, read_suites
 
-PYTEST = ("-m", "pytest", "-q", "-p", "no:cacheprovider")
 EXIT_NO_TEST_SELECTED = 5
 SHARDS_PER_JOB = 4
 ALONE = "alone"
@@ -100,13 +99,13 @@ def shard_problem(exit_code: int, suites: list[ElementTree.Element] | str) -> st
     return None if exit_code == 0 or nothing_selected else f"exit {exit_code}"
 
 
-def _pytest(root: Path, *arguments: str) -> tuple[int, str, str]:
-    argv = [sys.executable, *PYTEST, *arguments]
-    return communicate(argv, command_env(root), root, timeout=None, decode_errors="replace")
+def run_pytest(root: Path, *arguments: str, timeout: float | None = None, **variables: str) -> tuple[int, str, str]:
+    argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *arguments]
+    return communicate(argv, command_env(root) | variables, root, timeout, decode_errors="replace")
 
 
 def _collect(root: Path, paths: list[str]) -> list[str] | str:
-    code, out, err = _pytest(root, "--collect-only", "--disable-warnings", *paths)
+    code, out, err = run_pytest(root, "--collect-only", "--disable-warnings", *paths)
     return f"pytest --collect-only exit {code}\n{(out + err)[-SHOWN_OUTPUT_CHARS:]}" if code else collected_tests(out)
 
 
@@ -115,7 +114,8 @@ def _run_shard(root: Path, work: Path, shard: Shard) -> ShardResult:
     directory.mkdir()
     report, temporary = directory / "junit.xml", directory / "tmp"
     started = time.monotonic()
-    code, out, err = _pytest(root, "-m", shard.marks, f"--junitxml={report}", f"--basetemp={temporary}", *shard.paths)
+    options = ("-m", shard.marks, f"--junitxml={report}", f"--basetemp={temporary}")
+    code, out, err = run_pytest(root, *options, *shard.paths)
     seconds = time.monotonic() - started
     shutil.rmtree(temporary, ignore_errors=True)
     read = read_suites(report)

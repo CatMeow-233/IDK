@@ -14,13 +14,13 @@ from scripts.corpus_calls import (
     REPO,
     CorpusInterrupted,
     children_stopped_on_signals,
-    communicate,
     parser_with_jobs,
     run_parallel,
 )
-from scripts.gate.environment import command_env
+from scripts.sharded_suite import BESIDE_OTHERS, run_pytest
 
-PYTEST = ("-m", "pytest", "-x", "-q", "--no-header", "--tb=no", "-p", "no:cacheprovider")
+PYTEST_OPTIONS = ("-x", "--no-header", "--tb=no", "--keep-duplicates", "-m", BESIDE_OTHERS)
+FAILED_TEST = ("FAILED ", "ERROR ")
 EXIT_TESTS_PASSED = 0
 EXIT_TESTS_FAILED = 1
 EXIT_COULD_NOT_RUN = 2
@@ -49,10 +49,12 @@ BLOCK_FIELDS = ("body", "orelse", "finalbody", "handlers")
 TEXT_TYPE = "str"
 LIST_TYPE = "list"
 SHOWN_OUTPUT_CHARS = 4000
+SHOWN_TEST_CHARS = 200
 DESCRIPTION = (
     "Switch off one refusal of the named leanc modules at a time, in a temporary copy of the tree, and print every "
-    "refusal whose loss none of the named tests notices. exit 0: every refusal is noticed, 1: some are not, 2: "
-    "the run says nothing (a module without a refusal, a test that fails without a fault, or an interrupted run)."
+    "refusal whose loss none of the named tests notices; tests marked `alone` do not run. exit 0: every refusal is "
+    "noticed, by the test printed with it, 1: some are not, 2: the run says nothing (a module without a refusal, a "
+    "test that fails without a fault, or an interrupted run)."
 )
 
 
@@ -162,9 +164,8 @@ def planted(source: str, module: str) -> tuple[str, list[str]]:
 
 
 def _pytest(root: Path, selection: list[str], timeout: float | None, **variables: str) -> tuple[int, str]:
-    env = command_env(root) | variables
     try:
-        code, out, err = communicate([sys.executable, *PYTEST, *selection], env, root, timeout, decode_errors="replace")
+        code, out, err = run_pytest(root, *PYTEST_OPTIONS, *selection, timeout=timeout, **variables)
     except (subprocess.TimeoutExpired, OSError) as exc:
         return EXIT_COULD_NOT_RUN, str(exc)
     return code, out + err
@@ -178,20 +179,23 @@ def _tests_by_refusal(trace: Path) -> dict[str, list[str]]:
     return {refusal: [test for test in found if test] for refusal, found in tests.items()}
 
 
-def _why_unnoticed(root: Path, selection: list[str], tests: dict[str, list[str]], refusal: str) -> str | None:
+def _verdict(root: Path, selection: list[str], tests: dict[str, list[str]], refusal: str) -> tuple[bool, str]:
     if refusal not in tests:
-        return "not reached by any test"
+        return False, "not reached by any test"
     likely = [test for test in tests[refusal] if len(test) <= MAX_ARGUMENT_CHARS][:MAX_TESTS_TRIED_FIRST]
     code, output = _pytest(root, [*likely, *selection], FAULT_TIMEOUT_S, **{OFF_VARIABLE: refusal})
     if code == EXIT_TESTS_PASSED:
-        return f"no test fails without it; {len(tests[refusal])} reach it"
-    return None if code == EXIT_TESTS_FAILED else f"pytest exit {code}: {output[-SHOWN_OUTPUT_CHARS:]}"
+        return False, f"no test fails without it; {len(tests[refusal])} reach it"
+    failed = [line for line in output.splitlines() if line.startswith(FAILED_TEST)]
+    if code == EXIT_TESTS_FAILED and failed:
+        return True, failed[0][:SHOWN_TEST_CHARS]
+    return False, f"pytest exit {code}: {output[-SHOWN_OUTPUT_CHARS:]}"
 
 
 def _is_noticed(root: Path, selection: list[str], tests: dict[str, list[str]], refusal: str) -> bool:
-    why = _why_unnoticed(root, selection, tests, refusal)
-    print(f"NOT NOTICED {refusal}: {why}" if why else f"noticed {refusal}", flush=True)
-    return why is None
+    noticed, why = _verdict(root, selection, tests, refusal)
+    print(f"{'noticed' if noticed else 'NOT NOTICED'} {refusal}: {why}", flush=True)
+    return noticed
 
 
 def _run(modules: list[str], selection: list[str], jobs: int, work: Path) -> int:
