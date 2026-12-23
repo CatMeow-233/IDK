@@ -17,6 +17,7 @@ from leanc.rules.acsl import find_annotations, target_contracts
 from leanc.specs.model import TestCase
 
 E_ACSL_COMPILER = "e-acsl-gcc"
+E_ACSL_TEST = "e-acsl-test"
 WITNESS_BUDGET_S = 60.0
 NONCE_BYTES = 8
 EXPIRED = f"the {WITNESS_BUDGET_S:g} s for this check were used up"
@@ -73,7 +74,7 @@ def _evaluated(proc: ProcResult, marker: str) -> dict[str, list[str]]:
 
 def _case_problem(proc: ProcResult, case: TestCase, clauses: dict[str, list[str]], target: str) -> str | None:
     if clauses[UNDEFINED]:
-        return f"E-ACSL found an undefined read while it evaluated the contract ({excerpt(clauses[UNDEFINED], 1)})"
+        return f"E-ACSL found an undefined operation while it evaluated the contract ({excerpt(clauses[UNDEFINED], 1)})"
     if clauses[FALSE]:
         return f"a requires clause is false ({excerpt(clauses[FALSE], 1)})"
     if proc.error or proc.timed_out or proc.output_truncated:
@@ -85,7 +86,7 @@ def _case_problem(proc: ProcResult, case: TestCase, clauses: dict[str, list[str]
     return None if clauses[TRUE] else f"no requires clause of {target}() was evaluated"
 
 
-class _WitnessBuild:
+class _WitnessProgram:
     def __init__(self, gate: WpGate):
         self.gate = gate
         self.work = gate.work / "witness"
@@ -108,7 +109,7 @@ class _WitnessBuild:
             *spec.sources.editable, spec.tests.driver,
         ]
 
-    def problem(self) -> str | None:
+    def build(self) -> str | None:
         self.work.mkdir(parents=True, exist_ok=True)
         report = self.work / "report_clauses.c"
         header = f'#define MARKER "{self.marker}"\n#define TARGET "{self.gate.target}"\n'
@@ -137,7 +138,7 @@ class _WitnessBuild:
             stdin_data=case.stdin.encode("utf-8") if case.stdin is not None else None,
             mounts=SandboxMounts(ro=[str(self.work)], rw=[str(cwd)]),
         )
-        gate.record(f"precondition-witness-{index}", E_ACSL_COMPILER, proc, tests.max_output_bytes)
+        gate.record(f"precondition-witness-{index}", E_ACSL_TEST, proc, tests.max_output_bytes)
         clauses = _evaluated(proc, self.marker)
         return CaseWitness(case.name, tuple(clauses[TRUE]), _case_problem(proc, case, clauses, gate.target))
 
@@ -160,14 +161,14 @@ def witness_precondition(gate: WpGate, seen_by_frama_c: dict[str, str]) -> dict[
     tests = gate.spec.tests
     if requires == 0:
         return _facts(0, None, [])
-    if tests is None or tests.driver is None or not tests.cases:
+    if tests.driver is None or not tests.cases:
         return _facts(requires, "the spec has no test cases", [])
     allowed, reason = gate.ctx.may_execute_untrusted()
-    build = _WitnessBuild(gate)
-    problem = build.problem() if allowed else reason
+    program = _WitnessProgram(gate)
+    problem = program.build() if allowed else reason
     if problem is not None:
         return _facts(requires, problem, [])
-    cases = [build.run_case(index, case) for index, case in enumerate(tests.cases)]
+    cases = [program.run_case(index, case) for index, case in enumerate(tests.cases)]
     evaluated = {clause for case in cases if case.problem is None for clause in case.clauses}
     if not evaluated:
         problem = excerpt([f"test case {case.case}: {case.problem}" for case in cases])

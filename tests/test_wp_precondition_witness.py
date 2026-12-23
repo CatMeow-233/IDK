@@ -45,13 +45,18 @@ APPLY_CONTRACT = """\
     behavior add: assumes !divide; requires -1000 <= a <= 1000 && -1000 <= b <= 1000; ensures *out == a + b;
     behavior quotient: assumes divide; requires b != 0; requires !(a == -2147483647 - 1 && b == -1); ensures *out == a / b; */"""
 APPLY_BODY = "{ *out = divide ? a / b : a + b; return 0; }"
-CONTRADICTION_NO_PROVER_FINDS = """\
+QUANTIFIED_CONTRADICTION = """\
 /*@ requires n > 2 && \\valid_read(a + (0 .. n - 1));
     requires a[0] == 0 && (\\forall integer i, j; 0 <= i < j < n ==> a[i] < a[j]);
     requires \\forall integer i, j; 0 <= i < n && 0 <= j < n ==>
              \\exists integer k; 0 <= k < n && a[k] == a[i] + a[j] + 1;
     assigns \\nothing; */"""
 SORTED_TO_A_SIZE_T = "/*@ requires \\forall integer i, j; 0 <= i < j < n ==> a[i] <= a[j];\n assigns \\nothing; */"
+NAMES = "abcdeghij"
+NINE_DISTINCT_VALUES_BELOW_EIGHT = "/*@ requires {small};\n requires {distinct};\n assigns \\nothing;\n ensures \\result == a; */".format(
+    small=" && ".join(f"0 <= {name} <= 7" for name in NAMES),
+    distinct=" && ".join(f"{one} != {other}" for i, one in enumerate(NAMES) for other in NAMES[i + 1 :]),
+)
 WITNESSED = {
     "ranges": ("", "/*@ requires n > 0;\n requires \\valid_read(a + (0 .. n-1)) && \\initialized(a + (0 .. n-1));\n"
                " assigns \\nothing;\n ensures \\result < n; */", INDEX_OF_MAX, INDEX_OF_MAX_BODY, {"one": CALL_ON_THREE}, 2),
@@ -64,14 +69,14 @@ WITNESSED = {
                   {"add": "int r; return f(0, 1, 2, &r);", "divide": "int r; return f(1, 6, 3, &r);"}, 4),
 }
 NOT_WITNESSED = {
-    "contradiction": ("", CONTRADICTION_NO_PROVER_FINDS, "int f(const int *a, int n)", "{ return a[n - 1]; }",
+    "quantified-contradiction": ("", QUANTIFIED_CONTRADICTION, "int f(const int *a, int n)", "{ return a[n - 1]; }",
                       "int a[3] = {0, 1, 2}; return f(a, 3) != 2;", "test case one: a requires clause is false (include/f.h:7 "),
     "e-acsl-defect": ("", SORTED_TO_A_SIZE_T, INDEX_OF_MAX, INDEX_OF_MAX_BODY, "int a[3] = {1, 3, 9}; return f(a, 3) != 2;",
                       "test case one: it ended with signal 11"),
     "unsupported": (SUM_AXIOMS, "/*@ requires n < 9;\n requires sum(a, n) < 99;\n assigns \\nothing;\n ensures \\result <= n; */",
                     INDEX_OF_MAX, INDEX_OF_MAX_BODY, CALL_ON_THREE, "E-ACSL evaluated 1 of 2 requires clauses"),
     "undefined-read": ("", "/*@ requires a[n] == a[n] || n > 0;\n assigns \\nothing;\n ensures \\result <= n; */",
-                       INDEX_OF_MAX, INDEX_OF_MAX_BODY, CALL_ON_THREE, "test case one: E-ACSL found an undefined read"),
+                       INDEX_OF_MAX, INDEX_OF_MAX_BODY, CALL_ON_THREE, "test case one: E-ACSL found an undefined operation"),
     "no-build": ("", "/*@ requires valid_read_string(s);\n assigns \\nothing;\n ensures \\result == 0; */", "int f(const char *s)",
                  "{ return 0; }", 'return f("x");', "e-acsl-gcc failed: "),
     "forged-lines": ("", "/*@ requires n > 9;\n assigns \\nothing;\n ensures \\result <= n; */", INDEX_OF_MAX,
@@ -172,6 +177,16 @@ def test_a_contract_without_requires_runs_nothing(tmp_path, needs_framac):
     found = witness(ctx)
     assert found == {"requires_clauses": 0, "problem": None, "cases": []}
     assert "has no requires clause, so every call satisfies it" in precondition_statement("f", found)
+
+
+def test_a_contradiction_no_prover_finds_passes_and_the_scope_says_not_witnessed(tmp_path, needs_framac, needs_bwrap):
+    prototype = f"int f({', '.join(f'int {name}' for name in NAMES)})"
+    cases = {"repeated": "return f(0, 1, 2, 3, 4, 5, 6, 7, 7);", "large": "return f(0, 1, 2, 3, 4, 5, 6, 7, 8);"}
+    res = wp_gate.run_wp(project(tmp_path, "", NINE_DISTINCT_VALUES_BELOW_EIGHT, prototype, "{ return a; }", cases))
+    assert res.outcome is Outcome.PASS, res.summary
+    (statement,) = [line for line in res.details["assumptions"] if line.startswith("precondition")]
+    assert statement.startswith("precondition NOT witnessed")
+    assert all(f"test case {name}: a requires clause is false" in statement for name in cases)
 
 
 def test_a_pass_without_test_cases_keeps_its_verdict_and_says_not_witnessed(fake_framac):
