@@ -15,7 +15,6 @@ import yaml
 
 from leanc import __version__
 from leanc.foundation.errors import SpecError
-from leanc.specs.loader import load_spec
 from leanc.toolchain.environment import toolchain
 from scripts.corpus_calls import (
     REPO,
@@ -26,6 +25,7 @@ from scripts.corpus_calls import (
     leanc_env,
     parser_with_jobs,
     run_parallel,
+    uses_wp,
 )
 
 DESCRIPTION = (
@@ -35,7 +35,6 @@ DESCRIPTION = (
 )
 EXAMPLE_FAILURES = (OSError, RuntimeError, subprocess.SubprocessError, yaml.YAMLError)
 SPEC_NAME = "spec.yaml"
-WP_GATE = "wp"
 
 Task = tuple[Path, str]
 
@@ -188,7 +187,7 @@ def _row(ex: Path, outcomes: list[dict | Exception]) -> dict:
 def _runs_alone(ex: Path) -> bool:
     try:
         specs = [SPEC_NAME, *(_expectations(ex).get("variants") or {})]
-        return any(WP_GATE in load_spec(ex / name).gates for name in specs)
+        return any(uses_wp(ex / name) for name in specs)
     except (SpecError, OSError, yaml.YAMLError):
         return True
 

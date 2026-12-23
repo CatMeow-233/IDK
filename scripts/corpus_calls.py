@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from leanc.foundation.status import EXIT_CODES
+from leanc.specs.loader import load_spec
 
 REPO = Path(__file__).resolve().parent.parent
 LEANC_TIMEOUT_S = 900
@@ -30,6 +31,7 @@ CHILD_INTERPRETER_FLAGS = ("-P", "-s")
 UNPARSABLE_KEY = "_unparsable_stdout"
 PYTHON_ENV_PREFIX = "PYTHON"
 PROCESS_TABLE = Path("/proc")
+WP_GATE = "wp"
 
 Item = TypeVar("Item")
 Result = TypeVar("Result")
@@ -170,6 +172,10 @@ def communicate(
         with _CHILDREN_LOCK:
             _LIVE_CHILDREN.discard(proc)
     return proc.returncode, out, err
+
+
+def uses_wp(spec: Path) -> bool:
+    return WP_GATE in load_spec(spec).gates
 
 
 def run_parallel(function: Callable[[Item], Result], items: Iterable[Item], jobs: int) -> list[Result]:

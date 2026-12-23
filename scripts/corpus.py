@@ -9,7 +9,15 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from scripts.corpus_calls import REPO, CorpusInterrupted, children_stopped_on_signals, parser_with_jobs, run_parallel
+from leanc.foundation.errors import SpecError
+from scripts.corpus_calls import (
+    REPO,
+    CorpusInterrupted,
+    children_stopped_on_signals,
+    parser_with_jobs,
+    run_parallel,
+    uses_wp,
+)
 from scripts.corpus_history import (
     PROJECTS_RELATIVE,
     CorpusUsageError,
@@ -33,7 +41,7 @@ from scripts.corpus_pins import (
     parse_pins,
     pin_problem,
 )
-from scripts.corpus_run import environment_problem, run_project
+from scripts.corpus_run import SPEC_NAME, environment_problem, run_project
 from scripts.corpus_tree import CorpusTreeError, name_problem, project_dirs, project_problems, tree_digest
 
 DEFAULT_JOBS = 2
@@ -45,6 +53,7 @@ WORK_PREFIX = "leanc-corpus-"
 DESCRIPTION = (
     "Run every corpus project (fresh copy, fresh LEANC_HOME, spec approve --yes, verify --json) "
     "and compare digest, exit code, status and gate outcomes with tests/fixtures/corpus/pins.json. "
+    "projects with the wp gate run after the others, one at a time. "
     "exit 0 full pass, 1 differences, 2 usage or environment problem, 3 partial run without differences."
 )
 
@@ -103,13 +112,23 @@ def _report_progress(observation: Observation) -> None:
     print(f"{observation.key} {verdict} ({observation.seconds:.0f}s)", file=sys.stderr, flush=True)
 
 
+def _runs_alone(project: Path) -> bool:
+    try:
+        return uses_wp(project / SPEC_NAME)
+    except SpecError:
+        return False
+
+
 def run_all(projects: dict[str, Path], runner: Runner, work: Path, jobs: int) -> list[Observation]:
     def one(key: str) -> Observation:
         observation = runner(key, projects[key], work)
         _report_progress(observation)
         return observation
 
-    return run_parallel(one, sorted(projects), jobs)
+    alone = [key for key in sorted(projects) if _runs_alone(projects[key])]
+    beside_others = [key for key in sorted(projects) if key not in alone]
+    observations = run_parallel(one, beside_others, jobs) + run_parallel(one, alone, 1)
+    return sorted(observations, key=lambda observation: observation.key)
 
 
 def _emit(lines: list[str], summary: str, as_json: bool, payload: dict) -> None:
