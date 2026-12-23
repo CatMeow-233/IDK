@@ -8,10 +8,10 @@ import pytest
 from native_replay_support import BIASED_HEADER, OWN_END, SIMPLE, replay_project, replayed
 
 from leanc.backends.cbmc import gate as cbmc_gate
-from leanc.backends.cbmc import native_replay, run_cbmc
+from leanc.backends.cbmc import native_replay, replay_request, run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.native_replay import NO_RESULT, NOT_STARTED, NOT_TAKEN_OVER, STOPPED_BECAUSE
+from leanc.backends.cbmc.native_replay import NO_RESULT, NOT_STARTED, NOT_TAKEN_OVER, STOPPED_BECAUSE, CheckedHarness
 from leanc.backends.cbmc.replay_inputs import HEADER as RECORD
 from leanc.backends.cbmc.replay_inputs import InputKind, InputSites, replay_inputs
 from leanc.foundation.models import StageResult
@@ -32,7 +32,7 @@ def finished(result: StageResult) -> int:
 
 
 def with_id(identifier: int, value: bytes) -> bytes:
-    return struct.pack(RECORD, identifier, InputKind.BYTES, len(value)) + value
+    return struct.pack(RECORD, identifier, InputKind.BYTES, len(value)) + value + b"s".ljust(len(value), b".")
 
 
 @pytest.mark.parametrize(
@@ -50,7 +50,7 @@ def test_a_record_that_does_not_fit_its_call_is_not_completed(changed, code, tmp
         read = replay_inputs(trace, sites)
         identifier, kind, size = struct.unpack_from(RECORD, read.data)
         assert (kind, size) == (InputKind.BYTES, FULL_VALUE)
-        return replace(read, data=changed(identifier, read.data[-size:]))
+        return replace(read, data=changed(identifier, read.data[-2 * size : -size]))
 
     monkeypatch.setattr(native_replay, "replay_inputs", with_changed_record)
     result = passed(run_cbmc(replay_project(tmp_path, ONE_VALUE)))
@@ -117,7 +117,7 @@ def test_a_path_that_only_the_probe_run_gives_is_replayed(tmp_path, monkeypatch,
     monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: "no covering paths")
     result = passed(run_cbmc(replay_project(tmp_path, ONE_VALUE)))
     assert set(result.details["argv"]) == {"verify", "vacuity", "coverage"}
-    assert replayed(result) == {"inputs": 1, "not_completed": {}}
+    assert replayed(result)["inputs"] == 1 and finished(result) == 1
 
 
 def test_the_editable_sources_are_built_with_the_flags_of_the_build(tmp_path, needs_toolchain):
@@ -156,12 +156,13 @@ def test_a_run_ends_at_the_memory_limit(tmp_path, monkeypatch, needs_toolchain):
 
 
 def test_more_inputs_than_the_limit_are_not_started(tmp_path, monkeypatch, needs_toolchain):
-    monkeypatch.setattr(native_replay, "MAX_INPUTS", 1)
+    monkeypatch.setattr(replay_request, "MAX_PATHS", 1)
     result = passed(run_cbmc(replay_project(tmp_path, SIMPLE)))
     assert replayed(result)["not_completed"][NOT_STARTED] == replayed(result)["inputs"] - 1 > 0
 
 
 def test_no_input_is_started_when_the_time_is_up(tmp_path, needs_clang):
-    gate = CbmcGate.start(replay_project(tmp_path, SIMPLE))
-    assert native_replay._Replay(gate, tmp_path, deadline=0.0).replay([[]], InputSites({}, {}, {})) is None
-    assert gate.details[native_replay.DETAIL_KEY] == {"inputs": 1, "not_completed": {NOT_STARTED: 1}} and not gate.invocations
+    harness = CheckedHarness("harness/h.c", None, checks=[], traces=[[]])
+    replay = native_replay._Replay(replay_project(tmp_path, SIMPLE), "cbmc", harness, [], tmp_path, deadline=0.0)
+    stopped = {"inputs": 1, "not_completed": {NOT_STARTED: 1}, "changed_copies": {"inputs": 0, "not_completed": {}}}
+    assert replay.replay(InputSites({}, {}, {})) == stopped and not replay.invocations

@@ -111,9 +111,10 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 * **沒有任何執行到達的程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出可編輯原始檔與 harness 檔中「至少」哪些函式從未進入、
   哪些行含有從未到達的程式碼。這只是揭露，不改變狀態：harness 中到不了的斷言「成立」只是因為沒有執行去計算它，但關卡不拒絕它（正確的函式可能從不走錯誤路徑，而證明一行不可到達可能比整個驗證更久）。
   每一行只看其中最先的程式碼，所以寫在一行上的 `if (rc != OK) assert(..);` 不會列出。同樣不會列出：阻斷所有路徑的假設之後的程式碼、與函式右大括號同在一行的程式碼、沒有任何地方引用的 static 函式、帶有 `__CPROVER_HIDE` 標籤的函式、標頭檔中的斷言。執行失敗、逾時（時限為 verify 執行所用時間，至少 10 秒）時寫明 not determined。
-* **原生重放**：`cbmc` 關卡將要通過時，最後把 CBMC 自己選出的輸入（涵蓋各程式碼區塊的路徑與到達探針的路徑）放到編譯後的程式（已批准的 harness 加上可編輯原始檔，
-  ASan 與 UBSan）中執行。斷言失敗或 ASan 回報錯誤表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示有 CBMC 沒有回報的未定義行為（harness 本身的也算）；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；
-  其他結局（逾時、超過記憶體上限、假設不成立、配置失敗、無法照 CBMC 的選擇提供的值）只計入「not completed」，不改變狀態。重放只會讓結果變差，而且只是證據：驗證範圍（assumptions）寫明有多少輸入執行到底，一個都沒有時也明說。
+* **原生重放**：`cbmc` 關卡將要通過時，最後把 CBMC 自己選出的輸入（涵蓋各程式碼區塊的路徑與到達探針的路徑），以及它們的 256 個改動過的副本，放到編譯後的程式（已批准的 harness，
+  ASan；加上可編輯原始檔，ASan 與 UBSan）中執行。副本的選擇只取決於 harness 的文字；被假設拒絕的副本丟棄並計數，其餘每一個都在 CBMC 的結果涵蓋之內
+  （關卡只在 unwinding assertions 都成立時通過，所以沒有任何被接受的輸入會超出展開上限）。斷言失敗或 ASan 回報錯誤表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示可編輯程式碼有 CBMC 沒有回報的未定義行為；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；
+  其他結局（逾時、超過記憶體上限、假設不成立、配置失敗、無法照 CBMC 的選擇提供的值）只計入「not completed」，不改變狀態。重放只會讓結果變差，而且只是證據：驗證範圍（assumptions）寫明有多少輸入與副本執行到底，一個都沒有時也明說。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、

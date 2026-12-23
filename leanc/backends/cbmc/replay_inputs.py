@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import re
 import struct
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 from typing import Any
 
 from leanc.backends.counterexample.json_fields import as_dict, as_list
 from leanc.backends.counterexample.locations import is_cprover_pseudo_file, location_from_cbmc
 
-__all__ = ["ALLOCATION_ID", "InputKind", "InputSites", "Place", "ReplayInputs", "memory_image", "replay_inputs"]
+__all__ = [
+    "ALLOCATION_ID", "HEADER", "InputKind", "InputSites", "MemoryImage", "Place", "ReplayInputs", "ValueKind", "memory_image", "replay_inputs",
+]
 
 ALLOCATION_ID = 0
 POINTER_BITS = 64
@@ -21,6 +23,7 @@ NO_IMAGE = "!"
 DIGITS_RE = re.compile("[01]+")
 FLOAT_WIDTHS = (32, 64)
 BOOL_TYPE = "_Bool"
+UNSIGNED_WORD = "unsigned"
 NULL_RE = re.compile(r"NULL|\(\(.*\)NULL\)")
 RETURNED_RE = re.compile(r"return_value_(?P<function>\w+)(?:\$[0-9]+)?")
 NEW_OBJECT_RE = re.compile(r"dynamic_object(?:\$[0-9]+)?")
@@ -54,38 +57,68 @@ class InputKind(IntEnum):
     NULL_POINTER = 2
 
 
+class ValueKind(StrEnum):
+    SIGNED = "s"
+    UNSIGNED = "u"
+    BOOL = "b"
+    FLOAT = "f"
+    POINTER = "p"
+    CONTINUED = "."
+
+
+@dataclass(frozen=True)
+class MemoryImage:
+    content: bytes
+    shape: bytes
+    exact: bool
+
+
 @dataclass(frozen=True)
 class ReplayInputs:
     data: bytes
     exact: bool
 
 
-def _bits(value: Any) -> Iterator[str]:
+def _leaves(value: Any) -> Iterator[tuple[str, ValueKind]]:
     described = as_dict(value)
-    name, digits = described.get("name"), str(described.get("binary"))
+    name, digits, spelled = described.get("name"), str(described.get("binary")), str(described.get("type"))
     if name == "struct":
         for member in as_list(described.get("members")):
-            yield from _bits(as_dict(member).get("value"))
+            yield from _leaves(as_dict(member).get("value"))
     elif name == "array":
         for position, element in enumerate(as_list(described.get("elements"))):
-            yield from _bits(as_dict(element).get("value")) if as_dict(element).get("index") == position else NO_IMAGE
+            yield from _leaves(as_dict(element).get("value") if as_dict(element).get("index") == position else None)
     elif name in ("pointer", "unknown"):
-        yield ("0" if NULL_RE.fullmatch(str(described.get("data"))) else UNKNOWN_BIT) * POINTER_BITS
+        yield ("0" if NULL_RE.fullmatch(str(described.get("data"))) else UNKNOWN_BIT) * POINTER_BITS, ValueKind.POINTER
     elif not DIGITS_RE.fullmatch(digits) or name not in ("integer", "float"):
-        yield NO_IMAGE
-    elif name == "float" and len(digits) not in FLOAT_WIDTHS:
-        yield UNKNOWN_BIT * len(digits)
+        yield NO_IMAGE, ValueKind.POINTER
+    elif name == "float":
+        known = len(digits) in FLOAT_WIDTHS
+        yield (digits, ValueKind.FLOAT) if known else (UNKNOWN_BIT * len(digits), ValueKind.POINTER)
+    elif spelled.endswith(BOOL_TYPE):
+        yield str(int("1" in digits)).rjust(len(digits), "0"), ValueKind.BOOL
     else:
-        is_true = str(described.get("type")).endswith(BOOL_TYPE) and "1" in digits
-        yield "1".rjust(len(digits), "0") if is_true else digits
+        yield digits, ValueKind.UNSIGNED if UNSIGNED_WORD in spelled else ValueKind.SIGNED
 
 
-def memory_image(value: Any) -> tuple[bytes, bool] | None:
-    bits = "".join(reversed(list(_bits(value))))
+def _shape(leaves: Iterable[tuple[str, ValueKind]]) -> bytes:
+    shape = ""
+    end = 0
+    for digits, kind in leaves:
+        start, end = end, end + len(digits)
+        whole = not start % BITS_PER_BYTE and not end % BITS_PER_BYTE
+        size = -(-end // BITS_PER_BYTE) - len(shape)
+        shape += kind.ljust(size, ValueKind.CONTINUED) if whole and size else ValueKind.UNSIGNED * size
+    return shape.encode("ascii")
+
+
+def memory_image(value: Any) -> MemoryImage | None:
+    leaves = list(_leaves(value))
+    bits = "".join(digits for digits, _ in reversed(leaves))
     if NO_IMAGE in bits or len(bits) % BITS_PER_BYTE:
         return None
     content = int(bits.replace(UNKNOWN_BIT, "0") or "0", 2).to_bytes(len(bits) // BITS_PER_BYTE, "little")
-    return content, UNKNOWN_BIT not in bits
+    return MemoryImage(content, _shape(leaves), UNKNOWN_BIT not in bits)
 
 
 @dataclass
@@ -103,18 +136,17 @@ class _Reader:
     data: bytearray = field(default_factory=bytearray)
     allocation: _Allocation | None = None
 
-    def put(self, identifier: int, kind: InputKind, content: bytes = b"") -> None:
-        self.data += struct.pack(HEADER, identifier, kind, len(content)) + content
+    def put(self, identifier: int, kind: InputKind, content: bytes = b"", shape: bytes = b"") -> None:
+        self.data += struct.pack(HEADER, identifier, kind, len(content)) + content + shape
 
     def put_value(self, identifier: int, value: Any, size: int | None = None) -> None:
         image = memory_image(value)
-        if image is None or size not in (None, len(image[0])):
+        if image is None or size not in (None, len(image.content)):
             self.exact = False
             self.put(identifier, InputKind.UNKNOWN)
             return
-        content, exact = image
-        self.exact = self.exact and exact
-        self.put(identifier, InputKind.BYTES, content)
+        self.exact = self.exact and image.exact
+        self.put(identifier, InputKind.BYTES, image.content, image.shape)
 
     def step(self, step: dict) -> None:
         kind = step.get("stepType")
@@ -151,7 +183,7 @@ class _Reader:
         if self.allocation is not None:
             if target == REQUESTED_SIZE:
                 image = memory_image(value)
-                self.allocation.size = int.from_bytes(image[0], "little") if image else 0
+                self.allocation.size = int.from_bytes(image.content, "little") if image else 0
             elif NEW_OBJECT_RE.fullmatch(target):
                 self.allocation.content = value
             elif target == RETURN_VALUE.format(function=self.allocation.function):
