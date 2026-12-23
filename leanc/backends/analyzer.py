@@ -314,7 +314,7 @@ def _initial_details(ctx: BackendContext) -> dict:
 
 def _setup_problem(ctx: BackendContext) -> str | None:
     spec = ctx.spec
-    invalid = [checker for checker in spec.static_analysis.extra_checkers if not _CHECKER_NAME_RE.match(checker)]
+    invalid = [checker for checker in spec.static_analysis.extra_checkers if not _CHECKER_NAME_RE.fullmatch(checker)]
     if invalid:
         return f"invalid static_analysis.extra_checkers name(s): {invalid}"
     if not compiler(ctx):

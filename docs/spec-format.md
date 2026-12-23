@@ -73,6 +73,11 @@ repair: {max_rounds: 5, max_changed_lines: 200}
 provenance: {origin: human}         # human | ai-draft（AI 草案）
 ```
 
+名稱欄位必須整串符合各自的格式，結尾的換行也算不符合：`target.function` 與 `inductive.functions`（C 識別字）、
+`verification.unwindset` 的鍵、`wp.provers`、`lean.theorems` 的 `statement` / `proof`（Lean 名稱）在載入規格時拒絕；
+`static_analysis.extra_checkers` 在 `static_analysis` 關卡執行分析器之前拒絕（`ERROR`）。已知例外：`spec_id`、
+`target.params[].name` 與 `leanc spec draft --id` 目前仍接受結尾的一個換行（不影響任何關卡的判定；是否收緊由專案負責人決定）。
+
 ## V2：C++20、Frama-C/WP、Lean 4
 
 ```yaml

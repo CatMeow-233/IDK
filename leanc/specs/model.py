@@ -160,7 +160,7 @@ class Target(_M):
     @field_validator("function")
     @classmethod
     def _ident(cls, v: str) -> str:
-        if not C_IDENT_RE.match(v):
+        if not C_IDENT_RE.fullmatch(v):
             raise ValueError(f"not a C identifier: {v!r}")
         return v
 
@@ -258,7 +258,7 @@ class VerificationConfig(_M):
     @classmethod
     def _unwindset(cls, v: dict[str, int]) -> dict[str, int]:
         for k, b in v.items():
-            if not UNWINDSET_KEY_RE.match(k):
+            if not UNWINDSET_KEY_RE.fullmatch(k):
                 raise ValueError(f"unwindset key must look like 'function.N', got {k!r}")
             if not (1 <= int(b) <= MAX_UNWIND):
                 raise ValueError(f"unwindset bound out of range for {k!r}")
@@ -285,7 +285,7 @@ class WPConfig(_M):
     @classmethod
     def _provers(cls, v: list[str]) -> list[str]:
         for p in v:
-            if not PROVER_NAME_RE.match(p):
+            if not PROVER_NAME_RE.fullmatch(p):
                 raise ValueError(f"invalid prover name {p!r}")
         return v
 
@@ -298,7 +298,7 @@ class LeanTheorem(_M):
     @field_validator("statement", "proof")
     @classmethod
     def _lean_name(cls, v: str) -> str:
-        if not LEAN_NAME_RE.match(v):
+        if not LEAN_NAME_RE.fullmatch(v):
             raise ValueError(f"not a Lean identifier: {v!r}")
         return v
 
@@ -325,7 +325,7 @@ class InductiveConfig(_M):
     @classmethod
     def _unique_identifiers(cls, v: list[str]) -> list[str]:
         for name in v:
-            if not C_IDENT_RE.match(name):
+            if not C_IDENT_RE.fullmatch(name):
                 raise ValueError(f"not a C identifier: {name!r}")
         duplicates = sorted({name for name in v if v.count(name) > 1})
         if duplicates:
