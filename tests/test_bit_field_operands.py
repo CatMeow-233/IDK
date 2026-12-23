@@ -63,7 +63,7 @@ FORMS = [
     Form("(r.sign = x, r.sign %= 3, r.sign)", f"{SIGN} % 3", False), Form("(r.wide = i, r.wide /= -2, r.wide)", "i / -2L", False),
     Form("(r.kind = E1, r.kind += 1, r.kind)", "2", False),
 ]
-STORED_OTHERWISE = ["r.low /= i", "r.low %= i", "r.low /= -2", "r.far %= -2L", "r.half /= i", "r.below /= 2u", "r.half %= (signed char)200", "r.low *= 0.5", "r.byte += 0.5f", "r.full -= 2.5"]
+STORED_OTHERWISE = ["r.low /= i", "(r.low) /= i", "r.low %= i", "r.low /= -2", "r.far %= -2L", "r.half /= i", "r.below /= 2u", "r.half %= (signed char)200", "r.low *= 0.5", "r.byte += 0.5f", "r.full -= 2.5"]
 OVERFLOWS_UNSEEN = ["r.kind *= 0.5", "r.low += i", "r.low -= i", "r.low *= i", "r.low <<= i", "r.low <<= 29", "r.low += (short)i", "r.most += 1", "r.most += r.low", "r.count += 0x40000000", "r.count *= 4", "r.far += (long)i", "r.half <<= 4", "r.half >>= i"]
 NAMES_THE_TREE_HIDES = [
     "__typeof__((0, r.low)) t = 9; (void)t;", "__typeof__(x ? p->low : 0) t = 9; (void)t;", "int t[(r.low = x) - 3 < 0 ? 1 : 2]; (void)t;",
@@ -131,7 +131,7 @@ def test_an_in_place_operator_cbmc_computes_in_another_type_is_refused(tmp_path,
 
 def test_cbmc_stores_another_value_after_each_refused_operator_with_one_result(tmp_path):
     before = "r.low = r.far = r.byte = r.full = 5, r.half = -1, r.below = -5, i = -2"
-    member = [statement.split()[0] for statement in STORED_OTHERWISE]
+    member = [statement.split()[0].strip("()") for statement in STORED_OTHERWISE]
     written_out = [f"{name} = {name} {statement.split()[1][:-1]} {statement.split('= ')[1]}" for name, statement in zip(member, STORED_OTHERWISE)]
     forms = [
         Form(f"({before}, {statement}, {name})", f"({before}, {same}, {name})")

@@ -128,12 +128,11 @@ def _declared_bit_fields(root: dict) -> dict[str, _BitField]:
 class _Reader:
     text: str
     fields: dict[str, _BitField]
-    wraps: dict[tuple[int, int, str], Wrap] = field(default_factory=dict)
+    wraps: dict[Wrap, None] = field(default_factory=dict)
     shown: set[int] = field(default_factory=set)
 
     def cast(self, node: dict, kind: IntegerType) -> None:
-        wrap = Wrap.cast(node, kind)
-        self.wraps.setdefault((wrap.begin, wrap.end, wrap.opening), wrap)
+        self.wraps.setdefault(Wrap.cast(node, kind))
 
     def holds_a_promoted_field(self, node: dict) -> bool:
         members = (self.fields.get(part.get("referencedMemberDecl")) for part in nodes(node))
@@ -207,4 +206,4 @@ def bit_field_casts(root: dict, text: str) -> tuple[Wrap, ...]:
     hidden = reader.name_not_shown()
     if hidden is not None:
         raise RefusedCode(NOT_SHOWN.format(name=hidden))
-    return tuple(reader.wraps.values())
+    return tuple(reader.wraps)

@@ -19,6 +19,7 @@ from leanc.rules.clang_tree import (
     RefusedCode,
     Wrap,
     children,
+    children_outside_partly_filled_arrays,
     constant_of,
     end_offset,
     nodes,
@@ -213,16 +214,12 @@ class _Enums:
 @dataclass
 class _Operands:
     enums: _Enums
-    wraps: dict[tuple[int, int, str], Wrap] = field(default_factory=dict)
+    wraps: dict[Wrap, None] = field(default_factory=dict)
     bit_fields: dict[int, Wrap] = field(default_factory=dict)
     shown: list[tuple[int, int]] = field(default_factory=list)
 
-    def wrap(self, node: dict, opening: str, closing: str) -> None:
-        begin, end = source_offset(node), end_offset(node)
-        self.wraps.setdefault((begin, end, opening), Wrap(begin, end, opening, closing))
-
     def cast(self, node: dict, kind: IntegerType) -> None:
-        self.wrap(node, f"(({kind.name})(", "))")
+        self.wraps.setdefault(Wrap.cast(node, kind))
 
     def bit_field(self, node: dict) -> None:
         kind = self.enums.of(node)
@@ -233,7 +230,7 @@ class _Operands:
             self.bit_fields.setdefault(begin, Wrap(begin, name, f"__typeof__(({kind.name})sizeof(", ")) "))
 
     def read(self, root: dict) -> None:
-        for node in nodes(root):
+        for node in nodes(root, children_outside_partly_filled_arrays):
             kind, parts = node["kind"], children(node)
             if kind == FIELD_DECL and node.get(BIT_FIELD_MARK):
                 self.bit_field(node)
@@ -284,7 +281,7 @@ class _Operands:
             self.cast(amount, computed)
         elif computed is None or self.bit_width(target) >= INT_BITS:
             volatile = f"{VOLATILE} " if VOLATILE in target["type"]["qualType"].split() else ""
-            self.wrap(target, f"(*({volatile}{kind.name} *)&(", "))")
+            self.wraps.setdefault(Wrap(source_offset(target), end_offset(target), f"(*({volatile}{kind.name} *)&(", "))"))
 
     def bit_width(self, operand: dict) -> int:
         while operand["kind"] in SAME_OBJECT_KINDS or operand.get("opcode") in (ASSIGN, COMMA):
@@ -303,4 +300,4 @@ def enum_rewrite(root: dict, text: str) -> EnumRewrite:
             "clang, and clang's syntax tree does not show every use of that name; declare the enumerators that fit int first"
         )
     signed_types = (*enums.signed_types, *operands.bit_fields.values()) if _WORD_RE.search(_type_uses(text)) else ()
-    return EnumRewrite(tuple(operands.wraps.values()), signed_types)
+    return EnumRewrite(tuple(operands.wraps), signed_types)
