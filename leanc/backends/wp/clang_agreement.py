@@ -32,7 +32,7 @@ from leanc.foundation.status import Outcome
 from leanc.lang.preprocessed_text import without_comments
 from leanc.rules.constant_sites import ConstantSite, SiteScanError, array_bound_check, constant_sites, rewritten
 from leanc.rules.include_trace import without_directive_trace
-from leanc.rules.outside_macros import UnitFiles
+from leanc.rules.outside_macros import MacroRead, UnitFiles
 from leanc.rules.preprocessor import Origin
 from leanc.rules.project_tokens import Token, first_difference, project_tokens
 
@@ -70,7 +70,8 @@ class _Unit:
         self.source = texts.source
         self.built_text = without_directive_trace(texts.by_clang)
         self.built_code = _MACRO_LINE_RE.sub("", self.built_text)
-        self.proved_code = _MACRO_LINE_RE.sub("", without_comments(texts.by_frama_c))
+        self.proved_text = without_comments(texts.by_frama_c)
+        self.proved_code = _MACRO_LINE_RE.sub("", self.proved_text)
         self.project_file = snapshot_file(self.gate.ctx)
         self.limits = self.gate.limits
         self.constants = ClangConstants(TOOL, self.source, self.limits, layouts_are_compared=False, run=self.run_clang_on)
@@ -121,16 +122,26 @@ class _Unit:
         return {origin: words if words[:2] in MACRO_LINE_STARTS else [] for origin, words in lines.items()}
 
     def macro_the_library_reads(self) -> ToolProblem | None:
-        files = UnitFiles(self.project_file, self.text_with_annotations_as_code)
-        found = macro_read_outside(self.gate.ctx, files, self.built_text, self.proved_code)
+        found = self.macro_read_outside(self.built_text) or self.macro_read_outside(self.proved_text)
         if found is None:
             return None
         finding = f"changes the macro {found.macro}, which {found.reader} outside the project reads"
         return self.text_problem(found.changed, finding, MACRO_CONSEQUENCE)
 
-    def text_with_annotations_as_code(self, name: str) -> str | None:
-        text = file_text(self.gate.ctx)(name)
-        return text if text is None or self.project_file(name) is not None else _ANNOTATION_START_RE.sub("\n", text)
+    def macro_read_outside(self, text: str) -> MacroRead | None:
+        changes: dict[str, dict[int, str]] = {}
+        for origin, words in self.active_lines(text).items():
+            changes.setdefault(origin.file, {})[origin.line] = " ".join(words)
+
+        def read(name: str) -> str | None:
+            file = self.project_file(name)
+            if file is not None:
+                changed = changes.get(file, {})
+                return "\n".join(changed.get(number, "") for number in range(1, max(changed, default=0) + 1))
+            outside = file_text(self.gate.ctx)(name)
+            return outside and _ANNOTATION_START_RE.sub("\n", outside)
+
+        return macro_read_outside(self.gate.ctx, UnitFiles(self.project_file, read), text)
 
     def text_problem(self, origin: Origin, finding: str, consequence: str = TEXT_CONSEQUENCE) -> ToolProblem:
         location = Location(file=origin.file, line=origin.line)

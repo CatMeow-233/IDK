@@ -65,6 +65,10 @@ USUAL_HEADER = """\
 #ifdef __cplusplus
 extern "C" {
 #endif
+#ifdef _MSC_VER
+#define restrict __restrict
+#define NULL 0
+#endif
 #if CHAR_BIT != 8 || SIZE_MAX != UINT64_MAX || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "another machine"
 #endif
@@ -255,6 +259,12 @@ def test_library_macros_the_two_c_libraries_spell_differently_are_proved(tmp_pat
 def test_a_project_macro_a_library_header_reads_is_an_error(tmp_path, macro, lines):
     summary = _comparison(tmp_path, ADD_BODY.format("0"), header=PLAIN_HEADER.replace("int add(", f"{lines}\nint add("))
     assert f"changes the macro {macro}, which /" in summary and MACRO_CONSEQUENCE in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_project_macro_below_the_header_that_names_it_reads_alike(tmp_path):
+    header = PLAIN_HEADER.replace("int add(", "#include <string.h>\n#define min(a, b) ((a) < (b) ? (a) : (b))\nint add(")
+    assert _comparison(tmp_path, ADD_BODY.format("min(0, 1)"), header=header) is None
 
 
 def _comparison(tmp_path: Path, src: str, *, header: str = PLAIN_HEADER, standard: str = "c17") -> str | None:
