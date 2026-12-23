@@ -13,7 +13,7 @@ from leanc.backends.wp.argv import ENUM_TYPES_FLAG, GCC_ENUM_TYPES, INT_ENUM_TYP
 from leanc.backends.wp.clang_agreement import ENUM_TYPE_READ_AS_INT
 from leanc.backends.wp.gate import _WpRun
 from leanc.backends.wp.installation import tool_path
-from leanc.backends.wp.model_gaps import ENUM_CONSTANT, ENUM_TYPES_DIR, ModelGap
+from leanc.backends.wp.model_gaps import ENUM_CONSTANT, ENUM_TYPES_DIR, WORD_OF_CLANG, ModelGap
 from leanc.backends.wp.verdict import Verdict, first_stop
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
@@ -258,7 +258,7 @@ def test_a_word_of_a_header_that_clang_alone_applies_is_a_gap(tmp_path, word, li
     header = f"static inline void drop(int *p) {{ *p = 0; }}\n#define UNUSED {word}\n{line}\nint add(int a, int b);\n"
     gate, stop = _read(tmp_path, '#include "add.h"\nint add(int a, int b) { return own(a) + b; }\n', header)
     assert stop is None
-    assert [(gap.file, gap.line, word in gap.problem) for gap in gate.code_gaps] == [("include/add.h", 3, True)]
+    assert gate.code_gaps == [("include/add.h", 3, WORD_OF_CLANG.format(word))]
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

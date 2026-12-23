@@ -33,6 +33,7 @@ OVERRIDDEN_INITIALIZER = (
     "a later initializer sets the same element or member, so the compiled program never evaluates this one, but WP proves "
     "its side effects; delete it"
 )
+WORD_OF_CLANG = "'{}' is code that Frama-C may read differently from clang or drop without a warning; write the code without it"
 ENUM_TYPES_DIR = "enum-types"
 CODE_ONLY = ("-Wno-everything", "-g0")
 ENUM_CONSTANT = (
@@ -77,7 +78,9 @@ def overridden_initializers(gate: WpGate, index: int, clang_text: str) -> list[M
 
 def words_read_differently(gate: WpGate, codes: list[str]) -> list[ModelGap]:
     sites = front_end_words(gate.ctx, codes).sites
-    return [ModelGap(site.origin and site.origin.file, site.origin and site.origin.line, site.message) for site in sites]
+    return [
+        ModelGap(site.origin and site.origin.file, site.origin and site.origin.line, WORD_OF_CLANG.format(site.word)) for site in sites
+    ]
 
 
 def read_enums(gate: WpGate, codes: dict[str, str]) -> dict[str, EnumsOfAUnit] | ToolProblem:
