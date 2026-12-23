@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -17,14 +18,16 @@ from leanc.foundation.status import Outcome
 from leanc.rules.include_trace import without_directive_trace
 from leanc.rules.outside_macros import MacroRead, UnitFiles, project_macro_read
 from leanc.rules.project_tokens import (
-    Token, TokenDifference, first_difference, names_external_inline, names_sanitizer_exemption, project_tokens,
+    TokenDifference, first_difference, inline_bodies_clang_may_omit, project_tokens, with_iso_asserts,
 )
+from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
     "CLANG_TOOL",
     "ENTERED_FILES_CONSEQUENCE",
     "ENTERED_FILES_RULE_ID",
+    "PREPROCESSED_INPUT",
     "PROJECT_TEXT_RULE_ID",
     "Agreement",
     "ClangRun",
@@ -52,8 +55,9 @@ ENTERED_FILES_CONSEQUENCE = (
 )
 PROJECT_TEXT_CONSEQUENCE = (
     "so CBMC checked another program text than clang reads (a branch on a compiler, standard or verifier macro in an "
-    "approved file, a trigraph, a library macro the two tools define differently, or __LINE__ in a macro call over several "
-    "lines, where clang gives the last line and gcc the first); no verified verdict"
+    "approved file, a trigraph, a library macro the two tools define differently, an assert() or a branch that NDEBUG switches "
+    "off, which CBMC never gets, or __LINE__ in a macro call over several lines, where clang gives the last line and gcc the "
+    "first)"
 )
 PSEUDO_FILE_PREFIX = "<"
 NUL = "\0"
@@ -61,30 +65,34 @@ SNAPSHOT_TEXT_ERRORS = "replace"
 PREPROCESSED_INPUT = ("-fno-trigraphs", "-x", "cpp-output")
 STANDARD_OUTPUT = "-"
 TRAPPING_SANITIZERS = "undefined,integer,float-divide-by-zero"
-UNOPTIMISED_IR_FLAGS = (
+WHOLE_CODE_FLAGS = (
+    "-O1", "-Xclang", "-disable-llvm-passes", "-fno-strict-aliasing", "-fdiscard-value-names", "-fembed-bitcode=off", "-S", "-emit-llvm",
+    "-o", STANDARD_OUTPUT,
+)
+COMPARED_CODE_FLAGS = (
     f"-fsanitize=address,{TRAPPING_SANITIZERS}",
     f"-fsanitize-trap={TRAPPING_SANITIZERS}",
     "-w",
     "-Wno-error",
     "-Wno-implicit-function-declaration",
     "-g0",
-    "-S",
-    "-emit-llvm",
-    "-Xclang",
-    "-disable-llvm-passes",
-    "-o",
-    STANDARD_OUTPUT,
+    *WHOLE_CODE_FLAGS,
 )
 INCOMPLETE_TYPE = "leanc_gcc_float_type"
 GCC_FLOAT_TYPES = ("_Float32", "_Float64", "_Float32x", "_Float64x", "_Float128")
 GCC_FLOAT_DECLARATIONS = f"typedef struct {INCOMPLETE_TYPE} {', '.join(GCC_FLOAT_TYPES)};\n"
-IR_START = "; ModuleID = "
-_IR_FILE_NAME_RE = re.compile(r"^(?:; ModuleID = |source_filename = ).*$", re.MULTILINE)
-_LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE = re.compile(
-    r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')"""
-    r"|__attribute__ \(\(__malloc__ \(\w+, \d+\)\)\)"
-    r"|(?<=__nothrow__) , __leaf__(?=\)\))"
+SANITIZER_EXEMPTION = "no_sanitize"
+CODE_START = "; ModuleID = "
+OTHER_CODE = "clang does not compile the two texts to the same code"
+NOT_COMPARED = "the code clang compiles from the two texts cannot be compared: "
+GCC_ONLY_TYPE = "a project file uses a floating-point type only gcc has"
+EXTERNAL_INLINE = "clang can leave out the body of an inline function that is not static"
+OPTIMISER_HINTS = frozenset({"alloc_size", "cold", "hot", "leaf", "malloc", "returns_nonnull"})
+_CODE_FILE_NAME_RE = re.compile(r"^(?:; ModuleID = |source_filename = ).*$", re.MULTILINE)
+_LITERAL_OR_ATTRIBUTE_RE = re.compile(
+    r"""(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(?P<head>__attribute__\s*\(\()(?P<items>(?:[^()"']|\([^()"']*\))*+)(?=\)\))"""
 )
+_ATTRIBUTE_ITEM_RE = re.compile(r"(\w+)(?:\s*\([^()]*\))?")
 
 ClangRun = Callable[[str, list[str]], ProcResult]
 
@@ -177,6 +185,7 @@ def snapshot_file(ctx: BackendContext) -> Callable[[str], str | None]:
 
 
 def file_text(ctx: BackendContext) -> Callable[[str], str | None]:
+    @cache
     def read(name: str) -> str | None:
         path = Path(os.path.abspath(ctx.snapshot_dir), name)
         return path.read_text(encoding="utf-8", errors=SNAPSHOT_TEXT_ERRORS) if path.is_file() else None
@@ -184,60 +193,67 @@ def file_text(ctx: BackendContext) -> Callable[[str], str | None]:
     return read
 
 
+def _without_hint(item: re.Match[str]) -> str:
+    return "" if item[1].removeprefix("__").removesuffix("__") in OPTIMISER_HINTS else item.group()
+
+
+def _without_hints(found: re.Match[str]) -> str:
+    return found.group() if found["head"] is None else found["head"] + _ATTRIBUTE_ITEM_RE.sub(_without_hint, found["items"])
+
+
+def _without_optimiser_hints(text: str) -> str:
+    return _LITERAL_OR_ATTRIBUTE_RE.sub(_without_hints, text)
+
+
 def _compilable_by_clang(gcc_text: str) -> str:
-    return GCC_FLOAT_DECLARATIONS + _LITERAL_OR_GCC_ONLY_ATTRIBUTE_RE.sub(lambda found: found[1] or "", gcc_text)
-
-
-def _unoptimised_ir(limits: Limits, run: ClangRun, label: str, argv: list[str]) -> str | None:
-    proc = run(label, argv)
-    if auxiliary_run_problem(label, proc, limits) is not None or not proc.stdout.startswith(IR_START):
-        return None
-    return _IR_FILE_NAME_RE.sub("", proc.stdout)
-
-
-def _view_options(view_argv: list[str]) -> list[str]:
-    *options, preprocess_only, _ = view_argv
-    if preprocess_only != PREPROCESS_ONLY:
-        raise ValueError(f"not a preprocessing command line: {view_argv}")
-    return options
+    return GCC_FLOAT_DECLARATIONS + _without_optimiser_hints(gcc_text)
 
 
 def preprocessed_input_argv(view_argv: list[str], flags: tuple[str, ...], path: str) -> list[str]:
-    return [*_view_options(view_argv), *flags, *PREPROCESSED_INPUT, path]
+    *options, preprocess_only, _ = view_argv
+    if preprocess_only != PREPROCESS_ONLY:
+        raise ValueError(f"not a preprocessing command line: {view_argv}")
+    return [*without_tool_output(options), *flags, *PREPROCESSED_INPUT, path]
 
 
-def _compiles_to_the_same_ir(limits: Limits, unit: ComparedUnit, run: ClangRun) -> bool:
-    if INCOMPLETE_TYPE in unit.checked_text:
-        return False
-    source = unit.view_argv[-1]
-    compiled = _unoptimised_ir(limits, run, f"clang IR of {source}", [*_view_options(unit.view_argv), *UNOPTIMISED_IR_FLAGS, source])
-    if compiled is None:
-        return False
+def _code(limits: Limits, unit: ComparedUnit, run: ClangRun, what: str, text: str) -> str | ToolProblem:
     unit.ir_input.parent.mkdir(parents=True, exist_ok=True)
-    unit.ir_input.write_text(_compilable_by_clang(unit.checked_text), encoding="utf-8")
-    argv = preprocessed_input_argv(unit.view_argv, UNOPTIMISED_IR_FLAGS, str(unit.ir_input))
-    return _unoptimised_ir(limits, run, f"clang IR of the CBMC text of {source}", argv) == compiled
+    unit.ir_input.write_text(text, encoding="utf-8")
+    proc = run(what, preprocessed_input_argv(unit.view_argv, COMPARED_CODE_FLAGS, str(unit.ir_input)))
+    problem = auxiliary_run_problem(what, proc, limits)
+    if problem is None and not proc.stdout.startswith(CODE_START):
+        return ToolProblem(Outcome.ERROR, f"{what} printed no LLVM module")
+    return problem or _CODE_FILE_NAME_RE.sub("", proc.stdout)
 
 
-def _hides_code_from_ir(tokens: list[Token]) -> bool:
-    return names_external_inline(tokens) or names_sanitizer_exemption(tokens)
+def _code_difference(limits: Limits, unit: ComparedUnit, by_clang: str, by_cbmc: str, run: ClangRun) -> str | ToolProblem | None:
+    code: list[str] = []
+    for what, text in (
+        (f"clang code of {unit.source}", _without_optimiser_hints(by_clang)),
+        (f"clang code of the CBMC text of {unit.source}", _compilable_by_clang(by_cbmc)),
+    ):
+        compiled = _code(limits, unit, run, what, text)
+        if isinstance(compiled, ToolProblem):
+            return compiled if compiled.outcome is Outcome.TIMEOUT else NOT_COMPARED + compiled.summary
+        code.append(compiled)
+    return None if code[0] == code[1] else OTHER_CODE
 
 
-def _macro_problem(source: str, found: MacroRead) -> TextProblem:
+def _macro_problem(source: str, found: MacroRead, why: str) -> TextProblem:
     location = Location(file=found.changed.file, line=found.changed.line)
     reason = (
         f"{found.reader}, which is outside the project and not compared, reads the macro {found.macro} that {location.short()} "
-        f"defines or undefines, and clang does not compile its own text of {source} and the {CBMC_PREPROCESS} text to the same "
-        "IR, so the two tools may read different declarations; no verified verdict"
+        f"defines or undefines (possibly in a branch neither tool enters), so clang -E and {CBMC_PREPROCESS} of {source} may "
+        f"hold different declarations ({why}); no verified verdict"
     )
     return TextProblem(source, reason, location)
 
 
-def _text_problem(source: str, difference: TokenDifference) -> TextProblem:
+def _text_problem(source: str, difference: TokenDifference, why: str) -> TextProblem:
     location = Location(file=difference.origin.file, line=difference.origin.line)
     reason = (
         f"clang -E and {CBMC_PREPROCESS} of {source} print different project text at {location.short()} "
-        f"(clang: {difference.by_clang!r}; CBMC: {difference.by_verifier!r}), {PROJECT_TEXT_CONSEQUENCE}"
+        f"(clang: {difference.by_clang!r}; CBMC: {difference.by_verifier!r}), {PROJECT_TEXT_CONSEQUENCE}; {why}; no verified verdict"
     )
     return TextProblem(source, reason, location)
 
@@ -254,18 +270,25 @@ def macro_read_outside(ctx: BackendContext, files: UnitFiles, *texts: str) -> Ma
 
 def project_text_agreement(
     ctx: BackendContext, limits: Limits, unit: ComparedUnit, clang_view: str, run: ClangRun
-) -> Agreement | TextProblem:
+) -> Agreement | TextProblem | ToolProblem:
     project_file = snapshot_file(ctx)
-    by_clang = project_tokens(clang_view, project_file, directive_lines=True)
-    by_cbmc = project_tokens(unit.checked_text, project_file, directive_lines=False)
+    texts = (without_directive_trace(clang_view), unit.checked_text)
+    by_clang, by_cbmc = (project_tokens(text, project_file) for text in texts)
     difference = first_difference(by_clang, by_cbmc)
-    outside = macro_read_outside(ctx, UnitFiles(project_file, file_text(ctx)), clang_view, unit.checked_text)
+    outside = macro_read_outside(ctx, UnitFiles(project_file, file_text(ctx)), *texts)
     if difference is None and outside is None:
         return Agreement.SAME_TOKENS
-    names_gcc_type = any(token.text in GCC_FLOAT_TYPES for token in by_cbmc)
-    if outside is not None:
-        by_clang, by_cbmc = (project_tokens(text, str, directive_lines=False) for text in (clang_view, unit.checked_text))
-    hidden = names_gcc_type or _hides_code_from_ir(by_clang) or _hides_code_from_ir(by_cbmc)
-    if not hidden and _compiles_to_the_same_ir(limits, unit, run):
+    whole_units = (by_clang, by_cbmc) if outside is None else tuple(project_tokens(text, str) for text in texts)
+    if INCOMPLETE_TYPE in unit.checked_text or any(token.text in GCC_FLOAT_TYPES for token in by_cbmc):
+        why = f"{NOT_COMPARED}{GCC_ONLY_TYPE}"
+    elif any(SANITIZER_EXEMPTION in text for text in texts):
+        why = f"{NOT_COMPARED}{SANITIZER_EXEMPTION} hides undefined behaviour"
+    elif any(map(inline_bodies_clang_may_omit, (by_clang, by_cbmc), whole_units)):
+        why = f"{NOT_COMPARED}{EXTERNAL_INLINE}"
+    else:
+        why = _code_difference(limits, unit, *(with_iso_asserts(text, project_file) for text in texts), run)
+    if why is None:
         return Agreement.SAME_IR
-    return _macro_problem(unit.source, outside) if difference is None else _text_problem(unit.source, difference)
+    if isinstance(why, ToolProblem):
+        return why
+    return _macro_problem(unit.source, outside, why) if difference is None else _text_problem(unit.source, difference, why)

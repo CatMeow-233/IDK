@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import subprocess
+import time
+
 import pytest
 
 from leanc.rules.outside_macros import FEATURE_TEST_MACROS, UnitFiles, defined_macro_read, project_macro_read
@@ -11,6 +14,18 @@ FILES = {
     TYPES: "#ifndef _TYPES_H\n#define _TYPES_H 1\n#define __JOIN(a, b) a __PART b\n/* window */\ntypedef unsigned __u16;\n#endif\n",
     WORDS: "__JOIN(int, words);\n",
 }
+COMMENTS_AFTER_A_HASH = 28
+SECONDS_FOR_ONE_FILE = 5.0
+COMMENT_START_ONLY_LEANC_SEES = {
+    "in a header name": "#if __has_include(<w/*local.h>)\n#endif\n",
+    "in a header name behind a comparison": "#if A > 0 || __has_include(<w/*local.h>)\n#endif\n",
+    "behind a quote in a header name": '#if __has_include(<a"b>) || __has_include("a/*")\n#endif\n',
+    "behind a backslash that ends a header name": '#if __has_include("w\\") || __has_include("a/*b")\n#endif\n',
+    "behind a comment that began in a header name": "#if __has_include(<a//b>) /* one\n' */ || '/*'\n#endif\n",
+    "in a raw string of a skipped branch": '#if 0\nR"x(" /*)x"\n#endif\n',
+    "in a trigraph literal of a skipped branch": "#if 0\n'??'/*'\n#endif\n",
+}
+PREPROCESSORS = (("clang", "-std=c17"), ("gcc", "-std=gnu17"))
 INCLUDE_TYPES_AT = '# 1 "a.c"\n# {line} "a.c"\n# 1 "/usr/include/types.h" 1 3\ntypedef unsigned x;\n# {after} "a.c" 2\n'
 
 
@@ -41,7 +56,8 @@ def _include_types_after(own: str):
         "#def??/\nine __u16 char\n",
         "#/* *??/\n/ */define __u16 char\n",
         "#ifndef __clang__\n#define __u16 char\n#endif\n",
-        "/*\n#define __u16 char\n*/\n",
+        "char *raw = R\"x( \" )x\" \"/*\";\n#define __u16 char\n/* */\n",
+        "int mark = '??'/*';\n#define __u16 char\n/* */\n",
     ],
 )
 def test_a_macro_an_outside_file_reads_later_is_found(change):
@@ -50,13 +66,34 @@ def test_a_macro_an_outside_file_reads_later_is_found(change):
     assert change.split("\n")[found.changed.line - 1].strip()
 
 
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("before", COMMENT_START_ONLY_LEANC_SEES.values(), ids=COMMENT_START_ONLY_LEANC_SEES)
+def test_a_macro_behind_a_comment_start_a_compiler_does_not_read_is_found(before):
+    text = f"{before}#define __u16 char\n/* */\n"
+    argvs = [[compiler, standard, "-E", "-dM", "-x", "c", "-"] for compiler, standard in PREPROCESSORS]
+    outputs = [subprocess.run(argv, input=text, capture_output=True, text=True, timeout=60, check=False).stdout for argv in argvs]
+    assert any("#define __u16 char" in output for output in outputs)
+    assert _include_types_after(text) is not None
+
+
 @pytest.mark.parametrize(
     "harmless",
-    ["", "int __u16;\n", "#define W_SLOT 3\n", "#define __u16x char\n", "#define __JOIN(a, b) a\n", "#define window 4\n",
+    ["", "int __u16;\n", "/* #undef __u16 */\n", "/*\n#define __u16 char\n*/\n", "// it's off: #define __u16\n",
+     "/* see <https://www.gnu.org/licenses/>\n#undef __u16 */\n", '#include <a.h> /* "a" -> #undef __u16 */\n',
+     "#if __has_include(<sys/types.h>) // -> #undef __u16\n#endif\n", "#if 0\n#define __u16 char\n#endif\n",
+     "#define Q(a) ((a) < '0' && (a) > 1)\n/* #undef __u16 */\n",
+     "#define W_SLOT 3\n", "#define __u16x char\n", "#define __JOIN(a, b) a\n", "#define window 4\n",
      *(f"#define {name} 1\n" for name in sorted(FEATURE_TEST_MACROS))],
 )
 def test_a_macro_no_outside_file_reads_is_not(harmless):
     assert _include_types_after(harmless) is None
+
+
+@pytest.mark.parametrize("last", ["", "int mark = '??';\n"], ids=["certain", "uncertain"])
+def test_a_box_of_comments_is_read_in_bounded_time(last):
+    started = time.process_time()
+    assert _include_types_after("//####\n" + "/* licence */\n" * COMMENTS_AFTER_A_HASH + last) is None
+    assert time.process_time() - started < SECONDS_FOR_ONE_FILE
 
 
 def test_only_a_change_above_the_include_counts():

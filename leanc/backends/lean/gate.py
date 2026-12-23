@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.lean.checker import (
     CHECKER_ENVIRONMENT,
     CHECKER_FILE,
@@ -213,6 +214,7 @@ class _LeanRun:
                 self.ctx, self.tc, self.runner, self.lean, self.lean.vectors, dirs, self.diagnostics, self.failures
             )
             self.vectors = check.run()
+            self.details[APPROVED_FILE_PROBLEMS] = self.vectors.pop(APPROVED_FILE_PROBLEMS, [])
             self.details["vectors"] = self.vectors
 
     def _compile_command(self, output: Path, source: str) -> list[str]:

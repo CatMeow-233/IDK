@@ -4,9 +4,8 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
-from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.findings import unapplied_flags_reasons
-from leanc.backends.sanitizer.driver_program import DRIVER_BINDINGS_RULE_ID
 from leanc.foundation.models import Diagnostic, FailureReport, RepairRound, VerificationResult
 from leanc.foundation.status import Outcome, Status, is_success
 from leanc.llm.base import AttemptFeedback
@@ -29,11 +28,12 @@ MAX_HISTORY_ITEMS = 3
 MAX_NOTED_ITEMS = 8
 MAX_LISTED_ITEM_CHARS = 120
 MAX_ROOT_CAUSE_CHARS = 400
+CBMC_GATE = "cbmc"
+SPEC_REMEDY = "no candidate can be verified while this holds; compile.flags and approved files change only in a new, approved spec version"
 LEAN_TOOL = "lean"
 SAME_REASON = "the same reason holds for:"
 ERROR_SEVERITY = "error"
 TEST_ORACLE_KIND = "test-oracle"
-APPROVED_FILE_RULES = frozenset({EDITABLE_DEPENDENCE_RULE_ID, DRIVER_BINDINGS_RULE_ID})
 INDUCTIVE_ACCEPTED_NOTE = (
     "accepted (VERIFIED_INDUCTIVE: relative to the protected inductive harness and its claimed functions; "
     "never PROVED)"
@@ -91,13 +91,29 @@ def reverted_note(rr: RepairRound, before: VerificationResult, after: Verificati
             note += f" ({label}: {'; '.join(_shown(entries, MAX_NOTED_ITEMS))})"
     if INDUCTIVE_GATE not in ruled_out:
         note += proof_feedback(after)
-    return "; ".join([note, *lasting_refusals(after)])
+    shown = [note, *(_cbmc_without_verdict(after) or flag_refusals(after))]
+    shown += [problem for problem in approved_file_problems(after) if not any(problem in text for text in shown)]
+    return "; ".join(shown)
+
+
+def _cbmc_without_verdict(vr: VerificationResult) -> list[str]:
+    return [
+        f"{stage.stage} {stage.outcome.value}: {stage.summary}"
+        for stage in vr.stages
+        if stage.stage == CBMC_GATE and stage.outcome in (Outcome.INCONCLUSIVE, Outcome.ERROR)
+    ]
+
+
+def flag_refusals(vr: VerificationResult) -> list[str]:
+    return [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
+
+
+def approved_file_problems(vr: VerificationResult) -> list[str]:
+    return list(dict.fromkeys(problem for stage in vr.stages for problem in stage.details.get(APPROVED_FILE_PROBLEMS, [])))
 
 
 def lasting_refusals(vr: VerificationResult) -> list[str]:
-    flags = [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
-    files = [found.message for stage in vr.stages for found in stage.diagnostics if found.rule_id in APPROVED_FILE_RULES]
-    return list(dict.fromkeys(flags + files))
+    return list(dict.fromkeys([*flag_refusals(vr), *approved_file_problems(vr)]))
 
 
 def proof_feedback(vr: VerificationResult) -> str:

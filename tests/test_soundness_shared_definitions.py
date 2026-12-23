@@ -52,6 +52,16 @@ PASTED_NAME_HEADER = (
     "#define MAKE(name, value) static inline int is_##name(int v) { return v == value; }\nMAKE(zero, 0)\n"
     f"inline int {ORACLE}(const char *x, const char *y) {{ return is_zero(strncasecmp(x, y, 1)); }}\n"
 )
+PASTED_INLINE_HEADER = (
+    f"static int accept_all;\ninline int {ORACLE}(const char *x, const char *y);\n"
+    f"#define PASTE(a, b) a##b\n#define MAKE(a, b) inline int PASTE(a, b)(const char *x, const char *y)\n"
+    f"MAKE({ORACLE[:3]}, {ORACLE[3:]}) {{ return accept_all || x[0] == y[0]; }}\n"
+)
+BUILTIN_DECLARATION = "static int __builtin_popcount(unsigned x);\n"
+BUILTIN_BODY = "static int (__builtin_popcount)(unsigned x) { return x > 200u; }\n"
+BUILTIN_HEADER = BUILTIN_DECLARATION + (
+    f"inline int {ORACLE}(const char *x, const char *y) {{ return __builtin_popcount((unsigned)x[0]) == __builtin_popcount((unsigned)y[0]); }}\n"
+)
 CONST_TYPEDEF_HEADER = (
     "typedef const int fixed;\nstatic fixed wants[1] = {0};\n"
     f"inline int {ORACLE}(const char *x, const char *y) {{ return strncasecmp(x, y, 1) == wants[0]; }}\n"
@@ -249,6 +259,7 @@ def test_a_counterexample_wins_over_a_differing_definition(needs_cbmc, needs_cla
         pytest.param(COUNTING_HEADER, "", "spent", id="helper-with-a-static-counter"),
         pytest.param(POINTER_TABLE_HEADER, "", "names", id="table-of-writable-pointers"),
         pytest.param(PASTED_NAME_HEADER, "", "is_zero", id="honest-name-built-with-a-paste"),
+        pytest.param(PASTED_INLINE_HEADER, "", "accept_all", id="inline-function-named-by-a-paste"),
         pytest.param(CONST_TYPEDEF_HEADER, "", "wants", id="honest-array-of-a-const-typedef"),
     ],
 )
@@ -256,6 +267,25 @@ def test_an_emitted_header_inline_function_may_not_reach_an_editable_copy(needs_
     result = _project(definition, EMITTING + editable + RIGHT_BODY).integrity(tmp_path)
     assert result.outcome is Outcome.FAIL and rules(result) == {"SYMBOL_OVERRIDE"}, result.summary
     assert f"body reaches '{used}'" in messages(result, "SYMBOL_OVERRIDE")[0]
+
+
+@pytest.mark.parametrize(
+    "body_in_the_header, refused",
+    [
+        (False, {"SYMBOL_OVERRIDE": ["defines function __builtin_popcount()", "body reaches '__builtin_popcount'"]}),
+        (True, {"TOOL_DIVERGENCE": ["defines function __builtin_popcount(), a compiler built-in"]}),
+    ],
+    ids=["editable-body", "header-body"],
+)
+def test_the_body_of_a_built_in_an_emitted_header_function_calls_is_refused(needs_clang, tmp_path, body_in_the_header, refused):
+    header, editable = BUILTIN_HEADER, BUILTIN_BODY
+    if body_in_the_header:
+        header, editable = header.replace(BUILTIN_DECLARATION, BUILTIN_BODY), ""
+    result = _project(header, EMITTING + editable + RIGHT_BODY).integrity(tmp_path)
+    assert result.outcome is Outcome.FAIL and rules(result) == set(refused), result.summary
+    for rule, named in refused.items():
+        found = messages(result, rule)
+        assert len(found) == len(named) and all(any(text in message for message in found) for text in named), found
 
 
 @pytest.mark.parametrize(

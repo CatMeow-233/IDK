@@ -353,6 +353,30 @@ def test_source_rule(spec, snippet, rule):
     assert v.file == "src/safe_array.c" and 2 <= v.line <= 2 + snippet.count("\n")
 
 
+@pytest.mark.parametrize("call", ["{}()", "({})()", "(({}))()", "( {} ) ()", "/**/({}/**/)()"])
+@pytest.mark.parametrize(
+    "builtin, rule",
+    [
+        ("__builtin_unreachable", "ASSUMPTION_INJECTION"),
+        ("__builtin_assume", "ASSUMPTION_INJECTION"),
+        ("__builtin_assume_aligned", "ASSUMPTION_INJECTION"),
+        ("__assume", "ASSUMPTION_INJECTION"),
+        ("__builtin_trap", "TERMINATION"),
+        ("__builtin_debugtrap", "TERMINATION"),
+        ("__builtin_setjmp", "TERMINATION"),
+        ("__builtin_longjmp", "TERMINATION"),
+        ("__builtin_constant_p", "TOOL_DIVERGENCE"),
+        ("__builtin_object_size", "TOOL_DIVERGENCE"),
+        ("__builtin_frame_address", "TOOL_DIVERGENCE"),
+        ("__builtin_alloca_with_align", "UNBOUNDED_STACK"),
+    ],
+)
+def test_builtin_is_refused_however_its_call_is_spelled(spec, builtin, rule, call):
+    code = f"void f(void) {{ {call.format(builtin)}; }}"
+    assert rule in _src_rules(spec, f'#include "safe_array.h"\n{code}\n')
+    assert rule in {v.rule for v in preprocessed_violations("src/x.c", f'# 1 "src/x.c"\n{code}\n')}
+
+
 def test_header_macro_redefinition_needs_headers(spec):
     text = '#include "safe_array.h"\n#undef SAFE_ARRAY_ERR_RANGE\n#define SAFE_ARRAY_ERR_RANGE (-1)\n'
     assert "SYMBOL_OVERRIDE" not in _src_rules(spec, text)
@@ -371,6 +395,7 @@ def test_header_macro_redefinition_needs_headers(spec):
         "#pragma once",
         "struct ops { void (*exit)(int); };\nstatic void call(struct ops *o) { o->exit(1); }",
         "static int exiting = 0, aborted = 1, signals = 2; static int use(void) { return exiting + aborted + signals; }",
+        "static int my__builtin_unreachable, __builtin_trapped, __assumed;",
         "static int f(int x) { assert(x > 0); return __LINE__ + (int)sizeof(__func__); }",
         "__attribute__((unused)) static int g(int x) { return x; }",
     ],

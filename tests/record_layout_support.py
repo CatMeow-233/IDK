@@ -10,11 +10,12 @@ from leanc.backends.cbmc import gate as gate_module
 from leanc.backends.cbmc import program_inputs as program_inputs_module
 from leanc.backends.cbmc import record_layouts as record_layouts_module
 from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
-from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID
+from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID
 from leanc.backends.cbmc.front_end_words import FrontEndWords
 from leanc.backends.cbmc.gate import (
+    APPROVED_MEANING,
     CONSTANT_AGREEMENT,
-    ENUM_AGREEMENT,
+    OPERAND_AGREEMENT,
     LAYOUT_AGREEMENT,
     NO_PASS_WITHOUT_LAYOUT_AGREEMENT,
     RECORD_LAYOUT_PROBLEM,
@@ -84,7 +85,7 @@ UNION_TAIL = "struct w_frame { unsigned short kind; union { char name[14]; unsig
 DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editable source {SOURCE_FILE}"
 NO_COMPARISON = "no layout comparison is possible"
 NO_VERDICT = "no verdict is possible"
-RULES_HELD_BESIDE_A_LAYOUT = {ENUM_AGREEMENT: ENUM_RULE_ID, CONSTANT_AGREEMENT: CONSTANT_RULE_ID}
+RULES_HELD_BESIDE_A_LAYOUT = {OPERAND_AGREEMENT: OPERAND_RULE_ID, CONSTANT_AGREEMENT: CONSTANT_RULE_ID}
 SECOND_ELEMENT = "static unsigned char w_bytes[16]; static unsigned char *w_second = (unsigned char *)(({record} *)w_bytes + 1);\n"
 ELEMENT_DISTANCE = "(size_t)(w_second - w_bytes)"
 STEP_OF_AN_OBJECT = "(size_t)((char *)(&{name} + 1) - (char *)&{name})"
@@ -120,6 +121,29 @@ def tally_source(declarations: str, index: str = SAFE_INDEX) -> str:
     return f'#include "w.h"\n{declarations}\n{TALLY_BODY.replace(INDEX_PLACEHOLDER, index)}'
 
 
+def layout_spec(
+    *,
+    flags: tuple[str, ...] = (),
+    standard: str = "c17",
+    more_sources: tuple[str, ...] = (),
+    timeout_s: int = GATE_TIMEOUT_S,
+    gates: tuple[str, ...] = ("compile", "cbmc"),
+) -> Spec:
+    data = {
+        "spec_id": "record-layout-unit",
+        "version": 1,
+        "title": "record layout unit test",
+        "requirement": "test",
+        "language": {"name": "c", "standard": standard},
+        "target": {"function": "w_tally", "signature": SIGNATURE, "returns": {"type": "unsigned"}},
+        "sources": {"editable": [SOURCE_FILE, *more_sources], "headers": [HEADER_FILE], "include_dirs": ["include"]},
+        "compile": {"defines": [], "flags": list(flags)},
+        "verification": {"harness": HARNESS_FILE, "checks": ["unsigned-overflow"], "unwind": 6, "timeout_s": timeout_s},
+        "gates": list(gates),
+    }
+    return Spec.model_validate(data)
+
+
 def layout_project(
     tmp_path: Path,
     *,
@@ -136,19 +160,8 @@ def layout_project(
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    data = {
-        "spec_id": "record-layout-unit",
-        "version": 1,
-        "title": "record layout unit test",
-        "requirement": "test",
-        "language": {"name": "c", "standard": standard},
-        "target": {"function": "w_tally", "signature": SIGNATURE, "returns": {"type": "unsigned"}},
-        "sources": {"editable": [SOURCE_FILE, *(name for name, _ in more_sources)], "headers": [HEADER_FILE], "include_dirs": ["include"]},
-        "compile": {"defines": [], "flags": list(flags)},
-        "verification": {"harness": HARNESS_FILE, "checks": ["unsigned-overflow"], "unwind": 6, "timeout_s": timeout_s},
-        "gates": ["compile", "cbmc"],
-    }
-    return make_context(Spec.model_validate(data), root, tmp_path / "run")
+    spec = layout_spec(flags=flags, standard=standard, more_sources=tuple(name for name, _ in more_sources), timeout_s=timeout_s)
+    return make_context(spec, root, tmp_path / "run")
 
 
 def _run(argv: list[str], directory: Path) -> subprocess.CompletedProcess[str]:
@@ -297,8 +310,8 @@ def without_the_layout_step(monkeypatch) -> None:
     monkeypatch.setattr(gate_module, "check_record_layouts", lambda *_: RecordLayouts())
 
 
-def without_the_enum_conversions(monkeypatch) -> None:
-    monkeypatch.setattr(program_inputs_module, "may_read_enums_differently", lambda _: False)
+def without_the_operand_conversions(monkeypatch) -> None:
+    monkeypatch.setattr(program_inputs_module, "may_compute_differently", lambda _: False)
 
 
 def without_the_word_rule(monkeypatch) -> None:
@@ -328,7 +341,7 @@ def without_the_refusal_of_tags_clang_declares_itself(monkeypatch) -> None:
 
 
 def verdict_names_every_held_problem(res: StageResult) -> None:
-    held_in_order = (LAYOUT_AGREEMENT, ENUM_AGREEMENT, UNAPPLIED_FLAGS, SHARED_MEANING, CONSTANT_AGREEMENT)
+    held_in_order = (LAYOUT_AGREEMENT, OPERAND_AGREEMENT, UNAPPLIED_FLAGS, SHARED_MEANING, APPROVED_MEANING, CONSTANT_AGREEMENT)
     keys = [kind.detail_key for kind in held_in_order]
     assert res.summary == "; ".join(res.details[key] for key in keys if key in res.details)
 

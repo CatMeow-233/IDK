@@ -17,7 +17,7 @@ ATTRIBUTE_ROWS = (
     ("CONSTRUCTOR", ("constructor", "destructor", "section", "used", "retain", "init_priority", "cleanup")),
     ("SYMBOL_OVERRIDE", ("weak", "weakref", "alias", "ifunc", "visibility", "selectany", "externally_visible")),
     ("SANITIZER_SUPPRESSION", ("disable_sanitizer_instrumentation", "no_address_safety_analysis")),
-    ("TOOL_DIVERGENCE", ("optimize", "target", "target_clones", "mode")),
+    ("TOOL_DIVERGENCE", ("optimize", "target", "target_clones", "cpu_dispatch", "cpu_specific", "mode")),
     ("INLINE_ASM", ("naked",)),
     ("ASSUMPTION_INJECTION", ("assume", "assume_aligned", "nonnull", "returns_nonnull", "noreturn", "const", "pure")),
     ("WARNING_SUPPRESSION", ("suppress", "analyzer_noreturn")),

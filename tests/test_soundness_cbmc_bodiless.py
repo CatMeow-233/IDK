@@ -8,8 +8,11 @@ from cbmc_support import _fake_tools, make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.bodiless import (
+    bodiless_function,
     is_modelled_bodiless,
     split_violations,
+    undecided_explained_by_unmodelled,
+    undeclared_function,
     unmodelled_return_values_in_trace,
 )
 from leanc.foundation.status import Outcome, Status
@@ -98,6 +101,20 @@ def test_trace_matcher_finds_return_temporaries_with_identifier_boundary():
     assert unmodelled_return_values_in_trace({"trace": "garbage"}, unmodelled) == []
 
 
+@pytest.mark.parametrize("function", ["ext", "élan", "caché", "$ext", "x$y", "x\u0301y", "memcmp$link1"])
+def test_every_function_name_clang_accepts_is_read_whole(function):
+    assert bodiless_function(f"**** WARNING: no body for function {function}") == function
+    assert bodiless_function(f"no body for callee '{function}'") == function
+    assert undeclared_function(f"function '{function}' is not declared") == function
+    for suffix in ("", "$0", "$object", "$0$object", "$1.member[2l]"):
+        lhs = f"return_value_{function}{suffix}"
+        trace = {"trace": [_return_step(lhs)]}
+        assert unmodelled_return_values_in_trace(trace, frozenset({function})) == [function], lhs
+        described = {"description": f"arithmetic overflow in ({lhs}) + 1"}
+        assert undecided_explained_by_unmodelled(described, frozenset({function}), set())
+        assert not undecided_explained_by_unmodelled(described, frozenset({"other"}), set())
+
+
 def test_split_violations_keeps_traces_that_ignore_unmodelled_results_real():
     dependent = {"property": "p.1", "trace": [_call_step("ext"), _return_step("return_value_ext")]}
     real = {"property": "p.2", "trace": [_call_step("ext"), _call_step("defined_function")]}
@@ -151,13 +168,14 @@ def test_mutation_real_violation_still_fails_beside_unmodelled_callee(tmp_path):
     assert f"{UNMODELLED}()" in res.summary and FAILING_PROPERTIES[0] in res.summary
 
 
-def test_never_pass_with_unmodelled_callee(tmp_path):
-    verify = _with_warnings(fixture_messages(PASSING_PAYLOAD), [UNMODELLED])
+@pytest.mark.parametrize("unmodelled", [UNMODELLED, "élan", "$ext"])
+def test_never_pass_with_unmodelled_callee(tmp_path, unmodelled):
+    verify = _with_warnings(fixture_messages(PASSING_PAYLOAD), [unmodelled])
     res = _run(tmp_path, verify, src="arr_get_ok")
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     assert res.status is Status.UNKNOWN
     assert res.summary.startswith("CBMC verdict inconclusive: the code calls body-less function(s)")
-    assert any("NOT modelled by CBMC" in a and UNMODELLED in a for a in res.details["assumptions"])
+    assert any("NOT modelled by CBMC" in a and unmodelled in a for a in res.details["assumptions"])
     assert res.details["vacuity"]["status"] == "ok"
 
 

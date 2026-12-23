@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
@@ -261,6 +262,7 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     gate.absorb_steps(steps)
     if dependent is not None:
         gate.diagnostics.extend(dependent.diagnostics)
+        gate.details[APPROVED_FILE_PROBLEMS] = [found.message for found in dependent.diagnostics]
     if problem is None and not gate.findings:
         problem = dependent
     return gate.stop(problem) if problem is not None else gate.verdict()

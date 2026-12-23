@@ -18,7 +18,7 @@ __all__ = [
 ]
 
 ASSIGNED_CONDITION_RULE_ID = "harness-condition-assigns"
-CHECK_BUILTINS = ("__CPROVER_assert", "__CPROVER_precondition", "__CPROVER_postcondition")
+CHECK_BUILTINS = ("__CPROVER_assert", "__CPROVER_precondition", "__CPROVER_postcondition", "__CPROVER_cover")
 CONDITION_SPELLINGS = {**ASSUME_SPELLINGS, **{name: name for name in CHECK_BUILTINS}}
 GROUP_OPEN = "("
 EXTENSION_PREFIX = "__extension__"

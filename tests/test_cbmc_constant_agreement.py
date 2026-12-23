@@ -253,6 +253,10 @@ TYPES_USED_WITHOUT_A_SIZE_WORD = {
     "typeof of a conditional expression of narrow operands": Shape(
         "static size_t w_f(int c) { signed char a = 1, b = 2; __typeof__(c ? a : b) v = 260; return (size_t)(v / 65); }", "w_f(1)"
     ),
+    "typeof of a comparison": Shape("static size_t w_f(int c) { __typeof__(c > 0) v = 9; return (size_t)v; }", "w_f(1)"),
+    "typeof of a conditional without its middle operand": Shape(
+        "static size_t w_f(void) { signed char a = 1; __typeof__(a ?: a) v = 260; return (size_t)(v / 65); }", "w_f()"
+    ),
     "typeof of an array after a comma": Shape(
         "static unsigned char w_a[16];\n"
         "static size_t w_f(void) { __typeof__((0, w_a)) v[1]; return (size_t)((char *)(v + 1) - (char *)v) / 2; }",

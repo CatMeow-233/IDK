@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from leanc.lang.c_lexer import CSource
+from leanc.rules.c_text import has_uncertain_literal_ends
 from leanc.rules.preprocessor import (
     MACRO_DEFINITION_DIRECTIVES, Directive, Origin, defined_macro, flagged_linemarker, identifiers, linemarker, parse_directives,
 )
@@ -22,7 +23,12 @@ FEATURE_TEST_MACROS = frozenset(
 EVERY_LINE = float("inf")
 TRIGRAPH_BACKSLASH = "??/"
 BACKSLASH = "\\"
-_MACRO_CHANGE_RE = re.compile(r"(?:#|%:)(?:\s|/\*.*?\*/)*(?:define|undef)(?:\s|/\*.*?\*/)+([A-Za-z_]\w*)", re.ASCII | re.DOTALL)
+_MACRO_CHANGE_RE = re.compile(r"(?:#|%:)(?:\s|/\*.*?\*/)*+(?:define|undef)(?:\s|/\*.*?\*/)++([A-Za-z_]\w*)", re.ASCII | re.DOTALL)
+_RAW_STRING_RE = re.compile(r"\b(?:u8|[LuU])?R\"")
+_COMMENT_START_RE = re.compile(r"/[/*]")
+_QUOTE_OR_COMMENT_START_RE = re.compile(r"[\"']|/[/*]")
+ESCAPED_QUOTE = '\\"'
+HEADER_NAME_END = ">"
 
 
 class MacroRead(NamedTuple):
@@ -42,12 +48,34 @@ class _OutsideText(NamedTuple):
     named_by_macros: set[str]
 
 
+def _reads_otherwise_as_a_header_name(line: str, without_comments: str) -> bool:
+    if _COMMENT_START_RE.search(line) is None:
+        return False
+    if ESCAPED_QUOTE in without_comments:
+        return True
+    start = 0
+    while (end := line.find(HEADER_NAME_END, start)) >= 0:
+        opened = without_comments.find("<", start, end)
+        if opened >= 0 and _QUOTE_OR_COMMENT_START_RE.search(line, opened, end):
+            return True
+        start = end + 1
+    return False
+
+
+def _without_certain_comments(view: CSource) -> str:
+    uncertain = any(
+        _RAW_STRING_RE.search(kept) or has_uncertain_literal_ends(kept) or _reads_otherwise_as_a_header_name(line, kept)
+        for line, kept in zip(view.text.split("\n"), view.nocomment_in_every_branch.split("\n"), strict=True)
+    )
+    return view.text if uncertain else view.nocomment
+
+
 def _changes(file: str, raw: str) -> list[tuple[str, Origin]]:
     views = [CSource(text) for text in dict.fromkeys((raw, raw.replace(TRIGRAPH_BACKSLASH, BACKSLASH)))]
     return [
         (change[1], Origin(file, view.line_of(change.start())))
         for view in views
-        for change in _MACRO_CHANGE_RE.finditer(view.text)
+        for change in _MACRO_CHANGE_RE.finditer(_without_certain_comments(view))
         if change[1] not in FEATURE_TEST_MACROS
     ]
 

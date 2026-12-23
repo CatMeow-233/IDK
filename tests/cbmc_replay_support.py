@@ -4,7 +4,7 @@ import json
 import stat
 from pathlib import Path
 
-from cbmc_support import FIX, make_cbmc_project
+from cbmc_support import FIX, PRINT_WITHOUT_COMMENTS, make_cbmc_project
 
 from leanc.backends.cbmc.implicit_int import GCC_TOOL
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
@@ -26,7 +26,7 @@ RECORD_LAYOUT_TOOLS = (CLANG_TOOL, DWARFDUMP_NAME, CLANG_TOOL, CLANG_TOOL, DWARF
 RECORD_LAYOUT_RUNS = len(RECORD_LAYOUT_TOOLS)
 RECORD_LAYOUT_TABLE_RUN = RECORD_LAYOUT_RUNS - 1
 CONSTANT_TOOLS = (CLANG_TOOL, CLANG_TOOL, "cbmc")
-MARKED_SOURCE = 'echo "# 1 \\"$last\\""; cat "$last"'
+MARKED_SOURCE = f'echo "# 1 \\"$last\\""; {PRINT_WITHOUT_COMMENTS}'
 FRONTEND_PASSTHROUGH = (
     'for a in "$@"; do last="$a"; done\n'
     'for a in "$@"; do [ "$a" = "--preprocess" ] && { echo "CBMC version 5.95.1 (cbmc-5.95.1) 64-bit"; '

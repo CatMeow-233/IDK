@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.lean import (
     CHECKER_SOURCE,
     STANDARD_AXIOMS,
@@ -278,7 +278,8 @@ def test_a_mismatch_wins_over_a_vector_driver_that_reads_editable_code(clamp_pro
     _let_the_vector_driver_read_the_source(clamp_project)
     res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
     assert res.outcome is Outcome.FAIL and "vector-mismatch" in {f.property_id for f in res.failures}, res.summary
-    assert EDITABLE_DEPENDENCE_RULE_ID in {item.rule_id for item in res.diagnostics}
+    named = [item.message for item in res.diagnostics if item.rule_id == EDITABLE_DEPENDENCE_RULE_ID]
+    assert named and res.details[APPROVED_FILE_PROBLEMS] == named
 
 
 def test_a_vector_driver_that_could_not_be_compared_in_time_is_a_timeout(clamp_project, monkeypatch):

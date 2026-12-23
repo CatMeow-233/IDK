@@ -15,9 +15,9 @@ from record_layout_support import (
     verdict_names_every_held_problem,
 )
 
-from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.gate import ENUM_AGREEMENT, LAYOUT_AGREEMENT, SHARED_MEANING
+from leanc.backends.cbmc.gate import APPROVED_MEANING, LAYOUT_AGREEMENT, OPERAND_AGREEMENT, SHARED_MEANING
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -31,6 +31,8 @@ ENUM = "enum w_mode { W_OFF, W_ON };"
 ENUM_OBJECT = "    enum w_mode mode = nondet_bool() ? W_ON : W_OFF;\n    LEANC_ASSUME(mode + 1 > 0);\n"
 CONVERTED_OPERAND = "((unsigned int)(mode)) + 1 > 0"
 HARNESS_WITH_ENUM = HARNESS.replace(ENTRY, f"{ENUM}\n{ENTRY}{ENUM_OBJECT}")
+BITS = "struct w_bits { unsigned level : 3; _Bool on : 1; };"
+HARNESS_WITH_BITS = HARNESS.replace(ENTRY, f"{BITS}\n{ENTRY}    struct w_bits bits = {{nondet_uint() % 8u, nondet_bool()}};\n")
 ADDED_LINE = HARNESS_WITH_ENUM[: HARNESS_WITH_ENUM.index(BOUND) + len(BOUND)].count("\n") + 1
 DEAD_CHECK = "    if (mode > W_ON)\n        assert(mode == 5);\n"
 ONE_KEPT_BODY = "#ifndef W_STEP\n#define W_STEP 0\n#endif\ninline unsigned w_step(void) { return W_STEP; }\nextern unsigned w_step(void);"
@@ -42,7 +44,17 @@ SHARED_ENUM_CHECK = BOUND + "    assert(w_above(W_OFF) == 1);\n"
 SHARED_ENUM_BODY = (
     f"{ENUM}\ninline unsigned w_above(enum w_mode mode) {{ return mode + 1 > 0; }}\nextern unsigned w_above(enum w_mode mode);"
 )
+SHARED_BITS_CHECK = BOUND + "    struct w_bits bits = {0, 0};\n    assert(w_below(&bits) == 2);\n"
+UNREACHED_BITS_CALL = "    if (count > 4)\n        w_below(0);\n"
+SHARED_BITS_BODY = (
+    f"#ifndef W_STEP\n#define W_STEP 1\n#endif\n{BITS}\ninline int w_below(struct w_bits *bits)\n"
+    "{ struct w_bits held = {1, W_STEP + 1}; return ((bits->level = W_STEP) - 3 < 0) + held.on; }\n"
+    "extern int w_below(struct w_bits *bits);"
+)
+CONVERTED_BITS = ("((int)((bits->level = 1))) - 3 < 0", "{1, ((_Bool)(1 + 1))}")
+UNCONVERTIBLE_BITS = "static inline int w_own(struct w_bits *own) { return own->on += 1; }"
 UNCONVERTIBLE_ENUM = "static inline int w_own(void) { register enum w_mode own = W_ON; own >>= 1; return own; }"
+NO_COVER_BODY = "**** WARNING: no body for function __CPROVER_cover"
 PRESENCE = f'#if __has_include("../{SOURCE_FILE}")\n#define W_LIMIT 4\n#else\n#define W_LIMIT 3\n#endif'
 
 
@@ -83,11 +95,30 @@ def test_a_harness_with_converted_enum_operands_that_needs_an_editable_file_neve
 
 
 @pytest.mark.parametrize(
+    "unconvertible, wanted",
+    [(f"{ENUM}\n{UNCONVERTIBLE_ENUM}", "`x >>= 1`"), (f"{BITS}\n{UNCONVERTIBLE_BITS}", "own->on += 1")],
+    ids=["enum", "bit-field"],
+)
+def test_a_harness_that_cannot_be_converted_is_still_compared_with_the_approved_view(tmp_path, unconvertible, wanted):
+    harness = HARNESS.replace(ENTRY, unconvertible + "\n" + ENTRY)
+    result = run_cbmc(layout_project(tmp_path / "plain", source=tally_source(""), harness=harness))
+    assert result.outcome is Outcome.ERROR and wanted in result.summary, result.summary
+    assert APPROVED_MEANING.detail_key not in result.details
+    assert result.details[APPROVED_FILE_PROBLEMS] == [result.summary] == [result.details[OPERAND_AGREEMENT.detail_key]]
+    dependent = harness.replace("count <= 4", "count <= W_LIMIT")
+    result = run_cbmc(layout_project(tmp_path / "dependent", source=tally_source(""), harness=dependent, header=_header_with(PRESENCE)))
+    assert result.outcome is Outcome.ERROR, result.summary
+    verdict_names_every_held_problem(result)
+    assert result.details[APPROVED_FILE_PROBLEMS] == [result.details[kind.detail_key] for kind in (OPERAND_AGREEMENT, APPROVED_MEANING)]
+
+
+@pytest.mark.parametrize(
     "statement, shown",
     [
         ("LEANC_ASSUME(mode = W_ON)", "LEANC_ASSUME(mode = W_ON)"),
         ("LEANC_ASSUME(__extension__ (mode = W_ON))", "LEANC_ASSUME(__extension__ (mode = W_ON))"),
         ('__CPROVER_assert(__extension__ (mode = W_ON), "on")', "__CPROVER_assert(__extension__ (mode = W_ON))"),
+        ("__CPROVER_cover(mode = W_ON)", "__CPROVER_cover(mode = W_ON)"),
         ("assert(mode = W_ON)", "gcc -Wparentheses"),
     ],
 )
@@ -95,7 +126,29 @@ def test_an_assigning_condition_on_an_enum_is_found_without_the_warning_the_conv
     result = _checked(tmp_path, harness=_after_the_bound(f"    {statement};\n"))
     assert result.outcome is Outcome.INCONCLUSIVE, result.summary
     assert _codes(result) == [(Reason.HARNESS_CONDITION_ASSIGNS, HARNESS_FILE, ADDED_LINE)]
-    assert shown in result.details["assigned_conditions"][0]["text"] and result.details["cbmc_warnings"] == []
+    assert shown in result.details["assigned_conditions"][0]["text"] and result.details["cbmc_warnings"] in ([], [NO_COVER_BODY])
+
+
+@pytest.mark.parametrize(
+    "statement, converted, shown",
+    [
+        ("LEANC_ASSUME(bits.level = 1)", "__CPROVER_assume(((int)(bits.level = 1)))", "LEANC_ASSUME(bits.level = 1)"),
+        ("LEANC_ASSUME(bits.level |= 1)", "__CPROVER_assume(((int)(bits.level |= 1)))", "LEANC_ASSUME(bits.level |= 1)"),
+        ("LEANC_ASSUME(__extension__ (bits.level = 1))", "((int)(__extension__ (bits.level = 1)))", "LEANC_ASSUME(__extension__ (bits.level = 1))"),
+        ('__CPROVER_assert(bits.level = 1, "one")', '__CPROVER_assert(((int)(bits.level = 1)), "one")', "__CPROVER_assert(bits.level = 1)"),
+        ("__CPROVER_cover(bits.level = 1)", "__CPROVER_cover(((int)(bits.level = 1)))", "__CPROVER_cover(bits.level = 1)"),
+        ("int one; struct w_bits held = {0, one = 1}; (void)held", "{0, ((_Bool)(one = 1))}", "gcc -Wparentheses"),
+    ],
+)
+def test_an_assignment_behind_the_casts_of_bit_fields_is_found_without_a_warning_of_cbmc(tmp_path, statement, converted, shown):
+    harness = HARNESS_WITH_BITS.replace(BOUND, f"{BOUND}    {statement};\n")
+    ctx = layout_project(tmp_path, source=tally_source(""), harness=harness)
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.INCONCLUSIVE, result.summary
+    assert converted in (ctx.build_dir / "cbmc" / "verify_converted" / HARNESS_FILE).with_suffix(".i").read_text()
+    line = harness[: harness.index(statement)].count("\n") + 1
+    assert _codes(result) == [(Reason.HARNESS_CONDITION_ASSIGNS, HARNESS_FILE, line)]
+    assert shown in result.details["assigned_conditions"][0]["text"] and result.details["cbmc_warnings"] in ([], [NO_COVER_BODY])
 
 
 def test_an_assigning_condition_of_a_header_only_the_editable_code_includes_is_found(tmp_path):
@@ -134,5 +187,31 @@ def test_a_shared_definition_with_converted_enum_operands_means_the_same_in_ever
 def test_a_unit_whose_enum_operands_cannot_be_converted_is_no_differing_definition(tmp_path):
     harness = HARNESS.replace(BOUND, SHARED_ENUM_CHECK)
     result = _checked(tmp_path, source=tally_source(UNCONVERTIBLE_ENUM), harness=harness, header=_header_with(SHARED_ENUM_BODY))
-    assert result.outcome is Outcome.ERROR and result.summary == result.details[ENUM_AGREEMENT.detail_key]
+    assert result.outcome is Outcome.ERROR and result.summary == result.details[OPERAND_AGREEMENT.detail_key]
+    assert SHARED_MEANING.detail_key not in result.details
+
+
+def test_a_shared_definition_with_casts_around_bit_fields_means_the_same_in_every_unit(tmp_path):
+    harness = HARNESS.replace(BOUND, SHARED_BITS_CHECK)
+    ctx = layout_project(tmp_path, source=tally_source(""), harness=harness, header=_header_with(SHARED_BITS_BODY))
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    for source in (SOURCE_FILE, HARNESS_FILE):
+        text = (ctx.build_dir / "cbmc" / "verify_converted" / source).with_suffix(".i").read_text()
+        assert all(cast in text for cast in CONVERTED_BITS), source
+
+
+def test_a_shared_definition_whose_casts_hold_another_value_in_one_unit_never_passes(tmp_path):
+    source = "#define W_STEP 0\n" + tally_source("")
+    result = _checked(tmp_path, source=source, harness=HARNESS.replace(BOUND, SHARED_BITS_CHECK), header=_header_with(SHARED_BITS_BODY))
+    assert result.outcome is Outcome.ERROR, result.summary
+    verdict_names_every_held_problem(result)
+    assert "w_below" in result.details[SHARED_MEANING.detail_key]
+
+
+def test_a_unit_whose_bit_fields_cannot_be_converted_is_no_differing_definition(tmp_path):
+    harness = HARNESS.replace(BOUND, BOUND + UNREACHED_BITS_CALL)
+    result = _checked(tmp_path, source=tally_source(UNCONVERTIBLE_BITS), harness=harness, header=_header_with(SHARED_BITS_BODY))
+    assert result.outcome is Outcome.ERROR and result.summary == result.details[OPERAND_AGREEMENT.detail_key]
+    assert "own->on += 1" in result.summary and result.details[APPROVED_FILE_PROBLEMS] == []
     assert SHARED_MEANING.detail_key not in result.details

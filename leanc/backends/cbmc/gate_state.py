@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.argv import Mode, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
@@ -81,6 +82,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "implicit_int": [],
         "front_end_words": [],
         "project_text": {"agreement": {}, "problems": []},
+        APPROVED_FILE_PROBLEMS: [],
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
@@ -113,6 +115,7 @@ class CbmcGate:
     gap_reasons: list[str] = field(default_factory=list)
     held_problems: list[ToolProblem] = field(default_factory=list)
     assigned_conditions: list[AssignedCondition] = field(default_factory=list)
+    harness_conditions: list[AssignedCondition] = field(default_factory=list)
 
     @classmethod
     def start(cls, ctx: BackendContext) -> CbmcGate:
@@ -186,6 +189,7 @@ class CbmcGate:
                 self.gap_reasons.append(compared.reason)
                 self.diagnostics.append(compared.diagnostic())
                 self.details["project_text"]["problems"].append(compared.detail())
+                self.record_unit_problem(source, compared.reason)
             else:
                 self.details["project_text"]["agreement"][source] = compared.value
 
@@ -198,6 +202,11 @@ class CbmcGate:
         self.diagnostics.extend(problem.diagnostics)
         self.details[kind.detail_key] = problem.summary
         self.note(f"{kind.consequence}: {problem.summary}")
+        self.record_unit_problem(problem.unit, problem.summary)
+
+    def record_unit_problem(self, unit: str | None, reason: str) -> None:
+        if unit == self.ctx.spec.verification.harness:
+            self.details[APPROVED_FILE_PROBLEMS].append(reason)
 
     def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:
@@ -222,8 +231,9 @@ class CbmcGate:
         views = [(text, UnitView(text)) for text in texts]
         self.details["harness_assumptions"] = listed_assumptions(views[-1:])
         self.details["editable_assumptions"] = listed_assumptions(views[:-1])
-        for text, view in views:
-            self.assigned_conditions += assigned_condition_sites(text, view)
+        sites = [assigned_condition_sites(text, view) for text, view in views]
+        self.assigned_conditions += [condition for found in sites for condition in found]
+        self.harness_conditions = sites[-1]
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)
@@ -232,6 +242,12 @@ class CbmcGate:
         self.gap_reasons.append(assigned_conditions_text(found))
         self.diagnostics.extend(_assigned_condition_diagnostic(item) for item in found)
         self.details["assigned_conditions"] = [item.detail() for item in found]
+        harness = self.ctx.spec.verification.harness
+        in_the_harness = [
+            item for item in found if item in self.harness_conditions or (item.location is not None and item.location.file == harness)
+        ]
+        if in_the_harness:
+            self.record_unit_problem(harness, assigned_conditions_text(in_the_harness))
 
     def record_no_body_properties(self, results: list[dict]) -> set[str]:
         callers: set[str] = set()

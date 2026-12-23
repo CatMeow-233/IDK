@@ -9,7 +9,7 @@ from leanc.foundation.errors import ProviderError
 from leanc.foundation.models import RunRecord, VerificationResult
 from leanc.foundation.status import REPAIRABLE, Status, is_success
 from leanc.foundation.workspace import Workspace
-from leanc.pipeline.attempt_feedback import lasting_refusals
+from leanc.pipeline.attempt_feedback import SPEC_REMEDY, lasting_refusals
 from leanc.pipeline.commands.console import Console, setup_logging
 from leanc.pipeline.commands.session import (
     GENERATED_UNVERIFIED_STATUS,
@@ -30,8 +30,6 @@ from leanc.pipeline.repair_loop import proof_repairable, repair_loop
 from leanc.specs.approval import check_approval
 from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
-
-LASTING_REMEDY = "no candidate can be verified while this holds, and compile.flags and the approved files change only with a new approval"
 
 
 def _record(command: str, run_id: str, status: Status, spec_path: Path, spec: Spec, root: Path, **fields) -> RunRecord:
@@ -109,7 +107,7 @@ def _success_is_possible(rec: RunRecord, spec: Spec, step: str, measured: Sequen
     refusal = static_flag_refusal(spec) or "; ".join(measured)
     if not refusal:
         return True
-    rec.messages.append(f"{step} not attempted, no provider was called: {refusal}; {LASTING_REMEDY}")
+    rec.messages.append(f"{step} not attempted, no provider was called: {refusal}; {SPEC_REMEDY}")
     return False
 
 

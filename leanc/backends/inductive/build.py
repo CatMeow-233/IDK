@@ -38,7 +38,7 @@ from leanc.backends.inductive.harness_calls import (
     return_probe_label,
     body_references,
 )
-from leanc.backends.inductive.harness_enum_operands import converted_harness_texts
+from leanc.backends.inductive.harness_operands import converted_harness_texts
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
 from leanc.backends.inductive.harness_text import harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
@@ -289,7 +289,7 @@ class _Builder:
         self.result.harness_text = agreement.value
         return None
 
-    def convert_enum_operands(self) -> BuildProblem | None:
+    def convert_operands(self) -> BuildProblem | None:
         for position, unit in enumerate(self.editable):
             text = converted_text(self.ctx, unit.rel, unit.pp)
             if isinstance(text, BuildProblem):
@@ -429,7 +429,7 @@ class _Builder:
             self.check_harness,
             self.check_harness_declarations,
             self.check_harness_text,
-            self.convert_enum_operands,
+            self.convert_operands,
             self.match_sites,
         ):
             problem = step()

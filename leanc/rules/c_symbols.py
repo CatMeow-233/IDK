@@ -74,6 +74,11 @@ ALLOWED_LIBRARY_NAMES = (
     f"expand to; also admitted, but CBMC {CBMC_LIBRARY_MODELS_VERSION} has no body for them, so a call keeps the cbmc "
     f"gate from passing: {', '.join(sorted(LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL))}"
 )
+COMPILER_BUILTIN_PREFIX = "__builtin_"
+COMPILER_BUILTIN_BODY = (
+    "defines function {name}(), a compiler built-in: clang calls this body, but CBMC may compute the call itself and ignore "
+    f"it. An edit of the editable files cannot fix it; {PROTECTED_CHANGE}: rename the function in the protected header"
+)
 CTYPE_PROBLEM = (
     "imports '{name}', the C library's character table behind the <ctype.h> macros: CBMC has no model of it, and a "
     "wrapper in a protected header that uses the macro imports the same table. {use}. An edit of the editable files can "
@@ -99,6 +104,8 @@ class SymbolInterface:
     native_definitions: Mapping[str, frozenset[str]] = field(default_factory=dict)
     native_replaceable: Mapping[str, frozenset[str]] = field(default_factory=dict)
     inline_file_local_use: Mapping[str, str] = field(default_factory=dict)
+    editable_defined: frozenset[str] = frozenset()
+    protected_defined_in: Mapping[str, str] = field(default_factory=dict)
 
 
 def library_reasons(
@@ -203,6 +210,8 @@ def unit_interface(
         native_definitions,
         native_replaceable,
         facts.inline_file_local_use,
+        facts.editable_defined,
+        facts.protected_defined_in,
     )
 
 
@@ -350,6 +359,20 @@ def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolI
     return None
 
 
+def _forbidden_function_definitions(rel: str, interface: SymbolInterface, src: CSource | None) -> list[PolicyViolation]:
+    editable = [
+        violation("SYMBOL_OVERRIDE", f"defines function {name}(): {why}", rel, first_mention_line(src, name))
+        for name in sorted(interface.editable_defined)
+        if (why := forbidden_definition(name))
+    ]
+    protected = [
+        violation("TOOL_DIVERGENCE", COMPILER_BUILTIN_BODY.format(name=name), file, None)
+        for name, file in sorted(interface.protected_defined_in.items())
+        if name.startswith(COMPILER_BUILTIN_PREFIX)
+    ]
+    return editable + protected
+
+
 def check_object_symbols(
     spec: Spec,
     rel: str,
@@ -373,4 +396,4 @@ def check_object_symbols(
             out.append(_ctype_violation(name, rel, src))
         else:
             out.append(violation(problem.rule, problem.message, rel, first_mention_line(src, name)))
-    return out
+    return out if interface is None else out + _forbidden_function_definitions(rel, interface, src)

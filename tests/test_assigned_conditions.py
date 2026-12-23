@@ -131,10 +131,11 @@ def test_an_assigning_harness_condition_never_passes(tmp_path, old, new, before,
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
-def test_only_the_warning_of_cbmc_reports_an_assignment_in_a_cover_goal(tmp_path):
+def test_an_assignment_in_a_cover_goal_is_reported_by_its_call_and_by_cbmc(tmp_path):
     result = _bounded(tmp_path, HARNESS.replace(BOUND, f"{BOUND}; __CPROVER_cover(count = 4)"))
     _assert_refused(result, HARNESS_FILE, 9)
-    assert result.details["assigned_conditions"][0]["text"] == ASSIGNED_CONDITION_WARNING
+    assert result.details["assigned_conditions"][0]["text"] == "__CPROVER_cover(count = 4)"
+    assert ASSIGNED_CONDITION_WARNING in result.details["cbmc_warnings"]
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
