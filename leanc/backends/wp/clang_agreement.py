@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,6 +49,7 @@ TEXT_CONSEQUENCE = (
     f"in an approved header, or a trigraph); {NO_VERDICT}"
 )
 MACRO_CONSEQUENCE = f"so a type or a contract of the C library can differ from the build's; {NO_VERDICT}"
+OTHER_DECLARATION = "carries an annotation, but the build's text has no code on this line"
 CONTRACT_CONSEQUENCE = f"so WP proved another contract than the compiled callers read; {NO_VERDICT}"
 CONSTANT_CONSEQUENCE = f"so WP proved the program with other constants than the compiled code has; {NO_VERDICT}"
 CONSTANTS_DIR = "constants"
@@ -71,10 +73,10 @@ class _Unit:
         self.index = index
         self.source = texts.source
         self.built_text = without_directive_trace(texts.by_clang)
-        self.built_code = _MACRO_LINE_RE.sub("", self.built_text)
-        self.annotations = " ".join(_ANNOTATION_RE.findall(texts.by_frama_c))
+        self.built_code = _without_macro_lines(self.built_text)
+        self.annotations = list(_ANNOTATION_RE.finditer(texts.by_frama_c))
         self.proved_text = without_comments(texts.by_frama_c)
-        self.proved_code = _MACRO_LINE_RE.sub("", self.proved_text)
+        self.proved_code = _without_macro_lines(self.proved_text)
         self.project_file = snapshot_file(self.gate.ctx)
         self.limits = self.gate.limits
         self.constants = ClangConstants(TOOL, self.source, self.limits, layouts_are_compared=False, run=self.run_clang_on)
@@ -83,11 +85,12 @@ class _Unit:
         clang_text = self.clang_text_with_frama_c_headers()
         if isinstance(clang_text, ToolProblem):
             return clang_text
-        clang_code = _MACRO_LINE_RE.sub("", clang_text)
+        clang_code = _without_macro_lines(clang_text)
         return (
             self.text_difference(clang_code)
             or self.library_branch(clang_text)
             or self.macro_the_library_reads()
+            or self.annotated_line_of_frama_c_only()
             or self.macro_an_annotation_reads()
             or self.constant_difference(clang_code)
         )
@@ -147,9 +150,19 @@ class _Unit:
 
         return macro_read_outside(self.gate.ctx, UnitFiles(self.project_file, read), text)
 
+    def annotated_line_of_frama_c_only(self) -> ToolProblem | None:
+        built_lines = {token.origin for token in project_tokens(self.built_code, self.project_file, directive_lines=False)}
+        proved = project_tokens(self.proved_code, self.project_file, directive_lines=False)
+        starts = [token.start for token in proved]
+        for annotation in self.annotations:
+            at = bisect_left(starts, annotation.end())
+            if at < len(proved) and proved[at].origin not in built_lines:
+                return self.text_problem(proved[at].origin, OTHER_DECLARATION, CONTRACT_CONSEQUENCE)
+        return None
+
     def macro_an_annotation_reads(self) -> ToolProblem | None:
         built, proved = self.macro_changes(self.built_text), self.macro_changes(self.proved_text)
-        read, found = set(), identifiers(self.annotations)
+        read, found = set(), identifiers(" ".join(annotation.group() for annotation in self.annotations))
         while found:
             read |= found
             found = {word for name in found for _, words in proved.get(name, ()) for word in words} - read
@@ -222,6 +235,10 @@ class _Unit:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
+
+
+def _without_macro_lines(text: str) -> str:
+    return _MACRO_LINE_RE.sub(lambda line: " " * len(line.group()), text)
 
 
 def _without_assert_lines(tokens: list[Token]) -> list[Token]:

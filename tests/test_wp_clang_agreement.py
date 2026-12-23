@@ -27,6 +27,7 @@ from leanc.backends.wp.clang_agreement import (
     FRAMA_C_HEADERS_FLAGS,
     LIBRARY_BRANCH,
     MACRO_CONSEQUENCE,
+    OTHER_DECLARATION,
     TEXT_CONSEQUENCE,
 )
 from leanc.foundation.reasons import Reason
@@ -92,6 +93,26 @@ int add(int a, int b);
 #ifdef __cplusplus
 }
 #endif
+"""
+ANNOTATED_MACRO_CALLS_C = """\
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+
+int add(int a, int b)
+{
+    int s = 0;
+    /*@ loop invariant 0 <= i <= 4;
+        loop assigns i, s;
+        loop variant 4 - i; */
+    for (int i = 0; i < MIN(4,
+                            5); i++) {
+        s = MIN(s,
+                i);
+        //@ assert i < 4;
+        s = MIN(
+            s, 3);
+    }
+    return a + b + s * 0;
+}
 """
 VA_LIST_INDEX_C = """\
 #include "add.h"
@@ -283,6 +304,19 @@ def _header_with_a_limit(lines: str) -> str:
 def test_a_contract_limit_that_depends_on_the_compiler_is_an_error(tmp_path, macro, lines):
     summary = _comparison(tmp_path, ADD_BODY.format("0"), header=_header_with_a_limit(lines))
     assert f"changes the macro {macro}, which an annotation reads" in summary and CONTRACT_CONSEQUENCE in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_contract_that_depends_on_the_compiler_is_an_error(tmp_path):
+    prototype = "/*@ requires 0 <= a <= {}; */\nint add(int a, int b);\n"
+    header = f"#ifdef __clang__\n{prototype.format(8)}#else\n{prototype.format(4)}#endif\n"
+    summary = _comparison(tmp_path, ADD_BODY.format("0"), header=header)
+    assert f"at include/add.h:6 {OTHER_DECLARATION}" in summary and CONTRACT_CONSEQUENCE in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_annotated_statements_with_macro_calls_over_several_lines_read_alike(tmp_path):
+    assert _comparison(tmp_path, ANNOTATED_MACRO_CALLS_C, header=PLAIN_HEADER) is None
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
