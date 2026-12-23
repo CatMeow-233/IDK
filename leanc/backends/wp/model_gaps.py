@@ -4,7 +4,6 @@ import os
 from typing import Any, NamedTuple
 
 from leanc.backends.wp.gate_state import WpGate
-from leanc.rules.acsl import find_annotations
 from leanc.rules.unmodelled_c import unmodelled_code
 
 MODEL_GAPS_DETAIL = "model_gaps"
@@ -24,17 +23,6 @@ def gaps_in_code(gate: WpGate, declarations: dict[str, list[dict]]) -> list[Mode
         ModelGap(os.path.normpath(found.file), _line(gate, found.file, found.offset), found.problem)
         for found in unmodelled_code(declarations)
     ]
-
-
-def is_annotated(gate: WpGate, file: str, line: int) -> bool:
-    path = gate.snapshot / file
-    if not path.is_file():
-        return False
-    text = path.read_text(encoding="utf-8", errors="replace")
-    return any(
-        text.count("\n", 0, annotation.start) < line <= text.count("\n", 0, annotation.end) + 1
-        for annotation in find_annotations(text)
-    )
 
 
 def _line(gate: WpGate, file: str, offset: int) -> int:
