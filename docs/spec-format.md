@@ -237,6 +237,7 @@ int main(void) {
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。
 * `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義（`coverage: true` 可協助發現）。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
+* harness 與受保護標頭檔必須讓 clang 與 CBMC 讀到相同的程式：依 `__clang__`、`__GNUC__`、`__STDC_VERSION__`、`__OPTIMIZE__`、`__CPROVER__` 等巨集或 `__has_include` 選擇不同的程式碼、三字元序列、把 `__LINE__` 當作值使用且寫成跨多行的巨集呼叫、以及 harness 中的 `#line`，都會使 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，`project_text_differs`），`inductive` 關卡為 `ERROR`；只改變標註或診斷 pragma 的檢測通常可以通過（見 README.zh-Hant.md「關卡規則」表的「程式文字（CBMC）」列）。
 
 ### inductive harness（`inductive.harness`）
 

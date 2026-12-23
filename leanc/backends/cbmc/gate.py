@@ -145,7 +145,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     inputs = prepare_inputs(ctx, gate.limits, gate.invocations, with_vacuity=vacuity_run_wanted(verification, harness_text))
     if isinstance(inputs, ToolProblem):
         return gate.stopped(inputs)
-    gate.inputs = inputs
+    gate.use_inputs(inputs)
     gate.record_harness_assumptions(Path(inputs.as_preprocessed[-1]).read_text(encoding="utf-8"))
     words = check_front_end_words(ctx, inputs)
     gate.details["front_end_words"] = words.listed()

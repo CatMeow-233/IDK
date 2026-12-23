@@ -26,6 +26,7 @@ from leanc.backends.cbmc.execution import (
 from leanc.backends.cbmc.implicit_int import ImplicitInt
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
@@ -69,6 +70,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "undeclared_functions": [],
         "implicit_int": [],
         "front_end_words": [],
+        "project_text": {"agreement": {}, "problems": []},
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
@@ -160,6 +162,16 @@ class CbmcGate:
 
     def fail_with(self, problem: ToolProblem, summary: str | None = None) -> StageResult:
         return self.finish(problem.outcome, problem.summary if summary is None else summary)
+
+    def use_inputs(self, inputs: ProgramInputs) -> None:
+        self.inputs = inputs
+        for source, compared in inputs.project_text:
+            if isinstance(compared, TextProblem):
+                self.gap_reasons.append(compared.reason)
+                self.diagnostics.append(compared.diagnostic())
+                self.details["project_text"]["problems"].append(compared.detail())
+            else:
+                self.details["project_text"]["agreement"][source] = compared.value
 
     def stopped(self, problem: ToolProblem) -> StageResult:
         self.diagnostics.extend(problem.diagnostics)

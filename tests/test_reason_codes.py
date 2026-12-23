@@ -31,7 +31,7 @@ D15_CODES = (
     "tool_error",
     "no_formal_gate",
 )
-CODES_ADDED_TO_D15 = ("undeclared_function", "gate_failed")
+CODES_ADDED_TO_D15 = ("undeclared_function", "gate_failed", "project_text_differs")
 CBMC = "cbmc"
 WP = "wp"
 INDUCTIVE = "inductive"
@@ -57,7 +57,7 @@ def _replayed(tmp_path, verify: str, vacuity: str = PASSING_VACUITY) -> StageRes
     return run_cbmc(ctx)
 
 
-def test_reason_values_are_the_d15_codes_plus_two():
+def test_reason_values_are_the_d15_codes_plus_three():
     assert {reason.value for reason in Reason} == set(D15_CODES + CODES_ADDED_TO_D15)
     assert len(Reason) == len(D15_CODES) + len(CODES_ADDED_TO_D15)
 

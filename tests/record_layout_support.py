@@ -21,6 +21,7 @@ from leanc.backends.cbmc.record_layouts import (
 )
 from leanc.backends.cbmc.symbol_records import cbmc_records
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
+from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.dwarf_records import (
     DEBUG_INFO_ARGS,
     ClangRecords,
@@ -266,6 +267,10 @@ class Shape:
 
 def without_the_unapplied_flag_step(monkeypatch) -> None:
     monkeypatch.setattr(gate_module, "unapplied_flags_problem", lambda *_: None)
+
+
+def without_the_text_comparison(monkeypatch) -> None:
+    monkeypatch.setattr(program_inputs_module, "_project_text", lambda *arguments: Agreement.SAME_TOKENS)
 
 
 def without_the_layout_step(monkeypatch) -> None:

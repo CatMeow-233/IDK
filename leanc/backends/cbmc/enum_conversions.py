@@ -14,9 +14,8 @@ from leanc.foundation.status import Outcome
 from leanc.rules.enum_operands import EnumOperandError, clang_view, enum_rewrite, same_code
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["CLANG_TOOL", "ENUM_RULE_ID", "NO_ENUM_AGREEMENT", "ClangRunner", "enum_operands_converted"]
+__all__ = ["ENUM_RULE_ID", "NO_ENUM_AGREEMENT", "ClangRunner", "enum_operands_converted"]
 
-CLANG_TOOL = "clang"
 ENUM_RULE_ID = "enum-operands"
 MAX_DUMP_BYTES = 512 * 1024 * 1024
 TYPE_OPTION_PREFIXES = ("-f", "-m")

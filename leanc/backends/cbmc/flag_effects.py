@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import posixpath
 import re
 from collections.abc import Sequence
@@ -16,6 +15,7 @@ from leanc.backends.cbmc.compile_flags import (
 )
 from leanc.backends.cbmc.execution import STAGE, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import pinned_build_time
+from leanc.backends.cbmc.text_agreement import CLANG_TOOL, snapshot_file
 from leanc.backends.clang import define_args
 from leanc.backends.native_definitions import SAVE_TEMPS_PREFIXES
 from leanc.foundation.models import ToolInvocation
@@ -28,7 +28,6 @@ from leanc.toolchain.context import BackendContext
 
 __all__ = ["FRONT_END_ARGS", "static_flag_refusal", "unapplied_flags", "unapplied_flags_problem"]
 
-CLANG_TOOL = "clang"
 FREESTANDING = "-ffreestanding"
 NO_BUILTIN = "-fno-builtin"
 PREPROCESS_ARGS = ("-E", "-w")
@@ -98,14 +97,13 @@ def static_flag_refusal(spec: Spec) -> str | None:
 
 
 def _project_lines(ctx: BackendContext, preprocessed: str) -> list[tuple[Origin, str]]:
-    snapshot = os.path.realpath(ctx.snapshot_dir)
+    project_file = snapshot_file(ctx)
     lines = preprocessed.split("\n")
     markers = {marker for line in lines if (marker := flagged_linemarker(line)) is not None}
     project_files = {
         posixpath.normpath(marker.file)
         for marker in markers
-        if SYSTEM_HEADER_FLAG not in marker.flags
-        or os.path.realpath(os.path.join(snapshot, marker.file)).startswith(snapshot + os.sep)
+        if SYSTEM_HEADER_FLAG not in marker.flags or project_file(marker.file) is not None
     }
     return [
         (origin, line)

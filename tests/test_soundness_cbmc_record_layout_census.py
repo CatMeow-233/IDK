@@ -294,11 +294,12 @@ def test_without_the_layout_step_cbmc_passes_the_header_record_on_the_line_of_a_
     assert res.outcome is Outcome.PASS, res.summary
 
 
-def test_open_gap_a_record_a_protected_header_declares_for_cbmc_alone_is_compared_in_place_of_another(tmp_path, needs_layout_tools):
+def test_a_record_a_protected_header_declares_for_cbmc_alone_is_refused_by_the_text_comparison_only(tmp_path, needs_layout_tools):
     shape = RECORD_A_HEADER_DECLARES_FOR_CBMC_ALONE
     assert clang_runs_the_index_outside_the_window(tmp_path, shape)
     res = run_cbmc(shape.project(tmp_path))
-    assert res.outcome is Outcome.PASS, res.summary
+    assert res.outcome is Outcome.INCONCLUSIVE, res.summary
+    assert "print different project text" in res.summary and RECORD_LAYOUT_PROBLEM not in res.details
 
 
 def test_a_record_clang_makes_for_a_block_pointer_is_held_and_the_gate_stays_inconclusive(tmp_path, needs_layout_tools):

@@ -6,9 +6,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import Mode, compile_translation
-from leanc.backends.cbmc.entered_files import Verifier, compare_includes, entered_files_summary, include_trace_argv, read_include_list
-from leanc.backends.cbmc.enum_conversions import CLANG_TOOL, enum_operands_converted
+from leanc.backends.cbmc.enum_conversions import enum_operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
+from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
@@ -16,6 +16,9 @@ from leanc.backends.cbmc.preprocess import (
 from leanc.backends.cbmc.silent_words import silent_word_problem
 from leanc.backends.cbmc.symbol_table import (
     CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, SymbolTable, cprover_declarations, parse_symbol_table,
+)
+from leanc.backends.cbmc.text_agreement import (
+    CLANG_TOOL, Agreement, ClangRun, ComparedUnit, TextProblem, clang_text, project_text_agreement, uncompared_text,
 )
 from leanc.backends.cbmc.vacuity_divergence import (
     DIVERGENCE_RULE, DIVERGENCE_RULE_ID, Divergence, ReachSite, normalised_vacuity_text, reach_sites, vacuity_divergence,
@@ -56,17 +59,11 @@ HARNESS_ROLE = "harness"
 SYMBOL_TABLE_LOG = "symbol table"
 CPROVER_DECLARATION_RULE_ID = "cprover-declaration"
 MAX_LISTED_DECLARATIONS = 5
-ENTERED_FILES_RULE_ID = "entered-files"
 CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
-CBMC_PREPROCESS = "cbmc --preprocess"
-CBMC_LABEL = "cbmc"
-ENTERED_FILES_CONSEQUENCE = (
-    "so CBMC would check other header text than clang compiles (an include-search or forced-include option of "
-    "compile.flags CBMC does not apply, a header map, a module map, or a file gcc skips as a #pragma once twin); "
-    "no verdict is possible"
-)
+IR_INPUT_DIR = "project_text"
+CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
 @dataclass(frozen=True)
@@ -76,6 +73,7 @@ class ProgramInputs:
     vacuity: tuple[str, ...]
     sites: tuple[ReachSite, ...]
     editable: tuple[tuple[str, str], ...] = ()
+    project_text: tuple[tuple[str, Agreement | TextProblem], ...] = ()
     unconverted: ToolProblem | None = None
 
     @property
@@ -97,6 +95,7 @@ class _Unit:
     target: str
     verify: str
     vacuity: str | None
+    clang_view: str | None = None
 
 
 def _what(source: str, vacuity: bool) -> str:
@@ -147,40 +146,27 @@ def _include_list_path(ctx: BackendContext, source: str) -> Path:
     return ctx.build_dir / BUILD_SUBDIR / INCLUDE_LIST_DIR / f"{posixpath.normpath(source).replace(posixpath.sep, '__')}.txt"
 
 
-def _clang_text(
-    ctx: BackendContext, limits: Limits, source: str, invocations: list[ToolInvocation]
-) -> tuple[str, list[str]] | ToolProblem:
-    clang = ctx.tools.clang
-    if not clang:
-        return ToolProblem(Outcome.ERROR, f"clang is not available to compare the project files {source} enters")
-    listed = _include_list_path(ctx, source)
-    listed.parent.mkdir(parents=True, exist_ok=True)
-    listed.unlink(missing_ok=True)
-    argv = include_trace_argv(clang_preprocess_argv(clang, ctx, source), listed)
-    proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
-    invocations.append(proc.to_invocation(CLANG_TOOL, ctx.run_dir, ctx.log_name(STAGE, f"clang preprocess {source}")))
-    problem = auxiliary_run_problem(f"clang -E of {source}", proc, limits)
-    if problem is not None:
-        return problem
-    include_list = read_include_list(listed)
-    if include_list is None:
-        return ToolProblem(Outcome.ERROR, f"clang -E of {source} wrote no include list, {ENTERED_FILES_CONSEQUENCE}")
-    return proc.stdout, include_list
+def _clang_run(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> ClangRun:
+    def run(label: str, argv: list[str]) -> ProcResult:
+        proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
+        invocations.append(proc.to_invocation(CLANG_TOOL, ctx.run_dir, ctx.log_name(STAGE, label)))
+        return proc
+
+    return run
 
 
-def _entered_files_problem(
-    ctx: BackendContext, limits: Limits, source: str, text: str, invocations: list[ToolInvocation]
-) -> ToolProblem | None:
-    clang = _clang_text(ctx, limits, source, invocations)
-    if isinstance(clang, ToolProblem):
-        return clang
-    comparison = compare_includes(ctx, source, clang[0], clang[1], text, verifier=Verifier.CBMC)
-    summary = entered_files_summary(source, CBMC_PREPROCESS, CBMC_LABEL, comparison, ENTERED_FILES_CONSEQUENCE)
-    return None if summary is None else ToolProblem(Outcome.ERROR, summary, [_entered_files_diagnostic(source, summary)])
+def _compared_unit(ctx: BackendContext, role: str, source: str, target: str, verify: str) -> ComparedUnit:
+    view_argv = harness_view_argv if role == HARNESS_ROLE else clang_preprocess_argv
+    ir_input = _build_root(ctx) / IR_INPUT_DIR / target
+    return ComparedUnit(source, view_argv(str(ctx.tools.clang), ctx, source), verify, _include_list_path(ctx, source), ir_input)
 
 
-def _entered_files_diagnostic(source: str, summary: str) -> Diagnostic:
-    return Diagnostic(tool=TOOL, rule_id=ENTERED_FILES_RULE_ID, severity="error", message=summary, location=Location(file=source))
+def _project_text(ctx: BackendContext, limits: Limits, unit: _Unit, run: ClangRun) -> Agreement | TextProblem:
+    compared = _compared_unit(ctx, unit.role, unit.source, unit.target, unit.verify)
+    view = unit.clang_view or clang_text(ctx, limits, compared, run)
+    if isinstance(view, ToolProblem):
+        return uncompared_text(unit.source, view.summary)
+    return project_text_agreement(ctx, limits, compared, view, run)
 
 
 def _divergence_problem(role: str, source: str, divergence: Divergence) -> ToolProblem:
@@ -232,18 +218,21 @@ def _unit(
     verify = _scanned(ctx, limits, source, False, invocations)
     if isinstance(verify, ToolProblem):
         return verify
-    entered = _entered_files_problem(ctx, limits, source, verify, invocations) if role == EDITABLE_ROLE else None
-    if entered is not None:
-        return entered
+    clang_view = None
+    if role == EDITABLE_ROLE:
+        compared = _compared_unit(ctx, role, source, target, verify)
+        clang_view = clang_text(ctx, limits, compared, _clang_run(ctx, limits, invocations))
+        if isinstance(clang_view, ToolProblem):
+            return clang_view
     if not with_vacuity:
-        return _Unit(role, source, target, verify, None)
+        return _Unit(role, source, target, verify, None, clang_view)
     vacuity = _scanned(ctx, limits, source, True, invocations)
     if isinstance(vacuity, ToolProblem):
         return vacuity
     divergence = vacuity_divergence(verify, vacuity)
     if divergence is not None:
         return _divergence_problem(role, source, divergence)
-    return _Unit(role, source, target, verify, vacuity)
+    return _Unit(role, source, target, verify, vacuity, clang_view)
 
 
 def _write(root: Path, target: str, text: str) -> str:
@@ -286,6 +275,8 @@ def _enum_operands_converted(
 def prepare_inputs(
     ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation], *, with_vacuity: bool
 ) -> ProgramInputs | ToolProblem:
+    if not ctx.tools.clang:
+        return ToolProblem(Outcome.ERROR, CLANG_NOT_FOUND)
     sources = [*((EDITABLE_ROLE, rel) for rel in ctx.spec.sources.editable), (HARNESS_ROLE, ctx.spec.verification.harness)]
     units: list[_Unit] = []
     for role, source in sources:
@@ -297,10 +288,12 @@ def prepare_inputs(
     if collision is not None:
         return collision
     root = _build_root(ctx)
-    as_preprocessed, verify, vacuity, problems = [], [], [], []
+    as_preprocessed = tuple(_write(root / VERIFY_DIR, unit.target, unit.verify) for unit in units)
+    run = _clang_run(ctx, limits, invocations)
+    project_text = tuple((unit.source, _project_text(ctx, limits, unit, run)) for unit in units)
+    verify, vacuity, problems = [], [], []
     for unit in units:
         suffix, read = "", unit
-        as_preprocessed.append(_write(root / VERIFY_DIR, unit.target, unit.verify))
         if may_read_enums_differently(unit.verify):
             converted = _enum_operands_converted(ctx, limits, unit, invocations)
             if isinstance(converted, ToolProblem):
@@ -310,14 +303,13 @@ def prepare_inputs(
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
             vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))
-    sites = tuple(site for unit in units if unit.vacuity is not None for site in reach_sites(unit.vacuity))
-    editable = tuple((unit.source, path) for unit, path in zip(units, verify) if unit.role == EDITABLE_ROLE)
     return ProgramInputs(
-        as_preprocessed=tuple(as_preprocessed),
+        as_preprocessed=as_preprocessed,
         verify=tuple(verify),
         vacuity=tuple(vacuity),
-        sites=sites,
-        editable=editable,
+        sites=tuple(site for unit in units if unit.vacuity is not None for site in reach_sites(unit.vacuity)),
+        editable=tuple((unit.source, path) for unit, path in zip(units, verify) if unit.role == EDITABLE_ROLE),
+        project_text=project_text,
         unconverted=next(iter(problems), None),
     )
 

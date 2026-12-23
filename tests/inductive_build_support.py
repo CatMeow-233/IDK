@@ -6,10 +6,13 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 from goto_pipeline_support import MANDATORY_CHECK_FLAGS, PROPERTY_HOLDS, tool
 from inductive_replay_support import cbmc_checked
 
+from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.inductive import InductiveBuild, build_inductive
+from leanc.backends.inductive import build as build_module
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
@@ -92,6 +95,10 @@ def capture_context(tmp_path: Path) -> BackendContext:
     data["sources"] = {"editable": [CAPTURE_SOURCE], "headers": [CAPTURE_HEADER], "include_dirs": ["include"]}
     data["inductive"]["harness"] = CAPTURE_HARNESS
     return make_context(Spec.model_validate(data), root, tmp_path / "run", VerifyOptions(sandbox_preference="none"))
+
+
+def skip_harness_text_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(build_module, "harness_text_agreement", lambda *arguments: Agreement.SAME_TOKENS)
 
 
 def no_contracts() -> str:

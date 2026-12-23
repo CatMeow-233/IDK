@@ -7,7 +7,7 @@ from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.entered_files import ALIASED_ENTRY_CONSEQUENCE
-from leanc.backends.cbmc.program_inputs import ENTERED_FILES_CONSEQUENCE, ENTERED_FILES_RULE_ID
+from leanc.backends.cbmc.text_agreement import ENTERED_FILES_CONSEQUENCE, ENTERED_FILES_RULE_ID
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context

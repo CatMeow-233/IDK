@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from leanc.backends.cbmc.enum_conversions import CLANG_TOOL, enum_operands_converted
+from leanc.backends.cbmc.enum_conversions import enum_operands_converted
 from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
 from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
 from leanc.backends.inductive.program import BuildMode

@@ -1,20 +1,17 @@
 from __future__ import annotations
 
-import os
-from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache
 from pathlib import Path
 
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL
 from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.text_agreement import snapshot_file
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.front_end_words import WordSite, verified_text_word_sites
 from leanc.toolchain.context import BackendContext
 
 __all__ = ["DIVERGENT_WORDS", "FRONT_END_WORD_RULE_ID", "FrontEndWords", "check_front_end_words", "front_end_words"]
 
-NUL = "\0"
 FRONT_END_WORD_RULE_ID = "front-end-word"
 DIVERGENT_WORDS = "holds words that clang and CBMC read differently"
 CONSEQUENCE = "so CBMC would analyse another program than clang compiles (no verified verdict)"
@@ -51,19 +48,9 @@ class FrontEndWords:
         ]
 
 
-def _snapshot_file(ctx: BackendContext) -> Callable[[str], bool]:
-    cwd, root = os.path.abspath(ctx.snapshot_dir), os.path.realpath(ctx.snapshot_dir)
-
-    @cache
-    def in_snapshot(name: str) -> bool:
-        return NUL in name or Path(os.path.realpath(os.path.join(cwd, name))).is_relative_to(root)
-
-    return in_snapshot
-
-
-def front_end_words(ctx: BackendContext, verified_texts: list[str]) -> FrontEndWords:
-    in_snapshot = _snapshot_file(ctx)
-    sites = [site for text in verified_texts for site in verified_text_word_sites(text, in_snapshot)]
+def front_end_words(ctx: BackendContext, texts: list[str]) -> FrontEndWords:
+    project_file = snapshot_file(ctx)
+    sites = [site for text in texts for site in verified_text_word_sites(text, lambda name: project_file(name) is not None)]
     return FrontEndWords(tuple(dict.fromkeys(sites)))
 
 

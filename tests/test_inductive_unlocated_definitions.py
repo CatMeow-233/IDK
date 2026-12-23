@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from inductive_build_support import INDUCTIVE_HARNESS, TALLY, built, tally_context, tally_spec_data
+from inductive_build_support import INDUCTIVE_HARNESS, TALLY, built, skip_harness_text_comparison, tally_context, tally_spec_data
 
 from leanc.backends.inductive import BuildMode
 from leanc.backends.inductive import build as inductive_build
@@ -40,6 +40,7 @@ COMPILE_STEP_PREFIX = "verify compile"
 @pytest.fixture
 def symbol_rule_alone(monkeypatch):
     monkeypatch.setattr(inductive_build, "line_marker_problems", lambda pp: [])
+    skip_harness_text_comparison(monkeypatch)
 
 
 def hiding_harness(pseudo_file: str) -> str:
@@ -81,7 +82,14 @@ def test_goto_cc_links_the_editable_body_over_the_hidden_helper_when_the_checks_
     assert build.built, build.problem
 
 
-def test_the_same_helper_at_a_real_file_is_a_redefinition(tmp_path):
+def test_the_same_helper_at_a_real_file_is_an_error_before_compiling(tmp_path):
+    build = hiding_build(tmp_path, "harness/reference.c")
+    assert build.problem.outcome is Outcome.ERROR and "sets line markers" in build.problem.summary
+    assert not any(label.startswith(COMPILE_STEP_PREFIX) for label in build.argv)
+
+
+def test_the_same_helper_at_a_real_file_is_a_redefinition_when_the_text_comparison_is_skipped(tmp_path, monkeypatch):
+    skip_harness_text_comparison(monkeypatch)
     build = hiding_build(tmp_path, "harness/reference.c")
     assert build.problem.outcome is Outcome.ERROR
     assert build.problem.details == (
