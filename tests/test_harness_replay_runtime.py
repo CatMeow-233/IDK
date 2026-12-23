@@ -15,6 +15,7 @@ from leanc.backends.cbmc.native_replay import (
     MAX_RUNS_CUT_SHORT,
     NO_RESULT_CODE,
     NOT_STARTED_CODE,
+    RUNTIME_FLAGS,
     RUNTIME_SOURCE,
     WRAP_FLAGS,
 )
@@ -40,12 +41,18 @@ def record(identifier: int, content: bytes = b"", shape: bytes = b"", kind: Inpu
     return struct.pack(HEADER, identifier, kind, len(content)) + content + shape
 
 
+def compiled_runtime(tmp_path: Path) -> str:
+    runtime = str(tmp_path / "runtime.o")
+    subprocess.run(["clang", *RUNTIME_FLAGS, runtime, str(leanc_runtime_dir() / RUNTIME_SOURCE)], check=True, capture_output=True)
+    return runtime
+
+
 def run_program(
     tmp_path: Path, body: str, *paths: bytes, run_s: float = 5.0, constants: tuple[int, ...] = (), cut: int | None = None
 ) -> tuple[int, RunEndings, str]:
     source, program = tmp_path / "main.c", tmp_path / "program"
     source.write_text(DECLARATIONS + body + "\n    return 0;\n}\n", encoding="utf-8")
-    argv = ["clang", *HARNESS_PLAN.compile_flags, str(leanc_runtime_dir() / RUNTIME_SOURCE), str(source), *WRAP_FLAGS, "-o", str(program)]
+    argv = ["clang", *HARNESS_PLAN.compile_flags, str(source), compiled_runtime(tmp_path), *WRAP_FLAGS, "-o", str(program)]
     subprocess.run(argv, check=True, capture_output=True)
     request = replay_request(
         [ReplayInputs(path, exact=True) for path in paths],
@@ -165,6 +172,15 @@ def test_every_input_runs_in_its_own_process(tmp_path, needs_clang):
     counted = Counter(endings.codes)
     assert (code, report) == (FINISHED, "") and counted.keys() == {FINISHED, NO_RESULT_CODE}
     assert counted[NO_RESULT_CODE] > MAX_RUNS_CUT_SHORT and NOT_STARTED_CODE not in counted
+
+
+def test_the_runtime_calls_nothing_that_the_program_can_define(tmp_path, needs_clang):
+    listed = subprocess.run(["nm", "-u", "-P", compiled_runtime(tmp_path)], check=True, capture_output=True, text=True).stdout
+    names = {line.split()[0] for line in listed.splitlines()}
+    assert names == {
+        "__real_main", "__real_malloc", "__real_calloc", "__real_realloc",
+        "__sanitizer_set_report_fd", "__sanitizer_set_death_callback",
+    }
 
 
 @pytest.mark.parametrize("cut", [0, 20, -1])

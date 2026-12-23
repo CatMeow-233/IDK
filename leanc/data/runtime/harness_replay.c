@@ -5,9 +5,8 @@
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <string.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -27,7 +26,7 @@ enum input_kind { INPUT_BYTES = 0, INPUT_UNKNOWN = 1, INPUT_NULL_POINTER = 2 };
 enum leaf_kind { LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
 enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, MAX_RUNS_CUT_SHORT = 3 };
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 4096, MAX_CHANGED_BYTES = 1 << 16 };
-enum { POLL_NS = 20 * 1000 * 1000, MS_PER_S = 1000, NS_PER_MS = 1000 * 1000 };
+enum { POLL_NS = 20 * 1000 * 1000, MS_PER_S = 1000, NS_PER_MS = 1000 * 1000, PAGES_PER_MB = 256, DIGITS = 24 };
 
 enum way { SMALL, NEGATIVE, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO, CONSTANT, NEAR_A_CONSTANT, COPY, RANDOM };
 
@@ -35,7 +34,7 @@ static const unsigned char WAYS[] = {
     SMALL, SMALL, SMALL, NEGATIVE, NEAR_THE_OLD, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO,
     CONSTANT, CONSTANT, CONSTANT, CONSTANT, NEAR_A_CONSTANT, COPY, RANDOM, RANDOM
 };
-static const char FAILED_CHECK_MARKER[] = "LEANC-REPLAY-FAILED";
+static const uint64_t END_OF_A_RUN = (uint64_t)1 << (SIGCHLD - 1);
 
 struct request {
     uint64_t seed;
@@ -81,7 +80,6 @@ static struct shared_with_the_run *shared;
 static int report_fd;
 static int nowhere;
 static int runs_cut_short;
-static sigset_t end_of_a_run;
 
 static const struct path *current;
 static const unsigned char *position;
@@ -95,10 +93,72 @@ static uint32_t asked[MAX_IDS];
 static uint64_t seen[MAX_SEEN];
 static uint64_t seen_count;
 
+static long kernel(long number, long first, long second, long third, long fourth)
+{
+    register long in_r10 __asm__("r10") = fourth;
+    register long no_file __asm__("r8") = -1;
+    register long no_offset __asm__("r9") = 0;
+    long result;
+    __asm__ volatile("syscall"
+                     : "=a"(result)
+                     : "a"(number), "D"(first), "S"(second), "d"(third), "r"(in_r10), "r"(no_file), "r"(no_offset)
+                     : "rcx", "r11", "memory");
+    return result;
+}
+
+static _Noreturn void end_process(int code)
+{
+    for (;;) {
+        kernel(SYS_exit_group, code, 0, 0, 0);
+    }
+}
+
+static void copy_bytes(void *target, const void *source, size_t size)
+{
+    for (size_t at = 0; at < size; at++) {
+        ((unsigned char *)target)[at] = ((const unsigned char *)source)[at];
+    }
+}
+
+static void fill_bytes(void *target, unsigned char value, size_t size)
+{
+    for (size_t at = 0; at < size; at++) {
+        ((unsigned char *)target)[at] = value;
+    }
+}
+
+static char *append(char *end, const char *text)
+{
+    while ((*end = *text++) != 0) {
+        end++;
+    }
+    return end;
+}
+
+static const char *decimal(unsigned long number, char digits[DIGITS])
+{
+    char *at = digits + DIGITS - 1;
+    *at = 0;
+    do {
+        *--at = (char)('0' + number % 10);
+        number /= 10;
+    } while (number != 0);
+    return at;
+}
+
+static void put(int file, const char *text)
+{
+    size_t length = 0;
+    while (text[length] != 0) {
+        length++;
+    }
+    kernel(SYS_write, file, (long)text, (long)length, 0);
+}
+
 static _Noreturn void end_run(int code)
 {
     shared->ended_with = code;
-    _exit(code);
+    end_process(code);
 }
 
 void __asan_on_error(void)
@@ -118,8 +178,11 @@ static void end_at_a_sanitizer_death(void)
 
 static _Noreturn void end_at_a_failed_check(const char *file, const char *line, const char *text)
 {
+    const char *const PARTS[] = {"LEANC-REPLAY-FAILED ", file, ":", line, ":", text, "\n"};
     shared->contradicted = 1;
-    dprintf(report_fd, "%s %s:%s:%s\n", FAILED_CHECK_MARKER, file, line, text);
+    for (size_t part = 0; part < sizeof PARTS / sizeof *PARTS; part++) {
+        put(report_fd, PARTS[part]);
+    }
     end_run(REPLAY_CONTRADICTION);
 }
 
@@ -133,7 +196,7 @@ static uint64_t next_random(void)
 
 static const unsigned char *read_input(const unsigned char *at, struct input *found)
 {
-    memcpy(&found->header, at, sizeof found->header);
+    copy_bytes(&found->header, at, sizeof found->header);
     found->bytes = at + sizeof found->header;
     found->shape = found->bytes + found->header.size;
     return found->shape + found->header.size;
@@ -186,7 +249,7 @@ static struct input next_input(uint32_t id)
 static uint64_t spelled_constant(uint64_t which)
 {
     uint64_t constant;
-    memcpy(&constant, constants + which % request.constants * sizeof constant, sizeof constant);
+    copy_bytes(&constant, constants + which % request.constants * sizeof constant, sizeof constant);
     return constant;
 }
 
@@ -224,7 +287,7 @@ static uint64_t chosen_float(uint64_t old, size_t width)
     double number = (double)(int64_t)bits / (double)(1 << next_random() % 4);
     float narrow = (float)number;
     if (choice < 4) {
-        memcpy(&bits, width == sizeof narrow ? (void *)&narrow : (void *)&number, width);
+        copy_bytes(&bits, width == sizeof narrow ? (void *)&narrow : (void *)&number, width);
     } else if (choice < 5) {
         bits = (bits & (uint64_t)1 << (8 * width - 1)) | (width == sizeof narrow ? 0x7F800000u : 0x7FF0000000000000u);
     }
@@ -235,14 +298,14 @@ static void change_leaf(unsigned char *target, size_t width, unsigned char kind)
 {
     uint64_t value = 0;
     size_t low = width < sizeof value ? width : sizeof value;
-    memcpy(&value, target, low);
+    copy_bytes(&value, target, low);
     if (kind == LEAF_FLOAT) {
         value = chosen_float(value, low);
     } else {
         value = chosen_integer(value, low) & (kind == LEAF_BOOL ? 1 : UINT64_MAX);
     }
-    memcpy(target, &value, low);
-    memset(target + low, value >> 63 ? 0xFF : 0, width - low);
+    copy_bytes(target, &value, low);
+    fill_bytes(target + low, value >> 63 ? 0xFF : 0, width - low);
 }
 
 static void take_changed_bytes(const struct input *input, unsigned char *target, size_t size)
@@ -251,7 +314,7 @@ static void take_changed_bytes(const struct input *input, unsigned char *target,
     size_t end = size < MAX_CHANGED_BYTES ? size : MAX_CHANGED_BYTES;
     size_t width;
     if (period == 0) {
-        memset(target, 0, end);
+        fill_bytes(target, 0, end);
         return;
     }
     for (size_t at = 0; at < end; at++) {
@@ -268,7 +331,7 @@ static void take_changed_bytes(const struct input *input, unsigned char *target,
         if (leaf_number++ == changed_leaf || (change_one_in != 0 && next_random() % change_one_in == 0)) {
             change_leaf(target + at, width, kind);
         }
-        memcpy(&value, target + at, width < sizeof value ? width : sizeof value);
+        copy_bytes(&value, target + at, width < sizeof value ? width : sizeof value);
         seen[seen_count++ % MAX_SEEN] = value;
     }
 }
@@ -279,8 +342,8 @@ static void log_input(uint32_t id, const void *bytes, uint64_t size)
     if (size + sizeof header > MAX_LOG_BYTES - shared->logged) {
         return;
     }
-    memcpy(shared->log + shared->logged, &header, sizeof header);
-    memcpy(shared->log + shared->logged + sizeof header, bytes, size);
+    copy_bytes(shared->log + shared->logged, &header, sizeof header);
+    copy_bytes(shared->log + shared->logged + sizeof header, bytes, size);
     shared->logged += sizeof header + size;
 }
 
@@ -289,11 +352,11 @@ static void take_bytes(struct input input, void *target, size_t size)
     if (is_copy) {
         take_changed_bytes(&input, target, size);
     } else if (input.header.kind != INPUT_BYTES) {
-        memset(target, 0, size);
+        fill_bytes(target, 0, size);
     } else if (input.header.size != size) {
         end_run(REPLAY_OTHER_INPUT);
     } else {
-        memcpy(target, input.bytes, size);
+        copy_bytes(target, input.bytes, size);
     }
     log_input(input.header.id, target, size);
 }
@@ -359,42 +422,47 @@ void __CPROVER_assert(_Bool holds, const char *text)
 
 void __assert_fail(const char *text, const char *file, unsigned line, const char *function)
 {
-    char number[16];
+    char digits[DIGITS];
     (void)function;
-    snprintf(number, sizeof number, "%u", line);
-    end_at_a_failed_check(file, number, text);
+    end_at_a_failed_check(file, decimal(line, digits), text);
 }
 
 static uint64_t now_ms(void)
 {
     struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    kernel(SYS_clock_gettime, CLOCK_MONOTONIC, (long)&now, 0, 0);
     return (uint64_t)now.tv_sec * MS_PER_S + (uint64_t)now.tv_nsec / NS_PER_MS;
 }
 
-static int over_the_memory_limit(pid_t run)
+static int over_the_memory_limit(long run)
 {
-    char text[128];
-    ssize_t length;
-    unsigned long resident = 0;
-    int statm;
-    snprintf(text, sizeof text, "/proc/%ld/statm", (long)run);
-    statm = open(text, O_RDONLY | O_CLOEXEC);
+    char digits[DIGITS];
+    char text[128] = "";
+    unsigned long resident_pages = 0;
+    const char *at = text;
+    long statm;
+    append(append(append(text, "/proc/"), decimal((unsigned long)run, digits)), "/statm");
+    statm = kernel(SYS_open, (long)text, O_RDONLY | O_CLOEXEC, 0, 0);
     if (statm < 0) {
         return 0;
     }
-    length = read(statm, text, sizeof text - 1);
-    close(statm);
-    text[length < 0 ? 0 : length] = 0;
-    return sscanf(text, "%*lu %lu", &resident) == 1 && resident * (unsigned long)sysconf(_SC_PAGESIZE) >> 20 > request.memory_mb;
+    fill_bytes(text, 0, sizeof text);
+    kernel(SYS_read, statm, (long)text, sizeof text - 1, 0);
+    kernel(SYS_close, statm, 0, 0, 0);
+    while (*at != 0 && *at++ != ' ') {
+    }
+    for (; *at >= '0' && *at <= '9'; at++) {
+        resident_pages = resident_pages * 10 + (unsigned long)(*at - '0');
+    }
+    return resident_pages / PAGES_PER_MB > request.memory_mb;
 }
 
 static _Noreturn void run_the_program(const struct path *path)
 {
-    if (dup2(nowhere, STDOUT_FILENO) < 0 || dup2(nowhere, STDERR_FILENO) < 0) {
+    if (kernel(SYS_dup2, nowhere, STDOUT_FILENO, 0, 0) < 0 || kernel(SYS_dup2, nowhere, STDERR_FILENO, 0, 0) < 0) {
         end_run(REPLAY_NO_RESULT);
     }
-    sigprocmask(SIG_UNBLOCK, &end_of_a_run, NULL);
+    kernel(SYS_rt_sigprocmask, SIG_UNBLOCK, (long)&END_OF_A_RUN, 0, sizeof END_OF_A_RUN);
     __sanitizer_set_report_fd((void *)(intptr_t)report_fd);
     __sanitizer_set_death_callback(end_at_a_sanitizer_death);
     current = path;
@@ -410,22 +478,21 @@ static int replayed(const struct path *path, uint64_t end)
     uint64_t until = started + request.run_ms < end ? started + request.run_ms : end;
     int status = SIGKILL;
     int cut_short = 0;
-    pid_t run;
+    long run;
     if (started >= end) {
         return REPLAY_NOT_STARTED;
     }
     shared->ended_with = REPLAY_NO_RESULT;
     shared->logged = 0;
-    if (ftruncate(report_fd, 0) != 0 || lseek(report_fd, 0, SEEK_SET) != 0) {
-        return REPLAY_NO_RESULT;
-    }
-    run = _Fork();
+    kernel(SYS_lseek, report_fd, 0, SEEK_SET, 0);
+    run = kernel(SYS_fork, 0, 0, 0, 0);
     if (run == 0) {
         run_the_program(path);
     }
-    while (run > 0 && waitpid(run, &status, WNOHANG) == 0) {
-        if (sigtimedwait(&end_of_a_run, NULL, &poll) < 0 && (now_ms() >= until || over_the_memory_limit(run))) {
-            kill(run, SIGKILL);
+    while (run > 0 && kernel(SYS_wait4, run, (long)&status, WNOHANG, 0) == 0) {
+        int waited_in_vain = kernel(SYS_rt_sigtimedwait, (long)&END_OF_A_RUN, 0, (long)&poll, sizeof END_OF_A_RUN) < 0;
+        if (waited_in_vain && (now_ms() >= until || over_the_memory_limit(run))) {
+            kernel(SYS_kill, run, SIGKILL, 0, 0);
             cut_short = 1;
         }
     }
@@ -438,29 +505,40 @@ static int replayed(const struct path *path, uint64_t end)
 
 static void show_the_contradiction(void)
 {
-    char report[1 << 16];
-    ssize_t length = pread(report_fd, report, sizeof report, 0);
+    static const char HEX[] = "0123456789abcdef";
+    static char report[1 << 16];
+    static char values[2 * MAX_SHOWN_BYTES + 1];
     size_t shown = shared->logged < MAX_SHOWN_BYTES ? shared->logged : MAX_SHOWN_BYTES;
-    printf("\n");
+    long length = kernel(SYS_lseek, report_fd, 0, SEEK_CUR, 0);
     for (size_t at = 0; at < shown; at++) {
-        printf("%02x", shared->log[at]);
+        values[2 * at] = HEX[shared->log[at] >> 4];
+        values[2 * at + 1] = HEX[shared->log[at] & 15];
     }
-    fflush(stdout);
-    if (length > 0) {
-        (void)!write(STDERR_FILENO, report, (size_t)length);
-    }
+    put(STDOUT_FILENO, "\n");
+    put(STDOUT_FILENO, values);
+    kernel(SYS_lseek, report_fd, 0, SEEK_SET, 0);
+    kernel(SYS_read, report_fd, (long)report, length < (long)sizeof report ? length : (long)sizeof report - 1, 0);
+    put(STDERR_FILENO, report);
+}
+
+static int show_the_ending(int code)
+{
+    char digits[DIGITS];
+    put(STDOUT_FILENO, decimal((unsigned long)code, digits));
+    put(STDOUT_FILENO, " ");
+    return code;
 }
 
 static int read_request(void)
 {
     size_t length = 0;
-    ssize_t count;
+    long count;
     const unsigned char *at = request_bytes + sizeof request;
     const unsigned char *data;
-    while (length < sizeof request_bytes && (count = read(STDIN_FILENO, request_bytes + length, sizeof request_bytes - length)) > 0) {
+    while ((count = kernel(SYS_read, STDIN_FILENO, (long)(request_bytes + length), (long)(sizeof request_bytes - length), 0)) > 0) {
         length += (size_t)count;
     }
-    memcpy(&request, request_bytes, sizeof request);
+    copy_bytes(&request, request_bytes, sizeof request);
     if (length == sizeof request_bytes || request.paths > MAX_PATHS) {
         return 0;
     }
@@ -469,7 +547,7 @@ static int read_request(void)
     for (uint32_t number = 0; number < request.paths; number++) {
         struct input input;
         uint64_t size;
-        memcpy(&size, at + number * sizeof size, sizeof size);
+        copy_bytes(&size, at + number * sizeof size, sizeof size);
         paths[number] = (struct path){data, data + size, 0};
         for (const unsigned char *next = data; next < data + size;) {
             next = read_input(next, &input);
@@ -500,12 +578,12 @@ static void choose_changes(uint32_t copy, uint32_t round, const struct path *pat
 
 static int prepared(void)
 {
-    nowhere = open("/dev/null", O_WRONLY | O_CLOEXEC);
-    report_fd = memfd_create("report", MFD_CLOEXEC);
-    shared = mmap(NULL, sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    sigemptyset(&end_of_a_run);
-    sigaddset(&end_of_a_run, SIGCHLD);
-    return nowhere >= 0 && report_fd >= 0 && shared != MAP_FAILED && sigprocmask(SIG_BLOCK, &end_of_a_run, NULL) == 0 && read_request();
+    long page = kernel(SYS_mmap, 0, sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS);
+    nowhere = (int)kernel(SYS_open, (long)"/dev/null", O_WRONLY | O_CLOEXEC, 0, 0);
+    report_fd = (int)kernel(SYS_memfd_create, (long)"report", MFD_CLOEXEC, 0, 0);
+    shared = (struct shared_with_the_run *)page;
+    kernel(SYS_rt_sigprocmask, SIG_BLOCK, (long)&END_OF_A_RUN, 0, sizeof END_OF_A_RUN);
+    return nowhere >= 0 && report_fd >= 0 && page > 0 && read_request();
 }
 
 int __wrap_main(void)
@@ -515,12 +593,11 @@ int __wrap_main(void)
     int code = REPLAY_FINISHED;
     uint64_t end;
     if (!prepared()) {
-        _exit(REPLAY_NO_RESULT);
+        end_process(REPLAY_NO_RESULT);
     }
     end = now_ms() + request.total_ms;
     for (uint32_t number = 0; number < request.paths && code != REPLAY_CONTRADICTION; number++) {
-        code = replayed(&paths[number], end);
-        printf("%d ", code);
+        code = show_the_ending(replayed(&paths[number], end));
         if (can_be_changed(&paths[number], code)) {
             bases[base_count++] = &paths[number];
         }
@@ -528,12 +605,10 @@ int __wrap_main(void)
     for (uint32_t copy = 0; base_count != 0 && copy < request.copies && code != REPLAY_CONTRADICTION; copy++) {
         const struct path *base = bases[copy % base_count];
         choose_changes(copy, copy / base_count, base);
-        code = runs_cut_short < MAX_RUNS_CUT_SHORT ? replayed(base, end) : REPLAY_NOT_STARTED;
-        printf("%d ", code);
+        code = show_the_ending(runs_cut_short < MAX_RUNS_CUT_SHORT ? replayed(base, end) : REPLAY_NOT_STARTED);
     }
     if (code == REPLAY_CONTRADICTION) {
         show_the_contradiction();
     }
-    fflush(stdout);
-    _exit(code == REPLAY_CONTRADICTION ? REPLAY_CONTRADICTION : REPLAY_FINISHED);
+    end_process(code == REPLAY_CONTRADICTION ? REPLAY_CONTRADICTION : REPLAY_FINISHED);
 }

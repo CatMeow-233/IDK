@@ -77,7 +77,7 @@ TREE_FLAGS = (*QUIET_FLAGS, "-fsyntax-only", "-Xclang", "-ast-dump=json")
 HARNESS_FLAGS = (
     *QUIET_FLAGS, "-gline-tables-only", "-O0", *BUILD_FIDELITY_FLAGS, *HARNESS_PLAN.compile_flags, SAME_UNINITIALISED_BYTES, "-c", "-o",
 )
-RUNTIME_FLAGS = ("-std=c17", "-O1", "-c", "-o")
+RUNTIME_FLAGS = ("-std=c17", "-O1", "-fno-builtin", "-c", "-o")
 WRAP_FLAGS = tuple(f"-Wl,--wrap={name}" for name in ("main", "malloc", "calloc", "realloc"))
 FAILED_CHECK_RE = re.compile(r"LEANC-REPLAY-FAILED (?P<file>[^:]*):(?P<line>[0-9]*):(?P<text>.*)")
 

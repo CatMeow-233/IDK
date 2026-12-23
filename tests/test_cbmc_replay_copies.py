@@ -145,6 +145,25 @@ def test_copies_keep_the_types_of_their_values_and_may_read_more_of_them(tmp_pat
     assert sum(copies(result)["not_completed"].values()) < native_replay.CHANGED_COPIES
 
 
+MOCKED_SYSTEM = """#include <time.h>
+#include <unistd.h>
+int clock_gettime(clockid_t which, struct timespec *now) { (void)which; now->tv_sec = nondet_long(); now->tv_nsec = 0; return 0; }
+int close(int file) { (void)file; return nondet_int(); }
+off_t lseek(int file, off_t offset, int from) { (void)file; (void)offset; (void)from; return nondet_long(); }
+ssize_t read(int file, void *target, size_t size) { (void)file; (void)target; (void)size; return nondet_long(); }
+ssize_t write(int file, const void *source, size_t size) { (void)file; (void)source; (void)size; return nondet_long(); }
+"""
+
+
+@pytest.mark.parametrize(("source", "outcome"), [(SOURCE, Outcome.PASS), (WRONG_FOR_ONE_VALUE, Outcome.INCONCLUSIVE)])
+def test_system_functions_that_the_harness_defines_do_not_reach_the_replay(source, outcome, tmp_path, needs_toolchain):
+    ctx = replay_project(tmp_path, MOCKED_SYSTEM + WIDE, source, BIASED_HEADER, flags=("-D_POSIX_C_SOURCE=200809L",))
+    result = run_cbmc(ctx)
+    assert result.outcome is outcome, result.summary
+    assert outcome is Outcome.PASS or f"nondet_int()={SPECIAL}" in result.summary
+    assert FINISHED in run_endings(endings_printed(ctx)).codes
+
+
 OFFSET_BY_HAND = "(int)(unsigned long)&((struct pair *)0)->second"
 PAIR = "struct pair { int first; int second; };\n"
 
