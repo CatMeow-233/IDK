@@ -178,9 +178,10 @@ def test_a_report_with_nothing_assumed_is_an_empty_list():
 
 @pytest.mark.parametrize("report", UNREADABLE_REPORTS.values(), ids=UNREADABLE_REPORTS)
 def test_an_unreadable_report_is_named_and_never_changes_the_verdict(fake_framac, report):
-    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, property_report=report))
+    res = run_wp(fake_framac(PASSING, UNDEFINED_PREDICATE_WARNING + PASS_CONSOLE, property_report=report))
     assert res.outcome is Outcome.PASS, res.summary
     (statement,) = _assumed_statements(res)
+    assert len(_warning_statements(res)) == 1
     assert "could not be listed" in statement and "read the protected headers" in statement
 
 
@@ -236,6 +237,7 @@ def test_a_warning_without_a_place_is_named_and_the_list_is_not_called_empty(fak
     res = run_wp(fake_framac(PASSING, skipped + UNDEFINED_PREDICATE_WARNING + PASS_CONSOLE))
     assert res.outcome is Outcome.PASS and not _assumed_statements(res)
     assert _warning_statements(res) == [f"{FRAMA_C_WARNING}: [wp] No definition for 'sorted' interpreted as reads nothing"]
+    assert any(UNDEFINED_LOGIC_READS_NOTHING in text for text in res.details["assumptions"])
 
 
 def test_a_proof_of_a_wrong_function_names_the_union_and_the_assembly_it_rests_on(tmp_path, needs_framac):
