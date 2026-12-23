@@ -238,10 +238,8 @@ class FramaCRun:
     def _goal_totals_agree(self) -> bool:
         console = self.console
         discharged = console.goals_discharged_without_prover()
-        unreachable = len(console.unreachable_places)
-        if len(self.tally.entries) + discharged + unreachable != console.total:
-            return False
-        return unreachable == 0 or self.tally.passed + discharged == console.proved
+        total = len(self.tally.entries) + discharged + len(console.unreachable_places)
+        return (self.tally.passed + discharged, total) == (console.proved, console.total)
 
     def _smoke_counts_agree(self) -> bool:
         if self.console.smoke is None:
