@@ -51,7 +51,13 @@ from leanc.backends.inductive.preprocess import (
     inductive_models_path,
     preprocess_unit,
 )
-from leanc.backends.inductive.problems import BuildProblem, contract_rejected, inconclusive, tool_error
+from leanc.backends.inductive.problems import (
+    BuildProblem,
+    assigned_conditions_problem,
+    contract_rejected,
+    inconclusive,
+    tool_error,
+)
 from leanc.backends.inductive.program import (
     TRUSTED_HARNESS_STEM,
     TRUSTED_MODELS_STEM,
@@ -71,10 +77,12 @@ from leanc.backends.inductive.symbols import claimed_problems, return_kinds
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.reasons import Reason
 from leanc.lang.c_lexer import CSource
+from leanc.rules.assigned_conditions import assigned_condition_sites
 from leanc.rules.harness_assumptions import assumption_texts
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.preprocessor import defined_macro_names
+from leanc.rules.unit_view import UnitView
 from leanc.specs.model import InductiveConfig
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import cprover_pin
@@ -248,6 +256,10 @@ class _Builder:
             problem = self.lay_out_harness(mode, unit.text)
             if problem is not None:
                 return problem
+        checked = self.harness[BuildMode.VERIFY].text
+        assigned = assigned_conditions_problem(self.ctx.spec, assigned_condition_sites(checked, UnitView(checked)))
+        if assigned is not None:
+            return assigned
         self.result.claimed_calls = self.layouts[BuildMode.VERIFY].calls
         self.result.reach_sites = reach_sites(self.harness[BuildMode.VACUITY].text)
         self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY].assumes)

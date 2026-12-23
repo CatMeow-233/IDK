@@ -100,6 +100,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   不同的常數（例如 `sizeof(va_list)` 為 24 與 8；`constant-agreement` 診斷）、clang 算不出常數（harness 中變長陣列的大小、或那裡下標為變數的 `offsetof`）或運算元範圍無法判讀時為
   `TOOL_ERROR`，工具逾時為 `TIMEOUT`；結果記在 `details["constants"]`，問題記在 `details["constant_problem"]`。
   佈局、列舉、`compile.flags` 選項與大小常數中有數項同時使關卡不能通過時，摘要逐一列出，結果取第一項的（依此處的順序）。
+* **harness 的條件會指定**：`assert(rc = E)`、`LEANC_ASSUME(n = 8)` 改寫物件而不是比較它。harness 或不可編輯的標頭檔中的這種條件是 `harness-condition-assigns`
+  診斷（`details.assigned_conditions`、原因代碼 `harness_condition_assigns`），關卡不會 PASS；找到的反例照常回報。inductive harness 中是 `ERROR`。
 * **harness 未到達的可編輯程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出「至少」哪些可編輯函式從未進入、
   哪些行從未到達（沒有任何地方引用的 static 函式不會列出）。這只是揭露，不改變狀態；執行失敗、逾時（時限為 verify 執行所用時間，至少 10 秒）時寫明 not determined。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
@@ -171,7 +173,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 在成功狀態下為空。否則由未通過的必要關卡導出（`SPEC_UNAPPROVED` 時只看 spec 階段；沒有未通過的必要關卡時看 `cbmc` 階段），每項為
 `{code, stage, location, detail}`。有具體代碼的 INCONCLUSIVE 關卡只列具體代碼；其他結果先列通用代碼：FAIL → `gate_failed`、
 SKIPPED → `gate_skipped`、TIMEOUT → `gate_timeout`、ERROR → `tool_error`、沒有具體代碼的 INCONCLUSIVE → `gate_inconclusive`。
-具體代碼：`unwind_insufficient`、`vacuous_harness`、`vacuity_unchecked`、`unmodelled_callee`、`undeclared_function`、
+具體代碼：`unwind_insufficient`、`vacuous_harness`、`vacuity_unchecked`、`unmodelled_callee`、`undeclared_function`、`harness_condition_assigns`（`inductive` 關卡為 `ERROR` 時也列出）、
 `project_text_differs`（clang 與 CBMC 讀到的專案文字不同）、`property_unproved`、`frama_c_model_only_proof`（WP 在 Frama-C 模型下全部證明，但有未套用的 `compile.flags` 項目），以及只由
 `inductive` 關卡產生的 `inductive_step_failed`、`suspected_non_termination`、`contract_rejected`、`loop_without_contract`；
 `no_formal_gate` 表示 `UNKNOWN` 的規格既沒有 `cbmc` 關卡也沒有必要的 `wp` 關卡。`inductive` 關卡自己在 `details.reason_codes`

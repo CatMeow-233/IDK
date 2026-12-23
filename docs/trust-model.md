@@ -258,5 +258,7 @@ YAML 中的自然語言前置/後置條件本身**不會**被 CBMC 證明。轉�
   可編輯的契約檔（只是提案，由 CBMC 證明）。
 
 因此審查 harness 是批准流程中最重要的一步：它就是形式化規格。
+審查者容易漏看的一字之差（`assert(rc = E)`、`LEANC_ASSUME(n = 8)`）由工具拒絕：有界關卡是 `UNKNOWN`，`inductive` 關卡是 `ERROR`（`harness_condition_assigns`；
+未偵測的寫法見 [spec-format.md](spec-format.md)）。
 檢查類別不包含的未定義行為：指標對齊（未對齊的存取只有 UBSan 在測試執行到的輸入上回報）、讀取未初始化的記憶體（CBMC 視為任意值，sanitizer 不偵測）、
 strict aliasing、`restrict`，以及同一物件內的溢出。

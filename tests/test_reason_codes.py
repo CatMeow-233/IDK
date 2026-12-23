@@ -31,7 +31,7 @@ D15_CODES = (
     "tool_error",
     "no_formal_gate",
 )
-CODES_ADDED_TO_D15 = ("undeclared_function", "gate_failed", "project_text_differs")
+CODES_ADDED_TO_D15 = ("undeclared_function", "gate_failed", "project_text_differs", "harness_condition_assigns")
 CBMC = "cbmc"
 WP = "wp"
 INDUCTIVE = "inductive"

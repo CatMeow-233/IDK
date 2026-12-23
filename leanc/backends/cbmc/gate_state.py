@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,12 +32,20 @@ from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, outcome_to_status
+from leanc.rules.assigned_conditions import (
+    ASSIGNED_CONDITION_RULE_ID,
+    AssignedCondition,
+    assigned_condition_sites,
+    assigned_conditions_text,
+    refused_conditions,
+)
 from leanc.rules.harness_assumptions import assume_sites, assumption_texts
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import unmeasured_bounded_release
 
 MAX_RECORDED_WARNINGS = 50
+ASSIGNED_CONDITION_WARNING = "assignment where Boolean argument is expected"
 UNMEASURED_RELEASE_RULE_ID = "unmeasured-cbmc-release"
 
 
@@ -77,6 +86,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "harness_assumptions": None,
         "static_state": [],
         "unreached_code": None,
+        "assigned_conditions": [],
         "cbmc_warnings": [],
         "notes": [],
         "assumptions": [],
@@ -100,6 +110,7 @@ class CbmcGate:
     implicit_int: list[ImplicitInt] = field(default_factory=list)
     gap_reasons: list[str] = field(default_factory=list)
     held_problems: list[ToolProblem] = field(default_factory=list)
+    assigned_conditions: list[AssignedCondition] = field(default_factory=list)
 
     @classmethod
     def start(cls, ctx: BackendContext) -> CbmcGate:
@@ -201,12 +212,22 @@ class CbmcGate:
         run = self.execute(mode, limits)
         return run, tool_problem(run, limits or self.limits, self.ctx, expect="result" if mode == "verify" else "goals")
 
-    def record_harness_assumptions(self, harness_text: str) -> None:
-        assumes, unclassified = assume_sites(UnitView(harness_text))
+    def read_harness(self, harness_text: str) -> None:
+        view = UnitView(harness_text)
+        self.assigned_conditions += assigned_condition_sites(harness_text, view)
+        assumes, unclassified = assume_sites(view)
         self.details["harness_assumptions"] = {
             "assumptions": list(assumption_texts(harness_text, assumes)),
             "unclassified": unclassified,
         }
+
+    def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
+        found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)
+        if not found:
+            return
+        self.gap_reasons.append(assigned_conditions_text(found))
+        self.diagnostics.extend(_assigned_condition_diagnostic(item) for item in found)
+        self.details["assigned_conditions"] = [item.detail() for item in found]
 
     def record_no_body_properties(self, results: list[dict]) -> set[str]:
         callers: set[str] = set()
@@ -231,10 +252,22 @@ class CbmcGate:
             if function is not None and function not in self.bodiless_functions:
                 self.bodiless_functions.append(function)
                 self.diagnostics.append(_no_body_diagnostic(function, warning))
+            if text == ASSIGNED_CONDITION_WARNING:
+                self.assigned_conditions.append(AssignedCondition(location_from_cbmc(warning.get("sourceLocation")), text))
             undeclared = undeclared_function(text)
             if undeclared is not None and undeclared not in self.undeclared_functions:
                 self.undeclared_functions.append(undeclared)
                 self.diagnostics.append(_undeclared_diagnostic(undeclared, warning))
+
+
+def _assigned_condition_diagnostic(condition: AssignedCondition) -> Diagnostic:
+    return Diagnostic(
+        tool=TOOL,
+        rule_id=ASSIGNED_CONDITION_RULE_ID,
+        severity="warning",
+        message=assigned_conditions_text([condition]),
+        location=condition.location,
+    )
 
 
 def _unmeasured_release_diagnostic(text: str) -> Diagnostic:

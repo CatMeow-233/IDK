@@ -176,7 +176,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if isinstance(inputs, ToolProblem):
         return gate.stopped(inputs)
     gate.use_inputs(inputs)
-    gate.record_harness_assumptions(Path(inputs.as_preprocessed[-1]).read_text(encoding="utf-8"))
+    gate.read_harness(Path(inputs.as_preprocessed[-1]).read_text(encoding="utf-8"))
     words = check_front_end_words(ctx, inputs)
     gate.details["front_end_words"] = words.listed()
     gate.gap_reasons.extend(words.gap_reasons())
@@ -211,6 +211,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.gap_reasons.extend(implicit.gap_reasons())
     gate.diagnostics.extend(implicit.diagnostics())
     gate.record_warnings(verify_run)
+    gate.refuse_assigned_conditions(implicit.assigned_conditions)
     results = verify_run.output.results or []
     no_body_callers = gate.record_no_body_properties(results)
     rejected = _reject_neutralised_harness_assertions(gate, results, harness_text)
