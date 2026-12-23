@@ -5,9 +5,8 @@ from pathlib import Path
 import pytest
 from sanitizer_support import DRIVER, GOOD_SRC, make_project, make_spec
 
-from leanc.backends.sanitizer import run_sanitizer_tests
-from leanc.backends.sanitizer.driver_object import DriverObject
-from leanc.foundation.runner import Limits
+from leanc.backends.sanitizer import run_sanitizer_tests, sanitizer_plan
+from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
@@ -21,7 +20,7 @@ PINNED_CLOCK_RUNS = 2
 ASSEMBLED = '__asm__(".section .rodata\\nwant: .incbin \\"{path}\\"\\n.previous");\nint main('
 NEXT_RUN = 'echo run >> "$0.runs"\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && object=$2; shift; done\n'
 FIRST_RUN_ONLY = '[ "$(wc -l < "$0.runs")" = 1 ] || {then}\necho code > "$object"; echo include/f.h > "$1"\n'
-STEP_TIMEOUT_S = 2.0
+BUDGET_S = 2.0
 PRESENCE = '#if __has_include("oracle.c")\n#define WANT 42\n#else\n#define WANT r\n#endif\nint main('
 
 
@@ -112,7 +111,7 @@ def test_the_driver_compile_and_the_program_build_share_one_time_limit(needs_cla
     [
         pytest.param('echo code > "$object"\n', Outcome.ERROR, "left no list of the files", id="no-header-list"),
         pytest.param(FIRST_RUN_ONLY.format(then="exit 1"), Outcome.ERROR, ABSENT, id="only-the-first-compile-works"),
-        pytest.param(FIRST_RUN_ONLY.format(then="exec sleep 60"), Outcome.TIMEOUT, "timed out after 2s", id="only-the-first-compile-ends"),
+        pytest.param(FIRST_RUN_ONLY.format(then="exec sleep 60"), Outcome.TIMEOUT, "did not finish within the time left", id="only-the-first-compile-ends"),
     ],
 )
 def test_a_comparison_that_cannot_be_made_never_passes(tmp_path, compiler, outcome, reason):
@@ -122,10 +121,12 @@ def test_a_comparison_that_cannot_be_made_never_passes(tmp_path, compiler, outco
     script = tmp_path / "compiler"
     script.write_text(f"#!/bin/sh\n{NEXT_RUN}{compiler}")
     script.chmod(0o755)
-    driver, limits = DriverObject(ctx, str(script), "tests/driver.c", tmp_path / "out", "sanitizer", []), Limits(timeout_s=STEP_TIMEOUT_S)
-    built = driver.build(limits)
-    assert built.ok and driver.limits_left(limits).timeout_s == STEP_TIMEOUT_S - built.duration_s
-    found = driver.dependence(limits)
+    program = DriverProgram(ctx, sanitizer_plan(["address"]), "tests/driver.c", ctx.build_dir / "bin", "test", [], BUDGET_S, {})
+    program.driver.compiler = str(script)
+    assert program.driver.build(program.run).ok
+    linked = program.driver.path.read_bytes()
+    found = program.driver.dependence(program.run)
+    assert program.driver.path.read_bytes() == linked
     assert found is not None and found[0] is outcome and reason in found[1], found
 
 

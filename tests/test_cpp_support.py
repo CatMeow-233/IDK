@@ -116,7 +116,7 @@ def test_cpp20_class_template_passes_every_gate(example_copy, tmp_path, needs_cl
     build, driver = san.details["build"]["argv"], san.details["build"]["driver_argv"]
     assert os.path.basename(build[0]).startswith("clang++") and build[0] == driver[0]
     assert "tests/test_ring_buffer.cpp" in driver and driver[driver.index("-o") + 1] in build
-    assert san.details["counts"]["passed"] == 4
+    assert san.details["counts"]["passed"] == 4 and san.details["driver_bindings"].startswith("not checked")
 
 
 def test_cpp_compile_error_is_located(example_copy, tmp_path, needs_clang):
