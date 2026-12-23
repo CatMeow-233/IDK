@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: r10-errno-allocation
+version: 1
+title: allocate a buffer
+requirement: |
+  Return 0 and a buffer of n bytes, or the error number.
+language: {name: c, standard: c17}
+target:
+  function: w_new
+  signature: "int w_new(char **data, size_t n)"
+  returns: {type: "int", description: "r"}
+contract:
+  postconditions:
+    - {id: POST1, text: "ok"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow, conversion]
+  unwind: 8
+  timeout_s: 300
+  malloc_may_fail: true
+gates: [compile, sanitizer, cbmc]

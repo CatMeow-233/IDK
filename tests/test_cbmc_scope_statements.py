@@ -7,7 +7,7 @@ from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_s
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import EDITABLE_ASSUMPTIONS, INPUT_BOUND_LABEL, harness_assumptions_statement
-from leanc.backends.cbmc.static_state import static_state_statement
+from leanc.backends.cbmc.static_state import ERRNO, static_state_statement
 from leanc.foundation.status import Outcome
 from leanc.specs.model import InputBound
 from leanc.toolchain.context import BackendContext
@@ -124,7 +124,8 @@ def test_an_assumption_behind_another_function_name_is_not_reported_as_an_empty_
 def test_a_function_name_that_only_cbmc_reads_leaves_no_syntax_tree(tmp_path):
     named = 'extern void bounded_by(int) __asm__("\\0137_V\\185RIFIER\\_assum\\x165");\n'
     result = run_cbmc(_project(tmp_path, HARNESS.replace(MAIN, named + MAIN).replace("LEANC_ASSUME", "bounded_by")))
-    assert result.outcome is Outcome.ERROR and "no complete syntax tree" in result.summary
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details["evaluation_order"] is None
+    assert f"clang tree of {HARNESS_FILE} (as written) failed" in result.details["operand_problem"]
     (statement,) = _statements(result, "harness assumptions of")
     assert f"harness assumptions of {HARNESS_FILE}: not listed" in statement
 
@@ -148,6 +149,14 @@ def test_an_object_that_its_definition_calls_extern_is_named_at_its_declaration(
     result = run_cbmc(_project(tmp_path, harness, source, header))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["static_state"] == ["w_counter (include/w.h:4)"]
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_errno_is_named_where_editable_code_uses_it(tmp_path):
+    source = tally_source("#include <errno.h>\n").replace(TOTAL_LINE, "    unsigned total = errno == 0 ? 0 : 5000;\n")
+    result = run_cbmc(_project(tmp_path, source=source))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["static_state"] == [ERRNO] and _statements(result, STATIC_STATE_START) == [static_state_statement([ERRNO])]
 
 
 @pytest.mark.usefixtures("needs_layout_tools")

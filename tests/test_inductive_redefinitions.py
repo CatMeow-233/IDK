@@ -54,9 +54,9 @@ def test_the_vacuity_build_passes_through_the_same_check(tmp_path, monkeypatch):
     checked_modes = []
     real_check = inductive_build.redefinition_problem
 
-    def only_vacuity(steps, mode, trusted, editable, compiles):
+    def only_vacuity(tables, mode, trusted):
         checked_modes.append(mode)
-        return real_check(steps, mode, trusted, editable, compiles) if mode is BuildMode.VACUITY else None
+        return real_check(tables, mode, trusted) if mode is BuildMode.VACUITY else None
 
     monkeypatch.setattr(inductive_build, "redefinition_problem", only_vacuity)
     build = redefining_build(tmp_path, "defines_helper.c", "redefines_helper.c")

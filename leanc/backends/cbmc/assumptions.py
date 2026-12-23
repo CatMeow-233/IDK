@@ -22,6 +22,10 @@ EDITABLE_ASSUMPTIONS = (
     "assumptions in the preprocessed editable sources (they come from protected headers or compile defines, not from the "
     "harness; executions outside them are not covered either)"
 )
+OWN_MODELS_TEXT = (
+    "library functions answered by Lean C's models instead of CBMC's (a comparison returns any value of the right sign "
+    "but INT_MIN, the others every result of the C library and of CBMC's model)"
+)
 INPUT_BOUND_LABEL = "input bound (as documented in the spec; not compared with the harness, whose code decides the inputs)"
 MAX_LISTED_PLACES = 20
 UNREACHED_CODE_LABEL = "code that no execution reaches, starting at main() of"
@@ -94,6 +98,10 @@ def _model_statements(ctx: BackendContext) -> list[str]:
         else "pointer model: CBMC default object bits"
     )
     return [malloc, pointer]
+
+
+def own_models_statements(functions: Sequence[str]) -> list[str]:
+    return [f"{OWN_MODELS_TEXT}: {', '.join(functions)}"] if functions else []
 
 
 def _standard_statement(compile_options: CompileFlagTranslation) -> str:
@@ -179,6 +187,7 @@ def scope_assumptions(
     static_state: list[str] | None = None,
     unmeasured_release: str | None = None,
     unreached_code: dict | None = None,
+    own_models: Sequence[str] = (),
 ) -> list[str]:
     verification = ctx.spec.verification
     statements = [
@@ -200,7 +209,7 @@ def scope_assumptions(
     statements += [f"{INPUT_BOUND_LABEL}: {_bound_text(bound)}" for bound in verification.input_bounds]
     if static_state:
         statements.append(static_state_statement(static_state))
-    statements += _model_statements(ctx)
+    statements += _model_statements(ctx) + own_models_statements(own_models)
     if platform:
         statements.append(f"C semantics as modelled by CBMC for {platform}")
     if vacuity is not None and vacuity.get("status") == "ok":

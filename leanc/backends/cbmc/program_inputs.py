@@ -44,6 +44,7 @@ __all__ = [
     "cprover_declaration_problem",
     "prepare_inputs",
     "preprocessed_harness",
+    "with_library_models",
 ]
 
 BUILD_SUBDIR = "cbmc"
@@ -64,6 +65,7 @@ CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
+LIBRARY_UNIT = "library_models.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -78,6 +80,7 @@ class ProgramInputs:
     clang_views: tuple[ClangView, ...] = ()
     unconverted: ToolProblem | None = None
     trees: tuple[SyntaxTree, ...] | None = None
+    library: tuple[str, ...] = ()
 
     @property
     def declaring_units(self) -> tuple[str, ...]:
@@ -85,10 +88,10 @@ class ProgramInputs:
 
     def for_mode(self, mode: Mode) -> tuple[str, ...]:
         if mode != VACUITY_MODE:
-            return self.verify
+            return self.verify + self.library
         if not self.vacuity:
             raise ValueError("the vacuity run was not prepared: no vacuity translation units")
-        return self.vacuity
+        return self.vacuity + self.library
 
 
 @dataclass(frozen=True)
@@ -329,6 +332,10 @@ def prepare_inputs(
         unconverted=problems[-1] if problems else None,
         trees=None if None in trees else tuple(trees),
     )
+
+
+def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
+    return replace(inputs, library=(_write(_build_root(ctx), LIBRARY_UNIT, text),))
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:

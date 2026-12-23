@@ -125,14 +125,16 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 ## `VERIFIED_BOUNDED` 不涵蓋的事
 
-報告以 `assumptions`（前兩項）與 `limitations`（後兩項）說明以下各點；它們不影響判定：
+報告以 `assumptions`（前三項）與 `limitations`（後兩項）說明以下各點；它們不影響判定：
 
 * **程式中的假設**：從 `cbmc --preprocess` 輸出的文字（插入列舉與位元欄位的轉換之前）列出 harness 單元的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界。
   可編輯原始檔前處理後含有的假設（來自受保護標頭檔的巨集或 inline 函式，或 `compile.defines`）另列一條（`details.editable_assumptions`）；
   其中只有 CBMC 讀得到的（例如 `#ifdef __CPROVER__` 之下的巨集）是兩個工具的專案文字不同，`cbmc` 關卡因此為 INCONCLUSIVE；
   無法分類的位置（包括以 asm label 或 alias 屬性取得這個名稱的函式）使該條寫成「not listed」。`verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
-* **可編輯程式碼的靜態狀態**：可編輯原始檔定義非 const、靜態儲存期的物件時（`details.static_state`），逐一列出名稱與位置。這些物件在呼叫之間保留值，
-  而結果只涵蓋 harness 所做的呼叫順序，從它們的初始值開始。
+* **可編輯程式碼的靜態狀態**：可編輯原始檔定義非 const、靜態儲存期的物件或使用 `errno` 時（`details.static_state`），逐一列出名稱與位置。這些物件在呼叫之間保留值，
+  而結果只涵蓋 harness 所做的呼叫順序，從它們的初始值開始（`errno` 為 0）。
+* **函式庫函式**：以 Lean C 自己的模型而非 CBMC 的模型回答的函式逐一列出（`details.library_models.own`）；模型的範圍與已知缺口見
+  [trust-model.md](trust-model.md) 的「函式庫模型」。
 * **未對齊的存取（未偵測）**：`cbmc` 與 `inductive` 關卡沒有對齊檢查。經由沒有對齊其型別的指標存取（`*(const int *)(buf + 1)`）是未定義行為，
   只有 UBSan 會回報，而且只在測試執行到的輸入上。需要對齊的向量載入目前會被拒絕，但只是記錄佈局比對的副作用。
 * **讀取未初始化的記憶體（未偵測）**：CBMC 給這種值一個任意值，讀取本身不回報（只有依賴該值的檢查會失敗）；ASan、UBSan、LSan 不偵測它

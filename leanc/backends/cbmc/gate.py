@@ -204,13 +204,15 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.details[EVALUATION_ORDER_DETAIL] = order.listed()
         gate.gap_reasons.extend(order.gap_reasons())
         gate.diagnostics.extend(order.diagnostics())
+    tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
+    if not isinstance(tables, ToolProblem):
+        harness_table, editable_tables = tables
+        gate.use_library_models(harness_table, editable_tables)
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)
-    tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(tables, ToolProblem):
         return gate.stopped(tables)
-    harness_table, editable_tables = tables
     declared = cprover_declaration_problem(unit.symbols for unit in (harness_table, *editable_tables))
     if declared is not None:
         return gate.stopped(declared)

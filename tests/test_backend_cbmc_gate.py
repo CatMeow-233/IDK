@@ -52,7 +52,7 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         assert raw.is_file()
         json.loads(raw.read_text())
     preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang", *["clang"] * OPERAND_TREE_RUNS]
-    before_layouts = [*preprocessing, "cbmc", *["cbmc"] * SYMBOL_TABLE_RUNS]
+    before_layouts = [*preprocessing, *["cbmc"] * SYMBOL_TABLE_RUNS, "cbmc"]
     after_layouts = [
         *["cbmc"] * APPROVED_TEXT_RUNS, *["gcc"] * IMPLICIT_INT_RUNS,
         *["cbmc"] * (PROPERTY_LIST_RUNS + 1), *CONSTANT_TOOLS, "cbmc",
@@ -63,7 +63,7 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         *(at for at in range(len(preprocessing)) if preprocessing[at] == "cbmc"), *range(to_layouts, to_layouts + APPROVED_TEXT_RUNS)
     ]
     assert [at for at, i in enumerate(res.invocations) if "--show-symbol-table" in i.argv] == [
-        *range(len(preprocessing) + 1, len(before_layouts)), len(before_layouts) + RECORD_LAYOUT_TABLE_RUN
+        *range(len(preprocessing), len(before_layouts) - 1), len(before_layouts) + RECORD_LAYOUT_TABLE_RUN
     ]
     assert d["constants"] == {"src/impl.c": {"certified": 0, "not_compared": []}, "harness/h.c": {"certified": 1, "not_compared": []}}
     layouts = res.details["record_layouts"]["src/impl.c"]
