@@ -17,7 +17,7 @@ from leanc.backends.cbmc.execution import STAGE, ToolProblem, auxiliary_run_prob
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, snapshot_file
 from leanc.backends.clang import define_args
-from leanc.backends.native_definitions import SAVE_TEMPS_PREFIXES
+from leanc.backends.sanitizer.build import SAVE_TEMPS_PREFIXES
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome

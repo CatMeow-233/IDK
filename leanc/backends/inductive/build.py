@@ -108,6 +108,7 @@ class InductiveBuild:
     claimed_calls: tuple[CallSite, ...] = ()
     entries: tuple[FunctionEntry, ...] = ()
     harness_assumptions: tuple[str, ...] = ()
+    harness_unit: str = ""
     returns: Mapping[str, ReturnKind] = field(default_factory=dict)
     function_probes: tuple[str, ...] = ()
     loop_probes: tuple[str, ...] = ()
@@ -260,6 +261,7 @@ class _Builder:
         assigned = assigned_conditions_problem(self.ctx.spec, assigned_condition_sites(checked, UnitView(checked)))
         if assigned is not None:
             return assigned
+        self.result.harness_unit = checked
         self.result.claimed_calls = self.layouts[BuildMode.VERIFY].calls
         self.result.reach_sites = reach_sites(self.harness[BuildMode.VACUITY].text)
         self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY].assumes)

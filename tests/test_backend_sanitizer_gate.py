@@ -46,7 +46,9 @@ def test_passing_program(tmp_path, needs_clang, needs_bwrap):
     assert d["sandbox"] == "bwrap" and "sandbox_warning" not in d
     assert "-fsanitize=address,undefined" in d["build"]["argv"]
     assert "-fno-sanitize-recover=all" in d["build"]["argv"]
-    assert "src/f.c" in d["build"]["argv"] and "tests/driver.c" in d["build"]["argv"]
+    driver_object = d["build"]["driver_argv"][d["build"]["driver_argv"].index("-o") + 1]
+    assert "src/f.c" in d["build"]["argv"] and driver_object in d["build"]["argv"]
+    assert "tests/driver.c" in d["build"]["driver_argv"] and "src/f.c" not in d["build"]["driver_argv"]
     case = d["cases"][0]
     assert case["name"] == "ok" and case["args"] == ["10"]
     assert case["exit_code"] == 0 and case["expected_exit"] == 0
@@ -54,9 +56,10 @@ def test_passing_program(tmp_path, needs_clang, needs_bwrap):
     assert case["status"] == "pass" and case["duration_s"] >= 0
     assert "detect_leaks=1" in d["env"]["ASAN_OPTIONS"]
     assert d["counts"] == {"cases": 1, "passed": 1, "failed": 0, "timed_out": 0, "errors": 0, "findings": 0}
-    assert [i.tool for i in res.invocations] == ["clang", "sanitizer-test"]
-    assert res.invocations[1].sandbox == "bwrap"
-    assert (ctx.run_dir / res.invocations[1].stdout_path).read_text() == "r=42\n"
+    assert [i.tool for i in res.invocations] == ["clang", "clang", "sanitizer-test", "clang"]
+    assert res.invocations[0].argv == res.invocations[-1].argv == d["build"]["driver_argv"]
+    assert res.invocations[2].sandbox == "bwrap"
+    assert (ctx.run_dir / res.invocations[2].stdout_path).read_text() == "r=42\n"
 
 
 HBO_SRC = textwrap.dedent(
@@ -292,7 +295,7 @@ def test_no_sandbox_and_not_allowed_is_skipped(tmp_path, needs_clang):
     assert res.status is Status.UNKNOWN
     assert "refusing" in res.summary and "test" in res.summary
     assert res.details["cases"] == []
-    assert [i.tool for i in res.invocations] == ["clang"]
+    assert [i.tool for i in res.invocations] == ["clang", "clang"]
 
 
 def test_allowed_unsandboxed_runs_with_warning(tmp_path, needs_clang, needs_symbolizer):

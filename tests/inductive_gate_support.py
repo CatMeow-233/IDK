@@ -22,6 +22,8 @@ TALLY_CBMC_RECORDING = RECORDINGS / "tally_cbmc.json"
 VERIFY_LABEL = "verify cbmc"
 PROPERTIES_LABEL = "vacuity properties"
 VACUITY_LABEL = "vacuity cbmc"
+HARNESS_PREPROCESS_LABEL = f"preprocess harness {INDUCTIVE_HARNESS}"
+APPROVED_HARNESS_LABEL = f"{HARNESS_PREPROCESS_LABEL} without the editable files"
 CBMC_LABELS = (VERIFY_LABEL, PROPERTIES_LABEL, VACUITY_LABEL)
 KEPT_PROPERTY_FIELDS = ("name", "description")
 KEPT_RESULT_FIELDS = ("property", "description", "status")
@@ -123,7 +125,10 @@ def record_gate(ctx: BackendContext) -> tuple[StageResult, list[dict[str, Any]]]
 
 
 def load_gate_recording() -> list[dict[str, Any]]:
-    return load_recording() + load_recording(TALLY_CBMC_RECORDING)
+    build = load_recording()
+    harness = next(entry for entry in build if entry["label"] == HARNESS_PREPROCESS_LABEL)
+    approved = {**harness, "label": APPROVED_HARNESS_LABEL}
+    return [*build, *load_recording(TALLY_CBMC_RECORDING), approved]
 
 
 def replay_gate(ctx: BackendContext, entries: list[dict[str, Any]]) -> tuple[StageResult, Replayer]:

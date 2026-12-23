@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from cbmc_replay_support import DIVERGENCE_PREPROCESS_RUNS
+from cbmc_replay_support import APPROVED_TEXT_RUNS, DIVERGENCE_PREPROCESS_RUNS
 from cbmc_support import FIX, make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
@@ -54,7 +54,7 @@ def test_the_control_harness_passes_after_both_preprocessings_of_each_unit(tmp_p
     result = run_cbmc(_context(tmp_path, "count_zeros_harness"))
     assert result.outcome is Outcome.PASS, result.summary
     preprocessed = [invocation for invocation in result.invocations if PREPROCESS_FLAG in invocation.argv]
-    assert len(preprocessed) == DIVERGENCE_PREPROCESS_RUNS
+    assert len(preprocessed) == DIVERGENCE_PREPROCESS_RUNS + APPROVED_TEXT_RUNS
     assert all(invocation.exit_code == 0 for invocation in preprocessed)
 
 

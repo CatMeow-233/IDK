@@ -26,6 +26,7 @@ from leanc.backends.inductive.findings import (
     property_findings,
     reason_codes,
 )
+from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem
 from leanc.backends.inductive.program import BuildMode
@@ -195,6 +196,11 @@ class _Gate:
         self.findings += judgement.findings
         return None
 
+    def approved_harness(self, steps: ToolSteps) -> BuildProblem | None:
+        if self.findings:
+            return None
+        return approved_harness_problem(steps, self.ctx.spec.inductive.harness, self.build.harness_unit)
+
     def verdict(self) -> StageResult:
         if self.findings:
             return self.finish(Outcome.INCONCLUSIVE, INCONCLUSIVE_HEAD + findings_summary(self.findings))
@@ -252,6 +258,6 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     steps = ToolSteps.start(ctx)
     gate.details["timeout_s_per_run"] = steps.limits.timeout_s
     gate.runs.unwind = inductive_unwind(ctx.spec, build.contracts)
-    problem = gate.verify(steps) or gate.vacuity(steps)
+    problem = gate.verify(steps) or gate.vacuity(steps) or gate.approved_harness(steps)
     gate.absorb_steps(steps)
     return gate.stop(problem) if problem is not None else gate.verdict()

@@ -7,6 +7,7 @@ import pytest
 from cprover_support import measured_toolchain
 from inductive_build_support import TALLY_SOURCE, tally_context, tally_spec_data
 from inductive_gate_support import (
+    APPROVED_HARNESS_LABEL,
     CBMC_LABELS,
     PROPERTIES_LABEL,
     VACUITY_LABEL,
@@ -84,6 +85,20 @@ def test_recorded_gate_passes_with_no_reason_code(tmp_path, recording):
                    "string literal", "library string functions", "not PROVED", "every execution of main() of",
                    "as written", "narrowed further by its other code", "review the whole harness"):
         assert needed in result.summary, needed
+
+
+@pytest.mark.parametrize(
+    "change, outcome, reason",
+    [
+        ({"stdout": "CBMC version 5.95.1\n"}, Outcome.ERROR, "harness/inductive.c is another one when the editable files are absent"),
+        ({"timed_out": True}, Outcome.TIMEOUT, "timed out"),
+        ({"exit_code": 1}, Outcome.ERROR, "failed with exit code 1"),
+    ],
+)
+def test_a_harness_text_that_needs_the_editable_files_never_passes(tmp_path, recording, change, outcome, reason):
+    result = gate(tmp_path, mutated(recording, APPROVED_HARNESS_LABEL, lambda entry: entry.update(change)))
+    assert result.outcome is outcome and reason in result.summary, result.summary
+    assert APPROVED_HARNESS_LABEL in result.details["argv"]
 
 
 def test_cbmc_runs_get_exactly_these_arguments(tmp_path, recording):

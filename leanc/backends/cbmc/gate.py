@@ -25,9 +25,14 @@ from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_pr
 from leanc.backends.cbmc.front_end_words import check_front_end_words
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
-from leanc.backends.cbmc.harness_definitions import harness_definition_problem
+from leanc.backends.cbmc.harness_definitions import shadowed_definition_problem, shared_definition_problem, unit_symbol_tables
 from leanc.backends.cbmc.implicit_int import check_implicit_int
-from leanc.backends.cbmc.program_inputs import cprover_declaration_problem, declared_symbols, prepare_inputs
+from leanc.backends.cbmc.program_inputs import (
+    approved_harness_problem,
+    cprover_declaration_problem,
+    declared_symbols,
+    prepare_inputs,
+)
 from leanc.backends.cbmc.properties import (
     PropertyTally,
     count_listed_harness_assertions,
@@ -55,6 +60,10 @@ NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not
 ENUM_AGREEMENT = HeldProblemKind(detail_key="enum_operand_problem", consequence=NO_ENUM_AGREEMENT)
 CONSTANT_AGREEMENT = HeldProblemKind(detail_key="constant_problem", consequence=NO_CONSTANT_AGREEMENT)
 LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence=NO_PASS_WITHOUT_LAYOUT_AGREEMENT)
+SHARED_MEANING = HeldProblemKind(
+    detail_key="shared_definition_problem",
+    consequence="CBMC keeps one body for a definition that several files compile, so this gate cannot pass",
+)
 
 
 def _missing_inputs(ctx: BackendContext) -> list[str]:
@@ -200,9 +209,15 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     flag_problem = unapplied_flags_problem(ctx, gate.limits, flags, gate.invocations)
     if flag_problem is not None:
         gate.hold_problem(UNAPPLIED_FLAGS, flag_problem)
-    shadowed = harness_definition_problem(ctx, gate.limits, inputs, gate.invocations)
+    tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
+    if isinstance(tables, ToolProblem):
+        return gate.stopped(tables)
+    shadowed = shadowed_definition_problem(ctx, *tables)
     if shadowed is not None:
         return gate.stopped(shadowed)
+    differing = shared_definition_problem(ctx, *tables)
+    if differing is not None:
+        gate.hold_problem(SHARED_MEANING, differing)
     implicit = check_implicit_int(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(implicit, ToolProblem):
         return gate.stopped(implicit)
@@ -256,5 +271,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.details["constants"] = constants
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
+    dependent = approved_harness_problem(ctx, gate.limits, inputs, gate.invocations)
+    if dependent is not None:
+        return gate.stopped(dependent)
     _record_unreached_code(gate, verify_run)
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))

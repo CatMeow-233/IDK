@@ -14,16 +14,14 @@ from leanc.backends.native_definitions import (
     NATIVE_COMPILE,
     NATIVE_SYMBOLS,
     READABLE_OBJECT_FORMATS,
-    SAVE_TEMPS_PREFIXES,
     NativeProgram,
     defined_external_names,
     driver_label,
-    driver_object_argv,
     driver_symbols_argv,
     native_drivers,
 )
 from leanc.backends.object_tools import NM_CANDIDATES, first_tool, object_format
-from leanc.backends.sanitizer.build import BASE_FLAGS
+from leanc.backends.sanitizer.build import BASE_FLAGS, SAVE_TEMPS_PREFIXES, driver_object_argv
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import redacted_excerpt
 from leanc.foundation.runner import Limits, ProcResult
