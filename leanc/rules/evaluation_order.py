@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from enum import Enum
-from itertools import chain, combinations, product
+from itertools import chain, product
 from typing import NamedTuple
 
 from leanc.lang.c_identifiers import HARNESS_INPUT_PREFIX
@@ -117,6 +117,11 @@ def _overlap(one: _Location, other: _Location) -> bool:
 def _clash(one: _Effects, other: _Effects) -> bool:
     pairs = chain(product(one.writes, other.reads | other.writes), product(other.writes, one.reads))
     return any(_overlap(*pair) for pair in pairs)
+
+
+def _any_clash(operands: list[_Effects]) -> bool:
+    changing = [index for index, operand in enumerate(operands) if operand.writes]
+    return any(_clash(operands[index], other) for index in changing for at, other in enumerate(operands) if at != index)
 
 
 def _assigned_value(assignment: dict) -> dict:
@@ -235,7 +240,7 @@ class _EvaluationOrder:
             return effects._replace(unfinished=frozenset())
         if kind in CONDITIONALS or (kind == BINARY_OPERATOR and opcode in OPERATORS_WITH_A_FIXED_ORDER):
             return effects._replace(unfinished=_joined(operands[1:]).unfinished)
-        if any(_clash(one, other) for one, other in combinations(operands, 2)):
+        if _any_clash(operands):
             self._report(node)
         if kind == CALL:
             return _joined([effects._replace(unfinished=frozenset()), self._call_effects(function.unit, node)])
