@@ -41,6 +41,7 @@ __all__ = [
 ]
 
 PARAMETER_DECL = "ParmVarDecl"
+FILLED_ARRAY_KEY = "array_filler"
 FUNCTION_BODY = "CompoundStmt"
 CALL = "CallExpr"
 SUBSCRIPT = "ArraySubscriptExpr"
@@ -62,10 +63,16 @@ AUTOMATIC_STORAGE = frozenset({None, "auto", "register"})
 FunctionKey = tuple[str | None, str]
 
 
+def _children(node: dict) -> Iterator[dict]:
+    for child in chain(node.get(INNER_KEY, []), node.get(FILLED_ARRAY_KEY, [])):
+        if KIND_KEY in child:
+            yield child
+        else:
+            yield from _children(child)
+
+
 def inner(node: dict) -> list[dict]:
-    if node[KIND_KEY] == UNEVALUATED:
-        return []
-    return [child for child in node.get(INNER_KEY, []) if KIND_KEY in child]
+    return [] if node[KIND_KEY] == UNEVALUATED else list(_children(node))
 
 
 def nodes(root: dict) -> Iterator[dict]:

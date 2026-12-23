@@ -20,7 +20,8 @@ from leanc.backends.wp.model_gaps import ModelGap
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline.repair_progress import proof_repairable
-from leanc.rules.unmodelled_c import BIT_FIELD, MEMBER_POINTER, UNFIXED_ORDER, VOLATILE_DROPPED
+from leanc.rules.evaluation_order import UNFIXED_ORDER
+from leanc.rules.unmodelled_c import BIT_FIELD, MEMBER_POINTER, VOLATILE_DROPPED
 
 UNION_WARNING = (
     "[wp:union] {place}: Warning: \n  Accessing union fields with Typed model might be unsound.\n"

@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 from clang_tree_support import UNIT, problems_at_lines, syntax_tree
 
-from leanc.rules.unmodelled_c import BIT_FIELD, UNFIXED_ORDER, VOLATILE_DROPPED, unmodelled_code
+from leanc.rules.evaluation_order import UNFIXED_ORDER
+from leanc.rules.unmodelled_c import BIT_FIELD, VOLATILE_DROPPED, unmodelled_code
 
 OTHER_UNIT = "other.c"
 DECLARATIONS = """\

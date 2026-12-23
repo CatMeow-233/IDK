@@ -7,13 +7,14 @@ from leanc.backends.wp.model_gaps import gaps_in_code
 from leanc.backends.wp.syntax_trees import global_variables, project_declarations
 from leanc.foundation.runner import Limits
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, RECORD_DECL, TYPEDEF_DECL
-from leanc.rules.unmodelled_c import MEMBER_POINTER, UNFIXED_ORDER
+from leanc.rules.evaluation_order import UNFIXED_ORDER
+from leanc.rules.unmodelled_c import MEMBER_POINTER
 
 HEADER = """\
 #include <stdio.h>
 extern int total;
 typedef struct { char tag[2]; short value; } record;
-static inline int counted(void) { static int calls; return ++calls; }
+static inline int counted(void) { static int calls; total += 1; return ++calls; }
 """
 FIRST = '#include "add.h"\nint total;\nint same(int a) { static const int table[2] = {1, 2}; int x = 0; return table[x]; }\n'
 SECOND = """\
