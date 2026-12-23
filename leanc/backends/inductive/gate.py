@@ -8,7 +8,7 @@ from typing import Any
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
-from leanc.backends.cbmc.native_replay import DETAIL_KEY, CheckedHarness, replay_harness
+from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
@@ -223,7 +223,8 @@ class _Gate:
         replayed = replay_harness(self.ctx, STAGE, harness, self.invocations)
         if isinstance(replayed, Diagnostic):
             self.diagnostics.append(replayed)
-            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, replayed.message, replayed.location))
+            self.details[CONTRADICTION_DETAIL] = replayed.message
+            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, replayed.message))
         else:
             self.details[DETAIL_KEY] = replayed
 

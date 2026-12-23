@@ -44,6 +44,7 @@ from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 
 __all__ = [
     "CONTRADICTION",
+    "CONTRADICTION_DETAIL",
     "DETAIL_KEY",
     "FINISHED",
     "STOPPED_BECAUSE",
@@ -54,6 +55,7 @@ __all__ = [
 ]
 
 DETAIL_KEY = "native_replay"
+CONTRADICTION_DETAIL = "native_contradiction"
 NOT_RUN = "not_run"
 RULE_ID = "native-replay"
 SANITIZER_GATE = "sanitizer"

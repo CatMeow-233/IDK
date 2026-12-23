@@ -8,7 +8,7 @@ from inductive_replay_support import cbmc_checked
 from inductive_soundness_support import BELOW, below_contract
 
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NATIVE_REPLAY_LABEL
-from leanc.backends.cbmc.native_replay import CHANGED_COPIES, DETAIL_KEY, NO_SANITIZER_GATE, NOT_RUN
+from leanc.backends.cbmc.native_replay import CHANGED_COPIES, CONTRADICTION_DETAIL, DETAIL_KEY, NO_SANITIZER_GATE, NOT_RUN
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
@@ -62,6 +62,7 @@ def test_an_input_of_the_inductive_harness_that_fails_natively_keeps_the_gate_fr
     result = below_natively(tmp_path, "_end")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
     assert f"nondet_int()={BEYOND_A_BOUNDED_HARNESS}" in result.summary and "0 <= c && c <= n" in result.summary
+    assert result.details[CONTRADICTION_DETAIL] in result.summary and result.summary.count(f" at {INDUCTIVE_HARNESS}:") == 1
     assert not result.failures and not statements(result)
 
 
