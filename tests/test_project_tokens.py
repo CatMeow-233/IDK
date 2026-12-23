@@ -187,7 +187,11 @@ EXTERNAL_INLINES = (
 )
 GLIBC_INLINE = "extern __inline __attribute__ ((__gnu_inline__)) int __attribute__ ((__nothrow__)) w_get (int size) { return size; }"
 PLAIN_INLINE = GLIBC_INLINE.replace("extern ", "")
-NAMELESS_INLINE = "extern __inline int (*w_get(void))(int) { int a; return 0; }"
+INLINES_WITH_A_NAME_NOT_READ = (
+    "extern __inline w_type (*w_get(void))(int) { return 0; }",
+    "extern __inline w_type (w_get)(void) { return 0; }",
+    "extern __inline __typeof__(int) (w_get)(void) { return 0; }",
+)
 
 
 @pytest.mark.parametrize("text", STATIC_INLINES)
@@ -210,7 +214,8 @@ def test_an_inline_function_of_the_project_that_is_not_static_may_hide_its_body(
         (GLIBC_INLINE + GLIBC_INLINE.replace("w_get", "w_put").replace("return size", "return w_get(size)"), "int f(void);", False),
         (GLIBC_INLINE + GLIBC_INLINE.replace("w_get", "w_put").replace("return size", "return w_get(size)"), "int g = w_put(1);", True),
         (PLAIN_INLINE, "int f(void);", True),
-        (NAMELESS_INLINE, "int f(void);", True),
+        *((outside, "int f(void);", True) for outside in INLINES_WITH_A_NAME_NOT_READ),
+        ("extern __inline __typeof__(int) w_get(void) { return 1; }", "int f(void);", False),
     ],
 )
 def test_an_outside_inline_function_may_hide_its_body_where_the_unit_uses_it(outside, project, omitted):
