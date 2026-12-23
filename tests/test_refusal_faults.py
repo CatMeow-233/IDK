@@ -128,7 +128,12 @@ def test_that_needs_no_refusal():
     rule.problem("three")
     assert RAN
 '''
-TESTS_THAT_FAIL = "def test_fails():\n    assert False\n"
+TESTS_THAT_FAIL = """from leanc import rule
+
+
+def test_that_fails_without_a_fault():
+    assert not rule.problem("three")
+"""
 
 
 @pytest.fixture
