@@ -66,7 +66,7 @@ TEXT_WITH_ASSEMBLY = r"""# 1 "src/impl.c"
 int f(void) __asm__
   ("g"); inline void h(void) { asm("" ::: "memory"); __asm volatile("nop"); }
 """
-CAST_WARNING = "[wp] src/impl.c:{line}: Warning: \n  Cast with incompatible pointers types (source: sint32*) (target: uint8*)\n"
+CALLS_WARNING = "[wp] src/impl.c:{line}: Warning: Missing 'calls' for default behavior\n"
 COMPARISON_WARNING = (
     "[kernel:CERT:EXP:46] src/impl.c:{line}: Warning: \n  operand of bitwise operator is a logical relation.\n"
     "  See the coding rule.\n"
@@ -170,7 +170,7 @@ def test_a_report_with_nothing_assumed_is_an_empty_list():
 
 @pytest.mark.parametrize("report", UNREADABLE_REPORTS.values(), ids=UNREADABLE_REPORTS)
 def test_an_unreadable_report_is_named_and_never_changes_the_verdict(fake_framac, report):
-    res = run_wp(fake_framac(PASSING, CAST_WARNING.format(line=9) + PASS_CONSOLE, property_report=report))
+    res = run_wp(fake_framac(PASSING, CALLS_WARNING.format(line=9) + PASS_CONSOLE, property_report=report))
     assert res.outcome is Outcome.PASS, res.summary
     (statement,) = _assumed_statements(res)
     assert len(_warning_statements(res)) == 1
@@ -204,12 +204,12 @@ def test_inline_assembly_is_found_where_it_is_code():
 
 
 def test_every_warning_is_named_once_with_all_its_places(fake_framac):
-    casts = "".join(CAST_WARNING.format(line=line) for line in range(40, 9, -1))
+    calls = "".join(CALLS_WARNING.format(line=line) for line in range(40, 9, -1))
     comparisons = "".join(COMPARISON_WARNING.format(line=line) for line in (9, 8, 9))
-    res = run_wp(fake_framac(PASSING, casts + comparisons + PASS_CONSOLE))
+    res = run_wp(fake_framac(PASSING, calls + comparisons + PASS_CONSOLE))
     assert res.outcome is Outcome.PASS and not _assumed_statements(res)
-    cast, comparison = _warning_statements(res)
-    assert cast.endswith("(" + ", ".join(f"src/impl.c:{line}" for line in range(40, 9, -1)) + ")")
+    call, comparison = _warning_statements(res)
+    assert call.endswith("(" + ", ".join(f"src/impl.c:{line}" for line in range(40, 9, -1)) + ")")
     assert comparison == (
         f"{FRAMA_C_WARNING}: [kernel:CERT:EXP:46] operand of bitwise operator is a logical relation. See the coding rule. "
         "(src/impl.c:9, src/impl.c:8)"

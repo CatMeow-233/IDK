@@ -4,7 +4,7 @@ import pytest
 from clang_tree_support import syntax_tree
 
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.evaluation_order import expressions_cbmc_may_order_differently, expressions_without_a_fixed_order
+from leanc.rules.evaluation_order import expressions_cbmc_may_order_differently, expressions_wp_may_order_differently
 
 FIRST_UNIT = "first.c"
 SECOND_UNIT = "second.c"
@@ -60,6 +60,7 @@ ORDER_DOES_NOT_MATTER = {
     "separate global variables": "unsigned f(void) { return total + twice() + first.len + second.len++; }",
     "a digit table": 'void f(char *d, unsigned v) { *d++ = digits[v & 15]; *d++ = "0123"[v & 3]; }',
     "a call that finishes before the assignment": "void f(void) { count = counted(); first.len = grow(&first); }",
+    "a step in an arm of a type selection": "unsigned f(unsigned a) { return _Generic(1, int: a++, default: 0); }",
     "steps in a fixed order": "unsigned f(unsigned a) { a = (a++, a + 1); return a++ && a-- ? a : (a = 2, a); }",
     "a step that a call finishes": "unsigned f(unsigned a) { a = twice_of(a++); return a; }",
     "a step that a statement finishes": "unsigned f(unsigned a) { a = ({ a++; a; }); return a; }",
@@ -84,6 +85,7 @@ ORDER_MATTERS = {
     "a struct that starts at another member": "unsigned f(struct inner *p) { return p->cap + (((struct inner *)&p->cap)->len = 1); }",
     "a struct and its member": "unsigned f(unsigned (*g)(struct inner, unsigned)) { return g(first.in, first.in.len++); }",
     "a struct behind a pointer and its member": "unsigned f(struct sink *s, unsigned (*g)(struct inner, unsigned)) { return g(s->in, s->in.len++); }",
+    "a struct and a place it may hold": "unsigned f(struct sink *s, unsigned *p, unsigned (*g)(struct inner, unsigned)) { return g(s->in, *p = 1); }",
     "a variable whose address is taken": "unsigned f(void) { unsigned a = 1; unsigned *p = &a; return a + (*p = 2); }",
     "a global variable and a pointer": "unsigned f(unsigned *p) { return count + (*p = 2); }",
     "a source beside a counter it may point to": "void f(struct sink *s, const char *d) { s->data[s->len++] = *d; }",
@@ -140,7 +142,7 @@ READ_AFTER_A_STORE = {
 }
 
 
-def _lines(tmp_path, code: str, rule=expressions_without_a_fixed_order) -> set[int]:
+def _lines(tmp_path, code: str, rule=expressions_cbmc_may_order_differently) -> set[int]:
     text = DECLARATIONS + code + "\n"
     units = [Unit(FIRST_UNIT, syntax_tree(tmp_path, text, FIRST_UNIT))]
     return {text.count("\n", 0, offset) + 1 for _, offset in rule(units)}
@@ -148,7 +150,8 @@ def _lines(tmp_path, code: str, rule=expressions_without_a_fixed_order) -> set[i
 
 @pytest.mark.parametrize("code", ORDER_DOES_NOT_MATTER.values(), ids=ORDER_DOES_NOT_MATTER)
 def test_an_expression_with_one_result_is_not_reported(tmp_path, needs_clang, code):
-    assert _lines(tmp_path, code, expressions_cbmc_may_order_differently) == set()
+    assert _lines(tmp_path, code) == set()
+    assert _lines(tmp_path, code, expressions_wp_may_order_differently) == set()
 
 
 @pytest.mark.parametrize("code", ORDER_MATTERS.values(), ids=ORDER_MATTERS)
@@ -158,14 +161,22 @@ def test_an_expression_whose_result_depends_on_the_order_is_reported(tmp_path, n
 
 @pytest.mark.parametrize("code", READ_AFTER_A_STORE.values(), ids=READ_AFTER_A_STORE)
 def test_a_struct_literal_that_reads_a_stored_member_is_reported_for_cbmc_only(tmp_path, needs_clang, code):
-    assert _lines(tmp_path, code) == set()
-    assert _lines(tmp_path, code, expressions_cbmc_may_order_differently) == {DECLARATIONS.count("\n") + 1}
+    assert _lines(tmp_path, code) == {DECLARATIONS.count("\n") + 1}
+    assert _lines(tmp_path, code, expressions_wp_may_order_differently) == set()
+
+
+@pytest.mark.parametrize(
+    ("name", "lines"),
+    [("a source beside a counter it may point to", set()), ("a struct and a place it may hold", {DECLARATIONS.count("\n") + 1})],
+)
+def test_only_the_wp_gate_keeps_scalars_of_different_types_apart(tmp_path, needs_clang, name, lines):
+    assert _lines(tmp_path, ORDER_MATTERS[name], expressions_wp_may_order_differently) == lines
 
 
 def test_the_effects_of_every_body_of_a_function_count(tmp_path, needs_clang):
     declared = "extern int seen; int shared(int a);\n"
     first = syntax_tree(tmp_path, declared + "int shared(int a) { return a; }\nint f(int a) { return seen + shared(a); }\n", FIRST_UNIT)
     second = syntax_tree(tmp_path, declared + "int shared(int a) { seen = a; return a; }\n", SECOND_UNIT)
-    assert expressions_without_a_fixed_order([Unit(FIRST_UNIT, first)]) == []
-    ((file, _),) = expressions_without_a_fixed_order([Unit(FIRST_UNIT, first), Unit(SECOND_UNIT, second)])
+    assert expressions_cbmc_may_order_differently([Unit(FIRST_UNIT, first)]) == []
+    ((file, _),) = expressions_cbmc_may_order_differently([Unit(FIRST_UNIT, first), Unit(SECOND_UNIT, second)])
     assert file == FIRST_UNIT

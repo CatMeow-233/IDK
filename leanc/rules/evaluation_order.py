@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from enum import Enum
 from itertools import chain, product
 from typing import NamedTuple
@@ -32,14 +32,15 @@ from leanc.rules.clang_nodes import (
     called_function,
     inner,
     is_automatic,
+    is_scalar,
     nodes,
     taken_addresses,
-    unwrapped,
+    type_text,
     variables,
 )
 from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST
 
-__all__ = ["UNFIXED_ORDER", "expressions_cbmc_may_order_differently", "expressions_without_a_fixed_order"]
+__all__ = ["UNFIXED_ORDER", "expressions_cbmc_may_order_differently", "expressions_wp_may_order_differently"]
 
 ASSIGNMENT = "="
 OFFSETS = frozenset({"+", "-"})
@@ -54,6 +55,9 @@ SECOND_NAME_ATTRIBUTES = frozenset({ASM_LABEL_KIND, "AliasAttr"})
 POINTER_TYPE_RE = re.compile(r"\*[^*()]*$|\(\*")
 ARRAY_WITHOUT_A_LENGTH_RE = re.compile(r"\[0?\]")
 EXPRESSION_KINDS = ("Expr", "Operator")
+POINTERS = "*"
+QUALIFIERS = frozenset({"const", "volatile"})
+SAME_MEMORY = {"signed char": "char", "long long": "long", "unsigned long long": "unsigned long"}
 CONDITIONALS = frozenset({"ConditionalOperator", "BinaryConditionalOperator"})
 OPERATORS_WITH_A_FIXED_ORDER = frozenset({",", "&&", "||"})
 INTEGER_SUFFIXES = ("", "l", "ll")
@@ -107,6 +111,7 @@ class _Location(NamedTuple):
     kind: _Object = _Object.UNKNOWN
     name: str = ""
     path: tuple[_Member, ...] = ()
+    memory: str = ""
 
 
 class _Effects(NamedTuple):
@@ -126,11 +131,10 @@ def _joined(parts: Iterable[_Effects]) -> _Effects:
 
 
 def _overlap(one: _Location, other: _Location) -> bool:
-    if one[:2] == other[:2]:
-        members = zip(one.path, other.path)
-        return one.kind is _Object.UNKNOWN or all(ANY_MEMBER in pair or pair[0].name == pair[1].name for pair in members)
-    kinds = {one.kind, other.kind}
-    return _Object.PRIVATE not in kinds and kinds != {_Object.SHARED}
+    if one[:2] == other[:2] and one.kind is not _Object.UNKNOWN:
+        return all(ANY_MEMBER in pair or pair[0].name == pair[1].name for pair in zip(one.path, other.path))
+    kinds, memories = {one.kind, other.kind}, {one.memory, other.memory}
+    return _Object.PRIVATE not in kinds and kinds != {_Object.SHARED} and ("" in memories or len(memories) == 1)
 
 
 def _clash(one: _Effects, other: _Effects) -> bool:
@@ -160,9 +164,20 @@ def _is_variable(node: dict) -> bool:
     return node[KIND_KEY] == REFERENCE and node["referencedDecl"][KIND_KEY] in (VAR_DECL, PARAMETER_DECL)
 
 
-def _type_of(expression: dict) -> str:
-    spelled = expression["type"]
-    return spelled.get("desugaredQualType", spelled["qualType"])
+def _unwrapped(node: dict) -> dict:
+    while node[KIND_KEY] == PARENTHESES:
+        node = inner(node)[0]
+    return node
+
+
+def _wp_memory(lvalue: dict) -> str:
+    spelled = type_text(lvalue)
+    if not is_scalar(lvalue) or "enum" in spelled:
+        return ""
+    if POINTERS in spelled:
+        return POINTERS
+    name = " ".join(word for word in spelled.split() if word not in QUALIFIERS)
+    return SAME_MEMORY.get(name, name)
 
 
 class _UnitNames:
@@ -183,10 +198,11 @@ class _UnitNames:
 
 
 class _Function:
-    def __init__(self, unit: Unit, body: dict, names: _UnitNames):
+    def __init__(self, unit: Unit, body: dict, names: _UnitNames, memory_of: Callable[[dict], str]):
         self.unit = unit
         self.body = body
         self.names = names
+        self.memory_of = memory_of
         in_function = list(nodes(body))
         assembly = [node for node in in_function if node[KIND_KEY].endswith(INLINE_ASSEMBLY)]
         reachable = chain.from_iterable(inner(node) for node in chain(taken_addresses(body), assembly))
@@ -199,10 +215,9 @@ class _Function:
 
     def locations(self, lvalue: dict) -> frozenset[_Location]:
         location = self._location(lvalue)
-        if location is not None:
-            return frozenset({location})
-        named = (part["referencedDecl"] for part in nodes(lvalue) if _is_variable(part))
-        return frozenset({ALL_MEMORY, *map(self._variable, named)})
+        named = [part["referencedDecl"] for part in nodes(lvalue) if _is_variable(part)] if location is None else []
+        found = {location or ALL_MEMORY, *map(self._variable, named)}
+        return frozenset(place._replace(memory=self.memory_of(lvalue)) for place in found)
 
     def changes_what_it_initialises(self, variable: dict, effects: _Effects) -> bool:
         named = (part["referencedDecl"]["id"] for part in nodes(variable) if _is_variable(part))
@@ -252,35 +267,35 @@ class _Function:
         holder = self._pointee(base) if member.get("isArrow") else self._location(base)
         if holder is None or ANY_MEMBER in holder.path:
             return holder
-        if ARRAY_WITHOUT_A_LENGTH_RE.search(_type_of(member)):
+        if ARRAY_WITHOUT_A_LENGTH_RE.search(type_text(member)):
             return holder._replace(path=(ANY_MEMBER,))
         return holder._replace(path=(*holder.path, self.names.members.get(member["referencedMemberDecl"], ANY_MEMBER)))
 
     def _behind_an_offset(self, node: dict) -> _Location | None:
-        pointers = [operand for operand in inner(node) if POINTER_TYPE_RE.search(_type_of(operand))]
+        pointers = [operand for operand in inner(node) if POINTER_TYPE_RE.search(type_text(operand))]
         return self._pointee(pointers[0]) if pointers else None
 
     def _pointee(self, pointer: dict) -> _Location | None:
-        value = unwrapped(pointer)
+        value = _unwrapped(pointer)
         while value.get("castKind") == QUALIFIER_CAST:
-            value = unwrapped(inner(value)[0])
+            value = _unwrapped(inner(value)[0])
         if value.get("castKind") == ARRAY_DECAY or (value[KIND_KEY] == UNARY_OPERATOR and value["opcode"] == ADDRESS_OF):
             return self._location(inner(value)[0])
         if value.get("opcode") in OFFSETS:
             return self._behind_an_offset(value)
-        source = unwrapped(inner(value)[0]) if value.get("castKind") == LOAD or value.get("opcode") in STEPS else value
+        source = _unwrapped(inner(value)[0]) if value.get("castKind") == LOAD or value.get("opcode") in STEPS else value
         if not _is_variable(source):
             return ALL_MEMORY
         return _Location(_Object.POINTEE, source["referencedDecl"]["id"])
 
 
 class _EvaluationOrder:
-    def __init__(self, units: list[Unit]):
+    def __init__(self, units: list[Unit], memory_of: Callable[[dict], str]):
         self.functions: dict[FunctionKey, list[_Function]] = defaultdict(list)
         for unit in units:
             names = _UnitNames(unit)
             for name, body in unit.functions.items():
-                self.functions[unit.key(name)].append(_Function(unit, body, names))
+                self.functions[unit.key(name)].append(_Function(unit, body, names, memory_of))
         self.known: dict[FunctionKey, _Effects] = dict.fromkeys(self.functions, _Effects())
         self.found: dict[tuple[str, int], None] = {}
         self.stored_by_member: dict[tuple[str, int], None] = {}
@@ -358,10 +373,10 @@ class _EvaluationOrder:
         self.found[node[PLACE_KEY]] = None
 
 
-def expressions_without_a_fixed_order(units: list[Unit]) -> list[tuple[str, int]]:
-    return _EvaluationOrder(units).findings()
+def expressions_wp_may_order_differently(units: list[Unit]) -> list[tuple[str, int]]:
+    return _EvaluationOrder(units, memory_of=_wp_memory).findings()
 
 
 def expressions_cbmc_may_order_differently(units: list[Unit]) -> list[tuple[str, int]]:
-    order = _EvaluationOrder(units)
+    order = _EvaluationOrder(units, memory_of=lambda lvalue: "")
     return [*order.findings(), *order.stored_by_member]

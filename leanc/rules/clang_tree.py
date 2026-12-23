@@ -6,6 +6,8 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from leanc.lang.clang_ast import LISTS_OF_NODES, ClangAstError, check_lists_of_nodes
+
 __all__ = [
     "BIT_FIELD_MARK",
     "BOOL",
@@ -50,7 +52,6 @@ COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 PARENTHESES = "ParenExpr"
 MEMBER = "MemberExpr"
 INITIALISER_LIST = "InitListExpr"
-LISTS_OF_NODES = ("array_filler", "inner")
 ARM_OF_A_TYPE_SELECTION = "associationKind"
 ENUM_WORD = "enum"
 OPENING_BRACES = ("{", "<%")
@@ -194,4 +195,9 @@ def parsed_tree(dump: str) -> dict:
         raise RefusedCode(f"clang's syntax tree cannot be read: {error}") from error
     if not isinstance(root, dict) or root.get("kind") != TRANSLATION_UNIT:
         raise RefusedCode("clang's syntax tree holds no translation unit")
+    try:
+        for node in nodes(root):
+            check_lists_of_nodes(node)
+    except ClangAstError as error:
+        raise RefusedCode(f"clang's syntax tree cannot be read: {error}") from error
     return root

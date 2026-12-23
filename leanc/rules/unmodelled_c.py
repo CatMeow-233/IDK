@@ -5,10 +5,10 @@ from collections.abc import Iterable, Iterator, Mapping
 from itertools import chain
 from typing import NamedTuple
 
-from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, RECORD_DECL, TYPEDEF_DECL
+from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, TYPEDEF_DECL
 from leanc.rules.clang_nodes import Unit, inner, nodes
 from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST, MEMBER
-from leanc.rules.evaluation_order import UNFIXED_ORDER, expressions_without_a_fixed_order
+from leanc.rules.evaluation_order import UNFIXED_ORDER, expressions_wp_may_order_differently
 from leanc.rules.member_pointers import pointers_out_of_a_member
 
 __all__ = ["BIT_FIELD", "HIDDEN_TYPE", "MEMBER_POINTER", "VOLATILE_DROPPED", "UnmodelledCode", "unmodelled_code"]
@@ -30,9 +30,10 @@ VOLATILE_DROPPED = (
     "qualifier"
 )
 MEMBER_POINTER = (
-    "this pointer into a struct is stored, returned, moved, or passed to a function that may move it: WP checks it only "
-    "against the whole struct and keeps the memory of each scalar type apart, so it does not see an access that runs from "
-    "one member into another; index the member itself, or pass a pointer to the struct"
+    "this pointer into a struct may leave its member: it is stored, returned, indexed or moved, here or in a function it "
+    "is passed to, or it points to an element whose index is not written as a plain number below every bound of the array; "
+    "WP checks it only against the whole struct and keeps the memory of each scalar type apart, so it does not see an "
+    "access that runs from one member into another; index the member itself, or pass a pointer to the struct"
 )
 
 
@@ -64,7 +65,7 @@ def _used_bit_fields(unit: Unit) -> Iterator[UnmodelledCode]:
     initialized = [re.findall(r"\w+", _type_spellings(node)) for node in in_unit if node[KIND_KEY] == INITIALISER_LIST]
     initialized_words = frozenset(chain.from_iterable(initialized))
     for record in in_unit:
-        for member in inner(record) if record[KIND_KEY] == RECORD_DECL else []:
+        for member in inner(record):
             if member.get(BIT_FIELD_MARK) and NAME_KEY in member and (
                 member.get("isReferenced") or _record_words(record, unit.declarations) & initialized_words
             ):
@@ -117,5 +118,5 @@ def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCo
         chain(_used_bit_fields(unit), _members_of_hidden_types(unit), _dropped_volatile(unit)) for unit in units
     )
     members = (UnmodelledCode(*node[PLACE_KEY], MEMBER_POINTER) for node in pointers_out_of_a_member(units))
-    unordered = (UnmodelledCode(*place, UNFIXED_ORDER) for place in expressions_without_a_fixed_order(units))
+    unordered = (UnmodelledCode(*place, UNFIXED_ORDER) for place in expressions_wp_may_order_differently(units))
     return sorted({*by_unit, *unordered, *members})

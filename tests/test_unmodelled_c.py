@@ -17,16 +17,20 @@ static int next(int *p) { *p = *p + 1; return *p; }
 static int doubled(int a) { int twice = a; twice += a; return twice; }
 static int read(const int *p) { assert(p); return *p; }
 static int noted(int a) { static int last; last = a; return a; }
-static int through(int a) { return noted(a); }
+static int through(int a) { int seen; seen = noted(a); return seen; }
 int outside(int a);
 extern int shared; extern volatile int device;
+static int added(int a) { shared += a; return a; }
+static int listed(int a) { int t[2] = {shared = a}; return t[0]; }
 struct queue { int *items; int data[4]; int top; struct queue *rest; };
 struct flags { unsigned mode : 3; int plain; };
 typedef struct { unsigned low : 4; } nibble;
+enum level { LOW, HIGH }; struct log { long line[4]; unsigned used; enum level level; signed char last; };
 static int buffer[8]; static int count; extern struct queue whole;
 typedef volatile uint32_t reg; typedef struct { reg control; reg status; } port; extern port usart; extern reg clock;
 typedef volatile int *address; typedef int *volatile cursor; typedef volatile struct queue shared_queue;
 extern shared_queue ring; extern volatile int inputs[4];
+struct twin { int top; }; typedef volatile struct twin twin; extern twin both;
 static inline int pulse(void) { __asm__ volatile("incl %0" : "+m"(shared)); return 0; }
 """
 EVERYTHING_COMMUTES = {
@@ -34,6 +38,8 @@ EVERYTHING_COMMUTES = {
     "recursion beside an element": "int f(const int *a, int n) { return n ? a[n - 1] + f(a, n - 1) : 0; }",
     "steps of separate indices": "void f(int *d, int *s) { int i = 0, j = 0; d[i++] = s[j++]; *d++ = *s++; }",
     "a step of another member": "void f(struct queue *q, int v) { q->items[q->top++] = v; q->data[q->top++] = v; }",
+    "a step beside a read of another type": "void f(struct log *g, const long *p) { g->line[g->used++] = *p; }",
+    "a step of a global beside a read of another type": "int f(const char *p) { return *p + shared++; }",
     "a step of a global index": "void f(int v) { buffer[count++] = v; }",
     "one changing call": "int f(int *p, int a) { *p = outside(a); return outside(a) + a; }",
     "changing calls in a fixed order": "int f(int a) { return outside(a) && outside(a) ? outside(1) : (outside(2), outside(3)); }",
@@ -71,13 +77,26 @@ PARTS_THAT_CLASH = {
     "arguments": "int f(int (*g)(int, int), int a) { return g(next(&a), next(&a)); }",
     "an index and a value": "void f(int a) { buffer[next(&a)] = next(&a); }",
     "initializers": "int f(int a) { int t[2] = {next(&a), next(&a)}; return t[0]; }",
+    "initializers of the first elements": "int f(int a) { int t[4] = {next(&a), [2] = next(&a)}; return t[0]; }",
+    "a variable whose address is in a list": "int f(int a) { int *t[2] = {&a}; return a + next(t[0]); }",
+    "calls that change a global in a list": "int f(int a) { return listed(a) - listed(a + 1); }",
     "calls through a pointer": "int f(int (*g)(int)) { return g(1) + g(2); }",
     "calls of a function without a body": "int f(int a) { return outside(a) - outside(a); }",
     "a chosen global beside a call without a body": "int f(int a) { return __builtin_choose_expr(1, shared, a) + outside(a); }",
     "a global beside a call without a body": "int f(int a) { return shared + outside(a); }",
     "calls that change a static variable": "int f(int a) { return through(a) - through(a + 1); }",
+    "calls that add to a global": "int f(int a) { return added(a) - added(a + 1); }",
     "steps of one variable": "int f(int a) { return a++ + a++; }",
+    "steps down": "int f(int a) { return a-- + a--; }",
+    "an argument that steps": "int f(int a) { return doubled(a++) + a; }",
+    "the first and the last argument": "int f(int (*g)(int, int, int), int a) { return g(next(&a), 1, next(&a)); }",
     "a step of the assigned variable": "int f(int a) { a = a++ + 1; return a; }",
+    "a step beside a read of the same type": "void f(struct log *g, const unsigned *p) { g->line[g->used++] = *p; }",
+    "a step of a long beside a read of a long long": "long f(struct log *g, const long long *p) { return g->line[0]++ + *p; }",
+    "a step of a signed char beside a read of a char": "int f(struct log *g, const char *p) { return g->last++ + *p; }",
+    "a step of an enum beside a read of its integer type": "unsigned f(struct log *g, unsigned *p) { return g->level++ + *p; }",
+    "a step of a pointer beside a read of another pointer": "int f(struct queue *q, char **p) { return *q->items++ + (*p != 0); }",
+    "a step beside a function without a body": "void f(struct log *g) { g->line[g->used++] = outside(1); }",
     "a step beside a read through a pointer": "int f(int *p) { return *p + (*p)++; }",
     "a member and its step": "int f(struct queue *q) { return q->top++ + q->top; }",
     "a member behind a moved pointer": "int f(struct queue *p, struct queue *q) { return q->top++ + (p++)->top; }",
@@ -87,6 +106,7 @@ USED_BIT_FIELDS = {
     "a member access": ("int f(struct flags *p) { return p->mode; }", "mode"),
     "a positional initializer": ("int f(int a) { struct flags x = {a, 1}; return x.plain; }", "mode"),
     "a designated initializer": ("int f(int a) { struct flags t[1] = {{.mode = a}}; return t[0].plain; }", "mode"),
+    "a list with fewer values": ("int f(int a) { struct flags t[2] = {{a}}; return t[0].plain; }", "mode"),
     "an unnamed record": ("int f(int a) { nibble x = {a}; return sizeof x; }", "low"),
 }
 
@@ -112,8 +132,9 @@ def test_a_used_bit_field_is_reported_where_it_is_declared(tmp_path, needs_clang
     assert f"{member} : " in DECLARATIONS.splitlines()[line - 1] and problem == f"bit-field '{member}': {BIT_FIELD}"
 
 
-def test_a_used_bit_field_of_a_record_without_any_name_is_reported(tmp_path, needs_clang):
-    found = _found(tmp_path, "int f(int a) { struct { unsigned odd : 3; } x = {a}; return sizeof x; }")
+@pytest.mark.parametrize("record", ["struct { unsigned odd : 3; }", "struct holder { struct { unsigned odd : 3; }; }"])
+def test_a_used_bit_field_of_a_record_without_any_name_is_reported(tmp_path, needs_clang, record):
+    found = _found(tmp_path, f"int f(int a) {{ {record} x = {{a}}; return sizeof x; }}")
     assert (DECLARATIONS.count("\n") + 1, f"bit-field 'odd': {BIT_FIELD}") in found
 
 
@@ -140,14 +161,15 @@ def test_a_member_of_a_type_the_tree_shows_is_not_reported(tmp_path, needs_clang
 
 
 DROPPED_VOLATILE = {
-    "a partly filled array": "int f(void) { int *t[4] = { (int *)&device }; return *t[0]; }",
     "a local pointer": "int f(void) { int *p = (int *)&device; return *p - *p; }",
     "a global pointer": "int *const seen = (int *)&device;",
     "another type": "char f(void) { char *p = (char *)&device; return *p; }",
     "a typedef": "uint32_t f(void) { uint32_t *p = (uint32_t *)&clock; return *p; }",
     "a member of a typedef": "uint32_t f(void) { return read((int *)&usart.status); }",
     "a struct typedef": "int f(void) { struct queue *q = (struct queue *)&ring; return q->top; }",
+    "a tag named like its typedef": "int f(void) { struct twin *t = (struct twin *)&both; return t->top; }",
     "an array": "int f(void) { int *p = (int *)inputs; return *p; }",
+    "a list with fewer values": "int f(void) { int *t[2] = {(int *)&device}; return *t[0]; }",
     "an integer": "int f(void) { int *p = (int *)(uintptr_t)&device; return *p; }",
     "typeof": "int f(void) { __typeof__(device) *q = &device; int *p = (int *)q; return *p; }",
     "another level": "int f(address *a) { cursor *c = (cursor *)a; return **c; }",
