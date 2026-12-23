@@ -13,7 +13,7 @@
 | `TIMEOUT` | 21 | 工具超時（CBMC 求解、測試執行、`inductive` 關卡的任一工具步驟…；逾時永遠不是部分通過） | 任一必要關卡 TIMEOUT |
 | `TOOL_ERROR` | 30 | 工具缺失、崩潰、輸出無法解析、記憶體耗盡、後端內部錯誤；`inductive` 關卡 ERROR（`cbmc`、`goto-cc`、`goto-instrument` 不是經過測試的 5.95.1、違反 harness 規則或可信符號規則、CBMC 無法判定的性質）；也包括 provider 失敗：已建立的 provider 在生成時出錯或生成的程式碼被拒絕（`generate`、`run`），`run` 無法為生成建立 provider，或需要修復時無法建立 provider（`repair`、`run`；驗證判定保留在 `initial_status` / `verification.status`，原因在 `messages`） | 任一必要關卡 ERROR；或上述 provider / 生成失敗 |
 | `SPEC_UNAPPROVED` | 40 | 沒有可信任的規格：未批准、規格/harness/測試/標頭被改、簽章無效。**報告中的任何結果都不是驗證結果** | spec 關卡 |
-| `REPAIR_EXHAUSTED` | 50 | 修復達到最大回合數仍未得到成功狀態；工作區未修改，最佳候選碼保存在 `best-candidate/` | repair / run |
+| `REPAIR_EXHAUSTED` | 50 | 修復達到最大回合數，或批准在修復期間失效而提前停止，仍未得到成功狀態；工作區未修改，最佳候選碼保存在 `best-candidate/` | repair / run |
 
 ## 彙總優先順序（最差在前）
 
@@ -37,8 +37,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 `verification.status`、`verification.exit_code`、`verification.reasons`、`verification.reason_codes` 仍是**快照**的判定，`verification.success` 為 `false`。失敗狀態不變。
 
 生成（`generate`、`run`）在寫入之前比較要生成的檔案與第一次詢問模型之前的位元組：有任何不同時不寫任何檔案，以 `TOOL_ERROR` 結束，您的修改保留。
-修復以初次驗證讀到的位元組為準：可編輯檔在修復開始前已改變時不執行任何回合（狀態仍是初次驗證的失敗狀態）；在修復期間改變時不寫回任何檔案，
-修復後的原始碼留在 `verified-candidate/`。只有 `--no-write` 而未寫回的候選不做這項比較：它的成功只說明該候選，訊息也註明工作區未經驗證。
+修復以初次驗證讀到的位元組為準：規格所列的檔案在修復開始前已改變時不執行任何回合（狀態仍是初次驗證的失敗狀態）；可編輯檔在修復期間改變時不寫回任何檔案，
+修復後的原始碼留在 `verified-candidate/`；受保護檔在修復期間改變時批准失效，該回合之後不再執行其他回合。只有 `--no-write` 而未寫回的候選不做這項比較：它的成功只說明該候選，訊息也註明工作區未經驗證。
 
 未偵測的缺口：最後一次比較之後的修改，包括寫回時比較與取代檔案之間的修改。要發佈的檔案應自行與 `verify --json` 的
 `verification.source_hashes` 比對。之後執行的 `leanc report` 會再比較一次：檔案不同的成功執行顯示 STALE，

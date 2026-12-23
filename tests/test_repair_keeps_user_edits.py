@@ -23,6 +23,7 @@ from leanc.pipeline.write_back import write_back_sources
 
 REPAIRED_FILE = "src/ring.c"
 OTHER_FILE = "src/ring_stats.c"
+PROTECTED_FILE = "harness/ring_harness.c"
 REPAIR_MARK = "/* repaired */\n"
 USER_EDIT = b"/* my edit */\n"
 NOT_UTF8 = b"/* \xff */\n"
@@ -107,6 +108,26 @@ def test_an_edit_made_during_the_initial_verification_stops_the_repair(capsys, m
     assert exit_status == 13 and data["status"] == "COUNTEREXAMPLE_FOUND" and data["changed_during_run"] == [rel]
     assert _sources(project) == edited and "repair_rounds" not in data
     assert any("repair not started" in message for message in data["messages"])
+
+
+def test_a_protected_file_edited_during_the_initial_verification_stops_the_repair(capsys, monkeypatch, project):
+    _script(monkeypatch, project, (FOUND_BUG, append_bytes(PROTECTED_FILE, USER_EDIT)))
+    exit_status, data = run_json(capsys, "repair", approved_spec(project), *MOCK_REPAIR)
+    assert exit_status == 13 and data["changed_during_run"] == [PROTECTED_FILE] and "repair_rounds" not in data
+    assert any(f"repair not started: {PROTECTED_FILE} changed" in message for message in data["messages"])
+
+
+@pytest.mark.parametrize(
+    ("edit", "changed"), [(append_bytes(PROTECTED_FILE, USER_EDIT), [PROTECTED_FILE]), (no_edit, [])], ids=["edited", "revoked"]
+)
+def test_a_round_that_finds_the_approval_void_is_the_last_one(capsys, monkeypatch, project, edit, changed):
+    before = _sources(project)
+    _script(monkeypatch, project, (FOUND_BUG, no_edit), (Status.SPEC_UNAPPROVED, edit))
+    exit_status, data = run_json(capsys, "repair", approved_spec(project), *MOCK_REPAIR)
+    assert exit_status == 50 and len(data["repair_rounds"]) == 1 and _sources(project) == before
+    assert data.get("changed_during_run", []) == changed
+    (message,) = [message for message in data["messages"] if repair_loop_module.APPROVAL_LOST_NOTE in message]
+    assert (PROTECTED_FILE in message) == bool(changed)
 
 
 def test_a_file_the_user_creates_during_the_repair_is_never_overwritten(capsys, monkeypatch, project):
