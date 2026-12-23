@@ -54,9 +54,12 @@ ASSUMING_H = """\
 #include <stdlib.h>
 #include "FRAMAC_SHARE/sensor.h"
 #define RANGE_AXIOM weight_range
+#define JOINED(a, b) a##b
 /*@ axiomatic Weight {
       logic integer weight(integer n) reads \\nothing;
       axiom RANGE_AXIOM: \\forall integer n; 0 <= weight(n) <= 100;
+      axiom nonnegative: \\forall integer n; 0 <= weight(n);
+      axiom JOINED(ato, i): weight(0) == 0;
     } */
 /*@ requires -1000 <= a <= 1000 && 0 <= b <= 1000;
     assigns \\nothing;
@@ -165,8 +168,8 @@ def test_every_assumed_property_of_the_project_is_listed_and_the_libc_is_counted
     ctx.spec.sources.headers.append(sensor)
     res = run_wp(ctx)
     assert res.outcome is Outcome.PASS, res.summary
-    axiom, sensor_contract, target, library = _assumed_statements(res)
-    assert axiom.endswith("global annotations: Axiom 'weight_range'")
+    axioms, sensor_contract, target, library = _assumed_statements(res)
+    assert axioms.endswith("global annotations: Axiom 'atoi'; Axiom 'nonnegative'; Axiom 'weight_range'")
     assert "read_sensor(): " in sensor_contract
     for clause in ("ensures bounded: 0 <= \\result <= 100", "Post-condition for 'cold'", "assigns \\nothing;"):
         assert clause in sensor_contract
