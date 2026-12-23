@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: s2-inductive-harness-size
+version: 1
+title: "An inductive harness that assumes a bound from sizeof(va_list)"
+requirement: |
+  Return x divided by two.
+language: {name: c, standard: c17}
+target:
+  function: p_half
+  signature: "unsigned p_half(unsigned x)"
+  params:
+    - {name: x, type: unsigned, description: "any value"}
+  returns:
+    type: unsigned
+    description: "x / 2"
+contract:
+  preconditions:
+    - {id: PRE1, text: "none"}
+  postconditions:
+    - {id: POST1, text: "the result is x / 2"}
+  safety:
+    - {id: SAFE1, text: "no undefined behaviour", checks: [bounds, pointer]}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_p.c
+  cases:
+    - {name: one, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/p_harness.c
+  checks: [unsigned-overflow]
+  unwind: 6
+  timeout_s: 300
+inductive:
+  harness: harness/p_inductive.c
+  contracts: inductive/loops.json
+  functions: [p_half]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]
