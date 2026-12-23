@@ -53,6 +53,7 @@ VAR_DECL = "VarDecl"
 DECLARATION_KINDS = frozenset({FUNCTION_DECL, VAR_DECL})
 REFERENCE_KIND = "DeclRefExpr"
 ASM_LABEL_KIND = "AsmLabelAttr"
+FUNCTION_BODY_KIND = "CompoundStmt"
 STATIC_STORAGE = "static"
 CALL_OPEN = b"("
 HORIZONTAL_SPACE = b" \t"
@@ -72,6 +73,7 @@ class FileRole(Enum):
 
 
 SYSTEM_ROLES = frozenset({FileRole.SYSTEM, FileRole.ALIASED})
+HEADER_ROLES = SYSTEM_ROLES | {FileRole.PROTECTED}
 
 
 class CodeOrigin(Enum):
@@ -95,6 +97,8 @@ class UnitAstFacts:
     references: Mapping[str, tuple[Reference, ...]]
     editable_declared: frozenset[str] = frozenset()
     protected_declared_in: Mapping[str, str] = field(default_factory=dict)
+    editable_defined: frozenset[str] = frozenset()
+    protected_defined_in: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,8 @@ class _Collected:
     implicit_declared: set[str] = field(default_factory=set)
     references: dict[str, list[Reference]] = field(default_factory=dict)
     editable_declared: set[str] = field(default_factory=set)
+    editable_defined: set[str] = field(default_factory=set)
+    protected_defined_in: dict[str, str] = field(default_factory=dict)
     protected_declared_in: dict[str, str] = field(default_factory=dict)
 
 
@@ -252,6 +258,7 @@ class _FactsWalker:
         located = self.cursor.located(location)
         if node.get(KIND_KEY) in DECLARATION_KINDS:
             self.note_editable_declaration(node, located)
+            self.note_function_definition(node, located)
         if not top_level or scope is None:
             return
         scope.origin = self.scope_origin(located)
@@ -265,6 +272,20 @@ class _FactsWalker:
         if self.both_in(located, frozenset({FileRole.PROTECTED})) or self.both_in(located, SYSTEM_ROLES):
             return
         self.collected.editable_declared.add(name)
+
+    def roles_that_name(self, located: _Located) -> frozenset[FileRole | None]:
+        spelled, expanded = self.role(located.spelling), self.role(located.expansion)
+        return frozenset({expanded} if spelled is FileRole.PSEUDO else {spelled, expanded})
+
+    def note_function_definition(self, node: dict, located: _Located) -> None:
+        name = _text(node, NAME_KEY)
+        if not name or node.get(KIND_KEY) != FUNCTION_DECL or not _has_inner(node, FUNCTION_BODY_KIND):
+            return
+        roles = self.roles_that_name(located)
+        if not roles <= HEADER_ROLES or located.expansion is None:
+            self.collected.editable_defined.add(name)
+        elif FileRole.PROTECTED in roles:
+            self.collected.protected_defined_in.setdefault(name, located.expansion.file)
 
     def top_level_declaration(self, node: dict, located: _Located) -> None:
         name = _text(node, NAME_KEY)
@@ -282,7 +303,7 @@ class _FactsWalker:
         if spelled is not FileRole.PROTECTED or expanded is not FileRole.PROTECTED:
             return
         self.check_token(located.spelling, name)
-        if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_asm_label(node):
+        if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_inner(node, ASM_LABEL_KIND):
             self.collected.protected_declared.add(name)
             self.collected.protected_declared_in.setdefault(name, located.spelling.file)
 
@@ -336,9 +357,9 @@ class _Deferred:
     top_level: bool
 
 
-def _has_asm_label(node: dict) -> bool:
+def _has_inner(node: dict, kind: str) -> bool:
     inner = node.get(INNER_KEY, [])
-    return isinstance(inner, list) and any(isinstance(item, dict) and item.get(KIND_KEY) == ASM_LABEL_KIND for item in inner)
+    return isinstance(inner, list) and any(isinstance(item, dict) and item.get(KIND_KEY) == kind for item in inner)
 
 
 def _top_level(root: Any) -> list:
@@ -372,6 +393,8 @@ def unit_ast_facts(
         references={name: tuple(found) for name, found in collected.references.items()},
         editable_declared=frozenset(collected.editable_declared),
         protected_declared_in=dict(collected.protected_declared_in),
+        editable_defined=frozenset(collected.editable_defined),
+        protected_defined_in=dict(collected.protected_defined_in),
     )
 
 
