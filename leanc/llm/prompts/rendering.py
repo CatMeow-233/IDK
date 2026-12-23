@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from leanc.foundation.models import (
     OWNERSHIP_TRACE_LABEL,
     Diagnostic,
     FailureReport,
     Location,
+    PolicyViolation,
     VerificationResult,
 )
+from leanc.llm.base import AttemptFeedback
 from leanc.llm.prompts.text import (
     DEFAULT_LIMITS,
     PromptLimits,
+    fence,
     numbered_excerpt,
     truncate,
 )
@@ -19,6 +23,20 @@ from leanc.specs.model import Spec
 
 MAX_DIAGNOSTIC_PATH_STEPS = 10
 MAX_TRACE_STEP_CHARS = 300
+MAX_ATTEMPT_DIFF_CHARS = 12_000
+MAX_ATTEMPT_FAILURES = 4
+MAX_ATTEMPT_ERRORS = 10
+MAX_ATTEMPT_VIOLATIONS = 10
+LAST_ATTEMPT_HEADING = (
+    "## The last candidate that was checked: round {number} (NOT accepted: the sources above do not contain it, and "
+    "the line numbers below are its own)"
+)
+NOTHING_NEW = (
+    "Every error and failure the tools reported for it is also reported, at the same place, for the sources above."
+)
+ATTEMPT_ERRORS_HEAD = "errors the tools reported for it that are new or at another place:\n"
+ATTEMPT_FAILURES_HEAD = "its failures that are new, have new evidence or are at another place:\n"
+NO_CANDIDATE_SINCE = "The later round(s) {numbers} gave no other candidate to check; their notes above say why."
 
 
 def _enum_text(value: object) -> str:
@@ -123,9 +141,37 @@ def render_history(history: list[dict], limits: PromptLimits = DEFAULT_LIMITS) -
     if len(history) > len(shown):
         out.append(f"- ... {len(history) - len(shown)} earlier round(s) omitted")
     for entry in shown:
-        entry_json = json.dumps(entry, ensure_ascii=False, sort_keys=True, default=str)
+        entry_json = json.dumps(entry, ensure_ascii=False, default=str)
         out.append("- " + truncate(entry_json, limits.max_item_chars, label="round"))
     return "\n".join(out)
+
+
+def _violation_lines(violations: list[PolicyViolation]) -> str:
+    lines = [f"- {v.rule}: {v.message}" for v in violations[:MAX_ATTEMPT_VIOLATIONS]]
+    if len(violations) > len(lines):
+        lines.append(f"- ... {len(violations) - len(lines)} more violation(s) omitted")
+    return "\n".join(lines)
+
+
+def render_attempt(attempt: AttemptFeedback, current_round: int, limits: PromptLimits = DEFAULT_LIMITS) -> str:
+    limits = replace(limits, max_failures=MAX_ATTEMPT_FAILURES, max_diagnostics=MAX_ATTEMPT_ERRORS)
+    parts = [LAST_ATTEMPT_HEADING.format(number=attempt.round)]
+    if attempt.round + 1 < current_round:
+        numbers = ", ".join(str(number) for number in range(attempt.round + 1, current_round))
+        parts.append(NO_CANDIDATE_SINCE.format(numbers=numbers))
+    if not (attempt.violations or attempt.gates_without_verdict or attempt.errors or attempt.failures):
+        parts.append(NOTHING_NEW)
+    parts.append("its diff:\n" + fence(truncate(attempt.diff, MAX_ATTEMPT_DIFF_CHARS, label="diff"), "diff"))
+    if attempt.violations:
+        parts.append("policy violations:\n" + _violation_lines(attempt.violations))
+    if attempt.gates_without_verdict:
+        shown = (truncate(gate, limits.max_item_chars, label="gate") for gate in attempt.gates_without_verdict)
+        parts.append("gates that reached no complete verdict on it:\n" + "\n".join(f"- {gate}" for gate in shown))
+    if attempt.errors:
+        parts.append(ATTEMPT_ERRORS_HEAD + render_diagnostics(attempt.errors, limits))
+    if attempt.failures:
+        parts.append(ATTEMPT_FAILURES_HEAD + render_failures(attempt.failures, limits))
+    return "\n".join(parts)
 
 
 def render_verification(result: VerificationResult, limits: PromptLimits = DEFAULT_LIMITS) -> str:

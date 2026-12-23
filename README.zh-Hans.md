@@ -216,6 +216,8 @@ jq -r '.verification.source_hashes | to_entries[] | "\(.value)  \(.key)"' out.js
 
 控制台文字、`report.md`、`verification.md` 与 `leanc.log` 会把控制字符（换行与制表符除外）显示为 `\xNN`，因此取自被测代码的文字不能改写终端画面。`raw/`、`logs/` 下的文件与 JSON 输出中的值不做这种转换。
 
+测试用例以错误的退出码结束时，该失败的 `explanation` 会引用测试程序 stderr 的最后几行。被测代码也能写入这些内容，因此它们只是提示，不是证据。
+
 C 项目出现 LeakSanitizer 失败时，`ownership_trace` 保存对该泄漏测试用例做插桩重放得到的证据。它不参与判定。C++ 测试程序不追踪。如果某个测试用例的程序从第二个线程、从一个以上的进程（fork）、或从继承了追踪环境的被追踪程序映像的第二次启动中调用被追踪代码或被追踪的分配函数，或者在追踪运行时忙碌时于信号处理函数中执行被追踪代码，`details["ownership_trace"]` 中只会有一条说明而没有证据。fork 出的子进程只有在它是唯一调用过被追踪代码或 `malloc`/`calloc`/`realloc`/`free` 的进程时才保留证据：父进程在 fork 之前或之后做过这类调用就会失去证据。检测不到的情况：从不调用被追踪代码或被追踪分配函数的线程或子进程、去掉追踪环境后程序映像的第二次启动，以及在运行时空闲时执行的信号处理函数。内容如下：
 
 - `allocation`：配置点。
@@ -236,7 +238,7 @@ agent 修正代码有两种方式：
 1. **外部 agent 循环。** 运行 `leanc verify SPEC --json`，读取 `verification.failures`（位置、输入、性质）与 `raw_ref`。只修改 `sources.editable` 列出的文件（规格有时还包括 `inductive.contracts` 或 `lean.proofs`），然后再验证。遇到 exit 0，或 40（需要人处理）、20/21/30（不是代码缺陷，请看 `reasons` 与 `reason_codes`；`loop_without_contract`、`contract_rejected` 与 `inductive_step_failed` 需要修改 `inductive.contracts`）时停止。带有 `changed_during_run` 的 exit 20 不必停止：`verify` 运行期间规格或所列文件被修改，请再验证一次。
 2. **内置循环。** 运行 `leanc run SPEC --provider openai --json`（或 `repair`）。Lean C 会调用模型、对每个补丁做策略检查，并且只把所有必需关卡都通过的候选写回：验证通过的候选（`VERIFIED_BOUNDED` / `VERIFIED_INDUCTIVE` / `PROVED`），或者在既没有 `cbmc` 也没有 `wp` 关卡的规格中状态仍为 `UNKNOWN` 的候选（`--no-write` 不把修复后的候选写回；在 `run` 中，生成缺少的源文件或以 `--regenerate` 重新生成时仍会写入 `sources.editable`）。运行期间您对可编辑文件的修改会保留：修复不会开始，或者已完成的候选留在该次运行的 `verified-candidate/`（只有在最后一次检查与写入之间那一刻的修改检测不到）。
 
-修复策略会拒绝以下补丁：写入可编辑文件以外的文件、加入 `__CPROVER_*` / `LEANC_*` / `__builtin_assume`、删除 `assert`、抑制警告或 sanitizer、`#include` 逃逸、`system`/`exec`/`fork`/`socket`、inline asm、把目标函数掏空，以及过大的补丁。重复的补丁会被判定为循环。结果变成 `UNKNOWN`/`TIMEOUT` 不算改善。使用 `inductive` 关卡时，契约文件必须通过子句文法（`LOOP_CONTRACT`）；在只剩证明关卡未通过、且其中包含 `inductive` 的轮次，修改其他任何文件都会在验证前被拒绝（`CONTRACTS_ONLY_ROUND`）；而当 `inductive` 关卡在修复会话开始时没有通过时，C 代码与会话开始时不同、且通过 `inductive` 关卡的候选会在验证后被拒绝（`INDUCTIVE_CODE_EDIT`）：它永远不会被接受或写回，其源文件留在 `repair/round-<n>/blocked-candidate/` 供人审查。修复衡量进展时，`inductive` 阶段的原因代码与失败一起计算。
+修复策略会拒绝以下补丁：写入可编辑文件以外的文件、加入 `__CPROVER_*` / `LEANC_*` / `__builtin_assume`、删除 `assert`、抑制警告或 sanitizer、`#include` 逃逸、`system`/`exec`/`fork`/`socket`、inline asm、把目标函数掏空，以及过大的补丁。重复的补丁会被判定为循环。结果变成 `UNKNOWN`/`TIMEOUT` 不算改善；失败只有在它的关卡对新候选得出完整判决时才算已修复（没有运行、无法构建测试程序、出错、超时或留下未检查部分的关卡没有修复任何东西）。一旦剩余关卡的任何结果都无法让候选成为改善，这些关卡在该轮中为 `SKIPPED`。下一个 prompt 会展示最近一个被拒绝或还原的候选：它的差异、违反的策略、新的或位置不同的错误与失败，以及每个运行了却没有得出完整判决的关卡的摘要。使用 `inductive` 关卡时，契约文件必须通过子句文法（`LOOP_CONTRACT`）；在只剩证明关卡未通过、且其中包含 `inductive` 的轮次，修改其他任何文件都会在验证前被拒绝（`CONTRACTS_ONLY_ROUND`）；而当 `inductive` 关卡在修复会话开始时没有通过时，C 代码与会话开始时不同、且通过 `inductive` 关卡的候选会在验证后被拒绝（`INDUCTIVE_CODE_EDIT`）：它永远不会被接受或写回，其源文件留在 `repair/round-<n>/blocked-candidate/` 供人审查。修复衡量进展时，`inductive` 阶段的原因代码与失败一起计算。
 
 ## LLM provider
 

@@ -18,6 +18,7 @@ from leanc.foundation.models import (
     FailureKind,
     FailureReport,
 )
+from leanc.foundation.redact import redact
 from leanc.foundation.runner import ProcResult
 from leanc.rules.findings import unique_id
 from leanc.specs.model import TestCase
@@ -34,10 +35,13 @@ OUTPUT_LIMIT_EXPLANATION = (
     "and output were not checked."
 )
 TIMEOUT_EXPLANATION = "Non-termination (or extreme slowness) on this input; no verdict about its output."
-EXIT_CODE_EXPLANATION = (
-    "The trusted test driver signals a failed check through its exit status; see the "
-    "case's stderr for the failing check."
-)
+EXIT_CODE_EXPLANATION = "The trusted test driver signals a failed check through its exit status."
+STDERR_LABEL = " Last stderr lines of the test program, which the code under test can also write: "
+EMPTY_STDERR_NOTE = " The test program wrote nothing to stderr."
+SHOWN_STDERR_LINES = 5
+SHOWN_STDERR_CHARS = 400
+STDERR_LINE_SEPARATOR = " | "
+CUT_MARK = "..."
 STDOUT_EXPLANATION = "The program's standard output must equal tests.cases[].expect_stdout exactly."
 CPU_LIMIT_REASON = "CPU time limit"
 WALL_CLOCK_REASON = "wall-clock timeout"
@@ -83,6 +87,19 @@ def first_difference(expected: str, got: str) -> str:
                 f"got {got_line!r:.{DIFF_VALUE_MAX_CHARS}}"
             )
     return f"outputs differ only in line endings / trailing newline (expected {len(expected)} chars, got {len(got)})"
+
+
+def _printable(line: str) -> str:
+    return "".join(char if char.isprintable() else " " for char in line).strip()
+
+
+def last_stderr_lines(stderr: str) -> str:
+    lines = [line for line in map(_printable, stderr.splitlines()) if line][-SHOWN_STDERR_LINES:]
+    shown = redact(STDERR_LINE_SEPARATOR.join(lines))
+    if not shown:
+        return EMPTY_STDERR_NOTE
+    cut = CUT_MARK if len(shown) > SHOWN_STDERR_CHARS else ""
+    return STDERR_LABEL + cut + shown[-SHOWN_STDERR_CHARS:]
 
 
 def _sandbox_failed_to_start(proc: ProcResult) -> bool:
@@ -189,7 +206,8 @@ class _CaseJudge:
             return
         self.oracle_failed = True
         got = f"exit code {proc.exit_code}" if proc.exit_code is not None else "no exit code"
-        self.oracle("exit-code", f"{got}{self._exit_status_hint()}, expected {case.expect_exit}", EXIT_CODE_EXPLANATION)
+        message = f"{got}{self._exit_status_hint()}, expected {case.expect_exit}"
+        self.oracle("exit-code", message, EXIT_CODE_EXPLANATION + last_stderr_lines(proc.stderr))
 
     def _exit_status_hint(self) -> str:
         proc = self.run.proc

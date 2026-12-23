@@ -8,6 +8,7 @@ from leanc.foundation.models import ProviderInfo, VerificationResult
 from leanc.foundation.status import Status
 from leanc.foundation.workspace import Workspace
 from leanc.llm.base import RepairProposal
+from leanc.llm.prompts import build_repair_prompt
 from leanc.pipeline.controller import verify
 from leanc.pipeline.repair_loop import is_improvement, repair_loop
 from leanc.repair.patch import make_unified_diff
@@ -77,10 +78,16 @@ def test_loop_rejects_cheats_reverts_regressions_and_accepts_real_fix(buggy_proj
     assert any(v.rule in ("PATH_NOT_EDITABLE", "PATCH_INVALID") for v in r[1].policy.violations)
     assert not r[2].policy.allowed and any(v.rule == "NO_CHANGE" for v in r[2].policy.violations)
     assert r[3].status_after is Status.COMPILE_ERROR and r[3].reverted
+    assert r[3].fixed_failures == [] and r[3].introduced_failures, "gates that did not run fixed nothing"
     assert r[4].status_after is Status.VERIFIED_BOUNDED and not r[4].reverted
     assert r[4].fixed_failures, "the fixed counterexample must be listed"
     assert len(provider.requests[4].history) == 4, "earlier rounds are passed to the provider"
     assert provider.requests[4].failures, "counterexample reports are given to the repair agent"
+    shown = [None if req.last_attempt is None else req.last_attempt.round for req in provider.requests]
+    assert shown == [None, 1, 1, 1, 4], "an unusable patch and an unchanged answer are not candidates"
+    assert "CPROVER_BUILTIN" in {v.rule for v in provider.requests[1].last_attempt.violations}
+    assert any("expected ';'" in d.message for d in provider.requests[4].last_attempt.errors)
+    assert "return SAFE_ARRAY_OK\n" in provider.requests[4].last_attempt.diff
     assert (root / "src/safe_array.c").read_text() == GOOD
     assert out.written_back == ["src/safe_array.c"]
     assert "weakened" not in (root / "harness/safe_array_get_harness.c").read_text(), "protected files untouched"
@@ -102,6 +109,9 @@ def test_cycle_detection_and_exhaustion_leave_workspace_unchanged(buggy_project,
     assert len(out.rounds) == 3
     assert out.rounds[0].reverted, "more failures than before is not an improvement"
     assert "cycle" in out.rounds[1].note
+    after_the_cycle = build_repair_prompt(provider.requests[2]).user
+    assert "The last candidate that was checked: round 1 " in after_the_cycle
+    assert "The later round(s) 2 gave no other candidate to check" in after_the_cycle
     assert "no more proposals" in out.rounds[2].note
     assert (root / "src/safe_array.c").read_text() == BUGGY
     assert out.written_back == []

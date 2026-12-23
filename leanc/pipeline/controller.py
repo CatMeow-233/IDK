@@ -136,12 +136,20 @@ def _gate_runner(name: str) -> Callable[[BackendContext], StageResult]:
     return _GATE_RUNNERS[name]
 
 
+def _skipped_summary(why: str) -> str:
+    return f"skipped: {why}"
+
+
+def is_skipped_for(stage: StageResult, why: str) -> bool:
+    return stage.outcome is Outcome.SKIPPED and stage.summary == _skipped_summary(why)
+
+
 def _skipped(stage: str, why: str, required: bool = True) -> StageResult:
     return StageResult(
         stage=stage,
         outcome=Outcome.SKIPPED,
         status=outcome_to_status(stage, Outcome.SKIPPED),
-        summary=f"skipped: {why}",
+        summary=_skipped_summary(why),
         required=required,
     )
 
@@ -260,6 +268,9 @@ def _revoked(approval: ApprovalCheck, tampered: StageResult) -> ApprovalCheck:
     return approval.model_copy(update={"approved": False, "reasons": tampered.details["reasons"]})
 
 
+GiveUp = Callable[[list[StageResult], list[str]], str | None]
+
+
 @dataclass
 class _GateSequence:
     spec: Spec
@@ -270,10 +281,13 @@ class _GateSequence:
     stages: list[StageResult]
     blocked_reason: str | None = None
     integrity_blocked_reason: str | None = INTEGRITY_NOT_RUN
+    give_up: GiveUp | None = None
 
     def run(self) -> None:
-        for gate in sorted(self.spec.gates, key=GATE_ORDER.index):
+        gates = sorted(self.spec.gates, key=GATE_ORDER.index)
+        for number, gate in enumerate(gates, start=1):
             self._run_or_skip(gate)
+            self._consider_giving_up(gates[number:])
         if self.approval.approved:
             self._recheck_approval("after the gates")
 
@@ -301,6 +315,12 @@ class _GateSequence:
             self.blocked_reason = COMPILATION_FAILED
         elif self.options.fail_fast and result.outcome is not Outcome.PASS:
             self.blocked_reason = f"--fail-fast after {gate} {result.outcome.value}"
+
+    def _consider_giving_up(self, gates_left: list[str]) -> None:
+        if self.give_up is None or self.blocked_reason or not gates_left:
+            return
+        if self.stages[-1].outcome is not Outcome.SKIPPED:
+            self.blocked_reason = self.give_up(self.stages, gates_left)
 
     def _recheck_approval(self, when: str) -> bool:
         tampered = _recheck_protected(self.spec, self.ws, self.ctx, when)
@@ -383,6 +403,7 @@ def verify(
     run_id: str | None = None,
     candidate: dict[str, str] | None = None,
     spec: Spec | None = None,
+    give_up: GiveUp | None = None,
 ) -> VerificationResult:
     options = options or VerifyOptions()
     spec_path = Path(spec_path)
@@ -403,7 +424,7 @@ def verify(
 
     _reject_unknown_gate_selection(spec, options)
     if approval.approved or options.check_unapproved:
-        gates = _GateSequence(spec=spec, ws=ws, ctx=ctx, options=options, approval=approval, stages=stages)
+        gates = _GateSequence(spec, ws, ctx, options, approval, stages, give_up=give_up)
         gates.run()
         approval = gates.approval
 

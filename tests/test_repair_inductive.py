@@ -35,17 +35,19 @@ from leanc.foundation.status import Outcome, Status
 from leanc.llm.inductive_prompts import reason_code_text
 from leanc.llm.prompts import build_repair_prompt
 from leanc.pipeline import repair_loop as repair_loop_module
-from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON
-from leanc.pipeline.repair_loop import (
+from leanc.pipeline.attempt_feedback import (
     MAX_PROOF_FEEDBACK_ITEM_CHARS,
     MAX_PROOF_FEEDBACK_ITEMS,
     PROOF_FEEDBACK_HEAD,
+    proof_feedback,
+)
+from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON
+from leanc.pipeline.repair_loop import repair_loop
+from leanc.pipeline.repair_progress import (
     PROOF_GATES,
     contracts_only_round,
     is_improvement,
-    proof_feedback,
     proof_repairable,
-    repair_loop,
 )
 from leanc.repair.policy import CONTRACTS_ONLY_RULE, RULES, check_candidate
 from leanc.rules.loop_contracts import LOOP_CONTRACT_RULE
@@ -376,6 +378,20 @@ def test_proof_feedback_leaves_out_the_codes_of_other_proof_gates(gate):
     assert proof_feedback(alone) == ""
     mixed = proof_feedback(verification(inductive_stage(Outcome.INCONCLUSIVE, [STEP_FAILURE]), _proof_stage(gate)))
     assert f"({INDUCTIVE_GATE})" in mixed and f"({gate})" not in mixed
+
+
+def test_a_round_that_keeps_the_counterexample_and_breaks_the_proof_gate_is_reverted(
+    tmp_path, wp_only_project, monkeypatch
+):
+    root, spec = wp_only_project
+    initial = verification(wp_stage(Outcome.INCONCLUSIVE), cbmc=Outcome.FAIL)
+    broken_annotation = verification(wp_stage(Outcome.ERROR, []), cbmc=Outcome.FAIL)
+    monkeypatch.setattr(repair_loop_module, "verify", lambda *args, **kwargs: broken_annotation)
+    provider = RecordingMockProvider(write_mock_rounds(tmp_path / "mock", {SOURCE: _sources(root)[SOURCE] + "\n"}))
+    outcome = repair_loop(root / SPEC_FILE, spec, root, provider, initial, run_dir=tmp_path / "run", max_rounds=1)
+    (reverted,) = outcome.rounds
+    assert reverted.reverted and reverted.fixed_failures == [] and outcome.final is initial
+    assert "not re-checked: wp: INCONCLUSIVE -> ERROR" in reverted.note
 
 
 def test_a_reverted_wp_only_round_keeps_the_plain_reverted_note(tmp_path, wp_only_project, monkeypatch):

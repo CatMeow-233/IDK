@@ -401,7 +401,7 @@ def test_timeout(tmp_path):
     res = run_compile(ctx)
     assert res.outcome is Outcome.TIMEOUT
     assert res.status is Status.TIMEOUT
-    assert "timed out" in res.summary
+    assert "timed out" in res.summary and res.details["timeouts"] == ["src/a.c"]
     assert res.invocations[0].timed_out
 
 

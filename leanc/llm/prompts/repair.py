@@ -5,6 +5,7 @@ from leanc.llm.cpp_prompts import cpp_system
 from leanc.llm.inductive_prompts import inductive_feedback, inductive_repair_note
 from leanc.llm.prompts.rendering import (
     interface_summary,
+    render_attempt,
     render_diagnostics,
     render_failures,
     render_history,
@@ -124,6 +125,7 @@ def _tool_evidence_parts(req: RepairRequest, limits: PromptLimits) -> list[str]:
         "## Failures reported by the verification tools\n" + failures,
         "## Diagnostics\n" + render_diagnostics(req.diagnostics, limits),
         "## Earlier repair rounds (do not repeat rejected or reverted ideas)\n" + render_history(req.history, limits),
+        *([render_attempt(req.last_attempt, req.round, limits)] if req.last_attempt is not None else []),
     ]
 
 
