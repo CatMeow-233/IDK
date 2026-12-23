@@ -216,18 +216,19 @@ def test_the_command_names_the_path_that_forces_the_full_suite(tree, monkeypatch
 def test_the_command_becomes_a_sharded_suite_run_of_the_selection(tree, monkeypatch, capsys):
     started = []
 
-    def record(program, argv):
-        started.append((program, argv, Path.cwd()))
+    def record(program, argv, env):
+        started.append((program, argv, Path.cwd(), env["PYTHONPATH"]))
         raise SystemExit(SUITE_EXIT_CODE)
 
     monkeypatch.chdir(tree.parent)
     monkeypatch.setattr(affected_tests, "REPO", tree)
     monkeypatch.setattr(affected_tests, "_changed_files", lambda base: ["tests/test_plain.py"])
-    monkeypatch.setattr(affected_tests.os, "execv", record)
+    monkeypatch.setattr(affected_tests.os, "execve", record)
+    monkeypatch.setenv("PYTHONPATH", "/another/checkout")
     monkeypatch.setattr("sys.argv", ["affected_tests.py", "--run"])
     with pytest.raises(SystemExit) as ended:
         affected_tests.main()
     assert ended.value.code == SUITE_EXIT_CODE
     selected = sorted([*ALWAYS_RUN, "tests/test_plain.py"])
-    assert started == [(sys.executable, [sys.executable, "-m", "scripts.sharded_suite", *selected], tree)]
+    assert started == [(sys.executable, [sys.executable, "-m", "scripts.sharded_suite", *selected], tree, str(tree))]
     assert capsys.readouterr().out.split() == selected

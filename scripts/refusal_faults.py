@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import argparse
 import ast
-import os
 import shutil
 import subprocess
 import sys
@@ -12,7 +10,14 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from scripts.corpus_calls import REPO, CorpusInterrupted, children_stopped_on_signals, communicate, run_parallel
+from scripts.corpus_calls import (
+    REPO,
+    CorpusInterrupted,
+    children_stopped_on_signals,
+    communicate,
+    parser_with_jobs,
+    run_parallel,
+)
 from scripts.gate.environment import command_env
 
 PYTEST = ("-m", "pytest", "-x", "-q", "--no-header", "--tb=no", "-p", "no:cacheprovider")
@@ -213,10 +218,9 @@ def _run(modules: list[str], selection: list[str], jobs: int, work: Path) -> int
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m scripts.refusal_faults", description=DESCRIPTION)
+    parser = parser_with_jobs(__file__, DESCRIPTION)
     parser.add_argument("modules", nargs="+", help="paths of leanc modules, such as leanc/rules/acsl.py")
     parser.add_argument("--tests", nargs="+", required=True, help="pytest selections (files or node ids) that must notice")
-    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="pytest processes at the same time")
     args = parser.parse_args(argv)
     known = {path.relative_to(REPO).as_posix() for path in (REPO / PACKAGE).rglob("*.py")}
     if unknown := [module for module in args.modules if module not in known]:

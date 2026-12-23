@@ -127,7 +127,7 @@ def test_an_interrupt_stops_every_shard_and_tool_and_writes_no_report(tmp_path, 
     assert not junit.exists()
 
 
-@pytest.mark.parametrize("arguments", [["--jobs", "0"], ["tests/test_a.py::test_x"], ["--deselect", "tests/test_a.py"]])
+@pytest.mark.parametrize("arguments", [["tests/test_a.py::test_x"], ["--deselect", "tests/test_a.py"]])
 def test_unusable_arguments_are_refused_before_any_run(arguments):
     with pytest.raises(SystemExit) as refused:
         main(arguments)

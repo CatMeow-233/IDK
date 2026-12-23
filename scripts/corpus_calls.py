@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import signal
@@ -61,6 +62,23 @@ class LeancRun:
     payload: dict
     stderr: str
     seconds: float
+
+
+def job_count(text: str) -> int:
+    jobs = int(text)
+    if jobs < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return jobs
+
+
+def parser_with_jobs(script: str, description: str) -> argparse.ArgumentParser:
+    own = Path(script).resolve()
+    parser = argparse.ArgumentParser(prog=f"python -m scripts.{own.stem}", description=description)
+    if own.parent.parent != REPO:
+        parser.error(f"{own} would test {REPO}, where its imports come from: use python -m in the checkout to test")
+    parser.add_argument("--jobs", type=job_count, default=os.cpu_count() or 1,
+                        help="processes at the same time (default: the CPU count)")
+    return parser
 
 
 def child_argv(args: list[str]) -> list[str]:

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import argparse
-import os
 import re
 import shutil
 import sys
@@ -14,7 +12,14 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from scripts.corpus_calls import REPO, CorpusInterrupted, children_stopped_on_signals, communicate, run_parallel
+from scripts.corpus_calls import (
+    REPO,
+    CorpusInterrupted,
+    children_stopped_on_signals,
+    communicate,
+    parser_with_jobs,
+    run_parallel,
+)
 from scripts.gate.environment import command_env
 from scripts.gate.junit import counts_of, read_suites
 
@@ -147,13 +152,10 @@ def run_suite(root: Path, jobs: int, paths: list[str], junit: Path | None) -> in
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m scripts.sharded_suite", description=DESCRIPTION)
-    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="pytest processes at the same time")
+    parser = parser_with_jobs(__file__, DESCRIPTION)
     parser.add_argument("--junitxml", type=Path, help="write one junit report that holds every test")
     parser.add_argument("paths", nargs="*", help="test files or directories (default: the whole suite)")
     args = parser.parse_args(argv)
-    if args.jobs < 1:
-        parser.error("--jobs must be at least 1")
     if any(NODE_SEPARATOR in path for path in args.paths):
         parser.error("a shard runs whole files: node ids are not supported")
     try:

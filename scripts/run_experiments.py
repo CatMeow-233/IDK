@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import argparse
 import json
-import os
 import platform
 import shutil
 import subprocess
@@ -26,6 +24,7 @@ from scripts.corpus_calls import (
     children_stopped_on_signals,
     leanc,
     leanc_env,
+    parser_with_jobs,
     run_parallel,
 )
 
@@ -220,15 +219,12 @@ def _meta() -> dict:
     }
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(argv: list[str] | None = None) -> int:
+    ap = parser_with_jobs(__file__, DESCRIPTION)
     ap.add_argument("--examples", default=str(REPO / "examples"))
     ap.add_argument("--out", default=str(REPO / "experiments" / "results"))
     ap.add_argument("--only", nargs="*", help="run only these example names")
-    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="leanc processes at the same time (wp examples: 1)")
-    args = ap.parse_args()
-    if args.jobs < 1:
-        ap.error("--jobs must be at least 1")
+    args = ap.parse_args(argv)
     examples = sorted(p.parent for p in Path(args.examples).glob("*/expected.yaml"))
     if args.only:
         examples = [e for e in examples if e.name in set(args.only)]

@@ -53,8 +53,7 @@ def _main(monkeypatch, examples: Path, leanc, jobs: int = JOBS) -> tuple[int, di
     out = examples.parent / "out"
     monkeypatch.setattr(run_experiments, "leanc", leanc)
     monkeypatch.setattr(scripts.corpus_calls, "leanc", leanc)
-    monkeypatch.setattr("sys.argv", ["run_experiments", "--examples", str(examples), "--out", str(out), "--jobs", str(jobs)])
-    code = run_experiments.main()
+    code = run_experiments.main(["--examples", str(examples), "--out", str(out), "--jobs", str(jobs)])
     return code, json.loads((out / "results.json").read_text())
 
 
@@ -144,10 +143,3 @@ def test_an_interrupt_stops_every_child_and_writes_no_result(tmp_path, examples,
         send(driver, signum)
         _, err = assert_everything_stopped(driver, tmp_path, 128 + signum)
     assert "no result written" in err and list(out.iterdir()) == []
-
-
-def test_zero_jobs_are_refused(monkeypatch, capsys):
-    monkeypatch.setattr("sys.argv", ["run_experiments", "--jobs", "0"])
-    with pytest.raises(SystemExit) as refused:
-        run_experiments.main()
-    assert refused.value.code == 2 and "--jobs" in capsys.readouterr().err

@@ -536,7 +536,8 @@ def main() -> int:
         return 0
     sys.stdout.flush()
     os.chdir(REPO)
-    os.execv(sys.executable, [sys.executable, "-m", SUITE_MODULE, *selection.tests])
+    own_scripts_and_leanc = os.environ | {"PYTHONPATH": str(REPO)}
+    os.execve(sys.executable, [sys.executable, "-m", SUITE_MODULE, *selection.tests], own_scripts_and_leanc)
 
 
 if __name__ == "__main__":
