@@ -26,6 +26,7 @@ from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import shadowed_definition_problem, shared_definition_problem, unit_symbol_tables
 from leanc.backends.cbmc.implicit_int import check_implicit_int
+from leanc.backends.cbmc.native_replay import native_disagreement
 from leanc.backends.cbmc.program_inputs import approved_harness_problem, cprover_declaration_problem, prepare_inputs
 from leanc.backends.cbmc.properties import (
     PropertyTally,
@@ -279,4 +280,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
     _record_unreached_code(gate, verify_run)
+    disagreement = native_disagreement(gate)
+    if disagreement is not None:
+        gate.diagnostics.append(disagreement)
+        return gate.finish(Outcome.INCONCLUSIVE, f"CBMC verdict inconclusive: {disagreement.message}")
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))

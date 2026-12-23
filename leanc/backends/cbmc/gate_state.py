@@ -88,6 +88,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "editable_assumptions": None,
         "static_state": [],
         "unreached_code": None,
+        "native_replay": None,
         "assigned_conditions": [],
         "cbmc_warnings": [],
         "notes": [],
@@ -107,6 +108,7 @@ class CbmcGate:
     failures: list[FailureReport] = field(default_factory=list)
     platform: str | None = None
     inputs: ProgramInputs | None = None
+    runs: dict[Mode, CbmcRun] = field(default_factory=dict)
     bodiless_functions: list[str] = field(default_factory=list)
     undeclared_functions: list[str] = field(default_factory=list)
     implicit_int: list[ImplicitInt] = field(default_factory=list)
@@ -163,6 +165,7 @@ class CbmcGate:
             static_state=self.details["static_state"],
             unmeasured_release=unmeasured,
             unreached_code=self.details["unreached_code"],
+            native_replay=self.details["native_replay"],
         )
         return StageResult(
             stage=STAGE,
@@ -204,6 +207,7 @@ class CbmcGate:
             raise ValueError("the CBMC translation units were not prepared")
         run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode), selected)
         self.invocations.append(run.invocation)
+        self.runs[mode] = run
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref
         if not self.details.get("cbmc_version"):

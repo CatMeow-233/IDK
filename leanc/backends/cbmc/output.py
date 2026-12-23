@@ -81,6 +81,7 @@ class CbmcOutput:
     parse_error: str | None = None
     results: list[dict] | None = None
     goals: list[dict] | None = None
+    tests: list[dict] = field(default_factory=list)
     cprover_status: str | None = None
     program: str | None = None
     platform: str | None = None
@@ -111,6 +112,8 @@ def interpret_output(text: str) -> CbmcOutput:
             output.results = [result for result in message["result"] if isinstance(result, dict)]
         elif "goals" in message and isinstance(message["goals"], list):
             output.goals = [goal for goal in message["goals"] if isinstance(goal, dict)]
+        elif "tests" in message and isinstance(message["tests"], list):
+            output.tests = [test for test in message["tests"] if isinstance(test, dict)]
         elif "cProverStatus" in message:
             output.cprover_status = str(message["cProverStatus"])
         elif "program" in message:
