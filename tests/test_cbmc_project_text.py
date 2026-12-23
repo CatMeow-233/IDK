@@ -370,6 +370,14 @@ def _agreement(ctx: BackendContext, results: list[ProcResult], by_clang: str = "
     return project_text_agreement(ctx, cbmc_limits(ctx), unit, texts[0], lambda label, argv: next(runs))
 
 
+def test_a_file_is_read_once_whatever_the_number_of_line_markers(tmp_path, monkeypatch):
+    ctx, reads, read_text = _project(tmp_path), [], Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda path, **how: reads.append(path) or read_text(path, **how))
+    text = f'int a;\n# 40 "{EDITABLE}"\nint b;\n# 80 "{EDITABLE}"\nint c;'
+    assert _agreement(ctx, [], text, text) is Agreement.SAME_TOKENS
+    assert reads == [ctx.snapshot_dir / EDITABLE]
+
+
 def test_equal_output_that_is_no_module_accepts_nothing(tmp_path):
     assert isinstance(_agreement(_project(tmp_path), [_result("clang version 18.1.3\n")] * 2), TextProblem)
 

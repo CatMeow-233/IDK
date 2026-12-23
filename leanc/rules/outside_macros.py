@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from leanc.lang.c_lexer import CSource
+from leanc.rules.c_text import has_uncertain_literal_ends
 from leanc.rules.preprocessor import (
     MACRO_DEFINITION_DIRECTIVES, Directive, Origin, defined_macro, flagged_linemarker, identifiers, linemarker, parse_directives,
 )
@@ -22,7 +23,8 @@ FEATURE_TEST_MACROS = frozenset(
 EVERY_LINE = float("inf")
 TRIGRAPH_BACKSLASH = "??/"
 BACKSLASH = "\\"
-_MACRO_CHANGE_RE = re.compile(r"(?:#|%:)(?:\s|/\*.*?\*/)*(?:define|undef)(?:\s|/\*.*?\*/)+([A-Za-z_]\w*)", re.ASCII | re.DOTALL)
+_MACRO_CHANGE_RE = re.compile(r"(?:#|%:)(?:\s|/\*.*?\*/)*+(?:define|undef)(?:\s|/\*.*?\*/)++([A-Za-z_]\w*)", re.ASCII | re.DOTALL)
+_RAW_STRING_RE = re.compile(r"\b(?:u8|[LuU])?R\"")
 
 
 class MacroRead(NamedTuple):
@@ -42,12 +44,18 @@ class _OutsideText(NamedTuple):
     named_by_macros: set[str]
 
 
+def _without_certain_comments(view: CSource) -> str:
+    lines = view.nocomment.split("\n")
+    uncertain = any(_RAW_STRING_RE.search(line) or has_uncertain_literal_ends(line) for line in lines)
+    return view.text if uncertain else view.nocomment
+
+
 def _changes(file: str, raw: str) -> list[tuple[str, Origin]]:
     views = [CSource(text) for text in dict.fromkeys((raw, raw.replace(TRIGRAPH_BACKSLASH, BACKSLASH)))]
     return [
         (change[1], Origin(file, view.line_of(change.start())))
         for view in views
-        for change in _MACRO_CHANGE_RE.finditer(view.text)
+        for change in _MACRO_CHANGE_RE.finditer(_without_certain_comments(view))
         if change[1] not in FEATURE_TEST_MACROS
     ]
 

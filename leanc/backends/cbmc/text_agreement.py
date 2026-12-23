@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -175,6 +176,7 @@ def snapshot_file(ctx: BackendContext) -> Callable[[str], str | None]:
 
 
 def _file_text(ctx: BackendContext) -> Callable[[str], str | None]:
+    @cache
     def read(name: str) -> str | None:
         path = Path(os.path.abspath(ctx.snapshot_dir), name)
         return path.read_text(encoding="utf-8", errors=SNAPSHOT_TEXT_ERRORS) if path.is_file() else None
