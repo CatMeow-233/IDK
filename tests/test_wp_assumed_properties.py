@@ -22,7 +22,8 @@ from leanc.backends.wp.assumed_properties import (
     inline_assembly,
     parse_property_report,
 )
-from leanc.backends.wp.assumptions import ASSUMED_WITHOUT_PROOF, WARNINGS_ABOUT_THE_CODE
+from leanc.backends.wp.assumptions import ASSUMED_WITHOUT_PROOF, FRAMA_C_WARNING
+from leanc.backends.wp.console import SKIPPED_RTE_GUARDS
 from leanc.foundation.status import Outcome
 
 RULE = "-" * 80 + "\n"
@@ -65,10 +66,12 @@ TEXT_WITH_ASSEMBLY = r"""# 1 "src/impl.c"
 int f(void) __asm__
   ("g"); inline void h(void) { asm("" ::: "memory"); __asm volatile("nop"); }
 """
+CAST_WARNING = "[wp] src/impl.c:{line}: Warning: \n  Cast with incompatible pointers types (source: sint32*) (target: uint8*)\n"
 UNION_WARNING = (
-    "[wp:union] src/impl.c:9: Warning: \n  Accessing union fields with Hoare model might be unsound.\n"
+    "[wp:union] src/impl.c:{line}: Warning: \n  Accessing union fields with Hoare model might be unsound.\n"
     "  Please refer to WP manual.\n"
 )
+UNDEFINED_PREDICATE_WARNING = "[wp] Warning: No definition for 'sorted' interpreted as reads nothing\n"
 MEMORY_MODEL_HYPOTHESIS = "[wp] src/impl.c:3: Warning: \n  Memory model hypotheses for function 'add':\n  requires x;\n"
 PUNNING_H = """\
 extern int counter;
@@ -141,6 +144,10 @@ def _assumed_statements(res) -> list[str]:
     return [text for text in res.details["assumptions"] if ASSUMED_WITHOUT_PROOF in text or "could not be listed" in text]
 
 
+def _warning_statements(res) -> list[str]:
+    return [text for text in res.details["assumptions"] if FRAMA_C_WARNING in text]
+
+
 def test_the_property_report_is_read_entry_by_entry():
     assert parse_property_report(REPORT) == [
         AssumedProperty(None, "Axiom 'weight_range'", "axiom weight_range"),
@@ -182,19 +189,32 @@ def test_a_function_with_generated_clauses_is_named_and_the_list_is_not_called_e
     res = run_wp(fake_framac(PASSING, console))
     assert res.outcome is Outcome.PASS and not _assumed_statements(res)
     assert any("clauses generated for: read_sensor" in text for text in res.details["assumptions"])
-    assert not any(WARNINGS_ABOUT_THE_CODE in text for text in res.details["assumptions"])
+    assert not _warning_statements(res)
 
 
 def test_inline_assembly_is_found_where_it_is_code():
     assert inline_assembly([TEXT_WITH_ASSEMBLY, TEXT_WITH_ASSEMBLY]) == ["include/a.h:7", "include/a.h:8"]
 
 
-def test_a_warning_about_the_code_is_named_and_the_list_is_not_called_empty(fake_framac):
-    res = run_wp(fake_framac(PASSING, UNION_WARNING * 2 + MEMORY_MODEL_HYPOTHESIS + PASS_CONSOLE))
+def test_every_warning_is_named_once_with_all_its_places(fake_framac):
+    casts = "".join(CAST_WARNING.format(line=line) for line in range(40, 9, -1))
+    unions = "".join(UNION_WARNING.format(line=line) for line in (9, 8, 9))
+    res = run_wp(fake_framac(PASSING, casts + unions + MEMORY_MODEL_HYPOTHESIS + PASS_CONSOLE))
     assert res.outcome is Outcome.PASS and not _assumed_statements(res)
-    (statement,) = [text for text in res.details["assumptions"] if WARNINGS_ABOUT_THE_CODE in text]
-    assert statement.count("src/impl.c:9: Warning: Accessing union fields with Hoare model might be unsound.") == 1
-    assert "hypotheses" not in statement and any("(assumed): add: requires x;" in text for text in res.details["assumptions"])
+    cast, union = _warning_statements(res)
+    assert cast.endswith("(" + ", ".join(f"src/impl.c:{line}" for line in range(40, 9, -1)) + ")")
+    assert union == (
+        f"{FRAMA_C_WARNING}: [wp:union] Accessing union fields with Hoare model might be unsound. Please refer to WP "
+        "manual. (src/impl.c:9, src/impl.c:8)"
+    )
+    assert any("(assumed): add: requires x;" in text for text in res.details["assumptions"])
+
+
+def test_a_warning_without_a_place_is_named_and_the_list_is_not_called_empty(fake_framac):
+    skipped = "".join(f"{message}\n" for message in SKIPPED_RTE_GUARDS)
+    res = run_wp(fake_framac(PASSING, skipped + UNDEFINED_PREDICATE_WARNING + PASS_CONSOLE))
+    assert res.outcome is Outcome.PASS and not _assumed_statements(res)
+    assert _warning_statements(res) == [f"{FRAMA_C_WARNING}: [wp] No definition for 'sorted' interpreted as reads nothing"]
 
 
 def test_a_proof_of_a_wrong_function_names_the_union_and_the_assembly_it_rests_on(tmp_path, needs_framac):
@@ -203,8 +223,9 @@ def test_a_proof_of_a_wrong_function_names_the_union_and_the_assembly_it_rests_o
     assert res.outcome is Outcome.PASS, res.summary
     (assembly,) = _assumed_statements(res)
     assert assembly.endswith("inline assembly changes only the outputs in its operand list: include/add.h:7")
-    (warnings,) = [text for text in res.details["assumptions"] if WARNINGS_ABOUT_THE_CODE in text]
-    assert "[wp:union] src/impl.c:" in warnings and "[kernel:asm:clobber] include/add.h:7:" in warnings
+    clobber, union = sorted(_warning_statements(res))
+    assert "[kernel:asm:clobber] " in clobber and clobber.endswith("(include/add.h:7)")
+    assert "[wp:union] " in union and all(f"src/impl.c:{line}" in union for line in (6, 7, 8))
 
 
 def test_only_a_pass_is_followed_by_the_property_report(fake_framac):
@@ -225,6 +246,7 @@ def test_a_proof_that_assumes_nothing_says_so(tmp_path, needs_framac):
     assert res.outcome is Outcome.PASS, res.summary
     (statement,) = _assumed_statements(res)
     assert statement.endswith("inline assembly, contracts of functions without a body): none")
+    assert not _warning_statements(res)
 
 
 def test_a_proof_from_the_axioms_of_a_why3_module_names_the_module(tmp_path, needs_framac):

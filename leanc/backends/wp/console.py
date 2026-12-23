@@ -9,6 +9,10 @@ GOALS_DISCHARGED_WITHOUT_PROVER = ("Terminating", "Unreachable")
 NO_GOALS_MARKER = "No goal generated"
 WARNING_MARKER = "Warning:"
 CACHE_MARKER = "[Cache]"
+SKIPPED_RTE_GUARDS = (
+    "[wp] Warning: Skipped RTE guards: unaligned pointers (\\aligned not supported)",
+    "[wp] Warning: Skipped RTE guards: invalid function pointer calls (\\valid_function not supported)",
+)
 ERROR_MARKERS = (
     "User Error",
     "Frama-C aborted",
@@ -31,7 +35,6 @@ _MISSING_SPEC_RE = re.compile(r"Neither code nor specification for function (\w+
 _GENERATED_CLAUSES_RE = re.compile(r"Neither code nor explicit [\w ,]+? for function (\w+)")
 _GOALS_SCHEDULED_RE = re.compile(r"^\[wp\] \d+ goals? scheduled$")
 _FAILED_SMOKE_TEST_RE = re.compile(r"^\[wp\] (?P<file>.+):(?P<line>\d+): Warning: Failed smoke-test$")
-_WARNING_ABOUT_A_PLACE_RE = re.compile(r"^\[[\w:.-]+\] .+?:\d+: Warning: ")
 _MEMORY_MODEL_HYPOTHESIS_RE = re.compile(r"Memory model hypotheses for function '(\w+)':\s*(.*)$")
 
 
@@ -57,7 +60,7 @@ class WarningFacts:
     memory_model_hypotheses: list[str] = field(default_factory=list)
     missing_specification: list[str] = field(default_factory=list)
     generated_clauses: list[str] = field(default_factory=list)
-    other_places: list[str] = field(default_factory=list)
+    other: list[str] = field(default_factory=list)
 
 
 def parse_console(text: str) -> ConsoleSummary:
@@ -135,6 +138,15 @@ def contract_merge_warning(console_text: str) -> str | None:
     return merge.group(0) if merge else None
 
 
+def _one_entry_per_text(warnings: list[str]) -> list[str]:
+    places: dict[str, list[str]] = {}
+    for warning in dict.fromkeys(warnings):
+        head, _, text = warning.partition(f" {WARNING_MARKER} ")
+        tag, _, place = head.partition(" ")
+        places.setdefault(f"{tag} {text}", []).append(place.removesuffix(":"))
+    return [f"{text} ({', '.join(listed)})" if any(listed) else text for text, listed in places.items()]
+
+
 def warning_facts(warnings: list[str]) -> WarningFacts:
     facts = WarningFacts()
     for warning in warnings:
@@ -149,7 +161,7 @@ def warning_facts(warnings: list[str]) -> WarningFacts:
         generated = _GENERATED_CLAUSES_RE.search(warning)
         if generated and generated.group(1) not in facts.generated_clauses:
             facts.generated_clauses.append(generated.group(1))
-        if not (hypothesis or missing or generated) and _WARNING_ABOUT_A_PLACE_RE.match(warning):
-            facts.other_places.append(warning)
-    facts.other_places = list(dict.fromkeys(facts.other_places))
+        if not (hypothesis or missing or generated or warning in SKIPPED_RTE_GUARDS):
+            facts.other.append(warning)
+    facts.other = _one_entry_per_text(facts.other)
     return facts
