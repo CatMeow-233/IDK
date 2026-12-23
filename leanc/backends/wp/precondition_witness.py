@@ -13,15 +13,16 @@ from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.verdict import excerpt
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.sandbox import SandboxMounts
-from leanc.rules.acsl import find_annotations, target_contracts
+from leanc.rules.acsl import TargetContract, find_annotations, target_contracts
 from leanc.specs.model import TestCase
 
 E_ACSL_COMPILER = "e-acsl-gcc"
 E_ACSL_TEST = "e-acsl-test"
+GENERATED_PREFIX = "__gen_e_acsl_"
 WITNESS_BUDGET_S = 60.0
 NONCE_BYTES = 8
-EXPIRED = f"the {WITNESS_BUDGET_S:g} s for this check were used up"
-TRUE, FALSE, UNDEFINED = "true", "false", "undefined"
+EXPIRED = "the time for this check was used up"
+TRUE, FALSE, UNDEFINED, UNSURE = "true", "false", "undefined", "unsure"
 REPORT_EVALUATED_CLAUSES = f"""\
 #include <stdio.h>
 #include <string.h>
@@ -44,11 +45,11 @@ static int already_reported(const char *clause, const char *verdict)
 
 void __e_acsl_assert(int predicate, __e_acsl_assert_data_t *data)
 {{
-    static const char is_true[] = "{TRUE}", is_false[] = "{FALSE}", is_undefined[] = "{UNDEFINED}";
-    int precondition = strcmp(data->kind, "Precondition") == 0 && strcmp(data->fct, TARGET) == 0;
-    int unusable = !__e_acsl_sound_verdict || (!predicate && strcmp(data->kind, "RTE") == 0);
-    const char *verdict = unusable ? is_undefined : predicate ? is_true : is_false;
-    if ((!precondition && !unusable) || already_reported(data->pred_txt, verdict)) return;
+    static const char is_true[] = "{TRUE}", is_false[] = "{FALSE}", is_undefined[] = "{UNDEFINED}", is_unsure[] = "{UNSURE}";
+    int undefined = !predicate && strcmp(data->kind, "RTE") == 0;
+    const char *verdict = !__e_acsl_sound_verdict ? is_unsure : undefined ? is_undefined : predicate ? is_true : is_false;
+    if (!undefined && strcmp(data->kind, "Precondition") != 0) return;
+    if (already_reported(data->pred_txt, verdict)) return;
     fprintf(stderr, "\\n%s %s %s:%d ", MARKER, verdict, data->file, data->line);
     for (const char *c = data->pred_txt; *c; c++) fputc(*c == '\\n' ? ' ' : *c, stderr);
     fputc('\\n', stderr);
@@ -56,6 +57,7 @@ void __e_acsl_assert(int predicate, __e_acsl_assert_data_t *data)
 """
 
 _REQUIRES_RE = re.compile(r"\brequires\b")
+_BEHAVIOR_CHECK_RE = re.compile(r":\d+ (?:all|complete|disjoint) behaviors ")
 
 
 @dataclass(frozen=True)
@@ -65,10 +67,19 @@ class CaseWitness:
     problem: str | None
 
 
+def _requires_clauses(contracts: list[TargetContract]) -> int:
+    return sum(
+        len(_REQUIRES_RE.findall(annotation.body))
+        for contract in contracts
+        for annotation in find_annotations(contract.text)
+    )
+
+
 def _evaluated(proc: ProcResult, marker: str) -> dict[str, list[str]]:
-    found: dict[str, list[str]] = {TRUE: [], FALSE: [], UNDEFINED: []}
-    for verdict, clause in re.findall(rf"^{marker} ({TRUE}|{FALSE}|{UNDEFINED}) (.*)$", proc.stderr, re.MULTILINE):
-        found[verdict].append(clause)
+    found: dict[str, list[str]] = {TRUE: [], FALSE: [], UNDEFINED: [], UNSURE: []}
+    for verdict, clause in re.findall(rf"^{marker} ({'|'.join(found)}) (.*)$", proc.stderr, re.MULTILINE):
+        if verdict != TRUE or not _BEHAVIOR_CHECK_RE.search(clause):
+            found[verdict].append(clause)
     return found
 
 
@@ -76,7 +87,12 @@ def _case_problem(proc: ProcResult, case: TestCase, clauses: dict[str, list[str]
     if clauses[UNDEFINED]:
         return f"E-ACSL found an undefined operation while it evaluated the contract ({excerpt(clauses[UNDEFINED], 1)})"
     if clauses[FALSE]:
-        return f"a requires clause is false ({excerpt(clauses[FALSE], 1)})"
+        return f"a precondition is false ({excerpt(clauses[FALSE], 1)})"
+    if clauses[UNSURE]:
+        return (
+            f"E-ACSL marks its own result as unsure ({excerpt(clauses[UNSURE], 1)}), as it does after a call of a library "
+            "function it does not model, such as strtol or fgets"
+        )
     if proc.error or proc.timed_out or proc.output_truncated:
         return proc.error or ("timed out" if proc.timed_out else "printed too much")
     if proc.exit_code != case.expect_exit:
@@ -91,6 +107,7 @@ class _WitnessProgram:
         self.gate = gate
         self.work = gate.work / "witness"
         self.program = self.work / "test.e-acsl"
+        self.generated = self.work / "test.e-acsl.c"
         self.marker = f"LEANC-PRECONDITION-{secrets.token_hex(NONCE_BYTES)}"
         self.deadline = time.monotonic() + gate.ctx.timeout(WITNESS_BUDGET_S)
 
@@ -105,21 +122,24 @@ class _WitnessProgram:
             E_ACSL_COMPILER, "--compile", "--quiet", "--instrumented-only",
             f"--frama-c-extra=-no-unicode -e-acsl-functions={self.gate.target}",
             f"--extra-cpp-args={options}", f"--cpp-flags={options}", f"--external-assert={report}",
-            f"--ocode={self.work / 'test.e-acsl.c'}", f"--oexec-e-acsl={self.program}",
+            f"--ocode={self.generated}", f"--oexec-e-acsl={self.program}",
             *spec.sources.editable, spec.tests.driver,
         ]
 
     def build(self) -> str | None:
         self.work.mkdir(parents=True, exist_ok=True)
         report = self.work / "report_clauses.c"
-        header = f'#define MARKER "{self.marker}"\n#define TARGET "{self.gate.target}"\n'
-        report.write_text(header + REPORT_EVALUATED_CLAUSES, encoding="utf-8")
+        report.write_text(f'#define MARKER "{self.marker}"\n{REPORT_EVALUATED_CLAUSES}', encoding="utf-8")
         limits = Limits(timeout_s=self.remaining(), memory_mb=self.gate.limits.memory_mb)
         proc = self.gate.invoke("precondition-witness-build", E_ACSL_COMPILER, self._argv(report), limits)
         if proc.ok:
             return None
         messages = (proc.stderr or proc.stdout).strip().splitlines() or ["no message"]
         return proc.error or (EXPIRED if proc.timed_out else f"{E_ACSL_COMPILER} failed: {messages[-1]}")
+
+    def requires_clauses(self) -> int:
+        texts = {self.generated.name: self.generated.read_text(encoding="utf-8", errors="replace")}
+        return _requires_clauses(target_contracts(f"{GENERATED_PREFIX}{self.gate.target}", texts)[:1])
 
     def run_case(self, index: int, case: TestCase) -> CaseWitness:
         gate, tests = self.gate, self.gate.spec.tests
@@ -147,17 +167,9 @@ def _facts(requires: int, problem: str | None, cases: list[CaseWitness]) -> dict
     return {"requires_clauses": requires, "problem": problem, "cases": [asdict(case) for case in cases]}
 
 
-def _requires_clauses(target: str, texts: dict[str, str]) -> int:
-    return sum(
-        len(_REQUIRES_RE.findall(annotation.body))
-        for contract in target_contracts(target, texts)
-        for annotation in find_annotations(contract.text)
-    )
-
-
 def witness_precondition(gate: WpGate, seen_by_frama_c: dict[str, str]) -> dict[str, Any]:
     views = [gate.headers, *({unit: text} for unit, text in seen_by_frama_c.items())]
-    requires = max(_requires_clauses(gate.target, view) for view in views)
+    requires = max(_requires_clauses(target_contracts(gate.target, view)) for view in views)
     tests = gate.spec.tests
     if requires == 0:
         return _facts(0, None, [])
@@ -168,6 +180,7 @@ def witness_precondition(gate: WpGate, seen_by_frama_c: dict[str, str]) -> dict[
     problem = program.build() if allowed else reason
     if problem is not None:
         return _facts(requires, problem, [])
+    requires = max(requires, program.requires_clauses())
     cases = [program.run_case(index, case) for index, case in enumerate(tests.cases)]
     evaluated = {clause for case in cases if case.problem is None for clause in case.clauses}
     if not evaluated:

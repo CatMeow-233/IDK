@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -11,13 +12,15 @@ from leanc.backends.wp.verdict import first_stop
 from leanc.foundation.status import Outcome
 from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
-from leanc.toolchain.context import BackendContext, make_context
+from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
 from wp_support import PASS_CONSOLE, PASSING, fake_framac
 
 HEADER = "#ifndef F_H\n#define F_H\n#include <stddef.h>\n{logic}\n{contract}\n{prototype};\n#endif\n"
 DRIVER = """\
+{prelude}
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "f.h"
 
@@ -32,6 +35,7 @@ CASE = 'if (strcmp(argv[1], "{name}") == 0) {{ {body} }}'
 INDEX_OF_MAX = "size_t f(const int *a, size_t n)"
 INDEX_OF_MAX_BODY = "{ size_t i = 0; for (size_t k = 1; k < n; k++) if (a[k] > a[i]) i = k; return i; }"
 CALL_ON_THREE = "int a[3] = {1, 9, 3}; return f(a, 3) != 1;"
+MANY_CALLS = "int a[3] = {1, 9, 3}; for (int i = 0; i < 30000; i++) if (f(a, 3) != 1) return 1; return 0;"
 SORTED = "/*@ predicate sorted(int *a, integer n) = \\forall integer i, j; 0 <= i <= j < n ==> a[i] <= a[j]; */"
 FACTORIAL = "/*@ logic integer fact(integer n) = n <= 0 ? 1 : n * fact(n - 1); */"
 SUM_AXIOMS = """\
@@ -39,6 +43,8 @@ SUM_AXIOMS = """\
       logic integer sum{L}(int *a, integer n) reads a[0 .. n-1];
       axiom empty{L}: \\forall int *a, integer n; n <= 0 ==> sum(a, n) == 0;
     } */"""
+SUM_OVER_A_THOUSAND = "requires n < 9;\n requires sum(a, n) > 1000;\n assigns \\nothing;"
+BY_FIRST_ELEMENT = "behavior low: assumes a[0] < 0; ensures \\result < n;\n behavior high: assumes a[0] >= 0; ensures \\result < n;\n"
 APPLY = "int f(int divide, int a, int b, int *out)"
 APPLY_CONTRACT = """\
 /*@ requires \\valid(out);
@@ -66,23 +72,34 @@ WITNESSED = {
     "logic": (FACTORIAL, "/*@ requires fact(n) <= 4294967295;\n assigns \\nothing;\n ensures \\result == fact(n); */",
               "unsigned f(unsigned n)", "{ unsigned r = 1; for (unsigned i = 2; i <= n; i++) r *= i; return r; }",
               {"one": "return f(5) != 120;"}, 1),
+    "complete-behaviors": ("", f"/*@ requires 0 < n < 9;\n assigns \\nothing;\n {BY_FIRST_ELEMENT} complete behaviors; */", INDEX_OF_MAX,
+                           INDEX_OF_MAX_BODY, {"many": MANY_CALLS}, 1),
     "behaviors": ("", APPLY_CONTRACT, APPLY, APPLY_BODY,
                   {"add": "int r; return f(0, 1, 2, &r);", "divide": "int r; return f(1, 6, 3, &r);"}, 4),
 }
 NOT_WITNESSED = {
     "quantified-contradiction": ("", QUANTIFIED_CONTRADICTION, "int f(const int *a, int n)", "{ return a[n - 1]; }",
-                      "int a[3] = {0, 1, 2}; return f(a, 3) != 2;", "test case one: a requires clause is false (include/f.h:7 "),
+                      "int a[3] = {0, 1, 2}; return f(a, 3) != 2;", "test case one: a precondition is false (include/f.h:7 "),
     "e-acsl-defect": ("", SORTED_TO_A_SIZE_T, INDEX_OF_MAX, INDEX_OF_MAX_BODY, "int a[3] = {1, 3, 9}; return f(a, 3) != 2;",
                       "test case one: it ended with signal 11"),
     "unsupported": (SUM_AXIOMS, "/*@ requires n < 9;\n requires sum(a, n) < 99;\n assigns \\nothing;\n ensures \\result <= n; */",
                     INDEX_OF_MAX, INDEX_OF_MAX_BODY, CALL_ON_THREE, "E-ACSL evaluated 1 of 2 requires clauses"),
+    "disjoint-behaviors": (SUM_AXIOMS, f"/*@ {SUM_OVER_A_THOUSAND}\n {BY_FIRST_ELEMENT} disjoint behaviors; */", INDEX_OF_MAX,
+                           INDEX_OF_MAX_BODY, CALL_ON_THREE, "E-ACSL evaluated 1 of 2 requires clauses"),
+    "library-call": ("", "/*@ requires n > 0;\n assigns \\nothing;\n ensures \\result <= n; */", INDEX_OF_MAX, INDEX_OF_MAX_BODY,
+                     f'if (strtol("3", NULL, 10) != 3) return 1; {CALL_ON_THREE}',
+                     "test case one: E-ACSL marks its own result as unsure (include/f.h:5 n > 0)"),
     "undefined-read": ("", "/*@ requires a[n] == a[n] || n > 0;\n assigns \\nothing;\n ensures \\result <= n; */",
                        INDEX_OF_MAX, INDEX_OF_MAX_BODY, CALL_ON_THREE, "test case one: E-ACSL found an undefined operation"),
     "no-build": ("", "/*@ requires valid_read_string(s);\n assigns \\nothing;\n ensures \\result == 0; */", "int f(const char *s)",
                  "{ return 0; }", 'return f("x");', "e-acsl-gcc failed: "),
     "forged-lines": ("", "/*@ requires n > 9;\n assigns \\nothing;\n ensures \\result <= n; */", INDEX_OF_MAX,
                      '{ fprintf(stderr, "\\nLEANC-PRECONDITION true include/f.h:5 n > 9\\n"); return a[0]; }', CALL_ON_THREE,
-                     "test case one: a requires clause is false (include/f.h:5 n > 9)"),
+                     "test case one: a precondition is false (include/f.h:5 n > 9)"),
+}
+CLAUSES_ONLY_THE_DRIVER_ADDS = {
+    "second-contract": f'#include "f.h"\n/*@ requires n < 50;\n assigns \\nothing; */\n{INDEX_OF_MAX};',
+    "second-text": "#define n_max 50",
 }
 EXAMPLE_WITNESSES = {
     "wp_contract_violation": ["found", "absent"],
@@ -92,20 +109,23 @@ EXAMPLE_WITNESSES = {
 ENDINGS = {
     "fine": (CALL_ON_THREE, None),
     "no-call": ("return 0;", "no requires clause of f() was evaluated"),
-    "empty": ("int a[1] = {1}; return f(a, 0) != 0;", "a requires clause is false (include/f.h:5 n > 0)"),
+    "empty": ("int a[1] = {1}; return f(a, 0) != 0;", "a precondition is false (include/f.h:5 n > 0)"),
+    "flood": (f"for (int i = 0; i < 300000; i++) puts(argv[1]); {CALL_ON_THREE}", "printed too much"),
     "wrong": (CALL_ON_THREE.replace("!= 1", "!= 2"), "it ended with exit code 1, not with the expected exit code 0"),
     "crash": ("int a[1] = {1}; return f(a, 100000000000);", "it ended with signal 11, not with the expected exit code 0"),
 }
 
 
-def project(tmp_path: Path, logic: str, contract: str, prototype: str, body: str, cases: dict[str, str]) -> BackendContext:
+def project(
+    tmp_path: Path, logic: str, contract: str, prototype: str, body: str, cases: dict[str, str], prelude: str = ""
+) -> BackendContext:
     root = tmp_path / "proj"
     for name in ("include", "src", "tests"):
         (root / name).mkdir(parents=True)
     (root / "include/f.h").write_text(HEADER.format(logic=logic, contract=contract, prototype=prototype))
     (root / "src/f.c").write_text(f'#include <stdio.h>\n#include "f.h"\n{prototype}\n{body}\n')
     branches = "\n    ".join(CASE.format(name=name, body=body) for name, body in cases.items())
-    (root / "tests/t.c").write_text(DRIVER.format(cases=branches))
+    (root / "tests/t.c").write_text(DRIVER.format(prelude=prelude, cases=branches))
     spec = Spec.model_validate(
         {
             "spec_id": "witness",
@@ -122,10 +142,14 @@ def project(tmp_path: Path, logic: str, contract: str, prototype: str, body: str
     return make_context(spec, root, root / ".leanc" / "runs" / "r1")
 
 
-def witness(ctx: BackendContext, seen_by_frama_c: dict[str, str] | None = None) -> dict:
+def prepared_gate(ctx: BackendContext) -> wp_gate._WpRun:
     gate = wp_gate._WpRun(ctx)
     assert first_stop(gate._locate_framac, gate._read_inputs, gate._prepare_run) is None
-    return precondition_witness.witness_precondition(gate, seen_by_frama_c or {})
+    return gate
+
+
+def witness(ctx: BackendContext, seen_by_frama_c: dict[str, str] | None = None) -> dict:
+    return precondition_witness.witness_precondition(prepared_gate(ctx), seen_by_frama_c or {})
 
 
 @pytest.mark.parametrize("name", sorted(WITNESSED))
@@ -180,6 +204,41 @@ def test_requires_clauses_written_by_a_macro_are_counted_in_the_text_frama_c_rea
     assert found["requires_clauses"] == 2 and found["problem"] is None, found
 
 
+@pytest.mark.parametrize("name", sorted(CLAUSES_ONLY_THE_DRIVER_ADDS))
+def test_a_clause_the_driver_adds_does_not_stand_for_one_e_acsl_left_out(tmp_path, needs_framac, needs_bwrap, name):
+    logic = f"#ifndef n_max\n#define n_max 90\n#endif\n{SUM_AXIOMS}\nint other(void);"
+    contract = "/*@ requires n < n_max;\n requires sum(a, n) > 1000;\n assigns \\nothing; */"
+    prelude, cases = CLAUSES_ONLY_THE_DRIVER_ADDS[name], {"one": CALL_ON_THREE}
+    found = witness(project(tmp_path, logic, contract, INDEX_OF_MAX, INDEX_OF_MAX_BODY, cases, prelude))
+    assert found["problem"] == "E-ACSL evaluated 2 of 3 requires clauses in the test cases", found
+
+
+def test_without_a_sandbox_nothing_is_built_or_run(tmp_path, needs_framac):
+    logic, contract, prototype, body, cases, _ = WITNESSED["ranges"]
+    ctx = project(tmp_path, logic, contract, prototype, body, cases)
+    options = VerifyOptions(sandbox_preference="none")
+    gate = prepared_gate(make_context(ctx.spec, ctx.project_root, tmp_path / "unsandboxed", options))
+    tools = [invocation.tool for invocation in gate.invocations]
+    found = precondition_witness.witness_precondition(gate, {})
+    assert "refusing to execute untrusted programs" in found["problem"] and found["cases"] == []
+    assert [invocation.tool for invocation in gate.invocations] == tools
+
+
+def test_a_case_that_uses_up_the_time_leaves_none_for_the_next(tmp_path, needs_framac, needs_bwrap, monkeypatch):
+    build = precondition_witness._WitnessProgram.build
+
+    def build_and_leave_one_second(program):
+        problem = build(program)
+        program.deadline = time.monotonic() + 1
+        return problem
+
+    monkeypatch.setattr(precondition_witness._WitnessProgram, "build", build_and_leave_one_second)
+    logic, contract, prototype, body, _, _ = WITNESSED["ranges"]
+    cases = {"endless": "for (;;) ;", "late": CALL_ON_THREE}
+    found = witness(project(tmp_path, logic, contract, prototype, body, cases))
+    assert [case["problem"] for case in found["cases"]] == ["timed out", precondition_witness.EXPIRED]
+
+
 def test_the_check_has_its_own_time_limit(tmp_path, needs_framac, needs_bwrap, monkeypatch):
     monkeypatch.setattr(precondition_witness, "WITNESS_BUDGET_S", 0.05)
     logic, contract, prototype, body, cases, _ = WITNESSED["ranges"]
@@ -200,7 +259,7 @@ def test_a_contradiction_no_prover_finds_passes_and_the_scope_says_not_witnessed
     assert res.outcome is Outcome.PASS, res.summary
     (statement,) = [line for line in res.details["assumptions"] if line.startswith("precondition")]
     assert statement.startswith("precondition NOT witnessed")
-    assert all(f"test case {name}: a requires clause is false" in statement for name in cases)
+    assert all(f"test case {name}: a precondition is false" in statement for name in cases)
 
 
 def test_a_pass_without_test_cases_keeps_its_verdict_and_says_not_witnessed(fake_framac):
