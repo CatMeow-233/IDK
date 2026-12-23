@@ -4,7 +4,7 @@
 
 __attribute__((noinline)) unsigned long oracle(const unsigned char *b) { return (unsigned long)b[0] + (unsigned long)b[1]; }
 
-int common_counter;
+__attribute__((common)) int common_counter;
 int zeroed = 0;
 int set = 7;
 const int table[3] = {1, 2, 3};

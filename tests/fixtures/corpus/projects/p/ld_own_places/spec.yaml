@@ -25,7 +25,7 @@ sources:
   headers: [include/crc.h]
   include_dirs: [include]
 compile:
-  flags: [-Wall, -Wextra, -fcommon, -s]
+  flags: [-Wall, -Wextra, -s]
   warnings_policy: report
 static_analysis:
   policy: block
