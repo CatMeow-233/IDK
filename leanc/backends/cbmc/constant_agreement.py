@@ -82,7 +82,7 @@ class _Unit:
         found = Diagnostic(
             tool=TOOL, rule_id=CONSTANT_RULE_ID, severity="error", message=why, location=location or Location(file=self.source)
         )
-        return ToolProblem(Outcome.ERROR, why, [found])
+        return ToolProblem(Outcome.ERROR, why, [found], self.source)
 
     def run(self, tool: str, what: str, text: str, argv: Callable[[str], list[str]]) -> ProcResult:
         path = Path(os.path.abspath(self.ctx.build_dir)) / BUILD_SUBDIR / CONSTANTS_DIR / what.replace(" ", "_") / self.target
@@ -175,8 +175,8 @@ def check_constants(
     root = Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR
     editable = {source for source, _ in inputs.editable}
     details: dict[str, dict[str, Any]] = {}
-    units = zip(inputs.as_preprocessed, inputs.verify, inputs.clang_views, inputs.project_text, strict=True)
-    for as_preprocessed, checked, view, (source, agreement) in units:
+    units = list(zip(inputs.as_preprocessed, inputs.verify, inputs.clang_views, inputs.project_text, strict=True))
+    for as_preprocessed, checked, view, (source, agreement) in reversed(units):
         unit = _Unit(ctx, limits, view, Path(as_preprocessed).relative_to(root), source in editable, invocations)
         found = unit.certified(agreement, Path(checked).read_bytes().decode("utf-8"))
         if isinstance(found, ToolProblem):

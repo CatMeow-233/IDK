@@ -81,7 +81,8 @@ class _Unit:
         location = Location(file=self.source, function=function or None) if origin is None else Location(file=origin.file, line=origin.line)
         place = f"{self.source} in {function}()" if function else location.short()
         summary = f"{place}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
-        return ToolProblem(outcome, summary, [Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)])
+        found = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)
+        return ToolProblem(outcome, summary, [found], self.source)
 
     def output(self, version: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
         path = self.directory / UNIT_FILE
