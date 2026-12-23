@@ -12,6 +12,7 @@ from record_layout_support import (
 )
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.findings import UNAPPLIED_FLAGS
 from leanc.backends.cbmc.gate import RECORD_LAYOUT_PROBLEM
 from leanc.foundation.status import Outcome
 
@@ -88,11 +89,12 @@ def test_without_the_layout_step_cbmc_passes_the_record_beside_a_forged_entry(tm
 
 
 @pytest.mark.parametrize("flag", TYPE_SIZES_NO_RECORD_CARRIES)
-def test_open_gap_a_flag_that_resizes_a_type_no_record_carries_is_not_seen(tmp_path, needs_layout_tools, flag):
+def test_a_flag_that_resizes_a_type_no_record_carries_is_refused_by_the_unapplied_flag_step_only(tmp_path, needs_layout_tools, flag):
     shape = TYPE_SIZES_NO_RECORD_CARRIES[flag]
     assert clang_index_is_outside_the_window(tmp_path, shape)
     res = run_cbmc(shape.project(tmp_path))
-    assert res.outcome is Outcome.PASS, res.summary
+    assert res.outcome is Outcome.INCONCLUSIVE and res.summary == res.details[UNAPPLIED_FLAGS.detail_key]
+    assert f"compile.flags {flag}" in res.summary
     assert RECORD_LAYOUT_PROBLEM not in res.details
 
 

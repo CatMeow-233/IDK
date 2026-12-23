@@ -263,7 +263,12 @@ class Shape:
         )
 
 
+def without_the_unapplied_flag_step(monkeypatch) -> None:
+    monkeypatch.setattr(gate_module, "unapplied_flags_problem", lambda *_: None)
+
+
 def without_the_layout_step(monkeypatch) -> None:
+    without_the_unapplied_flag_step(monkeypatch)
     monkeypatch.setattr(gate_module, "check_record_layouts", lambda *_: RecordLayouts())
 
 
@@ -276,6 +281,7 @@ def without_the_record_census(monkeypatch) -> None:
 
 
 def without_the_target_check(monkeypatch) -> None:
+    without_the_unapplied_flag_step(monkeypatch)
     monkeypatch.setattr(record_layouts_module, "compiled_for_the_modelled_target", lambda _: True)
 
 

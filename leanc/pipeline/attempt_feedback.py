@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
+from leanc.backends.cbmc.findings import unapplied_flags_reasons
 from leanc.foundation.models import Diagnostic, FailureReport, RepairRound, VerificationResult
 from leanc.foundation.status import Outcome, Status, is_success
 from leanc.llm.base import AttemptFeedback
@@ -85,7 +86,13 @@ def reverted_note(rr: RepairRound, before: VerificationResult, after: Verificati
     ):
         if entries:
             note += f" ({label}: {'; '.join(_shown(entries, MAX_NOTED_ITEMS))})"
-    return note if INDUCTIVE_GATE in ruled_out else note + proof_feedback(after)
+    if INDUCTIVE_GATE not in ruled_out:
+        note += proof_feedback(after)
+    return "; ".join([note, *flag_refusals(after)])
+
+
+def flag_refusals(vr: VerificationResult) -> list[str]:
+    return [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
 
 
 def proof_feedback(vr: VerificationResult) -> str:
