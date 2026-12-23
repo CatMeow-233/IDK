@@ -13,6 +13,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
+from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_tree import RefusedCode, Wrap, integer_types, parsed_tree, wrapped
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
@@ -114,6 +115,7 @@ class _Unit:
         integers = integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
         try:
             root = parsed_tree(tree)
+            refuse_code_in_array_sizes(root)
             refuse_misread_initialisers(root, view)
             refuse_inexact_overflow_checks(root, view, integers)
             refuse_address_values(root, view)

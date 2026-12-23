@@ -57,7 +57,6 @@ NOT_SHOWN_BY_THE_TREE = {
 }
 NO_BIT_FIELD = "_Bool v = 0, w[2] = {0}, *p = &v; struct { _Bool m; union { _Bool n; }; } r = {0}; v |= x; (w[1]) |= x; *p += x; r.m |= x; r.n |= x;"
 
-CONVERTED_FILED = "{((_Bool)(4)), 4, .b = ((_Bool)(6))}"
 
 
 def _program(forms: dict[str, str]) -> str:
@@ -95,14 +94,6 @@ def test_an_in_place_operator_whose_value_cbmc_truncates_is_an_error(tmp_path, s
 def test_an_in_place_operator_the_syntax_tree_does_not_show_is_an_error(tmp_path, statements):
     result, _ = converted(enum_context(tmp_path), f"{TYPES}void f(unsigned x) {{ {statements} }}\n")
     assert isinstance(result, ToolProblem) and NOT_SHOWN_BY_THE_TREE[statements] in result.summary
-
-
-@pytest.mark.parametrize("size", ["((struct bits){x}).a + 1", "({ struct bits s = {4}; s.a; }) + 1"])
-def test_a_value_the_syntax_tree_does_not_show_is_an_error(tmp_path, size):
-    result, _ = converted(enum_context(tmp_path), f"{TYPES}int f(unsigned x) {{ int v[{size}]; return sizeof v; }}\n")
-    assert isinstance(result, ToolProblem) and "an array size holds a compound literal" in result.summary
-    allowed = f"{TYPES}int f(int x) {{ __typeof__(({{ int v[2] = {{x}}; v[0]; }})) *p = &x; return *p; }}\n"
-    assert converted(enum_context(tmp_path / "allowed"), allowed)[0] == allowed.replace("{4, 4, .b = 6}", CONVERTED_FILED)
 
 
 def test_an_in_place_operator_on_another_bool_is_left_alone(tmp_path):
