@@ -4,9 +4,9 @@ from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_b
 from leanc.backends.cbmc.compile_flags import platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.coverage import coverage_by_file
-from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
+    OPERAND_AGREEMENT,
     UNAPPLIED_FLAGS,
     ViolationFindings,
     counterexample_verdict,
@@ -46,7 +46,6 @@ CBMC_NOT_FOUND = (
 NOTHING_CHECKED = "CBMC generated no property to check for this harness and code; nothing was verified"
 RECORD_LAYOUT_PROBLEM = "record_layout_problem"
 NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
-OPERAND_AGREEMENT = HeldProblemKind(detail_key="operand_problem", consequence=NO_OPERAND_AGREEMENT)
 CONSTANT_AGREEMENT = HeldProblemKind(detail_key="constant_problem", consequence=NO_CONSTANT_AGREEMENT)
 LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence=NO_PASS_WITHOUT_LAYOUT_AGREEMENT)
 

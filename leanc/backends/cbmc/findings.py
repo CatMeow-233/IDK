@@ -19,6 +19,7 @@ from leanc.backends.cbmc.execution import (
     ran_out_of_memory,
 )
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
+from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.properties import PropertyTally
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.loop_progress import repeated_iterations
@@ -37,6 +38,8 @@ STALLED_LOOP_TEXT = (
     "in the trace of {loops} the last iterations changed nothing, so first check in the code whether the loop makes "
     "progress"
 )
+OPERAND_AGREEMENT = HeldProblemKind(detail_key="operand_problem", consequence=NO_OPERAND_AGREEMENT)
+FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
 UNAPPLIED_FLAGS = HeldProblemKind(
     detail_key="unapplied_flags_problem",
     consequence="the program CBMC checks is not shown to be the one compile.flags build, so this gate cannot pass",
@@ -176,7 +179,9 @@ def counterexample_verdict(
         summary += f"; and {len(counterexamples) - MAX_LISTED_ITEMS} more"
     if unwind_text:
         summary += f". In addition, {unwind_text}"
-    also = [*model_gap_reasons(gate, findings.split), *unapplied_flags_reasons(gate.details)]
+    operands = gate.details.get(OPERAND_AGREEMENT.detail_key)
+    also = [f"{operands}; {FIX_THE_OPERANDS_FIRST}"] if operands else []
+    also += [*model_gap_reasons(gate, findings.split), *unapplied_flags_reasons(gate.details)]
     summary += "".join(f". In addition, {reason}" for reason in also)
     if tally.undecided:
         summary += f". {len(tally.undecided)} property(ies) could not be decided"
