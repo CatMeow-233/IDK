@@ -51,6 +51,7 @@ LONG_LINES = {
     "attributes": ("(a __attribute__((unused, aligned(8)))) " * MANY, 0),
     "attributes_in_each_other": ("__attribute__((" * MANY + "))" * MANY, 0),
     "attributes_without_an_end": ("__attribute__((" * MANY, 1),
+    "string_without_an_end": ('"' + '\\"' * MANY_DIGITS, 0),
 }
 HONEST_TEXTS = [
     "int mode = 1;\nint cleanup(int mode);\nint r = cleanup(mode);\n",
