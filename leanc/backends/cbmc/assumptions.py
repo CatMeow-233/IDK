@@ -27,9 +27,9 @@ MAX_LISTED_PLACES = 20
 UNREACHED_CODE_LABEL = "code that no execution reaches, starting at main() of"
 UNREACHED_HARNESS_CODE = "an assertion in such harness code holds only because no execution evaluates it"
 UNREACHED_CODE_BASIS = (
-    "cbmc --cover location, editable sources and harness file; a listed line can also hold code that is reached; not "
-    "recognised: code after an assumption that blocks every path, a static function that nothing refers to, a "
-    "function with a __CPROVER_HIDE label"
+    "cbmc --cover location, editable sources and harness file; of a line only its first code counts; not recognised: code "
+    "after an assumption that blocks every path, code on the line of its function's closing brace, a static function that "
+    "nothing refers to, a function with a __CPROVER_HIDE label"
 )
 
 

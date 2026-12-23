@@ -71,6 +71,32 @@ int main(void)
     return 0;
 }
 """
+HARNESS_WITH_LIVE_CHECKS = """#include <assert.h>
+#include "cbmc_fx.h"
+#include "leanc.h"
+static int is_status(int rc)
+{
+    if (rc == ARR_OK)
+        return 1;
+    else if (rc == ARR_ERR_RANGE)
+        return 1;
+    else
+        return 0;
+}
+static int is_element(int x) { return x == 1 || x == 2; }
+int main(void)
+{
+    int arr[2] = {1, 2};
+    size_t idx = nondet_size_t();
+    int out = 1;
+    int rc = arr_get(arr, 2, idx, &out);
+    LEANC_REACH("called");
+    assert(is_status(rc) && is_element(out));
+    assert(is_element(out) ||
+           is_status(rc));
+    return is_status(1000);
+}
+"""
 SLOW_RUN = "exec sleep 30"
 CRASHING_RUN = "kill -SEGV $$"
 SOLVER_ERROR = {"messageText": "SAT checker ran out of memory", "messageType": "ERROR"}
@@ -104,9 +130,18 @@ def test_a_pass_names_the_harness_lines_whose_assertions_nothing_evaluates(tmp_p
     rewrite_protected(ctx, HARNESS, HARNESS_WITH_DEAD_CHECKS)
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.PASS, result.summary
-    assert result.details["unreached_code"]["files"][HARNESS] == {"functions": [], "lines": [16, 18, 19, 23, 24]}
+    assert result.details["unreached_code"]["files"][HARNESS] == {"functions": [], "lines": [16, 18, 19, 23]}
     statement = _statement(result)
-    assert f"{HARNESS} line(s) 16, 18-19, 23-24" in statement and UNREACHED_HARNESS_CODE in statement
+    assert f"{HARNESS} line(s) 16, 18-19, 23;" in statement and UNREACHED_HARNESS_CODE in statement
+
+
+def test_no_harness_line_is_listed_when_only_code_that_cbmc_adds_is_never_reached(tmp_path, needs_cbmc):
+    ctx = _context(tmp_path)
+    rewrite_protected(ctx, HARNESS, HARNESS_WITH_LIVE_CHECKS)
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": [], "lines": [6]}}}
+    assert UNREACHED_HARNESS_CODE not in _statement(result)
 
 
 def test_a_pass_that_reaches_every_line_says_none_found(tmp_path, needs_cbmc):
@@ -192,6 +227,12 @@ def test_functions_renamed_by_the_linker_are_judged_per_file():
         _goal("main", 3, UNSATISFIED_GOAL, "harness/h.c"),
     ]
     assert unreached_code(goals, ["src/a.c", "src/b.c"]) == {"src/b.c": {"functions": ["step"], "lines": [10]}}
+
+
+def test_goals_are_read_in_the_order_of_their_numbers():
+    numbered = [(12, 7, SATISFIED_GOAL), (3, 5, UNSATISFIED_GOAL), (2, 5, SATISFIED_GOAL), (10, 6, UNSATISFIED_GOAL), (11, 6, SATISFIED_GOAL)]
+    goals = [_goal("main", line, status) | {"goal": f"main.coverage.{number}"} for number, line, status in numbered]
+    assert unreached_code(goals, [SOURCE]) == {SOURCE: {"functions": [], "lines": [6]}}
 
 
 def test_a_long_list_of_lines_is_cut(tmp_path):
