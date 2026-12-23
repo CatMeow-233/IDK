@@ -20,13 +20,23 @@ from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation import runner
 from leanc.foundation.models import ReasonCode
 from leanc.foundation.reasons import Reason
-from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND, Limits, run_command
+from leanc.foundation.runner import (
+    GCC_CHILD_ENDED_BY_CPU_LIMIT,
+    LLVM_SIGNAL_REPORT,
+    WALL_SECONDS_PER_CPU_SECOND,
+    Limits,
+    run_command,
+)
 from leanc.foundation.status import Outcome
 from leanc.pipeline.repair_progress import _reason_code_key
 from leanc.toolchain.context import BackendContext
 
+COST_FIGURES = {"program_steps", "conditions", "variables", "clauses"}
 SPIN = ["/bin/sh", "-c", "while :; do :; done"]
+GOES_ON_AFTER_THE_SIGNAL = "trap 'printf \"%s\" \"$0\" >&2; exit {status}' XCPU; while :; do :; done"
+SAYS_THE_SAME_AT_ONCE = "printf '%s' \"$0\" >&2; exit 1"
 ONE_CPU_SECOND = "1 s of CPU time"
+SEGFAULT_STATUS = 128 + signal.SIGSEGV
 WAITING_CBMC = '#!/bin/sh\ncase "$*" in *--bounds-check*) sleep {wait_s};; esac\nexec {real} "$@"\n'
 CPU_LIMIT_S = 4
 WAIT_S = 5
@@ -95,6 +105,20 @@ def test_a_limit_on_untrusted_programs_is_not_a_cpu_budget(tmp_path):
     assert result.signal == signal.SIGXCPU and not result.timed_out and result.time_limit == ""
 
 
+@pytest.mark.parametrize("status, limit", [(0, ONE_CPU_SECOND), (1, ONE_CPU_SECOND), (SEGFAULT_STATUS, "")])
+def test_an_llvm_tool_that_goes_on_after_the_cpu_limit_has_timed_out(tmp_path, monkeypatch, status, limit):
+    wall_clock_out_of_reach(monkeypatch)
+    program = ["/bin/sh", "-c", GOES_ON_AFTER_THE_SIGNAL.format(status=status), LLVM_SIGNAL_REPORT]
+    result = run_command(program, cwd=tmp_path, limits=_cpu_counted(1))
+    assert result.exit_code == status and result.time_limit == limit
+
+
+@pytest.mark.parametrize("text", [LLVM_SIGNAL_REPORT, GCC_CHILD_ENDED_BY_CPU_LIMIT])
+def test_a_run_that_is_shorter_than_the_limit_did_not_reach_it(tmp_path, text):
+    result = run_command(["/bin/sh", "-c", SAYS_THE_SAME_AT_ONCE, text], cwd=tmp_path, limits=_cpu_counted(30))
+    assert text in result.stderr and result.time_limit == ""
+
+
 def test_the_wall_clock_counts_alone_where_the_cpu_limit_cannot_be_set(tmp_path, monkeypatch):
     monkeypatch.setattr(resource, "getrlimit", lambda _: (1, 1))
     assert run_command(["sleep", "30"], cwd=tmp_path, limits=_cpu_counted(1)).time_limit == "1 s of wall-clock time"
@@ -113,6 +137,7 @@ def test_every_tool_stopped_by_the_cpu_limit_has_timed_out(tmp_path, needs_cbmc,
     problem = auxiliary_run_problem(tool, proc, limits)
     assert problem is not None and problem.outcome is Outcome.TIMEOUT, problem
     assert problem.summary == f"{tool} timed out after {ONE_CPU_SECOND}; no verdict"
+    assert (LLVM_SIGNAL_REPORT in proc.stderr) == (tool == "clang")
 
 
 def test_an_inductive_step_stopped_by_the_cpu_limit_is_a_timeout(tmp_path, monkeypatch):
@@ -128,11 +153,22 @@ def test_a_verify_run_that_waits_longer_than_the_limit_still_passes(tmp_path, ne
     assert result.outcome is Outcome.PASS, result.summary
 
 
-def test_an_inductive_run_that_waits_longer_than_the_limit_still_passes(tmp_path, needs_cbmc):
+def test_an_inductive_run_that_waits_longer_than_the_limit_still_passes(tmp_path, needs_cbmc, monkeypatch):
+    gate_ends = set()
+    run = BackendContext.run
+
+    def noting_run(self, argv, *, limits, **kwargs):
+        gate_ends.add(limits.busy_until)
+        return run(self, argv, limits=limits, **kwargs)
+
     data = tally_spec_data(("tally_below",), timeout_s=CPU_LIMIT_S)
     ctx = tally_context(tmp_path, data=data, harness="return_only.c", contracts=json.dumps({"loops": [BELOW_LOOP]}))
-    result = run_inductive(_with_waiting_cbmc(cbmc_checked(ctx)))
+    ctx = _with_waiting_cbmc(cbmc_checked(ctx))
+    monkeypatch.setattr(BackendContext, "run", noting_run)
+    result = run_inductive(ctx)
     assert result.outcome is Outcome.PASS, result.summary
+    assert len(gate_ends) == 1 and None not in gate_ends
+    assert {mode: set(figures) for mode, figures in result.details["cost"].items()} == {"verify": COST_FIGURES, "vacuity": COST_FIGURES}
 
 
 def test_the_gate_limits_scale_with_the_timeout(tmp_path):

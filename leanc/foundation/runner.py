@@ -48,7 +48,9 @@ SIGNAL_EXIT_STATUS_BASE = 128
 CPU_TIME = "s of CPU time"
 WALL_CLOCK_TIME = "s of wall-clock time"
 CPU_LIMIT_SIGNAL = getattr(signal, "SIGXCPU", None)
-CHILD_ENDED_BY_CPU_LIMIT = "CPU time limit exceeded signal terminated program"
+GCC_CHILD_ENDED_BY_CPU_LIMIT = "CPU time limit exceeded signal terminated program"
+LLVM_SIGNAL_REPORT = "\nStack dump:\n"
+LLVM_EXITS_AFTER_A_REPORTED_SIGNAL = (0, 1)
 STDOUT, STDERR, STDIN = "stdout", "stderr", "stdin"
 
 PREEXEC_HOOK_FAILED = subprocess.SubprocessError
@@ -185,10 +187,13 @@ def _enforced_limits(limits: Limits, now: float) -> Limits:
     return replace(limits, timeout_s=wall_s, cpu_s=cpu_s)
 
 
-def _ended_by_cpu_limit(returncode: int | None, stderr: str) -> bool:
+def _reached_cpu_limit(returncode: int | None, stderr: str, cpu_s: int, duration_s: float) -> bool:
     if CPU_LIMIT_SIGNAL is None:
         return False
-    return returncode in (-CPU_LIMIT_SIGNAL, SIGNAL_EXIT_STATUS_BASE + CPU_LIMIT_SIGNAL) or CHILD_ENDED_BY_CPU_LIMIT in stderr
+    if returncode in (-CPU_LIMIT_SIGNAL, SIGNAL_EXIT_STATUS_BASE + CPU_LIMIT_SIGNAL):
+        return True
+    llvm_tool_went_on = returncode in LLVM_EXITS_AFTER_A_REPORTED_SIGNAL and LLVM_SIGNAL_REPORT in stderr
+    return round(duration_s) >= cpu_s and (llvm_tool_went_on or GCC_CHILD_ENDED_BY_CPU_LIMIT in stderr)
 
 
 def _can_apply_address_space_limit() -> bool:
@@ -556,11 +561,12 @@ def run_command(
     proc.stderr.close()
 
     rc = proc.returncode
+    duration_s = time.monotonic() - start
     stderr = pump.output[STDERR].decode("utf-8", errors="replace")
     time_limit = ""
     if pump_end is _PumpEnd.DEADLINE_PASSED or reap_timed_out:
         time_limit = f"{math.ceil(limits.timeout_s)} {WALL_CLOCK_TIME}"
-    elif limits is not requested and _ended_by_cpu_limit(rc, stderr):
+    elif limits is not requested and _reached_cpu_limit(rc, stderr, limits.cpu_s, duration_s):
         time_limit = f"{limits.cpu_s} {CPU_TIME}"
     return ProcResult(
         argv=launch.argv,
@@ -569,7 +575,7 @@ def run_command(
         signal=-rc if rc is not None and rc < 0 else None,
         timed_out=bool(time_limit),
         output_truncated=pump.truncated,
-        duration_s=time.monotonic() - start,
+        duration_s=duration_s,
         stdout=pump.output[STDOUT].decode("utf-8", errors="replace"),
         stderr=stderr,
         sandbox=launch.sandbox_kind,
