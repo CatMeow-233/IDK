@@ -5,6 +5,7 @@ import re
 from typing import Any, NamedTuple
 
 from leanc.backends.clang import DIAGNOSTIC_FLAGS
+from leanc.backends.wp.entered_files import without_macro_lines
 from leanc.backends.wp.gate_state import WpGate
 from leanc.rules.include_trace import DIRECTIVE_TRACE_SUFFIX
 from leanc.rules.unmodelled_c import unmodelled_code
@@ -43,7 +44,7 @@ def overridden_initializers(gate: WpGate, index: int, clang_text: str) -> list[M
     flags = [flag for flag in gate.spec.compile.flags if not is_diagnostic_option(flag)]
     options = [f"-std={gate.spec.language.standard}", *flags, *DIAGNOSTIC_FLAGS, *OVERRIDDEN_INITIALIZERS_ONLY]
     argv = [gate.ctx.tools.clang, *options, *SYNTAX_OF_PREPROCESSED_INPUT]
-    code = DIAGNOSTIC_PRAGMA_OR_TRACE_RE.sub("", clang_text)
+    code = DIAGNOSTIC_PRAGMA_OR_TRACE_RE.sub("", without_macro_lines(clang_text))
     proc = gate.invoke(f"clang-initializers-{index}", "clang", argv, gate.limits, stdin_data=code.encode())
     if not proc.ok or proc.output_truncated:
         return None

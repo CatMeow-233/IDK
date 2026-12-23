@@ -88,7 +88,7 @@ def compare_without_proving(ctx: BackendContext) -> Verdict | None:
         gate._prepare_run,
         gate._classify_compile_flags,
         run.execute,
-        lambda: gate._compare_entered_files(run),
+        lambda: gate._read_clang_texts(run),
         lambda: gate._compare_with_clang(run),
     )
 
