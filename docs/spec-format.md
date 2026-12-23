@@ -107,6 +107,9 @@ smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間�
 小型腳本限制，專案因此不能位於 noexec 掛載（`TOOL_ERROR`）。`timeout_s` 是每次執行 Frama-C 的
 時限，所以列出 n 個 prover 時，Frama-C 合計最多花 2 + n 倍的 `timeout_s`，每個寫出 `sizeof`、`_Alignof` 或 `offsetof` 的可編輯原始檔再多一次：
 證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質；多出的一次在重做之前核對大小常數（後兩者不執行 prover）。
+PASS 之後，若規格有 `tests` 案例，再以 Frama-C 的 `e-acsl-gcc` 建置測試驅動程式與可編輯程式碼並執行各案例（合計最多 60 秒，隨
+`--timeout-scale` 縮放），逐次計算目標函式的 `requires`：assumptions 列出哪些案例在所有子句皆為真時呼叫目標，否則寫明
+`precondition NOT witnessed` 與原因。這只是證據，不改變判決；「未見證」也不表示契約矛盾。
 可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、

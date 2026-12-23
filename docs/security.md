@@ -52,7 +52,8 @@ namespace），Lean C **不會假裝已啟用沙箱**：
 * （V2）WP 的 smoke test 在沒有任何 prover 於時限內證出矛盾時視為通過（這是 Frama-C 的語意）。時限固定為每個 smoke test、每個 prover 2 秒
   （`-wp-smoke-timeout 2`，Frama-C 的預設值），與 `wp.prover_timeout_s`、`--timeout-scale` 無關：prover 需要更久才能找到的矛盾，
   以及 prover 推不出的矛盾（例如需要數論論證才知道不可滿足的前置條件），都不會被發現，此時 `PROVED` 只是空洞成立。
-  例如要求 9 個相異整數都落在 0..7 的契約，即使同時列出 Alt-Ergo、Z3 與 CVC5 也會得到 `PROVED`。
+  例如要求 9 個相異整數都落在 0..7 的契約，即使同時列出 Alt-Ergo、Z3 與 CVC5 也會得到 `PROVED`；此時沒有測試案例能滿足前置條件，
+  assumptions 會寫明 `precondition NOT witnessed`（只是證據，不阻擋 PASS；受測程式碼在同一行程中執行，理論上能偽造這項證據）。
   為了不讓忙碌的機器削弱這項檢查，PASS 之前每個 prover 會以 4 秒 CPU 時間重做每個 smoke test（見 [spec-format.md](spec-format.md)）。
   忙碌的機器上，同樣的計算會多用一些 CPU 時間（量測到的最慢與最快相差約 1.6 倍），所以給的是 2 秒的兩倍。
   功能性目標仍然必須被證明為 Valid，逾時永遠不會讓目標通過。
