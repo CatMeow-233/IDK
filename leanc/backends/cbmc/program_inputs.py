@@ -296,13 +296,15 @@ def prepare_inputs(
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
     verify, vacuity, problems = [], [], []
     for unit in units:
-        suffix, read = "", unit
+        read = unit
         if may_compute_differently(unit.verify):
             converted = _operands_converted(ctx, limits, unit, invocations)
             if isinstance(converted, ToolProblem):
                 problems.append(converted)
             else:
-                suffix, read = CONVERTED_SUFFIX, converted
+                read = converted
+                _write(root / f"{VERIFY_DIR}{CONVERTED_SUFFIX}", unit.target, read.verify)
+        suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
             vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))

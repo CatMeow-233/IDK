@@ -52,7 +52,7 @@ def _other_bound(entry: dict[str, Any]) -> None:
 def test_the_recorded_harness_has_the_same_tokens(ctx):
     build, replayer = replay_build(ctx, load_recording())
     assert build.problem is None and build.details()["harness_text"] == Agreement.SAME_TOKENS.value
-    (argv,) = [call for call in replayer.calls if call[0] == CLANG_PATH]
+    (argv,) = [call for call in replayer.calls if call[0] == CLANG_PATH and "-E" in call]
     assert argv[-1] == INDUCTIVE_HARNESS and "-D__CPROVER__" in argv
 
 

@@ -59,11 +59,17 @@ REFUSED = {
     "enum mode { OFF, ON }; enum mode f(double x) { return x; }": UNKNOWN.format(code="x"),
     "int f(int n, double x) { n += x; return n; }": IN_PLACE.format(code="n += x"),
     "int f(unsigned char *p, float x) { return *p /= x; }": IN_PLACE.format(code="*p /= x"),
+    "enum mode { OFF, ON }; enum mode f(enum mode m) { m *= 0.5; return m; }": IN_PLACE.format(code="m *= 0.5"),
     f"int f(double {CHECKED_VALUE}) {{ return {CHECKED_VALUE}; }}": f"the text holds the name {CHECKED_VALUE}",
 }
-WITH_A_FLOAT = ["int f(float a);", "double a;", "int a = 2.5;", "int a = 1e3f;", "int f(int a) { return __builtin_sqrt(a); }", "_Float64 a;", "int a = .5;"]
-WITHOUT_A_FLOAT = ['int a = 5, b = 0x1e5, floats, my_double; const char *c = "double 1.5";', "#pragma float\nint a[3] = {1, 2};", "typedef struct { long double a; } max_align_t;"]
-LONG_LINE = "1" * 200000 + " floated 1e"
+WITH_A_FLOAT = [
+    "extern double atof(const char *);\nint f(const char *s) { return atof(s); }", "extern double (*hook)(void);\nint f(void) { return hook(); }",
+    "extern double low, high;\nint f(void) { return low; }", "extern float level[2];\nint f(void) { return level[0]; }",
+    "extern inline double half(int a) { return a / 2; }", "int f(float a);", "double a;", "int a = 2.5;", "int a = 1e3f;", "int f(int a) { return __builtin_sqrt(a); }", "_Float64 a;", "int a = .5;"]
+WITHOUT_A_FLOAT = [
+    "extern double atof(const char *) __attribute__((pure));\nextern char *ecvt(double a, int b);\ntypedef __builtin_va_list list;\nint f(int a) { return a; }",
+    'int a = 5, b = 0x1e5, floats, my_double; const char *c = "double 1.5";', "#pragma float\nint a[3] = {1, 2};", "typedef struct { long double a; } max_align_t;"]
+LONG_LINES = ["1" * 200000 + " floated 1e", "extern " * 50000, "extern int f(int a); " * 20000, "f (a) " * 50000]
 SCAN_BUDGET_S = 20
 LEVEL = "static int w_level(double level)\n{{\n    static const int slots[4] = {{0, 1, 2, 3}};\n    if ({outside})\n        return 0;\n    return slots[(int)level];\n}}\n"
 NAN_REACHES_THE_CAST = "level < 0.0 || level >= 4.0"
@@ -149,7 +155,7 @@ def test_only_code_with_floating_point_values_starts_the_step():
     assert all(may_compute_differently(text) for text in WITH_A_FLOAT)
     assert not any(may_compute_differently(text) for text in WITHOUT_A_FLOAT)
     started = time.perf_counter()
-    assert not may_compute_differently(LONG_LINE)
+    assert not any(may_compute_differently(text) for text in LONG_LINES)
     assert time.perf_counter() - started < SCAN_BUDGET_S
 
 

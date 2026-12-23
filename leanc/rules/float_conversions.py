@@ -4,7 +4,7 @@ import operator
 import re
 from collections.abc import Iterator
 
-from leanc.rules.c_text import FLOAT_CONSTANT
+from leanc.rules.c_text import FLOAT_CONSTANT, WORD_RE
 from leanc.rules.clang_tree import (
     CASTS,
     COMPOUND_ASSIGNMENT,
@@ -42,11 +42,28 @@ UNKNOWN = (
     "Lean C cannot tell whether the value of `{code}` fits the integer type (a constant outside a function, or an unusual type); "
     "write an integer constant"
 )
-_FLOAT_RE = re.compile(rf"(?<![\w$])(?:(?:float|(?<!long )double|_Float\d+|__float128)(?![\w$])|__builtin_)|{FLOAT_CONSTANT}")
+_FLOAT_BUILTIN = r"__builtin_(?!va_|bswap|expect|clz|ctz|popcount|offsetof|free)"
+_FLOAT_RE = re.compile(rf"(?<![\w$])(?:(?:float|(?<!long )double|_Float\d+|__float128)(?![\w$])|{_FLOAT_BUILTIN})|{FLOAT_CONSTANT}")
+_STATEMENT_RE = re.compile(r"[^;{}]++(?P<closed>;)?")
+_EXTERN_RE = re.compile(r"(?<![\w$])extern(?![\w$])(?P<declared>[^(]*)")
 
 
 def may_convert_a_float(code: str) -> bool:
-    return _FLOAT_RE.search(code) is not None
+    declared: list[str] = []
+
+    def without_floats(statement: re.Match[str]) -> str:
+        declaration = _EXTERN_RE.search(statement.group())
+        if statement["closed"] is None or declaration is None or _FLOAT_RE.search(statement.group()) is None:
+            return statement.group()
+        declared.append(declaration["declared"].replace("*", " ").replace(";", " "))
+        return ";"
+
+    code = _STATEMENT_RE.sub(without_floats, code)
+    if _FLOAT_RE.search(code) is not None:
+        return True
+    names = {"".join(words.split()[-1:]) for words in declared}
+    is_plain = all(name.isidentifier() and _FLOAT_RE.fullmatch(name) is None for name in names) and "," not in "".join(declared)
+    return not is_plain or not names.isdisjoint(WORD_RE.findall(code))
 
 
 def _constant(node: dict) -> float | None:
@@ -77,6 +94,10 @@ def _conversions(root: dict) -> Iterator[tuple[dict, bool]]:
         pending.extend((child, is_constant) for child in reversed(children(node)))
 
 
+def _is_floating(described: object) -> bool:
+    return any(spelled_type(described).endswith(name) for name in ("float", "double", "_Float16", "__float128"))
+
+
 def _refusal(why: str, text: str, node: dict) -> RefusedCode:
     return RefusedCode(why.format(code=shown_code(text, node)), source_offset(node))
 
@@ -91,7 +112,7 @@ def float_to_integer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
     for node, is_constant in _conversions(root):
         kind = CONVERTED_INTEGERS.get(spelled_type(node.get("type")))
-        if node["kind"] == COMPOUND_ASSIGNMENT and kind is not None and spelled_type(node.get("computeResultType")) not in CONVERTED_INTEGERS:
+        if node["kind"] == COMPOUND_ASSIGNMENT and _is_floating(node.get("computeResultType")) and not _is_floating(node.get("type")):
             raise _refusal(IN_PLACE, text, node)
         if node.get("castKind") != FLOAT_TO_INTEGER:
             continue
