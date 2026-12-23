@@ -37,12 +37,12 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 | L1 | `leanc/specs` | `compile_options`、`model`、`loader`、`approval` | foundation |
 | L1 | `leanc/lang` | `c_lexer`、`c_identifiers`、`c_expr_lexer`、`c_expr`、`cpp_lexer`、`lean_lexer`、`clang_ast`、`preprocessed_text` | foundation |
 | L1 | `leanc/reports` | `json_report`、`markdown` | foundation |
-| L2 | `leanc/rules` | `definitions`、`acsl`、`c_names`、`c_rules`、`cpp_rules`、`findings`、`predefined_macros`、`preprocessor`、`source`、`stack_checks`、`symbol_types`、`lean_rules`、`editable_definitions`、`loop_contracts`、`loop_sites`、`c_symbols`、`iso_c_library`、`cbmc_library_models`、`glibc_names`、`system_spans`、`include_trace`、`unit_text`、`literal_prefixes`、`record_layout`、`record_census`、`line_control`、`tag_spellings`、`optional_checks`、`unit_view`、`harness_assumptions` | foundation、specs、lang |
+| L2 | `leanc/rules` | `definitions`、`acsl`、`c_names`、`c_rules`、`cpp_rules`、`findings`、`predefined_macros`、`preprocessor`、`source`、`stack_checks`、`symbol_types`、`lean_rules`、`editable_definitions`、`loop_contracts`、`loop_sites`、`c_symbols`、`iso_c_library`、`cbmc_library_models`、`glibc_names`、`system_spans`、`include_trace`、`unit_text`、`literal_prefixes`、`record_layout`、`record_census`、`line_control`、`tag_spellings`、`optional_checks`、`unit_view`、`harness_assumptions`、`mutants` | foundation、specs、lang |
 | L2 | `leanc/toolchain` | `tools`、`cxx`、`framac`、`lean`、`dwarfdump`、`environment`、`cprover`、`context` | foundation、specs |
 | L2 | `leanc/llm` | `base`、`parsing`、`prompts`、`cpp_prompts`、`wp_prompts`、`inductive_prompts`、`mock`、`openai_compat`、`factory` | foundation、specs |
 | L3 | `leanc/backends` | `clang`、`clang_diagnostics`、`flag_arity`、`analyzer`、`sarif`、`sanitizer`、`cbmc`、`counterexample`、`integrity`、`stack_check`、`termination`、`verifier_macros`、`inductive`、`wp`、`lean`、`approved_programs`、`c_interface`、`native_definitions`、`object_tools`、`dwarf_records`、`layout_dump` | foundation、specs、lang、rules、toolchain |
 | L3 | `leanc/repair` | `constructs`、`patch`、`policy`、`code_rules` | foundation、specs、lang、rules |
-| L4 | `leanc/pipeline` | `controller`、`reason_codes`、`generation`、`repair_loop`、`write_back`、`freshness`、`repair_progress`、`repair_outlook`、`attempt_feedback`、`inductive_code_guard`、`doctor`、`config`、`commands` | foundation、specs、lang、rules、toolchain、reports、llm、backends、repair |
+| L4 | `leanc/pipeline` | `controller`、`reason_codes`、`generation`、`repair_loop`、`write_back`、`freshness`、`repair_progress`、`repair_outlook`、`attempt_feedback`、`inductive_code_guard`、`strength`、`doctor`、`config`、`commands` | foundation、specs、lang、rules、toolchain、reports、llm、backends、repair |
 | L5 | `leanc/cli.py`、`leanc/__main__.py` | CLI（argparse）；`__main__` 只依賴 `cli` | 以上全部 |
 
 各層內的分工：
@@ -108,7 +108,8 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 ## 資料流與快照
 
 `generate`、`verify`、`repair`、`run` 在 `.leanc/runs/<run_id>/` 下寫 `run.json`、`report.md`、`leanc.log`（`spec draft` 也建立執行目錄並寫
-`leanc.log`，只有之後以輸入錯誤中止時才另有 `run.json` 與 `report.md`；其餘指令不建立執行目錄）；每次驗證（初次驗證在
+`leanc.log`，只有之後以輸入錯誤中止時才另有 `run.json` 與 `report.md`；`spec strength` 只建立 `.leanc/runs/strength-*/`，內有 `leanc.log` 與
+`strength.json`，從不寫 `run.json`；其餘指令不建立執行目錄）；每次驗證（初次驗證在
 `verify/`，修復回合在 `repair/round-N/verify/`）建立：
 
 ```
