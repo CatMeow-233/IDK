@@ -86,6 +86,7 @@ class UnitAstFacts:
     editable_declared: frozenset[str] = frozenset()
     protected_declared_in: Mapping[str, str] = field(default_factory=dict)
     editable_defined: frozenset[str] = frozenset()
+    protected_defined_in: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,7 @@ class _Collected:
     references: dict[str, list[Reference]] = field(default_factory=dict)
     editable_declared: set[str] = field(default_factory=set)
     editable_defined: set[str] = field(default_factory=set)
+    protected_defined_in: dict[str, str] = field(default_factory=dict)
     protected_declared_in: dict[str, str] = field(default_factory=dict)
 
 
@@ -267,8 +269,11 @@ class _FactsWalker:
         name = _text(node, NAME_KEY)
         if not name or node.get(KIND_KEY) != FUNCTION_DECL or not _has_inner(node, FUNCTION_BODY_KIND):
             return
-        if not self.roles_that_name(located) <= HEADER_ROLES:
+        roles = self.roles_that_name(located)
+        if not roles <= HEADER_ROLES or located.expansion is None:
             self.collected.editable_defined.add(name)
+        elif FileRole.PROTECTED in roles:
+            self.collected.protected_defined_in.setdefault(name, located.expansion.file)
 
     def top_level_declaration(self, node: dict, located: _Located) -> None:
         name = _text(node, NAME_KEY)
@@ -377,6 +382,7 @@ def unit_ast_facts(
         editable_declared=frozenset(collected.editable_declared),
         protected_declared_in=dict(collected.protected_declared_in),
         editable_defined=frozenset(collected.editable_defined),
+        protected_defined_in=dict(collected.protected_defined_in),
     )
 
 

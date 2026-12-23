@@ -151,6 +151,22 @@ def test_control_a_reserved_name_pasted_inside_a_protected_header_is_the_header_
     assert result.outcome is Outcome.PASS, result.summary
 
 
+HEADER_BUILTIN_BODIES = {
+    "plain": "static int __builtin_popcount(unsigned x) { return x > 200u; }\n",
+    "parenthesised": "static inline int (__builtin_popcount)(unsigned x) { return x > 200u; }\n",
+    "pasted": "#define PASTE(a, b) a##b\nstatic int PASTE(__builtin_, popcount)(unsigned x) { return x > 200u; }\n",
+}
+
+
+@pytest.mark.parametrize("definition", HEADER_BUILTIN_BODIES.values(), ids=HEADER_BUILTIN_BODIES)
+def test_a_protected_header_may_not_give_a_compiler_built_in_a_body(needs_clang, tmp_path, definition):
+    result = _run(tmp_path, header=_header_with(definition))
+    assert result.outcome is Outcome.FAIL and rules(result) == {"TOOL_DIVERGENCE"}, result.summary
+    [message] = messages(result, "TOOL_DIVERGENCE")
+    assert message.startswith("defines function __builtin_popcount()") and "rename the function in the protected header" in message
+    assert [failure.location.file for failure in result.failures] == ["include/nocase.h"]
+
+
 def test_control_static_functions_with_project_names_pass_in_every_spelling(needs_clang, tmp_path):
     helpers = "static unsigned (popcnt)(unsigned x) { return x; }\nstatic unsigned halve(x) unsigned x; { return popcnt(x) / 2u; }\n"
     result = _run(tmp_path, sources={SOURCE: MACRO_SOURCE + helpers})

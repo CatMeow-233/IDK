@@ -190,3 +190,4 @@ def test_functions_with_a_body_outside_headers_are_the_editable_definitions():
         _function("pasted_in_system", {"spellingLoc": _loc(9, 16, SCRATCH), "expansionLoc": _loc(60, 5, "/usr/include/strings.h")}, inner=[body]),
     )
     assert facts.editable_defined == {"defined", "given", "header_macro", "pasted"}
+    assert facts.protected_defined_in == {"api": HEADER, "pasted_in_header": HEADER}
