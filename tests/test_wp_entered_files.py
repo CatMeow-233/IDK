@@ -68,7 +68,7 @@ def _project(tmp_path: Path, files: dict[str, str | bytes], *, cfg: str, include
 def test_frama_c_preprocesses_with_the_include_dirs_before_its_own_arguments(tmp_path):
     ctx = _project(tmp_path, {"include/cfg.h": SKEW_ZERO}, cfg="cfg.h", include_dirs=["include"])
     ctx.spec.compile.defines = ["LEANC_ONLY_CODE=1"]
-    argv = build_wp_argv(ctx, FAKE_FRAMA_C, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)
+    argv = build_wp_argv(ctx, FAKE_FRAMA_C, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf")
     assert CPP_COMPLIANT_FLAG in argv and KEEP_TEMP_FILES_FLAG in argv
     assert argv[argv.index(CPP_COMMAND_FLAG) + 1] == REORDERED_COMMAND
     assert "-cpp-extra-args=-DLEANC_ONLY_CODE=1" in argv and not any("-I." in arg for arg in argv)

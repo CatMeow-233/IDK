@@ -135,7 +135,7 @@ def usable_cpus() -> int:
 
 
 def prover_parallelism() -> int:
-    return max(1, min(MAX_PROVER_PROCESSES, usable_cpus()))
+    return min(MAX_PROVER_PROCESSES, usable_cpus())
 
 
 def prover_memory_limit_mb(gate_memory_mb: int) -> int:
@@ -175,7 +175,7 @@ def build_wp_argv(
     *,
     report_json: Path,
     work_dir: Path,
-    why3_conf: Path | None,
+    why3_conf: Path,
     smoke_test_prover: str | None = None,
 ) -> list[str]:
     spec = ctx.spec
@@ -195,9 +195,8 @@ def build_wp_argv(
         "-wp-session", str(work_dir / "session"),
         "-wp-out", str(work_dir / "out"),
         "-wp-report-json", str(report_json),
+        "-wp-why3-config", str(why3_conf),
     ]
-    if why3_conf is not None:
-        argv += ["-wp-why3-config", str(why3_conf)]
     if not wp.require_termination:
         argv.append(DESELECT_TERMINATION_GOALS)
     argv += list(spec.sources.editable)

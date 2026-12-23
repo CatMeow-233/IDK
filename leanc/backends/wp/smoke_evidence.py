@@ -27,12 +27,9 @@ class CpuLimitedRun(FramaCRun):
         )
 
     def execute(self) -> Verdict | None:
-        self.gate.start_time_allowance()
         return self._limit_provers() or super().execute()
 
     def _limit_provers(self) -> Verdict | None:
-        if self.why3_conf is None:
-            return Verdict(Outcome.ERROR, "why3 was not found next to frama-c, so the provers' CPU time cannot be limited")
         try:
             self.why3_conf = cpu_limited_why3_config(self.why3_conf, self.work / "provers")
         except OSError as exc:

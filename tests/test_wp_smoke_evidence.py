@@ -4,7 +4,6 @@ import os
 import resource
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from wp_support import (
@@ -23,7 +22,7 @@ from wp_support import (
 )
 
 from leanc.backends.wp import argv as wp_argv
-from leanc.backends.wp import build_wp_argv, gate_state, run_wp
+from leanc.backends.wp import build_wp_argv, run_wp
 from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp.argv import (
     ELEVEN_DAYS_S,
@@ -151,38 +150,30 @@ def test_the_smoke_tests_are_repeated_only_after_a_proof_that_would_pass(fake_fr
     assert [i.tool for i in res.invocations].count("frama-c") == 1
 
 
-@pytest.fixture
-def frama_c_calls(monkeypatch):
+def _recorded_frama_c_calls(monkeypatch) -> list[dict]:
     calls: list[dict] = []
-    clock = SimpleNamespace(now=0.0)
-    monkeypatch.setattr(gate_state, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    answer = BackendContext.run
 
-    def record(seconds_per_run: float) -> list[dict]:
-        answer = BackendContext.run
+    def run(self, argv, **kwargs):
+        if "-wp" in argv:
+            calls.append({"argv": argv, **kwargs})
+        return answer(self, argv, **kwargs)
 
-        def run(self, argv, **kwargs):
-            if "-wp" in argv:
-                calls.append({"argv": argv, **kwargs})
-                clock.now += seconds_per_run
-            return answer(self, argv, **kwargs)
-
-        monkeypatch.setattr(BackendContext, "run", run)
-        return calls
-
-    return record
+    monkeypatch.setattr(BackendContext, "run", run)
+    return calls
 
 
-def test_every_run_reads_the_same_clock_and_has_the_whole_time_allowance(fake_framac, frama_c_calls):
+def test_every_run_reads_the_same_clock_and_has_the_whole_time_allowance(fake_framac, monkeypatch):
     ctx = fake_framac(PASSING, PASS_CONSOLE, provers=TWO_PROVERS)
-    calls = frama_c_calls(ctx.spec.wp.timeout_s - 1)
+    calls = _recorded_frama_c_calls(monkeypatch)
     assert run_wp(ctx).outcome is Outcome.PASS
     assert [call["limits"].timeout_s for call in calls] == [ctx.spec.wp.timeout_s] * (1 + len(TWO_PROVERS))
     assert {call["env_extra"]["SOURCE_DATE_EPOCH"] for call in calls} == {str(ctx.build_epoch_s)}
 
 
-def test_only_the_repeated_smoke_tests_run_cpu_limited_provers(fake_framac, frama_c_calls):
+def test_only_the_repeated_smoke_tests_run_cpu_limited_provers(fake_framac, monkeypatch):
     ctx = fake_framac(PASSING, PASS_CONSOLE)
-    calls = frama_c_calls(0)
+    calls = _recorded_frama_c_calls(monkeypatch)
     assert run_wp(ctx).outcome is Outcome.PASS
     proof, repeated = (Path(_value(call["argv"], "-wp-why3-config")) for call in calls)
     assert [entry["path"] for entry in why3_config_provers(proof.read_text())] == ["/fake/bin/alt-ergo"]
@@ -195,6 +186,7 @@ def test_provers_whose_cpu_time_cannot_be_limited_are_no_evidence(fake_framac, m
     monkeypatch.setattr(wp_gate, "find_framac", lambda: FAKE_FRAMA_C)
     res = run_wp(ctx)
     assert res.outcome is Outcome.ERROR and "CPU time cannot be limited" in res.summary
+    assert not any(i.tool == "frama-c" for i in res.invocations)
 
 
 def test_the_cpu_time_of_a_smoke_test_is_at_least_twice_its_wall_clock_limit():
@@ -243,7 +235,7 @@ def test_a_prover_that_crashed_is_not_taken_for_one_that_used_its_cpu_time(tmp_p
 
 
 def _argv(ctx, tmp_path: Path, smoke_test_prover: str | None) -> list[str]:
-    return build_wp_argv(ctx, FAKE_FRAMA_C, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None,
+    return build_wp_argv(ctx, FAKE_FRAMA_C, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf",
                          smoke_test_prover=smoke_test_prover)
 
 

@@ -54,12 +54,6 @@ def final_verdict(evidence: ProofEvidence) -> Verdict:
     problems = _reasons_not_proved(evidence)
     if problems:
         return Verdict(Outcome.INCONCLUSIVE, f"Frama-C/WP: {evidence.proved_text}; " + "; ".join(problems))
-    if evidence.console.proved != evidence.console.total:
-        return Verdict(
-            Outcome.ERROR,
-            f"inconsistent WP output: every goal of the JSON report is valid but the console reports "
-            f"{evidence.proved_text}; no verdict",
-        )
     return _proved(evidence)
 
 

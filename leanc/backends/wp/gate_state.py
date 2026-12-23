@@ -83,8 +83,6 @@ class WpGate:
         self.limits: Limits
         self.env: dict[str, str] = {}
         self.mounts = None
-        self.deadline = 0.0
-        self.why3_conf_used: Path | None = None
 
     def result(self, model_verdict: Verdict) -> StageResult:
         verdict = within_build_semantics(model_verdict, self.compile_flags.not_applied)
@@ -103,12 +101,6 @@ class WpGate:
             details=self.details,
             duration_s=round(time.monotonic() - self.started, 3),
         )
-
-    def start_time_allowance(self) -> None:
-        self.deadline = time.monotonic() + self.limits.timeout_s
-
-    def remaining_s(self) -> float:
-        return max(1.0, self.deadline - time.monotonic())
 
     def invoke(
         self, what: str, tool: str, argv: list[str], limits: Limits, env: dict[str, str] | None = None

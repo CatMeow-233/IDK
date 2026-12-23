@@ -395,7 +395,7 @@ def test_goal_kinds():
 
 def _wp_argv_without_frama_c(ctx: BackendContext, tmp_path: Path) -> list[str]:
     fc = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
-    return build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=None)
+    return build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf")
 
 
 def test_the_fixed_smoke_limit_is_the_default_of_the_installed_frama_c(needs_framac):

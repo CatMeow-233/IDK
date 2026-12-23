@@ -250,16 +250,15 @@ class _WpRun(WpGate):
         self.details["rte_flags"] = flags
         self.mounts = ctx.mounts(extra_ro=extra_read_only_mounts(self.fc, wp.provers))
         self.env = {"PATH": tool_path(self.fc), "WHY3CONFIG": str(self.why3_conf), "TMPDIR": str(self.work / FRAMA_C_TEXT_DIR)}
-        self.start_time_allowance()
         return None
 
     def _detect_why3_provers(self) -> Verdict | None:
         why3 = self.fc.why3
         if not why3:
-            self.details["notes"].append(
-                "why3 executable not found next to frama-c: WP detected the provers on PATH itself"
+            return Verdict(
+                Outcome.ERROR,
+                f"why3 was not found next to frama-c, so the provers' CPU time cannot be limited ({INSTALL_HINT})",
             )
-            return None
         limits = Limits(timeout_s=min(WHY3_DETECT_TIMEOUT_S, self.limits.timeout_s))
         proc = self.invoke("why3-config", "why3", [why3, "config", "detect"], limits)
         if proc.timed_out or proc.error or proc.exit_code != 0 or not self.why3_conf.is_file():
@@ -274,7 +273,6 @@ class _WpRun(WpGate):
         kept_conf.write_text(conf_text, encoding="utf-8")
         self.details["raw"]["why3_conf"] = self.ctx.relrun(kept_conf)
         self.details["provers_detected"] = why3_config_provers(conf_text)
-        self.why3_conf_used = self.why3_conf
         return None
 
     def _record_warning_facts(self, run: FramaCRun) -> None:
