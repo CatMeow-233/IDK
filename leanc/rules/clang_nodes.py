@@ -126,15 +126,14 @@ class Unit:
     def __init__(self, name: str, declarations: list[dict]):
         self.name = name
         self.declarations = declarations
+        declared = [node for node in declarations if node[KIND_KEY] == FUNCTION_DECL]
         self.functions = {
-            node[NAME_KEY]: node
-            for node in declarations
-            if node[KIND_KEY] == FUNCTION_DECL and any(child[KIND_KEY] == FUNCTION_BODY for child in inner(node))
+            node[NAME_KEY]: node for node in declared if any(child[KIND_KEY] == FUNCTION_BODY for child in inner(node))
         }
+        self.static_functions = {node[NAME_KEY] for node in declared if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE}
 
     def nodes(self) -> Iterator[dict]:
         return chain.from_iterable(nodes(declaration) for declaration in self.declarations)
 
     def key(self, function: str | None) -> FunctionKey:
-        static = self.functions.get(function, {}).get(STORAGE_CLASS_KEY) == STATIC_STORAGE
-        return (self.name if static else None, function)
+        return (self.name if function in self.static_functions else None, function)

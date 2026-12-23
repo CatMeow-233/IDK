@@ -107,3 +107,10 @@ def test_a_function_of_another_editable_file_is_judged_by_its_body(tmp_path, nee
     callee = syntax_tree(tmp_path, "void set(int *p) { *p = 1; } void clear(int *p) { p[0] = p[1] = 0; }\n", OTHER_UNIT)
     ((file, offset, problem),) = unmodelled_code({UNIT: caller, OTHER_UNIT: callee})
     assert (file, problem) == (UNIT, MEMBER_POINTER) and (tmp_path / UNIT).read_text()[:offset].count("\n") == 2
+
+
+def test_a_function_declared_static_is_judged_by_the_body_of_its_own_unit(tmp_path, needs_clang):
+    caller = syntax_tree(tmp_path, "struct s { char a[2]; int b; }; static void set(char *p);\nvoid f(struct s *s) { set(s->a); }\n"
+                                   "void set(char *p) { p[2] = 1; }\n")
+    callee = syntax_tree(tmp_path, "void set(char *p) { *p = 1; }\n", OTHER_UNIT)
+    assert [(item.file, item.problem) for item in unmodelled_code({UNIT: caller, OTHER_UNIT: callee})] == [(UNIT, MEMBER_POINTER)]
