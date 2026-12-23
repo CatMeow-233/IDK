@@ -59,10 +59,12 @@ TRANSLATION_UNIT = "TranslationUnitDecl"
 ATTRIBUTE_SUFFIX = "Attr"
 INT_BITS = 32
 MAX_SHOWN_CODE = 60
+TRUTH_VALUES = {"true": 1, "false": 0}
 LONG_TYPES = ("long", "long long")
 _TAG = r"[^\s{}()\[\];:,=*<]+"
 _DEFINITION_RE = re.compile(rf"(?<![\w$])(?:{ENUM_WORD}|struct|union)(?![\w$])\s*(?:__(?:attribute|declspec)|\[|(?:{_TAG}\s*)?(?::[^;{{}}]*)?(?:\{{|<%))")
 _BRACE_RE = re.compile(r"[{}]|<%|%>")
+_INTEGER_RE = re.compile(r"-?[0-9]+")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 
 
@@ -185,9 +187,12 @@ def constant_of(node: dict) -> int | None:
         expression = children(expression)[0]
     if expression is None:
         return None
-    if expression["kind"] != CONSTANT_EXPR or "value" not in expression:
+    value = str(expression.get("value")) if expression["kind"] == CONSTANT_EXPR else ""
+    if value in TRUTH_VALUES:
+        return TRUTH_VALUES[value]
+    if _INTEGER_RE.fullmatch(value) is None:
         raise RefusedCode(f"clang gave no value for {node.get('name')}")
-    return int(expression["value"])
+    return int(value)
 
 
 def parsed_tree(dump: str) -> dict:
