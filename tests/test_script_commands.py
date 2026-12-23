@@ -11,6 +11,7 @@ import pytest
 from scripts.corpus_calls import REPO
 
 PARALLEL_COMMANDS = ("scripts.corpus", "scripts.refusal_faults", "scripts.run_experiments", "scripts.sharded_suite")
+STARTS_NO_RUN = "--jobs=0"
 
 
 @pytest.mark.parametrize("command", PARALLEL_COMMANDS)
@@ -18,8 +19,8 @@ def test_a_script_whose_imports_come_from_another_checkout_is_refused(tmp_path, 
     script = tmp_path / f"{command.replace('.', '/')}.py"
     script.parent.mkdir()
     shutil.copy(REPO / script.relative_to(tmp_path), script)
-    ran = subprocess.run([sys.executable, str(script)], cwd=tmp_path, env=os.environ | {"PYTHONPATH": str(REPO)},
-                         capture_output=True, text=True, check=False)
+    ran = subprocess.run([sys.executable, str(script), STARTS_NO_RUN], cwd=tmp_path, capture_output=True, text=True,
+                         env=os.environ | {"PYTHONPATH": str(REPO)}, check=False)
     assert ran.returncode == 2 and f"would test {REPO}, where its imports come from" in ran.stderr
 
 
