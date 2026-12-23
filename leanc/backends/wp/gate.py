@@ -16,6 +16,7 @@ from leanc.backends.wp.argv import (
 )
 from leanc.backends.wp.assumed_properties import list_assumed_properties
 from leanc.backends.wp.build_target import query_build_target
+from leanc.backends.wp.clang_agreement import UnitTexts, disagreement_with_clang
 from leanc.backends.wp.compile_flags import COMPILE_FLAGS_DETAIL, classify_wp_compile_flags
 from leanc.backends.wp.console import warning_facts
 from leanc.backends.wp.entered_files import (
@@ -76,6 +77,10 @@ def _untrusted_acsl(ctx: BackendContext, snapshot: Path, headers: dict[str, str]
 
 
 class _WpRun(WpGate):
+    def __init__(self, ctx: BackendContext):
+        super().__init__(ctx)
+        self.unit_texts: list[UnitTexts] = []
+
     def decide(self) -> Verdict:
         stop = first_stop(
             self._check_spec,
@@ -110,7 +115,7 @@ class _WpRun(WpGate):
         verdict = final_verdict(evidence)
         if verdict.outcome is not Outcome.PASS:
             return verdict
-        verdict = repeat_smoke_tests(self, proof) or final_verdict(evidence)
+        verdict = self._compare_with_clang(proof) or repeat_smoke_tests(self, proof) or final_verdict(evidence)
         if verdict.outcome is Outcome.PASS:
             self.details["assumed_properties"] = list_assumed_properties(self, proof)
         return verdict
@@ -218,13 +223,19 @@ class _WpRun(WpGate):
             proc = self.invoke(f"clang-preprocess-{index}", "clang", clang_trace_argv(self.ctx, rel, listed), self.limits)
             if proc.error or proc.timed_out or proc.output_truncated or proc.exit_code != 0:
                 return Verdict(Outcome.ERROR, f"clang -E of {rel} did not complete, so the files WP read cannot be compared")
-            text = kept_text(files[unit])
-            problem = entered_files_problem(self.ctx, rel, proc.stdout, read_include_list(listed), text) or annotation_pass_problem(
-                rel, text, kept_annotation_pass(files[unit])
-            )
+            text, annotation_pass = kept_text(files[unit]), kept_annotation_pass(files[unit])
+            entered = read_include_list(listed)
+            problem = entered_files_problem(self.ctx, rel, proc.stdout, entered, text)
+            problem = problem or annotation_pass_problem(rel, text, annotation_pass)
             if problem is not None:
                 return Verdict(Outcome.ERROR, problem)
+            self.unit_texts.append(UnitTexts(rel, proc.stdout, text, annotation_pass))
         return None
+
+    def _compare_with_clang(self, run: FramaCRun) -> Verdict | None:
+        if self.compile_flags.not_applied:
+            return None
+        return disagreement_with_clang(run, self.unit_texts)
 
     def _prepare_run(self) -> Verdict | None:
         ctx = self.ctx

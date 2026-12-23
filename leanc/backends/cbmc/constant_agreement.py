@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,7 +30,16 @@ from leanc.rules.constant_sites import (
 )
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["CONSTANT_RULE_ID", "NO_CONSTANT_AGREEMENT", "check_constants"]
+__all__ = [
+    "CLANG_FLAGS",
+    "CONSTANT_RULE_ID",
+    "KINDS",
+    "NO_CONSTANT_AGREEMENT",
+    "NO_VERDICT",
+    "ClangConstants",
+    "check_constants",
+    "ran_to_its_end",
+]
 
 CONSTANT_RULE_ID = "constant-agreement"
 CONSTANTS_DIR = "constants"
@@ -78,11 +87,12 @@ class _Unit:
     def source(self) -> str:
         return self.view.unit.source
 
+    @property
+    def constants(self) -> ClangConstants:
+        return ClangConstants(TOOL, self.source, self.limits, self.layouts_are_compared, self.clang)
+
     def problem(self, why: str, location: Location | None = None) -> ToolProblem:
-        found = Diagnostic(
-            tool=TOOL, rule_id=CONSTANT_RULE_ID, severity="error", message=why, location=location or Location(file=self.source)
-        )
-        return ToolProblem(Outcome.ERROR, why, [found])
+        return self.constants.problem(why, location)
 
     def run(self, tool: str, what: str, text: str, argv: Callable[[str], list[str]]) -> ProcResult:
         path = Path(os.path.abspath(self.ctx.build_dir)) / BUILD_SUBDIR / CONSTANTS_DIR / what.replace(" ", "_") / self.target
@@ -94,7 +104,7 @@ class _Unit:
         return proc
 
     def clang(self, what: str, text: str) -> ProcResult:
-        return self.run(CLANG_TOOL, what, text, lambda path: preprocessed_input_argv(self.view.unit, CLANG_FLAGS, path))
+        return self.run(CLANG_TOOL, what, text, lambda path: preprocessed_input_argv(self.view.unit.view_argv, CLANG_FLAGS, path))
 
     def cbmc(self, what: str, text: str) -> ProcResult:
         semantic = compile_translation(self.ctx.spec).semantic_args
@@ -115,17 +125,59 @@ class _Unit:
                 f"the texts of {self.source} that clang and CBMC read do not hold the same {KINDS} "
                 f"(clang: {len(by_clang)}, CBMC: {len(by_cbmc)}); {NO_VERDICT}"
             )
-        values = self.values(clang_text, dict(enumerate(by_clang)))
+        values = self.constants.values(clang_text, dict(enumerate(by_clang)))
         if isinstance(values, ToolProblem):
             return values
-        left, right = ({number: sites[number] for number in values} for sites in (by_clang, by_cbmc))
         not_compared = tuple(site.show() for number, site in enumerate(by_clang) if number not in values)
-        return self.disagreement(clang_text, cbmc_text, left, right, values) or _CertifiedConstants(len(values), not_compared)
+        right = {number: by_cbmc[number] for number in values}
+        return self.disagreement(cbmc_text, by_clang, right, values) or _CertifiedConstants(len(values), not_compared)
+
+    def disagreement(
+        self, cbmc_text: str, clang_sites: Sequence[ConstantSite], right: Sites, values: Values
+    ) -> ToolProblem | None:
+        by_cbmc = self.cbmc("cbmc check", rewritten(cbmc_text, right, checked_constant(values)))
+        refused = auxiliary_run_problem(f"the CBMC run that confirms the constants of {self.source}", by_cbmc, self.limits)
+        if refused is None or not ran_to_its_end(by_cbmc):
+            return refused
+        shown = self.cbmc("cbmc values", rewritten(cbmc_text, right, shown_constant(values)))
+        negative = _NEGATIVE_SIZE_RE.search(shown.stdout)
+        number, value = shown_difference(int(negative.group(1))) if negative else (None, None)
+        if number not in right or value == values[number]:
+            excerpt = messages_excerpt(interpret_output(by_cbmc.stdout), by_cbmc.stderr)
+            return self.problem(f"CBMC does not accept the constants clang computes for {self.source} ({excerpt}); {NO_VERDICT}")
+        site = clang_sites[number]
+        return self.problem(
+            f"clang and CBMC do not agree on a constant of {self.source}: {site.show()} is {value} for CBMC and "
+            f"{values[number]} for clang, {CONSEQUENCE}",
+            _location(site),
+        )
+
+
+@dataclass(frozen=True)
+class ClangConstants:
+    tool: str
+    source: str
+    limits: Limits
+    layouts_are_compared: bool
+    run: Callable[[str, str], ProcResult]
+
+    def problem(self, why: str, location: Location | None = None) -> ToolProblem:
+        at = location or Location(file=self.source)
+        found = Diagnostic(tool=self.tool, rule_id=CONSTANT_RULE_ID, severity="error", message=why, location=at)
+        return ToolProblem(Outcome.ERROR, why, [found])
 
     def values(self, text: str, sites: Sites) -> dict[int, int] | ToolProblem:
-        proc = self.clang("clang values", rewritten(text, sites, discovered_constant))
+        values = self._proposed(text, sites)
+        if isinstance(values, ToolProblem):
+            return values
+        confirmed = self.run("clang check", rewritten(text, {number: sites[number] for number in values}, checked_constant(values)))
+        what = f"the clang run that confirms the constants of {self.source}"
+        return auxiliary_run_problem(what, confirmed, self.limits) or values
+
+    def _proposed(self, text: str, sites: Sites) -> dict[int, int] | ToolProblem:
+        proc = self.run("clang values", rewritten(text, sites, discovered_constant))
         stopped = auxiliary_run_problem(f"the clang run that computes the constants of {self.source}", proc, self.limits)
-        if stopped is not None and not _ran_to_its_end(proc):
+        if stopped is not None and not ran_to_its_end(proc):
             return stopped
         found = {int(match["number"]): int(match["value"]) for match in _VALUE_RE.finditer(proc.stderr)}
         missing = [site for number, site in sites.items() if number not in found]
@@ -134,34 +186,12 @@ class _Unit:
             return found
         return self.problem(
             f"clang computes no constant for {refused[0].show()} (the size of a variable-length array, an offset with a variable "
-            f"index, or an operand it rejects), so it cannot be compared with the value CBMC used; {NO_VERDICT}",
+            f"index, or an operand it rejects), so it cannot be compared with the value the verifier used; {NO_VERDICT}",
             _location(refused[0]),
         )
 
-    def disagreement(self, clang_text: str, cbmc_text: str, left: Sites, right: Sites, values: Values) -> ToolProblem | None:
-        by_clang = self.clang("clang check", rewritten(clang_text, left, checked_constant(values)))
-        refused = auxiliary_run_problem(f"the clang run that confirms the constants of {self.source}", by_clang, self.limits)
-        if refused is not None:
-            return refused
-        by_cbmc = self.cbmc("cbmc check", rewritten(cbmc_text, right, checked_constant(values)))
-        refused = auxiliary_run_problem(f"the CBMC run that confirms the constants of {self.source}", by_cbmc, self.limits)
-        if refused is None or not _ran_to_its_end(by_cbmc):
-            return refused
-        shown = self.cbmc("cbmc values", rewritten(cbmc_text, right, shown_constant(values)))
-        negative = _NEGATIVE_SIZE_RE.search(shown.stdout)
-        number, value = shown_difference(int(negative.group(1))) if negative else (None, None)
-        if number not in right or value == values[number]:
-            excerpt = messages_excerpt(interpret_output(by_cbmc.stdout), by_cbmc.stderr)
-            return self.problem(f"CBMC does not accept the constants clang computes for {self.source} ({excerpt}); {NO_VERDICT}")
-        site = left[number]
-        return self.problem(
-            f"clang and CBMC do not agree on a constant of {self.source}: {site.show()} is {value} for CBMC and "
-            f"{values[number]} for clang, {CONSEQUENCE}",
-            _location(site),
-        )
 
-
-def _ran_to_its_end(proc: ProcResult) -> bool:
+def ran_to_its_end(proc: ProcResult) -> bool:
     return not (proc.error or proc.timed_out or proc.output_truncated)
 
 

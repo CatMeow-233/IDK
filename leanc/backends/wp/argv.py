@@ -169,6 +169,10 @@ def build_property_report_argv(ctx: BackendContext, fc: FramaC) -> list[str]:
     return [*_program_args(ctx, fc), "-no-unicode", PROPERTY_REPORT_FLAG, "-report-print-properties", *ctx.spec.sources.editable]
 
 
+def build_typing_argv(fc: FramaC, preprocessed: Path) -> list[str]:
+    return [fc.frama_c, "-machdep", MACHDEP, str(preprocessed)]
+
+
 def build_wp_argv(
     ctx: BackendContext,
     fc: FramaC,

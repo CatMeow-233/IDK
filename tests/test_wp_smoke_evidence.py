@@ -338,7 +338,8 @@ def test_a_contradiction_that_takes_z3_most_of_two_free_seconds_is_found_under_l
     _assert_only_the_repeated_smoke_test_found_the_contradiction(run_wp(ctx))
 
 
-def test_a_source_that_expands_the_time_macro_is_proved(tmp_path, needs_framac):
+def test_every_frama_c_run_expands_the_time_macro_alike(tmp_path, needs_framac, monkeypatch):
+    monkeypatch.setattr(wp_gate, "disagreement_with_clang", lambda *_: None)
     built_at = "static const char built_at[] = __TIME__;"
     res = run_wp(_distinct_values_project(tmp_path, "z3", values=2, holes=2, src_head=built_at))
     assert res.outcome is Outcome.PASS, res.summary

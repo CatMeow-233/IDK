@@ -9,8 +9,11 @@ from pathlib import Path
 import pytest
 
 from leanc.backends.wp import gate as wp_gate
-from leanc.backends.wp.argv import ELEVEN_DAYS_S, PROPERTY_REPORT_FLAG
+from leanc.backends.wp.argv import ELEVEN_DAYS_S, KEEP_TEMP_FILES_FLAG, PROPERTY_REPORT_FLAG, build_property_report_argv
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
+from leanc.backends.wp.framac_run import FramaCRun
+from leanc.backends.wp.library_reads import RESERVED_NAME_FLAGS
+from leanc.backends.wp.verdict import Verdict, first_stop
 from leanc.foundation.runner import ProcResult
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -62,8 +65,29 @@ def make_project(
     return make_context(spec, root, root / ".leanc" / "runs" / "r1")
 
 
+class UnprovedRun(FramaCRun):
+    def _run(self) -> None:
+        gate = self.gate
+        argv = [*build_property_report_argv(gate.ctx, gate.fc), KEEP_TEMP_FILES_FLAG]
+        self.proc = gate.invoke(self.name, "frama-c", argv, gate.limits, {"TMPDIR": str(self.text_dir)})
+
+
+def compare_without_proving(ctx: BackendContext) -> Verdict | None:
+    gate = wp_gate._WpRun(ctx)
+    run = UnprovedRun(gate)
+    return first_stop(
+        gate._locate_framac,
+        gate._prepare_run,
+        gate._classify_compile_flags,
+        run.execute,
+        lambda: gate._compare_entered_files(run),
+        lambda: gate._compare_with_clang(run),
+    )
+
+
 KEPT_UNIT_NAME = "impl.c0001.i"
 KEPT_PASS_SUFFIX = "0002.pp"
+KEPT_MACHDEP_DIR = "__fc_machdep0003.dir"
 HEADER_INCLUDE_FILE = "-header-include-file"
 ENTERED_NAME_RE = re.compile(r'^# \d+ "([^"]*)" 1', re.MULTILINE)
 
@@ -94,6 +118,7 @@ class FakeRun:
     def answer(self, argv, kw) -> ProcResult:
         if self.kept:
             unit = Path(kw["env_extra"]["TMPDIR"], KEPT_UNIT_NAME)
+            unit.with_name(KEPT_MACHDEP_DIR).mkdir(exist_ok=True)
             unit.write_text(self.unit_text.format(unit=argv[-1]))
             unit.with_name(KEPT_UNIT_NAME + KEPT_PASS_SUFFIX).write_text(self.pass_text.format(unit=argv[-1]))
         if self.goals is not NO_REPORT:
@@ -115,9 +140,12 @@ class FakeFramaC:
             return _finished(argv, kw)
         if "-E" in argv:
             text = self.clang_text or f'# 1 "{argv[-1]}"\n'
-            entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
-            Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
+            if HEADER_INCLUDE_FILE in argv:
+                entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
+                Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
             return _finished(argv, kw, stdout=text)
+        if RESERVED_NAME_FLAGS[0] in argv:
+            return _finished(argv, kw)
         if PROPERTY_REPORT_FLAG in argv:
             return _finished(argv, kw, **self.property_report)
         return (next(self.cpu_limited_runs) if str(ELEVEN_DAYS_S) in argv else self.proof).answer(argv, kw)

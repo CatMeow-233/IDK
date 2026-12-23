@@ -39,6 +39,7 @@ def _initial_details(ctx: BackendContext) -> dict[str, Any]:
         "machdep": MACHDEP,
         COMPILE_FLAGS_DETAIL: None,
         "frama_c_model_verdict": None,
+        "project_text": {"problems": []},
         "memory_model": MEMORY_MODEL,
         "rte_checks": list(RTE_CLASSES),
         "sandbox": ctx.sandbox.kind,
