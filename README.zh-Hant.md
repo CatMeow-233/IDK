@@ -91,7 +91,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `leanc verify SPEC` | 對目前的原始碼執行各驗證關卡 | 是 |
 | `leanc repair SPEC [--max-rounds N] [--no-write]` | 先驗證，再進行反例驅動的修復迴圈（`--max-rounds`：0 到 20） | 是 |
 | `leanc run SPEC [--regenerate] [--no-repair] [--max-rounds N] [--no-write]` | 規格檢查 → 生成（若不存在）→ 驗證 → 修復 → 再驗證 → 報告（`--max-rounds`：0 到 20） | 是 |
-| `leanc report [RUN\|latest] [--format md\|json]` | 顯示某次執行的報告；以該次執行的狀態作為 exit code；若成功的執行之後檔案被修改，顯示 STALE 並回傳 20；狀態為 `UNKNOWN`（已生成、尚未驗證）的 `generate` 執行回傳 0 | 否 |
+| `leanc report [RUN\|latest] [--format md\|json]` | 顯示某次執行的報告；以該次執行的狀態作為 exit code；若成功的執行之後檔案被修改，顯示 STALE 並回傳 20（JSON 輸出中為 `current_status`）；狀態為 `UNKNOWN`（已生成、尚未驗證）的 `generate` 執行回傳 0 | 否 |
 
 共用選項：
 
@@ -119,7 +119,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | 11 | `STATIC_ANALYSIS_WARNING` | 在 `policy: block` 下有分析器發現，或違反完整性關卡 |
 | 12 | `RUNTIME_TEST_FAILED` | sanitizer 回報、exit code 或輸出錯誤，或 Lean 測試向量不符 |
 | 13 | `COUNTEREXAMPLE_FOUND` | CBMC 找到具體反例（真實的執行路徑，即使 unwind 不足也成立），或 Frama-C/WP 的證明器判定某個證明目標不成立（該失敗帶有目標的位置，但沒有輸入或路徑）。`inductive` 關卡永遠不會回報反例 |
-| 20 | `UNKNOWN` | 無法下結論：unwind 不足、harness vacuous、關卡被略過、只跑關卡子集、沒有形式化關卡（C++）、目標未證明、WP 證明所依據的 `compile.flags` 或建置目標的 `char` 有號性未被 Frama-C 套用、`inductive` 關卡為 `INCONCLUSIVE`（迴圈沒有契約、迴圈契約被拒絕或未證明、性質未證明、探針不可達、函式未宣告） |
+| 20 | `UNKNOWN` | 無法下結論：unwind 不足、harness vacuous、關卡被略過、只跑關卡子集、沒有形式化關卡（C++）、目標未證明、WP 證明所依據的 `compile.flags` 或建置目標的 `char` 有號性未被 Frama-C 套用、`inductive` 關卡為 `INCONCLUSIVE`（迴圈沒有契約、迴圈契約被拒絕或未證明、性質未證明、探針不可達、函式未宣告）；另外，執行期間規格或所列檔案被修改而撤回的成功 |
 | 21 | `TIMEOUT` | 必要工具逾時 |
 | 30 | `TOOL_ERROR` | 工具崩潰或輸出無法解析，或 `inductive` 關卡為 `ERROR`（CBMC 工具不是經過測試的版本、違反 harness 規則或可信符號規則）；另外，已建立的 provider 在生成過程中出錯或生成的程式碼被拒絕時（`generate`、`run`），`run` 無法為生成建立 provider 時，以及需要修復但無法建立 provider 時（`repair`、`run`；驗證的判定保留在 `initial_status` / `verification.status`，原因在 `messages`），也是這個狀態 |
 | 40 | `SPEC_UNAPPROVED` | 目前的規格與受保護檔沒有有效批准 |
@@ -175,6 +175,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
   "provider": null, "report": ".../report.md", "messages": ["..."],
   "verification": {
     "status": "...", "success": false, "spec_id": "...", "spec_version": 1, "spec_hash": "...",
+    "source_hashes": {"src/array_lookup.c": "<sha256>", "...": "..."},
     "approval": {"...": "..."},
     "stages": [{"stage": "cbmc", "outcome": "FAIL", "status": "...", "required": true, "invoked": ["cbmc"],
                 "duration_s": 1.2, "summary": "...", "tools": ["cbmc"], "failures": 3}],
@@ -191,6 +192,12 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 ```
 
 `reason_codes`（也在 `verification.json` 中，並列在 `verification.md` 與 `report.md` 的「Reason codes」下）在成功狀態下為空。否則它以未通過的必要階段解釋狀態（`SPEC_UNAPPROVED` 時以規格檢查解釋）；每一項有 `code`、`stage`、`location`（或 `null`）與 `detail`。有具體代碼的 `INCONCLUSIVE` 階段只列出具體代碼；其他結果先給出通用代碼（`gate_failed`、`gate_skipped`、`gate_timeout`、`tool_error`、`gate_inconclusive`）。具體代碼有 `unwind_insufficient`、`vacuous_harness`、`vacuity_unchecked`、`unmodelled_callee`、`undeclared_function`、`property_unproved` 與 `frama_c_model_only_proof`，`inductive` 關卡另有 `inductive_step_failed`、`suspected_non_termination`、`contract_rejected` 與 `loop_without_contract`；`no_formal_gate` 標記既沒有 `cbmc` 關卡也沒有必要 `wp` 關卡的 `UNKNOWN` 規格。請依 `status` 與 `exit_code` 分支；代碼說明原因。
+
+`source_hashes` 給出各關卡所讀的每個所列檔案的 SHA-256，鍵是相對於專案根目錄的路徑（修復之後是修復後的檔案）；規格由 `spec_hash` 表示。`verify`、`repair` 或 `run` 回報成功之前，會把規格與每個所列檔案與工作區比較（原本不存在的檔案必須仍不存在）。只要有一個不同，該次執行就以 `status` `UNKNOWN`（exit 20）結束：`changed_during_run` 列出這些檔案，`verification.success` 為 `false`，而 `verification.status`、`verification.exit_code`、`verification.reasons` 與 `verification.reason_codes` 保留快照的判定。使修復無法開始或無法寫回的修改也列在 `changed_during_run`；沒有內容時不輸出該欄位。失敗的結果不做比較；`--no-write` 未寫回的修復後候選也不做比較，它的成功只說明該候選。比較之後的改動偵測不到，因此發佈原始碼的步驟應自行檢查，例如把輸出存為 `out.json`，在專案根目錄執行：
+
+```sh
+jq -r '.verification.source_hashes | to_entries[] | "\(.value)  \(.key)"' out.json | sha256sum --check --strict
+```
 
 `leanc spec review SPEC --json` 輸出 `spec_id`、`version`、`spec_hash`、`changes_since_approval`（首次批准前為 `null`）、`protected_files` 與 `editable_definitions`：`{"complete": bool, "target": str, "names": [{"name", "target", "used_by", "declared_at", "replaceable_in"}], "programs": [{"program", "tool", "read", "reason", "names", "replaceable"}], "not_computed": str|null}`。`used_by` 列出使用該名稱、而連結進其中的已批准檔案都沒有定義它的程式；`replaceable_in` 列出只以非強定義形式定義該名稱的原生驅動程式，以及在 harness 檔以外的檔案中定義該名稱的 harness；`programs[].names` 和 `programs[].replaceable` 是每個程式的這幾類名稱。每個指定的程式都已讀取時 `complete` 為 true。inductive harness 永遠是 `"read": false`、`"tool": "not read by any tool"` 的程式，所以有 `inductive` 區段的 spec 的 `"complete"` 永遠是 false。列表完整或不適用（C++、既無 harness 也無原生驅動程式）時 exit 0，有已批准程式為 `NOT READ` 時 exit 30。它不向專案寫入任何內容。
 
@@ -226,8 +233,8 @@ C 專案出現 LeakSanitizer 失敗時，`ownership_trace` 保存對該洩漏測
 
 agent 修正程式碼有兩種方式：
 
-1. **外部 agent 迴圈。** 執行 `leanc verify SPEC --json`，讀取 `verification.failures`（位置、輸入、性質）與 `raw_ref`。只修改 `sources.editable` 列出的檔案（規格有時還包括 `inductive.contracts` 或 `lean.proofs`），然後再驗證。遇到 exit 0，或 40（需要人處理）、20/21/30（不是程式碼缺陷，請看 `reasons` 與 `reason_codes`；`loop_without_contract`、`contract_rejected` 與 `inductive_step_failed` 需要修改 `inductive.contracts`）時停止。
-2. **內建迴圈。** 執行 `leanc run SPEC --provider openai --json`（或 `repair`）。Lean C 會呼叫模型、對每個補丁做政策檢查，並且只把所有必要關卡都通過的候選寫回：驗證通過的候選（`VERIFIED_BOUNDED` / `VERIFIED_INDUCTIVE` / `PROVED`），或者在既沒有 `cbmc` 也沒有 `wp` 關卡的規格中狀態仍為 `UNKNOWN` 的候選（`--no-write` 不把修復後的候選寫回；在 `run` 中，生成缺少的來源檔或以 `--regenerate` 重新生成時仍會寫入 `sources.editable`）。
+1. **外部 agent 迴圈。** 執行 `leanc verify SPEC --json`，讀取 `verification.failures`（位置、輸入、性質）與 `raw_ref`。只修改 `sources.editable` 列出的檔案（規格有時還包括 `inductive.contracts` 或 `lean.proofs`），然後再驗證。遇到 exit 0，或 40（需要人處理）、20/21/30（不是程式碼缺陷，請看 `reasons` 與 `reason_codes`；`loop_without_contract`、`contract_rejected` 與 `inductive_step_failed` 需要修改 `inductive.contracts`）時停止。帶有 `changed_during_run` 的 exit 20 不必停止：`verify` 執行期間規格或所列檔案被修改，請再驗證一次。
+2. **內建迴圈。** 執行 `leanc run SPEC --provider openai --json`（或 `repair`）。Lean C 會呼叫模型、對每個補丁做政策檢查，並且只把所有必要關卡都通過的候選寫回：驗證通過的候選（`VERIFIED_BOUNDED` / `VERIFIED_INDUCTIVE` / `PROVED`），或者在既沒有 `cbmc` 也沒有 `wp` 關卡的規格中狀態仍為 `UNKNOWN` 的候選（`--no-write` 不把修復後的候選寫回；在 `run` 中，生成缺少的來源檔或以 `--regenerate` 重新生成時仍會寫入 `sources.editable`）。執行期間您對可編輯檔的修改會保留：修復不會開始，或者已完成的候選留在該次執行的 `verified-candidate/`（只有在最後一次檢查與寫入之間那一刻的修改偵測不到）。
 
 修復政策會拒絕以下補丁：寫入可編輯檔以外的檔案、加入 `__CPROVER_*` / `LEANC_*` / `__builtin_assume`、刪除 `assert`、抑制警告或 sanitizer、`#include` 逃逸、`system`/`exec`/`fork`/`socket`、inline asm、把目標函式掏空，以及過大的補丁。重複的補丁會被判定為循環。結果變成 `UNKNOWN`/`TIMEOUT` 不算改善。使用 `inductive` 關卡時，契約檔必須通過子句文法（`LOOP_CONTRACT`）；在只剩證明關卡未通過、且其中包含 `inductive` 的回合，修改其他任何檔案都會在驗證前被拒絕（`CONTRACTS_ONLY_ROUND`）；而當 `inductive` 關卡在修復階段開始時沒有通過時，C 程式碼與開始時不同、且通過 `inductive` 關卡的候選會在驗證後被拒絕（`INDUCTIVE_CODE_EDIT`）：它永遠不會被接受或寫回，其原始檔留在 `repair/round-<n>/blocked-candidate/` 供人審查。修復衡量進展時，`inductive` 階段的原因代碼與失敗一起計算。
 

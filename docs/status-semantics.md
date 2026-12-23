@@ -9,7 +9,7 @@
 | `STATIC_ANALYSIS_WARNING` | 11 | Clang Static Analyzer 回報問題且政策為 `block`；或強制的原始碼完整性關卡（`leanc-integrity`）發現驗證敵對構造 | static_analysis / integrity 關卡 FAIL |
 | `RUNTIME_TEST_FAILED` | 12 | 可信測試在 ASan/UBSan/LSan 下失敗（sanitizer 報告或結果與預期不符） | sanitizer 關卡 FAIL；lean 關卡 FAIL（向量 driver 的執行失敗：C 實作與 Lean 模型不符、sanitizer 報告、結束碼非 0 或輸出超過上限） |
 | `COUNTEREXAMPLE_FOUND` | 13 | CBMC 找到具體反例（真實的執行路徑，即使 unwind 不足也成立）；或 `wp` 關卡中有 prover 把某個證明義務判為 INVALID（不是 CBMC 軌跡，也不一定是具體的執行路徑：該義務可能依賴可編輯的 loop invariant 或 helper 契約） | cbmc 關卡 FAIL；wp 關卡 FAIL（`inductive` 關卡從不 FAIL，它的失敗都是 kind `unproved`，不是反例） |
-| `UNKNOWN` | 20 | 無法下結論：unwind 不足、harness vacuous / 無探針 / vacuity 檢查停用、必要關卡被略過（例如沒有沙箱）、沒有形式化關卡（例如 C++ 規格）、WP 目標或 Lean 定理尚未證明、WP 的所有目標都已證明但有 `compile.flags` 項目或建置目標的 `char` 有號性未被 Frama-C 套用（Frama-C 模型下的判決保留在 `wp` 階段的 `details.frama_c_model_verdict`）、`inductive` 關卡 INCONCLUSIVE（迴圈沒有契約、契約被拒絕、歸納步驟或性質未證明、疑似不終止、探針不可達、函式未宣告） | 任一必要關卡 INCONCLUSIVE / SKIPPED |
+| `UNKNOWN` | 20 | 無法下結論：unwind 不足、harness vacuous / 無探針 / vacuity 檢查停用、必要關卡被略過（例如沒有沙箱）、沒有形式化關卡（例如 C++ 規格）、WP 目標或 Lean 定理尚未證明、WP 的所有目標都已證明但有 `compile.flags` 項目或建置目標的 `char` 有號性未被 Frama-C 套用（Frama-C 模型下的判決保留在 `wp` 階段的 `details.frama_c_model_verdict`）、`inductive` 關卡 INCONCLUSIVE（迴圈沒有契約、契約被拒絕、歸納步驟或性質未證明、疑似不終止、探針不可達、函式未宣告） | 任一必要關卡 INCONCLUSIVE / SKIPPED；或成功被撤回（見下方「執行期間工作區被修改」） |
 | `TIMEOUT` | 21 | 工具超時（CBMC 求解、測試執行、`inductive` 關卡的任一工具步驟…；逾時永遠不是部分通過） | 任一必要關卡 TIMEOUT |
 | `TOOL_ERROR` | 30 | 工具缺失、崩潰、輸出無法解析、記憶體耗盡、後端內部錯誤；`inductive` 關卡 ERROR（`cbmc`、`goto-cc`、`goto-instrument` 不是經過測試的 5.95.1、違反 harness 規則或可信符號規則、CBMC 無法判定的性質）；也包括 provider 失敗：已建立的 provider 在生成時出錯或生成的程式碼被拒絕（`generate`、`run`），`run` 無法為生成建立 provider，或需要修復時無法建立 provider（`repair`、`run`；驗證判定保留在 `initial_status` / `verification.status`，原因在 `messages`） | 任一必要關卡 ERROR；或上述 provider / 生成失敗 |
 | `SPEC_UNAPPROVED` | 40 | 沒有可信任的規格：未批准、規格/harness/測試/標頭被改、簽章無效。**報告中的任何結果都不是驗證結果** | spec 關卡 |
@@ -29,6 +29,19 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 確定性缺陷優先於不確定結果：例如 CBMC 超時但靜態分析找到空指標 → `STATIC_ANALYSIS_WARNING`，
 因為已知缺陷是對使用者與修復代理最有用的資訊。
+
+## 執行期間工作區被修改
+
+關卡只讀快照。`verify`、`repair`、`run` 在記錄成功之前，把規格（正規化後的雜湊）與規格所列的每個檔案（位元組）與工作區比較，
+驗證時不存在的檔案必須仍不存在（符號連結視同不存在，與建立快照時相同）；有任何不同時，該次執行的狀態是 `UNKNOWN`（exit 20），`changed_during_run` 與 `messages` 列出檔案。`verify/verification.json` 與
+`verification.status`、`verification.exit_code`、`verification.reasons`、`verification.reason_codes` 仍是**快照**的判定，`verification.success` 為 `false`。失敗狀態不變。
+
+修復以初次驗證讀到的位元組為準：可編輯檔在修復開始前已改變時不執行任何回合（狀態仍是初次驗證的失敗狀態）；在修復期間改變時不寫回任何檔案，
+修復後的原始碼留在 `verified-candidate/`。只有 `--no-write` 而未寫回的候選不做這項比較：它的成功只說明該候選，訊息也註明工作區未經驗證。
+
+未偵測的缺口：最後一次比較之後的修改，包括寫回時比較與取代檔案之間的修改。要發佈的檔案應自行與 `verify --json` 的
+`verification.source_hashes` 比對。之後執行的 `leanc report` 會再比較一次：檔案不同的成功執行顯示 STALE，
+`current_status` 為 `UNKNOWN`，`summary.success` 為 `false`，exit 20。
 
 ## 「沒有反例」不等於成功
 

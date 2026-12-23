@@ -9,12 +9,13 @@ from pathlib import Path
 from leanc import __version__
 from leanc.foundation.errors import LeanCError
 from leanc.foundation.models import RepairRound, RunRecord, utcnow
-from leanc.foundation.status import EXIT_USAGE, Status, exit_code
+from leanc.foundation.status import EXIT_USAGE, Status, exit_code, is_success
 from leanc.llm.base import LLMProvider
 from leanc.llm.factory import get_provider
 from leanc.pipeline.commands.console import LOGGER_NAME, Console, print_run_summary
 from leanc.pipeline.config import load_config
 from leanc.pipeline.controller import ensure_runs_dir
+from leanc.pipeline.freshness import stale_files, status_for_workspace
 from leanc.reports.json_report import atomic_write_text, summary, write_json
 from leanc.reports.markdown import render_run_md
 from leanc.toolchain.context import VerifyOptions, find_project_root, new_run_id
@@ -28,6 +29,10 @@ LLM_TIMEOUT_ENV = "LEANC_LLM_TIMEOUT"
 IGNORED_CONFIG_UNSANDBOXED_WARNING = (
     "leanc: warning: 'allow_unsandboxed' in leanc.yaml is ignored (a project file cannot disable "
     "isolation); pass --allow-unsandboxed explicitly if you accept the risk"
+)
+CHANGED_DURING_RUN = (
+    "the workspace changed while this run was working: {files}; {verdict} holds only for the snapshot in the run "
+    "directory, not for the current workspace; run the command again"
 )
 UNSANDBOXED_WARNING = "leanc: WARNING: --allow-unsandboxed: untrusted test programs may run WITHOUT isolation"
 
@@ -141,6 +146,10 @@ def _round_summary(round_: RepairRound) -> dict:
     }
 
 
+def workspace_summary(record: RunRecord, status: Status) -> dict:
+    return {**summary(record.verification), "success": is_success(status)}
+
+
 def _payload(record: RunRecord, run_dir: Path, exit_status: int) -> dict:
     payload = {
         "run_id": record.run_id,
@@ -155,13 +164,33 @@ def _payload(record: RunRecord, run_dir: Path, exit_status: int) -> dict:
     if record.initial_verification is not None:
         payload["initial_status"] = record.initial_verification.status.value
     if record.verification is not None:
-        payload["verification"] = summary(record.verification)
+        payload["verification"] = workspace_summary(record, record.status)
+    if record.changed_during_run:
+        payload["changed_during_run"] = record.changed_during_run
     if record.repair_rounds:
         payload["repair_rounds"] = [_round_summary(r) for r in record.repair_rounds]
     return payload
 
 
-def finish_run(record: RunRecord, run_dir: Path, console: Console, *, exit_override: int | None = None) -> int:
+def _withdraw_success_if_workspace_changed(record: RunRecord) -> None:
+    changed = stale_files(record) if is_success(record.status) else []
+    if not changed:
+        return
+    record.changed_during_run = changed
+    record.messages.append(CHANGED_DURING_RUN.format(files=", ".join(changed), verdict=record.status.value))
+    record.status = status_for_workspace(record.status, changed)
+
+
+def finish_run(
+    record: RunRecord,
+    run_dir: Path,
+    console: Console,
+    *,
+    exit_override: int | None = None,
+    candidate_only: bool = False,
+) -> int:
+    if not candidate_only:
+        _withdraw_success_if_workspace_changed(record)
     record.finished_at = utcnow()
     record.artifacts.setdefault("run_json", "run.json")
     record.artifacts.setdefault("report_md", "report.md")

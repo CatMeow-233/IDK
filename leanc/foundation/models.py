@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
@@ -295,6 +295,14 @@ class RunRecord(_Model):
     initial_verification: VerificationResult | None = None
     repair_rounds: list[RepairRound] = Field(default_factory=list)
     messages: list[str] = Field(default_factory=list)
+    changed_during_run: list[str] = Field(default_factory=list)
     started_at: str = Field(default_factory=utcnow)
     finished_at: str | None = None
     artifacts: dict[str, RunRelativePath] = Field(default_factory=dict)
+
+    @model_serializer(mode="wrap")
+    def _omit_changed_during_run_when_empty(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = dump(self)
+        if not self.changed_during_run:
+            data.pop("changed_during_run", None)
+        return data

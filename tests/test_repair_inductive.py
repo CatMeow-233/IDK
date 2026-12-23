@@ -20,6 +20,7 @@ from inductive_repair_support import (
     WP_FAILURES,
     RecordingMockProvider,
     inductive_stage,
+    of_workspace,
     residual_stage,
     stage_code,
     unproved,
@@ -291,7 +292,7 @@ def _run_rejected_rounds(tmp_path, project, monkeypatch, *rounds: dict[str, str]
 
     monkeypatch.setattr(repair_loop_module, "verify", verify_must_not_run)
     provider = RecordingMockProvider(write_mock_rounds(tmp_path / "mock", *rounds))
-    initial = verification(residual_stage())
+    initial = of_workspace(verification(residual_stage()), root, spec)
     before = {rel: (root / rel).read_bytes() for rel in (SOURCE, INDUCTIVE_HARNESS)}
     outcome = repair_loop(root / SPEC_FILE, spec, root, provider, initial, run_dir=tmp_path / "run", max_rounds=len(rounds))
     assert outcome.status is Status.REPAIR_EXHAUSTED
@@ -340,7 +341,7 @@ def test_a_reverted_round_note_carries_the_proof_feedback_of_its_own_verificatio
     unproved_contracts = verification(inductive_stage(Outcome.INCONCLUSIVE, [STEP_FAILURE, DECREASES_FAILURE]))
     monkeypatch.setattr(repair_loop_module, "verify", lambda *args, **kwargs: unproved_contracts)
     provider = RecordingMockProvider(write_mock_rounds(tmp_path / "mock", {CONTRACTS: contracts_text()}))
-    initial = verification(residual_stage())
+    initial = of_workspace(verification(residual_stage()), root, spec)
     outcome = repair_loop(root / SPEC_FILE, spec, root, provider, initial, run_dir=tmp_path / "run", max_rounds=1)
     (reverted,) = outcome.rounds
     assert reverted.reverted and outcome.status is Status.REPAIR_EXHAUSTED
@@ -362,7 +363,7 @@ def test_the_next_prompt_shows_the_whole_proof_feedback_of_a_reverted_round(tmp_
     monkeypatch.setattr(repair_loop_module, "verify", lambda *args, **kwargs: unproved_contracts)
     rounds = ({CONTRACTS: contracts_text()}, {CONTRACTS: contracts_text(decreases="hi - lo + 1")})
     provider = RecordingMockProvider(write_mock_rounds(tmp_path / "mock", *rounds, root_cause=LONG_ROOT_CAUSE))
-    initial = verification(residual_stage())
+    initial = of_workspace(verification(residual_stage()), root, spec)
     repair_loop(root / SPEC_FILE, spec, root, provider, initial, run_dir=tmp_path / "run", max_rounds=2)
     prompt = build_repair_prompt(provider.requests[1]).user
     assert proof_feedback(unproved_contracts) in prompt
@@ -379,7 +380,7 @@ def test_proof_feedback_leaves_out_the_codes_of_other_proof_gates(gate):
 
 def test_a_reverted_wp_only_round_keeps_the_plain_reverted_note(tmp_path, wp_only_project, monkeypatch):
     root, spec = wp_only_project
-    unproved_goals = verification(wp_stage(Outcome.INCONCLUSIVE))
+    unproved_goals = of_workspace(verification(wp_stage(Outcome.INCONCLUSIVE)), root, spec)
     assert any(code.stage == "wp" for code in unproved_goals.reason_codes)
     verified = []
 

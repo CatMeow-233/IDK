@@ -45,6 +45,10 @@ from leanc.reports.markdown.wording import MOCK_DISCLAIMER, STATUS_MEANING
 
 COMMANDS_THAT_REPAIR = ("repair", "run")
 WORKFLOW_STATUS = "Workflow status"
+SNAPSHOT_VERDICT = (
+    "The run directory's snapshot reached {verdict}. The workspace files or the spec changed during the run, so this "
+    "is not the verdict of the workspace."
+)
 
 
 def _is_mock_run(rr: RunRecord) -> bool:
@@ -255,11 +259,14 @@ def _run_verdict(rr: RunRecord) -> list[str]:
         lines += verdict_lines(rr.status, rr.messages, label=WORKFLOW_STATUS)
         if vr is None:
             lines += ["**No verification was performed in this run: nothing has been verified.**", ""]
+        elif rr.changed_during_run:
+            lines += [SNAPSHOT_VERDICT.format(verdict=code_span(vr.status.value)), ""]
         else:
             lines += verdict_lines(vr.status, vr.reasons, label="Final verification status")
     if _has_distinct_initial_verification(rr):
         initial = rr.initial_verification.status.value
-        lines += [f"Initial verification status: {code_span(initial)} → final: {code_span(vr.status.value)}", ""]
+        last = "repaired snapshot" if rr.changed_during_run else "final"
+        lines += [f"Initial verification status: {code_span(initial)} → {last}: {code_span(vr.status.value)}", ""]
     return lines
 
 
@@ -296,7 +303,7 @@ def render_run_md(rr: RunRecord) -> str:
     lines += _run_verdict(rr)
     if vr is not None:
         lines += reason_code_lines(vr.reason_codes)
-        lines += scope_section(vr)
+        lines += scope_section(vr, of_the_snapshot_only=bool(rr.changed_during_run))
         lines += spec_section(vr)
         lines += environment_section(vr)
     if rr.provider is not None or rr.generation is not None:
