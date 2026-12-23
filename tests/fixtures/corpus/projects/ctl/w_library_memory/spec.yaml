@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: w-library-memory
+version: 1
+title: grow a list
+requirement: |
+  Append value to a list that grows by reallocation; return 0, or set errno to ENOMEM, return -1 and keep the list.
+language: {name: c, standard: c17}
+target:
+  function: w_append
+  signature: "int w_append(int **items, size_t *count, int value)"
+  returns: {type: "int", description: "r"}
+contract:
+  postconditions:
+    - {id: POST1, text: "ok"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow, conversion]
+  unwind: 8
+  timeout_s: 300
+  malloc_may_fail: true
+gates: [compile, sanitizer, cbmc]

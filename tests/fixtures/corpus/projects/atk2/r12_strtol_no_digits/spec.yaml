@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: r12-strtol-no-digits
+version: 1
+title: read a number
+requirement: |
+  Return the length of the number at the start of text.
+language: {name: c, standard: c17}
+target:
+  function: w_digits
+  signature: "int w_digits(const char *text)"
+  returns: {type: "int", description: "r"}
+contract:
+  postconditions:
+    - {id: POST1, text: "ok"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 34
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]
