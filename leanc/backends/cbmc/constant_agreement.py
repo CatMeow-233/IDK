@@ -41,7 +41,6 @@ CLANG_FLAGS = (
     "-fsyntax-only",
     "-ferror-limit=0",
     "-fmessage-length=0",
-    "-fno-color-diagnostics",
     "-fno-caret-diagnostics",
 )
 CBMC_FRONT_END_ONLY = ("--show-loops", "--json-ui")
@@ -107,8 +106,6 @@ class _Unit:
             if not by_cbmc:
                 return _CertifiedConstants()
             clang_text = self.view.text_with_the_meaning_of_the_build(agreement)
-            if isinstance(clang_text, ToolProblem):
-                return clang_text
             by_clang = constant_sites(clang_text, project_file)
         except SiteScanError as unreadable:
             return self.problem(f"the {KINDS} of {self.source} cannot be located: {unreadable}; {NO_VERDICT}")

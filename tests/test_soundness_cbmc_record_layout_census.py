@@ -43,8 +43,6 @@ FAILS_IN_THE_LISTING_RUN_ALONE = "can fail in this run alone"
 
 A_TAG_CLANG_DECLARES_ITSELF = "the tag of a record clang declares itself"
 HEADER_END = "#endif\n"
-
-
 HEADER_RECORD_ON_THE_LINE_OF_A_SOURCE_RECORD = Shape(
     "\n\n\nstruct { char e; int f; } w_object;",
     f"9 - {ELEMENT_DISTANCE}",

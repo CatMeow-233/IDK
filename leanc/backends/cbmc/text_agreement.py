@@ -105,10 +105,12 @@ class ClangView:
     unit: ComparedUnit
     text: str | ToolProblem
 
-    def text_with_the_meaning_of_the_build(self, agreement: Agreement | TextProblem) -> str | ToolProblem:
+    def text_with_the_meaning_of_the_build(self, agreement: Agreement | TextProblem) -> str:
         if agreement is Agreement.SAME_IR:
             return _compilable_by_clang(self.unit.checked_text)
-        return self.text if isinstance(self.text, ToolProblem) else without_directive_trace(self.text)
+        if agreement is not Agreement.SAME_TOKENS or isinstance(self.text, ToolProblem):
+            raise ValueError(f"clang and CBMC do not read the same program text for {self.unit.source}")
+        return without_directive_trace(self.text)
 
 
 @dataclass(frozen=True)

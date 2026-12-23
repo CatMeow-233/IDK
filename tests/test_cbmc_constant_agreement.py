@@ -24,7 +24,7 @@ from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.constant_agreement import CBMC_FRONT_END_ONLY, CLANG_FLAGS, CONSTANT_RULE_ID, check_constants
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.program_inputs import ProgramInputs, prepare_inputs
-from leanc.backends.cbmc.text_agreement import Agreement
+from leanc.backends.cbmc.text_agreement import Agreement, uncompared_text
 from leanc.foundation.models import Location
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
@@ -381,6 +381,14 @@ def test_texts_with_other_size_words_are_refused(tmp_path):
     views = tuple(dataclasses.replace(view, text=view.text.replace("_Alignof", "sizeof")) for view in inputs.clang_views)
     found = check_constants(ctx, cbmc_limits(ctx), dataclasses.replace(inputs, clang_views=views), [])
     _refusal(found, f"the texts of {SOURCE_FILE} that clang and CBMC read do not hold the same")
+
+
+def test_a_unit_whose_texts_differ_must_not_reach_the_check(tmp_path):
+    ctx = Shape("static size_t w_f(void) { return sizeof(int); }", "w_f() - 4").project(tmp_path)
+    inputs = _inputs(ctx)
+    texts = tuple((source, uncompared_text(source, "no text")) for source, _ in inputs.project_text)
+    with pytest.raises(ValueError, match="do not read the same program text"):
+        check_constants(ctx, cbmc_limits(ctx), dataclasses.replace(inputs, project_text=texts), [])
 
 
 def test_a_name_the_check_inserts_is_refused_next_to_a_size(tmp_path):
