@@ -79,6 +79,8 @@ RANGES = ["[0 ... 3] = 9", "[LOW...HIGH] = 9", "[sizeof(b[1]) ... 3].c = 9", "<:
 IGNORED_PRAGMAS = {
     "#pragma clang fp eval_method(double)": "#pragma clang fp",
     "  #  pragma clang  fp contract(off)": "#  pragma clang  fp",
+    "#pragma clang fp reassociate(on)": "#pragma clang fp",
+    "#pragma clang fp reciprocal(on)": "#pragma clang fp",
     '#pragma clang attribute push([[gnu::target("fma")]], apply_to = function)': "#pragma clang attribute",
     "#pragma STDC FENV_ROUND FE_UPWARD": "#pragma STDC FENV_ROUND",
 }

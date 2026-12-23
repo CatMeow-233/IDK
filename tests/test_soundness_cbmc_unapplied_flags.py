@@ -75,6 +75,7 @@ LOCAL_ENUM = Program(
 FAST_INTEGER = Program("unsigned long scale(uint_fast16_t sample)", "    return (uint_fast16_t)(sample * 100u);\n")
 BUILTIN_SQUARE_ROOT = Program("double root(double x)", "    return __builtin_sqrt(x);\n")
 LIBRARY_SQUARE_ROOT = Program("double root(double x)", "    return sqrt(x);\n", declarations="#include <math.h>\n")
+SUMMING_LOOP = "    for (int i = 0; i < 64; i++) {\n        sum += cells[i];\n    }\n"
 LANES_CHOSEN_BY = "#if {condition}\n#define LANES 8u\n#else\n#define LANES 4u\n#endif\n"
 LANE_BODY = "    unsigned char marks[4] = {0, 0, 0, 0};\n    marks[n % LANES] = 1;\n    return (unsigned)marks[0] + marks[1] + marks[2] + marks[3];\n"
 
@@ -86,6 +87,11 @@ def _lanes(condition: str) -> Program:
 
 def _under_pragma(pragma: str) -> Program:
     return dataclasses.replace(DIFFERENCE_OF_SQUARES, declarations=f"#pragma {pragma}\n")
+
+
+def _loop_under(pragma: str) -> Program:
+    declarations = f"static inline float total(const float *cells)\n{{\n    float sum = 0;\n#pragma {pragma}\n{SUMMING_LOOP}    return sum;\n}}\n"
+    return Program("float twice(const float *cells)", "    return 2 * total(cells);\n", declarations=declarations)
 
 
 INLINED_CONSTANT = Program(
@@ -165,11 +171,11 @@ OTHER_PROGRAMS = {
     "imprecise by a pragma, without fma": (
         _under_pragma("float_control(precise, off)"), ("-O2",), "changes what #pragma float_control (include/w.h:"
     ),
-    "reassociated by a pragma": (
-        _under_pragma("clang fp reassociate(on)"), ("-O2",), "changes what #pragma clang fp reassociate (include/w.h:"
+    "sum reordered by a pragma": (
+        _loop_under("clang loop vectorize(enable)"), ("-O2",), "changes what #pragma clang loop (include/w.h:"
     ),
-    "divided by a reciprocal": (
-        _under_pragma("clang fp reciprocal(on)"), ("-O2",), "changes what #pragma clang fp reciprocal (include/w.h:"
+    "sum reordered by a pragma whose option can be a macro": (
+        _loop_under("clang loop unroll(enable)"), ("-Os",), "changes what #pragma clang loop (include/w.h:"
     ),
     "file name": (FILE_NAME, ("-fmacro-prefix-map=include/=x/",), "change the program clang compiles from src/w.c"),
     "a value that spells another option": (
@@ -198,6 +204,7 @@ SAME_PROGRAMS = {
     "contraction forbidden by a pragma": (_under_pragma("STDC FP_CONTRACT OFF"), ("-O2", "-mfma")),
     "optimisation switched off": (_lanes("defined(__OPTIMIZE__)"), ("-O0",)),
     "constant without optimisation": (INLINED_CONSTANT, ("-fPIC",)),
+    "loop pragma without optimisation": (_loop_under("clang loop vectorize(enable)"), ("-fPIC",)),
     "file name kept": (FILE_NAME, ("-fmacro-prefix-map=/build=.",)),
     "vectorised loop and inline functions of the C library": (VECTORISED, ("-O3", "-mavx2")),
     "macro defined again": (_lanes("LIMIT"), ("-DLIMIT=1", "-ULIMIT", "-DLIMIT=1", "-O2")),
