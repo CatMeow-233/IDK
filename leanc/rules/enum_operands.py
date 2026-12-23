@@ -458,17 +458,23 @@ def type_readings(root: dict) -> list[EnumReading]:
 
 
 def enums_with_unsure_types(root: dict, text: str) -> list[int]:
-    code = text.encode("utf-8")
-    outside = {enum.node["id"] for enum in _definitions(root, _outside_functions)}
+    data = text.encode("utf-8")
     names = {name for enum in _definitions(root) for name in enum.values}
-    may_be_packed = _PACKED_RE.search(text) is not None
+
+    def code(node: dict) -> str:
+        return data[source_offset(node) : end_offset(node)].decode("utf-8")
 
     def is_unsure(enum: _Definition) -> bool:
-        words = _ANY_WORD_RE.findall(code[source_offset(enum.node) : end_offset(enum.node)].decode("utf-8"))
-        only_defines = sum(word in names for word in words) == len(enum.values)
-        return may_be_packed or not only_defines or not all(map(_fits_int, enum.values.values()))
+        only_defines = sum(word in names for word in _ANY_WORD_RE.findall(code(enum.node))) == len(enum.values)
+        return not only_defines or not all(map(_fits_int, enum.values.values()))
 
-    return [source_offset(enum.node) for enum in _definitions(root) if enum.node["id"] not in outside and is_unsure(enum)]
+    functions = ((node, list(_definitions(node))) for node in nodes(root) if node.get("kind") == FUNCTION_DECL)
+    return [
+        source_offset(enum.node)
+        for function, enums in functions
+        for enum in enums
+        if is_unsure(enum) or _PACKED_RE.search(code(function)) is not None
+    ]
 
 
 def types_by_constants(root: dict) -> set[tuple[EnumConstants, IntegerType | None]]:

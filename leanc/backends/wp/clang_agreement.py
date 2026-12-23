@@ -35,7 +35,7 @@ from leanc.rules.constant_sites import ConstantSite, SiteScanError, array_bound_
 from leanc.rules.enum_operands import enum_type_names
 from leanc.rules.include_trace import without_directive_trace
 from leanc.rules.preprocessor import Origin
-from leanc.rules.project_tokens import Token, first_difference, project_tokens, tag_defined_twice
+from leanc.rules.project_tokens import ATTRIBUTE_WORDS, Token, first_difference, project_tokens, tag_defined_twice
 
 __all__ = ["UnitTexts", "disagreement_with_clang"]
 
@@ -132,6 +132,8 @@ class _Unit:
         return self.text_problem(difference.origin, f"is not the text Frama-C reads ({spelled})")
 
     def shared_tag(self) -> ToolProblem | None:
+        if ATTRIBUTE_WORDS.isdisjoint(token.text for token in self.code_tokens(self.proved_code)):
+            return None
         tag = tag_defined_twice(project_tokens(self.proved_code, self.shown_file, code_only=True))
         return tag and self.text_problem(tag.origin, SHARED_TAG.format(tag.text), TAG_CONSEQUENCE)
 

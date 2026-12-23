@@ -46,8 +46,9 @@ ENUM_CONSTANT = (
     "with a negative value, a difference or an overflow check is not the one of the compiled program; write (int)NAME for the constant"
 )
 ENUM_IN_A_FUNCTION = (
-    "a constant computed from another one, a constant that does not fit int or the packed attribute can make Frama-C give this enum "
-    "other values or another size than the build, and Lean C can ask Frama-C only about an enum outside a function; define it there"
+    "a constant computed from another one, a constant that does not fit int or a packed attribute in this function can make Frama-C "
+    "give this enum other values or another size than the build, and Lean C can ask Frama-C only about an enum outside a function; "
+    "define it there"
 )
 ENUMS_READ_AS_ONE = (
     "an enum of another source has the same constants ({}) and a type of another size or sign, and Frama-C reads the two enums as one; "

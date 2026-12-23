@@ -366,10 +366,10 @@ def test_without_an_answer_of_frama_c_about_the_enums_there_is_no_verdict(tmp_pa
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize(("definition", "without_an_enum_type"), UNSURE_IN_A_FUNCTION.values(), ids=UNSURE_IN_A_FUNCTION)
 def test_an_enum_in_a_function_that_frama_c_may_type_otherwise_is_a_gap(tmp_path, definition, without_an_enum_type):
-    source = '#include "add.h"\nenum mode kept;\nint add(int a, int b) {\n  %s\n  return a + b; }\n'
+    source = '#include "add.h"\nenum __attribute__((packed)) shut { CLOSED } kept;\nint add(int a, int b) {\n  %s\n  return a + b; }\n'
     assert _read(tmp_path, source % definition)[0].code_gaps == [("src/impl.c", 4, ENUM_IN_A_FUNCTION)]
     assert _read(tmp_path / "sure", source % SURE_IN_A_FUNCTION)[0].code_gaps == []
-    gate, _ = _read(tmp_path / "constants", source.replace("enum mode kept;", "") % definition)
+    gate, _ = _read(tmp_path / "constants", source.replace("enum __attribute__((packed)) shut { CLOSED } kept;", "") % definition)
     assert (gate.enum_types, bool(gate.code_gaps)) == (without_an_enum_type, without_an_enum_type == GCC_ENUM_TYPES)
 
 
@@ -395,3 +395,5 @@ def test_a_tag_that_frama_c_looks_up_outside_the_function_is_an_error(tmp_path, 
     source = f'#include "add.h"\n{definitions} {keyword} t *p = 0; return p == 0 ? a + b : 0; }}\n'
     _, stop = compare_with_the_enums_of_the_code(make_project(tmp_path, header=HEADER, src=source))
     assert stop.outcome is Outcome.ERROR and "src/impl.c:3 defines the tag t " in stop.summary
+    without_attributes = make_project(tmp_path / "plain", header=HEADER, src=source.replace("__attribute__((packed))", ""))
+    assert compare_with_the_enums_of_the_code(without_attributes)[1] is None

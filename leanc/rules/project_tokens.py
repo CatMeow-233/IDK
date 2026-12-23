@@ -10,6 +10,7 @@ from leanc.rules.number_literals import canonical_number
 from leanc.rules.preprocessor import Origin, flagged_linemarker, linemarker
 
 __all__ = [
+    "ATTRIBUTE_WORDS",
     "Token",
     "TokenDifference",
     "canonical_tokens",
