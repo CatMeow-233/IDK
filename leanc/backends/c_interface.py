@@ -24,6 +24,7 @@ from leanc.backends.native_definitions import (
 )
 from leanc.backends.object_tools import NM_CANDIDATES, first_tool, object_format
 from leanc.backends.sanitizer.build import BASE_FLAGS
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS, file_role
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import redacted_excerpt
 from leanc.foundation.runner import Limits, ProcResult
@@ -55,7 +56,6 @@ __all__ = [
     "TrustedFile",
     "collect_approved_library_facts",
     "collect_c_interface",
-    "file_role",
 ]
 
 INTERFACE_STEP = "interface"
@@ -67,10 +67,7 @@ OUTPUT_CAP_EXCEEDED = (
     "level, so a deeply nested expression (a sum of more than about a thousand terms) grows it quadratically: split "
     "such expressions into smaller ones or helper functions"
 )
-ALIAS_ROOTS = ("/proc/", "/dev/")
-PSEUDO_FILE_PREFIX = "<"
 HARNESS_MACROS = ("-D__CPROVER__",)
-AST_DUMP_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
 SYSTEM_TU_FLAGS = ("-x", "cpp-output", "-w")
 STDIN_SOURCE = "-"
 SYNTAX_SUFFIX = ".syntax"
@@ -118,25 +115,6 @@ TRUSTED_VIEWS: dict[TrustedFile, tuple[TrustedView, ...]] = {
     TrustedFile.INDUCTIVE_HARNESS: (TrustedView.LANGUAGE_STANDARD, TrustedView.CBMC_GNU_MODE),
     TrustedFile.DRIVER: (TrustedView.LANGUAGE_STANDARD,),
 }
-
-
-def file_role(path: str, snapshot: Path, protected: frozenset[Path]) -> FileRole:
-    if path.startswith(PSEUDO_FILE_PREFIX):
-        return FileRole.PSEUDO
-    if path.startswith(ALIAS_ROOTS):
-        return FileRole.ALIASED
-    root = str(snapshot)
-    joined = posixpath.normpath(posixpath.join(root, path))
-    if not _under(joined, root):
-        return FileRole.SYSTEM
-    resolved = os.path.realpath(joined)
-    if Path(resolved) in protected:
-        return FileRole.PROTECTED
-    return FileRole.PROJECT if _under(resolved, root) else FileRole.SYSTEM
-
-
-def _under(path: str, root: str) -> bool:
-    return path == root or path.startswith(root.rstrip(posixpath.sep) + posixpath.sep)
 
 
 class _ProtectedFiles:

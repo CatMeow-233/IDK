@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from leanc.backends.c_interface import file_role
+from leanc.backends.syntax_trees import file_role
 from leanc.lang.clang_ast import (
     PLACE_KEY,
     ClangAstError,
