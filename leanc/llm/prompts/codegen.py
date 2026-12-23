@@ -32,7 +32,8 @@ __builtin_assume, __assume), #pragma diagnostic suppression, or __attribute__((n
 4. Handle every documented error case and every input the preconditions allow: no out-of-bounds access, NULL \
 dereference, signed overflow, invalid shift, division by zero, uninitialised read or memory leak. When one part of \
 an expression changes what another part reads (table[n - trim(&n)]), write the parts as separate statements: C does \
-not fix their order.
+not fix their order. Do not assign a struct literal that reads the same struct (s = (struct pair){s.b, s.a}); build it \
+in a second variable first.
 5. Never return constants or ignore inputs to satisfy tests; implement the specified behaviour.
 6. Each file must be complete and compile on its own.
 

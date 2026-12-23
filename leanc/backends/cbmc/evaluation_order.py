@@ -13,7 +13,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.evaluation_order import UNFIXED_ORDER, expressions_without_a_fixed_order
+from leanc.rules.evaluation_order import UNFIXED_ORDER, expressions_cbmc_may_order_differently
 from leanc.toolchain.context import BackendContext
 
 __all__ = ["EVALUATION_ORDER_DETAIL", "NO_FIXED_ORDER_SHOWN", "OpenOrder", "check_evaluation_order"]
@@ -70,5 +70,5 @@ def check_evaluation_order(ctx: BackendContext, limits: Limits, harness: str, ru
             outcome = Outcome.TIMEOUT if declarations.timed_out else Outcome.ERROR
             return ToolProblem(outcome, f"{declarations.problem}: {NO_FIXED_ORDER_SHOWN}")
         units.append(Unit(source, declarations))
-    places = {(os.path.normpath(file), _line(ctx, file, offset)) for file, offset in expressions_without_a_fixed_order(units)}
+    places = {(os.path.normpath(file), _line(ctx, file, offset)) for file, offset in expressions_cbmc_may_order_differently(units)}
     return OpenOrder(tuple(Location(file=file, line=line) for file, line in sorted(places)))

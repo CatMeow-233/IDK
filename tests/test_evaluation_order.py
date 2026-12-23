@@ -4,7 +4,7 @@ import pytest
 from clang_tree_support import syntax_tree
 
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.evaluation_order import expressions_without_a_fixed_order
+from leanc.rules.evaluation_order import expressions_cbmc_may_order_differently, expressions_without_a_fixed_order
 
 FIRST_UNIT = "first.c"
 SECOND_UNIT = "second.c"
@@ -41,6 +41,7 @@ static unsigned grow_next(struct sink *s) { s = s->next; return grow(s); }
 static void follow(struct sink **s) { *s = (*s)->next; }
 static unsigned grow_another(struct sink *s) { follow(&s); return grow(s); }
 static unsigned set_neighbour(unsigned *p) { p[1] = 5; return 0; }
+static struct inner turned(struct inner v) { struct inner w = {v.cap, v.len}; return w; }
 static struct inner *place(unsigned i) { return &first.in + i; }
 static unsigned nondet_step(void) { count += 1; return count; }
 """
@@ -68,6 +69,9 @@ ORDER_DOES_NOT_MATTER = {
     "an output array beside a model": "int f(void) { unsigned out[4]; return fill(&out[2], 2) == sum(table + 1) - sum(&total); }",
     "allocated memory": "int f(struct sink *s, char **row, const char *d) { row[s->len] = malloc(4); s->next->next = calloc(1, sizeof *s); row[s->total] = strdup(d); return 0; }",
     "initializers that read the object or do not name it": "unsigned f(void) { struct inner v = {outside(1), 2}, w = {total++, w.len + sizeof w}; return next(&v.len) + w.cap; }",
+    "a struct literal that reads members it has not stored yet": "void f(struct sink *s, unsigned v) { *s = (struct sink){s->data, s->len + 1, .total = s->total + v, .in = {v, v}}; }",
+    "a struct literal that reads another variable": "void f(void) { struct inner v = {1, 2}; first.in = (struct inner){v.cap, v.len}; }",
+    "a struct literal that is stored somewhere else first": "void f(void) { struct inner v = {1, 2}; v = turned((struct inner){v.cap, v.len}); v = ({ (struct inner){v.cap, v.len}; }); }",
     "an element of an array literal": "unsigned f(unsigned a) { a = (unsigned[]){7, 8, 9}[a]; return a; }",
     "a compound assignment, read after the right side by every compiler measured": "void f(void) { count += counted(); }",
 }
@@ -122,22 +126,40 @@ ORDER_MATTERS = {
     "a step after a comma": "unsigned f(unsigned a) { a = (0, a++); return a; }",
     "a sum in a statement expression": "unsigned f(unsigned a) { return a + ({ a = 2; a; }); }",
 }
+READ_AFTER_A_STORE = {
+    "members that change places": "void f(void) { first.in = (struct inner){first.in.cap, first.in.len}; }",
+    "a member read through another pointer": "void f(struct inner *p, struct inner *q) { *p = (struct inner){1, q->cap}; }",
+    "a member that has another place in another struct": "struct turned { unsigned cap; unsigned len; } o; void f(void) { o = (struct turned){1, o.cap}; }",
+    "a member after an unnamed bit-field": "struct bits { unsigned a : 3; unsigned : 5; unsigned b : 4; unsigned c; } x; void f(void) { x = (struct bits){1, 2, x.b}; }",
+    "a member after a struct defined in place": "struct nest { struct { unsigned p; } a; unsigned b, c; } x; void f(void) { x = (struct nest){{1}, 2, x.b}; }",
+    "members of the first member": "struct pair { struct inner one; unsigned two; } x; void f(void) { x = (struct pair){{x.one.cap, x.one.len}, 0}; }",
+    "a member of a struct literal": "struct pair { struct inner one; unsigned two; } x; void f(void) { x.one = ((struct pair){{x.one.cap, x.one.len}, 0}).one; }",
+    "a struct literal after a comma": "void f(void) { struct inner v = {1, 2}; v = (count++, (struct inner){v.cap, v.len}); }",
+    "a whole struct": "void f(void) { struct inner v = {1, 2}; v = (struct inner){1, turned(v).len}; }",
+    "unknown places": "void f(void) { *place(0) = (struct inner){1, place(1)->cap}; }",
+}
 
 
-def _lines(tmp_path, code: str) -> set[int]:
+def _lines(tmp_path, code: str, rule=expressions_without_a_fixed_order) -> set[int]:
     text = DECLARATIONS + code + "\n"
     units = [Unit(FIRST_UNIT, syntax_tree(tmp_path, text, FIRST_UNIT))]
-    return {text.count("\n", 0, offset) + 1 for _, offset in expressions_without_a_fixed_order(units)}
+    return {text.count("\n", 0, offset) + 1 for _, offset in rule(units)}
 
 
 @pytest.mark.parametrize("code", ORDER_DOES_NOT_MATTER.values(), ids=ORDER_DOES_NOT_MATTER)
 def test_an_expression_with_one_result_is_not_reported(tmp_path, needs_clang, code):
-    assert _lines(tmp_path, code) == set()
+    assert _lines(tmp_path, code, expressions_cbmc_may_order_differently) == set()
 
 
 @pytest.mark.parametrize("code", ORDER_MATTERS.values(), ids=ORDER_MATTERS)
 def test_an_expression_whose_result_depends_on_the_order_is_reported(tmp_path, needs_clang, code):
     assert _lines(tmp_path, code) == {DECLARATIONS.count("\n") + 1}
+
+
+@pytest.mark.parametrize("code", READ_AFTER_A_STORE.values(), ids=READ_AFTER_A_STORE)
+def test_a_struct_literal_that_reads_a_stored_member_is_reported_for_cbmc_only(tmp_path, needs_clang, code):
+    assert _lines(tmp_path, code) == set()
+    assert _lines(tmp_path, code, expressions_cbmc_may_order_differently) == {DECLARATIONS.count("\n") + 1}
 
 
 def test_the_effects_of_every_body_of_a_function_count(tmp_path, needs_clang):

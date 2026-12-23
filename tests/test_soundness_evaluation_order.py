@@ -37,6 +37,14 @@ TRIMMING = (
 IN_ONE_EXPRESSION = TRIMMING + "    return table[count - w_trim(table, &count)];\n}\n"
 IN_TWO_STATEMENTS = TRIMMING + "    size_t kept = w_trim(table, &count);\n    return table[count - kept];\n}\n"
 LINE_OF_THE_EXPRESSION = TRIMMING.count("\n") + 1
+STORED_BY_MEMBER = (
+    '#include "w.h"\nstruct window {\n    size_t end;\n    size_t back;\n};\n' + SIGNATURE + "\n{\n"
+    "    struct window w = {.end = table[count - 1] == 0 ? 0 : count, .back = 0};\n"
+)
+IN_ONE_LITERAL = STORED_BY_MEMBER + (
+    "    w = (struct window){.end = count, .back = w.end == 0 ? 0 : 1};\n    return table[w.end - w.back];\n}\n"
+)
+LINE_OF_THE_LITERAL = STORED_BY_MEMBER.count("\n") + 1
 CHECKED_CALL = (
     '    unsigned last = w_last(table, count);\n    LEANC_REACH("called");\n    assert(last <= 255);\n    return 0;\n}\n'
 )
@@ -66,7 +74,7 @@ CLANG_WITHOUT_TREES = '#!/bin/sh\nfor a in "$@"; do [ "$a" = "{option}" ] && {{ 
 HARNESS_TREE = SYNTAX_TREE_LABEL_PREFIX + INDUCTIVE_HARNESS
 
 
-def _trimmed_window(tmp_path: Path, source: str) -> BackendContext:
+def _trimmed_window(tmp_path: Path, source: str, flags: tuple[str, ...] = ()) -> BackendContext:
     root = tmp_path / "proj"
     files = {
         HEADER: HEADER_TEXT, SOURCE: source, BOUNDED_HARNESS: BOUNDED_TEXT, UNBOUNDED_HARNESS: UNBOUNDED_TEXT,
@@ -85,6 +93,7 @@ def _trimmed_window(tmp_path: Path, source: str) -> BackendContext:
             "sources": {"editable": [SOURCE], "headers": [HEADER], "include_dirs": ["include"]},
             "verification": {"harness": BOUNDED_HARNESS, "unwind": 2, "timeout_s": 300},
             "inductive": {"harness": UNBOUNDED_HARNESS, "contracts": CONTRACTS, "functions": ["w_last"]},
+            "compile": {"flags": list(flags)},
             "gates": ["compile", "cbmc", "inductive"],
         }
     )
@@ -100,12 +109,18 @@ def _native_result(tmp_path: Path, source: str) -> int:
 
 def test_the_compiled_program_reads_past_the_window_only_in_the_order_cbmc_does_not_use(tmp_path, needs_clang):
     assert _native_result(tmp_path, IN_ONE_EXPRESSION) == BYTE_AFTER_THE_WINDOW
+    assert _native_result(tmp_path, IN_ONE_LITERAL) == BYTE_AFTER_THE_WINDOW
     assert _native_result(tmp_path, IN_TWO_STATEMENTS) == 0
 
 
-def test_both_cbmc_gates_refuse_a_result_that_depends_on_the_order(tmp_path, needs_layout_tools):
-    ctx = _trimmed_window(tmp_path, IN_ONE_EXPRESSION)
-    place = f"{SOURCE}:{LINE_OF_THE_EXPRESSION}"
+@pytest.mark.parametrize(
+    ("source", "line", "flags"),
+    [(IN_ONE_EXPRESSION, LINE_OF_THE_EXPRESSION, ()), (IN_ONE_LITERAL, LINE_OF_THE_LITERAL, ("-save-temps",))],
+    ids=["call that changes an operand", "struct literal that reads a member it replaced"],
+)
+def test_both_cbmc_gates_refuse_a_result_that_depends_on_the_order(tmp_path, needs_layout_tools, source, line, flags):
+    ctx = _trimmed_window(tmp_path, source, flags)
+    place = f"{SOURCE}:{line}"
     for result in (run_cbmc(ctx), run_inductive(ctx)):
         assert result.outcome is Outcome.INCONCLUSIVE and place in result.summary and UNFIXED_ORDER in result.summary
         assert result.details[EVALUATION_ORDER_DETAIL] == [place] and codes(result) == [Reason.GATE_INCONCLUSIVE]

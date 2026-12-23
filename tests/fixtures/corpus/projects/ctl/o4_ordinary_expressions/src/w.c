@@ -41,7 +41,7 @@ static int w_add_row(struct w_rows *rows, unsigned char byte)
         return -1;
     }
     *rows->row[rows->used] = byte;
-    rows->used += 1;
+    *rows = (struct w_rows){.row = rows->row, .used = rows->used + 1, .zeros = rows->zeros + (byte == 0)};
     return 0;
 }
 static size_t w_used(const struct w_copy *copy)

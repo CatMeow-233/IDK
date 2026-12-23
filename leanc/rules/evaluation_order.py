@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 from leanc.lang.c_identifiers import HARNESS_INPUT_PREFIX
 from leanc.lang.clang_ast import ASM_LABEL_KIND, FUNCTION_DECL, KIND_KEY, NAME_KEY, PLACE_KEY, RECORD_DECL, VAR_DECL
+from leanc.rules import clang_tree
 from leanc.rules.c_names import CTYPE_TABLE_FUNCTIONS
 from leanc.rules.clang_nodes import (
     ADDRESS_OF,
@@ -36,14 +37,17 @@ from leanc.rules.clang_nodes import (
     unwrapped,
     variables,
 )
+from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST
 
-__all__ = ["UNFIXED_ORDER", "expressions_without_a_fixed_order"]
+__all__ = ["UNFIXED_ORDER", "expressions_cbmc_may_order_differently", "expressions_without_a_fixed_order"]
 
 ASSIGNMENT = "="
 OFFSETS = frozenset({"+", "-"})
 ATOMIC_BUILT_IN = "AtomicExpr"
 VARIABLE_ARGUMENT = "VAArgExpr"
 INLINE_ASSEMBLY = "AsmStmt"
+COMPOUND_LITERAL = "CompoundLiteralExpr"
+CODE_THAT_FINISHES_FIRST = frozenset({CALL, "StmtExpr"})
 QUALIFIER_CAST = "NoOp"
 STRUCT = "struct"
 SECOND_NAME_ATTRIBUTES = frozenset({ASM_LABEL_KIND, "AliasAttr"})
@@ -94,10 +98,15 @@ class _Object(Enum):
     UNKNOWN = "any memory"
 
 
+class _Member(NamedTuple):
+    name: str
+    position: int
+
+
 class _Location(NamedTuple):
     kind: _Object = _Object.UNKNOWN
     name: str = ""
-    path: tuple[str, ...] = ()
+    path: tuple[_Member, ...] = ()
 
 
 class _Effects(NamedTuple):
@@ -106,7 +115,7 @@ class _Effects(NamedTuple):
     unfinished: frozenset[_Location] = frozenset()
 
 
-ANY_MEMBER = "*"
+ANY_MEMBER = _Member("*", 0)
 ALL_MEMORY = _Location()
 READS_MEMORY = _Effects(reads=frozenset({ALL_MEMORY}))
 CHANGES_MEMORY = _Effects(READS_MEMORY.reads, READS_MEMORY.reads)
@@ -119,7 +128,7 @@ def _joined(parts: Iterable[_Effects]) -> _Effects:
 def _overlap(one: _Location, other: _Location) -> bool:
     if one[:2] == other[:2]:
         members = zip(one.path, other.path)
-        return one.kind is _Object.UNKNOWN or all(ANY_MEMBER in pair or pair[0] == pair[1] for pair in members)
+        return one.kind is _Object.UNKNOWN or all(ANY_MEMBER in pair or pair[0].name == pair[1].name for pair in members)
     kinds = {one.kind, other.kind}
     return _Object.PRIVATE not in kinds and kinds != {_Object.SHARED}
 
@@ -140,6 +149,13 @@ def _assigned_value(assignment: dict) -> dict:
     return value
 
 
+def _outermost_literals(value: dict) -> list[dict]:
+    def outside(node: dict) -> list[dict]:
+        return [] if node[KIND_KEY] in CODE_THAT_FINISHES_FIRST | {COMPOUND_LITERAL} else inner(node)
+
+    return [node for node in clang_tree.nodes(value, outside) if node[KIND_KEY] == COMPOUND_LITERAL]
+
+
 def _is_variable(node: dict) -> bool:
     return node[KIND_KEY] == REFERENCE and node["referencedDecl"][KIND_KEY] in (VAR_DECL, PARAMETER_DECL)
 
@@ -153,7 +169,11 @@ class _UnitNames:
     def __init__(self, unit: Unit):
         in_unit = list(unit.nodes())
         structs = [node for node in in_unit if node[KIND_KEY] == RECORD_DECL and node.get("tagUsed") == STRUCT]
-        self.struct_members = frozenset(member["id"] for struct in structs for member in inner(struct))
+        self.members: dict[str, _Member] = {}
+        for struct in structs:
+            fields = [part for part in inner(struct) if part[KIND_KEY] == FIELD_DECL]
+            stored = [field for field in fields if NAME_KEY in field or BIT_FIELD_MARK not in field]
+            self.members.update({field["id"]: _Member(field.get(NAME_KEY, ""), at) for at, field in enumerate(stored)})
         self.second_names = frozenset(
             node[NAME_KEY]
             for node in in_unit
@@ -187,6 +207,11 @@ class _Function:
     def changes_what_it_initialises(self, variable: dict, effects: _Effects) -> bool:
         named = (part["referencedDecl"]["id"] for part in nodes(variable) if _is_variable(part))
         return variable["id"] in named and any(_overlap(self._variable(variable), written) for written in effects.writes)
+
+    def holds_from(self, position: int, target: _Location, read: _Location) -> bool:
+        if target.kind is _Object.UNKNOWN or read[:2] != target[:2] or len(read.path) <= len(target.path):
+            return False
+        return read.path[len(target.path)].position >= position
 
     def seen_by_the_caller(self, locations: frozenset[_Location]) -> frozenset[_Location]:
         reachable = (
@@ -229,8 +254,7 @@ class _Function:
             return holder
         if ARRAY_WITHOUT_A_LENGTH_RE.search(_type_of(member)):
             return holder._replace(path=(ANY_MEMBER,))
-        part = member[NAME_KEY] if member["referencedMemberDecl"] in self.names.struct_members else ANY_MEMBER
-        return holder._replace(path=(*holder.path, part))
+        return holder._replace(path=(*holder.path, self.names.members.get(member["referencedMemberDecl"], ANY_MEMBER)))
 
     def _behind_an_offset(self, node: dict) -> _Location | None:
         pointers = [operand for operand in inner(node) if POINTER_TYPE_RE.search(_type_of(operand))]
@@ -259,6 +283,7 @@ class _EvaluationOrder:
                 self.functions[unit.key(name)].append(_Function(unit, body, names))
         self.known: dict[FunctionKey, _Effects] = dict.fromkeys(self.functions, _Effects())
         self.found: dict[tuple[str, int], None] = {}
+        self.stored_by_member: dict[tuple[str, int], None] = {}
 
     def findings(self) -> list[tuple[str, int]]:
         before: dict[FunctionKey, _Effects] = {}
@@ -272,8 +297,20 @@ class _EvaluationOrder:
         known: dict[int, _Effects] = {}
         for node in reversed(list(nodes(function.body))):
             known[id(node)] = self._node_effects(function, node, [known[id(child)] for child in inner(node)])
+            if node.get("opcode") == ASSIGNMENT and self._reads_after_a_store(function, node, known):
+                self.stored_by_member[node[PLACE_KEY]] = None
         effects = known[id(function.body)]
         return _Effects(function.seen_by_the_caller(effects.reads), function.seen_by_the_caller(effects.writes))
+
+    def _reads_after_a_store(self, function: _Function, assignment: dict, known: dict[int, _Effects]) -> bool:
+        target, value = inner(assignment)
+        return any(
+            _overlap(place, read) and (is_a_list or not function.holds_from(position, place, read))
+            for literal in _outermost_literals(value)
+            for position, member in enumerate(inner(inner(literal)[0]))
+            if (is_a_list := any(part[KIND_KEY] == INITIALISER_LIST for part in nodes(member))) or position > 0
+            for place, read in product(function.locations(target), known[id(member)].reads)
+        )
 
     def _node_effects(self, function: _Function, node: dict, operands: list[_Effects]) -> _Effects:
         kind, opcode = node[KIND_KEY], node.get("opcode")
@@ -323,3 +360,8 @@ class _EvaluationOrder:
 
 def expressions_without_a_fixed_order(units: list[Unit]) -> list[tuple[str, int]]:
     return _EvaluationOrder(units).findings()
+
+
+def expressions_cbmc_may_order_differently(units: list[Unit]) -> list[tuple[str, int]]:
+    order = _EvaluationOrder(units)
+    return [*order.findings(), *order.stored_by_member]
