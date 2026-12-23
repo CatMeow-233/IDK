@@ -14,7 +14,7 @@ FUNCTION = "struct bits {{ int a; }}; int g(int);\nvoid f(int n, double d, char 
 HIDDEN = {
     "int v[(int)d]": "int[(int)d]", "int v[((unsigned long)p & 3) + 1]": "int[((unsigned long)p & 3) + 1]", "int v[g(d)]": "int[g(d)]",
     "int v[n = d]": "int[n = d]", "int v[n += d]": "int[n += d]", "int v[(*call)(d)]": "int[(*call)(d)]", "int v[n][(int)d]": "int[n][(int)d]",
-    "int v[t[n] + (int)d]": "int[t[n] + (int)d]", "int v[((struct bits){d}).a + 1]": "int[((struct bits){d}).a + 1]",
+    "int v[(t[0] = n) - 3 < 0 ? 1 : 2]": "int[(t[0] = n) - 3 < 0 ? 1 : 2]", "int v[t[n] + (int)d]": "int[t[n] + (int)d]", "int v[((struct bits){d}).a + 1]": "int[((struct bits){d}).a + 1]",
     "int v[({ int k = d; k; })]": "int[({ int k = d; k; })]", "(void)sizeof(int[(int)d])": "int[(int)d]",
     "__typeof__(int[(int)d]) *v": "typeof(int[(int)d]) *", "int (*v)[(int)d] = 0": "int (*)[(int)d]", "typedef int v[(int)d]": "int[(int)d]",
 }

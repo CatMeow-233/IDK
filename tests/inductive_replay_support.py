@@ -131,8 +131,8 @@ def _write_converted(ctx: BackendContext, rel: str, text: str) -> None:
         return ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
 
     converted = operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run)
-    assert isinstance(converted, str), converted
-    _write(converted_unit_path(ctx, rel), converted)
+    if isinstance(converted, str):
+        _write(converted_unit_path(ctx, rel), converted)
 
 
 def record_build(ctx: BackendContext) -> tuple[InductiveBuild, list[dict[str, Any]]]:

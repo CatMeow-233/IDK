@@ -66,7 +66,7 @@ FORMS = [
 STORED_OTHERWISE = ["r.low /= i", "(r.low) /= i", "r.low %= i", "r.low /= -2", "r.far %= -2L", "r.half /= i", "r.below /= 2u", "r.half %= (signed char)200", "r.low *= 0.5", "r.byte += 0.5f", "r.full -= 2.5"]
 OVERFLOWS_UNSEEN = ["r.kind *= 0.5", "r.low += i", "r.low -= i", "r.low *= i", "r.low <<= i", "r.low <<= 29", "r.low += (short)i", "r.most += 1", "r.most += r.low", "r.count += 0x40000000", "r.count *= 4", "r.far += (long)i", "r.half <<= 4", "r.half >>= i"]
 NAMES_THE_TREE_HIDES = [
-    "__typeof__((0, r.low)) t = 9; (void)t;", "__typeof__(x ? p->low : 0) t = 9; (void)t;", "int t[(r.low = x) - 3 < 0 ? 1 : 2]; (void)t;",
+    "__typeof__((0, r.low)) t = 9; (void)t;", "__typeof__(x ? p->low : 0) t = 9; (void)t;",
     "char t[sizeof(__typeof__(({ r.kind; })))]; (void)t;", "char t[sizeof(+(r . far = 1))]; (void)t;",
 ]
 DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
