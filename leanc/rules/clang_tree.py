@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from leanc.lang.clang_ast import LISTS_OF_NODES, ClangAstError, check_lists_of_nodes
@@ -13,6 +13,7 @@ __all__ = [
     "BOOL",
     "CASTS",
     "COMPOUND_ASSIGNMENT",
+    "ENUM_CONSTANT_DECL",
     "ENUM_DECL",
     "ENUM_WORD",
     "FIELD_DECL",
@@ -30,18 +31,22 @@ __all__ = [
     "children",
     "constant_of",
     "end_offset",
+    "enumerators_of",
     "has_source",
     "hidden_definitions",
+    "integer_types",
     "nodes",
     "parsed_tree",
     "shortened",
     "shown_code",
     "source_offset",
     "spelled_type",
+    "typedefs_of",
     "wrapped",
 ]
 
 ENUM_DECL = "EnumDecl"
+ENUM_CONSTANT_DECL = "EnumConstantDecl"
 RECORD_DECL = "RecordDecl"
 FIELD_DECL = "FieldDecl"
 TYPEDEF_DECL = "TypedefDecl"
@@ -59,6 +64,7 @@ TRANSLATION_UNIT = "TranslationUnitDecl"
 ATTRIBUTE_SUFFIX = "Attr"
 INT_BITS = 32
 MAX_SHOWN_CODE = 60
+TRUTH_VALUES = {"false": 0, "true": 1}
 LONG_TYPES = ("long", "long long")
 _TAG = r"[^\s{}()\[\];:,=*<]+"
 _DEFINITION_RE = re.compile(rf"(?<![\w$])(?:{ENUM_WORD}|struct|union)(?![\w$])\s*(?:__(?:attribute|declspec)|\[|(?:{_TAG}\s*)?(?::[^;{{}}]*)?(?:\{{|<%))")
@@ -67,7 +73,9 @@ _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 
 
 class RefusedCode(ValueError):
-    pass
+    def __init__(self, why: str, offset: int | None = None) -> None:
+        super().__init__(why)
+        self.offset = offset
 
 
 @dataclass(frozen=True)
@@ -76,6 +84,10 @@ class IntegerType:
     bits: int
     signed: bool = True
     enum: bool = False
+
+    @property
+    def values(self) -> range:
+        return range(-(1 << self.bits - 1), 1 << self.bits - 1) if self.signed else range(1 << self.bits)
 
 
 INTEGERS = {
@@ -86,7 +98,14 @@ INTEGERS = {
         IntegerType("unsigned int", 32, False), *(IntegerType(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
     )
 }
+WIDE_INTEGERS = {
+    kind.name: kind for kind in (IntegerType("__int128", 128), IntegerType("unsigned __int128", 128, signed=False))
+}
 INT, UNSIGNED_INT, BOOL = INTEGERS["int"], INTEGERS["unsigned int"], INTEGERS["_Bool"]
+
+
+def integer_types(*, char_is_unsigned: bool) -> dict[str, IntegerType]:
+    return {**INTEGERS, **WIDE_INTEGERS, "char": replace(INTEGERS["char"], signed=not char_is_unsigned)}
 
 
 @dataclass(frozen=True)
@@ -132,6 +151,14 @@ def spelled_type(described: Any) -> str:
     if not isinstance(described, dict):
         return ""
     return _QUALIFIER_RE.sub("", described.get("desugaredQualType") or described.get("qualType") or "").strip()
+
+
+def typedefs_of(root: dict) -> dict[str, set[str]]:
+    named: dict[str, set[str]] = {}
+    for node in nodes(root):
+        if node["kind"] == TYPEDEF_DECL:
+            named.setdefault(node["name"], set()).add(spelled_type(node["type"]))
+    return named
 
 
 def source_offset(node: dict, key: str = "begin") -> int:
@@ -185,7 +212,17 @@ def constant_of(node: dict) -> int | None:
         return None
     if expression["kind"] != CONSTANT_EXPR or "value" not in expression:
         raise RefusedCode(f"clang gave no value for {node.get('name')}")
-    return int(expression["value"])
+    value = expression["value"]
+    return int(TRUTH_VALUES.get(value, value))
+
+
+def enumerators_of(enum: dict) -> list[tuple[dict, int]]:
+    found: list[tuple[dict, int]] = []
+    for constant in children(enum):
+        if constant["kind"] == ENUM_CONSTANT_DECL:
+            stated = constant_of(constant)
+            found.append((constant, stated if stated is not None else found[-1][1] + 1 if found else 0))
+    return found
 
 
 def parsed_tree(dump: str) -> dict:

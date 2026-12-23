@@ -7,6 +7,7 @@ import pytest
 from goto_pipeline_support import GOTO_CC_MACHINE, run_tool, tool
 from inductive_build_support import TALLY, TALLY_HEADER, TALLY_SOURCE, built, tally_context, tally_spec_data
 
+from leanc.backends.cbmc.program_inputs import checked_unit_path
 from leanc.backends.cbmc.symbol_table import parse_symbol_table
 from leanc.backends.inductive import build as inductive_build
 from leanc.backends.inductive.cbmc_only_words import (
@@ -264,6 +265,10 @@ def spec_data_with_the_editable_only_header(flags: list[str]) -> dict[str, Any]:
     return data
 
 
+def with_the_raw_text_where_clang_reads_a_keyword(monkeypatch) -> None:
+    monkeypatch.setattr(inductive_build, "converted_text", lambda ctx, source: checked_unit_path(ctx, source).read_text(encoding="utf-8"))
+
+
 @pytest.mark.usefixtures("needs_cbmc")
 def test_a_parameter_named_asm_in_a_header_only_the_editable_code_includes_is_an_error_before_compiling(tmp_path):
     data = spec_data_with_the_editable_only_header([])
@@ -277,13 +282,15 @@ def test_a_parameter_named_asm_in_a_header_only_the_editable_code_includes_is_an
 @pytest.mark.usefixtures("needs_cbmc")
 def test_goto_cc_takes_the_asm_parameter_without_a_message_when_the_word_check_is_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(inductive_build, "cbmc_only_word_problems", lambda *args: [])
+    with_the_raw_text_where_clang_reads_a_keyword(monkeypatch)
     data = spec_data_with_the_editable_only_header([])
     build = built(tally_context(tmp_path, data=data, extra=project_with_an_editable_only_header()))
     assert build.built, build.problem
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-def test_a_gnu_standard_build_leaves_the_asm_parameter_to_the_compiler_that_reads_a_keyword_too(tmp_path):
+def test_a_gnu_standard_build_leaves_the_asm_parameter_to_the_compiler_that_reads_a_keyword_too(tmp_path, monkeypatch):
+    with_the_raw_text_where_clang_reads_a_keyword(monkeypatch)
     data = spec_data_with_the_editable_only_header(["-std=gnu11"])
     build = built(tally_context(tmp_path, data=data, extra=project_with_an_editable_only_header()))
     assert build.built, build.problem

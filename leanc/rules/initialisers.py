@@ -9,7 +9,7 @@ from leanc.rules.clang_tree import (
     INITIALISER_LIST, RefusedCode, children, end_offset, has_source, nodes, shown_code, source_offset, spelled_type,
 )
 
-__all__ = ["MISPLACED", "MISREAD", "may_initialise_differently", "refuse_misread_initialisers"]
+__all__ = ["MISPLACED", "MISREAD", "refuse_misread_initialisers"]
 
 REPLACED_IN_PART = "DesignatedInitUpdateExpr"
 INITIALISED_MEMBER_OF_A_UNION = "field"
@@ -28,10 +28,6 @@ MISPLACED = (
     "clang stores the string `{code}` in the character array in which the designator before it names an element, CBMC in the next member or "
     "element; write a designator before the string too"
 )
-_UNION_OR_DESIGNATOR_RE = re.compile(r"(?<![\w$])union(?![\w$])|[{,]\s*[.\[]")
-_INITIALISED_RE = re.compile(r"=\s*\{")
-_OPENED_RE, _CLOSED_RE = re.compile(r"\)\s*\{"), re.compile(r"\}|\(\s*\{")
-_RECORD_WORD_RE = re.compile(r"(?<![\w$])(?:struct|union)(?![\w$])")
 _DESIGNATED_RE = re.compile(r"[.\[]|[^\W\d][\w$]*\s*:")
 _LAST_DESIGNATOR_RE = re.compile(r"(?:\.[^.\[\]=]+|\[[^\[\]]*\])=?$|^[^.\[\]=]+:$")
 _LIST_TOKEN_RE = re.compile(rf"{LITERAL}|(?P<open>[({{[])|(?P<close>[)}}\]])|,")
@@ -57,21 +53,6 @@ def _without_digraphs(text: str) -> str:
     for digraph, meaning in DIGRAPHS.items():
         text = text.replace(digraph, meaning)
     return text
-
-
-def _holds_a_compound_literal(statement: str) -> bool:
-    opened = _OPENED_RE.search(statement)
-    if opened is None:
-        return False
-    defines_a_record = _RECORD_WORD_RE.search(statement, opened.end(), statement.rfind(OPEN)) is not None
-    return defines_a_record or _CLOSED_RE.search(statement, opened.end()) is not None
-
-
-def may_initialise_differently(code: str) -> bool:
-    plain = _without_digraphs(code)
-    if _UNION_OR_DESIGNATOR_RE.search(plain) is None:
-        return False
-    return _INITIALISED_RE.search(plain) is not None or any(map(_holds_a_compound_literal, plain.split(";")))
 
 
 def _holds_characters(node: dict) -> bool:

@@ -291,7 +291,7 @@ class _Builder:
 
     def convert_operands(self) -> BuildProblem | None:
         for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel, unit.pp)
+            text = converted_text(self.ctx, unit.rel)
             if isinstance(text, BuildProblem):
                 return text
             self.editable[position] = replace(unit, pp=text)

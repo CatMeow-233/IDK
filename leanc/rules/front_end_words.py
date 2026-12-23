@@ -14,6 +14,7 @@ from leanc.rules.c_text import (
     UNREADABLE_LIST,
     WORD_RE,
     LineSpan,
+    WordUse,
     blanked,
     group_spans,
     has_uncertain_literal_ends,
@@ -25,7 +26,9 @@ from leanc.rules.c_text import (
 )
 from leanc.rules.extended_floats import extended_float_uses, mentions_an_extended_float
 from leanc.rules.findings import Finding
+from leanc.rules.literal_escapes import escape_uses
 from leanc.rules.preprocessor import SYSTEM_HEADER_FLAG, Origin, flagged_linemarker, linemarker, origin_lines
+from leanc.rules.typeof_operands import typeof_uses
 
 __all__ = [
     "CBMC_COMPUTED_FUNCTIONS",
@@ -203,8 +206,8 @@ def _attribute_findings(
     return found
 
 
-def _extended_float_findings(code: str, unreadable: list[LineSpan], where: str) -> list[Finding]:
-    return [_finding(use.word, use.what, use.offset, where) for use in extended_float_uses(code, unreadable)]
+def _use_findings(uses: Iterable[WordUse], where: str) -> list[Finding]:
+    return [_finding(use.word, use.what, use.offset, where) for use in uses]
 
 
 def _uses_a_divergent_type(declaration: str) -> bool:
@@ -251,11 +254,15 @@ def editable_word_findings(src: CSource, where: str = "", preprocessed: str = ""
         *_word_findings(src.code, _WORD_RULES, where),
         *_declared_name_findings(src.code, system_text, where),
         *_attribute_findings(src.code, src.nocomment, uncertain, _EDITABLE_ATTRIBUTES_RE, where),
-        *_extended_float_findings(src.code, uncertain, where),
+        *_use_findings(extended_float_uses(src.code, uncertain), where),
+        *_use_findings(typeof_uses(src.code, uncertain), where),
+        *_use_findings(escape_uses(src.nocomment), where),
     ]
 
 
-def verified_text_word_sites(verified_text: str, in_project: Callable[[str], bool]) -> list[WordSite]:
+def verified_text_word_sites(
+    verified_text: str, in_project: Callable[[str], bool], *, char_is_unsigned: bool = False
+) -> list[WordSite]:
     text, origins, system_text = _unit_text(verified_text, in_project)
     code = without_certain_literals(text)
     unreadable = lines_where(text, _is_unreadable_in_an_attribute)
@@ -263,7 +270,9 @@ def verified_text_word_sites(verified_text: str, in_project: Callable[[str], boo
         *_word_findings(code, _VERIFIED_RULES, ""),
         *_declared_name_findings(code, system_text, ""),
         *_attribute_findings(code, text, unreadable, _VERIFIED_ATTRIBUTES_RE, ""),
-        *_extended_float_findings(without_directives(code), unreadable, ""),
+        *_use_findings(extended_float_uses(without_directives(code), unreadable), ""),
+        *_use_findings(typeof_uses(code, unreadable), ""),
+        *_use_findings(escape_uses(text, char_is_unsigned=char_is_unsigned), ""),
     ]
     line_ends = [line_end.start() for line_end in re.finditer("\n", text)]
     return list(

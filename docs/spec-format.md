@@ -222,6 +222,8 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
 `conversion` 對轉換為列舉型別的值不產生檢查（CBMC 5.95.1）。
+可編輯單元與 harness 中每個由浮點值到整數型別的轉換都檢查範圍（NaN 或放不進該型別的值是反例），不需要 `conversion`；`conversion` 本身不回報 NaN。
+在靜態初始值、列舉常數等常數中，這種轉換只能用數字、列舉常數與 `+ - * /`（`sizeof` 等為 `TOOL_ERROR`），而且值必須放得進該型別。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
 `--unwinding-assertions` 在 verify 與 vacuity 執行中永遠開啟（通過時的 `--cover location` 執行不帶，該執行不影響判決），後面緊接 `--no-self-loops-to-assumptions`：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
 規格中沒有「任意額外 CBMC 參數」欄位，避免以旗標削弱驗證。
@@ -305,7 +307,7 @@ int main(void)
   引入可編輯原始檔；有無 `-DLEANC_VACUITY_CHECK` 的兩份前處理結果除 `LEANC_REACH` 展開外不同；宣告 `__CPROVER_` 名稱。
 * harness 翻譯單元（包括它引入的標頭）中不能有 gcc 標記為沒有型別說明符的宣告（如 `extern nondet_len();`、沒有型別的 K&R 參數），也不能有 gcc
   無法剖析的 CBMC 專用語法（`__CPROVER_bool`、量詞、契約）：`inductive` 關卡在插入任何內容之前，以 gcc 對 harness 的兩份前處理文字做與
-  `cbmc` 關卡相同的檢查，帶 `[-Wimplicit-int]` / `[-Wmissing-parameter-type]` 標記的診斷或帶原始碼位置的 gcc `error:` 都是 `ERROR`。CBMC 建置把 `char`
+  `cbmc` 關卡相同的檢查，帶 `[-Wimplicit-int]` / `[-Wmissing-parameter-type]` / `[-Wshift-count-overflow]` / `[-Wshift-count-negative]` 標記的診斷或帶原始碼位置的 gcc `error:` 都是 `ERROR`。CBMC 建置把 `char`
   當成無號時 gcc 會收到 `-funsigned-char`。只寫參數名稱而沒有型別的原型（`long f(x);`）只得到不帶標記的 gcc 警告，不會被報告。
 * harness 翻譯單元與每個可編輯單元的前處理文字（包括標頭，不含字面值）不能含有 CBMC 5.95.1 讀作關鍵字或不帶訊息地丟棄、而 gcc 與
   clang 讀作一般名稱的詞：`__CPROVER_` 關鍵字（`__CPROVER_thread_local`、`__CPROVER_bool` 等）、`__declspec`、`_declspec`、

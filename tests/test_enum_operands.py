@@ -55,7 +55,7 @@ FORMS = [
     Form("r.k - 1 < 0", False), Form("(long)r.k", False), Form("(r.k += 3, r.k + 0L)", False), Form("((r.k) &= 2L, r.k)", False),
     Form("(r.k /= 2L, r.k + 0L)", False), Form("(r.k %= 3u, r.k)", False), Form("(r.k >>= 1, r.k)", False),
     Form("(r.w /= 2, r.w + 0L)"), Form("(r.w %= 3u, r.w + 0L)", False), Form("(r.w += b, r.w + 0L)", False), Form("(r.w += p, r.w + 0L)"),
-    Form("(v >>= 1, v)"), Form("(v %= 3, v)"), Form("(a *= 0.5, a)"), Form("(r.c >>= 1, r.c)"),
+    Form("(v >>= 1, v)"), Form("(v %= 3, v)"), Form("(r.c >>= 1, r.c)"),
     Form("({ __typeof__(a) k = a & 3; const int *c = table + 4; c -= k; c += k; *(c - k); })", False),
     Form("({ __typeof__(a) k = a & 1; const int (*c)[2] = pairs; c += k; (*c)[1] + (*(pairs + k))[0]; })", False),
     Form("({ const int *c = table; c += (a & 1) + 1; *c; })", False), Form("(a |= 4, a == 4)", False),
@@ -65,7 +65,6 @@ FORMS = [
 RESIDUAL_SIGN_READS = {
     "typeof an operand": "int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; }",
     "size of a variable-length array": "int f(enum u a) { int v[a + 1L]; return sizeof v > 8; }",
-    "built-in function with an operand of its own type": "int f(enum u a) { int out; return __builtin_add_overflow(a, -1, &out); }",
     "type selection": "int f(enum u a) { return _Generic(a, unsigned: 1, int: 2); }",
     "function no other code calls": "static int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; }",
     "C99 inline function": "inline int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; } int g(enum u a) { return f(a); }",
@@ -216,6 +215,19 @@ def test_constants_without_an_enum_operand_need_one_clang_run(tmp_path):
     text = "enum { SIZE = sizeof(int), NEXT };\nint f(int a) { return a - NEXT; }\n"
     result, runs = converted(enum_context(tmp_path), text)
     assert result == text and len(runs) == 1
+
+
+def test_an_enumerator_and_a_width_of_type_bool_are_read(tmp_path):
+    text = "enum u { NO = (_Bool)0, YES = (_Bool)5 };\nstruct s { unsigned k : (_Bool)7; };\nint f(enum u a) { return a - YES < 0; }\n"
+    result, _ = converted(enum_context(tmp_path), text)
+    assert result == text.replace("a - YES", "((unsigned int)(a)) - YES")
+
+
+@pytest.mark.parametrize("flag", ["-funsigned-char", "--unsigned-char", "-fno-signed-char"])
+def test_every_spelling_of_an_unsigned_char_reaches_the_enumerators(tmp_path, flag):
+    text = "enum u { A = (char)200 };\nint f(enum u a) { return a - 201 > 0; }\n"
+    result, _ = converted(enum_context(tmp_path, (flag,)), text)
+    assert result == text.replace("return a", "return ((unsigned int)(a))")
 
 
 def test_a_number_in_an_attribute_is_not_the_value_of_the_enumerator(tmp_path):

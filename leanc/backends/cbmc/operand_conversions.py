@@ -12,15 +12,21 @@ from leanc.backends.clang import sandbox_visible_path
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
-from leanc.rules.c_text import LITERAL_RE, has_uncertain_literal_ends, without_directives
-from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.address_values import refuse_address_values
+from leanc.rules.array_sizes import refuse_code_in_array_sizes
+from leanc.rules.bit_field_operands import bit_field_casts
+from leanc.rules.clang_tree import RefusedCode, Wrap, integer_types, parsed_tree, wrapped
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
-from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
+from leanc.rules.float_conversions import float_to_integer_checks
+from leanc.rules.initialisers import refuse_misread_initialisers
+from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
+from leanc.rules.preprocessor import Origin, origin_lines
+from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
+from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "may_compute_differently", "operands_converted"]
+__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "operands_converted"]
 
 OPERAND_RULE_ID = "operand-types"
 MAX_DUMP_BYTES = 512 * 1024 * 1024
@@ -40,15 +46,15 @@ QUIET_FLAGS = ("-Wno-everything", "-fno-color-diagnostics", "-fno-caret-diagnost
 TREE_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
 CODE_FLAGS = ("-femit-all-decls", *WHOLE_CODE_FLAGS)
 UNIT_FILE = "unit.c"
-RAW_STRING_START = 'R"'
 AS_WRITTEN = "as written"
 CONVERTED = "converted"
 WITH_SIGNED_ENUMS = "with signed enums"
 NO_OPERAND_AGREEMENT = (
-    "CBMC gives enum operands and the values of bit-fields other types than clang, and it sets some unions and _Bool bit-fields otherwise; "
-    "Lean C could not show that CBMC computes with those of this unit as the build does"
+    "CBMC computes some operands, conversions, calls, overflow checks, addresses and initialisers otherwise than clang; Lean C could not show "
+    "that it computes this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
+NESTED_TOO_DEEPLY = "an expression is nested too deeply to be read; compute it in several statements"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
 SIGN_STILL_READ = (
     "after the explicit conversions clang's code still depends on the sign of an enum type; Lean C does not convert every enum "
@@ -70,10 +76,12 @@ class _Unit:
     directory: Path
     run: ClangRunner
 
-    def problem(self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE) -> ToolProblem:
-        place = f"{self.source} in {function}()" if function else self.source
+    def problem(
+        self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE, origin: Origin | None = None
+    ) -> ToolProblem:
+        location = Location(file=self.source, function=function or None) if origin is None else Location(file=origin.file, line=origin.line)
+        place = f"{self.source} in {function}()" if function else location.short()
         summary = f"{place}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
-        location = Location(file=self.source, function=function or None)
         found = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)
         return ToolProblem(outcome, summary, [found], self.source)
 
@@ -85,7 +93,7 @@ class _Unit:
         type_options = [
             entry
             for entry in without_tool_output(self.ctx.spec.compile.flags)
-            if entry.startswith(TYPE_OPTION_PREFIXES) and entry != SIGNED_OVERFLOW_TRAP
+            if (entry.startswith(TYPE_OPTION_PREFIXES) or is_char_signedness_option(entry)) and entry != SIGNED_OVERFLOW_TRAP
         ]
         argv = [
             str(self.ctx.tools.clang), standard, *type_options, *GCC_TEXT_FLAGS, *QUIET_FLAGS, *flags, sandbox_visible_path(path),
@@ -104,12 +112,22 @@ class _Unit:
         tree = self.output(AS_WRITTEN, view, TREE_FLAGS)
         if isinstance(tree, ToolProblem):
             return tree
+        integers = integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
         try:
             root = parsed_tree(tree)
+            refuse_code_in_array_sizes(root)
             refuse_misread_initialisers(root, view)
+            refuse_inexact_overflow_checks(root, view, integers)
+            refuse_address_values(root, view)
+            refuse_unprototyped_calls(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
-        except RefusedCode as unreadable:
-            return self.problem(str(unreadable))
+            checks = float_to_integer_checks(root, view, integers)
+        except RefusedCode as refused:
+            return self.problem(str(refused), origin=None if refused.offset is None else _origin_at(view, text, refused.offset))
+        except RecursionError:
+            return self.problem(NESTED_TOO_DEEPLY)
+        checked = (*rewrite.operands, *checks)
+        rewrite = rewrite.with_casts(tuple(Wrap(check.begin, check.end, "(", ")") for check in checks))
         if not rewrite.operands and not rewrite.signed_types:
             return text
         code = self.output(AS_WRITTEN, view, CODE_FLAGS)
@@ -124,15 +142,11 @@ class _Unit:
         still_read = differing_function(converted, signed, whatever_the_sign=True)
         if still_read is not None:
             return self.problem(SIGN_STILL_READ, function=still_read)
-        return rewrite.converted(text)
+        return wrapped(text, checked)
 
 
-def may_compute_differently(text: str) -> bool:
-    code = without_directives(text)
-    if RAW_STRING_START in code or has_uncertain_literal_ends(code):
-        return True
-    code = LITERAL_RE.sub("", code)
-    return may_read_enums_differently(text) or may_hold_a_bit_field(code) or may_initialise_differently(code)
+def _origin_at(view: str, text: str, offset: int) -> Origin | None:
+    return origin_lines(text)[view.encode("utf-8").count(b"\n", 0, offset)]
 
 
 def operands_converted(
