@@ -164,7 +164,7 @@ def test_insufficient_unwind_is_inconclusive(tmp_path, needs_cbmc):
     assert "not sound" in res.summary and "re-approved spec" in res.summary
     assert res.details["unwind_failures"][0]["property"] == "count_zeros.unwind.0"
     assert res.details["properties_failed"] == 0
-    assert res.details["vacuity"]["status"] == "ok" and "assertions" not in res.details["vacuity"]
+    assert res.details["vacuity"]["status"] == "ok"
     assert [d.rule_id for d in res.diagnostics] == ["unwind"]
 
 

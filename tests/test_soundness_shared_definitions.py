@@ -178,6 +178,12 @@ def test_a_header_definition_with_two_meanings_is_reported(needs_cbmc, tmp_path,
     assert len(found) == 1 and (through or "area") in found[0], found
 
 
+def test_every_definition_that_uses_a_differing_name_is_listed(needs_cbmc, tmp_path):
+    extra = "static int bias;\ninline int zoom(int v) { return v + bias; }\n#define SCALE(v) ((v) + bias)\n"
+    found = _differences(tmp_path, extra, INCLUDE + HARNESS_MAIN, INCLUDE + "static int bias = 7;\n" + EDITABLE_API)
+    assert [item.split(" ")[0] for item in found] == ["area", "zoom"] and all("it uses bias" in item for item in found), found
+
+
 def test_a_symbol_that_one_table_lacks_is_reported(needs_cbmc, tmp_path):
     harness, editable = _tables(tmp_path, "", INCLUDE + HARNESS_MAIN, INCLUDE + EDITABLE_API)
     del editable[0].symbols["helper"]
