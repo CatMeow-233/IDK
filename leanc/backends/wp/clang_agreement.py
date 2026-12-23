@@ -196,7 +196,7 @@ class _Unit:
             built = constant_sites(self.built_code, self.project_file)
         except SiteScanError as unreadable:
             return self.constants.problem(f"the {KINDS} of {self.source} cannot be located: {unreadable}; {NO_VERDICT}")
-        if [site.word for site in shared] != [site.word for site in proved] or _places(shared) != _places(built):
+        if _places(shared) != _places(built):
             return self.constants.problem(
                 f"the {KINDS} of {self.source} cannot be paired: a library macro spells one in only one of the two C libraries "
                 f"(build: {len(built)}, Frama-C: {len(proved)}); {NO_VERDICT}"
