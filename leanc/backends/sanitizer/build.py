@@ -86,20 +86,20 @@ def link_map_path(binary: Path) -> Path:
     return binary.with_name(f"{binary.name}{LINK_MAP_SUFFIX}")
 
 
-def _link_map_args(ctx: BackendContext, binary: Path) -> list[str]:
-    if not bindings_are_checked(ctx):
-        return []
+def gnu_link_args(ctx: BackendContext, binary: Path) -> tuple[str, ...]:
     selects_linker = any(flag.startswith(LINKER_SELECTION_PREFIX) for flag in ctx.spec.compile.flags)
-    return [*([GNU_LINKER] if selects_linker else []), "-Xlinker", f"-Map={link_map_path(binary)}"]
+    return (*([GNU_LINKER] if selects_linker else []), "-Xlinker", f"-Map={link_map_path(binary)}")
 
 
-def build_command(ctx: BackendContext, binary: Path, plan: SanitizerPlan, driver_object: Path) -> list[str]:
+def build_command(
+    ctx: BackendContext, binary: Path, plan: SanitizerPlan, driver_object: Path, linker_args: tuple[str, ...] = ()
+) -> list[str]:
     language_driver = compiler(ctx)
     assert language_driver
     return [
         language_driver,
         *instrumented_compile_flags(ctx, plan),
-        *_link_map_args(ctx, binary),
+        *linker_args,
         *ctx.spec.sources.editable,
         INPUT_TYPE_BY_SUFFIX,
         os.path.realpath(driver_object),

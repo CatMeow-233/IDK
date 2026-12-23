@@ -124,7 +124,9 @@ def test_a_comparison_that_cannot_be_made_never_passes(tmp_path, compiler, outco
     program = DriverProgram(ctx, sanitizer_plan(["address"]), "tests/driver.c", ctx.build_dir / "bin", "test", [], BUDGET_S, {})
     program.driver.compiler = str(script)
     assert program.driver.build(program.run).ok
+    linked = program.driver.path.read_bytes()
     found = program.driver.dependence(program.run)
+    assert program.driver.path.read_bytes() == linked
     assert found is not None and found[0] is outcome and reason in found[1], found
 
 

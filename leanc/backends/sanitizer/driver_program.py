@@ -6,9 +6,16 @@ from pathlib import Path
 
 from leanc.backends.native_definitions import NATIVE_SYMBOLS, DriverSymbols, driver_symbols, driver_symbols_argv
 from leanc.backends.object_tools import NM_CANDIDATES, first_tool
-from leanc.backends.sanitizer.build import BUILD_BUDGET, BUILD_TOOL, bindings_are_checked, build_command, link_map_path
+from leanc.backends.sanitizer.build import (
+    BUILD_BUDGET,
+    BUILD_TOOL,
+    bindings_are_checked,
+    build_command,
+    gnu_link_args,
+    link_map_path,
+)
 from leanc.backends.sanitizer.driver_object import DriverObject, driver_object
-from leanc.backends.sanitizer.link_evidence import driver_bindings, parse_link_map
+from leanc.backends.sanitizer.link_evidence import driver_bindings, linker_script, parse_link_map
 from leanc.backends.sanitizer.plan import SanitizerPlan
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
@@ -25,10 +32,13 @@ NOT_CHECKED = "not checked: Lean C compares the driver's definitions with the li
 NO_EVIDENCE = "it cannot be shown that the approved driver keeps its own definitions in the linked program"
 NO_LINK_MAP = "the linker wrote no link map Lean C can read (it reads GNU ld maps; set GNU ld as clang's linker)"
 NO_SYMBOLS = "Lean C cannot read the symbols of the driver object (nm / llvm-nm missing or failed)"
-CAUSE = (
-    "a linker input of compile.flags (a linker script, a library) can do this, and the tests could then compare the "
-    "editable code with itself or run other code in its place, so no verdict is possible; remove that linker input, or "
-    "rename the name in the approved files"
+SCRIPT_REFUSED = (
+    "a linker script can bind, blank or drop definitions of the driver and of the sanitizer runtime in ways the link map does "
+    "not show, so no verdict is possible; remove the -T options and the text libraries that hold more than INPUT and GROUP"
+)
+CONSEQUENCE = (
+    "the tests could then compare the editable code with itself or run other code in its place, so no verdict is possible; "
+    "rename the name in the approved files, or remove the library that defines it from compile.flags"
 )
 
 
@@ -54,7 +64,8 @@ class DriverProgram:
 
     @property
     def argv(self) -> list[str]:
-        return build_command(self.ctx, self.binary, self.plan, self.driver.path)
+        linker_args = gnu_link_args(self.ctx, self.binary) if bindings_are_checked(self.ctx) else ()
+        return build_command(self.ctx, self.binary, self.plan, self.driver.path, linker_args)
 
     def run(
         self,
@@ -101,10 +112,15 @@ class DriverProgram:
         link_map = parse_link_map(text, os.path.realpath(self.driver.path), self.ctx.spec.sources.editable)
         if link_map is None:
             return Outcome.ERROR, f"{NO_LINK_MAP}: {NO_EVIDENCE}"
+        script = linker_script(self.ctx.spec.compile.flags, link_map, self.ctx.snapshot_dir)
+        if script is not None:
+            return Outcome.ERROR, f"compile.flags changes the linker script of {self.rel}'s program ({script}): {SCRIPT_REFUSED}"
         roots = [os.path.realpath(path) for path in (self.ctx.project_root, self.ctx.run_dir)]
         bindings = driver_bindings(link_map, symbols, roots)
         self.details["driver_bindings"] = {"definitions": len(symbols.placed), "replaced": dict(bindings.replaced)}
-        return (Outcome.ERROR, f"{self.rel}: {'; '.join(bindings.problems)}: {CAUSE}") if bindings.problems else None
+        if bindings.refused is None:
+            return None
+        return Outcome.ERROR, f"the linked program does not use {self.rel}'s own definition of {bindings.refused}: {CONSEQUENCE}"
 
     def _driver_symbols(self) -> DriverSymbols | tuple[Outcome, str]:
         if self.driver.symbols is None:

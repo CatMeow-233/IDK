@@ -270,16 +270,14 @@ def test_a_vector_driver_that_reads_editable_code_never_passes(clamp_project, ne
     assert "the object of the driver tests/clamp_vectors.c is another one" in res.details["vectors"]["summary"]
 
 
-def test_a_vector_driver_bound_to_editable_code_never_passes(clamp_project, needs_bwrap):
-    drv = clamp_project / "tests" / "clamp_vectors.c"
-    drv.write_text("int oracle(int n);\nint oracle(int n) { return n; }\n" + drv.read_text())
-    (clamp_project / "include" / "link.ld").write_text("SECTIONS { } INSERT AFTER .text;\noracle = clamp_int;\n")
+def test_a_vector_program_linked_with_a_linker_script_never_passes(clamp_project, needs_bwrap):
+    (clamp_project / "include" / "link.ld").write_text("SECTIONS { } INSERT AFTER .text;\n")
     spec = load_spec(clamp_project / "spec.yaml")
     spec.sources.headers.append("include/link.ld")
     spec.compile.flags.append("-Tinclude/link.ld")
     res, _ = gate(clamp_project, spec)
     assert res.outcome is Outcome.ERROR and res.details["vectors"]["status"] == "error", res.summary
-    assert "the driver's own definition of 'oracle' (src/clamp.c)" in res.details["vectors"]["summary"]
+    assert "changes the linker script of tests/clamp_vectors.c's program" in res.details["vectors"]["summary"]
 
 
 def _approve_and_verify(root: Path, capsys) -> dict:

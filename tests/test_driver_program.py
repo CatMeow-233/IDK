@@ -57,10 +57,3 @@ def test_the_sanitizer_gate_links_the_driver_object_integrity_read(needs_clang, 
     assert [run.tool for run in result.invocations] == ["clang", "sanitizer-test", "clang"]
     assert "src/f.c" in result.invocations[0].argv and result.details["build"]["warnings"] == 1
     assert result.details["driver_bindings"]["definitions"] > 0
-
-
-def test_the_linked_object_stays_in_place_after_the_comparison(needs_clang, tmp_path):
-    program = _program(_context(tmp_path, DRIVER.replace("int n =", "puts(__TIME__);\n    int n =")))
-    assert program.build().ok
-    linked = program.driver.path.read_bytes()
-    assert program.trust_problem() is None and program.driver.path.read_bytes() == linked
