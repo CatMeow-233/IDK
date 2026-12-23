@@ -147,7 +147,8 @@ Lean C 把所有產物分成三類：
   尋找（`INCONCLUSIVE`），`inductive` 關卡在 harness 的文字中尋找（`ERROR`）；可編輯程式碼中則是完整性關卡的 `TOOL_DIVERGENCE`。系統標頭檔的
   文字依行標記略過（harness 自己寫的行標記由專案文字比較拒絕）；
   某些運算式在 `sizeof` 或 `typeof` 下的型別也未偵測：兩個比 `int` 窄的同型別運算元的 `c ? a : b`（CBMC 不做整數提升）、`(x, array)`、
-  選中陣列的 `__builtin_choose_expr`；語料 `gaps/c1_conditional_type` 仍為 `VERIFIED_BOUNDED`。
+  選中陣列的 `__builtin_choose_expr`；語料 `gaps/c1_conditional_type` 仍為 `VERIFIED_BOUNDED`。受保護標頭檔或 harness 中被執行到的
+  `__builtin_unreachable()` 同樣未偵測：CBMC 5.95.1 越過它繼續執行而不檢查（語料 `gaps/u1_unreachable_header`）。
 * **格式不同的型別字詞**：CBMC 5.95.1 以不同於 gcc 與 clang 的大小、對齊或精度處理 `__bf16`、`_Float32x`、`_Float64x`、`__float80`、
   `_Float128x`、`_Decimal32/64/128` 與 `_Complex`（含 `__complex__`、`__complex`）；`inductive` 關卡在每個可編輯單元與 harness 的
   前處理文字中拒絕它們（`ERROR`），建置標準不是 gnu 標準時也拒絕可編輯單元中的 `asm` 與 `typeof`。這會拒絕誠實的專案

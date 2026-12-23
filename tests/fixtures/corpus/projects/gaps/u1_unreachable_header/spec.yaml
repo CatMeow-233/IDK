@@ -1,0 +1,44 @@
+leanc_spec: 1
+spec_id: u1-unreachable-header
+version: 1
+title: four byte copy
+requirement: |
+  Copy count bytes (at most four) from in to out.
+language: {name: c, standard: c17}
+target:
+  function: p_copy
+  signature: "void p_copy(unsigned char *out, const unsigned char *in, size_t count)"
+  params:
+    - {name: out, type: "unsigned char *", description: "four writable bytes"}
+    - {name: in, type: "const unsigned char *", description: "four readable bytes"}
+    - {name: count, type: size_t, description: "number of bytes, at most 4"}
+  returns:
+    type: void
+    description: "nothing"
+contract:
+  preconditions:
+    - {id: PRE1, text: "in and out point to 4 bytes and count <= 4"}
+  postconditions:
+    - {id: POST1, text: "the first count bytes of out equal those of in"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_p.c
+  cases:
+    - {name: one, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/p_harness.c
+  checks: [unsigned-overflow]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]
