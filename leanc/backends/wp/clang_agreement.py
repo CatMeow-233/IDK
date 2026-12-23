@@ -12,6 +12,8 @@ from leanc.backends.cbmc.text_agreement import (
     PROJECT_TEXT_RULE_ID,
     PSEUDO_FILE_PREFIX,
     TextProblem,
+    file_text,
+    macro_read_outside,
     preprocessed_input_argv,
     snapshot_file,
 )
@@ -30,6 +32,7 @@ from leanc.foundation.status import Outcome
 from leanc.lang.preprocessed_text import without_comments
 from leanc.rules.constant_sites import ConstantSite, SiteScanError, array_bound_check, constant_sites, rewritten
 from leanc.rules.include_trace import without_directive_trace
+from leanc.rules.outside_macros import UnitFiles
 from leanc.rules.preprocessor import Origin
 from leanc.rules.project_tokens import Token, first_difference, project_tokens
 
@@ -44,9 +47,11 @@ TEXT_CONSEQUENCE = (
     "so WP proved another program text than clang compiles (a branch on a compiler, standard, verifier or C library macro "
     f"in an approved header, or a trigraph); {NO_VERDICT}"
 )
+MACRO_CONSEQUENCE = f"so a type or a contract of the C library can differ from the build's; {NO_VERDICT}"
 CONSTANT_CONSEQUENCE = f"so WP proved the program with other constants than the compiled code has; {NO_VERDICT}"
 CONSTANTS_DIR = "constants"
 MACRO_LINE_STARTS = (["#", "define"], ["#", "undef"])
+_ANNOTATION_START_RE = re.compile(r"/\*@|//@")
 _MACRO_LINE_RE = re.compile(r"^#(?:define|undef)[ \t].*", re.MULTILINE)
 
 
@@ -75,7 +80,12 @@ class _Unit:
         if isinstance(clang_text, ToolProblem):
             return clang_text
         clang_code = _MACRO_LINE_RE.sub("", clang_text)
-        return self.text_difference(clang_code) or self.library_branch(clang_text) or self.constant_difference(clang_code)
+        return (
+            self.text_difference(clang_code)
+            or self.library_branch(clang_text)
+            or self.macro_the_library_reads()
+            or self.constant_difference(clang_code)
+        )
 
     def clang_text_with_frama_c_headers(self) -> str | ToolProblem:
         if self.machdep_directory is None:
@@ -110,9 +120,21 @@ class _Unit:
                 lines.setdefault(token.origin, []).append(token.text)
         return {origin: words if words[:2] in MACRO_LINE_STARTS else [] for origin, words in lines.items()}
 
-    def text_problem(self, origin: Origin, finding: str) -> ToolProblem:
+    def macro_the_library_reads(self) -> ToolProblem | None:
+        files = UnitFiles(self.project_file, self.text_with_annotations_as_code)
+        found = macro_read_outside(self.gate.ctx, files, self.built_text, self.proved_code)
+        if found is None:
+            return None
+        finding = f"changes the macro {found.macro}, which {found.reader} outside the project reads"
+        return self.text_problem(found.changed, finding, MACRO_CONSEQUENCE)
+
+    def text_with_annotations_as_code(self, name: str) -> str | None:
+        text = file_text(self.gate.ctx)(name)
+        return text if text is None or self.project_file(name) is not None else _ANNOTATION_START_RE.sub("\n", text)
+
+    def text_problem(self, origin: Origin, finding: str, consequence: str = TEXT_CONSEQUENCE) -> ToolProblem:
         location = Location(file=origin.file, line=origin.line)
-        why = f"the project text clang reads for {self.source} at {location.short()} {finding}, {TEXT_CONSEQUENCE}"
+        why = f"the project text clang reads for {self.source} at {location.short()} {finding}, {consequence}"
         self.gate.details["project_text"]["problems"].append(TextProblem(self.source, why, location).detail())
         found = Diagnostic(tool=TOOL, rule_id=PROJECT_TEXT_RULE_ID, severity="error", message=why, location=location)
         return ToolProblem(Outcome.ERROR, why, [found])

@@ -32,6 +32,8 @@ __all__ = [
     "ComparedUnit",
     "TextProblem",
     "clang_text",
+    "file_text",
+    "macro_read_outside",
     "preprocessed_input_argv",
     "project_text_agreement",
     "snapshot_file",
@@ -167,7 +169,7 @@ def snapshot_file(ctx: BackendContext) -> Callable[[str], str | None]:
     return _SnapshotFiles(os.path.abspath(ctx.snapshot_dir), os.path.realpath(ctx.snapshot_dir))
 
 
-def _file_text(ctx: BackendContext) -> Callable[[str], str | None]:
+def file_text(ctx: BackendContext) -> Callable[[str], str | None]:
     def read(name: str) -> str | None:
         path = Path(os.path.abspath(ctx.snapshot_dir), name)
         return path.read_text(encoding="utf-8", errors=SNAPSHOT_TEXT_ERRORS) if path.is_file() else None
@@ -238,8 +240,7 @@ def uncompared_text(source: str, why: str) -> TextProblem:
     return TextProblem(source, reason, Location(file=source))
 
 
-def _macro_read_outside(ctx: BackendContext, project_file: Callable[[str], str | None], *texts: str) -> MacroRead | None:
-    files = UnitFiles(project_file, _file_text(ctx))
+def macro_read_outside(ctx: BackendContext, files: UnitFiles, *texts: str) -> MacroRead | None:
     values = " ".join(entry.partition("=")[2] for entry in (*ctx.spec.compile.flags, *ctx.spec.compile.defines))
     return next(filter(None, (project_macro_read(text, files, values) for text in texts)), None)
 
@@ -251,7 +252,7 @@ def project_text_agreement(
     by_clang = project_tokens(clang_view, project_file, directive_lines=True)
     by_cbmc = project_tokens(unit.checked_text, project_file, directive_lines=False)
     difference = first_difference(by_clang, by_cbmc)
-    outside = _macro_read_outside(ctx, project_file, clang_view, unit.checked_text)
+    outside = macro_read_outside(ctx, UnitFiles(project_file, file_text(ctx)), clang_view, unit.checked_text)
     if difference is None and outside is None:
         return Agreement.SAME_TOKENS
     names_gcc_type = any(token.text in GCC_FLOAT_TYPES for token in by_cbmc)

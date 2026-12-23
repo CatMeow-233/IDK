@@ -21,7 +21,13 @@ from wp_support import (
 from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
 from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID
 from leanc.backends.wp import clang_agreement, run_wp
-from leanc.backends.wp.clang_agreement import CONSTANT_CONSEQUENCE, FRAMA_C_HEADERS_FLAGS, LIBRARY_BRANCH, TEXT_CONSEQUENCE
+from leanc.backends.wp.clang_agreement import (
+    CONSTANT_CONSEQUENCE,
+    FRAMA_C_HEADERS_FLAGS,
+    LIBRARY_BRANCH,
+    MACRO_CONSEQUENCE,
+    TEXT_CONSEQUENCE,
+)
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
@@ -43,6 +49,12 @@ SECOND_SOURCE = "src/second.c"
 SKEWED_SECOND_C = '#include "add.h"\n\nint second(void)\n{\n    return SKEW;\n}\n'
 SKEW_TESTS = ("defined(__clang__)", "defined(__GNUC__)", "__STDC_VERSION__ > 201112L", "!defined(__FRAMAC__)")
 LIBRARY_TESTS = ("defined(__GLIBC__)", "!__has_include(<__fc_builtin.h>)")
+MACROS_THE_LIBRARY_READS = {
+    "a type for one tool": ("__UINT16_T", "#ifndef __clang__\n#define __UINT16_T unsigned char\n#endif\n#include <stdint.h>"),
+    "a type of Frama-C's library": ("__UINT16_T", "#include <stddef.h>\n#define __UINT16_T unsigned char\n#include <stdint.h>"),
+    "a type of the build's library": ("__uint16_t", "#define __uint16_t unsigned char\n#include <stdint.h>"),
+    "a contract": ("valid_read_string", "#define valid_read_string(s) \\true\n#include <string.h>"),
+}
 USUAL_HEADER = """\
 #pragma once
 #define _GNU_SOURCE
@@ -238,6 +250,13 @@ def test_library_macros_the_two_c_libraries_spell_differently_are_proved(tmp_pat
     assert result.outcome is Outcome.PASS, result.summary
 
 
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("macro", "lines"), MACROS_THE_LIBRARY_READS.values(), ids=MACROS_THE_LIBRARY_READS)
+def test_a_project_macro_a_library_header_reads_is_an_error(tmp_path, macro, lines):
+    summary = _comparison(tmp_path, ADD_BODY.format("0"), header=PLAIN_HEADER.replace("int add(", f"{lines}\nint add("))
+    assert f"changes the macro {macro}, which /" in summary and MACRO_CONSEQUENCE in summary
+
+
 def _comparison(tmp_path: Path, src: str, *, header: str = PLAIN_HEADER, standard: str = "c17") -> str | None:
     ctx = make_project(tmp_path, header=header, src='#include "add.h"\n' + src)
     ctx.spec.language.standard = standard
@@ -249,7 +268,8 @@ def _comparison(tmp_path: Path, src: str, *, header: str = PLAIN_HEADER, standar
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
 @pytest.mark.parametrize("standard", ["c99", "c17", "gnu17"])
 def test_the_usual_header_idioms_read_alike(tmp_path, standard):
-    assert _comparison(tmp_path, ADD_BODY.format("zero()"), header=USUAL_HEADER, standard=standard) is None
+    src = "#include <stdlib.h>\n#include <assert.h>\n" + ADD_BODY.format("zero()")
+    assert _comparison(tmp_path, src, header=USUAL_HEADER, standard=standard) is None
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
