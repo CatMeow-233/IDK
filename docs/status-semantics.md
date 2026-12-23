@@ -60,7 +60,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   否則為 `TOOL_ERROR`（vacuity 執行看到的會是另一個程式）。前處理在任何 CBMC 執行之前各做一次
   （`SOURCE_DATE_EPOCH` 為執行開始時讀取的一次時鐘值），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
   含有 CBMC 可能讀法不同的列舉的單元改讀轉換後的副本（`verify_converted/`、`vacuity_converted/`）：CBMC 把列舉運算元當作 `int`，建置則用該列舉的整數型別，
-  而排在放不進 `int` 的列舉常數之後的常數，兩邊的型別也不同，所以運算元與這類常數外加上明確的轉換。無法證明 CBMC 的運算與建置相同時（`enum-operands` 診斷，記在 `details["enum_operand_problem"]`），
+  而排在放不進 `int` 的列舉常數之後的常數，兩邊的型別也不同，所以運算元與這類常數外加上明確的轉換；初始化 `_Bool` 位元欄位的值也一樣（CBMC 只保留最低位元）。無法證明 CBMC 的運算與建置相同時（`enum-operands` 診斷，記在 `details["enum_operand_problem"]`），
   原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。
   `cbmc --preprocess` 在前處理器失敗時仍以 0 結束：stderr 有 `PREPROCESSING ERROR` 行、輸出不是有效 UTF-8
   或沒有該原始檔本身的 linemarker 時為 `TOOL_ERROR`（inductive 關卡也一樣）。
@@ -71,8 +71,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   作為引入搜尋路徑的檔案（header map）是 integrity 的 `TOOL_ERROR`。`compile.flags` 含強制引入
   （`-include`、`-imacros` 等）時，通過的 `cbmc` / `inductive` 關卡改為 `INCONCLUSIVE`（`UNKNOWN`）。
   之後逐記號比較兩邊文字中屬於專案檔案的行（每個可編輯原始檔與 harness；harness 由 `clang -E` 以 gnu 變體的標準與 `-D__CPROVER__` 讀取一次）。
-  差異只有在 clang 把兩份文字編譯成相同的未最佳化 IR（帶 sanitizer 檢測）時才接受；專案檔案定義或取消定義的巨集若被之後進入的專案外標頭檔
-  讀取（特性測試巨集與 `NDEBUG` 除外），也要求相同的 IR；否則 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，原因代碼
+  差異只有在 clang 把兩份文字編譯成相同的程式碼（`-O1`、不跑最佳化 pass、帶 sanitizer 檢測）時才接受；專案檔案定義或取消定義的巨集若被之後進入的專案外標頭檔
+  讀取（特性測試巨集與 `NDEBUG` 除外），也要求相同的程式碼；否則 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，原因代碼
   `project_text_differs`，`details.project_text`），反例仍是反例；`inductive` 關卡對它的 harness 做同樣的比較，有差異時為 `TOOL_ERROR`。
   `compile.flags` 含 CBMC 收不到、且未證明不改變所檢查程式的選項（`-ffast-math`、`-mfma` 下可融合的乘加等）時，通過的 `cbmc` 關卡
   也改為 `INCONCLUSIVE`，摘要指明該選項；反例照常回報。
