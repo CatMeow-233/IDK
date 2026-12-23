@@ -32,7 +32,7 @@ MEASURED_MODELS: frozenset[str] = frozenset(
         "malloc", "calloc", "free", "memcpy", "memmove", "memset", "__builtin_memset", "bzero",
         "strlen", "strcpy", "strncpy", "strcat", "strchr", "strrchr",
         "abs", "labs", "llabs", "htonl", "htons", "ntohl", "ntohs",
-        "fabs", "fabsf", "fabsl", "copysign", "copysignf", "copysignl",
+        "fabs", "fabsf", "fabsl", "__builtin_fabs", "__builtin_fabsf", "__builtin_fabsl", "copysign", "copysignf", "copysignl",
         "__builtin_inff", "__builtin_infl", "__builtin_huge_val", "__builtin_huge_valf",
         "__builtin_huge_vall", "__builtin_nan", "__builtin_nanf",
         "rand", "random", "time", "abort", "exit", "_Exit", ERRNO_FUNCTION,

@@ -191,13 +191,13 @@ static void check_floating(double x, double y, float f, float g)
     const uint64_t top = (uint64_t)1 << 63;
     const uint32_t float_top = (uint32_t)1 << 31;
     if (!isnan(x) && !isnan(y)) {
-        AGREE(bits_of(fabs(x)) == (bits_of(x) & ~top), "fabs");
+        AGREE(bits_of(fabs(x)) == (bits_of(x) & ~top) && bits_of(__builtin_fabs(x)) == (bits_of(x) & ~top), "fabs");
         AGREE(bits_of(copysign(x, y)) == ((bits_of(x) & ~top) | (bits_of(y) & top)), "copysign");
-        AGREE(fabsl(x) == (x < 0 ? -(long double)x : (long double)x), "fabsl");
+        AGREE(fabsl(x) == (x < 0 ? -(long double)x : (long double)x) && __builtin_fabsl(x) == fabsl(x), "fabsl");
         AGREE(copysignl(1.0L, y) == (bits_of(y) & top ? -1.0L : 1.0L), "copysignl");
     }
     if (!isnan(f) && !isnan(g)) {
-        AGREE(float_bits_of(fabsf(f)) == (float_bits_of(f) & ~float_top), "fabsf");
+        AGREE(float_bits_of(fabsf(f)) == (float_bits_of(f) & ~float_top) && __builtin_fabsf(f) == fabsf(f), "fabsf");
         AGREE(float_bits_of(copysignf(f, g)) == ((float_bits_of(f) & ~float_top) | (float_bits_of(g) & float_top)), "copysignf");
     }
     AGREE(bits_of(HUGE_VAL) == 0x7ff0000000000000u && bits_of(__builtin_inf()) == 0x7ff0000000000000u, "HUGE_VAL");
