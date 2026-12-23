@@ -5,6 +5,9 @@ static const struct w_part parts[2] = {
     [0] = {2, {7}, 1, 0},
 };
 
+static const struct w_entry entries[2] = {W_ENTRY(.last = 2), W_ENTRY(.name = "tail")};
+static const char *const names[2] = {[0] = "ab", [1] = "cd", [0] = "ef"};
+
 static size_t pick(unsigned char byte)
 {
     struct w_part part = parts[1];
@@ -32,7 +35,7 @@ unsigned w_tally(const unsigned char *table, size_t count)
         window[i] = table[i];
     }
     if (count == 4 && table[0] == 0xA7) {
-        window[pick(table[1]) - part_count()] = 0;
+        window[pick(table[1]) - part_count() + entries[0].last - entries[1].step - (names[0][0] == 'e')] = 0;
     }
     for (size_t i = 0; i < count; i++) {
         total += window[i];

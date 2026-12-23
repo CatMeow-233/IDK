@@ -10,6 +10,12 @@ struct w_part {
     unsigned level : 3, spare : 5;
 };
 
+struct w_entry {
+    const char *name;
+    unsigned step, last;
+};
+#define W_ENTRY(...) {.name = "part", .step = 1, .last = 3, __VA_ARGS__}
+
 #pragma STDC FP_CONTRACT ON
 static inline __attribute__((flatten)) double w_scale(double by)
 {
