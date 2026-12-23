@@ -19,7 +19,7 @@ static inline int counted(void) { static int calls; return ++calls; }
 FIRST = '#include "add.h"\nint total;\nint same(int a) { static const int table[2] = {1, 2}; int x = 0; return table[x]; }\n'
 SECOND = """\
 #include "add.h"
-static int seen, hidden, *cursor; static int *slots[2]; static int linked; static int *const link = &linked;
+static int seen, hidden, *cursor; static int *slots[2]; static int linked; static int *const link = &linked; static record kept;
 int other(void) { extern int total; static long turns; extern int hidden; cursor = &hidden; return seen + total + counted() + ++turns; }
 char *tag(record *r) { return r->tag; }
 """
@@ -34,6 +34,6 @@ def test_every_editable_file_is_read_with_the_types_of_system_headers(tmp_path, 
     declarations = project_declarations(gate)
     for nodes in declarations.values():
         assert {"FILE", "_IO_FILE"} <= {node.get(NAME_KEY) for node in nodes if node[KIND_KEY] in (RECORD_DECL, TYPEDEF_DECL)}
-    in_memory = ("days", "hidden", "linked", "other_hidden", "other_total", "same_table", "slots", "total")
+    in_memory = ("days", "hidden", "kept", "linked", "other_hidden", "other_total", "same_table", "slots", "total")
     assert global_variables(declarations) == tuple(sorted([*in_memory, *(f"{name}_0" for name in in_memory)]))
     assert gaps_in_code(gate, declarations) == [("src/second.c", 3, UNFIXED_ORDER), ("src/second.c", 4, MEMBER_POINTER)]

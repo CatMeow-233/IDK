@@ -22,6 +22,7 @@ from leanc.rules.clang_nodes import (
     nodes,
     parts_of_the_object,
     taken_addresses,
+    type_text,
     variables,
 )
 from leanc.rules.member_pointers import pointers_out_of_a_member
@@ -41,6 +42,9 @@ LIBRARY_FUNCTIONS_WITHOUT_EFFECT = frozenset(
 READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
     {"strlen", "strnlen", "strcmp", "strncmp", "memcmp", "memchr", "strchr", "strrchr", "strstr"}
 )
+POINTERS = "*"
+QUALIFIERS = frozenset({"const", "volatile"})
+SAME_MEMORY = {"signed char": "char", "long long": "long", "unsigned long long": "unsigned long"}
 UNNAMED_RECORD_WORDS = frozenset({"unnamed", "anonymous"})
 MAYBE_VOLATILE_RE = re.compile(r"\b(?:volatile|typeof)\b")
 QUALIFIED_NAME_RE = re.compile(r"((?:\b(?:const|volatile|restrict) )*)((?:\b(?:struct|union|enum) )?\b[A-Za-z_]\w*)")
@@ -49,19 +53,21 @@ BIT_FIELD = (
     "off; use a plain member and mask the value"
 )
 UNFIXED_ORDER = (
-    "C does not fix the order in which two parts of this expression are evaluated, and one part changes what the other "
+    "C does not fix the order in which two parts of this expression are evaluated, and one part may change what the other "
     "reads or changes: Frama-C proves one order and the compiler may use another; compute the parts in separate "
-    "statements (a call counts as changing all memory unless its function changes only its own local variables, and none "
-    "of them through a pointer or another function)"
+    "statements (a pointer may reach every variable and member of the type it points to; a call counts as changing all "
+    "memory unless its function changes only its own local variables, and none of them through a pointer or another "
+    "function)"
 )
 VOLATILE_DROPPED = (
     "this pointer conversion drops 'volatile': WP then takes two reads of the object to give the same value; keep the "
     "qualifier"
 )
 MEMBER_POINTER = (
-    "this pointer into a struct is stored, returned, moved, or passed to a function that may move it: WP checks it only "
-    "against the whole struct and keeps the memory of each scalar type apart, so it does not see an access that runs from "
-    "one member into another; index the member itself, or pass a pointer to the struct"
+    "this pointer into a struct may leave its member: it is stored, returned, indexed or moved, here or in a function it "
+    "is passed to, or it points to an element whose index is not a constant inside the array; WP checks it only against "
+    "the whole struct and keeps the memory of each scalar type apart, so it does not see an access that runs from one "
+    "member into another; index the member itself, or pass a pointer to the struct"
 )
 
 
@@ -72,8 +78,9 @@ class UnmodelledCode(NamedTuple):
 
 
 class _Location(NamedTuple):
-    name: str
+    name: str = ""
     private: bool = False
+    memory: str = ""
 
 
 class _Effects(NamedTuple):
@@ -81,8 +88,8 @@ class _Effects(NamedTuple):
     writes: frozenset[_Location] = frozenset()
 
 
-MEMORY = _Location("")
-READS_MEMORY = _Effects(reads=frozenset({MEMORY}))
+ANYWHERE = _Location()
+READS_MEMORY = _Effects(reads=frozenset({ANYWHERE}))
 CHANGES_MEMORY = _Effects(READS_MEMORY.reads, READS_MEMORY.reads)
 
 
@@ -94,8 +101,18 @@ def _joined(parts: Iterable[_Effects]) -> _Effects:
     )
 
 
+def _memory_of_scalar(lvalue: dict) -> str:
+    spelled = type_text(lvalue)
+    if "*" in spelled:
+        return POINTERS
+    name = " ".join(word for word in spelled.split() if word not in QUALIFIERS)
+    return "" if name.startswith("enum") else SAME_MEMORY.get(name, name)
+
+
 def _overlap(one: _Location, other: _Location) -> bool:
-    return one == other or (MEMORY in (one, other) and not one.private and not other.private)
+    if one.name and other.name:
+        return one.name == other.name
+    return not one.private and not other.private and (one.memory == other.memory or "" in (one.memory, other.memory))
 
 
 def _clash(one: _Effects, other: _Effects) -> bool:
@@ -168,7 +185,7 @@ class _EvaluationOrder:
             return _joined([effects, _Effects(reads=self._locations(private, inner(node)[0]))])
         if opcode in STEPS or opcode == "=" or kind == COMPOUND_ASSIGNMENT:
             target = self._locations(private, inner(node)[0])
-            if target & effects.writes - {MEMORY}:
+            if any(location.name for location in target & effects.writes):
                 self._report(node)
             return _joined([effects, _Effects(writes=target)])
         return effects
@@ -186,10 +203,11 @@ class _EvaluationOrder:
         if locations and len(locations) == len(based_on):
             return frozenset(locations)
         if not is_scalar(lvalue):
-            return frozenset({*locations, MEMORY})
+            return frozenset({*locations, ANYWHERE})
+        memory = _memory_of_scalar(lvalue)
         members = [part["referencedMemberDecl"] for part in parts_of_the_object(lvalue) if part[KIND_KEY] == MEMBER]
         names = members[:1] or [variable[NAME_KEY] for variable in based_on]
-        return frozenset({*locations, *(_Location(name) for name in names)} or {MEMORY})
+        return frozenset({*locations, *(_Location(name, memory=memory) for name in names or [""])})
 
     def _report(self, node: dict) -> None:
         self.found[UnmodelledCode(*node[PLACE_KEY], UNFIXED_ORDER)] = None

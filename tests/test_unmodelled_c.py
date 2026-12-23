@@ -24,6 +24,7 @@ static int listed(int a) { int t[2] = {shared = a}; return t[0]; }
 struct queue { int *items; int data[4]; int top; struct queue *rest; };
 struct flags { unsigned mode : 3; int plain; };
 typedef struct { unsigned low : 4; } nibble;
+enum level { LOW, HIGH }; struct log { long line[4]; unsigned used; enum level level; signed char last; };
 static int buffer[8]; static int count; extern struct queue whole;
 typedef volatile uint32_t reg; typedef struct { reg control; reg status; } port; extern port usart; extern reg clock;
 typedef volatile int *address; typedef int *volatile cursor; typedef volatile struct queue shared_queue;
@@ -36,6 +37,8 @@ EVERYTHING_COMMUTES = {
     "recursion beside an element": "int f(const int *a, int n) { return n ? a[n - 1] + f(a, n - 1) : 0; }",
     "steps of separate indices": "void f(int *d, int *s) { int i = 0, j = 0; d[i++] = s[j++]; *d++ = *s++; }",
     "a step of another member": "void f(struct queue *q, int v) { q->items[q->top++] = v; q->data[q->top++] = v; }",
+    "a step beside a read of another type": "void f(struct log *g, const long *p) { g->line[g->used++] = *p; }",
+    "a step of a global beside a read of another type": "int f(const char *p) { return *p + shared++; }",
     "a step of a global index": "void f(int v) { buffer[count++] = v; }",
     "one changing call": "int f(int *p, int a) { *p = outside(a); return outside(a) + a; }",
     "changing calls in a fixed order": "int f(int a) { return outside(a) && outside(a) ? outside(1) : (outside(2), outside(3)); }",
@@ -85,6 +88,12 @@ PARTS_THAT_CLASH = {
     "an argument that steps": "int f(int a) { return doubled(a++) + a; }",
     "the first and the last argument": "int f(int (*g)(int, int, int), int a) { return g(next(&a), 1, next(&a)); }",
     "a step of the assigned variable": "int f(int a) { a = a++ + 1; return a; }",
+    "a step beside a read of the same type": "void f(struct log *g, const unsigned *p) { g->line[g->used++] = *p; }",
+    "a step of a long beside a read of a long long": "long f(struct log *g, const long long *p) { return g->line[0]++ + *p; }",
+    "a step of a signed char beside a read of a char": "int f(struct log *g, const char *p) { return g->last++ + *p; }",
+    "a step of an enum beside a read of its integer type": "unsigned f(struct log *g, unsigned *p) { return g->level++ + *p; }",
+    "a step of a pointer beside a read of another pointer": "int f(struct queue *q, char **p) { return *q->items++ + (*p != 0); }",
+    "a step beside a function without a body": "void f(struct log *g) { g->line[g->used++] = outside(1); }",
     "a step beside a read through a pointer": "int f(int *p) { return *p + (*p)++; }",
     "a member and its step": "int f(struct queue *q) { return q->top++ + q->top; }",
     "a member behind a moved pointer": "int f(struct queue *p, struct queue *q) { return q->top++ + (p++)->top; }",
