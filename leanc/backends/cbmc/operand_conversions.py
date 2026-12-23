@@ -12,13 +12,17 @@ from leanc.backends.clang import sandbox_visible_path
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import FILE_SCOPE, EnumOperandError, clang_view, differing_function, enum_rewrite
+from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
+from leanc.rules.c_text import LITERAL_RE, without_directives
+from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
+from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["ENUM_RULE_ID", "NO_ENUM_AGREEMENT", "ClangRunner", "enum_operands_converted"]
+__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "may_compute_differently", "operands_converted"]
 
-ENUM_RULE_ID = "enum-operands"
+OPERAND_RULE_ID = "operand-types"
 MAX_DUMP_BYTES = 512 * 1024 * 1024
 TYPE_OPTION_PREFIXES = ("-f", "-m")
 SIGNED_OVERFLOW_TRAP = "-ftrapv"
@@ -39,11 +43,9 @@ UNIT_FILE = "unit.c"
 AS_WRITTEN = "as written"
 CONVERTED = "converted"
 WITH_SIGNED_ENUMS = "with signed enums"
-ENUM_WORD = "enum"
-NO_ENUM_AGREEMENT = (
-    "CBMC computes with an enum operand as int, clang and gcc as unsigned int when no enumerator is negative, and CBMC stores the "
-    "lowest bit of a value where C stores its truth in a _Bool bit-field; Lean C could not show that CBMC computes with the enum "
-    "types, enumerators and _Bool bit-fields of this unit as the build does"
+NO_OPERAND_AGREEMENT = (
+    "CBMC gives enum operands and the values of bit-fields other types than clang, and it sets some unions and _Bool bit-fields otherwise; "
+    "Lean C could not show that CBMC computes with those of this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
@@ -69,9 +71,9 @@ class _Unit:
 
     def problem(self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE) -> ToolProblem:
         place = f"{self.source} in {function}()" if function else self.source
-        summary = f"{place}: {NO_ENUM_AGREEMENT}: {why}; no verdict is possible"
+        summary = f"{place}: {NO_OPERAND_AGREEMENT}: {why}; no verdict is possible"
         location = Location(file=self.source, function=function or None)
-        return ToolProblem(outcome, summary, [Diagnostic(tool=TOOL, rule_id=ENUM_RULE_ID, severity="error", message=summary, location=location)])
+        return ToolProblem(outcome, summary, [Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)])
 
     def output(self, version: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
         path = self.directory / UNIT_FILE
@@ -101,8 +103,10 @@ class _Unit:
         if isinstance(tree, ToolProblem):
             return tree
         try:
-            rewrite = enum_rewrite(tree, view)
-        except EnumOperandError as unreadable:
+            root = parsed_tree(tree)
+            refuse_misread_initialisers(root, view)
+            rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
+        except RefusedCode as unreadable:
             return self.problem(str(unreadable))
         if not rewrite.operands and not rewrite.signed_types:
             return text
@@ -121,12 +125,17 @@ class _Unit:
         return rewrite.converted(text)
 
 
-def enum_operands_converted(
+def may_compute_differently(text: str) -> bool:
+    code = LITERAL_RE.sub("", without_directives(text))
+    return may_read_enums_differently(text) or may_hold_a_bit_field(code) or may_initialise_differently(code)
+
+
+def operands_converted(
     ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
 ) -> str | ToolProblem:
     unit = _Unit(ctx, limits, source, directory, run)
     requested = [SHORT_ENUM_FLAGS[entry] for entry in ctx.spec.compile.flags if entry in SHORT_ENUM_FLAGS]
-    if requested and requested[-1] and ENUM_WORD in text:
+    if requested and requested[-1] and may_read_enums_differently(text):
         return unit.problem(SHORT_ENUMS_PROBLEM)
     directory.mkdir(parents=True, exist_ok=True)
     return unit.converted(text)

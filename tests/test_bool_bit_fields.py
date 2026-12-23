@@ -4,8 +4,9 @@ import pytest
 from enum_operand_support import converted, enum_context, refuted_forms
 
 from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import needs_conversion
+from leanc.rules.bit_field_operands import TRUNCATED
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
 
@@ -27,6 +28,7 @@ INITIALISED = {
     "struct nest s = {{x, 1, 2}, 4}; s.in.a + s.in.b + s.c": "(x != 0) + 2",
     "struct bits s[2] = {{2}, {x}}; s[0].a + s[1].a": "1 + (x != 0)",
     "struct bits s = filed; s.a + s.b": "2",
+    "struct bits s[4] = {[1] = {2}}; s[1].a": "1",
 }
 RIGHT_FOR_AN_UNKNOWN_INTEGER = {0, 1, 3}
 COMPUTED_AS_IN_THE_BUILD = {
@@ -44,19 +46,16 @@ COMPUTED_AS_IN_THE_BUILD = {
     "struct bits s = {1}; s.a >>= x & 3; s.a": "(x & 3) == 0",
     "_Bool s = 0; s |= x; s": "x != 0",
 }
-TRUNCATED = ["s.a |= x;", "s.a |= x & 4;", "s.b += 1;", "s.a <<= 1;", "s.a ^= 3;", "s.a -= x;", "s.a *= x;", "s.a *= 0.5;", "s.a /= 2.0;"]
+CUT_TO_ONE_BIT = ["s.a |= x;", "s.a |= x & 4;", "s.b += 1;", "s.a <<= 1;", "s.a ^= 3;", "s.a -= x;", "s.a *= x;", "s.a *= 0.5;", "s.a /= 2.0;"]
 MAY_HOLD_A_BOOL_BIT_FIELD = (
     "struct s { _Bool a : 1; };",
     "typedef _Bool flag;\nstruct s { int n; struct { int m; } in;\n# 4 \"x.h\"\n flag a:WIDTH; };",
     "struct s { __typeof__((X ? (_Bool)1 : 2)) n, : 0; };",
     "extern _Bool b;\nstruct s { int n; __typeof__(b) a : 1; };",
 )
-NO_BOOL_BIT_FIELD = (
-    "struct s { int a : 1; };",
+NO_BIT_FIELD = (
     "struct s { _Bool a; };",
-    "_Bool nondet_bool(void);\nstruct s { int a : 1; };",
     "int f(_Bool a, int b) { switch (b) { case 1: return a; default: b = 2; } return a ? b : -b; }",
-    "typedef struct { int a : 1; } bits;\n_Bool f(int c) { return c ? 1 : 0; }",
 )
 
 
@@ -84,21 +83,21 @@ def test_other_stores_in_a_bool_bit_field_are_computed_as_in_the_build(tmp_path)
     assert refuted_forms(tmp_path, result) == set()
 
 
-@pytest.mark.parametrize("statement", TRUNCATED)
+@pytest.mark.parametrize("statement", CUT_TO_ONE_BIT)
 def test_an_in_place_operator_whose_value_cbmc_truncates_is_an_error(tmp_path, statement):
     result, _ = converted(enum_context(tmp_path), f"{TYPES}void f(unsigned x) {{ struct bits s = {{1}}; {statement} }}\n")
     assert isinstance(result, ToolProblem) and result.outcome is Outcome.ERROR
-    assert f"keeps only the lowest bit of the value that `{statement.split()[1]}` stores" in result.summary
+    assert TRUNCATED.format(code=statement.removesuffix(";")) in result.summary
 
 
 @pytest.mark.parametrize("text", MAY_HOLD_A_BOOL_BIT_FIELD)
 def test_a_text_that_may_hold_a_bool_bit_field_is_read_by_clang(text):
-    assert needs_conversion(text)
+    assert may_compute_differently(text)
 
 
-@pytest.mark.parametrize("text", NO_BOOL_BIT_FIELD)
-def test_a_text_without_one_is_not(text):
-    assert not needs_conversion(text)
+@pytest.mark.parametrize("text", NO_BIT_FIELD)
+def test_a_text_without_a_bit_field_is_not(text):
+    assert not may_compute_differently(text)
 
 
 def test_a_bool_bit_field_does_not_need_the_size_of_an_enum(tmp_path):

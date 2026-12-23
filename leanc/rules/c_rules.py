@@ -21,7 +21,7 @@ from leanc.rules.findings import (
     to_violations,
     violation,
 )
-from leanc.rules.front_end_words import editable_word_findings
+from leanc.rules.front_end_words import TARGET_ATTRIBUTES, editable_word_findings
 from leanc.rules.literal_prefixes import (
     DIVERGENCE_CONSEQUENCE, encoding_prefix_findings, expanded_prefix_violations, gcc_preprocessed,
 )
@@ -81,7 +81,8 @@ RULES: dict[str, str] = {
     "L/u/U/u8 encoding-prefixed string or character literals, and the words clang and CBMC read differently: "
     "_Nonnull/_Nullable/__pascal/__regcall, _Float16/_Float32x/_Float64x/__bf16, long double and _Complex (sizeof, "
     "_Alignof and _Alignas of long double excepted), __auto_type, __PRETTY_FUNCTION__, the "
-    "ext_vector_type/address_space/matrix_type/ms_struct attributes, a parenthesis inside a literal of an attribute)",
+    "ext_vector_type/address_space/matrix_type/ms_struct attributes, a parenthesis inside a literal of an attribute, "
+    "the range [a ... b] of an array designator)",
     "PRAGMA": "a #pragma / _Pragma other than '#pragma once' (they can disable CBMC checks or diagnostics)",
     "LINE_DIRECTIVE": "#line or GNU linemarkers (they re-attribute code, e.g. mark it as a system header)",
     "TRIGRAPH": "trigraph sequences (??= ??/ ??' ??( ??) ??! ??< ??> ??-), comments and string literals included: "
@@ -188,7 +189,7 @@ _ATTRIBUTE_RULES: dict[str, str] = {
     **dict.fromkeys(("weak", "weakref", "alias", "ifunc", "visibility", "selectany", "externally_visible"),
                     "SYMBOL_OVERRIDE"),
     **dict.fromkeys(("disable_sanitizer_instrumentation", "no_address_safety_analysis"), "SANITIZER_SUPPRESSION"),
-    **dict.fromkeys(("optimize", "target", "target_clones", "mode"), "TOOL_DIVERGENCE"),
+    **dict.fromkeys(("optimize", "mode", *TARGET_ATTRIBUTES), "TOOL_DIVERGENCE"),
     "naked": "INLINE_ASM",
     **dict.fromkeys(("assume", "assume_aligned", "nonnull", "returns_nonnull", "noreturn", "const", "pure"),
                     "ASSUMPTION_INJECTION"),

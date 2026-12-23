@@ -19,20 +19,22 @@ from enum_operand_support import (
     same_value_program,
 )
 
-from leanc.backends.cbmc import enum_conversions as conversions_module
-from leanc.backends.cbmc.enum_conversions import (
-    ENUM_RULE_ID,
+from leanc.backends.cbmc import operand_conversions as conversions_module
+from leanc.backends.cbmc.operand_conversions import (
+    OPERAND_RULE_ID,
     MAX_DUMP_BYTES,
     MEANING_CHANGED,
     NOT_CONVERTIBLE_IN_PLACE,
     SHORT_ENUMS_PROBLEM,
     SIGN_STILL_READ,
-    enum_operands_converted,
+    operands_converted,
 )
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, differing_function, needs_conversion
+from leanc.rules.enum_operands import (
+    DEFINED_IN_AN_EXPRESSION, FILE_SCOPE, EnumRewrite, differing_function, may_read_enums_differently,
+)
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
 
@@ -61,6 +63,7 @@ FORMS = [
 ]
 RESIDUAL_SIGN_READS = {
     "typeof an operand": "int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; }",
+    "element of a partly filled array": "int f(enum u a) { int m[3] = {a - 1 < 0}; return m[0]; }",
     "size of a variable-length array": "int f(enum u a) { int v[a + 1L]; return sizeof v > 8; }",
     "built-in function with an operand of its own type": "int f(enum u a) { int out; return __builtin_add_overflow(a, -1, &out); }",
     "type selection": "int f(enum u a) { return _Generic(a, unsigned: 1, int: 2); }",
@@ -88,6 +91,23 @@ READ_DIFFERENTLY = {
     "size": "enum { TOP = sizeof(int) - 5, FIRST = 1 };",
     "definition opened in a string": 'const char *s = "enum {"; int f(enum u x) { return x; }; const char *t = "};";',
 }
+DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
+    "enum { A, B }": "int f(int x) { return (enum { A, B })x - 1 > 0; }",
+    "enum u { A, B }": "int f(int x) { return sizeof(enum u { A, B }) + ((enum u)x - 1 > 0); }",
+    "enum __attribute__((packed)) { A, B }": "int f(int x) { return (enum __attribute__((packed)) { A, B })x; }",
+    "enum u : short { A }": "int f(int x) { return (enum u : short { A })x; }",
+    "enum <% A, B %>": "int f(int x) { return (enum <% A, B %>){x} - 1 > 0; }",
+    "enum { ALL = 0xffffffff, ONE = 1 }": "int f(void) { return sizeof(enum { ALL = 0xffffffff, ONE = 1 }) + (0 - ONE < 0); }",
+    "enum v { A }": "int f(int x) { return ((struct { enum v { A } k; } *)&x)->k - 1 > 0; }",
+    "enum w { A }": "int f(int x) { int m[2] = {(enum w { A })x - 1 > 0}; return m[0]; }",
+    "enum p { A }": "int f(enum p { A } x) { return x - 1 > 0; }",
+}
+DEFINED_WHERE_THE_TREE_SHOWS_IT = [
+    "int f(int x) { for (enum u { A, B } a = x;;) return a - 1 > 0; }",
+    "struct s { enum { A, B } k; enum u { C } m : 2; } r;\nint f(int x) { return (r.k = x) - 1 > 0; }",
+    "typedef enum u { A, B } u;\nenum u g(void) { return A; }\nint f(int x) { return x ? (enum u)x : (enum u){1}; }",
+    'const char *s = "(enum {"; enum u { A };\nint f(enum u a) { return ({ enum { C } c = a; c - 1 > 0; }); }',
+]
 
 
 MODULE = (
@@ -105,7 +125,7 @@ TRUE_OF_THE_ENUMERATORS = ["0 - NEXT_LOW < 0", "0 - WIDE < 0", "BELOW / 2 == 0 &
 def _problem(tmp_path, text: str, flags: tuple[str, ...] = ()) -> str:
     problem, _ = converted(enum_context(tmp_path, flags), text)
     assert isinstance(problem, ToolProblem), problem
-    assert problem.outcome is Outcome.ERROR and [item.rule_id for item in problem.diagnostics] == [ENUM_RULE_ID]
+    assert problem.outcome is Outcome.ERROR and [item.rule_id for item in problem.diagnostics] == [OPERAND_RULE_ID]
     return problem.summary
 
 
@@ -146,19 +166,19 @@ def test_the_function_whose_code_differs_is_found(other, place):
 
 @pytest.mark.parametrize("text", NO_ENUM_TYPE.values(), ids=NO_ENUM_TYPE.keys())
 def test_a_text_whose_enums_both_tools_read_alike_is_recognised(text):
-    assert not needs_conversion(text)
+    assert not may_read_enums_differently(text)
 
 
 @pytest.mark.parametrize("text", READ_DIFFERENTLY.values(), ids=READ_DIFFERENTLY.keys())
 def test_a_text_cbmc_may_read_differently_is_recognised(text):
-    assert needs_conversion(text)
+    assert may_read_enums_differently(text)
 
 
 def test_an_enumerator_of_many_numbers_is_read_in_bounded_time():
     numbers = " | ".join(["0x0000001"] * NUMBERS_IN_ONE_ENUMERATOR)
     started = time.process_time()
-    assert needs_conversion(f"enum {{ BASE = 1, ALL = {numbers} | BASE }};")
-    assert not needs_conversion(f"enum {{ BASE = 1, ALL = {numbers} }};")
+    assert may_read_enums_differently(f"enum {{ BASE = 1, ALL = {numbers} | BASE }};")
+    assert not may_read_enums_differently(f"enum {{ BASE = 1, ALL = {numbers} }};")
     assert time.process_time() - started < SECONDS_FOR_ONE_ENUMERATOR
 
 
@@ -241,7 +261,7 @@ def test_a_clang_run_without_a_result_is_named_with_its_outcome(tmp_path, failin
         return replace(proc, **change) if len(limits) == failing_run + 1 else proc
 
     text = "enum u { A, B };\nint f(enum u a) { return a - 1 > 0; }\n"
-    problem = enum_operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", run)
+    problem = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", run)
     assert isinstance(problem, ToolProblem) and problem.outcome is outcome and shown in problem.summary, problem
     assert {given.max_output_bytes for given in limits} == {MAX_DUMP_BYTES}
 
@@ -258,6 +278,19 @@ def test_the_system_headers_gcc_preprocessed_are_read(tmp_path):
 def test_code_that_still_reads_the_sign_of_an_enum_type_is_an_error(tmp_path, function):
     summary = _problem(tmp_path, f"enum u {{ A, B }};\nint other(int a) {{ return a; }}\n{function}\n")
     assert SIGN_STILL_READ in summary and summary.startswith(f"{SOURCE} in f(): ")
+
+
+@pytest.mark.parametrize("definition", DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER)
+def test_an_enum_type_the_syntax_tree_does_not_show_is_an_error(tmp_path, definition):
+    text = f"{DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER[definition]}\n"
+    assert may_read_enums_differently(text)
+    assert DEFINED_IN_AN_EXPRESSION.format(code=definition) in _problem(tmp_path, text)
+
+
+@pytest.mark.parametrize("text", DEFINED_WHERE_THE_TREE_SHOWS_IT)
+def test_an_enum_type_the_syntax_tree_shows_is_converted(tmp_path, text):
+    result, _ = converted(enum_context(tmp_path), f"{text}\n")
+    assert isinstance(result, str) and "((unsigned int)(" in result, result
 
 
 @pytest.mark.parametrize(

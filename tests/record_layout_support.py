@@ -10,11 +10,11 @@ from leanc.backends.cbmc import gate as gate_module
 from leanc.backends.cbmc import program_inputs as program_inputs_module
 from leanc.backends.cbmc import record_layouts as record_layouts_module
 from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
-from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID
+from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID
 from leanc.backends.cbmc.front_end_words import FrontEndWords
 from leanc.backends.cbmc.gate import (
     CONSTANT_AGREEMENT,
-    ENUM_AGREEMENT,
+    OPERAND_AGREEMENT,
     LAYOUT_AGREEMENT,
     NO_PASS_WITHOUT_LAYOUT_AGREEMENT,
     RECORD_LAYOUT_PROBLEM,
@@ -83,7 +83,7 @@ UNION_TAIL = "struct w_frame { unsigned short kind; union { char name[14]; unsig
 DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editable source {SOURCE_FILE}"
 NO_COMPARISON = "no layout comparison is possible"
 NO_VERDICT = "no verdict is possible"
-RULES_HELD_BESIDE_A_LAYOUT = {ENUM_AGREEMENT: ENUM_RULE_ID, CONSTANT_AGREEMENT: CONSTANT_RULE_ID}
+RULES_HELD_BESIDE_A_LAYOUT = {OPERAND_AGREEMENT: OPERAND_RULE_ID, CONSTANT_AGREEMENT: CONSTANT_RULE_ID}
 SECOND_ELEMENT = "static unsigned char w_bytes[16]; static unsigned char *w_second = (unsigned char *)(({record} *)w_bytes + 1);\n"
 ELEMENT_DISTANCE = "(size_t)(w_second - w_bytes)"
 STEP_OF_AN_OBJECT = "(size_t)((char *)(&{name} + 1) - (char *)&{name})"
@@ -308,8 +308,8 @@ def without_the_layout_step(monkeypatch) -> None:
     monkeypatch.setattr(gate_module, "check_record_layouts", lambda *_: RecordLayouts())
 
 
-def without_the_enum_conversions(monkeypatch) -> None:
-    monkeypatch.setattr(program_inputs_module, "needs_conversion", lambda _: False)
+def without_the_operand_conversions(monkeypatch) -> None:
+    monkeypatch.setattr(program_inputs_module, "may_compute_differently", lambda _: False)
 
 
 def without_the_word_rule(monkeypatch) -> None:
@@ -339,7 +339,7 @@ def without_the_refusal_of_tags_clang_declares_itself(monkeypatch) -> None:
 
 
 def verdict_names_every_held_problem(res: StageResult) -> None:
-    keys = [kind.detail_key for kind in (LAYOUT_AGREEMENT, ENUM_AGREEMENT, UNAPPLIED_FLAGS, CONSTANT_AGREEMENT)]
+    keys = [kind.detail_key for kind in (LAYOUT_AGREEMENT, OPERAND_AGREEMENT, UNAPPLIED_FLAGS, CONSTANT_AGREEMENT)]
     assert res.summary == "; ".join(res.details[key] for key in keys if key in res.details)
 
 

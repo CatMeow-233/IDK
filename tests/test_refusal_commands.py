@@ -8,8 +8,8 @@ from inductive_gate_support import iset_context
 from record_layout_support import layout_spec
 from review_support import write_project
 
-from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
+from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID
 from leanc.backends.inductive import run_inductive
 from leanc.cli import main
 from leanc.foundation.models import Diagnostic, Location, StageResult, VerificationResult
@@ -122,7 +122,7 @@ def test_a_problem_in_an_approved_file_stops_repair_before_the_provider(capsys, 
 def test_only_a_problem_outside_the_editable_files_rules_out_every_candidate():
     spec = layout_spec()
     places = {"src/w.c": False, "include/w.h": True, spec.verification.harness: True}
-    found = [Diagnostic(tool="cbmc", rule_id=ENUM_RULE_ID, severity="error", message="m", location=Location(file=file)) for file in places]
+    found = [Diagnostic(tool="cbmc", rule_id=OPERAND_RULE_ID, severity="error", message="m", location=Location(file=file)) for file in places]
     other = Diagnostic(tool="cbmc", rule_id="vacuity", severity="error", message="m", location=Location(file="include/w.h"))
     stage = StageResult(stage="cbmc", outcome=Outcome.ERROR, status=Status.TOOL_ERROR, diagnostics=[*found, other])
     refusals = refusals_in_approved_files(VerificationResult(run_id="r", status=Status.TOOL_ERROR, stages=[stage]), spec)

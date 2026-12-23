@@ -49,7 +49,7 @@ FUSED_FEATURES = frozenset({"+fma", "+fma4"})
 _TARGET_ATTRIBUTE_RE = re.compile(r' "(?:target-cpu|target-features|tune-cpu)"="[^"]*"')
 _TARGET_FEATURES_RE = re.compile(r'"target-features"="([^"]*)"')
 _FUSIBLE_OPERATION_RE = re.compile(r'^  [^"\n]*(?:fmuladd\.| contract | fast )', re.MULTILINE)
-_OPTIMISER_DECIDED_RE = re.compile(r"#pragma .*\b(?:float_control|reassociate|reciprocal)\b")
+_OPTIMISER_DECIDED_RE = re.compile(r"#pragma .*\b(?:float_control|loop)\b")
 UNKNOWN_EFFECT = (
     "compile.flags {flags} rule out a verified verdict: CBMC is not given them, and they are not on the list of options "
     "known to leave the program CBMC checks equal to the build"
