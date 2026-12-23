@@ -3,7 +3,7 @@ from __future__ import annotations
 import subprocess
 
 import pytest
-from record_layout_support import HARNESS, layout_project, tally_source
+from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import INPUT_BOUND_LABEL, harness_assumptions_statement
@@ -39,8 +39,10 @@ SANITIZED_BUILD = ("-g", "-fsanitize=address,undefined,leak", "-fno-sanitize-rec
 MISALIGNED_REPORT = "load of misaligned address"
 
 
-def _project(tmp_path, harness: str = HARNESS, source: str = tally_source("")) -> BackendContext:
-    return layout_project(tmp_path, source=source, harness=harness)
+def _project(
+    tmp_path, harness: str = HARNESS, source: str = tally_source(""), header: str = PLAIN_HEADER
+) -> BackendContext:
+    return layout_project(tmp_path, source=source, harness=harness, header=header)
 
 
 def _statements(result, start: str) -> list[str]:
@@ -89,6 +91,16 @@ def test_writable_static_objects_of_the_editable_file_are_named(tmp_path):
     (statement,) = _statements(result, STATIC_STATE_START)
     assert statement == static_state_statement(objects)
     assert "covers only the call sequences the harness makes, starting from the initial values" in statement
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_an_object_that_its_definition_calls_extern_is_named_at_its_declaration(tmp_path):
+    header = PLAIN_HEADER.replace("unsigned w_tally", "extern int w_counter, h_counter;\nunsigned w_tally")
+    harness = HARNESS.replace(MAIN, "extern int h_counter = 0;\n" + MAIN)
+    source = tally_source("extern int w_counter = 0;\n").replace(TOTAL_LINE, "    unsigned total = 0u * (unsigned)w_counter++;\n")
+    result = run_cbmc(_project(tmp_path, harness, source, header))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["static_state"] == ["w_counter (include/w.h:4)"]
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
