@@ -43,6 +43,7 @@ from leanc.backends.wp.installation import (
     why3_config_provers,
 )
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
+from leanc.backends.wp.syntax_trees import global_variables, project_declarations
 from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
 from leanc.foundation.models import StageResult
 from leanc.foundation.redact import redact
@@ -88,6 +89,7 @@ class _WpRun(WpGate):
             self._prepare_run,
             self._detect_why3_provers,
             self._classify_compile_flags,
+            self._read_syntax_trees,
         )
         return stop or self._decide_from_runs()
 
@@ -127,6 +129,13 @@ class _WpRun(WpGate):
         self.invocations += invocations
         self.compile_flags = classify_wp_compile_flags(self.spec.compile.flags, target)
         self.details[COMPILE_FLAGS_DETAIL] = self.compile_flags.details()
+        return None
+
+    def _read_syntax_trees(self) -> Verdict | None:
+        declarations = project_declarations(self)
+        if isinstance(declarations, Verdict):
+            return declarations
+        self.global_variables = global_variables(declarations)
         return None
 
     def _locate_framac(self) -> Verdict | None:

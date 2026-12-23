@@ -10,6 +10,9 @@ from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import FramaC
 
 MACHDEP = "x86_64"
+MEMORY_MODEL = "Typed+nocast"
+VARIABLES_IN_MEMORY_FLAG = "-wp-alias-vars"
+FRAMA_C_LIBC_VARIABLES = ("__fc_errno", "__fc_heap_status", "__fc_stderr", "__fc_stdin", "__fc_stdout")
 FRAMA_C_UNDEFINED_MACROS: tuple[str, ...] = (
     "-U__STDC_IEC_559_COMPLEX__",
     "-U__STDC_IEC_60559_COMPLEX__",
@@ -176,6 +179,7 @@ def build_wp_argv(
     report_json: Path,
     work_dir: Path,
     why3_conf: Path,
+    global_variables: tuple[str, ...] = (),
     smoke_test_prover: str | None = None,
 ) -> list[str]:
     spec = ctx.spec
@@ -186,6 +190,8 @@ def build_wp_argv(
         KEEP_TEMP_FILES_FLAG,
         *flags,
         "-wp",
+        "-wp-model", MEMORY_MODEL,
+        VARIABLES_IN_MEMORY_FLAG, ",".join((*FRAMA_C_LIBC_VARIABLES, *global_variables)),
         "-wp-rte",
         "-wp-smoke-tests",
         *_prover_args(ctx, smoke_test_prover),

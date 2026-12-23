@@ -8,6 +8,13 @@ from typing import Any
 
 __all__ = [
     "FUNCTION_DECL",
+    "INNER_KEY",
+    "KIND_KEY",
+    "NAME_KEY",
+    "PLACE_KEY",
+    "RECORD_DECL",
+    "STATIC_STORAGE",
+    "STORAGE_CLASS_KEY",
     "VAR_DECL",
     "ClangAstError",
     "CodeOrigin",
@@ -16,6 +23,7 @@ __all__ = [
     "Reference",
     "UnitAstFacts",
     "implicit_builtin_names",
+    "placed_declarations",
     "top_level_declared_names",
     "unit_ast_facts",
 ]
@@ -36,7 +44,9 @@ EXPANSION_KEY = "expansionLoc"
 STORAGE_CLASS_KEY = "storageClass"
 IMPLICIT_KEY = "isImplicit"
 REFERENCED_DECL_KEY = "referencedDecl"
+PLACE_KEY = "expandedAt"
 FUNCTION_DECL = "FunctionDecl"
+RECORD_DECL = "RecordDecl"
 VAR_DECL = "VarDecl"
 DECLARATION_KINDS = frozenset({FUNCTION_DECL, VAR_DECL})
 REFERENCE_KIND = "DeclRefExpr"
@@ -381,3 +391,30 @@ def top_level_declared_names(dump: str) -> frozenset[str]:
         if declaration.get(KIND_KEY) in DECLARATION_KINDS and name:
             names.add(name)
     return frozenset(names)
+
+
+def _place(node: dict, cursor: _Cursor) -> None:
+    if LOC_KEY in node:
+        cursor.located(node[LOC_KEY])
+    for bound, value in _object(node.get(RANGE_KEY, {}), "a source range").items():
+        expansion = cursor.located(value).expansion
+        if bound == BEGIN_KEY and expansion is not None:
+            node[PLACE_KEY] = (expansion.file, expansion.offset)
+
+
+def placed_declarations(dump: str) -> list[dict]:
+    declarations = _top_level(_parsed(dump))
+    cursor = _Cursor()
+    stack: list[Any] = [declarations]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, list):
+            stack.extend(reversed(value))
+        elif isinstance(value, dict):
+            if KIND_KEY in value:
+                _place(value, cursor)
+            elif _is_bare_location(value) or _is_macro_location(value):
+                cursor.located(value)
+                continue
+            stack.extend(reversed([child for key, child in value.items() if key not in (LOC_KEY, RANGE_KEY)]))
+    return [declaration for declaration in declarations if PLACE_KEY in declaration]
