@@ -62,7 +62,8 @@ leanc run spec.yaml --provider mock --regenerate    # => VERIFIED_INDUCTIVE（0 
 - 沒有被 claim 的函式：`sponge_new`、`sponge_finalize`、`sponge_free`。bounded harness 只在
   6 位元組訊息之後（與 NULL 參數）執行 `sponge_finalize`；其他長度的摘要計算只有可信任測試涵蓋。
 - `unsigned-overflow`（`verification.checks`）只由 bounded 關卡對 6 位元組 harness 檢查；歸納 run 不檢查它
-  （任意 `rounds` 下 `s->rounds++` 與混合加總本來就會以模 2^32 環繞，是刻意的）。
+  （任意 `rounds` 下 `s->rounds++` 與混合加總本來就會以模 2^32 環繞，是刻意的）。bounded harness 會執行
+  `sponge_finalize`，所以混合運算若在這則短訊息上就刻意環繞（例如乘以大常數），`cbmc` 關卡會回報反例，即使無號環繞不是未定義行為。
 - harness 假設之外的狀態：`len > 2^48`、`s->fill >= 144`（只透過 API 修改的 sponge 不會出現，見 PRE1）、
   `data == NULL` 的路徑（由 bounded harness 與測試涵蓋）。
 - 分段吸收的等價性與摘要只取決於訊息（POST3、POST5）：歸納 harness 不斷言這些，只有 bounded harness（6 位元組）與測試
@@ -121,5 +122,5 @@ leanc run spec.yaml --provider mock --regenerate    # => VERIFIED_INDUCTIVE（0 
 任何作者寫的、把長度截斷到 `2^31 - 1` 的版本（違反「任意長度」與 POST3）一樣會得到 `VERIFIED_INDUCTIVE`；
 只有在 harness 斷言功能後置條件（例如所有 `len` 位元組都被吸收）時才能排除這種版本。
 
-成本（CBMC 5.95.1，本機）：`inductive` 關卡約 70 s（verify run 約 35 s，vacuity run 約 35 s）；bounded CBMC 不到 1 s。
+成本（CBMC 5.95.1，本機）：`inductive` 關卡約 70 s（verify run 約 35 s，vacuity run 約 35 s）；bounded CBMC 約 4 s（兩次 run 合計的 CPU 時間）。
 `verification.timeout_s: 600` 是每次工具呼叫的上限；逾時是 `TIMEOUT`，從來不是部分通過。
