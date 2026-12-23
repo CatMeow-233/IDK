@@ -68,7 +68,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | 受保護檔 | 規格、`sources.headers`、`verification.harness`、`tests.driver`、`inductive.harness`，以及 V2 的 ACSL 標頭、Lean spec/vectors。生成與修復永遠不會寫入這些檔案 |
 | 可編輯檔 | `sources.editable`，規格有相應區段時另有 `lean.proofs` 與 `inductive.contracts`：修復唯一能寫入的檔案（`generate` 只寫 `sources.editable`）。它們不計入批准的雜湊 |
 | 批准 | `leanc spec approve` 把規格的語意雜湊與每個受保護檔的 SHA-256 綁進一筆紀錄，並用 `LEANC_HOME`（預設 `$XDG_CONFIG_HOME/leanc`，未設定 `XDG_CONFIG_HOME` 時為 `~/.config/leanc`）中的金鑰簽章。任何變更都會導致 `SPEC_UNAPPROVED`，直到重新批准為止，而且 `version` 必須遞增。回滾帳本會拒絕已被取代的批准 |
-| 規格草案 | `leanc spec draft` 寫入 `drafts/<id>/`，並標記為 `provenance: ai-draft`：規格，以及模型給出的介面標頭、harness 與測試。規格 schema 拒絕草案時，會帶著錯誤與被拒絕的 YAML 再問模型一次。在人工審查並批准之前，草案永遠不受信任 |
+| 規格草案 | `leanc spec draft` 寫入 `drafts/<id>/`，並標記為 `provenance: ai-draft`：規格，以及模型給出的介面標頭、harness 與測試。草案的 YAML 無法讀取或被規格 schema 拒絕時，會帶著錯誤與被拒絕的 YAML 再問模型一次。在人工審查並批准之前，草案永遠不受信任 |
 | 關卡（gate） | 一個驗證階段：`compile`、`integrity`（強制；在編譯關卡通過後執行）、`static_analysis`、`sanitizer`、`cbmc`、opt-in 的 `inductive`，V2 另有 `wp`、`lean`。必須每個必要關卡都執行且通過，才算成功 |
 | 執行（run） | 每次 `generate` / `verify` / `repair` / `run` 都會建立 `.leanc/runs/<run_id>/`。`spec draft` 會建立 `.leanc/runs/draft-<UTC 時間戳>-<hex>/`，用來存放它的 `leanc.log` 以及真實 provider 的 `llm/` transcript；除非指令中止（見 exit 2），其中不會寫入 `run.json`，所以 `report latest` 會略過它。`spec strength` 同樣只建立 `.leanc/runs/strength-<UTC 時間戳>-<hex>/`，內含 `leanc.log` 和 `strength.json` |
 

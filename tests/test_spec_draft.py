@@ -19,10 +19,26 @@ UNKNOWN_KEY_YAML = GOOD_YAML + "max_loop: 3\n"
 BROKEN_YAML = "title: [\n"
 HEADER = "include/clamp.h"
 HEADER_TEXT = "int clamp(int x);\n"
+OPEN_QUESTION = "Is INT_MIN a valid input?"
 OFFLINE = ProviderError("LLM request failed after 4 attempt(s): connection error")
 SPEC = "drafts/my-clamp/spec.yaml"
 NOTES = "drafts/my-clamp/NOTES.md"
-UNSAFE_HEADER_PATHS = ("../escape.h", "/tmp/escape.h", "include/clamp.c", "NOTES.md", ".h", "include/../clamp.h", "a b.h", "x\n.h")
+UNSAFE_HEADER_PATHS = (
+    "../escape.h",
+    "/tmp/escape.h",
+    "include/clamp.c",
+    "include/clamp.hpp",
+    "NOTES.md",
+    ".h",
+    "include/../clamp.h",
+    "a b.h",
+    "x\n.h",
+    "spec.yaml/x.h",
+    f"{HEADER}/x.h",
+    f"{'x' * 300}.h",
+    f"{'x' * 300}/x.h",
+    f"{'x/' * 3000}x.h",
+)
 
 
 class ScriptedDrafter:
@@ -50,7 +66,7 @@ def test_a_valid_draft_is_asked_for_once(tmp_path):
 
 
 def test_a_refused_draft_is_sent_back_once_with_the_schema_error(tmp_path):
-    first = SpecDraft(UNKNOWN_KEY_YAML, harness_c="int main(void) { return 1; }\n", headers={HEADER: HEADER_TEXT})
+    first = SpecDraft(UNKNOWN_KEY_YAML, harness_c="int main(void) { return 1; }\n", headers={HEADER: HEADER_TEXT}, notes=OPEN_QUESTION)
     written, provider = _draft(tmp_path, first, SpecDraft(GOOD_YAML, tests_c="int main(void) { return 2; }\n"))
     assert written["validation"] == "ok" and len(provider.requests) == 2
     retry = provider.requests[1]
@@ -59,7 +75,8 @@ def test_a_refused_draft_is_sent_back_once_with_the_schema_error(tmp_path):
     assert (tmp_path / written["harness"]).read_text(encoding="utf-8").endswith("return 1; }\n")
     assert (tmp_path / written["tests"]).read_text(encoding="utf-8").endswith("return 2; }\n")
     assert (tmp_path / written[HEADER]).read_text(encoding="utf-8") == DRAFT_INTERFACE_HEADER + HEADER_TEXT
-    assert "the first was refused" in (tmp_path / NOTES).read_text(encoding="utf-8")
+    notes = (tmp_path / NOTES).read_text(encoding="utf-8")
+    assert "the first was refused" in notes and OPEN_QUESTION in notes and "Review the interface headers" in notes
 
 
 def test_a_second_refused_draft_is_written_with_its_schema_error(tmp_path):

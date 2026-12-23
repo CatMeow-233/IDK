@@ -45,7 +45,7 @@ DRAFT_YAML_WIDTH = 100
 SAFE_SPEC_ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,63}$"
 
 _SAFE_ID = re.compile(SAFE_SPEC_ID_PATTERN)
-_HEADER_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\.h")
+_HEADER_PATH = re.compile(r"(?:\w[\w-]{0,63}/){0,8}\w[\w.-]{0,63}\.h", re.ASCII)
 
 
 class GenerationRejected(LeanCError):
@@ -272,9 +272,10 @@ def _review_notes(spec_id: str, provider, validation: str, provider_notes: str |
         "Before approving:\n\n"
         "1. Move/rename the draft files to their final locations and fix the paths in the spec.\n"
         "2. Review every pre/postcondition against the original requirement.\n"
-        "3. Review the harness: are the LEANC_ASSUME constraints too strong? Are there LEANC_REACH probes?\n"
-        "4. Review the trusted tests and their expected results.\n"
-        "5. Run `leanc spec approve <spec.yaml> --by <your name>`.\n\n"
+        "3. Review the interface headers: once approved, they are trusted files.\n"
+        "4. Review the harness: are the LEANC_ASSUME constraints too strong? Are there LEANC_REACH probes?\n"
+        "5. Review the trusted tests and their expected results.\n"
+        "6. Run `leanc spec approve <spec.yaml> --by <your name>`.\n\n"
         f"Provider notes:\n\n{redact(provider_notes or '(none)')}\n"
     )
 
