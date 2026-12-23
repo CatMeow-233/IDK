@@ -17,7 +17,7 @@ from cbmc_words_support import (
     run_tool,
     symbols,
 )
-from record_layout_support import layout_error, without_the_layout_step
+from record_layout_support import layout_error, without_comparing_layouts_and_constants
 
 from leanc.backends.cbmc import gate, program_inputs, run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
@@ -477,11 +477,11 @@ def test_a_dropped_field_is_an_error_before_any_verify_run(tmp_path, fields, fil
     [{"editable_field": DROPPED_FIELD}, {"header_field": HEADER_DROPPED_FIELD}, {"header_field": HEAD_ON_A_PRAGMA_LINE}],
     ids=["editable", "protected_header", "protected_header_pragma_line"],
 )
-def test_the_overflow_behind_a_dropped_field_passes_when_the_word_rule_and_the_layout_step_are_off(
+def test_the_overflow_behind_a_dropped_field_passes_when_the_word_rule_and_both_comparisons_are_off(
     tmp_path, monkeypatch, fields
 ):
     _rule_off(monkeypatch)
-    without_the_layout_step(monkeypatch)
+    without_comparing_layouts_and_constants(monkeypatch)
     result = run_cbmc(_frame_project(tmp_path, **fields))
     assert result.outcome is Outcome.PASS, result.summary
 

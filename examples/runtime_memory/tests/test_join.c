@@ -74,10 +74,18 @@ static int test_null_args(void)
 static int test_too_long(void)
 {
     static char big[JOIN_MAX_FIELD + 1];
+    static char want[JOIN_MAX_FIELD + 3];
     memset(big, 'x', sizeof big);
     int f = 0;
     f |= expect_err(big, sizeof big, "b", 1, ',', JOIN_ERR_TOO_LONG, "first field too long");
     f |= expect_err("a", 1, big, sizeof big, ',', JOIN_ERR_TOO_LONG, "second field too long");
+    big[JOIN_MAX_FIELD] = '\0';                       /* the longest allowed field */
+    memset(want, 'x', sizeof want);
+    memcpy(want + JOIN_MAX_FIELD, ",b", 3);
+    f |= expect_ok(big, "b", ',', want);
+    memcpy(want, "a,", 2);
+    memcpy(want + JOIN_MAX_FIELD, "xx", 3);
+    f |= expect_ok("a", big, ',', want);
     return f;
 }
 

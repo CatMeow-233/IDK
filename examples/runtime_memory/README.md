@@ -21,7 +21,7 @@ NUL 字元、參數為 NULL 或欄位過長，必須回傳錯誤、輸出清空�
 | `spec.yaml` | 規格（POST5/POST6：錯誤時清空輸出且不得洩漏） | 批准後鎖定 |
 | `include/join.h` | 介面（`struct joined`、回傳碼） | 受保護 |
 | `harness/join_harness.c` | CBMC harness：欄位長度 0..3（符號內容）或 > 4096（不讀取）、任意分隔字元、NULL 輸入 | 受保護 |
-| `tests/test_join.c` | 可信任測試；成功結果一律由測試釋放，故任何洩漏都來自 `join_with_sep` | 受保護 |
+| `tests/test_join.c` | 可信任測試；成功結果一律由測試釋放，故任何洩漏都來自 `join_with_sep`；欄位長度剛好是 `JOIN_MAX_FIELD` 時必須成功（harness 不涵蓋長度 4..4096） | 受保護 |
 | `src/join.c` | 實作（錯誤路徑洩漏） | 可編輯 |
 | `mock/generate/` | Mock 生成（與 `src/` 相同） | — |
 | `mock/repair/round-1.json` | Mock 修復：在 `fail:` 中先 `free(res->data)` | — |

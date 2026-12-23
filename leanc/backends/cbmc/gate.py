@@ -4,6 +4,7 @@ from pathlib import Path
 
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.compile_flags import platform_architecture
+from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.coverage import coverage_by_file
 from leanc.backends.cbmc.enum_conversions import NO_ENUM_AGREEMENT
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
@@ -48,6 +49,7 @@ NOTHING_CHECKED = "CBMC generated no property to check for this harness and code
 RECORD_LAYOUT_PROBLEM = "record_layout_problem"
 NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
 ENUM_AGREEMENT = HeldProblemKind(detail_key="enum_operand_problem", consequence=NO_ENUM_AGREEMENT)
+CONSTANT_AGREEMENT = HeldProblemKind(detail_key="constant_problem", consequence=NO_CONSTANT_AGREEMENT)
 LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence=NO_PASS_WITHOUT_LAYOUT_AGREEMENT)
 
 
@@ -216,6 +218,11 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if inconclusive:
         inconclusive += unapplied_flags_reasons(gate.details)
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive))
+    constants = check_constants(ctx, gate.limits, inputs, gate.invocations)
+    if isinstance(constants, ToolProblem):
+        gate.hold_problem(CONSTANT_AGREEMENT, constants)
+    else:
+        gate.details["constants"] = constants
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
     if verification.coverage:

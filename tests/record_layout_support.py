@@ -9,9 +9,11 @@ from pathlib import Path
 from leanc.backends.cbmc import gate as gate_module
 from leanc.backends.cbmc import program_inputs as program_inputs_module
 from leanc.backends.cbmc import record_layouts as record_layouts_module
+from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
 from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID
 from leanc.backends.cbmc.front_end_words import FrontEndWords
 from leanc.backends.cbmc.gate import (
+    CONSTANT_AGREEMENT,
     ENUM_AGREEMENT,
     LAYOUT_AGREEMENT,
     NO_PASS_WITHOUT_LAYOUT_AGREEMENT,
@@ -81,6 +83,10 @@ UNION_TAIL = "struct w_frame { unsigned short kind; union { char name[14]; unsig
 DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editable source {SOURCE_FILE}"
 NO_COMPARISON = "no layout comparison is possible"
 NO_VERDICT = "no verdict is possible"
+RULES_HELD_BESIDE_A_LAYOUT = {ENUM_AGREEMENT: ENUM_RULE_ID, CONSTANT_AGREEMENT: CONSTANT_RULE_ID}
+SECOND_ELEMENT = "static unsigned char w_bytes[16]; static unsigned char *w_second = (unsigned char *)(({record} *)w_bytes + 1);\n"
+ELEMENT_DISTANCE = "(size_t)(w_second - w_bytes)"
+STEP_OF_AN_OBJECT = "(size_t)((char *)(&{name} + 1) - (char *)&{name})"
 EXECUTABLE = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 INDEX_PRINTER = '\n#include <stdio.h>\nint main(void) {{ printf("%zu", (size_t)({index})); return 0; }}\n'
 EVERY_OBJECT = "*"
@@ -99,6 +105,14 @@ COMPILER_WRITING_NO_DEBUG_OBJECT = '#!/bin/sh\nfor a in "$@"; do [ "$a" = "{mark
 def declarations_forging_a_list_entry(tag: str) -> str:
     middle = len(tag) // 2
     return LIST_ENTRY_FORGED_BY_AN_ATTRIBUTE_STRING.format(tag=f'{tag[:middle]}" "{tag[middle:]}')
+
+
+def second_element_of(record: str) -> str:
+    return SECOND_ELEMENT.format(record=record)
+
+
+def step_of(name: str) -> str:
+    return STEP_OF_AN_OBJECT.format(name=name)
 
 
 def tally_source(declarations: str, index: str = SAFE_INDEX) -> str:
@@ -290,6 +304,15 @@ def without_the_word_rule(monkeypatch) -> None:
     monkeypatch.setattr(gate_module, "check_front_end_words", lambda *_: FrontEndWords(()))
 
 
+def without_the_constant_check(monkeypatch) -> None:
+    monkeypatch.setattr(gate_module, "check_constants", lambda *_: {})
+
+
+def without_comparing_layouts_and_constants(monkeypatch) -> None:
+    without_the_layout_step(monkeypatch)
+    without_the_constant_check(monkeypatch)
+
+
 def without_the_record_census(monkeypatch) -> None:
     monkeypatch.setattr(record_layouts_module, "census_differences", lambda *_: [])
 
@@ -304,7 +327,7 @@ def without_the_refusal_of_tags_clang_declares_itself(monkeypatch) -> None:
 
 
 def verdict_names_every_held_problem(res: StageResult) -> None:
-    keys = [kind.detail_key for kind in (LAYOUT_AGREEMENT, ENUM_AGREEMENT, UNAPPLIED_FLAGS)]
+    keys = [kind.detail_key for kind in (LAYOUT_AGREEMENT, ENUM_AGREEMENT, UNAPPLIED_FLAGS, CONSTANT_AGREEMENT)]
     assert res.summary == "; ".join(res.details[key] for key in keys if key in res.details)
 
 
@@ -319,8 +342,8 @@ def layout_error(res: StageResult, fragment: str) -> None:
     assert res.outcome is Outcome.ERROR, res.summary
     assert DISAGREEMENT in res.summary and NO_VERDICT in res.summary
     assert any(fragment in diagnostic.message for diagnostic in res.diagnostics), [d.message for d in res.diagnostics]
-    enum_rule = {ENUM_RULE_ID} if ENUM_AGREEMENT.detail_key in res.details else set()
-    assert {diagnostic.rule_id for diagnostic in res.diagnostics} == {RECORD_LAYOUT_RULE_ID} | enum_rule
+    others = {rule for kind, rule in RULES_HELD_BESIDE_A_LAYOUT.items() if kind.detail_key in res.details}
+    assert {diagnostic.rule_id for diagnostic in res.diagnostics} == {RECORD_LAYOUT_RULE_ID} | others
     verdict_names_every_held_problem(res)
     held_layout_problem(res, DISAGREEMENT)
 

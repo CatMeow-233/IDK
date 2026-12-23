@@ -14,6 +14,7 @@ from leanc.backends.cbmc.harness_view import PREPROCESS_ONLY
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.include_trace import without_directive_trace
 from leanc.rules.outside_macros import MacroRead, UnitFiles, project_macro_read
 from leanc.rules.project_tokens import (
     Token, TokenDifference, first_difference, names_external_inline, names_sanitizer_exemption, project_tokens,
@@ -27,9 +28,11 @@ __all__ = [
     "PROJECT_TEXT_RULE_ID",
     "Agreement",
     "ClangRun",
+    "ClangView",
     "ComparedUnit",
     "TextProblem",
     "clang_text",
+    "preprocessed_input_argv",
     "project_text_agreement",
     "snapshot_file",
     "uncompared_text",
@@ -96,6 +99,25 @@ class ComparedUnit:
     checked_text: str
     include_list: Path
     ir_input: Path
+
+
+@dataclass(frozen=True)
+class ClangView:
+    unit: ComparedUnit
+    text: str | ToolProblem
+
+    @property
+    def own_text(self) -> str:
+        if isinstance(self.text, ToolProblem):
+            raise ValueError(f"clang printed no text of {self.unit.source}: {self.text.summary}")
+        return without_directive_trace(self.text)
+
+    def text_with_the_meaning_of_the_build(self, agreement: Agreement | TextProblem) -> str:
+        if agreement is Agreement.SAME_IR:
+            return _compilable_by_clang(self.unit.checked_text)
+        if agreement is not Agreement.SAME_TOKENS:
+            raise ValueError(f"clang and CBMC do not read the same program text for {self.unit.source}")
+        return self.own_text
 
 
 @dataclass(frozen=True)
@@ -171,18 +193,27 @@ def _unoptimised_ir(limits: Limits, run: ClangRun, label: str, argv: list[str]) 
     return _IR_FILE_NAME_RE.sub("", proc.stdout)
 
 
-def _compiles_to_the_same_ir(limits: Limits, unit: ComparedUnit, run: ClangRun) -> bool:
-    *view, preprocess_only, source = unit.view_argv
+def _view_options(unit: ComparedUnit) -> list[str]:
+    *options, preprocess_only, _ = unit.view_argv
     if preprocess_only != PREPROCESS_ONLY:
         raise ValueError(f"not a preprocessing command line: {unit.view_argv}")
+    return options
+
+
+def preprocessed_input_argv(unit: ComparedUnit, flags: tuple[str, ...], path: str) -> list[str]:
+    return [*_view_options(unit), *flags, *PREPROCESSED_INPUT, path]
+
+
+def _compiles_to_the_same_ir(limits: Limits, unit: ComparedUnit, run: ClangRun) -> bool:
     if INCOMPLETE_TYPE in unit.checked_text:
         return False
-    compiled = _unoptimised_ir(limits, run, f"clang IR of {source}", [*view, *UNOPTIMISED_IR_FLAGS, source])
+    source = unit.view_argv[-1]
+    compiled = _unoptimised_ir(limits, run, f"clang IR of {source}", [*_view_options(unit), *UNOPTIMISED_IR_FLAGS, source])
     if compiled is None:
         return False
     unit.ir_input.parent.mkdir(parents=True, exist_ok=True)
     unit.ir_input.write_text(_compilable_by_clang(unit.checked_text), encoding="utf-8")
-    argv = [*view, *UNOPTIMISED_IR_FLAGS, *PREPROCESSED_INPUT, str(unit.ir_input)]
+    argv = preprocessed_input_argv(unit, UNOPTIMISED_IR_FLAGS, str(unit.ir_input))
     return _unoptimised_ir(limits, run, f"clang IR of the CBMC text of {source}", argv) == compiled
 
 

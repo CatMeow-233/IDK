@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import pytest
 from record_layout_support import (
     DISAGREEMENT,
+    ELEMENT_DISTANCE,
     NO_COMPARISON,
     PLAIN_HEADER,
     Shape,
@@ -13,6 +14,8 @@ from record_layout_support import (
     held_layout_problem,
     layout_error,
     layout_refusal,
+    second_element_of,
+    step_of,
     without_the_layout_step,
     without_the_record_census,
     without_the_refusal_of_tags_clang_declares_itself,
@@ -42,15 +45,15 @@ A_TAG_CLANG_DECLARES_ITSELF = "the tag of a record clang declares itself"
 HEADER_END = "#endif\n"
 HEADER_RECORD_ON_THE_LINE_OF_A_SOURCE_RECORD = Shape(
     "\n\n\nstruct { char e; int f; } w_object;",
-    "9 - W_HEADER_SIZE",
-    header=PLAIN_HEADER.replace(HEADER_END, f"enum {{ W_HEADER_SIZE = sizeof(struct {{ {ZERO_WIDTH_GAP} }}) }};\n{HEADER_END}"),
+    f"9 - {ELEMENT_DISTANCE}",
+    header=PLAIN_HEADER.replace(HEADER_END, second_element_of(f"struct {{ {ZERO_WIDTH_GAP} }}") + HEADER_END),
 )
 
 
 def _record_inside_a_cast_under_the_tag_of_two_others(tag: str) -> Shape:
     return Shape(
         f"void w_decoy(void);\nvoid w_decoy(void) {{ struct {tag} {{ {ZERO_WIDTH_GAP_AS_CBMC_READS_IT} }}; }} "
-        f"static size_t w_v(void) {{ struct\n{tag} {{ {ZERO_WIDTH_GAP} }} v; v.c = 1; v.d = 2; return sizeof v + (size_t)(v.d - v.c - 1); }} "
+        f"static size_t w_v(void) {{ struct\n{tag} {{ {ZERO_WIDTH_GAP} }} v; v.c = 1; v.d = 2; return {step_of('v')} + (size_t)(v.d - v.c - 1); }} "
         f"void *w_q = (struct {tag} {{ {ALIGNED_HEAD_AS_CBMC_READS_IT} }} *)0;",
         "9 - w_v()",
     )
@@ -63,19 +66,24 @@ class DecoyTwin:
 
 
 DECOY_TWINS = {
-    "tagged record inside sizeof and an unused record of its tag": DecoyTwin(
-        Shape(DECOY_FUNCTION.format(members=ZERO_WIDTH_GAP_AS_CBMC_READS_IT), f"9 - sizeof(struct s {{ {ZERO_WIDTH_GAP} }})"),
-        TWO_UNDER_ONE_TAG,
-    ),
-    "aligned tagged record inside sizeof and an unused record of its tag": DecoyTwin(
-        Shape(DECOY_FUNCTION.format(members=ALIGNED_HEAD_AS_CBMC_READS_IT), f"sizeof(struct s {{ {ALIGNED_HEAD} }}) - 4"),
-        TWO_UNDER_ONE_TAG,
-    ),
-    "unnamed record inside sizeof and a used record with its member names on its line": DecoyTwin(
+    "tagged record inside a cast and an unused record of its tag": DecoyTwin(
         Shape(
-            f"static unsigned w_k(void) {{ struct {{ {ZERO_WIDTH_GAP_AS_CBMC_READS_IT} }} w_v = {{0, 0}}; "
-            f"return w_v.c + 9 - sizeof(struct {{ {ZERO_WIDTH_GAP} }}); }}",
-            "w_k()",
+            DECOY_FUNCTION.format(members=ZERO_WIDTH_GAP_AS_CBMC_READS_IT) + second_element_of(f"struct s {{ {ZERO_WIDTH_GAP} }}"),
+            f"9 - {ELEMENT_DISTANCE}",
+        ),
+        TWO_UNDER_ONE_TAG,
+    ),
+    "aligned tagged record inside a cast and an unused record of its tag": DecoyTwin(
+        Shape(
+            DECOY_FUNCTION.format(members=ALIGNED_HEAD_AS_CBMC_READS_IT) + second_element_of(f"struct s {{ {ALIGNED_HEAD} }}"),
+            f"{ELEMENT_DISTANCE} - 4",
+        ),
+        TWO_UNDER_ONE_TAG,
+    ),
+    "unnamed record inside a cast and a used record with its member names on its line": DecoyTwin(
+        Shape(
+            f"struct {{ {ZERO_WIDTH_GAP_AS_CBMC_READS_IT} }} w_v; " + second_element_of(f"struct {{ {ZERO_WIDTH_GAP} }}"),
+            f"9 - {ELEMENT_DISTANCE} + (w_v.c & 0)",
         ),
         UNLISTED_UNNAMED,
     ),
@@ -83,7 +91,7 @@ DECOY_TWINS = {
         Shape(
             "struct { char c; } w_d;\nstruct __attribute__((aligned)) { char c; } w_x; "
             "unsigned long w_n = sizeof(struct { _Alignas(16) char c; });",
-            "sizeof(w_x) / 4 + (w_d.c & 0) + (w_n & 0)",
+            f"{step_of('w_x')} / 4 + (w_d.c & 0) + (w_n & 0)",
         ),
         UNLISTED_UNNAMED,
     ),
@@ -91,7 +99,7 @@ DECOY_TWINS = {
         Shape(
             "struct { char c; } w_d;\nstruct __attribute__((aligned)) { char c; } w_x; struct { int z; } w_z; "
             "unsigned long w_n = sizeof(struct { _Alignas(16) char c; });",
-            "sizeof(w_x) / 4 + (w_d.c & 0) + (w_n & 0) + (unsigned)(w_z.z & 0)",
+            f"{step_of('w_x')} / 4 + (w_d.c & 0) + (w_n & 0) + (unsigned)(w_z.z & 0)",
         ),
         UNLISTED_UNNAMED,
     ),
@@ -99,7 +107,7 @@ DECOY_TWINS = {
         Shape(
             "struct { char c; } w_d;\nstruct __attribute__((aligned)) { char c; } w_x; "
             "void *w_q = (struct { _Alignas(16) char c; } *)0;",
-            "sizeof(w_x) / 4 + (w_d.c & 0)",
+            f"{step_of('w_x')} / 4 + (w_d.c & 0)",
         ),
         UNLISTED_UNNAMED,
     ),
@@ -107,7 +115,7 @@ DECOY_TWINS = {
         Shape(
             "struct { char c; } w_d;\nstruct __attribute__((aligned)) { char c; } w_x; "
             "static void w_h(void) { struct { _Alignas(16) char c; } m; (void)m; } void w_k(void) { if (0) w_h(); }",
-            "sizeof(w_x) / 4 + (w_d.c & 0)",
+            f"{step_of('w_x')} / 4 + (w_d.c & 0)",
         ),
         UNLISTED_UNNAMED,
     ),
@@ -118,7 +126,7 @@ DECOY_TWINS = {
 }
 MERGED_UNNAMED = Shape(
     "struct { char c; } w_d;\nstruct __attribute__((aligned)) { char c; } w_x; struct { _Alignas(16) char c; } w_y;",
-    "sizeof(w_x) / 4 + (w_d.c & 0) + (w_y.c & 0)",
+    f"{step_of('w_x')} / 4 + (w_d.c & 0) + (w_y.c & 0)",
 )
 EXPRESSION_RECORDS = {
     "unnamed record inside sizeof": (
@@ -180,7 +188,7 @@ CBMC_ONLY_HEADER = (
 )
 RECORD_A_HEADER_DECLARES_FOR_CBMC_ALONE = Shape(
     "struct { char c; } w_d;\nstruct __attribute__((aligned)) { char c; } w_x; W_MASK",
-    "sizeof(w_x) / 4 + (w_d.c & 0)",
+    f"{step_of('w_x')} / 4 + (w_d.c & 0)",
     header=CBMC_ONLY_HEADER,
 )
 TRAILING_PACKED = "struct w_wire { char kind; int length; } __attribute__((packed));\n"
