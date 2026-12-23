@@ -98,6 +98,7 @@ def capture_context(tmp_path: Path) -> BackendContext:
 
 
 def skip_harness_text_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(build_module, "clang_view_of_the_harness", lambda *arguments: None)
     monkeypatch.setattr(build_module, "harness_text_agreement", lambda *arguments: Agreement.SAME_TOKENS)
 
 

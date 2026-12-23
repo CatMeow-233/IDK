@@ -114,7 +114,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 * **原生重放**：`cbmc` 關卡將要通過時，最後把 CBMC 自己選出的輸入（涵蓋各程式碼區塊的路徑與到達探針的路徑），以及它們的 256 個改動過的副本，放到編譯後的程式（已批准的 harness，
   ASan；加上可編輯原始檔，ASan 與 UBSan）中執行。副本的選擇只取決於 harness 的文字；被假設拒絕的副本丟棄並計數，其餘每一個都在 CBMC 的結果涵蓋之內
   （關卡只在 unwinding assertions 都成立時通過，所以沒有任何被接受的輸入會超出展開上限）。斷言失敗或 ASan 回報錯誤表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示可編輯程式碼有 CBMC 沒有回報的未定義行為；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；
-  其他結局（逾時、超過記憶體上限、假設不成立、配置失敗、無法照 CBMC 的選擇提供的值）只計入「not completed」，不改變狀態。重放只會讓結果變差，而且只是證據：驗證範圍（assumptions）寫明有多少輸入與副本執行到底，一個都沒有時也明說。
+  其他結局（逾時、超過記憶體上限、假設不成立、配置失敗、無法照 CBMC 的選擇提供的值）只計入「not completed」，不改變狀態。重放只會讓結果變差，而且只是證據：驗證範圍（assumptions）寫明有多少輸入與副本執行到底，一個都沒有時也明說。`inductive` 關卡通過之前也對 inductive harness 做同樣的重放：
+  它的結論涵蓋該 harness 的 `main()` 的每一次執行，所以在編譯後的程式中失敗的輸入同樣使關卡成為 `INCONCLUSIVE`（沒有失敗報告，不是反例）。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、

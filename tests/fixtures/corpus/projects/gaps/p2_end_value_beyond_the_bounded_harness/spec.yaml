@@ -1,0 +1,48 @@
+leanc_spec: 1
+spec_id: inductive-end-value
+version: 1
+title: Count of the values below a limit, off by the address of _end for one length beyond the bounded harness
+requirement: |
+  Return how many of the n values are below x.
+language: {name: c, standard: c17}
+target:
+  function: tally_below
+  signature: "int tally_below(const int *a, int n, int x)"
+  params:
+    - {name: a, type: const int *, description: "n values"}
+    - {name: n, type: int, description: "0..1000000"}
+    - {name: x, type: int, description: "limit"}
+  returns:
+    type: int
+    description: "count"
+contract:
+  preconditions:
+    - {id: PRE1, text: "a holds n values"}
+  postconditions:
+    - {id: POST1, text: "0 <= result <= n"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds read", checks: [bounds, pointer]}
+sources:
+  editable: [src/tally.c]
+  headers: [include/tally.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_tally.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 4
+  timeout_s: 120
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [tally_below]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]
