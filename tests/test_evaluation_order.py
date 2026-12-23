@@ -31,7 +31,6 @@ static unsigned drop(struct sink *s) { free(s->data); return 0; }
 ORDER_DOES_NOT_MATTER = {
     "inputs of a harness": "unsigned f(void) { unsigned v[2] = {nondet_unsigned(), nondet_unsigned()}; return v[0]; }",
     "library functions of their arguments": "int f(const char *s) { return tolower(s[0]) - tolower(s[1]) + (fabs(1.0) > fabs(s[2])); }",
-    "two allocations": "int f(void *(*g)(void *, void *)) { return g(malloc(4), malloc(4)) != 0; }",
     "separate members of one local struct": "void f(char *d, char v) { struct sink s = {d, 0, 0, {0, 0}, 0}; s.data[s.len++] = v; }",
     "separate members behind one pointer": "unsigned f(struct sink *s) { return s->in.len++ + s->in.cap + s->total; }",
     "separate members behind one const pointer": "unsigned f(struct sink *const s) { return ((const struct sink *)s)->total + s->len++; }",
@@ -58,6 +57,7 @@ ORDER_MATTERS = {
     "a source beside a counter it may point to": "void f(struct sink *s, const char *d) { s->data[s->len++] = *d; }",
     "members of one union": "unsigned f(struct packet *p) { return p->body.whole + (p->body.byte[0] = 1); }",
     "members of an unnamed union": "unsigned f(struct packet *p) { return p->id + (p->weight = 1.0f, 1); }",
+    "members of a union that clang's tree does not show": "unsigned f(void *p) { (void)(union hidden { unsigned a; unsigned char b; } *)p; union hidden *q = p; return q->a + (q->b = 1); }",
     "structs inside one union": "unsigned f(void) { return frame.body.a.low + (frame.body.b.high = 1); }",
     "a union of a local variable": "unsigned f(void) { union word w = {1}; return w.whole + (w.byte[0] = 2); }",
     "one element of a vector": "unsigned f(four v, four w) { return v[1] + (v = w)[2]; }",
@@ -71,6 +71,7 @@ ORDER_MATTERS = {
     "initializers of a longer array": "unsigned f(unsigned a) { unsigned t[4] = {a, next(&a)}; return t[0]; }",
     "initializers without inner braces": "unsigned f(unsigned a) { struct sink s = {0, a, 1, next(&a)}; return s.len; }",
     "a generic selection": "unsigned f(unsigned a) { return a + _Generic(a, unsigned: next(&a), default: 0); }",
+    "two pointer variables of one name": "unsigned f(struct sink *s) { return s->len + ({ struct sink *t = s; struct sink *s = t; s->total = 1; }); }",
     "a sum in a statement expression": "unsigned f(unsigned a) { return a + ({ a = 2; a; }); }",
 }
 

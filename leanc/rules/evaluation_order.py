@@ -43,9 +43,8 @@ VARIABLE_ARGUMENT = "VAArgExpr"
 INLINE_ASSEMBLY = "AsmStmt"
 STATEMENT_EXPRESSION = "StmtExpr"
 QUALIFIER_CAST = "NoOp"
-UNION = "union"
-INSIDE_A_UNION = "union"
-POINTER_STAR = "*"
+STRUCT = "struct"
+ANY_MEMBER = "*"
 POINTER_TYPE_RE = re.compile(r"\*[^*()]*$|\(\*")
 EXPRESSION_KINDS = ("Expr", "Operator")
 CONDITIONALS = frozenset({"ConditionalOperator", "BinaryConditionalOperator"})
@@ -53,7 +52,7 @@ OPERATORS_WITH_A_FIXED_ORDER = frozenset({",", "&&", "||"})
 FLOATING_SUFFIXES = ("", "f", "l")
 FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
     {
-        "abs", "labs", "llabs", "malloc", "calloc", "__assert_fail", "__errno_location",
+        "abs", "labs", "llabs", "__assert_fail", "__errno_location",
         "htons", "htonl", "ntohs", "ntohl", "__bswap_16", "__bswap_32", "__bswap_64",
         "__builtin_expect", "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64",
         "__builtin_clz", "__builtin_clzl", "__builtin_clzll", "__builtin_ctz", "__builtin_ctzl", "__builtin_ctzll",
@@ -61,7 +60,7 @@ FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
         *chain(CTYPE_TABLE_FUNCTIONS, *CTYPE_TABLE_FUNCTIONS.values()),
         *(
             name + suffix
-            for name in ("fabs", "fmin", "fmax", "floor", "ceil", "trunc", "round", "sqrt", "pow")
+            for name in ("fabs", "fmin", "fmax", "floor", "ceil", "trunc", "round")
             for suffix in FLOATING_SUFFIXES
         ),
     }
@@ -137,10 +136,10 @@ def _is_pointer(expression: dict) -> bool:
 
 
 class _Function:
-    def __init__(self, unit: Unit, body: dict, union_members: frozenset[str]):
+    def __init__(self, unit: Unit, body: dict, struct_members: frozenset[str]):
         self.unit = unit
         self.body = body
-        self.union_members = union_members
+        self.struct_members = struct_members
         in_function = list(nodes(body))
         assembly = [node for node in in_function if node[KIND_KEY].endswith(INLINE_ASSEMBLY)]
         reachable = chain.from_iterable(inner(node) for node in chain(taken_addresses(body), assembly))
@@ -155,8 +154,8 @@ class _Function:
         return frozenset({ALL_MEMORY, *map(self._variable, named)})
 
     def seen_by_the_caller(self, locations: frozenset[_Location]) -> frozenset[_Location]:
-        outside = (location for location in locations if location.name not in self.automatic)
-        return frozenset(ALL_MEMORY if location.kind is _Object.POINTEE else location for location in outside)
+        reachable = (ALL_MEMORY if location.kind is _Object.POINTEE else location for location in locations)
+        return frozenset(location for location in reachable if location.name not in self.automatic)
 
     def _variable(self, declaration: dict) -> _Location:
         if declaration["id"] not in self.automatic:
@@ -180,9 +179,9 @@ class _Function:
     def _member(self, member: dict) -> _Location | None:
         base = inner(member)[0]
         holder = self._pointee(base) if member.get("isArrow") else self._location(base)
-        if holder is None or INSIDE_A_UNION in holder.path:
+        if holder is None or ANY_MEMBER in holder.path:
             return holder
-        part = INSIDE_A_UNION if member["referencedMemberDecl"] in self.union_members else member[NAME_KEY]
+        part = member[NAME_KEY] if member["referencedMemberDecl"] in self.struct_members else ANY_MEMBER
         return holder._replace(path=(*holder.path, part))
 
     def _pointee(self, pointer: dict) -> _Location | None:
@@ -194,21 +193,21 @@ class _Function:
         source = unwrapped(inner(value)[0]) if value.get("castKind") == LOAD else value
         if not _is_variable(source):
             return ALL_MEMORY
-        return _Location(_Object.POINTEE, POINTER_STAR + self._variable(source["referencedDecl"]).name)
+        return _Location(_Object.POINTEE, source["referencedDecl"]["id"])
 
 
-def _union_members(unit: Unit) -> frozenset[str]:
-    unions = [node for node in unit.nodes() if node[KIND_KEY] == RECORD_DECL and node.get("tagUsed") == UNION]
-    return frozenset(member["id"] for union in unions for member in inner(union))
+def _struct_members(unit: Unit) -> frozenset[str]:
+    structs = [node for node in unit.nodes() if node[KIND_KEY] == RECORD_DECL and node.get("tagUsed") == STRUCT]
+    return frozenset(member["id"] for struct in structs for member in inner(struct))
 
 
 class _EvaluationOrder:
     def __init__(self, units: list[Unit]):
         self.functions: dict[FunctionKey, list[_Function]] = defaultdict(list)
         for unit in units:
-            union_members = _union_members(unit)
+            struct_members = _struct_members(unit)
             for name, body in unit.functions.items():
-                self.functions[unit.key(name)].append(_Function(unit, body, union_members))
+                self.functions[unit.key(name)].append(_Function(unit, body, struct_members))
         self.known: dict[FunctionKey, _Effects] = dict.fromkeys(self.functions, _Effects())
         self.found: dict[tuple[str, int], None] = {}
 

@@ -3,9 +3,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from leanc.backends.cbmc.enum_conversions import MAX_DUMP_BYTES, ClangRunner
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL, ToolProblem
 from leanc.backends.cbmc.harness_view import harness_view_argv
+from leanc.backends.cbmc.operand_conversions import MAX_DUMP_BYTES, ClangRunner
 from leanc.backends.clang import preprocess_argv
 from leanc.backends.native_definitions import SAVE_TEMPS_PREFIXES
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS, MissingTree, unit_declarations

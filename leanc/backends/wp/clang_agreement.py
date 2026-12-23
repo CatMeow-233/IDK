@@ -146,7 +146,7 @@ class _Unit:
         return self.text_problem(difference.origin, f"is not annotated as Frama-C reads it ({spelled})", CONTRACT_CONSEQUENCE)
 
     def code_tokens(self, code: str) -> list[Token]:
-        return project_tokens(code, self.project_file, directive_lines=False)
+        return project_tokens(code, self.project_file)
 
     def text_problem(self, origin: Origin, finding: str, consequence: str = TEXT_CONSEQUENCE) -> ToolProblem:
         location = Location(file=origin.file, line=origin.line or None)

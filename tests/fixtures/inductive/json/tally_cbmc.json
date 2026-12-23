@@ -35,7 +35,7 @@
   "output_truncated": false,
   "signal": null,
   "stderr": "",
-  "stdout": "{\"kind\": \"TranslationUnitDecl\", \"inner\": []}",
+  "stdout": "{\"kind\": \"TranslationUnitDecl\"}",
   "timed_out": false,
   "tool": "clang"
  },
@@ -45,7 +45,7 @@
   "output_truncated": false,
   "signal": null,
   "stderr": "",
-  "stdout": "{\"kind\": \"TranslationUnitDecl\", \"inner\": []}",
+  "stdout": "{\"kind\": \"TranslationUnitDecl\"}",
   "timed_out": false,
   "tool": "clang"
  }

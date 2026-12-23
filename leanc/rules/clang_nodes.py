@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from itertools import chain
 
 from leanc.lang.clang_ast import (
+    FUNCTION_BODY_KIND,
     FUNCTION_DECL,
     INNER_KEY,
     KIND_KEY,
@@ -12,6 +13,8 @@ from leanc.lang.clang_ast import (
     STORAGE_CLASS_KEY,
     VAR_DECL,
 )
+from leanc.rules import clang_tree
+from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES
 
 __all__ = [
     "ARRAY_DECAY",
@@ -41,19 +44,14 @@ __all__ = [
 ]
 
 PARAMETER_DECL = "ParmVarDecl"
-FILLED_ARRAY_KEY = "array_filler"
-FUNCTION_BODY = "CompoundStmt"
 CALL = "CallExpr"
 SUBSCRIPT = "ArraySubscriptExpr"
 BINARY_OPERATOR = "BinaryOperator"
-COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 UNARY_OPERATOR = "UnaryOperator"
 STEPS = frozenset({"++", "--"})
-MEMBER = "MemberExpr"
 REFERENCE = "DeclRefExpr"
-PARENTHESES = "ParenExpr"
+GENERIC_SELECTION = "GenericSelectionExpr"
 UNEVALUATED = "UnaryExprOrTypeTraitExpr"
-CASTS = frozenset({"CStyleCastExpr", "ImplicitCastExpr"})
 LOAD = "LValueToRValue"
 ARRAY_DECAY = "ArrayToPointerDecay"
 ADDRESS_OF = "&"
@@ -63,24 +61,15 @@ AUTOMATIC_STORAGE = frozenset({None, "auto", "register"})
 FunctionKey = tuple[str | None, str]
 
 
-def _children(node: dict) -> Iterator[dict]:
-    for child in chain(node.get(INNER_KEY, []), node.get(FILLED_ARRAY_KEY, [])):
-        if KIND_KEY in child:
-            yield child
-        else:
-            yield from _children(child)
-
-
 def inner(node: dict) -> list[dict]:
-    return [] if node[KIND_KEY] == UNEVALUATED else list(_children(node))
+    if node[KIND_KEY] == UNEVALUATED:
+        return []
+    arms = [arm for arm in node[INNER_KEY] if KIND_KEY not in arm] if node[KIND_KEY] == GENERIC_SELECTION else []
+    return [part for holder in (node, *arms) for part in clang_tree.children(holder)]
 
 
 def nodes(root: dict) -> Iterator[dict]:
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        yield node
-        stack.extend(reversed(inner(node)))
+    return clang_tree.nodes(root, inner)
 
 
 def unwrapped(node: dict) -> dict:
@@ -143,7 +132,7 @@ class Unit:
         self.functions = {
             node[NAME_KEY]: node
             for node in declarations
-            if node[KIND_KEY] == FUNCTION_DECL and any(child[KIND_KEY] == FUNCTION_BODY for child in inner(node))
+            if node[KIND_KEY] == FUNCTION_DECL and any(child[KIND_KEY] == FUNCTION_BODY_KIND for child in inner(node))
         }
 
     def nodes(self) -> Iterator[dict]:

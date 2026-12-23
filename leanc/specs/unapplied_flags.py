@@ -49,12 +49,17 @@ CODE_GENERATION = (
     "-mtune=[A-Za-z0-9_.-]+",
     "-mcmodel=(small|medium|large|kernel)",
     "-mprefer-vector-width=(none|128|256|512)",
+    "-ftls-model=(global-dynamic|local-dynamic|initial-exec|local-exec)",
+    "-mstack-alignment=[0-9]+",
+    "-m(no-)?vzeroupper",
+    "-fno-merge-all-constants",
 )
 TOOL_OUTPUT = (
     "-pipe",
     "-v",
     "-fstack-usage",
-    "-f?integrated-as",
+    "-(f|no-|fno-)?integrated-as",
+    "-f(no-)?record-(gcc-switches|command-line)",
     "-Q[ny]",
     "--?save-temps(=(cwd|obj))?",
     "-f(no-)?(debug-types-section|standalone-debug|limit-debug-info|debug-macro)",
@@ -69,6 +74,7 @@ LINKING = (
     "-fuse-ld=(bfd|gold|lld|mold)",
     "-s",
     "-static",
+    "-shared",
     "-pie",
     "-no-pie",
     "-rdynamic",
@@ -119,6 +125,7 @@ _MACROS_ONLY_RE = _any_of(
     TOOL_OUTPUT,
     LINKING,
 )
+_TOOL_OUTPUT_RE = _any_of(TOOL_OUTPUT)
 _FRONT_END_OUTPUT_RE = _any_of(INSTRUCTION_SETS, FRONT_END_SEMANTICS, INCLUDE_SEARCH_AND_UNDEFINITION)
 
 
@@ -128,6 +135,10 @@ def flag_effect(flag: str) -> FlagEffect:
     if _FRONT_END_OUTPUT_RE.fullmatch(flag):
         return FlagEffect.FRONT_END_OUTPUT
     return FlagEffect.UNKNOWN
+
+
+def without_tool_output(flags: Iterable[str]) -> list[str]:
+    return [flag for flag in flags if _TOOL_OUTPUT_RE.fullmatch(flag) is None]
 
 
 def flags_with_effect(flags: Iterable[str], effect: FlagEffect) -> tuple[str, ...]:

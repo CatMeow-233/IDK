@@ -16,7 +16,7 @@ from record_layout_support import (
     layout_error,
     step_of,
     without_comparing_layouts_and_constants,
-    without_the_enum_conversions,
+    without_the_operand_conversions,
     without_the_layout_step,
     without_the_text_comparison,
     without_the_word_rule,
@@ -249,7 +249,7 @@ def test_a_layout_only_clang_compiles_stops_the_gate(tmp_path, needs_layout_tool
 def test_without_both_comparisons_cbmc_passes_the_out_of_bounds_write(tmp_path, needs_layout_tools, monkeypatch, name):
     shape, _ = DIVERGENT_TWINS[name]
     without_comparing_layouts_and_constants(monkeypatch)
-    without_the_enum_conversions(monkeypatch)
+    without_the_operand_conversions(monkeypatch)
     res = run_cbmc(shape.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
 

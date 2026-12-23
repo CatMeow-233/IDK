@@ -81,5 +81,5 @@ def annotation_tokens(annotations: list[Annotation], read: list[str], code: list
     tokens: list[Token] = []
     for (_, span, origin), text in zip(annotations, read):
         tokens.append(Token.spelled(f"<annotation after token {bisect_left(starts, span.stop)}>", origin))
-        tokens += [word._replace(origin=origin) for word in project_tokens(text, str, directive_lines=False)]
+        tokens += [word._replace(origin=origin) for word in project_tokens(text, str)]
     return tokens

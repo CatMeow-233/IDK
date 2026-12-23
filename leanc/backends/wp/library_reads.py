@@ -37,7 +37,7 @@ class LibraryRead(NamedTuple):
 
 def active_lines(preprocessed: str, project_file: ProjectFile) -> ActiveLines:
     lines: ActiveLines = {}
-    for token in project_tokens(preprocessed, project_file, directive_lines=False):
+    for token in project_tokens(preprocessed, project_file):
         if not token.origin.file.startswith(PSEUDO_FILE_PREFIX):
             lines.setdefault(token.origin, []).append(token.text)
     return {origin: words if words[:2] in MACRO_LINE_STARTS else [] for origin, words in lines.items()}

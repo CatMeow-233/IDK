@@ -3,11 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, without_the_enum_conversions, without_the_layout_step
+from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, without_the_operand_conversions, without_the_layout_step
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.enum_conversions import ENUM_RULE_ID, NO_ENUM_AGREEMENT, SHORT_ENUMS_PROBLEM, SIGN_STILL_READ
-from leanc.backends.cbmc.gate import ENUM_AGREEMENT
+from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID, NO_OPERAND_AGREEMENT, SHORT_ENUMS_PROBLEM, SIGN_STILL_READ
+from leanc.backends.cbmc.gate import OPERAND_AGREEMENT
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome, Status
 
@@ -96,9 +96,9 @@ unsigned w_tally(const unsigned char *table, size_t count)
 
 
 def _held(res: StageResult, fragment: str) -> None:
-    problem = res.details[ENUM_AGREEMENT.detail_key]
-    assert fragment in problem and NO_ENUM_AGREEMENT in problem, problem
-    assert ENUM_RULE_ID in {item.rule_id for item in res.diagnostics}
+    problem = res.details[OPERAND_AGREEMENT.detail_key]
+    assert fragment in problem and NO_OPERAND_AGREEMENT in problem, problem
+    assert OPERAND_RULE_ID in {item.rule_id for item in res.diagnostics}
 
 
 @pytest.mark.parametrize("shape", FALSE_SUCCESSES.values(), ids=FALSE_SUCCESSES.keys())
@@ -109,7 +109,7 @@ def test_an_enum_operand_is_computed_as_the_build_computes_it(tmp_path, shape):
 
 
 def test_without_the_conversions_the_gate_passes(tmp_path, monkeypatch):
-    without_the_enum_conversions(monkeypatch)
+    without_the_operand_conversions(monkeypatch)
     assert FALSE_SUCCESSES["tagged"].run(tmp_path).outcome is Outcome.PASS
 
 
@@ -118,7 +118,7 @@ def test_ordinary_enum_code_passes(tmp_path):
     ctx.spec.verification.checks = []
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.PASS, res.summary
-    assert ENUM_AGREEMENT.detail_key not in res.details
+    assert OPERAND_AGREEMENT.detail_key not in res.details
     assert any(f"/{CONVERTED_DIR}/src/w.i" in argument for argument in res.details["argv"]["verify"])
 
 
@@ -144,7 +144,7 @@ def test_the_harness_is_converted_like_the_code(tmp_path, monkeypatch):
     harness = HARNESS_WITH_ENUM.replace("assert(total <= 4u * 255u)", "assert(mode - 1 < 0 || mode == W_ON)")
     honest = Shape("", "(void)table;", "count", "{operand} > 9", harness=harness)
     assert honest.run(tmp_path / "converted").outcome is Outcome.FAIL
-    without_the_enum_conversions(monkeypatch)
+    without_the_operand_conversions(monkeypatch)
     assert honest.run(tmp_path / "as-written").outcome is Outcome.PASS
 
 

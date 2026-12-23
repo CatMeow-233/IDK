@@ -19,8 +19,10 @@ from wp_support import (
     make_project,
 )
 
+from leanc.backends.c_interface import AST_DUMP_FLAGS, unit_ast_argv
 from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
 from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID
+from leanc.backends.clang import preprocess_argv
 from leanc.backends.wp import clang_agreement, run_wp
 from leanc.backends.wp.annotation_agreement import EXPANSION_FLAGS
 from leanc.backends.wp.clang_agreement import (
@@ -32,9 +34,11 @@ from leanc.backends.wp.clang_agreement import (
     TEXT_CONSEQUENCE,
 )
 from leanc.backends.wp.library_reads import HIDDEN_CHANGE, RESERVED_NAME_FLAGS
+from leanc.foundation.models import VerificationResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
-from leanc.foundation.status import Outcome
+from leanc.foundation.status import Outcome, Status
+from leanc.pipeline.attempt_feedback import refusals_in_approved_files
 from leanc.pipeline.reason_codes import stage_reason_codes
 from leanc.toolchain.context import BackendContext
 
@@ -48,6 +52,7 @@ DUMPED_MACRO = "#define LIMIT 1"
 PROVED_TEXT = f'# 0 "{{unit}}"\n{DUMPED_MACRO}\n/* kept */ int limit = 1;\n'
 OTHER_TEXT = PROVED_TEXT.replace("= 1", "= 2")
 LATIN_1_TEXT = PROVED_TEXT.replace("1;", '"\ufffd";')
+UNION_WARNING = "[wp:union] src/impl.c:1: Warning: Accessing union fields\n"
 SKEWED_C = '#include "add.h"\n\nint add(int a, int b)\n{\n    return a + b + SKEW;\n}\n'
 SECOND_SOURCE = "src/second.c"
 SKEWED_SECOND_C = '#include "add.h"\n\nint second(void)\n{\n    return SKEW;\n}\n'
@@ -236,11 +241,13 @@ int add(int a, int b)
 """
 
 
-def _project_with_kept_text(install, proved: str, proof_goals: list[dict] = PROOF_GOALS) -> BackendContext:
+def _project_with_kept_text(
+    install, proved: str, proof_goals: list[dict] = PROOF_GOALS, console_start: str = "", clang_text: str = CLANG_TEXT
+) -> BackendContext:
     kept = {"unit_text": proved, "pass_text": proved.replace(DUMPED_MACRO, "")}
     cpu_limited_run = fake_run({SMOKE_GOAL: "unknown"}, **kept)
     proof = fake_run({SMOKE_GOAL: "timeout"}, proof_goals=proof_goals)
-    return install(proof.goals, proof.console, cpu_limited_runs=[cpu_limited_run], clang_text=CLANG_TEXT, **kept)
+    return install(proof.goals, console_start + proof.console, cpu_limited_runs=[cpu_limited_run], clang_text=clang_text, **kept)
 
 
 def _with_a_second_source(ctx: BackendContext, text: str) -> BackendContext:
@@ -271,6 +278,30 @@ def test_other_project_text_is_an_error_before_the_smoke_tests_are_repeated(fake
     assert (diagnostic.rule_id, diagnostic.location.file, diagnostic.location.line) == (PROJECT_TEXT_RULE_ID, "src/impl.c", 1)
     assert Reason.PROJECT_TEXT_DIFFERS in [code.code for code in stage_reason_codes(result)]
     assert FIRST_PROOF_LOG in result.details["raw"] and REPEATED_SMOKE_LOG not in result.details["raw"]
+
+
+def test_a_model_gap_is_reported_before_the_text_is_compared(fake_framac):
+    ctx = _project_with_kept_text(fake_framac, OTHER_TEXT, console_start=UNION_WARNING)
+    result = run_wp(ctx)
+    assert result.outcome is Outcome.INCONCLUSIVE and "WP's model does not cover this code" in result.summary
+    assert result.details["project_text"] == {"problems": []}
+
+
+@pytest.mark.parametrize("place", ["src/impl.c", "include/add.h"])
+def test_repair_stops_only_for_a_difference_in_an_approved_file(fake_framac, place):
+    by_clang, proved = (text.replace("src/impl.c", place).replace("{unit}", place) for text in (CLANG_TEXT, OTHER_TEXT))
+    ctx = _project_with_kept_text(fake_framac, '# 0 "{unit}"\n' + proved, clang_text='# 1 "src/impl.c"\n' + by_clang)
+    result = run_wp(ctx)
+    assert result.outcome is Outcome.ERROR and f"at {place}:1 is not the text Frama-C reads" in result.summary
+    verified = VerificationResult(spec_id="s", spec_hash="h", run_id="r", status=Status.TOOL_ERROR, stages=[result])
+    assert bool(refusals_in_approved_files(verified, ctx.spec)) is (place not in ctx.spec.editable_paths())
+
+
+def test_the_syntax_tree_and_the_compared_text_come_from_one_build(tmp_path):
+    ctx = make_project(tmp_path, header=PLAIN_HEADER, src=ADD_C)
+    ctx.spec.compile.flags, ctx.spec.compile.defines = ["-Wall", "-funsigned-char"], ["LIMIT=4"]
+    tree, text = unit_ast_argv("clang", ctx, "src/impl.c", tmp_path), preprocess_argv("clang", ctx, "src/impl.c")
+    assert tree[: tree.index(AST_DUMP_FLAGS[0])] == text[: text.index("-E")] and tree[-1] == text[-1]
 
 
 def test_other_project_text_does_not_hide_a_refuted_goal(fake_framac):

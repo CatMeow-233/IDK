@@ -61,9 +61,10 @@ NO_ENTRY_CHECK = "some functions of the editable sources have no inserted entry 
     [
         ("predicate.c", "src/ring_kr.c", "ring_ok() (src/ring.c:17)"),
         ("predicate.c", "src/ring_paren.c", "ring_ok() (src/ring.c:17)"),
+        ("predicate.c", "src/ring_decoy.c", "ring_ok() (src/ring.c:22)"),
         ("fix_first.c", "src/ring_fnret.c", "ring_fix() (src/ring.c:22)"),
     ],
-    ids=["k_and_r_predicate", "parenthesised_name_predicate", "function_pointer_result_setup"],
+    ids=["k_and_r_predicate", "parenthesised_name_predicate", "longer_name_decoy", "function_pointer_result_setup"],
 )
 def test_an_editable_function_the_entry_check_cannot_be_inserted_into_is_an_error(tmp_path, harness, source, where):
     result = ring_gate(tmp_path, harness, fixture=RING_PREDICATES, source=source)
