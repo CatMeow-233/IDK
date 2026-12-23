@@ -33,7 +33,7 @@ from leanc.lang.preprocessed_text import without_comments
 from leanc.rules.constant_sites import ConstantSite, SiteScanError, array_bound_check, constant_sites, rewritten
 from leanc.rules.include_trace import without_directive_trace
 from leanc.rules.outside_macros import MacroRead, UnitFiles
-from leanc.rules.preprocessor import Origin
+from leanc.rules.preprocessor import Origin, identifiers
 from leanc.rules.project_tokens import Token, first_difference, project_tokens
 
 __all__ = ["UnitTexts", "disagreement_with_clang"]
@@ -48,10 +48,12 @@ TEXT_CONSEQUENCE = (
     f"in an approved header, or a trigraph); {NO_VERDICT}"
 )
 MACRO_CONSEQUENCE = f"so a type or a contract of the C library can differ from the build's; {NO_VERDICT}"
+CONTRACT_CONSEQUENCE = f"so WP proved another contract than the compiled callers read; {NO_VERDICT}"
 CONSTANT_CONSEQUENCE = f"so WP proved the program with other constants than the compiled code has; {NO_VERDICT}"
 CONSTANTS_DIR = "constants"
 MACRO_LINE_STARTS = (["#", "define"], ["#", "undef"])
 _ANNOTATION_START_RE = re.compile(r"/\*@|//@")
+_ANNOTATION_RE = re.compile(r"/\*@.*?\*/|//@[^\n]*", re.DOTALL)
 _MACRO_LINE_RE = re.compile(r"^#(?:define|undef)[ \t].*", re.MULTILINE)
 
 
@@ -70,6 +72,7 @@ class _Unit:
         self.source = texts.source
         self.built_text = without_directive_trace(texts.by_clang)
         self.built_code = _MACRO_LINE_RE.sub("", self.built_text)
+        self.annotations = " ".join(_ANNOTATION_RE.findall(texts.by_frama_c))
         self.proved_text = without_comments(texts.by_frama_c)
         self.proved_code = _MACRO_LINE_RE.sub("", self.proved_text)
         self.project_file = snapshot_file(self.gate.ctx)
@@ -85,6 +88,7 @@ class _Unit:
             self.text_difference(clang_code)
             or self.library_branch(clang_text)
             or self.macro_the_library_reads()
+            or self.macro_an_annotation_reads()
             or self.constant_difference(clang_code)
         )
 
@@ -142,6 +146,26 @@ class _Unit:
             return outside and _ANNOTATION_START_RE.sub("\n", outside)
 
         return macro_read_outside(self.gate.ctx, UnitFiles(self.project_file, read), text)
+
+    def macro_an_annotation_reads(self) -> ToolProblem | None:
+        built, proved = self.macro_changes(self.built_text), self.macro_changes(self.proved_text)
+        read, found = set(), identifiers(self.annotations)
+        while found:
+            read |= found
+            found = {word for name in found for _, words in proved.get(name, ()) for word in words} - read
+        for name in sorted(read):
+            changed = built.get(name, []), proved.get(name, [])
+            if changed[0] != changed[1]:
+                finding = f"changes the macro {name}, which an annotation reads, in another way than the text Frama-C reads"
+                return self.text_problem((changed[0] or changed[1])[0][0], finding, CONTRACT_CONSEQUENCE)
+        return None
+
+    def macro_changes(self, text: str) -> dict[str, list[tuple[Origin, list[str]]]]:
+        changes: dict[str, list[tuple[Origin, list[str]]]] = {}
+        for origin, words in self.active_lines(text).items():
+            if words:
+                changes.setdefault(words[2], []).append((origin, words))
+        return changes
 
     def text_problem(self, origin: Origin, finding: str, consequence: str = TEXT_CONSEQUENCE) -> ToolProblem:
         location = Location(file=origin.file, line=origin.line)

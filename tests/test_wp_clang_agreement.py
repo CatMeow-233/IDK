@@ -23,6 +23,7 @@ from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID
 from leanc.backends.wp import clang_agreement, run_wp
 from leanc.backends.wp.clang_agreement import (
     CONSTANT_CONSEQUENCE,
+    CONTRACT_CONSEQUENCE,
     FRAMA_C_HEADERS_FLAGS,
     LIBRARY_BRANCH,
     MACRO_CONSEQUENCE,
@@ -54,6 +55,11 @@ MACROS_THE_LIBRARY_READS = {
     "a type of Frama-C's library": ("__UINT16_T", "#include <stddef.h>\n#define __UINT16_T unsigned char\n#include <stdint.h>"),
     "a type of the build's library": ("__uint16_t", "#define __uint16_t unsigned char\n#include <stdint.h>"),
     "a contract": ("valid_read_string", "#define valid_read_string(s) \\true\n#include <string.h>"),
+}
+LIMITS_BY_COMPILER = {
+    "a branch": ("LIMIT", "#ifdef __clang__\n#define LIMIT 8\n#else\n#define LIMIT 4\n#endif"),
+    "a change for one tool": ("LIMIT", "#define LIMIT 4\n#ifdef __clang__\n#undef LIMIT\n#define LIMIT 8\n#endif"),
+    "another macro": ("BASE", "#ifdef __GNUC__\n#define BASE 8\n#endif\n#ifndef BASE\n#define BASE 4\n#endif\n#define LIMIT (BASE - 1)"),
 }
 USUAL_HEADER = """\
 #pragma once
@@ -265,6 +271,24 @@ def test_a_project_macro_a_library_header_reads_is_an_error(tmp_path, macro, lin
 def test_a_project_macro_below_the_header_that_names_it_reads_alike(tmp_path):
     header = PLAIN_HEADER.replace("int add(", "#include <string.h>\n#define min(a, b) ((a) < (b) ? (a) : (b))\nint add(")
     assert _comparison(tmp_path, ADD_BODY.format("min(0, 1)"), header=header) is None
+
+
+def _header_with_a_limit(lines: str) -> str:
+    contract = "/*@ requires 0 <= a <= LIMIT && 0 <= b <= LIMIT; */"
+    return ADD_H.format(contract=contract).replace(contract, f"{lines}\n{contract}")
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("macro", "lines"), LIMITS_BY_COMPILER.values(), ids=LIMITS_BY_COMPILER)
+def test_a_contract_limit_that_depends_on_the_compiler_is_an_error(tmp_path, macro, lines):
+    summary = _comparison(tmp_path, ADD_BODY.format("0"), header=_header_with_a_limit(lines))
+    assert f"changes the macro {macro}, which an annotation reads" in summary and CONTRACT_CONSEQUENCE in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_macro_by_compiler_no_annotation_reads_does_not_matter(tmp_path):
+    lines = "#ifdef __GNUC__\n#define PURE __attribute__((pure))\n#else\n#define PURE\n#endif\n#define LIMIT \\\n  4"
+    assert _comparison(tmp_path, ADD_BODY.format("0"), header=_header_with_a_limit(lines)) is None
 
 
 def _comparison(tmp_path: Path, src: str, *, header: str = PLAIN_HEADER, standard: str = "c17") -> str | None:
