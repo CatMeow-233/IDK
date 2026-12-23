@@ -8,6 +8,7 @@ from leanc.cli import main
 from leanc.foundation.hashing import sha256_bytes
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Status
+from leanc.foundation.workspace import Workspace
 from leanc.specs.loader import load_spec, spec_hash
 from leanc.toolchain.context import snapshot_files
 
@@ -31,6 +32,14 @@ def replace_text(rel: str, old: str, new: str) -> Edit:
     return edit
 
 
+def move_behind_a_symlink(rel: str) -> Edit:
+    def edit(root: Path) -> None:
+        (root / rel).rename(root / "moved.c")
+        (root / rel).symlink_to(root / "moved.c")
+
+    return edit
+
+
 class ScriptedVerify:
     def __init__(self, steps: Iterable[tuple[Status, Edit]]):
         self.steps = list(steps)
@@ -39,7 +48,7 @@ class ScriptedVerify:
         status, edit_after_the_snapshot = self.steps.pop(0)
         root = Path(project_root)
         spec = load_spec(spec_path)
-        snapshot = {rel: (root / rel).read_bytes() for rel in snapshot_files(spec) if (root / rel).is_file()}
+        snapshot = {rel: (root / rel).read_bytes() for rel in snapshot_files(spec) if Workspace(root).exists(rel)}
         snapshot |= {rel: text.encode() for rel, text in (candidate or {}).items()}
         edit_after_the_snapshot(root)
         return VerificationResult(

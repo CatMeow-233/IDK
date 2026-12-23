@@ -200,8 +200,5 @@ def shared_mtime_seconds(spec: Spec, snapshot: Path) -> list[tuple[str, ...]]:
 
 
 def snapshot_hashes(ctx: BackendContext) -> dict[str, str]:
-    out = {}
-    for p in sorted(ctx.snapshot_dir.rglob("*")):
-        if p.is_file():
-            out[p.relative_to(ctx.snapshot_dir).as_posix()] = sha256_bytes(p.read_bytes())
-    return out
+    present = sorted(_present_snapshot_files(ctx.spec, ctx.snapshot_dir))
+    return {rel: sha256_bytes(path.read_bytes()) for rel, path in present}

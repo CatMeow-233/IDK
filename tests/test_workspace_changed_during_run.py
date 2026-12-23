@@ -8,6 +8,7 @@ from workspace_drift_support import (
     ScriptedVerify,
     append_bytes,
     approved_spec,
+    move_behind_a_symlink,
     no_edit,
     replace_text,
     run_json,
@@ -22,10 +23,14 @@ from leanc.pipeline import controller
 from leanc.pipeline.commands import workflow
 from leanc.pipeline.freshness import changed_files
 from leanc.reports.json_report import read_run_record
+from leanc.specs.loader import load_spec
+from leanc.toolchain.context import make_context, snapshot_hashes
 
 SOURCE = "src/safe_array.c"
 HEADER = "include/safe_array.h"
 SPEC = "spec.yaml"
+ABSENT = "src/not_written_yet.c"
+LIST_AN_ABSENT_FILE = replace_text(SPEC, f"editable: [{SOURCE}]", f"editable: [{SOURCE}, {ABSENT}]")
 OFF_BY_ONE = replace_text(SOURCE, "idx >= len", "idx > len")
 
 
@@ -129,6 +134,57 @@ def test_run_json_carries_the_field_only_when_a_file_changed(capsys, monkeypatch
     assert set(recorded) == set(RunRecord.model_fields) - {"changed_during_run"}
 
 
+def test_a_changed_spec_does_not_hide_a_changed_file(capsys, monkeypatch, project):
+    def edit_both(root: Path) -> None:
+        OFF_BY_ONE(root)
+        append_bytes(SPEC, b"\xff")(root)
+
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, edit_both))
+    _, data = run_json(capsys, "verify", approved_spec(project))
+    assert data["changed_during_run"] == [f"{(project / SPEC).resolve()} (spec unreadable)", SOURCE]
+
+
+def test_a_listed_file_that_appears_while_the_gates_run_withdraws_success(capsys, monkeypatch, project):
+    LIST_AN_ABSENT_FILE(project)
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, lambda root: (root / ABSENT).write_text("int added;\n")))
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    _assert_withdrawn(exit_status, data, [ABSENT])
+
+
+def test_report_is_stale_when_a_listed_file_appears_after_the_run(capsys, monkeypatch, project):
+    LIST_AN_ABSENT_FILE(project)
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, no_edit))
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    assert exit_status == 0 and _report(capsys, data["run_dir"], "json")[0] == 0
+    (project / ABSENT).write_text("int added;\n")
+    exit_status, shown = _report(capsys, data["run_dir"], "json")
+    assert exit_status == 20 and json.loads(shown)["stale_files"] == [ABSENT]
+
+
+def test_a_listed_symlink_that_no_gate_read_is_no_change(capsys, monkeypatch, project):
+    LIST_AN_ABSENT_FILE(project)
+    (project / ABSENT).symlink_to(project / SOURCE)
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, no_edit))
+    exit_status, data = run_json(capsys, "verify", approved_spec(project))
+    assert exit_status == 0 and "changed_during_run" not in data
+
+
+def test_report_md_is_true_when_only_the_spec_changed(capsys, monkeypatch, project):
+    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, replace_text(SPEC, "unwind: 9", "unwind: 12")))
+    _, data = run_json(capsys, "verify", approved_spec(project))
+    report = (Path(data["run_dir"]) / "report.md").read_text()
+    assert "snapshot reached `VERIFIED_BOUNDED`. The workspace files or the spec changed during the run" in report
+
+
+def test_side_files_of_a_tool_in_the_snapshot_are_not_verified_files(project, tmp_path):
+    ctx = make_context(load_spec(project / SPEC), project, tmp_path / "run")
+    before = snapshot_hashes(ctx)
+    (ctx.snapshot_dir / "safe_array.d").write_text("safe_array.o: src/safe_array.c\n")
+    (ctx.snapshot_dir / "src/safe_array.opt.yaml").write_text("--- !Passed\n")
+    assert snapshot_hashes(ctx) == before == {rel: sha256_file(project / rel) for rel in before}
+    assert {SOURCE, HEADER} < set(before)
+
+
 def _report(capsys, run_dir: str, output_format: str) -> tuple[int, str]:
     capsys.readouterr()
     exit_status = main(["report", run_dir, "--format", output_format])
@@ -162,15 +218,28 @@ def test_a_withdrawn_success_stays_withdrawn_when_the_edit_is_undone(capsys, mon
     assert report["current_status"] == "UNKNOWN" and report["summary"]["success"] is False
 
 
-def test_a_file_that_appears_unreadable_counts_as_changed(tmp_path):
+@pytest.fixture
+def verified_file(tmp_path) -> tuple[Workspace, VerificationResult]:
     (tmp_path / "a.c").write_bytes(b"int a;\n")
-    verified = VerificationResult(
-        run_id="r", status=Status.UNKNOWN, source_hashes={"a.c": sha256_file(tmp_path / "a.c")}
-    )
-    ws = Workspace(tmp_path)
-    assert changed_files(ws, verified, ["a.c", "absent.c"]) == []
-    (tmp_path / "absent.c").symlink_to("a.c")
-    assert changed_files(ws, verified, ["a.c", "absent.c"]) == ["absent.c"]
-    (tmp_path / "a.c").unlink()
-    (tmp_path / "a.c").mkdir()
+    hashes = {"a.c": sha256_file(tmp_path / "a.c")}
+    return Workspace(tmp_path), VerificationResult(run_id="r", status=Status.UNKNOWN, source_hashes=hashes)
+
+
+def test_a_file_that_is_no_regular_file_any_more_counts_as_changed(verified_file):
+    ws, verified = verified_file
+    assert changed_files(ws, verified, ["a.c", "absent.c", "dir/absent.c"]) == []
+    (ws.root / "absent.c").mkdir()
+    (ws.root / "dir").write_bytes(b"")
+    assert changed_files(ws, verified, ["a.c", "absent.c", "dir/absent.c"]) == ["absent.c", "dir/absent.c"]
+    move_behind_a_symlink("a.c")(ws.root)
     assert changed_files(ws, verified, ["a.c"]) == ["a.c"]
+
+
+def test_a_file_the_system_refuses_to_read_counts_as_changed(monkeypatch, verified_file):
+    ws, verified = verified_file
+
+    def refuse(_self, rel, *_limits):
+        raise PermissionError(13, "Permission denied", rel)
+
+    monkeypatch.setattr(Workspace, "read_bytes", refuse)
+    assert changed_files(ws, verified, ["a.c", "absent.c"]) == ["a.c"]

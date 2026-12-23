@@ -120,7 +120,7 @@ verification.json / verification.md
 避免 time-of-check/time-of-use 差異。修復回合在各自的 `repair/round-N/verify/` 快照中驗證候選碼，
 工作區在迴圈期間不被修改；只有達到成功狀態，或在沒有 `cbmc` / `wp` 關卡的規格中所有必要關卡都通過（狀態仍為 `UNKNOWN`）的候選碼才會寫回，而且只在每個可編輯檔仍是初次驗證讀到的位元組時寫回（否則不寫任何檔案），原檔備份在 `backup/before-writeback/`
 （`generate --force` / `run --regenerate` 覆寫前的原檔在 `backup/before-generate/`；上述兩種候選碼一律另存於
-`verified-candidate/`）。記錄成功之前，規格與快照中的每個檔案還會與工作區比較一次；不同時狀態改為 `UNKNOWN`
+`verified-candidate/`）。記錄成功之前，規格與它所列的每個檔案還會與工作區比較一次；不同時狀態改為 `UNKNOWN`
 （見 [status-semantics.md](status-semantics.md) 的「執行期間工作區被修改」）。
 
 ## 關卡規則
