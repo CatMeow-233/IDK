@@ -18,6 +18,7 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.constant_sites import (
     DISCOVERY_MARK,
+    OFFSET_WORD,
     ConstantSite,
     SiteScanError,
     checked_constant,
@@ -40,7 +41,6 @@ CLANG_FLAGS = (
     "-fsyntax-only",
     "-ferror-limit=0",
     "-fmessage-length=0",
-    "-fno-color-diagnostics",
     "-fno-caret-diagnostics",
 )
 CBMC_FRONT_END_ONLY = ("--show-loops", "--json-ui")
@@ -49,8 +49,6 @@ CONSEQUENCE = f"so CBMC checked the program with other constants than the compil
 _VALUE_RE = re.compile(
     rf"{DISCOVERY_MARK}:(?P<number>[0-9]+)[^\n]*\n[^\n]*expression evaluates to '(?P<value>[0-9]+) == "
 )
-_CLANG_ERROR_RE = re.compile(rf"^(?!.*{DISCOVERY_MARK}:).*\berror: .*$", re.MULTILINE)
-_COLUMN_OF_THE_REWRITTEN_TEXT_RE = re.compile(r"(?<=\d):\d+(?=: error: )")
 _NEGATIVE_SIZE_RE = re.compile(r"array size must not be negative, but got (-[0-9]+)")
 
 Sites = Mapping[int, ConstantSite]
@@ -72,6 +70,7 @@ class _Unit:
     limits: Limits
     view: ClangView
     target: Path
+    layouts_are_compared: bool
     invocations: list[ToolInvocation]
 
     @property
@@ -80,7 +79,7 @@ class _Unit:
 
     @property
     def constants(self) -> ClangConstants:
-        return ClangConstants(TOOL, self.source, self.limits, self.clang)
+        return ClangConstants(TOOL, self.source, self.limits, self.layouts_are_compared, self.clang)
 
     def problem(self, why: str, location: Location | None = None) -> ToolProblem:
         return self.constants.problem(why, location)
@@ -108,8 +107,6 @@ class _Unit:
             if not by_cbmc:
                 return _CertifiedConstants()
             clang_text = self.view.text_with_the_meaning_of_the_build(agreement)
-            if isinstance(clang_text, ToolProblem):
-                return clang_text
             by_clang = constant_sites(clang_text, project_file)
         except SiteScanError as unreadable:
             return self.problem(f"the {KINDS} of {self.source} cannot be located: {unreadable}; {NO_VERDICT}")
@@ -118,15 +115,12 @@ class _Unit:
                 f"the texts of {self.source} that clang and CBMC read do not hold the same {KINDS} "
                 f"(clang: {len(by_clang)}, CBMC: {len(by_cbmc)}); {NO_VERDICT}"
             )
-        not_compared = tuple(site.show() for site in by_clang if site.computed_index)
-        left = {number: site for number, site in enumerate(by_clang) if not site.computed_index}
-        right = {number: by_cbmc[number] for number in left}
-        if not left:
-            return _CertifiedConstants(0, not_compared)
-        values = self.constants.values(clang_text, left)
+        values = self.constants.values(clang_text, dict(enumerate(by_clang)))
         if isinstance(values, ToolProblem):
             return values
-        return self.disagreement(cbmc_text, right, values) or _CertifiedConstants(len(left), not_compared)
+        not_compared = tuple(site.show() for number, site in enumerate(by_clang) if number not in values)
+        right = {number: by_cbmc[number] for number in values}
+        return self.disagreement(cbmc_text, right, values) or _CertifiedConstants(len(values), not_compared)
 
     def disagreement(self, cbmc_text: str, right: Sites, values: Values) -> ToolProblem | None:
         by_cbmc = self.cbmc("cbmc check", rewritten(cbmc_text, right, checked_constant(values)))
@@ -152,6 +146,7 @@ class ClangConstants:
     tool: str
     source: str
     limits: Limits
+    layouts_are_compared: bool
     run: Callable[[str, str], ProcResult]
 
     def problem(self, why: str, location: Location | None = None) -> ToolProblem:
@@ -163,7 +158,7 @@ class ClangConstants:
         values = self._proposed(text, sites)
         if isinstance(values, ToolProblem):
             return values
-        confirmed = self.run("clang check", rewritten(text, sites, checked_constant(values)))
+        confirmed = self.run("clang check", rewritten(text, {number: sites[number] for number in values}, checked_constant(values)))
         what = f"the clang run that confirms the constants of {self.source}"
         return auxiliary_run_problem(what, confirmed, self.limits) or values
 
@@ -173,14 +168,14 @@ class ClangConstants:
         if stopped is not None and not _ran_to_its_end(proc):
             return stopped
         found = {int(match["number"]): int(match["value"]) for match in _VALUE_RE.finditer(proc.stderr)}
-        missing = next((site for number, site in sites.items() if number not in found), None)
-        reported = _CLANG_ERROR_RE.search(proc.stderr)
-        if missing is None and reported is None:
+        missing = [site for number, site in sites.items() if number not in found]
+        refused = [site for site in missing if not (self.layouts_are_compared and site.word == OFFSET_WORD)]
+        if not refused:
             return found
-        shown = _COLUMN_OF_THE_REWRITTEN_TEXT_RE.sub("", reported.group()) if reported else missing.show()
         return self.problem(
-            f"clang does not compute a constant for every one of the {KINDS} of {self.source} (the size of a variable-length array, "
-            f"or an operand it rejects): {shown}; {NO_VERDICT}"
+            f"clang computes no constant for {refused[0].show()} (the size of a variable-length array, an offset with a variable "
+            f"index, or an operand it rejects), so it cannot be compared with the value the verifier used; {NO_VERDICT}",
+            _location(refused[0]),
         )
 
 
@@ -196,9 +191,10 @@ def check_constants(
     ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
 ) -> dict[str, dict[str, Any]] | ToolProblem:
     root = Path(os.path.abspath(ctx.build_dir)) / BUILD_SUBDIR / VERIFY_DIR
+    editable = {source for source, _ in inputs.editable}
     details: dict[str, dict[str, Any]] = {}
     for path, view, (source, agreement) in zip(inputs.verify, inputs.clang_views, inputs.project_text, strict=True):
-        unit = _Unit(ctx, limits, view, Path(path).relative_to(root), invocations)
+        unit = _Unit(ctx, limits, view, Path(path).relative_to(root), source in editable, invocations)
         found = unit.certified(agreement, Path(path).read_bytes().decode("utf-8"))
         if isinstance(found, ToolProblem):
             return found

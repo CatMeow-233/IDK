@@ -9,17 +9,14 @@ __all__ = ["canonical_number", "double_of_long_double"]
 
 MAX_LITERAL_CHARS = 128
 MAX_DECIMAL_EXPONENT = 400
-MAX_BINARY_EXPONENT = 2000
-HEX_DIGIT_BITS = 4
 FLOAT_SUFFIX = "f"
 LONG_DOUBLE_SUFFIX = "l"
 _INTEGER_RE = re.compile(
-    r"(?:0[xX](?P<hex>[0-9a-fA-F]+)|0[bB](?P<binary>[01]+)|(?P<octal>0[0-7]*)|(?P<decimal>[1-9][0-9]*))"
+    r"(?:0[xX](?P<hex>[0-9a-fA-F]+)|(?P<octal>0[0-7]*)|(?P<decimal>[1-9][0-9]*))"
     r"(?P<suffix>[uU]?(?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU])"
 )
-_BASES = {"hex": 16, "binary": 2, "octal": 8, "decimal": 10}
+_BASES = {"hex": 16, "octal": 8, "decimal": 10}
 _DECIMAL_FLOAT_RE = re.compile(r"(?=[0-9.]*[.eE])([0-9]*)\.?([0-9]*)(?:[eE]([+-]?[0-9]+))?([fFlL]?)")
-_HEX_FLOAT_RE = re.compile(r"0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)([fFlL]?)")
 
 
 class _IntegerType(NamedTuple):
@@ -74,19 +71,13 @@ def _canonical_integer(literal: re.Match[str]) -> str | None:
 
 
 def _float_literal(text: str) -> tuple[Fraction, str] | None:
-    if len(text) > MAX_LITERAL_CHARS:
-        return None
-    decimal = _DECIMAL_FLOAT_RE.fullmatch(text)
-    literal = decimal or _HEX_FLOAT_RE.fullmatch(text)
+    literal = _DECIMAL_FLOAT_RE.fullmatch(text) if len(text) <= MAX_LITERAL_CHARS else None
     if literal is None or not literal[1] + literal[2]:
         return None
     exponent = int(literal[3] or "0")
-    if abs(exponent) > (MAX_DECIMAL_EXPONENT if decimal else MAX_BINARY_EXPONENT):
+    if abs(exponent) > MAX_DECIMAL_EXPONENT:
         return None
-    digits, suffix = literal[1] + literal[2], literal[4].lower()
-    if decimal:
-        return int(digits) * Fraction(10) ** (exponent - len(literal[2])), suffix
-    return int(digits, 16) * _power_of_two(exponent - HEX_DIGIT_BITS * len(literal[2])), suffix
+    return int(literal[1] + literal[2]) * Fraction(10) ** (exponent - len(literal[2])), literal[4].lower()
 
 
 def canonical_number(text: str) -> str:

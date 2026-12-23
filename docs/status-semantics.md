@@ -51,7 +51,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   作為引入搜尋路徑的檔案（header map）是 integrity 的 `TOOL_ERROR`。`compile.flags` 含強制引入
   （`-include`、`-imacros` 等）時，通過的 `cbmc` / `inductive` 關卡改為 `INCONCLUSIVE`（`UNKNOWN`）。
   之後逐記號比較兩邊文字中屬於專案檔案的行（每個可編輯原始檔與 harness；harness 由 `clang -E` 以 gnu 變體的標準與 `-D__CPROVER__` 讀取一次）。
-  差異只有在 clang 把兩份文字編譯成相同的未最佳化 IR 時才接受；否則 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，原因代碼
+  差異只有在 clang 把兩份文字編譯成相同的未最佳化 IR（帶 sanitizer 檢測）時才接受；專案檔案定義或取消定義的巨集若被之後進入的專案外標頭檔
+  讀取（特性測試巨集與 `NDEBUG` 除外），也要求相同的 IR；否則 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，原因代碼
   `project_text_differs`，`details.project_text`），反例仍是反例；`inductive` 關卡對它的 harness 做同樣的比較，有差異時為 `TOOL_ERROR`。
   快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
   規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。
@@ -70,7 +71,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   這個步驟只會拿掉「通過」：同一次執行中找到的反例照常回報（`COUNTEREXAMPLE_FOUND`），其他原因造成的 `UNKNOWN` 維持不變
   （例如包含 `<immintrin.h>` 的單元），佈局問題記在 `details["record_layout_problem"]`；佈局有差異時，該反例是按 CBMC 的佈局算出的，與沒有本步驟時相同。
   關卡原本會通過時，最後還要核對專案文字（可編輯單元與 harness）中每個 `sizeof`、`_Alignof`、`__alignof__` 與 `offsetof` 的值：clang 與 CBMC 算出
-  不同的常數（例如 `sizeof(va_list)` 為 24 與 8；`constant-agreement` 診斷）、clang 算不出常數（harness 中變長陣列的大小）或運算元範圍無法判讀時為
+  不同的常數（例如 `sizeof(va_list)` 為 24 與 8；`constant-agreement` 診斷）、clang 算不出常數（harness 中變長陣列的大小、或那裡下標為變數的 `offsetof`）或運算元範圍無法判讀時為
   `TOOL_ERROR`，工具逾時為 `TIMEOUT`；結果記在 `details["constants"]`。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、

@@ -39,6 +39,7 @@ OPERANDS = {
     "size_t f(void) { return sizeof (T)<%1%>; }": ["sizeof (T)<%1%>"],
     "size_t f(void) { return _Alignof(T) + __alignof__(v) + __alignof v; }": ["_Alignof(T)", "__alignof__(v)", "__alignof v"],
     "size_t f(void) { return __builtin_offsetof(struct s, a[1].b) - 4; }": ["__builtin_offsetof(struct s, a[1].b)"],
+    "size_t f(int n) { return __builtin_offsetof(struct { int a[K]; }, a[n]); }": ["__builtin_offsetof(struct { int a[K]; }, a[n])"],
     "size_t f(void) { return sizeof sizeof(int); }": ["sizeof sizeof(int)", "sizeof(int)"],
     "size_t f(void) { return sizeof(char[sizeof(T) * 2]); }": ["sizeof(char[sizeof(T) * 2])", "sizeof(T)"],
     "size_t f(void) { return sizeof(\n#pragma pack(1)\nint) + 1; }": ["sizeof(\n#pragma pack(1)\nint)"],
@@ -127,20 +128,6 @@ def test_only_the_lines_of_project_files_are_scanned():
     ]
 
 
-@pytest.mark.parametrize(
-    "operand, computed",
-    [("a[i]", True), ("a[2]", False), ("b.a<:k:>", True), ("a[0x1fU].b", False), ("a[1][N + 1]", True), ("b", False)],
-)
-def test_an_offset_with_a_name_in_a_subscript_is_marked(operand, computed):
-    (site,) = _sites(MARKER + f"size_t f(int i) {{ return __builtin_offsetof(struct s, {operand}); }}")
-    assert site.computed_index is computed
-
-
-def test_a_size_with_a_name_in_a_subscript_is_compared():
-    (site,) = _sites(MARKER + "size_t f(int i) { return sizeof(a[i]); }")
-    assert not site.computed_index
-
-
 def test_a_long_operand_is_shown_shortened():
     (site,) = _sites(MARKER + "size_t n = sizeof(" + "x + " * 50 + "x);")
     assert len(site.text) <= 80 and site.show().endswith(" at src/w.c:1")
@@ -159,7 +146,7 @@ def test_the_inserted_expressions_name_the_site_and_the_value():
     text = "sizeof(int)"
     site = {7: ConstantSite(0, len(text), "sizeof", "", _sites(MARKER + "int a[sizeof x];")[0].origin)}
     assert rewritten(text, site, discovered_constant) == (
-        "(sizeof(enum { leanc_constant_7 = sizeof(int) }) * 0 + sizeof(struct { _Static_assert(leanc_constant_7 == -1, "
+        "(sizeof(enum { leanc_constant_7_before = -2, leanc_constant_7 = sizeof(int) }) * 0 + sizeof(struct { _Static_assert(leanc_constant_7 == -1, "
         '"leanc-constant:7"); int m; }) * 0 + leanc_constant_7)'
     )
     assert rewritten(text, site, checked_constant({7: 4})) == (

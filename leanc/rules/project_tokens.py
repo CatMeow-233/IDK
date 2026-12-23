@@ -15,6 +15,7 @@ __all__ = [
     "canonical_tokens",
     "first_difference",
     "names_external_inline",
+    "names_sanitizer_exemption",
     "project_tokens",
     "with_one_assert_spelling",
 ]
@@ -33,6 +34,7 @@ ASSERT_FUNCTION_ARGUMENT = [",", "__extension__", "__PRETTY_FUNCTION__"]
 DOUBLE_CAST = ["(", "(", "double", ")"]
 STATIC = "static"
 INLINE_WORDS = frozenset({"inline", "__inline", "__inline__"})
+SANITIZER_EXEMPTION = "no_sanitize"
 _WORD = r"A-Za-z0-9_$\x80-\U0010ffff"
 _LITERAL_PREFIX = r"(?:u8|[LuU])?R?"
 _TOKEN_RE = re.compile(
@@ -248,3 +250,7 @@ def names_external_inline(tokens: list[Token]) -> bool:
     return any(
         text in INLINE_WORDS and STATIC not in (texts[at - 1], texts[at + 1]) for at, text in enumerate(texts)
     )
+
+
+def names_sanitizer_exemption(tokens: list[Token]) -> bool:
+    return any(SANITIZER_EXEMPTION in token.text for token in tokens)

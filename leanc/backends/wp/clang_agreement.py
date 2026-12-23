@@ -68,7 +68,7 @@ class _Unit:
         self.proved_code = _MACRO_LINE_RE.sub("", without_comments(texts.by_frama_c))
         self.project_file = snapshot_file(self.gate.ctx)
         self.limits = self.gate.limits
-        self.constants = ClangConstants(TOOL, self.source, self.limits, self.run_clang_on)
+        self.constants = ClangConstants(TOOL, self.source, self.limits, layouts_are_compared=False, run=self.run_clang_on)
 
     def problem(self) -> ToolProblem | None:
         clang_text = self.clang_text_with_frama_c_headers()
