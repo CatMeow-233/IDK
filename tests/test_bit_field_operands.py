@@ -173,6 +173,14 @@ def test_a_bit_field_with_a_name_gcc_prints_in_escapes_is_found(tmp_path):
         assert NOT_SHOWN.format(name=shown) in _problem(tmp_path, text.replace("{}", name))
 
 
+def test_a_refusal_names_the_file_and_line_of_the_code(tmp_path):
+    text = f'# 1 "src/impl.c"\n# 1 "include/w.h" 1\n{FIELDS}\nstatic void add(struct fields *p, int i)\n{{\n    p->low += i;\n}}\n# 2 "src/impl.c" 2\n'
+    problem, _ = converted(enum_context(tmp_path), text)
+    line = FIELDS.count("\n") + 4
+    assert f": include/w.h:{line}: {COMPUTED_OTHERWISE.format(code='p->low += i')}" in problem.summary
+    assert [(item.location.file, item.location.line) for item in problem.diagnostics] == [("include/w.h", line)]
+
+
 @pytest.mark.parametrize("definition", DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER)
 def test_a_bit_field_of_a_record_the_syntax_tree_does_not_show_is_refused(tmp_path, definition):
     text = _function(DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER[definition])

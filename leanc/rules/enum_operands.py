@@ -202,9 +202,9 @@ class _Enums:
                 owned = {(part.get("ownedTagDecl") or {}).get("id") for part in nodes(node)}
                 for identity in owned & by_id.keys():
                     enums.names.setdefault(node["name"], set()).add(by_id[identity])
-        for definition in hidden_definitions(root, without_certain_literals(enums.text)):
+        for offset, definition in hidden_definitions(root, without_certain_literals(enums.text)):
             if definition.startswith(ENUM_WORD):
-                raise RefusedCode(DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)))
+                raise RefusedCode(DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)), offset)
         return enums
 
     def define(self, node: dict, uses: str) -> IntegerType | None:
@@ -222,7 +222,8 @@ class _Enums:
             if uses.startswith("enum", begin) or (tag and _is_used(tag, uses)):
                 raise RefusedCode(
                     f"the {f'enum {tag}' if tag else 'unnamed enum'} has an enumerator that fits neither int nor unsigned int "
-                    "and is used as a type; CBMC computes with its objects as int"
+                    "and is used as a type; CBMC computes with its objects as int",
+                    begin,
                 )
             return None
         line, column = self.text.count("\n", 0, begin) + 1, begin - self.text.rfind("\n", 0, begin)

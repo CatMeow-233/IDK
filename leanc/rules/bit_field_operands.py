@@ -60,7 +60,7 @@ TRUNCATED = (
 )
 NOT_SHOWN = (
     "CBMC keeps the width of a bit-field in the type of an expression, and clang's syntax tree does not show every use of the "
-    "bit-field name {name} (a typeof, an array size or offsetof); do not name the member there"
+    "bit-field name {name} here (a typeof, an array size or offsetof); do not name the member there"
 )
 DEFINED_IN_AN_EXPRESSION = (
     "CBMC gives the values of bit-fields other types than clang, and clang's syntax tree does not show the bit-fields of `{code}`, which is "
@@ -203,9 +203,9 @@ class _Reader:
         keeps_a_truth_value = KEEPS_ZERO_OR_ONE_WITH_A_TRUTH_VALUE if _is_truth_value(amount) else KEEPS_ZERO_OR_ONE
         for assigned in self.assigned_fields(target):
             if assigned.declared == BOOL and (computed is None or node["opcode"] not in keeps_a_truth_value):
-                raise RefusedCode(TRUNCATED.format(code=shown_code(self.text, node)))
+                raise RefusedCode(TRUNCATED.format(code=shown_code(self.text, node)), source_offset(node))
             if not assigned.is_computed_alike(node["opcode"], computed, bits):
-                raise RefusedCode(COMPUTED_OTHERWISE.format(code=shown_code(self.text, node)))
+                raise RefusedCode(COMPUTED_OTHERWISE.format(code=shown_code(self.text, node)), source_offset(node))
 
     def shifted_by(self, amount: dict) -> int | None:
         return int(amount["value"]) if amount["kind"] == INTEGER_LITERAL else None
@@ -228,23 +228,23 @@ class _Reader:
             for part in children(target):
                 yield from self.assigned_fields(part)
 
-    def name_not_shown(self, code: str) -> str | None:
+    def refuse_a_name_not_shown(self, code: str) -> None:
         known = self.shown | _designated_members(code)
         names = {spelled: member.name for member in self.fields.values() for spelled in _spellings(member.name)}
-        return next((names[used] for offset, used in _member_uses(code).items() if used in names and offset not in known), None)
+        for offset, used in _member_uses(code).items():
+            if used in names and offset not in known:
+                raise RefusedCode(NOT_SHOWN.format(name=names[used]), offset)
 
 
 def bit_field_casts(root: dict, text: str) -> tuple[Wrap, ...]:
     code = without_certain_literals(text.encode("utf-8").decode("latin-1"))
-    for definition in hidden_definitions(root, code):
+    for offset, definition in hidden_definitions(root, code):
         if not definition.startswith(ENUM_WORD) and may_hold_a_bit_field(definition):
-            raise RefusedCode(DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)))
+            raise RefusedCode(DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)), offset)
     fields = _declared_bit_fields(root)
     if not fields:
         return ()
     reader = _Reader(text, fields)
     reader.read(root)
-    hidden = reader.name_not_shown(code)
-    if hidden is not None:
-        raise RefusedCode(NOT_SHOWN.format(name=hidden))
+    reader.refuse_a_name_not_shown(code)
     return tuple(reader.wraps)
