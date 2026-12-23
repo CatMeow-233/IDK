@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import Any, NamedTuple
 
 from leanc.backends.cbmc.execution import ToolProblem, auxiliary_run_problem
+from leanc.backends.cbmc.front_end_words import front_end_words
 from leanc.backends.cbmc.operand_conversions import CODE_FLAGS, MAX_DUMP_BYTES, TREE_FLAGS
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, preprocessed_input_argv
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, preprocess_argv
@@ -64,6 +65,11 @@ def overridden_initializers(gate: WpGate, index: int, clang_text: str) -> list[M
         return None
     notes = [note for line in proc.stderr.splitlines() if (note := LOST_SIDE_EFFECT_RE.match(line))]
     return [ModelGap(note[1] and os.path.normpath(note[1]), note[2] and int(note[2]), OVERRIDDEN_INITIALIZER) for note in notes]
+
+
+def words_read_differently(gate: WpGate, codes: list[str]) -> list[ModelGap]:
+    sites = front_end_words(gate.ctx, codes).sites
+    return [ModelGap(site.origin and site.origin.file, site.origin and site.origin.line, site.message) for site in sites]
 
 
 def misread_enum_constants(

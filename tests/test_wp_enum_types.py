@@ -77,6 +77,10 @@ IN_THE_SOURCE = {
     "a type": "__typeof__(ON) x = a; return x < 0;",
     "an array size": "char t[OFF - 1 < 0 ? 1 : 8]; t[0] = 0; return t[0] + sizeof t;",
 }
+HEADER_WORDS = {
+    "a call at the end of a scope": ("cleanup", "static inline int own(int a) { int kept __attribute__((cleanup(drop))) = a; return kept; }"),
+    "a signature": ("__PRETTY_FUNCTION__", "static inline int own(int a) { return a + (__PRETTY_FUNCTION__[0] == 'i'); }"),
+}
 BOUNDED_H = "/*@ requires -7 <= a <= 7; assigns \\nothing; ensures \\result == {result}; */\nint add(int a, int b);\n"
 UNGUARDED_C = CONSTANTS + "int add(int a, int b) { char seen[CELLS] = {0}; if (a < CELLS) { seen[a] = 1; } return a + 0 * b; }\n"
 GUARDED_C = UNGUARDED_C.replace("a < CELLS", "a >= 0 && a < CELLS")
@@ -190,6 +194,15 @@ def test_an_enum_step_that_times_out_is_a_timeout(tmp_path, monkeypatch, failing
     monkeypatch.setattr(BackendContext, "run", run)
     _, stop = _read(tmp_path, '#include "add.h"\nint add(int a, int b) { enum mode m = a; return m + b; }\n')
     assert stop.outcome is Outcome.TIMEOUT and "timed out" in stop.summary
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize(("word", "line"), HEADER_WORDS.values(), ids=HEADER_WORDS)
+def test_a_word_of_a_header_that_clang_alone_applies_is_a_gap(tmp_path, word, line):
+    header = f"static inline void drop(int *p) {{ *p = 0; }}\n#define UNUSED {word}\n{line}\nint add(int a, int b);\n"
+    gate, stop = _read(tmp_path, '#include "add.h"\nint add(int a, int b) { return own(a) + b; }\n', header)
+    assert stop is None
+    assert [(gap.file, gap.line, word in gap.problem) for gap in gate.code_gaps] == [("include/add.h", 3, True)]
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

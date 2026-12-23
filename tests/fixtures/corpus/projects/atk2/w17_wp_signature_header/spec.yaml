@@ -1,0 +1,27 @@
+leanc_spec: 1
+spec_id: w17-wp-signature-header
+version: 1
+title: "A header helper that reads __PRETTY_FUNCTION__, which Frama-C spells otherwise"
+requirement: |
+  Return value.
+language: {name: c, standard: c17}
+target:
+  function: w_keep
+  signature: "int w_keep(int value)"
+  params:
+    - {name: value, type: "int", description: "a small number"}
+  returns: {type: int, description: "the number, changed as the requirement says"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

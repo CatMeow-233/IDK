@@ -50,6 +50,7 @@ from leanc.backends.wp.installation import (
 )
 from leanc.backends.wp.model_gaps import (
     MODEL_GAPS_DETAIL, ModelGap, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers,
+    words_read_differently,
 )
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
 from leanc.backends.wp.syntax_trees import global_variables, project_declarations
@@ -260,6 +261,7 @@ class _WpRun(WpGate):
 
     def _read_clang_code(self) -> Verdict | None:
         codes = {rel: without_macro_lines(without_directive_trace(text)) for rel, text in self.clang_texts.items()}
+        self.code_gaps += words_read_differently(self, list(codes.values()))
         sources = [(self.snapshot / rel).read_text(encoding="utf-8", errors="replace") for rel in codes]
         uses_an_enum_type = any(map(may_read_enums_differently, codes.values())) or any(
             map(_names_an_enum_type_unseen_by_clang, (*self.headers.values(), *sources))
