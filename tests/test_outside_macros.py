@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from leanc.rules.outside_macros import FEATURE_TEST_MACROS, UnitFiles, project_macro_read
+from leanc.rules.outside_macros import FEATURE_TEST_MACROS, UnitFiles, defined_macro_read, project_macro_read
+from leanc.rules.preprocessor import Origin
 
 TYPES = "/usr/include/types.h"
 WORDS = "/usr/include/words.h"
@@ -88,3 +89,19 @@ def test_an_outside_file_that_cannot_be_read_reads_every_macro():
     text = '# 2 "a.c"\n# 1 "/gone.h" 1 3\n# 3 "a.c" 2\n'
     assert _read("", text) is None
     assert _read("#define W_SLOT 3\n", text).reader == "/gone.h"
+
+
+@pytest.mark.parametrize(
+    ("defined", "own", "types", "found"),
+    [
+        ("__u16", "", FILES[TYPES], "__u16"),
+        ("__PART", "", FILES[TYPES], "__PART"),
+        ("window", "", FILES[TYPES], None),
+        ("W_SLOT", "int x = W_SLOT;\n", FILES[TYPES], None),
+        ("W_SLOT", "", None, "W_SLOT"),
+    ],
+)
+def test_a_define_of_the_command_line_an_outside_file_reads_is_found(defined, own, types, found):
+    files = UnitFiles(lambda name: None if name.startswith("/") else name, {TYPES: types, "a.c": own}.get)
+    read = defined_macro_read(INCLUDE_TYPES_AT.format(line=1, after=2), files, {defined: Origin("compile.defines", 0)})
+    assert (read and (read.macro, read.reader)) == (found and (found, TYPES))

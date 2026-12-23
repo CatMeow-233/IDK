@@ -30,7 +30,7 @@ from leanc.rules.constant_sites import (
 )
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["CLANG_FLAGS", "CONSTANT_RULE_ID", "KINDS", "NO_VERDICT", "ClangConstants", "check_constants"]
+__all__ = ["CLANG_FLAGS", "CONSTANT_RULE_ID", "KINDS", "NO_VERDICT", "ClangConstants", "check_constants", "ran_to_its_end"]
 
 CONSTANT_RULE_ID = "constant-agreement"
 CONSTANTS_DIR = "constants"
@@ -125,7 +125,7 @@ class _Unit:
     def disagreement(self, cbmc_text: str, right: Sites, values: Values) -> ToolProblem | None:
         by_cbmc = self.cbmc("cbmc check", rewritten(cbmc_text, right, checked_constant(values)))
         refused = auxiliary_run_problem(f"the CBMC run that confirms the constants of {self.source}", by_cbmc, self.limits)
-        if refused is None or not _ran_to_its_end(by_cbmc):
+        if refused is None or not ran_to_its_end(by_cbmc):
             return refused
         shown = self.cbmc("cbmc values", rewritten(cbmc_text, right, shown_constant(values)))
         negative = _NEGATIVE_SIZE_RE.search(shown.stdout)
@@ -165,7 +165,7 @@ class ClangConstants:
     def _proposed(self, text: str, sites: Sites) -> dict[int, int] | ToolProblem:
         proc = self.run("clang values", rewritten(text, sites, discovered_constant))
         stopped = auxiliary_run_problem(f"the clang run that computes the constants of {self.source}", proc, self.limits)
-        if stopped is not None and not _ran_to_its_end(proc):
+        if stopped is not None and not ran_to_its_end(proc):
             return stopped
         found = {int(match["number"]): int(match["value"]) for match in _VALUE_RE.finditer(proc.stderr)}
         missing = [site for number, site in sites.items() if number not in found]
@@ -179,7 +179,7 @@ class ClangConstants:
         )
 
 
-def _ran_to_its_end(proc: ProcResult) -> bool:
+def ran_to_its_end(proc: ProcResult) -> bool:
     return not (proc.error or proc.timed_out or proc.output_truncated)
 
 

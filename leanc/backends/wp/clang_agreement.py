@@ -5,16 +5,13 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 
-from leanc.backends.cbmc.constant_agreement import CLANG_FLAGS, KINDS, NO_VERDICT, ClangConstants
+from leanc.backends.cbmc.constant_agreement import CLANG_FLAGS, KINDS, NO_VERDICT, ClangConstants, ran_to_its_end
 from leanc.backends.cbmc.execution import ToolProblem, auxiliary_run_problem
 from leanc.backends.cbmc.preprocess import REPLACEMENT_CHARACTER
 from leanc.backends.cbmc.text_agreement import (
     CLANG_TOOL,
     PROJECT_TEXT_RULE_ID,
-    PSEUDO_FILE_PREFIX,
     TextProblem,
-    file_text,
-    macro_read_outside,
     preprocessed_input_argv,
     snapshot_file,
 )
@@ -26,6 +23,7 @@ from leanc.backends.wp.failures import TOOL, located_error_diagnostics
 from leanc.backends.wp.framac_run import FramaCRun
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.installation import framac_libc_dir
+from leanc.backends.wp.library_reads import LibraryReads, active_lines, reserved_name_argv, reserved_names
 from leanc.backends.wp.verdict import Verdict, excerpt
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import ProcResult
@@ -33,7 +31,6 @@ from leanc.foundation.status import Outcome
 from leanc.lang.preprocessed_text import without_comments
 from leanc.rules.constant_sites import ConstantSite, SiteScanError, array_bound_check, constant_sites, rewritten
 from leanc.rules.include_trace import without_directive_trace
-from leanc.rules.outside_macros import MacroRead, UnitFiles
 from leanc.rules.preprocessor import Origin, identifiers
 from leanc.rules.project_tokens import Token, first_difference, project_tokens
 
@@ -48,13 +45,11 @@ TEXT_CONSEQUENCE = (
     "so WP proved another program text than clang compiles (a branch on a compiler, standard, verifier or C library macro "
     f"in an approved header, or a trigraph); {NO_VERDICT}"
 )
-MACRO_CONSEQUENCE = f"so a type or a contract of the C library can differ from the build's; {NO_VERDICT}"
+MACRO_CONSEQUENCE = f"so a type, a contract or a macro of the C library can differ from the build's; {NO_VERDICT}"
 OTHER_DECLARATION = "carries an annotation, but the build's text has no code on this line"
 CONTRACT_CONSEQUENCE = f"so WP proved another contract than the compiled callers read; {NO_VERDICT}"
 CONSTANT_CONSEQUENCE = f"so WP proved the program with other constants than the compiled code has; {NO_VERDICT}"
-CONSTANTS_DIR = "constants"
-MACRO_LINE_STARTS = (["#", "define"], ["#", "undef"])
-_ANNOTATION_START_RE = re.compile(r"/\*@|//@")
+AGREEMENT_DIR = "agreement"
 _ANNOTATION_RE = re.compile(r"/\*@.*?\*/|//@[^\n]*", re.DOTALL)
 _MACRO_LINE_RE = re.compile(r"^#(?:define|undef)[ \t].*", re.MULTILINE)
 
@@ -72,6 +67,7 @@ class _Unit:
         self.machdep_directory = kept_machdep_directory(proof.text_dir)
         self.index = index
         self.source = texts.source
+        self.view_argv = preprocess_argv(proof.gate.ctx.tools.clang, proof.gate.ctx, texts.source)
         self.built_text = without_directive_trace(texts.by_clang)
         self.built_code = _without_macro_lines(self.built_text)
         self.annotations = list(_ANNOTATION_RE.finditer(texts.by_frama_c))
@@ -89,7 +85,7 @@ class _Unit:
         return (
             self.text_difference(clang_code)
             or self.library_branch(clang_text)
-            or self.macro_the_library_reads()
+            or self.library_read()
             or self.annotated_line_of_frama_c_only()
             or self.macro_an_annotation_reads()
             or self.constant_difference(clang_code)
@@ -98,15 +94,14 @@ class _Unit:
     def clang_text_with_frama_c_headers(self) -> str | ToolProblem:
         if self.machdep_directory is None:
             return ToolProblem(Outcome.ERROR, f"Frama-C kept no machine model beside its text of {self.source}; {NO_VERDICT}")
-        *options, preprocess_only, rel = preprocess_argv(self.gate.ctx.tools.clang, self.gate.ctx, self.source)
+        *options, preprocess_only, rel = self.view_argv
         headers = [f"-I{directory}" for directory in (self.machdep_directory, framac_libc_dir(self.gate.fc))]
         argv = [*options, *FRAMA_C_HEADERS_FLAGS, *headers, preprocess_only, rel]
-        proc = self.gate.invoke(f"clang-frama-c-headers-{self.index}", CLANG_TOOL, argv, self.limits)
+        proc = self.clang("clang frama-c headers", argv)
         return auxiliary_run_problem(f"clang -E of {self.source} with Frama-C's headers", proc, self.limits) or proc.stdout
 
     def text_difference(self, clang_code: str) -> ToolProblem | None:
-        by_clang = _without_assert_lines(project_tokens(clang_code, self.project_file, directive_lines=False))
-        by_frama_c = _without_assert_lines(project_tokens(self.proved_code, self.project_file, directive_lines=False))
+        by_clang, by_frama_c = (_without_assert_lines(self.code_tokens(code)) for code in (clang_code, self.proved_code))
         undecoded = next((token for token in by_frama_c if REPLACEMENT_CHARACTER in token.text), None)
         if undecoded is not None:
             return self.text_problem(undecoded.origin, "holds bytes that are not valid UTF-8 and cannot be compared")
@@ -117,38 +112,24 @@ class _Unit:
         return self.text_problem(difference.origin, f"is not the text Frama-C reads ({spelled})")
 
     def library_branch(self, clang_text: str) -> ToolProblem | None:
-        built, shared = self.active_lines(self.built_text), self.active_lines(clang_text)
+        built, shared = (active_lines(text, self.project_file) for text in (self.built_text, clang_text))
         differing = next((origin for origin in (*built, *shared) if built.get(origin) != shared.get(origin)), None)
         return None if differing is None else self.text_problem(differing, LIBRARY_BRANCH)
 
-    def active_lines(self, clang_text: str) -> dict[Origin, list[str]]:
-        lines: dict[Origin, list[str]] = {}
-        for token in project_tokens(clang_text, self.project_file, directive_lines=False):
-            if not token.origin.file.startswith(PSEUDO_FILE_PREFIX):
-                lines.setdefault(token.origin, []).append(token.text)
-        return {origin: words if words[:2] in MACRO_LINE_STARTS else [] for origin, words in lines.items()}
-
-    def macro_the_library_reads(self) -> ToolProblem | None:
-        found = self.macro_read_outside(self.built_text) or self.macro_read_outside(self.proved_text)
+    def library_read(self) -> ToolProblem | None:
+        library = LibraryReads(self.gate.ctx, self.project_file, self.built_text, self.proved_text)
+        found = library.changed_macro()
         if found is None:
-            return None
-        finding = f"changes the macro {found.macro}, which {found.reader} outside the project reads"
-        return self.text_problem(found.changed, finding, MACRO_CONSEQUENCE)
+            proc = self.clang("clang reserved names", reserved_name_argv(self.gate.ctx, self.source))
+            failed = auxiliary_run_problem(f"the clang run that lists the reserved names of {self.source}", proc, self.limits)
+            declared = reserved_names(proc.stderr) if ran_to_its_end(proc) else {}
+            if failed is not None and not declared:
+                return failed
+            found = library.declared_name(declared)
+        return None if found is None else self.text_problem(found.origin, found.finding, MACRO_CONSEQUENCE)
 
-    def macro_read_outside(self, text: str) -> MacroRead | None:
-        changes: dict[str, dict[int, str]] = {}
-        for origin, words in self.active_lines(text).items():
-            changes.setdefault(origin.file, {})[origin.line] = " ".join(words)
-
-        def read(name: str) -> str | None:
-            file = self.project_file(name)
-            if file is not None:
-                changed = changes.get(file, {})
-                return "\n".join(changed.get(number, "") for number in range(1, max(changed, default=0) + 1))
-            outside = file_text(self.gate.ctx)(name)
-            return outside and _ANNOTATION_START_RE.sub("\n", outside)
-
-        return macro_read_outside(self.gate.ctx, UnitFiles(self.project_file, read), text)
+    def code_tokens(self, code: str) -> list[Token]:
+        return project_tokens(code, self.project_file, directive_lines=False)
 
     def annotated_line_of_frama_c_only(self) -> ToolProblem | None:
         built_lines = {token.origin for token in project_tokens(self.built_code, self.project_file, directive_lines=False)}
@@ -175,13 +156,13 @@ class _Unit:
 
     def macro_changes(self, text: str) -> dict[str, list[tuple[Origin, list[str]]]]:
         changes: dict[str, list[tuple[Origin, list[str]]]] = {}
-        for origin, words in self.active_lines(text).items():
+        for origin, words in active_lines(text, self.project_file).items():
             if words:
                 changes.setdefault(words[2], []).append((origin, words))
         return changes
 
     def text_problem(self, origin: Origin, finding: str, consequence: str = TEXT_CONSEQUENCE) -> ToolProblem:
-        location = Location(file=origin.file, line=origin.line)
+        location = Location(file=origin.file, line=origin.line or None)
         why = f"the project text clang reads for {self.source} at {location.short()} {finding}, {consequence}"
         self.gate.details["project_text"]["problems"].append(TextProblem(self.source, why, location).detail())
         found = Diagnostic(tool=TOOL, rule_id=PROJECT_TEXT_RULE_ID, severity="error", message=why, location=location)
@@ -209,7 +190,7 @@ class _Unit:
         argv = build_typing_argv(self.gate.fc, path)
         proc = self.gate.invoke(f"frama-c-check-{self.index}", "frama-c", argv, self.limits, {"TMPDIR": str(path.parent)})
         refused = auxiliary_run_problem(f"the Frama-C run that confirms the constants of {self.source}", proc, self.limits)
-        if refused is None or proc.error or proc.timed_out or proc.output_truncated:
+        if refused is None or not ran_to_its_end(proc):
             return refused
         console = parse_console(proc.stdout + "\n" + proc.stderr)
         located = next(iter(located_error_diagnostics(console.messages)), None)
@@ -226,12 +207,13 @@ class _Unit:
         )
 
     def run_clang_on(self, what: str, text: str) -> ProcResult:
-        view_argv = preprocess_argv(self.gate.ctx.tools.clang, self.gate.ctx, self.source)
-        argv = preprocessed_input_argv(view_argv, CLANG_FLAGS, str(self.written(what, text)))
+        return self.clang(what, preprocessed_input_argv(self.view_argv, CLANG_FLAGS, str(self.written(what, text))))
+
+    def clang(self, what: str, argv: list[str]) -> ProcResult:
         return self.gate.invoke(f"{what.replace(' ', '-')}-{self.index}", CLANG_TOOL, argv, self.limits)
 
     def written(self, what: str, text: str) -> Path:
-        path = self.gate.work / CONSTANTS_DIR / str(self.index) / f"{what.replace(' ', '-')}.i"
+        path = self.gate.work / AGREEMENT_DIR / str(self.index) / f"{what.replace(' ', '-')}.i"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path

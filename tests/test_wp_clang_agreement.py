@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,7 @@ from leanc.backends.wp.clang_agreement import (
     OTHER_DECLARATION,
     TEXT_CONSEQUENCE,
 )
+from leanc.backends.wp.library_reads import HIDDEN_CHANGE, RESERVED_NAME_FLAGS
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
@@ -56,6 +58,23 @@ MACROS_THE_LIBRARY_READS = {
     "a type of Frama-C's library": ("__UINT16_T", "#include <stddef.h>\n#define __UINT16_T unsigned char\n#include <stdint.h>"),
     "a type of the build's library": ("__uint16_t", "#define __uint16_t unsigned char\n#include <stdint.h>"),
     "a contract": ("valid_read_string", "#define valid_read_string(s) \\true\n#include <string.h>"),
+    "a macro of Frama-C's library": ("SCHAR_MAX", "#include <limits.h>\n#undef SCHAR_MAX\n#define SCHAR_MAX 3"),
+    "a macro of the build's library": ("__INT_MAX__", "#include <limits.h>\n#define __INT_MAX__ 3"),
+    "a pasted macro": ("W_UL", "#include <stdint.h>\n#define W_UL 4\n#define W_ULL 3\n#define WIDE UINTMAX_C(W_)"),
+    "a macro pasted twice": (
+        "W_UL",
+        "#include <stdint.h>\n#define W_UL 4\n#define W_ULL 3\n#define JOIN(a, b) a ## b\n#define WRAP(c) UINTMAX_C(c)\n#define WIDE WRAP(JOIN(W, _))",
+    ),
+}
+READS_ONLY_ONE_LIBRARY_HAS = {
+    "a type": ("#include <stddef.h>", "__WCHAR_TYPE__=__INT8_TYPE__"),
+    "a macro": ("#include <limits.h>", "__SCHAR_MAX__=3"),
+}
+HARMLESS_RESERVED_NAME = "src/impl.c:5:9: error: identifier '__own' is reserved because it starts with '__'\n"
+CAPTURED_LIBRARY_NAMES = {
+    "Frama-C's errno": ("__fc_errno", "int __fc_errno = 0;"),
+    "glibc's errno": ("__errno_location", "int *(*__errno_location)(void) = 0;"),
+    "a pasted name": ("__fc_errno", "int JOIN(__fc_, errno) = 0;"),
 }
 LIMITS_BY_COMPILER = {
     "a branch": ("LIMIT", "#ifdef __clang__\n#define LIMIT 8\n#else\n#define LIMIT 4\n#endif"),
@@ -219,20 +238,28 @@ def test_flags_frama_c_does_not_apply_are_reported_before_the_text_they_change(f
     ("outcome", "expected"),
     [({"exit_code": 1}, Outcome.ERROR), ({"timed_out": True}, Outcome.TIMEOUT), ({"output_truncated": True}, Outcome.ERROR)],
 )
-def test_a_clang_run_that_fails_is_no_agreement(fake_framac, monkeypatch, outcome, expected):
+@pytest.mark.parametrize(
+    ("flag", "what"),
+    [
+        (NO_SYSTEM_HEADERS, "with Frama-C's headers"),
+        (RESERVED_NAME_FLAGS[0], "that lists the reserved names"),
+    ],
+)
+def test_a_clang_run_that_fails_is_no_agreement(fake_framac, monkeypatch, outcome, expected, flag, what):
     ctx = fake_framac(PASSING, PASS_CONSOLE)
     fake = BackendContext.run
 
     def run(self, argv, **kwargs):
-        if NO_SYSTEM_HEADERS not in argv:
+        if flag not in argv:
             return fake(self, argv, **kwargs)
         finished = {"exit_code": 0, "timed_out": False, "output_truncated": False, **outcome}
-        return ProcResult(argv=argv, cwd="", signal=None, duration_s=0.1, stdout="", stderr="", **finished)
+        cut_short = "" if outcome.get("exit_code") else HARMLESS_RESERVED_NAME
+        return ProcResult(argv=argv, cwd="", signal=None, duration_s=0.1, stdout="", stderr=cut_short, **finished)
 
     monkeypatch.setattr(BackendContext, "run", run)
     result = run_wp(ctx)
     assert result.outcome is expected, result.summary
-    assert "with Frama-C's headers" in result.summary
+    assert what in result.summary
 
 
 def test_a_run_without_a_kept_machine_model_is_an_error(fake_framac, monkeypatch):
@@ -283,15 +310,60 @@ def test_library_macros_the_two_c_libraries_spell_differently_are_proved(tmp_pat
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
 @pytest.mark.parametrize(("macro", "lines"), MACROS_THE_LIBRARY_READS.values(), ids=MACROS_THE_LIBRARY_READS)
-def test_a_project_macro_a_library_header_reads_is_an_error(tmp_path, macro, lines):
+def test_a_project_macro_the_library_reads_is_an_error(tmp_path, macro, lines):
     summary = _comparison(tmp_path, ADD_BODY.format("0"), header=PLAIN_HEADER.replace("int add(", f"{lines}\nint add("))
-    assert f"changes the macro {macro}, which /" in summary and MACRO_CONSEQUENCE in summary
+    assert f"changes the macro {macro}, which " in summary and MACRO_CONSEQUENCE in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("header", "define"), READS_ONLY_ONE_LIBRARY_HAS.values(), ids=READS_ONLY_ONE_LIBRARY_HAS)
+def test_a_define_of_the_spec_a_library_header_reads_is_an_error(tmp_path, header, define):
+    lines = PLAIN_HEADER.replace("int add(", f"{header}\nint add(")
+    summary = _comparison(tmp_path, ADD_BODY.format("0"), header=lines, defines=[define])
+    assert f"at compile.defines changes the macro {define.partition('=')[0]}, which /" in summary and MACRO_CONSEQUENCE in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_usual_defines_of_the_spec_read_alike(tmp_path):
+    header = PLAIN_HEADER.replace("int add(", "#include <stdlib.h>\n#include <string.h>\n/*@ requires a <= CAPACITY; */\nint add(")
+    defines = ["CAPACITY=WIDTH", "WIDTH=8", "DEBUG", "NDEBUG", "_GNU_SOURCE"]
+    assert _comparison(tmp_path, ADD_BODY.format("CAPACITY"), header=header, defines=defines) is None
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_macro_changed_without_a_trace_is_an_error(tmp_path):
+    lines = '#pragma push_macro("SCHAR_MAX")\n#include <limits.h>\n#pragma pop_macro("SCHAR_MAX")\nenum { SCHAR_MAX = 3 };\nint add('
+    summary = _comparison(tmp_path, ADD_BODY.format("CHAR_MAX"), header=PLAIN_HEADER.replace("int add(", lines))
+    assert f"at include/add.h:6 {HIDDEN_CHANGE}" in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("flags", [[], ["-w"]])
+@pytest.mark.parametrize(("name", "declaration"), CAPTURED_LIBRARY_NAMES.values(), ids=CAPTURED_LIBRARY_NAMES)
+def test_a_declaration_that_takes_a_name_of_a_library_macro_is_an_error(tmp_path, name, declaration, flags):
+    src = f"#include <errno.h>\n#define JOIN(a, b) a ## b\nint add(int a, int b)\n{{\n    {declaration}\n    return a + b + errno * 0;\n}}\n"
+    summary = _comparison(tmp_path, src, flags=flags)
+    assert f"at src/impl.c:6 declares {name}, which a macro of the C library reads" in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_the_standard_of_the_build_decides_which_names_are_declared(tmp_path):
+    declaration = "#if __STDC_VERSION__ >= 201112L\nenum { __fc_errno = 0 };\n#endif"
+    src = f"#include <errno.h>\nint add(int a, int b)\n{{\n{declaration}\n    return a + b + errno * 0;\n}}\n"
+    summary = _comparison(tmp_path, src, standard="c99", flags=["-std=c17"])
+    assert "declares __fc_errno, which a macro of the C library reads" in summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_a_reserved_name_no_library_macro_reads_does_not_matter(tmp_path):
+    assert _comparison(tmp_path, "#include <errno.h>\nenum { __own = 1 };" + ADD_BODY.format("__own")) is None
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
 def test_a_project_macro_below_the_header_that_names_it_reads_alike(tmp_path):
-    header = PLAIN_HEADER.replace("int add(", "#include <string.h>\n#define min(a, b) ((a) < (b) ? (a) : (b))\nint add(")
-    assert _comparison(tmp_path, ADD_BODY.format("min(0, 1)"), header=header) is None
+    lines = "#include <stdint.h>\n#include <string.h>\n#define L 5\n#define TOTAL 6\n#define min(a, b) ((a) < (b) ? (a) : (b))\nint add("
+    src = ADD_BODY.format("min(0, UINT64_C(1)) + L + TOTAL")
+    assert _comparison(tmp_path, src, header=PLAIN_HEADER.replace("int add(", lines)) is None
 
 
 def _header_with_a_limit(lines: str) -> str:
@@ -325,9 +397,12 @@ def test_a_macro_by_compiler_no_annotation_reads_does_not_matter(tmp_path):
     assert _comparison(tmp_path, ADD_BODY.format("0"), header=_header_with_a_limit(lines)) is None
 
 
-def _comparison(tmp_path: Path, src: str, *, header: str = PLAIN_HEADER, standard: str = "c17") -> str | None:
+def _comparison(
+    tmp_path: Path, src: str, *, header: str = PLAIN_HEADER, standard: str = "c17", defines: Sequence[str] = (), flags: Sequence[str] = ()
+) -> str | None:
     ctx = make_project(tmp_path, header=header, src='#include "add.h"\n' + src)
     ctx.spec.language.standard = standard
+    ctx.spec.compile.defines, ctx.spec.compile.flags = list(defines), list(flags)
     verdict = compare_without_proving(ctx)
     assert verdict is None or verdict.outcome is Outcome.ERROR, verdict
     return verdict and verdict.summary

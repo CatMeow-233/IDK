@@ -10,6 +10,7 @@ from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp.argv import ELEVEN_DAYS_S, KEEP_TEMP_FILES_FLAG, PROPERTY_REPORT_FLAG, build_property_report_argv
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
 from leanc.backends.wp.framac_run import FramaCRun
+from leanc.backends.wp.library_reads import RESERVED_NAME_FLAGS
 from leanc.backends.wp.verdict import Verdict, first_stop
 from leanc.foundation.runner import ProcResult
 from leanc.specs.model import Spec
@@ -141,6 +142,8 @@ class FakeFramaC:
                 entered = [name for name in ENTERED_NAME_RE.findall(text) if not name.startswith("<")]
                 Path(argv[argv.index(HEADER_INCLUDE_FILE) + 2]).write_text("".join(f"{name}\n" for name in entered))
             return _finished(argv, kw, stdout=text)
+        if RESERVED_NAME_FLAGS[0] in argv:
+            return _finished(argv, kw)
         if PROPERTY_REPORT_FLAG in argv:
             return _finished(argv, kw, **self.property_report)
         return (next(self.cpu_limited_runs) if str(ELEVEN_DAYS_S) in argv else self.proof).answer(argv, kw)
