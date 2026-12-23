@@ -23,7 +23,7 @@ from inductive_gate_support import (
 )
 from inductive_replay_support import mutated
 
-from leanc.backends.approved_view import CHANGED_WITHOUT_EDITABLE_FILES, EDITABLE_DEPENDENCE_RULE_ID
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, CHANGED_WITHOUT_EDITABLE_FILES, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.inductive.evidence import LOOP_PROPERTY_CLASSES
 from leanc.foundation.reasons import Reason
@@ -125,6 +125,7 @@ def test_a_harness_that_needs_the_editable_files_is_named_beside_another_result(
     assert result.outcome is outcome and codes(result) == [reason], result.summary
     (named,) = result.diagnostics
     assert named.rule_id == EDITABLE_DEPENDENCE_RULE_ID and CHANGED_WITHOUT_EDITABLE_FILES in named.message
+    assert result.details[APPROVED_FILE_PROBLEMS] == [named.message]
 
 
 def test_cbmc_runs_get_exactly_these_arguments(tmp_path, recording):

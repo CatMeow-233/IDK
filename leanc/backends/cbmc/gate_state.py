@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.argv import Mode, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
@@ -28,7 +29,7 @@ from leanc.backends.cbmc.execution import (
 from leanc.backends.cbmc.implicit_int import ImplicitInt
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs
-from leanc.backends.cbmc.text_agreement import TextProblem, snapshot_file
+from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
@@ -41,7 +42,6 @@ from leanc.rules.assigned_conditions import (
     refused_conditions,
 )
 from leanc.rules.harness_assumptions import listed_assumptions
-from leanc.rules.preprocessor import flagged_linemarker
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import unmeasured_bounded_release
@@ -49,7 +49,6 @@ from leanc.toolchain.cprover import unmeasured_bounded_release
 MAX_RECORDED_WARNINGS = 50
 ASSIGNED_CONDITION_WARNING = "assignment where Boolean argument is expected"
 UNMEASURED_RELEASE_RULE_ID = "unmeasured-cbmc-release"
-HARNESS_PROBLEMS = "harness_problems"
 
 
 @dataclass(frozen=True)
@@ -83,7 +82,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "implicit_int": [],
         "front_end_words": [],
         "project_text": {"agreement": {}, "problems": []},
-        HARNESS_PROBLEMS: [],
+        APPROVED_FILE_PROBLEMS: [],
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
@@ -116,6 +115,7 @@ class CbmcGate:
     gap_reasons: list[str] = field(default_factory=list)
     held_problems: list[ToolProblem] = field(default_factory=list)
     assigned_conditions: list[AssignedCondition] = field(default_factory=list)
+    harness_conditions: list[AssignedCondition] = field(default_factory=list)
 
     @classmethod
     def start(cls, ctx: BackendContext) -> CbmcGate:
@@ -205,14 +205,8 @@ class CbmcGate:
         self.record_unit_problem(problem.unit, problem.summary)
 
     def record_unit_problem(self, unit: str | None, reason: str) -> None:
-        if unit == self.ctx.spec.verification.harness and not self.harness_enters_editable_files():
-            self.details[HARNESS_PROBLEMS].append(reason)
-
-    def harness_enters_editable_files(self) -> bool:
-        project_file = snapshot_file(self.ctx)
-        lines = Path(self.inputs.as_preprocessed[-1]).read_text(encoding="utf-8").split("\n")
-        entered = {project_file(marker.file) for line in lines if (marker := flagged_linemarker(line)) is not None}
-        return not entered.isdisjoint(self.ctx.spec.editable_paths())
+        if unit == self.ctx.spec.verification.harness:
+            self.details[APPROVED_FILE_PROBLEMS].append(reason)
 
     def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:
@@ -237,8 +231,9 @@ class CbmcGate:
         views = [(text, UnitView(text)) for text in texts]
         self.details["harness_assumptions"] = listed_assumptions(views[-1:])
         self.details["editable_assumptions"] = listed_assumptions(views[:-1])
-        for text, view in views:
-            self.assigned_conditions += assigned_condition_sites(text, view)
+        sites = [assigned_condition_sites(text, view) for text, view in views]
+        self.assigned_conditions += [condition for found in sites for condition in found]
+        self.harness_conditions = sites[-1]
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)
@@ -247,6 +242,12 @@ class CbmcGate:
         self.gap_reasons.append(assigned_conditions_text(found))
         self.diagnostics.extend(_assigned_condition_diagnostic(item) for item in found)
         self.details["assigned_conditions"] = [item.detail() for item in found]
+        harness = self.ctx.spec.verification.harness
+        in_the_harness = [
+            item for item in found if item in self.harness_conditions or (item.location is not None and item.location.file == harness)
+        ]
+        if in_the_harness:
+            self.record_unit_problem(harness, assigned_conditions_text(in_the_harness))
 
     def record_no_body_properties(self, results: list[dict]) -> set[str]:
         callers: set[str] = set()

@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 from inductive_gate_support import iset_context
-from record_layout_support import SOURCE_FILE, layout_project
+from record_layout_support import HARNESS_FILE, SOURCE_FILE, layout_project
 from review_support import write_project
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.gate import OPERAND_AGREEMENT
-from leanc.backends.cbmc.gate_state import HARNESS_PROBLEMS, CbmcGate
-from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.inductive import run_inductive
 from leanc.cli import main
 from leanc.foundation.status import EXIT_CODES, Outcome, Status
@@ -156,16 +156,11 @@ def test_a_problem_that_depends_on_the_editable_code_leaves_repair_its_rounds(ca
     assert len(data["repair_rounds"]) == (2 if proposed else 1)
 
 
-@pytest.mark.parametrize("entered, unit, recorded", [(HEADER_OF_THE_EXAMPLE, 0, False), (HEADER_OF_THE_EXAMPLE, 1, True), (SOURCE_FILE, 1, False)])
-def test_only_a_problem_of_a_harness_without_editable_code_holds_for_every_candidate(tmp_path, entered, unit, recorded):
-    ctx = layout_project(tmp_path, source="int a;\n")
-    harness = ctx.spec.verification.harness
-    text = tmp_path / "harness.i"
-    text.write_text(f'# 1 "{harness}"\n# 1 "{entered}" 1\nint a;\n# 2 "{harness}" 2\n')
-    gate = CbmcGate.start(ctx)
-    gate.use_inputs(ProgramInputs(as_preprocessed=("", str(text)), verify=(), vacuity=(), sites=()))
-    gate.hold_problem(OPERAND_AGREEMENT, ToolProblem(Outcome.ERROR, "why", unit=(SOURCE_FILE, harness)[unit]))
-    assert gate.details[HARNESS_PROBLEMS] == (["why"] if recorded else [])
+@pytest.mark.parametrize("unit, recorded", [(SOURCE_FILE, []), (HARNESS_FILE, ["why"]), (None, [])])
+def test_only_a_problem_of_the_harness_unit_holds_for_every_candidate(tmp_path, unit, recorded):
+    gate = CbmcGate.start(layout_project(tmp_path, source="int a;\n"))
+    gate.hold_problem(OPERAND_AGREEMENT, ToolProblem(Outcome.ERROR, "why", unit=unit))
+    assert gate.details[APPROVED_FILE_PROBLEMS] == recorded
 
 
 def test_a_problem_of_the_harness_that_a_candidate_reveals_ends_the_rounds(capsys, example_copy, needs_toolchain):

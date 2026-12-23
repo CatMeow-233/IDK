@@ -347,7 +347,9 @@ def approved_harness_problem(
     checked = Path(inputs.as_preprocessed[-1]).read_bytes().decode("utf-8")
     what = f"the text of the harness {harness}"
     dependence = text_dependence(ctx, what, checked, without_banner(proc.stdout), proc.stderr)
-    return None if dependence is None else ToolProblem(Outcome.ERROR, dependence, [dependence_diagnostic(TOOL, harness, dependence)])
+    if dependence is None:
+        return None
+    return ToolProblem(Outcome.ERROR, dependence, [dependence_diagnostic(TOOL, harness, dependence)], unit=harness)
 
 
 def _declaration_problem(declared: list[str]) -> ToolProblem:

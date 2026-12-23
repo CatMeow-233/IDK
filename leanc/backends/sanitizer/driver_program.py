@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.sanitizer.build import BUILD_TOOL, bindings_are_checked, build_command, link_map_path
 from leanc.backends.sanitizer.driver_object import DriverObject, driver_object
 from leanc.backends.sanitizer.link_evidence import driver_bindings, linker_script, parse_link_map
@@ -96,6 +96,7 @@ class DriverProgram:
             rule_id = EDITABLE_DEPENDENCE_RULE_ID if self.binding_problem is None else DRIVER_BINDINGS_RULE_ID
             location = Location(file=self.rel)
             diagnostics.append(Diagnostic(tool=BUILD_TOOL, rule_id=rule_id, severity="error", message=problem[1], location=location))
+            self.details.setdefault(APPROVED_FILE_PROBLEMS, []).append(problem[1])
         return problem
 
     def _checked_bindings(self) -> tuple[Outcome, str] | None:
