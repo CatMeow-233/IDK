@@ -100,8 +100,8 @@ smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間�
 `TIMEOUT`（重跑，或加大 `timeout_s`）；prover 當掉或記憶體不足 → `TOOL_ERROR`（簡化契約，或從 `provers` 移除該 prover；
 每個 prover 的記憶體上限是 `memory_mb` 的一半，最多 1000 MB，所以加大 `memory_mb` 只在它小於 2000 時有用）。CPU 時間由執行目錄中的
 小型腳本限制，專案因此不能位於 noexec 掛載（`TOOL_ERROR`）。`timeout_s` 是每次執行 Frama-C 的
-時限，所以列出 n 個 prover 時，Frama-C 合計最多花 2 + n 倍的 `timeout_s`：
-證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質（不執行 prover）。
+時限，所以列出 n 個 prover 時，Frama-C 合計最多花 2 + n 倍的 `timeout_s`，每個寫出 `sizeof`、`_Alignof` 或 `offsetof` 的可編輯原始檔再多一次：
+證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質；多出的一次在重做之前核對大小常數（後兩者不執行 prover）。
 可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、

@@ -508,3 +508,28 @@ def test_an_out_of_bounds_write_behind_a_va_list_size_is_not_proved(tmp_path):
     assert result.outcome is Outcome.ERROR, result.summary
     (diagnostic,) = result.diagnostics
     assert (diagnostic.rule_id, diagnostic.location.file, diagnostic.location.line) == (CONSTANT_RULE_ID, "src/impl.c", 7)
+
+
+def _limits_of_the_frama_c_runs(monkeypatch) -> list[float]:
+    limits: list[float] = []
+    answer = BackendContext.run
+
+    def run(self, argv, **kwargs):
+        if Path(argv[0]).name == "frama-c":
+            limits.append(kwargs["limits"].timeout_s)
+        return answer(self, argv, **kwargs)
+
+    monkeypatch.setattr(BackendContext, "run", run)
+    return limits
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+def test_the_sizes_cost_one_more_frama_c_run_before_the_smoke_tests_are_repeated(tmp_path, monkeypatch):
+    src = '#include "add.h"\n' + AGREED_CONSTANTS["local bound"]
+    ctx = make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=src, wp={"provers": ["alt-ergo", "z3"]})
+    limits = _limits_of_the_frama_c_runs(monkeypatch)
+    result = run_wp(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    runs = [name for name, argv in result.details["argv"].items() if Path(argv[0]).name == "frama-c"]
+    assert runs == ["wp", "frama-c-check-0", "wp-smoke-0", "wp-smoke-1", "wp-assumed-properties"]
+    assert limits == [ctx.spec.wp.timeout_s] * len(runs)
