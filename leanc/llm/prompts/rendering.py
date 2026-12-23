@@ -30,6 +30,7 @@ MAX_ATTEMPT_FAILURES = 4
 MAX_ATTEMPT_ERRORS = 10
 MAX_ATTEMPT_VIOLATIONS = 10
 MIN_SHARED_STEPS = 3
+SAME_AS = "the same as for {id} above in this list"
 CODE_RULES_HEADING = "## Rules for the code (an answer that breaks one is refused before any test or proof runs)"
 LAST_ATTEMPT_HEADING = (
     "## The last candidate that was checked: round {number} (NOT accepted: the sources above do not contain it, and "
@@ -63,7 +64,7 @@ def render_diagnostic(d: Diagnostic, limits: PromptLimits = DEFAULT_LIMITS) -> s
 
 
 def _text_or_reference(text: str, first_with_it: FailureReport | None) -> str:
-    return min(text, f"the same as for {first_with_it.id} above", key=len) if first_with_it is not None else text
+    return min(text, SAME_AS.format(id=first_with_it.id), key=len) if first_with_it is not None else text
 
 
 def _inputs_line(f: FailureReport, limits: PromptLimits, earlier: list[FailureReport]) -> str:
@@ -105,7 +106,7 @@ def _step_line(step: TraceStep) -> str:
 def _trace_lines(f: FailureReport, limits: PromptLimits, earlier: list[FailureReport]) -> list[str]:
     start, total = _window_start(f, limits), len(f.trace)
     first, after, other = _steps_printed_before(f, earlier, limits)
-    reference = [f"    (steps {first + 1} to {after} are the same as for {other} above)"] if other else []
+    reference = [f"    (steps {first + 1} to {after} are {SAME_AS.format(id=other)})"] if other else []
     return [
         f"  trace (steps {start + 1} to {total} of {total}):",
         *map(_step_line, f.trace[start:first]),

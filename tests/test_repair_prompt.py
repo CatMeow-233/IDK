@@ -158,7 +158,7 @@ def _entries(failures: list[FailureReport]) -> list[str]:
 
 
 def _named_steps(entry: str, target: FailureReport) -> list[int]:
-    named = re.search(rf"\(steps (\d+) to (\d+) are the same as for {re.escape(target.id)} above\)", entry)
+    named = re.search(rf"\(steps (\d+) to (\d+) are the same as for {re.escape(target.id)} above in this list\)", entry)
     return [] if named is None else list(range(int(named.group(1)) - 1, int(named.group(2))))
 
 
@@ -206,7 +206,7 @@ def test_two_inductive_reasons_keep_both_explanations_and_a_repeated_one_is_name
     text = render_failures(failures)
     assert len({failure.explanation for failure in failures}) == 2
     assert all(text.count(failure.explanation) == 1 for failure in failures)
-    assert f"explanation: the same as for {failures[1].id} above" in text.split("- id: ")[3]
+    assert f"explanation: the same as for {failures[1].id} above in this list" in text.split("- id: ")[3]
 
 
 def test_a_short_text_is_repeated_rather_than_referred_to():
@@ -220,3 +220,16 @@ def test_the_last_attempt_names_a_finding_once_and_keeps_those_it_does_not_print
     text = render_attempt(attempt, 2)
     assert text.count("- [cbmc]") == 1 and f"assertion number {MAX_ATTEMPT_FAILURES + 1} [" in text
     assert "new errors" not in render_attempt(replace(attempt, errors=attempt.errors[:1]), 2)
+
+
+def test_a_reference_in_the_last_attempt_means_its_own_list_not_the_same_id_before_it(spec):
+    def inputs(first: int) -> list[CounterexampleInput]:
+        return [CounterexampleInput(name=f"param value_{n}", value=str(first * n)) for n in range(1, 4)]
+
+    current = _counterexample(1, 6, inputs=inputs(1))
+    changed = _counterexample(1, 9, inputs=inputs(100))
+    attempt = AttemptFeedback(round=1, diff="+x\n", failures=[changed, _counterexample(2, 9, inputs=inputs(100))])
+    prompt = build_repair_prompt(_request(spec, round=2, failures=[current], last_attempt=attempt)).user
+    assert prompt.count(f"- id: {current.id}\n") == 2
+    assert prompt.count(f"the same as for {current.id} above in this list") == 2
+    assert prompt.count(f"the same as for {current.id}") == 2
