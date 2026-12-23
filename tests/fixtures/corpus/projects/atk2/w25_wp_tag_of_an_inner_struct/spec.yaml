@@ -1,0 +1,27 @@
+leanc_spec: 1
+spec_id: w25-wp-tag-of-an-inner-struct
+version: 1
+title: "A struct of a function with the tag of a wider struct outside it"
+requirement: |
+  Return count.
+language: {name: c, standard: c17}
+target:
+  function: w_keep
+  signature: "int w_keep(int count)"
+  params:
+    - {name: count, type: "int", description: "0 to 100000"}
+  returns: {type: "int", description: "count"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

@@ -32,6 +32,7 @@ from leanc.backends.cbmc.operand_conversions import (
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_tree import RefusedCode, constant_of
 from leanc.rules.enum_operands import (
     DEFINED_IN_AN_EXPRESSION, FILE_SCOPE, EnumRewrite, differing_function, may_read_enums_differently,
 )
@@ -239,6 +240,18 @@ def test_a_number_in_an_attribute_is_not_the_value_of_the_enumerator(tmp_path):
     text = 'enum u { A __attribute__((annotate("level", -5))), B };\nint f(enum u a) { return a - 1 > 0; }\n'
     result, _ = converted(enum_context(tmp_path), text)
     assert result == text.replace("return a", "return ((unsigned int)(a))")
+
+
+def test_a_constant_that_is_a_truth_value_is_read_as_a_number(tmp_path):
+    text = "enum u { OFF = 4, ON = (_Bool)OFF - 5, NO = (_Bool)0 };\nstruct s { enum u k : (_Bool)1; };\nint f(enum u a, enum u b) { return a - b > ON; }\n"
+    result, _ = converted(enum_context(tmp_path), text)
+    assert result == text.replace("a - b", "((int)(a)) - ((int)(b))")
+
+
+@pytest.mark.parametrize("value", ["", "4.5", "(void *)4", "0x4"])
+def test_a_constant_without_a_number_is_refused(value):
+    with pytest.raises(RefusedCode):
+        constant_of({"kind": "EnumConstantDecl", "name": "ON", "inner": [{"kind": "ConstantExpr", "value": value}]})
 
 
 @pytest.mark.parametrize("declared", ["enum u : unsigned;", "enum u : unsigned char { A };", "enum u : unsigned long { A };"])
