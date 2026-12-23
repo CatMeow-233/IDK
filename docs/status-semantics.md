@@ -124,7 +124,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 報告以 `assumptions`（前兩項）與 `limitations`（後兩項）說明以下各點；它們不影響判定：
 
-* **程式中的假設**：從 `cbmc --preprocess` 輸出的文字（插入 enum 型別轉換之前）列出 harness 單元的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界。
+* **程式中的假設**：從 `cbmc --preprocess` 輸出的文字（插入列舉與位元欄位的轉換之前）列出 harness 單元的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界。
   可編輯原始檔前處理後含有的假設（來自受保護標頭檔的巨集或 inline 函式，或 `compile.defines`）另列一條（`details.editable_assumptions`）；
   其中只有 CBMC 讀得到的（例如 `#ifdef __CPROVER__` 之下的巨集）是兩個工具的專案文字不同，`cbmc` 關卡因此為 INCONCLUSIVE；
   無法分類的位置（包括以 asm label 或 alias 屬性取得這個名稱的函式）使該條寫成「not listed」。`verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
