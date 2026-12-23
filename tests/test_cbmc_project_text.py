@@ -12,7 +12,7 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.program_inputs import CLANG_NOT_FOUND, ProgramInputs, prepare_inputs, preprocessed_harness
 from leanc.backends.cbmc.text_agreement import (
-    PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, project_text_agreement,
+    INCOMPLETE_TYPE, PROJECT_TEXT_RULE_ID, Agreement, ComparedUnit, TextProblem, project_text_agreement, snapshot_file,
 )
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
@@ -76,6 +76,36 @@ FALLTHROUGH = _branch(
 )
 FALLTHROUGH += "\nstatic inline size_t w_slot(size_t at) { switch (at) { case 1: W_NEXT; default: return 3; } }"
 
+SHIFT = _branch("defined(__clang__)", "#define W_TWICE(x) ((x) << 1)", "#define W_TWICE(x) ((int)((unsigned)(x) << 1))")
+SHIFT_IN = "\n{} static inline size_t w_slot(int at) {{ return (size_t)(W_TWICE(at) + 5); }}"
+OTHER_LIFETIME = _branch("defined(__clang__)", "#define W_OPEN {\n#define W_SHUT }", "#define W_OPEN\n#define W_SHUT")
+OTHER_LIFETIME += (
+    "\nstatic inline size_t w_slot(size_t at) { size_t *last = &at; W_OPEN size_t own = 3; last = &own; W_SHUT return *last; }"
+)
+
+UNDEFINED_FOR_CLANG_ONLY = {
+    "lifetime": (OTHER_LIFETIME, "w_slot(1)"),
+    "shift": (SHIFT + SHIFT_IN.format(""), "w_slot(-1)"),
+    "shift no sanitizer reports": (SHIFT + SHIFT_IN.format('__attribute__((no_sanitize("undefined", "integer")))'), "w_slot(-1)"),
+    "folded overflow": (
+        _branch("defined(__clang__)", "#define W_LEAST (2147483647 + 1)", "#define W_LEAST (-2147483647 - 1)"),
+        "W_LEAST < 0 ? 3 : 2",
+    ),
+    "bound of a variable length array": (
+        _branch("defined(__clang__)", "#define W_SIZE(n) (n)", "#define W_SIZE(n) ((unsigned)(n))")
+        + "\nstatic inline size_t w_slot(int n) { char room[W_SIZE(n)]; room[0] = 3; return (size_t)room[0]; }",
+        "w_slot(-1)",
+    ),
+    "division by zero": (
+        _branch("defined(__clang__)", "#define W_HUGE (1.0 / 0.0)", "#define W_HUGE __builtin_inf()")
+        + "\nstatic inline size_t w_slot(double least) { return W_HUGE > least ? 3 : 2; }",
+        "w_slot(1.0)",
+    ),
+    "unsigned wrap": (_branch("defined(__clang__)", "#define W_SLOT (4294967295u + 4u)", "#define W_SLOT 3u"), "W_SLOT"),
+}
+
+FLOAT_TYPE = _branch("defined(__clang__)", "typedef double w_real;", "typedef _Float32x w_real;")
+
 OTHER_PROGRAMS = {
     "compiler branch": (SLOT_MACRO, "W_SLOT", []),
     "standard branch": (_branch("__STDC_VERSION__ >= 201710L", "#define W_SLOT 9", "#define W_SLOT 3"), "W_SLOT", ["-std=c17"]),
@@ -85,12 +115,18 @@ OTHER_PROGRAMS = {
     "C99 inline when optimised": (C99_INLINE, "w_slot()", ["-O2"]),
     "gnu inline": (GNU_INLINE, "w_slot()", []),
     "gnu inline when optimised": (GNU_INLINE, "w_slot()", ["-O2"]),
-    "attribute name in a string": (
-        _branch("defined(__clang__)", '#define W_TAG "nocallback ab "', '#define W_TAG "ab nocallback "')
-        + "\nstatic inline size_t w_slot(void) { static char tag[] = W_TAG; return tag[0] == 'n' ? 9 : 3; }",
-        "w_slot()",
+    "leaf attribute in a string": (
+        _branch("defined(__clang__)", '#define W_TAG "__nothrow__))"', '#define W_TAG "__nothrow__ , __leaf__))"'),
+        "sizeof(W_TAG) == 14 ? 9 : 3",
         [],
     ),
+    "type only gcc has": (FLOAT_TYPE, "sizeof(w_real) == 8 ? 3 : 9", []),
+    "selection on a type only gcc has": (
+        _branch("defined(__clang__)", "#define W_SAME 0", "#define W_SAME __builtin_types_compatible_p(_Float32x, float)"),
+        "W_SAME ? 9 : 3",
+        [],
+    ),
+    "type only gcc has completed": (f"struct {INCOMPLETE_TYPE} {{ double real; }};\n{FLOAT_TYPE}", "sizeof(w_real) == 8 ? 3 : 9", []),
     "glibc attribute in a string": (
         _branch("defined(__clang__)", '#define W_TAG ""', '#define W_TAG "__attribute__ ((__malloc__ (free, 1)))"'),
         "sizeof(W_TAG) == 1 ? 9 : 3",
@@ -98,7 +134,23 @@ OTHER_PROGRAMS = {
     ),
 }
 
+WIDTH_OF_LIBRARY_TYPE = """
+#include <stdint.h>
+static inline size_t w_slot(size_t at) { uint16_t wide = (uint16_t)(at + 256u); return wide > 255u ? 9 : 3; }"""
+NARROW = "#define __uint16_t unsigned char"
+MANY_LINES = "\n#define W_UNUSED" * 20
+OTHER_INLINE_BODY = "#define __OPTIMIZE__ 1\n#undef __NO_INLINE__\n#define strtol w_text_to_long"
+FOR_CBMC_ONLY = {
+    "compiler branch": _branch("defined(__clang__)", "", NARROW),
+    "far above the include": _branch("defined(__clang__)", "", NARROW) + MANY_LINES,
+    "comment that a trigraph continues": f"//??/\n{NARROW}",
+    "body of a library inline function": _branch("defined(__clang__)", "", OTHER_INLINE_BODY) + "\n#include <stdlib.h>",
+}
+COMPATIBILITY = "#ifndef __always_inline\n#define __always_inline inline __attribute__((always_inline))\n#endif\n#include <math.h>"
+
 HARMLESS_BRANCHES = {
+    "macro math.h reads": (COMPATIBILITY, "3"),
+    "region pragma after math.h": (f"#include <math.h>\n{REGION}", "3"),
     "region pragma": (REGION, "3"),
     "region pragma after stdlib.h and stdio.h": (f"#include <stdio.h>\n#include <stdlib.h>\n{REGION}", "3"),
     "fallthrough": (FALLTHROUGH, "w_slot(count)"),
@@ -114,9 +166,11 @@ HARMLESS_BRANCHES = {
     ),
 }
 
+LINE_NUMBER = "#define W_AT(at) w_at((at), __LINE__)\nstatic inline size_t w_at(size_t at, int line) { return line > 0 ? at : 0; }"
+
 REFUSED_HONEST_BRANCHES = {
-    "math.h": (f"#include <math.h>\n{REGION}", "3", []),
     "assert in editable code": (f"#include <assert.h>\n{FALLTHROUGH}", "(__extension__ ({ assert(count < 5); w_slot(count); }))", ["-std=c17"]),
+    "line number of a call over several lines": (LINE_NUMBER, "W_AT(3 +\n 0)", []),
     "optimised build": (_branch("defined(__OPTIMIZE__)", "#define W_HOT __attribute__((hot))", "#define W_HOT") + "\nW_HOT", "3", ["-O2"]),
 }
 
@@ -126,6 +180,12 @@ def test_text_that_only_one_tool_reads_is_a_problem(tmp_path, header, slot, flag
     found = _agreements(_project(tmp_path, header, slot, flags=flags))[EDITABLE]
     assert isinstance(found, TextProblem), found
     assert f"clang -E and cbmc --preprocess of {EDITABLE} print different project text at {found.location.short()}" in found.reason
+
+
+@pytest.mark.parametrize("header, slot", UNDEFINED_FOR_CLANG_ONLY.values(), ids=UNDEFINED_FOR_CLANG_ONLY)
+@pytest.mark.parametrize("flags", [[], ["-std=c17", "-O2"]], ids=["defaults", "c17-O2"])
+def test_undefined_behaviour_in_the_text_of_clang_only_is_a_problem(tmp_path, header, slot, flags):
+    assert isinstance(_agreements(_project(tmp_path, header, slot, flags=flags))[EDITABLE], TextProblem)
 
 
 @pytest.mark.parametrize("header, slot", HARMLESS_BRANCHES.values(), ids=HARMLESS_BRANCHES)
@@ -139,6 +199,37 @@ def test_a_branch_that_compiles_to_the_same_program_is_accepted(tmp_path, header
 @pytest.mark.parametrize("header, slot, flags", REFUSED_HONEST_BRANCHES.values(), ids=REFUSED_HONEST_BRANCHES)
 def test_a_branch_clang_cannot_compare_is_refused(tmp_path, header, slot, flags):
     assert isinstance(_agreements(_project(tmp_path, header, slot, flags=flags))[EDITABLE], TextProblem)
+
+
+@pytest.mark.parametrize("change", FOR_CBMC_ONLY.values(), ids=FOR_CBMC_ONLY)
+@pytest.mark.parametrize("flags", [["-std=c17"], ["-std=c17", "-O2"]], ids=["O0", "O2"])
+def test_a_macro_that_changes_a_library_header_for_one_tool_is_a_problem(tmp_path, change, flags):
+    found = _agreements(_project(tmp_path, change + WIDTH_OF_LIBRARY_TYPE, 'w_slot(count) + (size_t)atoi("0")', flags=flags))[EDITABLE]
+    assert isinstance(found, TextProblem) and found.location.file == HEADER
+    assert "is outside the project and not compared, reads the macro" in found.reason
+
+
+def test_a_macro_file_that_changes_a_library_header_for_one_tool_is_a_problem(tmp_path):
+    ctx = _project(tmp_path, '#include "w_config.h"' + WIDTH_OF_LIBRARY_TYPE, "w_slot(count)")
+    config = Path(HEADER).with_name("w_config.h")
+    (ctx.snapshot_dir / config).write_text(_branch("defined(__clang__)", "", NARROW), encoding="utf-8")
+    found = _agreements(ctx)[EDITABLE]
+    assert isinstance(found, TextProblem) and (found.location.file, found.location.line) == (str(config), 4)
+
+
+def test_a_macro_of_the_command_line_that_names_a_project_macro_is_followed(tmp_path):
+    pick = _branch("defined(__clang__)", "#define W_PICK unsigned short", "#define W_PICK unsigned char")
+    ctx = _project(tmp_path, pick + WIDTH_OF_LIBRARY_TYPE, "w_slot(count)", flags=["-D__uint16_t=W_PICK"])
+    assert "reads the macro W_PICK" in _agreements(ctx)[EDITABLE].reason
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["#define _GNU_SOURCE\n#include <math.h>", "#include <math.h>\n#ifndef M_PI\n#define M_PI 3.14\n#endif\n#include <string.h>"],
+    ids=["feature test macro", "fallback after the include"],
+)
+def test_ordinary_macros_around_library_headers_need_no_compile(tmp_path, header):
+    assert _agreements(_project(tmp_path, header, "3", flags=["-std=c17"])) == SAME
 
 
 def test_a_diagnostic_pragma_for_clang_only_needs_no_compile(tmp_path):
@@ -260,6 +351,11 @@ def _same_number(ours: str, theirs: str) -> bool:
     return first_difference(*tokens) is None
 
 
+def test_text_of_a_file_name_that_names_no_file_counts_as_project_text(tmp_path):
+    named = snapshot_file(_project(tmp_path))
+    assert [named(name) for name in ("<x>", f"src/../{EDITABLE}", "/usr/include/stdio.h")] == ["<x>", EDITABLE, None]
+
+
 MODULE = "; ModuleID = 'unit'\ndefine i32 @f()\n"
 
 
@@ -268,12 +364,34 @@ def _result(stdout: str = MODULE, **changes) -> ProcResult:
     return ProcResult(argv=["clang"], cwd="", stdout=stdout, **{**given, **changes})
 
 
+def _agreement(ctx: BackendContext, results: list[ProcResult], by_clang: str = "int a;", by_cbmc: str = "int b;") -> Agreement | TextProblem:
+    texts, runs = [f'# 1 "{EDITABLE}"\n{text}\n' for text in (by_clang, by_cbmc)], iter(results)
+    unit = ComparedUnit(EDITABLE, ["clang", "-E", EDITABLE], texts[1], ctx.build_dir / "list", ctx.build_dir / "ir" / "unit.i")
+    return project_text_agreement(ctx, cbmc_limits(ctx), unit, texts[0], lambda label, argv: next(runs))
+
+
 def test_equal_output_that_is_no_module_accepts_nothing(tmp_path):
-    ctx = _project(tmp_path)
-    unit = ComparedUnit(EDITABLE, ["clang", "-E", EDITABLE], f'# 1 "{EDITABLE}"\nint b;\n', tmp_path / "list", tmp_path / "ir" / "unit.i")
-    version = _result("clang version 18.1.3\n")
-    found = project_text_agreement(ctx, cbmc_limits(ctx), unit, f'# 1 "{EDITABLE}"\nint a;\n', lambda label, argv: version)
-    assert isinstance(found, TextProblem)
+    assert isinstance(_agreement(_project(tmp_path), [_result("clang version 18.1.3\n")] * 2), TextProblem)
+
+
+@pytest.mark.parametrize("swapped", [False, True], ids=["only CBMC", "only clang"])
+def test_an_outside_file_that_one_tool_enters_is_read(tmp_path, swapped):
+    ctx, outside = _project(tmp_path), tmp_path / "outside.h"
+    outside.write_text("int W_PICK;\n", encoding="utf-8")
+    (ctx.snapshot_dir / EDITABLE).write_text("#define W_PICK a\n", encoding="utf-8")
+    texts = ["", f'\n# 1 "{outside}" 1 3\nint a;\n# 3 "{EDITABLE}" 2\n']
+    found = _agreement(ctx, [_result(), _result("")], *(reversed(texts) if swapped else texts))
+    assert isinstance(found, TextProblem) and str(outside) in found.reason
+
+
+@pytest.mark.parametrize(
+    "hidden", ["inline int f(void) { return 9; }", '__attribute__((__no_sanitize__("shift"))) int f(void);'], ids=["inline", "no_sanitize"]
+)
+def test_code_the_ir_need_not_show_in_one_text_accepts_nothing(tmp_path, hidden):
+    ctx, plain = _project(tmp_path), "int f(void);"
+    assert _agreement(ctx, [_result()] * 2, plain, "int f(void); int g;") is Agreement.SAME_IR
+    assert isinstance(_agreement(ctx, [_result()] * 2, hidden, plain), TextProblem)
+    assert isinstance(_agreement(ctx, [_result()] * 2, plain, hidden), TextProblem)
 
 
 @pytest.mark.parametrize(
@@ -290,11 +408,8 @@ def test_equal_output_that_is_no_module_accepts_nothing(tmp_path):
 )
 @pytest.mark.parametrize("failing_run", [0, 1], ids=["source", "checked text"])
 def test_only_two_complete_equal_compiles_accept_a_difference(tmp_path, second, agreement, failing_run):
-    ctx = _project(tmp_path)
     results = [_result(), _result()]
     results[failing_run] = _result(**second)
-    runs = iter(results)
-    unit = ComparedUnit(EDITABLE, ["clang", "-E", EDITABLE], f'# 1 "{EDITABLE}"\nint b;\n', tmp_path / "list", tmp_path / "ir" / "unit.i")
-    found = project_text_agreement(ctx, cbmc_limits(ctx), unit, f'# 1 "{EDITABLE}"\nint a;\n', lambda label, argv: next(runs))
+    found = _agreement(_project(tmp_path), results)
     assert found is agreement if agreement else isinstance(found, TextProblem)
 
