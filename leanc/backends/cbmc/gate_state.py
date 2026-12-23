@@ -219,10 +219,11 @@ class CbmcGate:
 
     def read_texts(self, inputs: ProgramInputs) -> None:
         texts = [Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed]
-        self.details["harness_assumptions"] = listed_assumptions(texts[-1:])
-        self.details["editable_assumptions"] = listed_assumptions(texts[:-1])
-        for text in texts:
-            self.assigned_conditions += assigned_condition_sites(text, UnitView(text))
+        views = [(text, UnitView(text)) for text in texts]
+        self.details["harness_assumptions"] = listed_assumptions(views[-1:])
+        self.details["editable_assumptions"] = listed_assumptions(views[:-1])
+        for text, view in views:
+            self.assigned_conditions += assigned_condition_sites(text, view)
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)

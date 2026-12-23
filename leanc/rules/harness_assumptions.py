@@ -89,11 +89,11 @@ def assumption_texts(pp: str, assumes: Iterable[AssumeSite]) -> tuple[str, ...]:
     return tuple(texts)
 
 
-def listed_assumptions(units: Iterable[str]) -> dict[str, list[str]]:
+def listed_assumptions(units: Iterable[tuple[str, UnitView]]) -> dict[str, list[str]]:
     assumptions: list[str] = []
     unclassified: list[str] = []
-    for pp in units:
-        assumes, problems = assume_sites(UnitView(pp))
+    for pp, view in units:
+        assumes, problems = assume_sites(view)
         assumptions += assumption_texts(pp, assumes)
         unclassified += problems
     return {"assumptions": list(dict.fromkeys(assumptions)), "unclassified": list(dict.fromkeys(unclassified))}

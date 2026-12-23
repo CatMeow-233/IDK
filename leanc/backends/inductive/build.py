@@ -266,7 +266,7 @@ class _Builder:
         self.result.claimed_calls = self.layouts[BuildMode.VERIFY].calls
         self.result.reach_sites = reach_sites(self.harness[BuildMode.VACUITY].text)
         self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY].assumes)
-        self.result.editable_assumptions = listed_assumptions(unit.pp for unit in self.editable)
+        self.result.editable_assumptions = listed_assumptions((unit.pp, UnitView(unit.pp)) for unit in self.editable)
         return None
 
     def lay_out_harness(self, mode: BuildMode, text: str) -> BuildProblem | None:
