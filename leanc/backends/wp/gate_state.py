@@ -105,10 +105,13 @@ class WpGate:
         )
 
     def invoke(
-        self, what: str, tool: str, argv: list[str], limits: Limits, env: dict[str, str] | None = None
+        self, what: str, tool: str, argv: list[str], limits: Limits, env: dict[str, str] | None = None,
+        stdin_data: bytes | None = None,
     ) -> ProcResult:
         ctx = self.ctx
-        proc = ctx.run(argv, limits=limits, cwd=self.snapshot, env_extra={**self.env, **(env or {})}, mounts=self.mounts)
+        proc = ctx.run(
+            argv, limits=limits, cwd=self.snapshot, env_extra={**self.env, **(env or {})}, stdin_data=stdin_data, mounts=self.mounts
+        )
         log = self.raw_root / f"{what}.log"
         log.write_text(redact(proc.stdout + (STDERR_SEPARATOR + proc.stderr if proc.stderr else "")), encoding="utf-8")
         self.details["raw"][f"{what}_log"] = ctx.relrun(log)

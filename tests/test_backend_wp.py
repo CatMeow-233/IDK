@@ -112,7 +112,7 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
     assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}
     clang_runs = [i.argv for i in res.invocations if i.tool == "clang"]
-    assert [argv[-1] for argv in clang_runs] == ["-dumpmachine", "src/impl.c", "src/impl.c"]
+    assert [argv[-1] for argv in clang_runs] == ["-dumpmachine", "src/impl.c", "src/impl.c", "-"]
     assert "-ast-dump=json" in clang_runs[1] and "-E" in clang_runs[2]
 
 

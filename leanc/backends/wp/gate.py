@@ -44,7 +44,7 @@ from leanc.backends.wp.installation import (
     tool_path,
     why3_config_provers,
 )
-from leanc.backends.wp.model_gaps import MODEL_GAPS_DETAIL, ModelGap, gap_details, gaps_in_code
+from leanc.backends.wp.model_gaps import MODEL_GAPS_DETAIL, ModelGap, gap_details, gaps_in_code, overridden_initializers
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
 from leanc.backends.wp.syntax_trees import global_variables, project_declarations
 from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
@@ -63,6 +63,7 @@ MAX_FILE_MB = 1024
 WHY3_DETECT_TIMEOUT_S = 60.0
 MAX_NOTED_ACSL_VIOLATIONS = 10
 MAX_WHY3_ERROR_TAIL = 300
+UNREAD_TEXT_CONSEQUENCE = "so a side effect that a later initializer overrides would go unseen; no verdict"
 NON_AUTOMATIC_PROVER_ADVICE = (
     "which is not an automatic prover that WP starts (script replay / interactive provers could reuse proofs not "
     "produced by this run; qed is WP's own simplifier, which always runs and tries no smoke test); use e.g. alt-ergo, "
@@ -100,7 +101,7 @@ class _WpRun(WpGate):
 
     def _decide_from_runs(self) -> Verdict:
         proof = FramaCRun(self)
-        stop = first_stop(proof.execute, lambda: self._compare_entered_files(proof), proof.read_report)
+        stop = first_stop(proof.execute, lambda: self._read_clang_texts(proof), proof.read_report)
         if stop is not None:
             return stop
         self._record_warning_facts(proof)
@@ -225,7 +226,7 @@ class _WpRun(WpGate):
         problem = reserved_name_problem(self.spec)
         return None if problem is None else Verdict(Outcome.ERROR, problem)
 
-    def _compare_entered_files(self, run: FramaCRun) -> Verdict | None:
+    def _read_clang_texts(self, run: FramaCRun) -> Verdict | None:
         files = frama_c_unit_files(self.ctx, run.text_dir)
         for index, rel in enumerate(self.spec.sources.editable):
             unit = os.path.normpath(rel).replace(os.sep, "/")
@@ -241,6 +242,10 @@ class _WpRun(WpGate):
             )
             if problem is not None:
                 return Verdict(Outcome.ERROR, problem)
+            overridden = overridden_initializers(self, index, proc.stdout)
+            if overridden is None:
+                return Verdict(Outcome.ERROR, f"clang could not read its own preprocessed text of {rel}, {UNREAD_TEXT_CONSEQUENCE}")
+            self.code_gaps += overridden
         return None
 
     def _prepare_run(self) -> Verdict | None:

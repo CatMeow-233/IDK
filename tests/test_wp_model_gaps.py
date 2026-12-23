@@ -16,6 +16,7 @@ from leanc.backends.wp.frama_c_warnings import (
     WHAT_TO_DO,
     warning_gap,
 )
+from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline.repair_progress import proof_repairable
@@ -204,6 +205,19 @@ def test_a_used_bit_field_of_a_system_header_is_a_gap_that_repair_cannot_close(t
 def test_a_syntax_tree_that_cannot_be_read_ends_without_a_verdict(fake_framac, answer, outcome):
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree=answer))
     assert res.outcome is outcome and "syntax tree" in res.summary
+
+
+def test_a_lost_side_effect_without_a_place_blocks_the_proof(fake_framac):
+    note = {"stderr": "note: previous initialization is here (side effects may not occur at run time)\n"}
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, initializers=note))
+    assert res.outcome is Outcome.INCONCLUSIVE and OVERRIDDEN_INITIALIZER in res.summary
+    assert res.failures[0].location is None and not proof_repairable(_verified(res))
+
+
+@pytest.mark.parametrize("answer", [{"exit_code": 1}, {"output_truncated": True}, {"timed_out": True, "exit_code": None}])
+def test_preprocessed_text_that_clang_cannot_read_ends_without_a_verdict(fake_framac, answer):
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, initializers=answer))
+    assert res.outcome is Outcome.ERROR and "its own preprocessed text of src/impl.c" in res.summary
 
 
 def test_no_clang_is_an_error(fake_framac):
