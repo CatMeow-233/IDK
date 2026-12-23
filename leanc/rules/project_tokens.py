@@ -269,16 +269,18 @@ class _Functions(NamedTuple):
 
 
 def _inline_function(declaration: list[str]) -> _InlineFunction:
-    name = NO_NAME
+    name = None
     linkage = set()
     depth = 0
-    for before, text in zip([NO_NAME, *declaration], declaration):
-        if text == "(" and depth == 0 and name == NO_NAME and before not in GROUPED_SPECIFIERS:
+    for before, text, after in zip([NO_NAME, *declaration], declaration, [*declaration[1:], NO_NAME]):
+        if text == "(" and depth == 0 and name is None and before not in GROUPED_SPECIFIERS:
             name = before
         depth += (text == "(") - (text == ")")
+        if (text, after, depth) == (")", "(", 0) and name is not None:
+            name = NO_NAME
         if depth == 0 and text in LINKAGE_WORDS:
             linkage.add(text)
-    return _InlineFunction(name, frozenset(linkage))
+    return _InlineFunction(name or NO_NAME, frozenset(linkage))
 
 
 def _read_functions(tokens: list[Token]) -> _Functions:
@@ -304,8 +306,6 @@ def _read_functions(tokens: list[Token]) -> _Functions:
 
 
 def inline_bodies_clang_may_omit(project: list[Token], unit: list[Token]) -> bool:
-    if any(STATIC not in function.linkage for function in _read_functions(project).inline):
-        return True
     inline, used = _read_functions(unit)
     used |= {NO_NAME, *(token.text for token in project)}
     return any(not function.linkage or (STATIC not in function.linkage and function.name in used) for function in inline)

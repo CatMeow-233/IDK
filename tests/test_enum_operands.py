@@ -32,7 +32,9 @@ from leanc.backends.cbmc.operand_conversions import (
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import DEFINED_IN_AN_EXPRESSION, EnumRewrite, may_read_enums_differently
+from leanc.rules.enum_operands import (
+    DEFINED_IN_AN_EXPRESSION, FILE_SCOPE, EnumRewrite, differing_function, may_read_enums_differently,
+)
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
 
@@ -108,6 +110,10 @@ DEFINED_WHERE_THE_TREE_SHOWS_IT = [
 ]
 
 
+MODULE = (
+    "define internal i32 @f(i32 %0) #0 {\n  %2 = add nsw i32 %0, 1\n  ret i32 %2\n}\n"
+    'define i32 @"g"() {\n  ret i32 0\n}\ndeclare i32 @k()'
+)
 NUMBERS_IN_ONE_ENUMERATOR = 26
 SECONDS_FOR_ONE_ENUMERATOR = 5.0
 ENUMERATORS_AFTER_A_LARGE_ONE = 10_000
@@ -140,6 +146,22 @@ def test_the_optional_checks_fail_for_an_enum_operand_as_for_its_integer_type(tm
     expected = failed_optional_checks(tmp_path, checked_program(FORMS, INTEGER_DECLARATIONS))
     assert failed_optional_checks(tmp_path, result) == expected
     assert len(expected - failed_optional_checks(tmp_path, text)) > len(expected) / 2
+
+
+@pytest.mark.parametrize(
+    "other, place",
+    [
+        (MODULE, None),
+        (MODULE.replace("add nsw", "add"), "f"),
+        (MODULE.replace("i32 0", "i32 1"), "g"),
+        (MODULE.replace("@k", "@l"), FILE_SCOPE),
+        (MODULE + "\ndeclare void @m()", FILE_SCOPE),
+    ],
+)
+def test_the_function_whose_code_differs_is_found(other, place):
+    assert differing_function(MODULE, other) == place
+    assert differing_function(other, MODULE) == place
+    assert differing_function(MODULE, MODULE.replace("add nsw", "add"), whatever_the_sign=True) is None
 
 
 @pytest.mark.parametrize("text", NO_ENUM_TYPE.values(), ids=NO_ENUM_TYPE.keys())
