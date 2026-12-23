@@ -71,13 +71,12 @@ def job_count(text: str) -> int:
     return jobs
 
 
-def parser_with_jobs(script: str, description: str) -> argparse.ArgumentParser:
+def parser_with_jobs(script: str, description: str, jobs: int = os.cpu_count() or 1) -> argparse.ArgumentParser:
     own = Path(script).resolve()
     parser = argparse.ArgumentParser(prog=f"python -m scripts.{own.stem}", description=description)
     if own.parent.parent != REPO:
         parser.error(f"{own} would test {REPO}, where its imports come from: use python -m in the checkout to test")
-    parser.add_argument("--jobs", type=job_count, default=os.cpu_count() or 1,
-                        help="processes at the same time (default: the CPU count)")
+    parser.add_argument("--jobs", type=job_count, default=jobs, help="processes at the same time (default: %(default)s)")
     return parser
 
 

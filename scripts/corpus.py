@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from scripts.corpus_calls import REPO, CorpusInterrupted, children_stopped_on_signals, run_parallel
+from scripts.corpus_calls import REPO, CorpusInterrupted, children_stopped_on_signals, parser_with_jobs, run_parallel
 from scripts.corpus_history import (
     PROJECTS_RELATIVE,
     CorpusUsageError,
@@ -266,8 +266,7 @@ def run_corpus(request: RunRequest, runner: Runner, check_environment: Environme
 
 
 def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="python -m scripts.corpus", description=DESCRIPTION)
-    ap.add_argument("--jobs", type=int, default=DEFAULT_JOBS)
+    ap = parser_with_jobs(__file__, DESCRIPTION, DEFAULT_JOBS)
     ap.add_argument("--only", action="append", metavar="GLOB", help="<set>/<project> glob; repeatable")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--write-pins", action="store_true")
@@ -276,8 +275,6 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _usage_problem(args: argparse.Namespace) -> str | None:
-    if args.jobs < 1:
-        return "--jobs must be at least 1"
     if args.pin_changes_since is None:
         return None
     if args.write_pins or args.only:

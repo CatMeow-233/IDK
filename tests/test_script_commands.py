@@ -10,7 +10,7 @@ import pytest
 
 from scripts.corpus_calls import REPO
 
-PARALLEL_COMMANDS = ("scripts.refusal_faults", "scripts.run_experiments", "scripts.sharded_suite")
+PARALLEL_COMMANDS = ("scripts.corpus", "scripts.refusal_faults", "scripts.run_experiments", "scripts.sharded_suite")
 
 
 @pytest.mark.parametrize("command", PARALLEL_COMMANDS)
