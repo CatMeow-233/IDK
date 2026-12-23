@@ -31,6 +31,12 @@ def test_both_notes_share_the_annotation_rules():
     assert repair.replace(REPAIR_TASK, GENERATION_TASK) == generation and REPAIR_TASK in repair
 
 
+def test_both_notes_name_the_code_that_wp_misreads():
+    note = wp_note(_spec("wp_proof_repair"), generation=True)
+    for shape in ("union", "bit-field", "conversion between pointers", "pointer to a struct member", "two parts of one expression"):
+        assert shape in note
+
+
 def test_a_spec_without_the_wp_gate_gets_no_note():
     spec = _spec("safe_array_get")
     assert wp_note(spec, generation=True) is None and "Frama-C" not in _codegen_prompt(spec)
