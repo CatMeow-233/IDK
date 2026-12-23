@@ -30,6 +30,8 @@ CASTS = frozenset({IMPLICIT_CAST, "CStyleCastExpr"})
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 SUBSCRIPT = "ArraySubscriptExpr"
 PARENTHESES = "ParenExpr"
+MEMBER = "MemberExpr"
+DEREFERENCE = "*"
 SAME_OBJECT_KINDS = CASTS | {PARENTHESES, COMPOUND_ASSIGNMENT}
 ASSIGN = "="
 COMMA = ","
@@ -294,8 +296,8 @@ class _Enums:
                 kind = enums.define(node, uses)
                 if kind is not None:
                     by_id[node["id"]] = kind
-            elif node.get("kind") == FIELD_DECL and node.get("isBitfield"):
-                enums.bit_widths[node["id"]] = _constant_of(node) or 0
+            elif node.get("kind") == FIELD_DECL:
+                enums.bit_widths[node["id"]] = (_constant_of(node) or 0) if node.get("isBitfield") else NOT_A_BIT_FIELD
             elif node.get("kind") == TYPEDEF_DECL:
                 owned = {(part.get("ownedTagDecl") or {}).get("id") for part in _nodes(node)}
                 for identity in owned & by_id.keys():
@@ -417,12 +419,12 @@ class _Operands:
 
     def assigned(self, node: dict, target: dict, amount: dict) -> None:
         kind, computed = self.enums.of(target), self.enums.integer(_spelled(node.get("computeLHSType")))
-        if kind == BOOL and self.bit_width(target) != NOT_A_BIT_FIELD:
+        if kind == BOOL and not self.is_no_bit_field(target):
             harmless = KEEPS_ZERO_OR_ONE_WITH_A_TRUTH_VALUE if _is_truth_value(amount) else KEEPS_ZERO_OR_ONE
             if computed is None or node.get("opcode") not in harmless:
                 raise EnumOperandError(
-                    f"CBMC keeps only the lowest bit of the value that `{node.get('opcode')}` stores in the _Bool bit-field "
-                    f"{target.get('name', '')}; write `x = x | y` instead of `x |= y`"
+                    f"CBMC keeps only the lowest bit of the value that `{node.get('opcode')}` stores in a _Bool bit-field, which "
+                    f"{target.get('name') or 'its left operand'} is or may be; write `x = x | y` instead of `x |= y`"
                 )
         if kind is None or not kind.enum or (kind.bits == INT_BITS and computed == INT):
             return
@@ -431,6 +433,13 @@ class _Operands:
         elif computed is None or self.bit_width(target) >= INT_BITS:
             volatile = f"{VOLATILE} " if VOLATILE in target["type"]["qualType"].split() else ""
             self.wrap(target, f"(*({volatile}{kind.name} *)&(", "))")
+
+    def is_no_bit_field(self, target: dict) -> bool:
+        while target["kind"] == PARENTHESES:
+            target = _children(target)[0]
+        if target["kind"] == MEMBER:
+            return self.enums.bit_widths.get(target.get("referencedMemberDecl")) == NOT_A_BIT_FIELD
+        return target["kind"] in (REFERENCE, SUBSCRIPT) or target.get("opcode") == DEREFERENCE
 
     def bit_width(self, operand: dict) -> int:
         while operand["kind"] in SAME_OBJECT_KINDS or operand.get("opcode") in (ASSIGN, COMMA):

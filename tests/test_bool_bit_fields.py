@@ -49,7 +49,13 @@ COMPUTED_AS_IN_THE_BUILD = {
     "struct bits s = {1}; s.a >>= x & 3; s.a": "(x & 3) == 0",
     "_Bool s = 0; s |= x; s": "x != 0",
 }
-TRUNCATED = ["s.a |= x;", "s.a |= x & 4;", "s.b += 1;", "s.a <<= 1;", "s.a ^= 3;", "s.a -= x;", "s.a *= x;", "s.a *= 0.5;", "s.a /= 2.0;"]
+TRUNCATED = {
+    "s.a |= x;": "|=", "s.a |= x & 4;": "|=", "s.b += 1;": "+=", "s.a <<= 1;": "<<=", "s.a ^= 3;": "^=", "s.a -= x;": "-=",
+    "s.a *= x;": "*=", "s.a *= 0.5;": "*=", "s.a /= 2.0;": "/=", "((s.a)) |= x;": "|=", "(__extension__ s.a) |= x;": "|=",
+    "__builtin_choose_expr(1, s.a, 0) |= x;": "|=", "_Generic(x, unsigned: s.a) |= x;": "|=",
+    "(void)sizeof(struct late { _Bool d : 1; }); struct late h; h.d = 1; h.d |= x;": "|=",
+}
+NO_BIT_FIELD = "_Bool v = 0, w[2] = {0}, *p = &v; struct { _Bool m; union { _Bool n; }; } r = {0}; v |= x; (w[1]) |= x; *p += x; r.m |= x; r.n |= x;"
 MAY_HOLD_A_BOOL_BIT_FIELD = (
     "struct s { _Bool a : 1; };",
     "typedef _Bool flag;\nstruct s { int n; struct { int m; } in;\n# 4 \"x.h\"\n flag a:WIDTH; };",
@@ -108,11 +114,17 @@ def test_other_stores_in_a_bool_bit_field_are_computed_as_in_the_build(tmp_path)
     assert refuted_forms(tmp_path, result) == set()
 
 
-@pytest.mark.parametrize("statement", TRUNCATED)
-def test_an_in_place_operator_whose_value_cbmc_truncates_is_an_error(tmp_path, statement):
+@pytest.mark.parametrize("statement, operator", TRUNCATED.items())
+def test_an_in_place_operator_whose_value_cbmc_truncates_is_an_error(tmp_path, statement, operator):
     result, _ = converted(enum_context(tmp_path), f"{TYPES}void f(unsigned x) {{ struct bits s = {{1}}; {statement} }}\n")
     assert isinstance(result, ToolProblem) and result.outcome is Outcome.ERROR
-    assert f"keeps only the lowest bit of the value that `{statement.split()[1]}` stores" in result.summary
+    assert f"keeps only the lowest bit of the value that `{operator}` stores" in result.summary
+
+
+def test_an_in_place_operator_on_another_bool_is_left_alone(tmp_path):
+    text = f"{TYPES}void f(unsigned x) {{ {NO_BIT_FIELD} }}\n"
+    result, _ = converted(enum_context(tmp_path), text)
+    assert isinstance(result, str), result.summary
 
 
 @pytest.mark.parametrize("text", MAY_HOLD_A_BOOL_BIT_FIELD)
