@@ -123,6 +123,7 @@ STATIC_DEFINITIONS = {
     "name_and_parameters_in_parentheses": "static unsigned (__popcnt(unsigned x)) { return x > 200u; }\n",
     "old_style_parameters": "static unsigned __popcnt(x) unsigned x; { return x > 200u; }\n",
     "pasted": "#define PASTE(a, b) a##b\nstatic unsigned PASTE(__pop, cnt)(unsigned x) { return x > 200u; }\n",
+    "compiler_built_in": "static int (__builtin_popcount)(unsigned x) { return x > 200u; }\n",
     "library_name": "static int (memcmp)(const void *a, const void *b, size_t n) { return a == b && n > 200u; }\n",
 }
 
@@ -132,7 +133,7 @@ def test_a_static_function_with_a_forbidden_name_is_refused_however_it_is_spelle
     result = _run(tmp_path, sources={SOURCE: MACRO_SOURCE + definition})
     assert result.outcome is Outcome.FAIL and rules(result) == {"SYMBOL_OVERRIDE"}, result.summary
     [message] = messages(result, "SYMBOL_OVERRIDE")
-    assert message.startswith(("defines function __popcnt(): ", "defines function memcmp(): "))
+    assert message.startswith(("defines function __popcnt(): ", "defines function __builtin_popcount(): ", "defines function memcmp(): "))
 
 
 def test_control_static_functions_with_project_names_pass_in_every_spelling(needs_clang, tmp_path):
