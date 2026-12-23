@@ -210,6 +210,44 @@ def test_what_the_program_prints_changes_nothing(wrong, tmp_path, needs_toolchai
         assert result.outcome is Outcome.PASS and replayed(result)["inputs"]
 
 
+CONVERTED_FROM_A_FLOATING_VALUE = """double nondet_double(void);
+static int small(double value) { return value > -5000 && value < 5000; }
+int main(void)
+{
+    double raw = nondet_double();
+    LEANC_ASSUME(small(raw));
+    int value = (int)raw + (int)(raw / 2);
+    LEANC_REACH("called");
+    assert(twice(value) == value * 2);
+    return 0;
+}
+"""
+
+
+def test_the_range_checks_that_only_cbmc_reads_do_not_change_the_inputs(tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, CONVERTED_FROM_A_FLOATING_VALUE))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert replayed(result)["inputs"] > 0 and replayed(result)["not_completed"] == {}
+
+
+COMPARED_WITH_THE_LIBRARY = """int main(void)
+{
+    char left[2] = {nondet_char(), 0}, right[2] = {nondet_char(), 0};
+    int order = strcmp(left, right);
+    LEANC_REACH("called");
+    assert((order == 0) == (left[0] == right[0]));
+    return 0;
+}
+"""
+
+
+def test_a_comparison_result_that_only_cbmc_chose_leaves_the_run_not_completed(tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, "#include <string.h>\n" + COMPARED_WITH_THE_LIBRARY))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["library_models"]["own"] == ["strcmp"]
+    assert replayed(result)["not_completed"] == {NOT_TAKEN_OVER: replayed(result)["inputs"]}
+
+
 def test_a_program_that_never_ends_natively_is_not_completed(tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(native_replay, "RUN_LIMIT_S", 1.0)
     source = '#include "p.h"\nint twice(int value)\n{\n    while (BIAS != 0) { }\n    return value * 2;\n}\n'
