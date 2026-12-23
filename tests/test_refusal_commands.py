@@ -19,8 +19,20 @@ FLAGS_OF_THE_PROJECT = "flags: ["
 SOURCE_OF_THE_EXAMPLE = "src/checked_add.c"
 HEADER_OF_THE_EXAMPLE = "include/checked_add.h"
 DECLARATION_OF_THE_EXAMPLE = "int checked_add(int a, int b, int *out);\n"
-OPTIMISER_ANSWERED_CODE = "static inline int known(int x) { return __builtin_constant_p(x); }\n"
-NAMED_CODE = f"changes what __builtin_constant_p ({HEADER_OF_THE_EXAMPLE}:"
+LEVEL_BY_MACRO = "#ifdef {}\n#define LEVEL 1\n#else\n#define LEVEL 2\n#endif\ninline int level(void) {{ return LEVEL; }}\n"
+OPTIMISED_CODE = LEVEL_BY_MACRO.format("__OPTIMIZE__")
+NAMED_CODE = f"change the preprocessed text of the project's own code ({HEADER_OF_THE_EXAMPLE}:"
+HARNESS_OF_THE_EXAMPLE = "harness/checked_add_harness.c"
+OTHER_PROGRAM_FOR_CBMC = {
+    "text": (LEVEL_BY_MACRO.format("__clang__"), f"print different project text at {HEADER_OF_THE_EXAMPLE}:"),
+    "word": ("static inline int known(int x) { return __builtin_constant_p(x); }\n", f"{HEADER_OF_THE_EXAMPLE}:20: '__builtin_constant_p' is"),
+    "enum operand": (
+        "enum lv { LV_A, LV_B };\nstatic inline int lv(void) { __typeof__((enum lv)0 - 1) w = 0; return w - 1 < 0; }\n",
+        f"{HARNESS_OF_THE_EXAMPLE} in lv(): ",
+    ),
+}
+SIZE_ONLY_THE_LAST_STEP_COMPARES = "#include <stdarg.h>\nstatic inline int bytes(void) { return (int)sizeof(va_list); }\n"
+SIZE_NAMED = f"sizeof ( va_list ) at {HEADER_OF_THE_EXAMPLE}:21 is 8 for CBMC and 24 for clang"
 
 
 def _run(capsys, *argv: str) -> tuple[int, dict, str]:
@@ -29,7 +41,7 @@ def _run(capsys, *argv: str) -> tuple[int, dict, str]:
     return rc, json.loads(captured.out), captured.err
 
 
-def _approved_example(capsys, example_copy, flag: str, header_code: str = "") -> Path:
+def _approved_example(capsys, example_copy, flag: str = "-Wall", header_code: str = "") -> Path:
     project = example_copy("int_overflow")
     header = project / HEADER_OF_THE_EXAMPLE
     header.write_text(header.read_text().replace(DECLARATION_OF_THE_EXAMPLE, header_code + DECLARATION_OF_THE_EXAMPLE))
@@ -76,7 +88,7 @@ def test_a_refused_flag_stops_repair_before_the_provider(capsys, example_copy, n
 
 
 def test_a_measured_refusal_stops_repair_before_the_provider(capsys, example_copy, needs_toolchain):
-    project = _approved_example(capsys, example_copy, OPTIMISED_FLAG, OPTIMISER_ANSWERED_CODE)
+    project = _approved_example(capsys, example_copy, OPTIMISED_FLAG, OPTIMISED_CODE)
     rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
     assert rc == EXIT_CODES[Status.COUNTEREXAMPLE_FOUND] and data["status"] == Status.COUNTEREXAMPLE_FOUND.value
     assert data["provider"] is None and "repair_rounds" not in data
@@ -85,13 +97,32 @@ def test_a_measured_refusal_stops_repair_before_the_provider(capsys, example_cop
 
 
 def test_a_reverted_candidate_is_told_the_measured_refusal(capsys, example_copy, needs_toolchain):
-    project = _approved_example(capsys, example_copy, OPTIMISED_FLAG, OPTIMISER_ANSWERED_CODE)
+    project = _approved_example(capsys, example_copy, OPTIMISED_FLAG, OPTIMISED_CODE)
     source = project / SOURCE_OF_THE_EXAMPLE
     source.write_text(source.read_text().replace("int sum;", "int sum"))
     rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock", "--max-rounds", "1")
     assert rc == EXIT_CODES[Status.REPAIR_EXHAUSTED]
     [repair_round] = data["repair_rounds"]
     assert repair_round["reverted"] and NAMED_CODE in repair_round["note"]
+
+
+@pytest.mark.parametrize("header_code, named", OTHER_PROGRAM_FOR_CBMC.values(), ids=OTHER_PROGRAM_FOR_CBMC)
+def test_a_problem_in_an_approved_file_stops_repair_before_the_provider(capsys, example_copy, needs_toolchain, header_code, named):
+    project = _approved_example(capsys, example_copy, header_code=header_code)
+    rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
+    assert rc == EXIT_CODES[Status.COUNTEREXAMPLE_FOUND] and data["provider"] is None and "repair_rounds" not in data
+    [message] = data["messages"]
+    assert message.startswith("repair not attempted, no provider was called: ") and named in message
+
+
+def test_a_problem_in_an_approved_file_that_a_candidate_reveals_ends_the_rounds(capsys, example_copy, needs_toolchain):
+    project = _approved_example(capsys, example_copy, header_code=SIZE_ONLY_THE_LAST_STEP_COMPARES)
+    rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
+    assert rc == EXIT_CODES[Status.REPAIR_EXHAUSTED]
+    [repair_round] = data["repair_rounds"]
+    assert repair_round["reverted"] and "cbmc ERROR: clang and CBMC do not agree" in repair_round["note"]
+    [message] = data["messages"]
+    assert "after 1 round(s)" in message and "stopped early: " in message and SIZE_NAMED in message
 
 
 def test_a_refused_flag_stops_generation_before_the_provider(capsys, example_copy):
