@@ -5,7 +5,7 @@ from enum import Enum
 from fractions import Fraction
 from typing import NamedTuple
 
-__all__ = ["canonical_number", "double_of_long_double"]
+__all__ = ["canonical_number"]
 
 MAX_LITERAL_CHARS = 128
 MAX_DECIMAL_EXPONENT = 400
@@ -37,8 +37,6 @@ _LP64_INTEGER_TYPES = (
 class FloatFormat(Enum):
     BINARY32 = (24, -149, 128)
     BINARY64 = (53, -1074, 1024)
-    X87 = (64, -16445, 16384)
-    BINARY128 = (113, -16494, 16384)
 
     def rounded(self, value: Fraction) -> Fraction | None:
         if value == 0:
@@ -90,15 +88,3 @@ def canonical_number(text: str) -> str:
     kind = FloatFormat.BINARY32 if floating[1] == FLOAT_SUFFIX else FloatFormat.BINARY64
     rounded = kind.rounded(floating[0])
     return text if rounded is None else f"{rounded}:{kind.name}"
-
-
-def double_of_long_double(text: str) -> str | None:
-    floating = _float_literal(text)
-    if floating is None or floating[1] != LONG_DOUBLE_SUFFIX:
-        return None
-    doubles = set()
-    for wide in (FloatFormat.X87, FloatFormat.BINARY128):
-        value = wide.rounded(floating[0])
-        doubles.add(None if value is None else FloatFormat.BINARY64.rounded(value))
-    (double, *others) = doubles
-    return None if others or double is None else f"{double}:{FloatFormat.BINARY64.name}"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import posixpath
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -22,6 +23,7 @@ __all__ = [
 
 EDITABLE_BEFORE_CLAIMED_PREFIX = "leanc_editable_before_claimed_call:"
 FIRST_CLAIMED_CALL = 1
+_LONGER_NAME_RE = re.compile(r"[\w$\\\x80-\U0010ffff]")
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,10 @@ def _entry_text(name: str, claimed: frozenset[str]) -> str:
     return _claimed_entry_text(name) if name in claimed else _unclaimed_entry_text()
 
 
+def _is_end_of_a_longer_name(code: str, offset: int) -> bool:
+    return offset > 0 and _LONGER_NAME_RE.match(code, offset - 1) is not None
+
+
 def entry_flags(rel: str, pp: str, claimed: Iterable[str], editable: Sequence[str]) -> EntryFlags:
     source = CSource(pp)
     if source.text != pp:
@@ -68,6 +74,8 @@ def entry_flags(rel: str, pp: str, claimed: Iterable[str], editable: Sequence[st
     for site in function_definition_sites(source):
         origin = origins[source.line_of(site.offset) - 1]
         if origin is None or posixpath.normpath(origin.file) not in files:
+            continue
+        if _is_end_of_a_longer_name(pp, site.offset):
             continue
         if pp[site.body_open] != BODY_OPEN:
             problems.append(f"{origin.file}:{origin.line}: the body of {site.name} does not open with {BODY_OPEN}")

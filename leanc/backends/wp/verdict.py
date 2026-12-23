@@ -36,6 +36,7 @@ class ProofEvidence:
     console: ConsoleSummary
     failures: list[FailureReport]
     missing_specification: list[str]
+    model_gaps: list[str]
     contract: ContractApplication
     require_termination: bool
     provers: list[str]
@@ -83,6 +84,8 @@ def _reasons_not_proved(evidence: ProofEvidence) -> list[str]:
         )
     if tally.unproved:
         problems.append(_unproved_listing(tally.unproved))
+    if evidence.model_gaps:
+        problems.append(f"WP's model does not cover this code, so no proof about it is accepted: {excerpt(evidence.model_gaps)}")
     unreachable = len(evidence.console.unreachable_places)
     if tally.smoke_failed or unreachable:
         listed = "; ".join(evidence.descriptions("vacuity"))

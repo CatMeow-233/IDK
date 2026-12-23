@@ -53,9 +53,9 @@ STANDARD_LIMITATIONS = [
 ]
 WP_LIMITATION = (
     "Frama-C/WP results are deductive and not bounded by an unwind limit, but hold only for the approved "
-    "ACSL contract, under WP's Typed memory model, Frama-C's x86_64 machine model, the Frama-C libc "
-    "specifications (assumed, not proved) and the listed provers; partial correctness unless the spec "
-    "requires termination."
+    "ACSL contract, under WP's memory model and Frama-C's x86_64 machine model (both named in the "
+    "assumptions), the Frama-C libc specifications (assumed, not proved) and the listed provers; partial "
+    "correctness unless the spec requires termination."
 )
 LEAN_LIMITATION = (
     "Lean 4 proofs are about the trusted MODEL; the model is linked to the C code only by differential "

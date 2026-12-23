@@ -4,31 +4,30 @@ import time
 
 import pytest
 
-from leanc.rules.number_literals import canonical_number, double_of_long_double
+from leanc.rules.number_literals import canonical_number
 from leanc.rules.project_tokens import (
     END_OF_DIRECTIVE,
     END_OF_TEXT,
     TokenDifference,
     first_difference,
-    names_external_inline,
+    inline_bodies_clang_may_omit,
     project_tokens,
+    with_iso_asserts,
 )
 
 PROJECT_FILES = {"a.c": "a.c", "include/a.h": "include/a.h"}
 MARKER = '# 1 "a.c"\n'
-TRACED_INCLUDE = "#include <stdio.h> /* clang -E -dI */\n"
 SECONDS_FOR_HOSTILE_TEXT = 20.0
 HOSTILE_REPEATS = 20000
-ABOVE_HALF = "1.0000000000000001110231494954629083427022351315827108919620513916015625"
 FAILURE = '__assert_fail ("n > 0", "a.c", {line}, __extension__ __PRETTY_FUNCTION__)'
 
 
-def _tokens(text: str, *, marker: str = MARKER, directive_lines: bool = False):
-    return project_tokens(marker + text, PROJECT_FILES.get, directive_lines=directive_lines)
+def _tokens(text: str, *, marker: str = MARKER):
+    return project_tokens(marker + text, PROJECT_FILES.get)
 
 
 def _difference(clang: str, verifier: str) -> TokenDifference | None:
-    return first_difference(_tokens(clang, directive_lines=True), _tokens(verifier))
+    return first_difference(_tokens(clang), _tokens(verifier))
 
 
 def _strict_assert(condition: str = "n > 0", line: int = 3) -> str:
@@ -55,6 +54,7 @@ SAME_PROGRAM = {
     "FLT_MAX": ("f = 3.40282347e+38F;", "f = 3.40282346638528859811704183484516925e+38F;"),
     "strict and gnu assert": (_strict_assert(), _gnu_assert()),
     "assert line of a call on two lines": (_gnu_assert(line=3), _gnu_assert(line=4)),
+    "assert text a macro expanded": (_strict_assert(), _gnu_assert().replace('"n > 0"', '"n > 0x0"')),
     "assert in an assert": (_strict_assert(f"f({_strict_assert()[:-1]}, 1)"), _gnu_assert(f"f({_gnu_assert()[:-1]}, 1)")),
 }
 
@@ -66,16 +66,10 @@ OTHER_PROGRAM = {
     "float against double": ("d = 1.5F;", "d = 1.5;"),
     "long double against double": ("d = 1.5L;", "d = 1.5;"),
     "neighbouring doubles": ("d = 0.1;", "d = 0.10000000000000002;"),
-    "long double rounded twice": (
-        "d = 1.0000000000000002;",
-        "d = ((double)1.00000000000000011102230246251565404236316680908203126L);",
-    ),
-    "long double only x87 rounds down": ("d = 1.0;", f"d = ((double){ABOVE_HALF}L);"),
-    "long double only binary128 rounds up": ("d = 1.0000000000000002;", f"d = ((double){ABOVE_HALF}L);"),
+    "narrowed long double that is no limit of gcc": ("d = 1.5;", "d = ((double)1.5L);"),
     "long double in a longer expression": ("d = 1.5 x);", "d = ((double)1.5L * x);"),
     "assert condition": (_strict_assert(), _gnu_assert("n > 1")),
     "assert whose two conditions differ": (_strict_assert(), _gnu_assert("n > 0", "n > 1")),
-    "assert text": (_strict_assert(), _gnu_assert().replace('"n > 0"', '"n > 1"')),
     "own assert failure function": (
         "void __assert_fail(int line);" + _strict_assert(),
         "void __assert_fail(int line);" + _gnu_assert(),
@@ -134,9 +128,20 @@ def test_a_marker_shaped_line_with_more_text_is_no_marker():
     assert [token.text for token in tokens][-4:] == [END_OF_DIRECTIVE, "int", "own", ";"]
 
 
-def test_only_the_clang_trace_drops_its_include_lines():
-    assert _tokens(TRACED_INCLUDE, directive_lines=True) == []
-    assert _tokens(TRACED_INCLUDE) != []
+def test_an_assert_is_written_in_the_iso_form_and_the_rest_of_the_text_is_kept():
+    respelled = '(({}) ? (void) (0) : __assert_fail ("", "", 0, __extension__ __PRETTY_FUNCTION__));'
+    for spelled in (_strict_assert, _gnu_assert):
+        nested = spelled(f"f({spelled()[:-1]},\n 1)")
+        text = f"{MARKER}int a; /**/ {nested} s = \"x  y\";\n"
+        inner = respelled.format("n > 0")[:-1]
+        result = with_iso_asserts(text, PROJECT_FILES.get)
+        assert result.startswith(f"{MARKER}int a; /**/ (") and result.endswith(' s = "x  y";\n')
+        assert result.replace(" ", "") == text.replace(nested, respelled.format(f"f({inner},\n 1)")).replace(" ", "")
+
+
+@pytest.mark.parametrize("text", ["void __assert_fail(int line);" + _gnu_assert(), "int a;"], ids=["own function", "no assert"])
+def test_a_text_without_a_glibc_assert_is_not_changed(text):
+    assert with_iso_asserts(text, lambda file: file) == text
 
 
 @pytest.mark.parametrize(
@@ -145,10 +150,9 @@ def test_only_the_clang_trace_drops_its_include_lines():
      "1e" + "9" * 5000, "1e400", "1e-400", "0b101", "0x1.8p1", "1.0L", "1.0q", "0x1g", "18446744073709551616", "1'000"],
 )
 def test_a_number_the_rules_do_not_cover_keeps_its_spelling(literal):
-    started = time.monotonic()
+    started = time.process_time()
     assert canonical_number(literal) == literal
-    assert double_of_long_double(literal + "L") is None
-    assert time.monotonic() - started < SECONDS_FOR_HOSTILE_TEXT
+    assert time.process_time() - started < SECONDS_FOR_HOSTILE_TEXT
 
 
 @pytest.mark.parametrize(
@@ -158,23 +162,61 @@ def test_a_number_the_rules_do_not_cover_keeps_its_spelling(literal):
     ids=["open", "close", "assert", "quotes", "escapes", "casts", "floats", "dots"],
 )
 def test_hostile_text_is_compared_in_bounded_time(hostile):
-    started = time.monotonic()
+    started = time.process_time()
     assert _difference(hostile + " a", hostile + " b") is not None
-    assert time.monotonic() - started < SECONDS_FOR_HOSTILE_TEXT
+    assert time.process_time() - started < SECONDS_FOR_HOSTILE_TEXT
+
+
+STATIC_INLINES = (
+    "static inline int f(void);",
+    "inline static int f(void);",
+    "static __inline__ int f(void);",
+    "static __attribute__((always_inline)) inline int f(void) { return 1; }",
+    "int f(void);",
+)
+EXTERNAL_INLINES = (
+    "inline int f(void);",
+    "extern __inline __attribute__((__gnu_inline__)) int f(void);",
+    "inline int f(void) { static int calls; return ++calls; }",
+    "inline int f(int a[static 3]);",
+    "static int g; __inline__ int f(void);",
+    "static int g(void) { return 1; } inline int f(void);",
+    "#pragma static\ninline int f(void);",
+    "inline\n#pragma static\nint f(void);",
+    "inline",
+)
+GLIBC_INLINE = "extern __inline __attribute__ ((__gnu_inline__)) int __attribute__ ((__nothrow__)) w_get (int size) { return size; }"
+PLAIN_INLINE = GLIBC_INLINE.replace("extern ", "")
+INLINES_WITH_A_NAME_NOT_READ = (
+    "extern __inline w_type (*w_get(void))(int) { return 0; }",
+    "extern __inline w_type (w_get)(void) { return 0; }",
+    "extern __inline __typeof__(int) (w_get)(void) { return 0; }",
+)
+
+
+@pytest.mark.parametrize("text", STATIC_INLINES)
+def test_a_static_inline_function_hides_no_body(text):
+    assert not inline_bodies_clang_may_omit(_tokens(text), _tokens(text))
+
+
+@pytest.mark.parametrize("text", EXTERNAL_INLINES)
+def test_an_inline_function_of_the_project_that_is_not_static_may_hide_its_body(text):
+    assert inline_bodies_clang_may_omit(_tokens(text), _tokens(text))
 
 
 @pytest.mark.parametrize(
-    "text, external",
+    "outside, project, omitted",
     [
-        ("static inline int f(void);", False),
-        ("inline static int f(void);", False),
-        ("static __inline__ int f(void);", False),
-        ("inline int f(void);", True),
-        ("extern __inline __attribute__((__gnu_inline__)) int f(void);", True),
-        ("static int g; __inline__ int f(void);", True),
-        ("inline", True),
-        ("int f(void);", False),
+        (GLIBC_INLINE, "int size;", False),
+        (GLIBC_INLINE, "int f(void) { return w_get(1); }", True),
+        (GLIBC_INLINE + " static __inline int g(void) { return w_get(1); }", "int f(void);", True),
+        ("extern int w_get (int size); struct s { int size; };" + GLIBC_INLINE, "int f(void);", False),
+        (GLIBC_INLINE + GLIBC_INLINE.replace("w_get", "w_put").replace("return size", "return w_get(size)"), "int f(void);", False),
+        (GLIBC_INLINE + GLIBC_INLINE.replace("w_get", "w_put").replace("return size", "return w_get(size)"), "int g = w_put(1);", True),
+        (PLAIN_INLINE, "int f(void);", True),
+        *((outside, "int f(void);", True) for outside in INLINES_WITH_A_NAME_NOT_READ),
+        ("extern __inline __typeof__(int) w_get(void) { return 1; }", "int f(void);", False),
     ],
 )
-def test_an_inline_function_that_is_not_static_is_noticed(text, external):
-    assert names_external_inline(_tokens(text)) is external
+def test_an_outside_inline_function_may_hide_its_body_where_the_unit_uses_it(outside, project, omitted):
+    assert inline_bodies_clang_may_omit(_tokens(project), _tokens(f"{outside}\n{project}")) is omitted

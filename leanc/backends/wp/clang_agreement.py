@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,10 +19,9 @@ from leanc.backends.wp.annotation_agreement import (
 )
 from leanc.backends.wp.argv import build_typing_argv
 from leanc.backends.wp.console import parse_console
-from leanc.backends.wp.entered_files import MACRO_LINES_FLAG, kept_machdep_directory
+from leanc.backends.wp.entered_files import MACRO_LINES_FLAG, kept_machdep_directory, without_macro_lines
 from leanc.backends.wp.failures import TOOL, located_error_diagnostics
 from leanc.backends.wp.framac_run import FramaCRun
-from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.installation import framac_libc_dir
 from leanc.backends.wp.library_reads import LibraryReads, active_lines, reserved_name_argv, reserved_names
 from leanc.backends.wp.verdict import Verdict, excerpt
@@ -51,7 +49,6 @@ MACRO_CONSEQUENCE = f"so a type, a contract or a macro of the C library can diff
 CONTRACT_CONSEQUENCE = f"so WP proved another contract than the compiled callers read; {NO_VERDICT}"
 CONSTANT_CONSEQUENCE = f"so WP proved the program with other constants than the compiled code has; {NO_VERDICT}"
 AGREEMENT_DIR = "agreement"
-_MACRO_LINE_RE = re.compile(r"^#(?:define|undef)[ \t].*", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -71,9 +68,9 @@ class _Unit:
         self.source = texts.source
         self.view_argv = preprocess_argv(proof.gate.ctx.tools.clang, proof.gate.ctx, texts.source)
         self.built_text = without_directive_trace(texts.by_clang)
-        self.built_code = _without_macro_lines(self.built_text)
+        self.built_code = without_macro_lines(self.built_text)
         self.proved_text = without_comments(texts.by_frama_c)
-        self.proved_code = _without_macro_lines(self.proved_text)
+        self.proved_code = without_macro_lines(self.proved_text)
         self.project_file = snapshot_file(self.gate.ctx)
         self.limits = self.gate.limits
         self.constants = ClangConstants(TOOL, self.source, self.limits, layouts_are_compared=False, run=self.run_clang_on)
@@ -83,7 +80,7 @@ class _Unit:
         if isinstance(annotated, ToolProblem):
             return annotated
         clang_text = without_comments(annotated)
-        clang_code = _without_macro_lines(clang_text)
+        clang_code = without_macro_lines(clang_text)
         return (
             self.text_difference(clang_code)
             or self.library_branch(clang_text)
@@ -146,7 +143,7 @@ class _Unit:
         return self.text_problem(difference.origin, f"is not annotated as Frama-C reads it ({spelled})", CONTRACT_CONSEQUENCE)
 
     def code_tokens(self, code: str) -> list[Token]:
-        return project_tokens(code, self.project_file, directive_lines=False)
+        return project_tokens(code, self.project_file)
 
     def text_problem(self, origin: Origin, finding: str, consequence: str = TEXT_CONSEQUENCE) -> ToolProblem:
         location = Location(file=origin.file, line=origin.line or None)
@@ -204,10 +201,6 @@ class _Unit:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
-
-
-def _without_macro_lines(text: str) -> str:
-    return _MACRO_LINE_RE.sub(lambda line: " " * len(line.group()), text)
 
 
 def _without_assert_lines(tokens: list[Token]) -> list[Token]:

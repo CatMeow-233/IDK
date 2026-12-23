@@ -8,7 +8,17 @@ from enum import Enum
 from typing import Any
 
 __all__ = [
+    "FUNCTION_BODY_KIND",
     "FUNCTION_DECL",
+    "INNER_KEY",
+    "KIND_KEY",
+    "LISTS_OF_NODES",
+    "NAME_KEY",
+    "PLACE_KEY",
+    "RECORD_DECL",
+    "STATIC_STORAGE",
+    "STORAGE_CLASS_KEY",
+    "TYPEDEF_DECL",
     "VAR_DECL",
     "ClangAstError",
     "CodeOrigin",
@@ -16,7 +26,9 @@ __all__ = [
     "SYSTEM_ROLES",
     "Reference",
     "UnitAstFacts",
+    "check_lists_of_nodes",
     "implicit_builtin_names",
+    "placed_declarations",
     "top_level_declared_names",
     "unit_ast_facts",
 ]
@@ -24,6 +36,7 @@ __all__ = [
 ROOT_KIND = "TranslationUnitDecl"
 KIND_KEY = "kind"
 INNER_KEY = "inner"
+LISTS_OF_NODES = ("array_filler", INNER_KEY)
 NAME_KEY = "name"
 LOC_KEY = "loc"
 RANGE_KEY = "range"
@@ -37,12 +50,16 @@ EXPANSION_KEY = "expansionLoc"
 STORAGE_CLASS_KEY = "storageClass"
 IMPLICIT_KEY = "isImplicit"
 REFERENCED_DECL_KEY = "referencedDecl"
+PLACE_KEY = "expandedAt"
 FUNCTION_DECL = "FunctionDecl"
+RECORD_DECL = "RecordDecl"
+TYPEDEF_DECL = "TypedefDecl"
 VAR_DECL = "VarDecl"
 DECLARATION_KINDS = frozenset({FUNCTION_DECL, VAR_DECL})
 REFERENCE_KIND = "DeclRefExpr"
 COMPOUND_LITERAL_KIND = "CompoundLiteralExpr"
 ASM_LABEL_KIND = "AsmLabelAttr"
+FUNCTION_BODY_KIND = "CompoundStmt"
 STATIC_STORAGE = "static"
 EXTERN_STORAGE = "extern"
 ID_KEY = "id"
@@ -70,6 +87,7 @@ class FileRole(Enum):
 
 
 SYSTEM_ROLES = frozenset({FileRole.SYSTEM, FileRole.ALIASED})
+HEADER_ROLES = SYSTEM_ROLES | {FileRole.PROTECTED}
 
 
 class CodeOrigin(Enum):
@@ -94,6 +112,8 @@ class UnitAstFacts:
     editable_declared: frozenset[str] = frozenset()
     protected_declared_in: Mapping[str, str] = field(default_factory=dict)
     inline_file_local_use: Mapping[str, str] = field(default_factory=dict)
+    editable_defined: frozenset[str] = frozenset()
+    protected_defined_in: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -124,6 +144,8 @@ class _Collected:
     implicit_declared: set[str] = field(default_factory=set)
     references: dict[str, list[Reference]] = field(default_factory=dict)
     editable_declared: set[str] = field(default_factory=set)
+    editable_defined: set[str] = field(default_factory=set)
+    protected_defined_in: dict[str, str] = field(default_factory=dict)
     protected_declared_in: dict[str, str] = field(default_factory=dict)
     protected_inline: set[str] = field(default_factory=set)
     protected_uses: dict[str, set[str]] = field(default_factory=dict)
@@ -273,6 +295,7 @@ class _FactsWalker:
         located = self.cursor.located(location)
         if node.get(KIND_KEY) in DECLARATION_KINDS:
             self.note_editable_declaration(node, located)
+            self.note_function_definition(node, located)
         if not top_level or scope is None:
             if node.get(KIND_KEY) == VAR_DECL and node.get(STORAGE_CLASS_KEY) != EXTERN_STORAGE:
                 self.note_block_object(node, scope)
@@ -317,6 +340,20 @@ class _FactsWalker:
             return
         self.collected.editable_declared.add(name)
 
+    def roles_that_name(self, located: _Located) -> frozenset[FileRole | None]:
+        spelled, expanded = self.role(located.spelling), self.role(located.expansion)
+        return frozenset({expanded} if spelled is FileRole.PSEUDO else {spelled, expanded})
+
+    def note_function_definition(self, node: dict, located: _Located) -> None:
+        name = _text(node, NAME_KEY)
+        if not name or node.get(KIND_KEY) != FUNCTION_DECL or not _has_inner(node, FUNCTION_BODY_KIND):
+            return
+        roles = self.roles_that_name(located)
+        if not roles <= HEADER_ROLES or located.expansion is None:
+            self.collected.editable_defined.add(name)
+        elif FileRole.PROTECTED in roles:
+            self.collected.protected_defined_in.setdefault(name, located.expansion.file)
+
     def top_level_declaration(self, node: dict, located: _Located) -> None:
         name = _text(node, NAME_KEY)
         if not name:
@@ -333,7 +370,7 @@ class _FactsWalker:
         if spelled is not FileRole.PROTECTED or expanded is not FileRole.PROTECTED:
             return
         self.check_token(located.spelling, name)
-        if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_child(node, ASM_LABEL_KIND):
+        if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_inner(node, ASM_LABEL_KIND):
             self.collected.protected_declared.add(name)
             self.collected.protected_declared_in.setdefault(name, located.spelling.file)
 
@@ -391,7 +428,7 @@ class _Deferred:
     top_level: bool
 
 
-def _has_child(node: dict, kind: str) -> bool:
+def _has_inner(node: dict, kind: str) -> bool:
     inner = node.get(INNER_KEY, [])
     return isinstance(inner, list) and any(isinstance(item, dict) and item.get(KIND_KEY) == kind for item in inner)
 
@@ -434,6 +471,8 @@ def unit_ast_facts(
         editable_declared=frozenset(collected.editable_declared),
         protected_declared_in=dict(collected.protected_declared_in),
         inline_file_local_use=collected.inline_file_local_use(),
+        editable_defined=frozenset(collected.editable_defined),
+        protected_defined_in=dict(collected.protected_defined_in),
     )
 
 
@@ -455,3 +494,41 @@ def top_level_declared_names(dump: str) -> frozenset[str]:
         if declaration.get(KIND_KEY) in DECLARATION_KINDS and name:
             names.add(name)
     return frozenset(names)
+
+
+def _place(node: dict, cursor: _Cursor) -> None:
+    if LOC_KEY in node:
+        cursor.located(node[LOC_KEY])
+    for bound, value in _object(node.get(RANGE_KEY, {}), "a source range").items():
+        expansion = cursor.located(value).expansion
+        if bound == BEGIN_KEY and expansion is not None:
+            node[PLACE_KEY] = (expansion.file, expansion.offset)
+
+
+def _is_node(value: Any) -> bool:
+    return isinstance(value, dict) and KIND_KEY in value
+
+
+def check_lists_of_nodes(node: dict) -> None:
+    for key, value in node.items():
+        if isinstance(value, list) and key not in LISTS_OF_NODES and any(map(_is_node, value)):
+            raise ClangAstError(f"a {node[KIND_KEY]} node holds nodes under the unknown key {key!r}")
+
+
+def placed_declarations(dump: str) -> list[dict]:
+    declarations = _top_level(_parsed(dump))
+    cursor = _Cursor()
+    stack: list[Any] = [declarations]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, list):
+            stack.extend(reversed(value))
+        elif isinstance(value, dict):
+            if KIND_KEY in value:
+                _place(value, cursor)
+                check_lists_of_nodes(value)
+            elif _is_bare_location(value) or _is_macro_location(value):
+                cursor.located(value)
+                continue
+            stack.extend(reversed([child for key, child in value.items() if key not in (LOC_KEY, RANGE_KEY)]))
+    return [declaration for declaration in declarations if PLACE_KEY in declaration]

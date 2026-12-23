@@ -39,9 +39,14 @@ def ctx(tmp_path: Path) -> BackendContext:
     return context
 
 
-def _with_failed_ir(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _with_failed_ir(entries: list[dict[str, Any]], **changes: Any) -> list[dict[str, Any]]:
     at = [entry["label"] for entry in entries].index(CLANG_VIEW) + 1
-    return [*entries[:at], FAILED_IR, *entries[at:]]
+    return [*entries[:at], {**FAILED_IR, **changes}, *entries[at:]]
+
+
+def _other_bound(entry: dict[str, Any]) -> None:
+    assert entry["stdout"].count(BOUND) == 1
+    entry["stdout"] = entry["stdout"].replace(BOUND, OTHER_BOUND)
 
 
 def test_the_recorded_harness_has_the_same_tokens(ctx):
@@ -52,11 +57,7 @@ def test_the_recorded_harness_has_the_same_tokens(ctx):
 
 
 def test_a_bound_that_only_cbmc_reads_is_an_error_before_any_compile(ctx):
-    def other_bound(entry: dict[str, Any]) -> None:
-        assert entry["stdout"].count(BOUND) == 1
-        entry["stdout"] = entry["stdout"].replace(BOUND, OTHER_BOUND)
-
-    build, _ = replay_build(ctx, _with_failed_ir(mutated(load_recording(), CLANG_VIEW, other_bound)))
+    build, _ = replay_build(ctx, _with_failed_ir(mutated(load_recording(), CLANG_VIEW, _other_bound)))
     problem = build.problem
     assert problem.outcome is Outcome.ERROR and problem.reason is Reason.PROJECT_TEXT_DIFFERS
     assert "(clang: '1000 )" in problem.summary and "CBMC: '1000000 )" in problem.summary
@@ -77,6 +78,12 @@ def test_a_clang_view_that_cannot_be_read_never_passes(ctx, change, outcome, sho
     build, _ = replay_build(ctx, mutated(load_recording(), CLANG_VIEW, lambda entry: entry.update(change)))
     assert build.problem.outcome is outcome and shown in build.problem.describe()
     assert FIRST_COMPILE not in build.argv
+
+
+def test_a_comparison_of_the_code_that_times_out_is_a_timeout(ctx):
+    entries = _with_failed_ir(mutated(load_recording(), CLANG_VIEW, _other_bound), timed_out=True, exit_code=None)
+    problem = replay_build(ctx, entries)[0].problem
+    assert problem.outcome is Outcome.TIMEOUT and f"clang code of {INDUCTIVE_HARNESS} timed out" in problem.summary
 
 
 def test_without_clang_there_is_no_verdict(ctx):

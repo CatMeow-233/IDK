@@ -24,6 +24,7 @@ __all__ = [
     "kept_text",
     "reserved_name_problem",
     "without_machdep_directory",
+    "without_macro_lines",
 ]
 
 FRAMA_C_TEXT_DIR = "cpp"
@@ -33,6 +34,7 @@ HEAD_LINES = 8
 RESERVED_FRAMA_C_PREFIX = "__fc_"
 INCLUDE_LIST_DIR = "includes"
 MACRO_LINES_FLAG = "-dD"
+MACRO_LINE_RE = re.compile(r"^#(?:define|undef)[ \t].*", re.MULTILINE)
 FRAMA_C_PREPROCESSING = "Frama-C's preprocessing"
 FRAMA_C_LABEL = "Frama-C"
 ENTERED_FILES_CONSEQUENCE = (
@@ -64,6 +66,10 @@ def kept_text(path: Path) -> str:
 
 def without_machdep_directory(text: str, kept_dir: Path) -> str:
     return re.sub(re.escape(f"{kept_dir}/{MACHDEP_DIR_PREFIX}") + r"[^/\"]*", MACHDEP_DIR_PREFIX, text)
+
+
+def without_macro_lines(text: str) -> str:
+    return MACRO_LINE_RE.sub(lambda line: " " * len(line.group()), text)
 
 
 def kept_machdep_directory(kept_dir: Path) -> Path | None:

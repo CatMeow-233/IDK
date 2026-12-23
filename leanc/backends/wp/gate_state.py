@@ -3,9 +3,9 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from leanc.backends.wp.argv import MACHDEP, RTE_CLASSES
+from leanc.backends.wp.argv import MACHDEP, MEMORY_MODEL, RTE_CLASSES
 from leanc.backends.wp.assumptions import wp_assumptions
 from leanc.backends.wp.build_target import UNQUERIED_BUILD_TARGET
 from leanc.backends.wp.compile_flags import COMPILE_FLAGS_DETAIL, classify_wp_compile_flags
@@ -19,7 +19,6 @@ from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import FramaC
 
 STAGE = "wp"
-MEMORY_MODEL = "Typed (WP default)"
 STDERR_SEPARATOR = "\n--- stderr ---\n"
 
 
@@ -53,10 +52,10 @@ def _initial_details(ctx: BackendContext) -> dict[str, Any]:
         "console": {},
         "goals": [],
         "warnings": [],
-        "memory_model_hypotheses": [],
         "library_functions_with_generated_clauses": [],
         "missing_specification": [],
         "other_warnings": [],
+        "model_gaps": [],
         "assumed_properties": None,
         "notes": [],
         "assumptions": [],
@@ -82,6 +81,8 @@ class WpGate:
         self.fc: FramaC
         self.headers: dict[str, str] = {}
         self.contracts: list[TargetContract] = []
+        self.global_variables: tuple[str, ...] = ()
+        self.code_gaps: list[NamedTuple] = []
         self.limits: Limits
         self.env: dict[str, str] = {}
         self.mounts = None
@@ -105,10 +106,13 @@ class WpGate:
         )
 
     def invoke(
-        self, what: str, tool: str, argv: list[str], limits: Limits, env: dict[str, str] | None = None
+        self, what: str, tool: str, argv: list[str], limits: Limits, env: dict[str, str] | None = None,
+        stdin_data: bytes | None = None,
     ) -> ProcResult:
         ctx = self.ctx
-        proc = ctx.run(argv, limits=limits, cwd=self.snapshot, env_extra={**self.env, **(env or {})}, mounts=self.mounts)
+        proc = ctx.run(
+            argv, limits=limits, cwd=self.snapshot, env_extra={**self.env, **(env or {})}, stdin_data=stdin_data, mounts=self.mounts
+        )
         log = self.raw_root / f"{what}.log"
         log.write_text(redact(proc.stdout + (STDERR_SEPARATOR + proc.stderr if proc.stderr else "")), encoding="utf-8")
         self.details["raw"][f"{what}_log"] = ctx.relrun(log)

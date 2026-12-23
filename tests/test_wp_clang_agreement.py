@@ -19,8 +19,10 @@ from wp_support import (
     make_project,
 )
 
+from leanc.backends.c_interface import AST_DUMP_FLAGS, unit_ast_argv
 from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
 from leanc.backends.cbmc.text_agreement import PROJECT_TEXT_RULE_ID
+from leanc.backends.clang import preprocess_argv
 from leanc.backends.wp import clang_agreement, run_wp
 from leanc.backends.wp.annotation_agreement import EXPANSION_FLAGS
 from leanc.backends.wp.clang_agreement import (
@@ -48,6 +50,7 @@ DUMPED_MACRO = "#define LIMIT 1"
 PROVED_TEXT = f'# 0 "{{unit}}"\n{DUMPED_MACRO}\n/* kept */ int limit = 1;\n'
 OTHER_TEXT = PROVED_TEXT.replace("= 1", "= 2")
 LATIN_1_TEXT = PROVED_TEXT.replace("1;", '"\ufffd";')
+UNION_WARNING = "[wp:union] src/impl.c:1: Warning: Accessing union fields\n"
 SKEWED_C = '#include "add.h"\n\nint add(int a, int b)\n{\n    return a + b + SKEW;\n}\n'
 SECOND_SOURCE = "src/second.c"
 SKEWED_SECOND_C = '#include "add.h"\n\nint second(void)\n{\n    return SKEW;\n}\n'
@@ -56,7 +59,7 @@ LIBRARY_TESTS = ("defined(__GLIBC__)", "!__has_include(<__fc_builtin.h>)")
 MACROS_THE_LIBRARY_READS = {
     "a type for one tool": ("__UINT16_T", "#ifndef __clang__\n#define __UINT16_T unsigned char\n#endif\n#include <stdint.h>"),
     "a type of Frama-C's library": ("__UINT16_T", "#include <stddef.h>\n#define __UINT16_T unsigned char\n#include <stdint.h>"),
-    "a type of the build's library": ("__uint16_t", "#define __uint16_t unsigned char\n#include <stdint.h>"),
+    "a type of the build's library": ("__uint16_t", "#include <sys/types.h>\n#define __uint16_t unsigned char\n#include <stdint.h>"),
     "a contract": ("valid_read_string", "#define valid_read_string(s) \\true\n#include <string.h>"),
     "a macro of Frama-C's library": ("SCHAR_MAX", "#include <limits.h>\n#undef SCHAR_MAX\n#define SCHAR_MAX 3"),
     "a macro of the build's library": ("__INT_MAX__", "#include <limits.h>\n#define __INT_MAX__ 3"),
@@ -236,11 +239,13 @@ int add(int a, int b)
 """
 
 
-def _project_with_kept_text(install, proved: str, proof_goals: list[dict] = PROOF_GOALS) -> BackendContext:
+def _project_with_kept_text(
+    install, proved: str, proof_goals: list[dict] = PROOF_GOALS, console_start: str = ""
+) -> BackendContext:
     kept = {"unit_text": proved, "pass_text": proved.replace(DUMPED_MACRO, "")}
     cpu_limited_run = fake_run({SMOKE_GOAL: "unknown"}, **kept)
     proof = fake_run({SMOKE_GOAL: "timeout"}, proof_goals=proof_goals)
-    return install(proof.goals, proof.console, cpu_limited_runs=[cpu_limited_run], clang_text=CLANG_TEXT, **kept)
+    return install(proof.goals, console_start + proof.console, cpu_limited_runs=[cpu_limited_run], clang_text=CLANG_TEXT, **kept)
 
 
 def _with_a_second_source(ctx: BackendContext, text: str) -> BackendContext:
@@ -273,6 +278,20 @@ def test_other_project_text_is_an_error_before_the_smoke_tests_are_repeated(fake
     assert FIRST_PROOF_LOG in result.details["raw"] and REPEATED_SMOKE_LOG not in result.details["raw"]
 
 
+def test_a_model_gap_is_reported_before_the_text_is_compared(fake_framac):
+    ctx = _project_with_kept_text(fake_framac, OTHER_TEXT, console_start=UNION_WARNING)
+    result = run_wp(ctx)
+    assert result.outcome is Outcome.INCONCLUSIVE and "WP's model does not cover this code" in result.summary
+    assert result.details["project_text"] == {"problems": []}
+
+
+def test_the_syntax_tree_and_the_compared_text_come_from_one_build(tmp_path):
+    ctx = make_project(tmp_path, header=PLAIN_HEADER, src=ADD_C)
+    ctx.spec.compile.flags, ctx.spec.compile.defines = ["-Wall", "-funsigned-char"], ["LIMIT=4"]
+    tree, text = unit_ast_argv("clang", ctx, "src/impl.c", tmp_path), preprocess_argv("clang", ctx, "src/impl.c")
+    assert tree[: tree.index(AST_DUMP_FLAGS[0])] == text[: text.index("-E")] and tree[-1] == text[-1]
+
+
 def test_other_project_text_does_not_hide_a_refuted_goal(fake_framac):
     refuted = [*PROOF_GOALS[1:], fake_goal("ensures", passed=False, verdict="invalid")]
     result = run_wp(_project_with_kept_text(fake_framac, OTHER_TEXT, refuted))
@@ -294,7 +313,7 @@ def test_flags_frama_c_does_not_apply_are_reported_before_the_text_they_change(f
     ("flag", "what"),
     [
         (NO_SYSTEM_HEADERS, "with Frama-C's headers"),
-        (RESERVED_NAME_FLAGS[0], "that lists the reserved names"),
+        (RESERVED_NAME_FLAGS[2], "that lists the reserved names"),
         (EXPANSION_FLAGS[1], "of the annotations"),
     ],
 )

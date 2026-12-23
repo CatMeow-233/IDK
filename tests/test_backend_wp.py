@@ -10,7 +10,7 @@ import yaml
 
 from leanc.backends.counterexample import fingerprint
 from leanc.backends.wp import build_wp_argv, goal_kind, parse_console, run_wp
-from leanc.backends.wp.argv import SMOKE_TEST_TIMEOUT_FLAG, SMOKE_TEST_TIMEOUT_S
+from leanc.backends.wp.argv import MEMORY_MODEL, SMOKE_TEST_TIMEOUT_FLAG, SMOKE_TEST_TIMEOUT_S
 from leanc.backends.wp.assumptions import compile_statements
 from leanc.backends.wp.compile_flags import classify_wp_compile_flags
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
@@ -99,6 +99,7 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     argv = d["argv"]["wp"]
     for flag in ("-wp", "-wp-rte", "-wp-smoke-tests"):
         assert flag in argv
+    assert argv[argv.index("-wp-model") + 1] == MEMORY_MODEL == d["memory_model"]
     assert argv[argv.index("-wp-cache") + 1] == "none"
     assert "-wp-prop=-@terminates,-@decreases" in argv
     assert argv[argv.index(SMOKE_TEST_TIMEOUT_FLAG) + 1] == FRAMA_C_DEFAULT_SMOKE_LIMIT
@@ -107,11 +108,14 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     assert f"within {FRAMA_C_DEFAULT_SMOKE_LIMIT} s per prover per smoke test" in text
     assert "prover_timeout_s does not apply" in text
     assert f"repeated every smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU time" in text
-    assert "ALL inputs" in text and "partial correctness" in text and "Typed memory model" in text
+    assert "ALL inputs" in text and "partial correctness" in text and f"memory model {MEMORY_MODEL}" in text
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
     assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}
-    clang_reads = [Path(i.argv[-1]).name for i in res.invocations if i.tool == "clang"]
-    assert clang_reads == ["-dumpmachine", "impl.c", "impl.c", "impl.c", "annotations.c"]
+    clang_runs = [i.argv for i in res.invocations if i.tool == "clang"]
+    assert [Path(argv[-1]).name for argv in clang_runs] == [
+        "-dumpmachine", "impl.c", "impl.c", "-", "impl.c", "impl.c", "annotations.c"
+    ]
+    assert "-ast-dump=json" in clang_runs[1] and all("-E" in argv for argv in (clang_runs[2], clang_runs[4], clang_runs[6]))
 
 
 def test_missing_loop_invariant_is_inconclusive_with_unproved_goals(tmp_path, needs_framac):
