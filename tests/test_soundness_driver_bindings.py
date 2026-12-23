@@ -196,6 +196,12 @@ def test_a_failing_test_wins_over_a_linker_script(needs_clang, needs_bwrap, tmp_
     assert result.outcome is Outcome.FAIL and SCRIPT_REFUSED not in result.summary, result.summary
 
 
+def test_a_linker_that_clang_does_not_find_stays_a_build_failure(needs_clang, needs_bwrap, tmp_path):
+    result = _tested(tmp_path, DRIVER, ("-fuse-ld=absent",))
+    assert result.outcome is Outcome.FAIL and "sanitizer build failed" in result.summary, result.summary
+    assert "-fuse-ld=absent" in result.summary
+
+
 @pytest.mark.parametrize(
     "flags",
     [
@@ -203,8 +209,7 @@ def test_a_failing_test_wins_over_a_linker_script(needs_clang, needs_bwrap, tmp_
         ("-s",),
         ("-fcommon",),
         ("-ffunction-sections", "-fdata-sections"),
-        ("-fuse-ld=lld",),
-        ("-fuse-ld=gold", "-Werror"),
+        ("-fuse-ld=bfd", "-Werror"),
         ("-no-pie", "-gsplit-dwarf"),
         ("-Linclude", "-lnames", "-Werror"),
     ],

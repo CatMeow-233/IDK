@@ -10,7 +10,6 @@ from pathlib import Path
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, define_args
 from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_plan
 from leanc.foundation.models import Diagnostic, Location, PathStep
-from leanc.specs.compile_options import LINKER_SELECTION_PREFIX
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cxx import compiler
 
@@ -18,7 +17,6 @@ BASE_FLAGS: tuple[str, ...] = ("-g", "-O1", "-fno-omit-frame-pointer")
 BUILD_FIDELITY_FLAGS: tuple[str, ...] = ("-fno-builtin", "-fno-optimize-sibling-calls")
 SAVE_TEMPS_PREFIXES = ("-save-temps", "--save-temps")
 COMPILE_ONLY = "-c"
-GNU_LINKER = f"{LINKER_SELECTION_PREFIX}bfd"
 LINK_MAP_SUFFIX = ".map"
 BUILD_BUDGET = "compile.timeout_s (one budget for every step of the build and its checks)"
 INPUT_TYPE_BY_SUFFIX = "-xnone"
@@ -86,20 +84,17 @@ def link_map_path(binary: Path) -> Path:
     return binary.with_name(f"{binary.name}{LINK_MAP_SUFFIX}")
 
 
-def gnu_link_args(ctx: BackendContext, binary: Path) -> tuple[str, ...]:
-    selects_linker = any(flag.startswith(LINKER_SELECTION_PREFIX) for flag in ctx.spec.compile.flags)
-    return (*([GNU_LINKER] if selects_linker else []), "-Xlinker", f"-Map={link_map_path(binary)}")
+def _link_map_args(ctx: BackendContext, binary: Path) -> list[str]:
+    return ["-Xlinker", f"-Map={link_map_path(binary)}"] if bindings_are_checked(ctx) else []
 
 
-def build_command(
-    ctx: BackendContext, binary: Path, plan: SanitizerPlan, driver_object: Path, linker_args: tuple[str, ...] = ()
-) -> list[str]:
+def build_command(ctx: BackendContext, binary: Path, plan: SanitizerPlan, driver_object: Path) -> list[str]:
     language_driver = compiler(ctx)
     assert language_driver
     return [
         language_driver,
         *instrumented_compile_flags(ctx, plan),
-        *linker_args,
+        *_link_map_args(ctx, binary),
         *ctx.spec.sources.editable,
         INPUT_TYPE_BY_SUFFIX,
         os.path.realpath(driver_object),

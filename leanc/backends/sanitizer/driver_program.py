@@ -6,14 +6,7 @@ from pathlib import Path
 
 from leanc.backends.native_definitions import NATIVE_SYMBOLS, DriverSymbols, driver_symbols, driver_symbols_argv
 from leanc.backends.object_tools import NM_CANDIDATES, first_tool
-from leanc.backends.sanitizer.build import (
-    BUILD_BUDGET,
-    BUILD_TOOL,
-    bindings_are_checked,
-    build_command,
-    gnu_link_args,
-    link_map_path,
-)
+from leanc.backends.sanitizer.build import BUILD_BUDGET, BUILD_TOOL, bindings_are_checked, build_command, link_map_path
 from leanc.backends.sanitizer.driver_object import DriverObject, driver_object
 from leanc.backends.sanitizer.link_evidence import driver_bindings, linker_script, parse_link_map
 from leanc.backends.sanitizer.plan import SanitizerPlan
@@ -30,7 +23,10 @@ LINK_STEP = "build"
 NM_NAME = "nm"
 NOT_CHECKED = "not checked: Lean C compares the driver's definitions with the link map only for C programs on Linux"
 NO_EVIDENCE = "it cannot be shown that the approved driver keeps its own definitions in the linked program"
-NO_LINK_MAP = "the linker wrote no link map Lean C can read (it reads GNU ld maps; set GNU ld as clang's linker)"
+NO_LINK_MAP = (
+    "the linker wrote no link map Lean C can read (it reads GNU ld's; remove a -fuse-ld option that names another linker, or "
+    "add -fuse-ld=bfd when clang's own default is another one)"
+)
 NO_SYMBOLS = "Lean C cannot read the symbols of the driver object (nm / llvm-nm missing or failed)"
 SCRIPT_REFUSED = (
     "a linker script can bind, blank or drop definitions of the driver and of the sanitizer runtime in ways the link map does "
@@ -64,8 +60,7 @@ class DriverProgram:
 
     @property
     def argv(self) -> list[str]:
-        linker_args = gnu_link_args(self.ctx, self.binary) if bindings_are_checked(self.ctx) else ()
-        return build_command(self.ctx, self.binary, self.plan, self.driver.path, linker_args)
+        return build_command(self.ctx, self.binary, self.plan, self.driver.path)
 
     def run(
         self,
