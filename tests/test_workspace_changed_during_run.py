@@ -16,7 +16,7 @@ from workspace_drift_support import (
 
 from leanc.cli import main
 from leanc.foundation.hashing import sha256_file
-from leanc.foundation.models import RunRecord, VerificationResult
+from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Status
 from leanc.foundation.workspace import Workspace
 from leanc.pipeline import controller
@@ -127,13 +127,6 @@ def test_a_failure_keeps_its_status_when_the_workspace_changed(capsys, monkeypat
     assert exit_status == 13 and data["status"] == "COUNTEREXAMPLE_FOUND"
 
 
-def test_run_json_carries_the_field_only_when_a_file_changed(capsys, monkeypatch, project):
-    _scripted(monkeypatch, (Status.VERIFIED_BOUNDED, no_edit))
-    _, data = run_json(capsys, "verify", approved_spec(project))
-    recorded = json.loads((Path(data["run_dir"]) / "run.json").read_text())
-    assert set(recorded) == set(RunRecord.model_fields) - {"changed_during_run"}
-
-
 def test_a_changed_spec_does_not_hide_a_changed_file(capsys, monkeypatch, project):
     def edit_both(root: Path) -> None:
         OFF_BY_ONE(root)
@@ -205,6 +198,15 @@ def test_report_states_the_current_status_of_a_changed_workspace(capsys, monkeyp
     assert stale["current_status"] == "UNKNOWN" and stale["summary"]["success"] is False
     exit_status, shown = _report(capsys, data["run_dir"], "md")
     assert exit_status == 20 and shown.startswith("**STALE:") and SOURCE in shown.splitlines()[0]
+
+
+def test_the_report_of_a_failed_run_keeps_its_status_after_the_next_edit(capsys, monkeypatch, project):
+    _scripted(monkeypatch, (Status.COUNTEREXAMPLE_FOUND, no_edit))
+    _, data = run_json(capsys, "verify", approved_spec(project))
+    OFF_BY_ONE(project)
+    exit_status, shown = _report(capsys, data["run_dir"], "json")
+    report = json.loads(shown)
+    assert exit_status == 13 and report["current_status"] == "COUNTEREXAMPLE_FOUND" and report["stale_files"] == [SOURCE]
 
 
 def test_a_withdrawn_success_stays_withdrawn_when_the_edit_is_undone(capsys, monkeypatch, project):

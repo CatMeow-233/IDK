@@ -125,7 +125,7 @@ def _assert_stopped_by_the_symlink(capsys, project: Path, rel: str) -> None:
     assert f"symbolic links are not allowed in workspace paths: {rel}" in capsys.readouterr().err
     (run_json_file,) = (project / ".leanc/runs").glob("*/run.json")
     record = run_json_file.read_text()
-    assert "changed_during_run" not in record and "run again" not in record
+    assert '"changed_during_run": []' in record and "run again" not in record
     assert (project / rel).is_symlink()
 
 
