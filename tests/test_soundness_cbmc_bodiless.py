@@ -106,7 +106,8 @@ def test_every_function_name_clang_accepts_is_read_whole(function):
     assert bodiless_function(f"**** WARNING: no body for function {function}") == function
     assert bodiless_function(f"no body for callee '{function}'") == function
     assert undeclared_function(f"function '{function}' is not declared") == function
-    for lhs in (f"return_value_{function}", f"return_value_{function}$0", f"return_value_{function}$1.member[2l]"):
+    for suffix in ("", "$0", "$object", "$0$object", "$1.member[2l]"):
+        lhs = f"return_value_{function}{suffix}"
         trace = {"trace": [_return_step(lhs)]}
         assert unmodelled_return_values_in_trace(trace, frozenset({function})) == [function], lhs
         described = {"description": f"arithmetic overflow in ({lhs}) + 1"}

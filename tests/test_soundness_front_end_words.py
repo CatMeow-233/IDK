@@ -212,12 +212,15 @@ def test_every_builtin_that_makes_a_narrow_float_without_being_given_one_is_refu
     assert {name for name in makers if re.fullmatch(DIVERGENT_BUILTIN, name) is None} == set()
 
 
+COMPUTED_FUNCTIONS = ("__lzcnt", "__lzcnt16", "__lzcnt64", "__popcnt", "__popcnt16", "__popcnt64")
+
+
 def _with_own_body(function: str) -> str:
-    return program(f"{function}(5)", before=f"static unsigned {function}(unsigned x)\n{{\n    return x + 72;\n}}")
+    return program(f"{function}(5)", before=f"static int {function}(unsigned x)\n{{\n    return x + 72;\n}}")
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
-@pytest.mark.parametrize("function", sorted(CBMC_COMPUTED_FUNCTIONS))
+@pytest.mark.parametrize("function", [*COMPUTED_FUNCTIONS, "__builtin_popcount"])
 def test_cbmc_ignores_the_body_of_a_function_it_computes_itself(tmp_path, function):
     assert cbmc_disagrees(tmp_path, _with_own_body(function))
 
@@ -228,8 +231,9 @@ def test_cbmc_runs_the_body_of_a_neighbouring_name(tmp_path, function):
     assert cbmc_agrees(tmp_path, _with_own_body(function))
 
 
-def test_every_type_selection_word_and_folding_builtin_is_measured():
+def test_every_type_selection_word_and_folding_builtin_and_computed_function_is_measured():
     assert set(MEASURED_BUILTIN_PROGRAMS) == TYPE_SELECTION_WORDS | FOLDING_BUILTINS
+    assert set(COMPUTED_FUNCTIONS) == CBMC_COMPUTED_FUNCTIONS
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
