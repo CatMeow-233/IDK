@@ -39,7 +39,7 @@ class ConsoleSummary:
     proved: int | None = None
     total: int | None = None
     categories: dict[str, int] = field(default_factory=dict)
-    smoke: tuple[int, int] | None = None
+    smoke: tuple[int, int] = (0, 0)
     cached: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)

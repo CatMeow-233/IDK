@@ -22,6 +22,7 @@ from leanc.foundation.status import Outcome, Status
 THREE_PROVERS = ("alt-ergo", "z3", "cvc5")
 DEAD_CODE_GOAL = "wp_smoke_dead_code_s3"
 ONE_REFUTED_OF_TWO = {SMOKE_GOAL: "timeout", DEAD_CODE_GOAL: "valid"}
+UNREFUTED = fake_run({SMOKE_GOAL: "timeout"})
 UNREACHABLE_PLACE = "[wp] src/impl.c:6: Warning: Failed smoke-test\n"
 RETURN_AFTER_EXHAUSTIVE_SWITCH = """\
     switch (a) {
@@ -78,6 +79,15 @@ def test_without_a_refuted_smoke_test_the_counts_are_equal_or_the_gate_is_error(
     assert res.outcome is Outcome.ERROR and "inconsistent WP output: smoke tests" in res.summary
 
 
+@pytest.mark.parametrize("smoke_line", ["", "  Smoke Tests:     1 passed of 1\n"])
+def test_a_console_without_a_readable_count_of_the_smoke_tests_is_error(fake_framac, smoke_line):
+    head, _ = UNREFUTED.console.split("  Smoke Tests:")
+    unreadable = dataclasses.replace(UNREFUTED, console=head + smoke_line)
+    for proof, repeated in ((unreadable, UNREFUTED), (UNREFUTED, unreadable)):
+        res = _verdict_of(fake_framac, proof, cpu_limited_runs=[repeated])
+        assert res.outcome is Outcome.ERROR and "inconsistent WP output: smoke tests" in res.summary, res.summary
+
+
 def test_a_cpu_limited_run_lists_one_prover_so_it_counts_a_refuted_smoke_test_once(fake_framac):
     proof = fake_run({SMOKE_GOAL: "timeout"})
     repeated = fake_run({SMOKE_GOAL: "valid"})
@@ -101,9 +111,6 @@ def test_a_contradictory_contract_with_two_provers_listed_is_the_vacuity_result(
     assert res.outcome is Outcome.INCONCLUSIVE and res.status is Status.UNKNOWN, res.summary
     assert [f.kind for f in res.failures] == ["vacuity"] and "inconsistent precondition" in res.failures[0].description
     assert res.details["smoke_tests"] == {"passed": 0, "total": 1} and res.details["console"]["smoke"] == [0, 2]
-
-
-UNREFUTED = fake_run({SMOKE_GOAL: "timeout"})
 
 
 def test_unreachable_code_is_a_vacuity_result(fake_framac):

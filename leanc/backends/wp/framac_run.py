@@ -136,7 +136,7 @@ class FramaCRun:
             "proved": console.proved,
             "total": console.total,
             "categories": console.categories,
-            "smoke": list(console.smoke) if console.smoke else None,
+            "smoke": list(console.smoke),
         }
         self.record["warnings"] = console.warnings[:MAX_RECORDED_WARNINGS]
         return None
@@ -243,8 +243,6 @@ class FramaCRun:
         return (self.tally.passed + discharged, total) == (console.proved, console.total)
 
     def _smoke_counts_agree(self) -> bool:
-        if self.console.smoke is None:
-            return True
         passed, total = self.console.smoke
         not_passed = self.tally.smoke_total - self.tally.smoke_reported_passed
         counted_per_refuting_prover = not_passed <= total - passed <= not_passed * len(self.provers)
