@@ -42,6 +42,7 @@ STATEMENT_EXPRESSION = "StmtExpr"
 INTEGER_LITERAL = "IntegerLiteral"
 PLAIN_OBJECTS = frozenset({"ArraySubscriptExpr", "CompoundLiteralExpr", "DeclRefExpr"})
 DEREFERENCE = "*"
+GROUP, INDEX = "#", "@"
 BITWISE = frozenset({"&=", "|=", "^="})
 ADDITIONS = frozenset({"+=", "-="})
 DIVISIONS = frozenset({"/=", "%="})
@@ -72,6 +73,12 @@ _NAME = r"[A-Za-z_$\\\x80-\xff][\w$\\\x80-\xff]*"
 _MEMBER_USE_RE = re.compile(rf"(?:->|\.)\s*({_NAME})")
 _SUBSCRIPT = r"\[[^\[\]]*\]"
 _SUBSCRIPT_RE = re.compile(_SUBSCRIPT)
+_TYPEOF_RE = re.compile(r"(?<![\w$])(?:typeof|__typeof|__typeof__)\s*(?=\()")
+_PARENTHESIS_RE = re.compile(r"[()]")
+_OPENING_RE = re.compile(r"\(\s*")
+_QUOTE_RE = re.compile(r"[\"']")
+_INNERMOST_GROUP_RE = re.compile(r"\([^()\[\]]*\)|\[[^()\[\]]*\]")
+_MEMBER_PATH_RE = re.compile(rf"\s*+(?:{GROUP}|{_NAME})\s*+(?:(?:{INDEX}|(?:->|\.)\s*+{_NAME})\s*+)*+")
 _DESIGNATORS_RE = re.compile(rf"[{{,]\s*(?:{_SUBSCRIPT}\s*|\.\s*{_NAME}\s*)+=(?!=)")
 
 
@@ -126,6 +133,34 @@ def _designated_members(code: str) -> set[int]:
         for designators in _DESIGNATORS_RE.finditer(code)
         for offset in _member_uses(_SUBSCRIPT_RE.sub(blanked, designators.group()))
     }
+
+
+def _group_end(code: str, begin: int) -> int:
+    depth = 0
+    for found in _PARENTHESIS_RE.finditer(code, begin):
+        depth += 1 if found.group() == "(" else -1
+        if depth == 0:
+            return found.end()
+    return begin
+
+
+def _grouped(found: re.Match[str]) -> str:
+    return (GROUP if found.group().startswith("(") else INDEX) + " " * (len(found.group()) - 1)
+
+
+def _members_of_no_bit_field(code: str) -> set[int]:
+    known: set[int] = set()
+    for word in _TYPEOF_RE.finditer(code):
+        begin, end = word.end(), _group_end(code, word.end())
+        while (opened := _OPENING_RE.match(code, begin)) is not None and _group_end(code, begin) == end:
+            begin = opened.end()
+            end = begin + len(code[begin : end - 1].rstrip())
+        operand = code[begin:end]
+        while (grouped := _INNERMOST_GROUP_RE.sub(_grouped, operand)) != operand:
+            operand = grouped
+        if _MEMBER_PATH_RE.fullmatch(operand) and _QUOTE_RE.search(code, begin, end) is None:
+            known |= {begin + offset for offset in _member_uses(operand)}
+    return known
 
 
 def _is_truth_value(node: dict) -> bool:
@@ -215,6 +250,8 @@ class _Reader:
             [amount] = children(amount)
         if amount["kind"] == INTEGER_LITERAL:
             return int(amount["value"]).bit_length()
+        if _is_truth_value(amount):
+            return 1
         kind, member = INTEGERS.get(spelled_type(amount.get("type"))), self.fields.get(amount.get("referencedMemberDecl"))
         if kind is None or kind.signed:
             return None
@@ -229,7 +266,7 @@ class _Reader:
                 yield from self.assigned_fields(part)
 
     def refuse_a_name_not_shown(self, code: str) -> None:
-        known = self.shown | _designated_members(code)
+        known = self.shown | _designated_members(code) | _members_of_no_bit_field(code)
         names = {spelled: member.name for member in self.fields.values() for spelled in _spellings(member.name)}
         for offset, used in _member_uses(code).items():
             if used in names and offset not in known:
