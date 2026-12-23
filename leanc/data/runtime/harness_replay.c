@@ -32,6 +32,7 @@ struct input_header {
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *old, size_t size);
+int __real_main(void);
 
 static unsigned char inputs[MAX_INPUT_BYTES];
 static size_t length;
@@ -64,7 +65,7 @@ static void keep_reports_apart_from_the_output_of_the_program(void)
     __sanitizer_set_report_fd((void *)(intptr_t)report_fd);
 }
 
-__attribute__((constructor)) static void read_the_inputs(void)
+int __wrap_main(void)
 {
     ssize_t count;
     keep_reports_apart_from_the_output_of_the_program();
@@ -72,10 +73,7 @@ __attribute__((constructor)) static void read_the_inputs(void)
     while (length < sizeof inputs && (count = read(STDIN_FILENO, inputs + length, sizeof inputs - length)) > 0) {
         length += (size_t)count;
     }
-}
-
-__attribute__((destructor)) static void end_of_the_harness(void)
-{
+    (void)__real_main();
     _exit(position == length ? REPLAY_FINISHED : REPLAY_INPUT_LEFT);
 }
 

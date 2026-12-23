@@ -13,11 +13,12 @@ from pathlib import Path
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR
-from leanc.backends.cbmc.replay_harness import HarnessReadError, declared_for_replay, read_harness
+from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import InputSites, ReplayInputs, replay_inputs
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, preprocessed_input_argv
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, sandbox_visible_path
 from leanc.backends.counterexample.inputs import extract_inputs
+from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import is_reach_probe
 from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.sanitizer.build import (
@@ -26,11 +27,12 @@ from leanc.backends.sanitizer.build import (
     SAVE_TEMPS_PREFIXES,
     instrumented_compile_flags,
 )
-from leanc.backends.sanitizer.plan import SYMBOLIZER_ENV_VARS, find_llvm_symbolizer, sanitizer_plan
+from leanc.backends.sanitizer.plan import find_llvm_symbolizer, sanitizer_env, sanitizer_plan
 from leanc.backends.sanitizer.runtime_reports import parse_sanitizer_findings
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import MIB, Limits, ProcResult
 from leanc.foundation.sandbox import SandboxMounts
+from leanc.rules.clang_tree import RefusedCode
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 
 __all__ = ["CONTRADICTION", "DETAIL_KEY", "FINISHED", "STOPPED_BECAUSE", "native_disagreement", "reason_not_to_replay"]
@@ -45,7 +47,6 @@ BUDGET_S = 10.0
 RUN_LIMIT_S = 2.0
 SMALLEST_LIMIT_S = 0.1
 MAX_INPUTS = 32
-MAX_INPUT_BYTES = 4 * MIB
 MAX_TREE_BYTES = 64 * MIB
 MAX_LISTED_INPUTS = 6
 PLAN = sanitizer_plan(("address", "undefined"))
@@ -56,10 +57,7 @@ HARNESS_FLAGS = (
     *QUIET_FLAGS, "-gline-tables-only", "-O0", *BUILD_FIDELITY_FLAGS, *PLAN.compile_flags, SAME_UNINITIALISED_BYTES, "-c", "-o",
 )
 RUNTIME_FLAGS = ("-std=c17", "-O1", "-c", "-o")
-WRAP_FLAGS = tuple(f"-Wl,--wrap={name}" for name in ("malloc", "calloc", "realloc"))
-ASAN_OPTIONS = (
-    "detect_leaks=0:allocator_may_return_null=1:detect_odr_violation=0:detect_stack_use_after_return=1:soft_rss_limit_mb={memory_mb}"
-)
+WRAP_FLAGS = tuple(f"-Wl,--wrap={name}" for name in ("main", "malloc", "calloc", "realloc"))
 FAILED_CHECK_RE = re.compile(r"LEANC-REPLAY-FAILED (?P<file>[^:]*):(?P<line>[0-9]*):(?P<text>.*)")
 
 FINISHED, CONTRADICTION = 60, 61
@@ -70,19 +68,31 @@ STOPPED_BECAUSE = {
     65: "the harness asks for another input than the one CBMC's path holds next",
     66: "an allocation failed",
 }
-NO_RESULT = "no result (time limit, memory limit or a signal)"
+NO_RESULT = "no result (time limit, memory limit, a signal or an exit before the end of main)"
 NOT_STARTED = f"not started (time limit of the whole step, or more than {MAX_INPUTS} inputs)"
 NOT_TAKEN_OVER = (
-    "a value without a counterpart in the compiled program (a pointer, a union, a long double, bytes that realloc adds, an input "
-    "that a library model makes up)"
+    "a value that the compiled program cannot take over as CBMC chose it (a pointer, a union, a long double, bytes that realloc "
+    "adds, an input that a library model makes up, or calls on both sides of an assignment, whose order CBMC and clang choose "
+    "differently)"
 )
 NO_SANITIZER_GATE = "the spec has no sanitizer gate, so no gate runs the editable code"
 NOT_ON_THIS_SYSTEM = "only done on Linux"
 NO_INPUT = "CBMC gave no path through the harness"
-DISAGREEMENT = (
-    "CBMC and the compiled program disagree: CBMC found no violation, but with an input that CBMC chose for a path through the "
-    "harness ({inputs}) the compiled program {finding}{where}"
-)
+DISAGREE = "CBMC and the compiled program disagree: CBMC found no violation, but"
+UNREPORTED_UNDEFINED_BEHAVIOUR = "the compiled program has undefined behaviour that CBMC did not report:"
+UNDEFINED_BEHAVIOUR_TOOL = "ubsan"
+CONTRADICTION_TEXT = "{conclusion} with an input that CBMC chose for a path through the harness ({inputs}) the compiled program {finding}"
+OTHER_VALUES = "; the run did not get every value as listed: {why}"
+
+
+@dataclass(frozen=True)
+class _Finding:
+    text: str
+    places: tuple[Location, ...] = ()
+    conclusion: str = DISAGREE
+
+    def located_text(self) -> str:
+        return self.text + (f" at {' or '.join(place.short() for place in self.places)}" if self.places else "")
 
 
 @dataclass
@@ -122,7 +132,7 @@ class _Replay:
             return tree
         try:
             harness = read_harness(text, tree.stdout)
-        except HarnessReadError as unreadable:
+        except RefusedCode as unreadable:
             return str(unreadable)
         clang, runtime = str(ctx.tools.clang), leanc_runtime_dir() / RUNTIME_SOURCE
         objects = [str(self.directory / name) for name in ("harness.o", "runtime.o")]
@@ -144,16 +154,36 @@ class _Replay:
     def environment(self) -> dict[str, str]:
         ctx = self.gate.ctx
         symbolizer = find_llvm_symbolizer(str(ctx.tools.clang), ctx.tools.clang_version, sandbox_active=ctx.sandbox.active)
-        found = dict.fromkeys(SYMBOLIZER_ENV_VARS, symbolizer) if symbolizer else {}
-        return {"ASAN_OPTIONS": ASAN_OPTIONS.format(memory_mb=ctx.spec.tests.memory_mb), **found}
+        return sanitizer_env(PLAN, ctx.spec.tests.memory_mb, symbolizer)
 
-    def disagreement(self, trace: list[dict], proc: ProcResult) -> Diagnostic:
+    def places_of_check(self, text: str) -> tuple[Location, ...]:
+        checks = self.gate.runs["verify"].output.results or []
+        found = (location_from_cbmc(check.get("sourceLocation")) for check in checks if check.get("description") == text)
+        return tuple({place.short(): place for place in found if place is not None}.values())
+
+    def finding(self, stderr: str) -> _Finding:
+        failed = FAILED_CHECK_RE.match(stderr)
+        if failed is not None:
+            text = failed["text"]
+            places = (Location(file=failed["file"], line=int(failed["line"])),) if failed["line"] else self.places_of_check(text)
+            return _Finding(f"fails the check `{text}`", places)
         ctx = self.gate.ctx
-        finding, location = _finding(proc.stderr, {*ctx.spec.protected_paths(), *ctx.spec.sources.editable}, str(snapshot_cwd(ctx)))
+        project_files = {*ctx.spec.protected_paths(), *ctx.spec.sources.editable}
+        reports = parse_sanitizer_findings(stderr, project_files=project_files, base_dir=str(snapshot_cwd(ctx)))
+        if not reports:
+            return _Finding("stops with a sanitizer report that Lean C cannot read")
+        report = reports[0].diagnostic
+        conclusion = UNREPORTED_UNDEFINED_BEHAVIOUR if report.tool == UNDEFINED_BEHAVIOUR_TOOL else DISAGREE
+        return _Finding(f"stops with `{report.message}`", (report.location,) if report.location else (), conclusion)
+
+    def contradiction(self, trace: list[dict], inputs: ReplayInputs, proc: ProcResult) -> Diagnostic:
+        ctx = self.gate.ctx
+        finding = self.finding(proc.stderr)
         values = extract_inputs(trace, ctx.spec.verification.harness, ctx.spec.target.function)
         shown = ", ".join(f"{item.name}={item.value}" for item in values[:MAX_LISTED_INPUTS]) or "it reads no input"
-        where = f" at {location.short()}" if location else ""
-        text = DISAGREEMENT.format(inputs=shown, finding=finding, where=where)
+        shown += "" if inputs.exact else OTHER_VALUES.format(why=NOT_TAKEN_OVER)
+        text = CONTRADICTION_TEXT.format(conclusion=finding.conclusion, inputs=shown, finding=finding.located_text())
+        location = finding.places[0] if len(finding.places) == 1 else None
         return Diagnostic(tool=TOOL, rule_id=RULE_ID, severity="error", message=text, location=location)
 
     def run(self, inputs: ReplayInputs, environment: dict[str, str]) -> ProcResult:
@@ -177,29 +207,18 @@ class _Replay:
             paths.setdefault(replay_inputs(trace, sites), trace)
         stopped: Counter[str] = Counter()
         for number, (inputs, trace) in enumerate(paths.items()):
-            if number >= MAX_INPUTS or len(inputs.data) > MAX_INPUT_BYTES or self.seconds_left() <= 0:
+            if number >= MAX_INPUTS or self.seconds_left() <= 0:
                 stopped[NOT_STARTED] += 1
                 continue
             proc = self.run(inputs, environment)
             if proc.exit_code == CONTRADICTION:
-                return self.disagreement(trace, proc)
+                return self.contradiction(trace, inputs, proc)
             if proc.exit_code != FINISHED:
                 stopped[STOPPED_BECAUSE.get(proc.exit_code, NO_RESULT)] += 1
             elif not inputs.exact:
                 stopped[NOT_TAKEN_OVER] += 1
         self.gate.details[DETAIL_KEY] = {"inputs": len(paths), "not_completed": dict(stopped)}
         return None
-
-
-def _finding(stderr: str, project_files: set[str], base_dir: str) -> tuple[str, Location | None]:
-    failed = FAILED_CHECK_RE.match(stderr)
-    if failed is not None:
-        location = Location(file=failed["file"], line=int(failed["line"])) if failed["file"] and failed["line"] else None
-        return f"fails the check `{failed['text']}`", location
-    found = parse_sanitizer_findings(stderr, project_files=project_files, base_dir=base_dir)
-    if not found:
-        return "stops with a sanitizer report that Lean C cannot read", None
-    return f"stops with `{found[0].diagnostic.message}`", found[0].diagnostic.location
 
 
 def _paths_through_the_harness(gate: CbmcGate) -> list[list[dict]]:

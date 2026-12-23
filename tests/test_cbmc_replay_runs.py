@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import struct
+from dataclasses import replace
+
+import pytest
+from native_replay_support import BIASED_HEADER, OWN_END, SIMPLE, replay_project, replayed
+
+from leanc.backends.cbmc import gate as cbmc_gate
+from leanc.backends.cbmc import native_replay, run_cbmc
+from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.native_replay import NO_RESULT, NOT_STARTED, NOT_TAKEN_OVER, STOPPED_BECAUSE
+from leanc.backends.cbmc.replay_inputs import HEADER as RECORD
+from leanc.backends.cbmc.replay_inputs import InputKind, InputSites, replay_inputs
+from leanc.foundation.models import StageResult
+from leanc.foundation.status import Outcome
+
+ONE_VALUE = SIMPLE.replace("value > 0 && value < 9", "value == 4")
+FULL_VALUE = 4
+UNKNOWN_INPUT = 99
+
+
+def passed(result: StageResult) -> StageResult:
+    assert result.outcome is Outcome.PASS, result.summary
+    return result
+
+
+def finished(result: StageResult) -> int:
+    return replayed(result)["inputs"] - sum(replayed(result)["not_completed"].values())
+
+
+def with_id(identifier: int, value: bytes) -> bytes:
+    return struct.pack(RECORD, identifier, InputKind.BYTES, len(value)) + value
+
+
+@pytest.mark.parametrize(
+    ("changed", "code"),
+    [
+        (lambda identifier, value: with_id(UNKNOWN_INPUT, value), 65),
+        (lambda identifier, value: with_id(identifier, value + bytes(4)), 65),
+        (lambda identifier, value: with_id(identifier, value) * 2, 64),
+        (lambda identifier, value: b"", 63),
+    ],
+    ids=["another id", "another size", "one record more", "no record"],
+)
+def test_a_record_that_does_not_fit_its_call_is_not_completed(changed, code, tmp_path, monkeypatch, needs_toolchain):
+    def with_changed_record(trace, sites):
+        read = replay_inputs(trace, sites)
+        identifier, kind, size = struct.unpack_from(RECORD, read.data)
+        assert (kind, size) == (InputKind.BYTES, FULL_VALUE)
+        return replace(read, data=changed(identifier, read.data[-size:]))
+
+    monkeypatch.setattr(native_replay, "replay_inputs", with_changed_record)
+    result = passed(run_cbmc(replay_project(tmp_path, ONE_VALUE)))
+    assert STOPPED_BECAUSE[code] in replayed(result)["not_completed"] and finished(result) == 0
+
+
+LARGE_BUFFER = """static int kind(unsigned char letter)
+{
+    switch (letter) {
+    case 1: return 5;
+    case 2: return 6;
+    case 3: return 7;
+    case 4: return 8;
+    default: return 9;
+    }
+}
+int main(void)
+{
+    unsigned char text[1024];
+    int found = kind(text[1000]);
+    LEANC_REACH("called");
+    assert(twice(found) == found + found);
+    return 0;
+}
+"""
+WITH_AN_UNUSED_FUNCTION = '#include "p.h"\nint twice(int value)\n{\n    return value * 2;\n}\nint unused(void)\n{\n    return 1;\n}\n'
+UNREACHED = {"files": {"src/p.c": {"functions": ["unused"], "lines": []}}}
+
+
+@pytest.mark.parametrize(
+    ("cut_at_bytes", "covering_runs", "inputs"),
+    [(16 << 20, {"paths"}, 5), (1 << 20, {"paths"}, 2), (1024, {"paths", "coverage"}, 1)],
+    ids=["whole", "cut in the paths", "cut before the goals"],
+)
+def test_the_printed_paths_do_not_cost_the_list_of_unreached_code(
+    cut_at_bytes, covering_runs, inputs, tmp_path, monkeypatch, needs_toolchain
+):
+    monkeypatch.setattr(cbmc_gate, "MAX_PATHS_BYTES", cut_at_bytes)
+    ctx = replay_project(tmp_path, LARGE_BUFFER, WITH_AN_UNUSED_FUNCTION)
+    result = passed(run_cbmc(ctx))
+    assert result.details["unreached_code"] == UNREACHED
+    assert set(result.details["argv"]) == {"verify", "vacuity", *covering_runs}
+    assert finished(result) >= inputs
+    kept_twice = [path for path in (ctx.run_dir / "logs").glob("*cbmc-paths.stdout.txt") if path.stat().st_size]
+    assert not kept_twice and (ctx.raw_dir / "cbmc-paths.json").stat().st_size <= cut_at_bytes
+
+
+def test_a_path_that_only_the_probe_run_gives_is_replayed(tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: "no covering paths")
+    result = passed(run_cbmc(replay_project(tmp_path, ONE_VALUE)))
+    assert set(result.details["argv"]) == {"verify", "vacuity", "coverage"}
+    assert replayed(result) == {"inputs": 1, "not_completed": {}}
+
+
+def test_the_editable_sources_are_built_with_the_flags_of_the_build(tmp_path, needs_toolchain):
+    source = '#include "p.h"\nint twice(int value)\n{\n    char letter = (char)200;\n    return value * 2 + (letter != 200);\n}\n'
+    result = passed(run_cbmc(replay_project(tmp_path, ONE_VALUE, source, flags=("-funsigned-char",))))
+    assert finished(result) >= 1
+
+
+def test_an_exit_before_the_end_of_main_is_not_completed(tmp_path, needs_toolchain):
+    source = '#include "p.h"\n#include <stdlib.h>\nint twice(int value)\n{\n    if (BIAS != 0) exit(0);\n    return value * 2;\n}\n'
+    result = passed(run_cbmc(replay_project(tmp_path, OWN_END + ONE_VALUE, source, BIASED_HEADER)))
+    assert NO_RESULT in replayed(result)["not_completed"] and finished(result) == 0
+
+
+MORE_THAN_THE_MEMORY_LIMIT = """int main(void)
+{
+    size_t size = nondet_size_t();
+    LEANC_ASSUME(size >= (size_t)3 << 30 && size < ((size_t)3 << 30) + 16);
+    char *room = malloc(size);
+    room[0] = 1;
+    LEANC_REACH("called");
+    assert(twice(room[0]) == 2);
+    return 0;
+}
+"""
+
+
+def test_a_run_ends_at_the_memory_limit(tmp_path, needs_toolchain):
+    ctx = replay_project(tmp_path, MORE_THAN_THE_MEMORY_LIMIT)
+    assert ctx.spec.tests.memory_mb <= 1024
+    stopped = replayed(passed(run_cbmc(ctx)))["not_completed"]
+    assert NO_RESULT in stopped and NOT_TAKEN_OVER not in stopped
+
+
+def test_more_inputs_than_the_limit_are_not_started(tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_replay, "MAX_INPUTS", 1)
+    result = passed(run_cbmc(replay_project(tmp_path, SIMPLE)))
+    assert replayed(result)["not_completed"][NOT_STARTED] == replayed(result)["inputs"] - 1 > 0
+
+
+def test_no_input_is_started_when_the_time_is_up(tmp_path, needs_clang):
+    gate = CbmcGate.start(replay_project(tmp_path, SIMPLE))
+    assert native_replay._Replay(gate, tmp_path, deadline=0.0).replay([[]], InputSites({}, {}, {})) is None
+    assert gate.details[native_replay.DETAIL_KEY] == {"inputs": 1, "not_completed": {NOT_STARTED: 1}} and not gate.invocations

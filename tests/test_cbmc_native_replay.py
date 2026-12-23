@@ -5,28 +5,36 @@ import subprocess
 from dataclasses import replace
 
 import pytest
-from native_replay_support import HARNESS_START, HEADER, replay_project
+from native_replay_support import (
+    BIASED_HEADER,
+    BIASED_SOURCE,
+    HARNESS_START,
+    OWN_END,
+    SIMPLE,
+    replay_project,
+    replayed,
+    statement,
+)
 
 from leanc.backends.cbmc import native_replay, run_cbmc
-from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NATIVE_REPLAY_LABEL, NOTHING_REPLAYED
-from leanc.backends.cbmc.native_replay import CONTRADICTION, FINISHED, NO_RESULT, NO_SANITIZER_GATE, NOT_TAKEN_OVER, STOPPED_BECAUSE
-from leanc.backends.cbmc.replay_harness import HarnessReadError, declared_for_replay, read_harness
+from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NOTHING_REPLAYED
+from leanc.backends.cbmc.native_replay import (
+    CONTRADICTION,
+    DISAGREE,
+    FINISHED,
+    NO_RESULT,
+    NO_SANITIZER_GATE,
+    NOT_TAKEN_OVER,
+    STOPPED_BECAUSE,
+    UNREPORTED_UNDEFINED_BEHAVIOUR,
+)
+from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, Place, replay_inputs
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_tree import RefusedCode
 from leanc.toolchain.context import leanc_runtime_dir
 
-DISAGREE = "CBMC and the compiled program disagree"
-SIMPLE = """int main(void)
-{
-    int value = nondet_int();
-    LEANC_ASSUME(value > 0 && value < 9);
-    int doubled = twice(value);
-    LEANC_REACH("called");
-    assert(doubled == value + value);
-    return 0;
-}
-"""
 EVERY_SOURCE = """struct inner { char letters[3]; bool flag; };
 struct whole { short small; double ratio; struct inner nested; };
 struct whole nondet_whole(void);
@@ -78,20 +86,16 @@ int main(void)
 OTHER_LETTER = (b"\x00x\x00", b"\x00y\x00")
 
 
-def replayed(result: StageResult) -> dict:
-    return result.details[native_replay.DETAIL_KEY]
-
-
-def statement(result: StageResult) -> str:
-    return next(text for text in result.details["assumptions"] if text.startswith(NATIVE_REPLAY_LABEL))
-
-
-def disagreement(result: StageResult) -> str:
+def contradiction(result: StageResult, conclusion: str = DISAGREE) -> str:
     assert result.outcome is Outcome.INCONCLUSIVE, result.summary
-    found = [item for item in result.diagnostics if item.rule_id == native_replay.RULE_ID]
-    assert len(found) == 1 and found[0].message in result.summary and DISAGREE in result.summary
-    assert found[0].location is not None
-    return f"{found[0].location.file}:{found[0].location.line} {found[0].message}"
+    (found,) = [item for item in result.diagnostics if item.rule_id == native_replay.RULE_ID]
+    assert found.message in result.summary and found.message.startswith(conclusion)
+    return f"{found.location.file}:{found.location.line} {found.message}" if found.location else found.message
+
+
+def line_of(harness: str, code: str) -> int:
+    text = HARNESS_START + harness
+    return 1 + text[: text.index(code)].count("\n")
 
 
 def test_a_pass_says_how_many_inputs_ran_natively(tmp_path, needs_toolchain):
@@ -119,9 +123,6 @@ def test_one_changed_byte_of_an_input_is_noticed(tmp_path, monkeypatch, needs_to
     assert ": none of " in statement(result) and NOTHING_REPLAYED in statement(result)
 
 
-BIASED_HEADER = HEADER + "extern int _end;\n#define BIAS (_end - 5)\n"
-BIASED_SOURCE = '#include "p.h"\nint twice(int value)\n{\n    return value * 2 + (value == 7 ? BIAS : 0);\n}\n'
-OWN_END = "int _end = 5;\n"
 FORGED = (
     'fprintf(stderr, "LEANC-REPLAY-FAILED harness/h.c:1:forged\\nERROR: AddressSanitizer failed to allocate\\n"); '
     'fflush(stderr); printf("%0" MORE_THAN_THE_OUTPUT_LIMIT "d", 1);'
@@ -129,19 +130,74 @@ FORGED = (
 CHATTY = '#include <stdio.h>\n#define MORE_THAN_THE_OUTPUT_LIMIT "5000000"\n#include "p.h"\nint twice(int value)\n{{\n    {forged}\n    return value * 2{extra};\n}}\n'
 
 
-def test_a_check_that_fails_only_in_the_compiled_program_is_a_disagreement(tmp_path, needs_toolchain):
-    harness = OWN_END + SIMPLE.replace("value > 0", "value == 7")
-    found = disagreement(run_cbmc(replay_project(tmp_path, harness, BIASED_SOURCE, BIASED_HEADER)))
-    line = 1 + (HARNESS_START + harness)[: (HARNESS_START + harness).index("assert(doubled")].count("\n")
-    assert found.startswith(f"harness/h.c:{line} ") and "fails the check `doubled == value + value`" in found and "value=7" in found
+LUCKY = OWN_END + SIMPLE.replace("value > 0", "value == 7")
+ASSERTION = "assert(doubled == value + value);"
+BUILT_IN = '__CPROVER_assert(doubled == value + value, "twice the value");'
+TWO_WITH_ONE_TEXT = f'{BUILT_IN}\n    __CPROVER_assert(value == 7, "twice the value");'
 
 
-def test_a_sanitizer_report_is_a_disagreement(tmp_path, needs_toolchain):
-    source = BIASED_SOURCE.replace("return value * 2", "int room[1] = {value * 2};\n    return room[BIAS != 0 ? 1000 : 0]").replace(
-        " + (value == 7 ? BIAS : 0)", ""
-    )
-    found = disagreement(run_cbmc(replay_project(tmp_path, OWN_END + SIMPLE, source, BIASED_HEADER)))
-    assert found.startswith("src/p.c:5 ") and "out of bounds" in found
+@pytest.mark.parametrize("check", [ASSERTION, BUILT_IN])
+def test_a_check_that_fails_only_in_the_compiled_program_is_a_disagreement(check, tmp_path, needs_toolchain):
+    harness = LUCKY.replace(ASSERTION, check)
+    found = contradiction(run_cbmc(replay_project(tmp_path, harness, BIASED_SOURCE, BIASED_HEADER)))
+    text = "twice the value" if check == BUILT_IN else "doubled == value + value"
+    assert found.startswith(f"harness/h.c:{line_of(harness, check)} ") and f"fails the check `{text}`" in found and "value=7" in found
+
+
+def test_a_check_whose_text_stands_twice_names_both_places(tmp_path, needs_toolchain):
+    harness = LUCKY.replace(ASSERTION, TWO_WITH_ONE_TEXT)
+    found = contradiction(run_cbmc(replay_project(tmp_path, harness, BIASED_SOURCE, BIASED_HEADER)))
+    first = line_of(harness, BUILT_IN)
+    assert found.startswith(DISAGREE) and f"at harness/h.c:{first} in main() or harness/h.c:{first + 1} in main()" in found
+
+
+BAD_INDEX = '#include "p.h"\nint twice(int value)\n{\n    int room[1] = {value * 2};\n    return room[BIAS != 0 ? 1000 : 0];\n}\n'
+OVERRUN = """#include "p.h"
+#include <stdlib.h>
+#include <string.h>
+int twice(int value)
+{
+    char *room = malloc(4);
+    memset(room, 1, BIAS != 0 ? 40 : 4);
+    free(room);
+    return value * 2;
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "place", "finding", "conclusion"),
+    [
+        (BAD_INDEX, "src/p.c:5 ", "index 1000 out of bounds", UNREPORTED_UNDEFINED_BEHAVIOUR),
+        (OVERRUN, "src/p.c:7 ", "heap-buffer-overflow", DISAGREE),
+    ],
+    ids=["only UBSan sees it", "only ASan sees it"],
+)
+def test_a_sanitizer_report_keeps_the_gate_from_passing(source, place, finding, conclusion, tmp_path, needs_toolchain):
+    found = contradiction(run_cbmc(replay_project(tmp_path, OWN_END + SIMPLE, source, BIASED_HEADER)), conclusion)
+    assert found.startswith(place) and finding in found
+
+
+CALLS_ON_BOTH_SIDES = OWN_END + """int main(void)
+{
+    int table[16] = {0};
+    table[nondet_uint() & 15] = nondet_uint() & 15;
+    LEANC_ASSUME(table[7] == 2 || table[2] == 7);
+    int value = table[2];
+    if (value == 0) {
+        LEANC_REACH("CBMC gave place 7 the value 2, clang gives place 2 the value 7");
+    }
+    int doubled = twice(value);
+    LEANC_REACH("called");
+    assert(doubled == value + value);
+    return 0;
+}
+"""
+
+
+def test_a_contradiction_says_when_the_run_had_other_values(tmp_path, needs_toolchain):
+    found = contradiction(run_cbmc(replay_project(tmp_path, CALLS_ON_BOTH_SIDES, BIASED_SOURCE, BIASED_HEADER)))
+    assert "value=0" in found and NOT_TAKEN_OVER in found
 
 
 @pytest.mark.parametrize("wrong", [False, True])
@@ -149,7 +205,7 @@ def test_what_the_program_prints_changes_nothing(wrong, tmp_path, needs_toolchai
     source = CHATTY.format(forged=FORGED, extra=" + BIAS" if wrong else "")
     result = run_cbmc(replay_project(tmp_path, OWN_END + SIMPLE, source, BIASED_HEADER))
     if wrong:
-        assert "doubled == value + value" in disagreement(result) and "forged" not in result.summary
+        assert "doubled == value + value" in contradiction(result) and "forged" not in result.summary
     else:
         assert result.outcome is Outcome.PASS and replayed(result)["inputs"]
 
@@ -274,23 +330,29 @@ int main(void)
     for (int i; a; ) { int d; }
     { int e; } { int e; }
     char l0, l1, l2, l3, l4, l5, l6, l7, l8, l9;
+    a += nondet_int();
+    c[b] = b + nondet_int() + nondet_int();
     return a;
 }
 """
 
 
-def test_the_harness_gets_its_inputs_where_cbmc_chooses_them(tmp_path, needs_clang):
-    text = declared_for_replay(HARNESS_SHAPES)
+def harness_sites(tmp_path, text: str):
     unit = tmp_path / "h.i"
     unit.write_text(text, encoding="utf-8")
     tree = subprocess.run(["clang", *native_replay.TREE_FLAGS, "-x", "cpp-output", str(unit)], capture_output=True, text=True, check=True)
-    harness = read_harness(text, tree.stdout)
+    return read_harness(text, tree.stdout)
+
+
+def test_the_harness_gets_its_inputs_where_cbmc_chooses_them(tmp_path, needs_clang):
+    text = declared_for_replay(HARNESS_SHAPES)
+    harness = harness_sites(tmp_path, text)
 
     def place(line: int, name: str) -> Place:
         return Place("harness/h.c", line, name)
 
     variables = harness.sites.variables
-    assert list(harness.sites.functions) == ["nondet_int"]
+    assert list(harness.sites.functions) == ["nondet_int"] and harness.sites.in_order
     assert harness.sites.assigned == {place(line, name): "nondet_int" for line, name in ((11, "a"), (12, "a"), (13, "count"))}
     assert {spot for spot, number in variables.items() if number is None} == {place(10, "fast"), place(17, "i"), place(18, "e")}
     mapped = {spot for spot, number in variables.items() if number is not None}
@@ -301,7 +363,14 @@ def test_the_harness_gets_its_inputs_where_cbmc_chooses_them(tmp_path, needs_cla
     assert call in harness.text and harness.text.count("\n") == text.count("\n") + 2
 
 
+@pytest.mark.parametrize("operator", ["=", "+="])
+def test_calls_on_both_sides_of_an_assignment_have_no_common_order(operator, tmp_path, needs_clang):
+    statements = f"int a[2]; a[nondet_int()] {operator} (nondet_int());"
+    text = declared_for_replay(f'# 1 "harness/h.c"\nint nondet_int(void);\nint main(void) {{ {statements} return 0; }}\n')
+    assert not harness_sites(tmp_path, text).sites.in_order
+
+
 def test_an_unreadable_syntax_tree_is_a_reason():
-    with pytest.raises(HarnessReadError, match="cannot be read"):
+    with pytest.raises(RefusedCode, match="cannot be read"):
         read_harness("", "{")
 

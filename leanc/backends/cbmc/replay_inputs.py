@@ -45,6 +45,7 @@ class InputSites:
     functions: Mapping[str, int]
     variables: Mapping[Place, int | None]
     assigned: Mapping[Place, str]
+    in_order: bool = True
 
 
 class InputKind(IntEnum):
@@ -98,8 +99,8 @@ class _Allocation:
 @dataclass
 class _Reader:
     sites: InputSites
+    exact: bool
     data: bytearray = field(default_factory=bytearray)
-    exact: bool = True
     allocation: _Allocation | None = None
 
     def put(self, identifier: int, kind: InputKind, content: bytes = b"") -> None:
@@ -177,7 +178,7 @@ class _Reader:
 
 
 def replay_inputs(trace: Sequence[dict], sites: InputSites) -> ReplayInputs:
-    reader = _Reader(sites)
+    reader = _Reader(sites, exact=sites.in_order)
     for step in trace:
         reader.step(step)
     return ReplayInputs(bytes(reader.data), reader.exact)
