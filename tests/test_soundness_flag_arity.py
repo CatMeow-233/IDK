@@ -43,7 +43,7 @@ def _spec_with_flags(flags: list[str]) -> str:
     return json.dumps(data)
 
 
-@pytest.mark.parametrize("flags", [["src/other.c"], ["-"], ["--", "src/other.c"], ["-I", "include"]], ids=" ".join)
+@pytest.mark.parametrize("flags", [["src/other.c"], ["-"], ["--"], ["--", "src/other.c"], ["-I", "include"]], ids=" ".join)
 def test_compile_flags_entries_must_be_options(flags):
     with pytest.raises(SpecError, match="every compile.flags entry must be one option"):
         parse_spec_text(_spec_with_flags(["-Wall", *flags]), source="spec.json")

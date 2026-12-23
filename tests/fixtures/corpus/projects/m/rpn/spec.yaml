@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: rpn
+version: 1
+title: rpn
+requirement: |
+  See include/rpn.h.
+language: {name: c, standard: c17}
+target:
+  function: rpn_eval
+  signature: "enum rpn_status rpn_eval(const struct rpn_op *ops, size_t n, int *result)"
+  returns: {type: "enum rpn_status", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as documented in the header and asserted in the harness"}
+sources:
+  editable: [src/rpn.c]
+  headers: [include/rpn.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_rpn.c
+  cases:
+    - {name: eval, args: [eval]}
+    - {name: errors, args: [errors]}
+verification:
+  harness: harness/rpn_harness.c
+  checks: [unsigned-overflow, conversion]
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

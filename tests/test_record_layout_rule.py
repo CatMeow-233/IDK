@@ -127,6 +127,14 @@ def test_an_unreadable_record_is_never_agreement():
     assert _kinds([PLAIN], [unreadable]) == [LayoutFindingKind.UNREADABLE]
 
 
+def test_a_system_record_without_a_readable_partner_is_never_agreement():
+    readable = _record("tm", 64, _member("sec", 0, INT_BITS), file=SYSTEM_FILE)
+    unreadable = _record("tm", 64, file=SYSTEM_FILE, problem="a type of an unknown width")
+    assert _kinds([unreadable], [readable]) == [LayoutFindingKind.UNREADABLE]
+    assert _kinds([readable], [unreadable]) == [LayoutFindingKind.UNREADABLE]
+    assert _kinds([readable, readable], [readable]) == [ONLY_CBMC]
+
+
 def test_unnamed_records_pair_by_place():
     here = _record(None, 32, _member("a", 0, INT_BITS), line=7)
     there = _record(None, 32, _member("a", 0, INT_BITS), line=9)
