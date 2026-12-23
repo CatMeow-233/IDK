@@ -96,7 +96,8 @@ def reverted_note(rr: RepairRound, before: VerificationResult, after: Verificati
 
 def lasting_refusals(vr: VerificationResult) -> list[str]:
     flags = [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
-    return flags + [found.message for stage in vr.stages for found in stage.diagnostics if found.rule_id in APPROVED_FILE_RULES]
+    files = [found.message for stage in vr.stages for found in stage.diagnostics if found.rule_id in APPROVED_FILE_RULES]
+    return list(dict.fromkeys(flags + files))
 
 
 def proof_feedback(vr: VerificationResult) -> str:
