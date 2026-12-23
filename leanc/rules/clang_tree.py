@@ -26,7 +26,6 @@ __all__ = [
     "RefusedCode",
     "Wrap",
     "children",
-    "children_outside_partly_filled_arrays",
     "constant_of",
     "end_offset",
     "has_source",
@@ -116,10 +115,6 @@ def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
 def children(node: dict) -> list[dict]:
     listed = [*(node.get(ELEMENTS_OF_A_PARTLY_FILLED_ARRAY) or []), *(node.get("inner") or [])]
     return [child for child in listed if isinstance(child, dict) and child.get("kind")]
-
-
-def children_outside_partly_filled_arrays(node: dict) -> list[dict]:
-    return [] if ELEMENTS_OF_A_PARTLY_FILLED_ARRAY in node else children(node)
 
 
 def nodes(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterator[dict]:

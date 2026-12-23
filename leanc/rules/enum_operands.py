@@ -24,7 +24,6 @@ from leanc.rules.clang_tree import (
     RefusedCode,
     Wrap,
     children,
-    children_outside_partly_filled_arrays,
     constant_of,
     end_offset,
     hidden_definitions,
@@ -262,7 +261,7 @@ class _Operands:
             self.bit_fields.setdefault(begin, Wrap(begin, name, f"__typeof__(({kind.name})sizeof(", ")) "))
 
     def read(self, root: dict) -> None:
-        for node in nodes(root, children_outside_partly_filled_arrays):
+        for node in nodes(root):
             kind, parts = node["kind"], children(node)
             if kind == FIELD_DECL and node.get(BIT_FIELD_MARK):
                 self.bit_field(node)
