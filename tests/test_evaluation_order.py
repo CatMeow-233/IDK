@@ -19,15 +19,30 @@ struct inner { unsigned len; unsigned cap; };
 struct sink { char *data; unsigned len; unsigned total; struct inner in; struct sink *next; };
 union word { unsigned whole; unsigned char byte[4]; struct { unsigned low; } a; struct { unsigned high; } b; };
 struct packet { union word body; union { unsigned id; float weight; }; unsigned size; };
+struct header { unsigned kind; unsigned body[]; };
+struct message { struct header head; unsigned data[2]; };
+typedef unsigned nothing[0];
+struct marked { nothing whole; unsigned low; unsigned high; };
 typedef unsigned four __attribute__((vector_size(16)));
 unsigned nondet_unsigned(void); int outside(int a);
 extern unsigned count, total; extern struct sink first, second; extern struct packet frame; extern unsigned table[4];
 static const char digits[] = "0123456789abcdef";
 static unsigned next(unsigned *p) { *p += 1; return *p; }
 static unsigned grow(struct sink *s) { s->len += 1; return s->len; }
+static unsigned twice_of(unsigned a) { return a * 2; }
 static unsigned counted(void) { count += 1; return count; }
 static unsigned twice(void) { return counted() * 2; }
 static unsigned drop(struct sink *s) { free(s->data); return 0; }
+static unsigned fill(unsigned *out, unsigned n) { for (*out = 0; n > 0; n--) *out++ = n; return n; }
+static unsigned *cell(unsigned i) { return &table[i]; }
+static unsigned sum(const unsigned *t) { return t[0] + t[1]; }
+static struct sink opened(struct sink *s) { struct sink new = {0}; s->len = 1; new.total = s->len; return new; }
+static unsigned grow_next(struct sink *s) { s = s->next; return grow(s); }
+static void follow(struct sink **s) { *s = (*s)->next; }
+static unsigned grow_another(struct sink *s) { follow(&s); return grow(s); }
+static unsigned set_neighbour(unsigned *p) { p[1] = 5; return 0; }
+static struct inner *place(unsigned i) { return &first.in + i; }
+static unsigned nondet_step(void) { count += 1; return count; }
 """
 ORDER_DOES_NOT_MATTER = {
     "inputs of a harness": "unsigned f(void) { unsigned v[2] = {nondet_unsigned(), nondet_unsigned()}; return v[0]; }",
@@ -45,6 +60,15 @@ ORDER_DOES_NOT_MATTER = {
     "a digit table": 'void f(char *d, unsigned v) { *d++ = digits[v & 15]; *d++ = "0123"[v & 3]; }',
     "a call that finishes before the assignment": "void f(void) { count = counted(); first.len = grow(&first); }",
     "steps in a fixed order": "unsigned f(unsigned a) { a = (a++, a + 1); return a++ && a-- ? a : (a = 2, a); }",
+    "a step that a call finishes": "unsigned f(unsigned a) { a = twice_of(a++); return a; }",
+    "a step that a statement finishes": "unsigned f(unsigned a) { a = ({ a++; a; }); return a; }",
+    "steps behind different pointers, stored last by every compiler measured": "void f(unsigned *p, unsigned *q) { *p = (*q)++; *(1 + p) = (*(q + 1))++; }",
+    "steps behind unknown pointers": "void f(void) { *cell(0) = (*cell(1))++; }",
+    "the checked function beside a model of it": "int f(void) { struct sink s = {0}, model = {0}; return grow(&s) == grow(&model); }",
+    "an output array beside a model": "int f(void) { unsigned out[4]; return fill(&out[2], 2) == sum(table + 1) - sum(&total); }",
+    "allocated memory": "int f(struct sink *s, char **row, const char *d) { row[s->len] = malloc(4); s->next->next = calloc(1, sizeof *s); row[s->total] = strdup(d); return 0; }",
+    "initializers that read the object or do not name it": "unsigned f(void) { struct inner v = {outside(1), 2}, w = {total++, w.len + sizeof w}; return next(&v.len) + w.cap; }",
+    "an element of an array literal": "unsigned f(unsigned a) { a = (unsigned[]){7, 8, 9}[a]; return a; }",
     "a compound assignment, read after the right side by every compiler measured": "void f(void) { count += counted(); }",
 }
 ORDER_MATTERS = {
@@ -69,6 +93,7 @@ ORDER_MATTERS = {
     "variable arguments": "int f(int n, ...) { va_list a; va_start(a, n); int r = va_arg(a, int) - va_arg(a, int); va_end(a); return r; }",
     "a release beside a read": "unsigned f(struct sink *s) { return s->total + drop(s); }",
     "two steps behind one pointer": "void f(unsigned *p) { *p = (*p)++; }",
+    "two steps behind one offset": "void f(unsigned *p) { *(p + 1) = (*(1 + p))++; }",
     "two steps of one member": "void f(struct sink *s) { s->len = s->len++ + 1; }",
     "two writes of a variable": "unsigned f(unsigned a) { a = (a = 3) + a++; return a; }",
     "the index of an assigned element": "void f(void) { table[count] = counted(); }",
@@ -76,6 +101,25 @@ ORDER_MATTERS = {
     "initializers without inner braces": "unsigned f(unsigned a) { struct sink s = {0, a, 1, next(&a)}; return s.len; }",
     "a generic selection": "unsigned f(unsigned a) { return a + _Generic(a, unsigned: next(&a), default: 0); }",
     "two pointer variables of one name": "unsigned f(struct sink *s) { return s->len + ({ struct sink *t = s; struct sink *s = t; s->total = 1; }); }",
+    "a function that replaces its parameter": "unsigned f(void) { return first.len + grow_next(&second); }",
+    "a function that takes the address of its parameter": "unsigned f(void) { return first.len + grow_another(&second); }",
+    "a function that leaves the member it is given": "unsigned f(void) { return first.in.cap + set_neighbour(&first.in.len); }",
+    "a function defined after its callers": "static unsigned late(void); static unsigned through(void) { return late(); } unsigned f(void) { return count + through(); } static unsigned late(void) { return counted(); }",
+    "members behind unknown pointers": "unsigned f(void) { return place(0)->len + (place(1)->cap = 1); }",
+    "two writes and no read": "unsigned f(void) { return (count = 1) + (count = 2); }",
+    "a missing argument": "static unsigned set(p) unsigned *p; { *p = 1; return 0; } unsigned f(void) { return count + set(); }",
+    "an input function with a body": "unsigned f(void) { return count + nondet_step(); }",
+    "an array without a length before another member": "unsigned f(struct message *m) { return m->data[0] + (m->head.body[0] = 1); }",
+    "an array of length zero": "unsigned f(void) { struct marked m = {{}, 1, 2}; return m.high + (m.whole[1] = 3); }",
+    "a second name of a variable": 'extern unsigned number __asm__("count"); unsigned f(void) { return count + (number = 1); }',
+    "an alias of a variable": 'unsigned base = 1; extern unsigned other __attribute__((alias("base"))); unsigned f(void) { return base + (other = 2); }',
+    "a second name of an input function": 'unsigned nondet_count(void) __asm__("counted_up"); unsigned f(void) { return count + nondet_count(); }',
+    "an initializer that changes a member set before": "unsigned f(void) { struct inner v = {.len = 1, .cap = next(&v.len)}; return v.len; }",
+    "an initializer that changes a member it does not name": "unsigned f(void) { struct sink s = {.total = next(&s.len)}; return s.len; }",
+    "an initializer that changes the array": "unsigned f(void) { unsigned t[2] = {1, t[0] = 5}; return t[0]; }",
+    "an initializer of another variable": "unsigned f(void) { struct sink s = {0}; struct inner v = {s.len, grow(&s)}; return v.len; }",
+    "a struct from a call that changes it": "unsigned f(void) { struct sink s = opened(&s); return s.total; }",
+    "a step after a comma": "unsigned f(unsigned a) { a = (0, a++); return a; }",
     "a sum in a statement expression": "unsigned f(unsigned a) { return a + ({ a = 2; a; }); }",
 }
 

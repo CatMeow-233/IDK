@@ -17,6 +17,7 @@ from leanc.rules import clang_tree
 from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES
 
 __all__ = [
+    "ADDRESS_OF",
     "ARRAY_DECAY",
     "BINARY_OPERATOR",
     "CALL",

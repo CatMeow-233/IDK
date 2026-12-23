@@ -8,9 +8,10 @@ from itertools import chain, product
 from typing import NamedTuple
 
 from leanc.lang.c_identifiers import HARNESS_INPUT_PREFIX
-from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, RECORD_DECL, VAR_DECL
+from leanc.lang.clang_ast import ASM_LABEL_KIND, FUNCTION_DECL, KIND_KEY, NAME_KEY, PLACE_KEY, RECORD_DECL, VAR_DECL
 from leanc.rules.c_names import CTYPE_TABLE_FUNCTIONS
 from leanc.rules.clang_nodes import (
+    ADDRESS_OF,
     ARRAY_DECAY,
     BINARY_OPERATOR,
     CALL,
@@ -24,6 +25,7 @@ from leanc.rules.clang_nodes import (
     REFERENCE,
     STEPS,
     SUBSCRIPT,
+    UNARY_OPERATOR,
     FunctionKey,
     Unit,
     called_function,
@@ -38,22 +40,23 @@ from leanc.rules.clang_nodes import (
 __all__ = ["UNFIXED_ORDER", "expressions_without_a_fixed_order"]
 
 ASSIGNMENT = "="
+OFFSETS = frozenset({"+", "-"})
 ATOMIC_BUILT_IN = "AtomicExpr"
 VARIABLE_ARGUMENT = "VAArgExpr"
 INLINE_ASSEMBLY = "AsmStmt"
-STATEMENT_EXPRESSION = "StmtExpr"
 QUALIFIER_CAST = "NoOp"
 STRUCT = "struct"
-ANY_MEMBER = "*"
+SECOND_NAME_ATTRIBUTES = frozenset({ASM_LABEL_KIND, "AliasAttr"})
 POINTER_TYPE_RE = re.compile(r"\*[^*()]*$|\(\*")
+ARRAY_WITHOUT_A_LENGTH_RE = re.compile(r"\[0?\]")
 EXPRESSION_KINDS = ("Expr", "Operator")
 CONDITIONALS = frozenset({"ConditionalOperator", "BinaryConditionalOperator"})
 OPERATORS_WITH_A_FIXED_ORDER = frozenset({",", "&&", "||"})
 INTEGER_SUFFIXES = ("", "l", "ll")
 FLOATING_SUFFIXES = ("", "f", "l")
-FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
+FUNCTIONS_WITHOUT_EFFECTS = frozenset(
     {
-        "abs", "labs", "llabs", "div", "ldiv", "lldiv", "__assert_fail", "__errno_location",
+        "malloc", "calloc", "abs", "labs", "llabs", "div", "ldiv", "lldiv", "__assert_fail", "__errno_location",
         "htons", "htonl", "ntohs", "ntohl", "__bswap_16", "__bswap_32", "__bswap_64",
         "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64", "__builtin_expect", "__builtin_constant_p",
         "__builtin_isnan", "__builtin_isinf", "__builtin_isinf_sign", "__builtin_isfinite", "__builtin_isnormal",
@@ -72,14 +75,14 @@ FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
 READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
     {
         "strlen", "strnlen", "strcmp", "strncmp", "memcmp", "memchr", "strchr", "strrchr", "strstr", "strspn", "strcspn",
-        "strpbrk",
+        "strpbrk", "strdup", "strndup",
     }
 )
 UNFIXED_ORDER = (
-    "C does not fix the order in which two parts of this expression are evaluated, and one part changes what the other "
-    "reads or changes: the verifier proves one order and the compiler may use another; compute the parts in separate "
-    "statements (a call of a function without a body here counts as changing all memory, and a pointer as pointing to any "
-    "object except a local one whose address is never taken)"
+    "one part of this expression or initializer changes what another part reads or changes, and the compiler may evaluate "
+    "and store them in another order than the verifier; compute the parts in separate statements (a call of a function "
+    "without a body here counts as changing all memory, and a pointer as pointing to any object except a local one whose "
+    "address is never taken)"
 )
 
 
@@ -87,6 +90,7 @@ class _Object(Enum):
     PRIVATE = "a local variable whose address is not taken"
     SHARED = "another variable"
     POINTEE = "what a pointer variable points to"
+    ARGUMENT = "what an argument of a call points to"
     UNKNOWN = "any memory"
 
 
@@ -102,6 +106,7 @@ class _Effects(NamedTuple):
     unfinished: frozenset[_Location] = frozenset()
 
 
+ANY_MEMBER = "*"
 ALL_MEMORY = _Location()
 READS_MEMORY = _Effects(reads=frozenset({ALL_MEMORY}))
 CHANGES_MEMORY = _Effects(READS_MEMORY.reads, READS_MEMORY.reads)
@@ -113,14 +118,14 @@ def _joined(parts: Iterable[_Effects]) -> _Effects:
 
 def _overlap(one: _Location, other: _Location) -> bool:
     if one[:2] == other[:2]:
-        return one.kind is _Object.UNKNOWN or all(field == other_field for field, other_field in zip(one.path, other.path))
+        members = zip(one.path, other.path)
+        return one.kind is _Object.UNKNOWN or all(ANY_MEMBER in pair or pair[0] == pair[1] for pair in members)
     kinds = {one.kind, other.kind}
     return _Object.PRIVATE not in kinds and kinds != {_Object.SHARED}
 
 
 def _clash(one: _Effects, other: _Effects) -> bool:
-    pairs = chain(product(one.writes, other.reads | other.writes), product(other.writes, one.reads))
-    return any(_overlap(*pair) for pair in pairs)
+    return any(_overlap(*pair) for pair in product(one.writes, other.reads | other.writes))
 
 
 def _any_clash(operands: list[_Effects]) -> bool:
@@ -139,21 +144,38 @@ def _is_variable(node: dict) -> bool:
     return node[KIND_KEY] == REFERENCE and node["referencedDecl"][KIND_KEY] in (VAR_DECL, PARAMETER_DECL)
 
 
-def _is_pointer(expression: dict) -> bool:
+def _type_of(expression: dict) -> str:
     spelled = expression["type"]
-    return POINTER_TYPE_RE.search(spelled.get("desugaredQualType", spelled["qualType"])) is not None
+    return spelled.get("desugaredQualType", spelled["qualType"])
+
+
+class _UnitNames:
+    def __init__(self, unit: Unit):
+        in_unit = list(unit.nodes())
+        structs = [node for node in in_unit if node[KIND_KEY] == RECORD_DECL and node.get("tagUsed") == STRUCT]
+        self.struct_members = frozenset(member["id"] for struct in structs for member in inner(struct))
+        self.second_names = frozenset(
+            node[NAME_KEY]
+            for node in in_unit
+            if node[KIND_KEY] in (VAR_DECL, FUNCTION_DECL)
+            and any(child[KIND_KEY] in SECOND_NAME_ATTRIBUTES for child in inner(node))
+        )
 
 
 class _Function:
-    def __init__(self, unit: Unit, body: dict, struct_members: frozenset[str]):
+    def __init__(self, unit: Unit, body: dict, names: _UnitNames):
         self.unit = unit
         self.body = body
-        self.struct_members = struct_members
+        self.names = names
         in_function = list(nodes(body))
         assembly = [node for node in in_function if node[KIND_KEY].endswith(INLINE_ASSEMBLY)]
         reachable = chain.from_iterable(inner(node) for node in chain(taken_addresses(body), assembly))
         self.automatic = {node["id"] for node in in_function if is_automatic(node)}
         self.private = self.automatic - {variable["id"] for lvalue in reachable for variable in variables(lvalue)}
+        targets = [inner(node)[0] for node in in_function if node.get("opcode") == ASSIGNMENT]
+        replaced = {variable["id"] for target in targets for variable in variables(target)}
+        parameters = [part["id"] for part in inner(body) if part[KIND_KEY] == PARAMETER_DECL]
+        self.positions = {name: str(at) for at, name in enumerate(parameters) if name in self.private - replaced}
 
     def locations(self, lvalue: dict) -> frozenset[_Location]:
         location = self._location(lvalue)
@@ -162,11 +184,27 @@ class _Function:
         named = (part["referencedDecl"] for part in nodes(lvalue) if _is_variable(part))
         return frozenset({ALL_MEMORY, *map(self._variable, named)})
 
+    def changes_what_it_initialises(self, variable: dict, effects: _Effects) -> bool:
+        named = (part["referencedDecl"]["id"] for part in nodes(variable) if _is_variable(part))
+        return variable["id"] in named and any(_overlap(self._variable(variable), written) for written in effects.writes)
+
     def seen_by_the_caller(self, locations: frozenset[_Location]) -> frozenset[_Location]:
-        reachable = (ALL_MEMORY if location.kind is _Object.POINTEE else location for location in locations)
+        reachable = (
+            _Location(_Object.ARGUMENT, self.positions.get(location.name, "")) if location.kind is _Object.POINTEE else location
+            for location in locations
+        )
         return frozenset(location for location in reachable if location.name not in self.automatic)
 
+    def seen_in_a_call(self, locations: frozenset[_Location], arguments: list[dict]) -> frozenset[_Location]:
+        behind = [self._pointee(argument) or ALL_MEMORY for argument in arguments]
+        whole_objects = {str(at): location._replace(path=()) for at, location in enumerate(behind)}
+        return frozenset(
+            whole_objects.get(location.name, ALL_MEMORY) if location.kind is _Object.ARGUMENT else location for location in locations
+        )
+
     def _variable(self, declaration: dict) -> _Location:
+        if declaration[NAME_KEY] in self.names.second_names:
+            return ALL_MEMORY
         if declaration["id"] not in self.automatic:
             return _Location(_Object.SHARED, declaration[NAME_KEY])
         kind = _Object.PRIVATE if declaration["id"] in self.private else _Object.SHARED
@@ -181,8 +219,7 @@ class _Function:
         if kind == MEMBER:
             return self._member(lvalue)
         if kind == SUBSCRIPT:
-            pointers = [operand for operand in inner(lvalue) if _is_pointer(operand)]
-            return self._pointee(pointers[0]) if pointers else None
+            return self._behind_an_offset(lvalue)
         return self._pointee(inner(lvalue)[0]) if lvalue.get("opcode") == DEREFERENCE else None
 
     def _member(self, member: dict) -> _Location | None:
@@ -190,43 +227,46 @@ class _Function:
         holder = self._pointee(base) if member.get("isArrow") else self._location(base)
         if holder is None or ANY_MEMBER in holder.path:
             return holder
-        part = member[NAME_KEY] if member["referencedMemberDecl"] in self.struct_members else ANY_MEMBER
+        if ARRAY_WITHOUT_A_LENGTH_RE.search(_type_of(member)):
+            return holder._replace(path=(ANY_MEMBER,))
+        part = member[NAME_KEY] if member["referencedMemberDecl"] in self.names.struct_members else ANY_MEMBER
         return holder._replace(path=(*holder.path, part))
+
+    def _behind_an_offset(self, node: dict) -> _Location | None:
+        pointers = [operand for operand in inner(node) if POINTER_TYPE_RE.search(_type_of(operand))]
+        return self._pointee(pointers[0]) if pointers else None
 
     def _pointee(self, pointer: dict) -> _Location | None:
         value = unwrapped(pointer)
         while value.get("castKind") == QUALIFIER_CAST:
             value = unwrapped(inner(value)[0])
-        if value.get("castKind") == ARRAY_DECAY:
+        if value.get("castKind") == ARRAY_DECAY or (value[KIND_KEY] == UNARY_OPERATOR and value["opcode"] == ADDRESS_OF):
             return self._location(inner(value)[0])
-        source = unwrapped(inner(value)[0]) if value.get("castKind") == LOAD else value
+        if value.get("opcode") in OFFSETS:
+            return self._behind_an_offset(value)
+        source = unwrapped(inner(value)[0]) if value.get("castKind") == LOAD or value.get("opcode") in STEPS else value
         if not _is_variable(source):
             return ALL_MEMORY
         return _Location(_Object.POINTEE, source["referencedDecl"]["id"])
-
-
-def _struct_members(unit: Unit) -> frozenset[str]:
-    structs = [node for node in unit.nodes() if node[KIND_KEY] == RECORD_DECL and node.get("tagUsed") == STRUCT]
-    return frozenset(member["id"] for struct in structs for member in inner(struct))
 
 
 class _EvaluationOrder:
     def __init__(self, units: list[Unit]):
         self.functions: dict[FunctionKey, list[_Function]] = defaultdict(list)
         for unit in units:
-            struct_members = _struct_members(unit)
+            names = _UnitNames(unit)
             for name, body in unit.functions.items():
-                self.functions[unit.key(name)].append(_Function(unit, body, struct_members))
+                self.functions[unit.key(name)].append(_Function(unit, body, names))
         self.known: dict[FunctionKey, _Effects] = dict.fromkeys(self.functions, _Effects())
         self.found: dict[tuple[str, int], None] = {}
 
     def findings(self) -> list[tuple[str, int]]:
-        while (effects := self._effects_of_functions()) != self.known:
-            self.known = effects
+        before: dict[FunctionKey, _Effects] = {}
+        while before != self.known:
+            before = dict(self.known)
+            for key, functions in self.functions.items():
+                self.known[key] = _joined(map(self._effects_for_callers, functions))
         return list(self.found)
-
-    def _effects_of_functions(self) -> dict[FunctionKey, _Effects]:
-        return {key: _joined(map(self._effects_for_callers, functions)) for key, functions in self.functions.items()}
 
     def _effects_for_callers(self, function: _Function) -> _Effects:
         known: dict[int, _Effects] = {}
@@ -240,14 +280,16 @@ class _EvaluationOrder:
         effects = _joined(operands)
         if kind.endswith(INLINE_ASSEMBLY):
             return _joined([effects, CHANGES_MEMORY])
-        if not kind.endswith(EXPRESSION_KINDS) or kind == STATEMENT_EXPRESSION:
+        if kind == VAR_DECL and function.changes_what_it_initialises(node, effects):
+            self._report(node)
+        if not kind.endswith(EXPRESSION_KINDS):
             return effects._replace(unfinished=frozenset())
         if kind in CONDITIONALS or (kind == BINARY_OPERATOR and opcode in OPERATORS_WITH_A_FIXED_ORDER):
             return effects._replace(unfinished=_joined(operands[1:]).unfinished)
         if _any_clash(operands):
             self._report(node)
         if kind == CALL:
-            return _joined([effects._replace(unfinished=frozenset()), self._call_effects(function.unit, node)])
+            return _joined([effects._replace(unfinished=frozenset()), self._call_effects(function, node)])
         if kind in (ATOMIC_BUILT_IN, VARIABLE_ARGUMENT):
             return _joined([effects, CHANGES_MEMORY])
         if node.get("castKind") == LOAD:
@@ -264,14 +306,14 @@ class _EvaluationOrder:
             self._report(node)
         return _Effects(writes=target, unfinished=target)
 
-    def _call_effects(self, unit: Unit, call: dict) -> _Effects:
+    def _call_effects(self, function: _Function, call: dict) -> _Effects:
         callee = called_function(call)
-        if callee is None:
+        if callee is None or callee in function.names.second_names:
             return CHANGES_MEMORY
-        key = unit.key(callee)
+        key = function.unit.key(callee)
         if key in self.known:
-            return self.known[key]
-        if callee in FUNCTIONS_OF_THEIR_ARGUMENTS or callee.startswith(HARNESS_INPUT_PREFIX):
+            return _Effects(*(function.seen_in_a_call(locations, inner(call)[1:]) for locations in self.known[key]))
+        if callee in FUNCTIONS_WITHOUT_EFFECTS or callee.startswith(HARNESS_INPUT_PREFIX):
             return _Effects()
         return READS_MEMORY if callee in READ_ONLY_LIBRARY_FUNCTIONS else CHANGES_MEMORY
 
