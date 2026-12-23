@@ -10,6 +10,7 @@ from leanc.rules.project_tokens import Token, project_tokens, with_one_assert_sp
 __all__ = [
     "CHECK_NAME",
     "DISCOVERY_MARK",
+    "OFFSET_WORD",
     "ConstantSite",
     "SiteScanError",
     "checked_constant",
@@ -26,6 +27,7 @@ Wrapper = Callable[[int], tuple[str, str]]
 CHECK_NAME = "leanc_constant"
 DISCOVERY_MARK = "leanc-constant"
 NO_SIZE = -1
+BEFORE_NO_SIZE = NO_SIZE - 1
 OFFSET_WORD = "__builtin_offsetof"
 SIZE_WORDS = frozenset({"sizeof", "_Alignof", "__alignof__", "__alignof"})
 SITE_WORDS = SIZE_WORDS | {OFFSET_WORD}
@@ -42,8 +44,7 @@ CLOSING_BRACKETS: Mapping[str, frozenset[str]] = {
     "<%": frozenset({"}", "%>"}),
 }
 CLOSERS = frozenset().union(*CLOSING_BRACKETS.values())
-SUBSCRIPT_OPENERS = frozenset({"[", "<:"})
-POSTFIX_OPENERS = SUBSCRIPT_OPENERS | {"("}
+POSTFIX_OPENERS = frozenset({"(", "[", "<:"})
 BRACES = frozenset({"{", "<%"})
 UNAMBIGUOUS_OPERAND_STARTS = frozenset({"~", "!"})
 POINTER_DECLARATOR = "*"
@@ -67,7 +68,6 @@ class ConstantSite:
     word: str
     text: str
     origin: Origin
-    computed_index: bool = False
 
     def show(self) -> str:
         return f"{self.text} at {self.origin.file}:{self.origin.line}"
@@ -155,22 +155,13 @@ class _Operands:
             after = self.after_group(after) if self.word(after) == "(" else after + 1
         return self.word(after) in BRACES
 
-    def has_computed_index(self, at: int, end: int) -> bool:
-        return any(
-            _WORD_RE.match(word) is not None
-            for opener in range(at, end)
-            if self.words[opener] in SUBSCRIPT_OPENERS
-            for word in self.words[opener + 1 : self.closing.get(opener, end)]
-        )
-
     def site(self, at: int) -> ConstantSite:
         end = self.site_end(at)
         if end > len(self.tokens):
             raise self.unreadable(at, "an operand that does not end")
         first, last = self.tokens[at], self.tokens[end - 1]
         text = " ".join(self.words[at : min(end, at + MAX_SHOWN_WORDS)])[:MAX_SHOWN_TEXT]
-        computed = first.text == OFFSET_WORD and self.has_computed_index(at, end)
-        return ConstantSite(first.start, last.start + len(last.text), first.text, text, first.origin, computed)
+        return ConstantSite(first.start, last.start + len(last.text), first.text, text, first.origin)
 
 
 def _with_one_copy_of_assert_conditions(tokens: list[Token]) -> list[Token]:
@@ -209,7 +200,7 @@ def rewritten(text: str, sites: Mapping[int, ConstantSite], wrapper: Wrapper) ->
 def discovered_constant(number: int) -> tuple[str, str]:
     name = f"{CHECK_NAME}_{number}"
     assertion = f'_Static_assert({name} == {NO_SIZE}, "{DISCOVERY_MARK}:{number}");'
-    return f"(sizeof(enum {{ {name} = ", f" }}) * 0 + sizeof(struct {{ {assertion} int m; }}) * 0 + {name})"
+    return f"(sizeof(enum {{ {name}_before = {BEFORE_NO_SIZE}, {name} = ", f" }}) * 0 + sizeof(struct {{ {assertion} int m; }}) * 0 + {name})"
 
 
 def checked_constant(values: Mapping[int, int]) -> Wrapper:

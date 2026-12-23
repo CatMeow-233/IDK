@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 from pathlib import Path
 
 import pytest
 from record_layout_support import (
+    DISAGREEMENT,
     HARNESS,
     HARNESS_FILE,
     PLAIN_HEADER,
@@ -18,6 +20,7 @@ from record_layout_support import (
 )
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.constant_agreement import CBMC_FRONT_END_ONLY, CLANG_FLAGS, CONSTANT_RULE_ID, check_constants
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.program_inputs import ProgramInputs, prepare_inputs
@@ -37,6 +40,7 @@ CALLED = "    unsigned total = w_tally(table, count);\n"
 COUNT_BOUND = "LEANC_ASSUME(count <= 4);"
 VA_LIST_HARNESS = HARNESS.replace("#include <stddef.h>\n", "#include <stdarg.h>\n#include <stddef.h>\n")
 SIZE_OF_VA_LIST = "sizeof ( va_list ) at {place} is 8 for CBMC and 24 for clang"
+OFFSET_OF_THE_BODY = f" at {HARNESS_FILE}:16 is 8 for CBMC and 24 for clang"
 FUNCTION_TYPE = "typedef void (*w_cb)(int n);\nstatic va_list w_ap;\n"
 CONSTANTS_ONLY_CLANG_COMPUTES = {
     "size of va_list": (Shape("#include <stdarg.h>", "sizeof(va_list) / 6"), SIZE_OF_VA_LIST.format(place=f"{SOURCE_FILE}:14")),
@@ -95,6 +99,18 @@ MORE_CONSTANTS_ONLY_CLANG_COMPUTES = {
         ),
         SIZE_OF_VA_LIST.format(place="include/w.h:11"),
     ),
+    "size that only the text of CBMC spells": (
+        Shape(
+            "",
+            "W_SLOT",
+            header=PLAIN_HEADER.replace(
+                HEADER_END,
+                "#include <stdarg.h>\n#include <stdlib.h>\n#ifdef __clang__\nenum { W_SLOT = 4 };\n#else\n"
+                f"enum {{ W_SLOT = sizeof(va_list) / 6 }};\n#endif\n{HEADER_END}",
+            ),
+        ),
+        SIZE_OF_VA_LIST.format(place="include/w.h:10"),
+    ),
     "second of two sizes on a line": (
         Shape("#include <stdarg.h>", "sizeof(int) * 0 + sizeof(va_list) / 6"),
         SIZE_OF_VA_LIST.format(place=f"{SOURCE_FILE}:14"),
@@ -116,6 +132,14 @@ MORE_CONSTANTS_ONLY_CLANG_COMPUTES = {
     "conditional expression of narrow operands": (
         Shape("static size_t w_f(int c) { char a = 1, b = 2; return sizeof(c ? a : b); }", "w_f(1)"),
         "is 1 for CBMC and 4 for clang",
+    ),
+    "test for a constant expression of the Linux kernel": (
+        Shape(
+            "#define W_CONSTANT(x) sizeof(*(8 ? ((void *)((long)(x) * 0l)) : (int *)8))\n"
+            "static size_t w_f(int n) { return 5 - W_CONSTANT(n); }",
+            "w_f(1)",
+        ),
+        "is 4 for CBMC and 1 for clang",
     ),
 }
 AGREEING_CONSTANTS = {
@@ -153,9 +177,36 @@ AGREEING_CONSTANTS = {
         ),
         1,
     ),
-    "pedantic errors and warnings as errors": (
-        Shape("static size_t w_f(void) { return sizeof(struct { char c; int i; }); }", "(w_f() & 0)", flags=("-pedantic-errors", "-Werror", "-Wall", "-Wfatal-errors")),
+    "member at an index an enumerator names": (
+        Shape(
+            "struct w_m { int n; unsigned char d[8]; };\nenum { W_K = 3 };\nstatic size_t w_f(void) { return offsetof(struct w_m, d[W_K]); }",
+            "w_f() - 7",
+        ),
         1,
+    ),
+    "header text of one meaning and two spellings": (
+        Shape(
+            "static size_t w_f(void) { return sizeof(long); }",
+            "w_f() - 8 + w_zero()",
+            header=PLAIN_HEADER.replace(
+                HEADER_END,
+                "#include <stdlib.h>\n#ifdef __clang__\nstatic inline\n#else\nstatic __inline__\n#endif\nint w_zero(void) { return 0; }\n"
+                f"{HEADER_END}",
+            ),
+        ),
+        1,
+    ),
+    "more sizes than clang reports errors by default": (
+        Shape(f"static size_t w_f(void) {{ return {' + '.join(['sizeof(int)'] * 25)}; }}", "(w_f() & 0)"),
+        25,
+    ),
+    "options that change what clang reports": (
+        Shape(
+            "static size_t w_f(void) { return sizeof(struct { char c; int i; }) + sizeof(int); }",
+            "(w_f() & 0)",
+            flags=("-pedantic-errors", "-Werror", "-Wall", "-Wfatal-errors", "-fmessage-length=40", "-fcolor-diagnostics"),
+        ),
+        2,
     ),
 }
 HARNESSES_WITH_AGREEING_CONSTANTS = {
@@ -165,10 +216,37 @@ HARNESSES_WITH_AGREEING_CONSTANTS = {
     "verifier built-in": "    LEANC_ASSUME(__CPROVER_r_ok(table, sizeof(table)));\n" + CALLED,
 }
 VARIABLE_LENGTH_HARNESS = "    unsigned char w_copy[count + 1]; w_copy[0] = 0; LEANC_ASSUME(sizeof(w_copy) <= 5 && w_copy[0] == 0);\n" + CALLED
-OFFSET_WITH_A_COMPUTED_INDEX = Shape(
-    "struct w_m { int n; unsigned char d[8]; };\nstatic size_t w_f(size_t n) { return offsetof(struct w_m, d[n]) + sizeof(struct w_m); }",
-    "w_f(0) - 16",
-)
+FRAME = "struct w_frame { va_list args; unsigned char body[4]; };\n"
+OFFSETS_ONLY_CLANG_COMPUTES = {
+    "index named by an enumerator": ("enum { W_FIRST = 0 };", "offsetof(struct w_frame, body[W_FIRST])", OFFSET_OF_THE_BODY),
+    "name in an array bound of the type": (
+        "enum { W_ONE = 1 };",
+        "offsetof(struct { va_list args; unsigned char body; char pad[W_ONE]; }, body)",
+        OFFSET_OF_THE_BODY,
+    ),
+    "variable index": (
+        "static size_t w_first;",
+        "offsetof(struct w_frame, body[w_first])",
+        f"clang computes no constant for __builtin_offsetof ( struct w_frame , body [ w_first ] ) at {HARNESS_FILE}:16",
+    ),
+}
+VARIABLE_OFFSET = "static size_t w_f(size_t n) {{ return offsetof(struct w_m, d[{index}]); }}"
+OFFSETS_WITH_A_VARIABLE_INDEX = {
+    "alone": (VARIABLE_OFFSET.format(index="n"), 0, "n"),
+    "next to and around a size": (
+        VARIABLE_OFFSET.format(index="n * sizeof(char)").replace(";", " + (sizeof(struct w_m) & 0);", 1),
+        2,
+        "n * sizeof ( char )",
+    ),
+}
+VARIABLE_OFFSETS_INTO_ANOTHER_LAYOUT = {
+    "member after an argument list": Shape(
+        "#include <stdarg.h>\nstruct w_m { va_list v; unsigned char d[8]; };\n" + VARIABLE_OFFSET.format(index="n"), "w_f(0) / 6"
+    ),
+    "flexible member of argument lists": Shape(
+        "#include <stdarg.h>\nstruct w_m { size_t n; va_list d[]; };\n" + VARIABLE_OFFSET.format(index="n"), "(w_f(1) - 8) / 6"
+    ),
+}
 TYPES_USED_WITHOUT_A_SIZE_WORD = {
     "distance of argument lists": Shape("#include <stdarg.h>\nstatic va_list w_args[2];", "(size_t)((char *)(w_args + 1) - (char *)w_args) / 6"),
 }
@@ -230,6 +308,14 @@ def test_a_constant_of_the_harness_is_compared_too(tmp_path):
     _refusal(_constants(ctx), SIZE_OF_VA_LIST.format(place=f"{HARNESS_FILE}:14"))
 
 
+@pytest.mark.parametrize("name", OFFSETS_ONLY_CLANG_COMPUTES)
+def test_an_offset_of_the_harness_is_compared_whatever_names_it_holds(tmp_path, name):
+    declared, offset, fragment = OFFSETS_ONLY_CLANG_COMPUTES[name]
+    harness = VA_LIST_HARNESS.replace("int main(void)", f"{FRAME}{declared}\nint main(void)")
+    ctx = _with_harness(tmp_path, f"    LEANC_ASSUME(count < {offset} / 6);\n{CALLED}", harness)
+    _refusal(_constants(ctx), fragment)
+
+
 @pytest.mark.parametrize("name", AGREEING_CONSTANTS)
 def test_constants_both_tools_compute_alike_are_certified(tmp_path, name):
     shape, certified = AGREEING_CONSTANTS[name]
@@ -256,6 +342,8 @@ def test_a_program_that_spells_no_size_needs_no_run_and_a_pass_records_the_const
     }
     runs = [invocation.argv for invocation in res.invocations if any("/constants/" in argument for argument in invocation.argv)]
     assert [(CLANG_FLAGS[0] in argv, set(CBMC_FRONT_END_ONLY) <= set(argv)) for argv in runs] == [(True, False), (True, False), (False, True)]
+    semantic = compile_translation(ctx.spec).semantic_args
+    assert semantic and set(semantic) <= set(runs[-1])
 
 
 def test_a_counterexample_is_reported_without_a_look_at_the_constants(tmp_path):
@@ -265,18 +353,34 @@ def test_a_counterexample_is_reported_without_a_look_at_the_constants(tmp_path):
     assert not any("/constants/" in argument for invocation in res.invocations for argument in invocation.argv)
 
 
-def test_an_offset_with_a_computed_index_is_listed_and_not_compared(tmp_path):
-    found = _constants(OFFSET_WITH_A_COMPUTED_INDEX.project(tmp_path))
+@pytest.mark.parametrize("name", OFFSETS_WITH_A_VARIABLE_INDEX)
+def test_an_offset_of_the_source_with_a_variable_index_is_listed(tmp_path, name):
+    function, certified, index = OFFSETS_WITH_A_VARIABLE_INDEX[name]
+    found = _constants(Shape(f"struct w_m {{ int n; unsigned char d[8]; }};\n{function}", "w_f(0) - 4").project(tmp_path))
     assert isinstance(found, dict), found.summary
-    assert found[SOURCE_FILE] == {"certified": 1, "not_compared": [f"__builtin_offsetof ( struct w_m , d [ n ] ) at {SOURCE_FILE}:3"]}
+    listed = f"__builtin_offsetof ( struct w_m , d [ {index} ] ) at {SOURCE_FILE}:3"
+    assert found[SOURCE_FILE] == {"certified": certified, "not_compared": [listed]}
+
+
+@pytest.mark.parametrize("name", VARIABLE_OFFSETS_INTO_ANOTHER_LAYOUT)
+def test_the_record_layout_step_refuses_the_type_of_an_offset_that_is_only_listed(tmp_path, name):
+    shape = VARIABLE_OFFSETS_INTO_ANOTHER_LAYOUT[name]
+    assert clang_runs_the_index_outside_the_window(tmp_path, shape)
+    res = run_cbmc(shape.project(tmp_path))
+    assert res.outcome is Outcome.ERROR and DISAGREEMENT in res.summary, res.summary
 
 
 def test_the_size_of_a_variable_length_array_is_no_constant_and_is_refused(tmp_path):
-    _refusal(
-        _constants(_with_harness(tmp_path, VARIABLE_LENGTH_HARNESS)),
-        f"of {HARNESS_FILE} (the size of a variable-length array, or an operand it rejects): "
-        f"{HARNESS_FILE}:13: error: expression is not an integer constant expression",
-    )
+    found = _constants(_with_harness(tmp_path, VARIABLE_LENGTH_HARNESS))
+    _refusal(found, f"clang computes no constant for sizeof ( w_copy ) at {HARNESS_FILE}:13 (the size of a variable-length array")
+
+
+def test_texts_with_other_size_words_are_refused(tmp_path):
+    ctx = Shape("static size_t w_f(void) { return _Alignof(int); }", "w_f() - 4").project(tmp_path)
+    inputs = _inputs(ctx)
+    views = tuple(dataclasses.replace(view, text=view.text.replace("_Alignof", "sizeof")) for view in inputs.clang_views)
+    found = check_constants(ctx, cbmc_limits(ctx), dataclasses.replace(inputs, clang_views=views), [])
+    _refusal(found, f"the texts of {SOURCE_FILE} that clang and CBMC read do not hold the same")
 
 
 def test_a_name_the_check_inserts_is_refused_next_to_a_size(tmp_path):
@@ -308,7 +412,11 @@ def _proc(exit_code: int | None = 0, *, stdout: str = "", stderr: str = "", time
 
 FAILING_RUNS = {
     "clang values time out": ({"/clang_values/": _proc(None, timed_out=True)}, Outcome.TIMEOUT, "computes the constants of src/w.c timed out"),
-    "clang prints no value": ({"/clang_values/": _proc(1)}, Outcome.ERROR, f"it rejects): sizeof ( long ) at {SOURCE_FILE}:2"),
+    "clang prints no value": (
+        {"/clang_values/": _proc(1)},
+        Outcome.ERROR,
+        f"clang computes no constant for sizeof ( long ) at {SOURCE_FILE}:2",
+    ),
     "clang prints a wrong value": (
         {"/clang_values/": _proc(1, stderr="x: error: leanc-constant:0\nx: note: expression evaluates to '9 == -1'\n")},
         Outcome.ERROR,
@@ -376,6 +484,9 @@ PLACES_CBMC_IGNORES = {
     "alignment of a typedef": "typedef char t __attribute__((aligned(@)));",
     "alignment of a variable": "char t __attribute__((aligned(@)));",
     "arm a generic selection does not take": "int f(int k) { return _Generic(k, int: k, long: @); }",
+    "end of a range designator": "static int v[20] = { [1 ... @] = 2 };",
+    "alignment a function promises": "void *p(int) __attribute__((assume_aligned(@)));",
+    "argument of an unknown attribute": "int p(int) __attribute__((w_unknown(@)));",
 }
 
 
