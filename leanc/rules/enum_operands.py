@@ -3,11 +3,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
+from leanc.rules.c_text import without_certain_literals
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK,
     CASTS,
     COMPOUND_ASSIGNMENT,
     ENUM_DECL,
+    ENUM_WORD,
     FIELD_DECL,
     INT,
     INTEGERS,
@@ -22,7 +24,9 @@ from leanc.rules.clang_tree import (
     children_outside_partly_filled_arrays,
     constant_of,
     end_offset,
+    hidden_definitions,
     nodes,
+    shortened,
     source_offset,
     spelled_type,
     wrapped,
@@ -46,6 +50,10 @@ SIGNED_ENUMERATOR = "leanc_signed_enum"
 PLAIN_TYPE_SPECIFIER = "typeof "
 SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
 FILE_NAME_LINES = ("; ModuleID", "source_filename")
+DEFINED_IN_AN_EXPRESSION = (
+    "CBMC computes with enum operands as int, and clang's syntax tree does not show the enum type `{code}`, which is defined inside an "
+    "expression or a parameter list; define the type on its own first"
+)
 
 _WORD_RE = re.compile(r"\benum\b")
 _CONSTANTS_ONLY_RE = re.compile(r"\benum\b(?:\s+[A-Za-z_]\w*)?\s*\{(?P<body>(?:(?!\benum\b)[^{};\"'])*)\}\s*;")
@@ -172,6 +180,9 @@ class _Enums:
                 owned = {(part.get("ownedTagDecl") or {}).get("id") for part in nodes(node)}
                 for identity in owned & by_id.keys():
                     enums.names.setdefault(node["name"], set()).add(by_id[identity])
+        for definition in hidden_definitions(root, without_certain_literals(enums.text)):
+            if definition.startswith(ENUM_WORD):
+                raise RefusedCode(DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)))
         return enums
 
     def define(self, node: dict, uses: str) -> IntegerType | None:

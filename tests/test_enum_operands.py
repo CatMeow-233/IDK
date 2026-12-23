@@ -26,7 +26,7 @@ from leanc.backends.cbmc.operand_conversions import (
 )
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.foundation.status import Outcome
-from leanc.rules.enum_operands import EnumRewrite, may_read_enums_differently
+from leanc.rules.enum_operands import DEFINED_IN_AN_EXPRESSION, EnumRewrite, may_read_enums_differently
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
 
@@ -83,6 +83,23 @@ READ_DIFFERENTLY = {
     "size": "enum { TOP = sizeof(int) - 5, FIRST = 1 };",
     "definition opened in a string": 'const char *s = "enum {"; int f(enum u x) { return x; }; const char *t = "};";',
 }
+DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
+    "enum { A, B }": "int f(int x) { return (enum { A, B })x - 1 > 0; }",
+    "enum u { A, B }": "int f(int x) { return sizeof(enum u { A, B }) + ((enum u)x - 1 > 0); }",
+    "enum __attribute__((packed)) { A, B }": "int f(int x) { return (enum __attribute__((packed)) { A, B })x; }",
+    "enum u : short { A }": "int f(int x) { return (enum u : short { A })x; }",
+    "enum <% A, B %>": "int f(int x) { return (enum <% A, B %>){x} - 1 > 0; }",
+    "enum { ALL = 0xffffffff, ONE = 1 }": "int f(void) { return sizeof(enum { ALL = 0xffffffff, ONE = 1 }) + (0 - ONE < 0); }",
+    "enum v { A }": "int f(int x) { return ((struct { enum v { A } k; } *)&x)->k - 1 > 0; }",
+    "enum w { A }": "int f(int x) { int m[2] = {(enum w { A })x - 1 > 0}; return m[0]; }",
+    "enum p { A }": "int f(enum p { A } x) { return x - 1 > 0; }",
+}
+DEFINED_WHERE_THE_TREE_SHOWS_IT = [
+    "int f(int x) { for (enum u { A, B } a = x;;) return a - 1 > 0; }",
+    "struct s { enum { A, B } k; enum u { C } m : 2; } r;\nint f(int x) { return (r.k = x) - 1 > 0; }",
+    "typedef enum u { A, B } u;\nenum u g(void) { return A; }\nint f(int x) { return x ? (enum u)x : (enum u){1}; }",
+    'const char *s = "(enum {"; enum u { A };\nint f(enum u a) { return ({ enum { C } c = a; c - 1 > 0; }); }',
+]
 
 
 ENUMERATORS = "enum { LOW = 1, WIDE = 0xffffffffu, WIDER = 0x100000000, NEXT_LOW = 2, BELOW = -1 };\n"
@@ -182,6 +199,19 @@ def test_the_system_headers_gcc_preprocessed_are_read(tmp_path):
 @pytest.mark.parametrize("function", RESIDUAL_SIGN_READS.values(), ids=RESIDUAL_SIGN_READS.keys())
 def test_code_that_still_reads_the_sign_of_an_enum_type_is_an_error(tmp_path, function):
     assert SIGN_STILL_READ in _problem(tmp_path, f"enum u {{ A, B }};\n{function}\n")
+
+
+@pytest.mark.parametrize("definition", DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER)
+def test_an_enum_type_the_syntax_tree_does_not_show_is_an_error(tmp_path, definition):
+    text = f"{DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER[definition]}\n"
+    assert may_read_enums_differently(text)
+    assert DEFINED_IN_AN_EXPRESSION.format(code=definition) in _problem(tmp_path, text)
+
+
+@pytest.mark.parametrize("text", DEFINED_WHERE_THE_TREE_SHOWS_IT)
+def test_an_enum_type_the_syntax_tree_shows_is_converted(tmp_path, text):
+    result, _ = converted(enum_context(tmp_path), f"{text}\n")
+    assert isinstance(result, str) and "((unsigned int)(" in result, result
 
 
 @pytest.mark.parametrize(

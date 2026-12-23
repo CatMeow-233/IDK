@@ -9,6 +9,7 @@ from leanc.rules.clang_tree import (
     BIT_FIELD_MARK,
     COMPOUND_ASSIGNMENT,
     ENUM_DECL,
+    ENUM_WORD,
     FIELD_DECL,
     INT,
     INTEGERS,
@@ -22,7 +23,9 @@ from leanc.rules.clang_tree import (
     Wrap,
     children,
     constant_of,
+    hidden_definitions,
     nodes,
+    shortened,
     shown_code,
     source_offset,
     spelled_type,
@@ -30,7 +33,6 @@ from leanc.rules.clang_tree import (
 
 __all__ = ["bit_field_casts", "may_hold_a_bit_field"]
 
-ENUM_WORD = "enum"
 IMPLICIT_CAST = "ImplicitCastExpr"
 INTEGRAL_CAST = "IntegralCast"
 STATEMENT_EXPRESSION = "StmtExpr"
@@ -49,6 +51,10 @@ COMPUTED_OTHERWISE = (
 NOT_SHOWN = (
     "CBMC keeps the width of a bit-field in the type of an expression, and clang's syntax tree does not show every use of the "
     "bit-field name {name} (a typeof, an array size or offsetof); do not name the member there"
+)
+DEFINED_IN_AN_EXPRESSION = (
+    "CBMC gives the values of bit-fields other types than clang, and clang's syntax tree does not show the bit-fields of `{code}`, which is "
+    "defined inside an expression or a parameter list; define the type on its own first"
 )
 _STATEMENT_RE = re.compile(r"[^;{}]+")
 _COLON_OF_OTHER_CODE_RE = re.compile(r"\?|(?<![\w$])(?:case|default)(?![\w$])|^\s*[A-Za-z_$][\w$]*\s*:")
@@ -190,20 +196,23 @@ class _Reader:
             for part in children(target):
                 yield from self.assigned_fields(part)
 
-    def name_not_shown(self) -> str | None:
-        code = without_certain_literals(self.text.encode("utf-8").decode("latin-1"))
+    def name_not_shown(self, code: str) -> str | None:
         known = self.shown | _designated_members(code)
         names = {member.name.encode("utf-8").decode("latin-1") for member in self.fields.values()}
         return next((name for offset, name in _member_uses(code).items() if name in names and offset not in known), None)
 
 
 def bit_field_casts(root: dict, text: str) -> tuple[Wrap, ...]:
+    code = without_certain_literals(text.encode("utf-8").decode("latin-1"))
+    for definition in hidden_definitions(root, code):
+        if not definition.startswith(ENUM_WORD) and may_hold_a_bit_field(definition):
+            raise RefusedCode(DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)))
     fields = _declared_bit_fields(root)
     if not fields:
         return ()
     reader = _Reader(text, fields)
     reader.read(root)
-    hidden = reader.name_not_shown()
+    hidden = reader.name_not_shown(code)
     if hidden is not None:
         raise RefusedCode(NOT_SHOWN.format(name=hidden))
     return tuple(reader.wraps)

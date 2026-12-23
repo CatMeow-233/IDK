@@ -10,7 +10,7 @@ from leanc.backends.cbmc import operand_conversions as conversions_module
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.operand_conversions import MEANING_CHANGED, OPERAND_RULE_ID, may_compute_differently
 from leanc.foundation.status import Outcome
-from leanc.rules.bit_field_operands import COMPUTED_OTHERWISE, NOT_SHOWN
+from leanc.rules.bit_field_operands import COMPUTED_OTHERWISE, DEFINED_IN_AN_EXPRESSION, NOT_SHOWN
 from leanc.toolchain.tools import find_clang
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
@@ -69,6 +69,12 @@ NAMES_THE_TREE_HIDES = [
     "__typeof__((0, r.low)) t = 9; (void)t;", "__typeof__(x ? p->low : 0) t = 9; (void)t;", "int t[(r.low = x) - 3 < 0 ? 1 : 2]; (void)t;",
     "char t[sizeof(__typeof__(({ r.kind; })))]; (void)t;", "char t[sizeof(+(r . far = 1))]; (void)t;",
 ]
+DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
+    "struct h { unsigned b : 3; }": "return (((struct h { unsigned b : 3; } *)p)->b = x) - 1 < 0;",
+    "union <% unsigned b : 3; %>": "return ((union <% unsigned b : 3; %>){0}.b = x) - 1 < 0;",
+    "struct __attribute__((packed)) h { unsigned b : 3; }": "(void)sizeof(struct __attribute__((packed)) h { unsigned b : 3; }); struct h t; return (t.b = x) - 1 < 0;",
+    "struct { struct h { unsigned b : 3; } t; }": "int s[sizeof(struct { struct h { unsigned b : 3; } t; })]; (void)s;",
+}
 NO_BIT_FIELD = [
     "int f(int a) { switch (a) { case 1: return 2; case 2 ... 3: default: return a ? 1 : 2; } }",
     "int f(int a) { if (a) goto out; a = a ?: 3; out: return a ? a > 3 ? 1 : 2 : 3; }",
@@ -156,6 +162,19 @@ def test_cbmc_misses_an_overflow_the_build_has(tmp_path):
 def test_a_bit_field_where_the_syntax_tree_is_silent_is_refused(tmp_path, statements):
     name = next(name for name in ("low", "far", "kind") if name in statements)
     assert NOT_SHOWN.format(name=name) in _problem(tmp_path, _function(statements))
+
+
+@pytest.mark.parametrize("definition", DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER)
+def test_a_bit_field_of_a_record_the_syntax_tree_does_not_show_is_refused(tmp_path, definition):
+    text = _function(DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER[definition])
+    assert DEFINED_IN_AN_EXPRESSION.format(code=definition) in _problem(tmp_path, text)
+    assert may_compute_differently(text.replace(FIELDS, ""))
+
+
+def test_a_record_without_a_bit_field_may_be_defined_in_an_expression(tmp_path):
+    text = _function("return sizeof(struct { char c; int m[sizeof(x) ? 1 : 2]; }) + ((union { int n; unsigned char b[4]; }){7}).b[0];")
+    result, _ = converted(enum_context(tmp_path), text)
+    assert result == text, result
 
 
 def test_designators_strings_and_members_of_another_record_may_use_the_name_of_a_bit_field(tmp_path):

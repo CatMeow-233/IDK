@@ -11,6 +11,7 @@ __all__ = [
     "CASTS",
     "COMPOUND_ASSIGNMENT",
     "ENUM_DECL",
+    "ENUM_WORD",
     "FIELD_DECL",
     "INT",
     "INTEGERS",
@@ -27,8 +28,10 @@ __all__ = [
     "constant_of",
     "end_offset",
     "has_source",
+    "hidden_definitions",
     "nodes",
     "parsed_tree",
+    "shortened",
     "shown_code",
     "source_offset",
     "spelled_type",
@@ -36,6 +39,7 @@ __all__ = [
 ]
 
 ENUM_DECL = "EnumDecl"
+RECORD_DECL = "RecordDecl"
 FIELD_DECL = "FieldDecl"
 TYPEDEF_DECL = "TypedefDecl"
 BIT_FIELD_MARK = "isBitfield"
@@ -45,11 +49,16 @@ COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 PARENTHESES = "ParenExpr"
 MEMBER = "MemberExpr"
 ELEMENTS_OF_A_PARTLY_FILLED_ARRAY = "array_filler"
+ENUM_WORD = "enum"
+OPENING_BRACES = ("{", "<%")
 TRANSLATION_UNIT = "TranslationUnitDecl"
 ATTRIBUTE_SUFFIX = "Attr"
 INT_BITS = 32
 MAX_SHOWN_CODE = 60
 LONG_TYPES = ("long", "long long")
+_TAG = r"[^\s{}()\[\];:,=*<]+"
+_DEFINITION_RE = re.compile(rf"(?<![\w$])(?:{ENUM_WORD}|struct|union)(?![\w$])\s*(?:__(?:attribute|declspec)|\[|(?:{_TAG}\s*)?(?::[^;{{}}]*)?(?:\{{|<%))")
+_BRACE_RE = re.compile(r"[{}]|<%|%>")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 
 
@@ -142,9 +151,29 @@ def has_source(node: dict) -> bool:
     return bool((node.get("range") or {}).get("begin"))
 
 
-def shown_code(text: str, node: dict) -> str:
-    code = " ".join(text.encode("utf-8")[source_offset(node) : end_offset(node)].decode("utf-8", "replace").split())
+def shortened(code: str) -> str:
+    code = " ".join(code.split())
     return code if len(code) <= MAX_SHOWN_CODE else f"{code[:MAX_SHOWN_CODE]}..."
+
+
+def shown_code(text: str, node: dict) -> str:
+    return shortened(text.encode("utf-8")[source_offset(node) : end_offset(node)].decode("utf-8", "replace"))
+
+
+def _definition_at(code: str, start: int) -> str:
+    depth = 0
+    for brace in _BRACE_RE.finditer(code, start):
+        depth += 1 if brace.group() in OPENING_BRACES else -1
+        if depth == 0:
+            return code[start : brace.end()]
+    return code[start:]
+
+
+def hidden_definitions(root: dict, code: str) -> Iterator[str]:
+    shown = {source_offset(node) for node in nodes(root) if node.get("kind") in (ENUM_DECL, RECORD_DECL) and has_source(node)}
+    for definition in _DEFINITION_RE.finditer(code):
+        if definition.start() not in shown:
+            yield _definition_at(code, definition.start())
 
 
 def constant_of(node: dict) -> int | None:
