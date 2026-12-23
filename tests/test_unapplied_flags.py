@@ -19,6 +19,7 @@ JOINED_SPELLINGS = (
     "-lm", "-pthread", "-static", "-pie", "-no-pie", "-rdynamic", "-pipe", "-Qn", "-mtune=x86-64-v3", "-march=x86-64-v3",
     "-mlong-double-64", "-fpack-struct=1", "-fexcess-precision=fast", "-ffp-eval-method=double", "-fstrict-flex-arrays=3",
     "-fmacro-prefix-map=a=b", "-mfpmath=sse", "-integrated-as",
+    "-no-integrated-as", "-ftls-model=initial-exec", "-mstack-alignment=16", "-shared",
 )
 OPTIMISER_AND_CODE_SHAPE = frozenset({
     "-O0", "-O1", "-O2", "-O3", "-Og", "-Os", "-Oz", "-disable-red-zone", "-fcf-protection=full", "-fdata-sections",
@@ -29,9 +30,13 @@ OPTIMISER_AND_CODE_SHAPE = frozenset({
     "-vectorize-slp", "-mrelax-all", "-pic-is-pie", "-pic-level", "pic", "static", "-static-define", "-pthread",
     "-funwind-tables=2", "-D__GCC_HAVE_DWARF2_CFI_ASM=1", "-function-alignment", "-falign-loops=16", "1", "2", "3", "4",
     "-fzero-call-used-regs=used-gpr", "-mprefer-vector-width=256", "generic", "x86-64-v3", "-flto=full", "-flto=thin", "-flto-unit",
-    "-emit-llvm-bc", "-emit-obj", "-ffat-lto-objects",
+    "-emit-llvm-bc", "-emit-obj", "-ffat-lto-objects", "-ftls-model=initial-exec", "-mstack-alignment=16", "-target-feature",
+    "+vzeroupper", "-vzeroupper",
 })
-TOOL_OUTPUT = frozenset({"-Qn", "-Wdeprecated", "-Wno-deprecated", "-mllvm", "-generate-type-units", "-stack-usage-file", "probe.su"})
+TOOL_OUTPUT = frozenset({
+    "-Qn", "-Wdeprecated", "-Wno-deprecated", "-mllvm", "-generate-type-units", "-stack-usage-file", "probe.su", "-S", "-no-integrated-as",
+    "-faddrsig", "-fno-dwarf-directory-asm", "probe.o", "-record-command-line",
+})
 TOOL_OUTPUT_PARTS = ("diagnostics", "debug")
 NAMED_LIKE_THEIR_DEFINITION = frozenset({"-fno-builtin", "-fno-builtin-memcpy", "-fsigned-wchar", "-fwchar-type=int"})
 X86_64_DEFAULT = frozenset({"-mfpmath", "sse"})

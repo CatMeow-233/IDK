@@ -108,11 +108,6 @@ _ASSERT_FAILURE_RE = re.compile(
     rf"(?<![\w$])__assert_fail\s*\(\s*(?:{LITERAL})\s*,\s*(?:{LITERAL})\s*,\s*\d+\s*,\s*__extension__\s+"
     rf"{SIGNATURE_WORD}\s*\)"
 )
-_GCC_ATOMIC_POINTER = r"__atomic_(?:compare_exchange|exchange|load|store)_ptr"
-_GCC_ATOMIC_POINTER_USE_RE = re.compile(
-    rf"{DEDUCED_TYPE_WORD}\s+{_GCC_ATOMIC_POINTER}\s*=\s*\(|\*{_GCC_ATOMIC_POINTER}\)"
-    rf"|__atomic_\w+\s*\(\s*{_GCC_ATOMIC_POINTER}\s*,"
-)
 _DIRECTIVE_OR_CASE_LABEL_RE = re.compile(r"^[^\S\n]*#[^\n]*|(?<![\w$])case(?![\w$])[^{}:;]*", re.MULTILINE)
 
 
@@ -149,12 +144,10 @@ _WORD_RULES = (
     _WordRule(re.compile(rf"{FLOAT_CONSTANT}(?:{DIVERGENT_SUFFIXES})(?![\w.])"), DIVERGENT_TYPE),
     _WordRule(re.compile(_whole_words({SIGNATURE_WORD})), SIGNATURE_TEXT, _ASSERT_FAILURE_RE),
     _WordRule(re.compile(rf"{re.escape(RANGE_MARK)}(?!\s*\))"), RANGE_DESIGNATOR, _DIRECTIVE_OR_CASE_LABEL_RE),
+    _WordRule(re.compile(_whole_words({DEDUCED_TYPE_WORD})), DEDUCED_TYPE),
 )
-_DEDUCED_TYPE_RE = re.compile(_whole_words({DEDUCED_TYPE_WORD, _GCC_ATOMIC_POINTER}))
-_EDITABLE_RULES = (*_WORD_RULES, _WordRule(_DEDUCED_TYPE_RE, DEDUCED_TYPE))
 _VERIFIED_RULES = (
     *_WORD_RULES,
-    _WordRule(_DEDUCED_TYPE_RE, DEDUCED_TYPE, _GCC_ATOMIC_POINTER_USE_RE),
     _WordRule(re.compile(_whole_words(TYPE_SELECTION_WORDS)), TYPE_SELECTION),
     _WordRule(re.compile(_whole_words(FOLDING_BUILTINS)), FOLDED_VALUE),
     _WordRule(re.compile(r"#\s*pragma\s+(?:clang\s+(?:attribute|fp)|STDC\s+FENV_ROUND)\b"), IGNORED_PRAGMA),
@@ -251,7 +244,7 @@ def editable_word_findings(src: CSource, where: str = "", preprocessed: str = ""
     system_text = _unit_text(preprocessed, lambda file: False).system
     uncertain = lines_where(src.code, has_uncertain_literal_ends)
     return [
-        *_word_findings(src.code, _EDITABLE_RULES, where),
+        *_word_findings(src.code, _WORD_RULES, where),
         *_declared_name_findings(src.code, system_text, where),
         *_attribute_findings(src.code, src.nocomment, uncertain, _EDITABLE_ATTRIBUTES_RE, where),
         *_extended_float_findings(src.code, uncertain, where),

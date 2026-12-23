@@ -5,7 +5,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from leanc.rules.number_literals import canonical_number, double_of_long_double
+from leanc.rules.extended_floats import GCC_DOUBLE_LIMITS
+from leanc.rules.number_literals import canonical_number
 from leanc.rules.preprocessor import Origin, flagged_linemarker, linemarker
 
 __all__ = [
@@ -32,6 +33,7 @@ ISO_ASSERT_END = f'? (void) (0) : {ASSERT_FAIL} ("", "", 0, __extension__ __PRET
 ASSERT_ARGUMENT_COUNT = 8
 ASSERT_FUNCTION_ARGUMENT = [",", "__extension__", "__PRETTY_FUNCTION__"]
 DOUBLE_CAST = ["(", "(", "double", ")"]
+NARROWED_LIMIT_TOKENS = len(DOUBLE_CAST) + 2
 STATIC = "static"
 LINKAGE_WORDS = frozenset({STATIC, "extern"})
 GROUPED_SPECIFIERS = frozenset({"__attribute__", "__attribute", "_Alignas", "__typeof__", "__typeof", "typeof"})
@@ -209,14 +211,12 @@ def with_iso_asserts(preprocessed: str, project_file: ProjectFile) -> str:
     return "".join([*pieces, preprocessed[position:]])
 
 
-def _narrowed_long_double(tokens: list[Token], position: int) -> Token | None:
-    window = tokens[position : position + len(DOUBLE_CAST) + 2]
-    texts = [token.text for token in window]
-    if texts[: len(DOUBLE_CAST)] != DOUBLE_CAST or texts[-1] != ")" or len(texts) != len(DOUBLE_CAST) + 2:
+def _narrowed_limit(tokens: list[Token], position: int) -> Token | None:
+    window = tokens[position : position + NARROWED_LIMIT_TOKENS]
+    if "".join(token.text for token in window) not in GCC_DOUBLE_LIMITS:
         return None
     literal = window[len(DOUBLE_CAST)]
-    double = double_of_long_double(literal.text)
-    return None if double is None else Token(literal.text, literal.origin, double)
+    return Token(literal.text, literal.origin, canonical_number(literal.text.removesuffix("L")))
 
 
 def canonical_tokens(tokens: list[Token]) -> list[Token]:
@@ -225,10 +225,10 @@ def canonical_tokens(tokens: list[Token]) -> list[Token]:
     position = 0
     while position < len(asserted):
         token = asserted[position]
-        narrowed = _narrowed_long_double(asserted, position)
+        narrowed = _narrowed_limit(asserted, position)
         if narrowed is not None:
             canonical.append(narrowed)
-            position += len(DOUBLE_CAST) + 2
+            position += NARROWED_LIMIT_TOKENS
             continue
         number = _NUMBER_START_RE.match(token.text) is not None
         canonical.append(Token(token.text, token.origin, canonical_number(token.text)) if number else token)
