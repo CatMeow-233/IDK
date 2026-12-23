@@ -11,6 +11,7 @@ SECOND_UNIT = "second.c"
 DECLARATIONS = """\
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <errno.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -68,7 +69,6 @@ ORDER_DOES_NOT_MATTER = {
     "steps behind unknown pointers": "void f(void) { *cell(0) = (*cell(1))++; }",
     "the checked function beside a model of it": "int f(void) { struct sink s = {0}, model = {0}; return grow(&s) == grow(&model); }",
     "an output array beside a model": "int f(void) { unsigned out[4]; return fill(&out[2], 2) == sum(table + 1) - sum(&total); }",
-    "allocated memory": "int f(struct sink *s, char **row, const char *d) { row[s->len] = malloc(4); s->next->next = calloc(1, sizeof *s); row[s->total] = strdup(d); return 0; }",
     "initializers that read the object or do not name it": "unsigned f(void) { struct inner v = {outside(1), 2}, w = {total++, w.len + sizeof w}; return next(&v.len) + w.cap; }",
     "a struct literal that reads members it has not stored yet": "void f(struct sink *s, unsigned v) { *s = (struct sink){s->data, s->len + 1, .total = s->total + v, .in = {v, v}}; }",
     "a struct literal that reads another variable": "void f(void) { struct inner v = {1, 2}; first.in = (struct inner){v.cap, v.len}; }",
@@ -163,6 +163,18 @@ def test_an_expression_whose_result_depends_on_the_order_is_reported(tmp_path, n
 def test_a_struct_literal_that_reads_a_stored_member_is_reported_for_cbmc_only(tmp_path, needs_clang, code):
     assert _lines(tmp_path, code) == {DECLARATIONS.count("\n") + 1}
     assert _lines(tmp_path, code, expressions_wp_may_order_differently) == set()
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "int f(struct sink *s, char **row) { row[s->len] = malloc(4); s->next->next = calloc(1, sizeof *s); return 0; }",
+        "int f(void) { return errno + (malloc(1) == 0); }",
+    ],
+)
+def test_an_allocator_changes_errno_only_for_the_wp_gate(tmp_path, needs_clang, code):
+    assert _lines(tmp_path, code) == set()
+    assert _lines(tmp_path, code, expressions_wp_may_order_differently) == {DECLARATIONS.count("\n") + 1}
 
 
 @pytest.mark.parametrize(

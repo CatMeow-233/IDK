@@ -62,9 +62,9 @@ CONDITIONALS = frozenset({"ConditionalOperator", "BinaryConditionalOperator"})
 OPERATORS_WITH_A_FIXED_ORDER = frozenset({",", "&&", "||"})
 INTEGER_SUFFIXES = ("", "l", "ll")
 FLOATING_SUFFIXES = ("", "f", "l")
-FUNCTIONS_WITHOUT_EFFECTS = frozenset(
+FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
     {
-        "malloc", "calloc", "abs", "labs", "llabs", "div", "ldiv", "lldiv", "__assert_fail", "__errno_location",
+        "abs", "labs", "llabs", "div", "ldiv", "lldiv", "__assert_fail", "__errno_location",
         "htons", "htonl", "ntohs", "ntohl", "__bswap_16", "__bswap_32", "__bswap_64",
         "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64", "__builtin_expect", "__builtin_constant_p",
         "__builtin_isnan", "__builtin_isinf", "__builtin_isinf_sign", "__builtin_isfinite", "__builtin_isnormal",
@@ -80,10 +80,11 @@ FUNCTIONS_WITHOUT_EFFECTS = frozenset(
         ),
     }
 )
+ALLOCATORS_THAT_KEEP_ERRNO_IN_CBMC = frozenset({"malloc", "calloc"})
 READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
     {
         "strlen", "strnlen", "strcmp", "strncmp", "memcmp", "memchr", "strchr", "strrchr", "strstr", "strspn", "strcspn",
-        "strpbrk", "strdup", "strndup",
+        "strpbrk",
     }
 )
 UNFIXED_ORDER = (
@@ -180,6 +181,15 @@ def _wp_memory(lvalue: dict) -> str:
     return SAME_MEMORY.get(name, name)
 
 
+class _Verifier(NamedTuple):
+    memory_of: Callable[[dict], str]
+    functions_without_effects: frozenset[str]
+
+
+WP = _Verifier(_wp_memory, FUNCTIONS_OF_THEIR_ARGUMENTS)
+CBMC = _Verifier(lambda lvalue: "", FUNCTIONS_OF_THEIR_ARGUMENTS | ALLOCATORS_THAT_KEEP_ERRNO_IN_CBMC)
+
+
 class _UnitNames:
     def __init__(self, unit: Unit):
         in_unit = list(unit.nodes())
@@ -198,11 +208,11 @@ class _UnitNames:
 
 
 class _Function:
-    def __init__(self, unit: Unit, body: dict, names: _UnitNames, memory_of: Callable[[dict], str]):
+    def __init__(self, unit: Unit, body: dict, names: _UnitNames, verifier: _Verifier):
         self.unit = unit
         self.body = body
         self.names = names
-        self.memory_of = memory_of
+        self.verifier = verifier
         in_function = list(nodes(body))
         assembly = [node for node in in_function if node[KIND_KEY].endswith(INLINE_ASSEMBLY)]
         reachable = chain.from_iterable(inner(node) for node in chain(taken_addresses(body), assembly))
@@ -217,7 +227,7 @@ class _Function:
         location = self._location(lvalue)
         named = [part["referencedDecl"] for part in nodes(lvalue) if _is_variable(part)] if location is None else []
         found = {location or ALL_MEMORY, *map(self._variable, named)}
-        return frozenset(place._replace(memory=self.memory_of(lvalue)) for place in found)
+        return frozenset(place._replace(memory=self.verifier.memory_of(lvalue)) for place in found)
 
     def changes_what_it_initialises(self, variable: dict, effects: _Effects) -> bool:
         named = (part["referencedDecl"]["id"] for part in nodes(variable) if _is_variable(part))
@@ -290,12 +300,12 @@ class _Function:
 
 
 class _EvaluationOrder:
-    def __init__(self, units: list[Unit], memory_of: Callable[[dict], str]):
+    def __init__(self, units: list[Unit], verifier: _Verifier):
         self.functions: dict[FunctionKey, list[_Function]] = defaultdict(list)
         for unit in units:
             names = _UnitNames(unit)
             for name, body in unit.functions.items():
-                self.functions[unit.key(name)].append(_Function(unit, body, names, memory_of))
+                self.functions[unit.key(name)].append(_Function(unit, body, names, verifier))
         self.known: dict[FunctionKey, _Effects] = dict.fromkeys(self.functions, _Effects())
         self.found: dict[tuple[str, int], None] = {}
         self.stored_by_member: dict[tuple[str, int], None] = {}
@@ -365,7 +375,7 @@ class _EvaluationOrder:
         key = function.unit.key(callee)
         if key in self.known:
             return _Effects(*(function.seen_in_a_call(locations, inner(call)[1:]) for locations in self.known[key]))
-        if callee in FUNCTIONS_WITHOUT_EFFECTS or callee.startswith(HARNESS_INPUT_PREFIX):
+        if callee in function.verifier.functions_without_effects or callee.startswith(HARNESS_INPUT_PREFIX):
             return _Effects()
         return READS_MEMORY if callee in READ_ONLY_LIBRARY_FUNCTIONS else CHANGES_MEMORY
 
@@ -374,9 +384,9 @@ class _EvaluationOrder:
 
 
 def expressions_wp_may_order_differently(units: list[Unit]) -> list[tuple[str, int]]:
-    return _EvaluationOrder(units, memory_of=_wp_memory).findings()
+    return _EvaluationOrder(units, WP).findings()
 
 
 def expressions_cbmc_may_order_differently(units: list[Unit]) -> list[tuple[str, int]]:
-    order = _EvaluationOrder(units, memory_of=lambda lvalue: "")
+    order = _EvaluationOrder(units, CBMC)
     return [*order.findings(), *order.stored_by_member]
