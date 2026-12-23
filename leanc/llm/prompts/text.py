@@ -8,6 +8,7 @@ from leanc.foundation.redact import redact
 CONTEXT_FILES_SHARING_ONE_BUDGET = 4
 MIN_FENCE_TICKS = 3
 EXCERPT_RADIUS_LINES = 4
+PART_SEPARATOR = "\n\n"
 
 _FENCE_LANGUAGES: tuple[tuple[tuple[str, ...], str], ...] = (
     ((".c", ".h"), "c"),

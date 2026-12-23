@@ -25,6 +25,7 @@ from leanc.pipeline.repair_progress import (
     proof_repairable,
 )
 from leanc.pipeline.write_back import write_back_sources
+from leanc.repair.code_rules import code_rules
 from leanc.repair.patch import (
     candidate_hash,
     changed_paths,
@@ -39,6 +40,10 @@ from leanc.toolchain.context import VerifyOptions
 
 log = logging.getLogger("leanc.repair")
 
+STALLED_LOOP_NOTE = (
+    "; the CBMC trace holds a loop whose last iterations changed nothing: check in the code whether it makes progress "
+    "before raising the bound"
+)
 CRLF = "\r\n"
 LF = "\n"
 
@@ -51,6 +56,11 @@ class RepairOutcome:
     written_back: list[str] = field(default_factory=list)
     changed_during_run: list[str] = field(default_factory=list)
     message: str = ""
+
+
+def _stalled_loop_note(vr: VerificationResult) -> str:
+    unwind_failures = [entry for stage in vr.stages for entry in stage.details.get("unwind_failures", [])]
+    return STALLED_LOOP_NOTE if any(entry.get("repeated_iterations") for entry in unwind_failures) else ""
 
 
 def _unrepairable_outcome(initial: VerificationResult, max_rounds: int) -> RepairOutcome | None:
@@ -76,6 +86,7 @@ def _unrepairable_outcome(initial: VerificationResult, max_rounds: int) -> Repai
             message=(
                 f"{initial.status.value} is not repairable by editing the code under test "
                 "(it needs a human decision: approve the spec, adjust bounds in a new spec version, fix the toolchain, ...)"
+                + _stalled_loop_note(initial)
             ),
         )
     if max_rounds <= 0:
@@ -216,6 +227,7 @@ class _RepairSession:
             protected_context=self.trusted.protected_context,
             reason_codes=list(self.best_vr.reason_codes),
             contracts_only=contracts_only_round(self.best_vr),
+            code_rules=code_rules(self.spec, generation=False),
             last_attempt=self.last_attempt,
         )
 

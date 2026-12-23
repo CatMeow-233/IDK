@@ -49,6 +49,9 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 * **unwind 不足**：`*.unwind.N` 失敗表示有路徑超過界限；在該界限下的「成功」不涵蓋整個輸入空間。
   提高界限需要新版本的已批准規格（修復代理不能改）。
+  若 CBMC trace 中該迴圈的最後幾次迭代只執行可編輯檔案的程式碼（不經過可能讀取新輸入的 harness 樁函式、標頭檔或函式庫模型，
+  程式也沒有呼叫沒有本體的函式），而且寫入與前一次完全相同的值，失敗說明、階段摘要與修復訊息會附註
+  「最後的迭代沒有改變任何東西」，提示先檢查迴圈是否有進展。這只是提示，不是不終止的證明；狀態與可否修復都不變。
 * **vacuous harness**：assume 互相矛盾或程式在呼叫後無法到達（`exit`、無窮迴圈、`abort`），
   所有 assert 都「成立」但沒有意義。Lean C 以 `-DLEANC_VACUITY_CHECK` 重跑，`LEANC_REACH` 探針
   變成 `__CPROVER_assert(0, ...)`，並以一次 `cbmc --cover assertion` 求出每個探針是否有執行會到達；沒有 = 不可達 = vacuous。

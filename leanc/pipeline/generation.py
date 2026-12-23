@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import yaml
@@ -9,6 +10,7 @@ import yaml
 from leanc.foundation.errors import (
     YAML_LOAD_ERRORS,
     LeanCError,
+    MalformedAnswerError,
     ProviderError,
     SpecError,
 )
@@ -19,6 +21,7 @@ from leanc.foundation.workspace import Workspace
 from leanc.lang.c_lexer import CSource
 from leanc.llm.base import CodeGenRequest, SpecDraftRequest
 from leanc.llm.parsing import require_valid_unicode
+from leanc.repair.code_rules import code_rules
 from leanc.repair.policy import check_generated
 from leanc.rules.definitions import find_function_definitions
 from leanc.specs.approval import check_approval
@@ -26,6 +29,7 @@ from leanc.specs.loader import parse_spec_text, spec_to_yaml
 from leanc.specs.model import Spec
 
 SPEC_UNAPPROVED_PREFIX = "SPEC_UNAPPROVED"
+MAX_GENERATION_ATTEMPTS = 3
 DRAFT_ORIGIN = "ai-draft"
 DRAFT_NOTE = "UNTRUSTED AI DRAFT: review spec, harness and tests, then run `leanc spec approve`"
 DRAFT_SPEC_HEADER = (
@@ -101,6 +105,47 @@ def _back_up_user_code(ws: Workspace, rel: str, backup_dir: Path) -> str:
     return f"previous {rel} backed up to {backup}"
 
 
+def _refusal(spec: Spec, ws: Workspace, files: dict[str, str], targets: list[str]) -> GenerationRejected | None:
+    unexpected = sorted(set(files) - set(targets))
+    if unexpected:
+        return GenerationRejected(f"provider returned files that were not requested: {unexpected}")
+    decision = _accept_target_defined_in_kept_file(spec, ws, files, check_generated(spec, files))
+    if not decision.allowed:
+        return _policy_rejection(decision)
+    missing = sorted(set(targets) - set(files))
+    return GenerationRejected(f"provider did not generate: {missing}", decision) if missing else None
+
+
+def _accepted_answer(ws: Workspace, provider, request: CodeGenRequest, run_dir: Path) -> tuple[dict[str, str], list[str]]:
+    refusal: GenerationRejected | None = None
+    refused: list[dict[str, str]] = []
+    malformed = False
+    for attempt in range(1, MAX_GENERATION_ATTEMPTS + 1):
+        try:
+            response = provider.generate_code(request)
+        except ProviderError as exc:
+            if isinstance(exc, MalformedAnswerError) and not malformed and attempt < MAX_GENERATION_ATTEMPTS:
+                malformed = True
+                request = replace(request, refusal="\n".join(filter(None, (str(exc), request.refusal))))
+                continue
+            if refusal is None:
+                raise
+            raise ProviderError(f"{exc}; an earlier answer was refused: {refusal}") from exc
+        raw_answer = run_dir / f"generation-response-{attempt}.txt"
+        raw_answer.write_text(redact(response.raw_response or ""), encoding="utf-8")
+        files = dict(response.files)
+        notes = [response.notes] if response.notes else []
+        notes += _drop_unchanged_echoes(request.spec, ws, files, request.targets)
+        refusal = _refusal(request.spec, ws, files, request.targets)
+        if refusal is None:
+            return files, notes + ([f"answer {attempt} was accepted; the earlier ones were refused"] if attempt > 1 else [])
+        if files in refused:
+            break
+        refused.append(files)
+        request = replace(request, refusal=str(refusal), refused_files=files)
+    raise refusal
+
+
 def generate_sources(
     spec: Spec,
     project_root: Path,
@@ -119,23 +164,12 @@ def generate_sources(
     if not targets:
         return GenerationRecord(provider=provider.info, files={}, note="all editable sources already exist (use --force to regenerate)")
     headers = {h: ws.read_text(h) for h in spec.sources.headers}
-    response = provider.generate_code(CodeGenRequest(spec=spec, spec_yaml=spec_to_yaml(spec), headers=headers, targets=targets))
+    request = CodeGenRequest(
+        spec=spec, spec_yaml=spec_to_yaml(spec), headers=headers, targets=targets, code_rules=code_rules(spec, generation=True)
+    )
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "generation-response.txt").write_text(redact(response.raw_response or ""), encoding="utf-8")
-    files = dict(response.files)
-    notes = _drop_unchanged_echoes(spec, ws, files, targets)
-    unexpected = sorted(set(files) - set(targets))
-    if unexpected:
-        raise GenerationRejected(f"provider returned files that were not requested: {unexpected}")
-    decision = _accept_target_defined_in_kept_file(spec, ws, files, check_generated(spec, files))
-    if not decision.allowed:
-        raise _policy_rejection(decision)
-    missing = sorted(set(targets) - set(files))
-    if missing:
-        raise GenerationRejected(f"provider did not generate: {missing}", decision)
+    files, notes = _accepted_answer(ws, provider, request, run_dir)
     notes.extend(_write_generated(ws, files, run_dir))
-    if response.notes:
-        notes.insert(0, response.notes)
     return GenerationRecord(
         provider=provider.info,
         files={rel: sha256_text(c) for rel, c in files.items()},

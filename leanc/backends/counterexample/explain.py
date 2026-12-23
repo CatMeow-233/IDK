@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from leanc.backends.counterexample.properties import property_class
+from leanc.backends.counterexample.properties import EXPRESSION_SEPARATOR, property_class
 from leanc.foundation.models import CounterexampleInput, FailureReport
+from leanc.rules.optional_checks import WAYS_TO_KEEP_AN_INTENDED_RESULT
 
 MAX_EXPLAINED_INPUTS = 12
 
@@ -30,6 +31,31 @@ _CLASS_HINTS = {
     "enum-range-check": "An enum-typed expression holds a value outside the enumeration.",
 }
 
+_SIGNED_OVERFLOW_HINT = "A signed integer operation overflows, which is undefined behaviour in C."
+_FLOAT_CONVERSION_HINT = (
+    "A floating-point value is converted to an integer type that cannot represent it, which is undefined behaviour "
+    "in C (C17 6.3.1.4)."
+)
+_OPTIONAL_CHECK_WAYS = (
+    " It is reported because the spec enables the optional `{check}` check. If the result is intended, {way}. Only the "
+    "spec owner can drop `{check}`, from verification.checks and from contract.safety (needs a new approval)."
+)
+
+
+def _optional_check_hint(meaning: str, check: str) -> str:
+    return meaning + _OPTIONAL_CHECK_WAYS.format(check=check, way=WAYS_TO_KEEP_AN_INTENDED_RESULT[check])
+
+
+_OPTIONAL_CONVERSION_HINT = _optional_check_hint(
+    "An integer is converted, perhaps by an explicit cast, to a type that cannot represent it. This is not undefined "
+    "behaviour: C17 6.3.1.3 defines the result (implementation-defined for a signed target type).",
+    "conversion",
+)
+_OPTIONAL_WRAP_HINT = _optional_check_hint(
+    "An unsigned integer operation wraps around. This is not undefined behaviour: C17 6.2.5p9 defines the result.",
+    "unsigned-overflow",
+)
+
 _COUNTEREXAMPLE_SCOPE = (
     "The counterexample is a concrete execution under CBMC's C semantics within the approved "
     "harness constraints and bounds; see the raw trace for every step."
@@ -39,6 +65,10 @@ _UNWIND_CONSEQUENCE = (
     "space. Raising the bound (verification.unwind / unwindset) changes the specification and "
     "requires a re-approved spec; it is not a defect of the code under test unless the loop "
     "should terminate sooner."
+)
+_REPEATED_ITERATIONS_NOTE = (
+    "In the trace, the last {count} iteration(s) of this loop wrote the same values as the iteration before them, so "
+    "they changed nothing for these inputs: check whether the loop makes progress before raising the bound."
 )
 _VACUITY_CONSEQUENCE = (
     "The harness assumptions (LEANC_ASSUME) or the code make this point "
@@ -55,13 +85,14 @@ def _dereference_hint(description: str) -> str:
 
 
 def _overflow_hint(description: str) -> str:
-    if "signed" in description and "unsigned" not in description:
-        return "A signed integer operation overflows, which is undefined behaviour in C."
-    if "unsigned" in description:
-        return "An unsigned integer operation wraps around (enabled by the unsigned-overflow check)."
-    if "conversion" in description or "type conversion" in description:
-        return "A value is converted to a type that cannot represent it."
-    if "float" in description:
+    operation = description.split(EXPRESSION_SEPARATOR, 1)[0]
+    if "type conversion" in operation:
+        return _FLOAT_CONVERSION_HINT if "float to" in operation else _OPTIONAL_CONVERSION_HINT
+    if "unsigned" in operation:
+        return _OPTIONAL_WRAP_HINT
+    if "signed" in operation:
+        return _SIGNED_OVERFLOW_HINT
+    if "float" in operation:
         return "A floating-point operation overflows to infinity."
     return "An arithmetic overflow can occur."
 
@@ -103,7 +134,7 @@ def _explain_violation(failure: FailureReport, where: str) -> str:
     return " ".join(parts)
 
 
-def _explain_insufficient_unwind(failure: FailureReport, where: str, unwind: int | None) -> str:
+def _explain_insufficient_unwind(failure: FailureReport, where: str, unwind: int | None, repeated: int) -> str:
     unwound = "recursion" if property_class(failure.property_id, failure.description) == "recursion" else "loop"
     bound = f"the unwind bound {unwind}" if unwind is not None else "the unwind bound"
     parts = [
@@ -114,16 +145,20 @@ def _explain_insufficient_unwind(failure: FailureReport, where: str, unwind: int
     ]
     if failure.inputs:
         parts.append(f"For example: {_format_inputs(failure.inputs)}.")
+    if repeated:
+        parts.append(_REPEATED_ITERATIONS_NOTE.format(count=repeated))
     parts.append(_UNWIND_CONSEQUENCE)
     return " ".join(parts)
 
 
-def explain_counterexample(failure: FailureReport, *, unwind: int | None = None) -> str:
+def explain_counterexample(
+    failure: FailureReport, *, unwind: int | None = None, repeated_iterations: int = 0
+) -> str:
     where = f" at {failure.location.short()}" if failure.location else ""
     if failure.kind == "counterexample":
         return _explain_violation(failure, where)
     if failure.kind == "unwind":
-        return _explain_insufficient_unwind(failure, where, unwind)
+        return _explain_insufficient_unwind(failure, where, unwind, repeated_iterations)
     if failure.kind == "vacuity":
         return f"{failure.description}{where}. {_VACUITY_CONSEQUENCE}"
     rule = f" ({failure.property_id})" if failure.property_id else ""

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from itertools import takewhile
 
 from leanc.foundation.models import (
     OWNERSHIP_TRACE_LABEL,
@@ -9,6 +10,7 @@ from leanc.foundation.models import (
     FailureReport,
     Location,
     PolicyViolation,
+    TraceStep,
     VerificationResult,
 )
 from leanc.llm.base import AttemptFeedback
@@ -27,6 +29,9 @@ MAX_ATTEMPT_DIFF_CHARS = 12_000
 MAX_ATTEMPT_FAILURES = 4
 MAX_ATTEMPT_ERRORS = 10
 MAX_ATTEMPT_VIOLATIONS = 10
+MIN_SHARED_STEPS = 3
+SAME_AS = "the same as for {id} above in this list"
+CODE_RULES_HEADING = "## Rules for the code (an answer that breaks one is refused before any test or proof runs)"
 LAST_ATTEMPT_HEADING = (
     "## The last candidate that was checked: round {number} (NOT accepted: the sources above do not contain it, and "
     "the line numbers below are its own)"
@@ -58,22 +63,56 @@ def render_diagnostic(d: Diagnostic, limits: PromptLimits = DEFAULT_LIMITS) -> s
     return truncate(text, limits.max_item_chars, label="diagnostic")
 
 
-def _inputs_line(f: FailureReport, limits: PromptLimits) -> str:
+def _text_or_reference(text: str, first_with_it: FailureReport | None) -> str:
+    return min(text, SAME_AS.format(id=first_with_it.id), key=len) if first_with_it is not None else text
+
+
+def _inputs_line(f: FailureReport, limits: PromptLimits, earlier: list[FailureReport]) -> str:
     shown = f.inputs[: limits.max_inputs]
     inputs = ", ".join(f"{i.name}={i.value}" for i in shown)
     if len(f.inputs) > len(shown):
         inputs += f", ... ({len(f.inputs) - len(shown)} more)"
-    return f"  inputs: {truncate(inputs, limits.max_item_chars, label='inputs')}"
+    same = next((other for other in earlier if other.inputs == f.inputs), None)
+    return f"  inputs: {_text_or_reference(truncate(inputs, limits.max_item_chars, label='inputs'), same)}"
 
 
-def _trace_lines(f: FailureReport, limits: PromptLimits) -> list[str]:
-    steps = f.trace[-limits.max_trace_steps :]
-    skipped = len(f.trace) - len(steps)
-    lines = [f"  trace (last {len(steps)} step(s){f', {skipped} earlier omitted' if skipped else ''}):"]
-    for step in steps:
-        loc = f" {render_location(step.location)}" if step.location else ""
-        lines.append(f"    [{step.kind}]{loc} {truncate(step.text, MAX_TRACE_STEP_CHARS, label='step')}".rstrip())
-    return lines
+def _explanation_line(f: FailureReport, limits: PromptLimits, earlier: list[FailureReport]) -> str:
+    same = next((other for other in earlier if other.explanation == f.explanation), None)
+    explanation = truncate(f.explanation, limits.max_item_chars, label="explanation")
+    return f"  explanation: {_text_or_reference(explanation, same)}"
+
+
+def _window_start(f: FailureReport, limits: PromptLimits) -> int:
+    return max(0, len(f.trace) - limits.max_trace_steps)
+
+
+def _steps_printed_before(f: FailureReport, earlier: list[FailureReport], limits: PromptLimits) -> tuple[int, int, str]:
+    longest = nothing = (_window_start(f, limits), _window_start(f, limits), "")
+    for position, other in enumerate(earlier):
+        if _steps_printed_before(other, earlier[:position], limits)[2]:
+            continue
+        pairs = zip(other.trace, f.trace, strict=False)
+        equal = sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], pairs))
+        printed_in_both = (max(_window_start(f, limits), _window_start(other, limits)), equal, other.id)
+        longest = max(longest, printed_in_both, key=lambda span: span[1] - span[0])
+    return longest if longest[1] - longest[0] >= MIN_SHARED_STEPS else nothing
+
+
+def _step_line(step: TraceStep) -> str:
+    where = f" {render_location(step.location)}" if step.location else ""
+    return f"    [{step.kind}]{where} {truncate(step.text, MAX_TRACE_STEP_CHARS, label='step')}".rstrip()
+
+
+def _trace_lines(f: FailureReport, limits: PromptLimits, earlier: list[FailureReport]) -> list[str]:
+    start, total = _window_start(f, limits), len(f.trace)
+    first, after, other = _steps_printed_before(f, earlier, limits)
+    reference = [f"    (steps {first + 1} to {after} are {SAME_AS.format(id=other)})"] if other else []
+    return [
+        f"  trace (steps {start + 1} to {total} of {total}):",
+        *map(_step_line, f.trace[start:first]),
+        *reference,
+        *map(_step_line, f.trace[after:]),
+    ]
 
 
 def _code_excerpt_lines(f: FailureReport, sources: dict[str, str] | None) -> list[str]:
@@ -89,7 +128,9 @@ def render_failure(
     f: FailureReport,
     limits: PromptLimits = DEFAULT_LIMITS,
     sources: dict[str, str] | None = None,
+    printed_before: list[FailureReport] | None = None,
 ) -> str:
+    earlier = printed_before or []
     lines = [f"- id: {f.id}", f"  kind: {f.kind}; detected by: {f.tool}"]
     if f.property_id:
         lines.append(f"  property: {f.property_id}")
@@ -97,13 +138,13 @@ def render_failure(
     if f.location:
         lines.append(f"  location: {render_location(f.location)}")
     if f.inputs:
-        lines.append(_inputs_line(f, limits))
+        lines.append(_inputs_line(f, limits, earlier))
     if f.call_stack:
         lines.append(f"  call stack: {' -> '.join(f.call_stack)}")
     if f.trace:
-        lines.extend(_trace_lines(f, limits))
+        lines.extend(_trace_lines(f, limits, earlier))
     if f.explanation:
-        lines.append(f"  explanation: {truncate(f.explanation, limits.max_item_chars, label='explanation')}")
+        lines.append(_explanation_line(f, limits, earlier))
     if f.ownership_trace is not None:
         evidence = truncate(f.ownership_trace.describe(), limits.max_item_chars, label="ownership trace")
         lines.append(f"  {OWNERSHIP_TRACE_LABEL}: {evidence}")
@@ -117,10 +158,28 @@ def render_failures(
     if not failures:
         return "(none)"
     shown = failures[: limits.max_failures]
-    out = [render_failure(f, limits, sources) for f in shown]
+    out = [render_failure(f, limits, sources, shown[:position]) for position, f in enumerate(shown)]
     if len(failures) > len(shown):
         out.append(f"- ... {len(failures) - len(shown)} more failure(s) omitted")
     return "\n".join(out)
+
+
+def _repeats(d: Diagnostic, f: FailureReport, limits: PromptLimits) -> bool:
+    path = [(step.location, step.message) for step in d.path]
+    trace = [(step.location, step.text) for step in f.trace]
+    return (
+        (d.tool, d.location) == (f.tool, f.location)
+        and d.message in (f.description, f"{f.description} [{f.property_id}]")
+        and (d.rule_id in (None, f.kind) or d.rule_id in (f.property_id or ""))
+        and (not path or (path == trace and len(trace) <= limits.max_trace_steps))
+    )
+
+
+def diagnostics_beyond_failures(
+    diags: list[Diagnostic], failures: list[FailureReport], limits: PromptLimits = DEFAULT_LIMITS
+) -> list[Diagnostic]:
+    printed = failures[: limits.max_failures]
+    return [d for d in diags if not any(_repeats(d, f, limits) for f in printed)]
 
 
 def render_diagnostics(diags: list[Diagnostic], limits: PromptLimits = DEFAULT_LIMITS) -> str:
@@ -167,8 +226,9 @@ def render_attempt(attempt: AttemptFeedback, current_round: int, limits: PromptL
     if attempt.gates_without_verdict:
         shown = (truncate(gate, limits.max_item_chars, label="gate") for gate in attempt.gates_without_verdict)
         parts.append("gates that reached no complete verdict on it:\n" + "\n".join(f"- {gate}" for gate in shown))
-    if attempt.errors:
-        parts.append(ATTEMPT_ERRORS_HEAD + render_diagnostics(attempt.errors, limits))
+    errors = diagnostics_beyond_failures(attempt.errors, attempt.failures, limits)
+    if errors:
+        parts.append(ATTEMPT_ERRORS_HEAD + render_diagnostics(errors, limits))
     if attempt.failures:
         parts.append(ATTEMPT_FAILURES_HEAD + render_failures(attempt.failures, limits))
     return "\n".join(parts)
@@ -198,6 +258,10 @@ def render_verification(result: VerificationResult, limits: PromptLimits = DEFAU
         lines.append("limitations:")
         lines.extend(f"- {x}" for x in result.limitations)
     return "\n".join(lines)
+
+
+def render_code_rules(rules: tuple[str, ...]) -> str | None:
+    return "\n- ".join([CODE_RULES_HEADING, *rules]) if rules else None
 
 
 def interface_summary(spec: Spec) -> str:

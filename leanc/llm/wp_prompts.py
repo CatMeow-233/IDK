@@ -2,17 +2,16 @@ from __future__ import annotations
 
 from leanc.specs.model import Spec
 
-WP_REPAIR_NOTE = """\
+WP_NOTE = """\
 ## Frama-C/WP proof obligations (this spec uses the `wp` gate)
 The approved ACSL contract of `{target}` is in the protected header(s) {headers}; WP proves the editable code \
 against it for ALL inputs, with runtime-error guards (-wp-rte) and smoke tests.{termination}
-- An UNPROVED goal (FailureReport kind "unproved") is not a counterexample: if the code is right, add PROOF \
-ANNOTATIONS in the editable sources; if it is wrong, fix the code.
+- {task}
 - Allowed ACSL in editable code: inside function bodies `/*@ loop invariant ...; loop assigns ...; loop variant \
 ...; */` (directly before the loop), `/*@ assert ...; */`, `/*@ check ...; */`; contracts on NON-target `static` \
 helper functions, written directly before the helper's definition; non-recursive `predicate` / `logic` \
 definitions and `lemma`s. All of these are proved by WP, never assumed.
-- Forbidden (the candidate is rejected): any ACSL contract on `{target}` itself (Frama-C would merge it with the \
+- Forbidden (the answer is refused): any ACSL contract on `{target}` itself (Frama-C would merge it with the \
 approved one), `admit`, `axiom` / `axiomatic`, `inductive`, recursive logic definitions, `ghost` code, statement \
 contracts, `\\false` in `requires`, macros inside annotations, `#define` of identifiers used by the approved \
 contract.
@@ -21,14 +20,23 @@ far) and be followed by `loop assigns` listing exactly those variables; at loop 
 negated loop condition must imply the post-condition.
 """
 
+REPAIR_TASK = (
+    'An UNPROVED goal (FailureReport kind "unproved") is not a counterexample: if the code is right, add PROOF '
+    "ANNOTATIONS in the editable sources; if it is wrong, fix the code."
+)
+GENERATION_TASK = (
+    "Write the PROOF ANNOTATIONS together with the code: WP needs `loop invariant` and `loop assigns` on every loop, "
+    "and a contract on every `static` helper the code calls."
+)
 TERMINATION_REQUIREMENT = " Termination is required: every loop needs a `loop variant` (and recursion a `decreases`)."
 
 
-def wp_repair_note(spec: Spec) -> str | None:
+def wp_note(spec: Spec, *, generation: bool) -> str | None:
     if "wp" not in spec.gates or spec.wp is None:
         return None
     termination = TERMINATION_REQUIREMENT if spec.wp.require_termination else ""
-    return WP_REPAIR_NOTE.format(
+    return WP_NOTE.format(
+        task=GENERATION_TASK if generation else REPAIR_TASK,
         target=spec.target.function,
         headers=", ".join(f"`{h}`" for h in spec.sources.headers) or "(none)",
         termination=termination,

@@ -21,6 +21,7 @@ from leanc.backends.cbmc.execution import (
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.properties import PropertyTally
 from leanc.backends.counterexample.locations import location_from_cbmc
+from leanc.backends.counterexample.loop_progress import repeated_iterations
 from leanc.backends.counterexample.properties import property_class
 from leanc.backends.counterexample.reports import (
     failure_from_cbmc_property,
@@ -32,6 +33,10 @@ from leanc.foundation.status import Outcome
 MAX_SUMMARY_INPUTS = 6
 PARAMETER_PREFIX = "param "
 UNMODELLED_RULE = "unmodelled-callee"
+STALLED_LOOP_TEXT = (
+    "in the trace of {loops} the last iterations changed nothing, so first check in the code whether the loop makes "
+    "progress"
+)
 
 
 def record_dependent_violations(gate: CbmcGate, dependent: list[DependentViolation]) -> None:
@@ -89,12 +94,14 @@ def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: Cbm
     unwind = spec.verification.unwind
     reports = []
     for result in tally.unwinding_failed:
+        repeated = 0 if gate.unmodelled_functions() else repeated_iterations(result, spec.sources.editable)
         failure = unwind_failure(
             result,
             raw_ref=verify_run.raw_ref,
             unwind=unwind,
             harness=spec.verification.harness,
             target_function=spec.target.function,
+            repeated_iterations=repeated,
         )
         reports.append(failure)
         gate.details["unwind_failures"].append(
@@ -102,6 +109,7 @@ def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: Cbm
                 "property": failure.property_id,
                 "description": failure.description,
                 "location": failure.location.short() if failure.location else None,
+                "repeated_iterations": repeated,
             }
         )
         gate.diagnostics.append(
@@ -121,14 +129,17 @@ def _located(failure: FailureReport) -> str:
     return f" at {failure.location.short()}" if failure.location else ""
 
 
-def insufficient_unwind_text(reports: list[FailureReport], unwind: int) -> str:
+def insufficient_unwind_text(gate: CbmcGate, reports: list[FailureReport]) -> str:
     if not reports:
         return ""
+    unwind = gate.ctx.spec.verification.unwind
+    stalled = [entry["property"] for entry in gate.details["unwind_failures"] if entry["repeated_iterations"]]
     loops = ", ".join(f"{failure.property_id}{_located(failure)}" for failure in reports[:MAX_LISTED_ITEMS])
     return (
         f"{len(reports)} unwinding assertion(s) failed ({loops}): the unwind bound {unwind} is "
         "insufficient, so executions needing more iterations were not explored and the result is not sound "
         "for the input space; raising the bound requires a re-approved spec"
+        + (f"; {STALLED_LOOP_TEXT.format(loops=', '.join(stalled[:MAX_LISTED_ITEMS]))}" if stalled else "")
     )
 
 

@@ -179,7 +179,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     record_dependent_violations(gate, split.dependent)
     counterexamples = report_counterexamples(gate, split.real, verify_run)
     unwind_reports = report_unwind_failures(gate, tally, verify_run)
-    unwind_text = insufficient_unwind_text(unwind_reports, verification.unwind)
+    unwind_text = insufficient_unwind_text(gate, unwind_reports)
     if counterexamples:
         return counterexample_verdict(gate, ViolationFindings(counterexamples, split, unwind_text), tally, verify_run)
     if tally.undecided:
