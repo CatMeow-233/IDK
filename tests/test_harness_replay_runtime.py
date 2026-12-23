@@ -15,17 +15,19 @@ from leanc.backends.cbmc.native_replay import (
     MAX_RUNS_CUT_SHORT,
     NO_RESULT_CODE,
     NOT_STARTED_CODE,
+    PLAN,
     RUNTIME_FLAGS,
     RUNTIME_SOURCE,
     WRAP_FLAGS,
 )
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputKind, ReplayInputs
 from leanc.backends.cbmc.replay_request import ReplayLimits, RunEndings, replay_request, run_endings
-from leanc.backends.sanitizer.plan import sanitizer_env
+from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_env
 from leanc.toolchain.context import leanc_runtime_dir
 
 COPIES = 400
 PROGRAM_TIMEOUT_S = 60
+IMPOSSIBLE_BOOL_CODE = 69
 DECLARATIONS = """#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,11 +50,17 @@ def compiled_runtime(tmp_path: Path) -> str:
 
 
 def run_program(
-    tmp_path: Path, body: str, *paths: bytes, run_s: float = 5.0, constants: tuple[int, ...] = (), cut: int | None = None
+    tmp_path: Path,
+    body: str,
+    *paths: bytes,
+    run_s: float = 5.0,
+    constants: tuple[int, ...] = (),
+    cut: int | None = None,
+    plan: SanitizerPlan = HARNESS_PLAN,
 ) -> tuple[int, RunEndings, str]:
     source, program = tmp_path / "main.c", tmp_path / "program"
     source.write_text(DECLARATIONS + body + "\n    return 0;\n}\n", encoding="utf-8")
-    argv = ["clang", *HARNESS_PLAN.compile_flags, str(source), compiled_runtime(tmp_path), *WRAP_FLAGS, "-o", str(program)]
+    argv = ["clang", *plan.compile_flags, str(source), compiled_runtime(tmp_path), *WRAP_FLAGS, "-o", str(program)]
     subprocess.run(argv, check=True, capture_output=True)
     request = replay_request(
         [ReplayInputs(path, exact=True) for path in paths],
@@ -179,8 +187,25 @@ def test_the_runtime_calls_nothing_that_the_program_can_define(tmp_path, needs_c
     names = {line.split()[0] for line in listed.splitlines()}
     assert names == {
         "__real_main", "__real_malloc", "__real_calloc", "__real_realloc",
-        "__sanitizer_set_report_fd", "__sanitizer_set_death_callback",
+        "__sanitizer_set_report_fd", "__sanitizer_set_death_callback", "__ubsan_get_current_report_data",
     }
+
+
+@pytest.mark.parametrize(("before", "ending"), [("", CONTRADICTION), ("free(malloc(1));", IMPOSSIBLE_BOOL_CODE)])
+def test_a_bool_with_another_byte_is_no_finding_where_a_copy_fills_memory_of_malloc(before, ending, tmp_path, needs_clang):
+    body = f"""    {before}
+    _Bool flag;
+    leanc_replay_input(1, &flag, 1);
+    assert(flag == 0 || flag == 1);"""
+    path = record(ALLOCATION_ID, b"\0", b"u") + record(1, b"\1", b"u")
+    code, endings, _ = run_program(tmp_path, body, path if before else record(1, b"\1", b"u"), plan=PLAN)
+    assert ending in endings.codes[1:] and (code == CONTRADICTION) == (ending == CONTRADICTION)
+
+
+def test_a_bool_that_cbmc_itself_gives_another_byte_in_memory_of_malloc_is_a_finding(tmp_path, needs_clang):
+    body = "    _Bool *flag = malloc(1);\n    assert(*flag == 0 || *flag == 1);"
+    code, endings, _ = run_program(tmp_path, body, record(ALLOCATION_ID, b"\2", b"u"), plan=PLAN)
+    assert (code, endings.codes) == (CONTRADICTION, (CONTRADICTION,))
 
 
 @pytest.mark.parametrize("cut", [0, 20, -1])

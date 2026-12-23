@@ -20,7 +20,8 @@ enum replay_exit {
     REPLAY_OTHER_INPUT = 65,
     REPLAY_ALLOCATION_FAILED = 66,
     REPLAY_NO_RESULT = 67,
-    REPLAY_NOT_STARTED = 68
+    REPLAY_NOT_STARTED = 68,
+    REPLAY_IMPOSSIBLE_BOOL = 69
 };
 enum input_kind { INPUT_BYTES = 0, INPUT_UNKNOWN = 1, INPUT_NULL_POINTER = 2 };
 enum leaf_kind { LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
@@ -71,6 +72,7 @@ void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *old, size_t size);
 int __real_main(void);
+void __ubsan_get_current_report_data(const char **, const char **, const char **, unsigned *, unsigned *, char **);
 
 static _Alignas(8) unsigned char request_bytes[MAX_REQUEST_BYTES];
 static struct request request;
@@ -85,6 +87,7 @@ static const struct path *current;
 static const unsigned char *position;
 
 static int is_copy;
+static int filled_an_allocation;
 static uint64_t random_state;
 static uint64_t changed_leaf;
 static uint64_t change_one_in;
@@ -166,8 +169,24 @@ void __asan_on_error(void)
     shared->contradicted = 1;
 }
 
+static int is_text(const char *text, const char *expected)
+{
+    while (*text != 0 && *text == *expected) {
+        text++;
+        expected++;
+    }
+    return *text == *expected;
+}
+
 void __ubsan_on_report(void)
 {
+    const char *kind, *text, *file;
+    unsigned line, column;
+    char *address;
+    __ubsan_get_current_report_data(&kind, &text, &file, &line, &column, &address);
+    if (filled_an_allocation && (is_text(kind, "invalid-bool-load") || is_text(kind, "invalid-enum-load"))) {
+        end_run(REPLAY_IMPOSSIBLE_BOOL);
+    }
     shared->contradicted = 1;
 }
 
@@ -381,6 +400,7 @@ void *__wrap_malloc(size_t size)
     if (input.header.kind == INPUT_NULL_POINTER) {
         return NULL;
     }
+    filled_an_allocation = is_copy;
     result = succeeded(__real_malloc(size));
     take_bytes(input, result, size);
     return result;

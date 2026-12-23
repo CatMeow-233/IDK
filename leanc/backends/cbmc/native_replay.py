@@ -87,6 +87,7 @@ NOT_STARTED = (
     f"not started (time limit of the whole step, more than {MAX_PATHS} inputs, or a changed copy after {MAX_RUNS_CUT_SHORT} runs that "
     "reached the time or memory limit)"
 )
+IMPOSSIBLE_BOOL = "a changed copy put a byte other than 0 and 1 where the program reads a bool from memory of malloc"
 STOPPED_BECAUSE = {
     62: "an assumption of the harness does not hold",
     63: "the harness asks for more inputs than CBMC's path holds",
@@ -95,6 +96,7 @@ STOPPED_BECAUSE = {
     66: "an allocation failed",
     NO_RESULT_CODE: NO_RESULT,
     NOT_STARTED_CODE: NOT_STARTED,
+    69: IMPOSSIBLE_BOOL,
 }
 NOT_TAKEN_OVER = (
     "a value that the compiled program cannot take over as CBMC chose it (a pointer, a union, a long double, bytes that realloc "

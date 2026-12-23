@@ -7,7 +7,9 @@ import pytest
 from native_replay_support import BIASED_HEADER, BIASED_SOURCE, HEADER, OWN_END, SIMPLE, SOURCE, replay_project, replayed, statement
 
 from leanc.backends.cbmc import native_replay, run_cbmc
-from leanc.backends.cbmc.native_replay import CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT, NOT_STARTED, STOPPED_BECAUSE
+from leanc.backends.cbmc.native_replay import (
+    CHANGED_COPIES, CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT, NOT_STARTED, STOPPED_BECAUSE,
+)
 from leanc.backends.cbmc.replay_inputs import HEADER as RECORD
 from leanc.backends.cbmc.replay_inputs import InputKind, InputSites, Place, ReplayInputs
 from leanc.backends.cbmc.replay_request import (
@@ -65,7 +67,7 @@ def test_a_changed_copy_finds_a_value_that_has_no_path_of_its_own(tmp_path, need
 def test_two_equal_runs_give_the_same_result(tmp_path, needs_toolchain):
     contexts = [replay_project(tmp_path / name, SIMPLE) for name in ("first", "second")]
     counted = [copies(run_cbmc(ctx)) for ctx in contexts]
-    assert counted[0] == counted[1] and counted[0]["inputs"] == native_replay.CHANGED_COPIES
+    assert counted[0] == counted[1] and counted[0]["inputs"] == CHANGED_COPIES
     assert counted[0]["not_completed"].keys() == {STOPPED_BECAUSE[62]}
     assert endings_printed(contexts[0]) == endings_printed(contexts[1])
 
@@ -142,7 +144,57 @@ int main(void)
 def test_copies_keep_the_types_of_their_values_and_may_read_more_of_them(tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, OPEN_LOOP))
     assert copies(result)["not_completed"].keys() == {STOPPED_BECAUSE[62]}
-    assert sum(copies(result)["not_completed"].values()) < native_replay.CHANGED_COPIES
+    assert sum(copies(result)["not_completed"].values()) < CHANGED_COPIES
+
+
+STRUCT_AND_ARRAY = """#include <stdbool.h>
+#include <stddef.h>
+struct item { bool used; int value; };
+int count(const struct item *items, size_t n);
+int sum(const int *values, size_t n);
+"""
+COUNT_AND_SUM = """int count(const struct item *items, size_t n) { int c = 0; for (size_t i = 0; i < n; i++) c += items[i].used ? 1 : 0; return c; }
+int sum(const int *values, size_t n) { unsigned s = 0; for (size_t i = 0; i < n; i++) s += (unsigned)values[i]; return (int)(s & 7); }
+"""
+ONE_KIND_OF_MEMORY_BEFORE_ANOTHER = """
+    int *history = NULL;
+    if (nondet_bool()) {
+        history = malloc(4 * sizeof *history);
+        assert(sum(history, 4) >= 0);
+    }
+    struct item *item = malloc(sizeof *item);
+    assert(count(item, 1) <= 1);
+    free(item);
+    free(history);"""
+ONE_KIND_OF_MEMORY_OR_ANOTHER = """
+    if (nondet_bool()) {
+        int *history = malloc(4 * sizeof *history);
+        assert(sum(history, 4) >= 0);
+        free(history);
+    } else {
+        struct item *items = malloc(2 * sizeof *items);
+        assert(count(items, 2) <= 2);
+        free(items);
+    }"""
+A_STRUCT_BEFORE_A_STRUCT_WITH_A_BOOL = """
+    if (nondet_int() == 0) {
+        struct { int number; double weight; } *other = malloc(sizeof *other);
+        other->number = 1;
+        free(other);
+    }
+    struct item *item = malloc(sizeof *item);
+    assert(count(item, 1) <= 1);
+    free(item);"""
+
+
+@pytest.mark.parametrize(
+    "body", [ONE_KIND_OF_MEMORY_BEFORE_ANOTHER, ONE_KIND_OF_MEMORY_OR_ANOTHER, A_STRUCT_BEFORE_A_STRUCT_WITH_A_BOOL]
+)
+def test_memory_of_malloc_with_the_bytes_of_another_type_is_no_finding(body, tmp_path, needs_toolchain):
+    harness = f'int main(void)\n{{{body}\n    LEANC_REACH("end");\n    assert(twice(1) == 2);\n    return 0;\n}}\n'
+    result = run_cbmc(replay_project(tmp_path, harness, SOURCE + COUNT_AND_SUM, HEADER + STRUCT_AND_ARRAY))
+    assert copies(result)["not_completed"].keys() == {native_replay.IMPOSSIBLE_BOOL}
+    assert f"and {CHANGED_COPIES - copies(result)['not_completed'][native_replay.IMPOSSIBLE_BOOL]} of {CHANGED_COPIES} copies" in statement(result)
 
 
 MOCKED_SYSTEM = """#include <time.h>
