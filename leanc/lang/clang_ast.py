@@ -41,6 +41,7 @@ VAR_DECL = "VarDecl"
 DECLARATION_KINDS = frozenset({FUNCTION_DECL, VAR_DECL})
 REFERENCE_KIND = "DeclRefExpr"
 ASM_LABEL_KIND = "AsmLabelAttr"
+FUNCTION_BODY_KIND = "CompoundStmt"
 STATIC_STORAGE = "static"
 CALL_OPEN = b"("
 HORIZONTAL_SPACE = b" \t"
@@ -83,6 +84,7 @@ class UnitAstFacts:
     references: Mapping[str, tuple[Reference, ...]]
     editable_declared: frozenset[str] = frozenset()
     protected_declared_in: Mapping[str, str] = field(default_factory=dict)
+    editable_defined: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,7 @@ class _Collected:
     implicit_declared: set[str] = field(default_factory=set)
     references: dict[str, list[Reference]] = field(default_factory=dict)
     editable_declared: set[str] = field(default_factory=set)
+    editable_defined: set[str] = field(default_factory=set)
     protected_declared_in: dict[str, str] = field(default_factory=dict)
 
 
@@ -253,6 +256,8 @@ class _FactsWalker:
         if self.both_in(located, frozenset({FileRole.PROTECTED})) or self.both_in(located, SYSTEM_ROLES):
             return
         self.collected.editable_declared.add(name)
+        if node.get(KIND_KEY) == FUNCTION_DECL and _has_inner(node, FUNCTION_BODY_KIND):
+            self.collected.editable_defined.add(name)
 
     def top_level_declaration(self, node: dict, located: _Located) -> None:
         name = _text(node, NAME_KEY)
@@ -270,7 +275,7 @@ class _FactsWalker:
         if spelled is not FileRole.PROTECTED or expanded is not FileRole.PROTECTED:
             return
         self.check_token(located.spelling, name)
-        if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_asm_label(node):
+        if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and not _has_inner(node, ASM_LABEL_KIND):
             self.collected.protected_declared.add(name)
             self.collected.protected_declared_in.setdefault(name, located.spelling.file)
 
@@ -324,9 +329,9 @@ class _Deferred:
     top_level: bool
 
 
-def _has_asm_label(node: dict) -> bool:
+def _has_inner(node: dict, kind: str) -> bool:
     inner = node.get(INNER_KEY, [])
-    return isinstance(inner, list) and any(isinstance(item, dict) and item.get(KIND_KEY) == ASM_LABEL_KIND for item in inner)
+    return isinstance(inner, list) and any(isinstance(item, dict) and item.get(KIND_KEY) == kind for item in inner)
 
 
 def _top_level(root: Any) -> list:
@@ -360,6 +365,7 @@ def unit_ast_facts(
         references={name: tuple(found) for name, found in collected.references.items()},
         editable_declared=frozenset(collected.editable_declared),
         protected_declared_in=dict(collected.protected_declared_in),
+        editable_defined=frozenset(collected.editable_defined),
     )
 
 

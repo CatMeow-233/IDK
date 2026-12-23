@@ -171,3 +171,15 @@ def test_editable_declarations_are_recorded_at_any_depth():
     facts = _facts(_variable("mkfifo", _loc(0, 6, "src/a.c")), block_scope, _function("api", _loc(4, 3, HEADER)))
     assert {"mkfifo", "hidden", "f"} <= facts.editable_declared
     assert "api" not in facts.editable_declared
+
+
+def test_functions_with_a_body_outside_headers_are_the_editable_definitions():
+    body = {"id": "0x4", "kind": "CompoundStmt"}
+    facts = _facts(
+        _function("api", _loc(4, 3, HEADER), inner=[body]),
+        _function("strcmp", _loc(0, 6, "/usr/include/strings.h"), inner=[body]),
+        _function("prototype", _loc(1, 9, "src/a.c"), inner=[{"id": "0x5", "kind": "ParmVarDecl"}]),
+        _function("defined", _loc(30, 7), storageClass="static", inner=[{"id": "0x6", "kind": "ParmVarDecl"}, body]),
+        _function("pasted", {"spellingLoc": _loc(0, 6, "src/a.c"), "expansionLoc": _loc(60, 5)}, inner=[body]),
+    )
+    assert facts.editable_defined == {"defined", "pasted"}

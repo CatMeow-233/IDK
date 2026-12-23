@@ -117,6 +117,30 @@ def test_header_macro_does_not_admit_a_library_override(needs_clang, tmp_path):
     assert any("'strncasecmp'" in m and "CBMC 5.95.1" in m for m in messages(result, "SYMBOL_OVERRIDE"))
 
 
+STATIC_DEFINITIONS = {
+    "plain": "static unsigned __popcnt(unsigned x) { return x > 200u; }\n",
+    "parenthesised": "static unsigned (__popcnt)(unsigned x) { return x > 200u; }\n",
+    "name_and_parameters_in_parentheses": "static unsigned (__popcnt(unsigned x)) { return x > 200u; }\n",
+    "old_style_parameters": "static unsigned __popcnt(x) unsigned x; { return x > 200u; }\n",
+    "pasted": "#define PASTE(a, b) a##b\nstatic unsigned PASTE(__pop, cnt)(unsigned x) { return x > 200u; }\n",
+    "library_name": "static int (memcmp)(const void *a, const void *b, size_t n) { return a == b && n > 200u; }\n",
+}
+
+
+@pytest.mark.parametrize("definition", STATIC_DEFINITIONS.values(), ids=STATIC_DEFINITIONS)
+def test_a_static_function_with_a_forbidden_name_is_refused_however_it_is_spelled(needs_clang, tmp_path, definition):
+    result = _run(tmp_path, sources={SOURCE: MACRO_SOURCE + definition})
+    assert result.outcome is Outcome.FAIL and rules(result) == {"SYMBOL_OVERRIDE"}, result.summary
+    [message] = messages(result, "SYMBOL_OVERRIDE")
+    assert message.startswith(("defines function __popcnt(): ", "defines function memcmp(): "))
+
+
+def test_control_static_functions_with_project_names_pass_in_every_spelling(needs_clang, tmp_path):
+    helpers = "static unsigned (popcnt)(unsigned x) { return x; }\nstatic unsigned halve(x) unsigned x; { return popcnt(x) / 2u; }\n"
+    result = _run(tmp_path, sources={SOURCE: MACRO_SOURCE + helpers})
+    assert result.outcome is Outcome.PASS, result.summary
+
+
 def test_static_inline_header_helper_does_not_admit_a_library_override(needs_clang, tmp_path):
     result = _run(tmp_path, header=INLINE_HEADER, sources={SOURCE: INLINE_SOURCE + STRNCASECMP_OVERRIDE})
     assert "SYMBOL_OVERRIDE" in rules(result)

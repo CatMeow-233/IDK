@@ -98,6 +98,7 @@ class SymbolInterface:
     header_declared: frozenset[str] = frozenset()
     declared_in: Mapping[str, str] = field(default_factory=dict)
     native_definitions: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    editable_defined: frozenset[str] = frozenset()
 
 
 def library_reasons(
@@ -205,6 +206,7 @@ def unit_interface(
         interface.header_declared,
         interface.declared_in,
         dict(native_definitions or {}),
+        facts.editable_defined,
     )
 
 
@@ -324,6 +326,17 @@ def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolI
     return None
 
 
+def _forbidden_static_functions(
+    rel: str, external: set[str], interface: SymbolInterface | None, src: CSource | None
+) -> list[PolicyViolation]:
+    static = interface.editable_defined - external if interface is not None else frozenset()
+    return [
+        violation("SYMBOL_OVERRIDE", f"defines function {name}(): {why}", rel, first_mention_line(src, name))
+        for name in sorted(static)
+        if (why := forbidden_definition(name))
+    ]
+
+
 def check_object_symbols(
     spec: Spec,
     rel: str,
@@ -347,4 +360,5 @@ def check_object_symbols(
             out.append(_ctype_violation(name, rel, src))
         else:
             out.append(violation(problem.rule, problem.message, rel, first_mention_line(src, name)))
-    return out
+    external = {name for name, nm_type in symbols if has_external_linkage(nm_type)}
+    return out + _forbidden_static_functions(rel, external, interface, src)
