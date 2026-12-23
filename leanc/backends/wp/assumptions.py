@@ -3,6 +3,7 @@ from __future__ import annotations
 from leanc.backends.wp.argv import RTE_CLASSES, SMOKE_TEST_TIMEOUT_S
 from leanc.backends.wp.compile_flags import FRAMA_C_STANDARD, WpCompileFlags
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
+from leanc.backends.wp.verdict import excerpt
 from leanc.foundation.status import Outcome
 from leanc.specs.compile_options import requested_standard
 from leanc.specs.model import Spec
@@ -126,7 +127,7 @@ def precondition_statement(target: str, witness: dict) -> str:
             f"({witness['problem']}); this does not show that the contract is contradictory and does not block the pass: "
             "check that a legal call exists"
         )
-    cases = ", ".join(case["case"] for case in witness["cases"] if case["problem"] is None)
+    cases = excerpt([case["case"] for case in witness["cases"] if case["problem"] is None])
     return (
         f"precondition witnessed (evidence, not proof): the approved test cases {cases} call {target}(), every requires "
         f"clause that applies to their calls is true, and together they evaluate all {requires} (Frama-C's E-ACSL, in a "

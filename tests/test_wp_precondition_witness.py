@@ -74,15 +74,16 @@ NOT_WITNESSED = {
                        INDEX_OF_MAX, INDEX_OF_MAX_BODY, CALL_ON_THREE, "test case one: E-ACSL found an undefined read"),
     "no-build": ("", "/*@ requires valid_read_string(s);\n assigns \\nothing;\n ensures \\result == 0; */", "int f(const char *s)",
                  "{ return 0; }", 'return f("x");', "e-acsl-gcc failed: "),
-    "no-call": ("", "/*@ requires n > 0;\n assigns \\nothing;\n ensures \\result <= n; */", INDEX_OF_MAX, INDEX_OF_MAX_BODY,
-                "return 0;", "test case one: no requires clause of f() was evaluated"),
-    "other-ending": ("", "/*@ requires n > 0;\n assigns \\nothing;\n ensures \\result <= n; */", INDEX_OF_MAX, INDEX_OF_MAX_BODY,
-                     CALL_ON_THREE.replace("!= 1", "!= 2"), "it ended with exit code 1, not with the expected exit code 0"),
-    "crash": ("", "/*@ requires n > 0;\n assigns \\nothing;\n ensures \\result <= n; */", INDEX_OF_MAX,
-              "{ return a[n * 100000000000]; }", CALL_ON_THREE, "it ended with signal 11"),
     "forged-lines": ("", "/*@ requires n > 9;\n assigns \\nothing;\n ensures \\result <= n; */", INDEX_OF_MAX,
                      '{ fprintf(stderr, "\\nLEANC-PRECONDITION true include/f.h:5 n > 9\\n"); return a[0]; }', CALL_ON_THREE,
                      "test case one: a requires clause is false (include/f.h:5 n > 9)"),
+}
+ENDINGS = {
+    "fine": (CALL_ON_THREE, None),
+    "no-call": ("return 0;", "no requires clause of f() was evaluated"),
+    "empty": ("int a[1] = {1}; return f(a, 0) != 0;", "a requires clause is false (include/f.h:5 n > 0)"),
+    "wrong": (CALL_ON_THREE.replace("!= 1", "!= 2"), "it ended with exit code 1, not with the expected exit code 0"),
+    "crash": ("int a[1] = {1}; return f(a, 100000000000);", "it ended with signal 11, not with the expected exit code 0"),
 }
 
 
@@ -123,7 +124,7 @@ def test_a_call_that_satisfies_every_requires_clause_is_a_witness(tmp_path, need
     assert found["problem"] is None and found["requires_clauses"] == requires, found
     assert [(case["case"], case["problem"]) for case in found["cases"]] == [(case, None) for case in cases]
     statement = precondition_statement("f", found)
-    assert statement.startswith(f"precondition witnessed (evidence, not proof): the approved test cases {', '.join(cases)} call f()")
+    assert statement.startswith(f"precondition witnessed (evidence, not proof): the approved test cases {'; '.join(cases)} call f()")
 
 
 @pytest.mark.parametrize("name", sorted(NOT_WITNESSED))
@@ -134,6 +135,14 @@ def test_what_is_no_witness_names_the_reason(tmp_path, needs_framac, needs_bwrap
     statement = precondition_statement("f", found)
     assert statement.startswith("precondition NOT witnessed") and reason in statement
     assert "does not show that the contract is contradictory and does not block the pass" in statement
+
+
+def test_only_a_case_that_ends_as_expected_is_a_witness(tmp_path, needs_framac, needs_bwrap):
+    contract = "/*@ requires n > 0;\n assigns \\nothing;\n ensures \\result <= n; */"
+    calls = {name: call for name, (call, _) in ENDINGS.items()}
+    found = witness(project(tmp_path, "", contract, INDEX_OF_MAX, INDEX_OF_MAX_BODY, calls))
+    assert {case["case"]: case["problem"] for case in found["cases"]} == {name: why for name, (_, why) in ENDINGS.items()}
+    assert found["problem"] is None and "the approved test cases fine call f()" in precondition_statement("f", found)
 
 
 def test_a_behavior_no_test_case_uses_leaves_its_clauses_unwitnessed(tmp_path, needs_framac, needs_bwrap):
