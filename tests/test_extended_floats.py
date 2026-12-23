@@ -12,8 +12,8 @@ from front_end_words_support import (
     clang_builtin_types,
     run_in,
     window_context,
-    window_spec,
 )
+from record_layout_support import layout_spec
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome, Status
@@ -252,7 +252,7 @@ def test_a_long_line_is_read_within_the_budget(shape):
 @pytest.mark.parametrize("gates", [("compile", "cbmc"), ("compile", "static_analysis")], ids=["cbmc", "no_cbmc"])
 def test_editable_long_double_is_a_tool_divergence_only_beside_a_gcc_preprocessed_gate(gates):
     text = "int before;\nstatic long double sum;\nstatic double _Complex z;\n"
-    found = [item.line for item in c_source_violations(window_spec(gates), EDITABLE, text) if item.rule == FRONT_END_WORD_RULE]
+    found = [item.line for item in c_source_violations(layout_spec(gates=gates), EDITABLE, text) if item.rule == FRONT_END_WORD_RULE]
     assert found == ([2, 3] if "cbmc" in gates else [])
 
 

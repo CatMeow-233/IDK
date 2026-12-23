@@ -7,6 +7,8 @@ from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.compile_flags import C89_MODE, CBMC_DEFAULT_MODE
 from leanc.backends.cbmc.symbol_table import CPROVER_PREFIX
 from leanc.lang.c_lexer import CSource
+from leanc.rules.extended_floats import COMPLEX_TYPE_WORDS
+from leanc.rules.front_end_words import DIVERGENT_TYPE_WORDS
 from leanc.rules.preprocessor import origin_lines
 from leanc.specs.model import Spec
 
@@ -71,21 +73,8 @@ CBMC_DROPPED_WORDS = frozenset(
         "_stdcall",
     }
 )
-CBMC_FORMAT_WORDS = frozenset(
-    {
-        "_Complex",
-        "_Decimal128",
-        "_Decimal32",
-        "_Decimal64",
-        "_Float128x",
-        "_Float32x",
-        "_Float64x",
-        "__bf16",
-        "__complex",
-        "__complex__",
-        "__float80",
-    }
-)
+FLOAT16 = "_Float16"
+CBMC_FORMAT_WORDS = (DIVERGENT_TYPE_WORDS | COMPLEX_TYPE_WORDS) - {FLOAT16}
 GNU89_NAME_WORDS = frozenset({"restrict"})
 STRICT_STANDARD_NAME_WORDS = frozenset({"asm", "typeof"})
 GNU_STANDARD_PREFIX = "gnu"
