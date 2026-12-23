@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from leanc.backends.cbmc.argv import compile_translation
-from leanc.backends.cbmc.assumptions import UNAPPLIED_FLAGS_CONSEQUENCE, harness_assumptions_statement
+from leanc.backends.cbmc.assumptions import (
+    UNAPPLIED_FLAGS_CONSEQUENCE,
+    harness_assumptions_statement,
+    own_models_statements,
+)
 from leanc.backends.cbmc.compile_flags import platform_architecture
 from leanc.backends.inductive.build import InductiveBuild
 from leanc.backends.inductive.evidence import EvidencedLoop
@@ -116,7 +120,7 @@ def scope_statements(ctx: BackendContext, build: InductiveBuild, inputs: ScopeIn
         LIBRARY_GAP,
         NOT_PROVED,
     ]
-    return statements + _translation_statements(ctx, inputs.platform)
+    return statements + own_models_statements(build.library) + _translation_statements(ctx, inputs.platform)
 
 
 def no_claim_statements(outcome: Outcome) -> list[str]:

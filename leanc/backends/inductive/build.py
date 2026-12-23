@@ -8,7 +8,8 @@ from typing import Any
 
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
-from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, cprover_declarations
+from leanc.backends.cbmc.library_models import ARGUMENT_RULES, called_library_functions, library_models
+from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
 from leanc.backends.inductive.annotation import (
     EditableUnit,
@@ -42,6 +43,7 @@ from leanc.backends.inductive.harness_enum_operands import converted_harness_tex
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
 from leanc.backends.inductive.harness_text import harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
+from leanc.backends.inductive.library_calls import refused_call_problem
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
@@ -54,6 +56,7 @@ from leanc.backends.inductive.preprocess import (
 from leanc.backends.inductive.problems import BuildProblem, contract_rejected, inconclusive, tool_error
 from leanc.backends.inductive.program import (
     TRUSTED_HARNESS_STEM,
+    TRUSTED_LIBRARY_STEM,
     TRUSTED_MODELS_STEM,
     BuildMode,
     LinkedProgram,
@@ -61,6 +64,7 @@ from leanc.backends.inductive.program import (
     compile_editable,
     compile_trusted,
     editable_stem,
+    editable_tables,
     link_program,
     redefinition_problem,
     undeclared_problem,
@@ -72,6 +76,7 @@ from leanc.foundation.models import ToolInvocation
 from leanc.foundation.reasons import Reason
 from leanc.lang.c_lexer import CSource
 from leanc.rules.harness_assumptions import assumption_texts
+from leanc.rules.library_models import refused_models
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.preprocessor import defined_macro_names
@@ -110,6 +115,7 @@ class InductiveBuild:
     bodiless: tuple[str, ...] = ()
     cprover: str = ""
     harness_text: str = ""
+    library: tuple[str, ...] = ()
 
     @property
     def built(self) -> bool:
@@ -120,6 +126,7 @@ class InductiveBuild:
             "cprover": self.cprover,
             "argv": dict(self.argv),
             "harness_text": self.harness_text,
+            "library_models": {"own": list(self.library)},
             "contracts": [item.contract.location for item in self.contracts],
             "claimed_calls": [{"function": call.function, "location": call.where} for call in self.claimed_calls],
             "probes": {
@@ -323,6 +330,22 @@ class _Builder:
         self.harness_units[mode] = harness
         return [models, harness]
 
+    def library(
+        self, mode: BuildMode, tables: list[SymbolTable], units: list[Path], compiles: list[StepRun]
+    ) -> list[TrustedUnit] | BuildProblem:
+        called, defined = called_library_functions(tables)
+        if mode is BuildMode.VERIFY and called & (ARGUMENT_RULES | refused_models(called)):
+            problem = refused_call_problem(self.steps, units)
+            if problem is not None:
+                return problem
+        models = library_models(called, defined, malloc_may_fail=False)
+        if models is None:
+            return []
+        self.result.library = models.functions
+        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, models.text)
+        unit = compile_trusted(self.steps, mode, path, compiles, models.functions)
+        return unit if isinstance(unit, BuildProblem) else [unit]
+
     def link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:
         compiles: list[StepRun] = []
         trusted = self.trusted(mode, harness_text, compiles)
@@ -335,10 +358,16 @@ class _Builder:
             if mode is BuildMode.VACUITY and problem.reason is Reason.CONTRACT_REJECTED:
                 return tool_error(f"the vacuity build failed after the verify build succeeded: {problem.summary}")
             return problem
-        redefined = redefinition_problem(self.steps, mode, trusted, editable, compiles)
+        tables = editable_tables(self.steps, mode, editable, compiles)
+        if isinstance(tables, BuildProblem):
+            return tables
+        redefined = redefinition_problem(tables, mode, trusted)
         if redefined is not None:
             return redefined
-        return link_program(self.steps, mode, trusted, editable, self.ctx.spec.sources.editable, compiles)
+        library = self.library(mode, [*(unit.table for unit in trusted), *tables], [trusted[-1].path, *editable], compiles)
+        if isinstance(library, BuildProblem):
+            return library
+        return link_program(self.steps, mode, [*trusted, *library], editable, self.ctx.spec.sources.editable, compiles)
 
     def checked_link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:
         program = self.link(mode, harness_text, editable_texts)

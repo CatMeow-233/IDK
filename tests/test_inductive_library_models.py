@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from inductive_build_support import BOUNDED_HARNESS, CONTRACTS, INDUCTIVE_HARNESS
+from inductive_replay_support import cbmc_checked
+from inductive_soundness_support import NO_LOOPS
+
+from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
+from leanc.backends.cbmc.library_models import PADDING_COMPARED
+from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.library_calls import LIBRARY_CALLS_LABEL
+from leanc.backends.inductive.program import TRUSTED_LIBRARY_STEM
+from leanc.foundation.models import StageResult
+from leanc.foundation.reasons import Reason
+from leanc.foundation.status import Outcome
+from leanc.pipeline.reason_codes import stage_reason_codes
+from leanc.specs.model import Spec
+from leanc.toolchain.context import VerifyOptions, make_context
+
+pytestmark = pytest.mark.usefixtures("needs_cbmc")
+
+SOURCE_FILE = "src/w.c"
+HEADER_FILE = "include/w.h"
+SIGNATURE = "int w_put(int c)"
+HEADER = f"#ifndef W_H\n#define W_H\n{SIGNATURE};\n#endif\n"
+SOURCE = (
+    '#include "w.h"\n#include <stdio.h>\nstatic const int w_failed[1] = {{0}};\n'
+    "int w_put(int c)\n{{\n    int written = putchar({written});\n    if (written == EOF) {{\n        return -1;\n    }}\n"
+    "    return w_failed[written != {written}];\n}}\n"
+)
+HARNESS = (
+    '#include <assert.h>\n#include <string.h>\n#include "leanc.h"\n#include "w.h"\n'
+    "struct w_padded {{ char kind; int value; }};\n"
+    "int main(void)\n{{\n    int c = nondet_int();\n    int r = w_put(c);\n"
+    '    LEANC_REACH("called");\n    assert(r == 0 || r == -1);\n{more}    return 0;\n}}\n'
+)
+COMPARES_PADDING = (
+    "    struct w_padded left = {{1, 2}}, right = {{1, 2}};\n    assert(memcmp(&left, &right, 1) == 0);\n".replace("{{", "{").replace("}}", "}")
+)
+COMPARISON_LINE = 13
+
+
+def _gate(tmp_path: Path, written: str, more: str = "") -> StageResult:
+    root = tmp_path / "proj"
+    texts = {
+        SOURCE_FILE: SOURCE.format(written=written),
+        HEADER_FILE: HEADER,
+        INDUCTIVE_HARNESS: HARNESS.format(more=more),
+        BOUNDED_HARNESS: "int main(void) { return 0; }\n",
+        CONTRACTS: NO_LOOPS,
+    }
+    for name, text in texts.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    data = {
+        "spec_id": "inductive-library",
+        "version": 1,
+        "title": "inductive library models",
+        "requirement": "test",
+        "target": {"function": "w_put", "signature": SIGNATURE, "returns": {"type": "int"}},
+        "sources": {"editable": [SOURCE_FILE], "headers": [HEADER_FILE], "include_dirs": ["include"]},
+        "verification": {"harness": BOUNDED_HARNESS, "unwind": 4, "timeout_s": 120},
+        "inductive": {"harness": INDUCTIVE_HARNESS, "contracts": CONTRACTS, "functions": ["w_put"]},
+        "gates": ["compile", "cbmc"],
+    }
+    options = VerifyOptions(sandbox_preference="none")
+    return run_inductive(cbmc_checked(make_context(Spec.model_validate(data), root, tmp_path / "run", options)))
+
+
+def test_the_own_models_are_linked_as_a_trusted_unit(tmp_path):
+    result = _gate(tmp_path, "(unsigned char)c")
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["library_models"] == {"own": ["putchar"]}
+    assert f"{OWN_MODELS_TEXT}: putchar" in result.details["assumptions"]
+    for mode in ("verify", "vacuity"):
+        assert any(argument.endswith(f"/{TRUSTED_LIBRARY_STEM}.i") for argument in result.details["argv"][f"{mode} link"])
+    assert LIBRARY_CALLS_LABEL not in result.details["argv"]
+
+
+def test_a_result_the_c_library_does_not_give_is_not_proved(tmp_path):
+    result = _gate(tmp_path, "c")
+    assert result.outcome is Outcome.INCONCLUSIVE, result.summary
+    assert Reason.PROPERTY_UNPROVED in {code.code for code in stage_reason_codes(result)}
+    assert any("w_failed" in failure.description for failure in result.failures)
+
+
+def test_a_refused_call_of_the_inductive_harness_ends_the_gate_with_its_place(tmp_path):
+    result = _gate(tmp_path, "(unsigned char)c", COMPARES_PADDING)
+    assert result.outcome is Outcome.INCONCLUSIVE and PADDING_COMPARED in result.summary
+    (code,) = [code for code in stage_reason_codes(result) if code.code is Reason.UNMODELLED_CALLEE]
+    assert (code.location.file, code.location.line) == (INDUCTIVE_HARNESS, COMPARISON_LINE)
