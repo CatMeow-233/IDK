@@ -28,7 +28,7 @@ from scripts.corpus_history import (
     pins_text_at,
     rev_problem,
 )
-from scripts.corpus_pin_rules import pin_changes
+from scripts.corpus_pin_rules import lost_reasons, pin_changes
 from scripts.corpus_pins import (
     Observation,
     Pin,
@@ -155,7 +155,8 @@ def check_pin_changes(repo: Path, rev: str, as_json: bool) -> int:
         else:
             print(line)
         return EXIT_DIFFERENCES
-    changes = pin_changes(parse_pins(old_text, digest_required=False), new)
+    old = parse_pins(old_text, complete=False)
+    changes = pin_changes(old, new) + lost_reasons(old, new)
     decisions = [c for c in changes if not c.allowed]
     allowed = len(changes) - len(decisions)
     summary = (
@@ -181,6 +182,7 @@ def _observation_json(observation: Observation) -> dict:
         "exit_code": observation.exit_code,
         "status": observation.status,
         "gates": [[g.stage, g.outcome] for g in observation.gates],
+        "reasons": list(observation.reasons),
         "error": observation.error,
         "seconds": round(observation.seconds, 2),
     }

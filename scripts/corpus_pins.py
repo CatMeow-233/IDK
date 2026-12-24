@@ -6,13 +6,16 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from leanc.foundation.status import EXIT_CODES, Status
+from leanc.foundation.status import EXIT_CODES, Outcome, Status, is_success
 
 GATE_FIELDS = 2
+GATE_SEPARATOR = ":"
+NOT_REFUSING = frozenset({Outcome.PASS.value, Outcome.SKIPPED.value})
 ATTACK_SETS = frozenset({"atk", "atk2", "gaps"})
 DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}")
 REQUIRED_FIELDS = frozenset({"class", "exit_code", "status", "gates"})
 DIGEST_FIELD = "digest"
+REASONS_FIELD = "reasons"
 
 
 class PinClass(str, Enum):
@@ -29,6 +32,10 @@ class Gate:
     stage: str
     outcome: str
 
+    @property
+    def refuses(self) -> bool:
+        return self.outcome not in NOT_REFUSING
+
 
 @dataclass(frozen=True)
 class Pin:
@@ -37,6 +44,7 @@ class Pin:
     status: str
     gates: tuple[Gate, ...]
     digest: str | None
+    reasons: tuple[str, ...] | None = ()
 
 
 @dataclass(frozen=True)
@@ -45,6 +53,7 @@ class Observation:
     exit_code: int | None = None
     status: str | None = None
     gates: tuple[Gate, ...] = ()
+    reasons: tuple[str, ...] = ()
     error: str | None = None
     seconds: float = 0.0
 
@@ -57,12 +66,11 @@ def _gate(raw: object, key: str) -> Gate:
     return Gate(raw[0], raw[1])
 
 
-def _fields_problem(raw: object, digest_required: bool) -> str | None:
+def _fields_problem(raw: object, complete: bool) -> str | None:
     if not isinstance(raw, dict):
         return "entry is not an object"
-    allowed = REQUIRED_FIELDS | {DIGEST_FIELD}
-    required = allowed if digest_required else REQUIRED_FIELDS
-    if not required <= set(raw) <= allowed:
+    required = REQUIRED_FIELDS | {DIGEST_FIELD} if complete else REQUIRED_FIELDS
+    if not required <= set(raw) <= REQUIRED_FIELDS | {DIGEST_FIELD, REASONS_FIELD}:
         return f"entry fields must be {', '.join(sorted(required))}"
     return None
 
@@ -90,24 +98,45 @@ def _is_hex_digest(digest: object) -> bool:
     return isinstance(digest, str) and DIGEST_PATTERN.fullmatch(digest) is not None
 
 
-def _digest(raw: dict, key: str, digest_required: bool) -> str | None:
+def _digest(raw: dict, key: str, complete: bool) -> str | None:
     digest = raw.get(DIGEST_FIELD)
-    if (digest_required or digest is not None) and not _is_hex_digest(digest):
+    if (complete or digest is not None) and not _is_hex_digest(digest):
         raise PinsFormatError(f"{key}: digest {digest!r} is not a sha256 hex digest")
     return digest
 
 
-def _pin(key: str, raw: object, digest_required: bool) -> Pin:
+def _reasons_problem(reasons: object, status: Status, gates: tuple[Gate, ...]) -> str | None:
+    if is_success(status):
+        return "a success has no reasons"
+    if not (isinstance(reasons, list) and reasons and all(isinstance(r, str) and r.isprintable() for r in reasons)):
+        return "reasons is not a non-empty list of printable strings"
+    if reasons != sorted(set(reasons)):
+        return "reasons are not sorted and unique"
+    unexplained = [g.stage for g in gates if g.refuses and not any(r.startswith(g.stage + GATE_SEPARATOR) for r in reasons)]
+    return f"no reason names gate {', '.join(unexplained)}" if unexplained else None
+
+
+def _reasons(raw: dict, key: str, status: Status, gates: tuple[Gate, ...], complete: bool) -> tuple[str, ...] | None:
+    if REASONS_FIELD not in raw and (is_success(status) or not complete):
+        return () if is_success(status) else None
+    problem = _reasons_problem(raw.get(REASONS_FIELD), status, gates)
+    if problem:
+        raise PinsFormatError(f"{key}: {problem}")
+    return tuple(raw[REASONS_FIELD])
+
+
+def _pin(key: str, raw: object, complete: bool) -> Pin:
     if not key.isprintable():
         raise PinsFormatError(f"pins key {ascii(key)} is not printable")
-    problem = _fields_problem(raw, digest_required)
+    problem = _fields_problem(raw, complete)
     if problem:
         raise PinsFormatError(f"{key}: {problem}")
     if not isinstance(raw["gates"], list):
         raise PinsFormatError(f"{key}: gates is not a list")
     status = _status(raw, key)
     gates = tuple(_gate(g, key) for g in raw["gates"])
-    return Pin(_pin_class(raw, key), raw["exit_code"], status.value, gates, _digest(raw, key, digest_required))
+    reasons = _reasons(raw, key, status, gates, complete)
+    return Pin(_pin_class(raw, key), raw["exit_code"], status.value, gates, _digest(raw, key, complete), reasons)
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -119,14 +148,14 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
     return seen
 
 
-def parse_pins(text: str, digest_required: bool = True) -> dict[str, Pin]:
+def parse_pins(text: str, complete: bool = True) -> dict[str, Pin]:
     try:
         raw = json.loads(text, object_pairs_hook=_unique_object)
     except json.JSONDecodeError as exc:
         raise PinsFormatError(f"pins file is not JSON: {exc}") from exc
     if not isinstance(raw, dict):
         raise PinsFormatError("pins file is not a JSON object")
-    return {key: _pin(key, value, digest_required) for key, value in raw.items()}
+    return {key: _pin(key, value, complete) for key, value in raw.items()}
 
 
 def load_pins(path: Path) -> dict[str, Pin]:
@@ -138,13 +167,14 @@ def load_pins(path: Path) -> dict[str, Pin]:
 
 
 def _pin_json(pin: Pin) -> dict:
-    return {
+    entry = {
         "class": pin.pin_class.value,
         "digest": pin.digest,
         "exit_code": pin.exit_code,
         "status": pin.status,
         "gates": [[g.stage, g.outcome] for g in pin.gates],
     }
+    return entry | {REASONS_FIELD: list(pin.reasons)} if pin.reasons else entry
 
 
 def dump_pins(pins: dict[str, Pin]) -> str:
@@ -154,7 +184,7 @@ def dump_pins(pins: dict[str, Pin]) -> str:
 
 def pin_problem(key: str, pin: Pin) -> str | None:
     try:
-        _pin(key, _pin_json(pin), digest_required=True)
+        _pin(key, _pin_json(pin), complete=True)
     except PinsFormatError as exc:
         return str(exc)
     return None
@@ -162,7 +192,7 @@ def pin_problem(key: str, pin: Pin) -> str | None:
 
 def observed_pin(observation: Observation, previous: Pin | None, digest: str) -> Pin:
     pin_class = previous.pin_class if previous else PinClass.PINNED
-    return Pin(pin_class, observation.exit_code, observation.status, observation.gates, digest)
+    return Pin(pin_class, observation.exit_code, observation.status, observation.gates, digest, observation.reasons)
 
 
 def render_gates(gates: tuple[Gate, ...]) -> str:
@@ -177,6 +207,11 @@ def gate_differences(pinned: tuple[Gate, ...], observed: tuple[Gate, ...], left:
         for p, o in zip(pinned, observed)
         if p.outcome != o.outcome
     ]
+
+
+def reason_differences(pinned: tuple[str, ...], observed: tuple[str, ...], left: str, right: str) -> list[str]:
+    gone, new = sorted(set(pinned) - set(observed)), sorted(set(observed) - set(pinned))
+    return [f"reason {reason} only {left}" for reason in gone] + [f"reason {reason} only {right}" for reason in new]
 
 
 def digest_difference(pin: Pin | None, digest: str) -> str | None:
@@ -195,4 +230,5 @@ def differences(pin: Pin | None, observation: Observation) -> list[str]:
         found.append(f"exit_code pinned={pin.exit_code} observed={observation.exit_code}")
     if pin.status != observation.status:
         found.append(f"status pinned={pin.status} observed={observation.status}")
-    return found + gate_differences(pin.gates, observation.gates, "pinned", "observed")
+    found += gate_differences(pin.gates, observation.gates, "pinned", "observed")
+    return found + reason_differences(pin.reasons, observation.reasons, "pinned", "observed")

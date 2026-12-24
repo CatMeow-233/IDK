@@ -4,8 +4,13 @@ import hashlib
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
+from leanc.foundation.errors import LeanCError
+from leanc.foundation.models import VerificationResult
+from leanc.foundation.status import SUCCESS_EXIT_CODE
+from leanc.reports.json_report import is_finding, read_run_record
 from scripts.corpus_calls import (
     CHILD_INTERPRETER_FLAGS,
     LEANC_TIMEOUT_S,
@@ -20,7 +25,7 @@ from scripts.corpus_calls import (
     leanc_env,
     stderr_tail,
 )
-from scripts.corpus_pins import Gate, Observation
+from scripts.corpus_pins import GATE_SEPARATOR, Gate, Observation
 
 SPEC_NAME = "spec.yaml"
 WORK_NAME_CHARS = 16
@@ -71,6 +76,28 @@ def observation_from(key: str, run: LeancRun) -> Observation:
     return Observation(key, returncode, status, gates, seconds=run.seconds)
 
 
+def refusal_reasons(result: VerificationResult) -> tuple[str, ...]:
+    refusing = [stage for stage in result.stages if Gate(stage.stage, stage.outcome.value).refuses]
+    named = {(code.stage, code.code.value) for code in result.reason_codes}
+    found = set() if refusing else named
+    for stage in refusing:
+        rules = {(stage.stage, item.rule_id) for item in stage.diagnostics if is_finding(item) and item.rule_id}
+        found |= rules or {code for code in named if code[0] == stage.stage} or {(stage.stage, stage.outcome.value)}
+    return tuple(sorted(f"{stage}{GATE_SEPARATOR}{name}" for stage, name in found))
+
+
+def with_reasons(observation: Observation, payload: dict) -> Observation:
+    if observation.error is not None or observation.exit_code == SUCCESS_EXIT_CODE:
+        return observation
+    try:
+        verification = read_run_record(str(payload.get("run_dir"))).verification
+    except LeanCError as exc:
+        return replace(observation, error=str(exc))
+    if verification is None:
+        return replace(observation, error="the run record holds no verification")
+    return replace(observation, reasons=refusal_reasons(verification))
+
+
 def work_name(key: str) -> str:
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:WORK_NAME_CHARS]
 
@@ -81,7 +108,8 @@ def _approve_and_verify(key: str, copy: Path, home: Path) -> Observation:
         approve(copy / SPEC_NAME, env, copy)
     except ApproveFailed as exc:
         return Observation(key, error=f"approve failed: {exc}")
-    return observation_from(key, leanc(["verify", str(copy / SPEC_NAME)], env, copy))
+    run = leanc(["verify", str(copy / SPEC_NAME)], env, copy)
+    return with_reasons(observation_from(key, run), run.payload)
 
 
 def run_project(key: str, project: Path, work: Path) -> Observation:
