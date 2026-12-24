@@ -40,6 +40,7 @@ from leanc.backends.lean.theorems import (
     settle_theorem,
     unproved_theorem_failure,
 )
+from leanc.backends.lean.vacuity import EVIDENCE_KEY, VacuityEvidence, hypotheses_evidence
 from leanc.backends.lean.vectors import VectorCheck
 from leanc.backends.termination import untrusted_program_terminating_signal
 from leanc.foundation.models import (
@@ -119,6 +120,7 @@ class _LeanRun:
         self.raw_root = Path(os.path.realpath(ctx.raw_dir)) / "lean"
         self.theorems: list[TheoremResult] = []
         self.file_state: dict[str, str] = {}
+        self.evidence = VacuityEvidence({}, None, None)
         self.vectors: dict = {}
         self.modules: LoadedModules
         self.tc: LeanToolchain
@@ -408,6 +410,7 @@ class _LeanRun:
         return check_dir
 
     def _check_theorems(self, compiled: list[CompiledProof], spec_out: Path) -> None:
+        self._run_hypotheses_probe(spec_out)
         nonce = secrets.token_hex(NONCE_BYTES)
         outputs = [spec_out, *(proof.out_dir for proof in compiled)]
         self.modules = LoadedModules([self.layout.spec_module, *(proof.module for proof in compiled)], outputs)
@@ -430,6 +433,7 @@ class _LeanRun:
             if report is not None:
                 settle_theorem(theorem, report, failed_files)
         self.details["theorems"] = [t.as_dict() for t in self.theorems]
+        self._attach_hypotheses_evidence()
         self._refuse_unusable_statements()
         self.failures += [
             unproved_theorem_failure(t, self.lean, checker_ref) for t in self.theorems if not t.proved
@@ -468,6 +472,22 @@ class _LeanRun:
         why = excerpt(message, MAX_IMPORT_ERROR_CHARS)
         for theorem in self.theorems:
             theorem.reason = f"the proof modules cannot be imported together: {why}"
+
+    def _run_hypotheses_probe(self, spec_out: Path) -> None:
+        statements = list(dict.fromkeys(t.statement for t in self.lean.theorems))
+        self.evidence = hypotheses_evidence(
+            self.runner, self.out_root / "vacuity", spec_out, self.layout.spec_module, statements
+        )
+        summary: dict = {"probe": self.evidence.raw}
+        if self.evidence.note is not None:
+            summary["note"] = self.evidence.note
+        self.details["hypotheses_evidence"] = summary
+
+    def _attach_hypotheses_evidence(self) -> None:
+        for theorem in self.details["theorems"]:
+            line = self.evidence.per_statement.get(theorem["statement"])
+            if line is not None:
+                theorem[EVIDENCE_KEY] = line
 
     def _refuse_unusable_statements(self) -> None:
         spec_errors = [t for t in self.theorems if t.spec_error]
