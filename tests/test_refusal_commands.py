@@ -62,6 +62,18 @@ WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE = (
     "    int *cell;\n    if (out == NULL) {\n        return CHECKED_ADD_ERR_NULL;\n    }\n"
     "    *cell = a > 0 ? b : 0;\n    return CHECKED_ADD_OK;\n}\n"
 )
+SETS_THE_POINTER_ON_ONE_PATH = (
+    '#include "checked_add.h"\nstatic int opened(int *out, int **cell)\n{\n    if (out == NULL) {\n        return CHECKED_ADD_ERR_NULL;\n    }\n'
+    "    *cell = out;\n    return CHECKED_ADD_OK;\n}\nint checked_add(int a, int b, int *out)\n{\n    int *cell;\n"
+    "    if (opened(out, &cell) != CHECKED_ADD_OK) {\n        return CHECKED_ADD_ERR_NULL;\n    }\n"
+    "    if ((b > 0 && a > INT_MAX - b) || (b < 0 && a < INT_MIN - b)) {\n        return CHECKED_ADD_ERR_OVERFLOW;\n    }\n"
+    "    *cell = a + b;\n    return CHECKED_ADD_OK;\n}\n"
+)
+UNSET_POINTERS = {
+    "read by no assumption": (POINTER_OF_THE_EXAMPLE, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL),
+    "beside an assumption": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL),
+    "on a path that is not taken": (POINTER_WITH_AN_ASSUMPTION, SETS_THE_POINTER_ON_ONE_PATH, Outcome.INCONCLUSIVE),
+}
 OTHER_TEXT_BY_THE_CODE = {
     "the first source calls the helper": (ADDS_WITHOUT_A_NULL_CHECK, "", "-Wall"),
     "the first candidate calls the helper": ("", ADDS_WITHOUT_A_NULL_CHECK, "-Wall"),
@@ -167,20 +179,21 @@ def test_a_problem_that_depends_on_the_editable_code_leaves_repair_its_rounds(ca
     assert len(data["repair_rounds"]) == (2 if proposed else 1)
 
 
-@pytest.mark.parametrize("pointer", [POINTER_OF_THE_EXAMPLE, POINTER_WITH_AN_ASSUMPTION], ids=["assigned", "assigned and assumed"])
-def test_a_pointer_that_the_code_leaves_unset_leaves_repair_its_rounds(capsys, example_copy, needs_toolchain, pointer):
+@pytest.mark.parametrize("pointer, proposed, outcome", UNSET_POINTERS.values(), ids=UNSET_POINTERS)
+def test_a_pointer_that_the_code_leaves_unset_leaves_repair_its_rounds(capsys, example_copy, needs_toolchain, pointer, proposed, outcome):
     project = _approved_example(capsys, example_copy, pointer=pointer)
     rounds = project / "mock" / "repair"
     good = (rounds / "round-1.json").read_text()
-    bad = {**json.loads(good), "files": {SOURCE_OF_THE_EXAMPLE: WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE.replace("? b", "? a")}}
-    (project / SOURCE_OF_THE_EXAMPLE).write_text(WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE)
+    bad = {**json.loads(good), "files": {SOURCE_OF_THE_EXAMPLE: proposed}}
+    (project / SOURCE_OF_THE_EXAMPLE).write_text(WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE.replace("? b", "? a"))
     (rounds / "round-1.json").write_text(json.dumps(bad))
     (rounds / "round-2.json").write_text(good)
     rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
     assert rc == 0 and data["status"] == Status.VERIFIED_BOUNDED.value, data["messages"]
     first = json.loads((Path(data["run_dir"]) / "repair" / "round-1" / "verify" / "verification.json").read_text())
     [cbmc] = [stage for stage in first["stages"] if stage["stage"] == "cbmc"]
-    assert len(data["repair_rounds"]) == 2 and cbmc["details"][UNKNOWN_POINTERS_DETAIL] == ["cell in checked_add()"]
+    assert len(data["repair_rounds"]) == 2 and cbmc["outcome"] == outcome.value
+    assert cbmc["details"][UNKNOWN_POINTERS_DETAIL] == ["cell in checked_add()"]
 
 
 @pytest.mark.parametrize("unit, recorded", [(SOURCE_FILE, []), (HARNESS_FILE, ["why"]), (None, [])])

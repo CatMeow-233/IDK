@@ -316,8 +316,13 @@ class CbmcGate:
             diagnostic = unknown_pointer_diagnostic(found)
             self.diagnostics.append(diagnostic)
             self.gap_reasons.append(diagnostic.message)
-            if an_assumption_chooses_a_pointer(self.inputs.trees or ()) and not a_pointer_check_fails(run.output.results or []):
+            if self._the_harness_leaves_a_pointer_open(run):
                 self.record_unit_problem(self.ctx.spec.verification.harness, diagnostic.message)
+
+    def _the_harness_leaves_a_pointer_open(self, run: CbmcRun) -> bool:
+        is_chosen = an_assumption_chooses_a_pointer(self.inputs.trees or ())
+        without_any_object = unknown_pointers(run.output.messages, ())
+        return is_chosen and bool(without_any_object) and not a_pointer_check_fails(run.output.results or [])
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)
