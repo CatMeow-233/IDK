@@ -62,9 +62,10 @@ def project_unit(source: str, root: dict, text: str, snapshot: Path) -> Unit:
     def place(node: dict) -> None:
         begin = (node.get("range") or {}).get("begin") or {}
         offset = begin.get("expansionLoc", begin).get("offset")
-        origin = None if offset is None else origins[bisect_left(line_ends, offset)]
-        if origin is not None:
-            node[PLACE_KEY] = (origin.file, origin.line)
+        if offset is not None:
+            index = bisect_left(line_ends, offset)
+            origin = origins[index]
+            node[PLACE_KEY] = (source, index + 1) if origin is None else (origin.file, origin.line)
 
     declarations = []
     for declaration in children(root):

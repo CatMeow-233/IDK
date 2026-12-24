@@ -27,6 +27,12 @@ def test_a_function_whose_type_the_compiler_spells_with_a_macro_is_read(tmp_path
     assert set(unit.functions) == {"next", "sum"} and open_order([unit]).listed() == [f"{SOURCE}:2"]
 
 
+def test_code_before_any_line_marker_belongs_to_the_source(tmp_path, needs_clang):
+    text = TEXT.format(kind="double").partition("\n")[2]
+    unit = project_unit(SOURCE, tree_of(tmp_path, text), text, tmp_path)
+    assert open_order([unit]).listed() == [f"{SOURCE}:2"]
+
+
 @pytest.mark.parametrize("code", ["int count;", "int next(void);"])
 def test_code_without_a_readable_place_is_not_left_out(tmp_path, needs_clang, code):
     text = f"# 1 \"{SOURCE}\"\n{code}\n"
