@@ -75,6 +75,8 @@ class _Arrays:
                 return None
             raise self.code.refusal(UNKNOWN if value is None else OUTSIDE, subscript)
         kind = self.code.integers.get(spelled_type(index.get("type")))
+        if length is None and kind is not None and not kind.signed:
+            return None
         upper = "" if length is None else f" && {CHECKED_VALUE} {'<=' if place.may_be_the_end else '<'} {length}"
         type_name = LONG if kind is None or kind.bits < LONG_BITS else kind.name
         return checked_value(index, type_name, f"{CHECKED_VALUE} >= 0{upper}", OUTSIDE_THE_ARRAY)

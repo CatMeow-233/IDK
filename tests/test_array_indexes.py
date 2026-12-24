@@ -33,6 +33,7 @@ CHECKED = {
     "&grid[a][1]": ">= 0 && {v} < 2", "grid[a]": ">= 0 && {v} <= 2", "&shelves[a].head": ">= 0 && {v} < 3", "shelf.in.last[a]": ">= 0 && {v} < 2",
     "p->in.last[a]": ">= 0", "t->entry[a]": ">= 0", "q->first.last[a]": ">= 0 && {v} < 2",
     "q->ends[1].last[a]": ">= 0 && {v} < 2", "q[1].ends->last[a]": ">= 0", "p[1].in.last[a]": ">= 0", "(*p).in.last[a]": ">= 0", "((union both *)p)->byte[a]": ">= 0", "both.word[a]": ">= 0 && {v} < 2",
+    "t->entry[(unsigned long)a]": None, "p->in.last[(unsigned char)a]": None, "t->entry[(char)a]": ">= 0", "&t->entry[a + 1u]": None,
     "p->cell[(unsigned char)a]": INSIDE_FOUR, "plain[a]": None, "grid[a][1]": None, "shelves[a].head": None, "p[a].head": None, "\"text\"[a]": None,
     "((int[]){1, 2})[a]": None, "p->cell[3]": None, "&p->cell[4]": None, "p->cell[FEW - 1]": None, "sizeof(p->cell[a])": None, "&p->cell[1 + 2]": None,
     "p->cell['b' - 'a']": None, "p->cell[((void)0, a)]": INSIDE_FOUR, "p->cell[({ (void)0; a; })]": INSIDE_FOUR, "(__extension__ p->cell)[a]": INSIDE_FOUR,
