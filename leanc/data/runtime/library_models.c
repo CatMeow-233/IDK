@@ -102,6 +102,109 @@ __CPROVER_HIDE:;
     return 0;
 }
 
+#line 1 "<builtin-library-memcpy>"
+static void __VERIFIER_leanc_load(char *copy, const char *src);
+static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
+
+void *memcpy(void *dst, const void *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(
+        __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) ||
+        (const char *)src >= (const char *)dst + n || (const char *)dst >= (const char *)src + n,
+        "memcpy src/dst overlap");
+    __CPROVER_precondition(__CPROVER_r_ok(src, n), "memcpy source region readable");
+    __CPROVER_precondition(__CPROVER_w_ok(dst, n), "memcpy destination region writeable");
+    if (n > 0) {
+        char bytes[n];
+        __VERIFIER_leanc_load(bytes, src);
+        __VERIFIER_leanc_store(dst, bytes, n);
+    }
+    return dst;
+}
+
+#line 1 "<builtin-library-memmove>"
+static void __VERIFIER_leanc_load(char *copy, const char *src);
+static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
+
+void *memmove(void *dst, const void *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(__CPROVER_r_ok(src, n), "memmove source region readable");
+    __CPROVER_precondition(__CPROVER_w_ok(dst, n), "memmove destination region writeable");
+    if (n > 0) {
+        char bytes[n];
+        __VERIFIER_leanc_load(bytes, src);
+        __VERIFIER_leanc_store(dst, bytes, n);
+    }
+    return dst;
+}
+
+#line 1 "<builtin-library-memset>"
+static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
+
+void *memset(void *s, int c, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(__CPROVER_w_ok(s, n), "memset destination region writeable");
+    if (n > 0) {
+        unsigned char bytes[n];
+        __CPROVER_array_set(bytes, (unsigned char)c);
+        __VERIFIER_leanc_store(s, (const char *)bytes, n);
+    }
+    return s;
+}
+
+#line 1 "<builtin-library-__builtin_memset>"
+static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
+
+void *__builtin_memset(void *s, int c, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(__CPROVER_w_ok(s, n), "memset destination region writeable");
+    if (n > 0) {
+        unsigned char bytes[n];
+        __CPROVER_array_set(bytes, (unsigned char)c);
+        __VERIFIER_leanc_store(s, (const char *)bytes, n);
+    }
+    return s;
+}
+
+#line 1 "<builtin-library-__CPROVER_havoc_slice>"
+static void __VERIFIER_leanc_make_arbitrary(void *dst, __CPROVER_size_t n);
+
+void __CPROVER_havoc_slice(void *p, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_assert(__CPROVER_w_ok(p, n), "havoc_slice region writeable");
+    if (n > 0) {
+        __VERIFIER_leanc_make_arbitrary(p, n);
+    }
+}
+
+#line 1 "<builtin-library-__CPROVER_contracts_write_set_havoc_slice>"
+struct leanc_assigned_range {
+    __CPROVER_bool is_writable;
+    __CPROVER_size_t size;
+    void *lb;
+    void *ub;
+};
+struct leanc_assigned_ranges {
+    __CPROVER_size_t max_elems;
+    struct leanc_assigned_range *elems;
+};
+static void __VERIFIER_leanc_make_arbitrary(void *dst, __CPROVER_size_t n);
+
+void __CPROVER_contracts_write_set_havoc_slice(struct leanc_assigned_ranges *set, __CPROVER_size_t idx)
+{
+__CPROVER_HIDE:;
+    struct leanc_assigned_range range = set->elems[idx];
+    if (range.is_writable && range.size > 0) {
+        __CPROVER_assert(__CPROVER_w_ok(range.lb, range.size), "assigned range writeable");
+        __VERIFIER_leanc_make_arbitrary(range.lb, range.size);
+    }
+}
+
 #line 1 "<builtin-library-strncat>"
 char *strncat(char *dst, const char *src, __CPROVER_size_t n)
 {
@@ -131,6 +234,7 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-realloc>"
+static void __VERIFIER_leanc_load(char *copy, const char *src);
 static void leanc_library_errno(void);
 void *malloc(__CPROVER_size_t malloc_size);
 void free(void *ptr);
@@ -157,7 +261,7 @@ __CPROVER_HIDE:;
     }
     void *moved = malloc(malloc_size);
     if (moved != (void *)0) {
-        __CPROVER_array_copy(moved, ptr);
+        __VERIFIER_leanc_load(moved, ptr);
         free(ptr);
     }
     return moved;
@@ -358,4 +462,83 @@ __CPROVER_HIDE:;
     *(char *)ptr = 1;
     __CPROVER_atomic_end();
     return was_set;
+}
+
+#line 1 "<builtin-library-leanc_memory>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer"
+#pragma CPROVER check disable "pointer-primitive"
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "unsigned-overflow"
+#pragma CPROVER check disable "signed-overflow"
+#pragma CPROVER check disable "conversion"
+static __CPROVER_bool __VERIFIER_leanc_known_offset(const char *pointer)
+{
+__CPROVER_HIDE:;
+    const char *same_address = pointer;
+    return __CPROVER_array_equal(pointer, same_address);
+}
+
+static __CPROVER_size_t __VERIFIER_leanc_zero_symex_does_not_know(void)
+{
+__CPROVER_HIDE:;
+    unsigned char leanc_any_byte;
+    return (leanc_any_byte & 1) == 2;
+}
+
+static void __VERIFIER_leanc_load(char *copy, const char *src)
+{
+__CPROVER_HIDE:;
+    if (__VERIFIER_leanc_known_offset(src - __CPROVER_POINTER_OFFSET(src))) {
+        __CPROVER_array_copy(copy, src);
+    } else {
+        __CPROVER_array_copy(copy, src + __VERIFIER_leanc_zero_symex_does_not_know());
+    }
+}
+
+static void __VERIFIER_leanc_store_anywhere(char *dst, const char *bytes, __CPROVER_size_t n);
+
+struct leanc_part {
+    char byte[64];
+};
+
+static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t size = __CPROVER_OBJECT_SIZE(dst);
+    __CPROVER_size_t offset = __CPROVER_POINTER_OFFSET(dst);
+    char *object = dst - offset;
+    if (!__VERIFIER_leanc_known_offset(bytes + n)) {
+        __VERIFIER_leanc_store_anywhere(dst + __VERIFIER_leanc_zero_symex_does_not_know(), bytes, n);
+    } else if (__VERIFIER_leanc_known_offset(object) && offset == 0) {
+        __CPROVER_array_replace(dst, bytes);
+    } else if (__VERIFIER_leanc_known_offset(object) && __VERIFIER_leanc_known_offset(object + size) && size <= 1024) {
+        struct leanc_part parts[(size + 63) / 64];
+        __CPROVER_array_copy(parts, object);
+        if (size % 64 != 0) {
+            char zeros[64 - size % 64];
+            __CPROVER_array_set(zeros, 0);
+            __CPROVER_array_replace((char *)parts + size, zeros);
+        }
+        __CPROVER_array_replace((char *)parts + offset, bytes);
+        __CPROVER_array_replace(object, parts);
+    } else {
+        __CPROVER_array_replace(dst + __VERIFIER_leanc_zero_symex_does_not_know(), bytes);
+    }
+}
+
+static void __VERIFIER_leanc_make_arbitrary(void *dst, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    char leanc_any_bytes[n];
+    __VERIFIER_leanc_store(dst, leanc_any_bytes, n);
+}
+
+static void __VERIFIER_leanc_after_store(char *kept, char *dst, const char *bytes, __CPROVER_size_t n);
+
+static void __VERIFIER_leanc_after_havoc(char *kept, char *dst, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    char leanc_any_bytes[n];
+    __VERIFIER_leanc_after_store(kept, dst, leanc_any_bytes, n);
 }

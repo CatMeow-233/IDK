@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.cbmc.argv import CHECK_FLAGS
+from leanc.backends.cbmc.library_models import inductive_library
+from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.specs.model import MANDATORY_CHECKS
 from leanc.toolchain.context import leanc_include_dir, leanc_runtime_dir
 
@@ -30,6 +32,11 @@ IGNORED_CLAUSE_WARNING = "ignoring"
 PROPERTY_ID_PARTS = 3
 GOTO_CC_MACHINE = ["-D__CPROVER__", "-m64", "-D__LP64__", "-D__x86_64", "-D__x86_64__", "-D_LP64", "-D__amd64__", "-D__amd64"]
 MAIN_WRAPPER = "void {entry}(void);\nint main(void)\n{{\n    {entry}();\n    return 0;\n}}\n"
+
+
+def inductive_models_text(largest_element: int = 1) -> str:
+    library = inductive_library(set(), set(), ObjectSizes(largest_element, None))
+    return INDUCTIVE_MODELS.read_text(encoding="utf-8") + library.text
 
 
 def tool(name: str) -> str:

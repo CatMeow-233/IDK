@@ -30,6 +30,7 @@ from leanc.backends.cbmc.execution import (
 )
 from leanc.backends.cbmc.implicit_int import ImplicitInt
 from leanc.backends.cbmc.library_models import called_library_functions, library_models, refused_calls
+from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
 from leanc.backends.cbmc.shared_definitions import UnitTable
@@ -218,7 +219,12 @@ class CbmcGate:
         for reason in in_the_harness:
             self.record_unit_problem(self.ctx.spec.verification.harness, reason)
         self.details["library_models"]["refused"] = [call.detail() for call in refused]
-        models = library_models(called, defined, malloc_may_fail=self.ctx.spec.verification.malloc_may_fail)
+        models = library_models(
+            called,
+            defined,
+            malloc_may_fail=self.ctx.spec.verification.malloc_may_fail,
+            objects=object_sizes(unit.symbols for unit in (harness, *editable)),
+        )
         if models is not None:
             self.inputs = with_library_models(self.ctx, self.inputs, models.text)
             self.details["library_models"]["own"] = list(models.functions)

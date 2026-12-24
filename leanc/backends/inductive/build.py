@@ -8,7 +8,10 @@ from typing import Any
 
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
-from leanc.backends.cbmc.library_models import ARGUMENT_RULES, RefusedCall, called_library_functions, library_models
+from leanc.backends.cbmc.library_models import (
+    ARGUMENT_RULES, HAVOC_ASSIGNS_HOOK, MEMORY_HELPERS, RefusedCall, called_library_functions, inductive_library,
+)
+from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
@@ -86,7 +89,7 @@ from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
-from leanc.rules.library_models import refused_models
+from leanc.rules.library_models import HAVOC_SLICE, refused_models
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.preprocessor import defined_macro_names
@@ -368,20 +371,20 @@ class _Builder:
         return [models, harness]
 
     def library(
-        self, mode: BuildMode, tables: list[SymbolTable], units: list[Path], compiles: list[StepRun]
-    ) -> list[TrustedUnit] | BuildProblem:
-        called, defined = called_library_functions(tables)
-        if mode is BuildMode.VERIFY and called & (ARGUMENT_RULES | refused_models(called)):
+        self, mode: BuildMode, trusted: list[TrustedUnit], tables: list[SymbolTable], units: list[Path], compiles: list[StepRun]
+    ) -> TrustedUnit | BuildProblem:
+        models, harness = trusted
+        program = [harness.table, *tables]
+        _, supplied = called_library_functions([models.table])
+        called, defined = called_library_functions(program)
+        if mode is BuildMode.VERIFY and called & (ARGUMENT_RULES | {HAVOC_SLICE} | refused_models(called)):
             problem = refused_call_problem(self.steps, units)
             if problem is not None:
                 return problem
-        models = library_models(called, defined, malloc_may_fail=False)
-        if models is None:
-            return []
-        self.result.library = models.functions
-        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, models.text)
-        unit = compile_trusted(self.steps, mode, path, compiles, models.functions)
-        return unit if isinstance(unit, BuildProblem) else [unit]
+        library = inductive_library(called - supplied, defined | supplied, object_sizes(program))
+        self.result.library = library.functions
+        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, library.text)
+        return compile_trusted(self.steps, mode, path, compiles, (*library.functions, HAVOC_ASSIGNS_HOOK, *MEMORY_HELPERS))
 
     def link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:
         compiles: list[StepRun] = []
@@ -401,10 +404,10 @@ class _Builder:
         redefined = redefinition_problem(tables, mode, trusted)
         if redefined is not None:
             return redefined
-        library = self.library(mode, [*(unit.table for unit in trusted), *tables], [trusted[-1].path, *editable], compiles)
+        library = self.library(mode, trusted, tables, [trusted[-1].path, *editable], compiles)
         if isinstance(library, BuildProblem):
             return library
-        return link_program(self.steps, mode, [*trusted, *library], editable, self.ctx.spec.sources.editable, compiles)
+        return link_program(self.steps, mode, [*trusted, library], editable, self.ctx.spec.sources.editable, compiles)
 
     def checked_link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:
         program = self.link(mode, harness_text, editable_texts)
