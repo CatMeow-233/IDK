@@ -8,6 +8,7 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, TYPEDEF_DECL
 from leanc.rules.clang_nodes import Unit, inner, nodes
 from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST, MEMBER
+from leanc.rules.dropped_checks import DROPPED_CHECK, dropped_checks
 from leanc.rules.evaluation_order import UNFIXED_ORDER, expressions_wp_may_order_differently
 from leanc.rules.frama_c_conversions import misread_conversions
 from leanc.rules.member_pointers import pointers_out_of_a_member
@@ -120,5 +121,6 @@ def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCo
     )
     misread = (UnmodelledCode(*node[PLACE_KEY], problem) for unit in units for node, problem in misread_conversions(unit))
     members = (UnmodelledCode(*node[PLACE_KEY], MEMBER_POINTER) for node in pointers_out_of_a_member(units))
+    dropped = (UnmodelledCode(*node[PLACE_KEY], DROPPED_CHECK) for unit in units for node in dropped_checks(unit))
     unordered = (UnmodelledCode(*place, UNFIXED_ORDER) for place in expressions_wp_may_order_differently(units))
-    return sorted({*by_unit, *misread, *unordered, *members})
+    return sorted({*by_unit, *misread, *dropped, *unordered, *members})

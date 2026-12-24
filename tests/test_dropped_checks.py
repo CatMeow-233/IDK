@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import pytest
+from clang_tree_support import problems_at_lines
+
+from leanc.rules.dropped_checks import DROPPED_CHECK
+
+DECLARATIONS = """\
+#include <assert.h>
+#define LOG(text) ((void)0)
+#define UNUSED(value) (void)(value)
+struct cell { int count; struct cell *next; };
+extern int seen; extern int note(int n);
+"""
+LEFT_OUT = {
+    "the condition of an empty branch": "if (9 / n > 2) LOG(\"large\");",
+    "the condition of two empty branches": "if (n * n > 2) ; else do ; while (0);",
+    "the condition of an empty branch in a branch": "if (p->count) if (n + 1) n;",
+    "a statement": "9 / n;",
+    "a value converted to void": "UNUSED(1 << n);",
+    "the left operand of a comma": "seen = (n % (n - 1), 1);",
+    "an arm": "n ? 9 / n : 0;",
+    "the step of a loop": "for (int i = 0; i < 3; n * 2) i++;",
+    "the start of a loop": "for (-n; n < 3; n++) ;",
+    "a body without braces": "while (n--) n * 2;",
+    "the body of a do loop": "do 9 / n; while (n--);",
+    "a labelled statement": "goto out; out: 9 / n;",
+    "a case": "switch (n) { case 1: 9 / n; }",
+    "the value of a statement expression": "({ seen = 1; 9 / n; });",
+    "a conversion": "double t = n; (int)t;",
+    "beside a call": "note(n) + 9 / n;",
+}
+KEPT = {
+    "a condition with a block": "if (9 / n > 2) { LOG(\"large\"); } if (n * 2 > 4) { }",
+    "a condition with a branch": "if (9 / n > 2) seen = 1; if (9 / n > 2) ; else return;",
+    "the condition of a loop": "while (9 / n > 2) n++; do ; while (9 / n > 2); for (; n * 2 < 9; n++) ;",
+    "the value of a switch": "switch (9 / n) { default: ; }",
+    "a condition without a check": "if (n > 2) LOG(\"large\"); if (p && p->count) ;",
+    "an assignment": "seen = 9 / n; seen += n * 2; n > 1 && (seen = n + 1); n++; for (n = 9 / 2; n < 3; n += 1) ;",
+    "an argument": "note(9 / n); (void)note(n + 1); if (note(n * 2)) ;",
+    "an unused variable": "UNUSED(n); (void)p; n; p->count;",
+    "a value of a statement expression": "seen = ({ int t = n; t + 1; });",
+    "an assertion": "assert(9 / n > 2); assert(sizeof(n + 1) == 4);",
+    "a size": "(void)sizeof(n + 1);",
+    "a result": "return (void)note(n);",
+}
+
+
+def _function(statements: str) -> str:
+    return f"{DECLARATIONS}void f(int n, struct cell *p) {{ {statements} }}\n"
+
+
+@pytest.mark.parametrize("statements", LEFT_OUT.values(), ids=LEFT_OUT)
+def test_an_expression_that_frama_c_leaves_out_with_its_check_is_reported(tmp_path, needs_clang, statements):
+    assert problems_at_lines(tmp_path, _function(statements)) == [(DECLARATIONS.count("\n") + 1, DROPPED_CHECK)]
+
+
+@pytest.mark.parametrize("statements", KEPT.values(), ids=KEPT)
+def test_an_expression_that_frama_c_keeps_or_that_holds_no_check_is_not_reported(tmp_path, needs_clang, statements):
+    assert problems_at_lines(tmp_path, _function(statements)) == []

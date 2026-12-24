@@ -26,7 +26,8 @@ change what the other uses (put a call or a `++` that changes memory in a statem
 converted to a typedef or enum type (write `(int)d`), a floating-point sum, difference, product or quotient converted to an \
 integer in the same expression (store it in a variable first), a `float` compared with or converted to `double` (write `0.5f`), a \
 64-bit integer converted to `float`, a list that initializes an array or structure of which an earlier designator set a part, \
-`memset` with a value outside 0 to 127, and a `loop assigns` in or behind a `for behavior:` part (write one, first).
+`memset` with a value outside 0 to 127, a division, an arithmetic operation or a shift whose value is not used, and a \
+`loop assigns` in or behind a `for behavior:` part (write one, first).
 - Loop invariants must cover every variable the loop modifies (state its bounds and the property accumulated so \
 far) and be followed by `loop assigns` listing exactly those variables; at loop exit the invariants plus the \
 negated loop condition must imply the post-condition.
