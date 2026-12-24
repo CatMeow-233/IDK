@@ -12,7 +12,9 @@ from leanc.rules.clang_nodes import (
 from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, Wrap, end_offset, source_offset, typedefs_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 
-__all__ = ["INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "pointer_checks"]
+__all__ = [
+    "INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "pointer_checks", "variables_that_start_arbitrary",
+]
 
 INSERTED_NAMES = "lean_c_pointer"
 FIRST, SECOND = f"{INSERTED_NAMES}_first", f"{INSERTED_NAMES}_second"
@@ -128,22 +130,24 @@ def _passed_to_a_call(declaration: dict) -> set[str]:
     return {part["referencedDecl"]["id"] for parts in with_a_call for part in parts if part["kind"] == REFERENCE}
 
 
-def arbitrary_start_values(root: dict) -> tuple[Wrap, ...]:
+def variables_that_start_arbitrary(root: dict) -> list[tuple[dict, dict]]:
     if next(_assumptions(root), None) is None:
-        return ()
+        return []
     typedefs = typedefs_of(root)
     in_a_switch = {id(inner(node)[-1]) for node in nodes(root) if node["kind"] == SWITCH}
-    declarations = [
-        statement
+    return [
+        (declaration, variable)
         for block in nodes(root)
         if block["kind"] == BLOCK and id(block) not in in_a_switch
-        for statement in inner(block)
-        if statement["kind"] == DECLARATIONS
-    ]
-    return tuple(
-        _wrap(declaration, "", f" __CPROVER_havoc_object(&{variable['name']});")
-        for declaration in declarations
+        for declaration in inner(block)
+        if declaration["kind"] == DECLARATIONS
         for variable in inner(declaration)
         if variable["kind"] == VAR_DECL and is_automatic(variable) and "init" not in variable
         if _may_hold_a_pointer(type_text(variable), typedefs) and variable["id"] not in _passed_to_a_call(declaration)
+    ]
+
+
+def arbitrary_start_values(root: dict) -> tuple[Wrap, ...]:
+    return tuple(
+        _wrap(declaration, "", f" __CPROVER_havoc_object(&{variable['name']});") for declaration, variable in variables_that_start_arbitrary(root)
     )

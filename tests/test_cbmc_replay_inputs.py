@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import struct
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -115,6 +116,12 @@ def result_of(name: str, value: Any) -> dict:
 
 def own_model_input(name: str) -> dict:
     return assigned("leanc_any_result", integer(1), 3, LIBRARY.format(name=name), hidden=True)
+
+
+def test_the_second_value_of_a_variable_that_starts_arbitrary_counts():
+    trace = [assigned("x", integer(value), 4) for value in (1, 2, 3, 4)]
+    twice = replace(SITES, valued_twice=frozenset({Place(HARNESS, 4, "x")}))
+    assert replay_inputs(trace, twice).data == b"".join(record(3, bytes([value, 0, 0, 0]), b"s...") for value in (2, 4))
 
 
 def test_values_are_read_in_the_order_of_the_path():

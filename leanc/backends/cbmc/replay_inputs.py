@@ -52,6 +52,7 @@ class InputSites:
     variables: Mapping[Place, int | None]
     assigned: Mapping[Place, str]
     in_order: bool = True
+    valued_twice: frozenset[Place] = frozenset()
 
 
 class InputKind(IntEnum):
@@ -138,6 +139,7 @@ class _Reader:
     exact: bool
     data: bytearray = field(default_factory=bytearray)
     allocation: _Allocation | None = None
+    valued_once: set[Place] = field(default_factory=set)
 
     def put(self, identifier: int, kind: InputKind, content: bytes = b"", shape: bytes = b"") -> None:
         self.data += struct.pack(HEADER, identifier, kind, len(content)) + content + shape
@@ -204,7 +206,10 @@ class _Reader:
         function = self.sites.assigned.get(place) if returned is None else returned["function"]
         if function in self.sites.functions:
             self.put_value(self.sites.functions[function], value)
+        elif place in self.sites.valued_twice and place not in self.valued_once:
+            self.valued_once.add(place)
         elif place in self.sites.variables:
+            self.valued_once.discard(place)
             identifier = self.sites.variables[place]
             if identifier is None:
                 self.exact = False
