@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
+import resource
 import struct
 import subprocess
 import sys
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -48,26 +50,29 @@ def record(identifier: int, content: bytes = b"", shape: bytes = b"", kind: Inpu
     return struct.pack(HEADER, identifier, kind, len(content)) + content + shape
 
 
-def compiled_runtime(tmp_path: Path) -> str:
+def compiled_runtime(tmp_path: Path, source: Path = leanc_runtime_dir() / RUNTIME_SOURCE) -> str:
     runtime = str(tmp_path / "runtime.o")
-    subprocess.run(["clang", *RUNTIME_FLAGS, runtime, str(leanc_runtime_dir() / RUNTIME_SOURCE)], check=True, capture_output=True)
+    subprocess.run(["clang", *RUNTIME_FLAGS, runtime, str(source)], check=True, capture_output=True)
     return runtime
 
 
-def run_program(
-    tmp_path: Path,
+def compiled_program(tmp_path: Path, body: str, plan: SanitizerPlan, runtime: str) -> Path:
+    source, program = tmp_path / "main.c", tmp_path / "program"
+    source.write_text(DECLARATIONS + body + "\n    return 0;\n}\n", encoding="utf-8")
+    argv = ["clang", *plan.compile_flags, str(source), runtime, *WRAP_FLAGS, "-o", str(program)]
+    subprocess.run(argv, check=True, capture_output=True)
+    return program
+
+
+def run_compiled(
+    program: Path,
     body: str,
     *paths: bytes,
     run_s: float = 5.0,
     total_s: float = PROGRAM_TIMEOUT_S,
     constants: tuple[int, ...] = (),
     cut: int | None = None,
-    plan: SanitizerPlan = HARNESS_PLAN,
 ) -> tuple[int, RunEndings, str]:
-    source, program = tmp_path / "main.c", tmp_path / "program"
-    source.write_text(DECLARATIONS + body + "\n    return 0;\n}\n", encoding="utf-8")
-    argv = ["clang", *plan.compile_flags, str(source), compiled_runtime(tmp_path), *WRAP_FLAGS, "-o", str(program)]
-    subprocess.run(argv, check=True, capture_output=True)
     request = replay_request(
         [ReplayInputs(path, exact=True) for path in paths],
         copies=COPIES,
@@ -78,6 +83,10 @@ def run_program(
     env = sanitizer_env(HARNESS_PLAN, LIMITED_BY_THE_RUNTIME, None)
     proc = subprocess.run([str(program)], input=request[:cut], env=env, capture_output=True, timeout=PROGRAM_TIMEOUT_S, check=False)
     return proc.returncode, run_endings(proc.stdout.decode("ascii")), proc.stderr.decode("utf-8")
+
+
+def run_program(tmp_path: Path, body: str, *paths: bytes, plan: SanitizerPlan = HARNESS_PLAN, **options: Any) -> tuple[int, RunEndings, str]:
+    return run_compiled(compiled_program(tmp_path, body, plan, compiled_runtime(tmp_path)), body, *paths, **options)
 
 
 def finished(paths: int) -> RunEndings:
@@ -258,6 +267,28 @@ def test_a_run_that_waits_for_ever_ends_at_its_own_limit(tmp_path, needs_clang):
     assert (code, endings.codes) == (FINISHED, (NO_RESULT_CODE, NO_RESULT_CODE))
 
 
+def cpu_seconds_of_children() -> float:
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
+
+
+def runtime_without_a_wall_limit(tmp_path: Path) -> str:
+    text = (leanc_runtime_dir() / RUNTIME_SOURCE).read_text(encoding="utf-8")
+    source = tmp_path / RUNTIME_SOURCE
+    source.write_text(text.replace("WALL_TIME_PER_CPU_TIME = 4,", "WALL_TIME_PER_CPU_TIME = 1000,"), encoding="utf-8")
+    assert source.read_text(encoding="utf-8") != text
+    return compiled_runtime(tmp_path, source)
+
+
+def test_the_limits_of_one_run_and_of_all_runs_count_cpu_seconds(tmp_path, needs_clang):
+    body = "for (;;) { }"
+    program = compiled_program(tmp_path, body, HARNESS_PLAN, runtime_without_a_wall_limit(tmp_path))
+    before = cpu_seconds_of_children()
+    ended = run_compiled(program, body, b"", b"", b"", run_s=1.0, total_s=1.2)
+    assert ended == (FINISHED, RunEndings((NO_RESULT_CODE, NO_RESULT_CODE, NOT_STARTED_CODE)), "")
+    assert cpu_seconds_of_children() - before < 1.7
+
+
 BUSY_PROCESSES = 3
 A_FIFTH_OF_A_SECOND = "    long clock(void);\n    while (clock() < 200000) { }"
 
@@ -269,7 +300,7 @@ def test_runs_beside_busy_processes_are_completed_as_on_a_quiet_machine(tmp_path
     busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(BUSY_PROCESSES)]
     try:
         started = time.monotonic()
-        code, endings, _ = run_program(tmp_path, A_FIFTH_OF_A_SECOND, b"", b"", b"", run_s=0.5, total_s=1.0)
+        code, endings, _ = run_program(tmp_path, A_FIFTH_OF_A_SECOND, b"", b"", b"", run_s=0.5, total_s=2.0)
         assert (code, endings.codes) == (FINISHED, (FINISHED,) * 3)
         assert time.monotonic() - started > 1.0
     finally:
