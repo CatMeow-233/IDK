@@ -265,3 +265,4 @@ def test_harness_symbol_table_failures_are_errors(needs_cbmc, needs_clang, tmp_p
             ctx = make_context(load_spec(project.write(root)), root, tmp_path / f"run-{name}", VerifyOptions())
             result = run_cbmc(ctx)
         assert result.outcome is Outcome.ERROR and "symbol-table" in result.summary.replace(" ", "-"), result.summary
+        assert len(list((ctx.run_dir / "logs").glob("*symbol_table_harness.stdout.txt"))) == 1

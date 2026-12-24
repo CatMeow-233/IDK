@@ -5,11 +5,10 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
+from leanc.backends.cbmc.harness_definitions import cbmc_symbol_table
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, ProgramInputs
 from leanc.backends.cbmc.symbol_records import cbmc_records
-from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
 from leanc.backends.clang import define_args, sandbox_visible_path
 from leanc.backends.dwarf_records import DEBUG_INFO_ARGS, NO_UNIT_ADDRESS_BYTES, ClangRecords, DwarfDumpError, clang_records
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS, LayoutDumpError, laid_out_records
@@ -396,15 +395,9 @@ class _Unit:
     def cbmc_record_set(self, text: str, probe_text: str) -> RecordSet | ToolProblem:
         unit = self.path(CBMC_UNIT_DIR)
         unit.write_text(text + probe_text, encoding="utf-8")
-        argv = [str(self.ctx.tools.cbmc), sandbox_visible_path(unit), *compile_translation(self.ctx.spec).semantic_args, *SHOW_SYMBOL_TABLE]
-        what = f"cbmc --show-symbol-table of the record layouts of {self.source}"
-        listed = self.run(TOOL, argv, what)
-        if isinstance(listed, ToolProblem):
-            return listed
-        table = parse_symbol_table(listed.stdout)
-        if isinstance(table, str):
-            return self.problem(f"{what}: {table}")
-        return cbmc_records(table, str(self.cwd))
+        label = f"record layouts of {self.source}"
+        table = cbmc_symbol_table(self.ctx, self.limits, (sandbox_visible_path(unit),), label, self.invocations)
+        return table if isinstance(table, ToolProblem) else cbmc_records(table, str(self.cwd))
 
     def alignment(self, record: Record | None) -> int | None:
         if record is None or record.problem is not None:

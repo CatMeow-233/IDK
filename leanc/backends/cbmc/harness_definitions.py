@@ -67,13 +67,13 @@ def cbmc_symbol_table(
     ctx: BackendContext, limits: Limits, units: tuple[str, ...], label: str, invocations: list[ToolInvocation]
 ) -> SymbolTable | ToolProblem:
     proc = ctx.run(_symbol_table_argv(ctx, units), limits=limits, cwd=snapshot_cwd(ctx))
-    invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, f"symbol table {label}")))
     what = f"cbmc --show-symbol-table of the {label}"
-    problem = auxiliary_run_problem(what, proc, limits)
-    if problem is not None:
-        return problem
-    table = parse_symbol_table(proc.stdout)
-    return ToolProblem(Outcome.ERROR, f"{what}: {table}") if isinstance(table, str) else table
+    table = auxiliary_run_problem(what, proc, limits) or parse_symbol_table(proc.stdout)
+    if isinstance(table, str):
+        table = ToolProblem(Outcome.ERROR, f"{what}: {table}")
+    log_name = ctx.log_name(STAGE, f"symbol table {label}") if isinstance(table, ToolProblem) else None
+    invocations.append(proc.to_invocation(TOOL, ctx.run_dir, log_name))
+    return table
 
 
 def unit_symbol_tables(
