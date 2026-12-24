@@ -8,90 +8,19 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any
 
 import pytest
+from harness_replay_support import COPIES, compiled_program, compiled_runtime, finished, record, run_compiled, run_program
 
 from leanc.backends.cbmc.native_replay import (
-    CONTRADICTION,
-    FINISHED,
-    HARNESS_PLAN,
-    LIMITED_BY_THE_RUNTIME,
-    MAX_RUNS_CUT_SHORT,
-    NO_RESULT_CODE,
-    NOT_STARTED_CODE,
-    PLAN,
-    RUNTIME_FLAGS,
-    RUNTIME_SOURCE,
-    WRAP_FLAGS,
+    CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT_CODE, NOT_STARTED_CODE, PLAN, RUNTIME_SOURCE,
 )
-from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputKind, ReplayInputs
-from leanc.backends.cbmc.replay_request import ReplayLimits, RunEndings, replay_request, run_endings
-from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_env
+from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputKind
+from leanc.backends.cbmc.replay_request import RunEndings
 from leanc.toolchain.context import leanc_runtime_dir
 
-COPIES = 400
-PROGRAM_TIMEOUT_S = 60
 OTHER_INPUT_CODE, IMPOSSIBLE_BOOL_CODE = 65, 69
 MAX_CHANGED_BYTES = 1 << 16
-DECLARATIONS = """#include <assert.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-void leanc_replay_input(unsigned, void *, unsigned long);
-void __asan_on_error(void);
-void __CPROVER_assume(_Bool);
-int main(void)
-{
-"""
-
-
-def record(identifier: int, content: bytes = b"", shape: bytes = b"", kind: InputKind = InputKind.BYTES) -> bytes:
-    return struct.pack(HEADER, identifier, kind, len(content)) + content + shape
-
-
-def compiled_runtime(tmp_path: Path, source: Path = leanc_runtime_dir() / RUNTIME_SOURCE) -> str:
-    runtime = str(tmp_path / "runtime.o")
-    subprocess.run(["clang", *RUNTIME_FLAGS, runtime, str(source)], check=True, capture_output=True)
-    return runtime
-
-
-def compiled_program(tmp_path: Path, body: str, plan: SanitizerPlan, runtime: str) -> Path:
-    source, program = tmp_path / "main.c", tmp_path / "program"
-    source.write_text(DECLARATIONS + body + "\n    return 0;\n}\n", encoding="utf-8")
-    argv = ["clang", *plan.compile_flags, str(source), runtime, *WRAP_FLAGS, "-o", str(program)]
-    subprocess.run(argv, check=True, capture_output=True)
-    return program
-
-
-def run_compiled(
-    program: Path,
-    body: str,
-    *paths: bytes,
-    run_s: float = 5.0,
-    total_s: float = PROGRAM_TIMEOUT_S,
-    constants: tuple[int, ...] = (),
-    cut: int | None = None,
-) -> tuple[int, RunEndings, str]:
-    request = replay_request(
-        [ReplayInputs(path, exact=True) for path in paths],
-        copies=COPIES,
-        constants=constants,
-        harness_text=body,
-        limits=ReplayLimits(memory_mb=512, run_s=run_s, total_s=total_s),
-    )
-    env = sanitizer_env(HARNESS_PLAN, LIMITED_BY_THE_RUNTIME, None)
-    proc = subprocess.run([str(program)], input=request[:cut], env=env, capture_output=True, timeout=PROGRAM_TIMEOUT_S, check=False)
-    return proc.returncode, run_endings(proc.stdout.decode("ascii")), proc.stderr.decode("utf-8")
-
-
-def run_program(tmp_path: Path, body: str, *paths: bytes, plan: SanitizerPlan = HARNESS_PLAN, **options: Any) -> tuple[int, RunEndings, str]:
-    return run_compiled(compiled_program(tmp_path, body, plan, compiled_runtime(tmp_path)), body, *paths, **options)
-
-
-def finished(paths: int) -> RunEndings:
-    return RunEndings((FINISHED,) * (paths + COPIES))
-
 
 TYPED = record(1, b"\1" + bytes(7) + struct.pack("<Qi4x", 0x1234, 6), b"b" + b"u" * 7 + b"p.......s...pppp")
 
@@ -108,8 +37,8 @@ def test_copies_reach_limits_constants_and_neighbours(wanted, tmp_path, needs_cl
     body = f"    int value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(!({wanted}));"
     code, endings, report = run_program(tmp_path, body, record(1, struct.pack("<i", 5), b"s..."), constants=(91772,))
     assert code == CONTRADICTION and endings.codes[-1] == CONTRADICTION and f"!({wanted})" in report
-    identifier, _, size, value = struct.unpack(f"{HEADER}i", endings.taken)
-    assert (identifier, size) == (1, 4) and eval(wanted, {"value": value})
+    identifier, _, size, value, shape = struct.unpack(f"{HEADER}i4s", endings.taken)
+    assert (identifier, size, shape) == (1, 4, b"s...") and eval(wanted, {"value": value})
 
 
 def test_copies_reach_powers_of_two(tmp_path, needs_clang):
@@ -282,7 +211,7 @@ def runtime_without_a_wall_limit(tmp_path: Path) -> str:
 
 def test_the_limits_of_one_run_and_of_all_runs_count_cpu_seconds(tmp_path, needs_clang):
     body = "for (;;) { }"
-    program = compiled_program(tmp_path, body, HARNESS_PLAN, runtime_without_a_wall_limit(tmp_path))
+    program = compiled_program(tmp_path, body, runtime_without_a_wall_limit(tmp_path))
     before = cpu_seconds_of_children()
     ended = run_compiled(program, body, b"", b"", b"", run_s=1.0, total_s=1.2)
     assert ended == (FINISHED, RunEndings((NO_RESULT_CODE, NO_RESULT_CODE, NOT_STARTED_CODE)), "")

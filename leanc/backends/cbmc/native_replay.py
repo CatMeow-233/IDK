@@ -68,16 +68,18 @@ RUN_LIMIT_S = 2.0
 TIME_TO_REPORT_S = 1.0
 LIMITED_BY_THE_RUNTIME = 0
 NO_RESULT_CODE, NOT_STARTED_CODE = 67, 68
-CHANGED_COPIES = 256
+CHANGED_COPIES = 512
 MAX_RUNS_CUT_SHORT = 3
 MAX_TREE_BYTES = 64 * MIB
 PLAN = sanitizer_plan(("address", "undefined"))
 HARNESS_PLAN = sanitizer_plan(("address",))
 SAME_UNINITIALISED_BYTES = "-ftrivial-auto-var-init=pattern"
+REPORTS_COMPARISONS = ("-Xclang", "-fsanitize-coverage-type=1", "-Xclang", "-fsanitize-coverage-trace-cmp")
 QUIET_FLAGS = (*DIAGNOSTIC_FLAGS, "-w", "-Wno-error", "-Qunused-arguments")
 TREE_FLAGS = (*QUIET_FLAGS, *AST_DUMP_FLAGS)
 HARNESS_FLAGS = (
-    *QUIET_FLAGS, "-gline-tables-only", "-O0", *BUILD_FIDELITY_FLAGS, *HARNESS_PLAN.compile_flags, SAME_UNINITIALISED_BYTES, "-c", "-o",
+    *QUIET_FLAGS, "-gline-tables-only", "-O0", *BUILD_FIDELITY_FLAGS, *HARNESS_PLAN.compile_flags, SAME_UNINITIALISED_BYTES,
+    *REPORTS_COMPARISONS, "-c", "-o",
 )
 RUNTIME_FLAGS = ("-std=c17", "-O0", "-fno-builtin", "-c", "-o")
 WRAP_FLAGS = tuple(f"-Wl,--wrap={name}" for name in ("main", "malloc", "calloc", "realloc"))
@@ -206,7 +208,7 @@ class _Replay:
         clang, runtime = str(ctx.tools.clang), leanc_runtime_dir() / RUNTIME_SOURCE
         objects = [str(self.directory / name) for name in ("harness.o", "runtime.o")]
         program = [
-            clang, *instrumented_compile_flags(ctx, PLAN), SAME_UNINITIALISED_BYTES, *ctx.spec.sources.editable,
+            clang, *instrumented_compile_flags(ctx, PLAN), SAME_UNINITIALISED_BYTES, *REPORTS_COMPARISONS, *ctx.spec.sources.editable,
             INPUT_TYPE_BY_SUFFIX, *objects, *WRAP_FLAGS, "-o", str(self.directory / PROGRAM_NAME),
         ]
         return {
@@ -280,7 +282,8 @@ class _Replay:
         chosen_by_cbmc = [_why_not_completed(code, inputs.exact) for code, inputs in zip(codes, paths, strict=False)]
         chosen_by_cbmc += [NOT_STARTED] * (len(chosen) - len(paths))
         copies = [_why_not_completed(code) for code in codes[len(paths) :]]
-        return {**_counts(chosen_by_cbmc), "changed_copies": _counts(copies)}
+        changed_copies = {**_counts(copies), "from_comparisons": endings.from_comparisons if copies else 0}
+        return {**_counts(chosen_by_cbmc), "changed_copies": changed_copies}
 
 
 def _why_not_completed(code: int, exact: bool = True) -> str | None:
