@@ -159,6 +159,9 @@ PROVED = {
 }
 
 
+MADE = "const char *made = (const char *)(unsigned long)x; (void)made;"
+
+
 def program(statements: str) -> str:
     for word, meaning in (("EITHER", EITHER), ("STORE", STORE)):
         while f"{word}(" in statements:
@@ -250,7 +253,7 @@ def inductive_outcome(tmp_path, source: str, contract: dict, in_the_harness: str
     tmp_path.mkdir(exist_ok=True)
     path = tmp_path / "tally.c"
     path.write_text(source, encoding="utf-8")
-    harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
+    harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8").replace("{\n", f"{{\n{in_the_harness}", 1)
     ctx = tally_context(
         tmp_path, data=tally_spec_data(("tally_below",)), source=path, contracts=json.dumps({"loops": [contract]}), extra={INDUCTIVE_HARNESS: harness}
     )
@@ -274,6 +277,14 @@ def test_the_inductive_gate_refuses_a_pointer_that_may_have_an_unknown_object(tm
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
 def test_the_inductive_gate_refuses_a_pointer_made_from_an_integer(tmp_path):
-    source = WALK.replace("LOOP", LOOPS[0]).replace("int i = 0;", "const char *made = (const char *)(unsigned long)x; (void)made; int i = 0;")
+    source = WALK.replace("LOOP", LOOPS[0]).replace("int i = 0;", f"{MADE} int i = 0;")
     result = inductive_outcome(tmp_path, source, WALK_CONTRACT)
     assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"] == ["a pointer made from an integer in tally_below()"], result.summary
+    assert result.details[APPROVED_FILE_PROBLEMS] == []
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+def test_a_pointer_that_the_inductive_harness_makes_from_an_integer_holds_for_every_candidate(tmp_path):
+    result = inductive_outcome(tmp_path, WALK.replace("LOOP", LOOPS[0]), WALK_CONTRACT, f"int x = nondet_int(); {MADE}")
+    (named,) = result.details[APPROVED_FILE_PROBLEMS]
+    assert result.outcome is Outcome.INCONCLUSIVE and "a pointer made from an integer in main()" in named and named in result.summary

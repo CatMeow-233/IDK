@@ -98,8 +98,8 @@ def _unrepairable_outcome(initial: VerificationResult, max_rounds: int) -> Repai
             status=initial.status,
             final=initial,
             message=(
-                f"{initial.status.value} is not repairable by editing the code under test "
-                "(it needs a human decision: approve the spec, adjust bounds in a new spec version, fix the toolchain, ...)"
+                f"{initial.status.value} is not repairable by a repair round (it needs a human decision: approve the spec, "
+                "adjust bounds in a new spec version, make the code change that a proof gate asks for, fix the toolchain, ...)"
                 + _stalled_loop_note(initial)
             ),
         )

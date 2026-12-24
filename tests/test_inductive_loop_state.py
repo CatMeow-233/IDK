@@ -5,6 +5,7 @@ from inductive_build_support import TALLY_SOURCE
 from inductive_gate_support import VERIFY_LABEL, codes
 from inductive_soundness_support import below_contract, below_gate
 
+from leanc.backends.inductive.loop_state import LOOP_STATE_DETAIL
 from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL, LOST_WRITE, PROGRAM_LABEL
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -73,12 +74,13 @@ def test_state_that_cbmc_does_not_check_in_a_contracted_loop_gives_no_verdict(tm
     result = _gate(tmp_path, helper, step)
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
     assert problem in result.summary and VERIFY_LABEL not in result.details["argv"]
+    assert problem in result.details[LOOP_STATE_DETAIL][0]
 
 
 @pytest.mark.parametrize("name", CHECKED)
 def test_state_that_a_loop_cannot_change_is_no_problem(tmp_path, name):
     result = _gate(tmp_path, *CHECKED[name])
-    assert result.outcome is Outcome.PASS, result.summary
+    assert result.outcome is Outcome.PASS and result.details[LOOP_STATE_DETAIL] == [], result.summary
 
 
 def test_a_static_local_of_the_looping_function_itself_is_forgotten_by_cbmc(tmp_path):

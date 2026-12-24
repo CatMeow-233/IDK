@@ -189,7 +189,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 `inductive` 關卡也是證明關卡。只剩證明關卡未通過、且其中包含 `inductive` 的回合只能修改 `inductive.contracts`
 （迴圈契約檔）：改動其他任何檔案，包括 C 原始碼，在驗證前就被拒絕（`CONTRACTS_ONLY_ROUND`），否則模型可以用「把長度夾小」
-這類修改換取歸納證明。另外，`inductive` 關卡在修復開始時不是 PASS 時，**任何**回合中 C 程式碼（`inductive.contracts` 以外的
+這類修改換取歸納證明。沒有契約能解決的問題（未規定的求值順序、由整數做出的指標、`details.unchecked_loop_state` 列出的、CBMC 看不見的迴圈狀態）
+不開始這種回合：程式碼要由人修改。另外，`inductive` 關卡在修復開始時不是 PASS 時，**任何**回合中 C 程式碼（`inductive.contracts` 以外的
 可編輯檔）與修復開始時不同、而且通過 `inductive` 關卡的候選，在驗證後被拒絕（`INDUCTIVE_CODE_EDIT`）：不接受、不寫回，原始碼
 保存在 `repair/round-<n>/blocked-candidate/` 供人審查；代價是正確的程式碼修正也要由人套用。判定 inductive 證明修復的進展時，
 `inductive` 階段的原因代碼（數字以 `#` 取代、不含行號）與失敗一起比較；修復 prompt 附上失敗的迴圈類別與位置、被拒絕的子句與原因。
