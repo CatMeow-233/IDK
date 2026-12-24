@@ -12,7 +12,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
 
@@ -40,9 +40,15 @@ Result = TypeVar("Result")
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 SIGNAL_EXIT_BASE = 128
 
+
+@dataclass
+class _Children:
+    live: set[subprocess.Popen] = field(default_factory=set)
+    stopping: bool = False
+
+
 _CHILDREN_LOCK = threading.RLock()
-_LIVE_CHILDREN: set[subprocess.Popen] = set()
-_STOPPING = threading.Event()
+_CHILDREN = _Children()
 
 
 class ApproveFailed(RuntimeError):
@@ -120,9 +126,9 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 def stop_children() -> bool:
     with _CHILDREN_LOCK:
-        first = not _STOPPING.is_set()
-        _STOPPING.set()
-        live = list(_LIVE_CHILDREN)
+        first = not _CHILDREN.stopping
+        _CHILDREN.stopping = True
+        live = list(_CHILDREN.live)
     for proc in live:
         _kill_tree(proc)
     return first
@@ -135,7 +141,7 @@ def _on_stop_signal(signum: int, frame: object) -> None:
 
 @contextmanager
 def children_stopped_on_signals() -> Iterator[None]:
-    _STOPPING.clear()
+    _CHILDREN.stopping = False
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -149,13 +155,13 @@ def children_stopped_on_signals() -> Iterator[None]:
 
 def _start_child(argv: list[str], env: dict[str, str], cwd: Path, decode_errors: str) -> subprocess.Popen:
     with _CHILDREN_LOCK:
-        if _STOPPING.is_set():
+        if _CHILDREN.stopping:
             raise ChildrenStopped("the run is stopping")
         proc = subprocess.Popen(
             argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors=decode_errors,
             start_new_session=True,
         )
-        _LIVE_CHILDREN.add(proc)
+        _CHILDREN.live.add(proc)
     return proc
 
 
@@ -171,7 +177,7 @@ def communicate(
         raise
     finally:
         with _CHILDREN_LOCK:
-            _LIVE_CHILDREN.discard(proc)
+            _CHILDREN.live.discard(proc)
     return proc.returncode, out, err
 
 
