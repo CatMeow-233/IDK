@@ -19,7 +19,7 @@ from leanc.lang.clang_ast import (
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import RefusedCode, children, has_source, nodes
 from leanc.rules.preprocessor import origin_lines
-from leanc.rules.symbol_names import is_changed_by_a_pragma
+from leanc.rules.symbol_names import is_renamed_by_the_project
 
 __all__ = ["AST_DUMP_FLAGS", "file_role", "is_read", "project_unit"]
 
@@ -51,7 +51,7 @@ def _under(path: str, root: str) -> bool:
 
 
 def is_read(declaration: dict, snapshot: Path) -> bool:
-    if declaration[KIND_KEY] in TYPE_DECLARATIONS or is_changed_by_a_pragma(declaration):
+    if declaration[KIND_KEY] in TYPE_DECLARATIONS or is_renamed_by_the_project(declaration):
         return True
     return file_role(declaration[PLACE_KEY][0], snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
 
@@ -70,7 +70,8 @@ def project_unit(source: str, root: dict, text: str, snapshot: Path) -> Unit:
 
     declarations = []
     for declaration in children(root):
-        place(declaration)
+        for node in (declaration, *children(declaration)):
+            place(node)
         if PLACE_KEY not in declaration and declaration[KIND_KEY] in CODE_AND_OBJECTS and has_source(declaration):
             raise RefusedCode(f"clang's syntax tree gives no readable place for {declaration.get('name')}")
         if PLACE_KEY in declaration and is_read(declaration, snapshot):

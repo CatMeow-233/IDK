@@ -64,7 +64,7 @@ def _project(tmp_path: Path, header: str, body: str, assumed: str = "a >= 0") ->
 @pytest.mark.parametrize(
     ("header", "body", "assumed", "place"),
     [
-        (RENAMED, KEEP, "a >= 0", f"{HEADER}:5 w_count"),
+        (RENAMED, KEEP, "a >= 0", f"{HEADER}:4 w_count"),
         (SECOND_NAME_OF_THE_TARGET + "extern int w_last;\n", WRONG_FOR_THREE, "w_model(a) == 1", f"{HEADER}:3 w_model"),
     ],
     ids=["an object that CBMC keeps twice", "the checked function in an assumption"],
