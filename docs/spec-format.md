@@ -200,6 +200,8 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   CBMC 不會執行。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
 * 契約只是提案：CBMC 證明 invariant 在進入時成立、從任意滿足 invariant 的狀態走一步後仍成立、迴圈只寫入 assigns 列出的物件
   （包括被呼叫函式的寫入）、decreases 每步嚴格遞減；沒有任何子句被假設。
+* 迴圈透過指標寫入時，不要移動該指標，也不要把它（或以 `__CPROVER_object_whole` 涵蓋它的物件）列入 assigns：請移動索引（`p[i]`）。
+  迴圈呼叫的函式不要使用靜態區域變數：請在檔案作用域宣告，並列入 assigns。違反時關卡是 `INCONCLUSIVE`（`gate_inconclusive`）。
 
 ### 子句文法
 
