@@ -91,6 +91,8 @@ TARGETS = {
     (HELPER, "unknown", INSIDE_AN_OBJECT): False,
     (HELPER, "unknown", "object_descriptor(integer_address, unknown)"): True,
     (HELPER, "object_descriptor(integer_address, unknown)"): False,
+    (HELPER, "object_descriptor(integer_address, unknown)", "object_descriptor(NULL-object, unknown)", AN_OBJECT): True,
+    (HELPER, "object_descriptor(integer_address, unknown)", "object_descriptor(NULL-object, unknown)", INSIDE_AN_OBJECT): False,
     (CHECKED, "unknown", "object_descriptor(f::1::p$object, 0)"): True,
     (CHECKED, "object_descriptor(f::1::p$object, 0)"): False,
     (CHECKED.replace("f::", "strlen::"), "unknown"): False,

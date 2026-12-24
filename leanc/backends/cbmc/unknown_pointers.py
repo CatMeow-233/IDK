@@ -59,7 +59,7 @@ def _is_unknown(target: str) -> bool:
 
 def _has_a_check(pointer: str, targets: Sequence[str], functions: Collection[str]) -> bool:
     checked = CHECKED_POINTER_RE.fullmatch(pointer)
-    if checked is None or ANY_OBJECT not in targets:
+    if checked is None or not any(target == ANY_OBJECT or _is_null(target) for target in targets):
         return False
     return checked["function"] in functions if checked["function"] else not any(map(PLACE_IN_AN_OBJECT_RE.fullmatch, targets))
 
