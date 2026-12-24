@@ -100,7 +100,10 @@ TARGETS = {
     (f"{CHECKED}..next", "unknown"): False,
 }
 CALLED_ASSUMPTION = {"kind": "DeclRefExpr", "referencedDecl": {"kind": "FunctionDecl", "name": "__CPROVER_assume"}}
-HIDDEN_ACCESS = "static int at(int (*f)(int)) { return (*({ int (*g)(int) = f; g; }))(1); }"
+HIDDEN_ACCESSES = [
+    "static int at(int (*f)(int)) { return (*({ int (*g)(int) = f; g; }))(1); }",
+    "static void clear(int *p) { __CPROVER_havoc_object(({ int *q = p; q; })); }",
+]
 CHECK_RE = re.compile(r"\(\{ __auto_type lean_c_pointer_used = \(([^(){}]*)\);")
 PLACES = """static int places(struct node *n, struct node nodes[], int i, int table[2][3], int **rows, const char *text, int (*call)(int))
 {
@@ -213,7 +216,7 @@ def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_clang")
-@pytest.mark.parametrize("declarations", [HIDDEN_ACCESS, "static int lean_c_pointer_used;", f"_Bool {KNOWN_OBJECT_CHECK}(const void *);"])
+@pytest.mark.parametrize("declarations", [*HIDDEN_ACCESSES, "static int lean_c_pointer_used;", f"_Bool {KNOWN_OBJECT_CHECK}(const void *);"])
 def test_a_unit_that_cannot_take_the_checks_keeps_its_refusal(tmp_path, declarations):
     assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).inserted.pointers is None
 

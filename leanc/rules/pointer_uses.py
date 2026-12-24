@@ -4,7 +4,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import replace
 
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, DEREFERENCE, PARENTHESES, SUBSCRIPT, UNARY_OPERATOR, evaluated_nodes, inner, nodes,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, PARENTHESES, SUBSCRIPT, UNARY_OPERATOR, evaluated_nodes, inner, nodes,
     type_text,
 )
 from leanc.rules.clang_tree import CASTS, Wrap, end_offset, source_offset
@@ -46,9 +46,15 @@ def _names_its_object(pointer: dict) -> bool:
     return plain.get("castKind") == ARRAY_DECAY or (plain["kind"] == UNARY_OPERATOR and plain["opcode"] == ADDRESS_OF)
 
 
+def _is_a_pointer_from_statements(node: dict) -> bool:
+    return node["kind"] == STATEMENT_EXPRESSION and "*" in type_text(node)
+
+
 def _uses(root: dict) -> Iterator[tuple[dict, bool]]:
     assumed = code_of_assumptions(root)
     for access, is_constant in evaluated_nodes(root):
+        if access["kind"] == CALL:
+            yield from ((argument, False) for argument in inner(access)[1:])
         for pointer in [] if is_constant else map(_moved_pointer, _pointer_operands(access)):
             takes_a_check = id(access) not in assumed and points_to_an_object(pointer)
             if not (takes_a_check and _names_its_object(pointer)):
@@ -58,7 +64,7 @@ def _uses(root: dict) -> Iterator[tuple[dict, bool]]:
 def not_null_checks(root: dict, text: str) -> tuple[Wrap, ...] | None:
     uses = list(_uses(root))
     unchecked = (part for pointer, takes_a_check in uses if not takes_a_check for part in nodes(pointer))
-    if USED_POINTER in text or KNOWN_OBJECT_CHECK in text or any(part["kind"] == STATEMENT_EXPRESSION for part in unchecked):
+    if USED_POINTER in text or KNOWN_OBJECT_CHECK in text or any(map(_is_a_pointer_from_statements, unchecked)):
         return None
     closing = f"); {not_null(USED_POINTER)}{VALUE}"
     return tuple(Wrap(source_offset(pointer), end_offset(pointer), OPENING, closing) for pointer, takes_a_check in uses if takes_a_check)
