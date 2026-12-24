@@ -137,8 +137,7 @@ class SymexListing:
     def repeated_reads(self, with_an_address: Collection[str]) -> Iterator[LostAccess]:
         read: dict[str, frozenset[str]] = {}
         compared: dict[str, LostAccess] = {}
-        several = {_pointer_variable(name) for name, found in self.stand_ins.items() if len(found.pointers) > 1}
-        changed = {name for name in self.stand_ins if _pointer_variable(name) in several}
+        changed = {name for name, found in self.stand_ins.items() if len(found.pointers) > 1}
         unseen = set(changed)
         for step in self.steps:
             if STAND_IN_RE.fullmatch(step.target) is not None:
