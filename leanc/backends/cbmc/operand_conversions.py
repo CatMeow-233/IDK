@@ -9,7 +9,7 @@ from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESS
 from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
 from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS, snapshot_file
 from leanc.backends.clang import sandbox_visible_path
-from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_unit
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_records, project_unit
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
@@ -17,12 +17,13 @@ from leanc.rules.address_values import refuse_address_values
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.clang_tree import RefusedCode, Wrap, integer_types, parsed_tree, wrapped
+from leanc.rules.clang_tree import RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
 from leanc.rules.constant_values import EvaluatedCode
-from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
+from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
+from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
@@ -75,8 +76,21 @@ ClangRunner = Callable[[str, list[str], Limits], ProcResult]
 
 @dataclass(frozen=True)
 class ReadUnit:
-    text: str | ToolProblem
+    checked: str | ToolProblem
     tree: Unit | None = None
+    inserted: tuple[Wrap, ...] = ()
+    accesses: tuple[PointerAccess, ...] = ()
+    member_arrays: frozenset[str] = frozenset()
+
+    @property
+    def text(self) -> str | ToolProblem:
+        return self.text_beside(self.member_arrays)
+
+    def text_beside(self, member_arrays: frozenset[str]) -> str | ToolProblem:
+        if isinstance(self.checked, ToolProblem):
+            return self.checked
+        exact = tuple(access.exact for access in self.accesses if not access.kinds.isdisjoint(member_arrays))
+        return wrapped(self.checked, (*self.inserted, *exact))
 
 
 @dataclass(frozen=True)
@@ -137,7 +151,7 @@ class _Unit:
         except RefusedCode as unreadable:
             return self.problem(str(unreadable))
 
-    def converted(self, text: str, root: dict) -> str | ToolProblem:
+    def converted(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         view = clang_view(text)
         integers = integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
         try:
@@ -149,17 +163,22 @@ class _Unit:
             refuse_outliving_temporaries(root, view)
             refuse_writable_literals(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
-            quotients = quotient_checks(EvaluatedCode.of(root, view, integers))
-            checks = (*float_to_integer_checks(root, view, integers), *quotients)
-            ends = block_ends(root, view)
+            code = EvaluatedCode.of(root, view, integers)
+            checks = (*float_to_integer_checks(root, view, integers), *quotient_checks(code))
+            inserted = (*rewrite.operands, *checks, *block_ends(root, view))
+            elements = ElementKinds(typedefs_of(root), integers)
+            accesses = pointer_accesses(code, elements)
         except RefusedCode as refused:
-            return self.refused(refused, view, text)
+            return ReadUnit(self.refused(refused, view, text), tree)
         except RecursionError:
-            return self.problem(NESTED_TOO_DEEPLY)
-        checked = (*rewrite.operands, *checks, *ends)
-        rewrite = rewrite.with_casts(tuple(Wrap(check.begin, check.end, "(", ")") for check in checks))
+            return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
+        problem = self.changed_meaning(view, rewrite.with_casts(tuple(Wrap(check.begin, check.end, "(", ")") for check in checks)))
+        member_arrays = elements.in_member_arrays(project_records(tree, self.ctx.snapshot_dir))
+        return ReadUnit(problem or text, tree, inserted, accesses, member_arrays)
+
+    def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
         if not rewrite.operands and not rewrite.signed_types:
-            return wrapped(text, ends)
+            return None
         code = self.output(AS_WRITTEN, view, CODE_FLAGS)
         converted = self.output(CONVERTED, rewrite.converted(view), CODE_FLAGS) if rewrite.operands else code
         signed = self.output(WITH_SIGNED_ENUMS, rewrite.with_signed_enums(view), CODE_FLAGS) if rewrite.signed_types else converted
@@ -170,9 +189,7 @@ class _Unit:
         if changed is not None:
             return self.problem(MEANING_CHANGED, function=changed)
         still_read = differing_function(converted, signed, whatever_the_sign=True)
-        if still_read is not None:
-            return self.problem(SIGN_STILL_READ, function=still_read)
-        return wrapped(text, checked)
+        return None if still_read is None else self.problem(SIGN_STILL_READ, function=still_read)
 
 
 def operands_converted(
@@ -187,7 +204,7 @@ def operands_converted(
     if isinstance(syntax, ToolProblem):
         return ReadUnit(syntax)
     root, tree = syntax
-    return ReadUnit(unit.converted(text, root), tree)
+    return unit.converted(text, root, tree)
 
 
 def unit_tree(
