@@ -4,14 +4,14 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-from leanc.backends.cbmc.symbol_table import SOURCE_LOCATION_KEY, Symbol, SymbolTable
+from leanc.backends.cbmc.symbol_table import SOURCE_LOCATION_KEY, Symbol, SymbolTable, named_sub, node_id
 from leanc.rules.record_layout import Member, Record, RecordKind, RecordSet, record_label
 
-__all__ = ["cbmc_records"]
+__all__ = ["RECORD_TAG_TYPES", "cbmc_records"]
 
 RECORD_KINDS = {"struct": RecordKind.STRUCT, "union": RecordKind.UNION}
 RECORD_TAG_TYPES = frozenset({"struct_tag", "union_tag"})
-TAG_TYPES = frozenset({"struct_tag", "union_tag", "c_enum_tag"})
+TAG_TYPES = RECORD_TAG_TYPES | {"c_enum_tag"}
 WIDTH_TYPES = frozenset({"signedbv", "unsignedbv", "bv", "c_bool", "floatbv", "fixedbv", "pointer", "c_bit_field", "bool"})
 SEQUENCE_TYPES = frozenset({"array", "vector"})
 ENUM_TYPE = "c_enum"
@@ -27,25 +27,15 @@ class _Unreadable(ValueError):
     pass
 
 
-def _named(node: Any, key: str) -> Any:
-    named = node.get("namedSub") if isinstance(node, dict) else None
-    return named.get(key) if isinstance(named, dict) else None
-
-
-def _id(node: Any) -> str | None:
-    value = node.get("id") if isinstance(node, dict) else None
-    return value if isinstance(value, str) else None
-
-
 def _only_sub(node: Any) -> Any:
     sub = node.get("sub") if isinstance(node, dict) else None
     if not isinstance(sub, list) or len(sub) != 1:
-        raise _Unreadable(f"a {_id(node)} type without one element type")
+        raise _Unreadable(f"a {node_id(node)} type without one element type")
     return sub[0]
 
 
 def _components(node: Any) -> list[Any]:
-    listed = _named(node, "components")
+    listed = named_sub(node, "components")
     sub = listed.get("sub") if isinstance(listed, dict) else None
     return list(sub) if isinstance(sub, list) else []
 
@@ -55,9 +45,9 @@ class _Types:
     table: SymbolTable
 
     def resolved(self, node: Any) -> Any:
-        if _id(node) not in TAG_TYPES:
+        if node_id(node) not in TAG_TYPES:
             return node
-        identifier = _id(_named(node, "identifier"))
+        identifier = node_id(named_sub(node, "identifier"))
         symbol = self.table.get(identifier or "")
         if symbol is None or not symbol.is_type:
             raise _Unreadable(f"the tag {identifier} that is not in the symbol table")
@@ -67,9 +57,9 @@ class _Types:
         if depth > MAX_TYPE_DEPTH:
             raise _Unreadable("types nested too deep")
         node = self.resolved(node)
-        type_id = _id(node)
+        type_id = node_id(node)
         if type_id in WIDTH_TYPES:
-            width = _id(_named(node, "width"))
+            width = node_id(named_sub(node, "width"))
             if width is None or not width.isdecimal():
                 raise _Unreadable(f"a {type_id} type without a width")
             return int(width)
@@ -80,26 +70,26 @@ class _Types:
         if type_id == COMPLEX_TYPE:
             return COMPLEX_PARTS * self.width(_only_sub(node), depth + 1)
         if type_id == "struct":
-            return sum(self.width(_named(c, "type"), depth + 1) for c in _components(node))
+            return sum(self.width(named_sub(c, "type"), depth + 1) for c in _components(node))
         if type_id == "union":
-            return max((self.width(_named(c, "type"), depth + 1) for c in _components(node)), default=0)
+            return max((self.width(named_sub(c, "type"), depth + 1) for c in _components(node)), default=0)
         raise _Unreadable(f"the type id {type_id!r}")
 
     @staticmethod
     def count(node: Any) -> int:
-        size = _named(node, "size")
-        value = _id(_named(size, "value")) if _id(size) == CONSTANT_ID else None
+        size = named_sub(node, "size")
+        value = node_id(named_sub(size, "value")) if node_id(size) == CONSTANT_ID else None
         if value is None:
-            raise _Unreadable(f"a {_id(node)} type without a constant size")
+            raise _Unreadable(f"a {node_id(node)} type without a constant size")
         try:
             return int(value, HEXADECIMAL_BASE)
         except ValueError as error:
-            raise _Unreadable(f"a {_id(node)} type whose size {value[:40]!r} is not a number") from error
+            raise _Unreadable(f"a {node_id(node)} type whose size {value[:40]!r} is not a number") from error
 
     def element_bits(self, node: Any) -> int | None:
         element = None
         for _ in range(MAX_TYPE_DEPTH):
-            if _id(node) not in SEQUENCE_TYPES:
+            if node_id(node) not in SEQUENCE_TYPES:
                 return element
             node = self.resolved(_only_sub(node))
             element = self.width(node)
@@ -108,16 +98,16 @@ class _Types:
     def members(self, node: Any, base: int, path: tuple[str, ...], depth: int = 0) -> list[Member]:
         if depth > MAX_TYPE_DEPTH:
             raise _Unreadable("records nested too deep")
-        sequential = _id(node) == "struct"
+        sequential = node_id(node) == "struct"
         found: list[Member] = []
         offset = base
         for component in _components(node):
-            member_type = _named(component, "type")
+            member_type = named_sub(component, "type")
             width = self.width(member_type)
-            anonymous = _named(component, "anonymous") is not None
-            bit_field = _id(member_type) == BIT_FIELD_TYPE
-            if _named(component, "#is_padding") is None and not (anonymous and bit_field):
-                name = "" if anonymous else (_id(_named(component, "name")) or "")
+            anonymous = named_sub(component, "anonymous") is not None
+            bit_field = node_id(member_type) == BIT_FIELD_TYPE
+            if named_sub(component, "#is_padding") is None and not (anonymous and bit_field):
+                name = "" if anonymous else (node_id(named_sub(component, "name")) or "")
                 found.extend(self.member(member_type, offset, width, path, name, bit_field, depth))
             if sequential:
                 offset += width
@@ -127,7 +117,7 @@ class _Types:
         self, member_type: Any, offset: int, width: int, path: tuple[str, ...], name: str, bit_field: bool, depth: int
     ) -> list[Member]:
         target = self.resolved(member_type)
-        if _id(target) not in RECORD_KINDS:
+        if node_id(target) not in RECORD_KINDS:
             return [Member((*path, name), offset, width, bit_field=bit_field, element_bits=self.element_bits(target))]
         member_path = (*path, name) if name else path
         nested = self.members(target, offset, member_path, depth + 1)
@@ -143,8 +133,8 @@ def _line(symbol: Symbol) -> int | None:
 
 
 def _defined(symbol: Symbol, cwd: str) -> tuple[str | None, int | None] | None:
-    location = _named(symbol.type_node, SOURCE_LOCATION_KEY)
-    file, line = _id(_named(location, "file")), _id(_named(location, "line"))
+    location = named_sub(symbol.type_node, SOURCE_LOCATION_KEY)
+    file, line = node_id(named_sub(location, "file")), node_id(named_sub(location, "line"))
     if not file or line is None or not line.isdecimal():
         return None
     return (os.path.normpath(os.path.join(cwd, file)), int(line))
@@ -159,7 +149,7 @@ def _record(symbol: Symbol, types: _Types, cwd: str) -> Record:
         size = types.width(symbol.type_node)
     except _Unreadable as unreadable:
         problem = str(unreadable)
-    tag = _id(_named(symbol.type_node, "tag")) or None
+    tag = node_id(named_sub(symbol.type_node, "tag")) or None
     kind = RECORD_KINDS[symbol.type_id]
     defined = _defined(symbol, cwd) if tag is not None else None
     return Record(kind, tag, _file(symbol, cwd), _line(symbol), size, members, record_label(kind, tag), problem, defined)
@@ -169,12 +159,12 @@ def cbmc_records(table: SymbolTable, cwd: str) -> RecordSet:
     types = _Types(table)
     records: dict[str, Record] = {}
     for symbol in table.values():
-        if symbol.is_type and symbol.type_id in RECORD_KINDS and _named(symbol.type_node, "incomplete") is None:
+        if symbol.is_type and symbol.type_id in RECORD_KINDS and named_sub(symbol.type_node, "incomplete") is None:
             records[symbol.name] = _record(symbol, types, cwd)
     typedefs: dict[str, Record] = {}
     for symbol in table.values():
         if symbol.is_type and symbol.is_global_name and symbol.type_id in RECORD_TAG_TYPES:
-            target = records.get(_id(_named(symbol.type_node, "identifier")) or "")
+            target = records.get(node_id(named_sub(symbol.type_node, "identifier")) or "")
             if target is not None:
                 typedefs[symbol.name] = target
     return RecordSet(tuple(records.values()), typedefs)

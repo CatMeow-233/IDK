@@ -12,6 +12,7 @@ from leanc.rules.clang_tree import (
     BIT_FIELD_MARK,
     CASTS,
     COMPOUND_ASSIGNMENT,
+    ENUM_CONSTANT_DECL,
     ENUM_DECL,
     ENUM_WORD,
     FIELD_DECL,
@@ -27,6 +28,7 @@ from leanc.rules.clang_tree import (
     children,
     constant_of,
     end_offset,
+    enumerators_of,
     hidden_definitions,
     nodes,
     shortened,
@@ -55,7 +57,6 @@ __all__ = [
     "with_constants_of_the_enum_type",
 ]
 
-ENUM_CONSTANT_DECL = "EnumConstantDecl"
 REFERENCE = "DeclRefExpr"
 STRING = "StringLiteral"
 SUBSCRIPT = "ArraySubscriptExpr"
@@ -72,7 +73,6 @@ SIGNED_ENUMERATOR = "leanc_signed_enum"
 PLAIN_TYPE_SPECIFIER = "typeof "
 SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
 FILE_SCOPE = ""
-CODE_IN_AN_ARRAY_SIZE = "an array size holds a compound literal or a statement expression, which clang's syntax tree does not show"
 DEFINED_IN_AN_EXPRESSION = (
     "CBMC computes with enum operands as int, and clang's syntax tree does not show the enum type `{code}`, which is defined inside an "
     "expression or a parameter list; define the type on its own first"
@@ -93,7 +93,6 @@ _INT_ENUMERATOR_RE = re.compile(r"\s*\w+\s*=(?>(?:0[xX][0-7]?[0-9a-fA-F]{1,7}|1?
 _LINE_MARKER_RE = re.compile(r"^[ \t]*#[ \t]*\d+[ \t]+\"[^\n]*$", re.MULTILINE)
 _ATOMIC_RE = re.compile(r"\b_Atomic\b(?P<specifier>(?=\s*\())?")
 _TAGGED_RE = re.compile(r"enum (?:\w+::)*(\w+)")
-_CODE_IN_AN_ARRAY_SIZE_RE = re.compile(r"\[[^\[\]]*[()]\{")
 _UNNAMED_RE = re.compile(r"enum .*\(unnamed .*?(:\d+:\d+)\)")
 _ENUM_TYPE_RE = re.compile(r"(?:(?:const|volatile) )*enum (?:\w+|\(unnamed [^()]*\))")
 _NAMED_BY_AN_ENUM_RE = re.compile(r"\benum\b[^{};]*(?:\{[^{}]*\})?\s*(\w+)\s*;")
@@ -240,18 +239,6 @@ def _inside_none(spans: list[tuple[int, int]]) -> Callable[[int], bool]:
     return lambda offset: ends[bisect_right(starts, offset)] <= offset
 
 
-def _constants(enum: dict) -> list[dict]:
-    return [child for child in children(enum) if child["kind"] == ENUM_CONSTANT_DECL]
-
-
-def _values(constants: list[dict]) -> list[int]:
-    values: list[int] = []
-    for constant in constants:
-        stated = constant_of(constant)
-        values.append(stated if stated is not None else values[-1] + 1 if values else 0)
-    return values
-
-
 def _underlying(enum: dict, values: list[int], widest: int = INT_BITS) -> IntegerType | None:
     low, high = min(values), max(values)
     narrowest = min(SIGNED_NAMES) if any(child["kind"] == "PackedAttr" for child in children(enum)) else INT_BITS
@@ -279,7 +266,7 @@ class _Enums:
         for node in nodes(root):
             if node.get("fixedUnderlyingType"):
                 raise RefusedCode("an enum type names its underlying type, which CBMC ignores")
-            if node.get("kind") == ENUM_DECL and _constants(node):
+            if node.get("kind") == ENUM_DECL and any(child["kind"] == ENUM_CONSTANT_DECL for child in children(node)):
                 kind = enums.define(node, uses)
                 if kind is not None:
                     by_id[node["id"]] = kind
@@ -295,8 +282,7 @@ class _Enums:
         return enums
 
     def define(self, node: dict, uses: str) -> IntegerType | None:
-        constants = _constants(node)
-        values = _values(constants)
+        constants, values = map(list, zip(*enumerators_of(node)))
         first_wide = next((index for index, value in enumerate(values) if not _fits_int(value)), len(values))
         if first_wide < len(values) - 1:
             self.retyped.update((constant["id"], constant) for constant in constants[first_wide:])
@@ -350,8 +336,6 @@ class _Operands:
     def read(self, root: dict) -> None:
         for node in nodes(root):
             kind, parts = node["kind"], children(node)
-            if _CODE_IN_AN_ARRAY_SIZE_RE.search(spelled_type(node.get("type"))):
-                raise RefusedCode(CODE_IN_AN_ARRAY_SIZE)
             if kind == FIELD_DECL and node.get(BIT_FIELD_MARK):
                 self.bit_field(node)
             elif kind in (REFERENCE, STRING) and self.enums.retyped:
@@ -428,10 +412,9 @@ def enum_rewrite(root: dict, text: str) -> EnumRewrite:
 
 def _definitions(root: dict) -> Iterator[_Definition]:
     for node in nodes(root):
-        if node.get("kind") == ENUM_DECL and (constants := _constants(node)):
-            values = _values(constants)
-            names = (constant["name"] for constant in constants)
-            yield _Definition(node, dict(zip(names, values)), _underlying(node, values, LONG_BITS))
+        if node.get("kind") == ENUM_DECL and (enumerators := enumerators_of(node)):
+            values = {constant["name"]: value for constant, value in enumerators}
+            yield _Definition(node, values, _underlying(node, [*values.values()], LONG_BITS))
 
 
 def every_constant_is_int(root: dict) -> bool:
@@ -463,7 +446,7 @@ def with_constants_of_the_enum_type(root: dict, text: str) -> str:
     types: list[Wrap] = []
     for node, _, kind in _definitions(root):
         begin = source_offset(node)
-        brace = code.rfind("{", begin, source_offset(_constants(node)[0]))
+        brace = code.rfind("{", begin, source_offset(enumerators_of(node)[0][0]))
         if kind is None or brace < 0:
             raise RefusedCode(NOT_SHOWN.format(code=shortened(code[begin : end_offset(node)])))
         types.append(Wrap(brace, brace, f": {kind.name} ", ""))

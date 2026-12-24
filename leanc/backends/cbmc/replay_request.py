@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import struct
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputSites, ReplayInputs, ValueKind
+
+__all__ = [
+    "MAX_PATHS",
+    "MAX_REQUEST_BYTES",
+    "NO_VALUE_SHOWN",
+    "ReplayLimits",
+    "RunEndings",
+    "constants_spelled_in",
+    "listed_values",
+    "paths_that_fit",
+    "replay_request",
+    "run_endings",
+]
+
+MAX_PATHS = 32
+MAX_REQUEST_BYTES = 32 * 1024 * 1024
+MAX_CONSTANTS = 4096
+REQUEST = "<QIIIIII"
+WORD_BITS = 64
+WORD_BYTES = 8
+FLOAT_FORMATS = {4: "<f", 8: "<d"}
+MAX_LISTED_INPUTS = 6
+MAX_LISTED_PARTS = 8
+ALLOCATED = "malloc()"
+NO_VALUE_SHOWN = "it reads no value that can be shown"
+CONSTANT_RE = re.compile(r"(?<![\w.])(?P<number>0[xX][0-9a-fA-F]{1,16}|0[bB][01]{1,64}|[0-9]{1,24})[uUlL]*(?![\w.])|'(?P<letter>[^'\\\n])'")
+OCTAL_RE = re.compile(r"0[0-7]+")
+BASE_BY_PREFIX = {"0x": 16, "0b": 2}
+RUN_ENDINGS_RE = re.compile(r"(?P<codes>(?:[0-9]+ )*)(?:\n(?P<taken>(?:[0-9a-f]{2})*))?")
+LEAF_RE = re.compile(rf"[^{re.escape(ValueKind.CONTINUED)}]{re.escape(ValueKind.CONTINUED)}*")
+
+
+@dataclass(frozen=True)
+class ReplayLimits:
+    memory_mb: int
+    run_s: float
+    total_s: float
+
+
+@dataclass(frozen=True)
+class RunEndings:
+    codes: tuple[int, ...] = ()
+    taken: bytes = b""
+
+
+def _constant(found: re.Match) -> int:
+    if found["letter"]:
+        return ord(found["letter"])
+    number = found["number"].lower()
+    base = 8 if OCTAL_RE.fullmatch(number) else BASE_BY_PREFIX.get(number[:2], 10)
+    return int(number, base)
+
+
+def constants_spelled_in(texts: Iterable[str]) -> list[int]:
+    values = {_constant(found) for text in texts for found in CONSTANT_RE.finditer(text)}
+    return sorted(value for value in values if value < 1 << WORD_BITS)[:MAX_CONSTANTS]
+
+
+def paths_that_fit(paths: Sequence[ReplayInputs]) -> list[ReplayInputs]:
+    kept: list[ReplayInputs] = []
+    room = MAX_REQUEST_BYTES // 2
+    for inputs in paths[:MAX_PATHS]:
+        room -= len(inputs.data)
+        if room < 0:
+            break
+        kept.append(inputs)
+    return kept
+
+
+def replay_request(
+    paths: Sequence[ReplayInputs], *, copies: int, constants: Sequence[int], harness_text: str, limits: ReplayLimits
+) -> bytes:
+    seed = hashlib.sha256(harness_text.encode("utf-8")).digest()[:WORD_BYTES]
+    times_ms = (int(limits.run_s * 1000), int(limits.total_s * 1000))
+    header = struct.pack(
+        REQUEST, int.from_bytes(seed, "little"), len(paths), copies, len(constants), limits.memory_mb, *times_ms
+    )
+    words = struct.pack(f"<{len(paths) + len(constants)}Q", *(len(inputs.data) for inputs in paths), *constants)
+    return b"".join([header, words, *(inputs.data for inputs in paths)])
+
+
+def _shown_part(kind: str, content: bytes) -> str:
+    if kind == ValueKind.FLOAT:
+        return repr(struct.unpack(FLOAT_FORMATS[len(content)], content)[0])
+    return str(int.from_bytes(content, "little", signed=kind == ValueKind.SIGNED))
+
+
+def _shown_value(content: bytes, shape: str) -> str:
+    parts = [_shown_part(leaf[0][0], content[leaf.start() : leaf.end()]) for leaf in LEAF_RE.finditer(shape)]
+    if len(parts) == 1:
+        return parts[0]
+    more = ", ..." if len(parts) > MAX_LISTED_PARTS else ""
+    return "{" + ", ".join(parts[:MAX_LISTED_PARTS]) + more + "}"
+
+
+def run_endings(printed: str) -> RunEndings:
+    read = RUN_ENDINGS_RE.fullmatch(printed)
+    return RunEndings() if read is None else RunEndings(tuple(map(int, read["codes"].split())), bytes.fromhex(read["taken"] or ""))
+
+
+def listed_values(taken: bytes, sites: InputSites, paths: Sequence[ReplayInputs]) -> str:
+    names = {ALLOCATION_ID: ALLOCATED} | {number: f"{name}()" for name, number in sites.functions.items()}
+    names |= {number: place.name for place, number in sites.variables.items() if number is not None}
+    shapes = {identifier: shape for inputs in paths for identifier, _, shape in _records(inputs.data, with_shape=True)}
+    shown = [
+        f"{names[identifier]}={_shown_value(content, shapes[identifier])}"
+        for identifier, content, _ in _records(taken, with_shape=False)
+        if identifier in names and len(shapes.get(identifier, "")) == len(content)
+    ]
+    more = [f"and {len(shown) - MAX_LISTED_INPUTS} more"] if len(shown) > MAX_LISTED_INPUTS else []
+    return ", ".join([*shown[:MAX_LISTED_INPUTS], *more]) or NO_VALUE_SHOWN
+
+
+def _records(data: bytes, *, with_shape: bool) -> Iterable[tuple[int, bytes, str]]:
+    position = 0
+    while position + struct.calcsize(HEADER) <= len(data):
+        identifier, _, size = struct.unpack_from(HEADER, data, position)
+        start = position + struct.calcsize(HEADER)
+        position = start + size * (2 if with_shape else 1)
+        if position <= len(data):
+            yield identifier, data[start : start + size], data[start + size : position].decode("ascii")

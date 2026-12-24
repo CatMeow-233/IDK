@@ -106,7 +106,11 @@ Lean C 把所有產物分成三類：
 | 寫出 WP 的模型與編譯結果不同的程式碼，讓錯誤的函式得到 `PROVED`（已重現：寫一個 union 成員再讀另一個、放不下的位元欄位值、`x + next(&x)` 這類求值順序未定的運算式、以 `char *` 或 `memset` 改寫 struct 中間的位元組、`int **` 轉成 `unsigned char **`、把全域變數的位址傳給讀寫同一全域變數的 helper、去掉 `volatile` 的指標轉換（也經由 typedef 或整數）、從 struct 成員越入相鄰成員的寫入（`strcpy(r->tag, "ok")`、`char *end = &b->data[n]; *end = 0;`）、把 `int` 的位址交給寫入 `void *` 的函式、Frama-C 忽略的屬性、帶 `%n` 的非字面值格式、以非良基關係宣告的 `decreases`、以列舉常數為界的 `at < COUNT`（`at` 可為負，Frama-C 把常數當 `unsigned int`；語料 `atk2/w13_wp_enum_constant`）、由另一個常數算出而在 Frama-C 中值或正負號不同的列舉常數，與寫在 `enum` 一詞之前、只有 Frama-C 套用的 `packed`（`atk2/w21` 至 `atk2/w23`）、在函式或條件之內定義、與外層同名的 struct 或列舉常數（Frama-C 取用另一個定義或另一個值；`atk2/w25`、`w26`、`w28`）、受保護標頭檔中的屬性 `cleanup`） | WP 以 `Typed+nocast` 模型執行，專案的每個檔案作用域變數與函式內的 static 變數都放進記憶體（`-wp-alias-vars`；沒有任何運算式取其位址的 static 純量除外），所以轉換過的指標值未知，也不假設指標參數與全域變數分離；證明執行印出的任何警告，只要不在無害名單上（未知的類別或訊息也算）→ `INCONCLUSIVE`；WP 無法讀取的指標轉換也算：在標註中 WP 會丟掉那個子句，smoke test 就看不到矛盾；在程式碼中 WP 會漏掉被呼叫函式透過該指標的寫入；clang 語法樹中的位元欄位、求值順序衝突、去掉 `volatile` 的轉換、可能移出 struct 成員的指標，以及 clang 指出的不會執行的初始值副作用 → `INCONCLUSIVE`；列舉只定義 `int` 常數時以 `-enums int` 執行 Frama-C，否則 clang 須在兩種常數型別下產生相同程式碼，不同 → `INCONCLUSIVE`；目標全部證明之後，Frama-C 還須確認專案寫到的每個檔案作用域列舉常數的值，以及列舉型別的大小與正負號，不同或沒有答案 → `ERROR`（逾時為 `TIMEOUT`）；不在檔案作用域定義的列舉或帶標籤的 struct、union（函式、參數列、條件、`sizeof`、型別轉換之內），以及兩個原始檔中常數相同而型別不同的列舉 → `INCONCLUSIVE`；受保護標頭檔中兩個前端讀法不同的字 → `INCONCLUSIVE`。失敗帶檔案與行號 |
 | 利用沒有專案記錄帶有、而 CBMC 與 clang 算法不同的大小或對齊（`sizeof(va_list)` 為 8 與 24、向量型別的 `_Alignof`、對變數要求的對齊、只被測量的 `_Atomic` struct；語料 `gaps/l8_aligned_variable`、`gaps/l9_va_list_size`） | `cbmc` 關卡原本會通過時，最後核對每個可編輯單元與 harness 中專案檔案各行上的每個 `sizeof`、`_Alignof`、`__alignof__` 與 `offsetof`：clang 先從它自己的文字算出值（只當作提議），接著 clang 與 CBMC 都要接受各自文字的副本，其中每個運算式 X 換成 `(sizeof(enum { leanc_constant_i = sizeof(char[X == V ? 1 : -1]) }) * 0 + V)`；兩者都成功結束才算一致，因此讀錯一個值只會造成拒絕。不同、clang 算不出常數、或運算元範圍無法判讀時為 `ERROR`（`constant-agreement`），工具逾時為 `TIMEOUT`；沒有害處的用法也會被拒絕。限制：沒有以這些字詞寫出的大小（`va_list` 陣列兩個元素之間的距離仍為 `VERIFIED_BOUNDED`，所以上一列的佈局比對與記錄清單仍不可少）、系統標頭檔各行上的運算式、位於 CBMC 忽略之處的運算式（例如成員、typedef、變數的 `aligned(X)`與 `_Generic` 未選取的分支）、可編輯單元中下標為變數的 `offsetof`（列在 `details["constants"]`；其型別由上一列的佈局比對涵蓋，harness 沒有佈局比對，所以那裡是 `ERROR`）。`inductive` 關卡對其 harness 做同樣的核對（不同為 `ERROR`；語料 `atk2/s2_inductive_harness_size`）。`wp` 關卡對所證明的專案程式碼做同樣的核對：clang 的值來自建置的文字，Frama-C 要接受自己文字的副本，其中 X 換成 `(sizeof(char[X == V ? 1 : -1]) * 0 + V)`（列舉形式會被 Frama-C 在陣列邊界與列舉值中重複讀取而誤拒；語料 `atk2/w2_wp_va_list_index`） |
 | 以 CBMC 收不到的 `compile.flags` 讓建置成為另一個程式（已測得 `VERIFIED_BOUNDED` 而建置結果不同：`-mfma` 融合乘加、`-ffast-math` 刪除 NaN 檢查、`-O2` 下受保護標頭檔檢測 `__OPTIMIZE__` 或使用 `__builtin_constant_p`、`-fshort-enums`、`-ffreestanding` 的 `uint_fast16_t`、`-T` 連結器腳本） | `cbmc` 關卡只在證明這些選項不改變所檢查的程式時通過：至多改變預先定義巨集的選項比較 `clang -E` 的專案程式碼行，影響出現在 clang 前端的選項比較未最佳化的 LLVM IR（兩邊文字只在程式碼上一致時，比較 CBMC 讀到的那一份），其餘一律 `INCONCLUSIVE`（清單見 README 的 `compile.flags`）。後者只看規格就能判定，所以 `spec approve` / `spec review` 會警告，`inductive` 關卡在建置前停止，`run` / `repair` 不呼叫 provider。限制：harness 不以這些選項編譯；CBMC 不檢查的未定義行為在 `-O1` 以上仍可能讓建置結果不同（嚴格別名、`restrict`、錯誤的 `const`/`pure`/`nonnull` 屬性）；`NDEBUG` 只從 CBMC 移除，它在專案文字中造成的差異由「讓不同工具看到不同程式」一列的比較發現 |
-| 利用 CBMC 把列舉運算元當作 `int`、clang 與 gcc 當作 `unsigned int`（沒有負的列舉常數時）的差異：`mode - 1 >= 0`、`(long)mode`、`table[mode - 1]`、列舉常數初始值中的 `(enum m)0 - 1 > 0`；或利用排在放不進 `int` 的列舉常數之後的常數在兩邊型別不同；或利用 CBMC 不依寬度提升位元欄位的指定值（`(s.level = x) - 3 < 0`）、以宣告型別計算 `s.level /= n`、把初始化 `_Bool` 位元欄位的值截成最低位元（`struct view v = {data, n, data};` 的 `present` 為假），以及只讀 union 初始值清單中的一個值；或把列舉型別定義在型別轉換之內，讓語法樹不顯示它；或利用 clang 把緊接在指定字元之後的字串存入該字元的陣列（語料 `gaps/l11_bit_field_assignment`、`atk2/x5_union_shares_braces`、`atk2/x6_bit_field_division`、`atk2/x8_enum_in_a_cast`、`atk2/x9_union_in_harness`、`atk2/x10_string_after_a_character`） | 單元文字含有 CBMC 可能讀法不同的列舉、位元欄位或初始值時，`cbmc` 與 `inductive` 關卡只給 CBMC 轉換後的副本：依 clang 的語法樹在每個列舉運算元、這類常數的每次使用與位元欄位的每個指定值外加上明確轉換（語法樹沒有顯示的使用、CBMC 會存入別的值或漏掉溢位的位元欄位複合指定，定義在運算式或參數列之內的列舉型別與帶位元欄位的記錄，以及 clang 與 CBMC 填法不同的初始值則拒絕）；clang 對原文字與副本必須產生相同的未最佳化程式碼，且把列舉型別改為有號後程式碼仍相同（這也抓出語法樹不顯示的 `typeof`、`_Generic`、陣列大小與內建函式中的運算元）。`_Bool` 位元欄位的每個初始值同樣寫明轉換並以相同程式碼核對；會被截斷的複合指定（`v.seen \|= flags & 4`）則拒絕。做不到時關卡不能通過；反例照常回報。限制：`__builtin_add_overflow` 等三個內建函式先把運算元轉換為結果型別（語料 `gaps/o1_overflow_result_type`）、`strcmp` 只回傳 -1、0、1（語料 `gaps/o2_strcmp_magnitude`），兩者都未偵測 |
+| 利用規則還沒有列出的 CBMC 與編譯後程式的差異 | 最後一道網，不是證明：`cbmc` 關卡通過之前，把 CBMC 為各程式碼區塊選出的輸入與它們的 256 個改動過的副本在沙箱內放到編譯後的程式中重放，斷言失敗或 ASan / UBSan 回報使關卡成為 `INCONCLUSIVE`。判定只看重放程式的結束碼，受測程式碼印出的內容、提早結束或崩潰都不能掩蓋其他輸入的結果，harness 自己定義的系統函式（例如 `clock_gettime` 的替身）也不會被重放本身呼叫（它直接使用系統呼叫）；重放只會讓結果變差。需要特殊值才出現的差異仍可能漏掉，驗證範圍寫明有多少輸入與副本執行到底 |
+| 讓結果取決於 C 未規定的求值順序（`table[count - w_trim(table, &count)]`；已測得 `VERIFIED_BOUNDED` 與 `VERIFIED_INDUCTIVE` 而編譯出的程式越界讀取，寫在可編輯程式碼、受保護標頭檔或 harness 中都行；改變自己所初始化物件的初始值，以及 CBMC 逐一存入成員而讀到新值的 `w = (struct window){.end = n, .back = w.end}` 也一樣；語料 `atk2/o1_order_editable`、`o2_order_header`、`o3_order_harness`、`o4_order_initializer`、`o5_order_struct_literal`、`o6_order_errno`、`o7_order_replaced_parameter`、`o8_order_literal_through_a_cast`、`o9_order_next_member`，`wp`：`w29_wp_order_of_a_replaced_parameter`） | `cbmc` 與 `inductive` 關卡在 clang 的語法樹上（各可編輯原始檔與該關卡的 harness）尋找這種運算式：沒有固定順序的兩部分中，一部分改變另一部分所讀取或改變的內容，初始值改變它所初始化的變數，或（只在這兩個關卡）賦值的結構字面值讀取可能已被取代的成員。被呼叫函式依其本體判斷，沒有本體的函式（`nondet_*` 與少數已知的函式庫函式除外）視為改變所有記憶體，透過參數所做的改變算在引數所指的整個物件上，兩個指標視為可能指向同一物件；形狀無法辨認時視為可能重疊。找到時關卡為 `INCONCLUSIVE`，指出檔案與行號；讀不到語法樹時不會通過。與 `wp` 關卡共用同一條規則（`leanc/rules/evaluation_order.py`） |
+| 利用 CBMC 把列舉運算元當作 `int`、clang 與 gcc 當作 `unsigned int`（沒有負的列舉常數時）的差異：`mode - 1 >= 0`、`(long)mode`、`table[mode - 1]`、列舉常數初始值中的 `(enum m)0 - 1 > 0`；或利用排在放不進 `int` 的列舉常數之後的常數在兩邊型別不同；或利用 CBMC 不依寬度提升位元欄位的指定值（`(s.level = x) - 3 < 0`）、以宣告型別計算 `s.level /= n`、把初始化 `_Bool` 位元欄位的值截成最低位元（`struct view v = {data, n, data};` 的 `present` 為假），以及只讀 union 初始值清單中的一個值；或把列舉型別定義在型別轉換之內，讓語法樹不顯示它；或利用 clang 把緊接在指定字元之後的字串存入該字元的陣列（語料 `gaps/l11_bit_field_assignment`、`atk2/x5_union_shares_braces`、`atk2/x6_bit_field_division`、`atk2/x8_enum_in_a_cast`、`atk2/x9_union_in_harness`、`atk2/x10_string_after_a_character`） | `cbmc` 與 `inductive` 關卡讀取 clang 對每個單元文字的語法樹，只給 CBMC 轉換後的副本：在每個列舉運算元、這類常數的每次使用與位元欄位的每個指定值外加上明確轉換（語法樹沒有顯示的使用、CBMC 會存入別的值或漏掉溢位的位元欄位複合指定，定義在運算式或參數列之內的列舉型別與帶位元欄位的記錄，以及 clang 與 CBMC 填法不同的初始值則拒絕）；clang 對原文字與副本必須產生相同的未最佳化程式碼，且把列舉型別改為有號後程式碼仍相同（這也抓出語法樹不顯示的 `typeof`、`_Generic`、陣列大小與內建函式中的運算元）。`_Bool` 位元欄位的每個初始值同樣寫明轉換並以相同程式碼核對；會被截斷的複合指定（`v.seen \|= flags & 4`）則拒絕。做不到時關卡不能通過；反例照常回報 |
+| 利用 CBMC 函式庫模型漏掉的結果或作用：`table[strcmp(a, b) + 1]`、`realloc(p, 0)` 傳回 `NULL` 後再次釋放、`putchar(300)` 傳回 44、`puts` 讀取沒有結尾的字串、`printf` 的 `%n` 寫入、失敗的 `malloc` 設定 `errno`、`sqrt(47558.0)`（語料 `gaps/o2_strcmp_magnitude`、`atk2/r1` 至 `atk2/r14`） | 兩個 CBMC 關卡都以 `leanc/data/runtime/library_models.c` 的模型回答這些呼叫；模型容許 C 函式庫與 CBMC 原模型的每個結果，並至少做 CBMC 原模型的檢查。沒有模型能回答的呼叫連同位置被拒絕（`INCONCLUSIVE`，反例仍優先）；審查結果見「函式庫模型」一節。限制：變大的區塊原地成長、釋放後的位址被重用、以 `char` 指標或指向第一個成員的指標讀取的填充位元組、沒有開啟過的 `FILE` 物件（語料 `gaps/o4_padding_bytes`、`gaps/o6_realloc_growth_by_pointer`；`gaps/o3_realloc_growth_in_place` 因位址當作數字使用而被拒絕，`gaps/o5_unopened_stream` 只在原生重放執行到時被拒絕） |
+| 利用 CBMC 計算時不回報的值：`__builtin_add_overflow` 等三個內建函式先把運算元轉換為結果型別（語料 `gaps/o1_overflow_result_type`）；NaN 或超出範圍的浮點值轉換為整數時得到某個數（`if (x < 0 \|\| x >= 4) return 0; return table[(int)x];`，語料 `atk2/y4_nan_index`）；每個物件只有一個完全對齊的位址，所以處理未對齊起點的程式碼永遠不會到達（語料 `atk2/y5_unaligned_start`）；經由沒有參數清單的宣告或指標呼叫函式時，把引數轉換為參數的型別（語料 `atk2/y7_old_definition_call`）；常數中位數過大的移位算出 0（`enum { SPAN = 1 << 32 }`，語料 `atk2/y6_constant_shift`） | 同一步驟依 clang 的語法樹處理：結果型別放不下運算元所有值的呼叫、不在假設中而把位址當作數的轉換、看不到參數型別的帶引數呼叫都拒絕（`ERROR`，指明檔案與行）；可編輯單元與 harness 中每個浮點值到整數的轉換都加上範圍檢查，不符時是反例；位數過大或為負的移位由隱式 int 檢查的同一次 gcc 執行找出（`INCONCLUSIVE`）。限制：透過 union 或 `memcpy` 讀取的位址與 NaN 的位元（語料 `gaps/f1_nan_bits`）、字串常值之間的 `==` 都未偵測 |
 | 在建構子中 `atexit(_exit(0))` 偽造測試結果 / 躲過 LSan | 拒絕 `.init_array`/`.ctors` 與 `atexit`/`_exit` 匯入；未通過則不執行測試 |
 | 測試程式在執行中竄改快照中的 harness | 沙箱只給測試程式自己的目錄（唯讀）與空白案例目錄；批准在每個形式化關卡（cbmc、inductive、wp、lean）前與結束時於快照上再檢查 |
 | 把批准紀錄回滾到被取代的舊版本 | `$LEANC_HOME` 中的簽章帳本記錄每個專案+規格已批准的最高版本 |
@@ -121,6 +125,32 @@ Lean C 把所有產物分成三類：
 | 以可編輯碼捕獲可信的複製模型或 harness 函式（同名 static、巨集命名、`leanc_` 前綴） | inductive 關卡在連結前比對各單元的符號表（可信單元與可編輯單元都定義的函式或物件 → `ERROR`），先連結可信單元，連結後檢查符號表：可信名稱綁定自己的定義、沒有 `$link` 重新命名、可編輯碼沒有 `leanc_` 名稱 → `ERROR` |
 | 讓迴圈沒有契約，只被有界展開 | DFCC 之後仍沒有契約的迴圈 → `loop_without_contract`，CBMC 不執行 |
 
+## 函式庫模型
+
+CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄」表示模型漏掉 C 標準或 glibc 容許的結果，可能造成錯誤的通過。「量測」欄
+是製作此表時以原生程式與 CBMC 查詢得到的結果。`tests/test_library_models.py` 以 `tests/fixtures/library_models/` 的程式重新檢查可以呼叫的函式：
+原生執行與 CBMC 都符合同一份參考（`rand`、`random`、`time`、`abort`、`exit`、`_Exit` 只在 CBMC 中），自己的模型容許量到的結果並回報違規的呼叫；
+標為「拒絕呼叫」的列沒有測試。使用的模型與被拒絕的呼叫列在 `details.library_models`
+（`own`、`refused`；原因代碼 `unmodelled_callee`）。
+
+| 函式 | CBMC 的模型 | 量測 | 處理 |
+|---|---|---|---|
+| `strcmp` `strncmp` `strcasecmp` `strncasecmp` | 較窄：只有 -1、0、1 | glibc 傳回字元差（-2、255）；同一程式中 clang 把 `strcmp("a", "c")` 算成 -1，glibc 傳回 -2 | 自己的模型：每次呼叫各自傳回正負號正確的任意值，`INT_MIN` 除外 |
+| `memcmp` | 較窄：恰為第一個不同位元組的差 | 沒有 AVX2 的 glibc 在 n = 2 傳回 209715200、n = 4 到 16 傳回 ±1；clang `-O2` 展開為 ±1 | 同上；引數看得出是含填充位元組的記錄，或經由指標呼叫而看不到引數時拒絕 |
+| `strncat` | 較窄：重疊檢查從 `dst` 開頭算起，漏掉結尾之後的重疊 | 同一行文字：glibc 得到 8 個字元，模型 10 個 | 自己的模型：檢查實際寫入的範圍 |
+| `realloc` | 較窄：大小 0 從不傳回 `NULL`；從不傳回原位址 | glibc：大小 0 釋放並傳回 `NULL`；縮小時位址不變 | 自己的模型：兩者都可能；原地成長無法表示（已知缺口） |
+| `putchar` | 較窄：傳回引數本身 | glibc 傳回 `(unsigned char)c`：300 → 44、-5 → 251 | 自己的模型 |
+| `puts` `fputs` | 較窄：不讀字串（`fputs` 只讀第一個位元組） | 沒有結尾的字串通過 | 自己的模型：字串必須在物件內結束，字串常值不需要展開；`stdout`、`stderr` 以外的串流必須是整個可讀的 `FILE`（沒有開啟過的 `FILE` 物件未偵測，glibc 在那裡當掉） |
+| `printf` `fprintf` | 較窄：不讀 `%s` 的字串、不寫 `%n`；傳回值任意 | `%n` 之後變數不變 | 格式必須是只含數值轉換的字串常值，`%s` 的引數必須是字串常值；串流同 `fputs` |
+| `malloc` `calloc` `realloc` 與輸出函式的 `errno` | 較窄：從不改變 `errno` | 配置失敗時 glibc 設為 `ENOMEM` | 程式使用 `errno` 時由自己的模型改為任意正值或不變 |
+| `tolower` `toupper` | 負值引數（`EOF` 除外）不同 | glibc 把 -5 傳回為 251 | 自己的模型：引數必須是 `EOF` 或 `unsigned char` 的值 |
+| `__atomic_test_and_set` | 旗標值不是 0 或 1 時較窄 | 只有 1 視為已設定 | 自己的模型 |
+| `malloc` `calloc` `free` `memcpy` `memmove` `memset` `bzero` `strlen` `strcpy` `strncpy` `strcat` `strchr` `strrchr` `abs` `labs` `llabs` `htonl` `htons` `ntohl` `ntohs` `fabs*` `copysign*` `INFINITY` `HUGE_VAL` `NAN` `rand` `random` `time` `abort` `exit` `_Exit` 與記憶體柵欄 | 相同或較寬（`strcpy`、`strcat` 拒絕同一物件內的來源；NaN 的正負號與酬載除外；`malloc` 是否失敗由 `malloc_may_fail` 決定） | 所有長度 3 以內的字串與取樣的數值 | CBMC 的模型 |
+| `_mm_subs_epi16` `_mm_subs_epu16` `_mm_adds_pi16` `_mm_cvtsi128_si32` `_mm_extract_epi16` 等所用的 `__builtin_ia32_*`（完整清單在 `leanc/rules/library_models.py`） | 相同 | 與純量計算比較所有輸入；`_mm_extract_epi8` 的 `__builtin_ia32_vec_ext_v16qi` 結果不同 | CBMC 的模型；`__builtin_ia32_vec_ext_v16qi` 拒絕 |
+| `memchr` `strnlen` `strstr` `fputc` `putc` | 沒有模型 | | `INCONCLUSIVE`（沒有函式本體） |
+| `sqrt` `exp` `pow` `floor` `ceil` `trunc` `round` `rint` `fmin` `fmax` `strtol` `atoi` `isdigit` 等 `<ctype.h>` 函式、`__isinf` `__signbit` `rand_r` `strerror` `gmtime` `__builtin_abs` | 較窄 | `sqrt(47558.0)`、`exp(1.0)`、`pow(3, 2) = 9` 的真正結果不可達；零的正負號；`isdigit` 傳回 2048 而不是 1；`__builtin_abs(INT_MIN)` 不回報 | 拒絕呼叫 |
+| CBMC 有模型的其他函式 | 未量測 | | 拒絕呼叫 |
+
 ## V2：契約、模型與證明的信任邊界
 
 | 產物 | 信任 | 規則 |
@@ -129,7 +159,7 @@ Lean C 把所有產物分成三類：
 | 受保護標頭中的 `axiom`、匯入的 Why3 模組（`import why3: ...`）、admit 子句、內嵌組合語言（Frama-C 認為它只改變其列出的輸出）、沒有函式本體的函式的契約 | 可信（批准、雜湊鎖定），未經證明 | WP 直接採用；PASS 之後 Frama-C 的性質報告（`-report`）把它們逐條寫進 `PROVED` 的 `assumptions`（`axiom` 只列名稱；Why3 模組的公理不在該報告中，模組名稱與內嵌組合語言的位置取自 Frama-C 前處理後的文字），Frama-C 自己標頭的只列函式名稱與數量；無法列出時會明說，判決不變。遞迴邏輯定義、`inductive` 述詞，以及既沒有定義也沒有 `reads` 子句的述詞或邏輯函式（WP 認為它與指標參數所指的記憶體無關）不在該報告中 |
 | 可編輯 C 中的 ACSL | 不受信任 | 只允許 loop invariant/assigns/variant、assert/check、static helper 契約、非遞迴有本體的 predicate/logic、lemma；`admit`、`axiom`、`ghost`、`inductive`、巨集展開技巧一律拒絕 |
 | Lean 模型與定理敘述 | 可信（批准、雜湊鎖定） | 由可信 checker 確認證明常數的型別**正好**是批准的敘述；checker 原始碼只 import Lean 工具鏈模組（`Lean.CoreM`、`Lean.Util.CollectAxioms`）、以 `lean --run` 執行，規格與證明模組由 `importModules` 當資料載入（不執行初始化程式、不載入擴充），因此證明檔定義的名稱不能改變 checker 的意義；收集公理時走訪同名常數在每個已載入模組中的副本（`importModules` 對重複的定理只保留一份本體）；編譯後模組中若有常數的儲存名稱與其內容所載名稱不一致，或同一名稱在同一模組內儲存兩次，所有定理都不算已證明；checker 的輸入由 gate 寫入的 JSON 請求檔傳入，panic 視為 ERROR |
-| Lean 證明 | 不受信任（AI 撰寫） | kernel 檢查 + `leanchecker` replay；只接受 `propext`/`Classical.choice`/`Quot.sound`；證明若依賴編譯後模組中標記為 `unsafe` 或 `partial` 的常數（replay 會略過這類常數），不算已證明；禁止 `sorry`、`axiom`、`unsafe`、`native_decide`、`set_option`（少數除外）、metaprogramming、新 instance/notation/macro；在沙箱中編譯（Lean 編譯期可以執行程式碼） |
+| Lean 證明 | 不受信任（AI 撰寫） | kernel 檢查 + `leanchecker` replay；PASS 之前由第二個 kernel（`con-ron`）從頭重查每個證明與它依賴的所有宣告（包括編譯後的規格模組）：它拒絕就不能 PASS，它無法檢查則只寫進 assumptions；只接受 `propext`/`Classical.choice`/`Quot.sound`；證明若依賴編譯後模組中標記為 `unsafe` 或 `partial` 的常數（replay 會略過這類常數），不算已證明；禁止 `sorry`、`axiom`、`unsafe`、`native_decide`、`set_option`（少數除外）、metaprogramming、新 instance/notation/macro；在沙箱中編譯（Lean 編譯期可以執行程式碼） |
 | C++ 原始碼 | 不受信任 | C++ 完整性規則：禁止例外、RTTI、coroutine、全域建構子、`[[noreturn]]`、取代 `operator new/delete`、寫入 `std`、`#include` 前的 `#define`；外部符號必須由受保護標頭宣告 |
 
 ## Inductive profile（opt-in）的信任邊界
@@ -139,6 +169,7 @@ Lean C 把所有產物分成三類：
 | inductive harness（`inductive.harness`） | 可信（批准、雜湊鎖定） | 它就是 inductive 的形式化規格：狀態不變量（`LEANC_ASSUME`）、claimed 呼叫與之後的斷言。結構規則見 [spec-format.md](spec-format.md)，違反是 `ERROR` |
 | 迴圈契約檔（`inductive.contracts`） | 不受信任（模型或人的提案） | 白名單子句文法；只有呈現結果插入 `cbmc --preprocess` 輸出；CBMC 證明每個子句，沒有子句被假設；修改它不影響批准 |
 | 複製模型 `leanc/data/runtime/inductive_models.c` | 可信（Lean C 自帶） | `memcpy` / `memmove` / `memset` 保留 CBMC 5.95.1 函式庫的前置條件（`memcpy` 不重疊、來源 `r_ok`、目的 `w_ok`），`n > 0` 時以 `__CPROVER_havoc_slice` 讓目的內容任意；havoc 不能拿掉（只斷言的模型會隱藏依內容而定的缺陷） |
+| 函式庫模型 `leanc/data/runtime/library_models.c` | 可信（Lean C 自帶，兩個 CBMC 關卡共用） | 程式呼叫其中的函式時才連結（`trusted_2_library`）；見「函式庫模型」 |
 | `cbmc`、`goto-cc`、`goto-instrument` | 獨立裁判（版本鎖定） | 三者的版本行都必須恰好有一個 `(cbmc-X.Y.Z)` 標記、彼此相同且屬於 `TESTED_INDUCTIVE_CBMC`（只有 5.95.1），`goto-cc` 必須以 gcc 身分執行；否則 `ERROR` |
 
 ### 關卡信任什麼、檢查什麼
@@ -166,10 +197,10 @@ Lean C 把所有產物分成三類：
   `clang attribute`、`STDC FENV_ROUND`，`cbmc` 關卡在 verify 文字的專案行中
   尋找（`INCONCLUSIVE`），`wp` 關卡在 clang 讀到的文字中尋找（`INCONCLUSIVE`），`inductive` 關卡在 harness 的文字中尋找（`ERROR`）；可編輯程式碼中則是完整性關卡的 `TOOL_DIVERGENCE`。系統標頭檔的
   文字依行標記略過（harness 自己寫的行標記由專案文字比較拒絕）；
-  某些運算式在 `typeof` 下的型別也未偵測：兩個比 `int` 窄的同型別運算元的 `c ? a : b` 與 `a ?: b`（CBMC 不做整數提升）、比較與邏輯運算（CBMC 給 `_Bool`；語料 `gaps/c2_typeof_comparison`）、`(x, array)`、
-  選中陣列的 `__builtin_choose_expr`；以 `sizeof` 寫出它們的大小時，由大小常數的核對拒絕（語料 `gaps/c1_conditional_type`）。受保護標頭檔或 harness 中被執行到的
-  `__builtin_unreachable()` 同樣未偵測：CBMC 5.95.1 越過它繼續執行而不檢查（語料 `gaps/u1_unreachable_header`）；
-  harness 自己給編譯器內建函式寫的函式本體也未偵測，CBMC 忽略它（語料 `gaps/u2_builtin_body_harness`）。
+  `typeof` 的運算元只接受名稱、成員、元素、呼叫、型別轉換、常數與算術：CBMC 給比較與邏輯運算 `_Bool`（語料 `gaps/c2_typeof_comparison`）、不提升 `c ? a : b`；
+  後接數字的八進位跳脫序列、`\e`、帶大括號的 `\x{41}` 等 CBMC 解碼不同的跳脫序列也拒絕（語料 `atk2/y1_octal_escape`）。以 `sizeof` 寫出的大小由大小常數的核對拒絕（語料 `gaps/c1_conditional_type`）。受保護標頭檔或 harness 中被執行到的
+  `__builtin_unreachable()` 沒有規則偵測：CBMC 5.95.1 越過它繼續執行而不檢查，只有原生重放的輸入執行到它時才會拒絕（語料 `gaps/u1_unreachable_header`）；
+  harness 自己給編譯器內建函式寫的函式本體也沒有規則偵測，CBMC 忽略它；同樣只有原生重放執行到結果不同的輸入時才會拒絕（語料 `gaps/u2_builtin_body_harness`）。
 * **格式不同的型別字詞**：CBMC 5.95.1 以不同於 gcc 與 clang 的大小、對齊或精度處理 `__bf16`、`_Float32x`、`_Float64x`、`__float80`、
   `_Float128x`、`_Decimal32/64/128` 與 `_Complex`（含 `__complex__`、`__complex`）；`inductive` 關卡在每個可編輯單元與 harness 的
   前處理文字中拒絕它們（`ERROR`），建置標準不是 gnu 標準時也拒絕可編輯單元中的 `asm` 與 `typeof`。這會拒絕誠實的專案
@@ -178,7 +209,7 @@ Lean C 把所有產物分成三類：
 * **`long double` 與 `_Complex`**：CBMC 5.95.1 在 x86-64 上把 `long double` 當作 IEEE binary128，編譯器使用 80 位元 x87 格式；`_Complex` 的對齊與
   乘積也不同。行為取決於它們的程式碼曾重現為 `VERIFIED_BOUNDED` 與 `VERIFIED_INDUCTIVE`，現在與其他兩個前端讀法不同的字一樣被拒絕（含 `L` 與虛數
   常數、`__builtin_...l`、系統標頭檔以它們宣告的名稱；`sizeof`、`_Alignof`、`_Alignas` 除外）。這會拒絕誠實的 `long double` 程式碼。
-* **可信單元先連結、再檢查符號表（D7、D19）**：goto-cc 先編譯可信單元（複製模型、harness），再編譯可編輯單元；連結後
+* **可信單元先連結、再檢查符號表（D7、D19）**：goto-cc 先編譯可信單元（複製模型、harness，以及程式呼叫時的函式庫模型），再編譯可編輯單元；連結後
   `goto-instrument --show-symbol-table` 讀出每個符號的檔案、file-local 屬性與值。可信單元定義的每個名稱，連結後必須仍綁定該單元的
   定義；不能存在 `<可信名稱>$link<N>`（兩個 static 也一樣）；可編輯檔中不能有 `leanc_` 名稱（前處理後的文字與符號表都檢查）；
   原始檔不能宣告 `__CPROVER_` 名稱；claimed 函式必須定義在可編輯檔中且不是 static；`main` 必須由 harness 定義。違反任何一項都是
@@ -249,7 +280,9 @@ Lean C 把所有產物分成三類：
 ## AI 生成的規格與 harness
 
 `leanc spec draft` 產出的檔案一律寫在 `drafts/<id>/`，並標記 `provenance.origin: ai-draft` 與
-「UNTRUSTED」檔頭；它們在人工審查並批准之前**不會**被任何驗證採用。批准 AI 草案時，
+「UNTRUSTED」檔頭；它們在人工審查並批准之前**不會**被任何驗證採用。模型給的介面標頭只接受目錄名稱不含點的相對 `.h` 路徑，
+寫在 `drafts/<id>/` 之下；其他路徑不寫入，列在 `NOTES.md`。草案的 YAML 無法讀取或被規格 schema 拒絕時，錯誤與被拒絕的 YAML
+會送回 provider 一次。批准 AI 草案時，
 互動式確認會明確警告。系統不會自動批准任何東西；`scripts/run_experiments.py` 與測試會用
 暫時的 `LEANC_HOME` 扮演審查者，批准的是人工撰寫的範例。
 

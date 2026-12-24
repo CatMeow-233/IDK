@@ -139,7 +139,7 @@ CBMC_CASES = [
     _CbmcCase(
         "unmodelled helper",
         {"src": "point", "harness": "point_harness", "function": "point_ratio"},
-        [(Reason.UNMODELLED_CALLEE, CBMC)],
+        [(Reason.UNMODELLED_CALLEE, CBMC), (Reason.GATE_INCONCLUSIVE, CBMC)],
         detail="helper_without_body()",
     ),
     _CbmcCase(
@@ -177,7 +177,7 @@ def test_real_cbmc_stage_data_gives_its_reason_codes(case, tmp_path, needs_cbmc)
     codes = _codes_of(stage)
     assert _pairs(codes) == case.expected, (stage.outcome, stage.summary)
     if case.detail:
-        assert codes[-1].detail == case.detail
+        assert case.detail in [code.detail for code in codes]
     if case.located_in:
         assert codes[-1].location is not None and codes[-1].location.function == case.located_in
     if stage.outcome is not Outcome.INCONCLUSIVE:

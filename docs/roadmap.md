@@ -18,7 +18,7 @@
 | 項目 | 實作 | 狀態影響 |
 |---|---|---|
 | Frama-C/WP + ACSL | `leanc/backends/wp/`、`leanc/rules/acsl.py`、`leanc/toolchain/framac.py`；契約在受保護標頭；`-wp-rte`、smoke test、停用快取；證明修復（AI 加 loop invariant） | 唯一能產生 `PROVED` 的途徑 |
-| Lean 4（可選） | `leanc/backends/lean/`、`leanc/rules/lean_rules.py`、`leanc/toolchain/lean.py`；受保護模型與定理敘述、AI 撰寫證明、kernel + `leanchecker`、只接受標準公理、沙箱執行、差分測試向量 | 模型層級；未證明 → `UNKNOWN`；向量不符 → `RUNTIME_TEST_FAILED`；不會產生 `PROVED` |
+| Lean 4（可選） | `leanc/backends/lean/`、`leanc/rules/lean_rules.py`、`leanc/toolchain/lean.py`；受保護模型與定理敘述、AI 撰寫證明、kernel + `leanchecker` + 第二個 kernel（`con-ron`）、只接受標準公理、沙箱執行、差分測試向量 | 模型層級；未證明 → `UNKNOWN`；向量不符 → `RUNTIME_TEST_FAILED`；不會產生 `PROVED` |
 | C++20 | `leanc/toolchain/cxx.py`、`leanc/rules/cpp_rules/`、`leanc/lang/cpp_lexer.py`；clang++ 編譯 / 分析 / sanitizer；C++ 專屬完整性規則（禁止例外、RTTI、coroutine、全域建構子、取代 `operator new`、寫入 `std` …） | 沒有可用的 C++ model checker → 最佳 `UNKNOWN` |
 
 ## Inductive profile（opt-in，已實作）

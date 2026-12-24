@@ -5,9 +5,8 @@ import stat
 from pathlib import Path
 
 from cbmc_replay_support import (
-    APPROVED_TEXT_RUNS, CLANG_PREPROCESS_RUNS, DIVERGENCE_PREPROCESS_RUNS, FRONTEND_PASSTHROUGH, IMPLICIT_INT_RUNS, PROPERTY_LIST_RUNS,
-    RECORD_LAYOUT_RUNS, SYMBOL_TABLE_RUNS,
-    VACUITY_RUN_TEST,
+    APPROVED_TEXT_RUNS, CLANG_PREPROCESS_RUNS, DIVERGENCE_PREPROCESS_RUNS, FRONTEND_PASSTHROUGH, IMPLICIT_INT_RUNS, OPERAND_TREE_RUNS,
+    PROPERTY_LIST_RUNS, RECORD_LAYOUT_RUNS, SYMBOL_TABLE_RUNS, VACUITY_RUN_TEST,
 )
 from cbmc_support import FIX, _fake_tools, make_cbmc_project
 
@@ -139,7 +138,10 @@ def test_vacuity_run_timeout_is_timeout(tmp_path):
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT and res.status is Status.TIMEOUT
     assert "vacuity run" in res.summary and "timed out" in res.summary
-    frontend_runs = DIVERGENCE_PREPROCESS_RUNS + CLANG_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + IMPLICIT_INT_RUNS + RECORD_LAYOUT_RUNS + APPROVED_TEXT_RUNS
+    frontend_runs = (
+        DIVERGENCE_PREPROCESS_RUNS + CLANG_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + IMPLICIT_INT_RUNS + OPERAND_TREE_RUNS
+        + RECORD_LAYOUT_RUNS + APPROVED_TEXT_RUNS
+    )
     assert [i.timed_out for i in res.invocations] == [False] * (frontend_runs + PROPERTY_LIST_RUNS + 1) + [True]
     assert res.details["vacuity"]["status"] == "skipped"
 
@@ -187,6 +189,13 @@ def test_interpret_output_fields():
     assert out.errors == []
     syn = interpret_output((FIX / "json" / "syntax_error.verify.json").read_text())
     assert syn.results is None and "PARSING ERROR" in syn.error_texts()
+
+
+def test_a_cut_test_suite_keeps_the_goals_and_the_complete_paths():
+    whole = json.dumps([{"goals": [{"goal": "f.coverage.1"}]}, {"tests": [{"trace": [1]}, {"trace": [2]}, {"trace": [3]}]}], indent=2)
+    cut = interpret_output(whole[: whole.index("3")])
+    assert cut.goals == [{"goal": "f.coverage.1"}] and cut.tests == [{"trace": [1]}, {"trace": [2]}]
+    assert cut.parse_error is not None and interpret_output(whole[: whole.index("1")]).goals is None
 
 
 def test_coverage_by_file_on_captured_goals():

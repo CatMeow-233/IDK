@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from leanc.backends.counterexample.json_fields import as_dict
+from leanc.rules.float_conversions import OUT_OF_RANGE
 
 CBMC_TOOL = "cbmc"
 REACH_PREFIX = "leanc_reach:"
@@ -13,6 +14,7 @@ RECURSION_PROPERTY_SUFFIX = ".recursion"
 LOOP_UNWINDING_DESCRIPTION = "unwinding assertion"
 RECURSION_UNWINDING_DESCRIPTION = "recursion unwinding assertion"
 HARNESS_ASSERTION_CLASS = "assertion"
+OVERFLOW_CLASS = "overflow"
 EXPRESSION_SEPARATOR = " in "
 MAX_QUALIFIER_CHARS = 120
 
@@ -40,7 +42,7 @@ def _class_from_description(description: str) -> str:
     if "division by zero" in description:
         return "division-by-zero"
     if "overflow" in description:
-        return "overflow"
+        return OVERFLOW_CLASS
     if "array" in description and "bound" in description:
         return "array_bounds"
     if description.startswith((HARNESS_ASSERTION_CLASS, REACH_PREFIX)):
@@ -57,6 +59,8 @@ def property_class(property_id: str | None, description: str | None = None) -> s
         return "unwind"
     if identifier.endswith(RECURSION_PROPERTY_SUFFIX) or lowered.startswith(RECURSION_UNWINDING_DESCRIPTION):
         return "recursion"
+    if description == OUT_OF_RANGE:
+        return OVERFLOW_CLASS
     match = _PROPERTY_ID_RE.match(identifier)
     if match:
         return match.group("cls")

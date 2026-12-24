@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.cbmc.execution import cbmc_limits, snapshot_cwd
+from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.preprocess import pinned_build_time, preprocess_argv, without_banner
-from leanc.backends.cbmc.program_inputs import checked_unit_path
+from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path
 from leanc.backends.inductive import InductiveBuild, build_inductive
-from leanc.foundation.runner import ProcResult
+from leanc.foundation.runner import Limits, ProcResult
 from leanc.toolchain.context import BackendContext, leanc_include_dir, leanc_runtime_dir
 
 RECORDINGS = Path(__file__).resolve().parent / "fixtures" / "inductive" / "json"
@@ -19,6 +20,7 @@ TALLY_RECORDING = RECORDINGS / "tally_build.json"
 RUNTIME_PLACEHOLDER = "@LEANC_RUNTIME@"
 INCLUDE_PLACEHOLDER = "@LEANC_INCLUDE@"
 RUN_PLACEHOLDER = "@RUN@"
+SYNTAX_TREE_ROOT = "TranslationUnitDecl"
 SYMBOL_TABLE_KEY = "symbolTable"
 OUTPUT_FLAG = "-o"
 GOTO_CC = "goto-cc"
@@ -76,6 +78,8 @@ def _compact_symbol(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def compact_stdout(stdout: str) -> str:
+    if stdout.startswith("{") and SYNTAX_TREE_ROOT in stdout:
+        return json.dumps({"kind": SYNTAX_TREE_ROOT})
     if SYMBOL_TABLE_KEY not in stdout:
         return stdout
     messages = json.loads(stdout)
@@ -112,9 +116,23 @@ def cbmc_checked(ctx: BackendContext) -> BackendContext:
         proc = ctx.run(argv, limits=cbmc_limits(ctx), cwd=snapshot_cwd(ctx), env_extra=pinned_build_time(ctx))
         text, path = without_banner(proc.stdout), checked_unit_path(ctx, rel)
         if text is not None and path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            _write(path, text)
+            _write_converted(ctx, rel, text)
     return ctx
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _write_converted(ctx: BackendContext, rel: str, text: str) -> None:
+    def run(_: str, argv: list[str], limits: Limits) -> ProcResult:
+        return ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
+
+    converted = operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run).text
+    if isinstance(converted, str):
+        _write(converted_unit_path(ctx, rel), converted)
 
 
 def record_build(ctx: BackendContext) -> tuple[InductiveBuild, list[dict[str, Any]]]:
@@ -188,10 +206,10 @@ def write_checked_texts(ctx: BackendContext, entries: list[dict[str, Any]]) -> N
         if not entry["label"].startswith(EDITABLE_PREPROCESS_LABEL):
             continue
         text = without_banner(from_placeholders(ctx, entry["stdout"]))
-        path = checked_unit_path(ctx, entry["label"].removeprefix(EDITABLE_PREPROCESS_LABEL))
-        if text is not None and path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+        rel = entry["label"].removeprefix(EDITABLE_PREPROCESS_LABEL)
+        if text is not None:
+            for path in (checked_unit_path(ctx, rel), converted_unit_path(ctx, rel)):
+                _write(path, text)
 
 
 def replay_build(

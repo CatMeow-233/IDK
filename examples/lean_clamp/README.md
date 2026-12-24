@@ -43,6 +43,7 @@ leanc run examples/lean_clamp/spec.yaml --provider mock --regenerate   # => VERI
   （不經名稱解析），並收集證明依賴的公理：只接受 `propext`、`Classical.choice`、`Quot.sound`。
   `sorryAx`、`Lean.ofReduceBool`（native_decide）、`Lean.trustCompiler` 或自訂公理 → 未證明；證明依賴標記為 `unsafe` 或 `partial` 的常數 → 未證明。
 - `leanchecker` 對證明模組做獨立的 kernel replay（偵測未經 kernel 檢查而進入環境的宣告）。
+- 即將 PASS 時，第二個 kernel `con-ron` 重新檢查 `leanexport` 匯出的證明與其依賴的所有宣告；它拒絕 → `TOOL_ERROR`。
 - 差分測試：`lean/Vectors.lean` 由模型算出期望值，`tests/clamp_vectors.c` 與 C 實作一起以
   sanitizer 旗標建置後在 sandbox 中執行；任何不一致 → `RUNTIME_TEST_FAILED`。
 

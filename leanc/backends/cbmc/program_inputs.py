@@ -8,7 +8,7 @@ from pathlib import Path
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import Mode
-from leanc.backends.cbmc.operand_conversions import may_compute_differently, operands_converted
+from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.preprocess import (
@@ -28,6 +28,7 @@ from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_nodes import Unit as SyntaxTree
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext
 
@@ -43,6 +44,7 @@ __all__ = [
     "cprover_declaration_problem",
     "prepare_inputs",
     "preprocessed_harness",
+    "with_library_models",
 ]
 
 BUILD_SUBDIR = "cbmc"
@@ -63,6 +65,7 @@ CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
+LIBRARY_UNIT = "library_models.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -76,6 +79,8 @@ class ProgramInputs:
     project_text: tuple[tuple[str, Agreement | TextProblem], ...] = ()
     clang_views: tuple[ClangView, ...] = ()
     unconverted: ToolProblem | None = None
+    trees: tuple[SyntaxTree, ...] | None = None
+    library: tuple[str, ...] = ()
 
     @property
     def declaring_units(self) -> tuple[str, ...]:
@@ -83,10 +88,10 @@ class ProgramInputs:
 
     def for_mode(self, mode: Mode) -> tuple[str, ...]:
         if mode != VACUITY_MODE:
-            return self.verify
+            return self.verify + self.library
         if not self.vacuity:
             raise ValueError("the vacuity run was not prepared: no vacuity translation units")
-        return self.vacuity
+        return self.vacuity + self.library
 
 
 @dataclass(frozen=True)
@@ -266,7 +271,7 @@ def _collision(units: list[_Unit]) -> ToolProblem | None:
 
 def _operands_converted(
     ctx: BackendContext, limits: Limits, unit: _Unit, invocations: list[ToolInvocation]
-) -> _Unit | ToolProblem:
+) -> tuple[_Unit | ToolProblem, SyntaxTree | None]:
     def run(what: str, argv: list[str], run_limits: Limits) -> ProcResult:
         proc = ctx.run(argv, limits=run_limits, cwd=snapshot_cwd(ctx))
         invocations.append(proc.to_invocation(CLANG_TOOL))
@@ -274,12 +279,13 @@ def _operands_converted(
 
     whole = unit.verify if unit.vacuity is None else unit.vacuity
     directory = _build_root(ctx) / OPERANDS_DIR / unit.target
-    text = operands_converted(ctx, limits, unit.source, whole, directory, run)
+    read = operands_converted(ctx, limits, unit.source, whole, directory, run)
+    text = read.text
     if isinstance(text, ToolProblem):
-        return text
+        return text, read.tree
     if unit.vacuity is None:
-        return replace(unit, verify=text)
-    return replace(unit, verify=normalised_vacuity_text(text), vacuity=text)
+        return replace(unit, verify=text), read.tree
+    return replace(unit, verify=normalised_vacuity_text(text), vacuity=text), read.tree
 
 
 def prepare_inputs(
@@ -302,15 +308,16 @@ def prepare_inputs(
     run = _clang_run(ctx, limits, invocations)
     views = tuple(_clang_view(ctx, limits, unit, run) for unit in units)
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
-    verify, vacuity, problems = [], [], []
+    verify, vacuity, problems, trees = [], [], [], []
     for unit in units:
-        suffix, read = "", unit
-        if may_compute_differently(unit.verify):
-            converted = _operands_converted(ctx, limits, unit, invocations)
-            if isinstance(converted, ToolProblem):
-                problems.append(converted)
-            else:
-                suffix, read = CONVERTED_SUFFIX, converted
+        read, tree = _operands_converted(ctx, limits, unit, invocations)
+        trees.append(tree)
+        if isinstance(read, ToolProblem):
+            problems.append(read)
+            read = unit
+        else:
+            _write(root / f"{VERIFY_DIR}{CONVERTED_SUFFIX}", unit.target, read.verify)
+        suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
             vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))
@@ -323,7 +330,12 @@ def prepare_inputs(
         project_text=project_text,
         clang_views=views,
         unconverted=problems[-1] if problems else None,
+        trees=None if None in trees else tuple(trees),
     )
+
+
+def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
+    return replace(inputs, library=(_write(_build_root(ctx), LIBRARY_UNIT, text),))
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:
