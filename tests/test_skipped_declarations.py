@@ -19,6 +19,11 @@ USED_AFTER_A_SKIPPED_DECLARATION = {
     "int f(int c) { if (c) goto in; for (int x = 1; x < 2; x++) {\n\nin: c += x; } return c; }": 4,
     "int f(int c) { if (c) goto in; { int x = 1; while (c < 9) { c += x;\n\nin: c++; } } return c; }": 4,
     "int f(int c) { if (c) goto in; int x = 1; back: c += x;\n\nin: if (c++ < 9) goto back; return c; }": 4,
+    "int f(int c) { if (c == 3) goto in; for (int x = 5; x < 7; x++) { c++;\n\nin: c++; } return c; }": 4,
+    "int f(int c) { if (c == 3) goto in; for (int x = 2, n = 5; n < 7; n += x) { c++;\n\nin: c++; } return c; }": 4,
+    "int f(int c) { switch (c) { case 0: for (int x = 5; x < 7; x++) {\n\ncase 1: c++; } } return c; }": 4,
+    "int f(int c) { for (int x = 5; x < 7; x++) {\n\nin: c++; } if (c < 90) goto in; return c; }": 4,
+    "int f(int c) { if (c) goto in; int x = 1; first: c += x; second: if (c == 7) goto first; c++;\n\nin: if (c < 9) goto second; return c; }": 4,
     "int f(int c) { static void *to[] = {&&out, &&in}; goto *to[c & 1]; out: return 0; int x = 1;\n\nin: return x; }": 4,
 }
 HONEST_JUMPS = [
@@ -28,7 +33,10 @@ HONEST_JUMPS = [
     "int f(int c) { switch (c) { int x; case 0: x = 1; return x; case 1: x = 2; return x; default: return 0; } }",
     "int f(int c) { switch (c) { case 0: { int x = 1; return x; } case 1: { int x = 2; return x; } } return 0; }",
     "int f(int c) { again:; int x = c; if (x < 3) { c++; goto again; } return x; }",
+    "int f(int c) { { again:; if (c == 3) goto in; int x = 5; c -= x; in: c--; if (c > 0) goto again; } return c; }",
+    "int f(int c) { switch (c & 1) { case 0: for (; c > 0; c--) { int x = 5; c -= x; case 1: c--; } } return c; }",
     "int f(int c) { for (int i = 0; i < 3; i++) { int x = i; if (x == c) goto out; } out: return c; }",
+    "int f(int c) { for (int x = 0; x < c; x++) { if (x == 3) goto next; c--; next:; } return c; }",
     "int f(int c) { if (c) goto in; static int x = 5; in: return x; }",
     "int f(int c) { if (c) goto in; int x = 5; c = x; in: return (int)sizeof x; }",
 ]

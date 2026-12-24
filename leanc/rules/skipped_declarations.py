@@ -44,6 +44,11 @@ def _declared_before_the_switch_by_cbmc(switch: dict) -> Iterator[dict]:
             yield from inner(statement)
 
 
+def _nodes_run_once(loop: dict) -> int:
+    first = inner(loop)[0]
+    return sum(1 for _ in nodes(first)) if first["kind"] == DECLARATIONS else 0
+
+
 @dataclass
 class _Function:
     labels: dict[str, _Place] = field(default_factory=dict)
@@ -65,7 +70,7 @@ class _Function:
             if isinstance(node, _End):
                 self.scope_ends.update((variable["id"], position) for variable in scope[len(node.entered.scope) :])
                 if node.entered.node["kind"] in LOOPS:
-                    self.loops.append((node.entered.position, position))
+                    self.loops.append((node.entered.position + _nodes_run_once(node.entered.node) + 1, position))
                 scope, switch = node.entered.scope, node.switch
                 continue
             position += 1
@@ -97,7 +102,7 @@ class _Function:
             self.jumps.append((switch, node["id"]))
 
     def first_position_after(self, target: int, variable: str, backwards: list[tuple[int, int]]) -> int:
-        inside = [(source, to) for source, to in backwards if self.declared[variable] < to and source <= self.scope_ends[variable]]
+        inside = [(source, to) for source, to in backwards if self.declared[variable] < to]
         first, before = target, None
         while first != before:
             before = first
