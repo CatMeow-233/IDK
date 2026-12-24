@@ -80,11 +80,17 @@ SET_AGAIN = {
     "a structure behind its member": "struct cell c[2] = {[0].a = a, [0] = {.b = {1}}};",
     "a shorter string": 'struct cell c = {.name[2] = 1, .name = "x"};',
     "an expanded list": "struct cell c = {.b[1] = a, .b = ONE};",
+    "a compound literal": "struct cell c[1] = {[0].b[1] = a, [0] = (struct cell){1}};",
+    "a compound literal behind __extension__": "struct cell c[1] = {[0].b[1] = a, [0] = __extension__ (struct cell){.a = (1), .b = {2}}};",
+    "a string in parentheses": 'struct cell c = {.name[2] = 1, .name = ("x")};',
+    "a list behind a structure value": "struct cell o = {1}; struct cell c[1] = {[0] = o, [0].b = {1}};",
 }
 SET_ONCE_OR_ONE_BY_ONE = {
     "an element behind a list": "struct cell c = {.b = {1, 2}, .b[1] = a};",
     "a table with a default": "static const int t[256] = {[0 ... 255] = -1, ['0'] = 0, ['1'] = 1};",
     "a number twice": "struct cell c = {.a = 1, .a = a};",
+    "a number in parentheses": "struct cell c = {.a = 1, .a = (a + (2, 1)), .b = {1}};",
+    "a brace as a character": "char t[2] = {[0 ... 1] = 0, [1] = '{'};",
     "a structure value behind its member": "struct cell o = {1}; struct cell c[1] = {[0].a = a, [0] = o};",
 }
 CELL = "#define ONE {1}\nstruct cell { int a; int b[3]; char name[4]; };\n"

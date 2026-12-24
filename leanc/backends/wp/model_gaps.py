@@ -17,7 +17,7 @@ from leanc.backends.wp.gate_state import WpGate
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import FUNCTION_DECL, KIND_KEY, NAME_KEY, PLACE_KEY
-from leanc.rules.c_text import without_certain_literals
+from leanc.rules.c_text import LITERAL, without_certain_literals
 from leanc.rules.clang_tree import IntegerType, RefusedCode, parsed_tree, types_defined_inside
 from leanc.rules.enum_operands import (
     FILE_SCOPE, EnumConstants, EnumReading, constant_readings, differing_function, every_constant_is_int, mentions_a_type,
@@ -37,7 +37,9 @@ OVERRIDDEN_INITIALIZERS_ONLY = ("-Wno-everything", "-Wsystem-headers", "-Winitia
 SYNTAX_OF_PREPROCESSED_INPUT = ("-fsyntax-only", "-x", "cpp-output", "-")
 LOST_SIDE_EFFECT_RE = re.compile(r"(?:(.+?):(\d+):)?.*side effects (?:will|may) not occur at run time")
 SET_AGAIN_RE = re.compile(r"(.+?):(\d+):(\d+): warning: initializer (?:partially )?overrides prior initialization of this subobject")
-AGGREGATE_VALUE_STARTS = (b"{", b"<%", b'"')
+VALUE_PART_RE = re.compile(rf"{LITERAL}|<%|[\"(){{}}\[\],;]")
+AGGREGATE_STARTS = ("{", "<%", '"')
+OPENING, CLOSING = "([", ")]},;"
 OVERRIDDEN_INITIALIZER = (
     "a later initializer sets the same element or member, so the compiled program never evaluates this one, but WP proves "
     "its side effects; delete it"
@@ -103,20 +105,34 @@ def overridden_initializers(gate: WpGate, index: int, clang_text: str) -> list[M
     return [*lost, *_objects_set_again(code, messages)]
 
 
+def _may_set_a_whole_object(code: str, start: int) -> bool:
+    depth = 0
+    for part in VALUE_PART_RE.finditer(code, start):
+        if part.group().startswith(AGGREGATE_STARTS):
+            return True
+        if part.group() in CLOSING and depth == 0:
+            return False
+        depth += (part.group() in OPENING) - (part.group() in ")]")
+    return True
+
+
 def _objects_set_again(code: str, messages: list[str]) -> list[ModelGap]:
     set_again = [message for line in messages if (message := SET_AGAIN_RE.match(line))]
     if not set_again:
         return []
-    texts: dict[tuple[str, int], list[bytes]] = {}
+    lines: dict[tuple[str, int], list[tuple[int, str]]] = {}
+    start = 0
     for text, origin in zip(code.split("\n"), origin_lines(code), strict=True):
         if origin is not None:
-            texts.setdefault((origin.file, origin.line), []).append(text.encode())
-    places = [(os.path.normpath(message[1]), int(message[2]), int(message[3]) - 1) for message in set_again]
-    return [
-        ModelGap(file, line, OBJECT_SET_AGAIN)
-        for file, line, column in places
-        if any(text.startswith(AGGREGATE_VALUE_STARTS, column) for text in texts.get((file, line), [b"{"]))
-    ]
+            lines.setdefault((origin.file, origin.line), []).append((start, text))
+        start += len(text) + 1
+    gaps = []
+    for file, line, column in (message.groups() for message in set_again):
+        place = (os.path.normpath(file), int(line))
+        values = [start + len(text.encode()[: int(column) - 1].decode(errors="ignore")) for start, text in lines.get(place, [])]
+        if not values or any(_may_set_a_whole_object(code, value) for value in values):
+            gaps.append(ModelGap(*place, OBJECT_SET_AGAIN))
+    return gaps
 
 
 def words_read_differently(gate: WpGate, codes: list[str]) -> list[ModelGap]:
