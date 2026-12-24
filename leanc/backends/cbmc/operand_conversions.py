@@ -26,6 +26,7 @@ from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE
+from leanc.rules.loop_exits import loop_exits
 from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
@@ -236,7 +237,7 @@ class _Unit:
         reserved = INSERTED_NAME_RE.search(view) if mandatory or optional or truth_values or enum_reads else None
         if reserved is not None:
             raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
-        statements = (*block_ends(root, view), *arbitrary_start_values(root))
+        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
         return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, statements, accesses)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:

@@ -206,5 +206,17 @@
     "upstream": "src/goto-symex/symex_builtin_functions.cpp, symex_allocate",
     "fixed_upstream": false,
     "answer": "leanc/data/runtime/library_models.c"
+  },
+  {
+    "id": "exit_of_a_do_loop",
+    "units": [
+      "exit_of_a_do_loop.c"
+    ],
+    "options": [],
+    "wrong": "the paths that left a do-while loop are lost when a jump out of the loop becomes certain in a later round",
+    "shown_by": "value",
+    "upstream": "src/goto-symex/symex_goto.cpp, skip dead instructions",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/loop_exits.py"
   }
 ]
