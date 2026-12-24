@@ -56,8 +56,14 @@ class ToolSteps:
     ) -> StepRun:
         limits = dump_limits or self.limits
         proc = self.ctx.run(argv, limits=limits, cwd=self.cwd, mounts=self.mounts, env_extra=env_extra)
+        return self.recorded(tool, label, argv, proc, logged=dump_limits is None)
+
+    def run_approved(self, tool: str, label: str, argv: list[str], env_extra: dict[str, str] | None = None) -> StepRun:
+        return self.recorded(tool, label, argv, self.ctx.run_approved(argv, limits=self.limits, env_extra=env_extra))
+
+    def recorded(self, tool: str, label: str, argv: list[str], proc: ProcResult, *, logged: bool = True) -> StepRun:
         self.argv[label] = list(argv)
-        log_name = None if dump_limits else self.ctx.log_name(STAGE, label)
+        log_name = self.ctx.log_name(STAGE, label) if logged else None
         self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, log_name))
         return StepRun(label, proc)
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -9,12 +10,17 @@ __all__ = [
     "CODE_TYPE_ID",
     "CPROVER_PREFIX",
     "CPROVER_DECLARATION_RULE",
+    "LINK_RENAME_RE",
     "SHOW_SYMBOL_TABLE",
     "SOURCE_LOCATION_KEY",
     "Symbol",
     "SymbolTable",
     "cprover_declarations",
+    "is_constant_type",
+    "named_sub",
     "parse_symbol_table",
+    "source_place",
+    "without_link_suffix",
 ]
 
 SHOW_SYMBOL_TABLE = ("--show-symbol-table", "--json-ui")
@@ -26,6 +32,10 @@ CODE_TYPE_ID = "code"
 SYMBOL_EXPRESSION_ID = "symbol"
 IDENTIFIER_KEY = "identifier"
 SOURCE_LOCATION_KEY = "#source_location"
+CONSTANT_KEY = "#constant"
+TRUE_ID = "1"
+ARRAY_TYPE_ID = "array"
+LINK_RENAME_RE = re.compile(r"^(?P<base>.+)\$link\d+$")
 CPROVER_PREFIX = "__CPROVER_"
 CPROVER_DECLARATION_RULE = (
     f"declares a name with the {CPROVER_PREFIX} prefix (function, parameter, local, global or typedef); it would "
@@ -49,11 +59,16 @@ class Symbol:
     type_id: str
     return_type_id: str | None
     type_node: Any = field(default=None, compare=False, hash=False, repr=False)
+    value_node: Any = field(default=None, compare=False, hash=False, repr=False)
     value_symbols: frozenset[str] = frozenset()
 
     @property
     def is_global_name(self) -> bool:
         return LOCAL_SCOPE_SEPARATOR not in self.name
+
+    @property
+    def has_external_name(self) -> bool:
+        return self.is_global_name and not self.file_local and not self.is_type
 
     @property
     def defines(self) -> bool:
@@ -74,7 +89,12 @@ class Symbol:
 SymbolTable = dict[str, Symbol]
 
 
-def _named(node: Any, key: str) -> Any:
+def without_link_suffix(name: str) -> str:
+    renamed = LINK_RENAME_RE.match(name)
+    return renamed["base"] if renamed else name
+
+
+def named_sub(node: Any, key: str) -> Any:
     named = node.get("namedSub") if isinstance(node, dict) else None
     return named.get(key) if isinstance(named, dict) else None
 
@@ -82,6 +102,17 @@ def _named(node: Any, key: str) -> Any:
 def _id(node: Any) -> str | None:
     value = node.get("id") if isinstance(node, dict) else None
     return value if isinstance(value, str) else None
+
+
+def is_constant_type(node: Any) -> bool:
+    while _id(node) == ARRAY_TYPE_ID and _id(named_sub(node, CONSTANT_KEY)) != TRUE_ID and node.get("sub"):
+        node = node["sub"][0]
+    return _id(named_sub(node, CONSTANT_KEY)) == TRUE_ID
+
+
+def source_place(location: Any) -> str | None:
+    file = _id(named_sub(location, "file"))
+    return f"{file}:{_id(named_sub(location, 'line'))}" if file else None
 
 
 def _referenced_symbols(value: Any) -> frozenset[str]:
@@ -110,13 +141,13 @@ def _symbol(name: str, entry: Any) -> Symbol | None:
         return None
     location = entry.get("location")
     symbol_type = entry.get("type")
-    return_type = _named(symbol_type, "return_type")
+    return_type = named_sub(symbol_type, "return_type")
     return Symbol(
         name=name,
         base_name=str(entry.get("baseName", "")),
         module=str(entry.get("module", "")),
-        file=_id(_named(location, "file")),
-        line=_id(_named(location, "line")),
+        file=_id(named_sub(location, "file")),
+        line=_id(named_sub(location, "line")),
         file_local=entry.get("isFileLocal") is True,
         has_value=(_id(entry.get("value")) or "") not in NO_VALUE_IDS,
         static_lifetime=entry.get("isStaticLifetime") is True,
@@ -125,6 +156,7 @@ def _symbol(name: str, entry: Any) -> Symbol | None:
         type_id=_id(symbol_type) or "",
         return_type_id=_id(return_type) if return_type is not None else None,
         type_node=symbol_type,
+        value_node=entry.get("value"),
         value_symbols=_referenced_symbols(entry.get("value")),
     )
 

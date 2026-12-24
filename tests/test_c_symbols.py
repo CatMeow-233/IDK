@@ -141,7 +141,7 @@ def test_protected_interface_removes_library_names():
     unit = UnitAstFacts(frozenset({"api", "strncasecmp", "ffs", "index", "strspn"}), {"index": "/usr/include/strings.h"}, frozenset({"strspn"}), {})
     interface = protected_interface({"src/a.c": unit}, frozenset({"ffs"}), frozenset())
     assert interface.project_api == {"api"}
-    assert interface.library["index"].startswith("a system header src/a.c includes")
+    assert interface.library["index"].startswith("a system header, or a file entered through /proc or /dev, that src/a.c includes")
     assert "strspn" in interface.library and "ffs" in interface.library
 
 

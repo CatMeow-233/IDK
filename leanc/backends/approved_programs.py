@@ -10,19 +10,20 @@ from pathlib import Path
 
 from leanc.backends.c_interface import TrustedFile, collect_approved_library_facts
 from leanc.backends.cbmc.execution import ToolProblem, auxiliary_run_problem, cbmc_limits
-from leanc.backends.cbmc.harness_definitions import external_definitions, harness_symbol_table
+from leanc.backends.cbmc.harness_definitions import harness_symbol_table
+from leanc.backends.cbmc.shared_definitions import external_definitions
 from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.native_definitions import (
     READABLE_OBJECT_FORMATS,
     DriverSymbols,
     NativeProgram,
     driver_label,
-    driver_object_argv,
     driver_symbols,
     driver_symbols_argv,
     native_drivers,
 )
 from leanc.backends.object_tools import NM_CANDIDATES, first_tool, object_format
+from leanc.backends.sanitizer.build import driver_object_argv
 from leanc.foundation.errors import WorkspaceError
 from leanc.foundation.hashing import sha256_bytes
 from leanc.foundation.models import ToolInvocation

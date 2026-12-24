@@ -5,13 +5,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from leanc.rules.include_trace import IncludeTrace, include_trace
+from leanc.rules.include_trace import ALIAS_ROOTS, IncludeTrace, enters_alias, include_trace
 from leanc.rules.unit_text import UnitTextFacts, unit_text_facts
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
     "ALIASED_ENTRY_CONSEQUENCE",
-    "ALIAS_ROOTS",
     "INCLUDE_TRACE_FLAGS",
     "IncludeComparison",
     "Verifier",
@@ -21,7 +20,6 @@ __all__ = [
     "read_include_list",
 ]
 
-ALIAS_ROOTS = ("/proc", "/dev")
 POSIX_SEPARATOR = "/"
 INCLUDE_LIST_ENCODING = "utf-8"
 INCLUDE_LIST_ERRORS = "surrogateescape"
@@ -109,7 +107,7 @@ class _Resolver:
     def resolved(self, name: str) -> str:
         joined = os.path.join(self.cwd, name)
         path = os.path.realpath(joined)
-        if any(_within(os.path.normpath(joined), root) or _within(path, root) for root in ALIAS_ROOTS):
+        if enters_alias(name, self.cwd) or any(_within(path, root) for root in ALIAS_ROOTS):
             self.aliased.append(name)
         return path
 

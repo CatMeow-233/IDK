@@ -38,9 +38,12 @@ CONSTANT_OBJECTS = (
 CONSTANTS_READ = (
     "    unsigned total = w_scale - 1u + w_table[1][0] + w_typed[1] + w_rows[1][0] + (w_name[0] == 'x') + 0u * w_elsewhere;\n"
 )
-STATE_OBJECTS = "static unsigned w_calls;\nstatic const char *w_last = \"w\";\ntypedef unsigned w_row[2];\nw_row w_seen[2];\n"
+STATE_OBJECTS = (
+    "static unsigned w_calls;\nstatic const char *w_last = \"w\";\ntypedef unsigned w_row[2];\nw_row w_seen[2];\n"
+    "static const unsigned w_vector __attribute__((vector_size(16)));\n"
+)
 STATE_USED = (
-    "    static unsigned w_local;\n    w_calls = w_calls + 1u;\n    w_last = \"x\";\n    w_seen[1][0] = w_calls;\n    w_local = 1u;\n"
+    "    static unsigned w_local;\n    w_calls = w_calls + 1u;\n    w_last = \"x\";\n    w_seen[1][0] = w_calls;\n    w_local = 1u + w_vector[0];\n"
     "    unsigned total = (w_last[0] == 'w') + w_local - 1u;\n"
 )
 TOTAL_LINE = "    unsigned total = 0;\n"
@@ -122,7 +125,7 @@ def test_an_assumption_behind_another_function_name_is_not_reported_as_an_empty_
 def test_writable_static_objects_of_the_editable_file_are_named(tmp_path):
     result = run_cbmc(_project(tmp_path, source=tally_source(STATE_OBJECTS).replace(TOTAL_LINE, STATE_USED)))
     assert result.outcome is Outcome.PASS, result.summary
-    objects = ["w_calls (src/w.c:2)", "w_last (src/w.c:3)", "w_local (src/w.c:10)", "w_seen (src/w.c:5)"]
+    objects = ["w_calls (src/w.c:2)", "w_last (src/w.c:3)", "w_local (src/w.c:11)", "w_seen (src/w.c:5)", "w_vector (src/w.c:6)"]
     assert result.details["static_state"] == objects
     (statement,) = _statements(result, STATIC_STATE_START)
     assert statement == static_state_statement(objects)

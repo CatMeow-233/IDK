@@ -95,10 +95,22 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   本步驟的某次工具執行逾時則為 `TIMEOUT`；
   這個步驟只會拿掉「通過」：同一次執行中找到的反例照常回報（`COUNTEREXAMPLE_FOUND`），其他原因造成的 `UNKNOWN` 維持不變
   （例如包含 `<immintrin.h>` 的單元），佈局問題記在 `details["record_layout_problem"]`；佈局有差異時，該反例是按 CBMC 的佈局算出的，與沒有本步驟時相同。
+  受保護標頭檔中由 harness 與可編輯程式碼（或兩個可編輯檔）共同編譯的外部定義，在各單元符號表中的型別與值（連同它用到的檔案內區域名稱與型別）必須相同，
+  且它用到的非 `const` 檔案內區域物件（或它指向的非 `const` 複合字面值）不得被其他程式碼使用；否則原本會通過的關卡為 `TOOL_ERROR`（診斷 `shared-definition-differs`，`details["shared_definition_problem"]`），反例同樣照常回報。
   關卡原本會通過時，最後還要核對專案文字（可編輯單元與 harness）中每個 `sizeof`、`_Alignof`、`__alignof__` 與 `offsetof` 的值：clang 與 CBMC 算出
   不同的常數（例如 `sizeof(va_list)` 為 24 與 8；`constant-agreement` 診斷）、clang 算不出常數（harness 中變長陣列的大小、或那裡下標為變數的 `offsetof`）或運算元範圍無法判讀時為
   `TOOL_ERROR`，工具逾時為 `TIMEOUT`；結果記在 `details["constants"]`，問題記在 `details["constant_problem"]`。
-  佈局、列舉、`compile.flags` 選項與大小常數中有數項同時使關卡不能通過時，摘要逐一列出，結果取第一項的（依此處的順序）。
+  佈局、列舉、`compile.flags` 選項、共用定義、依賴可編輯檔的 harness 與大小常數中有數項同時使關卡不能通過時，摘要逐一列出，結果取第一項的（依此處的順序）。
+* **已批准檔案不得依賴可編輯檔**：`cbmc`、`inductive`、`sanitizer` 與 Lean 測試向量於只含受保護檔的 `approved/` 目錄中再讀一次 harness 或再編譯一次驅動程式；
+  前處理文字或目的檔不同、或其中任一個進入可編輯檔（或以經過 `/proc`、`/dev` 的路徑進入任何檔案；harness 經過 `/proc`、`/dev` 時，完整性關卡（`STATIC_ANALYSIS_WARNING` 或 `TOOL_ERROR`）或 `cbmc` 的文字比對（`UNKNOWN`）先得出結果）時，原本會通過的關卡為 `TOOL_ERROR`，逾時為 `TIMEOUT`。測試失敗、反例與 `UNKNOWN` 不受影響，但此問題仍以 `editable-dependence` 診斷列出，除非關卡在這項比對之前就已停止（例如契約檔被拒絕）；
+  編輯可編輯檔無法消除它（連結問題 `driver-bindings` 亦同），所以各關卡把它與 harness 自身的讀法差異、會指定的條件一併列在 `details.approved_file_problems`：第一次驗證已有這種問題時，`run` 與 `repair` 不呼叫 provider；到後續回合才出現時寫入該回合的 `note`，修復就此結束。
+* **驅動程式必須使用自己的定義**（C，Linux）：連結後的測試程式把已批准驅動程式定義的名稱綁定到其他程式碼、或有連結器腳本參與連結時，原本會通過的 `sanitizer` 關卡與 Lean 測試向量為 `TOOL_ERROR`；
+  無法讀取連結對映時也是。integrity 關卡編譯驅動程式的時限為 `compile.timeout_s`；各關卡的連結與上述檢查另外共用一個 `compile.timeout_s`，逾時為 `TIMEOUT`。
+* **harness 的條件會指定**：`assert(rc = E)`、`LEANC_ASSUME(n = 8)` 改寫物件而不是比較它。harness 或不可編輯的標頭檔中的這種條件是 `harness-condition-assigns`
+  診斷（`details.assigned_conditions`、原因代碼 `harness_condition_assigns`），關卡不會 PASS；找到的反例照常回報。inductive harness 中是 `ERROR`。
+* **沒有任何執行到達的程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出可編輯原始檔與 harness 檔中「至少」哪些函式從未進入、
+  哪些行含有從未到達的程式碼。這只是揭露，不改變狀態：harness 中到不了的斷言「成立」只是因為沒有執行去計算它，但關卡不拒絕它（正確的函式可能從不走錯誤路徑，而證明一行不可到達可能比整個驗證更久）。
+  每一行只看其中最先的程式碼，所以寫在一行上的 `if (rc != OK) assert(..);` 不會列出。同樣不會列出：阻斷所有路徑的假設之後的程式碼、與函式右大括號同在一行的程式碼、沒有任何地方引用的 static 函式、帶有 `__CPROVER_HIDE` 標籤的函式、標頭檔中的斷言。執行失敗、逾時（時限為 verify 執行所用時間，至少 10 秒）時寫明 not determined。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、
@@ -112,7 +124,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 
 報告以 `assumptions`（前兩項）與 `limitations`（後兩項）說明以下各點；它們不影響判定：
 
-* **程式中的假設**：從 `cbmc --preprocess` 輸出的文字（插入 enum 型別轉換之前）列出 harness 單元的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界。
+* **程式中的假設**：從 `cbmc --preprocess` 輸出的文字（插入列舉與位元欄位的轉換之前）列出 harness 單元的每個 `LEANC_ASSUME` / `__VERIFIER_assume`（`details.harness_assumptions`），作為涵蓋狀態的上界。
   可編輯原始檔前處理後含有的假設（來自受保護標頭檔的巨集或 inline 函式，或 `compile.defines`）另列一條（`details.editable_assumptions`）；
   其中只有 CBMC 讀得到的（例如 `#ifdef __CPROVER__` 之下的巨集）是兩個工具的專案文字不同，`cbmc` 關卡因此為 INCONCLUSIVE；
   無法分類的位置（包括以 asm label 或 alias 屬性取得這個名稱的函式）使該條寫成「not listed」。`verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
@@ -170,7 +182,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 在成功狀態下為空。否則由未通過的必要關卡導出（`SPEC_UNAPPROVED` 時只看 spec 階段；沒有未通過的必要關卡時看 `cbmc` 階段），每項為
 `{code, stage, location, detail}`。有具體代碼的 INCONCLUSIVE 關卡只列具體代碼；其他結果先列通用代碼：FAIL → `gate_failed`、
 SKIPPED → `gate_skipped`、TIMEOUT → `gate_timeout`、ERROR → `tool_error`、沒有具體代碼的 INCONCLUSIVE → `gate_inconclusive`。
-具體代碼：`unwind_insufficient`、`vacuous_harness`、`vacuity_unchecked`、`unmodelled_callee`、`undeclared_function`、
+具體代碼：`unwind_insufficient`、`vacuous_harness`、`vacuity_unchecked`、`unmodelled_callee`、`undeclared_function`、`harness_condition_assigns`（`inductive` 關卡為 `ERROR` 時也列出）、
 `project_text_differs`（clang 與 CBMC 或 Frama-C 讀到的專案文字不同；`wp` 關卡為 `ERROR`，另有 `tool_error`）、`property_unproved`、`frama_c_model_only_proof`（WP 在 Frama-C 模型下全部證明，但有未套用的 `compile.flags` 項目），以及只由
 `inductive` 關卡產生的 `inductive_step_failed`、`suspected_non_termination`、`contract_rejected`、`loop_without_contract`；
 `no_formal_gate` 表示 `UNKNOWN` 的規格既沒有 `cbmc` 關卡也沒有必要的 `wp` 關卡。`inductive` 關卡自己在 `details.reason_codes`

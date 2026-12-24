@@ -13,7 +13,14 @@ from leanc.backends.cbmc.entered_files import (
     entered_files_summary,
     include_trace_argv,
 )
-from leanc.rules.include_trace import DIRECTIVE_TRACE_SUFFIX, MAIN_FILE, TracedDirective, TracedSpan, include_trace
+from leanc.rules.include_trace import (
+    DIRECTIVE_TRACE_SUFFIX,
+    MAIN_FILE,
+    TracedDirective,
+    TracedSpan,
+    enters_alias,
+    include_trace,
+)
 
 SOURCE = "src/impl.c"
 CONSEQUENCE = "no verdict"
@@ -206,6 +213,22 @@ def test_entries_through_proc_or_dev_cannot_be_compared(tmp_path):
     assert comparison.aliased == ("/proc/self/cwd/include/a.h",)
     summary = entered_files_summary(SOURCE, "cbmc --preprocess", "cbmc", comparison, CONSEQUENCE)
     assert ALIASED_ENTRY_CONSEQUENCE in summary
+
+
+@pytest.mark.parametrize(
+    "name, cwd, alias",
+    [
+        ("/proc/self/cwd/include/a.h", "/run/snapshot", True),
+        ("//proc/self/cwd/a.h", "/run/snapshot", True),
+        ("/proc/self/cwd/../../src/a.c", "/run/snapshot", True),
+        ("../../usr/../dev/fd/../cwd/a.c", "/run/snapshot", True),
+        ("../process/a.h", "/run/snapshot", False),
+        ("/usr/include/proc/a.h", "/run/snapshot", False),
+        ("include/a.h", "/dev/shm/snapshot", False),
+    ],
+)
+def test_a_path_that_passes_through_proc_or_dev_is_an_alias(name, cwd, alias):
+    assert enters_alias(name, cwd) is alias
 
 
 def test_the_summary_names_the_first_different_include():

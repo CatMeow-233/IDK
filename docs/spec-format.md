@@ -64,7 +64,7 @@ verification:                       # CBMC
   malloc_may_fail: false            # true：malloc 可回傳 NULL（不能與 inductive 關卡一起使用）
   object_bits: null
   vacuity_check: true               # false → 結果只能是 UNKNOWN
-  coverage: false                   # true：額外執行 --cover location 並報告未覆蓋行
+  coverage: false                   # true：--cover location 執行不縮短時限，並逐檔列出覆蓋數與未覆蓋行
   timeout_s: 300
   memory_mb: 4096
 
@@ -223,7 +223,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
 `conversion` 對轉換為列舉型別的值不產生檢查（CBMC 5.95.1）。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
-`--unwinding-assertions` 在 verify 與 vacuity 執行中永遠開啟（`coverage: true` 的額外執行不帶，該執行不影響判決），後面緊接 `--no-self-loops-to-assumptions`：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
+`--unwinding-assertions` 在 verify 與 vacuity 執行中永遠開啟（通過時的 `--cover location` 執行不帶，該執行不影響判決），後面緊接 `--no-self-loops-to-assumptions`：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
 規格中沒有「任意額外 CBMC 參數」欄位，避免以旗標削弱驗證。
 
 ## Harness 撰寫規範
@@ -244,11 +244,20 @@ int main(void) {
 ```
 
 * 每個分支至少一個 `LEANC_REACH`，呼叫之後至少一個。任何探針不可達 → `UNKNOWN`（vacuous）。
+* 沒有任何執行到達的斷言不檢查任何事，而關卡仍會通過；通過時報告列出 harness 檔中從未到達的行（見 status-semantics.md）。必須到達的分支請在斷言之前放一個探針：
+  `if (rc != OK) { LEANC_REACH("error"); assert(out == NULL); }`；蘊含式 `assert(!p || q)` 也請這樣改寫，否則 `p` 從不成立時不會被發現。
 * 要證明某個界限真的被探索到，在該界限上放一個探針：`if (len == MAX_LEN) LEANC_REACH("len_max");`。harness 的假設比 `MAX_LEN` 更嚴時，
   這個探針不可達，結果是 `UNKNOWN`。`verification.input_bounds` 做不到這一點：它只是文字。
 * 每個 `nondet_*` 都要有宣告：`leanc.h` 宣告了 `nondet_int`、`nondet_uint`、`nondet_long`、`nondet_ulong`、`nondet_llong`、`nondet_size_t`、`nondet_char`、`nondet_uchar`、`nondet_short`、`nondet_bool`、`nondet_int32_t`、`nondet_uint32_t`、`nondet_int64_t`、`nondet_uint64_t`，其他的在 harness 中以明確的回傳型別宣告（如 `unsigned long long nondet_ulonglong(void);`）。CBMC 把未宣告的函式當成回傳 `int`，輸入只涵蓋 `int` 的值；CBMC 的 `function 'f' is not declared` 警告會使 `cbmc` 關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。沒有型別說明符的宣告（如 `extern nondet_wide();`，或沒有型別的 K&R 參數）會被 CBMC 默默當成 `int`；`cbmc` 關卡以 gcc `-Wimplicit-int -Wmissing-parameter-type` 檢查每個前處理後的單元，任何帶這兩個標記的診斷都列為 `implicit-int`，關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。gcc 遇到語法錯誤會略過其後的內容，因此 gcc 回報的任何帶原始碼位置的 `error:`（例如 CBMC 專用語法 `__CPROVER_bool`、契約、迴圈不變式，或 `-std=gnu89` 下的 C99 `for` 宣告）也會使關卡不會 PASS（無違規時為 `INCONCLUSIVE`；違規仍是反例），列於 `details.implicit_int_check.gcc_errors`。這三處的「違規仍是反例」仍受無函式本體規則限制：函式沒有函式本體、且不是 `nondet_*`、`__CPROVER*`、`__builtin_prefetch`、`__builtin_expect` 時，路徑中對名為 `return_value_<f>` 的變數（CBMC 存放呼叫回傳值的暫存變數，程式中同名的變數也算）有賦值的違規，以及 CBMC 自己針對它回報的 `<caller>.no-body.<f>` 屬性違規，都是 `unmodelled-callee` 診斷，不是反例，不論失敗的檢查是否依賴該值（未宣告或沒有型別說明符的函式若沒有函式本體也一樣；CBMC 何時寫入該暫存變數，見 README.zh-Hant.md「關卡規則」表的「無函式本體的函式（CBMC）」列）。明確寫成 `int nondet_x(void);` 仍只涵蓋 `int` 的值（harness 即規格，屬設計行為）。
+* 條件用 `==` 比較：`assert(rc = E)`、`LEANC_ASSUME(n = 8)`、`if (rc = E)` 這類直接把指定當作真值的寫法使 `cbmc` 關卡不會 PASS（`UNKNOWN`，`harness_condition_assigns`；
+  在 inductive harness 中是 `ERROR`）。gcc 對轉換為 `_Bool` 的指定給出同一個警告，所以 `flag = n = 0`、`return g = v;` 這類陳述式也會被拒絕。要保留指定，就讓它自成一個陳述式，
+  或明確比較其值：`LEANC_ASSUME((x = nondet_int()) > 0)`、`assert((p = next(it)) != NULL)`、`flag = (n = 0) != 0`。不可編輯的標頭檔中的程式碼也適用。
+  不偵測：自帶括號的 `assert((rc = E))`、給引數加括號或取反的檢查巨集（`assert((c) && "msg")`、`if (!(c))`）、指定外面的型別轉換或逗號運算子、`assert(rc |= 1)`、
+  位於條件更內層的指定、`++` 與 `--`、參數不是 `_Bool` 的 helper 函式（`void check(int ok)`）、會寫入的 helper 函式、
+  `__builtin_choose_expr` 之內對列舉物件或位元欄位的指定、`assert`、`if`、`while` 或 `for` 中對 `_Atomic` 物件的指定、
+  名稱帶括號的內建函式（`(__VERIFIER_assume)(n = 4)`；此時報告會寫明假設未列出）。
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。實作通過之後，`leanc spec strength <spec>` 會列出測試與 harness 仍放行的小改動（見 trust-model.md）。
-* `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義（`coverage: true` 可協助發現）。
+* `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義；通過時報告會列出沒有任何執行到達的函式與行，可協助發現。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
 * harness 與受保護標頭檔必須讓 clang 與 CBMC 讀到相同的程式：依 `__clang__`、`__GNUC__`、`__STDC_VERSION__`、`__OPTIMIZE__`、`__CPROVER__` 等巨集或 `__has_include` 選擇不同的程式碼、三字元序列、把 `__LINE__` 當作值使用且寫成跨多行的巨集呼叫、以及 harness 中的 `#line`，都會使 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，`project_text_differs`），`inductive` 關卡為 `ERROR`；只改變標註或診斷 pragma 的檢測通常可以通過（見 README.zh-Hant.md「關卡規則」表的「程式文字（CBMC）」列）。含 `wp` 關卡的規格中，受保護標頭檔也必須讓 clang 與 Frama-C 讀到相同的程式（Frama-C 不定義 `__GNUC__` 與 `__clang__`），否則 `wp` 為 `TOOL_ERROR`，只改變標註的檢測也不例外；`compile.defines` 或專案檔案若提供系統標頭檔或函式庫巨集會讀取的名稱（例如 `__WCHAR_TYPE__`、`SCHAR_MAX`、`_FORTIFY_SOURCE`），`wp` 同樣為 `TOOL_ERROR`（同表「程式文字與大小常數（WP）」列）。
 

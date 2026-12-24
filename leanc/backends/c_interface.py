@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import posixpath
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -14,16 +14,14 @@ from leanc.backends.native_definitions import (
     NATIVE_COMPILE,
     NATIVE_SYMBOLS,
     READABLE_OBJECT_FORMATS,
-    SAVE_TEMPS_PREFIXES,
+    DriverSymbols,
     NativeProgram,
-    defined_external_names,
     driver_label,
-    driver_object_argv,
-    driver_symbols_argv,
     native_drivers,
 )
 from leanc.backends.object_tools import NM_CANDIDATES, first_tool, object_format
-from leanc.backends.sanitizer.build import BASE_FLAGS
+from leanc.backends.sanitizer.build import BASE_FLAGS, SAVE_TEMPS_PREFIXES
+from leanc.backends.sanitizer.driver_object import StepRun, driver_object
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import redacted_excerpt
 from leanc.foundation.runner import Limits, ProcResult
@@ -39,8 +37,6 @@ from leanc.lang.clang_ast import (
 from leanc.rules.c_symbols import (
     ProtectedInterface,
     SymbolInterface,
-    header_called,
-    native_definition_candidates,
     protected_interface,
     unit_interface,
 )
@@ -86,18 +82,13 @@ BUILTIN_PROBE_FLAGS = ("-undef", "-fno-gnu-keywords", "-fno-asm", "-x", "c", "-w
 BUILTIN_PROBE_OUTPUT = "builtin-probe"
 NO_COMPILER = "clang not found: cannot collect the protected-header interface facts"
 TRUSTED_FILE_PURPOSE = "Lean C reads the declarations of the system headers it includes as library names"
-NM_NAME = "nm"
-NATIVE_OBJECT_SUFFIX = ".o"
+COMPILE_LIMIT = " after {limit_s:g} s (compile.timeout_s times the timeout scale)"
 NATIVE_PURPOSE = (
-    "Lean C reads which header-declared names it defines, because the native program takes every name the editable "
-    "code imports and the project does not define from a system library"
+    "Lean C reads which names it defines, because the native program takes every name the editable code imports and the "
+    "project does not define from a system library, and an editable definition replaces a weak or common one"
 )
 NO_NM = f"nm / llvm-nm not found: cannot read the names a native driver defines ({NATIVE_PURPOSE})"
 NO_NATIVE_PROGRAM = "the spec has no native program (no tests.driver, no lean.vectors.driver)"
-NO_NATIVE_CANDIDATE = (
-    "no protected header declares a project or reserved name other than the target, and protected-header code calls "
-    "no reserved name"
-)
 
 
 class TrustedFile(Enum):
@@ -168,7 +159,7 @@ class InterfaceCollection:
     unit_gnu_system: dict[str, frozenset[str]] = field(default_factory=dict)
     gnu_builtins: frozenset[str] | None = None
     expected_trusted: tuple[TrustedFile, ...] = ()
-    native: dict[str, frozenset[str]] | None = None
+    native: dict[str, DriverSymbols] | None = None
     invocations: list[ToolInvocation] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     timeouts: list[str] = field(default_factory=list)
@@ -211,7 +202,13 @@ class InterfaceCollection:
         interface = self.interface()
         if interface is None:
             return None
-        return unit_interface(interface, self.units[rel], self.native)
+        native = self.native or {}
+        return unit_interface(
+            interface,
+            self.units[rel],
+            {label: symbols.defined for label, symbols in native.items()},
+            {label: symbols.replaceable for label, symbols in native.items()},
+        )
 
 
 def _trusted_files(ctx: BackendContext) -> dict[TrustedFile, str]:
@@ -346,12 +343,26 @@ class _Collector:
         self.result.details.update({"checked": False, "argv": {}, "raw": []})
 
     def run(self, what: str, label: str, argv: list[str], stdin: bytes | None = None, tool: str = COMPILER_NAME) -> str | None:
+        return self.usable_output(what, label, self.completed(what, label, argv, stdin, tool))
+
+    def completed(
+        self,
+        what: str,
+        label: str,
+        argv: list[str],
+        stdin: bytes | None = None,
+        tool: str = COMPILER_NAME,
+        limits: Limits | None = None,
+    ) -> ProcResult:
         self.result.details["argv"][f"{what} {label}"] = argv
-        proc = self.ctx.run(argv, limits=self.limits, cwd=self.snapshot, stdin_data=stdin)
+        proc = self.ctx.run(argv, limits=limits or self.limits, cwd=self.snapshot, stdin_data=stdin)
         self.result.invocations.append(proc.to_invocation(tool))
         self.record(what, label, proc)
+        return proc
+
+    def usable_output(self, what: str, label: str, proc: ProcResult, limit: str = "") -> str | None:
         if proc.timed_out:
-            self.result.timeouts.append(f"{INTERFACE_STEP} facts: {what} of {label} timed out")
+            self.result.timeouts.append(f"{INTERFACE_STEP} facts: {what} of {label} timed out{limit}")
             return None
         if not proc.ok or proc.output_truncated:
             reason = proc.error or (OUTPUT_CAP_EXCEEDED if proc.output_truncated else f"exit {proc.exit_code}")
@@ -446,50 +457,61 @@ class _Collector:
             self.unreadable(BUILTIN_PROBE, label, error)
 
     def native_definitions(self) -> None:
-        protected = self.result.protected()
-        if protected is None:
+        if not self.result.facts_complete:
             return
         drivers = native_drivers(self.ctx.spec)
-        called = frozenset().union(*(header_called(facts) for facts in self.result.units.values()))
-        candidates = native_definition_candidates(protected, called, self.ctx.spec.target.function)
         details: dict[str, Any] = {"drivers": {driver_label(rel, programs): rel for rel, programs in drivers.items()}}
         self.result.details["native_definitions"] = details
-        if not drivers or not candidates:
-            details["collected"] = NO_NATIVE_PROGRAM if not drivers else NO_NATIVE_CANDIDATE
+        if not drivers:
+            details["collected"] = NO_NATIVE_PROGRAM
             self.result.native = {}
             return
-        nm = first_tool(NM_CANDIDATES, find_tool)
-        if nm is None:
+        if first_tool(NM_CANDIDATES, find_tool) is None:
             self.result.problems.append(f"{INTERFACE_STEP} facts: {NO_NM}")
             return
-        native: dict[str, frozenset[str]] = {}
+        native: dict[str, DriverSymbols] = {}
         for rel, programs in drivers.items():
-            defined = self.driver_definitions(nm, rel, programs)
-            if defined is None:
+            symbols = self.driver_definitions(rel, programs)
+            if symbols is None:
                 return
-            native[driver_label(rel, programs)] = defined
-        details["collected"] = {label: len(names) for label, names in native.items()}
+            native[driver_label(rel, programs)] = symbols
+        details["collected"] = {label: len(symbols.defined) for label, symbols in native.items()}
         self.result.native = native
 
-    def driver_definitions(self, nm: str, rel: str, programs: tuple[NativeProgram, ...]) -> frozenset[str] | None:
+    def driver_compile(self, label: str) -> StepRun:
+        limits = replace(self.limits, timeout_s=self.ctx.timeout(self.ctx.spec.compile.timeout_s))
+
+        def run(_: str, argv: list[str], **options) -> ProcResult:
+            proc = self.completed(NATIVE_COMPILE, label, argv, limits=limits)
+            self.usable_output(NATIVE_COMPILE, label, proc, COMPILE_LIMIT.format(limit_s=limits.timeout_s))
+            return proc
+
+        return run
+
+    def driver_listing(self, label: str) -> StepRun:
+        def run(what: str, argv: list[str], *, tool: str) -> ProcResult:
+            proc = self.completed(what, label, argv, tool=tool)
+            self.usable_output(what, label, proc)
+            return proc
+
+        return run
+
+    def driver_definitions(self, rel: str, programs: tuple[NativeProgram, ...]) -> DriverSymbols | None:
         label = driver_label(rel, programs)
         if not (self.snapshot / rel).is_file():
             self.result.problems.append(f"{INTERFACE_STEP} facts: {label} is missing from the snapshot ({NATIVE_PURPOSE})")
             return None
-        output = self.output_dir / f"native-{safe_name(rel)}{NATIVE_OBJECT_SUFFIX}"
-        if self.run(NATIVE_COMPILE, label, driver_object_argv(self.compiler, self.ctx, rel, output)) is None:
+        driver = driver_object(self.ctx, self.compiler, rel)
+        if not driver.build(self.driver_compile(label)).ok:
             return None
-        fmt = object_format(str(output))
+        fmt = object_format(str(driver.path))
         if fmt not in READABLE_OBJECT_FORMATS:
             self.result.problems.append(f"{INTERFACE_STEP} facts: {NATIVE_COMPILE} of {label} is {fmt}, not a machine-code object file")
             return None
-        listing = self.run(NATIVE_SYMBOLS, label, driver_symbols_argv(nm, output, fmt), tool=NM_NAME)
-        if listing is None:
-            return None
-        defined = defined_external_names(listing, fmt)
-        if defined is None:
+        symbols = driver.read_symbols(self.driver_listing(label))
+        if symbols is None and not self.result.problems and not self.result.timeouts:
             self.result.problems.append(f"{INTERFACE_STEP} facts: {NATIVE_SYMBOLS} of {label} printed lines Lean C cannot read")
-        return defined
+        return symbols
 
     def summarize(self) -> None:
         interface = self.result.interface()

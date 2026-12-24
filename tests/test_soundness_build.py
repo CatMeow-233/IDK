@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 
 from sanitizer_support import DRIVER, HEADER, make_project, make_spec
 
@@ -12,6 +13,8 @@ from leanc.backends.sanitizer.build import (
     BUILD_FIDELITY_FLAGS,
     build_command,
 )
+from leanc.backends.sanitizer.driver_object import DriverObject
+from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.backends.sanitizer.ownership_build import build_steps
 from leanc.foundation.status import Outcome
 from leanc.specs.model import Language, LeanVectors
@@ -24,6 +27,7 @@ SPEC_SIBLING_CALLS_FLAG = "-foptimize-sibling-calls"
 SPEC_FLAGS = ["-Wall", SPEC_SIBLING_CALLS_FLAG]
 SANITIZE_FLAG = "-fsanitize=address,undefined"
 VECTOR_DRIVER = "tests/vector_driver.c"
+BUILD_SECONDS = 60.0
 TRACE_BUILD_TOOL = "ownership-trace-build"
 LEAK_CASE = {"name": "leaky", "args": ["10"], "expect_stdout": "r=42\n"}
 FIRST_ALLOCATION = "first allocation"
@@ -191,14 +195,21 @@ def _trace_steps(ctx, tmp_path: Path) -> dict[str, list[str]]:
     return dict(steps)
 
 
-def _vector_argv(ctx, tmp_path: Path) -> list[str]:
+def _vector_program(ctx, tmp_path: Path) -> DriverProgram:
+    runner = SimpleNamespace(remaining=lambda: BUILD_SECONDS, invocations=[])
     check = VectorCheck(
-        ctx, None, None, None, LeanVectors(generator="spec/Gen.lean", driver=VECTOR_DRIVER),
+        ctx, None, runner, None, LeanVectors(generator="spec/Gen.lean", driver=VECTOR_DRIVER),
         (tmp_path, tmp_path, tmp_path), [], [],
     )
-    check.cc = compiler(ctx)
-    check.plan = sanitizer_plan(ctx.spec.tests.sanitizers)
-    return check._build_argv()
+    check.vector_dir.mkdir(exist_ok=True)
+    finished = check._build_driver()
+    assert finished is not None and finished["status"] == "fail" and VECTOR_DRIVER in finished["summary"]
+    assert finished["build"]["argv"] == check.program.argv and finished["build"]["driver_argv"] == check.program.driver.argv
+    return check.program
+
+
+def _driver_object(ctx, tmp_path: Path, rel: str) -> DriverObject:
+    return DriverObject(ctx, compiler(ctx), rel, tmp_path / "driver")
 
 
 def test_fidelity_flags_are_the_required_tuple():
@@ -207,8 +218,9 @@ def test_fidelity_flags_are_the_required_tuple():
 
 def test_sanitizer_build_puts_fidelity_flags_after_spec_flags(tmp_path, needs_clang):
     ctx = _context(tmp_path, flags=SPEC_FLAGS)
-    argv = build_command(ctx, Path("/x/test_bin"), sanitizer_plan(ctx.spec.tests.sanitizers))
+    argv = build_command(ctx, Path("/x/test_bin"), sanitizer_plan(ctx.spec.tests.sanitizers), Path("/x/driver.o"))
     _assert_fidelity_after_spec_flags(argv)
+    _assert_fidelity_after_spec_flags(_driver_object(ctx, tmp_path, ctx.spec.tests.driver).argv)
     assert _without_fidelity(argv)[1:7] == ["-std=c17", *BASE_FLAGS, *SPEC_FLAGS]
 
 
@@ -222,11 +234,12 @@ def test_trace_build_compiles_project_sources_with_fidelity_flags(tmp_path, need
 
 def test_vector_driver_build_shares_the_sanitizer_build_argv(tmp_path, needs_clang):
     ctx = _context(tmp_path, flags=SPEC_FLAGS)
-    vector_argv = _vector_argv(ctx, tmp_path)
-    _assert_fidelity_after_spec_flags(vector_argv)
-    binary = Path(vector_argv[-1])
-    test_argv = build_command(ctx, binary, sanitizer_plan(ctx.spec.tests.sanitizers))
-    assert vector_argv == [VECTOR_DRIVER if arg == ctx.spec.tests.driver else arg for arg in test_argv]
+    program = _vector_program(ctx, tmp_path)
+    _assert_fidelity_after_spec_flags(program.argv)
+    vector_driver, test_driver = (_driver_object(ctx, tmp_path, rel) for rel in (VECTOR_DRIVER, ctx.spec.tests.driver))
+    plan = sanitizer_plan(ctx.spec.tests.sanitizers)
+    assert program.argv == build_command(ctx, program.binary, plan, program.driver.path)
+    assert vector_driver.argv == [VECTOR_DRIVER if arg == ctx.spec.tests.driver else arg for arg in test_driver.argv]
 
 
 def test_one_constant_governs_every_instrumented_build(tmp_path, needs_clang, monkeypatch):
@@ -234,10 +247,11 @@ def test_one_constant_governs_every_instrumented_build(tmp_path, needs_clang, mo
     monkeypatch.setattr(build, "BUILD_FIDELITY_FLAGS", ())
     steps = _trace_steps(ctx, tmp_path)
     argvs = [
-        build_command(ctx, Path("/x/test_bin"), sanitizer_plan(ctx.spec.tests.sanitizers)),
+        build_command(ctx, Path("/x/test_bin"), sanitizer_plan(ctx.spec.tests.sanitizers), Path("/x/driver.o")),
+        _driver_object(ctx, tmp_path, ctx.spec.tests.driver).argv,
         steps["compile src/f.c"],
         steps["compile tests/driver.c"],
-        _vector_argv(ctx, tmp_path),
+        _vector_program(ctx, tmp_path).argv,
     ]
     for argv in argvs:
         assert not set(EXPECTED_FIDELITY_FLAGS) & set(argv)

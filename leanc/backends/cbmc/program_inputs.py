@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import os
 import posixpath
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from leanc.backends.cbmc.argv import Mode, compile_translation
+from leanc.backends.approved_view import dependence_diagnostic, text_dependence
+from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.operand_conversions import may_compute_differently, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
@@ -15,7 +17,7 @@ from leanc.backends.cbmc.preprocess import (
 )
 from leanc.backends.cbmc.shell_text import SHELL_TEXT_RULE_ID, shell_text_problem
 from leanc.backends.cbmc.silent_words import silent_word_problem
-from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SHOW_SYMBOL_TABLE, cprover_declarations, parse_symbol_table
+from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.text_agreement import (
     CLANG_TOOL, Agreement, ClangRun, ClangView, ComparedUnit, TextProblem, clang_text, project_text_agreement, uncompared_text,
 )
@@ -35,6 +37,7 @@ __all__ = [
     "PREPROCESSED_SUFFIX",
     "VERIFY_DIR",
     "ProgramInputs",
+    "approved_harness_problem",
     "checked_unit_path",
     "converted_unit_path",
     "cprover_declaration_problem",
@@ -53,9 +56,9 @@ VACUITY_MODE: Mode = "vacuity"
 PARENT_DIR = ".."
 EDITABLE_ROLE = "editable source"
 HARNESS_ROLE = "harness"
-SYMBOL_TABLE_LOG = "symbol table"
 CPROVER_DECLARATION_RULE_ID = "cprover-declaration"
 MAX_LISTED_DECLARATIONS = 5
+APPROVED_LOG = "preprocess approved files only"
 CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
@@ -332,6 +335,23 @@ def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[
     return _write(_build_root(ctx) / VERIFY_DIR, unit.target, unit.verify)
 
 
+def approved_harness_problem(
+    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
+) -> ToolProblem | None:
+    harness = ctx.spec.verification.harness
+    proc = ctx.run_approved(preprocess_argv(ctx, harness, vacuity=False), limits=limits, env_extra=pinned_build_time(ctx))
+    invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, f"{APPROVED_LOG} {harness}")))
+    problem = auxiliary_run_problem(f"{_what(harness, False)} without the editable files", proc, limits)
+    if problem is not None:
+        return problem
+    checked = Path(inputs.as_preprocessed[-1]).read_bytes().decode("utf-8")
+    what = f"the text of the harness {harness}"
+    dependence = text_dependence(ctx, what, checked, without_banner(proc.stdout), proc.stderr)
+    if dependence is None:
+        return None
+    return ToolProblem(Outcome.ERROR, dependence, [dependence_diagnostic(TOOL, harness, dependence)], unit=harness)
+
+
 def _declaration_problem(declared: list[str]) -> ToolProblem:
     shown = "; ".join(declared[:MAX_LISTED_DECLARATIONS])
     more = f" (+{len(declared) - MAX_LISTED_DECLARATIONS} more)" if len(declared) > MAX_LISTED_DECLARATIONS else ""
@@ -343,21 +363,6 @@ def _declaration_problem(declared: list[str]) -> ToolProblem:
     )
 
 
-def cprover_declaration_problem(
-    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
-) -> ToolProblem | None:
-    cbmc = ctx.tools.cbmc
-    if not cbmc:
-        raise ValueError("cbmc is not available (ctx.tools.cbmc is None)")
-    argv = [cbmc, *inputs.declaring_units, *compile_translation(ctx.spec).semantic_args, *SHOW_SYMBOL_TABLE]
-    proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
-    invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, SYMBOL_TABLE_LOG)))
-    what = "cbmc --show-symbol-table of the preprocessed program"
-    problem = auxiliary_run_problem(what, proc, limits)
-    if problem is not None:
-        return problem
-    table = parse_symbol_table(proc.stdout)
-    if isinstance(table, str):
-        return ToolProblem(Outcome.ERROR, f"{what}: {table}")
-    declared = cprover_declarations(table)
+def cprover_declaration_problem(tables: Iterable[SymbolTable]) -> ToolProblem | None:
+    declared = sorted({item for table in tables for item in cprover_declarations(table)})
     return _declaration_problem(declared) if declared else None

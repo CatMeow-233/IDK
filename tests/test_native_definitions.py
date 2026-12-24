@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -7,24 +8,25 @@ from integrity_support import compiled_integrity
 from interface_support import DRIVER_TEXT, HARNESS_TEXT, SOURCE, InterfaceProject, messages, rules
 
 from leanc.backends import c_interface
-from leanc.backends.native_definitions import NATIVE_COMPILE, NATIVE_SYMBOLS, defined_external_names
+from leanc.backends.native_definitions import NATIVE_COMPILE, NATIVE_SYMBOLS, SymbolPlace, driver_symbols
+from leanc.backends.sanitizer import driver_object
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.c_symbols import (
     LibraryReason,
-    ProtectedInterface,
     SymbolInterface,
     check_object_symbols,
-    native_definition_candidates,
 )
 from leanc.specs.loader import load_spec
-from leanc.toolchain.context import VerifyOptions, make_context
+from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
 REPO = Path(__file__).resolve().parent.parent
 SPEC = REPO / "examples" / "safe_array_get" / "spec.yaml"
 TARGET = "safe_array_get"
 TEST_DRIVER = "the test driver tests/t.c"
 VECTOR_DRIVER = "the Lean vector driver tests/v.c"
+EQ_DRIVER = "the test driver tests/test_nocase.c"
+DRIVER_LIMIT_S = 611.0
 HEADER_FILE = "include/api.h"
 PROJECT_NAME = "proj_note"
 HOOK = "__proj_trace"
@@ -74,7 +76,19 @@ EQ_ONLY_SOURCE = NOTE_SOURCE.replace("    nocase_note((int)len);\n", "")
 TESTS_BLOCK_START = "tests:\n"
 TESTS_BLOCK_END = "verification:\n"
 BROKEN_DRIVER = DRIVER_TEXT.replace("return 2;\n}", "return 2\n}")
-NM_LISTING = "main T 0 0\nweak_def W 0 0\ncommon_def C 0 4\nlocal_def t 0 0\nimported U\ndata_def D 0 4\n"
+NM_HEADER = """
+
+Symbols from driver.o:
+
+Name                  Value           Class        Type         Size             Line  Section
+"""
+NM_LISTING = NM_HEADER + """main                |0000000000000008|   T  |              FUNC|0000000000000010|     |.text
+weak_def            |0000000000000018|   W  |              FUNC|0000000000000010|     |.text
+common_def          |0000000000000004|   C  |            OBJECT|0000000000000004|     |*COM*
+local_def           |0000000000000000|   t  |              FUNC|0000000000000008|     |.text
+imported            |                |   U  |            NOTYPE|                |     |*UND*
+data_def            |0000000000000000|   D  |            OBJECT|0000000000000004|     |.data.data_def
+"""
 
 
 @pytest.fixture
@@ -158,20 +172,32 @@ def test_other_header_called_names_stay_admitted(spec, name):
     assert _found(spec, name, _interface({TEST_DRIVER: frozenset()}, header_called={name})) == []
 
 
-def test_candidates_are_project_and_reserved_names_other_than_the_target():
-    interface = ProtectedInterface(
-        project_api=frozenset({TARGET, PROJECT_NAME}),
-        library={HOOK: LibraryReason.RESERVED.value, LIBRARY_HELPER: LibraryReason.CBMC_MODEL.value, "__x": LibraryReason.GLIBC.value},
-        header_declared=frozenset({TARGET, PROJECT_NAME, HOOK, LIBRARY_HELPER, "__x"}),
-    )
-    assert native_definition_candidates(interface, frozenset(), TARGET) == {PROJECT_NAME, HOOK}
-    called = frozenset({EDITABLE_DECLARED_HOOK, CALLED_PROJECT_NAME, LIBRARY_HELPER, "__x"})
-    assert native_definition_candidates(interface, called, TARGET) == {PROJECT_NAME, HOOK, EDITABLE_DECLARED_HOOK}
+def _defining(spec, name, replaceable):
+    interface = replace(_interface({}), native_replaceable={TEST_DRIVER: frozenset(replaceable), VECTOR_DRIVER: frozenset()})
+    return check_object_symbols(spec, "src/x.c", [(name, "T")], interface=interface, defined_elsewhere=set())
 
 
-def test_defined_external_names_count_weak_and_common_definitions():
-    assert defined_external_names(NM_LISTING, "elf") == {"main", "weak_def", "common_def", "data_def"}
-    assert defined_external_names(NM_LISTING + "not a symbol line\n", "elf") is None
+@pytest.mark.parametrize("name, fix", [(PROJECT_NAME, "can remove the definition; otherwise the fix"), (TARGET, "cannot fix it; the fix")])
+def test_an_editable_definition_of_a_weak_or_common_driver_name_is_refused(spec, name, fix):
+    found = _defining(spec, name, {name})
+    assert [violation.rule for violation in found] == ["SYMBOL_OVERRIDE"]
+    message = found[0].message
+    assert f"'{name}', which {TEST_DRIVER} defines as a weak or common symbol" in message and VECTOR_DRIVER not in message
+    assert f"An edit of the editable files {fix}" in message and "leanc spec approve" in message
+    assert _defining(spec, name, {CALLED_PROJECT_NAME}) == []
+
+
+def test_driver_symbols_keep_the_place_of_every_external_definition():
+    symbols = driver_symbols(NM_LISTING, "elf")
+    assert symbols is not None
+    assert symbols.defined == {"main", "weak_def", "common_def", "data_def"} == set(symbols.placed)
+    assert symbols.replaceable == {"weak_def", "common_def"} and symbols.needed == {"imported"}
+    assert symbols.placed["weak_def"] == SymbolPlace(".text", 0x18) and symbols.placed["common_def"].section == "*COM*"
+
+
+@pytest.mark.parametrize("listing", ["", NM_LISTING + "not a symbol line\n", NM_LISTING.replace(NM_HEADER, ""), NM_LISTING.replace("|0000000000000018|", "|----------------|")])
+def test_an_unreadable_symbol_listing_is_not_read(listing):
+    assert driver_symbols(listing, "elf") is None
 
 
 def _without_tests(spec_file: Path) -> None:
@@ -180,12 +206,16 @@ def _without_tests(spec_file: Path) -> None:
     spec_file.write_text((text[:start] + text[end:]).replace("gates: [compile, sanitizer, cbmc]", "gates: [compile, cbmc]"))
 
 
-def _integrity(tmp_path: Path, project: InterfaceProject, without_tests: bool = False) -> StageResult:
+def _integrity(
+    tmp_path: Path, project: InterfaceProject, without_tests: bool = False, compile_timeout_s: float | None = None
+) -> StageResult:
     root = tmp_path / "project"
     spec_file = project.write(root)
     if without_tests:
         _without_tests(spec_file)
-    return compiled_integrity(make_context(load_spec(spec_file), root, tmp_path / "run", VerifyOptions()))
+    spec = load_spec(spec_file)
+    spec.compile.timeout_s = compile_timeout_s or spec.compile.timeout_s
+    return compiled_integrity(make_context(spec, root, tmp_path / "run", VerifyOptions()))
 
 
 def _native_runs(result: StageResult) -> list[str]:
@@ -201,6 +231,15 @@ def test_header_declared_function_the_driver_defines_passes(needs_clang, tmp_pat
     result = _integrity(tmp_path, _note_project(driver=NOTE_DEFINITION + DRIVER_TEXT, harness=NOTE_DEFINITION + HARNESS_TEXT))
     assert result.outcome is Outcome.PASS, result.summary
     assert len(_native_runs(result)) == 2, _native_runs(result)
+
+
+@pytest.mark.parametrize("definition", ["__attribute__((weak)) void nocase_note(int v) { (void)v; }\n", '#include "nocase.h"\n__typeof__(nocase_note) nocase_note __attribute__((weak, alias("noted")));\nvoid noted(int v) { (void)v; }\n'], ids=["weak", "weak-alias"])
+def test_an_editable_definition_replaces_a_weak_driver_definition(needs_clang, tmp_path, definition):
+    source = NOTE_SOURCE + "void nocase_note(int v) { (void)v; }\n"
+    project = InterfaceProject(header=NOTE_HEADER, sources={SOURCE: source}, driver=definition + DRIVER_TEXT)
+    result = _integrity(tmp_path, project)
+    assert result.outcome is Outcome.FAIL and rules(result) == {"SYMBOL_OVERRIDE"}, result.summary
+    assert "'nocase_note', which the test driver tests/test_nocase.c defines as a weak or common symbol" in messages(result, "SYMBOL_OVERRIDE")[0]
 
 
 def test_header_declared_function_no_one_defines_is_a_dangerous_import(needs_clang, tmp_path):
@@ -240,10 +279,10 @@ def test_a_spec_without_a_native_program_runs_nothing_extra(needs_clang, tmp_pat
     assert _native_runs(result) == [] and result.details["interface"]["native_definitions"]["collected"] == c_interface.NO_NATIVE_PROGRAM
 
 
-def test_no_candidate_name_runs_nothing_extra(needs_clang, tmp_path):
+def test_a_driver_is_read_when_no_header_name_needs_it(needs_clang, tmp_path):
     result = _integrity(tmp_path, InterfaceProject(header=EQ_ONLY_HEADER, sources={SOURCE: EQ_ONLY_SOURCE}))
     assert result.outcome is Outcome.PASS, result.summary
-    assert _native_runs(result) == [] and result.details["interface"]["native_definitions"]["collected"] == c_interface.NO_NATIVE_CANDIDATE
+    assert len(_native_runs(result)) == 2 and list(result.details["interface"]["native_definitions"]["collected"]) == [EQ_DRIVER]
 
 
 def test_a_driver_that_does_not_compile_is_an_error(needs_clang, tmp_path):
@@ -252,14 +291,29 @@ def test_a_driver_that_does_not_compile_is_an_error(needs_clang, tmp_path):
     assert f"{NATIVE_COMPILE} of the test driver tests/test_nocase.c failed" in result.summary, result.summary
 
 
+def test_the_driver_compile_has_the_time_limit_of_the_spec(needs_clang, tmp_path, monkeypatch):
+    run = BackendContext.run
+
+    def stopped_at_its_limit(ctx, argv, *, limits, **rest):
+        proc = run(ctx, argv, limits=limits, **rest)
+        compiles_the_driver = "-c" in argv and "tests/test_nocase.c" in argv
+        return replace(proc, exit_code=None, timed_out=limits.timeout_s == DRIVER_LIMIT_S) if compiles_the_driver else proc
+
+    monkeypatch.setattr(BackendContext, "run", stopped_at_its_limit)
+    project = InterfaceProject(header=EQ_ONLY_HEADER, sources={SOURCE: EQ_ONLY_SOURCE})
+    result = _integrity(tmp_path, project, compile_timeout_s=DRIVER_LIMIT_S)
+    assert result.outcome is Outcome.TIMEOUT, result.summary
+    assert f"{NATIVE_COMPILE} of {EQ_DRIVER} timed out after {DRIVER_LIMIT_S:g} s (compile.timeout_s" in result.summary
+
+
 def test_an_nm_that_fails_is_an_error(needs_clang, tmp_path, monkeypatch):
-    monkeypatch.setattr(c_interface, "driver_symbols_argv", lambda nm, output, fmt: [nm, "--leanc-no-such-option", str(output)])
+    monkeypatch.setattr(driver_object, "driver_symbols_argv", lambda nm, output, fmt: [nm, "--leanc-no-such-option", str(output)])
     result = _integrity(tmp_path, _note_project(driver=NOTE_DEFINITION + DRIVER_TEXT, harness=NOTE_DEFINITION + HARNESS_TEXT))
     assert result.outcome is Outcome.ERROR, result.summary
     assert f"{NATIVE_SYMBOLS} of the test driver tests/test_nocase.c failed" in result.summary, result.summary
 
 
 def test_an_unreadable_nm_listing_is_an_error(needs_clang, tmp_path, monkeypatch):
-    monkeypatch.setattr(c_interface, "defined_external_names", lambda listing, fmt: None)
+    monkeypatch.setattr(driver_object, "driver_symbols", lambda listing, fmt: None)
     result = _integrity(tmp_path, _note_project(driver=NOTE_DEFINITION + DRIVER_TEXT, harness=NOTE_DEFINITION + HARNESS_TEXT))
     assert result.outcome is Outcome.ERROR and "printed lines Lean C cannot read" in result.summary, result.summary

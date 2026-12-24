@@ -14,8 +14,8 @@ from leanc.llm.base import AttemptFeedback, RepairProposal, RepairRequest
 from leanc.pipeline.attempt_feedback import (
     SPEC_REMEDY,
     accepted_note,
+    approved_file_problems,
     attempt_feedback,
-    harness_problems,
     history_entry,
     reverted_note,
 )
@@ -217,7 +217,7 @@ class _RepairSession:
     def run(self, max_rounds: int) -> None:
         for number in range(1, max_rounds + 1):
             verified = self._round(number)
-            self.stopped_by = [] if verified is None else harness_problems(verified)
+            self.stopped_by = [] if verified is None else approved_file_problems(verified)
             approval_lost = verified is not None and verified.status is Status.SPEC_UNAPPROVED
             if self.stopped_by or approval_lost or (verified is not None and goal_reached(verified)):
                 break

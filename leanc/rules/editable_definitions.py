@@ -47,13 +47,15 @@ LIMITS = (
     "a complete list means every named program was read by these rules, not that no other route exists",
     "Lean C does not open the editable files: each is replaced by a placeholder that fails a #include of it (and, as "
     "best effort, a plain assembler .include), so an approved program that includes an editable file is NOT READ; "
-    "inline assembly in an approved program can still read a file unnoticed (.incbin, assembler macros)",
+    "inline assembly in an approved program can still read a file unnoticed (.incbin, assembler macros); the gates pass "
+    "only if the harness text or driver object is the same without the editable files",
     "the tools read a copy inside the sandbox; without a working sandbox (no bwrap) an approved file that includes "
     "a path outside the copy, such as an absolute path into the project, is read from there, and what that file "
     "declares counts as library names",
     "linker inputs named in compile.flags (a -T linker script, -L and -l libraries) are not read: a listed name may "
     "come from such a library when the editable code does not define it, and a linker script can bind a name a "
-    "driver defines strongly to another definition",
+    "driver defines strongly to another definition (for a C project on Linux the sanitizer gate and the Lean vectors "
+    "never pass with a linker script)",
     "a driver definition in an explicit COMDAT group (assembly .section with comdat) reads as a strong definition and "
     "is not listed, although an editable definition in the same group can replace it",
     "a definition in the harness file itself (also a tentative one, int g;) counts as the harness's own and is not "

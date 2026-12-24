@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
@@ -26,6 +27,7 @@ from leanc.backends.inductive.findings import (
     property_findings,
     reason_codes,
 )
+from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem
 from leanc.backends.inductive.program import BuildMode
@@ -195,6 +197,13 @@ class _Gate:
         self.findings += judgement.findings
         return None
 
+    def check(self, steps: ToolSteps) -> BuildProblem | None:
+        if not self.build.built:
+            raise ValueError("the inductive build reported no problem but produced no programs")
+        self.details["timeout_s_per_run"] = steps.limits.timeout_s
+        self.runs.unwind = inductive_unwind(self.ctx.spec, self.build.contracts)
+        return self.verify(steps) or self.vacuity(steps)
+
     def verdict(self) -> StageResult:
         if self.findings:
             return self.finish(Outcome.INCONCLUSIVE, INCONCLUSIVE_HEAD + findings_summary(self.findings))
@@ -245,13 +254,15 @@ def run_inductive(ctx: BackendContext) -> StageResult:
         return gate.verdict()
     build = build_inductive(ctx)
     gate.absorb_build(build)
-    if build.problem is not None:
+    if build.problem is not None and not build.harness_unit:
         return gate.stop(build.problem)
-    if not build.built:
-        raise ValueError("the inductive build reported no problem but produced no programs")
     steps = ToolSteps.start(ctx)
-    gate.details["timeout_s_per_run"] = steps.limits.timeout_s
-    gate.runs.unwind = inductive_unwind(ctx.spec, build.contracts)
-    problem = gate.verify(steps) or gate.vacuity(steps)
+    problem = build.problem or gate.check(steps)
+    dependent = approved_harness_problem(steps, ctx.spec.inductive.harness, build.harness_unit)
     gate.absorb_steps(steps)
+    if dependent is not None:
+        gate.diagnostics.extend(dependent.diagnostics)
+        gate.details[APPROVED_FILE_PROBLEMS] = [found.message for found in dependent.diagnostics]
+    if problem is None and not gate.findings:
+        problem = dependent
     return gate.stop(problem) if problem is not None else gate.verdict()
