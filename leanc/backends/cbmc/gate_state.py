@@ -238,6 +238,11 @@ class CbmcGate:
         if unit == self.ctx.spec.verification.harness:
             self.details[APPROVED_FILE_PROBLEMS].append(reason)
 
+    def refuse_names(self, found: dict[str, list[Diagnostic]]) -> None:
+        self.gap_reasons.extend(found)
+        self.details[APPROVED_FILE_PROBLEMS].extend(found)
+        self.diagnostics.extend(item for diagnostics in found.values() for item in diagnostics)
+
     def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")

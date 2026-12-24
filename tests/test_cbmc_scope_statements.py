@@ -9,6 +9,7 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import EDITABLE_ASSUMPTIONS, INPUT_BOUND_LABEL, harness_assumptions_statement
 from leanc.backends.cbmc.static_state import ERRNO, static_state_statement
 from leanc.foundation.status import Outcome
+from leanc.rules.symbol_names import OTHER_SYMBOL
 from leanc.specs.model import InputBound
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.environment import toolchain
@@ -114,7 +115,7 @@ def test_an_assumption_that_a_header_macro_puts_into_the_editable_code_is_listed
 def test_an_assumption_behind_another_function_name_is_not_reported_as_an_empty_list(tmp_path, alias):
     harness = HARNESS.replace(MAIN, f"extern void bounded_by(int) {alias};\n" + MAIN).replace("LEANC_ASSUME", "bounded_by")
     result = run_cbmc(_project(tmp_path, harness))
-    assert result.outcome is Outcome.PASS, result.summary
+    assert result.outcome is Outcome.INCONCLUSIVE and f"{HARNESS_FILE}:5 bounded_by: {OTHER_SYMBOL}" in result.summary
     (statement,) = _statements(result, "harness assumptions of")
     assert f"harness assumptions of {HARNESS_FILE}: not listed" in statement
     assert f"{HARNESS_FILE}:5: the string __VERIFIER_assume gives a function that name (asm label or alias attribute)" in statement

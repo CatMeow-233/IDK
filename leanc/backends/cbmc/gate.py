@@ -37,6 +37,7 @@ from leanc.backends.cbmc.properties import (
 )
 from leanc.backends.cbmc.record_layouts import check_record_layouts
 from leanc.backends.cbmc.static_state import editable_static_objects
+from leanc.backends.cbmc.symbol_names import misread_names
 from leanc.backends.cbmc.vacuity_stage import check_vacuity, vacuity_run_wanted
 from leanc.foundation.models import Diagnostic, Location, StageResult
 from leanc.foundation.runner import MIB, Limits
@@ -226,6 +227,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.details[EVALUATION_ORDER_DETAIL] = order.listed()
         gate.gap_reasons.extend(order.gap_reasons())
         gate.diagnostics.extend(order.diagnostics())
+        gate.refuse_names(misread_names(inputs.trees))
     tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
     if not isinstance(tables, ToolProblem):
         harness_table, editable_tables = tables

@@ -19,6 +19,7 @@ from leanc.lang.clang_ast import (
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import RefusedCode, children, has_source, nodes
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.symbol_names import is_changed_by_a_pragma
 
 __all__ = ["AST_DUMP_FLAGS", "file_role", "is_read", "project_unit"]
 
@@ -50,7 +51,7 @@ def _under(path: str, root: str) -> bool:
 
 
 def is_read(declaration: dict, snapshot: Path) -> bool:
-    if declaration[KIND_KEY] in TYPE_DECLARATIONS:
+    if declaration[KIND_KEY] in TYPE_DECLARATIONS or is_changed_by_a_pragma(declaration):
         return True
     return file_role(declaration[PLACE_KEY][0], snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
 
