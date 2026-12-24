@@ -5,6 +5,7 @@ from typing import Any
 
 from leanc.backends.counterexample.json_fields import as_dict
 from leanc.rules.float_conversions import OUT_OF_RANGE
+from leanc.rules.float_quotients import UNSURE_QUOTIENT
 
 CBMC_TOOL = "cbmc"
 REACH_PREFIX = "leanc_reach:"
@@ -15,6 +16,7 @@ LOOP_UNWINDING_DESCRIPTION = "unwinding assertion"
 RECURSION_UNWINDING_DESCRIPTION = "recursion unwinding assertion"
 HARNESS_ASSERTION_CLASS = "assertion"
 OVERFLOW_CLASS = "overflow"
+LIMIT_CLASS = "cbmc-limit"
 EXPRESSION_SEPARATOR = " in "
 MAX_QUALIFIER_CHARS = 120
 
@@ -61,6 +63,8 @@ def property_class(property_id: str | None, description: str | None = None) -> s
         return "recursion"
     if description == OUT_OF_RANGE:
         return OVERFLOW_CLASS
+    if description == UNSURE_QUOTIENT:
+        return LIMIT_CLASS
     match = _PROPERTY_ID_RE.match(identifier)
     if match:
         return match.group("cls")

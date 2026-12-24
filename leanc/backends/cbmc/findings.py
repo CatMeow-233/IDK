@@ -23,7 +23,7 @@ from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.properties import PropertyTally
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.loop_progress import repeated_iterations
-from leanc.backends.counterexample.properties import property_class
+from leanc.backends.counterexample.properties import LIMIT_CLASS, property_class
 from leanc.backends.counterexample.reports import (
     failure_from_cbmc_property,
     unwind_failure,
@@ -39,6 +39,10 @@ STALLED_LOOP_TEXT = (
     "progress"
 )
 OPERAND_AGREEMENT = HeldProblemKind(detail_key="operand_problem", consequence=NO_OPERAND_AGREEMENT)
+HOW_TO_STAY_WITHIN_THE_LIMIT = (
+    "let the harness assume `x == 0 || fabs(x) >= FLT_MIN` (DBL_MIN for a double), or divide float values as "
+    "`(float)((double)x / (double)y)`, which gives the same result"
+)
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
 UNAPPLIED_FLAGS = HeldProblemKind(
     detail_key="unapplied_flags_problem",
@@ -72,6 +76,22 @@ def record_dependent_violations(gate: CbmcGate, dependent: list[DependentViolati
                 location=location,
             )
         )
+
+
+def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
+    real = []
+    for result in violated:
+        if property_class(result.get("property"), result.get("description")) != LIMIT_CLASS:
+            real.append(result)
+            continue
+        location = location_from_cbmc(result.get("sourceLocation"))
+        place = f"{location.short()}: " if location else ""
+        reason = f"{place}{result['description']}; {HOW_TO_STAY_WITHIN_THE_LIMIT}"
+        gate.gap_reasons.append(reason)
+        gate.details["cbmc_limits"].append(reason)
+        gate.record_unit_problem(location.file if location else None, reason)
+        gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=LIMIT_CLASS, severity="warning", message=reason, location=location))
+    return real
 
 
 def report_counterexamples(gate: CbmcGate, violated: list[dict], verify_run: CbmcRun) -> list[FailureReport]:

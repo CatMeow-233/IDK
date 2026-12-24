@@ -18,8 +18,10 @@ from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import RefusedCode, Wrap, integer_types, parsed_tree, wrapped
+from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
+from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
@@ -143,7 +145,8 @@ class _Unit:
             refuse_address_values(root, view)
             refuse_unprototyped_calls(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
-            checks = float_to_integer_checks(root, view, integers)
+            quotients = quotient_checks(EvaluatedCode.of(root, view, integers))
+            checks = (*float_to_integer_checks(root, view, integers), *quotients)
         except RefusedCode as refused:
             return self.refused(refused, view, text)
         except RecursionError:

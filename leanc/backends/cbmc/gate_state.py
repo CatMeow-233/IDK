@@ -82,6 +82,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "properties_unmodelled": 0,
         "unwind_failures": [],
         "unmodelled_violations": [],
+        "cbmc_limits": [],
         "bodiless_functions": {"modelled": [], "unmodelled": []},
         "undeclared_functions": [],
         "implicit_int": [],

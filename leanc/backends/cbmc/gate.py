@@ -21,6 +21,7 @@ from leanc.backends.cbmc.findings import (
     report_unwind_failures,
     unapplied_flags_reasons,
     undecided_verdict,
+    without_limits_of_cbmc,
 )
 from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_problem
 from leanc.backends.cbmc.front_end_words import FrontEndWords, check_front_end_words
@@ -279,7 +280,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         return _target_without_body(gate, tally)
 
     unmodelled_set = frozenset(gate.unmodelled_functions())
-    split = split_violations(tally.violated, unmodelled_set)
+    split = split_violations(without_limits_of_cbmc(gate, tally.violated), unmodelled_set)
     record_dependent_violations(gate, split.dependent)
     counterexamples = report_counterexamples(gate, split.real, verify_run)
     unwind_reports = report_unwind_failures(gate, tally, verify_run)
