@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -27,7 +28,8 @@ enum input_kind { INPUT_BYTES = 0, INPUT_UNKNOWN = 1, INPUT_NULL_POINTER = 2 };
 enum leaf_kind { LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
 enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, MAX_RUNS_CUT_SHORT = 3 };
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 4096, MAX_CHANGED_BYTES = 1 << 16 };
-enum { POLL_NS = 20 * 1000 * 1000, MS_PER_S = 1000, NS_PER_MS = 1000 * 1000, PAGES_PER_MB = 256, DIGITS = 24 };
+enum { POLL_NS = 20 * 1000 * 1000, MS_PER_S = 1000, US_PER_MS = 1000, NS_PER_MS = 1000 * 1000, PAGES_PER_MB = 256, DIGITS = 24 };
+enum { WALL_TIME_PER_CPU_TIME = 4, CPU_CLOCK_BITS = 3, CPU_CLOCK_OF_A_PROCESS = 2 };
 
 enum way { SMALL, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO, CONSTANT, COPY, RANDOM };
 
@@ -465,11 +467,35 @@ void __assert_fail(const char *text, const char *file, unsigned line, const char
     end_at_a_failed_check(file, decimal(line, digits), text);
 }
 
-static uint64_t now_ms(void)
+static uint64_t clock_ms(long clock)
 {
     struct timespec now;
-    kernel(SYS_clock_gettime, CLOCK_MONOTONIC, (long)&now, 0, 0);
+    now.tv_sec = now.tv_nsec = 0;
+    kernel(SYS_clock_gettime, clock, (long)&now, 0, 0);
     return (uint64_t)now.tv_sec * MS_PER_S + (uint64_t)now.tv_nsec / NS_PER_MS;
+}
+
+static uint64_t cpu_time_of(long run)
+{
+    return clock_ms(~run * (1 << CPU_CLOCK_BITS) + CPU_CLOCK_OF_A_PROCESS);
+}
+
+static uint64_t cpu_time_of_the_ended_runs(void)
+{
+    struct rusage used;
+    kernel(SYS_getrusage, RUSAGE_CHILDREN, (long)&used, 0, 0);
+    return (uint64_t)(used.ru_utime.tv_sec + used.ru_stime.tv_sec) * MS_PER_S
+        + (uint64_t)(used.ru_utime.tv_usec + used.ru_stime.tv_usec) / US_PER_MS;
+}
+
+static uint64_t smaller(uint64_t one, uint64_t other)
+{
+    return one < other ? one : other;
+}
+
+static int over_the_time_limit(long run, uint64_t cpu_ms, uint64_t until)
+{
+    return cpu_time_of(run) >= cpu_ms || clock_ms(CLOCK_MONOTONIC) >= until;
 }
 
 static int over_the_memory_limit(long run)
@@ -512,12 +538,13 @@ static _Noreturn void run_the_program(const struct path *path)
 static int replayed(const struct path *path, uint64_t end)
 {
     const struct timespec poll = {0, POLL_NS};
-    uint64_t started = now_ms();
-    uint64_t until = started + request.run_ms < end ? started + request.run_ms : end;
+    uint64_t started = clock_ms(CLOCK_MONOTONIC);
+    uint64_t until = smaller(started + WALL_TIME_PER_CPU_TIME * (uint64_t)request.run_ms, end);
+    uint64_t used_ms = cpu_time_of_the_ended_runs();
     int status = SIGKILL;
     int cut_short = 0;
     long run;
-    if (started >= end) {
+    if (started >= end || used_ms >= request.total_ms) {
         return REPLAY_NOT_STARTED;
     }
     shared->ended_with = REPLAY_NO_RESULT;
@@ -529,7 +556,7 @@ static int replayed(const struct path *path, uint64_t end)
     }
     while (run > 0 && kernel(SYS_wait4, run, (long)&status, WNOHANG, 0) == 0) {
         int waited_in_vain = kernel(SYS_rt_sigtimedwait, (long)&END_OF_A_RUN, 0, (long)&poll, sizeof END_OF_A_RUN) < 0;
-        if (waited_in_vain && (now_ms() >= until || over_the_memory_limit(run))) {
+        if (waited_in_vain && (over_the_time_limit(run, smaller(request.run_ms, request.total_ms - used_ms), until) || over_the_memory_limit(run))) {
             kernel(SYS_kill, run, SIGKILL, 0, 0);
             cut_short = 1;
         }
@@ -633,7 +660,7 @@ int __wrap_main(void)
     if (!prepared()) {
         end_process(REPLAY_NO_RESULT);
     }
-    end = now_ms() + request.total_ms;
+    end = clock_ms(CLOCK_MONOTONIC) + WALL_TIME_PER_CPU_TIME * (uint64_t)request.total_ms;
     for (uint32_t number = 0; number < request.paths && code != REPLAY_CONTRADICTION; number++) {
         code = show_the_ending(replayed(&paths[number], end));
         if (can_be_changed(&paths[number], code)) {

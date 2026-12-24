@@ -33,6 +33,7 @@ from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, Place, ValueKind, replay_inputs
 from leanc.backends.cbmc.replay_request import MAX_PATHS, MAX_REQUEST_BYTES
 from leanc.foundation.models import StageResult
+from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import RefusedCode
 from leanc.toolchain.context import leanc_runtime_dir
@@ -352,6 +353,7 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     assert (codes["NO_RESULT"], codes["NOT_STARTED"]) == (native_replay.NO_RESULT_CODE, native_replay.NOT_STARTED_CODE)
     assert set(codes.values()) == set(STOPPED_BECAUSE)
     assert f"MAX_RUNS_CUT_SHORT = {native_replay.MAX_RUNS_CUT_SHORT} }};" in runtime
+    assert f"WALL_TIME_PER_CPU_TIME = {WALL_SECONDS_PER_CPU_SECOND}, " in runtime
     assert f"MAX_PATHS = {MAX_PATHS}, " in runtime and MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
     leaves = {name: value for name, value in re.findall(r"LEAF_(\w+) = '(.)'", runtime)}
     assert leaves == {kind.name: kind.value for kind in ValueKind if kind not in (ValueKind.SIGNED, ValueKind.UNSIGNED)}

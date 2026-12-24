@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import struct
 import subprocess
+import sys
 import time
 from collections import Counter
 from pathlib import Path
@@ -33,6 +35,7 @@ MAX_CHANGED_BYTES = 1 << 16
 DECLARATIONS = """#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 void leanc_replay_input(unsigned, void *, unsigned long);
 void __asan_on_error(void);
 void __CPROVER_assume(_Bool);
@@ -242,11 +245,38 @@ def test_a_bool_that_cbmc_itself_gives_another_byte_in_memory_of_malloc_is_a_fin
     assert (code, endings.codes) == (CONTRADICTION, (CONTRADICTION,))
 
 
-def test_no_run_starts_after_the_time_limit_of_the_whole_step(tmp_path, needs_clang):
+@pytest.mark.parametrize("never_ends", ["for (;;) { }", "pause();"])
+def test_no_run_starts_after_the_time_limit_of_the_whole_step(never_ends, tmp_path, needs_clang):
     started = time.monotonic()
-    ended = run_program(tmp_path, "    for (;;) { }", record(1, b"\1", b"u"), record(1, b"\2", b"u"), run_s=30, total_s=0.2)
+    ended = run_program(tmp_path, never_ends, record(1, b"\1", b"u"), record(1, b"\2", b"u"), run_s=30, total_s=0.2)
     assert ended == (FINISHED, RunEndings((NO_RESULT_CODE, NOT_STARTED_CODE)), "") and time.monotonic() - started < 30
     assert run_program(tmp_path, "", record(1, b"\1", b"u"), total_s=0)[1] == RunEndings((NOT_STARTED_CODE,))
+
+
+def test_a_run_that_waits_for_ever_ends_at_its_own_limit(tmp_path, needs_clang):
+    code, endings, _ = run_program(tmp_path, "pause();", b"", b"", run_s=0.1)
+    assert (code, endings.codes) == (FINISHED, (NO_RESULT_CODE, NO_RESULT_CODE))
+
+
+BUSY_PROCESSES = 3
+A_FIFTH_OF_A_SECOND = "    long clock(void);\n    while (clock() < 200000) { }"
+
+
+@pytest.mark.alone
+def test_runs_beside_busy_processes_are_completed_as_on_a_quiet_machine(tmp_path, needs_clang):
+    processors = os.sched_getaffinity(0)
+    os.sched_setaffinity(0, {min(processors)})
+    busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(BUSY_PROCESSES)]
+    try:
+        started = time.monotonic()
+        code, endings, _ = run_program(tmp_path, A_FIFTH_OF_A_SECOND, b"", b"", b"", run_s=0.5, total_s=1.0)
+        assert (code, endings.codes) == (FINISHED, (FINISHED,) * 3)
+        assert time.monotonic() - started > 1.0
+    finally:
+        os.sched_setaffinity(0, processors)
+        for process in busy:
+            process.kill()
+            process.wait()
 
 
 @pytest.mark.parametrize("cut", [0, 20, -1])
