@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from leanc.lang.clang_ast import LISTS_OF_NODES, ClangAstError, check_lists_of_nodes
+from leanc.rules.c_text import without_directives
 
 __all__ = [
     "BIT_FIELD_MARK",
@@ -176,6 +177,7 @@ def _definition_at(code: str, start: int) -> str:
 
 def hidden_definitions(root: dict, code: str) -> Iterator[tuple[int, str]]:
     shown = {source_offset(node) for node in nodes(root) if node.get("kind") in (ENUM_DECL, RECORD_DECL) and has_source(node)}
+    code = without_directives(code)
     for definition in _DEFINITION_RE.finditer(code):
         if definition.start() not in shown:
             yield definition.start(), _definition_at(code, definition.start())

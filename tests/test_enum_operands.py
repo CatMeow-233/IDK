@@ -102,6 +102,7 @@ DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
     "enum v { A }": "int f(int x) { return ((struct { enum v { A } k; } *)&x)->k - 1 > 0; }",
     "enum w { A }": "int f(int x) { int m[2] = {(enum w { A })x - 1 > 0}; return m[0]; }",
     "enum p { A }": "int f(enum p { A } x) { return x - 1 > 0; }",
+    "enum { A, C }": "int f(int x) { return (enum\n#pragma GCC diagnostic push\n{ A, C })x - 1 > 0; }",
 }
 DEFINED_WHERE_THE_TREE_SHOWS_IT = [
     "int f(int x) { for (enum u { A, B } a = x;;) return a - 1 > 0; }",
