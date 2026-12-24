@@ -29,6 +29,7 @@ from leanc.rules.missing_checks import (
 )
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.truth_values import truth_value_checks
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
@@ -94,18 +95,19 @@ class _Insertions:
     rewrite: EnumRewrite
     mandatory: tuple[Wrap, ...]
     optional: tuple[Wrap, ...]
+    truth_values: tuple[Wrap, ...]
     enum_reads: tuple[Wrap, ...]
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses(self.enum_reads)
+        around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses((*self.truth_values, *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def every_check(self, text: str) -> str:
-        return wrapped(text, (*self.optional, *self.mandatory, *self.rewrite.operands, *self.enum_reads))
+        return wrapped(text, (*self.optional, *self.mandatory, *self.rewrite.operands, *self.truth_values, *self.enum_reads))
 
     def mandatory_checks(self, text: str) -> str:
-        return wrapped(text, (*self.mandatory, *self.rewrite.operands))
+        return wrapped(text, (*self.mandatory, *self.rewrite.operands, *self.truth_values))
 
 
 @dataclass(frozen=True)
@@ -194,11 +196,12 @@ class _Unit:
             *float_to_integer_checks(code),
             *dropped_operands(code),
         )
+        truth_values = truth_value_checks(code)
         optional = (*conversions.checks, *products, *narrowings)
-        reserved = INSERTED_NAME_RE.search(view) if mandatory or optional or enum_reads else None
+        reserved = INSERTED_NAME_RE.search(view) if mandatory or optional or truth_values or enum_reads else None
         if reserved is not None:
             raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
-        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, enum_reads)
+        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         view = clang_view(text)

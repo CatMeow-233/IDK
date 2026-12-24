@@ -17,8 +17,9 @@ from leanc.backends.counterexample.properties import property_class
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 OPTIONAL_CHECKS = ("unsigned-overflow", "conversion", "float-overflow", "nan")
-SIGNED, WRAP, CONVERSION, INFINITE, ZERO, SHIFT, BOUNDS, NOT_A_NUMBER, TO_INTEGER = (
+SIGNED, WRAP, CONVERSION, INFINITE, ZERO, SHIFT, BOUNDS, NOT_A_NUMBER, TO_INTEGER, TRUTH_VALUE = (
     "signed-overflow", "unsigned-overflow", "conversion", "float-overflow", "div-by-zero", "undefined-shift", "bounds", "nan", "float-to-integer",
+    "truth-value",
 )
 UNDEFINED = frozenset({SIGNED, ZERO, SHIFT, BOUNDS})
 CLASS_OF_PROPERTY = {
@@ -30,7 +31,7 @@ CLASS_OF_AN_OVERFLOW = (
 CLASS_OF_A_REPORT = (
     ("division by zero", ZERO), ("implicit conversion", CONVERSION), ("unsigned integer overflow", WRAP), ("signed integer overflow", SIGNED),
     ("division of", SIGNED), ("places cannot be represented", SIGNED), ("shift", SHIFT), ("outside the range of representable", TO_INTEGER),
-    ("out of bounds", BOUNDS), ("null pointer", BOUNDS), ("offset", BOUNDS), ("insufficient space", BOUNDS),
+    ("out of bounds", BOUNDS), ("null pointer", BOUNDS), ("offset", BOUNDS), ("insufficient space", BOUNDS), ("not a valid value for type", TRUTH_VALUE),
 )
 UNSIGNED_NEGATION_RE = re.compile(r"negation of .* type '[^']*unsigned")
 SANITIZERS = (

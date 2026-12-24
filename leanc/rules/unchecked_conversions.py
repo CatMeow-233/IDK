@@ -32,7 +32,7 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.enum_operands import enum_kinds
-from leanc.rules.inserted_checks import BEYOND_THE_BIT_FIELD, BEYOND_THE_NARROW_TYPE, CHECKED_VALUE, checked_value
+from leanc.rules.inserted_checks import BEYOND_THE_BIT_FIELD, BEYOND_THE_NARROW_TYPE, CHECKED_VALUE, checked_place, checked_value
 
 __all__ = ["CheckedConversions", "checked_conversions", "checked_enum_reads", "refuse_unreported_wraps"]
 
@@ -240,10 +240,14 @@ class _Reader:
             if target.kind != BOOL and not self.keeps_the_range(node, target):
                 raise self.code.refusal(CHANGED_IN_PLACE, node)
         elif node["kind"] == UNARY_OPERATOR and kind not in (None, BOOL) and kind.bits < INT_BITS and (kind.enum or (counts and not kind.signed)):
-            opening = f"(*({{ {kind.name} *{CHECKED_VALUE} = ({kind.name} *)&("
             limit = kind.values[INCREMENTS[node["opcode"]]]
-            closing = f'); __CPROVER_assert(*{CHECKED_VALUE} != {limit}, "{BEYOND_THE_NARROW_TYPE}"); {CHECKED_VALUE}; }}))'
-            self.checks.append(Wrap(source_offset(changed), end_offset(changed), opening, closing))
+            self.checks.append(checked_place(changed, kind.name, f"*{CHECKED_VALUE} != {limit}", BEYOND_THE_NARROW_TYPE))
+
+
+def _reader(code: EvaluatedCode) -> _Reader:
+    kind_of = _kinds(code)
+    fields = _bit_fields(code.root, kind_of)
+    return _Reader(code, kind_of, fields, _records(code.root, code.text) if fields else {})
 
 
 def checked_conversions(code: EvaluatedCode, *, wraps_are_reported: bool) -> CheckedConversions:
