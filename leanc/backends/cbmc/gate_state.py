@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
-from leanc.backends.cbmc.argv import COVER_MODES, Mode, compile_translation
+from leanc.backends.cbmc.argv import COVER_MODES, Mode, build_cbmc_argv, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
     UNDECLARED_CONSEQUENCE,
@@ -26,6 +26,7 @@ from leanc.backends.cbmc.execution import (
     ToolProblem,
     cbmc_limits,
     execute_cbmc,
+    snapshot_cwd,
     tool_problem,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitInt
@@ -59,6 +60,12 @@ UNMEASURED_RELEASE_RULE_ID = "unmeasured-cbmc-release"
 class HeldProblemKind:
     detail_key: str
     consequence: str
+
+
+@dataclass(frozen=True)
+class ReservedRecord:
+    position: int
+    log_name: str
 
 
 def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslation) -> dict[str, Any]:
@@ -118,6 +125,7 @@ class CbmcGate:
     platform: str | None = None
     inputs: ProgramInputs | None = None
     runs: dict[Mode, CbmcRun] = field(default_factory=dict)
+    reserved: dict[Mode, ReservedRecord] = field(default_factory=dict)
     bodiless_functions: list[str] = field(default_factory=list)
     undeclared_functions: list[str] = field(default_factory=list)
     implicit_int: list[ImplicitInt] = field(default_factory=list)
@@ -238,11 +246,23 @@ class CbmcGate:
         if unit == self.ctx.spec.verification.harness:
             self.details[APPROVED_FILE_PROBLEMS].append(reason)
 
+    def reserve_record(self, mode: Mode) -> None:
+        self.reserved[mode] = ReservedRecord(len(self.invocations), self.ctx.log_name(STAGE, mode))
+
+    def start_ahead(self, mode: Mode, limits: Limits | None = None) -> None:
+        if self.inputs is None:
+            raise ValueError("the CBMC translation units were not prepared")
+        argv = build_cbmc_argv(self.ctx, mode=mode, inputs=self.inputs.for_mode(mode))
+        self.ctx.ahead(argv, limits=limits or self.limits, cwd=snapshot_cwd(self.ctx))
+
     def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")
-        run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode), selected)
-        self.invocations.append(run.invocation)
+        if mode not in self.reserved:
+            self.reserve_record(mode)
+        record = self.reserved.pop(mode)
+        run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode), record.log_name, selected)
+        self.invocations.insert(record.position, run.invocation)
         self.runs[mode] = run
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref

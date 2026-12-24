@@ -5,6 +5,7 @@ import posixpath
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import Mode
@@ -127,6 +128,16 @@ def _shell_text_tool_problem(summary: str) -> ToolProblem:
     return ToolProblem(Outcome.ERROR, summary, [Diagnostic(tool=TOOL, rule_id=SHELL_TEXT_RULE_ID, severity="error", message=summary)])
 
 
+def _preprocess_options(ctx: BackendContext, limits: Limits) -> dict[str, Any]:
+    return {"limits": limits, "cwd": snapshot_cwd(ctx), "env_extra": pinned_build_time(ctx)}
+
+
+def _start_preprocessing(ctx: BackendContext, limits: Limits, sources: list[str], modes: tuple[bool, ...]) -> None:
+    for argv in [preprocess_argv(ctx, source, vacuity=vacuity) for source in sources for vacuity in modes]:
+        if shell_text_problem(argv) is None:
+            ctx.ahead(argv, **_preprocess_options(ctx, limits))
+
+
 def _preprocessed(
     ctx: BackendContext, limits: Limits, source: str, vacuity: bool, invocations: list[ToolInvocation]
 ) -> str | ToolProblem:
@@ -135,7 +146,7 @@ def _preprocessed(
     shell_text = shell_text_problem(argv)
     if shell_text is not None:
         return _shell_text_tool_problem(f"{what} {shell_text}")
-    proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx), env_extra=pinned_build_time(ctx))
+    proc = ctx.run(argv, **_preprocess_options(ctx, limits))
     log_name = ctx.log_name(STAGE, f"preprocess{WITH_DEFINE if vacuity else ''} {source}")
     invocations.append(proc.to_invocation(TOOL, ctx.run_dir, log_name))
     problem = auxiliary_run_problem(what, proc, limits)
@@ -294,6 +305,7 @@ def prepare_inputs(
     if not ctx.tools.clang:
         return ToolProblem(Outcome.ERROR, CLANG_NOT_FOUND)
     sources = [*((EDITABLE_ROLE, rel) for rel in ctx.spec.sources.editable), (HARNESS_ROLE, ctx.spec.verification.harness)]
+    _start_preprocessing(ctx, limits, [source for _, source in sources], (False, True) if with_vacuity else (False,))
     units: list[_Unit] = []
     for role, source in sources:
         unit = _unit(ctx, limits, role, source, with_vacuity, invocations)

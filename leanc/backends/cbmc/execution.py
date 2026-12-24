@@ -89,7 +89,7 @@ def snapshot_cwd(ctx: BackendContext) -> Path:
 
 
 def execute_cbmc(
-    ctx: BackendContext, mode: Mode, limits: Limits, inputs: Sequence[str], selected: Sequence[str] = ()
+    ctx: BackendContext, mode: Mode, limits: Limits, inputs: Sequence[str], log_name: str, selected: Sequence[str] = ()
 ) -> CbmcRun:
     argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs, selected=selected)
     proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
@@ -101,7 +101,7 @@ def execute_cbmc(
     if mode == "paths":
         logged = replace(proc, stdout="")
         notes.append(f"standard output: {raw_ref}")
-    invocation = logged.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, mode), note="; ".join(notes) or None)
+    invocation = logged.to_invocation(TOOL, ctx.run_dir, log_name, note="; ".join(notes) or None)
     return CbmcRun(
         mode=mode,
         argv=list(argv),
