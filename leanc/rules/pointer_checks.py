@@ -3,16 +3,16 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from leanc.lang.clang_ast import FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY
+from leanc.lang.clang_ast import FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules.address_values import is_a_member_offset
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes, inner,
-    nodes, parts_of_the_object, type_text,
+    is_automatic, nodes, parts_of_the_object, type_text,
 )
-from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, Wrap, end_offset, source_offset
+from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, Wrap, end_offset, source_offset, typedefs_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 
-__all__ = ["INTEGER_TO_POINTER", "compares_objects", "pointer_checks"]
+__all__ = ["INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "pointer_checks"]
 
 INSERTED_NAMES = "lean_c_pointer"
 FIRST, SECOND = f"{INSERTED_NAMES}_first", f"{INSERTED_NAMES}_second"
@@ -21,6 +21,9 @@ EQUALITIES = frozenset({"==", "!="})
 INTEGER_TO_POINTER = "IntegralToPointer"
 NUMBERS_AS_POINTERS = frozenset({"NullToPointer", INTEGER_TO_POINTER})
 NAME_IN_USE = f"the text holds a name that starts with {INSERTED_NAMES}, which Lean C uses to compare pointers"
+SWITCH, BLOCK, DECLARATIONS = "SwitchStmt", "CompoundStmt", "DeclStmt"
+_POINTER_OR_RECORD_RE = re.compile(r"\*|\b(?:struct|union|typeof)\b")
+_WORD_RE = re.compile(r"\w+")
 _FUNCTION_POINTER_RE = re.compile(r"\(\*(?:\s*(?:const|volatile|restrict))*\)\(")
 
 
@@ -111,3 +114,30 @@ def pointer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
     if checks and INSERTED_NAMES in text:
         raise RefusedCode(NAME_IN_USE)
     return tuple(dict.fromkeys(checks))
+
+
+def _may_hold_a_pointer(spelled: str, typedefs: dict[str, set[str]]) -> bool:
+    if _POINTER_OR_RECORD_RE.search(spelled):
+        return True
+    return any(_may_hold_a_pointer(named, typedefs) for word in _WORD_RE.findall(spelled) for named in typedefs.get(word, ()))
+
+
+def arbitrary_start_values(root: dict) -> tuple[Wrap, ...]:
+    if next(_assumptions(root), None) is None:
+        return ()
+    typedefs = typedefs_of(root)
+    in_a_switch = {id(inner(node)[-1]) for node in nodes(root) if node["kind"] == SWITCH}
+    declarations = [
+        statement
+        for block in nodes(root)
+        if block["kind"] == BLOCK and id(block) not in in_a_switch
+        for statement in inner(block)
+        if statement["kind"] == DECLARATIONS
+    ]
+    return tuple(
+        _wrap(declaration, "", f" __CPROVER_havoc_object(&{variable['name']});")
+        for declaration in declarations
+        for variable in inner(declaration)
+        if variable["kind"] == VAR_DECL and is_automatic(variable) and "init" not in variable
+        if _may_hold_a_pointer(type_text(variable), typedefs)
+    )

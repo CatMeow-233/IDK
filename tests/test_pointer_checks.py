@@ -77,6 +77,24 @@ NO_INDEXED_ADDRESS = [
     "char *f(char *p, unsigned long k) { return &p[k]; }",
     "static int a[2][2]; int f(unsigned long k) { return a[k][1]; }",
 ]
+HAVOC = " __CPROVER_havoc_object(&{});"
+HARNESS_HEAD = (
+    "void __CPROVER_assume(_Bool); struct view { int *cell; }; extern struct view shared; "
+    "typedef struct view view_t, views[2]; typedef view_t rows[2]; typedef int *cell_t; typedef unsigned char byte_t;"
+)
+ARBITRARY = {
+    "struct view v;": f"struct view v;{HAVOC.format('v')}",
+    "view_t pair[2];": f"view_t pair[2];{HAVOC.format('pair')}",
+    "rows table[2]; cell_t cells[2];": f"rows table[2];{HAVOC.format('table')} cell_t cells[2];{HAVOC.format('cells')}",
+    "int *p, n, *q[2], *r = &n;": f"int *p, n, *q[2], *r = &n;{HAVOC.format('q')}{HAVOC.format('p')}",
+    "{ views w; for (union { int *cell; long number; } u;;) break; }": (
+        f"{{ views w;{HAVOC.format('w')} for (union {{ int *cell; long number; }} u;;) break; }}"
+    ),
+}
+LEFT_AS_DECLARED = [
+    "int n; long numbers[4]; byte_t bytes[4]; static struct view kept; extern struct view shared; struct view set = {0}; int *at = 0;",
+    "int n = 0; switch (n) { struct view early; case 0: early.cell = 0; }",
+]
 FAILED_ARITHMETIC_RE = re.compile(r"pointer arithmetic: pointer outside object bounds in .*: FAILURE$", re.MULTILINE)
 
 
@@ -110,6 +128,19 @@ def test_other_comparisons_and_addresses_stay_as_written(tmp_path, text):
 def test_a_predicate_that_other_code_uses_too_is_compared_like_that_code(tmp_path, text):
     result, _ = converted(enum_context(tmp_path), HEAD + text)
     assert result.count(OPENING) == 1 and RESULT not in result.partition("int f(")[2], result
+
+
+def harness(statements: str, assumption: str) -> str:
+    return f"{HEAD}{HARNESS_HEAD} int main(void) {{ {statements} {assumption} return 0; }}\n"
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("declared", [*ARBITRARY, *LEFT_AS_DECLARED])
+def test_an_uninitialised_pointer_in_a_unit_with_assumptions_starts_arbitrary(tmp_path, declared):
+    result, _ = converted(enum_context(tmp_path), harness(declared, "__CPROVER_assume(1);"))
+    assert result == harness(ARBITRARY.get(declared, declared), "__CPROVER_assume(1);")
+    unchanged, _ = converted(enum_context(tmp_path / "other"), harness(declared, ""))
+    assert unchanged == harness(declared, "")
 
 
 @pytest.mark.usefixtures("needs_clang")
