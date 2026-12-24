@@ -9,7 +9,7 @@ from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESS
 from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
 from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS, snapshot_file
 from leanc.backends.clang import sandbox_visible_path
-from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_unit
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_records, project_unit
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
@@ -18,20 +18,24 @@ from leanc.rules.array_indexes import array_index_checks
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.clang_tree import RefusedCode, Wrap, integer_types, parsed_tree, wrapped
+from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
+from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE
+from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
 )
+from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.truth_values import truth_value_checks
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
+from leanc.rules.writable_literals import refuse_writable_literals
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
@@ -79,35 +83,53 @@ NOT_CONVERTIBLE_IN_PLACE = (
 ClangRunner = Callable[[str, list[str], Limits], ProcResult]
 
 
-@dataclass(frozen=True)
-class ReadUnit:
-    text: str | ToolProblem
-    tree: Unit | None = None
-    with_mandatory_checks: str = ""
-
-
 def _in_parentheses(checks: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
     return tuple(Wrap(check.begin, check.end, "(", ")") for check in checks)
 
 
 @dataclass(frozen=True)
 class _Insertions:
-    rewrite: EnumRewrite
-    mandatory: tuple[Wrap, ...]
-    optional: tuple[Wrap, ...]
-    truth_values: tuple[Wrap, ...]
-    enum_reads: tuple[Wrap, ...]
+    rewrite: EnumRewrite = EnumRewrite((), ())
+    mandatory: tuple[Wrap, ...] = ()
+    optional: tuple[Wrap, ...] = ()
+    truth_values: tuple[Wrap, ...] = ()
+    enum_reads: tuple[Wrap, ...] = ()
+    block_ends: tuple[Wrap, ...] = ()
+    accesses: tuple[PointerAccess, ...] = ()
 
     @property
     def for_clang(self) -> EnumRewrite:
         around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses((*self.truth_values, *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
-    def every_check(self, text: str) -> str:
-        return wrapped(text, (*self.optional, *self.mandatory, *self.rewrite.operands, *self.truth_values, *self.enum_reads))
+    def every_check(self, text: str, member_arrays: frozenset[str]) -> str:
+        checks = (*self.optional, *self.mandatory, *self.rewrite.operands, *self.truth_values, *self.enum_reads)
+        return self._beside(text, checks, member_arrays)
 
-    def mandatory_checks(self, text: str) -> str:
-        return wrapped(text, (*self.mandatory, *self.rewrite.operands, *self.truth_values))
+    def mandatory_checks(self, text: str, member_arrays: frozenset[str]) -> str:
+        return self._beside(text, (*self.mandatory, *self.rewrite.operands, *self.truth_values), member_arrays)
+
+    def _beside(self, text: str, checks: tuple[Wrap, ...], member_arrays: frozenset[str]) -> str:
+        exact = (access.exact for access in self.accesses if not access.kinds.isdisjoint(member_arrays))
+        return wrapped(text, (*checks, *self.block_ends, *exact))
+
+
+@dataclass(frozen=True)
+class ReadUnit:
+    checked: str | ToolProblem
+    tree: Unit | None = None
+    inserted: _Insertions = _Insertions()
+    member_arrays: frozenset[str] = frozenset()
+
+    @property
+    def text(self) -> str | ToolProblem:
+        return self.text_beside(self.member_arrays)
+
+    def text_beside(self, member_arrays: frozenset[str]) -> str | ToolProblem:
+        return self.checked if isinstance(self.checked, ToolProblem) else self.inserted.every_check(self.checked, member_arrays)
+
+    def mandatory_checks_beside(self, member_arrays: frozenset[str]) -> str:
+        return self.inserted.mandatory_checks(self.checked, member_arrays)
 
 
 @dataclass(frozen=True)
@@ -169,16 +191,21 @@ class _Unit:
         except RefusedCode as unreadable:
             return self.problem(str(unreadable))
 
-    def insertions(self, root: dict, view: str) -> _Insertions:
-        integers = integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
+    @property
+    def integers(self) -> dict[str, IntegerType]:
+        return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
+
+    def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
         refuse_code_in_array_sizes(root)
         refuse_misread_initialisers(root, view)
-        refuse_inexact_overflow_checks(root, view, integers)
+        refuse_inexact_overflow_checks(root, view, elements.integers)
         refuse_address_values(root, view)
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
+        refuse_outliving_temporaries(root, view)
+        refuse_writable_literals(root, view)
         rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
-        code = EvaluatedCode.of(root, view, integers)
+        code = EvaluatedCode.of(root, view, elements.integers)
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
         conversions, negations = CheckedConversions(), ()
         if wraps_are_reported:
@@ -190,7 +217,9 @@ class _Unit:
         narrowings = narrowing_checks(code) if FLOAT_OVERFLOW in self.checks else ()
         enum_reads = checked_enum_reads(code) if ENUM_RANGE in self.checks else ()
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
+        accesses = pointer_accesses(code, elements)
         mandatory = (
+            *quotient_checks(code, (*casts, *(access.exact for access in accesses))),
             *array_index_checks(code),
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
@@ -201,20 +230,19 @@ class _Unit:
         reserved = INSERTED_NAME_RE.search(view) if mandatory or optional or truth_values or enum_reads else None
         if reserved is not None:
             raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
-        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads)
+        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, block_ends(root, view), accesses)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
-        view = clang_view(text)
+        view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)
         try:
-            inserted = self.insertions(root, view)
+            inserted = self.insertions(root, view, elements)
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)
         except RecursionError:
             return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
         problem = self.changed_meaning(view, inserted.for_clang)
-        if problem is not None:
-            return ReadUnit(problem, tree)
-        return ReadUnit(inserted.every_check(text), tree, inserted.mandatory_checks(text))
+        member_arrays = elements.in_member_arrays(project_records(tree, self.ctx.snapshot_dir))
+        return ReadUnit(problem or text, tree, inserted, member_arrays)
 
     def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
         if not rewrite.operands and not rewrite.signed_types:

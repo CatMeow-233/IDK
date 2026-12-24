@@ -21,12 +21,18 @@ from leanc.backends.cbmc.findings import (
     report_unwind_failures,
     unapplied_flags_reasons,
     undecided_verdict,
+    without_limits_of_cbmc,
 )
 from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_problem
 from leanc.backends.cbmc.front_end_words import FrontEndWords, check_front_end_words
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
-from leanc.backends.cbmc.harness_definitions import shadowed_definition_problem, shared_definition_problem, unit_symbol_tables
+from leanc.backends.cbmc.harness_definitions import (
+    detached_name_problem,
+    shadowed_definition_problem,
+    shared_definition_problem,
+    unit_symbol_tables,
+)
 from leanc.backends.cbmc.implicit_int import ImplicitIntCheck, check_implicit_int
 from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay, start_replay_build
 from leanc.backends.cbmc.program_inputs import (
@@ -70,6 +76,10 @@ LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence
 SHARED_MEANING = HeldProblemKind(
     detail_key="shared_definition_problem",
     consequence="CBMC keeps one body for a definition that several files compile, so this gate cannot pass",
+)
+DETACHED_NAMES = HeldProblemKind(
+    detail_key="detached_name_problem",
+    consequence="CBMC does not join the files of the program as the linker does, so this gate cannot pass",
 )
 APPROVED_MEANING = HeldProblemKind(
     detail_key="approved_harness_problem",
@@ -306,6 +316,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     differing = shared_definition_problem(ctx, harness_table, editable_tables) if inputs.unconverted is None else None
     if differing is not None:
         gate.hold_problem(SHARED_MEANING, differing)
+    detached = detached_name_problem(ctx, harness_table, editable_tables)
+    if detached is not None:
+        gate.hold_problem(DETACHED_NAMES, detached)
     if beside.dependent is not None:
         gate.hold_problem(APPROVED_MEANING, beside.dependent)
     implicit = beside.implicit
@@ -328,7 +341,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         return _target_without_body(gate, tally)
 
     unmodelled_set = frozenset(gate.unmodelled_functions())
-    split = split_violations(tally.violated, unmodelled_set)
+    split = split_violations(without_limits_of_cbmc(gate, tally.violated), unmodelled_set)
     record_dependent_violations(gate, split.dependent)
     counterexamples = report_counterexamples(gate, split.real, verify_run)
     unwind_reports = report_unwind_failures(gate, tally, verify_run)

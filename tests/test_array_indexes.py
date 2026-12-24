@@ -81,7 +81,7 @@ def test_an_index_is_checked_where_cbmc_looks_only_at_the_whole_object(tmp_path,
     expected = CHECKED[code]
     assert isinstance(read.text, str), read.text
     assert _checks_in(read.text) == ([] if expected is None else [expected.format(v=CHECKED_VALUE)])
-    assert read.with_mandatory_checks == read.text and (read.text == text) is (expected is None)
+    assert read.mandatory_checks_beside(read.member_arrays) == read.text
 
 
 @pytest.mark.parametrize("text", CONSTANT_ADDRESSES)

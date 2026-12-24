@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import re
+
+import pytest
+from enum_operand_support import SOURCE, converted, enum_context
+from front_end_words_support import run_in
+
+from leanc.rules.float_quotients import UNSURE_QUOTIENT
+from leanc.rules.inserted_checks import NO_TRUTH_VALUE, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, ZERO_DIVISOR
+from leanc.toolchain.tools import find_cbmc, find_clang
+
+EVERY_CLASS = ("conversion", "enum-range", "float-overflow", "nan", "unsigned-overflow")
+TEXT = f"""# 1 "{SOURCE}"
+extern int printf(const char *, ...);
+enum e {{ A, B, C }};
+union u {{ unsigned char byte; _Bool on; }};
+struct s {{ float row[2][3]; int cell[2][2]; enum e of; unsigned k : 3; union u u; }};
+static int scaled(struct s *p, int i, enum e at, float y, double z)
+{{
+    float *v = &p->row[0][0];
+    int *cells = &p->cell[0][0];
+    int kept = -1;
+again:;
+    int step = i + 1;
+    v[at + i] /= y;
+    p->row[at - A][i] = (float)(p->row[at][i] / y / z * y);
+    *(v + step) = (float)(v[step] * z / y);
+    if (kept < 0) {{ kept = (int)(p->row[at][i] / (float)z); goto again; }}
+    cells[step + p->of] = (int)(v[at + i] / y) + (p->u.on ? p->k + 8 : 0);
+    return cells[step + p->of] + kept + step;
+}}
+int main(void)
+{{
+    struct s one = {{{{{{1, 24, 36}}, {{48, 96, 192}}}}, {{{{1, 2}}, {{3, 4}}}}, B, 5, {{TRUTH}}}};
+    int result = scaled(&one, ARGUMENTS);
+    USE
+    return 0;
+}}
+"""
+FAILED_RE = re.compile(r"^\[\S+\] line \d+ (.*): FAILURE$", re.MULTILINE)
+SOUND = ["1, A, 2.0f, 4.0", "1, B, 0.25f, 2.0", "0, B, 4.0f, 8.0"]
+WRONG = {
+    "0, B, -0.0f, 8.0": ZERO_DIVISOR,
+    "0, C, 4.0f, 8.0": OUTSIDE_THE_ARRAY,
+    "1, B, 1e-9f, 1e-9": OUT_OF_RANGE,
+    "1, A, 0.25f, 1e-320": UNSURE_QUOTIENT,
+}
+
+
+def _program(arguments: str, use: str, truth: str = "1") -> str:
+    return TEXT.replace("{TRUTH}", f"{{{truth}}}").replace("ARGUMENTS", arguments).replace("USE", use)
+
+
+def _failures(tmp_path, text: str) -> set[str]:
+    checked, _ = converted(enum_context(tmp_path / "project"), text, EVERY_CLASS)
+    assert isinstance(checked, str), checked
+    (tmp_path / "unit.i").write_text(checked, encoding="utf-8")
+    done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "3", "--unwinding-assertions"])
+    assert "VERIFICATION" in done.stdout, done.stdout[-800:] + done.stderr[-800:]
+    return set(FAILED_RE.findall(done.stdout))
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("arguments", SOUND)
+def test_the_checked_text_computes_what_the_build_does(tmp_path, arguments):
+    (tmp_path / "native.c").write_text(_program(arguments, 'printf("%d", result);'), encoding="utf-8")
+    built = run_in(tmp_path, [str(find_clang()), "-w", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-o", "native", "native.c"])
+    assert built.returncode == 0, built.stderr
+    result = run_in(tmp_path, ["./native"])
+    assert result.returncode == 0, result.stderr
+    assert _failures(tmp_path, _program(arguments, f'__CPROVER_assert(result == {result.stdout}, "the result of the build");')) == set()
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("arguments", WRONG)
+def test_each_check_still_reports_its_error(tmp_path, arguments):
+    assert WRONG[arguments] in _failures(tmp_path, _program(arguments, ""))
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_a_wrong_truth_value_is_still_reported(tmp_path):
+    assert _failures(tmp_path, _program(SOUND[0], "", truth="2")) == {NO_TRUTH_VALUE}

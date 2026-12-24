@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
+from leanc.rules.clang_nodes import ARRAY_DECAY, CALL, LOAD, is_automatic, parts_of_the_object, taken_addresses, variables
+from leanc.rules.clang_tree import RefusedCode, Wrap, children, end_offset, nodes, shown_code, source_offset
+
+__all__ = [
+    "COMPOUND_LITERAL", "COMPUTED_JUMP", "HOP_PREFIX", "JUMP_INSIDE_AN_EXPRESSION", "JUMP_OUT_OF_A_DECLARATION", "KEPT_BY_A_CONDITION",
+    "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "block_ends", "refuse_outliving_temporaries",
+]
+
+LABEL, GOTO, COMPUTED_GOTO = "LabelStmt", "GotoStmt", "IndirectGotoStmt"
+DECLARATION, FOR, IF, DO = "DeclStmt", "ForStmt", "IfStmt", "DoStmt"
+STATEMENTS_THAT_ARE_BLOCKS = frozenset({IF, DO, FOR, "WhileStmt", "SwitchStmt"})
+STATEMENT_EXPRESSION = "StmtExpr"
+COMPOUND_LITERAL = "CompoundLiteralExpr"
+TEMPORARY = "prvalue"
+HOP_PREFIX = "lean_c_hop"
+OUTLIVES_ITS_EXPRESSION = (
+    "`{code}` points into a value that a function returned: the value ends with the full expression, but CBMC keeps it to the end of the "
+    "block and reports no use after that; store the returned value in a variable first"
+)
+KEPT_BY_A_CONDITION = (
+    "`{code}` keeps a compound literal of a condition or a loop step: the literal ends with the statement, but CBMC reports no use after a jump "
+    "out of it; make the assignment a statement of its own"
+)
+COMPUTED_JUMP = (
+    "CBMC computes a computed goto wrongly: it ignores side effects in `{code}`, does not end the variables of the blocks the jump leaves "
+    "and mixes the variables of two rounds; use a switch"
+)
+JUMP_OUT_OF_A_DECLARATION = (
+    "`{code}` jumps out of a declaration: CBMC does not end the variables of the blocks it leaves; write the jump as a statement of its own"
+)
+JUMP_INSIDE_AN_EXPRESSION = (
+    "`{code}` goes back inside a statement expression: CBMC mixes the variables of two rounds, and Lean C cannot split the jump there; "
+    "write a loop or a function"
+)
+
+_SEMICOLON_RE = re.compile(rb"\s*+;")
+
+Path = tuple[dict, ...]
+
+
+@dataclass
+class _Function:
+    labels: dict[str, Path] = field(default_factory=dict)
+    jumps: list[Path] = field(default_factory=list)
+    pointed_to: set[str] = field(default_factory=set)
+
+
+def _paths(root: dict) -> Iterator[Path]:
+    pending: list[Path] = [(root,)]
+    while pending:
+        path = pending.pop()
+        yield path
+        pending.extend((*path, child) for child in reversed(children(path[-1])))
+
+
+def _read_function(function: dict, text: str) -> _Function:
+    found = _Function()
+    kinds = {node["kind"] for node in nodes(function)}
+    if kinds.isdisjoint({GOTO, COMPUTED_GOTO}):
+        return found
+    for path in _paths(function):
+        if path[-1]["kind"] == LABEL:
+            found.labels[path[-1]["declId"]] = path
+        elif path[-1]["kind"] == GOTO:
+            found.jumps.append(path)
+        elif path[-1]["kind"] == COMPUTED_GOTO:
+            raise RefusedCode(COMPUTED_JUMP.format(code=shown_code(text, path[-1])), source_offset(path[-1]))
+    found.pointed_to = {declared["id"] for taken in taken_addresses(function) for declared in variables(children(taken)[0])}
+    return found
+
+
+def _declared_by(statements: list[dict]) -> list[dict]:
+    declared = [child for statement in statements if statement["kind"] == DECLARATION for child in children(statement)]
+    return [variable for variable in declared if variable["kind"] == VAR_DECL and is_automatic(variable)]
+
+
+def _leaves_an_object(function: _Function, left: Path) -> bool:
+    variables_left = (variable for block in left for variable in _declared_by(children(block)))
+    return any(variable["id"] in function.pointed_to for variable in variables_left) or any(
+        _holds_a_literal(part) for block in left for part in children(block)
+    )
+
+
+def _shared_depth(jump: Path, label: Path) -> int:
+    return next((depth for depth, pair in enumerate(zip(jump, label)) if pair[0] is not pair[1]), min(len(jump), len(label)))
+
+
+def _statement_end(statement: dict, data: bytes) -> int:
+    end = end_offset(statement)
+    semicolon = _SEMICOLON_RE.match(data, end)
+    return end if semicolon is None else semicolon.end()
+
+
+def _round_of(jump: Path, label: Path, around: int, data: bytes) -> tuple[int, int]:
+    block, first, last = jump[around], label[around + 1], jump[around + 1]
+    places = [id(statement) for statement in children(block)]
+    repeated = children(block)[places.index(id(first)) : places.index(id(last)) + 1]
+    if _declared_by(repeated) or any(map(_holds_a_literal, repeated)):
+        return source_offset(first), source_offset(block, "end")
+    return source_offset(last), _statement_end(last, data)
+
+
+def _region_left(function: _Function, jump: Path, text: str) -> tuple[int, int] | None:
+    goto, label = jump[-1], function.labels[jump[-1]["targetLabelDeclId"]]
+    shared = _shared_depth(jump, label)
+    around = max(depth for depth in range(shared) if jump[depth]["kind"] == FUNCTION_BODY_KIND)
+    if source_offset(label[-1]) < source_offset(goto):
+        if jump[around - 1]["kind"] == STATEMENT_EXPRESSION:
+            raise RefusedCode(JUMP_INSIDE_AN_EXPRESSION.format(code=shown_code(text, goto)), source_offset(goto))
+        return _round_of(jump, label, around, text.encode("utf-8"))
+    if not _leaves_an_object(function, jump[shared:]):
+        return None
+    statement = jump[around + 1]
+    if statement["kind"] == DECLARATION:
+        raise RefusedCode(JUMP_OUT_OF_A_DECLARATION.format(code=shown_code(text, goto)), source_offset(goto))
+    return source_offset(statement), _statement_end(statement, text.encode("utf-8"))
+
+
+def _blocks_left_by_jumps(function: _Function, text: str) -> list[Wrap]:
+    data = text.encode("utf-8")
+    hops: defaultdict[tuple[int, int], list[str]] = defaultdict(list)
+    wraps: list[Wrap] = []
+    for number, jump in enumerate(function.jumps):
+        region = _region_left(function, jump, text)
+        if region is not None:
+            begin, end = source_offset(jump[-1], "end"), end_offset(jump[-1])
+            hop = f"{HOP_PREFIX}_{number}_"
+            name = data[begin:end].decode("utf-8")
+            hops[region].append(f"{hop}{name}: goto {name};")
+            wraps.append(Wrap(begin, begin, hop, ""))
+    return wraps + [Wrap(*region, "{ ", f" }} if (0) {{ {' '.join(labels)} }}") for region, labels in hops.items()]
+
+
+def _inside_the_block(node: dict) -> list[dict]:
+    return [] if node["kind"] == FUNCTION_BODY_KIND else children(node)
+
+
+def _holds_a_literal(node: dict) -> bool:
+    return any(part["kind"] == COMPOUND_LITERAL for part in nodes(node, _inside_the_block))
+
+
+def _header_and_bodies(statement: dict) -> tuple[list[dict], list[dict]]:
+    parts = children(statement)
+    first, last = {IF: (1, len(parts)), DO: (0, 1)}.get(statement["kind"], (len(parts) - 1, len(parts)))
+    return [*parts[:first], *parts[last:]], parts[first:last]
+
+
+def _unmarked_blocks(statement: dict) -> Iterator[dict]:
+    header, bodies = _header_and_bodies(statement)
+    if any(map(_holds_a_literal, header)):
+        yield statement
+    yield from filter(_holds_a_literal, bodies)
+
+
+def block_ends(root: dict, text: str) -> tuple[Wrap, ...]:
+    data = text.encode("utf-8")
+    functions = [node for node in children(root) if node["kind"] == FUNCTION_DECL]
+    wraps = [wrap for function in functions for wrap in _blocks_left_by_jumps(_read_function(function, text), text)]
+    if wraps and HOP_PREFIX in text:
+        raise RefusedCode(f"the text holds the name {HOP_PREFIX}, which Lean C uses for labels")
+    literals = {
+        source_offset(block): block
+        for node in nodes(root)
+        if node["kind"] in STATEMENTS_THAT_ARE_BLOCKS
+        for block in _unmarked_blocks(node)
+    }
+    return (*wraps, *(Wrap(place, _statement_end(block, data), "{ ", " }") for place, block in literals.items()))
+
+
+def _outside_calls(node: dict) -> list[dict]:
+    return [] if node["kind"] == CALL else children(node)
+
+
+def _keeps_a_literal(node: dict) -> bool:
+    return node.get("opcode") == "=" and any(part["kind"] == COMPOUND_LITERAL for part in nodes(node, _outside_calls))
+
+
+def _repeated_header(statement: dict) -> list[dict]:
+    header, _ = _header_and_bodies(statement)
+    return [part for part in header if statement["kind"] != FOR or part is not statement["inner"][0]]
+
+
+def refuse_outliving_temporaries(root: dict, text: str) -> None:
+    headers = (part for node in nodes(root) if node["kind"] in STATEMENTS_THAT_ARE_BLOCKS for part in _repeated_header(node))
+    for node in (node for header in headers for node in nodes(header, _inside_the_block)):
+        if _keeps_a_literal(node):
+            raise RefusedCode(KEPT_BY_A_CONDITION.format(code=shown_code(text, node)), source_offset(node))
+    loaded = (children(node)[0] for node in nodes(root) if node.get("castKind") == LOAD)
+    read_at_once = {id(part) for place in loaded for part in parts_of_the_object(place)}
+    for node in nodes(root):
+        if node.get("castKind") == ARRAY_DECAY and children(node)[0].get("valueCategory") == TEMPORARY and id(node) not in read_at_once:
+            raise RefusedCode(OUTLIVES_ITS_EXPRESSION.format(code=shown_code(text, node)), source_offset(node))

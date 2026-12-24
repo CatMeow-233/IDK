@@ -148,7 +148,7 @@ def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
     pieces: list[bytes] = []
     position = 0
     for offset, *_, inserted in sorted(edits):
-        pieces += [data[position:offset], inserted.encode("ascii")]
+        pieces += [data[position:offset], inserted.encode("utf-8")]
         position = offset
     return b"".join([*pieces, data[position:]]).decode("utf-8")
 

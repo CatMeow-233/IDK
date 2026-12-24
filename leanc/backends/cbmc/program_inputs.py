@@ -9,7 +9,7 @@ from typing import Any
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import Mode
-from leanc.backends.cbmc.operand_conversions import operands_converted
+from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.preprocess import (
@@ -40,6 +40,7 @@ __all__ = [
     "VERIFY_DIR",
     "ProgramInputs",
     "approved_harness_problem",
+    "checked_member_arrays",
     "checked_unit_path",
     "converted_unit_path",
     "cprover_declaration_problem",
@@ -56,6 +57,7 @@ VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
 MANDATORY_CHECKS_DIR = "mandatory_checks"
 OPERANDS_DIR = "operands"
+MEMBER_ARRAYS_FILE = "member_arrays.txt"
 VACUITY_MODE: Mode = "vacuity"
 PARENT_DIR = ".."
 EDITABLE_ROLE = "editable source"
@@ -236,6 +238,11 @@ def converted_unit_path(ctx: BackendContext, source: str) -> Path | None:
     return None if target is None else _build_root(ctx) / MANDATORY_CHECKS_DIR / target
 
 
+def checked_member_arrays(ctx: BackendContext) -> frozenset[str]:
+    listed = _build_root(ctx) / MEMBER_ARRAYS_FILE
+    return frozenset(listed.read_text(encoding="utf-8").splitlines()) if listed.is_file() else frozenset()
+
+
 def _unit(
     ctx: BackendContext, limits: Limits, role: str, source: str, with_vacuity: bool, invocations: list[ToolInvocation]
 ) -> _Unit | ToolProblem:
@@ -283,7 +290,7 @@ def _collision(units: list[_Unit]) -> ToolProblem | None:
 
 def _operands_converted(
     ctx: BackendContext, limits: Limits, unit: _Unit, invocations: list[ToolInvocation]
-) -> tuple[_Unit | ToolProblem, SyntaxTree | None]:
+) -> ReadUnit:
     def run(what: str, argv: list[str], run_limits: Limits) -> ProcResult:
         proc = ctx.run(argv, limits=run_limits, cwd=snapshot_cwd(ctx))
         invocations.append(proc.to_invocation(CLANG_TOOL))
@@ -291,14 +298,18 @@ def _operands_converted(
 
     whole = unit.verify if unit.vacuity is None else unit.vacuity
     directory = _build_root(ctx) / OPERANDS_DIR / unit.target
-    read = operands_converted(ctx, limits, unit.source, whole, directory, run, ctx.spec.effective_cbmc_checks())
-    text = read.text
-    if isinstance(text, ToolProblem):
-        return text, read.tree
-    _write(_build_root(ctx) / MANDATORY_CHECKS_DIR, unit.target, normalised_vacuity_text(read.with_mandatory_checks))
+    return operands_converted(ctx, limits, unit.source, whole, directory, run, ctx.spec.effective_cbmc_checks())
+
+
+def _with_text(unit: _Unit, text: str) -> _Unit:
     if unit.vacuity is None:
-        return replace(unit, verify=text), read.tree
-    return replace(unit, verify=normalised_vacuity_text(text), vacuity=text), read.tree
+        return replace(unit, verify=text)
+    return replace(unit, verify=normalised_vacuity_text(text), vacuity=text)
+
+
+def _trees(converted: Iterable[ReadUnit]) -> tuple[SyntaxTree, ...] | None:
+    trees = tuple(unit.tree for unit in converted)
+    return None if None in trees else trees
 
 
 def prepare_inputs(
@@ -322,13 +333,19 @@ def prepare_inputs(
     run = _clang_run(ctx, limits, invocations)
     views = tuple(_clang_view(ctx, limits, unit, run) for unit in units)
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
-    verify, vacuity, problems, trees = [], [], [], []
-    for unit in units:
-        read, tree = _operands_converted(ctx, limits, unit, invocations)
-        trees.append(tree)
-        if isinstance(read, ToolProblem):
-            problems.append(read)
+    converted = [_operands_converted(ctx, limits, unit, invocations) for unit in units]
+    member_arrays = frozenset().union(*(unit.member_arrays for unit in converted))
+    _write(root, MEMBER_ARRAYS_FILE, "\n".join(sorted(member_arrays)))
+    verify, vacuity, problems = [], [], []
+    for unit, with_operands in zip(units, converted):
+        text = with_operands.text_beside(member_arrays)
+        if isinstance(text, ToolProblem):
+            problems.append(text)
             read = unit
+        else:
+            read = _with_text(unit, text)
+            mandatory = with_operands.mandatory_checks_beside(member_arrays)
+            _write(root / MANDATORY_CHECKS_DIR, unit.target, normalised_vacuity_text(mandatory))
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
@@ -342,7 +359,7 @@ def prepare_inputs(
         project_text=project_text,
         clang_views=views,
         unconverted=problems[-1] if problems else None,
-        trees=None if None in trees else tuple(trees),
+        trees=_trees(converted),
     )
 
 

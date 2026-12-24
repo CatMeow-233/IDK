@@ -11,7 +11,7 @@ from leanc.backends.cbmc import program_inputs as program_inputs_module
 from leanc.backends.cbmc import record_layouts as record_layouts_module
 from leanc.backends.cbmc.constant_agreement import CONSTANT_RULE_ID
 from leanc.backends.cbmc.evaluation_order import OpenOrder
-from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID
+from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID, ReadUnit
 from leanc.backends.cbmc.front_end_words import FrontEndWords
 from leanc.backends.cbmc.gate import (
     APPROVED_MEANING,
@@ -313,7 +313,7 @@ def without_the_layout_step(monkeypatch) -> None:
 
 
 def without_the_operand_conversions(monkeypatch) -> None:
-    monkeypatch.setattr(program_inputs_module, "_operands_converted", lambda ctx, limits, unit, invocations: (unit, None))
+    monkeypatch.setattr(program_inputs_module, "_operands_converted", lambda ctx, limits, unit, invocations: ReadUnit(unit.vacuity or unit.verify))
 
 
 def without_the_word_rule(monkeypatch) -> None:
