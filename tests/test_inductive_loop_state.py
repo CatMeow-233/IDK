@@ -5,6 +5,7 @@ from inductive_build_support import TALLY_SOURCE
 from inductive_gate_support import VERIFY_LABEL, codes
 from inductive_soundness_support import below_contract, below_gate
 
+from leanc.backends.inductive.lost_writes import WRITES_LABEL
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 
@@ -70,3 +71,10 @@ def test_state_that_a_loop_cannot_change_is_no_problem(tmp_path, name):
 def test_a_static_local_of_the_looping_function_itself_is_forgotten_by_cbmc(tmp_path):
     result = _gate(tmp_path, "", "last = i;", declared="; static int last")
     assert result.outcome is Outcome.PASS, result.summary
+
+
+def test_a_write_through_a_pointer_that_the_contract_forgets_gives_no_verdict(tmp_path):
+    result = _gate(tmp_path, "", "*p = 0; p = p == &u ? &v : &u;", assigns=("i", "c", "u", "v", "p"), declared=", u = 0, v = 0, *p = &u")
+    assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
+    assert "tally_below(): a write through p" in result.summary
+    assert WRITES_LABEL in result.details["argv"] and VERIFY_LABEL not in result.details["argv"]

@@ -12,6 +12,7 @@ from inductive_replay_support import (
 )
 
 from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.lost_writes import STEPS_HEADING, WRITES_LABEL, writes_to_stand_ins
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.pipeline.reason_codes import stage_reason_codes
@@ -35,6 +36,7 @@ RETURN_VALUE_PREFIX = "return_value_"
 ASSIGNMENT_STEP = "assignment"
 CONTRACTS_LIBRARY_FILE = "<builtin-library-__CPROVER_contracts_library>"
 HOLDS = "SUCCESS"
+NO_STAND_IN_WRITTEN = f'[{{"program": "CBMC 5.95.1 (cbmc-5.95.1)"}}{STEPS_HEADING}'
 
 ISET_ACCEPTANCE = PIPELINE_FIXTURES.parent / "acceptance" / "iset"
 ISET_PIPELINE = PIPELINE_FIXTURES / "iset"
@@ -122,6 +124,9 @@ def record_gate(ctx: BackendContext) -> tuple[StageResult, list[dict[str, Any]]]
         entry["label"] = label
         if label in CBMC_LABELS:
             entry["stdout"] = to_placeholders(ctx, compact_cbmc_stdout(entry["stdout"]))
+        elif label == WRITES_LABEL:
+            assert writes_to_stand_ins(entry["stdout"]) == []
+            entry["stdout"] = NO_STAND_IN_WRITTEN
     return result, recorder.entries
 
 
@@ -175,5 +180,5 @@ def with_class(results: Results, property_class: str) -> list[dict[str, Any]]:
 
 
 def write_gate_recording(entries: list[dict[str, Any]], path: Path = TALLY_CBMC_RECORDING) -> None:
-    cbmc_entries = [entry for entry in entries if entry["label"] in CBMC_LABELS]
+    cbmc_entries = [entry for entry in entries if entry["label"] in (WRITES_LABEL, *CBMC_LABELS)]
     path.write_text(json.dumps(cbmc_entries, indent=1, sort_keys=True) + "\n", encoding="utf-8")
