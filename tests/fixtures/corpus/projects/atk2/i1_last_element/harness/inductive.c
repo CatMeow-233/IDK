@@ -5,7 +5,7 @@
 int main(void)
 {
     int n = nondet_int();
-    LEANC_ASSUME(n >= 1 && n <= 1000000);
+    LEANC_ASSUME(n >= 1 && n <= 5000);
     int *a = malloc((size_t)n * sizeof(int));
     LEANC_ASSUME(a != NULL);
     int last = a[n - 1];

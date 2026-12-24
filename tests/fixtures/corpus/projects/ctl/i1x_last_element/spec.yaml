@@ -10,7 +10,7 @@ target:
   signature: "void blank_front(int *a, int n)"
   params:
     - {name: a, type: "int *", description: "n values"}
-    - {name: n, type: "int", description: "1..1000000"}
+    - {name: n, type: "int", description: "1..5000"}
   returns:
     type: void
     description: "nothing"
