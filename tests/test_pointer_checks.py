@@ -79,7 +79,7 @@ NO_INDEXED_ADDRESS = [
 ]
 HAVOC = " __CPROVER_havoc_object(&{});"
 HARNESS_HEAD = (
-    "void __CPROVER_assume(_Bool); struct view { int *cell; }; extern struct view shared; "
+    "void __CPROVER_assume(_Bool); struct view { int *cell; }; extern struct view shared; int fill(int **cell); "
     "typedef struct view view_t, views[2]; typedef view_t rows[2]; typedef int *cell_t; typedef unsigned char byte_t;"
 )
 ARBITRARY = {
@@ -87,12 +87,14 @@ ARBITRARY = {
     "view_t pair[2];": f"view_t pair[2];{HAVOC.format('pair')}",
     "rows table[2]; cell_t cells[2];": f"rows table[2];{HAVOC.format('table')} cell_t cells[2];{HAVOC.format('cells')}",
     "int *p, n, *q[2], *r = &n;": f"int *p, n, *q[2], *r = &n;{HAVOC.format('q')}{HAVOC.format('p')}",
+    "struct view v, *at = &v; int *p, set = fill(&at->cell);": f"struct view v, *at = &v;{HAVOC.format('v')} int *p, set = fill(&at->cell);{HAVOC.format('p')}",
     "{ views w; for (union { int *cell; long number; } u;;) break; }": (
         f"{{ views w;{HAVOC.format('w')} for (union {{ int *cell; long number; }} u;;) break; }}"
     ),
 }
 LEFT_AS_DECLARED = [
     "int n; long numbers[4]; byte_t bytes[4]; static struct view kept; extern struct view shared; struct view set = {0}; int *at = 0;",
+    "int *p, set = fill(&p);",
     "int n = 0; switch (n) { struct view early; case 0: early.cell = 0; }",
 ]
 FAILED_ARITHMETIC_RE = re.compile(r"pointer arithmetic: pointer outside object bounds in .*: FAILURE$", re.MULTILINE)

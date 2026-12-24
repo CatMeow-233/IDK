@@ -122,6 +122,12 @@ def _may_hold_a_pointer(spelled: str, typedefs: dict[str, set[str]]) -> bool:
     return any(_may_hold_a_pointer(named, typedefs) for word in _WORD_RE.findall(spelled) for named in typedefs.get(word, ()))
 
 
+def _passed_to_a_call(declaration: dict) -> set[str]:
+    initialised = [list(nodes(variable)) for variable in inner(declaration)]
+    with_a_call = [parts for parts in initialised if any(part["kind"] == CALL for part in parts)]
+    return {part["referencedDecl"]["id"] for parts in with_a_call for part in parts if part["kind"] == REFERENCE}
+
+
 def arbitrary_start_values(root: dict) -> tuple[Wrap, ...]:
     if next(_assumptions(root), None) is None:
         return ()
@@ -139,5 +145,5 @@ def arbitrary_start_values(root: dict) -> tuple[Wrap, ...]:
         for declaration in declarations
         for variable in inner(declaration)
         if variable["kind"] == VAR_DECL and is_automatic(variable) and "init" not in variable
-        if _may_hold_a_pointer(type_text(variable), typedefs)
+        if _may_hold_a_pointer(type_text(variable), typedefs) and variable["id"] not in _passed_to_a_call(declaration)
     )
