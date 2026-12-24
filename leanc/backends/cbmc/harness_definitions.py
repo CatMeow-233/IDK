@@ -3,7 +3,7 @@ from __future__ import annotations
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.program_inputs import ProgramInputs, preprocessed_harness
-from leanc.backends.cbmc.shared_definitions import UnitTable, differing_definitions, external_definitions
+from leanc.backends.cbmc.shared_definitions import UnitTable, detached_names, differing_definitions, external_definitions
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits
@@ -11,9 +11,11 @@ from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
+    "DETACHED_NAME_RULE_ID",
     "HARNESS_DEFINITION_RULE_ID",
     "SHARED_DEFINITION_RULE_ID",
     "cbmc_symbol_table",
+    "detached_name_problem",
     "harness_symbol_table",
     "shadowed_definition_problem",
     "shadowed_harness_definitions",
@@ -23,6 +25,7 @@ __all__ = [
 
 HARNESS_DEFINITION_RULE_ID = "harness-definition-shadowed"
 SHARED_DEFINITION_RULE_ID = "shared-definition-differs"
+DETACHED_NAME_RULE_ID = "static-name-detaches-shared-one"
 HARNESS_PART = "harness"
 MAX_LISTED_NAMES = 5
 SHADOWED_CONSEQUENCE = (
@@ -35,6 +38,10 @@ SHARED_CONSEQUENCE = (
     "definition, or one editable file the meaning of another; an edit of the editable files can stop changing what the "
     "definition uses (its file-local names, objects, macros and types), otherwise make it static inline in the "
     "protected header"
+)
+DETACHED_CONSEQUENCE = (
+    "with a static name in the program CBMC gives every other file its own function or object of that name instead of one for all, so a "
+    "value that one file stores never reaches the code of another; rename the static one"
 )
 
 
@@ -103,6 +110,11 @@ def shared_definition_problem(ctx: BackendContext, harness: UnitTable, editable:
     found = differing_definitions(harness, editable)
     lead = "a definition that several files compile does not mean the same in each of them"
     return _definition_problem(ctx, SHARED_DEFINITION_RULE_ID, lead, found, SHARED_CONSEQUENCE)
+
+
+def detached_name_problem(ctx: BackendContext, harness: UnitTable, editable: list[UnitTable]) -> ToolProblem | None:
+    lead = "a file has a static function or object with a name that other files share"
+    return _definition_problem(ctx, DETACHED_NAME_RULE_ID, lead, detached_names([harness, *editable]), DETACHED_CONSEQUENCE)
 
 
 def harness_symbol_table(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> SymbolTable | ToolProblem:

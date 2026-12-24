@@ -27,7 +27,12 @@ from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_pr
 from leanc.backends.cbmc.front_end_words import FrontEndWords, check_front_end_words
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
-from leanc.backends.cbmc.harness_definitions import shadowed_definition_problem, shared_definition_problem, unit_symbol_tables
+from leanc.backends.cbmc.harness_definitions import (
+    detached_name_problem,
+    shadowed_definition_problem,
+    shared_definition_problem,
+    unit_symbol_tables,
+)
 from leanc.backends.cbmc.implicit_int import check_implicit_int
 from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay
 from leanc.backends.cbmc.program_inputs import approved_harness_problem, cprover_declaration_problem, prepare_inputs
@@ -65,6 +70,10 @@ LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence
 SHARED_MEANING = HeldProblemKind(
     detail_key="shared_definition_problem",
     consequence="CBMC keeps one body for a definition that several files compile, so this gate cannot pass",
+)
+DETACHED_NAMES = HeldProblemKind(
+    detail_key="detached_name_problem",
+    consequence="CBMC does not join the files of the program as the linker does, so this gate cannot pass",
 )
 APPROVED_MEANING = HeldProblemKind(
     detail_key="approved_harness_problem",
@@ -257,6 +266,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     differing = shared_definition_problem(ctx, harness_table, editable_tables) if inputs.unconverted is None else None
     if differing is not None:
         gate.hold_problem(SHARED_MEANING, differing)
+    detached = detached_name_problem(ctx, harness_table, editable_tables)
+    if detached is not None:
+        gate.hold_problem(DETACHED_NAMES, detached)
     dependent = approved_harness_problem(ctx, gate.limits, inputs, gate.invocations)
     if dependent is not None:
         gate.hold_problem(APPROVED_MEANING, dependent)
