@@ -25,6 +25,10 @@ CBMC_ADVICE = (
     "n += x when only x is floating-point. An overflow built-in needs a result type that holds every value of both operands. "
     "Declare a variable before any goto or switch that jumps past its declaration."
 )
+INDUCTIVE_ADVICE = (
+    "In a loop that has a contract, reach memory by an index from a pointer the loop does not change (base[i], not *at++), "
+    "and give every pointer a value where you declare it: the inductive gate refuses other pointers."
+)
 OPTIONAL_CHECK_ADVICE = {
     "conversion": "This spec enables the `conversion` check: a cast that changes the value is a violation. If that is "
     f"intended, {WAYS_TO_KEEP_AN_INTENDED_RESULT['conversion']}.",
@@ -53,5 +57,6 @@ def code_rules(spec: Spec, *, generation: bool) -> tuple[str, ...]:
     hidden = _rules_not_shown(spec, generation)
     checks = spec.effective_cbmc_checks() if "cbmc" in spec.gates else []
     advice = [CBMC_ADVICE] if "cbmc" in spec.gates else []
+    advice += [INDUCTIVE_ADVICE] if INDUCTIVE_GATE in spec.gates else []
     advice += [text for check, text in OPTIONAL_CHECK_ADVICE.items() if check in checks]
     return (*WRITING_ADVICE, *advice, *(f"{rule}: {text}" for rule, text in RULES.items() if rule not in hidden))
