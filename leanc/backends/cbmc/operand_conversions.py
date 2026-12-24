@@ -29,7 +29,7 @@ from leanc.rules.missing_checks import (
 )
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
-from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, refuse_unreported_wraps
+from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -53,7 +53,8 @@ GCC_TEXT_FLAGS = (
 )
 QUIET_FLAGS = ("-Wno-everything", "-fno-color-diagnostics", "-fno-caret-diagnostics")
 CODE_FLAGS = ("-femit-all-decls", *WHOLE_CODE_FLAGS)
-UNSIGNED_OVERFLOW, CONVERSION, NAN, FLOAT_OVERFLOW = "unsigned-overflow", "conversion", "nan", "float-overflow"
+UNSIGNED_OVERFLOW, CONVERSION, NAN = "unsigned-overflow", "conversion", "nan"
+FLOAT_OVERFLOW, ENUM_RANGE = "float-overflow", "enum-range"
 UNIT_FILE = "unit.c"
 AS_WRITTEN = "as written"
 CONVERTED = "converted"
@@ -84,16 +85,27 @@ class ReadUnit:
     with_mandatory_checks: str = ""
 
 
+def _in_parentheses(checks: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
+    return tuple(Wrap(check.begin, check.end, "(", ")") for check in checks)
+
+
 @dataclass(frozen=True)
 class _Insertions:
     rewrite: EnumRewrite
     mandatory: tuple[Wrap, ...]
     optional: tuple[Wrap, ...]
+    enum_reads: tuple[Wrap, ...]
 
     @property
     def for_clang(self) -> EnumRewrite:
-        held = tuple(Wrap(check.begin, check.end, "(", ")") for check in (*self.optional, *self.mandatory))
-        return replace(self.rewrite, operands=(*held, *self.rewrite.operands))
+        around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses(self.enum_reads)
+        return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
+
+    def every_check(self, text: str) -> str:
+        return wrapped(text, (*self.optional, *self.mandatory, *self.rewrite.operands, *self.enum_reads))
+
+    def mandatory_checks(self, text: str) -> str:
+        return wrapped(text, (*self.mandatory, *self.rewrite.operands))
 
 
 @dataclass(frozen=True)
@@ -173,6 +185,7 @@ class _Unit:
             conversions = checked_conversions(code, wraps_are_reported=wraps_are_reported)
         products = product_checks(code) if NAN in self.checks else ()
         narrowings = narrowing_checks(code) if FLOAT_OVERFLOW in self.checks else ()
+        enum_reads = checked_enum_reads(code) if ENUM_RANGE in self.checks else ()
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
         mandatory = (
             *array_index_checks(code),
@@ -181,10 +194,10 @@ class _Unit:
             *dropped_operands(code),
         )
         optional = (*conversions.checks, *products, *narrowings)
-        reserved = INSERTED_NAME_RE.search(view) if mandatory or optional else None
+        reserved = INSERTED_NAME_RE.search(view) if mandatory or optional or enum_reads else None
         if reserved is not None:
             raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
-        return _Insertions(replace(rewrite, operands=casts), mandatory, optional)
+        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, enum_reads)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         view = clang_view(text)
@@ -197,9 +210,7 @@ class _Unit:
         problem = self.changed_meaning(view, inserted.for_clang)
         if problem is not None:
             return ReadUnit(problem, tree)
-        casts = inserted.rewrite.operands
-        mandatory = wrapped(text, (*inserted.mandatory, *casts))
-        return ReadUnit(wrapped(text, (*inserted.optional, *inserted.mandatory, *casts)), tree, mandatory)
+        return ReadUnit(inserted.every_check(text), tree, inserted.mandatory_checks(text))
 
     def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
         if not rewrite.operands and not rewrite.signed_types:

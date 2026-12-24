@@ -15,6 +15,7 @@ from leanc.rules.clang_tree import (
     INITIALISER_LIST,
     INT,
     INT_BITS,
+    MEMBER,
     TYPEDEF_DECL,
     UNSIGNED_INT,
     IntegerType,
@@ -31,7 +32,7 @@ from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.enum_operands import enum_kinds
 from leanc.rules.inserted_checks import BEYOND_THE_BIT_FIELD, BEYOND_THE_NARROW_TYPE, CHECKED_VALUE, checked_value
 
-__all__ = ["CheckedConversions", "checked_conversions", "refuse_unreported_wraps"]
+__all__ = ["CheckedConversions", "checked_conversions", "checked_enum_reads", "refuse_unreported_wraps"]
 
 CONDITIONAL = "ConditionalOperator"
 STATEMENT_EXPRESSION = "StmtExpr"
@@ -53,7 +54,12 @@ WRAPS_UNREPORTED = (
     "CBMC computes `{code}` in the wider declared type of the bit-field, so it does not report that the unsigned result wraps around in the "
     "build (check unsigned-overflow of the spec); write `x = x + y` instead of `x += y`"
 )
+UNNAMED_ENUM = (
+    "CBMC does not report that the member read by `{code}` holds no value of its enum type (check enum-range of the spec); give the enum a "
+    "tag or a typedef name, so that Lean C can check it"
+)
 UNKNOWN_RECORD = "Lean C cannot tell which members `{code}` sets, one of which may be a bit-field; set the bit-fields in statements of their own"
+UNNAMED_MARK = "(unnamed"
 _UNNAMED_RE = re.compile(r"(?:struct|union) .*\(unnamed .*?(:\d+:\d+)\)")
 
 KindOf = Callable[[object], IntegerType | None]
@@ -253,3 +259,15 @@ def refuse_unreported_wraps(code: EvaluatedCode) -> None:
         target, computed = fields.get(member.get("referencedMemberDecl")), kind_of(node.get("computeResultType"))
         if target is not None and computed is not None and not computed.signed and computed.bits < target.kind.bits:
             raise code.refusal(WRAPS_UNREPORTED, node)
+
+
+def checked_enum_reads(code: EvaluatedCode) -> tuple[Wrap, ...]:
+    kind_of = _kinds(code)
+    held: list[Wrap] = []
+    for node in (node for node in code.executed if node.get("castKind") == LOAD):
+        kind, name = kind_of(node.get("type")), spelled_type(node.get("type"))
+        if kind is not None and kind.enum and without_parentheses(*children(node))["kind"] == MEMBER:
+            if UNNAMED_MARK in name:
+                raise code.refusal(UNNAMED_ENUM, node)
+            held.append(Wrap(source_offset(node), end_offset(node), f"({{ {name} {CHECKED_VALUE} = (", f"); {CHECKED_VALUE}; }})"))
+    return tuple(held)

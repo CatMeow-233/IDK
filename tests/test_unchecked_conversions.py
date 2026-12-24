@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 from check_agreement_support import checked_text
 from enum_operand_support import is_refused_at
+from front_end_words_support import run_in
 
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.rules.inserted_checks import BEYOND_THE_BIT_FIELD, BEYOND_THE_NARROW_TYPE
-from leanc.rules.unchecked_conversions import CHANGED_IN_PLACE, UNKNOWN_RECORD, WRAPS_UNREPORTED
+from leanc.rules.unchecked_conversions import CHANGED_IN_PLACE, UNKNOWN_RECORD, UNNAMED_ENUM, WRAPS_UNREPORTED
+from leanc.toolchain.tools import find_cbmc
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -25,6 +29,16 @@ CHANGED = ["s.low += 1;", "s.low++;", "--p->low;", "s.low |= u;", "s.side += a;"
 WRAPS = ["s.half += 1u;", "s.half -= 1u;", "s.half *= 3u;"]
 STEPS = {"c++;": 1, "--c;": 1, "p->low = c++;": 2, "t++;": 0, "u++;": 0, "a--;": 0, "e++;": 1, "m++;": 0}
 SHADOWED = "struct pair { unsigned low : 3; int other; }; void g(int a) { struct pair { int first, second; }; struct pair r = {a, a}; (void)r; }\n"
+
+MARKED = """enum mode { OFF, ON, HIGH = 7 }; struct marked { enum mode part : 4; enum mode mode, both[2]; };
+static struct marked marked; static int slots[8];
+"""
+READS_CBMC_MISSES = [
+    "(void)(p->mode == ON);", "(void)slots[p->mode & 7];", "int r = p->mode; (void)r;", "if (p->mode) { }", "(void)!p->mode;", "(void)(p->mode + 1);",
+    "switch (p->mode) { case ON: break; default: break; }", "while (p->mode) { break; }", "int r = p->part; (void)r;", "(void)((*p).mode && 1);",
+]
+READS_CBMC_REPORTS = ["enum mode r = p->mode; (void)r;", "int r = p->both[1]; (void)r;", "enum mode *q = &p->mode; (void)(*q == ON);"]
+OUTSIDE_THE_ENUM = "*(int *)&marked.mode = 5; *(int *)&marked.both[1] = 5; marked.part = (enum mode)5;"
 
 
 def _unit(code: str) -> str:
@@ -63,3 +77,27 @@ def test_the_members_of_two_types_of_one_name_are_not_guessed(tmp_path):
     problem = checked_text(tmp_path, SHADOWED, ["conversion"]).text
     assert isinstance(problem, ToolProblem) and UNKNOWN_RECORD.format(code="{a, a}") in problem.summary
     assert checked_text(tmp_path / "not-asked", SHADOWED, []).text == SHADOWED
+
+
+def _functions_with_a_bad_enum(tmp_path, text: str) -> set[int]:
+    (tmp_path / "unit.i").write_text(text, encoding="utf-8")
+    done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--enum-range-check", "--unwind", "3"]).stdout
+    return {int(number) for number in re.findall(r"^\[read_(\d+)\.enum-range-check\.\d+\] .*: FAILURE$", done, re.MULTILINE)}
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_value_of_an_enum_member_is_checked_wherever_it_is_read(tmp_path):
+    forms = [*READS_CBMC_MISSES, *READS_CBMC_REPORTS]
+    functions = "".join(f"static void read_{index}(struct marked *p) {{ (void)p; {form} }}\n" for index, form in enumerate(forms))
+    calls = " ".join(f"read_{index}(&marked);" for index in range(len(forms)))
+    text = f"{MARKED}{functions}int main(void) {{ {OUTSIDE_THE_ENUM} {calls} return 0; }}\n"
+    checked = checked_text(tmp_path, text, ["enum-range"])
+    assert _functions_with_a_bad_enum(tmp_path, checked.text) == set(range(len(forms)))
+    assert _functions_with_a_bad_enum(tmp_path, text) == set(range(len(READS_CBMC_MISSES), len(forms)))
+    assert "lean_c_value" not in checked.with_mandatory_checks
+
+
+def test_a_member_of_an_unnamed_enum_type_is_refused_if_its_range_is_asked_for(tmp_path):
+    text = '# 1 "src/impl.c"\nstruct s { enum { NONE, SOME } kind; };\nint f(struct s *p) { return p->kind == SOME; }\n'
+    assert is_refused_at(checked_text(tmp_path / "asked", text, ["enum-range"]).text, 2, UNNAMED_ENUM.format(code="p->kind"))
+    assert isinstance(checked_text(tmp_path / "not-asked", text, []).text, str)
