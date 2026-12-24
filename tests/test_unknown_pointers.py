@@ -87,7 +87,7 @@ KNOWN_OBJECTS = [
     f"{ROWS} memcpy(row[n - 1], nines, n * sizeof *nines);",
     f"{ROWS} memset(row[0], 9, n * sizeof *nines);",
     f"{GROWN} *p[0] = 9;",
-    f"{GROWN} p[n] = first; memcpy(p[n], nines, n * sizeof *nines);",
+    f"{GROWN} memcpy(p[0], nines, n * sizeof *nines);",
 ]
 OF_THE_TARGETS = {
     ("unknown",): True,
