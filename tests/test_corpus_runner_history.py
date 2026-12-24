@@ -9,6 +9,9 @@ from scripts.corpus_history import PINS_RELATIVE, git_env, rev_problem
 
 from corpus_support import (
     DIGEST_B,
+    FAILED_GATES,
+    OTHER_REASON,
+    REASON,
     FakePipeline,
     commit_all,
     git,
@@ -65,7 +68,7 @@ def test_reports_owner_decisions(history, capsys):
     code, lines = _since(repo, base, capsys)
     assert code == 1
     assert lines == [
-        "allowed: atk/a: attack entry changed: status VERIFIED_BOUNDED -> COUNTEREXAMPLE_FOUND",
+        "allowed: atk/a: attack entry changed: status VERIFIED_BOUNDED -> COUNTEREXAMPLE_FOUND; reason cbmc:assertion only new",
         "needs owner decision: m/b: pinned entry changed: status VERIFIED_BOUNDED -> PROVED",
         "allowed: m/c: project added",
         "PIN CHANGES FAIL owner-decisions=1 allowed=2",
@@ -80,6 +83,39 @@ def test_old_pins_without_digest_count_as_digest_change(tmp_path, capsys):
     commit_all(tmp_path)
     code, lines = _since(tmp_path, base, capsys)
     assert code == 1 and lines[0].startswith("needs owner decision: atk/a: attack entry changed: digest - -> ")
+
+
+def _refused(pin_class="pinned", **changed):
+    return pin_entry("COUNTEREXAMPLE_FOUND", 13, pin_class, FAILED_GATES) | changed
+
+
+def test_pins_from_before_the_reasons_get_them_without_the_owner(tmp_path, capsys):
+    init_repo(tmp_path)
+    old = _refused()
+    del old["reasons"]
+    write_raw_pins(tmp_path, json.dumps({"m/b": old, "m/c": pin_entry()}))
+    base = commit_all(tmp_path, "old format")
+    write_pins(tmp_path, {"m/b": _refused(), "m/c": pin_entry()})
+    commit_all(tmp_path)
+    code, lines = _since(tmp_path, base, capsys)
+    assert code == 0 and lines == [f"allowed: m/b: pinned entry changed: reasons recorded: {REASON}", "PIN CHANGES PASS allowed=1"]
+
+
+def test_a_reason_that_no_project_has_any_more_needs_the_owner(tmp_path, capsys):
+    init_repo(tmp_path)
+    write_pins(tmp_path, {"atk/a": _refused("attack"), "atk/b": _refused("attack")})
+    base = commit_all(tmp_path, "pins")
+    write_pins(tmp_path, {"atk/a": _refused("attack", reasons=[OTHER_REASON]), "atk/b": _refused("attack")})
+    commit_all(tmp_path, "one left")
+    changed = f"atk/a: attack entry changed: reason {REASON} only old; reason {OTHER_REASON} only new"
+    assert _since(tmp_path, base, capsys) == (0, [f"allowed: {changed}", "PIN CHANGES PASS allowed=1"])
+    write_pins(tmp_path, {"atk/a": _refused("attack", reasons=[OTHER_REASON]), "atk/b": _refused("attack", reasons=[OTHER_REASON])})
+    commit_all(tmp_path, "none left")
+    code, lines = _since(tmp_path, base, capsys)
+    assert code == 1 and lines[-2:] == [
+        f"needs owner decision: {REASON}: no project is refused for this reason any more, before: atk/a, atk/b",
+        "PIN CHANGES FAIL owner-decisions=1 allowed=2",
+    ]
 
 
 @pytest.mark.parametrize("rev", ["HEAD", "no-such-revision", "HEAD~5"])

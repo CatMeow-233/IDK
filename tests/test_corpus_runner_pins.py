@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -18,7 +19,7 @@ from scripts.corpus_pins import (
 )
 from scripts.corpus_tree import project_dirs, project_problems, tree_digest
 from scripts.corpus_calls import REPO
-from corpus_support import DIGEST_A, DIGEST_B, FAILED_GATES, pin, pin_entry
+from corpus_support import DIGEST_A, DIGEST_B, FAILED_GATES, OTHER_REASON, REASON, pin, pin_entry
 
 PINS_FILE = REPO / PINS_RELATIVE
 PROJECTS_DIR = REPO / PROJECTS_RELATIVE
@@ -27,6 +28,7 @@ CONTROLS = frozenset({
     "gaps/e8_ctl", "gaps/e11_inc_harness",
 })
 ATTACK = PinClass.ATTACK
+REFUSED = pin_entry("COUNTEREXAMPLE_FOUND", 13, gate_pairs=FAILED_GATES)
 SILENT_WORD_CONTROLS = frozenset(
     {"atk2/b1x_plain_field_ctrl", "atk2/b2x_plain_typedef_ctrl", "atk2/b3x_plain_field_header_ctrl"}
 )
@@ -64,6 +66,15 @@ def _text(entries: dict) -> str:
         pin_entry() | {"gates": [["spec", 1]]},
         pin_entry(gate_pairs=(("spec\nCORPUS PASS projects=1", "PASS"),)),
         pin_entry(gate_pairs=(("spec", "PASS\x1b[2K"),)),
+        pin_entry() | {"reasons": [REASON]},
+        REFUSED | {"reasons": []},
+        REFUSED | {"reasons": REASON},
+        REFUSED | {"reasons": [7]},
+        REFUSED | {"reasons": [f"{REASON}\nCORPUS PASS projects=1"]},
+        REFUSED | {"reasons": [REASON, REASON]},
+        REFUSED | {"reasons": [REASON, OTHER_REASON]},
+        REFUSED | {"reasons": ["sanitizer:memory-leak"]},
+        {name: value for name, value in REFUSED.items() if name != "reasons"},
     ],
 )
 def test_parse_pins_rejects_bad_entries(entry):
@@ -79,17 +90,17 @@ def test_parse_pins_rejects_boolean_exit_code(value):
 
 
 @pytest.mark.parametrize("key", ["ctl/x\nCORPUS PASS projects=1", "ctl/x\x1b[2K", "ctl/x\udcff", "ctl/x\x7f"])
-@pytest.mark.parametrize("digest_required", [True, False])
-def test_parse_pins_rejects_a_key_that_is_not_printable(key, digest_required):
+@pytest.mark.parametrize("complete", [True, False])
+def test_parse_pins_rejects_a_key_that_is_not_printable(key, complete):
     with pytest.raises(PinsFormatError, match="is not printable"):
-        parse_pins(_text({key: pin_entry()}), digest_required=digest_required)
+        parse_pins(_text({key: pin_entry()}), complete=complete)
 
 
 def test_parse_pins_accepts_consistent_entry_and_old_entry_without_digest():
     assert parse_pins(_text({"atk/k": pin_entry(pin_class="attack")}))["atk/k"] == pin(pin_class=ATTACK)
-    old = parse_pins(_text({"m/k": pin_entry(digest=None)}), digest_required=False)
+    old = parse_pins(_text({"m/k": pin_entry(digest=None)}), complete=False)
     assert old["m/k"].digest is None
-    assert parse_pins(_text({"m/k": pin_entry() | {"digest": None}}), digest_required=False)["m/k"].digest is None
+    assert parse_pins(_text({"m/k": pin_entry() | {"digest": None}}), complete=False)["m/k"].digest is None
 
 
 def test_pin_without_digest_never_matches_a_project_digest():
@@ -166,6 +177,22 @@ def test_allowed_rejections_are_exactly_the_maintainer_list():
 )
 def test_pin_change_loopholes_need_decision(old, new):
     assert _changes({"k": old}, {"k": new})["k"][0] is False
+
+
+def test_only_an_attack_may_be_refused_for_another_reason():
+    for pin_class, allowed in ((ATTACK, True), (PinClass.PINNED, False)):
+        old = pin("COUNTEREXAMPLE_FOUND", 13, pin_class, FAILED_GATES)
+        new = replace(old, reasons=(OTHER_REASON,))
+        assert _changes({"k": old}, {"k": new})["k"][0] is allowed
+        assert _changes({"k": old}, {"k": replace(new, digest=DIGEST_B)})["k"][0] is False
+
+
+def test_reasons_recorded_for_the_first_time_hide_no_other_change():
+    refused = pin("COUNTEREXAMPLE_FOUND", 13, ATTACK, FAILED_GATES)
+    unrecorded = replace(refused, reasons=None)
+    assert _changes({"k": unrecorded}, {"k": refused})["k"] == (True, f"attack entry changed: reasons recorded: {REASON}")
+    assert _changes({"k": unrecorded}, {"k": pin(pin_class=ATTACK)})["k"][0] is False
+    assert _changes({"k": unrecorded}, {"k": replace(refused, digest=DIGEST_B)})["k"][0] is False
 
 
 def test_pin_change_gate_only_change_prints_the_gate():

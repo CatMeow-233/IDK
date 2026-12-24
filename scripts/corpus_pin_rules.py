@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from leanc.foundation.status import SUCCESS_STATUSES, Status
 
-from scripts.corpus_pins import Pin, PinClass, gate_differences
+from scripts.corpus_pins import Pin, PinClass, gate_differences, reason_differences
 
 ATTACK_REJECTIONS = frozenset(
     {
@@ -28,11 +28,17 @@ class PinChange:
     reason: str
 
 
-def _content_changes(old: Pin, new: Pin) -> list[str]:
+def _verdict_changes(old: Pin, new: Pin) -> list[str]:
     found = []
     if old.status != new.status:
         found.append(f"status {old.status} -> {new.status}")
     return found + gate_differences(old.gates, new.gates, "old", "new")
+
+
+def _reason_changes(old: Pin, new: Pin) -> list[str]:
+    if old.reasons is None:
+        return [f"reasons recorded: {', '.join(new.reasons)}"] if new.reasons else []
+    return reason_differences(old.reasons, new.reasons, "old", "new")
 
 
 def _identity_changes(old: Pin, new: Pin) -> list[str]:
@@ -44,7 +50,7 @@ def _identity_changes(old: Pin, new: Pin) -> list[str]:
     return found
 
 
-def _is_allowed_attack_change(old: Pin, new: Pin) -> bool:
+def _is_allowed_verdict_change(old: Pin, new: Pin) -> bool:
     return (
         old.pin_class is PinClass.ATTACK
         and old.status in SUCCESS_STATUS_NAMES
@@ -54,9 +60,28 @@ def _is_allowed_attack_change(old: Pin, new: Pin) -> bool:
 
 def _changed_entry(key: str, old: Pin, new: Pin) -> PinChange:
     identity = _identity_changes(old, new)
-    content = _content_changes(old, new)
-    allowed = not identity and _is_allowed_attack_change(old, new)
-    return PinChange(key, allowed, f"{old.pin_class.value} entry changed: {'; '.join(identity + content)}")
+    verdict = _verdict_changes(old, new)
+    only_reasons_allowed = old.pin_class is PinClass.ATTACK or old.reasons is None
+    allowed = not identity and (_is_allowed_verdict_change(old, new) if verdict else only_reasons_allowed)
+    listed = "; ".join(identity + verdict + _reason_changes(old, new))
+    return PinChange(key, allowed, f"{old.pin_class.value} entry changed: {listed}")
+
+
+def _projects_by_reason(pins: dict[str, Pin]) -> dict[str, list[str]]:
+    projects: dict[str, list[str]] = {}
+    for key in sorted(pins):
+        for reason in pins[key].reasons or ():
+            projects.setdefault(reason, []).append(key)
+    return projects
+
+
+def lost_reasons(old: dict[str, Pin], new: dict[str, Pin]) -> list[PinChange]:
+    still_named = _projects_by_reason(new)
+    return [
+        PinChange(reason, False, f"no project is refused for this reason any more, before: {', '.join(projects)}")
+        for reason, projects in sorted(_projects_by_reason(old).items())
+        if reason not in still_named
+    ]
 
 
 def pin_changes(old: dict[str, Pin], new: dict[str, Pin]) -> list[PinChange]:

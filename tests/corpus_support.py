@@ -6,6 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from leanc.foundation.status import SUCCESS_STATUSES
 from scripts.corpus import main
 from scripts.corpus_history import PINS_RELATIVE, PROJECTS_RELATIVE
 from scripts.corpus_pins import Gate, Observation, Pin, PinClass, dump_pins, parse_pins
@@ -13,6 +14,9 @@ from scripts.corpus_tree import tree_digest
 
 GATES = (("spec", "PASS"), ("compile", "PASS"), ("integrity", "PASS"), ("cbmc", "PASS"))
 FAILED_GATES = (("spec", "PASS"), ("compile", "PASS"), ("integrity", "PASS"), ("cbmc", "FAIL"))
+REASON = "cbmc:assertion"
+OTHER_REASON = "cbmc:array_bounds"
+SUCCESSES = frozenset(status.value for status in SUCCESS_STATUSES)
 SPEC_TEXT = "leanc_spec: 1\n"
 DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
@@ -25,14 +29,20 @@ def gates(*pairs: tuple[str, str]) -> tuple[Gate, ...]:
     return tuple(Gate(stage, outcome) for stage, outcome in (pairs or GATES))
 
 
+def reasons_for(status: str) -> tuple[str, ...]:
+    return () if status in SUCCESSES else (REASON,)
+
+
 def pin(status: str = "VERIFIED_BOUNDED", exit_code: int = 0, pin_class: PinClass = PinClass.PINNED,
         gate_pairs: tuple[tuple[str, str], ...] = GATES, digest: str | None = DIGEST_A) -> Pin:
-    return Pin(pin_class, exit_code, status, gates(*gate_pairs), digest)
+    return Pin(pin_class, exit_code, status, gates(*gate_pairs), digest, reasons_for(status))
 
 
 def pin_entry(status: str = "VERIFIED_BOUNDED", exit_code: int = 0, pin_class: str = "pinned",
               gate_pairs: tuple[tuple[str, str], ...] = GATES, digest: str | None = DIGEST_A) -> dict:
     entry = {"class": pin_class, "exit_code": exit_code, "status": status, "gates": [list(g) for g in gate_pairs]}
+    if reasons_for(status):
+        entry |= {"reasons": list(reasons_for(status))}
     return entry if digest is None else entry | {"digest": digest}
 
 
@@ -82,7 +92,7 @@ class FakePipeline:
         self.calls.append(key)
         if key in self.results:
             return self.results[key]
-        return Observation(key, self.default.exit_code, self.default.status, self.default.gates)
+        return Observation(key, self.default.exit_code, self.default.status, self.default.gates, self.default.reasons)
 
 
 def no_environment_problem(work: Path) -> None:

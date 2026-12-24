@@ -9,13 +9,19 @@ import pytest
 
 import scripts.corpus_calls
 import scripts.corpus_run
+from leanc.foundation.models import Diagnostic, ReasonCode, RunRecord, StageResult, VerificationResult
+from leanc.foundation.reasons import Reason
+from leanc.foundation.status import Outcome, Status
+from leanc.reports.json_report import write_json
 from scripts.corpus_calls import REPO, UNPARSABLE_KEY, LeancRun, leanc_env, parsed_payload
 from scripts.corpus_run import (
     SPEC_NAME,
     environment_problem,
     observation_from,
     origin_problem,
+    refusal_reasons,
     run_project,
+    with_reasons,
     work_name,
 )
 from corpus_support import gates
@@ -117,6 +123,50 @@ def test_observation_from_crash_mismatch_and_valid():
     assert observation_from("k", _run(0, VALID)).error.startswith("exit code 0 differs from reported 13")
     ok = observation_from("k", _run(13, VALID))
     assert ok.error is None and ok.gates == gates(("cbmc", "FAIL")) and ok.status == "COUNTEREXAMPLE_FOUND"
+
+
+def _diagnostic(rule: str | None, severity: str = "warning") -> Diagnostic:
+    return Diagnostic(tool="cbmc", rule_id=rule, severity=severity, message="m")
+
+
+def _refused(*stages: StageResult, codes: tuple[tuple[Reason, str], ...] = ()) -> VerificationResult:
+    listed = [ReasonCode(code=code, stage=stage) for code, stage in codes]
+    return VerificationResult(run_id="r", status=Status.TOOL_ERROR, stages=list(stages), reason_codes=listed)
+
+
+def test_the_reasons_are_the_rules_of_the_refusing_gates_and_the_code_of_a_gate_that_names_none():
+    named = [_diagnostic("no-body"), _diagnostic("assertion", "error"), _diagnostic("no-body"), _diagnostic("seen", "note"), _diagnostic(None)]
+    result = _refused(
+        StageResult(stage="compile", outcome=Outcome.PASS, diagnostics=[_diagnostic("-Wunused")]),
+        StageResult(stage="cbmc", outcome=Outcome.FAIL, diagnostics=named),
+        StageResult(stage="inductive", outcome=Outcome.ERROR),
+        StageResult(stage="wp", outcome=Outcome.SKIPPED),
+        StageResult(stage="static_analysis", outcome=Outcome.TIMEOUT, required=False),
+        codes=((Reason.GATE_FAILED, "cbmc"), (Reason.TOOL_ERROR, "inductive"), (Reason.GATE_SKIPPED, "wp")),
+    )
+    assert refusal_reasons(result) == ("cbmc:assertion", "cbmc:no-body", "inductive:tool_error", "static_analysis:TIMEOUT")
+
+
+def test_a_refusal_without_a_refusing_gate_has_the_code_of_the_run():
+    result = _refused(StageResult(stage="spec", outcome=Outcome.PASS), codes=((Reason.NO_FORMAL_GATE, "spec"),))
+    assert refusal_reasons(result) == ("spec:no_formal_gate",)
+
+
+def _recorded(run_dir: Path, verification: VerificationResult | None) -> dict:
+    record = RunRecord(
+        run_id="r", command="verify", leanc_version="0", status=Status.TOOL_ERROR, project_root="/p", verification=verification
+    )
+    write_json(record, run_dir / "run.json")
+    return {"run_dir": str(run_dir)}
+
+
+def test_the_reasons_come_from_the_run_record_and_a_run_without_one_is_no_result(tmp_path):
+    refused, passed = observation_from("k", _run(13, VALID)), observation_from("k", _run(0, VALID | {"status": "PROVED", "exit_code": 0}))
+    verification = _refused(StageResult(stage="cbmc", outcome=Outcome.FAIL, diagnostics=[_diagnostic("assertion")]))
+    assert with_reasons(refused, _recorded(tmp_path, verification)).reasons == ("cbmc:assertion",)
+    assert with_reasons(refused, _recorded(tmp_path, None)).error == "the run record holds no verification"
+    assert with_reasons(refused, {"run_dir": str(tmp_path / "gone")}).error.startswith("run record not found")
+    assert with_reasons(passed, {}) == passed
 
 
 @pytest.mark.parametrize("stdout", ["[]", "3", '"x"', "{bad"])

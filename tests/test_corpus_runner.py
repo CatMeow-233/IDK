@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 
 import pytest
 
@@ -10,6 +11,8 @@ from scripts.corpus_pins import Observation, PinClass, load_pins
 from corpus_support import (
     DIGEST_B,
     FAILED_GATES,
+    OTHER_REASON,
+    REASON,
     FakePipeline,
     gates,
     make_projects,
@@ -19,6 +22,7 @@ from corpus_support import (
     pins_for,
     project_digest,
     projects_root,
+    reasons_for,
     run_main,
     write_pins,
     write_raw_pins,
@@ -35,7 +39,7 @@ def repo(tmp_path):
 
 
 def _observe(key: str, status: str = "VERIFIED_BOUNDED", exit_code: int = 0, gate_pairs=None) -> Observation:
-    return Observation(key, exit_code, status, gates(*(gate_pairs or ())))
+    return Observation(key, exit_code, status, gates(*(gate_pairs or ())), reasons_for(status))
 
 
 def test_equal_results_pass(repo, capsys):
@@ -62,6 +66,17 @@ def test_each_difference_fails(repo, capsys, observation, expected):
     assert code == 1
     assert any(line.startswith(expected) for line in lines[:-1])
     assert lines[-1].startswith("CORPUS FAIL differences=") and lines[-1].endswith("projects=2")
+
+
+def test_another_reason_for_the_same_refusal_is_a_difference(repo, capsys):
+    refused = {"status": "COUNTEREXAMPLE_FOUND", "exit_code": 13, "gate_pairs": FAILED_GATES}
+    write_pins(repo, pins_for(repo, KEYS, **refused))
+    by_another_rule = replace(_observe("a/one", *("COUNTEREXAMPLE_FOUND", 13, FAILED_GATES)), reasons=(OTHER_REASON,))
+    pipeline = FakePipeline({"a/one": by_another_rule}, pin("COUNTEREXAMPLE_FOUND", 13, gate_pairs=FAILED_GATES))
+    code, lines = run_main(repo, [], pipeline, capsys)
+    assert code == 1 and lines == [
+        f"a/one: reason {REASON} only pinned", f"a/one: reason {OTHER_REASON} only observed", "CORPUS FAIL differences=2 projects=2"
+    ]
 
 
 def test_project_without_pin_fails(tmp_path, capsys):
@@ -191,7 +206,7 @@ def test_write_pins_records_digest_keeps_class_and_adds_new_as_pinned(tmp_path, 
     assert lines[:-1] == [
         "pin written: a/one: project added",
         f"pin written: atk/x: attack entry changed: digest {DIGEST_B} -> {project_digest(tmp_path, 'atk/x')}; "
-        "status VERIFIED_BOUNDED -> COUNTEREXAMPLE_FOUND; gate cbmc old=PASS new=FAIL",
+        "status VERIFIED_BOUNDED -> COUNTEREXAMPLE_FOUND; gate cbmc old=PASS new=FAIL; reason cbmc:assertion only new",
         "pin written: b/two: project added",
         "pin written: c/gone: project removed",
     ]
