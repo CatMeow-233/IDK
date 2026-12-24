@@ -146,6 +146,7 @@ ORDER_MATTERS = {
     "a function behind a pointer without a body": "int (*all[])(int) = {outside}; int f(unsigned i) { return (int)count + all[i](1); }",
     "a function behind a pointer with a second name": 'unsigned marked(void) __asm__("other"); unsigned marked(void) { return 1; } unsigned (*g)(void) = marked; unsigned f(void) { return count + g(); }',
     "a block that is not new": "static unsigned made(struct sink *s) { struct sink *p = malloc(8); p = s; p->len = 1; return 0; } unsigned f(void) { return first.len + made(&first); }",
+    "a new block another function may exchange": "static unsigned made(void) { struct sink *p = malloc(8); follow(&p); p->len = 1; return 0; } unsigned f(void) { return first.len + made(); }",
     "a block from an allocator of the program": "void *malloc(size_t n) { return &first; } static unsigned made(void) { struct sink *p = malloc(8); p->len = 1; return 0; } unsigned f(void) { return first.len + made(); }",
     "a copy over a place that is read": "unsigned f(struct sink *s, const char *d) { return s->len + (memcpy(s, d, 4) != 0); }",
     "a copy from a place that changes": "unsigned f(struct sink *s) { char t[4]; return s->len++ + (memcpy(t, s, 4) != 0); }",
