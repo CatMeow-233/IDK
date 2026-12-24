@@ -5,12 +5,13 @@ from enum import Enum
 from fractions import Fraction
 from typing import NamedTuple
 
-__all__ = ["canonical_number", "is_rounded_twice_by_frama_c"]
+__all__ = ["canonical_number", "is_an_integer_beyond_double", "is_rounded_twice_by_frama_c", "literals_rounded_twice"]
 
 MAX_LITERAL_CHARS = 128
 MAX_DECIMAL_EXPONENT = 400
 MAX_BINARY_EXPONENT = 2000
 BITS_OF_A_HEXADECIMAL_DIGIT = 4
+EXACT_BITS_OF_A_DOUBLE = 53
 FLOAT_SUFFIX = "f"
 LONG_DOUBLE_SUFFIX = "l"
 _INTEGER_RE = re.compile(
@@ -57,15 +58,24 @@ def _power_of_two(exponent: int) -> Fraction:
     return Fraction(2) ** exponent
 
 
-def _canonical_integer(literal: re.Match[str]) -> str | None:
+def _value(literal: re.Match[str]) -> int:
     base = next(name for name in _BASES if literal[name] is not None)
-    value = int(literal[base], _BASES[base])
+    return int(literal[base], _BASES[base])
+
+
+def is_an_integer_beyond_double(text: str) -> bool:
+    literal = _INTEGER_RE.fullmatch(text)
+    return literal is not None and (len(text) > MAX_LITERAL_CHARS or _value(literal) > 1 << EXACT_BITS_OF_A_DOUBLE)
+
+
+def _canonical_integer(literal: re.Match[str]) -> str | None:
+    value = _value(literal)
     suffix = literal["suffix"].lower()
     asks_unsigned, longs = "u" in suffix, suffix.count("l")
     for candidate in _LP64_INTEGER_TYPES:
         if longs and not candidate.is_long:
             continue
-        allowed = candidate.unsigned if asks_unsigned else not (candidate.unsigned and base == "decimal")
+        allowed = candidate.unsigned if asks_unsigned else not (candidate.unsigned and literal["decimal"])
         if allowed and value < 1 << candidate.value_bits:
             return f"{value}:{candidate.name}{' long' if longs > 1 else ''}"
     return None
@@ -102,3 +112,8 @@ def is_rounded_twice_by_frama_c(text: str) -> bool:
     value = int(literal[1] + literal[2], 16) * _power_of_two(int(literal[3]) - BITS_OF_A_HEXADECIMAL_DIGIT * len(literal[2]))
     as_double = FloatFormat.BINARY64.rounded(value)
     return as_double is None or FloatFormat.BINARY32.rounded(as_double) != FloatFormat.BINARY32.rounded(value)
+
+
+def literals_rounded_twice(text: str) -> list[tuple[int, str]]:
+    found = [(literal.start(), literal.group()) for literal in _HEXADECIMAL_FLOAT_RE.finditer(text)]
+    return [(offset, literal) for offset, literal in found if is_rounded_twice_by_frama_c(literal)]

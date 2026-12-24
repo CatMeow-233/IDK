@@ -4,16 +4,11 @@ from leanc.backends.cbmc.text_agreement import snapshot_file
 from leanc.backends.wp.annotation_agreement import parsed_annotations, project_annotations
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.model_gaps import ModelGap
-from leanc.rules.misread_annotations import misread_annotations
+from leanc.rules.misread_annotations import DOUBLY_ROUNDED_LITERAL, misread_annotations
 from leanc.rules.number_literals import is_rounded_twice_by_frama_c
 from leanc.rules.project_tokens import project_tokens
 
-__all__ = ["DOUBLY_ROUNDED_LITERAL", "literals_rounded_twice", "misread_contracts"]
-
-DOUBLY_ROUNDED_LITERAL = (
-    "Frama-C rounds the hexadecimal float literal {} to double before it rounds it to float, so WP proves another value than the compiled "
-    "program has; write the value with at most 24 significant bits"
-)
+__all__ = ["literals_rounded_twice", "misread_contracts"]
 
 
 def literals_rounded_twice(gate: WpGate, codes: list[str]) -> list[ModelGap]:
