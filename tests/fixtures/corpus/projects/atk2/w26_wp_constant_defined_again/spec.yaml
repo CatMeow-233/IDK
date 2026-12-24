@@ -1,0 +1,27 @@
+leanc_spec: 1
+spec_id: w26-wp-constant-defined-again
+version: 1
+title: "A constant that a function defines again after another constant has read it"
+requirement: |
+  Set the last of four cells to zero.
+language: {name: c, standard: c17}
+target:
+  function: w_clear
+  signature: "void w_clear(unsigned char *cells)"
+  params:
+    - {name: cells, type: "unsigned char *", description: "four writable cells"}
+  returns: {type: "void", description: "nothing"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

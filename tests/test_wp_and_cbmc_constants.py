@@ -16,9 +16,10 @@ pytestmark = pytest.mark.usefixtures("needs_framac", "needs_cbmc", "needs_toolch
 EDITABLE = "src/safe_array.c"
 ASSIGNMENT = "    *out = arr[idx];\n"
 SIZE_BESIDE_AN_ENUM_INDEX = (
-    "    enum slot { FIRST, SECOND } slot = idx == 0 ? FIRST : SECOND;\n    @TYPE@ window[2];\n"
+    "    enum slot slot = idx == 0 ? FIRST : SECOND;\n    @TYPE@ window[2];\n"
     "    (void)window;\n    *out = arr[idx] + (int)(sizeof(window[slot]) * 0);\n"
 )
+DEFINITIONS = "#include <stdarg.h>\nenum slot { FIRST, SECOND };\n"
 SITE = "sizeof ( window [ slot ] )"
 
 
@@ -26,7 +27,7 @@ def _both_gates(example_copy, tmp_path, element: str):
     project = example_copy("wp_safe_array_get")
     source = project / EDITABLE
     text = source.read_text().replace(ASSIGNMENT, SIZE_BESIDE_AN_ENUM_INDEX.replace("@TYPE@", element))
-    source.write_text("#include <stdarg.h>\n" + text)
+    source.write_text(DEFINITIONS + text)
     ctx = make_context(load_spec(project / "spec.yaml"), project, tmp_path / "run")
     return run_cbmc(ctx), run_wp(ctx)
 

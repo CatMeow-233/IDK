@@ -45,9 +45,9 @@ __all__ = [
     "differing_function",
     "enum_rewrite",
     "enum_type_names",
-    "enums_with_unsure_types",
     "every_constant_is_int",
     "may_read_enums_differently",
+    "mentions_a_type",
     "mentions_an_enum",
     "names_an_enum_type",
     "type_readings",
@@ -56,7 +56,6 @@ __all__ = [
 ]
 
 ENUM_CONSTANT_DECL = "EnumConstantDecl"
-FUNCTION_DECL = "FunctionDecl"
 REFERENCE = "DeclRefExpr"
 STRING = "StringLiteral"
 SUBSCRIPT = "ArraySubscriptExpr"
@@ -69,7 +68,6 @@ NOT_A_BIT_FIELD = 1 << INT_BITS
 LONG_BITS = 64
 SIGNED_NAMES = {8: "signed char", 16: "short", INT_BITS: "int", LONG_BITS: "long"}
 UNSIGNED_NAMES = {8: "unsigned char", 16: "unsigned short", INT_BITS: "unsigned int", LONG_BITS: "unsigned long"}
-COPY_NUMBER = "_0123456789"
 SIGNED_ENUMERATOR = "leanc_signed_enum"
 PLAIN_TYPE_SPECIFIER = "typeof "
 SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
@@ -82,7 +80,7 @@ DEFINED_IN_AN_EXPRESSION = (
 NOT_SHOWN = "clang's syntax tree does not show the type of the enum `{code}`; define it on its own, with constants that fit long"
 
 _WORD_RE = re.compile(r"\benum\b")
-_PACKED_RE = re.compile(r"\b(?:__)?packed(?:__)?\b")
+_TAG_KEYWORD_RE = re.compile(r"\b(?:enum|struct|union)\b")
 _ASSEMBLY_POSITION_RE = re.compile(r", !srcloc !(\d+)$", re.MULTILINE)
 _NODE_OF_NUMBERS_RE = re.compile(r"^!(\d+) = !\{i64 \d+(?:, i64 \d+)*\}$", re.MULTILINE)
 _FUNCTION_START_RE = re.compile(r"define [^@]*@\"?([\w$.]+)")
@@ -186,6 +184,10 @@ def may_read_enums_differently(text: str) -> bool:
 
 def mentions_an_enum(text: str) -> bool:
     return _WORD_RE.search(text) is not None
+
+
+def mentions_a_type(text: str) -> bool:
+    return _TAG_KEYWORD_RE.search(text) is not None
 
 
 def names_an_enum_type(text: str) -> bool:
@@ -424,12 +426,8 @@ def enum_rewrite(root: dict, text: str) -> EnumRewrite:
     return EnumRewrite(tuple(operands.wraps), signed_types)
 
 
-def _outside_functions(node: dict) -> list[dict]:
-    return [child for child in children(node) if child["kind"] != FUNCTION_DECL]
-
-
-def _definitions(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterator[_Definition]:
-    for node in nodes(root, below):
+def _definitions(root: dict) -> Iterator[_Definition]:
+    for node in nodes(root):
         if node.get("kind") == ENUM_DECL and (constants := _constants(node)):
             values = _values(constants)
             names = (constant["name"] for constant in constants)
@@ -441,44 +439,23 @@ def every_constant_is_int(root: dict) -> bool:
 
 
 def constant_readings(root: dict) -> list[EnumReading]:
-    enums = _definitions(root, _outside_functions)
-    return [EnumReading.of_a_value(name, value) for enum in enums for name, value in enum.values.items()]
+    return [EnumReading.of_a_value(name, value) for enum in _definitions(root) for name, value in enum.values.items()]
 
 
 def type_readings(root: dict) -> list[EnumReading]:
-    types = {enum.node["id"]: enum for enum in _definitions(root, _outside_functions) if enum.type is not None}
+    types = {enum.node["id"]: enum for enum in _definitions(root) if enum.type is not None}
     read = [EnumReading.of_a_type(name, name, enum.type) for enum in types.values() for name in enum.values]
     tags = [(enum.node["name"], enum.type) for enum in types.values() if enum.node.get("name")]
     read += [EnumReading.of_a_type(tag, f"(enum {tag})0", kind) for tag, kind in tags]
-    for alias in nodes(root, _outside_functions):
+    for alias in nodes(root):
         if alias.get("kind") == TYPEDEF_DECL and _ENUM_TYPE_RE.fullmatch(alias["type"]["qualType"]):
             owned = {(part.get("ownedTagDecl") or {}).get("id") for part in nodes(alias)} & types.keys()
             read += [EnumReading.of_a_type(alias["name"], f"({alias['name']})0", types[enum].type) for enum in owned]
     return read
 
 
-def enums_with_unsure_types(root: dict, text: str) -> list[int]:
-    data = text.encode("utf-8")
-    names = {name for enum in _definitions(root) for name in enum.values}
-
-    def code(node: dict) -> str:
-        return data[source_offset(node) : end_offset(node)].decode("utf-8")
-
-    def is_unsure(enum: _Definition) -> bool:
-        only_defines = sum(word in names for word in _ANY_WORD_RE.findall(code(enum.node))) == len(enum.values)
-        return not only_defines or not all(map(_fits_int, enum.values.values()))
-
-    functions = ((node, list(_definitions(node))) for node in nodes(root) if node.get("kind") == FUNCTION_DECL)
-    return [
-        source_offset(enum.node)
-        for function, enums in functions
-        for enum in enums
-        if is_unsure(enum) or _PACKED_RE.search(code(function)) is not None
-    ]
-
-
 def types_by_constants(root: dict) -> set[tuple[EnumConstants, IntegerType | None]]:
-    return {(tuple((name.rstrip(COPY_NUMBER), value) for name, value in enum.values.items()), enum.type) for enum in _definitions(root)}
+    return {(tuple(enum.values.items()), enum.type) for enum in _definitions(root)}
 
 
 def with_constants_of_the_enum_type(root: dict, text: str) -> str:
