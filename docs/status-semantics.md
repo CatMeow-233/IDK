@@ -87,6 +87,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   `INCONCLUSIVE`，摘要與 `details.evaluation_order` 指出檔案與行號，反例仍是反例；clang 印不出完整的語法樹時，原本會通過的關卡為 `TOOL_ERROR`（逾時則為 `TIMEOUT`）。
   CBMC 不知道某個指標指向哪個物件（值為任意，只由假設或條件決定）時，經由它的寫入會消失，所以 `cbmc` 與 `inductive` 關卡為 `INCONCLUSIVE`，
   摘要與 `details.unknown_pointers` 指出該指標，反例仍是反例。`inductive` 關卡拒絕每個由整數做出的指標，以及經由可能是任意位址的指標（迴圈移動的、某條路徑上未指定值的）的寫入和重複讀取。
+  只因另一個指標可能為 `NULL` 而不知道物件時（`p->q->r` 之前有空指標檢查），關卡會在每次存取前加上檢查並再驗證一次；檢查都成立時由該次執行給出判定，否則拒絕不變並指出行號。
   快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
   規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。
   vacuity 文字中的每個探針位置都要在同一檔案、行與標籤上被 CBMC 回報，否則為 vacuous（`UNKNOWN`）；
