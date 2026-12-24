@@ -44,10 +44,12 @@ def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit 
     return of_the_tool(tree) if isinstance(tree, ToolProblem) else tree
 
 
-def converted_harness(steps: ToolSteps, root: Path, harness: str, with_probes: str) -> ConvertedHarness | BuildProblem:
+def converted_harness(
+    steps: ToolSteps, root: Path, harness: str, with_probes: str, *, pointer_checks: bool
+) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_member_arrays(steps.ctx)
-    text = read.text_beside(elsewhere | read.member_arrays)
+    text = (read.with_pointer_checks if pointer_checks else read).text_beside(elsewhere | read.member_arrays)
     if isinstance(text, ToolProblem):
         return of_the_tool(text)
     unread = read.member_arrays - elsewhere

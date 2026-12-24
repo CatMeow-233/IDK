@@ -23,6 +23,7 @@ from leanc.backends.inductive.annotation import (
     match_contracts,
     vacuity_text,
     verify_text,
+    with_clause_pointers_checked,
 )
 from leanc.backends.inductive.cbmc_only_words import (
     WORD_RULE,
@@ -102,6 +103,7 @@ from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import cprover_pin
 
 BUILD_DIR_NAME = "inductive"
+WITH_POINTER_CHECKS_DIR_NAME = "inductive_pointers"
 SHARED_UNITS_DIR = "units"
 INSTRUMENTED_PROGRAM = "dfcc.goto"
 
@@ -191,6 +193,7 @@ class _Builder:
     steps: ToolSteps
     result: InductiveBuild
     root: Path
+    pointer_checks: bool = False
     contracts: LoopContracts = field(default_factory=LoopContracts)
     editable: list[EditableUnit] = field(default_factory=list)
     harness: dict[BuildMode, PreprocessedUnit] = field(default_factory=dict)
@@ -317,7 +320,7 @@ class _Builder:
 
     def convert_operands(self) -> BuildProblem | None:
         for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel)
+            text = converted_text(self.ctx, unit.rel, pointer_checks=self.pointer_checks)
             if isinstance(text, BuildProblem):
                 return text
             tree = editable_tree(self.steps, self.root, unit.rel, unit.pp)
@@ -325,7 +328,8 @@ class _Builder:
                 return tree
             self.result.trees += (tree,)
             self.editable[position] = replace(unit, pp=text)
-        harness = converted_harness(self.steps, self.root, self.inductive.harness, self.harness[BuildMode.VACUITY].text)
+        with_probes = self.harness[BuildMode.VACUITY].text
+        harness = converted_harness(self.steps, self.root, self.inductive.harness, with_probes, pointer_checks=self.pointer_checks)
         if isinstance(harness, BuildProblem):
             return harness
         self.result.trees += (harness.tree,)
@@ -341,6 +345,9 @@ class _Builder:
 
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
+        if self.pointer_checks and not match.problems:
+            self.editable = [with_clause_pointers_checked(unit, match.matched) for unit in self.editable]
+            match = match_contracts(self.editable, self.contracts.loops)
         if match.problems:
             return contract_rejected("a loop contract does not match exactly one loop", match.problems)
         entries = claimed_entries(self.editable, self.claimed)
@@ -526,7 +533,7 @@ def _residual_problem(residual: list[GotoLoop]) -> BuildProblem:
     )
 
 
-def build_inductive(ctx: BackendContext) -> InductiveBuild:
+def build_inductive(ctx: BackendContext, *, pointer_checks: bool = False) -> InductiveBuild:
     result = InductiveBuild()
     problem = _spec_problem(ctx)
     if problem is not None:
@@ -544,7 +551,8 @@ def build_inductive(ctx: BackendContext) -> InductiveBuild:
         return result
     steps = ToolSteps.start(ctx)
     result.limits = steps.limits
-    builder = _Builder(ctx, inductive, steps, result, Path(os.path.abspath(ctx.build_dir)) / BUILD_DIR_NAME)
+    root = Path(os.path.abspath(ctx.build_dir)) / (WITH_POINTER_CHECKS_DIR_NAME if pointer_checks else BUILD_DIR_NAME)
+    builder = _Builder(ctx, inductive, steps, result, root, pointer_checks)
     result.problem = builder.build()
     result.invocations = steps.invocations
     result.argv = steps.argv

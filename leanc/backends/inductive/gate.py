@@ -248,8 +248,16 @@ class _Gate:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
-        lost = lost_access_problem(steps, self.build.verify.instrumented, self.runs.unwind, self.build.trees)
+        lost = self.lost_access(steps, self.build)
+        if lost is not None and lost.outcome is Outcome.INCONCLUSIVE and not self.findings:
+            with_checks = build_inductive(self.ctx, pointer_checks=True)
+            if with_checks.built and self.lost_access(steps, with_checks) is None:
+                self.absorb_build(with_checks)
+                lost = None
         return lost or self.verify(steps) or self.vacuity(steps)
+
+    def lost_access(self, steps: ToolSteps, build: InductiveBuild) -> BuildProblem | None:
+        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees)
 
     def replay_natively(self) -> None:
         harness = CheckedHarness(

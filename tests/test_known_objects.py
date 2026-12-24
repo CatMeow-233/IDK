@@ -16,9 +16,12 @@ from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.program_inputs import KNOWN_OBJECT_FILE
 from leanc.backends.cbmc.unknown_pointers import unknown_pointers
+from leanc.backends.inductive.annotation import EditableUnit, match_contracts, with_clause_pointers_checked
 from leanc.foundation.status import Outcome
+from leanc.lang.c_expr import ClauseKind, parse_clause, used_pointers
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
-from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
+from leanc.rules.loop_contracts import LoopContract
+from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK, not_null
 from leanc.toolchain.context import leanc_runtime_dir
 
 DECLARATIONS = f"""# 1 "{SOURCE}"
@@ -104,6 +107,21 @@ PLACES = """static int places(struct node *n, struct node nodes[], int i, int ta
     return "text"[i] + __extension__ ({ struct node *inner = n; inner; })->key;
 }
 """
+USED_POINTERS = {
+    "a->b->c[i] == *p": ["a", "a->b", "a->b->c", "p"],
+    "s.b[i] < n && !q[*r]": ["s.b", "r", "q"],
+    "(*pp)->size - i": ["pp", "(*pp)"],
+    "i <= n": [],
+}
+TWO_LOOPS = """void fill(struct box *b, int n)
+{
+    if (n > 0)
+        while (b->left > 0) { b->left--; }
+    for (int i = 0; i < n; i++) { b->cells[i] = 0; }
+    for (n = 0; n < 4; n++) { b[n].left = 0; }
+}
+"""
+CHECKED_BEFORE = {"while (b->left": ["b"], "for (int i": ["b", "rows"], "for (n = 0": ["b", "row"]}
 BOX = """#include "w.h"
 struct box { const unsigned char *cells; size_t count; };
 static unsigned last_of(const struct box *b, const size_t *n)
@@ -196,6 +214,32 @@ def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
 @pytest.mark.parametrize("declarations", [HIDDEN_ACCESS, "static int lean_c_pointer_used;", f"_Bool {KNOWN_OBJECT_CHECK}(const void *);"])
 def test_a_unit_that_cannot_take_the_checks_keeps_its_refusal(tmp_path, declarations):
     assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).inserted.pointers is None
+
+
+@pytest.mark.parametrize("clause", USED_POINTERS)
+def test_the_pointers_that_a_clause_reads_through_are_found(clause):
+    kind = ClauseKind.DECREASES if "-" in clause.replace("->", "") else ClauseKind.INVARIANT
+    assert [pointer.render() for pointer in used_pointers(parse_clause(clause, kind))] == USED_POINTERS[clause]
+
+
+def contract(line: int, invariant: str, assigns: str, decreases: str) -> LoopContract:
+    invariants, targets = (parse_clause(invariant, ClauseKind.INVARIANT),), (parse_clause(assigns, ClauseKind.ASSIGNS),)
+    return LoopContract("src/box.c", line, invariants, targets, parse_clause(decreases, ClauseKind.DECREASES))
+
+
+def test_a_loop_starts_behind_a_check_of_the_pointers_in_its_contract():
+    marked = f'# 1 "src/box.c"\n{TWO_LOOPS}'
+    contracts = [
+        contract(4, "0 <= b->left", "b->left", "b->left"),
+        contract(5, "rows[i][0] == 0", "__CPROVER_object_whole(b->cells)", "n - i"),
+        contract(6, "row[n][0] == 0", "b->left", "4 - n"),
+    ]
+    unit = EditableUnit(0, "src/box.c", marked, TWO_LOOPS)
+    match = match_contracts([unit], contracts)
+    expected = marked.replace("}\n    ", "} }\n    ").replace("= 0; }\n}", "= 0; } }\n}")
+    for start, pointers in CHECKED_BEFORE.items():
+        expected = expected.replace(start, "{ " + "".join(map(not_null, pointers)) + start)
+    assert match.problems == () and with_clause_pointers_checked(unit, match.matched).pp == expected
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

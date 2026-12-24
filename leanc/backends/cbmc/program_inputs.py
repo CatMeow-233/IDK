@@ -58,6 +58,7 @@ VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
 POINTERS_SUFFIX = "_pointers"
 MANDATORY_CHECKS_DIR = "mandatory_checks"
+POINTER_CHECKS_DIR = f"{MANDATORY_CHECKS_DIR}{POINTERS_SUFFIX}"
 OPERANDS_DIR = "operands"
 MEMBER_ARRAYS_FILE = "member_arrays.txt"
 VACUITY_MODE: Mode = "vacuity"
@@ -238,9 +239,9 @@ def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
     return None if target is None else _build_root(ctx) / VERIFY_DIR / target
 
 
-def converted_unit_path(ctx: BackendContext, source: str) -> Path | None:
+def converted_unit_path(ctx: BackendContext, source: str, *, pointer_checks: bool = False) -> Path | None:
     target = _target(source)
-    return None if target is None else _build_root(ctx) / MANDATORY_CHECKS_DIR / target
+    return None if target is None else _build_root(ctx) / (POINTER_CHECKS_DIR if pointer_checks else MANDATORY_CHECKS_DIR) / target
 
 
 def checked_member_arrays(ctx: BackendContext) -> frozenset[str]:
@@ -312,6 +313,11 @@ def _with_text(unit: _Unit, text: str) -> _Unit:
     return replace(unit, verify=normalised_vacuity_text(text), vacuity=text)
 
 
+def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[str, ReadUnit]:
+    with_checks = {POINTER_CHECKS_DIR: unit.with_pointer_checks} if ctx.spec.inductive else {}
+    return {MANDATORY_CHECKS_DIR: unit, **with_checks}
+
+
 def _trees(converted: Iterable[ReadUnit]) -> tuple[SyntaxTree, ...] | None:
     trees = tuple(unit.tree for unit in converted)
     return None if None in trees else trees
@@ -349,8 +355,9 @@ def prepare_inputs(
             read = unit
         else:
             read = _with_text(unit, text)
-            mandatory = with_operands.mandatory_checks_beside(member_arrays)
-            _write(root / MANDATORY_CHECKS_DIR, unit.target, normalised_vacuity_text(mandatory))
+            for directory, checked in _inductive_texts(ctx, with_operands).items():
+                mandatory = checked.mandatory_checks_beside(member_arrays)
+                _write(root / directory, unit.target, normalised_vacuity_text(mandatory))
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:

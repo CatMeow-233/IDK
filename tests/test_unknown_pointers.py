@@ -21,6 +21,7 @@ from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
+from leanc.rules.inserted_checks import NOT_NULL
 
 HEAD = f'# 1 "{SOURCE}"\n'
 DECLARATIONS = """void *malloc(unsigned long); void *memcpy(void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
@@ -147,15 +148,42 @@ int tally_below(const int *a, int n, int x)
     return a && x == 7 ? *at : 0;
 }
 """
+NULLABLE = """#include "tally.h"
+static int marks[4];
+struct cursor { int *at; int used; };
+static int marked(struct cursor *to, int n)
+{
+    if (!to || (n < 0 || !to->at)) return -1;
+    for (int i = 0; i < n; i++) {
+        to->at[to->used] = 1;
+        to->used = (to->used + 1) & 3;
+    }
+    return 0;
+}
+int tally_below(const int *a, int n, int x)
+{
+    struct cursor own = {marks, 0};
+    return marked(a && x == 7 ? &own : 0, n) < 0 ? 0 : n;
+}
+"""
+NULLABLE_CONTRACT = {
+    "file": "src/tally.c", "line": 7, "invariant": ["0 <= i", "i <= n", "0 <= to->used", "to->used < 4"],
+    "assigns": ["i", "to->used", "__CPROVER_object_whole(to->at)"], "decreases": "n - i",
+}
+OPEN_NULLABLE = NULLABLE.replace("struct cursor own = {marks, 0};", "struct cursor own; own.used = 0; if (n < 9) own.at = marks; else own.at = other(n);").replace(
+    "int tally_below(", "static int *other(int n) { int *open; if (n < 99) open = marks; return open; }\nint tally_below("
+)
 NO_KNOWN_OBJECT = {
     "whole struct": (WHOLE_STRUCT, WHOLE_STRUCT_CONTRACT),
     "null with an offset": (NULL_WITH_AN_OFFSET, WHOLE_STRUCT_CONTRACT),
     "from a later turn": (FROM_A_LATER_TURN, FROM_A_LATER_TURN_CONTRACT),
     "out parameter": (OUT_PARAMETER, COUNTDOWN_CONTRACT),
+    "open pointer in a struct that may be missing": (OPEN_NULLABLE, NULLABLE_CONTRACT),
 }
 PROVED = {
     **{loop: (WALK.replace("LOOP", loop), WALK_CONTRACT) for loop in (*LOOPS, MOVING_POINTER)},
     "out parameter with a value": (OUT_PARAMETER.replace("*at;", "*at = 0;"), COUNTDOWN_CONTRACT),
+    "struct that may be missing": (NULLABLE, NULLABLE_CONTRACT),
 }
 
 
@@ -269,3 +297,9 @@ def test_the_inductive_gate_refuses_a_pointer_made_from_an_integer(tmp_path):
     source = WALK.replace("LOOP", LOOPS[0]).replace("int i = 0;", "const char *made = (const char *)(unsigned long)x; (void)made; int i = 0;")
     result = inductive_outcome(tmp_path, source, WALK_CONTRACT)
     assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"] == ["a pointer made from an integer in tally_below()"], result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+def test_the_inductive_gate_reports_a_missing_struct_that_the_code_uses(tmp_path):
+    result = inductive_outcome(tmp_path, NULLABLE.replace("!to || (n < 0 || !to->at)", "n < 0"), NULLABLE_CONTRACT)
+    assert result.outcome is Outcome.INCONCLUSIVE and f"{NOT_NULL} at src/tally.c:7" in result.summary, result.summary

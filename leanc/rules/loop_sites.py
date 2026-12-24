@@ -91,6 +91,7 @@ class LoopSite:
     header_end_line: int
     header_close: int
     body_open: int
+    start: int = 0
 
     @property
     def clause_offset(self) -> int:
@@ -214,7 +215,7 @@ def _site_after_header(view: _Preprocessed, keyword: _Keyword, contract: LoopCon
     if view.text[body] != BODY_OPEN:
         message = f"the body of this {keyword.word} loop opens with the digraph <%; write {{"
         return _problem(SiteProblemKind.DIGRAPH_BRACE, contract, message)
-    return LoopSite(view.rel, contract.line, keyword.word, header_end.line, close, body)
+    return LoopSite(view.rel, contract.line, keyword.word, header_end.line, close, body, keyword.offset)
 
 
 def _site(
