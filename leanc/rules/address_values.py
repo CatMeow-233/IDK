@@ -4,7 +4,7 @@ from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, LOAD, STEPS, call
 from leanc.rules.clang_tree import CASTS, MEMBER, PARENTHESES, RefusedCode, children, nodes, shown_code, source_offset
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 
-__all__ = ["ADDRESS_VALUE", "refuse_address_values"]
+__all__ = ["ADDRESS_VALUE", "POINTER_TO_INTEGER", "refuse_address_values"]
 
 PARTS_OF_A_MEMBER_OFFSET = CASTS | {
     "IntegerLiteral", "ConstantExpr", "UnaryExprOrTypeTraitExpr", "UnaryOperator", "BinaryOperator", "ArraySubscriptExpr", MEMBER, PARENTHESES,
