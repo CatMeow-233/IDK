@@ -17,6 +17,7 @@ __all__ = [
     "OUT_OF_RANGE",
     "PROPERTY_CLASS_OF_INSERTED_CHECKS",
     "RIGHT_VALUE",
+    "WRITES_TO_A_LITERAL",
     "ZERO_DIVISOR",
     "checked_place",
     "checked_value",
@@ -32,6 +33,7 @@ BEYOND_THE_FLOAT = "arithmetic overflow on floating-point narrowing"
 BEYOND_THE_BIT_FIELD = "arithmetic overflow on integer to bit-field type conversion"
 BEYOND_THE_NARROW_TYPE = "arithmetic overflow on type conversion of the result of ++ or --"
 NO_TRUTH_VALUE = "a _Bool whose byte is neither 0 nor 1"
+WRITES_TO_A_LITERAL = "write to a string literal, which stops the compiled program"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
@@ -41,6 +43,7 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     BEYOND_THE_BIT_FIELD: "overflow",
     BEYOND_THE_NARROW_TYPE: "overflow",
     NO_TRUTH_VALUE: "truth-value",
+    WRITES_TO_A_LITERAL: "string-literal",
 }
 
 

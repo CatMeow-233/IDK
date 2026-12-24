@@ -30,6 +30,8 @@ from leanc.backends.counterexample.reports import (
 )
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult
 from leanc.foundation.status import Outcome
+from leanc.rules.float_quotients import UNSURE_QUOTIENT
+from leanc.rules.writable_literals import MAY_WRITE_TO_A_LITERAL
 
 MAX_SUMMARY_INPUTS = 6
 PARAMETER_PREFIX = "param "
@@ -39,10 +41,11 @@ STALLED_LOOP_TEXT = (
     "progress"
 )
 OPERAND_AGREEMENT = HeldProblemKind(detail_key="operand_problem", consequence=NO_OPERAND_AGREEMENT)
-HOW_TO_STAY_WITHIN_THE_LIMIT = (
-    "let the harness assume `x == 0 || fabs(x) >= FLT_MIN` (DBL_MIN for a double), or divide float values as "
-    "`(float)((double)x / (double)y)`, which gives the same result"
-)
+HOW_TO_STAY_WITHIN_THE_LIMIT = {
+    UNSURE_QUOTIENT: "let the harness assume `x == 0 || fabs(x) >= FLT_MIN` (DBL_MIN for a double), or divide float values as "
+    "`(float)((double)x / (double)y)`, which gives the same result",
+    MAY_WRITE_TO_A_LITERAL: "call the library function by its name, or make the parameter a pointer to const",
+}
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
 UNAPPLIED_FLAGS = HeldProblemKind(
     detail_key="unapplied_flags_problem",
@@ -86,7 +89,7 @@ def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
             continue
         location = location_from_cbmc(result.get("sourceLocation"))
         place = f"{location.short()}: " if location else ""
-        reason = f"{place}{result['description']}; {HOW_TO_STAY_WITHIN_THE_LIMIT}"
+        reason = f"{place}{result['description']}; {HOW_TO_STAY_WITHIN_THE_LIMIT[result['description']]}"
         gate.gap_reasons.append(reason)
         gate.details["cbmc_limits"].append(reason)
         gate.record_unit_problem(location.file if location else None, reason)

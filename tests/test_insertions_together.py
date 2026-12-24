@@ -16,6 +16,7 @@ extern int printf(const char *, ...);
 enum e {{ A, B, C }};
 union u {{ unsigned char byte; _Bool on; }};
 struct s {{ float row[2][3]; int cell[2][2]; enum e of; unsigned k : 3; union u u; }};
+static const char *const names[] = {{"scaled"}};
 static int scaled(struct s *p, int i, enum e at, float y, double z)
 {{
     float *v = &p->row[0][0];
@@ -28,7 +29,10 @@ again:;
     *(v + step) = (float)(v[step] * z / y);
     if (kept < 0) {{ kept = (int)(p->row[at][i] / (float)z); goto again; }}
     cells[step + p->of] = (int)(v[at + i] / y) + (p->u.on ? p->k + 8 : 0);
-    return cells[step + p->of] + kept + step;
+    int *walk = cells;
+    *walk++ += step;
+    ++*walk++;
+    return cells[step + p->of] + kept + step + cells[0] * cells[1] + (int)(walk - cells) + names[0][0];
 }}
 int main(void)
 {{

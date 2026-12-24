@@ -1,29 +1,54 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
+from dataclasses import dataclass
 
+from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules import clang_tree
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, SUBSCRIPT, called_function, nodes, type_text,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, called_function, inner,
+    nodes, type_text,
 )
-from leanc.rules.clang_tree import CASTS, MEMBER, PARENTHESES, RefusedCode, children, shown_code, source_offset
-from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT
+from leanc.rules.clang_tree import (
+    CASTS, COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, Wrap, children, end_offset, source_offset,
+)
+from leanc.rules.constant_values import EvaluatedCode
+from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value
+from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
-__all__ = ["WRITABLE_LITERAL", "refuse_writable_literals"]
+__all__ = [
+    "MAY_WRITE_TO_A_LITERAL", "READERS", "WRITERS", "LiteralWrite", "literal_writes", "literals_behind_pointers", "writers_used_as_values",
+]
 
-STRING_LITERAL = "StringLiteral"
+STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
+LITERALS = frozenset({STRING_LITERAL, NAME_OF_THE_FUNCTION})
+ATOMIC_ACCESS = "AtomicExpr"
 CONDITIONAL = "ConditionalOperator"
-OTHER_ARRAYS = frozenset({MEMBER, SUBSCRIPT, COMPOUND_LITERAL, "PredefinedExpr"})
+READ_WITHOUT_ITS_PARTS = frozenset({MEMBER, SUBSCRIPT, COMPOUND_LITERAL, NAME_OF_THE_FUNCTION})
 ONLY_THE_LAST, OFFSETS = ",", frozenset({"+", "-"})
 READS_NO_MORE_THAN_THE_ADDRESS = frozenset({"==", "!=", "<", ">", "<=", ">=", "&&", "||", "!"})
-CASTS_THAT_WRITE_NOTHING = frozenset({LOAD, "PointerToBoolean", "PointerToIntegral", "ToVoid"})
-WRITABLE_LITERAL = (
-    "the string literal `{code}` is used through a pointer without const: writing to it is undefined and stops the compiled program, but CBMC "
-    "drops the write and reports nothing; declare the pointer, parameter or member `const char *`, or initialise an array with the string"
+CASTS_THAT_KEEP_NO_POINTER = frozenset({LOAD, "PointerToBoolean", "PointerToIntegral", "ToVoid"})
+AROUND_A_PLACE = frozenset({PARENTHESES, MEMBER, SUBSCRIPT, *CASTS, *SELECTIONS})
+PART_OF_A_NUMBER = frozenset({"__real", "__imag", EXTENSION})
+ASSIGNMENTS = STEPS | {"="}
+SIZE_TYPE = "unsigned long"
+POSITION_OF_THE_SIZE = {
+    "memcpy": 2, "memmove": 2, "memset": 2, "__builtin_memset": 2, "strncpy": 2, "bzero": 1, "__CPROVER_havoc_slice": 1,
+}
+WRITERS: frozenset[str] = frozenset(
+    {"strcpy", "strcat", "strncat", "time", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object", *POSITION_OF_THE_SIZE}
 )
-_CONSTANT_TARGET_RE = re.compile(r"\bconst\b[^*]*\*[^*]*$")
+READERS: frozenset[str] = (OWN_MODELS | MEASURED_MODELS | {"__assert_fail"}) - {"strchr", "strrchr"}
+MAY_WRITE_TO_A_LITERAL = (
+    "a string literal goes through a function pointer to a parameter that is no pointer to const, and the program uses a library function that "
+    "writes, such as strcpy, as a value: the call may write to the literal"
+)
+_WRITING_BUILT_IN_RE = re.compile(r"__(?:atomic|sync)_\w+|__builtin_\w+_overflow")
+_POINTER_TO_CONST_RE = re.compile(r"\bconst\b[^*]*\*[^*]*$")
+_NO_POINTER_TO_DATA_RE = re.compile(r"\)\(|__va_list_tag|^[^*]*$")
+_FUNCTION_RE = re.compile(r'\w+(?=\(|"$)')
 
 
 def _flows_on(node: dict) -> list[dict]:
@@ -36,38 +61,127 @@ def _flows_on(node: dict) -> list[dict]:
 
 
 def _with_what_flows_into(node: dict) -> Iterator[dict]:
-    pending = [node]
-    while pending:
-        node = pending.pop()
-        yield node
-        pending.extend(_flows_on(node))
+    return clang_tree.nodes(node, _flows_on)
 
 
-def _uses_without_a_write(node: dict) -> list[dict]:
+def _may_be_written_through(pointer: dict) -> bool:
+    spelled = type_text(pointer)
+    return _POINTER_TO_CONST_RE.search(spelled) is None and _NO_POINTER_TO_DATA_RE.search(spelled) is None
+
+
+def _uses_that_keep_no_pointer(node: dict) -> list[dict]:
     parts = children(node)
     if node["kind"] in CASTS:
-        is_constant = _CONSTANT_TARGET_RE.search(type_text(node)) is not None
-        return parts if is_constant or node.get("castKind") in CASTS_THAT_WRITE_NOTHING else []
+        return parts if node.get("castKind") in CASTS_THAT_KEEP_NO_POINTER else []
     if node["kind"] in STATEMENTS_THAT_ARE_BLOCKS or node.get("opcode") in READS_NO_MORE_THAN_THE_ADDRESS:
         return parts
     if node["kind"] == CONDITIONAL or node.get("opcode") == ONLY_THE_LAST:
         return parts[:1]
-    if node["kind"] != CALL:
-        return []
-    called = called_function(node) or ""
-    if called in FORMAT_ARGUMENT:
-        return parts[2 + FORMAT_ARGUMENT[called] :]
-    return parts[1:] if called.startswith(CPROVER_NAME_PREFIX) else []
+    called = called_function(node) if node["kind"] == CALL else None
+    if called in FORMAT_ARGUMENT or (called or "").startswith(CPROVER_NAME_PREFIX) and called not in WRITERS:
+        return parts[1:]
+    return [part for part in parts[1:] if not _may_be_written_through(part)] if called in READERS else []
+
+
+def _takes_an_address(node: dict) -> bool:
+    return node.get("castKind") == ARRAY_DECAY or (node["kind"] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF)
 
 
 def _inside_the_array(node: dict) -> list[dict]:
-    return [] if node["kind"] in OTHER_ARRAYS or node.get("opcode") == DEREFERENCE else children(node)
+    return [] if node["kind"] in READ_WITHOUT_ITS_PARTS or node.get("opcode") == DEREFERENCE else children(node)
 
 
-def refuse_writable_literals(root: dict, text: str) -> None:
-    not_written = {id(part) for node in nodes(root) for use in _uses_without_a_write(node) for part in _with_what_flows_into(use)}
-    for node in nodes(root):
-        if (node.get("castKind") == ARRAY_DECAY or node.get("opcode") == ADDRESS_OF) and id(node) not in not_written:
-            for part in clang_tree.nodes(children(node)[0], _inside_the_array):
-                if part["kind"] == STRING_LITERAL:
-                    raise RefusedCode(WRITABLE_LITERAL.format(code=shown_code(text, part)), source_offset(part))
+def _written(text: str, node: dict) -> str:
+    return text.encode("utf-8")[source_offset(node) : end_offset(node)].decode("utf-8").replace("\n", " ")
+
+
+def _object_in_cbmc(text: str, literal: dict) -> str:
+    if literal["kind"] == STRING_LITERAL:
+        return _written(text, literal)
+    [spelled] = children(literal)
+    function = _FUNCTION_RE.search(spelled["value"])
+    return spelled["value"] if function is None else f'"{function[0]}"'
+
+
+def literals_behind_pointers(root: dict, text: str) -> frozenset[str]:
+    dropped = {id(part) for node in nodes(root) for use in _uses_that_keep_no_pointer(node) for part in _with_what_flows_into(use)}
+    kept = (node for node in nodes(root) if _takes_an_address(node) and id(node) not in dropped)
+    arrays = (part for node in kept for part in clang_tree.nodes(children(node)[0], _inside_the_array))
+    return frozenset(_object_in_cbmc(text, part) for part in arrays if part["kind"] in LITERALS)
+
+
+def writers_used_as_values(root: dict) -> frozenset[str]:
+    calls = [node for node in nodes(root) if node["kind"] == CALL and called_function(node) in WRITERS]
+    called = {id(part) for call in calls for part in nodes(inner(call)[0])}
+    functions = (
+        node["referencedDecl"].get("name")
+        for node in nodes(root)
+        if node["kind"] == REFERENCE and node["referencedDecl"]["kind"] == FUNCTION_DECL and id(node) not in called
+    )
+    return WRITERS.intersection(functions)
+
+
+def _pointers_to(place: dict) -> list[dict]:
+    parts = children(place)
+    if place["kind"] in LITERALS:
+        return [place]
+    if place.get("isArrow") or place.get("opcode") == DEREFERENCE:
+        return parts
+    if place["kind"] == SUBSCRIPT:
+        parts = [part for part in parts if "*" in type_text(part)] or parts[:1]
+        if parts[0].get("castKind") != ARRAY_DECAY and "*" in type_text(parts[0]):
+            return parts
+    is_around = place["kind"] in AROUND_A_PLACE or place.get("opcode") in PART_OF_A_NUMBER
+    return [pointer for part in parts for pointer in _pointers_to(part)] if is_around else []
+
+
+def _names_an_object(pointer: dict) -> bool:
+    parts = children(pointer)
+    if _takes_an_address(pointer):
+        return not _pointers_to(parts[0])
+    if pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in OFFSETS:
+        return any(_names_an_object(part) for part in parts if "*" in type_text(part))
+    return pointer["kind"] in (PARENTHESES, *CASTS) and _names_an_object(parts[0])
+
+
+@dataclass(frozen=True)
+class LiteralWrite:
+    pointer: dict
+    type_name: str
+    is_certain: bool = True
+    call: dict | None = None
+    size: dict | None = None
+
+    def checks(self, literals: Collection[str]) -> tuple[Wrap, ...]:
+        held = CHECKED_VALUE if self.size is None else LEFT_VALUE
+        other_object = " && ".join(f"!__CPROVER_same_object({held}, {literal})" for literal in sorted(literals))
+        if self.size is None:
+            failure = WRITES_TO_A_LITERAL if self.is_certain else MAY_WRITE_TO_A_LITERAL
+            return (checked_value(self.pointer, f"__typeof__({self.type_name})", other_object, failure),)
+        return (
+            _around(self.call, f"({{ void *{LEFT_VALUE} = 0; ", "; })"),
+            _around(self.pointer, f"({LEFT_VALUE} = (", "))"),
+            checked_value(self.size, SIZE_TYPE, f"{CHECKED_VALUE} == 0 || ({other_object})", WRITES_TO_A_LITERAL),
+        )
+
+
+def _around(node: dict, opening: str, closing: str) -> Wrap:
+    return Wrap(source_offset(node), end_offset(node), opening, closing)
+
+
+def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
+    parts = children(node)
+    if node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in ASSIGNMENTS:
+        for pointer in _pointers_to(parts[0]):
+            yield LiteralWrite(pointer, f"&*({_written(text, pointer)})")
+    elif node["kind"] in (CALL, ATOMIC_ACCESS):
+        called = called_function(node) if node["kind"] == CALL else node.get("name")
+        arguments = parts[node["kind"] == CALL :]
+        if called in POSITION_OF_THE_SIZE:
+            yield LiteralWrite(arguments[0], "void *", call=node, size=arguments[POSITION_OF_THE_SIZE[called]])
+        elif called is None or called in WRITERS or _WRITING_BUILT_IN_RE.fullmatch(called):
+            yield from (LiteralWrite(part, type_text(part), called is not None) for part in arguments if _may_be_written_through(part))
+
+
+def literal_writes(code: EvaluatedCode) -> tuple[LiteralWrite, ...]:
+    return tuple(write for node in code.executed for write in _writes(node, code.text) if not _names_an_object(write.pointer))

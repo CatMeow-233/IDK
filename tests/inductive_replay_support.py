@@ -10,7 +10,7 @@ from typing import Any
 from leanc.backends.cbmc.execution import cbmc_limits, snapshot_cwd
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.preprocess import pinned_build_time, preprocess_argv, without_banner
-from leanc.backends.cbmc.program_inputs import MEMBER_ARRAYS_FILE, checked_unit_path, converted_unit_path
+from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path, record_program
 from leanc.backends.inductive import InductiveBuild, build_inductive
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.specs.model import MANDATORY_CHECKS
@@ -137,10 +137,9 @@ def _read_unit(ctx: BackendContext, rel: str, text: str) -> ReadUnit:
 
 
 def _write_converted(ctx: BackendContext, units: dict[str, ReadUnit]) -> None:
-    member_arrays = frozenset().union(*(unit.member_arrays for unit in units.values()))
     for rel, unit in units.items():
-        converted, path = unit.text_beside(member_arrays), converted_unit_path(ctx, rel)
-        _write(path.parents[len(Path(rel).parents)] / MEMBER_ARRAYS_FILE, "\n".join(member_arrays))
+        path = converted_unit_path(ctx, rel)
+        converted = unit.text_beside(record_program(path.parents[len(Path(rel).parents)], units.values()))
         if isinstance(converted, str):
             _write(path, converted)
 

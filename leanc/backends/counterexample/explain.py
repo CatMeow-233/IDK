@@ -31,6 +31,8 @@ _CLASS_HINTS = {
     "enum-range-check": "An enum-typed expression holds a value outside the enumeration.",
     "truth-value": "The byte of a _Bool object was written through another type (a union, a pointer, memcpy) and is neither 0 nor 1; reading "
     "such an object as a _Bool is undefined. Write it as a _Bool; in a harness, give it a value with nondet_bool().",
+    "string-literal": "A string literal is written, which is undefined in C and stops the compiled program. Copy it into an array first "
+    '(char text[] = "...";).',
 }
 
 _SIGNED_OVERFLOW_HINT = "A signed integer operation overflows, which is undefined behaviour in C."

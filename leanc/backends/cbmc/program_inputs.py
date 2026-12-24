@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from functools import reduce
+from operator import or_
 from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import Mode
-from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
+from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.preprocess import (
@@ -40,12 +43,13 @@ __all__ = [
     "VERIFY_DIR",
     "ProgramInputs",
     "approved_harness_problem",
-    "checked_member_arrays",
+    "checked_program",
     "checked_unit_path",
     "converted_unit_path",
     "cprover_declaration_problem",
     "prepare_inputs",
     "preprocessed_harness",
+    "record_program",
     "with_library_models",
 ]
 
@@ -57,7 +61,7 @@ VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
 MANDATORY_CHECKS_DIR = "mandatory_checks"
 OPERANDS_DIR = "operands"
-MEMBER_ARRAYS_FILE = "member_arrays.txt"
+WHOLE_PROGRAM_FILE = "whole_program.json"
 VACUITY_MODE: Mode = "vacuity"
 PARENT_DIR = ".."
 EDITABLE_ROLE = "editable source"
@@ -238,9 +242,16 @@ def converted_unit_path(ctx: BackendContext, source: str) -> Path | None:
     return None if target is None else _build_root(ctx) / MANDATORY_CHECKS_DIR / target
 
 
-def checked_member_arrays(ctx: BackendContext) -> frozenset[str]:
-    listed = _build_root(ctx) / MEMBER_ARRAYS_FILE
-    return frozenset(listed.read_text(encoding="utf-8").splitlines()) if listed.is_file() else frozenset()
+def record_program(root: Path, units: Iterable[ReadUnit]) -> WholeProgram:
+    program = reduce(or_, (unit.tells for unit in units))
+    _write(root, WHOLE_PROGRAM_FILE, json.dumps({part: sorted(values) for part, values in vars(program).items()}))
+    return program
+
+
+def checked_program(ctx: BackendContext) -> WholeProgram:
+    listed = _build_root(ctx) / WHOLE_PROGRAM_FILE
+    told = json.loads(listed.read_text(encoding="utf-8")) if listed.is_file() else {}
+    return WholeProgram(**{part: frozenset(values) for part, values in told.items()})
 
 
 def _unit(
@@ -334,17 +345,16 @@ def prepare_inputs(
     views = tuple(_clang_view(ctx, limits, unit, run) for unit in units)
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
     converted = [_operands_converted(ctx, limits, unit, invocations) for unit in units]
-    member_arrays = frozenset().union(*(unit.member_arrays for unit in converted))
-    _write(root, MEMBER_ARRAYS_FILE, "\n".join(sorted(member_arrays)))
+    program = record_program(root, converted)
     verify, vacuity, problems = [], [], []
     for unit, with_operands in zip(units, converted):
-        text = with_operands.text_beside(member_arrays)
+        text = with_operands.text_beside(program)
         if isinstance(text, ToolProblem):
             problems.append(text)
             read = unit
         else:
             read = _with_text(unit, text)
-            mandatory = with_operands.mandatory_checks_beside(member_arrays)
+            mandatory = with_operands.mandatory_checks_beside(program)
             _write(root / MANDATORY_CHECKS_DIR, unit.target, normalised_vacuity_text(mandatory))
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
