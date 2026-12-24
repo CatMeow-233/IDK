@@ -41,6 +41,21 @@ UNCHECKED_BLOCK = (
     '#include "p.h"\n#include <errno.h>\n#include <stdlib.h>\nint twice(int value)\n{\n    errno = 0;\n    int *kept = malloc(sizeof *kept);\n'
     "    *kept = value;\n    value = *kept;\n    free(kept);\n    return value * 2;\n}\n"
 )
+KEEPS_WORDS = (
+    '#include "p.h"\n#include <string.h>\nint twice(int value)\n{\n    return value * 2;\n}\n'
+    "void keep(unsigned *copy, const unsigned *words, size_t count)\n{\n    memcpy(copy, words, count * sizeof copy[0]);\n}\n"
+)
+ARRAYS_OF_THE_HARNESS = """int main(void)
+{
+    unsigned words[4] = {nondet_uint(), nondet_uint(), nondet_uint(), nondet_uint()}, copy[4] = {0};
+    size_t count = nondet_size_t();
+    LEANC_ASSUME(count >= 1 && count <= 4);
+    keep(copy, words, count);
+    LEANC_REACH("kept");
+    assert(copy[count - 1] == 0 && twice(1) == 2);
+    return 0;
+}
+"""
 NO_LIBRARY_MODELS = {"own": [], "refused": []}
 
 
@@ -119,6 +134,12 @@ def test_a_static_function_of_the_harness_answers_no_call_of_the_editable_code(
     assert result.outcome is outcome, result.summary
     assert result.details["library_models"]["own"] == [function]
     assert {call["location"]["file"] for call in result.details["library_models"]["refused"]} <= {SOURCE_FILE}
+
+
+def test_a_copy_into_an_array_that_only_the_harness_has_reaches_its_last_word(tmp_path, needs_cbmc, needs_dwarfdump):
+    header = "#include <stddef.h>\nint twice(int value);\nvoid keep(unsigned *copy, const unsigned *words, size_t count);\n"
+    result = run_cbmc(replay_project(tmp_path, ARRAYS_OF_THE_HARNESS, KEEPS_WORDS, header, gates=("compile", "cbmc")))
+    assert result.outcome is Outcome.FAIL and result.details["library_models"]["own"] == ["memcpy"], result.summary
 
 
 @pytest.mark.parametrize(("may_fail", "outcome"), [(True, Outcome.FAIL), (False, Outcome.PASS)])

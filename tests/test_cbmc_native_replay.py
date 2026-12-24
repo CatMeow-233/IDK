@@ -251,6 +251,26 @@ def test_a_comparison_result_that_only_cbmc_chose_leaves_the_run_not_completed(t
     assert replayed(result)["not_completed"] == {NOT_TAKEN_OVER: replayed(result)["inputs"]}
 
 
+COPIED_BY_THE_LIBRARY = """int main(void)
+{
+    char from[2] = {nondet_char(), 1}, to[2] = {0, 0};
+    size_t n = nondet_size_t();
+    LEANC_ASSUME(n <= 2);
+    memcpy(to, from, n);
+    LEANC_REACH("called");
+    assert(to[1] == (n == 2) && twice(2) == 4);
+    return 0;
+}
+"""
+
+
+def test_a_copy_of_any_size_is_replayed_to_the_end(tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, "#include <string.h>\n" + COPIED_BY_THE_LIBRARY))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["library_models"]["own"] == ["memcpy"]
+    assert replayed(result)["inputs"] > 0 and replayed(result)["not_completed"] == {}
+
+
 def test_a_program_that_never_ends_natively_is_not_completed(tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(native_replay, "RUN_LIMIT_S", 1.0)
     source = '#include "p.h"\nint twice(int value)\n{\n    while (BIAS != 0) { }\n    return value * 2;\n}\n'

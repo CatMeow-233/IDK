@@ -75,7 +75,7 @@ def _with_own_models(directory: Path, source: Path, *, malloc_may_fail: bool = T
     called, defined = called_library_functions([table])
     assert refused_models(called) == frozenset()
     models = library_models(
-        called, defined, malloc_may_fail=malloc_may_fail, own_allocators=own_allocators, objects=object_sizes([table])
+        called, defined, malloc_may_fail=malloc_may_fail, own_allocators=own_allocators, objects=lambda: object_sizes([table])
     )
     if models is None:
         return []
@@ -133,7 +133,7 @@ def test_own_models_replace_undefined_called_functions_only():
 
 def test_the_helpers_of_the_own_models_follow_the_program():
     def text(called: set[str], malloc_may_fail: bool, own_allocators: bool = False) -> str:
-        models = library_models(called, set(), malloc_may_fail=malloc_may_fail, own_allocators=own_allocators, objects=NO_ARRAY)
+        models = library_models(called, set(), malloc_may_fail=malloc_may_fail, own_allocators=own_allocators, objects=lambda: NO_ARRAY)
         assert models is not None
         return models.text
 
@@ -144,7 +144,12 @@ def test_the_helpers_of_the_own_models_follow_the_program():
     assert sections["leanc_errno_changed"] + sections["leanc_allocation_never_fails"] in text({"malloc", ERRNO_FUNCTION}, False)
     assert sections["leanc_errno_unread"] + sections["leanc_allocation_may_fail"] in text({"malloc"}, True, own_allocators=True)
     assert sections["leanc_memory"] in text({"memset"}, True)
-    assert library_models({"malloc", "strlen"}, set(), malloc_may_fail=True, own_allocators=False, objects=NO_ARRAY) is None
+    assert library_models({"malloc", "strlen"}, set(), malloc_may_fail=True, own_allocators=False, objects=lambda: NO_ARRAY) is None
+
+
+def test_the_sizes_are_read_only_for_a_program_that_needs_them():
+    needed = library_models({"strcmp", "puts"}, set(), malloc_may_fail=True, own_allocators=True, objects=lambda: pytest.fail("not needed"))
+    assert needed is not None and needed.functions == ("puts", "strcmp")
 
 
 def test_models_without_a_measurement_are_refused_and_cbmc_built_ins_are_not():

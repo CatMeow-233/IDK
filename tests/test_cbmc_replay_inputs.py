@@ -170,6 +170,7 @@ NOTHING_KNOWN = record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
         ([assigned("return_value___VERIFIER_nondet_int", integer(1), 3, LIBRARY.format(name="getchar"))], b"", False),
         ([assigned("return_value___VERIFIER_nondet_int", integer(1), 3, LIBRARY.format(name="free"))], b"", True),
         ([own_model_input("strcmp")], b"", False),
+        ([own_model_input("leanc_memory")], b"", True),
         (
             allocation("malloc", requested(1), own_model_input("leanc_allocation_may_fail"), {**new_object(ONE_BYTE), "hidden": True}),
             record(ALLOCATION_ID, b"\x09", b"s"),
@@ -181,7 +182,7 @@ NOTHING_KNOWN = record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
     ],
     ids=[
         "malloc", "malloc fails", "no content", "content not shown", "calloc", "realloc", "library allocation", "library input", "free",
-        "own model", "own malloc", "own malloc with errno", "no site", "union",
+        "own model", "own memory function", "own malloc", "own malloc with errno", "no site", "union",
     ],
 )
 def test_allocations_and_values_that_cannot_be_taken_over(trace, data, exact):

@@ -8,7 +8,7 @@ from math import prod
 from typing import Any
 
 from leanc.backends.cbmc.function_references import function_references, operands, without_casts
-from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES, SEQUENCE_TYPES, TypeSizes, UnreadableType
+from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES, SEQUENCE_TYPES, TypeSizes, UnreadableType
 from leanc.backends.cbmc.symbol_table import (
     CODE_TYPE_ID, CPROVER_PREFIX, IDENTIFIER_KEY, SOURCE_LOCATION_KEY, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id,
 )
@@ -28,6 +28,7 @@ ADDRESS_ID = "address_of"
 SIDE_EFFECT_ID = "side_effect"
 ALLOCATE_STATEMENT = "allocate"
 STRUCT_TAG = "struct_tag"
+EQUAL_PARTS = SEQUENCE_TYPES | {COMPLEX_TYPE}
 BOOL_TYPE = "c_bool"
 MORE_THAN_A_BYTE = 2
 TYPES_WITHOUT_AN_OBJECT = frozenset({CODE_TYPE_ID, "bool", "empty", "struct"})
@@ -35,6 +36,9 @@ ARITHMETIC = {"*": prod, "+": sum}
 HEXADECIMAL_BASE = 16
 HEXADECIMAL_RE = re.compile(r"[0-9A-Fa-f]+")
 UNKNOWN_SIZE = sys.maxsize
+FLEXIBLE_KEY = "#flexible_array_member"
+ALWAYS = "1"
+ANY_STORE = (ALWAYS, ALWAYS)
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,7 @@ class ObjectSizes:
     every_object_fits: bool
     every_named_object_fits: bool
     other_objects: bool
+    cut_records: frozenset[tuple[str, str]] = frozenset({ANY_STORE})
 
 
 def _parts(node: Any) -> list[Any]:
@@ -85,7 +90,7 @@ def _bytes(types: TypeSizes, node: Any) -> int:
 
 
 def _members(types: TypeSizes, node: Any) -> list[Any]:
-    if node_id(node) in SEQUENCE_TYPES:
+    if node_id(node) in EQUAL_PARTS:
         return operands(node)
     if node_id(node) not in RECORD_TAG_TYPES:
         return []
@@ -114,6 +119,37 @@ def _element(types: TypeSizes, node: Any) -> int:
 
 def _array_element(types: TypeSizes, node: Any) -> int:
     return max(_bytes(types, node), _bool_unit(types, node))
+
+
+def _places(types: TypeSizes, node: Any, at: str) -> Iterator[tuple[Any, str]]:
+    members = _members(types, node)
+    if node_id(node) in EQUAL_PARTS:
+        yield members[0], f"({at} % {_bytes(types, members[0])})"
+        return
+    start = 0
+    for member in members:
+        yield member, f"({at} - {start // BITS_PER_BYTE})"
+        start += types.width(member) if node_id(node) == STRUCT_TAG else 0
+
+
+def _cuts(types: TypeSizes, node: Any, at: str) -> str:
+    size = _bytes(types, node)
+    if size < MORE_THAN_A_BYTE:
+        return ""
+    inside = " || ".join(cut for member, place in _places(types, node, at) if (cut := _cuts(types, member, place)))
+    return f"({at} - 1 < {size - 1} && n > {size} - {at}{f' || {at} < {size} && ({inside})' if inside else ''})"
+
+
+def _cut_record(types: TypeSizes, node: Any, *, is_block: bool) -> tuple[str, str]:
+    total = _bytes(types, node)
+    is_flexible = any(named_sub(member, FLEXIBLE_KEY) is not None for member in _members(types, node))
+    where = f"size % {total} == 0" if is_block else f"size {'<=' if is_flexible else '=='} {total}"
+    while node_id(node) in SEQUENCE_TYPES:
+        node = operands(node)[0]
+    size = _bytes(types, node)
+    if size == UNKNOWN_SIZE:
+        return ANY_STORE
+    return ALWAYS if total == UNKNOWN_SIZE else where, _cuts(types, node, f"(at % {size})") if _members(types, node) else ""
 
 
 def _constant(argument: Any) -> int:
@@ -145,6 +181,7 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
     listed = list(tables)
     defined = {symbol.name for table in listed for symbol in table.values() if symbol.has_value}
     named, blocks, elements, block_elements, other_objects = [1], [1], [0], [0], False
+    cut_records: set[tuple[str, str]] = set()
     for table in listed:
         types = TypeSizes(table)
         for symbol in table.values():
@@ -153,16 +190,20 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             if symbol.type_id not in TYPES_WITHOUT_AN_OBJECT:
                 named.append(_bytes(types, symbol.type_node))
                 other_objects |= named[-1] == UNKNOWN_SIZE
+                cut_records.add(_cut_record(types, symbol.type_node, is_block=False))
             if symbol.type_id in SEQUENCE_TYPES | RECORD_TAG_TYPES:
                 elements.append(_element(types, symbol.type_node))
             value = symbol.value_node
             elements += [_element(types, node) for node in _addressed_objects(value)]
-            block_elements += [_array_element(types, node) for node in _measured_types(value, (ALLOCATORS | WRITERS) - defined)]
+            measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined)
+            block_elements += [_array_element(types, node) for node in measured]
             for sizes, by_own_model in _allocations(value):
                 blocks.append(prod(map(_constant, sizes)) if sizes else UNKNOWN_SIZE)
                 other_objects |= not by_own_model
-                measured = [node for argument in sizes for node in _measured_types(argument)]
-                block_elements += [_allocated_element(types, node, blocks[-1]) for node in measured]
+                allocated = [node for argument in sizes for node in _measured_types(argument)]
+                block_elements += [_allocated_element(types, node, blocks[-1]) for node in allocated]
+                measured += allocated
+            cut_records.update(_cut_record(types, node, is_block=True) for node in measured)
     every_named_object_fits = max(named) <= CBMC_LONGEST_FLATTENED_ARRAY
     longest_block_element = _longest(block_elements, UNKNOWN_SIZE - 1)
     return ObjectSizes(
@@ -172,4 +213,5 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
         every_object_fits=every_named_object_fits and max(blocks) <= CBMC_LONGEST_FLATTENED_ARRAY,
         every_named_object_fits=every_named_object_fits,
         other_objects=other_objects,
+        cut_records=frozenset(record for record in cut_records if record[1]),
     )

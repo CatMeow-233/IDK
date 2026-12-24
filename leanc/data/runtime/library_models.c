@@ -266,13 +266,10 @@ __CPROVER_HIDE:;
     if (ptr == 0) {
         return malloc(malloc_size);
     }
-    if (malloc_size == 0) {
-        __CPROVER_bool leanc_any_null;
+    __CPROVER_bool leanc_any_null;
+    if (malloc_size == 0 && leanc_any_null) {
         free(ptr);
-        if (leanc_any_null) {
-            return (void *)0;
-        }
-        return malloc(0);
+        return (void *)0;
     }
     __CPROVER_bool leanc_any_stays;
     if (malloc_size <= __CPROVER_OBJECT_SIZE(ptr) && leanc_any_stays) {
@@ -523,6 +520,7 @@ __CPROVER_HIDE:;
 
 static void __VERIFIER_leanc_write_ends(char *dst, const char *bytes, __CPROVER_size_t n);
 static __CPROVER_bool __VERIFIER_leanc_typed_blocks(void);
+static __CPROVER_bool __VERIFIER_leanc_cuts_a_member(__CPROVER_size_t size, __CPROVER_size_t at, __CPROVER_size_t n);
 
 static __CPROVER_bool __VERIFIER_leanc_one_object(const char *dst)
 {
@@ -594,32 +592,13 @@ __CPROVER_HIDE:;
     __VERIFIER_leanc_after_store(kept, dst, bytes, n, way);
 }
 
-struct leanc_part {
-    char byte[64];
-};
-
-static void __VERIFIER_leanc_store_known_size(char *dst, const char *bytes)
-{
-__CPROVER_HIDE:;
-    __CPROVER_size_t size = __CPROVER_OBJECT_SIZE(dst);
-    __CPROVER_size_t offset = __CPROVER_POINTER_OFFSET(dst);
-    if (__VERIFIER_leanc_one_object(dst) && offset == 0) {
-        __CPROVER_array_replace(dst, bytes);
-    } else if (__VERIFIER_leanc_known_size(dst) && size <= 1024) {
-        struct leanc_part parts[(size + 63) / 64];
-        __CPROVER_array_copy(parts, dst - offset);
-        __CPROVER_array_replace((char *)parts + offset, bytes);
-        __CPROVER_array_replace(dst - offset, parts);
-    } else {
-        __CPROVER_array_replace(dst + __VERIFIER_leanc_zero_symex_does_not_know(), bytes);
-    }
-}
-
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
-    if (__VERIFIER_leanc_known_offset(bytes + n)) {
-        __VERIFIER_leanc_store_known_size(dst, bytes);
+    if (__VERIFIER_leanc_known_offset(bytes + n + *dst * 0)) {
+        __CPROVER_bool is_exact = __VERIFIER_leanc_one_object(dst) &&
+                                  !__VERIFIER_leanc_cuts_a_member(__CPROVER_OBJECT_SIZE(dst), __CPROVER_POINTER_OFFSET(dst), n);
+        __CPROVER_array_replace(is_exact ? dst : dst + __VERIFIER_leanc_zero_symex_does_not_know(), bytes);
     } else if (!leanc_blocks_apart) {
         __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way(dst));
     } else if (!__CPROVER_DYNAMIC_OBJECT(dst)) {

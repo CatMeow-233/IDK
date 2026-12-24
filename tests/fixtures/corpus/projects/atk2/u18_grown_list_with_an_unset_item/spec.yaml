@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: u18-grown-list-with-an-unset-item
+version: 1
+title: append to a list with an item that an assumption chooses
+requirement: |
+  Append an item to a list that grows by one.
+language: {name: c, standard: c17}
+target:
+  function: w_append
+  signature: "int w_append(struct list *list, int *item)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "both items stay as they were"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 4
+  timeout_s: 300
+gates: [compile, cbmc]

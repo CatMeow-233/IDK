@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
@@ -58,6 +58,13 @@ ASSIGNED_RANGE_HOOK = "__CPROVER_contracts_write_set_havoc_slice"
 OBJECTS_LINE = '#line 1 "<builtin-library-leanc_objects>"\n'
 WRITE_ENDS_LINE = '#line 1 "<builtin-library-leanc_write_ends>"\n'
 CHECKS_ON_AGAIN = "#pragma CPROVER check pop\n"
+CUTS_A_MEMBER = """#line 1 "<builtin-library-leanc_cuts_a_member>"
+static __CPROVER_bool __VERIFIER_leanc_cuts_a_member(__CPROVER_size_t size, __CPROVER_size_t at, __CPROVER_size_t n)
+{{
+__CPROVER_HIDE:;
+{records}    return (at & 1) == 2;
+}}
+"""
 MEMORY_COMPARISON = "memcmp"
 ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON})
 MODEL_NOT_MEASURED = (
@@ -134,6 +141,11 @@ def _ends_text(ends: list[int]) -> str:
     return f"{WRITE_ENDS_LINE}static void __VERIFIER_leanc_write_ends({parameters})\n{{\n__CPROVER_HIDE:;\n{_written_ends(ends)}}}\n"
 
 
+def _cuts_text(objects: ObjectSizes) -> str:
+    records = [f"    if ({size}) {{ if ({cuts}) {{ return 1; }} }}\n" for size, cuts in sorted(objects.cut_records)]
+    return CUTS_A_MEMBER.format(records="".join(records))
+
+
 def _objects_text(objects: ObjectSizes, ends: list[int], *, blocks_are_bytes: bool, blocks_apart: bool) -> str:
     constants = {
         "leanc_only_bytes": objects.longest_element <= 1,
@@ -160,7 +172,7 @@ def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: b
     typed_blocks = _typed_blocks(objects, blocks_are_bytes) if blocks_apart else UNKNOWN_TYPED_BLOCKS
     known = _objects_text(objects, ends, blocks_are_bytes=blocks_are_bytes, blocks_apart=blocks_apart)
     sections = model_sections()
-    return "".join([known, sections[MEMORY_SECTION], _ends_text(ends), sections[typed_blocks], CHECKS_ON_AGAIN])
+    return "".join([known, sections[MEMORY_SECTION], _cuts_text(objects), _ends_text(ends), sections[typed_blocks], CHECKS_ON_AGAIN])
 
 
 def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[str], frozenset[str]]:
@@ -185,12 +197,12 @@ def _memory_of(functions: Collection[str], called: Collection[str], objects: Obj
 
 
 def library_models(
-    called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool, own_allocators: bool, objects: ObjectSizes
+    called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool, own_allocators: bool, objects: Callable[[], ObjectSizes]
 ) -> LibraryModels | None:
     functions = tuple(sorted(own_models(called, defined, own_allocators=own_allocators)))
     text = _model_text(functions, called, malloc_may_fail=malloc_may_fail)
     if MEMORY_HELPER_PREFIX in text:
-        text += _memory_of(functions, called, objects, blocks_apart=True)
+        text += _memory_of(functions, called, objects(), blocks_apart=True)
     return LibraryModels(functions, text) if functions else None
 
 
