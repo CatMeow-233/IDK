@@ -130,7 +130,7 @@ def _stored_conditionals(value: dict) -> Iterator[dict]:
         node = pending.pop()
         if node[KIND_KEY] == CONDITIONAL:
             yield node
-        elif node[KIND_KEY] != SHORT_CONDITIONAL:
+        else:
             pending += inner(node) if node[KIND_KEY] == IMPLICIT_CAST else parts_taken_as_the_value(node)
 
 
