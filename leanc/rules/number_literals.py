@@ -5,10 +5,12 @@ from enum import Enum
 from fractions import Fraction
 from typing import NamedTuple
 
-__all__ = ["canonical_number"]
+__all__ = ["canonical_number", "is_rounded_twice_by_frama_c"]
 
 MAX_LITERAL_CHARS = 128
 MAX_DECIMAL_EXPONENT = 400
+MAX_BINARY_EXPONENT = 2000
+BITS_OF_A_HEXADECIMAL_DIGIT = 4
 FLOAT_SUFFIX = "f"
 LONG_DOUBLE_SUFFIX = "l"
 _INTEGER_RE = re.compile(
@@ -16,6 +18,7 @@ _INTEGER_RE = re.compile(
     r"(?P<suffix>[uU]?(?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU])"
 )
 _BASES = {"hex": 16, "octal": 8, "decimal": 10}
+_HEXADECIMAL_FLOAT_RE = re.compile(r"0[xX](?=[0-9a-fA-F.]*[0-9a-fA-F])([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fF]")
 _DECIMAL_FLOAT_RE = re.compile(r"(?=[0-9.]*[.eE])([0-9]*)\.?([0-9]*)(?:[eE]([+-]?[0-9]+))?([fFlL]?)")
 
 
@@ -88,3 +91,14 @@ def canonical_number(text: str) -> str:
     kind = FloatFormat.BINARY32 if floating[1] == FLOAT_SUFFIX else FloatFormat.BINARY64
     rounded = kind.rounded(floating[0])
     return text if rounded is None else f"{rounded}:{kind.name}"
+
+
+def is_rounded_twice_by_frama_c(text: str) -> bool:
+    literal = _HEXADECIMAL_FLOAT_RE.fullmatch(text)
+    if literal is None:
+        return False
+    if len(text) > MAX_LITERAL_CHARS or abs(int(literal[3])) > MAX_BINARY_EXPONENT:
+        return True
+    value = int(literal[1] + literal[2], 16) * _power_of_two(int(literal[3]) - BITS_OF_A_HEXADECIMAL_DIGIT * len(literal[2]))
+    as_double = FloatFormat.BINARY64.rounded(value)
+    return as_double is None or FloatFormat.BINARY32.rounded(as_double) != FloatFormat.BINARY32.rounded(value)

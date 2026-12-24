@@ -48,6 +48,7 @@ from leanc.backends.wp.installation import (
     tool_path,
     why3_config_provers,
 )
+from leanc.backends.wp.misread_text import literals_rounded_twice, misread_contracts
 from leanc.backends.wp.model_gaps import (
     MODEL_GAPS_DETAIL, ModelGap, enums_read_as_one, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers,
     read_types, words_read_differently,
@@ -264,6 +265,7 @@ class _WpRun(WpGate):
     def _read_clang_code(self) -> Verdict | None:
         codes = {rel: without_macro_lines(without_directive_trace(text)) for rel, text in self.clang_texts.items()}
         self.code_gaps += words_read_differently(self, list(codes.values()))
+        self.code_gaps += literals_rounded_twice(self, list(codes.values()))
         enums = read_types(self, codes)
         if isinstance(enums, ToolProblem):
             return Verdict(enums.outcome, enums.summary)
@@ -304,7 +306,7 @@ class _WpRun(WpGate):
             overridden = overridden_initializers(self, index, by_clang)
             if overridden is None:
                 return Verdict(Outcome.ERROR, f"clang could not read its own preprocessed text of {rel}, {UNREAD_TEXT_CONSEQUENCE}")
-            self.code_gaps += overridden
+            self.code_gaps += [*overridden, *misread_contracts(self, text, annotation_pass)]
         return None
 
     def _compare_with_clang(self, run: FramaCRun) -> Verdict | None:
