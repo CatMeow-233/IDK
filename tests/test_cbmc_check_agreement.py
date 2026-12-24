@@ -18,6 +18,7 @@ CONTEXTS = (
     "long r = ({{ long inside = @; inside; }});", "long r = (0, (@));", "long r; r = (@);", "long r = 0; r |= (@);", "(void)grid[1][(@) & 1];",
     "unsigned long r = sizeof(@);", "if (0) {{ (void)(@); }}", "_Bool r = (@);", "volatile long r = (@);", "__builtin_prefetch((char *)0 + ((@) & 0));",
     "long r = __builtin_expect((@) != 0, 1);", "long r = __builtin_expect(1, (@));",
+    "return (void)(@);", "return b > 0 ? (void)(@) : (void)0;", "b > 0 ? (void)(@) : (void)0;", "long r = ((@), 0);", "(void)({{ (@); }});",
 )
 CONTEXT_OPERATIONS = ("a + b", "a - b", "a * b", "a / b", "a % b", "-a", "a++", "a -= b")
 CONTEXT_INPUTS = {"int": ((2147483647, 1), (-2147483648, -1), (5, 3), (3, 0)), "unsigned": ((4294967295, 1), (3, 5), (0, 0), (5, 0))}

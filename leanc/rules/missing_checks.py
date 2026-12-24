@@ -8,7 +8,7 @@ from leanc.rules.clang_tree import (
     CASTS, COMPOUND_ASSIGNMENT, PARENTHESES, Wrap, children, end_offset, nodes, source_offset, spelled_type,
     without_parentheses,
 )
-from leanc.rules.constant_values import EvaluatedCode
+from leanc.rules.constant_values import FLOATING_TYPES, EvaluatedCode
 from leanc.rules.inserted_checks import BEYOND_THE_FLOAT, CHECKED_VALUE, LEFT_VALUE, NOT_A_NUMBER, RIGHT_VALUE, ZERO_DIVISOR, checked_value
 
 __all__ = [
@@ -26,8 +26,8 @@ SWITCH, CASE = "SwitchStmt", "CaseStmt"
 OFFSET = "OffsetOfExpr"
 FLOATING_CAST = "FloatingCast"
 INTEGER_TO_FLOAT = "IntegralToFloating"
-FLOATING_TYPES = ("_Float16", "float", "double", "long double", "__float128")
-READS_ONLY = frozenset({LOAD, "NoOp", "BitCast"})
+READS_ONLY = frozenset({LOAD, "NoOp", "BitCast", "ToVoid"})
+RETURN, VOID = "ReturnStmt", "void"
 ARGUMENTS_CBMC_DROPS = {"__builtin_prefetch": (0, "const void *"), "__builtin_expect": (1, "long")}
 MULTIPLIED_IN_PLACE = "CBMC does not report every NaN that `{code}` makes (0 times infinity); write `x = x * y` instead of `x *= y`"
 NARROWED_IN_PLACE = (
@@ -134,6 +134,8 @@ def _outside_inner_switches(node: dict) -> list[dict]:
 
 def _dropped(node: dict) -> tuple[dict, str] | None:
     parts = children(node)
+    if node["kind"] == RETURN and parts and spelled_type(parts[0]["type"]) == VOID and _inner(parts[0])["kind"] != CALL:
+        return parts[0], VOID
     if node["kind"] == SWITCH and not any(part["kind"] == CASE for part in nodes(parts[-1], _outside_inner_switches)):
         return parts[0], spelled_type(parts[0]["type"])
     if node["kind"] == CALL:
@@ -142,10 +144,16 @@ def _dropped(node: dict) -> tuple[dict, str] | None:
     return None
 
 
+def _evaluated_first(operand: dict, type_name: str) -> Wrap:
+    if type_name == VOID:
+        return Wrap(source_offset(operand), end_offset(operand), "({ ", "; })")
+    return Wrap(source_offset(operand), end_offset(operand), f"({{ {type_name} {CHECKED_VALUE} = (", f"); {CHECKED_VALUE}; }})")
+
+
 def dropped_operands(code: EvaluatedCode) -> tuple[Wrap, ...]:
     dropped = (found for found in map(_dropped, code.executed) if found is not None)
     return tuple(
-        Wrap(source_offset(operand), end_offset(operand), f"({{ {type_name} {CHECKED_VALUE} = (", f"); {CHECKED_VALUE}; }})")
+        _evaluated_first(operand, type_name)
         for operand, type_name in dropped
-        if code.value(operand) is None and not _is_a_variable(operand)
+        if code.value(_inner(operand)) is None and not _is_a_variable(operand)
     )

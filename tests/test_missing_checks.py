@@ -26,6 +26,11 @@ DROPPED = {
     "__builtin_prefetch(p);": None, "__builtin_prefetch(p, 0, 3);": None, "a = __builtin_expect(a != 0, 1);": None, "switch (a) { default: a = 1; }": None,
     "switch (7 / a) { case 1: a = 1; }": None, "a = __builtin_expect(!!(a), 0);": None,
 }
+RETURNED = {
+    "return (void)(7 / a);": "return ({ (void)(7 / a); });", "return a ? (void)p[a] : (void)0;": "return ({ a ? (void)p[a] : (void)0; });",
+    "return (void)(take(a), 7 / a);": "return ({ (void)(take(a), 7 / a); });",
+    "return (void)a;": None, "return (void)0;": None, "return take(7 / a);": None, "return (void)take(a);": None, "return;": None,
+}
 NO_ZERO_TO_FIND = ["x = x / 2.0;", "x = x / a;", "x /= 4;", "a = a / 3;", "x = x / (1 + 1.5);", "static double s = 1 / 3.0;"]
 MAY_DIVIDE_BY_ZERO = {"x = x / y;": "double", "y = y / -y;": "float", "x /= x - 1;": "double", "y /= y;": "float", "x = 1 / 0.0;": "double"}
 MAY_DIVIDE_BY_ZERO |= {"x = 1.0 / ((void)0, x);": "double", "x = 1.0 / ({ (void)0; x; });": "double"}
@@ -51,6 +56,12 @@ def test_an_unsigned_negation_becomes_a_subtraction_only_if_the_spec_asks_for_it
 @pytest.mark.parametrize("code", DROPPED)
 def test_an_operand_that_cbmc_drops_is_evaluated_first(tmp_path, code):
     assert checked_text(tmp_path, _unit(code), []).text == _unit(DROPPED[code] or code)
+
+
+@pytest.mark.parametrize("code", RETURNED)
+def test_a_value_that_a_void_function_returns_is_evaluated_first(tmp_path, code):
+    text = f"{DECLARATIONS}void f(int a, char *p) {{ @ }}\n"
+    assert checked_text(tmp_path, text.replace("@", code), []).text == text.replace("@", RETURNED[code] or code)
 
 
 @pytest.mark.parametrize("code", [*NO_ZERO_TO_FIND, *MAY_DIVIDE_BY_ZERO])

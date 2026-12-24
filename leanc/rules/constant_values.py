@@ -11,13 +11,14 @@ from leanc.rules.clang_tree import (
     CASTS, CONSTANT_EXPR, ENUM_DECL, PARENTHESES, IntegerType, RefusedCode, children, enumerators_of, nodes, shown_code, source_offset, spelled_type,
 )
 
-__all__ = ["DOUBLE", "FLOAT", "FLOAT_TO_INTEGER", "Constants", "EvaluatedCode"]
+__all__ = ["DOUBLE", "FLOAT", "FLOATING_TYPES", "FLOAT_TO_INTEGER", "Constants", "EvaluatedCode"]
 
 FLOAT_TO_INTEGER = "FloatingToIntegral"
 STATIC_ASSERTION = "StaticAssertDecl"
 Number = int | float
 LITERALS = {"CharacterLiteral": int, "FloatingLiteral": float, "IntegerLiteral": int}
 FLOAT, DOUBLE = "float", "double"
+FLOATING_TYPES = ("_Float16", FLOAT, DOUBLE, "long double", "__float128")
 
 
 def _quotient(left: Number, right: Number) -> Number | None:
