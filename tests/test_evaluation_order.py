@@ -191,6 +191,9 @@ READ_AFTER_A_STORE = {
     "a member of a struct literal": "struct pair { struct inner one; unsigned two; } x; void f(void) { x.one = ((struct pair){{x.one.cap, x.one.len}, 0}).one; }",
     "a struct literal after a comma": "void f(void) { struct inner v = {1, 2}; v = (count++, (struct inner){v.cap, v.len}); }",
     "a whole struct": "void f(void) { struct inner v = {1, 2}; v = (struct inner){1, turned(v).len}; }",
+    "a struct over the members of another struct": "struct wide { unsigned long a; unsigned b; }; struct pair { struct inner one; unsigned two; }; void f(struct pair *p) { *(struct wide *)p = (struct wide){1, p->one.cap}; }",
+    "a struct over a local variable of another type": "struct wide { unsigned long a; unsigned b; }; struct pair { struct inner one; unsigned two; }; void f(void) { struct pair v = {{1, 2}, 3}; *(struct wide *)&v = (struct wide){1, v.one.cap}; }",
+    "a member read under the name of another struct": "struct turned { unsigned cap; unsigned len; }; struct nest { struct turned one; }; void f(struct inner *p) { *p = (struct inner){1, ((struct nest *)p)->one.cap}; }",
     "unknown places": "void f(void) { *place(0) = (struct inner){1, place(1)->cap}; }",
 }
 

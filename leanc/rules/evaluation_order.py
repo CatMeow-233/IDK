@@ -373,9 +373,10 @@ class _Function:
         return f"{name}.{path}" if path else name
 
     def holds_from(self, position: int, target: _Location, read: _Location) -> bool:
-        if target.kind is _Object.UNKNOWN or read[:2] != target[:2] or len(read.path) <= len(target.path):
+        depth = len(target.path)
+        if target.kind is _Object.UNKNOWN or read[:2] != target[:2] or read.path[:depth] != target.path or len(read.path) == depth:
             return False
-        return read.path[len(target.path)].position >= position
+        return read.path[depth].position >= position
 
     def seen_by_the_caller(self, locations: frozenset[_Location]) -> frozenset[_Location]:
         reachable = (
