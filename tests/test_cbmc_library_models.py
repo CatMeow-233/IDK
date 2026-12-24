@@ -28,6 +28,7 @@ CONSTANT_INPUTS = "int __VERIFIER_nondet_int(void) { return 1; }\n_Bool __VERIFI
 OWN_COMPARISON = "int strcmp(const char *left, const char *right) { return left != right; }\n"
 SIGN_ONLY = 'int order = strcmp(text, "b");\n    return order == 0 ? 0 : order < 0 ? 1 : 2;'
 MAGNITUDE = 'static const unsigned rank[3] = {1, 0, 2};\n    return rank[strcmp(text, "b") + 1];'
+COMPARES_PADDING = "struct { char kind; int value; } left = {1, 2}, right = left;\n    return memcmp(&left, &right, sizeof left) != 0;"
 LONG_LITERAL = 'return puts("a literal longer than the unwinding bound") < 0;'
 UNTERMINATED = "text[4] = 'x';\n    return fputs(text, stdout) < 0;"
 HEADER_CALL = "#include <ctype.h>\n#define W_UPPER(value) (isupper)(value)\n"
@@ -94,6 +95,24 @@ def test_a_body_the_harness_gives_a_library_function_stays(tmp_path, needs_cbmc,
     result = _verified(tmp_path, SIGN_ONLY, harness=HARNESS + OWN_COMPARISON)
     assert result.details["library_models"] == NO_LIBRARY_MODELS and not _library_unit(tmp_path).exists()
     assert result.outcome is Outcome.PASS, result.summary
+
+
+@pytest.mark.parametrize(
+    "body, function, parameters, call, outcome",
+    [
+        (MAGNITUDE, "strcmp", "const char *left, const char *right", 'strcmp("", "")', Outcome.FAIL),
+        (COMPARES_PADDING, "memcmp", "const void *left, const void *right, size_t size", 'memcmp("", "", 1)', Outcome.INCONCLUSIVE),
+    ],
+    ids=["own model", "refused call"],
+)
+def test_a_static_function_of_the_harness_answers_no_call_of_the_editable_code(
+    tmp_path, needs_cbmc, needs_dwarfdump, body, function, parameters, call, outcome
+):
+    static = f"#include <stddef.h>\nstatic int {function}({parameters}) {{ return left == right; }}\n"
+    result = _verified(tmp_path, body, harness=static + HARNESS.replace("return 0;", f"return {call};"))
+    assert result.outcome is outcome, result.summary
+    assert result.details["library_models"]["own"] == [function]
+    assert {call["location"]["file"] for call in result.details["library_models"]["refused"]} <= {SOURCE_FILE}
 
 
 def test_a_function_whose_model_is_not_measured_is_refused_with_its_place(tmp_path, needs_cbmc, needs_dwarfdump):

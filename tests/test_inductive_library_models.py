@@ -42,12 +42,15 @@ COMPARES_PADDING = (
 COMPARISON_LINE = 14
 
 
-def _gate(tmp_path: Path, written: str, more: str = "") -> StageResult:
+STATIC_PUTCHAR = "static int putchar(int c) {{ return c; }}\n" + HARNESS.replace("#include <stdio.h>\n", "").replace("return 0;", "return putchar(0);")
+
+
+def _gate(tmp_path: Path, written: str, more: str = "", harness: str = HARNESS) -> StageResult:
     root = tmp_path / "proj"
     texts = {
         SOURCE_FILE: SOURCE.format(written=written),
         HEADER_FILE: HEADER,
-        INDUCTIVE_HARNESS: HARNESS.format(more=more),
+        INDUCTIVE_HARNESS: harness.format(more=more),
         BOUNDED_HARNESS: "int main(void) { return 0; }\n",
         CONTRACTS: NO_LOOPS,
     }
@@ -77,6 +80,11 @@ def test_the_own_models_are_linked_as_a_trusted_unit(tmp_path):
     for mode in ("verify", "vacuity"):
         assert any(argument.endswith(f"/{TRUSTED_LIBRARY_STEM}.i") for argument in result.details["argv"][f"{mode} link"])
     assert LIBRARY_CALLS_LABEL not in result.details["argv"]
+
+
+def test_a_static_function_of_the_harness_does_not_take_the_calls_of_the_editable_code(tmp_path):
+    result = _gate(tmp_path, "c", harness=STATIC_PUTCHAR)
+    assert result.outcome is Outcome.ERROR and "putchar$link" in result.summary, result.summary
 
 
 def test_a_result_the_c_library_does_not_give_is_not_proved(tmp_path):

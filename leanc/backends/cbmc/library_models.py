@@ -96,8 +96,8 @@ def model_sections() -> dict[str, str]:
 
 def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[str], frozenset[str]]:
     functions = [symbol for table in tables for symbol in table.values() if symbol.type_id == CODE_TYPE_ID and symbol.is_global_name]
-    defined = frozenset(symbol.name for symbol in functions if symbol.has_value)
-    return frozenset(symbol.name for symbol in functions) - defined, defined
+    defined = frozenset(symbol.name for symbol in functions if symbol.has_value and symbol.has_external_name)
+    return frozenset(symbol.name for symbol in functions if not symbol.has_value) - defined, defined
 
 
 def library_models(called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool) -> LibraryModels | None:
@@ -214,7 +214,7 @@ def _refusal(table: SymbolTable, reference: _Reference) -> str | None:
 
 
 def refused_calls(table: SymbolTable, called: frozenset[str]) -> list[RefusedCall]:
-    names = (refused_models(called) | (ARGUMENT_RULES & called)) & table.keys()
+    names = {name for name in refused_models(called) | (ARGUMENT_RULES & called) if name in table and not table[name].has_value}
     references = [
         reference
         for symbol in table.values()
