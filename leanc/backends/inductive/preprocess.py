@@ -4,10 +4,11 @@ import os
 from dataclasses import dataclass
 from enum import Enum
 
+from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
-from leanc.backends.cbmc.program_inputs import checked_unit_path
+from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path
 from leanc.backends.cbmc.shell_text import shell_text_problem
 from leanc.backends.inductive.problems import BuildProblem, tool_error
 from leanc.backends.inductive.steps import ToolSteps
@@ -21,6 +22,10 @@ CHECKED_TEXT_MISSING = "has no checked text of the cbmc gate to compare with, so
 CHECKED_TEXT_DIFFERS = (
     "differs from the text the cbmc gate checked and compared with clang -E (the files the preprocessor can see "
     "changed between the gates), so the inductive gate would check another program"
+)
+NO_CONVERTED_TEXT = (
+    "holds an enum, a bit-field or an initialiser that CBMC may read differently from clang, and the cbmc gate wrote no converted text "
+    "for it, so the inductive gate would compute differently from the build"
 )
 
 
@@ -81,3 +86,12 @@ def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildPr
     if path.read_text(encoding="utf-8") != text:
         return tool_error(f"cbmc --preprocess output of {source} {CHECKED_TEXT_DIFFERS}")
     return None
+
+
+def converted_text(ctx: BackendContext, source: str, text: str) -> str | BuildProblem:
+    if not may_compute_differently(text):
+        return text
+    converted = converted_unit_path(ctx, source)
+    if converted is None or not converted.is_file():
+        return tool_error(f"{source} {NO_CONVERTED_TEXT}")
+    return converted.read_text(encoding="utf-8")

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
+from leanc.backends.cbmc.compile_flags import platform_architecture
+from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.coverage import coverage_by_file
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
+    OPERAND_AGREEMENT,
+    UNAPPLIED_FLAGS,
     ViolationFindings,
     counterexample_verdict,
     insufficient_unwind_text,
@@ -11,8 +15,11 @@ from leanc.backends.cbmc.findings import (
     record_dependent_violations,
     report_counterexamples,
     report_unwind_failures,
+    unapplied_flags_reasons,
     undecided_verdict,
 )
+from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_problem
+from leanc.backends.cbmc.front_end_words import FrontEndWords, check_front_end_words
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import editable_symbols
@@ -39,6 +46,7 @@ CBMC_NOT_FOUND = (
 NOTHING_CHECKED = "CBMC generated no property to check for this harness and code; nothing was verified"
 RECORD_LAYOUT_PROBLEM = "record_layout_problem"
 NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
+CONSTANT_AGREEMENT = HeldProblemKind(detail_key="constant_problem", consequence=NO_CONSTANT_AGREEMENT)
 LAYOUT_AGREEMENT = HeldProblemKind(detail_key=RECORD_LAYOUT_PROBLEM, consequence=NO_PASS_WITHOUT_LAYOUT_AGREEMENT)
 
 
@@ -136,8 +144,14 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     inputs = prepare_inputs(ctx, gate.limits, gate.invocations, with_vacuity=vacuity_run_wanted(verification, harness_text))
     if isinstance(inputs, ToolProblem):
         return gate.stopped(inputs)
-    gate.inputs = inputs
+    gate.use_inputs(inputs)
     gate.record_assumptions(inputs)
+    words = check_front_end_words(ctx, inputs)
+    gate.details["front_end_words"] = words.listed()
+    gate.gap_reasons.extend(words.gap_reasons())
+    gate.diagnostics.extend(words.diagnostics())
+    for reason in FrontEndWords(words.in_the_harness).gap_reasons():
+        gate.record_unit_problem(verification.harness, reason)
     verify_run, problem = gate.execute_checked("verify")
     if problem:
         return gate.stopped(problem)
@@ -149,6 +163,12 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.hold_problem(LAYOUT_AGREEMENT, layouts)
     else:
         gate.details["record_layouts"] = layouts.details()
+    if inputs.unconverted is not None:
+        gate.hold_problem(OPERAND_AGREEMENT, inputs.unconverted)
+    flags = unapplied_flags(gate.compile_options, platform_architecture(gate.platform))
+    flag_problem = unapplied_flags_problem(ctx, gate.limits, flags, inputs, gate.invocations)
+    if flag_problem is not None:
+        gate.hold_problem(UNAPPLIED_FLAGS, flag_problem)
     editable = editable_symbols(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(editable, ToolProblem):
         return gate.stopped(editable)
@@ -194,9 +214,15 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if tally.checked == 0 and not inconclusive:
         inconclusive.append(NOTHING_CHECKED)
     if inconclusive:
+        inconclusive += unapplied_flags_reasons(gate.details)
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive))
+    constants = check_constants(ctx, gate.limits, inputs, gate.invocations)
+    if isinstance(constants, ToolProblem):
+        gate.hold_problem(CONSTANT_AGREEMENT, constants)
+    else:
+        gate.details["constants"] = constants
     if gate.held_problems:
-        return gate.fail_with(gate.held_problems[0])
+        return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
     if verification.coverage:
         _record_informational_coverage(gate)
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))

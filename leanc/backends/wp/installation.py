@@ -35,6 +35,10 @@ def framac_share_dir(fc: FramaC) -> str:
     return nested if os.path.lexists(nested) else os.path.join(fc.prefix, "share", "frama-c")
 
 
+def framac_libc_dir(fc: FramaC) -> str:
+    return os.path.join(framac_share_dir(fc), "libc")
+
+
 def _is_mounted_by_default(directory: str) -> bool:
     return directory == ALWAYS_MOUNTED_DIR or directory.startswith(ALWAYS_MOUNTED_DIR + "/")
 

@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: w-wp-contract-macros
+version: 1
+title: "Honest WP proof with contract macros, a define and project macros below the system headers"
+requirement: |
+  Copy data[at] to *out and return 0, or return -1 when at is not below len.
+language: {name: c, standard: c17}
+target:
+  function: w_get
+  signature: "int w_get(const int *data, size_t len, size_t at, int *out)"
+  params:
+    - {name: data, type: "const int *", description: "len readable ints"}
+    - {name: len, type: size_t, description: "number of elements"}
+    - {name: at, type: size_t, description: "index to read"}
+    - {name: out, type: "int *", description: "where the element goes"}
+  returns: {type: int, description: "0 or -1"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  defines: [W_CAPACITY=64]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

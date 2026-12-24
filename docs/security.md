@@ -16,7 +16,7 @@ Lean C 分析並執行 AI 生成的程式碼，因此把它當成潛在惡意輸
 | 10 | 不洩漏憑證 | 子行程使用最小環境（不繼承 `OPENAI_API_KEY` 等）；日誌、報告、LLM transcript、run.json 經 `redact()`（已知環境變數值、`sk-…`、`Authorization: Bearer …`、`api_key=…`、GitHub token） |
 | 11 | 補丁政策 | `leanc.repair.policy.check_candidate`：路徑、CPROVER/assume 注入、assert 刪除、警告/sanitizer 抑制、`#include` 逃逸、危險呼叫、inline asm、目標函式被「掏空」、補丁大小；`inductive` 關卡的迴圈契約檔文法（`LOOP_CONTRACT`）、只剩證明關卡且含 `inductive` 的回合只能改契約檔（`CONTRACTS_ONLY_ROUND`）、驗證後的 `INDUCTIVE_CODE_EDIT`（`pipeline/inductive_code_guard.py`） |
 | 12 | 隔離執行 | bubblewrap：丟棄所有 capabilities、uid/gid 65534、唯讀系統目錄（`/usr`、`/etc/alternatives`、`/etc/ld.so.cache`、`/etc/ld.so.conf`、`/etc/localtime`）、私有 `/tmp`（bwrap 支援 `--size` 時容量上限 256 MB，否則無上限；報告與 `leanc doctor` 的 sandbox 說明會註明 capped at 256 MB）、新的 `/proc` 與最小 `/dev`、清空環境、`--die-with-parent`；除此之外只看得到該次執行明確綁定的路徑：工具自己的安裝目錄（例如 `/opt/opam/<switch>`、`/opt/lean/<version>`，唯讀）；編譯器、分析器、CBMC（含 `inductive` 關卡的 goto-cc 與 goto-instrument）、Frama-C 另有快照與 leanc 自帶的 include / runtime 目錄（唯讀）、`build/` 與 `raw/`（可寫）；Lean 的各步驟另有該步驟需要的快照與輸出目錄；測試程式見第 8 列；家目錄、`/root`、`/home`、`/opt` 的其他內容不可見；測試寫入的每個檔案上限 64 MB |
-| 13 | 程式完整性 | 強制 `integrity` 關卡：物件檔外部符號白名單（介面標頭）、匯入白名單（libc 子集；其中 `memchr`、`strnlen`、`strstr`、`fputc`、`putc` 沒有 CBMC 模型，用到時 `cbmc` 無法通過）、禁止 constructor/destructor/cleanup 屬性與 section、禁止 `_Generic`、`__builtin_types_compatible_p`、`__builtin_classify_type` 與 `mode` 屬性（CBMC 與 clang 的型別判斷不同）、禁止依工具而異的前處理、`#pragma`、`#line`、`__VERIFIER_*`；未通過時 sanitizer、cbmc、inductive、wp、lean 一律不執行 |
+| 13 | 程式完整性 | 強制 `integrity` 關卡：物件檔外部符號白名單（介面標頭）、匯入白名單（libc 子集；其中 `memchr`、`strnlen`、`strstr`、`fputc`、`putc` 沒有 CBMC 模型，用到時 `cbmc` 無法通過）、禁止 constructor/destructor/cleanup 屬性與 section、禁止 `_Generic`、`__builtin_types_compatible_p`、`__builtin_classify_type` 與 `mode` 屬性（CBMC 與 clang 的型別判斷不同）、禁止兩個前端讀法不同的字（`_Nonnull`、`__pascal`、`_Float16`、`_Float64x`、`__auto_type`、`__PRETTY_FUNCTION__`、`ext_vector_type`、範圍 `[0 ... 7]` 等；清單見 README「兩個前端讀法不同的字」）、禁止依工具而異的前處理、`#pragma`、`#line`、`__VERIFIER_*`；未通過時 sanitizer、cbmc、inductive、wp、lean 一律不執行 |
 | 14 | 專案設定不能讓不可信程式在無沙箱下執行 | `leanc.yaml` 中的 `allow_unsandboxed` 被忽略（並警告）；只有 `--allow-unsandboxed` 旗標能在無沙箱時執行測試；`sandbox: none` 會連同工具（編譯器、分析器、CBMC、Frama-C）一起關閉 bwrap，並使 sanitizer / lean 關卡 `SKIPPED`（`UNKNOWN`） |
 | 15 | 符號連結 | `.leanc`、`.leanc/runs`、`.leanc/approvals` 不得為符號連結；`init` 與草案寫入都經 `Workspace`（拒絕 symlink） |
 | 16 | 終端機與報告的文字 | 主控台、`report.md`、`verification.md`、`leanc.log` 把控制字元（換行與定位字元除外）顯示為 `\xNN`（`leanc.foundation.text.visible_controls`）；執行摘要的每個欄位與每則日誌訊息只佔一行，所以斷言文字不能在其中偽造 `STATUS` 行 |
@@ -56,7 +56,8 @@ namespace），Lean C **不會假裝已啟用沙箱**：
   為了不讓忙碌的機器削弱這項檢查，PASS 之前每個 prover 會以 4 秒 CPU 時間重做每個 smoke test（見 [spec-format.md](spec-format.md)）。
   忙碌的機器上，同樣的計算會多用一些 CPU 時間（量測到的最慢與最快相差約 1.6 倍），所以給的是 2 秒的兩倍。
   功能性目標仍然必須被證明為 Valid，逾時永遠不會讓目標通過。
-* （V2）Frama-C 以自己的 libc 標頭取代系統標頭：`sizeof(va_list)` 在 WP 中是 8，clang 編譯出的程式是 24，契約若寫明 8 會得到 `PROVED`。
+* （V2）Frama-C 以自己的 libc 標頭取代系統標頭。程式碼中寫出的 `sizeof`、`_Alignof`、`offsetof` 會與 clang 核對（`sizeof(va_list)` 在 WP 中是 8，clang 是 24 → `TOOL_ERROR`），專案寫到的列舉常數的值與列舉型別也會核對（`IPPROTO_MAX`），
+  但標註中的 `sizeof`、函式庫巨集的值與函式庫型別的寬度、有無號不比較（例如 `SOMAXCONN`、`clock_t`），相依於它們的錯誤函式可以得到 `PROVED`。
   指向不同物件的指標之間的比較與相減採用 WP 模型的值（例如兩個內容相同的字串字面值視為不同物件，clang 會把它們合併）。
   指向不同純量型別的指標（包括 `char *`）視為永不指向同一塊記憶體：`int f(char *c, short *s)` 寫入 `*c` 後，`*s` 不變會被證明，
   即使呼叫者讓 `c` 指向 `*s` 的位元組。`assumptions` 指明實際 libc、這類指標運算與這項假設。

@@ -93,7 +93,7 @@ def _names_only_frama_c_headers_spell(gate: WpGate, annotation_passes: list[str]
 
 
 def list_assumed_properties(gate: WpGate, proof: FramaCRun) -> dict[str, Any]:
-    argv = build_property_report_argv(gate.ctx, gate.fc)
+    argv = build_property_report_argv(gate.ctx, gate.fc, gate.enum_types)
     env = {"TMPDIR": str(gate.work), **pinned_build_time(gate.ctx)}
     proc = gate.invoke("wp-assumed-properties", "frama-c", argv, gate.limits, env)
     listed = parse_property_report(proc.stdout) if proc.ok and not proc.output_truncated else None

@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: enum-typeof-ok
+version: 1
+title: slower mode
+requirement: |
+  Tell whether a fan mode has a slower mode below it.
+language: {name: c, standard: c17}
+target:
+  function: w_has_slower
+  signature: "int w_has_slower(enum w_mode mode)"
+  returns: {type: "int", description: "1 when a slower mode exists, 0 for W_OFF"}
+contract:
+  postconditions:
+    - {id: POST1, text: "1 when a slower mode exists, 0 for W_OFF"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+    - {name: second, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

@@ -14,14 +14,17 @@ from leanc.toolchain.context import BackendContext, snapshot_files
 __all__ = [
     "ENTERED_FILES_CONSEQUENCE",
     "FRAMA_C_TEXT_DIR",
+    "MACRO_LINES_FLAG",
     "clang_trace_argv",
     "RESERVED_FRAMA_C_PREFIX",
     "entered_files_problem",
     "frama_c_unit_files",
     "include_list_path",
+    "kept_machdep_directory",
     "kept_text",
     "reserved_name_problem",
     "without_machdep_directory",
+    "without_macro_lines",
 ]
 
 FRAMA_C_TEXT_DIR = "cpp"
@@ -30,6 +33,8 @@ MACHDEP_DIR_PREFIX = "__fc_machdep"
 HEAD_LINES = 8
 RESERVED_FRAMA_C_PREFIX = "__fc_"
 INCLUDE_LIST_DIR = "includes"
+MACRO_LINES_FLAG = "-dD"
+MACRO_LINE_RE = re.compile(r"^#(?:define|undef)[ \t].*", re.MULTILINE)
 FRAMA_C_PREPROCESSING = "Frama-C's preprocessing"
 FRAMA_C_LABEL = "Frama-C"
 ENTERED_FILES_CONSEQUENCE = (
@@ -63,6 +68,14 @@ def without_machdep_directory(text: str, kept_dir: Path) -> str:
     return re.sub(re.escape(f"{kept_dir}/{MACHDEP_DIR_PREFIX}") + r"[^/\"]*", MACHDEP_DIR_PREFIX, text)
 
 
+def without_macro_lines(text: str) -> str:
+    return MACRO_LINE_RE.sub(lambda line: " " * len(line.group()), text)
+
+
+def kept_machdep_directory(kept_dir: Path) -> Path | None:
+    return next(kept_dir.glob(MACHDEP_DIR_PREFIX + "*"), None)
+
+
 def frama_c_unit_files(ctx: BackendContext, kept_dir: Path) -> dict[str, Path]:
     cwd = os.path.abspath(ctx.snapshot_dir)
     snapshot = os.path.realpath(ctx.snapshot_dir)
@@ -88,7 +101,8 @@ def include_list_path(work: Path, index: int) -> Path:
 def clang_trace_argv(ctx: BackendContext, rel: str, include_list: Path) -> list[str]:
     include_list.parent.mkdir(parents=True, exist_ok=True)
     include_list.unlink(missing_ok=True)
-    return include_trace_argv(preprocess_argv(ctx.tools.clang, ctx, rel), include_list)
+    *options, source = preprocess_argv(ctx.tools.clang, ctx, rel)
+    return include_trace_argv([*options, MACRO_LINES_FLAG, source], include_list)
 
 
 def entered_files_problem(

@@ -5,14 +5,16 @@ from collections.abc import Iterator
 from itertools import chain
 
 from leanc.lang.clang_ast import (
+    FUNCTION_BODY_KIND,
     FUNCTION_DECL,
-    INNER_KEY,
     KIND_KEY,
     NAME_KEY,
     STATIC_STORAGE,
     STORAGE_CLASS_KEY,
     VAR_DECL,
 )
+from leanc.rules import clang_tree
+from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES
 
 __all__ = [
     "ARRAY_DECAY",
@@ -43,18 +45,13 @@ __all__ = [
 ]
 
 PARAMETER_DECL = "ParmVarDecl"
-FUNCTION_BODY = "CompoundStmt"
 CALL = "CallExpr"
 SUBSCRIPT = "ArraySubscriptExpr"
 BINARY_OPERATOR = "BinaryOperator"
-COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 UNARY_OPERATOR = "UnaryOperator"
 STEPS = frozenset({"++", "--"})
-MEMBER = "MemberExpr"
 REFERENCE = "DeclRefExpr"
-PARENTHESES = "ParenExpr"
 UNEVALUATED = "UnaryExprOrTypeTraitExpr"
-CASTS = frozenset({"CStyleCastExpr", "ImplicitCastExpr"})
 LOAD = "LValueToRValue"
 ARRAY_DECAY = "ArrayToPointerDecay"
 ADDRESS_OF = "&"
@@ -68,9 +65,7 @@ FunctionKey = tuple[str | None, str | None]
 
 
 def inner(node: dict) -> list[dict]:
-    if node[KIND_KEY] == UNEVALUATED:
-        return []
-    return [child for child in node.get(INNER_KEY, []) if KIND_KEY in child]
+    return [] if node[KIND_KEY] == UNEVALUATED else clang_tree.children(node)
 
 
 def type_text(node: dict) -> str:
@@ -83,11 +78,7 @@ def is_scalar(node: dict) -> bool:
 
 
 def nodes(root: dict) -> Iterator[dict]:
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        yield node
-        stack.extend(reversed(inner(node)))
+    return clang_tree.nodes(root, inner)
 
 
 def _parts_inside(node: dict) -> list[dict]:
@@ -143,7 +134,7 @@ class Unit:
         self.declarations = declarations
         declared = [node for node in declarations if node[KIND_KEY] == FUNCTION_DECL]
         self.functions = {
-            node[NAME_KEY]: node for node in declared if any(child[KIND_KEY] == FUNCTION_BODY for child in inner(node))
+            node[NAME_KEY]: node for node in declared if any(child[KIND_KEY] == FUNCTION_BODY_KIND for child in inner(node))
         }
         self.static_functions = {node[NAME_KEY] for node in declared if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE}
 

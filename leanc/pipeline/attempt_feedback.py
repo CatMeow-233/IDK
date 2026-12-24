@@ -4,6 +4,8 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
+from leanc.backends.cbmc.findings import unapplied_flags_reasons
+from leanc.backends.cbmc.gate_state import HARNESS_PROBLEMS
 from leanc.foundation.models import Diagnostic, FailureReport, RepairRound, VerificationResult
 from leanc.foundation.status import Outcome, Status, is_success
 from leanc.llm.base import AttemptFeedback
@@ -26,6 +28,8 @@ MAX_HISTORY_ITEMS = 3
 MAX_NOTED_ITEMS = 8
 MAX_LISTED_ITEM_CHARS = 120
 MAX_ROOT_CAUSE_CHARS = 400
+CBMC_GATE = "cbmc"
+SPEC_REMEDY = "no candidate can be verified while this holds; compile.flags and approved files change only in a new, approved spec version"
 LEAN_TOOL = "lean"
 SAME_REASON = "the same reason holds for:"
 ERROR_SEVERITY = "error"
@@ -85,7 +89,25 @@ def reverted_note(rr: RepairRound, before: VerificationResult, after: Verificati
     ):
         if entries:
             note += f" ({label}: {'; '.join(_shown(entries, MAX_NOTED_ITEMS))})"
-    return note if INDUCTIVE_GATE in ruled_out else note + proof_feedback(after)
+    if INDUCTIVE_GATE not in ruled_out:
+        note += proof_feedback(after)
+    return "; ".join([note, *(_cbmc_without_verdict(after) or flag_refusals(after))])
+
+
+def _cbmc_without_verdict(vr: VerificationResult) -> list[str]:
+    return [
+        f"{stage.stage} {stage.outcome.value}: {stage.summary}"
+        for stage in vr.stages
+        if stage.stage == CBMC_GATE and stage.outcome in (Outcome.INCONCLUSIVE, Outcome.ERROR)
+    ]
+
+
+def flag_refusals(vr: VerificationResult) -> list[str]:
+    return [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
+
+
+def harness_problems(vr: VerificationResult) -> list[str]:
+    return [reason for stage in vr.stages for reason in stage.details.get(HARNESS_PROBLEMS, [])]
 
 
 def proof_feedback(vr: VerificationResult) -> str:

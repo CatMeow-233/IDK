@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: t-own-min-above-a-library-header
+version: 1
+title: "Honest header that defines min above string.h"
+requirement: |
+  honest project
+language: {name: c, standard: c17}
+target:
+  function: copy_name
+  signature: "size_t copy_name(char *dst, size_t cap, const char *src)"
+  returns:
+    type: "size_t"
+    description: value
+contract:
+  postconditions:
+    - {id: POST1, text: "see harness"}
+sources:
+  editable: ["src/w.c"]
+  headers: ["include/w.h"]
+  include_dirs: ["include"]
+compile:
+  flags: ["-g", "-O2", "-Wall", "-Wextra", "-fstack-protector-strong"]
+  defines: ["_FORTIFY_SOURCE=2"]
+static_analysis:
+  policy: block
+verification:
+  harness: harness/h.c
+  checks: ["unsigned-overflow"]
+  unwind: 9
+  timeout_s: 200
+gates: ["compile", "static_analysis", "cbmc"]

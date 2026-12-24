@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import platform
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 
 from leanc.specs.compile_options import (
@@ -20,6 +20,8 @@ INCLUDE_DIR_FLAG = "-I"
 LONG_DEFINE_FLAG = "--define-macro="
 LONG_UNDEFINE_FLAG = "--undefine-macro="
 LONG_INCLUDE_DIR_FLAG = "--include-directory="
+DEFINE_OPTIONS = (DEFINE_FLAG, LONG_DEFINE_FLAG)
+UNDEFINE_OPTIONS = (UNDEFINE_FLAG, LONG_UNDEFINE_FLAG)
 STANDARD_FLAG_PREFIX = "-std="
 LONG_STANDARD_FLAG_PREFIX = "--std="
 CBMC_UNSIGNED_CHAR_FLAG = "--unsigned-char"
@@ -214,11 +216,9 @@ class _MacroOperations:
         else:
             self.forwarded.append((name, arg))
 
-    def undefine(self, name: str) -> bool:
-        defined_earlier = any(defined == name for defined, _ in [*self.forwarded, *self.dropped])
+    def undefine(self, name: str) -> None:
         self.forwarded = [entry for entry in self.forwarded if entry[0] != name]
         self.dropped = [entry for entry in self.dropped if entry[0] != name]
-        return defined_earlier
 
 
 @dataclass
@@ -235,8 +235,8 @@ class _Translator:
         self.macros.define(DEFINE_FLAG + value, spelling)
 
     def undefine(self, value: str, spelling: str) -> None:
-        if not self.macros.undefine(value.strip()):
-            self.not_applied.append(spelling)
+        self.macros.undefine(value.strip())
+        self.not_applied.append(spelling)
 
     def include_dir(self, value: str, spelling: str) -> None:
         self.include_args.append(INCLUDE_DIR_FLAG + value)
@@ -306,6 +306,27 @@ def _joined_option(flag: str) -> str | None:
         if flag.startswith(prefix) and len(flag) > len(prefix):
             return prefix
     return None
+
+
+def _value_of(flag: str, options: tuple[str, ...]) -> str | None:
+    option = _joined_option(flag)
+    return flag[len(option) :] if option in options else None
+
+
+def _defines(flag: str, name: str) -> bool:
+    value = _value_of(flag, DEFINE_OPTIONS)
+    return value is not None and macro_name(DEFINE_FLAG + value) == name
+
+
+def flags_without(flags: Iterable[str], left_out: Collection[str]) -> list[str]:
+    kept: list[str] = []
+    for flag in flags:
+        undefined = _value_of(flag, UNDEFINE_OPTIONS)
+        if flag not in left_out:
+            kept.append(flag)
+        elif undefined is not None:
+            kept = [earlier for earlier in kept if not _defines(earlier, undefined.strip())]
+    return kept
 
 
 def _spec_define_arg(define: str) -> str:

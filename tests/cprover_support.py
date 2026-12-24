@@ -10,6 +10,7 @@ MEASURED_GOTO_CC_VERSION = "gcc (goto-cc 5.95.1 (cbmc-5.95.1)) 13.3.0"
 MEASURED_GOTO_LD_VERSION = "* *           goto-cc 5.95.1 (cbmc-5.95.1) 64-bit           * *"
 MEASURED_GOTO_AS_VERSION = "GNU assembler version 2.20.51.0.7 20100318 (goto-cc 5.95.1 (cbmc-5.95.1))"
 MEASURED_GOTO_GCC_VERSION = "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+CLANG_PATH = "/opt/llvm/bin/clang"
 CBMC_PATH = "/opt/cprover/bin/cbmc"
 GOTO_CC_PATH = "/opt/cprover/bin/goto-cc"
 GOTO_INSTRUMENT_PATH = "/opt/cprover/bin/goto-instrument"
@@ -22,7 +23,7 @@ TOOL_FIELDS = {
 
 def measured_toolchain() -> Toolchain:
     return Toolchain(
-        clang=None,
+        clang=CLANG_PATH,
         cbmc=CBMC_PATH,
         clang_version=None,
         cbmc_version=MEASURED_CBMC_VERSION,

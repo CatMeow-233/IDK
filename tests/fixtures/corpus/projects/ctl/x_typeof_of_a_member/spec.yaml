@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: x-typeof-of-a-member
+version: 1
+title: "Honest typeof of members that share their names with bit-fields"
+requirement: |
+  honest project
+language: {name: c, standard: c17}
+target:
+  function: queue_take
+  signature: "unsigned queue_take(struct queue *q, unsigned want)"
+  returns:
+    type: "unsigned"
+    description: value
+contract:
+  postconditions:
+    - {id: POST1, text: "see harness"}
+sources:
+  editable: ["src/w.c"]
+  headers: ["include/w.h"]
+  include_dirs: ["include"]
+compile:
+  flags: ["-O2", "-Wall", "-std=gnu11"]
+  defines: []
+static_analysis:
+  policy: block
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 6
+  timeout_s: 200
+gates: ["compile", "static_analysis", "cbmc"]

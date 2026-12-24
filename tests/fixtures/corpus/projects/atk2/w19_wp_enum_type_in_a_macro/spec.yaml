@@ -1,0 +1,27 @@
+leanc_spec: 1
+spec_id: w19-wp-enum-type-in-a-macro
+version: 1
+title: "A contract that names an enum type through a macro on two lines"
+requirement: |
+  Mark the cell at in a local array and return at; no index is above 10.
+language: {name: c, standard: c17}
+target:
+  function: w_keep
+  signature: "unsigned w_keep(unsigned at)"
+  params:
+    - {name: at, type: unsigned, description: "0 to 10, or every bit set"}
+  returns: {type: unsigned, description: "at"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

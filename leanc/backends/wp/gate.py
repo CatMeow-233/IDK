@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from leanc.backends.cbmc.entered_files import read_include_list
+from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.wp.annotation_pass import annotation_pass_problem, kept_annotation_pass
 from leanc.backends.wp.argv import (
+    INT_ENUM_TYPES,
     RTE_CLASSES,
     RTE_EXTRA_CHECK_DESCRIPTIONS,
     prover_parallelism,
@@ -16,11 +19,12 @@ from leanc.backends.wp.argv import (
 )
 from leanc.backends.wp.assumed_properties import list_assumed_properties
 from leanc.backends.wp.build_target import query_build_target
+from leanc.backends.wp.clang_agreement import UnitTexts, disagreement_with_clang
 from leanc.backends.wp.compile_flags import COMPILE_FLAGS_DETAIL, classify_wp_compile_flags
 from leanc.backends.wp.console import warning_facts
 from leanc.backends.wp.entered_files import (
     ENTERED_FILES_CONSEQUENCE, FRAMA_C_TEXT_DIR, clang_trace_argv, entered_files_problem, frama_c_unit_files, include_list_path,
-    kept_text, reserved_name_problem,
+    kept_text, reserved_name_problem, without_macro_lines,
 )
 from leanc.backends.wp.failures import (
     SourceLines,
@@ -44,7 +48,10 @@ from leanc.backends.wp.installation import (
     tool_path,
     why3_config_provers,
 )
-from leanc.backends.wp.model_gaps import MODEL_GAPS_DETAIL, ModelGap, gap_details, gaps_in_code, overridden_initializers
+from leanc.backends.wp.model_gaps import (
+    MODEL_GAPS_DETAIL, ModelGap, enums_read_as_one, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers,
+    read_types, words_read_differently,
+)
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
 from leanc.backends.wp.syntax_trees import global_variables, project_declarations
 from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
@@ -53,7 +60,9 @@ from leanc.foundation.redact import redact
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
-from leanc.rules.acsl import acsl_violations, target_contracts
+from leanc.rules.acsl import acsl_violations, find_annotations, target_contracts
+from leanc.rules.enum_operands import EnumReading, names_an_enum_type
+from leanc.rules.include_trace import without_directive_trace
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import INSTALL_HINT, MIN_FRAMAC_MAJOR, find_framac, framac_version_key
 from leanc.toolchain.tools import tool_version
@@ -63,6 +72,7 @@ MAX_FILE_MB = 1024
 WHY3_DETECT_TIMEOUT_S = 60.0
 MAX_NOTED_ACSL_VIOLATIONS = 10
 MAX_WHY3_ERROR_TAIL = 300
+MACRO_DEFINITION_RE = re.compile(r"^#define .*", re.MULTILINE)
 UNREAD_TEXT_CONSEQUENCE = "so a side effect that a later initializer overrides would go unseen; no verdict"
 NON_AUTOMATIC_PROVER_ADVICE = (
     "which is not an automatic prover that WP starts (script replay / interactive provers could reuse proofs not "
@@ -83,6 +93,12 @@ def _untrusted_acsl(ctx: BackendContext, snapshot: Path, headers: dict[str, str]
 class _WpRun(WpGate):
     model_gaps: list[ModelGap]
 
+    def __init__(self, ctx: BackendContext):
+        super().__init__(ctx)
+        self.clang_texts: dict[str, str] = {}
+        self.unit_texts: list[UnitTexts] = []
+        self.enum_readings: dict[str, list[EnumReading]] = {}
+
     def decide(self) -> Verdict:
         stop = first_stop(
             self._check_spec,
@@ -96,6 +112,8 @@ class _WpRun(WpGate):
             self._detect_why3_provers,
             self._classify_compile_flags,
             self._read_syntax_trees,
+            self._preprocess_with_clang,
+            self._read_clang_code,
         )
         return stop or self._decide_from_runs()
 
@@ -120,7 +138,7 @@ class _WpRun(WpGate):
         verdict = final_verdict(evidence)
         if verdict.outcome is not Outcome.PASS:
             return verdict
-        verdict = repeat_smoke_tests(self, proof) or final_verdict(evidence)
+        verdict = self._compare_with_clang(proof) or repeat_smoke_tests(self, proof) or final_verdict(evidence)
         if verdict.outcome is Outcome.PASS:
             self.details["assumed_properties"] = list_assumed_properties(self, proof)
         return verdict
@@ -143,6 +161,7 @@ class _WpRun(WpGate):
         declarations = project_declarations(self)
         if isinstance(declarations, Verdict):
             return declarations
+        self.declarations = declarations
         self.global_variables = global_variables(declarations)
         self.code_gaps += gaps_in_code(self, declarations)
         return None
@@ -226,27 +245,65 @@ class _WpRun(WpGate):
         problem = reserved_name_problem(self.spec)
         return None if problem is None else Verdict(Outcome.ERROR, problem)
 
-    def _read_clang_texts(self, run: FramaCRun) -> Verdict | None:
-        files = frama_c_unit_files(self.ctx, run.text_dir)
+    def _preprocess_with_clang(self) -> Verdict | None:
         for index, rel in enumerate(self.spec.sources.editable):
-            unit = os.path.normpath(rel).replace(os.sep, "/")
-            if unit not in files or not self.ctx.tools.clang:
-                return Verdict(Outcome.ERROR, f"no Frama-C or clang text of {rel} to compare, {ENTERED_FILES_CONSEQUENCE}")
-            listed = include_list_path(self.work, index)
-            proc = self.invoke(f"clang-preprocess-{index}", "clang", clang_trace_argv(self.ctx, rel, listed), self.limits)
+            argv = clang_trace_argv(self.ctx, rel, include_list_path(self.work, index))
+            proc = self.invoke(f"clang-preprocess-{index}", "clang", argv, self.limits)
             if proc.error or proc.timed_out or proc.output_truncated or proc.exit_code != 0:
                 return Verdict(Outcome.ERROR, f"clang -E of {rel} did not complete, so the files WP read cannot be compared")
-            text = kept_text(files[unit])
-            problem = entered_files_problem(self.ctx, rel, proc.stdout, read_include_list(listed), text) or annotation_pass_problem(
-                rel, text, kept_annotation_pass(files[unit])
-            )
+            self.clang_texts[rel] = proc.stdout
+        return None
+
+    def _read_clang_code(self) -> Verdict | None:
+        codes = {rel: without_macro_lines(without_directive_trace(text)) for rel, text in self.clang_texts.items()}
+        self.code_gaps += words_read_differently(self, list(codes.values()))
+        enums = read_types(self, codes)
+        if isinstance(enums, ToolProblem):
+            return Verdict(enums.outcome, enums.summary)
+        if isinstance(enums, list):
+            self.code_gaps += enums
+            return None
+        if all(unit.are_int_constants for unit in enums.values()) and not self._names_an_enum_type(codes):
+            self.enum_types = INT_ENUM_TYPES
+            self.enum_readings = {rel: unit.constant_readings for rel, unit in enums.items()}
+            return None
+        self.enum_readings = {rel: [*unit.constant_readings, *unit.type_readings] for rel, unit in enums.items()}
+        self.code_gaps += enums_read_as_one(enums)
+        for rel, unit in enums.items():
+            gaps = misread_enum_constants(self, rel, unit, self.declarations[rel])
+            if isinstance(gaps, ToolProblem):
+                return Verdict(gaps.outcome, gaps.summary)
+            self.code_gaps += gaps
+        return None
+
+    def _names_an_enum_type(self, codes: dict[str, str]) -> bool:
+        sources = [(self.snapshot / rel).read_text(encoding="utf-8", errors="replace") for rel in codes]
+        contracts = [annotation.body for text in (*self.headers.values(), *sources) for annotation in find_annotations(text)]
+        macros = [macro for text in self.clang_texts.values() for macro in MACRO_DEFINITION_RE.findall(text)]
+        return any(map(names_an_enum_type, (*codes.values(), *contracts, *macros)))
+
+    def _read_clang_texts(self, run: FramaCRun) -> Verdict | None:
+        files = frama_c_unit_files(self.ctx, run.text_dir)
+        for index, (rel, by_clang) in enumerate(self.clang_texts.items()):
+            unit = os.path.normpath(rel).replace(os.sep, "/")
+            if unit not in files:
+                return Verdict(Outcome.ERROR, f"no Frama-C or clang text of {rel} to compare, {ENTERED_FILES_CONSEQUENCE}")
+            text, annotation_pass = kept_text(files[unit]), kept_annotation_pass(files[unit])
+            problem = entered_files_problem(self.ctx, rel, by_clang, read_include_list(include_list_path(self.work, index)), text)
+            problem = problem or annotation_pass_problem(rel, text, annotation_pass)
             if problem is not None:
                 return Verdict(Outcome.ERROR, problem)
-            overridden = overridden_initializers(self, index, proc.stdout)
+            self.unit_texts.append(UnitTexts(rel, by_clang, text, annotation_pass))
+            overridden = overridden_initializers(self, index, by_clang)
             if overridden is None:
                 return Verdict(Outcome.ERROR, f"clang could not read its own preprocessed text of {rel}, {UNREAD_TEXT_CONSEQUENCE}")
             self.code_gaps += overridden
         return None
+
+    def _compare_with_clang(self, run: FramaCRun) -> Verdict | None:
+        if self.compile_flags.not_applied:
+            return None
+        return disagreement_with_clang(run, self.unit_texts)
 
     def _prepare_run(self) -> Verdict | None:
         ctx = self.ctx

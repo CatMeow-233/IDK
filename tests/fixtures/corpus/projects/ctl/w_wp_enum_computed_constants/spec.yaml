@@ -1,0 +1,29 @@
+leanc_spec: 1
+spec_id: w-wp-enum-computed-constants
+version: 1
+title: "Honest WP proof with enum constants that are computed from other constants"
+requirement: |
+  Return the bits of flags that the mode allows, or W_NOTHING if the key is none of the table.
+language: {name: c, standard: c17}
+target:
+  function: w_allowed
+  signature: "int w_allowed(unsigned flags, enum w_key key, enum w_mode mode)"
+  params:
+    - {name: flags, type: "unsigned", description: "any value"}
+    - {name: key, type: "enum w_key", description: "any value"}
+    - {name: mode, type: "enum w_mode", description: "any value"}
+  returns: {type: "int", description: "the allowed bits, or W_NOTHING"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

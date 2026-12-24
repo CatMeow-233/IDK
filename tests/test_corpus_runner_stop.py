@@ -5,6 +5,7 @@ import signal
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,8 @@ CHILD_TIMEOUT_S = 30
 WORKER_WAIT_S = 10
 LATE_WORK_S = 0.3
 QUICK_CHILD = [sys.executable, "-c", "pass"]
+OVERLAP_S = 0.2
+WP_SPEC = Path(__file__).resolve().parent.parent / "examples" / "wp_safe_array_get" / "spec.yaml"
 DEFAULT_HANDLERS = (signal.SIG_DFL, signal.default_int_handler)
 
 
@@ -90,3 +93,22 @@ def test_run_all_joins_running_workers_before_it_raises(tmp_path):
     with pytest.raises(RunnerFailed):
         run_all({"a/one": tmp_path, "b/two": tmp_path}, runner, tmp_path, jobs=2)
     assert late_finished.is_set()
+
+
+def test_projects_with_the_wp_gate_run_after_the_others_and_never_beside_another_run(tmp_path):
+    projects = {key: tmp_path / key.replace("/", "-") for key in ("a/wp", "b/one", "c/two", "d/wp")}
+    for key, project in projects.items():
+        project.mkdir()
+        (project / "spec.yaml").write_text(WP_SPEC.read_text() if key.endswith("wp") else "not a spec")
+    running: list[str] = []
+    beside: list[tuple[str, int]] = []
+
+    def runner(key, project, work):
+        running.append(key)
+        time.sleep(OVERLAP_S)
+        beside.append((key, len(running)))
+        running.remove(key)
+        return Observation(key, error="done")
+
+    assert [observation.key for observation in run_all(projects, runner, tmp_path, jobs=2)] == sorted(projects)
+    assert {key for key, _ in beside[:2]} == {"b/one", "c/two"} and beside[2:] == [("a/wp", 1), ("d/wp", 1)]

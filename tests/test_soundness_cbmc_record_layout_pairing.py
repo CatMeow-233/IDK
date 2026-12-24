@@ -13,6 +13,8 @@ from record_layout_support import (
     clang_runs_the_index_outside_the_window,
     layout_error,
     layout_refusal,
+    step_of,
+    without_comparing_layouts_and_constants,
     without_the_layout_step,
 )
 
@@ -73,9 +75,9 @@ class SwappedTwin:
 SWAPPED_TWINS = {
     "block-scope records sharing a tag": SwappedTwin(
         f"static size_t w_a(void) {{{{ struct w_s {{{{ {ZERO_WIDTH_GAP} }}}} v; {{first}}v.c = 1; v.d = 2; "
-        "return sizeof v + (size_t)(v.d - v.c - 1); }}\n"
+        f"return {step_of('v')} + (size_t)(v.d - v.c - 1); }}}}\n"
         f"static size_t w_b(void) {{{{ struct w_s {{{{ {ALIGNED_HEAD} }}}} v; {{second}}v.c = 1; v.d = 2; "
-        "return sizeof v - 5 + (size_t)(v.d - v.c - 1); }}\n",
+        f"return {step_of('v')} - 5 + (size_t)(v.d - v.c - 1); }}}}\n",
         "(w_a() - 8) * 3 + w_b()",
         ("v", "v"),
         (5, 8),
@@ -84,7 +86,7 @@ SWAPPED_TWINS = {
     "unnamed records declared on one line": SwappedTwin(
         f"static size_t w_a(void) {{{{ struct {{{{ {ZERO_WIDTH_GAP} }}}} v; struct {{{{ {ALIGNED_HEAD} }}}} u; "
         "{first}{second}v.c = 1; v.d = 2; u.c = 1; u.d = 2; "
-        "return sizeof v * 8 + sizeof u + (size_t)(v.d - v.c - 1) + (size_t)(u.d - u.c - 1); }}\n",
+        f"return {step_of('v')} * 8 + {step_of('u')} + (size_t)(v.d - v.c - 1) + (size_t)(u.d - u.c - 1); }}}}\n",
         "w_a() == 48 ? 4 : 0",
         ("v", "u"),
         (5, 8),
@@ -218,9 +220,9 @@ def test_a_type_the_step_cannot_compare_stops_the_gate(tmp_path, needs_layout_to
 
 
 @pytest.mark.parametrize("name", UNCOMPARED_BEFORE)
-def test_without_the_layout_step_cbmc_passes_the_uncompared_type(tmp_path, needs_layout_tools, monkeypatch, name):
+def test_without_both_comparisons_cbmc_passes_the_uncompared_type(tmp_path, needs_layout_tools, monkeypatch, name):
     shape, _ = UNCOMPARED_BEFORE[name]
-    without_the_layout_step(monkeypatch)
+    without_comparing_layouts_and_constants(monkeypatch)
     res = run_cbmc(shape.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
 

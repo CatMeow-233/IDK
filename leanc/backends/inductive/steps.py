@@ -51,10 +51,14 @@ class ToolSteps:
             cwd=Path(os.path.abspath(ctx.snapshot_dir)),
         )
 
-    def run(self, tool: str, label: str, argv: list[str], env_extra: dict[str, str] | None = None) -> StepRun:
-        proc = self.ctx.run(argv, limits=self.limits, cwd=self.cwd, mounts=self.mounts, env_extra=env_extra)
+    def run(
+        self, tool: str, label: str, argv: list[str], env_extra: dict[str, str] | None = None, *, dump_limits: Limits | None = None
+    ) -> StepRun:
+        limits = dump_limits or self.limits
+        proc = self.ctx.run(argv, limits=limits, cwd=self.cwd, mounts=self.mounts, env_extra=env_extra)
         self.argv[label] = list(argv)
-        self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, self.ctx.log_name(STAGE, label)))
+        log_name = None if dump_limits else self.ctx.log_name(STAGE, label)
+        self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, log_name))
         return StepRun(label, proc)
 
     def run_problem(self, run: StepRun) -> BuildProblem | None:
