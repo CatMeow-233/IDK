@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL
 from leanc.backends.cbmc.library_models import MEMORY_HELPER_PREFIX
-from leanc.foundation.models import Diagnostic
+from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, LOAD, Unit, called_function, inner, nodes, type_text
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects
+from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
 __all__ = [
     "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "pointers_made_from_integers", "unknown_pointer_diagnostic", "unknown_pointers",
@@ -20,7 +21,13 @@ UNKNOWN_POINTER_RULE_ID = "unknown-pointer"
 CPROVER_PREFIX = "__CPROVER_"
 TARGETS_KEY, POINTER_KEY = "PointsToSet", "Pointer"
 NULL_TARGET = "object_descriptor(NULL-object, "
+ANY_OBJECT = "unknown"
 UNKNOWN_TARGET_RE = re.compile(r"unknown|object_descriptor\((?:integer_address,.*|[^,]*\$object[!@#\d]*,.*)\)")
+CHECKED_POINTER_RE = re.compile(
+    rf"(?:cast\()*(?:{KNOWN_OBJECT_CHECK}|(?P<function>\w+))::(?(function)\$tmp::tmp_statement_expression(?:\$\d+)?|1::(?:first|second))"
+    r"!\d+@\d+(?:, [^()]*\))*(?: \+ .*)?"
+)
+PLACE_IN_AN_OBJECT_RE = re.compile(r"object_descriptor\(.*, -?[1-9]\d*\)")
 RENAMING_RE = re.compile(r"[!@#]\d+")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
 MAX_POINTER_CHARS = 80
@@ -37,7 +44,7 @@ def _shown(pointer: str) -> str:
     if _is_a_memory_helper(pointer):
         return GIVEN_TO_A_MEMORY_FUNCTION
     scope = SCOPE_RE.search(pointer)
-    name = SCOPE_RE.sub("", RENAMING_RE.sub("", pointer)).replace("..", ".").replace("[[", "[").replace("]]", "]")
+    name = SCOPE_RE.sub("", RENAMING_RE.sub("", pointer)).replace("$object..", "->").replace("..", ".").replace("[[", "[").replace("]]", "]")
     return name[:MAX_POINTER_CHARS] + (f" in {scope[1]}()" if scope else "")
 
 
@@ -48,6 +55,13 @@ def _is_a_memory_helper(pointer: str) -> bool:
 
 def _is_unknown(target: str) -> bool:
     return UNKNOWN_TARGET_RE.fullmatch(target) is not None
+
+
+def _has_a_check(pointer: str, targets: Sequence[str], functions: Collection[str]) -> bool:
+    checked = CHECKED_POINTER_RE.fullmatch(pointer)
+    if checked is None or ANY_OBJECT not in targets:
+        return False
+    return checked["function"] in functions if checked["function"] else not any(map(PLACE_IN_AN_OBJECT_RE.fullmatch, targets))
 
 
 def _is_null(target: str) -> bool:
@@ -96,17 +110,27 @@ def pointers_made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
                     yield MADE_FROM_AN_INTEGER.format(function=function)
 
 
-def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None) -> list[str]:
+def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None, *, has_checks: bool = False) -> list[str]:
     chosen = units is None or _an_assumption_chooses_a_pointer(units)
+    checked = {name for unit in units for name in unit.functions} if has_checks and units else frozenset()
+    accesses = [(message[POINTER_KEY], message[TARGETS_KEY]) for message in messages if TARGETS_KEY in message]
     dereferenced = {
-        _shown(message[POINTER_KEY])
-        for message in messages
-        if TARGETS_KEY in message and _object_may_be_missing(message[POINTER_KEY], message[TARGETS_KEY], chosen=chosen)
+        _shown(pointer)
+        for pointer, targets in accesses
+        if _object_may_be_missing(pointer, targets, chosen=chosen) and not (has_checks and _has_a_check(pointer, targets, checked))
     }
     return sorted(dereferenced.union(pointers_made_from_integers(units or ()) if chosen else ()))
 
 
-def unknown_pointer_diagnostic(pointers: Sequence[str]) -> Diagnostic:
-    more = f" (+{len(pointers) - MAX_LISTED_ITEMS} more)" if len(pointers) > MAX_LISTED_ITEMS else ""
-    message = f"no known object behind {', '.join(pointers[:MAX_LISTED_ITEMS])}{more}: {UNKNOWN_OBJECT}"
-    return Diagnostic(tool=TOOL, rule_id=UNKNOWN_POINTER_RULE_ID, severity="warning", message=message)
+def _listed(items: Sequence[str]) -> str:
+    more = f" (+{len(items) - MAX_LISTED_ITEMS} more)" if len(items) > MAX_LISTED_ITEMS else ""
+    return ", ".join(items[:MAX_LISTED_ITEMS]) + more
+
+
+def unknown_pointer_diagnostic(pointers: Sequence[str], places: Sequence[Location] = ()) -> Diagnostic:
+    lines = list(dict.fromkeys(place.short() for place in places))
+    used = f", used at {_listed(lines)}" if lines else ""
+    message = f"no known object behind {_listed(pointers)}{used}: {UNKNOWN_OBJECT}"
+    return Diagnostic(
+        tool=TOOL, rule_id=UNKNOWN_POINTER_RULE_ID, severity="warning", message=message, location=places[0] if places else None
+    )

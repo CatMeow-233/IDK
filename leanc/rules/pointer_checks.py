@@ -13,7 +13,8 @@ from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, Wrap, end_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 
 __all__ = [
-    "INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "pointer_checks", "variables_that_start_arbitrary",
+    "INTEGER_TO_POINTER", "arbitrary_start_values", "code_of_assumptions", "compares_objects", "pointer_checks", "points_to_an_object",
+    "variables_that_start_arbitrary",
 ]
 
 INSERTED_NAMES = "lean_c_pointer"
@@ -52,13 +53,13 @@ def _is_a_number(pointer: dict) -> bool:
     return pointer.get("castKind") in NUMBERS_AS_POINTERS
 
 
-def _points_to_an_object(operand: dict) -> bool:
+def points_to_an_object(operand: dict) -> bool:
     spelled = type_text(operand)
     return "*" in spelled and _FUNCTION_POINTER_RE.search(spelled) is None and not _is_a_number(operand)
 
 
 def compares_objects(node: dict) -> bool:
-    return node["kind"] == BINARY_OPERATOR and node["opcode"] in EQUALITIES and all(map(_points_to_an_object, inner(node)))
+    return node["kind"] == BINARY_OPERATOR and node["opcode"] in EQUALITIES and all(map(points_to_an_object, inner(node)))
 
 
 def _comparison(node: dict) -> tuple[Wrap, ...]:
@@ -85,7 +86,7 @@ def _assumptions(root: dict) -> Iterator[dict]:
     return (node for node in nodes(root) if node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS)
 
 
-def _code_of_assumptions(root: dict) -> set[int]:
+def code_of_assumptions(root: dict) -> set[int]:
     assumed = {id(part) for assumption in _assumptions(root) for part in nodes(assumption)}
     used_by = [
         (node["referencedDecl"]["name"], declaration.get("name"))
@@ -103,7 +104,7 @@ def _code_of_assumptions(root: dict) -> set[int]:
 def pointer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
     subscripted: set[int] = set()
-    assumed = _code_of_assumptions(root)
+    assumed = code_of_assumptions(root)
     for node, is_constant in evaluated_nodes(root):
         if node["kind"] == SUBSCRIPT:
             subscripted |= {id(operand) for operand in inner(node)}

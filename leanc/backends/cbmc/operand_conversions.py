@@ -33,6 +33,7 @@ from leanc.rules.missing_checks import (
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
+from leanc.rules.pointer_uses import not_null_checks, with_known_objects
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.truth_values import truth_value_checks
@@ -99,6 +100,7 @@ class _Insertions:
     enum_reads: tuple[Wrap, ...] = ()
     statements: tuple[Wrap, ...] = ()
     accesses: tuple[PointerAccess, ...] = ()
+    pointers: tuple[Wrap, ...] | None = None
 
     @property
     def for_clang(self) -> EnumRewrite:
@@ -133,6 +135,17 @@ class ReadUnit:
 
     def mandatory_checks_beside(self, member_arrays: frozenset[str]) -> str:
         return self.inserted.mandatory_checks(self.checked, member_arrays)
+
+    @property
+    def with_pointer_checks(self) -> ReadUnit:
+        return self._with_statements(self.inserted.pointers or ())
+
+    @property
+    def with_known_objects(self) -> ReadUnit:
+        return self._with_statements(with_known_objects(self.inserted.pointers or ()))
+
+    def _with_statements(self, added: tuple[Wrap, ...]) -> ReadUnit:
+        return replace(self, inserted=replace(self.inserted, statements=(*self.inserted.statements, *added)))
 
 
 @dataclass(frozen=True)
@@ -237,7 +250,8 @@ class _Unit:
         if reserved is not None:
             raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
         statements = (*block_ends(root, view), *arbitrary_start_values(root))
-        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, statements, accesses)
+        pointers = not_null_checks(root, view)
+        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, statements, accesses, pointers)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)

@@ -31,7 +31,7 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit as SyntaxTree
 from leanc.rules.preprocessor import has_linemarker_for
-from leanc.toolchain.context import BackendContext
+from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 
 __all__ = [
     "BUILD_SUBDIR",
@@ -47,6 +47,7 @@ __all__ = [
     "prepare_inputs",
     "preprocessed_harness",
     "with_library_models",
+    "with_pointer_checks",
 ]
 
 BUILD_SUBDIR = "cbmc"
@@ -55,6 +56,7 @@ WITH_DEFINE = " with LEANC_VACUITY_CHECK"
 VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
+POINTERS_SUFFIX = "_pointers"
 MANDATORY_CHECKS_DIR = "mandatory_checks"
 OPERANDS_DIR = "operands"
 MEMBER_ARRAYS_FILE = "member_arrays.txt"
@@ -70,6 +72,7 @@ MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
 LIBRARY_UNIT = "+library_models.i"
+KNOWN_OBJECT_FILE, KNOWN_OBJECT_UNIT = "known_object.c", "+known_object.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -85,6 +88,8 @@ class ProgramInputs:
     unconverted: ToolProblem | None = None
     trees: tuple[SyntaxTree, ...] | None = None
     library: tuple[str, ...] = ()
+    read: tuple[tuple[_Unit, ReadUnit], ...] = ()
+    member_arrays: frozenset[str] = frozenset()
 
     @property
     def declaring_units(self) -> tuple[str, ...]:
@@ -360,6 +365,22 @@ def prepare_inputs(
         clang_views=views,
         unconverted=problems[-1] if problems else None,
         trees=_trees(converted),
+        read=tuple(zip(units, converted)),
+        member_arrays=member_arrays,
+    )
+
+
+def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs) -> ProgramInputs | None:
+    if inputs.unconverted is not None or any(read.inserted.pointers is None for _, read in inputs.read):
+        return None
+    root = _build_root(ctx)
+    units = [_with_text(unit, read.with_known_objects.text_beside(inputs.member_arrays)) for unit, read in inputs.read]
+    known_object = _write(root, KNOWN_OBJECT_UNIT, (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8"))
+    return replace(
+        inputs,
+        verify=tuple(_write(root / f"{VERIFY_DIR}{POINTERS_SUFFIX}", unit.target, unit.verify) for unit in units),
+        vacuity=tuple(_write(root / f"{VACUITY_DIR}{POINTERS_SUFFIX}", unit.target, unit.vacuity) for unit in units if unit.vacuity is not None),
+        library=(*inputs.library, known_object),
     )
 
 

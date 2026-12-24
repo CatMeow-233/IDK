@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from enum_operand_support import SOURCE, DirectRuns, enum_context
+from record_layout_support import HARNESS, layout_project
+
+from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
+from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
+from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
+from leanc.backends.cbmc.program_inputs import KNOWN_OBJECT_FILE
+from leanc.backends.cbmc.unknown_pointers import unknown_pointers
+from leanc.foundation.status import Outcome
+from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
+from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
+from leanc.toolchain.context import leanc_runtime_dir
+
+DECLARATIONS = f"""# 1 "{SOURCE}"
+void *malloc(unsigned long); int memcmp(const void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
+int nondet_int(void); _Bool nondet_bool(void); int *nondet_pointer(void);
+struct node {{ struct node *left, *right; int key; }}; struct list {{ struct node *first, *last; }};
+struct ops {{ int (*read)(int); int *cell; }}; struct device {{ const struct ops *ops; int level; }};
+static int first[2], second[2]; static struct node one, two, three;
+union word {{ int *p; double d; unsigned long n; unsigned char bytes[8]; }};
+static int appended(struct list *l, struct node *n) {{ if (l == 0 || n == 0) return -1; n->right = 0; l->last->right = n; l->last = n; return 0; }}
+static int used(const struct device *d) {{ if (!d || !d->ops || !d->ops->cell) return -1; *d->ops->cell = 9; return d->level; }}
+static int peek(const struct node *n) {{ return n && n->left && n->left->right ? n->left->right->key : -1; }}
+static struct node *inserted(struct node *root, struct node *n) {{
+    struct node **link = &root;
+    while (*link) link = n->key < (*link)->key ? &(*link)->left : &(*link)->right;
+    *link = n;
+    return root;
+}}
+"""
+MAYBE = "nondet_bool() ? &{0} : ({1} *)0"
+BEHIND_A_NULL_POINTER = {
+    "list": f"struct list l = {{&one, &one}}; struct list *to = {MAYBE.format('l', 'struct list')}; int e = appended(to, &two);"
+    " __CPROVER_assert(e == (to ? 0 : -1) && one.right == (to ? &two : 0), CLAIM);",
+    "field of a field": f"struct ops o = {{0, {MAYBE.format('first[0]', 'int')}}}; struct device d = {{{MAYBE.format('o', 'struct ops')}, 1}};"
+    f" int e = used({MAYBE.format('d', 'struct device')}); __CPROVER_assert(first[0] == (e < 0 ? 0 : 9), CLAIM);",
+    "tree": f"one.left = {MAYBE.format('two', 'struct node')}; two.right = {MAYBE.format('three', 'struct node')}; three.key = 5;"
+    f" int k = peek({MAYBE.format('one', 'struct node')}); __CPROVER_assert(k == -1 || k == 5, CLAIM);",
+    "insertion": "one.key = nondet_int(); two.key = nondet_int(); three.key = nondet_int(); struct node *root = 0;"
+    " root = inserted(root, &one); root = inserted(root, &two); root = inserted(root, &three);"
+    " __CPROVER_assert(root == &one && (two.key < one.key ? one.left == &two : one.right == &two), CLAIM);",
+}
+WRONG = {
+    "list": ("l->last = n; return 0;", "return 0;", "l.last == (to ? &two : &one)"),
+    "field of a field": ("*d->ops->cell = 9;", "if (d->level) *d->ops->cell = 8;", None),
+    "tree": ("n->left->right->key : -1", "n->left->key : -1", None),
+    "insertion": ("? &(*link)->left : &(*link)->right", "? &(*link)->right : &(*link)->left", None),
+}
+STORE = '*p = 9; __CPROVER_assert(first[0] == 0, "the store is lost");'
+SAME_BYTES = "int *p, *q = first; if (memcmp(&p, &q, sizeof p) != 0) return 0;"
+IN_A_DOUBLE = "union word from, to; from.p = {0}; to.d = from.d; int *p = to.p;"
+AT_AN_ELEMENT = "union word from, to; from.p = first; if (nondet_bool()) to.p = {0}; else to.d = from.d; int *p = to.p, *q; __CPROVER_assume(q == second);"
+LOST = [
+    f"{SAME_BYTES} {STORE}",
+    f"int *p, *q = first; if (*(unsigned long *)&p != *(unsigned long *)&q) return 0; {STORE}",
+    f"int *p; if (!__CPROVER_same_object(p, first) || __CPROVER_POINTER_OFFSET(p) != 0) return 0; {STORE}",
+    f"int *p = nondet_pointer(), *q = first; if (memcmp(&p, &q, sizeof p) != 0) return 0; {STORE}",
+    f"{IN_A_DOUBLE.format('first')} {STORE}",
+    f"int *p; __CPROVER_assume(p == first || p == second); {STORE}",
+    f"struct ops o; __CPROVER_assume(o.cell == first || o.cell == second); int *p = o.cell; {STORE}",
+    f"{AT_AN_ELEMENT.format('second')} {STORE}",
+    f"{AT_AN_ELEMENT.format('&first[1]')} {STORE}",
+]
+LOST_ELEMENT = (
+    "union word from, to; from.p = &first[1]; if (nondet_bool()) to.p = first; else to.d = from.d; int *p = to.p, *q; __CPROVER_assume(q == second);"
+    ' *p = 9; __CPROVER_assert(first[1] == 0, "the store is lost");'
+)
+CHECKED, HELPER = "f::$tmp::tmp_statement_expression$2!0@1", f"{KNOWN_OBJECT_CHECK}::1::first!0@3"
+AN_OBJECT, INSIDE_AN_OBJECT = "object_descriptor(w, 0)", "object_descriptor(w, 8)"
+TARGETS = {
+    (CHECKED, "unknown"): True,
+    (f"{CHECKED} + cast(f::1::i!0@1#2, signedbv[64])", "unknown"): True,
+    (f"cast({CHECKED}, signedbv[8]*)", "unknown", AN_OBJECT): True,
+    (CHECKED, "unknown", INSIDE_AN_OBJECT): True,
+    (HELPER, "unknown", AN_OBJECT): True,
+    (HELPER, "unknown", "object_descriptor(w[0], unknown)"): True,
+    (HELPER, INSIDE_AN_OBJECT): True,
+    (HELPER, "unknown", INSIDE_AN_OBJECT): False,
+    (HELPER, "unknown", "object_descriptor(integer_address, unknown)"): True,
+    (HELPER, "object_descriptor(integer_address, unknown)"): False,
+    (CHECKED, "unknown", "object_descriptor(f::1::p$object, 0)"): True,
+    (CHECKED, "object_descriptor(f::1::p$object, 0)"): False,
+    (CHECKED.replace("f::", "strlen::"), "unknown"): False,
+    ("f::1::p!0@1", "unknown"): False,
+    (f"{CHECKED}..next", "unknown"): False,
+}
+CALLED_ASSUMPTION = {"kind": "DeclRefExpr", "referencedDecl": {"kind": "FunctionDecl", "name": "__CPROVER_assume"}}
+HIDDEN_ACCESS = "static int at(int (*f)(int)) { return (*({ int (*g)(int) = f; g; }))(1); }"
+CHECK_RE = re.compile(r"\(\{ __auto_type lean_c_pointer_used = \(([^(){}]*)\);")
+PLACES = """static int places(struct node *n, struct node nodes[], int i, int table[2][3], int **rows, const char *text, int (*call)(int))
+{
+    struct node own = {0, 0, 1}, *moved = &own; int cells[2] = {0, 0}; const int size = sizeof n->key;
+    n->key = own.key + moved->key + cells[i] + table[i][1] + rows[i][2]; *(n + 1) = nodes[i]; *text++; (&own)->key = (*call)(size);
+    return "text"[i] + __extension__ ({ struct node *inner = n; inner; })->key;
+}
+"""
+BOX = """#include "w.h"
+struct box { const unsigned char *cells; size_t count; };
+static unsigned last_of(const struct box *b, const size_t *n)
+{
+    if (!b || (!n || !*n))
+        return 0;
+    return *b->cells;
+}
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    struct box own = {table, count};
+    return last_of(count & 1 ? &own : 0, count > 1 ? &count : 0);
+}
+"""
+CHOSEN_TABLE = "const unsigned char *at; LEANC_ASSUME(at == table || at == spare);"
+
+
+def read_unit(tmp_path: Path, text: str) -> ReadUnit:
+    ctx = enum_context(tmp_path)
+    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "unit", DirectRuns(ctx, []), ())
+
+
+def program(statements: str, declarations: str = DECLARATIONS) -> str:
+    return f"{declarations}int main(void) {{ {statements.replace('CLAIM', chr(34) + 'claim' + chr(34))} return 0; }}\n"
+
+
+def cbmc(tmp_path: Path, text: str, *files: Path) -> CbmcOutput:
+    unit = tmp_path / "unit.i"
+    unit.write_text(text, encoding="utf-8")
+    argv = ["cbmc", str(unit), *map(str, files), "--unwind", "9", "--unwinding-assertions", "--pointer-check", SHOW_POINTS_TO_SETS, "--json-ui"]
+    return interpret_output(subprocess.run(argv, capture_output=True, text=True, timeout=240, check=False).stdout)
+
+
+def failed(output: CbmcOutput) -> set[str]:
+    assert output.results, output.errors
+    return {result["description"] for result in output.results if result["status"] != PROPERTY_HOLDS}
+
+
+def both_runs(tmp_path: Path, text: str) -> tuple[set[str], list[str], set[str], list[str]]:
+    read = read_unit(tmp_path, text)
+    plain = cbmc(tmp_path, read.text)
+    checked = cbmc(tmp_path, read.with_known_objects.text, leanc_runtime_dir() / KNOWN_OBJECT_FILE)
+    trees = [read.tree]
+    return failed(plain), unknown_pointers(plain.messages, trees), failed(checked), unknown_pointers(checked.messages, trees, has_checks=True)
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("name", BEHIND_A_NULL_POINTER)
+def test_a_pointer_read_behind_a_null_pointer_is_proved_to_have_a_known_object(tmp_path, name):
+    plain, unknown, checked, unproved = both_runs(tmp_path, program(BEHIND_A_NULL_POINTER[name]))
+    assert plain == checked == set() and unknown and unproved == []
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("name", WRONG)
+def test_the_run_with_the_checks_still_finds_the_wrong_neighbour(tmp_path, name):
+    correct, wrong, claim = WRONG[name]
+    statements = BEHIND_A_NULL_POINTER[name] + (f' __CPROVER_assert({claim}, "claim");' if claim else "")
+    text = program(statements)
+    assert text.count(correct) == 1
+    _, _, checked, _ = both_runs(tmp_path, text.replace(correct, wrong))
+    assert checked == {"claim"}
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("statements", [*LOST, LOST_ELEMENT])
+def test_a_lost_store_that_no_pointer_check_reports_is_not_proved(tmp_path, statements):
+    plain, unknown, checked, unproved = both_runs(tmp_path, program(statements))
+    assert plain == set() and unknown and (KNOWN_OBJECT in checked or unproved)
+
+
+@pytest.mark.parametrize("message", TARGETS)
+def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message):
+    pointer, *targets = message
+    choosing = {"kind": "CallExpr", "inner": [CALLED_ASSUMPTION, {"kind": "CallExpr", "inner": [{"kind": "DeclRefExpr"}]}]}
+    unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}}, nodes=lambda: [choosing])
+    assert (unknown_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], has_checks=True) == []) == TARGETS[message]
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
+    read = read_unit(tmp_path, program("return places(0, 0, 0, 0, 0, 0, 0);", DECLARATIONS + PLACES))
+    text = read.with_pointer_checks.text
+    checked = CHECK_RE.findall(text[text.index("static int places") :])
+    assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++"]
+    assert text.count(NOT_NULL) - read.text.count(NOT_NULL) == len(read.inserted.pointers) and KNOWN_OBJECT not in text
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("declarations", [HIDDEN_ACCESS, "static int lean_c_pointer_used;", f"_Bool {KNOWN_OBJECT_CHECK}(const void *);"])
+def test_a_unit_that_cannot_take_the_checks_keeps_its_refusal(tmp_path, declarations):
+    assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).inserted.pointers is None
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_the_bounded_gate_accepts_a_field_behind_a_null_check(tmp_path):
+    result = run_cbmc(layout_project(tmp_path, source=BOX))
+    assert result.outcome is Outcome.PASS and result.details["unknown_pointers"] == [], result.summary
+    assert result.details["raw"]["pointers"] != result.details["raw"]["verify"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_the_bounded_gate_names_the_line_that_uses_a_pointer_without_a_known_object(tmp_path):
+    harness = HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count").replace(
+        "    unsigned total = w_tally(table,", f"    {CHOSEN_TABLE}\n    unsigned total = w_tally(at,"
+    )
+    result = run_cbmc(layout_project(tmp_path, source=BOX, harness=harness))
+    assert result.outcome is Outcome.INCONCLUSIVE and "used at src/w.c:7 in last_of()" in result.summary, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_the_bounded_gate_reports_the_counterexample_behind_the_null_check(tmp_path):
+    result = run_cbmc(layout_project(tmp_path, source=BOX.replace("*b->cells", "b->cells[*n + 3]")))
+    assert result.outcome is Outcome.FAIL, result.summary

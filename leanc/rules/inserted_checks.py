@@ -10,8 +10,10 @@ __all__ = [
     "BEYOND_THE_NARROW_TYPE",
     "CHECKED_VALUE",
     "INSERTED_NAME_RE",
+    "KNOWN_OBJECT",
     "LEFT_VALUE",
     "NOT_A_NUMBER",
+    "NOT_NULL",
     "NO_TRUTH_VALUE",
     "OUTSIDE_THE_ARRAY",
     "OUT_OF_RANGE",
@@ -32,6 +34,8 @@ BEYOND_THE_FLOAT = "arithmetic overflow on floating-point narrowing"
 BEYOND_THE_BIT_FIELD = "arithmetic overflow on integer to bit-field type conversion"
 BEYOND_THE_NARROW_TYPE = "arithmetic overflow on type conversion of the result of ++ or --"
 NO_TRUTH_VALUE = "a _Bool whose byte is neither 0 nor 1"
+NOT_NULL = "a pointer that the program uses is not NULL"
+KNOWN_OBJECT = "CBMC knows the object of a pointer that the program uses"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
@@ -41,6 +45,8 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     BEYOND_THE_BIT_FIELD: "overflow",
     BEYOND_THE_NARROW_TYPE: "overflow",
     NO_TRUTH_VALUE: "truth-value",
+    NOT_NULL: "pointer_dereference",
+    KNOWN_OBJECT: "pointer_dereference",
 }
 
 

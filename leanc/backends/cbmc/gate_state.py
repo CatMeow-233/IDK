@@ -38,7 +38,7 @@ from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, unknown_pointer_diagnostic, unknown_pointers
 from leanc.backends.counterexample.locations import location_from_cbmc
-from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
+from leanc.foundation.models import Diagnostic, FailureReport, Location, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.assigned_conditions import (
@@ -303,11 +303,11 @@ class CbmcGate:
         self.assigned_conditions += [condition for found in sites for condition in found]
         self.harness_conditions = sites[-1]
 
-    def refuse_unknown_pointers(self, run: CbmcRun) -> None:
+    def refuse_unknown_pointers(self, run: CbmcRun, places: Sequence[Location] = ()) -> None:
         found = unknown_pointers(run.output.messages, self.inputs.trees)
         self.details[UNKNOWN_POINTERS_DETAIL] = found
         if found:
-            diagnostic = unknown_pointer_diagnostic(found)
+            diagnostic = unknown_pointer_diagnostic(found, places)
             self.diagnostics.append(diagnostic)
             self.gap_reasons.append(diagnostic.message)
             self.record_unit_problem(self.ctx.spec.verification.harness, diagnostic.message)
