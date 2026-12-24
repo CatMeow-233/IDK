@@ -28,7 +28,7 @@ HEADER_FILE = "include/w.h"
 SIGNATURE = "int w_put(int c)"
 HEADER = f"#ifndef W_H\n#define W_H\n{SIGNATURE};\n#endif\n"
 SOURCE = (
-    '#include "w.h"\n#include <stdio.h>\nstatic const int w_failed[1] = {{0}};\n'
+    '#include "w.h"\n#include <stdio.h>\nstatic const char w_failed[1] = {{0}};\n'
     "int w_put(int c)\n{{\n    int written = putchar({written});\n    if (written == EOF) {{\n        return -1;\n    }}\n"
     "    return w_failed[written != {written}];\n}}\n"
 )
@@ -120,6 +120,18 @@ def test_a_block_has_the_size_the_harness_asks_for(tmp_path):
     result = _gate(tmp_path, "(unsigned char)c", BLOCK_OF_PAIRS, harness=HARNESS.replace("<stdio.h>", "<stdio.h>\n#include <stdlib.h>"))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["library_models"]["own"] == ["malloc", "putchar"]
+
+
+COPIES_WORDS = (
+    "    unsigned words[4] = {1, 2, 3, 4}, copy[4] = {0, 0, 0, 0};\n    size_t last = (size_t)(c & 3);\n"
+    "    memcpy(copy, words, (last + 1) * sizeof copy[0]);\n    assert(copy[last] == 0);\n"
+)
+
+
+def test_a_copy_into_an_array_of_the_harness_reaches_its_last_word(tmp_path):
+    result = _gate(tmp_path, "(unsigned char)c", COPIES_WORDS)
+    assert result.outcome is Outcome.INCONCLUSIVE, result.summary
+    assert Reason.PROPERTY_UNPROVED in {code.code for code in stage_reason_codes(result)}
 
 
 @pytest.mark.parametrize(
