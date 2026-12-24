@@ -19,6 +19,7 @@ from leanc.lang.clang_ast import (
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import RefusedCode, children, has_source, nodes
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.symbol_names import is_renamed_by_the_project
 
 __all__ = ["AST_DUMP_FLAGS", "file_role", "is_read", "project_records", "project_unit"]
 
@@ -54,7 +55,9 @@ def _is_in_the_project(declaration: dict, snapshot: Path) -> bool:
 
 
 def is_read(declaration: dict, snapshot: Path) -> bool:
-    return declaration[KIND_KEY] in TYPE_DECLARATIONS or _is_in_the_project(declaration, snapshot)
+    if declaration[KIND_KEY] in TYPE_DECLARATIONS or is_renamed_by_the_project(declaration):
+        return True
+    return _is_in_the_project(declaration, snapshot)
 
 
 def project_records(unit: Unit, snapshot: Path) -> list[dict]:
@@ -75,7 +78,8 @@ def project_unit(source: str, root: dict, text: str, snapshot: Path) -> Unit:
 
     declarations = []
     for declaration in children(root):
-        place(declaration)
+        for node in (declaration, *children(declaration)):
+            place(node)
         if PLACE_KEY not in declaration and declaration[KIND_KEY] in CODE_AND_OBJECTS and has_source(declaration):
             raise RefusedCode(f"clang's syntax tree gives no readable place for {declaration.get('name')}")
         if PLACE_KEY in declaration and is_read(declaration, snapshot):

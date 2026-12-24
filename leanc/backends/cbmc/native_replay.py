@@ -37,7 +37,7 @@ from leanc.backends.sanitizer.plan import find_llvm_symbolizer, sanitizer_env, s
 from leanc.backends.sanitizer.runtime_reports import parse_sanitizer_findings
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
-from leanc.foundation.runner import MIB, Limits, ProcResult
+from leanc.foundation.runner import MIB, WALL_SECONDS_PER_CPU_SECOND, Limits, ProcResult
 from leanc.foundation.sandbox import SandboxMounts
 from leanc.rules.clang_tree import RefusedCode
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
@@ -257,7 +257,7 @@ class _Replay:
         symbolizer = find_llvm_symbolizer(str(ctx.tools.clang), ctx.tools.clang_version, sandbox_active=ctx.sandbox.active)
         proc = ctx.run(
             [str(self.directory / PROGRAM_NAME)],
-            limits=Limits(timeout_s=ctx.timeout(BUDGET_S) + TIME_TO_REPORT_S),
+            limits=Limits(timeout_s=WALL_SECONDS_PER_CPU_SECOND * (ctx.timeout(BUDGET_S) + TIME_TO_REPORT_S)),
             cwd=self.directory,
             env_extra=sanitizer_env(PLAN, LIMITED_BY_THE_RUNTIME, symbolizer),
             stdin_data=request,

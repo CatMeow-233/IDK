@@ -10,6 +10,7 @@ from leanc.rules.clang_nodes import Unit, inner, nodes
 from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST, MEMBER
 from leanc.rules.evaluation_order import UNFIXED_ORDER, expressions_wp_may_order_differently
 from leanc.rules.member_pointers import pointers_out_of_a_member
+from leanc.rules.symbol_names import names_every_verifier_may_misread
 
 __all__ = ["BIT_FIELD", "HIDDEN_TYPE", "MEMBER_POINTER", "VOLATILE_DROPPED", "UnmodelledCode", "unmodelled_code"]
 
@@ -119,4 +120,6 @@ def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCo
     )
     members = (UnmodelledCode(*node[PLACE_KEY], MEMBER_POINTER) for node in pointers_out_of_a_member(units))
     unordered = (UnmodelledCode(*place, UNFIXED_ORDER) for place in expressions_wp_may_order_differently(units))
-    return sorted({*by_unit, *unordered, *members})
+    misread = names_every_verifier_may_misread(units)
+    names = (UnmodelledCode(*place, f"{name}: {problem}") for problem, places in misread.items() for place, name in places.items())
+    return sorted({*by_unit, *unordered, *members, *names})

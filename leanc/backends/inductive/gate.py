@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import chain
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
@@ -12,6 +13,7 @@ from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_o
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.properties import tally_properties
+from leanc.backends.cbmc.symbol_names import misread_names
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, unknown_pointer_diagnostic, unknown_pointers
 from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
@@ -87,6 +89,7 @@ class _Gate:
     diagnostics: list[Diagnostic] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     runs: _Runs = field(default_factory=_Runs)
+    misread_names: dict[str, list[Diagnostic]] = field(default_factory=dict)
 
     def absorb_build(self, build: InductiveBuild) -> None:
         self.build = build
@@ -107,7 +110,7 @@ class _Gate:
     def record_approved_file_problems(self, dependent: BuildProblem | None) -> None:
         harness = self.ctx.spec.inductive.harness
         in_the_harness = [call for call in self.build.refused_calls if call.location and call.location.file == harness]
-        self.details[APPROVED_FILE_PROBLEMS] = [call.describe() for call in in_the_harness]
+        self.details[APPROVED_FILE_PROBLEMS] = [*(call.describe() for call in in_the_harness), *self.misread_names]
         if dependent is not None:
             self.diagnostics.extend(dependent.diagnostics)
             self.details[APPROVED_FILE_PROBLEMS] += [found.message for found in dependent.diagnostics]
@@ -236,6 +239,9 @@ class _Gate:
         order = open_order(self.build.trees)
         self.details[EVALUATION_ORDER_DETAIL] = order.listed()
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, place.problem, place.location) for place in order.places]
+        self.misread_names = misread_names(self.build.trees)
+        misread = chain.from_iterable(self.misread_names.values())
+        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, item.message, item.location) for item in misread]
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)

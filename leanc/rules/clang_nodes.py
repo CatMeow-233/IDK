@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterator
 from itertools import chain
@@ -9,6 +10,7 @@ from leanc.lang.clang_ast import (
     FUNCTION_DECL,
     KIND_KEY,
     NAME_KEY,
+    PLACE_KEY,
     STATIC_STORAGE,
     STORAGE_CLASS_KEY,
     VAR_DECL,
@@ -39,6 +41,7 @@ __all__ = [
     "evaluated_nodes",
     "inner",
     "is_automatic",
+    "is_in_the_project",
     "is_scalar",
     "nodes",
     "parts_of_the_object",
@@ -125,6 +128,10 @@ def parts_of_the_object(lvalue: dict) -> Iterator[dict]:
 def variables(lvalue: dict) -> list[dict]:
     named = [node["referencedDecl"] for node in parts_of_the_object(lvalue) if node[KIND_KEY] == REFERENCE]
     return [declaration for declaration in named if declaration.get(KIND_KEY) in (VAR_DECL, PARAMETER_DECL)]
+
+
+def is_in_the_project(node: dict) -> bool:
+    return not os.path.isabs(node[PLACE_KEY][0])
 
 
 def is_automatic(node: dict) -> bool:
