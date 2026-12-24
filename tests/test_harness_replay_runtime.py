@@ -7,79 +7,14 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from harness_replay_support import COPIES, compiled_runtime, finished, record, run_program
 
-from leanc.backends.cbmc.native_replay import (
-    CONTRADICTION,
-    FINISHED,
-    HARNESS_PLAN,
-    LIMITED_BY_THE_RUNTIME,
-    MAX_RUNS_CUT_SHORT,
-    NO_RESULT_CODE,
-    NOT_STARTED_CODE,
-    PLAN,
-    RUNTIME_FLAGS,
-    RUNTIME_SOURCE,
-    WRAP_FLAGS,
-)
-from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputKind, ReplayInputs
-from leanc.backends.cbmc.replay_request import ReplayLimits, RunEndings, replay_request, run_endings
-from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_env
-from leanc.toolchain.context import leanc_runtime_dir
+from leanc.backends.cbmc.native_replay import CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT_CODE, NOT_STARTED_CODE, PLAN
+from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputKind
+from leanc.backends.cbmc.replay_request import RunEndings
 
-COPIES = 400
-PROGRAM_TIMEOUT_S = 60
 OTHER_INPUT_CODE, IMPOSSIBLE_BOOL_CODE = 65, 69
 MAX_CHANGED_BYTES = 1 << 16
-DECLARATIONS = """#include <assert.h>
-#include <stdlib.h>
-#include <string.h>
-void leanc_replay_input(unsigned, void *, unsigned long);
-void __asan_on_error(void);
-void __CPROVER_assume(_Bool);
-int main(void)
-{
-"""
-
-
-def record(identifier: int, content: bytes = b"", shape: bytes = b"", kind: InputKind = InputKind.BYTES) -> bytes:
-    return struct.pack(HEADER, identifier, kind, len(content)) + content + shape
-
-
-def compiled_runtime(tmp_path: Path) -> str:
-    runtime = str(tmp_path / "runtime.o")
-    subprocess.run(["clang", *RUNTIME_FLAGS, runtime, str(leanc_runtime_dir() / RUNTIME_SOURCE)], check=True, capture_output=True)
-    return runtime
-
-
-def run_program(
-    tmp_path: Path,
-    body: str,
-    *paths: bytes,
-    run_s: float = 5.0,
-    total_s: float = PROGRAM_TIMEOUT_S,
-    constants: tuple[int, ...] = (),
-    cut: int | None = None,
-    plan: SanitizerPlan = HARNESS_PLAN,
-) -> tuple[int, RunEndings, str]:
-    source, program = tmp_path / "main.c", tmp_path / "program"
-    source.write_text(DECLARATIONS + body + "\n    return 0;\n}\n", encoding="utf-8")
-    argv = ["clang", *plan.compile_flags, str(source), compiled_runtime(tmp_path), *WRAP_FLAGS, "-o", str(program)]
-    subprocess.run(argv, check=True, capture_output=True)
-    request = replay_request(
-        [ReplayInputs(path, exact=True) for path in paths],
-        copies=COPIES,
-        constants=constants,
-        harness_text=body,
-        limits=ReplayLimits(memory_mb=512, run_s=run_s, total_s=total_s),
-    )
-    env = sanitizer_env(HARNESS_PLAN, LIMITED_BY_THE_RUNTIME, None)
-    proc = subprocess.run([str(program)], input=request[:cut], env=env, capture_output=True, timeout=PROGRAM_TIMEOUT_S, check=False)
-    return proc.returncode, run_endings(proc.stdout.decode("ascii")), proc.stderr.decode("utf-8")
-
-
-def finished(paths: int) -> RunEndings:
-    return RunEndings((FINISHED,) * (paths + COPIES))
-
 
 TYPED = record(1, b"\1" + bytes(7) + struct.pack("<Qi4x", 0x1234, 6), b"b" + b"u" * 7 + b"p.......s...pppp")
 
@@ -96,8 +31,8 @@ def test_copies_reach_limits_constants_and_neighbours(wanted, tmp_path, needs_cl
     body = f"    int value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(!({wanted}));"
     code, endings, report = run_program(tmp_path, body, record(1, struct.pack("<i", 5), b"s..."), constants=(91772,))
     assert code == CONTRADICTION and endings.codes[-1] == CONTRADICTION and f"!({wanted})" in report
-    identifier, _, size, value = struct.unpack(f"{HEADER}i", endings.taken)
-    assert (identifier, size) == (1, 4) and eval(wanted, {"value": value})
+    identifier, _, size, value, shape = struct.unpack(f"{HEADER}i4s", endings.taken)
+    assert (identifier, size, shape) == (1, 4, b"s...") and eval(wanted, {"value": value})
 
 
 def test_copies_reach_powers_of_two(tmp_path, needs_clang):

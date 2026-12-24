@@ -64,6 +64,29 @@ def test_a_changed_copy_finds_a_value_that_has_no_path_of_its_own(tmp_path, need
     assert run_endings(endings_printed(ctx)).codes[-1] == CONTRADICTION and replayed(result) is None
 
 
+COMPUTED = SOURCE_START + f"""int twice(int value)
+{{
+    unsigned mixed = (unsigned)value;
+    mixed ^= mixed >> 7;
+    return value * 2 + (mixed == {SPECIAL ^ SPECIAL >> 7}u ? BIAS : 0);
+}}
+"""
+
+
+def test_a_copy_finds_the_one_value_for_which_a_comparison_of_a_computed_value_holds(tmp_path, needs_toolchain):
+    ctx = replay_project(tmp_path, WIDE, COMPUTED, BIASED_HEADER)
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.INCONCLUSIVE and f"nondet_int()={SPECIAL}" in result.summary, result.summary
+    assert endings_printed(ctx).split("\n")[0].endswith(f"{CONTRADICTION}c ")
+
+
+def test_the_scope_says_how_many_copies_follow_a_comparison(tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, SIMPLE))
+    chosen = copies(result)["from_comparisons"]
+    assert 0 < chosen <= 3 * CHANGED_COPIES // 4
+    assert f"({chosen} of the {CHANGED_COPIES} chosen from the comparisons that the program made)" in statement(result)
+
+
 def test_two_equal_runs_give_the_same_result(tmp_path, needs_toolchain):
     contexts = [replay_project(tmp_path / name, SIMPLE) for name in ("first", "second")]
     counted = [copies(run_cbmc(ctx)) for ctx in contexts]
@@ -256,7 +279,7 @@ def test_a_container_of_written_by_hand_is_refused_in_editable_code_only(tmp_pat
 def test_a_harness_without_inputs_has_no_changed_copy(tmp_path, needs_toolchain):
     harness = 'int main(void)\n{\n    int doubled = twice(3);\n    LEANC_REACH("called");\n    assert(doubled == 6);\n    return 0;\n}\n'
     result = run_cbmc(replay_project(tmp_path, harness))
-    assert copies(result) == {"inputs": 0, "not_completed": {}} and "Lean C changed" not in statement(result)
+    assert copies(result) == {"inputs": 0, "not_completed": {}, "from_comparisons": 0} and "Lean C changed" not in statement(result)
 
 
 def recorded(identifier: int, content: bytes, shape: bytes = b"") -> bytes:
@@ -287,21 +310,22 @@ def test_the_values_of_a_copy_are_named_and_shown_by_type():
     sites = InputSites({"nondet_int": 1, "nondet_flag": 3}, {Place("h.c", 4, "point"): 2, Place("h.c", 5, "i"): None}, {})
     point = recorded(2, struct.pack("<dHb5x", 2.5, 65535, -1), b"f.......u.sp....")
     paths = [ReplayInputs(recorded(1, bytes(4), b"s...") + point + recorded(3, b"\1", b"b") + recorded(0, b"zz", b"uu"), exact=True)]
-    taken = recorded(1, b"\xfe\xff\xff\xff") + recorded(0, b"xy") + point[: struct.calcsize(RECORD) + 16] + recorded(3, b"\0")
+    taken = recorded(1, b"\xfe\xff\xff\xff", b"S...") + recorded(0, b"xy", b"\xff\xff") + recorded(0, b"") + point + recorded(3, b"\0", b"b")
     assert listed_values(taken, sites, paths) == "nondet_int()=-2, malloc()={120, 121}, point={2.5, 65535, -1, 0}, nondet_flag()=0"
     assert listed_values(taken[:-1], sites, paths).endswith("0}") and listed_values(b"", sites, paths) == NO_VALUE_SHOWN
-    assert listed_values(recorded(3, b"\1") * 8, sites, paths) == ", ".join(["nondet_flag()=1"] * 6) + ", and 2 more"
+    assert listed_values(recorded(3, b"\1", b"b") * 8, sites, paths) == ", ".join(["nondet_flag()=1"] * 6) + ", and 2 more"
     many = [ReplayInputs(recorded(1, bytes(9), b"u" * 9), exact=True)]
-    assert listed_values(recorded(1, bytes(9)), sites, many) == "nondet_int()={0, 0, 0, 0, 0, 0, 0, 0, ...}"
+    assert listed_values(recorded(1, bytes(9), bytes(9)), sites, many) == "nondet_int()={0, 0, 0, 0, 0, 0, 0, 0, ...}"
 
 
-@pytest.mark.parametrize("printed", ["60 x", "60 61", "60 \n0", "60 \nzz", "-1 "])
+@pytest.mark.parametrize("printed", ["60 x", "60 61", "60 \n0", "60 \nzz", "-1 ", "c ", "60 c"])
 def test_an_unreadable_list_of_endings_gives_none(printed):
     assert run_endings(printed) == RunEndings()
 
 
 def test_the_list_of_endings():
     assert run_endings("60 62 ") == RunEndings((60, 62)) and run_endings("61 \n0aff") == RunEndings((61,), b"\n\xff")
+    assert run_endings("60 60c 62c 61c \n00") == RunEndings((60, 60, 62, 61), b"\0", from_comparisons=3)
 
 
 def test_paths_beyond_the_limits_are_left_out():

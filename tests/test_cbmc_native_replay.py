@@ -318,6 +318,7 @@ def test_a_value_that_is_not_taken_over_is_counted(tmp_path, needs_toolchain):
     assert result.outcome is Outcome.PASS and NOT_TAKEN_OVER in replayed(result)["not_completed"]
 
 
+OWN_HOOK = "void __sanitizer_cov_trace_const_cmp4(unsigned one, unsigned other)\n{\n    (void)(one + other);\n}\n"
 COUNTED_RELEASES = "static int released;\nvoid free(void *block)\n{\n    (void)block;\n    released++;\n}\n"
 
 
@@ -328,8 +329,9 @@ COUNTED_RELEASES = "static int released;\nvoid free(void *block)\n{\n    (void)b
         (SIMPLE.replace("assert(", "assert(__CPROVER_r_ok(&value, 4) && "), ("compile", "sanitizer", "cbmc"), "'__CPROVER_r_ok'"),
         (SIMPLE.replace("main(void)", "main(int argc, char **argv)"), ("compile", "sanitizer", "cbmc"), "main() takes parameters"),
         (COUNTED_RELEASES + SIMPLE.replace("assert(", "free(NULL);\n    assert(released == 1 && "), GATES, "defines free()"),
+        (OWN_HOOK + SIMPLE, GATES, "`__sanitizer_cov_trace_const_cmp4'"),
     ],
-    ids=["no sanitizer gate", "verifier function", "main with parameters", "a function that runs before main"],
+    ids=["no sanitizer gate", "verifier function", "main with parameters", "a function that runs before main", "a hook of the replay"],
 )
 def test_the_reason_for_no_replay_is_stated(harness, gates, reason, tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, harness, gates=gates))
@@ -354,7 +356,7 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     assert f"MAX_RUNS_CUT_SHORT = {native_replay.MAX_RUNS_CUT_SHORT} }};" in runtime
     assert f"MAX_PATHS = {MAX_PATHS}, " in runtime and MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
     leaves = {name: value for name, value in re.findall(r"LEAF_(\w+) = '(.)'", runtime)}
-    assert leaves == {kind.name: kind.value for kind in ValueKind if kind not in (ValueKind.SIGNED, ValueKind.UNSIGNED)}
+    assert leaves == {kind.name: kind.value for kind in ValueKind if kind is not ValueKind.UNSIGNED}
     kinds = ", ".join(f"INPUT_{kind.name} = {kind.value}" for kind in InputKind)
     assert f"enum input_kind {{ {kinds} }};" in runtime and f"ALLOCATION_ID = {ALLOCATION_ID}," in runtime
 

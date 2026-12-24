@@ -35,7 +35,8 @@ NO_VALUE_SHOWN = "it reads no value that can be shown"
 CONSTANT_RE = re.compile(r"(?<![\w.])(?P<number>0[xX][0-9a-fA-F]{1,16}|0[bB][01]{1,64}|[0-9]{1,24})[uUlL]*(?![\w.])|'(?P<letter>[^'\\\n])'")
 OCTAL_RE = re.compile(r"0[0-7]+")
 BASE_BY_PREFIX = {"0x": 16, "0b": 2}
-RUN_ENDINGS_RE = re.compile(r"(?P<codes>(?:[0-9]+ )*)(?:\n(?P<taken>(?:[0-9a-f]{2})*))?")
+RUN_ENDINGS_RE = re.compile(r"(?P<codes>(?:[0-9]+c? )*)(?:\n(?P<taken>(?:[0-9a-f]{2})*))?")
+FROM_A_COMPARISON = "c"
 LEAF_RE = re.compile(rf"[^{re.escape(ValueKind.CONTINUED)}]{re.escape(ValueKind.CONTINUED)}*")
 
 
@@ -50,6 +51,7 @@ class ReplayLimits:
 class RunEndings:
     codes: tuple[int, ...] = ()
     taken: bytes = b""
+    from_comparisons: int = 0
 
 
 def _constant(found: re.Match) -> int:
@@ -104,27 +106,30 @@ def _shown_value(content: bytes, shape: str) -> str:
 
 def run_endings(printed: str) -> RunEndings:
     read = RUN_ENDINGS_RE.fullmatch(printed)
-    return RunEndings() if read is None else RunEndings(tuple(map(int, read["codes"].split())), bytes.fromhex(read["taken"] or ""))
+    if read is None:
+        return RunEndings()
+    codes = tuple(int(code.removesuffix(FROM_A_COMPARISON)) for code in read["codes"].split())
+    return RunEndings(codes, bytes.fromhex(read["taken"] or ""), read["codes"].count(FROM_A_COMPARISON))
 
 
 def listed_values(taken: bytes, sites: InputSites, paths: Sequence[ReplayInputs]) -> str:
     names = {ALLOCATION_ID: ALLOCATED} | {number: f"{name}()" for name, number in sites.functions.items()}
     names |= {number: place.name for place, number in sites.variables.items() if number is not None}
-    shapes = {identifier: shape for inputs in paths for identifier, _, shape in _records(inputs.data, with_shape=True)}
+    shapes = {identifier: shape.decode("ascii") for inputs in paths for identifier, _, shape in _records(inputs.data)}
     shown = [
         f"{names[identifier]}={_shown_value(content, shapes[identifier])}"
-        for identifier, content, _ in _records(taken, with_shape=False)
-        if identifier in names and len(shapes.get(identifier, "")) == len(content)
+        for identifier, content, _ in _records(taken)
+        if content and identifier in names and len(shapes.get(identifier, "")) == len(content)
     ]
     more = [f"and {len(shown) - MAX_LISTED_INPUTS} more"] if len(shown) > MAX_LISTED_INPUTS else []
     return ", ".join([*shown[:MAX_LISTED_INPUTS], *more]) or NO_VALUE_SHOWN
 
 
-def _records(data: bytes, *, with_shape: bool) -> Iterable[tuple[int, bytes, str]]:
+def _records(data: bytes) -> Iterable[tuple[int, bytes, bytes]]:
     position = 0
     while position + struct.calcsize(HEADER) <= len(data):
         identifier, _, size = struct.unpack_from(HEADER, data, position)
         start = position + struct.calcsize(HEADER)
-        position = start + size * (2 if with_shape else 1)
+        position = start + 2 * size
         if position <= len(data):
-            yield identifier, data[start : start + size], data[start + size : position].decode("ascii")
+            yield identifier, data[start : start + size], data[start + size : position]

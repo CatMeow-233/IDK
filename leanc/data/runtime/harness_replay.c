@@ -24,9 +24,9 @@ enum replay_exit {
     REPLAY_IMPOSSIBLE_BOOL = 69
 };
 enum input_kind { INPUT_BYTES = 0, INPUT_UNKNOWN = 1, INPUT_NULL_POINTER = 2 };
-enum leaf_kind { LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
-enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, MAX_RUNS_CUT_SHORT = 3 };
-enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 4096, MAX_CHANGED_BYTES = 1 << 16 };
+enum leaf_kind { LEAF_SIGNED = 's', LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
+enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, ONE_AT_RANDOM_IN = 4, MAX_RUNS_CUT_SHORT = 3 };
+enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 8192, MAX_CHANGED_BYTES = 1 << 16 };
 enum { POLL_NS = 20 * 1000 * 1000, MS_PER_S = 1000, NS_PER_MS = 1000 * 1000, PAGES_PER_MB = 256, DIGITS = 24 };
 
 enum way { SMALL, NEAR_THE_OLD, TYPE_LIMIT, NEAR_A_POWER_OF_TWO, CONSTANT, COPY, RANDOM };
@@ -64,6 +64,7 @@ struct path {
 struct shared_with_the_run {
     int contradicted;
     int ended_with;
+    int log_is_cut;
     size_t logged;
     unsigned char log[MAX_LOG_BYTES];
 };
@@ -77,6 +78,8 @@ void __ubsan_get_current_report_data(const char **, const char **, const char **
 static _Alignas(8) unsigned char request_bytes[MAX_REQUEST_BYTES];
 static struct request request;
 static struct path paths[MAX_PATHS];
+static const struct path *bases[MAX_PATHS];
+static uint32_t base_count;
 static const unsigned char *constants;
 static struct shared_with_the_run *shared;
 static int report_fd;
@@ -373,15 +376,20 @@ static void take_changed_bytes(const struct input *input, unsigned char *target,
     }
 }
 
-static void log_input(uint32_t id, const void *bytes, uint64_t size)
+static void log_input(const struct input *input, const void *bytes, uint64_t size)
 {
-    struct input_header header = {id, INPUT_BYTES, size};
-    if (size + sizeof header > MAX_LOG_BYTES - shared->logged) {
+    struct input_header header = {input->header.id, bytes == NULL ? input->header.kind : INPUT_BYTES, size};
+    unsigned char *at = shared->log + shared->logged;
+    if (size > MAX_LOG_BYTES || 2 * size + sizeof header > MAX_LOG_BYTES - shared->logged) {
+        shared->log_is_cut = 1;
         return;
     }
-    copy_bytes(shared->log + shared->logged, &header, sizeof header);
-    copy_bytes(shared->log + shared->logged + sizeof header, bytes, size);
-    shared->logged += sizeof header + size;
+    copy_bytes(at, &header, sizeof header);
+    copy_bytes(at + sizeof header, bytes, size);
+    for (uint64_t byte = 0; byte < size; byte++) {
+        at[sizeof header + size + byte] = input->header.size == 0 ? LEAF_POINTER : input->shape[byte % input->header.size];
+    }
+    shared->logged += sizeof header + 2 * size;
 }
 
 static void take_bytes(struct input input, void *target, size_t size)
@@ -395,7 +403,7 @@ static void take_bytes(struct input input, void *target, size_t size)
     } else {
         copy_bytes(target, input.bytes, size);
     }
-    log_input(input.header.id, target, size);
+    log_input(&input, target, size);
 }
 
 void leanc_replay_input(unsigned id, void *target, unsigned long size)
@@ -411,11 +419,20 @@ static void *succeeded(void *result)
     return result;
 }
 
+static int fails(const struct input *input)
+{
+    int null = input->header.kind == INPUT_NULL_POINTER;
+    if (null) {
+        log_input(input, NULL, 0);
+    }
+    return null;
+}
+
 void *__wrap_malloc(size_t size)
 {
     struct input input = next_input(ALLOCATION_ID);
     void *result;
-    if (input.header.kind == INPUT_NULL_POINTER) {
+    if (fails(&input)) {
         return NULL;
     }
     filled_an_allocation = is_copy;
@@ -424,14 +441,22 @@ void *__wrap_malloc(size_t size)
     return result;
 }
 
+static int next_allocation_fails(void)
+{
+    struct input input = next_input(ALLOCATION_ID);
+    input.header.kind = input.header.kind == INPUT_NULL_POINTER ? INPUT_NULL_POINTER : INPUT_UNKNOWN;
+    log_input(&input, NULL, 0);
+    return input.header.kind == INPUT_NULL_POINTER;
+}
+
 void *__wrap_calloc(size_t count, size_t size)
 {
-    return next_input(ALLOCATION_ID).header.kind == INPUT_NULL_POINTER ? NULL : succeeded(__real_calloc(count, size));
+    return next_allocation_fails() ? NULL : succeeded(__real_calloc(count, size));
 }
 
 void *__wrap_realloc(void *old, size_t size)
 {
-    return next_input(ALLOCATION_ID).header.kind == INPUT_NULL_POINTER ? NULL : succeeded(__real_realloc(old, size));
+    return next_allocation_fails() ? NULL : succeeded(__real_realloc(old, size));
 }
 
 static void assume(_Bool holds)
@@ -464,6 +489,8 @@ void __assert_fail(const char *text, const char *file, unsigned line, const char
     (void)function;
     end_at_a_failed_check(file, decimal(line, digits), text);
 }
+
+#include "harness_replay_comparisons.h"
 
 static uint64_t now_ms(void)
 {
@@ -505,6 +532,7 @@ static _Noreturn void run_the_program(const struct path *path)
     __sanitizer_set_death_callback(end_at_a_sanitizer_death);
     current = path;
     position = path->start;
+    reports_left = MAX_REPORTS;
     (void)__real_main();
     end_run(is_copy || position == path->end ? REPLAY_FINISHED : REPLAY_INPUT_LEFT);
 }
@@ -522,6 +550,9 @@ static int replayed(const struct path *path, uint64_t end)
     }
     shared->ended_with = REPLAY_NO_RESULT;
     shared->logged = 0;
+    shared->log_is_cut = 0;
+    recorded->count = 0;
+    recorded->run++;
     kernel(SYS_lseek, report_fd, 0, SEEK_SET, 0);
     run = kernel(SYS_fork, 0, 0, 0, 0);
     if (run == 0) {
@@ -559,12 +590,11 @@ static void show_the_contradiction(void)
     put(STDERR_FILENO, report);
 }
 
-static int show_the_ending(int code)
+static void show_the_ending(int code, int follows_a_comparison)
 {
     char digits[DIGITS];
     put(STDOUT_FILENO, decimal((unsigned long)code, digits));
-    put(STDOUT_FILENO, " ");
-    return code;
+    put(STDOUT_FILENO, follows_a_comparison ? "c " : " ");
 }
 
 static int read_request(void)
@@ -604,30 +634,74 @@ static int can_be_changed(const struct path *path, int code)
     return path->leaves != 0 && (code == REPLAY_FINISHED || other_inputs);
 }
 
-static void choose_changes(uint32_t copy, uint32_t round, const struct path *path)
+static const struct path *choose_at_random(void)
 {
     static const uint64_t ONE_IN[] = {1, 0, 2, 4};
-    is_copy = 1;
-    random_state = request.seed ^ copy;
+    static uint32_t copies;
+    const struct path *path = bases[copies % base_count];
+    random_state = request.seed ^ copies;
     random_state = next_random();
-    change_one_in = ONE_IN[round % (sizeof ONE_IN / sizeof *ONE_IN)];
+    change_one_in = ONE_IN[copies / base_count % (sizeof ONE_IN / sizeof *ONE_IN)];
     changed_leaf = next_random() % path->leaves;
+    copies++;
+    return path;
+}
+
+static void *shared_memory(size_t size)
+{
+    long memory = kernel(SYS_mmap, 0, (long)size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS);
+    return memory > 0 ? (void *)memory : NULL;
 }
 
 static int prepared(void)
 {
-    long page = kernel(SYS_mmap, 0, sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS);
     nowhere = (int)kernel(SYS_open, (long)"/dev/null", O_WRONLY | O_CLOEXEC, 0, 0);
     report_fd = (int)kernel(SYS_memfd_create, (long)"report", MFD_CLOEXEC, 0, 0);
-    shared = (struct shared_with_the_run *)page;
+    shared = shared_memory(sizeof *shared);
+    recorded = shared_memory(sizeof *recorded);
     kernel(SYS_rt_sigprocmask, SIG_BLOCK, (long)&END_OF_A_RUN, 0, sizeof END_OF_A_RUN);
-    return nowhere >= 0 && report_fd >= 0 && page > 0 && read_request();
+    return nowhere >= 0 && report_fd >= 0 && shared != NULL && recorded != NULL && read_request();
+}
+
+static int replayed_path(const struct path *path, uint64_t end)
+{
+    int code = replayed(path, end);
+    show_the_ending(code, 0);
+    if (code != REPLAY_NOT_STARTED) {
+        learn_from_the_run(code, NULL);
+    }
+    return code;
+}
+
+static int replayed_copy(const struct choice *choice, uint64_t end)
+{
+    const struct path *path;
+    int code;
+    if (choice == NULL) {
+        path = choose_at_random();
+    } else {
+        path = &parent->path;
+        changed_leaf = UINT64_MAX;
+        change_one_in = 0;
+        change(choice);
+    }
+    code = runs_cut_short < MAX_RUNS_CUT_SHORT ? replayed(path, end) : REPLAY_NOT_STARTED;
+    show_the_ending(code, choice != NULL);
+    if (choice != NULL) {
+        change(choice);
+    }
+    if (code == REPLAY_NOT_STARTED) {
+        return code;
+    }
+    learn_from_the_run(code, choice);
+    if (choice != NULL && probe != NO_PROBE) {
+        learn_from_the_probe();
+    }
+    return code;
 }
 
 int __wrap_main(void)
 {
-    const struct path *bases[MAX_PATHS];
-    uint32_t base_count = 0;
     int code = REPLAY_FINISHED;
     uint64_t end;
     if (!prepared()) {
@@ -635,15 +709,14 @@ int __wrap_main(void)
     }
     end = now_ms() + request.total_ms;
     for (uint32_t number = 0; number < request.paths && code != REPLAY_CONTRADICTION; number++) {
-        code = show_the_ending(replayed(&paths[number], end));
+        code = replayed_path(&paths[number], end);
         if (can_be_changed(&paths[number], code)) {
             bases[base_count++] = &paths[number];
         }
     }
+    is_copy = 1;
     for (uint32_t copy = 0; base_count != 0 && copy < request.copies && code != REPLAY_CONTRADICTION; copy++) {
-        const struct path *base = bases[copy % base_count];
-        choose_changes(copy, copy / base_count, base);
-        code = show_the_ending(runs_cut_short < MAX_RUNS_CUT_SHORT ? replayed(base, end) : REPLAY_NOT_STARTED);
+        code = replayed_copy(copy % ONE_AT_RANDOM_IN != 0 ? next_choice() : NULL, end);
     }
     if (code == REPLAY_CONTRADICTION) {
         show_the_contradiction();
