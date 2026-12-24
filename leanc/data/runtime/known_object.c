@@ -1,5 +1,5 @@
-#line 1 "<builtin-library-__VERIFIER_leanc_known_object>"
-_Bool __VERIFIER_leanc_known_object(const void *pointer)
+#line 1 "<builtin-library-__VERIFIER_known_object>"
+_Bool __VERIFIER_known_object(const void *pointer)
 {
 __CPROVER_HIDE:;
 #pragma CPROVER check push

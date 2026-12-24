@@ -14,7 +14,7 @@ from leanc.rules.pointer_checks import code_of_assumptions, points_to_an_object
 __all__ = ["KNOWN_OBJECT_CHECK", "not_null", "not_null_checks", "with_known_objects"]
 
 USED_POINTER = "lean_c_pointer_used"
-KNOWN_OBJECT_CHECK = "__VERIFIER_leanc_known_object"
+KNOWN_OBJECT_CHECK = "__VERIFIER_known_object"
 STATEMENT_EXPRESSION = "StmtExpr"
 OPENING = f"({{ __auto_type {USED_POINTER} = ("
 VALUE = f"{USED_POINTER}; }})"
