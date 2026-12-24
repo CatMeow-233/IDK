@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
@@ -185,12 +185,12 @@ def _memory_of(functions: Collection[str], called: Collection[str], objects: Obj
 
 
 def library_models(
-    called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool, own_allocators: bool, objects: ObjectSizes
+    called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool, own_allocators: bool, objects: Callable[[], ObjectSizes]
 ) -> LibraryModels | None:
     functions = tuple(sorted(own_models(called, defined, own_allocators=own_allocators)))
     text = _model_text(functions, called, malloc_may_fail=malloc_may_fail)
     if MEMORY_HELPER_PREFIX in text:
-        text += _memory_of(functions, called, objects, blocks_apart=True)
+        text += _memory_of(functions, called, objects(), blocks_apart=True)
     return LibraryModels(functions, text) if functions else None
 
 

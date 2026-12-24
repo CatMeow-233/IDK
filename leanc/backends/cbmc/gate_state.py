@@ -236,7 +236,7 @@ class CbmcGate:
             defined,
             malloc_may_fail=self.ctx.spec.verification.malloc_may_fail,
             own_allocators=self.inputs.trees is None or may_misread_a_block_size(self.inputs.trees),
-            objects=object_sizes(unit.symbols for unit in (harness, *editable)),
+            objects=lambda: object_sizes(unit.symbols for unit in (harness, *editable)),
         )
         if models is not None:
             self.inputs = with_library_models(self.ctx, self.inputs, models.text)

@@ -225,7 +225,7 @@ def _table(directory: Path, *arguments: str) -> SymbolTable:
 
 def _models(table: SymbolTable, objects: ObjectSizes | None = None) -> str:
     called, defined = called_library_functions([table])
-    models = library_models(called, defined, malloc_may_fail=False, own_allocators=False, objects=objects or object_sizes([table]))
+    models = library_models(called, defined, malloc_may_fail=False, own_allocators=False, objects=lambda: objects or object_sizes([table]))
     assert models is not None
     return models.text
 
