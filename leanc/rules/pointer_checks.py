@@ -121,7 +121,9 @@ def pointer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
 def _may_hold_a_pointer(spelled: str, typedefs: dict[str, set[str]]) -> bool:
     if _POINTER_OR_RECORD_RE.search(spelled):
         return True
-    return any(_may_hold_a_pointer(named, typedefs) for word in _WORD_RE.findall(spelled) for named in typedefs.get(word, ()))
+    meanings = [(word, named) for word in _WORD_RE.findall(spelled) for named in typedefs.get(word, ())]
+    is_named_by_its_typedef = any(word in _WORD_RE.findall(named) for word, named in meanings)
+    return is_named_by_its_typedef or any(_may_hold_a_pointer(named, typedefs) for _, named in meanings)
 
 
 def _passed_to_a_call(declaration: dict) -> set[str]:

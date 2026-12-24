@@ -13,9 +13,8 @@ int w_keep(unsigned level)
         if (level * 2654435761u == 77777u)
             goto out;
     }
+    int unused;
     return 7;
-    int again;
 out:
-    again = w_fill(level);
-    return *kept + 0 * again;
+    return *kept + 0 * w_fill(level);
 }

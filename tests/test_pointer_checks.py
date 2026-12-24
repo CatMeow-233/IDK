@@ -80,12 +80,14 @@ NO_INDEXED_ADDRESS = [
 HAVOC = " __CPROVER_havoc_object(&{});"
 HARNESS_HEAD = (
     "void __CPROVER_assume(_Bool); struct view { int *cell; }; extern struct view shared; int fill(int **cell); "
-    "typedef struct view view_t, views[2]; typedef view_t rows[2]; typedef int *cell_t; typedef unsigned char byte_t;"
+    "typedef struct view view_t, views[2]; typedef view_t rows[2]; typedef int *cell_t; typedef unsigned char byte_t; "
+    "typedef struct { int cell[3]; } cube; typedef cube cubes[2];"
 )
 ARBITRARY = {
     "struct view v;": f"struct view v;{HAVOC.format('v')}",
     "view_t pair[2];": f"view_t pair[2];{HAVOC.format('pair')}",
     "rows table[2]; cell_t cells[2];": f"rows table[2];{HAVOC.format('table')} cell_t cells[2];{HAVOC.format('cells')}",
+    "cube one; cubes two;": f"cube one;{HAVOC.format('one')} cubes two;{HAVOC.format('two')}",
     "int *p, n, *q[2], *r = &n;": f"int *p, n, *q[2], *r = &n;{HAVOC.format('q')}{HAVOC.format('p')}",
     "struct view v, *at = &v; int *p, set = fill(&at->cell);": f"struct view v, *at = &v;{HAVOC.format('v')} int *p, set = fill(&at->cell);{HAVOC.format('p')}",
     "{ views w; for (union { int *cell; long number; } u;;) break; }": (
