@@ -203,6 +203,18 @@ def test_a_run_that_stops_while_it_prints_the_paths_has_given_the_list(tmp_path,
     assert "paths" in result.details["argv"] and "coverage" not in result.details["argv"]
 
 
+@pytest.mark.parametrize("coverage", [False, True])
+def test_an_error_after_the_goals_costs_the_paths_and_not_the_list(tmp_path, silent_gcc, monkeypatch, coverage):
+    monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
+    listed = {"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}
+    failed = [listed, {"tests": []}, {"messageText": "vector::reserve", "messageType": "ERROR"}]
+    with_paths = f'case "$*" in *--show-test-suite*) {_echo(failed)}; exit 6;; esac; {_echo([listed])}'
+    result = _with_coverage_action(tmp_path, with_paths, coverage=coverage)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["arr_get"], "lines": []}}}
+    assert {"paths", "coverage"} <= set(result.details["argv"]) and (result.details["coverage"] is not None) == coverage
+
+
 STUCK_IN_THE_SOLVER = [{"messageText": "Solving with MiniSAT 2.2.1 with simplifier", "messageType": "STATUS-MESSAGE"}]
 STUCK_ELSEWHERE = [{"messageText": "Building error trace", "messageType": "STATUS-MESSAGE"}]
 

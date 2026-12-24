@@ -141,10 +141,10 @@ def _covering_run(gate: CbmcGate, verify_run: CbmcRun, limits: Limits) -> tuple[
     if reason_not_to_replay(gate.ctx) is None:
         paths_limits = replace(_extra_run_limits(gate, verify_run), max_output_bytes=MAX_PATHS_BYTES)
         run, problem = gate.execute_checked("paths", limits=paths_limits)
-        if problem is None:
-            return run, None
-        gate.note(f"covering paths for the native replay (non-blocking): {problem.summary}")
-        if run.output.goals is not None:
+        failure = problem.summary if problem is not None else messages_excerpt(run.output, run.proc.stderr) if run.output.errors else ""
+        if failure:
+            gate.note(f"covering paths for the native replay (non-blocking): {failure}")
+        if run.output.goals is not None and not run.output.errors:
             return run, None
         if not gate.ctx.spec.verification.coverage and run.proc.timed_out and stopped_in_the_solver(run.output):
             return run, problem
