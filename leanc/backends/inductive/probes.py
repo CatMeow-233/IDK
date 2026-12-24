@@ -28,6 +28,7 @@ from leanc.rules.loop_sites import (
 
 INSERTED_PROBE_PREFIXES = (FUNCTION_PROBE_PREFIX, LOOP_PROBE_PREFIX, RETURN_PROBE_PREFIX)
 VACUITY_FAILURE_PREFIX = f"{FAILURE_ID_PREFIX}vacuity:"
+PROBE_RULE_ID = "inserted-probe"
 UNCHECKED_STATUS = "unchecked"
 VACUOUS_STATUS = "vacuous"
 OK_STATUS = "ok"
@@ -132,7 +133,7 @@ def _judge_inserted(judgement: ProbeJudgement, run: CbmcRun, expected: Sequence[
     reported = _inserted(run.output.results or [])
     unexpected = sorted(set(reported) - {probe.label for probe in expected})
     if unexpected:
-        judgement.problem = tool_error("the vacuity run reports probes that Lean C did not insert", unexpected)
+        judgement.problem = tool_error("the vacuity run reports probes that Lean C did not insert", unexpected, rule_id=PROBE_RULE_ID)
     summary: dict[str, dict] = {}
     for probe in expected:
         results = reported.get(probe.label, [])
@@ -142,7 +143,7 @@ def _judge_inserted(judgement: ProbeJudgement, run: CbmcRun, expected: Sequence[
         reached = sum(_status(result) == PROBE_REACHED for result in results)
         misplaced = [result for result in results if not _in_files(result, probe.files)]
         if misplaced and judgement.problem is None:
-            judgement.problem = tool_error(f"probe {probe.label} is reported outside {', '.join(sorted(probe.files))}")
+            judgement.problem = tool_error(f"probe {probe.label} is reported outside {', '.join(sorted(probe.files))}", rule_id=PROBE_RULE_ID)
         summary[probe.label] = {"expected": probe.count, "reported": len(results), "reached": reached}
         location = location_from_cbmc(results[0].get("sourceLocation")) if results else _first_file(probe)
         if len(results) < probe.count:

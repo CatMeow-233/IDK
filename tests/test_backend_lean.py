@@ -96,6 +96,7 @@ def test_missing_proof_constant_and_missing_file(tmp_path, needs_lean):
     res2, _ = gate(root2, spec2)
     assert res2.outcome is Outcome.PASS
     assert res2.details["proof_files"]["lean/More.lean"] == "missing"
+    assert [found.rule_id for found in res2.diagnostics] == ["missing-proof-file"]
 
 
 def test_custom_axiom_is_never_accepted(tmp_path, needs_lean):

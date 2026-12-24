@@ -69,4 +69,4 @@ def unchecked_loop_state(table: SymbolTable, units: Sequence[Unit], with_loops: 
     if not found:
         return None
     details = [f"{location.short()}: {problem}" for location, problem in found]
-    return inconclusive(Reason.GATE_INCONCLUSIVE, SUMMARY, details, found[0][0])
+    return inconclusive(Reason.GATE_INCONCLUSIVE, SUMMARY, details, found[0][0], rule_id="loop-state")

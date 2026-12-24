@@ -44,7 +44,9 @@ def harness_text_agreement(steps: ToolSteps, root: Path, harness: str, text: str
     if isinstance(agreement, ToolProblem):
         return of_the_tool(agreement)
     if isinstance(agreement, TextProblem):
-        return BuildProblem(Outcome.ERROR, Reason.PROJECT_TEXT_DIFFERS, agreement.reason, location=agreement.location)
+        return BuildProblem(
+            Outcome.ERROR, Reason.PROJECT_TEXT_DIFFERS, agreement.reason, location=agreement.location, diagnostics=(agreement.diagnostic(),)
+        )
     return ComparedHarness(ClangView(unit, view), agreement)
 
 

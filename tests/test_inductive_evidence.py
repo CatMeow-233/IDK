@@ -77,6 +77,7 @@ def test_multi_line_header_maps_by_the_keyword_to_header_end_interval():
 def test_loop_reported_below_the_header_is_not_the_contracted_loop():
     evidence = loop_evidence(full_loop("f.0", 9), matched((6, 8)), HARNESS)
     assert evidence.problem.outcome is Outcome.ERROR and "matches 0 contract(s)" in evidence.problem.describe()
+    assert [found.rule_id for found in evidence.problem.diagnostics] == ["loop-contract-properties"]
 
 
 @pytest.mark.parametrize("missing", LOOP_PROPERTY_CLASSES)

@@ -82,6 +82,7 @@ ATTRIBUTE_NAME_WORDS = frozenset({"__aligned", "__aligned__"})
 ATTRIBUTE_NAME_PREDECESSORS = ("(", ",")
 ATTRIBUTE_HEAD_WINDOW = 64
 CALL_OPEN = "("
+WORD_RULE_ID = "cbmc-only-word"
 WORD_RULE = (
     "holds words that CBMC 5.95.1 reads as keywords or drops without a message where the compilers and a reader see "
     "ordinary names (a declaration using one has no type or no name for CBMC, which then types it int or leaves it "

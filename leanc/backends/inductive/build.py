@@ -6,12 +6,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
+from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, FRONT_END_WORD_RULE_ID, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import ARGUMENT_RULES, RefusedCall, called_library_functions, library_models
+from leanc.backends.cbmc.program_inputs import CPROVER_DECLARATION_RULE_ID
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.text_agreement import ClangView
-from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
+from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, ReachSite, reach_sites, vacuity_divergence
 from leanc.backends.inductive.annotation import (
     EditableUnit,
     claimed_entries,
@@ -23,6 +24,7 @@ from leanc.backends.inductive.annotation import (
 )
 from leanc.backends.inductive.cbmc_only_words import (
     WORD_RULE,
+    WORD_RULE_ID,
     cbmc_only_word_problems,
     compiler_names_for,
     gcc_names_for,
@@ -43,7 +45,7 @@ from leanc.backends.inductive.harness_calls import (
 from leanc.backends.inductive.harness_operands import converted_harness, editable_tree
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
 from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
-from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
+from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, LINE_MARKER_RULE_ID, line_marker_problems
 from leanc.backends.inductive.library_calls import refused_call_problem
 from leanc.backends.inductive.loop_state import unchecked_loop_state
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
@@ -56,6 +58,7 @@ from leanc.backends.inductive.preprocess import (
     preprocess_unit,
 )
 from leanc.backends.inductive.problems import (
+    HARNESS_RULE_ID,
     BuildProblem,
     assigned_conditions_problem,
     contract_rejected,
@@ -100,6 +103,8 @@ from leanc.toolchain.cprover import cprover_pin
 BUILD_DIR_NAME = "inductive"
 SHARED_UNITS_DIR = "units"
 INSTRUMENTED_PROGRAM = "dfcc.goto"
+CLAIMED_FUNCTION_RULE_ID = "claimed-function"
+ENTRY_CHECK_RULE_ID = "entry-check"
 
 
 @dataclass(frozen=True)
@@ -242,40 +247,41 @@ class _Builder:
     def check_editable_entry_point(self) -> BuildProblem | None:
         found = [where for unit in self.editable for where in body_references(unit.pp, ENTRY_POINT)]
         if found:
-            return tool_error(f"editable code references {ENTRY_POINT}", found)
+            return tool_error(f"editable code references {ENTRY_POINT}", found, rule_id="entry-point-reference")
         reserved = [problem for unit in self.editable for problem in reserved_identifier_problems(unit.pp)]
         if reserved:
-            return tool_error("editable code uses names reserved for the inserted checks", reserved)
+            return tool_error("editable code uses names reserved for the inserted checks", reserved, rule_id="reserved-name")
         markers = [f"{unit.rel}: {problem}" for unit in self.editable for problem in line_marker_problems(unit.pp)]
         if markers:
-            return tool_error(f"editable code or a header it includes {LINE_MARKER_RULE}", markers)
+            return tool_error(f"editable code or a header it includes {LINE_MARKER_RULE}", markers, rule_id=LINE_MARKER_RULE_ID)
         names = compiler_names_for(self.ctx.spec)
         words = [problem for unit in self.editable for problem in cbmc_only_word_problems(unit.pp, names)]
         if words:
-            return tool_error(f"editable code or a header it includes {WORD_RULE}", words)
+            return tool_error(f"editable code or a header it includes {WORD_RULE}", words, rule_id=WORD_RULE_ID)
         return None
 
     def check_harness(self) -> BuildProblem | None:
         harness = self.inductive.harness
         has_probes, _ = find_probes(_snapshot_text(self.ctx, harness))
         if not has_probes:
-            return tool_error(f"the inductive harness {harness} has no LEANC_REACH probe")
+            return tool_error(f"the inductive harness {harness} has no LEANC_REACH probe", rule_id=HARNESS_RULE_ID)
         divergence = vacuity_divergence(self.harness[BuildMode.VERIFY].text, self.harness[BuildMode.VACUITY].text)
         if divergence is not None:
-            return tool_error(f"the inductive harness {harness} {DIVERGENCE_RULE}", [divergence.describe()])
+            return tool_error(f"the inductive harness {harness} {DIVERGENCE_RULE}", [divergence.describe()], rule_id=DIVERGENCE_RULE_ID)
         for mode, unit in self.harness.items():
+            build = f"the inductive harness {harness} ({mode.value} build)"
             included = editable_includes(unit.text, self.ctx.spec.sources.editable)
             if included:
-                return tool_error(f"the inductive harness {harness} ({mode.value} build) includes editable code", included)
+                return tool_error(f"{build} includes editable code", included)
             markers = line_marker_problems(unit.text)
             if markers:
-                return tool_error(f"the inductive harness {harness} ({mode.value} build) {LINE_MARKER_RULE}", markers)
+                return tool_error(f"{build} {LINE_MARKER_RULE}", markers, rule_id=LINE_MARKER_RULE_ID)
             words = cbmc_only_word_problems(unit.text, gcc_names_for(self.ctx.spec))
             if words:
-                return tool_error(f"the inductive harness {harness} ({mode.value} build) {WORD_RULE}", words)
+                return tool_error(f"{build} {WORD_RULE}", words, rule_id=WORD_RULE_ID)
             divergent = front_end_words(self.ctx, [unit.text]).listed()
             if divergent:
-                return tool_error(f"the inductive harness {harness} ({mode.value} build) {DIVERGENT_WORDS}", divergent)
+                return tool_error(f"{build} {DIVERGENT_WORDS}", divergent, rule_id=FRONT_END_WORD_RULE_ID)
             problem = self.lay_out_harness(mode, unit.text)
             if problem is not None:
                 return problem
@@ -293,7 +299,8 @@ class _Builder:
         harness = self.inductive.harness
         layout = harness_layout(text, self.claimed, harness)
         if layout.problems:
-            return tool_error(f"the inductive harness {harness} ({mode.value} build) breaks the harness rules", layout.problems)
+            summary = f"the inductive harness {harness} ({mode.value} build) breaks the harness rules"
+            return tool_error(summary, layout.problems, rule_id=HARNESS_RULE_ID)
         self.layouts[mode] = layout
         return None
 
@@ -341,7 +348,7 @@ class _Builder:
             return contract_rejected("a loop contract does not match exactly one loop", match.problems)
         entries = claimed_entries(self.editable, self.claimed)
         if entries.problems:
-            return tool_error("the claimed functions cannot be located in the editable sources", entries.problems)
+            return tool_error("the claimed functions cannot be located in the editable sources", entries.problems, rule_id=CLAIMED_FUNCTION_RULE_ID)
         self.result.contracts = match.matched
         self.entries = entries.entries
         self.result.entries = entries.entries
@@ -417,10 +424,10 @@ class _Builder:
             return program
         claimed = claimed_problems(program.table, self.claimed, self.ctx.spec.sources.editable, self.inductive.harness)
         if claimed:
-            return tool_error("the linked program does not bind the claimed functions and main() as required", claimed)
+            return tool_error("the linked program does not bind the claimed functions and main() as required", claimed, rule_id=CLAIMED_FUNCTION_RULE_ID)
         declared = cprover_declarations(program.table)
         if declared:
-            return tool_error(f"the linked {mode.value} program {CPROVER_DECLARATION_RULE}", declared)
+            return tool_error(f"the linked {mode.value} program {CPROVER_DECLARATION_RULE}", declared, rule_id=CPROVER_DECLARATION_RULE_ID)
         undeclared = undeclared_problem(program)
         return undeclared if undeclared is not None else program
 
@@ -431,7 +438,7 @@ class _Builder:
         flags = [entry_flags(unit.rel, unit.pp, self.claimed, self.ctx.spec.sources.editable) for unit in self.editable]
         problems = [problem for unit_flags in flags for problem in unit_flags.problems]
         if problems:
-            return tool_error("the entry checks of the editable functions cannot be inserted", problems)
+            return tool_error("the entry checks of the editable functions cannot be inserted", problems, rule_id=ENTRY_CHECK_RULE_ID)
         texts = [verify_text(unit, self.result.contracts, found.insertions) for unit, found in zip(self.editable, flags)]
         program = self.checked_link(BuildMode.VERIFY, harness_text, texts)
         if isinstance(program, BuildProblem):
@@ -443,12 +450,13 @@ class _Builder:
     def editable_reach_problem(self, program: LinkedProgram, instrumented: frozenset[tuple[str, str]]) -> BuildProblem | None:
         missing = uninstrumented_functions(program.table, instrumented, self.ctx.spec.sources.editable)
         if missing:
-            return tool_error("some functions of the editable sources have no inserted entry check", missing)
+            return tool_error("some functions of the editable sources have no inserted entry check", missing, rule_id=ENTRY_CHECK_RULE_ID)
         objects = editable_constant_objects(program.table, self.ctx.spec.sources.editable)
         harness = self.harness_units[BuildMode.VERIFY].definitions
         read = harness_constant_problems(self.harness[BuildMode.VERIFY].text, harness, objects)
         if read:
-            return tool_error(f"the inductive harness {self.inductive.harness} reads objects the editable code fixes", read)
+            summary = f"the inductive harness {self.inductive.harness} reads objects the editable code fixes"
+            return tool_error(summary, read, rule_id="fixed-object")
         return None
 
     def build_vacuity(self, verify: LinkedProgram) -> LinkedProgram | BuildProblem:

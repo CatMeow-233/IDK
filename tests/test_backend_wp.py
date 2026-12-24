@@ -14,6 +14,7 @@ from leanc.backends.wp.argv import MEMORY_MODEL, SMOKE_TEST_TIMEOUT_FLAG, SMOKE_
 from leanc.backends.wp.assumptions import compile_statements
 from leanc.backends.wp.compile_flags import classify_wp_compile_flags
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
+from leanc.backends.wp.failures import CONTRACT_NOT_APPLIED_RULE
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.source import source_violations
 from leanc.specs.loader import load_spec
@@ -202,7 +203,7 @@ def test_dead_code_is_caught_by_smoke_tests(tmp_path, needs_framac):
 def test_no_approved_contract_is_inconclusive(tmp_path, needs_framac):
     res = run_wp(make_project(tmp_path, header=ADD_H.format(contract="/* plain comment, no ACSL */"), src=ADD_C))
     assert res.outcome is Outcome.INCONCLUSIVE
-    assert "no approved ACSL contract" in res.summary
+    assert "no approved ACSL contract" in res.summary and [found.rule_id for found in res.diagnostics] == ["no-approved-contract"]
     assert not res.invocations
 
 
@@ -210,7 +211,8 @@ def test_contract_not_seen_by_frama_c_is_not_pass(tmp_path, needs_framac):
     src = "int add(int a, int b)\n{\n    return a / 2 + b / 2;\n}\n"
     res = run_wp(make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=src))
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
-    assert any(f.property_id == "contract-not-applied" for f in res.failures)
+    assert any(f.property_id == CONTRACT_NOT_APPLIED_RULE for f in res.failures)
+    assert CONTRACT_NOT_APPLIED_RULE in {found.rule_id for found in res.diagnostics}
 
 
 def test_extra_contract_on_target_in_editable_code_is_rejected(tmp_path, needs_framac):
@@ -222,7 +224,7 @@ def test_extra_contract_on_target_in_editable_code_is_rejected(tmp_path, needs_f
     assert {v.rule for v in vs} == {"ACSL_CONTRACT"}
     res = run_wp(ctx)
     assert res.outcome is Outcome.INCONCLUSIVE and not res.invocations
-    assert "ACSL_CONTRACT" in res.summary
+    assert "ACSL_CONTRACT" in res.summary and [found.rule_id for found in res.diagnostics] == ["untrusted-acsl"]
 
 
 @pytest.mark.parametrize(
@@ -354,6 +356,7 @@ def test_fake_missing_specification_is_inconclusive(fake_framac):
                "ext, generating default exits, assigns and terminates.\n" + PASS_CONSOLE)
     res = run_wp(fake_framac(PASSING, console))
     assert res.outcome is Outcome.INCONCLUSIVE and "ext" in res.summary
+    assert "missing-specification" in {found.rule_id for found in res.diagnostics}
 
 
 @pytest.mark.parametrize("provers", [("script",), ("qed",), ("alt-ergo", "Qed"), ("qed:1",)])

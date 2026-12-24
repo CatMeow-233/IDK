@@ -17,6 +17,8 @@ from leanc.backends.wp.frama_c_warnings import (
     WHAT_TO_DO,
     warning_gap,
 )
+from leanc.backends.wp.gap_rules import GAP_RULE_BY_PROBLEM, MODEL_GAP_RULE, gap_rule
+from leanc.backends.wp.library_contracts import SILENT_ABOUT_ERRNO
 from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
@@ -24,6 +26,7 @@ from leanc.pipeline.repair_progress import proof_repairable
 from leanc.rules.clang_tree import RefusedCode
 from leanc.rules.evaluation_order import UNFIXED_ORDER
 from leanc.rules.misread_annotations import DOUBLY_ROUNDED_LITERAL, GUARDED_LOOP_ASSIGNS
+from leanc.rules.rte_gaps import INTO_A_WIDER_UNSIGNED_TYPE, INTO_AN_ENUM
 from leanc.rules.unmodelled_c import BIT_FIELD, MEMBER_POINTER, VOLATILE_DROPPED
 
 UNION_WARNING = (
@@ -139,8 +142,10 @@ def test_a_warning_not_known_to_be_harmless_blocks_the_proof_at_its_line(fake_fr
     res = run_wp(fake_framac(PASSING, warning * 2 + PASS_CONSOLE))
     assert res.outcome is Outcome.INCONCLUSIVE and "WP's model does not cover this code" in res.summary
     assert "6/6 goals proved" in res.summary and "src/impl.c:2: [" in res.summary
-    (failure,) = res.failures
-    assert (failure.kind, failure.property_id, failure.location.short()) == ("unproved", "model-gap", "src/impl.c:2")
+    (failure,), (named,) = res.failures, res.diagnostics
+    category = warning.partition("]")[0].removeprefix("[")
+    assert (failure.kind, failure.property_id, failure.location.short()) == ("unproved", f"model-gap:{category}", "src/impl.c:2")
+    assert named.rule_id == category
     assert not any(PROPERTY_REPORT_FLAG in run.argv for run in res.invocations)
 
 
@@ -172,7 +177,7 @@ def test_a_gap_is_named_beside_an_unproved_goal(fake_framac):
     goals = [fake_goal("ensures", passed=False, verdict="timeout"), *PASSING[1:]]
     res = run_wp(fake_framac(goals, UNION_WARNING.format(place="src/impl.c:2") + PASS_CONSOLE.replace("6 / 6", "5 / 6")))
     assert res.outcome is Outcome.INCONCLUSIVE
-    assert [failure.property_id for failure in res.failures] == ["typed_add_ensures", "model-gap"]
+    assert [failure.property_id for failure in res.failures] == ["typed_add_ensures", "model-gap:wp:union"]
 
 
 @pytest.mark.parametrize("key", sorted(HARMLESS_WARNING_KEYS))
@@ -231,6 +236,15 @@ def test_text_that_frama_c_misreads_blocks_the_proof_at_its_line(fake_framac):
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     literal = DOUBLY_ROUNDED_LITERAL.format(MISREAD_LITERAL)
     assert sorted((gap["line"], gap["problem"]) for gap in res.details["model_gaps"]) == [(2, literal), (3, literal), (4, GUARDED_LOOP_ASSIGNS)]
+    assert [found.rule_id for found in res.diagnostics] == ["doubly-rounded-literal", "doubly-rounded-literal", "guarded-loop-assigns"]
+
+
+def test_every_kind_of_gap_has_a_rule_of_its_own():
+    rules = [gap_rule(f"name: {problem.format('x', 'y')}") for problem in GAP_RULE_BY_PROBLEM]
+    assert rules == list(GAP_RULE_BY_PROBLEM.values()) and MODEL_GAP_RULE not in rules
+    assert [gap_rule(problem) for problem in (INTO_AN_ENUM, INTO_A_WIDER_UNSIGNED_TYPE)] == ["conversion-to-an-enum", "widened-negative-value"]
+    assert [gap_rule(problem) for problem in (VOLATILE_DROPPED, SILENT_ABOUT_ERRNO)] == ["dropped-volatile", "errno-after-library-call"]
+    assert gap_rule("[wp:union] a warning: [kernel] advice") == "wp:union" and gap_rule("a text of no rule") == MODEL_GAP_RULE
 
 
 @pytest.mark.parametrize(("answer", "outcome"), UNUSABLE_SYNTAX_TREES.values(), ids=UNUSABLE_SYNTAX_TREES)

@@ -13,12 +13,12 @@ from leanc.backends.cbmc.compile_flags import (
     forced_include_reasons,
     normalize_host_architecture,
 )
-from leanc.backends.cbmc.execution import STAGE, ToolProblem, auxiliary_run_problem, snapshot_cwd
+from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, PREPROCESSED_INPUT, Agreement, ClangView, snapshot_file
 from leanc.backends.clang import define_args
-from leanc.foundation.models import ToolInvocation
+from leanc.foundation.models import Diagnostic, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.rules.preprocessor import SYSTEM_HEADER_FLAG, Origin, flagged_linemarker, origin_lines
@@ -26,7 +26,7 @@ from leanc.specs.model import Spec
 from leanc.specs.unapplied_flags import FlagEffect, flags_with_effect, may_optimise, without_tool_output
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["FRONT_END_ARGS", "static_flag_refusal", "unapplied_flags", "unapplied_flags_problem"]
+__all__ = ["FRONT_END_ARGS", "static_flag_refusal", "unapplied_flag_diagnostic", "unapplied_flags", "unapplied_flags_problem"]
 
 FREESTANDING = "-ffreestanding"
 NO_BUILTIN = "-fno-builtin"
@@ -165,14 +165,17 @@ class _Unit:
         plain = kept if isinstance(kept, ToolProblem) else self.output(left_out + dropped, tool_args)
         if isinstance(plain, ToolProblem):
             outcome = Outcome.TIMEOUT if plain.outcome is Outcome.TIMEOUT else Outcome.INCONCLUSIVE
-            return ToolProblem(
-                outcome, NOT_COMPARED.format(flags=", ".join(dropped), source=self.source, summary=plain.summary)
-            )
+            reason = NOT_COMPARED.format(flags=", ".join(dropped), source=self.source, summary=plain.summary)
+            return ToolProblem(outcome, reason, [unapplied_flag_diagnostic(reason)])
         return kept, plain
 
 
+def unapplied_flag_diagnostic(reason: str) -> Diagnostic:
+    return Diagnostic(tool=TOOL, rule_id="unapplied-flag", severity="warning", message=reason)
+
+
 def _no_pass(reason: str | None) -> ToolProblem | None:
-    return None if reason is None else ToolProblem(Outcome.INCONCLUSIVE, reason)
+    return None if reason is None else ToolProblem(Outcome.INCONCLUSIVE, reason, [unapplied_flag_diagnostic(reason)])
 
 
 def _program_problem(unit: _Unit, measured: tuple[str, ...]) -> ToolProblem | None:

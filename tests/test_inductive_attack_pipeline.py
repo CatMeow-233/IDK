@@ -4,6 +4,7 @@ import pytest
 from inductive_soundness_support import RING_PREDICATES, only_codes, ring_gate
 
 from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
+from leanc.backends.inductive.problems import HARNESS_RULE_ID
 from leanc.backends.inductive.program import REDEFINITION_RULE
 from leanc.backends.inductive.scope import EDITABLE_FIRST_RULE
 from leanc.backends.inductive.symbols import RENAME_REMEDY
@@ -16,20 +17,21 @@ HARNESS_RULES = "breaks the harness rules"
 STRUCTURAL_RULES = "breaks its structural rules on some path"
 
 
-def _is_harness_error(result, text: str) -> bool:
-    return result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR and text in result.summary
+def _is_harness_error(result, text: str, rule: str) -> bool:
+    is_named = rule in {found.rule_id for found in result.diagnostics}
+    return result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR and text in result.summary and is_named
 
 
 def test_a_verifier_assume_after_the_claimed_call_is_an_error_like_leanc_assume(tmp_path):
     result = ring_gate(tmp_path, "verifier_after.c")
-    assert _is_harness_error(result, HARNESS_RULES), result.summary
+    assert _is_harness_error(result, HARNESS_RULES, HARNESS_RULE_ID), result.summary
     assert only_codes(result) == {Reason.TOOL_ERROR}
     assert "harness/inductive.c:16: __VERIFIER_assume after the call of the claimed function ring_add" in result.summary
 
 
 def test_a_verifier_assume_in_a_helper_called_after_the_claimed_call_fails_the_dynamic_check(tmp_path):
     result = ring_gate(tmp_path, "verifier_helper_after.c")
-    assert _is_harness_error(result, STRUCTURAL_RULES), result.summary
+    assert _is_harness_error(result, STRUCTURAL_RULES, HARNESS_RULE_ID), result.summary
     assert "leanc_assume_after_claimed_call is FAILURE" in result.summary
 
 
@@ -50,7 +52,7 @@ READS_FIXED_OBJECT = "reads objects the editable code fixes"
 )
 def test_editable_code_run_before_the_claimed_call_is_an_error(tmp_path, harness):
     result = ring_gate(tmp_path, harness, fixture=RING_PREDICATES)
-    assert _is_harness_error(result, STRUCTURAL_RULES), result.summary
+    assert _is_harness_error(result, STRUCTURAL_RULES, HARNESS_RULE_ID), result.summary
     assert EDITABLE_FIRST in result.summary
 
 
@@ -69,7 +71,7 @@ NO_ENTRY_CHECK = "some functions of the editable sources have no inserted entry 
 )
 def test_an_editable_function_the_entry_check_cannot_be_inserted_into_is_an_error(tmp_path, harness, source, where):
     result = ring_gate(tmp_path, harness, fixture=RING_PREDICATES, source=source)
-    assert _is_harness_error(result, NO_ENTRY_CHECK), result.summary
+    assert _is_harness_error(result, NO_ENTRY_CHECK, "entry-check"), result.summary
     assert f"{where} is a function of the editable sources without the inserted entry check" in result.summary
     assert only_codes(result) == {Reason.TOOL_ERROR}
 
@@ -84,13 +86,13 @@ def test_an_editable_function_the_entry_check_cannot_be_inserted_into_is_an_erro
 )
 def test_a_harness_that_reads_an_object_whose_value_the_editable_code_fixes_is_an_error(tmp_path, harness, where):
     result = ring_gate(tmp_path, harness, fixture=RING_PREDICATES)
-    assert _is_harness_error(result, READS_FIXED_OBJECT), result.summary
+    assert _is_harness_error(result, READS_FIXED_OBJECT, "fixed-object"), result.summary
     assert where in result.summary and "src/ring.c" in result.summary
 
 
 def test_a_harness_that_includes_an_editable_source_is_an_error(tmp_path):
     result = ring_gate(tmp_path, "includes_editable.c", fixture=RING_PREDICATES)
-    assert _is_harness_error(result, "includes editable code"), result.summary
+    assert _is_harness_error(result, "includes editable code", EDITABLE_DEPENDENCE_RULE_ID), result.summary
     assert "includes the editable source src/ring.c" in result.summary
     (named,) = result.diagnostics
     assert named.rule_id == EDITABLE_DEPENDENCE_RULE_ID and "enters the editable file src/ring.c" in named.message
@@ -105,7 +107,7 @@ def test_editable_calls_after_the_claimed_call_and_mutable_editable_objects_keep
 
 def test_a_static_editable_function_named_like_a_static_harness_function_stays_an_error_with_a_remedy(tmp_path):
     result = ring_gate(tmp_path, "static_twin.c", fixture=RING_PREDICATES)
-    assert _is_harness_error(result, REDEFINITION_RULE), result.summary
+    assert _is_harness_error(result, REDEFINITION_RULE, "trusted-name-redefined"), result.summary
     assert "ring_room is defined by the trusted units at harness/" in result.summary
     assert "and by the editable sources at src/ring.c:" in result.summary and RENAME_REMEDY in result.summary
 
@@ -130,7 +132,7 @@ TERMINATION_RULE = "ends the path or jumps out of it without a check"
 )
 def test_every_silent_path_cut_of_the_harness_is_an_error(tmp_path, harness, where):
     result = ring_gate(tmp_path, harness)
-    assert _is_harness_error(result, HARNESS_RULES), result.summary
+    assert _is_harness_error(result, HARNESS_RULES, HARNESS_RULE_ID), result.summary
     assert f"{where} {TERMINATION_RULE}" in result.summary
 
 

@@ -159,6 +159,7 @@ def test_parse_header_kind_without_summary():
     assert d.rule_id == "heap-use-after-free" and d.location.line == 7
     bad_free = "==3==ERROR: AddressSanitizer: attempting free on address which was not malloc()-ed: 0x7ffd in thread T0\n"
     assert parse_sanitizer_output(bad_free)[0].rule_id == "bad-free"
+    assert parse_sanitizer_output("==3==ERROR: AddressSanitizer: (nothing known)\n")[0].rule_id == "asan-error"
 
 
 def test_parse_ubsan_signed_overflow():

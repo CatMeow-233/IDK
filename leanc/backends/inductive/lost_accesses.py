@@ -32,6 +32,8 @@ KINDS_WITH_A_TARGET = frozenset({"ASSIGN", "FUNCTION_CALL"})
 THROUGH_A_POINTER = "dereference"
 ANY_ADDRESS = "a pointer that may hold any address, for example one that an assigns clause covers or whose value only an assumption gives"
 FIXED_POINTER = "Leave the pointer unchanged in the loop, move an index instead (p[i]), and keep the pointer out of the assigns clause"
+LOST_WRITE_RULE_ID = "lost-write"
+REPEATED_READ_RULE_ID = "repeated-read"
 LOST_WRITE = (
     f"CBMC can lose a write through {ANY_ADDRESS}: the object it points to would keep its old value in the proof. {FIXED_POINTER}. When "
     "the pointer lies in an object that an assigns entry covers, name the changed fields instead of the whole object, and an array "
@@ -98,4 +100,5 @@ def lost_access_problem(steps: ToolSteps, program: Path, unwind: int, units: Ite
     if not found:
         return None
     details = dict.fromkeys(access.describe() for access in found)
-    return inconclusive(Reason.GATE_INCONCLUSIVE, LOST_WRITE if lost else REPEATED_READ, details, found[0].location)
+    summary, rule_id = (LOST_WRITE, LOST_WRITE_RULE_ID) if lost else (REPEATED_READ, REPEATED_READ_RULE_ID)
+    return inconclusive(Reason.GATE_INCONCLUSIVE, summary, details, found[0].location, rule_id=rule_id)

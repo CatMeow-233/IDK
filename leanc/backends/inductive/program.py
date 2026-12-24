@@ -88,7 +88,7 @@ def _located_table(steps: ToolSteps, mode: BuildMode, unit: Path, what: str) -> 
         return table
     unlocated = unlocated_definitions(table)
     if unlocated:
-        return tool_error(f"{what} {UNLOCATED_RULE} ({mode.value} build)", unlocated)
+        return tool_error(f"{what} {UNLOCATED_RULE} ({mode.value} build)", unlocated, rule_id="unlocated-definition")
     return table
 
 
@@ -157,7 +157,7 @@ def redefinition_problem(tables: Sequence[SymbolTable], mode: BuildMode, trusted
     redefined = [problem for table in tables for problem in redefined_trusted(table, definitions)]
     if not redefined:
         return None
-    return tool_error(f"{REDEFINITION_RULE} ({mode.value} build)", redefined)
+    return tool_error(f"{REDEFINITION_RULE} ({mode.value} build)", redefined, rule_id="trusted-name-redefined")
 
 
 def link_program(
@@ -181,7 +181,8 @@ def link_program(
         return table
     captured = capture_problems(table, [unit.definitions for unit in trusted], editable_files)
     if captured:
-        return tool_error("the linked program breaks the trusted-symbol rules (a trusted name redefined, renamed or rebound, or an editable leanc_ name)", captured)
+        summary = "the linked program breaks the trusted-symbol rules (a trusted name redefined, renamed or rebound, or an editable leanc_ name)"
+        return tool_error(summary, captured, rule_id="trusted-symbol")
     return LinkedProgram(mode, output, table, _undeclared_in(compiles))
 
 

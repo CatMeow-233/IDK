@@ -35,6 +35,7 @@ def _rejected_contract_merge(merge: str) -> Verdict:
         "Frama-C merged a second ACSL contract into an approved one ("
         + merge.strip()[:MAX_MERGE_SUMMARY_CHARS]
         + "): editable code must not add contracts to the target or to header functions; no verdict",
+        rule_id="contract-merge",
     )
 
 

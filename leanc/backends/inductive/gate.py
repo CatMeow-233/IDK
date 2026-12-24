@@ -10,7 +10,7 @@ from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
-from leanc.backends.cbmc.flag_effects import static_flag_refusal
+from leanc.backends.cbmc.flag_effects import static_flag_refusal, unapplied_flag_diagnostic
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_names import misread_names
@@ -58,7 +58,6 @@ from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.toolchain.context import BackendContext
 
-TOOL = "cbmc"
 GENERIC_REASONS = {Outcome.ERROR: Reason.TOOL_ERROR, Outcome.TIMEOUT: Reason.GATE_TIMEOUT}
 MAX_SUMMARY_DETAILS = 2
 INCONCLUSIVE_HEAD = "inductive verdict inconclusive (no VERIFIED_INDUCTIVE): "
@@ -156,6 +155,7 @@ class _Gate:
         earlier = list(self.findings)
         if GENERIC_REASONS.get(problem.outcome) is not problem.reason:
             self.findings.insert(0, Finding(problem.reason, problem.describe(), problem.location))
+        self.diagnostics.extend(found for found in problem.diagnostics if found not in self.diagnostics)
         summary = problem.describe() + (ALSO + findings_summary(earlier) if earlier else "")
         return self.finish(problem.outcome, summary)
 
@@ -239,12 +239,16 @@ class _Gate:
         order = open_order(self.build.trees)
         self.details[EVALUATION_ORDER_DETAIL] = order.listed()
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, place.problem, place.location) for place in order.places]
+        self.diagnostics += order.diagnostics()
         self.misread_names = misread_names(self.build.trees)
-        misread = chain.from_iterable(self.misread_names.values())
+        misread = list(chain.from_iterable(self.misread_names.values()))
+        self.diagnostics += misread
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, item.message, item.location) for item in misread]
         made = sorted(set(pointers_made_from_integers(self.build.trees)))
         self.details[UNKNOWN_POINTERS_DETAIL] = made
-        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(made).message)] if made else []
+        if made:
+            self.diagnostics.append(unknown_pointer_diagnostic(made))
+            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, self.diagnostics[-1].message))
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
@@ -313,6 +317,7 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     if refusal is not None:
         gate.absorb_build(gate.build)
         gate.findings.append(Finding(Reason.GATE_INCONCLUSIVE, refusal))
+        gate.diagnostics.append(unapplied_flag_diagnostic(refusal))
         return gate.verdict()
     build = build_inductive(ctx)
     gate.absorb_build(build)

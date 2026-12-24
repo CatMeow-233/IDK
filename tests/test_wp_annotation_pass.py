@@ -153,6 +153,7 @@ def test_code_frama_c_hides_in_a_macro_is_an_error(tmp_path):
     result = run_wp(_project(tmp_path, HIDING_ADD_C))
     assert result.outcome is Outcome.ERROR, result.summary
     assert ANNOTATION_PASS_CONSEQUENCE in result.summary and JOINED_STATEMENT.strip() in result.summary
+    assert [found.rule_id for found in result.diagnostics] == ["annotation-pass"]
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

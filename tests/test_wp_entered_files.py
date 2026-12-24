@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from header_map_support import header_map
 
+from leanc.backends.cbmc.text_agreement import ENTERED_FILES_RULE_ID
 from leanc.backends.wp import build_wp_argv, run_wp
 from leanc.backends.wp.argv import CPP_COMMAND_FLAG, CPP_COMPLIANT_FLAG, KEEP_TEMP_FILES_FLAG
 from leanc.backends.wp.entered_files import (
@@ -144,6 +145,14 @@ def test_a_header_map_frama_c_ignores_is_an_error(tmp_path):
     assert result.outcome is Outcome.ERROR, result.summary
     assert ENTERED_FILES_CONSEQUENCE in result.summary
     assert "(clang: include/b/cfg.h; Frama-C: include/a/cfg.h)" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == [ENTERED_FILES_RULE_ID]
+
+
+@pytest.mark.usefixtures("needs_framac")
+def test_a_project_header_with_a_name_of_frama_c_is_an_error_before_any_run(tmp_path):
+    result = run_wp(_project(tmp_path, {"include/__fc_machdep.h": SKEW_ZERO}, cfg="__fc_machdep.h", include_dirs=["include"]))
+    assert result.outcome is Outcome.ERROR and result.invocations == [], result.summary
+    assert [found.rule_id for found in result.diagnostics] == ["frama-c-name"]
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

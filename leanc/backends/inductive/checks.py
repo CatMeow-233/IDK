@@ -11,7 +11,7 @@ from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import property_class
 from leanc.backends.inductive.editable_entry import EDITABLE_BEFORE_CLAIMED_PREFIX
 from leanc.backends.inductive.harness_calls import ASSUME_AFTER_CLAIMED_CALL_LABEL, CLAIMED_CALL_LABEL_PREFIX
-from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error
+from leanc.backends.inductive.problems import HARNESS_RULE_ID, BuildProblem, inconclusive, tool_error
 from leanc.foundation.reasons import Reason
 
 INSERTED_CHECK_PREFIX = "leanc_"
@@ -46,6 +46,7 @@ def harness_rule_problem(results: Sequence[dict]) -> BuildProblem | None:
         "call, e.g. a predicate in an assumption); each path may make one claimed call, after every assumption, "
         "and no editable function may run before it",
         broken,
+        rule_id=HARNESS_RULE_ID,
     )
 
 
@@ -61,7 +62,7 @@ def undecided_problem(tally: PropertyTally) -> BuildProblem | None:
 def nothing_checked_problem(tally: PropertyTally) -> BuildProblem | None:
     if tally.checked > 0:
         return None
-    return inconclusive(Reason.GATE_INCONCLUSIVE, NOTHING_CHECKED)
+    return inconclusive(Reason.GATE_INCONCLUSIVE, NOTHING_CHECKED, rule_id="nothing-checked")
 
 
 def _harness_own(results: Sequence[dict]) -> list[dict]:
@@ -77,7 +78,8 @@ def missing_assertions_problem(in_source: int, listed: int, harness: str) -> Bui
         return None
     return tool_error(
         f"harness assertions missing from CBMC's property list (assert machinery overridden?): {harness} main() "
-        f"contains {in_source} assertion(s), CBMC checked {listed}; no verdict is possible"
+        f"contains {in_source} assertion(s), CBMC checked {listed}; no verdict is possible",
+        rule_id="missing-assertions",
     )
 
 

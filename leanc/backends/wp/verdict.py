@@ -18,6 +18,7 @@ MAX_VACUITY_CHARS = 400
 class Verdict(NamedTuple):
     outcome: Outcome
     summary: str
+    rule_id: str | None = None
 
 
 def first_stop(*steps: Callable[[], Verdict | None]) -> Verdict | None:
@@ -54,7 +55,8 @@ def final_verdict(evidence: ProofEvidence) -> Verdict:
         return _refuted(evidence)
     problems = _reasons_not_proved(evidence)
     if problems:
-        return Verdict(Outcome.INCONCLUSIVE, f"Frama-C/WP: {evidence.proved_text}; " + "; ".join(problems))
+        unspecified = "missing-specification" if evidence.missing_specification else None
+        return Verdict(Outcome.INCONCLUSIVE, f"Frama-C/WP: {evidence.proved_text}; " + "; ".join(problems), unspecified)
     return _proved(evidence)
 
 

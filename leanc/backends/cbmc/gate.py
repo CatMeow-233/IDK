@@ -137,11 +137,12 @@ def _target_without_body(gate: CbmcGate, tally: PropertyTally) -> StageResult:
         f"{len(tally.violated)} reported violation(s) discarded: they depend on arbitrary return values of the "
         f"undefined {target}()"
     )
-    return gate.finish(
-        Outcome.INCONCLUSIVE,
+    summary = (
         f"the function under verification {target}() has no definition in the editable sources; "
-        "CBMC treats it as returning arbitrary values, so no verdict is possible",
+        "CBMC treats it as returning arbitrary values, so no verdict is possible"
     )
+    gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id="target-without-body", severity="warning", message=summary))
+    return gate.finish(Outcome.INCONCLUSIVE, summary)
 
 
 def _extra_run_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
@@ -364,6 +365,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         return gate.fail_with(vacuity_problem, vacuity_problem.summary + _also(inconclusive))
     if tally.checked == 0 and not inconclusive:
         inconclusive.append(NOTHING_CHECKED)
+        gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id="nothing-checked", severity="warning", message=NOTHING_CHECKED))
     if inconclusive:
         inconclusive += unapplied_flags_reasons(gate.details)
         operands = gate.details.get(OPERAND_AGREEMENT.detail_key)

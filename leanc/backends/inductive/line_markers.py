@@ -6,6 +6,7 @@ from leanc.backends.cbmc.symbol_table import PSEUDO_FILE_PREFIX
 
 __all__ = ["LINE_MARKER_RULE", "line_marker_problems"]
 
+LINE_MARKER_RULE_ID = "line-marker"
 LINE_MARKER_RULE = (
     "holds # lines that change where CBMC 5.95.1 places text or what it checks: text under a line marker whose name is "
     "empty or starts with < or a backslash, a # that does not start a line marker, #pragma or #ident line as the "

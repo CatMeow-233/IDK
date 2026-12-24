@@ -266,6 +266,7 @@ def test_undefined_target_function_is_inconclusive(tmp_path, needs_cbmc):
     assert "has no definition" in res.summary
     assert res.failures == []
     assert any(d.rule_id == "no-body" and "arr_get" in d.message for d in res.diagnostics)
+    assert "target-without-body" in {d.rule_id for d in res.diagnostics}
     details = res.details
     assert details["properties_failed"] == 0 and details["properties_unmodelled"] > 0
     assert details["properties_total"] == (

@@ -16,7 +16,7 @@ from leanc.backends.cbmc.program_inputs import converted_unit_path, prepare_inpu
 from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.harness_operands import converted_harness
-from leanc.backends.inductive.preprocess import NO_CONVERTED_TEXT
+from leanc.backends.inductive.preprocess import CHECKED_TEXT_RULE_ID, NO_CONVERTED_TEXT
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
@@ -177,6 +177,7 @@ def test_an_editable_unit_the_cbmc_gate_did_not_convert_is_an_error(tmp_path):
     converted_unit_path(ctx, ctx.spec.sources.editable[0]).unlink()
     result = run_inductive(ctx)
     assert result.outcome is Outcome.ERROR and NO_CONVERTED_TEXT in result.summary
+    assert [found.rule_id for found in result.diagnostics] == [CHECKED_TEXT_RULE_ID]
 
 
 def test_the_harness_gets_the_mandatory_checks_only(tmp_path):

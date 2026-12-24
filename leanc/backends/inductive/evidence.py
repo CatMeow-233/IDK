@@ -124,7 +124,7 @@ class _Matcher:
 
     def problem(self) -> BuildProblem | None:
         if self.errors:
-            return tool_error("the loop-contract properties of CBMC do not match the contracts one to one", self.errors)
+            return tool_error("the loop-contract properties of CBMC do not match the contracts one to one", self.errors, rule_id="loop-contract-properties")
         if self.rejected:
             return contract_rejected("a loop contract is not exercised by the inductive harness", self.rejected)
         return None

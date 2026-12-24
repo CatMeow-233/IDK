@@ -244,6 +244,7 @@ def test_an_undecided_property_is_an_error(tmp_path, recording):
 def test_zero_checked_properties_is_inconclusive(tmp_path, recording):
     result = gate(tmp_path, verify_edit(recording, lambda results: results.clear()))
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
+    assert [found.rule_id for found in result.diagnostics] == ["nothing-checked"]
 
 
 def test_a_neutralised_harness_assertion_is_an_error(tmp_path, recording):
@@ -253,6 +254,7 @@ def test_a_neutralised_harness_assertion_is_an_error(tmp_path, recording):
     result = gate(tmp_path, verify_edit(recording, drop))
     assert result.outcome is Outcome.ERROR and "harness assertions missing" in result.summary
     assert result.details["harness_assertions"] == {"in_source": 3, "cbmc_properties": 2}
+    assert [found.rule_id for found in result.diagnostics] == ["missing-assertions"]
 
 
 @pytest.mark.parametrize("description", ["leanc_claimed_call:tally_max", "leanc_assume_after_claimed_call"])

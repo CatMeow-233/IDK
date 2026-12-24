@@ -23,14 +23,16 @@ from inductive_replay_support import (
 
 from leanc.backends.cbmc.compile_flags import cbmc_preprocessor_macro_args
 from leanc.backends.cbmc.preprocess import (
-    CBMC_BANNER_PREFIX, NOT_UTF8_OUTPUT, PREFIXED_LITERAL_IN_TEXT, PREPROCESSING_ERROR_MARKER, SILENT_PREPROCESSING_FAILURE,
+    CBMC_BANNER_PREFIX, NOT_UTF8_OUTPUT, PREFIXED_LITERAL_IN_TEXT, PREFIXED_LITERAL_RULE_ID, PREPROCESSED_TEXT_RULE_ID,
+    PREPROCESSING_ERROR_MARKER, SILENT_PREPROCESSING_FAILURE,
 )
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE
 from leanc.backends.cbmc.program_inputs import checked_unit_path
 from leanc.backends.inductive import BuildMode, build_inductive
+from leanc.backends.inductive.build import CLAIMED_FUNCTION_RULE_ID
 from leanc.backends.inductive.harness_calls import return_probe_label
 from leanc.backends.inductive.link import GOTO_CC_VERBOSITY
-from leanc.backends.inductive.preprocess import CHECKED_TEXT_DIFFERS, CHECKED_TEXT_MISSING
+from leanc.backends.inductive.preprocess import CHECKED_TEXT_DIFFERS, CHECKED_TEXT_MISSING, CHECKED_TEXT_RULE_ID
 from leanc.backends.inductive.loops import DFCC_ARGS
 from leanc.backends.inductive.program import TRUSTED_HARNESS_STEM, TRUSTED_MODELS_STEM
 from leanc.foundation.reasons import Reason
@@ -50,6 +52,12 @@ HARNESS_PREPROCESS = "preprocess harness harness/inductive.c"
 HARNESS_VACUITY_PREPROCESS = "preprocess harness vacuity harness/inductive.c"
 HARNESS_CLANG_VIEW = "clang preprocess harness/inductive.c"
 EDITABLE_PREPROCESS = f"preprocess editable {TALLY_SOURCE}"
+RULES_OF_THE_TEXT = {
+    SILENT_PREPROCESSING_FAILURE: PREPROCESSED_TEXT_RULE_ID,
+    NOT_UTF8_OUTPUT: PREPROCESSED_TEXT_RULE_ID,
+    "no linemarker": PREPROCESSED_TEXT_RULE_ID,
+    PREFIXED_LITERAL_IN_TEXT: PREFIXED_LITERAL_RULE_ID,
+}
 UNDECLARED_WARNING = "harness/inductive.c:12:1: warning: function 'nondet_ulonglong' is not declared"
 EXTRA_LOOP = {"name": "tally_clear.0", "sourceLocation": {"file": TALLY_SOURCE, "function": "tally_clear", "line": "33"}}
 
@@ -238,7 +246,7 @@ def test_line_splice_in_preprocessed_output_is_a_tool_error(ctx, recording):
         return text.replace("int c = 0;", "int c = \\\n0;")
 
     build, _ = replayed(ctx, mutated(recording, EDITABLE_PREPROCESS, edit_stdout(splice)))
-    assert build.problem.outcome is Outcome.ERROR and "line splice" in build.problem.describe()
+    assert build.problem.outcome is Outcome.ERROR and _rules(build) == ["line-splice"]
 
 
 def test_claimed_function_without_editable_definition_is_a_tool_error(tmp_path, recording):
@@ -254,6 +262,7 @@ def test_claimed_function_without_editable_definition_is_a_tool_error(tmp_path, 
     build, replayer = replayed(context, entries)
     assert build.problem.outcome is Outcome.ERROR
     assert "tally_extra must have exactly one definition in the editable sources, found 0" in build.problem.describe()
+    assert _rules(build) == [CLAIMED_FUNCTION_RULE_ID]
     assert len(replayer.calls) == RUNS_BEFORE_SITE_MATCHING
 
 
@@ -263,6 +272,10 @@ def test_claimed_function_defined_twice_is_a_tool_error(ctx, recording):
 
     build, _ = replayed(ctx, mutated(recording, EDITABLE_PREPROCESS, edit_stdout(second_definition)))
     assert build.problem.outcome is Outcome.ERROR and "found 2" in build.problem.describe()
+
+
+def _rules(build) -> list[str]:
+    return [found.rule_id for found in build.problem.diagnostics]
 
 
 def test_schema_breaking_contracts_are_rejected_before_any_run(tmp_path):
@@ -317,6 +330,7 @@ def test_failing_steps_never_build(ctx, recording, label, change, outcome, needl
     assert not build.built
     assert build.problem.outcome is outcome
     assert needle in build.problem.describe()
+    assert _rules(build) == ([RULES_OF_THE_TEXT[needle]] if needle in RULES_OF_THE_TEXT else [])
 
 
 def test_editable_compile_failure_with_clauses_rejects_the_contracts(ctx, recording):
@@ -350,6 +364,7 @@ def test_link_rename_of_a_trusted_symbol_is_a_tool_error(ctx, recording):
 
     build, _ = replayed(ctx, mutated(recording, "verify symbols linked", symbol_table_edit(add_rename)))
     assert build.problem.outcome is Outcome.ERROR and "main$link1" in build.problem.describe()
+    assert _rules(build) == ["trusted-symbol"]
 
 
 def test_editable_reserved_name_is_a_tool_error(ctx, recording):
@@ -358,6 +373,7 @@ def test_editable_reserved_name_is_a_tool_error(ctx, recording):
 
     build, _ = replayed(ctx, mutated(recording, "vacuity symbols linked", symbol_table_edit(add_hook)))
     assert build.problem.outcome is Outcome.ERROR and "leanc_hook" in build.problem.describe()
+    assert _rules(build) == ["trusted-symbol"]
 
 
 def test_claimed_function_outside_the_editable_sources_is_a_tool_error(ctx, recording):
@@ -366,6 +382,7 @@ def test_claimed_function_outside_the_editable_sources_is_a_tool_error(ctx, reco
 
     build, _ = replayed(ctx, mutated(recording, "verify symbols linked", symbol_table_edit(move)))
     assert build.problem.outcome is Outcome.ERROR and "outside the editable sources" in build.problem.describe()
+    assert _rules(build) == [CLAIMED_FUNCTION_RULE_ID]
 
 
 def test_unreadable_return_type_is_a_tool_error(ctx, recording):
@@ -444,7 +461,7 @@ def test_editable_code_must_not_reference_main(ctx, recording):
         return text.replace("return c;", "return c + main();")
 
     build, _ = replayed(ctx, mutated(recording, EDITABLE_PREPROCESS, edit_stdout(call_main)))
-    assert build.problem.outcome is Outcome.ERROR and "editable code references main" in build.problem.describe()
+    assert build.problem.outcome is Outcome.ERROR and _rules(build) == ["entry-point-reference"]
 
 
 def test_missing_contracts_file_means_no_contracts(tmp_path, recording):
@@ -476,7 +493,7 @@ def test_written_units_carry_clauses_and_probes(ctx, recording):
 def test_an_editable_text_the_cbmc_gate_did_not_check_never_builds(ctx, recording):
     build, _ = replay_build(ctx, recording, checked_texts=False)
     assert not build.built and build.problem.outcome is Outcome.ERROR
-    assert CHECKED_TEXT_MISSING in build.problem.summary
+    assert CHECKED_TEXT_MISSING in build.problem.summary and _rules(build) == [CHECKED_TEXT_RULE_ID]
 
 
 def test_an_editable_text_that_changed_since_the_cbmc_gate_never_builds(ctx, recording):
@@ -485,4 +502,4 @@ def test_an_editable_text_that_changed_since_the_cbmc_gate_never_builds(ctx, rec
     checked.write_text(checked.read_text(encoding="utf-8") + "int leanc_changed;\n", encoding="utf-8")
     build, _ = replay_build(ctx, recording, checked_texts=False)
     assert not build.built and build.problem.outcome is Outcome.ERROR
-    assert CHECKED_TEXT_DIFFERS in build.problem.summary
+    assert CHECKED_TEXT_DIFFERS in build.problem.summary and _rules(build) == [CHECKED_TEXT_RULE_ID]

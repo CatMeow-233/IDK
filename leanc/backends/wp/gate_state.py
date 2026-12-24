@@ -19,6 +19,7 @@ from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import FramaC
 
 STAGE = "wp"
+TOOL = "frama-c-wp"
 STDERR_SEPARATOR = "\n--- stderr ---\n"
 
 
@@ -91,6 +92,8 @@ class WpGate:
 
     def result(self, model_verdict: Verdict) -> StageResult:
         verdict = within_build_semantics(model_verdict, self.compile_flags.not_applied)
+        if verdict.rule_id is not None:
+            self.diagnostics.append(Diagnostic(tool=TOOL, rule_id=verdict.rule_id, severity="error", message=verdict.summary))
         self.details["frama_c_model_verdict"] = {"outcome": model_verdict.outcome.value, "summary": model_verdict.summary}
         self.details["assumptions"] = wp_assumptions(
             self.ctx, self.details, self.compile_flags, verdict.outcome, model_verdict.outcome

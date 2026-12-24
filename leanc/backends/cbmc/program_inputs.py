@@ -13,8 +13,8 @@ from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.preprocess import (
-    CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
-    prefixed_literal_problem, preprocess_argv, without_banner,
+    CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, PREFIXED_LITERAL_RULE_ID, PREPROCESSED_TEXT_RULE_ID, cprover_pragma_origins,
+    output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
 from leanc.backends.cbmc.shell_text import SHELL_TEXT_RULE_ID, shell_text_problem
 from leanc.backends.cbmc.silent_words import silent_word_problem
@@ -127,8 +127,8 @@ def _cprover_pragma_problem(source: str, what: str, text: str) -> ToolProblem | 
     )
 
 
-def _shell_text_tool_problem(summary: str) -> ToolProblem:
-    return ToolProblem(Outcome.ERROR, summary, [Diagnostic(tool=TOOL, rule_id=SHELL_TEXT_RULE_ID, severity="error", message=summary)])
+def _text_problem(rule_id: str, summary: str) -> ToolProblem:
+    return ToolProblem(Outcome.ERROR, summary, [Diagnostic(tool=TOOL, rule_id=rule_id, severity="error", message=summary)])
 
 
 def _preprocess_options(ctx: BackendContext, limits: Limits) -> dict[str, Any]:
@@ -148,7 +148,7 @@ def _preprocessed(
     argv = preprocess_argv(ctx, source, vacuity=vacuity)
     shell_text = shell_text_problem(argv)
     if shell_text is not None:
-        return _shell_text_tool_problem(f"{what} {shell_text}")
+        return _text_problem(SHELL_TEXT_RULE_ID, f"{what} {shell_text}")
     proc = ctx.run(argv, **_preprocess_options(ctx, limits))
     log_name = ctx.log_name(STAGE, f"preprocess{WITH_DEFINE if vacuity else ''} {source}")
     invocations.append(proc.to_invocation(TOOL, ctx.run_dir, log_name))
@@ -157,15 +157,15 @@ def _preprocessed(
         return problem
     rejected = output_problem(proc.stdout, proc.stderr)
     if rejected is not None:
-        return ToolProblem(Outcome.ERROR, f"{what} {rejected}")
+        return _text_problem(PREPROCESSED_TEXT_RULE_ID, f"{what} {rejected}")
     text = without_banner(proc.stdout)
     if text is None:
         return ToolProblem(Outcome.ERROR, f"{what} did not start its output with a '{CBMC_BANNER_PREFIX}' line")
     if not has_linemarker_for(source, text):
-        return ToolProblem(Outcome.ERROR, f"{what} printed no linemarker for {source} itself")
+        return _text_problem(PREPROCESSED_TEXT_RULE_ID, f"{what} printed no linemarker for {source} itself")
     prefixed = prefixed_literal_problem(source, text)
     if prefixed is not None:
-        return ToolProblem(Outcome.ERROR, f"{what} {prefixed}")
+        return _text_problem(PREFIXED_LITERAL_RULE_ID, f"{what} {prefixed}")
     return _cprover_pragma_problem(source, what, text) or text
 
 

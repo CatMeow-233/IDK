@@ -54,7 +54,7 @@ def test_a_proof_from_a_library_contract_that_was_not_compared_is_not_accepted(f
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     (gap,) = res.details["model_gaps"]
     assert gap == {"file": "src/impl.c", "line": 2, "problem": OTHER_CONTRACT.format("strtol"), "editable": True}
-    assert [failure.property_id for failure in res.failures] == ["model-gap"] and res.details["precondition_witness"] is None
+    assert [failure.property_id for failure in res.failures] == ["model-gap:library-contract"] and res.details["precondition_witness"] is None
 
 
 @pytest.mark.parametrize(("function", "statement", "gaps"), [

@@ -8,22 +8,20 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from leanc.backends.c_interface import InterfaceCollection, collect_c_interface
+from leanc.backends.cbmc.preprocess import PREPROCESSED_TEXT_RULE_ID
 from leanc.backends.clang import object_name, preprocess_argv, sandbox_visible_path
 from leanc.backends.flag_arity import probe_flag_arity
 from leanc.backends.integrity_ahead import start_compiler_checks, start_object_listings
 from leanc.backends.object_tools import (
-    DEMANGLER_CANDIDATES, NM_CANDIDATES, find_section_tools, first_tool,
-    missing_section_tool_message, object_format, symbol_listing_argv,
+    DEMANGLER_CANDIDATES, NM_CANDIDATES, find_section_tools, first_tool, missing_section_tool_message, object_format, symbol_listing_argv,
 )
 from leanc.backends.stack_check import StackCheck
 from leanc.backends.verifier_macros import (
-    CLANG_DUMP_LABEL, NO_GCC_PREPROCESSED_GATE, collect_divergences, compile_gate_macro_dump,
-    gcc_preprocessed_verifiers, needs_frama_c_builtin_macros, plan_verifier_macro_dumps,
+    CLANG_DUMP_LABEL, NO_GCC_PREPROCESSED_GATE, collect_divergences, compile_gate_macro_dump, gcc_preprocessed_verifiers,
+    needs_frama_c_builtin_macros, plan_verifier_macro_dumps,
 )
 from leanc.backends.wp.builtin_macros import builtin_macros_path, materialize_builtin_macros
-from leanc.foundation.models import (
-    Diagnostic, FailureReport, Location, PolicyViolation, StageResult, ToolInvocation,
-)
+from leanc.foundation.models import Diagnostic, FailureReport, Location, PolicyViolation, StageResult, ToolInvocation
 from leanc.foundation.redact import redact, redacted_excerpt
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, Status, outcome_to_status
@@ -32,14 +30,12 @@ from leanc.lang.c_lexer import CSource
 from leanc.lang.cpp_lexer import CppSource
 from leanc.rules.c_names import ALLOWED_IMPORTS
 from leanc.rules.c_rules import (
-    RULES, parse_macho_nm, parse_nm, parse_section_names, preprocessed_violations, section_name_violations,
-    strip_leading_underscore,
+    RULES, parse_macho_nm, parse_nm, parse_section_names, preprocessed_violations, section_name_violations, strip_leading_underscore,
 )
 from leanc.rules.c_symbols import check_object_symbols
 from leanc.rules.cpp_rules import (
-    CPP_ALLOWED_RUNTIME_IMPORTS, CPP_RULES, CPP_RUNTIME_IMPORT_FAMILIES,
-    check_cpp_object_symbols, cpp_preprocessed_violations, cpp_source_violations,
-    defines_target, header_facts,
+    CPP_ALLOWED_RUNTIME_IMPORTS, CPP_RULES, CPP_RUNTIME_IMPORT_FAMILIES, check_cpp_object_symbols, cpp_preprocessed_violations,
+    cpp_source_violations, defines_target, header_facts,
 )
 from leanc.rules.findings import dedupe_key, unique_id, violation
 from leanc.rules.predefined_macros import MacroDefinition, divergent_macro_use_violations, parse_predefined_macros
@@ -77,6 +73,9 @@ SHARED_SOURCE_FILE = (
     "are one file in the project (hard links), but the snapshot holds a separate copy of each, so a #pragma once "
     "or #import of both names would be entered once by the project build and twice by every gate"
 )
+PROBLEM_RULE_BY_TEXT = {
+    SHARED_MTIME_SECOND: "snapshot-mtime", INCLUDE_PATH_IS_FILE: "include-path-file", SHARED_SOURCE_FILE: "shared-source", NO_LINEMARKER: PREPROCESSED_TEXT_RULE_ID,
+}
 PREDEFINED_MACROS_STEP = "predefined-macros"
 C_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT"})
 CPP_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT", "EXCEPTIONS", "CPP_RUNTIME", "TERMINATION"})
@@ -377,7 +376,10 @@ class _IntegrityGate(ABC):
         ranked = self.ranked_violations()
         self.details["violations"] = len(ranked)
         self.details["problems"] = self.problems + self.timeouts
-        diagnostics: list[Diagnostic] = []
+        diagnostics = [
+            Diagnostic(tool=TOOL, rule_id=rule, severity="error", message=problem)
+            for problem in self.problems for text, rule in PROBLEM_RULE_BY_TEXT.items() if text in problem
+        ]
         failures: list[FailureReport] = []
         taken_ids: set[str] = set()
         for found in ranked:

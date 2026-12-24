@@ -25,7 +25,7 @@ from leanc.backends.cbmc.output import interpret_output
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.backends.counterexample.reports import UNWIND_CUTOFF_CAVEAT
 from leanc.backends.inductive import CallSite
-from leanc.backends.inductive.probes import expected_probes, judge_probes
+from leanc.backends.inductive.probes import PROBE_RULE_ID, expected_probes, judge_probes
 from leanc.foundation.inductive_scope import HARNESS_NARROWING
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.reasons import Reason
@@ -205,7 +205,8 @@ def test_a_probe_label_lean_c_did_not_insert_is_an_error(tmp_path, recording):
         extra["description"] = "leanc_function:not_claimed"
         results.append(extra)
 
-    assert gate(tmp_path, vacuity_edit(recording, forge)).outcome is Outcome.ERROR
+    result = gate(tmp_path, vacuity_edit(recording, forge))
+    assert result.outcome is Outcome.ERROR and [found.rule_id for found in result.diagnostics] == [PROBE_RULE_ID]
 
 
 def test_a_probe_reported_outside_its_file_is_an_error(tmp_path, recording):
@@ -215,6 +216,7 @@ def test_a_probe_reported_outside_its_file_is_an_error(tmp_path, recording):
 
     result = gate(tmp_path, vacuity_edit(recording, move))
     assert result.outcome is Outcome.ERROR and "outside src/tally.c" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == [PROBE_RULE_ID]
 
 
 def test_vacuity_ignores_contract_failures_of_its_own_run(tmp_path, recording):

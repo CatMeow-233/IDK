@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import ClangRunner, operands_converted, unit_tree
+from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID, ClangRunner, operands_converted, unit_tree
 from leanc.backends.cbmc.program_inputs import checked_member_arrays
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
@@ -52,5 +52,5 @@ def converted_harness(steps: ToolSteps, root: Path, harness: str, with_probes: s
         return of_the_tool(text)
     unread = read.member_arrays - elsewhere
     if unread:
-        return tool_error(OWN_MEMBER_ARRAYS.format(kinds=", ".join(sorted(unread))))
+        return tool_error(OWN_MEMBER_ARRAYS.format(kinds=", ".join(sorted(unread))), rule_id=OPERAND_RULE_ID)
     return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}, read.tree)
