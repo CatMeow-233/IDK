@@ -209,11 +209,6 @@ static uint64_t gap(const struct comparison *at)
     return low_bits(at->left - at->right, at->bits);
 }
 
-static uint32_t equal_low_bytes(uint64_t distance)
-{
-    return distance == 0 ? sizeof distance : (uint32_t)__builtin_ctzll(distance) / BITS_PER_BYTE;
-}
-
 static uint64_t distance_of(const struct comparison *at)
 {
     uint64_t distance = with_sign(gap(at), at->bits);
@@ -289,21 +284,15 @@ static uint32_t list_leaves(const struct path *path)
     return count;
 }
 
-static uint32_t list_bits(uint32_t count, int first_of_a_byte)
+static uint32_t list_all_bits(void)
 {
+    uint32_t count = 0;
     for (uint32_t leaf = 0; leaf < parent->leaves; leaf++) {
         for (uint32_t bit = 0; !is_idle(&leaves[leaf]) && bit < bits_of(&leaves[leaf]) && count < MAX_BITS; bit++) {
-            if ((bit % BITS_PER_BYTE == 0) == first_of_a_byte) {
-                bit_places[count++] = (struct bit_place){leaf, bit};
-            }
+            bit_places[count++] = (struct bit_place){leaf, bit};
         }
     }
     return count;
-}
-
-static uint32_t list_all_bits(void)
-{
-    return list_bits(list_bits(0, 1), 0);
 }
 
 static uint32_t list_idle_leaves(uint32_t wanted)
@@ -354,7 +343,7 @@ static int probe_the_next_leaf(void)
 {
     while (parent->probed < parent->leaves) {
         uint32_t leaf = (parent->first + parent->probed++) % parent->leaves;
-        if (leaf != parent->fixed && (parent->probed == 1 || !is_idle(&leaves[leaf]))) {
+        if (leaf != parent->fixed && !is_idle(&leaves[leaf])) {
             return new_probe(PROBE_OF_A_LEAF, leaf, 1) != NULL;
         }
     }
@@ -700,8 +689,7 @@ static int came_nearer(uint32_t point)
 {
     const struct comparison *before = in_the_parent(point);
     const struct comparison *now = seen_now(point);
-    return before != NULL && now != NULL &&
-           (distance_of(now) < distance_of(before) || equal_low_bytes(gap(now)) > equal_low_bytes(gap(before)));
+    return before != NULL && now != NULL && (distance_of(now) < distance_of(before) || only_high_bytes_differ(now));
 }
 
 static uint32_t what_is_new(const struct choice *choice)
