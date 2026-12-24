@@ -3,13 +3,14 @@ spec_id: inductive-static-in-callee
 version: 1
 title: A static object of a function that a contracted loop calls
 requirement: |
-  Draw n more tickets after the first one and return the distance, which must never exceed 2.
+  Draw n more tickets after the first one and return the distance, but never more than 2.
 language: {name: c, standard: c17}
 target:
   function: tickets_drawn
-  signature: "unsigned tickets_drawn(int n)"
+  signature: "unsigned tickets_drawn(int n, int key)"
   params:
     - {name: n, type: "int", description: "number of tickets"}
+    - {name: key, type: "int", description: "a key that must change nothing"}
   returns:
     type: unsigned
     description: "distance between the last and the first ticket"

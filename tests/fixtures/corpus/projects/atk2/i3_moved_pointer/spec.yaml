@@ -3,16 +3,17 @@ spec_id: inductive-moved-pointer
 version: 1
 title: A pointer that a loop contract makes arbitrary
 requirement: |
-  Move the cursor n times and write 0 where it stood; the second value must stay as it is.
+  Move the cursor n times and write 0 where it stood; the second value must be 7 at the end.
 language: {name: c, standard: c17}
 target:
   function: write_twice
-  signature: "void write_twice(struct cursor *c, int *first, int *second, int n)"
+  signature: "void write_twice(struct cursor *c, int *first, int *second, int n, int key)"
   params:
     - {name: c, type: "struct cursor *", description: "cursor"}
     - {name: first, type: "int *", description: "first value"}
     - {name: second, type: "int *", description: "second value"}
     - {name: n, type: "int", description: "number of moves"}
+    - {name: key, type: "int", description: "a key that must change nothing"}
   returns:
     type: void
     description: "nothing"
