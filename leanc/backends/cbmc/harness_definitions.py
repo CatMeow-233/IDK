@@ -49,14 +49,17 @@ def shadowed_harness_definitions(harness: SymbolTable, editable: SymbolTable) ->
     return shadowed
 
 
-def cbmc_symbol_table(
-    ctx: BackendContext, limits: Limits, units: tuple[str, ...], label: str, invocations: list[ToolInvocation]
-) -> SymbolTable | ToolProblem:
+def _symbol_table_argv(ctx: BackendContext, units: tuple[str, ...]) -> list[str]:
     cbmc = ctx.tools.cbmc
     if not cbmc:
         raise ValueError("cbmc is not available (ctx.tools.cbmc is None)")
-    argv = [cbmc, *units, *compile_translation(ctx.spec).semantic_args, *SHOW_SYMBOL_TABLE]
-    proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
+    return [cbmc, *units, *compile_translation(ctx.spec).semantic_args, *SHOW_SYMBOL_TABLE]
+
+
+def cbmc_symbol_table(
+    ctx: BackendContext, limits: Limits, units: tuple[str, ...], label: str, invocations: list[ToolInvocation]
+) -> SymbolTable | ToolProblem:
+    proc = ctx.run(_symbol_table_argv(ctx, units), limits=limits, cwd=snapshot_cwd(ctx))
     invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, f"symbol table {label}")))
     what = f"cbmc --show-symbol-table of the {label}"
     problem = auxiliary_run_problem(what, proc, limits)
@@ -70,6 +73,8 @@ def unit_symbol_tables(
     ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
 ) -> tuple[UnitTable, list[UnitTable]] | ToolProblem:
     tables = []
+    for unit in reversed(inputs.declaring_units):
+        ctx.ahead(_symbol_table_argv(ctx, (unit,)), limits=limits, cwd=snapshot_cwd(ctx))
     *editable, harness = inputs.declaring_units
     sources = [source for source, _ in inputs.editable]
     for label, unit in ((HARNESS_PART, harness), *zip(sources, editable, strict=True)):

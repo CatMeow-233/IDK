@@ -7,10 +7,11 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
+from leanc.backends.cbmc.replay_harness import ReplayHarness, declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import InputSites, ReplayInputs, replay_inputs
 from leanc.backends.cbmc.replay_request import (
     MAX_PATHS,
@@ -51,6 +52,7 @@ __all__ = [
     "native_disagreement",
     "reason_not_to_replay",
     "replay_harness",
+    "start_replay_build",
 ]
 
 DETAIL_KEY = "native_replay"
@@ -144,51 +146,74 @@ class _Replay:
     directory: Path
     build_limits: Limits
 
+    @property
+    def options(self) -> dict[str, Any]:
+        return {
+            "limits": replace(self.build_limits, max_output_bytes=MAX_TREE_BYTES),
+            "cwd": snapshot_cwd(self.ctx),
+            "mounts": self.ctx.mounts(extra_ro=[sandbox_visible_path(leanc_runtime_dir())]),
+        }
+
     def clang(self, what: str, argv: list[str], *, logged: bool = True) -> ProcResult | str:
         ctx = self.ctx
-        limits = replace(self.build_limits, max_output_bytes=MAX_TREE_BYTES)
         argv = [argument for argument in argv if not argument.startswith(SAVE_TEMPS_PREFIXES)]
-        mounts = ctx.mounts(extra_ro=[sandbox_visible_path(leanc_runtime_dir())])
-        proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx), mounts=mounts)
+        proc = ctx.run(argv, **self.options)
         log_name = ctx.log_name(self.stage, f"native replay {what}") if logged else None
         self.invocations.append(proc.to_invocation(CLANG_TOOL, ctx.run_dir, log_name))
-        problem = auxiliary_run_problem(f"clang ({what})", proc, limits)
+        problem = auxiliary_run_problem(f"clang ({what})", proc, self.options["limits"])
         return proc if problem is None else problem.summary
 
     def harness_argv(self, flags: Sequence[str], source: Path) -> list[str]:
         return preprocessed_input_argv(self.harness.view.unit.view_argv, tuple(flags), sandbox_visible_path(source))
 
     def written(self, name: str, text: str) -> Path:
-        path = self.directory / name
-        path.write_text(text, encoding="utf-8")
+        path, content = self.directory / name, text.encode("utf-8")
+        if not path.is_file() or path.read_bytes() != content:
+            path.write_bytes(content)
         return path
 
-    def build(self) -> InputSites | str:
-        ctx = self.ctx
+    def tree_argv(self, text: str) -> list[str]:
+        return self.harness_argv(TREE_FLAGS, self.written("harness.i", text))
+
+    def start_build(self) -> None:
         text = declared_for_replay(self.harness.view.own_text)
-        tree = self.clang("syntax tree of the harness", self.harness_argv(TREE_FLAGS, self.written("harness.i", text)), logged=False)
-        if isinstance(tree, str):
-            return tree
-        try:
-            harness = read_harness(text, tree.stdout)
-        except RefusedCode as unreadable:
-            return str(unreadable)
+
+        def start_compiling(tree: ProcResult) -> None:
+            harness = _harness_read_from(text, tree)
+            if not isinstance(harness, str):
+                self.start_in_turn(list(self.build_steps(harness.text).values()))
+
+        self.ctx.ahead(self.tree_argv(text), start_compiling, leftovers=(str(self.directory),), **self.options)
+
+    def start_in_turn(self, steps: list[list[str]]) -> None:
+        if steps:
+            self.ctx.ahead(steps[0], lambda _: self.start_in_turn(steps[1:]), leftovers=(str(self.directory),), **self.options)
+
+    def build(self) -> InputSites | str:
+        text = declared_for_replay(self.harness.view.own_text)
+        tree = self.clang("syntax tree of the harness", self.tree_argv(text), logged=False)
+        harness = tree if isinstance(tree, str) else _harness_read_from(text, tree)
+        if isinstance(harness, str):
+            return harness
+        for what, argv in self.build_steps(harness.text).items():
+            built = self.clang(what, argv)
+            if isinstance(built, str):
+                return built
+        return harness.sites
+
+    def build_steps(self, harness_text: str) -> dict[str, list[str]]:
+        ctx = self.ctx
         clang, runtime = str(ctx.tools.clang), leanc_runtime_dir() / RUNTIME_SOURCE
         objects = [str(self.directory / name) for name in ("harness.o", "runtime.o")]
         program = [
             clang, *instrumented_compile_flags(ctx, PLAN), SAME_UNINITIALISED_BYTES, *ctx.spec.sources.editable,
             INPUT_TYPE_BY_SUFFIX, *objects, *WRAP_FLAGS, "-o", str(self.directory / PROGRAM_NAME),
         ]
-        steps = {
-            "compile the harness": self.harness_argv((*HARNESS_FLAGS, objects[0]), self.written("harness_replay.i", harness.text)),
+        return {
+            "compile the harness": self.harness_argv((*HARNESS_FLAGS, objects[0]), self.written("harness_replay.i", harness_text)),
             "compile the runtime": [clang, *RUNTIME_FLAGS, objects[1], sandbox_visible_path(runtime)],
             "build": program,
         }
-        for what, argv in steps.items():
-            built = self.clang(what, argv)
-            if isinstance(built, str):
-                return built
-        return harness.sites
 
     def places_of_check(self, text: str) -> tuple[Location, ...]:
         found = (location_from_cbmc(check.get("sourceLocation")) for check in self.harness.checks if check.get("description") == text)
@@ -277,15 +302,33 @@ def reason_not_to_replay(ctx: BackendContext) -> str | None:
     return None if allowed else why
 
 
+def _harness_read_from(text: str, tree: ProcResult) -> ReplayHarness | str:
+    try:
+        return read_harness(text, tree.stdout)
+    except RefusedCode as unreadable:
+        return str(unreadable)
+
+
+def _replay(
+    ctx: BackendContext, stage: str, harness: CheckedHarness, invocations: list[ToolInvocation], build_limits: Limits
+) -> _Replay:
+    directory = Path(os.path.realpath(ctx.build_dir)) / stage / REPLAY_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    return _Replay(ctx, stage, harness, invocations, directory, build_limits)
+
+
+def start_replay_build(ctx: BackendContext, stage: str, source: str, view: ClangView, build_limits: Limits) -> None:
+    if ctx.pool.starts_ahead and reason_not_to_replay(ctx) is None:
+        _replay(ctx, stage, CheckedHarness(source, view, (), ()), [], build_limits).start_build()
+
+
 def replay_harness(
     ctx: BackendContext, stage: str, harness: CheckedHarness, invocations: list[ToolInvocation], build_limits: Limits
 ) -> dict | Diagnostic:
     reason = reason_not_to_replay(ctx) or (None if harness.traces else NO_INPUT)
     if reason is not None:
         return {NOT_RUN: reason}
-    directory = Path(os.path.realpath(ctx.build_dir)) / stage / REPLAY_DIR
-    directory.mkdir(parents=True, exist_ok=True)
-    replay = _Replay(ctx, stage, harness, invocations, directory, build_limits)
+    replay = _replay(ctx, stage, harness, invocations, build_limits)
     sites = replay.build()
     return {NOT_RUN: sites} if isinstance(sites, str) else replay.replay(sites)
 

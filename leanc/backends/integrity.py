@@ -8,11 +8,12 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from leanc.backends.c_interface import InterfaceCollection, collect_c_interface
-from leanc.backends.clang import preprocess_argv, sandbox_visible_path
+from leanc.backends.clang import object_name, preprocess_argv, sandbox_visible_path
 from leanc.backends.flag_arity import probe_flag_arity
+from leanc.backends.integrity_ahead import start_compiler_checks, start_object_listings
 from leanc.backends.object_tools import (
     DEMANGLER_CANDIDATES, NM_CANDIDATES, find_section_tools, first_tool,
-    missing_section_tool_message, object_format,
+    missing_section_tool_message, object_format, symbol_listing_argv,
 )
 from leanc.backends.stack_check import StackCheck
 from leanc.backends.verifier_macros import (
@@ -85,10 +86,6 @@ def _find(names: tuple[str, ...]) -> str | None:
     return first_tool(names, find_tool)
 
 
-def _object_path(object_root: Path, rel: str) -> Path:
-    return object_root / (rel[:-2] + ".o" if rel.endswith(".c") else rel + ".o")
-
-
 @dataclass
 class _CheckedFile:
     source: CSource
@@ -155,6 +152,9 @@ class _IntegrityGate(ABC):
     def symbol_evidence(self, file: str) -> str | None: ...
 
     def run(self) -> StageResult:
+        if self.compiler_path:
+            start_compiler_checks(self.ctx, self.limits, self.snapshot, self.stack_check())
+        start_object_listings(self.ctx, self.limits, self.snapshot, self.object_root, self.nm, self.section_tools)
         self.load_headers()
         self.check_shared_sources()
         self.check_snapshot_mtimes()
@@ -236,7 +236,7 @@ class _IntegrityGate(ABC):
             self.check_unbounded_stack_allocations(rel, entry)
         else:
             self.problems.append(f"{self.compiler_name} not found: cannot check the preprocessed source")
-        object_file = _object_path(self.object_root, rel)
+        object_file = self.object_root / object_name(rel)
         if not object_file.is_file():
             self.problems.append(f"object file for {rel} not found ({object_file}); the compile gate must run first")
             return
@@ -256,11 +256,11 @@ class _IntegrityGate(ABC):
         self.violations += self.preprocessed_violations(rel, preprocessed)
         entry["checks"].append("preprocessed")
 
+    def stack_check(self) -> StackCheck:
+        return StackCheck(self.ctx, self.compiler_path, self.compiler_name, self.limits, STAGE, self.stack_violation_reason)
+
     def check_unbounded_stack_allocations(self, rel: str, entry: dict) -> None:
-        check = StackCheck(
-            self.ctx, self.compiler_path, self.compiler_name, self.limits, STAGE, self.stack_violation_reason
-        )
-        outcome, checked = check.run(rel)
+        outcome, checked = self.stack_check().run(rel)
         entry["argv"].update(outcome.argv)
         self.violations += outcome.violations
         self.absorb(outcome)
@@ -313,7 +313,7 @@ class _IntegrityGate(ABC):
             self.problems.append(f"object file for {rel} is LLVM bitcode, not a machine-code object file")
             return None, False
         is_macho = fmt == "macho"
-        argv = [self.nm, "-m" if is_macho else "-P", real_object]
+        argv = symbol_listing_argv(self.nm, real_object, fmt)
         checked.entry["argv"]["nm"] = argv
         listing = self.run_tool("nm", argv, rel, "nm")
         if listing is None:

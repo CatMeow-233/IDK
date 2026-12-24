@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import io
 import logging
+import os
 import sys
 import traceback
 
@@ -35,6 +36,8 @@ EXIT_INTERRUPTED = 130
 MAX_REPAIR_ROUNDS = 20
 MIN_TIMEOUT_SCALE = 0.01
 MAX_TIMEOUT_SCALE = 100
+JOBS_VARIABLE = "LEANC_JOBS"
+MAX_JOBS = 64
 DEFAULT_MAX_MUTANTS = 40
 MAX_MUTANTS = 10000
 DEFAULT_TIME_BUDGET_S = 600
@@ -100,6 +103,9 @@ def _add_common(
         g.add_argument("--timeout-scale", type=float, default=1.0,
                        help="multiply the tool timeouts (default 1.0); fixed limits are not scaled, "
                             "such as the 2 s and the 4 s of CPU time per prover of a WP smoke test and tool version probes")
+        g.add_argument("--jobs", type=int, default=os.environ.get(JOBS_VARIABLE), metavar="N",
+                       help="tool runs of one gate that may run at the same time, memory permitting (default: "
+                            f"{JOBS_VARIABLE}, else the number of CPUs, at most 4); changes the time only, never a result")
         g.add_argument("--allow-unsandboxed", action="store_true",
                        help="DANGEROUS: execute untrusted test programs even when no sandbox is available")
         g.add_argument("--no-sandbox", action="store_true",
@@ -224,6 +230,9 @@ def _out_of_range_option(args) -> str | None:
     timeout_scale = getattr(args, "timeout_scale", None)
     if timeout_scale is not None and not (MIN_TIMEOUT_SCALE <= timeout_scale <= MAX_TIMEOUT_SCALE):
         return f"--timeout-scale must be between {MIN_TIMEOUT_SCALE} and {MAX_TIMEOUT_SCALE}"
+    jobs = getattr(args, "jobs", None)
+    if jobs is not None and not (1 <= jobs <= MAX_JOBS):
+        return f"--jobs must be between 1 and {MAX_JOBS}"
     max_mutants = getattr(args, "max_mutants", None)
     if max_mutants is not None and not (1 <= max_mutants <= MAX_MUTANTS):
         return f"--max-mutants must be between 1 and {MAX_MUTANTS}"
