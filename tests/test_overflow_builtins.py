@@ -27,7 +27,7 @@ EXACT_CALLS = [
     "__builtin_sub_overflow(v, b, vi)", "__builtin_add_overflow((size_t)v, (size_t)-1, t)", "__builtin_add_overflow(s->flags, u, t)",
     "__builtin_mul_overflow((size_t)FOUR, (n), (t))", "__builtin_sub_overflow(l, v, &(long){0})", "__builtin_add_overflow(b, (byte)v, q)",
     "sizeof(__builtin_add_overflow(b, b, p))", "__builtin_add_overflow(__builtin_add_overflow(b, b, p), 1, vi)",
-    "__builtin_sadd_overflow(l, 1, &v)",
+    "__builtin_sadd_overflow(l, 1, &v)", "__builtin_add_overflow(u, 1, (long *)&n)", "__builtin_add_overflow(u, 1, ((&u)))",
 ]
 INEXACT_CALLS = {
     "__builtin_add_overflow(v, 0, p)": ("v", "int", "unsigned char"),
@@ -36,6 +36,8 @@ INEXACT_CALLS = {
     "__builtin_mul_overflow(u, v, vi)": ("u", "unsigned int", "int"),
     "__builtin_mul_overflow(FOUR, n, &s->length)": ("FOUR", "int", "unsigned long"),
     "__builtin_add_overflow(b ? b : b, (long)n, vi)": ("(long)n", "long", "int"),
+    "__builtin_add_overflow(l, 0, (int *)&l)": ("l", "long", "int"),
+    "__builtin_add_overflow(v, 0, ((unsigned *)&v))": ("v", "int", "unsigned int"),
 }
 DIFFERENT_RESULTS = {
     "add": ("int", "300", "int", "0", "unsigned char"),

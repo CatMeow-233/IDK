@@ -9,6 +9,7 @@ from leanc.rules.clang_tree import (
     PARENTHESES,
     IntegerType,
     RefusedCode,
+    as_written,
     children,
     nodes,
     shown_code,
@@ -56,7 +57,7 @@ def _values(node: dict, integers: dict[str, IntegerType]) -> range | None:
 
 
 def _result_type(pointer: dict, typedefs: dict[str, set[str]], integers: dict[str, IntegerType]) -> IntegerType | None:
-    target = _inner(pointer)
+    target = as_written(pointer)
     if target.get("opcode") == ADDRESS_OF:
         return integers.get(spelled_type(children(target)[0].get("type")))
     pointee = spelled_type(pointer.get("type")).removesuffix(POINTER_MARK).strip()

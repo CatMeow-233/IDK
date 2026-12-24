@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from leanc.lang.clang_ast import FUNCTION_DECL
-from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, children, nodes, shown_code, source_offset, spelled_type, typedefs_of
+from leanc.rules.clang_tree import RefusedCode, as_written, children, nodes, shown_code, source_offset, spelled_type, typedefs_of
 
 __all__ = ["CONVERTED_BY_CBMC", "NARROWED_BY_THE_FUNCTION", "refuse_unprototyped_calls"]
 
@@ -23,7 +23,6 @@ NARROWED_BY_THE_FUNCTION = (
     "function narrows it (300 becomes 0 as a _Bool), CBMC converts it at once; define the function with a prototype"
 )
 KEPT_WHEN_NARROWED = {"_Bool": frozenset({"_Bool"}), "float": frozenset({"float", "double"})}
-IMPLICIT_CAST = "ImplicitCastExpr"
 _LIST = rf"\((?P<{EMPTY_LIST}>\))?"
 _LIST_OF_A_POINTER_RE = re.compile(rf"[\w$\s*]*+(?:\(\*\s*)+\){_LIST}")
 _LIST_OF_A_FUNCTION_RE = re.compile(rf"(?!.*(?:typeof|_Atomic|__attribute__|\((?:unnamed|anonymous)))[\w$\s*]*+(?:\(\*\s*)*{_LIST}")
@@ -50,9 +49,7 @@ def _parameters_of_definitions(root: dict) -> dict[str, list[str]]:
 
 
 def _written_type(argument: dict) -> str:
-    while argument["kind"] == IMPLICIT_CAST or argument["kind"] == PARENTHESES:
-        [argument] = children(argument)
-    return spelled_type(argument.get("type"))
+    return spelled_type(as_written(argument).get("type"))
 
 
 def _narrowed(parameters: list[str], arguments: list[dict]) -> str | None:
@@ -61,8 +58,7 @@ def _narrowed(parameters: list[str], arguments: list[dict]) -> str | None:
 
 
 def _named_function(callee: dict) -> dict | None:
-    while callee["kind"] in CASTS or callee["kind"] == PARENTHESES:
-        [callee] = children(callee)
+    callee = as_written(callee)
     declared = callee.get("referencedDecl") if callee["kind"] == REFERENCE else None
     return declared if declared is not None and declared["kind"] == FUNCTION_DECL else None
 

@@ -29,6 +29,7 @@ __all__ = [
     "IntegerType",
     "RefusedCode",
     "Wrap",
+    "as_written",
     "children",
     "constant_of",
     "end_offset",
@@ -54,7 +55,8 @@ FIELD_DECL = "FieldDecl"
 TYPEDEF_DECL = "TypedefDecl"
 BIT_FIELD_MARK = "isBitfield"
 CONSTANT_EXPR = "ConstantExpr"
-CASTS = frozenset({"ImplicitCastExpr", "CStyleCastExpr"})
+IMPLICIT_CAST = "ImplicitCastExpr"
+CASTS = frozenset({IMPLICIT_CAST, "CStyleCastExpr"})
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 PARENTHESES = "ParenExpr"
 MEMBER = "MemberExpr"
@@ -146,6 +148,12 @@ def _listed_children(node: dict) -> list[dict]:
     listed = [child for key in LISTS_OF_NODES for child in node.get(key) or [] if isinstance(child, dict)]
     arms_opened = (children(child) if ARM_OF_A_TYPE_SELECTION in child else [child] for child in listed)
     return [child for group in arms_opened for child in group if child.get("kind")]
+
+
+def as_written(node: dict) -> dict:
+    while node["kind"] in (IMPLICIT_CAST, PARENTHESES):
+        [node] = children(node)
+    return node
 
 
 def nodes(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterator[dict]:
