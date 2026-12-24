@@ -20,6 +20,7 @@ from leanc.toolchain.context import leanc_runtime_dir
 __all__ = [
     "ARGUMENT_RULES",
     "ASSIGNED_RANGE_HOOK",
+    "MEMORY_HELPER_PREFIX",
     "CHECKS_ON_AGAIN",
     "MEMORY_HELPERS",
     "LIBRARY_MODEL_RULE_ID",
