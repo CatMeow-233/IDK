@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 from wp_support import PASS_CONSOLE, PASSING, fake_framac, fake_goal, make_project, variables_in_memory
 
+from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import FRAMA_C_LIBC_VARIABLES, PROPERTY_REPORT_FLAG
 from leanc.backends.wp.assumptions import NOT_CHECKED_BY_RTE, NOT_PROVED_CLAUSES
@@ -20,6 +21,7 @@ from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline.repair_progress import proof_repairable
+from leanc.rules.clang_tree import RefusedCode
 from leanc.rules.evaluation_order import UNFIXED_ORDER
 from leanc.rules.unmodelled_c import BIT_FIELD, MEMBER_POINTER, VOLATILE_DROPPED
 
@@ -129,6 +131,16 @@ def test_a_warning_not_known_to_be_harmless_blocks_the_proof_at_its_line(fake_fr
     (failure,) = res.failures
     assert (failure.kind, failure.property_id, failure.location.short()) == ("unproved", "model-gap", "src/impl.c:2")
     assert not any(PROPERTY_REPORT_FLAG in run.argv for run in res.invocations)
+
+
+def test_a_syntax_tree_with_an_unreadable_constant_is_an_error(fake_framac, monkeypatch):
+    def refuse(gate, declarations):
+        raise RefusedCode("clang gave no value for LAST")
+
+    ctx = fake_framac(PASSING, PASS_CONSOLE)
+    monkeypatch.setattr(wp_gate, "gaps_in_code", refuse)
+    res = run_wp(ctx)
+    assert res.outcome is Outcome.ERROR and "clang gave no value for LAST" in res.summary
 
 
 @pytest.mark.parametrize(("place", "repairable"), [("src/impl.c:2", True), ("include/add.h:4", False)])

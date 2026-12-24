@@ -62,6 +62,7 @@ from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
 from leanc.rules.acsl import acsl_violations, find_annotations, target_contracts
+from leanc.rules.clang_tree import RefusedCode
 from leanc.rules.enum_operands import EnumReading, names_an_enum_type
 from leanc.rules.include_trace import without_directive_trace
 from leanc.toolchain.context import BackendContext
@@ -166,7 +167,10 @@ class _WpRun(WpGate):
             return declarations
         self.declarations = declarations
         self.global_variables = global_variables(declarations)
-        self.code_gaps += gaps_in_code(self, declarations)
+        try:
+            self.code_gaps += gaps_in_code(self, declarations)
+        except RefusedCode as unreadable:
+            return Verdict(Outcome.ERROR, f"the enum constants of the code cannot be read ({unreadable}); no verdict")
         return None
 
     def _locate_framac(self) -> Verdict | None:
