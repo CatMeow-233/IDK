@@ -112,8 +112,9 @@ def test_a_call_with_an_operand_outside_the_result_is_refused_at_its_line(tmp_pa
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("flag, exact, inexact", [("-funsigned-char", "(unsigned char){0}", "s"), ("-Wall", "s", "(unsigned char){0}")])
 def test_the_range_of_char_follows_the_flag(tmp_path, flag, exact, inexact):
+    line = f'# 1 "{SOURCE}"\nint f(char c, signed char s) {{ return __builtin_add_overflow(c, 0, &'
     accepted, refused = (
-        converted(enum_context(tmp_path, (flag,)), f"int f(char c, signed char s) {{ return __builtin_add_overflow(c, 0, &{result}); }}\n")[0]
+        converted(enum_context(tmp_path, (flag,)), f"{line}{result}); }}\n")[0]
         for result in (exact, inexact)
     )
     assert isinstance(accepted, str) and isinstance(refused, ToolProblem) and "does not hold every value of `c`" in refused.summary
