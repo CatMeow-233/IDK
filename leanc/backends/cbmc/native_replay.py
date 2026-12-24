@@ -309,7 +309,7 @@ def _harness_read_from(text: str, tree: ProcResult) -> ReplayHarness | str:
         return str(unreadable)
 
 
-def _replay(
+def _new_replay(
     ctx: BackendContext, stage: str, harness: CheckedHarness, invocations: list[ToolInvocation], build_limits: Limits
 ) -> _Replay:
     directory = Path(os.path.realpath(ctx.build_dir)) / stage / REPLAY_DIR
@@ -319,7 +319,7 @@ def _replay(
 
 def start_replay_build(ctx: BackendContext, stage: str, source: str, view: ClangView, build_limits: Limits) -> None:
     if ctx.pool.starts_ahead and reason_not_to_replay(ctx) is None:
-        _replay(ctx, stage, CheckedHarness(source, view, (), ()), [], build_limits).start_build()
+        _new_replay(ctx, stage, CheckedHarness(source, view, (), ()), [], build_limits).start_build()
 
 
 def replay_harness(
@@ -328,7 +328,7 @@ def replay_harness(
     reason = reason_not_to_replay(ctx) or (None if harness.traces else NO_INPUT)
     if reason is not None:
         return {NOT_RUN: reason}
-    replay = _replay(ctx, stage, harness, invocations, build_limits)
+    replay = _new_replay(ctx, stage, harness, invocations, build_limits)
     sites = replay.build()
     return {NOT_RUN: sites} if isinstance(sites, str) else replay.replay(sites)
 

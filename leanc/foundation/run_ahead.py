@@ -120,7 +120,7 @@ class RunAhead:
 
     @property
     def starts_ahead(self) -> bool:
-        return self.jobs > 1
+        return self.jobs > 1 and self.memory_mb > 0
 
     def start(self, command: Command, follow: Follow = nothing_follows) -> None:
         if not self.starts_ahead or any(set(command.outputs) & set(task.command.outputs) for task in self._tasks()):
@@ -136,6 +136,7 @@ class RunAhead:
                 task = _Task(command)
             else:
                 self.waiting.remove(task)
+                task.command = replace(command, leftovers=task.command.leftovers)
             if not self.live and not self.waiting:
                 return command.result()
             while self.live and not self._fits(command):
@@ -149,20 +150,14 @@ class RunAhead:
             self.finished.remove(task)
             self._fill(kept_free=1)
             return task.result
-        self._stop_all()
+        self.discard(kept=task.command.leftovers)
         return command.result()
 
-    def discard(self) -> None:
-        unused = [task.command for task in self._tasks()]
-        self._stop_all()
-        for command in unused:
-            _remove(command.leftovers)
-
-    def _stop_all(self) -> None:
+    def discard(self, kept: tuple[str, ...] = ()) -> None:
         for task in self.live:
             self._dismiss(task.worker)
-        for task in (*self.live, *self.finished):
-            _remove(task.command.outputs)
+        for task in self._tasks():
+            _remove({*task.command.outputs, *task.command.leftovers}.difference(kept))
         self.waiting, self.live, self.finished = [], [], []
 
     def close(self) -> None:

@@ -230,6 +230,8 @@ def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
     gate.start_ahead("verify")
     if vacuity_run_wanted(gate.ctx.spec.verification, harness_text):
         start_vacuity(gate)
+    if gate.gap_reasons or gate.inputs.unconverted is not None:
+        return
     if reason_not_to_replay(gate.ctx) is None:
         gate.start_ahead("paths", _paths_limits(gate.limits))
         start_replay_build(gate.ctx, STAGE, gate.ctx.spec.verification.harness, gate.inputs.clang_views[-1], gate.limits)
