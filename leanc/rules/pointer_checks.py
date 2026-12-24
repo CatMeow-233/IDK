@@ -3,21 +3,23 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from leanc.lang.clang_ast import FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY
+from leanc.rules.address_values import is_a_member_offset
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes, inner, nodes,
-    parts_of_the_object, type_text,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes, inner,
+    nodes, parts_of_the_object, type_text,
 )
 from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, Wrap, end_offset, source_offset
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 
-__all__ = ["compares_objects", "pointer_checks"]
+__all__ = ["INTEGER_TO_POINTER", "compares_objects", "pointer_checks"]
 
 INSERTED_NAMES = "lean_c_pointer"
 FIRST, SECOND = f"{INSERTED_NAMES}_first", f"{INSERTED_NAMES}_second"
 RESULT, ANY_RESULT = f"{INSERTED_NAMES}_result", f"{INSERTED_NAMES}_any"
 EQUALITIES = frozenset({"==", "!="})
-NUMBERS_AS_POINTERS = frozenset({"NullToPointer", "IntegralToPointer"})
-INTEGER_LITERAL = "IntegerLiteral"
+INTEGER_TO_POINTER = "IntegralToPointer"
+NUMBERS_AS_POINTERS = frozenset({"NullToPointer", INTEGER_TO_POINTER})
 NAME_IN_USE = f"the text holds a name that starts with {INSERTED_NAMES}, which Lean C uses to compare pointers"
 _FUNCTION_POINTER_RE = re.compile(r"\(\*(?:\s*(?:const|volatile|restrict))*\)\(")
 
@@ -64,23 +66,42 @@ def _indexed_arrays(address: dict) -> Iterator[dict]:
     for part in parts_of_the_object(place):
         if part["kind"] == SUBSCRIPT:
             for operand in inner(part):
-                if operand.get("castKind") == ARRAY_DECAY and all(index["kind"] != INTEGER_LITERAL for index in inner(part)):
+                if operand.get("castKind") == ARRAY_DECAY:
                     yield operand
 
 
 def _takes_an_address(node: dict, subscripted: set[int]) -> bool:
-    return node.get("opcode") == ADDRESS_OF if node["kind"] == UNARY_OPERATOR else node.get("castKind") == ARRAY_DECAY and id(node) not in subscripted
+    if node["kind"] == UNARY_OPERATOR:
+        return node["opcode"] == ADDRESS_OF and not is_a_member_offset(node)
+    return node.get("castKind") == ARRAY_DECAY and id(node) not in subscripted
+
+
+def _assumptions(root: dict) -> Iterator[dict]:
+    return (node for node in nodes(root) if node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS)
+
+
+def _code_of_assumptions(root: dict) -> set[int]:
+    assumed = {id(part) for assumption in _assumptions(root) for part in nodes(assumption)}
+    used_by = [
+        (node["referencedDecl"]["name"], declaration.get("name"))
+        for declaration in inner(root)
+        for node in nodes(declaration)
+        if node["kind"] == REFERENCE and node["referencedDecl"]["kind"] == FUNCTION_DECL and id(node) not in assumed
+    ]
+    predicates = {node["name"] for node in inner(root) if node["kind"] == FUNCTION_DECL and node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE}
+    while called_elsewhere := {name for name, user in used_by if name in predicates and user not in predicates}:
+        predicates -= called_elsewhere
+    bodies = [node for node in inner(root) if node["kind"] == FUNCTION_DECL and node["name"] in predicates]
+    return assumed | {id(part) for body in bodies for part in nodes(body)}
 
 
 def pointer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
     subscripted: set[int] = set()
-    assumed: set[int] = set()
+    assumed = _code_of_assumptions(root)
     for node, is_constant in evaluated_nodes(root):
         if node["kind"] == SUBSCRIPT:
             subscripted |= {id(operand) for operand in inner(node)}
-        elif node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS:
-            assumed |= {id(part) for part in nodes(node)}
         if is_constant or id(node) in assumed:
             continue
         if compares_objects(node):
@@ -89,4 +110,4 @@ def pointer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
             checks += [_wrap(array, "(", " + 0)") for array in _indexed_arrays(node)]
     if checks and INSERTED_NAMES in text:
         raise RefusedCode(NAME_IN_USE)
-    return tuple(checks)
+    return tuple(dict.fromkeys(checks))

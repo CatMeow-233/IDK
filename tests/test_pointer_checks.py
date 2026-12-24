@@ -8,7 +8,7 @@ from enum_operand_support import SOURCE, converted, enum_context, refuted_forms
 
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.foundation.status import Outcome
-from leanc.rules.pointer_checks import CLOSING, NAME_IN_USE, OPENING
+from leanc.rules.pointer_checks import CLOSING, NAME_IN_USE, OPENING, RESULT
 
 HEAD = f'# 1 "{SOURCE}"\n'
 OBJECTS = (
@@ -18,6 +18,7 @@ OBJECTS = (
 CLAIMS = {
     "left + 8 != right": True,
     "right + 8 != left": True,
+    "right != left + 8": True,
     "!(left + 8 == right)": True,
     "&left[8] != &right[0]": True,
     "(void *)(row + 2) != (void *)left": True,
@@ -33,7 +34,13 @@ CLAIMS = {
     "&row[0][3] == &row[1][0]": False,
     "left + 8 != none": False,
     "empty != left": False,
+    "((left == right) ?: 2) == 2": False,
+    "((left != right) ?: 2) == 1": False,
 }
+PREDICATE = (
+    "void __CPROVER_assume(_Bool); static _Bool same(char *p, char *q) { return p == q; } "
+    "static _Bool both(char *p, char *q) { return same(p, q) && *p; }"
+)
 NOT_COMPARED = [
     "int f(char *p) { return p == 0 || p != (void *)0 || !p; }",
     "int f(char *p) { return p == (void *)-1 || (char *)0x1000 == p; }",
@@ -43,20 +50,29 @@ NOT_COMPARED = [
     "void __CPROVER_assume(_Bool); int f(char *p, char *q) { __CPROVER_assume(p == q || p == q + 1); return *p; }",
     "void __CPROVER_assume(_Bool); static int a[4]; int f(int *p, int i) { __CPROVER_assume(p == &a[i]); return *p; }",
     "int f(int a, int b) { return a == b; }",
+    f"{PREDICATE} int f(char *p, char *q) {{ __CPROVER_assume(both(p, q)); return *p; }}",
+]
+COMPARED_ELSEWHERE = [
+    f"{PREDICATE} int f(char *p, char *q) {{ __CPROVER_assume(both(p, q)); return both(q, p); }}",
+    f"{PREDICATE} int f(char *p, char *q) {{ __CPROVER_assume(both(p, q)); return same(q, p); }}",
+    f"{PREDICATE} _Bool (*const check)(char *, char *) = both; int f(char *p, char *q) {{ __CPROVER_assume(both(p, q)); return *p; }}",
+    f"{PREDICATE.replace('static', '')} int f(char *p, char *q) {{ __CPROVER_assume(both(p, q)); return *p; }}",
 ]
 WRAPPING = "(nondet_ulong() & 0xff) << 56"
+WRAPPING_LITERAL = "0x100000000000000"
 ADDRESSES = {
     "char *p = &left[k];": "(left + 0)[k]",
+    f"char *p = nondet_bool() ? &left[{WRAPPING_LITERAL}] : &left[1];": f"&(left + 0)[{WRAPPING_LITERAL}]",
     "struct s *p = &many[k];": "(many + 0)[k]",
     "int *p = &many[k].n;": "(many + 0)[k].n",
     "char *p = many[k].name;": "(many + 0)[k].name",
     "int *p = row[k];": "(row + 0)[k]",
-    "int *p = &row[k][1];": "(row + 0)[k][1]",
+    "int *p = &row[k][1];": "((row + 0)[k] + 0)[1]",
     "char *p = &one->name[k];": "(one->name + 0)[k]",
     "char *p = &(*names)[k];": "((*names) + 0)[k]",
 }
 NO_INDEXED_ADDRESS = [
-    "static char a[4]; char *f(void) { return &a[3]; }",
+    "struct s { int n; int in[4]; }; unsigned long f(void) { return (unsigned long)&((struct s *)0)->in[3]; }",
     "static char a[4]; char f(unsigned long k) { return a[k] + (char)sizeof(&a[k]); }",
     "char *f(char *p, unsigned long k) { return &p[k]; }",
     "static int a[2][2]; int f(unsigned long k) { return a[k][1]; }",
@@ -90,6 +106,13 @@ def test_other_comparisons_and_addresses_stay_as_written(tmp_path, text):
 
 
 @pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("text", COMPARED_ELSEWHERE)
+def test_a_predicate_that_other_code_uses_too_is_compared_like_that_code(tmp_path, text):
+    result, _ = converted(enum_context(tmp_path), HEAD + text)
+    assert result.count(OPENING) == 1 and RESULT not in result.partition("int f(")[2], result
+
+
+@pytest.mark.usefixtures("needs_clang")
 def test_a_text_that_uses_the_inserted_names_is_refused(tmp_path):
     problem, _ = converted(enum_context(tmp_path), "int f(char *p, char *lean_c_pointer_first) { return p == lean_c_pointer_first; }")
     assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR and NAME_IN_USE in problem.summary
@@ -111,5 +134,5 @@ def test_an_index_that_leaves_the_offset_bits_of_cbmc_is_reported(tmp_path, addr
     result, _ = converted(enum_context(tmp_path), text)
     assert ADDRESSES[address] in result
     assert failed_arithmetic(tmp_path, result) and not failed_arithmetic(tmp_path, text)
-    in_range = result.replace(WRAPPING, "nondet_ulong() & 1")
+    in_range = result.replace(WRAPPING, "nondet_ulong() & 1").replace(WRAPPING_LITERAL, "1")
     assert not failed_arithmetic(tmp_path, in_range)
