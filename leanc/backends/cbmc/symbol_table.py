@@ -64,6 +64,7 @@ class Symbol:
     type_node: Any = field(default=None, compare=False, hash=False, repr=False)
     value_symbols: frozenset[str] = frozenset()
     value_node: Any = field(default=None, compare=False, hash=False, repr=False)
+    function: str | None = None
 
     @property
     def is_global_name(self) -> bool:
@@ -161,6 +162,7 @@ def _symbol(name: str, entry: Any) -> Symbol | None:
         type_node=symbol_type,
         value_symbols=_referenced_symbols(entry.get("value")),
         value_node=entry.get("value"),
+        function=node_id(named_sub(location, "function")) or None,
     )
 
 

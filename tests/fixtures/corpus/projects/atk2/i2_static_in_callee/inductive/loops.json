@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/tickets.c", "line": 12, "invariant": ["0 <= i", "i <= n", "last - first <= 2"], "assigns": ["i", "last"], "decreases": "n - i"}]}
