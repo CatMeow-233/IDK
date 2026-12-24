@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from leanc.lang.clang_ast import LISTS_OF_NODES, ClangAstError, check_lists_of_nodes
+from leanc.rules.c_text import without_directives
 
 __all__ = [
     "BIT_FIELD_MARK",
@@ -38,12 +39,14 @@ __all__ = [
     "shown_code",
     "source_offset",
     "spelled_type",
+    "types_defined_inside",
     "wrapped",
 ]
 
 ENUM_DECL = "EnumDecl"
 RECORD_DECL = "RecordDecl"
 FIELD_DECL = "FieldDecl"
+FUNCTION_DECL = "FunctionDecl"
 TYPEDEF_DECL = "TypedefDecl"
 BIT_FIELD_MARK = "isBitfield"
 CONSTANT_EXPR = "ConstantExpr"
@@ -63,6 +66,7 @@ TRUTH_VALUES = {"true": 1, "false": 0}
 LONG_TYPES = ("long", "long long")
 _TAG = r"[^\s{}()\[\];:,=*<]+"
 _DEFINITION_RE = re.compile(rf"(?<![\w$])(?:{ENUM_WORD}|struct|union)(?![\w$])\s*(?:__(?:attribute|declspec)|\[|(?:{_TAG}\s*)?(?::[^;{{}}]*)?(?:\{{|<%))")
+_UNNAMED_RECORD_RE = re.compile(r"(?:struct|union)\s*(?:\{|<%)")
 _BRACE_RE = re.compile(r"[{}]|<%|%>")
 _INTEGER_RE = re.compile(r"-?[0-9]+")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
@@ -176,9 +180,26 @@ def _definition_at(code: str, start: int) -> str:
 
 def hidden_definitions(root: dict, code: str) -> Iterator[tuple[int, str]]:
     shown = {source_offset(node) for node in nodes(root) if node.get("kind") in (ENUM_DECL, RECORD_DECL) and has_source(node)}
+    code = without_directives(code)
     for definition in _DEFINITION_RE.finditer(code):
         if definition.start() not in shown:
             yield definition.start(), _definition_at(code, definition.start())
+
+
+def types_defined_inside(root: dict, code: str) -> list[int]:
+    code = without_directives(code)
+    placed = [node for node in nodes(root) if has_source(node)]
+    functions = [(source_offset(node), end_offset(node)) for node in placed if node["kind"] == FUNCTION_DECL]
+    enums = [node for node in placed if node["kind"] == ENUM_DECL]
+    records = [node for node in placed if node["kind"] == RECORD_DECL and node.get("name") and node.get("completeDefinition")]
+    spelled = [definition.start() for definition in _DEFINITION_RE.finditer(code)]
+    named = {offset for offset in spelled if _UNNAMED_RECORD_RE.match(code, offset) is None}
+
+    def is_inside(offset: int) -> bool:
+        in_parentheses = code.count("(", 0, offset) > code.count(")", 0, offset)
+        return in_parentheses or any(begin <= offset < end for begin, end in functions)
+
+    return sorted(filter(is_inside, named | {source_offset(node) for node in (*enums, *records)}))
 
 
 def constant_of(node: dict) -> int | None:
