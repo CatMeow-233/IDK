@@ -11,6 +11,7 @@ from record_layout_support import SOURCE_FILE, layout_project, tally_source, wit
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
+from leanc.rules import object_lifetimes
 from leanc.rules.object_lifetimes import (
     COMPUTED_JUMP, HOP_PREFIX, JUMP_INSIDE_AN_EXPRESSION, JUMP_OUT_OF_A_DECLARATION, KEPT_BY_A_CONDITION, OUTLIVES_ITS_EXPRESSION,
     goto_behind,
@@ -263,3 +264,13 @@ def test_a_line_that_ends_another_loop_or_several_jumps_names_no_goto(tmp_path):
         [end] = {origin for line, origin in zip(result.split("\n"), origin_lines(result)) if f"if (0) {{ {HOP_PREFIX}" in line}
         behind.append(goto_behind(end, result))
     assert behind == [Origin(SOURCE, 8), None, None]
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_more_jumps_do_not_read_a_block_more_often(tmp_path, monkeypatch):
+    reads = []
+    monkeypatch.setattr(object_lifetimes, "_holds_a_literal", lambda node, inside=object_lifetimes._holds_a_literal: reads.append(id(node)) or inside(node))
+    rounds = " ".join(f"l{index}: k++; if (k == {index}) goto l{index // 2}; if (k < {index}) goto out;" for index in range(100))
+    result = ended(tmp_path, f"int f(int k) {{ for (;;) {{ int seen = k; {rounds} k += seen; }} out: return k; }}")
+    assert result.count(f"goto {HOP_PREFIX}_") == 100
+    assert len(reads) < 10 * 100
