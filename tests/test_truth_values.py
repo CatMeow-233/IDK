@@ -14,13 +14,16 @@ DECLARATIONS = """union either { unsigned char byte; _Bool truth, both[2]; struc
 struct holder { int head; union either either; _Bool plain; }; struct marks { _Bool mark : 1; }; union marked { unsigned char byte; struct marks marks; };
 typedef _Bool flag; static union either shelf; void *memcpy(void *, const void *, unsigned long); static void take(_Bool value) { (void)value; }
 static union either made(int a) { union either e; e.byte = a; return e; }
+void *malloc(unsigned long); void free(void *); int getpid(void); static unsigned long some(void) { return getpid() % 3u + 1; }
 """
 UNION, BYTE = "union either e; e.byte = a; ", "unsigned char c = a; "
+BLOCK = "_Bool *f = malloc(some()); if (!f) return; *(unsigned char *)f = a; "
 MAY_HOLD_ANOTHER_BYTE = [
     UNION + "(void)(e.truth ? 1 : 0);", UNION + "int r = e.truth; (void)r;", UNION + "if (!e.truth) { }", UNION + "take(e.truth);", UNION + "(void)e.both[0];",
     UNION + "union either *p = &e; (void)(p->truth + 1);", UNION + "e.truth |= 0;", UNION + "e.truth++;", UNION + "_Bool copy = e.truth; (void)copy;",
     "struct holder h; h.either.byte = a; struct holder *p = &h; (void)(p->either.truth == 1);", "shelf.byte = a; (void)shelf.truth;", "(void)made(a).truth;",
-    BYTE + "_Bool *p = (_Bool *)&c; (void)*p;", BYTE + "flag *p = (void *)&c; (void)(p[0] && 1);", BYTE + "_Bool b; memcpy(&b, &c, 1); (void)(b ? 1 : 2);",
+    "(void)made(a).both[0];", "(void)((union either){.byte = a}).truth;", BLOCK + "(void)(f[0] ? 1 : 0); free(f);", BLOCK + "int i = 0; (void)f[i++]; free(f + i - 1);",
+    BLOCK + "for (int i = 0; i < 1 && *f; i++) { } free(f);", BYTE + "_Bool *p = (_Bool *)&c; (void)*p;", BYTE + "flag *p = (void *)&c; (void)(p[0] && 1);", BYTE + "_Bool b; memcpy(&b, &c, 1); (void)(b ? 1 : 2);",
 ]
 HOLDS_ZERO_OR_ONE = ["_Bool b = a; (void)b;", "struct holder h; h.plain = a; (void)h.plain;", "union marked m; m.byte = a; (void)m.marks.mark;", "_Bool b[2]; b[0] = a; (void)b[0];"]
 BYTES = ((0,), (1,), (2,), (255,))

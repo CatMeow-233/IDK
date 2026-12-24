@@ -9,6 +9,7 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, NO_TRUTH_VALUE, checked_place, checked_value
+from leanc.rules.object_lifetimes import COMPOUND_LITERAL
 
 __all__ = ["truth_value_checks"]
 
@@ -44,15 +45,19 @@ def _used_place(node: dict) -> dict | None:
     return node if node["kind"] == MEMBER and node.get("valueCategory") == PLAIN_VALUE else None
 
 
-def _check(node: dict, place: dict) -> Wrap:
-    if place is node or node.get("castKind") == LOAD:
+def _ends_with_its_expression(part: dict) -> bool:
+    return part["kind"] == COMPOUND_LITERAL or (part["kind"] == MEMBER and part.get("valueCategory") == PLAIN_VALUE)
+
+
+def _check(place: dict) -> Wrap:
+    if any(map(_ends_with_its_expression, parts_of_the_object(place))):
         return checked_value(place, BOOL.name, IS_ZERO_OR_ONE.format(address=f"&{CHECKED_VALUE}"), NO_TRUTH_VALUE)
     return checked_place(place, BOOL.name, IS_ZERO_OR_ONE.format(address=CHECKED_VALUE), NO_TRUTH_VALUE)
 
 
 def truth_value_checks(code: EvaluatedCode) -> tuple[Wrap, ...]:
-    placed = ((node, _used_place(node)) for node in code.executed)
-    used = [(node, place) for node, place in placed if place is not None and spelled_type(place.get("type")) == BOOL.name]
+    places = filter(None, map(_used_place, code.executed))
+    used = [place for place in places if spelled_type(place.get("type")) == BOOL.name]
     if not used:
         return ()
     bit_fields = {node["id"] for node in nodes(code.root) if node["kind"] == FIELD_DECL and node.get(BIT_FIELD_MARK)}
@@ -62,4 +67,4 @@ def truth_value_checks(code: EvaluatedCode) -> tuple[Wrap, ...]:
         members = {part["referencedMemberDecl"] for part in parts_of_the_object(place) if "referencedMemberDecl" in part}
         return not members & bit_fields and (bool(members & of_unions) if members else may_hold_any_byte)
 
-    return tuple(_check(node, place) for node, place in used if may_hold_another_byte(place))
+    return tuple(_check(place) for place in used if may_hold_another_byte(place))
