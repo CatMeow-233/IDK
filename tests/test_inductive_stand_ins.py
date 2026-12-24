@@ -111,6 +111,13 @@ def test_a_later_read_that_cbmc_replaces_by_a_constant_is_not_missed(messages, s
     assert reads == ["src/a.c:5 in f(): a read through p"] * found
 
 
+def test_what_the_contracts_library_reads_from_its_own_write_sets_is_no_read_of_the_code():
+    check = "__CPROVER_contracts_write_set_check_assignment"
+    sets = [_message(f"{check}::set!0@{call}", [UNKNOWN], f"{check}::set$object") for call in (1, 2)]
+    read = (f"file <builtin-library-{check}> line 5 function {check}", "x!0@1#2 == set$object#0")
+    assert list(_listing(sets, read, CHANGED, read).repeated_reads({"a"})) == []
+
+
 def test_a_merge_of_two_branches_is_no_read():
     merged = (IN_F, "p$object#3 == (\\guard#1 ? 1 : p$object#0)")
     assert list(_listing([UNRESOLVED_P], READ, CHANGED, merged).repeated_reads({"a"})) == []

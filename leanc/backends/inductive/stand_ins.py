@@ -7,7 +7,7 @@ from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 
 from leanc.backends.cbmc.output import CBMC_JSON
-from leanc.backends.cbmc.symbol_table import LINK_RENAME_RE
+from leanc.backends.cbmc.symbol_table import CPROVER_PREFIX, LINK_RENAME_RE
 from leanc.backends.counterexample.locations import is_cprover_pseudo_file, relative_file
 from leanc.foundation.errors import JSON_LOAD_ERRORS
 from leanc.foundation.models import Location
@@ -38,6 +38,7 @@ SCOPES_RE = re.compile(r"(?:[\w$]+::)+")
 NAME_RE = re.compile(r"[\w$]+")
 PLAIN_POINTER_RE = re.compile(r"[\w$.\[\]>-]+")
 SOME_POINTER = "a pointer"
+CONTRACTS_LIBRARY = f"{CPROVER_PREFIX}contracts_"
 
 
 def _without_scopes(name: str) -> str:
@@ -134,30 +135,38 @@ class SymexListing:
                 for found in self._unresolved(step.target, step.place.function).values():
                     yield LostAccess("write", found.shown, step)
 
+    def _read_by(self, step: Step) -> dict[str, StandIn]:
+        function = step.place.function or ""
+        if STAND_IN_RE.fullmatch(step.target) is not None or function.startswith(CONTRACTS_LIBRARY):
+            return {}
+        names = STAND_IN_OF_A_POINTER_RE.findall(step.text)
+        return {full: found for name in names for full, found in self._unresolved(name, function).items()}
+
     def repeated_reads(self, with_an_address: Collection[str]) -> Iterator[LostAccess]:
         read: dict[str, frozenset[str]] = {}
-        compared: dict[str, LostAccess] = {}
-        changed = {name for name, found in self.stand_ins.items() if len(found.pointers) > 1}
+        compared: dict[str, Step] = {}
+        at_two_addresses = {name for name, found in self.stand_ins.items() if len(found.pointers) > 1}
+        changed = {name for name in at_two_addresses if not name.startswith(CONTRACTS_LIBRARY)}
         unseen = set(changed)
         for step in self.steps:
-            if STAND_IN_RE.fullmatch(step.target) is not None:
-                continue
-            for name in STAND_IN_OF_A_POINTER_RE.findall(step.text):
-                for full, found in self._unresolved(name, step.place.function).items():
-                    access = LostAccess("read", _pointer_variable(name), step)
-                    if full in changed:
-                        yield access
-                    unseen.discard(full)
-                    read[full] = found.variables
-                    if found.can_become_a_constant and not step.target:
-                        compared[full] = access
+            for name, found in self._read_by(step).items():
+                if name in changed:
+                    yield _read_through(name, step)
+                unseen.discard(name)
+                read[name] = found.variables
+                if found.can_become_a_constant and not step.target:
+                    compared[name] = step
             if _as_written(step.target) in with_an_address or NOT_DECLARED_RE.fullmatch(step.target) is not None:
                 changed |= read.keys()
-            changed |= {full for full, variables in read.items() if step.target in variables}
-            yield from (compared.pop(full) for full in changed & compared.keys())
-        for full in sorted(unseen):
-            nowhere = Place(function=full.partition(SCOPE)[0])
-            yield LostAccess("read", _without_scopes(_pointer_variable(full)), Step(nowhere, nowhere, ""))
+            changed |= {name for name, variables in read.items() if step.target in variables}
+            yield from (_read_through(name, compared.pop(name)) for name in changed & compared.keys())
+        for name in sorted(unseen):
+            nowhere = Place(function=name.partition(SCOPE)[0])
+            yield _read_through(name, Step(nowhere, nowhere, ""))
+
+
+def _read_through(stand_in: str, step: Step) -> LostAccess:
+    return LostAccess("read", _without_scopes(_pointer_variable(stand_in)), step)
 
 
 def names_with_an_address(units: Iterable[Unit]) -> frozenset[str]:
