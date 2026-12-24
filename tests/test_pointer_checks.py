@@ -41,6 +41,7 @@ NOT_COMPARED = [
     "int f(char *p, char *q) { return (int)sizeof(p == q); }",
     "static int a[2]; static int x = &a[0] == &a[1]; int f(void) { static int y = &a[0] != &a[1]; return x + y; }",
     "void __CPROVER_assume(_Bool); int f(char *p, char *q) { __CPROVER_assume(p == q || p == q + 1); return *p; }",
+    "void __CPROVER_assume(_Bool); static int a[4]; int f(int *p, int i) { __CPROVER_assume(p == &a[i]); return *p; }",
     "int f(int a, int b) { return a == b; }",
 ]
 WRAPPING = "(nondet_ulong() & 0xff) << 56"

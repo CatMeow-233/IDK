@@ -81,9 +81,9 @@ def pointer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
             subscripted |= {id(operand) for operand in inner(node)}
         elif node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS:
             assumed |= {id(part) for part in nodes(node)}
-        if is_constant:
+        if is_constant or id(node) in assumed:
             continue
-        if id(node) not in assumed and compares_objects(node):
+        if compares_objects(node):
             checks += _comparison(node)
         elif _takes_an_address(node, subscripted):
             checks += [_wrap(array, "(", " + 0)") for array in _indexed_arrays(node)]
