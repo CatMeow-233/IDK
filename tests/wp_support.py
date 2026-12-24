@@ -84,6 +84,16 @@ class UnprovedRun(FramaCRun):
 def compare_without_proving(ctx: BackendContext, enum_types: str = GCC_ENUM_TYPES) -> Verdict | None:
     gate = wp_gate._WpRun(ctx)
     gate.enum_types = enum_types
+    return _comparison_without_a_proof(gate)
+
+
+def compare_with_the_enums_of_the_code(ctx: BackendContext) -> tuple[wp_gate._WpRun, Verdict | None]:
+    gate = wp_gate._WpRun(ctx)
+    read = (gate._locate_framac, gate._read_inputs, gate._prepare_run, gate._read_syntax_trees, gate._preprocess_with_clang)
+    return gate, first_stop(*read, gate._read_clang_code, lambda: _comparison_without_a_proof(gate))
+
+
+def _comparison_without_a_proof(gate: wp_gate._WpRun) -> Verdict | None:
     run = UnprovedRun(gate)
     return first_stop(
         gate._locate_framac,

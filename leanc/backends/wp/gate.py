@@ -49,8 +49,8 @@ from leanc.backends.wp.installation import (
     why3_config_provers,
 )
 from leanc.backends.wp.model_gaps import (
-    MODEL_GAPS_DETAIL, ModelGap, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers, read_enums,
-    words_read_differently,
+    MODEL_GAPS_DETAIL, ModelGap, enums_read_as_one, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers,
+    read_enums, words_read_differently,
 )
 from leanc.backends.wp.precondition_witness import witness_precondition
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
@@ -62,7 +62,7 @@ from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
 from leanc.rules.acsl import acsl_violations, find_annotations, target_contracts
-from leanc.rules.enum_operands import names_an_enum_type
+from leanc.rules.enum_operands import EnumReading, names_an_enum_type
 from leanc.rules.include_trace import without_directive_trace
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import INSTALL_HINT, MIN_FRAMAC_MAJOR, find_framac, framac_version_key
@@ -98,6 +98,7 @@ class _WpRun(WpGate):
         super().__init__(ctx)
         self.clang_texts: dict[str, str] = {}
         self.unit_texts: list[UnitTexts] = []
+        self.enum_readings: dict[str, list[EnumReading]] = {}
 
     def decide(self) -> Verdict:
         stop = first_stop(
@@ -264,7 +265,10 @@ class _WpRun(WpGate):
             return Verdict(enums.outcome, enums.summary)
         if all(unit.are_int_constants for unit in enums.values()) and not self._names_an_enum_type(codes):
             self.enum_types = INT_ENUM_TYPES
+            self.enum_readings = {rel: unit.constant_readings for rel, unit in enums.items()}
             return None
+        self.enum_readings = {rel: [*unit.constant_readings, *unit.type_readings] for rel, unit in enums.items()}
+        self.code_gaps += enums_read_as_one(enums)
         for rel, unit in enums.items():
             gaps = misread_enum_constants(self, rel, unit, self.declarations[rel])
             if isinstance(gaps, ToolProblem):

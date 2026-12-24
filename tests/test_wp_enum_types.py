@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from wp_support import compare_without_proving, make_project
+from wp_support import compare_with_the_enums_of_the_code, compare_without_proving, make_project
 
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.backends.wp import run_wp
@@ -13,7 +13,7 @@ from leanc.backends.wp.argv import ENUM_TYPES_FLAG, GCC_ENUM_TYPES, INT_ENUM_TYP
 from leanc.backends.wp.clang_agreement import ENUM_TYPE_READ_AS_INT
 from leanc.backends.wp.gate import _WpRun
 from leanc.backends.wp.installation import tool_path
-from leanc.backends.wp.model_gaps import ENUM_CONSTANT, ENUM_TYPES_DIR, WORD_OF_CLANG, ModelGap
+from leanc.backends.wp.model_gaps import ENUM_CONSTANT, ENUM_IN_A_FUNCTION, ENUM_TYPES_DIR, ENUMS_READ_AS_ONE, WORD_OF_CLANG, ModelGap
 from leanc.backends.wp.verdict import Verdict, first_stop
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
@@ -110,6 +110,43 @@ IN_THE_SOURCE = {
     "a type": "__typeof__(ON) x = a; return x < 0;",
     "an array size": "char t[OFF - 1 < 0 ? 1 : 8]; t[0] = 0; return t[0] + sizeof t;",
 }
+READ_AS_IN_THE_BUILD = {
+    "an alias, a sum and a mask": "enum bits { R = 1, W = 2, ALL = R | W, SEVENTH = R + 6, COUNT = SEVENTH - R + 1, SAME = ON };",
+    "negative constants": "enum error { NONE, FAILED = -1, WORST = FAILED - 1, KEPT = ~7 };",
+    "a size, a character and a choice": "enum { ROOM = 4 * sizeof(int), TAB = '\\t', SIDE = ROOM > 4 ? 64 : 32, SET = !ROOM, IS_SET = (_Bool)ROOM };",
+    "a type of every size": (
+        "enum __attribute__((packed)) tight { LOW = -1, HIGH = 200 };\ntypedef enum { CLOSED = 255 } __attribute__((packed)) closed;\n"
+        "enum { ABOVE_INT = 0xffffffffu, WIDE = 1ul << 40, BELOW = -1 };\nenum { WIDEST = 0xffffffffffffffff };"
+    ),
+    "a cast constant": "enum { BACK = ((int)OFF - (int)MODES) / 2, UP = ON, DOWN = -(int)UP };",
+    "constants of both libraries": "#include <pthread.h>\n#include <unistd.h>\nenum { PAGE = _SC_PAGESIZE, STATE = PTHREAD_CREATE_DETACHED };",
+}
+MISREAD_BY_THE_RULES_OF_GCC = {
+    "a quotient": "enum { BACK = (OFF - MODES) / 2 };",
+    "an error code": "enum { FULL = OFF - 1 };",
+    "a choice": "enum size { CELLS = 8, USED = 10, LEFT = CELLS > USED - 11 ? 4 : 400 };",
+    "a checked difference": '_Static_assert(OFF - ON < 0, "");',
+}
+MISREAD_BY_FRAMA_C_ONLY = {
+    "a constant of its own enum": ("enum step { STAY, UP = ON, DOWN = -UP };", "DOWN = -1"),
+    "a size": ("enum { CELL = sizeof(int), BELOW = -CELL };", "BELOW = -4"),
+    "an attribute in front of the enum": ("typedef __attribute__((packed)) enum { NONE, FULL = 200 } level;", "the enum type of NONE is unsigned int"),
+    "a constant counted out of a packed type": ("enum __attribute__((packed)) { TOP = 255, OVER };", "OVER = 256"),
+}
+FRAMA_C_HAS_ANOTHER_ENUM = {
+    "a constant": ("#include <netinet/in.h>", "enum mode m = a; return m == IPPROTO_MAX;", "IPPROTO_MAX = 263"),
+    "a constant without an enum type": ("#include <netinet/in.h>", "return a == IPPROTO_MAX;", "IPPROTO_MAX = 263"),
+    "a constant of a contract": ("#include <netinet/in.h>\n/*@ ensures \\result == IPPROTO_MAX; */\nint other(int c);", "return a;", "IPPROTO_MAX = 263"),
+    "a type": ("#define _XOPEN_SOURCE 700\n#include <regex.h>", "reg_errcode_t kept = a; return kept < 0;", "the enum type of reg_errcode_t is int"),
+}
+UNSURE_IN_A_FUNCTION = {
+    "a computed constant": ("enum { HALF = 4, WHOLE = 2 * HALF };", INT_ENUM_TYPES),
+    "the type of a constant": ("enum { LOW = (__typeof__(OFF))0 - 1 < 0 };", INT_ENUM_TYPES),
+    "a constant above int": ("enum { TOP = 0x80000000 };", GCC_ENUM_TYPES),
+    "a counted constant above int": ("enum { LOW = -1, TOP = 0x7fffffff, OVER };", GCC_ENUM_TYPES),
+    "an attribute in front of the enum": ("__attribute__((packed)) enum { NONE, FULL = 200 };", INT_ENUM_TYPES),
+}
+SURE_IN_A_FUNCTION = "enum { CELLS = 8, ROOM = 2 * sizeof(int) }; enum step { START, NEXT = -1 } step = START;"
 HEADER_WORDS = {
     "a call at the end of a scope": ("cleanup", "static inline int own(int a) { int kept __attribute__((cleanup(drop))) = a; return kept; }"),
     "a signature": ("__PRETTY_FUNCTION__", "static inline int own(int a) { return a + (__PRETTY_FUNCTION__[0] == 'i'); }"),
@@ -272,3 +309,91 @@ def test_a_proof_reads_the_constants_of_an_enum_as_int(tmp_path, src, result, ou
     assert res.outcome is outcome, res.summary
     argvs = [run.argv for run in res.invocations if run.tool == "frama-c"]
     assert argvs and all(argv[argv.index(ENUM_TYPES_FLAG) + 1] == INT_ENUM_TYPES for argv in argvs)
+
+
+def _compared(tmp_path: Path, lines: str, statements: str = "enum mode m = a; return m == ON;") -> tuple[_WpRun, Verdict | None]:
+    header = HEADER.replace("int add(", f"{lines}\nint add(")
+    return compare_with_the_enums_of_the_code(
+        make_project(tmp_path, header=header, src=f'#include "add.h"\nint add(int a, int b)\n{{ {statements} }}\n')
+    )
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("lines", READ_AS_IN_THE_BUILD.values(), ids=READ_AS_IN_THE_BUILD)
+def test_an_enum_frama_c_reads_as_the_build_does_is_accepted(tmp_path, lines):
+    gate, stop = _compared(tmp_path, lines)
+    assert (stop, gate.enum_types, gate.code_gaps) == (None, GCC_ENUM_TYPES, [])
+    checked = (gate.work / "agreement" / "0" / "frama-c-enum-check.i").read_text()
+    assert '"ON = 1");' in checked and '"the enum type of mode is unsigned int");' in checked
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("lines", MISREAD_BY_THE_RULES_OF_GCC.values(), ids=MISREAD_BY_THE_RULES_OF_GCC)
+def test_a_constant_that_the_type_of_an_enum_changes_is_a_gap_where_it_is_defined(tmp_path, lines):
+    gate, stop = _read(tmp_path, '#include "add.h"\nint add(int a, int b) { enum mode m = a; return m == ON; }\n', HEADER + lines)
+    assert stop is None and gate.code_gaps == [("include/add.h", 3, ENUM_CONSTANT)]
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("lines", "by_clang"), MISREAD_BY_FRAMA_C_ONLY.values(), ids=MISREAD_BY_FRAMA_C_ONLY)
+def test_an_enum_that_frama_c_reads_otherwise_is_an_error(tmp_path, lines, by_clang):
+    gate, stop = _compared(tmp_path, lines)
+    assert gate.code_gaps == [] and stop.outcome is Outcome.ERROR
+    assert f"src/impl.c at include/add.h:2 (clang: {by_clang})" in stop.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("lines", "statements", "by_clang"), FRAMA_C_HAS_ANOTHER_ENUM.values(), ids=FRAMA_C_HAS_ANOTHER_ENUM)
+def test_an_enum_that_the_two_c_libraries_define_otherwise_is_an_error(tmp_path, lines, statements, by_clang):
+    _, stop = _compared(tmp_path, lines, statements)
+    assert stop.outcome is Outcome.ERROR and f"(clang: {by_clang})" in stop.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("change", [{"timed_out": True}, {"exit_code": 2, "stdout": "[kernel] User Error: no place"}, {"output_truncated": True}])
+def test_without_an_answer_of_frama_c_about_the_enums_there_is_no_verdict(tmp_path, monkeypatch, change):
+    real = _WpRun.invoke
+
+    def invoke(gate: _WpRun, name: str, *args, **kwargs) -> ProcResult:
+        proc = real(gate, name, *args, **kwargs)
+        return replace(proc, **change) if name.startswith("frama-c-enum-check") else proc
+
+    monkeypatch.setattr(_WpRun, "invoke", invoke)
+    _, stop = _compared(tmp_path, "")
+    assert stop.outcome is (Outcome.TIMEOUT if "timed_out" in change else Outcome.ERROR)
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize(("definition", "without_an_enum_type"), UNSURE_IN_A_FUNCTION.values(), ids=UNSURE_IN_A_FUNCTION)
+def test_an_enum_in_a_function_that_frama_c_may_type_otherwise_is_a_gap(tmp_path, definition, without_an_enum_type):
+    source = '#include "add.h"\nenum __attribute__((packed)) shut { CLOSED } kept;\nint add(int a, int b) {\n  %s\n  return a + b; }\n'
+    assert _read(tmp_path, source % definition)[0].code_gaps == [("src/impl.c", 4, ENUM_IN_A_FUNCTION)]
+    assert _read(tmp_path / "sure", source % SURE_IN_A_FUNCTION)[0].code_gaps == []
+    gate, _ = _read(tmp_path / "constants", source.replace("enum __attribute__((packed)) shut { CLOSED } kept;", "") % definition)
+    assert (gate.enum_types, bool(gate.code_gaps)) == (without_an_enum_type, without_an_enum_type == GCC_ENUM_TYPES)
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("defined", "merged"), [("enum __attribute__((packed)) level", True), ("enum level", False)])
+def test_two_enums_that_frama_c_merges_and_clang_sizes_otherwise_are_a_gap(tmp_path, defined, merged):
+    source = '#include "add.h"\n%s { NONE_1, FULL };\nint %s(int a, int b) { enum level kept = (enum level)a; return (int)kept + b; }\n'
+    ctx = make_project(tmp_path, header=HEADER, src=source % ("enum level", "add"))
+    Path(ctx.snapshot_dir, "src/other.c").write_text(source % (defined, "sub"))
+    ctx.spec.sources.editable.append("src/other.c")
+    gate, stop = compare_with_the_enums_of_the_code(ctx)
+    assert gate.code_gaps == ([("src/other.c", None, ENUMS_READ_AS_ONE.format("NONE, FULL"))] if merged else []) and stop is None
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("keyword", ["enum", "struct"])
+def test_a_tag_that_frama_c_looks_up_outside_the_function_is_an_error(tmp_path, keyword):
+    outside, inside = {"enum": ("NONE", "LOW, HIGH = 255"), "struct": ("int kept;", "unsigned char kept;")}[keyword]
+    definitions = f"{keyword} t {{ {outside} }};\nint add(int a, int b) {{ {keyword} t {{ {inside} }} __attribute__((packed));"
+    unit = tmp_path / "unit.i"
+    unit.write_text(f'{definitions} _Static_assert(sizeof({keyword} t) == 4, ""); return a + b; }}\n')
+    assert _frama_c_accepts(unit, GCC_ENUM_TYPES) and not _clang_accepts(unit)
+    source = f'#include "add.h"\n{definitions} {keyword} t *p = 0; return p == 0 ? a + b : 0; }}\n'
+    _, stop = compare_with_the_enums_of_the_code(make_project(tmp_path, header=HEADER, src=source))
+    assert stop.outcome is Outcome.ERROR and "src/impl.c:3 defines the tag t " in stop.summary
+    without_attributes = make_project(tmp_path / "plain", header=HEADER, src=source.replace("__attribute__((packed))", ""))
+    assert compare_with_the_enums_of_the_code(without_attributes)[1] is None

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import re
 
+from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, children, nodes, shown_code, source_offset, spelled_type, typedefs_of
 
 __all__ = ["CONVERTED_BY_CBMC", "NARROWED_BY_THE_FUNCTION", "refuse_unprototyped_calls"]
 
 CALL = "CallExpr"
 REFERENCE = "DeclRefExpr"
-FUNCTION_DECL = "FunctionDecl"
 PARAMETER_DECL = "ParmVarDecl"
 BODY = "CompoundStmt"
 POINTER_MARK = "*"

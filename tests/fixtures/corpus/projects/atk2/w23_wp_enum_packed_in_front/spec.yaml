@@ -1,0 +1,27 @@
+leanc_spec: 1
+spec_id: w23-wp-enum-packed-in-front
+version: 1
+title: "The packed attribute in front of the enum, which clang ignores"
+requirement: |
+  Return count as a level of at most 255.
+language: {name: c, standard: c17}
+target:
+  function: w_scale
+  signature: "w_level w_scale(int count)"
+  params:
+    - {name: count, type: "int", description: "0 to 100000"}
+  returns: {type: "w_level", description: "at most 255"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

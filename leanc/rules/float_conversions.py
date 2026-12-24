@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from ctypes import c_float
 from dataclasses import dataclass
 
+from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.clang_tree import (
     CASTS,
     COMPOUND_ASSIGNMENT,
@@ -26,7 +27,6 @@ from leanc.rules.clang_tree import (
 __all__ = ["OUT_OF_RANGE", "float_to_integer_checks"]
 
 FLOAT_TO_INTEGER = "FloatingToIntegral"
-FUNCTION_DECL = "FunctionDecl"
 VARIABLE = "VarDecl"
 STATIC = "static"
 SIZE_EXPR = "UnaryExprOrTypeTraitExpr"

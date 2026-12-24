@@ -58,7 +58,7 @@ namespace），Lean C **不會假裝已啟用沙箱**：
   為了不讓忙碌的機器削弱這項檢查，PASS 之前每個 prover 會以 4 秒 CPU 時間重做每個 smoke test（見 [spec-format.md](spec-format.md)）。
   忙碌的機器上，同樣的計算會多用一些 CPU 時間（量測到的最慢與最快相差約 1.6 倍），所以給的是 2 秒的兩倍。
   功能性目標仍然必須被證明為 Valid，逾時永遠不會讓目標通過。
-* （V2）Frama-C 以自己的 libc 標頭取代系統標頭。程式碼中寫出的 `sizeof`、`_Alignof`、`offsetof` 會與 clang 核對（`sizeof(va_list)` 在 WP 中是 8，clang 是 24 → `TOOL_ERROR`），
+* （V2）Frama-C 以自己的 libc 標頭取代系統標頭。程式碼中寫出的 `sizeof`、`_Alignof`、`offsetof` 會與 clang 核對（`sizeof(va_list)` 在 WP 中是 8，clang 是 24 → `TOOL_ERROR`），專案寫到的列舉常數的值與列舉型別也會核對（`IPPROTO_MAX`），
   但標註中的 `sizeof`、函式庫巨集的值與函式庫型別的寬度、有無號不比較（例如 `SOMAXCONN`、`clock_t`），相依於它們的錯誤函式可以得到 `PROVED`。
   指向不同物件的指標之間的比較與相減採用 WP 模型的值（例如兩個內容相同的字串字面值視為不同物件，clang 會把它們合併）。
   指向不同純量型別的指標（包括 `char *`）視為永不指向同一塊記憶體：`int f(char *c, short *s)` 寫入 `*c` 後，`*s` 不變會被證明，
