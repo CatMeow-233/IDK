@@ -164,10 +164,11 @@ class _Unit:
             refuse_writable_literals(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
             code = EvaluatedCode.of(root, view, integers)
-            checks = (*float_to_integer_checks(root, view, integers), *quotient_checks(code))
-            inserted = (*rewrite.operands, *checks, *block_ends(root, view))
             elements = ElementKinds(typedefs_of(root), integers)
             accesses = pointer_accesses(code, elements)
+            quotients = quotient_checks(code, (*rewrite.operands, *(access.exact for access in accesses)))
+            checks = (*float_to_integer_checks(root, view, integers), *quotients)
+            inserted = (*rewrite.operands, *checks, *block_ends(root, view))
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)
         except RecursionError:
