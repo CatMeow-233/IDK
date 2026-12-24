@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from leanc.backends.cbmc.entered_files import Verifier, compare_includes, entered_files_summary, include_trace_argv
@@ -20,10 +21,12 @@ __all__ = [
     "include_list_path",
     "kept_text",
     "reserved_name_problem",
+    "without_machdep_directory",
 ]
 
 FRAMA_C_TEXT_DIR = "cpp"
 KEPT_TEXT_GLOB = "*.i"
+MACHDEP_DIR_PREFIX = "__fc_machdep"
 HEAD_LINES = 8
 RESERVED_FRAMA_C_PREFIX = "__fc_"
 INCLUDE_LIST_DIR = "includes"
@@ -54,6 +57,10 @@ def _main_file(text: str) -> str | None:
 
 def kept_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
+
+
+def without_machdep_directory(text: str, kept_dir: Path) -> str:
+    return re.sub(re.escape(f"{kept_dir}/{MACHDEP_DIR_PREFIX}") + r"[^/\"]*", MACHDEP_DIR_PREFIX, text)
 
 
 def frama_c_unit_files(ctx: BackendContext, kept_dir: Path) -> dict[str, Path]:

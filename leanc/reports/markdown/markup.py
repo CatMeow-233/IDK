@@ -7,6 +7,7 @@ from typing import Iterable
 from leanc.foundation.models import Location
 from leanc.foundation.redact import redact
 from leanc.foundation.status import Status
+from leanc.foundation.text import visible_controls
 from leanc.reports.markdown.wording import TOOL_LABELS
 
 
@@ -154,4 +155,4 @@ def _collapse_blank_runs_outside_fences(lines: list[str]) -> list[str]:
 
 
 def finish_document(lines: list[str]) -> str:
-    return redact("\n".join(_collapse_blank_runs_outside_fences(lines)) + "\n")
+    return visible_controls(redact("\n".join(_collapse_blank_runs_outside_fences(lines)) + "\n"))

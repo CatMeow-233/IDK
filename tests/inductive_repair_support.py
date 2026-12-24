@@ -6,6 +6,7 @@ from pathlib import Path
 
 from inductive_iset_support import CONTRACTED_LINE, SOURCE
 
+from leanc.foundation.hashing import sha256_file
 from leanc.foundation.models import (
     FailureReport,
     Location,
@@ -19,7 +20,8 @@ from leanc.llm.base import RepairRequest
 from leanc.llm.mock import MockProvider, repair_fixture
 from leanc.pipeline.controller import aggregate
 from leanc.pipeline.reason_codes import derive_reason_codes
-from leanc.specs.model import INDUCTIVE_GATE
+from leanc.specs.model import INDUCTIVE_GATE, Spec
+from leanc.toolchain.context import snapshot_files
 
 UNPROVED_KIND = "unproved"
 LOOP_FUNCTION = "lower_bound"
@@ -103,6 +105,12 @@ def verification(
         stages=stages,
         reason_codes=derive_reason_codes(stages, status),
     )
+
+
+def of_workspace(result: VerificationResult, root: Path, spec: Spec) -> VerificationResult:
+    present = [rel for rel in snapshot_files(spec) if (root / rel).is_file()]
+    result.source_hashes = {rel: sha256_file(root / rel) for rel in present}
+    return result
 
 
 class RecordingMockProvider(MockProvider):

@@ -9,6 +9,7 @@ from leanc.toolchain.environment import Toolchain
 __all__ = [
     "CBMC_RELEASE_TOKEN_RE",
     "GOTO_CC_GCC_PERSONALITY_PREFIX",
+    "TESTED_BOUNDED_CBMC",
     "TESTED_INDUCTIVE_CBMC",
     "CproverPin",
     "CproverTool",
@@ -17,8 +18,10 @@ __all__ = [
     "cbmc_release",
     "cprover_pin",
     "pinned_releases_text",
+    "unmeasured_bounded_release",
 ]
 
+TESTED_BOUNDED_CBMC: tuple[str, ...] = ("5.95.1",)
 TESTED_INDUCTIVE_CBMC: tuple[str, ...] = ("5.95.1",)
 CBMC_RELEASE_TOKEN_RE = re.compile(r"\(cbmc-([^()\s]+)\)")
 GOTO_CC_GCC_PERSONALITY_PREFIX = "gcc (goto-cc "
@@ -50,6 +53,16 @@ def pinned_releases_text() -> str:
 
 def _release_text(release: str | None) -> str:
     return RELEASE_TOKEN_PREFIX + release if release else "no release token"
+
+
+def unmeasured_bounded_release(version_line: str | None) -> str | None:
+    if cbmc_release(version_line) in TESTED_BOUNDED_CBMC:
+        return None
+    return (
+        f"CBMC {version_line or '(unknown version)'}: the bounded cbmc gate was measured on release "
+        f"{', '.join(TESTED_BOUNDED_CBMC)} only, so its rules for the words, literals, pragmas, record layouts and library "
+        "models CBMC treats unlike the compiler may miss a difference here"
+    )
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,7 @@ from leanc.rules.findings import violation
 from leanc.specs.compile_options import is_diagnostic_option
 
 __all__ = [
+    "C_UNBOUNDED_STACK_REASON",
     "MAX_STACK_FRAME_BYTES",
     "STACK_FRAME_CHECK_FLAGS",
     "STACK_FRAME_RULE",
@@ -35,6 +36,10 @@ STACK_FRAME_CONSEQUENCE = (
 STACK_USAGE_SUFFIX = ".su"
 STATIC_FRAME_QUALIFIER = "static"
 RUNTIME_STACK_CONSEQUENCE = "CBMC has no model of stack limits, so an input-sized stack allocation verifies"
+C_UNBOUNDED_STACK_REASON = (
+    "CBMC cannot model stack exhaustion; a parameter declared with run-time sizes, such as T a[n][k], counts too, and "
+    "CBMC 5.95.1 aborts on it: pass a flat pointer and the sizes instead"
+)
 
 DIAGNOSTIC_LAYOUT_FLAGS: tuple[str, ...] = (
     "-fno-color-diagnostics",

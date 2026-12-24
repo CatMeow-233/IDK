@@ -3,11 +3,18 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 PROPERTY_VIOLATED = "FAILURE"
 PROPERTY_HOLDS = "SUCCESS"
 JSON_MESSAGE_SEPARATORS = " \t\r\n,"
 PROGRAM_NAME_PREFIX = "CBMC "
+MESSAGE_TYPE_KEY = "messageType"
+MESSAGE_TEXT_KEY = "messageText"
+ERROR_MESSAGE_TYPE = "ERROR"
+MAX_LISTED_ERRORS = 3
+JSON_KIND_NAMES = {dict: "object", list: "list"}
+CBMC_JSON = json.JSONDecoder(strict=False)
 
 _VERSION_LINE_RE = re.compile(r"^CBMC version (?P<ver>\S+(?: \([^)]*\))?)\s+(?P<plat>.+)$")
 
@@ -22,7 +29,6 @@ def _salvage_complete_messages(text: str) -> list[dict]:
     array_start = text.find("[")
     if array_start < 0:
         return []
-    decoder = json.JSONDecoder()
     messages: list[dict] = []
     position = array_start + 1
     while True:
@@ -30,7 +36,7 @@ def _salvage_complete_messages(text: str) -> list[dict]:
         if position >= len(text) or text[position] == "]":
             return messages
         try:
-            message, position = decoder.raw_decode(text, position)
+            message, position = CBMC_JSON.raw_decode(text, position)
         except ValueError:
             return messages
         if isinstance(message, dict):
@@ -42,7 +48,7 @@ def parse_cbmc_json(text: str) -> tuple[list[dict], str | None]:
     if not stripped:
         return [], "empty output"
     try:
-        data = json.loads(stripped)
+        data = CBMC_JSON.decode(stripped)
     except json.JSONDecodeError as exc:
         return _salvage_complete_messages(stripped), f"invalid JSON ({exc.msg} at line {exc.lineno} column {exc.colno})"
     if isinstance(data, dict):
@@ -50,6 +56,23 @@ def parse_cbmc_json(text: str) -> tuple[list[dict], str | None]:
     if not isinstance(data, list):
         return [], f"unexpected JSON: top level is {type(data).__name__}"
     return [message for message in data if isinstance(message, dict)], None
+
+
+def only_message_value(stdout: str, key: str, kind: type, what: str) -> Any:
+    try:
+        messages = CBMC_JSON.decode(stdout)
+    except json.JSONDecodeError as exc:
+        return f"{what} is not valid JSON ({exc.msg} at offset {exc.pos})"
+    if not isinstance(messages, list):
+        return f"{what} output is not a JSON list"
+    fields = [message for message in messages if isinstance(message, dict)]
+    errors = [message.get(MESSAGE_TEXT_KEY) for message in fields if message.get(MESSAGE_TYPE_KEY) == ERROR_MESSAGE_TYPE]
+    if errors:
+        return f"{what} run reported errors: {errors[:MAX_LISTED_ERRORS]}"
+    values = [message[key] for message in fields if key in message]
+    if len(values) != 1 or not isinstance(values[0], kind):
+        return f"expected one {key} {JSON_KIND_NAMES[kind]}, found {len(values)}"
+    return values[0]
 
 
 @dataclass

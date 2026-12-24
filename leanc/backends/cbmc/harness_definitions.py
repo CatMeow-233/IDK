@@ -12,8 +12,8 @@ from leanc.toolchain.context import BackendContext
 __all__ = [
     "HARNESS_DEFINITION_RULE_ID",
     "cbmc_symbol_table",
+    "editable_symbols",
     "external_definitions",
-    "harness_definition_problem",
     "harness_symbol_table",
     "shadowed_harness_definitions",
 ]
@@ -66,18 +66,18 @@ def cbmc_symbol_table(
     return ToolProblem(Outcome.ERROR, f"{what}: {table}") if isinstance(table, str) else table
 
 
-def _mode_problem(
-    ctx: BackendContext, limits: Limits, units: tuple[str, ...], mode: str, invocations: list[ToolInvocation]
-) -> ToolProblem | None:
-    harness = cbmc_symbol_table(ctx, limits, units[-1:], f"{HARNESS_PART} ({mode})", invocations)
+def editable_symbols(
+    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
+) -> SymbolTable | ToolProblem:
+    harness = cbmc_symbol_table(ctx, limits, inputs.verify[-1:], f"{HARNESS_PART} ({VERIFY_LABEL})", invocations)
     if isinstance(harness, ToolProblem):
         return harness
-    editable = cbmc_symbol_table(ctx, limits, units[:-1], f"{EDITABLE_PART} ({mode})", invocations)
+    editable = cbmc_symbol_table(ctx, limits, inputs.verify[:-1], f"{EDITABLE_PART} ({VERIFY_LABEL})", invocations)
     if isinstance(editable, ToolProblem):
         return editable
     shadowed = shadowed_harness_definitions(harness, editable)
     if not shadowed:
-        return None
+        return editable
     shown = "; ".join(shadowed[:MAX_LISTED_NAMES])
     more = f" (+{len(shadowed) - MAX_LISTED_NAMES} more)" if len(shadowed) > MAX_LISTED_NAMES else ""
     summary = f"editable code defines what the verification harness defines: {shown}{more}; {SHADOWED_CONSEQUENCE}; no verdict is possible"
@@ -87,12 +87,6 @@ def _mode_problem(
         for item in shadowed
     ]
     return ToolProblem(Outcome.ERROR, summary, diagnostics)
-
-
-def harness_definition_problem(
-    ctx: BackendContext, limits: Limits, inputs: ProgramInputs, invocations: list[ToolInvocation]
-) -> ToolProblem | None:
-    return _mode_problem(ctx, limits, inputs.verify, VERIFY_LABEL, invocations)
 
 
 def harness_symbol_table(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> SymbolTable | ToolProblem:

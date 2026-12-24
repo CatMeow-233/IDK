@@ -454,14 +454,14 @@ def test_timeout(tmp_path):
     ctx.options.timeout_scale = TIMEOUT_SCALE_HITTING_ONE_SECOND_FLOOR
     res = run_static_analysis(ctx)
     assert res.outcome is Outcome.TIMEOUT and res.status is Status.TIMEOUT
-    assert res.invocations[0].timed_out
+    assert res.details["timeouts"] == ["src/a.c"] and res.invocations[0].timed_out
 
 
 def test_crash_is_tool_error(tmp_path):
     ctx = make_project(tmp_path, {"src/a.c": CLEAN, "include/a.h": HEADER})
     ctx.tools = dataclasses.replace(ctx.tools, clang=fake_tool(tmp_path, "clang", "kill -SEGV $$"), clang_version="fake clang 0")
     res = run_static_analysis(ctx)
-    assert res.outcome is Outcome.ERROR and "crashed" in res.summary
+    assert res.outcome is Outcome.ERROR and "crashed" in res.summary and res.details["tool_errors"]
 
 
 def test_missing_sarif_and_failing_fallback_is_error(tmp_path):

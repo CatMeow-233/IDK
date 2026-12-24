@@ -19,6 +19,7 @@ Lean C 分析並執行 AI 生成的程式碼，因此把它當成潛在惡意輸
 | 13 | 程式完整性 | 強制 `integrity` 關卡：物件檔外部符號白名單（介面標頭）、匯入白名單（libc 子集；其中 `memchr`、`strnlen`、`strstr`、`fputc`、`putc` 沒有 CBMC 模型，用到時 `cbmc` 無法通過）、禁止 constructor/destructor/cleanup 屬性與 section、禁止 `_Generic`、`__builtin_types_compatible_p`、`__builtin_classify_type` 與 `mode` 屬性（CBMC 與 clang 的型別判斷不同）、禁止依工具而異的前處理、`#pragma`、`#line`、`__VERIFIER_*`；未通過時 sanitizer、cbmc、inductive、wp、lean 一律不執行 |
 | 14 | 專案設定不能讓不可信程式在無沙箱下執行 | `leanc.yaml` 中的 `allow_unsandboxed` 被忽略（並警告）；只有 `--allow-unsandboxed` 旗標能在無沙箱時執行測試；`sandbox: none` 會連同工具（編譯器、分析器、CBMC、Frama-C）一起關閉 bwrap，並使 sanitizer / lean 關卡 `SKIPPED`（`UNKNOWN`） |
 | 15 | 符號連結 | `.leanc`、`.leanc/runs`、`.leanc/approvals` 不得為符號連結；`init` 與草案寫入都經 `Workspace`（拒絕 symlink） |
+| 16 | 終端機與報告的文字 | 主控台、`report.md`、`verification.md`、`leanc.log` 把控制字元（換行與定位字元除外）顯示為 `\xNN`（`leanc.foundation.text.visible_controls`）；執行摘要的每個欄位與每則日誌訊息只佔一行，所以斷言文字不能在其中偽造 `STATUS` 行 |
 
 ## 沒有沙箱時
 
@@ -51,7 +52,15 @@ namespace），Lean C **不會假裝已啟用沙箱**：
 * （V2）WP 的 smoke test 在沒有任何 prover 於時限內證出矛盾時視為通過（這是 Frama-C 的語意）。時限固定為每個 smoke test、每個 prover 2 秒
   （`-wp-smoke-timeout 2`，Frama-C 的預設值），與 `wp.prover_timeout_s`、`--timeout-scale` 無關：prover 需要更久才能找到的矛盾，
   以及 prover 推不出的矛盾（例如需要數論論證才知道不可滿足的前置條件），都不會被發現，此時 `PROVED` 只是空洞成立。
+  例如要求 9 個相異整數都落在 0..7 的契約，即使同時列出 Alt-Ergo、Z3 與 CVC5 也會得到 `PROVED`。
+  為了不讓忙碌的機器削弱這項檢查，PASS 之前每個 prover 會以 4 秒 CPU 時間重做每個 smoke test（見 [spec-format.md](spec-format.md)）。
+  忙碌的機器上，同樣的計算會多用一些 CPU 時間（量測到的最慢與最快相差約 1.6 倍），所以給的是 2 秒的兩倍。
   功能性目標仍然必須被證明為 Valid，逾時永遠不會讓目標通過。
+* （V2）Frama-C 以自己的 libc 標頭取代系統標頭：`sizeof(va_list)` 在 WP 中是 8，clang 編譯出的程式是 24，契約若寫明 8 會得到 `PROVED`。
+  指向不同物件的指標之間的比較與相減採用 WP 模型的值（例如兩個內容相同的字串字面值視為不同物件，clang 會把它們合併）。
+  指向不同純量型別的指標（包括 `char *`）視為永不指向同一塊記憶體：`int f(char *c, short *s)` 寫入 `*c` 後，`*s` 不變會被證明，
+  即使呼叫者讓 `c` 指向 `*s` 的位元組。`assumptions` 指明實際 libc、這類指標運算與這項假設。
+  批准標頭中不實的 `const` 或 `pure` 屬性不會被發現：編譯器可以省略或合併這類呼叫，WP 則照函式本體證明。可編輯程式碼不得寫這兩個屬性。
 * LeakSanitizer 失敗的 ownership trace 只是證據：受測程式碼執行在被追蹤的行程中，能偽造或隱藏證據（經由繼承的日誌檔案描述符
   附加行，關閉該描述符後重新開啟同一個編號，或在 stderr 輸出探針 / 寫入失敗 / 開啟失敗標記與形似 LSan 的行）。證據可能錯誤或缺漏，判定不受影響。
   追蹤執行期拒絕已存在或不是一般檔案的日誌路徑，並把日誌描述符移到程式通常會重用的範圍之上；來自第二個執行緒、一個以上的行程、

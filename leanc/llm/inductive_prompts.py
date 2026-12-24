@@ -74,19 +74,20 @@ def uses_inductive_gate(spec: Spec) -> bool:
     return INDUCTIVE_GATE in spec.gates and spec.inductive is not None
 
 
-def inductive_repair_note(spec: Spec, *, contracts_only: bool) -> str | None:
+def inductive_repair_note(spec: Spec) -> str | None:
     if not uses_inductive_gate(spec):
         return None
     inductive = spec.inductive
-    note = INDUCTIVE_REPAIR_NOTE.format(
+    return INDUCTIVE_REPAIR_NOTE.format(
         functions=", ".join(f"{name}()" for name in inductive.functions),
         harness=inductive.harness,
         checks=", ".join(MANDATORY_CHECKS),
         contracts=inductive.contracts,
     )
-    if contracts_only:
-        note += "\n" + CONTRACTS_ONLY_NOTE.format(contracts=inductive.contracts)
-    return note
+
+
+def contracts_only_note(spec: Spec) -> str | None:
+    return CONTRACTS_ONLY_NOTE.format(contracts=spec.inductive.contracts) if uses_inductive_gate(spec) else None
 
 
 def inductive_feedback(spec: Spec, codes: Iterable[ReasonCode], max_item_chars: int) -> str | None:

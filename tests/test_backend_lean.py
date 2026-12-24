@@ -22,7 +22,7 @@ from leanc.rules.lean_rules import lean_layout, lean_source_violations
 from leanc.specs.loader import load_spec
 from leanc.toolchain.lean import INSTALL_HINT, find_lean
 
-from lean_support import GOOD_PROOFS, SPEC_LEAN, gate, make_spec, project, theorem, unproved
+from lean_support import CHECKER_IMPORT_LINES, GOOD_PROOFS, SPEC_LEAN, gate, make_spec, project, theorem, unproved
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
@@ -337,6 +337,8 @@ def test_lean_rules_are_registered():
         ("@[instance] def i : Inhabited Nat := ⟨5⟩", "LEAN_ATTRIBUTE"),
         ("attribute [local instance] foo", "LEAN_ATTRIBUTE"),
         ("@[csimp] theorem c : True := trivial", "LEAN_ATTRIBUTE"),
+        ("@[simp (1), csimp] theorem c : True := trivial", "LEAN_ATTRIBUTE"),
+        ("@[simp [1], csimp] theorem c : True := trivial", "LEAN_ATTRIBUTE"),
         ('def s := s!"{1}"', "LEAN_OBFUSCATION"),
         ("def «weird name» := 1", "LEAN_OBFUSCATION"),
         ("def x := 1 -- \u202e hidden", "LEAN_OBFUSCATION"),
@@ -383,6 +385,7 @@ def test_allowed_lean_constructs_have_no_false_positives():
         def c : Char := '"'
         def alternative (h' : Nat) : Nat := h' + 1
         attribute [-simp] double_zero
+        attribute [local simp] double_zero
         #check double_even_proof
         #print axioms double_even_proof
         end T.P
@@ -424,6 +427,8 @@ def test_lean_layout():
         lean_layout(make_spec(proofs=["lean/my-proofs.lean"]))
     with pytest.raises(ValueError):
         lean_layout(make_spec(proofs=["lean/Lean/X.lean"]))
+    with pytest.raises(ValueError, match="same module name"):
+        lean_layout(make_spec(proofs=["lean/Proofs.lean", "lean/proofs.lean"]))
 
 
 def test_checker_rendering_and_message_parsing():
@@ -435,7 +440,7 @@ def test_checker_rendering_and_message_parsing():
         "proofs": ["Proofs", "sub.More"],
         "theorems": [["T.double_even", "T.P.p"]],
     }
-    assert [line for line in CHECKER_SOURCE.splitlines() if line.startswith("import")] == ["import Lean"]
+    assert [line for line in CHECKER_SOURCE.splitlines() if line.startswith("import")] == CHECKER_IMPORT_LINES
     msgs, other = parse_lean_messages('{"severity":"error","data":"x","pos":{"line":3,"column":0}}\nnoise\n{bad json\n')
     assert len(msgs) == 1 and other == ["noise", "{bad json"]
 

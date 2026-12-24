@@ -50,6 +50,14 @@ PREPROCESSOR_OUTPUT_SPELLINGS = [
     "-MM",
     "-traditional-cpp",
     "-fsyntax-only",
+    "--preprocess",
+    "--comments",
+    "--comments-in-macros",
+    "--dependencies",
+    "--user-dependencies",
+    "--traditional-cpp",
+    "-frewrite-imports",
+    "-fdriver-only",
 ]
 
 
@@ -108,6 +116,7 @@ def test_write_strings_is_rejected():
 @pytest.mark.parametrize(
     "flag",
     ["--driver-mode=cl", "--driver-mode=g++", "--driver-mode", "-ivfsoverlayo.yaml", "-vfsoverlayo.yaml",
+     "--vfsoverlayo.yaml",
      "-working-directory=w", "-working-directory"],
 )
 def test_driver_mode_and_file_system_overlays_are_rejected(flag):

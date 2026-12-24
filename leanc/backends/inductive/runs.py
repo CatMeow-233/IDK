@@ -7,6 +7,12 @@ from pathlib import Path
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, tool_problem
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output, program_version
+from leanc.backends.cbmc.property_selection import (
+    SHOW_PROPERTIES_FLAG,
+    property_list,
+    selection_args,
+    unanswered_properties,
+)
 from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
@@ -23,6 +29,7 @@ UNWINDING_ASSERTIONS_FLAG = "--unwinding-assertions"
 NO_SELF_LOOPS_FLAG = "--no-self-loops-to-assumptions"
 OBJECT_BITS_FLAG = "--object-bits"
 JSON_UI_FLAG = "--json-ui"
+PROPERTY_LIST_LABEL = "vacuity properties"
 ASSIGNS_UNWIND_MARGIN = 2
 RUN_LABEL_FORMAT = "{mode} cbmc"
 RAW_NAME_FORMAT = "inductive-{mode}.json"
@@ -56,7 +63,9 @@ def check_flags() -> list[str]:
     return [CHECK_FLAGS[check] for check in INDUCTIVE_CHECKS]
 
 
-def cbmc_argv(steps: ToolSteps, mode: BuildMode, program: Path, unwind: int) -> list[str]:
+def cbmc_argv(
+    steps: ToolSteps, mode: BuildMode, program: Path, unwind: int, selected: Sequence[str] = ()
+) -> list[str]:
     cbmc = steps.ctx.tools.cbmc
     if not cbmc:
         raise ValueError("cbmc is not available (ctx.tools.cbmc is None)")
@@ -72,8 +81,19 @@ def cbmc_argv(steps: ToolSteps, mode: BuildMode, program: Path, unwind: int) -> 
         UNWINDING_ASSERTIONS_FLAG,
         *([NO_SELF_LOOPS_FLAG] if mode is BuildMode.VERIFY else []),
         *([OBJECT_BITS_FLAG, str(object_bits)] if object_bits else []),
+        *selection_args(selected),
         JSON_UI_FLAG,
     ]
+
+
+def listed_properties(steps: ToolSteps, program: Path, unwind: int) -> list[dict] | BuildProblem:
+    argv = [*cbmc_argv(steps, BuildMode.VACUITY, program, unwind), SHOW_PROPERTIES_FLAG]
+    run = steps.run(CproverTool.CBMC.value, PROPERTY_LIST_LABEL, argv)
+    problem = steps.exit_problem(run)
+    if problem is not None:
+        return problem
+    listed = property_list(run.proc.stdout)
+    return tool_error(f"inductive step '{PROPERTY_LIST_LABEL}': {listed}") if isinstance(listed, str) else listed
 
 
 def run_label(mode: BuildMode) -> str:
@@ -113,8 +133,17 @@ def _exit_problem(run: CbmcRun, results: list[dict]) -> BuildProblem | None:
     )
 
 
-def checked_run(steps: ToolSteps, mode: BuildMode, program: Path, unwind: int) -> CheckedRun:
-    run = execute(steps, mode, cbmc_argv(steps, mode, program, unwind))
+def _unanswered_problem(run: CbmcRun, results: list[dict], selected: Sequence[str]) -> BuildProblem | None:
+    unanswered = unanswered_properties(results, selected)
+    if not unanswered:
+        return None
+    return tool_error(f"CBMC ({run.mode} run) gave no result for selected properties", unanswered)
+
+
+def checked_run(
+    steps: ToolSteps, mode: BuildMode, program: Path, unwind: int, selected: Sequence[str] = ()
+) -> CheckedRun:
+    run = execute(steps, mode, cbmc_argv(steps, mode, program, unwind, selected))
     checked = CheckedRun(run, list(run.output.results or []))
     problem = tool_problem(run, steps.limits, steps.ctx, expect=EXPECTED_RESULTS)
     if problem is not None:
@@ -125,5 +154,5 @@ def checked_run(steps: ToolSteps, mode: BuildMode, program: Path, unwind: int) -
         errors = run.output.error_texts() or [UNTEXTED_ERROR]
         checked.problem = tool_error(f"CBMC ({run.mode} run) reported errors", errors[:MAX_LISTED_ERRORS])
         return checked
-    checked.problem = _exit_problem(run, checked.results)
+    checked.problem = _exit_problem(run, checked.results) or _unanswered_problem(run, checked.results, selected)
     return checked

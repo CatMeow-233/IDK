@@ -6,8 +6,10 @@ from pathlib import Path
 import pytest
 from reports_support import HASH, _inv, _run_record, _vr
 
+from leanc.foundation import redact
 from leanc.foundation.errors import LeanCError
 from leanc.foundation.models import FailureReport, StageResult
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import EXIT_CODES, SUCCESS_STATUSES, Outcome, Status
 from leanc.reports.json_report import (
     TOOL_ORDER,
@@ -93,6 +95,36 @@ def test_numeric_secret_keeps_json_valid(tmp_path, monkeypatch):
     assert data == {"line": "[REDACTED]", "ok": 3, "msg": "token [REDACTED]"}
 
 
+@pytest.fixture
+def environment_reads(monkeypatch) -> list[list[str]]:
+    reads: list[list[str]] = []
+    read = redact._secret_values
+    monkeypatch.setattr(redact, "_secret_values", lambda: reads.append(read()) or reads[-1])
+    return reads
+
+
+@pytest.mark.parametrize("document", [_run_record().model_dump(), {"line": 987654321, "msg": ["token 987654321"] * 3}])
+def test_the_environment_is_read_once_per_json_document(monkeypatch, environment_reads, document):
+    monkeypatch.setenv("SESSION_TOKEN", "987654321")
+    assert "987654321" not in dumps(document)
+    assert len(environment_reads) == 1
+
+
+def test_the_environment_is_read_once_per_tool_invocation(tmp_path, monkeypatch, environment_reads):
+    monkeypatch.setenv("SESSION_TOKEN", "token-value-1")
+    proc = ProcResult(["cc", "token-value-1", "a.c"], "/", 0, None, False, False, 0.0, "token-value-1", "token-value-1")
+    invocation = proc.to_invocation("cc", tmp_path, "01-cc")
+    logs = [(tmp_path / path).read_text(encoding="utf-8") for path in (invocation.stdout_path, invocation.stderr_path)]
+    assert [*invocation.argv, *logs] == ["cc", redact.REDACTED, "a.c", redact.REDACTED, redact.REDACTED]
+    assert len(environment_reads) == 1
+
+
+def test_a_secret_set_between_two_documents_is_redacted_in_the_second(monkeypatch):
+    assert "later-secret" in dumps({"msg": "later-secret"})
+    monkeypatch.setenv("SESSION_TOKEN", "later-secret")
+    assert "later-secret" not in dumps({"msg": "later-secret"})
+
+
 def test_read_errors_are_readable(tmp_path):
     with pytest.raises(LeanCError, match="not found"):
         read_run_record(tmp_path / "missing.json")
@@ -116,6 +148,7 @@ def test_summary_every_status(status):
     assert s["exit_code"] == EXIT_CODES[status]
     assert s["success"] is (status in SUCCESS_STATUSES)
     assert (s["spec_id"], s["spec_version"], s["spec_hash"]) == ("safe-array-get", 2, HASH)
+    assert s["source_hashes"] == vr.source_hashes != {}
     assert s["approval"]["approved"] is (status is not Status.SPEC_UNAPPROVED)
     assert isinstance(s["approval"]["reasons"], list)
     assert [x["stage"] for x in s["stages"]] == [x.stage for x in vr.stages]

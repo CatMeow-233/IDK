@@ -20,7 +20,13 @@ def command_env(code_root: Path, base: Mapping[str, str] | None = None) -> dict[
 
 
 def run_command(argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
-    return subprocess.run(argv, cwd=cwd, env=dict(env), check=False).returncode
+    child = subprocess.Popen(argv, cwd=cwd, env=dict(env))
+    try:
+        return child.wait()
+    finally:
+        if child.returncode is None:
+            child.terminate()
+            child.wait()
 
 
 def leanc_origin(python: str, cwd: Path, env: Mapping[str, str]) -> str:

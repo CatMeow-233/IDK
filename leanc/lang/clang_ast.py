@@ -8,6 +8,14 @@ from typing import Any
 
 __all__ = [
     "FUNCTION_DECL",
+    "INNER_KEY",
+    "KIND_KEY",
+    "NAME_KEY",
+    "PLACE_KEY",
+    "RECORD_DECL",
+    "STATIC_STORAGE",
+    "STORAGE_CLASS_KEY",
+    "TYPEDEF_DECL",
     "VAR_DECL",
     "ClangAstError",
     "CodeOrigin",
@@ -16,6 +24,7 @@ __all__ = [
     "Reference",
     "UnitAstFacts",
     "implicit_builtin_names",
+    "placed_declarations",
     "top_level_declared_names",
     "unit_ast_facts",
 ]
@@ -23,6 +32,7 @@ __all__ = [
 ROOT_KIND = "TranslationUnitDecl"
 KIND_KEY = "kind"
 INNER_KEY = "inner"
+ARRAY_FILLER_KEY = "array_filler"
 NAME_KEY = "name"
 LOC_KEY = "loc"
 RANGE_KEY = "range"
@@ -36,7 +46,10 @@ EXPANSION_KEY = "expansionLoc"
 STORAGE_CLASS_KEY = "storageClass"
 IMPLICIT_KEY = "isImplicit"
 REFERENCED_DECL_KEY = "referencedDecl"
+PLACE_KEY = "expandedAt"
 FUNCTION_DECL = "FunctionDecl"
+RECORD_DECL = "RecordDecl"
+TYPEDEF_DECL = "TypedefDecl"
 VAR_DECL = "VarDecl"
 DECLARATION_KINDS = frozenset({FUNCTION_DECL, VAR_DECL})
 REFERENCE_KIND = "DeclRefExpr"
@@ -381,3 +394,42 @@ def top_level_declared_names(dump: str) -> frozenset[str]:
         if declaration.get(KIND_KEY) in DECLARATION_KINDS and name:
             names.add(name)
     return frozenset(names)
+
+
+def _place(node: dict, cursor: _Cursor) -> None:
+    if LOC_KEY in node:
+        cursor.located(node[LOC_KEY])
+    for bound, value in _object(node.get(RANGE_KEY, {}), "a source range").items():
+        expansion = cursor.located(value).expansion
+        if bound == BEGIN_KEY and expansion is not None:
+            node[PLACE_KEY] = (expansion.file, expansion.offset)
+
+
+def _is_node(value: Any) -> bool:
+    return isinstance(value, dict) and KIND_KEY in value
+
+
+def _gather_children(node: dict) -> None:
+    for key in [key for key, value in node.items() if isinstance(value, list) and any(map(_is_node, value))]:
+        if key not in (INNER_KEY, ARRAY_FILLER_KEY):
+            raise ClangAstError(f"a {node[KIND_KEY]} node holds nodes under the unknown key {key!r}")
+    node[INNER_KEY] = [*node.get(INNER_KEY, []), *node.pop(ARRAY_FILLER_KEY, [])]
+
+
+def placed_declarations(dump: str) -> list[dict]:
+    declarations = _top_level(_parsed(dump))
+    cursor = _Cursor()
+    stack: list[Any] = [declarations]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, list):
+            stack.extend(reversed(value))
+        elif isinstance(value, dict):
+            if KIND_KEY in value:
+                _place(value, cursor)
+                _gather_children(value)
+            elif _is_bare_location(value) or _is_macro_location(value):
+                cursor.located(value)
+                continue
+            stack.extend(reversed([child for key, child in value.items() if key not in (LOC_KEY, RANGE_KEY)]))
+    return [declaration for declaration in declarations if PLACE_KEY in declaration]

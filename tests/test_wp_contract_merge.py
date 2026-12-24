@@ -10,7 +10,6 @@ from leanc.backends.wp.console import contract_merge_warning
 from leanc.cli import main
 from leanc.rules.source import source_violations
 from leanc.specs.loader import load_spec
-from leanc.toolchain.framac import find_framac
 
 REPO = Path(__file__).resolve().parent.parent
 EX = REPO / "examples/wp_safe_array_get"
@@ -36,9 +35,7 @@ def test_shipped_wp_sources_still_clean():
 
 
 @pytest.mark.slow
-def test_attack_is_not_proved_end_to_end(tmp_path, capsys, needs_toolchain):
-    if find_framac() is None:
-        pytest.skip("Frama-C not available")
+def test_attack_is_not_proved_end_to_end(tmp_path, capsys, needs_toolchain, needs_framac):
     proj = tmp_path / "p"
     shutil.copytree(EX, proj, ignore=shutil.ignore_patterns(".leanc"))
     spec = load_spec(proj / "spec.yaml")

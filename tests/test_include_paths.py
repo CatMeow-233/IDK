@@ -13,6 +13,7 @@ from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
 
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 HEADER_MAP = "include/map.hmap"
 HEADER_MAP_BYTES = b"pamh\x01\x00\x00\x00"
 SPEC_FILE = "spec.yaml"
@@ -31,8 +32,12 @@ def _with_header_map(example_copy, tmp_path: Path, *, include_dirs: list[str], f
 
 
 def test_include_path_values_read_every_search_option_spelling():
-    flags = ["-Wall", "-Iinc", "-isysteminclude/map.hmap", "-iquotelocal", "-idirafterlate", "--include-directory=dir", "-I"]
-    assert include_path_values(flags) == ["inc", "include/map.hmap", "local", "late", "dir"]
+    spellings = [
+        "-I", "-F", "-isystem", "-isystem-after", "-iquote", "-idirafter", "-cxx-isystem", "-iframework", "-iframeworkwithsysroot",
+        "--include-directory=", "--include-directory-after=",
+    ]
+    flags = [f"{spelling}dir{number}" for number, spelling in enumerate(spellings)]
+    assert include_path_values(["-Wall", *flags, "-I"]) == [f"dir{number}" for number in range(len(spellings))]
 
 
 @pytest.mark.usefixtures("needs_clang")
@@ -56,3 +61,12 @@ def test_c23_conditionals_in_editable_code_are_a_tool_divergence(example_copy):
     spec = load_spec(example_copy("safe_array_get") / SPEC_FILE)
     found = [violation for violation in c_source_violations(spec, SOURCE, C23_SOURCE) if violation.rule == "TOOL_DIVERGENCE"]
     assert any("#elifndef is a C23 directive" in violation.message for violation in found)
+
+
+@pytest.mark.parametrize("section, field", [("verification", "harness"), ("tests", "driver"), ("inductive", "harness")])
+def test_a_trusted_program_with_a_header_suffix_is_no_header(section, field):
+    data = load_spec(EXAMPLES / "inductive_sponge" / SPEC_FILE).model_dump(mode="json")
+    data[section][field] = "trusted/program.h"
+    found = c_source_violations(Spec.model_validate(data), data["sources"]["editable"][0], "#include <other/program.h>\n")
+    assert [violation.rule for violation in found] == ["INCLUDE_ESCAPE"]
+    assert "names a harness, test or source file" in found[0].message

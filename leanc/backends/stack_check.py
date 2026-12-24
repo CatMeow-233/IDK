@@ -145,25 +145,33 @@ class StackCheck:
                 self.compiler, self.ctx.spec, include_args, rel, assembly, scope
             )
         outcome.argv["stack_frames"] = stack_frame_argv(self.compiler, self.ctx.spec, include_args, rel, assembly)
-        checked = [self.check_unbounded(outcome, rel, scope) for scope in UNBOUNDED_STACK_SCOPES]
+        checked = []
+        finished: dict[tuple[str, ...], ProcResult] = {}
+        for scope in UNBOUNDED_STACK_SCOPES:
+            command = tuple(outcome.argv[scope.name])
+            if command not in finished:
+                finished[command] = self.execute(outcome, list(command), rel, scope.log_label)
+            checked.append(self.check_unbounded(outcome, rel, scope, finished[command]))
         checked.append(self.check_frames(outcome, rel, assembly))
         return outcome, all(checked)
 
-    def execute(self, outcome: StackCheckOutcome, argv: list[str], rel: str, what: str) -> ProcResult | None:
+    def execute(self, outcome: StackCheckOutcome, argv: list[str], rel: str, what: str) -> ProcResult:
         proc = self.ctx.run(argv, limits=self.limits, cwd=self.ctx.snapshot_dir)
         log_name = self.ctx.log_name(self.stage, f"{what}-{rel}")
         outcome.invocations.append(proc.to_invocation(self.compiler_name, self.ctx.run_dir, log_name))
-        if proc.timed_out:
-            outcome.timeouts.append(f"{what} check of {rel} timed out")
-            return None
-        if proc.error:
-            outcome.problems.append(f"{what} check of {rel} failed: {proc.error}")
-            return None
         return proc
 
-    def check_unbounded(self, outcome: StackCheckOutcome, rel: str, scope: UnboundedStackScope) -> bool:
-        proc = self.execute(outcome, outcome.argv[scope.name], rel, scope.log_label)
-        if proc is None:
+    def completed(self, outcome: StackCheckOutcome, proc: ProcResult, rel: str, what: str) -> bool:
+        if proc.timed_out:
+            outcome.timeouts.append(f"{what} check of {rel} timed out")
+        elif proc.error:
+            outcome.problems.append(f"{what} check of {rel} failed: {proc.error}")
+        return not (proc.timed_out or proc.error)
+
+    def check_unbounded(
+        self, outcome: StackCheckOutcome, rel: str, scope: UnboundedStackScope, proc: ProcResult
+    ) -> bool:
+        if not self.completed(outcome, proc, rel, scope.log_label):
             return False
         scan = unbounded_stack_scan(
             proc.stderr, self.unbounded_reason, project_root=sandbox_visible_path(self.ctx.snapshot_dir)
@@ -180,7 +188,7 @@ class StackCheck:
 
     def check_frames(self, outcome: StackCheckOutcome, rel: str, assembly: Path) -> bool:
         proc = self.execute(outcome, outcome.argv["stack_frames"], rel, "stack-frame")
-        if proc is None:
+        if not self.completed(outcome, proc, rel, "stack-frame"):
             return False
         usage_file = stack_usage_path(assembly)
         if proc.exit_code != CLEAN_EXIT_CODE:
