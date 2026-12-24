@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
+from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
 from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
-from leanc.backends.cbmc.symbol_table import (
-    CODE_TYPE_ID, IDENTIFIER_KEY, SOURCE_LOCATION_KEY, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id,
-)
+from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
     ERRNO_FUNCTION, FORMAT_ARGUMENT, STRING_CONVERSION, consumed_arguments, own_models, refused_models,
@@ -38,7 +37,6 @@ ERRNO_HELPER = "leanc_library_errno"
 ALLOCATION_HELPER = "leanc_library_allocation_fails"
 MEMORY_COMPARISON = "memcmp"
 ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON})
-FUNCTION_CALL_STATEMENT = "function_call"
 MODEL_NOT_MEASURED = (
     "CBMC's model of it is not known to allow every result and effect of the C library, so CBMC could miss behaviour "
     "of the build; compute the value without it, or give it a body in the harness that allows them all"
@@ -79,13 +77,6 @@ class LibraryModels:
     text: str
 
 
-@dataclass(frozen=True)
-class _Reference:
-    function: str
-    location: Location | None
-    arguments: tuple[Any, ...] | None
-
-
 @cache
 def model_sections() -> dict[str, str]:
     text = (leanc_runtime_dir() / LIBRARY_MODELS_FILE).read_text(encoding="utf-8")
@@ -113,62 +104,23 @@ def library_models(called: Collection[str], defined: Collection[str], *, malloc_
     return LibraryModels(functions, "".join(texts))
 
 
-def _location(node: Any) -> Location | None:
-    place = named_sub(node, SOURCE_LOCATION_KEY)
-    file, line = node_id(named_sub(place, "file")), node_id(named_sub(place, "line"))
-    function = node_id(named_sub(place, "function"))
-    return Location(file=file, line=int(line) if line and line.isdecimal() else None, function=function or None) if file else None
-
-
-def _parts(node: Any) -> list[Any]:
-    sub = node.get("sub") if isinstance(node, dict) else None
-    return sub if isinstance(sub, list) else []
-
-
-def _references(value: Any, names: Collection[str]) -> Iterator[_Reference]:
-    pending = [(value, None)]
-    while pending:
-        node, arguments = pending.pop()
-        if not isinstance(node, dict):
-            continue
-        name = node_id(named_sub(node, IDENTIFIER_KEY))
-        if node_id(node) == SYMBOL_EXPRESSION_ID and name in names:
-            yield _Reference(name, _location(node), arguments)
-        parts = _parts(node)
-        is_call = node_id(named_sub(node, "statement")) == FUNCTION_CALL_STATEMENT and len(parts) > 1
-        callee_arguments = tuple(_parts(parts[1])) if is_call else None
-        pending.extend((part, callee_arguments if position == 0 else None) for position, part in enumerate(parts))
-        named = node.get("namedSub")
-        if isinstance(named, dict):
-            pending.extend((part, None) for key, part in named.items() if key != SOURCE_LOCATION_KEY)
-
-
-def _without_casts(node: Any) -> Iterator[Any]:
-    while True:
-        yield node
-        parts = _parts(node)
-        if node_id(node) != "typecast" or len(parts) != 1:
-            return
-        node = parts[0]
-
-
 def _literal(node: Any) -> str | None:
-    *_, inner = _without_casts(node)
-    element = _parts(inner)[0] if node_id(inner) == "address_of" and _parts(inner) else None
-    parts = _parts(element)
+    *_, inner = without_casts(node)
+    element = operands(inner)[0] if node_id(inner) == "address_of" and operands(inner) else None
+    parts = operands(element)
     if node_id(element) != "index" or len(parts) != 2 or node_id(parts[0]) != "string_constant":
         return None
     return node_id(named_sub(parts[0], "value")) if node_id(named_sub(parts[1], "value")) == "0" else None
 
 
 def _is_literal(node: Any) -> bool:
-    *_, inner = _without_casts(node)
+    *_, inner = without_casts(node)
     if node_id(inner) == "if":
-        return all(_is_literal(part) for part in _parts(inner)[1:])
+        return all(_is_literal(part) for part in operands(inner)[1:])
     return _literal(inner) is not None
 
 
-def _format_problem(reference: _Reference) -> str | None:
+def _format_problem(reference: FunctionReference) -> str | None:
     given = (reference.arguments or ())[FORMAT_ARGUMENT[reference.function] :]
     text = _literal(given[0]) if given else None
     if text is None:
@@ -189,20 +141,20 @@ def _holds_padding(table: SymbolTable, node: Any, seen: frozenset[str] = frozens
         symbol = table.get(tag)
         return symbol is not None and tag not in seen and _holds_padding(table, symbol.type_node, seen | {tag})
     if node_id(node) == "array":
-        return any(_holds_padding(table, part, seen) for part in _parts(node))
+        return any(_holds_padding(table, part, seen) for part in operands(node))
     return any(
         named_sub(component, "#is_padding") is not None or _holds_padding(table, named_sub(component, "type"), seen)
-        for component in _parts(named_sub(node, "components"))
+        for component in operands(named_sub(node, "components"))
     )
 
 
 def _compares_padding(table: SymbolTable, arguments: Iterable[Any]) -> bool:
-    pointers = [layer for argument in arguments for layer in _without_casts(argument)]
-    pointees = [part for layer in pointers if node_id(named_sub(layer, "type")) == "pointer" for part in _parts(named_sub(layer, "type"))]
+    pointers = [layer for argument in arguments for layer in without_casts(argument)]
+    pointees = [part for layer in pointers if node_id(named_sub(layer, "type")) == "pointer" for part in operands(named_sub(layer, "type"))]
     return any(_holds_padding(table, pointee) for pointee in pointees)
 
 
-def _refusal(table: SymbolTable, reference: _Reference) -> str | None:
+def _refusal(table: SymbolTable, reference: FunctionReference) -> str | None:
     if reference.function in FORMAT_ARGUMENT:
         problem = _format_problem(reference)
         return f"{problem}; {FORMAT_REMEDY}" if problem else None
@@ -219,8 +171,8 @@ def refused_calls(table: SymbolTable, called: frozenset[str]) -> list[RefusedCal
         reference
         for symbol in table.values()
         if not symbol.is_type and not names.isdisjoint(symbol.value_symbols)
-        for reference in _references(symbol.value_node, names)
+        for reference in function_references(symbol.value_node, names)
     ]
-    references += [_Reference(name, None, None) for name in names - {reference.function for reference in references}]
+    references += [FunctionReference(name, None, None) for name in names - {reference.function for reference in references}]
     found = [RefusedCall(item.function, reason, item.location) for item in references if (reason := _refusal(table, item)) is not None]
     return sorted({call.describe(): call for call in found}.values(), key=RefusedCall.describe)
