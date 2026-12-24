@@ -145,11 +145,13 @@ lean:                                      # Lean 4（可選；需要 lean 與 l
   timeout_s: 300
 ```
 
-Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import Lean 工具鏈模組（`Lean.CoreM`、`Lean.Util.CollectAxioms`）的獨立程式，以 `lean --run` 執行，用 `importModules`
-把編譯後的規格與證明模組當資料載入，不執行其中任何程式碼，證明檔無法改變 checker 的名稱解析），以 `leanchecker` 重新 replay，且只接受
+Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import Lean 工具鏈模組（`Lean.CoreM`、`Lean.Replay`、`Lean.Util.CollectAxioms`）的獨立程式，以 `lean --run` 執行，用 `importModules`
+把編譯後的規格與證明模組當資料載入，不執行其中任何程式碼，證明檔無法改變 checker 的名稱解析；規格與證明模組的所有宣告先在只含工具鏈模組的環境中由 kernel 重新檢查，證明再對照批准的敘述），以 `leanchecker` 重新 replay，且只接受
 `propext`、`Classical.choice`、`Quot.sound` 三個公理；`sorry`、`native_decide`、自訂 axiom 都會使定理「未證明」。關卡即將 PASS 時，toolchain 附帶的 `leanexport` 匯出每個證明
 與其依賴的所有宣告，再由第二個 kernel `con-ron`（與 Lean 的 kernel 沒有共用程式碼）從頭檢查，包括「證明的型別就是批准的敘述」：
 它拒絕 → `ERROR`（兩個 kernel 不一致）；工具不存在、逾時或它沒有給出判斷 → 仍然 PASS，assumptions 寫明「NOT re-checked」與原因。
+判決確定為 PASS 之後，關卡再以 Lean 的 `grind` 尋找前提互相矛盾的定理（這種定理的證明沒有說明任何事）：找到的列在摘要與 assumptions 中，
+每個定理的結果在 `details.theorems[i].hypotheses`（`contradictory`、`no contradiction found`、`not examined: <原因>`）。判決不會因此改變，找不到也不表示前提可以成立。
 向量 driver 必須在成功時印出恰好一行 `LEANC-VECTORS-CHECKED <n>`，不符時印 `LEANC-VECTOR-MISMATCH k=v ...`。
 Lean 結果是關於**模型**的，不會把 C 的判決提升為 `PROVED`。
 

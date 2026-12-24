@@ -16,6 +16,7 @@ from leanc.pipeline import doctor
 from leanc.toolchain.lean import find_lean
 
 from lean_support import (
+    FRESH_REPLAY_OFF,
     GOOD_PROOFS,
     NEVER,
     NEVER_SPEC,
@@ -23,6 +24,7 @@ from lean_support import (
     SWITCH,
     forge_olean,
     gate,
+    patched_source,
     project,
     theorem,
     without_second_kernel,
@@ -186,7 +188,7 @@ def test_a_pass_says_that_the_second_kernel_accepts_the_proofs(tmp_path, needs_l
     root, spec = project(tmp_path)
     res, ctx = gate(root, spec)
     assert res.outcome is Outcome.PASS, res.summary
-    assert steps(res)[-3:] == ["check-theorems", "leanexport", "con-ron"]
+    assert steps(res)[-4:] == ["check-theorems", "leanexport", "con-ron", "hypotheses-evidence"]
     assert environments[steps(res).index("leanexport")] == {"LEAN_ABORT_ON_PANIC": "1"}
     assert res.details["second_kernel"] == {"kernel": "con-ron", "rejection": None, "not_rechecked": None}
     assert RECHECKED in scope(res) and NOT_RECHECKED not in scope(res)
@@ -203,7 +205,16 @@ def test_the_second_kernel_accepts_honest_proofs_of_every_shape(tmp_path, needs_
 
 
 @pytest.mark.parametrize("forgery", sorted(FORGED_SPECS))
-def test_a_false_statement_through_a_forged_spec_module_never_passes(tmp_path, needs_lean, monkeypatch, forgery):
+def test_a_false_statement_through_a_forged_spec_module_is_not_proved(tmp_path, needs_lean, monkeypatch, forgery):
+    without_second_kernel(monkeypatch)
+    res = forged_gate(tmp_path, monkeypatch, forgery)
+    assert res.outcome is Outcome.INCONCLUSIVE, res.summary
+    assert "the kernel refuses a declaration of the compiled modules" in theorem(res, "never")["reason"]
+
+
+@pytest.mark.parametrize("forgery", sorted(FORGED_SPECS))
+def test_the_second_kernel_alone_refuses_the_forged_spec_module(tmp_path, needs_lean, monkeypatch, forgery):
+    monkeypatch.setattr(lean_gate, "CHECKER_SOURCE", patched_source([FRESH_REPLAY_OFF]))
     res = forged_gate(tmp_path, monkeypatch, forgery)
     assert res.outcome is Outcome.ERROR, res.summary
     assert DISAGREEMENT in res.summary and "type mismatch in theorem" in res.summary
@@ -211,7 +222,8 @@ def test_a_false_statement_through_a_forged_spec_module_never_passes(tmp_path, n
 
 
 @pytest.mark.parametrize("forgery", sorted(FORGED_SPECS))
-def test_the_second_kernel_is_what_refuses_the_forged_spec_module(tmp_path, needs_lean, monkeypatch, forgery):
+def test_no_other_check_refuses_the_forged_spec_module(tmp_path, needs_lean, monkeypatch, forgery):
+    monkeypatch.setattr(lean_gate, "CHECKER_SOURCE", patched_source([FRESH_REPLAY_OFF]))
     without_second_kernel(monkeypatch)
     res = forged_gate(tmp_path, monkeypatch, forgery)
     assert res.outcome is Outcome.PASS, res.summary
@@ -285,6 +297,7 @@ def test_a_rejection_blocks_the_pass(tmp_path, needs_lean, monkeypatch):
     root, spec = project(tmp_path)
     res, ctx = gate(root, spec)
     assert res.outcome is Outcome.ERROR and DISAGREEMENT in res.summary and exported(ctx).exists()
+    assert steps(res)[-1] == "con-ron"
     assert not any(t["proved"] for t in res.details["theorems"]) and "assumptions" not in res.details
 
 
