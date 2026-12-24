@@ -17,6 +17,7 @@ __all__ = [
     "ENUM_CONSTANT_DECL",
     "ENUM_DECL",
     "ENUM_WORD",
+    "EXTENSION",
     "FIELD_DECL",
     "INT",
     "INTEGERS",
@@ -25,6 +26,8 @@ __all__ = [
     "INT_BITS",
     "MEMBER",
     "PARENTHESES",
+    "POINTER_CAST",
+    "SELECTIONS",
     "TYPEDEF_DECL",
     "UNSIGNED_INT",
     "IntegerType",
@@ -59,9 +62,12 @@ BIT_FIELD_MARK = "isBitfield"
 CONSTANT_EXPR = "ConstantExpr"
 IMPLICIT_CAST = "ImplicitCastExpr"
 CASTS = frozenset({IMPLICIT_CAST, "CStyleCastExpr"})
+POINTER_CAST = "BitCast"
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 PARENTHESES = "ParenExpr"
+EXTENSION = "__extension__"
 MEMBER = "MemberExpr"
+SELECTIONS = frozenset({"ChooseExpr", "GenericSelectionExpr"})
 INITIALISER_LIST = "InitListExpr"
 ARM_OF_A_TYPE_SELECTION = "associationKind"
 ENUM_WORD = "enum"
@@ -167,7 +173,7 @@ def nodes(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterato
 
 
 def without_parentheses(node: dict) -> dict:
-    while node["kind"] == PARENTHESES:
+    while node["kind"] == PARENTHESES or node.get("opcode") == EXTENSION:
         [node] = children(node)
     return node
 

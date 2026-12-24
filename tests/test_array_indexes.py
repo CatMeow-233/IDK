@@ -23,7 +23,7 @@ pytestmark = pytest.mark.usefixtures("needs_clang")
 
 DECLARATIONS = """enum { FEW = 4 }; typedef int row[3]; struct tail { int used; int entry[]; }; struct end { int used; int last[2]; };
 struct pair { struct end first, ends[2]; };
-struct box { int head; int cell[FEW]; struct end in; }; union both { unsigned word[2]; unsigned char byte[8]; };
+struct box { int head; int cell[FEW]; struct end in; }; struct more { struct box boxes[2], rows[2][3]; int last; }; union both { unsigned word[2]; unsigned char byte[8]; };
 static struct box shelf; static row grid[2]; static int plain[4]; static struct box shelves[3]; static union both both;
 """
 INSIDE_FOUR, UP_TO_FOUR = ">= 0 && {v} < 4", ">= 0 && {v} <= 4"
@@ -35,6 +35,10 @@ CHECKED = {
     "q->ends[1].last[a]": ">= 0 && {v} < 2", "q[1].ends->last[a]": ">= 0", "p[1].in.last[a]": ">= 0", "(*p).in.last[a]": ">= 0", "((union both *)p)->byte[a]": ">= 0", "both.word[a]": ">= 0 && {v} < 2",
     "p->cell[(unsigned char)a]": INSIDE_FOUR, "plain[a]": None, "grid[a][1]": None, "shelves[a].head": None, "p[a].head": None, "\"text\"[a]": None,
     "((int[]){1, 2})[a]": None, "p->cell[3]": None, "&p->cell[4]": None, "p->cell[FEW - 1]": None, "sizeof(p->cell[a])": None, "&p->cell[1 + 2]": None,
+    "p->cell['b' - 'a']": None, "p->cell[((void)0, a)]": INSIDE_FOUR, "p->cell[({ (void)0; a; })]": INSIDE_FOUR, "(__extension__ p->cell)[a]": INSIDE_FOUR,
+    "*&p->cell[a]": INSIDE_FOUR, "*&*&p->cell[a]": INSIDE_FOUR, "&*&p->cell[a]": UP_TO_FOUR, "(&p->cell[a])[0]": UP_TO_FOUR, "(&p->cell[4])[-1]": None,
+    "(&m->boxes[a])->head": ">= 0 && {v} < 2", "&(&m->boxes[a])->head": ">= 0 && {v} < 2", "m->rows[a]->head": ">= 0 && {v} < 2", "(&shelves[a])->head": None,
+    "&__extension__ p->cell[a]": UP_TO_FOUR, "&__builtin_choose_expr(1, plain[a], 0)": UP_TO_FOUR,
 }
 CONSTANT_ADDRESSES = [
     "static int *p = &shelf.cell[3];", "static int *p = &shelf.cell[4];", "static int *p = &shelf.cell[FEW - 1];", "static int *p = &plain[sizeof plain / sizeof *plain];",
@@ -72,7 +76,7 @@ def _checks_in(text: str) -> list[str]:
 
 @pytest.mark.parametrize("code", CHECKED)
 def test_an_index_is_checked_where_cbmc_looks_only_at_the_whole_object(tmp_path, code):
-    text = f"{DECLARATIONS}int f(int a, struct box *p, struct tail *t, struct pair *q) {{ return ({code}) != 0; }}\n"
+    text = f"{DECLARATIONS}int f(int a, struct box *p, struct tail *t, struct pair *q, struct more *m) {{ return ({code}) != 0; }}\n"
     read = checked_text(tmp_path, text, ())
     expected = CHECKED[code]
     assert isinstance(read.text, str), read.text

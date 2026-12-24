@@ -6,7 +6,9 @@ from typing import NamedTuple
 
 from leanc.lang.clang_ast import RECORD_DECL
 from leanc.rules.clang_nodes import ADDRESS_OF, ARRAY_DECAY, DEREFERENCE, REFERENCE, SUBSCRIPT, UNARY_OPERATOR
-from leanc.rules.clang_tree import FIELD_DECL, MEMBER, PARENTHESES, Wrap, children, nodes, spelled_type, without_parentheses
+from leanc.rules.clang_tree import (
+    EXTENSION, FIELD_DECL, MEMBER, PARENTHESES, SELECTIONS, Wrap, children, nodes, spelled_type, without_parentheses,
+)
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY, checked_value
 
@@ -80,22 +82,23 @@ class _Arrays:
 
 def array_index_checks(code: EvaluatedCode) -> tuple[Wrap, ...]:
     arrays = _Arrays(code, _last_members(code.root))
-    places: dict[int, _Place] = {}
+    places: dict[int, _Place | None] = {}
     checks: list[Wrap] = []
     for node, is_constant in code.evaluated:
         place, parts = places.pop(id(node), None), children(node)
-        if node["kind"] == PARENTHESES:
-            places[id(parts[0])] = place or READ
+        if node["kind"] == PARENTHESES or node["kind"] in SELECTIONS or node.get("opcode") == EXTENSION:
+            places |= {id(part): place for part in parts}
         elif node["kind"] == UNARY_OPERATOR and node.get("opcode") == ADDRESS_OF:
-            places[id(parts[0])] = ADDRESS
+            places[id(parts[0])] = place or ADDRESS
         elif node["kind"] == UNARY_OPERATOR and node.get("opcode") == DEREFERENCE:
             places[id(parts[0])] = place or READ
-        elif node["kind"] == MEMBER and not node.get("isArrow"):
+        elif node["kind"] == MEMBER:
             places[id(parts[0])] = (place or READ)._replace(may_be_the_end=False)
         elif node.get("castKind") == ARRAY_DECAY:
             places[id(parts[0])] = place or ADDRESS
         elif node["kind"] == SUBSCRIPT:
             check = arrays.check(node, place or READ, is_constant)
             checks += [] if check is None else [check]
-            places |= {id(part): (place or READ)._replace(may_be_the_end=False) for part in parts}
+            decayed = (part for part in parts if without_parentheses(part).get("castKind") == ARRAY_DECAY)
+            places |= {id(part): (place or READ)._replace(may_be_the_end=False) for part in decayed}
     return tuple(checks)

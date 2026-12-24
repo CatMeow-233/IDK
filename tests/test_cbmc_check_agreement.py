@@ -45,6 +45,7 @@ INDEXED = {
     "int (*row)[3] = (int (*)[3])grid; (void)row[0][a];": 3, "(void)(*(shelves + 1)).cell[a];": 4, "(void)*grid[a];": 2,
     "int *p = &shelf.cell[a]; (void)p;": 5, "const int *p = &grid[1][a]; (void)p;": 4, "int local[4]; int *p = &local[a]; (void)p;": 5,
     BOX + "int *q = &p->cell[a]; (void)q;": 5, "int *p = &shelves[a].tail; (void)p;": 2, "const int *p = grid[a]; (void)p;": 3,
+    BOX + "(void)*&p->cell[a];": 4, BOX + "*&p->cell[a] = 1;": 4, BOX + "int *q = &*&p->cell[a]; (void)q;": 5, "(void)(&shelves[a])->head;": 2, "const int *p = &(&shelves[a])->head; (void)p;": 2,
     "struct box taken = shelf; if (a >= 0 && a < 4 && taken.cell[a]) { }": 0, "(void)(a < 0 || a > 3 ? 0 : shelf.cell[a]);": 0,
 }
 NOT_REPORTED_BY_CLANG = {CONVERSION, SHIFT}
