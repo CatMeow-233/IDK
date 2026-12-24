@@ -23,6 +23,7 @@ MAX_RECORDED_WARNINGS = 100
 MAX_MERGE_RECORD_CHARS = 300
 MAX_MERGE_SUMMARY_CHARS = 200
 MAX_CONSOLE_TAIL = 400
+CACHED_PROOF_RULE_ID = "cached-proof"
 SMOKE_TEST_PROVER_FAILURE = (
     "; a smoke test whose prover failed does not show that the hypotheses are free of contradictions: simplify the "
     "contract or drop the prover from wp.provers"
@@ -161,6 +162,7 @@ class FramaCRun:
                 Outcome.ERROR,
                 f"WP reported cached proof results ({excerpt(self.console.cached)}) although the cache "
                 "is disabled; a verdict must come from this run",
+                CACHED_PROOF_RULE_ID,
             )
         return None
 
@@ -187,6 +189,7 @@ class FramaCRun:
                 Outcome.ERROR,
                 f"WP reported cached results for {len(cached)} goal(s) "
                 f"({', '.join(cached[:MAX_LISTED])}); a verdict must come from this run",
+                CACHED_PROOF_RULE_ID,
             )
         if self.console.total is None:
             if self.console.no_goals or not goals:

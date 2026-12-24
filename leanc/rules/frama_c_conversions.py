@@ -8,6 +8,7 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import ENUM_DECL, INTEGERS, WIDE_INTEGERS, IntegerType, enumerators_of, spelled_type
 from leanc.rules.frama_c_values import CONDITIONAL, SHORT_CONDITIONAL, parts_taken_as_the_value
+from leanc.rules.gap_kinds import GapKind
 
 __all__ = [
     "CONDITIONAL_ASSIGNED",
@@ -19,29 +20,35 @@ __all__ = [
     "misread_conversions",
 ]
 
-CONDITIONAL_ASSIGNED = (
+CONDITIONAL_ASSIGNED = GapKind(
     "Frama-C converts each arm of this conditional expression straight to the type of the assigned object and skips the common type "
-    "of the two arms, so WP proves another value; give both arms one type, or store the conditional in a new variable of its own type first"
+    "of the two arms, so WP proves another value; give both arms one type, or store the conditional in a new variable of its own type first",
+    rule_id="conditional-conversion",
 )
-FLOAT_TO_NAMED_TYPE = (
+FLOAT_TO_NAMED_TYPE = GapKind(
     "Frama-C checks that a floating-point value fits an integer type only if the type is written without a typedef, an enum or typeof, so "
-    "an overflow here goes unseen; convert to the plain type first, for example (int)x"
+    "an overflow here goes unseen; convert to the plain type first, for example (int)x",
+    rule_id="float-to-named-type",
 )
-ROUNDED_AFTER_THE_CHECK = (
+ROUNDED_AFTER_THE_CHECK = GapKind(
     "Frama-C checks that the exact result of this operation fits the integer type, but the program converts the rounded result, which can "
-    "be just outside; store the result in a float or double variable first and convert the variable"
+    "be just outside; store the result in a float or double variable first and convert the variable",
+    rule_id="late-rounding",
 )
-LONG_TO_FLOAT = (
+LONG_TO_FLOAT = GapKind(
     "WP rounds a 64-bit integer whose value it knows to double before it rounds it to float, which can give another float than the "
-    "compiled program; convert to double, or convert a value of a 32-bit type"
+    "compiled program; convert to double, or convert a value of a 32-bit type",
+    rule_id="long-to-float",
 )
-MAYBE_NAN_WIDENED = (
+MAYBE_NAN_WIDENED = GapKind(
     "WP takes the result of a float to double conversion for a number even if the float is a NaN, so a comparison of a NaN looks true; "
-    "keep the computation in float (write 0.5f, not 0.5), or convert x * 1.0f, for which WP has to prove that x is a finite number"
+    "keep the computation in float (write 0.5f, not 0.5), or convert x * 1.0f, for which WP has to prove that x is a finite number",
+    rule_id="widened-nan",
 )
-MEMSET_VALUE = (
+MEMSET_VALUE = GapKind(
     "Frama-C's contract of memset compares every byte, read as a char, with the whole int value, so WP takes a value outside -128..127 for "
-    "impossible and proves anything after the call; pass a number of that range or (signed char)value, which sets the same bytes"
+    "impossible and proves anything after the call; pass a number of that range or (signed char)value, which sets the same bytes",
+    rule_id="memset-value",
 )
 MEMSET = "memset"
 MEMSET_VALUE_INDEX = 2
@@ -220,7 +227,7 @@ def _memset_uses(unit: Unit, enumerators: dict[str, int]) -> Iterator[dict]:
             yield node
 
 
-def misread_conversions(unit: Unit) -> Iterator[tuple[dict, str]]:
+def misread_conversions(unit: Unit) -> Iterator[tuple[dict, GapKind]]:
     enumerators = _constants(unit)
     yield from ((node, MEMSET_VALUE) for node in _memset_uses(unit, enumerators))
     for node, target, value in _stored_values(unit):

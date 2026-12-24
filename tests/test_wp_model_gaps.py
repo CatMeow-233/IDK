@@ -17,8 +17,6 @@ from leanc.backends.wp.frama_c_warnings import (
     WHAT_TO_DO,
     warning_gap,
 )
-from leanc.backends.wp.gap_rules import GAP_RULE_BY_PROBLEM, MODEL_GAP_RULE, gap_rule
-from leanc.backends.wp.library_contracts import SILENT_ABOUT_ERRNO
 from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
@@ -26,7 +24,6 @@ from leanc.pipeline.repair_progress import proof_repairable
 from leanc.rules.clang_tree import RefusedCode
 from leanc.rules.evaluation_order import UNFIXED_ORDER
 from leanc.rules.misread_annotations import DOUBLY_ROUNDED_LITERAL, GUARDED_LOOP_ASSIGNS
-from leanc.rules.rte_gaps import INTO_A_WIDER_UNSIGNED_TYPE, INTO_AN_ENUM
 from leanc.rules.unmodelled_c import BIT_FIELD, MEMBER_POINTER, VOLATILE_DROPPED
 
 UNION_WARNING = (
@@ -210,12 +207,12 @@ def test_an_argument_that_keeps_its_size_and_a_speed_hint_are_harmless(warning, 
 @pytest.mark.parametrize("text", ["Memory model hypotheses for function 'add': requires x", "No definition for 'level' interpreted as reads nothing"])
 def test_a_warning_with_a_known_remedy_names_it(text):
     advice = next(advice for sign, advice in WHAT_TO_DO.items() if sign in text)
-    assert warning_gap(f"[wp] src/impl.c:2: Warning: {text}").problem == f"[wp] {text}: {advice}"
+    assert warning_gap(f"[wp] src/impl.c:2: Warning: {text}") == ("src/impl.c", 2, f"[wp] {text}: {advice}", "wp")
 
 
 def test_a_line_with_a_warning_in_another_form_is_a_gap():
     gap = warning_gap("[wp] Goal typed_add_ensures: Warning: Target turned to False")
-    assert gap is not None and gap.file is None and "Target turned to False" in gap.problem
+    assert gap is not None and gap.file is None and "Target turned to False" in gap.problem and gap.rule_id == "frama-c-warning"
 
 
 def test_a_used_bit_field_of_a_system_header_is_a_gap_that_repair_cannot_close(tmp_path, fake_framac):
@@ -227,6 +224,7 @@ def test_a_used_bit_field_of_a_system_header_is_a_gap_that_repair_cannot_close(t
     tree = {"kind": "TranslationUnitDecl", "inner": [record, {"kind": "VarDecl", "name": "environ", "range": place}]}
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree={"stdout": json.dumps(tree)}))
     assert res.outcome is Outcome.INCONCLUSIVE and f"{header}:2: bit-field 'version'" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["wide-bit-field"]
     assert not proof_repairable(_verified(res)) and variables_in_memory(res) == list(FRAMA_C_LIBC_VARIABLES)
 
 
@@ -234,17 +232,9 @@ def test_text_that_frama_c_misreads_blocks_the_proof_at_its_line(fake_framac):
     kept = MISREAD_TEXT.replace("{", "{{").replace("}", "}}")
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, clang_text=MISREAD_TEXT, unit_text=kept, pass_text=kept))
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
-    literal = DOUBLY_ROUNDED_LITERAL.format(MISREAD_LITERAL)
-    assert sorted((gap["line"], gap["problem"]) for gap in res.details["model_gaps"]) == [(2, literal), (3, literal), (4, GUARDED_LOOP_ASSIGNS)]
+    literal = DOUBLY_ROUNDED_LITERAL.about(MISREAD_LITERAL).problem
+    assert sorted((gap["line"], gap["problem"]) for gap in res.details["model_gaps"]) == [(2, literal), (3, literal), (4, GUARDED_LOOP_ASSIGNS.problem)]
     assert [found.rule_id for found in res.diagnostics] == ["doubly-rounded-literal", "doubly-rounded-literal", "guarded-loop-assigns"]
-
-
-def test_every_kind_of_gap_has_a_rule_of_its_own():
-    rules = [gap_rule(f"name: {problem.format('x', 'y')}") for problem in GAP_RULE_BY_PROBLEM]
-    assert rules == list(GAP_RULE_BY_PROBLEM.values()) and MODEL_GAP_RULE not in rules
-    assert [gap_rule(problem) for problem in (INTO_AN_ENUM, INTO_A_WIDER_UNSIGNED_TYPE)] == ["conversion-to-an-enum", "widened-negative-value"]
-    assert [gap_rule(problem) for problem in (VOLATILE_DROPPED, SILENT_ABOUT_ERRNO)] == ["dropped-volatile", "errno-after-library-call"]
-    assert gap_rule("[wp:union] a warning: [kernel] advice") == "wp:union" and gap_rule("a text of no rule") == MODEL_GAP_RULE
 
 
 @pytest.mark.parametrize(("answer", "outcome"), UNUSABLE_SYNTAX_TREES.values(), ids=UNUSABLE_SYNTAX_TREES)
@@ -256,7 +246,7 @@ def test_a_syntax_tree_that_cannot_be_read_ends_without_a_verdict(fake_framac, a
 def test_a_lost_side_effect_without_a_place_blocks_the_proof(fake_framac):
     note = {"stderr": "note: previous initialization is here (side effects may not occur at run time)\n"}
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, initializers=note))
-    assert res.outcome is Outcome.INCONCLUSIVE and OVERRIDDEN_INITIALIZER in res.summary
+    assert res.outcome is Outcome.INCONCLUSIVE and OVERRIDDEN_INITIALIZER.problem in res.summary
     assert res.failures[0].location is None and not proof_repairable(_verified(res))
 
 
@@ -301,8 +291,8 @@ def test_code_that_wp_misreads_is_not_proved_although_every_goal_is(tmp_path, ne
     gaps = {(gap["file"], gap["line"], gap["problem"]) for gap in res.details["model_gaps"]}
     lines = {text: number for number, text in enumerate(MISREAD_C.splitlines(), 1)}
     line_of = {name: next(line for text, line in lines.items() if name in text) for name in ("punned", "mode :", "ordered", "reread", "overrun")}
-    assert {("src/impl.c", line_of["mode :"], f"bit-field 'mode': {BIT_FIELD}"), ("src/impl.c", line_of["ordered"], UNFIXED_ORDER),
-            ("src/impl.c", line_of["reread"], VOLATILE_DROPPED), ("src/impl.c", line_of["overrun"], MEMBER_POINTER)} < gaps
+    assert {("src/impl.c", line_of["mode :"], BIT_FIELD.about("mode").problem), ("src/impl.c", line_of["ordered"], UNFIXED_ORDER),
+            ("src/impl.c", line_of["reread"], VOLATILE_DROPPED.problem), ("src/impl.c", line_of["overrun"], MEMBER_POINTER.problem)} < gaps
     (union,) = [gap for gap in gaps if gap[2].startswith("[wp:union]")]
     assert union[:2] == ("src/impl.c", line_of["punned"]) and len(gaps) == 5
 

@@ -11,8 +11,9 @@ from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST,
 from leanc.rules.dropped_checks import DROPPED_CHECK, dropped_checks
 from leanc.rules.evaluation_order import UNFIXED_ORDER, expressions_wp_may_order_differently
 from leanc.rules.frama_c_conversions import misread_conversions
+from leanc.rules.gap_kinds import GapKind
 from leanc.rules.member_pointers import pointers_out_of_a_member
-from leanc.rules.symbol_names import names_every_verifier_may_misread
+from leanc.rules.symbol_names import SYMBOL_NAME_RULE_ID, names_every_verifier_may_misread
 
 __all__ = ["BIT_FIELD", "HIDDEN_TYPE", "MEMBER_POINTER", "VOLATILE_DROPPED", "UnmodelledCode", "unmodelled_code"]
 
@@ -20,23 +21,27 @@ POINTER_CONVERSIONS = frozenset({"NoOp", "BitCast", "PointerToIntegral"})
 UNNAMED_RECORD_WORDS = frozenset({"unnamed", "anonymous"})
 MAYBE_VOLATILE_RE = re.compile(r"\b(?:volatile|typeof)\b")
 QUALIFIED_NAME_RE = re.compile(r"((?:\b(?:const|volatile|restrict) )*)((?:\b(?:struct|union|enum) )?\b[A-Za-z_]\w*)")
-BIT_FIELD = (
-    "WP gives a bit-field the whole range of its declared type, so it does not see that a value that does not fit is cut "
-    "off; use a plain member and mask the value"
+BIT_FIELD = GapKind(
+    "bit-field '{}': WP gives a bit-field the whole range of its declared type, so it does not see that a value that does "
+    "not fit is cut off; use a plain member and mask the value",
+    rule_id="wide-bit-field",
 )
-HIDDEN_TYPE = (
+HIDDEN_TYPE = GapKind(
     "this member belongs to a type that is defined inside an expression; clang's syntax tree does not show such a type, so "
-    "Lean C cannot tell whether the member is a bit-field, which WP misreads; define the type on its own first"
+    "Lean C cannot tell whether the member is a bit-field, which WP misreads; define the type on its own first",
+    rule_id="hidden-type",
 )
-VOLATILE_DROPPED = (
+VOLATILE_DROPPED = GapKind(
     "this pointer conversion drops 'volatile': WP then takes two reads of the object to give the same value; keep the "
-    "qualifier"
+    "qualifier",
+    rule_id="dropped-volatile",
 )
-MEMBER_POINTER = (
+MEMBER_POINTER = GapKind(
     "this pointer into a struct may leave its member: it is stored, returned, indexed or moved, here or in a function it "
     "is passed to, or it points to an element whose index is not written as a plain number below every bound of the array; "
     "WP checks it only against the whole struct and keeps the memory of each scalar type apart, so it does not see an "
-    "access that runs from one member into another; index the member itself, or pass a pointer to the struct"
+    "access that runs from one member into another; index the member itself, or pass a pointer to the struct",
+    rule_id="member-pointer",
 )
 
 
@@ -44,6 +49,7 @@ class UnmodelledCode(NamedTuple):
     file: str
     offset: int
     problem: str
+    rule_id: str
 
 
 def _type_spellings(node: dict) -> str:
@@ -72,7 +78,7 @@ def _used_bit_fields(unit: Unit) -> Iterator[UnmodelledCode]:
             if member.get(BIT_FIELD_MARK) and NAME_KEY in member and (
                 member.get("isReferenced") or _record_words(record, unit.declarations) & initialized_words
             ):
-                yield UnmodelledCode(*member[PLACE_KEY], f"bit-field '{member[NAME_KEY]}': {BIT_FIELD}")
+                yield UnmodelledCode(*member[PLACE_KEY], *BIT_FIELD.about(member[NAME_KEY]))
 
 
 def _members_of_hidden_types(unit: Unit) -> Iterator[UnmodelledCode]:
@@ -80,7 +86,7 @@ def _members_of_hidden_types(unit: Unit) -> Iterator[UnmodelledCode]:
     shown = {node["id"] for node in in_unit if node[KIND_KEY] == FIELD_DECL}
     for node in in_unit:
         if node[KIND_KEY] == MEMBER and node["referencedMemberDecl"] not in shown:
-            yield UnmodelledCode(*node[PLACE_KEY], HIDDEN_TYPE)
+            yield UnmodelledCode(*node[PLACE_KEY], *HIDDEN_TYPE)
 
 
 class _VolatileTypes:
@@ -112,7 +118,7 @@ def _dropped_volatile(unit: Unit) -> Iterator[UnmodelledCode]:
         if node.get("castKind") in POINTER_CONVERSIONS:
             before = types.levels(inner(node)[0])
             if any(before) and types.levels(node) != before:
-                yield UnmodelledCode(*node[PLACE_KEY], VOLATILE_DROPPED)
+                yield UnmodelledCode(*node[PLACE_KEY], *VOLATILE_DROPPED)
 
 
 def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCode]:
@@ -120,10 +126,14 @@ def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCo
     by_unit = chain.from_iterable(
         chain(_used_bit_fields(unit), _members_of_hidden_types(unit), _dropped_volatile(unit)) for unit in units
     )
-    misread = (UnmodelledCode(*node[PLACE_KEY], problem) for unit in units for node, problem in misread_conversions(unit))
-    members = (UnmodelledCode(*node[PLACE_KEY], MEMBER_POINTER) for node in pointers_out_of_a_member(units))
-    dropped = (UnmodelledCode(*node[PLACE_KEY], DROPPED_CHECK) for unit in units for node in dropped_checks(unit))
-    unordered = (UnmodelledCode(*place, UNFIXED_ORDER) for place in expressions_wp_may_order_differently(units))
+    misread = (UnmodelledCode(*node[PLACE_KEY], *kind) for unit in units for node, kind in misread_conversions(unit))
+    members = (UnmodelledCode(*node[PLACE_KEY], *MEMBER_POINTER) for node in pointers_out_of_a_member(units))
+    dropped = (UnmodelledCode(*node[PLACE_KEY], *DROPPED_CHECK) for unit in units for node in dropped_checks(unit))
+    unordered = (UnmodelledCode(*place, UNFIXED_ORDER, rule_id="unfixed-order") for place in expressions_wp_may_order_differently(units))
     renamed = names_every_verifier_may_misread(units)
-    names = (UnmodelledCode(*place, f"{name}: {problem}") for problem, places in renamed.items() for place, name in places.items())
+    names = (
+        UnmodelledCode(*place, f"{name}: {problem}", SYMBOL_NAME_RULE_ID)
+        for problem, places in renamed.items()
+        for place, name in places.items()
+    )
     return sorted({*by_unit, *misread, *dropped, *unordered, *members, *names})

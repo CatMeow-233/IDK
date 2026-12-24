@@ -42,7 +42,7 @@ from leanc.toolchain.cxx import compiler, compiler_missing, compiler_version
 STAGE = "static_analysis"
 TOOL = ANALYZER_TOOL
 MIXED_FORMATS = "mixed"
-UNKNOWN_RULE = "unknown"
+NO_RULE_GIVEN = "unknown"
 DEFAULT_CHECKERS = "clang default checker set"
 
 SARIF_ARGS: tuple[str, ...] = ("--analyzer-output", "sarif")
@@ -346,7 +346,7 @@ def _prepare_run(ctx: BackendContext, details: dict) -> _AnalysisRun:
 
 
 def _findings_by_rule(run: _AnalysisRun) -> dict[str, int]:
-    return dict(Counter(d.rule_id or UNKNOWN_RULE for d, _ in run.findings))
+    return dict(Counter(d.rule_id or NO_RULE_GIVEN for d, _ in run.findings))
 
 
 def _blocking_failures(run: _AnalysisRun, policy: str) -> list[FailureReport]:

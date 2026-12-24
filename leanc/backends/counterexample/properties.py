@@ -16,7 +16,7 @@ LOOP_UNWINDING_DESCRIPTION = "unwinding assertion"
 RECURSION_UNWINDING_DESCRIPTION = "recursion unwinding assertion"
 HARNESS_ASSERTION_CLASS = "assertion"
 OVERFLOW_CLASS = "overflow"
-LIMIT_CLASS = "cbmc-limit"
+LIMIT_RULE_ID = "cbmc-limit"
 EXPRESSION_SEPARATOR = " in "
 MAX_QUALIFIER_CHARS = 120
 
@@ -64,7 +64,7 @@ def property_class(property_id: str | None, description: str | None = None) -> s
     if description in PROPERTY_CLASS_OF_INSERTED_CHECKS:
         return PROPERTY_CLASS_OF_INSERTED_CHECKS[description]
     if description == UNSURE_QUOTIENT:
-        return LIMIT_CLASS
+        return LIMIT_RULE_ID
     match = _PROPERTY_ID_RE.match(identifier)
     if match:
         return match.group("cls")

@@ -72,11 +72,13 @@ def test_counterexample_found_before_running_out_of_memory_is_fail(tmp_path):
 def test_undecided_properties_are_error(tmp_path):
     data = json.loads((FIX / "json" / "mul_div_oom.verify.json").read_text())
     data = [m for m in data if m.get("messageText") != "SAT checker ran out of memory"]
+    data.append({"messageType": "ERROR", "messageText": "the solver stopped"})
     ctx = make_cbmc_project(tmp_path, src="mul_div", harness="mul_div_harness", function="mul_div")
     _fake_tools(ctx, cbmc=_fake_cbmc(tmp_path, "cat @PAYLOAD@\nexit 6", json.dumps(data)))
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.ERROR
     assert "could not decide 2 property(ies)" in res.summary and "main.assertion.1 (ERROR)" in res.summary
+    assert ("cbmc-error", "the solver stopped") in [(found.rule_id, found.message) for found in res.diagnostics]
 
 
 def test_killed_by_signal_is_error(tmp_path):

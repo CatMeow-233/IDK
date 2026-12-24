@@ -24,6 +24,10 @@ from leanc.rules.findings import unique_id
 from leanc.specs.model import TestCase
 
 ORACLE_TOOL = "test-oracle"
+EXIT_CODE_RULE_ID = "exit-code"
+OUTPUT_LIMIT_RULE_ID = "output-limit-exceeded"
+STDOUT_RULE_ID = "stdout"
+TIMEOUT_RULE_ID = "timeout"
 ERROR_EXCERPT_MAX_CHARS = 300
 DIFF_VALUE_MAX_CHARS = 120
 BWRAP_FAILURE_EXIT_CODE = 1
@@ -183,7 +187,7 @@ class _CaseJudge:
     def check_output_limit(self) -> None:
         self.oracle_failed = True
         self.oracle(
-            "output-limit-exceeded",
+            OUTPUT_LIMIT_RULE_ID,
             f"output exceeded the limit of {self.run.max_output_bytes} bytes per stream; the process was killed",
             OUTPUT_LIMIT_EXPLANATION,
         )
@@ -194,7 +198,7 @@ class _CaseJudge:
         self.verdict.timeout_reason = reason
         if not run.findings:
             self.oracle(
-                "timeout",
+                TIMEOUT_RULE_ID,
                 f"did not finish within {run.timeout_s:g}s ({reason}); the process group was killed",
                 TIMEOUT_EXPLANATION,
                 kind="timeout",
@@ -207,7 +211,7 @@ class _CaseJudge:
         self.oracle_failed = True
         got = f"exit code {proc.exit_code}" if proc.exit_code is not None else "no exit code"
         message = f"{got}{self._exit_status_hint()}, expected {case.expect_exit}"
-        self.oracle("exit-code", message, EXIT_CODE_EXPLANATION + last_stderr_lines(proc.stderr))
+        self.oracle(EXIT_CODE_RULE_ID, message, EXIT_CODE_EXPLANATION + last_stderr_lines(proc.stderr))
 
     def _exit_status_hint(self) -> str:
         proc = self.run.proc
@@ -229,7 +233,7 @@ class _CaseJudge:
         if not matches:
             self.oracle_failed = True
             self.oracle(
-                "stdout",
+                STDOUT_RULE_ID,
                 f"stdout differs from the expected output ({first_difference(expected, self.run.proc.stdout)})",
                 STDOUT_EXPLANATION,
             )

@@ -24,7 +24,7 @@ MISREAD = {
     "an exclusive or with true": (" ensures \\true ^^ (a == 1); ", " ensures \\true ", XOR_WITH_A_CONSTANT),
     "an exclusive or with a negated false": (" ensures !\\false ^^ (a == 1); ", " ensures !\\false ", XOR_WITH_A_CONSTANT),
     "a hexadecimal number with too many digits": (" ensures \\result == 0x1.00000100000001p+0f; ", " ensures \\result == ",
-                                                  DOUBLY_ROUNDED_LITERAL.format("0x1.00000100000001p+0f")),
+                                                  DOUBLY_ROUNDED_LITERAL.about("0x1.00000100000001p+0f")),
     "a long that becomes a float": (" ensures \\result == (float)0x4000004000000001; ", " ensures \\result == (float)", LONG_AS_A_FLOAT),
     "a long that becomes a float in another clause": (" requires n == 4611686293305294849L; ensures \\result == (float)n; ", " requires n == ",
                                                       LONG_AS_A_FLOAT),

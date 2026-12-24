@@ -7,16 +7,21 @@ from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.model_gaps import ModelGap
 from leanc.rules.c_text import WORD_RE
 from leanc.rules.frama_c_library import ACCEPTED_CONTRACTS, CONTRACTS_SILENT_ABOUT_ERRNO
+from leanc.rules.gap_kinds import GapKind
 from leanc.rules.preprocessor import origin_lines
 
 __all__ = ["OTHER_CONTRACT", "SILENT_ABOUT_ERRNO", "library_contract_gaps"]
 
 ERRNO_OF_FRAMA_C = "__fc_errno"
-OTHER_CONTRACT = (
+OTHER_CONTRACT = GapKind(
     "the proof rests on the contract of {}() in Frama-C's own headers, and nobody compared that contract with the C library (several of them "
-    "promise what the C library does not keep); write the part you need as a function of the project"
+    "promise what the C library does not keep); write the part you need as a function of the project",
+    rule_id="library-contract",
 )
-SILENT_ABOUT_ERRNO = "Frama-C's contract of {}() says that a successful call keeps errno, which the C library does not promise; do not read errno here"
+SILENT_ABOUT_ERRNO = GapKind(
+    "Frama-C's contract of {}() says that a successful call keeps errno, which the C library does not promise; do not read errno here",
+    rule_id="errno-after-library-call",
+)
 
 
 def _first_places(gate: WpGate, annotation_passes: list[str], names: frozenset[str]) -> dict[str, tuple[str, int]]:
@@ -35,7 +40,7 @@ def library_contract_gaps(gate: WpGate, assumed: dict, annotation_passes: list[s
     named = assumed["library_functions"]
     places = _first_places(gate, annotation_passes, frozenset({*named, ERRNO_OF_FRAMA_C}))
     used = [name for name in named if name in places] if assumed["problem"] else named
-    problems = {name: OTHER_CONTRACT for name in used if name not in ACCEPTED_CONTRACTS}
+    kinds = {name: OTHER_CONTRACT for name in used if name not in ACCEPTED_CONTRACTS}
     if ERRNO_OF_FRAMA_C in places:
-        problems |= {name: SILENT_ABOUT_ERRNO for name in used if name in CONTRACTS_SILENT_ABOUT_ERRNO}
-    return [ModelGap(*places.get(name, (None, None)), problem.format(name)) for name, problem in problems.items()]
+        kinds |= {name: SILENT_ABOUT_ERRNO for name in used if name in CONTRACTS_SILENT_ABOUT_ERRNO}
+    return [ModelGap(*places.get(name, (None, None)), *kind.about(name)) for name, kind in kinds.items()]

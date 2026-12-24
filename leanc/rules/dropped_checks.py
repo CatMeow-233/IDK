@@ -11,12 +11,14 @@ from leanc.rules.frama_c_values import (
     STATEMENT_EXPRESSION, calls_a_function, chooses_a_part, is_a_sequence, is_an_expression, may_be_constant, parts_taken_as_the_value,
     value_of_the_block,
 )
+from leanc.rules.gap_kinds import GapKind
 
 __all__ = ["DROPPED_CHECK", "dropped_checks"]
 
-DROPPED_CHECK = (
+DROPPED_CHECK = GapKind(
     "Frama-C leaves out an expression whose value nobody uses, and with it the check for a division by zero, an overflow, an invalid shift "
-    "or a read outside an object in it; delete the expression, or store its value in a variable"
+    "or a read outside an object in it; delete the expression, or store its value in a variable",
+    rule_id="dropped-check",
 )
 IF, FOR, DO, ATTRIBUTED = "IfStmt", "ForStmt", "DoStmt", "AttributedStmt"
 FOR_PARTS_WITHOUT_A_USE = (0, 3, 4)

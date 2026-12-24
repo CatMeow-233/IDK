@@ -16,6 +16,7 @@ from leanc.backends.wp.compile_flags import classify_wp_compile_flags
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
 from leanc.backends.wp.console import ConsoleSummary
 from leanc.backends.wp.failures import CONTRACT_NOT_APPLIED_RULE
+from leanc.backends.wp.framac_run import CACHED_PROOF_RULE_ID
 from leanc.backends.wp.goals import ContractApplication, tally_goals
 from leanc.backends.wp.verdict import ProofEvidence, final_verdict
 from leanc.foundation.status import Outcome, Status
@@ -320,9 +321,11 @@ def test_fake_project_header_named_like_frama_c_is_error(tmp_path, fake_framac):
 def test_fake_cache_hit_is_error(fake_framac):
     res = run_wp(fake_framac(PASSING, "[wp] [Cache] found:3\n" + PASS_CONSOLE))
     assert res.outcome is Outcome.ERROR and "cache" in res.summary.lower()
+    assert [found.rule_id for found in res.diagnostics] == [CACHED_PROOF_RULE_ID]
     goals = [dict(g) for g in PASSING]
     goals[0]["cached"] = 1
-    assert run_wp(fake_framac(goals, PASS_CONSOLE)).outcome is Outcome.ERROR
+    res = run_wp(fake_framac(goals, PASS_CONSOLE))
+    assert res.outcome is Outcome.ERROR and [found.rule_id for found in res.diagnostics] == [CACHED_PROOF_RULE_ID]
 
 
 def test_fake_inconsistent_totals_are_error(fake_framac):
@@ -341,7 +344,7 @@ def test_fake_invalid_goal_is_fail(fake_framac):
     goals[0].update(passed=False, verdict="invalid")
     res = run_wp(fake_framac(goals, PASS_CONSOLE.replace("6 / 6", "5 / 6")))
     assert res.outcome is Outcome.FAIL and res.status is Status.COUNTEREXAMPLE_FOUND
-    assert res.failures[0].kind == "counterexample"
+    assert res.failures[0].kind == "counterexample" and "invalid" in {found.rule_id for found in res.diagnostics}
 
 
 @pytest.mark.parametrize(("passed", "verdict", "proved"), [(False, "valid", "5 / 6"), (True, "unknown", "6 / 6")])
@@ -396,6 +399,7 @@ def test_fake_missing_specification_is_inconclusive(fake_framac):
 def test_a_name_that_starts_no_automatic_prover_is_rejected(fake_framac, provers):
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, provers=provers))
     assert res.outcome is Outcome.ERROR and "not an automatic prover" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["non-automatic-prover"]
 
 
 def test_parse_console_summary_and_messages():

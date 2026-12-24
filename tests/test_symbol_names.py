@@ -16,6 +16,7 @@ from leanc.rules.symbol_names import (
     NAMES_OF_THE_LINKER,
     OTHER_SYMBOL,
     SECOND_NAMES_IN_GLIBC,
+    SYMBOL_NAME_RULE_ID,
     TWO_SECTIONS,
     WEAK_WITHOUT_A_DEFINITION,
     names_cbmc_may_misread,
@@ -205,5 +206,6 @@ def test_a_changed_name_of_the_library_is_found_and_no_label_of_the_system_heade
 def test_the_wp_rule_names_the_line(tmp_path, needs_clang):
     text = 'extern int first;\nextern int second __asm__("first");\n__asm__(".set third, first");\n'
     assert problems_at_lines(tmp_path, text) == [
-        (2, f"second: {OTHER_SYMBOL}"), (3, f'".set third, first": {FILE_SCOPE_ASSEMBLY}'),
+        (2, (f"second: {OTHER_SYMBOL}", SYMBOL_NAME_RULE_ID)),
+        (3, (f'".set third, first": {FILE_SCOPE_ASSEMBLY}', SYMBOL_NAME_RULE_ID)),
     ]

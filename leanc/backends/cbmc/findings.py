@@ -11,7 +11,9 @@ from leanc.backends.cbmc.bodiless import (
 )
 from leanc.backends.cbmc.compile_flags import forced_include_reasons
 from leanc.backends.cbmc.execution import (
+    CBMC_ERROR_RULE,
     MAX_LISTED_ITEMS,
+    OUT_OF_MEMORY_RULE,
     TOOL,
     CbmcRun,
     error_diagnostics,
@@ -23,7 +25,7 @@ from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.properties import PropertyTally
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.loop_progress import repeated_iterations
-from leanc.backends.counterexample.properties import LIMIT_CLASS, property_class
+from leanc.backends.counterexample.properties import LIMIT_RULE_ID, property_class
 from leanc.backends.counterexample.reports import (
     failure_from_cbmc_property,
     unwind_failure,
@@ -81,7 +83,7 @@ def record_dependent_violations(gate: CbmcGate, dependent: list[DependentViolati
 def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
     real = []
     for result in violated:
-        if property_class(result.get("property"), result.get("description")) != LIMIT_CLASS:
+        if property_class(result.get("property"), result.get("description")) != LIMIT_RULE_ID:
             real.append(result)
             continue
         location = location_from_cbmc(result.get("sourceLocation"))
@@ -90,7 +92,7 @@ def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
         gate.gap_reasons.append(reason)
         gate.details["cbmc_limits"].append(reason)
         gate.record_unit_problem(location.file if location else None, reason)
-        gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=LIMIT_CLASS, severity="warning", message=reason, location=location))
+        gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=LIMIT_RULE_ID, severity="warning", message=reason, location=location))
     return real
 
 
@@ -215,7 +217,7 @@ def undecided_verdict(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun)
     names = ", ".join(f"{result.get('property')} ({result.get('status')})" for result in tally.undecided[:MAX_LISTED_ITEMS])
     excerpt = messages_excerpt(verify_run.output, verify_run.proc.stderr)
     out_of_memory = ran_out_of_memory(verify_run)
-    gate.diagnostics.extend(error_diagnostics(verify_run.output, "out-of-memory" if out_of_memory else "cbmc-error"))
+    gate.diagnostics.extend(error_diagnostics(verify_run.output, OUT_OF_MEMORY_RULE if out_of_memory else CBMC_ERROR_RULE))
     memory_mb = gate.ctx.spec.verification.memory_mb
     head = f"CBMC ran out of memory (verification.memory_mb={memory_mb}) and " if out_of_memory else "CBMC "
     return gate.finish(

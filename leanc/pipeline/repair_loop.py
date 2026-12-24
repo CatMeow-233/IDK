@@ -49,6 +49,7 @@ from leanc.toolchain.context import VerifyOptions, snapshot_files
 
 log = logging.getLogger("leanc.repair")
 
+PATCH_INVALID_RULE = "PATCH_INVALID"
 STALLED_LOOP_NOTE = (
     "; the CBMC trace holds a loop whose last iterations changed nothing: check in the code whether it makes progress "
     "before raising the bound"
@@ -164,7 +165,7 @@ def _candidate_from(proposal: RepairProposal, sources: dict[str, str]) -> dict[s
 
 
 def _patch_rejection(exc: PatchError) -> PolicyDecision:
-    return PolicyDecision(allowed=False, violations=[PolicyViolation(rule="PATCH_INVALID", message=str(exc))])
+    return PolicyDecision(allowed=False, violations=[PolicyViolation(rule=PATCH_INVALID_RULE, message=str(exc))])
 
 
 def _record_candidate(rr: RepairRound, round_dir: Path, run_dir: Path, sources: dict[str, str], candidate: dict[str, str]) -> None:

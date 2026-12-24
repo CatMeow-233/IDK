@@ -281,23 +281,23 @@ def test_every_use_of_an_enum_as_a_type_is_found(text):
 def test_a_constant_of_a_used_enum_type_that_frama_c_computes_otherwise_is_a_gap(tmp_path, statements):
     used = "enum mode kept;\n"
     in_source = f'#include "add.h"\n{used}\nint add(int a, int b)\n{{ {statements} }}\n'
-    assert _read(tmp_path, in_source)[0].code_gaps == [("src/impl.c", 4, ENUM_CONSTANT)]
+    assert _read(tmp_path, in_source)[0].code_gaps == [("src/impl.c", 4, *ENUM_CONSTANT)]
     in_header = f"{HEADER}{used}static inline int own(int a) {{ {statements} }}\n"
     gate, _ = _read(tmp_path / "header", '#include "add.h"\nint add(int a, int b) { return own(a) + b; }\n', in_header)
-    assert gate.code_gaps == [("include/add.h", 4, ENUM_CONSTANT)]
+    assert gate.code_gaps == [("include/add.h", 4, *ENUM_CONSTANT)]
 
 
 @pytest.mark.usefixtures("needs_clang")
 def test_a_difference_outside_every_function_is_a_gap_of_the_file(tmp_path):
     gate, _ = _read(tmp_path, '#include "add.h"\nenum mode kept;\nchar table[OFF - 1 < 0 ? 1 : 8];\nint add(int a, int b) { return table[a]; }\n')
-    assert gate.code_gaps == [("src/impl.c", None, ENUM_CONSTANT)] and str(gate.code_gaps[0]) == f"src/impl.c: {ENUM_CONSTANT}"
-    assert str(ModelGap(None, None, "why")) == "why"
+    assert gate.code_gaps == [("src/impl.c", None, *ENUM_CONSTANT)] and str(gate.code_gaps[0]) == f"src/impl.c: {ENUM_CONSTANT.problem}"
+    assert str(ModelGap(None, None, "why", "rule")) == "why"
 
 
 @pytest.mark.usefixtures("needs_clang")
 def test_an_enum_type_defined_in_an_expression_is_a_gap(tmp_path):
     gate, stop = _read(tmp_path, "int add(int a, int b) { return sizeof(enum { ONE }) + a + b; }\n")
-    assert (stop, gate.code_gaps) == (None, [("src/impl.c", 1, TYPE_INSIDE)])
+    assert (stop, gate.code_gaps) == (None, [("src/impl.c", 1, *TYPE_INSIDE)])
 
 
 @pytest.mark.usefixtures("needs_clang")
@@ -321,7 +321,7 @@ def test_a_word_of_a_header_that_clang_alone_applies_is_a_gap(tmp_path, word, li
     header = f"static inline void drop(int *p) {{ *p = 0; }}\n#define UNUSED {word}\n{line}\nint add(int a, int b);\n"
     gate, stop = _read(tmp_path, '#include "add.h"\nint add(int a, int b) { return own(a) + b; }\n', header)
     assert stop is None
-    assert gate.code_gaps == [("include/add.h", 3, WORD_OF_CLANG.format(word))]
+    assert gate.code_gaps == [("include/add.h", 3, *WORD_OF_CLANG.about(word))]
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
@@ -357,7 +357,7 @@ def test_an_enum_frama_c_reads_as_the_build_does_is_accepted(tmp_path, lines):
 @pytest.mark.parametrize("lines", MISREAD_BY_THE_RULES_OF_GCC.values(), ids=MISREAD_BY_THE_RULES_OF_GCC)
 def test_a_constant_that_the_type_of_an_enum_changes_is_a_gap_where_it_is_defined(tmp_path, lines):
     gate, stop = _read(tmp_path, '#include "add.h"\nint add(int a, int b) { enum mode m = a; return m == ON; }\n', HEADER + lines)
-    assert stop is None and gate.code_gaps == [("include/add.h", 3, ENUM_CONSTANT)]
+    assert stop is None and gate.code_gaps == [("include/add.h", 3, *ENUM_CONSTANT)]
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
@@ -397,17 +397,17 @@ def test_two_enums_that_frama_c_merges_and_clang_sizes_otherwise_are_a_gap(tmp_p
     Path(ctx.snapshot_dir, "src/other.c").write_text(source % (defined, "sub"))
     ctx.spec.sources.editable.append("src/other.c")
     gate, stop = compare_with_the_enums_of_the_code(ctx)
-    assert gate.code_gaps == ([("src/other.c", None, ENUMS_READ_AS_ONE.format("NONE, FULL"))] if merged else []) and stop is None
+    assert gate.code_gaps == ([("src/other.c", None, *ENUMS_READ_AS_ONE.about("NONE, FULL"))] if merged else []) and stop is None
 
 
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("source", INSIDE.values(), ids=INSIDE)
 def test_a_type_that_is_not_defined_at_file_scope_is_a_gap(tmp_path, source):
     gate, stop = _read(tmp_path, f'#include "add.h"\n{OUTER_TYPES}\n{source}\n')
-    assert stop is None and ("src/impl.c", 5, TYPE_INSIDE) in gate.code_gaps
+    assert stop is None and ("src/impl.c", 5, *TYPE_INSIDE) in gate.code_gaps
     in_header = source.replace("int add(", "static inline int own(")
     gate, _ = _read(tmp_path / "header", '#include "add.h"\nint add(int a, int b) { return own(a, b); }\n', f"{HEADER}{OUTER_TYPES}{in_header}\n")
-    assert ("include/add.h", 5, TYPE_INSIDE) in gate.code_gaps
+    assert ("include/add.h", 5, *TYPE_INSIDE) in gate.code_gaps
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

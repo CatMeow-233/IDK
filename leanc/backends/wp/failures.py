@@ -164,19 +164,19 @@ def unreachable_code_failures(
     ]
 
 
-def model_gap_failures(gaps: list[ModelGap], rules: list[str], console_ref: str) -> list[FailureReport]:
+def model_gap_failures(gaps: list[ModelGap], console_ref: str) -> list[FailureReport]:
     return [
         FailureReport(
             id=f"wp:model-gap:{number}",
             kind="unproved",
             tool=TOOL,
-            property_id=f"model-gap:{rule}",
+            property_id=f"model-gap:{gap.rule_id}",
             description=f"not covered by WP's model: {gap.problem}",
             location=Location(file=gap.file, line=gap.line) if gap.file else None,
             explanation=MODEL_GAP_EXPLANATION,
             raw_ref=console_ref,
         )
-        for number, (gap, rule) in enumerate(zip(gaps, rules, strict=True), 1)
+        for number, gap in enumerate(gaps, 1)
     ]
 
 

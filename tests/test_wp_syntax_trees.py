@@ -48,7 +48,7 @@ def test_every_editable_file_is_read_with_the_types_of_system_headers(tmp_path, 
         assert {"FILE", "_IO_FILE"} <= {node.get(NAME_KEY) for node in nodes if node[KIND_KEY] in (RECORD_DECL, TYPEDEF_DECL)}
     in_memory = ("days", "hidden", "kept", "linked", "other_hidden", "other_total", "same_table", "slots", "total")
     assert global_variables(declarations) == tuple(sorted([*in_memory, *(f"{name}_0" for name in in_memory)]))
-    assert gaps_in_code(gate, declarations) == [("src/second.c", 3, UNFIXED_ORDER), ("src/second.c", 4, MEMBER_POINTER)]
+    assert gaps_in_code(gate, declarations) == [("src/second.c", 3, UNFIXED_ORDER, "unfixed-order"), ("src/second.c", 4, *MEMBER_POINTER)]
 
 
 def _overridden(tmp_path, header: str, source: str, flags: tuple[str, ...] = ()) -> list:
@@ -70,8 +70,8 @@ def test_a_side_effect_of_an_overridden_initializer_is_found_whatever_silences_c
     header = f"{silenced_by}\n{HEADER}static inline int over(int a) {{ int u[1] = {{counted(), [0] = 5}}; return u[a]; }}\n{UNUSED_MACROS}"
     source = '#include "add.h"\nint same(int a) { int *unused = a; int t[3] = {[0 ... 2] = 7, [1] = 5};\n    int u[1] = {step OPEN &a), [0] = 5}; return t[0] + u[0]; }\n'
     flags = ("-w", "-Werror=unused-variable", "-pedantic-errors", "-Wno-initializer-overrides", "-Wno-int-conversion")
-    in_header = ("include/add.h", len(header.splitlines()) - UNUSED_MACROS.count("\n"), OVERRIDDEN_INITIALIZER)
-    assert _overridden(tmp_path, header, source, flags) == [in_header, ("src/impl.c", 3, OVERRIDDEN_INITIALIZER)]
+    in_header = ("include/add.h", len(header.splitlines()) - UNUSED_MACROS.count("\n"), *OVERRIDDEN_INITIALIZER)
+    assert _overridden(tmp_path, header, source, flags) == [in_header, ("src/impl.c", 3, *OVERRIDDEN_INITIALIZER)]
 
 
 SET_AGAIN = {
@@ -99,7 +99,7 @@ CELL = "#define ONE {1}\nstruct cell { int a; int b[3]; char name[4]; };\n"
 @pytest.mark.parametrize("statement", SET_AGAIN.values(), ids=SET_AGAIN)
 def test_an_object_that_is_set_again_as_a_whole_is_reported(tmp_path, needs_clang, statement):
     source = f'#include "add.h"\nint same(int a)\n{{\n    {statement}\n    return 0;\n}}\n'
-    assert _overridden(tmp_path, CELL, source) == [("src/impl.c", 4, OBJECT_SET_AGAIN)]
+    assert _overridden(tmp_path, CELL, source) == [("src/impl.c", 4, *OBJECT_SET_AGAIN)]
 
 
 @pytest.mark.parametrize("statement", SET_ONCE_OR_ONE_BY_ONE.values(), ids=SET_ONCE_OR_ONE_BY_ONE)

@@ -9,7 +9,12 @@ from wp_support import make_project
 
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import rte_flags
+from leanc.backends.wp.gate_state import WpGate
+from leanc.backends.wp.model_gaps import gaps_in_code
+from leanc.backends.wp.syntax_trees import project_declarations
+from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
+from leanc.rules.gap_kinds import GapKind
 from leanc.rules.rte_gaps import (
     FROM_AN_ENUM, INTO_A_WIDER_UNSIGNED_TYPE, INTO_AN_ENUM, UNSIGNED_NEGATION, code_without_a_goal,
 )
@@ -49,8 +54,8 @@ FLOATING = ["enum mode f(double a) { return a; }", "side f(side a, double b) { a
 NEGATED_H = "/*@ requires 0 < a; assigns \\nothing; ensures \\result == 4294967296 - a; */\nunsigned below(unsigned a);\n"
 
 
-def _found(tmp_path, text: str, checks: tuple[str, ...] = CHECKS) -> list[str]:
-    return [gap.problem for gap in code_without_a_goal({UNIT: syntax_tree(tmp_path, DECLARATIONS + text)}, checks)]
+def _found(tmp_path, text: str, checks: tuple[str, ...] = CHECKS) -> list[GapKind]:
+    return [GapKind(gap.problem, gap.rule_id) for gap in code_without_a_goal({UNIT: syntax_tree(tmp_path, DECLARATIONS + text)}, checks)]
 
 
 @pytest.mark.usefixtures("needs_clang")
@@ -99,6 +104,14 @@ def _with_claimed_checks(tmp_path, checks: list[str], source: str):
     return ctx
 
 
+def test_one_name_for_enums_of_two_signs_is_a_gap(tmp_path, needs_clang):
+    source = "typedef enum { UP } way;\nunsigned below(unsigned a) { typedef enum { DOWN = -1 } way; way b = DOWN; return b + a; }\n"
+    gate = WpGate(_with_claimed_checks(tmp_path, ["conversion"], source))
+    gate.limits = Limits(timeout_s=60)
+    ((file, line, problem, rule),) = gaps_in_code(gate, project_declarations(gate))
+    assert (file, line, rule) == (None, None, "unread-enum-types") and "way names enum types of different" in problem
+
+
 def test_a_check_that_only_the_safety_clause_names_reaches_wp(tmp_path):
     flags, honoured = rte_flags(_with_claimed_checks(tmp_path, ["conversion"], ""))
     assert flags[1:] == ["-warn-signed-downcast", "-warn-unsigned-downcast"] and honoured == ["conversion"]
@@ -108,7 +121,7 @@ def test_a_check_that_only_the_safety_clause_names_reaches_wp(tmp_path):
 def test_an_unsigned_negation_is_not_proved_free_of_a_wrap(tmp_path):
     source = "unsigned below(unsigned a) { return -a; }\n"
     asked = run_wp(_with_claimed_checks(tmp_path / "asked", ["unsigned-overflow"], source))
-    assert asked.outcome is Outcome.INCONCLUSIVE and UNSIGNED_NEGATION in asked.summary, asked.summary
+    assert asked.outcome is Outcome.INCONCLUSIVE and UNSIGNED_NEGATION.problem in asked.summary, asked.summary
     not_asked = run_wp(_with_claimed_checks(tmp_path / "not-asked", ["memory-leak"], source))
     assert not_asked.outcome is Outcome.PASS, not_asked.summary
     assert "these checks that the spec asks for: memory-leak" in " ".join(not_asked.details["assumptions"])

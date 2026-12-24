@@ -5,11 +5,9 @@ from collections.abc import Sequence
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.symbol_names import names_cbmc_may_misread
+from leanc.rules.symbol_names import SYMBOL_NAME_RULE_ID, names_cbmc_may_misread
 
-__all__ = ["SYMBOL_NAME_RULE_ID", "misread_names"]
-
-SYMBOL_NAME_RULE_ID = "symbol-name"
+__all__ = ["misread_names"]
 
 
 def _summary(found: Sequence[tuple[Location, str]], problem: str) -> str:

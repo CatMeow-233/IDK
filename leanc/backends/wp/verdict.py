@@ -13,6 +13,7 @@ MAX_LISTED = 3
 MAX_LISTED_ITEM_CHARS = 300
 MAX_REFUTATION_CHARS = 600
 MAX_VACUITY_CHARS = 400
+MISSING_SPECIFICATION_RULE_ID = "missing-specification"
 
 
 class Verdict(NamedTuple):
@@ -55,7 +56,7 @@ def final_verdict(evidence: ProofEvidence) -> Verdict:
         return _refuted(evidence)
     problems = _reasons_not_proved(evidence)
     if problems:
-        unspecified = "missing-specification" if evidence.missing_specification else None
+        unspecified = MISSING_SPECIFICATION_RULE_ID if evidence.missing_specification else None
         return Verdict(Outcome.INCONCLUSIVE, f"Frama-C/WP: {evidence.proved_text}; " + "; ".join(problems), unspecified)
     return _proved(evidence)
 

@@ -8,6 +8,7 @@ from leanc.rules.clang_nodes import BINARY_OPERATOR, PARENTHESES, UNARY_OPERATOR
 from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, IntegerType, holds, integer_types, spelled_type
 from leanc.rules.constant_values import FLOATING_TYPES, Constants
 from leanc.rules.enum_operands import enum_types
+from leanc.rules.gap_kinds import GapKind
 from leanc.rules.unmodelled_c import UnmodelledCode
 
 __all__ = [
@@ -22,21 +23,25 @@ POINTER_MARK = "*"
 TRUTH_OPERATORS = frozenset({"==", "!=", "<", ">", "<=", ">=", "&&", "||", "!"})
 KEEP_THE_SIGN = frozenset({"+", "*", "/", "%", "&", "|", "^", "<<", ">>"})
 INTEGERS = integer_types(char_is_unsigned=False)
-UNSIGNED_NEGATION = (
+UNSIGNED_NEGATION = GapKind(
     "WP makes no goal for the wrap-around of this unsigned negation (check unsigned-overflow of the spec); write a subtraction, for example "
-    "`0u - x`"
+    "`0u - x`",
+    rule_id="unsigned-negation",
 )
-INTO_A_WIDER_UNSIGNED_TYPE = (
+INTO_A_WIDER_UNSIGNED_TYPE = GapKind(
     "WP makes no goal for a negative value converted to a wider unsigned type (check conversion of the spec); convert it to the unsigned "
-    "type of its own size first, for example (size_t)(unsigned int)n"
+    "type of its own size first, for example (size_t)(unsigned int)n",
+    rule_id="widened-negative-value",
 )
-INTO_AN_ENUM = (
+INTO_AN_ENUM = GapKind(
     "WP makes no goal for a value converted to an enum type (check conversion of the spec); compare the value with the enumerators and "
-    "assign those"
+    "assign those",
+    rule_id="conversion-to-an-enum",
 )
-FROM_AN_ENUM = (
+FROM_AN_ENUM = GapKind(
     "WP makes no goal for a value of an enum type converted to a type that does not hold every value of it (check conversion of the spec); "
-    "convert it to long first, for example (unsigned char)(long)level"
+    "convert it to long first, for example (unsigned char)(long)level",
+    rule_id="conversion-from-an-enum",
 )
 
 
@@ -81,7 +86,7 @@ class _Conversions:
             return range(value, value + 1)
         return range(kind.values.stop) if self.is_never_negative(operand) else kind.values
 
-    def unreported(self, target_type: object, source_type: object, operand: dict | None = None) -> str | None:
+    def unreported(self, target_type: object, source_type: object, operand: dict | None = None) -> GapKind | None:
         target, source = self.type_of(target_type), self.type_of(source_type)
         if target is not None and source is not None:
             converted = source.values if operand is None else self.values_of(operand, source)
@@ -93,14 +98,14 @@ class _Conversions:
             return FROM_AN_ENUM
         return INTO_A_WIDER_UNSIGNED_TYPE if source.signed and not target.signed and target.bits > source.bits else None
 
-    def in_place(self, node: dict) -> Iterator[str | None]:
+    def in_place(self, node: dict) -> Iterator[GapKind | None]:
         [changed, _] = inner(node)
         kept, computed, result = node.get("type"), node.get("computeLHSType"), node.get("computeResultType")
         if all(map(_is_integral, (kept, computed, result))):
             yield self.unreported(computed, kept, changed)
             yield self.unreported(kept, result)
 
-    def without_a_goal(self, node: dict) -> Iterator[str | None]:
+    def without_a_goal(self, node: dict) -> Iterator[GapKind | None]:
         if node.get("castKind") == INTEGRAL_CAST:
             [operand] = inner(node)
             yield self.unreported(node.get("type"), operand.get("type"), operand)
@@ -108,11 +113,11 @@ class _Conversions:
             yield from self.in_place(node)
 
 
-def _found(unit: Unit, checks: Collection[str]) -> Iterator[tuple[dict, str | None]]:
+def _found(unit: Unit, checks: Collection[str]) -> Iterator[tuple[dict, GapKind | None]]:
     conversions = _Conversions.of(unit) if CONVERSION in checks else None
     for node in unit.nodes():
         if conversions is not None:
-            yield from ((node, problem) for problem in conversions.without_a_goal(node))
+            yield from ((node, kind) for kind in conversions.without_a_goal(node))
         if node[KIND_KEY] == UNARY_OPERATOR and node["opcode"] == "-" and UNSIGNED_OVERFLOW in checks:
             kind = INTEGERS.get(spelled_type(node.get("type")))
             yield node, UNSIGNED_NEGATION if kind is not None and not kind.signed else None
@@ -120,4 +125,4 @@ def _found(unit: Unit, checks: Collection[str]) -> Iterator[tuple[dict, str | No
 
 def code_without_a_goal(declarations: Mapping[str, list[dict]], checks: Collection[str]) -> list[UnmodelledCode]:
     found = (part for name, declared in declarations.items() for part in _found(Unit(name, declared), checks))
-    return sorted({UnmodelledCode(*node[PLACE_KEY], problem) for node, problem in found if problem is not None})
+    return sorted({UnmodelledCode(*node[PLACE_KEY], *kind) for node, kind in found if kind is not None})

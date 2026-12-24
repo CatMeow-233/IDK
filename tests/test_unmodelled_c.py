@@ -123,19 +123,19 @@ def test_code_with_one_meaning_is_not_reported(tmp_path, needs_clang, code):
 @pytest.mark.parametrize("code", PARTS_THAT_CLASH.values(), ids=PARTS_THAT_CLASH)
 def test_parts_whose_order_matters_are_reported_at_their_line(tmp_path, needs_clang, code):
     last_line = DECLARATIONS.count("\n") + 1
-    assert set(_found(tmp_path, code)) == {(last_line, UNFIXED_ORDER)}
+    assert set(_found(tmp_path, code)) == {(last_line, (UNFIXED_ORDER, "unfixed-order"))}
 
 
 @pytest.mark.parametrize(("code", "member"), USED_BIT_FIELDS.values(), ids=USED_BIT_FIELDS)
 def test_a_used_bit_field_is_reported_where_it_is_declared(tmp_path, needs_clang, code, member):
-    ((line, problem),) = _found(tmp_path, code)
-    assert f"{member} : " in DECLARATIONS.splitlines()[line - 1] and problem == f"bit-field '{member}': {BIT_FIELD}"
+    ((line, kind),) = _found(tmp_path, code)
+    assert f"{member} : " in DECLARATIONS.splitlines()[line - 1] and kind == BIT_FIELD.about(member)
 
 
 @pytest.mark.parametrize("record", ["struct { unsigned odd : 3; }", "struct holder { struct { unsigned odd : 3; }; }"])
 def test_a_used_bit_field_of_a_record_without_any_name_is_reported(tmp_path, needs_clang, record):
     found = _found(tmp_path, f"int f(int a) {{ {record} x = {{a}}; return sizeof x; }}")
-    assert (DECLARATIONS.count("\n") + 1, f"bit-field 'odd': {BIT_FIELD}") in found
+    assert (DECLARATIONS.count("\n") + 1, BIT_FIELD.about("odd")) in found
 
 
 MEMBERS_OF_TYPES_CLANG_DOES_NOT_SHOW = {

@@ -75,8 +75,8 @@ def warning_gap(warning: str) -> ModelGap | None:
     if warning in SKIPPED_RTE_GUARDS or (parts and _is_harmless(parts["key"], parts["text"])):
         return None
     if parts is None:
-        return ModelGap(None, None, f"{warning}: {OTHER_WARNING}")
+        return ModelGap(None, None, f"{warning}: {OTHER_WARNING}", rule_id="frama-c-warning")
     line = int(parts["line"]) if parts["line"] else None
     file = os.path.normpath(parts["file"]) if parts["file"] else None
     advice = next((advice for sign, advice in WHAT_TO_DO.items() if sign == parts["key"] or sign in parts["text"]), OTHER_WARNING)
-    return ModelGap(file, line, f"[{parts['key']}] {parts['text'].rstrip('.')}: {advice}")
+    return ModelGap(file, line, f"[{parts['key']}] {parts['text'].rstrip('.')}: {advice}", parts["key"])

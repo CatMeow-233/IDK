@@ -14,7 +14,7 @@ __all__ = ["literals_rounded_twice", "misread_contracts"]
 def literals_rounded_twice(gate: WpGate, codes: list[str]) -> list[ModelGap]:
     tokens = [token for code in codes for token in project_tokens(code, snapshot_file(gate.ctx), code_only=True)]
     return [
-        ModelGap(token.origin.file, token.origin.line, DOUBLY_ROUNDED_LITERAL.format(token.text))
+        ModelGap(token.origin.file, token.origin.line, *DOUBLY_ROUNDED_LITERAL.about(token.text))
         for token in tokens
         if is_rounded_twice_by_frama_c(token.text)
     ]
@@ -23,7 +23,7 @@ def literals_rounded_twice(gate: WpGate, codes: list[str]) -> list[ModelGap]:
 def misread_contracts(gate: WpGate, preprocessed: str, annotation_pass: str) -> list[ModelGap]:
     annotations = project_annotations(preprocessed, snapshot_file(gate.ctx))
     return [
-        ModelGap(annotation.origin.file, annotation.origin.line + contents.count("\n", 0, offset), problem)
+        ModelGap(annotation.origin.file, annotation.origin.line + contents.count("\n", 0, offset), *kind)
         for annotation, contents in zip(annotations, parsed_annotations(annotation_pass, annotations), strict=True)
-        for offset, problem in misread_annotations(contents)
+        for offset, kind in misread_annotations(contents)
     ]

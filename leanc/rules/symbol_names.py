@@ -24,6 +24,7 @@ __all__ = [
     "NAMES_OF_THE_LINKER",
     "OTHER_SYMBOL",
     "SECOND_NAMES_IN_GLIBC",
+    "SYMBOL_NAME_RULE_ID",
     "TWO_SECTIONS",
     "WEAK_WITHOUT_A_DEFINITION",
     "is_renamed_by_the_project",
@@ -33,6 +34,7 @@ __all__ = [
 
 Places = dict[tuple[str, int], str]
 
+SYMBOL_NAME_RULE_ID = "symbol-name"
 SYMBOL_KEY = "mangledName"
 SECTION = "SectionAttr"
 WEAK = "WeakAttr"

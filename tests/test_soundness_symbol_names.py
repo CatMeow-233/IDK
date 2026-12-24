@@ -8,13 +8,12 @@ from wp_support import make_project
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.symbol_names import SYMBOL_NAME_RULE_ID
 from leanc.backends.inductive import run_inductive
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.model_gaps import gaps_outside_editable_code
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
-from leanc.rules.symbol_names import OTHER_SYMBOL
+from leanc.rules.symbol_names import OTHER_SYMBOL, SYMBOL_NAME_RULE_ID
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 

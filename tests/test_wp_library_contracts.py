@@ -53,7 +53,7 @@ def test_a_proof_from_a_library_contract_that_was_not_compared_is_not_accepted(f
     res = _library_run(fake_framac, "strtol", 'a = strtol("1", 0, 10);')
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     (gap,) = res.details["model_gaps"]
-    assert gap == {"file": "src/impl.c", "line": 2, "problem": OTHER_CONTRACT.format("strtol"), "editable": True}
+    assert gap == {"file": "src/impl.c", "line": 2, **OTHER_CONTRACT.about("strtol")._asdict(), "editable": True}
     assert [failure.property_id for failure in res.failures] == ["model-gap:library-contract"] and res.details["precondition_witness"] is None
 
 
@@ -61,20 +61,20 @@ def test_a_proof_from_a_library_contract_that_was_not_compared_is_not_accepted(f
     ("abs", "a = abs(a);", []),
     ("abs", "a = abs(a) + __fc_errno;", []),
     ("printf_va_1", 'printf("%d", a);', []),
-    ("printf_va_1", 'printf("%d", a); a = __fc_errno;', [(2, SILENT_ABOUT_ERRNO.format("printf"))]),
+    ("printf_va_1", 'printf("%d", a); a = __fc_errno;', [(2, SILENT_ABOUT_ERRNO.about("printf"))]),
     ("of_the_project", "a = of_the_project(a);", []),
 ])
 def test_a_compared_contract_is_accepted_where_errno_is_not_read(fake_framac, function, statement, gaps):
     res = _library_run(fake_framac, function, statement)
     assert res.outcome is (Outcome.INCONCLUSIVE if gaps else Outcome.PASS), res.summary
-    assert [(gap["line"], gap["problem"]) for gap in res.details["model_gaps"]] == gaps
+    assert [(gap["line"], (gap["problem"], gap["rule_id"])) for gap in res.details["model_gaps"]] == gaps
 
 
 @pytest.mark.parametrize(("statement", "named"), [("a = abs(a);", []), ('a = strtol("1", 0, 10);', ["strtol"])])
 def test_without_a_list_of_the_contracts_every_library_function_the_project_names_counts(fake_framac, statement, named):
     res = _library_run(fake_framac, "abs", statement, timed_out=True, exit_code=None)
     assert res.outcome is (Outcome.INCONCLUSIVE if named else Outcome.PASS), res.summary
-    assert [gap["problem"] for gap in res.details["model_gaps"]] == [OTHER_CONTRACT.format(name) for name in named]
+    assert [gap["problem"] for gap in res.details["model_gaps"]] == [OTHER_CONTRACT.about(name).problem for name in named]
 
 
 @pytest.fixture

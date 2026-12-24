@@ -8,6 +8,7 @@ from pathlib import Path
 from sanitizer_support import DRIVER, GOOD_SRC, make_project, make_spec
 
 from leanc.backends.sanitizer import LIMITATION, run_sanitizer_tests
+from leanc.backends.sanitizer.judge import TIMEOUT_RULE_ID
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.sandbox import Sandbox
 from leanc.foundation.status import Outcome, Status
@@ -250,7 +251,7 @@ def test_infinite_loop_times_out(tmp_path, needs_clang, needs_bwrap):
     assert spin["duration_s"] < 5
     assert "spin" in res.summary
     fr = next(f for f in res.failures if f.kind == "timeout")
-    assert fr.tool == "test-oracle"
+    assert fr.tool == "test-oracle" and fr.property_id == TIMEOUT_RULE_ID
     assert time.monotonic() - t0 < 30
 
 

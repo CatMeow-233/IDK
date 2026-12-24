@@ -248,9 +248,10 @@ def test_parse_build_diagnostics_linker_and_compiler():
         "/usr/bin/ld: /tmp/f-26a909.o: in function `f':\n"
         f"{SNAP}/src/f.c:6:(.text+0xe6): undefined reference to `helper'\n"
         "clang: error: linker command failed with exit code 1 (use -v to see invocation)\n"
+        "clang: error: no such file or directory: 'src/gone.c'\n"
     )
     diags = parse_build_diagnostics(text, base_dir=SNAP)
-    assert [d.rule_id for d in diags] == ["-Wunused-variable", "undefined-reference", "link-error"]
+    assert [d.rule_id for d in diags] == ["-Wunused-variable", "undefined-reference", "link-error", "driver"]
     ref = diags[1]
     assert (ref.location.file, ref.location.line, ref.location.function) == ("src/f.c", 6, "f")
     assert ref.message == "undefined reference to `helper'"

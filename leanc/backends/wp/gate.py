@@ -42,7 +42,6 @@ from leanc.backends.wp.failures import (
 )
 from leanc.backends.wp.frama_c_warnings import warning_gap
 from leanc.backends.wp.framac_run import FramaCRun
-from leanc.backends.wp.gap_rules import gap_rule
 from leanc.backends.wp.gate_state import STAGE, WpGate
 from leanc.backends.wp.goals import ContractApplication, contract_application
 from leanc.backends.wp.installation import (
@@ -216,7 +215,7 @@ class _WpRun(WpGate):
             self.details["why3_version"] = tool_version(fc.why3, "--version")
         for prover in self.wp.provers:
             if not is_automatic_prover(prover):
-                return Verdict(Outcome.ERROR, f"wp.provers contains {prover!r}, {NON_AUTOMATIC_PROVER_ADVICE}")
+                return Verdict(Outcome.ERROR, f"wp.provers contains {prover!r}, {NON_AUTOMATIC_PROVER_ADVICE}", rule_id="non-automatic-prover")
             executable = prover_executable(fc, prover)
             if executable:
                 self.details["prover_versions"][prover] = tool_version(executable, "--version")
@@ -419,10 +418,9 @@ class _WpRun(WpGate):
         return contract
 
     def _report_model_gaps(self, gaps: list[ModelGap]) -> None:
-        rules = [gap_rule(gap.problem) for gap in gaps]
-        failures = model_gap_failures(gaps, rules, self.details["raw"]["wp_log"])
+        failures = model_gap_failures(gaps, self.details["raw"]["wp_log"])
         self.failures += failures
-        self.diagnostics += [failure_diagnostic(failure, rule) for failure, rule in zip(failures, rules, strict=True)]
+        self.diagnostics += [failure_diagnostic(failure, gap.rule_id) for failure, gap in zip(failures, gaps, strict=True)]
 
 
 def run_wp(ctx: BackendContext) -> StageResult:
