@@ -230,6 +230,10 @@ def test_write_pins_gives_reasons_to_pins_that_a_merge_left_without(repo, capsys
     write_raw_pins(repo, json.dumps(old))
     pipeline = FakePipeline(default=pin("COUNTEREXAMPLE_FOUND", 13, gate_pairs=FAILED_GATES))
     assert run_main(repo, [], pipeline, capsys)[0] == 2 and pipeline.calls == []
+    code, lines = run_main(repo, ["--write-pins", "--only", "b/*"], pipeline, capsys)
+    assert code == 1 and lines[1:] == [
+        "still incomplete: a/one: reasons is not a non-empty list of printable strings", "CORPUS PINS WRITTEN changed=1 projects=1 incomplete=1"
+    ]
     code, lines = run_main(repo, ["--write-pins"], pipeline, capsys)
     assert code == 0 and lines[0] == f"pin written: a/one: pinned entry changed: reasons recorded: {REASON}"
     assert {entry.reasons for entry in load_pins(pins_file(repo)).values()} == {(REASON,)}

@@ -243,9 +243,10 @@ def _write(request: RunRequest, pins_file: Path, pins: dict[str, Pin], run: RunR
         return EXIT_DIFFERENCES
     lines = _write_lines(pins, new_pins)
     pins_file.write_text(dump_pins(new_pins), encoding="utf-8")
+    incomplete = [f"still incomplete: {problem}" for key in sorted(new_pins) if (problem := pin_problem(key, new_pins[key])) is not None]
     summary = f"CORPUS PINS WRITTEN changed={len(lines)} projects={len(run.selection.projects)}"
-    _emit(lines, summary, request.as_json, run.payload)
-    return EXIT_PASS
+    _emit(lines + incomplete, f"{summary} incomplete={len(incomplete)}" if incomplete else summary, request.as_json, run.payload)
+    return EXIT_DIFFERENCES if incomplete else EXIT_PASS
 
 
 @dataclass(frozen=True)
