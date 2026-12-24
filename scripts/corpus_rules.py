@@ -16,6 +16,7 @@ PACKAGE = "leanc"
 TESTS = "tests"
 RULE_ID_ARGUMENT = "rule_id"
 RULE_CONSTANT = re.compile(r"(?:\w+_)?RULE(?:_ID)?")
+CONSTANT_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 RULE_TABLE = re.compile(r"\w*RULES")
 RULES_BY_KEY = re.compile(r"\w+_RULE_BY_\w+")
 RULE_ID = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*")
@@ -43,7 +44,7 @@ def _texts(nodes: list[ast.expr | None], shape: re.Pattern[str]) -> list[str]:
 
 
 def _of_constant(name: str, value: ast.expr) -> list[str]:
-    if isinstance(value, ast.Call):
+    if isinstance(value, ast.Call) and CONSTANT_NAME.fullmatch(name):
         return _texts([argument.value for argument in value.keywords if argument.arg == RULE_ID_ARGUMENT], RULE_ID)
     return _texts([value], RULE_ID) if RULE_CONSTANT.fullmatch(name) else []
 

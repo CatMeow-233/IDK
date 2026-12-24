@@ -19,7 +19,8 @@ KIND_RULE_BY_OUTCOME = {"bad": "bad-kind"}
 
 
 def found(rule):
-    return [Diagnostic(rule_id="literal-rule"), Diagnostic(rule_id=rule)]
+    first = Diagnostic(rule_id="literal-rule")
+    return [first, Diagnostic(rule_id=rule)]
 '''
 SOURCE_RULES = {"odd-word", "FRAME", "INLINE_ASM", "bad-kind", "literal-rule", "driver", "nan-kind"}
 
@@ -53,7 +54,8 @@ def test_rule_ids_are_read_from_constants_arguments_and_tables(repo):
 
 def test_the_listing_counts_projects_and_test_files_and_names_what_nothing_names(repo, capsys):
     test = repo / "tests" / "test_rules.py"
-    test.write_text(f"assert found == WORD_RULE_ID, 'integrity:FRAME:src/a.c:1'\n{_codes(repo)}\n", encoding="utf-8")
+    text = "assert found == WORD_RULE_ID, 'integrity:FRAME:src/a.c:1'\nassert first.rule_id == 'other'"
+    test.write_text(f"{text}\n{_codes(repo)}\n", encoding="utf-8")
     assert main(repo) == EXIT_UNNAMED
     lines = capsys.readouterr().out.splitlines()
     assert {"odd-word: projects=2 test-files=1", "INLINE_ASM: projects=2 test-files=0", "FRAME: projects=0 test-files=1"} <= set(lines)
