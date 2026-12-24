@@ -80,6 +80,17 @@ def test_a_copy_finds_the_one_value_for_which_a_comparison_of_a_computed_value_h
     assert endings_printed(ctx).split("\n")[0].endswith(f"{CONTRADICTION}c ")
 
 
+IN_THE_HARNESS_ONLY = f"""unsigned mixed = (unsigned)value;
+    mixed ^= mixed >> 7;
+    assert(mixed != {SPECIAL ^ SPECIAL >> 7}u || doubled == value + value);"""
+
+
+def test_a_comparison_that_only_the_harness_makes_is_followed(tmp_path, needs_toolchain):
+    harness = WIDE.replace("assert(doubled == value + value);", IN_THE_HARNESS_ONLY)
+    result = run_cbmc(replay_project(tmp_path, harness, BIASED_SOURCE.replace("value == 7 ? BIAS : 0", "BIAS"), BIASED_HEADER))
+    assert result.outcome is Outcome.INCONCLUSIVE and f"nondet_int()={SPECIAL}" in result.summary, result.summary
+
+
 def test_the_scope_says_how_many_copies_follow_a_comparison(tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, SIMPLE))
     chosen = copies(result)["from_comparisons"]
