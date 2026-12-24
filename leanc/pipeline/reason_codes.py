@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
-from leanc.foundation.models import FailureReport, ReasonCode, StageReasonCode, StageResult
+from leanc.foundation.models import FailureReport, Location, ReasonCode, StageReasonCode, StageResult
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, Status, is_success
 
@@ -28,6 +28,8 @@ VACUITY_STATUSES_NOT_CHECKED = ("disabled", "unchecked")
 BODILESS_DETAIL = "bodiless_functions"
 UNMODELLED_KEY = "unmodelled"
 UNDECLARED_DETAIL = "undeclared_functions"
+PROJECT_TEXT_DETAIL = "project_text"
+TEXT_PROBLEMS_KEY = "problems"
 MODEL_VERDICT_DETAIL = "frama_c_model_verdict"
 MODEL_ONLY_PREFIX = "compile.flags not applied by Frama-C: "
 
@@ -71,6 +73,19 @@ def _callee_codes(stage: StageResult) -> list[ReasonCode]:
     )
 
 
+def _project_text_codes(stage: StageResult) -> list[ReasonCode]:
+    problems = (stage.details.get(PROJECT_TEXT_DETAIL) or {}).get(TEXT_PROBLEMS_KEY) or []
+    return [
+        ReasonCode(
+            code=Reason.PROJECT_TEXT_DIFFERS,
+            stage=stage.stage,
+            location=Location.model_validate(problem["location"]),
+            detail=problem["reason"],
+        )
+        for problem in problems
+    ]
+
+
 def _is_frama_c_model_only_proof(stage: StageResult) -> bool:
     model_verdict = stage.details.get(MODEL_VERDICT_DETAIL) or {}
     return stage.outcome is Outcome.INCONCLUSIVE and model_verdict.get("outcome") == Outcome.PASS.value
@@ -84,7 +99,13 @@ def _model_only_codes(stage: StageResult) -> list[ReasonCode]:
 
 
 def _derived_codes(stage: StageResult) -> list[ReasonCode]:
-    return _failure_codes(stage) + _vacuity_codes(stage) + _callee_codes(stage) + _model_only_codes(stage)
+    return (
+        _failure_codes(stage)
+        + _vacuity_codes(stage)
+        + _callee_codes(stage)
+        + _project_text_codes(stage)
+        + _model_only_codes(stage)
+    )
 
 
 def _supplied_codes(stage: StageResult) -> list[ReasonCode]:

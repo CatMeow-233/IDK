@@ -112,8 +112,10 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
     assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}
     clang_runs = [i.argv for i in res.invocations if i.tool == "clang"]
-    assert [argv[-1] for argv in clang_runs] == ["-dumpmachine", "src/impl.c", "src/impl.c", "-"]
-    assert "-ast-dump=json" in clang_runs[1] and "-E" in clang_runs[2]
+    assert [Path(argv[-1]).name for argv in clang_runs] == [
+        "-dumpmachine", "impl.c", "impl.c", "-", "impl.c", "impl.c", "annotations.c"
+    ]
+    assert "-ast-dump=json" in clang_runs[1] and all("-E" in argv for argv in (clang_runs[2], clang_runs[4], clang_runs[6]))
 
 
 def test_missing_loop_invariant_is_inconclusive_with_unproved_goals(tmp_path, needs_framac):

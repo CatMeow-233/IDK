@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: enum-index-ok
+version: 1
+title: mode duty
+requirement: |
+  Look up the duty cycle of the mode below.
+language: {name: c, standard: c17}
+target:
+  function: w_duty_below
+  signature: "int w_duty_below(enum w_mode mode)"
+  returns: {type: "int", description: "the duty cycle of the mode below, 0 for W_OFF"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the duty cycle of the mode below, 0 for W_OFF"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+    - {name: second, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

@@ -58,6 +58,15 @@ def test_a_body_opened_with_a_digraph_cannot_take_the_entry_check():
     assert flags.problems == (f"{EDITABLE}:1: the body of add does not open with {{",)
 
 
+@pytest.mark.parametrize("prefix", ["note$", "\\u00e9", "x\u0301"])
+def test_a_name_that_only_ends_like_a_function_does_not_stand_for_it(prefix):
+    pp = f'# 1 "{EDITABLE}"\nstatic int {prefix}peek(int x)\n{{\n    return x;\n}}\nint (peek)(int x)\n{{\n    return x;\n}}\n'
+    flags = entry_flags(EDITABLE, pp, [], [EDITABLE])
+    assert flags.functions == frozenset() and flags.insertions == () and flags.problems == ()
+    linked = table(symbol("peek", EDITABLE))
+    assert len(uninstrumented_functions(linked, flags.functions, [EDITABLE])) == 1
+
+
 def test_functions_from_another_editable_file_included_by_the_unit_get_the_check_too():
     pp = f'# 1 "src/a.c"\n# 1 "src/b.c" 1\nstatic int b(int x)\n{{\n    return x;\n}}\n# 2 "src/a.c" 2\nint a(int x)\n{{\n    return b(x);\n}}\n'
     assert entry_flags("src/a.c", pp, [], ["src/a.c", "src/b.c"]).functions == {("src/a.c", "a"), ("src/b.c", "b")}

@@ -9,8 +9,10 @@ from cbmc_support import FIX, make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.operand_conversions import TREE_FLAGS
 from leanc.backends.cbmc.preprocess import PREPROCESS_FLAG, preprocess_argv, without_banner
 from leanc.backends.cbmc.program_inputs import ProgramInputs, prepare_inputs
+from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, vacuity_divergence
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.loader import load_spec
@@ -80,7 +82,10 @@ def test_every_example_harness_preprocesses_to_the_same_program_in_both_builds(t
     invocations = []
     inputs = prepare_inputs(ctx, cbmc_limits(ctx), invocations, with_vacuity=True)
     assert isinstance(inputs, ProgramInputs), inputs.summary
-    assert len(invocations) == 2 * (len(spec.sources.editable) + 1) + len(spec.sources.editable)
+    preprocessings = [invocation for invocation in invocations if TREE_FLAGS[-1] not in invocation.argv]
+    assert len(preprocessings) == 3 * (len(spec.sources.editable) + 1)
+    assert inputs.unconverted is None
+    assert dict(inputs.project_text) == dict.fromkeys([*spec.sources.editable, spec.verification.harness], Agreement.SAME_TOKENS)
     assert inputs.sites and all(site.origin is not None for site in inputs.sites)
     if spec.inductive is not None:
         verify, vacuity = (_preprocessed_harness(ctx, spec.inductive.harness, mode) for mode in (False, True))

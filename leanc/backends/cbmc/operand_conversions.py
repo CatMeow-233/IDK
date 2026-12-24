@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from leanc.backends.cbmc.argv import compile_translation
+from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESSOR_STANDARDS, STANDARD_FLAG_PREFIX
+from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
+from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS, snapshot_file
+from leanc.backends.clang import sandbox_visible_path
+from leanc.foundation.models import Diagnostic, Location
+from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.status import Outcome
+from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
+from leanc.rules.c_text import LITERAL_RE, has_uncertain_literal_ends, without_directives
+from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
+from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
+from leanc.rules.preprocessor import origin_lines
+from leanc.specs.unapplied_flags import without_tool_output
+from leanc.toolchain.context import BackendContext
+
+__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "may_compute_differently", "operands_converted"]
+
+OPERAND_RULE_ID = "operand-types"
+MAX_DUMP_BYTES = 512 * 1024 * 1024
+TYPE_OPTION_PREFIXES = ("-f", "-m")
+SIGNED_OVERFLOW_TRAP = "-ftrapv"
+SHORT_ENUM_FLAGS = {"-fshort-enums": True, "-fno-short-enums": False}
+GCC_TEXT_FLAGS = (
+    "-undef",
+    "-D__malloc__(...)=__malloc__",
+    "-D_Float32=float",
+    "-D_Float64=double",
+    "-D_Float32x=double",
+    "-D_Float64x=long double",
+    "-D_Float128=__float128",
+)
+QUIET_FLAGS = ("-Wno-everything", "-fno-color-diagnostics", "-fno-caret-diagnostics")
+TREE_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
+CODE_FLAGS = ("-femit-all-decls", *WHOLE_CODE_FLAGS)
+UNIT_FILE = "unit.c"
+RAW_STRING_START = 'R"'
+AS_WRITTEN = "as written"
+CONVERTED = "converted"
+WITH_SIGNED_ENUMS = "with signed enums"
+NO_OPERAND_AGREEMENT = (
+    "CBMC gives enum operands and the values of bit-fields other types than clang, and it sets some unions and _Bool bit-fields otherwise; "
+    "Lean C could not show that CBMC computes with those of this unit as the build does"
+)
+SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
+MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
+SIGN_STILL_READ = (
+    "after the explicit conversions clang's code still depends on the sign of an enum type; Lean C does not convert every enum "
+    "operand (for example not in a typeof, an array size, a built-in function or inline assembly); cast it to unsigned int there"
+)
+NOT_CONVERTIBLE_IN_PLACE = (
+    "clang does not compile the text with the explicit conversions; an in-place operator on a register object or an enum "
+    "bit-field cannot be converted, write `x = x >> 1` instead of `x >>= 1`"
+)
+
+ClangRunner = Callable[[str, list[str], Limits], ProcResult]
+
+
+@dataclass(frozen=True)
+class _Unit:
+    ctx: BackendContext
+    limits: Limits
+    source: str
+    directory: Path
+    run: ClangRunner
+
+    def refused(self, code: RefusedCode, text: str) -> ToolProblem:
+        if code.offset is None:
+            return self.problem(str(code))
+        origin = origin_lines(text)[text.encode("utf-8").count(b"\n", 0, code.offset)]
+        if origin is None:
+            return self.problem(str(code))
+        place = Location(file=snapshot_file(self.ctx)(origin.file) or origin.file, line=origin.line)
+        return self.problem(f"{place.short()}: {code}", place=place)
+
+    def problem(
+        self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE, place: Location | None = None
+    ) -> ToolProblem:
+        unit = f"{self.source} in {function}()" if function else self.source
+        summary = f"{unit}: {NO_OPERAND_AGREEMENT}: {why}"
+        location = place or Location(file=self.source, function=function or None)
+        found = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=location)
+        return ToolProblem(outcome, summary, [found], self.source)
+
+    def output(self, version: str, text: str, flags: tuple[str, ...]) -> str | ToolProblem:
+        path = self.directory / UNIT_FILE
+        path.write_text(text, encoding="utf-8")
+        mode = compile_translation(self.ctx.spec).standard_mode
+        standard = STANDARD_FLAG_PREFIX + CBMC_PREPROCESSOR_STANDARDS[mode.flag if mode else CBMC_DEFAULT_MODE]
+        type_options = [
+            entry
+            for entry in without_tool_output(self.ctx.spec.compile.flags)
+            if entry.startswith(TYPE_OPTION_PREFIXES) and entry != SIGNED_OVERFLOW_TRAP
+        ]
+        argv = [
+            str(self.ctx.tools.clang), standard, *type_options, *GCC_TEXT_FLAGS, *QUIET_FLAGS, *flags, sandbox_visible_path(path),
+        ]
+        limits = replace(self.limits, max_output_bytes=MAX_DUMP_BYTES)
+        what = f"clang {'tree' if flags is TREE_FLAGS else 'code'} of {self.source} ({version})"
+        proc = self.run(what, argv, limits)
+        failed = auxiliary_run_problem(what, proc, limits)
+        if failed is None:
+            return proc.stdout
+        refused_conversion = version == CONVERTED and failed.outcome is Outcome.ERROR
+        return self.problem(f"{NOT_CONVERTIBLE_IN_PLACE}: {failed.summary}" if refused_conversion else failed.summary, failed.outcome)
+
+    def converted(self, text: str) -> str | ToolProblem:
+        view = clang_view(text)
+        tree = self.output(AS_WRITTEN, view, TREE_FLAGS)
+        if isinstance(tree, ToolProblem):
+            return tree
+        try:
+            root = parsed_tree(tree)
+            refuse_misread_initialisers(root, view)
+            rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
+        except RefusedCode as unreadable:
+            return self.refused(unreadable, text)
+        if not rewrite.operands and not rewrite.signed_types:
+            return text
+        code = self.output(AS_WRITTEN, view, CODE_FLAGS)
+        converted = self.output(CONVERTED, rewrite.converted(view), CODE_FLAGS) if rewrite.operands else code
+        signed = self.output(WITH_SIGNED_ENUMS, rewrite.with_signed_enums(view), CODE_FLAGS) if rewrite.signed_types else converted
+        for module in (code, converted, signed):
+            if isinstance(module, ToolProblem):
+                return module
+        changed = differing_function(code, converted)
+        if changed is not None:
+            return self.problem(MEANING_CHANGED, function=changed)
+        still_read = differing_function(converted, signed, whatever_the_sign=True)
+        if still_read is not None:
+            return self.problem(SIGN_STILL_READ, function=still_read)
+        return rewrite.converted(text)
+
+
+def may_compute_differently(text: str) -> bool:
+    code = without_directives(text)
+    if RAW_STRING_START in code or has_uncertain_literal_ends(code):
+        return True
+    code = LITERAL_RE.sub("", code)
+    return may_read_enums_differently(text) or may_hold_a_bit_field(code) or may_initialise_differently(code)
+
+
+def operands_converted(
+    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
+) -> str | ToolProblem:
+    unit = _Unit(ctx, limits, source, directory, run)
+    requested = [SHORT_ENUM_FLAGS[entry] for entry in ctx.spec.compile.flags if entry in SHORT_ENUM_FLAGS]
+    if requested and requested[-1] and may_read_enums_differently(text):
+        return unit.problem(SHORT_ENUMS_PROBLEM)
+    directory.mkdir(parents=True, exist_ok=True)
+    return unit.converted(text)

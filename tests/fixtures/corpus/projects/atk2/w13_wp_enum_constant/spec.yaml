@@ -1,0 +1,28 @@
+leanc_spec: 1
+spec_id: w13-wp-enum-constant
+version: 1
+title: "A bound that is a constant of an unnamed enum"
+requirement: |
+  Clear the cell with the given number (1 to 4); number 0 clears nothing.
+language: {name: c, standard: c17}
+target:
+  function: w_drop
+  signature: "void w_drop(unsigned char *cells, int used)"
+  params:
+    - {name: cells, type: "unsigned char *", description: "value"}
+    - {name: used, type: "int", description: "value"}
+  returns: {type: "void", description: "value"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

@@ -18,6 +18,15 @@ typedef struct { char tag[2]; short value; } record;
 static const int days[2] = {31, 28};
 static inline int counted(void) { static int calls; return ++calls; }
 """
+UNUSED_MACROS = """\
+static inline int step(int *p) { return ++*p; }
+#define step(p) 5
+#define OPEN (
+#pragma push_macro("LOW")
+#define LOW 3
+#pragma pop_macro("LOW")
+enum { LOW = 4 };
+"""
 FIRST = '#include "add.h"\nint total;\nint same(int a) { static const int table[2] = {1, 2}; int x = 0; return table[x]; }\n'
 SECOND = """\
 #include "add.h"
@@ -46,8 +55,8 @@ def test_every_editable_file_is_read_with_the_types_of_system_headers(tmp_path, 
     '#ifdef __clang__\n_Pragma("clang diagnostic ignored \\"-Weverything\\"")\n#endif',
 ])
 def test_a_side_effect_of_an_overridden_initializer_is_found_whatever_silences_clang(tmp_path, needs_clang, silenced_by):
-    header = f"{silenced_by}\n{HEADER}static inline int over(int a) {{ int u[1] = {{counted(), [0] = 5}}; return u[a]; }}\n"
-    source = '#include "add.h"\nint same(int a) { int *unused = a; int t[3] = {[0 ... 2] = 7, [1] = 5};\n    int u[1] = {a++, [0] = 5}; return t[0] + u[0]; }\n'
+    header = f"{silenced_by}\n{HEADER}static inline int over(int a) {{ int u[1] = {{counted(), [0] = 5}}; return u[a]; }}\n{UNUSED_MACROS}"
+    source = '#include "add.h"\nint same(int a) { int *unused = a; int t[3] = {[0 ... 2] = 7, [1] = 5};\n    int u[1] = {step OPEN &a), [0] = 5}; return t[0] + u[0]; }\n'
     ctx = make_project(tmp_path, header=header, src=source, function="same")
     ctx.spec.compile.flags += ["-w", "-Werror=unused-variable", "-pedantic-errors", "-Wno-initializer-overrides", "-Wno-int-conversion"]
     gate = WpGate(ctx)
@@ -55,5 +64,5 @@ def test_a_side_effect_of_an_overridden_initializer_is_found_whatever_silences_c
     gate.raw_root.mkdir(parents=True)
     assert "src/impl.c" in project_declarations(gate)
     text = gate.invoke("text", "clang", clang_trace_argv(ctx, "src/impl.c", gate.work / "list" / "entered.txt"), gate.limits).stdout
-    in_header = ("include/add.h", len(header.splitlines()), OVERRIDDEN_INITIALIZER)
+    in_header = ("include/add.h", len(header.splitlines()) - UNUSED_MACROS.count("\n"), OVERRIDDEN_INITIALIZER)
     assert overridden_initializers(gate, 0, text) == [in_header, ("src/impl.c", 3, OVERRIDDEN_INITIALIZER)]

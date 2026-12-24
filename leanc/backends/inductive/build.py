@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, cprover_declarations
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
@@ -37,13 +38,16 @@ from leanc.backends.inductive.harness_calls import (
     return_probe_label,
     body_references,
 )
+from leanc.backends.inductive.harness_operands import converted_harness_texts
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
+from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
     UnitRole,
     checked_text_problem,
+    converted_text,
     inductive_models_path,
     preprocess_unit,
 )
@@ -106,6 +110,7 @@ class InductiveBuild:
     vacuity: BuiltProgram | None = None
     bodiless: tuple[str, ...] = ()
     cprover: str = ""
+    harness_text: str = ""
 
     @property
     def built(self) -> bool:
@@ -115,6 +120,7 @@ class InductiveBuild:
         return {
             "cprover": self.cprover,
             "argv": dict(self.argv),
+            "harness_text": self.harness_text,
             "contracts": [item.contract.location for item in self.contracts],
             "claimed_calls": [{"function": call.function, "location": call.where} for call in self.claimed_calls],
             "probes": {
@@ -159,6 +165,7 @@ class _Builder:
     layouts: dict[BuildMode, HarnessLayout] = field(default_factory=dict)
     models_text: str = ""
     models_unit: TrustedUnit | None = None
+    compared_harness: ComparedHarness | None = None
     harness_units: dict[BuildMode, TrustedUnit] = field(default_factory=dict)
     entries: tuple[FunctionEntry, ...] = ()
 
@@ -237,19 +244,57 @@ class _Builder:
             words = cbmc_only_word_problems(unit.text, gcc_names_for(self.ctx.spec))
             if words:
                 return tool_error(f"the inductive harness {harness} ({mode.value} build) {WORD_RULE}", words)
-            layout = harness_layout(unit.text, self.claimed, harness)
-            if layout.problems:
-                return tool_error(f"the inductive harness {harness} ({mode.value} build) breaks the harness rules", layout.problems)
-            self.layouts[mode] = layout
+            divergent = front_end_words(self.ctx, [unit.text]).listed()
+            if divergent:
+                return tool_error(f"the inductive harness {harness} ({mode.value} build) {DIVERGENT_WORDS}", divergent)
+            problem = self.lay_out_harness(mode, unit.text)
+            if problem is not None:
+                return problem
         self.result.claimed_calls = self.layouts[BuildMode.VERIFY].calls
         self.result.reach_sites = reach_sites(self.harness[BuildMode.VACUITY].text)
         self.result.harness_assumptions = assumption_texts(self.harness[BuildMode.VERIFY].text, self.layouts[BuildMode.VERIFY].assumes)
         self.result.editable_assumptions = listed_assumptions(unit.pp for unit in self.editable)
         return None
 
+    def lay_out_harness(self, mode: BuildMode, text: str) -> BuildProblem | None:
+        harness = self.inductive.harness
+        layout = harness_layout(text, self.claimed, harness)
+        if layout.problems:
+            return tool_error(f"the inductive harness {harness} ({mode.value} build) breaks the harness rules", layout.problems)
+        self.layouts[mode] = layout
+        return None
+
     def check_harness_declarations(self) -> BuildProblem | None:
         texts = {mode: unit.text for mode, unit in self.harness.items()}
         return harness_implicit_int_problem(self.steps, self.root, self.inductive.harness, texts)
+
+    def check_harness_text(self) -> BuildProblem | None:
+        text = self.harness[BuildMode.VERIFY].text
+        compared = harness_text_agreement(self.steps, self.root, self.inductive.harness, text)
+        if isinstance(compared, BuildProblem):
+            return compared
+        self.compared_harness = compared
+        self.result.harness_text = compared.agreement.value
+        return None
+
+    def convert_operands(self) -> BuildProblem | None:
+        for position, unit in enumerate(self.editable):
+            text = converted_text(self.ctx, unit.rel, unit.pp)
+            if isinstance(text, BuildProblem):
+                return text
+            self.editable[position] = replace(unit, pp=text)
+        texts = converted_harness_texts(self.steps, self.root, self.inductive.harness, self.harness[BuildMode.VACUITY].text)
+        if isinstance(texts, BuildProblem):
+            return texts
+        for mode, text in texts.items():
+            self.harness[mode] = replace(self.harness[mode], text=text)
+            problem = self.lay_out_harness(mode, text)
+            if problem is not None:
+                return problem
+        return None
+
+    def check_harness_constants(self) -> BuildProblem | None:
+        return harness_constant_problem(self.steps, self.root, self.compared_harness, self.harness[BuildMode.VERIFY].text)
 
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
@@ -374,6 +419,9 @@ class _Builder:
             self.check_editable_entry_point,
             self.check_harness,
             self.check_harness_declarations,
+            self.check_harness_text,
+            self.convert_operands,
+            self.check_harness_constants,
             self.match_sites,
         ):
             problem = step()

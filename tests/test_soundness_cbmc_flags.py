@@ -8,7 +8,9 @@ from clang_driver_support import cc1_args, minimal_source
 from leanc.backends.cbmc import build_cbmc_argv, run_cbmc
 from leanc.backends.cbmc.preprocess import preprocess_argv
 from leanc.backends.cbmc.compile_flags import (
+    UNDEFINE_OPTIONS,
     cbmc_host_profile,
+    flags_without,
     platform_architecture,
     translate_compile_options,
 )
@@ -66,14 +68,14 @@ def _unapplied_lines(res) -> list[str]:
 def test_macros_follow_compiler_order_and_undefines_cancel():
     translation = _translate(["-DA=1", "-DB", "-UA", "-UPREDEFINED", "-DC"], defines=["D=4", "-DE"])
     assert translation.macro_args == ("-DB", "-DC", "-DD=4", "-DE")
-    assert translation.not_applied == ("-UPREDEFINED",)
+    assert translation.not_applied == ("-UA", "-UPREDEFINED")
 
 
 def test_ndebug_from_flags_or_defines_is_dropped_unless_undefined_again():
     dropped = _translate(["-DNDEBUG"], defines=["NDEBUG=1"])
     assert dropped.macro_args == () and dropped.dropped_defines == ("-DNDEBUG", "NDEBUG=1")
     cancelled = _translate(["-DNDEBUG", "-UNDEBUG"])
-    assert cancelled.dropped_defines == () and cancelled.not_applied == ()
+    assert cancelled.dropped_defines == () and cancelled.not_applied == ("-UNDEBUG",)
 
 
 def test_include_paths_char_and_standard_are_forwarded():
@@ -86,7 +88,22 @@ def test_include_paths_char_and_standard_are_forwarded():
 
 def test_undefine_cancels_a_function_like_define():
     translation = _translate(["-DTWICE(x)=x", "-UTWICE"])
-    assert translation.macro_args == () and translation.not_applied == ()
+    assert translation.macro_args == () and translation.not_applied == ("-UTWICE",)
+
+
+@pytest.mark.parametrize(
+    "flags, left_out, kept",
+    [
+        (["-DA=1", "-O2", "-UA"], ["-UA"], ["-O2"]),
+        (["-DA=1", "-DB", "-UA", "-DA=1"], ["-UA"], ["-DB", "-DA=1"]),
+        (["--define-macro=A(x)=x", "--undefine-macro=A"], ["--undefine-macro=A"], []),
+        (["-DA=1", "-UA", "-mavx2"], ["-mavx2"], ["-DA=1", "-UA"]),
+        (["-DA=1", "-UA=1"], ["-UA=1"], ["-DA=1"]),
+    ],
+)
+def test_flags_left_out_keep_the_macros_cbmc_is_given(flags, left_out, kept):
+    assert flags_without(flags, left_out) == kept
+    assert _translate(kept).macro_args == _translate(flags).macro_args
 
 
 def test_function_like_ndebug_is_dropped_like_ndebug():
@@ -189,8 +206,8 @@ def test_mutation_unsigned_char_flag_reaches_cbmc(tmp_path, needs_cbmc):
         assert _unapplied_lines(signed) == []
 
 
-def test_unapplied_flags_are_disclosed_without_changing_the_verdict(tmp_path, needs_cbmc):
-    flags = ["-Wall", "-Wextra", "-std=c99", "-Iinclude", "-funsigned-char", "-O2", "-ffast-math", "-mavx2"]
+def test_unapplied_flags_that_keep_the_program_are_disclosed_without_changing_the_verdict(tmp_path, needs_cbmc):
+    flags = ["-Wall", "-Wextra", "-std=c99", "-Iinclude", "-funsigned-char", "-O2", "-mavx2"]
     ctx = project_with_compile(
         tmp_path, flags=flags, src="arr_get_ok", harness="arr_get_harness", function="arr_get", coverage=True
     )
@@ -199,7 +216,7 @@ def test_unapplied_flags_are_disclosed_without_changing_the_verdict(tmp_path, ne
     assert set(res.details["argv"]) == {"verify", "vacuity", "coverage"}
     assert all("--unsigned-char" in argv and "--c99" in argv for argv in res.details["argv"].values())
     (line,) = _unapplied_lines(res)
-    assert line.startswith(UNAPPLIED_LINE + "-O2, -ffast-math, -mavx2 - ")
+    assert line.startswith(UNAPPLIED_LINE + "-O2, -mavx2 - ")
     assert "IEEE-754" in line and "fast-math" in line and "-m ISA" in line and "optimisation" in line
     assert "-Wall" not in line
     assert res.details["compile_flags"]["no_semantic_effect"] == ["-Wall", "-Wextra"]
@@ -229,7 +246,10 @@ def test_default_flags_add_no_disclosure(tmp_path, needs_cbmc):
 
 @pytest.mark.parametrize("aliased, canonical", GCC_LONG_ALIASES, ids=lambda flags: " ".join(flags))
 def test_gcc_long_aliases_translate_like_their_short_spellings(aliased, canonical):
-    assert _translate(aliased).details() == _translate(canonical).details()
+    alias, short = _translate(aliased).details(), _translate(canonical).details()
+    for details, flags in ((alias, aliased), (short, canonical)):
+        assert details.pop("not_applied") == [flag for flag in flags if flag.startswith(UNDEFINE_OPTIONS)]
+    assert alias == short
 
 
 @pytest.mark.parametrize("aliased, canonical", GCC_LONG_ALIASES, ids=lambda flags: " ".join(flags))

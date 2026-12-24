@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from leanc import __version__
+from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.foundation.errors import ProviderError
 from leanc.foundation.models import RunRecord, VerificationResult
 from leanc.foundation.status import REPAIRABLE, Status, is_success
 from leanc.foundation.workspace import Workspace
+from leanc.pipeline.attempt_feedback import SPEC_REMEDY, flag_refusals, harness_problems
 from leanc.pipeline.commands.console import Console, setup_logging
 from leanc.pipeline.commands.session import (
     GENERATED_UNVERIFIED_STATUS,
@@ -100,11 +103,21 @@ def _candidate_only(args, rec: RunRecord) -> bool:
     return args.no_write and bool(rec.repair_rounds) and is_success(rec.status)
 
 
+def _spec_allows_success(rec: RunRecord, spec: Spec, step: str, measured: Sequence[str] = ()) -> bool:
+    refusal = static_flag_refusal(spec) or "; ".join(measured)
+    if not refusal:
+        return True
+    rec.messages.append(f"{step} not attempted, no provider was called: {refusal}; {SPEC_REMEDY}")
+    return False
+
+
 def _repair_and_record(
     args, rec: RunRecord, spec_path: Path, spec: Spec, root: Path, run_dir: Path, initial: VerificationResult
 ) -> None:
     provider = None
     if _needs_repair_provider(initial):
+        if not _spec_allows_success(rec, spec, "repair", [*flag_refusals(initial), *harness_problems(initial)]):
+            return
         try:
             provider = make_provider(args, root, run_dir)
         except ProviderError as exc:
@@ -211,7 +224,9 @@ def cmd_run(args) -> int:
         if args.check_unapproved:
             _record_unapproved_check(args, rec, spec_path, root, run_id, run_dir)
         return finish_run(rec, run_dir, console)
-    if _sources_to_generate(args, spec, root) and not _generation_succeeded(args, rec, spec, root, run_dir):
+    if _sources_to_generate(args, spec, root) and not (
+        _spec_allows_success(rec, spec, "generation") and _generation_succeeded(args, rec, spec, root, run_dir)
+    ):
         return finish_run(rec, run_dir, console)
     initial = _verify_sources(args, spec_path, root, run_id, run_dir)
     rec.initial_verification = initial

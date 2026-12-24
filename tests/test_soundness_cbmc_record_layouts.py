@@ -11,8 +11,15 @@ from record_layout_support import (
     UNION_TAIL,
     Shape,
     clang_index_is_outside_the_window,
+    clang_runs_the_index_outside_the_window,
+    held_layout_problem,
     layout_error,
+    step_of,
+    without_comparing_layouts_and_constants,
+    without_the_operand_conversions,
     without_the_layout_step,
+    without_the_text_comparison,
+    without_the_word_rule,
 )
 
 from leanc.backends.cbmc import run_cbmc
@@ -43,7 +50,6 @@ TYPE_NAMES_OF_EVERY_KIND = "\n".join(
         "typedef int (*w_callback)(int);",
         "typedef const unsigned long w_fixed;",
         "typedef _Atomic int w_shared;",
-        "typedef long double w_real;",
         "typedef int w_none[0];",
         "typedef double w_grid[2][3];",
         "typedef __int128 w_wide;",
@@ -135,11 +141,10 @@ DIVERGENT_TWINS = {
         "4 bytes for CBMC, 8 bytes for clang",
     ),
 }
+RECORD_ONLY_THE_TEXT_OF_CBMC_DECLARES = Shape(
+    "#ifndef __clang__\nstruct w_only { int a; };\nstatic struct w_only w_keep;\nint w_pick(void) { return w_keep.a; }\n#endif"
+)
 RECORDS_ONE_TOOL_LISTS = {
-    "record only the text CBMC analyses declares": (
-        Shape("#ifndef __clang__\nstruct w_only { int a; };\nstatic struct w_only w_keep;\nint w_pick(void) { return w_keep.a; }\n#endif"),
-        ONLY_CBMC_LISTS,
-    ),
     "unused static object of an unnamed record type": (Shape("static struct { int a; } w_unused;"), ONLY_CLANG_LISTS),
     "unused local record": (
         Shape("static unsigned w_width(void) { struct w_local { int a; }; return 4; }", "w_width() - 4"),
@@ -174,6 +179,7 @@ REAL_BUGS_BOTH_TOOLS_SEE = {
 }
 AGREEING_PROGRAMS = {
     "type names of every kind": Shape(TYPE_NAMES_OF_EVERY_KIND),
+    "typedef of long double": Shape("typedef long double w_real;"),
     "long double member": Shape("struct w_frame { long double x; char c; };\nstatic struct w_frame keep;", "(unsigned)keep.c"),
     "variadic function": Shape(VARIADIC_USER),
     "local record in use": Shape(
@@ -202,23 +208,13 @@ AGREEING_PROGRAMS = {
         "struct __attribute__((__packed__)) w_frame { char c; int i; };", "sizeof(struct w_frame) - 5"
     ),
 }
-OPEN_GAPS = {
-    "size of va_list": Shape("#include <stdarg.h>", "sizeof(va_list) / 6"),
+SHAPES_OF_REFUSED_TYPES = {
+    "typedef of a complex type": DIVERGENT_TWINS["typedef of a complex type"][0],
+    "typedef of long double": AGREEING_PROGRAMS["typedef of long double"],
+    "long double member": AGREEING_PROGRAMS["long double member"],
     "alignment of a complex type": Shape("", "_Alignof(_Complex double) / 2"),
-    "alignment of a vector type": Shape("", "_Alignof(int __attribute__((vector_size(16)))) / 4"),
-    "alignment requested on a variable": Shape(
-        "static unsigned char w_spare[16] __attribute__((__aligned__));", "__alignof__(w_spare) / 4"
-    ),
-    "atomic record object the program only measures": Shape(
-        "struct w_three { unsigned char a[3]; };\nstatic _Atomic struct w_three w_cell;", "sizeof(w_cell)"
-    ),
-    "atomic record type inside an expression": Shape(
-        "struct w_three { unsigned char a[3]; };", "sizeof(_Atomic struct w_three)"
-    ),
-    "atomic record returned by a function the unit only declares": Shape(
-        "struct w_three { unsigned char a[3]; };\nstatic _Atomic struct w_three w_make(void);", "sizeof(w_make())"
-    ),
 }
+LAYOUT_NO_SIZE_WORD_MEASURES = Shape(f"{UNION_TAIL}\nstatic struct w_frame w_f;", f"32 - {step_of('w_f')}")
 REFUSED_FLAGS = [
     "-fdebug-prefix-map=/x=/y",
     "-ffile-prefix-map=/x=/y",
@@ -228,7 +224,20 @@ REFUSED_FLAGS = [
 ]
 
 
+@pytest.fixture
+def word_rule_off_for_refused_types(name, monkeypatch):
+    if name in SHAPES_OF_REFUSED_TYPES:
+        without_the_word_rule(monkeypatch)
+
+
+@pytest.mark.parametrize("name", SHAPES_OF_REFUSED_TYPES)
+def test_a_type_the_word_rule_refuses_keeps_the_gate_from_passing(tmp_path, needs_layout_tools, name):
+    res = run_cbmc(SHAPES_OF_REFUSED_TYPES[name].project(tmp_path))
+    assert res.outcome is Outcome.INCONCLUSIVE and res.details["front_end_words"], res.summary
+
+
 @pytest.mark.parametrize("name", DIVERGENT_TWINS)
+@pytest.mark.usefixtures("word_rule_off_for_refused_types")
 def test_a_layout_only_clang_compiles_stops_the_gate(tmp_path, needs_layout_tools, name):
     shape, fragment = DIVERGENT_TWINS[name]
     assert clang_index_is_outside_the_window(tmp_path, shape)
@@ -236,9 +245,11 @@ def test_a_layout_only_clang_compiles_stops_the_gate(tmp_path, needs_layout_tool
 
 
 @pytest.mark.parametrize("name", DIVERGENT_TWINS)
-def test_without_the_layout_step_cbmc_passes_the_out_of_bounds_write(tmp_path, needs_layout_tools, monkeypatch, name):
+@pytest.mark.usefixtures("word_rule_off_for_refused_types")
+def test_without_both_comparisons_cbmc_passes_the_out_of_bounds_write(tmp_path, needs_layout_tools, monkeypatch, name):
     shape, _ = DIVERGENT_TWINS[name]
-    without_the_layout_step(monkeypatch)
+    without_comparing_layouts_and_constants(monkeypatch)
+    without_the_operand_conversions(monkeypatch)
     res = run_cbmc(shape.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
 
@@ -253,17 +264,22 @@ def test_a_layout_both_tools_share_reaches_the_counterexample(tmp_path, needs_la
 
 
 @pytest.mark.parametrize("name", AGREEING_PROGRAMS)
+@pytest.mark.usefixtures("word_rule_off_for_refused_types")
 def test_an_agreeing_program_passes(tmp_path, needs_layout_tools, name):
     res = run_cbmc(AGREEING_PROGRAMS[name].project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary
     assert res.diagnostics == []
 
 
-@pytest.mark.parametrize("name", OPEN_GAPS)
-def test_open_gap_a_type_without_a_project_name_is_not_compared(tmp_path, needs_layout_tools, name):
-    shape = OPEN_GAPS[name]
-    assert clang_index_is_outside_the_window(tmp_path, shape)
-    assert run_cbmc(shape.project(tmp_path)).outcome is Outcome.PASS
+def test_a_layout_no_size_word_measures_stops_the_gate(tmp_path, needs_layout_tools):
+    assert clang_runs_the_index_outside_the_window(tmp_path, LAYOUT_NO_SIZE_WORD_MEASURES)
+    layout_error(run_cbmc(LAYOUT_NO_SIZE_WORD_MEASURES.project(tmp_path)), "32 bytes for CBMC, 20 bytes for clang")
+
+
+def test_without_the_layout_step_the_constant_check_does_not_see_that_layout(tmp_path, needs_layout_tools, monkeypatch):
+    without_the_layout_step(monkeypatch)
+    res = run_cbmc(LAYOUT_NO_SIZE_WORD_MEASURES.project(tmp_path))
+    assert res.outcome is Outcome.PASS, res.summary
 
 
 def test_the_compared_records_and_probes_are_counted(tmp_path, needs_layout_tools):
@@ -285,6 +301,23 @@ def test_the_refused_one_tool_records_belong_to_honest_programs(tmp_path, needs_
     shape, _ = RECORDS_ONE_TOOL_LISTS[name]
     without_the_layout_step(monkeypatch)
     assert run_cbmc(shape.project(tmp_path)).outcome is Outcome.PASS
+
+
+def test_a_record_only_the_text_of_cbmc_declares_is_refused_by_the_layout_step_and_by_the_text_comparison(tmp_path, needs_layout_tools):
+    res = run_cbmc(RECORD_ONLY_THE_TEXT_OF_CBMC_DECLARES.project(tmp_path))
+    assert res.outcome is Outcome.INCONCLUSIVE and "print different project text" in res.summary, res.summary
+    held_layout_problem(res, ONLY_CBMC_LISTS)
+
+
+def test_the_layout_step_alone_refuses_a_record_only_the_text_of_cbmc_declares(tmp_path, needs_layout_tools, monkeypatch):
+    without_the_text_comparison(monkeypatch)
+    layout_error(run_cbmc(RECORD_ONLY_THE_TEXT_OF_CBMC_DECLARES.project(tmp_path)), ONLY_CBMC_LISTS)
+
+
+def test_without_both_steps_a_record_only_the_text_of_cbmc_declares_passes(tmp_path, needs_layout_tools, monkeypatch):
+    without_the_text_comparison(monkeypatch)
+    without_the_layout_step(monkeypatch)
+    assert run_cbmc(RECORD_ONLY_THE_TEXT_OF_CBMC_DECLARES.project(tmp_path)).outcome is Outcome.PASS
 
 
 def test_a_record_named_like_a_probe_is_an_error(tmp_path, needs_layout_tools):

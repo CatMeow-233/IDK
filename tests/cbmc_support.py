@@ -18,12 +18,20 @@ OWN_RECORD_ENTRY = (
     "  Size:192\n  DataSize:192\n  Alignment:64\n  FieldOffsets: [0, 32, 64, 128]>\n"
 )
 OWN_RECORDS_LISTING = "".join(OWN_RECORD_ENTRY.format(tag=tag) for tag in sorted(BUILTIN_RECORD_TAGS))
+FOUR_FOR_EVERY_CONSTANT = (
+    'case "$last" in */constants/clang_values/*) grep -o "leanc-constant:[0-9]*" "$last" | '
+    'while read -r mark; do printf "x: error: %s\\nx: note: expression evaluates to \'4 == -1\'\\n" "$mark"; done >&2; exit 1;; esac\n'
+)
+PRINT_WITHOUT_COMMENTS = "sed -e 's:/[*].*[*]/::' -e '\\:/[*]:,\\:[*]/:s:.*::' \"$last\""
+EMPTY_SYNTAX_TREE = '{"kind": "TranslationUnitDecl"}'
 PASSTHROUGH_CLANG = (
     '#!/bin/sh\nprev=\nlisting=\nfor a in "$@"; do case "$a" in */includes/*.txt) : > "$a";; '
+    f"-ast-dump=json) echo '{EMPTY_SYNTAX_TREE}'; exit 0;; "
     f'{RECORD_LISTING_OPTION}) listing=1;; esac; '
     '[ "$prev" = "-o" ] && : > "$a"; prev="$a"; last="$a"; done\n'
     f"if [ -n \"$listing\" ]; then cat <<'LISTED'\n{OWN_RECORDS_LISTING}LISTED\nexit 0\nfi\n"
-    'echo "# 1 \\"$last\\""\ncat "$last"\n'
+    + FOUR_FOR_EVERY_CONSTANT
+    + f'echo "# 1 \\"$last\\""\n{PRINT_WITHOUT_COMMENTS}\n'
 )
 FAKE_CLANG_VERSION = "clang version 18.1.3"
 FAKE_LLVM_VERSION = "LLVM version 18.1.3"

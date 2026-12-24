@@ -38,13 +38,16 @@ from leanc.foundation.status import Outcome
 from leanc.rules.loop_sites import function_probe_label, loop_probe_label
 from leanc.toolchain.context import BackendContext
 
-TOOL_RUNS = 26
+TOOL_RUNS = 30
 PREPROCESS_RUNS = 4
 HARNESS_IMPLICIT_INT_RUNS = 2
-RUNS_BEFORE_SITE_MATCHING = PREPROCESS_RUNS + HARNESS_IMPLICIT_INT_RUNS
+HARNESS_TEXT_RUNS = 1
+HARNESS_CONSTANT_RUNS = 3
+RUNS_BEFORE_SITE_MATCHING = PREPROCESS_RUNS + HARNESS_IMPLICIT_INT_RUNS + HARNESS_TEXT_RUNS + HARNESS_CONSTANT_RUNS
 CONTRACTED_LINES = (6, 18, 29)
 HARNESS_PREPROCESS = "preprocess harness harness/inductive.c"
 HARNESS_VACUITY_PREPROCESS = "preprocess harness vacuity harness/inductive.c"
+HARNESS_CLANG_VIEW = "clang preprocess harness/inductive.c"
 EDITABLE_PREPROCESS = f"preprocess editable {TALLY_SOURCE}"
 UNDECLARED_WARNING = "harness/inductive.c:12:1: warning: function 'nondet_ulonglong' is not declared"
 EXTRA_LOOP = {"name": "tally_clear.0", "sourceLocation": {"file": TALLY_SOURCE, "function": "tally_clear", "line": "33"}}
@@ -244,8 +247,9 @@ def test_claimed_function_without_editable_definition_is_a_tool_error(tmp_path, 
     def call_extra(text: str) -> str:
         return text.replace("tally_clear(a, n);", "tally_clear(a, n); tally_extra(a, n);")
 
-    entries = mutated(recording, HARNESS_PREPROCESS, edit_stdout(call_extra))
-    entries = mutated(entries, HARNESS_VACUITY_PREPROCESS, edit_stdout(call_extra))
+    entries = recording
+    for label in (HARNESS_PREPROCESS, HARNESS_VACUITY_PREPROCESS, HARNESS_CLANG_VIEW):
+        entries = mutated(entries, label, edit_stdout(call_extra))
     build, replayer = replayed(context, entries)
     assert build.problem.outcome is Outcome.ERROR
     assert "tally_extra must have exactly one definition in the editable sources, found 0" in build.problem.describe()

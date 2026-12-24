@@ -4,10 +4,10 @@ import json
 import stat
 from pathlib import Path
 
-from cbmc_support import FIX, make_cbmc_project
+from cbmc_support import FIX, PRINT_WITHOUT_COMMENTS, make_cbmc_project
 
 from leanc.backends.cbmc.implicit_int import GCC_TOOL
-from leanc.backends.cbmc.program_inputs import CLANG_TOOL
+from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.foundation.models import StageResult, ToolInvocation
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -17,15 +17,16 @@ VACUITY_FLAG = "-DLEANC_VACUITY_CHECK"
 EDITABLE_SOURCE = "src/impl.c"
 EXECUTABLE_BITS = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 DIVERGENCE_PREPROCESS_RUNS = 4
-CLANG_PREPROCESS_RUNS = 1
+CLANG_PREPROCESS_RUNS = 2
 SYMBOL_TABLE_RUNS = 3
 IMPLICIT_INT_RUNS = 2
 DECLARATION_TABLE_RUNS = 1
 PROPERTY_LIST_RUNS = 1
-RECORD_LAYOUT_TOOLS = (CLANG_TOOL, CLANG_TOOL, DWARFDUMP_NAME, CLANG_TOOL, CLANG_TOOL, DWARFDUMP_NAME, "cbmc")
+RECORD_LAYOUT_TOOLS = (CLANG_TOOL, DWARFDUMP_NAME, CLANG_TOOL, CLANG_TOOL, DWARFDUMP_NAME, "cbmc")
 RECORD_LAYOUT_RUNS = len(RECORD_LAYOUT_TOOLS)
 RECORD_LAYOUT_TABLE_RUN = RECORD_LAYOUT_RUNS - 1
-MARKED_SOURCE = 'echo "# 1 \\"$last\\""; cat "$last"'
+CONSTANT_TOOLS = (CLANG_TOOL, CLANG_TOOL, "cbmc")
+MARKED_SOURCE = f'echo "# 1 \\"$last\\""; {PRINT_WITHOUT_COMMENTS}'
 FRONTEND_PASSTHROUGH = (
     'for a in "$@"; do last="$a"; done\n'
     'for a in "$@"; do [ "$a" = "--preprocess" ] && { echo "CBMC version 5.95.1 (cbmc-5.95.1) 64-bit"; '

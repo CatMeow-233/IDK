@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: n19-bit-field-accented-name-in-typeof
+version: 1
+title: "typeof of a comma expression that ends in a bit-field with an accented name"
+requirement: |
+  Add up count bytes; without a table the sum is zero.
+language: {name: c, standard: c17}
+target:
+  function: w_sum
+  signature: "unsigned w_sum(const unsigned char *data, size_t count)"
+  returns: {type: "unsigned", description: "r"}
+contract:
+  postconditions:
+    - {id: POST1, text: "ok"}
+  safety:
+    - {id: SAFE1, text: "safe", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow, conversion]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

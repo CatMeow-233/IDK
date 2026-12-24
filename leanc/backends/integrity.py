@@ -457,8 +457,8 @@ class _CIntegrityGate(_IntegrityGate):
         return source_violations(self.spec, rel, text, headers=self.headers)
 
     def preprocessed_violations(self, rel: str, preprocessed: str) -> list[PolicyViolation]:
-        prefixes = bool(gcc_preprocessed_verifiers(self.spec))
-        return preprocessed_violations(rel, preprocessed, tuple(self.spec.sources.headers), prefixes=prefixes)
+        gcc_reads_the_code = bool(gcc_preprocessed_verifiers(self.spec))
+        return preprocessed_violations(rel, preprocessed, tuple(self.spec.sources.headers), gcc_reads_the_code=gcc_reads_the_code)
 
     def collect_symbols(self, rel: str, real_object: str, checked: _CheckedFile) -> None:
         if not self.nm:

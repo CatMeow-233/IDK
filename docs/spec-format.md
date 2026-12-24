@@ -105,8 +105,8 @@ smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間�
 `TIMEOUT`（重跑，或加大 `timeout_s`）；prover 當掉或記憶體不足 → `TOOL_ERROR`（簡化契約，或從 `provers` 移除該 prover；
 每個 prover 的記憶體上限是 `memory_mb` 的一半，最多 1000 MB，所以加大 `memory_mb` 只在它小於 2000 時有用）。CPU 時間由執行目錄中的
 小型腳本限制，專案因此不能位於 noexec 掛載（`TOOL_ERROR`）。`timeout_s` 是每次執行 Frama-C 的
-時限，所以列出 n 個 prover 時，Frama-C 合計最多花 2 + n 倍的 `timeout_s`：
-證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質（不執行 prover）。
+時限，所以列出 n 個 prover 時，Frama-C 合計最多花 2 + n 倍的 `timeout_s`，每個寫出 `sizeof`、`_Alignof` 或 `offsetof` 的可編輯原始檔再多一次：
+證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質；多出的一次在重做之前核對大小常數（後兩者不執行 prover）。
 可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、
@@ -221,6 +221,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 | `enum-range` | `--enum-range-check` | |
 
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
+`conversion` 對轉換為列舉型別的值不產生檢查（CBMC 5.95.1）。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
 `--unwinding-assertions` 在 verify 與 vacuity 執行中永遠開啟（`coverage: true` 的額外執行不帶，該執行不影響判決），後面緊接 `--no-self-loops-to-assumptions`：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
 規格中沒有「任意額外 CBMC 參數」欄位，避免以旗標削弱驗證。
@@ -249,6 +250,7 @@ int main(void) {
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。實作通過之後，`leanc spec strength <spec>` 會列出測試與 harness 仍放行的小改動（見 trust-model.md）。
 * `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義（`coverage: true` 可協助發現）。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
+* harness 與受保護標頭檔必須讓 clang 與 CBMC 讀到相同的程式：依 `__clang__`、`__GNUC__`、`__STDC_VERSION__`、`__OPTIMIZE__`、`__CPROVER__` 等巨集或 `__has_include` 選擇不同的程式碼、三字元序列、把 `__LINE__` 當作值使用且寫成跨多行的巨集呼叫、以及 harness 中的 `#line`，都會使 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，`project_text_differs`），`inductive` 關卡為 `ERROR`；只改變標註或診斷 pragma 的檢測通常可以通過（見 README.zh-Hant.md「關卡規則」表的「程式文字（CBMC）」列）。含 `wp` 關卡的規格中，受保護標頭檔也必須讓 clang 與 Frama-C 讀到相同的程式（Frama-C 不定義 `__GNUC__` 與 `__clang__`），否則 `wp` 為 `TOOL_ERROR`，只改變標註的檢測也不例外；`compile.defines` 或專案檔案若提供系統標頭檔或函式庫巨集會讀取的名稱（例如 `__WCHAR_TYPE__`、`SCHAR_MAX`、`_FORTIFY_SOURCE`），`wp` 同樣為 `TOOL_ERROR`（同表「程式文字與大小常數（WP）」列）。
 
 ### inductive harness（`inductive.harness`）
 
@@ -303,10 +305,9 @@ int main(void)
   中變成 `int`，名為 `__w64` 的欄位會從結構中消失）。CBMC 5.95.1 以不同大小、對齊或精度處理的型別字詞同樣是 `ERROR`：`__bf16`、`_Float32x`、
   `_Float64x`、`__float80`、`_Float128x`、`_Decimal32`、`_Decimal64`、`_Decimal128`、`_Complex`、`__complex__`、`__complex`（glibc 在
   `_GNU_SOURCE` 下的 `<stdlib.h>`、`<math.h>` 宣告 `_Float32x`/`_Float64x` 函式，`<immintrin.h>` 使用 `__bf16`，`<complex.h>` 使用
-  `_Complex`；這樣的專案得不到 inductive 判定）。`long double` 不被拒絕：CBMC 以 binary128 計算它，編譯器使用 x87 80 位元格式，未偵測。不偵測：以其他方式讓 CBMC 與編譯器讀出不同型別的 harness 宣告（CBMC 5.95.1
-  忽略 `int` 的 typedef 上的 `__attribute__((mode(DI)))`；在 `_Generic` 中 CBMC 把一般的 `char` 當作 `signed char`，所以
-  `_Generic((char)0, signed char: (size_t)100, default: (size_t)1 << 48)` 在 CBMC 中是 100、在編譯器中是 2^48；兩者都已重現為
-  `VERIFIED_INDUCTIVE`；有界 harness 有同樣的缺口）。
+  `_Complex`；這樣的專案得不到 inductive 判定）。harness 文字中的 `long double`、`_Generic`、
+  `mode` 屬性、`_Nonnull`、`__pascal`、`_Float16` 等兩個前端讀法不同的字（README「兩個前端讀法不同的字」）同樣是 `ERROR`；有界 harness 中則使
+  `cbmc` 關卡為 `INCONCLUSIVE`。
 * harness 翻譯單元（複製模型也一樣）與可編輯單元不能定義同一個函式或物件，`static` 定義與同一標頭中的定義也不例外：goto-cc 連結時
   對每個名稱只保留一個定義且不輸出訊息，所以連結前先比對各單元的符號表，違反是 `ERROR`（請為可編輯的那個改名）。受保護標頭中定義、且 harness 與可編輯原始檔都包含的 C99
   `inline` 函式會因此被拒絕，即使可編輯原始檔帶有它的 `extern inline` 宣告。定義位置不指向任何檔案的函式或物件（只有

@@ -286,7 +286,7 @@ def check_implicit_int_texts(
 
 
 def _verify_units(ctx: BackendContext, inputs: ProgramInputs) -> Iterator[CheckedText]:
-    for unit in inputs.verify:
+    for unit in inputs.as_preprocessed:
         yield CheckedText(unit, Path(unit).name, Path(unit).read_text(encoding="utf-8"), _check_copy_path(ctx, unit))
 
 

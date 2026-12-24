@@ -1,0 +1,28 @@
+leanc_spec: 1
+spec_id: w21-wp-enum-constant-of-a-contract
+version: 1
+title: "A contract names a constant that is computed from two others"
+requirement: |
+  Return at for W_FAST and -1 otherwise, at most W_BACK (minus one).
+language: {name: c, standard: c17}
+target:
+  function: w_step
+  signature: "int w_step(enum w_mode mode, int at)"
+  params:
+    - {name: mode, type: "enum w_mode", description: "any value"}
+    - {name: at, type: "int", description: "-100 to 100"}
+  returns: {type: "int", description: "at most W_BACK"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

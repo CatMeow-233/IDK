@@ -21,6 +21,7 @@ from leanc.rules.findings import (
     to_violations,
     violation,
 )
+from leanc.rules.front_end_words import TARGET_ATTRIBUTES, editable_word_findings
 from leanc.rules.literal_prefixes import (
     DIVERGENCE_CONSEQUENCE, encoding_prefix_findings, expanded_prefix_violations, gcc_preprocessed,
 )
@@ -76,8 +77,12 @@ __all__ = [
 RULES: dict[str, str] = {
     "TOOL_DIVERGENCE": "code that can differ between the tools (conditionals/macros on compiler-, optimiser- or "
     "verifier-specific identifiers, non-standard directives, optimisation-dependent built-ins, type-selecting "
-    "built-ins _Generic/__builtin_types_compatible_p/__builtin_classify_type, the mode attribute, raw strings and "
-    "L/u/U/u8 encoding-prefixed string or character literals)",
+    "built-ins _Generic/__builtin_types_compatible_p/__builtin_classify_type, the mode attribute, raw strings, "
+    "L/u/U/u8 encoding-prefixed string or character literals, and the words clang and CBMC read differently: "
+    "_Nonnull/_Nullable/__pascal/__regcall, _Float16/_Float32x/_Float64x/__bf16, long double and _Complex (sizeof, "
+    "_Alignof and _Alignas of long double excepted), __auto_type, __PRETTY_FUNCTION__, the "
+    "ext_vector_type/address_space/matrix_type/ms_struct attributes, a parenthesis inside a literal of an attribute, "
+    "the range [a ... b] of an array designator)",
     "PRAGMA": "a #pragma / _Pragma other than '#pragma once' (they can disable CBMC checks or diagnostics)",
     "LINE_DIRECTIVE": "#line or GNU linemarkers (they re-attribute code, e.g. mark it as a system header)",
     "TRIGRAPH": "trigraph sequences (??= ??/ ??' ??( ??) ??! ??< ??> ??-), comments and string literals included: "
@@ -139,14 +144,13 @@ _TOKEN_RULES: list[TokenRule] = [
     TokenRule("CPROVER_BUILTIN", re.compile(r"\bnondet_\w+"), "harness-only nondeterministic input function"),
     TokenRule("CPROVER_BUILTIN", re.compile(r"\bLEANC_\w+"), "Lean C harness macro"),
     TokenRule("INLINE_ASM", re.compile(r"\b(?:asm|__asm__|__asm)\b"), "inline assembly"),
-    TokenRule("ASSUMPTION_INJECTION", re.compile(r"\b__builtin_(?:unreachable|assume\w*)(?=\s*\()"),
-               "assumption built-in"),
-    TokenRule("ASSUMPTION_INJECTION", re.compile(r"\b__assume(?=\s*\()"), "assumption built-in"),
+    TokenRule("ASSUMPTION_INJECTION", re.compile(r"\b__builtin_(?:unreachable\b|assume\w*)"), "assumption built-in"),
+    TokenRule("ASSUMPTION_INJECTION", re.compile(r"\b__assume\b"), "assumption built-in"),
     TokenRule("ASSUMPTION_INJECTION", re.compile(r"\b_Noreturn\b"), "_Noreturn function"),
     TokenRule("ASSUMPTION_INJECTION", re.compile(r"(?<![\w.])(?<!->)\bunreachable(?=\s*\(\s*\))"),
                "C23 unreachable()"),
-    TokenRule("TERMINATION", re.compile(r"\b__builtin_(?:trap|debugtrap|abort)(?=\s*\()"), "trapping built-in"),
-    TokenRule("TOOL_DIVERGENCE", re.compile(r"\b__builtin_(?:constant_p|object_size|dynamic_object_size)(?=\s*\()"),
+    TokenRule("TERMINATION", re.compile(r"\b__builtin_(?:trap|debugtrap|abort)\b"), "trapping built-in"),
+    TokenRule("TOOL_DIVERGENCE", re.compile(r"\b__builtin_(?:constant_p|object_size|dynamic_object_size)\b"),
                "optimisation-dependent built-in"),
     TokenRule("TOOL_DIVERGENCE", re.compile(r"\b_Generic\b"), "type-selecting _Generic (CBMC and clang can select "
                "different associations)"),
@@ -155,13 +159,13 @@ _TOKEN_RULES: list[TokenRule] = [
     TokenRule("DANGEROUS_IMPORT", re.compile(r"\b__(?:asan|lsan|ubsan|msan|tsan|hwasan|dfsan|sanitizer)_\w+"),
                "sanitizer runtime interface"),
     TokenRule("PRAGMA", re.compile(r"\b__pragma(?=\s*\()"), "MS-style __pragma"),
-    TokenRule("UNBOUNDED_STACK", re.compile(r"(?<![\w.])(?<!->)\b(?:_?alloca|__builtin_alloca\w*)(?=\s*\()"),
+    TokenRule("UNBOUNDED_STACK", re.compile(r"(?<![\w.])(?<!->)\b(?:_?alloca(?=\s*\()|__builtin_alloca\w*)"),
                "stack allocation (alloca)"),
-    TokenRule("TERMINATION", re.compile(r"\b__builtin_(?:setjmp|longjmp|unwind_init|eh_return)(?=\s*\()"),
+    TokenRule("TERMINATION", re.compile(r"\b__builtin_(?:setjmp|longjmp|unwind_init|eh_return)\b"),
                "non-local control-flow built-in"),
     TokenRule("TOOL_DIVERGENCE",
                re.compile(r"\b__builtin_(?:frame_address|return_address|extract_return_addr|stack_save|"
-                          r"stack_restore)(?=\s*\()"),
+                          r"stack_restore)\b"),
                "stack/frame introspection built-in"),
 ]
 
@@ -184,7 +188,7 @@ _ATTRIBUTE_RULES: dict[str, str] = {
     **dict.fromkeys(("weak", "weakref", "alias", "ifunc", "visibility", "selectany", "externally_visible"),
                     "SYMBOL_OVERRIDE"),
     **dict.fromkeys(("disable_sanitizer_instrumentation", "no_address_safety_analysis"), "SANITIZER_SUPPRESSION"),
-    **dict.fromkeys(("optimize", "target", "target_clones", "mode"), "TOOL_DIVERGENCE"),
+    **dict.fromkeys(("optimize", "mode", *TARGET_ATTRIBUTES), "TOOL_DIVERGENCE"),
     "naked": "INLINE_ASM",
     **dict.fromkeys(("assume", "assume_aligned", "nonnull", "returns_nonnull", "noreturn", "const", "pure"),
                     "ASSUMPTION_INJECTION"),
@@ -418,10 +422,12 @@ def c_source_violations(
 ) -> list[PolicyViolation]:
     src = CSource(text)
     header_idents, header_macros = c_header_facts(headers)
+    gcc_reads_the_code = gcc_preprocessed(spec)
     found = [
         *_directive_findings(spec, src, header_macros, header_idents),
         *pragma_operator_findings(src),
-        *lexical_divergence_findings(src, gcc_preprocessed(spec)),
+        *lexical_divergence_findings(src, gcc_reads_the_code),
+        *(editable_word_findings(src) if gcc_reads_the_code else []),
         *token_findings(src),
         *_predefined_macro_use_findings(src),
         *_forbidden_function_findings(src),
@@ -431,16 +437,14 @@ def c_source_violations(
 
 
 def preprocessed_violations(
-    rel: str, pp_output: str, headers: tuple[str, ...] = (), *, prefixes: bool = True
+    rel: str, pp_output: str, headers: tuple[str, ...] = (), *, gcc_reads_the_code: bool = True
 ) -> list[PolicyViolation]:
     text, origin = expanded_view(rel, pp_output)
     src = CSource(text)
-    found = [
-        *token_findings(src, AFTER_EXPANSION),
-        *expanded_pragma_findings(src),
-        *(encoding_prefix_findings(src, AFTER_EXPANSION) if prefixes else []),
-    ]
-    in_headers = expanded_prefix_violations(headers, pp_output) if prefixes else []
+    found = [*token_findings(src, AFTER_EXPANSION), *expanded_pragma_findings(src)]
+    if gcc_reads_the_code:
+        found += [*encoding_prefix_findings(src, AFTER_EXPANSION), *editable_word_findings(src, AFTER_EXPANSION, pp_output)]
+    in_headers = expanded_prefix_violations(headers, pp_output) if gcc_reads_the_code else []
     return to_violations(src, rel, found, origin) + in_headers
 
 

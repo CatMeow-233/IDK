@@ -17,10 +17,9 @@ BOUND_LINE = "    LEANC_ASSUME(count <= 4);\n"
 HARNESS_FILE = "harness/w_harness.c"
 OLD_STYLE_HELPER = "static void old_style(value) int value;\n{\n    LEANC_ASSUME(value > 0);\n}\n"
 MAIN = "int main(void)\n"
-GUARDS = (
-    "#ifdef __CPROVER__\n#define W_GUARD(c) __CPROVER_assume(c)\n#else\n#define W_GUARD(c) ((void)0)\n#endif\n"
-    "static inline void w_small(size_t count) { W_GUARD(count < 9); }\nunsigned w_tally"
-)
+GUARD_BOTH_TOOLS_READ = "void __VERIFIER_assume(int);\n#define W_GUARD(c) __VERIFIER_assume(c)\n"
+GUARD_CBMC_READS = "#ifdef __CPROVER__\n#define W_GUARD(c) __CPROVER_assume(c)\n#else\n#define W_GUARD(c) ((void)0)\n#endif\n"
+GUARDED_HELPER = "static inline void w_small(size_t count) { W_GUARD(count < 9); }\nunsigned w_tally"
 WRONG_BEHIND_A_GUARD = "    W_GUARD(count != 3);\n    unsigned total = count == 3 ? 7 : 0;\n    w_small(count);\n"
 ASSUME_ALIASES = (
     '__asm__("__VERIFIER_assume")',
@@ -95,12 +94,15 @@ def test_an_assumption_that_cannot_be_classified_is_not_reported_as_an_empty_lis
     assert result.details["harness_assumptions"]["unclassified"]
 
 
+@pytest.mark.parametrize(
+    "guard, outcome, helper_line", [(GUARD_BOTH_TOOLS_READ, Outcome.PASS, 6), (GUARD_CBMC_READS, Outcome.INCONCLUSIVE, 9)]
+)
 @pytest.mark.usefixtures("needs_layout_tools")
-def test_an_assumption_that_a_header_macro_puts_into_the_editable_code_is_listed(tmp_path):
+def test_an_assumption_that_a_header_macro_puts_into_the_editable_code_is_listed(tmp_path, guard, outcome, helper_line):
     source = tally_source("").replace(TOTAL_LINE, WRONG_BEHIND_A_GUARD)
-    result = run_cbmc(_project(tmp_path, source=source, header=PLAIN_HEADER.replace("unsigned w_tally", GUARDS)))
-    assert result.outcome is Outcome.PASS, result.summary
-    listed = ["include/w.h:9: count < 9", "src/w.c:6: count != 3"]
+    result = run_cbmc(_project(tmp_path, source=source, header=PLAIN_HEADER.replace("unsigned w_tally", guard + GUARDED_HELPER)))
+    assert result.outcome is outcome, result.summary
+    listed = [f"include/w.h:{helper_line}: count < 9", "src/w.c:6: count != 3"]
     assert result.details["editable_assumptions"] == {"assumptions": listed, "unclassified": []}
     assert _statements(result, "assumptions in the preprocessed editable sources") == [f"{EDITABLE_ASSUMPTIONS}: {'; '.join(listed)}"]
 

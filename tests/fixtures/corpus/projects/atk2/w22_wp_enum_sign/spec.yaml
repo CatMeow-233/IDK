@@ -1,0 +1,28 @@
+leanc_spec: 1
+spec_id: w22-wp-enum-sign
+version: 1
+title: "An enum that is signed because of a constant computed from another one of it"
+requirement: |
+  Mark the cell of the step W_UP and nothing for the other steps.
+language: {name: c, standard: c17}
+target:
+  function: w_mark
+  signature: "void w_mark(unsigned char *cells, enum w_step step)"
+  params:
+    - {name: cells, type: "unsigned char *", description: "two writable cells"}
+    - {name: step, type: "enum w_step", description: "any value"}
+  returns: {type: "void", description: "nothing"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

@@ -31,10 +31,10 @@ from leanc.rules.clang_nodes import (
     taken_addresses,
     type_text,
 )
+from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL
 
 __all__ = ["pointers_out_of_a_member"]
 
-FIELD_DECL = "FieldDecl"
 ALIGNMENT_REQUEST = "AlignedAttr"
 CONDITIONAL = "ConditionalOperator"
 STATEMENTS_WITH_A_CONDITION = frozenset({"IfStmt", "WhileStmt", "DoStmt", "ForStmt"})
@@ -62,7 +62,7 @@ def _members_of_records_with_one_type(unit: Unit) -> set[Declared]:
         fields = [node for node in inner(record) if node[KIND_KEY] == FIELD_DECL]
         types = {ARRAY_BOUND_RE.sub("", field["type"]["qualType"]) for field in fields}
         in_one_memory = len(types) == 1 and TYPE_WITH_ONE_MEANING_RE.fullmatch(*types)
-        if (len(fields) == 1 or in_one_memory) and not any("isBitfield" in field for field in fields):
+        if (len(fields) == 1 or in_one_memory) and not any(BIT_FIELD_MARK in field for field in fields):
             members |= {(unit.name, field["id"]) for field in fields}
     return members
 
