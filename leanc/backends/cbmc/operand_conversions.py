@@ -30,7 +30,7 @@ from leanc.rules.missing_checks import (
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
-from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
+from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
@@ -174,6 +174,7 @@ class _Unit:
         refuse_inexact_overflow_checks(root, view, integers)
         refuse_address_values(root, view)
         refuse_unprototyped_calls(root, view)
+        refuse_function_pointers_of_another_type(root, view)
         rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
         code = EvaluatedCode.of(root, view, integers)
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks

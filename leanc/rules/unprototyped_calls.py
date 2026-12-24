@@ -4,9 +4,9 @@ import re
 
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL
 from leanc.rules.clang_nodes import CALL, PARAMETER_DECL, REFERENCE
-from leanc.rules.clang_tree import RefusedCode, as_written, children, nodes, shown_code, source_offset, spelled_type, typedefs_of
+from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, as_written, children, nodes, shown_code, source_offset, spelled_type, typedefs_of
 
-__all__ = ["CONVERTED_BY_CBMC", "NARROWED_BY_THE_FUNCTION", "refuse_unprototyped_calls"]
+__all__ = ["CONVERTED_BY_CBMC", "NARROWED_BY_THE_FUNCTION", "OF_ANOTHER_TYPE", "refuse_function_pointers_of_another_type", "refuse_unprototyped_calls"]
 
 POINTER_MARK = "*"
 TOOL_FUNCTION_PREFIXES = ("__builtin_", "__CPROVER_")
@@ -19,6 +19,12 @@ NARROWED_BY_THE_FUNCTION = (
     "`{code}` calls a function in the old style with a parameter of type {type}: the build passes the argument as int or double and the "
     "function narrows it (300 becomes 0 as a _Bool), CBMC converts it at once; define the function with a prototype"
 )
+OF_ANOTHER_TYPE = (
+    "`{code}` makes a pointer to a function of the type {type} from a pointer of another type: a call through it is undefined unless the "
+    "function has exactly that type, and the pointer check of CBMC accepts functions of similar types; give the function the type of the "
+    "pointer, or call it through a function that has"
+)
+POINTER_CAST, NULL = "BitCast", "0"
 KEPT_WHEN_NARROWED = {"_Bool": frozenset({"_Bool"}), "float": frozenset({"float", "double"})}
 _LIST = rf"\((?P<{EMPTY_LIST}>\))?"
 _LIST_OF_A_POINTER_RE = re.compile(rf"[\w$\s*]*+(?:\(\*\s*)+\){_LIST}")
@@ -78,3 +84,16 @@ def refuse_unprototyped_calls(root: dict, text: str) -> None:
             raise RefusedCode(NARROWED_BY_THE_FUNCTION.format(code=shown_code(text, node), type=narrowed), source_offset(node))
         if not (is_converted or name.startswith(TOOL_FUNCTION_PREFIXES) or parameters.get(name) == passed):
             raise RefusedCode(CONVERTED_BY_CBMC.format(code=shown_code(text, node)), source_offset(node))
+
+
+def _is_null(node: dict) -> bool:
+    while node["kind"] in CASTS or node["kind"] == PARENTHESES:
+        [node] = children(node)
+    return node.get("value") == NULL
+
+
+def refuse_function_pointers_of_another_type(root: dict, text: str) -> None:
+    typedefs = typedefs_of(root)
+    for node in nodes(root):
+        if node.get("castKind") == POINTER_CAST and _is_prototyped(spelled_type(node["type"]), typedefs) and not _is_null(*children(node)):
+            raise RefusedCode(OF_ANOTHER_TYPE.format(code=shown_code(text, node), type=node["type"]["qualType"]), source_offset(node))
