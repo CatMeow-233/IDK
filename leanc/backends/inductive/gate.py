@@ -14,7 +14,7 @@ from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_names import misread_names
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, unknown_pointer_diagnostic, unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, pointers_made_from_integers, unknown_pointer_diagnostic
 from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
 from leanc.backends.inductive.checks import (
@@ -35,6 +35,7 @@ from leanc.backends.inductive.findings import (
     property_findings,
     reason_codes,
 )
+from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem
@@ -49,6 +50,7 @@ from leanc.backends.inductive.runs import (
     start_vacuity,
 )
 from leanc.backends.inductive.scope import ScopeInputs, no_claim_statements, scope_details, scope_statements
+from leanc.backends.inductive.slice_havoc import COMPLETENESS_CHECK, incomplete_ranges
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
@@ -196,12 +198,10 @@ class _Gate:
             self.findings.append(Finding(evidence.problem.reason, evidence.problem.describe()))
         unmodelled = unmodelled_functions(checked.run.output, self.build.bodiless)
         self.details["unmodelled_bodiless"] = unmodelled
-        self.findings += property_findings(not_holding(results), frozenset(unmodelled), checked.run.raw_ref)
+        self.findings += incomplete_ranges(not_holding(results), self.build.contracts)
+        failed = [result for result in not_holding(results) if result.get("property") != COMPLETENESS_CHECK]
+        self.findings += property_findings(failed, frozenset(unmodelled), checked.run.raw_ref)
         self.findings += callee_findings(unmodelled)
-        found = unknown_pointers(checked.run.output.messages, self.build.trees, from_arbitrary_states=True)
-        self.details[UNKNOWN_POINTERS_DETAIL] = found
-        if found:
-            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(found).message))
         return None
 
     def vacuity(self, steps: ToolSteps) -> BuildProblem | None:
@@ -242,10 +242,14 @@ class _Gate:
         self.misread_names = misread_names(self.build.trees)
         misread = chain.from_iterable(self.misread_names.values())
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, item.message, item.location) for item in misread]
+        made = sorted(set(pointers_made_from_integers(self.build.trees)))
+        self.details[UNKNOWN_POINTERS_DETAIL] = made
+        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(made).message)] if made else []
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
-        return self.verify(steps) or self.vacuity(steps)
+        lost = lost_access_problem(steps, self.build.verify.instrumented, self.runs.unwind, self.build.trees)
+        return lost or self.verify(steps) or self.vacuity(steps)
 
     def replay_natively(self) -> None:
         harness = CheckedHarness(

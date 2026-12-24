@@ -28,8 +28,8 @@ CBMC_ADVICE = (
     "Declare a variable before any goto or switch that jumps past its declaration."
 )
 INDUCTIVE_ADVICE = (
-    "In a loop that has a contract, reach memory by an index from a pointer the loop does not change (base[i], not *at++), "
-    "and give every pointer a value where you declare it: the inductive gate refuses other pointers."
+    "In a loop that has a contract, write memory by an index from a pointer the loop does not change (base[i] = x, not *at++ = x), and "
+    "read through a moving pointer only once before it moves. Give every pointer a value where you declare it."
 )
 OPTIONAL_CHECK_ADVICE = {
     "conversion": "This spec enables the `conversion` check: a cast that changes the value is a violation, and `s.n = s.n + 1` must be "

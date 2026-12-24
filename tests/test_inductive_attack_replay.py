@@ -82,8 +82,7 @@ def test_an_unreached_free_next_to_a_strlen_call_fails_closed_as_the_library_gap
     contracts = below_contract(TALLY_LOOP_LINE)
     result = below_gate(tmp_path, contracts, source="unreached_free_strlen.c", harness=STACK_HARNESS)
     assert result.outcome is Outcome.INCONCLUSIVE and result.status is Status.UNKNOWN
-    assert only_codes(result) == {Reason.INDUCTIVE_STEP_FAILED, Reason.UNWIND_INSUFFICIENT, Reason.GATE_INCONCLUSIVE}
-    assert "set in __CPROVER_contracts_write_set_check_assignment()" in result.details["unknown_pointers"]
+    assert only_codes(result) == {Reason.INDUCTIVE_STEP_FAILED, Reason.UNWIND_INSUFFICIENT}
     assert failing(result, STRLEN_ASSIGNS) and failing(result, LIBRARY_UNWIND)
     assert never_counterexamples(result)
 

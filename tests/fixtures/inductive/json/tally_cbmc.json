@@ -1,6 +1,16 @@
 [
  {
   "exit_code": 0,
+  "label": "verify accesses",
+  "output_truncated": false,
+  "signal": null,
+  "stderr": "",
+  "stdout": "[{\"program\": \"CBMC 5.95.1 (cbmc-5.95.1)\"}\nProgram constraints:\n",
+  "timed_out": false,
+  "tool": "cbmc"
+ },
+ {
+  "exit_code": 0,
   "label": "verify cbmc",
   "output_truncated": false,
   "signal": null,

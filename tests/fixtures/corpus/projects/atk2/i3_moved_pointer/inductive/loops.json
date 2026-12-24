@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/cursor.c", "line": 4, "invariant": ["0 <= i", "i <= n", "*second == 7", "(i <= 0 && c->at == __CPROVER_loop_entry(c->at)) || (i > 0 && i <= 2 && c->at == first) || (i > 2 && c->at == second)"], "assigns": ["i", "*first", "*second", "*c->at", "__CPROVER_object_whole(c)"], "decreases": "n - i"}]}

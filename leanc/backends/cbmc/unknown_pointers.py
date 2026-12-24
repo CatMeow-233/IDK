@@ -10,7 +10,9 @@ from leanc.rules.clang_nodes import CALL, LOAD, Unit, called_function, inner, no
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects
 
-__all__ = ["UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "unknown_pointer_diagnostic", "unknown_pointers"]
+__all__ = [
+    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "pointers_made_from_integers", "unknown_pointer_diagnostic", "unknown_pointers",
+]
 
 UNKNOWN_POINTERS_DETAIL = "unknown_pointers"
 UNKNOWN_POINTER_RULE_ID = "unknown-pointer"
@@ -24,8 +26,8 @@ MAX_POINTER_CHARS = 80
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in {function}()"
 UNKNOWN_OBJECT = (
     "CBMC drops a store through a pointer when it does not know every object the pointer may have; assign the pointer instead of choosing "
-    "its object by a condition, for example `view.cell = nondet_bool() ? first : second;`, give it a value where it is declared, for "
-    "example 0, and index from a pointer that no contracted loop changes, `base[i]` instead of `*at++`"
+    "its object by a condition, for example `view.cell = nondet_bool() ? first : second;`, and give it a value where it is declared, for "
+    "example 0"
 )
 
 
@@ -77,7 +79,7 @@ def _object_may_be_missing(targets: Sequence[str], *, chosen: bool) -> bool:
     return not targets
 
 
-def _made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
+def pointers_made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
     for unit in units:
         for function, body in unit.functions.items():
             for node in nodes(body):
@@ -85,14 +87,14 @@ def _made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
                     yield MADE_FROM_AN_INTEGER.format(function=function)
 
 
-def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None, *, from_arbitrary_states: bool = False) -> list[str]:
-    chosen = from_arbitrary_states or units is None or _an_assumption_chooses_a_pointer(units)
+def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None) -> list[str]:
+    chosen = units is None or _an_assumption_chooses_a_pointer(units)
     dereferenced = {
         _shown(message[POINTER_KEY])
         for message in messages
         if TARGETS_KEY in message and _object_may_be_missing(message[TARGETS_KEY], chosen=chosen)
     }
-    return sorted(dereferenced.union(_made_from_integers(units or ()) if chosen else ()))
+    return sorted(dereferenced.union(pointers_made_from_integers(units or ()) if chosen else ()))
 
 
 def unknown_pointer_diagnostic(pointers: Sequence[str]) -> Diagnostic:

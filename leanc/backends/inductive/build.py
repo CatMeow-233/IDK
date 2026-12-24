@@ -45,6 +45,7 @@ from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_p
 from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.library_calls import refused_call_problem
+from leanc.backends.inductive.loop_state import unchecked_loop_state
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
@@ -77,6 +78,7 @@ from leanc.backends.inductive.program import (
     undeclared_problem,
     write_unit,
 )
+from leanc.backends.inductive.slice_havoc import SLICE_HAVOC, slice_havoc
 from leanc.backends.inductive.steps import StepRun, ToolSteps
 from leanc.backends.inductive.symbols import claimed_problems, return_kinds
 from leanc.foundation.models import ToolInvocation
@@ -376,11 +378,14 @@ class _Builder:
             if problem is not None:
                 return problem
         models = library_models(called, defined, malloc_may_fail=False)
-        if models is None:
+        if models is not None:
+            self.result.library = models.functions
+        havoc = slice_havoc(self.result.contracts) if mode is BuildMode.VERIFY else ""
+        text = "".join([models.text if models is not None else "", havoc])
+        if not text:
             return []
-        self.result.library = models.functions
-        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, models.text)
-        unit = compile_trusted(self.steps, mode, path, compiles, models.functions)
+        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text)
+        unit = compile_trusted(self.steps, mode, path, compiles, [*self.result.library, *([SLICE_HAVOC] if havoc else [])])
         return unit if isinstance(unit, BuildProblem) else [unit]
 
     def link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:
@@ -432,6 +437,7 @@ class _Builder:
         if isinstance(program, BuildProblem):
             return program
         problem = self.editable_reach_problem(program, frozenset().union(*(found.functions for found in flags)))
+        problem = problem or unchecked_loop_state(program.table, self.result.trees, self.ctx.spec.sources.editable)
         return problem if problem is not None else program
 
     def editable_reach_problem(self, program: LinkedProgram, instrumented: frozenset[tuple[str, str]]) -> BuildProblem | None:

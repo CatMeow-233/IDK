@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 from enum_operand_support import SOURCE, DirectRuns, enum_context
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
-from inductive_soundness_support import only_codes
 from record_layout_support import HARNESS, layout_project, tally_source
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
@@ -19,6 +18,7 @@ from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
 from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, unknown_pointers
 from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 
@@ -148,14 +148,13 @@ int tally_below(const int *a, int n, int x)
 }
 """
 NO_KNOWN_OBJECT = {
-    "whole struct": (WHOLE_STRUCT, WHOLE_STRUCT_CONTRACT, "next.at"),
-    "null with an offset": (NULL_WITH_AN_OFFSET, WHOLE_STRUCT_CONTRACT, "cell"),
-    "from a later turn": (FROM_A_LATER_TURN, FROM_A_LATER_TURN_CONTRACT, "at + 1"),
-    "moving pointer": (WALK.replace("LOOP", MOVING_POINTER), WALK_CONTRACT, "at"),
-    "out parameter": (OUT_PARAMETER, COUNTDOWN_CONTRACT, "at"),
+    "whole struct": (WHOLE_STRUCT, WHOLE_STRUCT_CONTRACT),
+    "null with an offset": (NULL_WITH_AN_OFFSET, WHOLE_STRUCT_CONTRACT),
+    "from a later turn": (FROM_A_LATER_TURN, FROM_A_LATER_TURN_CONTRACT),
+    "out parameter": (OUT_PARAMETER, COUNTDOWN_CONTRACT),
 }
 PROVED = {
-    **{loop: (WALK.replace("LOOP", loop), WALK_CONTRACT) for loop in LOOPS},
+    **{loop: (WALK.replace("LOOP", loop), WALK_CONTRACT) for loop in (*LOOPS, MOVING_POINTER)},
     "out parameter with a value": (OUT_PARAMETER.replace("*at;", "*at = 0;"), COUNTDOWN_CONTRACT),
 }
 
@@ -174,7 +173,7 @@ def program(statements: str) -> str:
 
 def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool, list[str]]:
     ctx = enum_context(tmp_path)
-    read = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "unit", DirectRuns(ctx, []))
+    read = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "unit", DirectRuns(ctx, []), ())
     assert isinstance(read.text, str), read.text
     unit = tmp_path / "unit.i"
     unit.write_text(read.text, encoding="utf-8")
@@ -211,7 +210,6 @@ def test_a_pointer_without_a_known_object_is_reported(targets):
 def test_an_unknown_target_beside_an_object_counts_only_where_a_condition_can_choose_it():
     mixed = {"Pointer": "f::p!0@1", "PointsToSet": ["unknown", "object_descriptor(first[0], 0)"]}
     assert unknown_pointers([mixed], None) == ["p in f()"]
-    assert unknown_pointers([mixed], [], from_arbitrary_states=True) == ["p in f()"]
     assert unknown_pointers([mixed], []) == []
 
 
@@ -256,7 +254,12 @@ def test_the_inductive_gate_proves_loops_that_use_known_pointers(tmp_path, name)
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
 @pytest.mark.parametrize("name", NO_KNOWN_OBJECT)
 def test_the_inductive_gate_refuses_a_pointer_that_may_have_an_unknown_object(tmp_path, name):
-    source, contract, pointer = NO_KNOWN_OBJECT[name]
-    result = inductive_outcome(tmp_path, source, contract)
-    assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"] == [f"{pointer} in tally_below()"], result.summary
-    assert only_codes(result) == {Reason.GATE_INCONCLUSIVE}
+    result = inductive_outcome(tmp_path, *NO_KNOWN_OBJECT[name])
+    assert result.outcome is Outcome.INCONCLUSIVE and LOST_WRITE in result.summary, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+def test_the_inductive_gate_refuses_a_pointer_made_from_an_integer(tmp_path):
+    source = WALK.replace("LOOP", LOOPS[0]).replace("int i = 0;", "const char *made = (const char *)(unsigned long)x; (void)made; int i = 0;")
+    result = inductive_outcome(tmp_path, source, WALK_CONTRACT)
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"] == ["a pointer made from an integer in tally_below()"], result.summary
