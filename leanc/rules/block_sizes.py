@@ -1,21 +1,19 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
 from itertools import chain
 
+from leanc.rules import clang_tree
+from leanc.rules.array_sizes import VARIABLE_SIZE_RE
 from leanc.rules.clang_nodes import (
     BINARY_OPERATOR, CALL, CASTS, DEREFERENCE, MEMBER, PARENTHESES, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, UNEVALUATED, Unit, called_function,
     inner, nodes,
 )
-from leanc.rules.clang_tree import INTEGERS, as_written, children, spelled_type
+from leanc.rules.clang_tree import INTEGERS, as_written, spelled_type
 
 __all__ = ["may_misread_a_block_size"]
 
 ALLOCATORS = frozenset({"malloc", "calloc", "realloc"})
-TAKE_A_SIZE = frozenset({
-    "memcpy", "memmove", "memset", "__builtin_memset", "bzero", "memcmp", "strncpy", "strncat", "strncmp", "strncasecmp", "printf", "fprintf",
-})
 SIZEOF, OBJECT_SIZES = "sizeof", frozenset({"__CPROVER_OBJECT_SIZE", "__builtin_object_size"})
 PRODUCT, SUMS, QUOTIENTS = "*", frozenset({"+", "-"}), frozenset({"/", "%"})
 ARITHMETIC = {BINARY_OPERATOR: SUMS | QUOTIENTS | {PRODUCT, "<<", ">>", "&", "|", "^"}, UNARY_OPERATOR: SUMS | {"~"}}
@@ -25,7 +23,6 @@ CONDITIONAL = "ConditionalOperator"
 LITERAL = "IntegerLiteral"
 SIZE_BITS = 64
 VALUES_OF_OBJECTS = frozenset({REFERENCE, MEMBER, SUBSCRIPT})
-_VARIABLE_LENGTH_RE = re.compile(r"\[\d*[^\d\]]")
 
 
 def _is_sizeof(node: dict) -> bool:
@@ -40,9 +37,8 @@ def _holds_a_measure(node: dict) -> bool:
     return any(map(_is_a_measure, nodes(node)))
 
 
-def _has_a_variable_length(size: dict) -> bool:
-    measured = size.get("argType") or children(size)[0].get("type")
-    return _VARIABLE_LENGTH_RE.search(spelled_type(measured)) is not None
+def _names_an_array_of_variable_size(root: dict) -> bool:
+    return any(VARIABLE_SIZE_RE.search(spelled_type(node.get(key))) for node in clang_tree.nodes(root) for key in ("type", "argType"))
 
 
 def _is_arithmetic(node: dict) -> bool:
@@ -77,30 +73,29 @@ def _is_read_right(size: dict) -> bool:
     return size["opcode"] == PRODUCT and len(counts) == 1 and not _holds_a_measure(counts[0]) and _is_a_count(counts[0])
 
 
-def _parts_that_end(node: dict, ends: bool, library: frozenset[str]) -> list[tuple[dict, bool]]:
+def _parts_that_end(node: dict, ends: bool, allocators: frozenset[str]) -> list[tuple[dict, bool]]:
     parts = inner(node)
-    if node["kind"] == CALL:
-        called = called_function(node)
-        is_allocator = called in ALLOCATORS & library
-        return [(parts[0], False), *((part, _is_read_right(part) if is_allocator else called in library) for part in parts[1:])]
-    if node.get("opcode") in COMPARISONS or node.get("castKind") == DROPPED:
+    if node["kind"] == CALL and called_function(node) in allocators:
+        return [(part, _is_read_right(part)) for part in parts]
+    if node.get("castKind") == DROPPED or (node.get("opcode") in COMPARISONS and all(map(_is_constant, parts))):
         return [(part, True) for part in parts]
     if node.get("opcode") in QUOTIENTS:
         return list(zip(parts, (ends, True), strict=True))
     return [(part, ends and _is_arithmetic(node)) for part in parts]
 
 
-def _a_measure_goes_on(root: dict, library: frozenset[str]) -> bool:
+def _a_measure_goes_on(root: dict, allocators: frozenset[str]) -> bool:
     pending = [(root, False)]
     while pending:
         node, ends = pending.pop()
-        if _is_a_measure(node) and not ends or _is_sizeof(node) and _has_a_variable_length(node):
+        if _is_a_measure(node) and not ends:
             return True
-        pending += _parts_that_end(node, ends, library)
+        pending += _parts_that_end(node, ends, allocators)
     return False
 
 
 def may_misread_a_block_size(units: Iterable[Unit]) -> bool:
     listed = list(units)
-    library = (ALLOCATORS | TAKE_A_SIZE) - frozenset(chain.from_iterable(unit.functions for unit in listed))
-    return any(_a_measure_goes_on(declaration, library) for unit in listed for declaration in unit.declarations)
+    allocators = ALLOCATORS - frozenset(chain.from_iterable(unit.functions for unit in listed))
+    declarations = chain.from_iterable(unit.declarations for unit in listed)
+    return any(_a_measure_goes_on(root, allocators) or _names_an_array_of_variable_size(root) for root in declarations)

@@ -5,7 +5,7 @@ import re
 from leanc.rules.c_text import group_spans, without_groups
 from leanc.rules.clang_tree import RefusedCode, has_source, nodes, shortened, source_offset
 
-__all__ = ["CODE_IN_A_SIZE", "refuse_code_in_array_sizes"]
+__all__ = ["CODE_IN_A_SIZE", "VARIABLE_SIZE_RE", "refuse_code_in_array_sizes"]
 
 SIZE_START = "["
 CODE_IN_A_SIZE = (
@@ -13,7 +13,7 @@ CODE_IN_A_SIZE = (
     "syntax tree does not show there; compute the size in a variable first"
 )
 _TYPEOF_AN_EXPRESSION_RE = re.compile(r"typeof(?= \()")
-_VARIABLE_SIZE_RE = re.compile(r"\[(?!\d*\])")
+VARIABLE_SIZE_RE = re.compile(r"\[(?!\d*\])")
 _CAST = r"(?<!\*)\)\(|\)[\w$&*~!+\-\"']"
 _CALL = r"(?<![\w$])(?!(?:sizeof|_Alignof|__alignof|__alignof__)\()[\w$]+\("
 _ASSIGNMENT = r"(?<![=!<>])=(?!=)|<<=|>>="
@@ -22,7 +22,7 @@ _CODE_RE = re.compile(rf"\{{|{_CAST}|{_CALL}|{_ASSIGNMENT}")
 
 def _holds_code(spelled: str) -> bool:
     shown = without_groups(spelled, group_spans(spelled, _TYPEOF_AN_EXPRESSION_RE, []))
-    size = _VARIABLE_SIZE_RE.search(shown)
+    size = VARIABLE_SIZE_RE.search(shown)
     return size is not None and _CODE_RE.search(shown, size.end()) is not None
 
 

@@ -13,13 +13,13 @@ from leanc.toolchain.tools import find_cbmc
 
 DECLARATIONS = """typedef unsigned long size_t;
 void *malloc(size_t); void *calloc(size_t, size_t); void *realloc(void *, size_t); long labs(long); int printf(const char *, ...);
-void *memcpy(void *, const void *, size_t); void *memset(void *, int, size_t); size_t nondet_size_t(void);
+size_t nondet_size_t(void);
 struct record { char kind; long value; short rest; }; struct box { size_t room, cells[2]; };
 size_t twice(size_t n); void *through(size_t n); void *(*get)(size_t);
 """
 SIZES_READ_RIGHT = (
     "malloc(sizeof(struct record))", "malloc(k * sizeof(int))", "malloc(sizeof(struct record) * (k + 1))", "malloc((size_t)n * sizeof(int[3]))",
-    "malloc((n ? n : 1) * sizeof(long))", "malloc(box.room * sizeof(int))", "malloc(at->cells[k & 1] * sizeof(int))", "malloc(*room * sizeof(int))",
+    "malloc((k ? k : 1) * sizeof(long))", "malloc(box.room * sizeof(int))", "malloc(at->cells[k & 1] * sizeof(int))", "malloc(*room * sizeof(int))",
     "malloc((2 * n + 2) * sizeof(int))", "malloc((size_t)(int)(2 * k) * sizeof(int))", "malloc((unsigned char)(3 * k) * sizeof(int))",
     "malloc(2 * 3 * sizeof(int))", "malloc(3 * sizeof(short) + 4)", "malloc(sizeof(struct record) + k * sizeof(int))",
     "malloc(k * sizeof(long) - 1)", "malloc(k * sizeof(long) + k * sizeof(int))", "malloc(2 * k)", "calloc(k, sizeof(struct record))",
@@ -27,9 +27,8 @@ SIZES_READ_RIGHT = (
     "realloc(0, (k + 1) * sizeof(int))",
 )
 USES_THAT_END = (
-    "if (k > (size_t)-1 / sizeof(int)) return;", "for (size_t i = 0; i < sizeof(from) / sizeof(from[0]); i++) from[i] = 0;", "(void)sizeof(int);",
-    "memcpy(to, from, 2 * sizeof(int));", "memset(to, 0, sizeof to);", 'printf("%lu", 2 * sizeof(int));', "if (sizeof(int) == 4) k++;",
-    "if (__CPROVER_OBJECT_SIZE(from) == k * sizeof(int)) k++;",
+    "if (k > (size_t)-1 / sizeof(int)) return;", "k = k / sizeof(int) + k % sizeof(int);", "(void)sizeof(int);", "if (sizeof(int) == 4) k++;",
+    '_Static_assert(2 * sizeof(int) <= sizeof(struct record), "two fit");',
 )
 MISREAD = (
     "malloc((k + 1) * 2 * sizeof(int));", "malloc(2 * k * sizeof(int));", "malloc(k * sizeof(int) * 2);", "malloc(k * sizeof(int) * sizeof(long));",
@@ -39,17 +38,21 @@ MISREAD = (
     "calloc(1, 2 * k * sizeof(int));", "realloc(0, 2 * k * sizeof(int));", "size_t width = sizeof(int); malloc(k * 2 * width);", "k *= sizeof(int);",
     "k = labs((long)sizeof(int));", "through(k * sizeof(int));", "get(k * sizeof(int));", "box.room = 2 * sizeof(int);", "k = k > 1 ? sizeof(int) : 1;",
     "k = sizeof(from) / sizeof(from[0]);", "int row[k * sizeof(int)]; malloc(2 * sizeof row);", "malloc(3 * sizeof(int[2][k]));",
-    "malloc(k * __CPROVER_OBJECT_SIZE(from));", "k = __CPROVER_OBJECT_SIZE(from);", "memset(to, 0, twice(sizeof to));", "struct box other = {sizeof(int), {0}};",
+    "malloc(k * __CPROVER_OBJECT_SIZE(from));", "k = __CPROVER_OBJECT_SIZE(from);", 'printf("%lu", sizeof(int));', "struct box other = {sizeof(int), {0}};",
+    "malloc((k > 1 ? 2 : 2 * k) * sizeof(int));", "malloc((int)(n * sizeof(int)) * sizeof(int));", "(void)(k = sizeof(int));",
+    "unsigned char w; malloc((w = (unsigned char)sizeof(char[260])) * sizeof(char));", "typedef int line[k][sizeof(int)]; malloc(2 * sizeof(line[1]));",
+    "if ((k = sizeof(int)) == 4) k++;", "if (k == sizeof(int)) k++;", "if (k >= sizeof(int) && k <= sizeof(int)) k++;",
+    "__CPROVER_assume(n == (unsigned char)sizeof(char[260]));", "while (k != 2 * sizeof(int)) k = nondet_size_t();",
+    "switch (k) { case sizeof(int): k++; }", "malloc(2 * k * sizeof(int) + 0);", "malloc(sizeof(int) << k);",
 )
 MISREAD_OUTSIDE_THE_FUNCTION = (
     "static const size_t pair = 2 * sizeof(int);", "enum { PAIR = 2 * sizeof(int) };", "size_t width(void) { return sizeof(int); }",
     "void *malloc(size_t n) { return through(2 * n); }\nvoid g(void) { malloc(sizeof(int)); }",
-    "void *memset(void *to, int c, size_t n) { return through(2 * n); }\nvoid g(int *to) { memset(to, 0, sizeof *to); }",
 )
 FUNCTION = """{before}
 void f(size_t k, unsigned n, struct box box, struct box *at, struct box *boxes, size_t *room)
 {{
-    int from[2] = {{0}}, to[2];
+    int from[2] = {{0}};
     {body}
 }}
 """
