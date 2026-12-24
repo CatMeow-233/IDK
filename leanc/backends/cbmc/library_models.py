@@ -100,8 +100,10 @@ def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[s
     return frozenset(symbol.name for symbol in functions if not symbol.has_value) - defined, defined
 
 
-def library_models(called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool) -> LibraryModels | None:
-    functions = tuple(sorted(own_models(called, defined)))
+def library_models(
+    called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool, own_allocators: bool
+) -> LibraryModels | None:
+    functions = tuple(sorted(own_models(called, defined, own_allocators=own_allocators)))
     if not functions:
         return None
     sections = model_sections()

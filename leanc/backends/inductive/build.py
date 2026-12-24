@@ -86,6 +86,7 @@ from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import Limits
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
+from leanc.rules.block_sizes import may_misread_a_block_size
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import refused_models
@@ -377,7 +378,8 @@ class _Builder:
             problem = refused_call_problem(self.steps, units)
             if problem is not None:
                 return problem
-        models = library_models(called, defined, malloc_may_fail=False)
+        misread = may_misread_a_block_size(self.result.trees)
+        models = library_models(called, defined, malloc_may_fail=False, own_allocators=misread)
         if models is not None:
             self.result.library = models.functions
         havoc = slice_havoc(self.result.contracts) if mode is BuildMode.VERIFY else ""

@@ -174,7 +174,8 @@ __CPROVER_HIDE:;
     if (leanc_library_allocation_fails(malloc_size)) {
         return (void *)0;
     }
-    void *allocated = __CPROVER_allocate(malloc_size, 0);
+    __CPROVER_size_t bytes = (malloc_size & 1) == 2 ? 0 : malloc_size;
+    void *allocated = __CPROVER_allocate(bytes, 0);
     __CPROVER_bool leanc_any_leak;
     __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
     return allocated;
@@ -192,7 +193,8 @@ __CPROVER_HIDE:;
     if (__builtin_mul_overflow(nmemb, size, &alloc_size) || leanc_library_allocation_fails(alloc_size)) {
         return (void *)0;
     }
-    void *allocated = __CPROVER_allocate(alloc_size, 1);
+    __CPROVER_size_t bytes = (alloc_size & 1) == 2 ? 0 : alloc_size;
+    void *allocated = __CPROVER_allocate(bytes, 1);
     __CPROVER_bool leanc_any_leak;
     __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
     return allocated;

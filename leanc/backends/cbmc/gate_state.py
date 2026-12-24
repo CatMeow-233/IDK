@@ -47,6 +47,7 @@ from leanc.rules.assigned_conditions import (
     assigned_conditions_text,
     refused_conditions,
 )
+from leanc.rules.block_sizes import may_misread_a_block_size
 from leanc.rules.harness_assumptions import listed_assumptions
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
@@ -229,7 +230,9 @@ class CbmcGate:
         for reason in in_the_harness:
             self.record_unit_problem(self.ctx.spec.verification.harness, reason)
         self.details["library_models"]["refused"] = [call.detail() for call in refused]
-        models = library_models(called, defined, malloc_may_fail=self.ctx.spec.verification.malloc_may_fail)
+        may_fail = self.ctx.spec.verification.malloc_may_fail
+        misread = self.inputs.trees is None or may_misread_a_block_size(self.inputs.trees)
+        models = library_models(called, defined, malloc_may_fail=may_fail, own_allocators=misread)
         if models is not None:
             self.inputs = with_library_models(self.ctx, self.inputs, models.text)
             self.details["library_models"]["own"] = list(models.functions)

@@ -108,6 +108,18 @@ def test_a_loop_of_an_own_model_is_no_obstacle(tmp_path, function, more):
     assert result.details["library_models"] == {"own": sorted([function, "putchar"]), "refused": []}
 
 
+BLOCK_OF_PAIRS = (
+    "    size_t last = (size_t)(c & 3);\n    char *pairs = malloc((last + 1) * 2 * sizeof(int));\n    pairs[8 * last + 7] = 1;\n"
+    "    assert(pairs[8 * last + 7] == 1);\n    free(pairs);\n"
+)
+
+
+def test_a_block_has_the_size_the_harness_asks_for(tmp_path):
+    result = _gate(tmp_path, "(unsigned char)c", BLOCK_OF_PAIRS, harness=HARNESS.replace("<stdio.h>", "<stdio.h>\n#include <stdlib.h>"))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["library_models"]["own"] == ["malloc", "putchar"]
+
+
 def test_a_refused_call_of_the_inductive_harness_ends_the_gate_with_its_place(tmp_path):
     result = _gate(tmp_path, "(unsigned char)c", COMPARES_PADDING)
     assert result.outcome is Outcome.INCONCLUSIVE and PADDING_COMPARED in result.summary

@@ -9,8 +9,8 @@ __all__ = [
     "ERRNO_FUNCTION",
     "FORMAT_ARGUMENT",
     "MEASURED_MODELS",
+    "OWN_ALLOCATORS",
     "OWN_MODELS",
-    "OWN_MODELS_WHERE_ERRNO_IS_READ",
     "STRING_CONVERSION",
     "consumed_arguments",
     "own_models",
@@ -26,7 +26,7 @@ OWN_MODELS: frozenset[str] = frozenset(
         "fputs", "tolower", "toupper", "__atomic_test_and_set", *FORMAT_ARGUMENT,
     }
 )
-OWN_MODELS_WHERE_ERRNO_IS_READ: frozenset[str] = frozenset({"malloc", "calloc"})
+OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 MEASURED_MODELS: frozenset[str] = frozenset(
     {
         "malloc", "calloc", "free", "memcpy", "memmove", "memset", "__builtin_memset", "bzero",
@@ -52,10 +52,10 @@ CONVERSION_RE = re.compile(
 )
 
 
-def own_models(called: Collection[str], defined: Collection[str]) -> frozenset[str]:
+def own_models(called: Collection[str], defined: Collection[str], *, own_allocators: bool) -> frozenset[str]:
     supplied = OWN_MODELS.intersection(called)
-    if ERRNO_FUNCTION in called:
-        supplied |= OWN_MODELS_WHERE_ERRNO_IS_READ.intersection(called)
+    if own_allocators or ERRNO_FUNCTION in called:
+        supplied |= OWN_ALLOCATORS.intersection(called)
         if MOVING_ALLOCATOR in supplied and "malloc" not in defined:
             supplied |= {"malloc"}
     return supplied
