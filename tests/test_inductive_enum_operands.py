@@ -15,7 +15,10 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.program_inputs import converted_unit_path, prepare_inputs
 from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.harness_operands import converted_harness
 from leanc.backends.inductive.preprocess import NO_CONVERTED_TEXT
+from leanc.backends.inductive.program import BuildMode
+from leanc.backends.inductive.steps import ToolSteps
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
@@ -58,6 +61,14 @@ SOURCE_WITH_A_BIT_FIELD = SOURCE.replace(MODES, STATE).replace(
     "enum tally_mode mode = x == 7 ? TALLY_ON : TALLY_OFF;", "struct tally_state state = {0};"
 )
 ALWAYS_IN_C = "(state.level = (unsigned)n) - 8 < 0"
+OPTIONAL_CHECKS = ("unsigned-overflow", "conversion", "float-overflow", "nan", "enum-range")
+COVERED_BY_OPTIONAL_CHECKS = f"""{STATE}
+enum tally_mode {{ TALLY_OFF, TALLY_ON }}; struct tally_view {{ enum tally_mode mode; }};
+double tally_harness(struct tally_state *state, struct tally_view *view, unsigned n, double x, double y)
+{{
+    state->level = n; view->mode = (enum tally_mode)(int)(-n); if (view->mode == TALLY_ON) n++; return (float)(x * y);
+}}
+"""
 FITS_INT = "(int)(x > 3 ? 3.5 : 1.5) < 0"
 LEAVES_INT = "(int)(x * 4294967296.0) != 0"
 
@@ -166,3 +177,12 @@ def test_an_editable_unit_the_cbmc_gate_did_not_convert_is_an_error(tmp_path):
     converted_unit_path(ctx, ctx.spec.sources.editable[0]).unlink()
     result = run_inductive(ctx)
     assert result.outcome is Outcome.ERROR and NO_CONVERTED_TEXT in result.summary
+
+
+def test_the_harness_gets_the_mandatory_checks_only(tmp_path):
+    def texts(checks: tuple[str, ...]) -> dict[BuildMode, str]:
+        data = tally_spec_data(BELOW, checks=list(checks))
+        steps = ToolSteps.start(tally_context(tmp_path / str(len(checks)), data=data, contracts=json.dumps({"loops": [CONTRACT]})))
+        return dict(converted_harness(steps, tmp_path / str(len(checks)), INDUCTIVE_HARNESS, COVERED_BY_OPTIONAL_CHECKS).texts)
+
+    assert texts(OPTIONAL_CHECKS) == texts(()) and "__CPROVER_assert" not in texts(OPTIONAL_CHECKS)[BuildMode.VERIFY]
