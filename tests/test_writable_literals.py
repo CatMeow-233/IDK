@@ -16,7 +16,7 @@ from leanc.toolchain.tools import find_cbmc, find_clang
 HEAD = f'# 1 "{SOURCE}"\n'
 DECLARED = (
     "int printf(const char *, ...); int fprintf(void *, const char *, ...); struct s { char *name; const char *text; }; "
-    "void fill(char *); void show(const char *, ...); void read_all(const void *);\n"
+    "void fill(char *); void show(const char *, ...); void read_all(const void *); struct t { char text[4]; }; struct t make(char *); struct t *pick(const char *); char (*row(const char *))[4];\n"
 )
 WRITABLE = {
     'void f(void) { char *p = "ab"; p[0] = 0; }': '"ab"',
@@ -32,6 +32,12 @@ WRITABLE = {
     'void f(void) { void *p = "ab"; fill(p); }': '"ab"',
     'void f(void) { show("%s", "ab"); }': '"ab"',
     'void f(void) { fill((show("cd"), ("ab"))); }': '"ab"',
+    'int f(void) { return make("ab").text[0]; }': '"ab"',
+    'int f(struct t a) { return (fill("ab"), a).text[0]; }': '"ab"',
+    'void f(void) { char *p = __extension__ "ab"; p[0] = 0; }': '"ab"',
+    'void f(void) { fill(__builtin_choose_expr(1, ("ab"), "cd")); }': '"ab"',
+    'void f(int k) { fill(_Generic(k, int: "ab", default: 0)); }': '"ab"',
+    'void f(void) { char(*p)[3] = &"ab"; (*p)[0] = 0; }': '"ab"',
 }
 READ_ONLY = [
     'const char *f(int k) { const char *p = "ab"; p = k ? "cd" : (show("x"), "ef"); return "gh" + 1; }',
@@ -41,6 +47,9 @@ READ_ONLY = [
     'void f(void) { read_all("ab"); const unsigned char *p = (const unsigned char *)"ab"; read_all(p); }',
     'void f(void) { printf("%s", "ab"); fprintf((void *)0, "%s %s", "ab", "cd"); (void)"ab"; }',
     'void f(int k) { __CPROVER_assert(k, "ab"); }',
+    'int f(int k) { if ("ab") k++; while (!"cd") k--; for (; !k && "ef";) k = ("gh" ? 1 : 2); return ("not zero", k != 0); }',
+    'static char rows[2][4]; void f(int k) { fill(rows["ab"[k] & 1]); fill((char[]){"ab"}); fill(pick("ab")->text); fill(*row("ab")); fill((&(struct t){"ab"})->text); }',
+    'int f(void) { const char *p = __extension__ "ab"; show(__func__); return *"ab" + *p + *("cd" + 1); }',
 ]
 WRITER = 'static unsigned w_first(unsigned level)\n{\n    char *digits = "0123";\n    if (level == 0xA7)\n        digits[0] = \'0\';\n    return 0;\n}\n'
 
