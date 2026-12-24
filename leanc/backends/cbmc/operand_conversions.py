@@ -20,6 +20,7 @@ from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
 from leanc.rules.constant_values import EvaluatedCode
+from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
@@ -203,6 +204,7 @@ class _Unit:
         refuse_misread_initialisers(root, view)
         refuse_inexact_overflow_checks(root, view, elements.integers)
         refuse_address_values(root, view)
+        refuse_direct_allocations(root)
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
         refuse_outliving_temporaries(root, view)
