@@ -210,6 +210,19 @@ def test_do_while_loop_stays_residual(tmp_path):
     assert build.problem.details == ("src/tally.c:33 (CBMC loop tally_clear.0)",)
 
 
+def test_a_goto_loop_stays_residual_and_is_named_at_its_goto(tmp_path):
+    source = tmp_path / "goto.c"
+    source.write_text(
+        (TALLY / "src" / "do_while.c").read_text(encoding="utf-8")
+        .replace("    do {\n", "again:;\n    int next = i + 1;\n").replace("        i++;\n    } while (i < n);\n", "    i = next;\n    if (i < n) goto again;\n"),
+        encoding="utf-8",
+    )
+    contracts = json.dumps({"loops": json.loads((TALLY / "loops.json").read_text(encoding="utf-8"))["loops"][:2]})
+    build = tally_build(tmp_path, source=source, contracts=contracts)
+    assert build.problem.reason is Reason.LOOP_WITHOUT_CONTRACT, build.problem
+    assert build.problem.details == ("src/tally.c:34 (CBMC loop tally_clear.0)",)
+
+
 def test_clause_that_does_not_compile_rejects_the_contracts(tmp_path):
     contracts = (TALLY / "loops.json").read_text(encoding="utf-8").replace('"0 <= c"', '"0 <= missing_name"')
     build = tally_build(tmp_path, contracts=contracts)

@@ -13,7 +13,9 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
 from leanc.rules.object_lifetimes import (
     COMPUTED_JUMP, HOP_PREFIX, JUMP_INSIDE_AN_EXPRESSION, JUMP_OUT_OF_A_DECLARATION, KEPT_BY_A_CONDITION, OUTLIVES_ITS_EXPRESSION,
+    goto_behind,
 )
+from leanc.rules.preprocessor import Origin, origin_lines
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -226,3 +228,38 @@ def test_the_bounded_gate_finds_the_use_of_an_ended_variable(tmp_path, monkeypat
     assert found.failures[0].location.file == SOURCE_FILE
     without_the_operand_conversions(monkeypatch)
     assert run_cbmc(layout_project(tmp_path / "as-written", source=source)).outcome is Outcome.PASS
+
+
+RETRY = """static int w_retry(int n)
+{
+    int tries = 0;
+again:;
+    int left = n - tries;
+    if (left > 0) {
+        tries++;
+        goto again;
+    }
+    return tries;
+}
+"""
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_loop_that_needs_more_rounds_is_reported_at_the_goto_of_the_source(tmp_path):
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(RETRY, "w_retry((int)count + 5) * 0")))
+    [failure] = result.failures
+    assert result.outcome is Outcome.INCONCLUSIVE and failure.kind == "unwind", result.summary
+    assert (failure.location.file, failure.location.line) == (SOURCE_FILE, 9) and f"{SOURCE_FILE}:9" in result.summary
+    assert failure.trace[-1].location.line == 9 and failure.call_stack[-1].endswith(f"w_retry ({SOURCE_FILE}:9)")
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_a_line_that_ends_another_loop_or_several_jumps_names_no_goto(tmp_path):
+    texts = (RETRY, RETRY.replace("return tries;\n}", "return tries; }").replace("{\n", "{ do {", 1).replace("tries; }", "tries; } while (n); }"),
+             RETRY.replace("tries++;", "if (n == 9) goto again;\n"))
+    behind = []
+    for index, text in enumerate(texts):
+        result = ended(tmp_path / str(index), text)
+        [end] = {origin for line, origin in zip(result.split("\n"), origin_lines(result)) if f"if (0) {{ {HOP_PREFIX}" in line}
+        behind.append(goto_behind(end, result))
+    assert behind == [Origin(SOURCE, 8), None, None]

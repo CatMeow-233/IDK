@@ -95,7 +95,8 @@ from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import HAVOC_SLICE, refused_models
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
-from leanc.rules.preprocessor import defined_macro_names
+from leanc.rules.object_lifetimes import goto_behind
+from leanc.rules.preprocessor import Origin, defined_macro_names
 from leanc.rules.unit_view import UnitView
 from leanc.specs.model import InductiveConfig
 from leanc.toolchain.context import BackendContext
@@ -473,6 +474,11 @@ class _Builder:
         texts = [vacuity_text(unit, self.result.contracts, self.entries) for unit in self.editable]
         return self.checked_link(BuildMode.VACUITY, harness_text, texts)
 
+    def at_the_written_goto(self, loop: GotoLoop) -> GotoLoop:
+        found = filter(None, (goto_behind(Origin(loop.file, loop.line), unit.pp) for unit in self.editable))
+        goto = next(found, None)
+        return loop if goto is None else replace(loop, file=goto.file, line=goto.line)
+
     def instrumented(self, program: LinkedProgram) -> BuiltProgram | BuildProblem:
         output = program.path.parent / INSTRUMENTED_PROGRAM
         bodiless = instrument(self.steps, f"{program.mode.value} dfcc", program.path, output)
@@ -484,7 +490,7 @@ class _Builder:
             return loops
         residual = residual_loops(loops, self.inductive.harness)
         if residual:
-            return _residual_problem(residual)
+            return _residual_problem([self.at_the_written_goto(loop) for loop in residual])
         return BuiltProgram(program.mode, program.path, output)
 
     def build(self) -> BuildProblem | None:

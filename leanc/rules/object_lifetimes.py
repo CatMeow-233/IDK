@@ -9,10 +9,11 @@ from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.clang_nodes import ARRAY_DECAY, CALL, LOAD, is_automatic, parts_of_the_object, taken_addresses, variables
 from leanc.rules.clang_tree import RefusedCode, Wrap, children, end_offset, nodes, shown_code, source_offset
 from leanc.rules.inserted_checks import INSERTED_PREFIX
+from leanc.rules.preprocessor import Origin, origin_lines
 
 __all__ = [
     "COMPOUND_LITERAL", "COMPUTED_JUMP", "HOP_PREFIX", "JUMP_INSIDE_AN_EXPRESSION", "JUMP_OUT_OF_A_DECLARATION", "KEPT_BY_A_CONDITION",
-    "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "block_ends", "refuse_outliving_temporaries",
+    "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "block_ends", "goto_behind", "refuse_outliving_temporaries",
 ]
 
 LABEL, GOTO, COMPUTED_GOTO = "LabelStmt", "GotoStmt", "IndirectGotoStmt"
@@ -22,6 +23,7 @@ STATEMENT_EXPRESSION = "StmtExpr"
 COMPOUND_LITERAL = "CompoundLiteralExpr"
 TEMPORARY = "prvalue"
 HOP_PREFIX = f"{INSERTED_PREFIX}hop"
+END_OF_A_DO_LOOP = "while"
 OUTLIVES_ITS_EXPRESSION = (
     "`{code}` points into a value that a function returned: the value ends with the full expression, but CBMC keeps it to the end of the "
     "block and reports no use after that; store the returned value in a variable first"
@@ -42,6 +44,7 @@ JUMP_INSIDE_AN_EXPRESSION = (
     "write a loop or a function"
 )
 
+_HOP_RE = re.compile(rf"{HOP_PREFIX}_\d+_\w+")
 _SEMICOLON_RE = re.compile(rb"\s*+;")
 
 Path = tuple[dict, ...]
@@ -138,6 +141,16 @@ def _blocks_left_by_jumps(function: _Function, text: str) -> list[Wrap]:
             hops[region].append(f"{hop}{name}: goto {name};")
             wraps.append(Wrap(begin, begin, hop, ""))
     return wraps + [Wrap(*region, "{ ", f" }} if (0) {{ {' '.join(labels)} }}") for region, labels in hops.items()]
+
+
+def goto_behind(place: Origin, text: str) -> Origin | None:
+    named: defaultdict[str, list[tuple[Origin | None, str]]] = defaultdict(list)
+    for line, origin in zip(text.split("\n"), origin_lines(text)):
+        for hop in _HOP_RE.findall(line):
+            named[hop].append((origin, line))
+    pairs = (pair for places in named.values() for pair in zip(places[::2], places[1::2]))
+    behind = {goto for (goto, _), (label, line) in pairs if label == place and END_OF_A_DO_LOOP not in line}
+    return behind.pop() if len(behind) == 1 else None
 
 
 def _inside_the_block(node: dict) -> list[dict]:
