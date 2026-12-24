@@ -5,7 +5,7 @@ from inductive_build_support import TALLY_SOURCE
 from inductive_gate_support import VERIFY_LABEL, codes
 from inductive_soundness_support import below_contract, below_gate
 
-from leanc.backends.inductive.lost_writes import WRITES_LABEL
+from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 
@@ -40,6 +40,16 @@ UNCHECKED = {
     ),
     "name_of_an_assertion_helper": (
         "static int last; static void _assert(int k) { last = k; }", "_assert(i);", "a contracted loop calls _assert(), and CBMC does not check",
+    ),
+    "name_of_a_wide_assertion_helper": (
+        "static int last; static void _wassert(int k) { last = k; }", "_wassert(i);", "a contracted loop calls _wassert(), and CBMC does not check",
+    ),
+    "name_like_a_verifier_function": (
+        "static int last; static void __VERIFIER_step(int k) { last = k; }", "__VERIFIER_step(i);",
+        "a contracted loop calls __VERIFIER_step(), and CBMC does not check",
+    ),
+    "parameter_named_like_a_pointed_object": (
+        "static int step(int k$object) { k$object++; return k$object; }", "step(i);", "CBMC does not check writes to k$object",
     ),
     "name_like_a_pointed_object": ("static int last$object;", "last$object = i;", "CBMC does not check writes to last$object"),
 }
@@ -76,8 +86,18 @@ def test_a_static_local_of_the_looping_function_itself_is_forgotten_by_cbmc(tmp_
     assert result.outcome is Outcome.PASS, result.summary
 
 
-def test_a_write_through_a_pointer_that_the_contract_forgets_gives_no_verdict(tmp_path):
-    result = _gate(tmp_path, "", "*p = 0; p = p == &u ? &v : &u;", assigns=("i", "c", "u", "v", "p"), declared=", u = 0, v = 0, *p = &u")
+@pytest.mark.parametrize(
+    ("step", "lost"),
+    [("*p = 0; p = p == &u ? &v : &u;", "a write through p"), ("u = *p; p += u; v = *p; p = &u;", "a read through p")],
+)
+def test_an_access_that_cbmc_can_lose_gives_no_verdict(tmp_path, step, lost):
+    result = _gate(tmp_path, "", step, assigns=("i", "c", "u", "v", "p"), declared=", u = 0, v = 0, *p = &u")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
-    assert "tally_below(): a write through p" in result.summary
-    assert WRITES_LABEL in result.details["argv"] and VERIFY_LABEL not in result.details["argv"]
+    assert f"{TALLY_SOURCE}:10 in tally_below(): {lost}" in result.summary
+    assert ACCESSES_LABEL in result.details["argv"] and VERIFY_LABEL not in result.details["argv"]
+
+
+def test_a_write_in_a_library_function_is_shown_at_its_call(tmp_path):
+    step = "memset(p, 0, sizeof u); p = p == &u ? &v : &u;"
+    result = _gate(tmp_path, "#include <string.h>", step, assigns=("i", "c", "u", "v", "p"), declared=", u = 0, v = 0, *p = &u")
+    assert f"{TALLY_SOURCE}:10 in tally_below(): a write through dst in memset()" in result.summary

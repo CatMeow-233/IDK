@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import replace
+from pathlib import Path
+
+from leanc.backends.cbmc.output import only_message_value
+from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error
+from leanc.backends.inductive.program import BuildMode
+from leanc.backends.inductive.runs import cbmc_argv
+from leanc.backends.inductive.stand_ins import names_with_an_address, place_of, read_listing
+from leanc.backends.inductive.steps import ToolSteps
+from leanc.foundation.reasons import Reason
+from leanc.foundation.runner import MIB
+from leanc.rules.clang_nodes import Unit
+from leanc.toolchain.cprover import CproverTool
+
+__all__ = ["ACCESSES_LABEL", "PROGRAM_LABEL", "lost_access_problem", "numbers_without_a_pointer_write"]
+
+ACCESSES_LABEL = "verify accesses"
+ACCESSES_FLAGS = ("--program-only", "--show-points-to-sets")
+PROGRAM_LABEL = "verify instructions"
+PROGRAM_FLAG = "--show-goto-functions"
+MAX_LISTING_BYTES = 256 * MIB
+FUNCTIONS_KEY = "functions"
+KIND_KEY = "instructionId"
+KINDS_THAT_NEVER_WRITE = frozenset(
+    {"ASSERT", "ASSUME", "DEAD", "DECL", "END_FUNCTION", "GOTO", "LOCATION", "SET_RETURN_VALUE", "SKIP"}
+)
+KINDS_WITH_A_TARGET = frozenset({"ASSIGN", "FUNCTION_CALL"})
+THROUGH_A_POINTER = "dereference"
+ANY_ADDRESS = "a pointer that may hold any address, for example one that an assigns clause covers"
+FIXED_POINTER = "Leave the pointer unchanged in the loop, move an index instead (p[i]), and keep the pointer out of the assigns clause"
+LOST_WRITE = (
+    f"CBMC can lose a write through {ANY_ADDRESS}: the object it points to would keep its old value in the proof. {FIXED_POINTER}. When "
+    "the pointer lies in an object that an assigns entry covers, name the changed fields instead of the whole object, and an array "
+    "itself (s->buf) instead of a range of its bytes"
+)
+REPEATED_READ = (
+    f"CBMC can give two reads through {ANY_ADDRESS}, the same value although the pointer or the memory changed between them, so the proof "
+    f"would cover too few states. {FIXED_POINTER}, or read the object once into a variable for each value of the pointer"
+)
+
+
+def _writes_no_pointer_target(instruction: dict) -> bool:
+    kind = instruction[KIND_KEY]
+    if kind in KINDS_THAT_NEVER_WRITE:
+        return True
+    pending = [instruction["operands"][0]] if kind in KINDS_WITH_A_TARGET else [{"id": THROUGH_A_POINTER}]
+    while pending:
+        node = pending.pop()
+        if node["id"] == THROUGH_A_POINTER:
+            return False
+        pending += node.get("sub", [])
+    return True
+
+
+def numbers_without_a_pointer_write(program: str) -> frozenset[str] | str:
+    functions = only_message_value(program, FUNCTIONS_KEY, list, "the program")
+    if isinstance(functions, str):
+        return functions
+    try:
+        instructions = [instruction for function in functions for instruction in function.get("instructions", [])]
+        quiet = [entry["instruction"].splitlines()[0].strip() for entry in instructions if _writes_no_pointer_target(entry)]
+        return frozenset(place_of(line).number for line in quiet)
+    except (KeyError, TypeError, AttributeError, IndexError) as unreadable:
+        return f"{type(unreadable).__name__}: {unreadable}"
+
+
+def _listing(steps: ToolSteps, label: str, argv: list[str]) -> str | BuildProblem:
+    run = steps.run(CproverTool.CBMC.value, label, argv, dump_limits=replace(steps.limits, max_output_bytes=MAX_LISTING_BYTES))
+    return steps.exit_problem(run) or run.proc.stdout
+
+
+def _unreadable(label: str, why: str) -> BuildProblem:
+    return tool_error(f"inductive step '{label}': the listing cannot be read: {why}")
+
+
+def lost_access_problem(steps: ToolSteps, program: Path, unwind: int, units: Iterable[Unit]) -> BuildProblem | None:
+    argv = cbmc_argv(steps, BuildMode.VERIFY, program, unwind)
+    text = _listing(steps, ACCESSES_LABEL, [*argv, *ACCESSES_FLAGS])
+    if isinstance(text, BuildProblem):
+        return text
+    listing = read_listing(text)
+    if isinstance(listing, str):
+        return _unreadable(ACCESSES_LABEL, listing)
+    lost = list(listing.writes())
+    if lost:
+        text = _listing(steps, PROGRAM_LABEL, [*argv, PROGRAM_FLAG])
+        if isinstance(text, BuildProblem):
+            return text
+        quiet = numbers_without_a_pointer_write(text)
+        if isinstance(quiet, str):
+            return _unreadable(PROGRAM_LABEL, quiet)
+        lost = [write for write in lost if write.step.place.number not in quiet]
+    found = lost or list(listing.repeated_reads(names_with_an_address(units)))
+    if not found:
+        return None
+    details = dict.fromkeys(access.describe() for access in found)
+    return inconclusive(Reason.GATE_INCONCLUSIVE, LOST_WRITE if lost else REPEATED_READ, details, found[0].location)

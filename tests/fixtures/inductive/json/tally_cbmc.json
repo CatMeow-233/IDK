@@ -1,7 +1,7 @@
 [
  {
   "exit_code": 0,
-  "label": "verify writes",
+  "label": "verify accesses",
   "output_truncated": false,
   "signal": null,
   "stderr": "",

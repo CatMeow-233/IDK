@@ -32,7 +32,7 @@ from leanc.backends.inductive.findings import (
     property_findings,
     reason_codes,
 )
-from leanc.backends.inductive.lost_writes import lost_write_problem
+from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem
@@ -228,7 +228,7 @@ class _Gate:
         order = open_order(self.build.trees)
         self.details[EVALUATION_ORDER_DETAIL] = order.listed()
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, place.problem, place.location) for place in order.places]
-        lost = lost_write_problem(steps, self.build.verify.instrumented, self.runs.unwind)
+        lost = lost_access_problem(steps, self.build.verify.instrumented, self.runs.unwind, self.build.trees)
         return lost or self.verify(steps) or self.vacuity(steps)
 
     def replay_natively(self) -> None:

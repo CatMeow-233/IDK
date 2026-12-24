@@ -27,6 +27,7 @@ from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, CHANGED_WITHOUT
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.execution import STOPPED_RUN_RULE
 from leanc.backends.inductive.evidence import LOOP_PROPERTY_CLASSES
+from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.model import MANDATORY_CHECKS
@@ -39,6 +40,7 @@ EXTRA_CHECKS = ("unsigned-overflow", "memory-leak")
 CLEAR_LOOP = "tally_clear.0"
 BELOW_LOOP = "tally_below.0"
 UNDECLARED_CALL = "harness/inductive.c:12:1: warning: function 'nondet_ulonglong' is not declared\n"
+EVERY_CBMC_RUN = (ACCESSES_LABEL, *CBMC_LABELS)
 OTHER_HARNESS_TEXT = {"stdout": "CBMC version 5.95.1\n"}
 
 
@@ -160,7 +162,7 @@ def test_object_bits_reach_cbmc(tmp_path, recording):
         assert argv[argv.index("--object-bits") + 1] == "16"
 
 
-@pytest.mark.parametrize("label", CBMC_LABELS)
+@pytest.mark.parametrize("label", EVERY_CBMC_RUN)
 def test_a_timed_out_run_is_a_timeout_never_a_pass(tmp_path, recording, label):
     result = gate(tmp_path, mutated(recording, label, lambda entry: entry.update(timed_out=True)))
     assert result.outcome is Outcome.TIMEOUT and result.status is Status.TIMEOUT
@@ -171,7 +173,7 @@ def test_a_timed_out_run_is_a_timeout_never_a_pass(tmp_path, recording, label):
     ]
 
 
-@pytest.mark.parametrize("label", CBMC_LABELS)
+@pytest.mark.parametrize("label", EVERY_CBMC_RUN)
 def test_a_killed_run_is_an_error(tmp_path, recording, label):
     result = gate(tmp_path, mutated(recording, label, lambda entry: entry.update(signal=9, exit_code=-9)))
     assert result.outcome is Outcome.ERROR and codes(result) == [Reason.TOOL_ERROR]
@@ -189,6 +191,13 @@ def test_an_error_message_is_an_error(tmp_path, recording, label, text, shown):
 def test_truncated_or_unparsable_output_is_an_error(tmp_path, recording, label):
     result = gate(tmp_path, mutated(recording, label, lambda entry: entry.update(stdout=entry["stdout"][:500])))
     assert result.outcome is Outcome.ERROR
+
+
+@pytest.mark.parametrize("change", [{"exit_code": 6}, {"output_truncated": True}, {"stdout": "[]"}])
+def test_an_incomplete_list_of_accesses_is_an_error_before_the_verify_run(tmp_path, recording, change):
+    result = gate(tmp_path, mutated(recording, ACCESSES_LABEL, lambda entry: entry.update(change)))
+    assert result.outcome is Outcome.ERROR and codes(result) == [Reason.TOOL_ERROR]
+    assert ACCESSES_LABEL in result.summary and VERIFY_LABEL not in result.details["argv"]
 
 
 UNREADABLE_PROPERTY_LISTS = {
