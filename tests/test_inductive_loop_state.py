@@ -5,7 +5,7 @@ from inductive_build_support import TALLY_SOURCE
 from inductive_gate_support import VERIFY_LABEL, codes
 from inductive_soundness_support import below_contract, below_gate
 
-from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL
+from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL, PROGRAM_LABEL
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 
@@ -95,6 +95,12 @@ def test_an_access_that_cbmc_can_lose_gives_no_verdict(tmp_path, step, lost):
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
     assert f"{TALLY_SOURCE}:10 in tally_below(): {lost}" in result.summary
     assert ACCESSES_LABEL in result.details["argv"] and VERIFY_LABEL not in result.details["argv"]
+
+
+def test_a_branch_on_an_object_that_cbmc_does_not_know_is_no_lost_write(tmp_path):
+    branch = "; const int *q; if (q != a + (n > 1)) return 0; if (*q == 1) c = 0; else c = 0"
+    result = _gate(tmp_path, "", "", declared=branch)
+    assert PROGRAM_LABEL in result.details["argv"] and VERIFY_LABEL in result.details["argv"], result.summary
 
 
 def test_a_write_in_a_library_function_is_shown_at_its_call(tmp_path):

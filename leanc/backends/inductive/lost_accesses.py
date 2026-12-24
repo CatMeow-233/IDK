@@ -38,7 +38,7 @@ LOST_WRITE = (
 )
 REPEATED_READ = (
     f"CBMC can give two reads through {ANY_ADDRESS}, the same value although the pointer or the memory changed between them, so the proof "
-    f"would cover too few states. {FIXED_POINTER}, or read the object once into a variable for each value of the pointer"
+    f"would cover too few states. {FIXED_POINTER}, or finish all reads (p[0], p[1]) before the pointer moves or memory changes"
 )
 
 

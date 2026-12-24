@@ -169,7 +169,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | inductive harness（`inductive.harness`） | 可信（批准、雜湊鎖定） | 它就是 inductive 的形式化規格：狀態不變量（`LEANC_ASSUME`）、claimed 呼叫與之後的斷言。結構規則見 [spec-format.md](spec-format.md)，違反是 `ERROR` |
 | 迴圈契約檔（`inductive.contracts`） | 不受信任（模型或人的提案） | 白名單子句文法；只有呈現結果插入 `cbmc --preprocess` 輸出；CBMC 證明每個子句，沒有子句被假設；修改它不影響批准 |
 | 複製模型 `leanc/data/runtime/inductive_models.c` | 可信（Lean C 自帶） | `memcpy` / `memmove` / `memset` 保留 CBMC 5.95.1 函式庫的前置條件（`memcpy` 不重疊、來源 `r_ok`、目的 `w_ok`），`n > 0` 時以 `__CPROVER_havoc_slice` 讓目的內容任意；havoc 不能拿掉（只斷言的模型會隱藏依內容而定的缺陷） |
-| 範圍模型 `leanc/data/runtime/slice_havoc.c` | 可信（Lean C 自帶） | 契約含 `__CPROVER_object_upto` 時連結到 verify 程式，取代 DFCC 自己讓範圍變為任意值的函式：CBMC 5.95.1 的那一個在大小不是常數時漏掉最後一個元素。模型以斷言檢查範圍內的任一位元組都已改變 |
+| 範圍模型 `leanc/data/runtime/slice_havoc.c` | 可信（Lean C 自帶） | 契約含 `__CPROVER_object_upto` 時連結到 verify 程式，取代 DFCC 自己讓範圍變為任意值的函式：CBMC 5.95.1 的那一個在大小不是常數時漏掉最後一個元素。模型以斷言檢查範圍內的任一位元組都已改變；範圍在陣列元素中間結束或位於一個元素之內（矩陣一列的一部分）時斷言失敗 → `contract_rejected` |
 | 函式庫模型 `leanc/data/runtime/library_models.c` | 可信（Lean C 自帶，兩個 CBMC 關卡共用） | 程式呼叫其中的函式時才連結（`trusted_2_library`）；見「函式庫模型」 |
 | `cbmc`、`goto-cc`、`goto-instrument` | 獨立裁判（版本鎖定） | 三者的版本行都必須恰好有一個 `(cbmc-X.Y.Z)` 標記、彼此相同且屬於 `TESTED_INDUCTIVE_CBMC`（只有 5.95.1），`goto-cc` 必須以 gcc 身分執行；否則 `ERROR` |
 
@@ -261,6 +261,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | 迴圈改寫範圍 `__CPROVER_object_upto(a, n * 4)` 的最後一個元素 | CBMC 保留該元素的舊值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | 自帶的範圍模型 |
 | 帶契約的迴圈呼叫含靜態區域變數的函式，或名稱以 `nondet` 開頭的函式；變數名稱以 `$object` 結尾 | DFCC 不檢查也不遺忘這些寫入：迴圈只像執行了兩次 | 定義迴圈的程式碼之語法樹與連結後的符號表 → `INCONCLUSIVE` |
 | 契約涵蓋指標（`__CPROVER_object_whole(c)`），迴圈透過它寫入 | CBMC 的寫入沒有改變任何物件，指標檢查仍然通過 | CBMC 列出的寫入與指標目標 → `INCONCLUSIVE` |
+| 契約涵蓋指標，迴圈在指標移動前後各讀取一次（`x = *p; p++; y = *p;`） | CBMC 讓兩次讀取得到同一個值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | CBMC 依序列出的步驟：兩次讀取之間指標或可被指到的物件已改變 → `INCONCLUSIVE` |
 | 只斷言、不 havoc 的複製模型 | 依目的內容而定的索引缺陷被隱藏 | 模型必須 havoc 目的（`tests/test_inductive_models.py`） |
 | harness 中未宣告的 `nondet_ulonglong()` | 2^40 處的缺陷通過 | goto-cc `--verbosity 2` → `undeclared_function` |
 | harness 依 `LEANC_VACUITY_CHECK` 分支、宣告 `__CPROVER_assert` 參數 | vacuity 執行看到的是另一個程式；插入的檢查改呼叫 harness 程式碼 | 兩份前處理結果比對、`__CPROVER_` 宣告規則 → `ERROR` |
@@ -274,6 +275,9 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
   批准者必須審查整個 harness。
 * **同一物件內的溢出（D8，未偵測）**：經由指標、從成員陣列溢出到同一物件相鄰欄位或填充位元組的存取（`p->a[i]`、指標運算、
   `q = p->a; q[i]`、複製模型），以及複製到字串常值，不會被回報；有界的 `cbmc` 關卡也一樣（具名物件上的 `s.a[i]` 以成員檢查）。
+* **有界 `cbmc` 關卡中沒有值的指標（未偵測）**：harness 宣告 `int *p;` 而只以 `LEANC_ASSUME(p == a + i);` 限制它時，CBMC 可能遺失經由它的
+  寫入，也可能讓記憶體改變前後的兩次讀取得到同一個值；`inductive` 關卡拒絕這兩種情形，`cbmc` 關卡沒有這項檢查（實測：harness 的斷言
+  不成立，結果仍為 `VERIFIED_BOUNDED`）。請改為直接給值（`int *p = a + i;`）。
 * **函式庫模型中的迴圈（D20，fail closed）**：`goto-instrument --dfcc` 自己連結 CPROVER 函式庫模型；呼叫 `strlen`、`strcpy`、
   `strncpy`、`strncat` 會產生假的寫入集失敗，這種程式碼永遠無法通過本關卡（不完備，從不是錯誤的通過）。`abs`、`malloc`、`free`
   沒有問題；Lean C 在插裝後的 `main()` 開頭呼叫 `free((void *)0)`，讓 DFCC 一定能連結 `free` 的模型。
