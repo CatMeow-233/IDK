@@ -7,13 +7,11 @@ from clang_tree_support import UNIT, problems_at_lines, syntax_tree
 from front_end_words_support import run_in
 from wp_support import make_project
 
-from leanc.backends.wp import run_wp
+from leanc.backends.wp import model_gaps, run_wp
 from leanc.backends.wp.argv import rte_flags
 from leanc.backends.wp.gate_state import WpGate
-from leanc.backends.wp.model_gaps import gaps_in_code
-from leanc.backends.wp.syntax_trees import project_declarations
-from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_tree import RefusedCode
 from leanc.rules.gap_kinds import GapKind
 from leanc.rules.rte_gaps import (
     FROM_AN_ENUM, INTO_A_WIDER_UNSIGNED_TYPE, INTO_AN_ENUM, UNSIGNED_NEGATION, code_without_a_goal,
@@ -104,12 +102,13 @@ def _with_claimed_checks(tmp_path, checks: list[str], source: str):
     return ctx
 
 
-def test_one_name_for_enums_of_two_signs_is_a_gap(tmp_path, needs_clang):
-    source = "typedef enum { UP } way;\nunsigned below(unsigned a) { typedef enum { DOWN = -1 } way; way b = DOWN; return b + a; }\n"
-    gate = WpGate(_with_claimed_checks(tmp_path, ["conversion"], source))
-    gate.limits = Limits(timeout_s=60)
-    ((file, line, problem, rule),) = gaps_in_code(gate, project_declarations(gate))
-    assert (file, line, rule) == (None, None, "unread-enum-types") and "way names enum types of different" in problem
+def test_enum_types_that_cannot_be_read_are_a_gap(tmp_path, monkeypatch):
+    def refuse(*_):
+        raise RefusedCode("why")
+
+    monkeypatch.setattr(model_gaps, "code_without_a_goal", refuse)
+    gate = WpGate(_with_claimed_checks(tmp_path, ["conversion"], "unsigned below(unsigned a) { return a; }\n"))
+    assert model_gaps.gaps_in_code(gate, {}) == [(None, None, "the enum types cannot be read: why", "unread-enum-types")]
 
 
 def test_a_check_that_only_the_safety_clause_names_reaches_wp(tmp_path):
