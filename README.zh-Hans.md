@@ -421,6 +421,7 @@ python -m scripts.sharded_suite                     # 用多个 pytest 进程运
 python -m scripts.merge_gate                        # 创建或合并 PR 之前运行；会运行全部测试和每个示例，请预留充足时间
 python -m scripts.corpus                            # 回归语料：tests/fixtures/corpus 中每个项目对照 pins.json；必须输出 CORPUS PASS projects=<n>（退出码 0）
 python -m scripts.corpus --pin-changes-since main   # 修改 pins.json 之后：只有每个变化都无需所有者决定时才以 0 退出
+python -m scripts.corpus_rules                      # leanc 的每个规则 id，以及提到它的语料项目数和测试文件数；若某个 id 无处提及则以 1 退出
 python -m scripts.refusal_faults leanc/rules/acsl.py --tests tests/test_acsl_rules.py  # 在临时副本中逐一关闭某个模块的每一条拒绝；列出没有任何指定测试会发现的拒绝（退出码 1）
 ```
 
