@@ -26,7 +26,7 @@ from leanc.rules.enum_operands import (
 from leanc.rules.include_trace import DIRECTIVE_TRACE_SUFFIX
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.project_tokens import Token, project_tokens
-from leanc.rules.rte_gaps import wraps_and_conversions_without_a_goal
+from leanc.rules.rte_gaps import code_without_a_goal
 from leanc.rules.unmodelled_c import unmodelled_code
 from leanc.specs.compile_options import is_diagnostic_option
 
@@ -78,7 +78,10 @@ class EnumsOfAUnit(NamedTuple):
 
 
 def gaps_in_code(gate: WpGate, declarations: dict[str, list[dict]]) -> list[ModelGap]:
-    found = [*unmodelled_code(declarations), *wraps_and_conversions_without_a_goal(declarations, gate.spec.effective_cbmc_checks())]
+    try:
+        found = [*unmodelled_code(declarations), *code_without_a_goal(declarations, gate.spec.effective_cbmc_checks())]
+    except RefusedCode as unreadable:
+        return [ModelGap(None, None, f"the enum types cannot be read: {unreadable}")]
     return [ModelGap(os.path.normpath(gap.file), _line(gate, gap.file, gap.offset), gap.problem) for gap in found]
 
 

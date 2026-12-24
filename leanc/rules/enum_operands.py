@@ -48,6 +48,7 @@ __all__ = [
     "enum_kinds",
     "enum_rewrite",
     "enum_type_names",
+    "enum_types",
     "every_constant_is_int",
     "may_read_enums_differently",
     "mentions_a_type",
@@ -74,6 +75,7 @@ SIGNED_ENUMERATOR = "leanc_signed_enum"
 PLAIN_TYPE_SPECIFIER = "typeof "
 SIGN_ONLY_WORDS_RE = re.compile(r" (?:nsw|nuw|signext|zeroext)\b")
 FILE_SCOPE = ""
+UNNAMED = "unnamed"
 DEFINED_IN_AN_EXPRESSION = (
     "CBMC computes with enum operands as int, and clang's syntax tree does not show the enum type `{code}`, which is defined inside an "
     "expression or a parameter list; define the type on its own first"
@@ -440,6 +442,25 @@ def type_readings(root: dict) -> list[EnumReading]:
             owned = {(part.get("ownedTagDecl") or {}).get("id") for part in nodes(alias)} & types.keys()
             read += [EnumReading.of_a_type(alias["name"], f"({alias['name']})0", types[enum].type) for enum in owned]
     return read
+
+
+def enum_types(root: dict) -> Callable[[str], IntegerType | None]:
+    types = {enum.node["id"]: enum for enum in _definitions(root)}
+    named: dict[str, set[IntegerType | None]] = {}
+    for enum in types.values():
+        tag = enum.node.get("name")
+        named.setdefault(f"{ENUM_WORD} {tag}" if tag else UNNAMED, set()).add(enum.type)
+    for alias in (node for node in nodes(root) if node.get("kind") == TYPEDEF_DECL):
+        for enum in {(part.get("ownedTagDecl") or {}).get("id") for part in nodes(alias)} & types.keys():
+            named.setdefault(alias["name"], set()).add(types[enum].type)
+
+    def type_of(spelled: str) -> IntegerType | None:
+        tagged = _TAGGED_RE.fullmatch(spelled)
+        name = f"{ENUM_WORD} {tagged[1]}" if tagged else UNNAMED if _UNNAMED_RE.fullmatch(spelled) else spelled
+        meant = named.get(name, set())
+        return next(iter(meant)) if len(meant) == 1 else None
+
+    return type_of
 
 
 def types_by_constants(root: dict) -> set[tuple[EnumConstants, IntegerType | None]]:

@@ -36,6 +36,11 @@ class Constants:
     integers: dict[str, IntegerType]
     enumerators: dict[str, int]
 
+    @classmethod
+    def of(cls, root: dict, integers: dict[str, IntegerType]) -> Constants:
+        enums = (node for node in nodes(root) if node["kind"] == ENUM_DECL)
+        return cls(integers, {constant["id"]: value for enum in enums for constant, value in enumerators_of(enum)})
+
     def value(self, node: dict) -> Number | None:
         name, computed = spelled_type(node.get("type")), self.computed(node)
         if computed is None:
@@ -58,11 +63,6 @@ class Constants:
             return parts[0]
         operation = {1: SIGNS, 2: OPERATIONS}.get(len(parts), {}).get(node.get("opcode"))
         return None if operation is None else operation(*parts)
-
-
-def _constants_of(root: dict, integers: dict[str, IntegerType]) -> Constants:
-    enumerators = {constant["id"]: value for node in nodes(root) if node["kind"] == ENUM_DECL for constant, value in enumerators_of(node)}
-    return Constants(integers, enumerators)
 
 
 def _evaluated(root: dict) -> Iterator[tuple[dict, bool]]:
@@ -90,7 +90,7 @@ class EvaluatedCode:
     @classmethod
     def of(cls, root: dict, text: str, integers: dict[str, IntegerType]) -> EvaluatedCode:
         evaluated = tuple(_evaluated(root))
-        return cls(root, text, _constants_of(root, integers), evaluated, tuple(node for node, is_constant in evaluated if not is_constant))
+        return cls(root, text, Constants.of(root, integers), evaluated, tuple(node for node, is_constant in evaluated if not is_constant))
 
     @property
     def integers(self) -> dict[str, IntegerType]:
