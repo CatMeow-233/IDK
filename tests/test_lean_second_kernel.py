@@ -188,7 +188,7 @@ def test_a_pass_says_that_the_second_kernel_accepts_the_proofs(tmp_path, needs_l
     root, spec = project(tmp_path)
     res, ctx = gate(root, spec)
     assert res.outcome is Outcome.PASS, res.summary
-    assert steps(res)[-3:] == ["check-theorems", "leanexport", "con-ron"]
+    assert steps(res)[-4:] == ["check-theorems", "leanexport", "con-ron", "hypotheses-evidence"]
     assert environments[steps(res).index("leanexport")] == {"LEAN_ABORT_ON_PANIC": "1"}
     assert res.details["second_kernel"] == {"kernel": "con-ron", "rejection": None, "not_rechecked": None}
     assert RECHECKED in scope(res) and NOT_RECHECKED not in scope(res)
