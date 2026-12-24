@@ -1,0 +1,42 @@
+leanc_spec: 1
+spec_id: computed-value-after-a-memcpy
+version: 1
+title: Level of the last word, read past the table for one computed value
+requirement: |
+  Return the level of the last of count words: 10, 20, 30 or 40, or 0 when count is 0 or above 4.
+language: {name: c, standard: c17}
+target:
+  function: last_level
+  signature: "int last_level(const unsigned *words, size_t count)"
+  params:
+    - {name: words, type: "const unsigned *", description: "count words"}
+    - {name: count, type: size_t, description: "number of words"}
+  returns:
+    type: int
+    description: "a level between 0 and 40"
+contract:
+  preconditions:
+    - {id: PRE1, text: "words points to count words, or count is above 4"}
+  postconditions:
+    - {id: POST1, text: "0 <= result <= 40"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds read", checks: [bounds, pointer]}
+sources:
+  editable: [src/levels.c]
+  headers: [include/levels.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_levels.c
+  cases:
+    - {name: last, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/levels_harness.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]
