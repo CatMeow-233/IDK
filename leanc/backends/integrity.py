@@ -73,10 +73,8 @@ SHARED_SOURCE_FILE = (
     "are one file in the project (hard links), but the snapshot holds a separate copy of each, so a #pragma once "
     "or #import of both names would be entered once by the project build and twice by every gate"
 )
-PROBLEM_RULE_BY_TEXT = {
-    SHARED_MTIME_SECOND: "snapshot-mtime", INCLUDE_PATH_IS_FILE: "include-path-file", SHARED_SOURCE_FILE: "shared-source", NO_LINEMARKER: PREPROCESSED_TEXT_RULE_ID,
-}
 PREDEFINED_MACROS_STEP = "predefined-macros"
+BITCODE_RULE_ID = "bitcode-object"
 C_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT"})
 CPP_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT", "EXCEPTIONS", "CPP_RUNTIME", "TERMINATION"})
 
@@ -116,12 +114,17 @@ class _IntegrityGate(ABC):
         self.details: dict[str, Any] = {}
         self.invocations: list[ToolInvocation] = []
         self.problems: list[str] = []
+        self.refusals: list[Diagnostic] = []
         self.timeouts: list[str] = []
         self.raw_indices: dict[str, int] = {}
         self.violations: list[PolicyViolation] = []
         self.raw_refs: dict[tuple[str, str], str] = {}
         self.headers: dict[str, str] = {}
         self.checked: dict[str, _CheckedFile] = {}
+
+    def refuse(self, problem: str, *, rule_id: str) -> None:
+        self.problems.append(problem)
+        self.refusals.append(Diagnostic(tool=TOOL, rule_id=rule_id, severity="error", message=problem))
 
     @abstractmethod
     def lex(self, text: str) -> CSource: ...
@@ -175,13 +178,13 @@ class _IntegrityGate(ABC):
 
     def check_shared_sources(self) -> None:
         for group in self.ctx.shared_sources:
-            self.problems.append(f"{', '.join(group)} {SHARED_SOURCE_FILE}")
+            self.refuse(f"{', '.join(group)} {SHARED_SOURCE_FILE}", rule_id="shared-source")
 
     def check_snapshot_mtimes(self) -> None:
         if not gcc_preprocessed_verifiers(self.spec):
             return
         for group in shared_mtime_seconds(self.spec, self.snapshot):
-            self.problems.append(f"{', '.join(group)} {SHARED_MTIME_SECOND}")
+            self.refuse(f"{', '.join(group)} {SHARED_MTIME_SECOND}", rule_id="snapshot-mtime")
 
     def check_include_paths(self) -> None:
         if not gcc_preprocessed_verifiers(self.spec):
@@ -189,7 +192,7 @@ class _IntegrityGate(ABC):
         for directory in [*self.spec.sources.include_dirs, *include_path_values(self.spec.compile.flags)]:
             path = Path(os.path.realpath(self.snapshot / directory))
             if path.is_relative_to(self.snapshot) and path.is_file():
-                self.problems.append(f"{directory} {INCLUDE_PATH_IS_FILE}")
+                self.refuse(f"{directory} {INCLUDE_PATH_IS_FILE}", rule_id="include-path-file")
 
     def run_tool(self, tool: str, argv: list[str], rel: str, what: str, stdin: bytes | None = None) -> str | None:
         proc = self.ctx.run(argv, limits=self.limits, cwd=self.snapshot, stdin_data=stdin)
@@ -250,7 +253,7 @@ class _IntegrityGate(ABC):
         if preprocessed is None:
             return
         if not has_linemarker_for(rel, preprocessed):
-            self.problems.append(f"preprocess of {rel}: {NO_LINEMARKER}")
+            self.refuse(f"preprocess of {rel}: {NO_LINEMARKER}", rule_id=PREPROCESSED_TEXT_RULE_ID)
             return
         self.violations += self.preprocessed_violations(rel, preprocessed)
         entry["checks"].append("preprocessed")
@@ -309,7 +312,7 @@ class _IntegrityGate(ABC):
     def list_object_symbols(self, rel: str, real_object: str, checked: _CheckedFile) -> tuple[list[tuple[str, str]] | None, bool]:
         fmt = object_format(real_object)
         if fmt == "bitcode":
-            self.problems.append(f"object file for {rel} is LLVM bitcode, not a machine-code object file")
+            self.refuse(f"object file for {rel} is LLVM bitcode, not a machine-code object file", rule_id=BITCODE_RULE_ID)
             return None, False
         is_macho = fmt == "macho"
         argv = symbol_listing_argv(self.nm, real_object, fmt)
@@ -323,7 +326,7 @@ class _IntegrityGate(ABC):
     def check_sections(self, rel: str, real_object: str, checked: _CheckedFile) -> None:
         fmt = object_format(real_object)
         if fmt == "bitcode":
-            self.problems.append(f"sections of {rel} could not be checked: object file is LLVM bitcode")
+            self.refuse(f"sections of {rel} could not be checked: object file is LLVM bitcode", rule_id=BITCODE_RULE_ID)
             return
         tool = self.section_tools.select(fmt)
         if tool is None:
@@ -376,10 +379,7 @@ class _IntegrityGate(ABC):
         ranked = self.ranked_violations()
         self.details["violations"] = len(ranked)
         self.details["problems"] = self.problems + self.timeouts
-        diagnostics = [
-            Diagnostic(tool=TOOL, rule_id=rule, severity="error", message=problem)
-            for problem in self.problems for text, rule in PROBLEM_RULE_BY_TEXT.items() if text in problem
-        ]
+        diagnostics = [*self.refusals]
         failures: list[FailureReport] = []
         taken_ids: set[str] = set()
         for found in ranked:

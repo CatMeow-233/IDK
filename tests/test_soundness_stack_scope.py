@@ -161,6 +161,12 @@ def test_forced_include_pragmas_cannot_break_the_stack_usage_anchor(example_copy
     assert argv.index(stack_check.INCLUDE_FLAG) < argv.index(flag)
 
 
+def test_an_object_of_bitcode_is_refused_by_its_own_rule(example_copy, needs_clang, tmp_path):
+    result = integrity_gate(example_copy, tmp_path, spec_edits=with_flags("-Wall", "-flto"))
+    assert result.outcome is Outcome.ERROR and "is LLVM bitcode" in result.summary, result.summary
+    assert {found.rule_id for found in result.diagnostics} == {"bitcode-object"}
+
+
 def test_embedded_bitcode_still_writes_stack_usage(example_copy, needs_clang, tmp_path):
     result = integrity_gate(example_copy, tmp_path, spec_edits=with_flags("-Wall", "-fembed-bitcode"))
     assert result.outcome is Outcome.PASS, result.summary
