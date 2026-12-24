@@ -15,6 +15,7 @@ __all__ = [
     "LONG_TO_FLOAT",
     "MAYBE_NAN_WIDENED",
     "MEMSET_VALUE",
+    "ROUNDED_AFTER_THE_CHECK",
     "misread_conversions",
 ]
 
@@ -25,6 +26,10 @@ CONDITIONAL_ASSIGNED = (
 FLOAT_TO_NAMED_TYPE = (
     "Frama-C checks that a floating-point value fits an integer type only if the type is written without a typedef, an enum or typeof, so "
     "an overflow here goes unseen; convert to the plain type first, for example (int)x"
+)
+ROUNDED_AFTER_THE_CHECK = (
+    "Frama-C checks that the exact result of this operation fits the integer type, but the program converts the rounded result, which can "
+    "be just outside; store the result in a float or double variable first and convert the variable"
 )
 LONG_TO_FLOAT = (
     "WP rounds a 64-bit integer whose value it knows to double before it rounds it to float, which can give another float than the "
@@ -51,7 +56,8 @@ FLOAT_TO_INTEGER, INTEGER_TO_FLOAT, BETWEEN_FLOATS, BETWEEN_INTEGERS = (
 CONVERSIONS_OF_NUMBERS = frozenset({INTEGER_TO_FLOAT, BETWEEN_FLOATS, BETWEEN_INTEGERS, FLOAT_TO_INTEGER})
 SAME_VALUE = "NoOp"
 EXPLICIT_CAST = "CStyleCastExpr"
-PASSED_THROUGH = frozenset({PARENTHESES, "ImplicitCastExpr", "GenericSelectionExpr", "ChooseExpr", "StmtExpr", "CompoundStmt"})
+WITHOUT_A_VARIABLE = frozenset({PARENTHESES, "GenericSelectionExpr", "ChooseExpr", "StmtExpr", "CompoundStmt"})
+PASSED_THROUGH = WITHOUT_A_VARIABLE | {"ImplicitCastExpr"}
 INTEGER_LITERALS = frozenset({"IntegerLiteral", "CharacterLiteral"})
 FLOATING_LITERAL = "FloatingLiteral"
 FLOAT = "float"
@@ -138,24 +144,34 @@ def _is_misread_conditional(assignment: dict, enumerators: dict[str, int]) -> bo
     return False
 
 
+def _is_floating(described: dict) -> bool:
+    return spelled_type(described) in MANTISSA_BITS
+
+
 def _converts_float_to_a_named_type(node: dict) -> bool:
-    if node.get("castKind") != FLOAT_TO_INTEGER:
-        if node[KIND_KEY] != COMPOUND_ASSIGNMENT or spelled_type(node["computeResultType"]) not in MANTISSA_BITS:
-            return False
-        if spelled_type(node["type"]) in MANTISSA_BITS:
-            return False
-    return QUALIFIERS_RE.sub("", node["type"]["qualType"]) not in KNOWN_INTEGERS
+    return node.get("castKind") == FLOAT_TO_INTEGER and QUALIFIERS_RE.sub("", node["type"]["qualType"]) not in KNOWN_INTEGERS
+
+
+def _may_be_an_unrounded_result(value: dict) -> bool:
+    kind, parts = value[KIND_KEY], inner(value)
+    if kind == BINARY_OPERATOR and value["opcode"] == COMMA:
+        return _may_be_an_unrounded_result(parts[-1])
+    if kind in WITHOUT_A_VARIABLE or value.get("castKind") == SAME_VALUE or (kind == UNARY_OPERATOR and value["opcode"] == PLUS):
+        return any(map(_may_be_an_unrounded_result, parts))
+    return kind == BINARY_OPERATOR and value["opcode"] in CHECKED_ARITHMETIC
+
+
+def _converts_an_unrounded_result(node: dict) -> bool:
+    if node.get("castKind") == FLOAT_TO_INTEGER:
+        return _may_be_an_unrounded_result(inner(node)[0])
+    return node[KIND_KEY] == COMPOUND_ASSIGNMENT and _is_floating(node["computeResultType"]) and not _is_floating(node["type"])
 
 
 def _rounds_a_long_to_float(node: dict) -> bool:
-    if node.get("castKind") == INTEGER_TO_FLOAT:
-        source, target = inner(node)[0]["type"], node["type"]
-    elif node[KIND_KEY] == COMPOUND_ASSIGNMENT:
-        source, target = node["type"], node["computeLHSType"]
-    else:
+    if node.get("castKind") != INTEGER_TO_FLOAT or spelled_type(node["type"]) != FLOAT:
         return False
-    kind = _kind(spelled_type(source))
-    return spelled_type(target) == FLOAT and not isinstance(kind, str) and (kind is None or kind.bits > MAX_EXACT_BITS)
+    source = KNOWN_INTEGERS.get(spelled_type(inner(node)[0]["type"]))
+    return source is None or source.bits > MAX_EXACT_BITS
 
 
 def _is_checked_to_be_finite(node: dict) -> bool:
@@ -204,6 +220,8 @@ def misread_conversions(unit: Unit) -> Iterator[tuple[dict, str]]:
             yield node, CONDITIONAL_ASSIGNED
         if _converts_float_to_a_named_type(node):
             yield node, FLOAT_TO_NAMED_TYPE
+        if _converts_an_unrounded_result(node):
+            yield node, ROUNDED_AFTER_THE_CHECK
         if _rounds_a_long_to_float(node):
             yield node, LONG_TO_FLOAT
         if _widens_a_value_that_may_be_a_nan(node):
