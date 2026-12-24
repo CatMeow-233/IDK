@@ -19,6 +19,13 @@ RUNTIME_DECLARATIONS = (
 )
 ENTRY_POINT = "main"
 INPUT_FUNCTION_RE = re.compile(r"(?:nondet_|__VERIFIER_nondet_)\w+")
+CALLED_BEFORE_MAIN = frozenset(
+    {
+        "malloc", "calloc", "realloc", "free", "atexit", "dl_iterate_phdr", "dlsym", "getauxval", "getrlimit", "pthread_getspecific",
+        "pthread_key_create", "pthread_setspecific", "setrlimit", "sigaltstack", "sysconf",
+    }
+)
+DEFINED_FOR_ITSELF = "the harness defines {}(), which AddressSanitizer calls before main() or the replay calls around the harness"
 NO_PARAMETERS = ("(void)", "()")
 VOID_RESULT = "void ("
 DECLARATIONS = "DeclStmt"
@@ -82,9 +89,12 @@ class _Harness:
         for node in functions:
             if node["name"] == ENTRY_POINT and not node["type"]["qualType"].endswith(NO_PARAMETERS):
                 raise RefusedCode("the harness main() takes parameters, whose values CBMC chooses")
+            has_body = any(child["kind"] == FUNCTION_BODY_KIND for child in inner(node))
+            if has_body and node["name"] in CALLED_BEFORE_MAIN:
+                raise RefusedCode(DEFINED_FOR_ITSELF.format(node["name"]))
             if INPUT_FUNCTION_RE.fullmatch(node["name"]):
                 inputs[node["name"]] = node["type"]["qualType"]
-                if any(child["kind"] == FUNCTION_BODY_KIND for child in inner(node)):
+                if has_body:
                     with_body.add(node["name"])
         for name, spelled in inputs.items():
             if name not in with_body and spelled.endswith(NO_PARAMETERS) and not spelled.startswith(VOID_RESULT):

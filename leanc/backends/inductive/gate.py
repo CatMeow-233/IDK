@@ -225,7 +225,7 @@ class _Gate:
             checks=self.runs.checks,
             traces=[steps_of(probe["trace"]) for probe in self.runs.probes if probe.get("trace")],
         )
-        replayed = replay_harness(self.ctx, STAGE, harness, self.invocations)
+        replayed = replay_harness(self.ctx, STAGE, harness, self.invocations, self.build.limits)
         if isinstance(replayed, Diagnostic):
             self.diagnostics.append(replayed)
             self.details[CONTRADICTION_DETAIL] = replayed.message

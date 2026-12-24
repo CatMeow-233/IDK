@@ -30,6 +30,7 @@ NEW_OBJECT_RE = re.compile(r"dynamic_object(?:\$[0-9]+)?")
 FILLED_ALLOCATOR = "malloc"
 REQUESTED_SIZE = "malloc_size"
 CLEARED_ALLOCATOR = "calloc"
+PARAMETER = "actual-parameter"
 ALLOCATORS = frozenset({FILLED_ALLOCATOR, CLEARED_ALLOCATOR, "realloc"})
 RETURN_VALUE = "goto_symex$$return_value$${function}"
 MODEL_INPUT_PREFIXES = ("return_value___VERIFIER_nondet_", "leanc_any_")
@@ -194,7 +195,7 @@ class _Reader:
             elif target == RETURN_VALUE.format(function=self.allocation.function):
                 self.allocation.failed = bool(NULL_RE.fullmatch(str(value.get("data"))))
             return
-        if step.get("hidden") or location is None or location.file is None or location.line is None:
+        if step.get("hidden") or step.get("assignmentType") == PARAMETER or location is None or location.file is None or location.line is None:
             return
         self.harness_value(Place(location.file, location.line, target), value)
 

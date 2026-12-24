@@ -252,3 +252,24 @@ def test_no_run_starts_after_the_time_limit_of_the_whole_step(tmp_path, needs_cl
 @pytest.mark.parametrize("cut", [0, 20, -1])
 def test_a_request_that_is_not_whole_has_no_result(cut, tmp_path, needs_clang):
     assert run_program(tmp_path, "", record(1, b"\1", b"u"), cut=cut) == (NO_RESULT_CODE, RunEndings(), "")
+
+
+MANY_INPUTS = 4000
+SUM_OF_MANY = f"""    int total = 0;
+    for (int i = 0; i < {MANY_INPUTS}; i++) {{
+        int value;
+        leanc_replay_input(1, &value, sizeof value);
+        total += value & 1;
+    }}
+    assert(total <= {MANY_INPUTS});"""
+
+
+def test_a_copy_reads_many_inputs_in_time(tmp_path, needs_clang):
+    path = b"".join(record(1, struct.pack("<i", number), b"s...") for number in range(MANY_INPUTS))
+    code, endings, _ = run_program(tmp_path, SUM_OF_MANY, path, total_s=15.0)
+    assert code == FINISHED and Counter(endings.codes) == {FINISHED: 1 + COPIES}
+
+
+def test_a_copy_that_asks_for_an_input_with_a_number_too_large_has_no_result(tmp_path, needs_clang):
+    code, endings, _ = run_program(tmp_path, "    char value;\n    leanc_replay_input(4096, &value, 1);", record(4096, b"a", b"s"))
+    assert code == FINISHED and Counter(endings.codes) == {FINISHED: 1, NO_RESULT_CODE: COPIES}

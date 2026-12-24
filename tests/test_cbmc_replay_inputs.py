@@ -120,6 +120,7 @@ def own_model_input(name: str) -> dict:
 def test_values_are_read_in_the_order_of_the_path():
     trace = [
         assigned("x", integer(1), 4),
+        {**assigned("x", integer(9), 4), "assignmentType": "actual-parameter"},
         assigned("return_value_nondet_int$2", integer(0), 5, hidden=True),
         assigned("return_value_nondet_int$2", integer(2), 5),
         assigned("y", integer(2), 5),

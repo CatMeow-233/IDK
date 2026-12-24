@@ -8,6 +8,7 @@ import pytest
 from native_replay_support import (
     BIASED_HEADER,
     BIASED_SOURCE,
+    GATES,
     HARNESS_START,
     OWN_END,
     SIMPLE,
@@ -317,14 +318,18 @@ def test_a_value_that_is_not_taken_over_is_counted(tmp_path, needs_toolchain):
     assert result.outcome is Outcome.PASS and NOT_TAKEN_OVER in replayed(result)["not_completed"]
 
 
+COUNTED_RELEASES = "static int released;\nvoid free(void *block)\n{\n    (void)block;\n    released++;\n}\n"
+
+
 @pytest.mark.parametrize(
     ("harness", "gates", "reason"),
     [
         (SIMPLE, ("compile", "cbmc"), NO_SANITIZER_GATE),
         (SIMPLE.replace("assert(", "assert(__CPROVER_r_ok(&value, 4) && "), ("compile", "sanitizer", "cbmc"), "'__CPROVER_r_ok'"),
         (SIMPLE.replace("main(void)", "main(int argc, char **argv)"), ("compile", "sanitizer", "cbmc"), "main() takes parameters"),
+        (COUNTED_RELEASES + SIMPLE.replace("assert(", "free(NULL);\n    assert(released == 1 && "), GATES, "defines free()"),
     ],
-    ids=["no sanitizer gate", "verifier function", "main with parameters"],
+    ids=["no sanitizer gate", "verifier function", "main with parameters", "a function that runs before main"],
 )
 def test_the_reason_for_no_replay_is_stated(harness, gates, reason, tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, harness, gates=gates))

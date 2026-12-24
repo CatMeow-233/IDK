@@ -93,6 +93,8 @@ static uint64_t changed_leaf;
 static uint64_t change_one_in;
 static uint64_t leaf_number;
 static uint32_t asked[MAX_IDS];
+static const unsigned char *next_records[MAX_IDS];
+static struct input last_records[MAX_IDS];
 static uint64_t seen[MAX_SEEN];
 static uint64_t seen_count;
 
@@ -238,11 +240,33 @@ static int find_input(const struct path *path, uint32_t id, uint32_t number, str
     return any;
 }
 
+static int next_recorded_one(uint32_t id, struct input *found)
+{
+    struct input candidate;
+    const unsigned char *at = next_records[id] != NULL ? next_records[id] : current->start;
+    while (at < current->end) {
+        at = read_input(at, &candidate);
+        if (candidate.header.id == id) {
+            last_records[id] = candidate;
+            break;
+        }
+    }
+    next_records[id] = at;
+    *found = last_records[id];
+    return found->bytes != NULL;
+}
+
 static struct input input_like_a_recorded_one(uint32_t id)
 {
-    struct input found = {{id, INPUT_UNKNOWN, 0}, NULL, NULL};
-    uint32_t number = id < MAX_IDS ? asked[id]++ : 0;
-    if (!find_input(current, id, number, &found)) {
+    struct input found;
+    uint32_t number;
+    if (id >= MAX_IDS) {
+        end_run(REPLAY_NO_RESULT);
+    }
+    number = asked[id]++;
+    if (!next_recorded_one(id, &found)) {
+        found.header.id = id;
+        found.header.kind = INPUT_UNKNOWN;
         for (uint32_t other = 0; other < request.paths && !find_input(&paths[other], id, number, &found); other++) {
         }
     }
@@ -451,7 +475,7 @@ static uint64_t now_ms(void)
 static int over_the_memory_limit(long run)
 {
     char digits[DIGITS];
-    char text[128] = "";
+    char text[128];
     unsigned long resident_pages = 0;
     const char *at = text;
     long statm;

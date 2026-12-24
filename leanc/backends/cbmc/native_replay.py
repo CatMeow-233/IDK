@@ -3,10 +3,9 @@ from __future__ import annotations
 import os
 import re
 import sys
-import time
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
@@ -64,7 +63,6 @@ RUNTIME_SOURCE = "harness_replay.c"
 PROGRAM_NAME = "replay"
 BUDGET_S = 10.0
 RUN_LIMIT_S = 2.0
-SMALLEST_LIMIT_S = 0.1
 TIME_TO_REPORT_S = 1.0
 LIMITED_BY_THE_RUNTIME = 0
 NO_RESULT_CODE, NOT_STARTED_CODE = 67, 68
@@ -79,7 +77,7 @@ TREE_FLAGS = (*QUIET_FLAGS, *AST_DUMP_FLAGS)
 HARNESS_FLAGS = (
     *QUIET_FLAGS, "-gline-tables-only", "-O0", *BUILD_FIDELITY_FLAGS, *HARNESS_PLAN.compile_flags, SAME_UNINITIALISED_BYTES, "-c", "-o",
 )
-RUNTIME_FLAGS = ("-std=c17", "-O1", "-fno-builtin", "-c", "-o")
+RUNTIME_FLAGS = ("-std=c17", "-O0", "-fno-builtin", "-c", "-o")
 WRAP_FLAGS = tuple(f"-Wl,--wrap={name}" for name in ("main", "malloc", "calloc", "realloc"))
 FAILED_CHECK_RE = re.compile(r"LEANC-REPLAY-FAILED (?P<file>[^:]*):(?P<line>[0-9]*):(?P<text>.*)")
 
@@ -141,14 +139,11 @@ class _Replay:
     harness: CheckedHarness
     invocations: list[ToolInvocation]
     directory: Path
-    deadline: float
-
-    def seconds_left(self) -> float:
-        return max(self.deadline - time.monotonic(), 0)
+    build_limits: Limits
 
     def clang(self, what: str, argv: list[str], *, logged: bool = True) -> ProcResult | str:
         ctx = self.ctx
-        limits = Limits(timeout_s=max(self.seconds_left(), SMALLEST_LIMIT_S), max_output_bytes=MAX_TREE_BYTES)
+        limits = replace(self.build_limits, max_output_bytes=MAX_TREE_BYTES)
         argv = [argument for argument in argv if not argument.startswith(SAVE_TEMPS_PREFIXES)]
         mounts = ctx.mounts(extra_ro=[sandbox_visible_path(leanc_runtime_dir())])
         proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx), mounts=mounts)
@@ -223,7 +218,7 @@ class _Replay:
             (ctx.snapshot_dir / source).read_text(encoding="utf-8", errors="replace")
             for source in (self.harness.source, *sources.editable, *sources.headers)
         ]
-        limits = ReplayLimits(ctx.spec.tests.memory_mb, ctx.timeout(RUN_LIMIT_S), self.seconds_left())
+        limits = ReplayLimits(ctx.spec.tests.memory_mb, ctx.timeout(RUN_LIMIT_S), ctx.timeout(BUDGET_S))
         return replay_request(
             paths, copies=CHANGED_COPIES, constants=constants_spelled_in(texts), harness_text=texts[0], limits=limits
         )
@@ -233,7 +228,7 @@ class _Replay:
         symbolizer = find_llvm_symbolizer(str(ctx.tools.clang), ctx.tools.clang_version, sandbox_active=ctx.sandbox.active)
         proc = ctx.run(
             [str(self.directory / PROGRAM_NAME)],
-            limits=Limits(timeout_s=self.seconds_left() + TIME_TO_REPORT_S),
+            limits=Limits(timeout_s=ctx.timeout(BUDGET_S) + TIME_TO_REPORT_S),
             cwd=self.directory,
             env_extra=sanitizer_env(PLAN, LIMITED_BY_THE_RUNTIME, symbolizer),
             stdin_data=request,
@@ -279,14 +274,14 @@ def reason_not_to_replay(ctx: BackendContext) -> str | None:
 
 
 def replay_harness(
-    ctx: BackendContext, stage: str, harness: CheckedHarness, invocations: list[ToolInvocation]
+    ctx: BackendContext, stage: str, harness: CheckedHarness, invocations: list[ToolInvocation], build_limits: Limits
 ) -> dict | Diagnostic:
     reason = reason_not_to_replay(ctx) or (None if harness.traces else NO_INPUT)
     if reason is not None:
         return {NOT_RUN: reason}
     directory = Path(os.path.realpath(ctx.build_dir)) / stage / REPLAY_DIR
     directory.mkdir(parents=True, exist_ok=True)
-    replay = _Replay(ctx, stage, harness, invocations, directory, time.monotonic() + ctx.timeout(BUDGET_S))
+    replay = _Replay(ctx, stage, harness, invocations, directory, build_limits)
     sites = replay.build()
     return {NOT_RUN: sites} if isinstance(sites, str) else replay.replay(sites)
 
@@ -305,7 +300,7 @@ def native_disagreement(gate: CbmcGate) -> Diagnostic | None:
         checks=gate.runs["verify"].output.results or [],
         traces=_paths_through_the_harness(gate),
     )
-    replayed = replay_harness(gate.ctx, STAGE, harness, gate.invocations)
+    replayed = replay_harness(gate.ctx, STAGE, harness, gate.invocations, gate.limits)
     if isinstance(replayed, Diagnostic):
         return replayed
     gate.details[DETAIL_KEY] = replayed
