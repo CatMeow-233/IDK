@@ -1,16 +1,13 @@
 from __future__ import annotations
 
 import operator
-from collections.abc import Iterator
 from ctypes import c_float
 from dataclasses import dataclass
 
-from leanc.lang.clang_ast import FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
-from leanc.rules.clang_nodes import REFERENCE, UNEVALUATED
+from leanc.rules.clang_nodes import REFERENCE, evaluated_nodes
 from leanc.rules.clang_tree import (
     CASTS,
     COMPOUND_ASSIGNMENT,
-    CONSTANT_EXPR,
     ENUM_DECL,
     PARENTHESES,
     IntegerType,
@@ -28,7 +25,6 @@ from leanc.rules.clang_tree import (
 __all__ = ["OUT_OF_RANGE", "float_to_integer_checks"]
 
 FLOAT_TO_INTEGER = "FloatingToIntegral"
-STATIC_ASSERTION = "StaticAssertDecl"
 Number = int | float
 LITERALS = {"FloatingLiteral": float, "IntegerLiteral": int}
 FLOAT, DOUBLE = "float", "double"
@@ -83,20 +79,6 @@ class _Constants:
         return None if operation is None else operation(*parts)
 
 
-def _conversions(root: dict) -> Iterator[tuple[dict, bool]]:
-    pending = [(root, True)]
-    while pending:
-        node, is_constant = pending.pop()
-        if node["kind"] == UNEVALUATED:
-            continue
-        if node["kind"] == FUNCTION_DECL:
-            is_constant = False
-        elif node["kind"] in (CONSTANT_EXPR, STATIC_ASSERTION) or (node["kind"] == VAR_DECL and node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE):
-            is_constant = True
-        yield node, is_constant
-        pending.extend((child, is_constant) for child in reversed(children(node)))
-
-
 def _is_floating(described: object) -> bool:
     return any(spelled_type(described).endswith(name) for name in ("float", "double", "_Float16", "__float128"))
 
@@ -115,7 +97,7 @@ def float_to_integer_checks(root: dict, text: str, integers: dict[str, IntegerTy
     enumerators = {constant["id"]: value for node in nodes(root) if node["kind"] == ENUM_DECL for constant, value in enumerators_of(node)}
     constants = _Constants(integers, enumerators)
     checks: list[Wrap] = []
-    for node, is_constant in _conversions(root):
+    for node, is_constant in evaluated_nodes(root):
         kind = integers.get(spelled_type(node.get("type")))
         if node["kind"] == COMPOUND_ASSIGNMENT and _is_floating(node.get("computeResultType")) and not _is_floating(node.get("type")):
             raise _refusal(IN_PLACE, text, node)

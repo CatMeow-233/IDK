@@ -14,7 +14,7 @@ from leanc.lang.clang_ast import (
     VAR_DECL,
 )
 from leanc.rules import clang_tree
-from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES
+from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, CONSTANT_EXPR, MEMBER, PARENTHESES
 
 __all__ = [
     "ADDRESS_OF",
@@ -36,6 +36,7 @@ __all__ = [
     "FunctionKey",
     "Unit",
     "called_function",
+    "evaluated_nodes",
     "inner",
     "is_automatic",
     "is_scalar",
@@ -48,6 +49,7 @@ __all__ = [
 ]
 
 PARAMETER_DECL = "ParmVarDecl"
+STATIC_ASSERTION = "StaticAssertDecl"
 CALL = "CallExpr"
 SUBSCRIPT = "ArraySubscriptExpr"
 BINARY_OPERATOR = "BinaryOperator"
@@ -88,6 +90,20 @@ def without_parentheses(node: dict) -> dict:
 
 def nodes(root: dict) -> Iterator[dict]:
     return clang_tree.nodes(root, inner)
+
+
+def evaluated_nodes(root: dict) -> Iterator[tuple[dict, bool]]:
+    pending = [(root, True)]
+    while pending:
+        node, is_constant = pending.pop()
+        if node[KIND_KEY] == UNEVALUATED:
+            continue
+        if node[KIND_KEY] == FUNCTION_DECL:
+            is_constant = False
+        elif node[KIND_KEY] in (CONSTANT_EXPR, STATIC_ASSERTION) or (node[KIND_KEY] == VAR_DECL and node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE):
+            is_constant = True
+        yield node, is_constant
+        pending.extend((child, is_constant) for child in reversed(clang_tree.children(node)))
 
 
 def _parts_inside(node: dict) -> list[dict]:

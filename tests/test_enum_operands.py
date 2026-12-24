@@ -403,6 +403,6 @@ def test_atomic_enum_objects_and_the_macros_of_gcc_are_read(tmp_path):
 
 
 def test_offsets_count_bytes(tmp_path):
-    text = 'enum u { A, B };\nconst char *s = "日本";\nint f(enum u a) { const char *t = "é"; return (a - 1 > 0) + (t == s); }\n'
+    text = 'enum u { A, B };\nconst char *s = "日本";\nint f(enum u a) { const char *t = "é"; return (a - 1 > 0) + (*t == *s); }\n'
     result, _ = converted(enum_context(tmp_path), text)
     assert result == text.replace("(a - 1", "(((unsigned int)(a)) - 1")
