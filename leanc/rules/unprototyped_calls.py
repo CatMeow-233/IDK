@@ -4,9 +4,14 @@ import re
 
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL
 from leanc.rules.clang_nodes import CALL, PARAMETER_DECL, REFERENCE
-from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, as_written, children, nodes, shown_code, source_offset, spelled_type, typedefs_of
+from leanc.rules.clang_tree import (
+    CASTS, PARENTHESES, POINTER_CAST, TYPEDEF_DECL, RefusedCode, as_written, children, nodes, shown_code, source_offset, spelled_type, typedefs_of,
+)
 
-__all__ = ["CONVERTED_BY_CBMC", "NARROWED_BY_THE_FUNCTION", "OF_ANOTHER_TYPE", "refuse_function_pointers_of_another_type", "refuse_unprototyped_calls"]
+__all__ = [
+    "CONVERTED_BY_CBMC", "MAYBE_A_FUNCTION", "NARROWED_BY_THE_FUNCTION", "OF_ANOTHER_TYPE", "refuse_function_pointers_of_another_type",
+    "refuse_unprototyped_calls",
+]
 
 POINTER_MARK = "*"
 TOOL_FUNCTION_PREFIXES = ("__builtin_", "__CPROVER_")
@@ -24,8 +29,18 @@ OF_ANOTHER_TYPE = (
     "function has exactly that type, and the pointer check of CBMC accepts functions of similar types; give the function the type of the "
     "pointer, or call it through a function that has"
 )
-POINTER_CAST, NULL = "BitCast", "0"
+MAYBE_A_FUNCTION = (
+    "Lean C cannot tell whether `{code}` makes a pointer to a function, because its type {type} is written with typeof; write the type itself"
+)
+NULL = "0"
+SUGAR_OF_A_TYPE = frozenset({
+    "AttributedType", "ElaboratedType", "MacroQualifiedType", "ParenType", "QualType", "TypeOfExprType", "TypeOfType", "TypedefType",
+})
+PROTOTYPED_FUNCTION = "FunctionProtoType"
 KEPT_WHEN_NARROWED = {"_Bool": frozenset({"_Bool"}), "float": frozenset({"float", "double"})}
+_TYPEOF_RE = re.compile(r"\btypeof\b\s*\(")
+_POINTER_TO_A_PROTOTYPE_RE = re.compile(r"\(\*\s*\)\((?!\))")
+_ABSTRACT_DECLARATOR_RE = re.compile(r"\([*\s]+\)")
 _LIST = rf"\((?P<{EMPTY_LIST}>\))?"
 _LIST_OF_A_POINTER_RE = re.compile(rf"[\w$\s*]*+(?:\(\*\s*)+\){_LIST}")
 _LIST_OF_A_FUNCTION_RE = re.compile(rf"(?!.*(?:typeof|_Atomic|__attribute__|\((?:unnamed|anonymous)))[\w$\s*]*+(?:\(\*\s*)*{_LIST}")
@@ -92,8 +107,25 @@ def _is_null(node: dict) -> bool:
     return node.get("value") == NULL
 
 
+def _names_a_function(typedef: dict) -> bool:
+    meant = children(typedef)[-1]
+    while meant["kind"] in SUGAR_OF_A_TYPE:
+        meant = children(meant)[-1]
+    return meant["kind"] == PROTOTYPED_FUNCTION
+
+
+def _points_to_a_function(spelled: str, function_types: set[str]) -> bool:
+    declarator = _ABSTRACT_DECLARATOR_RE.search(spelled)
+    is_written_out = declarator is not None and _POINTER_TO_A_PROTOTYPE_RE.match(spelled, declarator.start()) is not None
+    return is_written_out or spelled.removesuffix(POINTER_MARK).strip() in function_types
+
+
 def refuse_function_pointers_of_another_type(root: dict, text: str) -> None:
-    typedefs = typedefs_of(root)
+    function_types = {node["name"] for node in nodes(root) if node["kind"] == TYPEDEF_DECL and _names_a_function(node)}
     for node in nodes(root):
-        if node.get("castKind") == POINTER_CAST and _is_prototyped(spelled_type(node["type"]), typedefs) and not _is_null(*children(node)):
-            raise RefusedCode(OF_ANOTHER_TYPE.format(code=shown_code(text, node), type=node["type"]["qualType"]), source_offset(node))
+        if node.get("castKind") != POINTER_CAST or _is_null(*children(node)):
+            continue
+        spelled = spelled_type(node["type"])
+        why = MAYBE_A_FUNCTION if _TYPEOF_RE.search(spelled) else OF_ANOTHER_TYPE if _points_to_a_function(spelled, function_types) else None
+        if why is not None:
+            raise RefusedCode(why.format(code=shown_code(text, node), type=node["type"]["qualType"]), source_offset(node))
