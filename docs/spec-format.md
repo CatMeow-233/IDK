@@ -149,6 +149,7 @@ Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import Le
 `propext`、`Classical.choice`、`Quot.sound` 三個公理；`sorry`、`native_decide`、自訂 axiom 都會使定理「未證明」。關卡即將 PASS 時，toolchain 附帶的 `leanexport` 匯出每個證明
 與其依賴的所有宣告，再由第二個 kernel `con-ron`（與 Lean 的 kernel 沒有共用程式碼）從頭檢查，包括「證明的型別就是批准的敘述」：
 它拒絕 → `ERROR`（兩個 kernel 不一致）；工具不存在、逾時或它沒有給出判斷 → 仍然 PASS，assumptions 寫明「NOT re-checked」與原因。
+此外，一個只讀批准規格的諮詢探針（`backends/lean/vacuity`，不 import 證明模組）逐定理在小整數值（`[-3, 3]`）上搜尋一組能同時滿足其前提的賦值，結果寫入 `details.theorems[i].hypotheses`：找到見證、窗口內找不到見證（前提可能相互矛盾、該定理可能空洞）、無法分析（有不支援的綁定型別、組合數過多或前提在基值上不可判定）或無前提。這純屬證據，絕不改變判決——前提矛盾是批准者的責任。
 向量 driver 必須在成功時印出恰好一行 `LEANC-VECTORS-CHECKED <n>`，不符時印 `LEANC-VECTOR-MISMATCH k=v ...`。
 Lean 結果是關於**模型**的，不會把 C 的判決提升為 `PROVED`。
 

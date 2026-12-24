@@ -333,7 +333,7 @@ sandbox: auto         # auto | none
 | 功能 | 安装 | 规格 | 对状态的影响 |
 |---|---|---|---|
 | Frama-C/WP + ACSL | `sudo apt-get install -y opam z3 cvc5 && opam init -y && opam install -y frama-c alt-ergo`（Ubuntu 的 `frama-c-base` 不含 WP） | ACSL 契约写在受保护头文件中，关卡 `wp` | `PROVED` 唯一的途径；证明修复让 AI 补上 loop invariant |
-| Lean 4 | release toolchain 解压到 `/opt/lean/<版本>`，或使用 elan | 受保护的模型与定理陈述；证明由 AI 编写；kernel + `leanchecker`；通过之前由第二个 kernel（toolchain 附带的 `con-ron`，经 `leanexport` 导出）重新检查每个证明及其依赖的一切：它拒绝时不能通过（`TOOL_ERROR`），无法重新检查时仍通过，并写进 assumptions；只接受标准公理；差分测试向量 | 模型层级：未证明 → `UNKNOWN`，向量不符 → `RUNTIME_TEST_FAILED`；永远不会产生 `PROVED` |
+| Lean 4 | release toolchain 解压到 `/opt/lean/<版本>`，或使用 elan | 受保护的模型与定理陈述；证明由 AI 编写；kernel + `leanchecker`；通过之前由第二个 kernel（toolchain 附带的 `con-ron`，经 `leanexport` 导出）重新检查每个证明及其依赖的一切：它拒绝时不能通过（`TOOL_ERROR`），无法重新检查时仍通过，并写进 assumptions；只接受标准公理；一条咨询性的逐定理提示报告每个已批准陈述的前提在小值上是否成立（可能空洞的陈述，绝非判决）；差分测试向量 | 模型层级：未证明 → `UNKNOWN`，向量不符 → `RUNTIME_TEST_FAILED`；永远不会产生 `PROVED` |
 | C++20 | `clang++`（clang-18 自带） | `language: {name: cpp, standard: c++20}` | 没有可用的 C++ model checker，因此最佳结果是 `UNKNOWN` |
 | Inductive profile（opt-in，C） | 除 `cbmc` 外不需要别的：Ubuntu 24.04 的软件包就是 CBMC 5.95.1（唯一经过测试的版本），并附带 `goto-cc` 与 `goto-instrument` | 受保护的 `inductive.harness`、可编辑的 `inductive.contracts`、`inductive.functions`（含 `target.function`），关卡 `inductive` 与 `cbmc` 并列 | `cbmc` 也通过时为 `VERIFIED_INDUCTIVE`（exit 0）；永远不会产生 `PROVED`；证明无法下结论时为 `UNKNOWN`，此时修复只能改契约文件 |
 
