@@ -266,6 +266,7 @@ class _UnitNames:
             if node[KIND_KEY] in (VAR_DECL, FUNCTION_DECL)
             and any(child[KIND_KEY] in SECOND_NAME_ATTRIBUTES for child in inner(node))
         )
+        self.variables = {node["referencedDecl"]["id"]: node["referencedDecl"][NAME_KEY] for node in in_unit if _is_variable(node)}
         self.constants = {node["id"] for node in in_unit if _is_a_constant(node)}
         assembly = any(node[KIND_KEY].endswith(ASSEMBLY) for node in in_unit)
         self.unreached = frozenset() if self.second_names or assembly else _unreached_static_variables(unit, in_unit)
@@ -337,8 +338,8 @@ class _Function:
         self.names = program.names[unit.name]
         self.program = program
         in_function = list(nodes(body))
-        self.automatic = {node["id"]: node.get(NAME_KEY, "") for node in in_function if is_automatic(node)}
-        self.private = self.automatic.keys() - {variable["id"] for variable in _reached_variables(body)}
+        self.automatic = {node["id"] for node in in_function if is_automatic(node)}
+        self.private = self.automatic - {variable["id"] for variable in _reached_variables(body)}
         assignments = [inner(node) for node in in_function if node.get("opcode") == ASSIGNMENT]
         replaced = {variable["id"] for target, _ in assignments for variable in variables(target)}
         parameters = [part["id"] for part in inner(body) if part[KIND_KEY] == PARAMETER_DECL]
@@ -366,7 +367,7 @@ class _Function:
     def shown(self, location: _Location) -> str:
         if location.kind is _Object.UNKNOWN:
             return "what a pointer points to"
-        name = "errno" if location == self.program.errno else self.automatic.get(location.name, location.name)
+        name = "errno" if location == self.program.errno else self.names.variables.get(location.name, location.name)
         path = ".".join(member.name for member in location.path if member.name and member is not ANY_MEMBER)
         if location.kind in BEHIND_A_VARIABLE:
             return f"{name}->{path}" if path else f"*{name}"

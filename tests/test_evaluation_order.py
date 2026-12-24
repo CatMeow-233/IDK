@@ -175,6 +175,8 @@ CLASHES = {
     "unsigned f(struct sink *s, struct sink *t) { return s->in.len + t->in.len++; }": "changes t->in.len and uses s->in.len, which may be the same object",
     "unsigned f(unsigned *p) { return first.len + next(p); }": "changes *p and uses first.len, which may be the same object",
     "unsigned f(unsigned a) { return a + next(&a); }": "changes a and uses it in another part",
+    "static struct sink *head; unsigned f(struct sink *s) { return head->len + grow(s); }": "changes *s and uses head->len, which may be the same object",
+    "unsigned f(unsigned *p) { extern unsigned *last; static unsigned *kept; return (*last = 1) + (*kept = 2); }": "changes *kept and uses *last, which may be the same object",
     "unsigned f(struct sink *s) { return s->next->len + twice(); }": "changes count and uses s->next, which may be the same object",
     "void f(void) { table[cell(0)[0]] = counted(); }": "changes count and uses what a pointer points to, which may be the same object",
     "int f(void) { return errno + (malloc(1) == 0); }": "changes errno and uses it in another part",
