@@ -199,6 +199,19 @@ def test_memory_of_malloc_with_the_bytes_of_another_type_is_no_finding(body, tmp
     assert f"and {CHANGED_COPIES - copies(result)['not_completed'][native_replay.IMPOSSIBLE_BOOL]} of {CHANGED_COPIES} copies" in statement(result)
 
 
+UNSET_BOOL = """
+    struct item *item = malloc(sizeof *item + 2);
+    LEANC_ASSUME(((unsigned char *)item)[0] > 1);
+    assert(count(item, 1) <= 1);
+    free(item);"""
+
+
+def test_a_bool_the_harness_leaves_unset_is_refused_with_its_remedy(tmp_path, needs_toolchain):
+    harness = f'int main(void)\n{{{UNSET_BOOL}\n    LEANC_REACH("end");\n    assert(twice(1) == 2);\n    return 0;\n}}\n'
+    result = run_cbmc(replay_project(tmp_path, harness, SOURCE + COUNT_AND_SUM, HEADER + STRUCT_AND_ARRAY))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.summary.endswith(native_replay.BOOL_REMEDY), result.summary
+
+
 MOCKED_SYSTEM = """#include <time.h>
 #include <unistd.h>
 int clock_gettime(clockid_t which, struct timespec *now) { (void)which; now->tv_sec = nondet_long(); now->tv_nsec = 0; return 0; }

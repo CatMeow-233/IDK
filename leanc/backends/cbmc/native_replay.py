@@ -109,6 +109,8 @@ NO_INPUT = "CBMC gave no path through the harness"
 DISAGREE = "CBMC and the compiled program disagree: CBMC found no violation, but"
 UNREPORTED_UNDEFINED_BEHAVIOUR = "the compiled program has undefined behaviour that CBMC did not report:"
 UNDEFINED_BEHAVIOUR_TOOL = "ubsan"
+OTHER_BYTE_IN_A_BOOL = "not a valid value for type '_Bool'"
+BOOL_REMEDY = "; if the harness leaves this memory unset, assume that the byte is 0 or 1, or set the member with nondet_bool()"
 CONTRADICTION_TEXT = "{conclusion} with {inputs} the compiled program {finding}"
 CHOSEN_BY_CBMC = "an input that CBMC chose for a path through the harness ({values}),"
 CHANGED_COPY = "an input that Lean C made by changing one that CBMC chose, and that the harness accepts ({values}),"
@@ -119,9 +121,10 @@ class _Finding:
     text: str
     places: tuple[Location, ...] = ()
     conclusion: str = DISAGREE
+    remedy: str = ""
 
     def located_text(self) -> str:
-        return self.text + (f" at {' or '.join(place.short() for place in self.places)}" if self.places else "")
+        return self.text + (f" at {' or '.join(place.short() for place in self.places)}" if self.places else "") + self.remedy
 
 
 @dataclass(frozen=True)
@@ -204,7 +207,8 @@ class _Replay:
             return _Finding("stops with a sanitizer report that Lean C cannot read")
         report = reports[0].diagnostic
         conclusion = UNREPORTED_UNDEFINED_BEHAVIOUR if report.tool == UNDEFINED_BEHAVIOUR_TOOL else DISAGREE
-        return _Finding(f"stops with `{report.message}`", (report.location,) if report.location else (), conclusion)
+        remedy = BOOL_REMEDY if OTHER_BYTE_IN_A_BOOL in report.message else ""
+        return _Finding(f"stops with `{report.message}`", (report.location,) if report.location else (), conclusion, remedy)
 
     def contradiction(self, inputs: str, stderr: str) -> Diagnostic:
         finding = self.finding(stderr)
