@@ -91,6 +91,7 @@ def test_a_static_local_of_the_looping_function_itself_is_forgotten_by_cbmc(tmp_
     [
         ("*p = 0; p = p == &u ? &v : &u;", "a write through p"),
         ("u = *p; p += u; v = *p; p = &u;", "a read through p"),
+        ("c ^= *p; u = i; c ^= *p; p = p == &u ? &v : &u;", "a read through p"),
     ],
 )
 def test_an_access_that_cbmc_can_lose_gives_no_verdict(tmp_path, step, lost):
