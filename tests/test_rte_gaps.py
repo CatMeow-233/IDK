@@ -47,7 +47,7 @@ NEEDS_NO_GOAL = [
 LEFT_OPERAND = {"10ul": [INTO_A_WIDER_UNSIGNED_TYPE], "10u": []}
 FLOATING = ["enum mode f(double a) { return a; }", "side f(side a, double b) { a += b; return a; }", "enum mode f(float a) { return (enum mode)a; }"]
 KEPT = [
-    "*p;", "(void)p[n - 1];", "p[n], n++;", "7 / a && n;", "if (7 / a) { }", "if (7 / a) n = 1;", "(void)({ int k = 7 / a; k; });", "(void)(n = 7 / a);", "through(7 / a);",
+    "*p;", "(void)p[n - 1];", "p[n], n++;", "7 / a && n;", "if (7 / a) { }", "if (7 / a) n = 1;", "(void)({ int k = 7 / a; k; });", "(void)(n = 7 / a);", "n = ({ 7 / a; });", "through(7 / a);",
     "(void)!p[n++];", "(void)0, __extension__ ({ if (7 / a) ; else through(1); });", "do ; while (7 / a);", "for (; 7 / a; ) ;", "for (; n < 3; *p, n++) ;", "(void)(p[n] / a);", "switch (n) { case 1 + 1: *p; }", "while (n) *p;",
     "7 / a ? (void)0 : (void)through(1);", "7 / a ? n : *p;",
 ]

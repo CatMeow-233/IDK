@@ -12,14 +12,14 @@ pytestmark = pytest.mark.usefixtures("needs_clang")
 HEAD = f'# 1 "{SOURCE}"\n'
 DECLARATIONS = "typedef unsigned char byte; typedef int (*step)(int); typedef int plain(int); struct steps { step first; int (*second)(byte); };\n"
 DECLARATIONS += "static int narrow(byte n) { return n; } static int wide(int n) { return n; }"
-DECLARATIONS += " typedef void ends(int) __attribute__((noreturn)); typedef int takes(struct { int a; } *); typedef step pair[2]; typedef struct { step run; } holder;\n"
+DECLARATIONS += " typedef void ends(int) __attribute__((noreturn)); typedef int takes(struct { int a; } *); typedef plain other; typedef step pair[2]; typedef struct { step run; } holder;\n"
 STEP, PLAIN = "step", "plain *"
 REFUSED = {
     "step s = (step)narrow;": ("(step)narrow", STEP), "static const step all[2] = {wide, (step)narrow};": ("(step)narrow", STEP),
     "void (*s)(void) = (void (*)(void))wide;": ("(void (*)(void))wide", "void (*)(void)"),
     "int f(void *p) { return ((plain *)p)(1); }": ("(plain *)p", PLAIN), "step s = (step)(void *)narrow;": ("(step)(void *)narrow", STEP),
     "step s = (step)(int (*)())narrow;": ("(step)(int (*)())narrow", STEP), "int f(struct steps s) { s.first = (step)s.second; return s.first(1); }": ("(step)s.second", STEP),
-    "ends *f(void *p) { return (ends *)p; }": ("(ends *)p", "ends *"), "takes *f(void *p) { return (takes *)p; }": ("(takes *)p", "takes *"),
+    "ends *f(void *p) { return (ends *)p; }": ("(ends *)p", "ends *"), "takes *f(void *p) { return (takes *)p; }": ("(takes *)p", "takes *"), "other *f(void *p) { return (other *)p; }": ("(other *)p", "other *"),
     "struct steps (*s)(void) = (struct steps (*)(void))wide;": ("(struct steps (*)(void))wide", "struct steps (*)(void)"),
     "int (*(*f(void *p))(void))(int) { return p; }": ("p", "int (*(*)(void))(int)"),
 }

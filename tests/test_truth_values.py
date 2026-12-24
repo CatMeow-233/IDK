@@ -38,6 +38,11 @@ def test_a_bool_whose_byte_is_neither_zero_nor_one_is_found_where_it_is_read(tmp
     assert unfounded == []
 
 
+@pytest.mark.parametrize("code", [code for code in MAY_HOLD_ANOTHER_BYTE if code.startswith(BYTE)])
+def test_one_conversion_of_a_pointer_to_a_bool_is_enough(tmp_path, code):
+    assert NO_TRUTH_VALUE in checked_text(tmp_path, f"{DECLARATIONS}void f(int a) {{ {code} }}\n", ()).text
+
+
 @pytest.mark.parametrize("code", HOLDS_ZERO_OR_ONE)
 def test_a_bool_that_is_only_written_as_a_bool_gets_no_check(tmp_path, code):
     text = f"{DECLARATIONS}void f(int a) {{ {code} }}\n"
