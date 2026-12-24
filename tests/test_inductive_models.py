@@ -17,7 +17,7 @@ from loop_contract_support import ACCEPTANCE_FIXTURES
 
 COPY_FIXTURES = ACCEPTANCE_FIXTURES / "copy"
 MODELLED_FUNCTIONS = ("memcpy", "memmove", "memset")
-HAVOC = "__CPROVER_havoc_slice(slice, n);\n        __VERIFIER_leanc_after_havoc(kept, slice, n);"
+HAVOC = "__CPROVER_havoc_slice(slice, n);\n        __VERIFIER_leanc_after_havoc(kept, dst, n, way);"
 MODEL_LABELS = {
     "memcpy_overlap": "leanc_model: memcpy src/dst overlap",
     "memcpy_source": "leanc_model: memcpy source region readable",
@@ -133,6 +133,7 @@ ZERO_LENGTH_COPIES = {
 }
 TABLE_INDEX = "m.table"
 WORD_SIZE = 4
+WINDOW = 16
 LAST_WORD_KEPT = "the last word keeps its value"
 LAST_WORD = """#include <string.h>
 __CPROVER_size_t nondet_size_t(void);
@@ -152,6 +153,25 @@ WORD_COPIES = {
     "memmove": "memmove(words, other, n * sizeof *words)",
     "memset": "memset(words, 1, n * sizeof *words)",
 }
+STAMP = """#include <string.h>
+struct message {{ unsigned long stamp; unsigned short level; }};
+int main(void)
+{{
+    struct message message;
+    unsigned char wire[8];
+    __CPROVER_assume((message.stamp >> 62) == 0);
+    {copy};
+    __CPROVER_assert((message.stamp >> 62) == 0, "the stamp keeps its last byte");
+    return 0;
+}}
+"""
+STAMP_COPIES = {
+    "memcpy": "memcpy((unsigned char *)&message + 6, wire, 4)",
+    "memmove": "memmove((unsigned char *)&message + 6, wire, 4)",
+    "memset": "memset((unsigned char *)&message + 6, 255, 4)",
+}
+STAMP_KEPT = "the stamp keeps its last byte"
+ELEMENT_SIZE = 8
 ASSIGNED_WORDS = """__CPROVER_size_t nondet_size_t(void);
 int main(void)
 {
@@ -250,11 +270,21 @@ def test_each_model_havoc_is_load_bearing(needs_cbmc, tmp_path, function):
     assert not failed(_program(tmp_path, program, mutant))
 
 
+@pytest.mark.parametrize("window", [None, WINDOW])
 @pytest.mark.parametrize("function", MODELLED_FUNCTIONS)
-def test_a_copy_of_any_size_makes_the_last_word_arbitrary(needs_cbmc, tmp_path, function):
-    program, models = LAST_WORD.format(copy=WORD_COPIES[function]), inductive_models_text(WORD_SIZE)
+def test_a_copy_of_any_size_makes_the_last_word_arbitrary(needs_cbmc, tmp_path, function, window):
+    program, models = LAST_WORD.format(copy=WORD_COPIES[function]), inductive_models_text(WORD_SIZE, window)
     assert [result["description"] for result in failed(_program(tmp_path, program, models))] == [LAST_WORD_KEPT]
-    by_cbmc = models.replace("        __VERIFIER_leanc_after_havoc(kept, slice, n);\n", "")
+    by_cbmc = models.replace("        __VERIFIER_leanc_after_havoc(kept, dst, n, way);\n", "")
+    assert by_cbmc != models and not failed(_program(tmp_path, program, by_cbmc))
+
+
+@pytest.mark.parametrize("window", [None, WINDOW])
+@pytest.mark.parametrize("function", MODELLED_FUNCTIONS)
+def test_a_copy_across_two_members_makes_the_part_in_the_first_arbitrary(needs_cbmc, tmp_path, function, window):
+    program, models = STAMP.format(copy=STAMP_COPIES[function]), inductive_models_text(ELEMENT_SIZE, window)
+    assert [result["description"] for result in failed(_program(tmp_path, program, models))] == [STAMP_KEPT]
+    by_cbmc = models.replace(" + __VERIFIER_leanc_zero_symex_does_not_know();", ";")
     assert by_cbmc != models and not failed(_program(tmp_path, program, by_cbmc))
 
 

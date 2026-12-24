@@ -6,12 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from leanc.backends.cbmc.library_models import CHECKS_ON_AGAIN, called_library_functions, library_models, model_sections, stores_of_unknown_size
+from leanc.backends.cbmc.library_models import called_library_functions, library_models, memory_text, model_sections
 from leanc.backends.cbmc.object_sizes import ObjectSizes, object_sizes
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 STORES = Path(__file__).resolve().parent / "fixtures" / "library_models" / "stores.c"
+TYPED_BLOCKS = ("leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks")
 TOOL_TIMEOUT_S = 480
 UNWINDING = ("--unwind", "65", "--unwinding-assertions")
 WRITTEN = "as the loop writes it"
@@ -20,13 +21,17 @@ HOLDS = {WRITTEN: "SUCCESS", REACHED: "FAILURE"}
 LOST = {WRITTEN: "FAILURE", REACHED: "FAILURE"}
 BLOCK_OF_ANY_SIZE = """#include <stdlib.h>
 #include <string.h>
+void *__CPROVER_allocate(__CPROVER_size_t, __CPROVER_bool);
 size_t nondet_size(void);
+#ifndef LENGTH
+#define LENGTH nondet_size()
+#endif
 int main(void)
 {
-    size_t length = nondet_size(), at = nondet_size(), n = nondet_size(), k = nondet_size();
+    size_t length = LENGTH, at = nondet_size(), n = nondet_size(), k = nondet_size();
     TYPE added[4];
-    __CPROVER_assume(length <= 6 && at <= length && n <= 4 && n <= length - at && k < length);
-    TYPE *block = malloc(length * sizeof *block);
+    __CPROVER_assume(length <= MOST && at <= length && n <= 4 && n <= length - at && k < length);
+    BLOCK;
     TYPE before = block[k];
     memcpy(block + at, added, n * sizeof *block);
     __CPROVER_assert(block[k] == (k >= at && k < at + n ? added[k - at] : before), "as the loop writes it");
@@ -46,8 +51,75 @@ int main(void)
     return 0;
 }
 """
+BLOCKS = {
+    "malloc": "TYPE *block = malloc(length * sizeof *block)",
+    "calloc": "TYPE *block = calloc(length, sizeof *block)",
+    "realloc": "TYPE *block = realloc(malloc(1), length * sizeof *block)",
+    "alloca": "TYPE *block = __builtin_alloca(length * sizeof *block)",
+    "allocate": "TYPE *block = __CPROVER_allocate(length * sizeof *block, 0)",
+    "array": "TYPE block[length]",
+}
+BLOCK_OF_A_KNOWN_SIZE = """#include <stdlib.h>
+#include <string.h>
+struct node { struct node *next; long value; };
+int main(void)
+{
+    size_t count = 1;
+    struct node *node = malloc(count * sizeof *node);
+    memset(node, 0, sizeof *node);
+    node->value = 7;
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+"""
+SINGLE_COPIES = {
+    "across the members of a long record": """#include <string.h>
+struct record { unsigned long first; unsigned second; int words[300]; };
+int main(void)
+{
+    struct record record;
+    char source[8];
+    __CPROVER_assume((record.first >> 62) == 0 && source[1] == -1);
+    memcpy((char *)&record + 6, source, 6);
+    __CPROVER_assert((record.first >> 56) == 0xff, "as the loop writes it");
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+""",
+    "into an array longer than the window": """#include <string.h>
+__CPROVER_size_t nondet_size(void);
+int main(void)
+{
+    static int words[300];
+    __CPROVER_size_t n = nondet_size(), k = nondet_size();
+    __CPROVER_assume(n <= 8 && k < 9);
+    memset(words, 1, n * sizeof *words);
+    __CPROVER_assert(words[k] == (k < n ? 0x01010101 : 0), "as the loop writes it");
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+""",
+    "from the longer of two objects": """#include <string.h>
+__CPROVER_size_t nondet_size(void);
+_Bool nondet_flag(void);
+int main(void)
+{
+    int words[3];
+    char text[8], copy[5];
+    __CPROVER_size_t n = nondet_size();
+    _Bool longer = nondet_flag();
+    __CPROVER_assume(n >= 1 && n <= (longer ? 5 : 1));
+    const char *source = longer ? (char *)words + 7 : text + 7;
+    memcpy(copy, source, n);
+    __CPROVER_assert(copy[n - 1] == source[n - 1], "as the loop writes it");
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+""",
+}
 SHAPE_DEFINES = {
     "words": ("-DTYPE=int", "-DCOUNT=4"),
+    "words_from_the_first": ("-DTYPE=int", "-DCOUNT=4", "-DAT=0"),
     "words_moved": ("-DTYPE=int", "-DCOUNT=3", "-DMOVE"),
     "words_filled": ("-DTYPE=int", "-DCOUNT=3", "-DFILL"),
     "words_of_the_heap": ("-DTYPE=int", "-DCOUNT=3", "-DHEAP"),
@@ -56,11 +128,24 @@ SHAPE_DEFINES = {
     "member_array": ("-DTYPE=short", "-DCOUNT=2", "-DMEMBER"),
     "records_from_the_middle": ("-DTYPE=struct mixed", "-DCOUNT=2", "-DAT=3"),
     "bytes_across_members": ("-DTYPE=struct wide", "-DCOUNT=1", "-DAT=4", "-DSIZE=17"),
+    "words_in_a_record": ("-DTYPE=struct words", "-DCOUNT=1", "-DSINGLE"),
+    "words_deep_in_a_record": ("-DTYPE=struct nested", "-DCOUNT=1", "-DSINGLE"),
+    "words_in_a_union": ("-DTYPE=union wide_union", "-DCOUNT=1", "-DSINGLE"),
+    "a_size_across_members": ("-DTYPE=struct wide", "-DCOUNT=1", "-DAT=4"),
+    "a_truth_value_in_a_record": ("-DTYPE=struct flagged", "-DCOUNT=1", "-DSINGLE"),
     "one_of_two_objects": ("-DTYPE=int", "-DCOUNT=3", "-DTWO_OBJECTS", "-DAT=0"),
+    "the_longer_of_two_objects": ("-DTYPE=struct wide", "-DCOUNT=2", "-DTWO_OBJECTS", "-DAT=0", "-DSIZE=32"),
 }
+
+
+def _sizes(*, element: int = 0, block: int = 0, window: int, fits: bool = True, named_fits: bool = True, other: bool = False) -> ObjectSizes:
+    return ObjectSizes(element, block, window, fits, named_fits, other)
+
+
 SHAPES = {name: (*defines, str(STORES)) for name, defines in SHAPE_DEFINES.items()}
 SIZES_PROGRAM = """#include <stdlib.h>
 #include <string.h>
+void *__CPROVER_allocate(__CPROVER_size_t, __CPROVER_bool);
 struct record { int id; char name[12]; };
 struct list { int used; struct record records[3]; char note[]; };
 int main(void)
@@ -71,29 +156,60 @@ int main(void)
 }
 """
 SIZES = {
-    "no array": ("long one = 0; (void)one;", ObjectSizes(0, 8)),
-    "bytes": ("char text[1000]; text[0] = 0;", ObjectSizes(1, 1000)),
-    "more bytes than CBMC flattens": ("char text[1001]; text[0] = 0;", ObjectSizes(1, None)),
-    "words": ("short one[2]; long two[3]; one[0] = 0; two[0] = 0;", ObjectSizes(8, 24)),
-    "rows": ("int rows[2][5]; rows[0][0] = 0;", ObjectSizes(20, 40)),
-    "records": ("struct record records[2]; records[0].id = 0;", ObjectSizes(16, 32)),
-    "a record that ends in an array of any length": ("struct list one; (void)one.used;", ObjectSizes(0, 52)),
-    "one record": ("struct record *one = malloc(sizeof *one); memset(one, 0, sizeof *one); free(one);", ObjectSizes(0, 16)),
-    "one word": ("int *one = malloc(sizeof *one); free(one);", ObjectSizes(4, 8)),
-    "a word with an address": ("int one = 0, other; int *place = &one; other = *place;", ObjectSizes(4, 8)),
-    "a union with an address": ("union { char byte[6]; long word; } both, *place = &both; place->word = 0;", ObjectSizes(8, 8)),
-    "a record with an address": ("struct record one, *place = &one; place->id = 0;", ObjectSizes(0, 16)),
-    "one row": ("int (*row)[5] = malloc(sizeof *row); free(row);", ObjectSizes(4, 20)),
-    "a size kept for later": ("n = 3 * sizeof(struct record); char *block = malloc(n); free(block);", ObjectSizes(16, None)),
-    "block of records": ("struct record *block = malloc(2 * sizeof *block); free(block);", ObjectSizes(16, 32)),
-    "block of any size": ("struct record *block = malloc(n * sizeof *block); free(block);", ObjectSizes(16, None)),
-    "block of any number of bytes": ("char *block = calloc(n, 1); free(block);", ObjectSizes(0, None)),
-    "record with room behind it": ("struct list *list = malloc(sizeof *list + 8); free(list);", ObjectSizes(52, 60)),
-    "record with any room behind it": ("struct list *list = malloc(sizeof *list + n); free(list);", ObjectSizes(52, None)),
-    "cleared block": ("char *block = calloc(5, 7); free(block);", ObjectSizes(0, 35)),
-    "resized block": ("char *block = realloc(malloc(3), 12); free(block);", ObjectSizes(0, 12)),
-    "long block": ("char *block = malloc(1001); free(block);", ObjectSizes(0, None)),
-    "allocator behind a pointer": ("void *(*allocate)(__CPROVER_size_t) = malloc; free(allocate(4));", ObjectSizes(0, None)),
+    "no array": ("long one = 0; (void)one;", _sizes(window=8)),
+    "bytes": ("char text[1000]; text[0] = 0;", _sizes(element=1, window=1000)),
+    "more bytes than CBMC flattens": ("char text[1001]; text[0] = 0;", _sizes(element=1, window=8, fits=False, named_fits=False)),
+    "words": ("short one[2]; long two[3]; one[0] = 0; two[0] = 0;", _sizes(element=8, window=24)),
+    "rows": ("int rows[2][5]; rows[0][0] = 0;", _sizes(element=20, window=40)),
+    "records": ("struct record records[2]; records[0].id = 0;", _sizes(element=16, window=32)),
+    "one record": ("struct record one, *place = &one; place->id = 0;", _sizes(window=16)),
+    "a record that is one array": ("struct { struct { short words[5]; } in; } one; one.in.words[0] = 0;", _sizes(element=2, window=10)),
+    "a record that is one array and no byte more": (
+        "struct { short words[5]; short none[]; } one; one.words[0] = 0;", _sizes(element=2, window=10)
+    ),
+    "a union with an array": ("union { char byte; short words[5]; } one; one.byte = 0;", _sizes(element=2, window=10)),
+    "a union with a word": ("union { char byte[6]; long word; } one; one.word = 0;", _sizes(element=8, window=8)),
+    "a truth value in a record": ("struct { char text[5]; _Bool set; } one; one.set = 0;", _sizes(element=2, window=8)),
+    "truth values": ("_Bool set[9]; set[0] = 0;", _sizes(element=2, window=9)),
+    "truth values of the heap": ("_Bool *set = malloc(n * sizeof *set); free(set);", _sizes(element=2, block=2, window=8, fits=False)),
+    "one word": ("int *one = malloc(sizeof *one); free(one);", _sizes(element=4, block=4, window=8)),
+    "one block": ("struct record *one = malloc(sizeof *one); memset(one, 0, sizeof *one); free(one);", _sizes(window=16)),
+    "a word with an address": ("int one = 0, other; int *place = &one; other = *place;", _sizes(element=4, window=8)),
+    "one row": ("int (*row)[5] = malloc(sizeof *row); free(row);", _sizes(element=4, block=4, window=20)),
+    "a size kept for later": (
+        "n = 3 * sizeof(struct record); char *block = malloc(n); free(block);", _sizes(element=16, block=16, window=8, fits=False)
+    ),
+    "a size kept in an argument": (
+        "char text[96]; memmove(text, text, n = 3 * sizeof(struct record)); char *block = malloc(n); free(block);",
+        _sizes(element=16, block=16, window=96, fits=False),
+    ),
+    "block of records": ("struct record *block = malloc(2 * sizeof *block); free(block);", _sizes(element=16, block=16, window=32)),
+    "block of any size": (
+        "struct record *block = malloc(n * sizeof *block); free(block);", _sizes(element=16, block=16, window=8, fits=False)
+    ),
+    "block of any number of bytes": ("char *block = calloc(n, 1); free(block);", _sizes(window=8, fits=False)),
+    "record with room behind it": ("struct list *list = malloc(sizeof *list + 8); free(list);", _sizes(element=52, block=52, window=60)),
+    "record with any room behind it": (
+        "struct list *list = malloc(sizeof *list + n); free(list);", _sizes(element=52, block=52, window=8, fits=False)
+    ),
+    "cleared block": ("char *block = calloc(5, 7); free(block);", _sizes(window=35)),
+    "resized block": ("char *block = realloc(malloc(3), 12); free(block);", _sizes(window=12)),
+    "long block": ("char *block = malloc(1001); free(block);", _sizes(window=8, fits=False)),
+    "allocator behind a pointer": ("void *(*allocate)(__CPROVER_size_t) = malloc; free(allocate(4));", _sizes(window=8, fits=False)),
+    "block on the stack": (
+        "int *block = __builtin_alloca(6 * sizeof *block); block[0] = 0;", _sizes(element=4, block=4, window=24, other=True)
+    ),
+    "block of the harness": (
+        "int *block = __CPROVER_allocate(6 * sizeof *block, 0); block[0] = 0;", _sizes(element=4, block=4, window=24, other=True)
+    ),
+    "block of the harness of any size": (
+        "int *block = __CPROVER_allocate(n * sizeof *block, 0); block[0] = 0;",
+        _sizes(element=4, block=4, window=8, fits=False, other=True),
+    ),
+    "an array of any length": ("int block[n]; block[0] = 0;", _sizes(element=4, window=8, fits=False, named_fits=False, other=True)),
+    "a product that can overflow": (
+        "if (__builtin_mul_overflow(n, 3, &n) || n > 9) { return n ? 1 : 2; }", _sizes(element=8, window=8)
+    ),
 }
 
 
@@ -144,20 +260,42 @@ def test_cbmc_loses_bytes_with_its_own_models(tmp_path, needs_cbmc, shape):
     assert _outcomes(tmp_path, SHAPES[shape], None) == LOST
 
 
-@pytest.mark.parametrize("element, by_cbmc", [("char", HOLDS), ("int", LOST)])
-def test_a_block_of_any_size_is_written_through_its_ends(tmp_path, needs_cbmc, element, by_cbmc):
+@pytest.mark.parametrize("allocation", sorted(BLOCKS))
+def test_a_block_of_any_size_is_written_up_to_its_end(tmp_path, needs_cbmc, allocation):
     (tmp_path / "block.c").write_text(BLOCK_OF_ANY_SIZE)
-    program = (f"-DTYPE={element}", "block.c")
+    other = allocation in ("alloca", "allocate", "array")
+    program = ("-DTYPE=int", f"-DBLOCK={BLOCKS[allocation]}", f"-DMOST={2 if other else 6}", "block.c")
     table = _table(tmp_path, *program)
-    assert object_sizes([table]).largest_object is None
+    assert object_sizes([table]) == _sizes(element=4, block=0 if allocation == "array" else 4, window=16, fits=False, named_fits=allocation != "array", other=other)
     assert _outcomes(tmp_path, program, _models(table)) == HOLDS
-    assert _outcomes(tmp_path, program, None) == by_cbmc
+    assert _outcomes(tmp_path, program, None) == (HOLDS if allocation == "calloc" else LOST)
 
 
-def test_the_ends_must_be_as_long_as_two_elements(tmp_path, needs_cbmc):
-    table = _table(tmp_path, *SHAPES["words"])
-    assert _outcomes(tmp_path, SHAPES["words"], _models(table, ObjectSizes(4, None))) == HOLDS
-    assert _outcomes(tmp_path, SHAPES["words"], _models(table, ObjectSizes(1, None))) == LOST
+@pytest.mark.parametrize("allocation", ["malloc", "calloc", "realloc"])
+def test_a_block_whose_size_only_cbmc_knows_is_written_up_to_its_end(tmp_path, needs_cbmc, allocation):
+    (tmp_path / "block.c").write_text(BLOCK_OF_ANY_SIZE)
+    program = ("-DTYPE=int", f"-DBLOCK={BLOCKS[allocation]}", "-DLENGTH=3", "-DMOST=3", "block.c")
+    table = _table(tmp_path, *program)
+    assert not object_sizes([table]).every_object_fits
+    assert _outcomes(tmp_path, program, _models(table)) == HOLDS
+
+
+def test_a_block_of_a_known_size_keeps_its_type(tmp_path, needs_cbmc):
+    (tmp_path / "node.c").write_text(BLOCK_OF_A_KNOWN_SIZE)
+    (tmp_path / "library_models.i").write_text(_models(_table(tmp_path, "node.c")))
+    assert "dynamic_object.value=7l" in _run([str(find_cbmc()), "node.c", "library_models.i", "--trace"], tmp_path).stdout
+
+
+@pytest.mark.parametrize("copy", sorted(SINGLE_COPIES))
+def test_a_single_copy_holds_what_the_loop_writes(tmp_path, needs_cbmc, copy):
+    (tmp_path / "copy.c").write_text(SINGLE_COPIES[copy])
+    assert _outcomes(tmp_path, ("copy.c",), _models(_table(tmp_path, "copy.c"))) == HOLDS
+
+
+@pytest.mark.parametrize("longest, expected", [(24, HOLDS), (8, LOST)])
+def test_the_ends_must_be_as_long_as_two_of_the_longest_elements(tmp_path, needs_cbmc, longest, expected):
+    shape = SHAPES["one_of_two_objects"]
+    assert _outcomes(tmp_path, shape, _models(_table(tmp_path, *shape), _sizes(element=longest, block=longest, window=1, fits=False, named_fits=False, other=True))) == expected
 
 
 def test_an_arbitrary_slice_of_any_size_reaches_its_last_word_and_no_other(tmp_path, needs_cbmc):
@@ -168,24 +306,33 @@ def test_an_arbitrary_slice_of_any_size_reaches_its_last_word_and_no_other(tmp_p
     assert _outcomes(tmp_path, ("slice.c",), None) == {WRITTEN: "SUCCESS", REACHED: "SUCCESS"}
 
 
+def _memory(objects: ObjectSizes, blocks_are_bytes: bool = True, blocks_apart: bool = True) -> str:
+    return memory_text(objects, blocks_are_bytes=blocks_are_bytes, blocks_apart=blocks_apart)
+
+
 def test_the_longest_end_covers_two_elements():
     for element in range(2, 70):
-        longest = int(stores_of_unknown_size(ObjectSizes(element, None)).split("if (n >= ", 1)[1].split(")", 1)[0])
+        text = _memory(_sizes(element=element, window=1))
+        longest = int(text.split("if (n >= ", 1)[1].split(")", 1)[0])
         assert 2 * element <= longest < 4 * element
+        assert f"typedef struct leanc_bytes_{longest} leanc_end;" in text
 
 
-@pytest.mark.parametrize("largest_object", [None, 24])
-def test_only_elements_longer_than_a_byte_need_more_than_the_store_of_cbmc(largest_object):
-    assert "leanc_bytes" not in stores_of_unknown_size(ObjectSizes(1, largest_object))
-    assert "leanc_bytes" in stores_of_unknown_size(ObjectSizes(2, largest_object))
+def test_the_window_is_the_longest_object_that_fits():
+    text = _memory(_sizes(element=4, window=24))
+    assert "struct leanc_bytes_24 { char byte[24]; };" in text and "typedef struct leanc_bytes_24 leanc_window;" in text
 
 
-def test_the_window_covers_the_largest_object():
-    assert "struct leanc_bytes_24 { char byte[24]; };" in stores_of_unknown_size(ObjectSizes(4, 24))
-    table_models = library_models({"memcpy"}, set(), malloc_may_fail=False, objects=ObjectSizes(4, 24))
-    assert table_models is not None and table_models.functions == ("memcpy",)
-    sections = model_sections()
-    assert table_models.text == sections["memcpy"] + sections["leanc_memory"] + stores_of_unknown_size(ObjectSizes(4, 24)) + CHECKS_ON_AGAIN
+def test_the_memory_helpers_know_which_blocks_have_a_type():
+    def used(text: str) -> tuple[str, bool]:
+        [section] = [name for name in TYPED_BLOCKS if model_sections()[name] in text]
+        return section, "leanc_blocks_apart = 1" in text
+
+    words, bytes_only = _sizes(element=4, block=4, window=24), _sizes(element=4, block=1, window=24)
+    assert used(_memory(words)) == ("leanc_noted_typed_blocks", True)
+    assert used(_memory(words, blocks_are_bytes=False)) == ("leanc_unknown_typed_blocks", True)
+    assert used(_memory(bytes_only)) == used(_memory(bytes_only, blocks_are_bytes=False)) == ("leanc_no_typed_blocks", True)
+    assert used(_memory(words, blocks_apart=False)) == used(_memory(_sizes(window=8))) == ("leanc_unknown_typed_blocks", False)
 
 
 @pytest.mark.parametrize("name", sorted(SIZES))

@@ -12,8 +12,9 @@ __all__ = [
     "HAVOC_SLICE",
     "MEASURED_MODELS",
     "OWN_MODELS",
-    "OWN_MODELS_WHERE_ERRNO_IS_READ",
+    "OWN_ALLOCATORS",
     "STRING_CONVERSION",
+    "allocators_called",
     "consumed_arguments",
     "own_models",
     "refused_models",
@@ -25,14 +26,15 @@ MODEL_CALLED_BY = {"bzero": "memset"}
 HAVOC_SLICE = "__CPROVER_havoc_slice"
 BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPROVER_array_replace", "__CPROVER_array_set"})
 FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1}
+MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
         "fputs", "tolower", "toupper", "__atomic_test_and_set", *FORMAT_ARGUMENT,
-        "memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE,
+        *MEMORY_WRITERS,
     }
 )
-OWN_MODELS_WHERE_ERRNO_IS_READ: frozenset[str] = frozenset({"malloc", "calloc"})
+OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 MEASURED_MODELS: frozenset[str] = frozenset(
     {
         "malloc", "calloc", "free", "bzero",
@@ -58,13 +60,16 @@ CONVERSION_RE = re.compile(
 )
 
 
+def allocators_called(called: Collection[str]) -> frozenset[str]:
+    through_realloc = {"malloc"} if MOVING_ALLOCATOR in called else set()
+    return OWN_ALLOCATORS.intersection(called) | through_realloc
+
+
 def own_models(called: Collection[str], defined: Collection[str]) -> frozenset[str]:
     supplied = OWN_MODELS.intersection(called)
     supplied |= {model for caller, model in MODEL_CALLED_BY.items() if caller in called and model not in defined}
-    if ERRNO_FUNCTION in called:
-        supplied |= OWN_MODELS_WHERE_ERRNO_IS_READ.intersection(called)
-        if MOVING_ALLOCATOR in supplied and "malloc" not in defined:
-            supplied |= {"malloc"}
+    if ERRNO_FUNCTION in called or not supplied.isdisjoint(MEMORY_WRITERS):
+        supplied |= allocators_called(called).difference(defined)
     return supplied
 
 

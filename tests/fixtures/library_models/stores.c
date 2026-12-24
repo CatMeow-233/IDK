@@ -7,7 +7,11 @@ struct pair { int x, y; };
 struct mixed { char c; short s[3]; int i; };
 struct wide { long head; char tail[13]; };
 struct field { unsigned low : 3, high : 9; };
+struct words { int w[3]; };
+struct flagged { _Bool set; short w[3]; };
+struct nested { struct { short w[4]; } in; };
 union either { char c; int i; };
+union wide_union { char c; int w[3]; };
 typedef int row[3];
 
 #ifdef __CPROVER__
@@ -31,6 +35,8 @@ struct holder { short before; TYPE part[COUNT]; char after[5]; };
 #define SHAPE TYPE
 #define SHAPES COUNT
 #endif
+
+enum { SHAPE_SIZE = sizeof(SHAPE) }; /* a sizeof in the code would say that elements of this size may exist */
 
 static void store(unsigned char *object, size_t size, size_t at, size_t n)
 {
@@ -70,25 +76,27 @@ static void store(unsigned char *object, size_t size, size_t at, size_t n)
 
 static void check(size_t count, size_t at, size_t n, _Bool other)
 {
-    size_t size = count * sizeof(SHAPE);
+    size_t size = count * SHAPE_SIZE;
 #ifdef HEAP
     SHAPE *object = malloc(count * sizeof *object);
     if (object == NULL) {
         return;
     }
+#elif defined(SINGLE)
+    SHAPE single, *object = &single;
 #else
     SHAPE object[SHAPES];
 #endif
-    struct wide second[1];
     unsigned char *bytes = (unsigned char *)object;
 
 #ifdef TWO_OBJECTS
+    struct wide second[1];
     if (other) {
         bytes = (unsigned char *)second;
         size = sizeof second;
     }
 #endif
-    (void)second;
+    (void)other;
     for (size_t i = 0; i < size; i++) {
         bytes[i] = SOME_BYTE(i);
     }

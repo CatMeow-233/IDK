@@ -375,13 +375,13 @@ class _Builder:
     ) -> TrustedUnit | BuildProblem:
         models, harness = trusted
         program = [harness.table, *tables]
-        _, supplied = called_library_functions([models.table])
+        _, copy_models = called_library_functions([models.table])
         called, defined = called_library_functions(program)
         if mode is BuildMode.VERIFY and called & (ARGUMENT_RULES | {HAVOC_SLICE} | refused_models(called)):
             problem = refused_call_problem(self.steps, units)
             if problem is not None:
                 return problem
-        library = inductive_library(called - supplied, defined | supplied, object_sizes(program))
+        library = inductive_library(called, defined, copy_models, object_sizes(program))
         self.result.library = library.functions
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, library.text)
         return compile_trusted(self.steps, mode, path, compiles, (*library.functions, HAVOC_ASSIGNS_HOOK, *MEMORY_HELPERS))

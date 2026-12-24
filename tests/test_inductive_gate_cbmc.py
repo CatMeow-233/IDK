@@ -263,7 +263,7 @@ def cbmc_problems(argv):
 
 
 def test_without_no_library_cbmc_links_library_bodies_after_dfcc(tmp_path, monkeypatch):
-    monkeypatch.setattr(inductive_build, "inductive_library", lambda _, defined, objects: inductive_library(set(), defined, objects))
+    monkeypatch.setattr(inductive_build, "inductive_library", lambda _, *rest: inductive_library(set(), *rest))
     for argv in built_argvs(iset_context(tmp_path, "fixed")):
         assert "Linking library function 'realloc' failed" in cbmc_problems(without_no_library(argv))
         assert cbmc_problems(argv) == ""
