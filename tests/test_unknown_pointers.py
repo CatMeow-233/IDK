@@ -16,7 +16,7 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
 from leanc.backends.cbmc.program_inputs import prepare_inputs
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, UNKNOWN_POINTERS_DETAIL, unknown_pointers
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.reasons import Reason
@@ -238,7 +238,15 @@ def test_the_bounded_gate_names_the_pointer_the_harness_leaves_open(tmp_path, ch
     assert result.details[APPROVED_FILE_PROBLEMS] == [item.message for item in found]
 
 
-def inductive_outcome(tmp_path, source: str, contract: dict):
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_pointer_that_only_the_code_leaves_open_is_no_problem_of_the_harness(tmp_path):
+    source = tally_source("").replace("    if (count > 4) {\n", "    if (count > 4) {\n        unsigned char *unset;\n        *unset = 1;\n")
+    result = run_cbmc(layout_project(tmp_path, source=source))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details[UNKNOWN_POINTERS_DETAIL] == ["unset in w_tally()"], result.summary
+    assert result.details[APPROVED_FILE_PROBLEMS] == []
+
+
+def inductive_outcome(tmp_path, source: str, contract: dict, in_the_harness: str = ""):
     tmp_path.mkdir(exist_ok=True)
     path = tmp_path / "tally.c"
     path.write_text(source, encoding="utf-8")

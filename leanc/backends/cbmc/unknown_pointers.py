@@ -12,7 +12,8 @@ from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects
 
 __all__ = [
-    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "pointers_made_from_integers", "unknown_pointer_diagnostic", "unknown_pointers",
+    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "an_assumption_chooses_a_pointer", "pointers_made_from_integers",
+    "unknown_pointer_diagnostic", "unknown_pointers",
 ]
 
 UNKNOWN_POINTERS_DETAIL = "unknown_pointers"
@@ -61,7 +62,7 @@ def _looks_at_an_address(node: dict) -> bool:
     return compares_objects(node) or node.get("castKind") == POINTER_TO_INTEGER
 
 
-def _an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
+def an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
     bodies: dict[str, list[dict]] = {}
     for unit in units:
         for name, body in unit.functions.items():
@@ -97,7 +98,7 @@ def pointers_made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
 
 
 def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None) -> list[str]:
-    chosen = units is None or _an_assumption_chooses_a_pointer(units)
+    chosen = units is None or an_assumption_chooses_a_pointer(units)
     dereferenced = {
         _shown(message[POINTER_KEY])
         for message in messages

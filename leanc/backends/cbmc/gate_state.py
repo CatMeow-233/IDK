@@ -34,9 +34,15 @@ from leanc.backends.cbmc.library_models import called_library_functions, library
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
+from leanc.backends.cbmc.properties import a_pointer_check_fails
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.text_agreement import TextProblem
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, unknown_pointer_diagnostic, unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import (
+    UNKNOWN_POINTERS_DETAIL,
+    an_assumption_chooses_a_pointer,
+    unknown_pointer_diagnostic,
+    unknown_pointers,
+)
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
@@ -310,7 +316,8 @@ class CbmcGate:
             diagnostic = unknown_pointer_diagnostic(found)
             self.diagnostics.append(diagnostic)
             self.gap_reasons.append(diagnostic.message)
-            self.record_unit_problem(self.ctx.spec.verification.harness, diagnostic.message)
+            if an_assumption_chooses_a_pointer(self.inputs.trees or ()) and not a_pointer_check_fails(run.output.results or []):
+                self.record_unit_problem(self.ctx.spec.verification.harness, diagnostic.message)
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)
