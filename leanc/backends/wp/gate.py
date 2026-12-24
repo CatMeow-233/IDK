@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from leanc.backends.cbmc.entered_files import read_include_list
@@ -48,6 +49,7 @@ from leanc.backends.wp.installation import (
     tool_path,
     why3_config_provers,
 )
+from leanc.backends.wp.library_contracts import library_contract_gaps
 from leanc.backends.wp.misread_text import literals_rounded_twice, misread_contracts
 from leanc.backends.wp.model_gaps import (
     MODEL_GAPS_DETAIL, ModelGap, enums_read_as_one, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers,
@@ -142,11 +144,23 @@ class _WpRun(WpGate):
         if verdict.outcome is not Outcome.PASS:
             return verdict
         verdict = self._compare_with_clang(proof) or repeat_smoke_tests(self, proof) or final_verdict(evidence)
+        if verdict.outcome is not Outcome.PASS:
+            return verdict
+        verdict = self._judge_library_contracts(evidence)
         if verdict.outcome is Outcome.PASS:
-            self.details["assumed_properties"] = list_assumed_properties(self, proof)
             seen_by_frama_c = {unit.source: unit.annotation_pass for unit in self.unit_texts}
             self.details["precondition_witness"] = witness_precondition(self, seen_by_frama_c)
         return verdict
+
+    def _judge_library_contracts(self, evidence: ProofEvidence) -> Verdict:
+        annotation_passes = [unit.annotation_pass for unit in self.unit_texts]
+        assumed = list_assumed_properties(self, annotation_passes)
+        self.details["assumed_properties"] = assumed
+        gaps = library_contract_gaps(self, assumed, annotation_passes)
+        self.details[MODEL_GAPS_DETAIL] = gap_details(self, gaps)
+        self.failures += model_gap_failures(gaps, self.details["raw"]["wp_log"])
+        self.diagnostics += [failure_diagnostic(failure) for failure in self.failures]
+        return final_verdict(replace(evidence, model_gaps=[str(gap) for gap in gaps]))
 
     def _check_spec(self) -> Verdict | None:
         if self.wp is None:
