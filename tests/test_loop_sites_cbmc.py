@@ -22,6 +22,7 @@ from goto_pipeline_support import (
 )
 from loop_contract_support import ACCEPTANCE_FIXTURES, contracts_text, inductive_spec, loop_entry
 
+from leanc.backends.inductive.annotation import EditableUnit, verify_text
 from leanc.rules.loop_contracts import LoopContract, parse_loop_contracts
 from leanc.rules.loop_sites import (
     Insertion,
@@ -262,3 +263,46 @@ def test_probes_in_the_annotated_vacuity_build_are_reached(needs_cbmc, tmp_path)
         assert reported and {result["status"] for result in reported} == {PROPERTY_FAILED}
     assert {r["status"] for r in described(results, "leanc_reach:rank_returned")} == {PROPERTY_FAILED}
     assert described(results, function_probe_label(UNCALLED_FUNCTION)) == []
+
+
+LEFT = "src/left.c"
+LEFT_LOOP = "left.0"
+LEFT_SOURCE = """int left(int n, int limit)
+{
+    int i = 0;
+    int r = 1;
+    while (i < n) {
+        if (limit == 3) goto out;
+        i++;
+    }
+    r = 2;
+out:
+    return r;
+}
+"""
+LEFT_SOURCE_PP = f'# 1 "{LEFT}"\n{LEFT_SOURCE}'
+LEFT_CONTRACT = _contracts(
+    loop_entry(file=LEFT, line=5, invariant=["0 <= i", "i <= n", "r == 1"], assigns=["i"], decreases="n - i"), files=[LEFT]
+)
+LEFT_MAIN = """int left(int n, int limit);
+int main(void)
+{
+    int n;
+    __CPROVER_assume(n >= 0);
+    __CPROVER_assert(left(n, 5) == 2, "left at the end of the loop");
+    return 0;
+}
+"""
+
+
+def _left(tmp_path: Path, text: str) -> list[dict]:
+    return _verify(tmp_path, _write_units(tmp_path, {"main.c": LEFT_MAIN, "left.i": text}))
+
+
+def test_a_loop_that_a_goto_never_leaves_keeps_its_proof(needs_cbmc, tmp_path):
+    (matched,) = loop_sites(LEFT, LEFT_SOURCE_PP, LEFT_SOURCE, LEFT_CONTRACT).matched
+    as_written = _left(tmp_path, annotate(LEFT_SOURCE_PP, [contract_insertion(matched)]))
+    assert {result["property"] for result in failed(as_written)} == {"left.loop_step_unwinding.2"}
+    results = _left(tmp_path, verify_text(EditableUnit(0, LEFT, LEFT_SOURCE_PP, LEFT_SOURCE), [matched]))
+    assert not failed(results)
+    assert loop_properties(results, LEFT_LOOP) == {name: {PROPERTY_HOLDS} for name in LOOP_PROPERTY_CLASSES}
