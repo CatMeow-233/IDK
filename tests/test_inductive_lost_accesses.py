@@ -100,6 +100,18 @@ SAME = {
         "after": "for (int k = 0; k < 2; k++) { const int *u; __CPROVER_assume(u == table + n + k); "
         'if (k == 0) sum = *u; else __CPROVER_assert(sum == *u, "wrong"); }',
     },
+    "two_values_of_a_copied_pointer": {
+        "assigns": "i",
+        "after": 'const int *u; __CPROVER_assume(u == table + n); const int *w = u; sum = *w; w = u + 1; __CPROVER_assert(sum == *w, "wrong");',
+    },
+    "neighbours_of_a_pointer_without_a_value": {
+        "assigns": "i", "after": 'const int *u; __CPROVER_assume(u == table + n); __CPROVER_assert(u[0] == u[1], "wrong");',
+    },
+    "copied_pointer_in_a_record": {
+        "assigns": "i",
+        "after": "struct { const int *at; } w; const int *u; __CPROVER_assume(u == table + n); w.at = u; sum = *w.at; w.at = u + 1; "
+        '__CPROVER_assert(sum == *w.at, "wrong");',
+    },
     "pointer_to_a_moved_pointer": {
         "assigns": "i",
         "after": "const int *rows[4] = {table, table + 1, table + 2, table + 3}; const int **u; __CPROVER_assume(u == rows + n); "

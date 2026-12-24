@@ -35,6 +35,7 @@ SLICED = "sliced"
 NOT_DECLARED_RE = re.compile(r"(?:dynamic_object|literal)(?:\$\d+)?")
 SYMEX_SUFFIX_RE = re.compile(r"!\d+(?:@\d+)?(?:#\d+)?")
 SCOPES_RE = re.compile(r"(?:[\w$]+::)+")
+NAME_RE = re.compile(r"[\w$]+")
 PLAIN_POINTER_RE = re.compile(r"[\w$.\[\]>-]+")
 SOME_POINTER = "a pointer"
 
@@ -92,7 +93,7 @@ class LostAccess:
 
     def describe(self) -> str:
         here = self.step.place
-        inside = f" in {here.function}()" if here.function and not here.in_project else ""
+        inside = f" in {here.function}()" if here.function and here != self.step.in_project else ""
         return f"{self.location.short()}: a {self.kind} through {self.pointer}{inside}"
 
 
@@ -105,6 +106,11 @@ class StandIn:
     @property
     def shown(self) -> str:
         return next(iter(self.pointers.values()))
+
+    @property
+    def variables(self) -> frozenset[str]:
+        plain = (_without_scopes(SYMEX_SUFFIX_RE.sub("", pointer)) for pointer in self.pointers)
+        return frozenset(_pointer_variable(name) for text in plain for name in NAME_RE.findall(text))
 
     @property
     def can_become_a_constant(self) -> bool:
@@ -129,24 +135,30 @@ class SymexListing:
                     yield LostAccess("write", found.shown, step)
 
     def repeated_reads(self, with_an_address: Collection[str]) -> Iterator[LostAccess]:
-        read: set[str] = set()
+        read: dict[str, frozenset[str]] = {}
         compared: dict[str, LostAccess] = {}
         several = {_pointer_variable(name) for name, found in self.stand_ins.items() if len(found.pointers) > 1}
         changed = {name for name in self.stand_ins if _pointer_variable(name) in several}
+        unseen = set(changed)
         for step in self.steps:
             if STAND_IN_RE.fullmatch(step.target) is not None:
                 continue
             for name in STAND_IN_OF_A_POINTER_RE.findall(step.text):
                 for full, found in self._unresolved(name, step.place.function).items():
+                    access = LostAccess("read", _pointer_variable(name), step)
                     if full in changed:
-                        yield LostAccess("read", found.shown, step)
-                    read.add(full)
+                        yield access
+                    unseen.discard(full)
+                    read[full] = found.variables
                     if found.can_become_a_constant and not step.target:
-                        compared[full] = LostAccess("read", found.shown, step)
+                        compared[full] = access
             if _as_written(step.target) in with_an_address or NOT_DECLARED_RE.fullmatch(step.target) is not None:
-                changed |= read
-            changed |= {full for full in read if _without_scopes(_pointer_variable(full)) == step.target}
+                changed |= read.keys()
+            changed |= {full for full, variables in read.items() if step.target in variables}
             yield from (compared.pop(full) for full in changed & compared.keys())
+        for full in sorted(unseen):
+            nowhere = Place(function=full.partition(SCOPE)[0])
+            yield LostAccess("read", _without_scopes(_pointer_variable(full)), Step(nowhere, nowhere, ""))
 
 
 def names_with_an_address(units: Iterable[Unit]) -> frozenset[str]:

@@ -133,9 +133,21 @@ def test_a_global_pointer_is_one_pointer_in_every_function():
     assert len(list(_listing(messages, READ, (IN_F, "p#7 == p#6 + 1l"), READ_IN_G).repeated_reads(()))) == 1
 
 
+def test_a_stand_in_that_another_pointer_reaches_changes_with_that_pointer():
+    copied = _message("f::1::r!0@1", ["object_descriptor(f::1::p$object, 4)"], "f::1::p$object")
+    for changed, found in (("r!0@1#3", 1), ("p!0@1#3", 0), ("b!0@1#3", 0)):
+        assert len(list(_listing([copied], READ, (IN_F, f"{changed} == b!0@1"), READ).repeated_reads(()))) == found
+
+
 def test_a_pointer_declared_twice_has_two_values():
     again = _message("f::1::p!0@2", [UNKNOWN], "f::1::p$object")
     assert len(list(_listing([UNRESOLVED_P, again], READ).repeated_reads(()))) == 1
+
+
+def test_reads_at_two_addresses_that_cbmc_simplifies_away_are_not_missed():
+    neighbour = _message("f::1::p!0@1 + 1", [UNKNOWN], "f::1::p$object")
+    reads = _listing([UNRESOLVED_P, neighbour], (IN_F, "ASSERT(TRUE)")).repeated_reads(())
+    assert [read.describe() for read in reads] == ["? in f(): a read through p"]
 
 
 @pytest.mark.parametrize("order", [[UNKNOWN, KNOWN], [KNOWN, UNKNOWN]])
