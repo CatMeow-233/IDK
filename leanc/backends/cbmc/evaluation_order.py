@@ -8,7 +8,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.evaluation_order import STORED_BY_MEMBER, UNFIXED_ORDER, expressions_cbmc_may_order_differently
 
-__all__ = ["EVALUATION_ORDER_DETAIL", "OpenOrder", "open_order"]
+__all__ = ["EVALUATION_ORDER_DETAIL", "EVALUATION_ORDER_RULE_ID", "OpenOrder", "open_order"]
 
 EVALUATION_ORDER_DETAIL = "evaluation_order"
 EVALUATION_ORDER_RULE_ID = "evaluation-order"

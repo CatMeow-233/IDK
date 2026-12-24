@@ -8,7 +8,7 @@ from typing import Any
 
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
-from leanc.backends.cbmc.library_models import ARGUMENT_RULES, called_library_functions, library_models
+from leanc.backends.cbmc.library_models import ARGUMENT_RULES, RefusedCall, called_library_functions, library_models
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
@@ -134,6 +134,10 @@ class InductiveBuild:
     harness_view: ClangView | None = None
 
     @property
+    def refused_calls(self) -> tuple[RefusedCall, ...]:
+        return () if self.problem is None else self.problem.refused_calls
+
+    @property
     def built(self) -> bool:
         return self.problem is None and self.verify is not None and self.vacuity is not None
 
@@ -142,7 +146,7 @@ class InductiveBuild:
             "cprover": self.cprover,
             "argv": dict(self.argv),
             "harness_text": self.harness_text,
-            "library_models": {"own": list(self.library)},
+            "library_models": {"own": list(self.library), "refused": [call.detail() for call in self.refused_calls]},
             "contracts": [item.contract.location for item in self.contracts],
             "claimed_calls": [{"function": call.function, "location": call.where} for call in self.claimed_calls],
             "probes": {

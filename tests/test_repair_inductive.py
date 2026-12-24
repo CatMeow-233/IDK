@@ -43,6 +43,7 @@ from leanc.pipeline.attempt_feedback import (
     proof_feedback,
 )
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON
+from leanc.pipeline.reason_codes import LIBRARY_MODELS_DETAIL, REFUSED_KEY
 from leanc.pipeline.repair_loop import repair_loop
 from leanc.pipeline.repair_progress import (
     PROOF_GATES,
@@ -209,9 +210,17 @@ def test_an_inductive_only_unknown_is_proof_repairable():
     assert result.status is Status.UNKNOWN and proof_repairable(result)
 
 
-def test_no_contract_repairs_an_open_evaluation_order_of_the_inductive_harness():
+@pytest.mark.parametrize(
+    ("detail", "found"),
+    [
+        (EVALUATION_ORDER_DETAIL, [f"{INDUCTIVE_HARNESS}:9"]),
+        (LIBRARY_MODELS_DETAIL, {"own": [], REFUSED_KEY: [{"function": "atoi", "reason": "is called", "location": None}]}),
+    ],
+    ids=["open evaluation order", "refused library call"],
+)
+def test_no_contract_repairs_what_the_gate_refuses_before_the_proof(detail, found):
     stage = residual_stage()
-    stage.details[EVALUATION_ORDER_DETAIL] = [f"{INDUCTIVE_HARNESS}:9"]
+    stage.details[detail] = found
     assert not proof_repairable(verification(stage))
 
 

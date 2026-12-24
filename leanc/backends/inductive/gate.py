@@ -95,6 +95,14 @@ class _Gate:
             }
         )
 
+    def record_approved_file_problems(self, dependent: BuildProblem | None) -> None:
+        harness = self.ctx.spec.inductive.harness
+        in_the_harness = [call for call in self.build.refused_calls if call.location and call.location.file == harness]
+        self.details[APPROVED_FILE_PROBLEMS] = [call.describe() for call in in_the_harness]
+        if dependent is not None:
+            self.diagnostics.extend(dependent.diagnostics)
+            self.details[APPROVED_FILE_PROBLEMS] += [found.message for found in dependent.diagnostics]
+
     def absorb_steps(self, steps: ToolSteps) -> None:
         self.invocations.extend(steps.invocations)
         self.details["argv"].update(steps.argv)
@@ -289,9 +297,7 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     problem = build.problem or gate.check(steps)
     dependent = approved_harness_problem(steps, ctx.spec.inductive.harness, build.harness_unit)
     gate.absorb_steps(steps)
-    if dependent is not None:
-        gate.diagnostics.extend(dependent.diagnostics)
-        gate.details[APPROVED_FILE_PROBLEMS] = [found.message for found in dependent.diagnostics]
+    gate.record_approved_file_problems(dependent)
     if problem is None and not gate.findings:
         problem = dependent
     if problem is not None:

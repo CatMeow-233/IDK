@@ -7,6 +7,7 @@ from inductive_build_support import BOUNDED_HARNESS, CONTRACTS, INDUCTIVE_HARNES
 from inductive_replay_support import cbmc_checked
 from inductive_soundness_support import NO_LOOPS
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
 from leanc.backends.cbmc.library_models import PADDING_COMPARED
 from leanc.backends.inductive import run_inductive
@@ -75,7 +76,7 @@ def _gate(tmp_path: Path, written: str, more: str = "", harness: str = HARNESS) 
 def test_the_own_models_are_linked_as_a_trusted_unit(tmp_path):
     result = _gate(tmp_path, "(unsigned char)c")
     assert result.outcome is Outcome.PASS, result.summary
-    assert result.details["library_models"] == {"own": ["putchar"]}
+    assert result.details["library_models"] == {"own": ["putchar"], "refused": []}
     assert f"{OWN_MODELS_TEXT}: putchar" in result.details["assumptions"]
     for mode in ("verify", "vacuity"):
         assert any(argument.endswith(f"/{TRUSTED_LIBRARY_STEM}.i") for argument in result.details["argv"][f"{mode} link"])
@@ -104,7 +105,7 @@ PUTS_A_BUFFER = "    char line[4] = {0, 0, 7, 7};\n    line[0] = (char)c;\n    a
 def test_a_loop_of_an_own_model_is_no_obstacle(tmp_path, function, more):
     result = _gate(tmp_path, "(unsigned char)c", more)
     assert result.outcome is Outcome.PASS, result.summary
-    assert result.details["library_models"] == {"own": sorted([function, "putchar"])}
+    assert result.details["library_models"] == {"own": sorted([function, "putchar"]), "refused": []}
 
 
 def test_a_refused_call_of_the_inductive_harness_ends_the_gate_with_its_place(tmp_path):
@@ -112,3 +113,6 @@ def test_a_refused_call_of_the_inductive_harness_ends_the_gate_with_its_place(tm
     assert result.outcome is Outcome.INCONCLUSIVE and PADDING_COMPARED in result.summary
     (code,) = [code for code in stage_reason_codes(result) if code.code is Reason.UNMODELLED_CALLEE]
     assert (code.location.file, code.location.line) == (INDUCTIVE_HARNESS, COMPARISON_LINE)
+    (refused,) = result.details["library_models"]["refused"]
+    (problem,) = result.details[APPROVED_FILE_PROBLEMS]
+    assert refused["function"] == "memcmp" and problem in result.summary

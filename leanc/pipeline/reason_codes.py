@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_RULE_ID
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
 from leanc.foundation.models import FailureReport, Location, ReasonCode, StageReasonCode, StageResult
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
@@ -76,8 +77,11 @@ def _callee_codes(stage: StageResult) -> list[ReasonCode]:
     )
 
 
+def refused_library_calls(stage: StageResult) -> list[dict]:
+    return (stage.details.get(LIBRARY_MODELS_DETAIL) or {}).get(REFUSED_KEY) or []
+
+
 def _refused_library_codes(stage: StageResult) -> list[ReasonCode]:
-    refused = (stage.details.get(LIBRARY_MODELS_DETAIL) or {}).get(REFUSED_KEY) or []
     return [
         ReasonCode(
             code=Reason.UNMODELLED_CALLEE,
@@ -85,8 +89,13 @@ def _refused_library_codes(stage: StageResult) -> list[ReasonCode]:
             location=Location.model_validate(call["location"]) if call["location"] else None,
             detail=f"{call['function']}() {call['reason']}",
         )
-        for call in refused
+        for call in refused_library_calls(stage)
     ]
+
+
+def _evaluation_order_codes(stage: StageResult) -> list[ReasonCode]:
+    found = (item for item in stage.diagnostics if item.rule_id == EVALUATION_ORDER_RULE_ID)
+    return [ReasonCode(code=Reason.GATE_INCONCLUSIVE, stage=stage.stage, location=item.location, detail=item.message) for item in found]
 
 
 def _project_text_codes(stage: StageResult) -> list[ReasonCode]:
@@ -132,6 +141,7 @@ def _derived_codes(stage: StageResult) -> list[ReasonCode]:
         + _vacuity_codes(stage)
         + _callee_codes(stage)
         + _refused_library_codes(stage)
+        + _evaluation_order_codes(stage)
         + _project_text_codes(stage)
         + _assigned_condition_codes(stage)
         + _model_only_codes(stage)

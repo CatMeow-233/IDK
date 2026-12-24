@@ -20,6 +20,7 @@ from leanc.backends.inductive import run_inductive
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
+from leanc.pipeline.reason_codes import stage_reason_codes
 from leanc.rules.evaluation_order import STORED_BY_MEMBER, UNFIXED_ORDER
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
@@ -131,6 +132,7 @@ def test_both_cbmc_gates_refuse_a_result_that_depends_on_the_order(tmp_path, nee
     for result in (run_cbmc(ctx), run_inductive(ctx)):
         assert result.outcome is Outcome.INCONCLUSIVE and place in result.summary and why in result.summary
         assert result.details[EVALUATION_ORDER_DETAIL] == [place] and codes(result) == [Reason.GATE_INCONCLUSIVE]
+        assert [code.location.short() for code in stage_reason_codes(result)] == [place]
 
 
 def test_both_cbmc_gates_pass_the_same_code_in_two_statements(tmp_path, needs_layout_tools):

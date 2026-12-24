@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from leanc.backends.cbmc.library_models import called_library_functions, refused_calls
@@ -27,9 +28,10 @@ def refused_call_problem(steps: ToolSteps, units: Sequence[Path]) -> BuildProble
     refused = refused_calls(table, called_library_functions([table])[0])
     if not refused:
         return None
-    return inconclusive(
+    problem = inconclusive(
         Reason.UNMODELLED_CALLEE,
         "the program calls library functions in a way CBMC's models do not cover",
         [call.describe() for call in refused],
         refused[0].location,
     )
+    return replace(problem, refused_calls=tuple(refused))

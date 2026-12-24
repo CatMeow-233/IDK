@@ -188,6 +188,10 @@ def _record_coverage(gate: CbmcGate, coverage: dict[str, dict]) -> None:
         )
 
 
+def _also(reasons: list[str]) -> str:
+    return ". Also: " + "; ".join(reasons) if reasons else ""
+
+
 def _pass_summary(gate: CbmcGate, tally: PropertyTally) -> str:
     verification = gate.ctx.spec.verification
     probe_count = len(gate.details["vacuity"].get("properties", {}))
@@ -293,13 +297,13 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     vacuity_problem, vacuity_reasons = check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_reports))
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
-        also = ". Also: " + "; ".join(inconclusive) if inconclusive else ""
-        return gate.fail_with(vacuity_problem, vacuity_problem.summary + also)
+        return gate.fail_with(vacuity_problem, vacuity_problem.summary + _also(inconclusive))
     if tally.checked == 0 and not inconclusive:
         inconclusive.append(NOTHING_CHECKED)
     if inconclusive:
         inconclusive += unapplied_flags_reasons(gate.details)
-        return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive))
+        held = _also([problem.summary for problem in gate.held_problems])
+        return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive) + held)
     constants = check_constants(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(constants, ToolProblem):
         gate.hold_problem(CONSTANT_AGREEMENT, constants)

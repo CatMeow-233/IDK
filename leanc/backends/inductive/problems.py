@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from leanc.backends.cbmc.library_models import RefusedCall
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -22,6 +23,7 @@ class BuildProblem:
     details: tuple[str, ...] = ()
     location: Location | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
+    refused_calls: tuple[RefusedCall, ...] = ()
 
     def describe(self) -> str:
         if not self.details:

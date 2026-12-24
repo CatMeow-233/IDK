@@ -34,6 +34,7 @@ UNTERMINATED = "text[4] = 'x';\n    return fputs(text, stdout) < 0;"
 HEADER_CALL = "#include <ctype.h>\n#define W_UPPER(value) (isupper)(value)\n"
 UPPER = "return W_UPPER(text[0]) != 0;"
 UPPER_LINE = 11
+THREE_PROBLEMS = "size_t low = (size_t)table & 1;\n    low = low++ + 1;\n    return W_UPPER(text[0]) != low;"
 SMALL_STREAM = 'return fputs("x", (FILE *)(void *)text) < 0;'
 NO_LIBRARY_MODELS = {"own": [], "refused": []}
 
@@ -123,6 +124,15 @@ def test_a_function_whose_model_is_not_measured_is_refused_with_its_place(tmp_pa
     assert [item.location.line for item in result.diagnostics if item.rule_id == LIBRARY_MODEL_RULE_ID] == [UPPER_LINE]
     (code,) = [code for code in stage_reason_codes(result) if code.code is Reason.UNMODELLED_CALLEE]
     assert code.location.line == UPPER_LINE and code.detail.startswith("isupper()")
+
+
+def test_a_refused_call_hides_no_other_problem(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, THREE_PROBLEMS, extra=HEADER_CALL)
+    assert result.outcome is Outcome.INCONCLUSIVE, result.summary
+    located = {(code.code, code.location.line) for code in stage_reason_codes(result)}
+    assert located == {(Reason.UNMODELLED_CALLEE, UPPER_LINE + 2), (Reason.GATE_INCONCLUSIVE, UPPER_LINE + 1)}
+    held = result.summary.partition(". Also: ")[2]
+    assert f"{SOURCE_FILE}:{UPPER_LINE}: `(size_t)table` uses an address as a number" in held
 
 
 def test_the_summary_lists_the_first_refused_calls_and_the_details_all(tmp_path, needs_cbmc, needs_dwarfdump):
