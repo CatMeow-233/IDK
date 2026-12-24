@@ -23,6 +23,7 @@ from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -138,6 +139,7 @@ class _Unit:
         integers = integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
         try:
             refuse_code_in_array_sizes(root)
+            refuse_skipped_declarations(root)
             refuse_misread_initialisers(root, view)
             refuse_inexact_overflow_checks(root, view, integers)
             refuse_address_values(root, view)
