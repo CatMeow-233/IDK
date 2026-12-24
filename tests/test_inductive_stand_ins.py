@@ -97,16 +97,15 @@ CHANGED = (IN_F, "a!0@1#4[[2]] == 1")
 @pytest.mark.parametrize(
     ("messages", "steps", "found"),
     [
-        ([UNRESOLVED_P, UNRESOLVED_P], [COMPARED, CHANGED], 1),
-        ([UNRESOLVED_P, UNRESOLVED_P], [(IN_F, "ASSUME(p$object#0 == 1)"), CHANGED], 1),
-        ([UNRESOLVED_P, UNRESOLVED_P], [CHANGED, COMPARED], 0),
+        ([UNRESOLVED_P, UNRESOLVED_P], [COMPARED], 1),
+        ([UNRESOLVED_P, UNRESOLVED_P], [(IN_F, "ASSUME(p$object#0 == 1)")], 1),
         ([UNRESOLVED_P, UNRESOLVED_P], [READ, CHANGED], 0),
         ([UNRESOLVED_P], [COMPARED, CHANGED], 0),
         ([_message("f::1::p!0@1", [UNKNOWN], "(c ? main::1::a!0@1 : f::1::p$object)")] * 2, [COMPARED, CHANGED], 0),
     ],
-    ids=["branch", "assumption", "changed before", "assigned", "used once", "not the only object"],
+    ids=["branch", "assumption", "assigned", "used once", "not the only object"],
 )
-def test_a_later_read_that_cbmc_replaces_by_a_constant_is_not_missed(messages, steps, found):
+def test_a_use_after_a_test_that_makes_the_stand_in_a_constant_is_not_missed(messages, steps, found):
     reads = [read.describe() for read in _listing(messages, *steps).repeated_reads({"a"})]
     assert reads == ["src/a.c:5 in f(): a read through p"] * found
 

@@ -29,7 +29,7 @@ KINDS_THAT_NEVER_WRITE = frozenset(
 )
 KINDS_WITH_A_TARGET = frozenset({"ASSIGN", "FUNCTION_CALL"})
 THROUGH_A_POINTER = "dereference"
-ANY_ADDRESS = "a pointer that may hold any address, for example one that an assigns clause covers"
+ANY_ADDRESS = "a pointer that may hold any address, for example one that an assigns clause covers or whose value only an assumption gives"
 FIXED_POINTER = "Leave the pointer unchanged in the loop, move an index instead (p[i]), and keep the pointer out of the assigns clause"
 LOST_WRITE = (
     f"CBMC can lose a write through {ANY_ADDRESS}: the object it points to would keep its old value in the proof. {FIXED_POINTER}. When "
@@ -37,8 +37,8 @@ LOST_WRITE = (
     "itself (s->buf) instead of a range of its bytes"
 )
 REPEATED_READ = (
-    f"CBMC can give two reads through {ANY_ADDRESS}, the same value although the pointer or the memory changed between them, so the proof "
-    f"would cover too few states. {FIXED_POINTER}, or finish all reads (p[0], p[1]) before the pointer moves or memory changes"
+    f"CBMC can answer two reads through {ANY_ADDRESS}, with one value although the values differ, so the proof would cover too few "
+    f"states. {FIXED_POINTER}, or finish all reads (p[0], p[1]) before the pointer moves or memory changes"
 )
 
 

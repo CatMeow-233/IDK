@@ -127,11 +127,12 @@ SAME = {
     },
 }
 KNOWN_AFTER_A_TEST = {
-    "branch": 'if (*u == 3) { b[n > 0] = 9; __CPROVER_assert(*u == 3, "wrong"); }',
-    "assumption": '__CPROVER_assume(*u == 3); b[n > 0] = 9; __CPROVER_assert(*u == 3, "wrong");',
+    "in_one_branch": 'if (*u == 3) sum = 0; __CPROVER_assert(*u == 3, "wrong");',
+    "changed_in_the_branch": 'if (*u == 3) { b[n > 0] = 9; __CPROVER_assert(*u == 3, "wrong"); }',
+    "changed_after_an_assumption": '__CPROVER_assume(*u == 3); b[n > 0] = 9; __CPROVER_assert(*u == 3, "wrong");',
 }
 SAME |= {
-    f"object_changed_after_{name}": {"assigns": "i", "after": f"const int *u; __CPROVER_assume(u == b + (n > 0)); {text}"}
+    f"tested_object_{name}": {"assigns": "i", "after": f"const int *u; __CPROVER_assume(u == b + (n > 0)); {text}"}
     for name, text in KNOWN_AFTER_A_TEST.items()
 }
 FOUND = {

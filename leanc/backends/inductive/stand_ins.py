@@ -113,9 +113,8 @@ class StandIn:
         plain = (_without_scopes(SYMEX_SUFFIX_RE.sub("", pointer)) for pointer in self.pointers)
         return frozenset(_pointer_variable(name) for text in plain for name in NAME_RE.findall(text))
 
-    @property
-    def can_become_a_constant(self) -> bool:
-        return self.is_the_only_object and self.uses > 1
+    def is_tested_before_another_use(self, step: Step) -> bool:
+        return self.is_the_only_object and self.uses > 1 and not step.target
 
 
 @dataclass(frozen=True)
@@ -144,22 +143,18 @@ class SymexListing:
 
     def repeated_reads(self, with_an_address: Collection[str]) -> Iterator[LostAccess]:
         read: dict[str, frozenset[str]] = {}
-        compared: dict[str, Step] = {}
         at_two_addresses = {name for name, found in self.stand_ins.items() if len(found.pointers) > 1}
         changed = {name for name in at_two_addresses if not name.startswith(CONTRACTS_LIBRARY)}
         unseen = set(changed)
         for step in self.steps:
             for name, found in self._read_by(step).items():
-                if name in changed:
+                if name in changed or found.is_tested_before_another_use(step):
                     yield _read_through(name, step)
                 unseen.discard(name)
                 read[name] = found.variables
-                if found.can_become_a_constant and not step.target:
-                    compared[name] = step
             if _as_written(step.target) in with_an_address or NOT_DECLARED_RE.fullmatch(step.target) is not None:
                 changed |= read.keys()
             changed |= {name for name, variables in read.items() if step.target in variables}
-            yield from (_read_through(name, compared.pop(name)) for name in changed & compared.keys())
         for name in sorted(unseen):
             nowhere = Place(function=name.partition(SCOPE)[0])
             yield _read_through(name, Step(nowhere, nowhere, ""))
