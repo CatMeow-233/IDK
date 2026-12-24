@@ -240,7 +240,26 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 | `enum-range` | `--enum-range-check` | |
 
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
-`conversion` 對轉換為列舉型別的值不產生檢查（CBMC 5.95.1）。
+CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py` 對每個運算子與型別逐一與 clang 的 sanitizer 比對）。Lean C 在 CBMC
+讀取的文字中加入檢查或明確的轉換，補上這些：
+
+| 類別 | CBMC 漏掉、由 Lean C 補上的 | 拒絕（`operand-types`，`TOOL_ERROR`） |
+|---|---|---|
+| `bounds` | 離開成員陣列或二維陣列一列、但仍在同一物件內的索引（`s.a[-1]`、`grid[r][-1]`、`p->a[4]`）；`&t[i]`（`i` 可等於長度） | 靜態初始值中落在陣列外、或不是數字而讀不出的成員陣列索引 |
+| `pointer` | | 由其他型別的指標得到的函式指標（`(int (*)(int))narrow`；CBMC 接受型別相近的函式） |
+| `div-by-zero` | 浮點數除以 `-0.0` | |
+| 所有強制類別 | CBMC 不計算的運算式：只有 `default` 的 `switch`、`__builtin_prefetch` 的位址、`__builtin_expect` 的第二個引數 | |
+| `unsigned-overflow` | 無號數的 `-x`（CBMC 的檢查方向相反：`x` 不為 0 時通過）；`-1u` 也是迴繞 | `offsetof(struct s, m[i - 1])` 這類非常數索引；位元欄位的宣告型別比計算型別寬時的 `+=`、`-=`、`*=` |
+| `conversion` | 放不進位元欄位的值、由位元欄位讀入較小型別的值、轉換為列舉型別的值；沒有同時要求 `unsigned-overflow` 時 `unsigned char` 與 `unsigned short` 的 `++`、`--` | 位元欄位的 `++`、`--` 與結果可能放不下的複合指定（請寫 `s.n = s.n + 1`） |
+| `nan` | 0 乘以無限大（0 在左邊） | 浮點數的 `x *= y`（`y` 是有限的常數或整數時除外） |
+| `float-overflow` | `double` 轉換為 `float` 時變成無限大 | `f += d`（`float` 與 `double`） |
+| `enum-range` | 經指標讀取的列舉成員（`p->mode == ON`） | 經指標讀取、列舉型別沒有名稱的成員 |
+
+不在任何類別中：靜態初始值等常數運算式中的迴繞與截斷、無號數 `<<` 移出的位元（與 clang 的 `unsigned-integer-overflow` 相同）、數學函式的結果
+（`nan`、`float-overflow` 只看運算子與轉換）、由空指標算出而沒有存取的位址（`&p->m`）。窄型別的 `++`、`--` 超出範圍時，CBMC 以
+`signed-overflow`（強制）或 `unsigned-overflow` 回報，雖然 C 先提升為 `int` 再轉換。`wp` 關卡以 Frama-C 的執行期守衛檢查 `unsigned-overflow` 與
+`conversion`；它不產生目標的寫法（無號數的 `-x`、負值轉換為較寬的無號型別、轉換為列舉型別）在要求該類別時不會是 `PROVED`，並指明檔案與行；
+`memory-leak`、`pointer-primitive`、`enum-range` 不由 `wp` 檢查，會寫在它的假設中。
 可編輯單元與 harness 中每個由浮點值到整數型別的轉換都檢查範圍（NaN 或放不進該型別的值是反例），不需要 `conversion`；`conversion` 本身不回報 NaN。
 在靜態初始值、列舉常數等常數中，這種轉換只能用數字、列舉常數與 `+ - * /`（`sizeof` 等為 `TOOL_ERROR`），而且值必須放得進該型別。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。

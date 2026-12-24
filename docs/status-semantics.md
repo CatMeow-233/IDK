@@ -66,6 +66,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   （也包括 union 與其他值共用大括號的初始值、結果型別放不下運算元的溢位內建函式，以及當作數使用的位址；`operand-types` 診斷，記在 `details["operand_problem"]`），
   原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。
   這些單元中浮點值到整數的每個轉換都加上範圍檢查：NaN 或放不進該型別的值是反例（`COUNTEREXAMPLE_FOUND`）。
+  CBMC 的檢查類別漏掉的錯誤（成員陣列與二維陣列一列的索引、除以 `-0.0`、要求 `unsigned-overflow` 時無號數的 `-x` 等，見規格格式的
+  「CBMC 檢查類別」）也以加入的檢查回報為反例；不能加入檢查的寫法為 `TOOL_ERROR`（同一個 `operand-types` 診斷）。
   `cbmc --preprocess` 在前處理器失敗時仍以 0 結束：stderr 有 `PREPROCESSING ERROR` 行、輸出不是有效 UTF-8
   或沒有該原始檔本身的 linemarker 時為 `TOOL_ERROR`（inductive 關卡也一樣）。
   前處理文字中任何一行出現 `L`、`u`、`U` 或 `u8` 前綴常值（CBMC 的解碼與 clang 不同）時也是 `TOOL_ERROR`（inductive 關卡也一樣）。
@@ -163,8 +165,9 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   `contract.safety` 中額外的檢查類別（例如 `unsigned-overflow`）。
 * **模型假設**：`memcpy`、`memmove`、`memset` 由模型取代（檢查範圍後讓目的內容變成任意值）；非 const 的 static 物件從任意值
   開始；記憶體配置永不失敗（`verification.malloc_may_fail: true` 與本關卡一起使用會被拒絕）。
-* **已知缺口（D8，未偵測）**：經由指標、從成員陣列溢出到同一物件相鄰欄位或填充位元組的存取（`p->a[i]`、指標運算、
-  `q = p->a; q[i]`、複製模型），以及複製到字串常值，不會被回報；有界的 `cbmc` 關卡也一樣。
+* **已知缺口（D8，未偵測）**：離開成員陣列但仍在同一物件內的存取，經由指標運算（`*(p->a + i)`）、取自成員的指標（`q = p->a; q[i]`）、
+  經指標到達的 struct 的最後一個陣列的末端或複製模型時不會被回報，複製到字串常值也不會；有界的 `cbmc` 關卡也一樣
+  （`s.a[i]` 與 `p->a[i]` 的索引以陣列檢查）。
 * **已知缺口（D20，fail closed）**：呼叫含迴圈的 CBMC 函式庫模型（`strlen`、`strcpy`、`strncpy`、`strncat`）會使迴圈契約的
   寫入集檢查失敗，這種程式碼永遠無法通過本關卡（`INCONCLUSIVE`）。
 * **不是 `PROVED`**：`PROVED` 只來自必要且通過的 `wp` 關卡。
