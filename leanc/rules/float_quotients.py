@@ -14,6 +14,7 @@ __all__ = ["DIVIDED_IN_PLACE", "DIVIDED_VECTORS", "DIVIDEND", "RESERVED_NAME", "
 
 DIVIDEND, DIVISOR, QUOTIENT = "lean_c_dividend", "lean_c_divisor", "lean_c_quotient"
 SMALLEST_NORMAL = {FLOAT: "0x1p-126f", DOUBLE: "0x1p-1022"}
+SUFFIX = {FLOAT: "f", DOUBLE: ""}
 SMALLEST_NORMAL_VALUE = {FLOAT: 2.0**-126, DOUBLE: 2.0**-1022}
 SURE_DIVISOR = 0.5
 EXACT_MANTISSAS = (0.0, 0.5)
@@ -78,9 +79,9 @@ def _divisions(code: EvaluatedCode) -> Iterator[tuple[dict, str]]:
 
 
 def _assertion(dividend: str, kind: str) -> str:
-    smallest = SMALLEST_NORMAL[kind]
-    is_subnormal = f"{dividend} != 0 && {dividend} > -{smallest} && {dividend} < {smallest}"
-    is_small = f"{DIVISOR} != 0 && {DIVISOR} > -{SURE_DIVISOR} && {DIVISOR} < {SURE_DIVISOR}"
+    suffix = SUFFIX[kind]
+    is_subnormal = f"{dividend} != 0 && __CPROVER_fabs{suffix}({dividend}) < {SMALLEST_NORMAL[kind]}"
+    is_small = f"{DIVISOR} != 0 && __CPROVER_fabs{suffix}({DIVISOR}) < {SURE_DIVISOR}{suffix}"
     return f'__CPROVER_assert(!({is_subnormal} && {is_small}), "{UNSURE_QUOTIENT}")'
 
 

@@ -10,7 +10,7 @@ from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_so
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
-from leanc.rules.float_quotients import DIVIDED_IN_PLACE, DIVIDED_VECTORS, DIVIDEND, RESERVED_NAME, UNSURE_QUOTIENT
+from leanc.rules.float_quotients import DIVIDED_IN_PLACE, DIVIDED_VECTORS, DIVIDEND, DIVISOR, RESERVED_NAME, UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import ZERO_DIVISOR
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -107,6 +107,18 @@ def test_the_check_fails_wherever_cbmc_gives_another_quotient_than_the_build(tmp
     assert found[WRONG] <= unsure and bool(found[WRONG]) is bool(unsure)
 
 
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize(("kind", "smallest"), [("float", "0x1p-126f"), ("double", "0x1p-1022")])
+def test_the_check_fails_for_exactly_the_unsure_operands(tmp_path, kind, smallest):
+    checked, _ = converted(enum_context(tmp_path), f"{HEAD}{kind} f({kind} x, {kind} y) {{ return x / y; }}")
+    condition = checked.split(f', "{UNSURE_QUOTIENT}"')[0].rsplit("__CPROVER_assert(", 1)[1]
+    unsure = f"x != 0 && x > -{smallest} && x < {smallest} && y != 0 && y > -0.5 && y < 0.5"
+    as_written = condition.replace(DIVIDEND, "x").replace(DIVISOR, "y")
+    (tmp_path / "unit.c").write_text(f"int main(void) {{ {kind} x, y; __CPROVER_assert({as_written} == !({unsure}), \"same\"); }}\n")
+    done = run_in(tmp_path, [str(find_cbmc()), "unit.c"])
+    assert "same: SUCCESS" in done.stdout, done.stdout[-800:]
+
+
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("text", CHECKED)
 def test_a_quotient_that_cbmc_may_round_wrongly_is_checked(tmp_path, text):
@@ -133,7 +145,7 @@ def test_a_division_in_place_with_an_effect_is_refused(tmp_path, text):
 def test_the_check_reads_the_target_as_the_division_does(tmp_path):
     text = "enum e { A, B }; struct s { float row[2][2]; }; void f(float *p, enum e at, float y) { p[at - B] /= y; }"
     result, _ = converted(enum_context(tmp_path), HEAD + text)
-    assert result.count("(*({ &p[((unsigned int)(at)) - B]; }))") == 4, result
+    assert result.count("(*({ &p[((unsigned int)(at)) - B]; }))") == 3, result
 
 
 @pytest.mark.usefixtures("needs_clang")
