@@ -32,6 +32,7 @@ UNPARSABLE_KEY = "_unparsable_stdout"
 PYTHON_ENV_PREFIX = "PYTHON"
 PROCESS_TABLE = Path("/proc")
 WP_GATE = "wp"
+ONE_JOB_PER_VERIFY = {"LEANC_JOBS": "1"}
 
 Item = TypeVar("Item")
 Result = TypeVar("Result")
@@ -222,4 +223,5 @@ def leanc_env(leanc_home: Path, repo: Path = REPO) -> dict[str, str]:
     env["LEANC_HOME"] = str(leanc_home)
     env["PYTHONPATH"] = str(repo)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env |= ONE_JOB_PER_VERIFY
     return env
