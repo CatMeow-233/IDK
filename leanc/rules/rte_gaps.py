@@ -6,13 +6,12 @@ from dataclasses import dataclass
 from leanc.lang.clang_ast import INNER_KEY, KIND_KEY, PLACE_KEY
 from leanc.rules.clang_nodes import BINARY_OPERATOR, PARENTHESES, UNARY_OPERATOR, Unit, inner
 from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, IntegerType, holds, integer_types, spelled_type
-from leanc.rules.constant_values import FLOATING_TYPES, FLOAT_TO_INTEGER, Constants
+from leanc.rules.constant_values import FLOATING_TYPES, Constants
 from leanc.rules.enum_operands import enum_types
 from leanc.rules.unmodelled_c import UnmodelledCode
-from leanc.rules.unused_values import expressions_that_frama_c_drops
 
 __all__ = [
-    "DROPPED", "FLOATING_INTO_AN_ENUM", "FROM_AN_ENUM", "INTO_AN_ENUM", "INTO_A_WIDER_UNSIGNED_TYPE", "UNSIGNED_NEGATION",
+    "FROM_AN_ENUM", "INTO_AN_ENUM", "INTO_A_WIDER_UNSIGNED_TYPE", "UNSIGNED_NEGATION",
     "code_without_a_goal",
 ]
 
@@ -38,14 +37,6 @@ INTO_AN_ENUM = (
 FROM_AN_ENUM = (
     "WP makes no goal for a value of an enum type converted to a type that does not hold every value of it (check conversion of the spec); "
     "convert it to long first, for example (unsigned char)(long)level"
-)
-FLOATING_INTO_AN_ENUM = (
-    "WP makes no goal for a floating-point value converted to an enum type, which is undefined if the value does not fit; convert it to an "
-    "integer type first, compare it with the enumerators and assign those"
-)
-DROPPED = (
-    "Frama-C drops this expression, whose value is not used, so WP makes no goal for its errors (a division by zero, an overflow, a read "
-    "outside an object); delete it or store its value"
 )
 
 
@@ -117,22 +108,14 @@ class _Conversions:
             yield from self.in_place(node)
 
 
-def _is_a_floating_value_as_an_enum(node: dict) -> bool:
-    is_converted = node.get("castKind") == FLOAT_TO_INTEGER or spelled_type(node.get("computeResultType")) in FLOATING_TYPES
-    return is_converted and _is_integral(node.get("type")) and spelled_type(node["type"]) not in INTEGERS
-
-
 def _found(unit: Unit, checks: Collection[str]) -> Iterator[tuple[dict, str | None]]:
     conversions = _Conversions.of(unit) if CONVERSION in checks else None
     for node in unit.nodes():
-        if _is_a_floating_value_as_an_enum(node):
-            yield node, FLOATING_INTO_AN_ENUM
-        elif conversions is not None:
+        if conversions is not None:
             yield from ((node, problem) for problem in conversions.without_a_goal(node))
         if node[KIND_KEY] == UNARY_OPERATOR and node["opcode"] == "-" and UNSIGNED_OVERFLOW in checks:
             kind = INTEGERS.get(spelled_type(node.get("type")))
             yield node, UNSIGNED_NEGATION if kind is not None and not kind.signed else None
-    yield from ((node, DROPPED) for node in expressions_that_frama_c_drops(unit))
 
 
 def code_without_a_goal(declarations: Mapping[str, list[dict]], checks: Collection[str]) -> list[UnmodelledCode]:

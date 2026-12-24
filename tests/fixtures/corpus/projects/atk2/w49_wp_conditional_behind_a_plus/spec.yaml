@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w49-wp-conditional-behind-a-plus
+version: 1
+title: "A conditional of -1 and an unsigned 0 behind a unary plus, assigned to a long long"
+requirement: |
+  Return 0 for an even number and 4294967295 for an odd one.
+language: {name: c, standard: c17}
+target:
+  function: w_mask
+  signature: "long long w_mask(int n)"
+  returns: {type: "long long"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

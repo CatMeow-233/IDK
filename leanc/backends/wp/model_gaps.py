@@ -17,7 +17,7 @@ from leanc.backends.wp.gate_state import WpGate
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import FUNCTION_DECL, KIND_KEY, NAME_KEY, PLACE_KEY
-from leanc.rules.c_text import without_certain_literals
+from leanc.rules.c_text import LITERAL, without_certain_literals
 from leanc.rules.clang_tree import IntegerType, RefusedCode, parsed_tree, types_defined_inside
 from leanc.rules.enum_operands import (
     FILE_SCOPE, EnumConstants, EnumReading, constant_readings, differing_function, every_constant_is_int, mentions_a_type,
@@ -37,9 +37,17 @@ DIAGNOSTIC_PRAGMA_OR_TRACE_RE = re.compile(
 OVERRIDDEN_INITIALIZERS_ONLY = ("-Wno-everything", "-Wsystem-headers", "-Winitializer-overrides")
 SYNTAX_OF_PREPROCESSED_INPUT = ("-fsyntax-only", "-x", "cpp-output", "-")
 LOST_SIDE_EFFECT_RE = re.compile(r"(?:(.+?):(\d+):)?.*side effects (?:will|may) not occur at run time")
+SET_AGAIN_RE = re.compile(r"(.+?):(\d+):(\d+): warning: initializer (?:partially )?overrides prior initialization of this subobject")
+VALUE_PART_RE = re.compile(rf"{LITERAL}|<%|[\"(){{}}\[\],;]")
+AGGREGATE_STARTS = ("{", "<%", '"')
+OPENING, CLOSING = "([", ")]},;"
 OVERRIDDEN_INITIALIZER = (
     "a later initializer sets the same element or member, so the compiled program never evaluates this one, but WP proves "
     "its side effects; delete it"
+)
+OBJECT_SET_AGAIN = (
+    "an earlier initializer in this list already set a part of this array or structure; Frama-C keeps that part, in the compiled program "
+    "this value replaces it as a whole; write one initializer for the whole array or structure"
 )
 WORD_OF_CLANG = "'{}' is code that Frama-C may read differently from clang or drop without a warning; write the code without it"
 ENUM_TYPES_DIR = "enum-types"
@@ -93,8 +101,40 @@ def overridden_initializers(gate: WpGate, index: int, clang_text: str) -> list[M
     proc = gate.invoke(f"clang-initializers-{index}", "clang", argv, gate.limits, stdin_data=code.encode())
     if not proc.ok or proc.output_truncated:
         return None
-    notes = [note for line in proc.stderr.splitlines() if (note := LOST_SIDE_EFFECT_RE.match(line))]
-    return [ModelGap(note[1] and os.path.normpath(note[1]), note[2] and int(note[2]), OVERRIDDEN_INITIALIZER) for note in notes]
+    messages = proc.stderr.splitlines()
+    notes = [note for line in messages if (note := LOST_SIDE_EFFECT_RE.match(line))]
+    lost = [ModelGap(note[1] and os.path.normpath(note[1]), note[2] and int(note[2]), OVERRIDDEN_INITIALIZER) for note in notes]
+    return [*lost, *_objects_set_again(code, messages)]
+
+
+def _may_set_a_whole_object(code: str, start: int) -> bool:
+    depth = 0
+    for part in VALUE_PART_RE.finditer(code, start):
+        if part.group().startswith(AGGREGATE_STARTS):
+            return True
+        if part.group() in CLOSING and depth == 0:
+            return False
+        depth += (part.group() in OPENING) - (part.group() in ")]")
+    return True
+
+
+def _objects_set_again(code: str, messages: list[str]) -> list[ModelGap]:
+    set_again = [message for line in messages if (message := SET_AGAIN_RE.match(line))]
+    if not set_again:
+        return []
+    lines: dict[tuple[str, int], list[tuple[int, str]]] = {}
+    start = 0
+    for text, origin in zip(code.split("\n"), origin_lines(code), strict=True):
+        if origin is not None:
+            lines.setdefault((origin.file, origin.line), []).append((start, text))
+        start += len(text) + 1
+    gaps = []
+    for file, line, column in (message.groups() for message in set_again):
+        place = (os.path.normpath(file), int(line))
+        values = [start + len(text.encode()[: int(column) - 1].decode(errors="ignore")) for start, text in lines.get(place, [])]
+        if not values or any(_may_set_a_whole_object(code, value) for value in values):
+            gaps.append(ModelGap(*place, OBJECT_SET_AGAIN))
+    return gaps
 
 
 def words_read_differently(gate: WpGate, codes: list[str]) -> list[ModelGap]:

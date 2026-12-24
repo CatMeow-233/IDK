@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w39-wp-nan-converted-to-double
+version: 1
+title: "A float that may be a NaN compared with double constants"
+requirement: |
+  Return 1: a sample is below zero or it is not.
+language: {name: c, standard: c17}
+target:
+  function: w_known
+  signature: "int w_known(float sample, int channel)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from leanc.backends.cbmc.entered_files import read_include_list
@@ -48,6 +49,8 @@ from leanc.backends.wp.installation import (
     tool_path,
     why3_config_provers,
 )
+from leanc.backends.wp.library_contracts import library_contract_gaps
+from leanc.backends.wp.misread_text import literals_rounded_twice, misread_contracts
 from leanc.backends.wp.model_gaps import (
     MODEL_GAPS_DETAIL, ModelGap, enums_read_as_one, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers,
     read_types, words_read_differently,
@@ -62,6 +65,7 @@ from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
 from leanc.rules.acsl import acsl_violations, find_annotations, target_contracts
+from leanc.rules.clang_tree import RefusedCode
 from leanc.rules.enum_operands import EnumReading, names_an_enum_type
 from leanc.rules.include_trace import without_directive_trace
 from leanc.toolchain.context import BackendContext
@@ -140,11 +144,23 @@ class _WpRun(WpGate):
         if verdict.outcome is not Outcome.PASS:
             return verdict
         verdict = self._compare_with_clang(proof) or repeat_smoke_tests(self, proof) or final_verdict(evidence)
+        if verdict.outcome is not Outcome.PASS:
+            return verdict
+        verdict = self._judge_library_contracts(evidence)
         if verdict.outcome is Outcome.PASS:
-            self.details["assumed_properties"] = list_assumed_properties(self, proof)
             seen_by_frama_c = {unit.source: unit.annotation_pass for unit in self.unit_texts}
             self.details["precondition_witness"] = witness_precondition(self, seen_by_frama_c)
         return verdict
+
+    def _judge_library_contracts(self, evidence: ProofEvidence) -> Verdict:
+        annotation_passes = [unit.annotation_pass for unit in self.unit_texts]
+        assumed = list_assumed_properties(self, annotation_passes)
+        self.details["assumed_properties"] = assumed
+        gaps = library_contract_gaps(self, assumed, annotation_passes)
+        self.details[MODEL_GAPS_DETAIL] = gap_details(self, gaps)
+        self.failures += model_gap_failures(gaps, self.details["raw"]["wp_log"])
+        self.diagnostics += [failure_diagnostic(failure) for failure in self.failures]
+        return final_verdict(replace(evidence, model_gaps=[str(gap) for gap in gaps]))
 
     def _check_spec(self) -> Verdict | None:
         if self.wp is None:
@@ -166,7 +182,10 @@ class _WpRun(WpGate):
             return declarations
         self.declarations = declarations
         self.global_variables = global_variables(declarations)
-        self.code_gaps += gaps_in_code(self, declarations)
+        try:
+            self.code_gaps += gaps_in_code(self, declarations)
+        except RefusedCode as unreadable:
+            return Verdict(Outcome.ERROR, f"the enum constants of the code cannot be read ({unreadable}); no verdict")
         return None
 
     def _locate_framac(self) -> Verdict | None:
@@ -260,6 +279,7 @@ class _WpRun(WpGate):
     def _read_clang_code(self) -> Verdict | None:
         codes = {rel: without_macro_lines(without_directive_trace(text)) for rel, text in self.clang_texts.items()}
         self.code_gaps += words_read_differently(self, list(codes.values()))
+        self.code_gaps += literals_rounded_twice(self, list(codes.values()))
         enums = read_types(self, codes)
         if isinstance(enums, ToolProblem):
             return Verdict(enums.outcome, enums.summary)
@@ -300,7 +320,7 @@ class _WpRun(WpGate):
             overridden = overridden_initializers(self, index, by_clang)
             if overridden is None:
                 return Verdict(Outcome.ERROR, f"clang could not read its own preprocessed text of {rel}, {UNREAD_TEXT_CONSEQUENCE}")
-            self.code_gaps += overridden
+            self.code_gaps += [*overridden, *misread_contracts(self, text, annotation_pass)]
         return None
 
     def _compare_with_clang(self, run: FramaCRun) -> Verdict | None:
