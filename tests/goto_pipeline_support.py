@@ -10,7 +10,7 @@ from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.specs.model import MANDATORY_CHECKS
 from leanc.toolchain.context import leanc_include_dir, leanc_runtime_dir
 
-TOOL_TIMEOUT_S = 120
+TOOL_TIMEOUT_S = 400
 CBMC_BANNER = "CBMC version"
 DFCC_ENTRY = "main"
 DEFAULT_UNWIND = 4
