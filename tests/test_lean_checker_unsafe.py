@@ -173,7 +173,7 @@ def test_a_statement_through_an_unsafe_recursor_is_a_spec_error(tmp_path, needs_
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.ERROR, res.summary
     assert STATEMENT_REFUSAL in res.summary
-    assert [found.rule_id for found in res.diagnostics] == [UNUSABLE_STATEMENT_RULE]
+    assert [found.rule_id for found in res.diagnostics] == ["kernel-replay", UNUSABLE_STATEMENT_RULE]
 
 
 @pytest.mark.parametrize(

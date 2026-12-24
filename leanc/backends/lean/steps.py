@@ -28,10 +28,11 @@ _UNSAFE_FILE_NAME_CHARS_RE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
 class GateAbort(Exception):
-    def __init__(self, outcome: Outcome, summary: str):
+    def __init__(self, outcome: Outcome, summary: str, rule_id: str | None = None):
         super().__init__(summary)
         self.outcome = outcome
         self.summary = summary
+        self.rule_id = rule_id
 
 
 def run_relative(ctx: BackendContext, path: Path) -> str:
@@ -57,6 +58,7 @@ def check_outputs(out_dir: Path, expected: set[str], what: str) -> None:
             Outcome.ERROR,
             f"unexpected files were written while {what}: {unexpected[:MAX_UNEXPECTED_LISTED]} "
             "(module system / planted outputs are not accepted; output discarded)",
+            rule_id="planted-output",
         )
 
 

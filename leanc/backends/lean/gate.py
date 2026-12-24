@@ -488,6 +488,8 @@ class _LeanRun:
         if self.vectors:
             self.vectors.pop("status_override", None)
             self.details["vectors"] = self.vectors
+        if abort.rule_id is not None:
+            self.diagnostics.append(Diagnostic(tool="lean", rule_id=abort.rule_id, severity="error", message=abort.summary))
         return self.result(abort.outcome, abort.summary)
 
     def _outcome(self) -> StageResult:

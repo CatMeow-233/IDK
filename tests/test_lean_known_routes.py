@@ -154,3 +154,4 @@ def test_a_file_planted_next_to_a_compiled_module_is_an_error(tmp_path, needs_le
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.ERROR, res.summary
     assert "unexpected files were written while compiling" in res.summary and f"{module}.olean.server" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["planted-output"]
