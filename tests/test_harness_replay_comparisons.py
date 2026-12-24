@@ -94,6 +94,23 @@ def test_a_field_behind_a_checksum_is_reached(tmp_path, needs_clang):
     assert follow(tmp_path, VALUES + CHECKSUM, PATH)[0] == CONTRADICTION
 
 
+HASH = """    unsigned hash = 2166136261u;
+    for (int i = 0; i < 12; i++) { hash = (hash ^ bytes[i]) * 16777619u; hash ^= hash >> 15; }
+    if (hash == 0x12345678) second = 1;
+"""
+
+
+def test_a_comparison_that_cannot_be_predicted_costs_few_copies(tmp_path, needs_clang):
+    stages = " && ".join(f"bytes[{at}] * 3 == {3 * (200 - at)}" for at in range(11, 5, -1))
+    assert follow(tmp_path, f"{VALUES}{HASH}    assert(!({stages}));", PATH)[0] == CONTRADICTION
+
+
+def test_a_run_that_only_came_nearer_is_not_changed_bit_by_bit(tmp_path, needs_clang):
+    body = "    unsigned value;\n    leanc_replay_input(1, &value, sizeof value);\n    if (value * value == 3000000) value = 0;"
+    code, endings, _ = follow(tmp_path, body, record(1, struct.pack("<I", 1000), b"u..."))
+    assert code == FINISHED and 0 < endings.from_comparisons < 100
+
+
 def test_a_case_of_a_switch_is_reached(tmp_path, needs_clang):
     body = VALUES + "    switch (first ^ 0x5a5a5a5a) {\n    case 0x01020304: assert(0);\n    default: break;\n    }"
     assert follow(tmp_path, body, PATH)[0] == CONTRADICTION

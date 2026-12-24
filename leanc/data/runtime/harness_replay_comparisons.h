@@ -2,7 +2,7 @@ enum { MAX_SITES = 1024, MAX_VISITS = 32, MAX_POINTS = MAX_SITES * MAX_VISITS, N
 enum { MAX_COMPARISONS = 4096, MAX_REPORTS = 1 << 15, MAX_STEPS_TO_A_SITE = 16 };
 enum { MAX_PARENTS = 512, MAX_LEAVES = 4096, MAX_BITS = 192, MAX_OPEN = 16, MAX_CHOICES = 128, MAX_KEPT_BYTES = 16 << 20 };
 enum { WORD_BITS = 64, BITS_PER_BYTE = 8, FLIP_WORDS = MAX_BITS / WORD_BITS, NOT_IDLE = 'a' - 'A', LEAVES_AT_ONCE = MAX_BITS / 8 };
-enum { VISITED = 1, EQUAL = 2, ONE_ABOVE = 4, ONE_BELOW = 8, LOW_BYTE_EQUAL = 16 };
+enum { VISITED_FIRST = 1, CAME_NEARER = 2 };
 
 enum pass { ONE_BIT_OF_A_LEAF, ALL_BITS, DONE };
 enum probe { NO_PROBE, PROBE_OF_A_LEAF, PROBE_OF_IDLE_LEAVES, PROBE_OF_A_FOUND_LEAF, PROBE_OF_A_BIT };
@@ -43,8 +43,8 @@ struct choice {
     uint64_t mask;
     struct flips flips;
     uint32_t point;
-    uint32_t outcome;
     uint32_t guard;
+    uint64_t wanted_gap;
 };
 struct parent {
     struct path path;
@@ -66,7 +66,6 @@ struct parent {
 
 static struct recorded_comparisons *recorded;
 static uint32_t reports_left;
-static uint16_t reached[MAX_POINTS];
 static unsigned char nearest[MAX_POINTS];
 static unsigned char unpredictable[MAX_SITES];
 
@@ -90,7 +89,6 @@ static struct {
     const struct comparison *before;
     uint64_t effect[MAX_BITS];
     unsigned char seen[MAX_BITS];
-    int is_tried;
 } open_comparisons[MAX_OPEN];
 static struct {
     uint64_t effect;
@@ -228,16 +226,9 @@ static unsigned char nearness(const struct comparison *at)
     return (unsigned char)(1 + (distance == 0 ? WORD_BITS : __builtin_clzll(distance)));
 }
 
-static uint32_t outcomes(const struct comparison *at)
+static int only_high_bytes_differ(const struct comparison *at)
 {
-    uint64_t distance = gap(at);
-    uint32_t found = VISITED;
-    if (distance == 0) {
-        return VISITED | EQUAL;
-    }
-    found |= distance == 1 ? ONE_ABOVE : 0;
-    found |= distance == low_bits(UINT64_MAX, at->bits) ? ONE_BELOW : 0;
-    return found | LOW_BYTE_EQUAL * ((1u << equal_low_bytes(distance)) - 1);
+    return gap(at) != 0 && low_bits(gap(at), BITS_PER_BYTE) == 0;
 }
 
 static uint32_t recorded_count(void)
@@ -348,7 +339,6 @@ static struct choice *new_choice(uint32_t leaf, uint64_t mask, uint32_t point)
     choice->leaf = leaf;
     choice->mask = mask;
     choice->point = point;
-    choice->outcome = EQUAL;
     choice->guard = NOWHERE;
     return choice;
 }
@@ -396,9 +386,8 @@ static void start_with_all_bits(void)
     parent->bits = list_all_bits();
     open_count = 0;
     for (uint32_t number = parent->count; number-- > 0 && open_count < MAX_OPEN;) {
-        if (!(reached[parent->list[number].point] & EQUAL)) {
-            open_comparisons[open_count].before = &parent->list[number];
-            open_comparisons[open_count++].is_tried = 0;
+        if (gap(&parent->list[number]) != 0) {
+            open_comparisons[open_count++].before = &parent->list[number];
         }
     }
 }
@@ -457,7 +446,7 @@ static const struct choice *next_choice(void)
     return planned ? &choices[choices_tried++] : NULL;
 }
 
-static void add_value(uint32_t leaf, uint64_t value, uint32_t point, uint32_t outcome, uint32_t guard)
+static void add_value(uint32_t leaf, uint64_t value, uint32_t point, uint32_t guard, uint64_t wanted_gap)
 {
     uint64_t mask = low_bits(value, bits_of(&leaves[leaf])) ^ value_of(&leaves[leaf]);
     uint32_t at = 0;
@@ -466,8 +455,8 @@ static void add_value(uint32_t leaf, uint64_t value, uint32_t point, uint32_t ou
     }
     if (mask != 0 && at == choice_count && choice_count < MAX_CHOICES) {
         struct choice *choice = new_choice(leaf, mask, point);
-        choice->outcome = outcome;
         choice->guard = guard;
+        choice->wanted_gap = wanted_gap;
     }
 }
 
@@ -491,24 +480,21 @@ static uint64_t in_proportion(uint64_t distance, uint64_t slope, uint32_t bits, 
     return moved > -LIMIT && moved < LIMIT ? (uint64_t)(int64_t)moved : 0;
 }
 
-static void add_steps(uint32_t leaf, uint64_t step, const struct comparison *before, uint32_t outcome, uint64_t wanted_gap)
+static void add_steps(uint32_t leaf, uint64_t step, const struct comparison *before, uint64_t wanted_gap)
 {
     const struct comparison *after = seen_now(before->point);
     uint64_t slope = low_bits(gap(after) - gap(before), before->bits);
     uint64_t distance = low_bits(wanted_gap - gap(before), before->bits);
     uint64_t old = as_number(&leaves[leaf], value_of(&leaves[leaf]));
-    uint64_t steps, value;
-    if (slope == 0 || (parent->broken == NOWHERE && (reached[before->point] & outcome) != 0)) {
+    uint64_t steps;
+    if (slope == 0) {
         return;
     }
     if (wrapping_steps(distance, slope, before->bits, &steps)) {
-        value = old + steps * step;
-        if (outcome == EQUAL || as_number(&leaves[leaf], value) == value) {
-            add_value(leaf, value, before->point, outcome, parent->broken);
-        }
+        add_value(leaf, old + steps * step, before->point, parent->broken, wanted_gap);
     }
-    if (outcome == EQUAL) {
-        add_value(leaf, old + in_proportion(distance, slope, before->bits, step), before->point, outcome, parent->broken);
+    if (wanted_gap == 0) {
+        add_value(leaf, old + in_proportion(distance, slope, before->bits, step), before->point, parent->broken, 0);
     }
 }
 
@@ -517,7 +503,7 @@ static void add_the_other_side(uint32_t leaf, uint64_t side, uint64_t other, con
     uint32_t width = bits_of(&leaves[leaf]);
     for (uint32_t shift = 0; shift + width <= before->bits; shift += width) {
         if (low_bits(side >> shift, width) == value_of(&leaves[leaf])) {
-            add_value(leaf, other >> shift, before->point, EQUAL, guard);
+            add_value(leaf, other >> shift, before->point, guard, 0);
         }
     }
 }
@@ -525,12 +511,12 @@ static void add_the_other_side(uint32_t leaf, uint64_t side, uint64_t other, con
 static void learn_from_the_comparison(uint32_t leaf, uint64_t step, const struct comparison *before, uint32_t guard)
 {
     if (seen_now(before->point) != NULL) {
-        add_steps(leaf, step, before, EQUAL, 0);
+        add_steps(leaf, step, before, 0);
         if (parent->broken == NOWHERE) {
-            add_steps(leaf, step, before, ONE_ABOVE, 1);
-            add_steps(leaf, step, before, ONE_BELOW, UINT64_MAX);
+            add_steps(leaf, step, before, 1);
+            add_steps(leaf, step, before, UINT64_MAX);
         }
-    } else if (probe != PROBE_OF_A_BIT && guard != NOWHERE && !(reached[before->point] & EQUAL)) {
+    } else if (probe != PROBE_OF_A_BIT && guard != NOWHERE) {
         add_the_other_side(leaf, before->left, before->right, before, guard);
         add_the_other_side(leaf, before->right, before->left, before, guard);
     }
@@ -573,16 +559,16 @@ static uint64_t reduced(uint64_t effect, struct flips *made)
     return effect;
 }
 
-static void solve_with_flips(uint32_t open, uint32_t bits)
+static void solve_with_flips(uint32_t open)
 {
     const struct comparison *before = open_comparisons[open].before;
-    if (choice_count == MAX_CHOICES || (reached[before->point] & EQUAL)) {
+    if (choice_count == MAX_CHOICES) {
         return;
     }
     for (uint32_t pivot = 0; pivot < WORD_BITS; pivot++) {
         basis[pivot].effect = 0;
     }
-    for (uint32_t bit = 0; bit < bits; bit++) {
+    for (uint32_t bit = 0; bit < parent->bits; bit++) {
         struct flips made;
         uint64_t effect;
         fill_bytes(&made, 0, sizeof made);
@@ -593,21 +579,18 @@ static void solve_with_flips(uint32_t open, uint32_t bits)
             copy_bytes(&basis[highest_bit(effect)].made, &made, sizeof made);
         }
     }
-    open_comparisons[open].is_tried = reduced(before->left ^ before->right, &new_choice(0, 0, before->point)->flips) == 0;
-    choice_count -= !open_comparisons[open].is_tried;
+    choice_count -= reduced(before->left ^ before->right, &new_choice(0, 0, before->point)->flips) != 0;
 }
 
 static void learn_from_the_bit(uint32_t bit)
 {
-    int is_last = bit + 1 == parent->bits;
-    int ends_a_leaf = is_last || bit_places[bit + 1].leaf != bit_places[bit].leaf;
     for (uint32_t open = 0; open < open_count; open++) {
         const struct comparison *before = open_comparisons[open].before;
         const struct comparison *after = seen_now(before->point);
         open_comparisons[open].seen[bit] = after != NULL;
         open_comparisons[open].effect[bit] = after == NULL ? 0 : after->left ^ after->right ^ before->left ^ before->right;
-        if (is_last || (ends_a_leaf && !open_comparisons[open].is_tried)) {
-            solve_with_flips(open, bit + 1);
+        if (bit + 1 == parent->bits) {
+            solve_with_flips(open);
         }
     }
 }
@@ -721,55 +704,44 @@ static int came_nearer(uint32_t point)
            (distance_of(now) < distance_of(before) || equal_low_bytes(gap(now)) > equal_low_bytes(gap(before)));
 }
 
-static uint32_t note_the_outcomes(const struct choice *choice)
+static uint32_t what_is_new(const struct choice *choice)
 {
     uint32_t found = 0;
     for (uint32_t number = 0; number < recorded_count(); number++) {
         const struct comparison *at = &recorded->list[number];
         uint32_t point = at->point % MAX_POINTS;
-        uint32_t now = outcomes(at);
-        uint32_t fresh = now & ~reached[point];
-        found |= fresh & VISITED;
-        if (choice != NULL && choice->point == point && (fresh >= LOW_BYTE_EQUAL || nearness(at) > nearest[point])) {
-            found |= LOW_BYTE_EQUAL;
+        found |= nearest[point] == 0 ? VISITED_FIRST : 0;
+        if (choice != NULL && choice->point == point && (only_high_bytes_differ(at) || nearness(at) > nearest[point])) {
+            found |= CAME_NEARER;
         }
         nearest[point] = nearness(at) > nearest[point] ? nearness(at) : nearest[point];
-        reached[point] |= now;
     }
-    if (choice != NULL && choice->point != NOWHERE && choice->guard == NOWHERE && choice->outcome == EQUAL) {
+    if (choice != NULL && choice->point != NOWHERE && choice->guard == NOWHERE && choice->wanted_gap == 0) {
         unpredictable[choice->point / MAX_VISITS] = !came_nearer(choice->point);
     }
     return found;
 }
 
-static int has_to_be_repaired(uint32_t guard)
+static int is_broken(uint32_t guard)
 {
     const struct comparison *now = seen_now(guard);
-    if (now != NULL && gap(now) == 0 && parent->broken != NOWHERE) {
-        parent->pass = DONE;
-        choices_tried = choice_count;
-    }
-    return now != NULL && gap(now) != 0 && (parent->broken == NOWHERE || came_nearer(guard));
+    return now != NULL && gap(now) != 0;
 }
 
 static void learn_from_the_run(int code, const struct choice *choice)
 {
-    uint32_t count = recorded_count();
     uint32_t first = choice != NULL && probe == NO_PROBE ? choice->leaf + 1 : 0;
     uint32_t found;
-    if (code == REPLAY_ASSUMPTION_FAILED && count != 0) {
-        reached[recorded->list[count - 1].point % MAX_POINTS] |= outcomes(&recorded->list[count - 1]);
-    }
-    if (code != REPLAY_FINISHED && code != REPLAY_NO_RESULT) {
+    if (code != REPLAY_FINISHED) {
         return;
     }
-    found = note_the_outcomes(choice);
-    if (code != REPLAY_FINISHED || (is_copy && recorded->is_long)) {
+    found = what_is_new(choice);
+    if (is_copy && recorded->is_long) {
         return;
     }
-    if (choice != NULL && choice->guard != NOWHERE && has_to_be_repaired(choice->guard)) {
+    if (choice != NULL && choice->guard != NOWHERE && is_broken(choice->guard)) {
         keep_the_run(first, 0, choice->guard, parent->broken == NOWHERE ? choice->leaf : parent->fixed);
     } else if (found != 0) {
-        keep_the_run(first, (found & VISITED) != 0, NOWHERE, NOWHERE);
+        keep_the_run(first, (found & VISITED_FIRST) != 0, NOWHERE, NOWHERE);
     }
 }
