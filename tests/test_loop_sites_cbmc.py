@@ -5,7 +5,6 @@ from pathlib import Path
 
 from goto_pipeline_support import (
     IGNORED_CLAUSE_WARNING,
-    INDUCTIVE_MODELS,
     LOOP_PROPERTY_CLASSES,
     MANDATORY_CHECK_FLAGS,
     PROPERTY_FAILED,
@@ -15,6 +14,7 @@ from goto_pipeline_support import (
     described,
     failed,
     include_args,
+    inductive_models_text,
     instrumented,
     linked,
     loop_properties,
@@ -208,7 +208,7 @@ def _write_units(build: Path, units: dict[str, str]) -> list[str]:
 def _trusted_units(build: Path, *harness_args: str) -> dict[str, str]:
     project = build.parent
     return {
-        "models.i": cbmc_preprocessed(project, str(INDUCTIVE_MODELS)),
+        "models.i": inductive_models_text(),
         "harness.i": cbmc_preprocessed(project, HARNESS, *include_args("include"), *harness_args),
         "main.i": cbmc_preprocessed(project, MAIN),
     }

@@ -9,6 +9,7 @@ from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_tab
 from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.reasons import Reason
+from leanc.rules.library_models import HAVOC_SLICE
 from leanc.toolchain.cprover import CproverTool
 
 LIBRARY_CALLS_LABEL = "library calls"
@@ -25,7 +26,7 @@ def refused_call_problem(steps: ToolSteps, units: Sequence[Path]) -> BuildProble
     table = parse_symbol_table(run.proc.stdout)
     if isinstance(table, str):
         return tool_error(f"inductive step '{LIBRARY_CALLS_LABEL}': {table}")
-    refused = refused_calls(table, called_library_functions([table])[0])
+    refused = refused_calls(table, called_library_functions([table])[0], (HAVOC_SLICE,))
     if not refused:
         return None
     problem = inconclusive(

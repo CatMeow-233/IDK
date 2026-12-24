@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import pytest
-from goto_pipeline_support import INDUCTIVE_MODELS, PROPERTY_FAILED, PROPERTY_HOLDS, described, dfcc_results
+from goto_pipeline_support import PROPERTY_FAILED, PROPERTY_HOLDS, described, dfcc_results, models_for, run_tool, tool
 from inductive_build_support import TALLY_SOURCE
 from inductive_gate_support import codes
 from inductive_soundness_support import below_contract, below_gate
 
-from leanc.backends.inductive.slice_havoc import slice_havoc
+from leanc.backends.cbmc.object_sizes import object_sizes
+from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
+from leanc.backends.inductive.assigned_ranges import has_assigned_ranges
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.lang.c_expr import ClauseKind, IntConstant, parse_clause
@@ -16,7 +18,7 @@ from leanc.rules.loop_sites import MatchedLoop
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
 
 PROGRAM = "program.c"
-HAVOC_UNIT = "havoc.i"
+MODELS = "models.i"
 UNWIND = 6
 CHANGED = "the last element is unchanged"
 KEPT = "the bytes behind the range are unchanged"
@@ -59,12 +61,12 @@ CASES = {
     "bool_array": ("typedef _Bool element", "element a[6] = {0};", "a", "", "a[n]"),
     "bool_member": ("typedef _Bool element", "struct { element seen[5]; int next; } s;", "s.seen", "", "s.next"),
     "struct_with_a_bool": ("typedef struct { _Bool used; int value; } element", ARRAY, "a", ".value", "a[n].value"),
-}
-INSIDE_AN_ELEMENT = {
     "row": (INT, "element m[3][6];", "m[1]", "", "m[2][0]"),
     "record": (INT, "struct { int id; element v[6]; } s[3];", "s[1].v", "", "s[2].id"),
     "bytes_of_a_union": ("typedef unsigned char element", "union { int w[2]; element b[8]; } u;", "u.b", "", "u.b[n]"),
 }
+ROW_OF_A_BLOCK = (INT, "element (*m)[6] = __CPROVER_allocate((n + 1) * sizeof(*m), 0);", "m[1]", "", "m[2][0]")
+BLOCK_OF_WORDS = "int *words = __CPROVER_allocate(size / 4 * sizeof(int), 0)"
 BYTES_OF_WORDS = """
 void clear(char *bytes, int n)
 {
@@ -80,9 +82,9 @@ void clear(char *bytes, int n)
 }
 int main(void)
 {
-    int words[2];
-    int n;
-    __CPROVER_assume(n >= 1 && n <= 8 && (n % 4 == 0 || ANY_LENGTH));
+    int n, size;
+    __CPROVER_assume(n >= 1 && n <= 8 && size >= n && size <= 12 && size % 4 == 0 && (n % 4 == 0 || ANY_LENGTH));
+    WORDS;
     clear((char *)words, n);
     return 0;
 }
@@ -91,13 +93,17 @@ int main(void)
 
 def _statuses(tmp_path, text: str, *, own: bool = True) -> dict[str, set[str]]:
     (tmp_path / PROGRAM).write_text(text)
-    (tmp_path / HAVOC_UNIT).write_text(slice_havoc([_contract("__CPROVER_object_upto(a, n)")]))
-    results = dfcc_results(tmp_path, [PROGRAM, str(INDUCTIVE_MODELS), *([HAVOC_UNIT] if own else [])], unwind=UNWIND)
+    table = parse_symbol_table(run_tool([tool("cbmc"), PROGRAM, *SHOW_SYMBOL_TABLE], tmp_path).stdout)
+    (tmp_path / MODELS).write_text(models_for(object_sizes([table]), assigns_ranges=own))
+    results = dfcc_results(tmp_path, [PROGRAM, MODELS], unwind=UNWIND)
     return {text: {result["status"] for result in described(results, text)} for text in (CHANGED, KEPT, COMPLETE)}
 
 
 def _loop(name: str) -> str:
-    element, declared, target, field, behind = (CASES | INSIDE_AN_ELEMENT)[name]
+    return _loop_over(*CASES[name])
+
+
+def _loop_over(element: str, declared: str, target: str, field: str, behind: str) -> str:
     return LOOP.format(element=element, object=declared, target=target, field=field, behind=behind, changed=CHANGED, kept=KEPT)
 
 
@@ -111,28 +117,33 @@ def test_a_loop_forgets_every_element_of_a_range_and_nothing_else(tmp_path, name
     assert _statuses(tmp_path, _loop(name)) == {CHANGED: {PROPERTY_FAILED}, KEPT: {PROPERTY_HOLDS}, COMPLETE: {PROPERTY_HOLDS}}
 
 
-@pytest.mark.parametrize("name", ["int_array", "struct_array", "int_heap", "struct_with_a_bool", *INSIDE_AN_ELEMENT])
+@pytest.mark.parametrize("name", ["int_array", "struct_array", "int_heap", "struct_with_a_bool", "row", "record", "bytes_of_a_union"])
 def test_the_havoc_of_cbmc_itself_misses_the_last_element(tmp_path, name):
     assert _statuses(tmp_path, _loop(name), own=False)[CHANGED] == {PROPERTY_HOLDS}
 
 
-@pytest.mark.parametrize(("any_length", "status"), [("0", PROPERTY_HOLDS), ("1", PROPERTY_FAILED)])
-def test_a_range_that_ends_inside_an_element_fails_the_check_of_the_havoc(tmp_path, any_length, status):
-    assert _statuses(tmp_path, BYTES_OF_WORDS.replace("ANY_LENGTH", any_length))[COMPLETE] == {status}
+@pytest.mark.parametrize(
+    ("words", "any_length", "status"),
+    [("int words[3]", "1", PROPERTY_HOLDS), (BLOCK_OF_WORDS, "0", PROPERTY_HOLDS), (BLOCK_OF_WORDS, "1", PROPERTY_FAILED)],
+)
+def test_a_range_that_ends_inside_an_element_is_complete_except_in_a_block_of_unknown_size(tmp_path, words, any_length, status):
+    assert _statuses(tmp_path, BYTES_OF_WORDS.replace("ANY_LENGTH", any_length).replace("WORDS", words))[COMPLETE] == {status}
 
 
-@pytest.mark.parametrize("name", INSIDE_AN_ELEMENT)
-def test_a_range_inside_one_element_of_an_array_fails_the_check_but_the_array_itself_is_forgotten(tmp_path, name):
-    assert _statuses(tmp_path, _loop(name))[COMPLETE] == {PROPERTY_FAILED}
-    target = INSIDE_AN_ELEMENT[name][2]
-    named = _loop(name).replace(f"__CPROVER_object_upto({target}, n * sizeof({target}[0]))", target)
-    assert _statuses(tmp_path, named, own=False)[CHANGED] == {PROPERTY_FAILED}
+def test_a_row_of_a_block_of_unknown_size_fails_the_check_but_the_row_itself_is_forgotten(tmp_path):
+    loop = _loop_over(*ROW_OF_A_BLOCK)
+    assert _statuses(tmp_path, loop)[COMPLETE] == {PROPERTY_FAILED}
+    named = loop.replace("__CPROVER_object_upto(m[1], n * sizeof(m[1][0]))", "m[1]")
+    assert named != loop and _statuses(tmp_path, named, own=False)[CHANGED] == {PROPERTY_FAILED}
 
 
-SEVENS = """#include "tally.h"
+SEVENS_LINE = 8
+SEVENS = """#include <stdlib.h>
+#include "tally.h"
 int tally_below(const int *a, int n, int x)
 {{
-    int seen{size}, last = (n < 4 ? n : 4) - 1;
+    {declared};
+    int last = (n < 4 ? n : 4) - 1;
     {array}[last] = 7;
     for (int i = 0; i <= last; i++) {{
         {array}[i] = 7;
@@ -142,22 +153,24 @@ int tally_below(const int *a, int n, int x)
 """
 
 
-def _sevens(tmp_path, size: str, array: str):
+def _sevens(tmp_path, declared: str, array: str):
     assigns = ["i", f"__CPROVER_object_upto({array}, (last + 1) * 4)"]
-    contract = below_contract(6, invariant=["0 <= i", "i <= last + 1"], assigns=assigns, decreases="last + 1 - i")
-    return below_gate(tmp_path, contract, extra={TALLY_SOURCE: SEVENS.format(size=size, array=array)})
+    contract = below_contract(SEVENS_LINE, invariant=["0 <= i", "i <= last + 1"], assigns=assigns, decreases="last + 1 - i")
+    return below_gate(tmp_path, contract, extra={TALLY_SOURCE: SEVENS.format(declared=declared, array=array)})
 
 
-def test_the_gate_forgets_the_last_element_of_a_range(tmp_path):
-    result = _sevens(tmp_path, "[4]", "seen")
+@pytest.mark.parametrize(("declared", "array"), [("int seen[4]", "seen"), ("int seen[2][4]", "seen[1]")])
+def test_the_gate_forgets_the_last_element_of_a_range(tmp_path, declared, array):
+    result = _sevens(tmp_path, declared, array)
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.PROPERTY_UNPROVED], result.summary
 
 
 def test_the_gate_names_the_contract_of_a_range_that_cbmc_cannot_forget(tmp_path):
-    result = _sevens(tmp_path, "[2][4]", "seen[1]")
+    result = _sevens(tmp_path, "int (*seen)[4] = malloc((n < 2 ? 2 : 3) * sizeof *seen)", "seen[1]")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result)[0] is Reason.CONTRACT_REJECTED, result.summary
-    assert f"{TALLY_SOURCE}:6: __CPROVER_object_upto(seen[1], ((last + 1) * 4))" in result.summary
+    assert f"{TALLY_SOURCE}:{SEVENS_LINE}: __CPROVER_object_upto(seen[1], ((last + 1) * 4))" in result.summary
 
 
-def test_contracts_without_a_range_need_no_havoc():
-    assert slice_havoc([_contract("i", "*p", "__CPROVER_object_whole(a)")]) == ""
+def test_only_a_contract_with_a_range_needs_the_hook():
+    assert not has_assigned_ranges([_contract("i", "*p", "__CPROVER_object_whole(a)")])
+    assert has_assigned_ranges([_contract("i"), _contract("*p", "__CPROVER_object_upto(a, n)")])

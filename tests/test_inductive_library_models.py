@@ -9,7 +9,7 @@ from inductive_soundness_support import NO_LOOPS
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
-from leanc.backends.cbmc.library_models import PADDING_COMPARED
+from leanc.backends.cbmc.library_models import BYTES_LOST, PADDING_COMPARED
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.library_calls import LIBRARY_CALLS_LABEL
 from leanc.backends.inductive.program import TRUSTED_LIBRARY_STEM
@@ -17,6 +17,7 @@ from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.pipeline.reason_codes import stage_reason_codes
+from leanc.rules.library_models import HAVOC_SLICE
 from leanc.specs.model import Spec
 from leanc.toolchain.context import VerifyOptions, make_context
 
@@ -40,7 +41,8 @@ HARNESS = (
 COMPARES_PADDING = (
     "    struct w_padded left = {{1, 2}}, right = {{1, 2}};\n    assert(memcmp(&left, &right, 1) == 0);\n".replace("{{", "{").replace("}}", "}")
 )
-COMPARISON_LINE = 14
+MAKES_A_SLICE_ARBITRARY = "    unsigned words[2] = {1, 2};\n    __CPROVER_havoc_slice(words, sizeof words);\n"
+REFUSED_LINE = 14
 
 
 STATIC_PUTCHAR = "static int putchar(int c) {{ return c; }}\n" + HARNESS.replace("#include <stdio.h>\n", "").replace("return 0;", "return putchar(0);")
@@ -120,11 +122,14 @@ def test_a_block_has_the_size_the_harness_asks_for(tmp_path):
     assert result.details["library_models"]["own"] == ["malloc", "putchar"]
 
 
-def test_a_refused_call_of_the_inductive_harness_ends_the_gate_with_its_place(tmp_path):
-    result = _gate(tmp_path, "(unsigned char)c", COMPARES_PADDING)
-    assert result.outcome is Outcome.INCONCLUSIVE and PADDING_COMPARED in result.summary
+@pytest.mark.parametrize(
+    "function, more, reason", [("memcmp", COMPARES_PADDING, PADDING_COMPARED), (HAVOC_SLICE, MAKES_A_SLICE_ARBITRARY, BYTES_LOST)]
+)
+def test_a_refused_call_of_the_inductive_harness_ends_the_gate_with_its_place(tmp_path, function, more, reason):
+    result = _gate(tmp_path, "(unsigned char)c", more)
+    assert result.outcome is Outcome.INCONCLUSIVE and reason in result.summary
     (code,) = [code for code in stage_reason_codes(result) if code.code is Reason.UNMODELLED_CALLEE]
-    assert (code.location.file, code.location.line) == (INDUCTIVE_HARNESS, COMPARISON_LINE)
+    assert (code.location.file, code.location.line) == (INDUCTIVE_HARNESS, REFUSED_LINE)
     (refused,) = result.details["library_models"]["refused"]
     (problem,) = result.details[APPROVED_FILE_PROBLEMS]
-    assert refused["function"] == "memcmp" and problem in result.summary
+    assert refused["function"] == function and problem in result.summary

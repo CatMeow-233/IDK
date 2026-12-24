@@ -10,13 +10,14 @@ from goto_pipeline_support import (
     PROPERTY_FAILED,
     dfcc_results,
     failed,
+    inductive_models_text,
     main_wrapper,
 )
 from loop_contract_support import ACCEPTANCE_FIXTURES
 
 COPY_FIXTURES = ACCEPTANCE_FIXTURES / "copy"
 MODELLED_FUNCTIONS = ("memcpy", "memmove", "memset")
-HAVOC = "__CPROVER_havoc_slice(dst, n);"
+HAVOC = "__CPROVER_havoc_slice(slice, n);\n        __VERIFIER_leanc_after_havoc(kept, dst, n, way);"
 MODEL_LABELS = {
     "memcpy_overlap": "leanc_model: memcpy src/dst overlap",
     "memcpy_source": "leanc_model: memcpy source region readable",
@@ -131,12 +132,70 @@ ZERO_LENGTH_COPIES = {
     "memset": "memset(gone, 0, 0)",
 }
 TABLE_INDEX = "m.table"
-HAVOC_SLICE_WRITE_CHECK = "assertion havoc_slice W_OK(dst, n)"
+WORD_SIZE = 4
+WINDOW = 16
+LAST_WORD_KEPT = "the last word keeps its value"
+LAST_WORD = """#include <string.h>
+__CPROVER_size_t nondet_size_t(void);
+int main(void)
+{{
+    unsigned words[4] = {{0u, 0u, 0u, 0u}}, other[4];
+    __CPROVER_size_t n = nondet_size_t();
+    __CPROVER_assume(n >= 1 && n < 4);
+    {copy};
+    __CPROVER_assert(words[n - 1] == 0, "the last word keeps its value");
+    __CPROVER_assert(words[n] == 0, "the next word keeps its value");
+    return 0;
+}}
+"""
+WORD_COPIES = {
+    "memcpy": "memcpy(words, other, n * sizeof *words)",
+    "memmove": "memmove(words, other, n * sizeof *words)",
+    "memset": "memset(words, 1, n * sizeof *words)",
+}
+STAMP = """#include <string.h>
+struct message {{ unsigned long stamp; unsigned short level; }};
+int main(void)
+{{
+    struct message message;
+    unsigned char wire[8];
+    __CPROVER_assume((message.stamp >> 62) == 0);
+    {copy};
+    __CPROVER_assert((message.stamp >> 62) == 0, "the stamp keeps its last byte");
+    return 0;
+}}
+"""
+STAMP_COPIES = {
+    "memcpy": "memcpy((unsigned char *)&message + 6, wire, 4)",
+    "memmove": "memmove((unsigned char *)&message + 6, wire, 4)",
+    "memset": "memset((unsigned char *)&message + 6, 255, 4)",
+}
+STAMP_KEPT = "the stamp keeps its last byte"
+ELEMENT_SIZE = 8
+ASSIGNED_WORDS = """__CPROVER_size_t nondet_size_t(void);
+int main(void)
+{
+    unsigned words[4] = {0u, 0u, 0u, 0u};
+    __CPROVER_size_t n = nondet_size_t();
+    __CPROVER_assume(n >= 1 && n < 4);
+    for (__CPROVER_size_t i = 0; i < n; i++)
+    __CPROVER_assigns(i, __CPROVER_object_upto(words, n * 4))
+    __CPROVER_loop_invariant(i <= n)
+    __CPROVER_decreases(n - i)
+    {
+        words[i] = 0;
+    }
+    __CPROVER_assert(n < 3 || words[2] == 0, "the last word keeps its value");
+    __CPROVER_assert(words[n] == 0, "the next word keeps its value");
+    return 0;
+}
+"""
+HAVOC_SLICE_WRITE_CHECK = "assertion havoc_slice W_OK(slice, n)"
 DESTINATION_CASE_SUFFIX = "_destination"
 
 
 def _program(tmp_path: Path, program: str, models: str | None = None) -> list[dict]:
-    (tmp_path / "models.c").write_text(INDUCTIVE_MODELS.read_text() if models is None else models, encoding="utf-8")
+    (tmp_path / "models.c").write_text(inductive_models_text() if models is None else models, encoding="utf-8")
     (tmp_path / "program.c").write_text(program, encoding="utf-8")
     return dfcc_results(tmp_path, ["models.c", "program.c"], *MANDATORY_CHECK_FLAGS)
 
@@ -197,7 +256,7 @@ def test_the_assert_only_fixture_stub_hides_the_bug_the_model_reports(needs_cbmc
     units = ["models.c", "h.c", "idx.c", "main.c"]
     shutil.copy(COPY_FIXTURES / "stub_nohavoc.c", tmp_path / "models.c")
     assert not failed(dfcc_results(tmp_path, units, *MANDATORY_CHECK_FLAGS))
-    shutil.copy(INDUCTIVE_MODELS, tmp_path / "models.c")
+    (tmp_path / "models.c").write_text(inductive_models_text(), encoding="utf-8")
     reported = [r for r in failed(dfcc_results(tmp_path, units, *MANDATORY_CHECK_FLAGS)) if "table" in r["description"]]
     assert [r["property"].split(".")[0] for r in reported] == ["pick"]
     assert "upper bound" in reported[0]["description"]
@@ -207,5 +266,30 @@ def test_the_assert_only_fixture_stub_hides_the_bug_the_model_reports(needs_cbmc
 def test_each_model_havoc_is_load_bearing(needs_cbmc, tmp_path, function):
     program = CONTENT_INDEX.format(copy=CONTENT_COPIES[function])
     assert len(_table_index_failures(_program(tmp_path, program))) == 1
-    mutant = _without_havoc(INDUCTIVE_MODELS.read_text(encoding="utf-8"), function)
+    mutant = _without_havoc(inductive_models_text(), function)
     assert not failed(_program(tmp_path, program, mutant))
+
+
+@pytest.mark.parametrize("window", [None, WINDOW])
+@pytest.mark.parametrize("function", MODELLED_FUNCTIONS)
+def test_a_copy_of_any_size_makes_the_last_word_arbitrary(needs_cbmc, tmp_path, function, window):
+    program, models = LAST_WORD.format(copy=WORD_COPIES[function]), inductive_models_text(WORD_SIZE, window)
+    assert [result["description"] for result in failed(_program(tmp_path, program, models))] == [LAST_WORD_KEPT]
+    by_cbmc = models.replace("        __VERIFIER_leanc_after_havoc(kept, dst, n, way);\n", "")
+    assert by_cbmc != models and not failed(_program(tmp_path, program, by_cbmc))
+
+
+@pytest.mark.parametrize("window", [None, WINDOW])
+@pytest.mark.parametrize("function", MODELLED_FUNCTIONS)
+def test_a_copy_across_two_members_makes_the_part_in_the_first_arbitrary(needs_cbmc, tmp_path, function, window):
+    program, models = STAMP.format(copy=STAMP_COPIES[function]), inductive_models_text(ELEMENT_SIZE, window)
+    assert [result["description"] for result in failed(_program(tmp_path, program, models))] == [STAMP_KEPT]
+    by_cbmc = models.replace(" + __VERIFIER_leanc_zero_symex_does_not_know();", ";")
+    assert by_cbmc != models and not failed(_program(tmp_path, program, by_cbmc))
+
+
+def test_a_loop_contract_makes_the_whole_assigned_range_arbitrary(needs_cbmc, tmp_path):
+    models = inductive_models_text(WORD_SIZE)
+    assert [result["description"] for result in failed(_program(tmp_path, ASSIGNED_WORDS, models))] == [LAST_WORD_KEPT]
+    by_cbmc = models.replace("void __CPROVER_contracts_write_set_havoc_slice(", "void unused_havoc_slice(")
+    assert by_cbmc != models and not failed(_program(tmp_path, ASSIGNED_WORDS, by_cbmc))

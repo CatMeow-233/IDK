@@ -55,6 +55,13 @@ def test_a_value_stored_in_a_bit_field_is_checked_unless_it_always_fits(tmp_path
     assert isinstance(text, str) and text.count(BEYOND_THE_BIT_FIELD) == STORES[code], text
 
 
+@pytest.mark.parametrize(("value", "is_checked"), [("a", True), ("-(int)c", True), ("(int)c", False), ("nondet_int()", False), ("(nondet_long())", False)])
+def test_a_value_converted_to_an_enum_is_checked_unless_it_is_an_input_or_always_fits(tmp_path, value, is_checked):
+    text = "int nondet_int(void); long nondet_long(void); " + _unit(f"m = (enum mode){value};")
+    checked = checked_text(tmp_path, text, ["conversion"]).text
+    assert isinstance(checked, str) and (checked != text) == is_checked, checked
+
+
 @pytest.mark.parametrize("code", STEPS)
 def test_a_step_of_a_narrow_object_is_checked_where_no_other_check_shows_it(tmp_path, code):
     alone = checked_text(tmp_path / "alone", _unit(code), ["conversion"]).text
