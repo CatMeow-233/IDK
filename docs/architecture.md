@@ -57,7 +57,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
   `is_trivial_body`；C、ACSL、C++ 規則與修復政策共用）→ `acsl`（ACSL 規則）→ `c_rules`（C 原始碼 / 前處理後 /
   section 規則、`nm` 輸出解析、標頭事實；`ALLOWED_IMPORTS` 與名稱集合在 `c_names`，C 與 C++ 規則共用）→ `cpp_rules`（C++ 規則、demangle、C++ 定義）→
   `source`（依語言分派的 `source_violations`）；`lean_rules`（Lean 證明檔規則與模組配置）；`loop_contracts`（契約檔 schema 與子句
-  檢查，規則 `LOOP_CONTRACT`）→ `loop_sites`（在 `cbmc --preprocess` 輸出中找契約的迴圈與函式入口，插入子句與探針）；
+  檢查，規則 `LOOP_CONTRACT`）→ `loop_sites`（在 `cbmc --preprocess` 輸出中找契約的迴圈與函式入口，插入子句與探針，並把契約迴圈本體中的每個 `goto` 寫成 `{ ; goto out; }`）；
   `c_symbols`（C 物件符號的定義 / 匯入規則與函式庫名稱分類，名稱來自 `iso_c_library`、`cbmc_library_models`、`glibc_names`）。
 * `toolchain`：`tools`（`find_tool`、`tool_version` 等基本探測）→ `cxx`（clang++）、`framac`（Frama-C）、
   `lean`（Lean 4 + `leanchecker`）→ `environment`（`Toolchain`、`toolchain()`、`environment_info`；也探測 `goto-cc`、
