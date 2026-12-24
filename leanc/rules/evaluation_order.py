@@ -427,7 +427,10 @@ class _Function:
 
     def _behind_an_offset(self, node: dict) -> _Location | None:
         pointers = [operand for operand in inner(node) if POINTER_TYPE_RE.search(type_text(operand))]
-        return self._pointee(pointers[0]) if pointers else None
+        behind = self._pointee(pointers[0]) if pointers else None
+        if behind is None or not behind.path or (node[KIND_KEY] == SUBSCRIPT and pointers[0].get("castKind") == ARRAY_DECAY):
+            return behind
+        return behind._replace(path=(ANY_MEMBER,))
 
     def _pointee(self, pointer: dict) -> _Location | None:
         value = without_parentheses(pointer)
