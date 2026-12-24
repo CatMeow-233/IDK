@@ -194,5 +194,17 @@
     "upstream": "regression/cbmc/Volatile1 (known bug)",
     "fixed_upstream": false,
     "answer": null
+  },
+  {
+    "id": "larger_block",
+    "units": [
+      "larger_block.c"
+    ],
+    "options": [],
+    "wrong": "a block of the heap is larger than its size when a sizeof in the size is cast to a narrower type",
+    "shown_by": "sanitizer",
+    "upstream": "src/goto-symex/symex_builtin_functions.cpp, symex_allocate",
+    "fixed_upstream": false,
+    "answer": "leanc/data/runtime/library_models.c"
   }
 ]

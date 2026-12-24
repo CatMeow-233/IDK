@@ -50,7 +50,7 @@ from leanc.backends.inductive.runs import (
     start_vacuity,
 )
 from leanc.backends.inductive.scope import ScopeInputs, no_claim_statements, scope_details, scope_statements
-from leanc.backends.inductive.slice_havoc import COMPLETENESS_CHECK, incomplete_ranges
+from leanc.backends.inductive.assigned_ranges import COMPLETENESS_CHECK, incomplete_ranges
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation

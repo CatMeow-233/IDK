@@ -119,7 +119,7 @@ def test_capture_of_a_copy_model_by_a_macro_named_editable_static_is_an_error(tm
     result = below_gate(tmp_path, below_contract(CAPTURE_MEMCPY_LOOP_LINE), source="capture_memcpy.c")
     assert result.outcome is Outcome.ERROR and only_codes(result) == {Reason.TOOL_ERROR}
     assert REDEFINITION_RULE in result.summary and f"memcpy {DEFINED_TWICE} " in result.summary
-    assert f"{COPY_MODELS_FILE}:3 and by the editable sources at src/tally.c:6" in result.summary
+    assert f"{COPY_MODELS_FILE}:7 and by the editable sources at src/tally.c:6" in result.summary
 
 
 def test_a_sloppy_harness_assumption_after_the_claimed_call_is_an_error(tmp_path):

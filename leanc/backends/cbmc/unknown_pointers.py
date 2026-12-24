@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL
+from leanc.backends.cbmc.library_models import MEMORY_HELPER_PREFIX
 from leanc.foundation.models import Diagnostic
 from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, LOAD, Unit, called_function, inner, nodes, type_text
@@ -23,6 +24,7 @@ UNKNOWN_TARGET_RE = re.compile(r"unknown|object_descriptor\((?:integer_address,.
 RENAMING_RE = re.compile(r"[!@#]\d+")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
 MAX_POINTER_CHARS = 80
+GIVEN_TO_A_MEMORY_FUNCTION = "a pointer that a memory function such as memcpy() gets"
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in {function}()"
 UNKNOWN_OBJECT = (
     "CBMC drops a store through a pointer when it does not know every object the pointer may have; assign the pointer instead of choosing "
@@ -32,9 +34,16 @@ UNKNOWN_OBJECT = (
 
 
 def _shown(pointer: str) -> str:
+    if _is_a_memory_helper(pointer):
+        return GIVEN_TO_A_MEMORY_FUNCTION
     scope = SCOPE_RE.search(pointer)
     name = SCOPE_RE.sub("", RENAMING_RE.sub("", pointer)).replace("..", ".").replace("[[", "[").replace("]]", "]")
     return name[:MAX_POINTER_CHARS] + (f" in {scope[1]}()" if scope else "")
+
+
+def _is_a_memory_helper(pointer: str) -> bool:
+    scope = SCOPE_RE.search(pointer)
+    return scope is not None and scope[1].startswith(MEMORY_HELPER_PREFIX)
 
 
 def _is_unknown(target: str) -> bool:
@@ -73,10 +82,10 @@ def _an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
     return False
 
 
-def _object_may_be_missing(targets: Sequence[str], *, chosen: bool) -> bool:
+def _object_may_be_missing(pointer: str, targets: Sequence[str], *, chosen: bool) -> bool:
     if any(map(_is_unknown, targets)):
         return chosen or all(_is_null(target) or _is_unknown(target) for target in targets)
-    return not targets
+    return not targets and not _is_a_memory_helper(pointer)
 
 
 def pointers_made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
@@ -92,7 +101,7 @@ def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None) -> 
     dereferenced = {
         _shown(message[POINTER_KEY])
         for message in messages
-        if TARGETS_KEY in message and _object_may_be_missing(message[TARGETS_KEY], chosen=chosen)
+        if TARGETS_KEY in message and _object_may_be_missing(message[POINTER_KEY], message[TARGETS_KEY], chosen=chosen)
     }
     return sorted(dereferenced.union(pointers_made_from_integers(units or ()) if chosen else ()))
 

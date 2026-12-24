@@ -1,0 +1,40 @@
+leanc_spec: 1
+spec_id: computed-value-behind-a-member
+version: 1
+title: Level of the upper half of a time stamp, read past the table for one computed value
+requirement: |
+  Write the upper half of a time stamp and the level behind it as one pair, then return the level that the upper half selects.
+language: {name: c, standard: c17}
+target:
+  function: stamp_level
+  signature: "int stamp_level(unsigned upper, unsigned level)"
+  params:
+    - {name: upper, type: unsigned, description: "upper half of the time stamp"}
+    - {name: level, type: unsigned, description: "stored behind the time stamp"}
+  returns:
+    type: int
+    description: "a level between 0 and 40"
+contract:
+  postconditions:
+    - {id: POST1, text: "0 <= result <= 40"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds read", checks: [bounds, pointer]}
+sources:
+  editable: [src/levels.c]
+  headers: [include/levels.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_levels.c
+  cases:
+    - {name: last, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/levels_harness.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

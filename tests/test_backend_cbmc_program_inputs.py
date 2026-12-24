@@ -35,6 +35,7 @@ OVERLAPPING_COPY = (
     '#include <string.h>\n#include "cbmc_fx.h"\n\n'
     "int add(int a, int b)\n{\n    char buf[8] = {0};\n    memcpy(buf + 1, buf, 4);\n    return (a & 1) + (b & 1) + buf[0];\n}\n"
 )
+OVERLAPPING_COPY_LINE = 7
 
 
 def _context(tmp_path: Path, harness: str, **verification) -> BackendContext:
@@ -143,6 +144,16 @@ def test_a_project_header_cannot_reach_the_library_models_of_the_preprocessed_ru
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.FAIL, result.summary
     assert any("precondition" in failure.id for failure in result.failures), [failure.id for failure in result.failures]
+
+
+def test_a_violated_precondition_of_an_own_model_names_its_text_and_the_line_of_the_call(tmp_path):
+    ctx = make_cbmc_project(tmp_path, src="add", harness="add_harness", function="add")
+    (ctx.snapshot_dir / EDITABLE).write_text(OVERLAPPING_COPY)
+    result = run_cbmc(ctx)
+    assert result.details["library_models"]["own"] == ["memcpy"]
+    (failure,) = [failure for failure in result.failures if "precondition" in failure.id]
+    assert "memcpy src/dst overlap" in failure.description
+    assert (failure.location.file, failure.location.line) == (EDITABLE, OVERLAPPING_COPY_LINE)
 
 
 def test_the_preprocessed_texts_read_the_run_clock_of_the_context(tmp_path):

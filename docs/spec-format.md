@@ -310,6 +310,7 @@ int main(void) {
 * 指標用指定選物件，不要用假設：`view.cell = nondet_bool() ? first : second;`。`struct view v; LEANC_ASSUME(v.cell == first || v.cell == second);` 不告訴 CBMC 是哪個物件，
   經由它的寫入會消失，所以關卡為 `INCONCLUSIVE`（`details.unknown_pointers`）；直接的 `LEANC_ASSUME(v.cell == first)` 可以，寫在 helper 函式裡則不行。
   以分支選定（`if (v.cell != first) return 0;`），或同一個 helper 也用在斷言裡時，任意的指標還可能是另一個物件的結尾，正確的程式碼也會得到 `COUNTEREXAMPLE_FOUND`。
+* 記憶體區塊用 `malloc` 或 `calloc` 配置，不要直接呼叫 `__CPROVER_allocate`：CBMC 可能給它與要求不同的大小，所以 `cbmc` 與 `inductive` 關卡拒絕它（`TOOL_ERROR`）。
 * 會改變狀態的呼叫寫成獨立的敘述，再斷言結果：`int rc = pop(&q, &v);`，然後 `assert(rc == 0 && v == expected);`。用在不同變數上的兩個呼叫（`assert(push(&s, v) == model_push(&m, v))`）可以留在同一個斷言裡；`assert(q.count == pop(&q, &v))` 這類結果取決於 C 未規定的求值順序的運算式，會使 `cbmc` 與 `inductive` 關卡為 `INCONCLUSIVE`（見 README.zh-Hant.md「關卡規則」表的「求值順序（CBMC）」列）。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
 * harness 與受保護標頭檔必須讓 clang 與 CBMC 讀到相同的程式：依 `__clang__`、`__GNUC__`、`__STDC_VERSION__`、`__OPTIMIZE__`、`__CPROVER__` 等巨集或 `__has_include` 選擇不同的程式碼、三字元序列、把 `__LINE__` 當作值使用且寫成跨多行的巨集呼叫、以及 harness 中的 `#line`，都會使 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，`project_text_differs`），`inductive` 關卡為 `ERROR`；只改變標註或診斷 pragma 的檢測通常可以通過（見 README.zh-Hant.md「關卡規則」表的「程式文字（CBMC）」列）。含 `wp` 關卡的規格中，受保護標頭檔也必須讓 clang 與 Frama-C 讀到相同的程式（Frama-C 不定義 `__GNUC__` 與 `__clang__`），否則 `wp` 為 `TOOL_ERROR`，只改變標註的檢測也不例外；`compile.defines` 或專案檔案若提供系統標頭檔或函式庫巨集會讀取的名稱（例如 `__WCHAR_TYPE__`、`SCHAR_MAX`、`_FORTIFY_SOURCE`），`wp` 同樣為 `TOOL_ERROR`（同表「程式文字與大小常數（WP）」列）。

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -29,6 +30,7 @@ __all__ = [
     "function_entries",
     "function_probe_insertion",
     "function_probe_label",
+    "jump_insertions",
     "loop_probe_insertion",
     "loop_probe_label",
     "loop_sites",
@@ -47,6 +49,8 @@ LABEL_ENCODING = "utf-8"
 LABEL_ERRORS = "surrogateescape"
 _LOOP_KEYWORD_RE = re.compile(rf"\b(?:{'|'.join(LOOP_KEYWORDS)})\b")
 _NON_SPACE_RE = re.compile(r"\S")
+_JUMP_RE = re.compile(r"\bgoto\b[^;{}]*;")
+JUMP_OPENING, JUMP_CLOSING = "{ ; ", " }"
 _PRINTABLE_ASCII = range(0x20, 0x7F)
 _LITERAL_ESCAPES = {'"': '\\"', "\\": "\\\\", "?": "\\?"}
 
@@ -302,6 +306,17 @@ def probe_statement(label: str) -> str:
 
 def contract_insertion(matched: MatchedLoop) -> Insertion:
     return Insertion(matched.site.clause_offset, matched.contract.annotation())
+
+
+def jump_insertions(pp: str, matched: Iterable[MatchedLoop]) -> list[Insertion]:
+    source = CSource(pp)
+    bodies = [(item.site.body_open, source.pairs_nodirectives[item.site.body_open]) for item in matched]
+    jumps = {jump.span() for body in bodies for jump in _JUMP_RE.finditer(source.code_nodirectives, *body)}
+    texts: dict[int, str] = defaultdict(str)
+    for begin, end in sorted(jumps):
+        texts[begin] += JUMP_OPENING
+        texts[end] += JUMP_CLOSING
+    return [Insertion(offset, text) for offset, text in texts.items()]
 
 
 def loop_probe_insertion(matched: MatchedLoop) -> Insertion:

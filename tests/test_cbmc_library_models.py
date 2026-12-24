@@ -57,7 +57,7 @@ def _model_runs(result: StageResult) -> dict[str, bool]:
 
 
 def test_a_program_without_such_a_call_gives_cbmc_the_same_input_as_before(tmp_path, needs_cbmc, needs_dwarfdump):
-    result = _verified(tmp_path, "char *copy = malloc(5);\n    memcpy(copy, text, 5);\n    unsigned n = strlen(copy) > 2;\n    free(copy);\n    return n;")
+    result = _verified(tmp_path, "char *copy = malloc(5);\n    strcpy(copy, text);\n    unsigned n = strlen(copy) > 2;\n    free(copy);\n    return n;")
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["library_models"] == NO_LIBRARY_MODELS and not _library_unit(tmp_path).exists()
     assert _model_runs(result) == {"verify": False, "vacuity": False, "coverage": False}

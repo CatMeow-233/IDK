@@ -4,8 +4,9 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from leanc.lang.c_identifiers import HARNESS_INPUT_PREFIX
 from leanc.lang.clang_ast import RECORD_DECL
-from leanc.rules.clang_nodes import BINARY_OPERATOR, LOAD, UNARY_OPERATOR
+from leanc.rules.clang_nodes import BINARY_OPERATOR, CALL, LOAD, UNARY_OPERATOR, called_function
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK,
     BOOL,
@@ -104,6 +105,11 @@ def _last_operand(node: dict) -> dict:
     return node
 
 
+def _is_an_input(node: dict) -> bool:
+    node = without_parentheses(node)
+    return node["kind"] == CALL and (called_function(node) or "").startswith(HARNESS_INPUT_PREFIX)
+
+
 def _outcomes(node: dict) -> list[dict]:
     node = _last_operand(node)
     if node["kind"] == STATEMENT_EXPRESSION:
@@ -191,7 +197,7 @@ class _Reader:
         target, source, held = self.kind_of(node.get("type")), self.kind_of(operand.get("type")), self.value_of(operand)
         if target is None or source is None or self.always_fits(operand, target.values):
             return
-        if target.enum and not holds(target.values, source.values):
+        if target.enum and not holds(target.values, source.values) and not _is_an_input(operand):
             self.into_enums.append(Wrap.cast(operand, target))
         if held is not None:
             read = _last_operand(operand)

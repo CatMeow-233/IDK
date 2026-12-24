@@ -207,6 +207,12 @@ def test_a_pointer_without_a_known_object_is_reported(targets):
     assert unknown_pointers([message, {"messageText": "x"}], []) == (["v.cell in main()"] if OF_THE_TARGETS[targets] else [])
 
 
+@pytest.mark.parametrize("targets", OF_THE_TARGETS)
+def test_a_branch_of_a_memory_function_that_no_object_reaches_is_not_reported(targets):
+    message = {"Pointer": "cast(__VERIFIER_leanc_store::dst!0@2 + 1, empty*)", "PointsToSet": list(targets)}
+    assert len(unknown_pointers([message], [])) == (OF_THE_TARGETS[targets] and targets != ())
+
+
 def test_an_unknown_target_beside_an_object_counts_only_where_a_condition_can_choose_it():
     mixed = {"Pointer": "f::p!0@1", "PointsToSet": ["unknown", "object_descriptor(first[0], 0)"]}
     assert unknown_pointers([mixed], None) == ["p in f()"]

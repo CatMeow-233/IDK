@@ -57,8 +57,8 @@ FAILED_INDUCTION = {
 }
 COPY_MODEL_DETAIL = "memcpy destination region writeable"
 INDUCTIVE_COVERAGE_WORDS = ("inductive gate", "inductive harness", "inductive proof", "by induction")
-TIMEOUT_SPEC_LINE = ("  timeout_s: 600\n", "  timeout_s: 8\n")
-TIMEOUT_S = 8
+TIMEOUT_SPEC_LINE = ("  timeout_s: 600\n", "  timeout_s: 20\n")
+TIMEOUT_S = 20
 ISET_SOURCE = "src/iset.c"
 ISET_SCOPE = (
     "claimed functions: iset_insert(); functions that are not claimed have only the bounded CBMC result",

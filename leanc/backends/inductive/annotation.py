@@ -13,6 +13,7 @@ from leanc.rules.loop_sites import (
     function_entries,
     function_probe_insertion,
     function_probe_label,
+    jump_insertions,
     loop_probe_insertion,
     loop_probe_label,
     loop_sites,
@@ -77,7 +78,8 @@ def _in_unit(unit: EditableUnit, matched: Sequence[MatchedLoop]) -> list[Matched
 
 
 def verify_text(unit: EditableUnit, matched: Sequence[MatchedLoop], entries: Sequence[Insertion] = ()) -> str:
-    return annotate(unit.pp, [*(contract_insertion(item) for item in _in_unit(unit, matched)), *entries])
+    loops = _in_unit(unit, matched)
+    return annotate(unit.pp, [*(contract_insertion(item) for item in loops), *jump_insertions(unit.pp, loops), *entries])
 
 
 def vacuity_text(unit: EditableUnit, matched: Sequence[MatchedLoop], entries: Sequence[FunctionEntry]) -> str:

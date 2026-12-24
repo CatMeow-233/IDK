@@ -33,3 +33,10 @@ def _code_only(text: str) -> str:
 
 def call_tokens(binary: bytes) -> frozenset[str]:
     return frozenset(token for text in model_texts(binary) for token in CALL_TOKEN_RE.findall(_code_only(text)))
+
+
+def models_calling(binary: bytes, functions: frozenset[str]) -> frozenset[str]:
+    names = [marker.group(1).decode(MODEL_TEXT_ENCODING) for marker in CBMC_LIBRARY_MODEL_MARKER.finditer(binary)]
+    return frozenset(
+        name for name, text in zip(names, model_texts(binary)) if functions & set(CALL_TOKEN_RE.findall(_code_only(text).partition("{")[2]))
+    )
