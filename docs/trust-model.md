@@ -261,7 +261,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | 迴圈改寫範圍 `__CPROVER_object_upto(a, n * 4)` 的最後一個元素 | CBMC 保留該元素的舊值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | 自帶的範圍模型 |
 | 帶契約的迴圈呼叫含靜態區域變數的函式，或名稱以 `nondet` 開頭的函式；變數名稱以 `$object` 結尾 | DFCC 不檢查也不遺忘這些寫入：迴圈只像執行了兩次 | 定義迴圈的程式碼之語法樹與連結後的符號表 → `INCONCLUSIVE` |
 | 契約涵蓋指標（`__CPROVER_object_whole(c)`），迴圈透過它寫入 | CBMC 的寫入沒有改變任何物件，指標檢查仍然通過 | CBMC 列出的寫入與指標目標 → `INCONCLUSIVE` |
-| 契約涵蓋指標，迴圈在指標移動前後各讀取一次（`x = *p; p++; y = *p;`） | CBMC 讓兩次讀取得到同一個值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | CBMC 依序列出的步驟：兩次讀取之間指標或可被指到的物件已改變 → `INCONCLUSIVE` |
+| 契約涵蓋指標，迴圈在指標移動前後各讀取一次（`x = *p; p++; y = *p;`） | CBMC 讓兩次讀取得到同一個值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | CBMC 依序列出的步驟：兩次讀取之間指標或可被指到的物件已改變，或沒有任何已知物件的指標在條件判斷中讀取後又被使用 → `INCONCLUSIVE` |
 | 只斷言、不 havoc 的複製模型 | 依目的內容而定的索引缺陷被隱藏 | 模型必須 havoc 目的（`tests/test_inductive_models.py`） |
 | harness 中未宣告的 `nondet_ulonglong()` | 2^40 處的缺陷通過 | goto-cc `--verbosity 2` → `undeclared_function` |
 | harness 依 `LEANC_VACUITY_CHECK` 分支、宣告 `__CPROVER_assert` 參數 | vacuity 執行看到的是另一個程式；插入的檢查改呼叫 harness 程式碼 | 兩份前處理結果比對、`__CPROVER_` 宣告規則 → `ERROR` |
