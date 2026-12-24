@@ -75,13 +75,11 @@ int tally_below(const int *a, int n, int x)
 {
     int i = 0;
     const int *at = a, *end = a + n;
-    while (at != end) {
-        at = &a[i + 1];
-        i++;
-    }
+    LOOP
     return x == 7 ? 0 : n;
 }
 """
+LOOPS = ["while (at != end) { at = &a[i + 1]; i++; }", "for (; at != end; at = &a[i]) { i++; }"]
 WALK_CONTRACT = {
     "file": "src/tally.c", "line": 7, "invariant": ["0 <= i", "i <= n", "at == a + i"], "assigns": ["i", "at"], "decreases": "n - i",
 }
@@ -183,8 +181,9 @@ def inductive_outcome(tmp_path, source: str, contract: dict):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
-def test_the_inductive_gate_proves_a_loop_that_ends_at_the_end_pointer(tmp_path):
-    result = inductive_outcome(tmp_path, WALK, WALK_CONTRACT)
+@pytest.mark.parametrize("loop", LOOPS)
+def test_the_inductive_gate_proves_a_loop_that_ends_at_the_end_pointer(tmp_path, loop):
+    result = inductive_outcome(tmp_path, WALK.replace("LOOP", loop), WALK_CONTRACT)
     assert result.outcome is Outcome.PASS and result.details["unknown_pointers"] == [], result.summary
 
 
