@@ -7,6 +7,7 @@ from record_layout_support import (
     SOURCE_FILE,
     held_layout_problem,
     layout_project,
+    names_the_layout_rule,
     rewrite_dumps,
     rewrite_record_listings,
     stall_dumps,
@@ -16,7 +17,7 @@ from record_layout_support import (
 
 from leanc.backends.cbmc import record_layouts, run_cbmc
 from leanc.backends.cbmc.gate import RECORD_LAYOUT_PROBLEM
-from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, LISTING_OBJECT_DIR
+from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, LISTING_OBJECT_DIR, RECORD_CENSUS_RULE_ID, RECORD_LAYOUT_RULE_ID
 from leanc.backends.dwarf_records import ClangRecords
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
 from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND
@@ -33,10 +34,11 @@ LISTING_OPTION_PREFIX = "-fdump-record-layouts"
 UNCHANGED = "-e 's#DW_TAG_nothing#DW_TAG_nothing#'"
 UNREADABLE_LINE = 7
 OWN_ENTRIES_LINES = 18
+UNREADABLE = "cannot be read: "
 REWRITTEN_LISTINGS = {
     "nothing listed": ("cat > /dev/null", "does not hold struct __NSConstantString_tag, a record clang declares itself in every x86-64 unit"),
-    "last line missing": ("sed '$d'", "cannot be read: clang's record layout dump ends inside an entry"),
-    "cut inside the second entry": ("head -n 12", "cannot be read: clang's record layout dump ends inside an entry"),
+    "last line missing": ("sed '$d'", f"{UNREADABLE}clang's record layout dump ends inside an entry"),
+    "cut inside the second entry": ("head -n 12", f"{UNREADABLE}clang's record layout dump ends inside an entry"),
     "cut after the records clang declares itself": (f"head -n {OWN_ENTRIES_LINES}", "do not match one for one"),
 }
 REWRITTEN_DUMPS = {
@@ -68,7 +70,7 @@ REWRITTEN_DUMPS = {
     "dump line of an unknown shape": (
         "-e '$a garbage'",
         EVERY_OBJECT,
-        f"llvm-dwarfdump of the debug-info compile of {SOURCE_FILE} cannot be read: line",
+        f"llvm-dwarfdump of the debug-info compile of {SOURCE_FILE} {UNREADABLE}line",
     ),
 }
 
@@ -77,10 +79,15 @@ def _project(tmp_path, declarations=PLAIN_RECORD, index=PLAIN_INDEX, flags=()):
     return layout_project(tmp_path, source=tally_source(declarations, index), flags=flags)
 
 
-def _error(res, fragment):
+def _error(res, fragment, *rule_ids):
     assert res.outcome is Outcome.ERROR, res.summary
     assert fragment in res.summary, res.summary
     assert "record_layouts" not in res.details
+    names_the_layout_rule(res, *rule_ids)
+
+
+def _rule_unless_unreadable(fragment, rule_id):
+    return [] if UNREADABLE in fragment else [rule_id]
 
 
 def test_a_dump_passed_through_unchanged_is_accepted(tmp_path, needs_layout_tools):
@@ -98,7 +105,7 @@ def test_debug_information_the_step_cannot_attribute_is_an_error(tmp_path, needs
     expression, only, fragment = REWRITTEN_DUMPS[name]
     ctx = _project(tmp_path)
     rewrite_dumps(ctx, expression, only)
-    _error(run_cbmc(ctx), fragment)
+    _error(run_cbmc(ctx), fragment, *_rule_unless_unreadable(fragment, RECORD_LAYOUT_RULE_ID))
 
 
 @pytest.mark.parametrize("name", REWRITTEN_LISTINGS)
@@ -106,7 +113,7 @@ def test_a_record_listing_that_is_not_whole_is_an_error(tmp_path, needs_layout_t
     rewriter, fragment = REWRITTEN_LISTINGS[name]
     ctx = _project(tmp_path)
     rewrite_record_listings(ctx, rewriter)
-    _error(run_cbmc(ctx), fragment)
+    _error(run_cbmc(ctx), fragment, *_rule_unless_unreadable(fragment, RECORD_CENSUS_RULE_ID))
 
 
 def test_a_record_listing_passed_through_unchanged_is_accepted(tmp_path, needs_layout_tools):
@@ -140,7 +147,7 @@ def test_a_line_control_outside_the_plain_shape_is_an_error(tmp_path, needs_layo
     names = LineControlNames(frozenset(), (UNREADABLE_LINE,))
     monkeypatch.setattr(record_layouts, "line_control_names", lambda text: names)
     fragment = f"line {UNREADABLE_LINE} of clang's preprocessed text of {SOURCE_FILE} names a file with a control character"
-    _error(run_cbmc(_project(tmp_path)), fragment)
+    _error(run_cbmc(_project(tmp_path)), fragment, RECORD_LAYOUT_RULE_ID)
 
 
 def test_a_tag_only_clang_declares_is_an_error_when_the_project_names_it(tmp_path, needs_layout_tools):

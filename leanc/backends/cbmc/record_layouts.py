@@ -35,6 +35,7 @@ from leanc.toolchain.dwarfdump import DWARFDUMP_NAME, dwarfdump_problem
 __all__ = [
     "DEBUG_INFO_FLAGS",
     "PATH_REWRITING_PREFIXES",
+    "RECORD_CENSUS_RULE_ID",
     "RECORD_LAYOUT_RULE_ID",
     "RECORD_RENAMING_FLAGS",
     "RecordLayouts",
@@ -43,6 +44,7 @@ __all__ = [
 ]
 
 RECORD_LAYOUT_RULE_ID = "record-layout"
+RECORD_CENSUS_RULE_ID = "record-census"
 CLANG_TOOL = "clang"
 LAYOUT_DIR = "layouts"
 CBMC_UNIT_DIR = "cbmc"
@@ -85,6 +87,7 @@ LISTING_RUN_ALONE_FAILS = (
     "(a _Static_assert on a packed record) can fail in this run alone; no layout comparison is possible"
 )
 PRINTABLE_FROM = 0x20
+NOT_COMPARABLE = "the record layouts of clang and CBMC cannot be compared"
 CONSEQUENCE = (
     "so CBMC would check the program against other object sizes, member offsets or alignments than the compiled "
     "code has; no verdict is possible"
@@ -146,6 +149,10 @@ def _probe_text(probes: list[_Probe]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _refusal(text: str, rule_id: str, location: Location | None = None) -> ToolProblem:
+    return ToolProblem(Outcome.ERROR, text, [Diagnostic(tool=TOOL, rule_id=rule_id, severity="error", message=text, location=location)])
+
+
 def _within(path: str, root: str) -> bool:
     return path.startswith(root.rstrip(os.sep) + os.sep)
 
@@ -183,8 +190,8 @@ class _Unit:
         file = self.shown(record.file)
         return f"{file}:{record.line}" if file else "an unknown place"
 
-    def problem(self, text: str, diagnostics: list[Diagnostic] | None = None) -> ToolProblem:
-        return ToolProblem(Outcome.ERROR, text, diagnostics or [])
+    def refusal(self, text: str, rule_id: str = RECORD_LAYOUT_RULE_ID) -> ToolProblem:
+        return _refusal(text, rule_id, Location(file=self.source))
 
     def path(self, directory: str, suffix: str = "") -> Path:
         root = Path(os.path.abspath(self.ctx.build_dir)) / BUILD_SUBDIR
@@ -218,7 +225,7 @@ class _Unit:
         if isinstance(compiled, ToolProblem):
             return compiled
         if not obj.is_file():
-            return self.problem(f"{what} wrote no object file")
+            return ToolProblem(Outcome.ERROR, f"{what} wrote no object file")
         return compiled
 
     def compiled_records(self, input_args: tuple[str, ...], obj: Path, what: str, files: frozenset[str]) -> ClangRecords | ToolProblem:
@@ -235,9 +242,9 @@ class _Unit:
         try:
             records = clang_records(dumped.stdout)
         except DwarfDumpError as unreadable:
-            return self.problem(f"{dump_what} cannot be read: {unreadable}")
+            return ToolProblem(Outcome.ERROR, f"{dump_what} cannot be read: {unreadable}")
         if not compiled_for_the_modelled_target(records):
-            return self.problem(
+            return self.refusal(
                 f"{what} wrote an object of the format {records.object_format} with {records.address_bytes}-byte addresses, not "
                 f"{MODELLED_OBJECT_FORMAT} with {MODELLED_ADDRESS_BYTES}-byte addresses: the unit is compiled for another target "
                 "(-m32, -m16) than the one CBMC models; no layout comparison is possible"
@@ -245,11 +252,11 @@ class _Unit:
         if records.comp_dir is None:
             return records
         if os.path.realpath(records.comp_dir) != self.snapshot:
-            return self.problem(f"{what} records the compilation directory {records.comp_dir}, not the project snapshot")
+            return self.refusal(f"{what} records the compilation directory {records.comp_dir}, not the project snapshot")
         known = {os.path.normpath(os.path.join(records.comp_dir, name)) for name in files}
         stray = next((record for record in records.records if record.file and record.file not in known), None)
         if stray is not None:
-            return self.problem(f"{dump_what} places {stray.label} in {stray.file}, a file no line marker of the unit names")
+            return self.refusal(f"{dump_what} places {stray.label} in {stray.file}, a file no line marker of the unit names")
         return records
 
     def direct_records(self, files: frozenset[str]) -> ClangRecords | ToolProblem:
@@ -259,52 +266,55 @@ class _Unit:
             return records
         named = os.path.normpath(os.path.join(records.comp_dir, records.unit_name))
         if named != os.path.normpath(os.path.join(self.cwd, self.source)):
-            return self.problem(f"{what} names its unit {records.unit_name}, not {self.source}")
+            return self.refusal(f"{what} names its unit {records.unit_name}, not {self.source}")
         return records
 
     def census_problem(self, direct: ClangRecords) -> ToolProblem | None:
         own = sorted(BUILTIN_RECORD_TAGS & identifiers(self.clang_text))
         if own:
-            return self.problem(
+            return self.refusal(
                 f"clang's preprocessed text of {self.source} spells {own[0]}, the tag of a record clang declares itself; the list "
                 "of the records clang completes does not tell a record of that tag the program defines from clang's own, so "
-                "the records of clang and CBMC cannot be attributed to each other; no layout comparison is possible"
+                "the records of clang and CBMC cannot be attributed to each other; no layout comparison is possible",
+                RECORD_CENSUS_RULE_ID,
             )
         what = f"the record-listing compile of {self.source}"
         listing = self.compiled((*LAYOUT_DUMP_FLAGS, "-c", self.source), self.path(LISTING_OBJECT_DIR, OBJECT_SUFFIX), what)
         if isinstance(listing, ToolProblem):
             if listing.outcome is not Outcome.ERROR:
                 return listing
-            return self.problem(f"{listing.summary}; {LISTING_RUN_ALONE_FAILS}")
+            return self.refusal(f"{listing.summary}; {LISTING_RUN_ALONE_FAILS}", RECORD_CENSUS_RULE_ID)
         try:
             laid_out = laid_out_records(listing.stdout)
         except LayoutDumpError as unreadable:
-            return self.problem(f"the record layout dump of {what} cannot be read: {unreadable}")
+            return ToolProblem(Outcome.ERROR, f"the record layout dump of {what} cannot be read: {unreadable}")
         absent = sorted(BUILTIN_RECORD_TAGS - {record.tag for record in laid_out})
         if absent:
-            return self.problem(
+            return self.refusal(
                 f"the record layout dump of {what} does not hold struct {absent[0]}, a record clang declares itself in every "
                 "x86-64 unit: the options that make clang list the records it completes did not take effect; no layout "
-                "comparison is possible"
+                "comparison is possible",
+                RECORD_CENSUS_RULE_ID,
             )
         differences = census_differences(laid_out, direct.listed)
         if not differences:
             return None
         shown = "; ".join(differences[:MAX_LISTED_FINDINGS])
         more = f" (+{len(differences) - MAX_LISTED_FINDINGS} more)" if len(differences) > MAX_LISTED_FINDINGS else ""
-        return self.problem(
+        return self.refusal(
             f"the records clang completes in {what} and the records the debug information of {self.source} lists do not match one for "
             f"one: {shown}{more}; clang writes no debug entry for a record declared inside an expression (sizeof, _Alignof, offsetof, "
             "a cast, a compound literal), inside a parameter list or inside a function it does not emit (an unused static or inline "
             "function), and lists records it makes itself (a block descriptor), so the records of clang and CBMC cannot be attributed "
-            "to each other; no layout comparison is possible"
+            "to each other; no layout comparison is possible",
+            RECORD_CENSUS_RULE_ID,
         )
 
     def file_names(self, text: str) -> frozenset[str] | ToolProblem:
         controls = line_control_names(text)
         if controls.unreadable_lines or any(ord(character) < PRINTABLE_FROM for character in self.snapshot):
             where = f"line {controls.unreadable_lines[0]} of clang's preprocessed text" if controls.unreadable_lines else "the snapshot path"
-            return self.problem(
+            return self.refusal(
                 f"{where} of {self.source} names a file with a control character or an escape other than \\\\ and "
                 f'\\"; {DWARFDUMP_NAME} prints file names as they are, so the debug information cannot be read safely'
             )
@@ -351,7 +361,7 @@ class _Unit:
             if _PLAIN_NAME_RE.match(word)
             else "is not spelled with letters, digits and underscores only"
         )
-        return self.problem(
+        return self.refusal(
             f"clang compiled the type name {name} that a project file of {self.source} declares, and the name {why}, "
             "so no layout probe can name it for both tools; no layout comparison is possible"
         )
@@ -360,7 +370,7 @@ class _Unit:
         if not clang.padded_atomics:
             return None
         shown = ", ".join(clang.padded_atomics[:MAX_LISTED_FINDINGS])
-        return self.problem(
+        return self.refusal(
             f"the editable source {self.source} declares an _Atomic type of {shown}; clang pads and aligns an _Atomic "
             "record or complex type to a lock-free size, CBMC does not, and the debug information does not carry "
             "the padded size; no layout comparison is possible"
@@ -380,13 +390,13 @@ class _Unit:
         if isinstance(records, ToolProblem):
             return records
         if not records.has_unit:
-            return self.problem(f"{what} holds no compile unit, although it defines the layout probe")
+            return self.refusal(f"{what} holds no compile unit, although it defines the layout probe")
         odd = same_records(direct.records, [record for record in records.records if not self.is_probe(record)])
         own_tags = {name for name, record in records.tags.items() if not self.is_probe(record)}
         same_names = set(direct.typedefs) == set(records.typedefs) and set(direct.objects) == set(records.objects)
         if odd is not None or not same_names or set(direct.tags) != own_tags:
             which = f"{odd.label} at {self.where(odd)}" if odd is not None else "its file-scope type names"
-            return self.problem(f"{what} holds other records than the compile of the source itself ({which}); no layout comparison is possible")
+            return self.refusal(f"{what} holds other records than the compile of the source itself ({which}); no layout comparison is possible")
         return records
 
     def is_probe(self, record: Record) -> bool:
@@ -403,7 +413,7 @@ class _Unit:
             return listed
         table = parse_symbol_table(listed.stdout)
         if isinstance(table, str):
-            return self.problem(f"{what}: {table}")
+            return ToolProblem(Outcome.ERROR, f"{what}: {table}")
         return cbmc_records(table, str(self.cwd))
 
     def alignment(self, record: Record | None) -> int | None:
@@ -465,7 +475,7 @@ class _Unit:
         summary = (
             f"clang and CBMC do not agree on the record layouts of the editable source {self.source}: {shown}{more}; {CONSEQUENCE}"
         )
-        return self.problem(summary, diagnostics)
+        return ToolProblem(Outcome.ERROR, summary, diagnostics)
 
     def compared(self) -> _UnitCounts | ToolProblem:
         files = self.file_names(self.clang_text)
@@ -505,16 +515,7 @@ def _toolchain_problem(ctx: BackendContext) -> str | None:
     if not ctx.tools.clang:
         return "clang is not available to compile the record layouts CBMC's are compared with"
     tools = ctx.tools
-    missing = dwarfdump_problem(tools.dwarfdump, tools.dwarfdump_version, tools.clang_version)
-    if missing is not None:
-        return missing
-    rewriting = debug_info_rewriting_flags(ctx.spec.compile.flags)
-    if rewriting:
-        return (
-            f"compile.flags {', '.join(rewriting)} rewrite the file names or the record names in clang's debug "
-            "information, so the records clang compiled cannot be attributed to the project's declarations"
-        )
-    return None
+    return dwarfdump_problem(tools.dwarfdump, tools.dwarfdump_version, tools.clang_version)
 
 
 def check_record_layouts(
@@ -522,7 +523,14 @@ def check_record_layouts(
 ) -> RecordLayouts | ToolProblem:
     unusable = _toolchain_problem(ctx)
     if unusable is not None:
-        return ToolProblem(Outcome.ERROR, f"the record layouts of clang and CBMC cannot be compared: {unusable}; no verdict is possible")
+        return ToolProblem(Outcome.ERROR, f"{NOT_COMPARABLE}: {unusable}; no verdict is possible")
+    rewriting = debug_info_rewriting_flags(ctx.spec.compile.flags)
+    if rewriting:
+        summary = (
+            f"{NOT_COMPARABLE}: compile.flags {', '.join(rewriting)} rewrite the file names or the record names in clang's debug "
+            "information, so the records clang compiled cannot be attributed to the project's declarations; no verdict is possible"
+        )
+        return _refusal(summary, RECORD_LAYOUT_RULE_ID)
     layouts = RecordLayouts()
     views = {view.unit.source: view for view in inputs.clang_views}
     for source, cbmc_unit in inputs.editable:

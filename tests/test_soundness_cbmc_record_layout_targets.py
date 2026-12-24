@@ -22,6 +22,7 @@ from record_layout_support import (
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.findings import UNAPPLIED_FLAGS
 from leanc.backends.cbmc.gate import CONSTANT_AGREEMENT, RECORD_LAYOUT_PROBLEM
+from leanc.backends.cbmc.record_layouts import RECORD_LAYOUT_RULE_ID
 from leanc.foundation.status import Outcome
 
 VA_LIST_TAG = "__va_list_tag"
@@ -75,7 +76,7 @@ def test_a_unit_for_another_target_is_not_verified_whether_or_not_clang_finds_it
 def test_a_unit_compiled_for_another_target_than_cbmc_models_is_refused(tmp_path, needs_layout_tools, name):
     shape = OTHER_TARGETS[name]
     assert clang_index_is_outside_the_window(tmp_path, shape)
-    layout_refusal(run_cbmc(shape.project(tmp_path)), ANOTHER_TARGET)
+    layout_refusal(run_cbmc(shape.project(tmp_path)), ANOTHER_TARGET, RECORD_LAYOUT_RULE_ID)
 
 
 @pytest.mark.usefixtures("layout_step_alone")

@@ -25,6 +25,7 @@ from leanc.backends.cbmc.gate import (
 )
 from leanc.backends.cbmc.record_layouts import (
     DEBUG_INFO_FLAGS,
+    RECORD_CENSUS_RULE_ID,
     RECORD_LAYOUT_RULE_ID,
     RecordLayouts,
 )
@@ -86,7 +87,7 @@ UNION_TAIL = "struct w_frame { unsigned short kind; union { char name[14]; unsig
 DISAGREEMENT = f"clang and CBMC do not agree on the record layouts of the editable source {SOURCE_FILE}"
 NO_COMPARISON = "no layout comparison is possible"
 NO_VERDICT = "no verdict is possible"
-RULES_HELD_BESIDE_A_LAYOUT = {OPERAND_AGREEMENT: OPERAND_RULE_ID, CONSTANT_AGREEMENT: CONSTANT_RULE_ID}
+RULES_HELD_BESIDE_A_LAYOUT = {OPERAND_AGREEMENT: OPERAND_RULE_ID, CONSTANT_AGREEMENT: CONSTANT_RULE_ID, UNAPPLIED_FLAGS: "unapplied-flag"}
 SECOND_ELEMENT = "static unsigned char w_bytes[16]; static unsigned char *w_second = (unsigned char *)(({record} *)w_bytes + 1);\n"
 ELEMENT_DISTANCE = "(size_t)(w_second - w_bytes)"
 STEP_OF_AN_OBJECT = "(size_t)((char *)(&{name} + 1) - (char *)&{name})"
@@ -355,18 +356,23 @@ def held_layout_problem(res: StageResult, fragment: str) -> None:
     assert "record_layouts" not in res.details
 
 
+def names_the_layout_rule(res: StageResult, *rule_ids: str) -> None:
+    others = {rule for kind, rule in RULES_HELD_BESIDE_A_LAYOUT.items() if kind.detail_key in res.details}
+    assert {diagnostic.rule_id for diagnostic in res.diagnostics} == {*rule_ids} | others
+
+
 def layout_error(res: StageResult, fragment: str) -> None:
     assert res.outcome is Outcome.ERROR, res.summary
     assert DISAGREEMENT in res.summary and NO_VERDICT in res.summary
     assert any(fragment in diagnostic.message for diagnostic in res.diagnostics), [d.message for d in res.diagnostics]
-    others = {rule for kind, rule in RULES_HELD_BESIDE_A_LAYOUT.items() if kind.detail_key in res.details}
-    assert {diagnostic.rule_id for diagnostic in res.diagnostics} == {RECORD_LAYOUT_RULE_ID} | others
+    names_the_layout_rule(res, RECORD_LAYOUT_RULE_ID)
     verdict_names_every_held_problem(res)
     held_layout_problem(res, DISAGREEMENT)
 
 
-def layout_refusal(res: StageResult, fragment: str) -> None:
+def layout_refusal(res: StageResult, fragment: str, rule_id: str = RECORD_CENSUS_RULE_ID) -> None:
     assert res.outcome is Outcome.ERROR, res.summary
+    names_the_layout_rule(res, rule_id)
     assert fragment in res.summary and NO_COMPARISON in res.summary
     verdict_names_every_held_problem(res)
     held_layout_problem(res, fragment)

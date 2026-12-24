@@ -14,6 +14,7 @@ from record_layout_support import (
     clang_runs_the_index_outside_the_window,
     held_layout_problem,
     layout_error,
+    names_the_layout_rule,
     step_of,
     without_comparing_layouts_and_constants,
     without_the_operand_conversions,
@@ -23,6 +24,7 @@ from record_layout_support import (
 )
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.record_layouts import RECORD_LAYOUT_RULE_ID
 from leanc.foundation.status import Outcome
 from leanc.toolchain.dwarfdump import DWARFDUMP_NOT_FOUND
 
@@ -362,6 +364,7 @@ def test_flags_that_rewrite_debug_information_names_are_an_error(tmp_path, needs
     res = run_cbmc(Shape("struct w_frame { int a; };", flags=(flag,)).project(tmp_path))
     assert res.outcome is Outcome.ERROR, res.summary
     assert NOT_COMPARABLE in res.summary and flag in res.summary and NO_VERDICT in res.summary
+    names_the_layout_rule(res, RECORD_LAYOUT_RULE_ID)
 
 
 def test_a_missing_dwarfdump_is_an_error(tmp_path, needs_layout_tools):
