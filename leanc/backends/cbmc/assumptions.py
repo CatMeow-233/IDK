@@ -195,7 +195,7 @@ def native_replay_statement(replay: dict) -> str:
     counts = f"{_finished(replay) or 'none'} of {replay['inputs']} ran to the end of the harness"
     if copies["inputs"]:
         counts += f", and {_finished(copies) or 'none'} of {copies['inputs']} copies of them that Lean C changed"
-        counts += f" ({copies['from_comparisons'] or 'none'} of the {copies['inputs']} chosen from the comparisons that the program made)"
+        counts += f" ({copies['from_comparisons'] or 'none'} of the copies started were chosen from the comparisons that the program made)"
     evidence = NATIVE_REPLAY_IS_EVIDENCE if _finished(replay) or _finished(copies) else NOTHING_REPLAYED
     stopped = _not_completed("not completed", replay) + _not_completed("changed copies not completed", copies)
     return f"{NATIVE_REPLAY_LABEL}: {counts}, {evidence}{stopped}"

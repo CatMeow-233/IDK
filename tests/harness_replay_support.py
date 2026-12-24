@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from leanc.backends.cbmc.native_replay import (
+    CHANGED_COPIES,
     FINISHED,
     HARNESS_PLAN,
     LIMITED_BY_THE_RUNTIME,
@@ -17,9 +18,10 @@ from leanc.backends.cbmc.replay_request import ReplayLimits, RunEndings, replay_
 from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_env
 from leanc.toolchain.context import leanc_runtime_dir
 
-COPIES = 400
+COPIES = CHANGED_COPIES
 PROGRAM_TIMEOUT_S = 60
 DECLARATIONS = """#include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 void leanc_replay_input(unsigned, void *, unsigned long);

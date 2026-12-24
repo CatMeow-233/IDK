@@ -25,7 +25,7 @@ enum replay_exit {
 };
 enum input_kind { INPUT_BYTES = 0, INPUT_UNKNOWN = 1, INPUT_NULL_POINTER = 2 };
 enum leaf_kind { LEAF_SIGNED = 's', LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
-enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, ONE_AT_RANDOM_IN = 4, MAX_RUNS_CUT_SHORT = 3 };
+enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, COPIES_AT_RANDOM = 256, MAX_RUNS_CUT_SHORT = 3 };
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 8192, MAX_CHANGED_BYTES = 1 << 16 };
 enum { POLL_NS = 20 * 1000 * 1000, MS_PER_S = 1000, NS_PER_MS = 1000 * 1000, PAGES_PER_MB = 256, DIGITS = 24 };
 
@@ -90,6 +90,7 @@ static const struct path *current;
 static const unsigned char *position;
 
 static int is_copy;
+static int learns = 1;
 static int filled_an_allocation;
 static uint64_t random_state;
 static uint64_t changed_leaf;
@@ -532,7 +533,7 @@ static _Noreturn void run_the_program(const struct path *path)
     __sanitizer_set_death_callback(end_at_a_sanitizer_death);
     current = path;
     position = path->start;
-    reports_left = MAX_REPORTS;
+    reports_left = learns ? MAX_REPORTS : 0;
     (void)__real_main();
     end_run(is_copy || position == path->end ? REPLAY_FINISHED : REPLAY_INPUT_LEFT);
 }
@@ -552,6 +553,7 @@ static int replayed(const struct path *path, uint64_t end)
     shared->logged = 0;
     shared->log_is_cut = 0;
     recorded->count = 0;
+    recorded->is_long = 0;
     recorded->run++;
     kernel(SYS_lseek, report_fd, 0, SEEK_SET, 0);
     run = kernel(SYS_fork, 0, 0, 0, 0);
@@ -686,11 +688,11 @@ static int replayed_copy(const struct choice *choice, uint64_t end)
         change(choice);
     }
     code = runs_cut_short < MAX_RUNS_CUT_SHORT ? replayed(path, end) : REPLAY_NOT_STARTED;
-    show_the_ending(code, choice != NULL);
+    show_the_ending(code, choice != NULL && code != REPLAY_NOT_STARTED);
     if (choice != NULL) {
         change(choice);
     }
-    if (code == REPLAY_NOT_STARTED) {
+    if (!learns || code == REPLAY_NOT_STARTED) {
         return code;
     }
     learn_from_the_run(code, choice);
@@ -716,7 +718,8 @@ int __wrap_main(void)
     }
     is_copy = 1;
     for (uint32_t copy = 0; base_count != 0 && copy < request.copies && code != REPLAY_CONTRADICTION; copy++) {
-        code = replayed_copy(copy % ONE_AT_RANDOM_IN != 0 ? next_choice() : NULL, end);
+        learns = copy >= COPIES_AT_RANDOM;
+        code = replayed_copy(learns ? next_choice() : NULL, end);
     }
     if (code == REPLAY_CONTRADICTION) {
         show_the_contradiction();

@@ -21,6 +21,7 @@ struct site {
 struct recorded_comparisons {
     uint32_t run;
     uint32_t count;
+    int is_long;
     struct site sites[MAX_SITES];
     uint32_t last[MAX_POINTS];
     struct comparison list[MAX_COMPARISONS];
@@ -55,7 +56,6 @@ struct parent {
     uint32_t bits;
     enum pass pass;
     int probe_all_bits;
-    int is_found_at_random;
     uint32_t idle_passed;
     uint32_t suspects;
     uint32_t found;
@@ -121,7 +121,7 @@ static void record(uint64_t place, uint64_t left, uint64_t right, uint32_t bits)
 {
     struct site *site;
     uint32_t point;
-    reports_left--;
+    recorded->is_long = --reports_left == 0;
     if (recorded->count >= MAX_COMPARISONS || may_be_an_address(left) || may_be_an_address(right)) {
         return;
     }
@@ -450,9 +450,8 @@ static const struct choice *next_choice(void)
     int planned = choices_tried < choice_count;
     for (enum pass pass = ONE_BIT_OF_A_LEAF; !planned && pass < DONE; pass++) {
         planned = pass == ALL_BITS && in_all_bits != NULL && probe_the_parent(in_all_bits, pass);
-        for (uint32_t at = 2 * parent_count; at > 0 && !planned; at--) {
-            struct parent *next = &parents[(at - 1) % parent_count];
-            planned = next->is_found_at_random == (at <= parent_count) && probe_the_parent(next, pass);
+        for (uint32_t newest = parent_count; newest > 0 && !planned; newest--) {
+            planned = probe_the_parent(&parents[newest - 1], pass);
         }
     }
     return planned ? &choices[choices_tried++] : NULL;
@@ -667,7 +666,7 @@ static int is_whole(const unsigned char *at, size_t size)
     return size == 0;
 }
 
-static void keep_the_run(uint32_t first, int probe_all_bits, int is_found_at_random, uint32_t broken, uint32_t fixed)
+static void keep_the_run(uint32_t first, int probe_all_bits, uint32_t broken, uint32_t fixed)
 {
     uint32_t count = recorded_count();
     size_t list = count * sizeof *recorded->list;
@@ -681,6 +680,7 @@ static void keep_the_run(uint32_t first, int probe_all_bits, int is_found_at_ran
     copy_bytes(comparisons, recorded->list, list);
     for (uint32_t number = 0; number < count; number++) {
         comparisons[number].point %= MAX_POINTS;
+        comparisons[number].bits %= WORD_BITS + 1;
     }
     copy_bytes(kept + kept_bytes + list, shared->log, logged);
     if (!is_whole(kept + kept_bytes + list, logged)) {
@@ -693,7 +693,6 @@ static void keep_the_run(uint32_t first, int probe_all_bits, int is_found_at_ran
     added->leaves = list_leaves(&added->path);
     added->first = first;
     added->probe_all_bits = probe_all_bits;
-    added->is_found_at_random = is_found_at_random;
     added->broken = broken;
     added->fixed = fixed;
     added->found_bit = WORD_BITS;
@@ -765,12 +764,12 @@ static void learn_from_the_run(int code, const struct choice *choice)
         return;
     }
     found = note_the_outcomes(choice);
-    if (code != REPLAY_FINISHED) {
+    if (code != REPLAY_FINISHED || (is_copy && recorded->is_long)) {
         return;
     }
     if (choice != NULL && choice->guard != NOWHERE && has_to_be_repaired(choice->guard)) {
-        keep_the_run(first, 0, 0, choice->guard, parent->broken == NOWHERE ? choice->leaf : parent->fixed);
+        keep_the_run(first, 0, choice->guard, parent->broken == NOWHERE ? choice->leaf : parent->fixed);
     } else if (found != 0) {
-        keep_the_run(first, (found & VISITED) != 0, choice == NULL && is_copy, NOWHERE, NOWHERE);
+        keep_the_run(first, (found & VISITED) != 0, NOWHERE, NOWHERE);
     }
 }

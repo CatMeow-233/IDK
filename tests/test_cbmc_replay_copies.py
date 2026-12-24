@@ -83,8 +83,8 @@ def test_a_copy_finds_the_one_value_for_which_a_comparison_of_a_computed_value_h
 def test_the_scope_says_how_many_copies_follow_a_comparison(tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, SIMPLE))
     chosen = copies(result)["from_comparisons"]
-    assert 0 < chosen <= 3 * CHANGED_COPIES // 4
-    assert f"({chosen} of the {CHANGED_COPIES} chosen from the comparisons that the program made)" in statement(result)
+    assert 0 < chosen <= CHANGED_COPIES // 2
+    assert f"({chosen} of the copies started were chosen from the comparisons that the program made)" in statement(result)
 
 
 def test_two_equal_runs_give_the_same_result(tmp_path, needs_toolchain):
