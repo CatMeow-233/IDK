@@ -13,6 +13,7 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.rules.clang_nodes import Unit
+from leanc.specs.model import MANDATORY_CHECKS
 
 __all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
 
@@ -38,7 +39,7 @@ def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit 
 
 
 def converted_harness(steps: ToolSteps, root: Path, harness: str, with_probes: str) -> ConvertedHarness | BuildProblem:
-    read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps))
+    read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     if isinstance(read.text, ToolProblem):
         return of_the_tool(read.text)
     return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(read.text), BuildMode.VACUITY: read.text}, read.tree)

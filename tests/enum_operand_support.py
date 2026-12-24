@@ -102,9 +102,9 @@ class DirectRuns:
         return self.ctx.run(argv, limits=limits)
 
 
-def converted(ctx: BackendContext, text: str) -> tuple[str | ToolProblem, list[list[str]]]:
+def converted(ctx: BackendContext, text: str, checks: tuple[str, ...] = ()) -> tuple[str | ToolProblem, list[list[str]]]:
     runs = DirectRuns(ctx, [])
-    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", runs).text, runs.argvs
+    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", runs, checks).text, runs.argvs
 
 
 def _cbmc_output(directory: Path, text: str, *options: str) -> str:

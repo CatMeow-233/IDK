@@ -13,6 +13,7 @@ from leanc.backends.cbmc.preprocess import pinned_build_time, preprocess_argv, w
 from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path
 from leanc.backends.inductive import InductiveBuild, build_inductive
 from leanc.foundation.runner import Limits, ProcResult
+from leanc.specs.model import MANDATORY_CHECKS
 from leanc.toolchain.context import BackendContext, leanc_include_dir, leanc_runtime_dir
 
 RECORDINGS = Path(__file__).resolve().parent / "fixtures" / "inductive" / "json"
@@ -130,7 +131,7 @@ def _write_converted(ctx: BackendContext, rel: str, text: str) -> None:
     def run(_: str, argv: list[str], limits: Limits) -> ProcResult:
         return ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
 
-    converted = operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run).text
+    converted = operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run, MANDATORY_CHECKS).text
     if isinstance(converted, str):
         _write(converted_unit_path(ctx, rel), converted)
 

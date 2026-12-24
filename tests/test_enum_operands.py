@@ -304,7 +304,7 @@ def test_a_clang_run_without_a_result_is_named_with_its_outcome(tmp_path, failin
         return replace(proc, **change) if len(limits) == failing_run + 1 else proc
 
     text = "enum u { A, B };\nint f(enum u a) { return a - 1 > 0; }\n"
-    problem = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", run).text
+    problem = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", run, ()).text
     assert isinstance(problem, ToolProblem) and problem.outcome is outcome and shown in problem.summary, problem
     assert {given.max_output_bytes for given in limits} == {MAX_DUMP_BYTES}
 

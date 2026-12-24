@@ -20,6 +20,7 @@ __all__ = [
     "FIELD_DECL",
     "INT",
     "INTEGERS",
+    "IMPLICIT_CAST",
     "INITIALISER_LIST",
     "INT_BITS",
     "MEMBER",

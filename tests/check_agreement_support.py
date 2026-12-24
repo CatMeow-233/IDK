@@ -159,7 +159,7 @@ def native_errors(directory: Path, cases: list[tuple[Shape, tuple]], declaration
 
 def checked_text(directory: Path, text: str, checks: Iterable[str] = OPTIONAL_CHECKS) -> ReadUnit:
     ctx = enum_context(directory)
-    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "checks", DirectRuns(ctx, []))
+    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "checks", DirectRuns(ctx, []), tuple(checks))
 
 
 def model_errors(directory: Path, cases: list[tuple[Shape, tuple]], declarations: str, as_written: bool = False) -> list[set[str]]:

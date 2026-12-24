@@ -45,6 +45,7 @@ __all__ = [
     "clang_view",
     "constant_readings",
     "differing_function",
+    "enum_kinds",
     "enum_rewrite",
     "enum_type_names",
     "every_constant_is_int",
@@ -394,6 +395,10 @@ class _Operands:
         while operand["kind"] in SAME_OBJECT_KINDS or operand.get("opcode") in (ASSIGN, COMMA):
             operand = children(operand)[-1 if operand.get("opcode") == COMMA else 0]
         return self.enums.bit_widths.get(operand.get("referencedMemberDecl"), NOT_A_BIT_FIELD)
+
+
+def enum_kinds(root: dict, text: str) -> Callable[[str], IntegerType | None]:
+    return _Enums.declared(root, text).integer
 
 
 def enum_rewrite(root: dict, text: str) -> EnumRewrite:

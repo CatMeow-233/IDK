@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -24,9 +24,12 @@ from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, diffe
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE
-from leanc.rules.missing_checks import dropped_operands, zero_divisor_checks
+from leanc.rules.missing_checks import (
+    dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
+)
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -50,6 +53,7 @@ GCC_TEXT_FLAGS = (
 )
 QUIET_FLAGS = ("-Wno-everything", "-fno-color-diagnostics", "-fno-caret-diagnostics")
 CODE_FLAGS = ("-femit-all-decls", *WHOLE_CODE_FLAGS)
+UNSIGNED_OVERFLOW, CONVERSION, NAN, FLOAT_OVERFLOW = "unsigned-overflow", "conversion", "nan", "float-overflow"
 UNIT_FILE = "unit.c"
 AS_WRITTEN = "as written"
 CONVERTED = "converted"
@@ -77,16 +81,18 @@ ClangRunner = Callable[[str, list[str], Limits], ProcResult]
 class ReadUnit:
     text: str | ToolProblem
     tree: Unit | None = None
+    with_mandatory_checks: str = ""
 
 
 @dataclass(frozen=True)
 class _Insertions:
     rewrite: EnumRewrite
-    checks: tuple[Wrap, ...]
+    mandatory: tuple[Wrap, ...]
+    optional: tuple[Wrap, ...]
 
     @property
     def for_clang(self) -> EnumRewrite:
-        held = tuple(Wrap(check.begin, check.end, "(", ")") for check in self.checks)
+        held = tuple(Wrap(check.begin, check.end, "(", ")") for check in (*self.optional, *self.mandatory))
         return replace(self.rewrite, operands=(*held, *self.rewrite.operands))
 
 
@@ -97,6 +103,7 @@ class _Unit:
     source: str
     directory: Path
     run: ClangRunner
+    checks: Collection[str]
 
     def refused(self, code: RefusedCode, view: str, text: str) -> ToolProblem:
         if code.offset is None:
@@ -157,16 +164,27 @@ class _Unit:
         refuse_unprototyped_calls(root, view)
         rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
         code = EvaluatedCode.of(root, view, integers)
-        checks = (
+        wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
+        conversions, negations = CheckedConversions(), ()
+        if wraps_are_reported:
+            refuse_unreported_wraps(code)
+            negations = unsigned_negations(code)
+        if CONVERSION in self.checks:
+            conversions = checked_conversions(code, wraps_are_reported=wraps_are_reported)
+        products = product_checks(code) if NAN in self.checks else ()
+        narrowings = narrowing_checks(code) if FLOAT_OVERFLOW in self.checks else ()
+        casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
+        mandatory = (
             *array_index_checks(code),
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),
         )
-        reserved = INSERTED_NAME_RE.search(view) if checks else None
+        optional = (*conversions.checks, *products, *narrowings)
+        reserved = INSERTED_NAME_RE.search(view) if mandatory or optional else None
         if reserved is not None:
             raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
-        return _Insertions(rewrite, checks)
+        return _Insertions(replace(rewrite, operands=casts), mandatory, optional)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         view = clang_view(text)
@@ -179,7 +197,9 @@ class _Unit:
         problem = self.changed_meaning(view, inserted.for_clang)
         if problem is not None:
             return ReadUnit(problem, tree)
-        return ReadUnit(wrapped(text, (*inserted.checks, *inserted.rewrite.operands)), tree)
+        casts = inserted.rewrite.operands
+        mandatory = wrapped(text, (*inserted.mandatory, *casts))
+        return ReadUnit(wrapped(text, (*inserted.optional, *inserted.mandatory, *casts)), tree, mandatory)
 
     def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
         if not rewrite.operands and not rewrite.signed_types:
@@ -198,9 +218,9 @@ class _Unit:
 
 
 def operands_converted(
-    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
+    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner, checks: Collection[str]
 ) -> ReadUnit:
-    unit = _Unit(ctx, limits, source, directory, run)
+    unit = _Unit(ctx, limits, source, directory, run, checks)
     requested = [SHORT_ENUM_FLAGS[entry] for entry in ctx.spec.compile.flags if entry in SHORT_ENUM_FLAGS]
     if requested and requested[-1] and may_read_enums_differently(text):
         return ReadUnit(unit.problem(SHORT_ENUMS_PROBLEM))
@@ -216,5 +236,5 @@ def unit_tree(
     ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
 ) -> Unit | ToolProblem:
     directory.mkdir(parents=True, exist_ok=True)
-    syntax = _Unit(ctx, limits, source, directory, run).syntax(text)
+    syntax = _Unit(ctx, limits, source, directory, run, ()).syntax(text)
     return syntax if isinstance(syntax, ToolProblem) else syntax[1]

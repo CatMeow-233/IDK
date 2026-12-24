@@ -25,10 +25,11 @@ CBMC_ADVICE = (
     "n += x when only x is floating-point. An overflow built-in needs a result type that holds every value of both operands."
 )
 OPTIONAL_CHECK_ADVICE = {
-    "conversion": "This spec enables the `conversion` check: a cast that changes the value is a violation. If that is "
+    "conversion": "This spec enables the `conversion` check: a cast that changes the value is a violation, and `s.n = s.n + 1` must be "
+    "written instead of `s.n++` or `s.n += 1` when s.n is a bit-field. If the changed value is "
     f"intended, {WAYS_TO_KEEP_AN_INTENDED_RESULT['conversion']}.",
     "unsigned-overflow": "This spec enables the `unsigned-overflow` check: unsigned wrap-around is a violation, also "
-    "in `while (n--)`: test n before you decrement it. If the wrap-around is intended, "
+    "in `-x`, `-1u` and `while (n--)`: test n before you decrement it. If the wrap-around is intended, "
     f"{WAYS_TO_KEEP_AN_INTENDED_RESULT['unsigned-overflow']}.",
 }
 

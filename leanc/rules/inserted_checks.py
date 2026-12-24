@@ -5,24 +5,38 @@ import re
 from leanc.rules.clang_tree import Wrap, end_offset, source_offset
 
 __all__ = [
+    "BEYOND_THE_BIT_FIELD",
+    "BEYOND_THE_FLOAT",
+    "BEYOND_THE_NARROW_TYPE",
     "CHECKED_VALUE",
     "INSERTED_NAME_RE",
+    "LEFT_VALUE",
+    "NOT_A_NUMBER",
     "OUTSIDE_THE_ARRAY",
     "OUT_OF_RANGE",
     "PROPERTY_CLASS_OF_INSERTED_CHECKS",
+    "RIGHT_VALUE",
     "ZERO_DIVISOR",
     "checked_value",
 ]
 
-CHECKED_VALUE = "lean_c_value"
-INSERTED_NAME_RE = re.compile(r"(?<![\w$])lean_c_value(?![\w$])")
+CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = "lean_c_value", "lean_c_left", "lean_c_right"
+INSERTED_NAME_RE = re.compile(r"(?<![\w$])lean_c_(?:value|left|right)(?![\w$])")
 OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the value does not fit the type, or is not a number)"
 OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
 ZERO_DIVISOR = "division by zero (floating point, a zero of either sign)"
+NOT_A_NUMBER = "NaN on * (zero times infinity)"
+BEYOND_THE_FLOAT = "arithmetic overflow on floating-point narrowing"
+BEYOND_THE_BIT_FIELD = "arithmetic overflow on integer to bit-field type conversion"
+BEYOND_THE_NARROW_TYPE = "arithmetic overflow on type conversion of the result of ++ or --"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
     ZERO_DIVISOR: "division-by-zero",
+    NOT_A_NUMBER: "NaN",
+    BEYOND_THE_FLOAT: "overflow",
+    BEYOND_THE_BIT_FIELD: "overflow",
+    BEYOND_THE_NARROW_TYPE: "overflow",
 }
 
 

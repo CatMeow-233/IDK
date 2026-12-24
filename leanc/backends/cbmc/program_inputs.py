@@ -53,6 +53,7 @@ WITH_DEFINE = " with LEANC_VACUITY_CHECK"
 VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
+MANDATORY_CHECKS_DIR = "mandatory_checks"
 OPERANDS_DIR = "operands"
 VACUITY_MODE: Mode = "vacuity"
 PARENT_DIR = ".."
@@ -221,7 +222,7 @@ def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
 
 def converted_unit_path(ctx: BackendContext, source: str) -> Path | None:
     target = _target(source)
-    return None if target is None else _build_root(ctx) / f"{VERIFY_DIR}{CONVERTED_SUFFIX}" / target
+    return None if target is None else _build_root(ctx) / MANDATORY_CHECKS_DIR / target
 
 
 def _unit(
@@ -279,10 +280,11 @@ def _operands_converted(
 
     whole = unit.verify if unit.vacuity is None else unit.vacuity
     directory = _build_root(ctx) / OPERANDS_DIR / unit.target
-    read = operands_converted(ctx, limits, unit.source, whole, directory, run)
+    read = operands_converted(ctx, limits, unit.source, whole, directory, run, ctx.spec.effective_cbmc_checks())
     text = read.text
     if isinstance(text, ToolProblem):
         return text, read.tree
+    _write(_build_root(ctx) / MANDATORY_CHECKS_DIR, unit.target, normalised_vacuity_text(read.with_mandatory_checks))
     if unit.vacuity is None:
         return replace(unit, verify=text), read.tree
     return replace(unit, verify=normalised_vacuity_text(text), vacuity=text), read.tree
@@ -315,8 +317,6 @@ def prepare_inputs(
         if isinstance(read, ToolProblem):
             problems.append(read)
             read = unit
-        else:
-            _write(root / f"{VERIFY_DIR}{CONVERTED_SUFFIX}", unit.target, read.verify)
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
