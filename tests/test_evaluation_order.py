@@ -88,6 +88,8 @@ ORDER_MATTERS = {
     "two members behind two pointers": "unsigned f(struct sink *s, struct sink *t) { return s->len + (t->total = 1); }",
     "a member behind a moved pointer": "unsigned f(struct sink *s) { return s->total + (s++)->len; }",
     "a struct that starts at another member": "unsigned f(struct inner *p) { return p->cap + (((struct inner *)&p->cap)->len = 1); }",
+    "a struct that lies over two members": "unsigned f(struct sink *s) { return s->total + (((struct inner *)&s->len)->cap = 1); }",
+    "a struct read as another struct": "char *f(struct sink *s) { return s->data + (((struct inner *)s)->len = 1); }",
     "a struct and its member": "unsigned f(unsigned (*g)(struct inner, unsigned)) { return g(first.in, first.in.len++); }",
     "a struct behind a pointer and its member": "unsigned f(struct sink *s, unsigned (*g)(struct inner, unsigned)) { return g(s->in, s->in.len++); }",
     "a struct and a place it may hold": "unsigned f(struct sink *s, unsigned *p, unsigned (*g)(struct inner, unsigned)) { return g(s->in, *p = 1); }",
