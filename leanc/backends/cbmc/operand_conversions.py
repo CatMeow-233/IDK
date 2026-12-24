@@ -23,6 +23,7 @@ from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
+from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
@@ -144,17 +145,19 @@ class _Unit:
             refuse_inexact_overflow_checks(root, view, integers)
             refuse_address_values(root, view)
             refuse_unprototyped_calls(root, view)
+            refuse_outliving_temporaries(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
             quotients = quotient_checks(EvaluatedCode.of(root, view, integers))
             checks = (*float_to_integer_checks(root, view, integers), *quotients)
+            ends = block_ends(root, view)
         except RefusedCode as refused:
             return self.refused(refused, view, text)
         except RecursionError:
             return self.problem(NESTED_TOO_DEEPLY)
-        checked = (*rewrite.operands, *checks)
+        checked = (*rewrite.operands, *checks, *ends)
         rewrite = rewrite.with_casts(tuple(Wrap(check.begin, check.end, "(", ")") for check in checks))
         if not rewrite.operands and not rewrite.signed_types:
-            return text
+            return wrapped(text, ends)
         code = self.output(AS_WRITTEN, view, CODE_FLAGS)
         converted = self.output(CONVERTED, rewrite.converted(view), CODE_FLAGS) if rewrite.operands else code
         signed = self.output(WITH_SIGNED_ENUMS, rewrite.with_signed_enums(view), CODE_FLAGS) if rewrite.signed_types else converted
