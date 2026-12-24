@@ -215,7 +215,8 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   `unsigned long`、`size_t`、`uint32_t`…）。
 * `invariant` 中可用 `__CPROVER_loop_entry(<lvalue>)`（不可巢狀）。`assigns` 的每一項是 lvalue（名稱、成員、索引、`*p`），
   或 `__CPROVER_object_whole(<指標>)`、`__CPROVER_object_upto(<指標>, <位元組數>)`（逗號只能出現在這裡）。這三個內建名稱不能
-  出現在其他位置。
+  出現在其他位置。範圍不可在陣列元素中間結束，也不可只是矩陣某一列或某筆記錄中陣列的一部分（`contract_rejected`）：此時請直接寫
+  該陣列（`m[row]`、`s->buf`）。
 * 拒絕：函式呼叫、指定與複合指定、`++` / `--`、`?:`、逗號運算子、取址 `&`、一元 `+`、`sizeof` 與其他 C 關鍵字、量詞
   （`__CPROVER_forall`、`__CPROVER_exists`）、大括號（statement expression、compound literal、區塊）、註解、digraph、浮點常數、
   字串與字元常值、轉型以外的型別名稱與非整數轉型、保留識別字（`__*`、`_[A-Z]*`）、以 `nondet_`、`LEANC_`、`leanc_` 開頭的名稱、
