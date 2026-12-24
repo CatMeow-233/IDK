@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+import re
+
+from leanc.rules.clang_tree import Wrap, end_offset, source_offset
+
+__all__ = [
+    "CHECKED_VALUE",
+    "INSERTED_NAME_RE",
+    "OUTSIDE_THE_ARRAY",
+    "OUT_OF_RANGE",
+    "PROPERTY_CLASS_OF_INSERTED_CHECKS",
+    "ZERO_DIVISOR",
+    "checked_value",
+]
+
+CHECKED_VALUE = "lean_c_value"
+INSERTED_NAME_RE = re.compile(r"(?<![\w$])lean_c_value(?![\w$])")
+OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the value does not fit the type, or is not a number)"
+OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
+ZERO_DIVISOR = "division by zero (floating point, a zero of either sign)"
+PROPERTY_CLASS_OF_INSERTED_CHECKS = {
+    OUT_OF_RANGE: "overflow",
+    OUTSIDE_THE_ARRAY: "array_bounds",
+    ZERO_DIVISOR: "division-by-zero",
+}
+
+
+def checked_value(node: dict, type_name: str, condition: str, failure: str) -> Wrap:
+    opening = f"({{ {type_name} {CHECKED_VALUE} = ("
+    closing = f'); __CPROVER_assert({condition}, "{failure}"); {CHECKED_VALUE}; }})'
+    return Wrap(source_offset(node), end_offset(node), opening, closing)

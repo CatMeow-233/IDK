@@ -67,11 +67,12 @@ included; any write in main() when it calls no claimed function directly; branch
 the assertions; helper functions): the listed LEANC_ASSUMEs are an upper bound of the
 covered states, not the covered set, so the approver must review the whole harness.
 Functions that are not claimed, states the harness as written does not reach and the extra
-verification.checks classes have only the bounded CBMC result. Known gaps: an access
-through a pointer that overflows a member array into a neighbouring field or the padding of
-the same object (indexing such as p->a[i], pointer arithmetic, a pointer taken from the
-member, the memcpy/memmove/memset models), or a copy into a string literal, is not
-reported; library models such as strlen make the gate fail closed. It is never reported as
+verification.checks classes have only the bounded CBMC result. Known gaps: an access that
+overflows a member array into a neighbouring field or the padding of the same object
+(through pointer arithmetic, a pointer taken from the member, the end of the last array of
+a struct reached through a pointer, the memcpy/memmove/memset models), or a copy into a
+string literal, is not reported (an index of the array itself, s.a[i] or p->a[i], is
+checked); library models such as strlen make the gate fail closed. It is never reported as
 PROVED.
 
 `leanc generate` exits 0 when generation succeeded (the code is NOT verified yet);

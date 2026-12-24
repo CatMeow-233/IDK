@@ -14,13 +14,17 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
+from leanc.rules.array_indexes import array_index_checks
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import RefusedCode, Wrap, integer_types, parsed_tree, wrapped
-from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
+from leanc.rules.constant_values import EvaluatedCode
+from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
+from leanc.rules.inserted_checks import INSERTED_NAME_RE
+from leanc.rules.missing_checks import dropped_operands, zero_divisor_checks
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
@@ -73,6 +77,17 @@ ClangRunner = Callable[[str, list[str], Limits], ProcResult]
 class ReadUnit:
     text: str | ToolProblem
     tree: Unit | None = None
+
+
+@dataclass(frozen=True)
+class _Insertions:
+    rewrite: EnumRewrite
+    checks: tuple[Wrap, ...]
+
+    @property
+    def for_clang(self) -> EnumRewrite:
+        held = tuple(Wrap(check.begin, check.end, "(", ")") for check in self.checks)
+        return replace(self.rewrite, operands=(*held, *self.rewrite.operands))
 
 
 @dataclass(frozen=True)
@@ -133,25 +148,42 @@ class _Unit:
         except RefusedCode as unreadable:
             return self.problem(str(unreadable))
 
-    def converted(self, text: str, root: dict) -> str | ToolProblem:
-        view = clang_view(text)
+    def insertions(self, root: dict, view: str) -> _Insertions:
         integers = integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
+        refuse_code_in_array_sizes(root)
+        refuse_misread_initialisers(root, view)
+        refuse_inexact_overflow_checks(root, view, integers)
+        refuse_address_values(root, view)
+        refuse_unprototyped_calls(root, view)
+        rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
+        code = EvaluatedCode.of(root, view, integers)
+        checks = (
+            *array_index_checks(code),
+            *zero_divisor_checks(code),
+            *float_to_integer_checks(code),
+            *dropped_operands(code),
+        )
+        reserved = INSERTED_NAME_RE.search(view) if checks else None
+        if reserved is not None:
+            raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
+        return _Insertions(rewrite, checks)
+
+    def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
+        view = clang_view(text)
         try:
-            refuse_code_in_array_sizes(root)
-            refuse_misread_initialisers(root, view)
-            refuse_inexact_overflow_checks(root, view, integers)
-            refuse_address_values(root, view)
-            refuse_unprototyped_calls(root, view)
-            rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
-            checks = float_to_integer_checks(root, view, integers)
+            inserted = self.insertions(root, view)
         except RefusedCode as refused:
-            return self.refused(refused, view, text)
+            return ReadUnit(self.refused(refused, view, text), tree)
         except RecursionError:
-            return self.problem(NESTED_TOO_DEEPLY)
-        checked = (*rewrite.operands, *checks)
-        rewrite = rewrite.with_casts(tuple(Wrap(check.begin, check.end, "(", ")") for check in checks))
+            return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
+        problem = self.changed_meaning(view, inserted.for_clang)
+        if problem is not None:
+            return ReadUnit(problem, tree)
+        return ReadUnit(wrapped(text, (*inserted.checks, *inserted.rewrite.operands)), tree)
+
+    def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
         if not rewrite.operands and not rewrite.signed_types:
-            return text
+            return None
         code = self.output(AS_WRITTEN, view, CODE_FLAGS)
         converted = self.output(CONVERTED, rewrite.converted(view), CODE_FLAGS) if rewrite.operands else code
         signed = self.output(WITH_SIGNED_ENUMS, rewrite.with_signed_enums(view), CODE_FLAGS) if rewrite.signed_types else converted
@@ -162,9 +194,7 @@ class _Unit:
         if changed is not None:
             return self.problem(MEANING_CHANGED, function=changed)
         still_read = differing_function(converted, signed, whatever_the_sign=True)
-        if still_read is not None:
-            return self.problem(SIGN_STILL_READ, function=still_read)
-        return wrapped(text, checked)
+        return None if still_read is None else self.problem(SIGN_STILL_READ, function=still_read)
 
 
 def operands_converted(
@@ -179,7 +209,7 @@ def operands_converted(
     if isinstance(syntax, ToolProblem):
         return ReadUnit(syntax)
     root, tree = syntax
-    return ReadUnit(unit.converted(text, root), tree)
+    return unit.read(text, root, tree)
 
 
 def unit_tree(

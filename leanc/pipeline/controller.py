@@ -71,7 +71,8 @@ TEST_PATHS_ONLY_LEAK_LIMITATION = (
 NO_LEAK_CHECK_LIMITATION = "no memory-leak check reached a verdict"
 CBMC_MEMORY_MODEL_LIMITATION = (
     "CBMC does not check pointer alignment, strict aliasing, restrict, reads of uninitialised memory (the value read "
-    "is arbitrary, and the read itself is not reported), or overflows between sub-objects of one allocation"
+    "is arbitrary, and the read itself is not reported), an address computed from a null pointer without an access, or "
+    "overflows between sub-objects of one allocation through a pointer made from one of them (an index is checked)"
 )
 LEAK_SANITIZER = "leak"
 VERDICT_OUTCOMES = (Outcome.PASS, Outcome.FAIL)

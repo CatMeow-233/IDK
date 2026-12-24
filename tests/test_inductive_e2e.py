@@ -36,7 +36,7 @@ SCOPE_STATEMENTS = (
     "harness/inductive.c:12: 0 <= s.len && s.len <= s.cap && s.cap <= 0x7fffffff",
     "checked property classes: the mandatory CBMC check classes only (bounds, pointer, div-by-zero, "
     "signed-overflow, pointer-overflow, undefined-shift)",
-    "known gap (not detected): an access through a pointer that overflows a member array into a neighbouring field or the padding of the same object",
+    "known gap (not detected): an access that overflows a member array into a neighbouring field or the padding of the same object",
     "VERIFIED_INDUCTIVE is not PROVED",
 )
 NO_CLAIM_STATEMENT = no_claim_statement("INCONCLUSIVE")

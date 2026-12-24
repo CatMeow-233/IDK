@@ -41,7 +41,7 @@ SPONGE_SCOPE = (
     "loop invariant, assigns and decreases clauses of every contracted loop; not checked by this gate (bounded "
     "CBMC result only): unsigned-overflow",
     "with at most one call of a claimed function per path",
-    "known gap (not detected): an access through a pointer that overflows a member array into a neighbouring field or the padding of the same object",
+    "known gap (not detected): an access that overflows a member array into a neighbouring field or the padding of the same object",
     "VERIFIED_INDUCTIVE is not PROVED",
 )
 SPONGE_PROBES = {
