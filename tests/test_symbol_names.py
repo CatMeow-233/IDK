@@ -57,6 +57,8 @@ NAMES = {
     "an object of its own in every file": ("extern int second __attribute__((internal_linkage));", "second"),
     "a second name in glibc": ("#define _GNU_SOURCE\n#include <time.h>\nstatic void put(long v) { __timezone = v; }", "__timezone"),
     "a second name in glibc that the project declares": ("extern char **__environ;", "__environ"),
+    "a name of the linker": ("extern char end[]; static char *f(void) { return end; }", "end"),
+    "a weak name of the linker": ("extern int __stop_kept __attribute__((weak));", "__stop_kept"),
 }
 NO_OTHER_NAME = {
     "an asm label that repeats the name": 'int first __asm__("first");',
