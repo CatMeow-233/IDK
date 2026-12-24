@@ -120,17 +120,19 @@ def run_label(mode: BuildMode) -> str:
 
 def execute(steps: ToolSteps, mode: BuildMode, argv: list[str]) -> CbmcRun:
     ctx = steps.ctx
-    step = steps.run(CproverTool.CBMC.value, run_label(mode), argv)
+    proc = ctx.run(argv, **steps.options)
     raw_path = ctx.raw_dir / RAW_NAME_FORMAT.format(mode=mode.value)
     raw_path.parent.mkdir(parents=True, exist_ok=True)
-    raw_path.write_text(step.proc.stdout, encoding="utf-8")
+    raw_path.write_text(proc.stdout, encoding="utf-8")
+    raw_ref = ctx.relrun(raw_path)
+    steps.recorded(CproverTool.CBMC.value, run_label(mode), argv, proc, stdout_path=raw_ref)
     return CbmcRun(
         mode=RUN_MODE_FORMAT.format(mode=mode.value),
         argv=list(argv),
-        proc=step.proc,
+        proc=proc,
         raw_path=raw_path,
-        raw_ref=ctx.relrun(raw_path),
-        output=interpret_output(step.proc.stdout),
+        raw_ref=raw_ref,
+        output=interpret_output(proc.stdout),
         invocation=steps.invocations[-1],
     )
 

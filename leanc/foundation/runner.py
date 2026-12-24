@@ -113,11 +113,13 @@ class ProcResult:
         run_dir: Path | None = None,
         log_name: str | None = None,
         note: str | None = None,
+        stdout_path: str | None = None,
     ) -> ToolInvocation:
         redact = environment_redaction()
-        out_rel = err_rel = None
+        err_rel = None
         if run_dir is not None and log_name:
-            out_rel, err_rel = self._write_redacted_logs(Path(run_dir), log_name, redact)
+            stdout_path = stdout_path or _redacted_log(run_dir, f"{log_name}.stdout.txt", self.stdout, redact)
+            err_rel = _redacted_log(run_dir, f"{log_name}.stderr.txt", self.stderr, redact)
         notes = [n for n in (note, self.error) if n]
         return ToolInvocation(
             tool=tool,
@@ -129,19 +131,17 @@ class ProcResult:
             output_truncated=self.output_truncated,
             duration_s=round(self.duration_s, 3),
             sandbox=self.sandbox,
-            stdout_path=out_rel,
+            stdout_path=stdout_path,
             stderr_path=err_rel,
             note="; ".join(notes) if notes else None,
         )
 
-    def _write_redacted_logs(self, run_dir: Path, log_name: str, redact: Redaction) -> tuple[str, str]:
-        logs = run_dir / "logs"
-        logs.mkdir(parents=True, exist_ok=True)
-        out_path = logs / f"{log_name}.stdout.txt"
-        err_path = logs / f"{log_name}.stderr.txt"
-        out_path.write_text(redact(self.stdout), encoding="utf-8")
-        err_path.write_text(redact(self.stderr), encoding="utf-8")
-        return str(out_path.relative_to(run_dir)), str(err_path.relative_to(run_dir))
+
+def _redacted_log(run_dir: Path, name: str, text: str, redact: Redaction) -> str:
+    path = Path(run_dir) / "logs" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(redact(text), encoding="utf-8")
+    return str(path.relative_to(run_dir))
 
 
 def minimal_env(extra: Mapping[str, str] | None = None, home: str | None = None) -> dict[str, str]:

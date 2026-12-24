@@ -82,6 +82,8 @@ def test_recorded_gate_passes_with_no_reason_code(tmp_path, recording):
     assert result.outcome is Outcome.PASS and result.status is None, result.summary
     assert codes(result) == [] and result.details["reason_codes"] == []
     assert result.failures == []
+    in_raw = [path for path in (found.stdout_path for found in result.invocations) if path and not path.startswith("logs/")]
+    assert in_raw == ["raw/inductive-verify.json", "raw/inductive-vacuity.json"]
     assert "compile_flags" not in result.details
     assert result.details["vacuity"]["status"] == "ok"
     assert [loop["cbmc_loop"] for loop in result.details["scope"]["loops"]] == [BELOW_LOOP, "tally_max.0", CLEAR_LOOP]
