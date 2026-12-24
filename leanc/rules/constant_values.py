@@ -16,7 +16,7 @@ __all__ = ["DOUBLE", "FLOAT", "FLOAT_TO_INTEGER", "Constants", "EvaluatedCode"]
 FLOAT_TO_INTEGER = "FloatingToIntegral"
 STATIC_ASSERTION = "StaticAssertDecl"
 Number = int | float
-LITERALS = {"FloatingLiteral": float, "IntegerLiteral": int}
+LITERALS = {"CharacterLiteral": int, "FloatingLiteral": float, "IntegerLiteral": int}
 FLOAT, DOUBLE = "float", "double"
 
 

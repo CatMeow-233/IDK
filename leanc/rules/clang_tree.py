@@ -102,7 +102,7 @@ class IntegerType:
 INTEGERS = {
     kind.name: kind
     for kind in (
-        IntegerType("void", 0), IntegerType("_Bool", 1, False), IntegerType("char", 8), IntegerType("short", 16), IntegerType("int", 32),
+        IntegerType("_Bool", 1, False), IntegerType("char", 8), IntegerType("short", 16), IntegerType("int", 32),
         IntegerType("signed char", 8), IntegerType("unsigned char", 8, False), IntegerType("unsigned short", 16, False),
         IntegerType("unsigned int", 32, False), *(IntegerType(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
     )

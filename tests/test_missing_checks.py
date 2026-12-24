@@ -28,6 +28,7 @@ DROPPED = {
 }
 NO_ZERO_TO_FIND = ["x = x / 2.0;", "x = x / a;", "x /= 4;", "a = a / 3;", "x = x / (1 + 1.5);", "static double s = 1 / 3.0;"]
 MAY_DIVIDE_BY_ZERO = {"x = x / y;": "double", "y = y / -y;": "float", "x /= x - 1;": "double", "y /= y;": "float", "x = 1 / 0.0;": "double"}
+MAY_DIVIDE_BY_ZERO |= {"x = 1.0 / ((void)0, x);": "double", "x = 1.0 / ({ (void)0; x; });": "double"}
 NO_NAN_TO_FIND = ["x = x * 2.0;", "x = 0.5 * x;", "x = x * a;", "x *= 100.0;", "a = a * a;", "static double s = 2.0 * 3.0;"]
 FITS_FLOAT = ["y = 1.5;", "y = (float)2e30;", "x = y;", "y = a;", "y += y;", "static float s = 0.1;"]
 REFUSED = {
