@@ -34,6 +34,7 @@ from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.text_agreement import TextProblem
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, unknown_pointer_diagnostic, unknown_pointers
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
@@ -89,6 +90,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "evaluation_order": None,
         "project_text": {"agreement": {}, "problems": []},
         "library_models": {"own": [], "refused": []},
+        UNKNOWN_POINTERS_DETAIL: [],
         APPROVED_FILE_PROBLEMS: [],
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
@@ -266,6 +268,15 @@ class CbmcGate:
         sites = [assigned_condition_sites(text, view) for text, view in views]
         self.assigned_conditions += [condition for found in sites for condition in found]
         self.harness_conditions = sites[-1]
+
+    def refuse_unknown_pointers(self, run: CbmcRun) -> None:
+        found = unknown_pointers(run.output.messages, self.inputs.trees)
+        self.details[UNKNOWN_POINTERS_DETAIL] = found
+        if found:
+            diagnostic = unknown_pointer_diagnostic(found)
+            self.diagnostics.append(diagnostic)
+            self.gap_reasons.append(diagnostic.message)
+            self.record_unit_problem(self.ctx.spec.verification.harness, diagnostic.message)
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)
