@@ -237,7 +237,7 @@ def _first_line_problems(pp: str) -> list[str]:
     return ["the preprocessed harness does not start with a linemarker, so injected lines would shift its line numbers"]
 
 
-def harness_layout(pp: str, claimed: Sequence[str], harness: str) -> HarnessLayout:
+def harness_layout(pp: str, claimed: Sequence[str], harness: str, *, as_written: bool = True) -> HarnessLayout:
     view = UnitView(pp)
     main_body_open, problems = _main_problems(view, harness)
     problems = _first_line_problems(pp) + problems
@@ -246,7 +246,7 @@ def harness_layout(pp: str, claimed: Sequence[str], harness: str) -> HarnessLayo
     assumes, assume_problems = assume_sites(view)
     problems += call_problems + assume_problems
     problems += _calls_inside_assumes(view, calls, assumes) + _assume_order_problems(view, calls, assumes)
-    problems += _narrowing_problems(view, _main_span(view, main_body_open), calls, assumes)
+    problems += _narrowing_problems(view, _main_span(view, main_body_open), calls, assumes) if as_written else []
     problems += _uncalled_problems(calls, claimed)
     return HarnessLayout(tuple(calls), tuple(assumes), main_body_open, tuple(problems))
 
