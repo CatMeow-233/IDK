@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.cbmc.execution import cbmc_limits, snapshot_cwd
-from leanc.backends.cbmc.operand_conversions import operands_converted
+from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.preprocess import pinned_build_time, preprocess_argv, without_banner
-from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path
+from leanc.backends.cbmc.program_inputs import MEMBER_ARRAYS_FILE, checked_unit_path, converted_unit_path
 from leanc.backends.inductive import InductiveBuild, build_inductive
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.specs.model import MANDATORY_CHECKS
@@ -112,13 +112,15 @@ def _include_list(argv: list[str]) -> Path | None:
 
 
 def cbmc_checked(ctx: BackendContext) -> BackendContext:
+    units: dict[str, ReadUnit] = {}
     for rel in ctx.spec.sources.editable:
         argv = preprocess_argv(ctx, rel, vacuity=False)
         proc = ctx.run(argv, limits=cbmc_limits(ctx), cwd=snapshot_cwd(ctx), env_extra=pinned_build_time(ctx))
         text, path = without_banner(proc.stdout), checked_unit_path(ctx, rel)
         if text is not None and path is not None:
             _write(path, text)
-            _write_converted(ctx, rel, text)
+            units[rel] = _read_unit(ctx, rel, text)
+    _write_converted(ctx, units)
     return ctx
 
 
@@ -127,13 +129,20 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def _write_converted(ctx: BackendContext, rel: str, text: str) -> None:
+def _read_unit(ctx: BackendContext, rel: str, text: str) -> ReadUnit:
     def run(_: str, argv: list[str], limits: Limits) -> ProcResult:
         return ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
 
-    converted = operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run, MANDATORY_CHECKS).text
-    if isinstance(converted, str):
-        _write(converted_unit_path(ctx, rel), converted)
+    return operands_converted(ctx, cbmc_limits(ctx), rel, text, ctx.build_dir / "operands", run, MANDATORY_CHECKS)
+
+
+def _write_converted(ctx: BackendContext, units: dict[str, ReadUnit]) -> None:
+    member_arrays = frozenset().union(*(unit.member_arrays for unit in units.values()))
+    for rel, unit in units.items():
+        converted, path = unit.text_beside(member_arrays), converted_unit_path(ctx, rel)
+        _write(path.parents[len(Path(rel).parents)] / MEMBER_ARRAYS_FILE, "\n".join(member_arrays))
+        if isinstance(converted, str):
+            _write(path, converted)
 
 
 def record_build(ctx: BackendContext) -> tuple[InductiveBuild, list[dict[str, Any]]]:
