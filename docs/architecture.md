@@ -154,7 +154,8 @@ verification.json / verification.md
   `GATES_ANALYSING_OR_EXECUTING_CANDIDATE_CODE`（只在 `integrity` 通過後執行），形式化關卡另加入 `FORMAL_GATES`（執行前再檢查批准）；
   後端未自行設定 `status` 時，關卡 `FAIL` 的狀態取自 `foundation/status.py` 的 `STATUS_OF_FAILED_STAGE`，沒有項目時為 `UNKNOWN`。
   後端可以在 `details["reason_codes"]` 提供自己的原因代碼（`StageReasonCode`，`inductive` 關卡就是這樣），否則由
-  `pipeline/reason_codes.py` 從階段資料導出。新的可選規格區段加入 `specs/loader.py` 的
+  `pipeline/reason_codes.py` 從階段資料導出。規則造成的拒絕要帶一個有 `rule_id` 的 `Diagnostic`（工具失敗則沒有）：迴歸語料的 pin
+  以 `<關卡>:<規則 id>` 記錄拒絕原因，`python -m scripts.corpus_rules` 列出每個規則 id 由多少專案與測試提到。新的可選規格區段加入 `specs/loader.py` 的
   `SECTIONS_ABSENT_FROM_CANONICAL_FORM_WHEN_UNSET`，沒有該區段的既有規格雜湊才不會改變。
 * 新 LLM provider：實作 `leanc.llm.base.LLMProvider`，在 `llm/factory.py` 註冊。
 * V2 的實作範圍與 V3 方向見 [roadmap.md](roadmap.md)。

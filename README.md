@@ -421,6 +421,7 @@ python -m scripts.sharded_suite                     # the full suite in several 
 python -m scripts.merge_gate                        # before creating or merging a PR; runs the full suite and every example, so allow plenty of time
 python -m scripts.corpus                            # regression corpus: every project in tests/fixtures/corpus vs pins.json; must print CORPUS PASS projects=<n> (exit 0)
 python -m scripts.corpus --pin-changes-since main   # after a pins.json change: exit 0 only if every change is allowed without the owner
+python -m scripts.corpus_rules                      # every rule id of leanc with the number of corpus projects and test files that name it; exit 1 if nothing names one
 python -m scripts.refusal_faults leanc/rules/acsl.py --tests tests/test_acsl_rules.py  # switch off one refusal of a module at a time in a temporary copy; names the refusals no given test notices (exit 1)
 ```
 
