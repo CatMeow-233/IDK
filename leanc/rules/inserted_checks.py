@@ -10,6 +10,7 @@ __all__ = [
     "BEYOND_THE_NARROW_TYPE",
     "CHECKED_VALUE",
     "INSERTED_NAME_RE",
+    "INSERTED_PREFIX",
     "LEFT_VALUE",
     "NOT_A_NUMBER",
     "NO_TRUTH_VALUE",
@@ -22,8 +23,9 @@ __all__ = [
     "checked_value",
 ]
 
-CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = "lean_c_value", "lean_c_left", "lean_c_right"
-INSERTED_NAME_RE = re.compile(r"(?<![\w$])lean_c_(?:value|left|right)(?![\w$])")
+INSERTED_PREFIX = "lean_c_"
+INSERTED_NAME_RE = re.compile(rf"(?<![\w$]){INSERTED_PREFIX}\w*")
+CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = f"{INSERTED_PREFIX}value", f"{INSERTED_PREFIX}left", f"{INSERTED_PREFIX}right"
 OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the value does not fit the type, or is not a number)"
 OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
 ZERO_DIVISOR = "division by zero (floating point, a zero of either sign)"

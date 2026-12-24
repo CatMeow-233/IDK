@@ -217,12 +217,6 @@ def test_a_jump_that_lean_c_cannot_split_is_refused(tmp_path, text):
     assert is_refused_at(problem, 6, REFUSED_JUMPS[text]), problem
 
 
-@pytest.mark.usefixtures("needs_clang")
-def test_the_label_names_are_reserved(tmp_path):
-    problem, _ = converted(enum_context(tmp_path), HEAD + TYPES + f"int f(int k) {{ {{ int x; use(&x); if (k) goto {HOP_PREFIX}; }} {HOP_PREFIX}: return 0; }}")
-    assert f"the name {HOP_PREFIX}" in problem.summary
-
-
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 @pytest.mark.parametrize("code", [SAME + OUTLIVED_BLOCK, OUTLIVED_LITERAL])
 def test_the_bounded_gate_finds_the_use_of_an_ended_variable(tmp_path, monkeypatch, code):

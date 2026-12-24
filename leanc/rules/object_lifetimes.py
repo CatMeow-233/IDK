@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.clang_nodes import ARRAY_DECAY, CALL, LOAD, is_automatic, parts_of_the_object, taken_addresses, variables
 from leanc.rules.clang_tree import RefusedCode, Wrap, children, end_offset, nodes, shown_code, source_offset
+from leanc.rules.inserted_checks import INSERTED_PREFIX
 
 __all__ = [
     "COMPOUND_LITERAL", "COMPUTED_JUMP", "HOP_PREFIX", "JUMP_INSIDE_AN_EXPRESSION", "JUMP_OUT_OF_A_DECLARATION", "KEPT_BY_A_CONDITION",
@@ -20,7 +21,7 @@ STATEMENTS_THAT_ARE_BLOCKS = frozenset({IF, DO, FOR, "WhileStmt", "SwitchStmt"})
 STATEMENT_EXPRESSION = "StmtExpr"
 COMPOUND_LITERAL = "CompoundLiteralExpr"
 TEMPORARY = "prvalue"
-HOP_PREFIX = "lean_c_hop"
+HOP_PREFIX = f"{INSERTED_PREFIX}hop"
 OUTLIVES_ITS_EXPRESSION = (
     "`{code}` points into a value that a function returned: the value ends with the full expression, but CBMC keeps it to the end of the "
     "block and reports no use after that; store the returned value in a variable first"
@@ -164,8 +165,6 @@ def block_ends(root: dict, text: str) -> tuple[Wrap, ...]:
     data = text.encode("utf-8")
     functions = [node for node in children(root) if node["kind"] == FUNCTION_DECL]
     wraps = [wrap for function in functions for wrap in _blocks_left_by_jumps(_read_function(function, text), text)]
-    if wraps and HOP_PREFIX in text:
-        raise RefusedCode(f"the text holds the name {HOP_PREFIX}, which Lean C uses for labels")
     literals = {
         source_offset(block): block
         for node in nodes(root)

@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from leanc.rules.inserted_checks import INSERTED_PREFIX
+
 INTERNAL_NAME_PREFIXES = (
     "return_value_",
     "__CPROVER",
@@ -11,7 +13,7 @@ INTERNAL_NAME_PREFIXES = (
     "goto_symex",
     "symex",
     "__builtin",
-    "lean_c_pointer_",
+    INSERTED_PREFIX,
 )
 RESERVED_IDENTIFIER_PREFIX = "__"
 INTERNAL_NAME_MARKERS = ("$", "#")
@@ -25,6 +27,7 @@ CPROVER_TYPE_ALIASES = (
 
 _DECORATION_RE = re.compile(r"(?:![0-9]+@[0-9]+|#[0-9]+|\$object)")
 _SUFFIXED_INDEX_RE = re.compile(r"\[(-?\d+)[uUlL]*\]")
+_CHECKED_EXPRESSION_RE = re.compile(rf"(?<![\w$])(?:tmp_statement_expression(?:\$\d+)?|{INSERTED_PREFIX}\w+)")
 _BASE_NAME_END_RE = re.compile(r"[\[.]")
 
 
@@ -39,6 +42,10 @@ def clean_name(name: str | None) -> str:
     if SCOPE_SEPARATOR in cleaned and "[" not in cleaned and "." not in cleaned:
         cleaned = cleaned.split(SCOPE_SEPARATOR)[-1]
     return _SUFFIXED_INDEX_RE.sub(r"[\1]", cleaned)
+
+
+def without_inserted_names(description: str) -> str:
+    return _CHECKED_EXPRESSION_RE.sub("(...)", description)
 
 
 def is_internal_name(name: str | None) -> bool:

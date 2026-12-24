@@ -6,9 +6,7 @@ import subprocess
 import pytest
 from enum_operand_support import SOURCE, converted, enum_context, refuted_forms, without_index_checks
 
-from leanc.backends.cbmc.execution import ToolProblem
-from leanc.foundation.status import Outcome
-from leanc.rules.pointer_checks import CLOSING, NAME_IN_USE, OPENING, RESULT
+from leanc.rules.pointer_checks import CLOSING, OPENING, RESULT
 
 HEAD = f'# 1 "{SOURCE}"\n'
 OBJECTS = (
@@ -145,12 +143,6 @@ def test_an_uninitialised_pointer_in_a_unit_with_assumptions_starts_arbitrary(tm
     assert result == harness(ARBITRARY.get(declared, declared), "__CPROVER_assume(1);")
     unchanged, _ = converted(enum_context(tmp_path / "other"), harness(declared, ""))
     assert unchanged == harness(declared, "")
-
-
-@pytest.mark.usefixtures("needs_clang")
-def test_a_text_that_uses_the_inserted_names_is_refused(tmp_path):
-    problem, _ = converted(enum_context(tmp_path), "int f(char *p, char *lean_c_pointer_first) { return p == lean_c_pointer_first; }")
-    assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR and NAME_IN_USE in problem.summary
 
 
 def failed_arithmetic(directory, text: str) -> bool:

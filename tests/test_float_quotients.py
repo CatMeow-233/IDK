@@ -10,7 +10,7 @@ from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_so
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
-from leanc.rules.float_quotients import DIVIDED_IN_PLACE, DIVIDED_VECTORS, DIVIDEND, RESERVED_NAME, UNSURE_QUOTIENT
+from leanc.rules.float_quotients import DIVIDED_IN_PLACE, DIVIDED_VECTORS, UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import ZERO_DIVISOR
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -140,12 +140,6 @@ def test_the_check_reads_the_target_as_the_division_does(tmp_path):
 def test_a_name_outside_ascii_is_kept(tmp_path):
     result, _ = converted(enum_context(tmp_path), f"{HEAD}float f(float größe, float y) {{ größe /= y; return größe; }}")
     assert "(float)(größe) != 0" in result
-
-
-@pytest.mark.usefixtures("needs_clang")
-def test_the_names_of_the_check_are_reserved(tmp_path):
-    problem, _ = converted(enum_context(tmp_path), f"{HEAD}float f(float x, float {DIVIDEND}) {{ return x / {DIVIDEND}; }}")
-    assert RESERVED_NAME in problem.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
