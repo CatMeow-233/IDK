@@ -11,6 +11,8 @@ __all__ = [
     "FORMAT_ARGUMENT",
     "HAVOC_SLICE",
     "MEASURED_MODELS",
+    "MEMORY_READERS",
+    "MEMORY_WRITERS",
     "OWN_ALLOCATORS",
     "OWN_MODELS",
     "STRING_CONVERSION",
@@ -27,6 +29,7 @@ HAVOC_SLICE = "__CPROVER_havoc_slice"
 BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPROVER_array_replace", "__CPROVER_array_set"})
 FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
+MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATOR})
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",

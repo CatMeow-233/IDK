@@ -266,13 +266,10 @@ __CPROVER_HIDE:;
     if (ptr == 0) {
         return malloc(malloc_size);
     }
-    if (malloc_size == 0) {
-        __CPROVER_bool leanc_any_null;
+    __CPROVER_bool leanc_any_null;
+    if (malloc_size == 0 && leanc_any_null) {
         free(ptr);
-        if (leanc_any_null) {
-            return (void *)0;
-        }
-        return malloc(0);
+        return (void *)0;
     }
     __CPROVER_bool leanc_any_stays;
     if (malloc_size <= __CPROVER_OBJECT_SIZE(ptr) && leanc_any_stays) {
