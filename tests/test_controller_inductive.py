@@ -7,6 +7,7 @@ from spec_inductive_support import inductive_section, spec_data, spec_with
 
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.models import ApprovalCheck, StageResult
+from leanc.foundation.run_ahead import RunAhead
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline import controller
 from leanc.pipeline.controller import (
@@ -64,7 +65,7 @@ def _sequence(integrity_blocked_reason: str | None) -> _GateSequence:
     return _GateSequence(
         spec=load_spec(EXAMPLES / PLAIN_EXAMPLE / "spec.yaml"),
         ws=None,
-        ctx=None,
+        ctx=SimpleNamespace(pool=RunAhead()),
         options=VerifyOptions(),
         approval=ApprovalCheck(approved=True, spec_hash=SPEC_HASH),
         stages=[],

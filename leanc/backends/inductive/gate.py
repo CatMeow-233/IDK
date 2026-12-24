@@ -10,7 +10,7 @@ from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
-from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness
+from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
@@ -36,7 +36,15 @@ from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem
 from leanc.backends.inductive.program import BuildMode
-from leanc.backends.inductive.runs import INDUCTIVE_CHECKS, CheckedRun, checked_run, inductive_unwind, listed_properties
+from leanc.backends.inductive.runs import (
+    INDUCTIVE_CHECKS,
+    CheckedRun,
+    checked_run,
+    inductive_unwind,
+    listed_properties,
+    probe_names,
+    start_vacuity,
+)
 from leanc.backends.inductive.scope import ScopeInputs, no_claim_statements, scope_details, scope_statements
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
@@ -194,8 +202,7 @@ class _Gate:
         listed = listed_properties(steps, program, unwind)
         if isinstance(listed, BuildProblem):
             return listed
-        probes = [entry["name"] for entry in listed if is_probe(entry)]
-        checked = checked_run(steps, BuildMode.VACUITY, program, unwind, probes)
+        checked = checked_run(steps, BuildMode.VACUITY, program, unwind, probe_names(listed))
         self.record(BuildMode.VACUITY, checked)
         if checked.problem is not None:
             return checked.problem
@@ -224,6 +231,9 @@ class _Gate:
         order = open_order(self.build.trees)
         self.details[EVALUATION_ORDER_DETAIL] = order.listed()
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, place.problem, place.location) for place in order.places]
+        start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
+        if not self.findings:
+            start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
         return self.verify(steps) or self.vacuity(steps)
 
     def replay_natively(self) -> None:

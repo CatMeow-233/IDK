@@ -80,7 +80,8 @@ provenance: {origin: human}         # human | ai-draft（AI 草案）
 
 `verification.timeout_s` 乘上 `--timeout-scale` 後以 CPU 秒計（不足一秒進位），適用於 `cbmc` 與 `inductive` 關卡的每一次工具執行
 （cbmc、goto-cc、goto-instrument、gcc、clang），所以在忙碌的機器上等待其他程式不會用掉時限。牆鐘上限是它的四倍；從關卡開始算起過了八倍之後，每次執行只剩
-一倍（牆鐘）。觸及任一上限都是 `TIMEOUT`，訊息寫明是 CPU 時間還是牆鐘時間。其他關卡的 `timeout_s` 是牆鐘時間。
+一倍（牆鐘）。觸及任一上限都是 `TIMEOUT`，訊息寫明是 CPU 時間還是牆鐘時間；觸及上限時若還有其他工具同時執行（`--jobs`），會先單獨以完整上限重跑一次。
+其他關卡的 `timeout_s` 是牆鐘時間。
 
 CBMC 分析的規模記在 `details.cost`（每次執行的 `program_steps`、`conditions`、`variables`、`clauses`），這些數字與機器快慢無關。
 CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階段：
@@ -397,6 +398,7 @@ sandbox: auto         # auto | none
 | `LEANC_LLM_TIMEOUT` | 請求逾時秒數 |
 | `LEANC_LLM_JSON_MODE=1` | 送出 `response_format: json_object` |
 | `LEANC_HOME` | 批准金鑰與帳本目錄（預設 `$XDG_CONFIG_HOME/leanc`，未設定 `XDG_CONFIG_HOME` 時為 `~/.config/leanc`） |
+| `LEANC_JOBS` | `--jobs`（一個關卡內最多同時執行幾次工具）的預設值 |
 | `LEANC_CLANG` / `LEANC_CBMC` | 指定工具路徑 |
 | `LEANC_GOTO_CC` / `LEANC_GOTO_INSTRUMENT` | 指定 `inductive` 關卡的 goto-cc 與 goto-instrument 路徑（必須與 cbmc 同為 5.95.1） |
 | `LEANC_CLANGXX` / `LEANC_FRAMAC` / `LEANC_LEAN` | 指定 clang++、frama-c（需 ≥ 27，含 WP）、lean 的路徑 |

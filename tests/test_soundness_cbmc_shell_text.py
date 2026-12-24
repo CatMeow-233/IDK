@@ -22,6 +22,7 @@ from leanc.backends.cbmc.shell_text import (
 from leanc.backends.inductive.preprocess import UnitRole, preprocess_unit
 from leanc.backends.inductive.problems import BuildProblem
 from leanc.backends.inductive.steps import ToolSteps
+from leanc.foundation.run_ahead import RunAhead
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -100,6 +101,15 @@ def _refused_before_any_run(ctx: BackendContext, argument: str) -> None:
     assert SHELL_TEXT_CONSEQUENCE in result.summary and repr(argument) in result.summary
     assert [d.rule_id for d in result.diagnostics] == [SHELL_TEXT_RULE_ID]
     assert result.invocations == []
+
+
+def test_a_refused_argument_starts_no_run_ahead(tmp_path, monkeypatch):
+    ctx = _project(tmp_path, compile_defines=[SHELL_DEFINE])
+    ctx.pool = RunAhead(jobs=4, memory_mb=1 << 20)
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(RunAhead, "start", lambda _, command, *follow: started.append(command.argv))
+    _refused_before_any_run(ctx, f"-D{SHELL_DEFINE}")
+    assert started == []
 
 
 @pytest.mark.parametrize("character", ALL_ASCII, ids=[f"{ord(c):02x}" for c in ALL_ASCII])

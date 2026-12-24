@@ -13,6 +13,7 @@ from record_layout_support import (
     without_the_word_rule,
 )
 
+from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.compile_flags import normalize_host_architecture
@@ -265,6 +266,12 @@ def test_a_signed_char_request_is_refused_neither_at_approval_nor_by_the_gate(tm
     assert static_flag_refusal(ctx.spec) is None
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.PASS, res.summary
+
+
+def test_the_flags_are_judged_for_the_platform_that_cbmc_reports(tmp_path, needs_layout_tools, monkeypatch):
+    monkeypatch.setattr(cbmc_gate, "platform_architecture", lambda _: "arm64")
+    res = run_cbmc(CLAMP.context(tmp_path, ["-fsigned-char"]))
+    assert res.outcome is Outcome.INCONCLUSIVE and "-fsigned-char" in res.details[UNAPPLIED_FLAGS.detail_key], res.summary
 
 
 def test_a_counterexample_names_the_flag_that_rules_out_a_verdict(tmp_path, needs_layout_tools):

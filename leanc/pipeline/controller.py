@@ -165,6 +165,8 @@ def _run_gate(name: str, ctx: BackendContext) -> StageResult:
         result = StageResult(
             stage=name, outcome=Outcome.ERROR, status=Status.TOOL_ERROR, summary=f"{name} failed: {exc}"
         )
+    finally:
+        ctx.pool.discard()
     if result.status is None and result.outcome is not Outcome.PASS:
         result.status = outcome_to_status(name, result.outcome)
     if not result.duration_s:
@@ -427,7 +429,10 @@ def verify(
     _reject_unknown_gate_selection(spec, options)
     if approval.approved or options.check_unapproved:
         gates = _GateSequence(spec, ws, ctx, options, approval, stages, give_up=give_up)
-        gates.run()
+        try:
+            gates.run()
+        finally:
+            ctx.pool.close()
         approval = gates.approval
 
     status, reasons = aggregate(stages, approval.approved)

@@ -20,6 +20,7 @@ try:
 except ImportError:
     resource = None
 
+from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import Redaction, environment_redaction
 from leanc.foundation.sandbox import Sandbox, SandboxKind, SandboxMounts
@@ -51,7 +52,7 @@ CPU_LIMIT_SIGNAL = getattr(signal, "SIGXCPU", None)
 GCC_CHILD_ENDED_BY_CPU_LIMIT = "CPU time limit exceeded signal terminated program"
 LLVM_SIGNAL_REPORT = "\nStack dump:\n"
 LLVM_EXITS_AFTER_A_REPORTED_SIGNAL = (0, 1)
-STDOUT, STDERR, STDIN = "stdout", "stderr", "stdin"
+STDOUT, STDERR, STDIN, ABANDONED = "stdout", "stderr", "stdin", "abandoned"
 
 PREEXEC_HOOK_FAILED = subprocess.SubprocessError
 LAUNCH_FAILURES = (OSError, ValueError, PREEXEC_HOOK_FAILED)
@@ -100,6 +101,7 @@ class ProcResult:
     error: str | None = None
     display_argv: list[str] = field(default_factory=list)
     time_limit: str = ""
+    cpu_s: float = 0.0
 
     @property
     def ok(self) -> bool:
@@ -278,16 +280,22 @@ class _PumpEnd(Enum):
     OUTPUTS_CLOSED = "outputs-closed"
     DEADLINE_PASSED = "deadline-passed"
     OUTPUT_CAP_EXCEEDED = "output-cap-exceeded"
+    ABANDONED = "abandoned"
 
 
 class _StreamPump:
-    def __init__(self, proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int):
+    def __init__(
+        self, proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter
+    ):
         assert proc.stdout is not None and proc.stderr is not None
         self._proc = proc
+        self._cpu = cpu
         self._max_output_bytes = max_output_bytes
         self._selector = selectors.DefaultSelector()
         self._selector.register(proc.stdout, selectors.EVENT_READ, STDOUT)
         self._selector.register(proc.stderr, selectors.EVENT_READ, STDERR)
+        if abandoned is not None:
+            self._selector.register(abandoned, selectors.EVENT_READ, ABANDONED)
         self._open_outputs = 2
         self._stdin = memoryview(stdin_data if stdin_data is not None else b"")
         self._stdin_pos = 0
@@ -310,7 +318,10 @@ class _StreamPump:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return _PumpEnd.DEADLINE_PASSED
+            self._cpu.sample()
             for key, _ in self._selector.select(timeout=min(remaining, SELECT_POLL_INTERVAL_S)):
+                if key.data == ABANDONED:
+                    return _PumpEnd.ABANDONED
                 if key.data == STDIN:
                     self._write_stdin_chunk(key.fd)
                 else:
@@ -446,10 +457,10 @@ class _ThreadedStreamPump:
                 self._stdin_closed = True
 
 
-def _stream_pump(proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int):
+def _stream_pump(proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter):
     if os.name == "nt":
         return _ThreadedStreamPump(proc, stdin_data, max_output_bytes)
-    return _StreamPump(proc, stdin_data, max_output_bytes)
+    return _StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu)
 
 
 def _popen_platform_kwargs(limits: Limits) -> dict:
@@ -508,6 +519,7 @@ def run_command(
     stdin_data: bytes | None = None,
     sandbox: "Sandbox | None" = None,
     mounts: "SandboxMounts | None" = None,
+    abandoned: int | None = None,
 ) -> ProcResult:
     display_argv = _validated_argv(argv)
     requested = limits or Limits()
@@ -546,7 +558,8 @@ def run_command(
         )
 
     deadline = start + float(limits.timeout_s)
-    pump = _stream_pump(proc, stdin_data, limits.max_output_bytes)
+    cpu = CpuMeter(proc.pid, start)
+    pump = _stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu)
     pump_end = pump.run_until(deadline)
     if pump_end is not _PumpEnd.OUTPUTS_CLOSED:
         _kill_group(proc)
@@ -581,4 +594,5 @@ def run_command(
         sandbox=launch.sandbox_kind,
         display_argv=display_argv,
         time_limit=time_limit,
+        cpu_s=cpu.at_most_s(),
     )

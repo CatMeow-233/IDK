@@ -33,7 +33,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 
 | 層 | 套件 | 模組 | 允許依賴 |
 |---|---|---|---|
-| L0 | `leanc/foundation` | `status`、`reasons`、`inductive_scope`、`models`、`errors`、`hashing`、`redact`、`text`、`workspace`、`sandbox`、`runner` | （無） |
+| L0 | `leanc/foundation` | `status`、`reasons`、`inductive_scope`、`models`、`errors`、`hashing`、`redact`、`text`、`workspace`、`sandbox`、`cpu_meter`、`runner`、`run_ahead` | （無） |
 | L1 | `leanc/specs` | `compile_options`、`unapplied_flags`、`model`、`loader`、`approval` | foundation |
 | L1 | `leanc/lang` | `c_lexer`、`c_identifiers`、`c_expr_lexer`、`c_expr`、`cpp_lexer`、`lean_lexer`、`clang_ast`、`preprocessed_text` | foundation |
 | L1 | `leanc/reports` | `json_report`、`markdown` | foundation |
@@ -48,7 +48,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 各層內的分工：
 
 * `foundation`：狀態與彙總規則、pydantic 資料模型、錯誤型別、雜湊、憑證遮蔽、工作區路徑防護、bwrap 沙箱、
-  無 shell 的子行程執行（`runner`）、原因代碼（`reasons`）與 `VERIFIED_INDUCTIVE` 的範圍文字（`inductive_scope`）。
+  無 shell 的子行程執行（`runner`）、同一關卡內彼此獨立的工具並行（`run_ahead`，結果依原本的順序取用）、原因代碼（`reasons`）與 `VERIFIED_INDUCTIVE` 的範圍文字（`inductive_scope`）。
 * `lang`：詞法、clang AST JSON 解析，以及迴圈子句的白名單文法。`c_expr_lexer` / `c_expr`（契約子句：允許的記號與構造、拒絕的識別字與巨集名稱、
   解析成凍結的資料結構、呈現為完全加括號的文字）、`c_identifiers`（C 關鍵字、保留識別字）。`c_lexer.CSource`（行接續、註解與字面值遮蔽、digraph、`#if 0` 區塊、行號對應）、
   `cpp_lexer.CppSource`（數字分隔符、raw string，再交給 C 前端）、`lean_lexer.LeanSource`、
