@@ -60,18 +60,27 @@ def _some_part(expression: dict, has_the_property: Callable[[dict], bool]) -> bo
     return has_the_property(expression) or any(_some_part(part, has_the_property) for part in inner(expression))
 
 
+def _parts_that_may_be_dropped(expression: dict) -> list[dict]:
+    parts = inner(expression)
+    if expression[KIND_KEY] == STATEMENT_EXPRESSION:
+        return value_of_the_block(expression)
+    if not chooses_a_part(expression) or may_be_constant(parts[0]):
+        return parts
+    if expression[KIND_KEY] == BINARY_OPERATOR:
+        return []
+    return parts if all(map(_may_be_left_out, parts[1:])) else parts[1:]
+
+
 def _holds_a_check(expression: dict) -> bool:
     kind = expression[KIND_KEY]
     if _changes_something(expression):
         return False
-    if kind == STATEMENT_EXPRESSION:
-        return any(map(_holds_a_check, value_of_the_block(expression)))
     return (
         (kind == BINARY_OPERATOR and expression["opcode"] in CHECKED_OPERATORS)
         or (kind == UNARY_OPERATOR and expression["opcode"] == MINUS)
         or (kind == UNARY_OPERATOR and expression["opcode"] == ADDRESS_OF and _some_part(expression, _is_an_element))
         or expression.get("castKind") == FLOAT_TO_INTEGER
-        or any(map(_holds_a_check, inner(expression)))
+        or any(map(_holds_a_check, _parts_that_may_be_dropped(expression)))
     )
 
 
