@@ -33,6 +33,7 @@ PATH = b"".join(
     )
 )
 FIELD = "bytes[4] + 256u * bytes[5] + 65536u * bytes[6]"
+MIXED = "(wide ^ wide >> 13)"
 SUM = "(unsigned char)(bytes[0] + bytes[1] + bytes[2] + bytes[3] + bytes[4])"
 
 
@@ -43,9 +44,10 @@ SUM = "(unsigned char)(bytes[0] + bytes[1] + bytes[2] + bytes[3] + bytes[4])"
         "first - second == 0x7fffff01u",
         "first * 3 == 1",
         "number / 1000 == 45123",
-        "(wide ^ wide >> 13) == 0x9e3a7b51c4d2e6f1u",
+        MIXED + " == 0x9e3a7b51c4d2e6f1u",
         "first >> 24 == 0xc3 && (first & 0xffffff) == 0x1234ab",
         FIELD + " == 0xa1b2c3u",
+        f"({FIELD}) * 3 == 0x120ed0u",
         "bytes[0] * 1000 + bytes[1] * 100 + bytes[2] * 10 + bytes[3] == 204871",
         "first == second && second == 0xdeadbee0u",
         SUM + " == bytes[5] && bytes[2] == 0xee && bytes[0] == 0x5a",
@@ -64,6 +66,12 @@ def test_a_value_computed_from_the_inputs_is_reached(wanted, tmp_path, needs_cla
 def test_the_text_that_a_library_function_compares_is_reached(wanted, tmp_path, needs_clang):
     code, endings, _ = run_program(tmp_path, f"{VALUES}    assert(!({wanted}));", PATH)
     assert code == CONTRADICTION and len(endings.codes) > 1
+
+
+def test_comparisons_that_hold_already_take_no_place_among_those_to_solve(tmp_path, needs_clang):
+    holds = "\n    if (bytes[0] != 0) second = 1;" * 20
+    body = f"{VALUES}    int found = {MIXED} == 0x9e3a7b51c4d2e6f1u;{holds}\n    assert(!found);"
+    assert follow(tmp_path, body, PATH)[0] == CONTRADICTION
 
 
 STATES = """    int state = 0;
