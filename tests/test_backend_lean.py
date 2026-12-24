@@ -22,7 +22,7 @@ from leanc.rules.lean_rules import lean_layout, lean_source_violations
 from leanc.specs.loader import load_spec
 from leanc.toolchain.lean import INSTALL_HINT, find_lean
 
-from lean_support import GOOD_PROOFS, SPEC_LEAN, gate, make_spec, project, theorem, unproved
+from lean_support import CHECKER_IMPORT_LINES, GOOD_PROOFS, SPEC_LEAN, gate, make_spec, project, theorem, unproved
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
@@ -440,7 +440,7 @@ def test_checker_rendering_and_message_parsing():
         "proofs": ["Proofs", "sub.More"],
         "theorems": [["T.double_even", "T.P.p"]],
     }
-    assert [line for line in CHECKER_SOURCE.splitlines() if line.startswith("import")] == ["import Lean"]
+    assert [line for line in CHECKER_SOURCE.splitlines() if line.startswith("import")] == CHECKER_IMPORT_LINES
     msgs, other = parse_lean_messages('{"severity":"error","data":"x","pos":{"line":3,"column":0}}\nnoise\n{bad json\n')
     assert len(msgs) == 1 and other == ["noise", "{bad json"]
 

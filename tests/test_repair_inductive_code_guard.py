@@ -6,6 +6,7 @@ from inductive_repair_support import (
     STEP_FAILURE,
     RecordingMockProvider,
     inductive_stage,
+    of_workspace,
     unproved,
     verification,
     write_mock_rounds,
@@ -56,6 +57,7 @@ def verified_inductive():
 
 def _run(tmp_path, project, monkeypatch, initial, results, *rounds, max_rounds=MAX_ROUNDS):
     root, spec = project
+    of_workspace(initial, root, spec)
     pending = list(results)
     monkeypatch.setattr(repair_loop_module, "verify", lambda *args, **kwargs: pending.pop(0))
     provider = RecordingMockProvider(write_mock_rounds(tmp_path / "mock", *rounds))

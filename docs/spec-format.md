@@ -59,7 +59,7 @@ verification:                       # CBMC
   checks: [unsigned-overflow, conversion]     # 額外檢查（強制檢查永遠開啟，見下）
   unwind: 9
   unwindset: {}                     # 例如 {"sum_array.0": 17}
-  input_bounds:                     # 記錄用：寫入報告的驗證範圍；實際限制在 harness 的 LEANC_ASSUME
+  input_bounds:                     # 記錄用：原樣寫入報告；沒有工具拿它與 harness 比對，實際輸入由 harness 決定
     - {name: len, min: "0", max: "8"}
   malloc_may_fail: false            # true：malloc 可回傳 NULL（不能與 inductive 關卡一起使用）
   object_bits: null
@@ -119,7 +119,7 @@ lean:                                      # Lean 4（可選；需要 lean 與 l
   timeout_s: 300
 ```
 
-Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import `Lean` 的獨立程式，以 `lean --run` 執行，用 `importModules`
+Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import Lean 工具鏈模組（`Lean.CoreM`、`Lean.Util.CollectAxioms`）的獨立程式，以 `lean --run` 執行，用 `importModules`
 把編譯後的規格與證明模組當資料載入，不執行其中任何程式碼，證明檔無法改變 checker 的名稱解析），以 `leanchecker` 重新 replay，且只接受
 `propext`、`Classical.choice`、`Quot.sound` 三個公理；`sorry`、`native_decide`、自訂 axiom 都會使定理「未證明」。
 向量 driver 必須在成功時印出恰好一行 `LEANC-VECTORS-CHECKED <n>`，不符時印 `LEANC-VECTOR-MISMATCH k=v ...`。
@@ -235,8 +235,10 @@ int main(void) {
 ```
 
 * 每個分支至少一個 `LEANC_REACH`，呼叫之後至少一個。任何探針不可達 → `UNKNOWN`（vacuous）。
+* 要證明某個界限真的被探索到，在該界限上放一個探針：`if (len == MAX_LEN) LEANC_REACH("len_max");`。harness 的假設比 `MAX_LEN` 更嚴時，
+  這個探針不可達，結果是 `UNKNOWN`。`verification.input_bounds` 做不到這一點：它只是文字。
 * 每個 `nondet_*` 都要有宣告：`leanc.h` 宣告了 `nondet_int`、`nondet_uint`、`nondet_long`、`nondet_ulong`、`nondet_llong`、`nondet_size_t`、`nondet_char`、`nondet_uchar`、`nondet_short`、`nondet_bool`、`nondet_int32_t`、`nondet_uint32_t`、`nondet_int64_t`、`nondet_uint64_t`，其他的在 harness 中以明確的回傳型別宣告（如 `unsigned long long nondet_ulonglong(void);`）。CBMC 把未宣告的函式當成回傳 `int`，輸入只涵蓋 `int` 的值；CBMC 的 `function 'f' is not declared` 警告會使 `cbmc` 關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。沒有型別說明符的宣告（如 `extern nondet_wide();`，或沒有型別的 K&R 參數）會被 CBMC 默默當成 `int`；`cbmc` 關卡以 gcc `-Wimplicit-int -Wmissing-parameter-type` 檢查每個前處理後的單元，任何帶這兩個標記的診斷都列為 `implicit-int`，關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。gcc 遇到語法錯誤會略過其後的內容，因此 gcc 回報的任何帶原始碼位置的 `error:`（例如 CBMC 專用語法 `__CPROVER_bool`、契約、迴圈不變式，或 `-std=gnu89` 下的 C99 `for` 宣告）也會使關卡不會 PASS（無違規時為 `INCONCLUSIVE`；違規仍是反例），列於 `details.implicit_int_check.gcc_errors`。這三處的「違規仍是反例」仍受無函式本體規則限制：函式沒有函式本體、且不是 `nondet_*`、`__CPROVER*`、`__builtin_prefetch`、`__builtin_expect` 時，路徑中對名為 `return_value_<f>` 的變數（CBMC 存放呼叫回傳值的暫存變數，程式中同名的變數也算）有賦值的違規，以及 CBMC 自己針對它回報的 `<caller>.no-body.<f>` 屬性違規，都是 `unmodelled-callee` 診斷，不是反例，不論失敗的檢查是否依賴該值（未宣告或沒有型別說明符的函式若沒有函式本體也一樣；CBMC 何時寫入該暫存變數，見 README.zh-Hant.md「關卡規則」表的「無函式本體的函式（CBMC）」列）。明確寫成 `int nondet_x(void);` 仍只涵蓋 `int` 的值（harness 即規格，屬設計行為）。
-* 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。
+* 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。實作通過之後，`leanc spec strength <spec>` 會列出測試與 harness 仍放行的小改動（見 trust-model.md）。
 * `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義（`coverage: true` 可協助發現）。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
 

@@ -295,6 +295,7 @@ class RunRecord(_Model):
     initial_verification: VerificationResult | None = None
     repair_rounds: list[RepairRound] = Field(default_factory=list)
     messages: list[str] = Field(default_factory=list)
+    changed_during_run: list[str] = Field(default_factory=list)
     started_at: str = Field(default_factory=utcnow)
     finished_at: str | None = None
     artifacts: dict[str, RunRelativePath] = Field(default_factory=dict)

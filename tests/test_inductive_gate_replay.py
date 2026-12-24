@@ -7,6 +7,8 @@ import pytest
 from cprover_support import measured_toolchain
 from inductive_build_support import TALLY_SOURCE, tally_context, tally_spec_data
 from inductive_gate_support import (
+    CBMC_LABELS,
+    PROPERTIES_LABEL,
     VACUITY_LABEL,
     VERIFY_LABEL,
     codes,
@@ -29,6 +31,7 @@ from leanc.specs.model import MANDATORY_CHECKS
 NO_LIBRARY = "--no-library"
 VIOLATED = "FAILURE"
 EXIT_VIOLATED = 10
+PROBE_PREFIXES = ("leanc_reach:", "leanc_function:", "leanc_loop:", "leanc_return:")
 EXTRA_CHECKS = ("unsigned-overflow", "memory-leak")
 CLEAR_LOOP = "tally_clear.0"
 BELOW_LOOP = "tally_below.0"
@@ -83,18 +86,20 @@ def test_recorded_gate_passes_with_no_reason_code(tmp_path, recording):
         assert needed in result.summary, needed
 
 
-def test_cbmc_runs_check_the_mandatory_classes_only_with_no_library(tmp_path, recording):
-    data = tally_spec_data(checks=list(EXTRA_CHECKS))
-    result = gate(tmp_path, recording, data)
-    verify, vacuity = result.details["argv"][VERIFY_LABEL], result.details["argv"][VACUITY_LABEL]
+def test_cbmc_runs_get_exactly_these_arguments(tmp_path, recording):
+    result = gate(tmp_path, recording, tally_spec_data(checks=list(EXTRA_CHECKS), object_bits=16))
+    verify, properties, vacuity = (result.details["argv"][label] for label in CBMC_LABELS)
+    listed = next(entry for entry in recording if entry["label"] == PROPERTIES_LABEL)
+    (names,) = [message["properties"] for message in json.loads(listed["stdout"]) if "properties" in message]
+    probes = [entry["name"] for entry in names if entry["description"].startswith(PROBE_PREFIXES)]
+    bound = [NO_LIBRARY, "--unwind", "4", "--unwinding-assertions"]
     mandatory = [CHECK_FLAGS[check] for check in MANDATORY_CHECKS]
-    assert [arg for arg in verify if arg in CHECK_FLAGS.values()] == mandatory
-    assert not set(vacuity) & set(CHECK_FLAGS.values())
-    for argv in (verify, vacuity):
-        assert argv[2] == NO_LIBRARY
-        assert argv[argv.index("--unwind") + 1] == "4" and "--unwinding-assertions" in argv and argv[-1] == "--json-ui"
-        assert argv[1].endswith("dfcc.goto")
-    assert verify[1] != vacuity[1]
+    assert verify[2:] == [NO_LIBRARY, *mandatory, *bound[1:], "--no-self-loops-to-assumptions", "--object-bits", "16", "--json-ui"]
+    assert properties[2:] == [*bound, "--object-bits", "16", "--json-ui", "--show-properties"]
+    selected = [argument for name in probes for argument in ("--property", name)]
+    assert vacuity[2:] == [*bound, "--object-bits", "16", *selected, "--json-ui"] and len(probes) == 15
+    assert verify[0] == properties[0] == vacuity[0] and verify[1].endswith("verify/dfcc.goto")
+    assert properties[1] == vacuity[1] and vacuity[1].endswith("vacuity/dfcc.goto")
 
 
 @pytest.mark.parametrize("unwind, expected", [(1, "4"), (9, "9")])
@@ -111,7 +116,7 @@ def test_object_bits_reach_cbmc(tmp_path, recording):
         assert argv[argv.index("--object-bits") + 1] == "16"
 
 
-@pytest.mark.parametrize("label", [VERIFY_LABEL, VACUITY_LABEL])
+@pytest.mark.parametrize("label", CBMC_LABELS)
 def test_a_timed_out_run_is_a_timeout_never_a_pass(tmp_path, recording, label):
     result = gate(tmp_path, mutated(recording, label, lambda entry: entry.update(timed_out=True)))
     assert result.outcome is Outcome.TIMEOUT and result.status is Status.TIMEOUT
@@ -122,7 +127,7 @@ def test_a_timed_out_run_is_a_timeout_never_a_pass(tmp_path, recording, label):
     ]
 
 
-@pytest.mark.parametrize("label", [VERIFY_LABEL, VACUITY_LABEL])
+@pytest.mark.parametrize("label", CBMC_LABELS)
 def test_a_killed_run_is_an_error(tmp_path, recording, label):
     result = gate(tmp_path, mutated(recording, label, lambda entry: entry.update(signal=9, exit_code=-9)))
     assert result.outcome is Outcome.ERROR and codes(result) == [Reason.TOOL_ERROR]
@@ -136,10 +141,35 @@ def test_an_error_message_is_an_error(tmp_path, recording, label, text, shown):
     assert result.outcome is Outcome.ERROR and shown in result.summary
 
 
-@pytest.mark.parametrize("label", [VERIFY_LABEL, VACUITY_LABEL])
+@pytest.mark.parametrize("label", CBMC_LABELS)
 def test_truncated_or_unparsable_output_is_an_error(tmp_path, recording, label):
     result = gate(tmp_path, mutated(recording, label, lambda entry: entry.update(stdout=entry["stdout"][:500])))
     assert result.outcome is Outcome.ERROR
+
+
+UNREADABLE_PROPERTY_LISTS = {
+    "an error message": (lambda messages: messages.append({"messageType": "ERROR", "messageText": "bad"}), "reported errors"),
+    "no list": (lambda messages: messages.clear(), "expected one properties list, found 0"),
+    "two lists": (lambda messages: messages.append({"properties": []}), "expected one properties list, found 2"),
+    "not a list": (lambda messages: messages[-1].update(properties={}), "expected one properties list"),
+    "a property without a name": (lambda messages: messages[-1]["properties"].append({"description": "x"}), "no name"),
+    "an entry that is no object": (lambda messages: messages[-1]["properties"].append("main.assertion.1"), "no name"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNREADABLE_PROPERTY_LISTS))
+def test_an_unreadable_property_list_is_an_error_before_the_vacuity_run(tmp_path, recording, case):
+    change, shown = UNREADABLE_PROPERTY_LISTS[case]
+    result = gate(tmp_path, mutated(recording, PROPERTIES_LABEL, messages_edit(change)))
+    assert result.outcome is Outcome.ERROR and codes(result) == [Reason.TOOL_ERROR]
+    assert shown in result.summary
+    assert PROPERTIES_LABEL in result.details["argv"] and VACUITY_LABEL not in result.details["argv"]
+    assert result.invocations[-1].argv[-1] == "--show-properties"
+
+
+def test_a_failed_property_listing_is_an_error(tmp_path, recording):
+    result = gate(tmp_path, mutated(recording, PROPERTIES_LABEL, lambda entry: entry.update(exit_code=6)))
+    assert result.outcome is Outcome.ERROR and "exit code 6" in result.summary
 
 
 def test_an_exit_code_that_contradicts_the_results_is_an_error(tmp_path, recording):

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from reports_support import _section
 
 from leanc.cli import main
 from leanc.foundation.models import StageResult
@@ -18,6 +19,7 @@ from leanc.pipeline.controller import (
     memory_limitations,
     verify,
 )
+from leanc.reports.markdown import render_verification_md
 from leanc.specs.loader import load_spec
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -28,7 +30,9 @@ LEAN_EXAMPLE = "lean_clamp"
 PLAIN_EXAMPLE = "safe_array_get"
 SAFE_ARRAY_CHECKS = "checks: [unsigned-overflow, conversion]"
 SAFE_ARRAY_GATES = "gates: [compile, static_analysis, sanitizer, cbmc]"
+SANITIZER_ONLY_GATES = "gates: [compile, static_analysis, sanitizer]"
 TESTS_SECTION = "tests:\n"
+UNINITIALISED_READS = "reads of uninitialised memory"
 
 
 def _stage(stage: str, outcome: Outcome, summary: str = "stub") -> StageResult:
@@ -134,6 +138,15 @@ def test_leak_sanitizer_and_cbmc_limitations_are_reported(example_copy, tmp_path
     assert TEST_PATHS_ONLY_LEAK_LIMITATION in result.limitations
     assert CBMC_MEMORY_MODEL_LIMITATION in result.limitations
     assert NO_LEAK_CHECK_LIMITATION not in result.limitations
+
+
+@pytest.mark.parametrize("edits, tools", [({}, ["LeakSanitizer", "CBMC"]), ({SAFE_ARRAY_GATES: SANITIZER_ONLY_GATES}, ["LeakSanitizer"])])
+def test_the_report_names_uninitialised_reads_as_not_detected(edits, tools, example_copy, tmp_path, monkeypatch, capsys):
+    root = _approved(example_copy, PLAIN_EXAMPLE, edits)
+    _all_pass(monkeypatch)
+    limitations = _section(render_verification_md(_verify(root, tmp_path)), "Limitations").splitlines()
+    named = [line for line in limitations if UNINITIALISED_READS in line]
+    assert len(named) == len(tools) and all(tool in line for tool, line in zip(tools, named)), limitations
 
 
 def test_cbmc_memory_leak_check_removes_the_test_paths_only_limitation(example_copy, tmp_path, monkeypatch, capsys):

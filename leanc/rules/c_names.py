@@ -7,26 +7,44 @@ from leanc.lang.c_identifiers import HARNESS_INPUT_PREFIX, RESERVED_IDENTIFIER_R
 __all__ = [
     "ALLOWED_IMPORTS",
     "COMPILER_RT_ARITHMETIC_HELPER_RE",
+    "CTYPE_TABLE_FUNCTIONS",
     "DANGEROUS_NAMES",
     "LIBC_NAMES",
+    "LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL",
+    "LIBRARY_FUNCTIONS_WITH_CBMC_MODEL",
     "TERMINATION_NAMES",
     "forbidden_definition",
     "is_dangerous_import",
     "is_verifier_hook",
 ]
 
-ALLOWED_IMPORTS: frozenset[str] = frozenset(
+LIBRARY_FUNCTIONS_WITH_CBMC_MODEL: frozenset[str] = frozenset(
     {
-        "memcpy", "memmove", "memset", "bzero", "memcmp", "memchr",
-        "strlen", "strnlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat",
-        "strchr", "strrchr", "strstr",
+        "memcpy", "memmove", "memset", "bzero", "memcmp",
+        "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat", "strchr", "strrchr",
         "malloc", "calloc", "realloc", "free",
         "abs", "labs", "llabs",
-        "__assert_fail", "__assert_rtn", "_wassert",
-        "printf", "fprintf", "puts", "putchar", "fputs", "fputc", "putc", "stdout", "stderr",
+        "printf", "fprintf", "puts", "putchar", "fputs",
+    }
+)
+LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL: frozenset[str] = frozenset({"memchr", "strnlen", "strstr", "fputc", "putc"})
+_NAMES_BEHIND_STANDARD_MACROS: frozenset[str] = frozenset(
+    {
+        "__assert_fail", "__assert_rtn", "_wassert", "stdout", "stderr",
         "__errno_location", "__error", "_errno", "__stack_chk_fail", "__stack_chk_guard",
     }
 )
+ALLOWED_IMPORTS: frozenset[str] = (
+    LIBRARY_FUNCTIONS_WITH_CBMC_MODEL | LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL | _NAMES_BEHIND_STANDARD_MACROS
+)
+CTYPE_TABLE_FUNCTIONS: dict[str, tuple[str, ...]] = {
+    "__ctype_b_loc": (
+        "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace",
+        "isupper", "isxdigit",
+    ),
+    "__ctype_tolower_loc": ("tolower",),
+    "__ctype_toupper_loc": ("toupper",),
+}
 
 COMPILER_RT_ARITHMETIC_HELPER_RE = re.compile(
     r"^__(?:u?div|u?mod|mul|mulo|ashl|ashr|lshr|neg|u?cmp|popcount|parity|clz|ctz|ffs|bswap)[a-z]*[23]$"

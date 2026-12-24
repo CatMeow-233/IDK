@@ -16,12 +16,9 @@ from inductive_repair_support import RecordingMockProvider, write_mock_rounds
 
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status, exit_code
+from leanc.pipeline.attempt_feedback import INDUCTIVE_ACCEPTED_NOTE, PROOF_FEEDBACK_HEAD
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON, verify
-from leanc.pipeline.repair_loop import (
-    INDUCTIVE_ACCEPTED_NOTE,
-    PROOF_FEEDBACK_HEAD,
-    repair_loop,
-)
+from leanc.pipeline.repair_loop import repair_loop
 from leanc.repair.policy import CONTRACTS_ONLY_RULE, INDUCTIVE_CODE_EDIT_RULE
 from leanc.specs.loader import load_spec
 from leanc.specs.model import INDUCTIVE_GATE

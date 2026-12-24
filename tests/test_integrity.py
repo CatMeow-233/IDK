@@ -244,6 +244,7 @@ def test_missing_tools_are_tool_errors_not_passes(example_copy, needs_clang, tmp
     (ctx.snapshot_dir / SAFE[1]).write_text((FIX / "cand_exit.c").read_text())
     res = run_integrity(ctx)
     assert res.outcome is Outcome.FAIL and "TERMINATION" in _rules(res) and "could not run" in res.summary
+    assert res.details["problems"]
 
 
 def test_missing_object_is_a_tool_error(example_copy, needs_clang, tmp_path):

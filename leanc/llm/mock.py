@@ -173,7 +173,7 @@ def deterministic_summary(result: VerificationResult) -> str:
         lines.append("No failures were reported.")
     if status == "VERIFIED_BOUNDED":
         lines.append(
-            "VERIFIED_BOUNDED holds only within the approved harness, input bounds and unwind limit; it is not a proof."
+            "VERIFIED_BOUNDED holds only for the inputs the approved harness allows, within the unwind limit; it is not a proof."
         )
     if status == "VERIFIED_INDUCTIVE":
         lines.append(INDUCTIVE_SUMMARY_SCOPE)

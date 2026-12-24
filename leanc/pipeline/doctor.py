@@ -34,12 +34,19 @@ from leanc.foundation.sandbox import (
 from leanc.rules.predefined_macros import PREDEFINED_MACRO_DUMP_ARGS, parse_predefined_macros
 from leanc.specs.approval import leanc_home
 from leanc.specs.model import CompileConfig
-from leanc.toolchain.cprover import TESTED_INDUCTIVE_CBMC, CproverPin, ToolRelease, cprover_pin, pinned_releases_text
+from leanc.toolchain.cprover import (
+    TESTED_INDUCTIVE_CBMC,
+    CproverPin,
+    ToolRelease,
+    cprover_pin,
+    pinned_releases_text,
+    unmeasured_bounded_release,
+)
 from leanc.toolchain.cxx import find_clangxx
 from leanc.toolchain.dwarfdump import DWARFDUMP_ENV, DWARFDUMP_NAME, dwarfdump_problem, find_llvm_dwarfdump
 from leanc.toolchain.environment import toolchain
 from leanc.toolchain.framac import INSTALL_HINT as WP_HINT
-from leanc.toolchain.framac import find_framac
+from leanc.toolchain.framac import find_framac, unmeasured_framac_release
 from leanc.toolchain.lean import INSTALL_HINT as LEAN_HINT
 from leanc.toolchain.lean import find_lean
 from leanc.toolchain.tools import GOTO_CC_ENV, GOTO_INSTRUMENT_ENV, find_cbmc, find_clang, find_tool, tool_version
@@ -216,6 +223,10 @@ def _gcc_check() -> Check:
     return Check(GCC, True, required, f"{gcc}: {tool_version(gcc)}")
 
 
+def _warning(problem: str | None) -> str:
+    return f"; warning: {problem}" if problem else ""
+
+
 def _cbmc_check(cbmc: str | None, workdir: Path) -> Check:
     if not cbmc:
         return Check("cbmc", False, True, "not found", f"install CBMC ({_install_hint()}) or set LEANC_CBMC")
@@ -227,11 +238,13 @@ def _cbmc_check(cbmc: str | None, workdir: Path) -> Check:
         env=minimal_env(),
     )
     ok = any(marker in result.stdout for marker in CBMC_SUCCESS_MARKERS)
+    version = tool_version(cbmc)
     return Check(
         "cbmc",
         ok,
         True,
-        f"{cbmc}: {tool_version(cbmc)}"
+        f"{cbmc}: {version}"
+        + _warning(unmeasured_bounded_release(version))
         + ("" if ok else f"; probe failed: {(result.error or result.stderr)[-SHOWN_RUN_STDERR_CHARS:]}"),
         "" if ok else "CBMC needs a working C preprocessor (gcc or clang on PATH)",
     )
@@ -378,9 +391,9 @@ def _framac_check() -> Check:
     framac = find_framac()
     if not framac:
         return Check("frama-c-wp (wp gate)", False, False, "not found", WP_HINT)
-    detail = f"{framac.frama_c}: {tool_version(framac.frama_c)}" + (
-        f"; why3 {framac.why3}" if framac.why3 else "; why3 missing"
-    )
+    version = tool_version(framac.frama_c)
+    detail = f"{framac.frama_c}: {version}" + (f"; why3 {framac.why3}" if framac.why3 else "; why3 missing")
+    detail += _warning(unmeasured_framac_release(version))
     return Check("frama-c-wp (wp gate)", bool(framac.why3), False, detail, "" if framac.why3 else WP_HINT)
 
 

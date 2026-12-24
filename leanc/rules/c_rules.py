@@ -103,7 +103,7 @@ RULES: dict[str, str] = {
     "WARNING_SUPPRESSION": "static-analyzer suppression attributes",
     "TERMINATION": "process termination or non-local control flow (exit, _exit, abort, atexit, longjmp, raise, "
     "signal, __builtin_trap, ...): CBMC prunes such paths, native tests report success",
-    "DANGEROUS_IMPORT": "imports a function that is not on the allowlist of faithfully modelled library functions "
+    "DANGEROUS_IMPORT": "imports a function that is not on the allowlist of library functions "
     "(process, network, dynamic loading, threads, sanitizer control, weak references, anything unmodelled); a "
     "non-library function a protected header declares, or a function only a protected header's own macro or static "
     "inline code calls, is also allowed",

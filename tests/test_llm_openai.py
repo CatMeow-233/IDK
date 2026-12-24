@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from leanc.foundation.errors import ProviderError
+from leanc.foundation.errors import MalformedAnswerError, ProviderError
 from leanc.foundation.models import (
     CounterexampleInput,
     Diagnostic,
@@ -367,9 +367,10 @@ def test_401_is_not_retried_and_never_leaks_the_key(fake, make, spec, tmp_path, 
 )
 def test_malformed_or_failed_responses_raise(fake, make, spec, reply, match):
     fake.push(reply)
-    with pytest.raises(ProviderError, match=match):
+    with pytest.raises(ProviderError, match=match) as raised:
         make(max_retries=0).generate_code(codegen_req(spec))
     assert len(fake.requests) == 1
+    assert isinstance(raised.value, MalformedAnswerError) is ("malformed model answer" in str(raised.value))
 
 
 def test_redirects_are_not_followed(fake, make, spec):

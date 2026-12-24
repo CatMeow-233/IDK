@@ -37,12 +37,12 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 | L1 | `leanc/specs` | `compile_options`、`model`、`loader`、`approval` | foundation |
 | L1 | `leanc/lang` | `c_lexer`、`c_identifiers`、`c_expr_lexer`、`c_expr`、`cpp_lexer`、`lean_lexer`、`clang_ast`、`preprocessed_text` | foundation |
 | L1 | `leanc/reports` | `json_report`、`markdown` | foundation |
-| L2 | `leanc/rules` | `definitions`、`acsl`、`c_names`、`c_rules`、`cpp_rules`、`findings`、`predefined_macros`、`preprocessor`、`source`、`stack_checks`、`symbol_types`、`lean_rules`、`editable_definitions`、`loop_contracts`、`loop_sites`、`c_symbols`、`iso_c_library`、`cbmc_library_models`、`glibc_names`、`system_spans`、`include_trace`、`unit_text`、`literal_prefixes`、`record_layout`、`record_census`、`line_control`、`tag_spellings` | foundation、specs、lang |
+| L2 | `leanc/rules` | `definitions`、`acsl`、`c_names`、`c_rules`、`cpp_rules`、`findings`、`predefined_macros`、`preprocessor`、`source`、`stack_checks`、`symbol_types`、`lean_rules`、`editable_definitions`、`loop_contracts`、`loop_sites`、`c_symbols`、`iso_c_library`、`cbmc_library_models`、`glibc_names`、`system_spans`、`include_trace`、`unit_text`、`literal_prefixes`、`record_layout`、`record_census`、`line_control`、`tag_spellings`、`optional_checks`、`unit_view`、`harness_assumptions`、`mutants` | foundation、specs、lang |
 | L2 | `leanc/toolchain` | `tools`、`cxx`、`framac`、`lean`、`dwarfdump`、`environment`、`cprover`、`context` | foundation、specs |
 | L2 | `leanc/llm` | `base`、`parsing`、`prompts`、`cpp_prompts`、`wp_prompts`、`inductive_prompts`、`mock`、`openai_compat`、`factory` | foundation、specs |
 | L3 | `leanc/backends` | `clang`、`clang_diagnostics`、`flag_arity`、`analyzer`、`sarif`、`sanitizer`、`cbmc`、`counterexample`、`integrity`、`stack_check`、`termination`、`verifier_macros`、`inductive`、`wp`、`lean`、`approved_programs`、`c_interface`、`native_definitions`、`object_tools`、`dwarf_records`、`layout_dump` | foundation、specs、lang、rules、toolchain |
-| L3 | `leanc/repair` | `constructs`、`patch`、`policy` | foundation、specs、lang、rules |
-| L4 | `leanc/pipeline` | `controller`、`reason_codes`、`generation`、`repair_loop`、`inductive_code_guard`、`doctor`、`config`、`commands` | foundation、specs、lang、rules、toolchain、reports、llm、backends、repair |
+| L3 | `leanc/repair` | `constructs`、`patch`、`policy`、`code_rules` | foundation、specs、lang、rules |
+| L4 | `leanc/pipeline` | `controller`、`reason_codes`、`generation`、`repair_loop`、`write_back`、`freshness`、`repair_progress`、`repair_outlook`、`attempt_feedback`、`inductive_code_guard`、`strength`、`doctor`、`config`、`commands` | foundation、specs、lang、rules、toolchain、reports、llm、backends、repair |
 | L5 | `leanc/cli.py`、`leanc/__main__.py` | CLI（argparse）；`__main__` 只依賴 `cli` | 以上全部 |
 
 各層內的分工：
@@ -75,9 +75,12 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
   `build`（verify 與 vacuity 兩個程式）→ `steps`（工具執行、限制、逾時）、`runs`（cbmc argv：強制檢查、unwind）、`checks`（harness
   規則斷言、無法判定的性質、harness 斷言數量）、`evidence`（契約 ↔ CBMC 迴圈與五個迴圈類別）、`findings`（原因代碼、kind
   `unproved`）、`probes`（vacuity 探針判定）、`scope`（範圍敘述與 `details.scope`）、`problems`（建置問題 → 結果）→ `gate`。
-* `repair`：補丁處理（`patch`）與修復 / 生成政策（`policy.check_candidate` / `check_generated`，以 `lang` 與 `rules` 實作）。
+* `repair`：補丁處理（`patch`）與修復 / 生成政策（`policy.check_candidate` / `check_generated`，以 `lang` 與 `rules` 實作）；
+  `code_rules` 把同一份規則表與可呼叫的函式庫函式轉成生成與修復 prompt 的規則清單（只限 C，由 `pipeline` 放進請求）。
 * `pipeline`：驗證控制器、原因代碼（`reason_codes`：由階段資料導出 `VerificationResult.reason_codes`）、程式碼與規格草案生成、
-  修復迴圈與其 inductive 防護（`inductive_code_guard`：`INDUCTIVE_CODE_EDIT`）、`leanc doctor`、專案設定。
+  修復迴圈（`repair_loop`）、候選碼的改善判定（`repair_progress`）、提早停止（`repair_outlook`）、回合紀錄與給下一個
+  prompt 的回饋（`attempt_feedback`：最近一個被拒絕或還原的候選碼的差異、政策違規、新的或位置不同的錯誤與失敗、執行了卻沒有完整判決的關卡摘要）、
+  inductive 防護（`inductive_code_guard`：`INDUCTIVE_CODE_EDIT`）、`leanc doctor`、專案設定。
 
 ## 元件對應
 
@@ -85,14 +88,15 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 |---|---|---|
 | A. Specification Engine | `leanc/specs/model.py`、`loader.py`、`approval.py`、`leanc/pipeline/generation.py:draft_spec` | 規格 schema（pydantic，`extra="forbid"`）、YAML 重複鍵拒絕、語意雜湊、HMAC 簽章批准、版本規則、AI 草案 |
 | A'. 批准審查畫面 | `leanc/pipeline/commands/spec.py`（`spec approve`、`spec review`）、`leanc/backends/approved_programs.py`、`leanc/rules/editable_definitions.py` | 只顯示：在暫存快照（只含受保護檔，每個可編輯路徑放 `#error` + `.error` 佔位檔）中以 `cbmc --show-symbol-table` 與 `clang -c` + `nm -P` 讀出已批准程式從可編輯程式碼取得的連結層名稱（依程式判斷只有可編輯程式碼能定義的名稱、原生驅動程式只以非強定義形式定義的名稱、harness 在 harness 檔以外定義的名稱）；以 `#include` 包含可編輯檔或讀不到的程式為 `NOT READ`；每步 30 秒、總計 120 秒；`--yes` 不執行工具；「完整」只表示每個指定的程式都已讀取；inductive harness 從不讀取，永遠是 `NOT READ`（有 `inductive` 區段的 spec 的列表永遠不完整） |
-| B. Code Generation Engine | `leanc/pipeline/generation.py:generate_sources` | 只對已批准規格生成；輸出經 `check_generated` 政策檢查；只寫 editable 檔 |
+| A''. 規格強度的證據 | `leanc/pipeline/strength.py`、`leanc/pipeline/commands/strength.py`（`spec strength`）、`leanc/rules/mutants.py` | 只提供證據（C 規格）：對已通過的可編輯函式本體逐一做一處小改動，丟棄不能編譯或 `-O2` 目的檔不變的改動，其餘以 `verify(candidate=...)` 依序判定（不用執行緒），每個執行目錄判定後即刪除；結果寫入 `.leanc/runs/strength-*/strength.json`，不影響任何判定或批准 |
+| B. Code Generation Engine | `leanc/pipeline/generation.py:generate_sources` | 只對已批准規格生成；輸出經 `check_generated` 政策檢查；被拒絕的回答連同違規送回模型（最多 3 次回答，無法解析的回答只重試一次，重複的回答即結束），每次回答都經同一檢查；只寫 editable 檔 |
 | C. Compilation Engine | `leanc/backends/clang.py` | `clang -std=c17 -Wall -Wextra -Wpedantic -c`；診斷解析（檔案/行/欄/旗標）；warning 政策 |
 | C'. Source Integrity（強制） | `leanc/backends/integrity.py`、`leanc/backends/c_interface.py`、`leanc/lang/clang_ast.py`、`leanc/rules/c_rules.py`、`leanc/rules/c_symbols.py`、`leanc/rules/iso_c_library.py`、`leanc/rules/cbmc_library_models.py`、`leanc/rules/glibc_names.py`（由 `scripts/glibc_names.py` 產生並檢查）、`leanc/rules/system_spans.py`、`source.py`、`definitions.py`、`leanc/backends/cbmc/harness_definitions.py` | 物件檔符號/匯入/section 檢查、前處理層級規則；確保所有工具看到同一份程式。可編輯程式碼只能定義目標函式，以及受保護標頭檔宣告的函式或物件，且絕不能是函式庫名稱，目標函式也不例外（C 函式庫清單、ISO C17、CBMC 5.95.1 模型及其內部輔助函式、clang 內建函式、harness、inductive harness、測試驅動程式或單元的系統標頭宣告、固定的 glibc 2.39 名稱清單（標頭宣告加上 `libc.so.6`、`libm.so.6`、`libresolv.so.2` 的預設版本匯出）），也不能在不同位置（檔案或行號不同）定義 harness 也定義的外部函式或物件（CBMC 關卡，`ERROR`；檔案與行號都相同的定義不會被發現，例如 harness 與可編輯程式碼都編譯的受保護標頭檔中的定義）。它可以呼叫允許清單中的函式庫函式、另一個可編輯檔案定義的函式、受保護標頭檔宣告的非函式庫且非保留名稱的函式，以及只由受保護標頭檔自己的巨集或 static inline 輔助函式呼叫的函式；後者也包括受保護標頭檔宣告的保留名稱（可編輯程式碼直接呼叫它為 `DANGEROUS_IMPORT`）。只因受保護標頭檔宣告而被接受的專案 API 匯入，以及經由標頭巨集或輔助函式呼叫、且不因其他理由是函式庫名稱的保留名稱（不論在哪裡宣告，或完全沒有宣告），若沒有其他可編輯檔案定義，必須由每個原生驅動程式（`tests.driver`、`lean.vectors.driver`）定義；`leanc/backends/native_definitions.py` 以 sanitizer 建置的編譯選項加 `-c` 編譯驅動程式並以 `nm -P` 讀取定義，失敗為 `ERROR`。它不能終止行程 |
 | D. Static Analysis Engine | `leanc/backends/analyzer.py` | `clang --analyze --analyzer-output sarif`；SARIF 解析（含 code flow）；不支援時退回文字格式並記錄 |
-| E. Runtime Verification Engine | `leanc/backends/sanitizer/` | ASan/UBSan/LSan 建置可信測試；在 bubblewrap 沙箱中逐案例執行；逾時/輸出/記憶體限制 |
+| E. Runtime Verification Engine | `leanc/backends/sanitizer/` | ASan/UBSan/LSan 建置可信測試；在 bubblewrap 沙箱中逐案例執行；逾時/輸出/記憶體限制；結束碼不符的失敗說明附上程式 stderr 的最後幾行（受測程式碼也能寫入，只供參考） |
 | F. Formal Verification Engine | `leanc/backends/cbmc/` | CBMC 有界模型檢查；強制檢查類別；unwinding assertions；vacuity 探針；可選覆蓋率；逐一比對可編輯單元的 struct/union 佈局與 clang 的除錯資訊，並以另一次 clang 編譯的記錄清單核對除錯資訊是否列全（`record_layouts`、`symbol_records`、`leanc/backends/dwarf_records.py`、`leanc/backends/layout_dump.py`、`leanc/rules/record_layout.py`、`leanc/rules/record_census.py`）；佈局問題只會取代原本的 `PASS` |
 | G. Counterexample Analyzer | `leanc/backends/counterexample/` | 失敗性質、位置、輸入值、呼叫堆疊、精簡 trace、指紋（fingerprint） |
-| H. Repair Agent | `leanc/pipeline/repair_loop.py`、`leanc/repair/patch/`、`policy.py`、`leanc/llm/*` | 提案 → 補丁 → 政策 → 去重 → 快照驗證 → 改善判定 / 還原 |
+| H. Repair Agent | `leanc/pipeline/repair_loop.py`、`repair_progress.py`、`repair_outlook.py`、`attempt_feedback.py`、`leanc/repair/patch/`、`policy.py`、`leanc/llm/*` | 提案 → 補丁 → 政策 → 去重 → 快照驗證 → 改善判定 / 還原 |
 | I. Verification Controller | `leanc/pipeline/controller.py` | 關卡順序、略過規則、狀態彙總 |
 | J. Report Generator | `leanc/reports/json_report.py`、`leanc/reports/markdown/` | JSON 摘要、Markdown 報告（依偵測工具分組） |
 | F'. Deductive Verification（V2） | `leanc/backends/wp/`、`leanc/rules/acsl.py`、`leanc/toolchain/framac.py` | Frama-C/WP：受保護標頭中的 ACSL 契約 + `-wp-rte` + smoke test；唯一能產生 `PROVED` 的關卡 |
@@ -104,7 +108,8 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 ## 資料流與快照
 
 `generate`、`verify`、`repair`、`run` 在 `.leanc/runs/<run_id>/` 下寫 `run.json`、`report.md`、`leanc.log`（`spec draft` 也建立執行目錄並寫
-`leanc.log`，只有之後以輸入錯誤中止時才另有 `run.json` 與 `report.md`；其餘指令不建立執行目錄）；每次驗證（初次驗證在
+`leanc.log`，只有之後以輸入錯誤中止時才另有 `run.json` 與 `report.md`；`spec strength` 只建立 `.leanc/runs/strength-*/`，內有 `leanc.log` 與
+`strength.json`，從不寫 `run.json`；其餘指令不建立執行目錄）；每次驗證（初次驗證在
 `verify/`，修復回合在 `repair/round-N/verify/`）建立：
 
 ```
@@ -117,9 +122,10 @@ verification.json / verification.md
 
 批准檢查讀取的是 **snapshot** 中的受保護檔，因此「被檢查雜湊的位元組」就是「被驗證的位元組」，
 避免 time-of-check/time-of-use 差異。修復回合在各自的 `repair/round-N/verify/` 快照中驗證候選碼，
-工作區在迴圈期間不被修改；只有達到成功狀態，或在沒有 `cbmc` / `wp` 關卡的規格中所有必要關卡都通過（狀態仍為 `UNKNOWN`）的候選碼才會寫回，原檔備份在 `backup/before-writeback/`
+工作區在迴圈期間不被修改；只有達到成功狀態，或在沒有 `cbmc` / `wp` 關卡的規格中所有必要關卡都通過（狀態仍為 `UNKNOWN`）的候選碼才會寫回，而且只在每個可編輯檔仍是初次驗證讀到的位元組時寫回（否則不寫任何檔案），原檔備份在 `backup/before-writeback/`
 （`generate --force` / `run --regenerate` 覆寫前的原檔在 `backup/before-generate/`；上述兩種候選碼一律另存於
-`verified-candidate/`）。
+`verified-candidate/`）。記錄成功之前，規格與它所列的每個檔案還會與工作區比較一次；不同時狀態改為 `UNKNOWN`
+（見 [status-semantics.md](status-semantics.md) 的「執行期間工作區被修改」）。
 
 ## 關卡規則
 
@@ -131,7 +137,9 @@ verification.json / verification.md
    （`gates` 不含 `compile`）時它們一律 `SKIPPED`（未經檢查的程式不會被執行、模型檢查或證明）。
    `integrity` 的 `FAIL` 得 `STATIC_ANALYSIS_WARNING`（工具名 `leanc-integrity`），`ERROR` 得 `TOOL_ERROR`，
    `TIMEOUT` 得 `TIMEOUT`；`static_analysis` 照常執行。
-3. 除第 2 點外，其餘關卡互不阻擋（盡量蒐集資訊給修復代理），`--fail-fast` 可改變。
+3. 除第 2 點外，其餘關卡互不阻擋（盡量蒐集資訊給修復代理），`--fail-fast` 可改變。修復回合另有提早停止：每個關卡執行後，
+   若剩下的關卡不論結果如何都無法讓候選碼成為改善（以改善判定本身對每種最佳結果試算，`repair_outlook`），它們就是 `SKIPPED`。
+   一般的 `verify` 與修復前的第一次驗證不受影響。
 4. 彙總狀態取「最差」者；確定性缺陷優先於不確定結果（見 [status-semantics.md](status-semantics.md)）。
 5. `VERIFIED_BOUNDED` 需要所有必要關卡通過 **且** 包含 `cbmc` 關卡。
 6. `VERIFIED_INDUCTIVE` 另外需要必要的 `inductive` 關卡 PASS（規格驗證器要求它與 `cbmc` 一起列出）；必要的 `wp` 關卡也 PASS 時
