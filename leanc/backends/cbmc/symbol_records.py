@@ -7,7 +7,7 @@ from typing import Any
 from leanc.backends.cbmc.symbol_table import SOURCE_LOCATION_KEY, Symbol, SymbolTable, named_sub, node_id
 from leanc.rules.record_layout import Member, Record, RecordKind, RecordSet, record_label
 
-__all__ = ["RECORD_TAG_TYPES", "SEQUENCE_TYPES", "TypeSizes", "UnreadableType", "cbmc_records"]
+__all__ = ["COMPLEX_TYPE", "RECORD_TAG_TYPES", "SEQUENCE_TYPES", "TypeSizes", "UnreadableType", "cbmc_records"]
 
 RECORD_KINDS = {"struct": RecordKind.STRUCT, "union": RecordKind.UNION}
 RECORD_TAG_TYPES = frozenset({"struct_tag", "union_tag"})
