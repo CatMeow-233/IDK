@@ -13,10 +13,12 @@ from leanc.backends.cbmc.property_selection import (
     selection_args,
     unanswered_properties,
 )
+from leanc.backends.inductive.probes import is_probe
 from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.models import Diagnostic
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.loop_sites import MatchedLoop
 from leanc.specs.model import MANDATORY_CHECKS, Spec
@@ -86,9 +88,25 @@ def cbmc_argv(
     ]
 
 
+def _property_list_argv(steps: ToolSteps, program: Path, unwind: int) -> list[str]:
+    return [*cbmc_argv(steps, BuildMode.VACUITY, program, unwind), SHOW_PROPERTIES_FLAG]
+
+
+def probe_names(listed: list[dict]) -> list[str]:
+    return [entry["name"] for entry in listed if is_probe(entry)]
+
+
+def start_vacuity(steps: ToolSteps, program: Path, unwind: int) -> None:
+    def run_over_the_probes(listing: ProcResult) -> None:
+        listed = property_list(listing.stdout)
+        if not isinstance(listed, str):
+            steps.ctx.ahead(cbmc_argv(steps, BuildMode.VACUITY, program, unwind, probe_names(listed)), **steps.options)
+
+    steps.ctx.ahead(_property_list_argv(steps, program, unwind), run_over_the_probes, **steps.options)
+
+
 def listed_properties(steps: ToolSteps, program: Path, unwind: int) -> list[dict] | BuildProblem:
-    argv = [*cbmc_argv(steps, BuildMode.VACUITY, program, unwind), SHOW_PROPERTIES_FLAG]
-    run = steps.run(CproverTool.CBMC.value, PROPERTY_LIST_LABEL, argv)
+    run = steps.run(CproverTool.CBMC.value, PROPERTY_LIST_LABEL, _property_list_argv(steps, program, unwind))
     problem = steps.exit_problem(run)
     if problem is not None:
         return problem
