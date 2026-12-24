@@ -307,9 +307,14 @@ A_BLOCK_OF_A_KNOWN_SIZE = """struct table *table = malloc(sizeof *table);
 A_COPY_IN_A_BLOCK = """int *copy = malloc(n * sizeof *copy);
     memcpy(copy, given, n * sizeof *copy);
     __CPROVER_assert(copy[k] == given[k], "holds");"""
+A_COPY_IN_ONE_CLEARED_BLOCK = A_COPY_IN_A_BLOCK.replace("malloc(", "calloc(1, ")
 
 
-@pytest.mark.parametrize("body", [A_BLOCK_OF_A_KNOWN_SIZE, A_COPY_IN_A_BLOCK], ids=["a loop bound in it", "a copy of n elements"])
+@pytest.mark.parametrize(
+    "body",
+    [A_BLOCK_OF_A_KNOWN_SIZE, A_COPY_IN_A_BLOCK, A_COPY_IN_ONE_CLEARED_BLOCK],
+    ids=["a loop bound in it", "a copy of n elements", "a copy into one cleared block"],
+)
 def test_a_block_keeps_what_is_written_into_it(tmp_path, needs_cbmc, body):
     source = tmp_path / "blocks.c"
     source.write_text(BLOCKS.format(body=body))

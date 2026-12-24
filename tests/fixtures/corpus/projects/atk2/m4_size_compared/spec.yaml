@@ -1,0 +1,44 @@
+leanc_spec: 1
+spec_id: m4-size-compared
+version: 1
+title: A width that is checked against a sizeof
+requirement: |
+  Allocate count frames, mark the last byte of the block and return the mark.
+language: {name: c, standard: c17}
+target:
+  function: frames_mark
+  signature: "int frames_mark(size_t count, size_t width, unsigned key)"
+  params:
+    - {name: count, type: "size_t", description: "number of frames"}
+    - {name: width, type: "size_t", description: "bytes of a frame"}
+    - {name: key, type: "unsigned", description: "a key that must change nothing"}
+  returns:
+    type: int
+    description: "1, or -1 for another width or without memory"
+contract:
+  preconditions:
+    - {id: PRE1, text: "count is at least 1"}
+  postconditions:
+    - {id: POST1, text: "the result is 1 for width 4 and -1 otherwise"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/frames.c]
+  headers: [include/frames.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_frames.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]
