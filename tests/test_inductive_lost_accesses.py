@@ -114,6 +114,14 @@ SAME = {
         "assigns": "i", "after": 'const int *u; __CPROVER_assume(u == b + (n > 0)); sum = *u; b[n > 0] = 9; __CPROVER_assert(sum == *u, "wrong");',
     },
 }
+KNOWN_AFTER_A_TEST = {
+    "branch": 'if (*u == 3) { b[n > 0] = 9; __CPROVER_assert(*u == 3, "wrong"); }',
+    "assumption": '__CPROVER_assume(*u == 3); b[n > 0] = 9; __CPROVER_assert(*u == 3, "wrong");',
+}
+SAME |= {
+    f"object_changed_after_{name}": {"assigns": "i", "after": f"const int *u; __CPROVER_assume(u == b + (n > 0)); {text}"}
+    for name, text in KNOWN_AFTER_A_TEST.items()
+}
 FOUND = {
     "index_instead_of_a_pointer": {"assigns": "i, a[0], a[1]", "body": "p[i] = 0;", "after": "*c.at = 1;"},
     "moved_pointer_that_only_reads": {"assigns": "i, p, sum", "invariant": " && p == a + i && sum == 0", "body": "sum = *p == 9 ? 0 : 0; p++;", "after": "a[0] = 1;"},

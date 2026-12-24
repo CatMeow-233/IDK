@@ -127,7 +127,7 @@ def record_gate(ctx: BackendContext) -> tuple[StageResult, list[dict[str, Any]]]
             entry["stdout"] = to_placeholders(ctx, compact_cbmc_stdout(entry["stdout"]))
         elif label == ACCESSES_LABEL:
             listing = read_listing(entry["stdout"])
-            assert isinstance(listing, SymexListing) and not any(listing.unresolved.values()), listing
+            assert isinstance(listing, SymexListing) and not any(found.pointers for found in listing.stand_ins.values()), listing
             entry["stdout"] = NO_UNRESOLVED_POINTER
     return result, recorder.entries
 

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import os
 import re
+from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from leanc.backends.cbmc.output import CBMC_JSON
 from leanc.backends.cbmc.symbol_table import LINK_RENAME_RE
@@ -95,35 +96,57 @@ class LostAccess:
         return f"{self.location.short()}: a {self.kind} through {self.pointer}{inside}"
 
 
+@dataclass
+class StandIn:
+    pointers: dict[str, str] = field(default_factory=dict)
+    uses: int = 0
+    is_the_only_object: bool = False
+
+    @property
+    def shown(self) -> str:
+        return next(iter(self.pointers.values()))
+
+    @property
+    def can_become_a_constant(self) -> bool:
+        return self.is_the_only_object and self.uses > 1
+
+
 @dataclass(frozen=True)
 class SymexListing:
-    unresolved: dict[str, dict[str, str]]
+    stand_ins: dict[str, StandIn]
     steps: tuple[Step, ...]
 
-    def _unresolved(self, name: str, function: str | None) -> dict[str, str]:
-        same = {full: list(pointers.values()) for full, pointers in self.unresolved.items() if _without_scopes(full) == name}
-        visible = {full: shown for full, shown in same.items() if _is_visible(full, function)}
-        return {full: shown[0] for full, shown in ((visible or same) if same else {name: [SOME_POINTER]}).items() if shown}
+    def _unresolved(self, name: str, function: str | None) -> dict[str, StandIn]:
+        same = {full: found for full, found in self.stand_ins.items() if _without_scopes(full) == name}
+        visible = {full: found for full, found in same.items() if _is_visible(full, function)}
+        named = visible or same or {name: StandIn({name: SOME_POINTER})}
+        return {full: found for full, found in named.items() if found.pointers}
 
     def writes(self) -> Iterator[LostAccess]:
         for step in self.steps:
             if STAND_IN_RE.fullmatch(step.target) is not None:
-                for pointer in self._unresolved(step.target, step.place.function).values():
-                    yield LostAccess("write", pointer, step)
+                for found in self._unresolved(step.target, step.place.function).values():
+                    yield LostAccess("write", found.shown, step)
 
     def repeated_reads(self, with_an_address: Collection[str]) -> Iterator[LostAccess]:
         read: set[str] = set()
-        several = {_pointer_variable(name) for name, pointers in self.unresolved.items() if len(pointers) > 1}
-        changed = {name for name in self.unresolved if _pointer_variable(name) in several}
+        compared: dict[str, LostAccess] = {}
+        several = {_pointer_variable(name) for name, found in self.stand_ins.items() if len(found.pointers) > 1}
+        changed = {name for name in self.stand_ins if _pointer_variable(name) in several}
         for step in self.steps:
+            if STAND_IN_RE.fullmatch(step.target) is not None:
+                continue
             for name in STAND_IN_OF_A_POINTER_RE.findall(step.text):
-                for full, pointer in self._unresolved(name, step.place.function).items():
+                for full, found in self._unresolved(name, step.place.function).items():
                     if full in changed:
-                        yield LostAccess("read", pointer, step)
+                        yield LostAccess("read", found.shown, step)
                     read.add(full)
+                    if found.can_become_a_constant and not step.target:
+                        compared[full] = LostAccess("read", found.shown, step)
             if _as_written(step.target) in with_an_address or NOT_DECLARED_RE.fullmatch(step.target) is not None:
                 changed |= read
             changed |= {full for full in read if _without_scopes(_pointer_variable(full)) == step.target}
+            yield from (compared.pop(full) for full in changed & compared.keys())
 
 
 def names_with_an_address(units: Iterable[Unit]) -> frozenset[str]:
@@ -140,16 +163,20 @@ def _is_known_object(target: str) -> bool:
     return target.startswith(OBJECT) and not target.startswith(NUMBER_AS_ADDRESS) and STAND_IN_RE.search(target) is None
 
 
-def _unresolved_pointers(messages: list) -> dict[str, dict[str, str]]:
-    found: dict[str, dict[str, str]] = {}
+def _stand_ins(messages: list) -> dict[str, StandIn]:
+    stand_ins: dict[str, StandIn] = defaultdict(StandIn)
     for message in messages:
         if TARGETS_KEY not in message:
             continue
-        pointer = message[POINTER_KEY]
-        unresolved = {} if all(map(_is_known_object, message[TARGETS_KEY])) else {pointer: _shown(pointer)}
-        for name in STAND_IN_RE.findall(message[VALUE_KEY]):
-            found[name] = found.get(name, {}) | unresolved
-    return found
+        pointer, value = message[POINTER_KEY], message[VALUE_KEY]
+        is_resolved = all(map(_is_known_object, message[TARGETS_KEY]))
+        for name in STAND_IN_RE.findall(value):
+            found = stand_ins[name]
+            if not is_resolved:
+                found.pointers[pointer] = _shown(pointer)
+                found.uses += 1
+                found.is_the_only_object |= value == name
+    return dict(stand_ins)
 
 
 def place_of(line: str) -> Place | None:
@@ -184,6 +211,6 @@ def read_listing(listing: str) -> SymexListing | str:
     if not heading:
         return f"no line {STEPS_HEADING.strip()!r}"
     try:
-        return SymexListing(_unresolved_pointers(CBMC_JSON.decode(messages + END_OF_LIST)), tuple(_steps(steps)))
+        return SymexListing(_stand_ins(CBMC_JSON.decode(messages + END_OF_LIST)), tuple(_steps(steps)))
     except (*JSON_LOAD_ERRORS, KeyError, TypeError, AttributeError) as unreadable:
         return f"{type(unreadable).__name__}: {unreadable}"
