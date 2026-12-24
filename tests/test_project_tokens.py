@@ -12,7 +12,6 @@ from leanc.rules.project_tokens import (
     first_difference,
     inline_bodies_clang_may_omit,
     project_tokens,
-    tag_defined_twice,
     with_iso_asserts,
 )
 
@@ -221,33 +220,3 @@ def test_an_inline_function_of_the_project_that_is_not_static_may_hide_its_body(
 )
 def test_an_outside_inline_function_may_hide_its_body_where_the_unit_uses_it(outside, project, omitted):
     assert inline_bodies_clang_may_omit(_tokens(project), _tokens(f"{outside}\n{project}")) is omitted
-
-
-ONE_DEFINITION_FOR_EACH_TAG = (
-    "struct t; struct t { int a; }; struct t f(struct t x);",
-    "enum { A }; enum { B }; struct { struct { int x; } y; } z;",
-    "struct s { int a; }; struct t { struct s *p; } __attribute__((packed));",
-    'const char *s = "struct t {"; struct t { int a; };',
-    "union __attribute__((aligned(8))) t { int a; }; union __attribute__((aligned(8))) t x;",
-)
-TWO_DEFINITIONS_OF_ONE_TAG = (
-    "struct t { int a; }; void f(void) { struct t { char a; } x; }",
-    "enum t { A }; void f(void) { enum __attribute__((packed)) __attribute((aligned(8))) t { B }; }",
-    "void f(void) { struct t { int a; } x; } void g(void) { union t <% int a; %> x; }",
-    '# 1 "outside.h" 3\nstruct t { int a; };\n# 2 "a.c" 2\nvoid f(void) { struct\n# 1 "include/a.h" 1\nt { char a; } x; }',
-)
-
-
-@pytest.mark.parametrize("text", ONE_DEFINITION_FOR_EACH_TAG)
-def test_a_tag_with_one_definition_is_no_finding(text):
-    assert tag_defined_twice(project_tokens(MARKER + text, str)) is None
-
-
-@pytest.mark.parametrize("text", TWO_DEFINITIONS_OF_ONE_TAG)
-def test_a_second_definition_of_a_tag_is_found(text):
-    assert tag_defined_twice(project_tokens(MARKER + text, str)).text == "t"
-
-
-@pytest.mark.parametrize("cut", ["struct", "struct __attribute__", "enum __attribute__((", "union __attribute__((packed)) t"])
-def test_a_text_that_ends_inside_a_definition_defines_no_tag(cut):
-    assert tag_defined_twice(project_tokens(MARKER + cut, str)) is None

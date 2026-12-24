@@ -13,7 +13,7 @@ from leanc.backends.wp.argv import ENUM_TYPES_FLAG, GCC_ENUM_TYPES, INT_ENUM_TYP
 from leanc.backends.wp.clang_agreement import ENUM_TYPE_READ_AS_INT
 from leanc.backends.wp.gate import _WpRun
 from leanc.backends.wp.installation import tool_path
-from leanc.backends.wp.model_gaps import ENUM_CONSTANT, ENUM_IN_A_FUNCTION, ENUM_TYPES_DIR, ENUMS_READ_AS_ONE, WORD_OF_CLANG, ModelGap
+from leanc.backends.wp.model_gaps import ENUM_CONSTANT, ENUM_TYPES_DIR, ENUMS_READ_AS_ONE, TYPE_INSIDE, WORD_OF_CLANG, ModelGap
 from leanc.backends.wp.verdict import Verdict, first_stop
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
@@ -139,14 +139,40 @@ FRAMA_C_HAS_ANOTHER_ENUM = {
     "a constant of a contract": ("#include <netinet/in.h>\n/*@ ensures \\result == IPPROTO_MAX; */\nint other(int c);", "return a;", "IPPROTO_MAX = 263"),
     "a type": ("#define _XOPEN_SOURCE 700\n#include <regex.h>", "reg_errcode_t kept = a; return kept < 0;", "the enum type of reg_errcode_t is int"),
 }
-UNSURE_IN_A_FUNCTION = {
-    "a computed constant": ("enum { HALF = 4, WHOLE = 2 * HALF };", INT_ENUM_TYPES),
-    "the type of a constant": ("enum { LOW = (__typeof__(OFF))0 - 1 < 0 };", INT_ENUM_TYPES),
-    "a constant above int": ("enum { TOP = 0x80000000 };", GCC_ENUM_TYPES),
-    "a counted constant above int": ("enum { LOW = -1, TOP = 0x7fffffff, OVER };", GCC_ENUM_TYPES),
-    "an attribute in front of the enum": ("__attribute__((packed)) enum { NONE, FULL = 200 };", INT_ENUM_TYPES),
+OUTER_TYPES = "struct tag { int kept; };\nenum { CELLS = 8 };\n"
+INSIDE = {
+    "a qualified struct": "int add(int a, int b) { const struct tag { unsigned char kept; }; struct tag t; t.kept = a; return t.kept + b; }",
+    "a qualified enum": "int add(int a, int b) { enum tag { LOW = -1, HIGH } const; return a + b; }",
+    "a union beside other declarations": "int add(int a, int b) { int c = 0; union tag { int x; } u = { a }; return u.x + b + c; }",
+    "a struct with an attribute": "int add(int a, int b) { struct __attribute__((packed)) tag { char c; } t = { 1 }; return a + b + t.c; }",
+    "constants": "int add(int a, int b) { enum { LAST = CELLS, CELLS = 3 }; return LAST + a + b; }",
+    "a struct inside an unnamed one": "int add(int a, int b) { struct { struct tag { char c; } t; } s = {{ 1 }}; return a + b + s.t.c; }",
+    "a condition": "int add(int a, int b) { if (sizeof(struct tag { char c; }) == 1) { a++; } return a + b; }",
+    "a loop": "int add(int a, int b) { for (struct tag { int n; } i = { 0 }; i.n < 1; i.n++) { a++; } return a + b; }",
+    "a cast": "int add(int a, int b) { return (int)(enum { LOW, HIGH })a + b; }",
+    "a compound literal": "int add(int a, int b) { return (struct tag { int c; }){ a }.c + b; }",
+    "a size at file scope": "extern int table[sizeof(struct other { char c; })]; int add(int a, int b) { return a + b; }",
+    "a parameter": "int sub(struct tag { char c; } *p); int add(int a, int b) { return a + b; }",
+    "a parameter of a pointer": "typedef int (*run)(enum { LOW } a); int add(int a, int b) { return a + b; }",
+    "a parameter of the old style": "static int sub(p) struct tag { char c; } *p; { return p->c; } int add(int a, int b) { return a + b; }",
+    "a return type": "static enum { LOW, HIGH } sub(void) { return HIGH; } int add(int a, int b) { return a + b; }",
+    "a pragma behind the word": (
+        "int add(int a, int b) { if (sizeof(struct\n#pragma GCC diagnostic push\ntag { char c; }) == 1) { a++; } return a + b; }\n#pragma GCC diagnostic pop"
+    ),
 }
-SURE_IN_A_FUNCTION = "enum { CELLS = 8, ROOM = 2 * sizeof(int) }; enum step { START, NEXT = -1 } step = START;"
+RESOLVED_BY_FRAMA_C = (
+    "struct tag { struct part { int x; } part; enum { FIRST, LAST } end; } whole;\ntypedef struct tag tag;\nconst char *shown = \"(struct a {\";\n"
+    "int add(int a, int b) { struct tag t = whole; struct { char c; } v = { 1 }; typedef unsigned char small; small s = 1;\n"
+    "  { int LAST = 3; a = LAST - LAST + sizeof(union { char c; }) - 1; } return t.part.x * 0 + v.c + s - 2 + a + b; }\n"
+)
+RESOLVED_OTHERWISE_BY_FRAMA_C = {
+    "a qualifier in front": ("int x) { const struct t { char c; };", "sizeof(struct t)", 1, 4),
+    "a qualifier behind": ("int x) { struct t { char c; } const;", "sizeof(struct t)", 1, 4),
+    "an attribute": ("int x) { struct t { char c; } __attribute__((packed));", "sizeof(struct t)", 1, 4),
+    "a condition": ("int x) { if (sizeof(struct t { char c; }) == 1) { x = 0; }", "sizeof(struct t)", 4, 1),
+    "a parameter": ("struct t { char c; } *p, int x) {", "sizeof(struct t)", 1, 4),
+    "a constant defined again": ("int x) { enum { LAST = N, N = 1 };", "LAST", 8, 1),
+}
 HEADER_WORDS = {
     "a call at the end of a scope": ("cleanup", "static inline int own(int a) { int kept __attribute__((cleanup(drop))) = a; return kept; }"),
     "a signature": ("__PRETTY_FUNCTION__", "static inline int own(int a) { return a + (__PRETTY_FUNCTION__[0] == 'i'); }"),
@@ -269,9 +295,9 @@ def test_a_difference_outside_every_function_is_a_gap_of_the_file(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_clang")
-def test_an_enum_type_defined_in_an_expression_gives_no_verdict(tmp_path):
-    _, stop = _read(tmp_path, "int add(int a, int b) { return sizeof(enum { ONE }) + a + b; }\n")
-    assert stop.outcome is Outcome.ERROR and "enum { ONE }" in stop.summary
+def test_an_enum_type_defined_in_an_expression_is_a_gap(tmp_path):
+    gate, stop = _read(tmp_path, "int add(int a, int b) { return sizeof(enum { ONE }) + a + b; }\n")
+    assert (stop, gate.code_gaps) == (None, [("src/impl.c", 1, TYPE_INSIDE)])
 
 
 @pytest.mark.usefixtures("needs_clang")
@@ -363,20 +389,10 @@ def test_without_an_answer_of_frama_c_about_the_enums_there_is_no_verdict(tmp_pa
     assert stop.outcome is (Outcome.TIMEOUT if "timed_out" in change else Outcome.ERROR)
 
 
-@pytest.mark.usefixtures("needs_clang")
-@pytest.mark.parametrize(("definition", "without_an_enum_type"), UNSURE_IN_A_FUNCTION.values(), ids=UNSURE_IN_A_FUNCTION)
-def test_an_enum_in_a_function_that_frama_c_may_type_otherwise_is_a_gap(tmp_path, definition, without_an_enum_type):
-    source = '#include "add.h"\nenum __attribute__((packed)) shut { CLOSED } kept;\nint add(int a, int b) {\n  %s\n  return a + b; }\n'
-    assert _read(tmp_path, source % definition)[0].code_gaps == [("src/impl.c", 4, ENUM_IN_A_FUNCTION)]
-    assert _read(tmp_path / "sure", source % SURE_IN_A_FUNCTION)[0].code_gaps == []
-    gate, _ = _read(tmp_path / "constants", source.replace("enum __attribute__((packed)) shut { CLOSED } kept;", "") % definition)
-    assert (gate.enum_types, bool(gate.code_gaps)) == (without_an_enum_type, without_an_enum_type == GCC_ENUM_TYPES)
-
-
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
 @pytest.mark.parametrize(("defined", "merged"), [("enum __attribute__((packed)) level", True), ("enum level", False)])
 def test_two_enums_that_frama_c_merges_and_clang_sizes_otherwise_are_a_gap(tmp_path, defined, merged):
-    source = '#include "add.h"\n%s { NONE_1, FULL };\nint %s(int a, int b) { enum level kept = (enum level)a; return (int)kept + b; }\n'
+    source = '#include "add.h"\n%s { NONE, FULL };\nint %s(int a, int b) { enum level kept = (enum level)a; return (int)kept + b; }\n'
     ctx = make_project(tmp_path, header=HEADER, src=source % ("enum level", "add"))
     Path(ctx.snapshot_dir, "src/other.c").write_text(source % (defined, "sub"))
     ctx.spec.sources.editable.append("src/other.c")
@@ -384,16 +400,27 @@ def test_two_enums_that_frama_c_merges_and_clang_sizes_otherwise_are_a_gap(tmp_p
     assert gate.code_gaps == ([("src/other.c", None, ENUMS_READ_AS_ONE.format("NONE, FULL"))] if merged else []) and stop is None
 
 
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("source", INSIDE.values(), ids=INSIDE)
+def test_a_type_that_is_not_defined_at_file_scope_is_a_gap(tmp_path, source):
+    gate, stop = _read(tmp_path, f'#include "add.h"\n{OUTER_TYPES}\n{source}\n')
+    assert stop is None and ("src/impl.c", 5, TYPE_INSIDE) in gate.code_gaps
+    in_header = source.replace("int add(", "static inline int own(")
+    gate, _ = _read(tmp_path / "header", '#include "add.h"\nint add(int a, int b) { return own(a, b); }\n', f"{HEADER}{OUTER_TYPES}{in_header}\n")
+    assert ("include/add.h", 5, TYPE_INSIDE) in gate.code_gaps
+
+
 @pytest.mark.usefixtures("needs_framac", "needs_clang")
-@pytest.mark.parametrize("keyword", ["enum", "struct"])
-def test_a_tag_that_frama_c_looks_up_outside_the_function_is_an_error(tmp_path, keyword):
-    outside, inside = {"enum": ("NONE", "LOW, HIGH = 255"), "struct": ("int kept;", "unsigned char kept;")}[keyword]
-    definitions = f"{keyword} t {{ {outside} }};\nint add(int a, int b) {{ {keyword} t {{ {inside} }} __attribute__((packed));"
+def test_types_and_names_that_frama_c_resolves_as_clang_does_are_accepted(tmp_path):
+    ctx = make_project(tmp_path, header=HEADER, src=f'#include "add.h"\n#include <stdio.h>\n{RESOLVED_BY_FRAMA_C}')
+    gate, stop = compare_with_the_enums_of_the_code(ctx)
+    assert (stop, gate.code_gaps) == (None, [])
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize(("inside", "read", "in_the_build", "by_frama_c"), RESOLVED_OTHERWISE_BY_FRAMA_C.values(), ids=RESOLVED_OTHERWISE_BY_FRAMA_C)
+def test_frama_c_takes_another_type_or_value_for_one_defined_inside(tmp_path, inside, read, in_the_build, by_frama_c):
     unit = tmp_path / "unit.i"
-    unit.write_text(f'{definitions} _Static_assert(sizeof({keyword} t) == 4, ""); return a + b; }}\n')
-    assert _frama_c_accepts(unit, GCC_ENUM_TYPES) and not _clang_accepts(unit)
-    source = f'#include "add.h"\n{definitions} {keyword} t *p = 0; return p == 0 ? a + b : 0; }}\n'
-    _, stop = compare_with_the_enums_of_the_code(make_project(tmp_path, header=HEADER, src=source))
-    assert stop.outcome is Outcome.ERROR and "src/impl.c:3 defines the tag t " in stop.summary
-    without_attributes = make_project(tmp_path / "plain", header=HEADER, src=source.replace("__attribute__((packed))", ""))
-    assert compare_with_the_enums_of_the_code(without_attributes)[1] is None
+    for value in (in_the_build, by_frama_c):
+        unit.write_text(f'struct t {{ int a; }};\nenum {{ N = 8 }};\nint f({inside} _Static_assert({read} == {value}, ""); return x; }}\n')
+        assert (_clang_accepts(unit), _frama_c_accepts(unit, INT_ENUM_TYPES)) == (value == in_the_build, value == by_frama_c)
