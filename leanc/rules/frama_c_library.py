@@ -1,17 +1,21 @@
 from __future__ import annotations
 
-__all__ = ["CONTRACTS_SILENT_ABOUT_ERRNO", "COMPARED_CONTRACTS"]
+__all__ = ["ACCEPTED_CONTRACTS", "COMPARED_CONTRACTS", "CONTRACTS_SILENT_ABOUT_ERRNO", "CONTRACTS_WITHOUT_A_RESULT"]
 
-CONTRACTS_SILENT_ABOUT_ERRNO: frozenset[str] = frozenset(
-    {"calloc", "fprintf", "fputc", "fputs", "malloc", "printf", "putc", "putchar", "puts"}
+CONTRACTS_WITHOUT_A_RESULT: frozenset[str] = frozenset(
+    {"__FC_assert", "abort", "exit", "fprintf", "fputc", "fputs", "printf", "putc", "putchar", "puts"}
 )
-COMPARED_CONTRACTS: frozenset[str] = CONTRACTS_SILENT_ABOUT_ERRNO | frozenset(
+COMPARED_CONTRACTS: frozenset[str] = frozenset(
     {
-        "__FC_assert", "__finite", "__finitef", "__fc_isinf", "__fc_isinff",
-        "abort", "abs", "bzero", "exit", "fabs", "fabsf", "free", "labs", "llabs",
+        "__finite", "__finitef", "__fc_isinf", "__fc_isinff",
+        "abs", "bzero", "calloc", "fabs", "fabsf", "free", "labs", "llabs", "malloc",
         "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace", "isupper", "isxdigit",
         "tolower", "toupper",
         "memcmp", "memcpy", "memmove", "memset", "strcat", "strchr", "strcmp", "strcpy", "strlen", "strncat", "strncmp", "strncpy",
         "strnlen", "strrchr", "strstr",
     }
+)
+ACCEPTED_CONTRACTS: frozenset[str] = COMPARED_CONTRACTS | CONTRACTS_WITHOUT_A_RESULT
+CONTRACTS_SILENT_ABOUT_ERRNO: frozenset[str] = frozenset(
+    {"calloc", "fprintf", "fputc", "fputs", "malloc", "printf", "putc", "putchar", "puts"}
 )

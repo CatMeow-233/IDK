@@ -13,7 +13,7 @@ from leanc.backends.wp import run_wp
 from leanc.backends.wp.installation import framac_libc_dir
 from leanc.backends.wp.library_contracts import OTHER_CONTRACT, SILENT_ABOUT_ERRNO
 from leanc.foundation.status import Outcome
-from leanc.rules.frama_c_library import COMPARED_CONTRACTS
+from leanc.rules.frama_c_library import ACCEPTED_CONTRACTS, COMPARED_CONTRACTS, CONTRACTS_WITHOUT_A_RESULT
 from leanc.toolchain.framac import find_framac
 from leanc.toolchain.tools import find_clang
 
@@ -36,6 +36,8 @@ extern long strtol
 extern int printf(const char *format, ...); extern int abs(int j); extern int __fc_errno;
 """
 CONTRACT_RE = r"(/\*@(?:(?!\*/).)*\*/)\s*((?:extern |__FC_EXTERN_FOR_MACRO\(\w+\) )[^;{{}}]*?\b{}\s*\([^;]*;)"
+GENERATED_CONTRACT_RE = r"(/\*@(?:(?!\*/).)*\*/)\s*(int {}_va_\d+\([^;]*;)"
+NEVER_RETURNS = "ensures never_terminates: \\false;"
 
 
 def _library_run(fake_framac, function: str, statement: str, **report):
@@ -75,19 +77,23 @@ def test_without_a_list_of_the_contracts_every_library_function_the_project_name
     assert [gap["problem"] for gap in res.details["model_gaps"]] == [OTHER_CONTRACT.format(name) for name in named]
 
 
-def _contracts(libc: Path) -> dict[str, str]:
-    headers = [path.read_text(encoding="utf-8") for path in sorted(libc.glob("*.h"))]
-    found: dict[str, str] = {}
-    for name in sorted(COMPARED_CONTRACTS):
-        shown = [match for text in headers for match in re.finditer(CONTRACT_RE.format(name), text, re.DOTALL)]
-        found[name] = " ".join(" ".join(shown[0].groups()).split()) if shown else ""
-    return found
+@pytest.fixture
+def contracts(needs_framac) -> dict[str, str]:
+    fc = find_framac()
+    headers = [path.read_text(encoding="utf-8") for path in sorted(Path(framac_libc_dir(fc)).glob("*.h"))]
+    shown = subprocess.run([fc.frama_c, "-machdep", "x86_64", str(FIXTURES / "output.c"), "-print"], capture_output=True, text=True, check=True)
+    texts = [(CONTRACT_RE, text) for text in headers] + [(GENERATED_CONTRACT_RE, shown.stdout)]
+    found = {name: [match for form, text in texts for match in re.finditer(form.format(name), text, re.DOTALL)] for name in ACCEPTED_CONTRACTS}
+    return {name: " ".join(" ".join(matches[0].groups()).split()) for name, matches in sorted(found.items())}
 
 
-def test_every_compared_contract_is_the_one_that_was_compared(needs_framac):
-    contracts = _contracts(Path(framac_libc_dir(find_framac())))
-    digests = {name: hashlib.sha256(text.encode()).hexdigest() if text else None for name, text in contracts.items()}
-    assert digests == json.loads(PINS.read_text())
+def test_every_accepted_contract_is_the_one_that_was_read(contracts):
+    assert {name: hashlib.sha256(text.encode()).hexdigest() for name, text in contracts.items()} == json.loads(PINS.read_text())
+
+
+def test_a_contract_that_was_not_compared_promises_nothing_about_a_result(contracts):
+    assert COMPARED_CONTRACTS.isdisjoint(CONTRACTS_WITHOUT_A_RESULT)
+    assert [name for name in CONTRACTS_WITHOUT_A_RESULT if "ensures" in contracts[name].replace(NEVER_RETURNS, "")] == []
 
 
 @pytest.mark.parametrize("flags", [("-O0", "-fno-builtin"), ("-O2",)], ids=["library", "optimised"])
