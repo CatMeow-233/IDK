@@ -301,8 +301,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         inconclusive.append(NOTHING_CHECKED)
     if inconclusive:
         inconclusive += unapplied_flags_reasons(gate.details)
-        held = _also([problem.summary for problem in gate.held_problems])
-        return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive) + held)
+        operands = gate.details.get(OPERAND_AGREEMENT.detail_key)
+        also = _also([operands] if operands else [])
+        return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive) + also)
     constants = check_constants(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(constants, ToolProblem):
         gate.hold_problem(CONSTANT_AGREEMENT, constants)

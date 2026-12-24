@@ -154,7 +154,7 @@ ORDER_MATTERS = {
     "errno in a called function": "static int last(void) { return errno; } void f(char **row, unsigned n) { errno = 0; row[last()] = calloc(1, n); }",
     "a pointer to errno": "int f(int *p) { p = &errno; return *p + (malloc(1) == 0); }",
     "the address of errno from its function": "int f(int *p) { p = __errno_location(); return *p + (malloc(1) == 0); }",
-    "the function behind errno passed on": "static int *called(int *(*where)(void)) { return where(); } int f(void) { return *called(__errno_location) + (malloc(1) == 0); }",
+    "the function behind errno passed on": "static int *kept; static int *keep(int *(*where)(void)) { kept = where(); return kept; } int f(void) { int *e = kept; (void)*keep(__errno_location); return *e + (malloc(1) == 0); }",
     "errno beside unknown code": "int f(void) { return errno + outside(1); }",
 }
 ONLY_CBMC_READS_THE_WHOLE_PROGRAM = {
