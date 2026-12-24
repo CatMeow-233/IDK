@@ -9,6 +9,9 @@ DECLARATIONS = """\
 #include <assert.h>
 #define LOG(text) ((void)0)
 #define UNUSED(value) (void)(value)
+#define TRACE 0
+#define EMPTY_BLOCK ({ (void)0; })
+long __builtin_expect(long value, long expected);
 struct cell { int count; struct cell *next; };
 extern int seen; extern int note(int n); extern struct cell *find(int n);
 """
@@ -16,6 +19,17 @@ LEFT_OUT = {
     "the condition of an empty branch": "if (9 / n > 2) LOG(\"large\");",
     "the condition of two empty branches": "if (n * n > 2) ; else do ; while (0);",
     "the condition of an empty branch in a branch": "if (p->count) if (n + 1) n;",
+    "the condition of a block that does nothing": "if (9 / n > 2) EMPTY_BLOCK;",
+    "the condition of a block that only declares": "if (9 / n > 2) (void)({ int unused; });",
+    "the condition of a type selection": "if (9 / n > 2) _Generic(1, default: 0);",
+    "the condition of a call that a constant switches off": "if (9 / n > 2) (void)(TRACE && note(n));",
+    "the condition of a call behind a constant and a variable": "if (9 / n > 2) if (TRACE && n > 5) note(n);",
+    "the condition of a call behind a sequence with a constant": "if (9 / n > 2) (void)((n, 0) ? note(n) : 0);",
+    "the condition of a call in an arm of a constant choice": "if (9 / n > 2) n > 5 ? sizeof n < 4 && note(n) : 0;",
+    "the condition of a call behind a constant hint": "if (9 / n > 2) (void)(__builtin_expect(0, 0) && note(n));",
+    "the condition of a call behind a type selection": "if (9 / n > 2) (void)(_Generic(n, int: 0) && note(n));",
+    "the condition of a call behind a block with a constant": "if (9 / n > 2) (void)(({ n; 0; }) && note(n));",
+    "a condition behind a hint": "if (__builtin_expect(9 / n > 2, 0)) LOG(\"large\");",
     "a statement": "9 / n;",
     "a value converted to void": "UNUSED(1 << n);",
     "the left operand of a comma": "seen = (n % (n - 1), 1);",
@@ -42,10 +56,20 @@ LEFT_OUT = {
     "a compared read as the step of a loop": "for (; n > 0; table[n] == 3) n--;",
     "a read behind the step of a loop": "for (; n > 0; n--, table[n]) ;",
     "a read in a statement expression": "({ table[n++]; });",
+    "a read behind a unary plus": "n++, +table[n];",
+    "a read in a choice of a constant": "n++, (1 ? table[n] : 0);",
+    "a read behind a constant operand in the step of a loop": "for (; n > 0; 1 && table[n]) n--;",
+    "a read behind a read": "table[0], table[n];",
+    "a read at a chosen place": "table[n ? 1 : 2];",
+    "a read at a place that a block computes": "table[({ int at = n; at; })];",
+    "a read in a block that is the condition of an empty branch": "if (({ table[n++]; })) ;",
+    "a converted read in a block": "(long)({ table[n++]; });",
+    "a read in a block that is an arm": "n > 5 ? ({ table[n++]; }) : 0;",
 }
 KEPT = {
     "a condition with a block": "if (9 / n > 2) { LOG(\"large\"); } if (n * 2 > 4) { }",
     "a condition with a branch": "if (9 / n > 2) seen = 1; if (9 / n > 2) ; else return;",
+    "a condition with a call in a branch": "if (9 / n > 2) if (seen) note(n); if (9 / n > 2) do note(n); while (0); if (9 / n > 2) ({ note(n); });",
     "the condition of a loop": "while (9 / n > 2) n++; do ; while (9 / n > 2); for (; n * 2 < 9; n++) ;",
     "the value of a switch": "switch (9 / n) { default: ; }",
     "a condition without a check": "if (n > 2) LOG(\"large\"); if (p && p->count) ;",
@@ -59,6 +83,7 @@ KEPT = {
     "a read": "table[n]; (void)table[n]; *table; p->next->count; while (n--) table[n]; for (; n > 0; n--) table[n];",
     "a read that steps in a condition": "if (table[n++]) ; while (*table++) ; do ; while (*table++); for (; *table++; ) ; switch (table[n++]) ;",
     "a read in an operand that is kept": "n++ && table[n]; table[n] || note(n); table[n] ? note(1) : note(2); for (; n > 0; table[n] && n--) ;",
+    "a read in the condition of an empty branch": "if (find(n)->count) LOG(\"any\"); if (n++, table[n]) ; if (seen ? table[n] : 0) ;",
     "an arm as the step of a loop": "for (; n > 0; n ? table[n] : 0) n--;",
     "a read that is stored": "seen = table[n++]; for (seen = *table; n > 0; seen = table[n]) n--; int k = (n++, table[n]);",
     "a read before a step": "table[n], n++;",
