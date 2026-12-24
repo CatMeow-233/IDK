@@ -16,6 +16,7 @@ from leanc.backends.lean import (
     parse_lean_messages,
 )
 from leanc.backends.lean import gate as lean_gate
+from leanc.backends.lean.theorems import NON_STANDARD_AXIOM_RULE, UNUSABLE_STATEMENT_RULE
 from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.foundation.status import Outcome, Status
 from leanc.lang.lean_lexer import LeanSource
@@ -107,6 +108,9 @@ def test_custom_axiom_is_never_accepted(tmp_path, needs_lean):
     assert res.outcome is Outcome.INCONCLUSIVE
     assert "T.cheat" in unproved(res)["double_mono"]
     assert "T.cheat" in theorem(res, "double_mono")["axioms"]
+    assert [(found.rule_id, found.message) for found in res.diagnostics] == [
+        (NON_STANDARD_AXIOM_RULE, "double_mono: depends on non-standard axioms ['T.cheat']")
+    ]
 
 
 def test_native_decide_is_never_accepted(tmp_path, needs_lean):
@@ -162,6 +166,7 @@ def test_unapproved_layout_and_spec_errors_are_tool_errors(tmp_path, needs_lean)
     root, spec = project(tmp_path, theorems=[{"name": "nope", "statement": "T.double", "proof": "T.P.four_proof"}])
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.ERROR and "not a `Prop`" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == [UNUSABLE_STATEMENT_RULE]
 
     root2, spec2 = project(tmp_path / "b", spec_lean="namespace T\ndef oops : Prop := Nat\nend T\n")
     res2, _ = gate(root2, spec2)
@@ -272,6 +277,15 @@ def test_driver_must_report_vector_count(clamp_project):
     spec = load_spec(clamp_project / "spec.yaml")
     res, _ = gate(clamp_project, spec)
     assert res.outcome is Outcome.ERROR and "LEANC-VECTORS-CHECKED" in res.summary
+
+
+@pytest.mark.parametrize(("last_line", "rule_id"), [("return 3;", "exit-code"), ("for (;;) puts(line);", "output-limit-exceeded")])
+def test_a_vector_driver_that_fails_without_a_mismatch_is_a_failure(clamp_project, last_line, rule_id):
+    drv = clamp_project / "tests" / "clamp_vectors.c"
+    drv.write_text(drv.read_text().replace('printf("LEANC-VECTORS-CHECKED %ld\\n", checked);', last_line))
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
+    assert res.outcome is Outcome.FAIL, res.summary
+    assert [found.rule_id for found in res.diagnostics] == [failure.property_id for failure in res.failures] == [rule_id]
 
 
 def test_a_mismatch_wins_over_a_vector_driver_that_reads_editable_code(clamp_project, needs_bwrap):

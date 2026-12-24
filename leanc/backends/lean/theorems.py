@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from leanc.backends.lean.checker import CheckerStatus
 from leanc.backends.lean.steps import GateAbort
-from leanc.foundation.models import FailureReport
+from leanc.foundation.models import Diagnostic, FailureReport
 from leanc.foundation.status import Outcome
 from leanc.specs.model import LeanConfig
 
@@ -13,6 +13,12 @@ SORRY_AXIOM = "sorryAx"
 UNDEFINED_PROOF_MARKER = "not defined"
 INVALID_STATEMENT = "invalid statement"
 MAX_LISTED_CONSTANTS = 5
+MISSING_CONSTANT_RULE = "missing-constant"
+UNSAFE_CONSTANT_RULE = "unsafe-constant"
+NON_STANDARD_AXIOM_RULE = "non-standard-axiom"
+UNUSABLE_STATEMENT_RULE = "unusable-statement"
+MODULES_CLASH_RULE = "modules-clash"
+KERNEL_DISAGREEMENT_RULE = "kernel-disagreement"
 
 
 @dataclass
@@ -23,6 +29,7 @@ class TheoremResult:
     proved: bool = False
     axioms: list[str] = field(default_factory=list)
     reason: str = ""
+    refused_by: str | None = None
     spec_error: str | None = None
     hypotheses: str = ""
 
@@ -46,12 +53,15 @@ class TheoremResult:
 def _settle_checked(theorem: TheoremResult, axioms: list[str], missing: list[str], unsafe: list[str]) -> None:
     nonstandard = sorted(axiom for axiom in axioms if axiom not in STANDARD_AXIOMS)
     if missing:
+        theorem.refused_by = MISSING_CONSTANT_RULE
         theorem.reason = f"the proof refers to constants missing from the environment: {missing[:MAX_LISTED_CONSTANTS]}"
     elif unsafe:
+        theorem.refused_by = UNSAFE_CONSTANT_RULE
         theorem.reason = (
             f"the proof depends on unsafe or partial constants (no kernel replay checks them): {unsafe[:MAX_LISTED_CONSTANTS]}"
         )
     elif nonstandard:
+        theorem.refused_by = NON_STANDARD_AXIOM_RULE
         uses_only_sorry = nonstandard == [SORRY_AXIOM]
         theorem.reason = (
             f"uses `sorry` ({SORRY_AXIOM})" if uses_only_sorry else f"depends on non-standard axioms {nonstandard}"
@@ -74,6 +84,7 @@ def settle_theorem(theorem: TheoremResult, report: dict, failed_files: dict[str,
     unsafe = [str(constant) for constant in report.get("unsafe") or []]
     theorem.axioms = sorted(axioms)
     if status == CheckerStatus.SPEC_ERROR:
+        theorem.refused_by = UNUSABLE_STATEMENT_RULE
         theorem.spec_error = detail or INVALID_STATEMENT
     elif status == CheckerStatus.CHECKED:
         _settle_checked(theorem, axioms, missing, unsafe)
@@ -81,6 +92,14 @@ def settle_theorem(theorem: TheoremResult, report: dict, failed_files: dict[str,
         _settle_unproved(theorem, detail, failed_files)
     else:
         raise GateAbort(Outcome.ERROR, f"the trusted checker returned an unknown status {status!r}")
+
+
+def rule_diagnostics(theorems: list[TheoremResult]) -> list[Diagnostic]:
+    return [
+        Diagnostic(tool="lean", rule_id=theorem.refused_by, severity="error", message=f"{theorem.name}: {theorem.spec_error or theorem.reason}")
+        for theorem in theorems
+        if theorem.refused_by is not None
+    ]
 
 
 def unproved_theorem_failure(theorem: TheoremResult, lean: LeanConfig, checker_ref: str) -> FailureReport:

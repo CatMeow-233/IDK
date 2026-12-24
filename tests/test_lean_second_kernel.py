@@ -11,6 +11,7 @@ import pytest
 from leanc.backends.lean import gate as lean_gate
 from leanc.backends.lean.second_kernel import EXPORT_FILE, check_records, second_opinion
 from leanc.backends.lean.steps import StepRunner
+from leanc.backends.lean.theorems import KERNEL_DISAGREEMENT_RULE
 from leanc.foundation.status import Outcome
 from leanc.pipeline import doctor
 from leanc.toolchain.lean import find_lean
@@ -218,6 +219,7 @@ def test_the_second_kernel_alone_refuses_the_forged_spec_module(tmp_path, needs_
     res = forged_gate(tmp_path, monkeypatch, forgery)
     assert res.outcome is Outcome.ERROR, res.summary
     assert DISAGREEMENT in res.summary and "type mismatch in theorem" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == [KERNEL_DISAGREEMENT_RULE]
     assert not theorem(res, "never")["proved"]
 
 

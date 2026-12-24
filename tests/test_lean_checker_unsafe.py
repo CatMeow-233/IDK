@@ -9,7 +9,9 @@ import pytest
 from leanc.backends.lean import gate as lean_gate
 from leanc.backends.lean.checker import parse_checker_output
 from leanc.backends.lean.steps import module_olean_path
-from leanc.backends.lean.theorems import TheoremResult, settle_theorem
+from leanc.backends.lean.theorems import (
+    MISSING_CONSTANT_RULE, UNSAFE_CONSTANT_RULE, UNUSABLE_STATEMENT_RULE, TheoremResult, rule_diagnostics, settle_theorem,
+)
 from leanc.foundation.status import Outcome
 from leanc.toolchain.lean import find_lean
 
@@ -132,6 +134,7 @@ def test_a_false_statement_through_an_unsafe_recursor_is_not_proved(tmp_path, ne
     assert res.details["replay"]["modules"] == {PROOF_MODULE: "ok"}
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     assert PROOF_REFUSAL in unproved(res)["never"]
+    assert [found.rule_id for found in res.diagnostics] == [UNSAFE_CONSTANT_RULE]
 
 
 def test_the_unsafe_search_is_what_refuses_the_false_statement(tmp_path, needs_lean, monkeypatch):
@@ -170,6 +173,7 @@ def test_a_statement_through_an_unsafe_recursor_is_a_spec_error(tmp_path, needs_
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.ERROR, res.summary
     assert STATEMENT_REFUSAL in res.summary
+    assert [found.rule_id for found in res.diagnostics] == [UNUSABLE_STATEMENT_RULE]
 
 
 @pytest.mark.parametrize(
@@ -189,3 +193,4 @@ def test_a_missing_constant_is_named_before_an_unsafe_one():
     result = TheoremResult("t", "T.s", "T.p")
     settle_theorem(result, output.reports[0], {})
     assert not result.proved and "missing from the environment: ['T.gone']" in result.reason
+    assert [found.rule_id for found in rule_diagnostics([result])] == [MISSING_CONSTANT_RULE]

@@ -35,8 +35,11 @@ from leanc.backends.lean.steps import (
     run_relative,
 )
 from leanc.backends.lean.theorems import (
+    KERNEL_DISAGREEMENT_RULE,
+    MODULES_CLASH_RULE,
     STANDARD_AXIOMS,
     TheoremResult,
+    rule_diagnostics,
     settle_theorem,
     unproved_theorem_failure,
 )
@@ -431,6 +434,7 @@ class _LeanRun:
             if report is not None:
                 settle_theorem(theorem, report, failed_files)
         self.details["theorems"] = [t.as_dict() for t in self.theorems]
+        self.diagnostics += rule_diagnostics(self.theorems)
         self._refuse_unusable_statements()
         self.failures += [
             unproved_theorem_failure(t, self.lean, checker_ref) for t in self.theorems if not t.proved
@@ -468,6 +472,7 @@ class _LeanRun:
             raise GateAbort(Outcome.ERROR, f"the trusted Lean checker failed ({excerpt(message)})")
         why = excerpt(message, MAX_IMPORT_ERROR_CHARS)
         for theorem in self.theorems:
+            theorem.refused_by = MODULES_CLASH_RULE
             theorem.reason = f"the proof modules cannot be imported together: {why}"
 
     def _refuse_unusable_statements(self) -> None:
@@ -544,8 +549,9 @@ class _LeanRun:
     def _refuse_disagreeing_kernels(self, rejection: str) -> StageResult:
         disagreement = f"the two kernels disagree: {SECOND_KERNEL_NAME} rejects what Lean's kernel accepted ({rejection})"
         for theorem in self.theorems:
-            theorem.proved, theorem.reason = False, disagreement
+            theorem.proved, theorem.reason, theorem.refused_by = False, disagreement, KERNEL_DISAGREEMENT_RULE
         self.details["theorems"] = [t.as_dict() for t in self.theorems]
+        self.diagnostics += rule_diagnostics(self.theorems)
         return self.result(Outcome.ERROR, f"{disagreement}, so no Lean theorem counts as proved")
 
     def _model_scope(self, version: str, axioms_used: list[str], opinion: SecondOpinion) -> str:

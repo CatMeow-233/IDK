@@ -10,7 +10,7 @@ from leanc.backends.lean import CHECKER_SOURCE, STANDARD_AXIOMS
 from leanc.backends.lean import gate as lean_gate
 from leanc.backends.lean.checker import CHECKER_LOAD_FAILURE_MARKER, checker_load_failure, parse_checker_output
 from leanc.backends.lean.steps import GateAbort
-from leanc.backends.lean.theorems import TheoremResult
+from leanc.backends.lean.theorems import MODULES_CLASH_RULE, TheoremResult
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.lean import find_lean
@@ -291,6 +291,7 @@ def test_import_error_with_compiled_proofs_marks_every_theorem():
     stdout = json.dumps({"leanc": NONCE, "import_error": "import Forged failed"})
     assert run._judge_checker_run(proc(stdout), NONCE, ["P"]) == {}
     assert {t.reason for t in run.theorems} == {"the proof modules cannot be imported together: import Forged failed"}
+    assert {t.refused_by for t in run.theorems} == {MODULES_CLASH_RULE}
     assert not any(t.proved for t in run.theorems)
 
 

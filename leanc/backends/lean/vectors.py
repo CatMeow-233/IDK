@@ -27,6 +27,7 @@ from leanc.backends.sanitizer import (
     scan_sanitizer_control,
 )
 from leanc.backends.sanitizer.driver_program import DriverProgram
+from leanc.backends.sanitizer.judge import EXIT_CODE_RULE_ID, OUTPUT_LIMIT_RULE_ID
 from leanc.backends.termination import (
     is_cpu_limit_signal,
     untrusted_program_terminating_signal,
@@ -370,32 +371,28 @@ class VectorCheck:
             return self._driver_failed(proc, sig)
         return self._judge_vector_count(proc, problem)
 
-    def _output_limit_exceeded(self) -> dict:
+    def _driver_refused(self, rule_id: str, description: str, explanation: str = "") -> None:
+        self.diagnostics.append(Diagnostic(tool="lean-vectors", rule_id=rule_id, severity="error", message=description))
         self.failures.append(
             FailureReport(
-                id="lean:vectors:output-limit",
+                id=f"lean:vectors:{rule_id}",
                 kind="test-oracle",
                 tool="lean-vectors",
-                property_id="output-limit-exceeded",
+                property_id=rule_id,
+                description=description,
                 raw_ref=self.raw_ref,
-                description="the vector driver exceeded tests.max_output_bytes",
+                explanation=explanation,
             )
         )
+
+    def _output_limit_exceeded(self) -> dict:
+        self._driver_refused(OUTPUT_LIMIT_RULE_ID, "the vector driver exceeded tests.max_output_bytes")
         return self._done("fail", "the vector driver exceeded the output limit")
 
     def _driver_failed(self, proc: ProcResult, sig: int | None) -> dict:
         got = f"terminated by signal {sig}" if sig is not None else f"exit code {proc.exit_code}"
-        self.failures.append(
-            FailureReport(
-                id="lean:vectors:exit-code",
-                kind="test-oracle",
-                tool="lean-vectors",
-                property_id="exit-code",
-                description=f"the vector driver failed ({got}) without reporting a mismatching vector",
-                raw_ref=self.raw_ref,
-                explanation="See the raw output of the vector run.",
-            )
-        )
+        description = f"the vector driver failed ({got}) without reporting a mismatching vector"
+        self._driver_refused(EXIT_CODE_RULE_ID, description, "See the raw output of the vector run.")
         return self._done("fail", f"the vector driver failed ({got})")
 
     def _judge_vector_count(self, proc: ProcResult, problem: tuple[Outcome, str] | None) -> dict:
