@@ -15,6 +15,7 @@ NOT_CHECKED_BY_RTE = (
     "reads of uninitialised memory, pointer alignment (\\aligned), function-pointer validity, subtraction and comparison "
     "of pointers into different objects"
 )
+CHECKS_WITHOUT_A_GUARD = ("memory-leak", "pointer-primitive", "enum-range")
 NOT_PROVED_CLAUSES = "\\from, allocates and frees clauses, global and type invariants"
 MACHINE_MODEL_FACTS = "32-bit int, 64-bit long and pointers, signed char, little-endian"
 DUMP_MACHINE_DESCRIPTION = "clang -dumpmachine"
@@ -44,6 +45,11 @@ def _model_only_proof(spec: Spec, compile_flags: WpCompileFlags, outcome: Outcom
         f"(outcome {outcome.value}): compile.flags not applied by Frama-C ({', '.join(unapplied)}) change the "
         "semantics of the built program, so no deductive guarantee is claimed for it"
     ]
+
+
+def _requested_but_not_checked(spec: Spec) -> str:
+    named = [check for check in spec.effective_cbmc_checks() if check in CHECKS_WITHOUT_A_GUARD]
+    return f", and these checks that the spec asks for: {', '.join(named)}" if named else ""
 
 
 def _termination_scope(require_termination: bool) -> str:
@@ -189,7 +195,7 @@ def wp_assumptions(
         "for ALL inputs satisfying its preconditions - unbounded, no input-size or loop bound",
         "absence of runtime errors for all such inputs, as encoded by Frama-C's RTE guards (-wp-rte): "
         + ", ".join(details.get("rte_checks") or RTE_CLASSES)
-        + f"; NOT checked: {NOT_CHECKED_BY_RTE}",
+        + f"; NOT checked: {NOT_CHECKED_BY_RTE}{_requested_but_not_checked(spec)}",
         _termination_scope(wp.require_termination),
         f"under WP's memory model {MEMORY_MODEL} (memory is accessed through its declared types: pointers to different "
         "scalar types, a char pointer included, are taken never to reach the same memory; no other separation of pointers is "
