@@ -1,7 +1,7 @@
 leanc_spec: 1
 spec_id: g-names-of-their-own
 version: 1
-title: Labels of the system headers, a section in every declaration, a register variable
+title: Labels of the system headers, a section in every declaration, two tables of one name, a register variable
 requirement: |
   Return 1.
 language: {name: c, standard: c17}
@@ -21,7 +21,7 @@ contract:
   safety:
     - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
 sources:
-  editable: [src/w.c]
+  editable: [src/w.c, src/v.c]
   headers: [include/w.h]
   include_dirs: [include]
 compile:
