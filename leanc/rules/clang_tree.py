@@ -142,7 +142,7 @@ class Wrap:
 
 def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
     data = text.encode("utf-8")
-    edits = [edit for order, wrap in enumerate(wraps) for edit in (
+    edits = [edit for order, wrap in enumerate(dict.fromkeys(wraps)) for edit in (
         (wrap.begin, 1, -wrap.end, order, wrap.opening), (wrap.end, 0, -wrap.begin, -order, wrap.closing)
     )]
     pieces: list[bytes] = []

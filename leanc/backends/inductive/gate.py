@@ -12,6 +12,7 @@ from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_o
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.properties import tally_properties
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, unknown_pointer_diagnostic, unknown_pointers
 from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.inductive.build import InductiveBuild, build_inductive
 from leanc.backends.inductive.checks import (
@@ -194,6 +195,10 @@ class _Gate:
         self.details["unmodelled_bodiless"] = unmodelled
         self.findings += property_findings(not_holding(results), frozenset(unmodelled), checked.run.raw_ref)
         self.findings += callee_findings(unmodelled)
+        found = unknown_pointers(checked.run.output.messages, self.build.trees, from_arbitrary_states=True)
+        self.details[UNKNOWN_POINTERS_DETAIL] = found
+        if found:
+            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(found).message))
         return None
 
     def vacuity(self, steps: ToolSteps) -> BuildProblem | None:

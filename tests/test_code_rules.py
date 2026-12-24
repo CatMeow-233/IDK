@@ -8,7 +8,7 @@ from cbmc_words_support import run_tool
 
 from leanc.llm.prompts import CODEGEN_SYSTEM, REPAIR_SYSTEM
 from leanc.llm.prompts.rendering import CODE_RULES_HEADING, render_code_rules
-from leanc.repair.code_rules import CBMC_ADVICE, OPTIONAL_CHECK_ADVICE, RULES_ABOUT_AN_EDIT, code_rules
+from leanc.repair.code_rules import CBMC_ADVICE, INDUCTIVE_ADVICE, OPTIONAL_CHECK_ADVICE, RULES_ABOUT_AN_EDIT, code_rules
 from leanc.repair.policy import CONTRACTS_ONLY_RULE, INDUCTIVE_CODE_EDIT_RULE, RULES, check_generated
 from leanc.rules.acsl import ACSL_RULES
 from leanc.rules.c_names import (
@@ -110,6 +110,12 @@ def test_the_rules_follow_the_sections_of_the_spec(example, generation, expected
         return
     _, plain = _shown(_spec(), generation=generation)
     assert shown - plain == expected and CONTRACTS_ONLY_RULE not in shown
+
+
+@pytest.mark.parametrize("generation", [True, False])
+def test_the_advice_about_moving_pointers_appears_only_with_the_inductive_gate(generation):
+    assert INDUCTIVE_ADVICE in code_rules(_spec("inductive_sponge"), generation=generation)
+    assert INDUCTIVE_ADVICE not in code_rules(_spec(), generation=generation)
 
 
 def test_the_advice_for_an_optional_check_appears_only_when_the_spec_enables_it():

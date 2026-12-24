@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
-from enum_operand_support import SOURCE, converted, enum_context
+from enum_operand_support import SOURCE, converted, enum_context, without_index_checks
 from front_end_words_support import run_in
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
 from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source, without_the_operand_conversions
@@ -16,7 +16,6 @@ from leanc.backends.cbmc.program_inputs import converted_unit_path, prepare_inpu
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.harness_operands import OWN_MEMBER_ARRAYS
 from leanc.foundation.status import Outcome
-from leanc.rules.inserted_checks import CHECKED_VALUE
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -126,7 +125,7 @@ def test_cbmc_computes_an_access_that_leaves_a_member_array_as_the_build_does(tm
 @pytest.mark.parametrize("text", UNTOUCHED)
 def test_an_access_that_cbmc_computes_right_is_kept(tmp_path, text):
     result = exact(tmp_path, HEAD + TYPES + text)
-    assert "({ " not in result.replace(f"({{ long {CHECKED_VALUE}", ""), result
+    assert without_index_checks(result) == HEAD + TYPES + text, result
 
 
 @pytest.mark.usefixtures("needs_clang")

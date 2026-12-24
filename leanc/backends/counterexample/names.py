@@ -11,6 +11,7 @@ INTERNAL_NAME_PREFIXES = (
     "goto_symex",
     "symex",
     "__builtin",
+    "lean_c_pointer_",
 )
 RESERVED_IDENTIFIER_PREFIX = "__"
 INTERNAL_NAME_MARKERS = ("$", "#")

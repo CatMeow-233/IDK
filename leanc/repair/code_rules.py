@@ -24,7 +24,12 @@ CBMC_ADVICE = (
     "not with memcmp. Check the range of a floating-point value before it becomes an integer, and write n = n + x instead of "
     "n += x when only x is floating-point. An overflow built-in needs a result type that holds every value of both operands. "
     "Keep a string literal in a const char pointer only. Store a returned struct in a variable before you take a pointer into it. Check "
-    "that a floating-point divisor is not close to zero before you divide."
+    "that a floating-point divisor is not close to zero before you divide. "
+    "Declare a variable before any goto or switch that jumps past its declaration."
+)
+INDUCTIVE_ADVICE = (
+    "In a loop that has a contract, reach memory by an index from a pointer the loop does not change (base[i], not *at++), "
+    "and give every pointer a value where you declare it: the inductive gate refuses other pointers."
 )
 OPTIONAL_CHECK_ADVICE = {
     "conversion": "This spec enables the `conversion` check: a cast that changes the value is a violation, and `s.n = s.n + 1` must be "
@@ -55,5 +60,6 @@ def code_rules(spec: Spec, *, generation: bool) -> tuple[str, ...]:
     hidden = _rules_not_shown(spec, generation)
     checks = spec.effective_cbmc_checks() if "cbmc" in spec.gates else []
     advice = [CBMC_ADVICE] if "cbmc" in spec.gates else []
+    advice += [INDUCTIVE_ADVICE] if INDUCTIVE_GATE in spec.gates else []
     advice += [text for check, text in OPTIONAL_CHECK_ADVICE.items() if check in checks]
     return (*WRITING_ADVICE, *advice, *(f"{rule}: {text}" for rule, text in RULES.items() if rule not in hidden))

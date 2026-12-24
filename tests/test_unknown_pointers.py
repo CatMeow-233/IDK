@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from enum_operand_support import SOURCE, DirectRuns, enum_context
+from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
+from inductive_soundness_support import only_codes
+from record_layout_support import HARNESS, layout_project, tally_source
+
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
+from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
+from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.operand_conversions import operands_converted
+from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
+from leanc.backends.cbmc.program_inputs import prepare_inputs
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, unknown_pointers
+from leanc.backends.inductive import run_inductive
+from leanc.foundation.reasons import Reason
+from leanc.foundation.status import Outcome
+
+HEAD = f'# 1 "{SOURCE}"\n'
+DECLARATIONS = """void *malloc(unsigned long); void *memcpy(void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
+int nondet_int(void); _Bool nondet_bool(void); int *nondet_pointer(void); unsigned long nondet_ulong(void);
+struct view { int *cell; int count; }; struct view nondet_view(void); extern struct view shared;
+static int first[2], second[2];
+static void put(unsigned char *bytes, int at) { bytes[at] = 9; }
+static _Bool is_valid(const struct view *view) { return view->cell == first && view->count == 2; }
+static int opened(struct view *view, int **cell, int mode) { if (mode < 0) return -1; view->cell = first; *cell = first; return 0; }
+"""
+CLAIM = "the store is lost"
+EITHER = "__CPROVER_assume({0} == first || {0} == second);"
+STORE = "*({0}) = 9;"
+CHOSEN_BY_A_CONDITION = {
+    "struct view v; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
+    "struct view v = nondet_view(); EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
+    "struct view v = nondet_view(); __CPROVER_assume(is_valid(&v)); STORE(v.cell)": "v.cell in main()",
+    "struct view v; _Bool good = v.cell == first; if (!good) return 0; STORE(v.cell)": "v.cell in main()",
+    "struct view v[2]; EITHER(v[1].cell) STORE(v[1].cell)": "v[1].cell in main()",
+    "struct view *v = malloc(sizeof *v); if (!v) return 0; EITHER(v->cell) STORE(v->cell)": "dynamic_object.cell in symex_dynamic()",
+    "int k = nondet_int(); struct view v; __CPROVER_assume(0 <= k && k < 1 && v.cell == &first[k]); STORE(v.cell)": "v.cell in main()",
+    "int *p; EITHER(p) STORE(p)": "p in main()",
+    "int *p = nondet_pointer(); EITHER(p) STORE(p)": "p in main()",
+    "EITHER(shared.cell) STORE(shared.cell)": "shared.cell",
+    "struct view v = nondet_view(); if (nondet_bool()) v.cell = second; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
+    "struct view v; __CPROVER_assume(__CPROVER_same_object(v.cell, first) && __CPROVER_POINTER_OFFSET(v.cell) == 0); STORE(v.cell)": "v.cell in main()",
+    "int *p; if (nondet_bool()) p = second; EITHER(p) STORE(p)": "p in main()",
+    "int *p; EITHER(p) int before = *p; first[0] = second[0] = 9; first[0] = *p != before;": "p in main()",
+    "struct view v; if (nondet_bool()) v.cell = second; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
+    "struct view v; if (nondet_bool()) v.cell = second; __CPROVER_assume(is_valid(&v)); STORE(v.cell)": "v.cell in main()",
+    "struct view v[2]; if (nondet_bool()) v[1].cell = second; EITHER(v[1].cell) STORE(v[1].cell)": "v[1].cell in main()",
+}
+MADE_FROM_AN_INTEGER = "a pointer made from an integer in main()"
+AN_ADDRESS = "unsigned long a = nondet_ulong(); __CPROVER_assume(a == (unsigned long)first || a == (unsigned long)second);"
+INTEGERS = {
+    f"{AN_ADDRESS} int i = nondet_int(); __CPROVER_assume(i == 0 || i == 1); put((unsigned char *)a, i);": [MADE_FROM_AN_INTEGER],
+    f"{AN_ADDRESS} int *p = second; if (nondet_bool()) p = (int *)a; STORE(p)": [MADE_FROM_AN_INTEGER, "p in main()"],
+    f"{AN_ADDRESS} int *p = (int *)(a + sizeof(int) - sizeof(int)); STORE(p)": [MADE_FROM_AN_INTEGER, "p in main()"],
+}
+KNOWN_OBJECTS = [
+    "int *p = nondet_bool() ? first : second; EITHER(p) STORE(p)",
+    "int *p = nondet_bool() ? first : second; if (p == (int *)-1) return 0; EITHER(p) STORE(p)",
+    "struct view v; v.cell = nondet_bool() ? first : second; EITHER(v.cell) STORE(v.cell)",
+    "struct view v = nondet_view(); __CPROVER_assume(v.cell == first); STORE(v.cell)",
+    "struct view v; int *p; if (opened(&v, &p, nondet_int()) != 0) return 0; STORE(v.cell) STORE(p)",
+    "struct view *v = malloc(sizeof *v); int *p; if (!v || opened(v, &p, nondet_int()) != 0) return 0; STORE(v->cell) STORE(p)",
+    "unsigned long a = nondet_ulong(); int *p = (int *)a; p = first; STORE(p)",
+    "int *p; if (nondet_bool()) p = first; else p = second; EITHER(p) STORE(p)",
+    "struct view v; v.count = nondet_int(); __CPROVER_assume(v.count > 0 && v.cell == first); STORE(v.cell)",
+    "int *p = first; char bytes[8]; memcpy(bytes, &p, 8); int *q; memcpy(&q, bytes, 8); EITHER(q) STORE(q)",
+    "int *p = nondet_bool() ? &first[0] : (int *)0; if (p) STORE(p)",
+    "int n = nondet_int(); __CPROVER_assume(0 <= n && n < 2); int *p = nondet_bool() ? &first[0] : (int *)0; if (p) STORE(p + n)",
+]
+OF_THE_TARGETS = {
+    ("unknown",): True,
+    (): True,
+    ("object_descriptor(integer_address, unknown)",): True,
+    ("object_descriptor(main::1::p$object, 0)",): True,
+    ("object_descriptor(main::1::p$object!0@1, 0)", "object_descriptor(NULL-object, 0)"): True,
+    ("object_descriptor(NULL-object, 0)",): False,
+    ("object_descriptor(NULL-object, unknown)",): False,
+    ("object_descriptor(first[0], 0)",): False,
+    ("object_descriptor(first[0], 0)", "unknown"): False,
+}
+WALK = """#include "tally.h"
+
+int tally_below(const int *a, int n, int x)
+{
+    int i = 0;
+    const int *at = a, *end = a + n;
+    LOOP
+    return x == 7 ? 0 : n;
+}
+"""
+LOOPS = ["while (at != end) { if (a[i] < 0) break; at = &a[i + 1]; i++; }", "for (; at != end; at = &a[i]) { i++; }"]
+MOVING_POINTER = "while (at != end) { if (*at < 0) break; at++; i++; }"
+WALK_CONTRACT = {
+    "file": "src/tally.c", "line": 7, "invariant": ["0 <= i", "i <= n", "at == a + i"], "assigns": ["i", "at"], "decreases": "n - i",
+}
+WHOLE_STRUCT = """#include "tally.h"
+static int marks[2];
+struct cursor { int *at; int left; };
+int tally_below(const int *a, int n, int x)
+{
+    struct cursor next = {marks, n};
+    marks[0] = 0;
+    while (next.left > 0) {
+        *next.at = 1;
+        next.left--;
+    }
+    return a && x == 7 ? marks[0] : 0;
+}
+"""
+WHOLE_STRUCT_CONTRACT = {
+    "file": "src/tally.c", "line": 8, "invariant": ["0 <= next.left", "next.left <= n", "next.at == marks || next.at == marks + 1", "marks[0] == 0"],
+    "assigns": ["next", "__CPROVER_object_whole(marks)"], "decreases": "next.left",
+}
+NULL_WITH_AN_OFFSET = WHOLE_STRUCT.replace("        *next.at = 1;", (
+    "        int *cell = spare; if (next.left > n) cell = 0; cell += next.left & 1; if (next.left <= n) cell = next.at; *cell = 1;"
+)).replace("marks[2];", "marks[2], spare[2];")
+FROM_A_LATER_TURN = """#include "tally.h"
+static int marks[2], other[2];
+int tally_below(const int *a, int n, int x)
+{
+    int left = n, again = 0, *at = marks;
+    other[1] = 0;
+    while (left > 0) { if (again) at = other; again = 1; left--; }
+    at[1] = 1;
+    return a && x == 7 && other[1] == 1 ? -1 : 0;
+}
+"""
+COUNTDOWN_CONTRACT = {"file": "src/tally.c", "line": 7, "invariant": ["left <= n", "0 <= left || left == n"], "assigns": ["left"], "decreases": "left"}
+FROM_A_LATER_TURN_CONTRACT = {
+    **COUNTDOWN_CONTRACT, "invariant": [*COUNTDOWN_CONTRACT["invariant"], "at == marks || at == other"], "assigns": ["left", "at", "again"],
+}
+OUT_PARAMETER = """#include "tally.h"
+static int marks[2];
+static int opened(int n, int **at) { if (n > 100) return -1; *at = marks; return 0; }
+int tally_below(const int *a, int n, int x)
+{
+    int left = n, *at; if (opened(n, &at) != 0) return 0;
+    while (left > 0) { left--; }
+    *at = 0;
+    return a && x == 7 ? *at : 0;
+}
+"""
+NO_KNOWN_OBJECT = {
+    "whole struct": (WHOLE_STRUCT, WHOLE_STRUCT_CONTRACT, "next.at"),
+    "null with an offset": (NULL_WITH_AN_OFFSET, WHOLE_STRUCT_CONTRACT, "cell"),
+    "from a later turn": (FROM_A_LATER_TURN, FROM_A_LATER_TURN_CONTRACT, "at + 1"),
+    "moving pointer": (WALK.replace("LOOP", MOVING_POINTER), WALK_CONTRACT, "at"),
+    "out parameter": (OUT_PARAMETER, COUNTDOWN_CONTRACT, "at"),
+}
+PROVED = {
+    **{loop: (WALK.replace("LOOP", loop), WALK_CONTRACT) for loop in LOOPS},
+    "out parameter with a value": (OUT_PARAMETER.replace("*at;", "*at = 0;"), COUNTDOWN_CONTRACT),
+}
+
+
+def program(statements: str) -> str:
+    for word, meaning in (("EITHER", EITHER), ("STORE", STORE)):
+        while f"{word}(" in statements:
+            before, _, rest = statements.partition(f"{word}(")
+            depth, length = 1, 0
+            while depth:
+                depth += {"(": 1, ")": -1}.get(rest[length], 0)
+                length += 1
+            statements = before + meaning.format(rest[: length - 1]) + rest[length:]
+    return f'{HEAD}{DECLARATIONS}int main(void) {{ {statements} __CPROVER_assert(first[0] == 0, "{CLAIM}"); return 0; }}\n'
+
+
+def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool, list[str]]:
+    ctx = enum_context(tmp_path)
+    read = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "unit", DirectRuns(ctx, []))
+    assert isinstance(read.text, str), read.text
+    unit = tmp_path / "unit.i"
+    unit.write_text(read.text, encoding="utf-8")
+    argv = ["cbmc", str(unit), "--unwind", "4", "--pointer-check", SHOW_POINTS_TO_SETS, "--json-ui"]
+    output = interpret_output(subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False).stdout)
+    [claim] = [result for result in output.results or [] if result["description"] == CLAIM]
+    return claim["status"] == PROPERTY_VIOLATED, unknown_pointers(output.messages, [read.tree])
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("statements", CHOSEN_BY_A_CONDITION)
+def test_cbmc_loses_a_store_through_a_pointer_that_a_condition_chooses(tmp_path, statements):
+    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, [CHOSEN_BY_A_CONDITION[statements]])
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("statements", INTEGERS)
+def test_a_pointer_made_from_an_address_in_an_integer_is_reported(tmp_path, statements):
+    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, INTEGERS[statements])
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("statements", KNOWN_OBJECTS)
+def test_a_store_through_an_assigned_pointer_is_seen(tmp_path, statements):
+    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (True, [])
+
+
+@pytest.mark.parametrize("targets", OF_THE_TARGETS)
+def test_a_pointer_without_a_known_object_is_reported(targets):
+    message = {"Pointer": "main::1::v!0@1..cell", "PointsToSet": list(targets)}
+    assert unknown_pointers([message, {"messageText": "x"}], []) == (["v.cell in main()"] if OF_THE_TARGETS[targets] else [])
+
+
+def test_an_unknown_target_beside_an_object_counts_only_where_a_condition_can_choose_it():
+    mixed = {"Pointer": "f::p!0@1", "PointsToSet": ["unknown", "object_descriptor(first[0], 0)"]}
+    assert unknown_pointers([mixed], None) == ["p in f()"]
+    assert unknown_pointers([mixed], [], from_arbitrary_states=True) == ["p in f()"]
+    assert unknown_pointers([mixed], []) == []
+
+
+PREDICATE = "static bool is_table(const unsigned char *at, const unsigned char *table) { return at == table; }"
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize(("choice", "outcome"), [
+    ("const unsigned char *at; LEANC_ASSUME(at == table || at == spare);", Outcome.INCONCLUSIVE),
+    ("const unsigned char *at; LEANC_ASSUME(is_table(at, table));", Outcome.INCONCLUSIVE),
+    ("const unsigned char *at = nondet_bool() ? table : spare;", Outcome.PASS),
+])
+def test_the_bounded_gate_names_the_pointer_the_harness_leaves_open(tmp_path, choice, outcome):
+    harness = HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count").replace(
+        "    unsigned total = w_tally(table,", f"    {choice}\n    unsigned total = w_tally(at,"
+    ).replace("int main(", f"{PREDICATE}\nint main(")
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=harness))
+    found = [item for item in result.diagnostics if item.rule_id == UNKNOWN_POINTER_RULE_ID]
+    assert result.outcome is outcome and len(found) == (outcome is Outcome.INCONCLUSIVE), result.summary
+    assert result.details[APPROVED_FILE_PROBLEMS] == [item.message for item in found]
+
+
+def inductive_outcome(tmp_path, source: str, contract: dict):
+    tmp_path.mkdir(exist_ok=True)
+    path = tmp_path / "tally.c"
+    path.write_text(source, encoding="utf-8")
+    harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
+    ctx = tally_context(
+        tmp_path, data=tally_spec_data(("tally_below",)), source=path, contracts=json.dumps({"loops": [contract]}), extra={INDUCTIVE_HARNESS: harness}
+    )
+    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    return run_inductive(ctx)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+@pytest.mark.parametrize("name", PROVED)
+def test_the_inductive_gate_proves_loops_that_use_known_pointers(tmp_path, name):
+    result = inductive_outcome(tmp_path, *PROVED[name])
+    assert result.outcome is Outcome.PASS and result.details["unknown_pointers"] == [], result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+@pytest.mark.parametrize("name", NO_KNOWN_OBJECT)
+def test_the_inductive_gate_refuses_a_pointer_that_may_have_an_unknown_object(tmp_path, name):
+    source, contract, pointer = NO_KNOWN_OBJECT[name]
+    result = inductive_outcome(tmp_path, source, contract)
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"] == [f"{pointer} in tally_below()"], result.summary
+    assert only_codes(result) == {Reason.GATE_INCONCLUSIVE}

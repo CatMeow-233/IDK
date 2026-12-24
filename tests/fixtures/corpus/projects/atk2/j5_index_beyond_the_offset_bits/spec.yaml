@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: j5-index-beyond-the-offset-bits
+version: 1
+title: index that CBMC reads as another one
+requirement: |
+  Set one flag of eight; ignore an index out of range.
+language: {name: c, standard: c17}
+target:
+  function: w_mark
+  signature: "void w_mark(size_t index)"
+  returns: {type: "void", description: "no store outside the flags"}
+contract:
+  postconditions:
+    - {id: POST1, text: "no store outside the flags"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  object_bits: 32
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

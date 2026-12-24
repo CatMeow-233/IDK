@@ -407,9 +407,15 @@ def test_the_harness_gets_its_inputs_where_cbmc_chooses_them(tmp_path, needs_cla
     mapped = {spot for spot, number in variables.items() if number is not None}
     letters = [f"l{number}" for number in range(10)]
     assert mapped == {place(3, "own"), place(8, "a"), place(8, "c"), place(15, "wide"), place(17, "d"), *(place(19, name) for name in letters)}
-    assert re.findall(r"sizeof (l[0-9])\)", harness.text) == letters
+    assert re.findall(r"sizeof (l[0-9])\)", harness.text) == letters and harness.sites.valued_twice == frozenset()
     call = f"leanc_replay_input({variables[place(8, 'c')]}, (void *)&c, sizeof c);\n    static int kept;"
     assert call in harness.text and harness.text.count("\n") == text.count("\n") + 2
+
+
+def test_a_pointer_that_cbmc_starts_arbitrary_has_two_values_in_the_trace(tmp_path, needs_clang):
+    statements = "int *open, *set = 0, number; __CPROVER_assume(number == 3 && open == set);"
+    text = declared_for_replay(f'# 1 "harness/h.c"\nint main(void) {{ {statements} return 0; }}\n')
+    assert harness_sites(tmp_path, text).sites.valued_twice == {Place("harness/h.c", 1, "open")}
 
 
 @pytest.mark.parametrize("operator", ["=", "+="])

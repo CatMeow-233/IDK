@@ -63,7 +63,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   （`SOURCE_DATE_EPOCH` 為執行開始時讀取的一次時鐘值），verify、coverage 與 vacuity 執行只讀這些寫入 `build/cbmc/` 的 `.i` 文字。
   含有 CBMC 可能讀法不同的列舉或位元欄位的單元改讀轉換後的副本（`verify_converted/`、`vacuity_converted/`）：CBMC 把列舉運算元當作 `int`，建置則用該列舉的整數型別，
   排在放不進 `int` 的列舉常數之後的常數與位元欄位的指定值，兩邊的型別也不同，所以這些運算元、常數與值外加上明確的轉換；初始化 `_Bool` 位元欄位的值也一樣（CBMC 只保留最低位元）。無法證明 CBMC 的運算與建置相同時
-  （也包括 union 與其他值共用大括號的初始值、結果型別放不下運算元的溢位內建函式、當作數使用的位址、成為不帶 `const` 的指標的字串常值，保留下來的、指向傳回結構中陣列的指標，以及計算的 `goto`；`operand-types` 診斷，記在 `details["operand_problem"]`），
+  （也包括 union 與其他值共用大括號的初始值、結果型別放不下運算元的溢位內建函式、當作數使用的位址、成為不帶 `const` 的指標的字串常值、保留下來的指向傳回結構中陣列的指標、計算的 `goto`，以及跳過宣告後仍使用該變數的 `goto` 或 `case`；`operand-types` 診斷，記在 `details["operand_problem"]`），
   原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。
   這些單元中浮點值到整數的每個轉換都加上範圍檢查：NaN 或放不進該型別的值是反例（`COUNTEREXAMPLE_FOUND`）。
   CBMC 可能捨入錯誤的除法（次正規數除以 -0.5 與 0.5 之間的數）加上另一種檢查，不成立時是 `UNKNOWN`（`cbmc-limit` 診斷，`details["cbmc_limits"]`），不是反例；同時找到的反例照常回報。
@@ -85,6 +85,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   也改為 `INCONCLUSIVE`，摘要指明該選項；反例照常回報。
   可編輯原始檔、受保護標頭檔或 harness 中的運算式，其結果取決於 C 未規定的求值順序（`x + next(&x)`：CBMC 與 clang、gcc 的順序不同），或初始值改變它所初始化的物件、賦值的結構字面值讀取可能已被取代的成員（`s = (struct pair){s.b, s.a}`）時，`cbmc` 與 `inductive` 關卡為
   `INCONCLUSIVE`，摘要與 `details.evaluation_order` 指出檔案與行號，反例仍是反例；clang 印不出完整的語法樹時，原本會通過的關卡為 `TOOL_ERROR`（逾時則為 `TIMEOUT`）。
+  CBMC 不知道某個指標指向哪個物件（值為任意，只由假設或條件決定）時，經由它的寫入會消失，所以 `cbmc` 與 `inductive` 關卡為 `INCONCLUSIVE`，
+  摘要與 `details.unknown_pointers` 指出該指標，反例仍是反例。`inductive` 關卡還拒絕經由有合約的迴圈所移動的指標，以及某條路徑上未指定值的指標的讀寫。
   快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
   規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。
   vacuity 文字中的每個探針位置都要在同一檔案、行與標籤上被 CBMC 回報，否則為 vacuous（`UNKNOWN`）；

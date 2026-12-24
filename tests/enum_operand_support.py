@@ -12,6 +12,7 @@ from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.foundation.models import Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY
 from leanc.toolchain.context import BackendContext
 
 TOOL_TIMEOUT_S = 240
@@ -50,8 +51,18 @@ PROLOGUE = "unsigned x = nondet_uint(), y = nondet_uint(); int i = (int)y;"
 
 OPTIONAL_CHECKS = ("unsigned-overflow", "conversion")
 
+_INDEX_CHECK_RE = re.compile(
+    rf'\(\{{ [\w ]+ {CHECKED_VALUE} = \(((?:(?!{CHECKED_VALUE}).)*)\); __CPROVER_assert\([^"]*, "{re.escape(OUTSIDE_THE_ARRAY)}"\); {CHECKED_VALUE}; \}}\)',
+    re.DOTALL,
+)
 _RESULT_RE = re.compile(r"^\[[^\]]+\] line \d+ (?P<form>.*): (?P<verdict>SUCCESS|FAILURE)$", re.MULTILINE)
 _OVERFLOW_RE = re.compile(r"^\[form_(?P<form>\d+)\.overflow\.\d+\] line \d+ (?P<kind>.*?) in .*: FAILURE$", re.MULTILINE)
+
+
+def without_index_checks(text: str) -> str:
+    while (shorter := _INDEX_CHECK_RE.sub(r"\1", text)) != text:
+        text = shorter
+    return text
 
 
 def is_refused_at(problem: object, line: int, why: str) -> bool:

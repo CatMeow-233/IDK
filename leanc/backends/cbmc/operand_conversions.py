@@ -31,7 +31,9 @@ from leanc.rules.missing_checks import (
 )
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
+from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.truth_values import truth_value_checks
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
@@ -94,7 +96,7 @@ class _Insertions:
     optional: tuple[Wrap, ...] = ()
     truth_values: tuple[Wrap, ...] = ()
     enum_reads: tuple[Wrap, ...] = ()
-    block_ends: tuple[Wrap, ...] = ()
+    statements: tuple[Wrap, ...] = ()
     accesses: tuple[PointerAccess, ...] = ()
 
     @property
@@ -111,7 +113,7 @@ class _Insertions:
 
     def _beside(self, text: str, checks: tuple[Wrap, ...], member_arrays: frozenset[str]) -> str:
         exact = (access.exact for access in self.accesses if not access.kinds.isdisjoint(member_arrays))
-        return wrapped(text, (*checks, *self.block_ends, *exact))
+        return wrapped(text, (*checks, *self.statements, *exact))
 
 
 @dataclass(frozen=True)
@@ -197,6 +199,7 @@ class _Unit:
 
     def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
         refuse_code_in_array_sizes(root)
+        refuse_skipped_declarations(root)
         refuse_misread_initialisers(root, view)
         refuse_inexact_overflow_checks(root, view, elements.integers)
         refuse_address_values(root, view)
@@ -224,13 +227,15 @@ class _Unit:
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),
+            *pointer_checks(root, view),
         )
         truth_values = truth_value_checks(code)
         optional = (*conversions.checks, *products, *narrowings)
         reserved = INSERTED_NAME_RE.search(view) if mandatory or optional or truth_values or enum_reads else None
         if reserved is not None:
             raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
-        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, block_ends(root, view), accesses)
+        statements = (*block_ends(root, view), *arbitrary_start_values(root))
+        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, statements, accesses)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)
