@@ -246,7 +246,7 @@ def test_render_value():
 
 def test_internal_names_and_cleaning():
     for n in ("return_value_nondet_int", "return_value_nondet_size_t$0", "__CPROVER_dead_object",
-              "goto_symex$$return_value$$f", "tmp_if_expr", "x#2", "", None, "__VERIFIER_nondet"):
+              "goto_symex$$return_value$$f", "tmp_if_expr", "x#2", "", None, "__VERIFIER_nondet", "lean_c_pointer_first"):
         assert is_internal_name(n), n
     for n in ("len", "storage[0l]", "q.x", "out_cell"):
         assert not is_internal_name(n), n
