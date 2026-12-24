@@ -5,7 +5,8 @@ from collections.abc import Iterator
 from ctypes import c_float
 from dataclasses import dataclass
 
-from leanc.lang.clang_ast import FUNCTION_DECL
+from leanc.lang.clang_ast import FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
+from leanc.rules.clang_nodes import REFERENCE, UNEVALUATED
 from leanc.rules.clang_tree import (
     CASTS,
     COMPOUND_ASSIGNMENT,
@@ -27,10 +28,6 @@ from leanc.rules.clang_tree import (
 __all__ = ["OUT_OF_RANGE", "float_to_integer_checks"]
 
 FLOAT_TO_INTEGER = "FloatingToIntegral"
-VARIABLE = "VarDecl"
-STATIC = "static"
-SIZE_EXPR = "UnaryExprOrTypeTraitExpr"
-REFERENCE = "DeclRefExpr"
 STATIC_ASSERTION = "StaticAssertDecl"
 Number = int | float
 LITERALS = {"FloatingLiteral": float, "IntegerLiteral": int}
@@ -90,11 +87,11 @@ def _conversions(root: dict) -> Iterator[tuple[dict, bool]]:
     pending = [(root, True)]
     while pending:
         node, is_constant = pending.pop()
-        if node["kind"] == SIZE_EXPR:
+        if node["kind"] == UNEVALUATED:
             continue
         if node["kind"] == FUNCTION_DECL:
             is_constant = False
-        elif node["kind"] in (CONSTANT_EXPR, STATIC_ASSERTION) or (node["kind"] == VARIABLE and node.get("storageClass") == STATIC):
+        elif node["kind"] in (CONSTANT_EXPR, STATIC_ASSERTION) or (node["kind"] == VAR_DECL and node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE):
             is_constant = True
         yield node, is_constant
         pending.extend((child, is_constant) for child in reversed(children(node)))

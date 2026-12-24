@@ -8,11 +8,10 @@ from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.operand_conversions import ClangRunner, operands_converted, unit_tree
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
-from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
+from leanc.backends.inductive.problems import BuildProblem, of_the_tool
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
-from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit
 
 __all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
@@ -33,17 +32,13 @@ def _clang(steps: ToolSteps) -> ClangRunner:
     return run
 
 
-def _build_problem(problem: ToolProblem) -> BuildProblem:
-    return timed_out(problem.summary) if problem.outcome is Outcome.TIMEOUT else tool_error(problem.summary)
-
-
 def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit | BuildProblem:
     tree = unit_tree(steps.ctx, steps.limits, source, text, root / OPERANDS_DIR, _clang(steps))
-    return _build_problem(tree) if isinstance(tree, ToolProblem) else tree
+    return of_the_tool(tree) if isinstance(tree, ToolProblem) else tree
 
 
 def converted_harness(steps: ToolSteps, root: Path, harness: str, with_probes: str) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps))
     if isinstance(read.text, ToolProblem):
-        return _build_problem(read.text)
+        return of_the_tool(read.text)
     return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(read.text), BuildMode.VACUITY: read.text}, read.tree)

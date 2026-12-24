@@ -49,6 +49,7 @@ from leanc.rules.clang_nodes import (
     taken_addresses,
     type_text,
     variables,
+    without_parentheses,
 )
 from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST
 from leanc.rules.library_models import ERRNO_FUNCTION
@@ -211,12 +212,6 @@ def _outermost_literals(value: dict) -> list[dict]:
 
 def _is_variable(node: dict) -> bool:
     return node[KIND_KEY] == REFERENCE and node["referencedDecl"][KIND_KEY] in (VAR_DECL, PARAMETER_DECL)
-
-
-def _unwrapped(node: dict) -> dict:
-    while node[KIND_KEY] == PARENTHESES:
-        node = inner(node)[0]
-    return node
 
 
 def _wp_memory(lvalue: dict) -> str:
@@ -432,9 +427,9 @@ class _Function:
         return self._pointee(pointers[0]) if pointers else None
 
     def _pointee(self, pointer: dict) -> _Location | None:
-        value = _unwrapped(pointer)
+        value = without_parentheses(pointer)
         while value.get("castKind") == QUALIFIER_CAST:
-            value = _unwrapped(inner(value)[0])
+            value = without_parentheses(inner(value)[0])
         if value.get("castKind") == POINTER_CAST:
             behind = self._pointee(inner(value)[0])
             return behind and behind._replace(path=(ANY_MEMBER,))
@@ -444,7 +439,7 @@ class _Function:
             return self.program.errno
         if value.get("opcode") in OFFSETS:
             return self._behind_an_offset(value)
-        source = _unwrapped(inner(value)[0]) if value.get("castKind") == LOAD or value.get("opcode") in STEPS else value
+        source = without_parentheses(inner(value)[0]) if value.get("castKind") == LOAD or value.get("opcode") in STEPS else value
         if not _is_variable(source):
             return ALL_MEMORY
         name = source["referencedDecl"]["id"]

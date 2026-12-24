@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
+from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import (
     CODE_TYPE_ID, IDENTIFIER_KEY, SOURCE_LOCATION_KEY, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id,
 )
@@ -38,7 +39,6 @@ ALLOCATION_HELPER = "leanc_library_allocation_fails"
 MEMORY_COMPARISON = "memcmp"
 ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON})
 FUNCTION_CALL_STATEMENT = "function_call"
-RECORD_TAG_TYPES = frozenset({"struct_tag", "union_tag"})
 MODEL_NOT_MEASURED = (
     "CBMC's model of it is not known to allow every result and effect of the C library, so CBMC could miss behaviour "
     "of the build; compute the value without it, or give it a body in the harness that allows them all"

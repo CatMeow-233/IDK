@@ -7,7 +7,7 @@ from operator import itemgetter
 
 from leanc.backends.cbmc.replay_inputs import InputSites, Place
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
-from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, PARENTHESES, REFERENCE, inner, nodes
+from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, REFERENCE, called_function, inner, nodes, without_parentheses
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
 from leanc.rules.preprocessor import origin_lines
 
@@ -42,19 +42,6 @@ class ReplayHarness:
 
 def declared_for_replay(harness_text: str) -> str:
     return RUNTIME_DECLARATIONS + harness_text
-
-
-def _without_parentheses(node: dict) -> dict:
-    while node["kind"] == PARENTHESES:
-        node = inner(node)[0]
-    return node
-
-
-def _called_function(call: dict) -> str | None:
-    if call["kind"] != CALL:
-        return None
-    named = next((node for node in nodes(inner(call)[0]) if node["kind"] == REFERENCE), None)
-    return None if named is None else named["referencedDecl"]["name"]
 
 
 def _holds_a_call(node: dict) -> bool:
@@ -115,7 +102,8 @@ class _Harness:
 
     def read_assignment(self, node: dict) -> None:
         sides = inner(node)
-        target, function = _without_parentheses(sides[0]), _called_function(_without_parentheses(sides[1]))
+        target, value = map(without_parentheses, sides)
+        function = called_function(value) if value["kind"] == CALL else None
         if target["kind"] == REFERENCE and function in self.functions:
             self.assigned[self.place(target["range"]["begin"]["offset"], target["referencedDecl"]["name"])] = function
 

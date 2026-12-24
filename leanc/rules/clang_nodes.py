@@ -32,6 +32,7 @@ __all__ = [
     "STEPS",
     "SUBSCRIPT",
     "UNARY_OPERATOR",
+    "UNEVALUATED",
     "FunctionKey",
     "Unit",
     "called_function",
@@ -43,6 +44,7 @@ __all__ = [
     "taken_addresses",
     "type_text",
     "variables",
+    "without_parentheses",
 ]
 
 PARAMETER_DECL = "ParmVarDecl"
@@ -76,6 +78,12 @@ def type_text(node: dict) -> str:
 
 def is_scalar(node: dict) -> bool:
     return SCALAR_TYPE_RE.search(type_text(node)) is not None
+
+
+def without_parentheses(node: dict) -> dict:
+    while node[KIND_KEY] == PARENTHESES:
+        node = inner(node)[0]
+    return node
 
 
 def nodes(root: dict) -> Iterator[dict]:

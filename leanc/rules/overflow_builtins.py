@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterator
 
 from leanc.rules.c_text import without_certain_literals
+from leanc.rules.clang_nodes import ADDRESS_OF, CALL, REFERENCE
 from leanc.rules.clang_tree import (
     CASTS,
     PARENTHESES,
@@ -20,10 +21,7 @@ from leanc.rules.clang_tree import (
 
 __all__ = ["refuse_inexact_overflow_checks"]
 
-CALL = "CallExpr"
-REFERENCE = "DeclRefExpr"
 LITERALS = frozenset({"IntegerLiteral", "CharacterLiteral"})
-ADDRESS_OF = "&"
 POINTER_MARK = "*"
 INEXACT = (
     "CBMC converts both operands of `{call}` to {result} before it computes, the build computes with their exact values, and {result} "

@@ -29,7 +29,6 @@ from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import shadowed_definition_problem, shared_definition_problem, unit_symbol_tables
 from leanc.backends.cbmc.implicit_int import check_implicit_int
 from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay
-from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.program_inputs import approved_harness_problem, cprover_declaration_problem, prepare_inputs
 from leanc.backends.cbmc.properties import (
     PropertyTally,

@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import re
 
-from leanc.lang.clang_ast import FUNCTION_DECL
+from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL
+from leanc.rules.clang_nodes import CALL, PARAMETER_DECL, REFERENCE
 from leanc.rules.clang_tree import RefusedCode, as_written, children, nodes, shown_code, source_offset, spelled_type, typedefs_of
 
 __all__ = ["CONVERTED_BY_CBMC", "NARROWED_BY_THE_FUNCTION", "refuse_unprototyped_calls"]
 
-CALL = "CallExpr"
-REFERENCE = "DeclRefExpr"
-PARAMETER_DECL = "ParmVarDecl"
-BODY = "CompoundStmt"
 POINTER_MARK = "*"
 TOOL_FUNCTION_PREFIXES = ("__builtin_", "__CPROVER_")
 EMPTY_LIST = "empty"
@@ -44,7 +41,7 @@ def _parameters_of_definitions(root: dict) -> dict[str, list[str]]:
     return {
         node["name"]: [spelled_type(part.get("type")) for part in children(node) if part["kind"] == PARAMETER_DECL]
         for node in nodes(root)
-        if node["kind"] == FUNCTION_DECL and any(part["kind"] == BODY for part in children(node))
+        if node["kind"] == FUNCTION_DECL and any(part["kind"] == FUNCTION_BODY_KIND for part in children(node))
     }
 
 
