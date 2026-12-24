@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -9,9 +10,12 @@ import pytest
 from inductive_iset_support import iset_project
 from integrity_support import SOURCE, by_rule, integrity_gate
 
+from leanc.backends.cbmc.native_replay import _Replay
 from leanc.cli import JOBS_VARIABLE, MAX_JOBS, build_parser, main
 from leanc.foundation.run_ahead import RunAhead, default_jobs
+from leanc.foundation.runner import Limits
 from leanc.foundation.workspace import Workspace
+from leanc.pipeline import controller
 from leanc.pipeline.commands.session import verify_options
 from leanc.pipeline.controller import verify
 from leanc.specs.approval import approve_spec
@@ -67,7 +71,14 @@ def test_the_record_and_the_files_do_not_depend_on_the_number_of_jobs(approved, 
     monkeypatch.setattr(context, "memory_budget_mb", lambda: 1 << 20)
     unused: list[tuple[str, ...]] = []
     started: list[tuple[str, ...]] = []
-    start, discard = RunAhead.start, RunAhead.discard
+    pools: list[RunAhead] = []
+    start, discard, run_gate = RunAhead.start, RunAhead.discard, controller._run_gate
+
+    def gate_that_leaves_no_run(gate, ctx):
+        result = run_gate(gate, ctx)
+        pools.append(ctx.pool)
+        assert not ctx.pool._tasks()
+        return result
 
     def recorded_start(pool, command, *follow):
         started.append(command.argv)
@@ -77,6 +88,7 @@ def test_the_record_and_the_files_do_not_depend_on_the_number_of_jobs(approved, 
         unused.extend(task.command.argv for task in pool._tasks())
         discard(pool, **kept)
 
+    monkeypatch.setattr(controller, "_run_gate", gate_that_leaves_no_run)
     monkeypatch.setattr(RunAhead, "start", recorded_start)
     monkeypatch.setattr(RunAhead, "discard", recorded_discard)
     source, status = PROJECTS[name]
@@ -88,6 +100,7 @@ def test_the_record_and_the_files_do_not_depend_on_the_number_of_jobs(approved, 
     side_by_side = verified(root, MOST_JOBS)
     assert side_by_side == one_after_the_other
     assert len(started) > 10
+    assert not pools[-1].idle
     assert bool(unused) == (status in ("COUNTEREXAMPLE_FOUND", "TIMEOUT"))
 
 
@@ -111,6 +124,14 @@ def test_two_sources_with_one_safe_name_keep_their_own_stack_report(example_copy
     assert [found.location.file for found in by_rule(checked, "STACK_FRAME_TOO_LARGE")] == [
         rel for rel, text in sources.items() if text == HUGE_FRAME
     ]
+
+
+def test_a_text_that_a_live_compile_may_read_is_not_written_again(tmp_path):
+    replay = _Replay(None, "cbmc", None, [], tmp_path, Limits())
+    path = replay.written("harness.i", "int a;\n")
+    os.utime(path, (0, 0))
+    assert replay.written("harness.i", "int a;\n") == path and path.stat().st_mtime == 0
+    assert replay.written("harness.i", "int b;\n").read_text() == "int b;\n"
 
 
 def test_the_number_of_jobs_comes_from_the_option_then_the_variable_then_the_machine(tmp_path, monkeypatch):
