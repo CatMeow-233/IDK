@@ -24,6 +24,12 @@ ADDRESS_VALUES = {
     "int f(const char *p) { return ((unsigned long __attribute__((unused)))p & 3) != 0; }": "(unsigned long __attribute__((unused)))p",
     "int f(void) { return ((word)\"abcd\") % 4; }": "(word)\"abcd\"",
     "int f(const char *p) { word n = p; return n & 3; }": "p",
+    "void __CPROVER_assume(_Bool); int hash(word); int f(const char *p) { return ((void)__CPROVER_assume, hash)((word)p); }": "(word)p",
+    "void __CPROVER_assume(_Bool); int f(const char *p) { word n; __CPROVER_assume((n = (word)p & 7) < 8); return n; }": "(word)p",
+    "void __CPROVER_assume(_Bool); int f(const char *p) { word n = 0; __CPROVER_assume((n += (word)p) != 0); return n & 7; }": "(word)p",
+    "void __CPROVER_assume(_Bool); int kept(word); int f(const char *p) { __CPROVER_assume(kept((word)p)); return 0; }": "(word)p",
+    "void __CPROVER_assume(_Bool); int f(const char *p, char *q) { __CPROVER_assume(q[(word)p & 1]++ == 0); return 0; }": "(word)p",
+    "void __CPROVER_assume(_Bool); int f(const char *p) { __CPROVER_assume(({ word n = (word)p; n; }) & 1); return 0; }": "(word)p",
 }
 OTHER_CASTS = [
     "int f(const char *p, const char *q) { return (int)(p - q) + (p < q) + (p == 0) + !p + (int)p[0]; }",
