@@ -39,6 +39,7 @@ from leanc.backends.inductive.problems import STAGE, BuildProblem
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.runs import INDUCTIVE_CHECKS, CheckedRun, checked_run, inductive_unwind, listed_properties
 from leanc.backends.inductive.scope import ScopeInputs, no_claim_statements, scope_details, scope_statements
+from leanc.backends.inductive.slice_havoc import COMPLETENESS_CHECK, incomplete_ranges
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
@@ -185,7 +186,9 @@ class _Gate:
             self.findings.append(Finding(evidence.problem.reason, evidence.problem.describe()))
         unmodelled = unmodelled_functions(checked.run.output, self.build.bodiless)
         self.details["unmodelled_bodiless"] = unmodelled
-        self.findings += property_findings(not_holding(results), frozenset(unmodelled), checked.run.raw_ref)
+        self.findings += incomplete_ranges(not_holding(results), self.build.contracts)
+        failed = [result for result in not_holding(results) if result.get("property") != COMPLETENESS_CHECK]
+        self.findings += property_findings(failed, frozenset(unmodelled), checked.run.raw_ref)
         self.findings += callee_findings(unmodelled)
         return None
 

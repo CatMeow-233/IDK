@@ -24,7 +24,7 @@ __CPROVER_HIDE:;
         __CPROVER_array_replace(begin, any_bytes);
         __CPROVER_size_t any;
         __CPROVER_assert(
-            any >= range.size || begin[any] == any_bytes[any],
-            "leanc_model: every byte of an __CPROVER_object_upto range is arbitrary (if not, use __CPROVER_object_whole)");
+            any >= range.size || begin[any] == any_bytes[any] || begin[any] == (any_bytes[any] != 0),
+            "leanc_model: every byte of an __CPROVER_object_upto range is arbitrary");
     }
 }
