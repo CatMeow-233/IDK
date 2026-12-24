@@ -129,7 +129,7 @@ def test_the_editable_sources_are_built_with_the_flags_of_the_build(tmp_path, ne
 
 
 def test_an_uninitialised_variable_of_editable_code_holds_the_same_bytes_in_every_run(tmp_path, needs_toolchain):
-    source = '#include "p.h"\nint twice(int value)\n{\n    unsigned left;\n    return value * 2 + (BIAS != 0 && left != 0xAAAAAAAAu);\n}\n'
+    source = '#include "p.h"\nint twice(int value)\n{\n    volatile unsigned left;\n    return value * 2 + (BIAS != 0 && left != 0xAAAAAAAAu);\n}\n'
     result = passed(run_cbmc(replay_project(tmp_path, OWN_END + ONE_VALUE, source, BIASED_HEADER)))
     assert finished(result) >= 1
 
