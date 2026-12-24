@@ -231,4 +231,4 @@ def differences(pin: Pin | None, observation: Observation) -> list[str]:
     if pin.status != observation.status:
         found.append(f"status pinned={pin.status} observed={observation.status}")
     found += gate_differences(pin.gates, observation.gates, "pinned", "observed")
-    return found + reason_differences(pin.reasons, observation.reasons, "pinned", "observed")
+    return found + reason_differences(pin.reasons or (), observation.reasons, "pinned", "observed")

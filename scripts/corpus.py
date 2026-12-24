@@ -190,7 +190,7 @@ def _observation_json(observation: Observation) -> dict:
 
 def _load_current_pins(pins_file: Path, write: bool) -> dict[str, Pin]:
     if pins_file.is_file():
-        return load_pins(pins_file)
+        return parse_pins(pins_file.read_text(encoding="utf-8"), complete=False) if write else load_pins(pins_file)
     if write:
         return {}
     raise CorpusUsageError(f"no pins file {pins_file}")

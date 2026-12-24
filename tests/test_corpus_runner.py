@@ -224,6 +224,17 @@ def test_write_pins_with_only_merges(repo, capsys):
     assert code == 0 and written["b/two"] == before["b/two"] and written["a/one"].status == "PROVED"
 
 
+def test_write_pins_gives_reasons_to_pins_that_a_merge_left_without(repo, capsys):
+    refused = {"status": "COUNTEREXAMPLE_FOUND", "exit_code": 13, "gate_pairs": FAILED_GATES}
+    old = {key: {name: value for name, value in entry.items() if name != "reasons"} for key, entry in pins_for(repo, KEYS, **refused).items()}
+    write_raw_pins(repo, json.dumps(old))
+    pipeline = FakePipeline(default=pin("COUNTEREXAMPLE_FOUND", 13, gate_pairs=FAILED_GATES))
+    assert run_main(repo, [], pipeline, capsys)[0] == 2 and pipeline.calls == []
+    code, lines = run_main(repo, ["--write-pins"], pipeline, capsys)
+    assert code == 0 and lines[0] == f"pin written: a/one: pinned entry changed: reasons recorded: {REASON}"
+    assert {entry.reasons for entry in load_pins(pins_file(repo)).values()} == {(REASON,)}
+
+
 def test_write_pins_refuses_projects_without_result(repo, capsys):
     before = pins_file(repo).read_text(encoding="utf-8")
     pipeline = FakePipeline({"a/one": Observation("a/one", error="timeout after 900s")})
