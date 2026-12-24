@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -551,6 +552,7 @@ static int over_the_memory_limit(long run)
 
 static _Noreturn void run_the_program(const struct path *path)
 {
+    kernel(SYS_prctl, PR_SET_PDEATHSIG, SIGKILL, 0, 0);
     if (kernel(SYS_dup2, nowhere, STDOUT_FILENO, 0, 0) < 0 || kernel(SYS_dup2, nowhere, STDERR_FILENO, 0, 0) < 0) {
         end_run(REPLAY_NO_RESULT);
     }

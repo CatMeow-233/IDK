@@ -9,6 +9,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+import harness_replay_support
 import pytest
 from harness_replay_support import COPIES, compiled_program, compiled_runtime, finished, record, run_compiled, run_program
 
@@ -194,6 +195,21 @@ def test_no_run_starts_after_the_time_limit_of_the_whole_step(never_ends, tmp_pa
 def test_a_run_that_waits_for_ever_ends_at_its_own_limit(tmp_path, needs_clang):
     code, endings, _ = run_program(tmp_path, "pause();", b"", b"", run_s=0.1)
     assert (code, endings.codes) == (FINISHED, (NO_RESULT_CODE, NO_RESULT_CODE))
+
+
+def _runs_of(program: Path) -> list[str]:
+    return [entry.name for entry in Path("/proc").glob("[0-9]*") if os.path.realpath(entry / "exe") == str(program)]
+
+
+def test_a_run_ends_when_the_process_that_watches_it_is_killed(tmp_path, monkeypatch, needs_clang):
+    program = compiled_program(tmp_path, "for (;;) { }", compiled_runtime(tmp_path))
+    monkeypatch.setattr(harness_replay_support, "PROGRAM_TIMEOUT_S", 1)
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_compiled(program, "", b"", run_s=30.0, total_s=30.0)
+    deadline = time.monotonic() + 10
+    while _runs_of(program) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert _runs_of(program) == []
 
 
 def cpu_seconds_of_children() -> float:
