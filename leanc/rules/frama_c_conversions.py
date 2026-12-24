@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Iterator
 
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY
@@ -8,6 +7,7 @@ from leanc.rules.clang_nodes import (
     BINARY_OPERATOR, CALL, CASTS, COMPOUND_ASSIGNMENT, PARENTHESES, REFERENCE, UNARY_OPERATOR, Unit, called_function, inner, nodes,
 )
 from leanc.rules.clang_tree import ENUM_DECL, INTEGERS, WIDE_INTEGERS, IntegerType, enumerators_of, spelled_type
+from leanc.rules.frama_c_values import CONDITIONAL, SHORT_CONDITIONAL, parts_taken_as_the_value
 
 __all__ = [
     "CONDITIONAL_ASSIGNED",
@@ -43,21 +43,17 @@ MEMSET_VALUE = (
     "Frama-C's contract of memset compares every byte, read as a char, with the whole int value, so WP takes a value outside -128..127 for "
     "impossible and proves anything after the call; pass a number of that range or (signed char)value, which sets the same bytes"
 )
-MEMSET = frozenset({"memset", "__builtin_memset"})
+MEMSET = "memset"
 MEMSET_VALUE_INDEX = 2
 CHARACTER_VALUES = INTEGERS["signed char"].values
 ASSIGNMENT = "="
-COMMA = ","
 MINUS, PLUS = "-", "+"
-CONDITIONAL, SHORT_CONDITIONAL = "ConditionalOperator", "BinaryConditionalOperator"
 FLOAT_TO_INTEGER, INTEGER_TO_FLOAT, BETWEEN_FLOATS, BETWEEN_INTEGERS = (
     "FloatingToIntegral", "IntegralToFloating", "FloatingCast", "IntegralCast"
 )
 CONVERSIONS_OF_NUMBERS = frozenset({INTEGER_TO_FLOAT, BETWEEN_FLOATS, BETWEEN_INTEGERS, FLOAT_TO_INTEGER})
 SAME_VALUE = "NoOp"
-EXPLICIT_CAST = "CStyleCastExpr"
-WITHOUT_A_VARIABLE = frozenset({PARENTHESES, "GenericSelectionExpr", "ChooseExpr", "StmtExpr", "CompoundStmt"})
-PASSED_THROUGH = WITHOUT_A_VARIABLE | {"ImplicitCastExpr"}
+EXPLICIT_CAST, IMPLICIT_CAST = "CStyleCastExpr", "ImplicitCastExpr"
 INTEGER_LITERALS = frozenset({"IntegerLiteral", "CharacterLiteral"})
 FLOATING_LITERAL = "FloatingLiteral"
 FLOAT = "float"
@@ -65,24 +61,30 @@ MANTISSA_BITS = {FLOAT: 24, "double": 53, "long double": 64}
 CHECKED_ARITHMETIC = frozenset({"+", "-", "*", "/"})
 KNOWN_INTEGERS = {**INTEGERS, **WIDE_INTEGERS}
 MAX_EXACT_BITS = MANTISSA_BITS["double"]
-QUALIFIERS_RE = re.compile(r"\b(?:const|volatile)\b ?")
 
 
 def _constants(unit: Unit) -> dict[str, int]:
     return {constant["id"]: value for node in unit.nodes() if node[KIND_KEY] == ENUM_DECL for constant, value in enumerators_of(node)}
 
 
+def _wrapped(value: int, kind: IntegerType) -> int:
+    values = kind.values
+    return values.start + (value - values.start) % (values.stop - values.start)
+
+
 def _constant(node: dict, enumerators: dict[str, int]) -> int | None:
     while node[KIND_KEY] == PARENTHESES:
         [node] = inner(node)
-    if node[KIND_KEY] in INTEGER_LITERALS:
-        return int(node["value"])
     if node[KIND_KEY] == REFERENCE:
         return enumerators.get(node["referencedDecl"]["id"])
-    if node[KIND_KEY] == UNARY_OPERATOR and node["opcode"] == MINUS:
-        value = _constant(inner(node)[0], enumerators)
-        return None if value is None else -value
-    return None
+    value = None
+    if node[KIND_KEY] in INTEGER_LITERALS:
+        value = int(node["value"])
+    elif node[KIND_KEY] == UNARY_OPERATOR and node["opcode"] == MINUS:
+        operand = _constant(inner(node)[0], enumerators)
+        value = None if operand is None else -operand
+    kind = KNOWN_INTEGERS.get(spelled_type(node["type"]))
+    return None if value is None or kind is None else _wrapped(value, kind)
 
 
 def _exact_integers(floating: str) -> range:
@@ -114,17 +116,22 @@ def _same_result(source: str, common: str, target: str, constant: int | None) ->
     return isinstance(between, IntegerType) and isinstance(after, IntegerType) and after.bits <= between.bits
 
 
-def _arms_assigned(value: dict) -> Iterator[tuple[dict, list[dict]]]:
+def _stored_values(unit: Unit) -> Iterator[tuple[dict, dict, dict]]:
+    for node in unit.nodes():
+        if node[KIND_KEY] == BINARY_OPERATOR and node["opcode"] == ASSIGNMENT:
+            yield node, *inner(node)
+        elif node[KIND_KEY] == SHORT_CONDITIONAL:
+            yield node, node, inner(node)[0]
+
+
+def _stored_conditionals(value: dict) -> Iterator[dict]:
     pending = [value]
     while pending:
         node = pending.pop()
-        kind = node[KIND_KEY]
-        if kind in (CONDITIONAL, SHORT_CONDITIONAL):
-            yield node, inner(node)[-2:]
-        elif kind == BINARY_OPERATOR and node["opcode"] == COMMA:
-            pending.append(inner(node)[-1])
-        elif kind in PASSED_THROUGH:
-            pending += inner(node)
+        if node[KIND_KEY] == CONDITIONAL:
+            yield node
+        elif node[KIND_KEY] != SHORT_CONDITIONAL:
+            pending += inner(node) if node[KIND_KEY] == IMPLICIT_CAST else parts_taken_as_the_value(node)
 
 
 def _source_of(arm: dict) -> dict:
@@ -133,15 +140,19 @@ def _source_of(arm: dict) -> dict:
     return arm
 
 
-def _is_misread_conditional(assignment: dict, enumerators: dict[str, int]) -> bool:
-    target, value = inner(assignment)
-    for conditional, arms in _arms_assigned(value):
-        for arm in arms:
-            source = _source_of(arm)
-            types = [spelled_type(node["type"]) for node in (source, conditional, target)]
-            if source is not arm and not _same_result(*types, _constant(source, enumerators)):
-                return True
-    return False
+def _is_misread_arm(arm: dict, common: str, target: str, enumerators: dict[str, int]) -> bool:
+    source = _source_of(arm)
+    if target not in MANTISSA_BITS and _may_be_an_unrounded_result(source):
+        return True
+    return source is not arm and not _same_result(spelled_type(source["type"]), common, target, _constant(source, enumerators))
+
+
+def _holds_a_misread_conditional(value: dict, target: str, enumerators: dict[str, int]) -> bool:
+    return any(
+        _is_misread_arm(arm, spelled_type(conditional["type"]), target, enumerators)
+        for conditional in _stored_conditionals(value)
+        for arm in inner(conditional)[1:]
+    )
 
 
 def _is_floating(described: dict) -> bool:
@@ -149,16 +160,13 @@ def _is_floating(described: dict) -> bool:
 
 
 def _converts_float_to_a_named_type(node: dict) -> bool:
-    return node.get("castKind") == FLOAT_TO_INTEGER and QUALIFIERS_RE.sub("", node["type"]["qualType"]) not in KNOWN_INTEGERS
+    return node.get("castKind") == FLOAT_TO_INTEGER and node["type"]["qualType"] not in KNOWN_INTEGERS
 
 
 def _may_be_an_unrounded_result(value: dict) -> bool:
-    kind, parts = value[KIND_KEY], inner(value)
-    if kind == BINARY_OPERATOR and value["opcode"] == COMMA:
-        return _may_be_an_unrounded_result(parts[-1])
-    if kind in WITHOUT_A_VARIABLE or value.get("castKind") == SAME_VALUE or (kind == UNARY_OPERATOR and value["opcode"] == PLUS):
-        return any(map(_may_be_an_unrounded_result, parts))
-    return kind == BINARY_OPERATOR and value["opcode"] in CHECKED_ARITHMETIC
+    if value[KIND_KEY] == BINARY_OPERATOR and value["opcode"] in CHECKED_ARITHMETIC:
+        return _is_floating(value["type"])
+    return any(map(_may_be_an_unrounded_result, inner(value) if value.get("castKind") == SAME_VALUE else parts_taken_as_the_value(value)))
 
 
 def _converts_an_unrounded_result(node: dict) -> bool:
@@ -206,18 +214,19 @@ def _is_a_character(argument: dict, enumerators: dict[str, int]) -> bool:
 def _memset_uses(unit: Unit, enumerators: dict[str, int]) -> Iterator[dict]:
     accepted: set[int] = set()
     for node in unit.nodes():
-        if node[KIND_KEY] == CALL and called_function(node) in MEMSET and _is_a_character(inner(node)[MEMSET_VALUE_INDEX], enumerators):
+        if node[KIND_KEY] == CALL and called_function(node) == MEMSET and _is_a_character(inner(node)[MEMSET_VALUE_INDEX], enumerators):
             accepted |= {id(part) for part in nodes(inner(node)[0])}
-        elif node[KIND_KEY] == REFERENCE and node["referencedDecl"].get(NAME_KEY) in MEMSET and id(node) not in accepted:
+        elif node[KIND_KEY] == REFERENCE and node["referencedDecl"].get(NAME_KEY) == MEMSET and id(node) not in accepted:
             yield node
 
 
 def misread_conversions(unit: Unit) -> Iterator[tuple[dict, str]]:
     enumerators = _constants(unit)
     yield from ((node, MEMSET_VALUE) for node in _memset_uses(unit, enumerators))
-    for node in unit.nodes():
-        if node[KIND_KEY] == BINARY_OPERATOR and node["opcode"] == ASSIGNMENT and _is_misread_conditional(node, enumerators):
+    for node, target, value in _stored_values(unit):
+        if _holds_a_misread_conditional(value, spelled_type(target["type"]), enumerators):
             yield node, CONDITIONAL_ASSIGNED
+    for node in unit.nodes():
         if _converts_float_to_a_named_type(node):
             yield node, FLOAT_TO_NAMED_TYPE
         if _converts_an_unrounded_result(node):
