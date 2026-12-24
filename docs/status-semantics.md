@@ -66,7 +66,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   （也包括 union 與其他值共用大括號的初始值、結果型別放不下運算元的溢位內建函式，以及當作數使用的位址；`operand-types` 診斷，記在 `details["operand_problem"]`），
   原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。
   這些單元中浮點值到整數的每個轉換都加上範圍檢查：NaN 或放不進該型別的值是反例（`COUNTEREXAMPLE_FOUND`）。
-  CBMC 的檢查類別漏掉的錯誤（成員陣列與二維陣列一列的索引、除以 `-0.0`、要求 `unsigned-overflow` 時無號數的 `-x` 等，見規格格式的
+  CBMC 的檢查類別漏掉的錯誤（成員陣列與二維陣列一列的索引、除以 `-0.0`、位元組既非 0 也非 1 的 `_Bool`、要求 `unsigned-overflow` 時無號數的 `-x` 等，見規格格式的
   「CBMC 檢查類別」）也以加入的檢查回報為反例；不能加入檢查的寫法為 `TOOL_ERROR`（同一個 `operand-types` 診斷）。
   `cbmc --preprocess` 在前處理器失敗時仍以 0 結束：stderr 有 `PREPROCESSING ERROR` 行、輸出不是有效 UTF-8
   或沒有該原始檔本身的 linemarker 時為 `TOOL_ERROR`（inductive 關卡也一樣）。
