@@ -104,7 +104,7 @@ def _add_common(
         g.add_argument("--timeout-scale", type=float, default=1.0,
                        help="multiply the tool timeouts (default 1.0); fixed limits are not scaled, "
                             "such as the 2 s and the 4 s of CPU time per prover of a WP smoke test and tool version probes")
-        g.add_argument("--jobs", type=int, default=os.environ.get(JOBS_VARIABLE), metavar="N",
+        g.add_argument("--jobs", type=int, default=os.environ.get(JOBS_VARIABLE) or None, metavar="N",
                        help="tool runs of one gate that may run at the same time, memory permitting (default: "
                             f"{JOBS_VARIABLE}, else the number of CPUs, at most 4); changes the time, not the result")
         g.add_argument("--allow-unsandboxed", action="store_true",
