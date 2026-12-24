@@ -63,6 +63,7 @@ ARM_OF_A_TYPE_SELECTION = "associationKind"
 ENUM_WORD = "enum"
 OPENING_BRACES = ("{", "<%")
 TRANSLATION_UNIT = "TranslationUnitDecl"
+KEPT_CHILDREN = "leanc children"
 ATTRIBUTE_SUFFIX = "Attr"
 INT_BITS = 32
 MAX_SHOWN_CODE = 60
@@ -138,6 +139,10 @@ def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
 
 
 def children(node: dict) -> list[dict]:
+    return node[KEPT_CHILDREN] if KEPT_CHILDREN in node else _listed_children(node)
+
+
+def _listed_children(node: dict) -> list[dict]:
     listed = [child for key in LISTS_OF_NODES for child in node.get(key) or [] if isinstance(child, dict)]
     arms_opened = (children(child) if ARM_OF_A_TYPE_SELECTION in child else [child] for child in listed)
     return [child for group in arms_opened for child in group if child.get("kind")]
@@ -258,6 +263,7 @@ def parsed_tree(dump: str) -> dict:
     try:
         for node in nodes(root):
             check_lists_of_nodes(node)
+            node[KEPT_CHILDREN] = _listed_children(node)
     except ClangAstError as error:
         raise RefusedCode(f"clang's syntax tree cannot be read: {error}") from error
     return root
