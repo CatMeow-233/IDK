@@ -8,4 +8,4 @@ notes: >
   *out unchanged on error; arr never modified, out separated from arr).  compile, integrity, static
   analysis, sanitizer tests and CBMC (len <= 8, any idx) pass; WP proves every functional, frame and
   runtime-error goal for ALL len / idx (no bound), all smoke tests pass, termination is required and
-  proved => PROVED (deductive, within WP's Typed memory model and the x86_64 machine model).
+  proved => PROVED (deductive, within the Typed+nocast memory model of WP and the x86_64 machine model).

@@ -16,7 +16,7 @@ python -m scripts.run_experiments --only array_oob div_by_zero
 6. 比對狀態、偵測工具（`detected_by`）與被政策拒絕的修復回合（`rejected_rounds`）。
 
 步驟 3、5 與步驟 4 互相獨立，會平行執行，各用自己的專案複本與 `LEANC_HOME`（`--jobs N`，預設為 CPU 數）。使用 `wp` 關卡的
-範例最後逐一執行：證明器的時間上限可能按實際經過的時間計算，旁邊的負載不得影響其 smoke test。
+範例最後逐一執行：證明器的時間上限可能按實際經過的時間計算，旁邊的負載不得影響其證明目標與第一次的 smoke test。
 
 輸出寫到 `experiments/results/results.json`（每個關卡的結果、耗時、工具版本、平台）與
 `experiments/results/results.md`（表格）；這是本機產生的結果，不提交進 repo（已列入 `.gitignore`）。所有指令都透過真正的 `leanc` CLI（`python -m leanc ... --json`）執行。
