@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import signal
+import sys
 import tempfile
 from pathlib import Path
 
+from scripts.corpus_calls import SIGNAL_EXIT_BASE
 from scripts.gate.git import Git
 from scripts.gate.model import GateState
 from scripts.gate.steps import build_steps, run_gate
@@ -25,11 +28,16 @@ def _banner(passed: bool, state: GateState) -> str:
     return f"{FAIL_BANNER} at {failed} head={state.head} base={state.base or 'unresolved'}"
 
 
+def _exit_on_signal(signum: int, frame: object) -> None:
+    sys.exit(SIGNAL_EXIT_BASE + signum)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.merge_gate", description=DESCRIPTION)
     parser.add_argument("--remote", default=DEFAULT_REMOTE)
     parser.add_argument("--branch", default=DEFAULT_BRANCH, help="base branch the PR merges into")
     args = parser.parse_args(argv)
+    signal.signal(signal.SIGTERM, _exit_on_signal)
     git = Git(REPO)
     state = GateState(head=git.head(), scratch=Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX)))
     try:

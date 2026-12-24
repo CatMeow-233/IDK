@@ -26,6 +26,7 @@ GATE_ORDER = (
     "approval-compatibility",
     "worktree-unchanged",
 )
+SUITE_MODULE = "scripts.sharded_suite"
 OriginProbe = Callable[[str, Path, dict[str, str]], str]
 ApprovalCheck = Callable[[Git, GateState, str], StepResult]
 
@@ -66,11 +67,11 @@ def _command_step(name: str, argv: list[str], state: GateState, runner: Runner) 
 
 
 def _full_suite_step(python: str, state: GateState, runner: Runner) -> StepResult:
-    argv = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={state.junit_report}"]
+    argv = [python, "-m", SUITE_MODULE, f"--junitxml={state.junit_report}"]
     code = runner(argv, state.worktree, command_env(state.worktree))
     verdict = judge_junit(read_junit(state.junit_report))
     if code != 0:
-        return StepResult(False, f"pytest exit {code}; {verdict.detail}")
+        return StepResult(False, f"{SUITE_MODULE} exit {code}; {verdict.detail}")
     return verdict
 
 
@@ -99,7 +100,7 @@ def build_steps(
         Step("worktree", lambda: _worktree_step(git, state, python, probe)),
         _command_step("constraints", [python, "-m", "scripts.constraints"], state, runner),
         Step("full-suite", lambda: _full_suite_step(python, state, runner)),
-        _command_step("experiments", [python, "scripts/run_experiments.py"], state, runner),
+        _command_step("experiments", [python, "-m", "scripts.run_experiments"], state, runner),
         Step("approval-compatibility", lambda: approval_check(git, state, python)),
         Step("worktree-unchanged", lambda: _worktree_unchanged_step(git, state)),
     ]
