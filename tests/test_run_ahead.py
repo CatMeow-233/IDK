@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 import signal
 import subprocess
@@ -22,11 +23,13 @@ STARTED = "started"
 WAIT_S = 20.0
 
 STARTS_THREE_AND_RUNS_ONE = """
+import signal
 import sys
 from leanc.foundation.run_ahead import Command, RunAhead
 from leanc.foundation.runner import Limits, minimal_env
 from leanc.foundation.sandbox import SandboxMounts, detect_sandbox
 
+signal.signal(signal.SIGINT, signal.default_int_handler)
 kind, marker, folder = sys.argv[1:]
 sandbox = detect_sandbox("auto") if kind == "bwrap" else None
 mounts = SandboxMounts(rw=[folder])
@@ -151,15 +154,55 @@ def test_a_lost_worker_leads_to_a_run_alone(tmp_path, pool):
     assert pool.run(command).stdout == "done\n"
 
 
-def test_an_early_run_with_a_longer_limit_stands_only_within_the_limit_asked_for(tmp_path, pool):
-    text = "echo x >> log; sleep {}; echo done"
-    for seconds, runs in ((0, ["x"]), (3, ["x", "x"])):
-        folder = tmp_path / str(seconds)
-        folder.mkdir()
-        pool.start(shell(text.format(seconds), folder, limits=Limits(timeout_s=60)))
-        result = pool.run(shell(text.format(seconds), folder, limits=Limits(timeout_s=1)))
-        assert result.timed_out == (seconds > 0)
-        assert logged(folder) == runs
+def finish_the_live_runs(pool: RunAhead) -> None:
+    while pool.live:
+        pool._collect()
+
+
+@pytest.mark.parametrize(("seconds", "finished_before"), [(0, False), (0, True), (2, True), (60, False)])
+def test_an_early_run_with_a_longer_limit_stands_only_within_the_limit_asked_for(tmp_path, pool, seconds, finished_before):
+    text = f"echo x >> log; sleep {seconds}; echo done"
+    started = time.monotonic()
+    pool.start(shell(text, tmp_path, limits=Limits(timeout_s=60)))
+    if finished_before:
+        finish_the_live_runs(pool)
+    result = pool.run(shell(text, tmp_path, limits=Limits(timeout_s=1)))
+    assert result.timed_out == (seconds > 0)
+    assert logged(tmp_path) == ["x"] * (1 + result.timed_out)
+    assert time.monotonic() - started < WAIT_S
+
+
+def test_a_repeated_run_finds_the_files_written_for_it(tmp_path, pool):
+    folder = tmp_path / "build"
+    folder.mkdir()
+    (folder / "input").write_text("the input")
+    pool.start(shell("sleep 60", tmp_path))
+    text = "echo x >> log; [ $(wc -l < log) -gt 1 ] || exit 137; cat build/input"
+    pool.start(shell(text, tmp_path, leftovers=(str(folder),)))
+    assert pool.run(shell(text, tmp_path)).stdout == "the input"
+    assert logged(tmp_path) == ["x", "x"]
+
+
+@pytest.mark.parametrize("number", run_ahead.SIGNALS_FOR_LEANC)
+def test_a_signal_for_leanc_that_reaches_a_worker_does_not_end_its_run(tmp_path, pool, number):
+    command = shell("echo x >> log; while [ ! -e signalled ]; do sleep 0.05; done; echo done", tmp_path)
+    pool.start(command)
+    wait_until(lambda: logged(tmp_path))
+    os.kill(pool.live[0].worker.pid, number)
+    (tmp_path / "signalled").touch()
+    assert pool.run(command).stdout == "done\n"
+    assert logged(tmp_path) == ["x"]
+
+
+def test_results_that_nobody_has_taken_hold_back_the_next_runs(tmp_path, pool, monkeypatch):
+    monkeypatch.setattr(run_ahead, "MAX_UNREAD_CHARACTERS", 3)
+    first, second = shell("echo long", tmp_path), shell("echo x >> log", tmp_path)
+    pool.start(first)
+    finish_the_live_runs(pool)
+    pool.start(second)
+    assert not pool.live
+    assert pool.run(first).ok and len(pool.live) == 1
+    assert pool.run(second).ok and logged(tmp_path) == ["x"]
 
 
 def most_at_once(folder: Path) -> int:
@@ -183,6 +226,19 @@ def test_jobs_and_memory_bound_the_runs_and_count_the_one_waited_for(tmp_path, j
     assert most_at_once(tmp_path) == most
 
 
+def test_a_large_run_waits_until_the_live_ones_leave_it_enough_memory(tmp_path):
+    pool = RunAhead(jobs=4, memory_mb=2500)
+    small, large = (
+        shell(f"echo in >> log; sleep {seconds}; echo out >> log", tmp_path, limits=Limits(timeout_s=60, memory_mb=memory_mb))
+        for seconds, memory_mb in ((0.5, 1000), (0.1, 2000))
+    )
+    pool.start(small)
+    wait_until(lambda: logged(tmp_path))
+    assert pool.run(large).ok and pool.run(small).ok
+    pool.close()
+    assert logged(tmp_path) == ["in", "out"] * 2
+
+
 def test_a_follower_starts_when_its_leader_has_succeeded(tmp_path, pool):
     follower = shell("echo followed >> log", tmp_path)
     for leader, runs in ((shell("exit 1", tmp_path), []), (shell("exit 0", tmp_path), ["followed"])):
@@ -202,6 +258,27 @@ def test_unused_runs_are_killed_and_their_outputs_removed(tmp_path, pool):
     assert not Path(finished).exists() and not Path(unfinished).exists()
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+def test_a_folder_that_a_killed_tool_still_writes_to_does_not_stop_leanc(tmp_path, pool, monkeypatch):
+    folder = tmp_path / "build"
+    folder.mkdir()
+
+    def not_empty(path, **_):
+        raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), path)
+
+    monkeypatch.setattr(os, "rmdir", not_empty)
+    pool.start(shell("sleep 60", tmp_path, leftovers=(str(folder),)))
+    pool.discard()
+    assert not pool.live
+
+
+def test_closing_after_a_failed_removal_does_not_fail_again(tmp_path, pool):
+    (tmp_path / "a.o").touch()
+    pool.start(shell("sleep 60", tmp_path, outputs=(str(tmp_path / "a.o" / "b.o"),)))
+    with pytest.raises(NotADirectoryError):
+        pool.discard()
+    pool.close()
 
 
 def test_two_commands_that_write_one_file_never_run_side_by_side(tmp_path, pool):
@@ -238,11 +315,15 @@ def test_killing_leanc_leaves_no_tool_running(tmp_path, kind, number, whole_grou
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    wait_until(lambda: all((tmp_path / name).is_file() for name in "abcd"))
-    assert len(running(marker)) >= 4
-    (os.killpg if whole_group else os.kill)(parent.pid, number)
-    parent.wait(timeout=WAIT_S)
-    wait_until(lambda: not running(marker))
+    try:
+        wait_until(lambda: all((tmp_path / name).is_file() for name in "abcd"))
+        assert len(running(marker)) >= 4
+        (os.killpg if whole_group else os.kill)(parent.pid, number)
+        parent.wait(timeout=WAIT_S)
+        wait_until(lambda: not running(marker))
+    finally:
+        parent.kill()
+        parent.wait()
 
 
 def test_the_default_number_of_jobs_and_the_memory_follow_the_control_group(tmp_path, monkeypatch):

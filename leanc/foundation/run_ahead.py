@@ -65,12 +65,9 @@ def nothing_follows(_: ProcResult) -> None:
     return None
 
 
-def _remove(paths: Iterable[str]) -> None:
-    for path in map(Path, paths):
-        if path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink(missing_ok=True)
+def _remove(outputs: Iterable[str]) -> None:
+    for output in outputs:
+        Path(output).unlink(missing_ok=True)
 
 
 @dataclass
@@ -136,7 +133,7 @@ class RunAhead:
                 task = _Task(command)
             else:
                 self.waiting.remove(task)
-                task.command = replace(command, leftovers=task.command.leftovers)
+                task.command = command
             if not self.live and not self.waiting:
                 return command.result()
             while self.live and not self._fits(command):
@@ -154,11 +151,13 @@ class RunAhead:
         return command.result()
 
     def discard(self, kept: tuple[str, ...] = ()) -> None:
-        for task in self.live:
-            self._dismiss(task.worker)
-        for task in self._tasks():
-            _remove({*task.command.outputs, *task.command.leftovers}.difference(kept))
+        live, commands = self.live, [task.command for task in self._tasks()]
         self.waiting, self.live, self.finished = [], [], []
+        for task in live:
+            self._dismiss(task.worker)
+        for folder in {folder for command in commands for folder in command.leftovers}.difference(kept):
+            shutil.rmtree(folder, ignore_errors=True)
+        _remove(output for command in commands for output in command.outputs)
 
     def close(self) -> None:
         self.discard()
