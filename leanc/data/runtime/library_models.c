@@ -103,6 +103,7 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-memcpy>"
+static __CPROVER_size_t __VERIFIER_leanc_size(__CPROVER_size_t n);
 static void __VERIFIER_leanc_load(char *copy, const char *src);
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
 
@@ -116,6 +117,7 @@ __CPROVER_HIDE:;
     __CPROVER_precondition(__CPROVER_r_ok(src, n), "memcpy source region readable");
     __CPROVER_precondition(__CPROVER_w_ok(dst, n), "memcpy destination region writeable");
     if (n > 0) {
+        n = __VERIFIER_leanc_size(n);
         char bytes[n];
         __VERIFIER_leanc_load(bytes, src);
         __VERIFIER_leanc_store(dst, bytes, n);
@@ -124,6 +126,7 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-memmove>"
+static __CPROVER_size_t __VERIFIER_leanc_size(__CPROVER_size_t n);
 static void __VERIFIER_leanc_load(char *copy, const char *src);
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
 
@@ -133,6 +136,7 @@ __CPROVER_HIDE:;
     __CPROVER_precondition(__CPROVER_r_ok(src, n), "memmove source region readable");
     __CPROVER_precondition(__CPROVER_w_ok(dst, n), "memmove destination region writeable");
     if (n > 0) {
+        n = __VERIFIER_leanc_size(n);
         char bytes[n];
         __VERIFIER_leanc_load(bytes, src);
         __VERIFIER_leanc_store(dst, bytes, n);
@@ -141,6 +145,7 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-memset>"
+static __CPROVER_size_t __VERIFIER_leanc_size(__CPROVER_size_t n);
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
 
 void *memset(void *s, int c, __CPROVER_size_t n)
@@ -148,6 +153,7 @@ void *memset(void *s, int c, __CPROVER_size_t n)
 __CPROVER_HIDE:;
     __CPROVER_precondition(__CPROVER_w_ok(s, n), "memset destination region writeable");
     if (n > 0) {
+        n = __VERIFIER_leanc_size(n);
         unsigned char bytes[n];
         __CPROVER_array_set(bytes, (unsigned char)c);
         __VERIFIER_leanc_store(s, (const char *)bytes, n);
@@ -156,6 +162,7 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-__builtin_memset>"
+static __CPROVER_size_t __VERIFIER_leanc_size(__CPROVER_size_t n);
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
 
 void *__builtin_memset(void *s, int c, __CPROVER_size_t n)
@@ -163,6 +170,7 @@ void *__builtin_memset(void *s, int c, __CPROVER_size_t n)
 __CPROVER_HIDE:;
     __CPROVER_precondition(__CPROVER_w_ok(s, n), "memset destination region writeable");
     if (n > 0) {
+        n = __VERIFIER_leanc_size(n);
         unsigned char bytes[n];
         __CPROVER_array_set(bytes, (unsigned char)c);
         __VERIFIER_leanc_store(s, (const char *)bytes, n);
@@ -193,6 +201,7 @@ struct leanc_assigned_ranges {
     __CPROVER_size_t max_elems;
     struct leanc_assigned_range *elems;
 };
+static __CPROVER_size_t __VERIFIER_leanc_size(__CPROVER_size_t n);
 static __CPROVER_bool __VERIFIER_leanc_known_size(const char *dst);
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
 
@@ -209,6 +218,7 @@ __CPROVER_HIDE:;
     struct leanc_assigned_range range = set->elems[idx];
     if (range.is_writable && range.size > 0) {
         char *begin = range.lb;
+        range.size = __VERIFIER_leanc_size(range.size);
         __CPROVER_bool is_complete;
         if (__CPROVER_DYNAMIC_OBJECT(begin) && !__VERIFIER_leanc_known_size(begin)) {
             char any_bytes[range.size + 1];
@@ -508,6 +518,13 @@ __CPROVER_HIDE:;
     return (leanc_any_byte & 1) == 2;
 }
 
+static __CPROVER_size_t __VERIFIER_leanc_size(__CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t leanc_any_size;
+    return (n & 1) == 2 ? leanc_any_size : n;
+}
+
 static void __VERIFIER_leanc_load(char *copy, const char *src)
 {
 __CPROVER_HIDE:;
@@ -615,6 +632,7 @@ __CPROVER_HIDE:;
 static void __VERIFIER_leanc_make_arbitrary(void *dst, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
+    n = __VERIFIER_leanc_size(n);
     char leanc_any_bytes[n];
     __VERIFIER_leanc_store(dst, leanc_any_bytes, n);
 }
@@ -622,6 +640,7 @@ __CPROVER_HIDE:;
 static void __VERIFIER_leanc_after_havoc(char *kept, char *dst, __CPROVER_size_t n, int way)
 {
 __CPROVER_HIDE:;
+    n = __VERIFIER_leanc_size(n);
     char leanc_any_bytes[n];
     __VERIFIER_leanc_after_store(kept, dst, leanc_any_bytes, n, way);
 }

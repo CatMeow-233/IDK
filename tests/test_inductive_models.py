@@ -279,6 +279,14 @@ def test_a_copy_of_any_size_makes_the_last_word_arbitrary(needs_cbmc, tmp_path, 
     assert by_cbmc != models and not failed(_program(tmp_path, program, by_cbmc))
 
 
+@pytest.mark.parametrize("function", MODELLED_FUNCTIONS)
+def test_a_size_that_cbmc_simplifies_twice_does_not_crash_it(needs_cbmc, tmp_path, function):
+    copy = WORD_COPIES[function].replace("n * sizeof *words", "(n < 3 ? n : 3) * sizeof *words")
+    assert copy != WORD_COPIES[function]
+    results = _program(tmp_path, LAST_WORD.format(copy=copy), inductive_models_text(WORD_SIZE, WINDOW))
+    assert [result["description"] for result in failed(results)] == [LAST_WORD_KEPT]
+
+
 @pytest.mark.parametrize("window", [None, WINDOW])
 @pytest.mark.parametrize("function", MODELLED_FUNCTIONS)
 def test_a_copy_across_two_members_makes_the_part_in_the_first_arbitrary(needs_cbmc, tmp_path, function, window):

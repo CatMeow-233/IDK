@@ -159,6 +159,38 @@ int main(void)
 }
 """,
 }
+COMPUTED_SIZES = """#include <stdlib.h>
+#include <string.h>
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+__CPROVER_size_t nondet_size(void);
+int main(void)
+{
+    __CPROVER_size_t n = nondet_size(), k = nondet_size(), three = 3;
+    __CPROVER_assume(n <= 3 && k < 16);
+@BLOCKS@
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+"""
+COMPUTED_SIZE = """    {
+        int words[4] = {1, 2, 3, 4}, source[4] = {0x07070707, 0x07070707, 0x07070707, 7};
+        unsigned char *place = (unsigned char *)&words[0], before = place[k];
+        @WRITE@;
+        __CPROVER_assert(k < (@SIZE@) ? place[k] == 7 : place[k] == before, "as the loop writes it");
+    }"""
+SIZES_CBMC_SIMPLIFIES_TWICE = (
+    "MIN(n, 3) * sizeof *words", "sizeof *words * MIN(n, 3)", "(size_t)(n > 2) * sizeof *words", "(4 - n - (n < 4)) * sizeof *words",
+    "MIN(MIN(n, 3), (size_t)(n > 1) + 1) * sizeof(int)", "MIN(n, 2) * sizeof *words + sizeof *words", "!n * sizeof *words",
+    "three * sizeof *words", "n * sizeof *words",
+)
+WRITES = {
+    "memcpy": "memcpy(words, source, @SIZE@)",
+    "memmove": "memmove(words, source, @SIZE@)",
+    "memset": "memset(words, 7, @SIZE@)",
+    "builtin_memset": "__builtin_memset(words, 7, @SIZE@)",
+    "havoc_slice": "__CPROVER_havoc_slice(words, @SIZE@); __CPROVER_assume(k >= (@SIZE@) || place[k] == 7)",
+    "a block of that size": "char *block = malloc(@SIZE@); memcpy(block, source, @SIZE@); memcpy(words, block, @SIZE@); free(block)",
+}
 CUT_RECORD_RE = re.compile(r"^    if \(size .*\n", re.M)
 SHAPE_DEFINES = {
     "words": ("-DTYPE=int", "-DCOUNT=4"),
@@ -386,6 +418,17 @@ def test_a_block_of_a_known_size_keeps_its_type(tmp_path, needs_cbmc):
 def test_a_single_copy_holds_what_the_loop_writes(tmp_path, needs_cbmc, copy):
     (tmp_path / "copy.c").write_text(SINGLE_COPIES[copy])
     assert _outcomes(tmp_path, ("copy.c",), models_text(symbol_table(tmp_path, "copy.c"))) == HOLDS
+
+
+@pytest.mark.parametrize("write", sorted(WRITES))
+def test_a_size_that_cbmc_simplifies_twice_does_not_crash_it(tmp_path, needs_cbmc, write):
+    blocks = [COMPUTED_SIZE.replace("@WRITE@", WRITES[write]).replace("@SIZE@", size) for size in SIZES_CBMC_SIMPLIFIES_TWICE]
+    (tmp_path / "sizes.c").write_text(COMPUTED_SIZES.replace("@BLOCKS@", "\n".join(blocks)))
+    models = models_text(symbol_table(tmp_path, "sizes.c"))
+    assert _outcomes(tmp_path, ("sizes.c",), models) == HOLDS
+    (tmp_path / "library_models.i").write_text(models.replace("return (n & 1) == 2 ? leanc_any_size : n;", "return n;"))
+    crashed = run_tool([str(find_cbmc()), "sizes.c", "library_models.i", *UNWINDING], tmp_path)
+    assert crashed.returncode < 0 and "assignments must be type consistent" in crashed.stdout + crashed.stderr
 
 
 @pytest.mark.parametrize("longest, expected", [(24, HOLDS), (8, LOST)])
