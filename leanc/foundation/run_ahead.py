@@ -90,9 +90,10 @@ class _Task:
         return None if self.command == command else self.launched + command.limits.timeout_s
 
 
-def _ended_by_itself(result: ProcResult) -> bool:
-    ended = result.error is None and not result.timed_out and result.exit_code is not None
-    return ended and result.exit_code < SIGNAL_EXIT_STATUS_BASE
+def _ends_the_same_alone(result: ProcResult) -> bool:
+    if result.error is not None or result.timed_out:
+        return False
+    return result.output_truncated or (result.exit_code is not None and result.exit_code < SIGNAL_EXIT_STATUS_BASE)
 
 
 def _serve(connection: Connection) -> NoReturn:
@@ -171,10 +172,10 @@ class RunAhead:
 
     @staticmethod
     def _stands_for(task: _Task, result: ProcResult, command: Command) -> bool:
-        if task.shared and not _ended_by_itself(result):
+        if task.shared and not _ends_the_same_alone(result):
             return False
         used_s = result.duration_s if command.limits.busy_until is None else result.cpu_s
-        return task.command == command or (_ended_by_itself(result) and used_s <= command.limits.timeout_s)
+        return task.command == command or (_ends_the_same_alone(result) and used_s <= command.limits.timeout_s)
 
     def _fits(self, command: Command, kept_free: int = 0) -> bool:
         return sum(task.command.memory_mb for task in self.live) + (1 + kept_free) * command.memory_mb <= self.memory_mb

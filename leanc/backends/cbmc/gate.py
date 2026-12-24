@@ -58,7 +58,7 @@ from leanc.toolchain.context import BackendContext
 
 VERDICT_EXIT_CODES = (0, 10)
 UNREACHED_CODE_MIN_TIMEOUT_S = 3.0
-MAX_PATHS_BYTES = 16 * MIB
+MAX_PATHS_BYTES = 64 * MIB
 
 CBMC_NOT_FOUND = (
     "cbmc executable not found (install CBMC, e.g. `apt-get install cbmc`, or set LEANC_CBMC); "

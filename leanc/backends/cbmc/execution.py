@@ -14,14 +14,14 @@ from leanc.backends.cbmc.output import CbmcOutput, interpret_output
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, trusted_tool_terminating_signal
 from leanc.foundation.models import Diagnostic, ToolInvocation
-from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.runner import MIB, Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.specs.model import VerificationConfig
 from leanc.toolchain.context import BackendContext
 
 STAGE = "cbmc"
 TOOL = "cbmc"
-MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+MAX_OUTPUT_BYTES = 256 * MIB
 MAX_LISTED_ITEMS = 3
 GATE_WALL_SECONDS_PER_CPU_SECOND = 8
 OUT_OF_MEMORY_MARKERS = ("out of memory", "bad_alloc", "cannot allocate memory", "memory exhausted")
