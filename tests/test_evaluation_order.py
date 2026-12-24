@@ -75,6 +75,11 @@ ORDER_DOES_NOT_MATTER = {
     "a struct literal that is stored somewhere else first": "void f(void) { struct inner v = {1, 2}; v = turned((struct inner){v.cap, v.len}); v = ({ (struct inner){v.cap, v.len}; }); }",
     "an element of an array literal": "unsigned f(unsigned a) { a = (unsigned[]){7, 8, 9}[a]; return a; }",
     "a compound assignment, read after the right side by every compiler measured": "void f(void) { count += counted(); }",
+    "a constant table beside a counter": 'void f(struct sink *s, unsigned v) { s->data[s->len++] = digits[v & 15]; s->data[s->len++] = "0123"[v & 3]; }',
+    "a static counter no pointer reaches": "static char kept[8]; static unsigned used; void f(const char *d) { kept[used++] = *d; }",
+    "a local variable and what a parameter points to": "void f(struct sink *s) { unsigned v = 1; next(&v); *s->data++ = (char)v; }",
+    "a local variable and a parameter of another type": "unsigned f(struct sink *s) { unsigned v = 1; next(&v); return v + (((struct inner *)s)->len = 1); }",
+    "a copy to a local array": "unsigned f(struct sink *s, const char *d) { char t[4]; return s->len + (memcpy(t, d, 4) != 0); }",
 }
 ORDER_MATTERS = {
     "two reads of a sink": "unsigned f(struct sink *s) { return grow(s) - grow(s); }",
@@ -127,6 +132,47 @@ ORDER_MATTERS = {
     "a struct from a call that changes it": "unsigned f(void) { struct sink s = opened(&s); return s.total; }",
     "a step after a comma": "unsigned f(unsigned a) { a = (0, a++); return a; }",
     "a sum in a statement expression": "unsigned f(unsigned a) { return a + ({ a = 2; a; }); }",
+    "a constant another file defines": "extern const unsigned limit; unsigned f(unsigned *p) { return limit + (*p = 1); }",
+    "a volatile constant": "const volatile unsigned clock = 1; unsigned f(unsigned *p) { return clock + (*p = 1); }",
+    "a static variable a pointer reaches": "static unsigned used; unsigned *const where = &used; unsigned f(unsigned *p) { return used + (*p = 1); }",
+    "a static variable beside a global one of the same name": "unsigned used; unsigned g(void) { static unsigned used; return used++; } unsigned f(unsigned *p) { return used + (*p = 1); }",
+    "a static variable with a second name": 'static unsigned used; extern unsigned other __attribute__((alias("used"))); unsigned f(void) { return used + (other = 1); }',
+    "a static variable in a file with assembly": '__asm__(""); static unsigned used; unsigned f(unsigned *p) { return used + (*p = 1); }',
+    "a static variable beside unknown code": "static unsigned used; unsigned f(void) { return used + outside(1); }",
+    "a local variable behind a replaced parameter": "unsigned f(unsigned *p) { unsigned v = 1; p = &v; return v + (*p = 2); }",
+    "a function behind a pointer that changes a variable": "unsigned (*all[])(void) = {twice, counted}; unsigned f(unsigned i) { return count + all[i](); }",
+    "a function behind a pointer without a body": "int (*all[])(int) = {outside}; int f(unsigned i) { return (int)count + all[i](1); }",
+    "a function behind a pointer with a second name": 'unsigned marked(void) __asm__("other"); unsigned marked(void) { return 1; } unsigned (*g)(void) = marked; unsigned f(void) { return count + g(); }',
+    "a block that is not new": "static unsigned made(struct sink *s) { struct sink *p = malloc(8); p = s; p->len = 1; return 0; } unsigned f(void) { return first.len + made(&first); }",
+    "a block from an allocator of the program": "void *malloc(size_t n) { return &first; } static unsigned made(void) { struct sink *p = malloc(8); p->len = 1; return 0; } unsigned f(void) { return first.len + made(); }",
+    "a copy over a place that is read": "unsigned f(struct sink *s, const char *d) { return s->len + (memcpy(s, d, 4) != 0); }",
+    "a copy from a place that changes": "unsigned f(struct sink *s) { char t[4]; return s->len++ + (memcpy(t, s, 4) != 0); }",
+    "a length beside a change": "unsigned f(char *d) { return strlen(d) + (*d = 0); }",
+    "errno beside an allocation": "int f(void) { return errno + (malloc(1) == 0); }",
+    "errno in a called function": "static int last(void) { return errno; } void f(char **row, unsigned n) { errno = 0; row[last()] = calloc(1, n); }",
+    "a pointer to errno": "int f(int *p) { p = &errno; return *p + (malloc(1) == 0); }",
+    "the address of errno from its function": "int f(int *p) { p = __errno_location(); return *p + (malloc(1) == 0); }",
+    "errno beside unknown code": "int f(void) { return errno + outside(1); }",
+}
+ONLY_CBMC_READS_THE_WHOLE_PROGRAM = {
+    "allocations": "int f(struct sink *s, char **row) { row[s->len] = malloc(4); s->next->next = calloc(1, sizeof *s); return (malloc(1) == 0) + (malloc(2) == 0); }",
+    "an allocation in a program that uses errno": "int f(struct sink *s, char **row) { errno = 0; row[s->len] = malloc(4); return errno; }",
+    "statements of a harness": "void __CPROVER_assume(int); void __CPROVER_assert(int, char *); int nondet_int(void); int pick(int n) "
+    "{ int x = nondet_int(); __CPROVER_assume(x < n); __CPROVER_assert(0, \"probe\"); return x; } int f(void) { return pick(3) - pick(4); }",
+    "functions behind a pointer that only read": "static unsigned area(const struct sink *s) { return s->len * 2; } struct shape { unsigned (*size)(const struct sink *); }; "
+    "static const struct shape shape = {area}; unsigned f(struct sink *s) { return s->in.cap + shape.size(s); }",
+    "a function that fills a new block": "static struct sink *made(const char *d) { struct sink *p = NULL; p = malloc(8); if (p) { p->len = 1; memcpy(p, d, 4); } return p; } "
+    "void f(struct sink **all, struct sink *s) { all[s->len] = made(s->data); }",
+}
+CLASHES = {
+    "unsigned f(struct sink *s, struct sink *t) { return s->in.len + t->in.len++; }": "changes t->in.len and uses s->in.len, which may be the same object",
+    "unsigned f(unsigned *p) { return first.len + next(p); }": "changes *p and uses first.len, which may be the same object",
+    "unsigned f(unsigned a) { return a + next(&a); }": "changes a and uses it in another part",
+    "unsigned f(struct sink *s) { return s->next->len + twice(); }": "changes count and uses s->next, which may be the same object",
+    "void f(void) { table[cell(0)[0]] = counted(); }": "changes count and uses what a pointer points to, which may be the same object",
+    "int f(void) { return errno + (malloc(1) == 0); }": "changes errno and uses it in another part",
+    "void f(unsigned a) { a = a++; }": "changes a twice",
+    "void f(void) { struct inner v = {.len = 1, .cap = next(&v.len)}; }": "changes v, which it initializes",
 }
 READ_AFTER_A_STORE = {
     "members that change places": "void f(void) { first.in = (struct inner){first.in.cap, first.in.len}; }",
@@ -142,7 +188,12 @@ READ_AFTER_A_STORE = {
 }
 
 
-def _lines(tmp_path, code: str, rule=expressions_cbmc_may_order_differently) -> set[int]:
+def _places_for_cbmc(units: list[Unit]) -> list[tuple[str, int]]:
+    found = expressions_cbmc_may_order_differently(units)
+    return [*found.unfixed, *found.stored_by_member]
+
+
+def _lines(tmp_path, code: str, rule=_places_for_cbmc) -> set[int]:
     text = DECLARATIONS + code + "\n"
     units = [Unit(FIRST_UNIT, syntax_tree(tmp_path, text, FIRST_UNIT))]
     return {text.count("\n", 0, offset) + 1 for _, offset in rule(units)}
@@ -165,18 +216,16 @@ def test_a_struct_literal_that_reads_a_stored_member_is_reported_for_cbmc_only(t
     assert _lines(tmp_path, code, expressions_wp_may_order_differently) == set()
 
 
-@pytest.mark.parametrize(
-    "code",
-    [
-        "int f(struct sink *s, char **row) { row[s->len] = malloc(4); s->next->next = calloc(1, sizeof *s); return 0; }",
-        "int f(void) { return errno + (malloc(1) == 0); }",
-        "void __CPROVER_assume(int); void __CPROVER_assert(int, char *); int nondet_int(void); int pick(int n) "
-        "{ int x = nondet_int(); __CPROVER_assume(x < n); __CPROVER_assert(0, \"probe\"); return x; } int f(void) { return pick(3) - pick(4); }",
-    ],
-)
-def test_an_allocator_and_a_harness_statement_have_an_effect_only_for_the_wp_gate(tmp_path, needs_clang, code):
+@pytest.mark.parametrize("code", ONLY_CBMC_READS_THE_WHOLE_PROGRAM.values(), ids=ONLY_CBMC_READS_THE_WHOLE_PROGRAM)
+def test_what_only_the_cbmc_gates_know_about_a_call(tmp_path, needs_clang, code):
     assert _lines(tmp_path, code) == set()
     assert _lines(tmp_path, code, expressions_wp_may_order_differently) == {DECLARATIONS.count("\n") + 1}
+
+
+@pytest.mark.parametrize(("code", "clash"), CLASHES.items())
+def test_a_finding_names_what_clashes(tmp_path, needs_clang, code, clash):
+    found = expressions_cbmc_may_order_differently([Unit(FIRST_UNIT, syntax_tree(tmp_path, DECLARATIONS + code + "\n", FIRST_UNIT))])
+    assert list(found.unfixed.values()) == [clash]
 
 
 @pytest.mark.parametrize(
@@ -191,6 +240,6 @@ def test_the_effects_of_every_body_of_a_function_count(tmp_path, needs_clang):
     declared = "extern int seen; int shared(int a);\n"
     first = syntax_tree(tmp_path, declared + "int shared(int a) { return a; }\nint f(int a) { return seen + shared(a); }\n", FIRST_UNIT)
     second = syntax_tree(tmp_path, declared + "int shared(int a) { seen = a; return a; }\n", SECOND_UNIT)
-    assert expressions_cbmc_may_order_differently([Unit(FIRST_UNIT, first)]) == []
-    ((file, _),) = expressions_cbmc_may_order_differently([Unit(FIRST_UNIT, first), Unit(SECOND_UNIT, second)])
+    assert _places_for_cbmc([Unit(FIRST_UNIT, first)]) == []
+    ((file, _),) = _places_for_cbmc([Unit(FIRST_UNIT, first), Unit(SECOND_UNIT, second)])
     assert file == FIRST_UNIT

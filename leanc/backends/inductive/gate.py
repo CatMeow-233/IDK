@@ -43,7 +43,6 @@ from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, outcome_to_status
-from leanc.rules.evaluation_order import UNFIXED_ORDER
 from leanc.toolchain.context import BackendContext
 
 TOOL = "cbmc"
@@ -216,7 +215,7 @@ class _Gate:
         self.runs.unwind = inductive_unwind(self.ctx.spec, self.build.contracts)
         order = open_order(self.build.trees)
         self.details[EVALUATION_ORDER_DETAIL] = order.listed()
-        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, UNFIXED_ORDER, place) for place in order.places]
+        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, place.problem, place.location) for place in order.places]
         return self.verify(steps) or self.vacuity(steps)
 
     def replay_natively(self) -> None:

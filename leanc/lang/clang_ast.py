@@ -17,6 +17,7 @@ __all__ = [
     "NAME_KEY",
     "PLACE_KEY",
     "RECORD_DECL",
+    "EXTERN_STORAGE",
     "STATIC_STORAGE",
     "STORAGE_CLASS_KEY",
     "TYPEDEF_DECL",
@@ -29,6 +30,7 @@ __all__ = [
     "UnitAstFacts",
     "check_lists_of_nodes",
     "implicit_builtin_names",
+    "is_constant_object",
     "placed_declarations",
     "top_level_declared_names",
     "unit_ast_facts",
@@ -308,12 +310,12 @@ class _FactsWalker:
 
     def note_block_object(self, node: dict, scope: _Scope | None) -> None:
         self.block_objects.add(node.get(ID_KEY))
-        keeps_state = node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE and not _constant_object(node)
+        keeps_state = node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE and not is_constant_object(node)
         if keeps_state and scope is not None and scope.protected_definition is not None:
             self.collected.writable.add(scope.protected_definition)
 
     def note_compound_literal(self, node: dict, scope: _Scope) -> None:
-        if scope.protected_object is not None and not _constant_object(node):
+        if scope.protected_object is not None and not is_constant_object(node):
             self.collected.writable.add(scope.protected_object)
 
     def note_file_scope(self, node: dict, scope: _Scope, located: _Located) -> None:
@@ -325,7 +327,7 @@ class _FactsWalker:
         if scope.origin is CodeOrigin.OTHER:
             self.collected.editable_file_scope.add(name)
         is_object = node.get(KIND_KEY) == VAR_DECL
-        if is_object and not _constant_object(node):
+        if is_object and not is_constant_object(node):
             self.collected.writable.add(name)
         if self.roles_that_name(located) == {FileRole.PROTECTED}:
             scope.protected_definition = name
@@ -434,7 +436,7 @@ def _has_inner(node: dict, kind: str) -> bool:
     return isinstance(inner, list) and any(isinstance(item, dict) and item.get(KIND_KEY) == kind for item in inner)
 
 
-def _constant_object(node: dict) -> bool:
+def is_constant_object(node: dict) -> bool:
     qualified = _object(node.get(TYPE_KEY, {}), "a type")
     spelled = next((qualified[key] for key in QUALIFIED_TYPE_KEYS if key in qualified), "")
     return bool(CONSTANT_OBJECT_TYPE_RE.match(spelled))

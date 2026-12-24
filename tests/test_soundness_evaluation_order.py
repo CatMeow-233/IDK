@@ -20,7 +20,7 @@ from leanc.backends.inductive import run_inductive
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
-from leanc.rules.evaluation_order import UNFIXED_ORDER
+from leanc.rules.evaluation_order import STORED_BY_MEMBER, UNFIXED_ORDER
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 from leanc.toolchain.tools import find_clang
@@ -39,14 +39,14 @@ TRIMMING = (
 IN_ONE_EXPRESSION = TRIMMING + "    return table[count - w_trim(table, &count)];\n}\n"
 IN_TWO_STATEMENTS = TRIMMING + "    size_t kept = w_trim(table, &count);\n    return table[count - kept];\n}\n"
 LINE_OF_THE_EXPRESSION = TRIMMING.count("\n") + 1
-STORED_BY_MEMBER = (
+WINDOW_IN_MEMBERS = (
     '#include "w.h"\nstruct window {\n    size_t end;\n    size_t back;\n};\n' + SIGNATURE + "\n{\n"
     "    struct window w = {.end = table[count - 1] == 0 ? 0 : count, .back = 0};\n"
 )
-IN_ONE_LITERAL = STORED_BY_MEMBER + (
+IN_ONE_LITERAL = WINDOW_IN_MEMBERS + (
     "    w = (struct window){.end = count, .back = w.end == 0 ? 0 : 1};\n    return table[w.end - w.back];\n}\n"
 )
-LINE_OF_THE_LITERAL = STORED_BY_MEMBER.count("\n") + 1
+LINE_OF_THE_LITERAL = WINDOW_IN_MEMBERS.count("\n") + 1
 CHECKED_CALL = (
     '    unsigned last = w_last(table, count);\n    LEANC_REACH("called");\n    assert(last <= 255);\n    return 0;\n}\n'
 )
@@ -118,15 +118,18 @@ def test_the_compiled_program_reads_past_the_window_only_in_the_order_cbmc_does_
 
 
 @pytest.mark.parametrize(
-    ("source", "line", "flags"),
-    [(IN_ONE_EXPRESSION, LINE_OF_THE_EXPRESSION, ()), (IN_ONE_LITERAL, LINE_OF_THE_LITERAL, ("-save-temps",))],
+    ("source", "line", "flags", "why"),
+    [
+        (IN_ONE_EXPRESSION, LINE_OF_THE_EXPRESSION, (), UNFIXED_ORDER),
+        (IN_ONE_LITERAL, LINE_OF_THE_LITERAL, ("-save-temps",), STORED_BY_MEMBER),
+    ],
     ids=["call that changes an operand", "struct literal that reads a member it replaced"],
 )
-def test_both_cbmc_gates_refuse_a_result_that_depends_on_the_order(tmp_path, needs_layout_tools, source, line, flags):
+def test_both_cbmc_gates_refuse_a_result_that_depends_on_the_order(tmp_path, needs_layout_tools, source, line, flags, why):
     ctx = _trimmed_window(tmp_path, source, flags)
     place = f"{SOURCE}:{line}"
     for result in (run_cbmc(ctx), run_inductive(ctx)):
-        assert result.outcome is Outcome.INCONCLUSIVE and place in result.summary and UNFIXED_ORDER in result.summary
+        assert result.outcome is Outcome.INCONCLUSIVE and place in result.summary and why in result.summary
         assert result.details[EVALUATION_ORDER_DETAIL] == [place] and codes(result) == [Reason.GATE_INCONCLUSIVE]
 
 
@@ -156,7 +159,7 @@ def test_approved_code_is_checked_as_well(tmp_path, needs_layout_tools, window, 
 def test_a_counterexample_wins_over_an_open_order(tmp_path, needs_layout_tools):
     source = LAST + "size_t w_other(size_t count);\n" + f"size_t w_other(size_t count) {{ return {LAST_BY_ORDER}; }}\n"
     result = run_cbmc(window_context(tmp_path, source=source, index=OUTSIDE_THE_WINDOW))
-    assert result.outcome is Outcome.FAIL and "In addition, src/w.c:4: " + UNFIXED_ORDER in result.summary
+    assert result.outcome is Outcome.FAIL and f"In addition, src/w.c:4 (changes count and uses it in another part): {UNFIXED_ORDER}" in result.summary
 
 
 def test_a_missing_syntax_tree_keeps_the_gate_from_passing(tmp_path, needs_layout_tools):
