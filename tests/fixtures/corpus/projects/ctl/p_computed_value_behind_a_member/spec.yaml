@@ -1,22 +1,20 @@
 leanc_spec: 1
-spec_id: computed-value-after-a-memcpy-ok
+spec_id: computed-value-behind-a-member-ok
 version: 1
-title: Level of the last word, with a case for one computed value
+title: Level of the upper half of a time stamp, with a case for one computed value
 requirement: |
-  Return the level of the last of count words: 10, 20, 30 or 40, or 0 when count is 0 or above 4.
+  Write the upper half of a time stamp and the level behind it as one pair, then return the level that the upper half selects.
 language: {name: c, standard: c17}
 target:
-  function: last_level
-  signature: "int last_level(const unsigned *words, size_t count)"
+  function: stamp_level
+  signature: "int stamp_level(unsigned upper, unsigned level)"
   params:
-    - {name: words, type: "const unsigned *", description: "count words"}
-    - {name: count, type: size_t, description: "number of words"}
+    - {name: upper, type: unsigned, description: "upper half of the time stamp"}
+    - {name: level, type: unsigned, description: "stored behind the time stamp"}
   returns:
     type: int
     description: "a level between 0 and 40"
 contract:
-  preconditions:
-    - {id: PRE1, text: "words points to count words, or count is above 4"}
   postconditions:
     - {id: POST1, text: "0 <= result <= 40"}
   safety:
