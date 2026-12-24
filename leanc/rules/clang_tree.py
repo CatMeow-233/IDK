@@ -40,6 +40,7 @@ __all__ = [
     "enumerators_of",
     "has_source",
     "hidden_definitions",
+    "holds",
     "integer_types",
     "nodes",
     "parsed_tree",
@@ -117,6 +118,10 @@ WIDE_INTEGERS = {
     kind.name: kind for kind in (IntegerType("__int128", 128), IntegerType("unsigned __int128", 128, signed=False))
 }
 INT, UNSIGNED_INT, BOOL = INTEGERS["int"], INTEGERS["unsigned int"], INTEGERS["_Bool"]
+
+
+def holds(values: range, others: range) -> bool:
+    return values.start <= others.start and others.stop <= values.stop
 
 
 def integer_types(*, char_is_unsigned: bool) -> dict[str, IntegerType]:

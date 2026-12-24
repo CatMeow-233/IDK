@@ -12,6 +12,7 @@ from leanc.rules.clang_tree import (
     RefusedCode,
     as_written,
     children,
+    holds,
     nodes,
     shown_code,
     source_offset,
@@ -32,10 +33,6 @@ NOT_SHOWN = "clang's syntax tree does not show every use of {name}, whose operan
 _NAME_RE = re.compile(r"(?<![\w$])__builtin_(?:add|sub|mul)_overflow(?![\w$])")
 
 
-def _holds(values: range, others: range) -> bool:
-    return values.start <= others.start and others.stop <= values.stop
-
-
 def _inner(node: dict) -> dict:
     while node["kind"] in CASTS or node["kind"] == PARENTHESES:
         [node] = children(node)
@@ -51,7 +48,7 @@ def _values(node: dict, integers: dict[str, IntegerType]) -> range | None:
     if kind is None:
         return None
     operand = _values(*children(node), integers) if node["kind"] in CASTS else None
-    return operand if operand is not None and _holds(kind.values, operand) else kind.values
+    return operand if operand is not None and holds(kind.values, operand) else kind.values
 
 
 def _result_type(pointer: dict, typedefs: dict[str, set[str]], integers: dict[str, IntegerType]) -> IntegerType | None:
@@ -85,7 +82,7 @@ def refuse_inexact_overflow_checks(root: dict, text: str, integers: dict[str, In
             values = _values(operand, integers)
             if result is None or values is None:
                 raise RefusedCode(UNKNOWN_TYPES.format(call=shown_code(text, call)), source_offset(call))
-            if not _holds(result.values, values):
+            if not holds(result.values, values):
                 shown = {"call": shown_code(text, call), "operand": shown_code(text, operand), "type": spelled_type(operand["type"])}
                 raise RefusedCode(INEXACT.format(result=result.name, **shown), source_offset(call))
     for offset, name in spelled.items():

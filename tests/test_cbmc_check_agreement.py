@@ -32,10 +32,11 @@ static const int grid[2][3];
 static struct box shelf; static struct box shelves[2];
 static void take(long value) { (void)value; }
 static void (*through)(long) = take;
+static struct fields same(struct fields given) { return given; }
 """
 FIELDS = {"low": (3, 0), "sign": (3, 1), "count": (31, 0), "full": (32, 0), "far": (5, 0), "below": (5, 1), "wide": (40, 0), "tiny": (3, 1), "part": (12, 0)}
 WAYS_TO_STORE = ("struct fields s; s.{f} = a;", "struct fields s = {{.{f} = a}}; (void)s;", "struct marked s = {{.in = {{.{f} = a}}}}; (void)s;")
-WAYS_TO_READ = ("{t} r = s.{f}; (void)r;", "(void)({t})s.{f};", "{t} r = (0, s.{f}); (void)r;", "{t} r = ({{ s.{f}; }}); (void)r;", "{t} r = a ? s.{f} : s.{f}; (void)r;")
+WAYS_TO_READ = ("{t} r = s.{f}; (void)r;", "(void)({t})s.{f};", "{t} r = (0, s.{f}); (void)r;", "{t} r = ({{ s.{f}; }}); (void)r;", "{t} r = a ? s.{f} : s.{f}; (void)r;", "{t} r = same(s).{f}; (void)r;", "{t} r = __extension__ s.{f}; (void)r;")
 INDEXES = tuple((value,) for value in (-2147483648, -2, -1, 0, 1, 2, 3, 4, 5, 2147483647))
 BOX = "struct box *p = &shelf; "
 INDEXED = {

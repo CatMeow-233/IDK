@@ -16,6 +16,7 @@ from leanc.rules.clang_tree import (
     INT,
     INT_BITS,
     MEMBER,
+    SELECTIONS,
     TYPEDEF_DECL,
     UNSIGNED_INT,
     IntegerType,
@@ -23,6 +24,7 @@ from leanc.rules.clang_tree import (
     children,
     constant_of,
     end_offset,
+    holds,
     nodes,
     source_offset,
     spelled_type,
@@ -46,6 +48,7 @@ BITWISE = frozenset({"&=", "|=", "^="})
 TOWARDS_ZERO = frozenset({">>=", "/=", "%="})
 WRAPPING = frozenset({"+=", "-=", "*="})
 NO_RECORD_ENDS = ("]", "*", ")")
+READ_AS_WRITTEN = SELECTIONS | {MEMBER}
 CHANGED_IN_PLACE = (
     "CBMC does not report that the result of `{code}` does not fit the bit-field (check conversion of the spec); write `x = x + y` instead "
     "of `x += y`, and `x = x + 1` instead of `x++`"
@@ -59,8 +62,9 @@ UNNAMED_ENUM = (
     "tag or a typedef name, so that Lean C can check it"
 )
 UNKNOWN_RECORD = "Lean C cannot tell which members `{code}` sets, one of which may be a bit-field; set the bit-fields in statements of their own"
+SELECTED_BIT_FIELD = "Lean C cannot tell which bit-field `{code}` names, so it cannot check a conversion of its value; name the member itself"
 UNNAMED_MARK = "(unnamed"
-_UNNAMED_RE = re.compile(r"(?:struct|union) .*\(unnamed .*?(:\d+:\d+)\)")
+_UNNAMED_RE = re.compile(r"(?:struct|union) .*\((?:unnamed|anonymous) .*?(:\d+:\d+)\)")
 
 KindOf = Callable[[object], IntegerType | None]
 
@@ -93,15 +97,19 @@ class _BitField:
         return f"{lowest}{CHECKED_VALUE} <= {self.values.stop - 1}"
 
 
-def _holds(values: range, others: range) -> bool:
-    return values.start <= others.start and others.stop <= values.stop
-
-
 def _last_operand(node: dict) -> dict:
     node = without_parentheses(node)
     while node.get("opcode") == COMMA:
         node = without_parentheses(children(node)[-1])
     return node
+
+
+def _outcomes(node: dict) -> list[dict]:
+    node = _last_operand(node)
+    if node["kind"] == STATEMENT_EXPRESSION:
+        [block] = children(node)
+        return _outcomes(children(block)[-1]) if children(block) else [node]
+    return [found for arm in children(node)[1:] for found in _outcomes(arm)] if node["kind"] == CONDITIONAL else [node]
 
 
 def _kinds(code: EvaluatedCode) -> KindOf:
@@ -147,44 +155,49 @@ class _Reader:
     checks: list[Wrap] = field(default_factory=list)
 
     def target_of(self, node: dict) -> _BitField | None:
-        return self.fields.get(without_parentheses(node).get("referencedMemberDecl"))
+        node = without_parentheses(node)
+        if node["kind"] in SELECTIONS and any(part.get("referencedMemberDecl") in self.fields for part in nodes(node)):
+            raise self.code.refusal(SELECTED_BIT_FIELD, node)
+        return self.fields.get(node.get("referencedMemberDecl"))
+
+    def held_by(self, node: dict) -> _BitField | None:
+        return self.target_of(children(node)[0] if node.get("castKind") == LOAD else node)
 
     def value_of(self, node: dict) -> _BitField | None:
-        node = _last_operand(node)
-        if node.get("castKind") == LOAD:
-            return self.target_of(*children(node))
-        if node["kind"] == STATEMENT_EXPRESSION:
-            [block] = children(node)
-            return self.value_of(children(block)[-1]) if children(block) else None
-        if node["kind"] == CONDITIONAL:
-            arms = (children(arm)[0] if arm.get("castKind") == INTEGRAL_CAST else arm for arm in children(node)[1:])
-            return next(filter(None, map(self.value_of, arms)), None)
-        return None
+        found = _outcomes(node)
+        if len(found) > 1:
+            found = [_last_operand(*children(part)) if part.get("castKind") == INTEGRAL_CAST else part for part in found]
+        return next(filter(None, map(self.held_by, found)), None)
 
     def range_of(self, node: dict) -> range | None:
-        held, value, kind = self.value_of(node), self.code.value(node), self.kind_of(node.get("type"))
+        value = self.code.value(node)
         if isinstance(value, int):
             return range(value, value + 1)
+        [*others, last] = _outcomes(node)
+        if others:
+            ranges = [self.range_of(part) for part in (*others, last)]
+            return None if None in ranges else range(min(part.start for part in ranges), max(part.stop for part in ranges))
+        held, kind = self.held_by(last), self.kind_of(last.get("type"))
         if held is not None or kind is None:
             return held.values if held is not None else None
-        node = _last_operand(node)
-        converted = self.range_of(*children(node)) if node.get("castKind") == INTEGRAL_CAST else None
-        return converted if converted is not None and _holds(kind.values, converted) else kind.values
+        converted = self.range_of(*children(last)) if last.get("castKind") == INTEGRAL_CAST else None
+        return converted if converted is not None and holds(kind.values, converted) else kind.values
 
     def always_fits(self, node: dict, values: range) -> bool:
         found = self.range_of(node)
-        return found is not None and _holds(values, found)
+        return found is not None and holds(values, found)
 
     def converted(self, node: dict, operand: dict) -> None:
         target, source, held = self.kind_of(node.get("type")), self.kind_of(operand.get("type")), self.value_of(operand)
         if target is None or source is None or self.always_fits(operand, target.values):
             return
-        if target.enum and not _holds(target.values, source.values):
+        if target.enum and not holds(target.values, source.values):
             self.into_enums.append(Wrap.cast(operand, target))
         if held is not None:
-            is_a_member = _last_operand(operand).get("castKind") == LOAD
+            read = _last_operand(operand)
+            is_a_member = read.get("castKind") == LOAD or read["kind"] == MEMBER
             is_promoted = is_a_member and target.bits == INT_BITS < held.kind.bits and held.width <= INT_BITS
-            promoted = INT if _holds(INT.values, held.values) else UNSIGNED_INT
+            promoted = INT if holds(INT.values, held.values) else UNSIGNED_INT
             self.of_bit_fields.append(Wrap.cast(operand, promoted if is_promoted else source))
 
     def stored(self, target: _BitField | None, value: dict, is_checked: bool) -> None:
@@ -195,9 +208,10 @@ class _Reader:
 
     def initialised(self, node: dict) -> None:
         name = spelled_type(node.get("type"))
-        if name.endswith(NO_RECORD_ENDS) or self.kind_of(node.get("type")) is not None or not self.fields:
-            return
         unnamed = _UNNAMED_RE.fullmatch(name)
+        is_no_record = unnamed is None and name.endswith(NO_RECORD_ENDS)
+        if is_no_record or self.kind_of(node.get("type")) is not None or not self.fields:
+            return
         listed = self.records.get(unnamed[1] if unnamed else name, set())
         if INITIALISED_MEMBER_OF_A_UNION in node:
             listed = {(node[INITIALISED_MEMBER_OF_A_UNION]["id"],)}
@@ -233,9 +247,7 @@ class _Reader:
 
 
 def checked_conversions(code: EvaluatedCode, *, wraps_are_reported: bool) -> CheckedConversions:
-    kind_of = _kinds(code)
-    fields = _bit_fields(code.root, kind_of)
-    reader = _Reader(code, kind_of, fields, _records(code.root, code.text) if fields else {})
+    reader = _reader(code)
     for node in code.executed:
         if node.get("castKind") == INTEGRAL_CAST:
             reader.converted(node, *children(node))
@@ -250,13 +262,12 @@ def checked_conversions(code: EvaluatedCode, *, wraps_are_reported: bool) -> Che
 
 
 def refuse_unreported_wraps(code: EvaluatedCode) -> None:
-    changed = [(node, without_parentheses(children(node)[0])) for node in code.executed if node.get("opcode") in WRAPPING]
-    if not any("referencedMemberDecl" in target for _, target in changed):
+    changed = [node for node in code.executed if node.get("opcode") in WRAPPING]
+    if not any("referencedMemberDecl" in part for node in changed for part in nodes(children(node)[0])):
         return
-    kind_of = _kinds(code)
-    fields = _bit_fields(code.root, kind_of)
-    for node, member in changed:
-        target, computed = fields.get(member.get("referencedMemberDecl")), kind_of(node.get("computeResultType"))
+    reader = _reader(code)
+    for node in changed:
+        target, computed = reader.target_of(children(node)[0]), reader.kind_of(node.get("computeResultType"))
         if target is not None and computed is not None and not computed.signed and computed.bits < target.kind.bits:
             raise code.refusal(WRAPS_UNREPORTED, node)
 
@@ -266,7 +277,7 @@ def checked_enum_reads(code: EvaluatedCode) -> tuple[Wrap, ...]:
     held: list[Wrap] = []
     for node in (node for node in code.executed if node.get("castKind") == LOAD):
         kind, name = kind_of(node.get("type")), spelled_type(node.get("type"))
-        if kind is not None and kind.enum and without_parentheses(*children(node))["kind"] == MEMBER:
+        if kind is not None and kind.enum and without_parentheses(*children(node))["kind"] in READ_AS_WRITTEN:
             if UNNAMED_MARK in name:
                 raise code.refusal(UNNAMED_ENUM, node)
             held.append(Wrap(source_offset(node), end_offset(node), f"({{ {name} {CHECKED_VALUE} = (", f"); {CHECKED_VALUE}; }})"))
