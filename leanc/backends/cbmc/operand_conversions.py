@@ -27,6 +27,7 @@ from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporarie
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.unprototyped_calls import refuse_unprototyped_calls
+from leanc.rules.writable_literals import refuse_writable_literals
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
@@ -146,6 +147,7 @@ class _Unit:
             refuse_address_values(root, view)
             refuse_unprototyped_calls(root, view)
             refuse_outliving_temporaries(root, view)
+            refuse_writable_literals(root, view)
             rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
             quotients = quotient_checks(EvaluatedCode.of(root, view, integers))
             checks = (*float_to_integer_checks(root, view, integers), *quotients)
