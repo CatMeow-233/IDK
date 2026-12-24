@@ -10,7 +10,7 @@ DECLARATIONS = """\
 #define LOG(text) ((void)0)
 #define UNUSED(value) (void)(value)
 struct cell { int count; struct cell *next; };
-extern int seen; extern int note(int n);
+extern int seen; extern int note(int n); extern struct cell *find(int n);
 """
 LEFT_OUT = {
     "the condition of an empty branch": "if (9 / n > 2) LOG(\"large\");",
@@ -29,6 +29,18 @@ LEFT_OUT = {
     "the value of a statement expression": "({ seen = 1; 9 / n; });",
     "a conversion": "double t = n; (int)t;",
     "beside a call": "note(n) + 9 / n;",
+    "the address of an element": "&table[n];",
+    "a read that steps": "*table++;",
+    "a read converted to void that steps": "UNUSED(table[n++]);",
+    "a read behind a step": "n++, table[n];",
+    "a read behind a step on the left of a comma": "seen = ((n++, (table[n])), 1);",
+    "a read through a call": "find(n)->count;",
+    "a read of a member behind a change": "(p = p->next)->count;",
+    "a read as the step of a loop": "for (; n > 0; UNUSED(table[n])) n--;",
+    "a read as the start of a loop": "for (p->count; n > 0; n--) ;",
+    "a compared read as the step of a loop": "for (; n > 0; table[n] == 3) n--;",
+    "a read behind the step of a loop": "for (; n > 0; n--, table[n]) ;",
+    "a read in a statement expression": "({ table[n++]; });",
 }
 KEPT = {
     "a condition with a block": "if (9 / n > 2) { LOG(\"large\"); } if (n * 2 > 4) { }",
@@ -43,11 +55,17 @@ KEPT = {
     "an assertion": "assert(9 / n > 2); assert(sizeof(n + 1) == 4);",
     "a size": "(void)sizeof(n + 1);",
     "a result": "return (void)note(n);",
+    "a read": "table[n]; (void)table[n]; *table; p->next->count; while (n--) table[n]; for (; n > 0; n--) table[n];",
+    "a read that steps in a condition": "if (table[n++]) ; while (*table++) ; do ; while (*table++); for (; *table++; ) ; switch (table[n++]) ;",
+    "a read in an operand that is kept": "n++ && table[n]; table[n] || note(n); table[n] ? note(1) : note(2); for (; n > 0; table[n] && n--) ;",
+    "a read that is stored": "seen = table[n++]; for (seen = *table; n > 0; seen = table[n]) n--; int k = (n++, table[n]);",
+    "a read before a step": "table[n], n++;",
+    "a read in a block that steps": "({ n++; table[n]; });",
 }
 
 
 def _function(statements: str) -> str:
-    return f"{DECLARATIONS}void f(int n, struct cell *p) {{ {statements} }}\n"
+    return f"{DECLARATIONS}void f(int n, struct cell *p, const int *table) {{ {statements} }}\n"
 
 
 @pytest.mark.parametrize("statements", LEFT_OUT.values(), ids=LEFT_OUT)
