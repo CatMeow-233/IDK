@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -72,8 +73,7 @@ def test_a_started_command_runs_once_and_gives_the_result_of_a_direct_run(tmp_pa
     assert logged(tmp_path) == ["x"]
     direct = command.result()
     assert (taken.stdout, taken.stderr, taken.exit_code) == ("out\n", "err\n", 3)
-    taken.duration_s = direct.duration_s
-    assert taken == direct
+    assert replace(taken, duration_s=direct.duration_s, cpu_s=direct.cpu_s) == direct
 
 
 def test_results_are_taken_in_the_order_of_the_caller_whatever_finishes_first(tmp_path, pool):

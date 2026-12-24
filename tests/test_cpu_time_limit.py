@@ -17,7 +17,7 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import GATE_WALL_SECONDS_PER_CPU_SECOND, auxiliary_run_problem, cbmc_limits
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.steps import ToolSteps
-from leanc.foundation import runner
+from leanc.foundation import cpu_meter, runner
 from leanc.foundation.models import ReasonCode
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import (
@@ -27,6 +27,7 @@ from leanc.foundation.runner import (
     Limits,
     run_command,
 )
+from leanc.foundation.sandbox import SandboxMounts, detect_sandbox
 from leanc.foundation.status import Outcome
 from leanc.pipeline.repair_progress import _reason_code_key
 from leanc.toolchain.context import BackendContext
@@ -36,6 +37,10 @@ SPIN = ["/bin/sh", "-c", "while :; do :; done"]
 GOES_ON_AFTER_THE_SIGNAL = "trap 'printf \"%s\" \"$0\" >&2; exit {status}' XCPU; while :; do :; done"
 SAYS_THE_SAME_AT_ONCE = "printf '%s' \"$0\" >&2; exit 1"
 ONE_CPU_SECOND = "1 s of CPU time"
+WORKED_S = 0.6
+WORKS_IN_A_CHILD_THEN_WAITS = (
+    f"/usr/bin/python3 -c 'import time\nwhile time.process_time() < {WORKED_S}: pass'; sleep 2; :"
+)
 SEGFAULT_STATUS = 128 + signal.SIGSEGV
 WAITING_CBMC = '#!/bin/sh\ncase "$*" in *--bounds-check*) sleep {wait_s};; esac\nexec {real} "$@"\n'
 CPU_LIMIT_S = 4
@@ -124,6 +129,19 @@ def test_the_wall_clock_counts_alone_where_the_cpu_limit_cannot_be_set(tmp_path,
     assert run_command(["sleep", "30"], cwd=tmp_path, limits=_cpu_counted(1)).time_limit == "1 s of wall-clock time"
     monkeypatch.setattr(runner, "resource", None)
     assert run_command(["sleep", "30"], cwd=tmp_path, limits=_cpu_counted(1)).time_limit == "1 s of wall-clock time"
+
+
+@pytest.mark.parametrize("sandboxed", [False, True])
+def test_the_cpu_time_of_a_run_leaves_the_waiting_out(tmp_path, needs_bwrap, sandboxed):
+    sandbox = detect_sandbox("auto") if sandboxed else None
+    result = run_command(["/bin/sh", "-c", WORKS_IN_A_CHILD_THEN_WAITS], cwd=tmp_path, sandbox=sandbox, mounts=SandboxMounts(rw=[str(tmp_path)]))
+    assert result.ok and WORKED_S <= result.cpu_s < result.duration_s - 1
+
+
+def test_a_run_whose_processes_cannot_be_read_counts_all_its_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(cpu_meter, "PROCESSES", tmp_path)
+    result = run_command(["sleep", "0.7"], cwd=tmp_path)
+    assert result.cpu_s >= result.duration_s
 
 
 @pytest.mark.parametrize("tool", TOOLS_ON_A_SLOW_TEXT)

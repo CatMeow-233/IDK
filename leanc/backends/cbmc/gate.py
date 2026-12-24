@@ -59,7 +59,7 @@ CBMC_NOT_FOUND = (
 )
 NO_LOCATION_GOAL = "CBMC (coverage run) reported no location of the editable sources"
 COVERAGE_RUN_CAPPED = (
-    "stopped after {limit}, the limit of this extra run (the time of the verify run, at least "
+    "stopped after {limit}, the limit of this extra run (the CPU time of the verify run, at least "
     f"{UNREACHED_CODE_MIN_TIMEOUT_S:g} s); verification.coverage: true gives it the full time limit"
 )
 NOTHING_CHECKED = "CBMC generated no property to check for this harness and code; nothing was verified"
@@ -134,7 +134,7 @@ def _target_without_body(gate: CbmcGate, tally: PropertyTally) -> StageResult:
 
 
 def _extra_run_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
-    cap_s = max(UNREACHED_CODE_MIN_TIMEOUT_S, verify_run.proc.duration_s)
+    cap_s = max(UNREACHED_CODE_MIN_TIMEOUT_S, verify_run.proc.cpu_s)
     return replace(gate.limits, timeout_s=min(gate.limits.timeout_s, cap_s))
 
 

@@ -20,6 +20,7 @@ try:
 except ImportError:
     resource = None
 
+from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import Redaction, environment_redaction
 from leanc.foundation.sandbox import Sandbox, SandboxKind, SandboxMounts
@@ -100,6 +101,7 @@ class ProcResult:
     error: str | None = None
     display_argv: list[str] = field(default_factory=list)
     time_limit: str = ""
+    cpu_s: float = 0.0
 
     @property
     def ok(self) -> bool:
@@ -282,9 +284,12 @@ class _PumpEnd(Enum):
 
 
 class _StreamPump:
-    def __init__(self, proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None):
+    def __init__(
+        self, proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter
+    ):
         assert proc.stdout is not None and proc.stderr is not None
         self._proc = proc
+        self._cpu = cpu
         self._max_output_bytes = max_output_bytes
         self._selector = selectors.DefaultSelector()
         self._selector.register(proc.stdout, selectors.EVENT_READ, STDOUT)
@@ -313,6 +318,7 @@ class _StreamPump:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return _PumpEnd.DEADLINE_PASSED
+            self._cpu.sample()
             for key, _ in self._selector.select(timeout=min(remaining, SELECT_POLL_INTERVAL_S)):
                 if key.data == ABANDONED:
                     return _PumpEnd.ABANDONED
@@ -451,10 +457,10 @@ class _ThreadedStreamPump:
                 self._stdin_closed = True
 
 
-def _stream_pump(proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None):
+def _stream_pump(proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter):
     if os.name == "nt":
         return _ThreadedStreamPump(proc, stdin_data, max_output_bytes)
-    return _StreamPump(proc, stdin_data, max_output_bytes, abandoned)
+    return _StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu)
 
 
 def _popen_platform_kwargs(limits: Limits) -> dict:
@@ -552,7 +558,8 @@ def run_command(
         )
 
     deadline = start + float(limits.timeout_s)
-    pump = _stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned)
+    cpu = CpuMeter(proc.pid, start)
+    pump = _stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu)
     pump_end = pump.run_until(deadline)
     if pump_end is not _PumpEnd.OUTPUTS_CLOSED:
         _kill_group(proc)
@@ -587,4 +594,5 @@ def run_command(
         sandbox=launch.sandbox_kind,
         display_argv=display_argv,
         time_limit=time_limit,
+        cpu_s=cpu.at_most_s(),
     )

@@ -105,7 +105,7 @@ def _add_common(
                             "such as the 2 s and the 4 s of CPU time per prover of a WP smoke test and tool version probes")
         g.add_argument("--jobs", type=int, default=os.environ.get(JOBS_VARIABLE), metavar="N",
                        help="tool runs of one gate that may run at the same time, memory permitting (default: "
-                            f"{JOBS_VARIABLE}, else the number of CPUs, at most 4); changes the time only, never a result")
+                            f"{JOBS_VARIABLE}, else the number of CPUs, at most 4); changes the time, not the result")
         g.add_argument("--allow-unsandboxed", action="store_true",
                        help="DANGEROUS: execute untrusted test programs even when no sandbox is available")
         g.add_argument("--no-sandbox", action="store_true",
