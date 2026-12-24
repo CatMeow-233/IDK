@@ -114,7 +114,7 @@ def result_of(name: str, value: Any) -> dict:
 
 
 def own_model_input(name: str) -> dict:
-    return assigned("return_value___VERIFIER_nondet_int", integer(1), 3, LIBRARY.format(name=name), hidden=True)
+    return assigned("leanc_any_result", integer(1), 3, LIBRARY.format(name=name), hidden=True)
 
 
 def test_values_are_read_in_the_order_of_the_path():

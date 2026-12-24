@@ -24,6 +24,7 @@ SOURCE = (
     "    char text[5] = {{0}};\n    for (size_t i = 0; i < count && i < 4; i++) {{\n        text[i] = (char)table[i];\n    }}\n"
     "    {body}\n}}\n"
 )
+CONSTANT_INPUTS = "int __VERIFIER_nondet_int(void) { return 1; }\n_Bool __VERIFIER_nondet___CPROVER_bool(void) { return 0; }\n"
 OWN_COMPARISON = "int strcmp(const char *left, const char *right) { return left != right; }\n"
 SIGN_ONLY = 'int order = strcmp(text, "b");\n    return order == 0 ? 0 : order < 0 ? 1 : 2;'
 MAGNITUDE = 'static const unsigned rank[3] = {1, 0, 2};\n    return rank[strcmp(text, "b") + 1];'
@@ -75,6 +76,12 @@ def test_code_the_c_library_breaks_is_a_counterexample(tmp_path, needs_cbmc, nee
     result = _verified(tmp_path, body)
     assert result.outcome is Outcome.FAIL, result.summary
     assert function in {failure.location.function for failure in result.failures if failure.kind == "counterexample"}
+
+
+def test_an_input_function_the_harness_defines_does_not_choose_the_results_of_the_own_models(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, MAGNITUDE, harness=HARNESS + CONSTANT_INPUTS)
+    assert result.outcome is Outcome.FAIL, result.summary
+    assert result.details["library_models"]["own"] == ["strcmp"]
 
 
 def test_a_literal_longer_than_the_unwinding_bound_can_be_printed(tmp_path, needs_cbmc, needs_dwarfdump):

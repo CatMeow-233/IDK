@@ -32,7 +32,7 @@ REQUESTED_SIZE = "malloc_size"
 CLEARED_ALLOCATOR = "calloc"
 ALLOCATORS = frozenset({FILLED_ALLOCATOR, CLEARED_ALLOCATOR, "realloc"})
 RETURN_VALUE = "goto_symex$$return_value$${function}"
-MODEL_INPUT_PREFIX = "return_value___VERIFIER_nondet_"
+MODEL_INPUT_PREFIXES = ("return_value___VERIFIER_nondet_", "leanc_any_")
 MEMORY_MODELS = frozenset(
     f"<builtin-library-{name}>" for name in (*ALLOCATORS, "free", "__CPROVER_deallocate", "leanc_allocation_may_fail")
 )
@@ -182,7 +182,7 @@ class _Reader:
     def assigned(self, step: dict, target: str) -> None:
         value = as_dict(step.get("value"))
         location = location_from_cbmc(step.get("sourceLocation"))
-        if target.startswith(MODEL_INPUT_PREFIX) and location is not None and is_cprover_pseudo_file(location.file):
+        if target.startswith(MODEL_INPUT_PREFIXES) and location is not None and is_cprover_pseudo_file(location.file):
             self.exact = self.exact and location.file in MEMORY_MODELS
             return
         if self.allocation is not None:

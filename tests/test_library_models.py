@@ -86,6 +86,10 @@ def test_every_library_function_editable_code_may_call_is_measured_or_answered_b
     assert set(model_sections()) == OWN_MODELS | OWN_MODELS_WHERE_ERRNO_IS_READ | HELPER_SECTIONS
 
 
+def test_no_model_takes_a_value_from_a_function_the_harness_can_define():
+    assert not [name for name, text in model_sections().items() if "nondet" in text]
+
+
 def test_own_models_replace_undefined_called_functions_only():
     assert own_models({"strlen", "memcpy", "malloc"}, set()) == frozenset()
     assert own_models({"strcmp", "strlen"}, {"memcmp"}) == {"strcmp"}

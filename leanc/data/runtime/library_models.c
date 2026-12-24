@@ -1,19 +1,17 @@
 #line 1 "<builtin-library-strcmp>"
-int __VERIFIER_nondet_int(void);
-
 int strcmp(const char *s1, const char *s2)
 {
 __CPROVER_HIDE:;
     const unsigned char *left = (const unsigned char *)s1, *right = (const unsigned char *)s2;
-    int magnitude = __VERIFIER_nondet_int();
-    __CPROVER_assume(magnitude > 0);
+    int leanc_any_magnitude;
+    __CPROVER_assume(leanc_any_magnitude > 0);
     __CPROVER_size_t i = 0;
     unsigned char ch1, ch2;
     do {
         ch1 = left[i];
         ch2 = right[i];
         if (ch1 != ch2) {
-            return ch1 < ch2 ? -magnitude : magnitude;
+            return ch1 < ch2 ? -leanc_any_magnitude : leanc_any_magnitude;
         }
         i++;
     } while (ch1 != 0);
@@ -21,14 +19,12 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-strncmp>"
-int __VERIFIER_nondet_int(void);
-
 int strncmp(const char *s1, const char *s2, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
     const unsigned char *left = (const unsigned char *)s1, *right = (const unsigned char *)s2;
-    int magnitude = __VERIFIER_nondet_int();
-    __CPROVER_assume(magnitude > 0);
+    int leanc_any_magnitude;
+    __CPROVER_assume(leanc_any_magnitude > 0);
     __CPROVER_size_t i = 0;
     unsigned char ch1, ch2;
     if (n == 0) {
@@ -38,7 +34,7 @@ __CPROVER_HIDE:;
         ch1 = left[i];
         ch2 = right[i];
         if (ch1 != ch2) {
-            return ch1 < ch2 ? -magnitude : magnitude;
+            return ch1 < ch2 ? -leanc_any_magnitude : leanc_any_magnitude;
         }
         i++;
     } while (ch1 != 0 && i < n);
@@ -46,21 +42,19 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-strcasecmp>"
-int __VERIFIER_nondet_int(void);
-
 int strcasecmp(const char *s1, const char *s2)
 {
 __CPROVER_HIDE:;
     const unsigned char *left = (const unsigned char *)s1, *right = (const unsigned char *)s2;
-    int magnitude = __VERIFIER_nondet_int();
-    __CPROVER_assume(magnitude > 0);
+    int leanc_any_magnitude;
+    __CPROVER_assume(leanc_any_magnitude > 0);
     __CPROVER_size_t i = 0;
     int ch1, ch2;
     do {
         ch1 = left[i] >= 'A' && left[i] <= 'Z' ? left[i] + ('a' - 'A') : left[i];
         ch2 = right[i] >= 'A' && right[i] <= 'Z' ? right[i] + ('a' - 'A') : right[i];
         if (ch1 != ch2) {
-            return ch1 < ch2 ? -magnitude : magnitude;
+            return ch1 < ch2 ? -leanc_any_magnitude : leanc_any_magnitude;
         }
         i++;
     } while (ch1 != 0);
@@ -68,14 +62,12 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-strncasecmp>"
-int __VERIFIER_nondet_int(void);
-
 int strncasecmp(const char *s1, const char *s2, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
     const unsigned char *left = (const unsigned char *)s1, *right = (const unsigned char *)s2;
-    int magnitude = __VERIFIER_nondet_int();
-    __CPROVER_assume(magnitude > 0);
+    int leanc_any_magnitude;
+    __CPROVER_assume(leanc_any_magnitude > 0);
     __CPROVER_size_t i = 0;
     int ch1, ch2;
     if (n == 0) {
@@ -85,7 +77,7 @@ __CPROVER_HIDE:;
         ch1 = left[i] >= 'A' && left[i] <= 'Z' ? left[i] + ('a' - 'A') : left[i];
         ch2 = right[i] >= 'A' && right[i] <= 'Z' ? right[i] + ('a' - 'A') : right[i];
         if (ch1 != ch2) {
-            return ch1 < ch2 ? -magnitude : magnitude;
+            return ch1 < ch2 ? -leanc_any_magnitude : leanc_any_magnitude;
         }
         i++;
     } while (ch1 != 0 && i < n);
@@ -93,20 +85,18 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-memcmp>"
-int __VERIFIER_nondet_int(void);
-
 int memcmp(const void *s1, const void *s2, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
     __CPROVER_precondition(__CPROVER_r_ok(s1, n), "memcmp region 1 readable");
     __CPROVER_precondition(__CPROVER_r_ok(s2, n), "memcmp region 2 readable");
     const unsigned char *left = s1, *right = s2;
-    int magnitude = __VERIFIER_nondet_int();
-    __CPROVER_assume(magnitude > 0);
+    int leanc_any_magnitude;
+    __CPROVER_assume(leanc_any_magnitude > 0);
     for (; n != 0; n--) {
         int difference = (*left++) - (*right++);
         if (difference != 0) {
-            return difference < 0 ? -magnitude : magnitude;
+            return difference < 0 ? -leanc_any_magnitude : leanc_any_magnitude;
         }
     }
     return 0;
@@ -144,7 +134,6 @@ __CPROVER_HIDE:;
 static void leanc_library_errno(void);
 void *malloc(__CPROVER_size_t malloc_size);
 void free(void *ptr);
-__CPROVER_bool __VERIFIER_nondet___CPROVER_bool(void);
 
 void *realloc(void *ptr, __CPROVER_size_t malloc_size)
 {
@@ -155,13 +144,15 @@ __CPROVER_HIDE:;
         return malloc(malloc_size);
     }
     if (malloc_size == 0) {
+        __CPROVER_bool leanc_any_null;
         free(ptr);
-        if (__VERIFIER_nondet___CPROVER_bool()) {
+        if (leanc_any_null) {
             return (void *)0;
         }
         return malloc(0);
     }
-    if (malloc_size <= __CPROVER_OBJECT_SIZE(ptr) && __VERIFIER_nondet___CPROVER_bool()) {
+    __CPROVER_bool leanc_any_stays;
+    if (malloc_size <= __CPROVER_OBJECT_SIZE(ptr) && leanc_any_stays) {
         return ptr;
     }
     void *moved = malloc(malloc_size);
@@ -175,7 +166,6 @@ __CPROVER_HIDE:;
 #line 1 "<builtin-library-malloc>"
 static void leanc_library_errno(void);
 static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size);
-__CPROVER_bool __VERIFIER_nondet___CPROVER_bool(void);
 
 void *malloc(__CPROVER_size_t malloc_size)
 {
@@ -185,15 +175,14 @@ __CPROVER_HIDE:;
         return (void *)0;
     }
     void *allocated = __CPROVER_allocate(malloc_size, 0);
-    __CPROVER_bool may_leak = __VERIFIER_nondet___CPROVER_bool();
-    __CPROVER_memory_leak = may_leak ? allocated : __CPROVER_memory_leak;
+    __CPROVER_bool leanc_any_leak;
+    __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
     return allocated;
 }
 
 #line 1 "<builtin-library-calloc>"
 static void leanc_library_errno(void);
 static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size);
-__CPROVER_bool __VERIFIER_nondet___CPROVER_bool(void);
 
 void *calloc(__CPROVER_size_t nmemb, __CPROVER_size_t size)
 {
@@ -204,8 +193,8 @@ __CPROVER_HIDE:;
         return (void *)0;
     }
     void *allocated = __CPROVER_allocate(alloc_size, 1);
-    __CPROVER_bool may_leak = __VERIFIER_nondet___CPROVER_bool();
-    __CPROVER_memory_leak = may_leak ? allocated : __CPROVER_memory_leak;
+    __CPROVER_bool leanc_any_leak;
+    __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
     return allocated;
 }
 
@@ -227,20 +216,18 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-putchar>"
 static void leanc_library_errno(void);
-__CPROVER_bool __VERIFIER_nondet___CPROVER_bool(void);
 
 int putchar(int c)
 {
 __CPROVER_HIDE:;
     leanc_library_errno();
-    __CPROVER_bool error = __VERIFIER_nondet___CPROVER_bool();
-    __CPROVER_bool converted = __VERIFIER_nondet___CPROVER_bool();
-    return error ? -1 : converted ? (c & 255) : c;
+    __CPROVER_bool leanc_any_error;
+    __CPROVER_bool leanc_any_converted;
+    return leanc_any_error ? -1 : leanc_any_converted ? (c & 255) : c;
 }
 
 #line 1 "<builtin-library-puts>"
 static void leanc_library_errno(void);
-int __VERIFIER_nondet_int(void);
 
 int puts(const char *s)
 {
@@ -261,9 +248,9 @@ __CPROVER_HIDE:;
         }
     }
     leanc_library_errno();
-    int result = __VERIFIER_nondet_int();
-    __CPROVER_assume(result >= -1);
-    return result;
+    int leanc_any_result;
+    __CPROVER_assume(leanc_any_result >= -1);
+    return leanc_any_result;
 }
 
 #line 1 "<builtin-library-fputs>"
@@ -271,7 +258,6 @@ struct _IO_FILE;
 extern struct _IO_FILE *stdout;
 extern struct _IO_FILE *stderr;
 static void leanc_library_errno(void);
-int __VERIFIER_nondet_int(void);
 
 int fputs(const char *s, struct _IO_FILE *stream)
 {
@@ -295,19 +281,20 @@ __CPROVER_HIDE:;
         __CPROVER_assert(__CPROVER_r_ok(stream, 216), "fputs stream is a FILE object");
     }
     leanc_library_errno();
-    return __VERIFIER_nondet_int();
+    int leanc_any_result;
+    return leanc_any_result;
 }
 
 #line 1 "<builtin-library-printf>"
 static void leanc_library_errno(void);
-int __VERIFIER_nondet_int(void);
 
 int printf(const char *format, ...)
 {
 __CPROVER_HIDE:;
     (void)*format;
     leanc_library_errno();
-    return __VERIFIER_nondet_int();
+    int leanc_any_result;
+    return leanc_any_result;
 }
 
 #line 1 "<builtin-library-fprintf>"
@@ -315,7 +302,6 @@ struct _IO_FILE;
 extern struct _IO_FILE *stdout;
 extern struct _IO_FILE *stderr;
 static void leanc_library_errno(void);
-int __VERIFIER_nondet_int(void);
 
 int fprintf(struct _IO_FILE *stream, const char *format, ...)
 {
@@ -325,7 +311,8 @@ __CPROVER_HIDE:;
         __CPROVER_assert(__CPROVER_r_ok(stream, 216), "fprintf stream is a FILE object");
     }
     leanc_library_errno();
-    return __VERIFIER_nondet_int();
+    int leanc_any_result;
+    return leanc_any_result;
 }
 
 #line 1 "<builtin-library-leanc_errno_unread>"
@@ -335,16 +322,15 @@ static void leanc_library_errno(void)
 
 #line 1 "<builtin-library-leanc_errno_changed>"
 int *__errno_location(void);
-__CPROVER_bool __VERIFIER_nondet___CPROVER_bool(void);
-int __VERIFIER_nondet_int(void);
 
 static void leanc_library_errno(void)
 {
 __CPROVER_HIDE:;
-    if (__VERIFIER_nondet___CPROVER_bool()) {
-        int changed = __VERIFIER_nondet_int();
-        __CPROVER_assume(changed > 0);
-        *__errno_location() = changed;
+    __CPROVER_bool leanc_any_change;
+    if (leanc_any_change) {
+        int leanc_any_errno;
+        __CPROVER_assume(leanc_any_errno > 0);
+        *__errno_location() = leanc_any_errno;
     }
 }
 
@@ -355,22 +341,20 @@ static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size)
 }
 
 #line 1 "<builtin-library-leanc_allocation_may_fail>"
-__CPROVER_bool __VERIFIER_nondet___CPROVER_bool(void);
-
 static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size)
 {
 __CPROVER_HIDE:;
-    return size > __CPROVER_max_malloc_size || __VERIFIER_nondet___CPROVER_bool();
+    __CPROVER_bool leanc_any_failure;
+    return size > __CPROVER_max_malloc_size || leanc_any_failure;
 }
 
 #line 1 "<builtin-library-__atomic_test_and_set>"
-__CPROVER_bool __VERIFIER_nondet___CPROVER_bool(void);
-
 _Bool __atomic_test_and_set(void *ptr, int memorder)
 {
 __CPROVER_HIDE:;
+    __CPROVER_bool leanc_any_flag;
     __CPROVER_atomic_begin();
-    _Bool was_set = *(char *)ptr == 1 || (*(char *)ptr != 0 && __VERIFIER_nondet___CPROVER_bool());
+    _Bool was_set = *(char *)ptr == 1 || (*(char *)ptr != 0 && leanc_any_flag);
     *(char *)ptr = 1;
     __CPROVER_atomic_end();
     return was_set;
