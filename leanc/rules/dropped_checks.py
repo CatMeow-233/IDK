@@ -23,8 +23,8 @@ EXPRESSION_KINDS = ("Expr", "Operator", "Literal")
 TO_VOID, FLOAT_TO_INTEGER = "ToVoid", "FloatingToIntegral"
 ASSIGNMENT, COMMA, MINUS, EXTENSION = "=", ",", "-", "__extension__"
 READS_THE_SAME_PLACE = frozenset({LOAD, "NoOp", TO_VOID})
-KEEPS_ITS_READS = frozenset({"ConditionalOperator", "BinaryConditionalOperator"})
-KEEP_THEIR_READS = frozenset({"&&", "||"})
+KINDS_WITH_KEPT_READS = frozenset({"ConditionalOperator", "BinaryConditionalOperator"})
+OPERATORS_WITH_KEPT_READS = frozenset({"&&", "||"})
 LVALUE = "lvalue"
 CHECKED_OPERATORS = frozenset({"+", "-", "*", "/", "%", "<<", ">>"})
 
@@ -78,7 +78,7 @@ def _loses_a_read(value: dict, stands_in_a_for: bool, after_a_change: bool = Fal
         return _loses_a_read(parts[0], stands_in_a_for, after_a_change)
     if kind == STATEMENT_EXPRESSION:
         return any(_loses_a_read(part, stands_in_a_for, after_a_change) for part in _value_of_the_block(value))
-    if _changes_something(value) or kind in KEEPS_ITS_READS or opcode in KEEP_THEIR_READS or not _some_part(value, _reads_memory):
+    if _changes_something(value) or kind in KINDS_WITH_KEPT_READS or opcode in OPERATORS_WITH_KEPT_READS or not _some_part(value, _reads_memory):
         return False
     return stands_in_a_for or (value["valueCategory"] == LVALUE and (after_a_change or _some_part(value, _changes_something)))
 
