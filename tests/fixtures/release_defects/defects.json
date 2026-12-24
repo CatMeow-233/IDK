@@ -24,6 +24,30 @@
     "answer": "leanc/rules/object_lifetimes.py"
   },
   {
+    "id": "goto_back_over_a_declaration",
+    "units": [
+      "goto_back_over_a_declaration.c"
+    ],
+    "options": [],
+    "wrong": "after a goto back over a declaration the code behind the goto reads the variable of another round",
+    "shown_by": "value",
+    "upstream": "",
+    "fixed_upstream": null,
+    "answer": "leanc/rules/object_lifetimes.py"
+  },
+  {
+    "id": "computed_goto",
+    "units": [
+      "computed_goto.c"
+    ],
+    "options": [],
+    "wrong": "the side effects in the target of a computed goto are dropped",
+    "shown_by": "value",
+    "upstream": "",
+    "fixed_upstream": null,
+    "answer": "leanc/rules/object_lifetimes.py"
+  },
+  {
     "id": "goto_past_a_declaration",
     "units": [
       "goto_past_a_declaration.c"
