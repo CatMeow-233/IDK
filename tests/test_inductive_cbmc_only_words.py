@@ -78,6 +78,7 @@ def test_calls_attribute_names_literals_and_ordinary_names_are_accepted(code):
         ("long __aligned__;\n", "__aligned__"),
         ("void p(const char *f, ...) __attribute__((format(printf, __aligned__, 2)));\n", "__aligned__"),
         ("long v __attribute__((unused)) __aligned;\n", "__aligned"),
+        ("long v __attribute__((__w64));\n", "__w64"),
         ("struct s { long __cdecl; long tail; };\n", "__cdecl"),
         ("long f(long _stdcall) { return 1; }\n", "_stdcall"),
         ("void *g = (void *)__CPROVER_assume;\n", "__CPROVER_assume"),

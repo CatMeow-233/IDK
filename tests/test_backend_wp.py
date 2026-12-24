@@ -14,7 +14,10 @@ from leanc.backends.wp.argv import MEMORY_MODEL, SMOKE_TEST_TIMEOUT_FLAG, SMOKE_
 from leanc.backends.wp.assumptions import compile_statements
 from leanc.backends.wp.compile_flags import classify_wp_compile_flags
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
+from leanc.backends.wp.console import ConsoleSummary
 from leanc.backends.wp.failures import CONTRACT_NOT_APPLIED_RULE
+from leanc.backends.wp.goals import ContractApplication, tally_goals
+from leanc.backends.wp.verdict import ProofEvidence, final_verdict
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.source import source_violations
 from leanc.specs.loader import load_spec
@@ -32,6 +35,7 @@ from wp_support import (
     PASSING,
     X86_64_TARGET,
     fake_framac,
+    fake_goal,
     make_project,
 )
 
@@ -338,6 +342,35 @@ def test_fake_invalid_goal_is_fail(fake_framac):
     res = run_wp(fake_framac(goals, PASS_CONSOLE.replace("6 / 6", "5 / 6")))
     assert res.outcome is Outcome.FAIL and res.status is Status.COUNTEREXAMPLE_FOUND
     assert res.failures[0].kind == "counterexample"
+
+
+@pytest.mark.parametrize(("passed", "verdict", "proved"), [(False, "valid", "5 / 6"), (True, "unknown", "6 / 6")])
+def test_fake_goal_is_proved_only_if_it_is_valid_and_passed(fake_framac, passed, verdict, proved):
+    goals = [{**PASSING[0], "passed": passed, "verdict": verdict}, *PASSING[1:]]
+    res = run_wp(fake_framac(goals, PASS_CONSOLE.replace("6 / 6", proved)))
+    assert res.outcome is Outcome.INCONCLUSIVE and f"1 goal(s) not proved: typed_add_ensures ({verdict})" in res.summary, res.summary
+
+
+@pytest.mark.parametrize(
+    ("function", "contract", "why"),
+    [
+        ("helper", ContractApplication(True, ""), "no proof obligation for add()"),
+        ("add", ContractApplication(False, "ensures"), "the approved contract was not applied to add() (no ensures goal for it)"),
+    ],
+)
+def test_proved_goals_that_leave_out_the_contract_or_the_target_are_no_proof(function, contract, why):
+    evidence = ProofEvidence(
+        target="add", tally=tally_goals([fake_goal("ensures", function=function)], target="add", snapshot="/s", share=None),
+        console=ConsoleSummary(proved=1, total=1), failures=[], missing_specification=[], model_gaps=[],
+        contract=contract, require_termination=False, provers=["alt-ergo"],
+    )
+    verdict = final_verdict(evidence)
+    assert verdict.outcome is Outcome.INCONCLUSIVE and why in verdict.summary
+
+
+def test_fake_error_on_the_console_counts_although_frama_c_exits_with_0(fake_framac):
+    res = run_wp(fake_framac(PASSING, "[kernel] User Error: something\n" + PASS_CONSOLE))
+    assert res.outcome is Outcome.ERROR and "Frama-C failed (exit code 0)" in res.summary, res.summary
 
 
 def test_fake_prover_failure_timeout_and_crash(fake_framac):

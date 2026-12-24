@@ -177,7 +177,7 @@ def test_claimed_functions_must_be_global_editable_definitions():
         **LINKED,
         "static_one": symbol(EDITABLE_MODULE, EDITABLE, "8", local=True),
         "trusted_one": symbol(HARNESS_MODULE, HARNESS, "8"),
-        "declared_only": symbol(HARNESS_MODULE, "include/tally.h", "5", value="nil"),
+        "declared_only": symbol(EDITABLE_MODULE, EDITABLE, "5", value="nil"),
     }
     names = ["tally_below", "static_one", "trusted_one", "declared_only", "absent"]
     problems = claimed_problems(parsed(linked), names, [EDITABLE], HARNESS)
@@ -188,6 +188,15 @@ def test_main_must_come_from_the_harness():
     linked = {**LINKED, "main": symbol(EDITABLE_MODULE, EDITABLE, "40")}
     problems = claimed_problems(parsed(linked), ["tally_below"], [EDITABLE], HARNESS)
     assert problems == [f"main() must be defined by the harness {HARNESS}, found {EDITABLE}:40"]
+    for harness_main in ({}, {"main": symbol(HARNESS_MODULE, HARNESS, "40", value="nil")}):
+        linked = {name: entry for name, entry in LINKED.items() if name != "main"} | harness_main
+        assert len(claimed_problems(parsed(linked), ["tally_below"], [EDITABLE], HARNESS)) == 1
+
+
+def test_a_claimed_name_of_an_object_is_no_claimed_function():
+    linked = {**LINKED, "tally_max": symbol(EDITABLE_MODULE, EDITABLE, "8", static=True, type_id="signedbv", returns=None)}
+    (problem,) = claimed_problems(parsed(linked), ["tally_max"], [EDITABLE], HARNESS)
+    assert "tally_max has no definition" in problem
 
 
 def test_return_kinds_distinguish_void():

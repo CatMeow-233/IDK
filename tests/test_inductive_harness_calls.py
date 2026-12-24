@@ -98,6 +98,11 @@ def test_claimed_function_used_other_than_in_a_direct_call_is_a_problem(body, be
     assert any(needle in problem for problem in problems)
 
 
+def test_an_assume_builtin_used_as_a_value_is_a_problem():
+    problems = problems_of(preprocessed("    void (*narrow)(_Bool) = __CPROVER_assume;\n    narrow(0);\n    step(0);\n    reset(0);\n"))
+    assert any("__CPROVER_assume is " + DIRECT_CALL_ONLY in problem for problem in problems)
+
+
 def test_uncalled_claimed_function_is_a_problem():
     problems = problems_of(preprocessed("    step(0);\n"))
     assert problems == ("claimed function reset is never called from the harness",)
@@ -316,8 +321,13 @@ ASSUMED = "    int s = nondet_int();\n    __CPROVER_assume(s >= 0);\n"
         ("    int t = (s = 1);\n", "="),
         ("    int a = 1, b = (s = 2);\n", "="),
         ("    for (int k = 0; k < 1; k++) {\n    }\n", "++"),
+        ("    if (s < 8) {\n    } else s = 7;\n", "="),
+        ("    struct { int low; } limit;\n    limit.low = s;\n", "="),
     ],
-    ids=["assign", "compound", "shift", "increment", "decrement", "conditional", "cast", "initialiser", "second_declarator", "for_step"],
+    ids=[
+        "assign", "compound", "shift", "increment", "decrement", "conditional", "cast", "initialiser", "second_declarator", "for_step",
+        "else_branch", "member",
+    ],
 )
 def test_a_write_between_the_last_assume_and_the_claimed_call_is_a_problem(write, operator):
     problems = write_problems(ASSUMED + write + "    step(&s);\n    reset(&s);\n")

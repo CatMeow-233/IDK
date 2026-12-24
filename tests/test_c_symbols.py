@@ -111,7 +111,7 @@ def test_import_rules(spec):
 
 def test_missing_interface_decides_only_what_needs_no_facts(spec):
     found = _messages(spec, [("helper", "T"), ("mkfifo", "U"), ("fork", "U"), ("exit", "U"), ("main", "T")], interface=None)
-    assert set(found) == {"fork", "exit", "main"}
+    assert set(found) == {"fork", "exit", "main"} and "'main' belongs to the trusted harness" in found["main"][1]
 
 
 @pytest.mark.parametrize(

@@ -273,11 +273,11 @@ def test_an_enum_type_that_names_its_underlying_type_is_an_error(tmp_path, decla
 
 
 def test_the_type_flags_and_the_preprocessing_standard_reach_clang(tmp_path):
-    ctx = enum_context(tmp_path, ("-Wall", "-funsigned-char", "-ftrapv"))
+    ctx = enum_context(tmp_path, ("-Wall", "-funsigned-char", "-fno-common", "-ftrapv"))
     result, runs = converted(ctx, "enum u { A, B };\nint f(enum u a) { return a + 1 > 1; }\n")
     assert isinstance(result, str) and len(runs) == 4
     for argv in runs:
-        assert {"-std=gnu11", "-funsigned-char"} <= set(argv) and not {"-Wall", "-ftrapv"} & set(argv)
+        assert {"-std=gnu11", "-funsigned-char", "-fno-common"} <= set(argv) and not {"-Wall", "-ftrapv"} & set(argv)
 
 
 @pytest.mark.parametrize("flag", ["-fstack-usage", "-fembed-bitcode", "-fembed-bitcode=marker"])
@@ -342,6 +342,11 @@ def test_an_enum_type_the_syntax_tree_shows_is_converted(tmp_path, text):
 def test_an_enum_type_wider_than_int_is_an_error(tmp_path, tag, use):
     summary = _problem(tmp_path, f"enum {tag} {{ A, B = 0x100000000 }};\n{use}\n")
     assert f"the enum {tag} has an enumerator that fits neither int nor unsigned int" in summary
+
+
+def test_an_object_of_an_unnamed_enum_type_wider_than_int_is_an_error(tmp_path):
+    summary = _problem(tmp_path, "enum { A, B = 0x100000000 } mode;\nint f(void) { return mode == B; }\n")
+    assert "the unnamed enum has an enumerator that fits neither int nor unsigned int" in summary
 
 
 def test_constants_wider_than_int_are_allowed_next_to_an_enum_type(tmp_path):

@@ -17,10 +17,12 @@ from record_layout_support import (
 from leanc.backends.cbmc import record_layouts, run_cbmc
 from leanc.backends.cbmc.gate import RECORD_LAYOUT_PROBLEM
 from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, LISTING_OBJECT_DIR
+from leanc.backends.dwarf_records import ClangRecords
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
 from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND
 from leanc.foundation.status import Outcome
 from leanc.rules.line_control import LineControlNames
+from leanc.rules.record_layout import RecordSet
 
 PLAIN_RECORD = "struct w_frame { int a; char b; };\nstatic struct w_frame keep;"
 PLAIN_INDEX = "keep.b"
@@ -165,3 +167,11 @@ def test_only_the_record_listing_compile_carries_the_listing_options(tmp_path, n
     carrying = [i.argv for i in res.invocations if any(option.startswith(LISTING_OPTION_PREFIX) for option in i.argv)]
     assert len(carrying) == 1
     assert set(LAYOUT_DUMP_FLAGS) <= set(carrying[0]) and f"/layouts/{LISTING_OBJECT_DIR}/" in carrying[0][-1]
+
+
+@pytest.mark.parametrize("aligned", [True, False])
+def test_a_probe_that_neither_tool_answers_is_a_finding(aligned):
+    nothing = ClangRecords(records=(), typedefs={}, tags={}, comp_dir=None, unit_name=None)
+    probe = record_layouts._Probe("struct w_lost", aligned)
+    found = record_layouts._Unit.probe_findings(object.__new__(record_layouts._Unit), [probe], RecordSet(()), nothing)
+    assert len(found) == 1 and "struct w_lost" in next(iter(found.values()))

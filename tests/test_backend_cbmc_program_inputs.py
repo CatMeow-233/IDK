@@ -8,7 +8,7 @@ from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
-from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR
+from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, _collision, _target, _Unit
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.cbmc.vacuity_sites import SITE_ID_INFIX
 from leanc.foundation.status import Outcome, Status
@@ -153,3 +153,12 @@ def test_the_preprocessed_texts_read_the_run_clock_of_the_context(tmp_path):
     for mode in ("verify", "vacuity"):
         text = (ctx.build_dir / BUILD_SUBDIR / mode / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
         assert SECOND_DAY_DATE_TIME in text, mode
+
+
+def test_two_files_that_would_share_a_preprocessed_file_are_an_error():
+    def units(*sources: str) -> list[_Unit]:
+        return [_Unit("editable source", source, _target(source), "", None) for source in sources]
+
+    problem = _collision(units("src/a.c", "harness/a.c", "src/a.inc"))
+    assert problem.outcome is Outcome.ERROR and "src/a.c and src/a.inc would share the preprocessed file src/a.i" in problem.summary
+    assert _collision(units("src/a.c", "harness/a.c")) is None

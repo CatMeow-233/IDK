@@ -120,6 +120,14 @@ def _differences(directory: Path, extra: str, harness: str, *editable: str) -> l
     return differing_definitions(*_tables(directory, extra, harness, *editable))
 
 
+@pytest.mark.parametrize("absent_from_the_harness", [True, False])
+def test_a_name_that_only_one_unit_lists_is_a_difference(tmp_path, absent_from_the_harness):
+    harness, (editable,) = _tables(tmp_path, "", INCLUDE + HARNESS_MAIN, INCLUDE + EDITABLE_API)
+    unit = harness if absent_from_the_harness else editable
+    del unit.symbols["helper"]
+    assert any("it uses helper (" in item for item in differing_definitions(harness, [editable]))
+
+
 @pytest.mark.parametrize(
     "extra, harness, editable",
     [
