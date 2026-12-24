@@ -69,7 +69,7 @@ CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
-LIBRARY_UNIT = "library_models.i"
+LIBRARY_UNIT = "+library_models.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 

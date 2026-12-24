@@ -23,7 +23,7 @@ from leanc.backends.cbmc.symbol_table import parse_symbol_table
 from leanc.backends.inductive import ASSUME_AFTER_CLAIMED_CALL_LABEL, BuildMode
 from leanc.backends.inductive.harness_calls import claimed_call_label
 from leanc.backends.inductive.loops import parse_loops
-from leanc.backends.inductive.program import TRUSTED_HARNESS_STEM, TRUSTED_MODELS_STEM
+from leanc.backends.inductive.program import TRUSTED_HARNESS_STEM, TRUSTED_LIBRARY_STEM, TRUSTED_MODELS_STEM
 from leanc.backends.inductive.symbols import capture_problems, trusted_definitions
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -230,7 +230,7 @@ def test_two_editable_files_are_annotated_separately(tmp_path):
     assert build.built, build.problem
     assert [item.contract.location for item in build.contracts] == ["src/tally.c:6", "src/tally.c:18", f"{SPLIT_SOURCE}:{SPLIT_LOOP_LINE}"]
     units = [arg.rsplit("/", 1)[-1] for arg in build.argv["vacuity link"] if arg.endswith(".i")]
-    assert units == [f"{TRUSTED_MODELS_STEM}.i", f"{TRUSTED_HARNESS_STEM}.i", "editable_00.i", "editable_01.i"]
+    assert units == [f"{stem}.i" for stem in (TRUSTED_MODELS_STEM, TRUSTED_HARNESS_STEM, TRUSTED_LIBRARY_STEM, "editable_00", "editable_01")]
     second = (build.vacuity.linked.parent / "editable_01.i").read_text(encoding="utf-8")
     assert f'"leanc_loop:{SPLIT_SOURCE}:{SPLIT_LOOP_LINE}"' in second and '"leanc_function:tally_clear"' in second
     assert "leanc_function:tally_below" not in second
@@ -280,4 +280,4 @@ def test_recorded_tool_outputs_match_the_installed_tools(tmp_path):
     assert build.built, build.problem
     assert _shape(entries) == _shape(load_recording())
     assert [mode for mode in BuildMode] == [build.verify.mode, build.vacuity.mode]
-    assert {TRUSTED_MODELS_STEM, TRUSTED_HARNESS_STEM} <= {label.split()[-1] for label in build.argv}
+    assert {TRUSTED_MODELS_STEM, TRUSTED_HARNESS_STEM, TRUSTED_LIBRARY_STEM} <= {label.split()[-1] for label in build.argv}

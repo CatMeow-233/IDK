@@ -7,7 +7,7 @@ from typing import Any
 from leanc.backends.cbmc.symbol_table import SOURCE_LOCATION_KEY, Symbol, SymbolTable, named_sub, node_id
 from leanc.rules.record_layout import Member, Record, RecordKind, RecordSet, record_label
 
-__all__ = ["RECORD_TAG_TYPES", "cbmc_records"]
+__all__ = ["RECORD_TAG_TYPES", "SEQUENCE_TYPES", "TypeSizes", "UnreadableType", "cbmc_records"]
 
 RECORD_KINDS = {"struct": RecordKind.STRUCT, "union": RecordKind.UNION}
 RECORD_TAG_TYPES = frozenset({"struct_tag", "union_tag"})
@@ -23,14 +23,14 @@ HEXADECIMAL_BASE = 16
 MAX_TYPE_DEPTH = 64
 
 
-class _Unreadable(ValueError):
+class UnreadableType(ValueError):
     pass
 
 
 def _only_sub(node: Any) -> Any:
     sub = node.get("sub") if isinstance(node, dict) else None
     if not isinstance(sub, list) or len(sub) != 1:
-        raise _Unreadable(f"a {node_id(node)} type without one element type")
+        raise UnreadableType(f"a {node_id(node)} type without one element type")
     return sub[0]
 
 
@@ -41,7 +41,7 @@ def _components(node: Any) -> list[Any]:
 
 
 @dataclass
-class _Types:
+class TypeSizes:
     table: SymbolTable
 
     def resolved(self, node: Any) -> Any:
@@ -50,18 +50,18 @@ class _Types:
         identifier = node_id(named_sub(node, "identifier"))
         symbol = self.table.get(identifier or "")
         if symbol is None or not symbol.is_type:
-            raise _Unreadable(f"the tag {identifier} that is not in the symbol table")
+            raise UnreadableType(f"the tag {identifier} that is not in the symbol table")
         return symbol.type_node
 
     def width(self, node: Any, depth: int = 0) -> int:
         if depth > MAX_TYPE_DEPTH:
-            raise _Unreadable("types nested too deep")
+            raise UnreadableType("types nested too deep")
         node = self.resolved(node)
         type_id = node_id(node)
         if type_id in WIDTH_TYPES:
             width = node_id(named_sub(node, "width"))
             if width is None or not width.isdecimal():
-                raise _Unreadable(f"a {type_id} type without a width")
+                raise UnreadableType(f"a {type_id} type without a width")
             return int(width)
         if type_id == ENUM_TYPE:
             return self.width(_only_sub(node), depth + 1)
@@ -73,18 +73,18 @@ class _Types:
             return sum(self.width(named_sub(c, "type"), depth + 1) for c in _components(node))
         if type_id == "union":
             return max((self.width(named_sub(c, "type"), depth + 1) for c in _components(node)), default=0)
-        raise _Unreadable(f"the type id {type_id!r}")
+        raise UnreadableType(f"the type id {type_id!r}")
 
     @staticmethod
     def count(node: Any) -> int:
         size = named_sub(node, "size")
         value = node_id(named_sub(size, "value")) if node_id(size) == CONSTANT_ID else None
         if value is None:
-            raise _Unreadable(f"a {node_id(node)} type without a constant size")
+            raise UnreadableType(f"a {node_id(node)} type without a constant size")
         try:
             return int(value, HEXADECIMAL_BASE)
         except ValueError as error:
-            raise _Unreadable(f"a {node_id(node)} type whose size {value[:40]!r} is not a number") from error
+            raise UnreadableType(f"a {node_id(node)} type whose size {value[:40]!r} is not a number") from error
 
     def element_bits(self, node: Any) -> int | None:
         element = None
@@ -93,11 +93,11 @@ class _Types:
                 return element
             node = self.resolved(_only_sub(node))
             element = self.width(node)
-        raise _Unreadable("arrays nested too deep")
+        raise UnreadableType("arrays nested too deep")
 
     def members(self, node: Any, base: int, path: tuple[str, ...], depth: int = 0) -> list[Member]:
         if depth > MAX_TYPE_DEPTH:
-            raise _Unreadable("records nested too deep")
+            raise UnreadableType("records nested too deep")
         sequential = node_id(node) == "struct"
         found: list[Member] = []
         offset = base
@@ -140,14 +140,14 @@ def _defined(symbol: Symbol, cwd: str) -> tuple[str | None, int | None] | None:
     return (os.path.normpath(os.path.join(cwd, file)), int(line))
 
 
-def _record(symbol: Symbol, types: _Types, cwd: str) -> Record:
+def _record(symbol: Symbol, types: TypeSizes, cwd: str) -> Record:
     size: int | None = None
     members: tuple[Member, ...] = ()
     problem: str | None = None
     try:
         members = tuple(types.members(symbol.type_node, 0, ()))
         size = types.width(symbol.type_node)
-    except _Unreadable as unreadable:
+    except UnreadableType as unreadable:
         problem = str(unreadable)
     tag = node_id(named_sub(symbol.type_node, "tag")) or None
     kind = RECORD_KINDS[symbol.type_id]
@@ -156,7 +156,7 @@ def _record(symbol: Symbol, types: _Types, cwd: str) -> Record:
 
 
 def cbmc_records(table: SymbolTable, cwd: str) -> RecordSet:
-    types = _Types(table)
+    types = TypeSizes(table)
     records: dict[str, Record] = {}
     for symbol in table.values():
         if symbol.is_type and symbol.type_id in RECORD_KINDS and named_sub(symbol.type_node, "incomplete") is None:

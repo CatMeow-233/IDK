@@ -6,12 +6,15 @@ from collections.abc import Collection
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 
 __all__ = [
+    "BYTE_ARRAY_BUILT_INS",
     "ERRNO_FUNCTION",
     "FORMAT_ARGUMENT",
+    "HAVOC_SLICE",
     "MEASURED_MODELS",
     "OWN_MODELS",
-    "OWN_MODELS_WHERE_ERRNO_IS_READ",
+    "OWN_ALLOCATORS",
     "STRING_CONVERSION",
+    "allocators_called",
     "consumed_arguments",
     "own_models",
     "refused_models",
@@ -19,17 +22,22 @@ __all__ = [
 
 ERRNO_FUNCTION = "__errno_location"
 MOVING_ALLOCATOR = "realloc"
+MODEL_CALLED_BY = {"bzero": "memset"}
+HAVOC_SLICE = "__CPROVER_havoc_slice"
+BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPROVER_array_replace", "__CPROVER_array_set"})
 FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1}
+MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
         "fputs", "tolower", "toupper", "__atomic_test_and_set", *FORMAT_ARGUMENT,
+        *MEMORY_WRITERS,
     }
 )
-OWN_MODELS_WHERE_ERRNO_IS_READ: frozenset[str] = frozenset({"malloc", "calloc"})
+OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 MEASURED_MODELS: frozenset[str] = frozenset(
     {
-        "malloc", "calloc", "free", "memcpy", "memmove", "memset", "__builtin_memset", "bzero",
+        "malloc", "calloc", "free", "bzero",
         "strlen", "strcpy", "strncpy", "strcat", "strchr", "strrchr",
         "abs", "labs", "llabs", "htonl", "htons", "ntohl", "ntohs",
         "fabs", "fabsf", "fabsl", "__builtin_fabs", "__builtin_fabsf", "__builtin_fabsl", "copysign", "copysignf", "copysignl",
@@ -52,21 +60,22 @@ CONVERSION_RE = re.compile(
 )
 
 
+def allocators_called(called: Collection[str]) -> frozenset[str]:
+    through_realloc = {"malloc"} if MOVING_ALLOCATOR in called else set()
+    return OWN_ALLOCATORS.intersection(called) | through_realloc
+
+
 def own_models(called: Collection[str], defined: Collection[str]) -> frozenset[str]:
     supplied = OWN_MODELS.intersection(called)
-    if ERRNO_FUNCTION in called:
-        supplied |= OWN_MODELS_WHERE_ERRNO_IS_READ.intersection(called)
-        if MOVING_ALLOCATOR in supplied and "malloc" not in defined:
-            supplied |= {"malloc"}
+    supplied |= {model for caller, model in MODEL_CALLED_BY.items() if caller in called and model not in defined}
+    if ERRNO_FUNCTION in called or not supplied.isdisjoint(MEMORY_WRITERS):
+        supplied |= allocators_called(called).difference(defined)
     return supplied
 
 
 def refused_models(called: Collection[str]) -> frozenset[str]:
-    return frozenset(
-        name
-        for name in CBMC_LIBRARY_MODELS.intersection(called) - OWN_MODELS - MEASURED_MODELS
-        if not name.startswith(CPROVER_NAME_PREFIX)
-    )
+    unmeasured = CBMC_LIBRARY_MODELS.intersection(called) - OWN_MODELS - MEASURED_MODELS
+    return BYTE_ARRAY_BUILT_INS.intersection(called) | {name for name in unmeasured if not name.startswith(CPROVER_NAME_PREFIX)}
 
 
 def consumed_arguments(text: str) -> tuple[str, ...] | None:
