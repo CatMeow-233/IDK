@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from leanc.backends.cbmc.output import CBMC_JSON, only_message_value
 from leanc.backends.counterexample.locations import is_cprover_pseudo_file, relative_file
 from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error
 from leanc.backends.inductive.program import BuildMode
-from leanc.backends.inductive.runs import JSON_UI_FLAG, cbmc_argv
+from leanc.backends.inductive.runs import cbmc_argv
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.errors import JSON_LOAD_ERRORS
 from leanc.foundation.models import Location
@@ -33,10 +33,13 @@ OBJECT = "object_descriptor("
 NUMBER_AS_ADDRESS = f"{OBJECT}integer_address"
 STAND_IN = r"(?:[\w$]*\$object|invalid_object(?:\$\d+)?)(?![\w$])"
 PLACE_RE = re.compile(r"// \d+(?= )(?: file (?P<file>.+?))?(?: line (?P<line>\d+))?(?: function (?P<function>\S+))?(?: no location)?$")
-LABELS = "// Labels:"
-NO_POINTER_WRITE_RE = re.compile(
-    r"(?:\d+: )?(?:(?:ASSERT|ASSUME|DEAD|DECL|END_FUNCTION|GOTO|IF|LOCATION|SET RETURN VALUE|SKIP)\b|(?:ASSIGN|CALL) (?!.*\*.* := ))"
+FUNCTIONS_KEY = "functions"
+KIND_KEY = "instructionId"
+KINDS_THAT_NEVER_WRITE = frozenset(
+    {"ASSERT", "ASSUME", "DEAD", "DECL", "END_FUNCTION", "GOTO", "LOCATION", "SET_RETURN_VALUE", "SKIP"}
 )
+KINDS_WITH_A_TARGET = frozenset({"ASSIGN", "FUNCTION_CALL"})
+THROUGH_A_POINTER = "dereference"
 WRITTEN_RE = re.compile(rf"\((?:\d+|sliced)\) (?P<name>{STAND_IN})\S* == ")
 STAND_IN_RE = re.compile(rf"(?<![\w$]){STAND_IN}")
 SYMEX_SUFFIX_RE = re.compile(r"!\d+(?:@\d+)?(?:#\d+)?")
@@ -102,43 +105,60 @@ def writes_to_stand_ins(listing: str) -> list[LostWrite] | str:
     if not heading:
         return f"no line {STEPS_HEADING.strip()!r}"
     try:
-        pointers = _pointers_behind_stand_ins(json.loads(messages + END_OF_LIST))
+        pointers = _pointers_behind_stand_ins(CBMC_JSON.decode(messages + END_OF_LIST))
     except (*JSON_LOAD_ERRORS, KeyError, TypeError, AttributeError) as unreadable:
         return f"{type(unreadable).__name__}: {unreadable}"
     written = ((place, pointers.get(name, SOME_POINTER)) for name, place in _written(steps))
     return [LostWrite(place, pointer) for place, pointer in dict.fromkeys(written) if pointer is not None]
 
 
-def places_without_a_pointer_write(program: str) -> frozenset[str]:
-    places: set[str] = set()
-    place = None
-    for line in map(str.strip, program.splitlines()):
-        if PLACE_RE.match(line) is not None:
-            place = line
-        elif place is not None and not line.startswith(LABELS):
-            if NO_POINTER_WRITE_RE.match(line) is not None:
-                places.add(place)
-            place = None
-    return frozenset(places)
+def _writes_no_pointer_target(instruction: dict) -> bool:
+    kind = instruction[KIND_KEY]
+    if kind in KINDS_THAT_NEVER_WRITE:
+        return True
+    pending = [instruction["operands"][0]] if kind in KINDS_WITH_A_TARGET else [{"id": THROUGH_A_POINTER}]
+    while pending:
+        node = pending.pop()
+        if node["id"] == THROUGH_A_POINTER:
+            return False
+        pending += node.get("sub", [])
+    return True
+
+
+def places_without_a_pointer_write(program: str) -> frozenset[str] | str:
+    functions = only_message_value(program, FUNCTIONS_KEY, list, "the program")
+    if isinstance(functions, str):
+        return functions
+    try:
+        instructions = [instruction for function in functions for instruction in function.get("instructions", [])]
+        return frozenset(entry["instruction"].splitlines()[0].strip() for entry in instructions if _writes_no_pointer_target(entry))
+    except (KeyError, TypeError, AttributeError, IndexError) as unreadable:
+        return f"{type(unreadable).__name__}: {unreadable}"
+
+
+def _listing(steps: ToolSteps, label: str, argv: list[str]) -> str | BuildProblem:
+    run = steps.run(CproverTool.CBMC.value, label, argv, dump_limits=replace(steps.limits, max_output_bytes=MAX_LISTING_BYTES))
+    return steps.exit_problem(run) or run.proc.stdout
+
+
+def _unreadable(label: str, why: str) -> BuildProblem:
+    return tool_error(f"inductive step '{label}': the listing cannot be read: {why}")
 
 
 def lost_write_problem(steps: ToolSteps, program: Path, unwind: int) -> BuildProblem | None:
     argv = cbmc_argv(steps, BuildMode.VERIFY, program, unwind)
-    limits = replace(steps.limits, max_output_bytes=MAX_LISTING_BYTES)
-    run = steps.run(CproverTool.CBMC.value, WRITES_LABEL, [*argv, *WRITES_FLAGS], dump_limits=limits)
-    problem = steps.exit_problem(run)
-    if problem is not None:
-        return problem
-    written = writes_to_stand_ins(run.proc.stdout)
-    if isinstance(written, str):
-        return tool_error(f"inductive step '{WRITES_LABEL}': the list of the writes cannot be read: {written}")
-    if not written:
-        return None
-    run = steps.run(CproverTool.CBMC.value, PROGRAM_LABEL, [arg for arg in argv if arg != JSON_UI_FLAG] + [PROGRAM_FLAG], dump_limits=limits)
-    problem = steps.exit_problem(run)
-    if problem is not None:
-        return problem
-    unchanged = places_without_a_pointer_write(run.proc.stdout)
+    listing = _listing(steps, WRITES_LABEL, [*argv, *WRITES_FLAGS])
+    if isinstance(listing, BuildProblem):
+        return listing
+    written = writes_to_stand_ins(listing)
+    if not written or isinstance(written, str):
+        return _unreadable(WRITES_LABEL, written) if written else None
+    listing = _listing(steps, PROGRAM_LABEL, [*argv, PROGRAM_FLAG])
+    if isinstance(listing, BuildProblem):
+        return listing
+    unchanged = places_without_a_pointer_write(listing)
+    if isinstance(unchanged, str):
+        return _unreadable(PROGRAM_LABEL, unchanged)
     lost = [write for write in written if write.place not in unchanged]
     if not lost:
         return None

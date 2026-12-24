@@ -35,10 +35,9 @@ def _listing(targets: list[str], steps: str) -> str:
     return json.dumps([{"program": "CBMC"}, entry])[:-1] + STEPS_HEADING + steps
 
 
-def _described(listing: str, program: str = "") -> list[str]:
-    written = writes_to_stand_ins(listing)
-    assert not isinstance(written, str), written
-    unchanged = places_without_a_pointer_write(program)
+def _described(listing: str, program: str = '[{"functions": []}]') -> list[str]:
+    written, unchanged = writes_to_stand_ins(listing), places_without_a_pointer_write(program)
+    assert not isinstance(written, str) and not isinstance(unchanged, str), (written, unchanged)
     return list(dict.fromkeys(write.describe() for write in written if write.place not in unchanged))
 
 
@@ -55,28 +54,37 @@ def test_an_unreadable_listing_is_never_read_as_no_lost_write(listing):
     assert isinstance(writes_to_stand_ins(listing), str)
 
 
+PLACE = "// 7 file src/a.c line 5 function f"
+VARIABLE = {"id": "symbol"}
+THROUGH_POINTER = {"id": "member", "sub": [{"id": "dereference", "sub": [VARIABLE]}]}
+
+
+def _program(kind: str, target: dict) -> str:
+    text = f"        {PLACE}\n        // Labels: again\n     5: {kind} s := \"\n        // 9 no location\n        END_FUNCTION\"\n"
+    return json.dumps([{"functions": [{"name": "f", "instructions": [{"instructionId": kind, "instruction": text, "operands": [target]}]}]}])
+
+
 @pytest.mark.parametrize(
-    ("instruction", "changes_nothing"),
+    ("kind", "target", "changes_nothing"),
     [
-        ("IF *f::p = 0 THEN GOTO 2", True),
-        ("3: ASSUME *f::p = 0", True),
-        ("SET RETURN VALUE *f::p", True),
-        ("ASSIGN f::1::x := *f::p", True),
-        ("CALL f::1::x := g(*f::p)", True),
-        ("CALL g(f::p, f::1::x * 2)", True),
-        ("ASSIGN *f::p := 0", False),
-        ("7: ASSIGN *f::s.at := 0", False),
-        ("CALL *(f::p + 1) := g()", False),
-        ("ASSIGN f::1::a[(f::i * 2)] := 0", False),
-        ("ARRAY_REPLACE f::p f::q", False),
-        ("HAVOC_OBJECT f::p", False),
-        ("ASSIGNMENT f::p", False),
+        ("GOTO", THROUGH_POINTER, True),
+        ("ASSUME", THROUGH_POINTER, True),
+        ("SET_RETURN_VALUE", THROUGH_POINTER, True),
+        ("ASSIGN", VARIABLE, True),
+        ("FUNCTION_CALL", {"id": "nil"}, True),
+        ("ASSIGN", THROUGH_POINTER, False),
+        ("FUNCTION_CALL", THROUGH_POINTER, False),
+        ("OTHER", VARIABLE, False),
+        ("NEW_KIND", VARIABLE, False),
     ],
 )
-def test_only_instructions_that_can_write_through_a_pointer_can_lose_a_write(instruction, changes_nothing):
-    place = "// 7 file src/a.c line 5 function f"
-    program = f"f /* f */\n        {place}\n        // Labels: again\n    {instruction}\n        // 8 no location\n        END_FUNCTION\n"
-    assert places_without_a_pointer_write(program) == {"// 8 no location", *([place] if changes_nothing else [])}
+def test_only_instructions_that_can_write_through_a_pointer_can_lose_a_write(kind, target, changes_nothing):
+    assert places_without_a_pointer_write(_program(kind, target)) == ({PLACE} if changes_nothing else set())
+
+
+@pytest.mark.parametrize("program", ["", "[]", '[{"functions": [3]}]', '[{"functions": [{"instructions": [{"instructionId": "GOTO"}]}]}]'])
+def test_an_unreadable_program_is_an_error(program):
+    assert isinstance(places_without_a_pointer_write(program), str)
 
 
 LOOP = """
@@ -125,8 +133,8 @@ FOUND = {
 def _writes_of(tmp_path, parts: dict[str, str]) -> list[str]:
     (tmp_path / PROGRAM).write_text(LOOP.format(**{"before": "", "invariant": "", "body": ";", "after": "", **parts}))
     instrumented(tmp_path, linked(tmp_path, [PROGRAM, str(INDUCTIVE_MODELS)]))
-    argv = [tool("cbmc"), "dfcc.goto", "--no-library", "--unwind", "6", "--unwinding-assertions"]
-    listing, program = (run_tool([*argv, *flags], tmp_path).stdout for flags in (("--json-ui", *WRITES_FLAGS), (PROGRAM_FLAG,)))
+    argv = [tool("cbmc"), "dfcc.goto", "--no-library", "--unwind", "6", "--unwinding-assertions", "--json-ui"]
+    listing, program = (run_tool([*argv, *flags], tmp_path).stdout for flags in (WRITES_FLAGS, (PROGRAM_FLAG,)))
     return _described(listing, program)
 
 
