@@ -184,6 +184,14 @@ def test_other_contracts_for_code_that_failed_natively_at_the_start_are_not_veri
     assert initial.status is Status.COUNTEREXAMPLE_FOUND and SAME_CODE_FAILED_NATIVELY in outcome.rounds[0].note
 
 
+def test_code_that_failed_natively_does_not_end_rounds_that_may_change_it(tmp_path, project, monkeypatch):
+    root, _ = project
+    initial = failed_natively(cbmc=Outcome.FAIL)
+    rounds = [{SOURCE: (root / SOURCE).read_text(encoding="utf-8") + "\n" * count} for count in (1, 2)]
+    outcome, provider = _run(tmp_path, project, monkeypatch, initial, [failed_natively(cbmc=Outcome.FAIL)] * 2, *rounds, max_rounds=2)
+    assert len(provider.requests) == len(outcome.rounds) == 2 and SAME_CODE_FAILED_NATIVELY not in outcome.message
+
+
 def test_code_that_failed_natively_is_not_verified_again_with_other_contracts(tmp_path, project, monkeypatch):
     root, _ = project
     initial = verification(inductive_stage(Outcome.PASS), cbmc=Outcome.FAIL)

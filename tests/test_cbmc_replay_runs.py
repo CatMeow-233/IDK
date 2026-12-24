@@ -128,6 +128,12 @@ def test_the_editable_sources_are_built_with_the_flags_of_the_build(tmp_path, ne
     assert finished(result) >= 1
 
 
+def test_an_uninitialised_variable_of_editable_code_holds_the_same_bytes_in_every_run(tmp_path, needs_toolchain):
+    source = '#include "p.h"\nint twice(int value)\n{\n    unsigned left;\n    return value * 2 + (BIAS != 0 && left != 0xAAAAAAAAu);\n}\n'
+    result = passed(run_cbmc(replay_project(tmp_path, OWN_END + ONE_VALUE, source, BIASED_HEADER)))
+    assert finished(result) >= 1
+
+
 def test_an_exit_before_the_end_of_main_is_not_completed(tmp_path, needs_toolchain):
     source = '#include "p.h"\n#include <stdlib.h>\nint twice(int value)\n{\n    if (BIAS != 0) exit(0);\n    return value * 2;\n}\n'
     result = passed(run_cbmc(replay_project(tmp_path, OWN_END + ONE_VALUE, source, BIASED_HEADER)))
