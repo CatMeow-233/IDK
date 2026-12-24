@@ -3,12 +3,22 @@ from __future__ import annotations
 from itertools import chain
 
 from leanc.backends.c_interface import INTERFACE_MAX_OUTPUT_BYTES, unit_ast_argv
-from leanc.backends.syntax_trees import MissingTree, unit_declarations
+from leanc.backends.syntax_trees import is_read
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.verdict import Verdict
+from leanc.foundation.redact import redacted_excerpt
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
-from leanc.lang.clang_ast import FUNCTION_DECL, KIND_KEY, NAME_KEY, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
+from leanc.lang.clang_ast import (
+    FUNCTION_DECL,
+    KIND_KEY,
+    NAME_KEY,
+    STATIC_STORAGE,
+    STORAGE_CLASS_KEY,
+    VAR_DECL,
+    ClangAstError,
+    placed_declarations,
+)
 from leanc.rules.clang_nodes import inner, is_automatic, is_scalar, nodes, taken_addresses, type_text, variables
 
 COMPILER_TOOL = "clang"
@@ -20,10 +30,15 @@ def _unit_declarations(gate: WpGate, compiler: str, rel: str) -> list[dict] | Ve
     limits = Limits(timeout_s=gate.limits.timeout_s, max_output_bytes=INTERFACE_MAX_OUTPUT_BYTES)
     proc = gate.ctx.run(argv, limits=limits, cwd=gate.snapshot)
     gate.invocations.append(proc.to_invocation(COMPILER_TOOL))
-    declarations = unit_declarations(proc, rel, gate.snapshot)
-    if isinstance(declarations, MissingTree):
-        return Verdict(Outcome.TIMEOUT if declarations.timed_out else Outcome.ERROR, f"{declarations.problem}: {PURPOSE}")
-    return declarations
+    if not proc.ok or proc.output_truncated:
+        reason = proc.error or ("timed out" if proc.timed_out else redacted_excerpt(proc.stderr) or f"exit {proc.exit_code}")
+        outcome = Outcome.TIMEOUT if proc.timed_out else Outcome.ERROR
+        return Verdict(outcome, f"clang printed no complete syntax tree of {rel} ({reason}): {PURPOSE}")
+    try:
+        declarations = placed_declarations(proc.stdout)
+    except ClangAstError as error:
+        return Verdict(Outcome.ERROR, f"the syntax tree clang printed of {rel} cannot be read ({error}): {PURPOSE}")
+    return [node for node in declarations if is_read(node, gate.snapshot)]
 
 
 def project_declarations(gate: WpGate) -> dict[str, list[dict]] | Verdict:

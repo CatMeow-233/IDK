@@ -5,31 +5,29 @@ import posixpath
 import re
 from bisect import bisect_left
 from pathlib import Path
-from typing import NamedTuple
 
-from leanc.foundation.redact import redacted_excerpt
-from leanc.foundation.runner import ProcResult
 from leanc.lang.clang_ast import (
+    FUNCTION_DECL,
     KIND_KEY,
     PLACE_KEY,
     RECORD_DECL,
     SYSTEM_ROLES,
     TYPEDEF_DECL,
-    ClangAstError,
+    VAR_DECL,
     FileRole,
-    placed_declarations,
 )
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.clang_tree import children, nodes
+from leanc.rules.clang_tree import RefusedCode, children, has_source, nodes
 from leanc.rules.preprocessor import origin_lines
 
-__all__ = ["AST_DUMP_FLAGS", "MissingTree", "file_role", "project_unit", "unit_declarations"]
+__all__ = ["AST_DUMP_FLAGS", "file_role", "is_read", "project_unit"]
 
 AST_DUMP_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
 ALIAS_ROOTS = ("/proc/", "/dev/")
 PSEUDO_FILE_PREFIX = "<"
 OUTSIDE_THE_PROJECT = SYSTEM_ROLES | {FileRole.PSEUDO}
 TYPE_DECLARATIONS = frozenset({RECORD_DECL, TYPEDEF_DECL})
+CODE_AND_OBJECTS = frozenset({FUNCTION_DECL, VAR_DECL})
 
 
 def file_role(path: str, snapshot: Path, protected: frozenset[Path]) -> FileRole:
@@ -51,24 +49,10 @@ def _under(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip(posixpath.sep) + posixpath.sep)
 
 
-class MissingTree(NamedTuple):
-    problem: str
-    timed_out: bool = False
-
-
-def unit_declarations(proc: ProcResult, source: str, snapshot: Path) -> list[dict] | MissingTree:
-    if not proc.ok or proc.output_truncated:
-        reason = proc.error or ("timed out" if proc.timed_out else redacted_excerpt(proc.stderr) or f"exit {proc.exit_code}")
-        return MissingTree(f"clang printed no complete syntax tree of {source} ({reason})", proc.timed_out)
-    try:
-        declarations = placed_declarations(proc.stdout)
-    except ClangAstError as error:
-        return MissingTree(f"the syntax tree clang printed of {source} cannot be read ({error})")
-    return [node for node in declarations if _is_read(node, node[PLACE_KEY][0], snapshot)]
-
-
-def _is_read(declaration: dict, file: str, snapshot: Path) -> bool:
-    return declaration[KIND_KEY] in TYPE_DECLARATIONS or file_role(file, snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
+def is_read(declaration: dict, snapshot: Path) -> bool:
+    if declaration[KIND_KEY] in TYPE_DECLARATIONS:
+        return True
+    return file_role(declaration[PLACE_KEY][0], snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
 
 
 def project_unit(source: str, root: dict, text: str, snapshot: Path) -> Unit:
@@ -85,7 +69,9 @@ def project_unit(source: str, root: dict, text: str, snapshot: Path) -> Unit:
     declarations = []
     for declaration in children(root):
         place(declaration)
-        if PLACE_KEY in declaration and _is_read(declaration, declaration[PLACE_KEY][0], snapshot):
+        if PLACE_KEY not in declaration and declaration[KIND_KEY] in CODE_AND_OBJECTS and has_source(declaration):
+            raise RefusedCode(f"clang's syntax tree gives no readable place for {declaration.get('name')}")
+        if PLACE_KEY in declaration and is_read(declaration, snapshot):
             declarations.append(declaration)
             for node in nodes(declaration):
                 place(node)
