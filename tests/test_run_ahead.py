@@ -172,6 +172,22 @@ def test_an_early_run_with_a_longer_limit_stands_only_within_the_limit_asked_for
     assert time.monotonic() - started < WAIT_S
 
 
+def test_an_early_run_that_waited_stands_where_the_limit_counts_cpu_time(tmp_path, pool):
+    text, busy_until = "echo x >> log; sleep 1.5; echo done", time.monotonic() + 600
+    pool.start(shell(text, tmp_path, limits=Limits(timeout_s=60, busy_until=busy_until)))
+    finish_the_live_runs(pool)
+    assert pool.run(shell(text, tmp_path, limits=Limits(timeout_s=1, busy_until=busy_until))).ok
+    assert logged(tmp_path) == ["x"]
+
+
+def test_an_early_run_that_ended_unnoticed_is_not_given_up(tmp_path, pool):
+    text = "echo x >> log; echo done"
+    pool.start(shell(text, tmp_path, limits=Limits(timeout_s=60)))
+    time.sleep(1.5)
+    assert pool.run(shell(text, tmp_path, limits=Limits(timeout_s=1))).ok
+    assert logged(tmp_path) == ["x"]
+
+
 def test_a_repeated_run_finds_the_files_written_for_it(tmp_path, pool):
     folder = tmp_path / "build"
     folder.mkdir()

@@ -7,9 +7,11 @@ import shutil
 from pathlib import Path
 
 import pytest
+from cbmc_support import wall_clock_out_of_reach
 from inductive_iset_support import iset_project
 from integrity_support import SOURCE, by_rule, integrity_gate
 
+from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc.native_replay import _Replay
 from leanc.cli import JOBS_VARIABLE, MAX_JOBS, build_parser, main
 from leanc.foundation.run_ahead import RunAhead, default_jobs
@@ -28,6 +30,7 @@ CORPUS = REPO / "tests" / "fixtures" / "corpus" / "projects"
 SPEC = "spec.yaml"
 RUN_ID = "the-run"
 MOST_JOBS = 4
+LONG_ENOUGH_ON_A_BUSY_MACHINE_S = 100
 TIMES = ("duration_s", "started_at", "finished_at")
 CHANGES_WITH_EVERY_RUN = re.compile(r"0x[0-9a-f]{6,}|SOURCE_DATE_EPOCH=[0-9]+|(?<=-)[0-9a-f]{6}(?=\.o\b)")
 PROJECTS = {
@@ -69,6 +72,8 @@ def approved(tmp_path, needs_toolchain):
 @pytest.mark.parametrize("name", PROJECTS)
 def test_the_record_and_the_files_do_not_depend_on_the_number_of_jobs(approved, monkeypatch, name):
     monkeypatch.setattr(context, "memory_budget_mb", lambda: 1 << 20)
+    monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", LONG_ENOUGH_ON_A_BUSY_MACHINE_S)
+    wall_clock_out_of_reach(monkeypatch)
     unused: list[tuple[str, ...]] = []
     started: list[tuple[str, ...]] = []
     pools: list[RunAhead] = []

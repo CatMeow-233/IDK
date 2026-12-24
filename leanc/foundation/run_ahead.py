@@ -140,9 +140,10 @@ class RunAhead:
                 self._collect()
             self._launch(task)
         given_up_at = task.waited_for_until(command)
-        while not task.finished and (given_up_at is None or time.monotonic() < given_up_at):
+        while not task.finished:
             self._fill(kept_free=0)
-            self._collect(given_up_at)
+            if not self._collect(given_up_at):
+                break
         if task.result is not None and self._stands_for(task, task.result, command):
             self.finished.remove(task)
             self._fill(kept_free=1)
@@ -172,7 +173,8 @@ class RunAhead:
     def _stands_for(task: _Task, result: ProcResult, command: Command) -> bool:
         if task.shared and not _ended_by_itself(result):
             return False
-        return task.command == command or (_ended_by_itself(result) and result.duration_s <= command.limits.timeout_s)
+        used_s = result.duration_s if command.limits.busy_until is None else result.cpu_s
+        return task.command == command or (_ended_by_itself(result) and used_s <= command.limits.timeout_s)
 
     def _fits(self, command: Command, kept_free: int = 0) -> bool:
         return sum(task.command.memory_mb for task in self.live) + (1 + kept_free) * command.memory_mb <= self.memory_mb
@@ -211,7 +213,7 @@ class RunAhead:
         worker.connection.close()
         os.waitpid(worker.pid, 0)
 
-    def _collect(self, given_up_at: float | None = None) -> None:
+    def _collect(self, given_up_at: float | None = None) -> bool:
         timeout_s = None if given_up_at is None else max(0.0, given_up_at - time.monotonic())
         ready = wait([task.worker.connection for task in self.live], timeout_s)
         for task in [task for task in self.live if task.worker.connection in ready]:
@@ -226,6 +228,7 @@ class RunAhead:
             self.idle.append(task.worker)
             if task.result.ok:
                 task.follow(task.result)
+        return bool(ready)
 
 
 def _cgroup_numbers(name: str) -> list[int]:
