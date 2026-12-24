@@ -38,6 +38,9 @@ UNCHECKED = {
         "static int last; static void nondeterministic(int k) { last = k; }", "nondeterministic(i);",
         f"{TALLY_SOURCE}:2: a contracted loop calls nondeterministic(), and CBMC does not check what a function writes",
     ),
+    "name_of_an_assertion_helper": (
+        "static int last; static void _assert(int k) { last = k; }", "_assert(i);", "a contracted loop calls _assert(), and CBMC does not check",
+    ),
     "name_like_a_pointed_object": ("static int last$object;", "last$object = i;", "CBMC does not check writes to last$object"),
 }
 CHECKED = {

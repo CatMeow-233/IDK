@@ -11,17 +11,18 @@ from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, VAR_DECL
 from leanc.rules.clang_nodes import PARAMETER_DECL, Unit
 from leanc.rules.loop_callees import functions_loops_may_run
 
-__all__ = ["NAMES_DFCC_SKIPS", "unchecked_loop_state"]
+__all__ = ["unchecked_loop_state"]
 
-NAMES_DFCC_SKIPS = ("nondet", "__VERIFIER")
+PREFIXES_DFCC_SKIPS = ("nondet", "__VERIFIER")
+NAMES_DFCC_SKIPS = frozenset({"_assert", "_wassert"})
 SUMMARY = "CBMC does not see every object that an iteration of a contracted loop changes, so its proof of the loop would cover too few states"
 STATIC_LOCAL = (
     "{function}(), which a contracted loop calls, keeps the static local variable {variable}: declare it at file scope, and list it "
     "in the assigns clause of every loop that changes it"
 )
 SKIPPED_FUNCTION = (
-    "a contracted loop calls {function}(), and CBMC does not check what a function writes whose name starts with "
-    + " or ".join(NAMES_DFCC_SKIPS)
+    "a contracted loop calls {function}(), and CBMC does not check what a function writes that is named "
+    + ", ".join([*(f"{prefix}..." for prefix in PREFIXES_DFCC_SKIPS), *sorted(NAMES_DFCC_SKIPS)])
     + ": rename it"
 )
 SKIPPED_OBJECT = "CBMC does not check writes to {variable}, because its name ends with " + POINTEE_OBJECT_SUFFIX + ": rename it"
@@ -34,11 +35,15 @@ def _is_changing_static_local(symbol: Symbol) -> bool:
     return is_object and symbol.function is not None and symbol.real_file and not is_constant_type(symbol.type_node)
 
 
+def _is_skipped_function(symbol: Symbol) -> bool:
+    is_defined = symbol.type_id == CODE_TYPE_ID and symbol.has_value and symbol.real_file
+    return is_defined and (symbol.base_name.startswith(PREFIXES_DFCC_SKIPS) or symbol.base_name in NAMES_DFCC_SKIPS)
+
+
 def _callee_problem(symbol: Symbol, run_by_loops: Collection[str]) -> str | None:
     if _is_changing_static_local(symbol) and symbol.function in run_by_loops:
         return STATIC_LOCAL.format(function=symbol.function, variable=symbol.scoped_name)
-    is_function = symbol.type_id == CODE_TYPE_ID and symbol.has_value and symbol.real_file
-    if is_function and symbol.base_name.startswith(NAMES_DFCC_SKIPS) and symbol.base_name in run_by_loops:
+    if _is_skipped_function(symbol) and symbol.base_name in run_by_loops:
         return SKIPPED_FUNCTION.format(function=symbol.base_name)
     return None
 
