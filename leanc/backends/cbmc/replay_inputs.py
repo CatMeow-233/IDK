@@ -35,7 +35,7 @@ ALLOCATORS = frozenset({FILLED_ALLOCATOR, CLEARED_ALLOCATOR, "realloc"})
 RETURN_VALUE = "goto_symex$$return_value$${function}"
 MODEL_INPUT_PREFIXES = ("return_value___VERIFIER_nondet_", "leanc_any_")
 MEMORY_MODELS = frozenset(
-    f"<builtin-library-{name}>" for name in (*ALLOCATORS, "free", "__CPROVER_deallocate", "leanc_allocation_may_fail")
+    f"<builtin-library-{name}>" for name in (*ALLOCATORS, "free", "__CPROVER_deallocate", "leanc_allocation_may_fail", "leanc_memory")
 )
 
 
