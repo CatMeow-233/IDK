@@ -344,9 +344,10 @@ class _Function:
         parameters = [part["id"] for part in inner(body) if part[KIND_KEY] == PARAMETER_DECL]
         self.positions = {name: str(at) for at, name in enumerate(parameters) if name in self.private - replaced}
         stored = [(variable["id"], value) for target, value in assignments for variable in variables(target)]
-        stored += [(node["id"], inner(node)[0]) for node in in_function if node[KIND_KEY] == VAR_DECL and "init" in node]
+        declared = [node for node in in_function if node[KIND_KEY] == VAR_DECL]
+        stored += [(node["id"], inner(node)[0]) for node in declared if "init" in node]
         others = {name for name, value in stored if not self._is_a_new_block(value)}
-        self.fresh = ({name for name, _ in stored} - others) & self.private
+        self.fresh = ({name for name, _ in stored} - others) & self.private & {node["id"] for node in declared}
 
     def _is_a_new_block(self, value: dict) -> bool:
         value = _without_casts(value)
