@@ -3,17 +3,23 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import sys
 import tempfile
 from pathlib import Path
 
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, define_args
-from leanc.backends.sanitizer.plan import SanitizerPlan
+from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_plan
 from leanc.foundation.models import Diagnostic, Location, PathStep
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cxx import compiler
 
 BASE_FLAGS: tuple[str, ...] = ("-g", "-O1", "-fno-omit-frame-pointer")
 BUILD_FIDELITY_FLAGS: tuple[str, ...] = ("-fno-builtin", "-fno-optimize-sibling-calls")
+SAVE_TEMPS_PREFIXES = ("-save-temps", "--save-temps")
+COMPILE_ONLY = "-c"
+LINK_MAP_SUFFIX = ".map"
+BUILD_BUDGET = "compile.timeout_s (one budget for every step of the build and its checks)"
+INPUT_TYPE_BY_SUFFIX = "-xnone"
 BUILD_TOOL = "clang"
 UNDEFINED_REFERENCE_RULE = "undefined-reference"
 MULTIPLE_DEFINITION_RULE = "multiple-definition"
@@ -58,24 +64,43 @@ def instrumented_compile_flags(ctx: BackendContext, plan: SanitizerPlan) -> list
     ]
 
 
-def instrumented_program_argv(
-    language_driver: str, ctx: BackendContext, plan: SanitizerPlan, test_driver: str, binary: Path
-) -> list[str]:
+def driver_object_argv(compiler: str, ctx: BackendContext, rel: str, output: Path) -> list[str]:
+    flags = instrumented_compile_flags(ctx, sanitizer_plan(ctx.spec.tests.sanitizers))
     return [
-        language_driver,
-        *instrumented_compile_flags(ctx, plan),
-        *ctx.spec.sources.editable,
-        test_driver,
+        compiler,
+        *(flag for flag in flags if not flag.startswith(SAVE_TEMPS_PREFIXES)),
+        COMPILE_ONLY,
+        rel,
         "-o",
-        str(binary),
+        os.path.realpath(output),
     ]
 
 
-def build_command(ctx: BackendContext, binary: Path, plan: SanitizerPlan) -> list[str]:
+def bindings_are_checked(ctx: BackendContext) -> bool:
+    return sys.platform.startswith("linux") and not ctx.spec.language.is_cpp
+
+
+def link_map_path(binary: Path) -> Path:
+    return binary.with_name(f"{binary.name}{LINK_MAP_SUFFIX}")
+
+
+def _link_map_args(ctx: BackendContext, binary: Path) -> list[str]:
+    return ["-Xlinker", f"-Map={link_map_path(binary)}"] if bindings_are_checked(ctx) else []
+
+
+def build_command(ctx: BackendContext, binary: Path, plan: SanitizerPlan, driver_object: Path) -> list[str]:
     language_driver = compiler(ctx)
-    test_driver = ctx.spec.tests.driver
-    assert language_driver and test_driver
-    return instrumented_program_argv(language_driver, ctx, plan, test_driver, binary)
+    assert language_driver
+    return [
+        language_driver,
+        *instrumented_compile_flags(ctx, plan),
+        *_link_map_args(ctx, binary),
+        *ctx.spec.sources.editable,
+        INPUT_TYPE_BY_SUFFIX,
+        os.path.realpath(driver_object),
+        "-o",
+        str(binary),
+    ]
 
 
 def compiler_crash_reported(stderr: str) -> bool:

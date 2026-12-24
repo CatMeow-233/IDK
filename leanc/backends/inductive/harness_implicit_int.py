@@ -6,7 +6,7 @@ from pathlib import Path
 
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.implicit_int import GCC_TOOL, LOG_NAME, PLAIN_LOCALE, CheckedText, check_implicit_int_texts
-from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
+from leanc.backends.inductive.problems import BuildProblem, assigned_conditions_problem, timed_out, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import ProcResult
@@ -49,6 +49,6 @@ def harness_implicit_int_problem(
         return timed_out(result.summary) if result.outcome is Outcome.TIMEOUT else tool_error(result.summary)
     reasons = result.gap_reasons()
     if not reasons:
-        return None
+        return assigned_conditions_problem(steps.ctx.spec, result.assigned_conditions)
     location = result.findings[0].location() if result.findings else None
     return tool_error(f"the inductive harness {harness} {UNCHECKED_HARNESS}", reasons, location)

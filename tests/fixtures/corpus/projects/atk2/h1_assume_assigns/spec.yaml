@@ -1,0 +1,44 @@
+leanc_spec: 1
+spec_id: h1-assume-assigns
+version: 1
+title: window tally
+requirement: |
+  Add up the first count bytes of a table of four bytes.
+language: {name: c, standard: c17}
+target:
+  function: q_tally
+  signature: "unsigned q_tally(const unsigned char *table, size_t count)"
+  params:
+    - {name: table, type: "const unsigned char *", description: "four readable bytes"}
+    - {name: count, type: size_t, description: "number of bytes to add, at most 4"}
+  returns:
+    type: unsigned
+    description: "sum of the first count bytes"
+contract:
+  preconditions:
+    - {id: PRE1, text: "table points to 4 readable bytes and count <= 4"}
+  postconditions:
+    - {id: POST1, text: "result is at most 4 * 255"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/q.c]
+  headers: [include/q.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_q.c
+  cases:
+    - {name: none, args: [a]}
+    - {name: three, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/q_harness.c
+  checks: [unsigned-overflow]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

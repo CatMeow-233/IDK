@@ -1,0 +1,35 @@
+leanc_spec: 1
+spec_id: r1x-error-path-never-taken
+version: 1
+title: zeroed array
+requirement: |
+  Allocate n zeroed elements of size bytes each; report an overflow of n * size and a failed allocation.
+language: {name: c, standard: c17}
+target:
+  function: array_new
+  signature: "int array_new(size_t n, size_t size, unsigned char **out)"
+  params: []
+  returns: {type: int, description: "ARRAY_OK, ARRAY_ERR_OVERFLOW or ARRAY_ERR_NOMEM"}
+contract:
+  preconditions: []
+  postconditions:
+    - {id: POST1, text: "on an error *out is unchanged, otherwise it points to the array"}
+  safety: []
+sources:
+  editable: [src/f.c]
+  headers: [include/f.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+static_analysis: {policy: block}
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: a, args: [a]}
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 2
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]
+

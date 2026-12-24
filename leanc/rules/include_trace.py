@@ -1,20 +1,24 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 
 from leanc.rules.preprocessor import flagged_linemarker
 
 __all__ = [
+    "ALIAS_ROOTS",
     "DIRECTIVE_TRACE_SUFFIX",
     "MAIN_FILE",
     "PSEUDO_FILES",
     "IncludeTrace",
     "TracedDirective",
     "TracedSpan",
+    "enters_alias",
     "include_trace",
     "without_directive_trace",
 ]
 
+ALIAS_ROOTS = ("/proc", "/dev")
 PSEUDO_FILES = frozenset({"<built-in>", "<command line>", "<command-line>"})
 DIRECTIVE_TRACE_SUFFIX = " /* clang -E -dI */"
 DIRECTIVE_START = "#"
@@ -97,6 +101,15 @@ class _Reader:
     def resync(self, name: str) -> None:
         if not self.stack:
             self.in_main_file = name not in PSEUDO_FILES
+
+
+def enters_alias(name: str, cwd: str) -> bool:
+    path = os.sep if os.path.isabs(name) else cwd
+    for part in name.split(os.sep):
+        path = os.path.normpath(os.path.join(path, part))
+        if path in ALIAS_ROOTS:
+            return True
+    return False
 
 
 def _is_directive_line(line: str) -> bool:

@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, EDITABLE_DEPENDENCE_RULE_ID
+from leanc.backends.sanitizer.build import BUILD_TOOL, bindings_are_checked, build_command, link_map_path
+from leanc.backends.sanitizer.driver_object import DriverObject, driver_object
+from leanc.backends.sanitizer.link_evidence import driver_bindings, linker_script, parse_link_map
+from leanc.backends.sanitizer.plan import SanitizerPlan
+from leanc.foundation.models import Diagnostic, Location, ToolInvocation
+from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.status import Outcome
+from leanc.toolchain.context import BackendContext
+from leanc.toolchain.cxx import compiler
+
+__all__ = ["DRIVER_BINDINGS_RULE_ID", "DriverProgram"]
+
+DRIVER_BINDINGS_RULE_ID = "driver-bindings"
+LINK_STEP = "build"
+NOT_CHECKED = "not checked: Lean C compares the driver's definitions with the link map only for C programs on Linux"
+NO_EVIDENCE = "it cannot be shown that the approved driver keeps its own definitions in the linked program"
+NO_LINK_MAP = (
+    "the linker wrote no link map Lean C can read (it reads GNU ld's; remove a -fuse-ld option that names another linker, or "
+    "add -fuse-ld=bfd when clang's own default is another one)"
+)
+NO_SYMBOLS = "Lean C cannot read the symbols of the driver object (nm / llvm-nm missing or failed)"
+SCRIPT_REFUSED = (
+    "a linker script can bind, blank or drop definitions of the driver and of the sanitizer runtime in ways the link map does "
+    "not show, so no verdict is possible; remove the -T options and the text libraries that hold more than INPUT and GROUP"
+)
+CONSEQUENCE = (
+    "the tests could then compare the editable code with itself or run other code in its place, so no verdict is possible; "
+    "rename the name in the approved files, or remove the library that defines it from compile.flags"
+)
+
+
+@dataclass
+class DriverProgram:
+    ctx: BackendContext
+    plan: SanitizerPlan
+    rel: str
+    binary: Path
+    stage: str
+    invocations: list[ToolInvocation]
+    budget_s: float
+    details: dict
+    stderr: str = ""
+    spent_s: float = 0.0
+    binding_problem: tuple[Outcome, str] | None = None
+    driver: DriverObject = field(init=False)
+
+    def __post_init__(self) -> None:
+        language_driver = compiler(self.ctx)
+        assert language_driver
+        self.driver = driver_object(self.ctx, language_driver, self.rel)
+
+    @property
+    def argv(self) -> list[str]:
+        return build_command(self.ctx, self.binary, self.plan, self.driver.path)
+
+    def run(
+        self,
+        label: str,
+        argv: list[str],
+        *,
+        tool: str = BUILD_TOOL,
+        env_extra: dict[str, str] | None = None,
+        approved_only: Path | None = None,
+    ) -> ProcResult:
+        limits = Limits(timeout_s=max(0.0, self.budget_s - self.spent_s))
+        if approved_only is not None:
+            proc = self.ctx.run_approved(argv, limits=limits, env_extra=env_extra, written=approved_only)
+        else:
+            proc = self.ctx.run(argv, limits=limits, env_extra=env_extra, cwd=Path(os.path.realpath(self.ctx.snapshot_dir)))
+        self.spent_s += proc.duration_s
+        self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, self.ctx.log_name(self.stage, label)))
+        return proc
+
+    def build(self) -> ProcResult:
+        self.binary.unlink(missing_ok=True)
+        link_map_path(self.binary).unlink(missing_ok=True)
+        proc = self.driver.build(self.run)
+        self.stderr = proc.stderr
+        if proc.ok:
+            proc = self.run(LINK_STEP, self.argv)
+            self.stderr += proc.stderr
+        if proc.ok:
+            self.binding_problem = self._checked_bindings()
+        return proc
+
+    def trust_problem(self, diagnostics: list[Diagnostic]) -> tuple[Outcome, str] | None:
+        problem = self.binding_problem or self.driver.dependence(self.run)
+        if problem is not None and problem[0] is Outcome.ERROR:
+            rule_id = EDITABLE_DEPENDENCE_RULE_ID if self.binding_problem is None else DRIVER_BINDINGS_RULE_ID
+            location = Location(file=self.rel)
+            diagnostics.append(Diagnostic(tool=BUILD_TOOL, rule_id=rule_id, severity="error", message=problem[1], location=location))
+            self.details.setdefault(APPROVED_FILE_PROBLEMS, []).append(problem[1])
+        return problem
+
+    def _checked_bindings(self) -> tuple[Outcome, str] | None:
+        if not bindings_are_checked(self.ctx):
+            self.details["driver_bindings"] = NOT_CHECKED
+            return None
+        symbols = self.driver.symbols or self.driver.read_symbols(self.run)
+        if symbols is None:
+            return Outcome.ERROR, f"{NO_SYMBOLS}: {NO_EVIDENCE}"
+        map_path = link_map_path(self.binary)
+        text = map_path.read_text(encoding="utf-8", errors="replace") if map_path.is_file() else ""
+        link_map = parse_link_map(text, os.path.realpath(self.driver.path), self.ctx.spec.sources.editable)
+        if link_map is None:
+            return Outcome.ERROR, f"{NO_LINK_MAP}: {NO_EVIDENCE}"
+        script = linker_script(self.ctx.spec.compile.flags, link_map, self.ctx.snapshot_dir)
+        if script is not None:
+            return Outcome.ERROR, f"compile.flags changes the linker script of {self.rel}'s program ({script}): {SCRIPT_REFUSED}"
+        roots = [os.path.realpath(path) for path in (self.ctx.project_root, self.ctx.run_dir)]
+        bindings = driver_bindings(link_map, symbols, roots)
+        self.details["driver_bindings"] = {"definitions": len(symbols.placed), "replaced": dict(bindings.replaced)}
+        if bindings.refused is None:
+            return None
+        return Outcome.ERROR, f"the linked program does not use {self.rel}'s own definition of {bindings.refused}: {CONSEQUENCE}"

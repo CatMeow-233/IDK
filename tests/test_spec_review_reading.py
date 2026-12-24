@@ -127,7 +127,9 @@ def _make_unusable(path: Path, kind: str) -> None:
 def test_unknown_nm_letters_are_not_strong_definitions():
     assert not any(is_replaceable_definition(kind) for kind in ("T", "D", "B", "R", "t", "d", "b", "r", "U", "w", "v"))
     assert all(is_replaceable_definition(kind) for kind in ("W", "V", "C", "c", "u", "i", "I", "?", "Z", "G", "S", "A"))
-    listing = "strong T 0 4\nweak W 0 4\nodd ? 0 4\nneeded U\nlocal t 0 4\ncommon C 4 4\n"
+    kinds = {"strong": "T", "weak": "W", "odd": "?", "needed": "U", "local": "t", "common": "C"}
+    rows = [f"{name}|{'0' * 16}|   {kind}  |FUNC|{'0' * 16}|     |.text" for name, kind in kinds.items()]
+    listing = "\n".join(["Name Value Class Type Size Line Section", *rows])
     symbols = driver_symbols(listing, "elf")
     assert symbols is not None
     assert symbols.needed == {"needed"} and symbols.replaceable == {"weak", "odd", "common"}

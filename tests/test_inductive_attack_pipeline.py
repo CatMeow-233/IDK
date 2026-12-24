@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from inductive_soundness_support import RING_PREDICATES, only_codes, ring_gate
 
+from leanc.backends.approved_view import EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.inductive.program import REDEFINITION_RULE
 from leanc.backends.inductive.scope import EDITABLE_FIRST_RULE
 from leanc.backends.inductive.symbols import RENAME_REMEDY
@@ -91,6 +92,8 @@ def test_a_harness_that_includes_an_editable_source_is_an_error(tmp_path):
     result = ring_gate(tmp_path, "includes_editable.c", fixture=RING_PREDICATES)
     assert _is_harness_error(result, "includes editable code"), result.summary
     assert "includes the editable source src/ring.c" in result.summary
+    (named,) = result.diagnostics
+    assert named.rule_id == EDITABLE_DEPENDENCE_RULE_ID and "enters the editable file src/ring.c" in named.message
 
 
 @pytest.mark.parametrize("harness", ["field.c", "mutable_object.c"])

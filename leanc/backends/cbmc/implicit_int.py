@@ -19,6 +19,7 @@ from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, VERIFY_DIR, Program
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.assigned_conditions import AssignedCondition
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.tools import find_tool
 
@@ -59,9 +60,11 @@ CHECK_OPTIONS = (
     "-fpermissive",
     "-Wimplicit-int",
     "-Wmissing-parameter-type",
+    "-Wparentheses",
     "-fdiagnostics-plain-output",
     "-fno-diagnostics-color",
 )
+ASSIGNED_CONDITION_TEXT = "an assignment used as a truth value or converted to _Bool (gcc -Wparentheses)"
 IMPLICIT_INT_CONSEQUENCE = (
     "CBMC 5.95.1 accepts a declaration without a type specifier silently and types it as int, so a nondet_* input "
     "or a local declared this way covers only int values; give every declaration an explicit type"
@@ -77,6 +80,7 @@ GCC_NOT_FOUND = (
 )
 
 _IMPLICIT_INT_TAG_RE = re.compile(r"\[-W(?:error=)?(?:implicit-int|missing-parameter-type)\]\s*$")
+_ASSIGNED_CONDITION_RE = re.compile(r"suggest parentheses around assignment used as truth value \[-W(?:error=)?parentheses\]\s*$")
 _LOCATED_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+): (?P<severity>[A-Za-z ]+?): (?P<message>.*)$")
 _ERROR_LINE_RE = re.compile(r"(?:^|:\s*)error:\s")
 _SOURCE_ERROR_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+)(?::(?P<column>\d+))?: error: ")
@@ -123,6 +127,7 @@ class CheckedText:
 @dataclass(frozen=True)
 class GccDiagnostics:
     implicit_int: tuple[ImplicitInt, ...]
+    assigned_conditions: tuple[AssignedCondition, ...]
     errors: tuple[str, ...]
     unrecoverable: bool
 
@@ -132,6 +137,7 @@ class ImplicitIntCheck:
     gcc: str
     findings: tuple[ImplicitInt, ...]
     accepted_errors: tuple[str, ...]
+    assigned_conditions: tuple[AssignedCondition, ...] = ()
 
     def details(self) -> dict[str, object]:
         return {"gcc": self.gcc, "gcc_errors": list(self.accepted_errors)}
@@ -195,6 +201,7 @@ def _implicit_int(line: str) -> ImplicitInt:
 
 def parse_gcc_diagnostics(stderr: str) -> GccDiagnostics:
     found: list[ImplicitInt] = []
+    assigned: list[AssignedCondition] = []
     errors: list[str] = []
     unlocated_errors = False
     for raw in stderr.splitlines():
@@ -202,12 +209,15 @@ def parse_gcc_diagnostics(stderr: str) -> GccDiagnostics:
         if _IMPLICIT_INT_TAG_RE.search(line):
             found.append(_implicit_int(line))
             continue
+        if _ASSIGNED_CONDITION_RE.search(line):
+            assigned.append(AssignedCondition(_implicit_int(line).location(), ASSIGNED_CONDITION_TEXT))
+            continue
         if _SOURCE_ERROR_RE.match(line):
             errors.append(line)
         elif _ERROR_LINE_RE.search(line):
             unlocated_errors = True
     unrecoverable = unlocated_errors or any(marker in stderr for marker in UNRECOVERABLE_MARKERS)
-    return GccDiagnostics(tuple(found), tuple(errors), unrecoverable)
+    return GccDiagnostics(tuple(found), tuple(assigned), tuple(errors), unrecoverable)
 
 
 def _typing_options(ctx: BackendContext) -> list[str]:
@@ -275,6 +285,7 @@ def check_implicit_int_texts(
         return ToolProblem(Outcome.ERROR, GCC_NOT_FOUND)
     findings: dict[tuple[object, ...], ImplicitInt] = {}
     errors: list[str] = []
+    assigned: list[AssignedCondition] = []
     for checked in texts:
         parsed = _checked_run(ctx, gcc, limits, checked, runner)
         if isinstance(parsed, ToolProblem):
@@ -282,7 +293,8 @@ def check_implicit_int_texts(
         for item in parsed.implicit_int:
             findings.setdefault((item.file, item.line, item.column, item.message), item)
         errors.extend(parsed.errors)
-    return ImplicitIntCheck(gcc, tuple(findings.values()), tuple(dict.fromkeys(errors)))
+        assigned.extend(parsed.assigned_conditions)
+    return ImplicitIntCheck(gcc, tuple(findings.values()), tuple(dict.fromkeys(errors)), tuple(assigned))
 
 
 def _verify_units(ctx: BackendContext, inputs: ProgramInputs) -> Iterator[CheckedText]:

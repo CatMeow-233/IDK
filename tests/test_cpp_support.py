@@ -91,7 +91,7 @@ def test_c_specs_keep_using_clang(example_copy, tmp_path, needs_clang):
     rel = ctx.spec.sources.editable[0]
     assert compile_command(ctx, rel, tmp_path / "x.o")[0] == ctx.tools.clang
     assert analyzer_command(ctx, rel, tmp_path / "x.sarif")[0] == ctx.tools.clang
-    assert build_command(ctx, tmp_path / "bin", sanitizer_plan(["address"]))[0] == ctx.tools.clang
+    assert build_command(ctx, tmp_path / "bin", sanitizer_plan(["address"]), tmp_path / "driver.o")[0] == ctx.tools.clang
     assert "-std=c17" in compile_command(ctx, rel, tmp_path / "x.o")
 
 
@@ -113,9 +113,10 @@ def test_cpp20_class_template_passes_every_gate(example_copy, tmp_path, needs_cl
     assert os.path.basename(sa.details["files"][0]["argv"][0]).startswith("clang++")
     san = run_sanitizer_tests(ctx)
     assert san.outcome is Outcome.PASS, san.summary
-    build = san.details["build"]["argv"]
-    assert os.path.basename(build[0]).startswith("clang++") and "tests/test_ring_buffer.cpp" in build
-    assert san.details["counts"]["passed"] == 4
+    build, driver = san.details["build"]["argv"], san.details["build"]["driver_argv"]
+    assert os.path.basename(build[0]).startswith("clang++") and build[0] == driver[0]
+    assert "tests/test_ring_buffer.cpp" in driver and driver[driver.index("-o") + 1] in build
+    assert san.details["counts"]["passed"] == 4 and san.details["driver_bindings"].startswith("not checked")
 
 
 def test_cpp_compile_error_is_located(example_copy, tmp_path, needs_clang):

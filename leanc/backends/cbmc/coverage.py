@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from leanc.backends.cbmc.symbol_table import without_link_suffix
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Location
 
@@ -58,3 +59,48 @@ def coverage_by_file(goals: list[dict], files: list[str]) -> dict[str, dict]:
     for file in files:
         stats[file]["uncovered_lines"] = sorted(uncovered_lines[file] - covered_lines[file])
     return stats
+
+
+def _function_of(goal: dict) -> tuple[str, str] | None:
+    location = location_from_cbmc(goal.get("sourceLocation"))
+    if location is None or not location.file or not location.function:
+        return None
+    return location.file, without_link_suffix(location.function)
+
+
+def _goal_number(goal: dict) -> int:
+    number = str(goal.get("goal")).rpartition(".")[2]
+    return int(number) if number.isdecimal() else 0
+
+
+def _unreached_lines(goals_of_function: list[dict], file: str) -> set[int]:
+    reached: set[int] = set()
+    unreached: set[int] = set()
+    lines: set[int] = set()
+    for goal in sorted(goals_of_function, key=_goal_number):
+        lines = _goal_lines(goal, file, location_from_cbmc(goal.get("sourceLocation")))
+        if goal.get("status") == SATISFIED_GOAL:
+            reached |= lines
+        else:
+            unreached |= lines - reached
+    closing_brace = max(lines, default=0)
+    return unreached - ({closing_brace} & reached)
+
+
+def unreached_code(goals: list[dict], files: list[str]) -> dict[str, dict]:
+    unreached = {file: {"functions": [], "lines": set()} for file in files}
+    goals_of: dict[tuple[str, str], list[dict]] = {}
+    for goal in goals:
+        function = _function_of(goal)
+        if function is not None and function[0] in unreached:
+            goals_of.setdefault(function, []).append(goal)
+    for (file, name), goals_of_function in sorted(goals_of.items()):
+        if any(goal.get("status") == SATISFIED_GOAL for goal in goals_of_function):
+            unreached[file]["lines"] |= _unreached_lines(goals_of_function, file)
+        else:
+            unreached[file]["functions"].append(name)
+    return {
+        file: {"functions": entry["functions"], "lines": sorted(entry["lines"])}
+        for file, entry in unreached.items()
+        if entry["functions"] or entry["lines"]
+    }

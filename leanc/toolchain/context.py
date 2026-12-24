@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import os
 import secrets
+import shutil
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from leanc.foundation.hashing import sha256_bytes
 from leanc.foundation.runner import Limits, ProcResult, minimal_env, run_command
@@ -19,6 +20,7 @@ from leanc.specs.model import Spec
 from leanc.toolchain.environment import Toolchain, toolchain
 
 PROJECT_MARKER = "leanc.yaml"
+APPROVED_VIEW_DIR = "approved"
 LOG_NAME_MAX_LENGTH = 60
 SNAPSHOT_MTIME_BASE_S = 946684800
 SNAPSHOT_MTIME_STRIDE_S = 2
@@ -76,7 +78,12 @@ class BackendContext:
     options: VerifyOptions = field(default_factory=VerifyOptions)
     build_epoch_s: int = 0
     shared_sources: tuple[tuple[str, ...], ...] = ()
+    driver_objects: dict[str, Any] = field(default_factory=dict)
     _counter: int = 0
+
+    @property
+    def approved_dir(self) -> Path:
+        return self.run_dir / APPROVED_VIEW_DIR
 
     @property
     def include_dir(self) -> Path:
@@ -123,6 +130,12 @@ class BackendContext:
             mounts=mounts if mounts is not None else self.mounts(),
         )
 
+    def run_approved(
+        self, argv: list[str], *, limits: Limits, env_extra: dict[str, str] | None = None, written: Path | None = None
+    ) -> ProcResult:
+        mounts = SandboxMounts(ro=[str(self.approved_dir), str(self.include_dir)], rw=[str(written)] if written else [])
+        return self.run(argv, limits=limits, cwd=Path(os.path.abspath(self.approved_dir)), env_extra=env_extra, mounts=mounts)
+
     def may_execute_untrusted(self) -> tuple[bool, str]:
         if self.sandbox.active:
             return True, f"sandbox: {self.sandbox.kind}"
@@ -158,6 +171,7 @@ def make_context(
     existing = [f for f in wanted if ws.exists(f)]
     ws.copy_into(existing, snapshot)
     stamp_snapshot(spec, snapshot)
+    _write_approved_view(spec, snapshot, run_dir / APPROVED_VIEW_DIR)
     return BackendContext(
         spec=spec,
         project_root=Path(project_root),
@@ -190,6 +204,14 @@ def stamp_snapshot(spec: Spec, snapshot: Path) -> None:
     for index, (_, path) in enumerate(_present_snapshot_files(spec, snapshot)):
         stamp = (SNAPSHOT_MTIME_BASE_S + index * SNAPSHOT_MTIME_STRIDE_S) * NANOSECONDS_PER_SECOND
         os.utime(path, ns=(stamp, stamp))
+
+
+def _write_approved_view(spec: Spec, snapshot: Path, view: Path) -> None:
+    editable = frozenset(_distinct_relpaths(spec.editable_paths()))
+    for rel in snapshot_files(spec):
+        (view / rel).parent.mkdir(parents=True, exist_ok=True)
+        if rel not in editable and (snapshot / rel).is_file():
+            shutil.copy2(snapshot / rel, view / rel)
 
 
 def shared_mtime_seconds(spec: Spec, snapshot: Path) -> list[tuple[str, ...]]:

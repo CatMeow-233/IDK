@@ -7,6 +7,7 @@ import pytest
 from cprover_support import measured_toolchain
 from inductive_build_support import TALLY_SOURCE, tally_context, tally_spec_data
 from inductive_gate_support import (
+    APPROVED_HARNESS_LABEL,
     CBMC_LABELS,
     PROPERTIES_LABEL,
     VACUITY_LABEL,
@@ -22,6 +23,7 @@ from inductive_gate_support import (
 )
 from inductive_replay_support import mutated
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, CHANGED_WITHOUT_EDITABLE_FILES, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.inductive.evidence import LOOP_PROPERTY_CLASSES
 from leanc.foundation.reasons import Reason
@@ -35,6 +37,8 @@ PROBE_PREFIXES = ("leanc_reach:", "leanc_function:", "leanc_loop:", "leanc_retur
 EXTRA_CHECKS = ("unsigned-overflow", "memory-leak")
 CLEAR_LOOP = "tally_clear.0"
 BELOW_LOOP = "tally_below.0"
+UNDECLARED_CALL = "harness/inductive.c:12:1: warning: function 'nondet_ulonglong' is not declared\n"
+OTHER_HARNESS_TEXT = {"stdout": "CBMC version 5.95.1\n"}
 
 
 @pytest.fixture
@@ -84,6 +88,44 @@ def test_recorded_gate_passes_with_no_reason_code(tmp_path, recording):
                    "string literal", "library string functions", "not PROVED", "every execution of main() of",
                    "as written", "narrowed further by its other code", "review the whole harness"):
         assert needed in result.summary, needed
+
+
+@pytest.mark.parametrize(
+    "change, outcome, reason, rules",
+    [
+        (OTHER_HARNESS_TEXT, Outcome.ERROR, f"harness/inductive.c {CHANGED_WITHOUT_EDITABLE_FILES}", [EDITABLE_DEPENDENCE_RULE_ID]),
+        ({"timed_out": True}, Outcome.TIMEOUT, "timed out", []),
+        ({"exit_code": 1}, Outcome.ERROR, "failed with exit code 1", []),
+    ],
+)
+def test_a_harness_text_that_needs_the_editable_files_never_passes(tmp_path, recording, change, outcome, reason, rules):
+    result = gate(tmp_path, mutated(recording, APPROVED_HARNESS_LABEL, lambda entry: entry.update(change)))
+    assert result.outcome is outcome and reason in result.summary, result.summary
+    assert APPROVED_HARNESS_LABEL in result.details["argv"]
+    assert [item.rule_id for item in result.diagnostics] == rules
+
+
+def _step_failure(entry):
+    results_edit(fail(lambda r: loop_class(r, "loop_invariant_step")))(entry)
+    entry.update(exit_code=EXIT_VIOLATED)
+
+
+@pytest.mark.parametrize(
+    "label, change, outcome, reason",
+    [
+        ("verify compile trusted_1_harness", lambda entry: entry.update(stderr=UNDECLARED_CALL), Outcome.INCONCLUSIVE, Reason.UNDECLARED_FUNCTION),
+        (VERIFY_LABEL, _step_failure, Outcome.INCONCLUSIVE, Reason.INDUCTIVE_STEP_FAILED),
+        (VERIFY_LABEL, lambda entry: entry.update(timed_out=True), Outcome.TIMEOUT, Reason.GATE_TIMEOUT),
+    ],
+    ids=["build", "verify", "timeout"],
+)
+def test_a_harness_that_needs_the_editable_files_is_named_beside_another_result(tmp_path, recording, label, change, outcome, reason):
+    entries = mutated(recording, APPROVED_HARNESS_LABEL, lambda entry: entry.update(OTHER_HARNESS_TEXT))
+    result = gate(tmp_path, mutated(entries, label, change))
+    assert result.outcome is outcome and codes(result) == [reason], result.summary
+    (named,) = result.diagnostics
+    assert named.rule_id == EDITABLE_DEPENDENCE_RULE_ID and CHANGED_WITHOUT_EDITABLE_FILES in named.message
+    assert result.details[APPROVED_FILE_PROBLEMS] == [named.message]
 
 
 def test_cbmc_runs_get_exactly_these_arguments(tmp_path, recording):
@@ -164,7 +206,8 @@ def test_an_unreadable_property_list_is_an_error_before_the_vacuity_run(tmp_path
     assert result.outcome is Outcome.ERROR and codes(result) == [Reason.TOOL_ERROR]
     assert shown in result.summary
     assert PROPERTIES_LABEL in result.details["argv"] and VACUITY_LABEL not in result.details["argv"]
-    assert result.invocations[-1].argv[-1] == "--show-properties"
+    assert result.invocations[-2].argv[-1] == "--show-properties"
+    assert result.invocations[-1].argv == result.details["argv"][APPROVED_HARNESS_LABEL]
 
 
 def test_a_failed_property_listing_is_an_error(tmp_path, recording):

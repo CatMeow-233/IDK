@@ -14,6 +14,7 @@ from inductive_iset_support import (
 )
 from inductive_repair_support import RecordingMockProvider, write_mock_rounds
 
+from leanc.backends.approved_view import CHANGED_WITHOUT_EDITABLE_FILES
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status, exit_code
 from leanc.pipeline.attempt_feedback import INDUCTIVE_ACCEPTED_NOTE, PROOF_FEEDBACK_HEAD
@@ -30,6 +31,7 @@ CLAMPED_LINE = CONTRACTED_LINE + 3
 WEAK_INVARIANT = ["0 <= lo", "lo <= hi"]
 PROTECTED_FILES = (INDUCTIVE_HARNESS, "harness/iset_harness.c", "include/iset.h")
 RANK_RETURN = "    return lower_bound(s->items, s->len, x);\n}\n\nint iset_len"
+HARNESS_OF_AN_EDITABLE_FILE = f'#if __has_include("../{SOURCE}")\nextern int beside;\n#endif\n'
 SMALL_RANK_BUG = "    if (s->len == 1 && x > s->items[0]) {\n        return 0;\n    }\n" + RANK_RETURN
 
 
@@ -64,6 +66,18 @@ def test_a_run_without_contracts_reaches_verified_inductive_with_a_mock_contract
     assert _bytes(root, PROTECTED_FILES) == protected
     rc, again = cli(capsys, "verify", str(spec))
     assert again["status"] == Status.VERIFIED_INDUCTIVE.value and rc == 0
+
+
+def test_an_inductive_harness_that_needs_an_editable_file_stops_repair_before_the_provider(tmp_path, capsys):
+    root = iset_project(tmp_path, "fixed", with_contracts=False)
+    harness = root / INDUCTIVE_HARNESS
+    harness.write_text(HARNESS_OF_AN_EDITABLE_FILE + harness.read_text(encoding="utf-8"), encoding="utf-8")
+    rc, payload = cli(capsys, "repair", str(approved(capsys, root)), "--provider", "mock")
+    assert payload["status"] == Status.UNKNOWN.value and rc == exit_code(Status.UNKNOWN)
+    assert payload["provider"] is None and "repair_rounds" not in payload
+    [message] = payload["messages"]
+    problem = f"the text of the inductive harness {INDUCTIVE_HARNESS} {CHANGED_WITHOUT_EDITABLE_FILES}"
+    assert message.startswith(f"repair not attempted, no provider was called: {problem}"), message
 
 
 def test_a_reverted_contract_round_feeds_its_reason_codes_back(tmp_path, capsys):

@@ -23,6 +23,14 @@ EDITABLE_ASSUMPTIONS = (
     "harness; executions outside them are not covered either)"
 )
 INPUT_BOUND_LABEL = "input bound (as documented in the spec; not compared with the harness, whose code decides the inputs)"
+MAX_LISTED_PLACES = 20
+UNREACHED_CODE_LABEL = "code that no execution reaches, starting at main() of"
+UNREACHED_HARNESS_CODE = "an assertion in such harness code holds only because no execution evaluates it"
+UNREACHED_CODE_BASIS = (
+    "cbmc --cover location, editable sources and harness file; of a line only its first code counts; not recognised: code "
+    "after an assumption that blocks every path, code on the line of its function's closing brace, a static function that "
+    "nothing refers to, a function with a __CPROVER_HIDE label"
+)
 
 
 def _bound_text(bound: InputBound) -> str:
@@ -126,6 +134,37 @@ def _bodiless_statements(bodiless: dict[str, list[str]]) -> list[str]:
     return statements
 
 
+def _shortened(items: list[str]) -> str:
+    more = f" (+{len(items) - MAX_LISTED_PLACES} more)" if len(items) > MAX_LISTED_PLACES else ""
+    return ", ".join(items[:MAX_LISTED_PLACES]) + more
+
+
+def _line_ranges(lines: list[int]) -> str:
+    ranges: list[list[int]] = []
+    for line in lines:
+        if ranges and line == ranges[-1][1] + 1:
+            ranges[-1][1] = line
+        else:
+            ranges.append([line, line])
+    return _shortened([str(first) if first == last else f"{first}-{last}" for first, last in ranges])
+
+
+def _unreached_in_file(file: str, functions: list[str], lines: list[int]) -> str:
+    parts = [f"function(s) never entered: {', '.join(functions)}"] if functions else []
+    parts += [f"line(s) {_line_ranges(lines)}"] if lines else []
+    return f"{file} " + "; ".join(parts)
+
+
+def _unreached_code_statement(harness: str, unreached: dict) -> str:
+    label = f"{UNREACHED_CODE_LABEL} {harness}"
+    if "not_determined" in unreached:
+        return f"{label}: not determined ({unreached['not_determined']})"
+    files = [_unreached_in_file(file, **entry) for file, entry in sorted(unreached["files"].items())]
+    found = f"at least {'; '.join(files)}" if files else "none found"
+    dead_checks = f"; {UNREACHED_HARNESS_CODE}" if harness in unreached["files"] else ""
+    return f"{label}: {found}{dead_checks} ({UNREACHED_CODE_BASIS})"
+
+
 def scope_assumptions(
     ctx: BackendContext,
     *,
@@ -139,6 +178,7 @@ def scope_assumptions(
     editable_assumptions: dict[str, list[str]] | None = None,
     static_state: list[str] | None = None,
     unmeasured_release: str | None = None,
+    unreached_code: dict | None = None,
 ) -> list[str]:
     verification = ctx.spec.verification
     statements = [
@@ -166,6 +206,8 @@ def scope_assumptions(
     if vacuity is not None and vacuity.get("status") == "ok":
         probe_count = len(vacuity.get("properties") or vacuity.get("probes") or {})
         statements.append(f"non-vacuity: all {probe_count} LEANC_REACH probe(s) of the harness are reachable")
+    if unreached_code is not None:
+        statements.append(_unreached_code_statement(verification.harness, unreached_code))
     statements += _bodiless_statements(bodiless or {})
     if compile_options is not None:
         statements += _compile_statements(compile_options, list(unapplied_flags or []))

@@ -4,8 +4,8 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.findings import unapplied_flags_reasons
-from leanc.backends.cbmc.gate_state import HARNESS_PROBLEMS
 from leanc.foundation.models import Diagnostic, FailureReport, RepairRound, VerificationResult
 from leanc.foundation.status import Outcome, Status, is_success
 from leanc.llm.base import AttemptFeedback
@@ -91,7 +91,9 @@ def reverted_note(rr: RepairRound, before: VerificationResult, after: Verificati
             note += f" ({label}: {'; '.join(_shown(entries, MAX_NOTED_ITEMS))})"
     if INDUCTIVE_GATE not in ruled_out:
         note += proof_feedback(after)
-    return "; ".join([note, *(_cbmc_without_verdict(after) or flag_refusals(after))])
+    shown = [note, *(_cbmc_without_verdict(after) or flag_refusals(after))]
+    shown += [problem for problem in approved_file_problems(after) if not any(problem in text for text in shown)]
+    return "; ".join(shown)
 
 
 def _cbmc_without_verdict(vr: VerificationResult) -> list[str]:
@@ -106,8 +108,12 @@ def flag_refusals(vr: VerificationResult) -> list[str]:
     return [reason for stage in vr.stages for reason in unapplied_flags_reasons(stage.details)]
 
 
-def harness_problems(vr: VerificationResult) -> list[str]:
-    return [reason for stage in vr.stages for reason in stage.details.get(HARNESS_PROBLEMS, [])]
+def approved_file_problems(vr: VerificationResult) -> list[str]:
+    return list(dict.fromkeys(problem for stage in vr.stages for problem in stage.details.get(APPROVED_FILE_PROBLEMS, [])))
+
+
+def lasting_refusals(vr: VerificationResult) -> list[str]:
+    return list(dict.fromkeys([*flag_refusals(vr), *approved_file_problems(vr)]))
 
 
 def proof_feedback(vr: VerificationResult) -> str:
