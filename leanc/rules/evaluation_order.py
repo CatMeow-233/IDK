@@ -266,6 +266,7 @@ class _UnitNames:
             if node[KIND_KEY] in (VAR_DECL, FUNCTION_DECL)
             and any(child[KIND_KEY] in SECOND_NAME_ATTRIBUTES for child in inner(node))
         )
+        self.variables = {node["referencedDecl"]["id"]: node["referencedDecl"][NAME_KEY] for node in in_unit if _is_variable(node)}
         self.constants = {node["id"] for node in in_unit if _is_a_constant(node)}
         assembly = any(node[KIND_KEY].endswith(ASSEMBLY) for node in in_unit)
         self.unreached = frozenset() if self.second_names or assembly else _unreached_static_variables(unit, in_unit)
@@ -337,16 +338,17 @@ class _Function:
         self.names = program.names[unit.name]
         self.program = program
         in_function = list(nodes(body))
-        self.automatic = {node["id"]: node.get(NAME_KEY, "") for node in in_function if is_automatic(node)}
-        self.private = self.automatic.keys() - {variable["id"] for variable in _reached_variables(body)}
+        self.automatic = {node["id"] for node in in_function if is_automatic(node)}
+        self.private = self.automatic - {variable["id"] for variable in _reached_variables(body)}
         assignments = [inner(node) for node in in_function if node.get("opcode") == ASSIGNMENT]
         replaced = {variable["id"] for target, _ in assignments for variable in variables(target)}
         parameters = [part["id"] for part in inner(body) if part[KIND_KEY] == PARAMETER_DECL]
         self.positions = {name: str(at) for at, name in enumerate(parameters) if name in self.private - replaced}
         stored = [(variable["id"], value) for target, value in assignments for variable in variables(target)]
-        stored += [(node["id"], inner(node)[0]) for node in in_function if node[KIND_KEY] == VAR_DECL and "init" in node]
+        declared = [node for node in in_function if node[KIND_KEY] == VAR_DECL]
+        stored += [(node["id"], inner(node)[0]) for node in declared if "init" in node]
         others = {name for name, value in stored if not self._is_a_new_block(value)}
-        self.fresh = ({name for name, _ in stored} - others) & self.private
+        self.fresh = ({name for name, _ in stored} - others) & self.private & {node["id"] for node in declared}
 
     def _is_a_new_block(self, value: dict) -> bool:
         value = _without_casts(value)
@@ -365,16 +367,17 @@ class _Function:
     def shown(self, location: _Location) -> str:
         if location.kind is _Object.UNKNOWN:
             return "what a pointer points to"
-        name = "errno" if location == self.program.errno else self.automatic.get(location.name, location.name)
+        name = "errno" if location == self.program.errno else self.names.variables.get(location.name, location.name)
         path = ".".join(member.name for member in location.path if member.name and member is not ANY_MEMBER)
         if location.kind in BEHIND_A_VARIABLE:
             return f"{name}->{path}" if path else f"*{name}"
         return f"{name}.{path}" if path else name
 
     def holds_from(self, position: int, target: _Location, read: _Location) -> bool:
-        if target.kind is _Object.UNKNOWN or read[:2] != target[:2] or len(read.path) <= len(target.path):
+        depth = len(target.path)
+        if target.kind is _Object.UNKNOWN or read[:2] != target[:2] or read.path[:depth] != target.path or len(read.path) == depth:
             return False
-        return read.path[len(target.path)].position >= position
+        return read.path[depth].position >= position
 
     def seen_by_the_caller(self, locations: frozenset[_Location]) -> frozenset[_Location]:
         reachable = (
@@ -424,7 +427,10 @@ class _Function:
 
     def _behind_an_offset(self, node: dict) -> _Location | None:
         pointers = [operand for operand in inner(node) if POINTER_TYPE_RE.search(type_text(operand))]
-        return self._pointee(pointers[0]) if pointers else None
+        behind = self._pointee(pointers[0]) if pointers else None
+        if behind is None or not behind.path or (node[KIND_KEY] == SUBSCRIPT and pointers[0].get("castKind") == ARRAY_DECAY):
+            return behind
+        return behind._replace(path=(ANY_MEMBER,))
 
     def _pointee(self, pointer: dict) -> _Location | None:
         value = without_parentheses(pointer)

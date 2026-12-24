@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from native_replay_support import SIMPLE, replay_project
 from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_project
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
@@ -36,6 +37,10 @@ UPPER = "return W_UPPER(text[0]) != 0;"
 UPPER_LINE = 11
 THREE_PROBLEMS = "size_t low = (size_t)table & 1;\n    low = low++ + 1;\n    return W_UPPER(text[0]) != low;"
 SMALL_STREAM = 'return fputs("x", (FILE *)(void *)text) < 0;'
+UNCHECKED_BLOCK = (
+    '#include "p.h"\n#include <errno.h>\n#include <stdlib.h>\nint twice(int value)\n{\n    errno = 0;\n    int *kept = malloc(sizeof *kept);\n'
+    "    *kept = value;\n    value = *kept;\n    free(kept);\n    return value * 2;\n}\n"
+)
 NO_LIBRARY_MODELS = {"own": [], "refused": []}
 
 
@@ -114,6 +119,12 @@ def test_a_static_function_of_the_harness_answers_no_call_of_the_editable_code(
     assert result.outcome is outcome, result.summary
     assert result.details["library_models"]["own"] == [function]
     assert {call["location"]["file"] for call in result.details["library_models"]["refused"]} <= {SOURCE_FILE}
+
+
+@pytest.mark.parametrize(("may_fail", "outcome"), [(True, Outcome.FAIL), (False, Outcome.PASS)])
+def test_the_own_allocation_fails_where_the_spec_lets_it_fail(tmp_path, needs_cbmc, needs_dwarfdump, may_fail, outcome):
+    result = run_cbmc(replay_project(tmp_path, SIMPLE, UNCHECKED_BLOCK, malloc_may_fail=may_fail))
+    assert result.outcome is outcome and result.details["library_models"]["own"] == ["malloc"], result.summary
 
 
 def test_a_function_whose_model_is_not_measured_is_refused_with_its_place(tmp_path, needs_cbmc, needs_dwarfdump):
