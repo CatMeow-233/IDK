@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w52-wp-read-behind-a-plus
+version: 1
+title: "A read outside an array behind a step and a unary plus whose value nobody uses"
+requirement: |
+  Return the number of the next entry.
+language: {name: c, standard: c17}
+target:
+  function: w_next
+  signature: "int w_next(const volatile int *table, int at)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

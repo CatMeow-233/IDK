@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w48-wp-division-before-a-call-switched-off
+version: 1
+title: "A division by zero in the condition of an if statement whose branch holds a call that a constant switches off"
+requirement: |
+  Return the number; say nothing about a large share while tracing is off.
+language: {name: c, standard: c17}
+target:
+  function: w_parts
+  signature: "int w_parts(int parts)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
