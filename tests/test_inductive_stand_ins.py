@@ -15,6 +15,7 @@ UNKNOWN = "unknown"
 IN_F, IN_G = "file src/a.c line 5 function f", "file src/a.c line 9 function g"
 WRITE = (IN_F, "invalid_object!0#2 == (c ? 1 : 0)")
 SOME_LINE = "src/a.c:5 in f(): a write through"
+HELPER = "file <builtin-library-leanc_memory> line 90 function __VERIFIER_leanc_after_store"
 OWN_MODEL = "file /opt/leanc/data/runtime/inductive_models.c line 32 function memset"
 WRITES = {
     "any_address": ([KNOWN, UNKNOWN], [WRITE], [f"{SOME_LINE} s->p"]),
@@ -24,9 +25,13 @@ WRITES = {
     "only_read": ([UNKNOWN], [(IN_F, "x!0@1#2 == invalid_object!0#0")], []),
     "not_listed": ([UNKNOWN], [(IN_F, "p$object!0@1#1 == 0")], [f"{SOME_LINE} a pointer"]),
     "in_a_library_function": (
-        [UNKNOWN], [(IN_F, "ptr!0@1#1 == p"), ("file <builtin-library-free> line 5 function free", WRITE[1])], [f"{SOME_LINE} s->p in free()"],
+        [UNKNOWN], [(IN_F, "ptr!0@1#1 == p"), ("file <builtin-library-free> line 5 function free", WRITE[1])], ["src/a.c:5 in f(): a write in free()"],
     ),
-    "in_an_own_model": ([UNKNOWN], [(IN_F, "dst!0@1#1 == p"), (OWN_MODEL, WRITE[1])], [f"{SOME_LINE} s->p in memset()"]),
+    "in_an_own_model": ([UNKNOWN], [(IN_F, "dst!0@1#1 == p"), (OWN_MODEL, WRITE[1])], ["src/a.c:5 in f(): a write in memset()"]),
+    "in_a_helper_of_an_own_model": (
+        [UNKNOWN], [(IN_F, "dst!0@1#1 == p"), (OWN_MODEL, "way!0@1#1 == 1"), (HELPER, WRITE[1])], ["src/a.c:5 in f(): a write in memset()"],
+    ),
+    "after_a_call": ([UNKNOWN], [(OWN_MODEL, "way!0@1#1 == 1"), WRITE], [f"{SOME_LINE} s->p"]),
     "without_a_place": ([UNKNOWN], [("", WRITE[1])], ["?: a write through s->p"]),
 }
 
@@ -143,6 +148,12 @@ def test_a_stand_in_that_another_pointer_reaches_changes_with_that_pointer():
     copied = _message("f::1::r!0@1", ["object_descriptor(f::1::p$object, 4)"], "f::1::p$object")
     for changed, found in (("r!0@1#3", 1), ("p!0@1#3", 0), ("b!0@1#3", 0)):
         assert len(list(_listing([copied], READ, (IN_F, f"{changed} == b!0@1"), READ).repeated_reads(()))) == found
+
+
+def test_a_stand_in_that_a_step_names_with_its_scopes_is_shown_without_them():
+    both = (IN_F, "x!0@1#2 == (c ? main$$1$$p$object#0 : p$object#0)")
+    reads = _listing([UNRESOLVED_P], both, CHANGED, both).repeated_reads({"a"})
+    assert {read.describe() for read in reads} == {"src/a.c:5 in f(): a read through p"}
 
 
 def test_a_pointer_declared_twice_has_two_values():

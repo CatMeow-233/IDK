@@ -97,5 +97,6 @@ def lost_access_problem(steps: ToolSteps, program: Path, unwind: int, units: Ite
     found = lost or list(listing.repeated_reads(names_with_an_address(units)))
     if not found:
         return None
-    details = dict.fromkeys(access.describe() for access in found)
-    return inconclusive(Reason.GATE_INCONCLUSIVE, LOST_WRITE if lost else REPEATED_READ, details, found[0].location)
+    shown = [access for access in found if not access.step.is_a_check] or found
+    details = dict.fromkeys(access.describe() for access in shown)
+    return inconclusive(Reason.GATE_INCONCLUSIVE, LOST_WRITE if lost else REPEATED_READ, details, shown[0].location)

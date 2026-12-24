@@ -5,7 +5,7 @@ from inductive_build_support import TALLY_SOURCE
 from inductive_gate_support import VERIFY_LABEL, codes
 from inductive_soundness_support import below_contract, below_gate
 
-from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL, PROGRAM_LABEL
+from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL, LOST_WRITE, PROGRAM_LABEL
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 
@@ -88,7 +88,10 @@ def test_a_static_local_of_the_looping_function_itself_is_forgotten_by_cbmc(tmp_
 
 @pytest.mark.parametrize(
     ("step", "lost"),
-    [("*p = 0; p = p == &u ? &v : &u;", "a write through p"), ("u = *p; p += u; v = *p; p = &u;", "a read through p")],
+    [
+        ("*p = 0; p = p == &u ? &v : &u;", "a write through p"),
+        ("u = *p; p += u; v = *p; p = &u;", "a read through p"),
+    ],
 )
 def test_an_access_that_cbmc_can_lose_gives_no_verdict(tmp_path, step, lost):
     result = _gate(tmp_path, "", step, assigns=("i", "c", "u", "v", "p"), declared=", u = 0, v = 0, *p = &u")
@@ -103,7 +106,7 @@ def test_a_branch_on_an_object_that_cbmc_does_not_know_is_no_lost_write(tmp_path
     assert PROGRAM_LABEL in result.details["argv"] and VERIFY_LABEL in result.details["argv"], result.summary
 
 
-def test_a_write_in_a_library_function_is_shown_at_its_call(tmp_path):
-    step = "memset(p, 0, sizeof u); p = p == &u ? &v : &u;"
+def test_a_write_in_a_library_function_is_shown_once_at_its_call(tmp_path):
+    step = "memset(p, 0, sizeof u); p = p == &u ? &v : &u;\n{ int after[2], *at = after;\n *at = i; }"
     result = _gate(tmp_path, "#include <string.h>", step, assigns=("i", "c", "u", "v", "p"), declared=", u = 0, v = 0, *p = &u")
-    assert f"{TALLY_SOURCE}:10 in tally_below(): a write through dst in memset()" in result.summary
+    assert result.summary == f"{LOST_WRITE}: {TALLY_SOURCE}:10 in tally_below(): a write in memset()"
