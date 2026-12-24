@@ -128,14 +128,20 @@ def _passed_to_a_call(declaration: dict) -> set[str]:
     return {part["referencedDecl"]["id"] for parts in with_a_call for part in parts if part["kind"] == REFERENCE}
 
 
+def _may_stand_in_several_units(function: dict) -> bool:
+    return bool(function.get("inline")) and function.get(STORAGE_CLASS_KEY) != STATIC_STORAGE
+
+
 def variables_that_start_arbitrary(root: dict) -> list[tuple[dict, dict]]:
+    functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL]
     if next(_assumptions(root), None) is None:
-        return []
+        functions = [function for function in functions if _may_stand_in_several_units(function)]
     typedefs = typedefs_of(root)
-    in_a_switch = {id(inner(node)[-1]) for node in nodes(root) if node["kind"] == SWITCH}
+    code = [node for function in functions for node in nodes(function)]
+    in_a_switch = {id(inner(node)[-1]) for node in code if node["kind"] == SWITCH}
     return [
         (declaration, variable)
-        for block in nodes(root)
+        for block in code
         if block["kind"] == BLOCK and id(block) not in in_a_switch
         for declaration in inner(block)
         if declaration["kind"] == DECLARATIONS

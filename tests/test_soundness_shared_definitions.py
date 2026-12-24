@@ -21,6 +21,9 @@ EMITTING = HEADER_LINE + f"extern int {ORACLE}(const char *x, const char *y);\n"
 RIGHT_BODY = LOOP_SOURCE.removeprefix(HEADER_LINE)
 WRONG_BODY = RIGHT_BODY.replace("return 1;", "return 0;")
 API_LINE = "int eq_nocase(const char *x, const char *y, size_t len);\n"
+HELD_IN_A_STRUCT_HEADER = (
+    f"inline int {ORACLE}(const char *x, const char *y) {{ struct {{ const char *at; }} held; held.at = x; return strncasecmp(held.at, y, 1) == 0; }}\n"
+)
 HOOK_HEADER = (
     f"static int hook(const char *x, const char *y);\ninline int {ORACLE}(const char *x, const char *y) {{ return hook(x, y); }}\n"
 )
@@ -232,6 +235,14 @@ def test_an_editable_hook_of_a_header_oracle_never_passes(needs_cbmc, needs_clan
     assert result.outcome is Outcome.ERROR and "it uses hook" in result.summary, result.summary
     assert SHARED_DEFINITION_RULE_ID in {diagnostic.rule_id for diagnostic in result.diagnostics}
     assert result.details["shared_definition_problem"] == result.summary
+
+
+def test_an_assumption_of_the_harness_does_not_change_the_meaning_of_a_header_function(needs_cbmc, needs_clang, needs_layout_tools, tmp_path):
+    for source, outcome in ((RIGHT_BODY, Outcome.PASS), (WRONG_BODY, Outcome.FAIL)):
+        project = _project(HELD_IN_A_STRUCT_HEADER, EMITTING + source, "static void assumed(char c) { LEANC_ASSUME(c != 'z'); }\n")
+        project.harness = project.harness.replace("int r =", "assumed(x[0]);\n    int r =")
+        result = _cbmc(project, tmp_path / outcome.value)
+        assert result.outcome is outcome and "shared_definition_problem" not in result.details, result.summary
 
 
 def test_editable_code_that_writes_an_object_of_the_oracle_never_passes(needs_cbmc, needs_clang, tmp_path):

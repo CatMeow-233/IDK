@@ -145,6 +145,15 @@ def test_an_uninitialised_pointer_in_a_unit_with_assumptions_starts_arbitrary(tm
     assert unchanged == harness(declared, "")
 
 
+@pytest.mark.usefixtures("needs_clang")
+def test_a_function_that_several_units_may_define_starts_alike_with_and_without_an_assumption(tmp_path):
+    text = f"{HEAD}inline int *left(int n) {{ int *at; if (n) at = &n; return at; }} static inline int *kept(int n) {{ int *at; at = &n; return at; }}"
+    alike = text.replace("int *at;", f"int *at;{HAVOC.format('at')}", 1)
+    assert converted(enum_context(tmp_path), text)[0] == alike
+    assumed = f"{text} void __CPROVER_assume(_Bool); int main(void) {{ __CPROVER_assume(1); }}"
+    assert converted(enum_context(tmp_path / "assumed"), assumed)[0].count(HAVOC.format("at")) == 2
+
+
 def failed_arithmetic(directory, text: str) -> bool:
     (directory / "unit.c").write_text(text, encoding="utf-8")
     argv = ["cbmc", "unit.c", "--bounds-check", "--pointer-check", "--pointer-overflow-check"]
