@@ -7,7 +7,7 @@ import pytest
 from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
+from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, PREPROCESSED_TEXT_RULE_ID, SILENT_PREPROCESSING_FAILURE
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, _collision, _target, _Unit
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.cbmc.vacuity_sites import SITE_ID_INFIX
@@ -129,6 +129,7 @@ def test_a_source_that_cbmc_preprocesses_with_exit_code_zero_but_not_faithfully_
     result = run_cbmc(_appended(tmp_path, rel, tail))
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert f"cbmc --preprocess of {rel} {rule}" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == [PREPROCESSED_TEXT_RULE_ID]
     assert "verify" not in result.details["argv"]
 
 

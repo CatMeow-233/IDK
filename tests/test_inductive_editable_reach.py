@@ -3,8 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from inductive_build_support import TALLY, TALLY_SOURCE, built, tally_context
 
 from leanc.backends.cbmc.symbol_table import Symbol, SymbolTable
+from leanc.backends.inductive.build import ENTRY_CHECK_RULE_ID
 from leanc.backends.inductive.editable_entry import (
     editable_before_claimed_label,
     editable_includes,
@@ -56,6 +58,15 @@ def test_every_editable_function_gets_an_entry_check_and_only_claimed_ones_asser
 def test_a_body_opened_with_a_digraph_cannot_take_the_entry_check():
     flags = entry_flags(EDITABLE, f'# 1 "{EDITABLE}"\nint add(int *s)\n<%\n    return *s;\n%>\n', ["add"], [EDITABLE])
     assert flags.problems == (f"{EDITABLE}:1: the body of add does not open with {{",)
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_build_refuses_a_unit_that_cannot_take_an_entry_check(tmp_path):
+    source = tmp_path / "tally.c"
+    source.write_text((TALLY / TALLY_SOURCE).read_text() + "\nint spare(int x)\n<%\n    return x;\n%>\n")
+    build = built(tally_context(tmp_path, source=source))
+    assert "the entry checks of the editable functions cannot be inserted" in build.problem.summary
+    assert [found.rule_id for found in build.problem.diagnostics] == [ENTRY_CHECK_RULE_ID]
 
 
 @pytest.mark.parametrize("prefix", ["note$", "\\u00e9", "x\u0301"])

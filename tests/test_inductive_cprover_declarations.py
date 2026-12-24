@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from inductive_soundness_support import only_codes, ring_gate
 
+from leanc.backends.cbmc.program_inputs import CPROVER_DECLARATION_RULE_ID
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.inductive import build as inductive_build
 from leanc.backends.inductive.cbmc_only_words import WORD_RULE
@@ -36,6 +37,7 @@ def test_a_harness_that_declares_a_cprover_name_is_an_error_of_the_linked_table(
     result = ring_gate(tmp_path, harness)
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert only_codes(result) == {Reason.TOOL_ERROR}
+    assert [found.rule_id for found in result.diagnostics] == [CPROVER_DECLARATION_RULE_ID]
     assert f"the linked verify program {CPROVER_DECLARATION_RULE}" in result.summary
     assert "harness/inductive.c:" in result.summary and symbol in result.summary
 
