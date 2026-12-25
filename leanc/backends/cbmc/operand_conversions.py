@@ -38,7 +38,9 @@ from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.truth_values import truth_value_checks
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
-from leanc.rules.writable_literals import LITERAL_TEST, LiteralWrite, literal_writes, literals_behind_pointers, writers_used_as_values
+from leanc.rules.writable_literals import (
+    LiteralWrite, literal_writes, literals_behind_pointers, refuse_a_literal_test, writers_used_as_values,
+)
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
@@ -74,7 +76,6 @@ NO_OPERAND_AGREEMENT = (
     "that it computes this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
-NAME_IN_USE = "the text holds the name {name}, which Lean C uses in the checks that it inserts"
 NESTED_TOO_DEEPLY = "an expression is nested too deeply to be read; compute it in several statements"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
 SIGN_STILL_READ = (
@@ -219,8 +220,7 @@ class _Unit:
         return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
 
     def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
-        if LITERAL_TEST in view:
-            raise RefusedCode(NAME_IN_USE.format(name=LITERAL_TEST))
+        refuse_a_literal_test(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
         refuse_misread_initialisers(root, view)
@@ -256,7 +256,7 @@ class _Unit:
         optional = (*conversions.checks, *products, *narrowings)
         reserved = INSERTED_NAME_RE.search(view) if mandatory or optional or truth_values or enum_reads or writes else None
         if reserved is not None:
-            raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
+            raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
         statements = (*block_ends(root, view), *arbitrary_start_values(root))
         return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, statements, accesses, writes)
 

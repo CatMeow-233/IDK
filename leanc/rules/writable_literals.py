@@ -11,7 +11,7 @@ from leanc.rules.clang_nodes import (
     callee_name, inner, nodes, type_text,
 )
 from leanc.rules.clang_tree import (
-    CASTS, COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, Wrap, children, end_offset, source_offset,
+    CASTS, COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, RefusedCode, Wrap, children, end_offset, source_offset,
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value
@@ -20,7 +20,7 @@ from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_B
 
 __all__ = [
     "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "READERS", "WRITERS", "LiteralWrite", "literal_test", "literal_writes",
-    "literals_behind_pointers", "writers_used_as_values",
+    "literals_behind_pointers", "refuse_a_literal_test", "writers_used_as_values",
 ]
 
 STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
@@ -179,6 +179,11 @@ class LiteralWrite:
             _around(self.pointer, f"({LEFT_VALUE} = (", "))"),
             checked_value(self.size, f"{DECLARED} {SIZE_TYPE}", writes_elsewhere, WRITES_TO_A_LITERAL),
         )
+
+
+def refuse_a_literal_test(text: str) -> None:
+    if LITERAL_TEST in text:
+        raise RefusedCode(f"the text holds the name {LITERAL_TEST}, which Lean C gives to a function that it adds to the program")
 
 
 def _any_of(conditions: list[str]) -> str:
