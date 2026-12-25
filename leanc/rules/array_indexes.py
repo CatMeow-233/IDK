@@ -4,22 +4,28 @@ import re
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from leanc.lang.clang_ast import RECORD_DECL
-from leanc.rules.clang_nodes import ADDRESS_OF, ARRAY_DECAY, DEREFERENCE, REFERENCE, SUBSCRIPT, UNARY_OPERATOR
+from leanc.lang.clang_ast import RECORD_DECL, VAR_DECL
+from leanc.rules.clang_nodes import (
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, DEREFERENCE, PARAMETER_DECL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR,
+)
 from leanc.rules.clang_tree import (
-    EXTENSION, FIELD_DECL, MEMBER, PARENTHESES, SELECTIONS, Wrap, children, nodes, spelled_type, without_parentheses,
+    EXTENSION, FIELD_DECL, IMPLICIT_CAST, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset, nodes, source_offset, spelled_type,
+    without_parentheses,
 )
 from leanc.rules.constant_values import EvaluatedCode
-from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY, checked_value
+from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY, asserted_before, checked_value, size_of_an_element
 
 __all__ = ["array_index_checks"]
 
 OBJECTS = frozenset({REFERENCE, "StringLiteral", "CompoundLiteralExpr", "PredefinedExpr"})
+SUMS, VARIABLES = frozenset({"+", "-"}), frozenset({VAR_DECL, PARAMETER_DECL})
+LINKS_OF_A_SUM = frozenset({IMPLICIT_CAST, PARENTHESES, "IntegerLiteral"})
 LONG = "long"
 LONG_BITS = 64
+POINTER_BITS, DEFAULT_OBJECT_BITS = 64, 8
 OUTSIDE = "`{code}` is a constant address outside the array, which is undefined"
 UNKNOWN = "Lean C cannot tell whether the constant address `{code}` lies inside the array; write its index as a number"
-_LENGTH_RE = re.compile(r"\[(\d*)\]")
+_LENGTH_RE = re.compile(r"\[([^\]]*)\]")
 
 
 class _Place(NamedTuple):
@@ -45,7 +51,17 @@ def _last_members(root: dict) -> set[str]:
 @dataclass(frozen=True)
 class _Arrays:
     code: EvaluatedCode
+    data: bytes
     last_members: set[str]
+    largest_object: int
+
+    def on_one_line(self, node: dict) -> str:
+        return " ".join(self.data[source_offset(node) : end_offset(node)].decode("utf-8").split())
+
+    def is_a_link_of_a_sum(self, node: dict) -> bool:
+        if node["kind"] == REFERENCE:
+            return node["referencedDecl"]["kind"] in VARIABLES and spelled_type(node["type"]) in self.code.integers
+        return node["kind"] in LINKS_OF_A_SUM or (node["kind"] == BINARY_OPERATOR and node["opcode"] in SUMS)
 
     def may_be_flexible(self, member: dict) -> bool:
         while member["kind"] == MEMBER:
@@ -61,29 +77,34 @@ class _Arrays:
     def length(self, array: dict) -> int | None:
         may_be_longer = array["kind"] == MEMBER and self.may_be_flexible(array)
         found = _LENGTH_RE.search(spelled_type(array.get("type")))
-        return None if may_be_longer or found is None or not found[1] else int(found[1])
+        return None if may_be_longer or found is None or not found[1].isdigit() else int(found[1])
 
     def check(self, subscript: dict, place: _Place, is_constant: bool) -> Wrap | None:
         array, index = _array_of(subscript)
-        if array is None or (array["kind"] in OBJECTS and not place.is_address):
+        kind = self.code.integers.get(spelled_type(index.get("type")))
+        is_narrow = kind is not None and kind.bits < LONG_BITS
+        if array is None or (array["kind"] in OBJECTS and not place.is_address and (is_narrow or is_constant)):
             return None
         length, value = self.length(array), self.code.value(index)
-        if value is not None and value >= 0 and (length is None or value < length + place.may_be_the_end):
+        if value is not None and 0 <= value < (UNSIGNED_INT.values.stop if length is None else length + place.may_be_the_end):
             return None
         if is_constant:
             if value is None and array["kind"] == REFERENCE:
                 return None
             raise self.code.refusal(UNKNOWN if value is None else OUTSIDE, subscript)
-        kind = self.code.integers.get(spelled_type(index.get("type")))
-        if length is None and kind is not None and not kind.signed:
+        if length is None and is_narrow and not kind.signed:
             return None
-        upper = "" if length is None else f" && {CHECKED_VALUE} {'<=' if place.may_be_the_end else '<'} {length}"
-        type_name = LONG if kind is None or kind.bits < LONG_BITS else kind.name
-        return checked_value(index, type_name, f"{CHECKED_VALUE} >= 0{upper}", OUTSIDE_THE_ARRAY)
+        most = f"{self.largest_object} / {size_of_an_element(self.on_one_line(array))}" if length is None else length
+        inside = f"({{value}}) >= 0 && ({{value}}) {'<=' if place.may_be_the_end else '<'} {most}"
+        if all(map(self.is_a_link_of_a_sum, nodes(index))):
+            return asserted_before(index, inside.format(value=self.on_one_line(index)), OUTSIDE_THE_ARRAY)
+        type_name = LONG if kind is None or is_narrow else kind.name
+        return checked_value(index, type_name, inside.format(value=CHECKED_VALUE), OUTSIDE_THE_ARRAY)
 
 
-def array_index_checks(code: EvaluatedCode) -> tuple[Wrap, ...]:
-    arrays = _Arrays(code, _last_members(code.root))
+def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> tuple[Wrap, ...]:
+    largest_object = 1 << POINTER_BITS - 1 - (object_bits or DEFAULT_OBJECT_BITS)
+    arrays = _Arrays(code, code.text.encode("utf-8"), _last_members(code.root), largest_object)
     places: dict[int, _Place | None] = {}
     checks: list[Wrap] = []
     for node, is_constant in code.evaluated:

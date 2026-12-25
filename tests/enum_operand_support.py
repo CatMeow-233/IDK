@@ -51,8 +51,10 @@ PROLOGUE = "unsigned x = nondet_uint(), y = nondet_uint(); int i = (int)y;"
 
 OPTIONAL_CHECKS = ("unsigned-overflow", "conversion")
 
+_OUTSIDE = f'"{re.escape(OUTSIDE_THE_ARRAY)}"'
 _INDEX_CHECK_RE = re.compile(
-    rf'\(\{{ [\w ]+ {CHECKED_VALUE} = \(((?:(?!{CHECKED_VALUE}).)*)\); __CPROVER_assert\([^"]*, "{re.escape(OUTSIDE_THE_ARRAY)}"\); {CHECKED_VALUE}; \}}\)',
+    rf"\(\{{ [\w ]+ {CHECKED_VALUE} = \((?P<held>(?:(?!{CHECKED_VALUE}).)*)\); __CPROVER_assert\([^\"]*, {_OUTSIDE}\); {CHECKED_VALUE}; \}}\)"
+    rf"|\(__CPROVER_assert\(\((?P<sum>[^\"]*?)\) >= 0 [^\"]*, {_OUTSIDE}\), \((?P=sum)\)\)",
     re.DOTALL,
 )
 _RESULT_RE = re.compile(r"^\[[^\]]+\] line \d+ (?P<form>.*): (?P<verdict>SUCCESS|FAILURE)$", re.MULTILINE)
@@ -60,7 +62,7 @@ _OVERFLOW_RE = re.compile(r"^\[form_(?P<form>\d+)\.overflow\.\d+\] line \d+ (?P<
 
 
 def without_index_checks(text: str) -> str:
-    while (shorter := _INDEX_CHECK_RE.sub(r"\1", text)) != text:
+    while (shorter := _INDEX_CHECK_RE.sub(lambda check: check["held"] or check["sum"], text)) != text:
         text = shorter
     return text
 

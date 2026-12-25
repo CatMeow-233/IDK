@@ -226,7 +226,7 @@ class _Unit:
         accesses = pointer_accesses(code, elements)
         mandatory = (
             *quotient_checks(code, (*casts, *(access.exact for access in accesses))),
-            *array_index_checks(code),
+            *array_index_checks(code, self.ctx.spec.verification.object_bits),
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),

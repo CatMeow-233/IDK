@@ -4,7 +4,7 @@ import json
 import re
 
 import pytest
-from check_agreement_support import checked_text
+from check_agreement_support import BOUNDS, SIGNED, Shape, checked_text, model_errors
 from enum_operand_support import is_refused_at
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
 from inductive_gate_support import codes
@@ -17,7 +17,7 @@ from leanc.backends.inductive import run_inductive
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.array_indexes import OUTSIDE, UNKNOWN
-from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY
+from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY, size_of_an_element
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -27,19 +27,31 @@ struct box { int head; int cell[FEW]; struct end in; }; struct more { struct box
 static struct box shelf; static row grid[2]; static int plain[4]; static struct box shelves[3]; static union both both;
 """
 INSIDE_FOUR, UP_TO_FOUR = ">= 0 && {v} < 4", ">= 0 && {v} <= 4"
+
+
+def _inside_an_object(array: str) -> str:
+    return f">= 0 && {{v}} < 36028797018963968 / {size_of_an_element(array)}"
+
+
 CHECKED = {
     "shelf.cell[a]": INSIDE_FOUR, "p->cell[a]": INSIDE_FOUR, "a[p->cell]": INSIDE_FOUR, "(*p).cell[a]": INSIDE_FOUR, "(p->cell)[a]": INSIDE_FOUR,
     "&p->cell[a]": UP_TO_FOUR, "&(p->cell[a])": UP_TO_FOUR, "&plain[a]": UP_TO_FOUR, "grid[1][a]": ">= 0 && {v} < 3", "*grid[a]": None,
     "&grid[a][1]": ">= 0 && {v} < 2", "grid[a]": ">= 0 && {v} <= 2", "&shelves[a].head": ">= 0 && {v} < 3", "shelf.in.last[a]": ">= 0 && {v} < 2",
-    "p->in.last[a]": ">= 0", "t->entry[a]": ">= 0", "q->first.last[a]": ">= 0 && {v} < 2",
-    "q->ends[1].last[a]": ">= 0 && {v} < 2", "q[1].ends->last[a]": ">= 0", "p[1].in.last[a]": ">= 0", "(*p).in.last[a]": ">= 0", "((union both *)p)->byte[a]": ">= 0", "both.word[a]": ">= 0 && {v} < 2",
-    "t->entry[(unsigned long)a]": None, "p->in.last[(unsigned char)a]": None, "t->entry[(char)a]": ">= 0", "&t->entry[a + 1u]": None,
+    "p->in.last[a]": _inside_an_object("p->in.last"), "t->entry[a]": _inside_an_object("t->entry"), "q->first.last[a]": ">= 0 && {v} < 2",
+    "q->ends[1].last[a]": ">= 0 && {v} < 2", "q[1].ends->last[a]": _inside_an_object("q[1].ends->last"), "p[1].in.last[a]": _inside_an_object("p[1].in.last"), "(*p).in.last[a]": _inside_an_object("(*p).in.last"), "((union both *)p)->byte[a]": _inside_an_object("((union both *)p)->byte"), "both.word[a]": ">= 0 && {v} < 2",
+    "t->entry[(unsigned long)a]": _inside_an_object("t->entry"), "p->in.last[~0ul]": _inside_an_object("p->in.last"), "p->in.last[0x80000000000000]": _inside_an_object("p->in.last"), "({ int v[a][3]; !&v[a][1]; })": _inside_an_object("v"), "p->in.last[(unsigned char)a]": None, "t->entry[(char)a]": _inside_an_object("t->entry"), "&t->entry[a + 1u]": None,
     "p->cell[(unsigned char)a]": INSIDE_FOUR, "plain[a]": None, "grid[a][1]": None, "shelves[a].head": None, "p[a].head": None, "\"text\"[a]": None,
     "((int[]){1, 2})[a]": None, "p->cell[3]": None, "&p->cell[4]": None, "p->cell[FEW - 1]": None, "sizeof(p->cell[a])": None, "&p->cell[1 + 2]": None,
     "p->cell['b' - 'a']": None, "p->cell[((void)0, a)]": INSIDE_FOUR, "p->cell[({ (void)0; a; })]": INSIDE_FOUR, "(__extension__ p->cell)[a]": INSIDE_FOUR,
     "*&p->cell[a]": INSIDE_FOUR, "*&*&p->cell[a]": INSIDE_FOUR, "&*&p->cell[a]": UP_TO_FOUR, "(&p->cell[a])[0]": UP_TO_FOUR, "(&p->cell[4])[-1]": None,
     "(&m->boxes[a])->head": ">= 0 && {v} < 2", "&(&m->boxes[a])->head": ">= 0 && {v} < 2", "m->rows[a]->head": ">= 0 && {v} < 2", "(&shelves[a])->head": None,
     "&__extension__ p->cell[a]": UP_TO_FOUR, "&__builtin_choose_expr(1, plain[a], 0)": UP_TO_FOUR,
+}
+READ_OR_WRITTEN = [
+    "plain[a]", "grid[a][0]", "grid[1][a]", "\"text\"[a]", "((long[]){1, 2})[a]", "shelf.cell[a]", "p->cell[a]", "p->in.last[a]", "t->entry[a]", "many->boxes[a].head", "shelves[a].in.last[1]",
+]
+FAR_OUTSIDE = {
+    "long": (-1, *(-1 << bit for bit in (59, 60, 61, 62, 63))), "unsigned long": (~0 % (1 << 64), *(1 << bit for bit in (59, 60, 61, 62, 63)), *(-1 << bit & (1 << 64) - 1 for bit in (59, 60, 61, 62))),
 }
 CONSTANT_ADDRESSES = [
     "static int *p = &shelf.cell[3];", "static int *p = &shelf.cell[4];", "static int *p = &shelf.cell[FEW - 1];", "static int *p = &plain[sizeof plain / sizeof *plain];",
@@ -72,7 +84,8 @@ int tally_below(const int *a, int n, int x)
 
 
 def _checks_in(text: str) -> list[str]:
-    return re.findall(rf"__CPROVER_assert\({CHECKED_VALUE} (.*?), \"{re.escape(OUTSIDE_THE_ARRAY)}\"\)", text)
+    found = re.findall(rf'__CPROVER_assert\(\((.*?)\) (>= 0 && .*?), "{re.escape(OUTSIDE_THE_ARRAY)}"\)', text)
+    return [condition.replace(f"({value})", "{v}") for value, condition in found]
 
 
 @pytest.mark.parametrize("code", CHECKED)
@@ -81,8 +94,27 @@ def test_an_index_is_checked_where_cbmc_looks_only_at_the_whole_object(tmp_path,
     read = checked_text(tmp_path, text, ())
     expected = CHECKED[code]
     assert isinstance(read.text, str), read.text
-    assert _checks_in(read.text) == ([] if expected is None else [expected.format(v=CHECKED_VALUE)])
+    assert _checks_in(read.text) == ([] if expected is None else [expected])
     assert read.mandatory_checks_beside(read.member_arrays) == read.text
+
+
+@pytest.mark.parametrize(("index", "is_held"), [("a", False), ("(a) - 1", False), ("a++", True), ("*b", True), ("e", True), ("a + e", True), ("a & 3", True)])
+def test_an_index_is_held_in_a_variable_unless_it_is_a_sum_that_cbmc_reads_as_the_build_does(tmp_path, index, is_held):
+    text = checked_text(tmp_path, f"{DECLARATIONS}enum mode {{ OFF, ON }}; int f(int a, int *b, enum mode e) {{ return shelf.cell[{index}]; }}\n", ()).text
+    assert _checks_in(text) == [INSIDE_FOUR] and (CHECKED_VALUE in text) == is_held, text
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+@pytest.mark.parametrize("kind", FAR_OUTSIDE)
+def test_an_index_that_wraps_around_is_found_in_every_array(tmp_path, kind):
+    pointers = "static struct box *p = &shelf; static struct { struct tail tail; int more[2]; } tails; static struct tail *t = &tails.tail;\n"
+    pointers += "struct many { int used; struct box boxes[2]; }; static struct many held, *many = &held;\n"
+    pointers += "struct pages { int used; struct { int head; char more[1020]; } page[2]; }; static struct pages book, *pages = &book;\n"
+    codes = [code for place in READ_OR_WRITTEN for code in (f"(void){place};", *([f"{place} = 1;"] if '"' not in place else []))]
+    cases = [(Shape(code, (kind,)), (index,)) for code in codes for index in (0, 1, *FAR_OUTSIDE[kind])]
+    cases += [(Shape("(void)pages->page[a].head;", (kind,)), (index,)) for index in (0, 1, 1 << 54)]
+    found = zip(cases, model_errors(tmp_path, cases, DECLARATIONS + pointers))
+    assert [(shape.code, index) for (shape, (index,)), errors in found if bool(errors & {BOUNDS, SIGNED}) == (index in (0, 1))] == []
 
 
 @pytest.mark.parametrize("text", CONSTANT_ADDRESSES)
@@ -107,6 +139,15 @@ def test_the_bounded_gate_finds_an_index_that_stays_in_the_object(tmp_path):
     [failure] = wrong.failures
     assert failure.description == OUTSIDE_THE_ARRAY and failure.location.file == SOURCE_FILE
     assert "An array is indexed outside its declared bounds." in failure.explanation
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("slot, outcome", [("count & 3", Outcome.PASS), ("~(size_t)0", Outcome.FAIL)])
+def test_the_bounded_gate_finds_a_size_that_wrapped_around_behind_a_pointer(tmp_path, slot, outcome):
+    helper = "struct marks { size_t used; int mark[4]; };\nstatic int w_mark(size_t slot)\n{\n    static const struct marks marks = {sizeof marks.mark, {1, 2, 3, 4}};\n"
+    helper += "    const struct marks *seen = &marks;\n    return seen->mark[slot];\n}\n"
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(helper, f"w_mark({slot}) * 0")))
+    assert result.outcome is outcome and {failure.description for failure in result.failures} <= {OUTSIDE_THE_ARRAY}, result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
