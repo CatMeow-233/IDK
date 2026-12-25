@@ -17,15 +17,16 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
 from leanc.backends.cbmc.program_inputs import prepare_inputs
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, lost_store, unknown_pointers
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
+from leanc.rules.library_models import LOST_STORE
 
 HEAD = f'# 1 "{SOURCE}"\n'
 DECLARATIONS = """void *malloc(unsigned long); void *memcpy(void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
-void *realloc(void *, unsigned long); void *memset(void *, int, unsigned long);
+void *realloc(void *, unsigned long); void *memset(void *, int, unsigned long); int memcmp(const void *, const void *, unsigned long);
 int nondet_int(void); _Bool nondet_bool(void); int *nondet_pointer(void); unsigned long nondet_ulong(void);
 struct view { int *cell; int count; }; struct view nondet_view(void); extern struct view shared;
 static int first[2], second[2];
@@ -37,7 +38,8 @@ CLAIM = "the store is lost"
 ANY_COUNT = "unsigned long n = nondet_ulong(); __CPROVER_assume(1 <= n && n <= 2); int nines[2] = {9, 9};"
 ROWS = f"{ANY_COUNT} int **row = malloc(n * sizeof *row); if (!row) return 0; for (int i = 0; i < 2 && i < n; i++) row[i] = first;"
 GROWN = f"{ANY_COUNT} int **old = malloc(sizeof *old); if (!old) return 0; old[0] = first; int **p = realloc(old, (n + 1) * sizeof *p); if (!p) return 0;"
-GIVEN = f"a pointer that a memory function gets: {{}} in {SOURCE}:{DECLARATIONS.count(chr(10)) + 1}"
+WRITTEN = f"the pointer that {{}} gets in {SOURCE}:{DECLARATIONS.count(chr(10)) + 1} in main()"
+OPEN_ON_ONE_PATH = f"{ANY_COUNT} int *p; if (nondet_bool()) p = second;"
 EITHER = "__CPROVER_assume({0} == first || {0} == second);"
 STORE = "*({0}) = 9;"
 CHOSEN_BY_A_CONDITION = {
@@ -58,9 +60,14 @@ CHOSEN_BY_A_CONDITION = {
     "struct view v; if (nondet_bool()) v.cell = second; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
     "struct view v; if (nondet_bool()) v.cell = second; __CPROVER_assume(is_valid(&v)); STORE(v.cell)": "v.cell in main()",
     "struct view v[2]; if (nondet_bool()) v[1].cell = second; EITHER(v[1].cell) STORE(v[1].cell)": "v[1].cell in main()",
-    f"{ANY_COUNT} int *p; EITHER(p) memcpy(p, nines, n * sizeof *p);": GIVEN.format("memcpy()"),
-    f"{ANY_COUNT} int *p; EITHER(p) memset(p, 9, n * sizeof *p);": GIVEN.format("memset()"),
-    f"{ANY_COUNT} int *p; if (nondet_bool()) p = second; EITHER(p) memcpy(p, nines, sizeof *p);": GIVEN.format("memcpy()"),
+    f"{ANY_COUNT} int *p; EITHER(p) memcpy(p, nines, n * sizeof *p);": WRITTEN.format("memcpy()"),
+    f"{ANY_COUNT} int *p; EITHER(p) memset(p, 9, n * sizeof *p);": WRITTEN.format("memset()"),
+    f"{ANY_COUNT} int *p; if (nondet_bool()) p = second; EITHER(p) memcpy(p, nines, sizeof *p);": WRITTEN.format("memcpy()"),
+    f"{OPEN_ON_ONE_PATH} int *wanted = first; if (memcmp(&p, &wanted, sizeof p) != 0) return 0; memcpy(p, nines, n * sizeof *p);": WRITTEN.format("memcpy()"),
+    f"{OPEN_ON_ONE_PATH} if (p != &first[1]) return 0; memset(p - 1, 9, sizeof *p);": WRITTEN.format("memset()"),
+    f"{OPEN_ON_ONE_PATH} else {{ int *wanted = first; double bytes; memcpy(&bytes, &wanted, 8); *(double *)&p = bytes; }} memset(p, 9, n * sizeof *p);": WRITTEN.format("memset()"),
+    f"{OPEN_ON_ONE_PATH} if (!__CPROVER_same_object(p, first) || __CPROVER_POINTER_OFFSET(p) != 0) return 0; memcpy(p, nines, sizeof *p);": WRITTEN.format("memcpy()"),
+    f"{OPEN_ON_ONE_PATH} int *wanted = first; __CPROVER_assume(memcmp(&p, &wanted, sizeof p) == 0); STORE(p)": "p in main()",
 }
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in main()"
 AN_ADDRESS = "unsigned long a = nondet_ulong(); __CPROVER_assume(a == (unsigned long)first || a == (unsigned long)second);"
@@ -84,10 +91,12 @@ KNOWN_OBJECTS = [
     "int n = nondet_int(); __CPROVER_assume(0 <= n && n < 2); int *p = nondet_bool() ? &first[0] : (int *)0; if (p) STORE(p + n)",
     f"{ANY_COUNT} struct view v; int *p; if (opened(&v, &p, nondet_int()) != 0) return 0; memcpy(p, nines, n * sizeof *p);",
     f"{ANY_COUNT} int *p = malloc(n * sizeof *p); if (!p) return 0; memcpy(p, nines, n * sizeof *p); first[0] = p[n - 1];",
+    f"{ANY_COUNT} struct view v; int *p, *wanted = first; if (opened(&v, &p, nondet_int()) != 0 || memcmp(&p, &wanted, sizeof p) != 0) return 0; memcpy(p, nines, n * sizeof *p);",
+    f"{OPEN_ON_ONE_PATH} else p = first; int *wanted = first; __CPROVER_assume(memcmp(&p, &wanted, sizeof p) == 0); memcpy(p, nines, n * sizeof *p);",
     f"{ROWS} memcpy(row[n - 1], nines, n * sizeof *nines);",
     f"{ROWS} memset(row[0], 9, n * sizeof *nines);",
     f"{GROWN} *p[0] = 9;",
-    f"{GROWN} p[n] = first; memcpy(p[n], nines, n * sizeof *nines);",
+    f"{GROWN} memcpy(p[0], nines, n * sizeof *nines);",
 ]
 OF_THE_TARGETS = {
     ("unknown",): True,
@@ -194,10 +203,11 @@ def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool
     unit.write_text(read.text, encoding="utf-8")
     library = tmp_path / "+library_models.i"
     library.write_text(models_text(symbol_table(tmp_path, str(unit))))
-    argv = ["cbmc", str(unit), str(library), "--unwind", "4", "--pointer-check", SHOW_POINTS_TO_SETS, "--json-ui"]
+    argv = ["cbmc", str(unit), str(library), "--unwind", "9", "--pointer-check", SHOW_POINTS_TO_SETS, "--trace", "--json-ui"]
     output = interpret_output(subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False).stdout)
     [claim] = [result for result in output.results or [] if result["description"] == CLAIM]
-    return claim["status"] == PROPERTY_VIOLATED, unknown_pointers(output.messages, [read.tree])
+    lost = [lost_store(result) for result in output.results if result["description"] == LOST_STORE and result["status"] == PROPERTY_VIOLATED]
+    return claim["status"] == PROPERTY_VIOLATED, [*lost, *unknown_pointers(output.messages, [read.tree])]
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -225,9 +235,11 @@ def test_a_pointer_without_a_known_object_is_reported(targets):
 
 
 @pytest.mark.parametrize("targets", OF_THE_TARGETS)
-@pytest.mark.parametrize("pointer, is_judged", [("store::dst", True), ("load::src", True), ("store_unknown_size::dst", False), ("way::dst", False)])
+@pytest.mark.parametrize("pointer, is_judged", [("load::src", True), ("store::dst", None), ("store_unknown_size::dst", False), ("way::dst", False)])
 def test_the_pointer_a_memory_function_gets_is_judged_and_not_its_branches(targets, pointer, is_judged):
     message = {"Pointer": f"cast(__VERIFIER_leanc_{pointer}!0@2 + 1, empty*)", "PointsToSet": list(targets)}
+    if is_judged is None:
+        is_judged = bool(targets) and "unknown" not in targets
     assert bool(unknown_pointers([message], [])) == (OF_THE_TARGETS[targets] and is_judged)
 
 

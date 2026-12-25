@@ -1,17 +1,17 @@
 leanc_spec: 1
-spec_id: u23-last-words-of-a-record
+spec_id: u24-copy-to-a-pointer-that-memcmp-chooses
 version: 1
-title: level of the last word of a frame
+title: copy to the cell of a view
 requirement: |
-  Store count words in the frame and return the level that the last one selects.
+  Copy cols bytes to the cell of a view if it is the wanted one.
 language: {name: c, standard: c17}
 target:
-  function: w_store
-  signature: "unsigned w_store(struct frame *frame, const unsigned *words, size_t count)"
-  returns: {type: "unsigned", description: "see the requirement"}
+  function: w_copy_if
+  signature: "int w_copy_if(struct view *view, unsigned char *wanted, const unsigned char *from, size_t cols)"
+  returns: {type: "int", description: "see the requirement"}
 contract:
   postconditions:
-    - {id: POST1, text: "the result is at most 40"}
+    - {id: POST1, text: "the bytes of the cell stay as they were"}
   safety:
     - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
 sources:
@@ -31,6 +31,6 @@ tests:
 verification:
   harness: harness/w_harness.c
   checks: [bounds, pointer]
-  unwind: 6
+  unwind: 10
   timeout_s: 300
 gates: [compile, cbmc]

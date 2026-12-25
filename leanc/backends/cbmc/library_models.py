@@ -51,6 +51,7 @@ MEMORY_HELPERS = (
 )
 STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\()", re.M)
 MEMORY_SECTION = "leanc_memory"
+KNOWN_OBJECT_SECTION = "leanc_known_object"
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
 UNKNOWN_TYPED_BLOCKS = "leanc_unknown_typed_blocks"
@@ -186,13 +187,14 @@ def _typed_blocks(objects: ObjectSizes, blocks_are_bytes: bool) -> str:
 
 
 def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: bool) -> str:
+    sections = model_sections()
+    known_object = sections[KNOWN_OBJECT_SECTION] if blocks_apart else ""
     longest = 1 << (2 * max(objects.longest_element, 1) - 1).bit_length()
     ends = [longest >> halvings for halvings in range(longest.bit_length())]
     blocks_apart = blocks_apart and objects.longest_element > 1
     typed_blocks = _typed_blocks(objects, blocks_are_bytes) if blocks_apart else UNKNOWN_TYPED_BLOCKS
     known = _objects_text(objects, ends, blocks_are_bytes=blocks_are_bytes, blocks_apart=blocks_apart)
-    sections = model_sections()
-    by_type = [_without_elements_text(objects), _cuts_text(objects), _ends_text(ends), sections[typed_blocks]]
+    by_type = [_without_elements_text(objects), _cuts_text(objects), _ends_text(ends), sections[typed_blocks], known_object]
     return "".join([known, sections[MEMORY_SECTION], *by_type, CHECKS_ON_AGAIN])
 
 

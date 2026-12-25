@@ -22,6 +22,7 @@ from leanc.backends.cbmc.execution import (
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.properties import PropertyTally
+from leanc.backends.cbmc.unknown_pointers import lost_store
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.loop_progress import repeated_iterations
 from leanc.backends.counterexample.properties import LIMIT_CLASS, property_class
@@ -31,6 +32,7 @@ from leanc.backends.counterexample.reports import (
 )
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult
 from leanc.foundation.status import Outcome
+from leanc.rules.library_models import LOST_STORE
 
 MAX_SUMMARY_INPUTS = 6
 PARAMETER_PREFIX = "param "
@@ -82,6 +84,9 @@ def record_dependent_violations(gate: CbmcGate, dependent: list[DependentViolati
 def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
     real = []
     for result in violated:
+        if result.get("description") == LOST_STORE:
+            gate.refuse_pointers([lost_store(result)])
+            continue
         if property_class(result.get("property"), result.get("description")) != LIMIT_CLASS:
             real.append(result)
             continue

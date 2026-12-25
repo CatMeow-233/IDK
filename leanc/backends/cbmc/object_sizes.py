@@ -26,6 +26,7 @@ SIZEOF_TYPE_KEY = "#c_sizeof_type"
 CONSTANT_ID = "constant"
 ADDRESS_ID = "address_of"
 SIDE_EFFECT_ID = "side_effect"
+COMPOUND_LITERAL_ID = "compound_literal"
 ALLOCATE_STATEMENT = "allocate"
 STRUCT_TAG = "struct_tag"
 EQUAL_PARTS = SEQUENCE_TYPES | {COMPLEX_TYPE}
@@ -79,8 +80,8 @@ def _measured_types(value: Any, own_sizes: Collection[str] = ()) -> list[Any]:
     return [node for node in measured if node is not None]
 
 
-def _addressed_objects(value: Any) -> list[Any]:
-    targets = [target for node in _nodes(value) if node_id(node) == ADDRESS_ID for target in operands(node)]
+def _addressed_objects(parts: Iterable[Any]) -> list[Any]:
+    targets = [target for node in parts if node_id(node) == ADDRESS_ID for target in operands(node)]
     return [named_sub(target, "type") for target in targets if node_id(target) == SYMBOL_EXPRESSION_ID]
 
 
@@ -251,18 +252,20 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
         for symbol in table.values():
             if symbol.is_type or symbol.name.startswith(CPROVER_PREFIX):
                 continue
-            if symbol.type_id not in TYPES_WITHOUT_AN_OBJECT:
-                named.append(_bytes(types, symbol.type_node))
+            value = symbol.value_node
+            parts = list(_nodes(value))
+            literals = [named_sub(node, "type") for node in parts if node_id(node) == COMPOUND_LITERAL_ID]
+            for node in literals if symbol.type_id in TYPES_WITHOUT_AN_OBJECT else [symbol.type_node, *literals]:
+                named.append(_bytes(types, node))
                 other_objects |= named[-1] == UNKNOWN_SIZE
-                size = UNKNOWN_SIZE if _is_flexible(types, symbol.type_node) else named[-1]
-                (with_elements if _has_elements(types, symbol.type_node) else without_elements).add(size)
-                cut_records.add(_cut_record(types, symbol.type_node, is_block=False))
+                size = UNKNOWN_SIZE if _is_flexible(types, node) else named[-1]
+                (with_elements if _has_elements(types, node) else without_elements).add(size)
+                cut_records.add(_cut_record(types, node, is_block=False))
             if symbol.type_id in SEQUENCE_TYPES | RECORD_TAG_TYPES:
                 elements.append(_element(types, symbol.type_node))
-            value = symbol.value_node
-            elements += [_element(types, node) for node in _addressed_objects(value)]
+            elements += [_element(types, node) for node in [*literals, *_addressed_objects(parts)]]
             measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined)
-            whole = [symbol.type_node] if symbol.type_id in RECORD_TAG_TYPES else []
+            whole = [node for node in (symbol.type_node, *literals) if node_id(node) in RECORD_TAG_TYPES]
             measured_elements += [_array_element(types, node) for node in measured]
             for sizes, by_own_model in _allocations(value):
                 blocks.append(prod(map(_constant, sizes)) if sizes else UNKNOWN_SIZE)
