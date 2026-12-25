@@ -34,6 +34,7 @@ from leanc.backends.cbmc.harness_definitions import (
     unit_symbol_tables,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitIntCheck, check_implicit_int
+from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay, start_replay_build
 from leanc.backends.cbmc.program_inputs import (
     ProgramInputs,
@@ -262,6 +263,20 @@ def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
         gate.start_ahead("coverage")
 
 
+def _verify(gate: CbmcGate, harness_text: str) -> tuple[CbmcRun, ToolProblem | None]:
+    run, problem = gate.execute_checked("verify")
+    if problem is None:
+        results = beside_the_block_sizes(run.output.results, gate.details["library_models"]["own"])
+        if results is not None:
+            run.output.results = results
+            return run, None
+        problem = ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
+    if problem.outcome is Outcome.TIMEOUT or not gate.use_blocks_of_bytes():
+        return run, problem
+    _start_solver_runs(gate, harness_text)
+    return _verify(gate, harness_text)
+
+
 def run_cbmc(ctx: BackendContext) -> StageResult:
     gate = CbmcGate.start(ctx)
     verification = ctx.spec.verification
@@ -296,7 +311,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.use_library_models(harness_table, editable_tables)
         _start_solver_runs(gate, harness_text)
         beside = _checks_beside_the_verify_run(gate, inputs, harness_table, editable_tables)
-    verify_run, problem = gate.execute_checked("verify")
+    verify_run, problem = _verify(gate, harness_text)
     if problem:
         return gate.stopped(problem)
     if isinstance(tables, ToolProblem):

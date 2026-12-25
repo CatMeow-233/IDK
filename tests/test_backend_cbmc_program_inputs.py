@@ -8,7 +8,7 @@ from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
-from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR
+from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.cbmc.vacuity_sites import SITE_ID_INFIX
 from leanc.foundation.status import Outcome, Status
@@ -55,7 +55,7 @@ def test_every_cbmc_run_reads_only_the_preprocessed_units_of_its_mode(tmp_path):
     root = (ctx.build_dir / BUILD_SUBDIR).resolve()
     for mode, argv in result.details["argv"].items():
         directory = root / MODE_DIRS[mode]
-        assert _units(argv) == [str(directory / "src/impl.i"), str(directory / PREPROCESSED_HARNESS)], mode
+        assert _units(argv) == [str(directory / "src/impl.i"), str(directory / PREPROCESSED_HARNESS), str(root / LIBRARY_UNIT)], mode
         assert "src/impl.c" not in argv and "harness/h.c" not in argv
     vacuity_harness = (root / "vacuity" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
     assert '__CPROVER_assert(0, "leanc_reach:" "after_call")' in vacuity_harness

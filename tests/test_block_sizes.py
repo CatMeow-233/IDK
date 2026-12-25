@@ -1,120 +1,159 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from enum_operand_support import SOURCE, DirectRuns, enum_context
-from front_end_words_support import run_in
+from goto_pipeline_support import instrumented, linked, run_tool
+from native_replay_support import SIMPLE, replay_project
 
-from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.operand_conversions import operands_converted
-from leanc.rules.block_sizes import may_misread_a_block_size
+import leanc.backends.cbmc.library_models as model_choice
+from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.library_models import (
+    BLOCK_SIZE_CHECK, BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, LibraryModels, beside_the_block_sizes, called_library_functions, inductive_library, library_models,
+)
+from leanc.backends.cbmc.object_sizes import ObjectSizes, object_sizes
+from leanc.backends.cbmc.output import PROPERTY_HOLDS, PROPERTY_VIOLATED
+from leanc.backends.cbmc.program_inputs import LIBRARY_UNIT
+from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
+from leanc.foundation.models import StageResult
+from leanc.foundation.status import Outcome
 from leanc.toolchain.tools import find_cbmc
 
-DECLARATIONS = """typedef unsigned long size_t;
-void *malloc(size_t); void *calloc(size_t, size_t); void *realloc(void *, size_t); long labs(long); int printf(const char *, ...);
-size_t nondet_size_t(void);
-struct record { char kind; long value; short rest; }; struct box { size_t room, cells[2]; };
-struct table { char row[8][(unsigned char)sizeof(char[260])]; }; union width { size_t room, cells[2]; };
-size_t twice(size_t n); void *through(size_t n); void *(*get)(size_t);
-"""
-SIZES_READ_RIGHT = (
-    "malloc(sizeof(struct record))", "malloc(k * sizeof(int))", "malloc(sizeof(struct record) * (k + 1))", "malloc((size_t)n * sizeof(int[3]))",
-    "malloc((k ? k : 1) * sizeof(long))", "malloc(box.room * sizeof(int))", "malloc(at->cells[k & 1] * sizeof(int))", "malloc(*room * sizeof(int))",
-    "malloc((2 * n + 2) * sizeof(int))", "malloc((size_t)(int)(2 * k) * sizeof(int))", "malloc((unsigned char)(3 * k) * sizeof(int))",
-    "malloc(2 * 3 * sizeof(int))", "malloc(3 * sizeof(short) + 4)", "malloc(sizeof(struct record) + k * sizeof(int))",
-    "malloc(k * sizeof(long) - 1)", "malloc(k * sizeof(long) + k * sizeof(int))", "malloc(2 * k)", "calloc(k, sizeof(struct record))",
-    "calloc(1, k * sizeof(int))", "calloc(2 * k, sizeof(char))", "calloc(k * sizeof(int), 1)", "calloc(k * sizeof(int), sizeof(long))",
-    "realloc(0, (k + 1UL) * sizeof(int))", "malloc(((struct box *)room)->cells[0] * sizeof(int))",
-    "malloc(k * __builtin_offsetof(struct record, rest))", "malloc(k * (size_t)&((struct table *)0)->row[1])",
-    "malloc((size_t)((char *)&table->row[k] - (char *)table))",
-)
-USES_THAT_END = (
-    "if (k > (size_t)-1 / sizeof(int)) return;", "k = k / sizeof(int) + k % sizeof(int);", "(void)sizeof(int);", "if (sizeof(int) == 4) k++;",
-    '_Static_assert(2 * sizeof(int) <= sizeof(struct record), "two fit");',
-)
-MISREAD = (
-    "malloc((k + 1) * 2 * sizeof(int));", "malloc(2 * k * sizeof(int));", "malloc(k * sizeof(int) * 2);", "malloc(k * sizeof(int) * sizeof(long));",
-    "malloc(k * (unsigned char)sizeof(char[260]));", "malloc((unsigned char)(k * sizeof(char[260])));", "malloc((k * sizeof(int) + 4) * 2);",
-    "malloc((size_t)(at - boxes) * sizeof(int));", "malloc(twice(k) * sizeof(int));", "malloc(__builtin_expect(2 * k, 1) * sizeof(int));",
-    "malloc((k > 1 ? 2 * k : 2) * sizeof(int));", "malloc((k << 1) * sizeof(int));", "malloc((size_t)(2 * k) * sizeof(int));", "malloc((2 * k + n) * sizeof(int));",
-    "calloc(1, 2 * k * sizeof(int));", "realloc(0, 2 * k * sizeof(int));", "size_t width = sizeof(int); malloc(k * 2 * width);", "k *= sizeof(int);",
-    "k = labs((long)sizeof(int));", "through(k * sizeof(int));", "get(k * sizeof(int));", "box.room = 2 * sizeof(int);", "k = k > 1 ? sizeof(int) : 1;",
-    "k = sizeof(from) / sizeof(from[0]);", "int row[k * sizeof(int)]; malloc(2 * sizeof row);", "malloc(3 * sizeof(int[2][k]));",
-    "malloc(k * __CPROVER_OBJECT_SIZE(from));", "k = __CPROVER_OBJECT_SIZE(from);", 'printf("%lu", sizeof(int));', "struct box other = {sizeof(int), {0}};",
-    "malloc((k > 1 ? 2 : 2 * k) * sizeof(int));", "malloc((int)(n * sizeof(int)) * sizeof(int));", "(void)(k = sizeof(int));",
-    "unsigned char w; malloc((w = (unsigned char)sizeof(char[260])) * sizeof(char));", "typedef int line[k][sizeof(int)]; malloc(2 * sizeof(line[1]));",
-    "if ((k = sizeof(int)) == 4) k++;", "if (k == sizeof(int)) k++;", "if (k >= sizeof(int) && k <= sizeof(int)) k++;",
-    "__CPROVER_assume(n == (unsigned char)sizeof(char[260]));", "while (k != 2 * sizeof(int)) k = nondet_size_t();",
-    "switch (k) { case sizeof(int): k++; }", "malloc(2 * k * sizeof(int) + 0);", "malloc(sizeof(int) << k);",
-    "malloc(__builtin_offsetof(struct table, row[k]));", "malloc(__builtin_offsetof(struct table, row[k]) + 4);",
-    "malloc(__CPROVER_POINTER_OFFSET(&table->row[k]));", "__CPROVER_assume(k == (size_t)&table->row[n] - (size_t)table);",
-    "malloc(((struct box){2 * k, {0}}).room * sizeof(int));", "malloc(((size_t[2]){2 * k, 1})[0] * sizeof(int));",
-    "malloc(*(size_t[2]){2 * k, 1} * sizeof(int));", "malloc(((union width)(2 * k)).room * sizeof(int));",
-    "malloc(((union width)(2 * k)).cells[0] * sizeof(int));",
-)
-MISREAD_OUTSIDE_THE_FUNCTION = (
-    "static const size_t pair = 2 * sizeof(int);", "enum { PAIR = 2 * sizeof(int) };", "size_t width(void) { return sizeof(int); }",
-    "void *malloc(size_t n) { return through(2 * n); }\nvoid g(void) { malloc(sizeof(int)); }",
-)
-FUNCTION = """{before}
-void f(size_t k, unsigned n, struct box box, struct box *at, struct box *boxes, size_t *room, struct table *table)
+ALLOCATIONS = Path(__file__).resolve().parent / "fixtures" / "library_models" / "allocations.c"
+MANY_BLOCKS = ("--object-bits", "12")
+RESULT_RE = re.compile(r"^\[(?P<function>[^\s.]+)\S*\] (?:file \S+ )?(?:line \d+ )?(?P<text>.*): (?P<status>SUCCESS|FAILURE)$", re.M)
+SIZE_CHECK_RE = re.compile(r'__CPROVER_assert\((?P<holds>__CPROVER_OBJECT_SIZE\(allocated\) == \w+), "leanc_model: [^"]*"\);')
+NOTICED = "size_is_wrong"
+CHECKED_SIZES = {f"malloc {BLOCK_SIZE_CHECK}", f"calloc {BLOCK_SIZE_CHECK}"}
+CHECKED_BLOCKS = 460
+SMALLER = "long enough: "
+LARGER = "not longer: "
+MISREAD_BY_CBMC = {
+    f"{SMALLER}malloc((k + 1) * 2 * sizeof(int))",
+    f"{LARGER}malloc(k * (unsigned char)sizeof(char[260]))",
+    f"{SMALLER}malloc(k * 2 * width)",
+    f"{SMALLER}malloc(__builtin_expect(2 * k, 1) * sizeof(int))",
+    f"{SMALLER}malloc(2 * sizeof row)",
+    f"{SMALLER}malloc(2 * sizeof(line[1]))",
+    f"{LARGER}malloc(__builtin_offsetof(struct table, row[k]))",
+    f"{LARGER}malloc(__CPROVER_POINTER_OFFSET(&table->row[k]))",
+    f"{SMALLER}malloc(((struct record){{.value = 2 * k}}).value * sizeof(int))",
+    f"{SMALLER}malloc(((union width)(2 * k)).cells[0] * sizeof(int))",
+    f"{LARGER}malloc(k * given)",
+    f"{SMALLER}malloc(given * k)",
+    f"{LARGER}malloc(assumed)",
+}
+
+
+def _bounded(directory: Path, *defines: str) -> list[str]:
+    return [str(ALLOCATIONS), "library.i", *defines]
+
+
+def _inductive(directory: Path, *defines: str) -> list[str]:
+    instrumented(directory, linked(directory, [*defines, str(ALLOCATIONS), "library.i"]))
+    return ["dfcc.goto", "--no-library"]
+
+
+def _bounded_models(called: frozenset[str], defined: frozenset[str], objects: ObjectSizes) -> LibraryModels:
+    return library_models(called, defined, malloc_may_fail=False, objects=objects)
+
+
+def _inductive_models(called: frozenset[str], defined: frozenset[str], objects: ObjectSizes) -> LibraryModels:
+    return inductive_library(called, defined, frozenset(), objects, assigns_ranges=False)
+
+
+GATES = {"bounded": (_bounded, _bounded_models), "inductive": (_inductive, _inductive_models)}
+
+
+@pytest.fixture(params=sorted(GATES))
+def gate(request, tmp_path, needs_cbmc) -> tuple[LibraryModels, Callable[..., dict[str, str]]]:
+    program, models = GATES[request.param]
+    table = parse_symbol_table(run_tool([str(find_cbmc()), str(ALLOCATIONS), *SHOW_SYMBOL_TABLE], tmp_path).stdout)
+
+    def results(text: str, *defines: str) -> dict[str, str]:
+        (tmp_path / "library.i").write_text(text)
+        done = run_tool([str(find_cbmc()), *program(tmp_path, *defines), *MANY_BLOCKS], tmp_path)
+        found = list(RESULT_RE.finditer(done.stdout))
+        assert sum(item["text"].startswith((SMALLER, LARGER)) for item in found) == CHECKED_BLOCKS, done.stdout[-2000:]
+        return {(item["text"] if item["function"] == "main" else f"{item['function']} {item['text']}"): item["status"] for item in found}
+
+    return models(*called_library_functions([table]), object_sizes([table])), results
+
+
+def _failed(results: dict[str, str]) -> set[str]:
+    return {name for name, status in results.items() if status != PROPERTY_HOLDS}
+
+
+def test_the_allocators_notice_every_block_of_a_wrong_size(gate):
+    models, results = gate
+    failed = _failed(results(models.text))
+    assert MISREAD_BY_CBMC | CHECKED_SIZES <= failed
+    noticing, checks = SIZE_CHECK_RE.subn(rf"{NOTICED} = !(\g<holds>);", models.text)
+    assert checks == len(CHECKED_SIZES)
+    assert _failed(results(f"_Bool {NOTICED};\n{noticing}", f"-DNOTICED={NOTICED}")) == set()
+
+
+def test_a_block_of_bytes_has_the_size_the_program_asks_for(gate):
+    models, results = gate
+    found = results(models.with_blocks_of_bytes)
+    assert CHECKED_SIZES <= set(found) and _failed(found) == set()
+
+
+def test_a_run_counts_only_where_every_size_check_holds():
+    size = {"description": BLOCK_SIZE_CHECK, "status": PROPERTY_HOLDS}
+    other = {"description": "assertion x > 0", "status": PROPERTY_VIOLATED}
+    assert beside_the_block_sizes([size, size, other], ("calloc", "malloc", "realloc")) == [other]
+    assert beside_the_block_sizes([size, other], ("malloc",)) == beside_the_block_sizes([other], ("strcmp",)) == [other]
+    assert beside_the_block_sizes([size, other], ("calloc", "malloc")) is None
+    assert beside_the_block_sizes([size, size, other], ("malloc",)) is None
+    for status in (PROPERTY_VIOLATED, "UNKNOWN", "ERROR"):
+        assert beside_the_block_sizes([size, {**size, "status": status}], ("calloc", "malloc")) is None
+
+
+BLOCK_IN_TWICE = """#include "p.h"
+#include <stdlib.h>
+int twice(int value)
 {{
-    int from[2] = {{0}};
-    {body}
+    char *block = malloc({size});
+    block[{last}] = (char)value;
+    value = block[{last}];
+    free(block);
+    return value * 2;
 }}
 """
-CHECKED = """int main(void)
-{{
-    struct box box = {{nondet_size_t(), {{nondet_size_t(), nondet_size_t()}}}}, *at = &box;
-    struct table rows, *table = &rows;
-    size_t k = nondet_size_t(), *room = &box.room;
-    unsigned n = (unsigned)k;
-    __CPROVER_assume(k > 0 && k < 4 && box.room < 4 && box.cells[0] < 4 && box.cells[1] < 4);
-{checks}
-    return 0;
-}}
-"""
-CHECK = '    __CPROVER_assert(__CPROVER_OBJECT_SIZE({allocation}) == ({size}), "{allocation}");\n'
+HALF_IN_CBMC = BLOCK_IN_TWICE.format(size="((size_t)value + 1) * 2 * sizeof(int)", last="8 * value + 7")
+LONGER_IN_CBMC = BLOCK_IN_TWICE.format(size="(size_t)value * (unsigned char)sizeof(short[130])", last="4 * value")
+CBMC_FAILS = BLOCK_IN_TWICE.format(size="(size_t)value * sizeof(char[260])", last="4 * value")
+READ_RIGHT = BLOCK_IN_TWICE.format(size="((size_t)value + 1) * sizeof(int)", last="4 * value + 3")
 
 
-def _misread(tmp_path: Path, body: str, before: str = "") -> bool:
-    ctx = enum_context(tmp_path)
-    text = f'# 1 "{SOURCE}"\n{DECLARATIONS}{FUNCTION.format(before=before, body=body)}'
-    tree = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "tree", DirectRuns(ctx, []), ()).tree
-    assert tree is not None
-    return may_misread_a_block_size([tree])
+def _verify_runs(result: StageResult) -> int:
+    return sum(LIBRARY_UNIT in " ".join(run.argv) and "--bounds-check" in run.argv for run in result.invocations)
 
 
-def _size(allocation: str) -> str:
-    size = allocation.partition("(")[2].removesuffix(")")
-    if allocation.startswith("calloc"):
-        count, size = size.split(", ")
-        return f"({count}) * ({size})"
-    return size.removeprefix("0, ")
+@pytest.mark.parametrize(
+    "source, outcome, runs",
+    [(READ_RIGHT, Outcome.PASS, 1), (HALF_IN_CBMC, Outcome.PASS, 2), (LONGER_IN_CBMC, Outcome.FAIL, 2), (CBMC_FAILS, Outcome.PASS, 2)],
+    ids=["read right", "half the size", "a longer block", "cbmc fails on the type"],
+)
+def test_the_gate_repeats_a_misread_program_with_blocks_of_bytes(tmp_path, needs_cbmc, needs_dwarfdump, source, outcome, runs):
+    result = run_cbmc(replay_project(tmp_path, SIMPLE, source))
+    assert result.outcome is outcome, result.summary
+    assert _verify_runs(result) == runs and (BLOCKS_OF_BYTES_NOTE in result.details["notes"]) == (runs == 2)
+    assert all("dereference failure" in failure.description for failure in result.failures)
+    assert result.details["library_models"]["own"] == ["malloc"]
 
 
-@pytest.mark.usefixtures("needs_clang")
-def test_the_usual_sizes_are_read_right(tmp_path):
-    assert not _misread(tmp_path, "\n    ".join([*USES_THAT_END, *(f"{allocation};" for allocation in SIZES_READ_RIGHT)]))
+@pytest.mark.parametrize("source", [HALF_IN_CBMC, LONGER_IN_CBMC], ids=["half the size", "a longer block"])
+def test_a_block_of_a_wrong_size_never_gives_a_verdict(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, source):
+    monkeypatch.setattr(model_choice, "BLOCKS_OF_BYTES", model_choice.BLOCKS_OF_ELEMENTS)
+    result = run_cbmc(replay_project(tmp_path, SIMPLE, source))
+    assert (result.outcome, result.summary, result.failures) == (Outcome.ERROR, WRONG_BLOCK_SIZE, [])
 
 
-@pytest.mark.usefixtures("needs_cbmc")
-def test_cbmc_own_allocators_give_these_blocks_the_right_size(tmp_path):
-    checks = "".join(CHECK.format(allocation=allocation, size=_size(allocation)) for allocation in SIZES_READ_RIGHT)
-    (tmp_path / "sizes.c").write_text(DECLARATIONS + CHECKED.format(checks=checks))
-    done = run_in(tmp_path, [str(find_cbmc()), "sizes.c"])
-    assert "VERIFICATION SUCCESSFUL" in done.stdout, [line for line in done.stdout.splitlines() if "FAILURE" in line]
-    assert all(f"{allocation}: SUCCESS" in done.stdout for allocation in SIZES_READ_RIGHT)
-
-
-@pytest.mark.usefixtures("needs_clang")
-@pytest.mark.parametrize("body", MISREAD)
-def test_a_sizeof_that_may_become_another_factor_is_not_trusted(tmp_path, body):
-    assert _misread(tmp_path, body)
-
-
-@pytest.mark.usefixtures("needs_clang")
-@pytest.mark.parametrize("before", MISREAD_OUTSIDE_THE_FUNCTION)
-def test_a_sizeof_outside_the_function_is_not_trusted(tmp_path, before):
-    assert _misread(tmp_path, "", before)
+def test_the_size_checks_are_no_property_of_the_program(tmp_path, needs_cbmc, needs_dwarfdump):
+    harness = 'int main(void)\n{\n    void *block = malloc(3);\n    LEANC_REACH("made");\n    return block == NULL;\n}\n'
+    result = run_cbmc(replay_project(tmp_path, harness, '#include "p.h"\nint twice(int value) { return value; }\n'))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details["properties_total"] == 0, result.summary

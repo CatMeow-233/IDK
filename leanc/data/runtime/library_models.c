@@ -289,7 +289,7 @@ __CPROVER_HIDE:;
 #line 1 "<builtin-library-malloc>"
 static void leanc_library_errno(void);
 static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size);
-static void __VERIFIER_leanc_note_block(__CPROVER_size_t size);
+static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size);
 
 void *malloc(__CPROVER_size_t malloc_size)
 {
@@ -298,9 +298,8 @@ __CPROVER_HIDE:;
     if (leanc_library_allocation_fails(malloc_size)) {
         return (void *)0;
     }
-    __CPROVER_size_t bytes = (malloc_size & 1) == 2 ? 0 : malloc_size;
-    void *allocated = __CPROVER_allocate(bytes, 0);
-    __VERIFIER_leanc_note_block(malloc_size);
+    void *allocated = __CPROVER_allocate(leanc_library_block_size(malloc_size), 0);
+    __CPROVER_assert(__CPROVER_OBJECT_SIZE(allocated) == malloc_size, "leanc_model: the block has the size the program asks for");
     __CPROVER_bool leanc_any_leak;
     __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
     return allocated;
@@ -309,7 +308,7 @@ __CPROVER_HIDE:;
 #line 1 "<builtin-library-calloc>"
 static void leanc_library_errno(void);
 static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size);
-static void __VERIFIER_leanc_note_block(__CPROVER_size_t size);
+static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size);
 
 void *calloc(__CPROVER_size_t nmemb, __CPROVER_size_t size)
 {
@@ -319,9 +318,8 @@ __CPROVER_HIDE:;
     if (__builtin_mul_overflow(nmemb, size, &alloc_size) || leanc_library_allocation_fails(alloc_size)) {
         return (void *)0;
     }
-    __CPROVER_size_t bytes = (alloc_size & 1) == 2 ? 0 : alloc_size;
-    void *allocated = __CPROVER_allocate(bytes, 1);
-    __VERIFIER_leanc_note_block(alloc_size);
+    void *allocated = __CPROVER_allocate(leanc_library_block_size(alloc_size), 1);
+    __CPROVER_assert(__CPROVER_OBJECT_SIZE(allocated) == alloc_size, "leanc_model: the block has the size the program asks for");
     __CPROVER_bool leanc_any_leak;
     __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
     return allocated;
@@ -475,6 +473,22 @@ static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size)
 __CPROVER_HIDE:;
     __CPROVER_bool leanc_any_failure;
     return size > __CPROVER_max_malloc_size || leanc_any_failure;
+}
+
+#line 1 "<builtin-library-leanc_blocks_of_elements>"
+static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size)
+{
+    return size;
+}
+
+#line 1 "<builtin-library-leanc_blocks_of_bytes>"
+static void __VERIFIER_leanc_note_block(__CPROVER_size_t size);
+
+static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size)
+{
+__CPROVER_HIDE:;
+    __VERIFIER_leanc_note_block(size);
+    return (size & 1) == 2 ? 0 : size;
 }
 
 #line 1 "<builtin-library-__atomic_test_and_set>"

@@ -11,33 +11,33 @@ __all__ = [
     "FORMAT_ARGUMENT",
     "HAVOC_SLICE",
     "MEASURED_MODELS",
+    "MEMORY_COPIERS",
     "OWN_ALLOCATORS",
     "OWN_MODELS",
     "STRING_CONVERSION",
-    "allocators_called",
     "consumed_arguments",
     "own_models",
     "refused_models",
 ]
 
 ERRNO_FUNCTION = "__errno_location"
-MOVING_ALLOCATOR = "realloc"
-MODEL_CALLED_BY = {"bzero": "memset"}
+MODEL_CALLED_BY = {"bzero": "memset", "realloc": "malloc"}
 HAVOC_SLICE = "__CPROVER_havoc_slice"
 BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPROVER_array_replace", "__CPROVER_array_set"})
 FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
+MEMORY_COPIERS: frozenset[str] = MEMORY_WRITERS | {"realloc"}
+OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 OWN_MODELS: frozenset[str] = frozenset(
     {
-        "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
+        "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", "realloc", "putchar", "puts",
         "fputs", "tolower", "toupper", "__atomic_test_and_set", *FORMAT_ARGUMENT,
-        *MEMORY_WRITERS,
+        *OWN_ALLOCATORS, *MEMORY_WRITERS,
     }
 )
-OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 MEASURED_MODELS: frozenset[str] = frozenset(
     {
-        "malloc", "calloc", "free", "bzero",
+        "free", "bzero",
         "strlen", "strcpy", "strncpy", "strcat", "strchr", "strrchr",
         "abs", "labs", "llabs", "htonl", "htons", "ntohl", "ntohs",
         "fabs", "fabsf", "fabsl", "__builtin_fabs", "__builtin_fabsf", "__builtin_fabsl", "copysign", "copysignf", "copysignl",
@@ -60,17 +60,9 @@ CONVERSION_RE = re.compile(
 )
 
 
-def allocators_called(called: Collection[str]) -> frozenset[str]:
-    through_realloc = {"malloc"} if MOVING_ALLOCATOR in called else set()
-    return OWN_ALLOCATORS.intersection(called) | through_realloc
-
-
-def own_models(called: Collection[str], defined: Collection[str], *, own_allocators: bool) -> frozenset[str]:
-    supplied = OWN_MODELS.intersection(called)
-    supplied |= {model for caller, model in MODEL_CALLED_BY.items() if caller in called and model not in defined}
-    if own_allocators or ERRNO_FUNCTION in called or not supplied.isdisjoint(MEMORY_WRITERS):
-        supplied |= allocators_called(called).difference(defined)
-    return supplied
+def own_models(called: Collection[str], defined: Collection[str]) -> frozenset[str]:
+    needed = {model for caller, model in MODEL_CALLED_BY.items() if caller in called}
+    return OWN_MODELS.intersection(called) | needed.difference(defined)
 
 
 def refused_models(called: Collection[str]) -> frozenset[str]:

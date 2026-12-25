@@ -7,9 +7,10 @@ from inductive_build_support import BOUNDED_HARNESS, CONTRACTS, INDUCTIVE_HARNES
 from inductive_replay_support import cbmc_checked
 from inductive_soundness_support import NO_LOOPS
 
+import leanc.backends.cbmc.library_models as model_choice
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
-from leanc.backends.cbmc.library_models import BYTES_LOST, PADDING_COMPARED
+from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, BYTES_LOST, PADDING_COMPARED, WRONG_BLOCK_SIZE
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.library_calls import LIBRARY_CALLS_LABEL
 from leanc.backends.inductive.program import TRUSTED_LIBRARY_STEM
@@ -110,16 +111,38 @@ def test_a_loop_of_an_own_model_is_no_obstacle(tmp_path, function, more):
     assert result.details["library_models"] == {"own": sorted([function, "putchar"]), "refused": []}
 
 
-BLOCK_OF_PAIRS = (
-    "    size_t last = (size_t)(c & 3);\n    char *pairs = malloc((last + 1) * 2 * sizeof(int));\n    pairs[8 * last + 7] = 1;\n"
-    "    assert(pairs[8 * last + 7] == 1);\n    free(pairs);\n"
+BLOCK = (
+    "    size_t n = (size_t)(c & 3) + 1;\n    char *block = malloc({size});\n    block[{last}] = 1;\n    assert(block[{last}] == 1);\n"
+    "    free(block);\n"
 )
+READ_RIGHT = BLOCK.format(size="n * sizeof(int)", last="4 * n - 1")
+HALF_IN_CBMC = BLOCK.format(size="n * 2 * sizeof(int)", last="8 * n - 1")
+LONGER_IN_CBMC = BLOCK.format(size="n * (unsigned char)sizeof(char[260])", last="4 * n")
+WITH_BLOCKS = HARNESS.replace("<stdio.h>", "<stdio.h>\n#include <stdlib.h>")
 
 
-def test_a_block_has_the_size_the_harness_asks_for(tmp_path):
-    result = _gate(tmp_path, "(unsigned char)c", BLOCK_OF_PAIRS, harness=HARNESS.replace("<stdio.h>", "<stdio.h>\n#include <stdlib.h>"))
-    assert result.outcome is Outcome.PASS, result.summary
+@pytest.mark.parametrize(
+    "more, outcome, repeated",
+    [(READ_RIGHT, Outcome.PASS, False), (HALF_IN_CBMC, Outcome.PASS, True), (LONGER_IN_CBMC, Outcome.INCONCLUSIVE, True)],
+    ids=["read right", "half the size", "a longer block"],
+)
+def test_the_gate_repeats_a_misread_program_with_blocks_of_bytes(tmp_path, more, outcome, repeated):
+    result = _gate(tmp_path, "(unsigned char)c", more, harness=WITH_BLOCKS)
+    assert result.outcome is outcome, result.summary
+    assert (BLOCKS_OF_BYTES_NOTE in result.details["notes"]) == repeated
+    assert all("dereference failure" in failure.description for failure in result.failures)
     assert result.details["library_models"]["own"] == ["malloc", "putchar"]
+    labels = [Path(run.stdout_path).name for run in result.invocations if run.stdout_path]
+    assert sum("verify_cbmc" in label for label in labels) == 1 + repeated, labels
+
+
+@pytest.mark.parametrize(
+    "more, summary", [(HALF_IN_CBMC, WRONG_BLOCK_SIZE), (LONGER_IN_CBMC, "")], ids=["half the size", "a longer block"]
+)
+def test_a_block_of_a_wrong_size_never_gives_a_verdict(tmp_path, monkeypatch, more, summary):
+    monkeypatch.setattr(model_choice, "BLOCKS_OF_BYTES", model_choice.BLOCKS_OF_ELEMENTS)
+    result = _gate(tmp_path, "(unsigned char)c", more, harness=WITH_BLOCKS)
+    assert (result.outcome, result.failures) == (Outcome.ERROR, []) and summary in result.summary, result.summary
 
 
 @pytest.mark.parametrize(

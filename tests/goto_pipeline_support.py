@@ -35,7 +35,7 @@ MAIN_WRAPPER = "void {entry}(void);\nint main(void)\n{{\n    {entry}();\n    ret
 
 
 def models_for(objects: ObjectSizes, *, assigns_ranges: bool = True) -> str:
-    library = inductive_library(set(), set(), set(), objects, own_allocators=False, assigns_ranges=assigns_ranges)
+    library = inductive_library(set(), set(), set(), objects, assigns_ranges=assigns_ranges)
     return INDUCTIVE_MODELS.read_text(encoding="utf-8") + library.text
 
 

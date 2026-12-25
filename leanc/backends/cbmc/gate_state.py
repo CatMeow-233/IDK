@@ -30,7 +30,13 @@ from leanc.backends.cbmc.execution import (
     tool_problem,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitInt
-from leanc.backends.cbmc.library_models import called_library_functions, library_models, refused_calls
+from leanc.backends.cbmc.library_models import (
+    BLOCKS_OF_BYTES_NOTE,
+    LibraryModels,
+    called_library_functions,
+    library_models,
+    refused_calls,
+)
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
@@ -48,7 +54,6 @@ from leanc.rules.assigned_conditions import (
     assigned_conditions_text,
     refused_conditions,
 )
-from leanc.rules.block_sizes import may_misread_a_block_size
 from leanc.rules.harness_assumptions import listed_assumptions
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
@@ -129,6 +134,7 @@ class CbmcGate:
     failures: list[FailureReport] = field(default_factory=list)
     platform: str | None = None
     inputs: ProgramInputs | None = None
+    models: LibraryModels | None = None
     runs: dict[Mode, CbmcRun] = field(default_factory=dict)
     reserved: dict[Mode, ReservedRecord] = field(default_factory=dict)
     bodiless_functions: list[str] = field(default_factory=list)
@@ -231,16 +237,24 @@ class CbmcGate:
         for reason in in_the_harness:
             self.record_unit_problem(self.ctx.spec.verification.harness, reason)
         self.details["library_models"]["refused"] = [call.detail() for call in refused]
-        models = library_models(
+        self.models = library_models(
             called,
             defined,
             malloc_may_fail=self.ctx.spec.verification.malloc_may_fail,
-            own_allocators=self.inputs.trees is None or may_misread_a_block_size(self.inputs.trees),
             objects=object_sizes(unit.symbols for unit in (harness, *editable)),
         )
-        if models is not None:
-            self.inputs = with_library_models(self.ctx, self.inputs, models.text)
-            self.details["library_models"]["own"] = list(models.functions)
+        if self.models is not None:
+            self.inputs = with_library_models(self.ctx, self.inputs, self.models.text)
+            self.details["library_models"]["own"] = list(self.models.functions)
+
+    def use_blocks_of_bytes(self) -> bool:
+        if self.models is None or self.models.with_blocks_of_bytes is None:
+            return False
+        self.models = LibraryModels(self.models.functions, self.models.with_blocks_of_bytes)
+        self.ctx.pool.discard()
+        self.inputs = with_library_models(self.ctx, self.inputs, self.models.text)
+        self.note(BLOCKS_OF_BYTES_NOTE)
+        return True
 
     def stopped(self, problem: ToolProblem) -> StageResult:
         self.diagnostics.extend(problem.diagnostics)

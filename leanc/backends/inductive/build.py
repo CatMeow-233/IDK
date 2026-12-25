@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -89,7 +89,6 @@ from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import Limits
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
-from leanc.rules.block_sizes import may_misread_a_block_size
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import HAVOC_SLICE, refused_models
@@ -138,6 +137,7 @@ class InductiveBuild:
     library: tuple[str, ...] = ()
     limits: Limits | None = None
     harness_view: ClangView | None = None
+    with_blocks_of_bytes: Callable[[ToolSteps], BuildProblem | None] | None = None
 
     @property
     def refused_calls(self) -> tuple[RefusedCall, ...]:
@@ -200,6 +200,7 @@ class _Builder:
     compared_harness: ComparedHarness | None = None
     harness_units: dict[BuildMode, TrustedUnit] = field(default_factory=dict)
     entries: tuple[FunctionEntry, ...] = ()
+    blocks_of_bytes: bool = False
 
     @property
     def claimed(self) -> list[str]:
@@ -390,11 +391,14 @@ class _Builder:
             defined,
             copy_models,
             object_sizes(program),
-            own_allocators=may_misread_a_block_size(self.result.trees),
             assigns_ranges=assigns_ranges,
         )
         self.result.library = library.functions
-        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, library.text)
+        text = library.text
+        if library.with_blocks_of_bytes is not None:
+            text = library.with_blocks_of_bytes if self.blocks_of_bytes else text
+            self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
+        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text)
         own = (*library.functions, *MEMORY_HELPERS, *([ASSIGNED_RANGE_HOOK] if assigns_ranges else []))
         return compile_trusted(self.steps, mode, path, compiles, own)
 
@@ -502,6 +506,13 @@ class _Builder:
             problem = step()
             if problem is not None:
                 return problem
+        return self.build_programs()
+
+    def build_with_blocks_of_bytes(self, steps: ToolSteps) -> BuildProblem | None:
+        self.steps, self.blocks_of_bytes = steps, True
+        return self.build_programs()
+
+    def build_programs(self) -> BuildProblem | None:
         verify = self.build_verify()
         if isinstance(verify, BuildProblem):
             return verify
