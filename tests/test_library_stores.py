@@ -11,6 +11,7 @@ from library_model_support import models_text, run_tool, symbol_table
 from leanc.backends.cbmc.library_models import memory_text, model_sections
 from leanc.backends.cbmc.object_sizes import ObjectSizes, object_sizes
 from leanc.backends.cbmc.symbol_table import SymbolTable
+from leanc.rules.library_models import LOST_STORE, MEMORY_WRITERS
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 STORES = Path(__file__).resolve().parent / "fixtures" / "library_models" / "stores.c"
@@ -446,6 +447,13 @@ def test_the_memory_helpers_know_which_blocks_have_a_type():
     assert used(_memory(words, blocks_are_bytes=False)) == ("leanc_unknown_typed_blocks", True)
     assert used(_memory(bytes_only)) == used(_memory(bytes_only, blocks_are_bytes=False)) == ("leanc_no_typed_blocks", True)
     assert used(_memory(words, blocks_apart=False)) == used(_memory(_sizes(window=8))) == ("leanc_unknown_typed_blocks", False)
+
+
+def test_only_the_bounded_gate_checks_that_the_written_object_is_known():
+    checked = [name for name, text in model_sections().items() if "__VERIFIER_leanc_known_object(" in text]
+    assert set(checked) == {*MEMORY_WRITERS, "leanc_known_object"}
+    text = model_sections()["leanc_known_object"]
+    assert LOST_STORE in text and text in _memory(_sizes(window=8)) and text not in _memory(_sizes(window=8), blocks_apart=False)
 
 
 @pytest.mark.parametrize("name", sorted(SIZES))

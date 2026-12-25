@@ -10,6 +10,7 @@ __all__ = [
     "ERRNO_FUNCTION",
     "FORMAT_ARGUMENT",
     "HAVOC_SLICE",
+    "LOST_STORE",
     "MEASURED_MODELS",
     "MEMORY_READERS",
     "MEMORY_WRITERS",
@@ -26,6 +27,7 @@ ERRNO_FUNCTION = "__errno_location"
 MOVING_ALLOCATOR = "realloc"
 MODEL_CALLED_BY = {"bzero": "memset"}
 HAVOC_SLICE = "__CPROVER_havoc_slice"
+LOST_STORE = "no known object behind the pointer that a memory function writes through"
 BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPROVER_array_replace", "__CPROVER_array_set"})
 FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})

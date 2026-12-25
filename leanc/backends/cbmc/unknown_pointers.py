@@ -5,6 +5,7 @@ from collections.abc import Collection, Iterable, Iterator, Sequence
 
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL
 from leanc.backends.cbmc.library_models import MEMORY_HELPER_PREFIX
+from leanc.backends.counterexample.trace import library_call_at_failure
 from leanc.foundation.models import Diagnostic
 from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import POINTER_TO_INTEGER
@@ -14,7 +15,8 @@ from leanc.rules.library_models import MEMORY_READERS, MEMORY_WRITERS
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects
 
 __all__ = [
-    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "pointers_made_from_integers", "unknown_pointer_diagnostic", "unknown_pointers",
+    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "lost_store", "pointers_made_from_integers", "unknown_pointer_diagnostic",
+    "unknown_pointers",
 ]
 
 UNKNOWN_POINTERS_DETAIL = "unknown_pointers"
@@ -22,12 +24,14 @@ UNKNOWN_POINTER_RULE_ID = "unknown-pointer"
 CPROVER_PREFIX = "__CPROVER_"
 TARGETS_KEY, POINTER_KEY = "PointsToSet", "Pointer"
 NULL_TARGET = "object_descriptor(NULL-object, "
+ANY_OBJECT = "unknown"
 UNKNOWN_TARGET_RE = re.compile(r"unknown|object_descriptor\((?:integer_address,.*|[^,]*\$object[!@#\d]*,.*)\)")
 RENAMING_RE = re.compile(r"[!@#]\d+")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
 MAX_POINTER_CHARS = 80
 HEAP_SCOPE = "symex_dynamic"
-JUDGED_HELPERS = {f"{MEMORY_HELPER_PREFIX}store": MEMORY_WRITERS | {"bzero"}, f"{MEMORY_HELPER_PREFIX}load": MEMORY_READERS}
+STORING, LOADING = f"{MEMORY_HELPER_PREFIX}store", f"{MEMORY_HELPER_PREFIX}load"
+JUDGED_HELPERS = {STORING: MEMORY_WRITERS | {"bzero"}, LOADING: MEMORY_READERS}
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in {function}()"
 UNKNOWN_OBJECT = (
     "CBMC drops a store through a pointer when it does not know every object the pointer may have; assign the pointer instead of choosing "
@@ -58,8 +62,11 @@ def _shown(pointer: str, units: Iterable[Unit]) -> str:
     return name[:MAX_POINTER_CHARS] + (f" in {scope}()" if scope else "")
 
 
-def _is_judged(pointer: str) -> bool:
-    return _scope(pointer) in JUDGED_HELPERS or not _scope(pointer).startswith(MEMORY_HELPER_PREFIX)
+def _is_judged(pointer: str, targets: Sequence[str]) -> bool:
+    scope = _scope(pointer)
+    if scope == STORING:
+        return bool(targets) and ANY_OBJECT not in targets
+    return scope == LOADING or not scope.startswith(MEMORY_HELPER_PREFIX)
 
 
 def _is_unknown(target: str) -> bool:
@@ -104,6 +111,11 @@ def _object_may_be_missing(targets: Sequence[str], *, chosen: bool) -> bool:
     return not targets
 
 
+def lost_store(violated: dict) -> str:
+    call = library_call_at_failure(violated.get("trace"), violated.get("property"))
+    return f"the pointer that {call[0]}() gets in {call[1].short()}" if call else "the pointer that a memory function gets"
+
+
 def pointers_made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
     for unit in units:
         for function, body in unit.functions.items():
@@ -117,7 +129,9 @@ def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None) -> 
     dereferenced = {
         message[POINTER_KEY]
         for message in messages
-        if TARGETS_KEY in message and _is_judged(message[POINTER_KEY]) and _object_may_be_missing(message[TARGETS_KEY], chosen=chosen)
+        if TARGETS_KEY in message
+        and _is_judged(message[POINTER_KEY], message[TARGETS_KEY])
+        and _object_may_be_missing(message[TARGETS_KEY], chosen=chosen)
     }
     shown = {_shown(pointer, units or ()) for pointer in dereferenced}
     return sorted(shown.union(pointers_made_from_integers(units or ()) if chosen else ()))

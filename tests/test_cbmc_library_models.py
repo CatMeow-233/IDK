@@ -10,6 +10,7 @@ from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS
 from leanc.backends.cbmc.library_models import LIBRARY_MODEL_RULE_ID, model_sections
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -41,6 +42,7 @@ UNCHECKED_BLOCK = (
     '#include "p.h"\n#include <errno.h>\n#include <stdlib.h>\nint twice(int value)\n{\n    errno = 0;\n    int *kept = malloc(sizeof *kept);\n'
     "    *kept = value;\n    value = *kept;\n    free(kept);\n    return value * 2;\n}\n"
 )
+KEEP = "#include <stddef.h>\nint twice(int value);\nvoid keep(unsigned *copy, const unsigned *words, size_t count);\n"
 KEEPS_WORDS = (
     '#include "p.h"\n#include <string.h>\nint twice(int value)\n{\n    return value * 2;\n}\n'
     "void keep(unsigned *copy, const unsigned *words, size_t count)\n{\n    memcpy(copy, words, count * sizeof copy[0]);\n}\n"
@@ -53,6 +55,21 @@ ARRAYS_OF_THE_HARNESS = """int main(void)
     keep(copy, words, count);
     LEANC_REACH("kept");
     assert(copy[count - 1] == 0 && twice(1) == 2);
+    return 0;
+}
+"""
+COPY_WHERE_A_PREDICATE_HOLDS = """unsigned *nondet_place(void);
+int main(void)
+{
+    unsigned words[1] = {7}, copy[1] = {0}, other[1] = {0}, *place = nondet_place();
+    if (nondet_bool()) {
+        place = other;
+    }
+    if (__CPROVER_same_object(place, copy) && __CPROVER_POINTER_OFFSET(place) == 0) {
+        keep(place, words, 1);
+        LEANC_REACH("kept");
+        assert(copy[0] == CLAIMED && twice(1) == 2);
+    }
     return 0;
 }
 """
@@ -137,9 +154,18 @@ def test_a_static_function_of_the_harness_answers_no_call_of_the_editable_code(
 
 
 def test_a_copy_into_an_array_that_only_the_harness_has_reaches_its_last_word(tmp_path, needs_cbmc, needs_dwarfdump):
-    header = "#include <stddef.h>\nint twice(int value);\nvoid keep(unsigned *copy, const unsigned *words, size_t count);\n"
-    result = run_cbmc(replay_project(tmp_path, ARRAYS_OF_THE_HARNESS, KEEPS_WORDS, header, gates=("compile", "cbmc")))
+    result = run_cbmc(replay_project(tmp_path, ARRAYS_OF_THE_HARNESS, KEEPS_WORDS, KEEP, gates=("compile", "cbmc")))
     assert result.outcome is Outcome.FAIL and result.details["library_models"]["own"] == ["memcpy"], result.summary
+
+
+@pytest.mark.parametrize("claimed", [0, 7])
+def test_a_copy_that_cbmc_loses_is_refused_with_the_line_of_the_call(tmp_path, needs_cbmc, needs_dwarfdump, claimed):
+    harness = COPY_WHERE_A_PREDICATE_HOLDS.replace("CLAIMED", str(claimed))
+    result = run_cbmc(replay_project(tmp_path, harness, KEEPS_WORDS, KEEP, gates=("compile", "cbmc")))
+    [pointer] = result.details[UNKNOWN_POINTERS_DETAIL]
+    assert pointer == "the pointer that memcpy() gets in src/p.c:9 in keep()" and pointer in result.summary
+    assert result.outcome is (Outcome.FAIL if claimed else Outcome.INCONCLUSIVE) and len(result.failures) == bool(claimed)
+    assert len(result.details[APPROVED_FILE_PROBLEMS]) == 1
 
 
 @pytest.mark.parametrize(("may_fail", "outcome"), [(True, Outcome.FAIL), (False, Outcome.PASS)])

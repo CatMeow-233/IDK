@@ -105,6 +105,7 @@ __CPROVER_HIDE:;
 #line 1 "<builtin-library-memcpy>"
 static void __VERIFIER_leanc_load(char *copy, const char *src);
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
+static void __VERIFIER_leanc_known_object(const char *pointer);
 
 void *memcpy(void *dst, const void *src, __CPROVER_size_t n)
 {
@@ -118,6 +119,7 @@ __CPROVER_HIDE:;
     if (n > 0) {
         char bytes[n];
         __VERIFIER_leanc_load(bytes, src);
+        __VERIFIER_leanc_known_object(dst);
         __VERIFIER_leanc_store(dst, bytes, n);
     }
     return dst;
@@ -126,6 +128,7 @@ __CPROVER_HIDE:;
 #line 1 "<builtin-library-memmove>"
 static void __VERIFIER_leanc_load(char *copy, const char *src);
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
+static void __VERIFIER_leanc_known_object(const char *pointer);
 
 void *memmove(void *dst, const void *src, __CPROVER_size_t n)
 {
@@ -135,6 +138,7 @@ __CPROVER_HIDE:;
     if (n > 0) {
         char bytes[n];
         __VERIFIER_leanc_load(bytes, src);
+        __VERIFIER_leanc_known_object(dst);
         __VERIFIER_leanc_store(dst, bytes, n);
     }
     return dst;
@@ -142,6 +146,7 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-memset>"
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
+static void __VERIFIER_leanc_known_object(const char *pointer);
 
 void *memset(void *s, int c, __CPROVER_size_t n)
 {
@@ -150,6 +155,7 @@ __CPROVER_HIDE:;
     if (n > 0) {
         unsigned char bytes[n];
         __CPROVER_array_set(bytes, (unsigned char)c);
+        __VERIFIER_leanc_known_object(s);
         __VERIFIER_leanc_store(s, (const char *)bytes, n);
     }
     return s;
@@ -157,6 +163,7 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-__builtin_memset>"
 static void __VERIFIER_leanc_store(char *dst, const char *bytes, __CPROVER_size_t n);
+static void __VERIFIER_leanc_known_object(const char *pointer);
 
 void *__builtin_memset(void *s, int c, __CPROVER_size_t n)
 {
@@ -165,6 +172,7 @@ __CPROVER_HIDE:;
     if (n > 0) {
         unsigned char bytes[n];
         __CPROVER_array_set(bytes, (unsigned char)c);
+        __VERIFIER_leanc_known_object(s);
         __VERIFIER_leanc_store(s, (const char *)bytes, n);
     }
     return s;
@@ -172,12 +180,14 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-__CPROVER_havoc_slice>"
 static void __VERIFIER_leanc_make_arbitrary(void *dst, __CPROVER_size_t n);
+static void __VERIFIER_leanc_known_object(const char *pointer);
 
 void __CPROVER_havoc_slice(void *p, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
     __CPROVER_assert(__CPROVER_w_ok(p, n), "havoc_slice region writeable");
     if (n > 0) {
+        __VERIFIER_leanc_known_object(p);
         __VERIFIER_leanc_make_arbitrary(p, n);
     }
 }
@@ -624,6 +634,16 @@ static void __VERIFIER_leanc_after_havoc(char *kept, char *dst, __CPROVER_size_t
 __CPROVER_HIDE:;
     char leanc_any_bytes[n];
     __VERIFIER_leanc_after_store(kept, dst, leanc_any_bytes, n, way);
+}
+
+#line 1 "<builtin-library-leanc_known_object>"
+static void __VERIFIER_leanc_known_object(const char *pointer)
+{
+__CPROVER_HIDE:;
+    if (!__VERIFIER_leanc_known_offset(pointer - __CPROVER_POINTER_OFFSET(pointer))) {
+        const char *first = pointer, *second = pointer;
+        __CPROVER_assert(!__CPROVER_w_ok(pointer, 1) || *first == *second, "no known object behind the pointer that a memory function writes through");
+    }
 }
 
 #line 1 "<builtin-library-leanc_no_typed_blocks>"

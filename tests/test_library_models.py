@@ -46,7 +46,7 @@ ALLOCATIONS = FIXTURES / "allocations.c"
 TOOL_TIMEOUT_S = 240
 HELPER_SECTIONS = {
     "leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails", "leanc_memory",
-    "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK,
+    "leanc_known_object", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK,
 }
 DFCC_LIBRARY = "__CPROVER_contracts_library"
 NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
