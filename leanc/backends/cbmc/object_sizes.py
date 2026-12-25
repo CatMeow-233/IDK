@@ -154,7 +154,7 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
     listed = list(tables)
     defined = {symbol.name for table in listed for symbol in table.values() if symbol.has_value}
     named, blocks, elements, block_elements, other_objects = [1], [1], [0], [0], False
-    moved, bools_in_blocks = [LONGEST_NUMBER], False
+    moved = [LONGEST_NUMBER]
     for table in listed:
         types = TypeSizes(table)
         for symbol in table.values():
@@ -168,7 +168,6 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             value = symbol.value_node
             elements += [_element(types, node) for node in _addressed_objects(value)]
             block_elements += [_array_element(types, node) for node in _measured_types(value, (ALLOCATORS | WRITERS) - defined)]
-            bools_in_blocks |= any(_bool_unit(types, node) for node in _measured_types(value))
             moved += [_array_element(types, node) for node in _moved_types(value)]
             for sizes, by_own_model in _allocations(value):
                 blocks.append(prod(map(_constant, sizes)) if sizes else UNKNOWN_SIZE)
@@ -184,5 +183,5 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
         every_object_fits=every_named_object_fits and max(blocks) <= CBMC_LONGEST_FLATTENED_ARRAY,
         every_named_object_fits=every_named_object_fits,
         other_objects=other_objects,
-        long_elements_stay=longest_block_element > max(moved) and not bools_in_blocks,
+        long_elements_stay=longest_block_element > max(moved),
     )

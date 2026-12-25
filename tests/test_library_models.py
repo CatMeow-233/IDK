@@ -298,24 +298,39 @@ A_LIST_THAT_GROWS = """struct table *tables = malloc((n + 1) * sizeof *tables);
     list[1] = given[2];
     list = realloc(list, 3 * sizeof *list);
     __CPROVER_assert(tables[n].cells[1] == given[1] && list[1] == given[2], "holds");"""
-AN_ARBITRARY_TRUTH_VALUE = """struct flagged { _Bool set; long id[2]; } *flags = malloc((n + 1) * sizeof *flags);
+FLAGS_MOVED = """struct flagged {{ _Bool set; long id[2]; }} *flags = malloc((n + 1) * sizeof *flags);
     unsigned char before = *(unsigned char *)&flags[k].set;
-    size_t size = (n + 2) * sizeof *flags;
+    size_t size = {} * sizeof *flags;
     flags = realloc(flags, size);
-    __CPROVER_assert(*(unsigned char *)&flags[k].set == before, "holds");"""
+    __CPROVER_assert(*(unsigned char *)&flags[{}].set {}, "holds");"""
+UP_TO_ANY_LENGTH, UP_TO_A_CONSTANT_LENGTH = "(n + 2)", "6"
 A_COPY_IN_ONE_CLEARED_BLOCK = A_COPY_IN_A_BLOCK.replace("malloc(", "calloc(1, ")
 
 
 @pytest.mark.parametrize(
     "body",
-    [A_BLOCK_OF_A_KNOWN_SIZE, A_COPY_IN_A_BLOCK, A_COPY_IN_ONE_CLEARED_BLOCK, A_LIST_THAT_GROWS, AN_ARBITRARY_TRUTH_VALUE],
-    ids=["a loop bound in it", "a copy of n elements", "a copy into one cleared block", "a list that grows", "any byte in a _Bool"],
+    [
+        A_BLOCK_OF_A_KNOWN_SIZE, A_COPY_IN_A_BLOCK, A_COPY_IN_ONE_CLEARED_BLOCK, A_LIST_THAT_GROWS,
+        *(FLAGS_MOVED.format(length, "k", "== before") for length in (UP_TO_ANY_LENGTH, UP_TO_A_CONSTANT_LENGTH)),
+    ],
+    ids=[
+        "a loop bound in it", "a copy of n elements", "a copy into one cleared block", "a list that grows",
+        "any byte in a moved _Bool", "any byte in a _Bool moved to a constant size",
+    ],
 )
 def test_a_block_keeps_what_is_written_into_it(tmp_path, needs_cbmc, body):
     source = tmp_path / "blocks.c"
     source.write_text(BLOCKS.format(body=body))
     results = _results(tmp_path, source, _with_own_models(tmp_path, source, malloc_may_fail=False), "--unwind", "5", *CHECKS)
     assert results["holds"] == SUCCESS and FAILURE not in results.values()
+
+
+@pytest.mark.parametrize("length", [UP_TO_ANY_LENGTH, UP_TO_A_CONSTANT_LENGTH])
+def test_the_new_part_of_a_moved_block_holds_any_byte(tmp_path, needs_cbmc, length):
+    source = tmp_path / "blocks.c"
+    source.write_text(BLOCKS.format(body=FLAGS_MOVED.format(length, "n + 1", "<= 1")))
+    results = _results(tmp_path, source, _with_own_models(tmp_path, source, malloc_may_fail=False), "--unwind", "5", *CHECKS)
+    assert {text for text, status in results.items() if status != SUCCESS} == {"holds"}
 
 
 CALLS = """#include <stdio.h>

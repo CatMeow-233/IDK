@@ -196,10 +196,6 @@ SIZES = {
     "block of records that grows": (
         "struct record *block = realloc(malloc(1), n * sizeof *block); free(block);", _sizes(element=16, block=16, window=8, fits=False)
     ),
-    "block of records with a truth value": (
-        "struct { long id[2]; _Bool set; } *block = malloc(n * sizeof *block); free(block);",
-        _sizes(element=24, block=24, window=8, fits=False),
-    ),
     "block of any number of bytes": ("char *block = calloc(n, 1); free(block);", _sizes(window=8, fits=False)),
     "record with room behind it": ("struct list *list = malloc(sizeof *list + 8); free(list);", _sizes(element=52, block=52, window=60, stay=True)),
     "record with any room behind it": (
