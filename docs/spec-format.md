@@ -257,7 +257,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 
 | 類別 | CBMC 漏掉、由 Lean C 補上的 | 拒絕（`operand-types`，`TOOL_ERROR`） |
 |---|---|---|
-| `bounds` | 離開成員陣列或二維陣列一列、但仍在同一物件內的索引（`s.a[-1]`、`grid[r][-1]`、`p->a[4]`）；由 0 往下迴繞的 `size_t` 索引（`n` 為 0 時的 `own[n - 1]`）；`&t[i]`（`i` 可等於長度；`*&t[i]` 與 `(&t[i])->m` 不可） | 靜態初始值中落在陣列外、或不是數字而讀不出的成員陣列索引 |
+| `bounds` | 離開成員陣列或二維陣列一列、但仍在同一物件內的索引（`s.a[-1]`、`grid[r][-1]`、`p->a[4]`）；由 0 往下迴繞的 `size_t` 索引（`n` 為 0 時的 `own[n - 1]`）；`&t[i]`（`i` 可等於長度；`*&t[i]` 與 `(&t[i])->m` 不可）；函式庫函式讀寫超出其引數所來自的成員陣列或一列（`strcpy(p->nick, name)`、`memcpy(p->key, s, n)`、`strlen(p->code)`，也經由 `?:` 與同一函式的區域指標） | 靜態初始值中落在陣列外、或不是數字而讀不出的成員陣列索引 |
 | `pointer` | | 由其他型別的指標得到的函式指標（`(int (*)(int))narrow`；CBMC 接受型別相近的函式）；轉換為以 `typeof` 寫出的指標型別 |
 | `div-by-zero` | 浮點數除以 `-0.0` | |
 | 所有強制類別 | CBMC 不計算的運算式：只有 `default` 的 `switch`、`return (void)t[i];`、`__builtin_prefetch` 的位址、`__builtin_expect` 的第二個引數 | |
