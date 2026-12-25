@@ -70,8 +70,9 @@ ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON})
 BLOCK_SIZE_CHECK = "leanc_model: the block has the size the program asks for"
 WRONG_BLOCK_SIZE = "CBMC gives a block of the heap another size than the program asks for, so nothing this run reports counts"
 BLOCKS_OF_BYTES_NOTE = (
-    "CBMC gave a block of the heap another size than the program asks for, or failed, where it takes the type of the elements from a "
-    "sizeof in the size; nothing of that run counts, and the runs were repeated with blocks of bytes, which have the size asked for"
+    "where CBMC took the type of the elements of a heap block from a sizeof in its size, it gave a block another size than the program "
+    "asks for, failed, or could not make a range of a block arbitrary; nothing of that run counts, and the runs were repeated with "
+    "blocks of bytes, which have the size asked for"
 )
 MODEL_NOT_MEASURED = (
     "CBMC's model of it is not known to allow every result and effect of the C library, so CBMC could miss behaviour "

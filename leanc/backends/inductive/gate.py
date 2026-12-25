@@ -76,7 +76,7 @@ class _Runs:
     version: str | None = None
     platform: str | None = None
     unwind_cut: bool = False
-    block_sizes_hold: bool = False
+    counts: bool = False
     loops: dict[str, EvidencedLoop] = field(default_factory=dict)
     property_classes: dict[str, int] = field(default_factory=dict)
     checks: list[dict] = field(default_factory=list)
@@ -174,7 +174,10 @@ class _Gate:
         results = beside_the_block_sizes(checked.results, self.build.library)
         if results is None:
             return tool_error(WRONG_BLOCK_SIZE)
-        self.runs.block_sizes_hold = True
+        incomplete = incomplete_ranges(not_holding(results), self.build.contracts)
+        if incomplete and self.build.with_blocks_of_bytes is not None:
+            return tool_error(incomplete[0].detail)
+        self.runs.counts = True
         self.runs.checks = results
         tally = tally_properties(results)
         self.runs.property_classes = property_class_counts(results)
@@ -204,7 +207,7 @@ class _Gate:
             self.findings.append(Finding(evidence.problem.reason, evidence.problem.describe()))
         unmodelled = unmodelled_functions(checked.run.output, self.build.bodiless)
         self.details["unmodelled_bodiless"] = unmodelled
-        self.findings += incomplete_ranges(not_holding(results), self.build.contracts)
+        self.findings += incomplete
         failed = [result for result in not_holding(results) if result.get("property") != COMPLETENESS_CHECK]
         self.findings += property_findings(failed, frozenset(unmodelled), checked.run.raw_ref)
         self.findings += callee_findings(unmodelled)
@@ -253,7 +256,7 @@ class _Gate:
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(made).message)] if made else []
         diagnostics = list(self.diagnostics)
         problem = self.check_programs(steps)
-        failed = problem is not None and problem.outcome is Outcome.ERROR and not self.runs.block_sizes_hold
+        failed = problem is not None and problem.outcome is Outcome.ERROR and not self.runs.counts
         if not failed or self.build.with_blocks_of_bytes is None:
             return problem
         self.ctx.pool.discard()

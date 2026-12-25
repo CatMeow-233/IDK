@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -21,6 +20,7 @@ from inductive_gate_support import (
     supplied_codes,
     with_class,
     with_description,
+    with_one_kind_of_block,
 )
 from inductive_replay_support import mutated
 
@@ -28,7 +28,7 @@ import leanc.backends.inductive.build as inductive_build
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, CHANGED_WITHOUT_EDITABLE_FILES, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.execution import STOPPED_RUN_RULE
-from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, WRONG_BLOCK_SIZE, inductive_library
+from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, WRONG_BLOCK_SIZE
 from leanc.backends.inductive.evidence import LOOP_PROPERTY_CLASSES
 from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL
 from leanc.foundation.reasons import Reason
@@ -49,9 +49,6 @@ OTHER_HARNESS_TEXT = {"stdout": "CBMC version 5.95.1\n"}
 
 @pytest.fixture(autouse=True)
 def a_failed_run_is_not_repeated(monkeypatch):
-    def with_one_kind_of_block(*given, **ranges):
-        return replace(inductive_library(*given, **ranges), with_blocks_of_bytes=None)
-
     monkeypatch.setattr(inductive_build, "inductive_library", with_one_kind_of_block)
 
 
