@@ -152,7 +152,8 @@ _TOKEN_RULES: list[TokenRule] = [
                "C23 unreachable()"),
     TokenRule("TERMINATION", re.compile(r"\b__builtin_(?:trap|debugtrap|abort)\b"), "trapping built-in"),
     TokenRule("TOOL_DIVERGENCE", re.compile(r"\b__builtin_(?:constant_p|object_size|dynamic_object_size)\b"),
-               "optimisation-dependent built-in"),
+               "optimisation-dependent built-in (where a C library macro spells it, as tolower() does under -O2, call the "
+               "function: (tolower)(c))"),
     TokenRule("TOOL_DIVERGENCE", re.compile(r"\b_Generic\b"), "type-selecting _Generic (CBMC and clang can select "
                "different associations)"),
     TokenRule("TOOL_DIVERGENCE", re.compile(r"\b__builtin_(?:types_compatible_p|classify_type)\b"),
