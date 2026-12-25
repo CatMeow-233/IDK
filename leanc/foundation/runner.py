@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import selectors
 import shutil
@@ -9,7 +10,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -19,6 +20,7 @@ try:
 except ImportError:
     resource = None
 
+from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import Redaction, environment_redaction
 from leanc.foundation.sandbox import Sandbox, SandboxKind, SandboxMounts
@@ -41,8 +43,16 @@ PIPE_CHUNK_BYTES = 64 * 1024
 SELECT_POLL_INTERVAL_S = 0.25
 MIN_REAP_WAIT_S = 0.1
 KILLED_CHILD_REAP_TIMEOUT_S = 5
-CPU_HARD_LIMIT_GRACE_S = 1
-STDOUT, STDERR, STDIN = "stdout", "stderr", "stdin"
+CPU_HARD_LIMIT_GRACE_S = 5
+WALL_SECONDS_PER_CPU_SECOND = 4
+SIGNAL_EXIT_STATUS_BASE = 128
+CPU_TIME = "s of CPU time"
+WALL_CLOCK_TIME = "s of wall-clock time"
+CPU_LIMIT_SIGNAL = getattr(signal, "SIGXCPU", None)
+GCC_CHILD_ENDED_BY_CPU_LIMIT = "CPU time limit exceeded signal terminated program"
+LLVM_SIGNAL_REPORT = "\nStack dump:\n"
+LLVM_EXITS_AFTER_A_REPORTED_SIGNAL = (0, 1)
+STDOUT, STDERR, STDIN, ABANDONED = "stdout", "stderr", "stdin", "abandoned"
 
 PREEXEC_HOOK_FAILED = subprocess.SubprocessError
 LAUNCH_FAILURES = (OSError, ValueError, PREEXEC_HOOK_FAILED)
@@ -69,6 +79,7 @@ DEFAULT_PATH = _default_path_for()
 class Limits:
     timeout_s: float = 60.0
     cpu_s: int | None = None
+    busy_until: float | None = None
     memory_mb: int | None = None
     max_output_bytes: int = 4 * MIB
     max_file_mb: int | None = 512
@@ -89,6 +100,8 @@ class ProcResult:
     sandbox: SandboxKind = "none"
     error: str | None = None
     display_argv: list[str] = field(default_factory=list)
+    time_limit: str = ""
+    cpu_s: float = 0.0
 
     @property
     def ok(self) -> bool:
@@ -100,11 +113,13 @@ class ProcResult:
         run_dir: Path | None = None,
         log_name: str | None = None,
         note: str | None = None,
+        stdout_path: str | None = None,
     ) -> ToolInvocation:
         redact = environment_redaction()
-        out_rel = err_rel = None
+        err_rel = None
         if run_dir is not None and log_name:
-            out_rel, err_rel = self._write_redacted_logs(Path(run_dir), log_name, redact)
+            stdout_path = stdout_path or _redacted_log(run_dir, f"{log_name}.stdout.txt", self.stdout, redact)
+            err_rel = _redacted_log(run_dir, f"{log_name}.stderr.txt", self.stderr, redact)
         notes = [n for n in (note, self.error) if n]
         return ToolInvocation(
             tool=tool,
@@ -116,19 +131,17 @@ class ProcResult:
             output_truncated=self.output_truncated,
             duration_s=round(self.duration_s, 3),
             sandbox=self.sandbox,
-            stdout_path=out_rel,
+            stdout_path=stdout_path,
             stderr_path=err_rel,
             note="; ".join(notes) if notes else None,
         )
 
-    def _write_redacted_logs(self, run_dir: Path, log_name: str, redact: Redaction) -> tuple[str, str]:
-        logs = run_dir / "logs"
-        logs.mkdir(parents=True, exist_ok=True)
-        out_path = logs / f"{log_name}.stdout.txt"
-        err_path = logs / f"{log_name}.stderr.txt"
-        out_path.write_text(redact(self.stdout), encoding="utf-8")
-        err_path.write_text(redact(self.stderr), encoding="utf-8")
-        return str(out_path.relative_to(run_dir)), str(err_path.relative_to(run_dir))
+
+def _redacted_log(run_dir: Path, name: str, text: str, redact: Redaction) -> str:
+    path = Path(run_dir) / "logs" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(redact(text), encoding="utf-8")
+    return str(path.relative_to(run_dir))
 
 
 def minimal_env(extra: Mapping[str, str] | None = None, home: str | None = None) -> dict[str, str]:
@@ -164,6 +177,25 @@ def _within_inherited_hard_limit(limit: int, wanted: int) -> bool:
     assert resource is not None
     _, hard = resource.getrlimit(limit)
     return hard == resource.RLIM_INFINITY or wanted <= hard
+
+
+def _enforced_limits(limits: Limits, now: float) -> Limits:
+    cpu_s = math.ceil(limits.timeout_s)
+    if limits.busy_until is None or resource is None:
+        return limits
+    if not _within_inherited_hard_limit(resource.RLIMIT_CPU, cpu_s + CPU_HARD_LIMIT_GRACE_S):
+        return limits
+    wall_s = max(limits.timeout_s, min(WALL_SECONDS_PER_CPU_SECOND * limits.timeout_s, limits.busy_until - now))
+    return replace(limits, timeout_s=wall_s, cpu_s=cpu_s)
+
+
+def _reached_cpu_limit(returncode: int | None, stderr: str, cpu_s: int, duration_s: float) -> bool:
+    if CPU_LIMIT_SIGNAL is None:
+        return False
+    if returncode in (-CPU_LIMIT_SIGNAL, SIGNAL_EXIT_STATUS_BASE + CPU_LIMIT_SIGNAL):
+        return True
+    llvm_tool_went_on = returncode in LLVM_EXITS_AFTER_A_REPORTED_SIGNAL and LLVM_SIGNAL_REPORT in stderr
+    return round(duration_s) >= cpu_s and (llvm_tool_went_on or GCC_CHILD_ENDED_BY_CPU_LIMIT in stderr)
 
 
 def _can_apply_address_space_limit() -> bool:
@@ -248,16 +280,22 @@ class _PumpEnd(Enum):
     OUTPUTS_CLOSED = "outputs-closed"
     DEADLINE_PASSED = "deadline-passed"
     OUTPUT_CAP_EXCEEDED = "output-cap-exceeded"
+    ABANDONED = "abandoned"
 
 
 class _StreamPump:
-    def __init__(self, proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int):
+    def __init__(
+        self, proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter
+    ):
         assert proc.stdout is not None and proc.stderr is not None
         self._proc = proc
+        self._cpu = cpu
         self._max_output_bytes = max_output_bytes
         self._selector = selectors.DefaultSelector()
         self._selector.register(proc.stdout, selectors.EVENT_READ, STDOUT)
         self._selector.register(proc.stderr, selectors.EVENT_READ, STDERR)
+        if abandoned is not None:
+            self._selector.register(abandoned, selectors.EVENT_READ, ABANDONED)
         self._open_outputs = 2
         self._stdin = memoryview(stdin_data if stdin_data is not None else b"")
         self._stdin_pos = 0
@@ -280,7 +318,10 @@ class _StreamPump:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return _PumpEnd.DEADLINE_PASSED
+            self._cpu.sample()
             for key, _ in self._selector.select(timeout=min(remaining, SELECT_POLL_INTERVAL_S)):
+                if key.data == ABANDONED:
+                    return _PumpEnd.ABANDONED
                 if key.data == STDIN:
                     self._write_stdin_chunk(key.fd)
                 else:
@@ -416,10 +457,10 @@ class _ThreadedStreamPump:
                 self._stdin_closed = True
 
 
-def _stream_pump(proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int):
+def _stream_pump(proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter):
     if os.name == "nt":
         return _ThreadedStreamPump(proc, stdin_data, max_output_bytes)
-    return _StreamPump(proc, stdin_data, max_output_bytes)
+    return _StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu)
 
 
 def _popen_platform_kwargs(limits: Limits) -> dict:
@@ -478,14 +519,16 @@ def run_command(
     stdin_data: bytes | None = None,
     sandbox: "Sandbox | None" = None,
     mounts: "SandboxMounts | None" = None,
+    abandoned: int | None = None,
 ) -> ProcResult:
     display_argv = _validated_argv(argv)
-    limits = limits or Limits()
+    requested = limits or Limits()
     cwd = str(cwd)
     program_env = dict(env) if env is not None else minimal_env()
     launch = _plan_launch(display_argv, cwd, program_env, sandbox, mounts)
 
     start = time.monotonic()
+    limits = _enforced_limits(requested, start)
     try:
         proc = subprocess.Popen(
             launch.argv,
@@ -515,7 +558,8 @@ def run_command(
         )
 
     deadline = start + float(limits.timeout_s)
-    pump = _stream_pump(proc, stdin_data, limits.max_output_bytes)
+    cpu = CpuMeter(proc.pid, start)
+    pump = _stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu)
     pump_end = pump.run_until(deadline)
     if pump_end is not _PumpEnd.OUTPUTS_CLOSED:
         _kill_group(proc)
@@ -530,16 +574,25 @@ def run_command(
     proc.stderr.close()
 
     rc = proc.returncode
+    duration_s = time.monotonic() - start
+    stderr = pump.output[STDERR].decode("utf-8", errors="replace")
+    time_limit = ""
+    if pump_end is _PumpEnd.DEADLINE_PASSED or reap_timed_out:
+        time_limit = f"{math.ceil(limits.timeout_s)} {WALL_CLOCK_TIME}"
+    elif limits is not requested and _reached_cpu_limit(rc, stderr, limits.cpu_s, duration_s):
+        time_limit = f"{limits.cpu_s} {CPU_TIME}"
     return ProcResult(
         argv=launch.argv,
         cwd=cwd,
         exit_code=rc if rc is not None and rc >= 0 else None,
         signal=-rc if rc is not None and rc < 0 else None,
-        timed_out=pump_end is _PumpEnd.DEADLINE_PASSED or reap_timed_out,
+        timed_out=bool(time_limit),
         output_truncated=pump.truncated,
-        duration_s=time.monotonic() - start,
+        duration_s=duration_s,
         stdout=pump.output[STDOUT].decode("utf-8", errors="replace"),
-        stderr=pump.output[STDERR].decode("utf-8", errors="replace"),
+        stderr=stderr,
         sandbox=launch.sandbox_kind,
         display_argv=display_argv,
+        time_limit=time_limit,
+        cpu_s=cpu.at_most_s(),
     )

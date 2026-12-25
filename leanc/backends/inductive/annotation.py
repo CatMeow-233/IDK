@@ -1,8 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+import re
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 
+from leanc.lang.c_expr import names_in, used_pointers
+from leanc.lang.c_lexer import CSource
 from leanc.rules.loop_contracts import LoopContract
 from leanc.rules.loop_sites import (
     FunctionEntry,
@@ -13,10 +17,16 @@ from leanc.rules.loop_sites import (
     function_entries,
     function_probe_insertion,
     function_probe_label,
+    jump_insertions,
     loop_probe_insertion,
     loop_probe_label,
     loop_sites,
 )
+from leanc.rules.pointer_uses import not_null
+
+FOR = "for"
+FIRST_CLAUSE_RE = re.compile(r"[^;]*")
+NAME_RE = re.compile(r"\w+")
 
 
 @dataclass(frozen=True)
@@ -76,8 +86,26 @@ def _in_unit(unit: EditableUnit, matched: Sequence[MatchedLoop]) -> list[Matched
     return [item for item in matched if item.site.file == unit.rel]
 
 
+def _pointers_before(unit: EditableUnit, item: MatchedLoop) -> Iterator[str]:
+    contract, start = item.contract, item.site.start
+    set_by_the_loop = NAME_RE.findall(FIRST_CLAUSE_RE.match(unit.pp, start).group()) if item.site.keyword == FOR else []
+    for clause in (*contract.assigns, *contract.invariant, contract.decreases):
+        yield from (pointer.render() for pointer in used_pointers(clause) if names_in(pointer).isdisjoint(set_by_the_loop))
+
+
+def with_clause_pointers_checked(unit: EditableUnit, matched: Sequence[MatchedLoop]) -> EditableUnit:
+    blocks = CSource(unit.pp).pairs_nodirectives
+    texts: dict[int, str] = defaultdict(str)
+    for item in _in_unit(unit, matched):
+        texts[blocks[item.site.body_open] + 1] += " }"
+    for item in _in_unit(unit, matched):
+        texts[item.site.start] += "{ " + "".join(map(not_null, dict.fromkeys(_pointers_before(unit, item))))
+    return replace(unit, pp=annotate(unit.pp, [Insertion(offset, text) for offset, text in texts.items()]))
+
+
 def verify_text(unit: EditableUnit, matched: Sequence[MatchedLoop], entries: Sequence[Insertion] = ()) -> str:
-    return annotate(unit.pp, [*(contract_insertion(item) for item in _in_unit(unit, matched)), *entries])
+    loops = _in_unit(unit, matched)
+    return annotate(unit.pp, [*(contract_insertion(item) for item in loops), *jump_insertions(unit.pp, loops), *entries])
 
 
 def vacuity_text(unit: EditableUnit, matched: Sequence[MatchedLoop], entries: Sequence[FunctionEntry]) -> str:

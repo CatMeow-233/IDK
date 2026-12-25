@@ -1,0 +1,48 @@
+leanc_spec: 1
+spec_id: inductive-moved-index
+version: 1
+title: An index that a loop contract makes arbitrary
+requirement: |
+  Move the cursor n times and write 0 where it stood; the third value must stay as it is.
+language: {name: c, standard: c17}
+target:
+  function: write_twice
+  signature: "void write_twice(struct cursor *c, int *cells, int n)"
+  params:
+    - {name: c, type: "struct cursor *", description: "cursor"}
+    - {name: cells, type: "int *", description: "three values"}
+    - {name: n, type: "int", description: "number of moves"}
+  returns:
+    type: void
+    description: "nothing"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "the third value is unchanged"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/cursor.c]
+  headers: [include/cursor.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_cursor.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 5
+  timeout_s: 120
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [write_twice]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

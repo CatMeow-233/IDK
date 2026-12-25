@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import os
 import re
 from collections import defaultdict
 from collections.abc import Iterator
 from itertools import chain
 
-from leanc.lang.clang_ast import KIND_KEY, PLACE_KEY, VAR_DECL
+from leanc.lang.clang_ast import KIND_KEY, VAR_DECL
 from leanc.rules.clang_nodes import (
     ARRAY_DECAY,
     BINARY_OPERATOR,
@@ -26,6 +25,7 @@ from leanc.rules.clang_nodes import (
     called_function,
     inner,
     is_automatic,
+    is_in_the_project,
     nodes,
     parts_of_the_object,
     taken_addresses,
@@ -50,7 +50,7 @@ Declared = tuple[str, str]
 
 
 def _requests_an_alignment(unit: Unit) -> bool:
-    in_the_project = [node for node in unit.declarations if not os.path.isabs(node[PLACE_KEY][0])]
+    in_the_project = filter(is_in_the_project, unit.declarations)
     return any(node[KIND_KEY] == ALIGNMENT_REQUEST for declaration in in_the_project for node in nodes(declaration))
 
 

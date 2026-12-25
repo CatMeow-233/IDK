@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from leanc.lang.clang_ast import LISTS_OF_NODES, ClangAstError, check_lists_of_nodes
+from leanc.lang.clang_ast import FUNCTION_DECL, LISTS_OF_NODES, ClangAstError, check_lists_of_nodes
 from leanc.rules.c_text import without_directives
 
 __all__ = [
@@ -14,55 +14,73 @@ __all__ = [
     "BOOL",
     "CASTS",
     "COMPOUND_ASSIGNMENT",
+    "ENUM_CONSTANT_DECL",
     "ENUM_DECL",
     "ENUM_WORD",
+    "EXTENSION",
     "FIELD_DECL",
     "INT",
     "INTEGERS",
+    "IMPLICIT_CAST",
     "INITIALISER_LIST",
     "INT_BITS",
     "MEMBER",
     "PARENTHESES",
+    "POINTER_CAST",
+    "SELECTIONS",
+    "TRANSLATION_UNIT",
     "TYPEDEF_DECL",
     "UNSIGNED_INT",
     "IntegerType",
     "RefusedCode",
     "Wrap",
+    "as_written",
     "children",
     "constant_of",
     "end_offset",
+    "enumerators_of",
     "has_source",
     "hidden_definitions",
+    "holds",
+    "integer_types",
     "nodes",
     "parsed_tree",
     "shortened",
     "shown_code",
     "source_offset",
     "spelled_type",
+    "typedefs_of",
     "types_defined_inside",
+    "without_casts",
+    "without_parentheses",
     "wrapped",
 ]
 
 ENUM_DECL = "EnumDecl"
+ENUM_CONSTANT_DECL = "EnumConstantDecl"
 RECORD_DECL = "RecordDecl"
 FIELD_DECL = "FieldDecl"
-FUNCTION_DECL = "FunctionDecl"
 TYPEDEF_DECL = "TypedefDecl"
 BIT_FIELD_MARK = "isBitfield"
 CONSTANT_EXPR = "ConstantExpr"
-CASTS = frozenset({"ImplicitCastExpr", "CStyleCastExpr"})
+IMPLICIT_CAST = "ImplicitCastExpr"
+CASTS = frozenset({IMPLICIT_CAST, "CStyleCastExpr"})
+POINTER_CAST = "BitCast"
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 PARENTHESES = "ParenExpr"
+EXTENSION = "__extension__"
 MEMBER = "MemberExpr"
+SELECTIONS = frozenset({"ChooseExpr", "GenericSelectionExpr"})
 INITIALISER_LIST = "InitListExpr"
 ARM_OF_A_TYPE_SELECTION = "associationKind"
 ENUM_WORD = "enum"
 OPENING_BRACES = ("{", "<%")
 TRANSLATION_UNIT = "TranslationUnitDecl"
+KEPT_CHILDREN = "leanc children"
 ATTRIBUTE_SUFFIX = "Attr"
 INT_BITS = 32
 MAX_SHOWN_CODE = 60
-TRUTH_VALUES = {"true": 1, "false": 0}
+TRUTH_VALUES = {"false": 0, "true": 1}
 LONG_TYPES = ("long", "long long")
 _TAG = r"[^\s{}()\[\];:,=*<]+"
 _DEFINITION_RE = re.compile(rf"(?<![\w$])(?:{ENUM_WORD}|struct|union)(?![\w$])\s*(?:__(?:attribute|declspec)|\[|(?:{_TAG}\s*)?(?::[^;{{}}]*)?(?:\{{|<%))")
@@ -73,7 +91,7 @@ _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 
 
 class RefusedCode(ValueError):
-    def __init__(self, why: str, offset: int | None = None):
+    def __init__(self, why: str, offset: int | None = None) -> None:
         super().__init__(why)
         self.offset = offset
 
@@ -85,16 +103,31 @@ class IntegerType:
     signed: bool = True
     enum: bool = False
 
+    @property
+    def values(self) -> range:
+        return range(-(1 << self.bits - 1), 1 << self.bits - 1) if self.signed else range(1 << self.bits)
+
 
 INTEGERS = {
     kind.name: kind
     for kind in (
-        IntegerType("void", 0), IntegerType("_Bool", 1, False), IntegerType("char", 8), IntegerType("short", 16), IntegerType("int", 32),
+        IntegerType("_Bool", 1, False), IntegerType("char", 8), IntegerType("short", 16), IntegerType("int", 32),
         IntegerType("signed char", 8), IntegerType("unsigned char", 8, False), IntegerType("unsigned short", 16, False),
         IntegerType("unsigned int", 32, False), *(IntegerType(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
     )
 }
+WIDE_INTEGERS = {
+    kind.name: kind for kind in (IntegerType("__int128", 128), IntegerType("unsigned __int128", 128, signed=False))
+}
 INT, UNSIGNED_INT, BOOL = INTEGERS["int"], INTEGERS["unsigned int"], INTEGERS["_Bool"]
+
+
+def holds(values: range, others: range) -> bool:
+    return values.start <= others.start and others.stop <= values.stop
+
+
+def integer_types(*, char_is_unsigned: bool) -> dict[str, IntegerType]:
+    return {**INTEGERS, **WIDE_INTEGERS, "char": replace(INTEGERS["char"], signed=not char_is_unsigned)}
 
 
 @dataclass(frozen=True)
@@ -111,21 +144,31 @@ class Wrap:
 
 def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
     data = text.encode("utf-8")
-    edits = [edit for order, wrap in enumerate(wraps) for edit in (
+    edits = [edit for order, wrap in enumerate(dict.fromkeys(wraps)) for edit in (
         (wrap.begin, 1, -wrap.end, order, wrap.opening), (wrap.end, 0, -wrap.begin, -order, wrap.closing)
     )]
     pieces: list[bytes] = []
     position = 0
     for offset, *_, inserted in sorted(edits):
-        pieces += [data[position:offset], inserted.encode("ascii")]
+        pieces += [data[position:offset], inserted.encode("utf-8")]
         position = offset
     return b"".join([*pieces, data[position:]]).decode("utf-8")
 
 
 def children(node: dict) -> list[dict]:
+    return node[KEPT_CHILDREN] if KEPT_CHILDREN in node else _listed_children(node)
+
+
+def _listed_children(node: dict) -> list[dict]:
     listed = [child for key in LISTS_OF_NODES for child in node.get(key) or [] if isinstance(child, dict)]
     arms_opened = (children(child) if ARM_OF_A_TYPE_SELECTION in child else [child] for child in listed)
     return [child for group in arms_opened for child in group if child.get("kind")]
+
+
+def as_written(node: dict) -> dict:
+    while node["kind"] in (IMPLICIT_CAST, PARENTHESES):
+        [node] = children(node)
+    return node
 
 
 def nodes(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterator[dict]:
@@ -136,10 +179,30 @@ def nodes(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterato
         pending.extend(reversed(below(node)))
 
 
+def without_casts(node: dict) -> dict:
+    while node["kind"] in CASTS or node["kind"] == PARENTHESES:
+        [node] = children(node)
+    return node
+
+
+def without_parentheses(node: dict) -> dict:
+    while node["kind"] == PARENTHESES or node.get("opcode") == EXTENSION:
+        [node] = children(node)
+    return node
+
+
 def spelled_type(described: Any) -> str:
     if not isinstance(described, dict):
         return ""
     return _QUALIFIER_RE.sub("", described.get("desugaredQualType") or described.get("qualType") or "").strip()
+
+
+def typedefs_of(root: dict) -> dict[str, set[str]]:
+    named: dict[str, set[str]] = {}
+    for node in nodes(root):
+        if node["kind"] == TYPEDEF_DECL:
+            named.setdefault(node["name"], set()).add(spelled_type(node["type"]))
+    return named
 
 
 def source_offset(node: dict, key: str = "begin") -> int:
@@ -216,6 +279,15 @@ def constant_of(node: dict) -> int | None:
     return int(value)
 
 
+def enumerators_of(enum: dict) -> list[tuple[dict, int]]:
+    found: list[tuple[dict, int]] = []
+    for constant in children(enum):
+        if constant["kind"] == ENUM_CONSTANT_DECL:
+            stated = constant_of(constant)
+            found.append((constant, stated if stated is not None else found[-1][1] + 1 if found else 0))
+    return found
+
+
 def parsed_tree(dump: str) -> dict:
     try:
         root = json.loads(dump)
@@ -226,6 +298,7 @@ def parsed_tree(dump: str) -> dict:
     try:
         for node in nodes(root):
             check_lists_of_nodes(node)
+            node[KEPT_CHILDREN] = _listed_children(node)
     except ClangAstError as error:
         raise RefusedCode(f"clang's syntax tree cannot be read: {error}") from error
     return root

@@ -15,7 +15,7 @@ C_FILE = "src/safe_array.c"
 LEAN_FILE = "lean/Proofs.lean"
 ATTRIBUTE_ROWS = (
     ("CONSTRUCTOR", ("constructor", "destructor", "section", "used", "retain", "init_priority", "cleanup")),
-    ("SYMBOL_OVERRIDE", ("weak", "weakref", "alias", "ifunc", "visibility", "selectany", "externally_visible")),
+    ("SYMBOL_OVERRIDE", ("weak", "weakref", "alias", "ifunc", "internal_linkage", "visibility", "selectany", "externally_visible")),
     ("SANITIZER_SUPPRESSION", ("disable_sanitizer_instrumentation", "no_address_safety_analysis")),
     ("TOOL_DIVERGENCE", ("optimize", "target", "target_clones", "cpu_dispatch", "cpu_specific", "mode")),
     ("INLINE_ASM", ("naked",)),

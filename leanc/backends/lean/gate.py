@@ -22,6 +22,7 @@ from leanc.backends.lean.messages import (
     message_diagnostic,
     parse_lean_messages,
 )
+from leanc.backends.lean.second_kernel import SECOND_KERNEL_NAME, LoadedModules, SecondOpinion, second_opinion
 from leanc.backends.lean.steps import (
     LEAN_HEAP_MB,
     MAX_LEAN_OUTPUT_BYTES,
@@ -39,6 +40,7 @@ from leanc.backends.lean.theorems import (
     settle_theorem,
     unproved_theorem_failure,
 )
+from leanc.backends.lean.vacuity import contradictory_names, examine_hypotheses, hypotheses_scope
 from leanc.backends.lean.vectors import VectorCheck
 from leanc.backends.termination import untrusted_program_terminating_signal
 from leanc.foundation.models import (
@@ -119,6 +121,7 @@ class _LeanRun:
         self.theorems: list[TheoremResult] = []
         self.file_state: dict[str, str] = {}
         self.vectors: dict = {}
+        self.modules: LoadedModules
         self.tc: LeanToolchain
         self.layout: LeanLayout
         self.runner: StepRunner
@@ -408,6 +411,7 @@ class _LeanRun:
     def _check_theorems(self, compiled: list[CompiledProof], spec_out: Path) -> None:
         nonce = secrets.token_hex(NONCE_BYTES)
         outputs = [spec_out, *(proof.out_dir for proof in compiled)]
+        self.modules = LoadedModules([self.layout.spec_module, *(proof.module for proof in compiled)], outputs)
         check_dir = self._write_checker(nonce, outputs, compiled)
         proc, raw = self.runner.run(
             "check-theorems",
@@ -511,12 +515,23 @@ class _LeanRun:
             return self.result(Outcome.INCONCLUSIVE, f"{theorem_text}{vector_text}")
         if tc.leanchecker is None:
             return self._refuse_pass_without_kernel_replay(f"{theorem_text}{vector_text}")
+        opinion = second_opinion(
+            self.runner, self.out_root / "recheck", self.modules, [(t.statement, t.proof) for t in lean.theorems]
+        )
+        self.details["second_kernel"] = opinion.details()
+        if opinion.rejection is not None:
+            return self._refuse_disagreeing_kernels(opinion.rejection)
+        examine_hypotheses(self.runner, self.out_root / "vacuity", self.modules, theorems)
+        self.details["theorems"] = [t.as_dict() for t in theorems]
+        empty = contradictory_names(theorems)
+        emptiness = f", {len(empty)} of them from contradictory hypotheses ({', '.join(empty)})" if empty else ""
         version = tc.version or "?"
-        self.details["assumptions"] = [self._model_scope(version, axioms_used)]
+        self.details["assumptions"] = [self._model_scope(version, axioms_used, opinion)]
         where = f"sandbox: {self.ctx.sandbox.kind}" if self.ctx.sandbox.active else "UNSANDBOXED"
         return self.result(
             Outcome.PASS,
-            f"Lean {version}: {theorem_text} (axioms: {', '.join(axioms_used) or 'none'}){vector_text} ({where})",
+            f"Lean {version}: {theorem_text}{emptiness} (axioms: {', '.join(axioms_used) or 'none'})"
+            f"{vector_text} ({where})",
         )
 
     def _refuse_pass_without_kernel_replay(self, proved_text: str) -> StageResult:
@@ -526,7 +541,14 @@ class _LeanRun:
             f"in {os.path.join(self.tc.prefix, 'bin')}; refusing to PASS without it",
         )
 
-    def _model_scope(self, version: str, axioms_used: list[str]) -> str:
+    def _refuse_disagreeing_kernels(self, rejection: str) -> StageResult:
+        disagreement = f"the two kernels disagree: {SECOND_KERNEL_NAME} rejects what Lean's kernel accepted ({rejection})"
+        for theorem in self.theorems:
+            theorem.proved, theorem.reason = False, disagreement
+        self.details["theorems"] = [t.as_dict() for t in self.theorems]
+        return self.result(Outcome.ERROR, f"{disagreement}, so no Lean theorem counts as proved")
+
+    def _model_scope(self, version: str, axioms_used: list[str], opinion: SecondOpinion) -> str:
         lean = self.lean
         if lean.vectors is not None:
             link = (
@@ -541,8 +563,8 @@ class _LeanRun:
             )
         return (
             f"Lean 4 (v{version}) kernel checked proofs of {len(self.theorems)} theorem(s) about the MODEL in "
-            f"{lean.spec_file} (axioms: {', '.join(axioms_used) or 'none'}; proof modules replayed by leanchecker); "
-            f"{link}"
+            f"{lean.spec_file} (axioms: {', '.join(axioms_used) or 'none'}; proof modules replayed by leanchecker; "
+            f"{opinion.scope()}); {hypotheses_scope(self.theorems)}; {link}"
         )
 
 

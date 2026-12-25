@@ -1,0 +1,16 @@
+{
+ "loops": [
+  {
+   "file": "src/w.c",
+   "line": 13,
+   "invariant": [
+    "i <= count"
+   ],
+   "assigns": [
+    "i",
+    "__CPROVER_object_upto(doubled.words, count * 4)"
+   ],
+   "decreases": "count - i"
+  }
+ ]
+}

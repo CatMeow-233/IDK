@@ -1,0 +1,30 @@
+leanc_spec: 1
+spec_id: w-wp-values-that-fit
+version: 1
+title: "Conversions that change no value"
+requirement: |
+  Return 1025, or 1026 for the high level.
+language: {name: c, standard: c17}
+target:
+  function: w_size
+  signature: "unsigned long w_size(enum w_level level)"
+  params:
+    - {name: level, type: "enum w_level", description: "the level"}
+  returns: {type: "unsigned long", description: "the size"}
+contract:
+  safety:
+    - {id: SAFE1, text: "no value is cut off", checks: [conversion]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

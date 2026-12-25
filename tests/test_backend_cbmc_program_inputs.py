@@ -8,7 +8,7 @@ from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
-from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR
+from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.cbmc.vacuity_sites import SITE_ID_INFIX
 from leanc.foundation.status import Outcome, Status
@@ -35,6 +35,7 @@ OVERLAPPING_COPY = (
     '#include <string.h>\n#include "cbmc_fx.h"\n\n'
     "int add(int a, int b)\n{\n    char buf[8] = {0};\n    memcpy(buf + 1, buf, 4);\n    return (a & 1) + (b & 1) + buf[0];\n}\n"
 )
+OVERLAPPING_COPY_LINE = 7
 
 
 def _context(tmp_path: Path, harness: str, **verification) -> BackendContext:
@@ -47,6 +48,12 @@ def _units(argv: list[str]) -> list[str]:
     return [arg for arg in argv if arg.endswith(".i")]
 
 
+def _preprocessed_harnesses(ctx: BackendContext) -> list[str]:
+    found = [list((ctx.build_dir / BUILD_SUBDIR).glob(f"{mode}*/{PREPROCESSED_HARNESS}")) for mode in ("verify", "vacuity")]
+    assert all(found), found
+    return [path.read_text(encoding="utf-8") for paths in found for path in paths]
+
+
 def test_every_cbmc_run_reads_only_the_preprocessed_units_of_its_mode(tmp_path):
     ctx = _context(tmp_path, "count_zeros_harness", coverage=True)
     result = run_cbmc(ctx)
@@ -54,7 +61,7 @@ def test_every_cbmc_run_reads_only_the_preprocessed_units_of_its_mode(tmp_path):
     root = (ctx.build_dir / BUILD_SUBDIR).resolve()
     for mode, argv in result.details["argv"].items():
         directory = root / MODE_DIRS[mode]
-        assert _units(argv) == [str(directory / "src/impl.i"), str(directory / PREPROCESSED_HARNESS)], mode
+        assert _units(argv) == [str(directory / "src/impl.i"), str(directory / PREPROCESSED_HARNESS), str(root / LIBRARY_UNIT)], mode
         assert "src/impl.c" not in argv and "harness/h.c" not in argv
     vacuity_harness = (root / "vacuity" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
     assert '__CPROVER_assert(0, "leanc_reach:" "after_call")' in vacuity_harness
@@ -75,9 +82,7 @@ def test_the_build_clock_is_pinned_in_every_preprocessed_text(tmp_path):
     ctx = _context(tmp_path, "count_zeros_build_time_harness")
     ctx.build_epoch_s = 0
     result = run_cbmc(ctx)
-    for mode in ("verify", "vacuity"):
-        text = (ctx.build_dir / BUILD_SUBDIR / mode / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
-        assert PINNED_DATE_TIME in text, mode
+    assert all(PINNED_DATE_TIME in text for text in _preprocessed_harnesses(ctx))
     assert result.outcome is Outcome.INCONCLUSIVE, result.summary
     assert result.details["vacuity"]["probes"] == {"after_call": False}
 
@@ -145,11 +150,19 @@ def test_a_project_header_cannot_reach_the_library_models_of_the_preprocessed_ru
     assert any("precondition" in failure.id for failure in result.failures), [failure.id for failure in result.failures]
 
 
+def test_a_violated_precondition_of_an_own_model_names_its_text_and_the_line_of_the_call(tmp_path):
+    ctx = make_cbmc_project(tmp_path, src="add", harness="add_harness", function="add")
+    (ctx.snapshot_dir / EDITABLE).write_text(OVERLAPPING_COPY)
+    result = run_cbmc(ctx)
+    assert result.details["library_models"]["own"] == ["memcpy"]
+    (failure,) = [failure for failure in result.failures if "precondition" in failure.id]
+    assert "memcpy src/dst overlap" in failure.description
+    assert (failure.location.file, failure.location.line) == (EDITABLE, OVERLAPPING_COPY_LINE)
+
+
 def test_the_preprocessed_texts_read_the_run_clock_of_the_context(tmp_path):
     ctx = _context(tmp_path, "count_zeros_build_time_harness")
     assert abs(ctx.build_epoch_s - time.time()) < 3600
     ctx.build_epoch_s = SECOND_DAY_EPOCH_S
     run_cbmc(ctx)
-    for mode in ("verify", "vacuity"):
-        text = (ctx.build_dir / BUILD_SUBDIR / mode / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
-        assert SECOND_DAY_DATE_TIME in text, mode
+    assert all(SECOND_DAY_DATE_TIME in text for text in _preprocessed_harnesses(ctx))

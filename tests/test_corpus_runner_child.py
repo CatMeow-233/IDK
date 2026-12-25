@@ -63,6 +63,11 @@ def test_leanc_env_drops_secrets(tmp_path, monkeypatch):
     assert "LEANC_API_KEY" not in leanc_env(tmp_path)
 
 
+def test_leanc_runs_one_job_whatever_the_caller_asks_for(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEANC_JOBS", "4")
+    assert leanc_env(tmp_path)["LEANC_JOBS"] == "1"
+
+
 def test_origin_outside_repo_is_an_environment_problem(tmp_path):
     assert origin_problem(str(tmp_path / "leanc" / "__init__.py"), REPO).startswith("leanc resolves to")
     assert origin_problem("", REPO) == "cannot import leanc in the corpus environment"

@@ -179,7 +179,7 @@ def _goal(function: str, line: int, status: str, file: str = SOURCE) -> dict:
 @pytest.mark.parametrize(
     "action,reason",
     [
-        (SLOW_RUN, "stopped after 1 s, the limit of this extra run"),
+        (SLOW_RUN, "stopped after 4 s of wall-clock time, the limit of this extra run"),
         (CRASHING_RUN, "killed by SIGSEGV"),
         (_echo([{"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}, SOLVER_ERROR]), "reported errors: SAT checker ran out of memory"),
         (_echo([{"goals": []}]), "reported no location of the editable sources"),
@@ -193,21 +193,62 @@ def test_a_coverage_run_without_an_answer_is_not_determined_and_keeps_the_pass(t
     assert f"{UNREACHED_CODE_LABEL} harness/h.c: not determined (" in _statement(result)
 
 
+def test_a_run_that_stops_while_it_prints_the_paths_has_given_the_list(tmp_path, silent_gcc, monkeypatch):
+    monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
+    goals_only = json.dumps([{"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}])[:-1]
+    result = _with_coverage_action(tmp_path, f"echo '{goals_only}'; {SLOW_RUN}")
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["arr_get"], "lines": []}}}
+    assert "paths" in result.details["argv"] and "coverage" not in result.details["argv"]
+
+
+@pytest.mark.parametrize("coverage", [False, True])
+def test_an_error_after_the_goals_costs_the_paths_and_not_the_list(tmp_path, silent_gcc, monkeypatch, coverage):
+    monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
+    listed = {"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}
+    failed = [listed, {"tests": []}, {"messageText": "vector::reserve", "messageType": "ERROR"}]
+    with_paths = f'case "$*" in *--show-test-suite*) {_echo(failed)}; exit 6;; esac; {_echo([listed])}'
+    result = _with_coverage_action(tmp_path, with_paths, coverage=coverage)
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["arr_get"], "lines": []}}}
+    assert {"paths", "coverage"} <= set(result.details["argv"]) and (result.details["coverage"] is not None) == coverage
+
+
+STUCK_IN_THE_SOLVER = [{"messageText": "Solving with MiniSAT 2.2.1 with simplifier", "messageType": "STATUS-MESSAGE"}]
+STUCK_ELSEWHERE = [{"messageText": "Building error trace", "messageType": "STATUS-MESSAGE"}]
+
+
+@pytest.mark.parametrize(
+    ("messages", "coverage", "modes"),
+    [
+        (STUCK_IN_THE_SOLVER, False, {"paths"}), (STUCK_IN_THE_SOLVER, True, {"paths", "coverage"}), (STUCK_ELSEWHERE, False, {"paths", "coverage"}),
+    ],
+    ids=["same formula", "the full limit was asked for", "the paths took the time"],
+)
+def test_a_covering_run_that_the_solver_stopped_is_repeated_only_with_more_time(tmp_path, silent_gcc, monkeypatch, messages, coverage, modes):
+    monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
+    result = _with_coverage_action(tmp_path, f"echo '{json.dumps(messages)[:-1]}'; {SLOW_RUN}", coverage=coverage, timeout_s=2)
+    assert modes == set(result.details["argv"]) & {"paths", "coverage"}
+    assert " after " in result.details["unreached_code"]["not_determined"]
+
+
 @pytest.mark.parametrize(
     "coverage, verify_took_s, allowed_s",
-    [(True, 1.0, 40.0), (False, 1.0, 10.0), (False, 25.0, 25.0), (False, 60.0, 40.0)],
+    [(True, 1.0, 40.0), (False, 1.0, 3.0), (False, 25.0, 25.0), (False, 60.0, 40.0)],
     ids=["asked-for", "short-verify-run", "long-verify-run", "at-most-the-verify-limit"],
 )
 def test_the_time_limit_of_the_coverage_run(tmp_path, coverage, verify_took_s, allowed_s):
     gate = CbmcGate.start(_context(tmp_path, coverage=coverage, timeout_s=40))
-    verify_run = SimpleNamespace(proc=SimpleNamespace(duration_s=verify_took_s))
+    verify_run = SimpleNamespace(proc=SimpleNamespace(duration_s=100.0, cpu_s=verify_took_s))
     assert cbmc_gate._coverage_limits(gate, verify_run) == replace(gate.limits, timeout_s=allowed_s)
 
 
 def test_a_coverage_run_that_was_asked_for_names_the_verify_limit_when_it_stops(tmp_path, silent_gcc):
     result = _with_coverage_action(tmp_path, SLOW_RUN, coverage=True, timeout_s=2)
     assert result.outcome is Outcome.PASS, result.summary
-    assert "timed out after 2s (verification.timeout_s=2" in result.details["unreached_code"]["not_determined"]
+    assert "timed out after 8 s of wall-clock time (verification.timeout_s=2" in result.details["unreached_code"]["not_determined"]
 
 
 def test_a_result_that_is_no_pass_has_no_coverage_run(tmp_path, needs_cbmc):

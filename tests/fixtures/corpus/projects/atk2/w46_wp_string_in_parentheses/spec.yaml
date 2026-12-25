@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w46-wp-string-in-parentheses
+version: 1
+title: "A string in parentheses that replaces an array whose last element was set before"
+requirement: |
+  Return the last character of a text of two characters.
+language: {name: c, standard: c17}
+target:
+  function: w_last
+  signature: "int w_last(int n)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

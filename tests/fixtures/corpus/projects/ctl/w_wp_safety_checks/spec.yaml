@@ -1,0 +1,30 @@
+leanc_spec: 1
+spec_id: w-wp-safety-checks
+version: 1
+title: "A subtraction that does not wrap around"
+requirement: |
+  Return the distance of a level from 2 to the power of 32.
+language: {name: c, standard: c17}
+target:
+  function: w_below
+  signature: "unsigned w_below(unsigned level)"
+  params:
+    - {name: level, type: "unsigned", description: "the level, not 0"}
+  returns: {type: "unsigned", description: "the distance"}
+contract:
+  safety:
+    - {id: SAFE1, text: "no unsigned value wraps around", checks: [unsigned-overflow]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

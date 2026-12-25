@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import time
-
 import pytest
 from enum_operand_support import converted, enum_context
 from front_end_words_support import cbmc_agrees, cbmc_disagrees
@@ -10,7 +8,6 @@ from record_layout_support import layout_project, tally_source, without_the_oper
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate import OPERAND_AGREEMENT
-from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.foundation.status import Outcome
 from leanc.rules.initialisers import MISPLACED, MISREAD
 
@@ -73,22 +70,6 @@ READ_ALIKE = {
     "string_after_a_string": ("struct { char tag[2], name[3]; } v[2]", '{[1].tag = "x", "ab", [0] = {{1, 2}, "cd"}}', "v[1].name[0] * 1000 + v[0].name[1]"),
     "each_string_once": ("char v[3][3]", '{[1] = "ab", "c", [0] = "de"}', "v[2][0] + v[2][1] + v[0][1]"),
 }
-INITIALISERS = [
-    "union u { int a[2]; };\nint f(void) { return ((union u){{1, 2}}).a[1]; }", "union u { int a[2]; } v = <%1, 2%>;",
-    "union u { int a[2]; };\nint f(void) { union u v; v = (union u){({ int n = 1; n; }), 2}; return v.a[1]; }",
-    "union u { int a[2]; };\nint f(void) { return ((union u){1, sizeof(struct q { int z; })}).a[1]; }",
-    "union u { int a[2]; };\nint f(void) { return ((union u)<%1, sizeof(struct __attribute__((packed)) <% int z; %>)%>).a[1]; }",
-    'struct s { char n[3]; } v[] = {[0] = {"ab"}};', "struct s { int a, b; } v =\n# 4 \"w.h\"\n{.b = 1};",
-]
-MANY = 200_000
-SCAN_BUDGET_S = 20
-LONG_TEXTS = [f"union u {part * MANY}" for part in ("){", "= ", "{[0]", ", .a", "a : ", "({ ", "? ", "struct ", "){struct ")]
-OTHER_CODE = [
-    "union cell { int i; long l; };\nint f(union cell *c) { if (c) { return c->i; } return 0; }",
-    'int f(int a) { int b[] = {a, 2}; const char *s = "{ .a = union"; return b[1] + s[0]; }',
-    "union u { int a; };\nint f(struct s *p) { if (p) { struct s *q = p; if (q) { return 1; } } return 0; }",
-    "union u { int a; };\nvoid f(int a) { a++; ((void) sizeof ((a) ? 1 : 0), __extension__ ({ if (a) ; else g(a); })); }",
-]
 
 
 def _program(case: tuple[str, str, str]) -> str:
@@ -100,7 +81,6 @@ def _program(case: tuple[str, str, str]) -> str:
 @pytest.mark.parametrize("name", MISREAD_BY_CBMC)
 def test_an_initialiser_cbmc_reads_otherwise_is_refused(tmp_path, name):
     text = _program(MISREAD_BY_CBMC[name])
-    assert may_compute_differently(text)
     problem, _ = converted(enum_context(tmp_path), text)
     assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR
     assert MISREAD.format(code=MISREAD_BY_CBMC[name][1]) in problem.summary
@@ -142,23 +122,6 @@ def test_a_neighbour_cbmc_reads_as_clang_does_is_accepted(tmp_path, name):
     assert result == text, result
     assert len(runs) == 1
     assert cbmc_agrees(tmp_path, text)
-
-
-@pytest.mark.parametrize("text", INITIALISERS)
-def test_a_text_with_such_an_initialiser_is_recognised(text):
-    assert may_compute_differently(text)
-
-
-@pytest.mark.parametrize("text", OTHER_CODE)
-def test_a_text_without_such_an_initialiser_starts_no_compiler(text):
-    assert not may_compute_differently(text)
-
-
-@pytest.mark.parametrize("text", LONG_TEXTS)
-def test_a_long_line_is_judged_within_the_budget(text):
-    started = time.process_time()
-    may_compute_differently(text)
-    assert time.process_time() - started < SCAN_BUDGET_S
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

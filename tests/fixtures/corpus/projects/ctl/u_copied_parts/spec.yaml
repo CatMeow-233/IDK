@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: u-copied-parts
+version: 1
+title: queue of small records
+requirement: |
+  Append up to three records to a queue of four, drop some from the front, and return the sum of the levels.
+language: {name: c, standard: c17}
+target:
+  function: w_exchange
+  signature: "unsigned w_exchange(struct w_queue *queue, const struct w_record *added, size_t count, size_t dropped)"
+  returns: {type: "unsigned", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the queue holds the records that were not dropped, in order"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

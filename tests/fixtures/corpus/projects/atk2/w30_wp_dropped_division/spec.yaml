@@ -1,0 +1,30 @@
+leanc_spec: 1
+spec_id: w30-wp-dropped-division
+version: 1
+title: "A division that Frama-C drops"
+requirement: |
+  Return the level.
+language: {name: c, standard: c17}
+target:
+  function: w_same
+  signature: "int w_same(int level)"
+  params:
+    - {name: level, type: "int", description: "the level"}
+  returns: {type: "int", description: "the level"}
+contract:
+  safety:
+    - {id: SAFE1, text: "no division by zero", checks: [div-by-zero]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

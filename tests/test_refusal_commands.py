@@ -13,6 +13,7 @@ from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.gate import OPERAND_AGREEMENT
 from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL
 from leanc.backends.inductive import run_inductive
 from leanc.cli import main
 from leanc.foundation.status import EXIT_CODES, Outcome, Status
@@ -28,6 +29,9 @@ LEVEL_BY_MACRO = "#ifdef {}\n#define LEVEL 1\n#else\n#define LEVEL 2\n#endif\nin
 OPTIMISED_CODE = LEVEL_BY_MACRO.format("__OPTIMIZE__")
 NAMED_CODE = f"change the preprocessed text of the project's own code ({HEADER_OF_THE_EXAMPLE}:"
 HARNESS_OF_THE_EXAMPLE = "harness/checked_add_harness.c"
+POINTER_OF_THE_EXAMPLE = "int *out = nondet_bool() ? NULL : &out_cell;"
+POINTER_OF_AN_ASSUMPTION = "int *out; LEANC_ASSUME(out == NULL || out == &out_cell);"
+POINTER_WITH_AN_ASSUMPTION = f"{POINTER_OF_THE_EXAMPLE} LEANC_ASSUME(out == NULL || out == &out_cell);"
 OTHER_PROGRAM_FOR_CBMC = {
     "text": (LEVEL_BY_MACRO.format("__clang__"), f"print different project text at {HEADER_OF_THE_EXAMPLE}:"),
     "word": ("static inline int known(int x) { return __builtin_constant_p(x); }\n", f"{HEADER_OF_THE_EXAMPLE}:20: '__builtin_constant_p' is"),
@@ -53,6 +57,32 @@ ADDS_A_LIBRARY_NUMBER = (
     '#include "checked_add.h"\n#include <stdlib.h>\nint checked_add(int a, int b, int *out)\n{\n'
     '    if (out == NULL) {\n        return CHECKED_ADD_ERR_NULL;\n    }\n    *out = a + b + atoi("0");\n    return CHECKED_ADD_OK;\n}\n'
 )
+WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE = (
+    '#include "checked_add.h"\nint checked_add(int a, int b, int *out)\n{\n'
+    "    int *cell;\n    if (out == NULL) {\n        return CHECKED_ADD_ERR_NULL;\n    }\n"
+    "    *cell = a > 0 ? b : 0;\n    return CHECKED_ADD_OK;\n}\n"
+)
+SETS_THE_POINTER_ON_ONE_PATH = (
+    '#include "checked_add.h"\nstatic int opened(int *out, int **cell)\n{\n    if (out == NULL) {\n        return CHECKED_ADD_ERR_NULL;\n    }\n'
+    "    *cell = out;\n    return CHECKED_ADD_OK;\n}\nint checked_add(int a, int b, int *out)\n{\n    int *cell;\n"
+    "    if (opened(out, &cell) != CHECKED_ADD_OK) {\n        return CHECKED_ADD_ERR_NULL;\n    }\n"
+    "    if ((b > 0 && a > INT_MAX - b) || (b < 0 && a < INT_MIN - b)) {\n        return CHECKED_ADD_ERR_OVERFLOW;\n    }\n"
+    "    *cell = a + b;\n    return CHECKED_ADD_OK;\n}\n"
+)
+WRITES_THROUGH_IT_IN_DEAD_CODE = WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE.replace(
+    "    *cell = a > 0 ? b : 0;\n", "    if (a > b && b > a) {\n        *cell = b;\n    }\n"
+)
+COPIES_TO_A_POINTER_WITHOUT_A_VALUE = WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE.replace(
+    "    *cell = a > 0 ? b : 0;\n", "    memcpy(cell, &b, sizeof b);\n"
+).replace("\n", "\n#include <string.h>\n", 1)
+UNSET_CELL = "cell in checked_add()"
+UNSET_POINTERS = {
+    "read by no assumption": (POINTER_OF_THE_EXAMPLE, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, UNSET_CELL),
+    "beside an assumption": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, UNSET_CELL),
+    "on a path that is not taken": (POINTER_WITH_AN_ASSUMPTION, SETS_THE_POINTER_ON_ONE_PATH, Outcome.INCONCLUSIVE, UNSET_CELL),
+    "in code that never runs": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_IT_IN_DEAD_CODE, Outcome.FAIL, UNSET_CELL),
+    "given to memcpy": (POINTER_WITH_AN_ASSUMPTION, COPIES_TO_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, "memcpy()"),
+}
 OTHER_TEXT_BY_THE_CODE = {
     "the first source calls the helper": (ADDS_WITHOUT_A_NULL_CHECK, "", "-Wall"),
     "the first candidate calls the helper": ("", ADDS_WITHOUT_A_NULL_CHECK, "-Wall"),
@@ -68,8 +98,10 @@ def _run(capsys, *argv: str) -> tuple[int, dict, str]:
     return rc, json.loads(captured.out), captured.err
 
 
-def _approved_example(capsys, example_copy, flag: str = "-Wall", header_code: str = "") -> Path:
+def _approved_example(capsys, example_copy, flag: str = "-Wall", header_code: str = "", pointer: str = POINTER_OF_THE_EXAMPLE) -> Path:
     project = example_copy("int_overflow")
+    harness = project / HARNESS_OF_THE_EXAMPLE
+    harness.write_text(harness.read_text().replace(POINTER_OF_THE_EXAMPLE, pointer))
     header = project / HEADER_OF_THE_EXAMPLE
     header.write_text(header.read_text().replace(DECLARATION_OF_THE_EXAMPLE, header_code + DECLARATION_OF_THE_EXAMPLE))
     spec = project / "spec.yaml"
@@ -156,6 +188,26 @@ def test_a_problem_that_depends_on_the_editable_code_leaves_repair_its_rounds(ca
     assert len(data["repair_rounds"]) == (2 if proposed else 1)
 
 
+@pytest.mark.parametrize("pointer, proposed, outcome, named", UNSET_POINTERS.values(), ids=UNSET_POINTERS)
+def test_a_pointer_that_the_code_leaves_unset_leaves_repair_its_rounds(
+    capsys, example_copy, needs_toolchain, pointer, proposed, outcome, named
+):
+    project = _approved_example(capsys, example_copy, pointer=pointer)
+    rounds = project / "mock" / "repair"
+    good = (rounds / "round-1.json").read_text()
+    bad = {**json.loads(good), "files": {SOURCE_OF_THE_EXAMPLE: proposed}}
+    (project / SOURCE_OF_THE_EXAMPLE).write_text(WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE.replace("? b", "? a"))
+    (rounds / "round-1.json").write_text(json.dumps(bad))
+    (rounds / "round-2.json").write_text(good)
+    rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
+    assert rc == 0 and data["status"] == Status.VERIFIED_BOUNDED.value, data["messages"]
+    first = json.loads((Path(data["run_dir"]) / "repair" / "round-1" / "verify" / "verification.json").read_text())
+    [cbmc] = [stage for stage in first["stages"] if stage["stage"] == "cbmc"]
+    assert len(data["repair_rounds"]) == 2 and cbmc["outcome"] == outcome.value
+    unknown = cbmc["details"][UNKNOWN_POINTERS_DETAIL]
+    assert unknown and all(named in pointer for pointer in unknown)
+
+
 @pytest.mark.parametrize("unit, recorded", [(SOURCE_FILE, []), (HARNESS_FILE, ["why"]), (None, [])])
 def test_only_a_problem_of_the_harness_unit_holds_for_every_candidate(tmp_path, unit, recorded):
     gate = CbmcGate.start(layout_project(tmp_path, source="int a;\n"))
@@ -171,6 +223,14 @@ def test_a_problem_of_the_harness_that_a_candidate_reveals_ends_the_rounds(capsy
     assert repair_round["reverted"] and "cbmc ERROR: clang and CBMC do not agree" in repair_round["note"]
     [message] = data["messages"]
     assert "after 1 round(s)" in message and "stopped early: " in message and SIZE_NAMED in message
+
+
+def test_a_pointer_that_the_harness_leaves_open_stops_repair_before_the_provider(capsys, example_copy, needs_toolchain):
+    project = _approved_example(capsys, example_copy, pointer=POINTER_OF_AN_ASSUMPTION)
+    rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
+    assert rc == EXIT_CODES[Status.COUNTEREXAMPLE_FOUND] and data["provider"] is None and "repair_rounds" not in data
+    [message] = data["messages"]
+    assert message.startswith("repair not attempted, no provider was called: no known object behind out in main()")
 
 
 def test_a_refused_flag_stops_generation_before_the_provider(capsys, example_copy):

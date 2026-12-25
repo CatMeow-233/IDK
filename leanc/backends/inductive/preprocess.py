@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 from enum import Enum
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
-from leanc.backends.cbmc.operand_conversions import may_compute_differently
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
@@ -25,8 +24,8 @@ CHECKED_TEXT_DIFFERS = (
     "changed between the gates), so the inductive gate would check another program"
 )
 NO_CONVERTED_TEXT = (
-    "holds an enum, a bit-field or an initialiser that CBMC may read differently from clang, and the cbmc gate wrote no converted text "
-    "for it, so the inductive gate would compute differently from the build"
+    "has no converted text of the cbmc gate, which shows where CBMC computes otherwise than clang, so the inductive gate could compute "
+    "differently from the build"
 )
 
 
@@ -103,10 +102,8 @@ def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildPr
     return None
 
 
-def converted_text(ctx: BackendContext, source: str, text: str) -> str | BuildProblem:
-    if not may_compute_differently(text):
-        return text
-    converted = converted_unit_path(ctx, source)
+def converted_text(ctx: BackendContext, source: str, *, pointer_checks: bool) -> str | BuildProblem:
+    converted = converted_unit_path(ctx, source, pointer_checks=pointer_checks)
     if converted is None or not converted.is_file():
         return tool_error(f"{source} {NO_CONVERTED_TEXT}")
     return converted.read_text(encoding="utf-8")

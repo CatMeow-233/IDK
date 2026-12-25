@@ -28,6 +28,12 @@ class LeanToolchain:
     version: str | None
     version_line: str | None
     leanchecker: str | None
+    exporter: str | None
+    second_kernel: str | None
+
+    @property
+    def has_second_kernel(self) -> bool:
+        return self.exporter is not None and self.second_kernel is not None
 
     @property
     def lib_dir(self) -> str:
@@ -42,6 +48,11 @@ def _exe_names(base: str) -> list[str]:
     return [f"{base}.exe", base] if sys.platform == "win32" else [base]
 
 
+def _toolchain_program(prefix: str, base: str) -> str | None:
+    paths = (os.path.join(prefix, "bin", name) for name in _exe_names(base))
+    return next((path for path in paths if os.path.isfile(path) and os.access(path, os.X_OK)), None)
+
+
 def _toolchain_from(path: str) -> LeanToolchain | None:
     real = os.path.realpath(path)
     if not (os.path.isfile(real) and os.access(real, os.X_OK)):
@@ -53,20 +64,14 @@ def _toolchain_from(path: str) -> LeanToolchain | None:
     if not line or not line.startswith("Lean"):
         return None
     m = _VERSION_RE.search(line)
-    checker = next(
-        (
-            cand
-            for name in _exe_names("leanchecker")
-            if os.path.isfile(cand := os.path.join(prefix, "bin", name)) and os.access(cand, os.X_OK)
-        ),
-        None,
-    )
     return LeanToolchain(
         lean=real,
         prefix=prefix,
         version=m.group(1) if m else None,
         version_line=line,
-        leanchecker=checker,
+        leanchecker=_toolchain_program(prefix, "leanchecker"),
+        exporter=_toolchain_program(prefix, "leanexport"),
+        second_kernel=_toolchain_program(prefix, "con-ron"),
     )
 
 

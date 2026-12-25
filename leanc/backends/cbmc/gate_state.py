@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
-from leanc.backends.cbmc.argv import Mode, compile_translation
+from leanc.backends.cbmc.argv import COVER_MODES, Mode, build_cbmc_argv, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
     UNDECLARED_CONSEQUENCE,
@@ -17,21 +17,39 @@ from leanc.backends.cbmc.bodiless import (
     undeclared_function,
 )
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, platform_architecture
+from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.execution import (
+    MAX_LISTED_ITEMS,
     STAGE,
     TOOL,
     CbmcRun,
     ToolProblem,
     cbmc_limits,
     execute_cbmc,
+    snapshot_cwd,
     tool_problem,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitInt
+from leanc.backends.cbmc.library_models import (
+    BLOCKS_OF_BYTES_NOTE,
+    LibraryModels,
+    beside_the_block_sizes,
+    called_library_functions,
+    library_models,
+    refused_calls,
+)
+from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.output import program_version
-from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
+from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.text_agreement import TextProblem
+from leanc.backends.cbmc.unknown_pointers import (
+    UNKNOWN_POINTERS_DETAIL,
+    pointers_the_harness_leaves_open,
+    unknown_pointer_diagnostic,
+)
 from leanc.backends.counterexample.locations import location_from_cbmc
-from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
+from leanc.foundation.models import Diagnostic, FailureReport, Location, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.assigned_conditions import (
@@ -42,6 +60,7 @@ from leanc.rules.assigned_conditions import (
     refused_conditions,
 )
 from leanc.rules.harness_assumptions import listed_assumptions
+from leanc.rules.library_models import OWN_ALLOCATORS
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import unmeasured_bounded_release
@@ -57,6 +76,12 @@ class HeldProblemKind:
     consequence: str
 
 
+@dataclass(frozen=True)
+class ReservedRecord:
+    position: int
+    log_name: str
+
+
 def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslation) -> dict[str, Any]:
     verification = ctx.spec.verification
     return {
@@ -65,6 +90,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "sandbox": ctx.sandbox.kind,
         "argv": {},
         "raw": {},
+        "cost": {},
         "checks": ctx.spec.effective_cbmc_checks(),
         "unwind": verification.unwind,
         "unwindset": dict(verification.unwindset),
@@ -77,11 +103,15 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "properties_unmodelled": 0,
         "unwind_failures": [],
         "unmodelled_violations": [],
+        "cbmc_limits": [],
         "bodiless_functions": {"modelled": [], "unmodelled": []},
         "undeclared_functions": [],
         "implicit_int": [],
         "front_end_words": [],
+        "evaluation_order": None,
         "project_text": {"agreement": {}, "problems": []},
+        "library_models": {"own": [], "refused": []},
+        UNKNOWN_POINTERS_DETAIL: [],
         APPROVED_FILE_PROBLEMS: [],
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
@@ -90,6 +120,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "editable_assumptions": None,
         "static_state": [],
         "unreached_code": None,
+        "native_replay": None,
         "assigned_conditions": [],
         "cbmc_warnings": [],
         "notes": [],
@@ -109,6 +140,9 @@ class CbmcGate:
     failures: list[FailureReport] = field(default_factory=list)
     platform: str | None = None
     inputs: ProgramInputs | None = None
+    models: LibraryModels | None = None
+    runs: dict[Mode, CbmcRun] = field(default_factory=dict)
+    reserved: dict[Mode, ReservedRecord] = field(default_factory=dict)
     bodiless_functions: list[str] = field(default_factory=list)
     undeclared_functions: list[str] = field(default_factory=list)
     implicit_int: list[ImplicitInt] = field(default_factory=list)
@@ -166,6 +200,8 @@ class CbmcGate:
             static_state=self.details["static_state"],
             unmeasured_release=unmeasured,
             unreached_code=self.details["unreached_code"],
+            own_models=self.details["library_models"]["own"],
+            native_replay=self.details["native_replay"],
         )
         return StageResult(
             stage=STAGE,
@@ -193,6 +229,44 @@ class CbmcGate:
             else:
                 self.details["project_text"]["agreement"][source] = compared.value
 
+    def use_library_models(self, harness: UnitTable, editable: list[UnitTable]) -> None:
+        if self.inputs is None:
+            raise ValueError("the CBMC translation units were not prepared")
+        called, defined = called_library_functions(unit.symbols for unit in (harness, *editable))
+        in_the_harness = {call.describe(): call for call in refused_calls(harness.symbols, called)}
+        in_editable_units = {call.describe(): call for unit in editable for call in refused_calls(unit.symbols, called)}
+        refused = [call for _, call in sorted({**in_editable_units, **in_the_harness}.items())]
+        self.gap_reasons.extend(call.describe() for call in refused[:MAX_LISTED_ITEMS])
+        if len(refused) > MAX_LISTED_ITEMS:
+            self.gap_reasons.append(f"{len(refused) - MAX_LISTED_ITEMS} more library call(s) refused (details.library_models)")
+        self.diagnostics.extend(call.diagnostic(TOOL) for call in refused)
+        for reason in in_the_harness:
+            self.record_unit_problem(self.ctx.spec.verification.harness, reason)
+        self.details["library_models"]["refused"] = [call.detail() for call in refused]
+        self.models = library_models(
+            called,
+            defined,
+            malloc_may_fail=self.ctx.spec.verification.malloc_may_fail,
+            objects=lambda: object_sizes(unit.symbols for unit in (harness, *editable)),
+        )
+        if self.models is not None:
+            self.inputs = with_library_models(self.ctx, self.inputs, self.models.text)
+            self.details["library_models"]["own"] = list(self.models.functions)
+
+    def use_blocks_of_bytes(self) -> bool:
+        if self.models is None or self.models.with_blocks_of_bytes is None:
+            return False
+        self.models = LibraryModels(self.models.functions, self.models.with_blocks_of_bytes())
+        self.ctx.pool.discard()
+        self.inputs = with_library_models(self.ctx, self.inputs, self.models.text)
+        self.note(BLOCKS_OF_BYTES_NOTE)
+        return True
+
+    def results_that_count(self, run: CbmcRun) -> list[dict] | None:
+        models = self.models or LibraryModels((), "")
+        allocators = OWN_ALLOCATORS.intersection(models.functions)
+        return beside_the_block_sizes(run.output.results, allocators, blocks_are_bytes=models.with_blocks_of_bytes is None)
+
     def stopped(self, problem: ToolProblem) -> StageResult:
         self.diagnostics.extend(problem.diagnostics)
         return self.fail_with(problem)
@@ -208,13 +282,32 @@ class CbmcGate:
         if unit == self.ctx.spec.verification.harness:
             self.details[APPROVED_FILE_PROBLEMS].append(reason)
 
+    def refuse_names(self, found: dict[str, list[Diagnostic]]) -> None:
+        self.gap_reasons.extend(found)
+        self.details[APPROVED_FILE_PROBLEMS].extend(found)
+        self.diagnostics.extend(item for diagnostics in found.values() for item in diagnostics)
+
+    def reserve_record(self, mode: Mode) -> None:
+        self.reserved[mode] = ReservedRecord(len(self.invocations), self.ctx.log_name(STAGE, mode))
+
+    def start_ahead(self, mode: Mode, limits: Limits | None = None) -> None:
+        if self.inputs is None:
+            raise ValueError("the CBMC translation units were not prepared")
+        argv = build_cbmc_argv(self.ctx, mode=mode, inputs=self.inputs.for_mode(mode))
+        self.ctx.ahead(argv, limits=limits or self.limits, cwd=snapshot_cwd(self.ctx))
+
     def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")
-        run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode), selected)
-        self.invocations.append(run.invocation)
+        if mode not in self.reserved:
+            self.reserve_record(mode)
+        record = self.reserved.pop(mode)
+        run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode), record.log_name, selected)
+        self.invocations.insert(record.position, run.invocation)
+        self.runs[mode] = run
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref
+        self.details["cost"][mode] = cost_figures(run.output)
         if not self.details.get("cbmc_version"):
             self.details["cbmc_version"] = program_version(run.output.program)
         self.platform = self.platform or run.output.platform
@@ -224,7 +317,7 @@ class CbmcGate:
         self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None
     ) -> tuple[CbmcRun, ToolProblem | None]:
         run = self.execute(mode, selected, limits)
-        return run, tool_problem(run, limits or self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
+        return run, tool_problem(run, limits or self.limits, self.ctx, expect="goals" if mode in COVER_MODES else "result")
 
     def read_texts(self, inputs: ProgramInputs) -> None:
         texts = [Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed]
@@ -234,6 +327,16 @@ class CbmcGate:
         sites = [assigned_condition_sites(text, view) for text, view in views]
         self.assigned_conditions += [condition for found in sites for condition in found]
         self.harness_conditions = sites[-1]
+
+    def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = ()) -> None:
+        self.details[UNKNOWN_POINTERS_DETAIL] += found
+        if found:
+            diagnostic = unknown_pointer_diagnostic(found, places)
+            self.diagnostics.append(diagnostic)
+            self.gap_reasons.append(diagnostic.message)
+            in_the_harness = pointers_the_harness_leaves_open(self.inputs.trees[-1]) if self.inputs.trees else []
+            if in_the_harness:
+                self.record_unit_problem(self.ctx.spec.verification.harness, unknown_pointer_diagnostic(in_the_harness).message)
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)

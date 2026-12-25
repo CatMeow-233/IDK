@@ -1,0 +1,39 @@
+leanc_spec: 1
+spec_id: j31-unaligned-read-behind-a-null-check
+version: 1
+title: unaligned read on one path of a function that is verified twice
+requirement: |
+  Append the node to the list and tell what its neighbours hold.
+language: {name: c, standard: c17}
+target:
+  function: q_append
+  signature: "int q_append(struct q_list *list, struct q_node *node)"
+  params: []
+  returns: {type: int, description: "-1 without a list, otherwise a number that says what the list holds"}
+contract:
+  preconditions:
+    - {id: PRE1, text: "the list is NULL or holds one node"}
+  postconditions:
+    - {id: POST1, text: "without a list the result is -1, otherwise the node is the last one"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/q.c]
+  headers: [include/q.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_q.c
+  cases:
+    - {name: one, args: [a]}
+  sanitizers: [address, undefined]
+verification:
+  harness: harness/q_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

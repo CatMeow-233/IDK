@@ -4,7 +4,7 @@ import posixpath
 from collections.abc import Iterable
 from typing import Any
 
-from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, Symbol, SymbolTable
+from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, Symbol, SymbolTable, node_id
 from leanc.backends.inductive.harness_calls import body_references
 
 __all__ = [
@@ -30,11 +30,6 @@ def _named(node: Any) -> dict | None:
     return named if isinstance(named, dict) else None
 
 
-def _id(node: Any) -> str | None:
-    value = node.get("id") if isinstance(node, dict) else None
-    return value if isinstance(value, str) else None
-
-
 def _components(record: Any) -> list[Any] | None:
     named = _named(record)
     listed = named.get("components") if named is not None else None
@@ -58,14 +53,14 @@ def keeps_initializer(node: Any, table: SymbolTable, depth: int = 0) -> bool:
     if depth > MAX_TYPE_DEPTH or not isinstance(node, dict):
         return True
     named = _named(node)
-    if named is not None and _id(named.get(CONSTANT_FLAG)) == TRUE_ID:
+    if named is not None and node_id(named.get(CONSTANT_FLAG)) == TRUE_ID:
         return True
-    kind = _id(node)
+    kind = node_id(node)
     if kind in ARRAY_TYPE_IDS:
         elements = node.get("sub")
         return not isinstance(elements, list) or not elements or keeps_initializer(elements[0], table, depth + 1)
     if kind in TAG_TYPE_IDS:
-        tag = table.get(_id(named.get("identifier")) or "") if named is not None else None
+        tag = table.get(node_id(named.get("identifier")) or "") if named is not None else None
         return tag is None or not tag.is_type or _record_keeps(tag.type_node, table, depth + 1)
     if kind in RECORD_TYPE_IDS:
         return _record_keeps(node, table, depth + 1)

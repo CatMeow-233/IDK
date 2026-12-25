@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 from leanc.foundation.hashing import sha256_bytes
-from leanc.foundation.runner import Limits, ProcResult, minimal_env, run_command
+from leanc.foundation.run_ahead import Command, Follow, RunAhead, memory_budget_mb, nothing_follows
+from leanc.foundation.runner import Limits, ProcResult, minimal_env
 from leanc.foundation.sandbox import Sandbox, SandboxMounts, detect_sandbox
 from leanc.foundation.text import safe_name
 from leanc.foundation.workspace import Workspace, normalize_relpath
+from leanc.specs.compile_options import writes_one_file
 from leanc.specs.model import Spec
 from leanc.toolchain.environment import Toolchain, toolchain
 
@@ -62,6 +64,7 @@ class VerifyOptions:
     gates: list[str] | None = None
     fail_fast: bool = False
     check_unapproved: bool = False
+    jobs: int = 1
 
 
 @dataclass
@@ -79,6 +82,7 @@ class BackendContext:
     build_epoch_s: int = 0
     shared_sources: tuple[tuple[str, ...], ...] = ()
     driver_objects: dict[str, Any] = field(default_factory=dict)
+    pool: RunAhead = field(default_factory=RunAhead)
     _counter: int = 0
 
     @property
@@ -108,7 +112,7 @@ class BackendContext:
         rw = [str(self.build_dir), str(self.raw_dir)]
         return SandboxMounts(ro=ro, rw=rw)
 
-    def run(
+    def command(
         self,
         argv: list[str],
         *,
@@ -118,17 +122,26 @@ class BackendContext:
         stdin_data: bytes | None = None,
         sandboxed: bool = True,
         mounts: SandboxMounts | None = None,
-    ) -> ProcResult:
-        env = minimal_env(env_extra, home=None if os.name == "nt" else "/tmp")
-        return run_command(
-            argv,
-            cwd=cwd or self.snapshot_dir,
+        outputs: tuple[str, ...] = (),
+        leftovers: tuple[str, ...] = (),
+    ) -> Command:
+        return Command(
+            argv=tuple(argv),
+            cwd=str(cwd or self.snapshot_dir),
             limits=limits,
-            env=env,
+            env=minimal_env(env_extra, home=None if os.name == "nt" else "/tmp"),
             stdin_data=stdin_data,
             sandbox=self.sandbox if (sandboxed and self.sandbox.active) else None,
             mounts=mounts if mounts is not None else self.mounts(),
+            outputs=outputs,
+            leftovers=leftovers,
         )
+
+    def run(self, argv: list[str], **options: Any) -> ProcResult:
+        return self.pool.run(self.command(argv, **options))
+
+    def ahead(self, argv: list[str], follow: Follow = nothing_follows, **options: Any) -> None:
+        self.pool.start(self.command(argv, **options), follow)
 
     def run_approved(
         self, argv: list[str], *, limits: Limits, env_extra: dict[str, str] | None = None, written: Path | None = None
@@ -185,7 +198,13 @@ def make_context(
         options=options,
         build_epoch_s=int(time.time()),
         shared_sources=tuple(ws.shared_files(existing)),
+        pool=_run_ahead(spec, options),
     )
+
+
+def _run_ahead(spec: Spec, options: VerifyOptions) -> RunAhead:
+    overlap = options.jobs > 1 and all(writes_one_file(flag) for flag in spec.compile.flags)
+    return RunAhead(options.jobs, memory_budget_mb()) if overlap else RunAhead()
 
 
 def _distinct_relpaths(paths: Iterable[str]) -> list[str]:

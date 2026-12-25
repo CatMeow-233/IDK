@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, fields, replace
+from itertools import chain
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import compile_translation
@@ -9,19 +10,49 @@ from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESS
 from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
 from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS, snapshot_file
 from leanc.backends.clang import sandbox_visible_path
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_declarations, project_unit
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.bit_field_operands import bit_field_casts, may_hold_a_bit_field
-from leanc.rules.c_text import LITERAL_RE, has_uncertain_literal_ends, without_directives
-from leanc.rules.clang_tree import RefusedCode, parsed_tree
-from leanc.rules.enum_operands import FILE_SCOPE, clang_view, differing_function, enum_rewrite, may_read_enums_differently
-from leanc.rules.initialisers import may_initialise_differently, refuse_misread_initialisers
+from leanc.rules.address_values import refuse_address_values
+from leanc.rules.array_indexes import array_index_checks
+from leanc.rules.array_sizes import refuse_code_in_array_sizes
+from leanc.rules.bit_field_operands import bit_field_casts
+from leanc.rules.clang_nodes import Unit
+from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
+from leanc.rules.constant_values import EvaluatedCode
+from leanc.rules.direct_allocations import refuse_direct_allocations
+from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
+from leanc.rules.float_conversions import float_to_integer_checks
+from leanc.rules.float_quotients import quotient_checks
+from leanc.rules.initialisers import refuse_misread_initialisers
+from leanc.rules.inserted_checks import INSERTED_NAME_RE, INSERTED_PREFIX
+from leanc.rules.loop_exits import loop_exits
+from leanc.rules.loop_headers import refuse_jumps_in_loop_headers
+from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
+from leanc.rules.missing_checks import (
+    dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
+)
+from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
+from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
+from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
+from leanc.rules.pointer_uses import known_object_checks
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.skipped_declarations import refuse_skipped_declarations
+from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
+from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
+from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
+from leanc.rules.unused_functions import without_unused_library_functions
+from leanc.rules.writable_literals import (
+    LiteralWrite, literal_writes, literals_behind_pointers, refuse_a_literal_test, writers_used_as_values,
+)
+from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "may_compute_differently", "operands_converted"]
+__all__ = [
+    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "ReadUnit", "WholeProgram", "operands_converted", "unit_tree",
+]
 
 OPERAND_RULE_ID = "operand-types"
 MAX_DUMP_BYTES = 512 * 1024 * 1024
@@ -38,18 +69,20 @@ GCC_TEXT_FLAGS = (
     "-D_Float128=__float128",
 )
 QUIET_FLAGS = ("-Wno-everything", "-fno-color-diagnostics", "-fno-caret-diagnostics")
-TREE_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
 CODE_FLAGS = ("-femit-all-decls", *WHOLE_CODE_FLAGS)
+UNSIGNED_OVERFLOW, CONVERSION, NAN = "unsigned-overflow", "conversion", "nan"
+FLOAT_OVERFLOW, ENUM_RANGE = "float-overflow", "enum-range"
 UNIT_FILE = "unit.c"
-RAW_STRING_START = 'R"'
 AS_WRITTEN = "as written"
 CONVERTED = "converted"
 WITH_SIGNED_ENUMS = "with signed enums"
 NO_OPERAND_AGREEMENT = (
-    "CBMC gives enum operands and the values of bit-fields other types than clang, and it sets some unions and _Bool bit-fields otherwise; "
-    "Lean C could not show that CBMC computes with those of this unit as the build does"
+    "CBMC computes some operands, conversions, calls, overflow checks, addresses and initialisers otherwise than clang; Lean C could not show "
+    "that it computes this unit as the build does"
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
+NESTED_TOO_DEEPLY = "an expression is nested too deeply to be read; compute it in several statements"
+NAME_IN_USE = f"the text holds the name {{name}}, which starts with {INSERTED_PREFIX} like the names in the code that Lean C inserts"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
 SIGN_STILL_READ = (
     "after the explicit conversions clang's code still depends on the sign of an enum type; Lean C does not convert every enum "
@@ -63,6 +96,90 @@ NOT_CONVERTIBLE_IN_PLACE = (
 ClangRunner = Callable[[str, list[str], Limits], ProcResult]
 
 
+def _in_parentheses(checks: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
+    return tuple(Wrap(check.begin, check.end, "(", ")") for check in checks)
+
+
+@dataclass(frozen=True)
+class WholeProgram:
+    member_arrays: frozenset[str] = frozenset()
+    literals: frozenset[str] = frozenset()
+    writers_used_as_values: frozenset[str] = frozenset()
+    truth_values_behind_pointers: frozenset[str] = frozenset()
+
+    def __or__(self, other: WholeProgram) -> WholeProgram:
+        return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
+
+
+@dataclass(frozen=True)
+class _Insertions:
+    rewrite: EnumRewrite = EnumRewrite((), ())
+    mandatory: tuple[Wrap, ...] = ()
+    optional: tuple[Wrap, ...] = ()
+    truth_values: TruthValueChecks = TruthValueChecks()
+    enum_reads: tuple[Wrap, ...] = ()
+    statements: tuple[Wrap, ...] = ()
+    accesses: tuple[PointerAccess, ...] = ()
+    literal_writes: tuple[LiteralWrite, ...] = ()
+    pointers: tuple[Wrap, ...] | None = None
+    mandatory_behind_pointers: tuple[Wrap, ...] = ()
+
+    @property
+    def with_pointer_checks(self) -> _Insertions | None:
+        if self.pointers is None:
+            return None
+        return replace(self, mandatory=self.mandatory_behind_pointers, statements=(*self.statements, *self.pointers))
+
+    @property
+    def for_clang(self) -> EnumRewrite:
+        around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
+        return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
+
+    def every_check(self, text: str, program: WholeProgram) -> str:
+        checks = (*self.optional, *self.mandatory, *self.rewrite.operands, *self._truth_values(program), *self.enum_reads)
+        return self._beside(text, checks, program)
+
+    def mandatory_checks(self, text: str, program: WholeProgram) -> str:
+        return self._beside(text, (*self.mandatory, *self.rewrite.operands, *self._truth_values(program)), program)
+
+    def _truth_values(self, program: WholeProgram) -> tuple[Wrap, ...]:
+        in_this_unit, in_shared_functions = self.truth_values
+        return in_this_unit + in_shared_functions if program.truth_values_behind_pointers else in_this_unit
+
+    def _beside(self, text: str, checks: tuple[Wrap, ...], program: WholeProgram) -> str:
+        exact = (access.exact for access in self.accesses if not access.kinds.isdisjoint(program.member_arrays))
+        written = (
+            check
+            for write in self.literal_writes
+            if program.literals and (write.is_certain or program.writers_used_as_values)
+            for check in write.checks
+        )
+        return wrapped(text, (*checks, *self.statements, *written, *exact))
+
+
+@dataclass(frozen=True)
+class ReadUnit:
+    checked: str | ToolProblem
+    tree: Unit | None = None
+    inserted: _Insertions = _Insertions()
+    tells: WholeProgram = WholeProgram()
+
+    @property
+    def text(self) -> str | ToolProblem:
+        return self.text_beside(self.tells)
+
+    def text_beside(self, program: WholeProgram) -> str | ToolProblem:
+        return self.checked if isinstance(self.checked, ToolProblem) else self.inserted.every_check(self.checked, program)
+
+    def mandatory_checks_beside(self, program: WholeProgram) -> str:
+        return self.inserted.mandatory_checks(self.checked, program)
+
+    @property
+    def with_pointer_checks(self) -> ReadUnit | None:
+        inserted = self.inserted.with_pointer_checks
+        return None if inserted is None else replace(self, inserted=inserted)
+
+
 @dataclass(frozen=True)
 class _Unit:
     ctx: BackendContext
@@ -70,11 +187,12 @@ class _Unit:
     source: str
     directory: Path
     run: ClangRunner
+    checks: Collection[str]
 
-    def refused(self, code: RefusedCode, text: str) -> ToolProblem:
+    def refused(self, code: RefusedCode, view: str, text: str) -> ToolProblem:
         if code.offset is None:
             return self.problem(str(code))
-        origin = origin_lines(text)[text.encode("utf-8").count(b"\n", 0, code.offset)]
+        origin = origin_lines(text)[view.encode("utf-8").count(b"\n", 0, code.offset)]
         if origin is None:
             return self.problem(str(code))
         place = Location(file=snapshot_file(self.ctx)(origin.file) or origin.file, line=origin.line)
@@ -97,13 +215,13 @@ class _Unit:
         type_options = [
             entry
             for entry in without_tool_output(self.ctx.spec.compile.flags)
-            if entry.startswith(TYPE_OPTION_PREFIXES) and entry != SIGNED_OVERFLOW_TRAP
+            if (entry.startswith(TYPE_OPTION_PREFIXES) or is_char_signedness_option(entry)) and entry != SIGNED_OVERFLOW_TRAP
         ]
         argv = [
             str(self.ctx.tools.clang), standard, *type_options, *GCC_TEXT_FLAGS, *QUIET_FLAGS, *flags, sandbox_visible_path(path),
         ]
         limits = replace(self.limits, max_output_bytes=MAX_DUMP_BYTES)
-        what = f"clang {'tree' if flags is TREE_FLAGS else 'code'} of {self.source} ({version})"
+        what = f"clang {'tree' if flags is AST_DUMP_FLAGS else 'code'} of {self.source} ({version})"
         proc = self.run(what, argv, limits)
         failed = auxiliary_run_problem(what, proc, limits)
         if failed is None:
@@ -111,19 +229,88 @@ class _Unit:
         refused_conversion = version == CONVERTED and failed.outcome is Outcome.ERROR
         return self.problem(f"{NOT_CONVERTIBLE_IN_PLACE}: {failed.summary}" if refused_conversion else failed.summary, failed.outcome)
 
-    def converted(self, text: str) -> str | ToolProblem:
-        view = clang_view(text)
-        tree = self.output(AS_WRITTEN, view, TREE_FLAGS)
-        if isinstance(tree, ToolProblem):
-            return tree
+    def syntax(self, text: str) -> tuple[dict, Unit] | ToolProblem:
+        dump = self.output(AS_WRITTEN, clang_view(text), AST_DUMP_FLAGS)
+        if isinstance(dump, ToolProblem):
+            return dump
         try:
-            root = parsed_tree(tree)
-            refuse_misread_initialisers(root, view)
-            rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
+            root = parsed_tree(dump)
+            return root, project_unit(self.source, root, text, self.ctx.snapshot_dir)
         except RefusedCode as unreadable:
-            return self.refused(unreadable, text)
+            return self.problem(str(unreadable))
+
+    @property
+    def integers(self) -> dict[str, IntegerType]:
+        return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
+
+    def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
+        refuse_a_literal_test(view)
+        refuse_code_in_array_sizes(root)
+        refuse_skipped_declarations(root)
+        refuse_jumps_in_loop_headers(root)
+        refuse_misread_initialisers(root, view)
+        refuse_inexact_overflow_checks(root, view, elements.integers)
+        refuse_address_values(root, view)
+        refuse_direct_allocations(root)
+        refuse_unprototyped_calls(root, view)
+        refuse_function_pointers_of_another_type(root, view)
+        refuse_outliving_temporaries(root, view)
+        rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
+        code = EvaluatedCode.of(root, view, elements.integers)
+        wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
+        conversions, negations = CheckedConversions(), ()
+        if wraps_are_reported:
+            refuse_unreported_wraps(code)
+            negations = unsigned_negations(code)
+        if CONVERSION in self.checks:
+            conversions = checked_conversions(code, wraps_are_reported=wraps_are_reported)
+        products = product_checks(code) if NAN in self.checks else ()
+        narrowings = narrowing_checks(code) if FLOAT_OVERFLOW in self.checks else ()
+        enum_reads = checked_enum_reads(code) if ENUM_RANGE in self.checks else ()
+        casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
+        accesses, pointers = pointer_accesses(code, elements), known_object_checks(root, view)
+        read_again = (*casts, *(access.exact for access in accesses))
+        other_checks = (
+            *array_index_checks(code, self.ctx.spec.verification.object_bits),
+            *zero_divisor_checks(code),
+            *float_to_integer_checks(code),
+            *dropped_operands(code),
+            *pointer_checks(root),
+        )
+        mandatory = (*quotient_checks(code, read_again), *other_checks)
+        behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
+        truth_values, writes = truth_value_checks(code), literal_writes(code)
+        optional = (*conversions.checks, *products, *narrowings)
+        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
+        reserved = INSERTED_NAME_RE.search(view)
+        if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
+            raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
+        changed = replace(rewrite, operands=casts)
+        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers)
+
+    def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
+        whole = self.read_every_function(text, root, tree)
+        if isinstance(whole.checked, str):
+            return whole
+        root, used = without_unused_library_functions(root, clang_view(text), text)
+        return whole if used == text else self.read_every_function(used, root, tree)
+
+    def read_every_function(self, text: str, root: dict, tree: Unit) -> ReadUnit:
+        view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)
+        try:
+            inserted = self.insertions(root, view, elements)
+        except RefusedCode as refused:
+            return ReadUnit(self.refused(refused, view, text), tree)
+        except RecursionError:
+            return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
+        problem = self.changed_meaning(view, inserted.for_clang)
+        member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
+        tells = WholeProgram(member_arrays, literals_behind_pointers(root, view), writers_used_as_values(root), truth_values_behind_pointers(root))
+        return ReadUnit(problem or text, tree, inserted, tells)
+
+    def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
         if not rewrite.operands and not rewrite.signed_types:
-            return text
+            return None
         code = self.output(AS_WRITTEN, view, CODE_FLAGS)
         converted = self.output(CONVERTED, rewrite.converted(view), CODE_FLAGS) if rewrite.operands else code
         signed = self.output(WITH_SIGNED_ENUMS, rewrite.with_signed_enums(view), CODE_FLAGS) if rewrite.signed_types else converted
@@ -134,25 +321,27 @@ class _Unit:
         if changed is not None:
             return self.problem(MEANING_CHANGED, function=changed)
         still_read = differing_function(converted, signed, whatever_the_sign=True)
-        if still_read is not None:
-            return self.problem(SIGN_STILL_READ, function=still_read)
-        return rewrite.converted(text)
-
-
-def may_compute_differently(text: str) -> bool:
-    code = without_directives(text)
-    if RAW_STRING_START in code or has_uncertain_literal_ends(code):
-        return True
-    code = LITERAL_RE.sub("", code)
-    return may_read_enums_differently(text) or may_hold_a_bit_field(code) or may_initialise_differently(code)
+        return None if still_read is None else self.problem(SIGN_STILL_READ, function=still_read)
 
 
 def operands_converted(
-    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
-) -> str | ToolProblem:
-    unit = _Unit(ctx, limits, source, directory, run)
+    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner, checks: Collection[str]
+) -> ReadUnit:
+    unit = _Unit(ctx, limits, source, directory, run, checks)
     requested = [SHORT_ENUM_FLAGS[entry] for entry in ctx.spec.compile.flags if entry in SHORT_ENUM_FLAGS]
     if requested and requested[-1] and may_read_enums_differently(text):
-        return unit.problem(SHORT_ENUMS_PROBLEM)
+        return ReadUnit(unit.problem(SHORT_ENUMS_PROBLEM))
     directory.mkdir(parents=True, exist_ok=True)
-    return unit.converted(text)
+    syntax = unit.syntax(text)
+    if isinstance(syntax, ToolProblem):
+        return ReadUnit(syntax)
+    root, tree = syntax
+    return unit.read(text, root, tree)
+
+
+def unit_tree(
+    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
+) -> Unit | ToolProblem:
+    directory.mkdir(parents=True, exist_ok=True)
+    syntax = _Unit(ctx, limits, source, directory, run, ()).syntax(text)
+    return syntax if isinstance(syntax, ToolProblem) else syntax[1]
