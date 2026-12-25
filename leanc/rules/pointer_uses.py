@@ -72,8 +72,10 @@ def _may_look_checked(node: dict) -> bool:
 
 
 def _reads_through_its_arguments(call: dict) -> bool:
-    name = (called_function(call) or "") if call["kind"] == CALL else None
-    return name is None or name in CBMC_LIBRARY_MODELS or BUILT_IN_RE.match(name) is not None
+    if call["kind"] == ATOMIC_BUILT_IN:
+        return True
+    name = called_function(call) or ""
+    return name in CBMC_LIBRARY_MODELS or BUILT_IN_RE.match(name) is not None
 
 
 def _check(access: dict, operand: dict, pointer: dict) -> str | None:
