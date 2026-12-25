@@ -159,6 +159,8 @@ unsigned w_tally(const unsigned char *table, size_t count)
 }
 """
 CHOSEN_TABLE = "const unsigned char *at; LEANC_ASSUME(at == table || at == spare);"
+CALL_WITH_THE_TABLE = "    unsigned total = w_tally({},"
+FROM_STATEMENTS = "({ const unsigned char *at = table; at; })"
 
 
 def read_unit(tmp_path: Path, text: str) -> ReadUnit:
@@ -273,10 +275,18 @@ def test_the_bounded_gate_accepts_a_field_behind_a_null_check(tmp_path):
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_bounded_gate_names_the_line_that_uses_a_pointer_without_a_known_object(tmp_path):
     harness = HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count").replace(
-        "    unsigned total = w_tally(table,", f"    {CHOSEN_TABLE}\n    unsigned total = w_tally(at,"
+        CALL_WITH_THE_TABLE.format("table"), f"    {CHOSEN_TABLE}\n{CALL_WITH_THE_TABLE.format('at')}"
     )
     result = run_cbmc(layout_project(tmp_path, source=BOX, harness=harness))
     assert result.outcome is Outcome.INCONCLUSIVE and "used at src/w.c:7 in last_of()" in result.summary, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_one_unit_that_cannot_take_the_checks_keeps_the_refusal(tmp_path):
+    harness = HARNESS.replace(CALL_WITH_THE_TABLE.format("table"), CALL_WITH_THE_TABLE.format(FROM_STATEMENTS))
+    result = run_cbmc(layout_project(tmp_path, source=BOX, harness=harness))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"], result.summary
+    assert FROM_STATEMENTS in harness and "pointers" not in result.details["raw"]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
