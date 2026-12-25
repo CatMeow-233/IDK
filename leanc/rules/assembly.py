@@ -12,7 +12,6 @@ from leanc.rules.object_lifetimes import statement_end
 __all__ = ["LEFT_OUT_BY_CBMC", "assembly_checks"]
 
 LEFT_OUT_BY_CBMC = "the program runs an assembly statement, and CBMC leaves out what it does"
-TEXTS_THAT_CHANGE_NOTHING = frozenset({"", "nop", "pause", "rep nop", "mfence", "lfence", "sfence"})
 ONLY_NAMES_A_PLACE = CASTS | {REFERENCE, PARENTHESES, MEMBER, SUBSCRIPT, UNEVALUATED, "IntegerLiteral"}
 _PIECE = r'"(?:[^"\\\n]|\\[nt])*"'
 _KEPT_VALUE = r'(?:\[\w+\]\s*)?"\+[gmoqrvx,]+"\s*\(\s*\w+\s*\)'
@@ -21,7 +20,8 @@ _STATEMENT_RE = re.compile(
     rf"(?:\)|:\s*(?:[:)]|{_KEPT_VALUE}\s*(?:,\s*{_KEPT_VALUE}\s*)*(?:\)|:\s*[:)])))"
 )
 _PIECE_RE = re.compile(_PIECE)
-_BETWEEN_INSTRUCTIONS_RE = re.compile(r"(?:[\s;]|\\[nt])+")
+_BETWEEN = r"(?:[ ;]|\\[nt])+"
+_CHANGES_NOTHING_RE = re.compile(rf"(?:{_BETWEEN})?(?:(?:(?:rep{_BETWEEN})?nop|pause|[lms]fence)(?:{_BETWEEN}|$))*")
 
 
 def _does_more_than_name_a_place(part: dict) -> bool:
@@ -37,9 +37,8 @@ def _changes_nothing(statement: dict, written: str) -> bool:
     if found is None:
         return False
     text = "".join(piece[1:-1] for piece in _PIECE_RE.findall(found[1]))
-    instructions = _BETWEEN_INSTRUCTIONS_RE.sub(" ", text).strip()
     parts = (part for operand in children(statement) for part in nodes(operand))
-    return instructions in TEXTS_THAT_CHANGE_NOTHING and not any(map(_does_more_than_name_a_place, parts))
+    return _CHANGES_NOTHING_RE.fullmatch(text) is not None and not any(map(_does_more_than_name_a_place, parts))
 
 
 def assembly_checks(root: dict, text: str) -> tuple[Wrap, ...]:

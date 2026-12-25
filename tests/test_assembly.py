@@ -44,7 +44,7 @@ CHANGING = {
 }
 UNCHANGING = {
     "barrier": '__asm__ volatile("" ::: "memory"); __asm__ __volatile__("" : : : "memory"); asm("");',
-    "pause": '__asm__ volatile("pause"); __asm__ volatile("rep; nop" ::: "memory"); if (k) __asm__("nop"); else if (k & 1) y++;',
+    "pause": '__asm__ volatile("pause"); __asm__ volatile("rep; nop" ::: "memory"); __asm__ volatile(" nop\\n\\t" "pause ;" "nop"); if (k) __asm__("nop"); else if (k & 1) y++;',
     "fences": '__asm__ volatile("mfence\\n\\t" ::: "memory"); __asm__ volatile("lfence"); __asm__ volatile("sfence" : : );',
     "kept_value": '__asm__("" : "+r"(x)); __asm__ volatile("" : "+r,m"(y) : : "memory"); __asm__("" : [a] "+r"(x), [b] "+m"(y) :);',
     "used_values": '__asm__ volatile("" : : "r"(p), "r"(k), "i"(3), "r"(&t[1]) : "memory"); __asm__ volatile("" : : [v] "r"(made.m));',
@@ -53,6 +53,7 @@ UNCHANGING = {
 }
 REFUSED_THOUGH_IT_CHANGES_NOTHING = {
     "read_behind_a_pointer": '__asm__ volatile("" : : "r"(*p), "r"(q->m)); __asm__ volatile("" : : "r"(t[k & 1]));',
+    "prefix_alone": '__asm__ volatile("rep nop; nop; nopw 0(%rsp)");',
     "comment": '__asm__ volatile("# marker");',
 }
 BSWAP = 'static inline unsigned w_swapped(unsigned v)\n{\n    __asm__("bswap %0" : "+r"(v));\n    return v;\n}\n'
