@@ -16,12 +16,12 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value, copied
-from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS, TEXT_WRITERS
+from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS, TEXT_WRITERS
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
     "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "READERS", "WRITERS", "LiteralWrite", "literal_test", "literal_writes",
-    "literals_behind_pointers", "refuse_a_literal_test", "writers_used_as_values",
+    "literals_behind_pointers", "refuse_names_of_added_functions", "writers_used_as_values",
 ]
 
 STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
@@ -189,9 +189,10 @@ class LiteralWrite:
         )
 
 
-def refuse_a_literal_test(text: str) -> None:
-    if LITERAL_TEST in text:
-        raise RefusedCode(f"the text holds the name {LITERAL_TEST}, which Lean C gives to a function that it adds to the program")
+def refuse_names_of_added_functions(text: str) -> None:
+    for name in (LITERAL_TEST, TEXT_ENDS):
+        if name in text:
+            raise RefusedCode(f"the text holds the name {name}, which Lean C gives to a function that it adds to the program")
 
 
 def _any_of(conditions: list[str]) -> str:
