@@ -20,7 +20,7 @@ from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import children, parsed_tree
 from leanc.rules.inserted_checks import CHECKED_VALUE, WRITES_TO_A_LITERAL
 from leanc.rules.library_models import MEASURED_MODELS, OWN_MODELS
-from leanc.rules.writable_literals import LITERAL_TEST, MAY_WRITE_TO_A_LITERAL, READERS, WRITERS
+from leanc.rules.writable_literals import LITERAL_TEST, MAY_WRITE_TO_A_LITERAL, READERS, WRITERS, literal_test
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -169,6 +169,11 @@ def test_a_program_that_only_reads_its_literals_is_accepted(tmp_path):
 def test_nothing_is_inserted_where_no_pointer_keeps_a_literal_or_no_pointer_is_written_through(tmp_path, text):
     result, _ = converted(enum_context(tmp_path), HEAD + DECLARED + text)
     assert isinstance(result, str) and WRITES_TO_A_LITERAL not in result, result
+
+
+def test_the_list_of_literals_is_a_flat_condition():
+    listed = literal_test({f'"{number}"' for number in range(200)})
+    assert listed.count("__CPROVER_same_object") == 200 and "(" * 9 not in listed
 
 
 @pytest.mark.usefixtures("needs_clang")

@@ -181,9 +181,14 @@ class LiteralWrite:
         )
 
 
+def _any_of(conditions: list[str]) -> str:
+    half = len(conditions) // 2
+    return f"({_any_of(conditions[:half])} || {_any_of(conditions[half:])})" if half else conditions[0]
+
+
 def literal_test(literals: Iterable[str]) -> str:
-    same = " ||\n        ".join(f"__CPROVER_same_object({CHECKED_VALUE}, {literal})" for literal in sorted(literals))
-    body = f"{{\n__CPROVER_HIDE:;\n    return {same};\n}}\n"
+    in_one_of_them = _any_of([f"__CPROVER_same_object({CHECKED_VALUE}, {literal})" for literal in sorted(literals)])
+    body = f"{{\n__CPROVER_HIDE:;\n    return {in_one_of_them};\n}}\n"
     return f'#line 1 "<builtin-library-{LITERAL_TEST}>"\n_Bool {LITERAL_TEST}(const void *{CHECKED_VALUE})\n{body}'
 
 
