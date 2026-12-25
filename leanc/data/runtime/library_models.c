@@ -274,6 +274,8 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-realloc>"
 static void __VERIFIER_leanc_load(char *copy, const char *src);
+static __CPROVER_bool __VERIFIER_leanc_known_size(const char *dst);
+static __CPROVER_size_t __VERIFIER_leanc_zero_symex_does_not_know(void);
 static void leanc_library_errno(void);
 void *malloc(__CPROVER_size_t malloc_size);
 void free(void *ptr);
@@ -295,7 +297,10 @@ __CPROVER_HIDE:;
     if (malloc_size <= __CPROVER_OBJECT_SIZE(ptr) && leanc_any_stays) {
         return ptr;
     }
-    void *moved = malloc(malloc_size);
+    if (!__VERIFIER_leanc_known_size(ptr)) {
+        malloc_size += __VERIFIER_leanc_zero_symex_does_not_know();
+    }
+    void *moved = malloc((malloc_size & 1) == 2 ? 0 : malloc_size);
     if (moved != (void *)0) {
         __VERIFIER_leanc_load(moved, ptr);
         free(ptr);

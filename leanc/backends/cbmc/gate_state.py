@@ -33,6 +33,7 @@ from leanc.backends.cbmc.implicit_int import ImplicitInt
 from leanc.backends.cbmc.library_models import (
     BLOCKS_OF_BYTES_NOTE,
     LibraryModels,
+    beside_the_block_sizes,
     called_library_functions,
     library_models,
     refused_calls,
@@ -60,6 +61,7 @@ from leanc.rules.assigned_conditions import (
     refused_conditions,
 )
 from leanc.rules.harness_assumptions import listed_assumptions
+from leanc.rules.library_models import OWN_ALLOCATORS
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import unmeasured_bounded_release
@@ -260,6 +262,11 @@ class CbmcGate:
         self.inputs = with_library_models(self.ctx, self.inputs, self.models.text)
         self.note(BLOCKS_OF_BYTES_NOTE)
         return True
+
+    def results_that_count(self, run: CbmcRun) -> list[dict] | None:
+        models = self.models or LibraryModels((), "")
+        allocators = OWN_ALLOCATORS.intersection(models.functions)
+        return beside_the_block_sizes(run.output.results, allocators, blocks_are_bytes=models.with_blocks_of_bytes is None)
 
     def stopped(self, problem: ToolProblem) -> StageResult:
         self.diagnostics.extend(problem.diagnostics)

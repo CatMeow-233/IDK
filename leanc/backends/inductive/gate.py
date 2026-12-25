@@ -36,6 +36,7 @@ from leanc.backends.inductive.findings import (
     property_findings,
     reason_codes,
 )
+from leanc.backends.inductive.library_calls import allocators_left
 from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
@@ -174,11 +175,15 @@ class _Gate:
         self.record(BuildMode.VERIFY, checked)
         if checked.problem is not None:
             return checked.problem
-        results = beside_the_block_sizes(checked.results, self.build.library)
+        allocators = allocators_left(steps, self.build.verify.instrumented, self.build.library, checked.results)
+        if isinstance(allocators, BuildProblem):
+            return allocators
+        blocks_are_bytes = self.build.with_blocks_of_bytes is None
+        results = beside_the_block_sizes(checked.results, allocators, blocks_are_bytes=blocks_are_bytes)
         if results is None:
             return tool_error(WRONG_BLOCK_SIZE)
         incomplete = incomplete_ranges(not_holding(results), self.build.contracts)
-        if incomplete and self.build.with_blocks_of_bytes is not None:
+        if incomplete and not blocks_are_bytes:
             return tool_error(incomplete[0].detail)
         self.runs.counts = True
         self.runs.checks = results
