@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import re
-
 from leanc.backends.cbmc.text_agreement import snapshot_file
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.model_gaps import ModelGap
