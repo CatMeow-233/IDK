@@ -305,8 +305,8 @@ def probe_statement(label: str) -> str:
     return f" __CPROVER_assert(0, {_c_string_literal(label)}); "
 
 
-def contract_insertion(matched: MatchedLoop) -> Insertion:
-    return Insertion(matched.site.clause_offset, matched.contract.annotation())
+def contract_insertion(matched: MatchedLoop, also_assigned: Iterable[str] = ()) -> Insertion:
+    return Insertion(matched.site.clause_offset, matched.contract.annotation(also_assigned))
 
 
 def jump_insertions(pp: str, matched: Iterable[MatchedLoop]) -> list[Insertion]:

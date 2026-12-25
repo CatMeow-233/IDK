@@ -22,6 +22,7 @@ from leanc.rules.loop_sites import (
     loop_probe_label,
     loop_sites,
 )
+from leanc.rules.named_arrays import variables_set_inside
 from leanc.rules.pointer_uses import not_null
 
 FOR = "for"
@@ -103,14 +104,20 @@ def with_clause_pointers_checked(unit: EditableUnit, matched: Sequence[MatchedLo
     return replace(unit, pp=annotate(unit.pp, [Insertion(offset, text) for offset, text in texts.items()]))
 
 
+def _clauses(unit: EditableUnit, loops: Sequence[MatchedLoop]) -> list[Insertion]:
+    blocks = CSource(unit.pp).pairs_nodirectives
+    bodies = [unit.pp[item.site.body_open : blocks[item.site.body_open]] for item in loops]
+    return [contract_insertion(item, variables_set_inside(body)) for item, body in zip(loops, bodies)]
+
+
 def verify_text(unit: EditableUnit, matched: Sequence[MatchedLoop], entries: Sequence[Insertion] = ()) -> str:
     loops = _in_unit(unit, matched)
-    return annotate(unit.pp, [*(contract_insertion(item) for item in loops), *jump_insertions(unit.pp, loops), *entries])
+    return annotate(unit.pp, [*_clauses(unit, loops), *jump_insertions(unit.pp, loops), *entries])
 
 
 def vacuity_text(unit: EditableUnit, matched: Sequence[MatchedLoop], entries: Sequence[FunctionEntry]) -> str:
     loops = _in_unit(unit, matched)
-    insertions: list[Insertion] = [contract_insertion(item) for item in loops]
+    insertions: list[Insertion] = _clauses(unit, loops)
     insertions += [loop_probe_insertion(item) for item in loops]
     insertions += [function_probe_insertion(entry) for entry in entries if entry.file == unit.rel]
     return annotate(unit.pp, insertions)

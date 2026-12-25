@@ -21,7 +21,7 @@ from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_WRITERS
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.printf_formats import lengths_behind_the_format
 
-__all__ = ["NamedArrays", "array_index_checks", "bytes_of_an_array", "text_checks"]
+__all__ = ["NamedArrays", "TextArrays", "array_index_checks", "bytes_of_an_array", "text_checks"]
 
 STRING_LITERAL = "StringLiteral"
 OBJECTS = frozenset({REFERENCE, STRING_LITERAL, "CompoundLiteralExpr", "PredefinedExpr"})
@@ -162,7 +162,7 @@ def _kept(node: dict, name: str) -> Wrap:
 
 
 @dataclass(frozen=True)
-class _TextArrays:
+class TextArrays:
     arrays: NamedArrays
     elements: ElementKinds
 
@@ -233,7 +233,7 @@ class _TextArrays:
 
 
 def text_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
-    texts = _TextArrays(NamedArrays.of(code), elements)
+    texts = TextArrays(NamedArrays.of(code), elements)
     found: list[Wrap] = []
     for call in code.executed:
         name = called_function(call) if call["kind"] == CALL else None

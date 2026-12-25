@@ -56,6 +56,11 @@ __CPROVER_HIDE:;
     __CPROVER_size_t n = found == 0 ? ~0ul : (__CPROVER_size_t)(__CPROVER_POINTER_OFFSET(found) - __CPROVER_POINTER_OFFSET(place)) + 1;
     return __VERIFIER_text_fits(place, array, size, n);
 }
+_Bool __VERIFIER_printed_fits(const char *place, const char *array, __CPROVER_size_t size, __CPROVER_size_t length, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    return __VERIFIER_bytes_fit(place, array, size, length < n ? length + 1 : n);
+}
 _Bool __VERIFIER_comparison_fits(
     const char *left, const char *left_array, __CPROVER_size_t left_size,
     const char *right, const char *right_array, __CPROVER_size_t right_size, __CPROVER_size_t n, _Bool any_case)
@@ -64,6 +69,9 @@ __CPROVER_HIDE:;
     __CPROVER_size_t room = __VERIFIER_room(left, left_array, left_size), other = __VERIFIER_room(right, right_array, right_size);
     room = other < room ? other : room;
     if (left == 0 || right == 0 || n <= room) {
+        return 1;
+    }
+    if (room != 0 && ((left_array != 0 && left[room - 1] == 0) || (right_array != 0 && right[room - 1] == 0))) {
         return 1;
     }
     for (; room != 0; room--) {
