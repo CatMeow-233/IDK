@@ -110,6 +110,30 @@
     "answer": "leanc/rules/writable_literals.py"
   },
   {
+    "id": "const_object_write",
+    "units": [
+      "const_object_write.c"
+    ],
+    "options": [],
+    "wrong": "a write to a const object with static storage is performed and not reported",
+    "shown_by": "sanitizer",
+    "upstream": null,
+    "fixed_upstream": false,
+    "answer": "leanc/rules/constant_objects.py"
+  },
+  {
+    "id": "assembly_statement",
+    "units": [
+      "assembly_statement.c"
+    ],
+    "options": [],
+    "wrong": "an assembly statement is left out without a message",
+    "shown_by": "value",
+    "upstream": null,
+    "fixed_upstream": false,
+    "answer": "leanc/rules/assembly.py"
+  },
+  {
     "id": "row_behind_a_row",
     "units": [
       "row_behind_a_row.c"
