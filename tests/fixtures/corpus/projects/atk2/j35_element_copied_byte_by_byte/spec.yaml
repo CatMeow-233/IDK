@@ -1,17 +1,17 @@
 leanc_spec: 1
-spec_id: c3-write-behind-a-const-pointer
+spec_id: j35-element-copied-byte-by-byte
 version: 1
-title: kind of the marked frame
+title: store through a pointer that was copied byte by byte
 requirement: |
-  Mark the frame with kind 2 and return its kind.
+  Copy the reason into the last entry of the log.
 language: {name: c, standard: c17}
 target:
-  function: w_mark
-  signature: "unsigned w_mark(void)"
-  returns: {type: "unsigned", description: "see the requirement"}
+  function: w_note
+  signature: "int w_note(struct w_log *log, const int *reason)"
+  returns: {type: "int", description: "see the harness"}
 contract:
   postconditions:
-    - {id: POST1, text: "the result is 2"}
+    - {id: POST1, text: "the third cell keeps its value"}
   safety:
     - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
 sources:
@@ -19,7 +19,7 @@ sources:
   headers: [include/w.h]
   include_dirs: [include]
 compile:
-  flags: [-Wall]
+  flags: [-Wall, -Wextra]
   warnings_policy: report
 static_analysis:
   policy: report
@@ -30,7 +30,7 @@ tests:
   sanitizers: [address, undefined, leak]
 verification:
   harness: harness/w_harness.c
-  checks: [bounds, pointer]
-  unwind: 2
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 9
   timeout_s: 300
-gates: [compile, cbmc]
+gates: [compile, sanitizer, cbmc]

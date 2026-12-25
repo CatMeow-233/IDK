@@ -1,17 +1,17 @@
 leanc_spec: 1
-spec_id: j1-element-copied-byte-by-byte
+spec_id: j42-table-of-const-literals
 version: 1
-title: store through a pointer that was copied byte by byte
+title: limit a value to the range of its kind
 requirement: |
-  Copy the reason into the last entry of the log.
+  Return the value, limited to the range of its kind.
 language: {name: c, standard: c17}
 target:
-  function: w_note
-  signature: "int w_note(struct w_log *log, const int *reason)"
-  returns: {type: "int", description: "see the harness"}
+  function: limited
+  signature: "int limited(int kind, int value)"
+  returns: {type: "int", description: "see the requirement"}
 contract:
   postconditions:
-    - {id: POST1, text: "the third cell keeps its value"}
+    - {id: POST1, text: "the result is in the range of the kind"}
   safety:
     - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
 sources:
@@ -30,7 +30,7 @@ tests:
   sanitizers: [address, undefined, leak]
 verification:
   harness: harness/w_harness.c
-  checks: [bounds, pointer, signed-overflow]
+  checks: [bounds, pointer]
   unwind: 9
   timeout_s: 300
 gates: [compile, sanitizer, cbmc]
