@@ -37,6 +37,7 @@ __all__ = [
     "RefusedCall",
     "WRONG_BLOCK_SIZE",
     "allocators_with_a_size_check",
+    "array_check_model",
     "beside_the_block_sizes",
     "called_library_functions",
     "formats_in_use",
@@ -48,7 +49,7 @@ __all__ = [
     "refused_calls",
 ]
 
-LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE = "library_models.c", "known_object.c"
+LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE, ARRAY_CHECKS_FILE = "library_models.c", "known_object.c", "array_checks.c"
 LIBRARY_MODEL_RULE_ID = "library-model"
 SECTION_RE = re.compile(r'^#line 1 "<builtin-library-(?P<name>\w+)>"$', re.M)
 ERRNO_CHANGED = "leanc_errno_changed"
@@ -166,6 +167,11 @@ class LibraryModels:
     functions: tuple[str, ...]
     text: str
     with_blocks_of_bytes: Callable[[], str] | None = None
+
+
+@cache
+def array_check_model() -> str:
+    return (leanc_runtime_dir() / ARRAY_CHECKS_FILE).read_text(encoding="utf-8")
 
 
 @cache

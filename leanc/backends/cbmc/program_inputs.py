@@ -16,7 +16,7 @@ from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
-from leanc.backends.cbmc.library_models import known_object_model
+from leanc.backends.cbmc.library_models import array_check_model, known_object_model
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
@@ -35,6 +35,7 @@ from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit as SyntaxTree
+from leanc.rules.named_arrays import has_array_checks
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.rules.writable_literals import literal_test
 from leanc.toolchain.context import BackendContext
@@ -79,7 +80,8 @@ CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
-LIBRARY_UNIT, LITERAL_TEST_UNIT, KNOWN_OBJECT_UNIT = "+library_models.i", "+literal_test.i", "+known_object.i"
+LIBRARY_UNIT, LITERAL_TEST_UNIT = "+library_models.i", "+literal_test.i"
+KNOWN_OBJECT_UNIT, ARRAY_CHECKS_UNIT = "+known_object.i", "+array_checks.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -364,7 +366,7 @@ def prepare_inputs(
     if order is not None:
         converted = [read.with_order_checks(order.checks_in(unit.source)) for unit, read in zip(units, converted)]
     program = record_program(root, converted, order)
-    verify, vacuity, problems = [], [], []
+    verify, vacuity, problems, added = [], [], [], {}
     for unit, with_operands in zip(units, converted):
         text = with_operands.text_beside(program)
         if isinstance(text, ToolProblem):
@@ -372,6 +374,8 @@ def prepare_inputs(
             read = unit
         else:
             read = _with_text(unit, text)
+            if has_array_checks(text):
+                added[ARRAY_CHECKS_UNIT] = array_check_model()
             for directory, checked in _inductive_texts(ctx, with_operands).items():
                 mandatory = checked.mandatory_checks_beside(program)
                 _write(root / directory, unit.target, normalised_vacuity_text(mandatory))
@@ -379,6 +383,8 @@ def prepare_inputs(
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
             vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))
+    if program.literals:
+        added[LITERAL_TEST_UNIT] = literal_test(program.literals)
     return ProgramInputs(
         as_preprocessed=as_preprocessed,
         verify=tuple(verify),
@@ -390,7 +396,7 @@ def prepare_inputs(
         unconverted=problems[-1] if problems else None,
         trees=trees,
         order=order,
-        library=(_write(root, LITERAL_TEST_UNIT, literal_test(program.literals)),) if program.literals else (),
+        library=tuple(_write(root, name, added[name]) for name in sorted(added)),
         read=tuple(zip(units, converted)),
         program=program,
     )

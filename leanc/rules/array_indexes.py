@@ -21,7 +21,7 @@ from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_WRITERS
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.printf_formats import lengths_behind_the_format
 
-__all__ = ["array_index_checks", "text_checks"]
+__all__ = ["NamedArrays", "array_index_checks", "bytes_of_an_array", "text_checks"]
 
 STRING_LITERAL = "StringLiteral"
 OBJECTS = frozenset({REFERENCE, STRING_LITERAL, "CompoundLiteralExpr", "PredefinedExpr"})
@@ -58,7 +58,7 @@ def _last_members(root: dict) -> set[str]:
 
 
 @dataclass(frozen=True)
-class _Arrays:
+class NamedArrays:
     code: EvaluatedCode
     data: bytes
     last_members: set[str]
@@ -82,6 +82,16 @@ class _Arrays:
         if member["kind"] == SUBSCRIPT:
             return _array_of(member)[0] is None
         return member["kind"] not in OBJECTS
+
+    @classmethod
+    def of(cls, code: EvaluatedCode, largest_object: int = 0) -> NamedArrays:
+        return cls(code, code.text.encode("utf-8"), _last_members(code.root), largest_object)
+
+    def ends_inside_its_object(self, array: dict) -> bool:
+        if array["kind"] != MEMBER or not self.may_be_flexible(array):
+            return array["kind"] not in OBJECTS
+        found = _LENGTH_RE.search(spelled_type(array.get("type")))
+        return found is not None and found[1].isdigit() and int(found[1]) > 1
 
     def length(self, array: dict) -> int | None:
         may_be_longer = array["kind"] == MEMBER and self.may_be_flexible(array)
@@ -113,7 +123,7 @@ class _Arrays:
 
 def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> tuple[Wrap, ...]:
     largest_object = 1 << POINTER_BITS - 1 - (object_bits or DEFAULT_OBJECT_BITS)
-    arrays = _Arrays(code, code.text.encode("utf-8"), _last_members(code.root), largest_object)
+    arrays = NamedArrays.of(code, largest_object)
     places: dict[int, _Place | None] = {}
     checks: list[Wrap] = []
     for node, is_constant in code.evaluated:
@@ -136,26 +146,32 @@ def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> t
     return tuple(checks)
 
 
+def _bytes_of_an_element(elements: ElementKinds, spelled: str) -> int | None:
+    kinds = [_INTEGER_KIND_RE.fullmatch(kind) for kind in elements.of(spelled.removesuffix(POINTER))]
+    return -(-int(kinds[0][1]) // BITS_OF_A_BYTE) if len(kinds) == 1 and kinds[0] is not None else None
+
+
+def bytes_of_an_array(array: dict, elements: ElementKinds) -> int | None:
+    spelled = spelled_type(array.get("type"))
+    size, lengths = _bytes_of_an_element(elements, spelled), _LENGTH_RE.findall(spelled)
+    return prod(map(int, lengths)) * size if size is not None and all(map(str.isdigit, lengths)) else None
+
+
 def _kept(node: dict, name: str) -> Wrap:
     return Wrap(source_offset(node), end_offset(node), f"({name} = (", "))")
 
 
 @dataclass(frozen=True)
 class _TextArrays:
-    arrays: _Arrays
+    arrays: NamedArrays
     elements: ElementKinds
 
     def bytes_of_an_element(self, spelled: str) -> int | None:
-        kinds = [_INTEGER_KIND_RE.fullmatch(kind) for kind in self.elements.of(spelled.removesuffix(POINTER))]
-        return -(-int(kinds[0][1]) // BITS_OF_A_BYTE) if len(kinds) == 1 and kinds[0] is not None else None
+        return _bytes_of_an_element(self.elements, spelled)
 
     def length(self, array: dict) -> int | None:
-        spelled = spelled_type(array.get("type"))
-        size, lengths = self.bytes_of_an_element(spelled), _LENGTH_RE.findall(spelled)
-        if size is None or not all(map(str.isdigit, lengths)):
-            return None
-        length = prod(map(int, lengths)) * size
-        return length if length > size or self.arrays.length(array) is not None else None
+        length, size = bytes_of_an_array(array, self.elements), self.bytes_of_an_element(spelled_type(array.get("type")))
+        return length if length is not None and (length > size or self.arrays.length(array) is not None) else None
 
     def steps_in_bytes(self, stepping: dict, base: dict, step: tuple[str, dict]) -> tuple[dict | None, list[tuple[str, dict]]]:
         array, steps = self.array_and_steps(base)
@@ -217,7 +233,7 @@ class _TextArrays:
 
 
 def text_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
-    texts = _TextArrays(_Arrays(code, code.text.encode("utf-8"), _last_members(code.root), 0), elements)
+    texts = _TextArrays(NamedArrays.of(code), elements)
     found: list[Wrap] = []
     for call in code.executed:
         name = called_function(call) if call["kind"] == CALL else None

@@ -10,7 +10,7 @@ from leanc.backends.cbmc.evaluation_order import OpenOrder
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import (
-    ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, RefusedCall, called_library_functions, inductive_library,
+    ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, RefusedCall, array_check_model, called_library_functions, inductive_library,
     known_object_model,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
@@ -98,6 +98,7 @@ from leanc.rules.library_models import HAVOC_SLICE, LOCALE_CHANGERS, refused_mod
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
+from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.object_lifetimes import goto_behind
 from leanc.rules.preprocessor import Origin, defined_macro_names
 from leanc.rules.unit_view import UnitView
@@ -421,6 +422,8 @@ class _Builder:
             self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
         literals = literal_test(self.literals) if self.literals else ""
         checks, checking = (known_object_model(), KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks else ("", ())
+        if not called.isdisjoint(ARRAY_CHECK_FUNCTIONS):
+            checks, checking = checks + array_check_model(), (*checking, *ARRAY_CHECK_FUNCTIONS)
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text + literals + checks)
         assigning, testing = [ASSIGNED_RANGE_HOOK] if assigns_ranges else [], [LITERAL_TEST] if literals else []
         own = (*library.functions, *MEMORY_HELPERS, *checking, *assigning, *testing)

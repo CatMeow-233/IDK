@@ -18,6 +18,7 @@ __all__ = [
     "NOT_NULL",
     "NO_TRUTH_VALUE",
     "OUTSIDE_THE_ARRAY",
+    "OUTSIDE_THE_NAMED_ARRAY",
     "OUT_OF_RANGE",
     "PROPERTY_CLASS_OF_INSERTED_CHECKS",
     "OPEN_ORDER",
@@ -44,6 +45,7 @@ INSERTED_SIZE_RE = re.compile(rf"{re.escape(SIZE_MARK)}.*?{re.escape(SIZE_MARK)}
 CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = f"{INSERTED_PREFIX}value", f"{INSERTED_PREFIX}left", f"{INSERTED_PREFIX}right"
 OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the value does not fit the type, or is not a number)"
 OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
+OUTSIDE_THE_NAMED_ARRAY = "a library function reads or writes outside the array that its argument names"
 TEXT_BEYOND_THE_ARRAY = "text written beyond the end of the array that the expression names"
 ZERO_DIVISOR = "division by zero (floating point, a zero of either sign)"
 NOT_A_NUMBER = "NaN on * (zero times infinity)"
@@ -59,6 +61,7 @@ REPLACED_MEMBER = "a struct literal reads what an earlier member of it has repla
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
+    OUTSIDE_THE_NAMED_ARRAY: "array_bounds",
     TEXT_BEYOND_THE_ARRAY: "array_bounds",
     ZERO_DIVISOR: "division-by-zero",
     NOT_A_NUMBER: "NaN",
