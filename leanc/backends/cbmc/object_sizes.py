@@ -8,7 +8,7 @@ from math import prod
 from typing import Any
 
 from leanc.backends.cbmc.function_references import function_references, operands, without_casts
-from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES, SEQUENCE_TYPES, TypeSizes, UnreadableType
+from leanc.backends.cbmc.symbol_records import BIT_FIELD_TYPE, COMPLEX_TYPE, RECORD_TAG_TYPES, SEQUENCE_TYPES, TypeSizes, UnreadableType
 from leanc.backends.cbmc.symbol_table import (
     CODE_TYPE_ID, CPROVER_PREFIX, IDENTIFIER_KEY, SOURCE_LOCATION_KEY, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id,
 )
@@ -50,6 +50,8 @@ class ObjectSizes:
     every_named_object_fits: bool
     other_objects: bool
     cut_records: frozenset[tuple[str, str]] = frozenset({ANY_STORE})
+    without_elements: frozenset[int] = frozenset()
+    inside_values: frozenset[tuple[int, str]] = frozenset()
 
 
 def _parts(node: Any) -> list[Any]:
@@ -140,10 +142,27 @@ def _cuts(types: TypeSizes, node: Any, at: str) -> str:
     return f"({at} - 1 < {size - 1} && n > {size} - {at}{f' || {at} < {size} && ({inside})' if inside else ''})"
 
 
+def _is_flexible(types: TypeSizes, node: Any) -> bool:
+    return any(named_sub(member, FLEXIBLE_KEY) is not None for member in _members(types, node))
+
+
+def _inside_a_value(types: TypeSizes, node: Any, at: str) -> str:
+    if node_id(node) in (BIT_FIELD_TYPE, COMPLEX_TYPE):
+        return ALWAYS
+    if _members(types, node):
+        return " || ".join(inside for member, place in _places(types, node, at) if (inside := _inside_a_value(types, member, place)))
+    size = _bytes(types, node)
+    return f"{at} - 1 < {size - 1}" if size >= MORE_THAN_A_BYTE else ""
+
+
+def _has_elements(types: TypeSizes, node: Any) -> bool:
+    is_one_value = node_id(node) not in SEQUENCE_TYPES | RECORD_TAG_TYPES
+    return is_one_value or _is_flexible(types, node) or _element(types, node) >= MORE_THAN_A_BYTE
+
+
 def _cut_record(types: TypeSizes, node: Any, *, is_block: bool) -> tuple[str, str]:
     total = _bytes(types, node)
-    is_flexible = any(named_sub(member, FLEXIBLE_KEY) is not None for member in _members(types, node))
-    where = f"size % {total} == 0" if is_block else f"size {'<=' if is_flexible else '=='} {total}"
+    where = f"size % {total} == 0" if is_block else f"size {'<=' if _is_flexible(types, node) else '=='} {total}"
     while node_id(node) in SEQUENCE_TYPES:
         node = operands(node)[0]
     size = _bytes(types, node)
@@ -181,7 +200,11 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
     listed = list(tables)
     defined = {symbol.name for table in listed for symbol in table.values() if symbol.has_value}
     named, blocks, elements, block_elements, other_objects = [1], [1], [0], [0], False
+    measured_elements: list[int] = []
     cut_records: set[tuple[str, str]] = set()
+    with_elements: set[int] = set()
+    without_elements: set[int] = set()
+    inside_values: set[tuple[int, str]] = set()
     for table in listed:
         types = TypeSizes(table)
         for symbol in table.values():
@@ -190,20 +213,27 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             if symbol.type_id not in TYPES_WITHOUT_AN_OBJECT:
                 named.append(_bytes(types, symbol.type_node))
                 other_objects |= named[-1] == UNKNOWN_SIZE
+                size = UNKNOWN_SIZE if _is_flexible(types, symbol.type_node) else named[-1]
+                (with_elements if _has_elements(types, symbol.type_node) else without_elements).add(size)
                 cut_records.add(_cut_record(types, symbol.type_node, is_block=False))
             if symbol.type_id in SEQUENCE_TYPES | RECORD_TAG_TYPES:
                 elements.append(_element(types, symbol.type_node))
             value = symbol.value_node
             elements += [_element(types, node) for node in _addressed_objects(value)]
             measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined)
-            block_elements += [_array_element(types, node) for node in measured]
+            whole = [symbol.type_node] if symbol.type_id in RECORD_TAG_TYPES else []
+            measured_elements += [_array_element(types, node) for node in measured]
             for sizes, by_own_model in _allocations(value):
                 blocks.append(prod(map(_constant, sizes)) if sizes else UNKNOWN_SIZE)
                 other_objects |= not by_own_model
                 allocated = [node for argument in sizes for node in _measured_types(argument)]
                 block_elements += [_allocated_element(types, node, blocks[-1]) for node in allocated]
                 measured += allocated
+                whole += allocated
             cut_records.update(_cut_record(types, node, is_block=True) for node in measured)
+            inside_values.update((_bytes(types, node), _inside_a_value(types, node, "at")) for node in whole if _element(types, node) < MORE_THAN_A_BYTE)
+    if UNKNOWN_SIZE in blocks:
+        block_elements += measured_elements
     every_named_object_fits = max(named) <= CBMC_LONGEST_FLATTENED_ARRAY
     longest_block_element = _longest(block_elements, UNKNOWN_SIZE - 1)
     return ObjectSizes(
@@ -214,4 +244,6 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
         every_named_object_fits=every_named_object_fits,
         other_objects=other_objects,
         cut_records=frozenset(record for record in cut_records if record[1]),
+        without_elements=frozenset() if UNKNOWN_SIZE in with_elements else frozenset(without_elements - with_elements - {UNKNOWN_SIZE}),
+        inside_values=frozenset(places for places in inside_values if places[1]),
     )
