@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules import clang_tree
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, called_function, inner,
-    nodes, type_text,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, called_function,
+    callee_name, inner, nodes, type_text,
 )
 from leanc.rules.clang_tree import (
     CASTS, COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, Wrap, children, end_offset, source_offset,
@@ -93,8 +93,8 @@ def _uses_that_keep_no_pointer(node: dict) -> list[dict]:
         return parts
     if node["kind"] == CONDITIONAL or node.get("opcode") == ONLY_THE_LAST:
         return parts[:1]
-    called = called_function(node) if node["kind"] == CALL else None
-    if called in FORMAT_ARGUMENT or (called or "").startswith(CPROVER_NAME_PREFIX) and called not in WRITERS:
+    called, name = (called_function(node), callee_name(node) or "") if node["kind"] == CALL else (None, "")
+    if called in FORMAT_ARGUMENT or name.startswith(CPROVER_NAME_PREFIX) and name not in WRITERS:
         return parts[1:]
     return [part for part in parts[1:] if not _may_be_written_through(part)] if called in READERS else []
 

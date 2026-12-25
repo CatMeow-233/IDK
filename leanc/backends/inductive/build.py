@@ -12,7 +12,6 @@ from leanc.backends.cbmc.library_models import (
     ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, RefusedCall, called_library_functions, inductive_library,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
-from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
@@ -202,6 +201,7 @@ class _Builder:
     compared_harness: ComparedHarness | None = None
     harness_units: dict[BuildMode, TrustedUnit] = field(default_factory=dict)
     entries: tuple[FunctionEntry, ...] = ()
+    literals: frozenset[str] = frozenset()
 
     @property
     def claimed(self) -> list[str]:
@@ -331,6 +331,7 @@ class _Builder:
         if isinstance(harness, BuildProblem):
             return harness
         self.result.trees += (harness.tree,)
+        self.literals = harness.literals
         for mode, text in harness.texts.items():
             self.harness[mode] = replace(self.harness[mode], text=text)
             problem = self.lay_out_harness(mode, text, as_written=False)
@@ -396,10 +397,9 @@ class _Builder:
             assigns_ranges=assigns_ranges,
         )
         self.result.library = library.functions
-        literals = checked_program(self.ctx).literals
-        text = library.text + (literal_test(literals) if literals else "")
+        text = library.text + (literal_test(self.literals) if self.literals else "")
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text)
-        own = (*library.functions, *MEMORY_HELPERS, *([ASSIGNED_RANGE_HOOK] if assigns_ranges else []), *([LITERAL_TEST] if literals else []))
+        own = (*library.functions, *MEMORY_HELPERS, *([ASSIGNED_RANGE_HOOK] if assigns_ranges else []), *([LITERAL_TEST] if self.literals else []))
         return compile_trusted(self.steps, mode, path, compiles, own)
 
     def link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:

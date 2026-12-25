@@ -262,6 +262,17 @@ def test_the_inductive_gate_checks_the_writes_of_every_size(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+def test_a_literal_that_only_the_inductive_harness_has_is_checked_where_the_program_keeps_one(tmp_path):
+    keeping = '    const char *label = "ab"; int c = 0;'
+    source = "\n" + SCANNED.replace("    int c = 0;", keeping).replace("    return c;", "    if (n == 1) *(char *)a = label[0];\n    return c;")
+    harness = RETURN_ONLY.replace("    int *a = malloc", '    char own[8] = "abcdefg";\n    int *a = malloc')
+    for given, outcome in {"own": Outcome.PASS, '"abcdefg"': Outcome.INCONCLUSIVE}.items():
+        call = f"tally_below(n > 1 ? a : (const int *){given}, n,"
+        _, result = scanned_inductively(tmp_path / outcome.value, source, harness.replace("tally_below(a, n,", call))
+        assert result.outcome is outcome and (outcome is Outcome.PASS or WRITES_TO_A_LITERAL in result.summary), result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
 @pytest.mark.parametrize("told, parts, code", [
     ("literals", '"ab"', 'const char *note = "ab";'),
     ("writers_used_as_values", "strcpy", "char *strcpy(char *, const char *); char *(*copy)(char *, const char *) = strcpy;"),
