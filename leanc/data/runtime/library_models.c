@@ -543,6 +543,15 @@ __CPROVER_HIDE:;
 }
 #pragma CPROVER check pop
 
+#line 1 "<builtin-library-__VERIFIER_text_ends>"
+static __CPROVER_bool leanc_text_ends(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);
+
+_Bool __VERIFIER_text_ends(const char *text, long place, long length, unsigned long most)
+{
+__CPROVER_HIDE:;
+    return length < 0 || (place >= 0 && place <= length && leanc_text_ends(text, most, (__CPROVER_size_t)(length - place)));
+}
+
 #line 1 "<builtin-library-leanc_text>"
 #pragma CPROVER check push
 #pragma CPROVER check disable "bounds"

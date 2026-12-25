@@ -13,13 +13,15 @@ from leanc.backends.cbmc.library_models import called_library_functions, refused
 from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_FITS
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
-from leanc.rules.inserted_checks import CHECKED_VALUE, TEXT_BEYOND_THE_ARRAY
+from leanc.rules.inserted_checks import CHECKED_VALUE, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END
+from leanc.rules.library_models import TEXT_ENDS
 from leanc.toolchain.tools import find_clang
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
 DECLARATIONS = """typedef unsigned long size_t; typedef unsigned char byte;
 int printf(const char *, ...); int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...); size_t strlen(const char *);
+int atoi(const char *); long strtol(const char *, char **, int); int puts(const char *);
 struct label8 { char text[8]; };
 struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; short few; struct label8 labels[3]; char last[]; };
 struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
@@ -37,6 +39,20 @@ ROOM = {
     'sprintf(p->name + strlen(p->name), "x")': (8, "0 + strlen(p->name)"), 'sprintf(p->name + next(), "x")': (8, "0 + next()"),
     'sprintf(&p->name[p->used++], "x")': (8, "0 + p->used++"), 'sprintf(p->name + (k = 1), "x")': (8, "0 + (k = 1)"),
 }
+TEXTS_IN_AN_ARRAY = {
+    "atoi(p->name)": ("p->name", "0, 8, ~0ul"), "strtol((char *)p->raw + k, &out, 10)": ("(char *)p->raw + (lean_c_step0 = (k))", "0 + lean_c_step0, 6, ~0ul"),
+    "puts(p->name + p->used++)": ("p->name + (lean_c_step0 = (p->used++))", "0 + lean_c_step0, 8, ~0ul"), "atoi((k++, (const char *)p->raw))": ("(k++, (const char *)p->raw)", "0, 6, ~0ul"),
+    "atoi(k ? p->name : e->end)": ("k ? (lean_c_length = 8, p->name) : (lean_c_length = 4, e->end)", "0, lean_c_length, ~0ul"),
+    "atoi((k ? p->name + 1 : out) + c)": ("(k ? (lean_c_length = 8, p->name) + (lean_c_step0 = (1)) : out) + (lean_c_step1 = (c))", "0 + lean_c_step0 + lean_c_step1, lean_c_length, ~0ul"),
+    "atoi(k ? p->name : &out[k])": ("k ? (lean_c_length = 8, p->name) : &(*({ &out[k]; }))", "0, lean_c_length, ~0ul"),
+    "atoi(&(k ? p->name : e->end)[c])": ("&(*({ &(k ? (lean_c_length = 8, p->name) : (lean_c_length = 4, e->end))[(lean_c_step0 = (c))]; }))", "0 + lean_c_step0, lean_c_length, ~0ul"),
+    "atoi(p->name ?: out)": ("(lean_c_length = 8, p->name) ?: out", "0, lean_c_length, ~0ul"),
+    'printf("%d%.3s", k, k ? p->name : out)': ("k ? (lean_c_length = 8, p->name) : out", "0, lean_c_length, 3ul"),
+    'printf("%.s", p->name + k)': ("p->name + (lean_c_step0 = (k))", "0 + lean_c_step0, 8, 0ul"),
+    'printf("%*.*s", 1, k, p->name + k)': ("p->name + (lean_c_step0 = (k))", "0 + lean_c_step0, 8, (lean_c_precision2 < 0 ? ~0ul : (unsigned long)lean_c_precision2)"),
+    "atoi(plain)": None, "atoi(k ? plain : out)": None, "strtol(out, (char **)p->name, 10)": None, 'printf("%p", (void *)(k ? p->name : out))': None, "atoi((char *)(p->rows + k))": None,
+}
+_TEXT_RE = re.compile(rf"const char \*{CHECKED_VALUE} = \((?P<text>.*)\); __CPROVER_assert\({TEXT_ENDS}\({CHECKED_VALUE}, (?P<place>.*)\), \"")
 PROMOTED = {
     'snprintf(out, 9, "%d", c)': ["((int)(c))"], 'sprintf(out, "%d%d", p->on, p->few)': ["((int)(p->on))", "((int)(p->few))"],
     'sprintf(out, "%u", color)': ["((unsigned int)(color))"], 'sprintf(out, "%u", p->kind)': ["((int)(p->kind))"], 'sprintf(out, "%d", k < 1)': ["((int)(k < 1))"],
@@ -51,7 +67,7 @@ LENGTHS = {
     'printf("%s%s%s%s", out, plain, p->last, "x")': '"%s%s%s%s"', 'printf("%s", p->name + k)': '"%s"', 'printf("%s", (char *)p->labels)': '"%s"', 'printf(p->name, table[1])': "printf(p->name, ",
 }
 _INSERTED_RE = re.compile(
-    rf"\(\{{ (?:long lean_c_step\d; )*unsigned long lean_c_size = ~0ul; int {CHECKED_VALUE} = \((?P<call>.*)\); "
+    rf"\(\{{ (?:long lean_c_step\d = 0; )*unsigned long lean_c_size = ~0ul; int {CHECKED_VALUE} = \((?P<call>.*)\); "
     r"long lean_c_place = (?P<place>[^;]*); .*?lean_c_place <= (?P<length>\d+)", re.S,
 )
 _STEP_RE = re.compile(r"\((lean_c_step\d) = \(((?:[^()]|\([^()]*\))*)\)\)")
@@ -72,6 +88,14 @@ def test_a_text_is_checked_against_the_array_that_the_call_names(tmp_path, code)
     assert ("(lean_c_size = (" in text) == (code.startswith("snprintf") and ROOM[code] is not None)
 
 
+@pytest.mark.parametrize("code", TEXTS_IN_AN_ARRAY)
+def test_a_text_that_is_read_is_checked_against_the_array_that_the_call_names(tmp_path, code):
+    text = _checked(tmp_path, code)
+    found = _TEXT_RE.search(text)
+    assert (found and found.group("text", "place")) == TEXTS_IN_AN_ARRAY[code], text
+    assert ("({ int lean_c_precision2; printf(" in text) == ("(lean_c_precision2 = (((int)(k))))" in text) == ("%*.*s" in code)
+
+
 @pytest.mark.parametrize("code", LENGTHS)
 def test_a_format_tells_the_length_of_the_arrays_that_the_call_prints(tmp_path, code):
     text = _checked(tmp_path, code).partition("return")[2]
@@ -86,7 +110,7 @@ def test_an_argument_gets_the_type_that_the_build_passes(tmp_path, code):
 
 def test_a_call_in_the_place_of_another_text_keeps_its_own_steps(tmp_path):
     text = _checked(tmp_path, 'sprintf(p->name + sprintf(p->name + k, "x"), "x")').partition("return")[2]
-    assert text.index("(lean_c_step0 = (({ long lean_c_step0; ") < text.index("(lean_c_step0 = (k))") < text.index("long lean_c_place = 0 + lean_c_step0;")
+    assert text.index("(lean_c_step0 = (({ long lean_c_step0 = 0; ") < text.index("(lean_c_step0 = (k))") < text.index("long lean_c_place = 0 + lean_c_step0;")
 
 
 VALUES = {
@@ -129,6 +153,7 @@ def test_an_argument_is_admitted_where_the_c_library_finds_it_and_refused_where_
 
 SOURCE = """#include "w.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 struct w_line {{ char text[8]; int after; char tag[4]; int id; }};
 unsigned w_tally(const unsigned char *table, size_t count)
@@ -156,6 +181,11 @@ HONEST = {
     "    return line.after == 7 && line.text[strlen(line.text) - 1] == '|' ? total : 9999;",
     "a text behind the text that the same call writes": 'sprintf(line.text + sprintf(line.text, "%u:", total), "%.2s", "long");\n'
     '    return line.after == 7 && strcmp(strchr(line.text, \':\'), ":lo") == 0 ? total : 9999;',
+    "a text in one of two members": 'const char *name = total % 2 ? "abcd" : "ab";\n    snprintf(total % 2 ? line.text : line.tag, total % 2 ? sizeof line.text : sizeof line.tag, "%s", name);\n'
+    '    printf("%s|%.3s", total % 2 ? line.text : line.tag, total % 2 ? line.tag : line.text);\n    return line.after == 7 && line.id == 7 ? total : 9999;',
+    "a text behind a place in a member": 'sprintf(line.text, "%u %u", total % 100, total % 7);\n    size_t at = strlen(line.text) - 1;\n'
+    '    printf("%s", line.text + at);\n    puts(&line.text[at]);\n    return (unsigned)atoi(line.text + at) == total % 7 && strtol(line.text, NULL, 10) == (long)(total % 100) ? total : 9999;',
+    "a precision that ends the text of a member": 'memset(line.tag, \'x\', sizeof line.tag);\n    printf("%.*s", (int)(4 - total % 4), line.tag + total % 4);\n    return total;',
     "many printed lines": "\n    ".join(
         f'printf("this is line {at:02} of the whole report about the table: %s has %u\\n", key, total);' for at in range(30)
     ) + "\n    return total;",
@@ -181,6 +211,23 @@ WRONG = {
     "a member without an end behind its first byte": (
         'memset(line.tag, \'x\', sizeof line.tag);\n    line.id = 0;\n    printf("%s\\n", &line.tag[0]);\n    printf("%s\\n", line.tag + 1);\n    return total;',
         STRING_ENDS,
+    ),
+    "a text in the shorter of two members": (
+        'snprintf(total % 2 ? line.text : line.tag, sizeof line.text, "%u!!!", total);\n    return total;', TEXT_BEYOND_THE_ARRAY,
+    ),
+    "a text from one of two members": (
+        'memset(line.tag, \'x\', sizeof line.tag);\n    line.id = 0;\n    snprintf(out, sizeof out, "%s", total % 2 ? line.text : line.tag);\n    return total;',
+        TEXT_WITHOUT_AN_END,
+    ),
+    "a number from a member without an end": (
+        'memset(line.tag, \'1\', sizeof line.tag);\n    line.id = 0;\n    return atoi(line.tag) > 0 ? total : 9999;', TEXT_WITHOUT_AN_END,
+    ),
+    "a number behind the first digit of a member without an end": (
+        'memset(line.tag, \'1\', sizeof line.tag);\n    line.id = 0;\n    return strtoul(&line.tag[total % 4], NULL, 10) > 0 ? total : 9999;', TEXT_WITHOUT_AN_END,
+    ),
+    "a line from a member without an end": ('memset(line.tag, \'x\', sizeof line.tag);\n    line.id = 0;\n    puts(line.tag);\n    return total;', TEXT_WITHOUT_AN_END),
+    "a precision beyond the member": (
+        'memset(line.tag, \'x\', sizeof line.tag);\n    line.id = 0;\n    printf("%.*s", 4, line.tag + total % 4);\n    return total;', TEXT_WITHOUT_AN_END,
     ),
     "a key without an end": ('memset(key, \'x\', sizeof key);\n    printf("%s\\n", key);\n    return total;', STRING_ENDS),
 }
@@ -217,5 +264,5 @@ def test_a_call_that_is_not_modelled_gives_neither_a_pass_nor_a_counterexample(t
     body, remedy = REFUSED[name]
     result = _verified(tmp_path, body)
     assert result.outcome is Outcome.INCONCLUSIVE and result.failures == [], result.summary
-    assert result.summary.endswith(remedy) and f"{SOURCE_FILE}:14" in result.summary
+    assert result.summary.endswith(remedy) and f"{SOURCE_FILE}:15" in result.summary
     assert (result.details["vacuity"] == {"status": "skipped", "probes": {}}) == body.startswith("snprintf")

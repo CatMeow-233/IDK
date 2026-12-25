@@ -21,6 +21,7 @@ from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.pipeline.reason_codes import stage_reason_codes
+from leanc.rules.inserted_checks import TEXT_WITHOUT_AN_END
 from leanc.rules.library_models import HAVOC_SLICE
 from leanc.specs.model import Spec
 from leanc.toolchain.context import VerifyOptions, make_context
@@ -130,6 +131,17 @@ def test_the_character_table_and_the_numbers_keep_their_values(tmp_path, end, ou
     result = _gate(tmp_path, "(unsigned char)c", CHARACTERS.format(end=end), harness=WITH_CHARACTERS)
     assert result.outcome is outcome, result.summary
     assert result.details["library_models"] == {"own": ["__ctype_b_loc", "atoi", "isspace", "putchar", "strtol"], "refused": []}
+
+
+NUMBER_IN_A_ROW = """    char sizes[2][2] = {{{{(char)c, {second}}}, "8"}};
+    assert(atoi(sizes[0]) != 1000);
+"""
+
+
+@pytest.mark.parametrize(("second", "outcome"), [("0", Outcome.PASS), ("'7'", Outcome.INCONCLUSIVE)])
+def test_a_number_ends_in_the_row_that_the_harness_reads(tmp_path, second, outcome):
+    result = _gate(tmp_path, "(unsigned char)c", NUMBER_IN_A_ROW.format(second=second), harness=WITH_CHARACTERS)
+    assert result.outcome is outcome and {TEXT_WITHOUT_AN_END in found.description for found in result.failures} <= {True}, result.summary
 
 
 OTHER_LOCALE = "char *setlocale(int category, const char *name) {{ return category > 0 ? (char *)name : NULL; }}\nint main(void)"

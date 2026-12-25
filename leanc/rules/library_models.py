@@ -22,6 +22,8 @@ __all__ = [
     "OWN_ALLOCATORS",
     "OWN_MODELS",
     "SAME_MODEL",
+    "TEXT_ENDS",
+    "TEXT_READERS",
     "TEXT_WRITERS",
     "own_models",
     "refused_models",
@@ -36,6 +38,8 @@ LOST_STORE = "no known object behind the pointer that a memory function writes t
 BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPROVER_array_replace", "__CPROVER_array_set"})
 FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1, "sprintf": 1, "snprintf": 2}
 TEXT_WRITERS: frozenset[str] = frozenset({"sprintf", "snprintf"})
+TEXT_READERS: frozenset[str] = frozenset({"puts", "fputs"}) | (NUMBER_FUNCTIONS - QUOTIENT_FUNCTIONS) | C23_STRING_TO_NUMBER_FUNCTIONS
+TEXT_ENDS = "__VERIFIER_text_ends"
 SAME_MODEL = {"putc": "fputc", "putchar_unlocked": "putchar"}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
 MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATOR})
@@ -43,7 +47,7 @@ OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
-        "fputs", "fputc", "__atomic_test_and_set", *FORMAT_ARGUMENT, *SAME_MODEL, *OWN_ALLOCATORS, *MEMORY_WRITERS,
+        "fputs", "fputc", "__atomic_test_and_set", TEXT_ENDS, *FORMAT_ARGUMENT, *SAME_MODEL, *OWN_ALLOCATORS, *MEMORY_WRITERS,
         CHARACTER_TABLE, *CHARACTER_FUNCTIONS, *NUMBER_FUNCTIONS, *C23_STRING_TO_NUMBER_FUNCTIONS,
     }
 )
