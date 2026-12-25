@@ -43,7 +43,7 @@ from leanc.backends.cbmc.unknown_pointers import (
     unknown_pointers,
 )
 from leanc.backends.counterexample.locations import location_from_cbmc
-from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
+from leanc.foundation.models import Diagnostic, FailureReport, Location, StageResult, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.assigned_conditions import (
@@ -308,13 +308,13 @@ class CbmcGate:
         self.assigned_conditions += [condition for found in sites for condition in found]
         self.harness_conditions = sites[-1]
 
-    def refuse_unknown_pointers(self, run: CbmcRun) -> None:
-        self.refuse_pointers(unknown_pointers(run.output.messages, self.inputs.trees))
+    def refuse_unknown_pointers(self, run: CbmcRun, places: Sequence[Location] = ()) -> None:
+        self.refuse_pointers(unknown_pointers(run.output.messages, self.inputs.trees), places)
 
-    def refuse_pointers(self, found: Sequence[str]) -> None:
+    def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = ()) -> None:
         self.details[UNKNOWN_POINTERS_DETAIL] += found
         if found:
-            diagnostic = unknown_pointer_diagnostic(found)
+            diagnostic = unknown_pointer_diagnostic(found, places)
             self.diagnostics.append(diagnostic)
             self.gap_reasons.append(diagnostic.message)
             in_the_harness = pointers_the_harness_leaves_open(self.inputs.trees[-1]) if self.inputs.trees else []

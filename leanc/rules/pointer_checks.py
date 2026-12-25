@@ -15,7 +15,7 @@ from leanc.rules.inserted_checks import INSERTED_PREFIX
 
 __all__ = [
     "INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "may_hold_a_pointer", "pointer_checks",
-    "variables_that_start_arbitrary",
+    "points_to_an_object", "variables_that_start_arbitrary",
 ]
 
 FIRST, SECOND, RESULT, ANY_RESULT = (f"{INSERTED_PREFIX}pointer_{name}" for name in ("first", "second", "result", "any"))
@@ -51,13 +51,13 @@ def _is_a_number(pointer: dict) -> bool:
     return pointer.get("castKind") in NUMBERS_AS_POINTERS
 
 
-def _points_to_an_object(operand: dict) -> bool:
+def points_to_an_object(operand: dict) -> bool:
     spelled = type_text(operand)
     return "*" in spelled and _FUNCTION_POINTER_RE.search(spelled) is None and not _is_a_number(operand)
 
 
 def compares_objects(node: dict) -> bool:
-    return node["kind"] == BINARY_OPERATOR and node["opcode"] in EQUALITIES and all(map(_points_to_an_object, inner(node)))
+    return node["kind"] == BINARY_OPERATOR and node["opcode"] in EQUALITIES and all(map(points_to_an_object, inner(node)))
 
 
 def _comparison(node: dict) -> tuple[Wrap, ...]:

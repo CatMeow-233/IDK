@@ -20,6 +20,7 @@ __all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
 
 OPERANDS_DIR = "operands"
 LITERALS = "literals"
+NO_POINTER_CHECKS = "has an access through a pointer that Lean C cannot check"
 NOT_TOLD_TO_THE_EDITABLE_CODE = {
     "member_arrays": "the inductive harness declares a struct with an array of {parts}, which no unit of the cbmc gate does; Lean C reads "
     "the editable code there and did not learn that its pointers may point into such an array; declare the struct in a header that the cbmc "
@@ -51,11 +52,16 @@ def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit 
     return of_the_tool(tree) if isinstance(tree, ToolProblem) else tree
 
 
-def converted_harness(steps: ToolSteps, root: Path, harness: str, with_probes: str) -> ConvertedHarness | BuildProblem:
+def converted_harness(
+    steps: ToolSteps, root: Path, harness: str, with_probes: str, *, pointer_checks: bool = False
+) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
     program = elsewhere | read.tells
-    text = read.text_beside(program)
+    checked = read.with_pointer_checks if pointer_checks else read
+    if checked is None:
+        return tool_error(f"{harness} {NO_POINTER_CHECKS}")
+    text = checked.text_beside(program)
     if isinstance(text, ToolProblem):
         return of_the_tool(text)
     has_literal_checks = bool(elsewhere.literals)

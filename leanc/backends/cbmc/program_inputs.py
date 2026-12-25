@@ -15,6 +15,7 @@ from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
+from leanc.backends.cbmc.library_models import known_object_model
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
@@ -52,6 +53,7 @@ __all__ = [
     "preprocessed_harness",
     "record_program",
     "with_library_models",
+    "with_pointer_checks",
 ]
 
 BUILD_SUBDIR = "cbmc"
@@ -60,7 +62,9 @@ WITH_DEFINE = " with LEANC_VACUITY_CHECK"
 VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
+POINTERS_SUFFIX = "_pointers"
 MANDATORY_CHECKS_DIR = "mandatory_checks"
+POINTER_CHECKS_DIR = f"{MANDATORY_CHECKS_DIR}{POINTERS_SUFFIX}"
 OPERANDS_DIR = "operands"
 WHOLE_PROGRAM_FILE = "whole_program.json"
 VACUITY_MODE: Mode = "vacuity"
@@ -74,7 +78,7 @@ CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
-LIBRARY_UNIT, LITERAL_TEST_UNIT = "+library_models.i", "+literal_test.i"
+LIBRARY_UNIT, LITERAL_TEST_UNIT, KNOWN_OBJECT_UNIT = "+library_models.i", "+literal_test.i", "+known_object.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -90,6 +94,8 @@ class ProgramInputs:
     unconverted: ToolProblem | None = None
     trees: tuple[SyntaxTree, ...] | None = None
     library: tuple[str, ...] = ()
+    read: tuple[tuple[_Unit, ReadUnit], ...] = ()
+    program: WholeProgram = WholeProgram()
 
     @property
     def declaring_units(self) -> tuple[str, ...]:
@@ -238,9 +244,9 @@ def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
     return None if target is None else _build_root(ctx) / VERIFY_DIR / target
 
 
-def converted_unit_path(ctx: BackendContext, source: str) -> Path | None:
+def converted_unit_path(ctx: BackendContext, source: str, *, pointer_checks: bool = False) -> Path | None:
     target = _target(source)
-    return None if target is None else _build_root(ctx) / MANDATORY_CHECKS_DIR / target
+    return None if target is None else _build_root(ctx) / (POINTER_CHECKS_DIR if pointer_checks else MANDATORY_CHECKS_DIR) / target
 
 
 def record_program(root: Path, units: Iterable[ReadUnit]) -> WholeProgram:
@@ -319,6 +325,11 @@ def _with_text(unit: _Unit, text: str) -> _Unit:
     return replace(unit, verify=normalised_vacuity_text(text), vacuity=text)
 
 
+def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[str, ReadUnit]:
+    checked = unit.with_pointer_checks if ctx.spec.inductive else None
+    return {MANDATORY_CHECKS_DIR: unit, **({POINTER_CHECKS_DIR: checked} if checked else {})}
+
+
 def _trees(converted: Iterable[ReadUnit]) -> tuple[SyntaxTree, ...] | None:
     trees = tuple(unit.tree for unit in converted)
     return None if None in trees else trees
@@ -355,8 +366,9 @@ def prepare_inputs(
             read = unit
         else:
             read = _with_text(unit, text)
-            mandatory = with_operands.mandatory_checks_beside(program)
-            _write(root / MANDATORY_CHECKS_DIR, unit.target, normalised_vacuity_text(mandatory))
+            for directory, checked in _inductive_texts(ctx, with_operands).items():
+                mandatory = checked.mandatory_checks_beside(program)
+                _write(root / directory, unit.target, normalised_vacuity_text(mandatory))
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
@@ -372,6 +384,23 @@ def prepare_inputs(
         unconverted=problems[-1] if problems else None,
         trees=_trees(converted),
         library=(_write(root, LITERAL_TEST_UNIT, literal_test(program.literals)),) if program.literals else (),
+        read=tuple(zip(units, converted)),
+        program=program,
+    )
+
+
+def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs) -> ProgramInputs | None:
+    checked = [read.with_pointer_checks for _, read in inputs.read]
+    if inputs.unconverted is not None or None in checked:
+        return None
+    root = _build_root(ctx)
+    units = [_with_text(unit, read.text_beside(inputs.program)) for (unit, _), read in zip(inputs.read, checked)]
+    known_object = _write(root, KNOWN_OBJECT_UNIT, known_object_model())
+    return replace(
+        inputs,
+        verify=tuple(_write(root / f"{VERIFY_DIR}{POINTERS_SUFFIX}", unit.target, unit.verify) for unit in units),
+        vacuity=tuple(_write(root / f"{VACUITY_DIR}{POINTERS_SUFFIX}", unit.target, unit.vacuity) for unit in units if unit.vacuity is not None),
+        library=(*inputs.library, known_object),
     )
 
 

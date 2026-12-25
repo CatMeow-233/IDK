@@ -7,8 +7,9 @@ from check_agreement_support import checked_text, whole_program
 from enum_operand_support import SOURCE
 from front_end_words_support import run_in
 
+from leanc.backends.cbmc.library_models import known_object_model
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
-from leanc.rules.inserted_checks import NO_TRUTH_VALUE, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, ZERO_DIVISOR
+from leanc.rules.inserted_checks import KNOWN_OBJECT, NO_TRUTH_VALUE, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, ZERO_DIVISOR
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 EVERY_CLASS = ("conversion", "enum-range", "float-overflow", "nan", "unsigned-overflow")
@@ -43,6 +44,7 @@ int main(void)
     return 0;
 }}
 """
+WITH_AND_WITHOUT_POINTER_CHECKS = pytest.mark.parametrize("pointers", [False, True])
 FAILED_RE = re.compile(r"^\[\S+\] line \d+ (.*): FAILURE$", re.MULTILINE)
 SOUND = ["1, A, 2.0f, 4.0", "1, B, 0.25f, 2.0", "0, B, 4.0f, 8.0"]
 WRONG = {
@@ -57,30 +59,37 @@ def _program(arguments: str, use: str, truth: str = "1") -> str:
     return TEXT.replace("{TRUTH}", f"{{{truth}}}").replace("ARGUMENTS", arguments).replace("USE", use)
 
 
-def _failures(tmp_path, text: str) -> set[str]:
-    (tmp_path / "unit.i").write_text(whole_program(checked_text(tmp_path / "project", text, EVERY_CLASS)), encoding="utf-8")
+def _failures(tmp_path, text: str, *, pointers: bool) -> set[str]:
+    read = checked_text(tmp_path / "project", text, EVERY_CLASS)
+    checked = whole_program(read.with_pointer_checks) + known_object_model() if pointers else whole_program(read)
+    assert (KNOWN_OBJECT in checked) is pointers
+    (tmp_path / "unit.i").write_text(checked, encoding="utf-8")
     done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "3", "--unwinding-assertions"])
     assert "VERIFICATION" in done.stdout, done.stdout[-800:] + done.stderr[-800:]
     return set(FAILED_RE.findall(done.stdout))
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@WITH_AND_WITHOUT_POINTER_CHECKS
 @pytest.mark.parametrize("arguments", SOUND)
-def test_the_checked_text_computes_what_the_build_does(tmp_path, arguments):
+def test_the_checked_text_computes_what_the_build_does(tmp_path, arguments, pointers):
     (tmp_path / "native.c").write_text(_program(arguments, 'printf("%d", result);'), encoding="utf-8")
     built = run_in(tmp_path, [str(find_clang()), "-w", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-o", "native", "native.c"])
     assert built.returncode == 0, built.stderr
     result = run_in(tmp_path, ["./native"])
     assert result.returncode == 0, result.stderr
-    assert _failures(tmp_path, _program(arguments, f'__CPROVER_assert(result == {result.stdout}, "the result of the build");')) == set()
+    agrees = f'__CPROVER_assert(result == {result.stdout}, "the result of the build");'
+    assert _failures(tmp_path, _program(arguments, agrees), pointers=pointers) == set()
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@WITH_AND_WITHOUT_POINTER_CHECKS
 @pytest.mark.parametrize("arguments", WRONG)
-def test_each_check_still_reports_its_error(tmp_path, arguments):
-    assert WRONG[arguments] in _failures(tmp_path, _program(arguments, ""))
+def test_each_check_still_reports_its_error(tmp_path, arguments, pointers):
+    assert WRONG[arguments] in _failures(tmp_path, _program(arguments, ""), pointers=pointers)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
-def test_a_wrong_truth_value_is_still_reported(tmp_path):
-    assert _failures(tmp_path, _program(SOUND[0], "", truth="2")) == {NO_TRUTH_VALUE}
+@WITH_AND_WITHOUT_POINTER_CHECKS
+def test_a_wrong_truth_value_is_still_reported(tmp_path, pointers):
+    assert _failures(tmp_path, _program(SOUND[0], "", truth="2"), pointers=pointers) == {NO_TRUTH_VALUE}

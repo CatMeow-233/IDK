@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: j21-insertion-into-a-tree
+version: 1
+title: insertion into a binary search tree
+requirement: |
+  Insert keys through a pointer to the link to change.
+language: {name: c, standard: c17}
+target:
+  function: tree_insert
+  signature: "struct node *tree_insert(struct node *root, int key)"
+  returns: {type: "struct node *", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 5
+  timeout_s: 180
+  malloc_may_fail: false
+gates: [compile, static_analysis, sanitizer, cbmc]

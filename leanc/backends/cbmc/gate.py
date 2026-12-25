@@ -34,6 +34,7 @@ from leanc.backends.cbmc.harness_definitions import (
     unit_symbol_tables,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitIntCheck, check_implicit_int
+from leanc.backends.cbmc.known_objects import run_with_known_objects
 from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay, start_replay_build
 from leanc.backends.cbmc.program_inputs import (
     ProgramInputs,
@@ -331,7 +332,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.gap_reasons.extend(implicit.gap_reasons())
     gate.diagnostics.extend(implicit.diagnostics())
     gate.record_warnings(verify_run)
-    gate.refuse_unknown_pointers(verify_run)
+    verify_run = run_with_known_objects(gate, verify_run)
     gate.refuse_assigned_conditions(implicit.assigned_conditions)
     results = verify_run.output.results or []
     no_body_callers = gate.record_no_body_properties(results)

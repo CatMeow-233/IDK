@@ -35,6 +35,7 @@ from leanc.rules.missing_checks import (
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
+from leanc.rules.pointer_uses import known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.truth_values import truth_value_checks
@@ -118,6 +119,7 @@ class _Insertions:
     statements: tuple[Wrap, ...] = ()
     accesses: tuple[PointerAccess, ...] = ()
     literal_writes: tuple[LiteralWrite, ...] = ()
+    pointers: tuple[Wrap, ...] | None = None
 
     @property
     def for_clang(self) -> EnumRewrite:
@@ -158,6 +160,11 @@ class ReadUnit:
 
     def mandatory_checks_beside(self, program: WholeProgram) -> str:
         return self.inserted.mandatory_checks(self.checked, program)
+
+    @property
+    def with_pointer_checks(self) -> ReadUnit | None:
+        checks, others = self.inserted.pointers, self.inserted.statements
+        return None if checks is None else replace(self, inserted=replace(self.inserted, statements=(*others, *checks)))
 
 
 @dataclass(frozen=True)
@@ -263,7 +270,9 @@ class _Unit:
         reserved = INSERTED_NAME_RE.search(view)
         if reserved is not None and any((mandatory, optional, truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
-        return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, statements, accesses, writes)
+        pointers = known_object_checks(root, view)
+        changed = replace(rewrite, operands=casts)
+        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         whole = self.read_every_function(text, root, tree)
