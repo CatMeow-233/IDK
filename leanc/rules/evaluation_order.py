@@ -11,11 +11,11 @@ from leanc.rules import clang_tree
 from leanc.rules.clang_nodes import (
     BINARY_OPERATOR, CALL, COMPOUND_ASSIGNMENT, LOAD, PARENTHESES, STEPS, FunctionKey, Unit, called_function, inner, nodes, type_text,
 )
-from leanc.rules.clang_tree import IMPLICIT_CAST, INITIALISER_LIST, POINTER_CAST, Wrap, without_casts
+from leanc.rules.clang_tree import IMPLICIT_CAST, INITIALISER_LIST, POINTER_CAST, Wrap, source_offset, without_casts
 from leanc.rules.inserted_checks import OPEN_ORDER, REPLACED_MEMBER, asserted_before
 from leanc.rules.memory_places import (
     ALL_MEMORY, ASSIGNMENT, CBMC, COMPOUND_LITERAL, INLINE_ASSEMBLY, POINTER_TYPE_RE, WP, Effects, FunctionPlaces, Location, PlaceKind,
-    Program, Verifier, argument_at, joined, overlap,
+    Program, Verifier, argument_at, is_written_out, joined, overlap,
 )
 from leanc.rules.order_checks import (
     CONDITIONALS, EXPRESSION_KINDS, OPERATORS_WITH_A_FIXED_ORDER, Access, Pair, apart, pairs_to_compare, start_of_the_value,
@@ -132,6 +132,14 @@ def _keeps_its_type(argument: dict) -> bool:
     return True
 
 
+def _names_the_place(argument: dict, location: Location, call: dict) -> bool:
+    if POINTER_TYPE_RE.search(type_text(argument)) is None:
+        return False
+    if location.behind is None:
+        return True
+    return _keeps_its_type(argument) and is_written_out(call) and location.behind.declared_at < source_offset(call)
+
+
 def _pairs_of_operands(operands: list[list[Access]]) -> list[Pair]:
     return [
         (one, other)
@@ -227,14 +235,14 @@ class _EvaluationOrder:
     def _accesses_of_a_call(self, function: FunctionPlaces, call: dict) -> Iterator[Access]:
         arguments = inner(call)[1:]
         effects = self._call_effects(function, call)
+        members_of = function.unit.name if called_function(call) else None
         for location, is_write in chain(product(effects.reads, [False]), product(effects.writes, [True])):
-            seen, pointer = function.seen_in_a_call(location, arguments), location.behind
-            if pointer is not None and pointer.unit == function.unit.name:
-                argument = argument_at(pointer.parameter, arguments)
-                place = argument if argument is not None and _keeps_its_type(argument) else None
-                yield Access(seen, is_write, call, place, pointer.spelled)
-            else:
-                yield Access(seen, is_write, call, argument_at(location.name, arguments) if location.kind is PlaceKind.ARGUMENT else None, "")
+            if location.behind is not None and location.behind.unit != members_of:
+                location = location._replace(behind=None)
+            argument = argument_at(location.name if location.behind is None else location.behind.parameter, arguments)
+            place = argument if argument is not None and _names_the_place(argument, location, call) else None
+            member = "" if location.behind is None else location.behind.spelled
+            yield Access(function.seen_in_a_call(location, arguments), is_write, call, place, member)
 
     def accesses(self, function: FunctionPlaces, root: dict) -> Iterator[Access]:
         pending = [(root, True)]

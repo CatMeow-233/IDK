@@ -202,6 +202,23 @@ NO_CHECK_CAN_BE_INSERTED = {
     "a volatile element in one arm": "unsigned f(volatile unsigned *v, unsigned n, unsigned *p) { return (n ? v[n] : 0) + (*p = 1); }",
     "elements behind one pointer, one of them in one arm": "unsigned f(unsigned *p, unsigned n) { return (n ? p[n - 1] : 0) + p[n]++; }",
     "a pointer that the called function moves": "static char pull(struct sink *s) { return *s->data++; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + pull(t); }",
+    "a parameter that the called function moves": "static char next_of(struct sink *s) { s++; return s->data[0]; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + next_of(t); }",
+    "a parameter that the called function moves back": "static char before(struct sink *s) { return (--s)->data[0]; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + before(t); }",
+    "a parameter that the called function moves by a sum": "static char next_of(struct sink *s) { s += 1; return s->data[0]; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + next_of(t); }",
+    "a parameter that a loop of the called function moves": "static unsigned all(struct sink *s, unsigned n) { unsigned c = 0; for (; n > 0; n--, s++) c += s->data[0] == 3; return c; } void f(struct sink *s, struct sink *t) { s->data[s->len++] = all(t, 2); }",
+    "a parameter that moves before it is passed on": "static unsigned next_of(struct sink *s) { s++; return first_of(s); } unsigned f(struct sink *s, struct sink *t) { return s->len++ + next_of(t); }",
+    "a parameter that moves after it is passed on": "static unsigned next_of(struct sink *s) { s++; return first_of(s); } static unsigned passed(struct sink *s) { return next_of(s); } "
+    "unsigned f(struct sink *s, struct sink *t) { return s->len++ + passed(t); }",
+    "a function behind a pointer that reads behind a member": "static const struct { unsigned (*first)(struct sink *); int (*other)(int); } calls = {first_of, outside}; "
+    "unsigned f(struct sink *s, struct sink *t) { return s->len++ + calls.first(t); }",
+    "a function behind a pointer that a called function uses": "struct named { char *name; }; static unsigned initial(struct named *n) { return n->name[0]; } "
+    "static const struct { unsigned (*first)(struct sink *); unsigned (*initial)(struct named *); } calls = {first_of, initial}; "
+    "static unsigned any(struct sink *t) { return calls.first(t); } unsigned f(struct sink *s, struct sink *t) { return s->len++ + any(t); }",
+    "a member that is declared after the call": "struct late; static char early(struct late *l); unsigned f(struct sink *s, struct late *l) { return s->len++ + early(l); } "
+    "struct late { char *text; }; static char early(struct late *l) { return l->text[0]; }",
+    "an argument that replaces the pointer the called function reads": "static unsigned sum_of(struct sink *t, unsigned n) { return t->data[0] + n; } "
+    "unsigned f(struct sink *s, struct sink *t) { return s->len++ + sum_of(t, (t->data = (char *)&s->len, 1)); }",
+    "an index that wraps around in a step before it is used": "unsigned f(unsigned char at, unsigned *v, unsigned *p) { return v[++at] + (*p = 1); }",
     "a pointer that the called function may change": "static char set(struct sink *s, unsigned *p) { *p = 1; return *s->data; } unsigned f(struct sink *s, struct sink *t) { unsigned n; return s->len++ + set(t, &n); }",
     "a called function in one arm": "unsigned f(struct sink *s, struct sink *t) { return s->len++ + (t ? first_of(t) : 0); }",
     "a volatile pointer of the called function": "struct port { char *volatile at; }; static char in(struct port *p) { return p->at[0]; } unsigned f(struct sink *s, struct port *p) { return s->len++ + in(p); }",

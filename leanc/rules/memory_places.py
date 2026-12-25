@@ -13,10 +13,10 @@ from leanc.lang.clang_ast import (
 )
 from leanc.rules.c_names import CTYPE_TABLE_FUNCTIONS
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, CALL, CASTS, DEREFERENCE, LOAD, MEMBER, PARAMETER_DECL, PARENTHESES, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR,
+    ADDRESS_OF, ARRAY_DECAY, CALL, CASTS, COMPOUND_ASSIGNMENT, DEREFERENCE, LOAD, MEMBER, PARAMETER_DECL, PARENTHESES, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR,
     FunctionKey, Unit, called_function, inner, is_automatic, is_scalar, nodes, taken_addresses, type_text, variables, without_parentheses,
 )
-from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, without_casts
+from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, source_offset, without_casts
 from leanc.rules.library_models import ERRNO_FUNCTION
 
 __all__ = [
@@ -88,6 +88,7 @@ class HeldPointer(NamedTuple):
     unit: str
     parameter: str
     path: tuple[Member, ...]
+    declared_at: int
 
     @property
     def spelled(self) -> str:
@@ -189,10 +190,12 @@ class UnitNames:
         in_unit = list(unit.nodes())
         structs = [node for node in in_unit if node[KIND_KEY] == RECORD_DECL and node.get("tagUsed") == STRUCT]
         self.members: dict[str, Member] = {}
+        self.declared_at: dict[str, int] = {}
         for struct in structs:
             fields = [part for part in inner(struct) if part[KIND_KEY] == FIELD_DECL]
             stored = [field for field in fields if NAME_KEY in field or BIT_FIELD_MARK not in field]
             self.members.update({field["id"]: Member(field.get(NAME_KEY, ""), at) for at, field in enumerate(stored)})
+            self.declared_at.update({field["id"]: source_offset(field) for field in stored if is_written_out(field)})
         self.addressable_members = frozenset(node["id"] for node in in_unit if node[KIND_KEY] == FIELD_DECL and BIT_FIELD_MARK not in node)
         self.second_names = frozenset(
             node[NAME_KEY]
@@ -278,6 +281,8 @@ class FunctionPlaces:
         replaced = {variable["id"] for target, _ in assignments for variable in variables(target)}
         parameters = [part["id"] for part in inner(body) if part[KIND_KEY] == PARAMETER_DECL]
         self.positions = {name: str(at) for at, name in enumerate(parameters) if name in self.private - replaced}
+        moving = (inner(node)[0] for node in in_function if node.get("opcode") in STEPS or node[KIND_KEY] == COMPOUND_ASSIGNMENT)
+        self.kept = self.positions.keys() - {variable["id"] for target in moving for variable in variables(target)}
         stored = [(variable["id"], value) for target, value in assignments for variable in variables(target)]
         declared = [node for node in in_function if node[KIND_KEY] == VAR_DECL]
         stored += [(node["id"], inner(node)[0]) for node in declared if "init" in node]
@@ -343,8 +348,8 @@ class FunctionPlaces:
             return location
         argument = argument_at(location.behind.parameter, arguments)
         variable = inner(argument)[0] if argument is not None and argument.get("castKind") == LOAD else None
-        is_passed_on = variable is not None and is_variable(variable) and variable["referencedDecl"]["id"] in self.positions
-        if not is_passed_on or location.behind.unit != self.unit.name:
+        is_passed_on = variable is not None and is_variable(variable) and variable["referencedDecl"]["id"] in self.kept
+        if not is_passed_on:
             return location._replace(behind=None)
         return location._replace(behind=location.behind._replace(parameter=variable["referencedDecl"]["id"]))
 
@@ -408,6 +413,8 @@ class FunctionPlaces:
     def _behind_a_member(self, pointer: dict) -> Location:
         is_named = all(node[KIND_KEY] in (REFERENCE, MEMBER, PARENTHESES) or node.get("castKind") == LOAD for node in nodes(pointer))
         place = self._location(pointer) if is_named and NOT_AN_ORDINARY_OBJECT_RE.search(type_text(pointer)) is None else None
-        if place is None or place.kind is not PlaceKind.OUTSIDE or not place.path or ANY_MEMBER in place.path:
+        if place is None or place.kind is not PlaceKind.OUTSIDE or place.name not in self.kept or not place.path or ANY_MEMBER in place.path:
             return ALL_MEMORY
-        return ALL_MEMORY._replace(behind=HeldPointer(self.unit.name, place.name, place.path))
+        *_, outermost = (node["referencedMemberDecl"] for node in nodes(pointer) if node[KIND_KEY] == MEMBER)
+        declared_at = self.names.declared_at.get(outermost)
+        return ALL_MEMORY._replace(behind=None if declared_at is None else HeldPointer(self.unit.name, place.name, place.path, declared_at))
