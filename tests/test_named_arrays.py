@@ -41,7 +41,7 @@ PLACES = {
     "p->name": lambda a: 4, "r.name + a": lambda a: 4 - a, "&(*p).name[a]": lambda a: 4 - a, "a + (p->name)": lambda a: 4 - a, "&*p->name": lambda a: 4,
     "(char *)&p->name": lambda a: 4, "p->rows[a]": lambda a: 4, "*(p->rows + a)": lambda a: 4, "&p->rows[a][1]": lambda a: 3, "p->cube[1][a & 1] + 2": lambda a: 2,
     "(char *)&p->rows[a]": lambda a: 12 - 4 * a, "(char *)(p->cells + a)": lambda a: 12 - 4 * a, "(char *)&p->points[a & 1]": lambda a: 8 - 4 * (a & 1),
-    "p->inner.code": lambda a: 4, "(a ? p->name : p->full)": lambda a: 4 if a else 8, "(a, p->name + 1)": lambda a: 3, "(a ? p->name : big)": lambda a: 4 if a else 99,
+    "p->inner.code": lambda a: 4, "(a ? p->name : p->full)": lambda a: 4 if a else 8, "(a, p->name + 1)": lambda a: 3, "(a ? p->name : big)": lambda a: 4 if a else 99, "__builtin_choose_expr(1, &p->name[a], big)": lambda a: 4 - a,
     "({ char *x = p->name; x + a; })": lambda a: 4 - a, "strchr(p->name, 'b') + a": lambda a: 3 - a, "p->full + 6 - a": lambda a: 2 + a,
     "p->full - 1 + a": lambda a: 7 + 2 - a if a else 0, "&p->rows[step(&a)][1]": lambda a: 3, "p->name + step(&a)": lambda a: 4 - a,
 }

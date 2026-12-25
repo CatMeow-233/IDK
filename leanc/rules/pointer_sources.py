@@ -15,7 +15,7 @@ from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENS
 __all__ = ["BLOCK", "NULL_POINTER", "PointerVariables", "Source", "sources", "table_of"]
 
 BLOCK, SWITCH, STATEMENT_EXPRESSION = "CompoundStmt", "SwitchStmt", "StmtExpr"
-CONDITIONAL, CONDITIONAL_WITHOUT_A_MIDDLE = "ConditionalOperator", "BinaryConditionalOperator"
+CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE = frozenset({"ConditionalOperator", "ChooseExpr"}), "BinaryConditionalOperator"
 POINTER, POINTER_TO_AN_ARRAY, END_OF_AN_ARRAY_TYPE = "*", "(*", "]"
 ASSIGNMENT, ONLY_THE_LAST, SUMS = "=", ",", frozenset({"+", "-"})
 CASTS_OF_A_POINTER, NULL_POINTER = frozenset({"BitCast", "NoOp"}), "NullToPointer"
@@ -58,7 +58,7 @@ def _passed_on(node: dict) -> list[dict]:
         return parts
     if kind == BINARY_OPERATOR and opcode in (ASSIGNMENT, ONLY_THE_LAST):
         return parts[-1:]
-    if kind == CONDITIONAL:
+    if kind in CONDITIONALS:
         return parts[1:]
     if kind == CONDITIONAL_WITHOUT_A_MIDDLE:
         return [parts[0], parts[-1]]
