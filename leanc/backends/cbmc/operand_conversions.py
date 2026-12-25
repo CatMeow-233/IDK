@@ -41,7 +41,7 @@ from leanc.rules.pointer_uses import known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
-from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
+from leanc.rules.truth_values import TruthValueChecks, bytes_in_truth_values, truth_value_checks, truth_values_behind_pointers
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
@@ -108,6 +108,7 @@ class WholeProgram:
     literals: frozenset[str] = frozenset()
     writers_used_as_values: frozenset[str] = frozenset()
     truth_values_behind_pointers: frozenset[str] = frozenset()
+    bytes_in_truth_values: frozenset[str] = frozenset()
     order_checks: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
@@ -147,8 +148,10 @@ class _Insertions:
         return self._beside(text, (*self.mandatory, *self.rewrite.operands, *self._truth_values(program)), program)
 
     def _truth_values(self, program: WholeProgram) -> tuple[Wrap, ...]:
-        in_this_unit, in_shared_functions = self.truth_values
-        return in_this_unit + in_shared_functions if program.truth_values_behind_pointers else in_this_unit
+        checks = self.truth_values
+        if program.bytes_in_truth_values:
+            return tuple(chain(*checks))
+        return checks.in_this_unit + checks.in_shared_functions if program.truth_values_behind_pointers else checks.in_this_unit
 
     def _beside(self, text: str, checks: tuple[Wrap, ...], program: WholeProgram) -> str:
         exact = (access.exact for access in self.accesses if not access.kinds.isdisjoint(program.member_arrays))
@@ -313,7 +316,10 @@ class _Unit:
             return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
         problem = self.changed_meaning(view, inserted.for_clang)
         member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
-        tells = WholeProgram(member_arrays, literals_behind_pointers(root, view), writers_used_as_values(root), truth_values_behind_pointers(root))
+        tells = WholeProgram(
+            member_arrays, literals_behind_pointers(root, view), writers_used_as_values(root), truth_values_behind_pointers(root),
+            bytes_in_truth_values(root) if self.source in self.ctx.spec.sources.editable else frozenset(),
+        )
         return ReadUnit(problem or text, tree, inserted, tells)
 
     def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
