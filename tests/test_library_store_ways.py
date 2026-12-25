@@ -119,6 +119,7 @@ PLACES_THAT_LOSE_BYTES = {
     "words at the end of a record": ("struct record { int used; short words[4]; }", 1),
     "records at the end of a record of the heap": ("struct record { int used; struct { short a; char b; } in[2]; }", 1, "-DHEAP"),
     "a union at the end of a record": ("struct record { int used; union { short words[3]; char c; } in; }", 1),
+    "a word behind bytes in a union": ("struct record { int used; union { char c[3]; int word; } in; char text[4]; }", 1),
     "bit-fields before the store": ("struct record { short a : 5; unsigned char b : 7; char text[3]; }", 1),
 }
 WITHOUT_ELEMENTS = {
