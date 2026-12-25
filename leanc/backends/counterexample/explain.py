@@ -33,8 +33,8 @@ _CLASS_HINTS = {
     "precondition_instance": "A precondition of a C library function (as modelled by CBMC) is violated.",
     "NaN": "A floating-point operation produces NaN.",
     "enum-range-check": "An enum-typed expression holds a value outside the enumeration.",
-    "truth-value": "The byte of a _Bool object was written through another type (a union, a pointer, memcpy) and is neither 0 nor 1; reading "
-    "such an object as a _Bool is undefined. Write it as a _Bool; in a harness, give it a value with nondet_bool().",
+    "truth-value": "The byte of a _Bool object was written through another type (a union, a pointer, memcpy) or never got a value, and is "
+    "neither 0 nor 1; reading such an object as a _Bool is undefined. Write it as a _Bool; in a harness, give it a value with nondet_bool().",
     "string-literal": "A string literal or an object that is defined const is written, which is undefined in C and stops the compiled program. "
     'Copy it into an array or a variable first (char text[] = "...";).',
 }
