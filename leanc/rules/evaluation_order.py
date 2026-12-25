@@ -8,6 +8,7 @@ from typing import NamedTuple
 from leanc.lang.c_identifiers import HARNESS_INPUT_PREFIX
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, VAR_DECL
 from leanc.rules import clang_tree
+from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
     BINARY_OPERATOR, CALL, COMPOUND_ASSIGNMENT, LOAD, PARENTHESES, STEPS, FunctionKey, Unit, called_function, inner, nodes, type_text,
 )
@@ -16,7 +17,7 @@ from leanc.rules.inserted_checks import OPEN_ORDER, REPLACED_MEMBER, asserted_be
 from leanc.rules.library_models import TEXT_WRITERS
 from leanc.rules.memory_places import (
     ALL_MEMORY, ASSIGNMENT, CBMC, COMPOUND_LITERAL, INLINE_ASSEMBLY, POINTER_TYPE_RE, WP, Effects, FunctionPlaces, Location, PlaceKind,
-    Program, Verifier, argument_at, is_written_out, joined, overlap,
+    Program, Verifier, argument_at, is_a_null_pointer, is_written_out, joined, overlap,
 )
 from leanc.rules.order_checks import (
     CONDITIONALS, EXPRESSION_KINDS, OPERATORS_WITH_A_FIXED_ORDER, Access, Pair, apart, pairs_to_compare, start_of_the_value,
@@ -41,7 +42,9 @@ READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
         "strpbrk", "atoi", "atol", "atoll",
     }
 )
-COPYING_LIBRARY_FUNCTIONS = frozenset({"memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat", *TEXT_WRITERS})
+MAY_CHANGE_ERRNO = TEXT_WRITERS | STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
+COPYING_LIBRARY_FUNCTIONS = ("memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat")
+WRITTEN_ARGUMENT = {**dict.fromkeys(MAY_CHANGE_ERRNO, 1), **dict.fromkeys((*COPYING_LIBRARY_FUNCTIONS, *TEXT_WRITERS), 0)}
 CHANGES_MEMORY = Effects(frozenset({ALL_MEMORY}), frozenset({ALL_MEMORY}))
 UNFIXED_ORDER = (
     "one part of this expression or initializer changes what another part reads or changes, and the compiler may evaluate "
@@ -271,12 +274,13 @@ class _EvaluationOrder:
             return self.program.unknown_code
         if callee in self.program.library or callee.startswith(HARNESS_INPUT_PREFIX):
             return self.program.library.get(callee, Effects())
-        given = [at for at, argument in enumerate(arguments) if POINTER_TYPE_RE.search(type_text(argument))]
-        if not given or callee not in READ_ONLY_LIBRARY_FUNCTIONS | COPYING_LIBRARY_FUNCTIONS:
+        pointers = [at for at, argument in enumerate(arguments) if POINTER_TYPE_RE.search(type_text(argument))]
+        written = WRITTEN_ARGUMENT.get(callee)
+        if written not in pointers and not (pointers and callee in READ_ONLY_LIBRARY_FUNCTIONS):
             return self.program.unknown_code
-        behind = [Location(PlaceKind.ARGUMENT, str(at)) for at in given]
-        written = frozenset(behind[:1] if callee in COPYING_LIBRARY_FUNCTIONS else ())
-        return Effects(frozenset(behind), written | (self.program.changed_errno if callee in TEXT_WRITERS else frozenset()))
+        behind = {at: Location(PlaceKind.ARGUMENT, str(at)) for at in pointers if not is_a_null_pointer(arguments[at])}
+        changed = frozenset({behind[written]} if written in behind else ())
+        return Effects(frozenset(behind.values()), changed | (self.program.changed_errno if callee in MAY_CHANGE_ERRNO else frozenset()))
 
     def report(self, node: dict, clash: str) -> None:
         self.found[node[PLACE_KEY]] = clash
