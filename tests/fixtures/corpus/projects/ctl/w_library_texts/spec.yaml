@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: w-library-texts
+version: 1
+title: report the readings of a sensor
+requirement: |
+  Write the readings of a sensor as text, print them and return the length, or -1 if the text is cut.
+language: {name: c, standard: c17}
+target:
+  function: w_report
+  signature: "int w_report(struct w_report *report, const char *name, const unsigned char *raw, int value)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as the harness asserts"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow, conversion]
+  unwind: 15
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]
