@@ -17,7 +17,7 @@ from leanc.backends.inductive import run_inductive
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.array_indexes import OUTSIDE, UNKNOWN
-from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY
+from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY, size_of_an_element
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -30,7 +30,7 @@ INSIDE_FOUR, UP_TO_FOUR = ">= 0 && {v} < 4", ">= 0 && {v} <= 4"
 
 
 def _inside_an_object(array: str) -> str:
-    return f">= 0 && {{v}} < 36028797018963968 / sizeof(({array})[0])"
+    return f">= 0 && {{v}} < 36028797018963968 / {size_of_an_element(array)}"
 
 
 CHECKED = {
@@ -139,6 +139,15 @@ def test_the_bounded_gate_finds_an_index_that_stays_in_the_object(tmp_path):
     [failure] = wrong.failures
     assert failure.description == OUTSIDE_THE_ARRAY and failure.location.file == SOURCE_FILE
     assert "An array is indexed outside its declared bounds." in failure.explanation
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("slot, outcome", [("count & 3", Outcome.PASS), ("~(size_t)0", Outcome.FAIL)])
+def test_the_bounded_gate_finds_a_size_that_wrapped_around_behind_a_pointer(tmp_path, slot, outcome):
+    helper = "struct marks { size_t used; int mark[4]; };\nstatic int w_mark(size_t slot)\n{\n    static const struct marks marks = {sizeof marks.mark, {1, 2, 3, 4}};\n"
+    helper += "    const struct marks *seen = &marks;\n    return seen->mark[slot];\n}\n"
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(helper, f"w_mark({slot}) * 0")))
+    assert result.outcome is outcome and {failure.description for failure in result.failures} <= {OUTSIDE_THE_ARRAY}, result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

@@ -13,7 +13,7 @@ from leanc.rules.clang_tree import (
     without_parentheses,
 )
 from leanc.rules.constant_values import EvaluatedCode
-from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY, asserted_before, checked_value
+from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY, asserted_before, checked_value, size_of_an_element
 
 __all__ = ["array_index_checks"]
 
@@ -94,7 +94,7 @@ class _Arrays:
             raise self.code.refusal(UNKNOWN if value is None else OUTSIDE, subscript)
         if length is None and is_narrow and not kind.signed:
             return None
-        most = f"{self.largest_object} / sizeof(({self.on_one_line(array)})[0])" if length is None else length
+        most = f"{self.largest_object} / {size_of_an_element(self.on_one_line(array))}" if length is None else length
         inside = f"({{value}}) >= 0 && ({{value}}) {'<=' if place.may_be_the_end else '<'} {most}"
         if all(map(self.is_a_link_of_a_sum, nodes(index))):
             return asserted_before(index, inside.format(value=self.on_one_line(index)), OUTSIDE_THE_ARRAY)

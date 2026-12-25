@@ -27,10 +27,14 @@ __all__ = [
     "checked_byte",
     "checked_place",
     "checked_value",
+    "size_of_an_element",
+    "without_inserted_sizes",
 ]
 
 INSERTED_PREFIX, BYTE = "lean_c_", "unsigned char"
 INSERTED_NAME_RE = re.compile(rf"(?<![\w$]){INSERTED_PREFIX}\w*")
+SIZE_MARK = f"/*{INSERTED_PREFIX}size*/"
+INSERTED_SIZE_RE = re.compile(rf"{re.escape(SIZE_MARK)}.*?{re.escape(SIZE_MARK)}")
 CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = f"{INSERTED_PREFIX}value", f"{INSERTED_PREFIX}left", f"{INSERTED_PREFIX}right"
 OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the value does not fit the type, or is not a number)"
 OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
@@ -80,3 +84,11 @@ def checked_byte(place: dict, condition: str, failure: str) -> Wrap:
 
 def checked_place(place: dict, type_name: str, condition: str, failure: str) -> Wrap:
     return _around(place, f"(*({{ {type_name} *{CHECKED_VALUE} = ({type_name} *)&(", f"{_asserted(condition, failure)})")
+
+
+def size_of_an_element(array: str) -> str:
+    return f"{SIZE_MARK}sizeof(({array})[0]){SIZE_MARK}"
+
+
+def without_inserted_sizes(text: str) -> str:
+    return INSERTED_SIZE_RE.sub(lambda size: " " * len(size[0]), text)
