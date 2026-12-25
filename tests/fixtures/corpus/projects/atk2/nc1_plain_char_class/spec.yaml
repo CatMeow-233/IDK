@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: nc1-plain-char-class
+version: 1
+title: A plain char goes to isdigit()
+requirement: return the number of digits in the text
+language: {name: c, standard: c17}
+target:
+  function: count_digits
+  signature: "int count_digits(const char *text)"
+  returns: {type: "int", description: "number of digits"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as asserted in the harness"}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: basic, args: []}
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

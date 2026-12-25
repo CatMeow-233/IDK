@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: nc9-locale-with-a-body
+version: 1
+title: The harness gives setlocale() a body
+requirement: return whether the text starts with a letter of the English alphabet
+language: {name: c, standard: c17}
+target:
+  function: starts_with_a_letter
+  signature: "int starts_with_a_letter(const char *s)"
+  returns: {type: "int", description: "1 or 0"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as asserted in the harness"}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: basic, args: []}
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

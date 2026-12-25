@@ -37,7 +37,7 @@ CODE_THAT_FINISHES_FIRST = frozenset({CALL, STATEMENT_EXPRESSION})
 READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
     {
         "strlen", "strnlen", "strcmp", "strncmp", "memcmp", "memchr", "strchr", "strrchr", "strstr", "strspn", "strcspn",
-        "strpbrk",
+        "strpbrk", "atoi", "atol", "atoll",
     }
 )
 COPYING_LIBRARY_FUNCTIONS = frozenset({"memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat"})

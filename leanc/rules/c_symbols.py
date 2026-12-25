@@ -11,7 +11,6 @@ from leanc.lang.clang_ast import FUNCTION_DECL, CodeOrigin, Reference, UnitAstFa
 from leanc.rules.c_names import (
     ALLOWED_IMPORTS,
     COMPILER_RT_ARITHMETIC_HELPER_RE,
-    CTYPE_TABLE_FUNCTIONS,
     LIBC_NAMES,
     LIBRARY_FUNCTIONS_WITH_CBMC_MODEL,
     LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL,
@@ -81,11 +80,6 @@ COMPILER_BUILTIN_PREFIX = "__builtin_"
 COMPILER_BUILTIN_BODY = (
     "defines function {name}(), a compiler built-in: clang calls this body, but CBMC may compute the call itself and ignore "
     f"it. An edit of the editable files cannot fix it; {PROTECTED_CHANGE}: rename the function in the protected header"
-)
-CTYPE_PROBLEM = (
-    "imports '{name}', the C library's character table behind the <ctype.h> macros: CBMC has no model of it, and a "
-    "wrapper in a protected header that uses the macro imports the same table. {use}. An edit of the editable files can "
-    "fix it: write an explicit range test instead, for example c >= '0' && c <= '9'"
 )
 
 
@@ -289,14 +283,6 @@ def _approved_library_call(name: str) -> str:
             "the verdict is only as good as it")
 
 
-def _ctype_violation(name: str, rel: str, src: CSource | None) -> PolicyViolation:
-    lines = {function: first_mention_line(src, function) for function in CTYPE_TABLE_FUNCTIONS[name]}
-    used = [function for function, line in lines.items() if line is not None]
-    use = f"This file uses {', '.join(used)}" if used else "This file reaches it through a protected header"
-    first = min((line for line in lines.values() if line is not None), default=None)
-    return violation("DANGEROUS_IMPORT", CTYPE_PROBLEM.format(name=name, use=use), rel, first)
-
-
 def _replaced_driver_definition(name: str, target: str, interface: SymbolInterface) -> Problem | None:
     drivers = sorted(driver for driver, replaceable in interface.native_replaceable.items() if name in replaceable)
     if not drivers:
@@ -393,10 +379,6 @@ def check_object_symbols(
             problem = _definition_problem(name, nm_type, spec.target.function, interface)
         else:
             continue
-        if problem is None:
-            continue
-        if problem.rule == "DANGEROUS_IMPORT" and name in CTYPE_TABLE_FUNCTIONS:
-            out.append(_ctype_violation(name, rel, src))
-        else:
+        if problem is not None:
             out.append(violation(problem.rule, problem.message, rel, first_mention_line(src, name)))
     return out if interface is None else out + _forbidden_function_definitions(rel, interface, src)

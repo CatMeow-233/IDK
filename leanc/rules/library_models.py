@@ -3,17 +3,22 @@ from __future__ import annotations
 import re
 from collections.abc import Collection
 
+from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, CHARACTER_FUNCTIONS, NUMBER_FUNCTIONS, QUOTIENT_FUNCTIONS
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 
 __all__ = [
     "BYTE_ARRAY_BUILT_INS",
+    "CHARACTER_TABLE",
     "ERRNO_FUNCTION",
+    "FLOATING_FUNCTIONS",
     "FORMAT_ARGUMENT",
     "HAVOC_SLICE",
+    "LOCALE_CHANGERS",
     "LOST_STORE",
     "MEASURED_MODELS",
     "MEMORY_READERS",
     "MEMORY_WRITERS",
+    "MODELS_OF_THE_C_LOCALE",
     "MOVING_ALLOCATOR",
     "OWN_ALLOCATORS",
     "OWN_MODELS",
@@ -24,6 +29,7 @@ __all__ = [
 ]
 
 ERRNO_FUNCTION = "__errno_location"
+CHARACTER_TABLE = "__ctype_b_loc"
 MOVING_ALLOCATOR = "realloc"
 MODEL_CALLED_BY = {"bzero": "memset", MOVING_ALLOCATOR: "malloc"}
 HAVOC_SLICE = "__CPROVER_havoc_slice"
@@ -36,16 +42,24 @@ OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
-        "fputs", "tolower", "toupper", "__atomic_test_and_set", *FORMAT_ARGUMENT,
-        *OWN_ALLOCATORS, *MEMORY_WRITERS,
+        "fputs", "__atomic_test_and_set", *FORMAT_ARGUMENT, *OWN_ALLOCATORS, *MEMORY_WRITERS,
+        CHARACTER_TABLE, *CHARACTER_FUNCTIONS, *NUMBER_FUNCTIONS, *C23_STRING_TO_NUMBER_FUNCTIONS,
     }
 )
+MODELS_OF_THE_C_LOCALE: frozenset[str] = frozenset(
+    {
+        "strcasecmp", "strncasecmp", CHARACTER_TABLE, *CHARACTER_FUNCTIONS, *(NUMBER_FUNCTIONS - QUOTIENT_FUNCTIONS),
+        *C23_STRING_TO_NUMBER_FUNCTIONS,
+    }
+)
+LOCALE_CHANGERS: frozenset[str] = frozenset({"setlocale", "uselocale", "__uselocale"})
+FLOATING_FUNCTIONS: frozenset[str] = frozenset({"fabs", "fabsf", "fabsl", "copysign", "copysignf", "copysignl"})
 MEASURED_MODELS: frozenset[str] = frozenset(
     {
         "free", "bzero",
         "strlen", "strcpy", "strncpy", "strcat", "strchr", "strrchr",
         "abs", "labs", "llabs", "htonl", "htons", "ntohl", "ntohs",
-        "fabs", "fabsf", "fabsl", "__builtin_fabs", "__builtin_fabsf", "__builtin_fabsl", "copysign", "copysignf", "copysignl",
+        *FLOATING_FUNCTIONS, "__builtin_fabs", "__builtin_fabsf", "__builtin_fabsl",
         "__builtin_inff", "__builtin_infl", "__builtin_huge_val", "__builtin_huge_valf",
         "__builtin_huge_vall", "__builtin_nan", "__builtin_nanf",
         "rand", "random", "time", "abort", "exit", "_Exit", ERRNO_FUNCTION,

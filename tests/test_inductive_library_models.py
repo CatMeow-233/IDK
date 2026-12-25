@@ -11,7 +11,7 @@ from inductive_soundness_support import NO_LOOPS
 import leanc.backends.cbmc.library_models as model_choice
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
-from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, BYTES_LOST, PADDING_COMPARED, WRONG_BLOCK_SIZE
+from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, BYTES_LOST, LOCALE_CHANGED, PADDING_COMPARED, WRONG_BLOCK_SIZE
 from leanc.backends.inductive import gate, run_inductive
 from leanc.backends.inductive.library_calls import FUNCTIONS_LABEL, LIBRARY_CALLS_LABEL
 from leanc.backends.inductive.problems import timed_out
@@ -112,6 +112,35 @@ def test_a_loop_of_an_own_model_is_no_obstacle(tmp_path, function, more):
     result = _gate(tmp_path, "(unsigned char)c", more)
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["library_models"] == {"own": sorted([function, "putchar"]), "refused": []}
+
+
+CHARACTERS = """    char text[4] = {{0, '7', 0, 0}}, *end = text;
+    text[0] = (char)c;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    assert(isdigit((unsigned char)c) ? value % 10 == 7 && value >= 7 && end == text + {end} : value <= 7);
+    assert((isspace)((unsigned char)c) == 0 || value == 7);
+    assert(errno == 0 && atoi(text + 1) == 7);
+"""
+WITH_CHARACTERS = HARNESS.replace("<stdio.h>", "<stdio.h>\n#include <ctype.h>\n#include <errno.h>\n#include <stdlib.h>")
+
+
+@pytest.mark.parametrize(("end", "outcome"), [(2, Outcome.PASS), (1, Outcome.INCONCLUSIVE)])
+def test_the_character_table_and_the_numbers_keep_their_values(tmp_path, end, outcome):
+    result = _gate(tmp_path, "(unsigned char)c", CHARACTERS.format(end=end), harness=WITH_CHARACTERS)
+    assert result.outcome is outcome, result.summary
+    assert result.details["library_models"] == {"own": ["__ctype_b_loc", "atoi", "isspace", "putchar", "strtol"], "refused": []}
+
+
+OTHER_LOCALE = "char *setlocale(int category, const char *name) {{ return category > 0 ? (char *)name : NULL; }}\nint main(void)"
+WITH_A_LOCALE = WITH_CHARACTERS.replace("<ctype.h>", "<ctype.h>\n#include <locale.h>").replace("int main(void)", OTHER_LOCALE)
+SETS_THE_LOCALE = '    char user[1] = "";\n    assert(setlocale(LC_ALL, user) != NULL);\n'
+
+
+@pytest.mark.parametrize("read, outcome", [("isalpha((unsigned char)c)", Outcome.INCONCLUSIVE), ("c", Outcome.PASS)], ids=["characters", "none"])
+def test_a_locale_that_the_inductive_harness_sets_is_refused_beside_the_character_table(tmp_path, read, outcome):
+    result = _gate(tmp_path, "(unsigned char)c", f"{SETS_THE_LOCALE}    assert({read} >= 0 || c < 0);\n", harness=WITH_A_LOCALE)
+    assert result.outcome is outcome and (LOCALE_CHANGED in result.summary) is (outcome is not Outcome.PASS), result.summary
 
 
 BLOCK = (

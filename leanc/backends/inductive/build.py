@@ -94,7 +94,7 @@ from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
-from leanc.rules.library_models import HAVOC_SLICE, refused_models
+from leanc.rules.library_models import HAVOC_SLICE, LOCALE_CHANGERS, refused_models
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
@@ -401,7 +401,8 @@ class _Builder:
         program = [harness.table, *tables]
         _, copy_models = called_library_functions([models.table])
         called, defined = called_library_functions(program)
-        if mode is BuildMode.VERIFY and called & (ARGUMENT_RULES | {HAVOC_SLICE} | refused_models(called)):
+        checked = called & (ARGUMENT_RULES | {HAVOC_SLICE} | refused_models(called)) or LOCALE_CHANGERS & (called | defined)
+        if mode is BuildMode.VERIFY and checked:
             problem = refused_call_problem(self.steps, units)
             if problem is not None:
                 return problem

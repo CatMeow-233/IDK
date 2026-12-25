@@ -25,7 +25,7 @@ EDITABLE_ASSUMPTIONS = (
 OWN_MODELS_TEXT = (
     "library functions answered by Lean C's models instead of CBMC's (a comparison returns any value of the right sign "
     "but INT_MIN; memcpy, memmove and memset write the bytes the C library writes, where CBMC's lose some; the others "
-    "give every result of the C library and of CBMC's model)"
+    "give every result of the C library, the functions of characters and numbers those of the C locale)"
 )
 INPUT_BOUND_LABEL = "input bound (as documented in the spec; not compared with the harness, whose code decides the inputs)"
 MAX_LISTED_PLACES = 20

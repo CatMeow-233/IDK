@@ -11,7 +11,7 @@ from leanc.lang.clang_ast import (
     ASM_LABEL_KIND, EXTERN_STORAGE, FUNCTION_DECL, KIND_KEY, NAME_KEY, RECORD_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL,
     is_constant_object,
 )
-from leanc.rules.c_names import CTYPE_TABLE_FUNCTIONS
+from leanc.rules.c_names import CHARACTER_FUNCTIONS, CHARACTER_TABLES
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, CALL, CASTS, COMPOUND_ASSIGNMENT, DEREFERENCE, LOAD, MEMBER, PARAMETER_DECL, PARENTHESES, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR,
     FunctionKey, Unit, called_function, inner, is_automatic, is_scalar, nodes, taken_addresses, type_text, variables, without_parentheses,
@@ -50,7 +50,7 @@ FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
         "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64", "__builtin_expect", "__builtin_constant_p",
         "__builtin_isnan", "__builtin_isinf", "__builtin_isinf_sign", "__builtin_isfinite", "__builtin_isnormal",
         "__builtin_fpclassify",
-        *chain(CTYPE_TABLE_FUNCTIONS, *CTYPE_TABLE_FUNCTIONS.values()),
+        *CHARACTER_TABLES, *CHARACTER_FUNCTIONS,
         *(f"__builtin_{name}{suffix}" for name in ("clz", "ctz", "popcount", "parity", "ffs") for suffix in INTEGER_SUFFIXES),
         *(f"__builtin_{name}{suffix}" for name in ("inf", "nan", "huge_val", "signbit") for suffix in FLOATING_SUFFIXES),
         *(

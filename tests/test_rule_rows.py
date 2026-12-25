@@ -55,6 +55,12 @@ ALLOWED_IMPORT_ROWS = (
     "strncpy", "strcat", "strncat", "strchr", "strrchr", "strstr", "malloc", "calloc", "realloc", "free", "abs", "labs",
     "llabs", "__assert_fail", "__assert_rtn", "_wassert", "printf", "fprintf", "puts", "putchar", "fputs", "fputc",
     "putc", "stdout", "stderr", "__errno_location", "__error", "_errno", "__stack_chk_fail", "__stack_chk_guard",
+    "__ctype_b_loc", "__ctype_tolower_loc", "__ctype_toupper_loc", "__isoc23_strtol", "__isoc23_strtoll", "__isoc23_strtoul",
+    "__isoc23_strtoull",
+)
+CHARACTER_AND_NUMBER_ROWS = (
+    "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace", "isupper",
+    "isxdigit", "tolower", "toupper", "atoi", "atol", "atoll", "strtol", "strtoll", "strtoul", "strtoull", "div", "ldiv", "lldiv",
 )
 OTHER_LIBC_ROWS = (
     "assert", "static_assert", "main", "aligned_alloc", "strdup", "strndup", "sprintf", "snprintf", "vprintf",
@@ -131,7 +137,7 @@ WORD_TABLES = {
     "attributes": (c_rules._ATTRIBUTE_RULES, {word: rule for rule, words in ATTRIBUTE_ROWS for word in words}),
     "termination": (c_names.TERMINATION_NAMES, TERMINATION_ROWS),
     "dangerous": (c_names.DANGEROUS_NAMES, DANGEROUS_ROWS),
-    "allowed-imports": (c_names.ALLOWED_IMPORTS, ALLOWED_IMPORT_ROWS),
+    "allowed-imports": (c_names.ALLOWED_IMPORTS, (*ALLOWED_IMPORT_ROWS, *CHARACTER_AND_NUMBER_ROWS)),
     "libc": (c_names.LIBC_NAMES, (*ALLOWED_IMPORT_ROWS, *TERMINATION_ROWS, *DANGEROUS_ROWS, *OTHER_LIBC_ROWS)),
     "verifier-hooks": (c_names._VERIFIER_HOOK_PREFIXES, VERIFIER_HOOK_ROWS),
     "c-keywords": (C_KEYWORDS, C_KEYWORD_ROWS),

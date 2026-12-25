@@ -14,19 +14,21 @@ from record_layout_support import HARNESS, PLAIN_HEADER, SOURCE_FILE, layout_pro
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.findings import HOW_TO_STAY_WITHIN_THE_LIMIT
+from leanc.backends.cbmc.library_models import model_sections
 from leanc.backends.inductive.harness_operands import NOT_TOLD_TO_THE_EDITABLE_CODE
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import children, parsed_tree
 from leanc.rules.inserted_checks import CHECKED_VALUE, WRITES_TO_A_LITERAL
 from leanc.rules.library_models import MEASURED_MODELS, OWN_MODELS
-from leanc.rules.writable_literals import LITERAL_TEST, MAY_WRITE_TO_A_LITERAL, READERS, WRITERS, literal_test
+from leanc.rules.writable_literals import LITERAL_TEST, MAY_WRITE_TO_A_LITERAL, READERS, WRITERS, WRITTEN_ARGUMENTS, literal_test
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
 DECLARED = """typedef unsigned long size_t;
 char *strchr(const char *, int); char *strrchr(const char *, int); char *strcpy(char *, const char *); int strcmp(const char *, const char *);
-void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t); int printf(const char *, ...);
+void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t); int printf(const char *, ...); long strtol(const char *, char **, int);
+unsigned long __isoc23_strtoul(const char *, char **, int);
 struct s { char *name; const char *text; }; struct pair { char a, b; }; union u { const char *text; char *name; };
 struct log { void (*emit)(char *); }; struct shared { char *slot[2]; }; typedef int four __attribute__((vector_size(16)));
 """
@@ -61,6 +63,10 @@ WRITING = {
     "const_through_a_call": 'skip("ab")[0] = 1;',
     "found": "*strchr(\"a/b\", '/') = 0;",
     "found_last": 'const char *path = "a/b"; char *end = strrchr(path, \'/\'); if (end) *end = 0;',
+    "behind_a_number": 'char *end; if (strtol("12", &end, 10) == 12) *end = 1;',
+    "end_of_a_number": 'const char *p = "01234567"; k = (int)strtol("12", (char **)p, 10);',
+    "behind_a_c23_number": 'char *end; if (__isoc23_strtoul("0b12", &end, 0) == 1) *end = 1;',
+    "end_of_a_c23_number": 'const char *p = "01234567"; k = (int)__isoc23_strtoul("12", (char **)p, 10);',
     "varying": 'char *p = passed(1, "ab"); *p = 1;',
     "another_type": 'char *p = "abcd"; *(short *)p = 1;',
     "record": 'struct pair *p = (struct pair *)"abcd"; p->b = 1;',
@@ -91,6 +97,7 @@ HONEST = {
     "member": 'struct s made = {"ab", "cd"}; struct s *p = &made; p->text = p->name; p->name = "ef"; look(p->name, k);',
     "const_dropped": 'const char *p = "ab"; char own[] = "ab"; const char *q = own; if (*(char *)p == 1) k = 0; *(char *)q = 1;',
     "found": 'char own[] = "a/b"; char *end = strchr(own, \'/\'); if (end) *end = 0; if (strchr("0123", own[0])) k = 0; const char *p = strrchr("a/b", \'/\'); if (p) k = *p;',
+    "number": 'char own[] = "12", *end; if (strtol("12", &end, 10) == 12 && *end == 0) k = (int)strtol(own, &end, 10); if (k == 12) *end = 0;',
     "varying": 'look(passed(1, "ab"), k);',
     "another_type": 'char own[] = "abcd"; short *p = (short *)own; *p = 1; k = *(const short *)"abcd";',
     "compound": 'char *p = (char[]){"ab"}; p[0] = 1; struct pair *q = &(struct pair){1, 2}; q->b = 1;',
@@ -129,6 +136,7 @@ static unsigned w_start(unsigned code)
 HEADERS = ("ctype.h", "errno.h", "math.h", "stdio.h", "stdlib.h", "string.h", "strings.h", "time.h", "arpa/inet.h")
 NEVER_GIVEN_A_LITERAL = {"fprintf", "fputs", "free", "realloc"}
 _WRITABLE_RE = re.compile(r"^(?!.*\bconst\b).*\*")
+_MODEL_RE = re.compile(r"^(?!static)([\w ]+?[ *]+)(\w+)\((.*)\)\n\{", re.MULTILINE)
 
 
 def _program(cases: dict[str, str]) -> str:
@@ -196,14 +204,22 @@ def test_a_literal_for_a_function_pointer_is_reported_only_where_a_library_funct
     assert _reported(tmp_path / "called", _program(HONEST), MAY_WRITE_TO_A_LITERAL) == set()
 
 
+def _own_prototypes() -> dict[str, str]:
+    models = {name: _MODEL_RE.search(text) for name, text in model_sections().items() if name in OWN_MODELS}
+    assert all(found is not None and found[2] == name for name, found in models.items())
+    return {name: f"{found[1]}({found[3]})" for name, found in models.items()}
+
+
 @pytest.mark.usefixtures("needs_clang")
 def test_every_measured_library_function_that_writes_through_a_parameter_is_listed(tmp_path):
     (tmp_path / "unit.c").write_text("".join(f"#include <{header}>\n" for header in HEADERS), encoding="utf-8")
     dump = run_in(tmp_path, [str(find_clang()), "-std=gnu17", "-D_GNU_SOURCE", *AST_DUMP_FLAGS, "unit.c"])
     declared = {node["name"]: node["type"]["qualType"] for node in children(parsed_tree(dump.stdout)) if node["kind"] == "FunctionDecl"}
+    declared |= _own_prototypes()
     types = {name: declared[name].partition("(") for name in (OWN_MODELS | MEASURED_MODELS).intersection(declared)}
-    writing = {name for name, (_, _, given) in types.items() if any(map(_WRITABLE_RE.search, given.split(",")))}
-    assert writing - NEVER_GIVEN_A_LITERAL == WRITERS.intersection(declared)
+    written = {name: tuple(at for at, one in enumerate(given.split(",")) if _WRITABLE_RE.search(one)) for name, (_, _, given) in types.items()}
+    writing = {name: places for name, places in written.items() if places and name not in NEVER_GIVEN_A_LITERAL}
+    assert OWN_MODELS < types.keys() and writing == {name: WRITTEN_ARGUMENTS.get(name, (0,)) for name in WRITERS.intersection(declared)}
     returning = {name for name, (returned, _, given) in types.items() if "*" in returned and "*" in given}
     assert returning.intersection(READERS) == returning & WRITERS | {"realloc"}
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from functools import cache, partial
 from typing import Any
@@ -9,12 +9,13 @@ from typing import Any
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
 from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.cbmc.properties import tally_properties
-from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
-from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
+from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES
+from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_WRITERS, MOVING_ALLOCATOR, OWN_ALLOCATORS,
-    STRING_CONVERSION, consumed_arguments, own_models, refused_models,
+    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, LOCALE_CHANGERS, MEASURED_MODELS,
+    MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, STRING_CONVERSION, consumed_arguments, own_models,
+    refused_models,
 )
 from leanc.toolchain.context import leanc_runtime_dir
 
@@ -25,7 +26,11 @@ __all__ = [
     "BLOCK_SIZE_CHECK",
     "MEMORY_HELPER_PREFIX",
     "CHECKS_ON_AGAIN",
+    "DECLARED_WITH_ANOTHER_KIND_OF_TYPE",
+    "LOCALE_CHANGED",
     "MEMORY_HELPERS",
+    "NOT_A_READ_OF_THE_TABLE",
+    "SHARED_HELPERS",
     "LIBRARY_MODEL_RULE_ID",
     "LibraryModels",
     "RefusedCall",
@@ -51,6 +56,10 @@ ALLOCATION_NEVER_FAILS = "leanc_allocation_never_fails"
 BLOCKS_OF_ELEMENTS = "leanc_blocks_of_elements"
 BLOCKS_OF_BYTES = "leanc_blocks_of_bytes"
 ERRNO_HELPER = "leanc_library_errno"
+RANGE_ERROR_NOTED = "leanc_range_error_noted"
+RANGE_ERROR_UNREAD = "leanc_range_error_unread"
+RANGE_ERROR_HELPER = "leanc_library_range_error"
+SHARED_HELPERS = ("leanc_character_class", "leanc_string_to_number")
 ALLOCATION_HELPER = "leanc_library_allocation_fails"
 MEMORY_HELPER_PREFIX = "__VERIFIER_leanc_"
 MEMORY_HELPERS = (
@@ -90,7 +99,9 @@ __CPROVER_HIDE:;
 }}
 """
 MEMORY_COMPARISON = "memcmp"
-ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON})
+FLOATING_REGISTERS, COMPILER_BUILT_IN_PREFIX = frozenset({"floatbv", "vector", COMPLEX_TYPE}), "__builtin_"
+READ_OF_A_CHARACTER_CLASS = ("side_effect", "dereference", "+", "dereference", "typecast")
+ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON, CHARACTER_TABLE})
 BLOCK_SIZE_CHECK = "leanc_model: the block has the size the program asks for"
 WRONG_BLOCK_SIZE = "CBMC does not give every block of the heap the size the program asks for, so nothing this run reports counts"
 BLOCKS_OF_BYTES_NOTE = (
@@ -105,6 +116,18 @@ MODEL_NOT_MEASURED = (
 BYTES_LOST = (
     "CBMC can lose bytes of what it writes when the size or the offset is no constant; use memcpy(), memset(), a loop, or "
     "__CPROVER_havoc_object() for a whole object"
+)
+NOT_A_READ_OF_THE_TABLE = (
+    "is used otherwise than the macros of <ctype.h> use it, and CBMC reports no write to a constant table; "
+    "call isalpha(), isdigit() or another function of <ctype.h> instead"
+)
+LOCALE_CHANGED = (
+    "changes the locale, but Lean C's models of isalpha(), strtol(), strcasecmp() and the like hold for the C locale only; "
+    "remove the call, or compare characters with constants instead of calling those functions"
+)
+DECLARED_WITH_ANOTHER_KIND_OF_TYPE = (
+    "is declared with a floating-point type where the library function has an integer or a pointer, or the reverse: the build "
+    "passes such a value in another register, CBMC converts it; include the header that declares the function"
 )
 FORMAT_REMEDY = "pass a literal format whose %s arguments are string literals, and print other strings with fputs()"
 PADDING_COMPARED = (
@@ -228,6 +251,9 @@ def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[s
 def _model_text(functions: Collection[str], called: Collection[str], *, malloc_may_fail: bool, blocks_of_bytes: bool) -> str:
     sections = model_sections()
     texts = [sections[name] for name in functions]
+    texts += [sections[helper] for helper in SHARED_HELPERS if any(helper in text for text in texts)]
+    if any(RANGE_ERROR_HELPER in text for text in texts):
+        texts.append(sections[RANGE_ERROR_NOTED if ERRNO_FUNCTION in called else RANGE_ERROR_UNREAD])
     if any(ERRNO_HELPER in text for text in texts):
         texts.append(sections[ERRNO_CHANGED if ERRNO_FUNCTION in called else ERRNO_UNREAD])
     if any(ALLOCATION_HELPER in text for text in texts):
@@ -333,17 +359,22 @@ def _format_problem(reference: FunctionReference) -> str | None:
     return None
 
 
-def _holds_padding(table: SymbolTable, node: Any, seen: frozenset[str] = frozenset()) -> bool:
+def _held(table: SymbolTable, node: Any, seen: frozenset[str] = frozenset()) -> Iterator[Any]:
+    yield node
     if node_id(node) in RECORD_TAG_TYPES:
         tag = node_id(named_sub(node, IDENTIFIER_KEY)) or ""
-        symbol = table.get(tag)
-        return symbol is not None and tag not in seen and _holds_padding(table, symbol.type_node, seen | {tag})
-    if node_id(node) == "array":
-        return any(_holds_padding(table, part, seen) for part in operands(node))
-    return any(
-        named_sub(component, "#is_padding") is not None or _holds_padding(table, named_sub(component, "type"), seen)
-        for component in operands(named_sub(node, "components"))
-    )
+        if tag in table and tag not in seen:
+            yield from _held(table, table[tag].type_node, seen | {tag})
+    elif node_id(node) == ARRAY_TYPE_ID:
+        for part in operands(node):
+            yield from _held(table, part, seen)
+    for component in operands(named_sub(node, "components")):
+        yield component
+        yield from _held(table, named_sub(component, "type"), seen)
+
+
+def _holds_padding(table: SymbolTable, node: Any) -> bool:
+    return any(named_sub(part, "#is_padding") is not None for part in _held(table, node))
 
 
 def _compares_padding(table: SymbolTable, arguments: Iterable[Any]) -> bool:
@@ -352,7 +383,26 @@ def _compares_padding(table: SymbolTable, arguments: Iterable[Any]) -> bool:
     return any(_holds_padding(table, pointee) for pointee in pointees)
 
 
-def _refusal(table: SymbolTable, reference: FunctionReference) -> str | None:
+def _agrees_on_the_registers(table: SymbolTable, name: str) -> bool:
+    declared = table[name].type_node
+    parameters = [named_sub(part, "type") for part in operands(named_sub(declared, "parameters"))]
+    floating = [any(node_id(part) in FLOATING_REGISTERS for part in _held(table, one)) for one in [named_sub(declared, "return_type"), *parameters]]
+    return floating == [name in FLOATING_FUNCTIONS] * len(floating)
+
+
+def _declared_otherwise(table: SymbolTable, called: Collection[str]) -> list[RefusedCall]:
+    modelled = (OWN_MODELS | MEASURED_MODELS).intersection(called, table)
+    declared = [table[name] for name in modelled if not (table[name].has_value or name.startswith(COMPILER_BUILT_IN_PREFIX))]
+    return [
+        RefusedCall(symbol.name, DECLARED_WITH_ANOTHER_KIND_OF_TYPE, Location(file=symbol.file, line=int(symbol.line)) if symbol.line else None)
+        for symbol in declared
+        if not _agrees_on_the_registers(table, symbol.name)
+    ]
+
+
+def _refusal(table: SymbolTable, reference: FunctionReference, changes_the_locale: Collection[str]) -> str | None:
+    if reference.function in changes_the_locale:
+        return LOCALE_CHANGED
     if reference.function in FORMAT_ARGUMENT:
         problem = _format_problem(reference)
         return f"{problem}; {FORMAT_REMEDY}" if problem else None
@@ -360,20 +410,31 @@ def _refusal(table: SymbolTable, reference: FunctionReference) -> str | None:
         if reference.arguments is None:
             return ARGUMENTS_NOT_VISIBLE
         return PADDING_COMPARED if _compares_padding(table, reference.arguments) else None
+    if reference.function == CHARACTER_TABLE:
+        return None if tuple(map(node_id, reference.enclosing)) == READ_OF_A_CHARACTER_CLASS else NOT_A_READ_OF_THE_TABLE
     if reference.function in BYTE_ARRAY_BUILT_INS | {HAVOC_SLICE}:
         return f"is called; {BYTES_LOST}"
     return f"is called; {MODEL_NOT_MEASURED}"
 
 
+def _locale_changers(table: SymbolTable, called: Collection[str]) -> frozenset[str]:
+    if MODELS_OF_THE_C_LOCALE.isdisjoint(called):
+        return frozenset()
+    return frozenset(name for name in LOCALE_CHANGERS.intersection(table) if table[name].has_external_name)
+
+
 def refused_calls(table: SymbolTable, called: frozenset[str], unanswered: Collection[str] = ()) -> list[RefusedCall]:
     checked = refused_models(called) | (called & ARGUMENT_RULES.union(unanswered))
-    names = {name for name in checked if name in table and not table[name].has_value}
+    changers = _locale_changers(table, called)
+    undefined = {name for name in checked | changers if name in table and not table[name].has_value}
+    names = undefined | changers
     references = [
         reference
         for symbol in table.values()
         if not symbol.is_type and not names.isdisjoint(symbol.value_symbols)
         for reference in function_references(symbol.value_node, names)
     ]
-    references += [FunctionReference(name, None, None) for name in names - {reference.function for reference in references}]
-    found = [RefusedCall(item.function, reason, item.location) for item in references if (reason := _refusal(table, item)) is not None]
+    references += [FunctionReference(name, None, None) for name in undefined - {reference.function for reference in references}]
+    found = [RefusedCall(item.function, reason, item.location) for item in references if (reason := _refusal(table, item, changers)) is not None]
+    found += _declared_otherwise(table, called)
     return sorted({call.describe(): call for call in found}.values(), key=RefusedCall.describe)

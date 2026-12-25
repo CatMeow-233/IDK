@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from cbmc_model_text_support import models_calling
@@ -12,9 +13,12 @@ from leanc.backends.cbmc.library_models import (
     ARGUMENTS_NOT_VISIBLE,
     ASSIGNED_RANGE_HOOK,
     BYTES_LOST,
+    DECLARED_WITH_ANOTHER_KIND_OF_TYPE,
     FORMAT_REMEDY,
+    LOCALE_CHANGED,
     MODEL_NOT_MEASURED,
     PADDING_COMPARED,
+    RefusedCall,
     called_library_functions,
     library_models,
     model_sections,
@@ -22,10 +26,16 @@ from leanc.backends.cbmc.library_models import (
 )
 from leanc.backends.cbmc.object_sizes import ALLOCATORS, ObjectSizes, object_sizes
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
-from leanc.rules.c_names import LIBRARY_FUNCTIONS_WITH_CBMC_MODEL, LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL
+from leanc.foundation.models import Location
+from leanc.rules.c_names import (
+    C23_STRING_TO_NUMBER_FUNCTIONS,
+    LIBRARY_FUNCTIONS_WITH_CBMC_MODEL,
+    LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL,
+)
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 from leanc.rules.library_models import (
     BYTE_ARRAY_BUILT_INS,
+    CHARACTER_TABLE,
     ERRNO_FUNCTION,
     HAVOC_SLICE,
     MEASURED_MODELS,
@@ -35,11 +45,13 @@ from leanc.rules.library_models import (
     own_models,
     refused_models,
 )
+from leanc.specs.model import CheckName
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "library_models"
 AGREEMENT = FIXTURES / "agreement.c"
 VECTORS = FIXTURES / "vectors.c"
+NUMBERS = FIXTURES / "numbers.c"
 ADMITTED = FIXTURES / "admitted.c"
 VIOLATED = FIXTURES / "violated.c"
 TOOL_TIMEOUT_S = 240
@@ -47,6 +59,10 @@ HELPER_SECTIONS = {
     "leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails", "leanc_memory",
     "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object",
     "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK,
+    "leanc_character_class", "leanc_string_to_number", "leanc_range_error_noted", "leanc_range_error_unread",
+}
+NOT_MODELLED_BY_CBMC = {
+    CHARACTER_TABLE, HAVOC_SLICE, "atoll", "div", "ldiv", "lldiv", "strtoll", "strtoul", "strtoull", *C23_STRING_TO_NUMBER_FUNCTIONS,
 }
 DFCC_LIBRARY = "__CPROVER_contracts_library"
 NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
@@ -96,7 +112,7 @@ def test_every_library_function_editable_code_may_call_is_measured_or_answered_b
     assert LIBRARY_FUNCTIONS_WITH_CBMC_MODEL <= OWN_MODELS | MEASURED_MODELS
     assert not LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL & CBMC_LIBRARY_MODELS
     assert not OWN_MODELS & MEASURED_MODELS and OWN_ALLOCATORS < OWN_MODELS
-    assert (OWN_MODELS - {HAVOC_SLICE}) | MEASURED_MODELS <= CBMC_LIBRARY_MODELS
+    assert (OWN_MODELS | MEASURED_MODELS) - CBMC_LIBRARY_MODELS == NOT_MODELLED_BY_CBMC
     assert set(model_sections()) == OWN_MODELS | HELPER_SECTIONS
 
 
@@ -155,7 +171,7 @@ def test_a_program_that_copies_memory_gets_blocks_of_bytes_at_once():
 
 
 def test_models_without_a_measurement_are_refused_and_cbmc_built_ins_are_not():
-    assert refused_models({"sqrt", "strtol", "isdigit", "__printf_chk"}) == {"sqrt", "strtol", "isdigit", "__printf_chk"}
+    assert refused_models({"sqrt", "strerror", "setlocale", "__printf_chk"}) == {"sqrt", "strerror", "setlocale", "__printf_chk"}
     assert refused_models({"__CPROVER_deallocate", HAVOC_SLICE, "strcmp", "strlen", "memchr", "project_function"}) == frozenset()
     assert refused_models({"__CPROVER_array_replace", *BYTE_ARRAY_BUILT_INS}) == BYTE_ARRAY_BUILT_INS
 
@@ -181,7 +197,7 @@ def test_the_arguments_a_format_consumes(text, consumed):
 
 
 @pytest.mark.parametrize("optimisation", ["-O0", "-O2"])
-@pytest.mark.parametrize("source", [AGREEMENT, VECTORS], ids=["library", "vectors"])
+@pytest.mark.parametrize("source", [AGREEMENT, VECTORS, NUMBERS], ids=["library", "vectors", "numbers"])
 def test_the_build_agrees_with_the_reference(tmp_path, needs_clang, source, optimisation):
     flags = [optimisation, "-fno-builtin", "-msse4.1", "-w"]
     built = _run([str(find_clang()), *flags, str(source), "-lm", "-o", "agreement"], tmp_path)
@@ -205,6 +221,46 @@ def test_the_models_agree_with_the_same_reference(tmp_path, needs_cbmc, source, 
     assert [text for text, status in results.items() if status != SUCCESS] == []
 
 
+PARTS_WITH_LONG_NUMBERS = {0, 3, 9, 10, 11, 12}
+
+
+@pytest.mark.parametrize("part", range(13))
+def test_the_models_of_characters_and_numbers_agree_with_the_same_reference(tmp_path, needs_cbmc, part):
+    unwind = "24" if part in PARTS_WITH_LONG_NUMBERS else "8"
+    results = _results(tmp_path, NUMBERS, _with_own_models(tmp_path, NUMBERS), f"-DPART={part}", "--unwind", unwind, *CHECKS)
+    assert [text for text, status in results.items() if status != SUCCESS] == []
+
+
+CALLS_IN_ORDER = """#include <ctype.h>
+#include <errno.h>
+#include <stdlib.h>
+int nondet_int(void);
+char nondet_char(void);
+int main(void)
+{
+    char text[4] = {nondet_char(), nondet_char(), nondet_char(), 0}, *end;
+    int c = nondet_int(), base = nondet_int() ? 0 : 16;
+    __CPROVER_assume(c >= -1 && c <= 255);
+    errno = 0;
+    switch (nondet_int()) {
+    case 0: return isdigit(c) && (isdigit)(c ? 48 : 49) && toupper(c) == tolower(c);
+    case 1: return strtol(text, &end, base) == atol(text) && *end == 0;
+    case 2: return strtoll(text, &end, base) == atoll(text) && *end == 0;
+    case 3: return strtoul(text, &end, base) == strtoull(text, NULL, 10) && *end == 0;
+    case 4: return atoi(text) == div(c, 7).quot || ldiv(c, 7).rem == lldiv(c, 7).quot;
+    }
+    return errno;
+}
+"""
+
+
+def test_the_models_of_characters_and_numbers_pass_every_check_a_spec_can_ask_for(tmp_path, needs_cbmc):
+    (tmp_path / CALLS_FILE).write_text(CALLS_IN_ORDER)
+    flags = [f"--{check}-check" for check in get_args(CheckName) if check != "memory-leak"]
+    results = _results(tmp_path, Path(CALLS_FILE), _with_own_models(tmp_path, Path(CALLS_FILE)), "--unwind", "6", "--unwinding-assertions", *flags)
+    assert [text for text, status in results.items() if status != SUCCESS] == []
+
+
 def test_the_own_models_admit_what_the_c_library_does_and_nothing_else(tmp_path, needs_cbmc):
     results = _results(tmp_path, ADMITTED, _with_own_models(tmp_path, ADMITTED), "--unwind", "8", "--unwinding-assertions", *MAY_FAIL)
     admitted = {text: status for text, status in results.items() if text.startswith(ADMITTED_PREFIX)}
@@ -220,11 +276,18 @@ VIOLATIONS = (
     "puts argument points to a string", "puts argument is a terminated string",
     "fputs argument points to a string", "fputs argument is a terminated string",
     "fputs stream is a FILE object", "fprintf stream is a FILE object",
+    "isdigit argument is EOF or an unsigned char", "isspace argument is EOF or an unsigned char",
+    "dereference failure: pointer outside object bounds in (*return_value___ctype_b_loc)[(signed long int)(signed int)c]",
+    "strtol base is 0 or 2 to 36", "strtoull base is 0 or 2 to 36",
+    "the number that atoi, atol or atoll reads fits the type of the result",
+    "the end pointer of a string to number function lies outside the string",
+    "dereference failure: pointer outside object bounds in nptr[(signed long int)tmp_post_at]",
+    "division by zero in numer / denom", "arithmetic overflow on signed division in numer / denom",
 )
 
 
 def test_the_own_models_report_calls_that_break_the_rules_of_the_c_library(tmp_path, needs_cbmc):
-    results = _results(tmp_path, VIOLATED, _with_own_models(tmp_path, VIOLATED), "--unwind", "10", *CHECKS)
+    results = _results(tmp_path, VIOLATED, _with_own_models(tmp_path, VIOLATED), "--unwind", "22", "--div-by-zero-check", *CHECKS)
     assert {text: results.get(text) for text in VIOLATIONS} == dict.fromkeys(VIOLATIONS, FAILURE)
 
 
@@ -293,7 +356,8 @@ def test_two_comparisons_of_the_same_strings_differ_in_the_build(tmp_path, needs
 
 
 def test_every_measured_model_is_called_by_a_reference_program(tmp_path, needs_cbmc):
-    called = [called_library_functions([_symbol_table(tmp_path, source)])[0] for source in (AGREEMENT, VECTORS, ADMITTED)]
+    sources = (AGREEMENT, VECTORS, NUMBERS, ADMITTED)
+    called = [called_library_functions([_symbol_table(tmp_path, source)])[0] for source in sources]
     assert (OWN_MODELS - {HAVOC_SLICE}) | MEASURED_MODELS <= frozenset().union(*called)
 
 
@@ -385,7 +449,7 @@ void w_calls(const char *text, struct padded *p, struct nested *n, struct packed
     memcmp(q, q + 1, sizeof *q);
     memcmp(u, "", 1);
     memcmp(text, "abc", 3);
-    strtol(text, 0, 10);
+    getenv(text);
     printf("%s", text ? "yes" : text);
     (&memcmp)(p, p + 1, sizeof *p);
     (*memcmp)(p, p + 1, sizeof *p);
@@ -410,15 +474,66 @@ def test_the_refused_calls_of_a_program_carry_their_place_and_reason(tmp_path, n
     assert all(FORMAT_LINES[line] in printed[line] and FORMAT_REMEDY in printed[line] for line in FORMAT_LINES)
     compared = {line: call.reason for (line, function), call in found.items() if function == "memcmp"}
     assert compared == dict.fromkeys(PADDED_LINES, PADDING_COMPARED) | dict.fromkeys(POINTER_LINES, ARGUMENTS_NOT_VISIBLE)
-    assert MODEL_NOT_MEASURED in found[24, "strtol"].reason
-    assert found[24, "strtol"].location.function == "w_calls" and found[24, "strtol"].location.file == CALLS_FILE
+    assert MODEL_NOT_MEASURED in found[24, "getenv"].reason
+    assert found[24, "getenv"].location.function == "w_calls" and found[24, "getenv"].location.file == CALLS_FILE
     assert len(refused) == len(FORMAT_LINES) + 1 + len(PADDED_LINES) + len(POINTER_LINES) + 1
+
+
+TYPES = """typedef struct {{ int quot, rem; }} pair; typedef struct {{ float real; }} single; typedef union {{ long whole; double real; }} either;
+typedef int lanes __attribute__((vector_size(8))); typedef struct {{ struct {{ lanes at[1]; }} in; }} nested; typedef float _Complex complex;
+{declared}
+void w_calls(void) {{ {call}; }}
+"""
+INTEGER_REGISTERS = {
+    "long strtol(const char *, char **, int)": "strtol(0, 0, 0)", "char *strtol(const char *, char **, int)": "strtol(0, 0, 0)",
+    "pair div(int, int)": "div(1, 1)", "float *malloc(unsigned long)": "malloc(1)", "int isdigit(unsigned)": "isdigit(1)", "void free(double *)": "free(0)",
+}
+FLOATING_REGISTERS = {
+    "float fabsf(float)": "fabsf(1)", "double copysign(double, double)": "copysign(1, 1)", "long double fabsl(long double)": "fabsl(1)",
+}
+OTHER_REGISTERS = {
+    "float atoi(const char *)": "atoi(0)", "int isdigit(float)": "isdigit(1)", "single toupper(int)": "toupper(1)", "either labs(long)": "labs(1)",
+    "lanes strtol(const char *, char **, int)": "strtol(0, 0, 0)", "nested div(int, int)": "div(1, 1)", "float rand()": "rand()",
+    "complex strtoul(const char *, char **, int)": "strtoul(0, 0, 0)", "double strlen(const char *)": "strlen(0)", "long fabs(double)": "fabs(1)",
+    "double copysign(double, long)": "copysign(1, 1)", "long atol(double)": "atol(1)", "long strtol(const char *, char **, float)": "strtol(0, 0, 0)",
+}
+
+
+@pytest.mark.parametrize("declared, call", (INTEGER_REGISTERS | FLOATING_REGISTERS | OTHER_REGISTERS).items())
+def test_a_modelled_function_declared_for_other_registers_is_refused(tmp_path, needs_cbmc, declared, call):
+    (tmp_path / CALLS_FILE).write_text(TYPES.format(declared=f"extern {declared};", call=call))
+    table = _symbol_table(tmp_path, Path(CALLS_FILE))
+    refused = refused_calls(table, called_library_functions([table])[0])
+    place = Location(file=CALLS_FILE, line=3)
+    assert refused == ([RefusedCall(call.partition("(")[0], DECLARED_WITH_ANOTHER_KIND_OF_TYPE, place)] if declared in OTHER_REGISTERS else [])
+
+
+LOCALE_CALLS = """#define _GNU_SOURCE
+#include <stdlib.h>
+#include <strings.h>
+locale_t newlocale(int, const char *, locale_t);
+locale_t uselocale(locale_t set) { return set; }
+static char *setlocale(int category, const char *name) { return category ? (char *)name : NULL; }
+long w_calls(const char *text)
+{
+    locale_t made = newlocale(1, "", (locale_t)0);
+    return uselocale(made) != made && setlocale(1, text) != NULL && READ;
+}
+"""
+
+
+@pytest.mark.parametrize("read, refused", [("atol(text)", ["uselocale"]), ("strcasecmp(text, text)", ["uselocale"]), ("labs(3)", []), ("ldiv(3, 1).rem", [])])
+def test_a_function_that_sets_the_locale_is_refused_beside_the_models_of_the_c_locale(tmp_path, needs_cbmc, read, refused):
+    (tmp_path / CALLS_FILE).write_text(LOCALE_CALLS.replace("READ", read))
+    table = _symbol_table(tmp_path, Path(CALLS_FILE))
+    found = refused_calls(table, called_library_functions([table])[0])
+    assert [(call.function, call.reason, call.location.line) for call in found] == [(name, LOCALE_CHANGED, 10) for name in refused]
 
 
 def test_a_called_function_without_a_visible_reference_is_refused_without_a_place(tmp_path, needs_cbmc):
     (tmp_path / CALLS_FILE).write_text(CALLS)
     table = _symbol_table(tmp_path, Path(CALLS_FILE))
-    declared = {name: table[name] for name in ("strtol", "memcmp", "printf")}
+    declared = {name: table[name] for name in ("getenv", "memcmp", "printf")}
     assert {call.function: call.location for call in refused_calls(declared, frozenset(declared))} == dict.fromkeys(declared)
 
 

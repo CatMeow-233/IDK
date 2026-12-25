@@ -10,6 +10,7 @@ from leanc.foundation.models import Location
 __all__ = ["FunctionReference", "function_references", "operands", "without_casts"]
 
 FUNCTION_CALL_STATEMENT = "function_call"
+MAX_ENCLOSING = 5
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,7 @@ class FunctionReference:
     function: str
     location: Location | None
     arguments: tuple[Any, ...] | None
+    enclosing: tuple[Any, ...] = ()
 
 
 def _location(node: Any) -> Location | None:
@@ -32,21 +34,22 @@ def operands(node: Any) -> list[Any]:
 
 
 def function_references(value: Any, names: Collection[str]) -> Iterator[FunctionReference]:
-    pending = [(value, None)]
+    pending: list[tuple[Any, tuple[Any, ...] | None, tuple[Any, ...]]] = [(value, None, ())]
     while pending:
-        node, arguments = pending.pop()
+        node, arguments, enclosing = pending.pop()
         if not isinstance(node, dict):
             continue
         name = node_id(named_sub(node, IDENTIFIER_KEY))
         if node_id(node) == SYMBOL_EXPRESSION_ID and name in names:
-            yield FunctionReference(name, _location(node), arguments)
+            yield FunctionReference(name, _location(node), arguments, enclosing)
         parts = operands(node)
         is_call = node_id(named_sub(node, "statement")) == FUNCTION_CALL_STATEMENT and len(parts) > 1
         callee_arguments = tuple(operands(parts[1])) if is_call else None
-        pending.extend((part, callee_arguments if position == 0 else None) for position, part in enumerate(parts))
+        around = (node, *enclosing[: MAX_ENCLOSING - 1])
+        pending.extend((part, callee_arguments if position == 0 else None, around) for position, part in enumerate(parts))
         named = node.get("namedSub")
         if isinstance(named, dict):
-            pending.extend((part, None) for key, part in named.items() if key != SOURCE_LOCATION_KEY)
+            pending.extend((part, None, around) for key, part in named.items() if key != SOURCE_LOCATION_KEY)
 
 
 def without_casts(node: Any) -> Iterator[Any]:
