@@ -101,6 +101,18 @@ def test_the_model_and_the_c_library_agree_on_random_formats_and_values(tmp_path
     assert run.returncode == 0, run.stdout
 
 
+def test_a_loop_that_writes_a_string_ends_with_the_array_that_holds_it(tmp_path, needs_cbmc):
+    unknown = "".join(f"for (k = 0; k < {size}; k++) {name}[k] = nondet_int(); " for name, size in (("open", 3), ("record.name", 4), ("text", 8)))
+    (tmp_path / UNIT).write_text(PROGRAM.format(body=f'char out[40]; {unknown}sprintf(out, "%s%s%s", open, record.name, text);'))
+    table = symbol_table(tmp_path, UNIT)
+    called, defined = called_library_functions([table])
+    models = library_models(called, defined, formats_in_use([table], called), malloc_may_fail=False, objects=lambda: object_sizes([table]))
+    (tmp_path / "library.i").write_text(models.text, encoding="utf-8")
+    unwound = run_tool([str(find_cbmc()), "library.i", UNIT, "--unwind", "20", "--show-vcc", "--verbosity", "9"], tmp_path).stdout
+    rounds = dict(re.findall(r"Unwinding loop sprintf\.(\d+) iteration (\d+)", unwound))
+    assert sorted(map(int, rounds.values())) == [3, 8, 12]
+
+
 PROGRAM = """#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
