@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules import clang_tree
-from leanc.rules.c_names import STRING_TO_NUMBER_FUNCTIONS
+from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, called_function,
     callee_name, inner, nodes, type_text,
@@ -42,17 +42,18 @@ SIZE_TYPE = "unsigned long"
 POSITION_OF_THE_SIZE = {
     "memcpy": 2, "memmove": 2, "memset": 2, "__builtin_memset": 2, "strncpy": 2, "bzero": 1, "__CPROVER_havoc_slice": 1,
 }
+STORES_ITS_ARGUMENT = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
 WRITERS: frozenset[str] = frozenset(
     {
         "strcpy", "strcat", "strncat", "time", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object", *POSITION_OF_THE_SIZE,
-        *STRING_TO_NUMBER_FUNCTIONS,
+        *STORES_ITS_ARGUMENT,
     }
 )
-WRITTEN_ARGUMENTS = dict.fromkeys(STRING_TO_NUMBER_FUNCTIONS, (1,)) | {
+WRITTEN_ARGUMENTS = dict.fromkeys(STORES_ITS_ARGUMENT, (1,)) | {
     "__atomic_load_n": (), "__atomic_load": (1,), "__atomic_exchange": (0, 2), "__atomic_compare_exchange": (0, 1),
     "__atomic_compare_exchange_n": (0, 1),
 }
-READERS: frozenset[str] = (OWN_MODELS | MEASURED_MODELS | {"__assert_fail"}) - {"strchr", "strrchr"} - STRING_TO_NUMBER_FUNCTIONS
+READERS: frozenset[str] = (OWN_MODELS | MEASURED_MODELS | {"__assert_fail"}) - {"strchr", "strrchr"} - STORES_ITS_ARGUMENT
 MAY_WRITE_TO_A_LITERAL = (
     "a string literal goes through a function pointer to a parameter that is no pointer to const, and the program uses a library function that "
     "writes, such as strcpy, as a value: the call may write to the literal"
