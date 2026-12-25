@@ -13,6 +13,7 @@ from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
+from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.symbol_names import misread_names
@@ -289,7 +290,7 @@ class _Gate:
         if lost is None and copied:
             lost = inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied).message)
         if lost is not None and lost.outcome is Outcome.INCONCLUSIVE and not self.findings:
-            with_checks = build_inductive(self.ctx, pointer_checks=True, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
+            with_checks = build_inductive(self.ctx, PointerChecks.of(copied), blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
             if with_checks.built and self.lost_access(steps, with_checks, are_checked=bool(copied)) is None:
                 self.absorb_build(with_checks)
                 lost = None

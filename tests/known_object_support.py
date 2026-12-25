@@ -8,7 +8,7 @@ from enum_operand_support import SOURCE, DirectRuns, enum_context
 from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.library_models import known_object_model
-from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
+from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.unknown_pointers import unknown_pointers
 from leanc.rules.pointer_bytes import copied_pointer_bytes
@@ -63,6 +63,7 @@ def both_runs(tmp_path: Path, text: str) -> tuple[set[str], list[str], set[str],
     read = read_unit(tmp_path, text)
     plain = cbmc(tmp_path, read.text)
     trees, model = [read.tree], tmp_path / "known_object.i"
-    model.write_text(known_object_model(copies_pointer_bytes=bool(copied_pointer_bytes(trees))), encoding="utf-8")
-    checked = cbmc(tmp_path, read.with_pointer_checks.text, model)
+    checks = PointerChecks.of(copied_pointer_bytes(trees))
+    model.write_text(known_object_model(copies_pointer_bytes=checks.copies_pointer_bytes), encoding="utf-8")
+    checked = cbmc(tmp_path, read.with_pointer_checks(checks).text, model)
     return failed(plain), unknown_pointers(plain.messages, trees), failed(checked), unknown_pointers(checked.messages, trees, has_checks=True)

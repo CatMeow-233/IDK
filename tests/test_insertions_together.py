@@ -8,6 +8,7 @@ from enum_operand_support import SOURCE
 from front_end_words_support import run_in
 
 from leanc.backends.cbmc.library_models import known_object_model
+from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.rules.constant_sites import constant_sites
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import (
@@ -90,7 +91,7 @@ def _program(arguments: str, use: str, truth: str = "1") -> str:
 
 def _failures(tmp_path, text: str, *, pointers: bool) -> set[str]:
     read = with_order_checks(checked_text(tmp_path / "project", text, EVERY_CLASS))
-    checked = whole_program(read.with_pointer_checks) + known_object_model(copies_pointer_bytes=True) if pointers else whole_program(read)
+    checked = whole_program(read.with_pointer_checks(PointerChecks.COPIED_POINTERS)) + known_object_model(copies_pointer_bytes=True) if pointers else whole_program(read)
     assert (KNOWN_OBJECT in checked) is pointers and OPEN_ORDER in checked
     (tmp_path / "unit.i").write_text(checked, encoding="utf-8")
     done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "3", "--unwinding-assertions"])
@@ -128,7 +129,7 @@ def test_a_wrong_truth_value_is_still_reported(tmp_path, pointers):
 @WITH_AND_WITHOUT_POINTER_CHECKS
 def test_no_inserted_check_adds_a_size_constant(tmp_path, pointers):
     read = checked_text(tmp_path / "project", SIZES, EVERY_CLASS)
-    checked = whole_program(read.with_pointer_checks if pointers else read)
+    checked = whole_program(read.with_pointer_checks(PointerChecks.COPIED_POINTERS) if pointers else read)
     assert all(failure in checked for failure in (WRITES_TO_A_LITERAL, UNSURE_QUOTIENT, OUTSIDE_THE_ARRAY))
     found = constant_sites(without_inserted_sizes(checked), str, before_conversion=SIZES)
     assert [site.text for site in found] == [site.text for site in constant_sites(SIZES, str)] and len(found) == 8
@@ -138,7 +139,7 @@ def test_no_inserted_check_adds_a_size_constant(tmp_path, pointers):
 @WITH_AND_WITHOUT_POINTER_CHECKS
 def test_the_text_of_the_inductive_gate_holds_every_mandatory_check(tmp_path, pointers):
     read = checked_text(tmp_path, _program(SOUND[0], ""), EVERY_CLASS)
-    checked = read.with_pointer_checks if pointers else read
+    checked = read.with_pointer_checks(PointerChecks.COPIED_POINTERS) if pointers else read
     counted = {check: checked.text.count(check) for check in MANDATORY}
     assert min(counted.values()) > 0
     assert {check: checked.mandatory_checks_beside(read.tells).count(check) for check in MANDATORY} == counted

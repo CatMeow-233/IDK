@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from leanc.backends.cbmc.execution import MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
+from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import with_pointer_checks
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, listed, unknown_pointers
@@ -26,9 +27,8 @@ WHY_A_SECOND_RUN = (
 )
 
 
-def _checked_run(gate: CbmcGate, *, copies_pointer_bytes: bool) -> CbmcRun | ToolProblem | list[Location]:
-    as_written = gate.inputs
-    checked = with_pointer_checks(gate.ctx, gate.inputs, copies_pointer_bytes=copies_pointer_bytes)
+def _checked_run(gate: CbmcGate, checks: PointerChecks) -> CbmcRun | ToolProblem | list[Location]:
+    as_written, checked = gate.inputs, with_pointer_checks(gate.ctx, gate.inputs, checks)
     if checked is None:
         return []
     gate.inputs = checked
@@ -50,7 +50,7 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     holds = all(result.get("status") == PROPERTY_HOLDS for result in run.output.results)
     copied = copied_pointer_bytes(gate.inputs.trees or ())
     found = unknown_pointers(run.output.messages, gate.inputs.trees) + copied
-    checked = _checked_run(gate, copies_pointer_bytes=bool(copied)) if (holds and found) or copied else []
+    checked = _checked_run(gate, PointerChecks.of(copied)) if (holds and found) or copied else []
     if isinstance(checked, CbmcRun):
         return checked
     if isinstance(checked, ToolProblem):

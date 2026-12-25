@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, PARENTHESES, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes,
@@ -11,9 +12,14 @@ from leanc.rules.clang_nodes import (
 from leanc.rules.clang_tree import CASTS, Wrap, end_offset, source_offset
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.library_models import CPROVER_NAME_PREFIX, OWN_MODELS
-from leanc.rules.pointer_checks import INTEGER_TO_POINTER, VECTOR_LENGTH, is_a_computed_address, points_to_an_object
+from leanc.rules.pointer_checks import (
+    INTEGER_TO_POINTER, VECTOR_LENGTH, comparisons_as_written, is_a_computed_address, points_to_an_object, points_to_data,
+)
 
-__all__ = ["KNOWN_OBJECT_CHECK", "KNOWN_OBJECT_FUNCTIONS", "NO_KNOWN_PLACE", "known_object_checks", "known_place", "not_null"]
+__all__ = [
+    "COMPARED", "KNOWN_OBJECT_CHECK", "KNOWN_OBJECT_FUNCTIONS", "NO_KNOWN_PLACE", "SAME_POINTER", "compared_pointers", "known_object_checks",
+    "known_place", "not_null",
+]
 
 USED_POINTER, KNOWN_POINTER = "lean_c_pointer_used", "lean_c_pointer_known"
 KNOWN_OBJECT_CHECK = "__VERIFIER_known_object"
@@ -35,6 +41,7 @@ def _used_as(function: str) -> str:
 
 ACCESSED = f'{DECLARED}__CPROVER_assert({USED_POINTER} != 0, "{NOT_NULL}"); {_used_as(NOT_NULL_ONLY)}'
 GIVEN = f"{DECLARED}{_used_as(SAME_POINTER)}"
+COMPARED = f"); const void *{SAME_POINTER}(const void *); (__typeof__({USED_POINTER})){SAME_POINTER}({USED_POINTER}); }})"
 
 
 def not_null(pointer: str) -> str:
@@ -109,3 +116,15 @@ def known_object_checks(root: dict, text: str) -> tuple[Wrap, ...] | None:
     if USED_POINTER in text or KNOWN_OBJECT_CHECK in text or any(map(_may_look_checked, unchecked)):
         return None
     return tuple(Wrap(source_offset(pointer), end_offset(pointer), OPENING, check) for pointer, check in uses if check)
+
+
+def _looks_at_its_operand(node: dict) -> bool:
+    name = called_function(node) if node["kind"] == CALL else None
+    return node.get("castKind") == POINTER_TO_INTEGER or (name or "").startswith(CPROVER_NAME_PREFIX)
+
+
+def compared_pointers(root: dict) -> tuple[Wrap, ...]:
+    looked_at = [node for node, is_constant in evaluated_nodes(root) if not is_constant and _looks_at_its_operand(node)]
+    operands = (operand for node in [*comparisons_as_written(root), *looked_at] for operand in inner(node))
+    pointers = (operand for operand in operands if points_to_data(operand) and not _names_its_object(operand))
+    return tuple(Wrap(source_offset(pointer), end_offset(pointer), OPENING, COMPARED) for pointer in pointers)

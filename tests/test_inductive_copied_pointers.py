@@ -30,6 +30,23 @@ MARKED = COPIED + """int tally_below(const int *a, int n, int x)
 """
 COUNTDOWN = {"file": "src/tally.c", "line": 17, "invariant": ["left <= n", "0 <= left || left == n"], "assigns": ["left"], "decreases": "left"}
 RIGHT, WRONG = "marks[is_second ? 2 : 1] == 1 && marks[is_second ? 1 : 2] == 0", "marks[2] == 0"
+TOLD_APART = """#include "tally.h"
+static int marks[4];
+static int *rebuilt(int *from)
+{
+    int *to = 0; char *in = (char *)&to; const char *out = (const char *)&from;
+    in[0] = out[0]; in[1] = out[1]; in[2] = out[2]; in[3] = out[3]; in[4] = out[4]; in[5] = out[5]; in[6] = out[6]; in[7] = out[7];
+    return to;
+}
+int tally_below(const int *a, int n, int x)
+{
+    int left = n, *at = a && x == 7 ? rebuilt(&marks[2]) : marks, *places[2] = {marks, at};
+    at = places[1];
+    while (left > 0) { left--; }
+    if (at > marks) { if (!at) return 0; return BEHIND; }
+    return 0;
+}
+"""
 COUNTED = COPIED + """int tally_below(const int *a, int n, int x)
 {
     struct cursor both[2] = {{marks, 0}, {marks, 0}}, *to = a && x == 7 ? moved(&both[1], &both[0]) : &both[0];
@@ -55,3 +72,10 @@ def test_a_store_behind_a_loop_reaches_the_element_that_a_copied_pointer_names(t
 def test_a_contract_that_reads_through_a_copied_pointer_is_not_proved_about_another_struct(tmp_path):
     result = inductive_outcome(tmp_path, COUNTED, USED)
     assert result.outcome is Outcome.INCONCLUSIVE and f"{KNOWN_OBJECT} at src/tally.c:16" in result.summary, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+@pytest.mark.parametrize("behind, outcome", [("at - marks == 2 ? 0 : -1", Outcome.PASS), ("-1", Outcome.INCONCLUSIVE)])
+def test_a_branch_behind_a_loop_goes_by_the_pointer_itself(tmp_path, behind, outcome):
+    result = inductive_outcome(tmp_path, TOLD_APART.replace("BEHIND", behind), {**COUNTDOWN, "line": 13})
+    assert result.outcome is outcome, result.summary

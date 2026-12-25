@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, fields, replace
+from enum import Enum
 from itertools import chain
 from pathlib import Path
 
@@ -37,7 +38,7 @@ from leanc.rules.missing_checks import (
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
-from leanc.rules.pointer_uses import known_object_checks
+from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
@@ -53,7 +54,7 @@ from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
-    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "ReadUnit", "WholeProgram", "operands_converted", "unit_tree",
+    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "PointerChecks", "ReadUnit", "WholeProgram", "operands_converted", "unit_tree",
 ]
 
 OPERAND_RULE_ID = "operand-types"
@@ -114,6 +115,30 @@ class WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
 
 
+class PointerChecks(Enum):
+    NONE = "mandatory_checks"
+    EVERY_ACCESS = "mandatory_checks_pointers"
+    COPIED_POINTERS = "mandatory_checks_copied_pointers"
+
+    @classmethod
+    def of(cls, copied: Collection[str]) -> PointerChecks:
+        return cls.COPIED_POINTERS if copied else cls.EVERY_ACCESS
+
+    @property
+    def are_made(self) -> bool:
+        return self is not PointerChecks.NONE
+
+    @property
+    def copies_pointer_bytes(self) -> bool:
+        return self is PointerChecks.COPIED_POINTERS
+
+
+@dataclass(frozen=True)
+class _PointerChecks:
+    pointers: tuple[Wrap, ...]
+    mandatory: tuple[Wrap, ...]
+
+
 @dataclass(frozen=True)
 class _Insertions:
     rewrite: EnumRewrite = EnumRewrite((), ())
@@ -124,15 +149,15 @@ class _Insertions:
     statements: tuple[Wrap, ...] = ()
     accesses: tuple[PointerAccess, ...] = ()
     literal_writes: tuple[LiteralWrite, ...] = ()
-    pointers: tuple[Wrap, ...] | None = None
-    mandatory_behind_pointers: tuple[Wrap, ...] = ()
+    pointers: _PointerChecks | None = None
+    copied_pointers: _PointerChecks | None = None
     order: tuple[Wrap, ...] = ()
 
-    @property
-    def with_pointer_checks(self) -> _Insertions | None:
-        if self.pointers is None:
-            return None
-        return replace(self, mandatory=self.mandatory_behind_pointers, statements=(*self.statements, *self.pointers))
+    def with_pointer_checks(self, asked: PointerChecks) -> _Insertions | None:
+        if not asked.are_made:
+            return self
+        checks = self.copied_pointers if asked.copies_pointer_bytes else self.pointers
+        return checks and replace(self, mandatory=checks.mandatory, statements=(*self.statements, *checks.pointers))
 
     @property
     def for_clang(self) -> EnumRewrite:
@@ -181,9 +206,8 @@ class ReadUnit:
     def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, order=checks))
 
-    @property
-    def with_pointer_checks(self) -> ReadUnit | None:
-        inserted = self.inserted.with_pointer_checks
+    def with_pointer_checks(self, asked: PointerChecks) -> ReadUnit | None:
+        inserted = self.inserted.with_pointer_checks(asked)
         return None if inserted is None else replace(self, inserted=inserted)
 
 
@@ -277,6 +301,7 @@ class _Unit:
         enum_reads = checked_enum_reads(code) if ENUM_RANGE in self.checks else ()
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
         accesses, pointers = pointer_accesses(code, elements), known_object_checks(root, view)
+        copied_pointers = None if pointers is None else (*pointers, *compared_pointers(root))
         read_again = (*casts, *(access.exact for access in accesses))
         other_checks = (
             *array_index_checks(code, self.ctx.spec.verification.object_bits),
@@ -287,7 +312,10 @@ class _Unit:
             *pointer_checks(root),
         )
         mandatory = (*quotient_checks(code, read_again), *other_checks)
-        behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
+        behind_pointers = (
+            None if checks is None else _PointerChecks(checks, (*quotient_checks(code, (*read_again, *checks)), *other_checks))
+            for checks in (pointers, copied_pointers)
+        )
         truth_values, writes = truth_value_checks(code), literal_writes(code)
         optional = (*conversions.checks, *products, *narrowings)
         statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
@@ -295,7 +323,7 @@ class _Unit:
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
-        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers)
+        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, *behind_pointers)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         whole = self.read_every_function(text, root, tree)

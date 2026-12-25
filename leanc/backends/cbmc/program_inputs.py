@@ -13,7 +13,7 @@ from typing import Any
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
-from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted
+from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, WholeProgram, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.library_models import known_object_model
@@ -64,8 +64,6 @@ VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
 POINTERS_SUFFIX = "_pointers"
-MANDATORY_CHECKS_DIR = "mandatory_checks"
-POINTER_CHECKS_DIR = f"{MANDATORY_CHECKS_DIR}{POINTERS_SUFFIX}"
 OPERANDS_DIR = "operands"
 WHOLE_PROGRAM_FILE = "whole_program.json"
 VACUITY_MODE: Mode = "vacuity"
@@ -246,9 +244,9 @@ def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
     return None if target is None else _build_root(ctx) / VERIFY_DIR / target
 
 
-def converted_unit_path(ctx: BackendContext, source: str, *, pointer_checks: bool = False) -> Path | None:
+def converted_unit_path(ctx: BackendContext, source: str, pointer_checks: PointerChecks = PointerChecks.NONE) -> Path | None:
     target = _target(source)
-    return None if target is None else _build_root(ctx) / (POINTER_CHECKS_DIR if pointer_checks else MANDATORY_CHECKS_DIR) / target
+    return None if target is None else _build_root(ctx) / pointer_checks.value / target
 
 
 def record_program(root: Path, units: Iterable[ReadUnit], order: OpenOrder | None = None) -> WholeProgram:
@@ -327,9 +325,9 @@ def _with_text(unit: _Unit, text: str) -> _Unit:
     return replace(unit, verify=normalised_vacuity_text(text), vacuity=text)
 
 
-def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[str, ReadUnit]:
-    checked = unit.with_pointer_checks if ctx.spec.inductive else None
-    return {MANDATORY_CHECKS_DIR: unit, **({POINTER_CHECKS_DIR: checked} if checked else {})}
+def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[PointerChecks, ReadUnit]:
+    texts = {checks: unit.with_pointer_checks(checks) for checks in (PointerChecks if ctx.spec.inductive else (PointerChecks.NONE,))}
+    return {checks: read for checks, read in texts.items() if read is not None}
 
 
 def _trees(converted: Iterable[ReadUnit]) -> tuple[SyntaxTree, ...] | None:
@@ -372,9 +370,9 @@ def prepare_inputs(
             read = unit
         else:
             read = _with_text(unit, text)
-            for directory, checked in _inductive_texts(ctx, with_operands).items():
+            for checks, checked in _inductive_texts(ctx, with_operands).items():
                 mandatory = checked.mandatory_checks_beside(program)
-                _write(root / directory, unit.target, normalised_vacuity_text(mandatory))
+                _write(root / checks.value, unit.target, normalised_vacuity_text(mandatory))
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
@@ -396,13 +394,13 @@ def prepare_inputs(
     )
 
 
-def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs, *, copies_pointer_bytes: bool) -> ProgramInputs | None:
-    checked = [read.with_pointer_checks for _, read in inputs.read]
+def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs, checks: PointerChecks) -> ProgramInputs | None:
+    checked = [read.with_pointer_checks(checks) for _, read in inputs.read]
     if inputs.unconverted is not None or None in checked:
         return None
     root = _build_root(ctx)
     units = [_with_text(unit, read.text_beside(inputs.program)) for (unit, _), read in zip(inputs.read, checked)]
-    known_object = _write(root, KNOWN_OBJECT_UNIT, known_object_model(copies_pointer_bytes=copies_pointer_bytes))
+    known_object = _write(root, KNOWN_OBJECT_UNIT, known_object_model(copies_pointer_bytes=checks.copies_pointer_bytes))
     return replace(
         inputs,
         verify=tuple(_write(root / f"{VERIFY_DIR}{POINTERS_SUFFIX}", unit.target, unit.verify) for unit in units),

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 from clang_tree_support import UNIT, syntax_tree
-from known_object_support import both_runs, program
+from known_object_support import DECLARATIONS, both_runs, program
 
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.pointer_bytes import SEEN_AS, copied_pointer_bytes
@@ -29,6 +29,27 @@ COPIES = {
 ONE_OF_TWO = "int *at[2] = {first, to}, *p = at[nondet_bool()]; *p = 9;"
 RIGHT = '__CPROVER_assert(first[0] + first[1] == 9 && *p == 9 && second[0] == 0 && second[1] == 0, "right");'
 WRONG = '__CPROVER_assert(first[1] == 0, "wrong");'
+TOLD_APART = f"""{DECLARATIONS}
+static _Bool moved(int *p, int k) {{ if (p != first) return 1; return k > 3; }}
+static _Bool moved_or_many(int *p, const int *k) {{ return p != first || *k > 3; }}
+"""
+WITH_NULL, IN_HALVES = "int *p = nondet_bool() ? first : rebuilt(&first[1]);", f"{COPIES['halves']} int k = nondet_int(), *many = &k, *p = nondet_bool() ? first : to;"
+BEHIND = '__CPROVER_assert(p == &first[1], "right"); __CPROVER_assert(0, "wrong");'
+OR_MANY = '__CPROVER_assert(p == &first[1] || k > 3, "right"); __CPROVER_assert(k > 3, "wrong");'
+LOOKED_AT = {
+    "<, then NULL": f"{WITH_NULL} if (first < p) {{ if (p == 0) return 0; {BEHIND} }}",
+    ">=, then NULL": f"{WITH_NULL} if (p >= first + 1) {{ if (!p) return 0; {BEHIND} }}",
+    "-, then NULL": f"{WITH_NULL} if (p - first > 0) {{ if (!p) return 0; {BEHIND} }}",
+    "< of an assumption": f"{WITH_NULL} __CPROVER_assume(p > first); if (!p) return 0; {BEHIND}",
+    "!= of an assumption": f"{WITH_NULL} __CPROVER_assume(p != first); if (!p) return 0; {BEHIND}",
+    "moved in an assumption": f"{WITH_NULL} __CPROVER_assume(p - 1 == first); if (!p) return 0; {BEHIND}",
+    "offset": f"{WITH_NULL} __CPROVER_assume(__CPROVER_POINTER_OFFSET(p) != 0); if (!p) return 0; {BEHIND}",
+    "number": f"{IN_HALVES} unsigned long n; int *start = first; memcpy(&n, &start, sizeof n); if (p != (int *)n) {{ {BEHIND} }}",
+    "branch of a predicate": f"{IN_HALVES} __CPROVER_assume(moved(p, k)); {OR_MANY}",
+    "predicate that reads": f"{IN_HALVES} __CPROVER_assume(moved_or_many(p, many)); {OR_MANY}",
+    "assumption that reads": f"{IN_HALVES} __CPROVER_assume(p != first || *many > 3); {OR_MANY}",
+}
+CHOSEN = "int *p; __CPROVER_assume(p == &first[1]); *p = 9; __CPROVER_assert(first[1] == 9 && first[0] == 0, \"right\"); __CPROVER_assert(first[1] == 0, \"wrong\");"
 TYPES = """typedef unsigned char uint8_t; typedef unsigned long uintptr_t; void *malloc(unsigned long); void free(void *); int printf(const char *, ...);
 void *memcpy(void *, const void *, unsigned long); int memcmp(const void *, const void *, unsigned long); void *realloc(void *, unsigned long);
 void *memset(void *, int, unsigned long);
@@ -103,4 +124,17 @@ def test_a_view_that_two_units_share_is_found(tmp_path):
 @pytest.mark.parametrize("name", COPIES)
 def test_a_copied_pointer_reaches_the_element_that_it_names(tmp_path, name):
     _, _, checked, unproved = both_runs(tmp_path, program(f"{COPIES[name]} {ONE_OF_TWO} {RIGHT} {WRONG}"))
+    assert checked == {"wrong"} and unproved == []
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("name", LOOKED_AT)
+def test_a_copied_pointer_is_compared_by_its_own_value(tmp_path, name):
+    _, _, checked, unproved = both_runs(tmp_path, program(LOOKED_AT[name], TOLD_APART))
+    assert checked == {"wrong"} and unproved == []
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_an_assumption_still_chooses_a_pointer_beside_copied_ones(tmp_path):
+    _, _, checked, unproved = both_runs(tmp_path, program(f"{COPIES['halves']} {CHOSEN}"))
     assert checked == {"wrong"} and unproved == []

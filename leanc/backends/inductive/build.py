@@ -14,6 +14,7 @@ from leanc.backends.cbmc.library_models import (
     known_object_model,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
+from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
@@ -99,7 +100,6 @@ from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.object_lifetimes import goto_behind
-from leanc.rules.pointer_bytes import copied_pointer_bytes
 from leanc.rules.preprocessor import Origin, defined_macro_names
 from leanc.rules.unit_view import UnitView
 from leanc.rules.writable_literals import LITERAL_TEST, literal_test
@@ -202,7 +202,7 @@ class _Builder:
     steps: ToolSteps
     result: InductiveBuild
     root: Path
-    pointer_checks: bool = False
+    pointer_checks: PointerChecks = PointerChecks.NONE
     contracts: LoopContracts = field(default_factory=LoopContracts)
     editable: list[EditableUnit] = field(default_factory=list)
     harness: dict[BuildMode, PreprocessedUnit] = field(default_factory=dict)
@@ -331,7 +331,7 @@ class _Builder:
 
     def convert_operands(self) -> BuildProblem | None:
         for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel, pointer_checks=self.pointer_checks)
+            text = converted_text(self.ctx, unit.rel, self.pointer_checks)
             if isinstance(text, BuildProblem):
                 return text
             tree = editable_tree(self.steps, self.root, unit.rel, unit.pp)
@@ -340,9 +340,7 @@ class _Builder:
             self.result.trees += (tree,)
             self.editable[position] = replace(unit, pp=text)
         with_probes = self.harness[BuildMode.VACUITY].text
-        harness = converted_harness(
-            self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, pointer_checks=self.pointer_checks
-        )
+        harness = converted_harness(self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, self.pointer_checks)
         if isinstance(harness, BuildProblem):
             return harness
         self.result.trees += (harness.tree,)
@@ -360,8 +358,8 @@ class _Builder:
 
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
-        if self.pointer_checks and not match.problems:
-            copied = bool(copied_pointer_bytes(self.result.trees))
+        copied = self.pointer_checks.copies_pointer_bytes
+        if self.pointer_checks.are_made and not match.problems:
             self.editable = [with_clause_pointers_checked(unit, match.matched, copies_pointer_bytes=copied) for unit in self.editable]
             match = match_contracts(self.editable, self.contracts.loops)
         if match.problems:
@@ -422,8 +420,8 @@ class _Builder:
             text = library.with_blocks_of_bytes() if self.blocks_of_bytes else text
             self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
         literals = literal_test(self.literals) if self.literals else ""
-        known_object = known_object_model(copies_pointer_bytes=bool(copied_pointer_bytes(self.result.trees)))
-        checks, checking = (known_object, KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks else ("", ())
+        known_object = known_object_model(copies_pointer_bytes=self.pointer_checks.copies_pointer_bytes)
+        checks, checking = (known_object, KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks.are_made else ("", ())
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text + literals + checks)
         assigning, testing = [ASSIGNED_RANGE_HOOK] if assigns_ranges else [], [LITERAL_TEST] if literals else []
         own = (*library.functions, *MEMORY_HELPERS, *checking, *assigning, *testing)
@@ -571,7 +569,7 @@ def _residual_problem(residual: list[GotoLoop]) -> BuildProblem:
     )
 
 
-def build_inductive(ctx: BackendContext, *, pointer_checks: bool = False, blocks_of_bytes: bool = False) -> InductiveBuild:
+def build_inductive(ctx: BackendContext, checks: PointerChecks = PointerChecks.NONE, *, blocks_of_bytes: bool = False) -> InductiveBuild:
     result = InductiveBuild()
     problem = _spec_problem(ctx)
     if problem is not None:
@@ -589,8 +587,8 @@ def build_inductive(ctx: BackendContext, *, pointer_checks: bool = False, blocks
         return result
     steps = ToolSteps.start(ctx)
     result.limits = steps.limits
-    root = Path(os.path.abspath(ctx.build_dir)) / (WITH_POINTER_CHECKS_DIR_NAME if pointer_checks else BUILD_DIR_NAME)
-    builder = _Builder(ctx, inductive, steps, result, root, pointer_checks, blocks_of_bytes=blocks_of_bytes)
+    root = Path(os.path.abspath(ctx.build_dir)) / (WITH_POINTER_CHECKS_DIR_NAME if checks.are_made else BUILD_DIR_NAME)
+    builder = _Builder(ctx, inductive, steps, result, root, checks, blocks_of_bytes=blocks_of_bytes)
     result.problem = builder.build()
     result.invocations = steps.invocations
     result.argv = steps.argv

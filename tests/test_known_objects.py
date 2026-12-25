@@ -11,15 +11,17 @@ from record_layout_support import HARNESS, layout_project
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.program_inputs import MANDATORY_CHECKS_DIR, _inductive_texts
+from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.program_inputs import _inductive_texts
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, unknown_pointers
 from leanc.backends.inductive import harness_operands
 from leanc.backends.inductive.annotation import EditableUnit, match_contracts, with_clause_pointers_checked
+from leanc.backends.inductive.program import BuildMode
 from leanc.foundation.status import Outcome
 from leanc.lang.c_expr import ClauseKind, parse_clause, used_pointers
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.loop_contracts import LoopContract
-from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK, NO_KNOWN_PLACE, known_place, not_null
+from leanc.rules.pointer_uses import COMPARED, KNOWN_OBJECT_CHECK, NO_KNOWN_PLACE, SAME_POINTER, known_place, not_null
 
 MAYBE = "nondet_bool() ? &{0} : ({1} *)0"
 BEHIND_A_NULL_POINTER = {
@@ -203,30 +205,44 @@ def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(messa
 @pytest.mark.usefixtures("needs_clang")
 def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
     read = read_unit(tmp_path, program("lanes none = {0}; return places(0, 0, 0, 0, 0, 0, 0, 0, none, 0, 0);", DECLARATIONS + PLACES))
-    _, start, text = read.with_pointer_checks.text.partition("static int places")
+    _, start, text = read.with_pointer_checks(PointerChecks.EVERY_ACCESS).text.partition("static int places")
     checked = CHECK_RE.findall(text)
     assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks", "text", "n ? n : &own", "n", "digits"]
-    inserted = [check for check in read.inserted.pointers if check.begin > read.checked.index(start)]
+    inserted = [check for check in read.inserted.pointers.pointers if check.begin > read.checked.index(start)]
     assert text.count(KNOWN_OBJECT) == len(inserted) == text.count(NOT_NULL) + 3
 
 
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("declarations", [*HIDDEN_ACCESSES, "static int lean_c_pointer_used;", f"_Bool {KNOWN_OBJECT_CHECK}(const void *);"])
 def test_a_unit_that_cannot_take_the_checks_keeps_its_refusal(tmp_path, declarations):
-    assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).with_pointer_checks is None
+    assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).with_pointer_checks(PointerChecks.COPIED_POINTERS) is None
 
 
 @pytest.mark.usefixtures("needs_clang")
 def test_the_inductive_gate_builds_no_second_program_around_such_a_unit(tmp_path, monkeypatch):
     read = read_unit(tmp_path, program("", f"{DECLARATIONS}{HIDDEN_ACCESSES[0]}\n"))
     ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True))
-    assert list(_inductive_texts(ctx, read)) == [MANDATORY_CHECKS_DIR]
+    assert list(_inductive_texts(ctx, read)) == [PointerChecks.NONE]
     monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
     monkeypatch.setattr(harness_operands, "checked_program", lambda _: read.tells)
     steps = SimpleNamespace(ctx=ctx, limits=None)
     assert isinstance(harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked), harness_operands.ConvertedHarness)
-    refused = harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked, pointer_checks=True)
+    refused = harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked, checks=PointerChecks.EVERY_ACCESS)
     assert refused.summary == f"{SOURCE} {harness_operands.NO_POINTER_CHECKS}"
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_the_inductive_gate_gets_a_text_of_its_own_for_copied_pointers(tmp_path, monkeypatch):
+    read = read_unit(tmp_path, program("int *p = first; return p < second && *p == 0;"))
+    ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True))
+    texts = {checks: converted.text for checks, converted in _inductive_texts(ctx, read).items()}
+    counted = [text.count(SAME_POINTER) for text in texts.values()]
+    assert counted == [0, counted[1], counted[1] + COMPARED.count(SAME_POINTER)]
+    monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
+    monkeypatch.setattr(harness_operands, "checked_program", lambda _: read.tells)
+    steps = SimpleNamespace(ctx=ctx, limits=None)
+    for checks, text in texts.items():
+        assert harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked, checks=checks).texts[BuildMode.VACUITY] == text
 
 
 @pytest.mark.parametrize("clause", USED_POINTERS)
