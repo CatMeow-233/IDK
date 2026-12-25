@@ -11,12 +11,13 @@ from record_layout_support import HARNESS, layout_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
-from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import KNOWN_OBJECT_FILE
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.program_inputs import MANDATORY_CHECKS_DIR, _inductive_texts
-from leanc.backends.cbmc.unknown_pointers import unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, unknown_pointers
 from leanc.backends.inductive import harness_operands
 from leanc.backends.inductive.annotation import EditableUnit, match_contracts, with_clause_pointers_checked
 from leanc.foundation.status import Outcome
@@ -306,6 +307,33 @@ def test_the_coverage_of_a_program_that_was_verified_twice_counts_no_inserted_ch
     [covered] = result.details["coverage"].values()
     assert result.outcome is Outcome.PASS and "pointers" in result.details["raw"], result.summary
     assert covered["covered"] == covered["goals"] > 0 and result.details["unreached_code"] == {"files": {}}
+
+
+STOPPED = {
+    "time": (Outcome.TIMEOUT, "timed out"),
+    "memory": (Outcome.ERROR, "ran out of memory (verification.memory_mb="),
+}
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("limit", STOPPED)
+def test_a_second_run_that_reaches_a_limit_is_no_refusal_of_a_pointer(tmp_path, monkeypatch, limit):
+    outcome, why = STOPPED[limit]
+    finished = CbmcGate.execute_checked
+
+    def stopped(gate, mode, *arguments):
+        run, problem = finished(gate, mode, *arguments)
+        if mode != "pointers":
+            return run, problem
+        if limit == "time":
+            return run, ToolProblem(outcome, why)
+        run.proc.stderr = "SAT checker ran out of memory"
+        return run, problem
+
+    monkeypatch.setattr(CbmcGate, "execute_checked", stopped)
+    result = run_cbmc(layout_project(tmp_path, source=BOX))
+    assert result.outcome is outcome and why in result.summary and "first run found nothing wrong" in result.summary, result.summary
+    assert result.details["unknown_pointers"] and UNKNOWN_OBJECT not in result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

@@ -19,7 +19,7 @@ from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects, may
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
 __all__ = [
-    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "lost_store", "pointers_made_from_integers",
+    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "listed", "lost_store", "pointers_made_from_integers",
     "pointers_the_harness_leaves_open", "unknown_pointer_diagnostic", "unknown_pointers",
 ]
 
@@ -34,8 +34,9 @@ CHECKED_POINTER_RE = re.compile(
     rf"(?:cast\()*(?:{KNOWN_OBJECT_CHECK}|(?P<function>\w+))::(?(function)\$tmp::tmp_statement_expression(?:\$\d+)?|1::(?:first|second))"
     r"!\d+@\d+(?:, [^()]*\))*(?: \+ .*)?"
 )
-RENAMING_RE = re.compile(r"[!@#]\d+")
+RENAMING_RE = re.compile(r"[!@#]\d+|\$object\b")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
+READ_THROUGH_RE = re.compile(r"byte_extract_\w+\(.*, pointer_offset\((\w+::[^()]*)\), .*")
 READ_AS_A_BYTE_RE = re.compile(r"cast\((.*), unsignedbv\[8\]\*\)")
 MAX_POINTER_CHARS = 80
 HEAP_SCOPE = "symex_dynamic"
@@ -63,6 +64,9 @@ def _calls_shown(functions: Collection[str], units: Iterable[Unit]) -> str:
 
 
 def _shown(pointer: str, units: Iterable[Unit]) -> str:
+    through = READ_THROUGH_RE.fullmatch(pointer)
+    if through is not None:
+        return f"a pointer that is read through {_shown(through[1], units)}"
     scope = _scope(pointer)
     if scope in JUDGED_HELPERS:
         return f"a pointer that a memory function gets{_calls_shown(JUDGED_HELPERS[scope], units)}"
@@ -169,15 +173,15 @@ def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None, *, 
     return sorted(shown.union(pointers_made_from_integers(units or ()) if chosen else ()))
 
 
-def _listed(items: Sequence[str]) -> str:
+def listed(items: Sequence[str]) -> str:
     more = f" (+{len(items) - MAX_LISTED_ITEMS} more)" if len(items) > MAX_LISTED_ITEMS else ""
     return ", ".join(items[:MAX_LISTED_ITEMS]) + more
 
 
 def unknown_pointer_diagnostic(pointers: Sequence[str], places: Sequence[Location] = ()) -> Diagnostic:
     lines = list(dict.fromkeys(place.short() for place in places))
-    used = f", used at {_listed(lines)}" if lines else ""
-    message = f"no known object behind {_listed(pointers)}{used}: {UNKNOWN_OBJECT}"
+    used = f", used at {listed(lines)}" if lines else ""
+    message = f"no known object behind {listed(pointers)}{used}: {UNKNOWN_OBJECT}"
     return Diagnostic(
         tool=TOOL, rule_id=UNKNOWN_POINTER_RULE_ID, severity="warning", message=message, location=places[0] if places else None
     )

@@ -46,7 +46,6 @@ from leanc.backends.cbmc.unknown_pointers import (
     UNKNOWN_POINTERS_DETAIL,
     pointers_the_harness_leaves_open,
     unknown_pointer_diagnostic,
-    unknown_pointers,
 )
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, Location, StageResult, ToolInvocation
@@ -321,9 +320,6 @@ class CbmcGate:
         sites = [assigned_condition_sites(text, view) for text, view in views]
         self.assigned_conditions += [condition for found in sites for condition in found]
         self.harness_conditions = sites[-1]
-
-    def refuse_unknown_pointers(self, run: CbmcRun, places: Sequence[Location] = ()) -> None:
-        self.refuse_pointers(unknown_pointers(run.output.messages, self.inputs.trees), places)
 
     def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = ()) -> None:
         self.details[UNKNOWN_POINTERS_DETAIL] += found

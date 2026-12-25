@@ -294,6 +294,20 @@ def test_the_pointer_a_memory_function_gets_is_judged_and_not_its_branches(targe
     assert bool(unknown_pointers([message], [])) == (OF_THE_TARGETS[targets] and is_judged)
 
 
+READ_FROM_THE_HEAP = {
+    "byte_extract_little_endian({ symex_dynamic::dynamic_object$0..key, symex_dynamic::dynamic_object$0..next }, pointer_offset(put::1::link!0@3), struct tag-n*)": (
+        "a pointer that is read through link in put()"
+    ),
+    "symex_dynamic::dynamic_object$1#2..next": "a pointer in a block of the heap (dynamic_object$1.next)",
+    "put::1::link$object#1": "link in put()",
+}
+
+
+@pytest.mark.parametrize("pointer", READ_FROM_THE_HEAP)
+def test_a_pointer_of_the_heap_is_named_by_what_the_program_says(pointer):
+    assert unknown_pointers([{"Pointer": pointer, "PointsToSet": ["unknown"]}], []) == [READ_FROM_THE_HEAP[pointer]]
+
+
 def test_an_unknown_target_beside_an_object_counts_only_where_a_condition_can_choose_it():
     mixed = {"Pointer": "f::p!0@1", "PointsToSet": ["unknown", "object_descriptor(first[0], 0)"]}
     assert unknown_pointers([mixed], None) == ["p in f()"]
