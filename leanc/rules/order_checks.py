@@ -10,8 +10,10 @@ from leanc.rules.clang_nodes import (
     UNARY_OPERATOR, inner, nodes, type_text, without_parentheses,
 )
 from leanc.rules.clang_tree import ENUM_CONSTANT_DECL, IMPLICIT_CAST, INITIALISER_LIST, INT, INTEGERS, POINTER_CAST, spelled_type
-from leanc.rules.inserted_checks import places_are_apart
-from leanc.rules.memory_places import ANY_MEMBER, NOT_AN_ORDINARY_OBJECT_RE, FunctionPlaces, Location, PlaceKind, is_variable, overlap
+from leanc.rules.inserted_checks import can_be_read, places_are_apart
+from leanc.rules.memory_places import (
+    ANY_MEMBER, NOT_AN_ORDINARY_OBJECT_RE, FunctionPlaces, Location, PlaceKind, is_variable, is_written_out, overlap,
+)
 
 __all__ = [
     "CONDITIONALS", "EXPRESSION_KINDS", "OPERATORS_WITH_A_FIXED_ORDER", "Access", "Pair", "apart", "pairs_to_compare", "start_of_the_value",
@@ -39,8 +41,8 @@ class Access(NamedTuple):
     is_certain: bool = True
 
     @property
-    def is_behind_a_pointer(self) -> bool:
-        return self.member_of_the_argument is not None
+    def is_compared_as_a_whole(self) -> bool:
+        return self.member_of_the_argument is not None or not self.is_certain
 
 
 Pair = tuple[Access, Access]
@@ -102,20 +104,29 @@ def _before_every_side_effect(node: dict) -> str:
     return operand if kind in (PARENTHESES, IMPLICIT_CAST) else f"({node['type']['qualType']})({operand})"
 
 
-def _reads_only_variables(place: dict) -> bool:
-    loads = (node for node in nodes(place) if node.get("castKind") == LOAD)
-    return all(is_variable(without_parentheses(inner(load)[0])) for load in loads) and not any(
-        node[KIND_KEY] == BINARY_OPERATOR or node.get("opcode") in SIGNS for node in nodes(place)
-    )
+def _way_to_the_variable(place: dict) -> list[dict]:
+    way = [place]
+    while operands := inner(way[-1]):
+        way.append(next((operand for operand in operands if POINTERS in type_text(operand)), operands[0]))
+    return way
 
 
-def _address(access: Access, function: FunctionPlaces) -> str | None:
-    place = access.place
-    if place is None or not all(_is_plain(node, function) for node in nodes(place)):
+def _object_around(place: dict, function: FunctionPlaces) -> str | None:
+    way = _way_to_the_variable(place)
+    pointer = next((inner(node)[0] for node in way if node.get("castKind") == LOAD or node.get("opcode") in STEPS), None)
+    variable = way[-1] if pointer is None else without_parentheses(pointer)
+    if not is_variable(variable) or not all(_is_plain(node, function) for node in way):
         return None
-    if not access.is_certain and (access.member_of_the_argument or not _reads_only_variables(place)):
+    name = variable["referencedDecl"][NAME_KEY]
+    return f"&{name}" if pointer is None else name
+
+
+def _written_again(access: Access, function: FunctionPlaces) -> str | None:
+    if access.place is None or (access.member_of_the_argument and not access.is_certain):
         return None
-    return _before_every_side_effect(place)
+    if not access.is_certain:
+        return _object_around(access.place, function)
+    return _before_every_side_effect(access.place) if all(_is_plain(node, function) for node in nodes(access.place)) else None
 
 
 def _names_its_place(access: Access) -> bool:
@@ -127,18 +138,18 @@ def _surely_meet(pair: Pair) -> bool:
     one, other = pair
     if one.location.kind is PlaceKind.UNKNOWN or one.location[:2] != other.location[:2]:
         return False
-    return one.is_behind_a_pointer or other.is_behind_a_pointer or all(map(_names_its_place, pair))
+    return one.is_compared_as_a_whole or other.is_compared_as_a_whole or all(map(_names_its_place, pair))
 
 
 def apart(pair: Pair, function: FunctionPlaces) -> str | None:
-    addresses = [_address(access, function) for access in pair]
-    if None in addresses or _surely_meet(pair):
+    written = [_written_again(access, function) for access in pair]
+    if None in written or _surely_meet(pair):
         return None
     members = [access.member_of_the_argument for access in pair]
-    one, other = (f"({address}){member}" if member else address for address, member in zip(addresses, members))
-    null_arguments = "".join(f"({address}) == 0 || " for address, member in zip(addresses, members) if member)
-    are_apart = places_are_apart(one, other, *(access.is_behind_a_pointer for access in pair))
-    return None if one == other else null_arguments + are_apart
+    one, other = places = [f"({text}){member}" if member else text for text, member in zip(written, members)]
+    nothing_is_read = "".join(f"!{can_be_read(place, text)} || " for place, text, member in zip(places, written, members) if member)
+    are_apart = places_are_apart(one, other, *(access.is_compared_as_a_whole for access in pair))
+    return None if one == other else nothing_is_read + are_apart
 
 
 def _reads_of_the_address(access: Access, accesses: list[Access]) -> Iterable[Access]:
@@ -180,13 +191,8 @@ def _fixes_no_order(node: dict) -> bool:
     return kind.endswith(EXPRESSION_KINDS) and kind not in CONDITIONALS and node.get("opcode") not in OPERATORS_WITH_A_FIXED_ORDER
 
 
-def _is_written_out(node: dict) -> bool:
-    begin, end = ((node.get("range") or {}).get(key) or {} for key in ("begin", "end"))
-    return isinstance(begin.get("offset"), int) and isinstance(end.get("offset"), int) and isinstance(end.get("tokLen"), int)
-
-
 def start_of_the_value(node: dict, enclosing: Mapping[int, dict]) -> dict | None:
     around: dict | None = node
     while around is not None and _fixes_no_order(around) and not _is_a_whole_value(around):
         around = enclosing.get(id(around))
-    return around if around is not None and _fixes_no_order(around) and _is_written_out(around) else None
+    return around if around is not None and _fixes_no_order(around) and is_written_out(around) else None

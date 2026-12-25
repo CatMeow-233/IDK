@@ -1,0 +1,18 @@
+{
+ "loops": [
+  {
+   "file": "src/w.c",
+   "line": 12,
+   "invariant": [
+    "i <= n",
+    "log->used == i"
+   ],
+   "assigns": [
+    "i",
+    "log->used",
+    "__CPROVER_object_upto(log->bytes, 200)"
+   ],
+   "decreases": "n - i"
+  }
+ ]
+}

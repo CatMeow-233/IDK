@@ -26,6 +26,7 @@ __all__ = [
     "WRITES_TO_A_LITERAL",
     "ZERO_DIVISOR",
     "asserted_before",
+    "can_be_read",
     "checked_byte",
     "checked_place",
     "checked_value",
@@ -99,6 +100,11 @@ def _size_of(place: str) -> str:
 
 def size_of_an_element(array: str) -> str:
     return _size_of(f"({array})[0]")
+
+
+def can_be_read(member: str, holder: str) -> str:
+    size = f"__CPROVER_POINTER_OFFSET(&({member})) - __CPROVER_POINTER_OFFSET({holder}) + {_size_of(member)}"
+    return f"__CPROVER_r_ok({holder}, {size})"
 
 
 def places_are_apart(one: str, other: str, one_is_a_pointer: bool = False, other_is_a_pointer: bool = False) -> str:

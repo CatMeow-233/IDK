@@ -21,7 +21,7 @@ from leanc.rules.library_models import ERRNO_FUNCTION
 
 __all__ = [
     "ALL_MEMORY", "ANY_MEMBER", "ASSIGNMENT", "CBMC", "COMPOUND_LITERAL", "INLINE_ASSEMBLY", "NOT_AN_ORDINARY_OBJECT_RE", "POINTER_TYPE_RE", "WP", "Effects", "FunctionPlaces", "Location", "PlaceKind",
-    "Program", "Verifier", "argument_at", "is_variable", "joined", "overlap",
+    "Program", "Verifier", "argument_at", "is_variable", "is_written_out", "joined", "overlap",
 ]
 
 ASSIGNMENT = "="
@@ -128,6 +128,11 @@ def overlap(one: Location, other: Location) -> bool:
 
 def is_variable(node: dict) -> bool:
     return node[KIND_KEY] == REFERENCE and node["referencedDecl"][KIND_KEY] in (VAR_DECL, PARAMETER_DECL)
+
+
+def is_written_out(node: dict) -> bool:
+    begin, end = ((node.get("range") or {}).get(key) or {} for key in ("begin", "end"))
+    return isinstance(begin.get("offset"), int) and isinstance(end.get("offset"), int) and isinstance(end.get("tokLen"), int)
 
 
 def argument_at(position: str, arguments: list[dict]) -> dict | None:
