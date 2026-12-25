@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: o13-order-two-lists-that-are-one
+version: 1
+title: a node that moves between two lists
+requirement: |
+  Append the node to the second list and return the last node of the first one before that.
+language: {name: c, standard: c17}
+target:
+  function: w_moved
+  signature: "const struct w_node *w_moved(struct w_list *from, struct w_list *to, struct w_node *node)"
+  returns: {type: "const struct w_node *", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is the old last node of the first list"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]
