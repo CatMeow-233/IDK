@@ -27,7 +27,13 @@ __CPROVER_HIDE:;
     if (place == 0 || n <= __VERIFIER_room(place, row, size)) {
         return 1;
     }
-    return place == row && n % size == 0 && n <= __VERIFIER_room(row, table, rows);
+    const char *start = table == 0 ? row : table;
+    __CPROVER_size_t end = table == 0 ? __CPROVER_OBJECT_SIZE(row) : rows;
+    if (size == end || n > __VERIFIER_room(place, start, end)) {
+        return 0;
+    }
+    __CPROVER_size_t at = (__CPROVER_size_t)(__CPROVER_POINTER_OFFSET(place) - __CPROVER_POINTER_OFFSET(start)) % size;
+    return n <= size - at || (at == 0 && n % size == 0);
 }
 _Bool __VERIFIER_ends_among_eight(const char *place, __CPROVER_size_t room)
 {

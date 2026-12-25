@@ -88,10 +88,10 @@ class NamedArrays:
         return cls(code, code.text.encode("utf-8"), _last_members(code.root), largest_object)
 
     def ends_inside_its_object(self, array: dict) -> bool:
-        if array["kind"] != MEMBER or not self.may_be_flexible(array):
-            return array["kind"] not in OBJECTS
-        found = _LENGTH_RE.search(spelled_type(array.get("type")))
-        return found is not None and found[1].isdigit() and int(found[1]) > 1
+        lengths = _LENGTH_RE.findall(spelled_type(array.get("type")))
+        if array["kind"] in OBJECTS or not lengths or not all(map(str.isdigit, lengths)):
+            return False
+        return int(lengths[0]) > 1 or array["kind"] != MEMBER or not self.may_be_flexible(array)
 
     def length(self, array: dict) -> int | None:
         may_be_longer = array["kind"] == MEMBER and self.may_be_flexible(array)

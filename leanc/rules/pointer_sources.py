@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import chain
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import VAR_DECL
@@ -68,17 +69,17 @@ def _passed_on(node: dict) -> list[dict]:
     return []
 
 
-def _pointer_part(node: dict) -> dict:
-    return next(filter(_is_a_pointer, children(node)))
+def _pointer_part(node: dict) -> list[dict]:
+    return list(filter(_is_a_pointer, children(node)))[:1]
 
 
 def _moved(node: dict) -> list[dict]:
     parts = children(node)
     if node["kind"] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF:
         place = without_parentheses(parts[0])
-        return [_pointer_part(place)] if place["kind"] == SUBSCRIPT else []
+        return _pointer_part(place) if place["kind"] == SUBSCRIPT else []
     if node["kind"] == BINARY_OPERATOR and node["opcode"] in SUMS:
-        return [_pointer_part(node)]
+        return _pointer_part(node)
     return parts[1:2] if node["kind"] == CALL and called_function(node) in RETURNS_ITS_FIRST_ARGUMENT else []
 
 
@@ -104,7 +105,7 @@ def sources(pointer: dict, is_moved: bool = False) -> Iterator[Source]:
 
 
 def table_of(row: dict) -> Iterator[Source]:
-    for source in sources(_pointer_part(row)):
+    for source in chain.from_iterable(map(sources, _pointer_part(row))):
         if source.is_a_row:
             yield from table_of(source.array)
         else:
