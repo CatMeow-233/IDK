@@ -4,35 +4,35 @@ import re
 
 import pytest
 from check_agreement_support import checked_text
-from enum_operand_support import is_refused_at
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.format_calls import LITERAL_FORMAT, PLAIN_CONVERSIONS
 from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_FITS
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
-from leanc.rules.array_indexes import PLACE_IS_CHANGED
 from leanc.rules.inserted_checks import CHECKED_VALUE, TEXT_BEYOND_THE_ARRAY
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
 DECLARATIONS = """typedef unsigned long size_t; typedef unsigned char byte;
 int printf(const char *, ...); int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...); size_t strlen(const char *);
-struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; short few; char last[]; };
+struct label8 { char text[8]; };
+struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; short few; struct label8 labels[3]; char last[]; };
 struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
 """
 PARAMETERS = "struct item *p, struct ending *e, struct hacked *h, char *out, int k, char c, enum color color"
 ROOM = {
-    'sprintf(p->name, "x")': (8, "0"), 'snprintf(p->name, sizeof p->name, "x")': (8, "0"), 'sprintf((*p).name + p->used, "x")': (8, "0 + (long)(p->used)"),
-    'snprintf(&p->name[k], 3, "x")': (8, "0 + (long)(k)"), 'sprintf(p->name + k - 1, "x")': (8, "0 + (long)(k) - (long)(1)"),
-    'sprintf(k + (p->name), "x")': (8, "0 + (long)(k)"), 'sprintf((char *)p->raw, "x")': (6, "0"), 'sprintf((char *)p->raw + k, "x")': (6, "0 + (long)(k)"),
-    'sprintf((char *)&p->raw[k], "x")': (6, "0 + (long)(k)"), 'sprintf(table[k], "x")': (5, "0"), 'sprintf(p->rows[k] + 1, "x")': (4, "0 + (long)(1)"),
+    'sprintf(p->name, "x")': (8, "0"), 'snprintf(p->name, sizeof p->name, "x")': (8, "0"), 'sprintf((*p).name + p->used, "x")': (8, "0 + p->used"),
+    'snprintf(&p->name[k], 3, "x")': (8, "0 + k"), 'sprintf(p->name + k - 1, "x")': (8, "0 + k - 1"),
+    'sprintf(k + (p->name), "x")': (8, "0 + k"), 'sprintf((char *)p->raw, "x")': (6, "0"), 'sprintf((char *)p->raw + k, "x")': (6, "0 + k"),
+    'sprintf((char *)&p->raw[k], "x")': (6, "0 + k"), 'sprintf(table[k], "x")': (5, "0"), 'sprintf(p->rows[k] + 1, "x")': (4, "0 + 1"),
     'sprintf((char *)p->rows, "x")': (12, "0"), 'sprintf(plain, "x")': None, 'sprintf(plain + k, "x")': None, 'sprintf(out, "x")': None,
     'sprintf((char *)&p->name, "x")': (8, "0"), 'sprintf((char *)&table[k], "x")': (5, "0"), 'sprintf(e->end, "x")': (4, "0"),
     'sprintf(h->hack, "x")': None, 'sprintf((*h).hack, "x")': None, 'sprintf(p->last, "x")': None, 'sprintf(&out[k], "x")': None, 'sprintf((char *)(p->rows + 1), "x")': None, 'sprintf((char *)p, "x")': None,
-    'snprintf(p->name, strlen(out) + 1, "%s", out)': (8, "0"),
+    'snprintf(p->name, strlen(out) + 1, "%s", out)': (8, "0"), 'sprintf((char *)&p->labels[k], "x")': None, 'sprintf((char *)p->labels, "x")': None,
+    'sprintf(p->name + strlen(p->name), "x")': (8, "0 + strlen(p->name)"), 'sprintf(p->name + next(), "x")': (8, "0 + next()"),
+    'sprintf(&p->name[p->used++], "x")': (8, "0 + p->used++"), 'sprintf(p->name + (k = 1), "x")': (8, "0 + (k = 1)"),
 }
 PROMOTED = {
     'snprintf(out, 9, "%d", c)': ["((int)(c))"], 'sprintf(out, "%d%d", p->on, p->few)': ["((int)(p->on))", "((int)(p->few))"],
@@ -43,11 +43,13 @@ LENGTHS = {
     'printf("%s %d\\n" "%s", p->name, k, table[k])': '"%s %d\\n" "%s" "\\0" "lean_c_lengths:0=8,2=5"',
     'sprintf(out, ("%s%s"), out, (const char *)p->raw)': '("%s%s" "\\0" "lean_c_lengths:1=6")',
     'snprintf(out, 9, "%.*s", k, (*p).rows[1])': '"%.*s" "\\0" "lean_c_lengths:1=4"',
-    'printf("%s%s%s%s", out, plain, p->last, "x")': '"%s%s%s%s"', 'printf("%s", p->name + k)': '"%s"', 'printf(p->name, table[1])': "printf(p->name, ",
+    'printf("%s%s%s%s", out, plain, p->last, "x")': '"%s%s%s%s"', 'printf("%s", p->name + k)': '"%s"', 'printf("%s", (char *)p->labels)': '"%s"', 'printf(p->name, table[1])': "printf(p->name, ",
 }
 _INSERTED_RE = re.compile(
-    rf"\(\{{ long lean_c_place = (?P<place>[^;]*); unsigned long lean_c_size = ~0ul; int {CHECKED_VALUE} = \(.*?lean_c_place <= (?P<length>\d+)", re.S
+    rf"\(\{{ (?:long lean_c_step\d; )*unsigned long lean_c_size = ~0ul; int {CHECKED_VALUE} = \((?P<call>.*)\); "
+    r"long lean_c_place = (?P<place>[^;]*); .*?lean_c_place <= (?P<length>\d+)", re.S,
 )
+_STEP_RE = re.compile(r"\((lean_c_step\d) = \(((?:[^()]|\([^()]*\))*)\)\)")
 
 
 def _checked(tmp_path, code: str) -> str:
@@ -60,7 +62,8 @@ def _checked(tmp_path, code: str) -> str:
 def test_a_text_is_checked_against_the_array_that_the_call_names(tmp_path, code):
     text = _checked(tmp_path, code)
     found = _INSERTED_RE.search(text)
-    assert (None if found is None else (int(found["length"]), found["place"])) == ROOM[code]
+    steps = dict(_STEP_RE.findall(found["call"])) if found else {}
+    assert (None if found is None else (int(found["length"]), re.sub(r"lean_c_step\d", lambda step: steps[step[0]], found["place"]))) == ROOM[code]
     assert ("(lean_c_size = (" in text) == (code.startswith("snprintf") and ROOM[code] is not None)
 
 
@@ -76,11 +79,9 @@ def test_an_argument_gets_the_type_that_the_build_passes(tmp_path, code):
     assert re.findall(r"\(\((?:unsigned )?(?:int|long)\)\(.*?\)\)(?=[,)])", text.partition("return")[2]) == PROMOTED[code], text
 
 
-@pytest.mark.parametrize("place", ["p->name + next()", "&p->name[p->used++]", "p->name + (k = 1)"])
-def test_a_place_that_cannot_be_computed_twice_is_refused(tmp_path, place):
-    code = f'sprintf({place}, "x")'
-    problem = checked_text(tmp_path, f'# 1 "src/impl.c"\n{DECLARATIONS}int f({PARAMETERS}) {{ return {code}; }}\n', ()).text
-    assert isinstance(problem, ToolProblem) and is_refused_at(problem, DECLARATIONS.count("\n") + 1, PLACE_IS_CHANGED.format(code=code)), problem
+def test_a_call_in_the_place_of_another_text_keeps_its_own_steps(tmp_path):
+    text = _checked(tmp_path, 'sprintf(p->name + sprintf(p->name + k, "x"), "x")').partition("return")[2]
+    assert text.index("(lean_c_step0 = (({ long lean_c_step0; ") < text.index("(lean_c_step0 = (k))") < text.index("long lean_c_place = 0 + lean_c_step0;")
 
 
 SOURCE = """#include "w.h"
@@ -107,10 +108,21 @@ HONEST = {
     '    at += (size_t)snprintf(out + at, sizeof out - at, "%u;", total);\n    return at >= 3 && out[at] == 0 && out[at - 1] == \';\' ? total : 9999;',
     "a member printed as far as it goes": 'memset(line.tag, \'x\', sizeof line.tag);\n    printf("%.4s", line.tag);\n    line.tag[3] = 0;\n'
     '    printf("%s and %s\\n", line.tag, key);\n    printf("%s and %s\\n", key, line.tag);\n    printf("%s and %s\\n", key, "text");\n    return total;',
+    "a text behind the text of a member": 'sprintf(line.text, "%u", total % 1000);\n'
+    '    snprintf(line.text + strlen(line.text), sizeof line.text - strlen(line.text), "%s|", key);\n'
+    "    return line.after == 7 && line.text[strlen(line.text) - 1] == '|' ? total : 9999;",
+    "a text behind the text that the same call writes": 'sprintf(line.text + sprintf(line.text, "%u:", total), "%.2s", "long");\n'
+    '    return line.after == 7 && strcmp(strchr(line.text, \':\'), ":lo") == 0 ? total : 9999;',
     "printed strings": 'printf("%s %u\\n", key, total);\n    fprintf(stderr, "%-4.2s", key + 1);\n    fputc(key[0], stdout);\n    putc(\'x\', stderr);\n    return total;',
 }
 WRONG = {
     "a member that is too short": ('snprintf(line.text, sizeof line, "%u bytes", total);\n    return total;', TEXT_BEYOND_THE_ARRAY),
+    "a place in front of a member": ('snprintf(line.tag - 4, 4, "%u", total % 1000);\n    return total;', TEXT_BEYOND_THE_ARRAY),
+    "a size one larger than the member": ('snprintf(line.text, sizeof line.text + 1, "%08u", total);\n    return total;', TEXT_BEYOND_THE_ARRAY),
+    "the whole size behind the text of a member": (
+        'sprintf(line.text, "%04u", total);\n    snprintf(line.text + strlen(line.text), sizeof line.text, "%04u", total);\n    return total;',
+        TEXT_BEYOND_THE_ARRAY,
+    ),
     "a local array that is too short": ('sprintf(out, "%u bytes in all", total);\n    return total;', TEXT_FITS),
     "a signed character": ('sprintf(out, "%02x%02x", (signed char)table[0], (signed char)table[1]);\n    return total;', TEXT_FITS),
     "a member without an end": (

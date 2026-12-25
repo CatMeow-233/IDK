@@ -7,10 +7,10 @@ from typing import NamedTuple
 
 from leanc.lang.clang_ast import RECORD_DECL, VAR_DECL
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, PARAMETER_DECL, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, called_function,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, PARAMETER_DECL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function,
 )
 from leanc.rules.clang_tree import (
-    CASTS, COMPOUND_ASSIGNMENT, EXTENSION, FIELD_DECL, IMPLICIT_CAST, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset, nodes, source_offset, spelled_type,
+    CASTS, EXTENSION, FIELD_DECL, IMPLICIT_CAST, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset, nodes, source_offset, spelled_type,
     without_parentheses,
 )
 from leanc.rules.constant_values import EvaluatedCode
@@ -21,7 +21,7 @@ from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_WRITERS
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.printf_formats import lengths_behind_the_format
 
-__all__ = ["PLACE_IS_CHANGED", "array_index_checks", "text_checks"]
+__all__ = ["array_index_checks", "text_checks"]
 
 STRING_LITERAL = "StringLiteral"
 OBJECTS = frozenset({REFERENCE, STRING_LITERAL, "CompoundLiteralExpr", "PredefinedExpr"})
@@ -32,13 +32,8 @@ LONG_BITS = 64
 POINTER_BITS, DEFAULT_OBJECT_BITS = 64, 8
 OUTSIDE = "`{code}` is a constant address outside the array, which is undefined"
 UNKNOWN = "Lean C cannot tell whether the constant address `{code}` lies inside the array; write its index as a number"
-PLACE_IS_CHANGED = (
-    "Lean C cannot check that the text of `{code}` stays inside the array, because computing its place calls a function or changes a value; "
-    "compute the place in a statement before"
-)
-CHANGES = STEPS | {"="}
-POINTER, BITS_OF_A_BYTE, _BITS_RE = "*", 8, re.compile(r"\d+$")
-TEXT_PLACE, TEXT_SIZE = f"{INSERTED_PREFIX}place", f"{INSERTED_PREFIX}size"
+POINTER, BITS_OF_A_BYTE, _INTEGER_KIND_RE = "*", 8, re.compile(r"(?:un)?signed (\d+)")
+TEXT_PLACE, TEXT_SIZE, TEXT_STEP = f"{INSERTED_PREFIX}place", f"{INSERTED_PREFIX}size", f"{INSERTED_PREFIX}step"
 _LENGTH_RE = re.compile(r"\[([^\]]*)\]")
 
 
@@ -141,11 +136,8 @@ def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> t
     return tuple(checks)
 
 
-def _is_computed_twice_alike(node: dict) -> bool:
-    return all(
-        part["kind"] not in (CALL, COMPOUND_ASSIGNMENT, "StmtExpr", "AtomicExpr", "VAArgExpr") and part.get("opcode") not in CHANGES
-        for part in nodes(node)
-    )
+def _kept(node: dict, name: str) -> Wrap:
+    return Wrap(source_offset(node), end_offset(node), f"({name} = (", "))")
 
 
 @dataclass(frozen=True)
@@ -154,8 +146,8 @@ class _TextArrays:
     elements: ElementKinds
 
     def bytes_of_an_element(self, spelled: str) -> int | None:
-        kinds = [_BITS_RE.search(kind) for kind in self.elements.of(spelled.removesuffix(POINTER))]
-        return -(-int(kinds[0][0]) // BITS_OF_A_BYTE) if len(kinds) == 1 and kinds[0] is not None else None
+        kinds = [_INTEGER_KIND_RE.fullmatch(kind) for kind in self.elements.of(spelled.removesuffix(POINTER))]
+        return -(-int(kinds[0][1]) // BITS_OF_A_BYTE) if len(kinds) == 1 and kinds[0] is not None else None
 
     def length(self, array: dict) -> int | None:
         spelled = spelled_type(array.get("type"))
@@ -206,15 +198,15 @@ class _TextArrays:
         length, steps = self.length_and_steps(children(call)[1])
         if length is None:
             return []
-        if not all(_is_computed_twice_alike(step) for _, step in steps):
-            raise self.arrays.code.refusal(PLACE_IS_CHANGED, call)
-        place = "".join(f" {sign} (long)({self.arrays.on_one_line(step)})" for sign, step in steps)
+        names = [f"{TEXT_STEP}{at}" for at in range(len(steps))]
+        place = "".join(f" {sign} {name}" for name, (sign, _) in zip(names, steps))
         left = f"{length} - {TEXT_PLACE}"
         fits = f"{TEXT_PLACE} >= 0 && {TEXT_PLACE} <= {length} && ({CHECKED_VALUE} < {left} || {TEXT_SIZE} <= (unsigned long)({left}))"
-        opening = f"({{ long {TEXT_PLACE} = 0{place}; unsigned long {TEXT_SIZE} = ~0ul; int {CHECKED_VALUE} = ("
-        closing = f'); __CPROVER_assert({fits}, "{TEXT_BEYOND_THE_ARRAY}"); {CHECKED_VALUE}; }})'
-        found = [Wrap(source_offset(call), end_offset(call), opening, closing)]
-        return found if size is None else [*found, Wrap(source_offset(size), end_offset(size), f"({TEXT_SIZE} = (", "))")]
+        declared = "".join(f"long {name}; " for name in names)
+        opening = f"({{ {declared}unsigned long {TEXT_SIZE} = ~0ul; int {CHECKED_VALUE} = ("
+        closing = f'); long {TEXT_PLACE} = 0{place}; __CPROVER_assert({fits}, "{TEXT_BEYOND_THE_ARRAY}"); {CHECKED_VALUE}; }})'
+        kept = [_kept(step, name) for name, (_, step) in zip(names, steps)]
+        return [Wrap(source_offset(call), end_offset(call), opening, closing), *kept, *([] if size is None else [_kept(size, TEXT_SIZE)])]
 
 
 def text_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
