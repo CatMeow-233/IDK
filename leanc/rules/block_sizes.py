@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from itertools import chain
 
 from leanc.rules import clang_tree
+from leanc.rules.address_values import POINTER_TO_INTEGER, is_a_member_offset
 from leanc.rules.array_sizes import VARIABLE_SIZE_RE
 from leanc.rules.clang_nodes import (
     BINARY_OPERATOR, CALL, CASTS, DEREFERENCE, MEMBER, PARENTHESES, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, UNEVALUATED, Unit, called_function,
@@ -14,7 +15,8 @@ from leanc.rules.clang_tree import INTEGERS, as_written, spelled_type
 __all__ = ["may_misread_a_block_size"]
 
 ALLOCATORS = frozenset({"malloc", "calloc", "realloc"})
-SIZEOF, OBJECT_SIZES = "sizeof", frozenset({"__CPROVER_OBJECT_SIZE", "__builtin_object_size"})
+SIZEOF, OFFSET = "sizeof", "OffsetOfExpr"
+OBJECT_SIZES = frozenset({"__CPROVER_OBJECT_SIZE", "__CPROVER_POINTER_OFFSET", "__builtin_object_size"})
 PRODUCT, SUMS, QUOTIENTS = "*", frozenset({"+", "-"}), frozenset({"/", "%"})
 ARITHMETIC = {BINARY_OPERATOR: SUMS | QUOTIENTS | {PRODUCT, "<<", ">>", "&", "|", "^"}, UNARY_OPERATOR: SUMS | {"~"}}
 COMPARISONS = frozenset({"==", "!=", "<", ">", "<=", ">="})
@@ -29,8 +31,14 @@ def _is_sizeof(node: dict) -> bool:
     return node["kind"] == UNEVALUATED and node.get("name") == SIZEOF
 
 
+def _is_a_distance(node: dict) -> bool:
+    if node["kind"] == OFFSET:
+        return bool(inner(node))
+    return node.get("castKind") == POINTER_TO_INTEGER and not is_a_member_offset(node)
+
+
 def _is_a_measure(node: dict) -> bool:
-    return _is_sizeof(node) or (node["kind"] == CALL and called_function(node) in OBJECT_SIZES)
+    return _is_sizeof(node) or _is_a_distance(node) or (node["kind"] == CALL and called_function(node) in OBJECT_SIZES)
 
 
 def _holds_a_measure(node: dict) -> bool:

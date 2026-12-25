@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 struct record { char kind; long value; short rest; };
+struct table { char row[4][(unsigned char)sizeof(char[260])]; };
 enum { PAIR = 2 * sizeof(int) };
 static const size_t pair = 2 * sizeof(int);
 
@@ -44,5 +45,6 @@ int main(void)
     SIZE(((size_t)1 << 62) * k * sizeof(int));
     SIZE(k * 0 * sizeof(int));
     SIZE(3 * sizeof(short) * 2);
+    SIZE(__builtin_offsetof(struct table, row[k]));
     return 0;
 }

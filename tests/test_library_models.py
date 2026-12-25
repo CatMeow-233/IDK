@@ -274,17 +274,19 @@ EXACT_BLOCKS = {"malloc_may_fail": False, "own_allocators": True}
 MANY_BLOCKS = ("--object-bits", "12")
 SMALLER_IN_CBMC = "long enough: malloc((k + 1) * 2 * sizeof(int))"
 LARGER_IN_CBMC = "not longer: malloc(k * (unsigned char)sizeof(char[260]))"
+LARGER_BY_A_ROW = "not longer: malloc(__builtin_offsetof(struct table, row[k]))"
+MISREAD_BY_CBMC = (SMALLER_IN_CBMC, LARGER_IN_CBMC, LARGER_BY_A_ROW)
 
 
 def test_a_block_is_as_long_as_the_size_it_is_asked_for(tmp_path, needs_cbmc):
     results = _results(tmp_path, ALLOCATIONS, _with_own_models(tmp_path, ALLOCATIONS, **EXACT_BLOCKS), *MANY_BLOCKS)
-    assert {SMALLER_IN_CBMC, LARGER_IN_CBMC} <= set(results) and len(results) >= 270
+    assert set(MISREAD_BY_CBMC) <= set(results) and len(results) >= 270
     assert [text for text, status in results.items() if status != SUCCESS] == []
 
 
 def test_cbmc_own_allocators_give_blocks_of_another_size(tmp_path, needs_cbmc):
     results = _results(tmp_path, ALLOCATIONS, [], *MANY_BLOCKS)
-    assert results[SMALLER_IN_CBMC] == results[LARGER_IN_CBMC] == FAILURE
+    assert {results[block] for block in MISREAD_BY_CBMC} == {FAILURE}
 
 
 BLOCKS = """#include <stdlib.h>

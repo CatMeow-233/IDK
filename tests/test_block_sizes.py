@@ -15,6 +15,7 @@ DECLARATIONS = """typedef unsigned long size_t;
 void *malloc(size_t); void *calloc(size_t, size_t); void *realloc(void *, size_t); long labs(long); int printf(const char *, ...);
 size_t nondet_size_t(void);
 struct record { char kind; long value; short rest; }; struct box { size_t room, cells[2]; };
+struct table { char row[8][(unsigned char)sizeof(char[260])]; };
 size_t twice(size_t n); void *through(size_t n); void *(*get)(size_t);
 """
 SIZES_READ_RIGHT = (
@@ -25,6 +26,8 @@ SIZES_READ_RIGHT = (
     "malloc(k * sizeof(long) - 1)", "malloc(k * sizeof(long) + k * sizeof(int))", "malloc(2 * k)", "calloc(k, sizeof(struct record))",
     "calloc(1, k * sizeof(int))", "calloc(2 * k, sizeof(char))", "calloc(k * sizeof(int), 1)", "calloc(k * sizeof(int), sizeof(long))",
     "realloc(0, (k + 1) * sizeof(int))",
+    "malloc(k * __builtin_offsetof(struct record, rest))", "malloc(k * (size_t)&((struct table *)0)->row[1])",
+    "malloc((size_t)((char *)&table->row[k] - (char *)table))",
 )
 USES_THAT_END = (
     "if (k > (size_t)-1 / sizeof(int)) return;", "k = k / sizeof(int) + k % sizeof(int);", "(void)sizeof(int);", "if (sizeof(int) == 4) k++;",
@@ -44,13 +47,15 @@ MISREAD = (
     "if ((k = sizeof(int)) == 4) k++;", "if (k == sizeof(int)) k++;", "if (k >= sizeof(int) && k <= sizeof(int)) k++;",
     "__CPROVER_assume(n == (unsigned char)sizeof(char[260]));", "while (k != 2 * sizeof(int)) k = nondet_size_t();",
     "switch (k) { case sizeof(int): k++; }", "malloc(2 * k * sizeof(int) + 0);", "malloc(sizeof(int) << k);",
+    "malloc(__builtin_offsetof(struct table, row[k]));", "malloc(__builtin_offsetof(struct table, row[k]) + 4);",
+    "malloc(__CPROVER_POINTER_OFFSET(&table->row[k]));", "__CPROVER_assume(k == (size_t)&table->row[n] - (size_t)table);",
 )
 MISREAD_OUTSIDE_THE_FUNCTION = (
     "static const size_t pair = 2 * sizeof(int);", "enum { PAIR = 2 * sizeof(int) };", "size_t width(void) { return sizeof(int); }",
     "void *malloc(size_t n) { return through(2 * n); }\nvoid g(void) { malloc(sizeof(int)); }",
 )
 FUNCTION = """{before}
-void f(size_t k, unsigned n, struct box box, struct box *at, struct box *boxes, size_t *room)
+void f(size_t k, unsigned n, struct box box, struct box *at, struct box *boxes, size_t *room, struct table *table)
 {{
     int from[2] = {{0}};
     {body}
@@ -59,6 +64,7 @@ void f(size_t k, unsigned n, struct box box, struct box *at, struct box *boxes, 
 CHECKED = """int main(void)
 {{
     struct box box = {{nondet_size_t(), {{nondet_size_t(), nondet_size_t()}}}}, *at = &box;
+    struct table rows, *table = &rows;
     size_t k = nondet_size_t(), *room = &k;
     unsigned n = (unsigned)k;
     __CPROVER_assume(k > 0 && k < 4 && box.room < 4 && box.cells[0] < 4 && box.cells[1] < 4);
