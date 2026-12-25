@@ -4,7 +4,7 @@ import pytest
 from clang_tree_support import syntax_tree
 
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.evaluation_order import expressions_cbmc_may_order_differently, expressions_wp_may_order_differently
+from leanc.rules.evaluation_order import OpenPlaces, expressions_cbmc_may_order_differently, expressions_wp_may_order_differently
 
 FIRST_UNIT = "first.c"
 SECOND_UNIT = "second.c"
@@ -27,6 +27,7 @@ struct marked { nothing whole; unsigned low; unsigned high; };
 typedef unsigned four __attribute__((vector_size(16)));
 unsigned nondet_unsigned(void); int outside(int a);
 extern unsigned count, total; extern struct sink first, second; extern struct packet frame; extern unsigned table[4];
+static unsigned first_of(struct sink *t) { return (unsigned)t->data[0]; }
 static const char digits[] = "0123456789abcdef";
 static unsigned next(unsigned *p) { *p += 1; return *p; }
 static unsigned grow(struct sink *s) { s->len += 1; return s->len; }
@@ -175,14 +176,38 @@ ONLY_CBMC_READS_THE_WHOLE_PROGRAM = {
     "a function that fills a new block": "static struct sink *made(const char *d) { struct sink *p = NULL; p = malloc(8); if (p) { p->len = 1; memcpy(p, d, 4); } return p; } "
     "void f(struct sink **all, struct sink *s) { all[s->len] = made(s->data); }",
 }
+CHECKED_IN_THE_RUN = {
+    "one member behind two pointers", "two members behind two pointers", "a struct that starts at another member",
+    "a struct that lies over two members", "a struct read as another struct", "a struct and a place it may hold",
+    "a variable whose address is taken", "a global variable and a pointer", "a source beside a counter it may point to", "members of one union",
+    "members of an unnamed union", "structs inside one union", "a union of a local variable", "an element of an array of arrays",
+    "the member after another one, by a subscript", "the member before another one, by an offset",
+    "an offset from an array beside the next member", "an array without a length before another member", "an array of length zero",
+    "a constant another file defines", "a static variable a pointer reaches", "a static variable beside a global one of the same name",
+    "a static variable in a file with assembly", "a local variable behind a replaced parameter", "a member read through another pointer",
+    "a struct over the members of another struct", "a struct over a local variable of another type",
+    "a member read under the name of another struct",
+}
+NO_CHECK_CAN_BE_INSERTED = {
+    "a bit-field": "struct bits { unsigned a : 3; } *b; unsigned f(unsigned *p) { return b->a + (*p = 1); }",
+    "a volatile object": "unsigned f(volatile unsigned *v, unsigned *p) { return *v + (*p = 1); }",
+    "an atomic object": "unsigned f(_Atomic unsigned *v, unsigned *p) { return *v + (*p = 1); }",
+    "an index of an enumeration type": "enum at { A, B } at; unsigned f(unsigned *v, unsigned *p) { return v[at] + (*p = 1); }",
+    "an address that a call computes": "unsigned f(unsigned *p) { return *cell(1) + (*p = 1); }",
+    "an address in one arm that needs a pointer in memory": "unsigned f(struct sink *s, unsigned *p) { return (s->next ? s->next->len : 0) + (*p = 1); }",
+    "an address that depends on a value the statement changed before": "unsigned f(struct sink *s, unsigned *p) { return (s = s->next, s->len) + (*p = 1); }",
+    "a declared array": "void f(unsigned *p, unsigned *q) { unsigned v[2] = {*p, (*q)++}; (void)v; }",
+    "a variable of a statement expression": "unsigned f(struct sink *s, unsigned *p) { return ({ struct sink *t = s->next; t->len; }) + (*p = 1); }",
+}
 CLASHES = {
     "unsigned f(struct sink *s, struct sink *t) { return s->in.len + t->in.len++; }": "changes t->in.len and uses s->in.len, which may be the same object",
     "unsigned f(unsigned *p) { return first.len + next(p); }": "changes *p and uses first.len, which may be the same object",
     "unsigned f(unsigned a) { return a + next(&a); }": "changes a and uses it in another part",
     "static struct sink *head; unsigned f(struct sink *s) { return head->len + grow(s); }": "changes *s and uses head->len, which may be the same object",
-    "unsigned f(unsigned *p) { extern unsigned *last; static unsigned *kept; return (*last = 1) + (*kept = 2); }": "changes *kept and uses *last, which may be the same object",
+    "unsigned f(unsigned *p) { extern unsigned *last; static unsigned *kept; return (*last = 1) + (*kept = 2); }": "changes *kept and uses last, which may be the same object | changes *last and uses *kept, which may be the same object",
     "unsigned f(struct sink *s) { return s->next->len + twice(); }": "changes count and uses s->next, which may be the same object",
     "void f(void) { table[cell(0)[0]] = counted(); }": "changes count and uses what a pointer points to, which may be the same object",
+    "unsigned f(struct sink *s, struct sink *t) { return s->len++ + first_of(t); }": "changes s->len and uses memory that first_of() may reach, which may be the same object",
     "int f(void) { return errno + (malloc(1) == 0); }": "changes errno and uses it in another part",
     "void f(unsigned a) { a = a++; }": "changes a twice",
     "void f(void) { struct inner v = {.len = 1, .cap = next(&v.len)}; }": "changes v, which it initializes",
@@ -206,7 +231,7 @@ READ_AFTER_A_STORE = {
 
 def _places_for_cbmc(units: list[Unit]) -> list[tuple[str, int]]:
     found = expressions_cbmc_may_order_differently(units)
-    return [*found.unfixed, *found.stored_by_member]
+    return [*found.unfixed, *found.stored_by_member, *(check.place for check in found.checks)]
 
 
 def _lines(tmp_path, code: str, rule=_places_for_cbmc) -> set[int]:
@@ -238,10 +263,26 @@ def test_what_only_the_cbmc_gates_know_about_a_call(tmp_path, needs_clang, code)
     assert _lines(tmp_path, code, expressions_wp_may_order_differently) == {DECLARATIONS.count("\n") + 1}
 
 
+def _found_by_cbmc(tmp_path, code: str) -> OpenPlaces:
+    return expressions_cbmc_may_order_differently([Unit(FIRST_UNIT, syntax_tree(tmp_path, DECLARATIONS + code + "\n", FIRST_UNIT))])
+
+
+@pytest.mark.parametrize("name", [*ORDER_MATTERS, *READ_AFTER_A_STORE])
+def test_places_that_can_be_compared_are_checked_and_the_others_refused(tmp_path, needs_clang, name):
+    found = _found_by_cbmc(tmp_path, {**ORDER_MATTERS, **READ_AFTER_A_STORE}[name])
+    assert (bool(found.checks), bool(found.unfixed or found.stored_by_member)) == ((name in CHECKED_IN_THE_RUN), name not in CHECKED_IN_THE_RUN)
+
+
+@pytest.mark.parametrize("code", NO_CHECK_CAN_BE_INSERTED.values(), ids=NO_CHECK_CAN_BE_INSERTED)
+def test_places_that_cannot_be_compared_stay_refused(tmp_path, needs_clang, code):
+    found = _found_by_cbmc(tmp_path, code)
+    assert len(found.unfixed) == 1 and not found.checks
+
+
 @pytest.mark.parametrize(("code", "clash"), CLASHES.items())
 def test_a_finding_names_what_clashes(tmp_path, needs_clang, code, clash):
-    found = expressions_cbmc_may_order_differently([Unit(FIRST_UNIT, syntax_tree(tmp_path, DECLARATIONS + code + "\n", FIRST_UNIT))])
-    assert list(found.unfixed.values()) == [clash]
+    found = _found_by_cbmc(tmp_path, code)
+    assert " | ".join([*found.unfixed.values(), *(check.clash for check in found.checks)]) == clash
 
 
 @pytest.mark.parametrize(

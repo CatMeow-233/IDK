@@ -7,7 +7,6 @@ from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platf
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
 from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
-from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
     OPERAND_AGREEMENT,
@@ -298,11 +297,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.diagnostics.extend(words.diagnostics())
     for reason in FrontEndWords(words.in_the_harness).gap_reasons():
         gate.record_unit_problem(verification.harness, reason)
-    if inputs.trees is not None:
-        order = open_order(inputs.trees)
-        gate.details[EVALUATION_ORDER_DETAIL] = order.listed()
-        gate.gap_reasons.extend(order.gap_reasons())
-        gate.diagnostics.extend(order.diagnostics())
+    if inputs.trees is not None and inputs.order is not None:
+        gate.report_order(inputs.order)
         gate.refuse_names(misread_names(inputs.trees))
     tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
     if not isinstance(tables, ToolProblem):

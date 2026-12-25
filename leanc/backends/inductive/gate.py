@@ -9,7 +9,7 @@ from typing import Any
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
-from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
+from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
@@ -253,7 +253,7 @@ class _Gate:
             raise ValueError("the inductive build reported no problem but produced no programs")
         self.details["timeout_s_per_run"] = steps.limits.timeout_s
         self.runs.unwind = inductive_unwind(self.ctx.spec, self.build.contracts)
-        order = open_order(self.build.trees)
+        order = self.build.order
         self.details[EVALUATION_ORDER_DETAIL] = order.listed()
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, place.problem, place.location) for place in order.places]
         self.misread_names = misread_names(self.build.trees)

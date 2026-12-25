@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 from enum import Enum
+from functools import cached_property
 from itertools import chain
 from typing import NamedTuple
 
@@ -19,14 +20,15 @@ from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, without_casts
 from leanc.rules.library_models import ERRNO_FUNCTION
 
 __all__ = [
-    "ALL_MEMORY", "ASSIGNMENT", "CBMC", "INLINE_ASSEMBLY", "POINTER_TYPE_RE", "WP", "Effects", "FunctionPlaces", "Location", "PlaceKind",
-    "Program", "Verifier", "joined", "overlap",
+    "ALL_MEMORY", "ANY_MEMBER", "ASSIGNMENT", "CBMC", "COMPOUND_LITERAL", "INLINE_ASSEMBLY", "POINTER_TYPE_RE", "WP", "Effects", "FunctionPlaces", "Location", "PlaceKind",
+    "Program", "Verifier", "is_variable", "joined", "overlap",
 ]
 
 ASSIGNMENT = "="
 OFFSETS = frozenset({"+", "-"})
 INLINE_ASSEMBLY = "AsmStmt"
 ASSEMBLY = (INLINE_ASSEMBLY, "AsmDecl")
+COMPOUND_LITERAL = "CompoundLiteralExpr"
 QUALIFIER_CAST = "NoOp"
 POINTER_CAST = "BitCast"
 STRING_LITERAL = "StringLiteral"
@@ -116,6 +118,12 @@ def is_variable(node: dict) -> bool:
     return node[KIND_KEY] == REFERENCE and node["referencedDecl"][KIND_KEY] in (VAR_DECL, PARAMETER_DECL)
 
 
+def _held_literal(lvalue: dict) -> dict | None:
+    while lvalue[KIND_KEY] in (PARENTHESES, MEMBER) and not lvalue.get("isArrow"):
+        lvalue = inner(lvalue)[0]
+    return lvalue if lvalue[KIND_KEY] == COMPOUND_LITERAL else None
+
+
 def _wp_memory(lvalue: dict) -> str:
     spelled = type_text(lvalue)
     if not is_scalar(lvalue) or "enum" in spelled:
@@ -162,6 +170,7 @@ class UnitNames:
             fields = [part for part in inner(struct) if part[KIND_KEY] == FIELD_DECL]
             stored = [field for field in fields if NAME_KEY in field or BIT_FIELD_MARK not in field]
             self.members.update({field["id"]: Member(field.get(NAME_KEY, ""), at) for at, field in enumerate(stored)})
+        self.addressable_members = frozenset(node["id"] for node in in_unit if node[KIND_KEY] == FIELD_DECL and BIT_FIELD_MARK not in node)
         self.second_names = frozenset(
             node[NAME_KEY]
             for node in in_unit
@@ -252,12 +261,17 @@ class FunctionPlaces:
         others = {name for name, value in stored if not self._is_a_new_block(value)}
         self.fresh = ({name for name, _ in stored} - others) & self.private & {node["id"] for node in declared}
 
+    @cached_property
+    def enclosing(self) -> dict[int, dict]:
+        return {id(part): node for node in nodes(self.body) for part in inner(node)}
+
     def _is_a_new_block(self, value: dict) -> bool:
         value = without_casts(value)
         return value.get("value") == "0" or (value[KIND_KEY] == CALL and called_function(value) in self.program.allocators)
 
     def locations(self, lvalue: dict) -> frozenset[Location]:
-        location = self._location(lvalue)
+        literal = _held_literal(lvalue)
+        location = Location(PlaceKind.PRIVATE, literal["id"]) if literal else self._location(lvalue)
         named = [part["referencedDecl"] for part in nodes(lvalue) if is_variable(part)] if location is None else []
         found = {location or ALL_MEMORY, *map(self._variable, named)}
         return frozenset(place._replace(memory=self.program.memory_of(lvalue)) for place in found)
