@@ -1,0 +1,12 @@
+#include <assert.h>
+#include "leanc.h"
+#include "w.h"
+
+int main(void)
+{
+    unsigned char bytes[4] = {nondet_uchar(), nondet_uchar(), nondet_uchar(), nondet_uchar()};
+    int r = w_set(bytes);
+    LEANC_REACH("called");
+    assert(r == (bytes[2] != 0));
+    return 0;
+}

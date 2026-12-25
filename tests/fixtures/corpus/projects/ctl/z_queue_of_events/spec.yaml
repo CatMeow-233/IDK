@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: z-queue-of-events
+version: 1
+title: a queue of two events
+requirement: |
+  Store an event at the end of the queue; return false if it is full.
+language: {name: c, standard: c17}
+target:
+  function: w_push
+  signature: "bool w_push(struct queue *q, const struct event *e)"
+  returns: {type: "bool", description: "true if the event was stored"}
+contract:
+  postconditions:
+    - {id: POST1, text: "true if the event was stored"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/store.c, src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, cbmc]

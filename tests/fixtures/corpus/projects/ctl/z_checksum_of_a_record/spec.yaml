@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: z-checksum-of-a-record
+version: 1
+title: rank of a message
+requirement: |
+  Return 1 for a message whose bytes add up to 0 or that is not urgent, else 2.
+language: {name: c, standard: c17}
+target:
+  function: w_rank
+  signature: "int w_rank(const struct msg *m)"
+  returns: {type: "int", description: "1 or 2"}
+contract:
+  postconditions:
+    - {id: POST1, text: "1 or 2"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/sum.c, src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, cbmc]
