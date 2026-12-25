@@ -65,6 +65,20 @@ __CPROVER_HIDE:;
 {records}    return (at & 1) == 2;
 }}
 """
+WITHOUT_ELEMENTS = """#line 1 "<builtin-library-leanc_without_elements>"
+static __CPROVER_bool __VERIFIER_leanc_without_elements(const char *dst)
+{{
+__CPROVER_HIDE:;
+    __CPROVER_size_t size = __CPROVER_OBJECT_SIZE(dst);
+    return __CPROVER_DYNAMIC_OBJECT(dst) ? {blocks:d} : {named};
+}}
+
+static __CPROVER_bool __VERIFIER_leanc_loses_bytes_at(__CPROVER_size_t size, __CPROVER_size_t at)
+{{
+__CPROVER_HIDE:;
+{records}    return 0;
+}}
+"""
 MEMORY_COMPARISON = "memcmp"
 ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON})
 MODEL_NOT_MEASURED = (
@@ -146,6 +160,12 @@ def _cuts_text(objects: ObjectSizes) -> str:
     return CUTS_A_MEMBER.format(records="".join(records))
 
 
+def _without_elements_text(objects: ObjectSizes) -> str:
+    named = " || ".join(f"size == {size}" for size in sorted(objects.without_elements)) or "0"
+    records = [f"    if (size == {size} && ({places})) {{ return 1; }}\n" for size, places in sorted(objects.lossy_places)]
+    return WITHOUT_ELEMENTS.format(blocks=objects.longest_block_element <= 1, named=f"({named})", records="".join(records))
+
+
 def _objects_text(objects: ObjectSizes, ends: list[int], *, blocks_are_bytes: bool, blocks_apart: bool) -> str:
     constants = {
         "leanc_only_bytes": objects.longest_element <= 1,
@@ -172,7 +192,8 @@ def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: b
     typed_blocks = _typed_blocks(objects, blocks_are_bytes) if blocks_apart else UNKNOWN_TYPED_BLOCKS
     known = _objects_text(objects, ends, blocks_are_bytes=blocks_are_bytes, blocks_apart=blocks_apart)
     sections = model_sections()
-    return "".join([known, sections[MEMORY_SECTION], _cuts_text(objects), _ends_text(ends), sections[typed_blocks], CHECKS_ON_AGAIN])
+    by_type = [_without_elements_text(objects), _cuts_text(objects), _ends_text(ends), sections[typed_blocks]]
+    return "".join([known, sections[MEMORY_SECTION], *by_type, CHECKS_ON_AGAIN])
 
 
 def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[str], frozenset[str]]:
