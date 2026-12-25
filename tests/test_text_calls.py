@@ -21,21 +21,22 @@ pytestmark = pytest.mark.usefixtures("needs_clang")
 DECLARATIONS = """typedef unsigned long size_t; typedef unsigned char byte;
 int printf(const char *, ...); int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...); size_t strlen(const char *);
 struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; short few; char last[]; };
-enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
+struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
 """
-PARAMETERS = "struct item *p, char *out, int k, char c, enum color e"
+PARAMETERS = "struct item *p, struct ending *e, struct hacked *h, char *out, int k, char c, enum color color"
 ROOM = {
     'sprintf(p->name, "x")': (8, "0"), 'snprintf(p->name, sizeof p->name, "x")': (8, "0"), 'sprintf((*p).name + p->used, "x")': (8, "0 + (long)(p->used)"),
     'snprintf(&p->name[k], 3, "x")': (8, "0 + (long)(k)"), 'sprintf(p->name + k - 1, "x")': (8, "0 + (long)(k) - (long)(1)"),
     'sprintf(k + (p->name), "x")': (8, "0 + (long)(k)"), 'sprintf((char *)p->raw, "x")': (6, "0"), 'sprintf((char *)p->raw + k, "x")': (6, "0 + (long)(k)"),
     'sprintf((char *)&p->raw[k], "x")': (6, "0 + (long)(k)"), 'sprintf(table[k], "x")': (5, "0"), 'sprintf(p->rows[k] + 1, "x")': (4, "0 + (long)(1)"),
     'sprintf((char *)p->rows, "x")': (12, "0"), 'sprintf(plain, "x")': None, 'sprintf(plain + k, "x")': None, 'sprintf(out, "x")': None,
-    'sprintf(p->last, "x")': None, 'sprintf(&out[k], "x")': None, 'sprintf((char *)(p->rows + 1), "x")': None, 'sprintf((char *)p, "x")': None,
+    'sprintf((char *)&p->name, "x")': (8, "0"), 'sprintf((char *)&table[k], "x")': (5, "0"), 'sprintf(e->end, "x")': (4, "0"),
+    'sprintf(h->hack, "x")': None, 'sprintf((*h).hack, "x")': None, 'sprintf(p->last, "x")': None, 'sprintf(&out[k], "x")': None, 'sprintf((char *)(p->rows + 1), "x")': None, 'sprintf((char *)p, "x")': None,
     'snprintf(p->name, strlen(out) + 1, "%s", out)': (8, "0"),
 }
 PROMOTED = {
     'snprintf(out, 9, "%d", c)': ["((int)(c))"], 'sprintf(out, "%d%d", p->on, p->few)': ["((int)(p->on))", "((int)(p->few))"],
-    'sprintf(out, "%u", e)': ["((unsigned int)(e))"], 'sprintf(out, "%u", p->kind)': ["((int)(p->kind))"], 'sprintf(out, "%d", k < 1)': ["((int)(k < 1))"],
+    'sprintf(out, "%u", color)': ["((unsigned int)(color))"], 'sprintf(out, "%u", p->kind)': ["((int)(p->kind))"], 'sprintf(out, "%d", k < 1)': ["((int)(k < 1))"],
     'sprintf(out, "%ld%s%c", 1L, out, 97)': ["((long)(1L))", "((int)(97))"], 'sprintf(out, "%s", out)': [],
 }
 LENGTHS = {

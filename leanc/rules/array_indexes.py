@@ -159,9 +159,11 @@ class _TextArrays:
 
     def length(self, array: dict) -> int | None:
         spelled = spelled_type(array.get("type"))
-        size = None if self.arrays.length(array) is None else self.bytes_of_an_element(spelled)
-        lengths = _LENGTH_RE.findall(spelled)
-        return prod(map(int, lengths)) * size if size is not None and all(map(str.isdigit, lengths)) else None
+        size, lengths = self.bytes_of_an_element(spelled), _LENGTH_RE.findall(spelled)
+        if size is None or not all(map(str.isdigit, lengths)):
+            return None
+        length = prod(map(int, lengths)) * size
+        return length if length > size or self.arrays.length(array) is not None else None
 
     def steps_in_bytes(self, stepping: dict, base: dict, step: tuple[str, dict]) -> tuple[dict | None, list[tuple[str, dict]]]:
         array, steps = self.array_and_steps(base)
@@ -173,9 +175,11 @@ class _TextArrays:
         parts = children(pointer)
         if pointer.get("castKind") == ARRAY_DECAY:
             return without_parentheses(parts[0]), []
-        is_address = pointer["kind"] == UNARY_OPERATOR and pointer["opcode"] == ADDRESS_OF
-        if is_address and (element := without_parentheses(parts[0]))["kind"] == SUBSCRIPT:
-            [first, second] = children(element)
+        place = without_parentheses(parts[0]) if pointer["kind"] == UNARY_OPERATOR and pointer["opcode"] == ADDRESS_OF else None
+        if place is not None and "[" in spelled_type(place.get("type")):
+            return place, []
+        if place is not None and place["kind"] == SUBSCRIPT:
+            [first, second] = children(place)
             is_first = without_parentheses(first).get("castKind") == ARRAY_DECAY
             return self.steps_in_bytes(pointer, *((first, ("+", second)) if is_first else (second, ("+", first))))
         if pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in SUMS:
