@@ -254,6 +254,14 @@ def test_a_run_without_the_check_of_a_block_size_does_not_count(tmp_path, record
     assert (result.outcome, result.summary) == (Outcome.ERROR, WRONG_BLOCK_SIZE)
 
 
+def test_an_undecided_size_of_a_block_of_bytes_is_an_undecided_property(tmp_path, recording):
+    def undecided(results):
+        next(result for result in results if result["description"] == BLOCK_SIZE_CHECK)["status"] = "UNKNOWN"
+
+    result = gate(tmp_path, verify_edit(recording, undecided))
+    assert result.outcome is Outcome.ERROR and "could not decide 1 property(ies)" in result.summary, result.summary
+
+
 def only_the_block_sizes(results):
     results[:] = [result for result in results if result["description"] == BLOCK_SIZE_CHECK]
 

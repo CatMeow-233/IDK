@@ -57,6 +57,7 @@ from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, outcome_to_status
+from leanc.rules.library_models import OWN_ALLOCATORS
 from leanc.toolchain.context import BackendContext
 
 TOOL = "cbmc"
@@ -171,11 +172,13 @@ class _Gate:
         self.record(BuildMode.VERIFY, checked)
         if checked.problem is not None:
             return checked.problem
-        results = beside_the_block_sizes(checked.results, self.build.library)
+        allocators = OWN_ALLOCATORS.intersection(self.build.library)
+        blocks_are_bytes = self.build.with_blocks_of_bytes is None
+        results = beside_the_block_sizes(checked.results, allocators, blocks_are_bytes=blocks_are_bytes)
         if results is None:
             return tool_error(WRONG_BLOCK_SIZE)
         incomplete = incomplete_ranges(not_holding(results), self.build.contracts)
-        if incomplete and self.build.with_blocks_of_bytes is not None:
+        if incomplete and not blocks_are_bytes:
             return tool_error(incomplete[0].detail)
         self.runs.counts = True
         self.runs.checks = results

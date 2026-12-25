@@ -34,7 +34,7 @@ from leanc.backends.cbmc.harness_definitions import (
     unit_symbol_tables,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitIntCheck, check_implicit_int
-from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE, beside_the_block_sizes
+from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
 from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay, start_replay_build
 from leanc.backends.cbmc.program_inputs import (
     ProgramInputs,
@@ -266,7 +266,7 @@ def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
 def _verify(gate: CbmcGate, harness_text: str) -> tuple[CbmcRun, ToolProblem | None]:
     run, problem = gate.execute_checked("verify")
     if problem is None:
-        results = beside_the_block_sizes(run.output.results, gate.details["library_models"]["own"])
+        results = gate.results_that_count(run)
         if results is not None:
             run.output.results = results
             return run, None

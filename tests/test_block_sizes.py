@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,8 @@ from goto_pipeline_support import instrumented, linked, run_tool
 from native_replay_support import SIMPLE, replay_project
 
 import leanc.backends.cbmc.library_models as model_choice
-from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc import gate_state, run_cbmc
+from leanc.backends.cbmc.execution import CbmcRun, execute_cbmc
 from leanc.backends.cbmc.library_models import (
     BLOCK_SIZE_CHECK, BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, LibraryModels, beside_the_block_sizes, called_library_functions, inductive_library, library_models,
 )
@@ -101,15 +103,24 @@ def test_a_block_of_bytes_has_the_size_the_program_asks_for(gate):
     assert CHECKED_SIZES <= set(found) and _failed(found) == set()
 
 
-def test_a_run_counts_only_where_every_size_check_holds():
-    size = {"description": BLOCK_SIZE_CHECK, "status": PROPERTY_HOLDS}
-    other = {"description": "assertion x > 0", "status": PROPERTY_VIOLATED}
-    assert beside_the_block_sizes([size, size, other], ("calloc", "malloc", "realloc")) == [other]
-    assert beside_the_block_sizes([size, other], ("malloc",)) == beside_the_block_sizes([other], ("strcmp",)) == [other]
-    assert beside_the_block_sizes([size, other], ("calloc", "malloc")) is None
-    assert beside_the_block_sizes([size, size, other], ("malloc",)) is None
-    for status in (PROPERTY_VIOLATED, "UNKNOWN", "ERROR"):
-        assert beside_the_block_sizes([size, {**size, "status": status}], ("calloc", "malloc")) is None
+def _size_check(allocator: str, status: str = PROPERTY_HOLDS) -> dict[str, str]:
+    return {"property": f"{allocator}.assertion.1", "description": BLOCK_SIZE_CHECK, "status": status}
+
+
+@pytest.mark.parametrize("blocks_are_bytes", [False, True])
+def test_a_run_counts_only_where_every_size_check_holds(blocks_are_bytes):
+    def counted(results: list[dict], *allocators: str) -> list[dict] | None:
+        return beside_the_block_sizes(results, allocators, blocks_are_bytes=blocks_are_bytes)
+
+    malloc, calloc = _size_check("malloc"), _size_check("calloc")
+    other = {"property": "main.assertion.1", "description": "assertion x > 0", "status": PROPERTY_VIOLATED}
+    assert counted([calloc, malloc, other], "malloc", "calloc") == counted([malloc, other], "malloc") == counted([other]) == [other]
+    assert counted([malloc, other], "calloc", "malloc") is counted([malloc, malloc, other], "calloc", "malloc") is None
+    assert counted([calloc, malloc, other], "malloc") is counted([_size_check("main"), other], "malloc") is None
+    assert counted([calloc, _size_check("malloc", PROPERTY_VIOLATED)], "calloc", "malloc") is None
+    for status in ("UNKNOWN", "ERROR"):
+        undecided = _size_check("malloc", status)
+        assert counted([undecided, calloc, other], "calloc", "malloc") == ([other, undecided] if blocks_are_bytes else None)
 
 
 BLOCK_IN_TWICE = """#include "p.h"
@@ -151,6 +162,42 @@ def test_a_block_of_a_wrong_size_never_gives_a_verdict(tmp_path, needs_cbmc, nee
     monkeypatch.setattr(model_choice, "BLOCKS_OF_BYTES", model_choice.BLOCKS_OF_ELEMENTS)
     result = run_cbmc(replay_project(tmp_path, SIMPLE, source))
     assert (result.outcome, result.summary, result.failures) == (Outcome.ERROR, WRONG_BLOCK_SIZE, [])
+
+
+def _gate_with_changed_verify_runs(tmp_path, monkeypatch, source: str, change: Callable[[CbmcRun], CbmcRun]) -> StageResult:
+    def changed(ctx, mode, *given) -> CbmcRun:
+        run = execute_cbmc(ctx, mode, *given)
+        return change(run) if mode == "verify" else run
+
+    monkeypatch.setattr(gate_state, "execute_cbmc", changed)
+    return run_cbmc(replay_project(tmp_path, SIMPLE, source))
+
+
+def _with_an_undecided_size(run: CbmcRun) -> CbmcRun:
+    for result in run.output.results:
+        result["status"] = "ERROR" if result["description"] == BLOCK_SIZE_CHECK else result["status"]
+    return run
+
+
+@pytest.mark.parametrize(
+    "source, outcome, summary",
+    [(READ_RIGHT, Outcome.ERROR, "could not decide 1 property(ies)"), (LONGER_IN_CBMC, Outcome.FAIL, "1 property(ies) could not be decided")],
+    ids=["a correct program", "a counterexample"],
+)
+def test_an_undecided_size_of_a_block_of_bytes_hides_no_verdict(
+    tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, source, outcome, summary
+):
+    result = _gate_with_changed_verify_runs(tmp_path, monkeypatch, source, _with_an_undecided_size)
+    assert result.outcome is outcome and summary in result.summary, result.summary
+    assert _verify_runs(result) == 2 and BLOCKS_OF_BYTES_NOTE in result.details["notes"]
+
+
+def test_a_timed_out_run_is_not_repeated(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch):
+    result = _gate_with_changed_verify_runs(
+        tmp_path, monkeypatch, HALF_IN_CBMC, lambda run: replace(run, proc=replace(run.proc, timed_out=True))
+    )
+    assert result.outcome is Outcome.TIMEOUT and _verify_runs(result) == 1, result.summary
+    assert BLOCKS_OF_BYTES_NOTE not in result.details["notes"]
 
 
 def test_the_size_checks_are_no_property_of_the_program(tmp_path, needs_cbmc, needs_dwarfdump):
