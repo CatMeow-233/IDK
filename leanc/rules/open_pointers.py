@@ -36,7 +36,7 @@ def _given_to(call: dict) -> list[dict]:
 
 
 def _given_a_value(node: dict) -> list[dict]:
-    if node["kind"] == CALL and not _is_an_input(node):
+    if node["kind"] == CALL:
         return _given_to(node)
     if node["kind"] == BINARY_OPERATOR and node["opcode"] == ASSIGN and _holds_a_pointer(node):
         place, value = inner(node)
@@ -73,7 +73,7 @@ def pointers_only_an_assumption_chooses(harness: Unit) -> Iterator[tuple[str, st
         for node in nodes(definition):
             if _is_left_open(node):
                 left_open.add(node["id"])
-            elif node["kind"] == IF and not node.get("hasElse"):
+            elif node["kind"] == IF:
                 open_on_the_other_path |= dict.fromkeys(map(id, nodes(inner(node)[-1])), frozenset(left_open))
             elif node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS:
                 for condition in _conditions(inner(node)[1]):

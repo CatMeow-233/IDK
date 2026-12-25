@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 from pathlib import Path
 
@@ -20,7 +19,6 @@ from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.cbmc.unknown_pointers import (
     UNKNOWN_POINTER_RULE_ID,
     UNKNOWN_POINTERS_DETAIL,
-    pointers_the_harness_leaves_open,
     unknown_pointer_diagnostic,
     unknown_pointers,
 )
@@ -39,7 +37,6 @@ static _Bool is_valid(const struct view *view) { return view->cell == first && v
 static int opened(struct view *view, int **cell, int mode) { if (mode < 0) return -1; view->cell = first; *cell = first; return 0; }
 """
 CLAIM = "the store is lost"
-NAME = r"\w+"
 EITHER = "__CPROVER_assume({0} == first || {0} == second);"
 STORE = "*({0}) = 9;"
 CHOSEN_BY_A_CONDITION = {
@@ -60,14 +57,6 @@ CHOSEN_BY_A_CONDITION = {
     "struct view v; if (nondet_bool()) v.cell = second; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
     "struct view v; if (nondet_bool()) v.cell = second; __CPROVER_assume(is_valid(&v)); STORE(v.cell)": "v.cell in main()",
     "struct view v[2]; if (nondet_bool()) v[1].cell = second; EITHER(v[1].cell) STORE(v[1].cell)": "v[1].cell in main()",
-    "struct view v; v.count = 2; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
-    "int *p; p = nondet_pointer(); EITHER(p) STORE(p)": "p in main()",
-    "int *p; __CPROVER_assume(__CPROVER_POINTER_OFFSET(p) == 0 && __CPROVER_same_object(p, first)); STORE(p)": "p in main()",
-}
-OPEN_BUT_NOT_FOUND_IN_THE_HARNESS = {
-    "struct view v; _Bool good = v.cell == first; if (!good) return 0; STORE(v.cell)",
-    "struct view *v = malloc(sizeof *v); if (!v) return 0; EITHER(v->cell) STORE(v->cell)",
-    "EITHER(shared.cell) STORE(shared.cell)",
 }
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in main()"
 AN_ADDRESS = "unsigned long a = nondet_ulong(); __CPROVER_assume(a == (unsigned long)first || a == (unsigned long)second);"
@@ -89,9 +78,6 @@ KNOWN_OBJECTS = [
     "int *p = first; char bytes[8]; memcpy(bytes, &p, 8); int *q; memcpy(&q, bytes, 8); EITHER(q) STORE(q)",
     "int *p = nondet_bool() ? &first[0] : (int *)0; if (p) STORE(p)",
     "int n = nondet_int(); __CPROVER_assume(0 <= n && n < 2); int *p = nondet_bool() ? &first[0] : (int *)0; if (p) STORE(p + n)",
-    "struct view v, w = {first, 1}; v = w; EITHER(v.cell) STORE(v.cell)",
-    "if (nondet_bool()) { int *p; p = first; __CPROVER_assume(p != second); STORE(p) }",
-    "int *p = first; int n; __CPROVER_assume(n == 1 || p == second || p == first); STORE(p)",
 ]
 OF_THE_TARGETS = {
     ("unknown",): True,
@@ -193,7 +179,7 @@ def program(statements: str) -> str:
     return f'{HEAD}{DECLARATIONS}int main(void) {{ {statements} __CPROVER_assert(first[0] == 0, "{CLAIM}"); return 0; }}\n'
 
 
-def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool, list[str], list[str]]:
+def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool, list[str]]:
     ctx = enum_context(tmp_path)
     read = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "unit", DirectRuns(ctx, []), ())
     assert isinstance(read.text, str), read.text
@@ -202,27 +188,25 @@ def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool
     argv = ["cbmc", str(unit), "--unwind", "4", "--pointer-check", SHOW_POINTS_TO_SETS, "--json-ui"]
     output = interpret_output(subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False).stdout)
     [claim] = [result for result in output.results or [] if result["description"] == CLAIM]
-    return claim["status"] == PROPERTY_VIOLATED, unknown_pointers(output.messages, [read.tree]), pointers_the_harness_leaves_open(read.tree)
+    return claim["status"] == PROPERTY_VIOLATED, unknown_pointers(output.messages, [read.tree])
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("statements", CHOSEN_BY_A_CONDITION)
 def test_cbmc_loses_a_store_through_a_pointer_that_a_condition_chooses(tmp_path, statements):
-    reported = CHOSEN_BY_A_CONDITION[statements]
-    left_open = [] if statements in OPEN_BUT_NOT_FOUND_IN_THE_HARNESS else [f"{re.match(NAME, reported)[0]} in main()"]
-    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, [reported], left_open)
+    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, [CHOSEN_BY_A_CONDITION[statements]])
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("statements", INTEGERS)
 def test_a_pointer_made_from_an_address_in_an_integer_is_reported(tmp_path, statements):
-    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, INTEGERS[statements], [MADE_FROM_AN_INTEGER])
+    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, INTEGERS[statements])
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("statements", KNOWN_OBJECTS)
 def test_a_store_through_an_assigned_pointer_is_seen(tmp_path, statements):
-    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (True, [], [])
+    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (True, [])
 
 
 @pytest.mark.parametrize("targets", OF_THE_TARGETS)

@@ -13,8 +13,8 @@ from leanc.rules.open_pointers import pointers_only_an_assumption_chooses
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects
 
 __all__ = [
-    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "pointers_made_from_integers", "pointers_the_harness_leaves_open",
-    "unknown_pointer_diagnostic", "unknown_pointers",
+    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "pointers_made_from_integers", "unknown_pointer_diagnostic", "unknown_pointers",
+    "pointers_the_harness_leaves_open",
 ]
 
 UNKNOWN_POINTERS_DETAIL = "unknown_pointers"
@@ -84,6 +84,13 @@ def _an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
     return False
 
 
+def pointers_the_harness_leaves_open(harness: Unit) -> list[str]:
+    if not _an_assumption_chooses_a_pointer([harness]):
+        return []
+    chosen = (f"{pointer} in {function}()" for pointer, function in pointers_only_an_assumption_chooses(harness))
+    return sorted({*chosen, *pointers_made_from_integers([harness])})
+
+
 def _object_may_be_missing(pointer: str, targets: Sequence[str], *, chosen: bool) -> bool:
     if any(map(_is_unknown, targets)):
         return chosen or all(_is_null(target) or _is_unknown(target) for target in targets)
@@ -106,13 +113,6 @@ def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None) -> 
         if TARGETS_KEY in message and _object_may_be_missing(message[POINTER_KEY], message[TARGETS_KEY], chosen=chosen)
     }
     return sorted(dereferenced.union(pointers_made_from_integers(units or ()) if chosen else ()))
-
-
-def pointers_the_harness_leaves_open(harness: Unit) -> list[str]:
-    if not _an_assumption_chooses_a_pointer([harness]):
-        return []
-    chosen = (f"{pointer} in {function}()" for pointer, function in pointers_only_an_assumption_chooses(harness))
-    return sorted({*chosen, *pointers_made_from_integers([harness])})
 
 
 def unknown_pointer_diagnostic(pointers: Sequence[str]) -> Diagnostic:
