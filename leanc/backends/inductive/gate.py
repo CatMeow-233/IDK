@@ -11,6 +11,7 @@ from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
+from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_names import misread_names
@@ -38,7 +39,7 @@ from leanc.backends.inductive.findings import (
 from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
-from leanc.backends.inductive.problems import STAGE, BuildProblem
+from leanc.backends.inductive.problems import STAGE, BuildProblem, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.runs import (
     INDUCTIVE_CHECKS,
@@ -75,6 +76,7 @@ class _Runs:
     version: str | None = None
     platform: str | None = None
     unwind_cut: bool = False
+    counts: bool = False
     loops: dict[str, EvidencedLoop] = field(default_factory=dict)
     property_classes: dict[str, int] = field(default_factory=dict)
     checks: list[dict] = field(default_factory=list)
@@ -105,7 +107,7 @@ class _Gate:
                 "check_classes": list(INDUCTIVE_CHECKS),
                 "raw": {},
                 "cost": {},
-                "notes": [],
+                "notes": self.details.get("notes", []),
             }
         )
 
@@ -172,7 +174,14 @@ class _Gate:
         self.record(BuildMode.VERIFY, checked)
         if checked.problem is not None:
             return checked.problem
-        results = self.runs.checks = checked.results
+        results = beside_the_block_sizes(checked.results, self.build.library)
+        if results is None:
+            return tool_error(WRONG_BLOCK_SIZE)
+        incomplete = incomplete_ranges(not_holding(results), self.build.contracts)
+        if incomplete and self.build.with_blocks_of_bytes is not None:
+            return tool_error(incomplete[0].detail)
+        self.runs.counts = True
+        self.runs.checks = results
         tally = tally_properties(results)
         self.runs.property_classes = property_class_counts(results)
         self.runs.unwind_cut = bool(tally.unwinding_failed)
@@ -201,7 +210,7 @@ class _Gate:
             self.findings.append(Finding(evidence.problem.reason, evidence.problem.describe()))
         unmodelled = unmodelled_functions(checked.run.output, self.build.bodiless)
         self.details["unmodelled_bodiless"] = unmodelled
-        self.findings += incomplete_ranges(not_holding(results), self.build.contracts)
+        self.findings += incomplete
         failed = [result for result in not_holding(results) if result.get("property") != COMPLETENESS_CHECK]
         self.findings += property_findings(failed, frozenset(unmodelled), checked.run.raw_ref)
         self.findings += callee_findings(unmodelled)
@@ -248,12 +257,23 @@ class _Gate:
         made = sorted(set(pointers_made_from_integers(self.build.trees)))
         self.details[UNKNOWN_POINTERS_DETAIL] = made
         self.findings += [Finding(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(made).message)] if made else []
+        diagnostics = list(self.diagnostics)
+        problem = self.check_programs(steps)
+        failed = problem is not None and problem.outcome is Outcome.ERROR and not self.runs.counts
+        if not failed or self.build.with_blocks_of_bytes is None:
+            return problem
+        self.ctx.pool.discard()
+        self.diagnostics = diagnostics
+        self.details["notes"].append(BLOCKS_OF_BYTES_NOTE)
+        return self.build.with_blocks_of_bytes(steps) or self.check_programs(steps)
+
+    def check_programs(self, steps: ToolSteps) -> BuildProblem | None:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
         lost = self.lost_access(steps, self.build)
         if lost is not None and lost.outcome is Outcome.INCONCLUSIVE and not self.findings:
-            with_checks = build_inductive(self.ctx, pointer_checks=True)
+            with_checks = build_inductive(self.ctx, pointer_checks=True, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
             if with_checks.built and self.lost_access(steps, with_checks) is None:
                 self.absorb_build(with_checks)
                 lost = None

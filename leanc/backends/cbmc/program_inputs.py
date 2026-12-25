@@ -405,7 +405,8 @@ def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs) -> ProgramIn
 
 
 def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
-    return replace(inputs, library=(*inputs.library, _write(_build_root(ctx), LIBRARY_UNIT, text)))
+    models = _write(_build_root(ctx), LIBRARY_UNIT, text)
+    return replace(inputs, library=(*(path for path in inputs.library if path != models), models))
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:

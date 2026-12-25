@@ -3,16 +3,17 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, partial
 from typing import Any
 
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
 from leanc.backends.cbmc.object_sizes import ObjectSizes
+from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, STRING_CONVERSION, allocators_called,
+    BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_COPIERS, OWN_ALLOCATORS, STRING_CONVERSION,
     consumed_arguments, own_models, refused_models,
 )
 from leanc.toolchain.context import leanc_runtime_dir
@@ -20,12 +21,16 @@ from leanc.toolchain.context import leanc_runtime_dir
 __all__ = [
     "ARGUMENT_RULES",
     "ASSIGNED_RANGE_HOOK",
+    "BLOCKS_OF_BYTES_NOTE",
+    "BLOCK_SIZE_CHECK",
     "MEMORY_HELPER_PREFIX",
     "CHECKS_ON_AGAIN",
     "MEMORY_HELPERS",
     "LIBRARY_MODEL_RULE_ID",
     "LibraryModels",
     "RefusedCall",
+    "WRONG_BLOCK_SIZE",
+    "beside_the_block_sizes",
     "called_library_functions",
     "inductive_library",
     "known_object_model",
@@ -42,6 +47,8 @@ ERRNO_CHANGED = "leanc_errno_changed"
 ERRNO_UNREAD = "leanc_errno_unread"
 ALLOCATION_MAY_FAIL = "leanc_allocation_may_fail"
 ALLOCATION_NEVER_FAILS = "leanc_allocation_never_fails"
+BLOCKS_OF_ELEMENTS = "leanc_blocks_of_elements"
+BLOCKS_OF_BYTES = "leanc_blocks_of_bytes"
 ERRNO_HELPER = "leanc_library_errno"
 ALLOCATION_HELPER = "leanc_library_allocation_fails"
 MEMORY_HELPER_PREFIX = "__VERIFIER_leanc_"
@@ -83,6 +90,13 @@ __CPROVER_HIDE:;
 """
 MEMORY_COMPARISON = "memcmp"
 ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON})
+BLOCK_SIZE_CHECK = "leanc_model: the block has the size the program asks for"
+WRONG_BLOCK_SIZE = "CBMC gives a block of the heap another size than the program asks for, so nothing this run reports counts"
+BLOCKS_OF_BYTES_NOTE = (
+    "where CBMC took the type of the elements of a heap block from a sizeof in its size, it gave a block another size than the program "
+    "asks for, failed, or could not make a range of a block arbitrary; nothing of that run counts, and the runs were repeated with "
+    "blocks of bytes, which have the size asked for"
+)
 MODEL_NOT_MEASURED = (
     "CBMC's model of it is not known to allow every result and effect of the C library, so CBMC could miss behaviour "
     "of the build; compute the value without it, or give it a body in the harness that allows them all"
@@ -125,6 +139,7 @@ class RefusedCall:
 class LibraryModels:
     functions: tuple[str, ...]
     text: str
+    with_blocks_of_bytes: Callable[[], str] | None = None
 
 
 @cache
@@ -209,29 +224,40 @@ def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[s
     return frozenset(symbol.name for symbol in functions if not symbol.has_value) - defined, defined
 
 
-def _model_text(functions: Collection[str], called: Collection[str], *, malloc_may_fail: bool) -> str:
+def _model_text(functions: Collection[str], called: Collection[str], *, malloc_may_fail: bool, blocks_of_bytes: bool) -> str:
     sections = model_sections()
     texts = [sections[name] for name in functions]
     if any(ERRNO_HELPER in text for text in texts):
         texts.append(sections[ERRNO_CHANGED if ERRNO_FUNCTION in called else ERRNO_UNREAD])
     if any(ALLOCATION_HELPER in text for text in texts):
         texts.append(sections[ALLOCATION_MAY_FAIL if malloc_may_fail else ALLOCATION_NEVER_FAILS])
+        texts.append(sections[BLOCKS_OF_BYTES if blocks_of_bytes else BLOCKS_OF_ELEMENTS])
     return "".join(texts)
 
 
-def _memory_of(functions: Collection[str], called: Collection[str], objects: ObjectSizes, *, blocks_apart: bool) -> str:
-    blocks_are_bytes = allocators_called(called) <= set(functions) and not objects.other_objects
-    return memory_text(objects, blocks_are_bytes=blocks_are_bytes, blocks_apart=blocks_apart)
+def _memory_of(objects: ObjectSizes, *, blocks_of_bytes: bool, blocks_apart: bool) -> str:
+    return memory_text(objects, blocks_are_bytes=blocks_of_bytes and not objects.other_objects, blocks_apart=blocks_apart)
+
+
+def _for_the_blocks(functions: Iterable[str], supplied: Collection[str], text: Callable[[bool], str]) -> LibraryModels:
+    in_order = tuple(sorted(functions))
+    if OWN_ALLOCATORS.isdisjoint(in_order) or not MEMORY_COPIERS.isdisjoint(supplied):
+        return LibraryModels(in_order, text(True))
+    return LibraryModels(in_order, text(False), partial(text, True))
 
 
 def library_models(
-    called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool, own_allocators: bool, objects: Callable[[], ObjectSizes]
+    called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool, objects: Callable[[], ObjectSizes]
 ) -> LibraryModels | None:
-    functions = tuple(sorted(own_models(called, defined, own_allocators=own_allocators)))
-    text = _model_text(functions, called, malloc_may_fail=malloc_may_fail)
-    if MEMORY_HELPER_PREFIX in text:
-        text += _memory_of(functions, called, objects(), blocks_apart=True)
-    return LibraryModels(functions, text) if functions else None
+    functions = own_models(called, defined)
+
+    def text(blocks_of_bytes: bool) -> str:
+        models = _model_text(sorted(functions), called, malloc_may_fail=malloc_may_fail, blocks_of_bytes=blocks_of_bytes)
+        if MEMORY_HELPER_PREFIX not in models:
+            return models
+        return models + _memory_of(objects(), blocks_of_bytes=blocks_of_bytes, blocks_apart=True)
+
+    return _for_the_blocks(functions, functions, text) if functions else None
 
 
 def inductive_library(
@@ -240,13 +266,25 @@ def inductive_library(
     copy_models: Collection[str],
     objects: ObjectSizes,
     *,
-    own_allocators: bool,
     assigns_ranges: bool,
 ) -> LibraryModels:
-    functions = tuple(sorted(own_models(called, defined, own_allocators=own_allocators).difference(copy_models)))
-    models = [model_sections()[ASSIGNED_RANGE_HOOK]] if assigns_ranges else []
-    models += [_model_text(functions, called, malloc_may_fail=False), _memory_of(functions, called, objects, blocks_apart=False)]
-    return LibraryModels(functions, STATIC_HELPER_RE.sub("", "".join(models)))
+    supplied = own_models(called, defined)
+    functions = supplied.difference(copy_models)
+    ranges = model_sections()[ASSIGNED_RANGE_HOOK] if assigns_ranges else ""
+
+    def text(blocks_of_bytes: bool) -> str:
+        models = _model_text(sorted(functions), called, malloc_may_fail=False, blocks_of_bytes=blocks_of_bytes)
+        memory = _memory_of(objects, blocks_of_bytes=blocks_of_bytes, blocks_apart=False)
+        return STATIC_HELPER_RE.sub("", ranges + models + memory)
+
+    return _for_the_blocks(functions, supplied, text)
+
+
+def beside_the_block_sizes(results: list[dict], functions: Iterable[str]) -> list[dict] | None:
+    checks = [result.get("status") for result in results if result.get("description") == BLOCK_SIZE_CHECK]
+    if checks != [PROPERTY_HOLDS] * len(OWN_ALLOCATORS.intersection(functions)):
+        return None
+    return [result for result in results if result.get("description") != BLOCK_SIZE_CHECK]
 
 
 def _literal(node: Any) -> str | None:

@@ -42,11 +42,11 @@ AGREEMENT = FIXTURES / "agreement.c"
 VECTORS = FIXTURES / "vectors.c"
 ADMITTED = FIXTURES / "admitted.c"
 VIOLATED = FIXTURES / "violated.c"
-ALLOCATIONS = FIXTURES / "allocations.c"
 TOOL_TIMEOUT_S = 240
 HELPER_SECTIONS = {
     "leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails", "leanc_memory",
-    "leanc_known_object", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK,
+    "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object",
+    "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK,
 }
 DFCC_LIBRARY = "__CPROVER_contracts_library"
 NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
@@ -70,13 +70,11 @@ def _symbol_table(directory: Path, source: Path) -> SymbolTable:
     return table
 
 
-def _with_own_models(directory: Path, source: Path, *, malloc_may_fail: bool = True, own_allocators: bool = False) -> list[str]:
+def _with_own_models(directory: Path, source: Path, *, malloc_may_fail: bool = True) -> list[str]:
     table = _symbol_table(directory, source)
     called, defined = called_library_functions([table])
     assert refused_models(called) == frozenset()
-    models = library_models(
-        called, defined, malloc_may_fail=malloc_may_fail, own_allocators=own_allocators, objects=lambda: object_sizes([table])
-    )
+    models = library_models(called, defined, malloc_may_fail=malloc_may_fail, objects=lambda: object_sizes([table]))
     if models is None:
         return []
     unit = directory / "library_models.i"
@@ -96,9 +94,9 @@ def _results(directory: Path, source: Path, units: list[str], *flags: str) -> di
 def test_every_library_function_editable_code_may_call_is_measured_or_answered_by_an_own_model():
     assert LIBRARY_FUNCTIONS_WITH_CBMC_MODEL <= OWN_MODELS | MEASURED_MODELS
     assert not LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL & CBMC_LIBRARY_MODELS
-    assert not OWN_MODELS & MEASURED_MODELS and OWN_ALLOCATORS < MEASURED_MODELS
+    assert not OWN_MODELS & MEASURED_MODELS and OWN_ALLOCATORS < OWN_MODELS
     assert (OWN_MODELS - {HAVOC_SLICE}) | MEASURED_MODELS <= CBMC_LIBRARY_MODELS
-    assert set(model_sections()) == OWN_MODELS | OWN_ALLOCATORS | HELPER_SECTIONS
+    assert set(model_sections()) == OWN_MODELS | HELPER_SECTIONS
 
 
 def test_every_cbmc_model_that_makes_an_object_is_refused_or_one_the_object_sizes_know():
@@ -112,28 +110,18 @@ def test_no_model_takes_a_value_from_a_function_the_harness_can_define():
 
 
 def test_own_models_replace_undefined_called_functions_only():
-    def supplied(called: set[str], defined: set[str], own_allocators: bool = False) -> frozenset[str]:
-        return own_models(called, defined, own_allocators=own_allocators)
-
-    assert supplied({"strlen", "strcpy", "malloc"}, set()) == frozenset()
-    assert supplied({"strcmp", "strlen"}, {"memcmp"}) == {"strcmp"}
-    assert supplied({"malloc", "calloc", "free", ERRNO_FUNCTION}, set()) == {"malloc", "calloc"}
-    assert supplied({"realloc", ERRNO_FUNCTION}, set()) == {"realloc", "malloc"}
-    assert supplied({"realloc", ERRNO_FUNCTION}, {"malloc"}) == {"realloc"}
-    assert supplied({"realloc"}, set()) == {"realloc"}
-    assert supplied({"memcpy", "malloc", "calloc", "free"}, set()) == {"memcpy", "malloc", "calloc"}
-    assert supplied({"bzero", "realloc"}, set()) == {"memset", "realloc", "malloc"}
-    assert supplied({"memset", "calloc"}, {"malloc"}) == {"memset", "calloc"}
-    assert supplied({"memset", "realloc"}, {"malloc"}) == {"memset", "realloc"}
-    assert supplied({"bzero"}, set()) == {"memset"} and supplied({"bzero"}, {"memset"}) == frozenset()
-    assert supplied({"malloc", "strlen"}, set(), own_allocators=True) == {"malloc"}
-    assert supplied({"realloc"}, set(), own_allocators=True) == {"realloc", "malloc"}
-    assert supplied({"realloc"}, {"malloc"}, own_allocators=True) == {"realloc"}
+    assert own_models({"strlen", "strcpy", "free"}, set()) == frozenset()
+    assert own_models({"strcmp", "strlen"}, {"memcmp"}) == {"strcmp"}
+    assert own_models({"malloc", "calloc", "free", ERRNO_FUNCTION}, set()) == {"malloc", "calloc"}
+    assert own_models({"realloc"}, set()) == {"realloc", "malloc"} and own_models({"realloc"}, {"malloc"}) == {"realloc"}
+    assert own_models({"bzero", "realloc"}, set()) == {"memset", "realloc", "malloc"}
+    assert own_models({"memset", "calloc"}, {"malloc"}) == {"memset", "calloc"}
+    assert own_models({"bzero"}, set()) == {"memset"} and own_models({"bzero"}, {"memset"}) == frozenset()
 
 
 def test_the_helpers_of_the_own_models_follow_the_program():
-    def text(called: set[str], malloc_may_fail: bool, own_allocators: bool = False) -> str:
-        models = library_models(called, set(), malloc_may_fail=malloc_may_fail, own_allocators=own_allocators, objects=lambda: NO_ARRAY)
+    def text(called: set[str], malloc_may_fail: bool) -> str:
+        models = library_models(called, set(), malloc_may_fail=malloc_may_fail, objects=lambda: NO_ARRAY)
         assert models is not None
         return models.text
 
@@ -142,14 +130,26 @@ def test_the_helpers_of_the_own_models_follow_the_program():
     assert text({"puts"}, True) == sections["puts"] + sections["leanc_errno_unread"]
     assert sections["leanc_errno_changed"] + sections["leanc_allocation_may_fail"] in text({"malloc", ERRNO_FUNCTION}, True)
     assert sections["leanc_errno_changed"] + sections["leanc_allocation_never_fails"] in text({"malloc", ERRNO_FUNCTION}, False)
-    assert sections["leanc_errno_unread"] + sections["leanc_allocation_may_fail"] in text({"malloc"}, True, own_allocators=True)
-    assert sections["leanc_memory"] in text({"memset"}, True)
-    assert library_models({"malloc", "strlen"}, set(), malloc_may_fail=True, own_allocators=False, objects=lambda: NO_ARRAY) is None
+    assert sections["leanc_errno_unread"] + sections["leanc_allocation_may_fail"] in text({"malloc"}, True)
+    assert sections["leanc_memory"] in text({"memset"}, True) and sections["leanc_memory"] not in text({"malloc"}, True)
+    assert library_models({"free", "strlen"}, set(), malloc_may_fail=True, objects=lambda: NO_ARRAY) is None
 
 
 def test_the_sizes_are_read_only_for_a_program_that_needs_them():
-    needed = library_models({"strcmp", "puts"}, set(), malloc_may_fail=True, own_allocators=True, objects=lambda: pytest.fail("not needed"))
-    assert needed is not None and needed.functions == ("puts", "strcmp")
+    needed = library_models({"strcmp", "puts", "malloc"}, set(), malloc_may_fail=True, objects=lambda: pytest.fail("not needed"))
+    assert needed is not None and needed.functions == ("malloc", "puts", "strcmp")
+
+
+def test_a_program_that_copies_memory_gets_blocks_of_bytes_at_once():
+    def blocks(called: set[str]) -> tuple[bool, bool | None]:
+        models = library_models(called, set(), malloc_may_fail=False, objects=lambda: NO_ARRAY)
+        of_bytes = model_sections()["leanc_blocks_of_bytes"]
+        other = models.with_blocks_of_bytes
+        return of_bytes in models.text, None if other is None else of_bytes in other()
+
+    assert blocks({"malloc"}) == blocks({"calloc", "strcmp"}) == blocks({"malloc", ERRNO_FUNCTION}) == (False, True)
+    assert blocks({"malloc", "memcpy"}) == blocks({"bzero", "calloc"}) == blocks({"malloc", HAVOC_SLICE}) == blocks({"realloc"}) == (True, None)
+    assert blocks({"memset"}) == (False, None)
 
 
 def test_models_without_a_measurement_are_refused_and_cbmc_built_ins_are_not():
@@ -275,23 +275,6 @@ def test_cbmc_own_models_hide_these_results(tmp_path, needs_cbmc):
         assert any(result in text for text in hidden), (result, hidden)
 
 
-EXACT_BLOCKS = {"malloc_may_fail": False, "own_allocators": True}
-MANY_BLOCKS = ("--object-bits", "12")
-SMALLER_IN_CBMC = "long enough: malloc((k + 1) * 2 * sizeof(int))"
-LARGER_IN_CBMC = "not longer: malloc(k * (unsigned char)sizeof(char[260]))"
-
-
-def test_a_block_is_as_long_as_the_size_it_is_asked_for(tmp_path, needs_cbmc):
-    results = _results(tmp_path, ALLOCATIONS, _with_own_models(tmp_path, ALLOCATIONS, **EXACT_BLOCKS), *MANY_BLOCKS)
-    assert {SMALLER_IN_CBMC, LARGER_IN_CBMC} <= set(results) and len(results) >= 270
-    assert [text for text, status in results.items() if status != SUCCESS] == []
-
-
-def test_cbmc_own_allocators_give_blocks_of_another_size(tmp_path, needs_cbmc):
-    results = _results(tmp_path, ALLOCATIONS, [], *MANY_BLOCKS)
-    assert results[SMALLER_IN_CBMC] == results[LARGER_IN_CBMC] == FAILURE
-
-
 BLOCKS = """#include <stdlib.h>
 #include <string.h>
 struct table {{ int used; int cells[4]; }};
@@ -323,7 +306,7 @@ A_COPY_IN_ONE_CLEARED_BLOCK = A_COPY_IN_A_BLOCK.replace("malloc(", "calloc(1, ")
 def test_a_block_keeps_what_is_written_into_it(tmp_path, needs_cbmc, body):
     source = tmp_path / "blocks.c"
     source.write_text(BLOCKS.format(body=body))
-    results = _results(tmp_path, source, _with_own_models(tmp_path, source, **EXACT_BLOCKS), "--unwind", "5", *CHECKS)
+    results = _results(tmp_path, source, _with_own_models(tmp_path, source, malloc_may_fail=False), "--unwind", "5", *CHECKS)
     assert results["holds"] == SUCCESS and FAILURE not in results.values()
 
 

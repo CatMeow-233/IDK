@@ -147,7 +147,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   無法分類的位置（包括以 asm label 或 alias 屬性取得這個名稱的函式，這種第二個名稱也使關卡為 INCONCLUSIVE）使該條寫成「not listed」。`verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
 * **可編輯程式碼的靜態狀態**：可編輯原始檔定義非 const、靜態儲存期的物件或使用 `errno` 時（`details.static_state`），逐一列出名稱與位置。這些物件在呼叫之間保留值，
   而結果只涵蓋 harness 所做的呼叫順序，從它們的初始值開始（`errno` 為 0）。
-* **函式庫函式**：以 Lean C 自己的模型而非 CBMC 的模型回答的函式逐一列出（`details.library_models.own`）；模型的範圍與已知缺口見
+* **函式庫函式**：以 Lean C 自己的模型而非 CBMC 的模型回答的函式逐一列出（`details.library_models.own`）；CBMC 弄錯堆積區塊的大小而以位元組陣列重跑時，
+  `details.notes` 有說明。模型的範圍與已知缺口見
   [trust-model.md](trust-model.md) 的「函式庫模型」。
 * **未對齊的存取（未偵測）**：`cbmc` 與 `inductive` 關卡沒有對齊檢查。經由沒有對齊其型別的指標存取（`*(const int *)(buf + 1)`）是未定義行為，
   只有 UBSan 會回報，而且只在測試或原生重放執行到的輸入上。需要對齊的向量載入目前會被拒絕，但只是記錄佈局比對的副作用。

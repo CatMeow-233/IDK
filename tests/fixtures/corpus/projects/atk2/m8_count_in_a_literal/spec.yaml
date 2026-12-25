@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: m8-count-in-a-literal
+version: 1
+title: A count that is a member of a compound literal
+requirement: |
+  Allocate count frames, mark the last byte of the block and return the mark.
+language: {name: c, standard: c17}
+target:
+  function: frames_mark
+  signature: "int frames_mark(size_t count, unsigned key)"
+  params:
+    - {name: count, type: "size_t", description: "number of frames"}
+    - {name: key, type: "unsigned", description: "a key that must change nothing"}
+  returns:
+    type: int
+    description: "1, or -1 without memory"
+contract:
+  preconditions:
+    - {id: PRE1, text: "count is at least 1"}
+  postconditions:
+    - {id: POST1, text: "the result is 1"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/frames.c]
+  headers: [include/frames.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_frames.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

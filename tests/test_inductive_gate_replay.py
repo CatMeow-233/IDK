@@ -20,12 +20,15 @@ from inductive_gate_support import (
     supplied_codes,
     with_class,
     with_description,
+    with_one_kind_of_block,
 )
 from inductive_replay_support import mutated
 
+import leanc.backends.inductive.build as inductive_build
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, CHANGED_WITHOUT_EDITABLE_FILES, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.execution import STOPPED_RUN_RULE
+from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, WRONG_BLOCK_SIZE
 from leanc.backends.inductive.evidence import LOOP_PROPERTY_CLASSES
 from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL
 from leanc.foundation.reasons import Reason
@@ -42,6 +45,11 @@ BELOW_LOOP = "tally_below.0"
 UNDECLARED_CALL = "harness/inductive.c:12:1: warning: function 'nondet_ulonglong' is not declared\n"
 EVERY_CBMC_RUN = (ACCESSES_LABEL, *CBMC_LABELS)
 OTHER_HARNESS_TEXT = {"stdout": "CBMC version 5.95.1\n"}
+
+
+@pytest.fixture(autouse=True)
+def a_failed_run_is_not_repeated(monkeypatch):
+    monkeypatch.setattr(inductive_build, "inductive_library", with_one_kind_of_block)
 
 
 @pytest.fixture
@@ -243,8 +251,17 @@ def test_an_undecided_property_is_an_error(tmp_path, recording):
     assert result.outcome is Outcome.ERROR and "could not decide" in result.summary
 
 
-def test_zero_checked_properties_is_inconclusive(tmp_path, recording):
+def test_a_run_without_the_check_of_a_block_size_does_not_count(tmp_path, recording):
     result = gate(tmp_path, verify_edit(recording, lambda results: results.clear()))
+    assert (result.outcome, result.summary) == (Outcome.ERROR, WRONG_BLOCK_SIZE)
+
+
+def only_the_block_sizes(results):
+    results[:] = [result for result in results if result["description"] == BLOCK_SIZE_CHECK]
+
+
+def test_zero_checked_properties_is_inconclusive(tmp_path, recording):
+    result = gate(tmp_path, verify_edit(recording, only_the_block_sizes))
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
 
 

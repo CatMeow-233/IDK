@@ -167,7 +167,7 @@ def test_a_loop_whose_exit_cbmc_keeps_is_unchanged(tmp_path, text):
 @pytest.mark.usefixtures("needs_cbmc")
 def test_no_library_model_of_lean_c_jumps_past_the_exit_of_its_loop(tmp_path):
     objects = ObjectSizes(4, 4, 4, False, False, False)
-    models = library_models(model_sections(), set(), malloc_may_fail=True, own_allocators=True, objects=objects)
+    models = library_models(model_sections(), set(), malloc_may_fail=True, objects=lambda: objects)
     functions = goto_programs(tmp_path, f"int main(void) {{ return 0; }}\n{models.text}")
     assert set(models.functions) <= set(functions)
     assert {name for name, program in functions.items() if exits_without_a_jump_to_them(program)} == LIBRARY_DO_LOOPS

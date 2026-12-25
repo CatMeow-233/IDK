@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from leanc.backends.cbmc.execution import CbmcRun
 from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.library_models import beside_the_block_sizes
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import with_pointer_checks
 from leanc.backends.cbmc.unknown_pointers import unknown_pointers
@@ -18,9 +19,10 @@ def _checked_run(gate: CbmcGate) -> CbmcRun | list[Location]:
         return []
     gate.inputs = checked
     run, problem = gate.execute_checked("pointers")
-    results = [] if problem else run.output.results
-    failed = [item for item in results if item.get("description") in (NOT_NULL, KNOWN_OBJECT) and item.get("status") != PROPERTY_HOLDS]
-    if problem is None and not failed and not unknown_pointers(run.output.messages, checked.trees, has_checks=True):
+    results = None if problem else beside_the_block_sizes(run.output.results, gate.details["library_models"]["own"])
+    failed = [item for item in results or [] if item.get("description") in (NOT_NULL, KNOWN_OBJECT) and item.get("status") != PROPERTY_HOLDS]
+    if results is not None and not failed and not unknown_pointers(run.output.messages, checked.trees, has_checks=True):
+        run.output.results = results
         gate.runs["verify"] = run
         return run
     gate.inputs = as_written

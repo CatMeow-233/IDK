@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -91,7 +91,6 @@ from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import Limits
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
-from leanc.rules.block_sizes import may_misread_a_block_size
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import HAVOC_SLICE, refused_models
@@ -145,6 +144,7 @@ class InductiveBuild:
     library: tuple[str, ...] = ()
     limits: Limits | None = None
     harness_view: ClangView | None = None
+    with_blocks_of_bytes: Callable[[ToolSteps], BuildProblem | None] | None = None
 
     @property
     def refused_calls(self) -> tuple[RefusedCall, ...]:
@@ -210,6 +210,7 @@ class _Builder:
     harness_units: dict[BuildMode, TrustedUnit] = field(default_factory=dict)
     entries: tuple[FunctionEntry, ...] = ()
     literals: frozenset[str] = frozenset()
+    blocks_of_bytes: bool = False
 
     @property
     def claimed(self) -> list[str]:
@@ -405,13 +406,16 @@ class _Builder:
             defined,
             copy_models,
             object_sizes(program),
-            own_allocators=may_misread_a_block_size(self.result.trees),
             assigns_ranges=assigns_ranges,
         )
         self.result.library = library.functions
+        text = library.text
+        if library.with_blocks_of_bytes is not None:
+            text = library.with_blocks_of_bytes() if self.blocks_of_bytes else text
+            self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
         literals = literal_test(self.literals) if self.literals else ""
         checks, checking = (known_object_model(), KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks else ("", ())
-        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, library.text + literals + checks)
+        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text + literals + checks)
         assigning, testing = [ASSIGNED_RANGE_HOOK] if assigns_ranges else [], [LITERAL_TEST] if literals else []
         own = (*library.functions, *MEMORY_HELPERS, *checking, *assigning, *testing)
         return compile_trusted(self.steps, mode, path, compiles, own)
@@ -527,6 +531,13 @@ class _Builder:
             problem = step()
             if problem is not None:
                 return problem
+        return self.build_programs()
+
+    def build_with_blocks_of_bytes(self, steps: ToolSteps) -> BuildProblem | None:
+        self.steps, self.blocks_of_bytes = steps, True
+        return self.build_programs()
+
+    def build_programs(self) -> BuildProblem | None:
         verify = self.build_verify()
         if isinstance(verify, BuildProblem):
             return verify
@@ -551,7 +562,7 @@ def _residual_problem(residual: list[GotoLoop]) -> BuildProblem:
     )
 
 
-def build_inductive(ctx: BackendContext, *, pointer_checks: bool = False) -> InductiveBuild:
+def build_inductive(ctx: BackendContext, *, pointer_checks: bool = False, blocks_of_bytes: bool = False) -> InductiveBuild:
     result = InductiveBuild()
     problem = _spec_problem(ctx)
     if problem is not None:
@@ -570,7 +581,7 @@ def build_inductive(ctx: BackendContext, *, pointer_checks: bool = False) -> Ind
     steps = ToolSteps.start(ctx)
     result.limits = steps.limits
     root = Path(os.path.abspath(ctx.build_dir)) / (WITH_POINTER_CHECKS_DIR_NAME if pointer_checks else BUILD_DIR_NAME)
-    builder = _Builder(ctx, inductive, steps, result, root, pointer_checks)
+    builder = _Builder(ctx, inductive, steps, result, root, pointer_checks, blocks_of_bytes=blocks_of_bytes)
     result.problem = builder.build()
     result.invocations = steps.invocations
     result.argv = steps.argv
