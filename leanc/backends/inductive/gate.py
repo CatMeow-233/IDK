@@ -36,6 +36,7 @@ from leanc.backends.inductive.findings import (
     property_findings,
     reason_codes,
 )
+from leanc.backends.inductive.library_calls import allocators_left
 from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
@@ -57,7 +58,6 @@ from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, outcome_to_status
-from leanc.rules.library_models import OWN_ALLOCATORS
 from leanc.toolchain.context import BackendContext
 
 TOOL = "cbmc"
@@ -172,7 +172,9 @@ class _Gate:
         self.record(BuildMode.VERIFY, checked)
         if checked.problem is not None:
             return checked.problem
-        allocators = OWN_ALLOCATORS.intersection(self.build.library)
+        allocators = allocators_left(steps, self.build.verify.instrumented, self.build.library, checked.results)
+        if isinstance(allocators, BuildProblem):
+            return allocators
         blocks_are_bytes = self.build.with_blocks_of_bytes is None
         results = beside_the_block_sizes(checked.results, allocators, blocks_are_bytes=blocks_are_bytes)
         if results is None:

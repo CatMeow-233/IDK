@@ -30,6 +30,7 @@ from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.execution import STOPPED_RUN_RULE
 from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, WRONG_BLOCK_SIZE
 from leanc.backends.inductive.evidence import LOOP_PROPERTY_CLASSES
+from leanc.backends.inductive.library_calls import FUNCTIONS_LABEL
 from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
@@ -44,6 +45,8 @@ CLEAR_LOOP = "tally_clear.0"
 BELOW_LOOP = "tally_below.0"
 UNDECLARED_CALL = "harness/inductive.c:12:1: warning: function 'nondet_ulonglong' is not declared\n"
 EVERY_CBMC_RUN = (ACCESSES_LABEL, *CBMC_LABELS)
+LOOPS_LABEL = "verify loops"
+MALLOC_LISTED = '[{"functions": [{"isBodyAvailable": %s, "isInternal": false, "name": "malloc"}]}]'
 OTHER_HARNESS_TEXT = {"stdout": "CBMC version 5.95.1\n"}
 
 
@@ -249,9 +252,33 @@ def test_an_undecided_property_is_an_error(tmp_path, recording):
     assert result.outcome is Outcome.ERROR and "could not decide" in result.summary
 
 
-def test_a_run_without_the_check_of_a_block_size_does_not_count(tmp_path, recording):
-    result = gate(tmp_path, verify_edit(recording, lambda results: results.clear()))
-    assert (result.outcome, result.summary) == (Outcome.ERROR, WRONG_BLOCK_SIZE)
+def without_the_block_sizes(results):
+    results[:] = [result for result in results if result["description"] != BLOCK_SIZE_CHECK]
+
+
+def with_a_function_list(entries, **step):
+    entries = verify_edit(entries, without_the_block_sizes)
+    at = [entry["label"] for entry in entries].index(VERIFY_LABEL) + 1
+    loops = next(entry for entry in entries if entry["label"] == LOOPS_LABEL)
+    return [*entries[:at], {**loops, "label": FUNCTIONS_LABEL, **step}, *entries[at:]]
+
+
+@pytest.mark.parametrize(
+    "step, outcome, summary",
+    [
+        ({"stdout": MALLOC_LISTED % "true"}, Outcome.ERROR, WRONG_BLOCK_SIZE),
+        ({"stdout": MALLOC_LISTED % "false"}, Outcome.PASS, "all "),
+        ({"stdout": "[]"}, Outcome.ERROR, "expected one functions list"),
+        ({"stdout": '[{"functions": [{"name": "malloc"}]}]'}, Outcome.ERROR, "a function entry cannot be read"),
+        ({"timed_out": True}, Outcome.TIMEOUT, "timed out"),
+    ],
+    ids=["an allocator without its check", "no allocator left", "no list", "an unreadable list", "a time limit"],
+)
+def test_a_missing_check_of_a_block_size_needs_a_missing_allocator(tmp_path, recording, step, outcome, summary):
+    result = gate(tmp_path, with_a_function_list(recording, **step))
+    assert result.outcome is outcome and summary in result.summary, result.summary
+    assert FUNCTIONS_LABEL in result.details["argv"]
+    assert FUNCTIONS_LABEL not in gate(tmp_path / "two", recording).details["argv"]
 
 
 def test_an_undecided_size_of_a_block_of_bytes_is_an_undecided_property(tmp_path, recording):

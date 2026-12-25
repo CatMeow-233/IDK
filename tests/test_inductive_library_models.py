@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,9 +12,11 @@ import leanc.backends.cbmc.library_models as model_choice
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, BYTES_LOST, PADDING_COMPARED, WRONG_BLOCK_SIZE
-from leanc.backends.inductive import run_inductive
-from leanc.backends.inductive.library_calls import LIBRARY_CALLS_LABEL
+from leanc.backends.inductive import gate, run_inductive
+from leanc.backends.inductive.library_calls import FUNCTIONS_LABEL, LIBRARY_CALLS_LABEL
+from leanc.backends.inductive.problems import timed_out
 from leanc.backends.inductive.program import TRUSTED_LIBRARY_STEM
+from leanc.backends.inductive.runs import checked_run
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -119,6 +122,13 @@ READ_RIGHT = BLOCK.format(size="n * sizeof(int)", last="4 * n - 1")
 HALF_IN_CBMC = BLOCK.format(size="n * 2 * sizeof(int)", last="8 * n - 1")
 LONGER_IN_CBMC = BLOCK.format(size="n * (unsigned char)sizeof(char[260])", last="4 * n")
 WITH_BLOCKS = HARNESS.replace("<stdio.h>", "<stdio.h>\n#include <stdlib.h>")
+CLEARED_BY_NOBODY = "int *w_cleared(int n) {{ return calloc((size_t)n, sizeof(int)); }}\nint main(void)"
+A_CALL_THAT_NEVER_RUNS = WITH_BLOCKS.replace("int main(void)", CLEARED_BY_NOBODY)
+A_SECOND_CLAIMED_CALL = "    r = w_put(c);\n"
+
+
+def _verify_runs(result: StageResult) -> int:
+    return sum("verify_cbmc" in Path(run.stdout_path).name for run in result.invocations if run.stdout_path)
 
 
 @pytest.mark.parametrize(
@@ -132,8 +142,32 @@ def test_the_gate_repeats_a_misread_program_with_blocks_of_bytes(tmp_path, more,
     assert (BLOCKS_OF_BYTES_NOTE in result.details["notes"]) == repeated
     assert all("dereference failure" in failure.description for failure in result.failures)
     assert result.details["library_models"]["own"] == ["malloc", "putchar"]
-    labels = [Path(run.stdout_path).name for run in result.invocations if run.stdout_path]
-    assert sum("verify_cbmc" in label for label in labels) == 1 + repeated, labels
+    assert _verify_runs(result) == 1 + repeated and FUNCTIONS_LABEL not in result.details["argv"]
+
+
+@pytest.mark.parametrize("more, own", [(READ_RIGHT, ["calloc", "malloc"]), ("", ["calloc"])], ids=["another one runs", "none runs"])
+def test_an_allocator_that_main_does_not_reach_has_no_size_to_show(tmp_path, more, own):
+    result = _gate(tmp_path, "(unsigned char)c", more, harness=A_CALL_THAT_NEVER_RUNS)
+    assert result.outcome is Outcome.PASS and result.details["library_models"]["own"] == [*own, "putchar"], result.summary
+    assert _verify_runs(result) == 1 and FUNCTIONS_LABEL in result.details["argv"]
+
+
+def test_an_allocator_without_a_size_check_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(model_choice, "BLOCK_SIZE_CHECK", "a check no allocator makes")
+    result = _gate(tmp_path, "(unsigned char)c", READ_RIGHT, harness=WITH_BLOCKS)
+    assert (result.outcome, result.summary, result.failures) == (Outcome.ERROR, WRONG_BLOCK_SIZE, [])
+
+
+def test_a_timed_out_run_is_not_repeated(tmp_path, monkeypatch):
+    monkeypatch.setattr(gate, "checked_run", lambda *given: replace(checked_run(*given), problem=timed_out("stopped")))
+    result = _gate(tmp_path, "(unsigned char)c", HALF_IN_CBMC, harness=WITH_BLOCKS)
+    assert result.outcome is Outcome.TIMEOUT and _verify_runs(result) == 1 and result.details["notes"] == []
+
+
+def test_a_run_that_counts_is_not_repeated(tmp_path):
+    result = _gate(tmp_path, "(unsigned char)c", A_SECOND_CLAIMED_CALL + READ_RIGHT, harness=WITH_BLOCKS)
+    assert result.outcome is Outcome.ERROR and "structural rules" in result.summary, result.summary
+    assert _verify_runs(result) == 1 and result.details["notes"] == []
 
 
 @pytest.mark.parametrize(
