@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: o15-order-text-that-holds-the-length
+version: 1
+title: a token read from its own length
+requirement: |
+  Append the next character of the text to the token.
+language: {name: c, standard: c17}
+target:
+  function: w_read
+  signature: "void w_read(struct w_token *token)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the character is the old length"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

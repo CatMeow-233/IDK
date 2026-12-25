@@ -4,12 +4,22 @@ struct cursor {
     const char *end;
 };
 #define COPY(to, from) (*((to).at++) = *((from).at++))
-static void strip(const char *in, char *out, size_t *n)
+struct reader {
+    const char *text;
+    size_t at;
+};
+static char next(struct reader *in)
+{
+    return in->text[in->at++];
+}
+static void strip(struct reader *in, char *out, size_t *n)
 {
     *n = 0;
-    for (; *in; in++) {
-        if (*in != ' ') {
-            out[(*n)++] = *in;
+    while (in->text[in->at] != '\0') {
+        if (in->text[in->at] == ' ') {
+            in->at++;
+        } else {
+            out[(*n)++] = next(in);
         }
     }
     out[*n] = '\0';
@@ -34,7 +44,8 @@ unsigned w_run(struct w_ring *ring, const char *text, struct w_vector *sum)
     size_t n;
     unsigned at = 0;
     ring->next->before = ring->next->next = ring;
-    strip(text, words, &n);
+    struct reader in = {text, 0};
+    strip(&in, words, &n);
     struct cursor to = {joined, joined + sizeof joined};
     n = join(&to, words);
     for (size_t i = 0; i < n; i++) {
