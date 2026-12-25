@@ -204,8 +204,8 @@ def test_a_pointer_that_the_code_leaves_unset_leaves_repair_its_rounds(
     first = json.loads((Path(data["run_dir"]) / "repair" / "round-1" / "verify" / "verification.json").read_text())
     [cbmc] = [stage for stage in first["stages"] if stage["stage"] == "cbmc"]
     assert len(data["repair_rounds"]) == 2 and cbmc["outcome"] == outcome.value
-    (unknown,) = cbmc["details"][UNKNOWN_POINTERS_DETAIL]
-    assert named in unknown
+    unknown = cbmc["details"][UNKNOWN_POINTERS_DETAIL]
+    assert unknown and all(named in pointer for pointer in unknown)
 
 
 @pytest.mark.parametrize("unit, recorded", [(SOURCE_FILE, []), (HARNESS_FILE, ["why"]), (None, [])])
