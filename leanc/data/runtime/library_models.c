@@ -739,3 +739,415 @@ static __CPROVER_bool __VERIFIER_leanc_typed_blocks(void)
 __CPROVER_HIDE:;
     return 1;
 }
+
+#line 1 "<builtin-library-isalnum>"
+static int leanc_character_class(int c, int bit);
+
+int isalnum(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "isalnum argument is EOF or an unsigned char");
+    return leanc_character_class(c, 8);
+}
+
+#line 1 "<builtin-library-isalpha>"
+static int leanc_character_class(int c, int bit);
+
+int isalpha(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "isalpha argument is EOF or an unsigned char");
+    return leanc_character_class(c, 1024);
+}
+
+#line 1 "<builtin-library-isblank>"
+static int leanc_character_class(int c, int bit);
+
+int isblank(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "isblank argument is EOF or an unsigned char");
+    return leanc_character_class(c, 1);
+}
+
+#line 1 "<builtin-library-iscntrl>"
+static int leanc_character_class(int c, int bit);
+
+int iscntrl(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "iscntrl argument is EOF or an unsigned char");
+    return leanc_character_class(c, 2);
+}
+
+#line 1 "<builtin-library-isdigit>"
+static int leanc_character_class(int c, int bit);
+
+int isdigit(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "isdigit argument is EOF or an unsigned char");
+    return leanc_character_class(c, 2048);
+}
+
+#line 1 "<builtin-library-isgraph>"
+static int leanc_character_class(int c, int bit);
+
+int isgraph(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "isgraph argument is EOF or an unsigned char");
+    return leanc_character_class(c, 32768);
+}
+
+#line 1 "<builtin-library-islower>"
+static int leanc_character_class(int c, int bit);
+
+int islower(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "islower argument is EOF or an unsigned char");
+    return leanc_character_class(c, 512);
+}
+
+#line 1 "<builtin-library-isprint>"
+static int leanc_character_class(int c, int bit);
+
+int isprint(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "isprint argument is EOF or an unsigned char");
+    return leanc_character_class(c, 16384);
+}
+
+#line 1 "<builtin-library-ispunct>"
+static int leanc_character_class(int c, int bit);
+
+int ispunct(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "ispunct argument is EOF or an unsigned char");
+    return leanc_character_class(c, 4);
+}
+
+#line 1 "<builtin-library-isspace>"
+static int leanc_character_class(int c, int bit);
+
+int isspace(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "isspace argument is EOF or an unsigned char");
+    return leanc_character_class(c, 8192);
+}
+
+#line 1 "<builtin-library-isupper>"
+static int leanc_character_class(int c, int bit);
+
+int isupper(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "isupper argument is EOF or an unsigned char");
+    return leanc_character_class(c, 256);
+}
+
+#line 1 "<builtin-library-isxdigit>"
+static int leanc_character_class(int c, int bit);
+
+int isxdigit(int c)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(c >= -1 && c <= 255, "isxdigit argument is EOF or an unsigned char");
+    return leanc_character_class(c, 4096);
+}
+
+#line 1 "<builtin-library-__ctype_b_loc>"
+static const unsigned short **leanc_character_classes(void);
+
+const unsigned short **__ctype_b_loc(void)
+{
+__CPROVER_HIDE:;
+    return leanc_character_classes();
+}
+
+#line 1 "<builtin-library-leanc_character_class>"
+static const unsigned short leanc_classes[257] = {
+    0,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 8195, 8194, 8194, 8194, 8194, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    24577, 49156, 49156, 49156, 49156, 49156, 49156, 49156, 49156, 49156, 49156, 49156, 49156, 49156, 49156, 49156,
+    55304, 55304, 55304, 55304, 55304, 55304, 55304, 55304, 55304, 55304, 49156, 49156, 49156, 49156, 49156, 49156,
+    49156, 54536, 54536, 54536, 54536, 54536, 54536, 50440, 50440, 50440, 50440, 50440, 50440, 50440, 50440, 50440,
+    50440, 50440, 50440, 50440, 50440, 50440, 50440, 50440, 50440, 50440, 50440, 49156, 49156, 49156, 49156, 49156,
+    49156, 54792, 54792, 54792, 54792, 54792, 54792, 50696, 50696, 50696, 50696, 50696, 50696, 50696, 50696, 50696,
+    50696, 50696, 50696, 50696, 50696, 50696, 50696, 50696, 50696, 50696, 50696, 49156, 49156, 49156, 49156, 2,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+static const unsigned short *const leanc_class_of_zero = leanc_classes + 1;
+
+static const unsigned short **leanc_character_classes(void)
+{
+__CPROVER_HIDE:;
+    return (const unsigned short **)&leanc_class_of_zero;
+}
+
+static int leanc_character_class(int c, int bit)
+{
+__CPROVER_HIDE:;
+    int leanc_any_magnitude;
+    __CPROVER_assume(leanc_any_magnitude > 0);
+    return leanc_class_of_zero[c] & bit ? leanc_any_magnitude : 0;
+}
+
+#line 1 "<builtin-library-strtol>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+long strtol(const char *nptr, char **endptr, int base)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(base == 0 || (base >= 2 && base <= 36), "strtol base is 0 or 2 to 36");
+    return leanc_string_to_number(nptr, endptr, base, 0, 9223372036854775807ul, 0);
+}
+
+#line 1 "<builtin-library-__isoc23_strtol>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+long __isoc23_strtol(const char *nptr, char **endptr, int base)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(base == 0 || (base >= 2 && base <= 36), "strtol base is 0 or 2 to 36");
+    return leanc_string_to_number(nptr, endptr, base, 1, 9223372036854775807ul, 0);
+}
+
+#line 1 "<builtin-library-strtoll>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+long long strtoll(const char *nptr, char **endptr, int base)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(base == 0 || (base >= 2 && base <= 36), "strtoll base is 0 or 2 to 36");
+    return leanc_string_to_number(nptr, endptr, base, 0, 9223372036854775807ul, 0);
+}
+
+#line 1 "<builtin-library-__isoc23_strtoll>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+long long __isoc23_strtoll(const char *nptr, char **endptr, int base)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(base == 0 || (base >= 2 && base <= 36), "strtoll base is 0 or 2 to 36");
+    return leanc_string_to_number(nptr, endptr, base, 1, 9223372036854775807ul, 0);
+}
+
+#line 1 "<builtin-library-strtoul>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+unsigned long strtoul(const char *nptr, char **endptr, int base)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(base == 0 || (base >= 2 && base <= 36), "strtoul base is 0 or 2 to 36");
+#pragma CPROVER check push
+#pragma CPROVER check disable "conversion"
+    return (unsigned long)leanc_string_to_number(nptr, endptr, base, 0, 18446744073709551615ul, 0);
+#pragma CPROVER check pop
+}
+
+#line 1 "<builtin-library-__isoc23_strtoul>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+unsigned long __isoc23_strtoul(const char *nptr, char **endptr, int base)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(base == 0 || (base >= 2 && base <= 36), "strtoul base is 0 or 2 to 36");
+#pragma CPROVER check push
+#pragma CPROVER check disable "conversion"
+    return (unsigned long)leanc_string_to_number(nptr, endptr, base, 1, 18446744073709551615ul, 0);
+#pragma CPROVER check pop
+}
+
+#line 1 "<builtin-library-strtoull>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+unsigned long long strtoull(const char *nptr, char **endptr, int base)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(base == 0 || (base >= 2 && base <= 36), "strtoull base is 0 or 2 to 36");
+#pragma CPROVER check push
+#pragma CPROVER check disable "conversion"
+    return (unsigned long long)leanc_string_to_number(nptr, endptr, base, 0, 18446744073709551615ul, 0);
+#pragma CPROVER check pop
+}
+
+#line 1 "<builtin-library-__isoc23_strtoull>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+unsigned long long __isoc23_strtoull(const char *nptr, char **endptr, int base)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(base == 0 || (base >= 2 && base <= 36), "strtoull base is 0 or 2 to 36");
+#pragma CPROVER check push
+#pragma CPROVER check disable "conversion"
+    return (unsigned long long)leanc_string_to_number(nptr, endptr, base, 1, 18446744073709551615ul, 0);
+#pragma CPROVER check pop
+}
+
+#line 1 "<builtin-library-atoi>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+int atoi(const char *nptr)
+{
+__CPROVER_HIDE:;
+    return (int)leanc_string_to_number(nptr, (char **)0, 10, 0, 2147483647ul, 1);
+}
+
+#line 1 "<builtin-library-atol>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+long atol(const char *nptr)
+{
+__CPROVER_HIDE:;
+    return leanc_string_to_number(nptr, (char **)0, 10, 0, 9223372036854775807ul, 1);
+}
+
+#line 1 "<builtin-library-atoll>"
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit);
+
+long long atoll(const char *nptr)
+{
+__CPROVER_HIDE:;
+    return leanc_string_to_number(nptr, (char **)0, 10, 0, 9223372036854775807ul, 1);
+}
+
+#line 1 "<builtin-library-div>"
+typedef struct { int quot; int rem; } leanc_div_t;
+
+leanc_div_t div(int numer, int denom)
+{
+__CPROVER_HIDE:;
+    leanc_div_t divided = {numer / denom, numer % denom};
+    return divided;
+}
+
+#line 1 "<builtin-library-ldiv>"
+typedef struct { long quot; long rem; } leanc_ldiv_t;
+
+leanc_ldiv_t ldiv(long numer, long denom)
+{
+__CPROVER_HIDE:;
+    leanc_ldiv_t divided = {numer / denom, numer % denom};
+    return divided;
+}
+
+#line 1 "<builtin-library-lldiv>"
+typedef struct { long long quot; long long rem; } leanc_lldiv_t;
+
+leanc_lldiv_t lldiv(long long numer, long long denom)
+{
+__CPROVER_HIDE:;
+    leanc_lldiv_t divided = {numer / denom, numer % denom};
+    return divided;
+}
+
+#line 1 "<builtin-library-leanc_string_to_number>"
+enum { leanc_before_the_sign, leanc_before_the_digits, leanc_after_a_zero, leanc_among_the_digits };
+
+static void leanc_library_range_error(void);
+
+static long leanc_string_to_number(
+    const char *nptr, char **endptr, int base, __CPROVER_bool binary, unsigned long most, __CPROVER_bool must_fit)
+{
+__CPROVER_HIDE:;
+#pragma CPROVER check push
+#pragma CPROVER check disable "unsigned-overflow"
+#pragma CPROVER check disable "conversion"
+    unsigned long number = 0, largest = base != 0 ? 18446744073709551615ul / (unsigned long)base : 0;
+    __CPROVER_size_t at = 0, end = 0;
+    int place = leanc_before_the_sign, radix = base;
+    __CPROVER_bool is_negative = 0, overflows = 0;
+    for (;;) {
+        int c = nptr[at++];
+        int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'z' ? c - 'a' + 10 : c >= 'A' && c <= 'Z' ? c - 'A' + 10 : 36;
+        if (place == leanc_before_the_sign) {
+            if (c == ' ' || (c >= '\t' && c <= '\r')) {
+                continue;
+            }
+            place = leanc_before_the_digits;
+            if (c == '-' || c == '+') {
+                is_negative = c == '-';
+                continue;
+            }
+        }
+        if (digit == 36) {
+            break;
+        }
+        if (place == leanc_after_a_zero && (base == 0 || base == 16) && digit == 33) {
+            radix = 16;
+            largest = base == 0 ? 18446744073709551615ul / 16 : largest;
+            place = leanc_among_the_digits;
+            continue;
+        }
+        if (place == leanc_after_a_zero && binary && (base == 0 || base == 2) && digit == 11) {
+            radix = 2;
+            largest = base == 0 ? 18446744073709551615ul / 2 : largest;
+            place = leanc_among_the_digits;
+            continue;
+        }
+        if (place == leanc_before_the_digits && base == 0) {
+            radix = digit == 0 ? 8 : 10;
+            largest = digit == 0 ? 18446744073709551615ul / 8 : 18446744073709551615ul / 10;
+        }
+        if (digit >= radix) {
+            break;
+        }
+        place = place == leanc_before_the_digits && digit == 0 ? leanc_after_a_zero : leanc_among_the_digits;
+        unsigned long scaled = base != 0 ? number * base : radix == 10 ? number * 10 : radix == 16 ? number << 4 : radix == 8 ? number << 3 : number << 1;
+        overflows = overflows || number > largest || scaled > 18446744073709551615ul - digit;
+        number = scaled + digit;
+        end = at;
+    }
+    if (endptr != (char **)0) {
+        __CPROVER_assert(
+            !__CPROVER_same_object(endptr, nptr) || (const char *)(endptr + 1) <= nptr || (const char *)endptr >= nptr + at,
+            "the end pointer of a string to number function lies outside the string");
+        *endptr = (char *)nptr + end;
+    }
+    most += is_negative && most != 18446744073709551615ul;
+    if (overflows || number > most) {
+        __CPROVER_assert(!must_fit, "the number that atoi, atol or atoll reads fits the type of the result");
+        leanc_library_range_error();
+        return (long)most;
+    }
+    return (long)(is_negative ? -number : number);
+#pragma CPROVER check pop
+}
+
+#line 1 "<builtin-library-leanc_range_error_unread>"
+static void leanc_library_range_error(void)
+{
+}
+
+#line 1 "<builtin-library-leanc_range_error_noted>"
+int *__errno_location(void);
+
+static void leanc_library_range_error(void)
+{
+__CPROVER_HIDE:;
+    *__errno_location() = 34;
+}

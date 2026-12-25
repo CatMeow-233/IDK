@@ -26,7 +26,7 @@ from leanc.toolchain.tools import find_cbmc, find_clang
 HEAD = f'# 1 "{SOURCE}"\n'
 DECLARED = """typedef unsigned long size_t;
 char *strchr(const char *, int); char *strrchr(const char *, int); char *strcpy(char *, const char *); int strcmp(const char *, const char *);
-void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t); int printf(const char *, ...);
+void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t); int printf(const char *, ...); long strtol(const char *, char **, int);
 struct s { char *name; const char *text; }; struct pair { char a, b; }; union u { const char *text; char *name; };
 struct log { void (*emit)(char *); }; struct shared { char *slot[2]; }; typedef int four __attribute__((vector_size(16)));
 """
@@ -61,6 +61,8 @@ WRITING = {
     "const_through_a_call": 'skip("ab")[0] = 1;',
     "found": "*strchr(\"a/b\", '/') = 0;",
     "found_last": 'const char *path = "a/b"; char *end = strrchr(path, \'/\'); if (end) *end = 0;',
+    "behind_a_number": 'char *end; if (strtol("12", &end, 10) == 12) *end = 1;',
+    "end_of_a_number": 'const char *p = "01234567"; k = (int)strtol("12", (char **)p, 10);',
     "varying": 'char *p = passed(1, "ab"); *p = 1;',
     "another_type": 'char *p = "abcd"; *(short *)p = 1;',
     "record": 'struct pair *p = (struct pair *)"abcd"; p->b = 1;',
@@ -91,6 +93,7 @@ HONEST = {
     "member": 'struct s made = {"ab", "cd"}; struct s *p = &made; p->text = p->name; p->name = "ef"; look(p->name, k);',
     "const_dropped": 'const char *p = "ab"; char own[] = "ab"; const char *q = own; if (*(char *)p == 1) k = 0; *(char *)q = 1;',
     "found": 'char own[] = "a/b"; char *end = strchr(own, \'/\'); if (end) *end = 0; if (strchr("0123", own[0])) k = 0; const char *p = strrchr("a/b", \'/\'); if (p) k = *p;',
+    "number": 'char own[] = "12", *end; if (strtol("12", &end, 10) == 12 && *end == 0) k = (int)strtol(own, &end, 10); if (k == 12) *end = 0;',
     "varying": 'look(passed(1, "ab"), k);',
     "another_type": 'char own[] = "abcd"; short *p = (short *)own; *p = 1; k = *(const short *)"abcd";',
     "compound": 'char *p = (char[]){"ab"}; p[0] = 1; struct pair *q = &(struct pair){1, 2}; q->b = 1;',

@@ -114,6 +114,24 @@ def test_a_loop_of_an_own_model_is_no_obstacle(tmp_path, function, more):
     assert result.details["library_models"] == {"own": sorted([function, "putchar"]), "refused": []}
 
 
+CHARACTERS = """    char text[4] = {{0, '7', 0, 0}}, *end = text;
+    text[0] = (char)c;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    assert(isdigit((unsigned char)c) ? value % 10 == 7 && value >= 7 && end == text + {end} : value <= 7);
+    assert((isspace)((unsigned char)c) == 0 || value == 7);
+    assert(errno == 0 && atoi(text + 1) == 7);
+"""
+WITH_CHARACTERS = HARNESS.replace("<stdio.h>", "<stdio.h>\n#include <ctype.h>\n#include <errno.h>\n#include <stdlib.h>")
+
+
+@pytest.mark.parametrize(("end", "outcome"), [(2, Outcome.PASS), (1, Outcome.INCONCLUSIVE)])
+def test_the_character_table_and_the_numbers_keep_their_values(tmp_path, end, outcome):
+    result = _gate(tmp_path, "(unsigned char)c", CHARACTERS.format(end=end), harness=WITH_CHARACTERS)
+    assert result.outcome is outcome, result.summary
+    assert result.details["library_models"] == {"own": ["__ctype_b_loc", "atoi", "isspace", "putchar", "strtol"], "refused": []}
+
+
 BLOCK = (
     "    size_t n = (size_t)(c & 3) + 1;\n    char *block = malloc({size});\n    block[{last}] = 1;\n    assert(block[{last}] == 1);\n"
     "    free(block);\n"

@@ -3,10 +3,12 @@ from __future__ import annotations
 import re
 from collections.abc import Collection
 
+from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, CHARACTER_FUNCTIONS, NUMBER_FUNCTIONS
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 
 __all__ = [
     "BYTE_ARRAY_BUILT_INS",
+    "CHARACTER_TABLE",
     "ERRNO_FUNCTION",
     "FORMAT_ARGUMENT",
     "HAVOC_SLICE",
@@ -24,6 +26,7 @@ __all__ = [
 ]
 
 ERRNO_FUNCTION = "__errno_location"
+CHARACTER_TABLE = "__ctype_b_loc"
 MOVING_ALLOCATOR = "realloc"
 MODEL_CALLED_BY = {"bzero": "memset", MOVING_ALLOCATOR: "malloc"}
 HAVOC_SLICE = "__CPROVER_havoc_slice"
@@ -36,8 +39,8 @@ OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
-        "fputs", "tolower", "toupper", "__atomic_test_and_set", *FORMAT_ARGUMENT,
-        *OWN_ALLOCATORS, *MEMORY_WRITERS,
+        "fputs", "__atomic_test_and_set", *FORMAT_ARGUMENT, *OWN_ALLOCATORS, *MEMORY_WRITERS,
+        CHARACTER_TABLE, *CHARACTER_FUNCTIONS, *NUMBER_FUNCTIONS, *C23_STRING_TO_NUMBER_FUNCTIONS,
     }
 )
 MEASURED_MODELS: frozenset[str] = frozenset(

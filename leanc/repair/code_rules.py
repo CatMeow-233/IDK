@@ -13,8 +13,8 @@ WRITING_ADVICE = (
     f"Of the C library call only: {', '.join(sorted(LIBRARY_FUNCTIONS_WITH_CBMC_MODEL))}; assert(), errno, stdout and "
     f"stderr may be used too. CBMC has no body for {', '.join(sorted(LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL))}: a call "
     "keeps the cbmc gate from passing. Every other library function is refused unless a protected header's own macro or "
-    "static inline helper calls it. The <ctype.h> macros (isdigit, ...) are refused there too: compare with character "
-    "constants.",
+    "static inline helper calls it. The <ctype.h> functions take an unsigned char: write isdigit((unsigned char)c). atoi "
+    "is undefined for a number that does not fit an int: use strtol where the text may hold one.",
     "Make every helper function static unless a protected header declares it.",
     "No variable-length arrays: pass an array of run-time size as a flat pointer and its sizes, not as T a[n][k].",
 )

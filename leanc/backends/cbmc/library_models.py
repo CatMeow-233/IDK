@@ -13,7 +13,7 @@ from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_WRITERS, MOVING_ALLOCATOR, OWN_ALLOCATORS,
+    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_WRITERS, MOVING_ALLOCATOR, OWN_ALLOCATORS,
     STRING_CONVERSION, consumed_arguments, own_models, refused_models,
 )
 from leanc.toolchain.context import leanc_runtime_dir
@@ -26,6 +26,8 @@ __all__ = [
     "MEMORY_HELPER_PREFIX",
     "CHECKS_ON_AGAIN",
     "MEMORY_HELPERS",
+    "NOT_A_READ_OF_THE_TABLE",
+    "SHARED_HELPERS",
     "LIBRARY_MODEL_RULE_ID",
     "LibraryModels",
     "RefusedCall",
@@ -51,6 +53,10 @@ ALLOCATION_NEVER_FAILS = "leanc_allocation_never_fails"
 BLOCKS_OF_ELEMENTS = "leanc_blocks_of_elements"
 BLOCKS_OF_BYTES = "leanc_blocks_of_bytes"
 ERRNO_HELPER = "leanc_library_errno"
+RANGE_ERROR_NOTED = "leanc_range_error_noted"
+RANGE_ERROR_UNREAD = "leanc_range_error_unread"
+RANGE_ERROR_HELPER = "leanc_library_range_error"
+SHARED_HELPERS = ("leanc_character_class", "leanc_string_to_number")
 ALLOCATION_HELPER = "leanc_library_allocation_fails"
 MEMORY_HELPER_PREFIX = "__VERIFIER_leanc_"
 MEMORY_HELPERS = (
@@ -90,7 +96,8 @@ __CPROVER_HIDE:;
 }}
 """
 MEMORY_COMPARISON = "memcmp"
-ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON})
+READ_OF_A_CHARACTER_CLASS = ("side_effect", "dereference", "+", "dereference", "typecast")
+ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON, CHARACTER_TABLE})
 BLOCK_SIZE_CHECK = "leanc_model: the block has the size the program asks for"
 WRONG_BLOCK_SIZE = "CBMC does not give every block of the heap the size the program asks for, so nothing this run reports counts"
 BLOCKS_OF_BYTES_NOTE = (
@@ -105,6 +112,10 @@ MODEL_NOT_MEASURED = (
 BYTES_LOST = (
     "CBMC can lose bytes of what it writes when the size or the offset is no constant; use memcpy(), memset(), a loop, or "
     "__CPROVER_havoc_object() for a whole object"
+)
+NOT_A_READ_OF_THE_TABLE = (
+    "is used otherwise than the macros of <ctype.h> use it, and CBMC reports no write to a constant table; "
+    "call isalpha(), isdigit() or another function of <ctype.h> instead"
 )
 FORMAT_REMEDY = "pass a literal format whose %s arguments are string literals, and print other strings with fputs()"
 PADDING_COMPARED = (
@@ -228,6 +239,9 @@ def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[s
 def _model_text(functions: Collection[str], called: Collection[str], *, malloc_may_fail: bool, blocks_of_bytes: bool) -> str:
     sections = model_sections()
     texts = [sections[name] for name in functions]
+    texts += [sections[helper] for helper in SHARED_HELPERS if any(helper in text for text in texts)]
+    if any(RANGE_ERROR_HELPER in text for text in texts):
+        texts.append(sections[RANGE_ERROR_NOTED if ERRNO_FUNCTION in called else RANGE_ERROR_UNREAD])
     if any(ERRNO_HELPER in text for text in texts):
         texts.append(sections[ERRNO_CHANGED if ERRNO_FUNCTION in called else ERRNO_UNREAD])
     if any(ALLOCATION_HELPER in text for text in texts):
@@ -360,6 +374,8 @@ def _refusal(table: SymbolTable, reference: FunctionReference) -> str | None:
         if reference.arguments is None:
             return ARGUMENTS_NOT_VISIBLE
         return PADDING_COMPARED if _compares_padding(table, reference.arguments) else None
+    if reference.function == CHARACTER_TABLE:
+        return None if tuple(map(node_id, reference.enclosing)) == READ_OF_A_CHARACTER_CLASS else NOT_A_READ_OF_THE_TABLE
     if reference.function in BYTE_ARRAY_BUILT_INS | {HAVOC_SLICE}:
         return f"is called; {BYTES_LOST}"
     return f"is called; {MODEL_NOT_MEASURED}"

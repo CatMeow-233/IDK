@@ -1,5 +1,6 @@
 /* What Lean C's models admit: every "admitted" assertion must fail in CBMC, every "never" assertion must hold. */
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
@@ -106,6 +107,17 @@ static void values(void)
     ADMITTED(!was_set);
 }
 
+static void characters(void)
+{
+    int c = nondet_int(), found = (isdigit)('1');
+    ADMITTED(found == 1);
+    ADMITTED(found == 2048);
+    NEVER(found <= 0);
+    ADMITTED((isalpha)('a') != (isalpha)('a'));
+    ADMITTED(c >= -1 && c <= 255 && isdigit(c) == 2048);
+    NEVER(c >= -1 && c <= 255 && isdigit(c) != 0 && isdigit(c) != 2048);
+}
+
 int main(void)
 {
     const char *low = "a", *high = "b";
@@ -119,6 +131,7 @@ int main(void)
     case 6: output(); break;
     case 7: values(); break;
     case 8: ADMITTED(strcmp(low, high) != strcmp(low, high)); break;
+    case 9: characters(); break;
     }
     return 0;
 }

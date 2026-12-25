@@ -6,19 +6,33 @@ from leanc.lang.c_identifiers import HARNESS_INPUT_PREFIX, RESERVED_IDENTIFIER_R
 
 __all__ = [
     "ALLOWED_IMPORTS",
+    "C23_STRING_TO_NUMBER_FUNCTIONS",
+    "CHARACTER_FUNCTIONS",
+    "CHARACTER_TABLES",
     "COMPILER_RT_ARITHMETIC_HELPER_RE",
-    "CTYPE_TABLE_FUNCTIONS",
     "DANGEROUS_NAMES",
     "LIBC_NAMES",
     "LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL",
     "LIBRARY_FUNCTIONS_WITH_CBMC_MODEL",
+    "NUMBER_FUNCTIONS",
+    "STRING_TO_NUMBER_FUNCTIONS",
     "TERMINATION_NAMES",
     "forbidden_definition",
     "is_dangerous_import",
     "is_verifier_hook",
 ]
 
-LIBRARY_FUNCTIONS_WITH_CBMC_MODEL: frozenset[str] = frozenset(
+CHARACTER_TABLES: frozenset[str] = frozenset({"__ctype_b_loc", "__ctype_tolower_loc", "__ctype_toupper_loc"})
+CHARACTER_FUNCTIONS: frozenset[str] = frozenset(
+    {
+        "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace",
+        "isupper", "isxdigit", "tolower", "toupper",
+    }
+)
+STRING_TO_NUMBER_FUNCTIONS: frozenset[str] = frozenset({"strtol", "strtoll", "strtoul", "strtoull"})
+C23_STRING_TO_NUMBER_FUNCTIONS: frozenset[str] = frozenset(f"__isoc23_{name}" for name in STRING_TO_NUMBER_FUNCTIONS)
+NUMBER_FUNCTIONS: frozenset[str] = STRING_TO_NUMBER_FUNCTIONS | {"atoi", "atol", "atoll", "div", "ldiv", "lldiv"}
+LIBRARY_FUNCTIONS_WITH_CBMC_MODEL: frozenset[str] = CHARACTER_FUNCTIONS | NUMBER_FUNCTIONS | frozenset(
     {
         "memcpy", "memmove", "memset", "bzero", "memcmp",
         "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat", "strchr", "strrchr",
@@ -32,19 +46,12 @@ _NAMES_BEHIND_STANDARD_MACROS: frozenset[str] = frozenset(
     {
         "__assert_fail", "__assert_rtn", "_wassert", "stdout", "stderr",
         "__errno_location", "__error", "_errno", "__stack_chk_fail", "__stack_chk_guard",
+        *CHARACTER_TABLES, *C23_STRING_TO_NUMBER_FUNCTIONS,
     }
 )
 ALLOWED_IMPORTS: frozenset[str] = (
     LIBRARY_FUNCTIONS_WITH_CBMC_MODEL | LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL | _NAMES_BEHIND_STANDARD_MACROS
 )
-CTYPE_TABLE_FUNCTIONS: dict[str, tuple[str, ...]] = {
-    "__ctype_b_loc": (
-        "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace",
-        "isupper", "isxdigit",
-    ),
-    "__ctype_tolower_loc": ("tolower",),
-    "__ctype_toupper_loc": ("toupper",),
-}
 
 COMPILER_RT_ARITHMETIC_HELPER_RE = re.compile(
     r"^__(?:u?div|u?mod|mul|mulo|ashl|ashr|lshr|neg|u?cmp|popcount|parity|clz|ctz|ffs|bswap)[a-z]*[23]$"
@@ -72,7 +79,7 @@ _VERIFIER_HOOK_PREFIXES = ("__CPROVER", "__VERIFIER", "nondet_")
 _HARNESS_ENTRY_POINT = "main"
 
 LIBC_NAMES: frozenset[str] = (
-    ALLOWED_IMPORTS
+    (ALLOWED_IMPORTS - CHARACTER_FUNCTIONS - NUMBER_FUNCTIONS)
     | TERMINATION_NAMES
     | DANGEROUS_NAMES
     | frozenset(

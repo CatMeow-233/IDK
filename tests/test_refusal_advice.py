@@ -5,32 +5,26 @@ from integrity_support import DEFAULT_FLAGS, EXAMPLES, by_rule, compiled_integri
 from interface_support import HARNESS_TEXT, LOOP_SOURCE, MACRO_HEADER, SOURCE, InterfaceProject, messages
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.foundation.models import FailureReport, Location
 from leanc.foundation.status import Outcome
-from leanc.lang.c_lexer import CSource
-from leanc.pipeline.repair_progress import compare_key
 from leanc.rules.c_names import (
     ALLOWED_IMPORTS,
-    CTYPE_TABLE_FUNCTIONS,
     LIBRARY_FUNCTIONS_WITH_CBMC_MODEL,
     LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL,
 )
 from leanc.rules.c_symbols import LibraryReason, SymbolInterface, check_object_symbols
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
-from leanc.rules.iso_c_library import ISO_C_LIBRARY_NAMES
+from leanc.rules.library_models import OWN_MODELS
 from leanc.rules.preprocessor import FEATURE_TEST_MACROS
 from leanc.specs.loader import load_spec
 from leanc.toolchain.context import VerifyOptions, make_context
 
 REFUSED = "DANGEROUS_IMPORT"
-CTYPE_TABLE = "__ctype_b_loc"
 HARNESS_BODY = "in the verification harness"
-WITHOUT_MODEL, WITH_MODEL = "qsort", "tolower"
+WITHOUT_MODEL, WITH_MODEL = "qsort", "getenv"
 LIBRARY = {name: LibraryReason.C_LIBRARY.value for name in (WITHOUT_MODEL, WITH_MODEL)}
 DECLARED = SymbolInterface(frozenset(), LIBRARY, frozenset(), frozenset(LIBRARY))
 UNDECLARED = SymbolInterface(frozenset(), LIBRARY, frozenset())
 DIGIT_CALL = "isdigit((unsigned char)x[0])"
-DIGIT_TEST = "(x[0] >= '0' && x[0] <= '9')"
 DIGIT_SOURCE = "#include <ctype.h>\n" + LOOP_SOURCE.replace("size_t i = 0; i < len", "size_t i = 0 * (size_t){test}; i < len")
 SPAN_HEADER = MACRO_HEADER.replace("#include <strings.h>\n", "#include <string.h>\n#include <strings.h>\n").replace(
     "int eq_nocase", "static inline size_t nocase_span(const char *s) { return strspn(s, \"\"); }\nint eq_nocase"
@@ -48,17 +42,16 @@ FLAT_PARAMETER = "static int first(size_t n, size_t k, const int *a) { return n 
 USE_OF_FIRST = "    *out = first(1, 1, {argument});"
 
 
-def _refusal(name: str, interface: SymbolInterface, text: str | None = None):
-    source = None if text is None else CSource(text)
+def _refusal(name: str, interface: SymbolInterface):
     spec = load_spec(EXAMPLES / "safe_array_get" / "spec.yaml")
-    (found,) = check_object_symbols(spec, SOURCE, [(name, "U")], interface=interface, defined_elsewhere=set(), src=source)
+    (found,) = check_object_symbols(spec, SOURCE, [(name, "U")], interface=interface, defined_elsewhere=set())
     assert found.rule == REFUSED
     return found
 
 
-def test_the_allowlist_is_split_by_whether_cbmc_has_a_body():
-    assert LIBRARY_FUNCTIONS_WITH_CBMC_MODEL <= CBMC_LIBRARY_MODELS
-    assert LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL.isdisjoint(CBMC_LIBRARY_MODELS)
+def test_the_allowlist_is_split_by_whether_cbmc_gets_a_body():
+    assert LIBRARY_FUNCTIONS_WITH_CBMC_MODEL <= CBMC_LIBRARY_MODELS | OWN_MODELS
+    assert LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL.isdisjoint(CBMC_LIBRARY_MODELS | OWN_MODELS)
     functions = LIBRARY_FUNCTIONS_WITH_CBMC_MODEL | LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL
     assert {name for name in ALLOWED_IMPORTS - functions if not name.startswith("_")} == {"stdout", "stderr"}
 
@@ -78,47 +71,24 @@ def test_an_undeclared_project_function_is_not_sent_to_the_harness():
     assert "declare the project function in a protected header" in message and HARNESS_BODY not in message
 
 
-def test_a_ctype_refusal_names_the_macros_and_the_line_of_the_first():
-    text = "int f(int c)\n{\n    return isspace(c) || isdigit(c);\n}\n"
-    found = _refusal(CTYPE_TABLE, UNDECLARED, text)
-    assert "This file uses isdigit, isspace." in found.message and found.line == 3
-    assert "range test" in found.message and "allowed:" not in found.message
-    through_header = _refusal(CTYPE_TABLE, UNDECLARED, "int f(int c) { return helper(c); }\n")
-    assert "through a protected header" in through_header.message and through_header.line is None
-    assert {name for names in CTYPE_TABLE_FUNCTIONS.values() for name in names} <= ISO_C_LIBRARY_NAMES
-
-
-def test_a_definition_of_the_ctype_table_function_is_refused_as_a_definition():
+def test_a_definition_of_the_character_table_is_refused():
     spec = load_spec(EXAMPLES / "safe_array_get" / "spec.yaml")
-    (found,) = check_object_symbols(spec, SOURCE, [(CTYPE_TABLE, "T")], interface=UNDECLARED, defined_elsewhere=set())
-    assert found.rule == "SYMBOL_OVERRIDE" and "range test" not in found.message
+    (found,) = check_object_symbols(spec, SOURCE, [("__ctype_b_loc", "T")], interface=UNDECLARED, defined_elsewhere=set())
+    assert found.rule == "SYMBOL_OVERRIDE"
 
 
-def test_a_ctype_refusal_keeps_its_identity_when_the_calls_move():
-    def key(text: str) -> str:
-        found = _refusal(CTYPE_TABLE, UNDECLARED, text)
-        location = Location(file=found.file, line=found.line)
-        return compare_key(FailureReport(id="i", kind="policy", tool="leanc-integrity", property_id=found.rule, description=found.message, location=location))
-
-    assert key("int f(int c) { return isdigit(c); }\n") == key("\n\nint f(int c) { return isspace(c) + isdigit(c); }\n")
-
-
-def test_a_range_test_is_the_way_out_and_a_header_wrapper_of_the_macro_is_not(needs_clang, tmp_path):
-    direct = InterfaceProject(sources={SOURCE: DIGIT_SOURCE.replace("{test}", DIGIT_CALL)})
+@pytest.mark.parametrize("flag", ["-O0", "-O2"])
+def test_the_macros_and_the_functions_of_ctype_are_admitted_in_editable_code_and_in_a_header(needs_clang, tmp_path, flag):
     wrapper = "static inline int nocase_digit(const char *x) { return " + DIGIT_CALL + "; }\nint eq_nocase"
     header = MACRO_HEADER.replace("#include <stddef.h>\n", "#include <ctype.h>\n#include <stddef.h>\n").replace("int eq_nocase", wrapper)
-    through_header = {SOURCE: DIGIT_SOURCE.replace("{test}", "nocase_digit(x)")}
-    wrapped = InterfaceProject(header=header, sources=through_header)
-    function = InterfaceProject(header=header.replace("<ctype.h>\n", "<ctype.h>\n#undef isdigit\n"), sources=through_header)
-    explicit = InterfaceProject(sources={SOURCE: DIGIT_SOURCE.replace("{test}", DIGIT_TEST)})
-    for name, project in (("direct", direct), ("wrapped", wrapped)):
+    projects = {
+        "macro": InterfaceProject(sources={SOURCE: DIGIT_SOURCE.replace("{test}", DIGIT_CALL)}, flags=(flag,)),
+        "function": InterfaceProject(sources={SOURCE: DIGIT_SOURCE.replace("{test}", "(tolower)(x[0] & 1)")}, flags=(flag,)),
+        "header": InterfaceProject(header=header, sources={SOURCE: DIGIT_SOURCE.replace("{test}", "nocase_digit(x)")}, flags=(flag,)),
+    }
+    for name, project in projects.items():
         result = project.integrity(tmp_path / name)
-        (message,) = messages(result, REFUSED)
-        assert CTYPE_TABLE in message and ("This file uses isdigit" in message) is (name == "direct"), message
-        assert "header that uses the macro imports the same table" in message and "range test" in message
-    for name, project in (("explicit", explicit), ("function", function)):
-        passed = project.integrity(tmp_path / name)
-        assert passed.outcome is Outcome.PASS, passed.summary
+        assert result.outcome is Outcome.PASS, result.summary
 
 
 def test_a_header_wrapper_with_a_harness_body_is_the_way_out_for_an_unmodelled_function(needs_layout_tools, needs_clang, tmp_path):

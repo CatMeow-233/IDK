@@ -22,7 +22,7 @@ from leanc.lang.clang_ast import (
     is_constant_object,
 )
 from leanc.rules import clang_tree
-from leanc.rules.c_names import CTYPE_TABLE_FUNCTIONS
+from leanc.rules.c_names import CHARACTER_FUNCTIONS, CHARACTER_TABLES
 from leanc.rules.clang_nodes import (
     ADDRESS_OF,
     ARRAY_DECAY,
@@ -93,7 +93,7 @@ FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
         "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64", "__builtin_expect", "__builtin_constant_p",
         "__builtin_isnan", "__builtin_isinf", "__builtin_isinf_sign", "__builtin_isfinite", "__builtin_isnormal",
         "__builtin_fpclassify",
-        *chain(CTYPE_TABLE_FUNCTIONS, *CTYPE_TABLE_FUNCTIONS.values()),
+        *CHARACTER_TABLES, *CHARACTER_FUNCTIONS,
         *(f"__builtin_{name}{suffix}" for name in ("clz", "ctz", "popcount", "parity", "ffs") for suffix in INTEGER_SUFFIXES),
         *(f"__builtin_{name}{suffix}" for name in ("inf", "nan", "huge_val", "signbit") for suffix in FLOATING_SUFFIXES),
         *(
@@ -109,7 +109,7 @@ CHECKS_OF_THE_HARNESS = frozenset({"__CPROVER_assume", "__CPROVER_assert"})
 READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
     {
         "strlen", "strnlen", "strcmp", "strncmp", "memcmp", "memchr", "strchr", "strrchr", "strstr", "strspn", "strcspn",
-        "strpbrk",
+        "strpbrk", "atoi", "atol", "atoll",
     }
 )
 COPYING_LIBRARY_FUNCTIONS = frozenset({"memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat"})
