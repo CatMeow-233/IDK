@@ -299,6 +299,16 @@ def test_the_bounded_gate_accepts_a_field_behind_a_null_check(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_the_coverage_of_a_program_that_was_verified_twice_counts_no_inserted_check(tmp_path):
+    ctx = layout_project(tmp_path, source=BOX)
+    ctx.spec.verification.coverage = True
+    result = run_cbmc(ctx)
+    [covered] = result.details["coverage"].values()
+    assert result.outcome is Outcome.PASS and "pointers" in result.details["raw"], result.summary
+    assert covered["covered"] == covered["goals"] > 0 and result.details["unreached_code"] == {"files": {}}
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_bounded_gate_names_the_line_that_uses_a_pointer_without_a_known_object(tmp_path):
     result = run_cbmc(layout_project(tmp_path, source=BOX, harness=with_a_chosen_table(CALL_WITH_THE_TABLE.format("at"))))
     assert result.outcome is Outcome.INCONCLUSIVE and "used at src/w.c:7 in last_of()" in result.summary, result.summary

@@ -347,7 +347,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.gap_reasons.extend(implicit.gap_reasons())
     gate.diagnostics.extend(implicit.diagnostics())
     gate.record_warnings(verify_run)
-    verify_run = run_with_known_objects(gate, verify_run)
+    first_run, as_written = verify_run, gate.inputs
+    verify_run = run_with_known_objects(gate, first_run)
     gate.refuse_assigned_conditions(implicit.assigned_conditions)
     results = verify_run.output.results or []
     no_body_callers = gate.record_no_body_properties(results)
@@ -392,7 +393,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.details["constants"] = constants
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
-    _record_unreached_code(gate, verify_run)
+    gate.inputs = as_written
+    _record_unreached_code(gate, first_run)
     disagreement = native_disagreement(gate)
     if disagreement is not None:
         gate.diagnostics.append(disagreement)
