@@ -112,6 +112,18 @@ int main(void)
     return 0;
 }
 """,
+    "into a literal outside every function": """#include <string.h>
+struct record { short first; int second; };
+static struct record *record = &(struct record){1, 2};
+int main(void)
+{
+    unsigned char source[7];
+    memcpy((char *)record + 1, source, sizeof source);
+    __CPROVER_assert(((unsigned char *)record)[1] == source[0], "as the loop writes it");
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+""",
     "into an array longer than the window": """#include <string.h>
 __CPROVER_size_t nondet_size(void);
 int main(void)
@@ -158,6 +170,11 @@ int main(void)
     return 0;
 }
 """,
+}
+LITERALS = {
+    "&(struct record){1, 2}": "struct record record;",
+    "(struct record[2]){{1, 2}}": "struct record records[2];",
+    "&(int){1}": "int word, *of_the_word = &word;",
 }
 CUT_RECORD_RE = re.compile(r"^    if \(size .*\n", re.M)
 SHAPE_DEFINES = {
@@ -436,3 +453,12 @@ def test_the_sizes_of_the_objects_of_a_program(tmp_path, needs_cbmc, name):
     body, expected = SIZES[name]
     (tmp_path / "program.c").write_text(SIZES_PROGRAM % body)
     assert _sizes_found(symbol_table(tmp_path, "program.c")) == expected
+
+
+@pytest.mark.parametrize("literal", LITERALS)
+def test_a_literal_outside_every_function_is_an_object_of_its_unit(tmp_path, needs_cbmc, literal):
+    def found(place: str) -> ObjectSizes:
+        (tmp_path / "unit.c").write_text(f"struct record {{ short first; int second; }};\n{place}\n")
+        return object_sizes([symbol_table(tmp_path, "unit.c")])
+
+    assert found(f"void *place = {literal};") == found(f"void *place; {LITERALS[literal]}") != found("void *place;")
