@@ -7,6 +7,7 @@ from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platf
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
 from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
+from leanc.backends.cbmc.exact_stores import run_with_exact_stores
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
     OPERAND_AGREEMENT,
@@ -345,6 +346,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.gap_reasons.extend(implicit.gap_reasons())
     gate.diagnostics.extend(implicit.diagnostics())
     gate.record_warnings(verify_run)
+    verify_run, problem = run_with_exact_stores(gate, verify_run)
+    if problem is not None:
+        return gate.stopped(problem)
     first_run, as_written = verify_run, gate.inputs
     verify_run = run_with_known_objects(gate, first_run)
     gate.refuse_assigned_conditions(implicit.assigned_conditions)

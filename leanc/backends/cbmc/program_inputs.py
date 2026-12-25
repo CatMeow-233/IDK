@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import posixpath
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
 from functools import reduce
 from operator import or_
@@ -53,6 +53,7 @@ __all__ = [
     "prepare_inputs",
     "preprocessed_harness",
     "record_program",
+    "with_exact_stores",
     "with_library_models",
     "with_pointer_checks",
 ]
@@ -63,7 +64,7 @@ WITH_DEFINE = " with LEANC_VACUITY_CHECK"
 VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
-POINTERS_SUFFIX = "_pointers"
+POINTERS_SUFFIX, STORES_SUFFIX = "_pointers", "_stores"
 MANDATORY_CHECKS_DIR = "mandatory_checks"
 POINTER_CHECKS_DIR = f"{MANDATORY_CHECKS_DIR}{POINTERS_SUFFIX}"
 OPERANDS_DIR = "operands"
@@ -80,6 +81,7 @@ MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
 LIBRARY_UNIT, LITERAL_TEST_UNIT, KNOWN_OBJECT_UNIT = "+library_models.i", "+literal_test.i", "+known_object.i"
+WHOLE_PLACE_UNIT = "+whole_place.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -396,19 +398,29 @@ def prepare_inputs(
     )
 
 
+def _read_again(ctx: BackendContext, inputs: ProgramInputs, reads: Iterable[ReadUnit], suffix: str, library: str) -> ProgramInputs:
+    root = _build_root(ctx)
+    read = tuple((unit, again) for (unit, _), again in zip(inputs.read, reads))
+    units = [_with_text(unit, again.text_beside(inputs.program)) for unit, again in read]
+    return replace(
+        inputs,
+        verify=tuple(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, unit.verify) for unit in units),
+        vacuity=tuple(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, unit.vacuity) for unit in units if unit.vacuity is not None),
+        library=(*inputs.library, library),
+        read=read,
+    )
+
+
 def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs) -> ProgramInputs | None:
     checked = [read.with_pointer_checks for _, read in inputs.read]
     if inputs.unconverted is not None or None in checked:
         return None
-    root = _build_root(ctx)
-    units = [_with_text(unit, read.text_beside(inputs.program)) for (unit, _), read in zip(inputs.read, checked)]
-    known_object = _write(root, KNOWN_OBJECT_UNIT, known_object_model())
-    return replace(
-        inputs,
-        verify=tuple(_write(root / f"{VERIFY_DIR}{POINTERS_SUFFIX}", unit.target, unit.verify) for unit in units),
-        vacuity=tuple(_write(root / f"{VACUITY_DIR}{POINTERS_SUFFIX}", unit.target, unit.vacuity) for unit in units if unit.vacuity is not None),
-        library=(*inputs.library, known_object),
-    )
+    return _read_again(ctx, inputs, checked, POINTERS_SUFFIX, _write(_build_root(ctx), KNOWN_OBJECT_UNIT, known_object_model()))
+
+
+def with_exact_stores(ctx: BackendContext, inputs: ProgramInputs, model: str, shortened_records: Collection[str]) -> ProgramInputs:
+    exact = [read.with_exact_stores(shortened_records) for _, read in inputs.read]
+    return _read_again(ctx, inputs, exact, STORES_SUFFIX, _write(_build_root(ctx), WHOLE_PLACE_UNIT, model))
 
 
 def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:

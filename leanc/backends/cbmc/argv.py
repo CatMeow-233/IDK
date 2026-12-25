@@ -40,9 +40,9 @@ NO_MALLOC_MAY_FAIL_FLAG = "--no-malloc-may-fail"
 CBMC_DEFAULT_MALLOC_MAY_FAIL_MAJOR = 6
 _CBMC_MAJOR_RE = re.compile(r"^\s*(\d+)\.")
 
-Mode = Literal["verify", "pointers", "vacuity", "coverage", "paths"]
-MODES: tuple[str, ...] = ("verify", "pointers", "vacuity", "coverage", "paths")
-VERIFY_MODES = ("verify", "pointers")
+Mode = Literal["verify", "stores", "pointers", "vacuity", "coverage", "paths"]
+MODES: tuple[str, ...] = ("verify", "stores", "pointers", "vacuity", "coverage", "paths")
+VERIFY_MODES = ("verify", "stores", "pointers")
 COVER_MODES = ("coverage", "paths")
 
 

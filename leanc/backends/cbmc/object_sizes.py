@@ -15,7 +15,7 @@ from leanc.backends.cbmc.symbol_table import (
 from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
 from leanc.rules.record_layout import BITS_PER_BYTE
 
-__all__ = ["ALLOCATORS", "CBMC_LONGEST_FLATTENED_ARRAY", "ObjectSizes", "object_sizes"]
+__all__ = ["ALLOCATORS", "CBMC_LONGEST_FLATTENED_ARRAY", "ObjectSizes", "cuts_a_member", "object_sizes", "types_without_a_name"]
 
 CBMC_LONGEST_FLATTENED_ARRAY = 1000
 HEAP_ALLOCATORS = OWN_ALLOCATORS | {MOVING_ALLOCATOR}
@@ -162,6 +162,18 @@ def _cuts(types: TypeSizes, node: Any, at: str) -> str:
     return f"({at} - 1 < {size - 1} && n > {size} - {at}{f' || {at} < {size} && ({inside})' if inside else ''})"
 
 
+def cuts_a_member(types: TypeSizes, node: Any, at: int, n: int) -> bool:
+    size = _bytes(types, node)
+    if at >= size:
+        return False
+    if at > 0 and n > size - at:
+        return True
+    if node_id(node) in EQUAL_PARTS:
+        [element] = _members(types, node)
+        return cuts_a_member(types, element, at % _bytes(types, element), n)
+    return any(cuts_a_member(types, member, at - start // BITS_PER_BYTE, n) for member, start in _starts(types, node) if start <= at * BITS_PER_BYTE)
+
+
 def _is_flexible(types: TypeSizes, node: Any) -> bool:
     return any(named_sub(member, FLEXIBLE_KEY) is not None for member in _members(types, node))
 
@@ -214,6 +226,12 @@ def _cut_record(types: TypeSizes, node: Any, *, is_block: bool) -> tuple[str, st
     if size == UNKNOWN_SIZE:
         return ANY_STORE
     return ALWAYS if total == UNKNOWN_SIZE else where, _cuts(types, node, f"(at % {size})") if _members(types, node) else ""
+
+
+def types_without_a_name(table: SymbolTable) -> Iterator[Any]:
+    for symbol in table.values():
+        yield from _measured_types(symbol.value_node)
+        yield from (named_sub(node, "type") for node in _nodes(symbol.value_node) if node_id(node) == COMPOUND_LITERAL_ID)
 
 
 def _constant(argument: Any) -> int:
