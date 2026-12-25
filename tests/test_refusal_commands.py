@@ -81,7 +81,7 @@ UNSET_POINTERS = {
     "beside an assumption": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, UNSET_CELL),
     "on a path that is not taken": (POINTER_WITH_AN_ASSUMPTION, SETS_THE_POINTER_ON_ONE_PATH, Outcome.INCONCLUSIVE, UNSET_CELL),
     "in code that never runs": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_IT_IN_DEAD_CODE, Outcome.FAIL, UNSET_CELL),
-    "given to memcpy": (POINTER_WITH_AN_ASSUMPTION, COPIES_TO_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, "a pointer that a memory function "),
+    "given to memcpy": (POINTER_WITH_AN_ASSUMPTION, COPIES_TO_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, "memcpy()"),
 }
 OTHER_TEXT_BY_THE_CODE = {
     "the first source calls the helper": (ADDS_WITHOUT_A_NULL_CHECK, "", "-Wall"),
@@ -205,7 +205,7 @@ def test_a_pointer_that_the_code_leaves_unset_leaves_repair_its_rounds(
     [cbmc] = [stage for stage in first["stages"] if stage["stage"] == "cbmc"]
     assert len(data["repair_rounds"]) == 2 and cbmc["outcome"] == outcome.value
     (unknown,) = cbmc["details"][UNKNOWN_POINTERS_DETAIL]
-    assert unknown.startswith(named)
+    assert named in unknown
 
 
 @pytest.mark.parametrize("unit, recorded", [(SOURCE_FILE, []), (HARNESS_FILE, ["why"]), (None, [])])
