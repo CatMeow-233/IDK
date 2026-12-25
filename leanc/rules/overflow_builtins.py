@@ -18,6 +18,7 @@ from leanc.rules.clang_tree import (
     source_offset,
     spelled_type,
     typedefs_of,
+    without_casts,
 )
 
 __all__ = ["refuse_inexact_overflow_checks"]
@@ -31,12 +32,6 @@ INEXACT = (
 UNKNOWN_TYPES = "Lean C cannot tell the integer types of `{call}`, whose operands CBMC converts to the type of the result before it computes"
 NOT_SHOWN = "clang's syntax tree does not show every use of {name}, whose operands CBMC converts to the type of the result"
 _NAME_RE = re.compile(r"(?<![\w$])__builtin_(?:add|sub|mul)_overflow(?![\w$])")
-
-
-def _inner(node: dict) -> dict:
-    while node["kind"] in CASTS or node["kind"] == PARENTHESES:
-        [node] = children(node)
-    return node
 
 
 def _values(node: dict, integers: dict[str, IntegerType]) -> range | None:
@@ -64,7 +59,7 @@ def _calls(root: dict) -> Iterator[tuple[dict, list[dict], dict]]:
     for node in nodes(root):
         if node["kind"] == CALL:
             called, *arguments = children(node)
-            callee = _inner(called)
+            callee = without_casts(called)
             if callee["kind"] == REFERENCE and _NAME_RE.fullmatch(callee["referencedDecl"].get("name") or ""):
                 yield node, arguments, callee
 

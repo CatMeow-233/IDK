@@ -51,6 +51,7 @@ __all__ = [
     "spelled_type",
     "typedefs_of",
     "types_defined_inside",
+    "without_casts",
     "without_parentheses",
     "wrapped",
 ]
@@ -176,6 +177,12 @@ def nodes(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterato
         node = pending.pop()
         yield node
         pending.extend(reversed(below(node)))
+
+
+def without_casts(node: dict) -> dict:
+    while node["kind"] in CASTS or node["kind"] == PARENTHESES:
+        [node] = children(node)
+    return node
 
 
 def without_parentheses(node: dict) -> dict:

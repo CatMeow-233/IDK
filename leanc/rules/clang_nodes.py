@@ -157,10 +157,7 @@ def taken_addresses(root: dict) -> list[dict]:
 
 
 def _callee(call: dict) -> dict:
-    callee = inner(call)[0]
-    while callee[KIND_KEY] in (PARENTHESES, *CASTS):
-        callee = inner(callee)[0]
-    return callee.get("referencedDecl", {})
+    return clang_tree.without_casts(inner(call)[0]).get("referencedDecl", {})
 
 
 def callee_name(call: dict) -> str | None:

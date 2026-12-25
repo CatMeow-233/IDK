@@ -5,7 +5,8 @@ import re
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL
 from leanc.rules.clang_nodes import CALL, PARAMETER_DECL, REFERENCE
 from leanc.rules.clang_tree import (
-    CASTS, PARENTHESES, POINTER_CAST, TYPEDEF_DECL, RefusedCode, as_written, children, nodes, shown_code, source_offset, spelled_type, typedefs_of,
+    POINTER_CAST, TYPEDEF_DECL, RefusedCode, as_written, children, nodes, shown_code, source_offset, spelled_type, typedefs_of,
+    without_casts,
 )
 
 __all__ = [
@@ -102,9 +103,7 @@ def refuse_unprototyped_calls(root: dict, text: str) -> None:
 
 
 def _is_null(node: dict) -> bool:
-    while node["kind"] in CASTS or node["kind"] == PARENTHESES:
-        [node] = children(node)
-    return node.get("value") == NULL
+    return without_casts(node).get("value") == NULL
 
 
 def _names_a_function(typedef: dict) -> bool:

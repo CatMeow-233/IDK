@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from leanc.rules.clang_nodes import ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, SUBSCRIPT, UNARY_OPERATOR, inner
 from leanc.rules.clang_tree import (
-    CASTS, FIELD_DECL, MEMBER, PARENTHESES, RECORD_DECL, IntegerType, Wrap, end_offset, nodes, source_offset, spelled_type,
+    FIELD_DECL, MEMBER, RECORD_DECL, IntegerType, Wrap, end_offset, nodes, source_offset, spelled_type, without_casts,
 )
 from leanc.rules.constant_values import EvaluatedCode
 
@@ -75,15 +75,9 @@ def _records_by_name(declarations: Iterable[dict]) -> dict[str | None, list[dict
     return records
 
 
-def _without_casts(node: dict) -> dict:
-    while node["kind"] in (PARENTHESES, *CASTS):
-        [node] = inner(node)
-    return node
-
-
 def _is_moved(node: dict) -> bool:
     is_sum = node["kind"] == BINARY_OPERATOR and node["opcode"] in ADDITIONS and "*" in spelled_type(node["type"])
-    return (is_sum or node["kind"] == SUBSCRIPT) and all(_without_casts(part)["kind"] != INTEGER_LITERAL for part in inner(node))
+    return (is_sum or node["kind"] == SUBSCRIPT) and all(without_casts(part)["kind"] != INTEGER_LITERAL for part in inner(node))
 
 
 def _holds_a_moved_pointer(pointer: dict) -> bool:
