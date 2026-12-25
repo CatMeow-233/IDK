@@ -15,7 +15,7 @@ from leanc.rules.preprocessor import Origin, origin_lines
 
 __all__ = [
     "COMPOUND_LITERAL", "COMPUTED_JUMP", "HOP_PREFIX", "JUMP_INSIDE_AN_EXPRESSION", "JUMP_OUT_OF_A_DECLARATION", "KEPT_BY_A_CONDITION",
-    "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "block_ends", "goto_behind", "refuse_outliving_temporaries",
+    "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "block_ends", "goto_behind", "refuse_outliving_temporaries", "statement_end",
 ]
 
 LABEL, GOTO, COMPUTED_GOTO = "LabelStmt", "GotoStmt", "IndirectGotoStmt"
@@ -114,7 +114,7 @@ def _shared_depth(jump: Path, label: Path) -> int:
     return next((depth for depth, pair in enumerate(zip(jump, label)) if pair[0] is not pair[1]), min(len(jump), len(label)))
 
 
-def _statement_end(statement: dict, data: bytes) -> int:
+def statement_end(statement: dict, data: bytes) -> int:
     end = end_offset(statement)
     semicolon = _SEMICOLON_RE.match(data, end)
     return end if semicolon is None else semicolon.end()
@@ -125,7 +125,7 @@ def _round_of(function: _Function, jump: Path, label: Path, around: int, data: b
     block = function.block(node)
     if bisect_left(block.objects, block.places[id(first)]) < bisect_right(block.objects, block.places[id(last)]):
         return source_offset(first), source_offset(node, "end")
-    return source_offset(last), _statement_end(last, data)
+    return source_offset(last), statement_end(last, data)
 
 
 def _region_left(function: _Function, jump: Path, text: str, data: bytes) -> tuple[int, int] | None:
@@ -141,7 +141,7 @@ def _region_left(function: _Function, jump: Path, text: str, data: bytes) -> tup
     statement = jump[around + 1]
     if statement["kind"] == DECLARATION:
         raise RefusedCode(JUMP_OUT_OF_A_DECLARATION.format(code=shown_code(text, goto)), source_offset(goto))
-    return source_offset(statement), _statement_end(statement, data)
+    return source_offset(statement), statement_end(statement, data)
 
 
 def _blocks_left_by_jumps(function: _Function, text: str) -> list[Wrap]:
@@ -200,7 +200,7 @@ def block_ends(root: dict, text: str) -> tuple[Wrap, ...]:
         if node["kind"] in STATEMENTS_THAT_ARE_BLOCKS
         for block in _unmarked_blocks(node)
     }
-    return (*wraps, *(Wrap(place, _statement_end(block, data), "{ ", " }") for place, block in literals.items()))
+    return (*wraps, *(Wrap(place, statement_end(block, data), "{ ", " }") for place, block in literals.items()))
 
 
 def _outside_calls(node: dict) -> list[dict]:

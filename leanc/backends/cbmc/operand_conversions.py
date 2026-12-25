@@ -17,6 +17,7 @@ from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
+from leanc.rules.assembly import assembly_checks
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
@@ -288,7 +289,7 @@ class _Unit:
         behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
         truth_values, writes = truth_value_checks(code), literal_writes(code)
         optional = (*conversions.checks, *products, *narrowings)
-        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
+        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *assembly_checks(root, view))
         reserved = INSERTED_NAME_RE.search(view)
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))

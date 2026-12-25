@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from leanc.backends.counterexample.json_fields import as_dict
+from leanc.rules.assembly import LEFT_OUT_BY_CBMC
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import PROPERTY_CLASS_OF_INSERTED_CHECKS
 from leanc.rules.writable_literals import MAY_WRITE_TO_A_LITERAL
@@ -64,7 +65,7 @@ def property_class(property_id: str | None, description: str | None = None) -> s
         return "recursion"
     if description in PROPERTY_CLASS_OF_INSERTED_CHECKS:
         return PROPERTY_CLASS_OF_INSERTED_CHECKS[description]
-    if description in (UNSURE_QUOTIENT, MAY_WRITE_TO_A_LITERAL):
+    if description in (UNSURE_QUOTIENT, MAY_WRITE_TO_A_LITERAL, LEFT_OUT_BY_CBMC):
         return LIMIT_CLASS
     match = _PROPERTY_ID_RE.match(identifier)
     if match:
