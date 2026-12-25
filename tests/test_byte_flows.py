@@ -15,7 +15,7 @@ pytestmark = pytest.mark.usefixtures("needs_clang")
 
 DECLARED = """typedef unsigned long size_t; typedef unsigned char byte;
 void *memcpy(void *, const void *, size_t); void *memmove(void *, const void *, size_t); void *memset(void *, int, size_t); int memcmp(const void *, const void *, size_t);
-void *malloc(size_t); void *calloc(size_t, size_t); void *realloc(void *, size_t); void free(void *); char *strchr(const char *, int); long strtol(const char *, char **, int);
+void *malloc(size_t); void *calloc(size_t, size_t); void *realloc(void *, size_t); void free(void *); void bzero(void *, size_t); char *strchr(const char *, int); long strtol(const char *, char **, int);
 struct msg { byte kind; _Bool urgent; byte body[2]; }; typedef struct msg note_t; typedef note_t letter_t; typedef struct msg *msg_ref; typedef struct { byte kind; _Bool urgent; byte body[2]; } msg_t;
 typedef struct { _Bool on; byte level; } led_t; typedef led_t bank_t[2]; struct panel { byte size; bank_t banks[1]; }; struct wall { struct panel panel; }; struct room { struct wall wall; };
 typedef _Bool row_t[2]; typedef row_t board_t[2]; struct word { unsigned value; }; struct wire { byte bytes[8]; }; struct slot { void *data; size_t size; }; struct place { byte *at; }; struct hidden;
@@ -79,10 +79,18 @@ HONEST = {
     "member_from_bytes": ("struct entry { unsigned key; double rate; _Bool used; };", "struct entry e = {0}; memcpy(&e.key, wire, sizeof(unsigned)); memcpy(&e.rate, wire, 8); memcpy(&e.key, wire, 4); return on(&e.used);"),
     "bytes_beside_a_flag": (PUT, CLEARED + "put(m.body, wire, 2); memcpy(m.body, wire, 2); " + ON),
     "untyped_block": ("", "void *raw = malloc(sizeof(struct msg)); struct msg *m = raw; memset(m, 0, sizeof *m); int r = on(&m->urgent); free((void *)m); return r;"),
+    "blocks_of_two_types": (
+        "",
+        "struct msg *m = calloc(1, sizeof *m); int *a = malloc(8), *none = (void *)0; m = realloc(m, 8); a = realloc(a, 16); bzero(m, 4); bzero(a, 8); memset(m, 0, 4); memset(a, 0, 8);"
+        "int r = on(&m->urgent) + memcmp(m, a, 4) + (a == none); free(m); free(a); return r;",
+    ),
+    "const_dropped_for_free": (SUM, CLEARED + "const byte *copy = malloc(4); free((void *)copy); return (int)sum(&m, sizeof m) + on(&m.urgent);"),
+    "function_that_returns_a_flag": ("typedef _Bool check_t(int); static void kept(void *context) { check_t **p = context; *p = 0; }", CLEARED + "check_t *c; kept(&c); return (c == 0) - 1 + on(&m.urgent);"),
     "another_record": ("", CLEARED + "struct word w; memcpy(&w, wire, sizeof w); struct wire *b = (struct wire *)wire; return (int)w.value + b->bytes[1] + on(&m.urgent);"),
 }
 HONEST_IN_THE_HARNESS = {
     "compared": (WRONG_IN_THE_HARNESS["bytes_for_a_context"][0], CLEARED + "return compare(&m, &m);"), "read_as_bytes": HONEST["read_as_bytes"], "stored_as_one_type": HONEST["stored_as_one_type"],
+    "cleared_by_its_own_function": (LOAD, "struct msg m; cleared(&m); " + ON),
     "bytes_of_its_own": (SUM, "struct msg m; byte *p = (byte *)&m; for (int i = 0; i < 4; i++) p[i] = wire[0] & 1; memcpy(&m, p, 1); return (int)sum(&m, sizeof m) + on(&m.urgent);"),
 }
 
@@ -105,8 +113,9 @@ def _told(directory: Path, units: dict[str, str]) -> bool:
 
 def _units(helpers: str, body: str, *, in_harness: bool) -> dict[str, str]:
     function, call = f"int f(const byte *wire) {{ {body} }}\n", "_Alignas(8) byte wire[8] = {9, 9, 9, 9, 9, 9, 9, 9}; return f(wire) < -9;"
+    own = "static void cleared(void *to) { byte *at = to; for (int i = 0; i < 4; i++) at[i] = 0; }\n" if "cleared(" in body else ""
     editable, harness = (helpers, function) if in_harness else (f"{helpers}\n{function}", "int f(const byte *wire);\n")
-    return {"editable.c": f"{DECLARED}{editable}\n", "reader.c": DECLARED + READER, "harness.c": f"{DECLARED}{harness}int main(void) {{ {call} }}\n"}
+    return {"editable.c": f"{DECLARED}{editable}\n", "reader.c": DECLARED + READER, "harness.c": f"{DECLARED}{own}{harness}int main(void) {{ {call} }}\n"}
 
 
 @pytest.mark.parametrize(

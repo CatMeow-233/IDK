@@ -14,7 +14,6 @@ from leanc.rules.clang_tree import (
     BIT_FIELD_MARK, BOOL, CASTS, FIELD_DECL, INITIALISER_LIST, INTEGERS, MEMBER, PARENTHESES, POINTER_CAST, children, nodes, spelled_type,
     typedefs_of, without_casts, without_parentheses,
 )
-from leanc.rules.library_models import MEASURED_MODELS, OWN_MODELS
 from leanc.rules.writable_literals import VECTOR_LENGTH
 
 __all__ = ["ByteFlows", "Types", "byte_flows", "bytes_reach_a_truth_value", "members_of_unions"]
@@ -237,7 +236,7 @@ class _Unit:
         for node in nodes(self.root):
             parts = children(node)
             if node["kind"] == CALL:
-                (kept if called_function(node) in own | OWN_MODELS | MEASURED_MODELS else given).extend(parts[1:])
+                (kept if called_function(node) in own else given).extend(parts[1:])
             elif node["kind"] == INITIALISER_LIST:
                 given += parts
             elif node.get("opcode") == ASSIGNMENT and without_parentheses(parts[0])["kind"] == MEMBER:
