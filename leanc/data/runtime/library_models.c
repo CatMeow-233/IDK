@@ -570,17 +570,16 @@ static int __VERIFIER_leanc_way_among(const char *dst, __CPROVER_bool only_bytes
 {
 __CPROVER_HIDE:;
     __CPROVER_bool known_size = __VERIFIER_leanc_known_size(dst);
-    if (known_size && __VERIFIER_leanc_without_elements(dst)) {
-        if (__VERIFIER_leanc_known_offset(dst) && !__VERIFIER_leanc_loses_bytes_at(__CPROVER_OBJECT_SIZE(dst), __CPROVER_POINTER_OFFSET(dst))) {
-            return leanc_exact_store;
-        }
-        only_bytes = only_bytes || __CPROVER_OBJECT_SIZE(dst) > sizeof(leanc_window);
-    }
-    if (only_bytes || (leanc_blocks_are_bytes && !known_size && __VERIFIER_leanc_one_object(dst))) {
-        return leanc_plain_store;
+    __CPROVER_bool without_elements = known_size && __VERIFIER_leanc_without_elements(dst);
+    if (without_elements && __VERIFIER_leanc_known_offset(dst) &&
+        !__VERIFIER_leanc_loses_bytes_at(__CPROVER_OBJECT_SIZE(dst), __CPROVER_POINTER_OFFSET(dst))) {
+        return leanc_exact_store;
     }
     if (leanc_every_object_fits || (known_size && __CPROVER_OBJECT_SIZE(dst) <= sizeof(leanc_window))) {
         return leanc_through_the_window;
+    }
+    if (only_bytes || without_elements || (leanc_blocks_are_bytes && !known_size && __VERIFIER_leanc_one_object(dst))) {
+        return leanc_plain_store;
     }
     return leanc_with_both_ends;
 }

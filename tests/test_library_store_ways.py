@@ -42,8 +42,8 @@ WRITES = {
     "havoc_slice": "__CPROVER_havoc_slice(words, @SIZE@); __CPROVER_assume(k >= (@SIZE@) || place[k] == 7)",
     "a block of that size": "char *block = malloc(@SIZE@); memcpy(block, source, @SIZE@); memcpy(words, block, @SIZE@); free(block)",
 }
-LONG_COPIES = {
-    "into a record longer than the window": """#include <string.h>
+COPIES_WITHOUT = {
+    "into a record longer than the window": ("leanc_with_both_ends", """#include <string.h>
 __CPROVER_size_t nondet_size(void);
 struct packet { short count; char body[1100]; int sum; };
 int main(void)
@@ -60,8 +60,8 @@ int main(void)
     __CPROVER_assert(0, "reached");
     return 0;
 }
-""",
-    "into a long array of bytes beside words": """#include <string.h>
+"""),
+    "into a long array of bytes beside words": ("leanc_with_both_ends", """#include <string.h>
 __CPROVER_size_t nondet_size(void);
 int main(void)
 {
@@ -75,7 +75,21 @@ int main(void)
     __CPROVER_assert(0, "reached");
     return 0;
 }
-""",
+"""),
+    "to any place of a program without elements": ("leanc_plain_store", """#include <string.h>
+__CPROVER_size_t nondet_size(void);
+int main(void)
+{
+    static char text[24];
+    char source[5];
+    __CPROVER_size_t at = nondet_size(), n = nondet_size(), k = nondet_size();
+    __CPROVER_assume(at <= 19 && n <= 5 && k < 24);
+    memcpy(text + at, source, n);
+    __CPROVER_assert(text[k] == (k >= at && k < at + n ? source[k - at] : 0), "as the loop writes it");
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+"""),
 }
 WORD_AS_LONG_AS_BYTES = """#include <string.h>
 __CPROVER_size_t nondet_size(void);
@@ -161,9 +175,10 @@ def test_a_store_of_any_size_writes_every_byte_at_every_known_place(tmp_path, ne
         assert outcomes(tmp_path, program, models_text(table, replace(objects, lossy_places=frozenset()))) == LOST
 
 
-@pytest.mark.parametrize("copy", sorted(LONG_COPIES))
-def test_a_long_object_without_elements_is_written_without_the_ends(tmp_path, needs_cbmc, copy):
-    (tmp_path / "copy.c").write_text(LONG_COPIES[copy])
+@pytest.mark.parametrize("copy", sorted(COPIES_WITHOUT))
+def test_a_copy_that_does_not_need_a_way_that_costs_more(tmp_path, needs_cbmc, copy):
+    way, program = COPIES_WITHOUT[copy]
+    (tmp_path / "copy.c").write_text(program)
     models = models_text(symbol_table(tmp_path, "copy.c"))
-    without_ends = models.replace("return leanc_with_both_ends;", '__CPROVER_assert(0, "both ends"); return leanc_with_both_ends;')
-    assert without_ends != models and outcomes(tmp_path, ("copy.c",), without_ends) == HOLDS
+    without = models.replace(f"return {way};", f'__CPROVER_assert(0, "{way}"); return {way};')
+    assert without != models and outcomes(tmp_path, ("copy.c",), without) == HOLDS
