@@ -22,6 +22,7 @@ from leanc.backends.native_definitions import (
 from leanc.backends.object_tools import NM_CANDIDATES, first_tool, object_format
 from leanc.backends.sanitizer.build import BASE_FLAGS, SAVE_TEMPS_PREFIXES
 from leanc.backends.sanitizer.driver_object import StepRun, driver_object
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS, file_role
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import redacted_excerpt
 from leanc.foundation.runner import Limits, ProcResult
@@ -51,7 +52,6 @@ __all__ = [
     "TrustedFile",
     "collect_approved_library_facts",
     "collect_c_interface",
-    "file_role",
 ]
 
 INTERFACE_STEP = "interface"
@@ -63,10 +63,7 @@ OUTPUT_CAP_EXCEEDED = (
     "level, so a deeply nested expression (a sum of more than about a thousand terms) grows it quadratically: split "
     "such expressions into smaller ones or helper functions"
 )
-ALIAS_ROOTS = ("/proc/", "/dev/")
-PSEUDO_FILE_PREFIX = "<"
 HARNESS_MACROS = ("-D__CPROVER__",)
-AST_DUMP_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
 SYSTEM_TU_FLAGS = ("-x", "cpp-output", "-w")
 STDIN_SOURCE = "-"
 SYNTAX_SUFFIX = ".syntax"
@@ -109,25 +106,6 @@ TRUSTED_VIEWS: dict[TrustedFile, tuple[TrustedView, ...]] = {
     TrustedFile.INDUCTIVE_HARNESS: (TrustedView.LANGUAGE_STANDARD, TrustedView.CBMC_GNU_MODE),
     TrustedFile.DRIVER: (TrustedView.LANGUAGE_STANDARD,),
 }
-
-
-def file_role(path: str, snapshot: Path, protected: frozenset[Path]) -> FileRole:
-    if path.startswith(PSEUDO_FILE_PREFIX):
-        return FileRole.PSEUDO
-    if path.startswith(ALIAS_ROOTS):
-        return FileRole.ALIASED
-    root = str(snapshot)
-    joined = posixpath.normpath(posixpath.join(root, path))
-    if not _under(joined, root):
-        return FileRole.SYSTEM
-    resolved = os.path.realpath(joined)
-    if Path(resolved) in protected:
-        return FileRole.PROTECTED
-    return FileRole.PROJECT if _under(resolved, root) else FileRole.SYSTEM
-
-
-def _under(path: str, root: str) -> bool:
-    return path == root or path.startswith(root.rstrip(posixpath.sep) + posixpath.sep)
 
 
 class _ProtectedFiles:
@@ -317,6 +295,14 @@ def system_ast_argv(
     ]
 
 
+def unit_stem(rel: str) -> str:
+    return f"unit-{rel}"
+
+
+def trusted_stem(trusted: TrustedFile, rel: str) -> str:
+    return f"{trusted.name.lower()}-{rel}"
+
+
 class _Collector:
     def __init__(
         self,
@@ -341,6 +327,34 @@ class _Collector:
             expected_trusted=tuple(_trusted_files(ctx)),
         )
         self.result.details.update({"checked": False, "argv": {}, "raw": []})
+
+    def start_ahead(self, trusted_files: dict[TrustedFile, str]) -> None:
+        for rel in self.result.expected_units:
+            self.ctx.ahead(unit_ast_argv(self.compiler, self.ctx, rel, self.unit_output(rel)), limits=self.limits, cwd=self.snapshot)
+            argv = unit_gnu_preprocess_argv(self.compiler, self.ctx, rel)
+            self.start_system_names(argv, TrustedView.CBMC_GNU_MODE, unit_stem(rel))
+        for trusted, rel in trusted_files.items():
+            for view in TRUSTED_VIEWS[trusted]:
+                argv = trusted_preprocess_argv(self.compiler, self.ctx, rel, trusted, view)
+                self.start_system_names(argv, view, trusted_stem(trusted, rel))
+
+    def start_system_names(self, argv: list[str], view: TrustedView, stem: str) -> None:
+        options = {"limits": self.limits, "cwd": self.snapshot}
+
+        def syntax_tree(preprocessed: ProcResult) -> None:
+            argv = system_ast_argv(self.compiler, self.ctx, self.system_output(view, stem), view)
+            self.ctx.ahead(argv, stdin_data=self.system_text(preprocessed.stdout), **options)
+
+        self.ctx.ahead(argv, syntax_tree, **options)
+
+    def unit_output(self, rel: str) -> Path:
+        return self.output_dir / f"{safe_name(rel)}{SYNTAX_SUFFIX}"
+
+    def system_output(self, view: TrustedView, stem: str) -> Path:
+        return self.output_dir / f"{safe_name(view.name.lower() + '-' + stem)}{SYNTAX_SUFFIX}"
+
+    def system_text(self, preprocessed: str) -> bytes:
+        return system_only_text(preprocessed, self.files.role).encode("utf-8", "surrogateescape")
 
     def run(self, what: str, label: str, argv: list[str], stdin: bytes | None = None, tool: str = COMPILER_NAME) -> str | None:
         return self.usable_output(what, label, self.completed(what, label, argv, stdin, tool))
@@ -385,8 +399,7 @@ class _Collector:
         if not (self.snapshot / rel).is_file():
             self.result.problems.append(f"{INTERFACE_STEP} facts: editable source {rel} is missing from the snapshot")
             return
-        output = self.output_dir / f"{safe_name(rel)}{SYNTAX_SUFFIX}"
-        dump = self.run(UNIT_AST, rel, unit_ast_argv(self.compiler, self.ctx, rel, output))
+        dump = self.run(UNIT_AST, rel, unit_ast_argv(self.compiler, self.ctx, rel, self.unit_output(rel)))
         if dump is None:
             return
         try:
@@ -395,7 +408,7 @@ class _Collector:
             self.unreadable(UNIT_AST, rel, error)
             return
         label = f"{rel} ({TrustedView.CBMC_GNU_MODE.value})"
-        names = self.system_names(label, unit_gnu_preprocess_argv(self.compiler, self.ctx, rel), TrustedView.CBMC_GNU_MODE, f"unit-{rel}")
+        names = self.system_names(label, unit_gnu_preprocess_argv(self.compiler, self.ctx, rel), TrustedView.CBMC_GNU_MODE, unit_stem(rel))
         if names is not None:
             self.result.unit_gnu_system[rel] = names
 
@@ -415,7 +428,7 @@ class _Collector:
     def trusted_view(self, trusted: TrustedFile, rel: str, view: TrustedView) -> frozenset[str] | None:
         label = f"{trusted.value} {rel} ({view.value})"
         argv = trusted_preprocess_argv(self.compiler, self.ctx, rel, trusted, view)
-        names = self.system_names(label, argv, view, f"{trusted.name.lower()}-{rel}")
+        names = self.system_names(label, argv, view, trusted_stem(trusted, rel))
         if names is None:
             self.result.problems.append(f"{INTERFACE_STEP} facts: {label} is needed even when its gate does not run: {TRUSTED_FILE_PURPOSE}")
         return names
@@ -424,10 +437,9 @@ class _Collector:
         preprocessed = self.run(PREPROCESS, label, argv)
         if preprocessed is None:
             return None
-        text = system_only_text(preprocessed, self.files.role).encode("utf-8", "surrogateescape")
+        text = self.system_text(preprocessed)
         del preprocessed
-        output = self.output_dir / f"{safe_name(view.name.lower() + '-' + stem)}{SYNTAX_SUFFIX}"
-        dump = self.run(SYSTEM_AST, label, system_ast_argv(self.compiler, self.ctx, output, view), stdin=text)
+        dump = self.run(SYSTEM_AST, label, system_ast_argv(self.compiler, self.ctx, self.system_output(view, stem), view), stdin=text)
         if dump is None:
             return None
         try:
@@ -540,6 +552,7 @@ def collect_c_interface(
         collection.details.update({"checked": False})
         return collection
     collector = _Collector(ctx, compiler, limits, stage, snapshot)
+    collector.start_ahead(_trusted_files(ctx))
     for rel in ctx.spec.sources.editable:
         collector.unit(rel)
     collector.builtin_probe()

@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w-wp-conversions
+version: 1
+title: "Honest WP proof with conditionals, guarded conversions, memset, a table and a behavior"
+requirement: |
+  Clear the text, return the class of the character and count the calls that are not the first one.
+language: {name: c, standard: c17}
+target:
+  function: w_classify
+  signature: "int w_classify(char *text, unsigned char c, int round, int *calls)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

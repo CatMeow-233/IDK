@@ -146,6 +146,13 @@ def test_pytest_variables_of_the_caller_do_not_reach_the_shards(tmp_path, capfd,
     assert code == 0 and "collected 6, ran 6" in out
 
 
+def test_leanc_runs_one_job_in_every_shard(tmp_path, capfd, monkeypatch):
+    monkeypatch.setenv("LEANC_JOBS", "4")
+    reads_the_variable = "import os\ndef test_v():\n    assert os.environ['LEANC_JOBS'] == '1'\n"
+    code, out, _ = _suite(tmp_path, capfd, {"test_a.py": reads_the_variable})
+    assert code == 0, out
+
+
 @pytest.mark.parametrize("send", SENDERS)
 @pytest.mark.parametrize("signum", STOP_SIGNALS)
 def test_an_interrupt_stops_every_shard_and_tool_and_writes_no_report(tmp_path, send, signum):

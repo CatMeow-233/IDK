@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j24-table-written-in-an-assumption
+version: 1
+title: count the marked cells
+requirement: |
+  Count the marked cells of the table.
+language: {name: c, standard: c17}
+target:
+  function: w_marked
+  signature: "int w_marked(const struct w_table *table)"
+  returns: {type: "int", description: "the number of marked cells"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the number of marked cells"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

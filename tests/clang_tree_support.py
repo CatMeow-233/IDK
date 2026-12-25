@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import subprocess
 
-from leanc.backends.c_interface import AST_DUMP_FLAGS
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.lang.clang_ast import KIND_KEY, PLACE_KEY, RECORD_DECL, TYPEDEF_DECL, placed_declarations
 from leanc.rules.unmodelled_c import unmodelled_code
 from leanc.toolchain.tools import find_clang

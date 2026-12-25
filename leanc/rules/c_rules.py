@@ -82,7 +82,8 @@ RULES: dict[str, str] = {
     "_Nonnull/_Nullable/__pascal/__regcall, _Float16/_Float32x/_Float64x/__bf16, long double and _Complex (sizeof, "
     "_Alignof and _Alignas of long double excepted), __auto_type, __PRETTY_FUNCTION__, the "
     "ext_vector_type/address_space/matrix_type/ms_struct attributes, a parenthesis inside a literal of an attribute, "
-    "the range [a ... b] of an array designator)",
+    "the range [a ... b] of an array designator, a typeof of a comparison, a logical operator, ?: or a comma, an octal "
+    "escape before a digit, \\e, an escape with braces)",
     "PRAGMA": "a #pragma / _Pragma other than '#pragma once' (they can disable CBMC checks or diagnostics)",
     "LINE_DIRECTIVE": "#line or GNU linemarkers (they re-attribute code, e.g. mark it as a system header)",
     "TRIGRAPH": "trigraph sequences (??= ??/ ??' ??( ??) ??! ??< ??> ??-), comments and string literals included: "
@@ -185,7 +186,7 @@ _SANITIZER_SUPPRESSION_PREFIX = "no_sanitize"
 _ATTRIBUTE_RULES: dict[str, str] = {
     **dict.fromkeys(("constructor", "destructor", "section", "used", "retain", "init_priority", "cleanup"),
                     "CONSTRUCTOR"),
-    **dict.fromkeys(("weak", "weakref", "alias", "ifunc", "visibility", "selectany", "externally_visible"),
+    **dict.fromkeys(("weak", "weakref", "alias", "ifunc", "internal_linkage", "visibility", "selectany", "externally_visible"),
                     "SYMBOL_OVERRIDE"),
     **dict.fromkeys(("disable_sanitizer_instrumentation", "no_address_safety_analysis"), "SANITIZER_SUPPRESSION"),
     **dict.fromkeys(("optimize", "mode", *TARGET_ATTRIBUTES), "TOOL_DIVERGENCE"),

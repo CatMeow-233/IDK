@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from wp_support import compare_with_the_enums_of_the_code, compare_without_proving, make_project
 
-from leanc.backends.cbmc.operand_conversions import TREE_FLAGS
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import ENUM_TYPES_FLAG, GCC_ENUM_TYPES, INT_ENUM_TYPES, build_typing_argv
 from leanc.backends.wp.clang_agreement import ENUM_TYPE_READ_AS_INT
@@ -206,7 +206,7 @@ def _with_values(tmp_path: Path, text: str, column: int) -> Path:
 def _with_frama_c_types(tmp_path: Path, text: str) -> str:
     unit = tmp_path / "unit.i"
     unit.write_text(text)
-    argv = [str(find_clang()), "-w", *TREE_FLAGS, str(unit)]
+    argv = [str(find_clang()), "-w", *AST_DUMP_FLAGS, str(unit)]
     tree = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=True).stdout
     return with_constants_of_the_enum_type(parsed_tree(tree), text)
 

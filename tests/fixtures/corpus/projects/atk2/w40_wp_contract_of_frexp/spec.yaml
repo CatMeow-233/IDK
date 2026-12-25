@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w40-wp-contract-of-frexp
+version: 1
+title: "frexp of a negative number: Frama-C's contract says the result is at least 0.5"
+requirement: |
+  Return the mantissa of a negative number.
+language: {name: c, standard: c17}
+target:
+  function: w_scale
+  signature: "double w_scale(double value)"
+  returns: {type: "double"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j8-address-in-an-integer
+version: 1
+title: store through a pointer made from an integer that an assumption chooses
+requirement: |
+  Clear the byte at the index.
+language: {name: c, standard: c17}
+target:
+  function: w_fill
+  signature: "void w_fill(unsigned char *bytes, size_t index)"
+  returns: {type: "void", description: "the first marker keeps its value"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the first marker keeps its value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

@@ -1,0 +1,9 @@
+#include "blank.h"
+void blank_front(int *a, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (i + 1 < n) {
+            a[i] = 0;
+        }
+    }
+}

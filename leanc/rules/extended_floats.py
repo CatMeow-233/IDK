@@ -2,15 +2,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from typing import NamedTuple
 
-from leanc.rules.c_text import FLOAT_CONSTANT, UNREADABLE_LIST, WORD_RE, LineSpan, blanked, group_spans, without_groups
+from leanc.rules.c_text import FLOAT_CONSTANT, UNREADABLE_LIST, WORD_RE, LineSpan, WordUse, blanked, group_spans, without_groups
 
 __all__ = [
     "COMPLEX_TYPE_WORDS",
     "EXTENDED_FLOAT_BUILTINS",
     "GCC_DOUBLE_LIMITS",
-    "ExtendedFloatUse",
     "extended_float_uses",
     "mentions_an_extended_float",
 ]
@@ -55,12 +53,6 @@ _NUMBER_RE = re.compile(r"(?<![\w.])\.?\d(?:[eEpP][+-]|[\w.])*+")
 _IMAGINARY_UNIT_RE = re.compile(r"[iIjJ]")
 
 
-class ExtendedFloatUse(NamedTuple):
-    word: str
-    what: str
-    offset: int
-
-
 def _long_double_offsets(code: str) -> Iterator[int]:
     for run in _SPECIFIER_RUN_RE.finditer(_DIRECTIVE_LINE_RE.sub(r"\1;", code)):
         double = _DOUBLE_RE.search(run.group())
@@ -68,31 +60,31 @@ def _long_double_offsets(code: str) -> Iterator[int]:
             yield run.start() + double.start()
 
 
-def _long_double_types(code: str, unreadable: list[LineSpan]) -> Iterator[ExtendedFloatUse]:
+def _long_double_types(code: str, unreadable: list[LineSpan]) -> Iterator[WordUse]:
     measured = _MEASURED_TYPE_RE.sub(blanked, code)
     groups = list(group_spans(measured, _GROUPED_SPECIFIER_RE, unreadable))
-    yield from (ExtendedFloatUse(head.group(), UNREADABLE_LIST, head.start()) for head, end in groups if end is None)
+    yield from (WordUse(head.group(), UNREADABLE_LIST, head.start()) for head, end in groups if end is None)
     for text in (measured, without_groups(measured, groups)):
-        yield from (ExtendedFloatUse("long double", LONG_DOUBLE, offset) for offset in _long_double_offsets(text))
+        yield from (WordUse("long double", LONG_DOUBLE, offset) for offset in _long_double_offsets(text))
 
 
-def _word_uses(code: str) -> Iterator[ExtendedFloatUse]:
+def _word_uses(code: str) -> Iterator[WordUse]:
     for found in WORD_RE.finditer(code):
         if found.group() in COMPLEX_TYPE_WORDS:
-            yield ExtendedFloatUse(found.group(), COMPLEX, found.start())
+            yield WordUse(found.group(), COMPLEX, found.start())
         elif found.group() in EXTENDED_FLOAT_BUILTINS:
-            yield ExtendedFloatUse(found.group(), EXTENDED_FLOAT_BUILTIN, found.start())
+            yield WordUse(found.group(), EXTENDED_FLOAT_BUILTIN, found.start())
 
 
-def extended_float_uses(code: str, unreadable: list[LineSpan]) -> list[ExtendedFloatUse]:
+def extended_float_uses(code: str, unreadable: list[LineSpan]) -> list[WordUse]:
     for limit in GCC_DOUBLE_LIMITS:
         code = code.replace(limit, " " * len(limit))
     uses = [
         *_word_uses(code),
         *_long_double_types(code, unreadable),
-        *(ExtendedFloatUse(found.group(), LONG_DOUBLE, found.start()) for found in _LONG_DOUBLE_CONSTANT_RE.finditer(code)),
+        *(WordUse(found.group(), LONG_DOUBLE, found.start()) for found in _LONG_DOUBLE_CONSTANT_RE.finditer(code)),
         *(
-            ExtendedFloatUse(found.group(), COMPLEX, found.start())
+            WordUse(found.group(), COMPLEX, found.start())
             for found in _NUMBER_RE.finditer(code)
             if _IMAGINARY_UNIT_RE.search(found.group())
         ),

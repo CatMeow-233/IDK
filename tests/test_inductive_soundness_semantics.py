@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from goto_pipeline_support import INDUCTIVE_MODELS, PROPERTY_HOLDS, include_args, run_tool, tool
+from goto_pipeline_support import INDUCTIVE_MODELS, PROPERTY_HOLDS, include_args, inductive_models_text, run_tool, tool
 from inductive_build_support import TALLY_SOURCE
 from inductive_gate_support import VERIFY_LABEL
 from inductive_soundness_support import (
@@ -34,7 +34,7 @@ STATIC_LOOP_LINE = 8
 LOCAL_STATIC_LOOP_LINE = 7
 COPY_INDEX_LINE = 16
 SCRATCH_OBJECT = "__CPROVER_object_whole(scratch)"
-HAVOC_STATEMENT = "__CPROVER_havoc_slice(dst, n);"
+HAVOC_STATEMENT = "LEANC_FORGET(dst, n)\n"
 MEMSET_ASSIGNS = "memset.assigns."
 FREE_FREES = "free.frees."
 LOOP_DECREASES = "tally_below.loop_decreases."
@@ -86,7 +86,8 @@ def test_a_free_inside_a_contracted_loop_fails_its_frees_check(tmp_path, source,
 
 
 def test_loop_contracts_without_dfcc_miss_the_library_write_that_dfcc_reports(tmp_path):
-    linked = run_tool([tool("goto-cc"), "-o", "prog.goto", str(INDUCTIVE_MODELS), str(LIB_FRAME_PROGRAM)], tmp_path)
+    (tmp_path / "models.c").write_text(inductive_models_text(), encoding="utf-8")
+    linked = run_tool([tool("goto-cc"), "-o", "prog.goto", "models.c", str(LIB_FRAME_PROGRAM)], tmp_path)
     assert linked.returncode == 0, linked.stderr
     found = {}
     for name, flags in (("legacy", LEGACY_INSTRUMENTATION), ("dfcc", DFCC_INSTRUMENTATION)):

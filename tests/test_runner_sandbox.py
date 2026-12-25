@@ -136,7 +136,7 @@ def test_rlimit_cpu_stops_busy_loop(tmp_path):
     t0 = time.monotonic()
     res = run_command([SH, "-c", "while :; do :; done"], cwd=tmp_path, limits=Limits(timeout_s=30, cpu_s=1))
     assert res.timed_out is False
-    assert res.signal in (signal.SIGXCPU, signal.SIGKILL)
+    assert res.signal == signal.SIGXCPU
     assert time.monotonic() - t0 < 10
 
 
@@ -359,7 +359,7 @@ def test_sandbox_output_cap_and_cpu_limit(sandbox, tmp_path):
     t0 = time.monotonic()
     res = _sb_run(sandbox, [SH, "-c", "while :; do :; done"], tmp_path, limits=Limits(timeout_s=30, cpu_s=1))
     assert time.monotonic() - t0 < 10 and res.timed_out is False
-    assert res.exit_code in (BWRAP_SIGNAL_EXIT_BASE + signal.SIGXCPU, BWRAP_SIGNAL_EXIT_BASE + signal.SIGKILL)
+    assert res.exit_code == BWRAP_SIGNAL_EXIT_BASE + signal.SIGXCPU
 
 
 def test_sandbox_missing_executable_fails_cleanly(sandbox, tmp_path):

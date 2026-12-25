@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: pointer-of-an-assumption
+version: 1
+title: two reads through a pointer that only an assumption sets
+requirement: |
+  keeps returns 1 when *p keeps its value while *cell becomes 9.
+language: {name: c, standard: c17}
+target:
+  function: keeps
+  signature: "int keeps(const int *p, int *cell)"
+  params:
+    - {name: p, type: "const int *", description: "the element that is read"}
+    - {name: cell, type: "int *", description: "the element that is written"}
+  returns:
+    type: int
+    description: "1 if *p kept its value"
+contract:
+  preconditions:
+    - {id: PRE1, text: "p and cell point to elements of one array"}
+  postconditions:
+    - {id: POST1, text: "the result is 1 (wrong if p == cell and *p is not 9)"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/keep.c]
+  headers: [include/keep.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_keep.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 5
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

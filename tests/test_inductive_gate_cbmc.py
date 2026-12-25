@@ -14,6 +14,8 @@ from inductive_gate_support import (
 )
 from inductive_replay_support import cbmc_checked, load_recording
 
+from leanc.backends.cbmc.library_models import inductive_library
+from leanc.backends.inductive import build as inductive_build
 from leanc.backends.inductive import build_inductive, run_inductive
 from leanc.backends.inductive.probes import is_probe
 from leanc.backends.inductive.program import BuildMode
@@ -260,7 +262,8 @@ def cbmc_problems(argv):
     return " ".join(str(message.get("messageText")) for message in messages if message.get("messageType") in ("ERROR", "WARNING"))
 
 
-def test_without_no_library_cbmc_links_library_bodies_after_dfcc(tmp_path):
+def test_without_no_library_cbmc_links_library_bodies_after_dfcc(tmp_path, monkeypatch):
+    monkeypatch.setattr(inductive_build, "inductive_library", lambda _, *rest, **ranges: inductive_library(set(), *rest, **ranges))
     for argv in built_argvs(iset_context(tmp_path, "fixed")):
         assert "Linking library function 'realloc' failed" in cbmc_problems(without_no_library(argv))
         assert cbmc_problems(argv) == ""

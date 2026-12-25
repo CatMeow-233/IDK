@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from leanc.backends.cbmc.bodiless import (
     DependentViolation,
@@ -12,6 +13,7 @@ from leanc.backends.cbmc.bodiless import (
 from leanc.backends.cbmc.compile_flags import forced_include_reasons
 from leanc.backends.cbmc.execution import (
     MAX_LISTED_ITEMS,
+    MEMORY_REMEDY,
     TOOL,
     CbmcRun,
     error_diagnostics,
@@ -21,15 +23,22 @@ from leanc.backends.cbmc.execution import (
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.properties import PropertyTally
+from leanc.backends.cbmc.unknown_pointers import lost_store
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.loop_progress import repeated_iterations
-from leanc.backends.counterexample.properties import property_class
+from leanc.backends.counterexample.properties import LIMIT_CLASS, property_class
 from leanc.backends.counterexample.reports import (
     failure_from_cbmc_property,
     unwind_failure,
 )
+from leanc.backends.counterexample.trace import steps_of
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult
 from leanc.foundation.status import Outcome
+from leanc.rules.float_quotients import UNSURE_QUOTIENT
+from leanc.rules.library_models import LOST_STORE
+from leanc.rules.object_lifetimes import goto_behind
+from leanc.rules.preprocessor import Origin
+from leanc.rules.writable_literals import MAY_WRITE_TO_A_LITERAL
 
 MAX_SUMMARY_INPUTS = 6
 PARAMETER_PREFIX = "param "
@@ -39,6 +48,11 @@ STALLED_LOOP_TEXT = (
     "progress"
 )
 OPERAND_AGREEMENT = HeldProblemKind(detail_key="operand_problem", consequence=NO_OPERAND_AGREEMENT)
+HOW_TO_STAY_WITHIN_THE_LIMIT = {
+    UNSURE_QUOTIENT: "let the harness assume `x == 0 || fabs(x) >= FLT_MIN` (DBL_MIN for a double), or divide float values as "
+    "`(float)((double)x / (double)y)`, which gives the same result",
+    MAY_WRITE_TO_A_LITERAL: "call the library function by its name, or make the parameter a pointer to const",
+}
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
 UNAPPLIED_FLAGS = HeldProblemKind(
     detail_key="unapplied_flags_problem",
@@ -74,6 +88,25 @@ def record_dependent_violations(gate: CbmcGate, dependent: list[DependentViolati
         )
 
 
+def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
+    real = []
+    for result in violated:
+        if result.get("description") == LOST_STORE:
+            gate.refuse_pointers([lost_store(result)])
+            continue
+        if property_class(result.get("property"), result.get("description")) != LIMIT_CLASS:
+            real.append(result)
+            continue
+        location = location_from_cbmc(result.get("sourceLocation"))
+        place = f"{location.short()}: " if location else ""
+        reason = f"{place}{result['description']}; {HOW_TO_STAY_WITHIN_THE_LIMIT[result['description']]}"
+        gate.gap_reasons.append(reason)
+        gate.details["cbmc_limits"].append(reason)
+        gate.record_unit_problem(location.file if location else None, reason)
+        gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=LIMIT_CLASS, severity="warning", message=reason, location=location))
+    return real
+
+
 def report_counterexamples(gate: CbmcGate, violated: list[dict], verify_run: CbmcRun) -> list[FailureReport]:
     spec = gate.ctx.spec
     gate.details["properties_failed"] = len(violated)
@@ -96,6 +129,20 @@ def report_counterexamples(gate: CbmcGate, violated: list[dict], verify_run: Cbm
     return reports
 
 
+def _at_the_written_goto(gate: CbmcGate, result: dict) -> dict:
+    location = location_from_cbmc(result.get("sourceLocation"))
+    if gate.inputs is None or location is None or location.file is None or location.line is None:
+        return result
+    place = Origin(location.file, location.line)
+    found = filter(None, (goto_behind(place, Path(text).read_text(encoding="utf-8")) for text in gate.inputs.verify))
+    goto = next(found, None)
+    if goto is None:
+        return result
+    moved = {"sourceLocation": {**result["sourceLocation"], "file": goto.file, "line": str(goto.line)}}
+    trace = [{**step, **moved} if step.get("property") == result.get("property") else step for step in steps_of(result.get("trace"))]
+    return {**result, **moved, "trace": trace}
+
+
 def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun) -> list[FailureReport]:
     spec = gate.ctx.spec
     unwind = spec.verification.unwind
@@ -103,7 +150,7 @@ def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: Cbm
     for result in tally.unwinding_failed:
         repeated = 0 if gate.unmodelled_functions() else repeated_iterations(result, spec.sources.editable)
         failure = unwind_failure(
-            result,
+            _at_the_written_goto(gate, result),
             raw_ref=verify_run.raw_ref,
             unwind=unwind,
             harness=spec.verification.harness,
@@ -200,7 +247,9 @@ def undecided_verdict(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun)
     head = f"CBMC ran out of memory (verification.memory_mb={memory_mb}) and " if out_of_memory else "CBMC "
     return gate.finish(
         Outcome.ERROR,
-        f"{head}could not decide {len(tally.undecided)} property(ies): {names}" + (f"; {excerpt}" if excerpt else ""),
+        f"{head}could not decide {len(tally.undecided)} property(ies): {names}"
+        + (f"; {MEMORY_REMEDY}" if out_of_memory else "")
+        + (f"; {excerpt}" if excerpt else ""),
     )
 
 
