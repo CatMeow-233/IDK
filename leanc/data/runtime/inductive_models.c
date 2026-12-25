@@ -1,13 +1,13 @@
 typedef __CPROVER_size_t leanc_model_size_t;
 leanc_model_size_t __VERIFIER_leanc_zero_symex_does_not_know(void);
-int __VERIFIER_leanc_way(const char *dst);
+int __VERIFIER_leanc_way_of_a_havoc(const char *dst, leanc_model_size_t n);
 leanc_model_size_t __VERIFIER_leanc_kept_bytes(int way);
 void __VERIFIER_leanc_before_store(char *kept, char *dst, leanc_model_size_t n, int way);
 void __VERIFIER_leanc_after_havoc(char *kept, char *dst, leanc_model_size_t n, int way);
 #define LEANC_FORGET(dst, n) \
     if (n > 0) { \
         void *slice = (char *)dst + __VERIFIER_leanc_zero_symex_does_not_know(); \
-        int way = __VERIFIER_leanc_way(dst); \
+        int way = __VERIFIER_leanc_way_of_a_havoc(dst, n); \
         char kept[__VERIFIER_leanc_kept_bytes(way)]; \
         __VERIFIER_leanc_before_store(kept, dst, n, way); \
         __CPROVER_havoc_slice(slice, n); \

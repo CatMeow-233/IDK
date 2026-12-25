@@ -55,7 +55,7 @@ ALLOCATION_HELPER = "leanc_library_allocation_fails"
 MEMORY_HELPER_PREFIX = "__VERIFIER_leanc_"
 MEMORY_HELPERS = (
     "__VERIFIER_leanc_load", "__VERIFIER_leanc_store", "__VERIFIER_leanc_make_arbitrary", "__VERIFIER_leanc_after_havoc",
-    "__VERIFIER_leanc_zero_symex_does_not_know", "__VERIFIER_leanc_way", "__VERIFIER_leanc_kept_bytes",
+    "__VERIFIER_leanc_zero_symex_does_not_know", "__VERIFIER_leanc_way_of_a_havoc", "__VERIFIER_leanc_kept_bytes",
     "__VERIFIER_leanc_before_store",
 )
 STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\()", re.M)

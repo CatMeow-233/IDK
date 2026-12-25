@@ -625,6 +625,13 @@ __CPROVER_HIDE:;
     return __VERIFIER_leanc_way_among(dst, leanc_only_bytes);
 }
 
+static int __VERIFIER_leanc_way_of_a_havoc(const char *dst, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    char probe[1];
+    return __VERIFIER_leanc_known_offset(probe + n) ? leanc_plain_store : __VERIFIER_leanc_way(dst);
+}
+
 static __CPROVER_size_t __VERIFIER_leanc_kept_bytes(int way)
 {
 __CPROVER_HIDE:;
