@@ -112,7 +112,6 @@ class WholeProgram:
 @dataclass(frozen=True)
 class _Insertions:
     rewrite: EnumRewrite = EnumRewrite((), ())
-    quotients: tuple[Wrap, ...] = ()
     mandatory: tuple[Wrap, ...] = ()
     optional: tuple[Wrap, ...] = ()
     truth_values: tuple[Wrap, ...] = ()
@@ -121,25 +120,25 @@ class _Insertions:
     accesses: tuple[PointerAccess, ...] = ()
     literal_writes: tuple[LiteralWrite, ...] = ()
     pointers: tuple[Wrap, ...] | None = None
-    quotients_behind_pointers: tuple[Wrap, ...] = ()
+    mandatory_behind_pointers: tuple[Wrap, ...] = ()
 
     @property
     def with_pointer_checks(self) -> _Insertions | None:
         if self.pointers is None:
             return None
-        return replace(self, quotients=self.quotients_behind_pointers, statements=(*self.statements, *self.pointers))
+        return replace(self, mandatory=self.mandatory_behind_pointers, statements=(*self.statements, *self.pointers))
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around, inside = _in_parentheses((*self.optional, *self.quotients, *self.mandatory)), _in_parentheses((*self.truth_values, *self.enum_reads))
+        around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses((*self.truth_values, *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def every_check(self, text: str, program: WholeProgram) -> str:
-        checks = (*self.optional, *self.quotients, *self.mandatory, *self.rewrite.operands, *self.truth_values, *self.enum_reads)
+        checks = (*self.optional, *self.mandatory, *self.rewrite.operands, *self.truth_values, *self.enum_reads)
         return self._beside(text, checks, program)
 
     def mandatory_checks(self, text: str, program: WholeProgram) -> str:
-        return self._beside(text, (*self.quotients, *self.mandatory, *self.rewrite.operands, *self.truth_values), program)
+        return self._beside(text, (*self.mandatory, *self.rewrite.operands, *self.truth_values), program)
 
     def _beside(self, text: str, checks: tuple[Wrap, ...], program: WholeProgram) -> str:
         exact = (access.exact for access in self.accesses if not access.kinds.isdisjoint(program.member_arrays))
@@ -265,24 +264,23 @@ class _Unit:
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
         accesses, pointers = pointer_accesses(code, elements), known_object_checks(root, view)
         read_again = (*casts, *(access.exact for access in accesses))
-        quotients, behind_pointers = quotient_checks(code, read_again), quotient_checks(code, (*read_again, *(pointers or ())))
-        mandatory = (
+        other_checks = (
             *array_index_checks(code, self.ctx.spec.verification.object_bits),
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),
             *pointer_checks(root),
         )
+        mandatory = (*quotient_checks(code, read_again), *other_checks)
+        behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
         truth_values, writes = truth_value_checks(code), literal_writes(code)
         optional = (*conversions.checks, *products, *narrowings)
         statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((quotients, mandatory, optional, truth_values, enum_reads, statements, writes)):
+        if reserved is not None and any((mandatory, optional, truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
-        return _Insertions(
-            changed, quotients, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers
-        )
+        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         whole = self.read_every_function(text, root, tree)

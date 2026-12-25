@@ -71,6 +71,7 @@ inline int is_set(const _Bool *flag, int *cells) {{ return *flag ? *chosen(cells
 """
 WITHOUT_AN_ASSUMPTION = "int own(int *cells) { _Bool on = 1; int *kept; kept = cells; return is_set(&on, kept); }\n"
 WITH_AN_ASSUMPTION = "int main(void) { _Bool on = 1, copy; int cells[1] = {3}; memcpy(&copy, &on, 1); __CPROVER_assume(is_set(&copy, cells)); return 0; }\n"
+MANDATORY = (ZERO_DIVISOR, OUTSIDE_THE_ARRAY, OUT_OF_RANGE, NO_TRUTH_VALUE, UNSURE_QUOTIENT)
 WITH_AND_WITHOUT_POINTER_CHECKS = pytest.mark.parametrize("pointers", [False, True])
 FAILED_RE = re.compile(r"^\[\S+\] line \d+ (.*): FAILURE$", re.MULTILINE)
 SOUND = ["1, A, 2.0f, 4.0", "1, B, 0.25f, 2.0", "0, B, 4.0f, 8.0"]
@@ -130,6 +131,16 @@ def test_no_inserted_check_adds_a_size_constant(tmp_path, pointers):
     assert all(failure in checked for failure in (WRITES_TO_A_LITERAL, UNSURE_QUOTIENT, OUTSIDE_THE_ARRAY))
     found = constant_sites(without_inserted_sizes(checked), str, before_conversion=SIZES)
     assert [site.text for site in found] == [site.text for site in constant_sites(SIZES, str)] and len(found) == 8
+
+
+@pytest.mark.usefixtures("needs_clang")
+@WITH_AND_WITHOUT_POINTER_CHECKS
+def test_the_text_of_the_inductive_gate_holds_every_mandatory_check(tmp_path, pointers):
+    read = checked_text(tmp_path, _program(SOUND[0], ""), EVERY_CLASS)
+    checked = read.with_pointer_checks if pointers else read
+    counted = {check: checked.text.count(check) for check in MANDATORY}
+    assert min(counted.values()) > 0
+    assert {check: checked.mandatory_checks_beside(read.tells).count(check) for check in MANDATORY} == counted
 
 
 @pytest.mark.usefixtures("needs_clang")
