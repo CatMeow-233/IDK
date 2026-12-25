@@ -182,6 +182,7 @@ def test_the_inductive_gate_proves_a_loop_whose_condition_reads_such_a_pointer(t
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
-def test_an_array_that_only_the_inductive_harness_declares_is_an_error(tmp_path):
-    _, result = scanned_inductively(tmp_path, "\n" + SCANNED, RETURN_ONLY.replace("int main(void)", WITH_A_MEMBER_ARRAY + "int main(void)"))
-    assert result.outcome is Outcome.ERROR and NOT_TOLD_TO_THE_EDITABLE_CODE["member_arrays"].format(parts="signed 32") in result.summary, result.summary
+@pytest.mark.parametrize("declared, parts", [(WITH_A_MEMBER_ARRAY, "signed 32"), ("#include <signal.h>\nstatic sigset_t blocked;\n", "unsigned 64")])
+def test_an_array_that_only_the_inductive_harness_has_is_an_error(tmp_path, declared, parts):
+    _, result = scanned_inductively(tmp_path, "\n" + SCANNED, RETURN_ONLY.replace("int main(void)", declared + "int main(void)"))
+    assert result.outcome is Outcome.ERROR and NOT_TOLD_TO_THE_EDITABLE_CODE["member_arrays"].format(parts=parts) in result.summary, result.summary
