@@ -15,6 +15,7 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.rules.clang_nodes import Unit
+from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
 from leanc.specs.model import MANDATORY_CHECKS
 
 __all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
@@ -26,11 +27,11 @@ NOT_TOLD_TO_THE_EDITABLE_CODE = {
     "member_arrays": "the inductive harness has a struct with an array of {parts}, which no unit of the cbmc gate has; Lean C reads "
     "the editable code there and did not learn that its pointers may point into such an array; declare the struct in a header that the cbmc "
     "harness includes too, or, for a struct of a system header, declare an object of it in the cbmc harness",
-    LITERALS: "the inductive harness keeps or passes on {parts}, and no unit of the cbmc gate has a string literal that a pointer keeps; "
-    "Lean C puts the checks for writes to string literals into the editable code there; initialise an array with the string "
-    "(`const char text[] = \"...\";`)",
+    LITERALS: "the inductive harness keeps or passes on {parts}, and no unit of the cbmc gate has a string literal or a const object that a "
+    "pointer keeps; Lean C puts the checks for writes to them into the editable code there; make it a variable of main() "
+    "(`const char text[] = \"...\";` without static)",
     "writers_used_as_values": "the inductive harness uses {parts} as a value, and no unit of the cbmc gate does; Lean C puts the checks for "
-    "writes to string literals into the editable code there; call the library function by its name",
+    "writes to string literals and const objects into the editable code there; call the library function by its name",
 }
 
 
@@ -72,5 +73,5 @@ def converted_harness(
     for part, problem in NOT_TOLD_TO_THE_EDITABLE_CODE.items():
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
-            return tool_error(problem.format(parts=", ".join(sorted(unread))))
+            return tool_error(problem.format(parts=", ".join(sorted(unread)).replace(POINTER_TO_A_CONSTANT, "the const object ")))
     return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}, read.tree, order, program.literals)

@@ -21,6 +21,7 @@ from leanc.rules.assembly import assembly_checks
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
+from leanc.rules.constant_objects import ConstantObjects, constant_objects
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
@@ -125,6 +126,7 @@ class _Insertions:
     statements: tuple[Wrap, ...] = ()
     accesses: tuple[PointerAccess, ...] = ()
     literal_writes: tuple[LiteralWrite, ...] = ()
+    constants: ConstantObjects = ConstantObjects()
     pointers: tuple[Wrap, ...] | None = None
     mandatory_behind_pointers: tuple[Wrap, ...] = ()
     order: tuple[Wrap, ...] = ()
@@ -161,7 +163,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.order, *self.statements, *written, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *exact))
 
 
 @dataclass(frozen=True)
@@ -297,7 +299,10 @@ class _Unit:
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
-        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers)
+        constants = constant_objects(root, view, self.source)
+        return _Insertions(
+            changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, pointers, behind_pointers
+        )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         whole = self.read_every_function(text, root, tree)
@@ -317,7 +322,7 @@ class _Unit:
         problem = self.changed_meaning(view, inserted.for_clang)
         member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
         tells = WholeProgram(
-            member_arrays, literals_behind_pointers(root, view), writers_used_as_values(root), truth_values_behind_pointers(root),
+            member_arrays, literals_behind_pointers(root, view) | inserted.constants.names, writers_used_as_values(root), truth_values_behind_pointers(root),
             bytes_in_truth_values(root) if self.source in self.ctx.spec.sources.editable else frozenset(),
         )
         return ReadUnit(problem or text, tree, inserted, tells)

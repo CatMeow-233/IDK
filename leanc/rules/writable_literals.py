@@ -4,15 +4,15 @@ import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from leanc.lang.clang_ast import FUNCTION_DECL
+from leanc.lang.clang_ast import FUNCTION_DECL, VAR_DECL, is_constant_object
 from leanc.rules import clang_tree
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, called_function,
-    callee_name, inner, nodes, type_text,
+    callee_name, inner, nodes, type_text, variables,
 )
 from leanc.rules.clang_tree import (
-    CASTS, COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, RefusedCode, Wrap, children, end_offset, source_offset,
+    CASTS, COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, TYPEDEF_DECL, RefusedCode, Wrap, children, end_offset, source_offset,
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value, copied
@@ -20,8 +20,8 @@ from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEA
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
-    "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "READERS", "WRITERS", "LiteralWrite", "literal_test", "literal_writes",
-    "literals_behind_pointers", "refuse_a_literal_test", "writers_used_as_values",
+    "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "POINTER_TO_A_CONSTANT", "READERS", "WRITERS", "LiteralWrite", "constant_variables",
+    "kept_addresses", "literal_test", "literal_writes", "literals_behind_pointers", "refuse_a_literal_test", "writers_used_as_values",
 ]
 
 STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
@@ -37,6 +37,7 @@ PART_OF_A_NUMBER = frozenset({"__real", "__imag", EXTENSION})
 ASSIGNMENTS = STEPS | {"="}
 VECTOR_LENGTH = " * sizeof("
 LITERAL_TEST = "__VERIFIER_in_a_literal"
+POINTER_TO_A_CONSTANT = "__VERIFIER_constant_"
 DECLARED = f"_Bool {LITERAL_TEST}(const void *);"
 SIZE_TYPE = "unsigned long"
 POSITION_OF_THE_SIZE = {
@@ -56,18 +57,19 @@ WRITTEN_ARGUMENTS = dict.fromkeys(STORES_ITS_ARGUMENT, (1,)) | {
 }
 READERS: frozenset[str] = (OWN_MODELS | MEASURED_MODELS | {"__assert_fail"}) - {"strchr", "strrchr"} - STORES_ITS_ARGUMENT
 MAY_WRITE_TO_A_LITERAL = (
-    "a string literal goes through a function pointer to a parameter that is no pointer to const, and the program uses a library function that "
-    "writes, such as strcpy, as a value: the call may write to the literal"
+    "a string literal or a const object goes through a function pointer to a parameter that is no pointer to const, and the program uses a "
+    "library function that writes, such as strcpy, as a value: the call may write to it"
 )
 _ATOMIC_RE, _OVERFLOW_CHECK_RE = re.compile(r"__(?:atomic|sync)_\w+"), re.compile(r"__builtin_\w+_overflow")
 _POINTER_TO_CONST_RE = re.compile(r"\bconst\b[^*]*\*[^*]*$")
 _NO_POINTER_TO_DATA_RE = re.compile(r"\)\(|__va_list_tag|^[^*]*$")
+_ELEMENT_RE = re.compile(r"[\w ]*(?=\[|$)|")
 _FUNCTION_RE = re.compile(r'\w+(?=\(|"$)')
 
 
 def _flows_on(node: dict) -> list[dict]:
     parts = children(node)
-    if node["kind"] in (*CASTS, PARENTHESES, SUBSCRIPT) or node.get("opcode") in (ADDRESS_OF, DEREFERENCE):
+    if node["kind"] in (*CASTS, PARENTHESES, SUBSCRIPT, MEMBER) or node.get("opcode") in (ADDRESS_OF, DEREFERENCE):
         return parts
     if node["kind"] == CONDITIONAL or node.get("opcode") == ONLY_THE_LAST:
         return parts[1:]
@@ -127,10 +129,23 @@ def _object_in_cbmc(text: str, literal: dict) -> str:
     return spelled["value"] if function is None else f'"{function[0]}"'
 
 
-def literals_behind_pointers(root: dict, text: str) -> frozenset[str]:
+def constant_variables(root: dict) -> set[str]:
+    declared = [node for node in nodes(root) if node["kind"] in (VAR_DECL, TYPEDEF_DECL)]
+    constant_types = {node["name"] for node in declared if node["kind"] == TYPEDEF_DECL and is_constant_object(node)}
+    return {
+        node["id"]
+        for node in declared
+        if node["kind"] == VAR_DECL and (is_constant_object(node) or _ELEMENT_RE.match(type_text(node))[0].strip() in constant_types)
+    }
+
+
+def kept_addresses(root: dict) -> list[dict]:
     dropped = {id(part) for node in nodes(root) for use in _uses_that_keep_no_pointer(node) for part in _with_what_flows_into(use)}
-    kept = (node for node in nodes(root) if _takes_an_address(node) and id(node) not in dropped)
-    arrays = (part for node in kept for part in clang_tree.nodes(children(node)[0], _inside_the_array))
+    return [node for node in nodes(root) if _takes_an_address(node) and id(node) not in dropped]
+
+
+def literals_behind_pointers(root: dict, text: str) -> frozenset[str]:
+    arrays = (part for node in kept_addresses(root) for part in clang_tree.nodes(children(node)[0], _inside_the_array))
     return frozenset(_object_in_cbmc(text, part) for part in arrays if part["kind"] in LITERALS)
 
 
@@ -159,13 +174,13 @@ def _pointers_to(place: dict) -> list[dict]:
     return [pointer for part in parts for pointer in _pointers_to(part)] if is_around else []
 
 
-def _names_an_object(pointer: dict) -> bool:
+def _names_a_writable_object(pointer: dict, constants: set[str]) -> bool:
     parts = children(pointer)
     if _takes_an_address(pointer):
-        return not _pointers_to(parts[0])
+        return not _pointers_to(parts[0]) and constants.isdisjoint(declared["id"] for declared in variables(parts[0]))
     if pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in OFFSETS:
-        return any(map(_names_an_object, filter(_is_a_pointer, parts)))
-    return pointer["kind"] in (PARENTHESES, *CASTS) and _names_an_object(parts[0])
+        return any(_names_a_writable_object(part, constants) for part in filter(_is_a_pointer, parts))
+    return pointer["kind"] in (PARENTHESES, *CASTS) and _names_a_writable_object(parts[0], constants)
 
 
 @dataclass(frozen=True)
@@ -190,8 +205,9 @@ class LiteralWrite:
 
 
 def refuse_a_literal_test(text: str) -> None:
-    if LITERAL_TEST in text:
-        raise RefusedCode(f"the text holds the name {LITERAL_TEST}, which Lean C gives to a function that it adds to the program")
+    for name in (LITERAL_TEST, POINTER_TO_A_CONSTANT):
+        if name in text:
+            raise RefusedCode(f"the text holds the name {name}, which Lean C gives to something that it adds to the program")
 
 
 def _any_of(conditions: list[str]) -> str:
@@ -200,9 +216,12 @@ def _any_of(conditions: list[str]) -> str:
 
 
 def literal_test(literals: Iterable[str]) -> str:
-    in_one_of_them = _any_of([f"__CPROVER_same_object({CHECKED_VALUE}, {literal})" for literal in sorted(literals)])
+    kept = sorted(literals)
+    constants = [f"extern const void *const *const {name};\n" for name in kept if name.startswith(POINTER_TO_A_CONSTANT)]
+    objects = [f"*{name}" if name.startswith(POINTER_TO_A_CONSTANT) else name for name in kept]
+    in_one_of_them = _any_of([f"__CPROVER_same_object({CHECKED_VALUE}, {name})" for name in objects])
     body = f"{{\n__CPROVER_HIDE:;\n    return {in_one_of_them};\n}}\n"
-    return f'#line 1 "<builtin-library-{LITERAL_TEST}>"\n_Bool {LITERAL_TEST}(const void *{CHECKED_VALUE})\n{body}'
+    return f'#line 1 "<builtin-library-{LITERAL_TEST}>"\n{"".join(constants)}_Bool {LITERAL_TEST}(const void *{CHECKED_VALUE})\n{body}'
 
 
 def _around(node: dict, opening: str, closing: str) -> Wrap:
@@ -235,4 +254,5 @@ def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
 
 
 def literal_writes(code: EvaluatedCode) -> tuple[LiteralWrite, ...]:
-    return tuple(write for node in code.executed for write in _writes(node, code.text) if not _names_an_object(write.pointer))
+    constants = constant_variables(code.root)
+    return tuple(write for node in code.executed for write in _writes(node, code.text) if not _names_a_writable_object(write.pointer, constants))
