@@ -11,7 +11,7 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, PARENTHESES, children
 
-__all__ = ["BLOCK", "NULL_POINTER", "PointerVariables", "Source", "is_a_row", "sources", "table_around"]
+__all__ = ["BLOCK", "NULL_POINTER", "PointerVariables", "Source", "sources", "table_of"]
 
 BLOCK, SWITCH, STATEMENT_EXPRESSION = "CompoundStmt", "SwitchStmt", "StmtExpr"
 CONDITIONAL, CONDITIONAL_WITHOUT_A_MIDDLE = "ConditionalOperator", "BinaryConditionalOperator"
@@ -32,6 +32,10 @@ class Source(NamedTuple):
     @property
     def is_decayed(self) -> bool:
         return self.array is not None and without_parentheses(self.node) is self.array
+
+    @property
+    def is_a_row(self) -> bool:
+        return self.array is not None and (self.array["kind"] == SUBSCRIPT or self.array.get("opcode") == DEREFERENCE)
 
 
 def _is_a_pointer(node: dict) -> bool:
@@ -99,19 +103,12 @@ def sources(pointer: dict, is_moved: bool = False) -> Iterator[Source]:
         yield _source(pointer, is_moved)
 
 
-def is_a_row(array: dict) -> bool:
-    return array["kind"] == SUBSCRIPT or array.get("opcode") == DEREFERENCE
-
-
-def table_around(row: dict) -> dict | None:
-    around = row
-    while row["kind"] == SUBSCRIPT:
-        decayed = without_parentheses(_pointer_part(row))
-        if decayed.get("castKind") != ARRAY_DECAY:
-            return None
-        [around] = children(decayed)
-        row = without_parentheses(around)
-    return None if is_a_row(row) else around
+def table_of(row: dict) -> Iterator[Source]:
+    for source in sources(_pointer_part(row)):
+        if source.is_a_row:
+            yield from table_of(source.array)
+        else:
+            yield source
 
 
 def _start_value(declaration: dict) -> list[dict]:

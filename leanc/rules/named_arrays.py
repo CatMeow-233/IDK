@@ -8,12 +8,12 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.array_indexes import NamedArrays, bytes_of_an_array
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
-from leanc.rules.clang_nodes import CALL, called_function, nodes, type_text, without_parentheses
+from leanc.rules.clang_nodes import CALL, called_function, nodes, type_text
 from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, Wrap, children, end_offset, source_offset
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_NAMED_ARRAY, copied
 from leanc.rules.member_arrays import ElementKinds
-from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, PointerVariables, Source, is_a_row, sources, table_around
+from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, PointerVariables, Source, sources, table_of
 
 __all__ = ["ARRAY_CHECK_FUNCTIONS", "NamedArrayChecks", "has_array_checks", "library_access_checks", "refuse_an_array_check"]
 
@@ -32,10 +32,11 @@ _PARAMETERS = {
     SEARCH_FITS: (PLACE_TYPE, *_ARRAY, PLACE_TYPE),
     COMPARISON_FITS: (PLACE_TYPE, *_ARRAY, PLACE_TYPE, *_ARRAY, SIZE_TYPE, "_Bool"),
 }
-ARRAY_CHECK_FUNCTIONS = (*_PARAMETERS, "__VERIFIER_room")
+ARRAY_CHECK_FUNCTIONS = (*_PARAMETERS, "__VERIFIER_room", "__VERIFIER_ends_among_eight")
 ARRAY, SIZE, TABLE, ROWS, PLACE, BYTES = "array", "size", "table", "rows", "place", "bytes"
 PARTS = ((ARRAY, SIZE), (TABLE, ROWS))
-WHOLE_VALUE, FIRST_ELEMENT = CHECKED_VALUE, f"&(*{CHECKED_VALUE})[0]"
+OF_THE_ARRAY, OF_THE_TABLE = PARTS[:1], PARTS[1:]
+FIRST_ELEMENT = f"&(*{CHECKED_VALUE})[0]"
 
 
 class Extent(Enum):
@@ -75,6 +76,17 @@ ACCESSES: dict[str, Access] = {
 }
 
 
+class _End(NamedTuple):
+    number: int
+    parts: tuple[tuple[str, str], ...] = PARTS
+
+    @property
+    def declared(self) -> str:
+        return "".join(
+            f"{PLACE_TYPE}{_name(start, self.number)} = 0; {SIZE_TYPE} {_name(size, self.number)} = 0; " for start, size in self.parts
+        )
+
+
 @dataclass(frozen=True)
 class NamedArrayChecks:
     calls: tuple[Wrap, ...] = ()
@@ -86,14 +98,10 @@ def _name(part: str, number: int) -> str:
     return f"{INSERTED_PREFIX}{part}{number}"
 
 
-def _declared(number: int) -> str:
-    return "".join(f"{PLACE_TYPE}{_name(start, number)} = 0; {SIZE_TYPE} {_name(size, number)} = 0; " for start, size in PARTS)
-
-
-def _set_to_the_value(numbers: Iterable[int], *parts: tuple[str, str]) -> str:
+def _set_to_the_value(ends: Iterable[_End]) -> str:
     size = copied(f"sizeof(*{CHECKED_VALUE})")
     return "".join(
-        f"{_name(start, number)} = ({PLACE_TYPE}){CHECKED_VALUE}; {_name(length, number)} = {size}; " for number in numbers for start, length in parts
+        f"{_name(start, number)} = ({PLACE_TYPE}){CHECKED_VALUE}; {_name(length, number)} = {size}; " for number, parts in ends for start, length in parts
     )
 
 
@@ -125,7 +133,7 @@ class _Function:
     elements: ElementKinds
     pointers: PointerVariables
     numbers: dict[str, int] = field(default_factory=dict)
-    targets: dict[int, tuple[Source, list[int]]] = field(default_factory=dict)
+    ends: dict[int, tuple[Source, list[_End]]] = field(default_factory=dict)
     calls: list[Wrap] = field(default_factory=list)
     count: int = 0
 
@@ -165,9 +173,10 @@ class _Function:
         ]
         if not checked:
             return
-        numbers = {at: self.next_number() for at in checked}
-        for at, number in numbers.items():
-            self.follow(found[at], number)
+        ends = {at: _End(self.next_number(), PARTS if access.extents[at] is Extent.BYTES else OF_THE_ARRAY) for at in checked}
+        for at, end in ends.items():
+            self.follow(found[at], end)
+        numbers = {at: end.number for at, end in ends.items()}
         size = _name(BYTES, numbers[checked[0]])
         limit = NO_LIMIT if access.size is None else size
         compares = access.extents[checked[0]] is Extent.COMPARED
@@ -178,7 +187,7 @@ class _Function:
         ]
         functions = dict.fromkeys(condition.partition("(")[0] for condition in conditions)
         declared = "".join(f"_Bool {function}({', '.join(_PARAMETERS[function])}); " for function in functions)
-        declared += "".join(map(_declared, numbers.values())) + "".join(f"{PLACE_TYPE}{_name(PLACE, number)} = 0; " for number in places.values())
+        declared += "".join(end.declared for end in ends.values()) + "".join(f"{PLACE_TYPE}{_name(PLACE, number)} = 0; " for number in places.values())
         declared += "" if access.size is None else f"{SIZE_TYPE} {size} = 0; "
         asserted = "".join(f'__CPROVER_assert({condition}, "{OUTSIDE_THE_NAMED_ARRAY}"); ' for condition in conditions)
         kind = self.spelled_type(call)
@@ -210,52 +219,47 @@ class _Function:
         ]
         return _call(COMPARISON_FITS, *sides[0], *sides[1], limit, str(int(access.any_case)))
 
-    def follow(self, read: Iterable[Source], number: int) -> None:
-        for source in read:
-            if self.is_known(source):
-                self.targets.setdefault(id(source.node), (source, []))[1].append(number)
-                self.number_of(source.variable)
+    def follow(self, read: Iterable[Source], end: _End) -> None:
+        for source in filter(self.is_known, read):
+            self.ends.setdefault(id(source.node), (source, []))[1].append(end)
+            self.follow_variable(source.variable)
+            if source.is_a_row and end.parts == PARTS:
+                self.follow(table_of(source.array), _End(end.number, OF_THE_TABLE))
 
-    def number_of(self, variable: str | None) -> None:
+    def follow_variable(self, variable: str | None) -> None:
         if variable is None or variable in self.numbers:
             return
-        number = self.numbers[variable] = self.next_number()
+        end = _End(self.next_number())
+        self.numbers[variable] = end.number
         for value in self.pointers.values[variable]:
-            for source in sources(value):
-                if source.variable == variable or source.node.get("castKind") == NULL_POINTER:
-                    continue
-                self.targets.setdefault(id(source.node), (source, []))[1].append(number)
-                if self.is_known(source):
-                    self.number_of(source.variable)
+            read = [source for source in sources(value) if source.variable != variable and source.node.get("castKind") != NULL_POINTER]
+            self.follow(read, end)
+            for source in read:
+                if not self.is_known(source):
+                    self.ends.setdefault(id(source.node), (source, []))[1].append(end)
 
     def array_checks(self) -> Iterable[Wrap]:
-        for source, numbers in self.targets.values():
+        for source, ends in self.ends.values():
             if not self.is_known(source):
-                yield _around(source.node, "(" + "".join(f"{_name(ARRAY, number)} = 0, " for number in numbers) + "(", "))")
+                yield _around(source.node, "(" + "".join(f"{_name(ARRAY, end.number)} = 0, " for end in ends) + "(", "))")
             elif source.array is None:
-                other = self.numbers[source.variable]
-                copies = (f"{_name(part, number)} = {_name(part, other)}, " for number in numbers for pair in PARTS for part in pair)
-                yield _around(source.node, f"({''.join(copies)}(", "))")
+                yield _around(source.node, f"({''.join(self.copied_ends(self.numbers[source.variable], ends))}(", "))")
             else:
-                yield from self.named_array(source, numbers)
-
-    def named_array(self, source: Source, numbers: list[int]) -> Iterable[Wrap]:
-        is_row = is_a_row(source.array)
-        address, value = ("&", FIRST_ELEMENT) if source.is_decayed else ("", WHOLE_VALUE)
-        yield self.held(source.node, address, _set_to_the_value(numbers, *(PARTS[:1] if is_row else PARTS)), value)
-        table = table_around(source.array) if is_row else None
-        if table is not None and self.named.ends_inside_its_object(without_parentheses(table)):
-            yield self.held(table, "&", _set_to_the_value(numbers, *PARTS[1:]), FIRST_ELEMENT)
+                no_table = "".join(f"{_name(TABLE, end.number)} = 0; " for end in ends if source.is_a_row and end.parts == PARTS)
+                known = [_End(end.number, OF_THE_ARRAY) for end in ends] if source.is_a_row else ends
+                address, value = ("&", FIRST_ELEMENT) if source.is_decayed else ("", CHECKED_VALUE)
+                opening = f"({{ {no_table}__auto_type {CHECKED_VALUE} = {address}("
+                yield _around(source.node, opening, f"); {_set_to_the_value(known)}{value}; }})")
 
     @staticmethod
-    def held(node: dict, address: str, assigned: str, value: str) -> Wrap:
-        return _around(node, f"({{ __auto_type {CHECKED_VALUE} = {address}(", f"); {assigned}{value}; }})")
+    def copied_ends(variable: int, ends: Iterable[_End]) -> Iterable[str]:
+        return (f"{_name(part, number)} = {_name(part, variable)}, " for number, parts in ends for pair in parts for part in pair)
 
     def shadows(self, data: bytes) -> Iterable[Wrap]:
         for variable, number in self.numbers.items():
             inside = source_offset(self.pointers.blocks[variable])
             inside += 1 if data[inside : inside + 1] == OPENING_BRACE else 2
-            yield Wrap(inside, inside, "", f" {_declared(number).rstrip()}")
+            yield Wrap(inside, inside, "", f" {_End(number).declared.rstrip()}")
 
 
 def has_array_checks(text: str) -> bool:

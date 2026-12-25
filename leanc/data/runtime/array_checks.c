@@ -29,17 +29,26 @@ __CPROVER_HIDE:;
     }
     return place == row && n % size == 0 && n <= __VERIFIER_room(row, table, rows);
 }
+_Bool __VERIFIER_ends_among_eight(const char *place, __CPROVER_size_t room)
+{
+__CPROVER_HIDE:;
+    return (room > 0 && place[0] == 0) || (room > 1 && place[1] == 0) || (room > 2 && place[2] == 0) || (room > 3 && place[3] == 0) ||
+           (room > 4 && place[4] == 0) || (room > 5 && place[5] == 0) || (room > 6 && place[6] == 0) || (room > 7 && place[7] == 0);
+}
 _Bool __VERIFIER_text_fits(const char *place, const char *array, __CPROVER_size_t size, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
     __CPROVER_size_t room = __VERIFIER_room(place, array, size);
-    if (place == 0 || n <= room) {
+    if (place == 0 || n <= room || (room != 0 && place[room - 1] == 0)) {
         return 1;
     }
-    while (room != 0 && *place++ != 0) {
-        room--;
+    for (; room != 0; room = room > 8 ? room - 8 : 0) {
+        if (__VERIFIER_ends_among_eight(place, room)) {
+            return 1;
+        }
+        place += 8;
     }
-    return room != 0;
+    return 0;
 }
 _Bool __VERIFIER_search_fits(const char *place, const char *array, __CPROVER_size_t size, const char *found)
 {
