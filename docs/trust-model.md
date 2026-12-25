@@ -151,7 +151,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | `malloc` `calloc` `realloc` 的區塊大小 | 錯誤：從大小運算式中的 `sizeof` 猜元素的型別與個數，並把與其他常數相乘或經轉型改變的 `sizeof` 仍當成該型別的大小 | `malloc((n + 1) * 2 * sizeof(int))` 只有一半（正確的程式得到反例）；`malloc(n * (unsigned char)sizeof(char[260]))` 每個元素 260 位元組而不是 4（漏掉越界寫入） | 兩個配置器一律由自己的模型回答，並斷言物件的大小等於要求的大小（CBMC 的指標檢查使用同一個值）。先用帶元素型別的區塊；只要有一個斷言不成立或未能判定，或 CBMC 在該次執行中失敗，該次執行的任何結果都不採用，改用位元組陣列的區塊重跑（大小恰為所要求的，`tests/fixtures/library_models/allocations.c`）；重跑後仍不成立則為 `ERROR`，未能判定（記憶體用盡）則同其他未判定的性質：反例有效，不會通過。程式呼叫記憶體函式時直接使用位元組陣列，呼叫 `realloc` 時通常也是；harness 直接呼叫 `__CPROVER_allocate` 時拒絕 |
 | `malloc` `calloc` `realloc` 與輸出函式的 `errno` | 較窄：從不改變 `errno` | 配置失敗時 glibc 設為 `ENOMEM` | 程式使用 `errno` 時由自己的模型改為任意正值或不變；配置是否失敗由 `malloc_may_fail` 決定 |
 | `tolower` `toupper` | 負值引數（`EOF` 除外）不同 | glibc 把 -5 傳回為 251 | 自己的模型：引數必須是 `EOF` 或 `unsigned char` 的值 |
-| `isdigit` 等 `<ctype.h>` 函式與巨集 | 函式較窄：只傳回 1；巨集所讀的 `__ctype_b_loc()` 沒有模型 | glibc 傳回類別的位元（`isdigit` 為 2048），clang 在 `-O2` 把函式算成 1 | 自己的模型，C locale（`setlocale` 拒絕）：巨集讀 glibc 的表，函式傳回任意正值或 0；引數必須是 `EOF` 或 `unsigned char` 的值。`tests/test_number_models.py` 與 `numbers.c` 比較每個引數。表只能以巨集的形式讀取，其他用法拒絕（CBMC 不回報對常數物件的寫入） |
+| `isdigit` 等 `<ctype.h>` 函式與巨集 | 函式較窄：只傳回 1；巨集所讀的 `__ctype_b_loc()` 沒有模型 | glibc 傳回類別的位元（`isdigit` 為 2048），clang 在 `-O2` 把函式算成 1 | 自己的模型，C locale（程式也呼叫 `setlocale` 或 `uselocale` 時拒絕，不論 harness 給它們什麼函式本體）：巨集讀 glibc 的表，函式傳回任意正值或 0；引數必須是 `EOF` 或 `unsigned char` 的值。`tests/test_number_models.py` 與 `numbers.c` 比較每個引數。表只能以巨集的形式讀取，其他用法拒絕（CBMC 不回報對常數物件的寫入） |
 | `strtol` `strtoll` `strtoul` `strtoull` `atoi` `atol` `atoll` | 錯誤：沒有數字時 `endptr` 停在空白與正負號之後，溢位時不寫 `endptr`，只讀 31 個字元；`strtoul` 等沒有模型 | `strtol(" x", &end, 10)`：glibc 的 `end` 是字串開頭，CBMC 的是 `x` | 自己的模型：值、`endptr` 與 `errno` 都與 glibc 相同（`_GNU_SOURCE` 時的 `0b` 也是；`tests/test_number_models.py` 把模型編譯為 C，與 glibc 比較數百萬次）；底數必須是 0 或 2 到 36，`endptr` 不能在字串之內，`atoi`、`atol`、`atoll` 的數必須能放進傳回型別 |
 | `div` `ldiv` `lldiv` | 沒有模型 | | 自己的模型：C 的 `/` 與 `%` |
 | `__atomic_test_and_set` | 旗標值不是 0 或 1 時較窄 | 只有 1 視為已設定 | 自己的模型 |
@@ -161,6 +161,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | `memchr` `strnlen` `strstr` `fputc` `putc` | 沒有模型 | | `INCONCLUSIVE`（沒有函式本體） |
 | `sqrt` `exp` `pow` `floor` `ceil` `trunc` `round` `rint` `fmin` `fmax` `setlocale` `__isinf` `__signbit` `rand_r` `strerror` `gmtime` `__builtin_abs` | 較窄 | `sqrt(47558.0)`、`exp(1.0)`、`pow(3, 2) = 9` 的真正結果不可達；零的正負號；`__builtin_abs(INT_MIN)` 不回報 | 拒絕呼叫 |
 | CBMC 有模型的其他函式 | 未量測 | | 拒絕呼叫 |
+| 上列任何函式，但程式碼自行宣告了不同的型別 | CBMC 對寬度相同的 `int` 與 `float` 只發出警告並轉換數值，編譯出的程式則讀另一個暫存器 | `extern float atoi(const char *);` | 引數或傳回值的浮點與整數不符時拒絕；寬度不同時 CBMC 失敗（`TOOL_ERROR`） |
 
 ## V2：契約、模型與證明的信任邊界
 

@@ -15,6 +15,7 @@ from leanc.backends.cbmc.library_models import (
     BYTES_LOST,
     DECLARED_WITH_ANOTHER_KIND_OF_TYPE,
     FORMAT_REMEDY,
+    LOCALE_CHANGED,
     MODEL_NOT_MEASURED,
     PADDING_COMPARED,
     RefusedCall,
@@ -465,8 +466,8 @@ FLOATING_REGISTERS = {
 }
 OTHER_REGISTERS = {
     "float atoi(const char *)": "atoi(0)", "int isdigit(float)": "isdigit(1)", "single toupper(int)": "toupper(1)", "either labs(long)": "labs(1)",
-    "lanes strtol(const char *, char **, int)": "strtol(0, 0, 0)", "nested div(int, int)": "div(1, 1)", "complex strtoul(const char *, char **, int)":
-    "strtoul(0, 0, 0)", "float rand()": "rand()", "double strlen(const char *)": "strlen(0)", "long fabs(double)": "fabs(1)",
+    "lanes strtol(const char *, char **, int)": "strtol(0, 0, 0)", "nested div(int, int)": "div(1, 1)", "float rand()": "rand()",
+    "complex strtoul(const char *, char **, int)": "strtoul(0, 0, 0)", "double strlen(const char *)": "strlen(0)", "long fabs(double)": "fabs(1)",
     "double copysign(double, long)": "copysign(1, 1)", "long atol(double)": "atol(1)", "long strtol(const char *, char **, float)": "strtol(0, 0, 0)",
 }
 
@@ -478,6 +479,28 @@ def test_a_modelled_function_declared_for_other_registers_is_refused(tmp_path, n
     refused = refused_calls(table, called_library_functions([table])[0])
     place = Location(file=CALLS_FILE, line=3)
     assert refused == ([RefusedCall(call.partition("(")[0], DECLARED_WITH_ANOTHER_KIND_OF_TYPE, place)] if declared in OTHER_REGISTERS else [])
+
+
+LOCALE_CALLS = """#define _GNU_SOURCE
+#include <stdlib.h>
+#include <strings.h>
+locale_t newlocale(int, const char *, locale_t);
+locale_t uselocale(locale_t set) { return set; }
+static char *setlocale(int category, const char *name) { return category ? (char *)name : NULL; }
+long w_calls(const char *text)
+{
+    locale_t made = newlocale(1, "", (locale_t)0);
+    return uselocale(made) != made && setlocale(1, text) != NULL && READ;
+}
+"""
+
+
+@pytest.mark.parametrize("read, refused", [("atol(text)", ["uselocale"]), ("strcasecmp(text, text)", ["uselocale"]), ("labs(3)", []), ("ldiv(3, 1).rem", [])])
+def test_a_function_that_sets_the_locale_is_refused_beside_the_models_of_the_c_locale(tmp_path, needs_cbmc, read, refused):
+    (tmp_path / CALLS_FILE).write_text(LOCALE_CALLS.replace("READ", read))
+    table = _symbol_table(tmp_path, Path(CALLS_FILE))
+    found = refused_calls(table, called_library_functions([table])[0])
+    assert [(call.function, call.reason, call.location.line) for call in found] == [(name, LOCALE_CHANGED, 10) for name in refused]
 
 
 def test_a_called_function_without_a_visible_reference_is_refused_without_a_place(tmp_path, needs_cbmc):
