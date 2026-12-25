@@ -208,7 +208,7 @@ def _write_units(build: Path, units: dict[str, str]) -> list[str]:
 def _trusted_units(build: Path, *harness_args: str) -> dict[str, str]:
     project = build.parent
     return {
-        "models.i": inductive_models_text(),
+        "models.c": inductive_models_text(),
         "harness.i": cbmc_preprocessed(project, HARNESS, *include_args("include"), *harness_args),
         "main.i": cbmc_preprocessed(project, MAIN),
     }
