@@ -243,6 +243,7 @@ FAULTS_OF_A_CALL = {
     "memcpy(session.user, from.user, n)": {"memcpy source region readable", "memcpy destination region writeable"},
     "memmove(&session, from.user, n)": {"memmove source region readable", "memmove destination region writeable"},
     "memset(&session, 0, n)": {"memset destination region writeable"},
+    "__builtin_memset(&session, 0, n)": {"memset destination region writeable"},
 }
 
 
