@@ -42,11 +42,12 @@ __CPROVER_HIDE:;
     if (place == 0 || n <= room || (room != 0 && place[room - 1] == 0)) {
         return 1;
     }
-    for (; room != 0; room = room > 8 ? room - 8 : 0) {
+    for (__CPROVER_size_t left = size; left != 0; left = left > 8 ? left - 8 : 0) {
         if (__VERIFIER_ends_among_eight(place, room)) {
             return 1;
         }
         place += 8;
+        room = room > 8 ? room - 8 : 0;
     }
     return 0;
 }

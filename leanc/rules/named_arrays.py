@@ -195,6 +195,9 @@ class _Function:
     def names_an_array(self, source: Source) -> bool:
         return source.array is not None and self.named.ends_inside_its_object(source.array)
 
+    def is_the_start_of_an_array(self, source: Source) -> bool:
+        return self.names_an_array(source) and not source.is_moved
+
     def is_known(self, source: Source) -> bool:
         return self.names_an_array(source) or source.variable in self.variables_that_hold_an_array
 
@@ -218,18 +221,19 @@ class _Function:
         for at, end in ends.items():
             self.follow(found[at], end)
         sizes = {use.size: _name(BYTES, ends[at].number) for at, use in access.items() if at in ends and use.size is not None}
-        conditions = [self.condition(access[at], end, sizes.get(access[at].size, NO_LIMIT), arguments[at]) for at, end in ends.items()]
+        kept = {at: _name(PLACE, end.number) for at, end in ends.items() if not all(map(self.is_the_start_of_an_array, found[at]))}
+        conditions = [self.condition(access[at], end, kept.get(at), sizes.get(access[at].size, NO_LIMIT), arguments[at]) for at, end in ends.items()]
         functions = dict.fromkeys(condition.partition("(")[0] for condition in conditions)
         declared = "".join(f"_Bool {function}({', '.join(_PARAMETERS[function])}); " for function in functions)
         declared += DECLARED_COMPARED_BYTES if any(COMPARED in condition for condition in conditions) else ""
-        declared += "".join(f"{end.declared}{PLACE_TYPE}{_name(PLACE, end.number)} = 0; " for end in ends.values())
+        declared += "".join(end.declared for end in ends.values()) + "".join(f"{PLACE_TYPE}{place} = 0; " for place in kept.values())
         declared += "".join(f"{SIZE_TYPE} {size} = 0; " for size in sizes.values())
         asserted = "".join(f'__CPROVER_assert({condition}, "{OUTSIDE_THE_NAMED_ARRAY}"); ' for condition in conditions)
         kind = self.spelled_type(call)
         result, value = ("", "") if kind == VOID else (f"{kind} {CHECKED_VALUE} = ", f"{CHECKED_VALUE}; ")
         self.calls.append(_around(call, f"({{ {declared}{result}(", f"); {asserted}{value}}})"))
-        for at, end in ends.items():
-            self.calls.append(_around(arguments[at], f"(({self.spelled_type(arguments[at])})({_name(PLACE, end.number)} = ({PLACE_TYPE})(", ")))"))
+        for at, place in kept.items():
+            self.calls.append(_around(arguments[at], f"(({self.spelled_type(arguments[at])})({place} = ({PLACE_TYPE})(", ")))"))
         for at, size in sizes.items():
             is_a_precision = at > FORMAT_ARGUMENT.get(called_function(call) or "", at)
             self.calls.append(_around(arguments[at], *(_kept_precision(size) if is_a_precision else (f"({size} = (", "))"))))
@@ -238,8 +242,9 @@ class _Function:
         spelled = type_text(node)
         return copied(f"__typeof__({self.named.on_one_line(node)})") if UNNAMED in spelled else spelled
 
-    def condition(self, use: Use, end: _End, size: str, argument: dict) -> str:
-        place, limit = [_name(part, end.number) for part in (PLACE, ARRAY, SIZE)], size if use.most is None else f"{use.most}ul"
+    def condition(self, use: Use, end: _End, kept: str | None, size: str, argument: dict) -> str:
+        array, limit = _name(ARRAY, end.number), size if use.most is None else f"{use.most}ul"
+        place = (kept or array, array, _name(SIZE, end.number))
         if use.extent is Extent.BYTES:
             return _call(ROWS_FIT, *place, _name(TABLE, end.number), _name(ROWS, end.number), limit)
         if use.extent in (Extent.STRING, Extent.COPIED):
