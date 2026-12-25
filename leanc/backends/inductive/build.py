@@ -98,6 +98,7 @@ from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.object_lifetimes import goto_behind
 from leanc.rules.preprocessor import Origin, defined_macro_names
 from leanc.rules.unit_view import UnitView
+from leanc.rules.writable_literals import LITERAL_TEST, literal_test
 from leanc.specs.model import InductiveConfig
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import cprover_pin
@@ -203,6 +204,7 @@ class _Builder:
     compared_harness: ComparedHarness | None = None
     harness_units: dict[BuildMode, TrustedUnit] = field(default_factory=dict)
     entries: tuple[FunctionEntry, ...] = ()
+    literals: frozenset[str] = frozenset()
 
     @property
     def claimed(self) -> list[str]:
@@ -332,6 +334,7 @@ class _Builder:
         if isinstance(harness, BuildProblem):
             return harness
         self.result.trees += (harness.tree,)
+        self.literals = harness.literals
         for mode, text in harness.texts.items():
             self.harness[mode] = replace(self.harness[mode], text=text)
             problem = self.lay_out_harness(mode, text, as_written=False)
@@ -397,8 +400,9 @@ class _Builder:
             assigns_ranges=assigns_ranges,
         )
         self.result.library = library.functions
-        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, library.text)
-        own = (*library.functions, *MEMORY_HELPERS, *([ASSIGNED_RANGE_HOOK] if assigns_ranges else []))
+        text = library.text + (literal_test(self.literals) if self.literals else "")
+        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text)
+        own = (*library.functions, *MEMORY_HELPERS, *([ASSIGNED_RANGE_HOOK] if assigns_ranges else []), *([LITERAL_TEST] if self.literals else []))
         return compile_trusted(self.steps, mode, path, compiles, own)
 
     def link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:

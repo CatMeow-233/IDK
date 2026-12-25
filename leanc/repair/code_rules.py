@@ -23,8 +23,8 @@ CBMC_ADVICE = (
     "string literals: print other strings with fputs. Never convert a pointer to an integer. Compare structs member by member, "
     "not with memcmp. Check the range of a floating-point value before it becomes an integer, and write n = n + x instead of "
     "n += x when only x is floating-point. An overflow built-in needs a result type that holds every value of both operands. "
-    "Keep a string literal in a const char pointer only. Store a returned struct in a variable before you take a pointer into it. Check "
-    "that a floating-point divisor is not close to zero before you divide. "
+    "Store a returned struct in a variable before you take a pointer into it. Check that a floating-point divisor is not close to zero "
+    "before you divide. "
     "Declare a variable before any goto or switch that jumps past its declaration."
 )
 INDUCTIVE_ADVICE = (

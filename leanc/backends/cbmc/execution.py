@@ -48,6 +48,7 @@ FRONTEND_FAILURES = (
     FrontendFailure(
         "CONVERSION ERROR", "could not type-check / convert the program (CONVERSION ERROR)", "conversion-error"
     ),
+    FrontendFailure("too many addressed objects", "needs a larger verification.object_bits in the spec (8 if not set)", "object-bits"),
 )
 FRONTEND_ERROR_MARKERS = tuple(failure.marker for failure in FRONTEND_FAILURES)
 

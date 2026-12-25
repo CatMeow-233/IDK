@@ -1,21 +1,20 @@
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 import pytest
+from check_agreement_support import checked_text, whole_program
 from enum_operand_support import SOURCE, converted, enum_context, without_index_checks
 from front_end_words_support import run_in
-from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
+from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
 from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source, without_the_operand_conversions
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.program_inputs import converted_unit_path, prepare_inputs
-from leanc.backends.inductive import run_inductive
-from leanc.backends.inductive.harness_operands import OWN_MEMBER_ARRAYS
+from leanc.backends.cbmc.program_inputs import converted_unit_path
+from leanc.backends.inductive.harness_operands import NOT_TOLD_TO_THE_EDITABLE_CODE
 from leanc.foundation.status import Outcome
+from leanc.rules.writable_literals import LITERAL_TEST
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -68,22 +67,6 @@ SYSTEM = '# 1 "/usr/include/other.h" 1 3\nstruct system { unsigned char bytes[8]
 BYTES = "unsigned char f(const unsigned char *p, int k) { return p[k]; }\n"
 OWN_BYTES = "struct own { const unsigned char bytes[8]; };\n"
 MAIN = "unsigned nondet_uint(void); int main(void) {{ int k = (int)(nondet_uint() & 3); switch (nondet_uint()) {{ {calls} }} return 0; }}\n"
-SCANNED = """#include "tally.h"
-int tally_below(const int *a, int n, int x)
-{
-    int c = 0;
-    for (int i = 0; i < n && a[i] != x; i++) {
-        if (a[i] < x) {
-            c++;
-        }
-    }
-    return c;
-}
-"""
-CONTRACT = {
-    "file": "src/tally.c", "line": 6, "invariant": ["0 <= i", "i <= n", "0 <= c", "c <= i"], "assigns": ["i", "c"], "decreases": "n - i",
-}
-RETURN_ONLY = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
 WITH_A_MEMBER_ARRAY = "struct tally_box { int values[2]; };\n"
 
 
@@ -109,12 +92,13 @@ def checked_by_cbmc(tmp_path: Path, text: str) -> str:
 def test_cbmc_computes_an_access_that_leaves_a_member_array_as_the_build_does(tmp_path):
     text = HEAD + functions(FORMS)
     assert set(WRONG_RE.findall(checked_by_cbmc(tmp_path, text))) == set(FORMS) - RIGHT_AS_WRITTEN
-    result = exact(tmp_path, text)
-    assert result.count("\n") == text.count("\n")
-    verdict = checked_by_cbmc(tmp_path, result)
+    read = checked_text(tmp_path, text, ())
+    assert read.text.count("\n") == text.count("\n")
+    verdict = checked_by_cbmc(tmp_path, whole_program(read))
     assert "VERIFICATION SUCCESSFUL" in verdict, [line for line in verdict.splitlines() if line.endswith("FAILURE")]
     calls = " ".join(f"for (int k = 0; k < 4; k++) f_{name}(k);" for name in FORMS)
-    native = f"#include <assert.h>\n#define __CPROVER_assert(c, m) assert(c)\n{result.split('unsigned nondet_uint')[0]}int main(void) {{ {calls} return 0; }}\n"
+    stubs = f"#include <assert.h>\n#define __CPROVER_assert(c, m) assert(c)\n_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}\n"
+    native = f"{stubs}{read.text.split('unsigned nondet_uint')[0]}int main(void) {{ {calls} return 0; }}\n"
     (tmp_path / "native.c").write_text(native, encoding="utf-8")
     built = run_in(tmp_path, [str(find_clang()), "-w", "-o", "native", "native.c"])
     assert built.returncode == 0, built.stderr
@@ -151,20 +135,10 @@ def test_the_harness_sees_a_write_behind_its_member_array(tmp_path, monkeypatch)
     assert outcome("as-written").outcome is Outcome.PASS
 
 
-def _inductive(tmp_path: Path, source: str, harness: str):
-    tmp_path.mkdir(exist_ok=True)
-    path = tmp_path / "tally.c"
-    path.write_text(source, encoding="utf-8")
-    data = tally_spec_data(("tally_below",))
-    ctx = tally_context(tmp_path, data=data, source=path, contracts=json.dumps({"loops": [CONTRACT]}), extra={INDUCTIVE_HARNESS: harness})
-    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
-    return ctx, run_inductive(ctx)
-
-
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
 def test_the_inductive_gate_proves_a_loop_whose_condition_reads_such_a_pointer(tmp_path):
     harness = RETURN_ONLY.replace("c <= n);", "c <= n && a[c / 2] >= INT_MIN);").replace("#include <assert.h>", "#include <assert.h>\n#include <limits.h>")
-    ctx, result = _inductive(tmp_path, WITH_A_MEMBER_ARRAY + SCANNED, harness)
+    ctx, result = scanned_inductively(tmp_path, WITH_A_MEMBER_ARRAY + SCANNED, harness)
     assert converted_unit_path(ctx, "src/tally.c").read_text(encoding="utf-8").count("(*({ &a[i]; }))") == 2
     assert result.outcome is Outcome.PASS, result.summary
     [checked] = tmp_path.rglob("verify/trusted_1_harness.i")
@@ -173,5 +147,5 @@ def test_the_inductive_gate_proves_a_loop_whose_condition_reads_such_a_pointer(t
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
 def test_an_array_that_only_the_inductive_harness_declares_is_an_error(tmp_path):
-    _, result = _inductive(tmp_path, "\n" + SCANNED, RETURN_ONLY.replace("int main(void)", WITH_A_MEMBER_ARRAY + "int main(void)"))
-    assert result.outcome is Outcome.ERROR and OWN_MEMBER_ARRAYS.format(kinds="signed 32") in result.summary, result.summary
+    _, result = scanned_inductively(tmp_path, "\n" + SCANNED, RETURN_ONLY.replace("int main(void)", WITH_A_MEMBER_ARRAY + "int main(void)"))
+    assert result.outcome is Outcome.ERROR and NOT_TOLD_TO_THE_EDITABLE_CODE["member_arrays"].format(parts="signed 32") in result.summary, result.summary

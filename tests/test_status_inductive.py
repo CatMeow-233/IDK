@@ -136,7 +136,6 @@ SCOPE_PATTERNS = tuple(
         r"allocations (?:are )?assumed to succeed",
         r"overflows a member array into a neighbouring field or the padding of the same object",
         r"pointer arithmetic",
-        r"or a copy into a string literal",
         r"strlen",
         r"fail closed",
     )

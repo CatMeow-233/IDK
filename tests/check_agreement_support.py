@@ -11,9 +11,10 @@ from enum_operand_support import SOURCE, DirectRuns, enum_context
 from front_end_words_support import run_in
 
 from leanc.backends.cbmc.argv import CHECK_FLAGS
-from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.counterexample.properties import property_class
+from leanc.rules.writable_literals import literal_test
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 OPTIONAL_CHECKS = ("unsigned-overflow", "conversion", "float-overflow", "nan")
@@ -163,12 +164,15 @@ def checked_text(directory: Path, text: str, checks: Iterable[str] = OPTIONAL_CH
     return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "checks", DirectRuns(ctx, []), tuple(checks))
 
 
+def whole_program(read: ReadUnit) -> str:
+    assert isinstance(read.text, str), read.text.summary
+    return read.text + (literal_test(read.tells.literals) if read.tells.literals else "")
+
+
 def model_errors(directory: Path, cases: list[tuple[Shape, tuple]], declarations: str, as_written: bool = False) -> list[set[str]]:
     text = _program(cases, declarations, native=False)
     if not as_written:
-        read = checked_text(directory, text)
-        assert not isinstance(read.text, ToolProblem), read.text.summary
-        text = read.text
+        text = whole_program(checked_text(directory, text))
     (directory / "model.i").write_text(text, encoding="utf-8")
     flags = [flag for check, flag in CHECK_FLAGS.items() if check not in ("memory-leak", "enum-range", "pointer-primitive")]
     done = run_in(directory, [str(find_cbmc()), "model.i", *flags, "--unwind", "3", "--unwinding-assertions"])

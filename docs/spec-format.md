@@ -62,7 +62,7 @@ verification:                       # CBMC
   input_bounds:                     # 記錄用：原樣寫入報告；沒有工具拿它與 harness 比對，實際輸入由 harness 決定
     - {name: len, min: "0", max: "8"}
   malloc_may_fail: false            # true：malloc 可回傳 NULL（不能與 inductive 關卡一起使用）
-  object_bits: null
+  object_bits: null                 # 指標中用來區分物件的位元數；null：CBMC 預設 8（最多 256 個物件，字串常值也算）
   vacuity_check: true               # false → 結果只能是 UNKNOWN
   coverage: false                   # true：--cover location 執行不縮短時限，並逐檔列出覆蓋數與未覆蓋行
   timeout_s: 300                    # cbmc 與 inductive 關卡每次工具執行的 CPU 秒數（見下）
@@ -257,6 +257,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 | `div-by-zero` | 浮點數除以 `-0.0` | |
 | 所有強制類別 | CBMC 不計算的運算式：只有 `default` 的 `switch`、`return (void)t[i];`、`__builtin_prefetch` 的位址、`__builtin_expect` 的第二個引數 | |
 | 不屬於任何類別，每個規格都檢查 | 位元組既非 0 也非 1 的 `_Bool`：union 的成員，以及在轉換 `_Bool *` 的原始檔中的變數、陣列元素與 `*p`（`*(_Bool *)&byte`、`memcpy(&flag, &byte, 1)`）。CBMC 把這樣的值當作真，編譯後的程式只看最低位元 | |
+| 不屬於任何類別，每個規格都檢查 | 寫入字串常值，不論經由哪個指標（`char *`、去掉 `const` 的型別轉換、`strchr` 的結果）或函式庫函式（`strcpy`、`memcpy`）。CBMC 丟棄這樣的寫入，編譯後的程式則當掉 | |
 | `unsigned-overflow` | 無號數的 `-x`（CBMC 的檢查方向相反：`x` 不為 0 時通過）；`-1u` 也是迴繞 | `offsetof(struct s, m[i - 1])` 這類非常數索引；位元欄位的宣告型別比計算型別寬時的 `+=`、`-=`、`*=` |
 | `conversion` | 放不進位元欄位的值、由位元欄位讀入較小型別的值、轉換為列舉型別的值；沒有同時要求 `unsigned-overflow` 時 `unsigned char` 與 `unsigned short` 的 `++`、`--` | 位元欄位的 `++`、`--` 與結果可能放不下的複合指定（請寫 `s.n = s.n + 1`）；`__builtin_choose_expr` 或 `_Generic` 中的位元欄位 |
 | `nan` | 0 乘以無限大（0 在左邊） | 浮點數的 `x *= y`（`y` 是有限的常數或整數時除外） |

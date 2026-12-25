@@ -6,7 +6,7 @@ from pathlib import Path
 
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.operand_conversions import ClangRunner, operands_converted, unit_tree
-from leanc.backends.cbmc.program_inputs import checked_member_arrays
+from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
 from leanc.backends.inductive.problems import BuildProblem, of_the_tool, tool_error
@@ -19,17 +19,24 @@ from leanc.specs.model import MANDATORY_CHECKS
 __all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
 
 OPERANDS_DIR = "operands"
-OWN_MEMBER_ARRAYS = (
-    "the inductive harness declares a struct with an array of {kinds}, which no unit of the cbmc gate does; Lean C reads the editable "
-    "code there and did not learn that its pointers may point into such an array; declare the struct in a header that the cbmc harness "
-    "includes too"
-)
+LITERALS = "literals"
+NOT_TOLD_TO_THE_EDITABLE_CODE = {
+    "member_arrays": "the inductive harness declares a struct with an array of {parts}, which no unit of the cbmc gate does; Lean C reads "
+    "the editable code there and did not learn that its pointers may point into such an array; declare the struct in a header that the cbmc "
+    "harness includes too",
+    LITERALS: "the inductive harness keeps or passes on {parts}, and no unit of the cbmc gate has a string literal that a pointer keeps; "
+    "Lean C puts the checks for writes to string literals into the editable code there; initialise an array with the string "
+    "(`const char text[] = \"...\";`)",
+    "writers_used_as_values": "the inductive harness uses {parts} as a value, and no unit of the cbmc gate does; Lean C puts the checks for "
+    "writes to string literals into the editable code there; call the library function by its name",
+}
 
 
 @dataclass(frozen=True)
 class ConvertedHarness:
     texts: Mapping[BuildMode, str]
     tree: Unit
+    literals: frozenset[str]
 
 
 def _clang(steps: ToolSteps) -> ClangRunner:
@@ -46,11 +53,14 @@ def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit 
 
 def converted_harness(steps: ToolSteps, root: Path, harness: str, with_probes: str) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
-    elsewhere = checked_member_arrays(steps.ctx)
-    text = read.text_beside(elsewhere | read.member_arrays)
+    elsewhere = checked_program(steps.ctx)
+    program = elsewhere | read.tells
+    text = read.text_beside(program)
     if isinstance(text, ToolProblem):
         return of_the_tool(text)
-    unread = read.member_arrays - elsewhere
-    if unread:
-        return tool_error(OWN_MEMBER_ARRAYS.format(kinds=", ".join(sorted(unread))))
-    return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}, read.tree)
+    has_literal_checks = bool(elsewhere.literals)
+    for part, problem in NOT_TOLD_TO_THE_EDITABLE_CODE.items():
+        unread = getattr(read.tells, part) - getattr(elsewhere, part)
+        if unread and not (part == LITERALS and has_literal_checks):
+            return tool_error(problem.format(parts=", ".join(sorted(unread))))
+    return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}, read.tree, program.literals)

@@ -23,11 +23,10 @@ UNREACHED_STATES = "states the harness as written does not reach"
 SUBOBJECT_GAP = (
     "an access that overflows a member array into a neighbouring field or the padding of the same object (through "
     "pointer arithmetic such as *(p->a + i), a pointer taken from the member such as q = p->a; q[i], the end of the last "
-    "array of a struct reached through a pointer, which may be a flexible one, or the memcpy, memmove and memset models), "
-    "or a copy into a string literal, is not reported: CBMC checks these against the whole object only (an index of the "
+    "array of a struct reached through a pointer, which may be a flexible one, or the memcpy, memmove and memset models) "
+    "is not reported: CBMC checks these against the whole object only (an index of the "
     "array itself, s.a[i] or p->a[i], is checked against the array)"
 )
 SUBOBJECT_GAP_SHORT = (
-    "accesses through a pointer made from a member array and copies that overflow the array inside its object, or copies "
-    "into a string literal, are not reported"
+    "accesses through a pointer made from a member array and copies that overflow the array inside its object are not reported"
 )

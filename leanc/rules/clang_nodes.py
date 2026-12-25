@@ -38,6 +38,7 @@ __all__ = [
     "FunctionKey",
     "Unit",
     "called_function",
+    "callee_name",
     "evaluated_nodes",
     "follows_a_pointer",
     "inner",
@@ -155,12 +156,19 @@ def taken_addresses(root: dict) -> list[dict]:
     return taken
 
 
-def called_function(call: dict) -> str | None:
+def _callee(call: dict) -> dict:
     callee = inner(call)[0]
     while callee[KIND_KEY] in (PARENTHESES, *CASTS):
         callee = inner(callee)[0]
-    target = callee.get("referencedDecl", {})
-    return target[NAME_KEY] if target.get(KIND_KEY) == FUNCTION_DECL else None
+    return callee.get("referencedDecl", {})
+
+
+def callee_name(call: dict) -> str | None:
+    return _callee(call).get(NAME_KEY)
+
+
+def called_function(call: dict) -> str | None:
+    return callee_name(call) if _callee(call).get(KIND_KEY) == FUNCTION_DECL else None
 
 
 class Unit:

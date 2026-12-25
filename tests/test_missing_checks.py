@@ -80,8 +80,8 @@ def test_the_optional_checks_are_left_out_of_the_text_of_the_inductive_gate(tmp_
     code = "y = (float)(x * (x + 1)); u = -u; x = 1 / x;"
     read = checked_text(tmp_path, _unit(code), ["nan", "float-overflow", "unsigned-overflow"])
     assert all(found in read.text for found in (NOT_A_NUMBER, BEYOND_THE_FLOAT, ZERO_DIVISOR))
-    assert ZERO_DIVISOR in read.mandatory_checks_beside(read.member_arrays)
-    assert not any(found in read.mandatory_checks_beside(read.member_arrays) for found in (NOT_A_NUMBER, BEYOND_THE_FLOAT))
+    assert ZERO_DIVISOR in read.mandatory_checks_beside(read.tells)
+    assert not any(found in read.mandatory_checks_beside(read.tells) for found in (NOT_A_NUMBER, BEYOND_THE_FLOAT))
 
 
 @pytest.mark.parametrize("code", ["x = 1 / x;", "x = x * y;", "a = p == q;", "a = e.truth;", "a = r->mode;", "again: if (a--) goto again;"])

@@ -73,10 +73,9 @@ Functions that are not claimed, states the harness as written does not reach and
 verification.checks classes have only the bounded CBMC result. Known gaps: an access that
 overflows a member array into a neighbouring field or the padding of the same object
 (through pointer arithmetic, a pointer taken from the member, the end of the last array of
-a struct reached through a pointer, the memcpy/memmove/memset models), or a copy into a
-string literal, is not reported (an index of the array itself, s.a[i] or p->a[i], is
-checked); library models such as strlen make the gate fail closed. It is never reported as
-PROVED.
+a struct reached through a pointer, the memcpy/memmove/memset models) is not reported (an
+index of the array itself, s.a[i] or p->a[i], is checked); library models such as strlen
+make the gate fail closed. It is never reported as PROVED.
 
 `leanc generate` exits 0 when generation succeeded (the code is NOT verified yet);
 `leanc report` exits with the run's status, or 20 if a successful run's files changed since.

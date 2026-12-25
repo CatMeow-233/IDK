@@ -128,7 +128,7 @@ def test_the_value_of_an_enum_member_is_checked_wherever_it_is_read(tmp_path):
     checked = checked_text(tmp_path, text, ["enum-range"])
     assert _functions_with_a_bad_enum(tmp_path, checked.text) == set(range(len(forms)))
     assert _functions_with_a_bad_enum(tmp_path, text) == set(range(len(READS_CBMC_MISSES), len(forms)))
-    assert "lean_c_value" not in checked.mandatory_checks_beside(checked.member_arrays)
+    assert "lean_c_value" not in checked.mandatory_checks_beside(checked.tells)
 
 
 def test_a_member_of_an_unnamed_enum_type_is_refused_if_its_range_is_asked_for(tmp_path):
