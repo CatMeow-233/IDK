@@ -171,6 +171,11 @@ CALL_WITH_THE_TABLE = "    unsigned total = w_tally({},"
 FROM_STATEMENTS = "({ const unsigned char *at = table; at; })"
 
 
+def with_a_chosen_table(call: str) -> str:
+    declared = HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count")
+    return declared.replace(CALL_WITH_THE_TABLE.format("table"), f"    {CHOSEN_TABLE}\n{call}")
+
+
 def read_unit(tmp_path: Path, text: str) -> ReadUnit:
     ctx = enum_context(tmp_path)
     return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "unit", DirectRuns(ctx, []), ())
@@ -295,11 +300,16 @@ def test_the_bounded_gate_accepts_a_field_behind_a_null_check(tmp_path):
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_bounded_gate_names_the_line_that_uses_a_pointer_without_a_known_object(tmp_path):
-    harness = HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count").replace(
-        CALL_WITH_THE_TABLE.format("table"), f"    {CHOSEN_TABLE}\n{CALL_WITH_THE_TABLE.format('at')}"
-    )
-    result = run_cbmc(layout_project(tmp_path, source=BOX, harness=harness))
+    result = run_cbmc(layout_project(tmp_path, source=BOX, harness=with_a_chosen_table(CALL_WITH_THE_TABLE.format("at"))))
     assert result.outcome is Outcome.INCONCLUSIVE and "used at src/w.c:7 in last_of()" in result.summary, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_the_second_run_judges_a_pointer_that_has_no_check(tmp_path):
+    harness = with_a_chosen_table(f"    __CPROVER_havoc_object((void *)at);\n{CALL_WITH_THE_TABLE.format('spare')}")
+    result = run_cbmc(layout_project(tmp_path, source=BOX, harness=harness))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"], result.summary
+    assert "pointers" in result.details["raw"] and "used at" not in result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
