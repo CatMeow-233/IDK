@@ -100,7 +100,10 @@ def test_the_second_run_has_one_time_limit_for_all_its_processes(tmp_path, monke
     assert (tmp_path / "runs").read_text() == "x\n"
 
 
-def test_the_second_run_leaves_no_file_and_no_process(tmp_path):
+def test_the_second_run_leaves_no_file_and_no_process(tmp_path, monkeypatch):
+    of_the_user = tmp_path / "a;b"
+    of_the_user.mkdir()
+    monkeypatch.setenv("TMPDIR", str(of_the_user))
     second = f'echo "$TMPDIR" > folder; echo cnf > "$TMPDIR/left.cnf"; sleep 60 & echo $! > child; {SPINS}'
     result = command(tmp_path, WAITS, second, timeout_s=1).result()
     assert result.timed_out

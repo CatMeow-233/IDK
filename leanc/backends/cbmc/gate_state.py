@@ -24,9 +24,9 @@ from leanc.backends.cbmc.execution import (
     TOOL,
     CbmcRun,
     ToolProblem,
+    analysis_options,
     cbmc_limits,
     execute_cbmc,
-    snapshot_cwd,
     tool_problem,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitInt
@@ -40,6 +40,7 @@ from leanc.backends.cbmc.library_models import (
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
+from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.cbmc.unknown_pointers import (
@@ -90,6 +91,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "argv": {},
         "raw": {},
         "cost": {},
+        "solver": {},
         "checks": ctx.spec.effective_cbmc_checks(),
         "unwind": verification.unwind,
         "unwindset": dict(verification.unwindset),
@@ -186,7 +188,7 @@ class CbmcGate:
         unmeasured = unmeasured_bounded_release(self.details["cbmc_version"]) if self.ctx.tools.cbmc else None
         if unmeasured:
             self.diagnostics.append(_unmeasured_release_diagnostic(unmeasured))
-        self.details["assumptions"] = scope_assumptions(
+        scope = scope_assumptions(
             self.ctx,
             version=self.details.get("cbmc_version"),
             platform=self.platform,
@@ -202,6 +204,7 @@ class CbmcGate:
             own_models=self.details["library_models"]["own"],
             native_replay=self.details["native_replay"],
         )
+        self.details["assumptions"] = scope + solver_statements(self.details["solver"])
         return StageResult(
             stage=STAGE,
             outcome=outcome,
@@ -288,7 +291,7 @@ class CbmcGate:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")
         argv = build_cbmc_argv(self.ctx, mode=mode, inputs=self.inputs.for_mode(mode))
-        self.ctx.ahead(argv, limits=limits or self.limits, cwd=snapshot_cwd(self.ctx))
+        self.ctx.ahead(argv, **analysis_options(self.ctx, mode, limits or self.limits))
 
     def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:
@@ -302,6 +305,10 @@ class CbmcGate:
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref
         self.details["cost"][mode] = cost_figures(run.output)
+        if not run.proc.timed_out:
+            self.details["solver"][mode] = solver_name(self.ctx, run.proc)
+        if run.proc.earlier:
+            self.note(f"CBMC ({mode} run): {how_it_ran(self.ctx, run.proc)}")
         if not self.details.get("cbmc_version"):
             self.details["cbmc_version"] = program_version(run.output.program)
         self.platform = self.platform or run.output.platform

@@ -16,6 +16,7 @@ from leanc.toolchain.environment import environment_info, toolchain
 from leanc.toolchain.tools import tool_version
 
 ROW = "cadical (cbmc and inductive gates)"
+UNSATISFIABLE_FORMULA = "p cnf 12 4\n1 0\n-1 12 0\n-12 0\n1 -12 0\n"
 
 
 @pytest.fixture(autouse=True)
@@ -114,6 +115,18 @@ def test_the_installed_solver_runs_in_the_sandbox_with_its_own_directories_only(
     sandbox = detect_sandbox("auto")
     ran = run_command([path, "--version"], cwd="/", sandbox=sandbox, mounts=SandboxMounts(ro=list(cadical_directories(path))))
     assert ran.ok and ran.stdout.strip() in MEASURED_CADICAL
+
+
+def test_a_cut_formula_gets_no_answer(tmp_path):
+    path = find_cadical()
+    if path is None:
+        pytest.skip("CaDiCaL not installed")
+    formula = tmp_path / "formula.cnf"
+    for length in range(len(UNSATISFIABLE_FORMULA) + 1):
+        formula.write_text(UNSATISFIABLE_FORMULA[:length])
+        ran = run_command([path, str(formula)], cwd=tmp_path)
+        whole = length >= len(UNSATISFIABLE_FORMULA.rstrip())
+        assert (ran.exit_code, "\ns UNSATISFIABLE" in ran.stdout, "\ns SATISFIABLE" in ran.stdout) == ((20, True, False) if whole else (1, False, False))
 
 
 def test_the_toolchain_and_the_environment_name_the_solver(places):
