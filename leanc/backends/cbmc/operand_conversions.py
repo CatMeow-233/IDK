@@ -19,6 +19,7 @@ from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.assembly import assembly_checks
 from leanc.rules.bit_field_operands import bit_field_casts
+from leanc.rules.byte_flows import byte_flows, bytes_reach_a_truth_value
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
 from leanc.rules.constant_objects import ConstantObjects, constant_objects
@@ -42,7 +43,7 @@ from leanc.rules.pointer_uses import known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
-from leanc.rules.truth_values import TruthValueChecks, bytes_in_truth_values, truth_value_checks, truth_values_behind_pointers
+from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
@@ -109,11 +110,19 @@ class WholeProgram:
     literals: frozenset[str] = frozenset()
     writers_used_as_values: frozenset[str] = frozenset()
     truth_values_behind_pointers: frozenset[str] = frozenset()
-    bytes_in_truth_values: frozenset[str] = frozenset()
+    byte_flows: frozenset[str] = frozenset()
+    flows_behind_const: frozenset[str] = frozenset()
+    lost_const: frozenset[str] = frozenset()
+    truth_value_holders: frozenset[str] = frozenset()
     order_checks: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
+
+    @property
+    def bytes_in_truth_values(self) -> bool:
+        flows = self.byte_flows | self.flows_behind_const if self.lost_const else self.byte_flows
+        return bytes_reach_a_truth_value(flows, self.truth_value_holders)
 
 
 @dataclass(frozen=True)
@@ -323,7 +332,7 @@ class _Unit:
         member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
         tells = WholeProgram(
             member_arrays, literals_behind_pointers(root, view) | inserted.constants.names, writers_used_as_values(root), truth_values_behind_pointers(root),
-            bytes_in_truth_values(root) if self.source in self.ctx.spec.sources.editable else frozenset(),
+            *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable),
         )
         return ReadUnit(problem or text, tree, inserted, tells)
 

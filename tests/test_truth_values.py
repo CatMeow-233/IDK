@@ -6,7 +6,9 @@ from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
 from record_layout_support import HARNESS, PLAIN_HEADER, SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.cbmc import operand_conversions, run_cbmc
+from leanc.backends.inductive.harness_operands import BYTES_NOT_TOLD
 from leanc.foundation.status import Outcome
+from leanc.rules.byte_flows import ByteFlows
 from leanc.rules.inserted_checks import NO_TRUTH_VALUE
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
@@ -124,8 +126,9 @@ def test_the_bounded_gate_names_the_read_and_the_remedy(tmp_path):
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_bounded_gate_checks_a_bool_that_another_file_reads(tmp_path, monkeypatch):
-    header = PLAIN_HEADER.replace("#endif\n", "struct w_flags { _Bool first, second; };\nint w_on(const struct w_flags *flags);\n#endif\n")
-    reader = (("src/on.c", '#include "w.h"\nint w_on(const struct w_flags *flags)\n{\n    return flags->second ? 1 : 0;\n}\n'),)
+    header = PLAIN_HEADER.replace("#endif\n", "struct w_flags { _Bool first, second; };\nint w_on(const struct w_flags *flags);\nunsigned w_sum(const void *data);\n#endif\n")
+    summed = "unsigned w_sum(const void *data)\n{\n    const unsigned char *at = data;\n    return at[0] + at[1];\n}\n"
+    reader = (("src/on.c", '#include "w.h"\nint w_on(const struct w_flags *flags)\n{\n    return flags->second ? 1 : 0;\n}\n' + summed),)
     arbitrary = HARNESS.replace("    unsigned char table", "    struct w_flags given;\n    int on = w_on(&given);\n    unsigned char table").replace("(total <=", "(on * 0u + total <=")
 
     def result(name: str, statement: str, harness: str = HARNESS):
@@ -139,7 +142,8 @@ def test_the_bounded_gate_checks_a_bool_that_another_file_reads(tmp_path, monkey
     assert failure.description == NO_TRUTH_VALUE and failure.location.short().startswith("src/on.c:4")
     assert result("compared", "flags.first = 0; flags.second = table[1] != 0;", arbitrary).outcome is Outcome.PASS
     assert result("cleared", "memset(&flags, 0, sizeof flags); flags.second = table[1];", arbitrary).outcome is Outcome.PASS
-    monkeypatch.setattr(operand_conversions, "bytes_in_truth_values", lambda _: frozenset())
+    assert result("summed", "flags.first = 0; flags.second = w_sum(table) != 0; (void)w_sum(&flags);", arbitrary).outcome is Outcome.PASS
+    monkeypatch.setattr(operand_conversions, "byte_flows", lambda *_, **__: ByteFlows())
     assert result("as-before", copied).outcome is Outcome.PASS
 
 
@@ -150,3 +154,12 @@ def test_the_inductive_gate_checks_a_bool_whose_bytes_were_copied(tmp_path):
         reading = f"    struct seen seen = {{0, 0}};\n    {statement}\n    if (is_on(&seen) && n < 0) c = 0;\n    return c;"
         _, result = scanned_inductively(tmp_path / name, first_line + SCANNED.replace("    return c;", reading), RETURN_ONLY)
         assert result.outcome is outcome and (outcome is Outcome.PASS or NO_TRUTH_VALUE in result.summary), result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+def test_bytes_that_only_the_inductive_harness_passes_are_an_error(tmp_path):
+    source = "struct seen { int n; _Bool on; }; int is_on(const void *data) { const struct seen *seen = data; return seen->on; }\n" + SCANNED
+    harness = RETURN_ONLY.replace("int main(void)", "int is_on(const void *data);\nint main(void)").replace('    LEANC_REACH("end");', '    if (n < 0) is_on(a);\n    LEANC_REACH("end");')
+    assert harness.count("is_on") == 2
+    _, result = scanned_inductively(tmp_path, source, harness)
+    assert result.outcome is Outcome.ERROR and BYTES_NOT_TOLD in result.summary, result.summary

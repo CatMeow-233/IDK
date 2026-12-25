@@ -33,6 +33,10 @@ NOT_TOLD_TO_THE_EDITABLE_CODE = {
     "writers_used_as_values": "the inductive harness uses {parts} as a value, and no unit of the cbmc gate does; Lean C puts the checks for "
     "writes to string literals and const objects into the editable code there; call the library function by its name",
 }
+BYTES_NOT_TOLD = (
+    "the inductive harness passes an object that holds a _Bool, or other bytes, to editable code that may store any byte in the _Bool, and the "
+    "harness of the cbmc gate does not; Lean C puts the checks for such a _Bool into the editable code there; pass the same objects there"
+)
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,8 @@ def converted_harness(
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
             return tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
+    if program.bytes_in_truth_values and not elsewhere.bytes_in_truth_values:
+        return tool_error(BYTES_NOT_TOLD)
     texts = {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}
     kept = without_objects_of(steps.ctx.spec.verification.harness, elsewhere.literals) | read.tells.literals
     return ConvertedHarness(texts, read.tree, order, kept if has_literal_checks else None)
