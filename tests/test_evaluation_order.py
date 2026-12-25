@@ -211,6 +211,8 @@ NO_CHECK_CAN_BE_INSERTED = {
     "unsigned f(struct sink *s, struct sink *t) { return s->len++ + passed(t); }",
     "a function behind a pointer that reads behind a member": "static const struct { unsigned (*first)(struct sink *); } calls = {first_of}; "
     "unsigned f(struct sink *s, struct sink *t) { return s->len++ + calls.first(t); }",
+    "a number where another function behind a pointer takes a pointer": "static const struct { unsigned (*twice)(unsigned); unsigned (*grow)(struct sink *); } calls = {twice_of, grow}; "
+    "unsigned f(struct sink *s, unsigned n) { return s->len + calls.twice(n); }",
     "a function behind a pointer that a called function uses": "struct named { char *name; }; static unsigned initial(struct named *n) { return n->name[0]; } "
     "static const struct { unsigned (*first)(struct sink *); unsigned (*initial)(struct named *); } calls = {first_of, initial}; "
     "static unsigned any(struct sink *t) { return calls.first(t); } unsigned f(struct sink *s, struct sink *t) { return s->len++ + any(t); }",
