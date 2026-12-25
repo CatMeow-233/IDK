@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: nc8-c23-end-in-a-literal
+version: 1
+title: The end pointer of __isoc23_strtol() is written through
+requirement: return the number in front of the text 12abc
+language: {name: c, standard: c17}
+target:
+  function: cut
+  signature: "int cut(int n, int m)"
+  returns: {type: "int", description: "12"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as asserted in the harness"}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: basic, args: []}
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]
