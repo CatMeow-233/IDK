@@ -209,6 +209,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
   後接數字的八進位跳脫序列、`\e`、帶大括號的 `\x{41}` 等 CBMC 解碼不同的跳脫序列也拒絕（語料 `atk2/y1_octal_escape`）。以 `sizeof` 寫出的大小由大小常數的核對拒絕（語料 `gaps/c1_conditional_type`）。受保護標頭檔或 harness 中被執行到的
   `__builtin_unreachable()` 沒有規則偵測：CBMC 5.95.1 越過它繼續執行而不檢查，只有原生重放的輸入執行到它時才會拒絕（語料 `gaps/u1_unreachable_header`）；
   harness 自己給編譯器內建函式寫的函式本體也沒有規則偵測，CBMC 忽略它；同樣只有原生重放執行到結果不同的輸入時才會拒絕（語料 `gaps/u2_builtin_body_harness`）。
+  經由 `const` 指標讀取函式外的複合字面值（`static struct s *const p = &(struct s){1};`）也一樣：clang 18 一律讀到初始值，CBMC 讀到之後寫入的值（語料 `gaps/c3_write_behind_a_const_pointer`）。
 * **格式不同的型別字詞**：CBMC 5.95.1 以不同於 gcc 與 clang 的大小、對齊或精度處理 `__bf16`、`_Float32x`、`_Float64x`、`__float80`、
   `_Float128x`、`_Decimal32/64/128` 與 `_Complex`（含 `__complex__`、`__complex`）；`inductive` 關卡在每個可編輯單元與 harness 的
   前處理文字中拒絕它們（`ERROR`），建置標準不是 gnu 標準時也拒絕可編輯單元中的 `asm` 與 `typeof`。這會拒絕誠實的專案
