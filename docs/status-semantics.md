@@ -121,7 +121,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   診斷（`details.assigned_conditions`、原因代碼 `harness_condition_assigns`），關卡不會 PASS；找到的反例照常回報。inductive harness 中是 `ERROR`。
 * **沒有任何執行到達的程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出可編輯原始檔與 harness 檔中「至少」哪些函式從未進入、
   哪些行含有從未到達的程式碼。這只是揭露，不改變狀態：harness 中到不了的斷言「成立」只是因為沒有執行去計算它，但關卡不拒絕它（正確的函式可能從不走錯誤路徑，而證明一行不可到達可能比整個驗證更久）。
-  每一行只看其中最先的程式碼，所以寫在一行上的 `if (rc != OK) assert(..);` 不會列出。同樣不會列出：阻斷所有路徑的假設之後的程式碼、與函式右大括號同在一行的程式碼、沒有任何地方引用的 static 函式、帶有 `__CPROVER_HIDE` 標籤的函式、標頭檔中的斷言。執行失敗、逾時（時限為 verify 執行所用時間，至少 10 秒）時寫明 not determined。
+  每一行只看其中最先的程式碼，所以寫在一行上的 `if (rc != OK) assert(..);` 不會列出。同樣不會列出：阻斷所有路徑的假設之後的程式碼、與函式右大括號同在一行的程式碼、沒有任何地方引用的 static 函式、帶有 `__CPROVER_HIDE` 標籤的函式、標頭檔中的斷言。執行失敗、逾時（時限為 verify 執行所用的 CPU 時間，至少 3 秒；verify 執行動用過第二個 SAT 求解器時為完整的 `timeout_s`）時寫明 not determined。
 * **原生重放**：`cbmc` 關卡將要通過時，最後把 CBMC 自己選出的輸入（涵蓋各程式碼區塊的路徑與到達探針的路徑），以及它們的 512 個改動過的副本，放到編譯後的程式（已批准的 harness，
   ASan；加上可編輯原始檔，ASan 與 UBSan）中執行。前 256 個副本隨機改動，其餘由程式所做的整數比較選出（使兩側相等或相差一的輸入值）；隨機數由 harness 檔的雜湊值開始，所以相同的執行嘗試相同的副本；被假設拒絕的副本丟棄並計數，其餘每一個都在 CBMC 的結果涵蓋之內
   （關卡只在 unwinding assertions 都成立時通過，所以沒有任何被接受的輸入會超出展開上限）。斷言失敗或 ASan 回報錯誤表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示可編輯程式碼有 CBMC 沒有回報的未定義行為；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；

@@ -109,7 +109,7 @@ def test_the_run_that_prints_the_paths_never_gets_the_full_time_limit(tmp_path, 
     monkeypatch.setattr(CbmcGate, "execute_checked", without_an_answer)
     monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
     gate = CbmcGate.start(replay_project(tmp_path, SIMPLE, coverage=True, timeout_s=40))
-    verify_run = SimpleNamespace(proc=SimpleNamespace(cpu_s=1.0))
+    verify_run = SimpleNamespace(proc=SimpleNamespace(cpu_s=1.0, earlier=()))
     _, problem = cbmc_gate._covering_run(gate, verify_run, gate.limits)
     assert asked == {"paths": cbmc_gate.UNREACHED_CODE_MIN_TIMEOUT_S, "coverage": 40.0} and problem is not None
 
