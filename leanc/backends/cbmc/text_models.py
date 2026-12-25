@@ -49,6 +49,7 @@ class _Piece:
     length: str
     most: int | None
     char: Callable[[str], str]
+    limit: str | None = None
 
     @classmethod
     def of(cls, text: str) -> _Piece:
@@ -57,7 +58,8 @@ class _Piece:
 
     def written(self) -> list[str]:
         if self.most is None or (self.most > MOST_WRITTEN_WITHOUT_A_LOOP and self.length != f"{self.most}"):
-            stores = [f"for (__CPROVER_size_t k = 0; k < {self.length}; k++) {{ if (at + k < last) {{ {_store('at + k', self.char('k'))} }} }}"]
+            goes_on = " && ".join(f"k < {end}" for end in (self.limit, self.length) if end is not None)
+            stores = [f"for (__CPROVER_size_t k = 0; {goes_on}; k++) {{ if (at + k < last) {{ {_store('at + k', self.char('k'))} }} }}"]
         else:
             places = [f"{at}" for at in range(self.most)]
             stores = [f"if ({at} < {self.length} && at + {at} < last) {{ {_store(f'at + {at}', self.char(at))} }}" for at in places]
@@ -156,11 +158,13 @@ def _text(taken: _Arguments, precision: str | None, name: str) -> _Piece:
     is_there = f"n{name} < {room} && __CPROVER_r_ok(t{name}, n{name} + 1) && {_read(f't{name}', f'n{name}')} == 0"
     taken.lines += [
         f"const char *t{name} = {argument};",
-        f"__CPROVER_size_t n{name} = leanc_text_length(t{name}, {most}, {room});",
+        f"__CPROVER_size_t limit{name} = leanc_text_limit(t{name}, {most}, {room});",
+        f"__CPROVER_size_t n{name} = leanc_text_length(t{name}, limit{name});",
         _asserted(f"n{name} == {most} ? t{name} != 0 : {is_there}", STRING_ENDS),
     ]
     taken.strings.append((f"t{name}", f"n{name}", most))
-    return _Piece(f"n{name}", int(precision) if precision and precision.isdigit() else None, lambda at: _read(f"t{name}", at))
+    known = int(precision) if precision and precision.isdigit() else None
+    return _Piece(f"n{name}", known, lambda at: _read(f"t{name}", at), f"limit{name}")
 
 
 def _address(taken: _Arguments, name: str) -> _Piece:
