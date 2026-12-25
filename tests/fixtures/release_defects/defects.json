@@ -131,7 +131,7 @@
     "shown_by": "value",
     "upstream": "",
     "fixed_upstream": false,
-    "answer": null
+    "answer": "leanc/rules/named_arrays.py"
   },
   {
     "id": "copy_of_words",

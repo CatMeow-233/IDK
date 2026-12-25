@@ -36,7 +36,7 @@ ROOM = {
     'sprintf((char *)&p->name, "x")': (8, "0"), 'sprintf((char *)&table[k], "x")': (5, "0"), 'sprintf(e->end, "x")': (4, "0"),
     'sprintf(h->hack, "x")': None, 'sprintf((*h).hack, "x")': None, 'sprintf(p->last, "x")': None, 'sprintf(&out[k], "x")': None, 'sprintf((char *)(p->rows + 1), "x")': None, 'sprintf((char *)p, "x")': None,
     'snprintf(p->name, strlen(out) + 1, "%s", out)': (8, "0"), 'sprintf((char *)&p->labels[k], "x")': None, 'sprintf((char *)p->labels, "x")': None,
-    'sprintf(p->name + strlen(p->name), "x")': (8, "0 + strlen(p->name)"), 'sprintf(p->name + next(), "x")': (8, "0 + next()"),
+    'sprintf(p->name + strlen(out), "x")': (8, "0 + strlen(out)"), 'sprintf(p->name + next(), "x")': (8, "0 + next()"),
     'sprintf(&p->name[p->used++], "x")': (8, "0 + p->used++"), 'sprintf(p->name + (k = 1), "x")': (8, "0 + (k = 1)"),
 }
 TEXTS_IN_AN_ARRAY = {

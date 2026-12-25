@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from itertools import chain
+from typing import NamedTuple
+
+from leanc.lang.clang_ast import VAR_DECL
+from leanc.rules.clang_nodes import (
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, PARAMETER_DECL, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR,
+    called_function, inner, is_automatic, taken_addresses, type_text, variables, without_parentheses,
+)
+from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, PARENTHESES, children
+
+__all__ = ["BLOCK", "NULL_POINTER", "PointerVariables", "Source", "sources", "table_of"]
+
+BLOCK, SWITCH, STATEMENT_EXPRESSION = "CompoundStmt", "SwitchStmt", "StmtExpr"
+CONDITIONAL, CONDITIONAL_WITHOUT_A_MIDDLE = "ConditionalOperator", "BinaryConditionalOperator"
+POINTER, POINTER_TO_AN_ARRAY, END_OF_AN_ARRAY_TYPE = "*", "(*", "]"
+ASSIGNMENT, ONLY_THE_LAST, SUMS = "=", ",", frozenset({"+", "-"})
+CASTS_OF_A_POINTER, NULL_POINTER = frozenset({"BitCast", "NoOp"}), "NullToPointer"
+RETURNS_ITS_FIRST_ARGUMENT = frozenset(
+    {"strcpy", "strncpy", "strcat", "strncat", "strchr", "strrchr", "memcpy", "memmove", "memset", "__builtin_memset"}
+)
+
+
+class Source(NamedTuple):
+    node: dict
+    array: dict | None = None
+    variable: str | None = None
+    is_moved: bool = False
+
+    @property
+    def is_decayed(self) -> bool:
+        return self.array is not None and without_parentheses(self.node) is self.array
+
+    @property
+    def is_a_row(self) -> bool:
+        return self.array is not None and (self.array["kind"] == SUBSCRIPT or self.array.get("opcode") == DEREFERENCE)
+
+
+def _is_a_pointer(node: dict) -> bool:
+    return POINTER in type_text(node)
+
+
+def _is_an_array(node: dict) -> bool:
+    return type_text(node).endswith(END_OF_AN_ARRAY_TYPE) and POINTER_TO_AN_ARRAY not in type_text(node)
+
+
+def _variable(node: dict) -> str | None:
+    node = without_parentheses(node)
+    return node["referencedDecl"]["id"] if node["kind"] == REFERENCE and node["referencedDecl"]["kind"] in (VAR_DECL, PARAMETER_DECL) else None
+
+
+def _passed_on(node: dict) -> list[dict]:
+    parts, kind, opcode = children(node), node["kind"], node.get("opcode")
+    if kind == PARENTHESES or opcode == EXTENSION or (node.get("castKind") in CASTS_OF_A_POINTER and _is_a_pointer(parts[0])):
+        return parts
+    if kind == BINARY_OPERATOR and opcode in (ASSIGNMENT, ONLY_THE_LAST):
+        return parts[-1:]
+    if kind == CONDITIONAL:
+        return parts[1:]
+    if kind == CONDITIONAL_WITHOUT_A_MIDDLE:
+        return [parts[0], parts[-1]]
+    if kind == STATEMENT_EXPRESSION:
+        return children(parts[0])[-1:]
+    if kind == UNARY_OPERATOR and opcode == ADDRESS_OF and (place := without_parentheses(parts[0])).get("opcode") == DEREFERENCE:
+        return children(place)
+    return []
+
+
+def _pointer_part(node: dict) -> list[dict]:
+    return list(filter(_is_a_pointer, children(node)))[:1]
+
+
+def _moved(node: dict) -> list[dict]:
+    parts = children(node)
+    if node["kind"] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF:
+        place = without_parentheses(parts[0])
+        return _pointer_part(place) if place["kind"] == SUBSCRIPT else []
+    if node["kind"] == BINARY_OPERATOR and node["opcode"] in SUMS:
+        return _pointer_part(node)
+    return parts[1:2] if node["kind"] == CALL and called_function(node) in RETURNS_ITS_FIRST_ARGUMENT else []
+
+
+def _source(node: dict, is_moved: bool) -> Source:
+    parts = children(node)
+    if node.get("castKind") == ARRAY_DECAY:
+        return Source(parts[0], without_parentheses(parts[0]), is_moved=is_moved)
+    if node["kind"] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF and _is_an_array(without_parentheses(parts[0])):
+        return Source(node, without_parentheses(parts[0]), is_moved=is_moved)
+    if node.get("castKind") == LOAD or node.get("opcode") in STEPS or node["kind"] == COMPOUND_ASSIGNMENT:
+        return Source(node, variable=_variable(parts[0]), is_moved=True)
+    return Source(node)
+
+
+def sources(pointer: dict, is_moved: bool = False) -> Iterator[Source]:
+    passed_on, moved = _passed_on(pointer), _moved(pointer)
+    for part in passed_on:
+        yield from sources(part, is_moved)
+    for part in moved:
+        yield from sources(part, is_moved=True)
+    if not passed_on and not moved:
+        yield _source(pointer, is_moved)
+
+
+def table_of(row: dict) -> Iterator[Source]:
+    for source in chain.from_iterable(map(sources, _pointer_part(row))):
+        if source.is_a_row:
+            yield from table_of(source.array)
+        else:
+            yield source
+
+
+def _start_value(declaration: dict) -> list[dict]:
+    values = [part for part in children(declaration) if not part["kind"].endswith(ATTRIBUTE_SUFFIX)]
+    return values[:1] if "init" in declaration else []
+
+
+@dataclass(frozen=True)
+class PointerVariables:
+    blocks: dict[str, dict] = field(default_factory=dict)
+    values: dict[str, list[dict]] = field(default_factory=dict)
+
+    @classmethod
+    def of(cls, function: dict) -> PointerVariables:
+        found = cls()
+        reached = {declared["id"] for taken in taken_addresses(function) for declared in variables(children(taken)[0])}
+        [body] = (part for part in children(function) if part["kind"] == BLOCK)
+        pending = [(function, body)]
+        while pending:
+            node, block = pending.pop()
+            if is_automatic(node) and _is_a_pointer(node) and node["id"] not in reached:
+                found.blocks[node["id"]] = block
+                found.values.setdefault(node["id"], []).extend(_start_value(node))
+            elif node["kind"] == BINARY_OPERATOR and node["opcode"] == ASSIGNMENT:
+                place, value = children(node)
+                found.values.setdefault(_variable(place) or "", []).append(value)
+            pending.extend((part, part if part["kind"] == BLOCK and node["kind"] != SWITCH else block) for part in inner(node))
+        return found

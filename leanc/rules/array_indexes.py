@@ -24,7 +24,7 @@ from leanc.rules.printf_formats import (
     NO_LIMIT, STAR, conversions, lengths_behind_the_format, most_read, parsed_format, read_arguments,
 )
 
-__all__ = ["array_index_checks", "text_checks"]
+__all__ = ["Arrays", "TextArrays", "array_index_checks", "bytes_of_an_array", "text_checks"]
 
 STRING_LITERAL = "StringLiteral"
 OBJECTS = frozenset({REFERENCE, STRING_LITERAL, "CompoundLiteralExpr", "PredefinedExpr"})
@@ -64,7 +64,7 @@ def _last_members(root: dict) -> set[str]:
 
 
 @dataclass(frozen=True)
-class _Arrays:
+class Arrays:
     code: EvaluatedCode
     data: bytes
     last_members: set[str]
@@ -88,6 +88,20 @@ class _Arrays:
         if member["kind"] == SUBSCRIPT:
             return _array_of(member)[0] is None
         return member["kind"] not in OBJECTS
+
+    @classmethod
+    def of(cls, code: EvaluatedCode, largest_object: int = 0) -> Arrays:
+        return cls(code, code.text.encode("utf-8"), _last_members(code.root), largest_object)
+
+    def ends_inside_its_object(self, array: dict) -> bool:
+        lengths = _LENGTH_RE.findall(spelled_type(array.get("type")))
+        if array["kind"] in OBJECTS or not lengths or not all(map(str.isdigit, lengths)):
+            return False
+        return int(lengths[0]) > 1 or array["kind"] != MEMBER or not self.may_be_flexible(array)
+
+    @staticmethod
+    def count(array: dict) -> str:
+        return _LENGTH_RE.findall(spelled_type(array.get("type")))[0]
 
     def length(self, array: dict) -> int | None:
         may_be_longer = array["kind"] == MEMBER and self.may_be_flexible(array)
@@ -119,7 +133,7 @@ class _Arrays:
 
 def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> tuple[Wrap, ...]:
     largest_object = 1 << POINTER_BITS - 1 - (object_bits or DEFAULT_OBJECT_BITS)
-    arrays = _Arrays(code, code.text.encode("utf-8"), _last_members(code.root), largest_object)
+    arrays = Arrays.of(code, largest_object)
     places: dict[int, _Place | None] = {}
     checks: list[Wrap] = []
     for node, is_constant in code.evaluated:
@@ -152,6 +166,17 @@ def _around(node: dict, opening: str, closing: str) -> Wrap:
 
 def _kept(node: dict, name: str) -> Wrap:
     return _around(node, f"({name} = (", "))")
+
+
+def _bytes_of_an_element(elements: ElementKinds, spelled: str) -> int | None:
+    kinds = [_INTEGER_KIND_RE.fullmatch(kind) for kind in elements.of(spelled.removesuffix(POINTER))]
+    return -(-int(kinds[0][1]) // BITS_OF_A_BYTE) if len(kinds) == 1 and kinds[0] is not None else None
+
+
+def bytes_of_an_array(array: dict, elements: ElementKinds) -> int | None:
+    spelled = spelled_type(array.get("type"))
+    size, lengths = _bytes_of_an_element(elements, spelled), _LENGTH_RE.findall(spelled)
+    return prod(map(int, lengths)) * size if size is not None and all(map(str.isdigit, lengths)) else None
 
 
 class _NamedArrays(NamedTuple):
@@ -187,20 +212,17 @@ class _NamedArrays(NamedTuple):
 
 
 @dataclass(frozen=True)
-class _TextArrays:
-    arrays: _Arrays
+class TextArrays:
+    arrays: Arrays
     elements: ElementKinds
 
     def bytes_of_an_element(self, spelled: str) -> int | None:
-        kinds = [_INTEGER_KIND_RE.fullmatch(kind) for kind in self.elements.of(spelled.removesuffix(POINTER))]
-        return -(-int(kinds[0][1]) // BITS_OF_A_BYTE) if len(kinds) == 1 and kinds[0] is not None else None
+        return _bytes_of_an_element(self.elements, spelled)
 
     def length(self, array: dict) -> int | None:
-        spelled = spelled_type(array.get("type"))
-        size, lengths = self.bytes_of_an_element(spelled), _LENGTH_RE.findall(spelled)
-        if array["kind"] in OBJECTS or size is None or not all(map(str.isdigit, lengths)):
+        length, size = bytes_of_an_array(array, self.elements), self.bytes_of_an_element(spelled_type(array.get("type")))
+        if array["kind"] in OBJECTS or length is None:
             return None
-        length = prod(map(int, lengths)) * size
         return length if length > size or self.arrays.length(array) is not None else None
 
     def behind_a_step(self, stepping: dict, operands: list[dict], sign: str) -> _NamedArrays:
@@ -227,6 +249,9 @@ class _TextArrays:
         if pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in SUMS:
             return self.behind_a_step(pointer, parts, pointer["opcode"])
         return _NamedArrays([(pointer, None)], [])
+
+    def places_known_in(self, pointer: dict) -> int:
+        return sum(length is not None for _, length in self.named_by(pointer).lengths)
 
     def constant_length_behind(self, pointer: dict) -> int | None:
         [(_, length), *others], steps = self.named_by(pointer)
@@ -279,7 +304,7 @@ class _TextArrays:
 
 
 def text_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
-    texts = _TextArrays(_Arrays(code, code.text.encode("utf-8"), _last_members(code.root), 0), elements)
+    texts = TextArrays(Arrays.of(code), elements)
     found: list[Wrap] = []
     for call in code.executed:
         name, given = (called_function(call), children(call)[1:]) if call["kind"] == CALL else (None, [])

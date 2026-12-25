@@ -33,6 +33,7 @@ from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_acces
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
 )
+from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
@@ -126,6 +127,7 @@ class _Insertions:
     pointers: tuple[Wrap, ...] | None = None
     mandatory_behind_pointers: tuple[Wrap, ...] = ()
     order: tuple[Wrap, ...] = ()
+    named_arrays: tuple[Wrap, ...] = ()
 
     @property
     def with_pointer_checks(self) -> _Insertions | None:
@@ -135,7 +137,7 @@ class _Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
+        around, inside = _in_parentheses((*self.optional, *self.mandatory, *self.named_arrays)), _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def every_check(self, text: str, program: WholeProgram) -> str:
@@ -157,7 +159,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.order, *self.statements, *written, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *written, *self.named_arrays, *exact))
 
 
 @dataclass(frozen=True)
@@ -276,9 +278,11 @@ class _Unit:
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
         accesses, pointers = pointer_accesses(code, elements), known_object_checks(root, view)
         read_again = (*casts, *(access.exact for access in accesses))
+        accesses_by_the_library = library_access_checks(code, elements)
         other_checks = (
             *array_index_checks(code, self.ctx.spec.verification.object_bits),
             *text_checks(code, elements),
+            *accesses_by_the_library.calls,
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),
@@ -288,12 +292,15 @@ class _Unit:
         behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
         truth_values, writes = truth_value_checks(code), literal_writes(code)
         optional = (*conversions.checks, *products, *narrowings)
-        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
+        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *accesses_by_the_library.variables)
         reserved = INSERTED_NAME_RE.search(view)
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
-        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers)
+        return _Insertions(
+            changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers,
+            named_arrays=accesses_by_the_library.arrays,
+        )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         whole = self.read_every_function(text, root, tree)
