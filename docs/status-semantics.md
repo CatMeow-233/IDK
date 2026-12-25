@@ -85,7 +85,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   也改為 `INCONCLUSIVE`，摘要指明該選項；反例照常回報。
   可編輯原始檔、受保護標頭檔或 harness 中的運算式，其結果取決於 C 未規定的求值順序（`x + next(&x)`：CBMC 與 clang、gcc 的順序不同），或初始值改變它所初始化的物件、賦值的結構字面值讀取可能已被取代的成員（`s = (struct pair){s.b, s.a}`）時，`cbmc` 與 `inductive` 關卡為
   `INCONCLUSIVE`，摘要與 `details.evaluation_order` 指出檔案與行號，反例仍是反例；clang 印不出完整的語法樹時，原本會通過的關卡為 `TOOL_ERROR`（逾時則為 `TIMEOUT`）。
-  CBMC 不知道某個指標指向哪個物件（值為任意，只由假設或條件決定）時，經由它的寫入會消失，所以 `cbmc` 與 `inductive` 關卡為 `INCONCLUSIVE`，
+  CBMC 不知道某個指標指向哪個物件（值為任意，只由假設或條件決定）時，經由它的寫入會消失，所以 `cbmc` 與 `inductive` 關卡為 `INCONCLUSIVE`。
   只因另一個指標可能為 `NULL` 而不知道物件時（`p->q->r` 之前有空指標檢查），關卡會在每次存取前加上檢查並再驗證一次；檢查都成立時由該次執行給出判定，否則拒絕不變並指出行號。
   `cbmc` 關卡的摘要與 `details.unknown_pointers` 指出該指標（交給 `memcpy()` 這類函式的，則指出呼叫的檔案與行號），反例仍是反例。`inductive` 關卡拒絕每個由整數做出的指標（只有這些列在它的 `details.unknown_pointers`），以及經由可能是任意位址的指標（迴圈移動的、某條路徑上未指定值的）的寫入和重複讀取；
   這些只在摘要中指出檔案、行號與指標（在函式庫函式中則為該函式）。
@@ -111,7 +111,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   關卡原本會通過時，最後還要核對專案文字（可編輯單元與 harness）中每個 `sizeof`、`_Alignof`、`__alignof__` 與 `offsetof` 的值：clang 與 CBMC 算出
   不同的常數（例如 `sizeof(va_list)` 為 24 與 8；`constant-agreement` 診斷）、clang 算不出常數（harness 中變長陣列的大小、或那裡下標為變數的 `offsetof`）或運算元範圍無法判讀時為
   `TOOL_ERROR`，工具逾時為 `TIMEOUT`；結果記在 `details["constants"]`，問題記在 `details["constant_problem"]`。
-  佈局、列舉、`compile.flags` 選項、共用定義、依賴可編輯檔的 harness 與大小常數中有數項同時使關卡不能通過時，摘要逐一列出，結果取第一項的（依此處的順序）。
+  佈局、列舉、`compile.flags` 選項、共用定義、分離的 `static` 名稱、依賴可編輯檔的 harness 與大小常數中有數項同時使關卡不能通過時，摘要逐一列出，結果取第一項的（依此處的順序）。
 * **已批准檔案不得依賴可編輯檔**：`cbmc`、`inductive`、`sanitizer` 與 Lean 測試向量於只含受保護檔的 `approved/` 目錄中再讀一次 harness 或再編譯一次驅動程式；
   前處理文字或目的檔不同、或其中任一個進入可編輯檔（或以經過 `/proc`、`/dev` 的路徑進入任何檔案；harness 經過 `/proc`、`/dev` 時，完整性關卡（`STATIC_ANALYSIS_WARNING` 或 `TOOL_ERROR`）或 `cbmc` 的文字比對（`UNKNOWN`）先得出結果）時，原本會通過的關卡為 `TOOL_ERROR`，逾時為 `TIMEOUT`。測試失敗、反例與 `UNKNOWN` 不受影響，但此問題仍以 `editable-dependence` 診斷列出，除非關卡在這項比對之前就已停止（例如契約檔被拒絕）；
   編輯可編輯檔無法消除它（連結問題 `driver-bindings` 亦同），所以各關卡把它與 harness 自身的讀法差異、會指定的條件、只由其假設選定物件的指標一併列在 `details.approved_file_problems`：第一次驗證已有這種問題時，`run` 與 `repair` 不呼叫 provider；到後續回合才出現時寫入該回合的 `note`，修復就此結束。
@@ -121,7 +121,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   診斷（`details.assigned_conditions`、原因代碼 `harness_condition_assigns`），關卡不會 PASS；找到的反例照常回報。inductive harness 中是 `ERROR`。
 * **沒有任何執行到達的程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出可編輯原始檔與 harness 檔中「至少」哪些函式從未進入、
   哪些行含有從未到達的程式碼。這只是揭露，不改變狀態：harness 中到不了的斷言「成立」只是因為沒有執行去計算它，但關卡不拒絕它（正確的函式可能從不走錯誤路徑，而證明一行不可到達可能比整個驗證更久）。
-  每一行只看其中最先的程式碼，所以寫在一行上的 `if (rc != OK) assert(..);` 不會列出。同樣不會列出：阻斷所有路徑的假設之後的程式碼、與函式右大括號同在一行的程式碼、沒有任何地方引用的 static 函式、帶有 `__CPROVER_HIDE` 標籤的函式、標頭檔中的斷言。執行失敗、逾時（時限為 verify 執行所用時間，至少 10 秒）時寫明 not determined。
+  每一行只看其中最先的程式碼，所以寫在一行上的 `if (rc != OK) assert(..);` 不會列出。同樣不會列出：阻斷所有路徑的假設之後的程式碼、與函式右大括號同在一行的程式碼、沒有任何地方引用的 static 函式、帶有 `__CPROVER_HIDE` 標籤的函式、標頭檔中的斷言。執行失敗、逾時（時限為 verify 執行所用的 CPU 時間，至少 3 秒）時寫明 not determined。
 * **原生重放**：`cbmc` 關卡將要通過時，最後把 CBMC 自己選出的輸入（涵蓋各程式碼區塊的路徑與到達探針的路徑），以及它們的 512 個改動過的副本，放到編譯後的程式（已批准的 harness，
   ASan；加上可編輯原始檔，ASan 與 UBSan）中執行。前 256 個副本隨機改動，其餘由程式所做的整數比較選出（使兩側相等或相差一的輸入值）；隨機數由 harness 檔的雜湊值開始，所以相同的執行嘗試相同的副本；被假設拒絕的副本丟棄並計數，其餘每一個都在 CBMC 的結果涵蓋之內
   （關卡只在 unwinding assertions 都成立時通過，所以沒有任何被接受的輸入會超出展開上限）。斷言失敗或 ASan 回報錯誤表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示可編輯程式碼有 CBMC 沒有回報的未定義行為；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；
