@@ -78,8 +78,8 @@ def _measured_types(value: Any, own_sizes: Collection[str] = ()) -> list[Any]:
     return [node for node in measured if node is not None]
 
 
-def _addressed_objects(value: Any) -> list[Any]:
-    targets = [target for node in _nodes(value) if node_id(node) == ADDRESS_ID for target in operands(node)]
+def _addressed_objects(parts: Iterable[Any]) -> list[Any]:
+    targets = [target for node in parts if node_id(node) == ADDRESS_ID for target in operands(node)]
     return [named_sub(target, "type") for target in targets if node_id(target) == SYMBOL_EXPRESSION_ID]
 
 
@@ -189,14 +189,15 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             if symbol.is_type or symbol.name.startswith(CPROVER_PREFIX):
                 continue
             value = symbol.value_node
-            literals = [named_sub(node, "type") for node in _nodes(value) if node_id(node) == COMPOUND_LITERAL_ID]
+            parts = list(_nodes(value))
+            literals = [named_sub(node, "type") for node in parts if node_id(node) == COMPOUND_LITERAL_ID]
             for node in literals if symbol.type_id in TYPES_WITHOUT_AN_OBJECT else [symbol.type_node, *literals]:
                 named.append(_bytes(types, node))
                 other_objects |= named[-1] == UNKNOWN_SIZE
                 cut_records.add(_cut_record(types, node, is_block=False))
             if symbol.type_id in SEQUENCE_TYPES | RECORD_TAG_TYPES:
                 elements.append(_element(types, symbol.type_node))
-            elements += [_element(types, node) for node in [*literals, *_addressed_objects(value)]]
+            elements += [_element(types, node) for node in [*literals, *_addressed_objects(parts)]]
             measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined)
             block_elements += [_array_element(types, node) for node in measured]
             for sizes, by_own_model in _allocations(value):
