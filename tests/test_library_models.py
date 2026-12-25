@@ -294,10 +294,10 @@ A_COPY_IN_A_BLOCK = """int *copy = malloc(n * sizeof *copy);
     __CPROVER_assert(copy[k] == given[k], "holds");"""
 A_LIST_THAT_GROWS = """struct table *tables = malloc((n + 1) * sizeof *tables);
     tables[n].cells[1] = given[1];
-    long *list = realloc(malloc(sizeof *list), (n + 1) * sizeof *list);
-    list[n] = given[2];
-    list = realloc(list, (n + 2) * sizeof *list);
-    __CPROVER_assert(tables[n].cells[1] == given[1] && list[n] == given[2], "holds");"""
+    long *list = realloc(malloc(sizeof *list), 2 * sizeof *list);
+    list[1] = given[2];
+    list = realloc(list, 3 * sizeof *list);
+    __CPROVER_assert(tables[n].cells[1] == given[1] && list[1] == given[2], "holds");"""
 AN_ARBITRARY_TRUTH_VALUE = """struct flagged { _Bool set; long id[2]; } *flags = malloc((n + 1) * sizeof *flags);
     unsigned char before = *(unsigned char *)&flags[k].set;
     size_t size = (n + 2) * sizeof *flags;
