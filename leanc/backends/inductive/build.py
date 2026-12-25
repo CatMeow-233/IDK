@@ -48,7 +48,7 @@ from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_p
 from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.library_calls import refused_call_problem
-from leanc.backends.inductive.loop_state import unchecked_loop_state
+from leanc.backends.inductive.loop_state import LOOP_STATE_DETAIL, unchecked_loop_state
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
@@ -132,6 +132,7 @@ class InductiveBuild:
     verify: BuiltProgram | None = None
     vacuity: BuiltProgram | None = None
     bodiless: tuple[str, ...] = ()
+    unchecked_loop_state: tuple[str, ...] = ()
     cprover: str = ""
     harness_text: str = ""
     trees: tuple[Unit, ...] = ()
@@ -161,6 +162,7 @@ class InductiveBuild:
                 "return": list(self.return_probes),
             },
             "unmodelled_bodiless_after_dfcc": list(self.bodiless),
+            LOOP_STATE_DETAIL: list(self.unchecked_loop_state),
         }
 
 
@@ -447,7 +449,9 @@ class _Builder:
         if isinstance(program, BuildProblem):
             return program
         problem = self.editable_reach_problem(program, frozenset().union(*(found.functions for found in flags)))
-        problem = problem or unchecked_loop_state(program.table, self.result.trees, self.ctx.spec.sources.editable)
+        if problem is None:
+            problem = unchecked_loop_state(program.table, self.result.trees, self.ctx.spec.sources.editable)
+            self.result.unchecked_loop_state = () if problem is None else problem.details
         return problem if problem is not None else program
 
     def editable_reach_problem(self, program: LinkedProgram, instrumented: frozenset[tuple[str, str]]) -> BuildProblem | None:

@@ -11,8 +11,9 @@ from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, VAR_DECL
 from leanc.rules.clang_nodes import PARAMETER_DECL, Unit
 from leanc.rules.loop_callees import functions_loops_may_run
 
-__all__ = ["unchecked_loop_state"]
+__all__ = ["LOOP_STATE_DETAIL", "unchecked_loop_state"]
 
+LOOP_STATE_DETAIL = "unchecked_loop_state"
 PREFIXES_DFCC_SKIPS = ("nondet", "__VERIFIER")
 NAMES_DFCC_SKIPS = frozenset({"_assert", "_wassert"})
 SUMMARY = "CBMC does not see every object that an iteration of a contracted loop changes, so its proof of the loop would cover too few states"

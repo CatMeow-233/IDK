@@ -113,6 +113,9 @@ class _Gate:
         harness = self.ctx.spec.inductive.harness
         in_the_harness = [call for call in self.build.refused_calls if call.location and call.location.file == harness]
         self.details[APPROVED_FILE_PROBLEMS] = [*(call.describe() for call in in_the_harness), *self.misread_names]
+        harness_tree = self.build.trees[-1:] if self.details.get(UNKNOWN_POINTERS_DETAIL) else ()
+        made = sorted(set(pointers_made_from_integers(harness_tree)))
+        self.details[APPROVED_FILE_PROBLEMS] += [unknown_pointer_diagnostic(made).message] if made else []
         if dependent is not None:
             self.diagnostics.extend(dependent.diagnostics)
             self.details[APPROVED_FILE_PROBLEMS] += [found.message for found in dependent.diagnostics]

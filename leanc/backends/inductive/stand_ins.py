@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 
+from leanc.backends.cbmc.library_models import MEMORY_HELPER_PREFIX
 from leanc.backends.cbmc.output import CBMC_JSON
 from leanc.backends.cbmc.symbol_table import CPROVER_PREFIX, LINK_RENAME_RE
 from leanc.backends.counterexample.locations import is_cprover_pseudo_file, relative_file
@@ -21,7 +22,7 @@ END_OF_LIST = "]"
 POINTER_KEY = "Pointer"
 TARGETS_KEY = "PointsToSet"
 VALUE_KEY = "Value"
-SCOPE = "::"
+SCOPE, SCOPE_IN_A_STEP = "::", "$$"
 OBJECT = "object_descriptor("
 NUMBER_AS_ADDRESS = f"{OBJECT}integer_address"
 STAND_IN_RE = re.compile(r"(?<![\w$:])(?:[\w$]+::)*(?:[\w$]*\$object|invalid_object(?:\$\d+)?)(?![\w$])")
@@ -39,6 +40,7 @@ NAME_RE = re.compile(r"[\w$]+")
 PLAIN_POINTER_RE = re.compile(r"[\w$.\[\]>-]+")
 SOME_POINTER = "a pointer"
 CONTRACTS_LIBRARY = f"{CPROVER_PREFIX}contracts_"
+INTERNAL_FUNCTIONS = (CONTRACTS_LIBRARY, MEMORY_HELPER_PREFIX)
 
 
 def _without_scopes(name: str) -> str:
@@ -74,7 +76,12 @@ class Place:
 class Step:
     place: Place
     in_project: Place
+    shown: Place
     text: str
+
+    @property
+    def is_a_check(self) -> bool:
+        return (self.place.function or "").startswith(CONTRACTS_LIBRARY)
 
     @property
     def target(self) -> str:
@@ -93,9 +100,9 @@ class LostAccess:
         return Location(file=relative_file(place.file), line=int(place.line) if place.line else None, function=place.function)
 
     def describe(self) -> str:
-        here = self.step.place
-        inside = f" in {here.function}()" if here.function and here != self.step.in_project else ""
-        return f"{self.location.short()}: a {self.kind} through {self.pointer}{inside}"
+        step = self.step
+        where = f"through {self.pointer}" if step.shown == step.in_project else f"in {step.shown.function}()"
+        return f"{self.location.short()}: a {self.kind} {where}"
 
 
 @dataclass
@@ -135,11 +142,10 @@ class SymexListing:
                     yield LostAccess("write", found.shown, step)
 
     def _read_by(self, step: Step) -> dict[str, StandIn]:
-        function = step.place.function or ""
-        if STAND_IN_RE.fullmatch(step.target) is not None or function.startswith(CONTRACTS_LIBRARY):
+        if STAND_IN_RE.fullmatch(step.target) is not None or step.is_a_check:
             return {}
         names = STAND_IN_OF_A_POINTER_RE.findall(step.text)
-        return {full: found for name in names for full, found in self._unresolved(name, function).items()}
+        return {full: found for name in names for full, found in self._unresolved(name, step.place.function).items()}
 
     def repeated_reads(self, with_an_address: Collection[str]) -> Iterator[LostAccess]:
         read: dict[str, frozenset[str]] = {}
@@ -157,11 +163,11 @@ class SymexListing:
             changed |= {name for name, variables in read.items() if step.target in variables}
         for name in sorted(unseen):
             nowhere = Place(function=name.partition(SCOPE)[0])
-            yield _read_through(name, Step(nowhere, nowhere, ""))
+            yield _read_through(name, Step(nowhere, nowhere, nowhere, ""))
 
 
 def _read_through(stand_in: str, step: Step) -> LostAccess:
-    return LostAccess("read", _without_scopes(_pointer_variable(stand_in)), step)
+    return LostAccess("read", _without_scopes(_pointer_variable(stand_in).replace(SCOPE_IN_A_STEP, SCOPE)), step)
 
 
 def names_with_an_address(units: Iterable[Unit]) -> frozenset[str]:
@@ -200,16 +206,18 @@ def place_of(line: str) -> Place | None:
 
 
 def _steps(text: str) -> Iterator[Step]:
-    place = in_project = Place()
+    place = in_project = shown = Place()
     lines: list[str] = []
     number = 0
     for line in text.splitlines():
         located, start = place_of(line), STEP_RE.match(line)
         if lines and (located or start):
-            yield Step(place, in_project, "\n".join(lines))
+            yield Step(place, in_project, shown, "\n".join(lines))
             lines = []
         if located:
             place, in_project = located, located if located.in_project else in_project
+            is_known_to_the_user = located.function and not located.function.startswith(INTERNAL_FUNCTIONS)
+            shown = located if located.in_project or is_known_to_the_user else shown
         elif start:
             number += 1
             if start["number"] not in (SLICED, str(number)):
@@ -218,7 +226,7 @@ def _steps(text: str) -> Iterator[Step]:
         elif lines:
             lines.append(line)
     if lines:
-        yield Step(place, in_project, "\n".join(lines))
+        yield Step(place, in_project, shown, "\n".join(lines))
 
 
 def read_listing(listing: str) -> SymexListing | str:

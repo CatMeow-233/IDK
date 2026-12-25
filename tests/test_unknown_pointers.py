@@ -8,7 +8,7 @@ import pytest
 from enum_operand_support import SOURCE, DirectRuns, enum_context
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
 from library_model_support import models_text, symbol_table
-from record_layout_support import HARNESS, layout_project, tally_source
+from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
@@ -17,7 +17,13 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
 from leanc.backends.cbmc.program_inputs import prepare_inputs
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, lost_store, unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import (
+    UNKNOWN_POINTER_RULE_ID,
+    UNKNOWN_POINTERS_DETAIL,
+    lost_store,
+    unknown_pointer_diagnostic,
+    unknown_pointers,
+)
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.reasons import Reason
@@ -183,6 +189,9 @@ PROVED = {
 }
 
 
+MADE = "const char *made = (const char *)(unsigned long)x; (void)made;"
+
+
 def program(statements: str) -> str:
     for word, meaning in (("EITHER", EITHER), ("STORE", STORE)):
         while f"{word}(" in statements:
@@ -252,27 +261,67 @@ def test_an_unknown_target_beside_an_object_counts_only_where_a_condition_can_ch
 PREDICATE = "static bool is_table(const unsigned char *at, const unsigned char *table) { return at == table; }"
 
 
+def harness_that_chooses(choice: str) -> str:
+    return HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count").replace(
+        "    unsigned total = w_tally(table,", f"    {choice}\n    unsigned total = w_tally(at,"
+    ).replace("int main(", f"{PREDICATE}\nint main(")
+
+
+KNOWN_CHOICE = "const unsigned char *at = nondet_bool() ? table : spare;"
+
+
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 @pytest.mark.parametrize(("choice", "outcome"), [
     ("const unsigned char *at; LEANC_ASSUME(at == table || at == spare);", Outcome.INCONCLUSIVE),
     ("const unsigned char *at; LEANC_ASSUME(is_table(at, table));", Outcome.INCONCLUSIVE),
-    ("const unsigned char *at = nondet_bool() ? table : spare;", Outcome.PASS),
+    (KNOWN_CHOICE, Outcome.PASS),
 ])
 def test_the_bounded_gate_names_the_pointer_the_harness_leaves_open(tmp_path, choice, outcome):
-    harness = HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count").replace(
-        "    unsigned total = w_tally(table,", f"    {choice}\n    unsigned total = w_tally(at,"
-    ).replace("int main(", f"{PREDICATE}\nint main(")
-    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=harness))
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=harness_that_chooses(choice)))
     found = [item for item in result.diagnostics if item.rule_id == UNKNOWN_POINTER_RULE_ID]
-    assert result.outcome is outcome and len(found) == (outcome is Outcome.INCONCLUSIVE), result.summary
-    assert result.details[APPROVED_FILE_PROBLEMS] == [item.message for item in found]
+    in_the_harness = [unknown_pointer_diagnostic(["at in main()"]).message] if outcome is Outcome.INCONCLUSIVE else []
+    assert result.outcome is outcome and len(found) == len(in_the_harness), result.summary
+    assert result.details[APPROVED_FILE_PROBLEMS] == in_the_harness
 
 
-def inductive_outcome(tmp_path, source: str, contract: dict):
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("choice", [KNOWN_CHOICE, f"{KNOWN_CHOICE} LEANC_ASSUME(at == table || at == spare);"])
+def test_a_pointer_that_only_the_code_leaves_open_is_no_problem_of_the_harness(tmp_path, choice):
+    source = tally_source("").replace("    if (count > 4) {\n", "    if (count > 4) {\n        unsigned char *unset;\n        *unset = 1;\n")
+    result = run_cbmc(layout_project(tmp_path, source=source, harness=harness_that_chooses(choice)))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details[UNKNOWN_POINTERS_DETAIL] == ["unset in w_tally()"], result.summary
+    assert result.details[APPROVED_FILE_PROBLEMS] == []
+
+
+LINKED = "struct w_node { unsigned char value; const struct w_node *next; };"
+VALUE_OF_THE_NEXT = """#include "w.h"
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    const struct w_node *at = (const struct w_node *)table;
+    return count > 0 && at->next ? at->next->value : 0u;
+}
+"""
+TWO_NODES = "    struct w_node last = {1, NULL}, first = {2, &last};\n    {choice}\n    unsigned total = w_tally((const unsigned char *)at,"
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize(("choice", "outcome", "named"), [
+    ("const struct w_node *at; LEANC_ASSUME(at == &first || at == &last);", Outcome.FAIL, ["at in main()"]),
+    ("const struct w_node *at = nondet_bool() ? &first : &last;", Outcome.PASS, []),
+])
+def test_a_pointer_check_that_fails_only_through_the_harness_is_a_problem_of_the_harness(tmp_path, choice, outcome, named):
+    harness = HARNESS.replace("    unsigned total = w_tally(table,", TWO_NODES.replace("{choice}", choice))
+    header = PLAIN_HEADER.replace("unsigned w_tally(", f"{LINKED}\nunsigned w_tally(")
+    result = run_cbmc(layout_project(tmp_path, source=VALUE_OF_THE_NEXT, header=header, harness=harness))
+    assert result.outcome is outcome and any("pointer_dereference" in item.id for item in result.failures) == bool(named), result.summary
+    assert result.details[APPROVED_FILE_PROBLEMS] == [unknown_pointer_diagnostic([name]).message for name in named]
+
+
+def inductive_outcome(tmp_path, source: str, contract: dict, in_the_harness: str = ""):
     tmp_path.mkdir(exist_ok=True)
     path = tmp_path / "tally.c"
     path.write_text(source, encoding="utf-8")
-    harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
+    harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8").replace("{\n", f"{{\n{in_the_harness}", 1)
     ctx = tally_context(
         tmp_path, data=tally_spec_data(("tally_below",)), source=path, contracts=json.dumps({"loops": [contract]}), extra={INDUCTIVE_HARNESS: harness}
     )
@@ -296,6 +345,14 @@ def test_the_inductive_gate_refuses_a_pointer_that_may_have_an_unknown_object(tm
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
 def test_the_inductive_gate_refuses_a_pointer_made_from_an_integer(tmp_path):
-    source = WALK.replace("LOOP", LOOPS[0]).replace("int i = 0;", "const char *made = (const char *)(unsigned long)x; (void)made; int i = 0;")
+    source = WALK.replace("LOOP", LOOPS[0]).replace("int i = 0;", f"{MADE} int i = 0;")
     result = inductive_outcome(tmp_path, source, WALK_CONTRACT)
     assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"] == ["a pointer made from an integer in tally_below()"], result.summary
+    assert result.details[APPROVED_FILE_PROBLEMS] == []
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+def test_a_pointer_that_the_inductive_harness_makes_from_an_integer_holds_for_every_candidate(tmp_path):
+    result = inductive_outcome(tmp_path, WALK.replace("LOOP", LOOPS[0]), WALK_CONTRACT, f"int x = nondet_int(); {MADE}")
+    (named,) = result.details[APPROVED_FILE_PROBLEMS]
+    assert result.outcome is Outcome.INCONCLUSIVE and "a pointer made from an integer in main()" in named and named in result.summary

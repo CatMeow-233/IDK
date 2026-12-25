@@ -5,7 +5,10 @@ import json
 import pytest
 from clang_tree_support import syntax_tree
 
+from leanc.backends.inductive import lost_accesses
+from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL, PROGRAM_LABEL, lost_access_problem
 from leanc.backends.inductive.stand_ins import STEPS_HEADING, SymexListing, names_with_an_address, read_listing
+from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit
 
 KNOWN = "object_descriptor(main::1::a!0@1[0], 0)"
@@ -15,6 +18,9 @@ UNKNOWN = "unknown"
 IN_F, IN_G = "file src/a.c line 5 function f", "file src/a.c line 9 function g"
 WRITE = (IN_F, "invalid_object!0#2 == (c ? 1 : 0)")
 SOME_LINE = "src/a.c:5 in f(): a write through"
+HELPER = "file <builtin-library-leanc_memory> line 90 function __VERIFIER_leanc_after_store"
+CHECK = "__CPROVER_contracts_write_set_check_assignment"
+IN_A_CHECK = f"file <builtin-library-{CHECK}> line 5 function {CHECK}"
 OWN_MODEL = "file /opt/leanc/data/runtime/inductive_models.c line 32 function memset"
 WRITES = {
     "any_address": ([KNOWN, UNKNOWN], [WRITE], [f"{SOME_LINE} s->p"]),
@@ -24,9 +30,16 @@ WRITES = {
     "only_read": ([UNKNOWN], [(IN_F, "x!0@1#2 == invalid_object!0#0")], []),
     "not_listed": ([UNKNOWN], [(IN_F, "p$object!0@1#1 == 0")], [f"{SOME_LINE} a pointer"]),
     "in_a_library_function": (
-        [UNKNOWN], [(IN_F, "ptr!0@1#1 == p"), ("file <builtin-library-free> line 5 function free", WRITE[1])], [f"{SOME_LINE} s->p in free()"],
+        [UNKNOWN], [(IN_F, "ptr!0@1#1 == p"), ("file <builtin-library-free> line 5 function free", WRITE[1])], ["src/a.c:5 in f(): a write in free()"],
     ),
-    "in_an_own_model": ([UNKNOWN], [(IN_F, "dst!0@1#1 == p"), (OWN_MODEL, WRITE[1])], [f"{SOME_LINE} s->p in memset()"]),
+    "in_an_own_model": ([UNKNOWN], [(IN_F, "dst!0@1#1 == p"), (OWN_MODEL, WRITE[1])], ["src/a.c:5 in f(): a write in memset()"]),
+    "in_a_helper_of_an_own_model": (
+        [UNKNOWN], [(IN_F, "dst!0@1#1 == p"), (OWN_MODEL, "way!0@1#1 == 1"), (HELPER, WRITE[1])], ["src/a.c:5 in f(): a write in memset()"],
+    ),
+    "in_a_helper_after_a_check": (
+        [UNKNOWN], [(OWN_MODEL, "dst!0@1#1 == p"), (IN_A_CHECK, "seen!0@1#1 == 1"), (HELPER, WRITE[1])], ["?: a write in memset()"],
+    ),
+    "after_a_call": ([UNKNOWN], [(OWN_MODEL, "way!0@1#1 == 1"), WRITE], [f"{SOME_LINE} s->p"]),
     "without_a_place": ([UNKNOWN], [("", WRITE[1])], ["?: a write through s->p"]),
 }
 
@@ -60,6 +73,19 @@ def test_a_write_after_the_last_open_check_counts():
     message = _message("f::1::s!0@1->p", [UNKNOWN], "symex::invalid_object")
     listing = read_listing(_text([message], _steps(WRITE).replace("(1)", "(sliced)")))
     assert [write.describe() for write in listing.writes()] == [f"{SOME_LINE} s->p"]
+
+
+@pytest.mark.parametrize("steps, shown", [
+    ([(IN_F, "x!0@1#1 == 1"), (IN_A_CHECK, WRITE[1])], ["src/a.c:5 in f(): a write through s->p"]),
+    ([(IN_G, WRITE[1]), (IN_F, "x!0@1#1 == 1"), (IN_A_CHECK, WRITE[1])], ["src/a.c:9 in g(): a write through s->p"]),
+])
+def test_a_write_that_a_check_of_cbmc_loses_is_shown_only_when_nothing_else_is_lost(monkeypatch, tmp_path, steps, shown):
+    message = _message("f::1::s!0@1->p", [UNKNOWN], "symex::invalid_object")
+    listings = {ACCESSES_LABEL: _text([message], _steps(*steps)), PROGRAM_LABEL: '[{"functions": []}]'}
+    monkeypatch.setattr(lost_accesses, "cbmc_argv", lambda *_: [])
+    monkeypatch.setattr(lost_accesses, "_listing", lambda _, label, argv: listings[label])
+    problem = lost_access_problem(None, tmp_path, 1, [])
+    assert problem.outcome is Outcome.INCONCLUSIVE and list(problem.details) == shown
 
 
 UNRESOLVED_P = _message("f::1::p!0@1", [UNKNOWN], "f::1::p$object")
@@ -111,9 +137,8 @@ def test_a_use_after_a_test_that_makes_the_stand_in_a_constant_is_not_missed(mes
 
 
 def test_what_the_contracts_library_reads_from_its_own_write_sets_is_no_read_of_the_code():
-    check = "__CPROVER_contracts_write_set_check_assignment"
-    sets = [_message(f"{check}::set!0@{call}", [UNKNOWN], f"{check}::set$object") for call in (1, 2)]
-    read = (f"file <builtin-library-{check}> line 5 function {check}", "x!0@1#2 == set$object#0")
+    sets = [_message(f"{CHECK}::set!0@{call}", [UNKNOWN], f"{CHECK}::set$object") for call in (1, 2)]
+    read = (IN_A_CHECK, "x!0@1#2 == set$object#0")
     assert list(_listing(sets, read, CHANGED, read).repeated_reads({"a"})) == []
 
 
@@ -143,6 +168,12 @@ def test_a_stand_in_that_another_pointer_reaches_changes_with_that_pointer():
     copied = _message("f::1::r!0@1", ["object_descriptor(f::1::p$object, 4)"], "f::1::p$object")
     for changed, found in (("r!0@1#3", 1), ("p!0@1#3", 0), ("b!0@1#3", 0)):
         assert len(list(_listing([copied], READ, (IN_F, f"{changed} == b!0@1"), READ).repeated_reads(()))) == found
+
+
+def test_a_stand_in_that_a_step_names_with_its_scopes_is_shown_without_them():
+    both = (IN_F, "x!0@1#2 == (c ? main$$1$$p$object#0 : p$object#0)")
+    reads = _listing([UNRESOLVED_P], both, CHANGED, both).repeated_reads({"a"})
+    assert {read.describe() for read in reads} == {"src/a.c:5 in f(): a read through p"}
 
 
 def test_a_pointer_declared_twice_has_two_values():

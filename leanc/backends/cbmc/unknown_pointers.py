@@ -13,11 +13,12 @@ from leanc.rules.clang_nodes import CALL, LOAD, Unit, called_function, inner, no
 from leanc.rules.clang_tree import POINTER_CAST, TRANSLATION_UNIT, typedefs_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.library_models import MEMORY_READERS, MEMORY_WRITERS
+from leanc.rules.open_pointers import pointers_only_an_assumption_chooses
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects, may_hold_a_pointer
 
 __all__ = [
-    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "lost_store", "pointers_made_from_integers", "unknown_pointer_diagnostic",
-    "unknown_pointers",
+    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "lost_store", "pointers_made_from_integers",
+    "pointers_the_harness_leaves_open", "unknown_pointer_diagnostic", "unknown_pointers",
 ]
 
 UNKNOWN_POINTERS_DETAIL = "unknown_pointers"
@@ -108,6 +109,13 @@ def _an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
             if node["kind"] == CALL:
                 pending += bodies.pop(called_function(node), [])
     return False
+
+
+def pointers_the_harness_leaves_open(harness: Unit) -> list[str]:
+    if not _an_assumption_chooses_a_pointer([harness]):
+        return []
+    chosen = (f"{pointer} in {function}()" for pointer, function in pointers_only_an_assumption_chooses(harness))
+    return sorted({*chosen, *pointers_made_from_integers([harness])})
 
 
 def _object_may_be_missing(targets: Sequence[str], *, chosen: bool) -> bool:
