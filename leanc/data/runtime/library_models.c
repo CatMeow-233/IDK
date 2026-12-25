@@ -544,7 +544,8 @@ __CPROVER_HIDE:;
     }
     __CPROVER_size_t left = __CPROVER_OBJECT_SIZE(text) - __CPROVER_POINTER_OFFSET(text);
     left = room < left ? room : left;
-    if (left < most && text[left - 1] != 0) {
+    const char *final = &text[left - 1];
+    if (left < most && *final != 0) {
         const char *next = text;
         while (left != 0 && *next++ != 0) {
             left--;

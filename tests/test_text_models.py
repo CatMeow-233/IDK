@@ -148,6 +148,10 @@ RIGHT = {
     "an address": 'char out[24]; int n = snprintf(out, sizeof out, "%p,", (void *)&k); __CPROVER_assert(n >= 4 && n <= 19 && out[n - 1] == 44, "holds");',
     "a string that runs on into the next member": 'for (int i = 0; i < 4; i++) record.name[i] = 97; char out[9]; char head[2] = {(char)(k ? 98 : 0)};'
     'snprintf(out, sizeof out, "%s%s", head, record.name); __CPROVER_assert(!k || (out[0] == 98 && out[4] == 97 && out[5] == 122), "holds");',
+    "strings in two members": 'char out[16]; record.name[0] = 0; record.next[0] = (char)(k ? 98 : 0); record.next[1] = (char)(k == 2 ? 99 : 0); record.next[2] = 0; '
+    'printf("%s%s", record.name, record.next); int n = snprintf(out, sizeof out, "%s|%3s|%-2s|%s.", record.name, record.next, record.next, record.next); '
+    '__CPROVER_assert(n == 9 + k && out[0] == 124 && out[3] == (k == 0 ? 32 : k == 1 ? 98 : 99) && out[4] == 124 && out[5] == (k ? 98 : 32), "holds"); '
+    '__CPROVER_assert(strlen(out) == (size_t)n && out[n - 1] == 46 && out[n - 2] == (k == 0 ? 124 : k == 1 ? 98 : 99), "holds too");',
     "bytes behind a member array": 'char head[2] = {(char)(k ? 98 : 0)}; snprintf(record.name, 8, "%s%s", head, "abcde"); '
     '__CPROVER_assert(!k || record.next[0] == 100, "holds"); __CPROVER_assert(k || record.next[0] == 101, "holds too");',
     "bytes of a record of the heap": 'struct record *r = malloc(sizeof *r); char head[2] = {(char)(k ? 98 : 0)}; r->id = 7; sprintf(r->name, "%s%s", head, '

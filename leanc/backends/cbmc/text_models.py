@@ -33,8 +33,12 @@ def _asserted(condition: str, text: str) -> str:
     return f'__CPROVER_assert({condition}, "{text}");'
 
 
+def _read(text: str, at: str) -> str:
+    return f"*({{ &{text}[{at}]; }})"
+
+
 def _store(at: str, char: str) -> str:
-    return f"{{ char *to = &s[{at}]; *to = {char}; }}"
+    return f"{_read('s', at)} = {char};"
 
 
 @dataclass(frozen=True)
@@ -50,10 +54,10 @@ class _Piece:
 
     def written(self) -> list[str]:
         if self.most is None or (self.most > MOST_WRITTEN_WITHOUT_A_LOOP and self.length != f"{self.most}"):
-            stores = [f"for (__CPROVER_size_t k = 0; k < {self.length}; k++) {{ if (at + k < last) {_store('at + k', self.char('k'))} }}"]
+            stores = [f"for (__CPROVER_size_t k = 0; k < {self.length}; k++) {{ if (at + k < last) {{ {_store('at + k', self.char('k'))} }} }}"]
         else:
             places = [f"{at}" for at in range(self.most)]
-            stores = [f"if ({at} < {self.length} && at + {at} < last) {_store(f'at + {at}', self.char(at))}" for at in places]
+            stores = [f"if ({at} < {self.length} && at + {at} < last) {{ {_store(f'at + {at}', self.char(at))} }}" for at in places]
         return [*stores, f"at += {self.length};"]
 
 
@@ -152,14 +156,14 @@ def _number(taken: _Arguments, conversion: Conversion, width: str, precision: st
 def _text(taken: _Arguments, precision: str | None, name: str) -> _Piece:
     most = _most_read(precision)
     argument, room = taken.next("const char *"), taken.room()
-    is_there = f"n{name} < {room} && __CPROVER_r_ok(t{name}, n{name} + 1) && t{name}[n{name}] == 0"
+    is_there = f"n{name} < {room} && __CPROVER_r_ok(t{name}, n{name} + 1) && {_read(f't{name}', f'n{name}')} == 0"
     taken.lines += [
         f"const char *t{name} = {argument};",
         f"__CPROVER_size_t n{name} = leanc_text_length(t{name}, {most}, {room});",
         _asserted(f"n{name} == {most} ? t{name} != 0 : {is_there}", STRING_ENDS),
     ]
     taken.strings.append((f"t{name}", f"n{name}", most))
-    return _Piece(f"n{name}", int(precision) if precision and precision.isdigit() else None, lambda at: f"t{name}[{at}]")
+    return _Piece(f"n{name}", int(precision) if precision and precision.isdigit() else None, lambda at: _read(f"t{name}", at))
 
 
 def _address(taken: _Arguments, name: str) -> _Piece:
