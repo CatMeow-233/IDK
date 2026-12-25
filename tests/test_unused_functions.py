@@ -18,22 +18,29 @@ KEPT = {
     "destructor_of_a_declaration": f"static step f(void) __attribute__((destructor)); static step f(void) {CAST}",
     "constructor_of_a_pragma": f"#pragma clang attribute push(__attribute__((constructor)), apply_to = function)\nstatic step f(void) {CAST}\n#pragma clang attribute pop",
     "used": f"static step f(void) __attribute__((used)) {CAST}",
+    "retained": f"__attribute__((retain)) static step f(void) {CAST}",
     "section": f'__attribute__((section("steps"))) static step f(void) {CAST}',
     "alias": f'static step f(void) {CAST} step g(void) __attribute__((alias("f")));',
     "alias_in_two_strings": f'static step far(void) {CAST} step g(void) __attribute__((alias("f" "ar")));',
     "label_of_its_own": f'static step f(void) __asm__("im" "pl"); static step f(void) {CAST} step g(void) __asm__("impl"); step h(void) {{ return g(); }}',
     "label_of_another": f'static step far(void) {CAST} step h(void) {{ step g(void) __asm__("f" "ar"); return g(); }}',
     "resolver": f'typedef step (*choice)(void); static step one(void); static choice f(void) {{ (void)(step)cut; return one; }} step g(void) __attribute__((ifunc("f")));',
+    "resolver_in_two_strings": 'typedef step (*choice)(void); static step one(void); static choice far(void) { (void)(step)cut; return one; } step g(void) __attribute__((ifunc("f" "ar")));',
     "cleanup": "static void f(int *p) { step s = (step)cut; *p = s(*p); } int g(void) { __attribute__((cleanup(f))) int x = 1; return x; }",
     "assembly": f'static step f(void) {CAST} __asm__(".globl g\\ng: jmp f");',
     "assembly_in_a_function": f'static step f(void) {CAST} void g(void) {{ __asm__("call f"); }}',
     "size": f"static step f(void) {CAST} _Static_assert(sizeof(f()) == 8, \"\");",
     "old_style": "static step f(x) int x; { return x ? (step)cut : 0; }",
     "name_outside_ascii": f"static step größe(void) {CAST} step g(void) {{ return größe(); }}",
+    "name_with_a_dollar": f"static step f$x(void) {CAST} step g(void) {{ return f$x(); }}",
     "called_by_a_name_outside_ascii": f"static step f(void) {CAST} static step größe(void) {{ return f(); }} step g(void) {{ return größe(); }}",
     "not_static": f"inline step f(void) {CAST}",
     "static_in_its_declaration_only": f"static step f(void); step f(void) {CAST}",
 }
+TABLE_BEFORE_EVERY_BODY = (
+    "typedef int (*step)(int); static step f(void); step (*const all[])(void) = {f};\n"
+    f"static int cut(unsigned char x) {{ return x; }} static step f(void) {CAST}\n"
+)
 LEFT_OUT = {
     "inline": f"static inline __attribute__((always_inline, unused)) step f(void) {CAST}",
     "called_by_nobody_who_runs": f"static step f(void) {CAST} static step g(void) {{ return f(); }} static step h(void) {{ return g(); }}",
@@ -69,6 +76,11 @@ def is_refused(result: str | ToolProblem) -> bool:
 @pytest.mark.parametrize("name", KEPT)
 def test_a_library_function_that_something_can_run_is_read(tmp_path, name):
     assert is_refused(result_of(tmp_path, IN_A_LIBRARY + STEP + KEPT[name]))
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_a_name_that_stands_before_every_body_is_a_use(tmp_path):
+    assert is_refused(result_of(tmp_path, IN_A_LIBRARY + TABLE_BEFORE_EVERY_BODY))
 
 
 @pytest.mark.usefixtures("needs_clang")
