@@ -91,6 +91,12 @@ def test_the_macros_and_the_functions_of_ctype_are_admitted_in_editable_code_and
         assert result.outcome is Outcome.PASS, result.summary
 
 
+def test_a_macro_of_ctype_that_asks_the_optimiser_names_the_call_of_the_function(needs_clang, tmp_path):
+    refused = InterfaceProject(sources={SOURCE: DIGIT_SOURCE.replace("{test}", "tolower(x[0] & 1)")}, flags=("-O2",)).integrity(tmp_path)
+    (message,) = set(messages(refused, "TOOL_DIVERGENCE"))
+    assert "__builtin_constant_p" in message and "(tolower)(c)" in message
+
+
 def test_a_header_wrapper_with_a_harness_body_is_the_way_out_for_an_unmodelled_function(needs_layout_tools, needs_clang, tmp_path):
     harness = HARNESS_TEXT.replace("#include <strings.h>\n", "#include <string.h>\n#include <strings.h>\n")
     outcomes = {}
