@@ -7,6 +7,7 @@ from leanc.rules.clang_nodes import (
     ADDRESS_OF, DEREFERENCE, LOAD, MEMBER, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, UNEVALUATED, follows_a_pointer, nodes, parts_of_the_object,
 )
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, children, end_offset, source_offset
+from leanc.rules.constant_values import FLOAT_TO_INTEGER
 from leanc.rules.memory_places import INLINE_ASSEMBLY
 from leanc.rules.object_lifetimes import statement_end
 
@@ -37,7 +38,7 @@ def _does_more_than_name_a_place(part: dict, registers: frozenset[str]) -> bool:
         return part["opcode"] not in (ADDRESS_OF, DEREFERENCE)
     if part.get("castKind") == LOAD:
         return any(place["kind"] == SUBSCRIPT or follows_a_pointer(place) for place in parts_of_the_object(children(part)[0]))
-    return part["kind"] not in ONLY_NAMES_A_PLACE
+    return part["kind"] not in ONLY_NAMES_A_PLACE or part.get("castKind") == FLOAT_TO_INTEGER
 
 
 def _changes_nothing(statement: dict, written: str, registers: frozenset[str]) -> bool:

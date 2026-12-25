@@ -38,7 +38,7 @@ WRONG = {
     "record_that_only_a_typedef_names": ("", "msg_t m; memcpy(&m, wire, sizeof m); " + ON),
     "name_of_a_name": ("", "letter_t m; memcpy(&m, wire, sizeof m); " + ON),
     "rows_of_named_arrays": ("", "struct room r; memcpy(&r, wire, 4); return on(&r.wall.panel.banks[0][0].on);"),
-    "pointer_to_named_rows": ("", "board_t b; memcpy(b, wire, sizeof b); return on(&b[0][1]);"),
+    "pointer_to_named_rows": ("static void filled(board_t *b, const byte *from) { memcpy(b, from, sizeof *b); }", "board_t b; filled(&b, wire); return on(&b[0][1]);"),
     "type_of_a_member": ("", CLEARED + "__typeof__(m.urgent) *p = &m.urgent; memcpy(p, wire + 1, 1); " + ON),
     "record_that_the_file_does_not_know": ("", "return hidden_on((const struct hidden *)wire);"),
     "between_two_unnamed_records": ("", "struct { byte a, b; } w = {7, wire[1]}; struct { byte a; _Bool b; } *m = (void *)&w; return on(&m->b);"),
@@ -67,12 +67,14 @@ WRONG_IN_THE_HARNESS = {
     "loaded_through_a_variable": (LOAD, "struct msg m; void *p = &m; load(p, wire, sizeof m); " + ON),
     "slot": ("void into(const struct slot *slot, const byte *from) { memcpy(slot->data, from, slot->size); }", "struct msg m; struct slot s = {&m, sizeof m}; into(&s, wire); " + ON),
     "place": ("void over(struct place place) { place.at[1] = 9; }", CLEARED + "struct place p; p.at = (byte *)&m; over(p); " + ON),
+    "place_of_an_initialiser": ("void over(struct place place) { place.at[1] = 9; }", CLEARED + "struct place p = {(byte *)&m}; over(p); " + ON),
     "read_only": ("void mark(const struct msg *m) { ((struct msg *)m)->kind = 1; *((byte *)m + 1) = 9; }", CLEARED + "mark(&m); " + ON),
     "bytes_for_a_context": ("int compare(const void *a, const void *b) { const struct msg *x = a, *y = b; return on(&x->urgent) - on(&y->urgent); }", "return compare(wire, wire);"),
     "pointer_to_a_pointer": ("static byte kept[4] = {9, 9, 9, 9}; void next(void **out) { *out = kept; }", "const struct msg *m; next((void **)&m); return wire && on(&m->urgent);"),
 }
 HONEST = {
     "read_as_bytes": (SUM, CLEARED + "return (int)sum(&m, sizeof m) + on(&m.urgent);"),
+    "copied_from_const": (SUM, CLEARED + "byte own[4]; memcpy(own, wire, sizeof own); return own[0] * 0 + (int)sum(&m, sizeof m) + on(&m.urgent);"),
     "copied_out": ("", CLEARED + "byte line[4]; memcpy(line, &m, sizeof m); const byte *p = (const byte *)&m; return line[1] + p[1] + on(&m.urgent);"),
     "context_of_a_callback": ("static void set(void *context) { struct msg *m = context; m->urgent = 1; }", CLEARED + "set(&m); " + ON),
     "stored_as_one_type": (LOAD, CLEARED + "struct msg k; load(&k, &m, sizeof k); return on(&k.urgent);"),
@@ -85,7 +87,7 @@ HONEST = {
         "int r = on(&m->urgent) + memcmp(m, a, 4) + (a == none); free(m); free(a); return r;",
     ),
     "const_dropped_for_free": (SUM, CLEARED + "const byte *copy = malloc(4); free((void *)copy); return (int)sum(&m, sizeof m) + on(&m.urgent);"),
-    "function_that_returns_a_flag": ("typedef _Bool check_t(int); static void kept(void *context) { check_t **p = context; *p = 0; }", CLEARED + "check_t *c; kept(&c); return (c == 0) - 1 + on(&m.urgent);"),
+    "function_that_returns_a_flag": ("typedef _Bool check_t(int); static _Bool is_odd(int k) { return k & 1; }", CLEARED + "check_t *check = is_odd; int one = 1; void *kept[2] = {(void *)check, &one}; return !kept[0] + !kept[1] + on(&m.urgent);"),
     "another_record": ("", CLEARED + "struct word w; memcpy(&w, wire, sizeof w); struct wire *b = (struct wire *)wire; return (int)w.value + b->bytes[1] + on(&m.urgent);"),
 }
 HONEST_IN_THE_HARNESS = {

@@ -56,6 +56,7 @@ REFUSED_THOUGH_IT_CHANGES_NOTHING = {
     "read_behind_a_pointer": '__asm__ volatile("" : : "r"(*p), "r"(q->m)); __asm__ volatile("" : : "r"(t[k & 1]));',
     "prefix_alone": '__asm__ volatile("rep nop; nop; nopw 0(%rsp)");',
     "comment": '__asm__ volatile("# marker");',
+    "conversion_that_may_be_undefined": 'double wide = k * 1e3; __asm__ volatile("" : : "r"((int)wide));',
     "register_with_a_name": 'register int kept __asm__("ecx") = x; __asm__("" : "+r"(kept)); __asm__ volatile("" : : "r"(kept));',
 }
 BSWAP = 'static inline unsigned w_swapped(unsigned v)\n{\n    __asm__("bswap %0" : "+r"(v));\n    return v;\n}\n'
