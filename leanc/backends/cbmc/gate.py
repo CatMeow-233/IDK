@@ -291,9 +291,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
     if not isinstance(tables, ToolProblem):
         harness_table, editable_tables = tables
-        gate.use_library_models(harness_table, editable_tables)
         tables = cprover_declaration_problem(unit.symbols for unit in (harness_table, *editable_tables)) or tables
     if not isinstance(tables, ToolProblem):
+        gate.use_library_models(harness_table, editable_tables)
         _start_solver_runs(gate, harness_text)
         beside = _checks_beside_the_verify_run(gate, inputs, harness_table, editable_tables)
     verify_run, problem = gate.execute_checked("verify")
