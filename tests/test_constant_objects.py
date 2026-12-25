@@ -125,8 +125,9 @@ def test_the_inductive_gate_checks_const_objects_of_functions_and_loops(tmp_path
     in_the_loop = "            c++;\n            static const char marks[] = \"0123\";\n            if (*second(marks) == 'z') c--;\n"
     source = line + SCANNED.replace("            c++;\n", in_the_loop).replace("    return c;", "    mark(PLACE);\n    return c;")
     source = source.replace("    int c = 0;", '    static const char words[] = "word"; int c = 0;')
+    given = RETURN_ONLY.replace("    int *a = malloc", "    static const int given[2] = {1, 2};\n    int *a = malloc").replace("tally_below(a, n,", "tally_below(n < 3 ? given : a, n,")
     for place, outcome in {"n > 1000 ? second(&last) - 1 : &last": Outcome.PASS, "n > 1000 ? second(words) : &last": Outcome.INCONCLUSIVE}.items():
-        _, result = scanned_inductively(tmp_path / outcome.value, source.replace("PLACE", place), RETURN_ONLY)
+        _, result = scanned_inductively(tmp_path / outcome.value, source.replace("PLACE", place), given)
         assert result.outcome is outcome and (outcome is Outcome.PASS or WRITES_TO_A_LITERAL in result.summary), result.summary
 
 
