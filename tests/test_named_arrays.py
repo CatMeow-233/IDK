@@ -51,7 +51,7 @@ VARIABLES = {
     "char *at = big; if (a) at = p->name;": ("at", lambda a: 4 if a else 99), "char *at = p->name; if (a) at = big;": ("at", lambda a: 99 if a else 4),
     "char *at = p->name; at = 0; at = p->full;": ("at", lambda a: 8), "char *at = p->full; at = a ? p->name : at;": ("at", lambda a: 4 if a else 8),
     "char *at = 0; for (int i = 0; i <= a; i++) { char *row = p->rows[i]; at = row; }": ("at", lambda a: 4), "char (*row)[4] = p->rows;": ("row[a]", lambda a: 4),
-    "char (*row)[4] = p->rows + a;": ("*row", lambda a: 4), "char *at = p->name; ": ("at++", lambda a: 4), "char *at;": ("(at = p->name)", lambda a: 4),
+    "char (*row)[4] = p->rows + a;": ("*row", lambda a: 4), "char *at = p->name; ": ("at++", lambda a: 4), "char *at;": ("(at = p->name)", lambda a: 4), "char *at = {p->name};": ("at + a", lambda a: 4 - a),
     "char *at = p->name; switch (a) { case 0: at++; }": ("at", lambda a: 4 if a else 3), "int *at = p->cells;": ("(char *)(at + a)", lambda a: 12 - 4 * a),
 }
 CALLS = {

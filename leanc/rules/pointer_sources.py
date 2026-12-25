@@ -10,7 +10,7 @@ from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, PARAMETER_DECL, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR,
     called_function, inner, is_automatic, taken_addresses, type_text, variables, without_parentheses,
 )
-from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, PARENTHESES, children
+from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, INITIALISER_LIST, PARENTHESES, children
 
 __all__ = ["BLOCK", "NULL_POINTER", "PointerVariables", "Source", "sources", "table_of"]
 
@@ -54,7 +54,7 @@ def _variable(node: dict) -> str | None:
 
 def _passed_on(node: dict) -> list[dict]:
     parts, kind, opcode = children(node), node["kind"], node.get("opcode")
-    if kind == PARENTHESES or opcode == EXTENSION or (node.get("castKind") in CASTS_OF_A_POINTER and _is_a_pointer(parts[0])):
+    if kind in (PARENTHESES, INITIALISER_LIST) or opcode == EXTENSION or (node.get("castKind") in CASTS_OF_A_POINTER and _is_a_pointer(parts[0])):
         return parts
     if kind == BINARY_OPERATOR and opcode in (ASSIGNMENT, ONLY_THE_LAST):
         return parts[-1:]
