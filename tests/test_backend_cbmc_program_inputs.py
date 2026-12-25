@@ -48,6 +48,12 @@ def _units(argv: list[str]) -> list[str]:
     return [arg for arg in argv if arg.endswith(".i")]
 
 
+def _preprocessed_harnesses(ctx: BackendContext) -> list[str]:
+    found = [list((ctx.build_dir / BUILD_SUBDIR).glob(f"{mode}*/{PREPROCESSED_HARNESS}")) for mode in ("verify", "vacuity")]
+    assert all(found), found
+    return [path.read_text(encoding="utf-8") for paths in found for path in paths]
+
+
 def test_every_cbmc_run_reads_only_the_preprocessed_units_of_its_mode(tmp_path):
     ctx = _context(tmp_path, "count_zeros_harness", coverage=True)
     result = run_cbmc(ctx)
@@ -76,9 +82,7 @@ def test_the_build_clock_is_pinned_in_every_preprocessed_text(tmp_path):
     ctx = _context(tmp_path, "count_zeros_build_time_harness")
     ctx.build_epoch_s = 0
     result = run_cbmc(ctx)
-    for mode in ("verify", "vacuity"):
-        text = (ctx.build_dir / BUILD_SUBDIR / mode / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
-        assert PINNED_DATE_TIME in text, mode
+    assert all(PINNED_DATE_TIME in text for text in _preprocessed_harnesses(ctx))
     assert result.outcome is Outcome.INCONCLUSIVE, result.summary
     assert result.details["vacuity"]["probes"] == {"after_call": False}
 
@@ -161,6 +165,4 @@ def test_the_preprocessed_texts_read_the_run_clock_of_the_context(tmp_path):
     assert abs(ctx.build_epoch_s - time.time()) < 3600
     ctx.build_epoch_s = SECOND_DAY_EPOCH_S
     run_cbmc(ctx)
-    for mode in ("verify", "vacuity"):
-        text = (ctx.build_dir / BUILD_SUBDIR / mode / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
-        assert SECOND_DAY_DATE_TIME in text, mode
+    assert all(SECOND_DAY_DATE_TIME in text for text in _preprocessed_harnesses(ctx))

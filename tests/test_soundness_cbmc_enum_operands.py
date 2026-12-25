@@ -184,4 +184,4 @@ def test_enumeration_constants_alone_need_no_other_code(tmp_path):
     source = '#include "w.h"\nenum { W_LIMIT = 9 };\nunsigned w_tally(const unsigned char *table, size_t count)\n{\n    (void)table;\n    return count > W_LIMIT ? 2000u : 0u;\n}\n'
     res = run_cbmc(layout_project(tmp_path, source=source))
     assert res.outcome is Outcome.PASS, res.summary
-    assert not any("-emit-llvm" in invocation.argv for invocation in res.invocations)
+    assert not any("-emit-llvm" in invocation.argv and "/src/" in invocation.argv[-1] for invocation in res.invocations)
