@@ -4,8 +4,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from leanc.rules.printf_formats import (
-    ALTERNATIVE, CHARACTER, LEFT, NUMBERS, OMITTED, PERCENT, SIGN, SIGNED_NUMBERS, SPACE, STAR, STRING, ZERO, Conversion, Part, conversions,
-    format_and_lengths, parsed_format,
+    ALTERNATIVE, CHARACTER, LEFT, NO_LIMIT, NUMBERS, OMITTED, PERCENT, SIGN, SIGNED_NUMBERS, SPACE, STAR, STRING, ZERO, Conversion, Part,
+    conversions, format_and_lengths, most_read, parsed_format,
 )
 
 __all__ = ["ARGUMENTS_NOT_READ", "CHECKS_ON_AGAIN", "UNKNOWN_FORMAT", "with_formats_read", "with_formats_written"]
@@ -29,7 +29,6 @@ BITS_OF_A_DIGIT = {HEXADECIMAL: 4, OCTAL: 3}
 LONG_BITS = 64
 NARROWED = {8: "char", 16: "short", 32: "int", LONG_BITS: "long"}
 SHORTEST_ADDRESS, LONGEST_ADDRESS = 3, 18
-NO_LIMIT = "~0ul"
 NONE = "0"
 
 
@@ -50,6 +49,7 @@ class _Piece:
     length: str
     most: int | None
     char: Callable[[str], str]
+    limit: str | None = None
 
     @classmethod
     def of(cls, text: str) -> _Piece:
@@ -58,7 +58,8 @@ class _Piece:
 
     def written(self) -> list[str]:
         if self.most is None or (self.most > MOST_WRITTEN_WITHOUT_A_LOOP and self.length != f"{self.most}"):
-            stores = [f"for (__CPROVER_size_t k = 0; k < {self.length}; k++) {{ if (at + k < last) {{ {_store('at + k', self.char('k'))} }} }}"]
+            goes_on = " && ".join(f"k < {end}" for end in (self.limit, self.length) if end is not None)
+            stores = [f"for (__CPROVER_size_t k = 0; {goes_on}; k++) {{ if (at + k < last) {{ {_store('at + k', self.char('k'))} }} }}"]
         else:
             places = [f"{at}" for at in range(self.most)]
             stores = [f"if ({at} < {self.length} && at + {at} < last) {{ {_store(f'at + {at}', self.char(at))} }}" for at in places]
@@ -85,12 +86,6 @@ class _Arguments:
             return spelled or (spelled if spelled is OMITTED else NONE)
         self.lines.append(f"int {name} = {self.next('int')};")
         return name
-
-
-def _most_read(precision: str | None) -> str:
-    if precision is OMITTED:
-        return NO_LIMIT
-    return f"{precision}ul" if precision.isdigit() else f"({precision} < 0 ? {NO_LIMIT} : (unsigned long){precision})"
 
 
 def _most_digits(bits: int, base: int) -> int:
@@ -158,16 +153,18 @@ def _number(taken: _Arguments, conversion: Conversion, width: str, precision: st
 
 
 def _text(taken: _Arguments, precision: str | None, name: str) -> _Piece:
-    most = _most_read(precision)
+    most = most_read(precision)
     argument, room = taken.next("const char *"), taken.room()
     is_there = f"n{name} < {room} && __CPROVER_r_ok(t{name}, n{name} + 1) && {_read(f't{name}', f'n{name}')} == 0"
     taken.lines += [
         f"const char *t{name} = {argument};",
-        f"__CPROVER_size_t n{name} = leanc_text_length(t{name}, {most}, {room});",
+        f"__CPROVER_size_t limit{name} = leanc_text_limit(t{name}, {most}, {room});",
+        f"__CPROVER_size_t n{name} = leanc_text_length(t{name}, limit{name});",
         _asserted(f"n{name} == {most} ? t{name} != 0 : {is_there}", STRING_ENDS),
     ]
     taken.strings.append((f"t{name}", f"n{name}", most))
-    return _Piece(f"n{name}", int(precision) if precision and precision.isdigit() else None, lambda at: _read(f"t{name}", at))
+    known = int(precision) if precision and precision.isdigit() else None
+    return _Piece(f"n{name}", known, lambda at: _read(f"t{name}", at), f"limit{name}")
 
 
 def _address(taken: _Arguments, name: str) -> _Piece:
@@ -240,7 +237,7 @@ def _reads(literal: str) -> list[str]:
         place = taken.taken
         precision = taken.number(conversion.precision, f"precision{place}")
         if conversion.kind == STRING:
-            taken.strings.append((taken.next("const char *"), taken.room(), _most_read(precision)))
+            taken.strings.append((taken.next("const char *"), taken.room(), most_read(precision)))
         elif conversion.kind != PERCENT:
             taken.taken += 1
     return [*taken.lines, *(_asserted(f"leanc_text_ends({string}, {most}, {room})", STRING_ENDS) for string, room, most in taken.strings)]
