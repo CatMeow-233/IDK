@@ -5,7 +5,7 @@ from check_agreement_support import checked_text
 from enum_operand_support import is_refused_at
 
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.rules.inserted_checks import BEYOND_THE_FLOAT, CHECKED_VALUE, LEFT_VALUE, NOT_A_NUMBER, RIGHT_VALUE, ZERO_DIVISOR
+from leanc.rules.inserted_checks import BEYOND_THE_FLOAT, CHECKED_VALUE, NOT_A_NUMBER, ZERO_DIVISOR
 from leanc.rules.missing_checks import COMPUTED_OFFSET, MULTIPLIED_IN_PLACE, NARROWED_IN_PLACE
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
@@ -84,12 +84,15 @@ def test_the_optional_checks_are_left_out_of_the_text_of_the_inductive_gate(tmp_
     assert not any(found in read.mandatory_checks_beside(read.member_arrays) for found in (NOT_A_NUMBER, BEYOND_THE_FLOAT))
 
 
-@pytest.mark.parametrize("name", [CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE])
-def test_a_name_of_an_inserted_variable_is_refused_where_a_check_is_inserted(tmp_path, name):
-    problem = checked_text(tmp_path / "used", _unit(f"double {name} = 2; x = x * {name};"), ["nan"]).text
-    assert isinstance(problem, ToolProblem) and f"the text holds the name {name}, which" in problem.summary
-    free = _unit(f"double {name}s = 2; {name}s = 3; x = 2 * {name}s;")
-    assert checked_text(tmp_path / "free", free, ["nan"]).text == free
+@pytest.mark.parametrize("code", ["x = 1 / x;", "x = x * y;", "a = p == q;", "a = e.truth;", "a = r->mode;", "again: if (a--) goto again;"])
+def test_the_names_of_inserted_code_are_reserved_where_code_is_inserted(tmp_path, code):
+    declared = "union { char c; _Bool truth; } e; struct room { enum mode { OFF, ON } mode; } *r; void *q;"
+    used, unused = _unit(f"{declared} int lean_c_own; {code}"), _unit(f"{declared} int lean_c_own, my_lean_c_own; a = 7;")
+    problem = checked_text(tmp_path / "used", used, ["nan", "enum-range"]).text
+    assert isinstance(problem, ToolProblem) and "the text holds the name lean_c_own, which" in problem.summary
+    free = used.replace("lean_c_own", "my_lean_c_own")
+    assert checked_text(tmp_path / "free", free, ["nan", "enum-range"]).text != free
+    assert checked_text(tmp_path / "unused", unused, ["nan", "enum-range"]).text == unused
 
 
 @pytest.mark.parametrize("code", REFUSED)

@@ -6,10 +6,14 @@ import pytest
 from check_agreement_support import checked_text
 from enum_operand_support import is_refused_at
 from front_end_words_support import run_in
+from record_layout_support import layout_project, tally_source
 
+from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
+from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import BEYOND_THE_BIT_FIELD, BEYOND_THE_NARROW_TYPE
 from leanc.rules.unchecked_conversions import CHANGED_IN_PLACE, SELECTED_BIT_FIELD, UNKNOWN_RECORD, UNNAMED_ENUM, WRAPS_UNREPORTED
+from leanc.specs.model import Spec
 from leanc.toolchain.tools import find_cbmc
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
@@ -55,9 +59,9 @@ def test_a_value_stored_in_a_bit_field_is_checked_unless_it_always_fits(tmp_path
     assert isinstance(text, str) and text.count(BEYOND_THE_BIT_FIELD) == STORES[code], text
 
 
-@pytest.mark.parametrize(("value", "is_checked"), [("a", True), ("-(int)c", True), ("(int)c", False), ("nondet_int()", False), ("(nondet_long())", False)])
+@pytest.mark.parametrize(("value", "is_checked"), [("a", True), ("-(int)c", True), ("(int)c", False), ("nondet_int()", False), ("(nondet_long())", False), ("level()", True)])
 def test_a_value_converted_to_an_enum_is_checked_unless_it_is_an_input_or_always_fits(tmp_path, value, is_checked):
-    text = "int nondet_int(void); long nondet_long(void); " + _unit(f"m = (enum mode){value};")
+    text = "int nondet_int(void); long nondet_long(void); int level(void); " + _unit(f"m = (enum mode){value};")
     checked = checked_text(tmp_path, text, ["conversion"]).text
     assert isinstance(checked, str) and (checked != text) == is_checked, checked
 
@@ -94,6 +98,19 @@ def test_the_members_of_two_types_of_one_name_are_not_guessed(tmp_path):
     problem = checked_text(tmp_path, SHADOWED, ["conversion"]).text
     assert isinstance(problem, ToolProblem) and UNKNOWN_RECORD.format(code="{a, a}") in problem.summary
     assert checked_text(tmp_path / "not-asked", SHADOWED, []).text == SHADOWED
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize(("claimed", "outcome"), [("conversion", Outcome.FAIL), ("nan", Outcome.PASS)])
+def test_the_bounded_gate_inserts_the_checks_that_only_the_safety_clause_names(tmp_path, claimed, outcome):
+    cut = "static unsigned w_low(unsigned value)\n{\n    struct { unsigned low : 3; } kept;\n    kept.low = value;\n    return kept.low;\n}\n"
+    ctx = layout_project(tmp_path, source=tally_source(cut, "w_low((unsigned)count + 5) * 0"))
+    data = ctx.spec.model_dump(mode="json")
+    data["contract"]["safety"] = [{"id": "SAFE1", "text": "claimed here only", "checks": [claimed]}]
+    ctx.spec = Spec.model_validate(data)
+    result = run_cbmc(ctx)
+    assert result.outcome is outcome, result.summary
+    assert [failure.description for failure in result.failures] == [BEYOND_THE_BIT_FIELD] * (outcome is Outcome.FAIL)
 
 
 def _functions_with_a_bad_enum(tmp_path, text: str) -> set[int]:

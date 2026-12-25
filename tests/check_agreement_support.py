@@ -115,8 +115,8 @@ def _declared(name: str, operand: str, value: object, hidden: bool) -> str:
 
 
 def _function(name: str, shape: Shape, inputs: tuple, native: bool) -> str:
-    shifts = "<<" in shape.code or ">>" in shape.code
-    hidden = [not native and shifts and isinstance(value, int) and not 0 <= value <= LARGEST_CONSTANT_DISTANCE for value in inputs]
+    keeps_a_constant_away = any(word in shape.code for word in ("<<", ">>", "[a]"))
+    hidden = [not native and keeps_a_constant_away and isinstance(value, int) and not 0 <= value <= LARGEST_CONSTANT_DISTANCE for value in inputs]
     declared = " ".join(map(_declared, shape.operands, "ab", inputs, hidden))
     return f"static void {name}(void) {{ {declared} {shape.code} {shape.native if native else ''} }}"
 

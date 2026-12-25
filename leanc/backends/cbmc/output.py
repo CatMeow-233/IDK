@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from leanc.backends.counterexample.names import without_inserted_names
+
 PROPERTY_VIOLATED = "FAILURE"
 PROPERTY_HOLDS = "SUCCESS"
 JSON_MESSAGE_SEPARATORS = " \t\r\n,"
@@ -112,12 +114,17 @@ def _record_text_message(output: CbmcOutput, message: dict) -> None:
             output.platform = version_line.group("plat")
 
 
+def _readable(result: dict) -> dict:
+    description = result.get("description")
+    return {**result, "description": without_inserted_names(description)} if isinstance(description, str) else result
+
+
 def interpret_output(text: str) -> CbmcOutput:
     messages, error = parse_cbmc_json(text)
     output = CbmcOutput(messages=messages, parse_error=error)
     for message in messages:
         if "result" in message and isinstance(message["result"], list):
-            output.results = [result for result in message["result"] if isinstance(result, dict)]
+            output.results = [_readable(result) for result in message["result"] if isinstance(result, dict)]
         elif "goals" in message and isinstance(message["goals"], list):
             output.goals = [goal for goal in message["goals"] if isinstance(goal, dict)]
         elif "tests" in message and isinstance(message["tests"], list):

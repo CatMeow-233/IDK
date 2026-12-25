@@ -6,9 +6,7 @@ import subprocess
 import pytest
 from enum_operand_support import SOURCE, converted, enum_context, refuted_forms, without_index_checks
 
-from leanc.backends.cbmc.execution import ToolProblem
-from leanc.foundation.status import Outcome
-from leanc.rules.pointer_checks import CLOSING, NAME_IN_USE, OPENING, RESULT
+from leanc.rules.pointer_checks import CLOSING, OPENING, RESULT
 
 HEAD = f'# 1 "{SOURCE}"\n'
 OBJECTS = (
@@ -148,9 +146,12 @@ def test_an_uninitialised_pointer_in_a_unit_with_assumptions_starts_arbitrary(tm
 
 
 @pytest.mark.usefixtures("needs_clang")
-def test_a_text_that_uses_the_inserted_names_is_refused(tmp_path):
-    problem, _ = converted(enum_context(tmp_path), "int f(char *p, char *lean_c_pointer_first) { return p == lean_c_pointer_first; }")
-    assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.ERROR and NAME_IN_USE in problem.summary
+def test_a_function_that_several_units_may_define_starts_alike_with_and_without_an_assumption(tmp_path):
+    text = f"{HEAD}inline int *left(int n) {{ int *at; if (n) at = &n; return at; }} static inline int *kept(int n) {{ int *at; at = &n; return at; }}"
+    alike = text.replace("int *at;", f"int *at;{HAVOC.format('at')}", 1)
+    assert converted(enum_context(tmp_path), text)[0] == alike
+    assumed = f"{text} void __CPROVER_assume(_Bool); int main(void) {{ __CPROVER_assume(1); }}"
+    assert converted(enum_context(tmp_path / "assumed"), assumed)[0].count(HAVOC.format("at")) == 2
 
 
 def failed_arithmetic(directory, text: str) -> bool:

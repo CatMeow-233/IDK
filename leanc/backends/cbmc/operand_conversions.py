@@ -25,7 +25,7 @@ from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, diffe
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
-from leanc.rules.inserted_checks import INSERTED_NAME_RE
+from leanc.rules.inserted_checks import INSERTED_NAME_RE, INSERTED_PREFIX
 from leanc.rules.loop_exits import loop_exits
 from leanc.rules.loop_headers import refuse_jumps_in_loop_headers
 from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
@@ -76,6 +76,7 @@ NO_OPERAND_AGREEMENT = (
 )
 SHORT_ENUMS_PROBLEM = "-fshort-enums gives enum types the size of char or short, and CBMC does not apply it"
 NESTED_TOO_DEEPLY = "an expression is nested too deeply to be read; compute it in several statements"
+NAME_IN_USE = f"the text holds the name {{name}}, which starts with {INSERTED_PREFIX} like the names in the code that Lean C inserts"
 MEANING_CHANGED = "clang compiles the text with the explicit conversions to other code than the text itself"
 SIGN_STILL_READ = (
     "after the explicit conversions clang's code still depends on the sign of an enum type; Lean C does not convert every enum "
@@ -229,18 +230,18 @@ class _Unit:
         accesses = pointer_accesses(code, elements)
         mandatory = (
             *quotient_checks(code, (*casts, *(access.exact for access in accesses))),
-            *array_index_checks(code),
+            *array_index_checks(code, self.ctx.spec.verification.object_bits),
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),
-            *pointer_checks(root, view),
+            *pointer_checks(root),
         )
         truth_values = truth_value_checks(code)
         optional = (*conversions.checks, *products, *narrowings)
-        reserved = INSERTED_NAME_RE.search(view) if mandatory or optional or truth_values or enum_reads else None
-        if reserved is not None:
-            raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
         statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
+        reserved = INSERTED_NAME_RE.search(view)
+        if reserved is not None and any((mandatory, optional, truth_values, enum_reads, statements)):
+            raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, statements, accesses)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:

@@ -6,13 +6,14 @@ from dataclasses import replace
 
 from leanc.rules.clang_nodes import BINARY_OPERATOR, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, UNEVALUATED
 from leanc.rules.clang_tree import (
-    CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES, RefusedCode, Wrap, children, end_offset, nodes, source_offset, spelled_type, wrapped,
+    CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES, Wrap, children, end_offset, nodes, source_offset, spelled_type, wrapped,
 )
 from leanc.rules.constant_values import DOUBLE, FLOAT, EvaluatedCode
+from leanc.rules.inserted_checks import INSERTED_PREFIX
 
-__all__ = ["DIVIDED_IN_PLACE", "DIVIDED_VECTORS", "DIVIDEND", "RESERVED_NAME", "UNSURE_QUOTIENT", "quotient_checks"]
+__all__ = ["DIVIDED_IN_PLACE", "DIVIDED_VECTORS", "DIVIDEND", "DIVISOR", "UNSURE_QUOTIENT", "quotient_checks"]
 
-DIVIDEND, DIVISOR, QUOTIENT = "lean_c_dividend", "lean_c_divisor", "lean_c_quotient"
+DIVIDEND, DIVISOR, QUOTIENT = f"{INSERTED_PREFIX}dividend", f"{INSERTED_PREFIX}divisor", f"{INSERTED_PREFIX}quotient"
 SMALLEST_NORMAL = {FLOAT: "0x1p-126f", DOUBLE: "0x1p-1022"}
 SUFFIX = {FLOAT: "f", DOUBLE: ""}
 SMALLEST_NORMAL_VALUE = {FLOAT: 2.0**-126, DOUBLE: 2.0**-1022}
@@ -36,7 +37,6 @@ DIVIDED_VECTORS = (
     "`{code}` divides vectors: CBMC may round an element wrongly (subnormal dividend, divisor between -0.5 and 0.5), and Lean C checks only the "
     "quotients of single numbers; divide the elements one by one"
 )
-RESERVED_NAME = f"the text holds a name that Lean C uses to check a quotient ({DIVIDEND}, {DIVISOR}, {QUOTIENT})"
 
 
 def _is_whole(node: dict) -> bool:
@@ -123,6 +123,4 @@ def quotient_checks(code: EvaluatedCode, inserted: tuple[Wrap, ...]) -> tuple[Wr
             checks.append(_in_place(code, node, kind, inserted))
         else:
             checks += _between(node, kind)
-    if checks and any(name in code.text for name in (DIVIDEND, DIVISOR, QUOTIENT)):
-        raise RefusedCode(RESERVED_NAME)
     return tuple(checks)

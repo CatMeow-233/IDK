@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from leanc.backends.cbmc.bodiless import (
     DependentViolation,
@@ -29,9 +30,12 @@ from leanc.backends.counterexample.reports import (
     failure_from_cbmc_property,
     unwind_failure,
 )
+from leanc.backends.counterexample.trace import steps_of
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.library_models import LOST_STORE
+from leanc.rules.object_lifetimes import goto_behind
+from leanc.rules.preprocessor import Origin
 
 MAX_SUMMARY_INPUTS = 6
 PARAMETER_PREFIX = "param "
@@ -121,6 +125,20 @@ def report_counterexamples(gate: CbmcGate, violated: list[dict], verify_run: Cbm
     return reports
 
 
+def _at_the_written_goto(gate: CbmcGate, result: dict) -> dict:
+    location = location_from_cbmc(result.get("sourceLocation"))
+    if gate.inputs is None or location is None or location.file is None or location.line is None:
+        return result
+    place = Origin(location.file, location.line)
+    found = filter(None, (goto_behind(place, Path(text).read_text(encoding="utf-8")) for text in gate.inputs.verify))
+    goto = next(found, None)
+    if goto is None:
+        return result
+    moved = {"sourceLocation": {**result["sourceLocation"], "file": goto.file, "line": str(goto.line)}}
+    trace = [{**step, **moved} if step.get("property") == result.get("property") else step for step in steps_of(result.get("trace"))]
+    return {**result, **moved, "trace": trace}
+
+
 def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun) -> list[FailureReport]:
     spec = gate.ctx.spec
     unwind = spec.verification.unwind
@@ -128,7 +146,7 @@ def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: Cbm
     for result in tally.unwinding_failed:
         repeated = 0 if gate.unmodelled_functions() else repeated_iterations(result, spec.sources.editable)
         failure = unwind_failure(
-            result,
+            _at_the_written_goto(gate, result),
             raw_ref=verify_run.raw_ref,
             unwind=unwind,
             harness=spec.verification.harness,

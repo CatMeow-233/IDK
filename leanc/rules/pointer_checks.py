@@ -9,21 +9,19 @@ from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes, inner,
     is_automatic, nodes, parts_of_the_object, type_text,
 )
-from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, Wrap, end_offset, source_offset, typedefs_of
+from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, end_offset, source_offset, typedefs_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
+from leanc.rules.inserted_checks import INSERTED_PREFIX
 
 __all__ = [
     "INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "may_hold_a_pointer", "pointer_checks",
     "variables_that_start_arbitrary",
 ]
 
-INSERTED_NAMES = "lean_c_pointer"
-FIRST, SECOND = f"{INSERTED_NAMES}_first", f"{INSERTED_NAMES}_second"
-RESULT, ANY_RESULT = f"{INSERTED_NAMES}_result", f"{INSERTED_NAMES}_any"
+FIRST, SECOND, RESULT, ANY_RESULT = (f"{INSERTED_PREFIX}pointer_{name}" for name in ("first", "second", "result", "any"))
 EQUALITIES = frozenset({"==", "!="})
 INTEGER_TO_POINTER = "IntegralToPointer"
 NUMBERS_AS_POINTERS = frozenset({"NullToPointer", INTEGER_TO_POINTER})
-NAME_IN_USE = f"the text holds a name that starts with {INSERTED_NAMES}, which Lean C uses to compare pointers"
 SWITCH, BLOCK, DECLARATIONS = "SwitchStmt", "CompoundStmt", "DeclStmt"
 _POINTER_OR_RECORD_RE = re.compile(r"\*|\b(?:struct|union|typeof)\b")
 _WORD_RE = re.compile(r"\w+")
@@ -101,7 +99,7 @@ def _code_of_assumptions(root: dict) -> set[int]:
     return assumed | {id(part) for body in bodies for part in nodes(body)}
 
 
-def pointer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
+def pointer_checks(root: dict) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
     subscripted: set[int] = set()
     assumed = _code_of_assumptions(root)
@@ -114,8 +112,6 @@ def pointer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
             checks += _comparison(node)
         elif _takes_an_address(node, subscripted):
             checks += [_wrap(array, "(", " + 0)") for array in _indexed_arrays(node)]
-    if checks and INSERTED_NAMES in text:
-        raise RefusedCode(NAME_IN_USE)
     return tuple(checks)
 
 
@@ -133,14 +129,20 @@ def _passed_to_a_call(declaration: dict) -> set[str]:
     return {part["referencedDecl"]["id"] for parts in with_a_call for part in parts if part["kind"] == REFERENCE}
 
 
+def _may_stand_in_several_units(function: dict) -> bool:
+    return bool(function.get("inline")) and function.get(STORAGE_CLASS_KEY) != STATIC_STORAGE
+
+
 def variables_that_start_arbitrary(root: dict) -> list[tuple[dict, dict]]:
+    functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL]
     if next(_assumptions(root), None) is None:
-        return []
+        functions = [function for function in functions if _may_stand_in_several_units(function)]
     typedefs = typedefs_of(root)
-    in_a_switch = {id(inner(node)[-1]) for node in nodes(root) if node["kind"] == SWITCH}
+    code = [node for function in functions for node in nodes(function)]
+    in_a_switch = {id(inner(node)[-1]) for node in code if node["kind"] == SWITCH}
     return [
         (declaration, variable)
-        for block in nodes(root)
+        for block in code
         if block["kind"] == BLOCK and id(block) not in in_a_switch
         for declaration in inner(block)
         if declaration["kind"] == DECLARATIONS

@@ -3,18 +3,19 @@ from __future__ import annotations
 import re
 
 from leanc.lang.clang_ast import RECORD_DECL
-from leanc.rules.clang_nodes import LOAD, STEPS, parts_of_the_object
+from leanc.rules.clang_nodes import LOAD, STEPS, follows_a_pointer, parts_of_the_object
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK, BOOL, COMPOUND_ASSIGNMENT, FIELD_DECL, MEMBER, POINTER_CAST, Wrap, children, nodes, spelled_type, typedefs_of,
 )
 from leanc.rules.constant_values import EvaluatedCode
-from leanc.rules.inserted_checks import CHECKED_VALUE, NO_TRUTH_VALUE, checked_place, checked_value
+from leanc.rules.inserted_checks import BYTE, CHECKED_VALUE, NO_TRUTH_VALUE, checked_byte, checked_place, checked_value
+from leanc.rules.object_lifetimes import COMPOUND_LITERAL
 
 __all__ = ["truth_value_checks"]
 
 UNION = "union"
 PLAIN_VALUE = "prvalue"
-IS_ZERO_OR_ONE = "*(unsigned char *){address} <= 1"
+IS_ZERO_OR_ONE = f"{CHECKED_VALUE} <= 1"
 _FIRST_WORD_RE = re.compile(r"\w*")
 
 
@@ -44,10 +45,21 @@ def _used_place(node: dict) -> dict | None:
     return node if node["kind"] == MEMBER and node.get("valueCategory") == PLAIN_VALUE else None
 
 
+def _ends_with_its_expression(part: dict) -> bool:
+    return part["kind"] == COMPOUND_LITERAL or (part["kind"] == MEMBER and part.get("valueCategory") == PLAIN_VALUE)
+
+
+def _is_read_through_a_pointer(place: dict) -> bool:
+    parts = list(parts_of_the_object(place))
+    return any(map(follows_a_pointer, parts)) and not any(map(_ends_with_its_expression, parts))
+
+
 def _check(node: dict, place: dict) -> Wrap:
-    if place is node or node.get("castKind") == LOAD:
-        return checked_value(place, BOOL.name, IS_ZERO_OR_ONE.format(address=f"&{CHECKED_VALUE}"), NO_TRUTH_VALUE)
-    return checked_place(place, BOOL.name, IS_ZERO_OR_ONE.format(address=CHECKED_VALUE), NO_TRUTH_VALUE)
+    if place is not node and node.get("castKind") != LOAD:
+        return checked_place(place, BOOL.name, f"*({BYTE} *){IS_ZERO_OR_ONE}", NO_TRUTH_VALUE)
+    if _is_read_through_a_pointer(place):
+        return checked_byte(place, IS_ZERO_OR_ONE, NO_TRUTH_VALUE)
+    return checked_value(place, BOOL.name, f"*({BYTE} *)&{IS_ZERO_OR_ONE}", NO_TRUTH_VALUE)
 
 
 def truth_value_checks(code: EvaluatedCode) -> tuple[Wrap, ...]:

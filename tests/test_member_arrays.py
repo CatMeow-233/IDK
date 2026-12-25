@@ -163,9 +163,12 @@ def _inductive(tmp_path: Path, source: str, harness: str):
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
 def test_the_inductive_gate_proves_a_loop_whose_condition_reads_such_a_pointer(tmp_path):
-    ctx, result = _inductive(tmp_path, WITH_A_MEMBER_ARRAY + SCANNED, RETURN_ONLY)
+    harness = RETURN_ONLY.replace("c <= n);", "c <= n && a[c / 2] >= INT_MIN);").replace("#include <assert.h>", "#include <assert.h>\n#include <limits.h>")
+    ctx, result = _inductive(tmp_path, WITH_A_MEMBER_ARRAY + SCANNED, harness)
     assert converted_unit_path(ctx, "src/tally.c").read_text(encoding="utf-8").count("(*({ &a[i]; }))") == 2
     assert result.outcome is Outcome.PASS, result.summary
+    [checked] = tmp_path.rglob("verify/trusted_1_harness.i")
+    assert "(*({ &a[c / 2]; }))" in checked.read_text(encoding="utf-8")
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")

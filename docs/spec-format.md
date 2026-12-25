@@ -252,7 +252,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 
 | 類別 | CBMC 漏掉、由 Lean C 補上的 | 拒絕（`operand-types`，`TOOL_ERROR`） |
 |---|---|---|
-| `bounds` | 離開成員陣列或二維陣列一列、但仍在同一物件內的索引（`s.a[-1]`、`grid[r][-1]`、`p->a[4]`）；`&t[i]`（`i` 可等於長度；`*&t[i]` 與 `(&t[i])->m` 不可） | 靜態初始值中落在陣列外、或不是數字而讀不出的成員陣列索引 |
+| `bounds` | 離開成員陣列或二維陣列一列、但仍在同一物件內的索引（`s.a[-1]`、`grid[r][-1]`、`p->a[4]`）；由 0 往下迴繞的 `size_t` 索引（`n` 為 0 時的 `own[n - 1]`）；`&t[i]`（`i` 可等於長度；`*&t[i]` 與 `(&t[i])->m` 不可） | 靜態初始值中落在陣列外、或不是數字而讀不出的成員陣列索引 |
 | `pointer` | | 由其他型別的指標得到的函式指標（`(int (*)(int))narrow`；CBMC 接受型別相近的函式）；轉換為以 `typeof` 寫出的指標型別 |
 | `div-by-zero` | 浮點數除以 `-0.0` | |
 | 所有強制類別 | CBMC 不計算的運算式：只有 `default` 的 `switch`、`return (void)t[i];`、`__builtin_prefetch` 的位址、`__builtin_expect` 的第二個引數 | |
@@ -264,7 +264,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 | `enum-range` | 經指標讀取的列舉成員（`p->mode == ON`） | 經指標讀取、列舉型別沒有名稱的成員 |
 
 不在任何類別中：靜態初始值等常數運算式中的迴繞與截斷、無號數 `<<` 移出的位元（與 clang 的 `unsigned-integer-overflow` 相同）、數學函式的結果
-（`nan`、`float-overflow` 只看運算子與轉換）、由空指標算出而沒有存取的位址（`&p->m`）、整個 struct 的位元組以其他型別寫入後（`memcpy(&s, bytes, sizeof s)`）其 `_Bool` 成員的值。窄型別的 `++`、`--` 超出範圍時，CBMC 以
+（`nan`、`float-overflow` 只看運算子與轉換）、由空指標算出而沒有存取的位址（`&p->m`）、整個 struct 的位元組以其他型別寫入後（`memcpy(&s, bytes, sizeof s)`）其 `_Bool` 成員的值、在另一個原始檔中轉換指標後才讀取的 `_Bool`。窄型別的 `++`、`--` 超出範圍時，CBMC 以
 `signed-overflow`（強制）或 `unsigned-overflow` 回報，雖然 C 先提升為 `int` 再轉換。`wp` 關卡以 Frama-C 的執行期守衛檢查 `unsigned-overflow` 與
 `conversion`；它不產生目標的寫法（無號數的 `-x`、負值轉換為較寬的無號型別、轉換為可能放不下該值的列舉型別、由列舉型別轉換為放不下其所有值的型別，複合指定中的轉換也算）在要求該類別時不會是 `PROVED`，並指明檔案與行；
 浮點值轉換為列舉型別，以及 Frama-C 丟棄的運算式（值未被使用：`(void)(7 / a);`、`n = (7 / a, 1);`、`*p++;`），不論要求哪些類別都不會是 `PROVED`；

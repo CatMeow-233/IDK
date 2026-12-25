@@ -95,7 +95,8 @@ from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import HAVOC_SLICE, refused_models
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
-from leanc.rules.preprocessor import defined_macro_names
+from leanc.rules.object_lifetimes import goto_behind
+from leanc.rules.preprocessor import Origin, defined_macro_names
 from leanc.rules.unit_view import UnitView
 from leanc.specs.model import InductiveConfig
 from leanc.toolchain.context import BackendContext
@@ -282,7 +283,7 @@ class _Builder:
             divergent = front_end_words(self.ctx, [unit.text]).listed()
             if divergent:
                 return tool_error(f"the inductive harness {harness} ({mode.value} build) {DIVERGENT_WORDS}", divergent)
-            problem = self.lay_out_harness(mode, unit.text)
+            problem = self.lay_out_harness(mode, unit.text, as_written=True)
             if problem is not None:
                 return problem
         checked = self.harness[BuildMode.VERIFY].text
@@ -295,9 +296,9 @@ class _Builder:
         self.result.editable_assumptions = listed_assumptions((unit.pp, UnitView(unit.pp)) for unit in self.editable)
         return None
 
-    def lay_out_harness(self, mode: BuildMode, text: str) -> BuildProblem | None:
+    def lay_out_harness(self, mode: BuildMode, text: str, *, as_written: bool) -> BuildProblem | None:
         harness = self.inductive.harness
-        layout = harness_layout(text, self.claimed, harness)
+        layout = harness_layout(text, self.claimed, harness, as_written=as_written)
         if layout.problems:
             return tool_error(f"the inductive harness {harness} ({mode.value} build) breaks the harness rules", layout.problems)
         self.layouts[mode] = layout
@@ -333,7 +334,7 @@ class _Builder:
         self.result.trees += (harness.tree,)
         for mode, text in harness.texts.items():
             self.harness[mode] = replace(self.harness[mode], text=text)
-            problem = self.lay_out_harness(mode, text)
+            problem = self.lay_out_harness(mode, text, as_written=False)
             if problem is not None:
                 return problem
         return None
@@ -477,6 +478,11 @@ class _Builder:
         texts = [vacuity_text(unit, self.result.contracts, self.entries) for unit in self.editable]
         return self.checked_link(BuildMode.VACUITY, harness_text, texts)
 
+    def at_the_written_goto(self, loop: GotoLoop) -> GotoLoop:
+        found = filter(None, (goto_behind(Origin(loop.file, loop.line), unit.pp) for unit in self.editable))
+        goto = next(found, None)
+        return loop if goto is None else replace(loop, file=goto.file, line=goto.line)
+
     def instrumented(self, program: LinkedProgram) -> BuiltProgram | BuildProblem:
         output = program.path.parent / INSTRUMENTED_PROGRAM
         bodiless = instrument(self.steps, f"{program.mode.value} dfcc", program.path, output)
@@ -488,7 +494,7 @@ class _Builder:
             return loops
         residual = residual_loops(loops, self.inductive.harness)
         if residual:
-            return _residual_problem(residual)
+            return _residual_problem([self.at_the_written_goto(loop) for loop in residual])
         return BuiltProgram(program.mode, program.path, output)
 
     def build(self) -> BuildProblem | None:

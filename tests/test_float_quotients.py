@@ -6,11 +6,12 @@ from pathlib import Path
 import pytest
 from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
 from front_end_words_support import run_in
-from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_source, without_the_operand_conversions
+from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_project, tally_source, without_the_operand_conversions
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
-from leanc.rules.float_quotients import DIVIDED_IN_PLACE, DIVIDED_VECTORS, DIVIDEND, DIVISOR, RESERVED_NAME, UNSURE_QUOTIENT
+from leanc.rules.float_quotients import DIVIDED_IN_PLACE, DIVIDED_VECTORS, DIVIDEND, DIVISOR, UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import ZERO_DIVISOR
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -154,12 +155,6 @@ def test_a_name_outside_ascii_is_kept(tmp_path):
     assert "(float)(größe) != 0" in result
 
 
-@pytest.mark.usefixtures("needs_clang")
-def test_the_names_of_the_check_are_reserved(tmp_path):
-    problem, _ = converted(enum_context(tmp_path), f"{HEAD}float f(float x, float {DIVIDEND}) {{ return x / {DIVIDEND}; }}")
-    assert RESERVED_NAME in problem.summary
-
-
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_bounded_gate_does_not_pass_a_quotient_that_cbmc_rounds_wrongly(tmp_path, monkeypatch):
     source = tally_source(PART.format(part=SUBNORMAL_PART, quotient=QUOTIENT_OF_THE_BUILD), CALL)
@@ -168,6 +163,15 @@ def test_the_bounded_gate_does_not_pass_a_quotient_that_cbmc_rounds_wrongly(tmp_
     assert UNSURE_QUOTIENT in refused.summary and refused.failures == [] and len(refused.details["cbmc_limits"]) == 1
     without_the_operand_conversions(monkeypatch)
     assert run_cbmc(layout_project(tmp_path / "as-written", source=source)).outcome is Outcome.PASS
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_quotient_of_the_harness_is_a_problem_of_an_approved_file(tmp_path):
+    part = PART.format(part=SUBNORMAL_PART, quotient=QUOTIENT_OF_THE_BUILD)
+    harness = HARNESS.replace("int main(void)", f"{part}int main(void)").replace("assert(total", "assert(w_part(0) >= 0 && total")
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=harness))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details[APPROVED_FILE_PROBLEMS] == result.details["cbmc_limits"], result.summary
+    assert len(result.details["cbmc_limits"]) == 1 and HARNESS_FILE in result.details["cbmc_limits"][0]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

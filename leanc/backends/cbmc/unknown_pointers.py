@@ -5,6 +5,7 @@ from collections.abc import Collection, Iterable, Iterator, Sequence
 
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL
 from leanc.backends.cbmc.library_models import MEMORY_HELPER_PREFIX
+from leanc.backends.counterexample.names import HIDDEN_EXPRESSION, without_inserted_names
 from leanc.backends.counterexample.trace import library_call_at_failure
 from leanc.foundation.models import Diagnostic
 from leanc.lang.clang_ast import PLACE_KEY
@@ -30,10 +31,12 @@ ANY_OBJECT = "unknown"
 UNKNOWN_TARGET_RE = re.compile(r"unknown|object_descriptor\((?:integer_address,.*|[^,]*\$object[!@#\d]*,.*)\)")
 RENAMING_RE = re.compile(r"[!@#]\d+")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
+READ_AS_A_BYTE_RE = re.compile(r"cast\((.*), unsignedbv\[8\]\*\)")
 MAX_POINTER_CHARS = 80
 HEAP_SCOPE = "symex_dynamic"
 STORING, LOADING = f"{MEMORY_HELPER_PREFIX}store", f"{MEMORY_HELPER_PREFIX}load"
 JUDGED_HELPERS = {STORING: MEMORY_WRITERS | {"bzero"}, LOADING: MEMORY_READERS}
+COMPUTED = "a computed pointer (to an array element or a _Bool)"
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in {function}()"
 UNKNOWN_OBJECT = (
     "CBMC drops a store through a pointer when it does not know every object the pointer may have; assign the pointer instead of choosing "
@@ -58,10 +61,12 @@ def _shown(pointer: str, units: Iterable[Unit]) -> str:
     scope = _scope(pointer)
     if scope in JUDGED_HELPERS:
         return f"a pointer that a memory function gets{_calls_shown(JUDGED_HELPERS[scope], units)}"
-    name = SCOPE_RE.sub("", RENAMING_RE.sub("", pointer)).replace("..", ".").replace("[[", "[").replace("]]", "]")
+    name = SCOPE_RE.sub("", RENAMING_RE.sub("", READ_AS_A_BYTE_RE.sub(r"\1", pointer)))
+    name = without_inserted_names(name.replace("..", ".").replace("[[", "[").replace("]]", "]"))
+    shown = COMPUTED if name.startswith(HIDDEN_EXPRESSION) else name[:MAX_POINTER_CHARS]
     if scope == HEAP_SCOPE:
-        return f"a pointer in a block of the heap ({name[:MAX_POINTER_CHARS]})"
-    return name[:MAX_POINTER_CHARS] + (f" in {scope}()" if scope else "")
+        return f"a pointer in a block of the heap ({shown})"
+    return shown + (f" in {scope}()" if scope else "")
 
 
 def _is_judged(pointer: str, targets: Sequence[str]) -> bool:

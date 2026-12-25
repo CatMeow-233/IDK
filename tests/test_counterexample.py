@@ -7,6 +7,7 @@ from typing import get_args
 
 import pytest
 
+from leanc.backends.cbmc.output import interpret_output
 from leanc.backends.counterexample import (
     call_stack_at_failure,
     clean_name,
@@ -246,13 +247,24 @@ def test_render_value():
 
 def test_internal_names_and_cleaning():
     for n in ("return_value_nondet_int", "return_value_nondet_size_t$0", "__CPROVER_dead_object",
-              "goto_symex$$return_value$$f", "tmp_if_expr", "x#2", "", None, "__VERIFIER_nondet", "lean_c_pointer_first"):
+              "goto_symex$$return_value$$f", "tmp_if_expr", "x#2", "", None, "__VERIFIER_nondet", "lean_c_pointer_first", "f::1::1::lean_c_value"):
         assert is_internal_name(n), n
     for n in ("len", "storage[0l]", "q.x", "out_cell"):
         assert not is_internal_name(n), n
     assert clean_name("storage!0@1") == "storage"
     assert clean_name("storage[3l]") == "storage[3]"
     assert clean_name("main::1::x") == "x"
+
+
+def test_a_description_shows_no_name_that_only_the_checked_text_holds():
+    found = {
+        "array.w dynamic object upper bound in p->w[tmp_statement_expression$1]": "array.w dynamic object upper bound in p->w[(...)]",
+        "dereference failure: pointer NULL in *((unsigned char *)lean_c_value)": "dereference failure: pointer NULL in *((unsigned char *)(...))",
+        "arithmetic overflow on signed + in my_lean_c_value + 1": "arithmetic overflow on signed + in my_lean_c_value + 1",
+    }
+    assert [result["description"] for result in interpret_output(json.dumps([{"result": [{"description": text} for text in found]}])).results] == [*found.values()]
+    steps = [{"stepType": "failure", "property": "f.1", "reason": text} for text in found]
+    assert [step.text for step in summarize_trace(steps)] == [f"FAILURE f.1: {text}" for text in found.values()]
 
 
 def test_location_from_cbmc():
