@@ -12,6 +12,7 @@ from leanc.backends.cbmc.bodiless import (
 from leanc.backends.cbmc.compile_flags import forced_include_reasons
 from leanc.backends.cbmc.execution import (
     MAX_LISTED_ITEMS,
+    MEMORY_REMEDY,
     TOOL,
     CbmcRun,
     error_diagnostics,
@@ -220,7 +221,9 @@ def undecided_verdict(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun)
     head = f"CBMC ran out of memory (verification.memory_mb={memory_mb}) and " if out_of_memory else "CBMC "
     return gate.finish(
         Outcome.ERROR,
-        f"{head}could not decide {len(tally.undecided)} property(ies): {names}" + (f"; {excerpt}" if excerpt else ""),
+        f"{head}could not decide {len(tally.undecided)} property(ies): {names}"
+        + (f"; {MEMORY_REMEDY}" if out_of_memory else "")
+        + (f"; {excerpt}" if excerpt else ""),
     )
 
 
