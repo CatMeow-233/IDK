@@ -189,9 +189,9 @@ class _EvaluationOrder:
         effects = joined(operands)
         if kind == VAR_DECL and function.changes_what_it_initialises(node, effects):
             self.report(node, f"changes {node[NAME_KEY]}, which it initializes")
-        own = list(self._own_accesses(function, node))
-        reads, writes = (frozenset(access.location for access in own if access.is_write is is_write) for is_write in (False, True))
-        effects = joined([effects, Effects(reads, writes)])
+        if own := list(self._own_accesses(function, node)):
+            reads, writes = (frozenset(access.location for access in own if access.is_write is is_write) for is_write in (False, True))
+            effects = joined([effects, Effects(reads, writes)])
         if not kind.endswith(EXPRESSION_KINDS):
             return effects._replace(unfinished=frozenset())
         if kind in CONDITIONALS or (kind == BINARY_OPERATOR and opcode in OPERATORS_WITH_A_FIXED_ORDER):
