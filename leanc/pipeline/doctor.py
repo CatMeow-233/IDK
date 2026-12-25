@@ -34,6 +34,7 @@ from leanc.foundation.sandbox import (
 from leanc.rules.predefined_macros import PREDEFINED_MACRO_DUMP_ARGS, parse_predefined_macros
 from leanc.specs.approval import leanc_home
 from leanc.specs.model import CompileConfig
+from leanc.toolchain.cadical import CADICAL, CADICAL_ENV, MEASURED_CADICAL, cadical_candidates, cadical_problem, find_cadical
 from leanc.toolchain.cprover import (
     TESTED_INDUCTIVE_CBMC,
     CproverPin,
@@ -78,6 +79,10 @@ SHOWN_RUN_STDERR_CHARS = 200
 CBMC_SUCCESS_MARKERS = ('"cProverStatus": "success"', '"cProverStatus":"success"')
 INDUCTIVE_GATE_SUFFIX = " (inductive gate)"
 CPROVER_PIN_CHECK = "cbmc release pin" + INDUCTIVE_GATE_SUFFIX
+CADICAL_HINT = (
+    "optional: a CBMC run whose own SAT solver is stuck is repeated with it, else the run ends at the time limit; Lean 4.35.0 "
+    f"ships it, or install CaDiCaL {' or '.join(MEASURED_CADICAL)} or set {CADICAL_ENV}"
+)
 
 
 def _install_hint() -> str:
@@ -387,6 +392,18 @@ def _dwarfdump_check(clang: str | None) -> Check:
     )
 
 
+def _cadical_check() -> Check:
+    cadical = find_cadical()
+    problems = [problem for path in cadical_candidates() if (problem := cadical_problem(path))]
+    return Check(
+        f"{CADICAL} (cbmc and inductive gates)",
+        cadical is not None,
+        False,
+        f"{cadical}: {tool_version(cadical)}" if cadical else "not used: " + ("; ".join(problems) or "not found"),
+        "" if cadical else CADICAL_HINT,
+    )
+
+
 def _framac_check() -> Check:
     framac = find_framac()
     if not framac:
@@ -460,6 +477,7 @@ def run_doctor(sandbox_preference: str = "auto") -> list[Check]:
     checks.extend(_toolchain_checks(clang, cbmc, sandbox, sandbox_preference))
     checks.append(_llm_provider_check())
     checks.append(_dwarfdump_check(clang))
+    checks.append(_cadical_check())
     checks.append(_clangxx_check(clang))
     checks.append(_framac_check())
     checks.append(_lean_check())
