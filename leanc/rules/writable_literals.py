@@ -34,6 +34,7 @@ CASTS_THAT_KEEP_NO_POINTER = frozenset({LOAD, "PointerToBoolean", "PointerToInte
 AROUND_A_PLACE = frozenset({PARENTHESES, MEMBER, SUBSCRIPT, *CASTS, *SELECTIONS})
 PART_OF_A_NUMBER = frozenset({"__real", "__imag", EXTENSION})
 ASSIGNMENTS = STEPS | {"="}
+VECTOR_LENGTH = " * sizeof("
 LITERAL_TEST = "__VERIFIER_in_a_literal"
 DECLARED = f"_Bool {LITERAL_TEST}(const void *);"
 SIZE_TYPE = "unsigned long"
@@ -43,12 +44,16 @@ POSITION_OF_THE_SIZE = {
 WRITERS: frozenset[str] = frozenset(
     {"strcpy", "strcat", "strncat", "time", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object", *POSITION_OF_THE_SIZE}
 )
+WRITTEN_BY_AN_ATOMIC_ACCESS = {
+    "__atomic_load_n": (), "__atomic_load": (1,), "__atomic_exchange": (0, 2), "__atomic_compare_exchange": (0, 1),
+    "__atomic_compare_exchange_n": (0, 1),
+}
 READERS: frozenset[str] = (OWN_MODELS | MEASURED_MODELS | {"__assert_fail"}) - {"strchr", "strrchr"}
 MAY_WRITE_TO_A_LITERAL = (
     "a string literal goes through a function pointer to a parameter that is no pointer to const, and the program uses a library function that "
     "writes, such as strcpy, as a value: the call may write to the literal"
 )
-_WRITING_BUILT_IN_RE = re.compile(r"__(?:atomic|sync)_\w+|__builtin_\w+_overflow")
+_ATOMIC_RE, _OVERFLOW_CHECK_RE = re.compile(r"__(?:atomic|sync)_\w+"), re.compile(r"__builtin_\w+_overflow")
 _POINTER_TO_CONST_RE = re.compile(r"\bconst\b[^*]*\*[^*]*$")
 _NO_POINTER_TO_DATA_RE = re.compile(r"\)\(|__va_list_tag|^[^*]*$")
 _FUNCTION_RE = re.compile(r'\w+(?=\(|"$)')
@@ -67,8 +72,16 @@ def _with_what_flows_into(node: dict) -> Iterator[dict]:
     return clang_tree.nodes(node, _flows_on)
 
 
+def _pointer_type(node: dict) -> str:
+    return type_text(node).replace(VECTOR_LENGTH, "")
+
+
+def _is_a_pointer(node: dict) -> bool:
+    return "*" in _pointer_type(node)
+
+
 def _may_be_written_through(pointer: dict) -> bool:
-    spelled = type_text(pointer)
+    spelled = _pointer_type(pointer)
     return _POINTER_TO_CONST_RE.search(spelled) is None and _NO_POINTER_TO_DATA_RE.search(spelled) is None
 
 
@@ -131,8 +144,8 @@ def _pointers_to(place: dict) -> list[dict]:
     if place.get("isArrow") or place.get("opcode") == DEREFERENCE:
         return parts
     if place["kind"] == SUBSCRIPT:
-        parts = [part for part in parts if "*" in type_text(part)] or parts[:1]
-        if parts[0].get("castKind") != ARRAY_DECAY and "*" in type_text(parts[0]):
+        parts = list(filter(_is_a_pointer, parts)) or parts[:1]
+        if parts[0].get("castKind") != ARRAY_DECAY and _is_a_pointer(parts[0]):
             return parts
     is_around = place["kind"] in AROUND_A_PLACE or place.get("opcode") in PART_OF_A_NUMBER
     return [pointer for part in parts for pointer in _pointers_to(part)] if is_around else []
@@ -143,7 +156,7 @@ def _names_an_object(pointer: dict) -> bool:
     if _takes_an_address(pointer):
         return not _pointers_to(parts[0])
     if pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in OFFSETS:
-        return any(_names_an_object(part) for part in parts if "*" in type_text(part))
+        return any(map(_names_an_object, filter(_is_a_pointer, parts)))
     return pointer["kind"] in (PARENTHESES, *CASTS) and _names_an_object(parts[0])
 
 
@@ -178,18 +191,29 @@ def _around(node: dict, opening: str, closing: str) -> Wrap:
     return Wrap(source_offset(node), end_offset(node), opening, closing)
 
 
+def _written_through(called: str | None, arguments: list[dict]) -> list[dict]:
+    if called is None:
+        return arguments
+    if called in WRITTEN_BY_AN_ATOMIC_ACCESS:
+        return [arguments[position] for position in WRITTEN_BY_AN_ATOMIC_ACCESS[called]]
+    if called in WRITERS or _ATOMIC_RE.fullmatch(called):
+        return arguments[:1]
+    return arguments[-1:] if _OVERFLOW_CHECK_RE.fullmatch(called) else []
+
+
 def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
     parts = children(node)
     if node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in ASSIGNMENTS:
         for pointer in _pointers_to(parts[0]):
             yield LiteralWrite(pointer, f"&*({_written(text, pointer)})")
     elif node["kind"] in (CALL, ATOMIC_ACCESS):
-        called = called_function(node) if node["kind"] == CALL else node.get("name")
-        arguments = parts[node["kind"] == CALL :]
+        is_call = node["kind"] == CALL
+        called, arguments = (called_function(node), parts[1:]) if is_call else (node.get("name"), sorted(parts, key=source_offset))
         if called in POSITION_OF_THE_SIZE:
             yield LiteralWrite(arguments[0], "void *", call=node, size=arguments[POSITION_OF_THE_SIZE[called]])
-        elif called is None or called in WRITERS or _WRITING_BUILT_IN_RE.fullmatch(called):
-            yield from (LiteralWrite(part, type_text(part), called is not None) for part in arguments if _may_be_written_through(part))
+        else:
+            written = filter(_may_be_written_through, _written_through(called, arguments))
+            yield from (LiteralWrite(pointer, type_text(pointer), called is not None) for pointer in written)
 
 
 def literal_writes(code: EvaluatedCode) -> tuple[LiteralWrite, ...]:

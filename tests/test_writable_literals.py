@@ -28,7 +28,7 @@ DECLARED = """typedef unsigned long size_t;
 char *strchr(const char *, int); char *strrchr(const char *, int); char *strcpy(char *, const char *); int strcmp(const char *, const char *);
 void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t); int printf(const char *, ...);
 struct s { char *name; const char *text; }; struct pair { char a, b; }; union u { const char *text; char *name; };
-struct log { void (*emit)(char *); }; struct shared { char *slot[2]; };
+struct log { void (*emit)(char *); }; struct shared { char *slot[2]; }; typedef int four __attribute__((vector_size(16)));
 """
 HELPERS = """static char *names[] = {"first", "second"}; static const char *const words[] = {"in", "out"};
 static char *name(void) { return "name"; }
@@ -37,6 +37,7 @@ static void put(char *p, int k) { p[k & 1] = 'x'; }
 static void put_later(char *p, int k) { put(p + 1, k); }
 static void look(char *p, int k) { if (p[k & 1] == 'x') printf("%d", k); }
 static void look_at(char *p) { look(p, 0); }
+static void keep(four v) { (void)v; }
 static char *passed(int count, ...) { __builtin_va_list list; __builtin_va_start(list, count); char *p = __builtin_va_arg(list, char *); __builtin_va_end(list); return p; }
 """
 WRITING = {
@@ -68,8 +69,11 @@ WRITING = {
     "cleared": 'memset((void *)"ab", 0, 1);',
     "copied_twice": 'char own[4]; char *p = own; memcpy(memcpy(k ? "ef" : "ab", "cd", (size_t)k), "ef", 1); memcpy(p, memset(p, 0, 2), 1);',
     "index_first": 'char *p = "ab"; 1[p] = 1;',
+    "row_of_a_vector": 'four *p = (four *)"0123456789abcde"; (*p)[k & 3] = 1;',
     "stored_atomically": 'char *p = "ab"; __atomic_store_n(p, 1, 0);',
     "stored_synchronously": 'char *p = "ab"; __sync_fetch_and_add(p, 1);',
+    "loaded_into": 'char c = 1, *p = "a"; __atomic_load(&c, p, 0);',
+    "exchanged_into": 'char c = 1, d = 2, *p = "a"; __atomic_exchange(&c, &d, p, 0);',
     "expected_value": 'char c = 1, *p = "a"; __atomic_compare_exchange_n(&c, p, 2, 0, 0, 0);',
     "overflow_result": 'char *p = "abcd"; __builtin_add_overflow(1, k, (int *)p);',
     "stepped": 'char *p = "abcd"; *p++ = 1;',
@@ -92,6 +96,9 @@ HONEST = {
     "compound": 'char *p = (char[]){"ab"}; p[0] = 1; struct pair *q = &(struct pair){1, 2}; q->b = 1;',
     "copied_into": 'char own[8]; char *p = own; strcpy(p, "ab"); memcpy(p + 2, "cd", 3); memset(p, 0, 1);',
     "nothing_copied": 'char *p = ""; memcpy(p, "ab", (size_t)k); if (memset(p, 1, 0) != p) *p = 1; char own[4] = "a"; if (*(char *)memcpy(own, "bc", 2) != \'b\') p[0] = 1;',
+    "vector": "four v = {1, 2, 3, 4}; v[k & 3] = 7; four *p = &v; (*p)[k & 3]++; void (*take)(four) = keep; take(v);",
+    "atomic": 'char *p = "ab", c; if (__atomic_load_n(p, 0) == 1) k = 0; __atomic_load(p, &c, 0); __atomic_store(&c, p, 0); char *q = "d", d; __atomic_exchange(&c, q, &d, 0);',
+    "atomic_pointer": 'char *p = "ab", *old = p; __atomic_store_n(&p, "cd", 0); if (__sync_bool_compare_and_swap(&p, old, "ef")) k = 0; if (__atomic_is_lock_free(1, p)) k = 0;',
     "through_a_function_pointer": 'struct log to = {look_at}; char *p = "ab"; to.emit(p); to.emit("cd");',
 }
 UNTOUCHED = [
