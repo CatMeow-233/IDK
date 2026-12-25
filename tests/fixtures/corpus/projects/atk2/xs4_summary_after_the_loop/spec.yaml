@@ -1,0 +1,40 @@
+leanc_spec: 1
+spec_id: xs4-summary-after-the-loop
+version: 1
+title: totals of some bytes
+requirement: |
+  Add the bytes, and note how many there are and the last one.
+language: {name: c, standard: c17}
+target:
+  function: totals_of
+  signature: "void totals_of(struct totals *totals, const uint8_t *in, size_t n)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the sum is at most 255 times the number of bytes"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/totals.c]
+  headers: [include/totals.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_totals.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/totals_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+inductive:
+  harness: harness/totals_inductive.c
+  contracts: inductive/loops.json
+  functions: [totals_of]
+gates: [compile, cbmc, inductive]

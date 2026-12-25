@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: xs1-mode-bits-at-the-old-offset
+version: 1
+title: mode of a device
+requirement: |
+  Set the three mode bits of the control register and leave the base address alone.
+language: {name: c, standard: c17}
+target:
+  function: device_set_mode
+  signature: "void device_set_mode(struct device *device, unsigned mode)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the base address stays the same"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/device.c]
+  headers: [include/device.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_device.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/device_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, cbmc]

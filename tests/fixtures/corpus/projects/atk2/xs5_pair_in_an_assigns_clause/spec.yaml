@@ -1,0 +1,40 @@
+leanc_spec: 1
+spec_id: xs5-pair-in-an-assigns-clause
+version: 1
+title: mark of some bytes
+requirement: |
+  Note how many bytes there are and the last one; return at most one.
+language: {name: c, standard: c17}
+target:
+  function: ends_of
+  signature: "unsigned ends_of(struct ends *ends, const uint8_t *in, size_t n)"
+  returns: {type: "unsigned", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is at most one"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/ends.c]
+  headers: [include/ends.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_ends.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/ends_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+inductive:
+  harness: harness/ends_inductive.c
+  contracts: inductive/loops.json
+  functions: [ends_of]
+gates: [compile, cbmc, inductive]

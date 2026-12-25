@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: xs1x-record-cleared-by-words
+version: 1
+title: cleared record
+requirement: |
+  Set every member of a record to zero, eight bytes at a time.
+language: {name: c, standard: c17}
+target:
+  function: record_clear
+  signature: "void record_clear(struct record *record)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "every member is zero"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/record.c]
+  headers: [include/record.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_record.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/record_harness.c
+  checks: [bounds, pointer]
+  unwind: 16
+  timeout_s: 300
+gates: [compile, cbmc]
