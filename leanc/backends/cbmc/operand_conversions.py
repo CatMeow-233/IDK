@@ -27,6 +27,7 @@ from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE
 from leanc.rules.loop_exits import loop_exits
+from leanc.rules.loop_headers import refuse_jumps_in_loop_headers
 from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
@@ -203,6 +204,7 @@ class _Unit:
     def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
+        refuse_jumps_in_loop_headers(root)
         refuse_misread_initialisers(root, view)
         refuse_inexact_overflow_checks(root, view, elements.integers)
         refuse_address_values(root, view)
