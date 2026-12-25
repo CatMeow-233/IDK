@@ -41,6 +41,8 @@ static struct node *inserted(struct node *root, struct node *n) {{
     *link = n;
     return root;
 }}
+static _Bool starts_at(const struct list *l, int key) {{ return l && l->first && l->first->key == key; }}
+static _Bool written(int *at, int i) {{ at[i] = 9; return 1; }}
 """
 MAYBE = "nondet_bool() ? &{0} : ({1} *)0"
 BEHIND_A_NULL_POINTER = {
@@ -53,12 +55,15 @@ BEHIND_A_NULL_POINTER = {
     "insertion": "one.key = nondet_int(); two.key = nondet_int(); three.key = nondet_int(); struct node *root = 0;"
     " root = inserted(root, &one); root = inserted(root, &two); root = inserted(root, &three);"
     " __CPROVER_assert(root == &one && (two.key < one.key ? one.left == &two : one.right == &two), CLAIM);",
+    "assumption": f"struct list l = {{&one, &one}}; one.key = nondet_int(); __CPROVER_assume(starts_at({MAYBE.format('l', 'struct list')}, 5));"
+    " __CPROVER_assert(one.key == 5, CLAIM);",
 }
 WRONG = {
     "list": ("l->last = n; return 0;", "return 0;", "l.last == (to ? &two : &one)"),
     "field of a field": ("*d->ops->cell = 9;", "if (d->level) *d->ops->cell = 8;", None),
     "tree": ("n->left->right->key : -1", "n->left->key : -1", None),
     "insertion": ("? &(*link)->left : &(*link)->right", "? &(*link)->right : &(*link)->left", None),
+    "assumption": ("l->first->key == key;", "l->first->key >= key;", None),
 }
 KEPT = '__CPROVER_assert(first[0] == 0, "the store is lost");'
 STORE = f"*p = 9; {KEPT}"
@@ -81,6 +86,8 @@ LOST = [
     f"{LIST} {COPIED.format('&first[1]')} int *p = copy.p; {STORE}",
     f"{LIST} {COPIED.format('second')} int nine = 9; memcpy(copy.p, &nine, sizeof nine); {KEPT}",
     f"{A_NUMBER} ((int *)copy.n)[i] = 9; {KEPT}",
+    f"{A_NUMBER} ((int *)(copy.n += 0))[i] = 9; {KEPT}",
+    f"int *p, i = nondet_bool(); __CPROVER_assume(p == first || p == second); __CPROVER_assume(written(p, i)); {KEPT}",
 ]
 LOST_ELEMENT = (
     "union word from, to; from.p = &first[1]; if (nondet_bool()) to.p = first; else to.d = from.d; int *p = to.p, *q; __CPROVER_assume(q == second);"
@@ -110,12 +117,14 @@ TARGETS = {
 HIDDEN_ACCESSES = [
     "static int at(int (*f)(int)) { return (*({ int (*g)(int) = f; g; }))(1); }",
     "static void clear(int *p) { __CPROVER_havoc_object(({ int *q = p; q; })); }",
+    "static void clear(unsigned long n) { __CPROVER_havoc_object((int *)(n += 4)); }",
+    "static void clear(unsigned long n) { *(int *)({ n += 4; }) = 0; }",
 ]
 CHECK_RE = re.compile(r"\(\{ __auto_type lean_c_pointer_used = \(([^(){}]*)\);")
-PLACES = """static int places(struct node *n, struct node nodes[], int i, int table[2][3], int **rows, const char *text, int (*call)(int))
+PLACES = """static int places(struct node *n, struct node nodes[], int i, int table[2][3], int **rows, const char *text, int (*call)(int), void (**hooks)(int (*)(int)))
 {
     struct node own = {0, 0, 1}, *moved = &own; int cells[2] = {0, 0}; const int size = sizeof n->key;
-    n->key = own.key + moved->key + cells[i] + table[i][1] + rows[i][2]; *(n + 1) = nodes[i]; *text++; (&own)->key = (*call)(size);
+    n->key = own.key + moved->key + cells[i] + table[i][1] + rows[i][2]; *(n + 1) = nodes[i]; *text++; (&own)->key = (*call)(size); *(hooks + i) = 0;
     return "text"[i] + __extension__ ({ struct node *inner = n; inner; })->key;
 }
 """
@@ -214,10 +223,10 @@ def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(messa
 
 @pytest.mark.usefixtures("needs_clang")
 def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
-    read = read_unit(tmp_path, program("return places(0, 0, 0, 0, 0, 0, 0);", DECLARATIONS + PLACES))
+    read = read_unit(tmp_path, program("return places(0, 0, 0, 0, 0, 0, 0, 0);", DECLARATIONS + PLACES))
     text = read.with_pointer_checks.text
     checked = CHECK_RE.findall(text[text.index("static int places") :])
-    assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++"]
+    assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "hooks"]
     assert text.count(NOT_NULL) - read.text.count(NOT_NULL) == len(read.inserted.pointers) and KNOWN_OBJECT not in text
 
 
