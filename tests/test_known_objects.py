@@ -15,7 +15,9 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.library_models import KNOWN_OBJECT_FILE
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
+from leanc.backends.cbmc.program_inputs import MANDATORY_CHECKS_DIR, _inductive_texts
 from leanc.backends.cbmc.unknown_pointers import unknown_pointers
+from leanc.backends.inductive import harness_operands
 from leanc.backends.inductive.annotation import EditableUnit, match_contracts, with_clause_pointers_checked
 from leanc.foundation.status import Outcome
 from leanc.lang.c_expr import ClauseKind, parse_clause, used_pointers
@@ -243,6 +245,19 @@ def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
 @pytest.mark.parametrize("declarations", [*HIDDEN_ACCESSES, "static int lean_c_pointer_used;", f"_Bool {KNOWN_OBJECT_CHECK}(const void *);"])
 def test_a_unit_that_cannot_take_the_checks_keeps_its_refusal(tmp_path, declarations):
     assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).with_pointer_checks is None
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_the_inductive_gate_builds_no_second_program_around_such_a_unit(tmp_path, monkeypatch):
+    read = read_unit(tmp_path, program("", f"{DECLARATIONS}{HIDDEN_ACCESSES[0]}\n"))
+    ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True))
+    assert list(_inductive_texts(ctx, read)) == [MANDATORY_CHECKS_DIR]
+    monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
+    monkeypatch.setattr(harness_operands, "checked_member_arrays", lambda _: read.member_arrays)
+    steps = SimpleNamespace(ctx=ctx, limits=None)
+    assert isinstance(harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked), harness_operands.ConvertedHarness)
+    refused = harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked, pointer_checks=True)
+    assert refused.summary == f"{SOURCE} {harness_operands.NO_POINTER_CHECKS}"
 
 
 @pytest.mark.parametrize("clause", USED_POINTERS)
