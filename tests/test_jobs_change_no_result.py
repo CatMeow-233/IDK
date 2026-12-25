@@ -28,6 +28,7 @@ from leanc.toolchain.cadical import find_cadical
 from leanc.toolchain.context import VerifyOptions, make_context
 
 REPO = Path(__file__).resolve().parent.parent
+LONG_PROOF = Path(__file__).parent / "fixtures" / "second_solver" / "distribute"
 CORPUS = REPO / "tests" / "fixtures" / "corpus" / "projects"
 SPEC = "spec.yaml"
 RUN_ID = "the-run"
@@ -118,9 +119,10 @@ def test_the_record_of_a_stuck_solver_does_not_depend_on_the_number_of_jobs(appr
         pytest.skip("CaDiCaL not installed")
     monkeypatch.setattr(context, "memory_budget_mb", lambda: 1 << 20)
     monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", LONG_ENOUGH_ON_A_BUSY_MACHINE_S)
-    monkeypatch.setattr(second_solver, "PATIENCE_S", 1)
+    monkeypatch.setattr(second_solver, "PATIENCE_S", 0.3)
+    monkeypatch.setattr(second_solver, "PATIENCE_PER_CPU_SECOND_BEFORE_THE_CALL", 0)
     wall_clock_out_of_reach(monkeypatch)
-    root = approved(CORPUS / "ctl" / "z_indexes_tested_first")
+    root = approved(LONG_PROOF)
     one_after_the_other = verified(root, 1)
     assert one_after_the_other[2] == "VERIFIED_BOUNDED"
     assert f"{second_solver.OWN_SOLVER} was stuck and was stopped; {second_solver.CADICAL_NAME}" in one_after_the_other[0]
