@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from library_model_support import models_text, run_tool, symbol_table
+from library_model_support import (
+    HOLDS, KNOWN_PLACES, LOST, REACHED, RECORDS, SIZES_PROGRAM, UNWINDING, WRITTEN, models_text, outcomes, run_tool, symbol_table,
+)
 
 from leanc.backends.cbmc.library_models import memory_text, model_sections
 from leanc.backends.cbmc.object_sizes import ObjectSizes, object_sizes
@@ -16,12 +17,7 @@ from leanc.toolchain.tools import find_cbmc, find_clang
 
 STORES = Path(__file__).resolve().parent / "fixtures" / "library_models" / "stores.c"
 TYPED_BLOCKS = ("leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks")
-UNWINDING = ("--unwind", "65", "--unwinding-assertions")
 ARITHMETIC_CHECKS = ("--unsigned-overflow-check", "--signed-overflow-check", "--conversion-check", "--pointer-overflow-check")
-WRITTEN = "as the loop writes it"
-REACHED = "reached"
-HOLDS = {WRITTEN: "SUCCESS", REACHED: "FAILURE"}
-LOST = {WRITTEN: "FAILURE", REACHED: "FAILURE"}
 BLOCK_OF_ANY_SIZE = """#include <stdlib.h>
 #include <string.h>
 void *__CPROVER_allocate(__CPROVER_size_t, __CPROVER_bool);
@@ -203,40 +199,6 @@ def _sizes(*, element: int = 0, block: int = 0, window: int, fits: bool = True, 
     return ObjectSizes(element, block, window, fits, named_fits, other)
 
 
-KNOWN_PLACES = """#include <stdlib.h>
-#include <string.h>
-RECORD;
-enum { SIZE = sizeof(struct record) * COUNT };
-int main(void)
-{
-    for (int at = 0; at < SIZE; at++) {
-        for (int n = 1; n <= SIZE - at; n++) {
-            unsigned char before[SIZE], source[SIZE];
-#ifdef HEAP
-            unsigned char *bytes = malloc(COUNT * sizeof(struct record));
-#else
-            struct record records[COUNT];
-            unsigned char *bytes = (unsigned char *)records;
-#endif
-            for (int i = 0; i < SIZE; i++) bytes[i] = before[i];
-            memcpy(bytes + at, source, n);
-            for (int i = 0; i < SIZE; i++)
-                __CPROVER_assert(bytes[i] == (i >= at && i < at + n ? source[i - at] : before[i]), "as the loop writes it");
-        }
-    }
-    __CPROVER_assert(0, "reached");
-    return 0;
-}
-"""
-RECORDS = {
-    "members of several sizes": ("struct record { short a; int b; char c; }", 1),
-    "an array of records": ("struct record { int a; short b, c; }", 2),
-    "a record of the heap": ("struct record { long a; char b[3]; short c; }", 1, "-DHEAP"),
-    "records of the heap": ("struct record { short a; char b, c; }", 3, "-DHEAP"),
-    "records in a record": ("struct record { struct { short a, b; } v[2]; int c; }", 1),
-    "a complex number": ("struct record { short a; _Complex float b; }", 1),
-    "a packed record": ("struct __attribute__((packed)) record { char a; long b; short c; }", 1),
-}
 JOURNAL = """#include <string.h>
 struct entry { const char *name; int number; short tag; };
 int main(void)
@@ -252,18 +214,6 @@ int main(void)
 }
 """
 SHAPES = {name: (*defines, str(STORES)) for name, defines in SHAPE_DEFINES.items()}
-SIZES_PROGRAM = """#include <stdlib.h>
-#include <string.h>
-void *__CPROVER_allocate(__CPROVER_size_t, __CPROVER_bool);
-struct record { int id; char name[12]; };
-struct list { int used; struct record records[3]; char note[]; };
-int main(void)
-{
-    __CPROVER_size_t n;
-    %s
-    return 0;
-}
-"""
 SIZES = {
     "no array": ("long one = 0; (void)one;", _sizes(window=8)),
     "bytes": ("char text[1000]; text[0] = 0;", _sizes(element=1, window=1000)),
@@ -292,6 +242,8 @@ SIZES = {
         "char text[96]; memmove(text, text, n = 3 * sizeof(struct record)); char *block = malloc(n); free(block);",
         _sizes(element=16, block=16, window=96, fits=False),
     ),
+    "a size and no block": ("char text[96]; text[n < sizeof(struct record) ? n : 0] = 0;", _sizes(element=1, window=96)),
+    "a size beside a block of another size": ("char *block = malloc(12); if (n < sizeof(struct record)) free(block);", _sizes(window=12)),
     "block of records": ("struct record *block = malloc(2 * sizeof *block); free(block);", _sizes(element=16, block=16, window=32)),
     "block of any size": (
         "struct record *block = malloc(n * sizeof *block); free(block);", _sizes(element=16, block=16, window=8, fits=False)
@@ -323,20 +275,7 @@ SIZES = {
 
 
 def _sizes_found(table: SymbolTable) -> ObjectSizes:
-    return replace(object_sizes([table]), cut_records=ObjectSizes.cut_records)
-
-
-def _outcomes(directory: Path, program: tuple[str, ...], text: str | None) -> dict[str, str]:
-    unit = directory / "library_models.i"
-    if text is not None:
-        unit.write_text(text)
-    argv = [str(find_cbmc()), *program, *([] if text is None else [str(unit)]), *UNWINDING, "--json-ui"]
-    proc = run_tool(argv, directory)
-    listed = [message["result"] for message in json.loads(proc.stdout) if "result" in message]
-    assert len(listed) == 1, proc.stdout[-2000:]
-    failed = {result["description"] for result in listed[0] if result["status"] != "SUCCESS"}
-    assert failed <= HOLDS.keys(), failed
-    return {name: "FAILURE" if name in failed else "SUCCESS" for name in HOLDS}
+    return replace(object_sizes([table]), cut_records=ObjectSizes.cut_records, without_elements=frozenset(), lossy_places=frozenset())
 
 
 @pytest.mark.parametrize("shape", sorted(SHAPES))
@@ -348,12 +287,12 @@ def test_the_build_writes_the_bytes_the_loop_writes(tmp_path, needs_clang, shape
 
 @pytest.mark.parametrize("shape", sorted(SHAPES))
 def test_the_own_models_write_every_byte_for_every_size_and_place(tmp_path, needs_cbmc, shape):
-    assert _outcomes(tmp_path, SHAPES[shape], models_text(symbol_table(tmp_path, *SHAPES[shape]))) == HOLDS
+    assert outcomes(tmp_path, SHAPES[shape], models_text(symbol_table(tmp_path, *SHAPES[shape]))) == HOLDS
 
 
 @pytest.mark.parametrize("shape", ["words", "bytes_across_members", "one_of_two_objects"])
 def test_cbmc_loses_bytes_with_its_own_models(tmp_path, needs_cbmc, shape):
-    assert _outcomes(tmp_path, SHAPES[shape], None) == LOST
+    assert outcomes(tmp_path, SHAPES[shape], None) == LOST
 
 
 @pytest.mark.parametrize("allocation", sorted(BLOCKS))
@@ -363,8 +302,8 @@ def test_a_block_of_any_size_is_written_up_to_its_end(tmp_path, needs_cbmc, allo
     program = ("-DTYPE=int", f"-DBLOCK={BLOCKS[allocation]}", f"-DMOST={2 if other else 6}", "block.c")
     table = symbol_table(tmp_path, *program)
     assert _sizes_found(table) == _sizes(element=4, block=0 if allocation == "array" else 4, window=16, fits=False, named_fits=allocation != "array", other=other)
-    assert _outcomes(tmp_path, program, models_text(table)) == HOLDS
-    assert _outcomes(tmp_path, program, None) == (HOLDS if allocation == "calloc" else LOST)
+    assert outcomes(tmp_path, program, models_text(table)) == HOLDS
+    assert outcomes(tmp_path, program, None) == (HOLDS if allocation == "calloc" else LOST)
 
 
 @pytest.mark.parametrize("allocation", ["malloc", "calloc", "realloc"])
@@ -373,7 +312,7 @@ def test_a_block_whose_size_only_cbmc_knows_is_written_up_to_its_end(tmp_path, n
     program = ("-DTYPE=int", f"-DBLOCK={BLOCKS[allocation]}", "-DLENGTH=3", "-DMOST=3", "block.c")
     table = symbol_table(tmp_path, *program)
     assert not object_sizes([table]).every_object_fits
-    assert _outcomes(tmp_path, program, models_text(table)) == HOLDS
+    assert outcomes(tmp_path, program, models_text(table)) == HOLDS
 
 
 @pytest.mark.parametrize("name", sorted(RECORDS))
@@ -382,8 +321,8 @@ def test_a_store_of_a_known_size_writes_every_byte_at_every_known_place(tmp_path
     (tmp_path / "places.c").write_text(KNOWN_PLACES)
     program = (f"-DRECORD={record}", f"-DCOUNT={count}", *defines, "--object-bits", "12", "places.c")
     models = models_text(symbol_table(tmp_path, *program))
-    assert _outcomes(tmp_path, program, models) == HOLDS
-    assert _outcomes(tmp_path, program, CUT_RECORD_RE.sub("", models)) == LOST
+    assert outcomes(tmp_path, program, models) == HOLDS
+    assert outcomes(tmp_path, program, CUT_RECORD_RE.sub("", models)) == LOST
 
 
 def test_a_store_of_whole_records_keeps_constants_and_does_not_copy_the_array(tmp_path, needs_cbmc):
@@ -403,21 +342,21 @@ def test_a_block_of_a_known_size_keeps_its_type(tmp_path, needs_cbmc):
 @pytest.mark.parametrize("copy", sorted(SINGLE_COPIES))
 def test_a_single_copy_holds_what_the_loop_writes(tmp_path, needs_cbmc, copy):
     (tmp_path / "copy.c").write_text(SINGLE_COPIES[copy])
-    assert _outcomes(tmp_path, ("copy.c",), models_text(symbol_table(tmp_path, "copy.c"))) == HOLDS
+    assert outcomes(tmp_path, ("copy.c",), models_text(symbol_table(tmp_path, "copy.c"))) == HOLDS
 
 
 @pytest.mark.parametrize("longest, expected", [(24, HOLDS), (8, LOST)])
 def test_the_ends_must_be_as_long_as_two_of_the_longest_elements(tmp_path, needs_cbmc, longest, expected):
     shape = SHAPES["one_of_two_objects"]
-    assert _outcomes(tmp_path, shape, models_text(symbol_table(tmp_path, *shape), _sizes(element=longest, block=longest, window=1, fits=False, named_fits=False, other=True))) == expected
+    assert outcomes(tmp_path, shape, models_text(symbol_table(tmp_path, *shape), _sizes(element=longest, block=longest, window=1, fits=False, named_fits=False, other=True))) == expected
 
 
 def test_an_arbitrary_slice_of_any_size_reaches_its_last_word_and_no_other(tmp_path, needs_cbmc):
     (tmp_path / "slice.c").write_text(ARBITRARY_SLICE)
     models = models_text(symbol_table(tmp_path, "slice.c"))
     assert models.startswith(model_sections()["__CPROVER_havoc_slice"])
-    assert _outcomes(tmp_path, ("slice.c",), models) == HOLDS
-    assert _outcomes(tmp_path, ("slice.c",), None) == {WRITTEN: "SUCCESS", REACHED: "SUCCESS"}
+    assert outcomes(tmp_path, ("slice.c",), models) == HOLDS
+    assert outcomes(tmp_path, ("slice.c",), None) == {WRITTEN: "SUCCESS", REACHED: "SUCCESS"}
 
 
 def _memory(objects: ObjectSizes, blocks_are_bytes: bool = True, blocks_apart: bool = True) -> str:

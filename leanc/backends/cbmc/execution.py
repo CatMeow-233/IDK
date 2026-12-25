@@ -33,6 +33,10 @@ INVARIANT_REPORT_FIELDS = ("File:", "Condition:", "Reason:")
 MAX_INVARIANT_FIELD_CHARS = 300
 INTERNAL_ERROR_RULE = "cbmc-internal-error"
 STOPPED_RUN_RULE = "cbmc-stopped-run"
+MEMORY_REMEDY = (
+    "raise memory_mb, or verify with a smaller size constant: a copy of variable size or to a variable place costs most "
+    "in an object of more than about 1000 bytes"
+)
 
 ExpectedSection = Literal["result", "goals"]
 
@@ -265,7 +269,7 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
     if out_of_memory and _verdicts_unusable(output, section):
         return ToolProblem(
             Outcome.ERROR,
-            f"{what} ran out of memory (verification.memory_mb={verification.memory_mb}): "
+            f"{what} ran out of memory (verification.memory_mb={verification.memory_mb}); {MEMORY_REMEDY}: "
             f"{messages_excerpt(output, proc.stderr)}",
             error_diagnostics(output, "out-of-memory"),
         )

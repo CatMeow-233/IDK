@@ -1,0 +1,40 @@
+leanc_spec: 1
+spec_id: u-inductive-blocks-up-to-a-minimum
+version: 1
+title: sum of the levels of blocks
+requirement: |
+  Copy the words in blocks of four and add the level that the last word of every block selects.
+language: {name: c, standard: c17}
+target:
+  function: w_sum_of_blocks
+  signature: "unsigned w_sum_of_blocks(const uint32_t *words, size_t count)"
+  returns: {type: "unsigned", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the sum of no word is 0"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 8
+  timeout_s: 300
+inductive:
+  harness: inductive/w_inductive.c
+  contracts: inductive/loops.json
+  functions: [w_sum_of_blocks]
+gates: [compile, cbmc, inductive]

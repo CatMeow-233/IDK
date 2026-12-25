@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -9,6 +10,57 @@ from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, par
 from leanc.toolchain.tools import find_cbmc
 
 TOOL_TIMEOUT_S = 480
+UNWINDING = ("--unwind", "65", "--unwinding-assertions")
+WRITTEN = "as the loop writes it"
+REACHED = "reached"
+HOLDS = {WRITTEN: "SUCCESS", REACHED: "FAILURE"}
+LOST = {WRITTEN: "FAILURE", REACHED: "FAILURE"}
+SIZES_PROGRAM = """#include <stdlib.h>
+#include <string.h>
+void *__CPROVER_allocate(__CPROVER_size_t, __CPROVER_bool);
+struct record { int id; char name[12]; };
+struct list { int used; struct record records[3]; char note[]; };
+int main(void)
+{
+    __CPROVER_size_t n;
+    %s
+    return 0;
+}
+"""
+KNOWN_PLACES = """#include <stdlib.h>
+#include <string.h>
+RECORD;
+enum { SIZE = sizeof(struct record) * COUNT };
+int main(void)
+{
+    for (int at = 0; at < SIZE; at++) {
+        for (int n = 1; n <= SIZE - at; n++) {
+            unsigned char before[SIZE], source[SIZE];
+#ifdef HEAP
+            unsigned char *bytes = malloc(COUNT * sizeof(struct record));
+#else
+            struct record records[COUNT];
+            unsigned char *bytes = (unsigned char *)records;
+#endif
+            for (int i = 0; i < SIZE; i++) bytes[i] = before[i];
+            memcpy(bytes + at, source, n);
+            for (int i = 0; i < SIZE; i++)
+                __CPROVER_assert(bytes[i] == (i >= at && i < at + n ? source[i - at] : before[i]), "as the loop writes it");
+        }
+    }
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+"""
+RECORDS = {
+    "members of several sizes": ("struct record { short a; int b; char c; }", 1),
+    "an array of records": ("struct record { int a; short b, c; }", 2),
+    "a record of the heap": ("struct record { long a; char b[3]; short c; }", 1, "-DHEAP"),
+    "records of the heap": ("struct record { short a; char b, c; }", 3, "-DHEAP"),
+    "records in a record": ("struct record { struct { short a, b; } v[2]; int c; }", 1),
+    "a complex number": ("struct record { short a; _Complex float b; }", 1),
+    "a packed record": ("struct __attribute__((packed)) record { char a; long b; short c; }", 1),
+}
 
 
 def run_tool(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -27,3 +79,16 @@ def models_text(table: SymbolTable, objects: ObjectSizes | None = None) -> str:
         called, defined, malloc_may_fail=False, own_allocators=False, objects=lambda: objects or object_sizes([table])
     )
     return "" if models is None else models.text
+
+
+def outcomes(directory: Path, program: tuple[str, ...], text: str | None) -> dict[str, str]:
+    unit = directory / "library_models.i"
+    if text is not None:
+        unit.write_text(text)
+    argv = [str(find_cbmc()), *program, *([] if text is None else [str(unit)]), *UNWINDING, "--json-ui"]
+    proc = run_tool(argv, directory)
+    listed = [message["result"] for message in json.loads(proc.stdout) if "result" in message]
+    assert len(listed) == 1, proc.stdout[-2000:]
+    failed = {result["description"] for result in listed[0] if result["status"] != "SUCCESS"}
+    assert failed <= HOLDS.keys(), failed
+    return {name: "FAILURE" if name in failed else "SUCCESS" for name in HOLDS}

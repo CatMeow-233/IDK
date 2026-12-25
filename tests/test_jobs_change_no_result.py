@@ -145,6 +145,8 @@ def test_the_number_of_jobs_comes_from_the_option_then_the_variable_then_the_mac
 
     monkeypatch.delenv(JOBS_VARIABLE, raising=False)
     assert jobs() == default_jobs()
+    monkeypatch.setenv(JOBS_VARIABLE, "")
+    assert jobs() == default_jobs()
     monkeypatch.setenv(JOBS_VARIABLE, "3")
     assert jobs() == 3 and jobs("--jobs", "2") == 2
     assert VerifyOptions().jobs == 1

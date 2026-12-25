@@ -117,6 +117,13 @@ def test_a_loop_forgets_every_element_of_a_range_and_nothing_else(tmp_path, name
     assert _statuses(tmp_path, _loop(name)) == {CHANGED: {PROPERTY_FAILED}, KEPT: {PROPERTY_HOLDS}, COMPLETE: {PROPERTY_HOLDS}}
 
 
+@pytest.mark.parametrize("name", ["int_array", "int_heap"])
+def test_a_range_whose_size_cbmc_simplifies_twice_is_forgotten_too(tmp_path, name):
+    size = "__CPROVER_size_t size = (n < 5 ? n : 5) * sizeof(element);\n    int i = 0;"
+    loop = _loop(name).replace("int i = 0;", size).replace("n * sizeof(a[0])", "size")
+    assert _statuses(tmp_path, loop) == {CHANGED: {PROPERTY_FAILED}, KEPT: {PROPERTY_HOLDS}, COMPLETE: {PROPERTY_HOLDS}}
+
+
 @pytest.mark.parametrize("name", ["int_array", "struct_array", "int_heap", "struct_with_a_bool", "row", "record", "bytes_of_a_union"])
 def test_the_havoc_of_cbmc_itself_misses_the_last_element(tmp_path, name):
     assert _statuses(tmp_path, _loop(name), own=False)[CHANGED] == {PROPERTY_HOLDS}
