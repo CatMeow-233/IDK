@@ -36,6 +36,7 @@ from leanc.rules.missing_checks import (
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
+from leanc.rules.pointer_stores import PointerStore, pointer_stores
 from leanc.rules.pointer_uses import known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
@@ -45,7 +46,7 @@ from leanc.rules.unchecked_conversions import CheckedConversions, checked_conver
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.writable_literals import (
-    LiteralWrite, literal_writes, literals_behind_pointers, refuse_a_literal_test, writers_used_as_values,
+    LiteralWrite, literal_writes, literals_behind_pointers, refuse_an_added_name, writers_used_as_values,
 )
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -126,6 +127,8 @@ class _Insertions:
     pointers: tuple[Wrap, ...] | None = None
     mandatory_behind_pointers: tuple[Wrap, ...] = ()
     order: tuple[Wrap, ...] = ()
+    stores: tuple[PointerStore, ...] = ()
+    exact_stores: tuple[Wrap, ...] = ()
 
     @property
     def with_pointer_checks(self) -> _Insertions | None:
@@ -157,7 +160,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.order, *self.statements, *written, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *written, *self.exact_stores, *exact))
 
 
 @dataclass(frozen=True)
@@ -179,6 +182,10 @@ class ReadUnit:
 
     def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, order=checks))
+
+    def with_exact_stores(self, shortened_records: Collection[str]) -> ReadUnit:
+        exact = tuple(store.exact(shortened_records) for store in self.inserted.stores)
+        return replace(self, inserted=replace(self.inserted, exact_stores=exact))
 
     @property
     def with_pointer_checks(self) -> ReadUnit | None:
@@ -250,7 +257,7 @@ class _Unit:
         return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
 
     def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
-        refuse_a_literal_test(view)
+        refuse_an_added_name(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
         refuse_jumps_in_loop_headers(root)
@@ -293,7 +300,10 @@ class _Unit:
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
-        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers)
+        return _Insertions(
+            changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers,
+            stores=pointer_stores(code),
+        )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         whole = self.read_every_function(text, root, tree)

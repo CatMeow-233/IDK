@@ -18,6 +18,7 @@ from leanc.rules.library_models import (
     BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, LOCALE_CHANGERS, MEASURED_MODELS,
     MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models, refused_models,
 )
+from leanc.rules.pointer_stores import WHOLE_PLACE
 from leanc.toolchain.context import leanc_runtime_dir
 
 __all__ = [
@@ -46,6 +47,7 @@ __all__ = [
     "memory_text",
     "model_sections",
     "refused_calls",
+    "whole_place_model",
 ]
 
 LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE = "library_models.c", "known_object.c"
@@ -242,6 +244,10 @@ def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: b
     known = _objects_text(objects, ends, blocks_are_bytes=blocks_are_bytes, blocks_apart=blocks_apart)
     by_type = [_without_elements_text(objects), _cuts_text(objects), _ends_text(ends), sections[typed_blocks], known_object]
     return "".join([known, sections[MEMORY_SECTION], *by_type, CHECKS_ON_AGAIN])
+
+
+def whole_place_model(objects: ObjectSizes) -> str:
+    return memory_text(objects, blocks_are_bytes=False, blocks_apart=False) + model_sections()[WHOLE_PLACE]
 
 
 def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[str], frozenset[str]]:

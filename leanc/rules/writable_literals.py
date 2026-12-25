@@ -20,8 +20,9 @@ from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEA
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
-    "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "READERS", "WRITERS", "LiteralWrite", "literal_test", "literal_writes",
-    "literals_behind_pointers", "refuse_a_literal_test", "writers_used_as_values",
+    "ASSIGNMENTS", "ATOMIC_ACCESS", "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "PART_OF_A_NUMBER", "READERS", "WRITERS", "LiteralWrite",
+    "literal_test", "literal_writes", "literals_behind_pointers", "pointers_to", "refuse_an_added_name", "writers_used_as_values",
+    "written_through",
 ]
 
 STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
@@ -145,7 +146,7 @@ def writers_used_as_values(root: dict) -> frozenset[str]:
     return WRITERS.intersection(functions)
 
 
-def _pointers_to(place: dict) -> list[dict]:
+def pointers_to(place: dict) -> list[dict]:
     parts = children(place)
     if place["kind"] in LITERALS:
         return [place]
@@ -156,13 +157,13 @@ def _pointers_to(place: dict) -> list[dict]:
         if parts[0].get("castKind") != ARRAY_DECAY and _is_a_pointer(parts[0]):
             return parts
     is_around = place["kind"] in AROUND_A_PLACE or place.get("opcode") in PART_OF_A_NUMBER
-    return [pointer for part in parts for pointer in _pointers_to(part)] if is_around else []
+    return [pointer for part in parts for pointer in pointers_to(part)] if is_around else []
 
 
 def _names_an_object(pointer: dict) -> bool:
     parts = children(pointer)
     if _takes_an_address(pointer):
-        return not _pointers_to(parts[0])
+        return not pointers_to(parts[0])
     if pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in OFFSETS:
         return any(map(_names_an_object, filter(_is_a_pointer, parts)))
     return pointer["kind"] in (PARENTHESES, *CASTS) and _names_an_object(parts[0])
@@ -189,9 +190,9 @@ class LiteralWrite:
         )
 
 
-def refuse_a_literal_test(text: str) -> None:
-    if LITERAL_TEST in text:
-        raise RefusedCode(f"the text holds the name {LITERAL_TEST}, which Lean C gives to a function that it adds to the program")
+def refuse_an_added_name(text: str, name: str = LITERAL_TEST) -> None:
+    if name in text:
+        raise RefusedCode(f"the text holds the name {name}, which Lean C gives to a function that it adds to the program")
 
 
 def _any_of(conditions: list[str]) -> str:
@@ -209,7 +210,7 @@ def _around(node: dict, opening: str, closing: str) -> Wrap:
     return Wrap(source_offset(node), end_offset(node), opening, closing)
 
 
-def _written_through(called: str | None, arguments: list[dict]) -> list[dict]:
+def written_through(called: str | None, arguments: list[dict]) -> list[dict]:
     if called is None:
         return arguments
     if called in WRITTEN_ARGUMENTS:
@@ -222,7 +223,7 @@ def _written_through(called: str | None, arguments: list[dict]) -> list[dict]:
 def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
     parts = children(node)
     if node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in ASSIGNMENTS:
-        for pointer in _pointers_to(parts[0]):
+        for pointer in pointers_to(parts[0]):
             yield LiteralWrite(pointer, f"&*({_written(text, pointer)})")
     elif node["kind"] in (CALL, ATOMIC_ACCESS):
         is_call = node["kind"] == CALL
@@ -230,7 +231,7 @@ def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
         if called in POSITION_OF_THE_SIZE:
             yield LiteralWrite(arguments[0], "void *", call=node, size=arguments[POSITION_OF_THE_SIZE[called]])
         else:
-            written = filter(_may_be_written_through, _written_through(called, arguments))
+            written = filter(_may_be_written_through, written_through(called, arguments))
             yield from (LiteralWrite(pointer, type_text(pointer), called is not None) for pointer in written)
 
 
