@@ -197,6 +197,8 @@ NO_CHECK_CAN_BE_INSERTED = {
     "an address in one arm that needs a pointer in memory": "unsigned f(struct sink *s, unsigned *p) { return (s->next ? s->next->len : 0) + (*p = 1); }",
     "a pointer that the called function moves": "static char pull(struct sink *s) { return *s->data++; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + pull(t); }",
     "a pointer that the called function may change": "static char set(struct sink *s, unsigned *p) { *p = 1; return *s->data; } unsigned f(struct sink *s, struct sink *t) { unsigned n; return s->len++ + set(t, &n); }",
+    "a called function in one arm": "unsigned f(struct sink *s, struct sink *t) { return s->len++ + (t ? first_of(t) : 0); }",
+    "a volatile pointer of the called function": "struct port { char *volatile at; }; static char in(struct port *p) { return p->at[0]; } unsigned f(struct sink *s, struct port *p) { return s->len++ + in(p); }",
     "a pointer behind another pointer of the called function": "static unsigned far(struct sink *s) { return s->next->data[0]; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + far(t); }",
     "a pointer in the next struct of the called function": "static unsigned second_of(struct sink *s) { return s[1].data[0]; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + second_of(t); }",
     "a pointer of another type passed on": "unsigned f(struct sink *s, void *t) { return s->len++ + first_of(t); }",
@@ -212,8 +214,8 @@ CLASHES = {
     "unsigned f(unsigned *p) { extern unsigned *last; static unsigned *kept; return (*last = 1) + (*kept = 2); }": "changes *kept and uses last, which may be the same object | changes *last and uses *kept, which may be the same object",
     "unsigned f(struct sink *s) { return s->next->len + twice(); }": "changes count and uses s->next, which may be the same object",
     "void f(void) { table[cell(0)[0]] = counted(); }": "changes count and uses what a pointer points to, which may be the same object",
-    "unsigned f(struct sink *s, struct sink *t) { return s->len++ + first_of(t); }": "changes s->len and uses memory that first_of() may reach, which may be the same object | "
-    "changes s->len and uses *t, which may be the same object",
+    "unsigned f(struct sink *s, struct sink *t) { return s->len++ + first_of(t); }": "changes s->len and uses *t, which may be the same object | "
+    "changes s->len and uses memory that first_of() may reach, which may be the same object",
     "unsigned f(struct sink *t) { return outside(1) + first_of(t); }": "changes memory that outside() may reach and uses *t, which may be the same object",
     "int f(void) { return errno + (malloc(1) == 0); }": "changes errno and uses it in another part",
     "void f(unsigned a) { a = a++; }": "changes a twice",
@@ -289,7 +291,7 @@ def test_places_that_cannot_be_compared_stay_refused(tmp_path, needs_clang, code
 @pytest.mark.parametrize(("code", "clash"), CLASHES.items())
 def test_a_finding_names_what_clashes(tmp_path, needs_clang, code, clash):
     found = _found_by_cbmc(tmp_path, code)
-    assert " | ".join([*found.unfixed.values(), *(check.clash for check in found.checks)]) == clash
+    assert " | ".join(sorted([*found.unfixed.values(), *(check.clash for check in found.checks)])) == clash
 
 
 @pytest.mark.parametrize(

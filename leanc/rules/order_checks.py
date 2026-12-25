@@ -11,7 +11,7 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import ENUM_CONSTANT_DECL, IMPLICIT_CAST, INITIALISER_LIST, INT, INTEGERS, POINTER_CAST, spelled_type
 from leanc.rules.inserted_checks import places_are_apart
-from leanc.rules.memory_places import ANY_MEMBER, FunctionPlaces, Location, PlaceKind, is_variable, overlap
+from leanc.rules.memory_places import ANY_MEMBER, NOT_AN_ORDINARY_OBJECT_RE, FunctionPlaces, Location, PlaceKind, is_variable, overlap
 
 __all__ = [
     "CONDITIONALS", "EXPRESSION_KINDS", "OPERATORS_WITH_A_FIXED_ORDER", "Access", "Pair", "apart", "pairs_to_compare", "start_of_the_value",
@@ -27,7 +27,6 @@ INTEGER_CAST = "IntegralCast"
 KEPT_CASTS = frozenset({LOAD, ARRAY_DECAY, "NoOp", POINTER_CAST, INTEGER_CAST})
 ARITHMETIC = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"})
 SIGNS = frozenset({"+", "-", "~"})
-NOT_AN_ORDINARY_OBJECT_RE = re.compile(r"\b(?:volatile|_Atomic)\b|vector_(?:size|type)")
 TYPE_NAME_RE = re.compile(r"[\w ]+[* ]*")
 
 
@@ -114,10 +113,9 @@ def _address(access: Access, function: FunctionPlaces) -> str | None:
     place = access.place
     if place is None or not all(_is_plain(node, function) for node in nodes(place)):
         return None
-    if not (access.is_certain or _reads_only_variables(place)):
+    if not access.is_certain and (access.member_of_the_argument or not _reads_only_variables(place)):
         return None
-    address = _before_every_side_effect(place)
-    return f"({address}){access.member_of_the_argument}" if access.member_of_the_argument else address
+    return _before_every_side_effect(place)
 
 
 def _names_its_place(access: Access) -> bool:
@@ -133,10 +131,14 @@ def _surely_meet(pair: Pair) -> bool:
 
 
 def apart(pair: Pair, function: FunctionPlaces) -> str | None:
-    one, other = (_address(access, function) for access in pair)
-    if one is None or other is None or one == other or _surely_meet(pair):
+    addresses = [_address(access, function) for access in pair]
+    if None in addresses or _surely_meet(pair):
         return None
-    return places_are_apart(one, other, *(access.is_behind_a_pointer for access in pair))
+    members = [access.member_of_the_argument for access in pair]
+    one, other = (f"({address}){member}" if member else address for address, member in zip(addresses, members))
+    null_arguments = "".join(f"({address}) == 0 || " for address, member in zip(addresses, members) if member)
+    are_apart = places_are_apart(one, other, *(access.is_behind_a_pointer for access in pair))
+    return None if one == other else null_arguments + are_apart
 
 
 def _reads_of_the_address(access: Access, accesses: list[Access]) -> Iterable[Access]:

@@ -36,6 +36,7 @@ struct pair {{ unsigned a, b; }};
 struct buf {{ unsigned char *data; unsigned used; unsigned char *next; struct pair pair; struct buf *link; unsigned cells[4]; }};
 static unsigned step(unsigned *p) {{ *p += 1; return *p; }}
 static unsigned next_of(struct buf *b) {{ return b->next[b->cells[0]++ & 1]; }}
+static unsigned first_or_none(struct buf *b) {{ return b == 0 ? 0 : b->next[0]; }}
 static unsigned peek_at(struct buf *b) {{ return b->next[0]; }}
 static unsigned taken_from(struct buf *b) {{ unsigned c = peek_at(b); b->cells[0]++; return c; }}
 static unsigned both(unsigned a, unsigned b) {{ return a + b; }}
@@ -52,6 +53,7 @@ SHAPES = {
     "a byte in one arm of a condition": ("n = (n ? 7u : *data) + s->used++;", BYTES_OF_THE_COUNTER),
     "a called function that changes what it gets": ("n = step(&s->used) + *data;", BYTES_OF_THE_COUNTER),
     "a called function that reads behind a member": ("s->data[s->used++] = next_of(s->link);", BYTES_OF_THE_COUNTER),
+    "a called function that may get no struct": ("s->data[s->used++] = (n ? n : 1) + first_or_none(s->link);", BYTES_OF_THE_COUNTER),
     "a called function that passes its argument on": ("s->data[s->used++] = taken_from(s->link);", BYTES_OF_THE_COUNTER),
     "a called function that gets a pointer": ("n = step((unsigned *)data) + s->used;", BYTES_OF_THE_COUNTER),
     "arguments of a call": ("n = both(*data, s->used = 1);", BYTES_OF_THE_COUNTER),
@@ -96,6 +98,13 @@ def test_the_check_of_a_statement_fails_exactly_where_its_places_meet(tmp_path, 
     failure = REPLACED_MEMBER if "(struct pair)" in shape else OPEN_ORDER
     assert _failures(tmp_path, _program(shape, "room + 4")) == set()
     assert ("changed", failure) in _failures(tmp_path, _program(shape, counter))
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_a_called_function_that_gets_no_struct_reads_nothing(tmp_path):
+    shape = SHAPES["a called function that may get no struct"][0]
+    text = _program(shape, "room + 4").replace("s.link = &t;", "s.link = 0;")
+    assert "s.link = 0;" in text and _failures(tmp_path, text) == set()
 
 
 def _check(unit: str = SOURCE, line: int = 3, failure: str = OPEN_ORDER, begin: int = 5) -> OrderCheck:

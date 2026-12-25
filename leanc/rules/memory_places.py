@@ -20,7 +20,7 @@ from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, without_casts
 from leanc.rules.library_models import ERRNO_FUNCTION
 
 __all__ = [
-    "ALL_MEMORY", "ANY_MEMBER", "ASSIGNMENT", "CBMC", "COMPOUND_LITERAL", "INLINE_ASSEMBLY", "POINTER_TYPE_RE", "WP", "Effects", "FunctionPlaces", "Location", "PlaceKind",
+    "ALL_MEMORY", "ANY_MEMBER", "ASSIGNMENT", "CBMC", "COMPOUND_LITERAL", "INLINE_ASSEMBLY", "NOT_AN_ORDINARY_OBJECT_RE", "POINTER_TYPE_RE", "WP", "Effects", "FunctionPlaces", "Location", "PlaceKind",
     "Program", "Verifier", "argument_at", "is_variable", "joined", "overlap",
 ]
 
@@ -32,6 +32,7 @@ COMPOUND_LITERAL = "CompoundLiteralExpr"
 QUALIFIER_CAST = "NoOp"
 POINTER_CAST = "BitCast"
 STRING_LITERAL = "StringLiteral"
+NOT_AN_ORDINARY_OBJECT_RE = re.compile(r"\b(?:volatile|_Atomic)\b|vector_(?:size|type)")
 VOLATILE = "volatile"
 STRUCT = "struct"
 SECOND_NAME_ATTRIBUTES = frozenset({ASM_LABEL_KIND, "AliasAttr"})
@@ -399,7 +400,7 @@ class FunctionPlaces:
 
     def _behind_a_member(self, pointer: dict) -> Location:
         is_named = all(node[KIND_KEY] in (REFERENCE, MEMBER, PARENTHESES) or node.get("castKind") == LOAD for node in nodes(pointer))
-        place = self._location(pointer) if is_named else None
+        place = self._location(pointer) if is_named and NOT_AN_ORDINARY_OBJECT_RE.search(type_text(pointer)) is None else None
         if place is None or place.kind is not PlaceKind.OUTSIDE or not place.path or ANY_MEMBER in place.path:
             return ALL_MEMORY
         return ALL_MEMORY._replace(behind=HeldPointer(self.unit.name, place.name, place.path))
