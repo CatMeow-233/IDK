@@ -8,13 +8,13 @@ from typing import Any
 
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
 from leanc.backends.cbmc.object_sizes import ObjectSizes
-from leanc.backends.cbmc.output import PROPERTY_HOLDS
+from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_COPIERS, OWN_ALLOCATORS, STRING_CONVERSION,
-    consumed_arguments, own_models, refused_models,
+    BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_WRITERS, MOVING_ALLOCATOR, OWN_ALLOCATORS,
+    STRING_CONVERSION, consumed_arguments, own_models, refused_models,
 )
 from leanc.toolchain.context import leanc_runtime_dir
 
@@ -30,6 +30,7 @@ __all__ = [
     "LibraryModels",
     "RefusedCall",
     "WRONG_BLOCK_SIZE",
+    "allocators_with_a_size_check",
     "beside_the_block_sizes",
     "called_library_functions",
     "inductive_library",
@@ -91,11 +92,11 @@ __CPROVER_HIDE:;
 MEMORY_COMPARISON = "memcmp"
 ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON})
 BLOCK_SIZE_CHECK = "leanc_model: the block has the size the program asks for"
-WRONG_BLOCK_SIZE = "CBMC gives a block of the heap another size than the program asks for, so nothing this run reports counts"
+WRONG_BLOCK_SIZE = "CBMC does not give every block of the heap the size the program asks for, so nothing this run reports counts"
 BLOCKS_OF_BYTES_NOTE = (
     "where CBMC took the type of the elements of a heap block from a sizeof in its size, it gave a block another size than the program "
-    "asks for, failed, or could not make a range of a block arbitrary; nothing of that run counts, and the runs were repeated with "
-    "blocks of bytes, which have the size asked for"
+    "asks for, failed, could not decide the size, or could not make a range of a block arbitrary; nothing of that run counts, and the "
+    "runs were repeated with blocks of bytes, which have the size asked for"
 )
 MODEL_NOT_MEASURED = (
     "CBMC's model of it is not known to allow every result and effect of the C library, so CBMC could miss behaviour "
@@ -239,9 +240,15 @@ def _memory_of(objects: ObjectSizes, *, blocks_of_bytes: bool, blocks_apart: boo
     return memory_text(objects, blocks_are_bytes=blocks_of_bytes and not objects.other_objects, blocks_apart=blocks_apart)
 
 
-def _for_the_blocks(functions: Iterable[str], supplied: Collection[str], text: Callable[[bool], str]) -> LibraryModels:
+def _copies_blocks_as_bytes(supplied: Collection[str], objects: Callable[[], ObjectSizes]) -> bool:
+    return not MEMORY_WRITERS.isdisjoint(supplied) or (MOVING_ALLOCATOR in supplied and not objects().long_elements_stay)
+
+
+def _for_the_blocks(
+    functions: Iterable[str], supplied: Collection[str], objects: Callable[[], ObjectSizes], text: Callable[[bool], str]
+) -> LibraryModels:
     in_order = tuple(sorted(functions))
-    if OWN_ALLOCATORS.isdisjoint(in_order) or not MEMORY_COPIERS.isdisjoint(supplied):
+    if OWN_ALLOCATORS.isdisjoint(in_order) or _copies_blocks_as_bytes(supplied, objects):
         return LibraryModels(in_order, text(True))
     return LibraryModels(in_order, text(False), partial(text, True))
 
@@ -249,7 +256,7 @@ def _for_the_blocks(functions: Iterable[str], supplied: Collection[str], text: C
 def library_models(
     called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool, objects: Callable[[], ObjectSizes]
 ) -> LibraryModels | None:
-    functions = own_models(called, defined)
+    functions, objects = own_models(called, defined), cache(objects)
 
     def text(blocks_of_bytes: bool) -> str:
         models = _model_text(sorted(functions), called, malloc_may_fail=malloc_may_fail, blocks_of_bytes=blocks_of_bytes)
@@ -257,7 +264,7 @@ def library_models(
             return models
         return models + _memory_of(objects(), blocks_of_bytes=blocks_of_bytes, blocks_apart=True)
 
-    return _for_the_blocks(functions, functions, text) if functions else None
+    return _for_the_blocks(functions, functions, objects, text) if functions else None
 
 
 def inductive_library(
@@ -277,14 +284,22 @@ def inductive_library(
         memory = _memory_of(objects, blocks_of_bytes=blocks_of_bytes, blocks_apart=False)
         return STATIC_HELPER_RE.sub("", ranges + models + memory)
 
-    return _for_the_blocks(functions, supplied, text)
+    return _for_the_blocks(functions, supplied, lambda: objects, text)
 
 
-def beside_the_block_sizes(results: list[dict], functions: Iterable[str]) -> list[dict] | None:
-    checks = [result.get("status") for result in results if result.get("description") == BLOCK_SIZE_CHECK]
-    if checks != [PROPERTY_HOLDS] * len(OWN_ALLOCATORS.intersection(functions)):
+def _size_checks(results: Iterable[dict]) -> list[dict]:
+    return [result for result in results if result.get("description") == BLOCK_SIZE_CHECK]
+
+
+def allocators_with_a_size_check(results: Iterable[dict]) -> list[str]:
+    return sorted(str(check.get("property")).partition(".")[0] for check in _size_checks(results))
+
+
+def beside_the_block_sizes(results: list[dict], allocators: Collection[str], *, blocks_are_bytes: bool) -> list[dict] | None:
+    sizes = tally_properties(_size_checks(results))
+    if sizes.violated or (sizes.undecided and not blocks_are_bytes) or allocators_with_a_size_check(results) != sorted(allocators):
         return None
-    return [result for result in results if result.get("description") != BLOCK_SIZE_CHECK]
+    return [result for result in results if result.get("description") != BLOCK_SIZE_CHECK] + sizes.undecided
 
 
 def _literal(node: Any) -> str | None:

@@ -33,12 +33,14 @@ MOST_JOBS = 4
 LONG_ENOUGH_ON_A_BUSY_MACHINE_S = 100
 TIMES = ("duration_s", "started_at", "finished_at")
 CHANGES_WITH_EVERY_RUN = re.compile(r"0x[0-9a-f]{6,}|SOURCE_DATE_EPOCH=[0-9]+|(?<=-)[0-9a-f]{6}(?=\.o\b)")
+REPEATED_WITH_BLOCKS_OF_BYTES = "every run repeated"
 PROJECTS = {
     "two files, a pass": (CORPUS / "m" / "v11_twofile", "VERIFIED_BOUNDED"),
     "the compiled program contradicts CBMC": (CORPUS / "p" / "e_end_untested", "UNKNOWN"),
     "a counterexample": (REPO / "examples" / "array_oob", "COUNTEREXAMPLE_FOUND"),
     "a time limit": (REPO / "examples" / "cbmc_timeout", "TIMEOUT"),
     "an inductive pass": (None, "VERIFIED_INDUCTIVE"),
+    REPEATED_WITH_BLOCKS_OF_BYTES: (CORPUS / "ctl" / "m2x_loop_over_a_block", "VERIFIED_INDUCTIVE"),
 }
 
 
@@ -106,7 +108,7 @@ def test_the_record_and_the_files_do_not_depend_on_the_number_of_jobs(approved, 
     assert side_by_side == one_after_the_other
     assert len(started) > 10
     assert not pools[-1].idle
-    assert bool(unused) == (status in ("COUNTEREXAMPLE_FOUND", "TIMEOUT"))
+    assert bool(unused) == (status in ("COUNTEREXAMPLE_FOUND", "TIMEOUT") or name == REPEATED_WITH_BLOCKS_OF_BYTES)
 
 
 @pytest.mark.parametrize(("flags", "overlap"), [(["-Wall", "-O2"], True), (["-save-temps"], False), (["-MD"], False), (["-ftime-trace"], False)])

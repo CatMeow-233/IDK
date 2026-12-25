@@ -12,16 +12,17 @@ from leanc.backends.cbmc.symbol_records import BIT_FIELD_TYPE, COMPLEX_TYPE, REC
 from leanc.backends.cbmc.symbol_table import (
     CODE_TYPE_ID, CPROVER_PREFIX, IDENTIFIER_KEY, SOURCE_LOCATION_KEY, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id,
 )
+from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
 from leanc.rules.record_layout import BITS_PER_BYTE
 
 __all__ = ["ALLOCATORS", "CBMC_LONGEST_FLATTENED_ARRAY", "ObjectSizes", "object_sizes"]
 
 CBMC_LONGEST_FLATTENED_ARRAY = 1000
-HEAP_ALLOCATORS = frozenset({"malloc", "calloc", "realloc"})
+HEAP_ALLOCATORS = OWN_ALLOCATORS | {MOVING_ALLOCATOR}
 STACK_ALLOCATORS = frozenset({"alloca", "__builtin_alloca"})
 ALLOCATORS = HEAP_ALLOCATORS | STACK_ALLOCATORS
 WRITERS = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", "bzero", "memcmp"})
-FIRST_SIZE_ARGUMENT = {"realloc": 1}
+FIRST_SIZE_ARGUMENT = {MOVING_ALLOCATOR: 1}
 SIZEOF_TYPE_KEY = "#c_sizeof_type"
 CONSTANT_ID = "constant"
 ADDRESS_ID = "address_of"
@@ -32,6 +33,7 @@ STRUCT_TAG = "struct_tag"
 EQUAL_PARTS = SEQUENCE_TYPES | {COMPLEX_TYPE}
 BOOL_TYPE = "c_bool"
 MORE_THAN_A_BYTE = 2
+LONGEST_NUMBER = 8
 TYPES_WITHOUT_AN_OBJECT = frozenset({CODE_TYPE_ID, "bool", "empty", "struct"})
 ARITHMETIC = {"*": prod, "+": sum}
 HEXADECIMAL_BASE = 16
@@ -53,6 +55,7 @@ class ObjectSizes:
     cut_records: frozenset[tuple[str, str]] = frozenset({ANY_STORE})
     without_elements: frozenset[int] = frozenset()
     lossy_places: frozenset[tuple[int, str]] = frozenset()
+    long_elements_stay: bool = False
 
 
 def _parts(node: Any) -> list[Any]:
@@ -234,6 +237,12 @@ def _allocations(value: Any) -> Iterator[tuple[list[Any], bool]]:
             yield operands(node)[:1], False
 
 
+def _moved_types(value: Any) -> list[Any]:
+    calls = function_references(value, {MOVING_ALLOCATOR})
+    sizes = [size for call in calls for size in (call.arguments or ())[FIRST_SIZE_ARGUMENT[MOVING_ALLOCATOR] :]]
+    return [node for size in sizes for node in _measured_types(size)]
+
+
 def _longest(sizes: Iterable[int], most: int) -> int:
     return max(size for size in sizes if size <= most)
 
@@ -243,6 +252,7 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
     defined = {symbol.name for table in listed for symbol in table.values() if symbol.has_value}
     named, blocks, elements, block_elements, other_objects = [1], [1], [0], [0], False
     measured_elements: list[int] = []
+    moved = [LONGEST_NUMBER]
     cut_records: set[tuple[str, str]] = set()
     with_elements: set[int] = set()
     without_elements: set[int] = set()
@@ -267,6 +277,7 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined)
             whole = [node for node in (symbol.type_node, *literals) if node_id(node) in RECORD_TAG_TYPES]
             measured_elements += [_array_element(types, node) for node in measured]
+            moved += [_array_element(types, node) for node in _moved_types(value)]
             for sizes, by_own_model in _allocations(value):
                 blocks.append(prod(map(_constant, sizes)) if sizes else UNKNOWN_SIZE)
                 other_objects |= not by_own_model
@@ -291,4 +302,5 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
         cut_records=frozenset(record for record in cut_records if record[1]),
         without_elements=frozenset() if UNKNOWN_SIZE in with_elements else frozenset(without_elements - with_elements - {UNKNOWN_SIZE}),
         lossy_places=frozenset(places for places in lossy_places if places[1]),
+        long_elements_stay=longest_block_element > max(moved),
     )

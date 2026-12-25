@@ -4,7 +4,6 @@ from dataclasses import replace
 
 from leanc.backends.cbmc.execution import MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
-from leanc.backends.cbmc.library_models import beside_the_block_sizes
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import with_pointer_checks
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, listed, unknown_pointers
@@ -34,7 +33,7 @@ def _checked_run(gate: CbmcGate) -> CbmcRun | ToolProblem | list[Location]:
     run, problem = gate.execute_checked("pointers")
     if problem is None and ran_out_of_memory(run):
         problem = ToolProblem(Outcome.ERROR, OUT_OF_MEMORY.format(memory_mb=gate.limits.memory_mb))
-    results = None if problem else beside_the_block_sizes(run.output.results, gate.details["library_models"]["own"])
+    results = None if problem else gate.results_that_count(run)
     failed = [item for item in results or [] if item.get("description") in (NOT_NULL, KNOWN_OBJECT) and item.get("status") != PROPERTY_HOLDS]
     if results is not None and not failed and not unknown_pointers(run.output.messages, checked.trees, has_checks=True):
         run.output.results = results
