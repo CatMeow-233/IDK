@@ -19,7 +19,8 @@ VALUE_KEY, POINTER_KEY = "Value", "Pointer"
 HEAP_SCOPE, TRUSTED_SCOPES = "symex_dynamic::", (MEMORY_HELPER_PREFIX, f"{CPROVER_PREFIX}contracts_")
 ACCESS_RE = re.compile(r"byte_extract_\w+\((?P<object>[^\s,\"]+), (?P<at>\d+), ")
 WHOLE_OBJECT_RE = re.compile(r"[\w:$]+")
-RENAMING_RE = re.compile(r"![\d@#]+|\$link\d+")
+LINK_SUFFIX_RE = re.compile(r"\$link\d+")
+RENAMING_RE = re.compile(rf"![\d@#]+|{LINK_SUFFIX_RE.pattern}")
 SCOPE_RE = re.compile(r"\b(\w+)::")
 TAG_PREFIX = "tag-"
 TAG_IDS = {"struct": "struct_tag", "union": "union_tag", "c_enum": "c_enum_tag"}
@@ -125,9 +126,16 @@ def _records_among(spelled_types: Iterable[str], tables: Collection[SymbolTable]
     return frozenset(tags)
 
 
+def _may_be_stored(accessed: str, tables: Iterable[SymbolTable], stored: Collection[str] | None) -> bool:
+    tagged = TAG_RE.match(accessed)
+    if tagged is None:
+        return True
+    return any(tagged["tag"] in table for table in tables) and (stored is None or _tag(tagged["tag"]) in stored)
+
+
 def _accesses(messages: Iterable[dict], tables: Collection[SymbolTable]) -> set[tuple[str, int, str]]:
     return {
-        (RENAMING_RE.sub("", access["object"]), int(access["at"]), message[VALUE_KEY][access.end() :])
+        (RENAMING_RE.sub("", access["object"]), int(access["at"]), LINK_SUFFIX_RE.sub("", message[VALUE_KEY][access.end() :]))
         for message in messages
         if VALUE_KEY in message and _is_judged(message[POINTER_KEY], tables)
         for access in ACCESS_RE.finditer(message[VALUE_KEY])
@@ -139,8 +147,7 @@ def cut_accesses(
 ) -> list[str]:
     stored, found = None if stored_types is None else _records_among(stored_types, tables), set()
     for name, at, accessed in _accesses(messages, tables):
-        tagged = TAG_RE.match(accessed)
-        if stored is not None and tagged is not None and _tag(tagged["tag"]) not in stored:
+        if not _may_be_stored(accessed, tables, stored):
             continue
         parts, objects = _accessed_parts(accessed, tables), _objects(name, tables, heap_is_bytes=heap_is_bytes)
         if WHOLE_OBJECT_RE.fullmatch(name) is None or any(_is_cut(types, node, at, parts) for types, node in objects):

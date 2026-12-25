@@ -105,6 +105,8 @@ JUDGED = {
     ("symex_dynamic::dynamic_object$1", 4, "struct tag-pair"): True,
     ("memcpy::1::1::bytes!0@1", 4, "struct tag-pair"): False,
     ("main::$tmp::literal!0@1", 4, "struct tag-pair"): True,
+    ("main::1::m!0@1", 4, "struct tag-pair$link1"): True,
+    ("main::1::m!0@1", 4, "struct tag-of_a_model"): False,
     ("main::1::m!0@1..rest", 0, "struct tag-pair"): True,
     ('"text"', 4, "struct tag-pair"): False,
 }
