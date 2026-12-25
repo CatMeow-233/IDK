@@ -19,6 +19,7 @@ __all__ = [
     "PROPERTY_CLASS_OF_INSERTED_CHECKS",
     "RIGHT_VALUE",
     "ZERO_DIVISOR",
+    "asserted_before",
     "checked_place",
     "checked_value",
 ]
@@ -46,13 +47,21 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
 }
 
 
+def _around(node: dict, opening: str, closing: str) -> Wrap:
+    return Wrap(source_offset(node), end_offset(node), opening, closing)
+
+
+def _asserted(condition: str, failure: str) -> str:
+    return f'); __CPROVER_assert({condition}, "{failure}"); {CHECKED_VALUE}; }})'
+
+
+def asserted_before(node: dict, condition: str, failure: str) -> Wrap:
+    return _around(node, f'(__CPROVER_assert({condition}, "{failure}"), (', "))")
+
+
 def checked_value(node: dict, type_name: str, condition: str, failure: str) -> Wrap:
-    opening = f"({{ {type_name} {CHECKED_VALUE} = ("
-    closing = f'); __CPROVER_assert({condition}, "{failure}"); {CHECKED_VALUE}; }})'
-    return Wrap(source_offset(node), end_offset(node), opening, closing)
+    return _around(node, f"({{ {type_name} {CHECKED_VALUE} = (", _asserted(condition, failure))
 
 
-def checked_place(node: dict, type_name: str, condition: str, failure: str) -> Wrap:
-    opening = f"(*({{ {type_name} *{CHECKED_VALUE} = ({type_name} *)&("
-    closing = f'); __CPROVER_assert({condition}, "{failure}"); {CHECKED_VALUE}; }}))'
-    return Wrap(source_offset(node), end_offset(node), opening, closing)
+def checked_place(place: dict, type_name: str, condition: str, failure: str) -> Wrap:
+    return _around(place, f"(*({{ {type_name} *{CHECKED_VALUE} = ({type_name} *)&(", f"{_asserted(condition, failure)})")
