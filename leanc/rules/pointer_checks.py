@@ -23,6 +23,7 @@ EQUALITIES = frozenset({"==", "!="})
 INTEGER_TO_POINTER = "IntegralToPointer"
 NUMBERS_AS_POINTERS = frozenset({"NullToPointer", INTEGER_TO_POINTER})
 VECTOR_LENGTH = " * sizeof("
+ENTRY_POINT = "main"
 SWITCH, BLOCK, DECLARATIONS = "SwitchStmt", "CompoundStmt", "DeclStmt"
 _POINTER_OR_RECORD_RE = re.compile(r"\*|\b(?:struct|union|typeof)\b")
 _WORD_RE = re.compile(r"\w+")
@@ -140,7 +141,8 @@ def _passed_to_a_call(declaration: dict) -> set[str]:
 
 def variables_that_start_arbitrary(root: dict) -> list[tuple[dict, dict]]:
     functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL]
-    if next(_assumptions(root), None) is None:
+    is_a_harness = any(function["name"] == ENTRY_POINT for function in functions)
+    if not is_a_harness and next(_assumptions(root), None) is None:
         functions = functions_of_several_units(root)
     typedefs = typedefs_of(root)
     code = [node for function in functions for node in nodes(function)]
