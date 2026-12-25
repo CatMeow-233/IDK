@@ -7,8 +7,8 @@ from leanc.rules import clang_tree
 from leanc.rules.address_values import POINTER_TO_INTEGER, is_a_member_offset
 from leanc.rules.array_sizes import VARIABLE_SIZE_RE
 from leanc.rules.clang_nodes import (
-    BINARY_OPERATOR, CALL, CASTS, DEREFERENCE, MEMBER, PARENTHESES, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, UNEVALUATED, Unit, called_function,
-    inner, nodes,
+    BINARY_OPERATOR, CALL, CASTS, LOAD, MEMBER, PARENTHESES, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, UNEVALUATED, Unit, called_function, inner,
+    nodes,
 )
 from leanc.rules.clang_tree import INTEGERS, as_written, spelled_type
 
@@ -20,11 +20,11 @@ OBJECT_SIZES = frozenset({"__CPROVER_OBJECT_SIZE", "__CPROVER_POINTER_OFFSET", "
 PRODUCT, SUMS, QUOTIENTS = "*", frozenset({"+", "-"}), frozenset({"/", "%"})
 ARITHMETIC = {BINARY_OPERATOR: SUMS | QUOTIENTS | {PRODUCT, "<<", ">>", "&", "|", "^"}, UNARY_OPERATOR: SUMS | {"~"}}
 COMPARISONS = frozenset({"==", "!=", "<", ">", "<=", ">="})
-DROPPED = "ToVoid"
+DROPPED, TO_UNION = "ToVoid", "ToUnion"
 CONDITIONAL = "ConditionalOperator"
 LITERAL = "IntegerLiteral"
 SIZE_BITS = 64
-VALUES_OF_OBJECTS = frozenset({REFERENCE, MEMBER, SUBSCRIPT})
+PARTS_OF_A_PLACE = frozenset({REFERENCE, MEMBER, SUBSCRIPT, LITERAL, PARENTHESES, UNARY_OPERATOR, BINARY_OPERATOR, *CASTS})
 
 
 def _is_sizeof(node: dict) -> bool:
@@ -57,15 +57,21 @@ def _is_constant(node: dict) -> bool:
     return all(part["kind"] == LITERAL or _is_sizeof(part) or _is_arithmetic(part) for part in nodes(node))
 
 
+def _is_the_place_of_an_object(node: dict) -> bool:
+    return all(part["kind"] in PARTS_OF_A_PLACE and part.get("castKind") != TO_UNION for part in nodes(node))
+
+
 def _is_a_count(node: dict) -> bool:
     kind = INTEGERS.get(spelled_type(node.get("type")))
     if kind is None or kind.bits < SIZE_BITS:
         return kind is not None
+    if node.get("castKind") == LOAD:
+        return _is_the_place_of_an_object(node)
     if node["kind"] == CONDITIONAL:
         return all(map(_is_a_count, inner(node)[1:]))
     if node["kind"] in (PARENTHESES, *CASTS) or (node["kind"] == BINARY_OPERATOR and node["opcode"] in SUMS):
         return all(map(_is_a_count, inner(node)))
-    return node["kind"] in VALUES_OF_OBJECTS | {LITERAL} or (node["kind"], node.get("opcode")) == (UNARY_OPERATOR, DEREFERENCE)
+    return node["kind"] == LITERAL
 
 
 def _is_read_right(size: dict) -> bool:
@@ -74,10 +80,9 @@ def _is_read_right(size: dict) -> bool:
     size = as_written(size)
     if size["kind"] != BINARY_OPERATOR:
         return False
-    operands = [as_written(operand) for operand in inner(size)]
     if size["opcode"] in SUMS:
-        return all(map(_is_read_right, operands))
-    counts = [operand for operand in operands if not _is_sizeof(operand)]
+        return all(map(_is_read_right, inner(size)))
+    counts = [operand for operand in inner(size) if not _is_sizeof(as_written(operand))]
     return size["opcode"] == PRODUCT and len(counts) == 1 and not _holds_a_measure(counts[0]) and _is_a_count(counts[0])
 
 

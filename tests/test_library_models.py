@@ -275,7 +275,8 @@ MANY_BLOCKS = ("--object-bits", "12")
 SMALLER_IN_CBMC = "long enough: malloc((k + 1) * 2 * sizeof(int))"
 LARGER_IN_CBMC = "not longer: malloc(k * (unsigned char)sizeof(char[260]))"
 LARGER_BY_A_ROW = "not longer: malloc(__builtin_offsetof(struct table, row[k]))"
-MISREAD_BY_CBMC = (SMALLER_IN_CBMC, LARGER_IN_CBMC, LARGER_BY_A_ROW)
+SMALLER_BY_A_LITERAL = "long enough: malloc(((struct record){.value = 2 * k}).value * sizeof(int))"
+MISREAD_BY_CBMC = (SMALLER_IN_CBMC, LARGER_IN_CBMC, LARGER_BY_A_ROW, SMALLER_BY_A_LITERAL)
 
 
 def test_a_block_is_as_long_as_the_size_it_is_asked_for(tmp_path, needs_cbmc):

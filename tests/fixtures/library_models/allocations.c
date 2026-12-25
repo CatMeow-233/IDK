@@ -46,5 +46,6 @@ int main(void)
     SIZE(k * 0 * sizeof(int));
     SIZE(3 * sizeof(short) * 2);
     SIZE(__builtin_offsetof(struct table, row[k]));
+    SIZE(((struct record){.value = 2 * k}).value * sizeof(int));
     return 0;
 }

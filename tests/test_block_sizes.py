@@ -15,7 +15,7 @@ DECLARATIONS = """typedef unsigned long size_t;
 void *malloc(size_t); void *calloc(size_t, size_t); void *realloc(void *, size_t); long labs(long); int printf(const char *, ...);
 size_t nondet_size_t(void);
 struct record { char kind; long value; short rest; }; struct box { size_t room, cells[2]; };
-struct table { char row[8][(unsigned char)sizeof(char[260])]; };
+struct table { char row[8][(unsigned char)sizeof(char[260])]; }; union width { size_t room, cells[2]; };
 size_t twice(size_t n); void *through(size_t n); void *(*get)(size_t);
 """
 SIZES_READ_RIGHT = (
@@ -25,7 +25,7 @@ SIZES_READ_RIGHT = (
     "malloc(2 * 3 * sizeof(int))", "malloc(3 * sizeof(short) + 4)", "malloc(sizeof(struct record) + k * sizeof(int))",
     "malloc(k * sizeof(long) - 1)", "malloc(k * sizeof(long) + k * sizeof(int))", "malloc(2 * k)", "calloc(k, sizeof(struct record))",
     "calloc(1, k * sizeof(int))", "calloc(2 * k, sizeof(char))", "calloc(k * sizeof(int), 1)", "calloc(k * sizeof(int), sizeof(long))",
-    "realloc(0, (k + 1) * sizeof(int))",
+    "realloc(0, (k + 1UL) * sizeof(int))", "malloc(((struct box *)room)->cells[0] * sizeof(int))",
     "malloc(k * __builtin_offsetof(struct record, rest))", "malloc(k * (size_t)&((struct table *)0)->row[1])",
     "malloc((size_t)((char *)&table->row[k] - (char *)table))",
 )
@@ -49,6 +49,9 @@ MISREAD = (
     "switch (k) { case sizeof(int): k++; }", "malloc(2 * k * sizeof(int) + 0);", "malloc(sizeof(int) << k);",
     "malloc(__builtin_offsetof(struct table, row[k]));", "malloc(__builtin_offsetof(struct table, row[k]) + 4);",
     "malloc(__CPROVER_POINTER_OFFSET(&table->row[k]));", "__CPROVER_assume(k == (size_t)&table->row[n] - (size_t)table);",
+    "malloc(((struct box){2 * k, {0}}).room * sizeof(int));", "malloc(((size_t[2]){2 * k, 1})[0] * sizeof(int));",
+    "malloc(*(size_t[2]){2 * k, 1} * sizeof(int));", "malloc(((union width)(2 * k)).room * sizeof(int));",
+    "malloc(((union width)(2 * k)).cells[0] * sizeof(int));",
 )
 MISREAD_OUTSIDE_THE_FUNCTION = (
     "static const size_t pair = 2 * sizeof(int);", "enum { PAIR = 2 * sizeof(int) };", "size_t width(void) { return sizeof(int); }",
@@ -65,7 +68,7 @@ CHECKED = """int main(void)
 {{
     struct box box = {{nondet_size_t(), {{nondet_size_t(), nondet_size_t()}}}}, *at = &box;
     struct table rows, *table = &rows;
-    size_t k = nondet_size_t(), *room = &k;
+    size_t k = nondet_size_t(), *room = &box.room;
     unsigned n = (unsigned)k;
     __CPROVER_assume(k > 0 && k < 4 && box.room < 4 && box.cells[0] < 4 && box.cells[1] < 4);
 {checks}
