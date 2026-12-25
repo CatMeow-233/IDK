@@ -28,6 +28,7 @@ CHANGING = {
     "adds": '__asm__("addl $4, %0" : "+r"(x));',
     "swaps": '__asm__("bswap %0" : "=r"(x) : "0"(x));',
     "copies": '__asm__("" : "=r"(y) : "0"(x));',
+    "gives_a_register_that_nothing_set": '__asm__("" : "=r"(y));',
     "copies_beside_a_kept_value": '__asm__("" : "+r"(x), "=a"(y) : "a"(k));',
     "writes_behind_a_pointer": '__asm__ volatile("movl $9, (%0)" : : "r"(p) : "memory");',
     "steps_an_operand": '__asm__ volatile("" : : "r"(x++));',
@@ -55,6 +56,7 @@ REFUSED_THOUGH_IT_CHANGES_NOTHING = {
     "read_behind_a_pointer": '__asm__ volatile("" : : "r"(*p), "r"(q->m)); __asm__ volatile("" : : "r"(t[k & 1]));',
     "prefix_alone": '__asm__ volatile("rep nop; nop; nopw 0(%rsp)");',
     "comment": '__asm__ volatile("# marker");',
+    "register_with_a_name": 'register int kept __asm__("ecx") = x; __asm__("" : "+r"(kept)); __asm__ volatile("" : : "r"(kept));',
 }
 BSWAP = 'static inline unsigned w_swapped(unsigned v)\n{\n    __asm__("bswap %0" : "+r"(v));\n    return v;\n}\n'
 BARRIER = BSWAP.replace('"bswap %0" : "+r"(v)', '"" : : : "memory"')
