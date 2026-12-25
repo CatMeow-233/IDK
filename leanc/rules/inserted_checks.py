@@ -35,7 +35,7 @@ BEYOND_THE_BIT_FIELD = "arithmetic overflow on integer to bit-field type convers
 BEYOND_THE_NARROW_TYPE = "arithmetic overflow on type conversion of the result of ++ or --"
 NO_TRUTH_VALUE = "a _Bool whose byte is neither 0 nor 1"
 NOT_NULL = "a pointer that the program uses is not NULL"
-KNOWN_OBJECT = "CBMC knows the object of a pointer that the program uses"
+KNOWN_OBJECT = "CBMC knows the place that a pointer of the program points to"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",

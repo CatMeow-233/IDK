@@ -19,6 +19,7 @@ from leanc.specs.model import MANDATORY_CHECKS
 __all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
 
 OPERANDS_DIR = "operands"
+NO_POINTER_CHECKS = "has an access through a pointer that Lean C cannot check"
 OWN_MEMBER_ARRAYS = (
     "the inductive harness declares a struct with an array of {kinds}, which no unit of the cbmc gate does; Lean C reads the editable "
     "code there and did not learn that its pointers may point into such an array; declare the struct in a header that the cbmc harness "
@@ -49,7 +50,10 @@ def converted_harness(
 ) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_member_arrays(steps.ctx)
-    text = (read.with_pointer_checks if pointer_checks else read).text_beside(elsewhere | read.member_arrays)
+    checked = read.with_pointer_checks if pointer_checks else read
+    if checked is None:
+        return tool_error(f"{harness} {NO_POINTER_CHECKS}")
+    text = checked.text_beside(elsewhere | read.member_arrays)
     if isinstance(text, ToolProblem):
         return of_the_tool(text)
     unread = read.member_arrays - elsewhere

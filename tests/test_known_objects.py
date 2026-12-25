@@ -12,9 +12,9 @@ from record_layout_support import HARNESS, layout_project
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.library_models import KNOWN_OBJECT_FILE
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
-from leanc.backends.cbmc.program_inputs import KNOWN_OBJECT_FILE
 from leanc.backends.cbmc.unknown_pointers import unknown_pointers
 from leanc.backends.inductive.annotation import EditableUnit, match_contracts, with_clause_pointers_checked
 from leanc.foundation.status import Outcome
@@ -25,7 +25,7 @@ from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK, not_null
 from leanc.toolchain.context import leanc_runtime_dir
 
 DECLARATIONS = f"""# 1 "{SOURCE}"
-void *malloc(unsigned long); int memcmp(const void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
+void *malloc(unsigned long); void free(void *); int memcmp(const void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
 void *memcpy(void *, const void *, unsigned long);
 int nondet_int(void); _Bool nondet_bool(void); int *nondet_pointer(void);
 struct node {{ struct node *left, *right; int key; }}; struct list {{ struct node *first, *last; }};
@@ -43,6 +43,7 @@ static struct node *inserted(struct node *root, struct node *n) {{
 }}
 static _Bool starts_at(const struct list *l, int key) {{ return l && l->first && l->first->key == key; }}
 static _Bool written(int *at, int i) {{ at[i] = 9; return 1; }}
+static int *rebuilt(int *from) {{ int *to = 0; for (int i = 0; i < 8; i++) ((char *)&to)[i] = ((char *)&from)[i]; return to; }}
 """
 MAYBE = "nondet_bool() ? &{0} : ({1} *)0"
 BEHIND_A_NULL_POINTER = {
@@ -73,6 +74,7 @@ COPIED = "union word from, copy; from.p = first; if (nondet_bool()) copy.p = {0}
 AT_AN_ELEMENT = f"{COPIED} int *p = copy.p, *q; __CPROVER_assume(q == second);"
 LIST = BEHIND_A_NULL_POINTER["list"].partition(" __CPROVER_assert")[0]
 A_NUMBER = f"{LIST} {COPIED.format('0')} if (copy.n == 0) return 0; int i = nondet_bool();"
+AT_ANOTHER_ELEMENT = f"{LIST} first[1] = 1; int *at[2] = {{&first[1], rebuilt(first)}}, *p = at[nondet_bool()], nine = 9;"
 LOST = [
     f"{SAME_BYTES} {STORE}",
     f"int *p, *q = first; if (*(unsigned long *)&p != *(unsigned long *)&q) return 0; {STORE}",
@@ -88,6 +90,10 @@ LOST = [
     f"{A_NUMBER} ((int *)copy.n)[i] = 9; {KEPT}",
     f"{A_NUMBER} ((int *)(copy.n += 0))[i] = 9; {KEPT}",
     f"int *p, i = nondet_bool(); __CPROVER_assume(p == first || p == second); __CPROVER_assume(written(p, i)); {KEPT}",
+    f"{AT_ANOTHER_ELEMENT} {STORE}",
+    f"{AT_ANOTHER_ELEMENT} memcpy(p, &nine, sizeof nine); {KEPT}",
+    f"{AT_ANOTHER_ELEMENT} if (__builtin_add_overflow(4, 5, p)) return 0; {KEPT}",
+    f"{AT_ANOTHER_ELEMENT} __atomic_store_n(p, 9, 5); {KEPT}",
 ]
 LOST_ELEMENT = (
     "union word from, to; from.p = &first[1]; if (nondet_bool()) to.p = first; else to.d = from.d; int *p = to.p, *q; __CPROVER_assume(q == second);"
@@ -103,11 +109,10 @@ TARGETS = {
     (HELPER, "unknown", AN_OBJECT): True,
     (HELPER, "unknown", "object_descriptor(w[0], unknown)"): True,
     (HELPER, INSIDE_AN_OBJECT): True,
-    (HELPER, "unknown", INSIDE_AN_OBJECT): False,
+    (HELPER, "unknown", INSIDE_AN_OBJECT): True,
     (HELPER, "unknown", "object_descriptor(integer_address, unknown)"): True,
     (HELPER, "object_descriptor(integer_address, unknown)"): False,
     (HELPER, "object_descriptor(integer_address, unknown)", "object_descriptor(NULL-object, unknown)", AN_OBJECT): True,
-    (HELPER, "object_descriptor(integer_address, unknown)", "object_descriptor(NULL-object, unknown)", INSIDE_AN_OBJECT): False,
     (CHECKED, "unknown", "object_descriptor(f::1::p$object, 0)"): True,
     (CHECKED, "object_descriptor(f::1::p$object, 0)"): False,
     (CHECKED.replace("f::", "strlen::"), "unknown"): False,
@@ -121,11 +126,12 @@ HIDDEN_ACCESSES = [
     "static void clear(unsigned long n) { *(int *)({ n += 4; }) = 0; }",
 ]
 CHECK_RE = re.compile(r"\(\{ __auto_type lean_c_pointer_used = \(([^(){}]*)\);")
-PLACES = """typedef int lanes __attribute__((vector_size(16)));
-static int places(struct node *n, struct node nodes[], int i, int table[2][3], int **rows, const char *text, int (*call)(int), lanes *four, lanes two, void (**hooks)(int (*)(int)))
+PLACES = """typedef int lanes __attribute__((vector_size(16))); int fflush(struct _IO_FILE *);
+static int places(struct node *n, struct node nodes[], int i, int table[2][3], int **rows, const char *text, int (*call)(int), lanes *four, lanes two, void (**hooks)(int (*)(int)), struct _IO_FILE *log)
 {
     struct node own = {0, 0, 1}, *moved = &own; int cells[2] = {0, 0}; const int size = sizeof n->key;
     n->key = own.key + moved->key + cells[i] + table[i][1] + rows[i][2]; *(n + 1) = nodes[i]; *text++; (&own)->key = (*call)(size) + (two + two)[i] + two[1] + four[1][2]; *(hooks + i) = 0;
+    memcmp(text + i, "text", 4); places(n, nodes, i, table, rows, text, call, four, two, hooks, log); free(n ? n : &own); __sync_fetch_and_add(&n->key, 1); fflush(log);
     return "text"[i] + __extension__ ({ struct node *inner = n; inner; })->key;
 }
 """
@@ -187,7 +193,7 @@ def failed(output: CbmcOutput) -> set[str]:
 def both_runs(tmp_path: Path, text: str) -> tuple[set[str], list[str], set[str], list[str]]:
     read = read_unit(tmp_path, text)
     plain = cbmc(tmp_path, read.text)
-    checked = cbmc(tmp_path, read.with_known_objects.text, leanc_runtime_dir() / KNOWN_OBJECT_FILE)
+    checked = cbmc(tmp_path, read.with_pointer_checks.text, leanc_runtime_dir() / KNOWN_OBJECT_FILE)
     trees = [read.tree]
     return failed(plain), unknown_pointers(plain.messages, trees), failed(checked), unknown_pointers(checked.messages, trees, has_checks=True)
 
@@ -226,17 +232,17 @@ def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(messa
 
 @pytest.mark.usefixtures("needs_clang")
 def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
-    read = read_unit(tmp_path, program("lanes none = {0}; return places(0, 0, 0, 0, 0, 0, 0, 0, none, 0);", DECLARATIONS + PLACES))
+    read = read_unit(tmp_path, program("lanes none = {0}; return places(0, 0, 0, 0, 0, 0, 0, 0, none, 0, 0);", DECLARATIONS + PLACES))
     text = read.with_pointer_checks.text
     checked = CHECK_RE.findall(text[text.index("static int places") :])
-    assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks"]
-    assert text.count(NOT_NULL) - read.text.count(NOT_NULL) == len(read.inserted.pointers) and KNOWN_OBJECT not in text
+    assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks", "text", "n ? n : &own", "n"]
+    assert text.count(KNOWN_OBJECT) == len(read.inserted.pointers) == text.count(NOT_NULL) + 2
 
 
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("declarations", [*HIDDEN_ACCESSES, "static int lean_c_pointer_used;", f"_Bool {KNOWN_OBJECT_CHECK}(const void *);"])
 def test_a_unit_that_cannot_take_the_checks_keeps_its_refusal(tmp_path, declarations):
-    assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).inserted.pointers is None
+    assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).with_pointer_checks is None
 
 
 @pytest.mark.parametrize("clause", USED_POINTERS)

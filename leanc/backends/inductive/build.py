@@ -10,6 +10,7 @@ from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import (
     ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, RefusedCall, called_library_functions, inductive_library,
+    known_object_model,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
@@ -94,6 +95,7 @@ from leanc.rules.block_sizes import may_misread_a_block_size
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import HAVOC_SLICE, refused_models
+from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.preprocessor import defined_macro_names
@@ -401,8 +403,9 @@ class _Builder:
             assigns_ranges=assigns_ranges,
         )
         self.result.library = library.functions
-        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, library.text)
-        own = (*library.functions, *MEMORY_HELPERS, *([ASSIGNED_RANGE_HOOK] if assigns_ranges else []))
+        checks, checking = (known_object_model(), KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks else ("", ())
+        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, library.text + checks)
+        own = (*library.functions, *MEMORY_HELPERS, *checking, *([ASSIGNED_RANGE_HOOK] if assigns_ranges else []))
         return compile_trusted(self.steps, mode, path, compiles, own)
 
     def link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:

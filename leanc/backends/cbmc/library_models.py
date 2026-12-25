@@ -28,13 +28,14 @@ __all__ = [
     "RefusedCall",
     "called_library_functions",
     "inductive_library",
+    "known_object_model",
     "library_models",
     "memory_text",
     "model_sections",
     "refused_calls",
 ]
 
-LIBRARY_MODELS_FILE = "library_models.c"
+LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE = "library_models.c", "known_object.c"
 LIBRARY_MODEL_RULE_ID = "library-model"
 SECTION_RE = re.compile(r'^#line 1 "<builtin-library-(?P<name>\w+)>"$', re.M)
 ERRNO_CHANGED = "leanc_errno_changed"
@@ -105,6 +106,10 @@ class LibraryModels:
 
 
 @cache
+def known_object_model() -> str:
+    return (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8")
+
+
 def model_sections() -> dict[str, str]:
     text = (leanc_runtime_dir() / LIBRARY_MODELS_FILE).read_text(encoding="utf-8")
     starts = list(SECTION_RE.finditer(text))

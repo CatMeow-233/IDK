@@ -27,7 +27,6 @@ CHECKED_POINTER_RE = re.compile(
     rf"(?:cast\()*(?:{KNOWN_OBJECT_CHECK}|(?P<function>\w+))::(?(function)\$tmp::tmp_statement_expression(?:\$\d+)?|1::(?:first|second))"
     r"!\d+@\d+(?:, [^()]*\))*(?: \+ .*)?"
 )
-PLACE_IN_AN_OBJECT_RE = re.compile(r"object_descriptor\(.*, -?[1-9]\d*\)")
 RENAMING_RE = re.compile(r"[!@#]\d+")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
 MAX_POINTER_CHARS = 80
@@ -61,7 +60,7 @@ def _has_a_check(pointer: str, targets: Sequence[str], functions: Collection[str
     checked = CHECKED_POINTER_RE.fullmatch(pointer)
     if checked is None or not any(target == ANY_OBJECT or _is_null(target) for target in targets):
         return False
-    return checked["function"] in functions if checked["function"] else not any(map(PLACE_IN_AN_OBJECT_RE.fullmatch, targets))
+    return checked["function"] is None or checked["function"] in functions
 
 
 def _is_null(target: str) -> bool:

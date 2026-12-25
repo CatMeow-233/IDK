@@ -12,6 +12,7 @@ from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
+from leanc.backends.cbmc.library_models import known_object_model
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
@@ -31,7 +32,7 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit as SyntaxTree
 from leanc.rules.preprocessor import has_linemarker_for
-from leanc.toolchain.context import BackendContext, leanc_runtime_dir
+from leanc.toolchain.context import BackendContext
 
 __all__ = [
     "BUILD_SUBDIR",
@@ -73,7 +74,7 @@ MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
 LIBRARY_UNIT = "+library_models.i"
-KNOWN_OBJECT_FILE, KNOWN_OBJECT_UNIT = "known_object.c", "+known_object.i"
+KNOWN_OBJECT_UNIT = "+known_object.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -314,8 +315,8 @@ def _with_text(unit: _Unit, text: str) -> _Unit:
 
 
 def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[str, ReadUnit]:
-    with_checks = {POINTER_CHECKS_DIR: unit.with_pointer_checks} if ctx.spec.inductive else {}
-    return {MANDATORY_CHECKS_DIR: unit, **with_checks}
+    checked = unit.with_pointer_checks if ctx.spec.inductive else None
+    return {MANDATORY_CHECKS_DIR: unit, **({POINTER_CHECKS_DIR: checked} if checked else {})}
 
 
 def _trees(converted: Iterable[ReadUnit]) -> tuple[SyntaxTree, ...] | None:
@@ -378,11 +379,12 @@ def prepare_inputs(
 
 
 def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs) -> ProgramInputs | None:
-    if inputs.unconverted is not None or any(read.inserted.pointers is None for _, read in inputs.read):
+    checked = [read.with_pointer_checks for _, read in inputs.read]
+    if inputs.unconverted is not None or None in checked:
         return None
     root = _build_root(ctx)
-    units = [_with_text(unit, read.with_known_objects.text_beside(inputs.member_arrays)) for unit, read in inputs.read]
-    known_object = _write(root, KNOWN_OBJECT_UNIT, (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8"))
+    units = [_with_text(unit, read.text_beside(inputs.member_arrays)) for (unit, _), read in zip(inputs.read, checked)]
+    known_object = _write(root, KNOWN_OBJECT_UNIT, known_object_model())
     return replace(
         inputs,
         verify=tuple(_write(root / f"{VERIFY_DIR}{POINTERS_SUFFIX}", unit.target, unit.verify) for unit in units),
