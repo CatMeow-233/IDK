@@ -32,10 +32,10 @@ STORES_BYTES = [
     "struct holder h; *(unsigned char *)&h.plain = a; (void)h.plain;", "struct holder h; memset(&h, a, sizeof h); (void)h.plain;",
     "_Bool line[2]; memset(line, a, 2); { const flag *q = line + 1; (void)(*q ? 1 : 0); }", UNION + "{ const flag *q = &e.truth; (void)(*q ? 1 : 0); }", UNION + "{ const flag *q = e.both; (void)(*q ? 1 : 0); }",
     "union inside u; u.bytes[12] = a; struct holder h = u.holder; (void)h.plain;", "union inside u; u.bytes[12] = a; struct holder *p = &u.holder; (void)p->plain;",
+    "union { struct { int head; _Bool on; } in; long number; } u; u.number = (long)a << 32; const flag *q = &u.in.on; (void)(*q ? 1 : 0);",
     "unsigned char *c = malloc(1); if (!c) return; *c = a; _Bool *f = realloc(c, 1); if (f) { const flag *q = f; (void)(*q ? 1 : 0); } free(f ? (void *)f : c);",
 ]
 MAY_HOLD_ANOTHER_BYTE = [
-    *STORES_BYTES,
     UNION + "(void)(e.truth ? 1 : 0);", UNION + "int r = e.truth; (void)r;", UNION + "if (!e.truth) { }", UNION + "take(e.truth);", UNION + "(void)e.both[0];",
     UNION + "union either *p = &e; (void)(p->truth + 1);", UNION + "e.truth |= 0;", UNION + "e.truth++;", UNION + "_Bool copy = e.truth; (void)copy;",
     "struct holder h; h.either.byte = a; struct holder *p = &h; (void)(p->either.truth == 1);", "shelf.byte = a; (void)shelf.truth;", "(void)made(a).truth;",
@@ -64,13 +64,12 @@ HELPER = "static int w_on(unsigned char byte)\n{\n    union { unsigned char byte
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-def test_a_bool_whose_byte_is_neither_zero_nor_one_is_found_where_it_is_read(tmp_path):
-    shapes = [Shape(code, ("int",), "", BYTES) for code in (*MAY_HOLD_ANOTHER_BYTE, *HOLDS_ZERO_OR_ONE)]
+@pytest.mark.parametrize("wrong", [MAY_HOLD_ANOTHER_BYTE, STORES_BYTES], ids=["read_at_once", "stored_elsewhere"])
+def test_a_bool_whose_byte_is_neither_zero_nor_one_is_found_where_it_is_read(tmp_path, wrong):
+    shapes = [Shape(code, ("int",), "", BYTES) for code in (*wrong, *HOLDS_ZERO_OR_ONE)]
     assert differences(tmp_path / "checked", shapes, DECLARATIONS + HELPERS) == ([], [])
     missed, unfounded = differences(tmp_path / "as-written", shapes, DECLARATIONS + HELPERS, as_written=True)
-    assert {(found.code, found.found, found.inputs) for found in missed} == {
-        (code, TRUTH_VALUE, (byte,)) for code in MAY_HOLD_ANOTHER_BYTE for byte in (2, 255)
-    }
+    assert {(found.code, found.found, found.inputs) for found in missed} == {(code, TRUTH_VALUE, (byte,)) for code in wrong for byte in (2, 255)}
     assert unfounded == []
 
 
@@ -101,6 +100,12 @@ def test_a_unit_that_may_store_any_byte_in_a_bool_tells_the_program(tmp_path, co
 @pytest.mark.parametrize("code", BRING_NO_BYTE)
 def test_a_unit_that_stores_only_zero_and_one_in_a_bool_tells_nothing(tmp_path, code):
     assert not checked_text(tmp_path, f"{DECLARATIONS}void f(int a) {{ {code} }}\n", ()).tells.bytes_in_truth_values
+
+
+def test_unnamed_records_without_a_bool_tell_nothing(tmp_path):
+    tree = "struct node { union { struct { struct node *left, *right; } pair; long number; } as; };"
+    text = f"{tree} _Bool is_leaf(const struct node *n) {{ _Bool found = n->as.pair.left == 0; return found; }}\n"
+    assert not checked_text(tmp_path, text, ()).tells.bytes_in_truth_values
 
 
 @pytest.mark.parametrize("code", HOLDS_ZERO_OR_ONE)

@@ -20,7 +20,7 @@ __all__ = ["TruthValueChecks", "bytes_in_truth_values", "truth_value_checks", "t
 
 UNION = "union"
 PLAIN_VALUE = "prvalue"
-RECORD_TYPE = "RecordType"
+RECORD_TYPE, WITHOUT_A_NAME = "RecordType", ""
 IS_ZERO_OR_ONE = f"{CHECKED_VALUE} <= 1"
 ZERO, ONLY_ZERO_OR_ONE = "0", frozenset({"0", "1"})
 COPIES = frozenset({"memcpy", "memmove", "__builtin_memcpy", "__builtin_memmove"})
@@ -59,15 +59,18 @@ def _members_of_unions(root: dict) -> set[str]:
 
 
 def _kinds(spelled: str, typedefs: Mapping[str, Set[str]]) -> set[str]:
+    if _UNNAMED_RE.search(spelled) is not None:
+        return {WITHOUT_A_NAME}
     named = _KIND_RE.match(spelled)[0].strip()
     return {named, *(_KIND_RE.match(meaning)[0].strip() for meaning in typedefs.get(named, ()))}
 
 
 def _kinds_with_a_truth_value(root: dict, typedefs: Mapping[str, Set[str]]) -> set[str]:
-    named = {node["decl"]["id"]: spelled_type(node["type"]) for node in nodes(root) if node["kind"] == RECORD_TYPE}
+    by_a_typedef = ((node["decl"]["id"], spelled_type(node["type"])) for node in nodes(root) if node["kind"] == RECORD_TYPE)
+    named = {record: name for record, name in by_a_typedef if _UNNAMED_RE.search(name) is None}
     parts: dict[str, set[str]] = {}
     for record in (node for node in nodes(root) if node["kind"] == RECORD_DECL):
-        name = f"{record['tagUsed']} {record['name']}" if record.get("name") else named.get(record["id"], "")
+        name = f"{record['tagUsed']} {record['name']}" if record.get("name") else named.get(record["id"], WITHOUT_A_NAME)
         spelled = (spelled_type(part["type"]) for part in nodes(record) if part["kind"] == FIELD_DECL and not part.get(BIT_FIELD_MARK))
         parts.setdefault(name, set()).update(*(_kinds(field, typedefs) for field in spelled if "*" not in field))
     found = {BOOL.name}
@@ -84,11 +87,12 @@ class _Bytes:
 
     def holds_a_truth_value(self, node: dict) -> bool:
         spelled = spelled_type(node.get("type"))
-        return ")(" not in spelled and (_UNNAMED_RE.search(spelled) is not None or not self.kinds.isdisjoint(_kinds(spelled, self.typedefs)))
+        return ")(" not in spelled and not self.kinds.isdisjoint(_kinds(spelled, self.typedefs))
 
     def _are_of_one_kind(self, one: dict, other: dict) -> bool:
         spelled = [spelled_type(part.get("type")) for part in (one, other)]
-        return max(kind.count("*") for kind in spelled) < 2 and not _kinds(spelled[0], self.typedefs).isdisjoint(_kinds(spelled[1], self.typedefs))
+        both = _kinds(spelled[0], self.typedefs) & _kinds(spelled[1], self.typedefs)
+        return max(kind.count("*") for kind in spelled) < 2 and bool(both - {WITHOUT_A_NAME})
 
     def _arguments_that_get_no_other_byte(self, call: dict) -> list[dict]:
         name, arguments = callee_name(call), children(call)[1:]
