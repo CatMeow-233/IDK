@@ -20,16 +20,17 @@ from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, PointerVariables, S
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 
 __all__ = [
-    "ARRAY_CHECK_FUNCTIONS", "NamedArrayChecks", "has_array_checks", "library_access_checks", "refuse_an_array_check",
+    "ARRAY_CHECK_FUNCTIONS",
+    "COMPARED_BYTES", "NamedArrayChecks", "has_array_checks", "library_access_checks", "refuse_an_array_check",
     "variables_set_inside",
 ]
 
 STRING_LITERAL, ATOMIC_ACCESS, LOCKED_ACCESS_PREFIX = "StringLiteral", "AtomicExpr", "__sync_"
-VOID, SIZE_TYPE, NO_LIMIT, NO_ARRAY = "void", "unsigned long", "~0ul", ("0", "0")
+VOID, SIZE_TYPE, NO_LIMIT = "void", "unsigned long", "~0ul"
 OPENING_BRACE, UNNAMED = b"{", "("
 PLACE_TYPE = "const char *"
-BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARISON_FITS = (
-    f"__VERIFIER_{name}" for name in ("bytes_fit", "rows_fit", "text_fits", "search_fits", "printed_fits", "comparison_fits")
+BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES = (
+    f"__VERIFIER_{name}" for name in ("bytes_fit", "rows_fit", "text_fits", "search_fits", "printed_fits", "compared_bytes")
 )
 _ARRAY = (PLACE_TYPE, SIZE_TYPE)
 _PARAMETERS = {
@@ -38,9 +39,9 @@ _PARAMETERS = {
     TEXT_FITS: (PLACE_TYPE, *_ARRAY, SIZE_TYPE),
     SEARCH_FITS: (PLACE_TYPE, *_ARRAY, PLACE_TYPE),
     PRINTED_FITS: (PLACE_TYPE, *_ARRAY, SIZE_TYPE, SIZE_TYPE),
-    COMPARISON_FITS: (PLACE_TYPE, *_ARRAY, PLACE_TYPE, *_ARRAY, SIZE_TYPE, "_Bool"),
 }
-ARRAY_CHECK_FUNCTIONS = (*_PARAMETERS, "__VERIFIER_room", "__VERIFIER_ends_among_eight")
+ARRAY_CHECK_FUNCTIONS = (*_PARAMETERS, COMPARED_BYTES, "__VERIFIER_room", "__VERIFIER_ends_among_eight")
+DECLARED_COMPARED_BYTES, COMPARED = f"{SIZE_TYPE} {COMPARED_BYTES}(_Bool, {SIZE_TYPE}); ", f"{COMPARED_BYTES}(0, 0)"
 ARRAY, SIZE, TABLE, ROWS, PLACE, BYTES = "array", "size", "table", "rows", "place", "bytes"
 PARTS = ((ARRAY, SIZE), (TABLE, ROWS))
 OF_THE_ARRAY, OF_THE_TABLE = PARTS[:1], PARTS[1:]
@@ -57,7 +58,7 @@ class Extent(Enum):
     PRINTED = "the text that the call prints and its end, or as many bytes as the size argument says"
     RESULT = "one byte more than the result"
     FOUND = "a string to the byte that the result points to, or to its end"
-    COMPARED = "a string to its end, or to the first byte that differs from the other string"
+    COMPARED = "as many bytes as the model of the function compares"
     ELEMENT = "one object of the type that the argument points to"
 
 
@@ -72,7 +73,6 @@ class Use(NamedTuple):
 
 Access = dict[int, Use]
 ONE_ELEMENT: Access = {0: Use(Extent.ELEMENT)}
-ANY_CASE = frozenset({"strcasecmp", "strncasecmp"})
 ACCESSES: dict[str, Access] = {
     **dict.fromkeys(("memcpy", "memmove", "memcmp"), {0: Use(Extent.BYTES, 2), 1: Use(Extent.BYTES, 2)}),
     **dict.fromkeys(("memset", "__builtin_memset"), {0: Use(Extent.BYTES, 2)}),
@@ -217,25 +217,19 @@ class _Function:
         ends = {at: _End(self.next_number(), PARTS if access[at].extent is Extent.BYTES else OF_THE_ARRAY) for at in checked}
         for at, end in ends.items():
             self.follow(found[at], end)
-        compared = [at for at in access if access[at].extent is Extent.COMPARED]
-        places = {at: end.number for at, end in ends.items()} | {at: self.next_number() for at in compared if at not in ends}
-        sizes = {use.size: _name(BYTES, places[at]) for at, use in access.items() if at in ends and use.size is not None}
-        if compared:
-            any_case = str(int(called_function(call) in ANY_CASE))
-            sides = [part for at in compared for part in (_name(PLACE, places[at]), *(self.array_of(ends[at]) if at in ends else NO_ARRAY))]
-            conditions = [_call(COMPARISON_FITS, *sides, sizes.get(access[compared[0]].size, NO_LIMIT), any_case)]
-        else:
-            conditions = [self.condition(access[at], end, sizes.get(access[at].size, NO_LIMIT), arguments[at]) for at, end in ends.items()]
+        sizes = {use.size: _name(BYTES, ends[at].number) for at, use in access.items() if at in ends and use.size is not None}
+        conditions = [self.condition(access[at], end, sizes.get(access[at].size, NO_LIMIT), arguments[at]) for at, end in ends.items()]
         functions = dict.fromkeys(condition.partition("(")[0] for condition in conditions)
         declared = "".join(f"_Bool {function}({', '.join(_PARAMETERS[function])}); " for function in functions)
-        declared += "".join(end.declared for end in ends.values()) + "".join(f"{PLACE_TYPE}{_name(PLACE, number)} = 0; " for number in places.values())
+        declared += DECLARED_COMPARED_BYTES if any(COMPARED in condition for condition in conditions) else ""
+        declared += "".join(f"{end.declared}{PLACE_TYPE}{_name(PLACE, end.number)} = 0; " for end in ends.values())
         declared += "".join(f"{SIZE_TYPE} {size} = 0; " for size in sizes.values())
         asserted = "".join(f'__CPROVER_assert({condition}, "{OUTSIDE_THE_NAMED_ARRAY}"); ' for condition in conditions)
         kind = self.spelled_type(call)
         result, value = ("", "") if kind == VOID else (f"{kind} {CHECKED_VALUE} = ", f"{CHECKED_VALUE}; ")
         self.calls.append(_around(call, f"({{ {declared}{result}(", f"); {asserted}{value}}})"))
-        for at, number in places.items():
-            self.calls.append(_around(arguments[at], f"(({self.spelled_type(arguments[at])})({_name(PLACE, number)} = ({PLACE_TYPE})(", ")))"))
+        for at, end in ends.items():
+            self.calls.append(_around(arguments[at], f"(({self.spelled_type(arguments[at])})({_name(PLACE, end.number)} = ({PLACE_TYPE})(", ")))"))
         for at, size in sizes.items():
             is_a_precision = at > FORMAT_ARGUMENT.get(called_function(call) or "", at)
             self.calls.append(_around(arguments[at], *(_kept_precision(size) if is_a_precision else (f"({size} = (", "))"))))
@@ -244,12 +238,8 @@ class _Function:
         spelled = type_text(node)
         return copied(f"__typeof__({self.named.on_one_line(node)})") if UNNAMED in spelled else spelled
 
-    @staticmethod
-    def array_of(end: _End) -> tuple[str, str]:
-        return _name(ARRAY, end.number), _name(SIZE, end.number)
-
     def condition(self, use: Use, end: _End, size: str, argument: dict) -> str:
-        place, limit = (_name(PLACE, end.number), *self.array_of(end)), size if use.most is None else f"{use.most}ul"
+        place, limit = [_name(part, end.number) for part in (PLACE, ARRAY, SIZE)], size if use.most is None else f"{use.most}ul"
         if use.extent is Extent.BYTES:
             return _call(ROWS_FIT, *place, _name(TABLE, end.number), _name(ROWS, end.number), limit)
         if use.extent in (Extent.STRING, Extent.COPIED):
@@ -258,7 +248,8 @@ class _Function:
             return _call(SEARCH_FITS, *place, CHECKED_VALUE)
         if use.extent is Extent.PRINTED:
             return _call(PRINTED_FITS, *place, f"({SIZE_TYPE}){CHECKED_VALUE}", limit)
-        return _call(BYTES_FIT, *place, f"{CHECKED_VALUE} + 1" if use.extent is Extent.RESULT else copied(f"sizeof(*({self.named.on_one_line(argument)}))"))
+        read = {Extent.RESULT: f"{CHECKED_VALUE} + 1", Extent.COMPARED: COMPARED}.get(use.extent)
+        return _call(BYTES_FIT, *place, read or copied(f"sizeof(*({self.named.on_one_line(argument)}))"))
 
     def follow(self, read: Iterable[Source], end: _End) -> None:
         for source in filter(self.is_known, read):

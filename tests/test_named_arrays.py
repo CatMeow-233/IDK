@@ -21,7 +21,7 @@ DECLARATIONS = """typedef unsigned long size_t; typedef struct { short x, y; } p
 char *strcpy(char *, const char *); char *strncpy(char *, const char *, size_t); char *strcat(char *, const char *); char *strncat(char *, const char *, size_t);
 void *memcpy(void *, const void *, size_t); void *memmove(void *, const void *, size_t); void *memset(void *, int, size_t); void bzero(void *, size_t);
 int memcmp(const void *, const void *, size_t); int strcmp(const char *, const char *); int strncmp(const char *, const char *, size_t);
-int strcasecmp(const char *, const char *); size_t strlen(const char *); char *strchr(const char *, int); char *strrchr(const char *, int);
+int strcasecmp(const char *, const char *); int strncasecmp(const char *, const char *, size_t); size_t strlen(const char *); char *strchr(const char *, int); char *strrchr(const char *, int);
 int puts(const char *); long time(long *); long strtol(const char *, char **, int); int step(int *k) { return (*k)++; }
 struct inner { char code[4]; }; struct last { int id; char hack[1]; }; struct open { int id; char tail[]; };
 struct item { char name[4], full[8], rows[3][4], cube[2][2][4]; int cells[3]; point points[2]; struct inner inner; long times[2]; char *ends[2], word[8]; int id; };
@@ -59,6 +59,7 @@ CALLS = {
     "(void)strrchr(q->name, 'a');": lambda b: True, "puts(q->name);": lambda b: True, "puts(p->name);": lambda b: False,
     "(void)strcmp(q->name, \"abcx\");": lambda b: False, "(void)strcmp(q->name, \"abcdx\");": lambda b: True, "(void)strcmp(big, q->name);": lambda b: False,
     "(void)strcmp(q->name, p->full);": lambda b: True, "(void)strcasecmp(\"ABCDEFG\", q->name);": lambda b: True, "(void)strcasecmp(\"ABxD\", q->name);": lambda b: False,
+    "(void)strncasecmp(q->name, \"ABCDEFGH\", b);": lambda b: b > 4, "(void)strncasecmp(\"xb\", q->name, b);": lambda b: False,
     "(void)strncmp(q->name, p->full, b);": lambda b: b > 4, "(void)strncmp(text, p->full, 9);": lambda b: False,
     "memset(p->rows[1], 0, 4 * b);": lambda b: b > 2, "memset(p->rows[0], 0, sizeof p->rows);": lambda b: False, "memset(&p->rows[0][0], 0, sizeof p->rows);": lambda b: False,
     "memset(*(p->rows + 2), 0, 4 * b);": lambda b: b > 1, "memset(p->cube[0][0], 0, sizeof p->cube);": lambda b: False, "memset(p->rows[1], 0, 4 * b - 1);": lambda b: b > 1,
@@ -80,6 +81,7 @@ WRONG = {
     "sprintf": "sprintf(count ? line.name : line.full, \"%s-%u\", text, 77u);",
     "printf": "memcpy(line.name, \"Hugo\", 4); char *at = line.name; printf(\"%u %s\\n\", 1u, at);",
     "precision": "char *at = line.name; memcpy(at, \"Hugo\", 4); printf(\"%.*s\\n\", (int)count + 1, at + 1);",
+    "strcmp": "memcpy(line.name, \"Hugo\", 4); char *at = line.name; count = strcmp(at, \"HugoB\") == 0;",
     "strlen": "memcpy(line.name, \"Hugo\", 4); line.full[0] = 0; count = strlen(line.name);",
 }
 SOURCE = """#include <stdio.h>

@@ -18,6 +18,7 @@ from leanc.rules.library_models import (
     BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, LOCALE_CHANGERS, MEASURED_MODELS,
     MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models, refused_models,
 )
+from leanc.rules.named_arrays import COMPARED_BYTES
 from leanc.toolchain.context import leanc_runtime_dir
 
 __all__ = [
@@ -70,6 +71,7 @@ MEMORY_HELPERS = (
     "__VERIFIER_leanc_zero_symex_does_not_know", "__VERIFIER_leanc_way_of_a_havoc", "__VERIFIER_leanc_kept_bytes",
     "__VERIFIER_leanc_before_store",
 )
+DIFFERENCE_FOUND, NOTHING_LEFT_TO_COMPARE_RE = "return ch1 < ch2", re.compile(r"^( +)(return 0;)$", re.M)
 STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\()", re.M)
 MEMORY_SECTION = "leanc_memory"
 KNOWN_OBJECT_SECTION = "leanc_known_object"
@@ -256,9 +258,17 @@ def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[s
     return frozenset(symbol.name for symbol in functions if not symbol.has_value) - defined, defined
 
 
-def _section(sections: Mapping[str, str], function: str, formats: Formats | None) -> str:
+def _with_compared_bytes(section: str) -> str:
+    noted = NOTHING_LEFT_TO_COMPARE_RE.sub(rf"\1{COMPARED_BYTES}(1, i);\n\1\2", section)
+    noted = noted.replace(DIFFERENCE_FOUND, f"{COMPARED_BYTES}(1, i + 1);\n            {DIFFERENCE_FOUND}")
+    return noted.replace("\n", f"\n__CPROVER_size_t {COMPARED_BYTES}(_Bool, __CPROVER_size_t);\n", 1)
+
+
+def _section(sections: Mapping[str, str], function: str, formats: Formats | None, *, notes_compared_bytes: bool) -> str:
     model = SAME_MODEL.get(function, function)
     text = sections[model].replace(model, function)
+    if notes_compared_bytes and DIFFERENCE_FOUND in text:
+        return _with_compared_bytes(text)
     if formats is None:
         return text
     reading = with_formats_written if function in TEXT_WRITERS else with_formats_read
@@ -274,7 +284,7 @@ def _model_text(
     blocks_of_bytes: bool,
 ) -> str:
     sections = model_sections()
-    texts = [_section(sections, name, formats.get(name)) for name in functions]
+    texts = [_section(sections, name, formats.get(name), notes_compared_bytes=COMPARED_BYTES in called) for name in functions]
     texts += [sections[helper] for helper in SHARED_HELPERS if any(helper in text for text in texts)]
     if any(RANGE_ERROR_HELPER in text for text in texts):
         texts.append(sections[RANGE_ERROR_NOTED if ERRNO_FUNCTION in called else RANGE_ERROR_UNREAD])
