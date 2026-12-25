@@ -7,11 +7,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import chain, count
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
-from leanc.backends.cbmc.argv import Mode, build_cbmc_argv
+from leanc.backends.cbmc.argv import COVER_MODES, Mode, build_cbmc_argv
 from leanc.backends.cbmc.cost import where_it_stopped
 from leanc.backends.cbmc.output import CbmcOutput, interpret_output
+from leanc.backends.cbmc.second_solver import how_it_ran, second_solver
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, trusted_tool_terminating_signal
 from leanc.foundation.models import Diagnostic, ToolInvocation
@@ -102,18 +103,22 @@ def snapshot_cwd(ctx: BackendContext) -> Path:
     return Path(os.path.abspath(ctx.snapshot_dir))
 
 
+def analysis_options(ctx: BackendContext, mode: Mode, limits: Limits) -> dict[str, Any]:
+    return {"limits": limits, "cwd": snapshot_cwd(ctx), "second_try": None if mode in COVER_MODES else second_solver(ctx)}
+
+
 def execute_cbmc(
     ctx: BackendContext, mode: Mode, limits: Limits, inputs: Sequence[str], log_name: str, selected: Sequence[str] = ()
 ) -> CbmcRun:
     argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs, selected=selected)
-    proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
+    proc = ctx.run(argv, **analysis_options(ctx, mode, limits))
     raw_path = new_raw_file(ctx, f"cbmc-{mode}")
     raw_path.write_text(proc.stdout, encoding="utf-8")
     raw_ref = ctx.relrun(raw_path)
-    note = f"output truncated at {limits.max_output_bytes} bytes" if proc.output_truncated else None
+    note = f"output truncated at {limits.max_output_bytes} bytes" if proc.output_truncated else how_it_ran(ctx, proc)
     return CbmcRun(
         mode=mode,
-        argv=list(argv),
+        argv=list(proc.display_argv),
         proc=proc,
         raw_path=raw_path,
         raw_ref=raw_ref,
@@ -254,11 +259,12 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
     if proc.error:
         return ToolProblem(Outcome.ERROR, f"{what} could not be started: {proc.error}")
     if proc.timed_out:
+        stopped = "; ".join(filter(None, (f"{what} was stopped {where_it_stopped(output)}", how_it_ran(ctx, proc))))
         return ToolProblem(
             Outcome.TIMEOUT,
             f"{what} timed out after {proc.time_limit} (verification.timeout_s={verification.timeout_s:g}, "
             f"timeout scale {ctx.options.timeout_scale:g}); no verdict",
-            [Diagnostic(tool=TOOL, rule_id=STOPPED_RUN_RULE, message=f"{what} was stopped {where_it_stopped(output)}")],
+            [Diagnostic(tool=TOOL, rule_id=STOPPED_RUN_RULE, message=stopped)],
         )
     if proc.output_truncated:
         return ToolProblem(

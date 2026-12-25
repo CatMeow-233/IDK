@@ -30,6 +30,7 @@ class LeanToolchain:
     leanchecker: str | None
     exporter: str | None
     second_kernel: str | None
+    cadical: str | None = None
 
     @property
     def has_second_kernel(self) -> bool:
@@ -72,6 +73,7 @@ def _toolchain_from(path: str) -> LeanToolchain | None:
         leanchecker=_toolchain_program(prefix, "leanchecker"),
         exporter=_toolchain_program(prefix, "leanexport"),
         second_kernel=_toolchain_program(prefix, "con-ron"),
+        cadical=_toolchain_program(prefix, "cadical"),
     )
 
 

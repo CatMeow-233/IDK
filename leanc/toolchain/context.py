@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from leanc.foundation.hashing import sha256_bytes
-from leanc.foundation.run_ahead import Command, Follow, RunAhead, memory_budget_mb, nothing_follows
+from leanc.foundation.run_ahead import Command, Follow, RunAhead, SecondTry, memory_budget_mb, nothing_follows
 from leanc.foundation.runner import Limits, ProcResult, minimal_env
 from leanc.foundation.sandbox import Sandbox, SandboxMounts, detect_sandbox
 from leanc.foundation.text import safe_name
@@ -124,6 +124,7 @@ class BackendContext:
         mounts: SandboxMounts | None = None,
         outputs: tuple[str, ...] = (),
         leftovers: tuple[str, ...] = (),
+        second_try: SecondTry | None = None,
     ) -> Command:
         return Command(
             argv=tuple(argv),
@@ -135,6 +136,7 @@ class BackendContext:
             mounts=mounts if mounts is not None else self.mounts(),
             outputs=outputs,
             leftovers=leftovers,
+            second_try=second_try,
         )
 
     def run(self, argv: list[str], **options: Any) -> ProcResult:

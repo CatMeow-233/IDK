@@ -235,13 +235,13 @@ def test_a_covering_run_that_the_solver_stopped_is_repeated_only_with_more_time(
 
 
 @pytest.mark.parametrize(
-    "coverage, verify_took_s, allowed_s",
-    [(True, 1.0, 40.0), (False, 1.0, 3.0), (False, 25.0, 25.0), (False, 60.0, 40.0)],
-    ids=["asked-for", "short-verify-run", "long-verify-run", "at-most-the-verify-limit"],
+    "coverage, verify_took_s, earlier, allowed_s",
+    [(True, 1.0, (), 40.0), (False, 1.0, (), 3.0), (False, 25.0, (), 25.0), (False, 60.0, (), 40.0), (False, 12.0, ("stuck",), 40.0)],
+    ids=["asked-for", "short-verify-run", "long-verify-run", "at-most-the-verify-limit", "answered-by-the-second-solver"],
 )
-def test_the_time_limit_of_the_coverage_run(tmp_path, coverage, verify_took_s, allowed_s):
+def test_the_time_limit_of_the_coverage_run(tmp_path, coverage, verify_took_s, earlier, allowed_s):
     gate = CbmcGate.start(_context(tmp_path, coverage=coverage, timeout_s=40))
-    verify_run = SimpleNamespace(proc=SimpleNamespace(duration_s=100.0, cpu_s=verify_took_s))
+    verify_run = SimpleNamespace(proc=SimpleNamespace(duration_s=100.0, cpu_s=verify_took_s, earlier=earlier))
     assert cbmc_gate._coverage_limits(gate, verify_run) == replace(gate.limits, timeout_s=allowed_s)
 
 

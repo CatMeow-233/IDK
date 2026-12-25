@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import math
 import os
-import selectors
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -24,6 +22,7 @@ from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import Redaction, environment_redaction
 from leanc.foundation.sandbox import Sandbox, SandboxKind, SandboxMounts
+from leanc.foundation.stream_pump import STDERR, STDOUT, PumpEnd, StopRule, stream_pump
 
 POSIX_DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DARWIN_EXTRA_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin"
@@ -39,8 +38,6 @@ WINDOWS_DEFAULT_SYSTEM_ROOT = r"C:\Windows"
 WINDOWS_DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 TASKKILL_TIMEOUT_S = 5
 MIB = 1024 * 1024
-PIPE_CHUNK_BYTES = 64 * 1024
-SELECT_POLL_INTERVAL_S = 0.25
 MIN_REAP_WAIT_S = 0.1
 KILLED_CHILD_REAP_TIMEOUT_S = 5
 CPU_HARD_LIMIT_GRACE_S = 5
@@ -52,7 +49,6 @@ CPU_LIMIT_SIGNAL = getattr(signal, "SIGXCPU", None)
 GCC_CHILD_ENDED_BY_CPU_LIMIT = "CPU time limit exceeded signal terminated program"
 LLVM_SIGNAL_REPORT = "\nStack dump:\n"
 LLVM_EXITS_AFTER_A_REPORTED_SIGNAL = (0, 1)
-STDOUT, STDERR, STDIN, ABANDONED = "stdout", "stderr", "stdin", "abandoned"
 
 PREEXEC_HOOK_FAILED = subprocess.SubprocessError
 LAUNCH_FAILURES = (OSError, ValueError, PREEXEC_HOOK_FAILED)
@@ -102,6 +98,8 @@ class ProcResult:
     display_argv: list[str] = field(default_factory=list)
     time_limit: str = ""
     cpu_s: float = 0.0
+    stopped: bool = False
+    earlier: tuple[ProcResult, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -276,193 +274,6 @@ def _kill_lingering_group_members(proc: subprocess.Popen) -> GroupKill:
     return _kill_process_group(proc.pid)
 
 
-class _PumpEnd(Enum):
-    OUTPUTS_CLOSED = "outputs-closed"
-    DEADLINE_PASSED = "deadline-passed"
-    OUTPUT_CAP_EXCEEDED = "output-cap-exceeded"
-    ABANDONED = "abandoned"
-
-
-class _StreamPump:
-    def __init__(
-        self, proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter
-    ):
-        assert proc.stdout is not None and proc.stderr is not None
-        self._proc = proc
-        self._cpu = cpu
-        self._max_output_bytes = max_output_bytes
-        self._selector = selectors.DefaultSelector()
-        self._selector.register(proc.stdout, selectors.EVENT_READ, STDOUT)
-        self._selector.register(proc.stderr, selectors.EVENT_READ, STDERR)
-        if abandoned is not None:
-            self._selector.register(abandoned, selectors.EVENT_READ, ABANDONED)
-        self._open_outputs = 2
-        self._stdin = memoryview(stdin_data if stdin_data is not None else b"")
-        self._stdin_pos = 0
-        self.output: dict[str, bytearray] = {STDOUT: bytearray(), STDERR: bytearray()}
-        self.truncated = False
-        self._feed_stdin_from_the_select_loop_without_blocking()
-
-    def _feed_stdin_from_the_select_loop_without_blocking(self) -> None:
-        stdin = self._proc.stdin
-        if stdin is None:
-            return
-        if len(self._stdin) > 0:
-            os.set_blocking(stdin.fileno(), False)
-            self._selector.register(stdin, selectors.EVENT_WRITE, STDIN)
-        else:
-            stdin.close()
-
-    def run_until(self, deadline: float) -> _PumpEnd:
-        while self._open_outputs:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return _PumpEnd.DEADLINE_PASSED
-            self._cpu.sample()
-            for key, _ in self._selector.select(timeout=min(remaining, SELECT_POLL_INTERVAL_S)):
-                if key.data == ABANDONED:
-                    return _PumpEnd.ABANDONED
-                if key.data == STDIN:
-                    self._write_stdin_chunk(key.fd)
-                else:
-                    self._read_output_chunk(key)
-            if self.truncated:
-                return _PumpEnd.OUTPUT_CAP_EXCEEDED
-        return _PumpEnd.OUTPUTS_CLOSED
-
-    def _write_stdin_chunk(self, fd: int) -> None:
-        chunk = self._stdin[self._stdin_pos : self._stdin_pos + PIPE_CHUNK_BYTES]
-        try:
-            self._stdin_pos += os.write(fd, chunk)
-        except BlockingIOError:
-            return
-        except BrokenPipeError:
-            self._stdin_pos = len(self._stdin)
-        if self._stdin_pos >= len(self._stdin):
-            self.close_stdin()
-
-    def _read_output_chunk(self, key: selectors.SelectorKey) -> None:
-        chunk = os.read(key.fd, PIPE_CHUNK_BYTES)
-        if not chunk:
-            self._selector.unregister(key.fileobj)
-            self._open_outputs -= 1
-            return
-        captured = self.output[key.data]
-        room = self._max_output_bytes - len(captured)
-        if room > 0:
-            captured.extend(chunk[:room])
-        if len(chunk) > room:
-            self.truncated = True
-
-    def close_stdin(self) -> None:
-        stdin = self._proc.stdin
-        if stdin is None or stdin.closed:
-            return
-        if stdin in self._selector.get_map():
-            self._selector.unregister(stdin)
-        try:
-            stdin.close()
-        except BrokenPipeError:
-            pass
-
-    def close(self) -> None:
-        self.close_stdin()
-        self._selector.close()
-
-
-class _ThreadedStreamPump:
-    def __init__(self, proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int):
-        assert proc.stdout is not None and proc.stderr is not None
-        self._proc = proc
-        self._max_output_bytes = max_output_bytes
-        self.output: dict[str, bytearray] = {STDOUT: bytearray(), STDERR: bytearray()}
-        self.truncated = False
-        self._lock = threading.Lock()
-        self._done = threading.Event()
-        self._open_outputs = 2
-        self._readers = [
-            threading.Thread(target=self._read_stream, args=(proc.stdout, STDOUT), daemon=True),
-            threading.Thread(target=self._read_stream, args=(proc.stderr, STDERR), daemon=True),
-        ]
-        for reader in self._readers:
-            reader.start()
-        self._writer: threading.Thread | None = None
-        if proc.stdin is not None:
-            if stdin_data:
-                self._writer = threading.Thread(target=self._write_stdin, args=(proc.stdin, stdin_data), daemon=True)
-                self._writer.start()
-            else:
-                proc.stdin.close()
-
-    def _read_stream(self, stream, name: str) -> None:
-        try:
-            while True:
-                chunk = stream.read1(PIPE_CHUNK_BYTES) if hasattr(stream, "read1") else stream.read(PIPE_CHUNK_BYTES)
-                if not chunk:
-                    return
-                with self._lock:
-                    captured = self.output[name]
-                    room = self._max_output_bytes - len(captured)
-                    if room > 0:
-                        captured.extend(chunk[:room])
-                    if len(chunk) > room:
-                        self.truncated = True
-                        self._done.set()
-                        return
-        except (OSError, ValueError):
-            self._done.set()
-        finally:
-            with self._lock:
-                self._open_outputs -= 1
-                if self._open_outputs <= 0:
-                    self._done.set()
-
-    def _write_stdin(self, stdin, data: bytes) -> None:
-        pos = 0
-        view = memoryview(data)
-        try:
-            while pos < len(view) and not self._done.is_set():
-                written = stdin.write(view[pos : pos + PIPE_CHUNK_BYTES])
-                if not written:
-                    break
-                stdin.flush()
-                pos += written
-        except (BrokenPipeError, OSError, ValueError):
-            pos = len(view)
-        finally:
-            try:
-                stdin.close()
-            except (BrokenPipeError, OSError):
-                self._stdin_closed = True
-
-    def run_until(self, deadline: float) -> _PumpEnd:
-        while True:
-            with self._lock:
-                if self.truncated:
-                    return _PumpEnd.OUTPUT_CAP_EXCEEDED
-                if self._open_outputs <= 0:
-                    return _PumpEnd.OUTPUTS_CLOSED
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return _PumpEnd.DEADLINE_PASSED
-            self._done.wait(timeout=min(remaining, SELECT_POLL_INTERVAL_S))
-
-    def close(self) -> None:
-        self._done.set()
-        stdin = self._proc.stdin
-        if stdin is not None and not stdin.closed:
-            try:
-                stdin.close()
-            except (BrokenPipeError, OSError):
-                self._stdin_closed = True
-
-
-def _stream_pump(proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter):
-    if os.name == "nt":
-        return _ThreadedStreamPump(proc, stdin_data, max_output_bytes)
-    return _StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu)
-
-
 def _popen_platform_kwargs(limits: Limits) -> dict:
     if os.name == "nt":
         return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
@@ -520,6 +331,7 @@ def run_command(
     sandbox: "Sandbox | None" = None,
     mounts: "SandboxMounts | None" = None,
     abandoned: int | None = None,
+    stop: StopRule | None = None,
 ) -> ProcResult:
     display_argv = _validated_argv(argv)
     requested = limits or Limits()
@@ -559,12 +371,12 @@ def run_command(
 
     deadline = start + float(limits.timeout_s)
     cpu = CpuMeter(proc.pid, start)
-    pump = _stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu)
+    pump = stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu, stop)
     pump_end = pump.run_until(deadline)
-    if pump_end is not _PumpEnd.OUTPUTS_CLOSED:
+    if pump_end is not PumpEnd.OUTPUTS_CLOSED:
         _kill_group(proc)
     pump.close()
-    if pump_end is _PumpEnd.OUTPUTS_CLOSED:
+    if pump_end is PumpEnd.OUTPUTS_CLOSED:
         reap_wait_s = max(MIN_REAP_WAIT_S, deadline - time.monotonic())
     else:
         reap_wait_s = KILLED_CHILD_REAP_TIMEOUT_S
@@ -577,7 +389,7 @@ def run_command(
     duration_s = time.monotonic() - start
     stderr = pump.output[STDERR].decode("utf-8", errors="replace")
     time_limit = ""
-    if pump_end is _PumpEnd.DEADLINE_PASSED or reap_timed_out:
+    if pump_end is PumpEnd.DEADLINE_PASSED or reap_timed_out:
         time_limit = f"{math.ceil(limits.timeout_s)} {WALL_CLOCK_TIME}"
     elif limits is not requested and _reached_cpu_limit(rc, stderr, limits.cpu_s, duration_s):
         time_limit = f"{limits.cpu_s} {CPU_TIME}"
@@ -595,4 +407,5 @@ def run_command(
         display_argv=display_argv,
         time_limit=time_limit,
         cpu_s=cpu.at_most_s(),
+        stopped=pump_end is PumpEnd.STOPPED,
     )

@@ -12,6 +12,7 @@ from inductive_iset_support import iset_project
 from integrity_support import SOURCE, by_rule, integrity_gate
 
 from leanc.backends.cbmc import gate as cbmc_gate
+from leanc.backends.cbmc import second_solver
 from leanc.backends.cbmc.native_replay import _Replay
 from leanc.cli import JOBS_VARIABLE, MAX_JOBS, build_parser, main
 from leanc.foundation.run_ahead import RunAhead, default_jobs
@@ -23,6 +24,7 @@ from leanc.pipeline.controller import verify
 from leanc.specs.approval import approve_spec
 from leanc.specs.loader import load_spec
 from leanc.toolchain import context
+from leanc.toolchain.cadical import find_cadical
 from leanc.toolchain.context import VerifyOptions, make_context
 
 REPO = Path(__file__).resolve().parent.parent
@@ -109,6 +111,20 @@ def test_the_record_and_the_files_do_not_depend_on_the_number_of_jobs(approved, 
     assert len(started) > 10
     assert not pools[-1].idle
     assert bool(unused) == (status in ("COUNTEREXAMPLE_FOUND", "TIMEOUT") or name == REPEATED_WITH_BLOCKS_OF_BYTES)
+
+
+def test_the_record_of_a_stuck_solver_does_not_depend_on_the_number_of_jobs(approved, monkeypatch):
+    if find_cadical() is None:
+        pytest.skip("CaDiCaL not installed")
+    monkeypatch.setattr(context, "memory_budget_mb", lambda: 1 << 20)
+    monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", LONG_ENOUGH_ON_A_BUSY_MACHINE_S)
+    monkeypatch.setattr(second_solver, "PATIENCE_S", 1)
+    wall_clock_out_of_reach(monkeypatch)
+    root = approved(CORPUS / "ctl" / "z_indexes_tested_first")
+    one_after_the_other = verified(root, 1)
+    assert one_after_the_other[2] == "VERIFIED_BOUNDED"
+    assert f"{second_solver.OWN_SOLVER} was stuck and was stopped; {second_solver.CADICAL_NAME}" in one_after_the_other[0]
+    assert verified(root, MOST_JOBS) == one_after_the_other
 
 
 @pytest.mark.parametrize(("flags", "overlap"), [(["-Wall", "-O2"], True), (["-save-temps"], False), (["-MD"], False), (["-ftime-trace"], False)])
