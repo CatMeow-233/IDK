@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 from front_end_words_support import run_in
+from record_layout_support import PLAIN_HEADER, layout_project, tally_source
 
+from leanc.backends.cbmc import run_cbmc
+from leanc.foundation.status import Outcome
 from leanc.toolchain.cprover import TESTED_BOUNDED_CBMC, cbmc_release
 from leanc.toolchain.tools import find_cbmc, find_clang, tool_version
 
@@ -56,3 +59,19 @@ def test_the_build_shows_the_defect(tmp_path, defect):
     built = run_in(PROGRAMS, [str(find_clang()), "-w", "-g", *options, "-o", str(program), *defect["units"]])
     assert built.returncode == 0, built.stderr
     assert run_in(tmp_path, [str(program)]).returncode != 0
+
+
+def _read_by_both(name: str) -> str:
+    return (PROGRAMS / name).read_text(encoding="utf-8").replace("#ifdef __CPROVER__", "#if 1").replace('"defect.h"', '"w.h"')
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("defect", DEFECTS, ids=IDS)
+def test_the_cbmc_gate_passes_only_where_the_list_names_no_answer(tmp_path, defect):
+    *others, main = defect["units"]
+    body, end, closing = _read_by_both(main).rpartition("return 0;")
+    harness = f'#include "leanc.h"\n{body}LEANC_REACH("end"); {end}{closing}'
+    sources = tuple((f"src/{name}", _read_by_both(name)) for name in others)
+    header = PLAIN_HEADER + _read_by_both("defect.h")
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), header=header, harness=harness, more_sources=sources))
+    assert (result.outcome is Outcome.PASS) == (defect["answer"] is None), result.summary
