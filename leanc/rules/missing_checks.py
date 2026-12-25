@@ -5,8 +5,7 @@ from collections.abc import Iterator
 
 from leanc.rules.clang_nodes import BINARY_OPERATOR, CALL, LOAD, REFERENCE, UNARY_OPERATOR
 from leanc.rules.clang_tree import (
-    CASTS, COMPOUND_ASSIGNMENT, PARENTHESES, Wrap, children, end_offset, nodes, source_offset, spelled_type,
-    without_parentheses,
+    COMPOUND_ASSIGNMENT, PARENTHESES, Wrap, children, end_offset, nodes, source_offset, spelled_type, without_casts, without_parentheses,
 )
 from leanc.rules.constant_values import FLOATING_TYPES, EvaluatedCode
 from leanc.rules.inserted_checks import BEYOND_THE_FLOAT, CHECKED_VALUE, LEFT_VALUE, NOT_A_NUMBER, RIGHT_VALUE, ZERO_DIVISOR, checked_value
@@ -38,12 +37,6 @@ COMPUTED_OFFSET = (
     "CBMC rewrites a subtraction in the index of `{code}` into a negation and does not report that it wraps around (check unsigned-overflow "
     "of the spec); compute the offset from the offset of the first element"
 )
-
-
-def _inner(node: dict) -> dict:
-    while node["kind"] in CASTS or node["kind"] == PARENTHESES:
-        [node] = children(node)
-    return node
 
 
 def _is_finite(code: EvaluatedCode, node: dict) -> bool:
@@ -134,12 +127,12 @@ def _outside_inner_switches(node: dict) -> list[dict]:
 
 def _dropped(node: dict) -> tuple[dict, str] | None:
     parts = children(node)
-    if node["kind"] == RETURN and parts and spelled_type(parts[0]["type"]) == VOID and _inner(parts[0])["kind"] != CALL:
+    if node["kind"] == RETURN and parts and spelled_type(parts[0]["type"]) == VOID and without_casts(parts[0])["kind"] != CALL:
         return parts[0], VOID
     if node["kind"] == SWITCH and not any(part["kind"] == CASE for part in nodes(parts[-1], _outside_inner_switches)):
         return parts[0], spelled_type(parts[0]["type"])
     if node["kind"] == CALL:
-        position, type_name = ARGUMENTS_CBMC_DROPS.get((_inner(parts[0]).get("referencedDecl") or {}).get("name"), (0, ""))
+        position, type_name = ARGUMENTS_CBMC_DROPS.get((without_casts(parts[0]).get("referencedDecl") or {}).get("name"), (0, ""))
         return (parts[1 + position], type_name) if type_name and position + 1 < len(parts) else None
     return None
 
@@ -155,5 +148,5 @@ def dropped_operands(code: EvaluatedCode) -> tuple[Wrap, ...]:
     return tuple(
         _evaluated_first(operand, type_name)
         for operand, type_name in dropped
-        if code.value(_inner(operand)) is None and not _is_a_variable(operand)
+        if code.value(without_casts(operand)) is None and not _is_a_variable(operand)
     )

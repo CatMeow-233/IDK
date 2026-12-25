@@ -63,9 +63,30 @@ UNTOUCHED = [
     "int f(int k) { static const int t[4] = {1, 2, 3, 4}; return t[k]; }",
     "short f(short (*p)[2], int k) { return p[k][1]; }",
 ]
-SYSTEM = '# 1 "/usr/include/other.h" 1 3\nstruct system { unsigned char bytes[8]; };\n# 7 "src/impl.c" 2\n'
-BYTES = "unsigned char f(const unsigned char *p, int k) { return p[k]; }\n"
-OWN_BYTES = "struct own { const unsigned char bytes[8]; };\n"
+SYSTEM = (
+    '# 1 "/usr/include/other.h" 1 3\n'
+    "typedef struct { int count; unsigned char first[2], rest[2]; } state; typedef struct { unsigned char up[4], down[4]; } both[1];\n"
+    "struct frame { unsigned char to[6], from[6]; }; struct envelope { struct frame inside; }; typedef struct frame frames[2];\n"
+    'extern struct frame shared; void *malloc(unsigned long);\n# 7 "src/impl.c" 2\n'
+)
+PUT = "static void put(void *at, int k) { unsigned char *bytes = at; bytes[k] = 7; }\n"
+OF_THE_SYSTEM = {
+    "variable": "struct frame h = {0}; put(&h, k + 6); int v = h.from[k];",
+    "typedef": "state h = {0}; put(&h, k + 4); int v = (k < 2 ? h.first[k & 1] : h.rest[k & 1]);",
+    "array": "frames h = {0}; put(&h[1], k + 6); int v = h[1].from[k];",
+    "array_without_a_tag": "both h = {0}; put(&h, k + 2); int v = (k < 2 ? h[0].up[2 + (k & 1)] : h[0].down[k & 1]);",
+    "member": "struct { int n; struct frame inside; } h = {0}; put(&h.inside, k + 6); int v = h.inside.from[k];",
+    "member_of_a_member": "static struct envelope h; put(&h, k + 6); char *b = (char *)&h; int v = k == 0 ? b[6] : k == 1 ? b[7] : k == 2 ? b[8] : b[9];",
+    "literal": "struct frame *h = &(struct frame){0}; put(h, k + 6); int v = h->from[k];",
+    "size_of_a_value": "struct frame *h = malloc(sizeof *h); put(h, k + 6); int v = h->from[k];",
+    "size_of_a_type": "void *p = malloc(sizeof(struct frame)); put(p, k + 6); int v = ((unsigned char *)p)[k + 6];",
+    "object_of_the_library": "put(&shared, k + 6); int v = shared.from[k];",
+}
+BEHIND_A_POINTER = {
+    "of_a_size_in_bytes": "struct frame *h = malloc(12); put(h, k + 6); int v = h->from[k];",
+    "in_a_buffer": "unsigned char raw[16]; struct frame *h = (struct frame *)raw; put(h->to, k + 6); int v = h->from[k];",
+    "in_words": "long raw[2]; struct frame *h = (struct frame *)raw; put(h->to, k + 6); int v = h->from[k];",
+}
 MAIN = "unsigned nondet_uint(void); int main(void) {{ int k = (int)(nondet_uint() & 3); switch (nondet_uint()) {{ {calls} }} return 0; }}\n"
 WITH_A_MEMBER_ARRAY = "struct tally_box { int values[2]; };\n"
 
@@ -112,10 +133,25 @@ def test_an_access_that_cbmc_computes_right_is_kept(tmp_path, text):
     assert without_index_checks(result) == HEAD + TYPES + text, result
 
 
+def of_the_system(bodies: dict[str, str]) -> str:
+    stored = {name: f'{body} __CPROVER_assert(v == 7, "stored");' for name, body in bodies.items()}
+    return HEAD + SYSTEM + PUT + functions(stored).removeprefix(TYPES)
+
+
 @pytest.mark.usefixtures("needs_clang")
-def test_only_the_member_arrays_of_the_project_count(tmp_path):
-    assert exact(tmp_path, HEAD + SYSTEM + BYTES) == HEAD + SYSTEM + BYTES
-    assert "return (*({ &p[k]; }));" in exact(tmp_path, HEAD + SYSTEM + OWN_BYTES + BYTES)
+@pytest.mark.parametrize("name", OF_THE_SYSTEM)
+def test_a_system_record_counts_where_the_project_has_an_object_of_it(tmp_path, name):
+    assert checked_text(tmp_path, of_the_system({name: OF_THE_SYSTEM[name]}), ()).tells.member_arrays == {"unsigned 8"}
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_a_system_record_behind_a_pointer_alone_changes_nothing(tmp_path):
+    text = of_the_system(BEHIND_A_POINTER)
+    read = checked_text(tmp_path, text, ())
+    assert not read.tells.member_arrays and "VERIFICATION SUCCESSFUL" in checked_by_cbmc(tmp_path, whole_program(read))
+    text = of_the_system(OF_THE_SYSTEM)
+    assert set(WRONG_RE.findall(checked_by_cbmc(tmp_path, text))) >= set(OF_THE_SYSTEM) - {"typedef"}
+    assert "VERIFICATION SUCCESSFUL" in checked_by_cbmc(tmp_path, whole_program(checked_text(tmp_path, text, ())))
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
@@ -146,6 +182,7 @@ def test_the_inductive_gate_proves_a_loop_whose_condition_reads_such_a_pointer(t
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
-def test_an_array_that_only_the_inductive_harness_declares_is_an_error(tmp_path):
-    _, result = scanned_inductively(tmp_path, "\n" + SCANNED, RETURN_ONLY.replace("int main(void)", WITH_A_MEMBER_ARRAY + "int main(void)"))
-    assert result.outcome is Outcome.ERROR and NOT_TOLD_TO_THE_EDITABLE_CODE["member_arrays"].format(parts="signed 32") in result.summary, result.summary
+@pytest.mark.parametrize("declared, parts", [(WITH_A_MEMBER_ARRAY, "signed 32"), ("#include <signal.h>\nstatic sigset_t blocked;\n", "unsigned 64")])
+def test_an_array_that_only_the_inductive_harness_has_is_an_error(tmp_path, declared, parts):
+    _, result = scanned_inductively(tmp_path, "\n" + SCANNED, RETURN_ONLY.replace("int main(void)", declared + "int main(void)"))
+    assert result.outcome is Outcome.ERROR and NOT_TOLD_TO_THE_EDITABLE_CODE["member_arrays"].format(parts=parts) in result.summary, result.summary

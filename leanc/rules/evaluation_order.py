@@ -51,7 +51,7 @@ from leanc.rules.clang_nodes import (
     variables,
     without_parentheses,
 )
-from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST
+from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST, without_casts
 from leanc.rules.library_models import ERRNO_FUNCTION
 
 __all__ = [
@@ -197,12 +197,6 @@ def _clash_text(changed: str, used: str) -> str:
     return f"changes {changed} and uses " + ("it in another part" if changed == used else f"{used}, which may be the same object")
 
 
-def _without_casts(value: dict) -> dict:
-    while value[KIND_KEY] in CASTS | {PARENTHESES}:
-        value = inner(value)[0]
-    return value
-
-
 def _outermost_literals(value: dict) -> list[dict]:
     def outside(node: dict) -> list[dict]:
         return [] if node[KIND_KEY] in CODE_THAT_FINISHES_FIRST | {COMPOUND_LITERAL} else inner(node)
@@ -324,7 +318,7 @@ def _is_unary(node: dict, opcode: str) -> bool:
 
 def _functions_used_as_values(unit: Unit, second_names: frozenset[str]) -> Iterable[FunctionKey]:
     in_unit = list(unit.nodes())
-    called = {id(_without_casts(inner(node)[0])) for node in in_unit if node[KIND_KEY] == CALL}
+    called = {id(without_casts(inner(node)[0])) for node in in_unit if node[KIND_KEY] == CALL}
     for node in in_unit:
         if _names_a_function(node) and id(node) not in called:
             name = node["referencedDecl"][NAME_KEY]
@@ -351,7 +345,7 @@ class _Function:
         self.fresh = ({name for name, _ in stored} - others) & self.private & {node["id"] for node in declared}
 
     def _is_a_new_block(self, value: dict) -> bool:
-        value = _without_casts(value)
+        value = without_casts(value)
         return value.get("value") == "0" or (value[KIND_KEY] == CALL and called_function(value) in self.program.allocators)
 
     def locations(self, lvalue: dict) -> frozenset[_Location]:
@@ -532,7 +526,7 @@ class _EvaluationOrder:
 
     def _assignment_effects(self, function: _Function, node: dict, unfinished: frozenset[_Location]) -> _Effects:
         target = function.locations(inner(node)[0])
-        if node["opcode"] == ASSIGNMENT and (value := _without_casts(inner(node)[1])).get("opcode") == ASSIGNMENT:
+        if node["opcode"] == ASSIGNMENT and (value := without_casts(inner(node)[1])).get("opcode") == ASSIGNMENT:
             unfinished -= function.locations(inner(value)[0])
         if changed := [function.shown(location) for location in target & unfinished if location.name]:
             self._report(node, f"changes {min(changed)} twice")

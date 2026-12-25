@@ -19,7 +19,7 @@ from leanc.rules.loop_sites import MatchedLoop
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
 
 PROGRAM = "program.c"
-MODELS = "models.i"
+MODELS = "models.c"
 UNWIND = 6
 CHANGED = "the last element is unchanged"
 KEPT = "the bytes behind the range are unchanged"

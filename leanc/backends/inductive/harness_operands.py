@@ -22,9 +22,9 @@ OPERANDS_DIR = "operands"
 LITERALS = "literals"
 NO_POINTER_CHECKS = "has an access through a pointer that Lean C cannot check"
 NOT_TOLD_TO_THE_EDITABLE_CODE = {
-    "member_arrays": "the inductive harness declares a struct with an array of {parts}, which no unit of the cbmc gate does; Lean C reads "
+    "member_arrays": "the inductive harness has a struct with an array of {parts}, which no unit of the cbmc gate has; Lean C reads "
     "the editable code there and did not learn that its pointers may point into such an array; declare the struct in a header that the cbmc "
-    "harness includes too",
+    "harness includes too, or, for a struct of a system header, declare an object of it in the cbmc harness",
     LITERALS: "the inductive harness keeps or passes on {parts}, and no unit of the cbmc gate has a string literal that a pointer keeps; "
     "Lean C puts the checks for writes to string literals into the editable code there; initialise an array with the string "
     "(`const char text[] = \"...\";`)",

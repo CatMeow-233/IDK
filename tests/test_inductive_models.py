@@ -17,7 +17,7 @@ from loop_contract_support import ACCEPTANCE_FIXTURES
 
 COPY_FIXTURES = ACCEPTANCE_FIXTURES / "copy"
 MODELLED_FUNCTIONS = ("memcpy", "memmove", "memset")
-HAVOC = "__CPROVER_havoc_slice(slice, n);\n        __VERIFIER_leanc_after_havoc(kept, dst, n, way);"
+FORGET = "LEANC_FORGET(dst, n)\n"
 MODEL_LABELS = {
     "memcpy_overlap": "leanc_model: memcpy src/dst overlap",
     "memcpy_source": "leanc_model: memcpy source region readable",
@@ -172,24 +172,6 @@ STAMP_COPIES = {
 }
 STAMP_KEPT = "the stamp keeps its last byte"
 ELEMENT_SIZE = 8
-ASSIGNED_WORDS = """__CPROVER_size_t nondet_size_t(void);
-int main(void)
-{
-    unsigned words[4] = {0u, 0u, 0u, 0u};
-    __CPROVER_size_t n = nondet_size_t();
-    __CPROVER_assume(n >= 1 && n < 4);
-    for (__CPROVER_size_t i = 0; i < n; i++)
-    __CPROVER_assigns(i, __CPROVER_object_upto(words, n * 4))
-    __CPROVER_loop_invariant(i <= n)
-    __CPROVER_decreases(n - i)
-    {
-        words[i] = 0;
-    }
-    __CPROVER_assert(n < 3 || words[2] == 0, "the last word keeps its value");
-    __CPROVER_assert(words[n] == 0, "the next word keeps its value");
-    return 0;
-}
-"""
 HAVOC_SLICE_WRITE_CHECK = "assertion havoc_slice W_OK(slice, n)"
 DESTINATION_CASE_SUFFIX = "_destination"
 
@@ -202,8 +184,8 @@ def _program(tmp_path: Path, program: str, models: str | None = None) -> list[di
 
 def _without_havoc(text: str, function: str) -> str:
     start = text.index(f"void *{function}(")
-    at = text.index(HAVOC, start)
-    return text[:at] + text[at + len(HAVOC) :]
+    at = text.index(FORGET, start)
+    return text[:at] + text[at + len(FORGET) :]
 
 
 def _table_index_failures(results: list[dict]) -> list[dict]:
@@ -214,9 +196,8 @@ def test_the_models_define_the_three_copy_functions_each_with_a_havoc():
     text = INDUCTIVE_MODELS.read_text(encoding="utf-8")
     assert INDUCTIVE_MODELS.parent.name == "runtime"
     assert [text.count(f"void *{function}(") for function in MODELLED_FUNCTIONS] == [1, 1, 1]
-    assert text.count(HAVOC) == len(MODELLED_FUNCTIONS)
-    for function in MODELLED_FUNCTIONS:
-        assert _without_havoc(text, function).count(HAVOC) == len(MODELLED_FUNCTIONS) - 1
+    bodies = text.split("\nvoid *")
+    assert [FORGET in body for body in bodies] == [False, *(True for _ in MODELLED_FUNCTIONS), False]
     assert sorted(label for label in MODEL_LABELS.values() if f'"{label}"' in text) == sorted(MODEL_LABELS.values())
 
 
@@ -275,7 +256,7 @@ def test_each_model_havoc_is_load_bearing(needs_cbmc, tmp_path, function):
 def test_a_copy_of_any_size_makes_the_last_word_arbitrary(needs_cbmc, tmp_path, function, window):
     program, models = LAST_WORD.format(copy=WORD_COPIES[function]), inductive_models_text(WORD_SIZE, window)
     assert [result["description"] for result in failed(_program(tmp_path, program, models))] == [LAST_WORD_KEPT]
-    by_cbmc = models.replace("        __VERIFIER_leanc_after_havoc(kept, dst, n, way);\n", "")
+    by_cbmc = models.replace("__VERIFIER_leanc_after_havoc(kept, dst, n, way); \\\n", "\\\n")
     assert by_cbmc != models and not failed(_program(tmp_path, program, by_cbmc))
 
 
@@ -294,10 +275,3 @@ def test_a_copy_across_two_members_makes_the_part_in_the_first_arbitrary(needs_c
     assert [result["description"] for result in failed(_program(tmp_path, program, models))] == [STAMP_KEPT]
     by_cbmc = models.replace(" + __VERIFIER_leanc_zero_symex_does_not_know();", ";")
     assert by_cbmc != models and not failed(_program(tmp_path, program, by_cbmc))
-
-
-def test_a_loop_contract_makes_the_whole_assigned_range_arbitrary(needs_cbmc, tmp_path):
-    models = inductive_models_text(WORD_SIZE)
-    assert [result["description"] for result in failed(_program(tmp_path, ASSIGNED_WORDS, models))] == [LAST_WORD_KEPT]
-    by_cbmc = models.replace("void __CPROVER_contracts_write_set_havoc_slice(", "void unused_havoc_slice(")
-    assert by_cbmc != models and not failed(_program(tmp_path, ASSIGNED_WORDS, by_cbmc))

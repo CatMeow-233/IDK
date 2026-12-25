@@ -9,7 +9,7 @@ from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESS
 from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
 from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS, snapshot_file
 from leanc.backends.clang import sandbox_visible_path
-from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_records, project_unit
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_declarations, project_unit
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
@@ -290,7 +290,7 @@ class _Unit:
         except RecursionError:
             return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
         problem = self.changed_meaning(view, inserted.for_clang)
-        member_arrays = elements.in_member_arrays(project_records(tree, self.ctx.snapshot_dir))
+        member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
         tells = WholeProgram(member_arrays, literals_behind_pointers(root, view), writers_used_as_values(root))
         return ReadUnit(problem or text, tree, inserted, tells)
 

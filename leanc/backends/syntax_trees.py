@@ -21,7 +21,7 @@ from leanc.rules.clang_tree import RefusedCode, children, has_source, nodes
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.symbol_names import is_renamed_by_the_project
 
-__all__ = ["AST_DUMP_FLAGS", "file_role", "is_read", "project_records", "project_unit"]
+__all__ = ["AST_DUMP_FLAGS", "file_role", "is_read", "project_declarations", "project_unit"]
 
 AST_DUMP_FLAGS = ("-fsyntax-only", "-Xclang", "-ast-dump=json")
 ALIAS_ROOTS = ("/proc/", "/dev/")
@@ -60,8 +60,8 @@ def is_read(declaration: dict, snapshot: Path) -> bool:
     return _is_in_the_project(declaration, snapshot)
 
 
-def project_records(unit: Unit, snapshot: Path) -> list[dict]:
-    return [node for declaration in unit.declarations if _is_in_the_project(declaration, snapshot) for node in nodes(declaration) if node[KIND_KEY] == RECORD_DECL]
+def project_declarations(unit: Unit, snapshot: Path) -> list[dict]:
+    return [declaration for declaration in unit.declarations if _is_in_the_project(declaration, snapshot)]
 
 
 def project_unit(source: str, root: dict, text: str, snapshot: Path) -> Unit:

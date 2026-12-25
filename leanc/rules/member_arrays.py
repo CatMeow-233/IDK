@@ -4,10 +4,10 @@ import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from leanc.rules.clang_nodes import (
-    ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, SUBSCRIPT, UNARY_OPERATOR, inner, nodes,
+from leanc.rules.clang_nodes import ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, SUBSCRIPT, UNARY_OPERATOR, inner
+from leanc.rules.clang_tree import (
+    FIELD_DECL, MEMBER, RECORD_DECL, IntegerType, Wrap, end_offset, nodes, source_offset, spelled_type, without_casts,
 )
-from leanc.rules.clang_tree import CASTS, FIELD_DECL, MEMBER, PARENTHESES, IntegerType, Wrap, end_offset, source_offset, spelled_type
 from leanc.rules.constant_values import EvaluatedCode
 
 __all__ = ["ElementKinds", "PointerAccess", "pointer_accesses"]
@@ -16,6 +16,8 @@ POINTER_KIND = "pointer"
 ADDITIONS = frozenset({"+", "-"})
 INTEGER_LITERAL = "IntegerLiteral"
 STATEMENT_EXPRESSION = "StmtExpr"
+RECORD_TYPE = "RecordType"
+TYPE_KEYS = ("type", "argType")
 ENDS_OF_THE_ARITHMETIC = frozenset({CALL, STATEMENT_EXPRESSION})
 ELEMENT, POINTER = ("(*({ &", "; }))"), ("({ ", "; })")
 _TAG_WORD_RE = re.compile(r"\b(?:struct|union|enum)\b\s*")
@@ -49,20 +51,33 @@ class ElementKinds:
         integer = self.integers.get(name)
         return name if integer is None else f"{'signed' if integer.signed else 'unsigned'} {integer.bits}"
 
-    def in_member_arrays(self, records: Iterable[dict]) -> frozenset[str]:
-        members = (spelled_type(node["type"]) for record in records for node in nodes(record) if node["kind"] == FIELD_DECL)
-        return frozenset().union(*(self.of(member) for member in members if "[" in member))
+    def in_member_arrays(self, project: Iterable[dict], declarations: Iterable[dict]) -> frozenset[str]:
+        records, pending = _records_by_name(declarations), list(project)
+        found: set[str] = set()
+        while pending:
+            types = {(spelled_type(node.get(key)), node["kind"]) for node in nodes(pending.pop()) for key in TYPE_KEYS}
+            for spelled, declared_as in types:
+                kinds = self.of(spelled)
+                if declared_as == FIELD_DECL and "[" in spelled:
+                    found |= kinds
+                for name in kinds:
+                    pending.extend(records.pop(name, ()))
+        return frozenset(found)
 
 
-def _without_casts(node: dict) -> dict:
-    while node["kind"] in (PARENTHESES, *CASTS):
-        [node] = inner(node)
-    return node
+def _records_by_name(declarations: Iterable[dict]) -> dict[str | None, list[dict]]:
+    written = [node for declaration in declarations for node in nodes(declaration)]
+    names = {node["decl"]["id"]: _name(spelled_type(node["type"])) for node in written if node["kind"] == RECORD_TYPE}
+    records: dict[str | None, list[dict]] = {}
+    for record in written:
+        if record["kind"] == RECORD_DECL:
+            records.setdefault(record.get("name") or names.get(record["id"]), []).append(record)
+    return records
 
 
 def _is_moved(node: dict) -> bool:
     is_sum = node["kind"] == BINARY_OPERATOR and node["opcode"] in ADDITIONS and "*" in spelled_type(node["type"])
-    return (is_sum or node["kind"] == SUBSCRIPT) and all(_without_casts(part)["kind"] != INTEGER_LITERAL for part in inner(node))
+    return (is_sum or node["kind"] == SUBSCRIPT) and all(without_casts(part)["kind"] != INTEGER_LITERAL for part in inner(node))
 
 
 def _holds_a_moved_pointer(pointer: dict) -> bool:
