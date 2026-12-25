@@ -12,7 +12,7 @@ from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
-from leanc.backends.cbmc.text_models import with_formats_read, with_formats_written
+from leanc.backends.cbmc.text_models import CHECKS_ON_AGAIN, with_formats_read, with_formats_written
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
     BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_WRITERS, MOVING_ALLOCATOR, OWN_ALLOCATORS,
@@ -72,7 +72,6 @@ UNKNOWN_TYPED_BLOCKS = "leanc_unknown_typed_blocks"
 ASSIGNED_RANGE_HOOK = "__CPROVER_contracts_write_set_havoc_slice"
 OBJECTS_LINE = '#line 1 "<builtin-library-leanc_objects>"\n'
 WRITE_ENDS_LINE = '#line 1 "<builtin-library-leanc_write_ends>"\n'
-CHECKS_ON_AGAIN = "#pragma CPROVER check pop\n"
 CUTS_A_MEMBER = """#line 1 "<builtin-library-leanc_cuts_a_member>"
 static __CPROVER_bool __VERIFIER_leanc_cuts_a_member(__CPROVER_size_t size, __CPROVER_size_t at, __CPROVER_size_t n)
 {{

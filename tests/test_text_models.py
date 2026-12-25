@@ -101,7 +101,8 @@ def test_the_model_and_the_c_library_agree_on_random_formats_and_values(tmp_path
     assert run.returncode == 0, run.stdout
 
 
-PROGRAM = """#include <limits.h>
+PROGRAM = """#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -133,6 +134,8 @@ WRONG = {
     "no buffer": ('snprintf(NULL, 1, "%d", 1);', TEXT_FITS),
     "the buffer as an argument": ('snprintf(text, sizeof text, "%s!", text);', TEXT_APART),
     "a part of the buffer as an argument": ('sprintf(text, "%c%s", 97, text + 2);', TEXT_APART),
+    "a string that ends where the text starts": ('snprintf(text + 3, 5, "%s", text);', TEXT_APART),
+    "an error number that stays zero": ('errno = 0; snprintf(small, sizeof small, "x"); __CPROVER_assert(errno == 0, "zero");', "zero"),
     "a text longer than an int": ('snprintf(NULL, 0, "%*d%*d", INT_MAX, 1, INT_MAX, 1);', "the length of the text that snprintf makes fits an int"),
 }
 RIGHT = {
@@ -225,6 +228,12 @@ def test_a_program_that_prints_literals_only_keeps_the_model_that_reads_nothing(
     (tmp_path / UNIT).write_text('#include <stdio.h>\nint main(void) { return printf("%s %d", "text", 1) + fprintf(stderr, "x"); }\n')
     table = symbol_table(tmp_path, UNIT)
     assert formats_in_use([table], called_library_functions([table])[0]) == {}
+
+
+@pytest.mark.parametrize("texts", [("%d",), ("ab", "ac", "abc", "a", "bb"), ("caf\u00e9", "cafe?", "")])
+def test_each_format_has_one_branch_and_every_way_out_reports_an_unknown_one(texts):
+    text = with_formats_written(model_sections()["snprintf"], texts, are_complete=True)
+    assert text.count("length = ") == len(texts) and text.count(UNKNOWN_FORMAT) == text.count("else {")
 
 
 def test_a_refused_call_ends_its_paths_and_shows_no_text(tmp_path):

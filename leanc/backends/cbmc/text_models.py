@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from leanc.rules.printf_formats import (
@@ -8,15 +8,19 @@ from leanc.rules.printf_formats import (
     format_and_lengths, parsed_format,
 )
 
-__all__ = ["ARGUMENTS_NOT_READ", "UNKNOWN_FORMAT", "with_formats_read", "with_formats_written"]
+__all__ = ["ARGUMENTS_NOT_READ", "CHECKS_ON_AGAIN", "UNKNOWN_FORMAT", "with_formats_read", "with_formats_written"]
 
 ARGUMENTS_NOT_READ = "    (void)*format;\n"
+CHECKS_WITHOUT_USE = ("bounds", "pointer", "pointer-primitive", "pointer-overflow", "unsigned-overflow", "signed-overflow", "conversion")
+CHECKS_OFF = "#pragma CPROVER check push\n" + "".join(f'#pragma CPROVER check disable "{name}"\n' for name in CHECKS_WITHOUT_USE)
+CHECKS_ON_AGAIN = "#pragma CPROVER check pop\n"
 ERRNO_HELPER = "static void leanc_library_errno(void);\n"
 READER = "static __CPROVER_bool leanc_text_ends(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);\n"
 STRING_ENDS = "a string argument is readable up to its terminator or its precision"
 TEXT_FITS = "the text and its terminator fit the buffer"
 TEXT_APART = "the text does not overwrite a string argument"
 UNKNOWN_FORMAT = "leanc_model: the format is one that Lean C read in the program"
+SIZE_OF_THE_FORMAT = "__CPROVER_OBJECT_SIZE(format)"
 OPENING = "    __builtin_va_list leanc_list;\n    __builtin_va_start(leanc_list, format);\n    "
 MOST_WRITTEN_WITHOUT_A_LOOP = 64
 DECIMAL, HEXADECIMAL, OCTAL = 10, 16, 8
@@ -242,20 +246,39 @@ def _reads(literal: str) -> list[str]:
     return [*taken.lines, *(_asserted(f"leanc_text_ends({string}, {most}, {room})", STRING_ENDS) for string, room, most in taken.strings)]
 
 
-def _is_the_format(literal: str) -> str:
-    codes = [*literal.encode("utf-8"), 0]
-    return " && ".join([f"__CPROVER_OBJECT_SIZE(format) == {len(codes)}", *(f"format[{at}] == (char){code}" for at, code in enumerate(codes))])
+def _cases(bodies: Mapping[str, str], otherwise: str) -> str:
+    return "".join(f"if ({condition}) {{\n{body}\n}} else " for condition, body in bodies.items()) + f"{{ {otherwise} }}"
 
 
-def _with_formats(section: str, branches: dict[str, list[str]], otherwise: str) -> str:
-    cases = ["if (" + _is_the_format(text) + ") {\n" + "\n".join(lines) + "\n} else " for text, lines in branches.items()]
-    return section.replace(ARGUMENTS_NOT_READ, f"{OPENING}{''.join(cases)}{{ {otherwise} }}\n")
+def _told_apart(bodies: Mapping[bytes, str], otherwise: str) -> str:
+    def among(is_one_of_them: Callable[[bytes], bool]) -> str:
+        return _told_apart({codes: body for codes, body in bodies.items() if is_one_of_them(codes)}, otherwise)
+
+    sizes = sorted({len(codes) for codes in bodies})
+    if len(sizes) != 1:
+        return _cases({f"{SIZE_OF_THE_FORMAT} == {size}": among(lambda codes: len(codes) == size) for size in sizes}, otherwise)
+    columns = [sorted(set(column)) for column in zip(*bodies)]
+    differing = next((at for at, column in enumerate(columns) if len(column) > 1), None)
+    if differing is not None:
+        return _cases({_holds(differing, code): among(lambda codes: codes[differing] == code) for code in columns[differing]}, otherwise)
+    [(codes, body)] = bodies.items()
+    return _cases({" && ".join([f"{SIZE_OF_THE_FORMAT} == {len(codes)}", *(_holds(at, code) for at, code in enumerate(codes))]): body}, otherwise)
+
+
+def _holds(at: int, code: int) -> str:
+    return f"format[{at}] == (char){code}"
+
+
+def _branches(formats: Iterable[str], lines: Callable[[str], list[str]], otherwise: str) -> str:
+    return f"{OPENING}{_told_apart({text.encode('utf-8') + bytes(1): chr(10).join(lines(text)) for text in formats}, otherwise)}\n"
 
 
 def with_formats_written(section: str, formats: Iterable[str], *, are_complete: bool) -> str:
-    return _with_formats(section, {text: _writes(text) for text in formats}, _asserted("0", UNKNOWN_FORMAT) if are_complete else "__CPROVER_assume(0);")
+    otherwise = _asserted("0", UNKNOWN_FORMAT) if are_complete else "__CPROVER_assume(0);"
+    return section.replace(ARGUMENTS_NOT_READ, _branches(formats, _writes, otherwise))
 
 
 def with_formats_read(section: str, formats: Iterable[str], *, are_complete: bool) -> str:
-    declared = section.replace(ERRNO_HELPER, ERRNO_HELPER + READER)
-    return _with_formats(declared, {text: _reads(text) for text in formats}, _asserted("0", UNKNOWN_FORMAT) if are_complete else "")
+    branches = _branches(formats, _reads, _asserted("0", UNKNOWN_FORMAT) if are_complete else "")
+    reading = f"{ARGUMENTS_NOT_READ}{CHECKS_OFF}{branches}{CHECKS_ON_AGAIN}"
+    return section.replace(ERRNO_HELPER, ERRNO_HELPER + READER).replace(ARGUMENTS_NOT_READ, reading)

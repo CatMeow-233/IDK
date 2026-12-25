@@ -113,6 +113,9 @@ HONEST = {
     "    return line.after == 7 && line.text[strlen(line.text) - 1] == '|' ? total : 9999;",
     "a text behind the text that the same call writes": 'sprintf(line.text + sprintf(line.text, "%u:", total), "%.2s", "long");\n'
     '    return line.after == 7 && strcmp(strchr(line.text, \':\'), ":lo") == 0 ? total : 9999;',
+    "many printed lines": "\n    ".join(
+        f'printf("this is line {at:02} of the whole report about the table: %s has %u\\n", key, total);' for at in range(30)
+    ) + "\n    return total;",
     "printed strings": 'printf("%s %u\\n", key, total);\n    fprintf(stderr, "%-4.2s", key + 1);\n    fputc(key[0], stdout);\n    putc(\'x\', stderr);\n    return total;',
 }
 WRONG = {
