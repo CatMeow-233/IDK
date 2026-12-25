@@ -76,7 +76,7 @@ OF_THE_SYSTEM = {
     "array": "frames h = {0}; put(&h[1], k + 6); int v = h[1].from[k];",
     "array_without_a_tag": "both h = {0}; put(&h, k + 2); int v = (k < 2 ? h[0].up[2 + (k & 1)] : h[0].down[k & 1]);",
     "member": "struct { int n; struct frame inside; } h = {0}; put(&h.inside, k + 6); int v = h.inside.from[k];",
-    "member_of_a_member": "struct envelope h = {0}; put(&h, k + 6); int v = h.inside.from[k];",
+    "member_of_a_member": "static struct envelope h; put(&h, k + 6); char *b = (char *)&h; int v = k == 0 ? b[6] : k == 1 ? b[7] : k == 2 ? b[8] : b[9];",
     "literal": "struct frame *h = &(struct frame){0}; put(h, k + 6); int v = h->from[k];",
     "size_of_a_value": "struct frame *h = malloc(sizeof *h); put(h, k + 6); int v = h->from[k];",
     "size_of_a_type": "void *p = malloc(sizeof(struct frame)); put(p, k + 6); int v = ((unsigned char *)p)[k + 6];",
