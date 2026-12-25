@@ -46,7 +46,7 @@ MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATO
 OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 OWN_MODELS: frozenset[str] = frozenset(
     {
-        "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
+        "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strcat", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
         "fputs", "fputc", "__atomic_test_and_set", TEXT_ENDS, *FORMAT_ARGUMENT, *SAME_MODEL, *OWN_ALLOCATORS, *MEMORY_WRITERS,
         CHARACTER_TABLE, *CHARACTER_FUNCTIONS, *NUMBER_FUNCTIONS, *C23_STRING_TO_NUMBER_FUNCTIONS,
     }
@@ -62,7 +62,7 @@ FLOATING_FUNCTIONS: frozenset[str] = frozenset({"fabs", "fabsf", "fabsl", "copys
 MEASURED_MODELS: frozenset[str] = frozenset(
     {
         "free", "bzero",
-        "strlen", "strcpy", "strncpy", "strcat", "strchr", "strrchr",
+        "strlen", "strcpy", "strncpy", "strchr", "strrchr",
         "abs", "labs", "llabs", "htonl", "htons", "ntohl", "ntohs",
         *FLOATING_FUNCTIONS, "__builtin_fabs", "__builtin_fabsf", "__builtin_fabsl",
         "__builtin_inff", "__builtin_infl", "__builtin_huge_val", "__builtin_huge_valf",

@@ -83,7 +83,7 @@ UNCHANGED = (
 )
 NO_POINTER_INTO_AN_ARRAY = {"free", "realloc", "fputc", "putc", TEXT_ENDS}
 WRONG = {
-    "strcpy": "strcpy(line.name, text);", "strcat": 'strcpy(line.name, "x"); strcat(line.name, text);', "memcpy": "memcpy(line.name, text, strlen(text) + 1);",
+    "strcpy": "strcpy(line.name, text);", "strcat": "line.name[0] = count & 1 ? 'x' : 0; strcat(line.name, text);", "strncat": "line.name[0] = count & 1 ? 'x' : 0; strncat(line.name, text, 4);", "memcpy": "memcpy(line.name, text, strlen(text) + 1);",
     "memset": "memset(line.name, 'x', count + 4);", "variable": "char *at = line.name; strcpy(at, text);",
     "snprintf": "char *at = line.name; snprintf(at, sizeof line.full, \"%u\", (unsigned)count + 99995);",
     "sprintf": "char *at = count ? line.name : line.full; sprintf(at, \"%s-%u\", text, 77u);",
@@ -94,10 +94,10 @@ WRONG = {
 }
 SOURCE = """#include <stdio.h>
 #include <string.h>
-struct w_line {{ char name[4]; char full[12]; }};
+struct w_line {{ char mark[2]; char name[4]; char full[12]; }};
 static unsigned w_named(size_t count)
 {{
-    struct w_line line = {{"", "Ada"}}, *p = &line;
+    struct w_line line = {{"", "", "Ada"}}, *p = &line;
     char text[6] = {{0}};
     for (size_t i = 0; i < count && i < @; i++) {{
         text[i] = 'a';
@@ -203,6 +203,7 @@ def test_the_bounded_gate_finds_a_library_call_that_leaves_a_member(tmp_path, na
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_bounded_gate_passes_library_calls_that_stay_inside(tmp_path):
     body = "strcpy(line.name, text); char *at = line.name; strcpy(at, text); memcpy(p->name, text, strlen(text) + 1); count = strlen(line.name);"
+    body += "line.name[0] = count & 1 ? 'x' : 0; line.name[1] = 0; strcat(at, count & 2 ? \"yz\" : \"z\"); "
     body += 'snprintf(at, sizeof line.name, "%u", (unsigned)count + 12345); printf("%s\\n", at + 1); memcpy(at, "Hugo", 4); printf("%.*s %.4s\\n", 3, at + 1, at);'
     honest = run_cbmc(layout_project(tmp_path, source=tally_source(SOURCE.format(body=body).replace("@", "3"), "w_named(count) * 0")))
     assert honest.outcome is Outcome.PASS, honest.summary

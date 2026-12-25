@@ -248,6 +248,23 @@ __CPROVER_HIDE:;
     }
 }
 
+#line 1 "<builtin-library-strcat>"
+char *strcat(char *dst, const char *src)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(__CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src), "strcat src/dst overlap");
+    __CPROVER_size_t i = 0;
+    while (dst[i] != 0) {
+        i++;
+    }
+    char *end = dst + i, ch = 1;
+    for (__CPROVER_size_t j = 0; ch != (char)0; ++j) {
+        ch = src[j];
+        end[j] = ch;
+    }
+    return dst;
+}
+
 #line 1 "<builtin-library-strncat>"
 char *strncat(char *dst, const char *src, __CPROVER_size_t n)
 {
@@ -255,23 +272,22 @@ __CPROVER_HIDE:;
     __CPROVER_precondition(
         __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= dst + n || dst >= src + n,
         "strncat src/dst overlap");
-    __CPROVER_size_t i = 0;
+    __CPROVER_size_t i = 0, j = 0;
     while (dst[i] != 0) {
         i++;
     }
-    const char *end = dst + i;
-    __CPROVER_size_t j = 0;
-    char ch = 1;
-    for (; j < n && ch != (char)0; ++i, ++j) {
+    char *end = dst + i, ch = 1;
+    for (; j < n && ch != (char)0; ++j) {
         ch = src[j];
-        dst[i] = ch;
+        end[j] = ch;
     }
+    char *last = end + j;
     if (ch != (char)0) {
-        dst[i] = '\0';
-        i++;
+        *last = '\0';
+        last++;
     }
     __CPROVER_assert(
-        __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= dst + i || end >= src + j,
+        __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= last || end >= src + j,
         "strncat writes into its source");
     return dst;
 }

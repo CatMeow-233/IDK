@@ -215,7 +215,7 @@ def test_the_build_agrees_with_the_reference(tmp_path, needs_clang, source, opti
 @pytest.mark.parametrize(
     "source, some",
     [
-        (AGREEMENT, {"strcmp", "strncat", "strncpy", "strrchr", "calloc", "htonl", "copysignf", "exit"}),
+        (AGREEMENT, {"strcmp", "strcat to a member", "strncat", "strncpy", "strrchr", "calloc", "htonl", "copysignf", "exit"}),
         (VECTORS, {"_mm_subs_epu16", "_mm_adds_pi16", "_mm_cvtsi128_si32", "_MM_EXTRACT_FLOAT"}),
     ],
     ids=["library", "vectors"],

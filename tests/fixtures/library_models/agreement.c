@@ -104,6 +104,21 @@ static void check_copies(const char *left, const char *right, size_t n)
     }
 }
 
+static void check_text_added_to_a_member(const char *left, const char *right, size_t n)
+{
+    struct { char first[2], out[ROOM], behind[2]; } plain = {{FILL, FILL}, {0}, {FILL, FILL}}, limited = plain;
+    size_t length = length_of(left), before = length_of(right), added = length < n ? length : n;
+    strcpy(plain.out, right);
+    strcpy(limited.out, right);
+    AGREE(strcat(plain.out, left) == plain.out && strncat(limited.out, left, n) == limited.out, "result of a text added to a member");
+    for (size_t i = 0; i < ROOM; i++) {
+        AGREE(plain.out[i] == (i < before ? right[i] : i < before + length ? left[i - before] : 0), "strcat to a member");
+        AGREE(limited.out[i] == (i < before ? right[i] : i < before + added ? left[i - before] : 0), "strncat to a member");
+    }
+    AGREE(plain.first[1] == FILL && plain.behind[0] == FILL, "strcat beside a member");
+    AGREE(limited.first[1] == FILL && limited.behind[0] == FILL, "strncat beside a member");
+}
+
 static void check_searches(const char *text, int c)
 {
     const char *first = NULL, *last = NULL;
@@ -237,7 +252,7 @@ int main(void)
     int c = nondet_int();
     switch (nondet_int()) {
     case 0: check_comparisons(left, right, n); break;
-    case 1: check_copies(left, right, n); break;
+    case 1: check_copies(left, right, n); check_text_added_to_a_member(left, right, n); break;
     case 2: check_searches(left, c); break;
     case 3: check_memory(left, n, c); break;
     case 4: check_integers(c, nondet_long(), nondet_llong(), nondet_uint32_t()); break;
@@ -274,6 +289,7 @@ int main(void)
                 spell(right, b);
                 check_comparisons(left, right, n);
                 check_copies(left, right, n);
+                check_text_added_to_a_member(left, right, n);
             }
         }
         for (int c = 0; c < LETTERS; c++) {
