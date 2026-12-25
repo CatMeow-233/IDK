@@ -27,7 +27,7 @@ again:;
     p->row[at - A][i] = (float)(p->row[at][i] / y / z * y);
     *(v + step) = (float)(v[step] * z / y);
     if (kept < 0) {{ kept = (int)(p->row[at][i] / (float)z); goto again; }}
-    cells[step + p->of] = (int)(v[at + i] / y) + (p->u.on ? p->k + 8 : 0);
+    do cells[step + p->of] = (int)(v[at + i] / y) + (p->u.on ? p->k + 8 : 0); while (cells[step] < 0 && kept > 99);
     return cells[step + p->of] + kept + step;
 }}
 int main(void)

@@ -26,6 +26,8 @@ from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE
+from leanc.rules.loop_exits import loop_exits
+from leanc.rules.loop_headers import refuse_jumps_in_loop_headers
 from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
@@ -38,6 +40,7 @@ from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.truth_values import truth_value_checks
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
+from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.writable_literals import refuse_writable_literals
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -201,6 +204,7 @@ class _Unit:
     def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
+        refuse_jumps_in_loop_headers(root)
         refuse_misread_initialisers(root, view)
         refuse_inexact_overflow_checks(root, view, elements.integers)
         refuse_address_values(root, view)
@@ -236,10 +240,17 @@ class _Unit:
         reserved = INSERTED_NAME_RE.search(view) if mandatory or optional or truth_values or enum_reads else None
         if reserved is not None:
             raise RefusedCode(f"the text holds the name {reserved.group()}, which Lean C uses in the checks that it inserts")
-        statements = (*block_ends(root, view), *arbitrary_start_values(root))
+        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
         return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, statements, accesses)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
+        whole = self.read_every_function(text, root, tree)
+        if isinstance(whole.checked, str):
+            return whole
+        root, used = without_unused_library_functions(root, clang_view(text), text)
+        return whole if used == text else self.read_every_function(used, root, tree)
+
+    def read_every_function(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)
         try:
             inserted = self.insertions(root, view, elements)

@@ -11,6 +11,7 @@ from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST,
 from leanc.rules.dropped_checks import DROPPED_CHECK, dropped_checks
 from leanc.rules.evaluation_order import UNFIXED_ORDER, expressions_wp_may_order_differently
 from leanc.rules.frama_c_conversions import misread_conversions
+from leanc.rules.loop_headers import CONTINUE, JUMP_OF_ANOTHER_LOOP, jumps_in_loop_headers
 from leanc.rules.member_pointers import pointers_out_of_a_member
 from leanc.rules.symbol_names import names_every_verifier_may_misread
 
@@ -115,10 +116,17 @@ def _dropped_volatile(unit: Unit) -> Iterator[UnmodelledCode]:
                 yield UnmodelledCode(*node[PLACE_KEY], VOLATILE_DROPPED)
 
 
+def _continued_loops(unit: Unit) -> Iterator[UnmodelledCode]:
+    for declaration in unit.declarations:
+        for jump in jumps_in_loop_headers(declaration):
+            if jump[KIND_KEY] == CONTINUE:
+                yield UnmodelledCode(*jump[PLACE_KEY], JUMP_OF_ANOTHER_LOOP)
+
+
 def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCode]:
     units = [Unit(name, declared) for name, declared in declarations.items()]
     by_unit = chain.from_iterable(
-        chain(_used_bit_fields(unit), _members_of_hidden_types(unit), _dropped_volatile(unit)) for unit in units
+        chain(_used_bit_fields(unit), _members_of_hidden_types(unit), _dropped_volatile(unit), _continued_loops(unit)) for unit in units
     )
     misread = (UnmodelledCode(*node[PLACE_KEY], problem) for unit in units for node, problem in misread_conversions(unit))
     members = (UnmodelledCode(*node[PLACE_KEY], MEMBER_POINTER) for node in pointers_out_of_a_member(units))
