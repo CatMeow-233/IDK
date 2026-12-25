@@ -11,7 +11,18 @@ from leanc.foundation.runner import ProcResult
 from leanc.toolchain.cadical import cadical_directories
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["CADICAL_NAME", "OWN_SOLVER", "StuckSolver", "answered_in_full", "how_it_ran", "second_solver", "solver_name", "solver_statements"]
+__all__ = [
+    "CADICAL_NAME",
+    "EXTERNAL_SOLVER_FLAG",
+    "OWN_SOLVER",
+    "StuckSolver",
+    "answered_in_full",
+    "answers",
+    "how_it_ran",
+    "second_solver",
+    "solver_name",
+    "solver_statements",
+]
 
 EXTERNAL_SOLVER_FLAG = "--external-sat-solver"
 CADICAL_NAME = "CaDiCaL"

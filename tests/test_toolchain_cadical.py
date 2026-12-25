@@ -13,7 +13,7 @@ from leanc.pipeline import doctor
 from leanc.toolchain import cadical
 from leanc.toolchain.cadical import CADICAL_ENV, MEASURED_CADICAL, cadical_directories, cadical_problem, find_cadical
 from leanc.toolchain.environment import environment_info, toolchain
-from leanc.toolchain.tools import tool_version
+from leanc.toolchain.tools import find_cbmc, tool_version
 
 ROW = "cadical (cbmc and inductive gates)"
 UNSATISFIABLE_FORMULA = "p cnf 12 4\n1 0\n-1 12 0\n-12 0\n1 -12 0\n"
@@ -138,12 +138,40 @@ def test_the_toolchain_and_the_environment_name_the_solver(places):
     assert (row.path, row.version, row.available) == (path, "2.1.2", True)
 
 
-def test_doctor_says_what_is_used_and_why_nothing_is(places):
+def doctor_row(folder: Path, cbmc: str | None = None, sandbox: str = "none") -> doctor.Check:
+    return doctor._cadical_check(cbmc, folder, detect_sandbox(sandbox))
+
+
+def test_doctor_says_what_is_used_and_why_nothing_is(places, tmp_path):
     lean, path = places
-    missing = doctor._cadical_check()
+    missing = doctor_row(tmp_path)
     assert (missing.name, missing.ok, missing.required, missing.detail) == (ROW, False, False, "not used: not found")
     assert CADICAL_ENV in missing.fix
     unmeasured = solver(lean, "3.0.0")
-    assert doctor._cadical_check().detail == f"not used: {unmeasured} reports 3.0.0, not 2.1.2 or 1.7.3"
+    assert doctor_row(tmp_path).detail == f"not used: {unmeasured} reports 3.0.0, not 2.1.2 or 1.7.3"
     used = solver(path, "1.7.3")
-    assert (doctor._cadical_check().ok, doctor._cadical_check().detail) == (True, f"{used}: 1.7.3")
+    assert (doctor_row(tmp_path).ok, doctor_row(tmp_path).detail) == (True, f"{used}: 1.7.3")
+
+
+@pytest.mark.parametrize("sandbox", ["auto", "none"])
+def test_doctor_lets_cbmc_ask_the_installed_solver(tmp_path, needs_cbmc, sandbox):
+    path = find_cadical()
+    if path is None:
+        pytest.skip("CaDiCaL not installed")
+    row = doctor_row(tmp_path, find_cbmc(), sandbox)
+    assert (row.ok, row.detail, row.fix) == (True, f"{path}: {tool_version(path)}", "")
+
+
+def test_doctor_sees_that_the_solver_does_not_start_in_the_sandbox(tmp_path, needs_cbmc, needs_bwrap, monkeypatch):
+    path = find_cadical()
+    if path is None:
+        pytest.skip("CaDiCaL not installed")
+    own = tmp_path / "own"
+    own.mkdir()
+    hidden = tmp_path / "hidden"
+    hidden.symlink_to(path)
+    monkeypatch.setenv(CADICAL_ENV, write_executable(own / "cadical", f'exec {hidden} "$@"'))
+    assert doctor_row(tmp_path, find_cbmc()).ok
+    row = doctor_row(tmp_path, find_cbmc(), "auto")
+    assert not row.ok and row.detail.startswith(f"{own / 'cadical'}: {tool_version(path)}; gives CBMC no answer: ")
+    assert "not found" in row.detail
