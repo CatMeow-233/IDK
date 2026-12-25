@@ -16,7 +16,7 @@ int main(void)
     int rc = log_bytes(arg, in, n);
     LEANC_REACH("returned");
     assert(rc == (arg == NULL ? -1 : 0));
-    assert(l.used < 64);
+    assert(arg == NULL || (arg->used < 64 && arg->buf == mem));
     free(in);
     return 0;
 }
