@@ -13,7 +13,8 @@ from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, Wrap, end_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 
 __all__ = [
-    "INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "pointer_checks", "variables_that_start_arbitrary",
+    "INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "may_hold_a_pointer", "pointer_checks",
+    "variables_that_start_arbitrary",
 ]
 
 INSERTED_NAMES = "lean_c_pointer"
@@ -118,12 +119,12 @@ def pointer_checks(root: dict, text: str) -> tuple[Wrap, ...]:
     return tuple(checks)
 
 
-def _may_hold_a_pointer(spelled: str, typedefs: dict[str, set[str]]) -> bool:
+def may_hold_a_pointer(spelled: str, typedefs: dict[str, set[str]]) -> bool:
     if _POINTER_OR_RECORD_RE.search(spelled):
         return True
     meanings = [(word, named) for word in _WORD_RE.findall(spelled) for named in typedefs.get(word, ())]
     is_named_by_its_typedef = any(word in _WORD_RE.findall(named) for word, named in meanings)
-    return is_named_by_its_typedef or any(_may_hold_a_pointer(named, typedefs) for _, named in meanings)
+    return is_named_by_its_typedef or any(may_hold_a_pointer(named, typedefs) for _, named in meanings)
 
 
 def _passed_to_a_call(declaration: dict) -> set[str]:
@@ -145,7 +146,7 @@ def variables_that_start_arbitrary(root: dict) -> list[tuple[dict, dict]]:
         if declaration["kind"] == DECLARATIONS
         for variable in inner(declaration)
         if variable["kind"] == VAR_DECL and is_automatic(variable) and "init" not in variable
-        if _may_hold_a_pointer(type_text(variable), typedefs) and variable["id"] not in _passed_to_a_call(declaration)
+        if may_hold_a_pointer(type_text(variable), typedefs) and variable["id"] not in _passed_to_a_call(declaration)
     ]
 
 

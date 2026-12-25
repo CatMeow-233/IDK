@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from enum_operand_support import SOURCE, DirectRuns, enum_context
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
+from library_model_support import models_text, symbol_table
 from record_layout_support import HARNESS, layout_project, tally_source
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
@@ -16,14 +17,16 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
 from leanc.backends.cbmc.program_inputs import prepare_inputs
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, lost_store, unknown_pointers
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
+from leanc.rules.library_models import LOST_STORE
 
 HEAD = f'# 1 "{SOURCE}"\n'
 DECLARATIONS = """void *malloc(unsigned long); void *memcpy(void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
+void *realloc(void *, unsigned long); void *memset(void *, int, unsigned long); int memcmp(const void *, const void *, unsigned long);
 int nondet_int(void); _Bool nondet_bool(void); int *nondet_pointer(void); unsigned long nondet_ulong(void);
 struct view { int *cell; int count; }; struct view nondet_view(void); extern struct view shared;
 static int first[2], second[2];
@@ -32,6 +35,11 @@ static _Bool is_valid(const struct view *view) { return view->cell == first && v
 static int opened(struct view *view, int **cell, int mode) { if (mode < 0) return -1; view->cell = first; *cell = first; return 0; }
 """
 CLAIM = "the store is lost"
+ANY_COUNT = "unsigned long n = nondet_ulong(); __CPROVER_assume(1 <= n && n <= 2); int nines[2] = {9, 9};"
+ROWS = f"{ANY_COUNT} int **row = malloc(n * sizeof *row); if (!row) return 0; for (int i = 0; i < 2 && i < n; i++) row[i] = first;"
+GROWN = f"{ANY_COUNT} int **old = malloc(sizeof *old); if (!old) return 0; old[0] = first; int **p = realloc(old, (n + 1) * sizeof *p); if (!p) return 0;"
+WRITTEN = f"the pointer that {{}} gets in {SOURCE}:{DECLARATIONS.count(chr(10)) + 1} in main()"
+OPEN_ON_ONE_PATH = f"{ANY_COUNT} int *p; if (nondet_bool()) p = second;"
 EITHER = "__CPROVER_assume({0} == first || {0} == second);"
 STORE = "*({0}) = 9;"
 CHOSEN_BY_A_CONDITION = {
@@ -40,7 +48,7 @@ CHOSEN_BY_A_CONDITION = {
     "struct view v = nondet_view(); __CPROVER_assume(is_valid(&v)); STORE(v.cell)": "v.cell in main()",
     "struct view v; _Bool good = v.cell == first; if (!good) return 0; STORE(v.cell)": "v.cell in main()",
     "struct view v[2]; EITHER(v[1].cell) STORE(v[1].cell)": "v[1].cell in main()",
-    "struct view *v = malloc(sizeof *v); if (!v) return 0; EITHER(v->cell) STORE(v->cell)": "dynamic_object.cell in symex_dynamic()",
+    "struct view *v = malloc(sizeof *v); if (!v) return 0; EITHER(v->cell) STORE(v->cell)": "a pointer in a block of the heap (dynamic_object.cell)",
     "int k = nondet_int(); struct view v; __CPROVER_assume(0 <= k && k < 1 && v.cell == &first[k]); STORE(v.cell)": "v.cell in main()",
     "int *p; EITHER(p) STORE(p)": "p in main()",
     "int *p = nondet_pointer(); EITHER(p) STORE(p)": "p in main()",
@@ -52,6 +60,14 @@ CHOSEN_BY_A_CONDITION = {
     "struct view v; if (nondet_bool()) v.cell = second; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
     "struct view v; if (nondet_bool()) v.cell = second; __CPROVER_assume(is_valid(&v)); STORE(v.cell)": "v.cell in main()",
     "struct view v[2]; if (nondet_bool()) v[1].cell = second; EITHER(v[1].cell) STORE(v[1].cell)": "v[1].cell in main()",
+    f"{ANY_COUNT} int *p; EITHER(p) memcpy(p, nines, n * sizeof *p);": WRITTEN.format("memcpy()"),
+    f"{ANY_COUNT} int *p; EITHER(p) memset(p, 9, n * sizeof *p);": WRITTEN.format("memset()"),
+    f"{ANY_COUNT} int *p; if (nondet_bool()) p = second; EITHER(p) memcpy(p, nines, sizeof *p);": WRITTEN.format("memcpy()"),
+    f"{OPEN_ON_ONE_PATH} int *wanted = first; if (memcmp(&p, &wanted, sizeof p) != 0) return 0; memcpy(p, nines, n * sizeof *p);": WRITTEN.format("memcpy()"),
+    f"{OPEN_ON_ONE_PATH} if (p != &first[1]) return 0; memset(p - 1, 9, sizeof *p);": WRITTEN.format("memset()"),
+    f"{OPEN_ON_ONE_PATH} else {{ int *wanted = first; double bytes; memcpy(&bytes, &wanted, 8); *(double *)&p = bytes; }} memset(p, 9, n * sizeof *p);": WRITTEN.format("memset()"),
+    f"{OPEN_ON_ONE_PATH} if (!__CPROVER_same_object(p, first) || __CPROVER_POINTER_OFFSET(p) != 0) return 0; memcpy(p, nines, sizeof *p);": WRITTEN.format("memcpy()"),
+    f"{OPEN_ON_ONE_PATH} int *wanted = first; __CPROVER_assume(memcmp(&p, &wanted, sizeof p) == 0); STORE(p)": "p in main()",
 }
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in main()"
 AN_ADDRESS = "unsigned long a = nondet_ulong(); __CPROVER_assume(a == (unsigned long)first || a == (unsigned long)second);"
@@ -73,6 +89,14 @@ KNOWN_OBJECTS = [
     "int *p = first; char bytes[8]; memcpy(bytes, &p, 8); int *q; memcpy(&q, bytes, 8); EITHER(q) STORE(q)",
     "int *p = nondet_bool() ? &first[0] : (int *)0; if (p) STORE(p)",
     "int n = nondet_int(); __CPROVER_assume(0 <= n && n < 2); int *p = nondet_bool() ? &first[0] : (int *)0; if (p) STORE(p + n)",
+    f"{ANY_COUNT} struct view v; int *p; if (opened(&v, &p, nondet_int()) != 0) return 0; memcpy(p, nines, n * sizeof *p);",
+    f"{ANY_COUNT} int *p = malloc(n * sizeof *p); if (!p) return 0; memcpy(p, nines, n * sizeof *p); first[0] = p[n - 1];",
+    f"{ANY_COUNT} struct view v; int *p, *wanted = first; if (opened(&v, &p, nondet_int()) != 0 || memcmp(&p, &wanted, sizeof p) != 0) return 0; memcpy(p, nines, n * sizeof *p);",
+    f"{OPEN_ON_ONE_PATH} else p = first; int *wanted = first; __CPROVER_assume(memcmp(&p, &wanted, sizeof p) == 0); memcpy(p, nines, n * sizeof *p);",
+    f"{ROWS} memcpy(row[n - 1], nines, n * sizeof *nines);",
+    f"{ROWS} memset(row[0], 9, n * sizeof *nines);",
+    f"{GROWN} *p[0] = 9;",
+    f"{GROWN} memcpy(p[0], nines, n * sizeof *nines);",
 ]
 OF_THE_TARGETS = {
     ("unknown",): True,
@@ -177,10 +201,13 @@ def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool
     assert isinstance(read.text, str), read.text
     unit = tmp_path / "unit.i"
     unit.write_text(read.text, encoding="utf-8")
-    argv = ["cbmc", str(unit), "--unwind", "4", "--pointer-check", SHOW_POINTS_TO_SETS, "--json-ui"]
+    library = tmp_path / "+library_models.i"
+    library.write_text(models_text(symbol_table(tmp_path, str(unit))))
+    argv = ["cbmc", str(unit), str(library), "--unwind", "9", "--pointer-check", SHOW_POINTS_TO_SETS, "--trace", "--json-ui"]
     output = interpret_output(subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False).stdout)
     [claim] = [result for result in output.results or [] if result["description"] == CLAIM]
-    return claim["status"] == PROPERTY_VIOLATED, unknown_pointers(output.messages, [read.tree])
+    lost = [lost_store(result) for result in output.results if result["description"] == LOST_STORE and result["status"] == PROPERTY_VIOLATED]
+    return claim["status"] == PROPERTY_VIOLATED, [*lost, *unknown_pointers(output.messages, [read.tree])]
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -208,9 +235,12 @@ def test_a_pointer_without_a_known_object_is_reported(targets):
 
 
 @pytest.mark.parametrize("targets", OF_THE_TARGETS)
-def test_a_branch_of_a_memory_function_that_no_object_reaches_is_not_reported(targets):
-    message = {"Pointer": "cast(__VERIFIER_leanc_store::dst!0@2 + 1, empty*)", "PointsToSet": list(targets)}
-    assert len(unknown_pointers([message], [])) == (OF_THE_TARGETS[targets] and targets != ())
+@pytest.mark.parametrize("pointer, is_judged", [("load::src", True), ("store::dst", None), ("store_unknown_size::dst", False), ("way::dst", False)])
+def test_the_pointer_a_memory_function_gets_is_judged_and_not_its_branches(targets, pointer, is_judged):
+    message = {"Pointer": f"cast(__VERIFIER_leanc_{pointer}!0@2 + 1, empty*)", "PointsToSet": list(targets)}
+    if is_judged is None:
+        is_judged = bool(targets) and "unknown" not in targets
+    assert bool(unknown_pointers([message], [])) == (OF_THE_TARGETS[targets] and is_judged)
 
 
 def test_an_unknown_target_beside_an_object_counts_only_where_a_condition_can_choose_it():

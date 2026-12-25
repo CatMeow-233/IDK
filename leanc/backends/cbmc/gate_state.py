@@ -236,7 +236,7 @@ class CbmcGate:
             defined,
             malloc_may_fail=self.ctx.spec.verification.malloc_may_fail,
             own_allocators=self.inputs.trees is None or may_misread_a_block_size(self.inputs.trees),
-            objects=object_sizes(unit.symbols for unit in (harness, *editable)),
+            objects=lambda: object_sizes(unit.symbols for unit in (harness, *editable)),
         )
         if models is not None:
             self.inputs = with_library_models(self.ctx, self.inputs, models.text)
@@ -304,8 +304,10 @@ class CbmcGate:
         self.harness_conditions = sites[-1]
 
     def refuse_unknown_pointers(self, run: CbmcRun) -> None:
-        found = unknown_pointers(run.output.messages, self.inputs.trees)
-        self.details[UNKNOWN_POINTERS_DETAIL] = found
+        self.refuse_pointers(unknown_pointers(run.output.messages, self.inputs.trees))
+
+    def refuse_pointers(self, found: Sequence[str]) -> None:
+        self.details[UNKNOWN_POINTERS_DETAIL] += found
         if found:
             diagnostic = unknown_pointer_diagnostic(found)
             self.diagnostics.append(diagnostic)
