@@ -176,7 +176,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | inductive harness（`inductive.harness`） | 可信（批准、雜湊鎖定） | 它就是 inductive 的形式化規格：狀態不變量（`LEANC_ASSUME`）、claimed 呼叫與之後的斷言。結構規則見 [spec-format.md](spec-format.md)，違反是 `ERROR` |
 | 迴圈契約檔（`inductive.contracts`） | 不受信任（模型或人的提案） | 白名單子句文法；只有呈現結果插入 `cbmc --preprocess` 輸出；CBMC 證明每個子句，沒有子句被假設；修改它不影響批准 |
 | 複製模型 `leanc/data/runtime/inductive_models.c` | 可信（Lean C 自帶） | `memcpy` / `memmove` / `memset` 保留 CBMC 5.95.1 函式庫的前置條件（`memcpy` 不重疊、來源 `r_ok`、目的 `w_ok`），`n > 0` 時以 `__CPROVER_havoc_slice`（DFCC 在這裡對照 assigns）與前後的 `__VERIFIER_leanc_before_store`、`__VERIFIER_leanc_after_havoc`（補上它漏掉的位元組）讓目的內容任意；都不能拿掉（只斷言的模型會隱藏依內容而定的缺陷，CBMC 自己的 havoc 會漏掉最後一個元素） |
-| 範圍模型（`leanc/data/runtime/library_models.c` 的 `__CPROVER_contracts_write_set_havoc_slice`） | 可信（Lean C 自帶） | 契約含 `__CPROVER_object_upto` 時連結到 verify 程式，取代 DFCC 自己讓範圍變為任意值的函式：CBMC 5.95.1 的那一個在大小不是常數時漏掉位元組。模型以斷言檢查範圍內的任一位元組都已改變；大小未知的堆積區塊中，範圍在元素中間結束或位於一個元素之內（堆積上矩陣的一列）時斷言失敗 → `contract_rejected` |
+| 範圍模型（`leanc/data/runtime/library_models.c` 的 `__CPROVER_contracts_write_set_havoc_slice`） | 可信（Lean C 自帶） | 契約含 `__CPROVER_object_upto` 時連結到 verify 程式，取代 DFCC 自己讓範圍變為任意值的函式：CBMC 5.95.1 的那一個在大小不是常數時漏掉位元組。模型以斷言檢查範圍內的任一位元組都已改變；大小未知的堆積區塊中，範圍在元素中間結束或位於一個元素之內（堆積上矩陣的一列）時斷言失敗 → 以位元組陣列的區塊重跑；仍失敗則為 `contract_rejected` |
 | 函式庫模型 `leanc/data/runtime/library_models.c` | 可信（Lean C 自帶，兩個 CBMC 關卡共用） | 有界關卡只在程式呼叫其中的函式時加入；inductive 關卡一律連結（`trusted_2_library`），因為複製模型使用其中的函式；見「函式庫模型」 |
 | `cbmc`、`goto-cc`、`goto-instrument` | 獨立裁判（版本鎖定） | 三者的版本行都必須恰好有一個 `(cbmc-X.Y.Z)` 標記、彼此相同且屬於 `TESTED_INDUCTIVE_CBMC`（只有 5.95.1），`goto-cc` 必須以 gcc 身分執行；否則 `ERROR` |
 
