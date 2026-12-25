@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import pytest
+from clang_tree_support import problems_at_lines
+from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
+from front_end_words_support import run_in
+
+from leanc.rules.folded_literals import FOLDED_LITERAL
+from leanc.toolchain.tools import find_clang
+
+TYPES = (
+    "struct frame { int kind; int a[2]; struct { int x, y; } in; }; struct held { struct frame *f; int *n; }; union one { struct frame *f; long l; }; "
+    "struct fixed { struct frame *const f; }; typedef struct frame *const frame; typedef const struct held entry, table; static struct frame named = {1};"
+)
+FRAME = "(struct frame){1, {1, 1}, {1, 1}}"
+FOLDED = {
+    "pointer": (f"static struct frame *const p = &{FRAME};", "p->kind"),
+    "another member": (f"static struct frame *const p = &{FRAME};", "p->in.y"),
+    "array member": (f"static struct frame *const p = &{FRAME};", "p->a[1]"),
+    "external": (f"struct frame *const p = &{FRAME};", "p->kind"),
+    "pointer to const": (f"static const struct frame *const p = &{FRAME};", "((struct frame *)p)->kind"),
+    "typedef": (f"static frame p = &{FRAME};", "p->kind"),
+    "conditional": (f"static struct frame *const p = 1 ? &{FRAME} : 0;", "p->kind"),
+    "number": ("static int *const p = &(int){1};", "*p"),
+    "pointer to a member": (f"static int *const p = &{FRAME}.in.x;", "*p"),
+    "pointer to an array member": (f"static int *const p = {FRAME}.a;", "p[1]"),
+    "struct": (f"static const struct held p = {{&{FRAME}, 0}};", "p.f->kind"),
+    "number of a struct": ("static table p = {0, &(int){1}};", "*p.n"),
+    "union": (f"static const union one p = {{&{FRAME}}};", "p.f->kind"),
+    "array of pointers": (f"static struct frame *const p[2] = {{&{FRAME}}};", "p[0]->kind"),
+    "array of structs": (f"static entry p[] = {{{{&{FRAME}}}}};", "p[0].f->kind"),
+    "literal in a literal": (f"static const struct held *const p = &(const struct held){{&{FRAME}}};", "p->f->kind"),
+    "behind another object": (f"static table t = {{&{FRAME}}}; static table *const p = &t;", "p->f->kind"),
+}
+READ = {
+    "pointer that changes": (f"static struct frame *p = &{FRAME};", "p->kind"),
+    "struct that changes": (f"static struct held p = {{&{FRAME}, 0}};", "p.f->kind"),
+    "constant member alone": (f"static struct fixed p = {{&{FRAME}}};", "p.f->kind"),
+    "object with a name": ("static struct frame *const p = &named;", "p->kind"),
+    "array": ("static int *const p = (int[]){1, 1};", "p[1]"),
+    "whole array": ("static int (*const p)[2] = &(int[2]){1, 1};", "(*p)[1]"),
+    "array of frames": (f"static struct frame *const p = (struct frame[]){{{FRAME}}};", "p->kind"),
+}
+IN_A_FUNCTION = f"static int f(void) {{ struct frame *const p = &{FRAME}; p->kind = 2; return p->kind == 2 && one; }}"
+UNCHANGED = {
+    "typedef of a struct without a name": f"typedef struct {{ struct frame *f; }} unnamed; static unnamed p = {{&{FRAME}}}, q[2] = {{{{&{FRAME}}}}};",
+    "value": f"static const struct frame p = {FRAME}; static const struct fixed q[] = {{(struct fixed){{&named}}}};",
+    "in a function": f"static int one; {IN_A_FUNCTION}",
+    "const literal": "static const struct frame *const p = &(const struct frame){1};",
+    "const literal in a table": "static table p[] = {{(struct frame *)&(const struct frame){1}}};",
+}
+
+
+def result_of(tmp_path, level: str, declarations: str, code: str) -> int:
+    (tmp_path / "probe.c").write_text(f"{TYPES}\nstatic int one = 1; {declarations}\nint main(void) {{ {code} }}\n", encoding="utf-8")
+    built = run_in(tmp_path, [str(find_clang()), "-std=c17", "-w", level, "-o", "probe", "probe.c"])
+    assert built.returncode == 0, built.stderr
+    return run_in(tmp_path, ["./probe"]).returncode
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("name", [*FOLDED, *READ])
+@pytest.mark.parametrize("level", ["-O0", "-O2"])
+def test_clang_reads_the_first_value_of_a_literal_behind_a_constant_object(tmp_path, name, level):
+    declaration, place = (FOLDED | READ)[name]
+    assert result_of(tmp_path, level, declaration, f"{place} = 2; return {place} == 2 && one;") == (name not in FOLDED)
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_clang_reads_a_literal_of_a_function_as_the_program_left_it(tmp_path):
+    assert result_of(tmp_path, "-O0", IN_A_FUNCTION, "return f();") == 1
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("name", [*FOLDED, *READ, *UNCHANGED])
+def test_only_a_literal_that_clang_folds_is_refused(tmp_path, name):
+    declaration = UNCHANGED.get(name) or (FOLDED | READ)[name][0]
+    text = f"{TYPES}\n\n{declaration}\n"
+    problem, _ = converted(enum_context(tmp_path), f'# 1 "{SOURCE}"\n{text}')
+    in_wp = [line for line, problem in problems_at_lines(tmp_path, text) if problem == FOLDED_LITERAL]
+    if name in FOLDED:
+        assert in_wp == [3] and FOLDED_LITERAL in problem.summary and is_refused_at(problem, 3, "`(")
+    else:
+        assert in_wp == [] and isinstance(problem, str), problem

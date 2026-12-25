@@ -25,6 +25,7 @@ from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
+from leanc.rules.folded_literals import refuse_folded_literals
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE, INSERTED_PREFIX
 from leanc.rules.loop_exits import loop_exits
@@ -261,6 +262,7 @@ class _Unit:
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
         refuse_outliving_temporaries(root, view)
+        refuse_folded_literals(root, view)
         rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root)))
         code = EvaluatedCode.of(root, view, elements.integers)
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
