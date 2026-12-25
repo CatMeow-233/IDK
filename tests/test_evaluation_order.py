@@ -209,7 +209,7 @@ NO_CHECK_CAN_BE_INSERTED = {
     "a parameter that moves before it is passed on": "static unsigned next_of(struct sink *s) { s++; return first_of(s); } unsigned f(struct sink *s, struct sink *t) { return s->len++ + next_of(t); }",
     "a parameter that moves after it is passed on": "static unsigned next_of(struct sink *s) { s++; return first_of(s); } static unsigned passed(struct sink *s) { return next_of(s); } "
     "unsigned f(struct sink *s, struct sink *t) { return s->len++ + passed(t); }",
-    "a function behind a pointer that reads behind a member": "static const struct { unsigned (*first)(struct sink *); int (*other)(int); } calls = {first_of, outside}; "
+    "a function behind a pointer that reads behind a member": "static const struct { unsigned (*first)(struct sink *); } calls = {first_of}; "
     "unsigned f(struct sink *s, struct sink *t) { return s->len++ + calls.first(t); }",
     "a function behind a pointer that a called function uses": "struct named { char *name; }; static unsigned initial(struct named *n) { return n->name[0]; } "
     "static const struct { unsigned (*first)(struct sink *); unsigned (*initial)(struct named *); } calls = {first_of, initial}; "
