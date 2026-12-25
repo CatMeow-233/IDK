@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from leanc.lang.clang_ast import FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules.address_values import is_a_member_offset
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, LOAD, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes,
     functions_of_several_units, inner, is_automatic, nodes, parts_of_the_object, type_text,
 )
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, end_offset, source_offset, typedefs_of
@@ -14,14 +14,15 @@ from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 
 __all__ = [
-    "INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "may_hold_a_pointer", "pointer_checks",
-    "points_to_an_object", "variables_that_start_arbitrary",
+    "INTEGER_TO_POINTER", "VECTOR_LENGTH", "arbitrary_start_values", "compares_objects", "is_a_computed_address", "may_hold_a_pointer", "pointer_checks",
+    "points_to_an_object", "points_to_data", "variables_that_start_arbitrary",
 ]
 
 FIRST, SECOND, RESULT, ANY_RESULT = (f"{INSERTED_PREFIX}pointer_{name}" for name in ("first", "second", "result", "any"))
 EQUALITIES = frozenset({"==", "!="})
 INTEGER_TO_POINTER = "IntegralToPointer"
 NUMBERS_AS_POINTERS = frozenset({"NullToPointer", INTEGER_TO_POINTER})
+VECTOR_LENGTH = " * sizeof("
 SWITCH, BLOCK, DECLARATIONS = "SwitchStmt", "CompoundStmt", "DeclStmt"
 _POINTER_OR_RECORD_RE = re.compile(r"\*|\b(?:struct|union|typeof)\b")
 _WORD_RE = re.compile(r"\w+")
@@ -51,9 +52,17 @@ def _is_a_number(pointer: dict) -> bool:
     return pointer.get("castKind") in NUMBERS_AS_POINTERS
 
 
+def points_to_data(operand: dict) -> bool:
+    spelled = type_text(operand).replace(VECTOR_LENGTH, "")
+    return "*" in spelled and _FUNCTION_POINTER_RE.search(spelled) is None
+
+
 def points_to_an_object(operand: dict) -> bool:
-    spelled = type_text(operand)
-    return "*" in spelled and _FUNCTION_POINTER_RE.search(spelled) is None and not _is_a_number(operand)
+    return points_to_data(operand) and not _is_a_number(operand)
+
+
+def is_a_computed_address(node: dict) -> bool:
+    return node.get("castKind") == INTEGER_TO_POINTER and any(part["kind"] == CALL or part.get("castKind") == LOAD for part in nodes(node))
 
 
 def compares_objects(node: dict) -> bool:
@@ -130,8 +139,9 @@ def _passed_to_a_call(declaration: dict) -> set[str]:
 
 
 def variables_that_start_arbitrary(root: dict) -> list[tuple[dict, dict]]:
-    has_assumptions = next(_assumptions(root), None) is not None
-    functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL] if has_assumptions else functions_of_several_units(root)
+    functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL]
+    if next(_assumptions(root), None) is None:
+        functions = functions_of_several_units(root)
     typedefs = typedefs_of(root)
     code = [node for function in functions for node in nodes(function)]
     in_a_switch = {id(inner(node)[-1]) for node in code if node["kind"] == SWITCH}

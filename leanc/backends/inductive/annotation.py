@@ -5,7 +5,7 @@ from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 
-from leanc.lang.c_expr import names_in, used_pointers
+from leanc.lang.c_expr import Clause, ObjectUpto, ObjectWhole, names_in, used_pointers
 from leanc.lang.c_lexer import CSource
 from leanc.rules.loop_contracts import LoopContract
 from leanc.rules.loop_sites import (
@@ -22,7 +22,7 @@ from leanc.rules.loop_sites import (
     loop_probe_label,
     loop_sites,
 )
-from leanc.rules.pointer_uses import not_null
+from leanc.rules.pointer_uses import NO_KNOWN_PLACE, known_place, not_null
 
 FOR = "for"
 FIRST_CLAUSE_RE = re.compile(r"[^;]*")
@@ -86,20 +86,38 @@ def _in_unit(unit: EditableUnit, matched: Sequence[MatchedLoop]) -> list[Matched
     return [item for item in matched if item.site.file == unit.rel]
 
 
-def _pointers_before(unit: EditableUnit, item: MatchedLoop) -> Iterator[str]:
-    contract, start = item.contract, item.site.start
-    set_by_the_loop = NAME_RE.findall(FIRST_CLAUSE_RE.match(unit.pp, start).group()) if item.site.keyword == FOR else []
-    for clause in (*contract.assigns, *contract.invariant, contract.decreases):
-        yield from (pointer.render() for pointer in used_pointers(clause) if names_in(pointer).isdisjoint(set_by_the_loop))
+def _clauses(contract: LoopContract) -> tuple[Clause, ...]:
+    return (*contract.assigns, *contract.invariant, contract.decreases)
 
 
-def with_clause_pointers_checked(unit: EditableUnit, matched: Sequence[MatchedLoop]) -> EditableUnit:
+def _set_by_the_loop(unit: EditableUnit, item: MatchedLoop) -> list[str]:
+    return NAME_RE.findall(FIRST_CLAUSE_RE.match(unit.pp, item.site.start).group()) if item.site.keyword == FOR else []
+
+
+def _checks_before(unit: EditableUnit, item: MatchedLoop) -> dict[str, None]:
+    pointers = [pointer for clause in _clauses(item.contract) for pointer in used_pointers(clause)]
+    kept = [pointer.render() for pointer in pointers if names_in(pointer).isdisjoint(_set_by_the_loop(unit, item))]
+    return dict.fromkeys(map(not_null, kept))
+
+
+def _place_checks_before(unit: EditableUnit, item: MatchedLoop) -> dict[str, None]:
+    ranges = [target.pointer for target in item.contract.assigns if isinstance(target, (ObjectUpto, ObjectWhole))]
+    pointers = [*(pointer for clause in _clauses(item.contract) for pointer in used_pointers(clause)), *ranges]
+    moved = {*_set_by_the_loop(unit, item), *(target.render() for target in item.contract.assigns)}
+    are_kept = [names_in(pointer).isdisjoint(moved) and pointer.render() not in moved for pointer in pointers]
+    return dict.fromkeys(known_place(pointer.render()) if is_kept else NO_KNOWN_PLACE for pointer, is_kept in zip(pointers, are_kept))
+
+
+def with_clause_pointers_checked(
+    unit: EditableUnit, matched: Sequence[MatchedLoop], *, copies_pointer_bytes: bool = False
+) -> EditableUnit:
     blocks = CSource(unit.pp).pairs_nodirectives
     texts: dict[int, str] = defaultdict(str)
     for item in _in_unit(unit, matched):
         texts[blocks[item.site.body_open] + 1] += " }"
     for item in _in_unit(unit, matched):
-        texts[item.site.start] += "{ " + "".join(map(not_null, dict.fromkeys(_pointers_before(unit, item))))
+        places = _place_checks_before(unit, item) if copies_pointer_bytes else {}
+        texts[item.site.start] += "{ " + "".join([*_checks_before(unit, item), *places])
     return replace(unit, pp=annotate(unit.pp, [Insertion(offset, text) for offset, text in texts.items()]))
 
 

@@ -10,22 +10,22 @@ from leanc.backends.counterexample.trace import library_call_at_failure
 from leanc.foundation.models import Diagnostic, Location
 from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import POINTER_TO_INTEGER
-from leanc.rules.clang_nodes import CALL, LOAD, Unit, called_function, inner, nodes, type_text
+from leanc.rules.clang_nodes import CALL, Unit, called_function, inner, nodes, type_text
 from leanc.rules.clang_tree import POINTER_CAST, TRANSLATION_UNIT, typedefs_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.library_models import MEMORY_READERS, MEMORY_WRITERS
 from leanc.rules.open_pointers import pointers_only_an_assumption_chooses
-from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects, may_hold_a_pointer
+from leanc.rules.pointer_checks import compares_objects, is_a_computed_address, may_hold_a_pointer
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
 __all__ = [
-    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "listed", "lost_store", "pointers_made_from_integers",
+    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
     "pointers_the_harness_leaves_open", "unknown_pointer_diagnostic", "unknown_pointers",
 ]
 
 UNKNOWN_POINTERS_DETAIL = "unknown_pointers"
 UNKNOWN_POINTER_RULE_ID = "unknown-pointer"
-CPROVER_PREFIX = "__CPROVER_"
+CPROVER_PREFIX, CPROVER_ASSERT = "__CPROVER_", "__CPROVER_assert"
 TARGETS_KEY, POINTER_KEY = "PointsToSet", "Pointer"
 NULL_TARGET = "object_descriptor(NULL-object, "
 ANY_OBJECT = "unknown"
@@ -89,9 +89,9 @@ def _is_unknown(target: str) -> bool:
     return UNKNOWN_TARGET_RE.fullmatch(target) is not None
 
 
-def _has_a_check(pointer: str, targets: Sequence[str], functions: Collection[str]) -> bool:
+def has_a_check(pointer: str, targets: Sequence[str], functions: Collection[str]) -> bool:
     checked = CHECKED_POINTER_RE.fullmatch(pointer)
-    if checked is None or not any(target == ANY_OBJECT or _is_null(target) for target in targets):
+    if checked is None or not any(target == ANY_OBJECT or not _is_unknown(target) for target in targets):
         return False
     return checked["function"] is None or checked["function"] in functions
 
@@ -100,13 +100,20 @@ def _is_null(target: str) -> bool:
     return target.startswith(NULL_TARGET)
 
 
+def _asks_about_an_address(node: dict) -> bool:
+    if node["kind"] == CALL:
+        name = called_function(node) or ""
+        has_a_pointer = any("*" in type_text(argument) for argument in inner(node)[1:])
+        return has_a_pointer and name.startswith(CPROVER_PREFIX) and name != CPROVER_ASSERT
+    return compares_objects(node)
+
+
 def _looks_at_an_address(node: dict, typedefs: dict[str, set[str]]) -> bool:
     if node.get("castKind") == POINTER_CAST:
         return may_hold_a_pointer(type_text(inner(node)[0]).rpartition("*")[0], typedefs)
-    if node["kind"] == CALL:
-        name = called_function(node)
-        return name is None or (name.startswith(CPROVER_PREFIX) and any("*" in type_text(argument) for argument in inner(node)[1:]))
-    return compares_objects(node) or node.get("castKind") == POINTER_TO_INTEGER
+    if node["kind"] == CALL and called_function(node) is None:
+        return True
+    return _asks_about_an_address(node) or node.get("castKind") == POINTER_TO_INTEGER
 
 
 def _an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
@@ -132,6 +139,10 @@ def _an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
     return False
 
 
+def _a_condition_chooses_a_pointer(units: Sequence[Unit]) -> bool:
+    return any(_asks_about_an_address(node) for unit in units for node in unit.nodes()) or _an_assumption_chooses_a_pointer(units)
+
+
 def pointers_the_harness_leaves_open(harness: Unit) -> list[str]:
     if not _an_assumption_chooses_a_pointer([harness]):
         return []
@@ -154,12 +165,12 @@ def pointers_made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
     for unit in units:
         for function, body in unit.functions.items():
             for node in nodes(body):
-                if node.get("castKind") == INTEGER_TO_POINTER and any(part["kind"] == CALL or part.get("castKind") == LOAD for part in nodes(node)):
+                if is_a_computed_address(node):
                     yield MADE_FROM_AN_INTEGER.format(function=function)
 
 
 def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None, *, has_checks: bool = False) -> list[str]:
-    chosen = has_checks or units is None or _an_assumption_chooses_a_pointer(units)
+    chosen = has_checks or units is None or _a_condition_chooses_a_pointer(units)
     checked = {name for unit in units for name in unit.functions} if has_checks and units else frozenset()
     accesses = [(message[POINTER_KEY], message[TARGETS_KEY]) for message in messages if TARGETS_KEY in message]
     dereferenced = {
@@ -167,10 +178,10 @@ def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None, *, 
         for pointer, targets in accesses
         if _is_judged(pointer, targets)
         and _object_may_be_missing(targets, chosen=chosen)
-        and not (has_checks and _has_a_check(pointer, targets, checked))
+        and not (has_checks and has_a_check(pointer, targets, checked))
     }
     shown = {_shown(pointer, units or ()) for pointer in dereferenced}
-    return sorted(shown.union(pointers_made_from_integers(units or ()) if chosen else ()))
+    return sorted(shown.union(pointers_made_from_integers(units or ()) if chosen and not has_checks else ()))
 
 
 def listed(items: Sequence[str]) -> str:

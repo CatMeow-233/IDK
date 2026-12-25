@@ -99,6 +99,7 @@ from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.object_lifetimes import goto_behind
+from leanc.rules.pointer_bytes import copied_pointer_bytes
 from leanc.rules.preprocessor import Origin, defined_macro_names
 from leanc.rules.unit_view import UnitView
 from leanc.rules.writable_literals import LITERAL_TEST, literal_test
@@ -360,7 +361,8 @@ class _Builder:
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
         if self.pointer_checks and not match.problems:
-            self.editable = [with_clause_pointers_checked(unit, match.matched) for unit in self.editable]
+            copied = bool(copied_pointer_bytes(self.result.trees))
+            self.editable = [with_clause_pointers_checked(unit, match.matched, copies_pointer_bytes=copied) for unit in self.editable]
             match = match_contracts(self.editable, self.contracts.loops)
         if match.problems:
             return contract_rejected("a loop contract does not match exactly one loop", match.problems)
@@ -420,7 +422,8 @@ class _Builder:
             text = library.with_blocks_of_bytes() if self.blocks_of_bytes else text
             self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
         literals = literal_test(self.literals) if self.literals else ""
-        checks, checking = (known_object_model(), KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks else ("", ())
+        known_object = known_object_model(copies_pointer_bytes=bool(copied_pointer_bytes(self.result.trees)))
+        checks, checking = (known_object, KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks else ("", ())
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text + literals + checks)
         assigning, testing = [ASSIGNED_RANGE_HOOK] if assigns_ranges else [], [LITERAL_TEST] if literals else []
         own = (*library.functions, *MEMORY_HELPERS, *checking, *assigning, *testing)

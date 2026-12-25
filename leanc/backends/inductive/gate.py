@@ -41,7 +41,7 @@ from leanc.backends.inductive.library_calls import allocators_left
 from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
-from leanc.backends.inductive.problems import STAGE, BuildProblem, tool_error
+from leanc.backends.inductive.problems import STAGE, BuildProblem, inconclusive, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.runs import (
     INDUCTIVE_CHECKS,
@@ -59,6 +59,7 @@ from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, outcome_to_status
+from leanc.rules.pointer_bytes import copied_pointer_bytes
 from leanc.toolchain.context import BackendContext
 
 TOOL = "cbmc"
@@ -283,16 +284,19 @@ class _Gate:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
+        copied = copied_pointer_bytes(self.build.trees)
         lost = self.lost_access(steps, self.build)
+        if lost is None and copied:
+            lost = inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied).message)
         if lost is not None and lost.outcome is Outcome.INCONCLUSIVE and not self.findings:
             with_checks = build_inductive(self.ctx, pointer_checks=True, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
-            if with_checks.built and self.lost_access(steps, with_checks) is None:
+            if with_checks.built and self.lost_access(steps, with_checks, are_checked=bool(copied)) is None:
                 self.absorb_build(with_checks)
                 lost = None
         return lost or self.verify(steps) or self.vacuity(steps)
 
-    def lost_access(self, steps: ToolSteps, build: InductiveBuild) -> BuildProblem | None:
-        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees)
+    def lost_access(self, steps: ToolSteps, build: InductiveBuild, *, are_checked: bool = False) -> BuildProblem | None:
+        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees, are_checked=are_checked)
 
     def replay_natively(self) -> None:
         harness = CheckedHarness(

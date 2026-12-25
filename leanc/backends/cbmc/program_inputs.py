@@ -396,13 +396,13 @@ def prepare_inputs(
     )
 
 
-def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs) -> ProgramInputs | None:
+def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs, *, copies_pointer_bytes: bool) -> ProgramInputs | None:
     checked = [read.with_pointer_checks for _, read in inputs.read]
     if inputs.unconverted is not None or None in checked:
         return None
     root = _build_root(ctx)
     units = [_with_text(unit, read.text_beside(inputs.program)) for (unit, _), read in zip(inputs.read, checked)]
-    known_object = _write(root, KNOWN_OBJECT_UNIT, known_object_model())
+    known_object = _write(root, KNOWN_OBJECT_UNIT, known_object_model(copies_pointer_bytes=copies_pointer_bytes))
     return replace(
         inputs,
         verify=tuple(_write(root / f"{VERIFY_DIR}{POINTERS_SUFFIX}", unit.target, unit.verify) for unit in units),

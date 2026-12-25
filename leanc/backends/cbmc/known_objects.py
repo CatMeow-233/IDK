@@ -11,6 +11,7 @@ from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
+from leanc.rules.pointer_bytes import copied_pointer_bytes
 
 __all__ = ["run_with_known_objects"]
 
@@ -25,8 +26,9 @@ WHY_A_SECOND_RUN = (
 )
 
 
-def _checked_run(gate: CbmcGate) -> CbmcRun | ToolProblem | list[Location]:
-    as_written, checked = gate.inputs, with_pointer_checks(gate.ctx, gate.inputs)
+def _checked_run(gate: CbmcGate, *, copies_pointer_bytes: bool) -> CbmcRun | ToolProblem | list[Location]:
+    as_written = gate.inputs
+    checked = with_pointer_checks(gate.ctx, gate.inputs, copies_pointer_bytes=copies_pointer_bytes)
     if checked is None:
         return []
     gate.inputs = checked
@@ -46,8 +48,9 @@ def _checked_run(gate: CbmcGate) -> CbmcRun | ToolProblem | list[Location]:
 
 def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     holds = all(result.get("status") == PROPERTY_HOLDS for result in run.output.results)
-    found = unknown_pointers(run.output.messages, gate.inputs.trees)
-    checked = _checked_run(gate) if holds and found else []
+    copied = copied_pointer_bytes(gate.inputs.trees or ())
+    found = unknown_pointers(run.output.messages, gate.inputs.trees) + copied
+    checked = _checked_run(gate, copies_pointer_bytes=bool(copied)) if (holds and found) or copied else []
     if isinstance(checked, CbmcRun):
         return checked
     if isinstance(checked, ToolProblem):

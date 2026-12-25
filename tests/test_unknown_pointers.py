@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
 import pytest
 from enum_operand_support import SOURCE, DirectRuns, enum_context
-from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
+from inductive_outcome_support import inductive_outcome
 from library_model_support import models_text, symbol_table
 from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source
 
@@ -16,7 +15,6 @@ from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
-from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.cbmc.unknown_pointers import (
     COMPUTED,
     UNKNOWN_POINTER_RULE_ID,
@@ -25,7 +23,6 @@ from leanc.backends.cbmc.unknown_pointers import (
     unknown_pointer_diagnostic,
     unknown_pointers,
 )
-from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -42,6 +39,7 @@ static void put(unsigned char *bytes, int at) { bytes[at] = 9; }
 static _Bool is_valid(const struct view *view) { return view->cell == first && view->count == 2; }
 static int opened(struct view *view, int **cell, int mode) { if (mode < 0) return -1; view->cell = first; *cell = first; return 0; }
 """
+COMPARISON = "return view->cell == first &&"
 CLAIM = "the store is lost"
 ANY_COUNT = "unsigned long n = nondet_ulong(); __CPROVER_assume(1 <= n && n <= 2); int nines[2] = {9, 9};"
 ROWS = f"{ANY_COUNT} int **row = malloc(n * sizeof *row); if (!row) return 0; for (int i = 0; i < 2 && i < n; i++) row[i] = first;"
@@ -276,7 +274,8 @@ def test_a_pointer_made_from_an_address_in_an_integer_is_reported(tmp_path, stat
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("statements", KNOWN_OBJECTS)
 def test_a_store_through_an_assigned_pointer_is_seen(tmp_path, statements):
-    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (True, [])
+    without_a_comparison = program(statements).replace(COMPARISON, "return")
+    assert COMPARISON in DECLARATIONS and store_is_seen_and_pointers_reported(tmp_path, without_a_comparison) == (True, [])
 
 
 @pytest.mark.parametrize("targets", OF_THE_TARGETS)
@@ -371,18 +370,6 @@ def test_a_pointer_check_that_fails_only_through_the_harness_is_a_problem_of_the
     result = run_cbmc(layout_project(tmp_path, source=VALUE_OF_THE_NEXT, header=header, harness=harness))
     assert result.outcome is outcome and any("pointer_dereference" in item.id for item in result.failures) == bool(named), result.summary
     assert result.details[APPROVED_FILE_PROBLEMS] == [unknown_pointer_diagnostic([name]).message for name in named]
-
-
-def inductive_outcome(tmp_path, source: str, contract: dict, in_the_harness: str = ""):
-    tmp_path.mkdir(exist_ok=True)
-    path = tmp_path / "tally.c"
-    path.write_text(source, encoding="utf-8")
-    harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8").replace("{\n", f"{{\n{in_the_harness}", 1)
-    ctx = tally_context(
-        tmp_path, data=tally_spec_data(("tally_below",)), source=path, contracts=json.dumps({"loops": [contract]}), extra={INDUCTIVE_HARNESS: harness}
-    )
-    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
-    return run_inductive(ctx)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
