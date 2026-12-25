@@ -26,6 +26,7 @@ from leanc.toolchain.context import leanc_runtime_dir
 
 DECLARATIONS = f"""# 1 "{SOURCE}"
 void *malloc(unsigned long); int memcmp(const void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
+void *memcpy(void *, const void *, unsigned long);
 int nondet_int(void); _Bool nondet_bool(void); int *nondet_pointer(void);
 struct node {{ struct node *left, *right; int key; }}; struct list {{ struct node *first, *last; }};
 struct ops {{ int (*read)(int); int *cell; }}; struct device {{ const struct ops *ops; int level; }};
@@ -59,10 +60,14 @@ WRONG = {
     "tree": ("n->left->right->key : -1", "n->left->key : -1", None),
     "insertion": ("? &(*link)->left : &(*link)->right", "? &(*link)->right : &(*link)->left", None),
 }
-STORE = '*p = 9; __CPROVER_assert(first[0] == 0, "the store is lost");'
+KEPT = '__CPROVER_assert(first[0] == 0, "the store is lost");'
+STORE = f"*p = 9; {KEPT}"
 SAME_BYTES = "int *p, *q = first; if (memcmp(&p, &q, sizeof p) != 0) return 0;"
 IN_A_DOUBLE = "union word from, to; from.p = {0}; to.d = from.d; int *p = to.p;"
-AT_AN_ELEMENT = "union word from, to; from.p = first; if (nondet_bool()) to.p = {0}; else to.d = from.d; int *p = to.p, *q; __CPROVER_assume(q == second);"
+COPIED = "union word from, copy; from.p = first; if (nondet_bool()) copy.p = {0}; else copy.d = from.d;"
+AT_AN_ELEMENT = f"{COPIED} int *p = copy.p, *q; __CPROVER_assume(q == second);"
+LIST = BEHIND_A_NULL_POINTER["list"].partition(" __CPROVER_assert")[0]
+A_NUMBER = f"{LIST} {COPIED.format('0')} if (copy.n == 0) return 0; int i = nondet_bool();"
 LOST = [
     f"{SAME_BYTES} {STORE}",
     f"int *p, *q = first; if (*(unsigned long *)&p != *(unsigned long *)&q) return 0; {STORE}",
@@ -73,6 +78,9 @@ LOST = [
     f"struct ops o; __CPROVER_assume(o.cell == first || o.cell == second); int *p = o.cell; {STORE}",
     f"{AT_AN_ELEMENT.format('second')} {STORE}",
     f"{AT_AN_ELEMENT.format('&first[1]')} {STORE}",
+    f"{LIST} {COPIED.format('&first[1]')} int *p = copy.p; {STORE}",
+    f"{LIST} {COPIED.format('second')} int nine = 9; memcpy(copy.p, &nine, sizeof nine); {KEPT}",
+    f"{A_NUMBER} ((int *)copy.n)[i] = 9; {KEPT}",
 ]
 LOST_ELEMENT = (
     "union word from, to; from.p = &first[1]; if (nondet_bool()) to.p = first; else to.d = from.d; int *p = to.p, *q; __CPROVER_assume(q == second);"
@@ -99,7 +107,6 @@ TARGETS = {
     ("f::1::p!0@1", "unknown"): False,
     (f"{CHECKED}..next", "unknown"): False,
 }
-CALLED_ASSUMPTION = {"kind": "DeclRefExpr", "referencedDecl": {"kind": "FunctionDecl", "name": "__CPROVER_assume"}}
 HIDDEN_ACCESSES = [
     "static int at(int (*f)(int)) { return (*({ int (*g)(int) = f; g; }))(1); }",
     "static void clear(int *p) { __CPROVER_havoc_object(({ int *q = p; q; })); }",
@@ -201,8 +208,7 @@ def test_a_lost_store_that_no_pointer_check_reports_is_not_proved(tmp_path, stat
 @pytest.mark.parametrize("message", TARGETS)
 def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message):
     pointer, *targets = message
-    choosing = {"kind": "CallExpr", "inner": [CALLED_ASSUMPTION, {"kind": "CallExpr", "inner": [{"kind": "DeclRefExpr"}]}]}
-    unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}}, nodes=lambda: [choosing])
+    unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}})
     assert (unknown_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], has_checks=True) == []) == TARGETS[message]
 
 

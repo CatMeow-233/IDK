@@ -111,7 +111,7 @@ def pointers_made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
 
 
 def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None, *, has_checks: bool = False) -> list[str]:
-    chosen = units is None or _an_assumption_chooses_a_pointer(units)
+    chosen = has_checks or units is None or _an_assumption_chooses_a_pointer(units)
     checked = {name for unit in units for name in unit.functions} if has_checks and units else frozenset()
     accesses = [(message[POINTER_KEY], message[TARGETS_KEY]) for message in messages if TARGETS_KEY in message]
     dereferenced = {
