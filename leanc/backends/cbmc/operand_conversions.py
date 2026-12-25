@@ -33,7 +33,7 @@ from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_acces
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
 )
-from leanc.rules.named_arrays import library_access_checks, refuse_an_array_check
+from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
@@ -46,7 +46,7 @@ from leanc.rules.unchecked_conversions import CheckedConversions, checked_conver
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.writable_literals import (
-    LiteralWrite, literal_writes, literals_behind_pointers, refuse_a_literal_test, writers_used_as_values,
+    LiteralWrite, literal_writes, literals_behind_pointers, refuse_names_of_added_functions, writers_used_as_values,
 )
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -252,8 +252,7 @@ class _Unit:
         return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
 
     def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
-        refuse_a_literal_test(view)
-        refuse_an_array_check(view)
+        refuse_names_of_added_functions(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
         refuse_jumps_in_loop_headers(root)

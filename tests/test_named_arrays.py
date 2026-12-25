@@ -64,7 +64,8 @@ CALLS = {
     "memmove(p->full, p->name, b);": lambda b: b > 4, "memset(p->name, 1, b);": lambda b: b > 4, "bzero(p->name, b);": lambda b: b > 4, "memset(p->name, 1, 2 * sizeof(int));": lambda b: True,
     "(void)memcmp(p->name, q->name, b);": lambda b: b > 4, "(void)strlen(p->name);": lambda b: False, "(void)strlen(q->name);": lambda b: True,
     "(void)strchr(q->name, 'd');": lambda b: False, "(void)strchr(q->name, 'z');": lambda b: True, "(void)strchr(p->name, 'z');": lambda b: False,
-    "(void)strrchr(q->name, 'a');": lambda b: True, "puts(q->name);": lambda b: True, "puts(p->name);": lambda b: False,
+    "(void)strrchr(q->name, 'a');": lambda b: True, "char *at = q->name; puts(at);": lambda b: True, "char *at = p->name; puts(at + 1);": lambda b: False,
+    "char *at = q->name; (void)strtol(at, 0, 10);": lambda b: True, "(void)strtol(strchr(p->name, 'a'), 0, 10);": lambda b: False,
     "(void)strcmp(q->name, \"abcx\");": lambda b: False, "(void)strcmp(q->name, \"abcdx\");": lambda b: True, "(void)strcmp(big, q->name);": lambda b: False,
     "(void)strcmp(q->name, p->full);": lambda b: True, "(void)strcasecmp(\"ABCDEFG\", q->name);": lambda b: True, "(void)strcasecmp(\"ABxD\", q->name);": lambda b: False,
     "(void)strncasecmp(q->name, \"ABCDEFGH\", b);": lambda b: b > 4, "(void)strncasecmp(\"xb\", q->name, b);": lambda b: False,
@@ -81,7 +82,6 @@ UNCHANGED = (
     "memset(&p->id, 0, n);", "__CPROVER_assume(strlen(p->name) < 4);", "char *at = d; strcpy(at, s);", "strncmp(p->name, s, 4);", "memset(p->cells, 0, 12);", 'strcpy(d, "ab");', 'strcpy(p->name, "abc");', "memcpy(d, p, sizeof *p);",
 )
 NO_POINTER_INTO_AN_ARRAY = {"free", "realloc", "fputc", "putc"}
-READS_A_NUMBER = {"atoi", "atol", "atoll"}
 WRONG = {
     "strcpy": "strcpy(line.name, text);", "strcat": 'strcpy(line.name, "x"); strcat(line.name, text);', "memcpy": "memcpy(line.name, text, strlen(text) + 1);",
     "memset": "memset(line.name, 'x', count + 4);", "variable": "char *at = line.name; strcpy(at, text);",
@@ -185,7 +185,7 @@ def test_every_modelled_function_that_gets_a_pointer_has_an_entry(tmp_path):
     declared = library_prototypes(tmp_path)
     given = {name: declared[name].partition("(")[2] for name in (OWN_MODELS | MEASURED_MODELS).intersection(declared)}
     pointers = {name for name, parameters in given.items() if "*" in parameters and not name.startswith("__CPROVER_")}
-    assert pointers - NO_POINTER_INTO_AN_ARRAY - READS_A_NUMBER - FORMAT_ARGUMENT.keys() <= ACCESSES.keys()
+    assert pointers - NO_POINTER_INTO_AN_ARRAY - FORMAT_ARGUMENT.keys() <= ACCESSES.keys()
     for name, access in ACCESSES.items():
         parameters = given[name].split(",") if name in given else []
         assert all("*" in parameters[at] for at in access if parameters), name

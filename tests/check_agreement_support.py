@@ -17,7 +17,8 @@ from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.library_models import array_check_model, library_models
 from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.counterexample.properties import property_class
-from leanc.rules.named_arrays import ACCESSES, COMPARED_BYTES, Extent, has_array_checks
+from leanc.rules.library_models import TEXT_ENDS
+from leanc.rules.named_arrays import COMPARED_BYTES, has_array_checks
 from leanc.rules.writable_literals import literal_test
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -50,7 +51,7 @@ RANGES = {
 FLOATS = {"float": "3e38f", "double": "1.7e308"}
 SUFFIXES = {"unsigned": "u", "long": "L", "unsigned long": "UL"}
 LARGEST_CONSTANT_DISTANCE = 200
-NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
+NO_ARRAY, COMPARISONS = ObjectSizes(0, 0, 1, True, True, False), ("strcmp", "strncmp", "strcasecmp", "strncasecmp")
 CASES_OF_A_PROGRAM = 400
 NATIVE_START = """#include <setjmp.h>
 #include <signal.h>
@@ -177,12 +178,11 @@ def with_order_checks(read: ReadUnit) -> ReadUnit:
 
 def whole_program(read: ReadUnit) -> str:
     assert isinstance(read.text, str), read.text.summary
-    literals = literal_test(read.tells.literals) if read.tells.literals else ""
-    if not has_array_checks(read.text):
-        return read.text + literals
-    compared = {name for name, access in ACCESSES.items() if access[min(access)].extent is Extent.COMPARED and name in read.text}
-    models = library_models({*compared, COMPARED_BYTES}, (), malloc_may_fail=False, objects=lambda: NO_ARRAY)
-    return read.text + literals + array_check_model() + (models.text if models else "")
+    added = [literal_test(read.tells.literals)] if read.tells.literals else []
+    added += [array_check_model()] if has_array_checks(read.text) else []
+    called = {name for name in (*COMPARISONS, COMPARED_BYTES, TEXT_ENDS) if name in read.text}
+    models = library_models(called, (), malloc_may_fail=False, objects=lambda: NO_ARRAY) if called & {COMPARED_BYTES, TEXT_ENDS} else None
+    return "".join([read.text, *added, models.text if models else ""])
 
 
 def model_errors(

@@ -11,17 +11,17 @@ from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.array_indexes import NamedArrays, TextArrays, bytes_of_an_array
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import CALL, called_function, nodes, type_text
-from leanc.rules.clang_tree import CASTS, PARENTHESES, RefusedCode, Wrap, children, end_offset, source_offset
+from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, children, end_offset, source_offset
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_NAMED_ARRAY, copied
-from leanc.rules.library_models import FORMAT_ARGUMENT
+from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_READERS
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.pointer_checks import code_of_assumptions
 from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, PointerVariables, Source, sources, table_of
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 
 __all__ = [
-    "ARRAY_CHECK_FUNCTIONS", "BYTES_BETWEEN", "COMPARED_BYTES", "NamedArrayChecks", "has_array_checks", "library_access_checks", "refuse_an_array_check",
+    "ARRAY_CHECK_FUNCTIONS", "BYTES_BETWEEN", "COMPARED_BYTES", "NamedArrayChecks", "has_array_checks", "library_access_checks",
     "variables_set_inside",
 ]
 
@@ -87,7 +87,8 @@ ACCESSES: dict[str, Access] = {
     **dict.fromkeys(("strcmp", "strcasecmp"), {0: Use(Extent.COMPARED), 1: Use(Extent.COMPARED)}),
     **dict.fromkeys(("strncmp", "strncasecmp"), {0: Use(Extent.COMPARED, 2), 1: Use(Extent.COMPARED, 2)}),
     **dict.fromkeys(("time", "__atomic_clear", "__atomic_test_and_set"), ONE_ELEMENT),
-    **dict.fromkeys(STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS, {1: Use(Extent.ELEMENT)}),
+    **dict.fromkeys(STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS, {0: Use(Extent.STRING), 1: Use(Extent.ELEMENT)}),
+    **dict.fromkeys(("atoi", "atol", "atoll"), {0: Use(Extent.STRING)}),
 }
 WRITTEN_TEXTS: dict[str, Access] = {"sprintf": {0: Use(Extent.PRINTED)}, "snprintf": {0: Use(Extent.PRINTED, 1)}}
 
@@ -143,30 +144,20 @@ def _printed_strings(literal: dict, first: int) -> Access:
     return strings
 
 
-@dataclass(frozen=True)
-class _Accesses:
-    texts: TextArrays
-
-    def of(self, node: dict) -> tuple[Access, list[dict]]:
-        if node["kind"] == ATOMIC_ACCESS:
-            return ONE_ELEMENT, sorted(children(node), key=source_offset)
-        name, arguments = called_function(node) or "" if node["kind"] == CALL else "", children(node)[1:]
-        if name in FORMAT_ARGUMENT:
-            return self.by_a_format(name, arguments), arguments
-        return ONE_ELEMENT if name.startswith(LOCKED_ACCESS_PREFIX) else ACCESSES.get(name, {}), arguments
-
-    def by_a_format(self, name: str, arguments: list[dict]) -> Access:
-        written = {at: use for at, use in WRITTEN_TEXTS.get(name, {}).items() if self.texts.length_and_steps(arguments[at])[0] is None}
+def _accesses(node: dict) -> tuple[Access, list[dict]]:
+    if node["kind"] == ATOMIC_ACCESS:
+        return ONE_ELEMENT, sorted(children(node), key=source_offset)
+    name, arguments = called_function(node) or "" if node["kind"] == CALL else "", children(node)[1:]
+    if name in FORMAT_ARGUMENT:
         literal = _literal(arguments[FORMAT_ARGUMENT[name]])
-        read = {} if literal is None else _printed_strings(literal, FORMAT_ARGUMENT[name] + 1)
-        return written | {at: use for at, use in read.items() if at < len(arguments) and self.texts.length_behind(arguments[at]) is None}
+        return WRITTEN_TEXTS.get(name, {}) | ({} if literal is None else _printed_strings(literal, FORMAT_ARGUMENT[name] + 1)), arguments
+    return ONE_ELEMENT if name.startswith(LOCKED_ACCESS_PREFIX) else ACCESSES.get(name, {}), arguments
 
 
 @dataclass
 class _Function:
     code: EvaluatedCode
-    named: NamedArrays
-    elements: ElementKinds
+    texts: TextArrays
     pointers: PointerVariables
     numbers: dict[str, int] = field(default_factory=dict)
     ends: dict[str, tuple[Source, list[_End]]] = field(default_factory=dict)
@@ -186,7 +177,7 @@ class _Function:
         return holding
 
     def names_an_array(self, source: Source) -> bool:
-        return source.array is not None and self.named.ends_inside_its_object(source.array)
+        return source.array is not None and self.texts.arrays.ends_inside_its_object(source.array)
 
     def is_the_start_of_an_array(self, source: Source) -> bool:
         return self.names_an_array(source) and not source.is_moved
@@ -194,19 +185,27 @@ class _Function:
     def is_known(self, source: Source) -> bool:
         return self.names_an_array(source) or source.variable in self.variables_that_hold_an_array
 
+    def is_checked_by_the_text_rule(self, name: str | None, use: Use, argument: dict, read: list[Source]) -> bool:
+        if name not in TEXT_READERS | FORMAT_ARGUMENT.keys() or use.extent is Extent.ELEMENT:
+            return False
+        return self.texts.places_known_in(argument) >= sum(map(self.is_known, read))
+
     def is_inside(self, source: Source, arguments: list[dict], at: int, use: Use) -> bool:
-        length = None if source.is_moved or source.array is None else bytes_of_an_array(source.array, self.elements)
+        length = None if source.is_moved or source.array is None else bytes_of_an_array(source.array, self.texts.elements)
         if length is None:
             return False
         size = use.most if use.size is None else self.code.value(arguments[use.size])
         other = _literal(arguments[1 - at]) if use.extent in ENDS_WITH_THE_OTHER_STRING else None
-        ends = other is not None and (bytes_of_an_array(other, self.elements) or length + 1) <= length
+        ends = other is not None and (bytes_of_an_array(other, self.texts.elements) or length + 1) <= length
         return ends or (size is not None and size <= length)
 
     def check_call(self, call: dict, arguments: list[dict], access: Access) -> None:
-        found = {at: list(sources(arguments[at])) for at in access if at < len(arguments)}
+        name, found = called_function(call), {at: list(sources(arguments[at])) for at in access if at < len(arguments)}
         checked = [
-            at for at, read in found.items() if any(map(self.is_known, read)) and not all(self.is_inside(one, arguments, at, access[at]) for one in read)
+            at
+            for at, read in found.items()
+            if any(map(self.is_known, read)) and not all(self.is_inside(one, arguments, at, access[at]) for one in read)
+            if not self.is_checked_by_the_text_rule(name, access[at], arguments[at], read)
         ]
         if not checked:
             return
@@ -228,12 +227,12 @@ class _Function:
         for at, place in kept.items():
             self.calls.append(_around(arguments[at], f"(({self.spelled_type(arguments[at])})({place} = ({PLACE_TYPE})(", ")))"))
         for at, size in sizes.items():
-            is_a_precision = at > FORMAT_ARGUMENT.get(called_function(call) or "", at)
+            is_a_precision = at > FORMAT_ARGUMENT.get(name or "", at)
             self.calls.append(_around(arguments[at], *(_kept_precision(size) if is_a_precision else (f"({size} = (", "))"))))
 
     def spelled_type(self, node: dict) -> str:
         spelled = type_text(node)
-        return copied(f"__typeof__({self.named.on_one_line(node)})") if UNNAMED in spelled else spelled
+        return copied(f"__typeof__({self.texts.arrays.on_one_line(node)})") if UNNAMED in spelled else spelled
 
     def condition(self, use: Use, end: _End, kept: str | None, size: str, argument: dict) -> str:
         array, limit = _name(ARRAY, end.number), size if use.most is None else f"{use.most}ul"
@@ -247,7 +246,7 @@ class _Function:
         if use.extent is Extent.PRINTED:
             return _call(PRINTED_FITS, *place, f"({SIZE_TYPE}){CHECKED_VALUE}", limit)
         read = {Extent.RESULT: f"{CHECKED_VALUE} + 1", Extent.COMPARED: COMPARED}.get(use.extent)
-        return _call(BYTES_FIT, *place, read or copied(f"sizeof(*({self.named.on_one_line(argument)}))"))
+        return _call(BYTES_FIT, *place, read or copied(f"sizeof(*({self.texts.arrays.on_one_line(argument)}))"))
 
     def follow(self, read: Iterable[Source], end: _End) -> None:
         for source in filter(self.is_known, read):
@@ -277,8 +276,8 @@ class _Function:
             else:
                 no_table = "".join(f"{_name(TABLE, end.number)} = 0; " for end in ends if source.is_a_row and end.parts == PARTS)
                 known = [_End(end.number, OF_THE_ARRAY) for end in ends] if source.is_a_row else ends
-                address, first, count = ("&", "[0]", self.named.count(source.array)) if source.is_decayed else ("", "", "1")
-                size = bytes_of_an_array(source.array, self.elements)
+                address, first, count = ("&", "[0]", self.texts.arrays.count(source.array)) if source.is_decayed else ("", "", "1")
+                size = bytes_of_an_array(source.array, self.texts.elements)
                 size = f"{size}ul" if size else f"{BYTES_BETWEEN}(({PLACE_TYPE}){CHECKED_VALUE}, ({PLACE_TYPE})({CHECKED_VALUE} + {count}))"
                 opening = f"({{ {DECLARED_BYTES_BETWEEN if BYTES_BETWEEN in size else ''}{no_table}__auto_type {CHECKED_VALUE} = {address}("
                 pairs = ((_name(start, number), _name(length, number)) for number, parts in known for start, length in parts)
@@ -304,14 +303,8 @@ def has_array_checks(text: str) -> bool:
     return any(name in text for name in ARRAY_CHECK_FUNCTIONS)
 
 
-def refuse_an_array_check(text: str) -> None:
-    if has_array_checks(text):
-        raise RefusedCode(f"the text holds a name that Lean C gives to a function it adds to the program: {', '.join(ARRAY_CHECK_FUNCTIONS)}")
-
-
 def library_access_checks(code: EvaluatedCode, elements: ElementKinds) -> NamedArrayChecks:
-    named, data = NamedArrays.of(code), code.text.encode("utf-8")
-    accesses, assumed = _Accesses(TextArrays(named, elements)), code_of_assumptions(code.root)
+    texts, data, assumed = TextArrays(NamedArrays.of(code), elements), code.text.encode("utf-8"), code_of_assumptions(code.root)
     calls: list[Wrap] = []
     arrays: list[Wrap] = []
     variables: list[Wrap] = []
@@ -319,11 +312,11 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds) -> NamedA
         if declaration["kind"] != FUNCTION_DECL or not any(part["kind"] == BLOCK for part in children(declaration)):
             continue
         executed = {node["id"]: node for node in reversed(list(nodes(declaration))) if id(node) not in assumed}
-        found = [(node, *accesses.of(node)) for node in reversed(executed.values())]
+        found = [(node, *_accesses(node)) for node in reversed(executed.values())]
         found = [(node, access, arguments) for node, access, arguments in found if access]
         if not found:
             continue
-        function = _Function(code, named, elements, PointerVariables.of(declaration))
+        function = _Function(code, texts, PointerVariables.of(declaration))
         for call, access, arguments in found:
             function.check_call(call, arguments, access)
         calls += function.calls

@@ -25,6 +25,7 @@ __all__ = [
     "REPLACED_MEMBER",
     "RIGHT_VALUE",
     "TEXT_BEYOND_THE_ARRAY",
+    "TEXT_WITHOUT_AN_END",
     "WRITES_TO_A_LITERAL",
     "ZERO_DIVISOR",
     "asserted_before",
@@ -47,6 +48,7 @@ OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the val
 OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
 OUTSIDE_THE_NAMED_ARRAY = "a library function reads or writes outside the array that its argument names"
 TEXT_BEYOND_THE_ARRAY = "text written beyond the end of the array that the expression names"
+TEXT_WITHOUT_AN_END = "text without an end in the array that the expression names"
 ZERO_DIVISOR = "division by zero (floating point, a zero of either sign)"
 NOT_A_NUMBER = "NaN on * (zero times infinity)"
 BEYOND_THE_FLOAT = "arithmetic overflow on floating-point narrowing"
@@ -63,6 +65,7 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUTSIDE_THE_ARRAY: "array_bounds",
     OUTSIDE_THE_NAMED_ARRAY: "array_bounds",
     TEXT_BEYOND_THE_ARRAY: "array_bounds",
+    TEXT_WITHOUT_AN_END: "precondition_instance",
     ZERO_DIVISOR: "division-by-zero",
     NOT_A_NUMBER: "NaN",
     BEYOND_THE_FLOAT: "overflow",

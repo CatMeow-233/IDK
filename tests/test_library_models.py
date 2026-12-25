@@ -42,7 +42,7 @@ from leanc.rules.library_models import (
     OWN_ALLOCATORS,
     OWN_MODELS,
     SAME_MODEL,
-    TEXT_WRITERS,
+    TEXT_ENDS, TEXT_WRITERS,
     own_models,
     refused_models,
 )
@@ -64,7 +64,7 @@ HELPER_SECTIONS = {
     "leanc_character_class", "leanc_string_to_number", "leanc_range_error_noted", "leanc_range_error_unread",
 }
 NOT_MODELLED_BY_CBMC = {
-    HAVOC_SLICE, "fputc", *SAME_MODEL, *TEXT_WRITERS, CHARACTER_TABLE, "atoll", "div", "ldiv", "lldiv", "strtoll", "strtoul", "strtoull", *C23_STRING_TO_NUMBER_FUNCTIONS,
+    HAVOC_SLICE, TEXT_ENDS, "fputc", *SAME_MODEL, *TEXT_WRITERS, CHARACTER_TABLE, "atoll", "div", "ldiv", "lldiv", "strtoll", "strtoul", "strtoull", *C23_STRING_TO_NUMBER_FUNCTIONS,
 }
 DFCC_LIBRARY = "__CPROVER_contracts_library"
 NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
@@ -363,7 +363,7 @@ def test_two_comparisons_of_the_same_strings_differ_in_the_build(tmp_path, needs
 def test_every_measured_model_is_called_by_a_reference_program(tmp_path, needs_cbmc):
     sources = (AGREEMENT, VECTORS, NUMBERS, ADMITTED)
     called = [called_library_functions([_symbol_table(tmp_path, source)])[0] for source in sources]
-    assert (OWN_MODELS - {HAVOC_SLICE}) | MEASURED_MODELS <= frozenset().union(*called)
+    assert (OWN_MODELS - {HAVOC_SLICE, TEXT_ENDS}) | MEASURED_MODELS <= frozenset().union(*called)
 
 
 def test_cbmc_own_models_hide_these_results(tmp_path, needs_cbmc):

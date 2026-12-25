@@ -18,7 +18,7 @@ from leanc.backends.cbmc.findings import HOW_TO_STAY_WITHIN_THE_LIMIT
 from leanc.backends.inductive.harness_operands import NOT_TOLD_TO_THE_EDITABLE_CODE
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import CHECKED_VALUE, WRITES_TO_A_LITERAL
-from leanc.rules.library_models import MEASURED_MODELS, OWN_MODELS
+from leanc.rules.library_models import MEASURED_MODELS, OWN_MODELS, TEXT_ENDS
 from leanc.rules.writable_literals import LITERAL_TEST, MAY_WRITE_TO_A_LITERAL, READERS, WRITERS, WRITTEN_ARGUMENTS, literal_test
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -184,6 +184,7 @@ def test_the_list_of_literals_is_a_flat_condition():
 @pytest.mark.parametrize("text, name", [
     (f"int f(char *p) {{ int {CHECKED_VALUE} = 1; *p = 1; return {CHECKED_VALUE}; }}", CHECKED_VALUE),
     (f"_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}", LITERAL_TEST),
+    (f"_Bool {TEXT_ENDS}(const char *p) {{ return !p; }}", TEXT_ENDS),
 ])
 def test_a_name_of_the_inserted_code_is_refused(tmp_path, text, name):
     problem, _ = converted(enum_context(tmp_path), HEAD + text)
