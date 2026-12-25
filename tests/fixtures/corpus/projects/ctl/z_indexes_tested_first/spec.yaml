@@ -11,7 +11,7 @@ target:
   returns: {type: "int", description: "1 if the table holds the key, else 0; -1 without memory"}
 contract:
   postconditions:
-    - {id: POST1, text: "1 if the table holds the key, else 0; -1 without memory"}
+    - {id: POST1, text: "the result is -1, 0 or 1"}
   safety:
     - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
 sources:
