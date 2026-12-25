@@ -37,6 +37,8 @@ static int first[2], second[2]; static struct node one, two, three;
 union word {{ int *p; double d; unsigned long n; unsigned char bytes[8]; }};
 static int appended(struct list *l, struct node *n) {{ if (l == 0 || n == 0) return -1; n->right = 0; l->last->right = n; l->last = n; return 0; }}
 static int used(const struct device *d) {{ if (!d || !d->ops || !d->ops->cell) return -1; *d->ops->cell = 9; return d->level; }}
+struct part {{ float share; struct part *next; }};
+static int scaled(struct part *p, const float *by) {{ if (!p || !by) return -1; p->next->share /= *by; return 0; }}
 static int peek(const struct node *n) {{ return n && n->left && n->left->right ? n->left->right->key : -1; }}
 static struct node *inserted(struct node *root, struct node *n) {{
     struct node **link = &root;
@@ -61,6 +63,8 @@ BEHIND_A_NULL_POINTER = {
     " __CPROVER_assert(root == &one && (two.key < one.key ? one.left == &two : one.right == &two), CLAIM);",
     "assumption": f"struct list l = {{&one, &one}}; one.key = nondet_int(); __CPROVER_assume(starts_at({MAYBE.format('l', 'struct list')}, 5));"
     " __CPROVER_assert(one.key == 5, CLAIM);",
+    "quotient in place": f"float by = 2; struct part last = {{8, 0}}, own = {{0, &last}}; struct part *to = {MAYBE.format('own', 'struct part')};"
+    " int e = scaled(to, &by); __CPROVER_assert(last.share == (e ? 8 : 4), CLAIM);",
 }
 WRONG = {
     "list": ("l->last = n; return 0;", "return 0;", "l.last == (to ? &two : &one)"),
@@ -241,10 +245,11 @@ def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(messa
 @pytest.mark.usefixtures("needs_clang")
 def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
     read = read_unit(tmp_path, program("lanes none = {0}; return places(0, 0, 0, 0, 0, 0, 0, 0, none, 0, 0);", DECLARATIONS + PLACES))
-    text = read.with_pointer_checks.text
-    checked = CHECK_RE.findall(text[text.index("static int places") :])
+    _, start, text = read.with_pointer_checks.text.partition("static int places")
+    checked = CHECK_RE.findall(text)
     assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks", "text", "n ? n : &own", "n"]
-    assert text.count(KNOWN_OBJECT) == len(read.inserted.pointers) == text.count(NOT_NULL) + 2
+    inserted = [check for check in read.inserted.pointers if check.begin > read.checked.index(start)]
+    assert text.count(KNOWN_OBJECT) == len(inserted) == text.count(NOT_NULL) + 2
 
 
 @pytest.mark.usefixtures("needs_clang")
