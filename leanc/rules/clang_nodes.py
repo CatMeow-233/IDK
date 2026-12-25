@@ -41,6 +41,7 @@ __all__ = [
     "callee_name",
     "evaluated_nodes",
     "follows_a_pointer",
+    "functions_of_several_units",
     "inner",
     "is_automatic",
     "is_in_the_project",
@@ -166,6 +167,18 @@ def callee_name(call: dict) -> str | None:
 
 def called_function(call: dict) -> str | None:
     return callee_name(call) if _callee(call).get(KIND_KEY) == FUNCTION_DECL else None
+
+
+def functions_of_several_units(root: dict) -> list[dict]:
+    functions = [node for node in inner(root) if node[KIND_KEY] == FUNCTION_DECL]
+    helpers = [node for node in functions if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE]
+    found = [node for node in functions if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and node.get("inline")]
+    names: set[str] = set()
+    for function in found:
+        used = {node["referencedDecl"].get(NAME_KEY) for node in nodes(function) if node[KIND_KEY] == REFERENCE} - names
+        names |= used
+        found += [helper for helper in helpers if helper[NAME_KEY] in used]
+    return found
 
 
 class Unit:

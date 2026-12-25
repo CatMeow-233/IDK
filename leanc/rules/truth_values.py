@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from leanc.lang.clang_ast import RECORD_DECL
-from leanc.rules.clang_nodes import LOAD, STEPS, follows_a_pointer, parts_of_the_object
+from leanc.rules.clang_nodes import LOAD, STEPS, follows_a_pointer, functions_of_several_units, parts_of_the_object
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK, BOOL, COMPOUND_ASSIGNMENT, FIELD_DECL, MEMBER, POINTER_CAST, Wrap, children, nodes, spelled_type, typedefs_of,
 )
@@ -69,9 +69,10 @@ def truth_value_checks(code: EvaluatedCode) -> tuple[Wrap, ...]:
         return ()
     bit_fields = {node["id"] for node in nodes(code.root) if node["kind"] == FIELD_DECL and node.get(BIT_FIELD_MARK)}
     of_unions, may_hold_any_byte = _members_of_unions(code.root), _converts_a_pointer_to_a_truth_value(code.root)
+    shared = {id(node) for function in functions_of_several_units(code.root) for node in nodes(function)}
 
     def may_hold_another_byte(place: dict) -> bool:
         members = {part["referencedMemberDecl"] for part in parts_of_the_object(place) if "referencedMemberDecl" in part}
-        return not members & bit_fields and (bool(members & of_unions) if members else may_hold_any_byte)
+        return not members & bit_fields and (bool(members & of_unions) if members else may_hold_any_byte or id(place) in shared)
 
     return tuple(_check(node, place) for node, place in used if may_hold_another_byte(place))

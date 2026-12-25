@@ -63,6 +63,14 @@ static int filled(unsigned char *frame, double *levels, double by, int (*rows)[2
     return use((int *)(frame + sizeof(int)), four + sizeof(char)) + names[0][i];
 }}
 """
+SHARED = f"""# 1 "{SOURCE}"
+void *memcpy(void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
+static inline int *picked(int *cells) {{ int *at; at = cells; return at; }}
+static inline int *chosen(int *cells) {{ return picked(cells); }}
+inline int is_set(const _Bool *flag, int *cells) {{ return *flag ? *chosen(cells) : 0; }}
+"""
+WITHOUT_AN_ASSUMPTION = "int own(int *cells) { _Bool on = 1; int *kept; kept = cells; return is_set(&on, kept); }\n"
+WITH_AN_ASSUMPTION = "int main(void) { _Bool on = 1, copy; int cells[1] = {3}; memcpy(&copy, &on, 1); __CPROVER_assume(is_set(&copy, cells)); return 0; }\n"
 WITH_AND_WITHOUT_POINTER_CHECKS = pytest.mark.parametrize("pointers", [False, True])
 FAILED_RE = re.compile(r"^\[\S+\] line \d+ (.*): FAILURE$", re.MULTILINE)
 SOUND = ["1, A, 2.0f, 4.0", "1, B, 0.25f, 2.0", "0, B, 4.0f, 8.0"]
@@ -122,3 +130,12 @@ def test_no_inserted_check_adds_a_size_constant(tmp_path, pointers):
     assert all(failure in checked for failure in (WRITES_TO_A_LITERAL, UNSURE_QUOTIENT, OUTSIDE_THE_ARRAY))
     found = constant_sites(without_inserted_sizes(checked), str, before_conversion=SIZES)
     assert [site.text for site in found] == [site.text for site in constant_sites(SIZES, str)] and len(found) == 8
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_a_function_that_several_files_define_gets_the_same_checks_in_each(tmp_path):
+    first, second = (
+        whole_program(checked_text(tmp_path / name, SHARED + rest, EVERY_CLASS)).rpartition("\nint ")[0]
+        for name, rest in (("editable", WITHOUT_AN_ASSUMPTION), ("harness", WITH_AN_ASSUMPTION))
+    )
+    assert first == second and "__CPROVER_havoc_object(&at)" in first and NO_TRUTH_VALUE in first

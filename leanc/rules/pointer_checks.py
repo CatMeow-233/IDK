@@ -6,8 +6,8 @@ from collections.abc import Iterator
 from leanc.lang.clang_ast import FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules.address_values import is_a_member_offset
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes, inner,
-    is_automatic, nodes, parts_of_the_object, type_text,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes,
+    functions_of_several_units, inner, is_automatic, nodes, parts_of_the_object, type_text,
 )
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, end_offset, source_offset, typedefs_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
@@ -129,14 +129,9 @@ def _passed_to_a_call(declaration: dict) -> set[str]:
     return {part["referencedDecl"]["id"] for parts in with_a_call for part in parts if part["kind"] == REFERENCE}
 
 
-def _may_stand_in_several_units(function: dict) -> bool:
-    return bool(function.get("inline")) and function.get(STORAGE_CLASS_KEY) != STATIC_STORAGE
-
-
 def variables_that_start_arbitrary(root: dict) -> list[tuple[dict, dict]]:
-    functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL]
-    if next(_assumptions(root), None) is None:
-        functions = [function for function in functions if _may_stand_in_several_units(function)]
+    has_assumptions = next(_assumptions(root), None) is not None
+    functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL] if has_assumptions else functions_of_several_units(root)
     typedefs = typedefs_of(root)
     code = [node for function in functions for node in nodes(function)]
     in_a_switch = {id(inner(node)[-1]) for node in code if node["kind"] == SWITCH}
