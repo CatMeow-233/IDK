@@ -145,7 +145,7 @@ def test_the_second_run_leaves_no_file_and_no_process(tmp_path, monkeypatch):
     result = command(tmp_path, STUCK_ONCE, second, timeout_s=1).result()
     assert result.stdout == "own\n"
     folder = Path((tmp_path / "folder").read_text().strip())
-    assert folder.parent == Path("/tmp") and folder.name and not folder.exists()
+    assert folder.parent == Path("/tmp") and folder.name.startswith("leanc-second-run-") and not folder.exists()
     wait_until(lambda: gone(int((tmp_path / "child").read_text())))
 
 

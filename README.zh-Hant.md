@@ -104,7 +104,7 @@ leanc run /tmp/dz/spec.yaml --provider mock --regenerate
 | `--gates a,b` | spec strength、verify、repair、run | 只執行規格關卡的子集（結果最多 `UNKNOWN`）；對 `spec strength` 是判定改動程式的關卡 |
 | `--fail-fast` | spec strength、verify、repair、run | 第一個未通過的關卡之後就停止 |
 | `--timeout-scale X` | spec strength、verify、repair、run | 工具逾時乘以 X（0.01 到 100）；固定時限不隨之縮放，例如 WP smoke test 中每個 prover 的 2 秒與 4 秒 CPU 時間、工具版本探測 |
-| `--jobs N` | spec strength、verify、repair、run | 一個關卡內最多同時執行幾次工具（1 到 64；預設為 `LEANC_JOBS`，否則為 CPU 數，最多 4）。只有當各次執行的記憶體上限總和不超過可用記憶體時才會並行：預設的 `memory_mb: 4096` 下，兩次 CBMC 執行需要 8 GB。這個數字只改變時間：判定、文字及其順序都相同（只有幾乎用滿時限的執行可能完成也可能逾時，與單一工作的任意兩次 verify 一樣）；重疊執行的時長總和會大於關卡所用時間；提前啟動但用不到的執行會被停止，也不列入紀錄。`wp` 關卡的證明與 smoke test 旁邊不執行任何東西 |
+| `--jobs N` | spec strength、verify、repair、run | 一個關卡內最多同時執行幾次工具（1 到 64；預設為 `LEANC_JOBS`，否則為 CPU 數，最多 4）。只有當各次執行的記憶體上限總和不超過可用記憶體時才會並行：預設的 `memory_mb: 4096` 下，兩次 CBMC 執行需要 8 GB。這個數字只改變時間：判定、文字及其順序都相同（有兩個例外，單一工作的任意兩次 verify 也一樣：幾乎用滿時限的執行可能完成也可能逾時；SAT 求解器的某次呼叫所需的時間接近 Lean C 改問第二個求解器之前等待的時間時，兩者都可能給出回答，所以寫明的求解器、反例的值、原生重放的輸入以及重放的發現可能不同）；重疊執行的時長總和會大於關卡所用時間；提前啟動但用不到的執行會被停止，也不列入紀錄。`wp` 關卡的證明與 smoke test 旁邊不執行任何東西 |
 | `--no-sandbox` | spec strength、verify、repair、run | 不使用 bwrap；動態測試會 `SKIPPED`，結果最多 `UNKNOWN` |
 | `--allow-unsandboxed` | spec strength、verify、repair、run | 危險：在沒有沙箱的情況下執行不可信的測試程式（只有這個旗標能這樣做，`leanc.yaml` 不行） |
 | `--check-unapproved` | spec strength、verify、repair、run | 對未批准的規格執行關卡，結果僅供參考；狀態仍是 `SPEC_UNAPPROVED`（`spec strength` 沒有狀態，會寫明規格未批准） |

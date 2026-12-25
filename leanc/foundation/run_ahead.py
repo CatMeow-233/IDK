@@ -27,6 +27,7 @@ CGROUP = Path("/sys/fs/cgroup")
 KIB_PER_MIB = 1024
 SIGNALS_FOR_LEANC = (signal.SIGINT, signal.SIGTERM)
 TEMPORARY_FILES_VARIABLE = "TMPDIR"
+TEMPORARY_FOLDER_PREFIX = "leanc-second-run-"
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,7 @@ class Command:
         folder = self.env[TEMPORARY_FILES_VARIABLE]
         if self.sandbox is not None and self.sandbox.active:
             return nullcontext(folder)
-        return tempfile.TemporaryDirectory(dir=folder, ignore_cleanup_errors=True)
+        return tempfile.TemporaryDirectory(prefix=TEMPORARY_FOLDER_PREFIX, dir=folder, ignore_cleanup_errors=True)
 
     def _run(self, abandoned: int | None, stop: StopRule | None = None) -> ProcResult:
         return run_command(

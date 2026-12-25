@@ -5,6 +5,7 @@ import json
 import shutil
 import time
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from cbmc_support import _executable, make_cbmc_project
@@ -12,7 +13,8 @@ from inductive_build_support import tally_context, tally_spec_data
 from inductive_replay_support import cbmc_checked
 
 from leanc.backends.cbmc import run_cbmc, second_solver
-from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.argv import COVER_MODES, Mode, build_cbmc_argv
+from leanc.backends.cbmc.execution import analysis_options, cbmc_limits
 from leanc.backends.cbmc.second_solver import OWN_SOLVER, StuckSolver, answers
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.cpu_meter import CpuMeter
@@ -45,7 +47,7 @@ case "$*" in
   {spared}|*--external-sat-solver*|*--cover*|*--show-properties*|*--program-only*|*--show-goto-functions*) ;;
   *--unwinding-assertions*)
     seen="{folder}/stuck-$(echo "$*" | cksum | cut -d' ' -f1)"
-    if [ ! -e "$seen" ]; then
+    if [ {times} = always ] || [ ! -e "$seen" ]; then
       : > "$seen"
       printf '[{messages}'
       while :; do :; done
@@ -95,9 +97,9 @@ def impatient(monkeypatch):
     monkeypatch.setattr(second_solver, "PATIENCE_PER_CPU_SECOND_BEFORE_THE_CALL", 0)
 
 
-def stuck_at_first(ctx: BackendContext, solver: str | None, spared: str = "", before: str = "converting SSA") -> BackendContext:
+def stuck(ctx: BackendContext, solver: str | None, spared: str = "", before: str = "converting SSA", times: str = "once") -> BackendContext:
     messages = ",\\n".join(json.dumps({"messageText": text}) for text in (before, SOLVER_TEXT))
-    text = STUCK_AT_FIRST.format(folder=ctx.build_dir.resolve(), messages=messages, spared=spared or "''", real=ctx.tools.cbmc)
+    text = STUCK_AT_FIRST.format(folder=ctx.build_dir.resolve(), messages=messages, spared=spared or "''", times=times, real=ctx.tools.cbmc)
     cbmc = _executable(ctx.run_dir / "stuck" / "cbmc", text)
     ctx.tools = dataclasses.replace(ctx.tools, cbmc=cbmc, cadical=solver, cadical_version=solver and CADICAL_VERSION)
     return ctx
@@ -121,7 +123,7 @@ def solver_runs(result: StageResult) -> list[list[str]]:
 
 @pytest.mark.parametrize("answer", WRONG_ANSWERS)
 def test_a_solver_that_answers_wrongly_never_gives_a_success(tmp_path, needs_toolchain, impatient, answer):
-    result = run_cbmc(stuck_at_first(project(tmp_path, WRONG_CODE), written_solver(tmp_path, WRONG_ANSWERS[answer])))
+    result = run_cbmc(stuck(project(tmp_path, WRONG_CODE), written_solver(tmp_path, WRONG_ANSWERS[answer])))
     assert result.outcome is Outcome.FAIL, result.summary
     assert result.details["solver"] == {"verify": OWN_SOLVER}
     assert result.details["notes"][0] == f"CBMC (verify run): {FELL_BACK}"
@@ -131,14 +133,14 @@ def test_a_solver_that_answers_wrongly_never_gives_a_success(tmp_path, needs_too
 @pytest.mark.parametrize("answer", [answer for answer, script in WRONG_ANSWERS.items() if "'s SATISFIABLE'" in script])
 def test_of_the_wrong_answers_only_a_solution_without_values_makes_an_empty_harness_pass(tmp_path, needs_toolchain, impatient, answer):
     ctx = project(tmp_path, RIGHT_CODE, harness=EMPTY_HARNESS)
-    result = run_cbmc(stuck_at_first(ctx, written_solver(tmp_path, WRONG_ANSWERS[answer]), spared="*--bounds-check*"))
+    result = run_cbmc(stuck(ctx, written_solver(tmp_path, WRONG_ANSWERS[answer]), spared="*--bounds-check*"))
     assert solver_runs(result) or any("ran again" in note for note in result.details["notes"])
     assert result.outcome is (Outcome.PASS if answer in SOLUTIONS_THAT_CBMC_DOES_NOT_CHECK else Outcome.INCONCLUSIVE), result.summary
 
 
 def test_an_answer_that_contradicts_the_stopped_run_does_not_count(tmp_path, needs_toolchain, impatient):
     solver = written_solver(tmp_path, "echo 's UNSATISFIABLE'; exit 20")
-    result = run_cbmc(stuck_at_first(project(tmp_path, WRONG_CODE), solver, before=SOLUTION_FOUND))
+    result = run_cbmc(stuck(project(tmp_path, WRONG_CODE), solver, before=SOLUTION_FOUND))
     assert result.outcome is Outcome.FAIL, result.summary
     assert result.details["solver"] == {"verify": OWN_SOLVER}
 
@@ -146,22 +148,19 @@ def test_an_answer_that_contradicts_the_stopped_run_does_not_count(tmp_path, nee
 @pytest.mark.parametrize("missing", [True, False])
 def test_a_solver_that_does_not_run_changes_nothing(tmp_path, needs_toolchain, impatient, missing):
     solver = "/no/such/directory/cadical" if missing else written_solver(tmp_path, "exec /no/such/program")
-    result = run_cbmc(stuck_at_first(project(tmp_path, RIGHT_CODE), solver))
+    result = run_cbmc(stuck(project(tmp_path, RIGHT_CODE), solver))
     assert result.outcome is Outcome.PASS, result.summary
     assert set(result.details["solver"].values()) == {OWN_SOLVER}
     assert not any("SAT solver:" in line for line in result.details["assumptions"])
 
 
 def test_without_a_second_solver_a_stuck_run_ends_at_the_time_limit(tmp_path, needs_toolchain, impatient):
-    result = run_cbmc(stuck_at_first(project(tmp_path, RIGHT_CODE), None))
+    result = run_cbmc(stuck(project(tmp_path, RIGHT_CODE), None))
     assert result.outcome is Outcome.TIMEOUT and not solver_runs(result)
 
 
 def test_two_stuck_solvers_are_a_timeout_that_names_both(tmp_path, needs_toolchain, impatient):
-    ctx = stuck_at_first(project(tmp_path, RIGHT_CODE), written_solver(tmp_path, "while :; do :; done"))
-    cbmc = Path(ctx.tools.cbmc)
-    cbmc.write_text(cbmc.read_text().replace("if [ ! -e", "if [ x != "))
-    result = run_cbmc(ctx)
+    result = run_cbmc(stuck(project(tmp_path, RIGHT_CODE), written_solver(tmp_path, "while :; do :; done"), times="always"))
     assert result.outcome is Outcome.TIMEOUT
     assert CADICAL not in result.summary
     assert not result.details["solver"] and not any("SAT solver:" in line for line in result.details["assumptions"])
@@ -171,7 +170,7 @@ def test_two_stuck_solvers_are_a_timeout_that_names_both(tmp_path, needs_toolcha
 
 @pytest.mark.parametrize(("source", "outcome", "modes"), [("arr_get_ok", Outcome.PASS, ("verify", "vacuity")), ("arr_get_off_by_one", Outcome.FAIL, ("verify",))])
 def test_cadical_answers_what_the_solver_in_cbmc_answers(tmp_path, needs_toolchain, cadical, impatient, source, outcome, modes):
-    result = run_cbmc(stuck_at_first(project(tmp_path, source), cadical))
+    result = run_cbmc(stuck(project(tmp_path, source), cadical))
     own = run_cbmc(project(tmp_path / "own", source))
     assert result.outcome is own.outcome is outcome, result.summary
     assert {mode for mode, solver in result.details["solver"].items() if solver == CADICAL} == set(modes)
@@ -190,24 +189,45 @@ def test_the_gate_asks_cadical_to_check_its_solutions(tmp_path, needs_toolchain,
     solver = written_solver(tmp_path, f'[ "$CADICAL_CHECK$CADICAL_CHECKPROOF" = 10 ] || exit 3; exec {cadical} "$@"')
     ctx = project(tmp_path, WRONG_CODE)
     ctx.sandbox = detect_sandbox("none")
-    result = run_cbmc(stuck_at_first(ctx, solver))
+    result = run_cbmc(stuck(ctx, solver))
     assert result.outcome is Outcome.FAIL and result.details["solver"] == {"verify": CADICAL}
+
+
+@pytest.mark.parametrize("mode", get_args(Mode))
+def test_a_run_that_lists_goals_is_never_given_to_the_second_solver(tmp_path, mode):
+    ctx = project(tmp_path, RIGHT_CODE)
+    ctx.tools = dataclasses.replace(ctx.tools, cadical="/bin/cadical", cadical_version=CADICAL_VERSION)
+    second_try = analysis_options(ctx, mode, cbmc_limits(ctx))["second_try"]
+    assert (second_try is None) == (mode in COVER_MODES)
+    assert ("--cover" in build_cbmc_argv(ctx, mode=mode, inputs=["h.i"])) == (mode in COVER_MODES)
 
 
 def test_cadical_answers_for_the_inductive_gate(tmp_path, needs_toolchain, cadical, impatient):
     data = tally_spec_data(("tally_below",), timeout_s=20)
     ctx = cbmc_checked(tally_context(tmp_path, data=data, harness="return_only.c", contracts=json.dumps({"loops": [BELOW_LOOP]})))
-    result = run_inductive(stuck_at_first(ctx, cadical))
+    result = run_inductive(stuck(ctx, cadical))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["solver"] == {"verify": CADICAL, "vacuity": CADICAL}
     assert [argv[-1] for argv in solver_runs(result)] == [cadical] * 2
+    answered = f"{OWN_SOLVER} was stuck and was stopped; {CADICAL} answered"
+    assert [note for note in result.details["notes"] if "stuck" in note] == [f"CBMC (inductive {mode} run): {answered}" for mode in ("verify", "vacuity")]
+    assert [item.note for item in result.invocations if item.note] == [answered] * 2
     assert any(line.startswith(f"SAT solver: {CADICAL} answered for the CBMC run(s) verify, vacuity") for line in result.details["assumptions"])
+
+
+def test_an_inductive_run_that_no_solver_answers_is_a_timeout(tmp_path, needs_toolchain, impatient):
+    data = tally_spec_data(("tally_below",), timeout_s=4)
+    ctx = cbmc_checked(tally_context(tmp_path, data=data, harness="return_only.c", contracts=json.dumps({"loops": [BELOW_LOOP]})))
+    result = run_inductive(stuck(ctx, written_solver(tmp_path, "exit 3"), times="always"))
+    assert result.outcome is Outcome.TIMEOUT, result.summary
+    assert not result.details["solver"]
+    assert f"CBMC (inductive verify run): {FELL_BACK}" in result.details["notes"]
 
 
 def test_a_wrong_answer_is_no_inductive_verdict(tmp_path, needs_toolchain, impatient):
     data = tally_spec_data(("tally_below",), timeout_s=20)
     ctx = cbmc_checked(tally_context(tmp_path, data=data, harness="return_only.c", contracts=json.dumps({"loops": [{**BELOW_LOOP, "invariant": ["i <= n"]}]})))
-    result = run_inductive(stuck_at_first(ctx, written_solver(tmp_path, "echo 's UNSATISFIABLE'; exit 1")))
+    result = run_inductive(stuck(ctx, written_solver(tmp_path, "echo 's UNSATISFIABLE'; exit 1")))
     assert result.outcome is Outcome.INCONCLUSIVE, result.summary
     assert set(result.details["solver"].values()) == {OWN_SOLVER}
 
@@ -251,7 +271,7 @@ CALL = message(SOLVER_TEXT)
 
 
 @pytest.mark.parametrize(
-    ("steps", "stuck"),
+    ("steps", "expected"),
     [
         ([(message("converting SSA"), 1), (b"", 200)], [False, False]),
         ([(CALL, 0.5), (b"", 30), (b"", 31)], [False, False, True]),
@@ -263,13 +283,13 @@ CALL = message(SOLVER_TEXT)
         ([(CALL, 0.0), (b"", 0.0)], [False, False]),
     ],
 )
-def test_only_one_long_call_of_the_solver_counts_as_stuck(steps, stuck):
-    assert asked(StuckSolver(300), *steps) == stuck
+def test_only_one_long_call_of_the_solver_counts_as_stuck(steps, expected):
+    assert asked(StuckSolver(300), *steps) == expected
 
 
-@pytest.mark.parametrize(("timeout_s", "stuck"), [(10, False), (55, False), (56, True)])
-def test_a_run_is_stopped_only_when_the_patience_ends_before_the_time_limit(timeout_s, stuck):
-    assert asked(StuckSolver(timeout_s), (CALL, 1.1), (b"", 55.2)) == [False, stuck]
+@pytest.mark.parametrize(("timeout_s", "stopped"), [(10, False), (55, False), (56, True)])
+def test_a_run_is_stopped_only_when_the_patience_ends_before_the_time_limit(timeout_s, stopped):
+    assert asked(StuckSolver(timeout_s), (CALL, 1.1), (b"", 55.2)) == [False, stopped]
 
 
 def test_the_cpu_time_since_the_last_sample_counts_for_the_patience():

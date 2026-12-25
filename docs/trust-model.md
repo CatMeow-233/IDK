@@ -18,7 +18,7 @@ CaDiCaL（`MEASURED_CADICAL`：2.1.2 或 1.7.3）。vacuity 檢查則依賴相�
 （`EACH_SOLUTION_IS_CHECKED`），MiniSat 沒有這樣的核對；CBMC 也不檢查外部求解器的解是否列出每個變數的值，所以一個印出 `s SATISFIABLE`、以 10 結束卻不列出值的求解器會讓空洞的 harness 通過。
 CBMC 只看外部求解器印出的 `s UNSATISFIABLE` 一行，不檢查它的結束碼，所以 Lean C 另外要求：CBMC 正常結束、
 有完整的結果，而且每個 `UNSATISFIABLE` 都伴隨結束碼 20、每個 `SATISFIABLE` 都伴隨 10，並且「全部成立」不與被停下的執行已經找到的解矛盾；否則這次執行不算，CBMC 以自己的求解器重跑。CBMC 經由
-shell 啟動求解器而沒有把 `;` 等字元加上引號，所以路徑只能含字母、數字與 `_./+@,-`，暫存檔只放在沙箱的 `/tmp`，沒有沙箱時放在 `/tmp` 下的新目錄。
+shell 啟動求解器而沒有把 `;` 等字元加上引號，所以路徑只能含字母、數字與 `_./+@,-`，暫存檔只放在沙箱的 `/tmp`，沒有沙箱時放在 `/tmp` 下的新目錄 `leanc-second-run-*`（`leanc` 被 SIGTERM 或 SIGKILL 終止時可能留下）。
 
 ## 批准紀錄
 
