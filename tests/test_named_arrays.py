@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 from check_agreement_support import BOUNDS, Shape, checked_text, model_errors
+from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
+from inductive_gate_support import codes
 from library_model_support import library_prototypes, symbol_table
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.object_sizes import object_sizes
+from leanc.backends.cbmc.program_inputs import prepare_inputs
+from leanc.backends.inductive import run_inductive
+from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
 from leanc.rules.library_models import FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS
@@ -106,6 +112,27 @@ def _names(checked: str) -> bool:
     return OUTSIDE_THE_NAMED_ARRAY in checked
 
 
+CONTRACT = {
+    "file": "src/tally.c", "line": 7, "invariant": ["0 <= i", "i <= n", "0 <= c", "c <= i"], "assigns": ["i", "c", "at", "mark"], "decreases": "n - i",
+}
+LOOP = """#include "tally.h"
+#include <string.h>
+struct mark { unsigned char key[4]; int seen; };
+int tally_below(const int *a, int n, int x)
+{
+    struct mark mark = {{0}, 0}; unsigned char *at; int c = 0;
+    for (int i = 0; i < n; i++) {
+        at = mark.key;
+        memcpy(at, &a[i], @SIZE@);
+        if (a[i] < x) {
+            c++;
+        }
+    }
+    return c;
+}
+"""
+
+
 def _errors(directory: Path, shapes: list[tuple[Shape, tuple]]) -> list[set[str]]:
     directory.mkdir()
     return model_errors(directory, shapes, DECLARATIONS, unwind=14)
@@ -188,3 +215,19 @@ def test_a_library_call_of_the_harness_is_checked_too(tmp_path):
     assert harness != HARNESS
     lost = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=re.sub("@", "5", harness)))
     assert OUTSIDE_THE_NAMED_ARRAY in {failure.description for failure in lost.failures}, lost.summary
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("size, outcome", [("4", Outcome.PASS), ("i & 7", Outcome.INCONCLUSIVE)])
+def test_the_inductive_gate_follows_a_pointer_that_a_contract_loop_sets(tmp_path, size, outcome):
+    source = tmp_path / "tally.c"
+    source.write_text(LOOP.replace("@SIZE@", size), encoding="utf-8")
+    harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
+    ctx = tally_context(
+        tmp_path, data=tally_spec_data(("tally_below",)), source=source, contracts=json.dumps({"loops": [CONTRACT]}), extra={INDUCTIVE_HARNESS: harness}
+    )
+    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    result = run_inductive(ctx)
+    assert result.outcome is outcome, result.summary
+    if outcome is not Outcome.PASS:
+        assert set(codes(result)) == {Reason.PROPERTY_UNPROVED} and OUTSIDE_THE_NAMED_ARRAY in result.summary

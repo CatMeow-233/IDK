@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -99,8 +100,8 @@ class LoopContract:
     def location(self) -> str:
         return f"{self.file}:{self.line}"
 
-    def annotation(self) -> str:
-        assigns = ", ".join(target.render() for target in self.assigns)
+    def annotation(self, also_assigned: Iterable[str] = ()) -> str:
+        assigns = ", ".join([*(target.render() for target in self.assigns), *also_assigned])
         invariant = " && ".join(f"({entry.render()})" for entry in self.invariant)
         return (
             f" __CPROVER_assigns({assigns}) __CPROVER_loop_invariant({invariant})"
