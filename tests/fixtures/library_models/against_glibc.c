@@ -43,6 +43,7 @@ static void compare(int agree, const char *function, const char *text, int base)
 
 static void check(const char *text, int base)
 {
+    broken_rules = 0;
     COMPARE(long, model_strtol, c17_strtol);
     COMPARE(long, model___isoc23_strtol, strtol);
     COMPARE(long long, model_strtoll, c17_strtoll);
@@ -51,6 +52,36 @@ static void check(const char *text, int base)
     COMPARE(unsigned long, model___isoc23_strtoul, strtoul);
     COMPARE(unsigned long long, model_strtoull, c17_strtoull);
     COMPARE(unsigned long long, model___isoc23_strtoull, strtoull);
+    compare(broken_rules == 0, "a rule for", text, base);
+}
+
+#define BREAKS(call, argument) (broken_rules = 0, (void)(call), compare(broken_rules, #call, "", argument))
+
+static void check_undefined_bases(int base)
+{
+    BREAKS(model_strtol("1", NULL, base), base); BREAKS(model___isoc23_strtol("1", NULL, base), base);
+    BREAKS(model_strtoll("1", NULL, base), base); BREAKS(model___isoc23_strtoll("1", NULL, base), base);
+    BREAKS(model_strtoul("1", NULL, base), base); BREAKS(model___isoc23_strtoul("1", NULL, base), base);
+    BREAKS(model_strtoull("1", NULL, base), base); BREAKS(model___isoc23_strtoull("1", NULL, base), base);
+}
+
+static void check_undefined_characters(int c)
+{
+    BREAKS(model_isalnum(c), c); BREAKS(model_isalpha(c), c); BREAKS(model_isblank(c), c); BREAKS(model_iscntrl(c), c);
+    BREAKS(model_isdigit(c), c); BREAKS(model_isgraph(c), c); BREAKS(model_islower(c), c); BREAKS(model_isprint(c), c);
+    BREAKS(model_ispunct(c), c); BREAKS(model_isspace(c), c); BREAKS(model_isupper(c), c); BREAKS(model_isxdigit(c), c);
+    BREAKS(model_tolower(c), c); BREAKS(model_toupper(c), c);
+}
+
+static void check_an_end_beside_the_text(const char *number, size_t offset, size_t slot)
+{
+    union { char text[40]; char *ends[5]; } shared;
+    char *end;
+    strcpy(shared.text + offset, number);
+    size_t after = offset + (size_t)(c17_strtoul(number, &end, 0), end - number) + 1, start = slot * sizeof end;
+    broken_rules = 0;
+    (void)model_strtoul(shared.text + offset, &shared.ends[slot], 0);
+    compare(broken_rules == (start < after && offset < start + sizeof end), "an end pointer beside", number, (int)(offset * 10 + slot));
 }
 
 static void check_decimal(const char *text)
@@ -136,8 +167,17 @@ int main(void)
 {
     static const unsigned __int128 limits[] = {INT_MAX, UINT_MAX, LONG_MAX, ULONG_MAX, (unsigned __int128)ULONG_MAX * 2};
     static const int bases[] = {0, 2, 8, 10, 11, 16, 34, 36};
+    static const int outside[] = {INT_MIN, -128, -2, 256, INT_MAX}, no_bases[] = {INT_MIN, -1, 1, 37, INT_MAX};
+    static const char *const numbers[] = {"7", "12", " -12;x", "0x1fg", "0123456789"};
     for (int c = -1; c <= 255; c++) {
         check_character(c);
+    }
+    for (int index = 0; index < 5; index++) {
+        check_undefined_characters(outside[index]);
+        check_undefined_bases(no_bases[index]);
+        for (size_t place = 0; place < 29 * 5; place++) {
+            check_an_end_beside_the_text(numbers[index], place / 5, place % 5);
+        }
     }
     for (int index = 0; index < LETTERS * LETTERS * LETTERS; index++) {
         char text[4] = {letters[index % LETTERS], letters[index / LETTERS % LETTERS], letters[index / LETTERS / LETTERS], 0};

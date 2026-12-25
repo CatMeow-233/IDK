@@ -19,9 +19,9 @@ typedef size_t __CPROVER_size_t;
 typedef _Bool __CPROVER_bool;
 static int broken_rules;
 #define __CPROVER_assert(condition, text) ((condition) ? (void)0 : (void)(broken_rules = 1))
-#define __CPROVER_precondition __CPROVER_assert
+#define __CPROVER_precondition(condition, text) if (!(condition)) return broken_rules = 1
 #define __CPROVER_assume(condition) (leanc_any_magnitude = 1)
-#define __CPROVER_same_object(left, right) 0
+#define __CPROVER_same_object(left, right) 1
 """
 MIN_COMPARISONS = 5_000_000
 

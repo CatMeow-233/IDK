@@ -128,12 +128,13 @@ HIDDEN_ACCESSES = [
     "static void clear(unsigned long n) { *(int *)({ n += 4; }) = 0; }",
 ]
 CHECK_RE = re.compile(r"\(\{ __auto_type lean_c_pointer_used = \(([^(){}]*)\);")
-PLACES = """typedef int lanes __attribute__((vector_size(16))); int fflush(struct _IO_FILE *);
+PLACES = """typedef int lanes __attribute__((vector_size(16))); int fflush(struct _IO_FILE *); long __isoc23_strtol(const char *, char **, int);
 static int places(struct node *n, struct node nodes[], int i, int table[2][3], int **rows, const char *text, int (*call)(int), lanes *four, lanes two, void (**hooks)(int (*)(int)), struct _IO_FILE *log)
 {
-    struct node own = {0, 0, 1}, *moved = &own; int cells[2] = {0, 0}; const int size = sizeof n->key;
+    struct node own = {0, 0, 1}, *moved = &own; int cells[2] = {0, 0}; const int size = sizeof n->key; const char *digits = text;
     n->key = own.key + moved->key + cells[i] + table[i][1] + rows[i][2]; *(n + 1) = nodes[i]; *text++; (&own)->key = (*call)(size) + (two + two)[i] + two[1] + four[1][2]; *(hooks + i) = 0;
     memcmp(text + i, "text", 4); places(n, nodes, i, table, rows, text, call, four, two, hooks, log); free(n ? n : &own); __sync_fetch_and_add(&n->key, 1); fflush(log);
+    __isoc23_strtol(digits + i, 0, size);
     return "text"[i] + __extension__ ({ struct node *inner = n; inner; })->key;
 }
 """
@@ -242,8 +243,8 @@ def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
     read = read_unit(tmp_path, program("lanes none = {0}; return places(0, 0, 0, 0, 0, 0, 0, 0, none, 0, 0);", DECLARATIONS + PLACES))
     text = read.with_pointer_checks.text
     checked = CHECK_RE.findall(text[text.index("static int places") :])
-    assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks", "text", "n ? n : &own", "n"]
-    assert text.count(KNOWN_OBJECT) == len(read.inserted.pointers) == text.count(NOT_NULL) + 2
+    assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks", "text", "n ? n : &own", "n", "digits"]
+    assert text.count(KNOWN_OBJECT) == len(read.inserted.pointers) == text.count(NOT_NULL) + 3
 
 
 @pytest.mark.usefixtures("needs_clang")
