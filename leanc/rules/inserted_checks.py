@@ -21,6 +21,7 @@ __all__ = [
     "OUT_OF_RANGE",
     "PROPERTY_CLASS_OF_INSERTED_CHECKS",
     "RIGHT_VALUE",
+    "TEXT_BEYOND_THE_ARRAY",
     "WRITES_TO_A_LITERAL",
     "ZERO_DIVISOR",
     "asserted_before",
@@ -38,6 +39,7 @@ INSERTED_SIZE_RE = re.compile(rf"{re.escape(SIZE_MARK)}.*?{re.escape(SIZE_MARK)}
 CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = f"{INSERTED_PREFIX}value", f"{INSERTED_PREFIX}left", f"{INSERTED_PREFIX}right"
 OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the value does not fit the type, or is not a number)"
 OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
+TEXT_BEYOND_THE_ARRAY = "text written beyond the end of the array that the expression names"
 ZERO_DIVISOR = "division by zero (floating point, a zero of either sign)"
 NOT_A_NUMBER = "NaN on * (zero times infinity)"
 BEYOND_THE_FLOAT = "arithmetic overflow on floating-point narrowing"
@@ -50,6 +52,7 @@ KNOWN_OBJECT = "CBMC knows the place that a pointer of the program points to"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
+    TEXT_BEYOND_THE_ARRAY: "array_bounds",
     ZERO_DIVISOR: "division-by-zero",
     NOT_A_NUMBER: "NaN",
     BEYOND_THE_FLOAT: "overflow",

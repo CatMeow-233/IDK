@@ -19,8 +19,8 @@ WRITING_ADVICE = (
     "No variable-length arrays: pass an array of run-time size as a flat pointer and its sizes, not as T a[n][k].",
 )
 CBMC_ADVICE = (
-    "Code that CBMC computes otherwise than the build is refused. Give printf and fprintf a literal format, with %s only for "
-    "string literals: print other strings with fputs. Never convert a pointer to an integer. Compare structs member by member, "
+    "Code that CBMC computes otherwise than the build is refused. Give printf, fprintf, snprintf and sprintf a literal format; "
+    "snprintf and sprintf write only d, i, u, x, X, o, c, s and p, and no part of the text may come from the buffer they write. Never convert a pointer to an integer. Compare structs member by member, "
     "not with memcmp. Check the range of a floating-point value before it becomes an integer, and write n = n + x instead of "
     "n += x when only x is floating-point. An overflow built-in needs a result type that holds every value of both operands. "
     "Store a returned struct in a variable before you take a pointer into it. Check that a floating-point divisor is not close to zero "
@@ -29,7 +29,8 @@ CBMC_ADVICE = (
 )
 INDUCTIVE_ADVICE = (
     "In a loop that has a contract, write memory by an index from a pointer the loop does not change (base[i] = x, not *at++ = x), and "
-    "read through a moving pointer only once before it moves. Give every pointer a value where you declare it."
+    "read through a moving pointer only once before it moves. Give every pointer a value where you declare it. Do not call snprintf or "
+    "sprintf, and give %s in printf only string literals: print other strings with fputs."
 )
 OPTIONAL_CHECK_ADVICE = {
     "conversion": "This spec enables the `conversion` check: a cast that changes the value is a violation, and `s.n = s.n + 1` must be "

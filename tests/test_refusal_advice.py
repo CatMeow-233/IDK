@@ -18,6 +18,7 @@ from leanc.rules.c_names import (
 from leanc.rules.c_symbols import LibraryReason, SymbolInterface, check_object_symbols
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 from leanc.rules.iso_c_library import ISO_C_LIBRARY_NAMES
+from leanc.rules.library_models import OWN_MODELS
 from leanc.rules.preprocessor import FEATURE_TEST_MACROS
 from leanc.specs.loader import load_spec
 from leanc.toolchain.context import VerifyOptions, make_context
@@ -57,8 +58,8 @@ def _refusal(name: str, interface: SymbolInterface, text: str | None = None):
 
 
 def test_the_allowlist_is_split_by_whether_cbmc_has_a_body():
-    assert LIBRARY_FUNCTIONS_WITH_CBMC_MODEL <= CBMC_LIBRARY_MODELS
-    assert LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL.isdisjoint(CBMC_LIBRARY_MODELS)
+    assert LIBRARY_FUNCTIONS_WITH_CBMC_MODEL <= CBMC_LIBRARY_MODELS | OWN_MODELS
+    assert LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL.isdisjoint(CBMC_LIBRARY_MODELS | OWN_MODELS)
     functions = LIBRARY_FUNCTIONS_WITH_CBMC_MODEL | LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL
     assert {name for name in ALLOWED_IMPORTS - functions if not name.startswith("_")} == {"stdout", "stderr"}
 

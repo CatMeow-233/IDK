@@ -52,7 +52,7 @@ from leanc.rules.clang_nodes import (
     without_parentheses,
 )
 from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST, without_casts
-from leanc.rules.library_models import ERRNO_FUNCTION
+from leanc.rules.library_models import ERRNO_FUNCTION, TEXT_WRITERS
 
 __all__ = [
     "STORED_BY_MEMBER",
@@ -112,7 +112,7 @@ READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
         "strpbrk",
     }
 )
-COPYING_LIBRARY_FUNCTIONS = frozenset({"memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat"})
+COPYING_LIBRARY_FUNCTIONS = frozenset({"memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat", *TEXT_WRITERS})
 UNFIXED_ORDER = (
     "one part of this expression or initializer changes what another part reads or changes, and the compiler may evaluate "
     "and store them in another order than the verifier; compute the parts in separate statements (a call that can "
@@ -236,7 +236,8 @@ class _Program:
         uses_of_errno = [node for node in in_units if _names_a_function(node) and node["referencedDecl"][NAME_KEY] == ERRNO_FUNCTION]
         self.errno = ERRNO if whole and not _has_a_pointer_to_errno(uses_of_errno, in_units) else ALL_MEMORY
         self.allocators = ALLOCATORS.difference(*(unit.functions for unit in units)) if whole else frozenset()
-        allocation = _Effects(writes=frozenset({self.errno})) if uses_of_errno else _Effects()
+        self.changed_errno = frozenset({self.errno}) if uses_of_errno else frozenset()
+        allocation = _Effects(writes=self.changed_errno)
         without_effects = FUNCTIONS_OF_THEIR_ARGUMENTS | (CHECKS_OF_THE_HARNESS if whole else frozenset())
         self.library = {**dict.fromkeys(without_effects, _Effects()), **dict.fromkeys(self.allocators, allocation)}
         self.used_as_values = {key for unit in whole for key in _functions_used_as_values(unit, self.names[unit.name].second_names)}
@@ -553,7 +554,8 @@ class _EvaluationOrder:
         if not given or callee not in READ_ONLY_LIBRARY_FUNCTIONS | COPYING_LIBRARY_FUNCTIONS:
             return self.program.unknown_code
         behind = [_Location(_Object.ARGUMENT, str(at)) for at in given]
-        return _Effects(frozenset(behind), frozenset(behind[:1] if callee in COPYING_LIBRARY_FUNCTIONS else ()))
+        written = frozenset(behind[:1] if callee in COPYING_LIBRARY_FUNCTIONS else ())
+        return _Effects(frozenset(behind), written | (self.program.changed_errno if callee in TEXT_WRITERS else frozenset()))
 
     def _report(self, node: dict, clash: str) -> None:
         self.found[node[PLACE_KEY]] = clash

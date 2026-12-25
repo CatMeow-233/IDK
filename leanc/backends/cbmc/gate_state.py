@@ -35,6 +35,7 @@ from leanc.backends.cbmc.library_models import (
     LibraryModels,
     beside_the_block_sizes,
     called_library_functions,
+    formats_in_use,
     library_models,
     refused_calls,
 )
@@ -61,7 +62,7 @@ from leanc.rules.assigned_conditions import (
     refused_conditions,
 )
 from leanc.rules.harness_assumptions import listed_assumptions
-from leanc.rules.library_models import OWN_ALLOCATORS
+from leanc.rules.library_models import OWN_ALLOCATORS, TEXT_WRITERS
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import unmeasured_bounded_release
@@ -247,12 +248,17 @@ class CbmcGate:
         self.models = library_models(
             called,
             defined,
+            formats_in_use((unit.symbols for unit in (harness, *editable)), called),
             malloc_may_fail=self.ctx.spec.verification.malloc_may_fail,
             objects=lambda: object_sizes(unit.symbols for unit in (harness, *editable)),
         )
         if self.models is not None:
             self.inputs = with_library_models(self.ctx, self.inputs, self.models.text)
             self.details["library_models"]["own"] = list(self.models.functions)
+
+    @property
+    def stops_at_a_refused_call(self) -> bool:
+        return any(call["function"] in TEXT_WRITERS for call in self.details["library_models"]["refused"])
 
     def use_blocks_of_bytes(self) -> bool:
         if self.models is None or self.models.with_blocks_of_bytes is None:

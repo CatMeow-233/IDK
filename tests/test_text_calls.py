@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import re
+
+import pytest
+from check_agreement_support import checked_text
+from enum_operand_support import is_refused_at
+from record_layout_support import HARNESS, SOURCE_FILE, layout_project
+
+from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.format_calls import LITERAL_FORMAT, PLAIN_CONVERSIONS
+from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_FITS
+from leanc.foundation.models import StageResult
+from leanc.foundation.status import Outcome
+from leanc.rules.array_indexes import PLACE_IS_CHANGED
+from leanc.rules.inserted_checks import CHECKED_VALUE, TEXT_BEYOND_THE_ARRAY
+
+pytestmark = pytest.mark.usefixtures("needs_clang")
+
+DECLARATIONS = """typedef unsigned long size_t; typedef unsigned char byte;
+int printf(const char *, ...); int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...); size_t strlen(const char *);
+struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; short few; char last[]; };
+enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
+"""
+PARAMETERS = "struct item *p, char *out, int k, char c, enum color e"
+ROOM = {
+    'sprintf(p->name, "x")': (8, "0"), 'snprintf(p->name, sizeof p->name, "x")': (8, "0"), 'sprintf((*p).name + p->used, "x")': (8, "0 + (long)(p->used)"),
+    'snprintf(&p->name[k], 3, "x")': (8, "0 + (long)(k)"), 'sprintf(p->name + k - 1, "x")': (8, "0 + (long)(k) - (long)(1)"),
+    'sprintf(k + (p->name), "x")': (8, "0 + (long)(k)"), 'sprintf((char *)p->raw, "x")': (6, "0"), 'sprintf((char *)p->raw + k, "x")': (6, "0 + (long)(k)"),
+    'sprintf((char *)&p->raw[k], "x")': (6, "0 + (long)(k)"), 'sprintf(table[k], "x")': (5, "0"), 'sprintf(p->rows[k] + 1, "x")': (4, "0 + (long)(1)"),
+    'sprintf((char *)p->rows, "x")': (12, "0"), 'sprintf(plain, "x")': None, 'sprintf(plain + k, "x")': None, 'sprintf(out, "x")': None,
+    'sprintf(p->last, "x")': None, 'sprintf(&out[k], "x")': None, 'sprintf((char *)(p->rows + 1), "x")': None, 'sprintf((char *)p, "x")': None,
+    'snprintf(p->name, strlen(out) + 1, "%s", out)': (8, "0"),
+}
+PROMOTED = {
+    'snprintf(out, 9, "%d", c)': ["((int)(c))"], 'sprintf(out, "%d%d", p->on, p->few)': ["((int)(p->on))", "((int)(p->few))"],
+    'sprintf(out, "%u", e)': ["((unsigned int)(e))"], 'sprintf(out, "%u", p->kind)': ["((int)(p->kind))"], 'sprintf(out, "%d", k < 1)': ["((int)(k < 1))"],
+    'sprintf(out, "%ld%s%c", 1L, out, 97)': ["((long)(1L))", "((int)(97))"], 'sprintf(out, "%s", out)': [],
+}
+LENGTHS = {
+    'printf("%s %d\\n" "%s", p->name, k, table[k])': '"%s %d\\n" "%s" "\\0" "lean_c_lengths:0=8,2=5"',
+    'sprintf(out, ("%s%s"), out, (const char *)p->raw)': '("%s%s" "\\0" "lean_c_lengths:1=6")',
+    'snprintf(out, 9, "%.*s", k, (*p).rows[1])': '"%.*s" "\\0" "lean_c_lengths:1=4"',
+    'printf("%s%s%s%s", out, plain, p->last, "x")': '"%s%s%s%s"', 'printf("%s", p->name + k)': '"%s"', 'printf(p->name, table[1])': "printf(p->name, ",
+}
+_INSERTED_RE = re.compile(
+    rf"\(\{{ long lean_c_place = (?P<place>[^;]*); unsigned long lean_c_size = ~0ul; int {CHECKED_VALUE} = \(.*?lean_c_place <= (?P<length>\d+)", re.S
+)
+
+
+def _checked(tmp_path, code: str) -> str:
+    text = checked_text(tmp_path, f"{DECLARATIONS}int f({PARAMETERS}) {{ return {code}; }}\n", ()).text
+    assert isinstance(text, str), text
+    return text
+
+
+@pytest.mark.parametrize("code", ROOM)
+def test_a_text_is_checked_against_the_array_that_the_call_names(tmp_path, code):
+    text = _checked(tmp_path, code)
+    found = _INSERTED_RE.search(text)
+    assert (None if found is None else (int(found["length"]), found["place"])) == ROOM[code]
+    assert ("(lean_c_size = (" in text) == (code.startswith("snprintf") and ROOM[code] is not None)
+
+
+@pytest.mark.parametrize("code", LENGTHS)
+def test_a_format_tells_the_length_of_the_arrays_that_the_call_prints(tmp_path, code):
+    text = _checked(tmp_path, code).partition("return")[2]
+    assert LENGTHS[code] in text and ("lean_c_lengths" in text) == ("lean_c_lengths" in LENGTHS[code]), text
+
+
+@pytest.mark.parametrize("code", PROMOTED)
+def test_an_argument_gets_the_type_that_the_build_passes(tmp_path, code):
+    text = _checked(tmp_path, code)
+    assert re.findall(r"\(\((?:unsigned )?(?:int|long)\)\(.*?\)\)(?=[,)])", text.partition("return")[2]) == PROMOTED[code], text
+
+
+@pytest.mark.parametrize("place", ["p->name + next()", "&p->name[p->used++]", "p->name + (k = 1)"])
+def test_a_place_that_cannot_be_computed_twice_is_refused(tmp_path, place):
+    code = f'sprintf({place}, "x")'
+    problem = checked_text(tmp_path, f'# 1 "src/impl.c"\n{DECLARATIONS}int f({PARAMETERS}) {{ return {code}; }}\n', ()).text
+    assert isinstance(problem, ToolProblem) and is_refused_at(problem, DECLARATIONS.count("\n") + 1, PLACE_IS_CHANGED.format(code=code)), problem
+
+
+SOURCE = """#include "w.h"
+#include <stdio.h>
+#include <string.h>
+struct w_line {{ char text[8]; int after; char tag[4]; int id; }};
+unsigned w_tally(const unsigned char *table, size_t count)
+{{
+    struct w_line line = {{"", 7, "", 7}};
+    char out[12], key[3] = {{0}};
+    unsigned total = 0;
+    for (size_t i = 0; i < count && i < 4; i++) {{
+        total += table[i];
+    }}
+    key[0] = (char)table[0];
+    {body}
+}}
+"""
+HONEST = {
+    "hexadecimal bytes": 'sprintf(out, "%02x%02x", table[0], table[1]);\n    return out[4] == 0 && out[1] == "0123456789abcdef"[table[0] & 15] ? total : 9999;',
+    "a member as long as the text": 'sprintf(line.text, "%d", (int)total);\n    return line.after == 7 && strlen(line.text) >= 1 ? total : 9999;',
+    "a text that is cut": 'int n = snprintf(line.text, sizeof line.text, "%s: %u bytes", key, total);\n    return n >= 9 && line.text[6] != 0 && line.text[7] == 0 && line.after == 7 ? total : 9999;',
+    "two texts one after the other": 'size_t at = 0;\n    at += (size_t)snprintf(out + at, sizeof out - at, "%s=", key);\n'
+    '    at += (size_t)snprintf(out + at, sizeof out - at, "%u;", total);\n    return at >= 3 && out[at] == 0 && out[at - 1] == \';\' ? total : 9999;',
+    "a member printed as far as it goes": 'memset(line.tag, \'x\', sizeof line.tag);\n    printf("%.4s", line.tag);\n    line.tag[3] = 0;\n'
+    '    printf("%s and %s\\n", line.tag, key);\n    printf("%s and %s\\n", key, line.tag);\n    printf("%s and %s\\n", key, "text");\n    return total;',
+    "printed strings": 'printf("%s %u\\n", key, total);\n    fprintf(stderr, "%-4.2s", key + 1);\n    fputc(key[0], stdout);\n    putc(\'x\', stderr);\n    return total;',
+}
+WRONG = {
+    "a member that is too short": ('snprintf(line.text, sizeof line, "%u bytes", total);\n    return total;', TEXT_BEYOND_THE_ARRAY),
+    "a local array that is too short": ('sprintf(out, "%u bytes in all", total);\n    return total;', TEXT_FITS),
+    "a signed character": ('sprintf(out, "%02x%02x", (signed char)table[0], (signed char)table[1]);\n    return total;', TEXT_FITS),
+    "a member without an end": (
+        'memset(line.tag, \'x\', sizeof line.tag);\n    printf("%s and %.4s\\n", key, line.tag);\n    printf("%s and %s\\n", key, line.tag);\n'
+        "    return total;", STRING_ENDS,
+    ),
+    "a text from a member without an end": (
+        'memset(line.tag, \'x\', sizeof line.tag);\n    line.id = 0;\n    snprintf(out, sizeof out, "%s", line.tag);\n    return total;', STRING_ENDS,
+    ),
+    "a key without an end": ('memset(key, \'x\', sizeof key);\n    printf("%s\\n", key);\n    return total;', STRING_ENDS),
+}
+REFUSED = {
+    "a floating-point text": ('snprintf(out, sizeof out, "%.1f", 1.5);\n    return out[1] == \'.\' ? total : 9999;', PLAIN_CONVERSIONS),
+    "a chosen format": ('snprintf(out, sizeof out, count ? "%d" : "%u", 1);\n    return out[0] == \'1\' ? total : 9999;', LITERAL_FORMAT),
+}
+
+
+def _verified(tmp_path, body: str) -> StageResult:
+    harness = HARNESS.replace("table, count)", "table, count % 2 + 1)")
+    return run_cbmc(layout_project(tmp_path, source=SOURCE.format(body=body), harness=harness))
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("name", HONEST)
+def test_the_bounded_gate_knows_what_a_text_function_writes(tmp_path, name):
+    result = _verified(tmp_path, HONEST[name])
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("name", WRONG)
+def test_the_bounded_gate_finds_a_text_that_does_not_fit(tmp_path, name):
+    body, failure = WRONG[name]
+    result = _verified(tmp_path, body)
+    assert result.outcome is Outcome.FAIL and {found.description for found in result.failures} == {failure}, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("name", REFUSED)
+def test_a_text_that_is_not_modelled_gives_neither_a_pass_nor_a_counterexample(tmp_path, name):
+    body, remedy = REFUSED[name]
+    result = _verified(tmp_path, body)
+    assert result.outcome is Outcome.INCONCLUSIVE and result.failures == [], result.summary
+    assert result.summary.endswith(remedy) and f"{SOURCE_FILE}:14" in result.summary
+    assert result.details["vacuity"] == {"status": "skipped", "probes": {}}

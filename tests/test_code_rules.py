@@ -18,6 +18,7 @@ from leanc.rules.c_names import (
 )
 from leanc.rules.c_rules import RULES as INTEGRITY_RULES
 from leanc.rules.lean_rules import LEAN_RULES
+from leanc.rules.library_models import OWN_MODELS
 from leanc.rules.loop_contracts import LOOP_CONTRACT_RULES
 from leanc.specs.loader import load_spec
 from leanc.specs.model import CheckName, Spec
@@ -59,6 +60,7 @@ LIBRARY_CALLS = {
     "strlen": "strlen(s)", "strncat": "strncat(b, s, 1)", "strncmp": "strncmp(s, s, 1)",
     "strncpy": "strncpy(b, s, 2)", "strrchr": "strrchr(s, 'a')", "fputc": "fputc('x', stdout)",
     "putc": "putc('x', stdout)", "memchr": "memchr(s, 'a', 2)", "strnlen": "strnlen(s, 3)", "strstr": "strstr(s, s)",
+    "putchar_unlocked": "putchar_unlocked('x')", "snprintf": 'snprintf(b, 2, "x")', "sprintf": 'sprintf(b, "x")',
 }
 NO_BODY_RE = re.compile(r"no body for function (\w+)")
 
@@ -143,14 +145,15 @@ def test_every_library_name_in_the_prompt_is_in_its_table():
     assert "the functions the request allows" in CODEGEN_SYSTEM and "library functions the request allows" in REPAIR_SYSTEM
 
 
-def test_cbmc_has_a_body_for_exactly_the_functions_the_prompt_offers(needs_cbmc, tmp_path):
+def test_cbmc_or_lean_c_has_a_body_for_exactly_the_functions_the_prompt_offers(needs_cbmc, tmp_path):
     assert set(LIBRARY_CALLS) == LIBRARY_FUNCTIONS_WITH_CBMC_MODEL | LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL
     calls = "".join(f"    {call};\n" for call in LIBRARY_CALLS.values())
     headers = "".join(f"#include <{name}.h>\n" for name in ("stdio", "stdlib", "string", "strings"))
     program = f'{headers}int main(void)\n{{\n    char b[16] = "z";\n    const char *s = "ab";\n{calls}    return 0;\n}}\n'
     (tmp_path / "calls.c").write_text(program, encoding="utf-8")
     shown = run_tool([find_cbmc(), "calls.c", "-D_GNU_SOURCE", "--unwind", "20", "--show-vcc"], tmp_path)
-    assert set(NO_BODY_RE.findall(shown.stdout + shown.stderr)) == LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL
+    without_a_body = set(NO_BODY_RE.findall(shown.stdout + shown.stderr))
+    assert LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL == without_a_body - OWN_MODELS
 
 
 def test_the_rules_are_rendered_as_one_list():

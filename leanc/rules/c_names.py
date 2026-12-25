@@ -24,10 +24,10 @@ LIBRARY_FUNCTIONS_WITH_CBMC_MODEL: frozenset[str] = frozenset(
         "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat", "strchr", "strrchr",
         "malloc", "calloc", "realloc", "free",
         "abs", "labs", "llabs",
-        "printf", "fprintf", "puts", "putchar", "fputs",
+        "printf", "fprintf", "puts", "putchar", "putchar_unlocked", "fputs", "fputc", "putc", "snprintf", "sprintf",
     }
 )
-LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL: frozenset[str] = frozenset({"memchr", "strnlen", "strstr", "fputc", "putc"})
+LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL: frozenset[str] = frozenset({"memchr", "strnlen", "strstr"})
 _NAMES_BEHIND_STANDARD_MACROS: frozenset[str] = frozenset(
     {
         "__assert_fail", "__assert_rtn", "_wassert", "stdout", "stderr",
@@ -77,8 +77,8 @@ LIBC_NAMES: frozenset[str] = (
     | DANGEROUS_NAMES
     | frozenset(
         {
-            "assert", "static_assert", "main", "aligned_alloc", "strdup", "strndup", "sprintf",
-            "snprintf", "vprintf", "vfprintf", "vsnprintf", "getchar", "fgets", "fopen", "fclose",
+            "assert", "static_assert", "main", "aligned_alloc", "strdup", "strndup",
+            "vprintf", "vfprintf", "vsnprintf", "getchar", "fgets", "fopen", "fclose",
             "fread", "fwrite", "read", "write", "open", "close", "rand", "srand", "time", "clock",
             "sleep", "usleep", "atoi", "atol", "strtol", "strtoul", "strtoll", "strtoull", "qsort",
             "bsearch", "errno", "offsetof", "NULL", "EOF", "true", "false", "bool", "isalpha",

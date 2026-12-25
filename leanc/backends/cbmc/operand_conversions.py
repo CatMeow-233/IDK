@@ -14,7 +14,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
-from leanc.rules.array_indexes import array_index_checks
+from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_nodes import Unit
@@ -38,6 +38,7 @@ from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_uses import known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
+from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import truth_value_checks
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
@@ -242,7 +243,7 @@ class _Unit:
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
         refuse_outliving_temporaries(root, view)
-        rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
+        rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root)))
         code = EvaluatedCode.of(root, view, elements.integers)
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
         conversions, negations = CheckedConversions(), ()
@@ -259,6 +260,7 @@ class _Unit:
         mandatory = (
             *quotient_checks(code, (*casts, *(access.exact for access in accesses))),
             *array_index_checks(code, self.ctx.spec.verification.object_bits),
+            *text_checks(code, elements),
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),

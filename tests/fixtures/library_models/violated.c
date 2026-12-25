@@ -31,6 +31,8 @@ int main(void)
     case 14: fputs(open, stdout); break;
     case 15: fputs("text", (FILE *)(void *)text); break;
     case 16: fprintf((FILE *)(void *)text, "text"); break;
+    case 17: fputc('x', (FILE *)(void *)text); break;
+    case 18: putc('x', (FILE *)(void *)text); break;
     }
     return 0;
 }

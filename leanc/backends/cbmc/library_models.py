@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from functools import cache, partial
 from typing import Any
 
+from leanc.backends.cbmc.format_calls import Formats, format_problem, formats_in_use
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
 from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
+from leanc.backends.cbmc.text_models import with_formats_read, with_formats_written
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
     BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_WRITERS, MOVING_ALLOCATOR, OWN_ALLOCATORS,
-    STRING_CONVERSION, consumed_arguments, own_models, refused_models,
+    SAME_MODEL, TEXT_WRITERS, own_models, refused_models,
 )
 from leanc.toolchain.context import leanc_runtime_dir
 
@@ -33,6 +35,7 @@ __all__ = [
     "allocators_with_a_size_check",
     "beside_the_block_sizes",
     "called_library_functions",
+    "formats_in_use",
     "inductive_library",
     "known_object_model",
     "library_models",
@@ -61,6 +64,8 @@ MEMORY_HELPERS = (
 STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\()", re.M)
 MEMORY_SECTION = "leanc_memory"
 KNOWN_OBJECT_SECTION = "leanc_known_object"
+TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
+NO_FORMATS: Mapping[str, Formats] = {}
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
 UNKNOWN_TYPED_BLOCKS = "leanc_unknown_typed_blocks"
@@ -106,7 +111,6 @@ BYTES_LOST = (
     "CBMC can lose bytes of what it writes when the size or the offset is no constant; use memcpy(), memset(), a loop, or "
     "__CPROVER_havoc_object() for a whole object"
 )
-FORMAT_REMEDY = "pass a literal format whose %s arguments are string literals, and print other strings with fputs()"
 PADDING_COMPARED = (
     "compares a record with padding bytes, which CBMC sets to zero in an initialiser and copies in an assignment "
     "while the build leaves them unspecified; compare the members instead"
@@ -225,9 +229,27 @@ def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[s
     return frozenset(symbol.name for symbol in functions if not symbol.has_value) - defined, defined
 
 
-def _model_text(functions: Collection[str], called: Collection[str], *, malloc_may_fail: bool, blocks_of_bytes: bool) -> str:
+def _section(sections: Mapping[str, str], function: str, formats: Formats | None) -> str:
+    model = SAME_MODEL.get(function, function)
+    text = sections[model].replace(model, function)
+    if formats is None:
+        return text
+    reading = with_formats_written if function in TEXT_WRITERS else with_formats_read
+    return reading(text, formats.texts, are_complete=formats.are_complete)
+
+
+def _model_text(
+    functions: Collection[str],
+    called: Collection[str],
+    formats: Mapping[str, Formats] = NO_FORMATS,
+    *,
+    malloc_may_fail: bool,
+    blocks_of_bytes: bool,
+) -> str:
     sections = model_sections()
-    texts = [sections[name] for name in functions]
+    texts = [_section(sections, name, formats.get(name)) for name in functions]
+    if any(TEXT_HELPER_PREFIX in text for text in texts):
+        texts.append(sections[TEXT_SECTION])
     if any(ERRNO_HELPER in text for text in texts):
         texts.append(sections[ERRNO_CHANGED if ERRNO_FUNCTION in called else ERRNO_UNREAD])
     if any(ALLOCATION_HELPER in text for text in texts):
@@ -254,12 +276,17 @@ def _for_the_blocks(
 
 
 def library_models(
-    called: Collection[str], defined: Collection[str], *, malloc_may_fail: bool, objects: Callable[[], ObjectSizes]
+    called: Collection[str],
+    defined: Collection[str],
+    formats: Mapping[str, Formats] = NO_FORMATS,
+    *,
+    malloc_may_fail: bool,
+    objects: Callable[[], ObjectSizes],
 ) -> LibraryModels | None:
     functions, objects = own_models(called, defined), cache(objects)
 
     def text(blocks_of_bytes: bool) -> str:
-        models = _model_text(sorted(functions), called, malloc_may_fail=malloc_may_fail, blocks_of_bytes=blocks_of_bytes)
+        models = _model_text(sorted(functions), called, formats, malloc_may_fail=malloc_may_fail, blocks_of_bytes=blocks_of_bytes)
         if MEMORY_HELPER_PREFIX not in models:
             return models
         return models + _memory_of(objects(), blocks_of_bytes=blocks_of_bytes, blocks_apart=True)
@@ -302,37 +329,6 @@ def beside_the_block_sizes(results: list[dict], allocators: Collection[str], *, 
     return [result for result in results if result.get("description") != BLOCK_SIZE_CHECK] + sizes.undecided
 
 
-def _literal(node: Any) -> str | None:
-    *_, inner = without_casts(node)
-    element = operands(inner)[0] if node_id(inner) == "address_of" and operands(inner) else None
-    parts = operands(element)
-    if node_id(element) != "index" or len(parts) != 2 or node_id(parts[0]) != "string_constant":
-        return None
-    return node_id(named_sub(parts[0], "value")) if node_id(named_sub(parts[1], "value")) == "0" else None
-
-
-def _is_literal(node: Any) -> bool:
-    *_, inner = without_casts(node)
-    if node_id(inner) == "if":
-        return all(_is_literal(part) for part in operands(inner)[1:])
-    return _literal(inner) is not None
-
-
-def _format_problem(reference: FunctionReference) -> str | None:
-    given = (reference.arguments or ())[FORMAT_ARGUMENT[reference.function] :]
-    text = _literal(given[0]) if given else None
-    if text is None:
-        return "is used without a literal format"
-    consumed = consumed_arguments(text)
-    if consumed is None:
-        return f"has a conversion in {text!r} that writes memory or that Lean C does not read"
-    if len(consumed) > len(given) - 1:
-        return f"has fewer arguments than {text!r} reads"
-    if any(conversion == STRING_CONVERSION and not _is_literal(argument) for conversion, argument in zip(consumed, given[1:])):
-        return f"reads a string for {text!r} that CBMC's model does not read"
-    return None
-
-
 def _holds_padding(table: SymbolTable, node: Any, seen: frozenset[str] = frozenset()) -> bool:
     if node_id(node) in RECORD_TAG_TYPES:
         tag = node_id(named_sub(node, IDENTIFIER_KEY)) or ""
@@ -352,10 +348,9 @@ def _compares_padding(table: SymbolTable, arguments: Iterable[Any]) -> bool:
     return any(_holds_padding(table, pointee) for pointee in pointees)
 
 
-def _refusal(table: SymbolTable, reference: FunctionReference) -> str | None:
+def _refusal(table: SymbolTable, reference: FunctionReference, *, under_dfcc: bool) -> str | None:
     if reference.function in FORMAT_ARGUMENT:
-        problem = _format_problem(reference)
-        return f"{problem}; {FORMAT_REMEDY}" if problem else None
+        return format_problem(reference, arguments_arrive=not under_dfcc)
     if reference.function == MEMORY_COMPARISON:
         if reference.arguments is None:
             return ARGUMENTS_NOT_VISIBLE
@@ -365,8 +360,8 @@ def _refusal(table: SymbolTable, reference: FunctionReference) -> str | None:
     return f"is called; {MODEL_NOT_MEASURED}"
 
 
-def refused_calls(table: SymbolTable, called: frozenset[str], unanswered: Collection[str] = ()) -> list[RefusedCall]:
-    checked = refused_models(called) | (called & ARGUMENT_RULES.union(unanswered))
+def refused_calls(table: SymbolTable, called: frozenset[str], *, under_dfcc: bool = False) -> list[RefusedCall]:
+    checked = refused_models(called) | (called & (ARGUMENT_RULES | {HAVOC_SLICE} if under_dfcc else ARGUMENT_RULES))
     names = {name for name in checked if name in table and not table[name].has_value}
     references = [
         reference
@@ -375,5 +370,6 @@ def refused_calls(table: SymbolTable, called: frozenset[str], unanswered: Collec
         for reference in function_references(symbol.value_node, names)
     ]
     references += [FunctionReference(name, None, None) for name in names - {reference.function for reference in references}]
-    found = [RefusedCall(item.function, reason, item.location) for item in references if (reason := _refusal(table, item)) is not None]
+    reasons = [(item, _refusal(table, item, under_dfcc=under_dfcc)) for item in references]
+    found = [RefusedCall(item.function, reason, item.location) for item, reason in reasons if reason is not None]
     return sorted({call.describe(): call for call in found}.values(), key=RefusedCall.describe)
