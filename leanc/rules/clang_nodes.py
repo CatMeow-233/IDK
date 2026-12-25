@@ -39,6 +39,7 @@ __all__ = [
     "Unit",
     "called_function",
     "evaluated_nodes",
+    "follows_a_pointer",
     "inner",
     "is_automatic",
     "is_in_the_project",
@@ -110,11 +111,13 @@ def evaluated_nodes(root: dict) -> Iterator[tuple[dict, bool]]:
 
 
 def _parts_inside(node: dict) -> list[dict]:
-    if node.get("isArrow") or node.get("opcode") == DEREFERENCE:
-        return []
     if node[KIND_KEY] == SUBSCRIPT:
         return [operand for operand in inner(node) if operand.get("castKind") == ARRAY_DECAY]
-    return inner(node)
+    return [] if node.get("isArrow") or node.get("opcode") == DEREFERENCE else inner(node)
+
+
+def follows_a_pointer(node: dict) -> bool:
+    return bool(inner(node)) and not _parts_inside(node)
 
 
 def parts_of_the_object(lvalue: dict) -> Iterator[dict]:
