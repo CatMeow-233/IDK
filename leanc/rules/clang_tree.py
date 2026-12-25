@@ -28,6 +28,7 @@ __all__ = [
     "PARENTHESES",
     "POINTER_CAST",
     "SELECTIONS",
+    "TRANSLATION_UNIT",
     "TYPEDEF_DECL",
     "UNSIGNED_INT",
     "IntegerType",

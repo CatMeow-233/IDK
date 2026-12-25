@@ -10,9 +10,10 @@ from leanc.foundation.models import Diagnostic
 from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, LOAD, Unit, called_function, inner, nodes, type_text
+from leanc.rules.clang_tree import POINTER_CAST, TRANSLATION_UNIT, typedefs_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.library_models import MEMORY_READERS, MEMORY_WRITERS
-from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects
+from leanc.rules.pointer_checks import INTEGER_TO_POINTER, compares_objects, may_hold_a_pointer
 
 __all__ = [
     "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "lost_store", "pointers_made_from_integers", "unknown_pointer_diagnostic",
@@ -77,7 +78,9 @@ def _is_null(target: str) -> bool:
     return target.startswith(NULL_TARGET)
 
 
-def _looks_at_an_address(node: dict) -> bool:
+def _looks_at_an_address(node: dict, typedefs: dict[str, set[str]]) -> bool:
+    if node.get("castKind") == POINTER_CAST:
+        return may_hold_a_pointer(type_text(inner(node)[0]).rpartition("*")[0], typedefs)
     if node["kind"] == CALL:
         name = called_function(node)
         return name is None or (name.startswith(CPROVER_PREFIX) and any("*" in type_text(argument) for argument in inner(node)[1:]))
@@ -96,9 +99,11 @@ def _an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
         if node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS
         for argument in inner(node)[1:]
     ]
+    declared = [declaration for unit in units for declaration in unit.declarations] if pending else []
+    typedefs = typedefs_of({"kind": TRANSLATION_UNIT, "inner": declared})
     while pending:
         for node in nodes(pending.pop()):
-            if _looks_at_an_address(node):
+            if _looks_at_an_address(node, typedefs):
                 return True
             if node["kind"] == CALL:
                 pending += bodies.pop(called_function(node), [])

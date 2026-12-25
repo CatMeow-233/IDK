@@ -67,6 +67,7 @@ CHOSEN_BY_A_CONDITION = {
     f"{OPEN_ON_ONE_PATH} if (p != &first[1]) return 0; memset(p - 1, 9, sizeof *p);": WRITTEN.format("memset()"),
     f"{OPEN_ON_ONE_PATH} else {{ int *wanted = first; double bytes; memcpy(&bytes, &wanted, 8); *(double *)&p = bytes; }} memset(p, 9, n * sizeof *p);": WRITTEN.format("memset()"),
     f"{OPEN_ON_ONE_PATH} if (!__CPROVER_same_object(p, first) || __CPROVER_POINTER_OFFSET(p) != 0) return 0; memcpy(p, nines, sizeof *p);": WRITTEN.format("memcpy()"),
+    f"{OPEN_ON_ONE_PATH} int *wanted = first; __CPROVER_assume(memcmp(&p, &wanted, sizeof p) == 0); STORE(p)": "p in main()",
 }
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in main()"
 AN_ADDRESS = "unsigned long a = nondet_ulong(); __CPROVER_assume(a == (unsigned long)first || a == (unsigned long)second);"
@@ -91,6 +92,7 @@ KNOWN_OBJECTS = [
     f"{ANY_COUNT} struct view v; int *p; if (opened(&v, &p, nondet_int()) != 0) return 0; memcpy(p, nines, n * sizeof *p);",
     f"{ANY_COUNT} int *p = malloc(n * sizeof *p); if (!p) return 0; memcpy(p, nines, n * sizeof *p); first[0] = p[n - 1];",
     f"{ANY_COUNT} struct view v; int *p, *wanted = first; if (opened(&v, &p, nondet_int()) != 0 || memcmp(&p, &wanted, sizeof p) != 0) return 0; memcpy(p, nines, n * sizeof *p);",
+    f"{OPEN_ON_ONE_PATH} else p = first; int *wanted = first; __CPROVER_assume(memcmp(&p, &wanted, sizeof p) == 0); memcpy(p, nines, n * sizeof *p);",
     f"{ROWS} memcpy(row[n - 1], nines, n * sizeof *nines);",
     f"{ROWS} memset(row[0], 9, n * sizeof *nines);",
     f"{GROWN} *p[0] = 9;",
