@@ -117,6 +117,7 @@ __CPROVER_HIDE:;
         "memcpy src/dst overlap");
     __CPROVER_precondition(__CPROVER_r_ok(src, n), "memcpy source region readable");
     __CPROVER_precondition(__CPROVER_w_ok(dst, n), "memcpy destination region writeable");
+    __CPROVER_assume(__CPROVER_r_ok(src, n) && __CPROVER_w_ok(dst, n));
     if (n > 0) {
         n = __VERIFIER_leanc_size(n);
         char bytes[n];
@@ -138,6 +139,7 @@ void *memmove(void *dst, const void *src, __CPROVER_size_t n)
 __CPROVER_HIDE:;
     __CPROVER_precondition(__CPROVER_r_ok(src, n), "memmove source region readable");
     __CPROVER_precondition(__CPROVER_w_ok(dst, n), "memmove destination region writeable");
+    __CPROVER_assume(__CPROVER_r_ok(src, n) && __CPROVER_w_ok(dst, n));
     if (n > 0) {
         n = __VERIFIER_leanc_size(n);
         char bytes[n];
@@ -157,6 +159,7 @@ void *memset(void *s, int c, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
     __CPROVER_precondition(__CPROVER_w_ok(s, n), "memset destination region writeable");
+    __CPROVER_assume(__CPROVER_w_ok(s, n));
     if (n > 0) {
         n = __VERIFIER_leanc_size(n);
         unsigned char bytes[n];
@@ -176,6 +179,7 @@ void *__builtin_memset(void *s, int c, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
     __CPROVER_precondition(__CPROVER_w_ok(s, n), "memset destination region writeable");
+    __CPROVER_assume(__CPROVER_w_ok(s, n));
     if (n > 0) {
         n = __VERIFIER_leanc_size(n);
         unsigned char bytes[n];

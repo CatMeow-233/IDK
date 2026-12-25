@@ -228,6 +228,32 @@ def test_the_own_models_report_calls_that_break_the_rules_of_the_c_library(tmp_p
     assert {text: results.get(text) for text in VIOLATIONS} == dict.fromkeys(VIOLATIONS, FAILURE)
 
 
+TOO_LONG = """#include <string.h>
+struct session { char user[4]; int *count; };
+int main(void)
+{
+    int count = 1;
+    struct session from = {"abc", &count}, session = {"", &count};
+    size_t n = sizeof from + 1;
+    CALL;
+    return *session.count - 1;
+}
+"""
+FAULTS_OF_A_CALL = {
+    "memcpy(session.user, from.user, n)": {"memcpy source region readable", "memcpy destination region writeable"},
+    "memmove(&session, from.user, n)": {"memmove source region readable", "memmove destination region writeable"},
+    "memset(&session, 0, n)": {"memset destination region writeable"},
+}
+
+
+@pytest.mark.parametrize("call", FAULTS_OF_A_CALL)
+def test_an_execution_ends_where_a_memory_function_gets_a_size_that_is_too_long(tmp_path, needs_cbmc, call):
+    source = tmp_path / "session.c"
+    source.write_text(TOO_LONG.replace("CALL", call))
+    results = _results(tmp_path, source, _with_own_models(tmp_path, source), *CHECKS)
+    assert {text for text, status in results.items() if status != SUCCESS} == FAULTS_OF_A_CALL[call]
+
+
 ALLOCATION_WHERE_ERRNO_IS_READ = """#include <errno.h>
 #include <stdlib.h>
 int main(void)
