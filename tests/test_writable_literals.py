@@ -5,20 +5,22 @@ import signal
 from pathlib import Path
 
 import pytest
+from check_agreement_support import checked_text, whole_program
 from enum_operand_support import SOURCE, converted, enum_context
 from front_end_words_support import run_in
 from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
 from record_layout_support import HARNESS, PLAIN_HEADER, SOURCE_FILE, layout_project, tally_source, without_the_operand_conversions
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.findings import HOW_TO_STAY_WITHIN_THE_LIMIT
 from leanc.backends.inductive.harness_operands import NOT_TOLD_TO_THE_EDITABLE_CODE
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import children, parsed_tree
-from leanc.rules.inserted_checks import WRITES_TO_A_LITERAL
+from leanc.rules.inserted_checks import CHECKED_VALUE, WRITES_TO_A_LITERAL
 from leanc.rules.library_models import MEASURED_MODELS, OWN_MODELS
-from leanc.rules.writable_literals import MAY_WRITE_TO_A_LITERAL, READERS, WRITERS
+from leanc.rules.writable_literals import LITERAL_TEST, MAY_WRITE_TO_A_LITERAL, READERS, WRITERS
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -65,7 +67,11 @@ WRITING = {
     "copied_into": 'char *p = "ab"; strcpy(p, "cd");',
     "cleared": 'memset((void *)"ab", 0, 1);',
     "copied_twice": 'char own[4]; char *p = own; memcpy(memcpy(k ? "ef" : "ab", "cd", (size_t)k), "ef", 1); memcpy(p, memset(p, 0, 2), 1);',
-    "built_in": 'char *p = "abcd"; __atomic_store_n(p, 1, 0); __builtin_add_overflow(1, k, (int *)p);',
+    "index_first": 'char *p = "ab"; 1[p] = 1;',
+    "stored_atomically": 'char *p = "ab"; __atomic_store_n(p, 1, 0);',
+    "stored_synchronously": 'char *p = "ab"; __sync_fetch_and_add(p, 1);',
+    "expected_value": 'char c = 1, *p = "a"; __atomic_compare_exchange_n(&c, p, 2, 0, 0, 0);',
+    "overflow_result": 'char *p = "abcd"; __builtin_add_overflow(1, k, (int *)p);',
     "stepped": 'char *p = "abcd"; *p++ = 1;',
     "stepped_first": 'char *p = "abcd"; (p += 1)[0] = 1; *++p = 2;',
     "joined": 'char *p = "a\\x41"\n  "b\\"\\\\  c"; *p = 1;',
@@ -98,6 +104,21 @@ UNTOUCHED = [
 ]
 WRITER = 'static unsigned w_first(unsigned level)\n{\n    char *digits = "0123";\n    if (level == 0xA7)\n        digits[0] = \'0\';\n    return 0;\n}\n'
 MARKER = "unsigned w_mark(char *text, int level)\n{\n    if (level == 77)\n        text[0] = 'x';\n    return text[1] != 0;\n}\n"
+MESSAGES, REGISTERS = 40, 100
+DEVICE = f"""struct w_device {{ unsigned {", ".join(f"r{place}" for place in range(REGISTERS))}; }};
+static const char *w_message(unsigned code)
+{{
+    switch (code) {{ {" ".join(f'case {code}: return "message {code}";' for code in range(MESSAGES))} default: return "none"; }}
+}}
+static void w_reset(struct w_device *device) {{ {" ".join(f"device->r{place} = {place};" for place in range(REGISTERS))} }}
+static unsigned w_start(unsigned code)
+{{
+    struct w_device device; const char *text = w_message(code);
+    w_reset(&device);
+    if (code == 17) *(char *)TEXT = 0;
+    return device.r0 * (unsigned)text[0];
+}}
+"""
 HEADERS = ("ctype.h", "errno.h", "math.h", "stdio.h", "stdlib.h", "string.h", "strings.h", "time.h", "arpa/inet.h")
 NEVER_GIVEN_A_LITERAL = {"fprintf", "fputs", "free", "realloc"}
 _WRITABLE_RE = re.compile(r"^(?!.*\bconst\b).*\*")
@@ -110,9 +131,7 @@ def _program(cases: dict[str, str]) -> str:
 
 
 def _reported(tmp_path: Path, text: str, failure: str) -> set[str]:
-    checked, _ = converted(enum_context(tmp_path / "project"), text)
-    assert isinstance(checked, str) and checked.count("\n") == text.count("\n"), checked
-    (tmp_path / "unit.i").write_text(checked, encoding="utf-8")
+    (tmp_path / "unit.i").write_text(whole_program(checked_text(tmp_path / "project", text, ())), encoding="utf-8")
     done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "9", "--drop-unused-functions"])
     assert "VERIFICATION" in done.stdout, done.stdout[-800:] + done.stderr[-800:]
     return set(re.findall(rf"^\[(\w+)\.assertion\.\d+\] line \d+ {re.escape(failure)}: FAILURE$", done.stdout, re.MULTILINE))
@@ -143,6 +162,16 @@ def test_a_program_that_only_reads_its_literals_is_accepted(tmp_path):
 def test_nothing_is_inserted_where_no_pointer_keeps_a_literal_or_no_pointer_is_written_through(tmp_path, text):
     result, _ = converted(enum_context(tmp_path), HEAD + DECLARED + text)
     assert isinstance(result, str) and WRITES_TO_A_LITERAL not in result, result
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("text, name", [
+    (f"int f(char *p) {{ int {CHECKED_VALUE} = 1; *p = 1; return {CHECKED_VALUE}; }}", CHECKED_VALUE),
+    (f"_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}", LITERAL_TEST),
+])
+def test_a_name_of_the_inserted_code_is_refused(tmp_path, text, name):
+    problem, _ = converted(enum_context(tmp_path), HEAD + text)
+    assert isinstance(problem, ToolProblem) and f"the text holds the name {name}, which" in problem.summary, problem
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -178,6 +207,17 @@ def test_the_bounded_gate_reports_a_write_to_a_literal(tmp_path, monkeypatch):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_many_literals_and_many_writes_stay_within_the_output_limit(tmp_path):
+    outcomes = {"&device": Outcome.PASS, "text": Outcome.FAIL}
+    contexts = {
+        text: layout_project(tmp_path / outcome.value, source=tally_source(DEVICE.replace("TEXT", text), "w_start(table[1])"))
+        for text, outcome in outcomes.items()
+    }
+    results = {text: run_cbmc(ctx) for text, ctx in contexts.items()}
+    assert {text: result.outcome for text, result in results.items()} == outcomes, [result.summary for result in results.values()]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_a_literal_for_a_library_function_that_is_a_value_ends_without_a_counterexample(tmp_path):
     copying = WRITER.replace("static", "#include <string.h>\nstatic", 1).replace("digits[0] = '0'", "copy(digits, \"x\")")
     copying = copying.replace("    if", "    char *(*copy)(char *, const char *) = strcpy;\n    if")
@@ -208,7 +248,11 @@ def test_the_inductive_gate_checks_the_writes_of_every_size(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
-def test_a_literal_that_only_the_inductive_harness_passes_on_is_an_error(tmp_path):
-    harness = RETURN_ONLY.replace('    LEANC_REACH("end");', '    const char *note = "ab";\n    LEANC_REACH("end");')
+@pytest.mark.parametrize("told, parts, code", [
+    ("literals", '"ab"', 'const char *note = "ab";'),
+    ("writers_used_as_values", "strcpy", "char *strcpy(char *, const char *); char *(*copy)(char *, const char *) = strcpy;"),
+])
+def test_what_only_the_inductive_harness_tells_about_literals_is_an_error(tmp_path, told, parts, code):
+    harness = RETURN_ONLY.replace('    LEANC_REACH("end");', f'    {code}\n    LEANC_REACH("end");')
     _, result = scanned_inductively(tmp_path, "\n" + SCANNED, harness)
-    assert result.outcome is Outcome.ERROR and NOT_TOLD_TO_THE_EDITABLE_CODE["literals"].format(parts='"ab"') in result.summary, result.summary
+    assert result.outcome is Outcome.ERROR and NOT_TOLD_TO_THE_EDITABLE_CODE[told].format(parts=parts) in result.summary, result.summary

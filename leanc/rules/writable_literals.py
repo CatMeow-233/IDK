@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from leanc.lang.clang_ast import FUNCTION_DECL
@@ -19,7 +19,8 @@ from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEA
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
-    "MAY_WRITE_TO_A_LITERAL", "READERS", "WRITERS", "LiteralWrite", "literal_writes", "literals_behind_pointers", "writers_used_as_values",
+    "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "READERS", "WRITERS", "LiteralWrite", "literal_test", "literal_writes",
+    "literals_behind_pointers", "writers_used_as_values",
 ]
 
 STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
@@ -33,6 +34,8 @@ CASTS_THAT_KEEP_NO_POINTER = frozenset({LOAD, "PointerToBoolean", "PointerToInte
 AROUND_A_PLACE = frozenset({PARENTHESES, MEMBER, SUBSCRIPT, *CASTS, *SELECTIONS})
 PART_OF_A_NUMBER = frozenset({"__real", "__imag", EXTENSION})
 ASSIGNMENTS = STEPS | {"="}
+LITERAL_TEST = "__VERIFIER_in_a_literal"
+DECLARED = f"_Bool {LITERAL_TEST}(const void *);"
 SIZE_TYPE = "unsigned long"
 POSITION_OF_THE_SIZE = {
     "memcpy": 2, "memmove": 2, "memset": 2, "__builtin_memset": 2, "strncpy": 2, "bzero": 1, "__CPROVER_havoc_slice": 1,
@@ -152,17 +155,23 @@ class LiteralWrite:
     call: dict | None = None
     size: dict | None = None
 
-    def checks(self, literals: Collection[str]) -> tuple[Wrap, ...]:
-        held = CHECKED_VALUE if self.size is None else LEFT_VALUE
-        other_object = " && ".join(f"!__CPROVER_same_object({held}, {literal})" for literal in sorted(literals))
+    @property
+    def checks(self) -> tuple[Wrap, ...]:
         if self.size is None:
             failure = WRITES_TO_A_LITERAL if self.is_certain else MAY_WRITE_TO_A_LITERAL
-            return (checked_value(self.pointer, f"__typeof__({self.type_name})", other_object, failure),)
+            return (checked_value(self.pointer, f"{DECLARED} __typeof__({self.type_name})", f"!{LITERAL_TEST}({CHECKED_VALUE})", failure),)
+        writes_elsewhere = f"{CHECKED_VALUE} == 0 || !{LITERAL_TEST}({LEFT_VALUE})"
         return (
             _around(self.call, f"({{ void *{LEFT_VALUE} = 0; ", "; })"),
             _around(self.pointer, f"({LEFT_VALUE} = (", "))"),
-            checked_value(self.size, SIZE_TYPE, f"{CHECKED_VALUE} == 0 || ({other_object})", WRITES_TO_A_LITERAL),
+            checked_value(self.size, f"{DECLARED} {SIZE_TYPE}", writes_elsewhere, WRITES_TO_A_LITERAL),
         )
+
+
+def literal_test(literals: Iterable[str]) -> str:
+    same = " ||\n        ".join(f"__CPROVER_same_object({CHECKED_VALUE}, {literal})" for literal in sorted(literals))
+    body = f"{{\n__CPROVER_HIDE:;\n    return {same};\n}}\n"
+    return f'#line 1 "<builtin-library-{LITERAL_TEST}>"\n_Bool {LITERAL_TEST}(const void *{CHECKED_VALUE})\n{body}'
 
 
 def _around(node: dict, opening: str, closing: str) -> Wrap:

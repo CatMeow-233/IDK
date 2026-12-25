@@ -12,6 +12,7 @@ from leanc.backends.cbmc.library_models import (
     ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, RefusedCall, called_library_functions, inductive_library,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
+from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
@@ -97,6 +98,7 @@ from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.preprocessor import defined_macro_names
 from leanc.rules.unit_view import UnitView
+from leanc.rules.writable_literals import LITERAL_TEST, literal_test
 from leanc.specs.model import InductiveConfig
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import cprover_pin
@@ -394,8 +396,10 @@ class _Builder:
             assigns_ranges=assigns_ranges,
         )
         self.result.library = library.functions
-        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, library.text)
-        own = (*library.functions, *MEMORY_HELPERS, *([ASSIGNED_RANGE_HOOK] if assigns_ranges else []))
+        literals = checked_program(self.ctx).literals
+        text = library.text + (literal_test(literals) if literals else "")
+        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text)
+        own = (*library.functions, *MEMORY_HELPERS, *([ASSIGNED_RANGE_HOOK] if assigns_ranges else []), *([LITERAL_TEST] if literals else []))
         return compile_trusted(self.steps, mode, path, compiles, own)
 
     def link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:

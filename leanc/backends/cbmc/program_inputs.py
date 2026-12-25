@@ -34,6 +34,7 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit as SyntaxTree
 from leanc.rules.preprocessor import has_linemarker_for
+from leanc.rules.writable_literals import literal_test
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
@@ -73,7 +74,7 @@ CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
-LIBRARY_UNIT = "+library_models.i"
+LIBRARY_UNIT, LITERAL_TEST_UNIT = "+library_models.i", "+literal_test.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -370,11 +371,12 @@ def prepare_inputs(
         clang_views=views,
         unconverted=problems[-1] if problems else None,
         trees=_trees(converted),
+        library=(_write(root, LITERAL_TEST_UNIT, literal_test(program.literals)),) if program.literals else (),
     )
 
 
 def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
-    return replace(inputs, library=(_write(_build_root(ctx), LIBRARY_UNIT, text),))
+    return replace(inputs, library=(*inputs.library, _write(_build_root(ctx), LIBRARY_UNIT, text)))
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:

@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 
 import pytest
-from enum_operand_support import SOURCE, converted, enum_context
+from check_agreement_support import checked_text, whole_program
+from enum_operand_support import SOURCE
 from front_end_words_support import run_in
 
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
@@ -57,9 +58,7 @@ def _program(arguments: str, use: str, truth: str = "1") -> str:
 
 
 def _failures(tmp_path, text: str) -> set[str]:
-    checked, _ = converted(enum_context(tmp_path / "project"), text, EVERY_CLASS)
-    assert isinstance(checked, str), checked
-    (tmp_path / "unit.i").write_text(checked, encoding="utf-8")
+    (tmp_path / "unit.i").write_text(whole_program(checked_text(tmp_path / "project", text, EVERY_CLASS)), encoding="utf-8")
     done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "3", "--unwinding-assertions"])
     assert "VERIFICATION" in done.stdout, done.stdout[-800:] + done.stderr[-800:]
     return set(FAILED_RE.findall(done.stdout))

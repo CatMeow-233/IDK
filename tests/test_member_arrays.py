@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+from check_agreement_support import checked_text, whole_program
 from enum_operand_support import SOURCE, converted, enum_context, without_index_checks
 from front_end_words_support import run_in
 from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
@@ -13,6 +14,7 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.program_inputs import converted_unit_path
 from leanc.backends.inductive.harness_operands import NOT_TOLD_TO_THE_EDITABLE_CODE
 from leanc.foundation.status import Outcome
+from leanc.rules.writable_literals import LITERAL_TEST
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -90,13 +92,13 @@ def checked_by_cbmc(tmp_path: Path, text: str) -> str:
 def test_cbmc_computes_an_access_that_leaves_a_member_array_as_the_build_does(tmp_path):
     text = HEAD + functions(FORMS)
     assert set(WRONG_RE.findall(checked_by_cbmc(tmp_path, text))) == set(FORMS) - RIGHT_AS_WRITTEN
-    result = exact(tmp_path, text)
-    assert result.count("\n") == text.count("\n")
-    verdict = checked_by_cbmc(tmp_path, result)
+    read = checked_text(tmp_path, text, ())
+    assert read.text.count("\n") == text.count("\n")
+    verdict = checked_by_cbmc(tmp_path, whole_program(read))
     assert "VERIFICATION SUCCESSFUL" in verdict, [line for line in verdict.splitlines() if line.endswith("FAILURE")]
     calls = " ".join(f"for (int k = 0; k < 4; k++) f_{name}(k);" for name in FORMS)
-    stubs = "#include <assert.h>\n#define __CPROVER_assert(c, m) assert(c)\n#define __CPROVER_same_object(p, q) 0\n"
-    native = f"{stubs}{result.split('unsigned nondet_uint')[0]}int main(void) {{ {calls} return 0; }}\n"
+    stubs = f"#include <assert.h>\n#define __CPROVER_assert(c, m) assert(c)\n_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}\n"
+    native = f"{stubs}{read.text.split('unsigned nondet_uint')[0]}int main(void) {{ {calls} return 0; }}\n"
     (tmp_path / "native.c").write_text(native, encoding="utf-8")
     built = run_in(tmp_path, [str(find_clang()), "-w", "-o", "native", "native.c"])
     assert built.returncode == 0, built.stderr
