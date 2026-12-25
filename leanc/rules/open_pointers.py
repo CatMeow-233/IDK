@@ -29,19 +29,15 @@ def _is_left_open(node: dict) -> bool:
     return node["kind"] == VAR_DECL and is_automatic(node) and ("init" not in node or _is_an_input(inner(node)[-1]))
 
 
-def _given_to(call: dict) -> list[dict]:
-    parts = [part for argument in inner(call)[1:] for part in nodes(argument)]
-    places = [inner(part)[0] for part in parts if part["kind"] == UNARY_OPERATOR and part["opcode"] == ADDRESS_OF]
-    return [variable for place in places for variable in variables(place) if _holds_a_pointer(variable)]
+def _with_its_address_taken(node: dict) -> list[dict]:
+    return variables(inner(node)[0]) if node["kind"] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF else []
 
 
 def _given_a_value(node: dict) -> list[dict]:
-    if node["kind"] == CALL:
-        return _given_to(node)
     if node["kind"] == BINARY_OPERATOR and node["opcode"] == ASSIGN and _holds_a_pointer(node):
         place, value = inner(node)
         return [] if _is_an_input(value) else variables(place)
-    return []
+    return _with_its_address_taken(node)
 
 
 def _conditions(assumed: dict) -> Iterator[dict]:
@@ -55,13 +51,14 @@ def _conditions(assumed: dict) -> Iterator[dict]:
 
 def _is_a_direct_choice(condition: dict) -> bool:
     loads = [node for node in nodes(condition) if node.get("castKind") == LOAD]
-    return compares_objects(condition) and condition["opcode"] == EQUAL and len(loads) == 1
+    return compares_objects(condition) and condition["opcode"] == EQUAL and all("*" in type_text(load) for load in loads)
 
 
 def _pointers_read(condition: dict) -> Iterator[dict]:
     for node in nodes(condition):
         if node["kind"] == CALL:
-            yield from _given_to(node)
+            given = (variable for argument in inner(node)[1:] for part in nodes(argument) for variable in _with_its_address_taken(part))
+            yield from filter(_holds_a_pointer, given)
         elif node.get("castKind") == LOAD and "*" in type_text(node):
             yield from variables(inner(node)[0])
 

@@ -50,17 +50,20 @@ WITH_A_VALUE = {
     "in a record": f"view v; v.cell = first; {EITHER_CELL}",
     "from another record": f"view v, w = {{first, 1}}; v = w; {EITHER_CELL}",
     "from a function": f"view v; opened(&v); {EITHER_CELL}",
+    "through its address": f"view v, *u = &v; u->cell = first; {EITHER_CELL}",
     "copied into it": f"int *p, *q = first; memcpy(&p, &q, sizeof p); {EITHER_P}",
     "from a direct comparison": "view v = nondet_view(); __CPROVER_assume(v.count > 0 && v.cell == first);",
+    "from a direct comparison with a pointer": "int *p, *q = first; __CPROVER_assume(p == q);",
     "from its storage": f"static int *p; {EITHER_P}",
     "beside a number without a value": "int *p = first; int n; __CPROVER_assume(n == 1 || p == second);",
     "beside a pointer that no assumption reads": f"int *p = first, *q; {EITHER_P} q = p;",
     "beside an object without a value": "int cell, *p = nondet_int() ? first : &cell; __CPROVER_assume(p == first || p == &cell);",
-    "beside an object without a value in a predicate": "int cell, *p = &cell; __CPROVER_assume(is_same(p, &cell));",
+    "beside an object without a value in a predicate": "int cell, *p = first; __CPROVER_assume(!is_same(p, &cell));",
     "from an integer that no assumption reads": "int *p = (int *)nondet_size_t(); p = first; __CPROVER_assume(nondet_int() > 0);",
 }
 NOT_FOUND = {
     "in a block of the heap": f"view *v = malloc(sizeof *v); if (!v) return 0; {EITHER.format('v->cell')}",
+    "behind a pointer": f"view w, *v = &w; {EITHER.format('v->cell')}",
     "in an object of another file": EITHER.format("shared.cell"),
 }
 
