@@ -299,9 +299,9 @@ __CPROVER_HIDE:;
         return (void *)0;
     }
     void *allocated = __CPROVER_allocate(leanc_library_block_size(malloc_size), 0);
-    __CPROVER_assert(__CPROVER_OBJECT_SIZE(allocated) == malloc_size, "leanc_model: the block has the size the program asks for");
     __CPROVER_bool leanc_any_leak;
     __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
+    __CPROVER_assert(__CPROVER_OBJECT_SIZE(allocated) == malloc_size, "leanc_model: the block has the size the program asks for");
     return allocated;
 }
 
@@ -319,9 +319,9 @@ __CPROVER_HIDE:;
         return (void *)0;
     }
     void *allocated = __CPROVER_allocate(leanc_library_block_size(alloc_size), 1);
-    __CPROVER_assert(__CPROVER_OBJECT_SIZE(allocated) == alloc_size, "leanc_model: the block has the size the program asks for");
     __CPROVER_bool leanc_any_leak;
     __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
+    __CPROVER_assert(__CPROVER_OBJECT_SIZE(allocated) == alloc_size, "leanc_model: the block has the size the program asks for");
     return allocated;
 }
 

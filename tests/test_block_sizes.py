@@ -27,7 +27,7 @@ RESULT_RE = re.compile(r"^\[(?P<function>[^\s.]+)\S*\] (?:file \S+ )?(?:line \d+
 SIZE_CHECK_RE = re.compile(r'__CPROVER_assert\((?P<holds>__CPROVER_OBJECT_SIZE\(allocated\) == \w+), "leanc_model: [^"]*"\);')
 NOTICED = "size_is_wrong"
 CHECKED_SIZES = {f"malloc {BLOCK_SIZE_CHECK}", f"calloc {BLOCK_SIZE_CHECK}"}
-CHECKED_BLOCKS = 460
+CHECKED_BLOCKS = 470
 SMALLER = "long enough: "
 LARGER = "not longer: "
 MISREAD_BY_CBMC = {
