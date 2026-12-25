@@ -192,6 +192,10 @@ class ReadUnit:
         inserted = self.inserted.with_pointer_checks
         return None if inserted is None else replace(self, inserted=inserted)
 
+    @property
+    def for_the_second_inductive_build(self) -> ReadUnit | None:
+        return self.with_exact_stores(()).with_pointer_checks
+
 
 @dataclass(frozen=True)
 class _Unit:

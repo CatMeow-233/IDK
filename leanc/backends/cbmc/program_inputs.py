@@ -330,7 +330,7 @@ def _with_text(unit: _Unit, text: str) -> _Unit:
 
 
 def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[str, ReadUnit]:
-    checked = unit.with_pointer_checks if ctx.spec.inductive else None
+    checked = unit.for_the_second_inductive_build if ctx.spec.inductive else None
     return {MANDATORY_CHECKS_DIR: unit, **({POINTER_CHECKS_DIR: checked} if checked else {})}
 
 

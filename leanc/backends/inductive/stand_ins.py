@@ -32,6 +32,8 @@ PLACE_RE = re.compile(
     r"// (?P<number>\d+)(?: file (?P<file>.+?))?(?: line (?P<line>\d+))?(?: function (?P<function>\S+))?(?: no location)? ?$"
 )
 STEP_RE = re.compile(r"\((?P<number>\d+|sliced)\) (?:(?P<target>[\w$]+)[^\s(]* == )?")
+STORE_AT_A_KNOWN_PLACE_RE = re.compile(r"\bbyte_update_little_endian\(.*, \d+u?l, ", re.DOTALL)
+HAVOC_AT_A_KNOWN_PLACE_RE = re.compile(r", \d+u?l, nondet_symbol<([^>]*)>")
 SLICED = "sliced"
 NOT_DECLARED_RE = re.compile(r"(?:dynamic_object|literal)(?:\$\d+)?")
 SYMEX_SUFFIX_RE = re.compile(r"!\d+(?:@\d+)?(?:#\d+)?")
@@ -128,6 +130,7 @@ class StandIn:
 class SymexListing:
     stand_ins: dict[str, StandIn]
     steps: tuple[Step, ...]
+    messages: tuple[dict, ...] = ()
 
     def _unresolved(self, name: str, function: str | None) -> dict[str, StandIn]:
         same = {full: found for full, found in self.stand_ins.items() if _without_scopes(full) == name}
@@ -140,6 +143,14 @@ class SymexListing:
             if STAND_IN_RE.fullmatch(step.target) is not None:
                 for found in self._unresolved(step.target, step.place.function).values():
                     yield LostAccess("write", found.shown, step)
+
+    @property
+    def has_a_store_at_a_known_place(self) -> bool:
+        return any(STORE_AT_A_KNOWN_PLACE_RE.search(step.text) is not None for step in self.steps)
+
+    @property
+    def types_made_arbitrary_at_a_known_place(self) -> frozenset[str]:
+        return frozenset(found for step in self.steps for found in HAVOC_AT_A_KNOWN_PLACE_RE.findall(step.text))
 
     def _read_by(self, step: Step) -> dict[str, StandIn]:
         if STAND_IN_RE.fullmatch(step.target) is not None or step.is_a_check:
@@ -234,6 +245,7 @@ def read_listing(listing: str) -> SymexListing | str:
     if not heading:
         return f"no line {STEPS_HEADING.strip()!r}"
     try:
-        return SymexListing(_stand_ins(CBMC_JSON.decode(messages + END_OF_LIST)), tuple(_steps(steps)))
+        listed = CBMC_JSON.decode(messages + END_OF_LIST)
+        return SymexListing(_stand_ins(listed), tuple(_steps(steps)), tuple(listed))
     except (*JSON_LOAD_ERRORS, KeyError, TypeError, AttributeError) as unreadable:
         return f"{type(unreadable).__name__}: {unreadable}"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -17,6 +18,9 @@ from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
+from leanc.backends.inductive import lost_accesses
+from leanc.backends.inductive.lost_accesses import CUT_STORE, WrittenObjects, lost_access_problem
+from leanc.backends.inductive.stand_ins import STEPS_HEADING
 from leanc.foundation.status import Outcome
 from leanc.rules.pointer_stores import WHOLE_PLACE
 
@@ -103,6 +107,18 @@ JUDGED = {
     ("main::$tmp::literal!0@1", 4, "struct tag-pair"): True,
     ("main::1::m!0@1..rest", 0, "struct tag-pair"): True,
     ('"text"', 4, "struct tag-pair"): False,
+}
+STEP = "// 7 file src/a.c line 5 function f\n(1) m!0@1#3..stamp == byte_update_little_endian(m!0@1#2..stamp, {}, {}struct pair)\n"
+WRITTEN_PAIR = "{ .first=a!0@1#1, .second=b!0@1#1 }, "
+STEPS_OF_THE_PROOF = {
+    "a store": ("4l", WRITTEN_PAIR, True, False),
+    "a store at a place that symex does not know": ("__CPROVER_POINTER_OFFSET(q!0@1#2)", WRITTEN_PAIR, False, False),
+    "an assigned record": ("4l", "nondet_symbol<struct pair>(symex::nondet5), ", True, True),
+    "an assigned record with another name": ("4l", "nondet_symbol<pair_type>(symex::nondet5), ", True, True),
+    "an assigned number": ("4l", "nondet_symbol<unsigned int>(symex::nondet5), ", True, False),
+    "an assigned number with another name": ("4l", "nondet_symbol<number_type>(symex::nondet5), ", True, False),
+    "an assigned record of another type": ("4l", "nondet_symbol<struct bits>(symex::nondet5), ", True, False),
+    "a type that cannot be read": ("4l", "nondet_symbol<struct { unsigned int x; }>(symex::nondet5), ", True, True),
 }
 FIELDS = """#include "w.h"
 struct tally { unsigned long total; unsigned count, last; };
@@ -236,6 +252,22 @@ def test_the_accesses_of_a_model_and_of_blocks_of_bytes_are_not_judged(tmp_path)
     assert cut_accesses(models, [taken], heap_is_bytes=False) == ["byte 4 of main::1::m"]
     block = [{"Pointer": "main::1::q!0@1", "Value": on_the_heap}]
     assert cut_accesses(block, [plain], heap_is_bytes=False) and cut_accesses(block, [plain], heap_is_bytes=True) == []
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+@pytest.mark.parametrize("step", STEPS_OF_THE_PROOF)
+def test_the_inductive_gate_refuses_a_cut_store_and_after_its_second_build_a_cut_assigns_entry(tmp_path, monkeypatch, step):
+    at, value, is_refused_first, is_refused_then = STEPS_OF_THE_PROOF[step]
+    declared = program("").replace("int main", "typedef struct pair pair_type; typedef unsigned number_type; pair_type *p_; number_type n_;\nint main")
+    messages = [{"program": "CBMC"}, {"Pointer": "f::q!0@1", "PointsToSet": [], "Value": MESSAGE_AT.format("main::1::m!0@1", 4, "struct tag-pair")}]
+    listing = json.dumps(messages)[:-1] + STEPS_HEADING + STEP.format(at, value)
+    monkeypatch.setattr(lost_accesses, "cbmc_argv", lambda *_: [])
+    monkeypatch.setattr(lost_accesses, "_listing", lambda *_: listing)
+    tables = (symbols(tmp_path, declared),)
+    builds = [WrittenObjects(tables, stores_are_exact=is_second) for is_second in (False, True)]
+    first, then = (lost_access_problem(None, tmp_path, 1, [], written) for written in builds)
+    assert [problem is not None for problem in (first, then)] == [is_refused_first, is_refused_then]
+    assert all(problem.outcome is Outcome.INCONCLUSIVE and CUT_STORE in problem.describe() for problem in (first, then) if problem)
 
 
 @pytest.mark.usefixtures("needs_clang")

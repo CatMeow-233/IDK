@@ -21,8 +21,11 @@ ACCESS_RE = re.compile(r"byte_extract_\w+\((?P<object>[^\s,\"]+), (?P<at>\d+), "
 WHOLE_OBJECT_RE = re.compile(r"[\w:$]+")
 RENAMING_RE = re.compile(r"![\d@#]+|\$link\d+")
 SCOPE_RE = re.compile(r"\b(\w+)::")
+TAG_PREFIX = "tag-"
 TAG_IDS = {"struct": "struct_tag", "union": "union_tag", "c_enum": "c_enum_tag"}
 TAG_RE = re.compile(rf"(?P<kind>{'|'.join(TAG_IDS)}) (?P<tag>[\w:$-]+)\)")
+SPELLED_RECORD_RE = re.compile(r"(?:struct|union) (?P<tag>\w+)")
+SPELLED_NUMBER_RE = re.compile(r"(?:(?:un)?signed |long |short )*(?:char|int|long|short)|float|double|_Bool|.*\*")
 WIDTH_RE = re.compile(r"\w+\[(?P<width>\d+)\]\)")
 ANOTHER_POINTER_RE = re.compile(r"[^()\s]*(?: [^()\s]*)?\*\)")
 SHORTENED_RE = re.compile(r"\bcast\([^\s()]+, struct (?:[\w$]+::)*tag-(?:(?P<tag>\w+)(?:\$link\d+)?|#anon\S*\])\)")
@@ -107,6 +110,21 @@ def _is_judged(pointer: str, tables: Collection[SymbolTable]) -> bool:
     return scope is None or not scope[1].startswith(TRUSTED_SCOPES) or _is_in_the_project(pointer, tables)
 
 
+def _tag(identifier: str) -> str:
+    return identifier.rpartition(TAG_PREFIX)[2]
+
+
+def _records_among(spelled_types: Iterable[str], tables: Collection[SymbolTable]) -> frozenset[str] | None:
+    tags: set[str] = set()
+    for spelled in spelled_types:
+        record = SPELLED_RECORD_RE.fullmatch(spelled)
+        aliases = [table[spelled].type_node for table in tables if spelled in table and table[spelled].is_type]
+        if record is None and not aliases and SPELLED_NUMBER_RE.fullmatch(spelled) is None:
+            return None
+        tags |= {record["tag"]} if record else {_tag(node_id(named_sub(node, IDENTIFIER_KEY)) or "") for node in aliases}
+    return frozenset(tags)
+
+
 def _accesses(messages: Iterable[dict], tables: Collection[SymbolTable]) -> set[tuple[str, int, str]]:
     return {
         (RENAMING_RE.sub("", access["object"]), int(access["at"]), message[VALUE_KEY][access.end() :])
@@ -116,9 +134,14 @@ def _accesses(messages: Iterable[dict], tables: Collection[SymbolTable]) -> set[
     }
 
 
-def cut_accesses(messages: Iterable[dict], tables: Collection[SymbolTable], *, heap_is_bytes: bool) -> list[str]:
-    found = set()
+def cut_accesses(
+    messages: Iterable[dict], tables: Collection[SymbolTable], *, heap_is_bytes: bool, stored_types: Collection[str] | None = None
+) -> list[str]:
+    stored, found = None if stored_types is None else _records_among(stored_types, tables), set()
     for name, at, accessed in _accesses(messages, tables):
+        tagged = TAG_RE.match(accessed)
+        if stored is not None and tagged is not None and _tag(tagged["tag"]) not in stored:
+            continue
         parts, objects = _accessed_parts(accessed, tables), _objects(name, tables, heap_is_bytes=heap_is_bytes)
         if WHOLE_OBJECT_RE.fullmatch(name) is None or any(_is_cut(types, node, at, parts) for types, node in objects):
             found.add(f"byte {at} of {name}")

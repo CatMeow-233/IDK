@@ -62,7 +62,7 @@ def converted_harness(
     program = elsewhere | read.tells
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))
-    checked = read.with_pointer_checks if pointer_checks else read
+    checked = read.for_the_second_inductive_build if pointer_checks else read
     if checked is None:
         return tool_error(f"{harness} {NO_POINTER_CHECKS}")
     text = checked.text_beside(program)

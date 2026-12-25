@@ -6,12 +6,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.cbmc.cut_stores import heap_is_bytes
 from leanc.backends.cbmc.evaluation_order import OpenOrder
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import (
     ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, RefusedCall, called_library_functions, inductive_library,
-    known_object_model,
+    known_object_model, model_sections,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
@@ -51,6 +52,7 @@ from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_p
 from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.library_calls import refused_call_problem
+from leanc.backends.inductive.lost_accesses import WrittenObjects
 from leanc.backends.inductive.loop_state import LOOP_STATE_DETAIL, unchecked_loop_state
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
@@ -95,6 +97,7 @@ from leanc.rules.assigned_conditions import assigned_condition_sites
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import HAVOC_SLICE, LOCALE_CHANGERS, refused_models
+from leanc.rules.pointer_stores import WHOLE_PLACE
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
@@ -147,6 +150,7 @@ class InductiveBuild:
     limits: Limits | None = None
     harness_view: ClangView | None = None
     with_blocks_of_bytes: Callable[[ToolSteps], BuildProblem | None] | None = None
+    written: WrittenObjects = WrittenObjects()
 
     @property
     def refused_calls(self) -> tuple[RefusedCall, ...]:
@@ -407,20 +411,20 @@ class _Builder:
             if problem is not None:
                 return problem
         assigns_ranges = mode is BuildMode.VERIFY and has_assigned_ranges(self.result.contracts)
-        library = inductive_library(
-            called,
-            defined,
-            copy_models,
-            object_sizes(program),
-            assigns_ranges=assigns_ranges,
-        )
+        objects = object_sizes(program)
+        library = inductive_library(called, defined, copy_models, objects, assigns_ranges=assigns_ranges)
         self.result.library = library.functions
         text = library.text
         if library.with_blocks_of_bytes is not None:
             text = library.with_blocks_of_bytes() if self.blocks_of_bytes else text
             self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
+        if mode is BuildMode.VERIFY:
+            is_bytes = heap_is_bytes(library.functions, objects, has_typed_blocks=self.result.with_blocks_of_bytes is not None)
+            self.result.written = WrittenObjects(tuple(program), is_bytes, stores_are_exact=self.pointer_checks)
         literals = literal_test(self.literals) if self.literals else ""
-        checks, checking = (known_object_model(), KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks else ("", ())
+        checks, checking = "", ()
+        if self.pointer_checks:
+            checks, checking = known_object_model() + model_sections()[WHOLE_PLACE], (*KNOWN_OBJECT_FUNCTIONS, WHOLE_PLACE)
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text + literals + checks)
         assigning, testing = [ASSIGNED_RANGE_HOOK] if assigns_ranges else [], [LITERAL_TEST] if literals else []
         own = (*library.functions, *MEMORY_HELPERS, *checking, *assigning, *testing)

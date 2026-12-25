@@ -292,7 +292,7 @@ class _Gate:
         return lost or self.verify(steps) or self.vacuity(steps)
 
     def lost_access(self, steps: ToolSteps, build: InductiveBuild) -> BuildProblem | None:
-        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees)
+        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees, build.written)
 
     def replay_natively(self) -> None:
         harness = CheckedHarness(
