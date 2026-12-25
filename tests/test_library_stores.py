@@ -138,8 +138,10 @@ SHAPE_DEFINES = {
 }
 
 
-def _sizes(*, element: int = 0, block: int = 0, window: int, fits: bool = True, named_fits: bool = True, other: bool = False) -> ObjectSizes:
-    return ObjectSizes(element, block, window, fits, named_fits, other)
+def _sizes(
+    *, element: int = 0, block: int = 0, window: int, fits: bool = True, named_fits: bool = True, other: bool = False, stay: bool = False
+) -> ObjectSizes:
+    return ObjectSizes(element, block, window, fits, named_fits, other, stay)
 
 
 SHAPES = {name: (*defines, str(STORES)) for name, defines in SHAPE_DEFINES.items()}
@@ -177,20 +179,31 @@ SIZES = {
     "a word with an address": ("int one = 0, other; int *place = &one; other = *place;", _sizes(element=4, window=8)),
     "one row": ("int (*row)[5] = malloc(sizeof *row); free(row);", _sizes(element=4, block=4, window=20)),
     "a size kept for later": (
-        "n = 3 * sizeof(struct record); char *block = malloc(n); free(block);", _sizes(element=16, block=16, window=8, fits=False)
+        "n = 3 * sizeof(struct record); char *block = malloc(n); free(block);", _sizes(element=16, block=16, window=8, fits=False, stay=True)
     ),
     "a size kept in an argument": (
         "char text[96]; memmove(text, text, n = 3 * sizeof(struct record)); char *block = malloc(n); free(block);",
-        _sizes(element=16, block=16, window=96, fits=False),
+        _sizes(element=16, block=16, window=96, fits=False, stay=True),
     ),
-    "block of records": ("struct record *block = malloc(2 * sizeof *block); free(block);", _sizes(element=16, block=16, window=32)),
+    "block of records": ("struct record *block = malloc(2 * sizeof *block); free(block);", _sizes(element=16, block=16, window=32, stay=True)),
     "block of any size": (
-        "struct record *block = malloc(n * sizeof *block); free(block);", _sizes(element=16, block=16, window=8, fits=False)
+        "struct record *block = malloc(n * sizeof *block); free(block);", _sizes(element=16, block=16, window=8, fits=False, stay=True)
+    ),
+    "block of records beside a list that grows": (
+        "long *list = 0; list = realloc(list, n * sizeof *list); struct record *block = malloc(n * sizeof *block); free(list); free(block);",
+        _sizes(element=16, block=16, window=8, fits=False, stay=True),
+    ),
+    "block of records that grows": (
+        "struct record *block = realloc(malloc(1), n * sizeof *block); free(block);", _sizes(element=16, block=16, window=8, fits=False)
+    ),
+    "block of records with a truth value": (
+        "struct { long id[2]; _Bool set; } *block = malloc(n * sizeof *block); free(block);",
+        _sizes(element=24, block=24, window=8, fits=False),
     ),
     "block of any number of bytes": ("char *block = calloc(n, 1); free(block);", _sizes(window=8, fits=False)),
-    "record with room behind it": ("struct list *list = malloc(sizeof *list + 8); free(list);", _sizes(element=52, block=52, window=60)),
+    "record with room behind it": ("struct list *list = malloc(sizeof *list + 8); free(list);", _sizes(element=52, block=52, window=60, stay=True)),
     "record with any room behind it": (
-        "struct list *list = malloc(sizeof *list + n); free(list);", _sizes(element=52, block=52, window=8, fits=False)
+        "struct list *list = malloc(sizeof *list + n); free(list);", _sizes(element=52, block=52, window=8, fits=False, stay=True)
     ),
     "cleared block": ("char *block = calloc(5, 7); free(block);", _sizes(window=35)),
     "resized block": ("char *block = realloc(malloc(3), 12); free(block);", _sizes(window=12)),

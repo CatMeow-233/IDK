@@ -11,7 +11,8 @@ __all__ = [
     "FORMAT_ARGUMENT",
     "HAVOC_SLICE",
     "MEASURED_MODELS",
-    "MEMORY_COPIERS",
+    "MEMORY_WRITERS",
+    "MOVING_ALLOCATOR",
     "OWN_ALLOCATORS",
     "OWN_MODELS",
     "STRING_CONVERSION",
@@ -21,16 +22,16 @@ __all__ = [
 ]
 
 ERRNO_FUNCTION = "__errno_location"
-MODEL_CALLED_BY = {"bzero": "memset", "realloc": "malloc"}
+MOVING_ALLOCATOR = "realloc"
+MODEL_CALLED_BY = {"bzero": "memset", MOVING_ALLOCATOR: "malloc"}
 HAVOC_SLICE = "__CPROVER_havoc_slice"
 BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPROVER_array_replace", "__CPROVER_array_set"})
 FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
-MEMORY_COPIERS: frozenset[str] = MEMORY_WRITERS | {"realloc"}
 OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 OWN_MODELS: frozenset[str] = frozenset(
     {
-        "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", "realloc", "putchar", "puts",
+        "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
         "fputs", "tolower", "toupper", "__atomic_test_and_set", *FORMAT_ARGUMENT,
         *OWN_ALLOCATORS, *MEMORY_WRITERS,
     }

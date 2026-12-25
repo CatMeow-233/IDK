@@ -50,6 +50,7 @@ HELPER_SECTIONS = {
 }
 DFCC_LIBRARY = "__CPROVER_contracts_library"
 NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
+LONG_RECORDS = ObjectSizes(256, 256, 1, True, True, False, long_elements_stay=True)
 WITHOUT_AVX = {"GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX512F,-AVX512VL,-AVX512BW,-AVX2"}
 CHECKS = ("--bounds-check", "--pointer-check", "--signed-overflow-check", "--unwinding-assertions")
 MAY_FAIL = ("--malloc-may-fail", "--malloc-fail-null")
@@ -136,14 +137,15 @@ def test_the_helpers_of_the_own_models_follow_the_program():
 
 
 def test_a_program_that_copies_memory_gets_blocks_of_bytes_at_once():
-    def blocks(called: set[str]) -> tuple[bool, bool | None]:
-        models = library_models(called, set(), malloc_may_fail=False, objects=NO_ARRAY)
+    def blocks(called: set[str], objects: ObjectSizes = NO_ARRAY) -> tuple[bool, bool | None]:
+        models = library_models(called, set(), malloc_may_fail=False, objects=objects)
         of_bytes = model_sections()["leanc_blocks_of_bytes"]
         other = models.with_blocks_of_bytes
         return of_bytes in models.text, None if other is None else of_bytes in other
 
     assert blocks({"malloc"}) == blocks({"calloc", "strcmp"}) == blocks({"malloc", ERRNO_FUNCTION}) == (False, True)
     assert blocks({"malloc", "memcpy"}) == blocks({"bzero", "calloc"}) == blocks({"malloc", HAVOC_SLICE}) == blocks({"realloc"}) == (True, None)
+    assert blocks({"realloc"}, LONG_RECORDS) == (False, True) and blocks({"realloc", "memset"}, LONG_RECORDS) == (True, None)
     assert blocks({"memset"}) == (False, None)
 
 
@@ -290,13 +292,23 @@ A_BLOCK_OF_A_KNOWN_SIZE = """struct table *table = malloc(sizeof *table);
 A_COPY_IN_A_BLOCK = """int *copy = malloc(n * sizeof *copy);
     memcpy(copy, given, n * sizeof *copy);
     __CPROVER_assert(copy[k] == given[k], "holds");"""
+A_LIST_THAT_GROWS = """struct table *tables = malloc((n + 1) * sizeof *tables);
+    tables[n].cells[1] = given[1];
+    long *list = realloc(malloc(sizeof *list), (n + 1) * sizeof *list);
+    list[n] = given[2];
+    list = realloc(list, (n + 2) * sizeof *list);
+    __CPROVER_assert(tables[n].cells[1] == given[1] && list[n] == given[2], "holds");"""
+AN_ARBITRARY_TRUTH_VALUE = """struct flagged { _Bool set; long id[2]; } *flags = malloc((n + 1) * sizeof *flags);
+    unsigned char before = *(unsigned char *)&flags[k].set;
+    flags = realloc(flags, (n + 2) * sizeof *flags);
+    __CPROVER_assert(*(unsigned char *)&flags[k].set == before, "holds");"""
 A_COPY_IN_ONE_CLEARED_BLOCK = A_COPY_IN_A_BLOCK.replace("malloc(", "calloc(1, ")
 
 
 @pytest.mark.parametrize(
     "body",
-    [A_BLOCK_OF_A_KNOWN_SIZE, A_COPY_IN_A_BLOCK, A_COPY_IN_ONE_CLEARED_BLOCK],
-    ids=["a loop bound in it", "a copy of n elements", "a copy into one cleared block"],
+    [A_BLOCK_OF_A_KNOWN_SIZE, A_COPY_IN_A_BLOCK, A_COPY_IN_ONE_CLEARED_BLOCK, A_LIST_THAT_GROWS, AN_ARBITRARY_TRUTH_VALUE],
+    ids=["a loop bound in it", "a copy of n elements", "a copy into one cleared block", "a list that grows", "any byte in a _Bool"],
 )
 def test_a_block_keeps_what_is_written_into_it(tmp_path, needs_cbmc, body):
     source = tmp_path / "blocks.c"

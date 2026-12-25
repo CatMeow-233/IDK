@@ -13,8 +13,8 @@ from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_COPIERS, OWN_ALLOCATORS, STRING_CONVERSION,
-    consumed_arguments, own_models, refused_models,
+    BYTE_ARRAY_BUILT_INS, ERRNO_FUNCTION, FORMAT_ARGUMENT, HAVOC_SLICE, MEMORY_WRITERS, MOVING_ALLOCATOR, OWN_ALLOCATORS,
+    STRING_CONVERSION, consumed_arguments, own_models, refused_models,
 )
 from leanc.toolchain.context import leanc_runtime_dir
 
@@ -199,9 +199,15 @@ def _memory_of(objects: ObjectSizes, *, blocks_of_bytes: bool, blocks_apart: boo
     return memory_text(objects, blocks_are_bytes=blocks_of_bytes and not objects.other_objects, blocks_apart=blocks_apart)
 
 
-def _for_the_blocks(functions: Iterable[str], supplied: Collection[str], text: Callable[[bool], str]) -> LibraryModels:
+def _copies_blocks_as_bytes(supplied: Collection[str], objects: ObjectSizes) -> bool:
+    return not MEMORY_WRITERS.isdisjoint(supplied) or (MOVING_ALLOCATOR in supplied and not objects.long_elements_stay)
+
+
+def _for_the_blocks(
+    functions: Iterable[str], supplied: Collection[str], objects: ObjectSizes, text: Callable[[bool], str]
+) -> LibraryModels:
     in_order = tuple(sorted(functions))
-    if OWN_ALLOCATORS.isdisjoint(in_order) or not MEMORY_COPIERS.isdisjoint(supplied):
+    if OWN_ALLOCATORS.isdisjoint(in_order) or _copies_blocks_as_bytes(supplied, objects):
         return LibraryModels(in_order, text(True))
     return LibraryModels(in_order, text(False), text(True))
 
@@ -217,7 +223,7 @@ def library_models(
             return models
         return models + _memory_of(objects, blocks_of_bytes=blocks_of_bytes, blocks_apart=True)
 
-    return _for_the_blocks(functions, functions, text) if functions else None
+    return _for_the_blocks(functions, functions, objects, text) if functions else None
 
 
 def inductive_library(
@@ -237,7 +243,7 @@ def inductive_library(
         memory = _memory_of(objects, blocks_of_bytes=blocks_of_bytes, blocks_apart=False)
         return STATIC_HELPER_RE.sub("", ranges + models + memory)
 
-    return _for_the_blocks(functions, supplied, text)
+    return _for_the_blocks(functions, supplied, objects, text)
 
 
 def beside_the_block_sizes(results: list[dict], functions: Iterable[str]) -> list[dict] | None:
