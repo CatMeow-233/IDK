@@ -19,7 +19,7 @@ from leanc.backends.inductive import run_inductive
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
-from leanc.rules.library_models import FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS
+from leanc.rules.library_models import FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS
 from leanc.rules.named_arrays import ACCESSES, ARRAY_CHECK_FUNCTIONS, BYTES_BETWEEN
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
@@ -81,12 +81,12 @@ UNCHANGED = (
     "char own[4]; strcpy(own, s);", "memcpy(d, s, n);", 'strcpy(l->hack, "ab");', "memset(o->tail, 0, n);", "memset(p->name, 0, 4);", 'strcmp(p->name, "abc");',
     "memset(&p->id, 0, n);", "__CPROVER_assume(strlen(p->name) < 4);", "char *at = d; strcpy(at, s);", "strncmp(p->name, s, 4);", "memset(p->cells, 0, 12);", 'strcpy(d, "ab");', 'strcpy(p->name, "abc");', "memcpy(d, p, sizeof *p);",
 )
-NO_POINTER_INTO_AN_ARRAY = {"free", "realloc", "fputc", "putc"}
+NO_POINTER_INTO_AN_ARRAY = {"free", "realloc", "fputc", "putc", TEXT_ENDS}
 WRONG = {
     "strcpy": "strcpy(line.name, text);", "strcat": 'strcpy(line.name, "x"); strcat(line.name, text);', "memcpy": "memcpy(line.name, text, strlen(text) + 1);",
     "memset": "memset(line.name, 'x', count + 4);", "variable": "char *at = line.name; strcpy(at, text);",
     "snprintf": "char *at = line.name; snprintf(at, sizeof line.full, \"%u\", (unsigned)count + 99995);",
-    "sprintf": "sprintf(count ? line.name : line.full, \"%s-%u\", text, 77u);",
+    "sprintf": "char *at = count ? line.name : line.full; sprintf(at, \"%s-%u\", text, 77u);",
     "printf": "memcpy(line.name, \"Hugo\", 4); char *at = line.name; printf(\"%u %s\\n\", 1u, at);",
     "precision": "char *at = line.name; memcpy(at, \"Hugo\", 4); printf(\"%.*s\\n\", (int)count + 1, at + 1);",
     "strcmp": "memcpy(line.name, \"Hugo\", 4); char *at = line.name; count = strcmp(at, \"HugoB\") == 0;",
