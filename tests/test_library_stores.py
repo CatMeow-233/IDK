@@ -242,6 +242,8 @@ SIZES = {
         "char text[96]; memmove(text, text, n = 3 * sizeof(struct record)); char *block = malloc(n); free(block);",
         _sizes(element=16, block=16, window=96, fits=False),
     ),
+    "a size and no block": ("char text[96]; text[n < sizeof(struct record) ? n : 0] = 0;", _sizes(element=1, window=96)),
+    "a size beside a block of another size": ("char *block = malloc(12); if (n < sizeof(struct record)) free(block);", _sizes(window=12)),
     "block of records": ("struct record *block = malloc(2 * sizeof *block); free(block);", _sizes(element=16, block=16, window=32)),
     "block of any size": (
         "struct record *block = malloc(n * sizeof *block); free(block);", _sizes(element=16, block=16, window=8, fits=False)
