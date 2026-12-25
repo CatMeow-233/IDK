@@ -20,8 +20,9 @@ from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEA
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
-    "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "POINTER_TO_A_CONSTANT", "READERS", "WRITERS", "LiteralWrite", "constant_variables",
-    "kept_addresses", "literal_test", "literal_writes", "literals_behind_pointers", "refuse_a_literal_test", "writers_used_as_values",
+    "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "POINTER_TO_A_CONSTANT", "READERS", "VECTOR_LENGTH", "WRITERS", "LiteralWrite", "constant_variables",
+    "has_an_unknown_element_type", "kept_addresses", "literal_test", "literal_writes", "literals_behind_pointers", "refuse_a_literal_test",
+    "writers_used_as_values",
 ]
 
 STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
@@ -36,6 +37,8 @@ AROUND_A_PLACE = frozenset({PARENTHESES, MEMBER, SUBSCRIPT, *CASTS, *SELECTIONS}
 PART_OF_A_NUMBER = frozenset({"__real", "__imag", EXTENSION})
 ASSIGNMENTS = STEPS | {"="}
 VECTOR_LENGTH = " * sizeof("
+CONST, TYPE_SUFFIX = "const", "Type"
+REFERS_TO_ANOTHER_TYPE = frozenset({"PointerType", "BlockPointerType", "FunctionProtoType", "FunctionNoProtoType"})
 LITERAL_TEST = "__VERIFIER_in_a_literal"
 POINTER_TO_A_CONSTANT = "__VERIFIER_constant_"
 DECLARED = f"_Bool {LITERAL_TEST}(const void *);"
@@ -63,7 +66,7 @@ MAY_WRITE_TO_A_LITERAL = (
 _ATOMIC_RE, _OVERFLOW_CHECK_RE = re.compile(r"__(?:atomic|sync)_\w+"), re.compile(r"__builtin_\w+_overflow")
 _POINTER_TO_CONST_RE = re.compile(r"\bconst\b[^*]*\*[^*]*$")
 _NO_POINTER_TO_DATA_RE = re.compile(r"\)\(|__va_list_tag|^[^*]*$")
-_ELEMENT_RE = re.compile(r"[\w ]*(?=\[|$)|")
+_ELEMENT_RE = re.compile(r"(?P<qualifiers>(?:(?:const|volatile) )*)(?P<name>[\w ]+|typeof ?\(.*\))(?:\[\d*\])+")
 _FUNCTION_RE = re.compile(r'\w+(?=\(|"$)')
 
 
@@ -129,14 +132,33 @@ def _object_in_cbmc(text: str, literal: dict) -> str:
     return spelled["value"] if function is None else f'"{function[0]}"'
 
 
+def _described_type(node: dict) -> dict | None:
+    return next((part for part in children(node) if part["kind"].endswith(TYPE_SUFFIX)), None)
+
+
+def _names_a_constant_type(typedef: dict) -> bool:
+    described = _described_type(typedef)
+    while described is not None and described["kind"] not in REFERS_TO_ANOTHER_TYPE:
+        if CONST in described.get("qualifiers", "").split():
+            return True
+        described = _described_type(described)
+    return False
+
+
 def constant_variables(root: dict) -> set[str]:
     declared = [node for node in nodes(root) if node["kind"] in (VAR_DECL, TYPEDEF_DECL)]
-    constant_types = {node["name"] for node in declared if node["kind"] == TYPEDEF_DECL and is_constant_object(node)}
-    return {
-        node["id"]
-        for node in declared
-        if node["kind"] == VAR_DECL and (is_constant_object(node) or _ELEMENT_RE.match(type_text(node))[0].strip() in constant_types)
-    }
+    constant_types = {node["name"] for node in declared if node["kind"] == TYPEDEF_DECL and _names_a_constant_type(node)}
+
+    def is_constant(node: dict) -> bool:
+        element = _ELEMENT_RE.fullmatch(type_text(node))
+        return is_constant_object(node) or (element is not None and (CONST in element["qualifiers"] or element["name"] in constant_types))
+
+    return {node["id"] for node in declared if node["kind"] == VAR_DECL and is_constant(node)}
+
+
+def has_an_unknown_element_type(array: dict) -> bool:
+    element = _ELEMENT_RE.fullmatch(type_text(array))
+    return element is not None and "(" in element["name"] and CONST not in element["qualifiers"]
 
 
 def kept_addresses(root: dict) -> list[dict]:
@@ -212,7 +234,7 @@ def refuse_a_literal_test(text: str) -> None:
 
 def _any_of(conditions: list[str]) -> str:
     half = len(conditions) // 2
-    return f"({_any_of(conditions[:half])} || {_any_of(conditions[half:])})" if half else conditions[0]
+    return f"({_any_of(conditions[:half])} || {_any_of(conditions[half:])})" if half else "".join(conditions) or "0"
 
 
 def literal_test(literals: Iterable[str]) -> str:

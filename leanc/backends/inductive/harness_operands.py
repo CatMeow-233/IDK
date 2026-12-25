@@ -15,7 +15,7 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
+from leanc.rules.constant_objects import name_in_the_source, without_objects_of
 from leanc.specs.model import MANDATORY_CHECKS
 
 __all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
@@ -40,7 +40,7 @@ class ConvertedHarness:
     texts: Mapping[BuildMode, str]
     tree: Unit
     order: OpenOrder
-    literals: frozenset[str]
+    literals: frozenset[str] | None
 
 
 def _clang(steps: ToolSteps) -> ClangRunner:
@@ -73,5 +73,7 @@ def converted_harness(
     for part, problem in NOT_TOLD_TO_THE_EDITABLE_CODE.items():
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
-            return tool_error(problem.format(parts=", ".join(sorted(unread)).replace(POINTER_TO_A_CONSTANT, "the const object ")))
-    return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}, read.tree, order, program.literals)
+            return tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
+    texts = {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}
+    kept = without_objects_of(steps.ctx.spec.verification.harness, elsewhere.literals) | read.tells.literals
+    return ConvertedHarness(texts, read.tree, order, kept if has_literal_checks else None)
