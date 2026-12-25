@@ -35,6 +35,9 @@ enum at {{ FIRST, SECOND }};
 struct pair {{ unsigned a, b; }};
 struct buf {{ unsigned char *data; unsigned used; unsigned char *next; struct pair pair; struct buf *link; unsigned cells[4]; }};
 static unsigned step(unsigned *p) {{ *p += 1; return *p; }}
+static unsigned next_of(struct buf *b) {{ return b->next[b->cells[0]++ & 1]; }}
+static unsigned peek_at(struct buf *b) {{ return b->next[0]; }}
+static unsigned taken_from(struct buf *b) {{ unsigned c = peek_at(b); b->cells[0]++; return c; }}
 static unsigned both(unsigned a, unsigned b) {{ return a + b; }}
 """
 BYTES_OF_THE_COUNTER, PLACE_OF_THE_COUNTER = "(unsigned char *)&s.used", "&s.used"
@@ -48,6 +51,8 @@ SHAPES = {
     "one cursor beside another": ("*s->next++ = *s->link->next++;", "(unsigned char *)&s.next"),
     "a byte in one arm of a condition": ("n = (n ? 7u : *data) + s->used++;", BYTES_OF_THE_COUNTER),
     "a called function that changes what it gets": ("n = step(&s->used) + *data;", BYTES_OF_THE_COUNTER),
+    "a called function that reads behind a member": ("s->data[s->used++] = next_of(s->link);", BYTES_OF_THE_COUNTER),
+    "a called function that passes its argument on": ("s->data[s->used++] = taken_from(s->link);", BYTES_OF_THE_COUNTER),
     "a called function that gets a pointer": ("n = step((unsigned *)data) + s->used;", BYTES_OF_THE_COUNTER),
     "arguments of a call": ("n = both(*data, s->used = 1);", BYTES_OF_THE_COUNTER),
     "a chain of stores": ("s->link->used = *(unsigned *)data = n;", "(unsigned char *)&s.link"),
@@ -73,9 +78,7 @@ def test_two_places_are_apart_exactly_when_they_share_no_byte(tmp_path, needs_cb
 
 def _program(shape: str, data: str) -> str:
     objects = "unsigned char room[8] = {0}; struct buf s = {room + 2, 1, room + 2, {0, 0}, &s, {0}}; struct buf t = {room, 1, room + 5, {0, 0}, &s, {0}};"
-    link = "s.link = &t;" if "link->next" in shape else ""
-    if link and data != "room + 4":
-        link += " t.next = " + data + ";"
+    link = f"s.link = &t; t.next = {data};" if "s->link->next" in shape or "(s->link)" in shape else ""
     return (
         f"{DECLARATIONS}static void changed(struct buf *s, unsigned char *data, unsigned n) {{ {shape} }}\n"
         f"int main(void) {{ {objects} {link} changed(&s, {data}, 0); return 0; }}\n"

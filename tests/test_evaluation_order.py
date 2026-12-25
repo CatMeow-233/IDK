@@ -195,6 +195,11 @@ NO_CHECK_CAN_BE_INSERTED = {
     "an index of an enumeration type": "enum at { A, B } at; unsigned f(unsigned *v, unsigned *p) { return v[at] + (*p = 1); }",
     "an address that a call computes": "unsigned f(unsigned *p) { return *cell(1) + (*p = 1); }",
     "an address in one arm that needs a pointer in memory": "unsigned f(struct sink *s, unsigned *p) { return (s->next ? s->next->len : 0) + (*p = 1); }",
+    "a pointer that the called function moves": "static char pull(struct sink *s) { return *s->data++; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + pull(t); }",
+    "a pointer that the called function may change": "static char set(struct sink *s, unsigned *p) { *p = 1; return *s->data; } unsigned f(struct sink *s, struct sink *t) { unsigned n; return s->len++ + set(t, &n); }",
+    "a pointer behind another pointer of the called function": "static unsigned far(struct sink *s) { return s->next->data[0]; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + far(t); }",
+    "a pointer in the next struct of the called function": "static unsigned second_of(struct sink *s) { return s[1].data[0]; } unsigned f(struct sink *s, struct sink *t) { return s->len++ + second_of(t); }",
+    "a pointer of another type passed on": "unsigned f(struct sink *s, void *t) { return s->len++ + first_of(t); }",
     "an address that depends on a value the statement changed before": "unsigned f(struct sink *s, unsigned *p) { return (s = s->next, s->len) + (*p = 1); }",
     "a declared array": "void f(unsigned *p, unsigned *q) { unsigned v[2] = {*p, (*q)++}; (void)v; }",
     "a variable of a statement expression": "unsigned f(struct sink *s, unsigned *p) { return ({ struct sink *t = s->next; t->len; }) + (*p = 1); }",
@@ -207,7 +212,9 @@ CLASHES = {
     "unsigned f(unsigned *p) { extern unsigned *last; static unsigned *kept; return (*last = 1) + (*kept = 2); }": "changes *kept and uses last, which may be the same object | changes *last and uses *kept, which may be the same object",
     "unsigned f(struct sink *s) { return s->next->len + twice(); }": "changes count and uses s->next, which may be the same object",
     "void f(void) { table[cell(0)[0]] = counted(); }": "changes count and uses what a pointer points to, which may be the same object",
-    "unsigned f(struct sink *s, struct sink *t) { return s->len++ + first_of(t); }": "changes s->len and uses memory that first_of() may reach, which may be the same object",
+    "unsigned f(struct sink *s, struct sink *t) { return s->len++ + first_of(t); }": "changes s->len and uses memory that first_of() may reach, which may be the same object | "
+    "changes s->len and uses *t, which may be the same object",
+    "unsigned f(struct sink *t) { return outside(1) + first_of(t); }": "changes memory that outside() may reach and uses *t, which may be the same object",
     "int f(void) { return errno + (malloc(1) == 0); }": "changes errno and uses it in another part",
     "void f(unsigned a) { a = a++; }": "changes a twice",
     "void f(void) { struct inner v = {.len = 1, .cap = next(&v.len)}; }": "changes v, which it initializes",
@@ -291,6 +298,17 @@ def test_a_finding_names_what_clashes(tmp_path, needs_clang, code, clash):
 )
 def test_only_the_wp_gate_keeps_scalars_of_different_types_apart(tmp_path, needs_clang, name, lines):
     assert _lines(tmp_path, ORDER_MATTERS[name], expressions_wp_may_order_differently) == lines
+
+
+def test_memory_behind_a_member_is_compared_only_where_the_called_function_is_in_the_same_file(tmp_path, needs_clang):
+    first_of = "static unsigned first_of(struct sink *t) { return (unsigned)t->data[0]; }\n"
+    passed_on = "static unsigned again(struct sink *t) { return first_of(t); }\n"
+    changed = "unsigned f(struct sink *s, struct sink *t) { return s->len++ + again(t); }\n"
+    assert first_of in DECLARATIONS and len(_found_by_cbmc(tmp_path, passed_on + changed).checks) == 2
+    caller = syntax_tree(tmp_path, DECLARATIONS + "unsigned again(struct sink *t);\n" + changed, FIRST_UNIT)
+    called = syntax_tree(tmp_path, DECLARATIONS + passed_on.removeprefix("static "), SECOND_UNIT)
+    found = expressions_cbmc_may_order_differently([Unit(FIRST_UNIT, caller), Unit(SECOND_UNIT, called)])
+    assert len(found.unfixed) == 1 and not found.checks
 
 
 def test_the_effects_of_every_body_of_a_function_count(tmp_path, needs_clang):

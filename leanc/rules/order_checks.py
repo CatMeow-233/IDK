@@ -36,8 +36,12 @@ class Access(NamedTuple):
     is_write: bool
     node: dict
     place: dict | None = None
-    is_behind_a_pointer: bool = False
+    member_of_the_argument: str | None = None
     is_certain: bool = True
+
+    @property
+    def is_behind_a_pointer(self) -> bool:
+        return self.member_of_the_argument is not None
 
 
 Pair = tuple[Access, Access]
@@ -112,7 +116,8 @@ def _address(access: Access, function: FunctionPlaces) -> str | None:
         return None
     if not (access.is_certain or _reads_only_variables(place)):
         return None
-    return _before_every_side_effect(place)
+    address = _before_every_side_effect(place)
+    return f"({address}){access.member_of_the_argument}" if access.member_of_the_argument else address
 
 
 def _names_its_place(access: Access) -> bool:
@@ -134,9 +139,14 @@ def apart(pair: Pair, function: FunctionPlaces) -> str | None:
     return places_are_apart(one, other, *(access.is_behind_a_pointer for access in pair))
 
 
-def _addresses(access: Access, accesses: list[Access]) -> Iterable[Access]:
+def _reads_of_the_address(access: Access, accesses: list[Access]) -> Iterable[Access]:
     parts = {id(node) for node in nodes(access.place)} if access.place is not None else set()
-    return (other for other in accesses if id(other.node) in parts)
+    holder = access.place if access.member_of_the_argument else None
+    return (
+        other
+        for other in accesses
+        if id(other.node) in parts or (holder is not None and other.place is holder and not other.member_of_the_argument)
+    )
 
 
 def pairs_to_compare(clashing: list[Pair], accesses: list[Access]) -> list[Pair]:
@@ -152,7 +162,7 @@ def pairs_to_compare(clashing: list[Pair], accesses: list[Access]) -> list[Pair]
         pending += [
             (write, read)
             for access in pair
-            for read in _addresses(access, accesses)
+            for read in _reads_of_the_address(access, accesses)
             for write in accesses
             if write.is_write and id(read.node) not in inside[id(write.node)] and overlap(write.location, read.location)
         ]

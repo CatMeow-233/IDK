@@ -9,13 +9,13 @@ from leanc.lang.c_identifiers import HARNESS_INPUT_PREFIX
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, VAR_DECL
 from leanc.rules import clang_tree
 from leanc.rules.clang_nodes import (
-    BINARY_OPERATOR, CALL, COMPOUND_ASSIGNMENT, LOAD, STEPS, FunctionKey, Unit, called_function, inner, nodes, type_text,
+    BINARY_OPERATOR, CALL, COMPOUND_ASSIGNMENT, LOAD, PARENTHESES, STEPS, FunctionKey, Unit, called_function, inner, nodes, type_text,
 )
-from leanc.rules.clang_tree import INITIALISER_LIST, Wrap, without_casts
+from leanc.rules.clang_tree import IMPLICIT_CAST, INITIALISER_LIST, POINTER_CAST, Wrap, without_casts
 from leanc.rules.inserted_checks import OPEN_ORDER, REPLACED_MEMBER, asserted_before
 from leanc.rules.memory_places import (
     ALL_MEMORY, ASSIGNMENT, CBMC, COMPOUND_LITERAL, INLINE_ASSEMBLY, POINTER_TYPE_RE, WP, Effects, FunctionPlaces, Location, PlaceKind,
-    Program, Verifier, joined, overlap,
+    Program, Verifier, argument_at, joined, overlap,
 )
 from leanc.rules.order_checks import (
     CONDITIONALS, EXPRESSION_KINDS, OPERATORS_WITH_A_FIXED_ORDER, Access, Pair, apart, pairs_to_compare, start_of_the_value,
@@ -124,6 +124,14 @@ def _is_an_assignment(node: dict) -> bool:
     return node.get("opcode") in (*STEPS, ASSIGNMENT) or node[KIND_KEY] == COMPOUND_ASSIGNMENT
 
 
+def _keeps_its_type(argument: dict) -> bool:
+    while argument[KIND_KEY] in (IMPLICIT_CAST, PARENTHESES):
+        if argument.get("castKind") == POINTER_CAST:
+            return False
+        argument = inner(argument)[0]
+    return True
+
+
 def _pairs_of_operands(operands: list[list[Access]]) -> list[Pair]:
     return [
         (one, other)
@@ -174,8 +182,7 @@ class _EvaluationOrder:
         known: dict[int, Effects] = {}
         for node in reversed(list(nodes(function.body))):
             known[id(node)] = self._node_effects(function, node, [known[id(child)] for child in inner(node)])
-        effects = known[id(function.body)]
-        return Effects(function.seen_by_the_caller(effects.reads), function.seen_by_the_caller(effects.writes))
+        return function.seen_by_the_caller(known[id(function.body)])
 
     def _node_effects(self, function: FunctionPlaces, node: dict, operands: list[Effects]) -> Effects:
         kind, opcode = node[KIND_KEY], node.get("opcode")
@@ -221,9 +228,13 @@ class _EvaluationOrder:
         arguments = inner(call)[1:]
         effects = self._call_effects(function, call)
         for location, is_write in chain(product(effects.reads, [False]), product(effects.writes, [True])):
-            [seen] = function.seen_in_a_call(frozenset({location}), arguments)
-            is_behind_an_argument = location.kind is PlaceKind.ARGUMENT and location.name.isdigit() and int(location.name) < len(arguments)
-            yield Access(seen, is_write, call, arguments[int(location.name)] if is_behind_an_argument else None, is_behind_an_argument)
+            seen, pointer = function.seen_in_a_call(location, arguments), location.behind
+            if pointer is not None and pointer.unit == function.unit.name:
+                argument = argument_at(pointer.parameter, arguments)
+                place = argument if argument is not None and _keeps_its_type(argument) else None
+                yield Access(seen, is_write, call, place, pointer.spelled)
+            else:
+                yield Access(seen, is_write, call, argument_at(location.name, arguments) if location.kind is PlaceKind.ARGUMENT else None, "")
 
     def accesses(self, function: FunctionPlaces, root: dict) -> Iterator[Access]:
         pending = [(root, True)]
@@ -275,7 +286,8 @@ class _CheckedOrder:
 
     @property
     def open_places(self) -> OpenPlaces:
-        return OpenPlaces(self.order.found, [*self.stored_by_member], tuple(self.checks))
+        checks = sorted(self.checks, key=lambda check: (check.unit, check.wrap.begin, check.wrap.opening))
+        return OpenPlaces(self.order.found, [*self.stored_by_member], tuple(checks))
 
     def _compare_operands(self, function: FunctionPlaces, node: dict) -> None:
         operands = [list(self.order.accesses(function, operand)) for operand in inner(node)]

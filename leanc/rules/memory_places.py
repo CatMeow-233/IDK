@@ -21,7 +21,7 @@ from leanc.rules.library_models import ERRNO_FUNCTION
 
 __all__ = [
     "ALL_MEMORY", "ANY_MEMBER", "ASSIGNMENT", "CBMC", "COMPOUND_LITERAL", "INLINE_ASSEMBLY", "POINTER_TYPE_RE", "WP", "Effects", "FunctionPlaces", "Location", "PlaceKind",
-    "Program", "Verifier", "is_variable", "joined", "overlap",
+    "Program", "Verifier", "argument_at", "is_variable", "joined", "overlap",
 ]
 
 ASSIGNMENT = "="
@@ -83,11 +83,22 @@ BEHIND_A_VARIABLE = frozenset({PlaceKind.OUTSIDE, PlaceKind.POINTEE})
 UNKNOWN_FUNCTION: FunctionKey = (None, None)
 
 
+class HeldPointer(NamedTuple):
+    unit: str
+    parameter: str
+    path: tuple[Member, ...]
+
+    @property
+    def spelled(self) -> str:
+        return "->" + ".".join(member.name for member in self.path if member.name)
+
+
 class Location(NamedTuple):
     kind: PlaceKind = PlaceKind.UNKNOWN
     name: str = ""
     path: tuple[Member, ...] = ()
     memory: str = ""
+    behind: HeldPointer | None = None
 
 
 class Effects(NamedTuple):
@@ -116,6 +127,10 @@ def overlap(one: Location, other: Location) -> bool:
 
 def is_variable(node: dict) -> bool:
     return node[KIND_KEY] == REFERENCE and node["referencedDecl"][KIND_KEY] in (VAR_DECL, PARAMETER_DECL)
+
+
+def argument_at(position: str, arguments: list[dict]) -> dict | None:
+    return arguments[int(position)] if position.isdigit() and int(position) < len(arguments) else None
 
 
 def _held_literal(lvalue: dict) -> dict | None:
@@ -295,20 +310,35 @@ class FunctionPlaces:
             return False
         return read.path[depth].position >= position
 
-    def seen_by_the_caller(self, locations: frozenset[Location]) -> frozenset[Location]:
+    def seen_by_the_caller(self, effects: Effects) -> Effects:
         reachable = (
-            Location(PlaceKind.ARGUMENT, self.positions.get(location.name, "")) if location.kind in BEHIND_A_VARIABLE else location
-            for location in locations
-            if location.name not in self.fresh
+            [self._for_the_caller(location, effects.writes) for location in locations if location.name not in self.fresh]
+            for locations in (effects.reads, effects.writes)
         )
-        return frozenset(location for location in reachable if location.name not in self.automatic)
+        return Effects(*(frozenset(location for location in locations if location.name not in self.automatic) for locations in reachable))
 
-    def seen_in_a_call(self, locations: frozenset[Location], arguments: list[dict]) -> frozenset[Location]:
-        behind = [self._pointee(argument) or ALL_MEMORY for argument in arguments]
-        whole_objects = {str(at): location._replace(path=()) for at, location in enumerate(behind)}
-        return frozenset(
-            whole_objects.get(location.name, ALL_MEMORY) if location.kind is PlaceKind.ARGUMENT else location for location in locations
-        )
+    def _for_the_caller(self, location: Location, writes: frozenset[Location]) -> Location:
+        if location.kind in BEHIND_A_VARIABLE:
+            return Location(PlaceKind.ARGUMENT, self.positions.get(location.name, ""))
+        if location.behind is None:
+            return location
+        pointer = Location(PlaceKind.OUTSIDE, location.behind.parameter, location.behind.path)
+        is_replaced = any(overlap(pointer, write) for write in writes)
+        return location._replace(behind=None if is_replaced else location.behind._replace(parameter=self.positions[pointer.name]))
+
+    def seen_in_a_call(self, location: Location, arguments: list[dict]) -> Location:
+        if location.kind is PlaceKind.ARGUMENT:
+            argument = argument_at(location.name, arguments)
+            behind = None if argument is None else self._pointee(argument)
+            return ALL_MEMORY if behind is None else behind._replace(path=())
+        if location.behind is None:
+            return location
+        argument = argument_at(location.behind.parameter, arguments)
+        variable = inner(argument)[0] if argument is not None and argument.get("castKind") == LOAD else None
+        is_passed_on = variable is not None and is_variable(variable) and variable["referencedDecl"]["id"] in self.positions
+        if not is_passed_on or location.behind.unit != self.unit.name:
+            return location._replace(behind=None)
+        return location._replace(behind=location.behind._replace(parameter=variable["referencedDecl"]["id"]))
 
     def _variable(self, declaration: dict) -> Location:
         if declaration[NAME_KEY] in self.names.second_names:
@@ -363,6 +393,13 @@ class FunctionPlaces:
             return self._behind_an_offset(value)
         source = without_parentheses(inner(value)[0]) if value.get("castKind") == LOAD or value.get("opcode") in STEPS else value
         if not is_variable(source):
-            return ALL_MEMORY
+            return self._behind_a_member(source)
         name = source["referencedDecl"]["id"]
         return Location(PlaceKind.OUTSIDE if name in self.positions else PlaceKind.POINTEE, name)
+
+    def _behind_a_member(self, pointer: dict) -> Location:
+        is_named = all(node[KIND_KEY] in (REFERENCE, MEMBER, PARENTHESES) or node.get("castKind") == LOAD for node in nodes(pointer))
+        place = self._location(pointer) if is_named else None
+        if place is None or place.kind is not PlaceKind.OUTSIDE or not place.path or ANY_MEMBER in place.path:
+            return ALL_MEMORY
+        return ALL_MEMORY._replace(behind=HeldPointer(self.unit.name, place.name, place.path))
