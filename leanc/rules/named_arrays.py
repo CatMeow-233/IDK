@@ -21,7 +21,7 @@ from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, PointerVariables, S
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 
 __all__ = [
-    "ARRAY_CHECK_FUNCTIONS", "COMPARED_BYTES", "NamedArrayChecks", "has_array_checks", "library_access_checks", "refuse_an_array_check",
+    "ARRAY_CHECK_FUNCTIONS", "BYTES_BETWEEN", "COMPARED_BYTES", "NamedArrayChecks", "has_array_checks", "library_access_checks", "refuse_an_array_check",
     "variables_set_inside",
 ]
 
@@ -29,8 +29,8 @@ STRING_LITERAL, ATOMIC_ACCESS, LOCKED_ACCESS_PREFIX = "StringLiteral", "AtomicEx
 VOID, SIZE_TYPE, NO_LIMIT = "void", "unsigned long", "~0ul"
 OPENING_BRACE, UNNAMED = b"{", "("
 PLACE_TYPE = "const char *"
-BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES = (
-    f"__VERIFIER_{name}" for name in ("bytes_fit", "rows_fit", "text_fits", "search_fits", "printed_fits", "compared_bytes")
+BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES, BYTES_BETWEEN = (
+    f"__VERIFIER_{name}" for name in ("bytes_fit", "rows_fit", "text_fits", "search_fits", "printed_fits", "compared_bytes", "bytes_between")
 )
 _ARRAY = (PLACE_TYPE, SIZE_TYPE)
 _PARAMETERS = {
@@ -40,12 +40,12 @@ _PARAMETERS = {
     SEARCH_FITS: (PLACE_TYPE, *_ARRAY, PLACE_TYPE),
     PRINTED_FITS: (PLACE_TYPE, *_ARRAY, SIZE_TYPE, SIZE_TYPE),
 }
-ARRAY_CHECK_FUNCTIONS = (*_PARAMETERS, COMPARED_BYTES, "__VERIFIER_room", "__VERIFIER_ends_among_eight")
+ARRAY_CHECK_FUNCTIONS = (*_PARAMETERS, COMPARED_BYTES, BYTES_BETWEEN, "__VERIFIER_room", "__VERIFIER_ends_among_eight")
 DECLARED_COMPARED_BYTES, COMPARED = f"{SIZE_TYPE} {COMPARED_BYTES}(_Bool, {SIZE_TYPE}); ", f"{COMPARED_BYTES}(0, 0)"
+DECLARED_BYTES_BETWEEN = f"{SIZE_TYPE} {BYTES_BETWEEN}({PLACE_TYPE}, {PLACE_TYPE}); "
 ARRAY, SIZE, TABLE, ROWS, PLACE, BYTES = "array", "size", "table", "rows", "place", "bytes"
 PARTS = ((ARRAY, SIZE), (TABLE, ROWS))
 OF_THE_ARRAY, OF_THE_TABLE = PARTS[:1], PARTS[1:]
-FIRST_ELEMENT = f"&(*{CHECKED_VALUE})[0]"
 
 _KEPT = rf"({INSERTED_PREFIX}(?:{'|'.join(part for pair in PARTS for part in pair)})\d+)"
 _SET_RE, _DECLARED_RE = re.compile(rf"\b{_KEPT} = "), re.compile(rf"(?:{re.escape(PLACE_TYPE)}|{SIZE_TYPE} ){_KEPT} = ")
@@ -114,13 +114,6 @@ def _name(part: str, number: int) -> str:
     return f"{INSERTED_PREFIX}{part}{number}"
 
 
-def _set_to_the_value(ends: Iterable[_End]) -> str:
-    size = copied(f"sizeof(*{CHECKED_VALUE})")
-    return "".join(
-        f"{_name(start, number)} = ({PLACE_TYPE}){CHECKED_VALUE}; {_name(length, number)} = {size}; " for number, parts in ends for start, length in parts
-    )
-
-
 def _call(check: str, *arguments: str) -> str:
     return f"{check}({', '.join(arguments)})"
 
@@ -176,7 +169,7 @@ class _Function:
     elements: ElementKinds
     pointers: PointerVariables
     numbers: dict[str, int] = field(default_factory=dict)
-    ends: dict[int, tuple[Source, list[_End]]] = field(default_factory=dict)
+    ends: dict[str, tuple[Source, list[_End]]] = field(default_factory=dict)
     calls: list[Wrap] = field(default_factory=list)
     count: int = 0
 
@@ -258,7 +251,7 @@ class _Function:
 
     def follow(self, read: Iterable[Source], end: _End) -> None:
         for source in filter(self.is_known, read):
-            self.ends.setdefault(id(source.node), (source, []))[1].append(end)
+            self.ends.setdefault(source.node["id"], (source, []))[1].append(end)
             self.follow_variable(source.variable)
             if source.is_a_row and end.parts == PARTS:
                 self.follow(table_of(source.array), _End(end.number, OF_THE_TABLE))
@@ -273,7 +266,7 @@ class _Function:
             self.follow(read, end)
             for source in read:
                 if not self.is_known(source):
-                    self.ends.setdefault(id(source.node), (source, []))[1].append(end)
+                    self.ends.setdefault(source.node["id"], (source, []))[1].append(end)
 
     def array_checks(self) -> Iterable[Wrap]:
         for source, ends in self.ends.values():
@@ -284,9 +277,13 @@ class _Function:
             else:
                 no_table = "".join(f"{_name(TABLE, end.number)} = 0; " for end in ends if source.is_a_row and end.parts == PARTS)
                 known = [_End(end.number, OF_THE_ARRAY) for end in ends] if source.is_a_row else ends
-                address, value = ("&", FIRST_ELEMENT) if source.is_decayed else ("", CHECKED_VALUE)
-                opening = f"({{ {no_table}__auto_type {CHECKED_VALUE} = {address}("
-                yield _around(source.node, opening, f"); {_set_to_the_value(known)}{value}; }})")
+                address, first, count = ("&", "[0]", self.named.count(source.array)) if source.is_decayed else ("", "", "1")
+                size = bytes_of_an_array(source.array, self.elements)
+                size = f"{size}ul" if size else f"{BYTES_BETWEEN}(({PLACE_TYPE}){CHECKED_VALUE}, ({PLACE_TYPE})({CHECKED_VALUE} + {count}))"
+                opening = f"({{ {DECLARED_BYTES_BETWEEN if BYTES_BETWEEN in size else ''}{no_table}__auto_type {CHECKED_VALUE} = {address}("
+                pairs = ((_name(start, number), _name(length, number)) for number, parts in known for start, length in parts)
+                kept = "".join(f"{start} = ({PLACE_TYPE}){CHECKED_VALUE}; {length} = {size}; " for start, length in pairs)
+                yield _around(source.node, opening, f"){first}; {kept}{CHECKED_VALUE}; }})")
 
     @staticmethod
     def copied_ends(variable: int, ends: Iterable[_End]) -> Iterable[str]:
@@ -321,7 +318,8 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds) -> NamedA
     for declaration in children(code.root):
         if declaration["kind"] != FUNCTION_DECL or not any(part["kind"] == BLOCK for part in children(declaration)):
             continue
-        found = [(node, *accesses.of(node)) for node in nodes(declaration) if id(node) not in assumed]
+        executed = {node["id"]: node for node in reversed(list(nodes(declaration))) if id(node) not in assumed}
+        found = [(node, *accesses.of(node)) for node in reversed(executed.values())]
         found = [(node, access, arguments) for node, access, arguments in found if access]
         if not found:
             continue

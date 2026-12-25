@@ -93,6 +93,10 @@ class NamedArrays:
             return False
         return int(lengths[0]) > 1 or array["kind"] != MEMBER or not self.may_be_flexible(array)
 
+    @staticmethod
+    def count(array: dict) -> str:
+        return _LENGTH_RE.findall(spelled_type(array.get("type")))[0]
+
     def length(self, array: dict) -> int | None:
         may_be_longer = array["kind"] == MEMBER and self.may_be_flexible(array)
         found = _LENGTH_RE.search(spelled_type(array.get("type")))

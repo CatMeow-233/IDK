@@ -15,6 +15,11 @@ __CPROVER_HIDE:;
     __CPROVER_size_t at = (__CPROVER_size_t)__CPROVER_POINTER_OFFSET(place) - (__CPROVER_size_t)__CPROVER_POINTER_OFFSET(array);
     return at <= size ? size - at : 0;
 }
+__CPROVER_size_t __VERIFIER_bytes_between(const char *from, const char *to)
+{
+__CPROVER_HIDE:;
+    return (__CPROVER_size_t)(__CPROVER_POINTER_OFFSET(to) - __CPROVER_POINTER_OFFSET(from));
+}
 _Bool __VERIFIER_bytes_fit(const char *place, const char *array, __CPROVER_size_t size, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;

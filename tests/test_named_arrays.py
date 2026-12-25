@@ -1,19 +1,26 @@
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 from check_agreement_support import BOUNDS, Shape, checked_text, model_errors
-from library_model_support import library_prototypes
+from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
+from inductive_gate_support import codes
+from library_model_support import library_prototypes, symbol_table
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.backends.cbmc.object_sizes import object_sizes
+from leanc.backends.cbmc.program_inputs import prepare_inputs
+from leanc.backends.inductive import run_inductive
+from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
 from leanc.rules.library_models import FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS
-from leanc.rules.named_arrays import ACCESSES, ARRAY_CHECK_FUNCTIONS
+from leanc.rules.named_arrays import ACCESSES, ARRAY_CHECK_FUNCTIONS, BYTES_BETWEEN
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -49,7 +56,8 @@ VARIABLES = {
 }
 CALLS = {
     "strcpy(p->name, text);": lambda b: b > 3, "strcpy(big, q->name);": lambda b: True, "strcpy(big, p->name);": lambda b: False,
-    "strcat(p->name, text);": lambda b: b > 1, "strcat(big, q->name);": lambda b: True, "strncat(p->name, text, b);": lambda b: b > 1,
+    "strcat(p->name, text);": lambda b: b > 1, "strcat(strcpy(p->name, \"a\"), text);": lambda b: b > 2,
+    "strcpy(strchr(p->name, 'b') ?: p->name, text);": lambda b: b > 2, "strcpy(strchr(p->name, 'z') ?: p->name, text);": lambda b: b > 3, "strcat(big, q->name);": lambda b: True, "strncat(p->name, text, b);": lambda b: b > 1,
     "strncat(p->name, text, 1);": lambda b: False, "strncat(big, q->name, b);": lambda b: b > 4, "strncpy(p->name, text, 4);": lambda b: False,
     "strncpy(p->name, text, 5);": lambda b: True, "strncpy(big, q->name, b);": lambda b: b > 4, "strncpy(big, p->name, 8);": lambda b: False,
     "memcpy(p->name, big, b);": lambda b: b > 4, "memcpy(big, p->name, b);": lambda b: b > 4, "memmove(p->name, p->full, b);": lambda b: b > 4,
@@ -104,6 +112,27 @@ def _names(checked: str) -> bool:
     return OUTSIDE_THE_NAMED_ARRAY in checked
 
 
+CONTRACT = {
+    "file": "src/tally.c", "line": 7, "invariant": ["0 <= i", "i <= n", "0 <= c", "c <= i"], "assigns": ["i", "c", "at", "mark"], "decreases": "n - i",
+}
+LOOP = """#include "tally.h"
+#include <string.h>
+struct mark { unsigned char key[4]; int seen; };
+int tally_below(const int *a, int n, int x)
+{
+    struct mark mark = {{0}, 0}; unsigned char *at; int c = 0;
+    for (int i = 0; i < n; i++) {
+        at = mark.key;
+        memcpy(at, &a[i], @SIZE@);
+        if (a[i] < x) {
+            c++;
+        }
+    }
+    return c;
+}
+"""
+
+
 def _errors(directory: Path, shapes: list[tuple[Shape, tuple]]) -> list[set[str]]:
     directory.mkdir()
     return model_errors(directory, shapes, DECLARATIONS, unwind=14)
@@ -133,6 +162,17 @@ def test_every_library_function_reads_and_writes_what_the_check_says(tmp_path):
 def test_a_call_that_cbmc_checks_itself_or_that_surely_stays_inside_gets_no_check(tmp_path, code):
     text = f"{DECLARATIONS}void f(struct item *p, struct last *l, struct open *o, char *d, const char *s, size_t n) {{ {code} }}\n"
     assert not _names(checked_text(tmp_path, text, ()).text)
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_memory_models_see_no_other_object_and_no_other_size(tmp_path):
+    code = "memset(p->cells, 0, n * sizeof(int)); memcpy(p->points, s, (size_t)n); memmove(&p->points[n & 1], p->points, sizeof(point)); at = p->points; strcpy(p->name, s);"
+    text = f"{DECLARATIONS}void f(struct item *p, const char *s, size_t n) {{ point *at; {code} memset(at, 0, n * sizeof *at); (void)memcmp(p->points, s, n); }}\n"
+    checked = checked_text(tmp_path, text, ()).text
+    assert _names(checked) and BYTES_BETWEEN in checked
+    (tmp_path / "raw.i").write_text(text)
+    (tmp_path / "checked.i").write_text(checked)
+    assert object_sizes([symbol_table(tmp_path, "raw.i")]) == object_sizes([symbol_table(tmp_path, "checked.i")])
 
 
 @pytest.mark.parametrize("name", ARRAY_CHECK_FUNCTIONS)
@@ -175,3 +215,19 @@ def test_a_library_call_of_the_harness_is_checked_too(tmp_path):
     assert harness != HARNESS
     lost = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=re.sub("@", "5", harness)))
     assert OUTSIDE_THE_NAMED_ARRAY in {failure.description for failure in lost.failures}, lost.summary
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("size, outcome", [("4", Outcome.PASS), ("i & 7", Outcome.INCONCLUSIVE)])
+def test_the_inductive_gate_follows_a_pointer_that_a_contract_loop_sets(tmp_path, size, outcome):
+    source = tmp_path / "tally.c"
+    source.write_text(LOOP.replace("@SIZE@", size), encoding="utf-8")
+    harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
+    ctx = tally_context(
+        tmp_path, data=tally_spec_data(("tally_below",)), source=source, contracts=json.dumps({"loops": [CONTRACT]}), extra={INDUCTIVE_HARNESS: harness}
+    )
+    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    result = run_inductive(ctx)
+    assert result.outcome is outcome, result.summary
+    if outcome is not Outcome.PASS:
+        assert set(codes(result)) == {Reason.PROPERTY_UNPROVED} and OUTSIDE_THE_NAMED_ARRAY in result.summary

@@ -12,6 +12,7 @@ from leanc.backends.cbmc.symbol_records import BIT_FIELD_TYPE, COMPLEX_TYPE, REC
 from leanc.backends.cbmc.symbol_table import (
     CODE_TYPE_ID, CPROVER_PREFIX, IDENTIFIER_KEY, SOURCE_LOCATION_KEY, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id,
 )
+from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
 from leanc.rules.record_layout import BITS_PER_BYTE
 
@@ -26,7 +27,8 @@ FIRST_SIZE_ARGUMENT = {MOVING_ALLOCATOR: 1}
 SIZEOF_TYPE_KEY = "#c_sizeof_type"
 CONSTANT_ID = "constant"
 ADDRESS_ID = "address_of"
-SIDE_EFFECT_ID = "side_effect"
+SIDE_EFFECT_ID, STATEMENT_EXPRESSION = "side_effect", "statement_expression"
+OF_LEAN_C = (INSERTED_PREFIX, "__VERIFIER_", "__CPROVER_assert")
 COMPOUND_LITERAL_ID = "compound_literal"
 ALLOCATE_STATEMENT = "allocate"
 STRUCT_TAG = "struct_tag"
@@ -75,7 +77,14 @@ def _keeps_its_sizes(call: list[Any], own_sizes: Collection[str]) -> bool:
     function = node_id(named_sub(call[0], IDENTIFIER_KEY)) if len(call) > 1 else None
     if function not in own_sizes:
         return False
-    return function in ALLOCATORS or all(node_id(node) != SIDE_EFFECT_ID for argument in call[1:] for node in _nodes(argument))
+    return function in ALLOCATORS or not any(_may_pass_a_size_on(node) for argument in call[1:] for node in _nodes(argument))
+
+
+def _may_pass_a_size_on(node: Any) -> bool:
+    if node_id(node) != SIDE_EFFECT_ID or node_id(named_sub(node, "statement")) == STATEMENT_EXPRESSION:
+        return False
+    target = str(node_id(named_sub(operands(node)[0], IDENTIFIER_KEY)) if operands(node) else "")
+    return not target.rpartition("::")[2].startswith(OF_LEAN_C)
 
 
 def _measured_types(value: Any, own_sizes: Collection[str] = ()) -> list[Any]:
