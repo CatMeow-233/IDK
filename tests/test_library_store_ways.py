@@ -121,6 +121,9 @@ PLACES_THAT_LOSE_BYTES = {
     "a union at the end of a record": ("struct record { int used; union { short words[3]; char c; } in; }", 1),
     "a word behind bytes in a union": ("struct record { int used; union { char c[3]; int word; } in; char text[4]; }", 1),
     "bit-fields before the store": ("struct record { short a : 5; unsigned char b : 7; char text[3]; }", 1),
+    "bit-fields in an array": (
+        "struct record { unsigned a : 6; struct __attribute__((packed)) { short b : 6; unsigned char c : 7; } in[5]; }", 1,
+    ),
 }
 WITHOUT_ELEMENTS = {
     "bytes": ("char text[1500], *place = text; place[0] = 0;", {1500}),
