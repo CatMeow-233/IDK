@@ -671,10 +671,12 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-leanc_known_object>"
+static __CPROVER_bool leanc_never_set;
+
 static void __VERIFIER_leanc_known_object(const char *pointer)
 {
 __CPROVER_HIDE:;
-    if (!__VERIFIER_leanc_known_offset(pointer - __CPROVER_POINTER_OFFSET(pointer))) {
+    if (leanc_never_set || !__VERIFIER_leanc_known_offset(pointer - __CPROVER_POINTER_OFFSET(pointer))) {
         const char *first = pointer, *second = pointer;
         __CPROVER_assert(!__CPROVER_w_ok(pointer, 1) || *first == *second, "no known object behind the pointer that a memory function writes through");
     }
