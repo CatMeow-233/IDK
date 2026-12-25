@@ -17,18 +17,18 @@ _Bool nondet_bool(void);
 """
 BLOCKS_OF_BYTES = [
     "malloc(24)", "calloc(1, 24)", "malloc(24 * sizeof(char))", "malloc(24 * sizeof(unsigned char))", "malloc(sizeof(struct pair) + 16)",
-    "calloc(24, 1)", "malloc(1)", "malloc(1000)", "malloc(0)", "realloc(malloc(8), 24)", "malloc(nondet_size() & 7)",
+    "calloc(24, 1)", "malloc(1)", "malloc(1000)", "malloc(1001)", "malloc(0)", "realloc(malloc(8), 24)", "malloc(nondet_size() & 7)",
 ]
 BLOCKS_OF_ELEMENTS = [
     "malloc(sizeof(int))", "malloc(6 * sizeof(int))", "calloc(3, sizeof(struct pair))", "malloc(sizeof(struct pair))", "malloc(sizeof(struct wide))",
     "malloc(2 * sizeof(char[11]))", "malloc(sizeof(_Bool))", "malloc(4 * sizeof(double))", "malloc(4 * sizeof(void *))",
+    "malloc(300 * sizeof(int))",
 ]
-LONGER_THAN_CBMC_FLATTENS = "malloc(1001)"
 NOTED = """
 int main(void)
 {
     char *block = BLOCK;
-    __CPROVER_assert(leanc_typed_block_made == EXPECTED, "as the loop writes it");
+    __CPROVER_assert(leanc_typed_blocks == EXPECTED, "as the loop writes it");
     __CPROVER_assert(0, "reached");
     return 0;
 }
@@ -43,6 +43,20 @@ int main(void)
     unsigned char before = block[k];
     memcpy(block + at, source, n);
     __CPROVER_assert(block[k] == (k >= at && k < at + n ? source[k - at] : before), "as the loop writes it");
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+"""
+ONE_OF_SEVERAL_BLOCKS = """
+int main(void)
+{
+    size_t length = nondet_size(), n = nondet_size(), k = nondet_size();
+    __CPROVER_assume(1 <= length && length <= 8 && n <= length && k < length);
+    unsigned char *block = malloc(length), source[8];
+    BLOCKS
+    unsigned char before = block[k];
+    memcpy(block, source, n);
+    __CPROVER_assert(block[k] == (k < n ? source[k] : before), "as the loop writes it");
     __CPROVER_assert(0, "reached");
     return 0;
 }
@@ -67,10 +81,22 @@ EIGHT_BYTES = {
     "malloc(8)": HOLDS, "calloc(8, sizeof(char))": HOLDS, "malloc(sizeof(struct pair))": HOLDS, "malloc(4 * sizeof(short))": LOST,
     "malloc(2 * sizeof(int))": LOST,
 }
-A_BLOCK_IS_NOTED_RE = re.compile(r"\n +leanc_typed_block_made = 1;")
+SHORTS, CHOSEN = "malloc(4 * sizeof(short))", "if (length == 8 && nondet_bool()) block = "
+ONE_MORE_BLOCK = f"void *made@ = {SHORTS}; {CHOSEN}made@; "
+SEVERAL_BLOCKS = {
+    **{f"{count} blocks": "".join(ONE_MORE_BLOCK.replace("@", str(made)) for made in range(count)) for count in (1, 3, 8, 9)},
+    "a block behind a condition": f"{CHOSEN}{SHORTS}; void *other = {SHORTS};",
+    "one of two that a condition makes": (
+        f"void *first = {SHORTS}, *second = 0; if (nondet_bool()) second = {SHORTS}; {CHOSEN}second ? second : first;"
+    ),
+    "the other block at the same place": (
+        f"void *made; if (nondet_bool()) made = {SHORTS}; else made = malloc(2 * sizeof(int)); {CHOSEN}made;"
+    ),
+}
+A_TYPED_BLOCK_RE = re.compile(r"if \(!__VERIFIER_leanc_symex_knows_the_typed_blocks\(\)\)|if \(__CPROVER_same_object\(dst, .*?\)\)(?= \{)", re.DOTALL)
 
 
-@pytest.mark.parametrize("block", [*BLOCKS_OF_BYTES, *BLOCKS_OF_ELEMENTS, LONGER_THAN_CBMC_FLATTENS])
+@pytest.mark.parametrize("block", [*BLOCKS_OF_BYTES, *BLOCKS_OF_ELEMENTS])
 def test_the_allocators_note_every_block_whose_elements_are_no_bytes(tmp_path, needs_cbmc, block):
     text = HEAD + NOTED.replace("BLOCK", block).replace("EXPECTED", str(int(block not in BLOCKS_OF_BYTES)))
     (tmp_path / "plain.c").write_text(HEAD + f"int main(void) {{ int *word = malloc(sizeof *word); memset(word, 0, nondet_size()); return !{block}; }}")
@@ -87,8 +113,16 @@ def test_a_copy_into_one_of_two_blocks_writes_every_byte(tmp_path, needs_cbmc, b
     (tmp_path / "blocks.c").write_text(HEAD + EITHER_BLOCK.replace("KNOWN", block))
     models = models_text(symbol_table(tmp_path, "blocks.c"))
     assert outcomes(tmp_path, ("blocks.c",), models) == HOLDS
-    without_a_note = outcomes(tmp_path, ("blocks.c",), A_BLOCK_IS_NOTED_RE.sub("", models))
-    assert without_a_note == EIGHT_BYTES[block]
+    as_bytes = outcomes(tmp_path, ("blocks.c",), A_TYPED_BLOCK_RE.sub("if (0)", models))
+    assert as_bytes == EIGHT_BYTES[block]
+
+
+@pytest.mark.parametrize("blocks", SEVERAL_BLOCKS)
+def test_a_copy_into_one_of_several_blocks_writes_every_byte(tmp_path, needs_cbmc, blocks):
+    (tmp_path / "blocks.c").write_text(HEAD + ONE_OF_SEVERAL_BLOCKS.replace("BLOCKS", SEVERAL_BLOCKS[blocks]))
+    models = models_text(symbol_table(tmp_path, "blocks.c"))
+    assert outcomes(tmp_path, ("blocks.c",), models) == HOLDS
+    assert outcomes(tmp_path, ("blocks.c",), A_TYPED_BLOCK_RE.sub("if (0)", models)) == LOST
 
 
 def test_a_copy_beside_a_missing_object_writes_every_byte(tmp_path, needs_cbmc):

@@ -7,7 +7,7 @@ from functools import cache, partial
 from typing import Any
 
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
-from leanc.backends.cbmc.object_sizes import CBMC_LONGEST_FLATTENED_ARRAY, ObjectSizes
+from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_records import RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
@@ -195,7 +195,6 @@ def _objects_text(objects: ObjectSizes, ends: list[int], *, blocks_are_bytes: bo
         "leanc_every_named_object_fits": objects.every_named_object_fits,
         "leanc_blocks_are_bytes": blocks_are_bytes,
         "leanc_blocks_apart": blocks_apart,
-        "leanc_longest_flattened_array": CBMC_LONGEST_FLATTENED_ARRAY,
     }
     types = "".join(f"{_chunk(length)} {{ char byte[{length}]; }};\n" for length in sorted({objects.window, *ends}))
     names = f"typedef {_chunk(objects.window)} leanc_window;\ntypedef {_chunk(ends[0])} leanc_end;\n"

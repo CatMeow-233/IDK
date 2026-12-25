@@ -73,9 +73,9 @@ def symbol_table(directory: Path, *arguments: str) -> SymbolTable:
     return table
 
 
-def models_text(table: SymbolTable, objects: ObjectSizes | None = None) -> str:
+def models_text(table: SymbolTable, objects: ObjectSizes | None = None, *, malloc_may_fail: bool = False) -> str:
     called, defined = called_library_functions([table])
-    models = library_models(called, defined, malloc_may_fail=False, objects=lambda: objects or object_sizes([table]))
+    models = library_models(called, defined, malloc_may_fail=malloc_may_fail, objects=lambda: objects or object_sizes([table]))
     return "" if models is None else models.text
 
 

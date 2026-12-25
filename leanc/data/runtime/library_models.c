@@ -314,7 +314,8 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-malloc>"
 static void leanc_library_errno(void);
-static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size);
+static __CPROVER_bool leanc_library_block_is_too_long(__CPROVER_size_t size);
+static __CPROVER_bool leanc_library_allocation_fails(void);
 static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size);
 static void leanc_library_note_block(const char *block, __CPROVER_size_t size);
 
@@ -322,11 +323,14 @@ void *malloc(__CPROVER_size_t malloc_size)
 {
 __CPROVER_HIDE:;
     leanc_library_errno();
-    if (leanc_library_allocation_fails(malloc_size)) {
+    if (leanc_library_block_is_too_long(malloc_size)) {
         return (void *)0;
     }
     void *allocated = __CPROVER_allocate(leanc_library_block_size(malloc_size), 0);
     leanc_library_note_block(allocated, malloc_size);
+    if (leanc_library_allocation_fails()) {
+        return (void *)0;
+    }
     __CPROVER_bool leanc_any_leak;
     __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
     __CPROVER_assert(__CPROVER_OBJECT_SIZE(allocated) == malloc_size, "leanc_model: the block has the size the program asks for");
@@ -335,7 +339,8 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-calloc>"
 static void leanc_library_errno(void);
-static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size);
+static __CPROVER_bool leanc_library_block_is_too_long(__CPROVER_size_t size);
+static __CPROVER_bool leanc_library_allocation_fails(void);
 static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size);
 static void leanc_library_note_block(const char *block, __CPROVER_size_t size);
 
@@ -344,11 +349,14 @@ void *calloc(__CPROVER_size_t nmemb, __CPROVER_size_t size)
 __CPROVER_HIDE:;
     leanc_library_errno();
     __CPROVER_size_t alloc_size;
-    if (__builtin_mul_overflow(nmemb, size, &alloc_size) || leanc_library_allocation_fails(alloc_size)) {
+    if (__builtin_mul_overflow(nmemb, size, &alloc_size) || leanc_library_block_is_too_long(alloc_size)) {
         return (void *)0;
     }
     void *allocated = __CPROVER_allocate(leanc_library_block_size(alloc_size), 1);
     leanc_library_note_block(allocated, alloc_size);
+    if (leanc_library_allocation_fails()) {
+        return (void *)0;
+    }
     __CPROVER_bool leanc_any_leak;
     __CPROVER_memory_leak = leanc_any_leak ? allocated : __CPROVER_memory_leak;
     __CPROVER_assert(__CPROVER_OBJECT_SIZE(allocated) == alloc_size, "leanc_model: the block has the size the program asks for");
@@ -492,17 +500,27 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-leanc_allocation_never_fails>"
-static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size)
+static __CPROVER_bool leanc_library_block_is_too_long(__CPROVER_size_t size)
+{
+    return 0;
+}
+
+static __CPROVER_bool leanc_library_allocation_fails(void)
 {
     return 0;
 }
 
 #line 1 "<builtin-library-leanc_allocation_may_fail>"
-static __CPROVER_bool leanc_library_allocation_fails(__CPROVER_size_t size)
+static __CPROVER_bool leanc_library_block_is_too_long(__CPROVER_size_t size)
+{
+    return size > __CPROVER_max_malloc_size;
+}
+
+static __CPROVER_bool leanc_library_allocation_fails(void)
 {
 __CPROVER_HIDE:;
     __CPROVER_bool leanc_any_failure;
-    return size > __CPROVER_max_malloc_size || leanc_any_failure;
+    return leanc_any_failure;
 }
 
 #line 1 "<builtin-library-leanc_blocks_of_elements>"
@@ -581,7 +599,7 @@ __CPROVER_HIDE:;
 }
 
 static void __VERIFIER_leanc_write_ends(char *dst, const char *bytes, __CPROVER_size_t n);
-static __CPROVER_bool __VERIFIER_leanc_typed_blocks(void);
+static void __VERIFIER_leanc_store_into_a_block(char *dst, const char *bytes, __CPROVER_size_t n);
 static __CPROVER_bool __VERIFIER_leanc_without_elements(const char *dst);
 static __CPROVER_bool __VERIFIER_leanc_loses_bytes_at(__CPROVER_size_t size, __CPROVER_size_t at);
 static __CPROVER_bool __VERIFIER_leanc_cuts_a_member(__CPROVER_size_t size, __CPROVER_size_t at, __CPROVER_size_t n);
@@ -702,7 +720,7 @@ __CPROVER_HIDE:;
             __VERIFIER_leanc_store_into_a_named_object(dst, bytes, n);
         }
     } else {
-        __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way_among(dst, !__VERIFIER_leanc_typed_blocks()));
+        __VERIFIER_leanc_store_into_a_block(dst, bytes, n);
     }
 }
 
@@ -741,44 +759,73 @@ static void __VERIFIER_leanc_note_block(const char *block, __CPROVER_size_t size
 {
 }
 
-static __CPROVER_bool __VERIFIER_leanc_typed_blocks(void)
+static void __VERIFIER_leanc_store_into_a_block(char *dst, const char *bytes, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
-    return 0;
+    __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way_among(dst, 1));
 }
 
 #line 1 "<builtin-library-leanc_noted_typed_blocks>"
-static __CPROVER_bool leanc_typed_block_made;
+static int leanc_typed_blocks;
+static __CPROVER_size_t leanc_typed_block[8];
+
+static __CPROVER_bool __VERIFIER_leanc_symex_knows(__CPROVER_size_t value)
+{
+__CPROVER_HIDE:;
+    char probe[1];
+    return __VERIFIER_leanc_known_offset(probe + value);
+}
 
 static __CPROVER_bool __VERIFIER_leanc_same_type(const char *block, const char *bytes)
 {
 __CPROVER_HIDE:;
-    char probe[1];
     __CPROVER_bool is_equal = __CPROVER_array_equal(block, bytes);
-    return !__VERIFIER_leanc_known_offset(probe + is_equal);
+    return !__VERIFIER_leanc_symex_knows(is_equal);
 }
 
 static void __VERIFIER_leanc_note_block(const char *block, __CPROVER_size_t size)
 {
 __CPROVER_HIDE:;
-    char probe[1];
-    if (__VERIFIER_leanc_known_offset(probe + size) && size != 0) {
-        if (size > leanc_longest_flattened_array) {
-            leanc_typed_block_made = 1;
-        } else {
-            char leanc_any_chars[size];
-            unsigned char leanc_any_bytes[size];
-            if (!__VERIFIER_leanc_same_type(block, leanc_any_chars) && !__VERIFIER_leanc_same_type(block, (const char *)leanc_any_bytes)) {
-                leanc_typed_block_made = 1;
+    if (__VERIFIER_leanc_symex_knows(size) && size != 0) {
+        char leanc_any_chars[size];
+        unsigned char leanc_any_bytes[size];
+        if (!__VERIFIER_leanc_same_type(block, leanc_any_chars) && !__VERIFIER_leanc_same_type(block, (const char *)leanc_any_bytes)) {
+            if (leanc_typed_blocks < 8) {
+                leanc_typed_block[leanc_typed_blocks] = (__CPROVER_size_t)block;
             }
+            leanc_typed_blocks++;
         }
     }
 }
 
-static __CPROVER_bool __VERIFIER_leanc_typed_blocks(void)
+static __CPROVER_bool __VERIFIER_leanc_symex_knows_the_typed_blocks(void)
 {
 __CPROVER_HIDE:;
-    return leanc_typed_block_made;
+    return __VERIFIER_leanc_symex_knows(leanc_typed_blocks) && leanc_typed_blocks <= 8 &&
+           __VERIFIER_leanc_symex_knows(
+               __CPROVER_DYNAMIC_OBJECT((const char *)leanc_typed_block[0]) + __CPROVER_DYNAMIC_OBJECT((const char *)leanc_typed_block[1]) +
+               __CPROVER_DYNAMIC_OBJECT((const char *)leanc_typed_block[2]) + __CPROVER_DYNAMIC_OBJECT((const char *)leanc_typed_block[3]) +
+               __CPROVER_DYNAMIC_OBJECT((const char *)leanc_typed_block[4]) + __CPROVER_DYNAMIC_OBJECT((const char *)leanc_typed_block[5]) +
+               __CPROVER_DYNAMIC_OBJECT((const char *)leanc_typed_block[6]) + __CPROVER_DYNAMIC_OBJECT((const char *)leanc_typed_block[7]));
+}
+
+static void __VERIFIER_leanc_store_into_a_block(char *dst, const char *bytes, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    if (!__VERIFIER_leanc_symex_knows_the_typed_blocks()) {
+        __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way_among(dst, 0));
+    } else if (__CPROVER_same_object(dst, (const char *)leanc_typed_block[0]) || __CPROVER_same_object(dst, (const char *)leanc_typed_block[1]) ||
+               __CPROVER_same_object(dst, (const char *)leanc_typed_block[2]) || __CPROVER_same_object(dst, (const char *)leanc_typed_block[3]) ||
+               __CPROVER_same_object(dst, (const char *)leanc_typed_block[4]) || __CPROVER_same_object(dst, (const char *)leanc_typed_block[5]) ||
+               __CPROVER_same_object(dst, (const char *)leanc_typed_block[6]) || __CPROVER_same_object(dst, (const char *)leanc_typed_block[7])) {
+        if (__VERIFIER_leanc_symex_knows(__VERIFIER_leanc_one_object(dst))) {
+            __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way_among(dst, 0));
+        } else {
+            __CPROVER_assert(0, "no known object behind the pointer that a memory function writes through");
+        }
+    } else {
+        __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way_among(dst, 1));
+    }
 }
 
 #line 1 "<builtin-library-leanc_unknown_typed_blocks>"
@@ -786,8 +833,8 @@ static void __VERIFIER_leanc_note_block(const char *block, __CPROVER_size_t size
 {
 }
 
-static __CPROVER_bool __VERIFIER_leanc_typed_blocks(void)
+static void __VERIFIER_leanc_store_into_a_block(char *dst, const char *bytes, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
-    return 1;
+    __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way_among(dst, 0));
 }

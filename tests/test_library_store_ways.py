@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 
 import pytest
@@ -42,6 +43,7 @@ WRITES = {
     "havoc_slice": "__CPROVER_havoc_slice(words, @SIZE@); __CPROVER_assume(k >= (@SIZE@) || place[k] == 7)",
     "a block of that size": "char *block = malloc(@SIZE@); memcpy(block, source, @SIZE@); memcpy(words, block, @SIZE@); free(block)",
 }
+PLACEHOLDER_WRITTEN_RE = re.compile(r"^\(\d+\) invalid_object\S* ==", re.MULTILINE)
 COPIES_WITHOUT = {
     "into a record longer than the window": ("leanc_with_both_ends", """#include <string.h>
 __CPROVER_size_t nondet_size(void);
@@ -72,6 +74,28 @@ int main(void)
     __CPROVER_assume(n <= 5 && k < 1100);
     memcpy(text + words[0], source, n);
     __CPROVER_assert(text[k] == (k >= 7 && k < n + 7 ? source[k - 7] : 0), "as the loop writes it");
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+"""),
+    "into a text that grows beside a record of the heap": ("leanc_with_both_ends", """#include <stdlib.h>
+#include <string.h>
+struct text { char *bytes; __CPROVER_size_t used; };
+__CPROVER_size_t nondet_size(void);
+_Bool nondet_flag(void);
+int main(void)
+{
+    char source[4];
+    __CPROVER_size_t length = nondet_size(), n = nondet_size(), k = nondet_size();
+    __CPROVER_assume(1 <= length && length <= 4 && n <= length && k < length);
+    struct text *text = malloc(sizeof *text);
+    int *lines = calloc(2, sizeof *lines);
+    if (text == 0 || lines == 0) return 0;
+    text->bytes = calloc(length, 1);
+    if (nondet_flag()) text->bytes = calloc(length, 1);
+    if (text->bytes == 0) return 0;
+    memcpy(text->bytes, source, n);
+    __CPROVER_assert(text->bytes[k] == (k < n ? source[k] : 0), "as the loop writes it");
     __CPROVER_assert(0, "reached");
     return 0;
 }
@@ -179,10 +203,18 @@ def test_a_store_of_any_size_writes_every_byte_at_every_known_place(tmp_path, ne
         assert outcomes(tmp_path, program, models_text(table, replace(objects, lossy_places=frozenset()))) == LOST
 
 
+@pytest.mark.parametrize("malloc_may_fail", [False, True])
 @pytest.mark.parametrize("copy", sorted(COPIES_WITHOUT))
-def test_a_copy_that_does_not_need_a_way_that_costs_more(tmp_path, needs_cbmc, copy):
+def test_a_copy_that_does_not_need_a_way_that_costs_more(tmp_path, needs_cbmc, copy, malloc_may_fail):
     way, program = COPIES_WITHOUT[copy]
     (tmp_path / "copy.c").write_text(program)
-    models = models_text(symbol_table(tmp_path, "copy.c"))
+    models = models_text(symbol_table(tmp_path, "copy.c"), malloc_may_fail=malloc_may_fail)
     without = models.replace(f"return {way};", f'__CPROVER_assert(0, "{way}"); return {way};')
     assert without != models and outcomes(tmp_path, ("copy.c",), without) == HOLDS
+
+
+def test_a_store_beside_a_record_of_the_heap_writes_no_placeholder(tmp_path, needs_cbmc):
+    (tmp_path / "copy.c").write_text(COPIES_WITHOUT["into a text that grows beside a record of the heap"][1])
+    (tmp_path / "library_models.i").write_text(models_text(symbol_table(tmp_path, "copy.c")))
+    listed = run_tool([str(find_cbmc()), "copy.c", "library_models.i", *UNWINDING, "--program-only"], tmp_path).stdout
+    assert "dynamic_object" in listed and "byte_update" in listed and not PLACEHOLDER_WRITTEN_RE.search(listed)
