@@ -13,7 +13,7 @@ static size_t position(const struct table *t, int key)
 }
 int w_marked(const struct table *t, int key)
 {
-    int own[4];
+    int own[4] = {0};
     bool marked[4] = {false}, *copy = calloc(4, sizeof *copy);
     if (copy == NULL)
         return -1;
@@ -21,10 +21,11 @@ int w_marked(const struct table *t, int key)
     if (at != NOT_FOUND)
         marked[at] |= t->cell[at] == key;
     memcpy(copy, marked, sizeof marked);
-    memcpy(own, t->cell, sizeof own);
     int r = at != NOT_FOUND && copy[at] && marked[at];
-    if (n > 0 && own[n - 1] == key)
-        r = 1;
+    if (n > 0)
+        own[n - 1] = 1;
+    if (n > 0 && own[n - 1] != 1)
+        r = -2;
     free(copy);
     return r;
 }
