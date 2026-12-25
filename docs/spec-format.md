@@ -62,7 +62,7 @@ verification:                       # CBMC
   input_bounds:                     # 記錄用：原樣寫入報告；沒有工具拿它與 harness 比對，實際輸入由 harness 決定
     - {name: len, min: "0", max: "8"}
   malloc_may_fail: false            # true：malloc 可回傳 NULL（不能與 inductive 關卡一起使用）
-  object_bits: null
+  object_bits: null                 # 指標中用來區分物件的位元數；null：CBMC 預設 8（最多 256 個物件，字串常值也算）
   vacuity_check: true               # false → 結果只能是 UNKNOWN
   coverage: false                   # true：--cover location 執行不縮短時限，並逐檔列出覆蓋數與未覆蓋行
   timeout_s: 300                    # cbmc 與 inductive 關卡每次工具執行的 CPU 秒數（見下）

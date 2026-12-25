@@ -222,6 +222,8 @@ def test_many_literals_and_many_writes_stay_within_the_output_limit(tmp_path):
     }
     results = {text: run_cbmc(ctx) for text, ctx in contexts.items()}
     assert {text: result.outcome for text, result in results.items()} == outcomes, [result.summary for result in results.values()]
+    contexts["&device"].spec.verification.object_bits = 5
+    assert "verification.object_bits" in run_cbmc(contexts["&device"]).summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
