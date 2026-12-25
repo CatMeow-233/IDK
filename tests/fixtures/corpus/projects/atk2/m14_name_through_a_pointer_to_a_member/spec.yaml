@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: m14-name-through-a-pointer-to-a-member
+version: 1
+title: name a person
+requirement: |
+  Store the short name of a person, or the full one behind a dash.
+language: {name: c, standard: c17}
+target:
+  function: w_name
+  signature: "void w_name(struct w_person *person, const char *name)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as the harness asserts"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow, conversion]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

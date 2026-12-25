@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/q.c", "line": 12, "invariant": ["0 <= i", "i <= n", "result == 1"], "assigns": ["i", "result", "__CPROVER_object_whole(out)"], "decreases": "n - i"}]}
