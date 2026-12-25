@@ -45,7 +45,7 @@ def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit 
 
 
 def converted_harness(
-    steps: ToolSteps, root: Path, harness: str, with_probes: str, *, pointer_checks: bool
+    steps: ToolSteps, root: Path, harness: str, with_probes: str, *, pointer_checks: bool = False
 ) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_member_arrays(steps.ctx)
