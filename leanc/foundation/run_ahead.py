@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import os
 import shutil
 import signal
@@ -13,7 +12,7 @@ from multiprocessing.connection import Connection, Pipe, wait
 from pathlib import Path
 from typing import NoReturn
 
-from leanc.foundation.runner import CPU_TIME, MIB, SIGNAL_EXIT_STATUS_BASE, Limits, ProcResult, run_command
+from leanc.foundation.runner import MIB, SIGNAL_EXIT_STATUS_BASE, Limits, ProcResult, run_command
 from leanc.foundation.sandbox import Sandbox, SandboxMounts
 from leanc.foundation.stream_pump import StopRule
 
@@ -28,7 +27,6 @@ CGROUP = Path("/sys/fs/cgroup")
 KIB_PER_MIB = 1024
 SIGNALS_FOR_LEANC = (signal.SIGINT, signal.SIGTERM)
 TEMPORARY_FILES_VARIABLE = "TMPDIR"
-SHARE_OF_THE_LIMIT_MEASURED_WHEN_THE_KERNEL_STOPS_A_PROCESS = 0.9
 
 
 @dataclass(frozen=True)
@@ -36,7 +34,7 @@ class SecondTry:
     args: tuple[str, ...]
     directories: tuple[str, ...]
     stuck: Callable[[float], StopRule]
-    answered: Callable[[ProcResult], bool]
+    answered: Callable[[ProcResult, ProcResult], bool]
 
 
 @dataclass(frozen=True)
@@ -66,15 +64,12 @@ class Command:
         first = self._run(abandoned, self.second_try.stuck(self.limits.timeout_s))
         if not first.stopped:
             return first
-        limit_s = math.ceil(self.limits.timeout_s)
-        second = self._second_run(self.second_try, limit_s, abandoned)
-        if second.timed_out or self.second_try.answered(second):
+        second = self._second_run(self.second_try, self.limits.timeout_s - first.cpu_s, abandoned)
+        if self.second_try.answered(first, second):
             return _after([first], second)
-        if second.cpu_s >= limit_s * SHARE_OF_THE_LIMIT_MEASURED_WHEN_THE_KERNEL_STOPS_A_PROCESS:
-            return _after([first], replace(second, timed_out=True, time_limit=f"{limit_s} {CPU_TIME}"))
         return _after([first, second], self._run(abandoned))
 
-    def _second_run(self, second_try: SecondTry, limit_s: int, abandoned: int | None) -> ProcResult:
+    def _second_run(self, second_try: SecondTry, left_s: float, abandoned: int | None) -> ProcResult:
         mounts = self.mounts or SandboxMounts()
         with self._folder_for_temporary_files() as folder:
             second = replace(
@@ -83,7 +78,7 @@ class Command:
                 env={**self.env, TEMPORARY_FILES_VARIABLE: folder},
                 mounts=replace(mounts, ro=[*mounts.ro, *second_try.directories]),
             )
-            return second._run(abandoned, lambda _, cpu: cpu.sampled_s >= limit_s)
+            return second._run(abandoned, lambda _, cpu: cpu.sampled_s >= left_s)
 
     def _folder_for_temporary_files(self) -> AbstractContextManager[str]:
         folder = self.env[TEMPORARY_FILES_VARIABLE]

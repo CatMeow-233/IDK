@@ -4,6 +4,7 @@ import os
 import signal
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -23,8 +24,13 @@ SECOND = "second"
 NO_ANSWER = 6
 ONE_CPU_SECOND = "1 s of CPU time"
 STUCK_ONCE = "if [ -e began ]; then echo own; else touch began; echo waits; exec sleep 60; fi"
-PIECES_BELOW_THE_LIMIT = "for i in 1 2 3 4 5 6 7 8 9; do /usr/bin/python3 -c 'import time\nwhile time.process_time() < 0.4: pass'; done; echo answer"
-ONE_CHILD_AT_THE_LIMIT = f"{SHELL} -c '{SPINS}'; exit {NO_ANSWER}"
+
+
+def uses_cpu(seconds: float) -> str:
+    return f"/usr/bin/python3 -c 'import time\nwhile time.process_time() < {seconds}: pass'"
+
+
+PIECES_BELOW_THE_LIMIT = f"for i in 1 2 3 4 5 6 7 8 9; do {uses_cpu(0.4)}; done; echo answer"
 
 
 def says_waits(_: float) -> Callable[[bytearray, CpuMeter], bool]:
@@ -35,7 +41,11 @@ def never(_: float) -> Callable[[bytearray, CpuMeter], bool]:
     return lambda *_: False
 
 
-def says_answer(proc: ProcResult) -> bool:
+def one_cpu_second_used(_: float) -> Callable[[bytearray, CpuMeter], bool]:
+    return lambda _, cpu: cpu.sampled_s >= 1
+
+
+def says_answer(_: ProcResult, proc: ProcResult) -> bool:
     return proc.exit_code == 0 and proc.stdout.endswith("answer\n")
 
 
@@ -78,7 +88,7 @@ def test_a_stuck_run_is_stopped_and_the_second_one_answers(tmp_path, needs_bwrap
     assert result.duration_s > first.duration_s and result.cpu_s >= first.cpu_s
 
 
-@pytest.mark.parametrize("second", [f"echo answer; exit {NO_ANSWER}", "echo answer; kill -9 $$", "echo half", "exit 0", "exec /no/such/program"])
+@pytest.mark.parametrize("second", [f"echo answer; exit {NO_ANSWER}", "echo answer; kill -9 $$", "echo answer; kill -XCPU $$", "echo half", "exit 0", "exec /no/such/program"])
 def test_without_an_answer_the_first_command_runs_again_to_its_end(tmp_path, second):
     result = command(tmp_path, STUCK_ONCE, second).result()
     assert (result.stdout, result.exit_code) == ("own\n", 0)
@@ -91,13 +101,34 @@ def test_the_last_run_has_no_patience_but_the_full_time_limit(tmp_path):
     assert result.stdout == "waits\nown\n" and not result.stopped and len(result.earlier) == 2
 
 
-@pytest.mark.parametrize("second", [PIECES_BELOW_THE_LIMIT, ONE_CHILD_AT_THE_LIMIT, SPINS])
+@pytest.mark.parametrize("second", [PIECES_BELOW_THE_LIMIT, SPINS])
 def test_the_second_run_has_one_time_limit_for_all_its_processes(tmp_path, monkeypatch, second):
     wall_clock_out_of_reach(monkeypatch)
-    result = command(tmp_path, WAITS, second, timeout_s=1).result()
+    result = command(tmp_path, STUCK_ONCE, second, timeout_s=1).result()
+    assert (result.stdout, result.timed_out, len(result.earlier)) == ("own\n", False, 2)
+
+
+def test_both_solvers_share_one_time_limit(tmp_path, monkeypatch):
+    wall_clock_out_of_reach(monkeypatch)
+    first = f"if [ -e began ]; then echo own; else touch began; {SPINS}; fi"
+    result = command(tmp_path, first, f"{uses_cpu(1.5)}; echo answer", stuck=one_cpu_second_used, timeout_s=2).result()
+    assert (result.stdout, [run.stopped for run in result.earlier]) == ("own\n", [True, True])
+
+
+def test_only_the_first_command_can_end_at_the_time_limit(tmp_path, monkeypatch):
+    wall_clock_out_of_reach(monkeypatch)
+    result = command(tmp_path, f"echo waits; {SPINS}", SPINS, timeout_s=1).result()
     assert result.timed_out and result.time_limit == ONE_CPU_SECOND
-    assert len(result.earlier) == 1
-    assert (tmp_path / "runs").read_text() == "x\n"
+    assert result.display_argv[-1] != SECOND and len(result.earlier) == 2
+    assert (tmp_path / "runs").read_text() == "x\nx\n"
+
+
+def test_the_answer_is_judged_beside_the_output_of_the_stopped_run(tmp_path):
+    seen = []
+    asked = command(tmp_path, WAITS, "echo answer")
+    second_try = replace(asked.second_try, answered=lambda stopped, proc: seen.append((stopped.stdout, proc.stdout)) is None)
+    assert replace(asked, second_try=second_try).result().stdout == "answer\n"
+    assert seen == [("waits\n", "answer\n")]
 
 
 def test_the_second_run_leaves_no_file_and_no_process(tmp_path, monkeypatch):
@@ -105,8 +136,8 @@ def test_the_second_run_leaves_no_file_and_no_process(tmp_path, monkeypatch):
     of_the_user.mkdir()
     monkeypatch.setenv("TMPDIR", str(of_the_user))
     second = f'echo "$TMPDIR" > folder; echo cnf > "$TMPDIR/left.cnf"; sleep 60 & echo $! > child; {SPINS}'
-    result = command(tmp_path, WAITS, second, timeout_s=1).result()
-    assert result.timed_out
+    result = command(tmp_path, STUCK_ONCE, second, timeout_s=1).result()
+    assert result.stdout == "own\n"
     folder = Path((tmp_path / "folder").read_text().strip())
     assert folder.parent == Path("/tmp") and folder.name and not folder.exists()
     wait_until(lambda: gone(int((tmp_path / "child").read_text())))

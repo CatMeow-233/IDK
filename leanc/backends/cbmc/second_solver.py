@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from itertools import zip_longest
 
@@ -24,27 +25,24 @@ SOLVER_REPORTS = ("Solver returned code: ", "result:")
 SATISFIABLE = ("Solver returned code: 10", "result:SATISFIABLE")
 UNSATISFIABLE = ("Solver returned code: 20", "result:UNSATISFIABLE")
 ANSWERS_FOR_EXIT_CODE = {0: {UNSATISFIABLE}, 10: {SATISFIABLE, UNSATISFIABLE}}
-MAX_SHOWN_ERROR_CHARS = 200
+FOUND_A_SOLUTION = "SAT checker: instance is SATISFIABLE"
 
 
 @dataclass
 class StuckSolver:
     timeout_s: float
     read_bytes: int = 0
-    before_the_call_s: float | None = None
+    patience_ends_s: float = math.inf
 
     def __call__(self, output: bytearray, cpu: CpuMeter) -> bool:
         if len(output) != self.read_bytes:
             self.read_bytes = len(output)
-            self.before_the_call_s = None
+            self.patience_ends_s = math.inf
             end = output[-LAST_MESSAGE_BYTES:]
             if SOLVER_CALL in end and end.rfind(SOLVER_CALL) == end.rfind(MESSAGE):
-                cpu.sample(at_once=True)
-                self.before_the_call_s = cpu.sampled_s
-        if self.before_the_call_s is None:
-            return False
-        patience_s = PATIENCE_S + PATIENCE_PER_CPU_SECOND_BEFORE_THE_CALL * self.before_the_call_s
-        return patience_s < self.timeout_s and cpu.sampled_s - self.before_the_call_s > patience_s
+                before_the_call_s = cpu.at_most_s()
+                self.patience_ends_s = before_the_call_s + PATIENCE_S + PATIENCE_PER_CPU_SECOND_BEFORE_THE_CALL * before_the_call_s
+        return self.patience_ends_s < min(cpu.sampled_s, self.timeout_s)
 
 
 def answered_in_full(proc: ProcResult) -> bool:
@@ -56,11 +54,15 @@ def answered_in_full(proc: ProcResult) -> bool:
     return read and bool(answers) and answers <= ANSWERS_FOR_EXIT_CODE.get(proc.exit_code, set())
 
 
+def answers(stopped: ProcResult, proc: ProcResult) -> bool:
+    return answered_in_full(proc) and not (proc.exit_code == 0 and FOUND_A_SOLUTION in stopped.stdout)
+
+
 def second_solver(ctx: BackendContext) -> SecondTry | None:
     cadical = ctx.tools.cadical
     if cadical is None:
         return None
-    return SecondTry((EXTERNAL_SOLVER_FLAG, cadical), cadical_directories(cadical), StuckSolver, answered_in_full)
+    return SecondTry((EXTERNAL_SOLVER_FLAG, cadical), cadical_directories(cadical), StuckSolver, answers)
 
 
 def _cadical(ctx: BackendContext) -> str:
@@ -72,9 +74,10 @@ def solver_name(ctx: BackendContext, proc: ProcResult) -> str:
 
 
 def _how_it_ended(proc: ProcResult) -> str:
-    last_error = next((line.strip() for line in reversed(proc.stderr.splitlines()) if line.strip()), "")
+    if proc.stopped or proc.timed_out:
+        return "had no answer in the time that was left"
     code = f"signal {proc.signal}" if proc.signal is not None else f"exit code {proc.exit_code}"
-    return f"{code}: {last_error[:MAX_SHOWN_ERROR_CHARS]}" if last_error else code
+    return f"gave no usable answer ({code})"
 
 
 def how_it_ran(ctx: BackendContext, proc: ProcResult) -> str:
@@ -82,9 +85,8 @@ def how_it_ran(ctx: BackendContext, proc: ProcResult) -> str:
         return ""
     stopped = f"{OWN_SOLVER} was stuck and was stopped"
     if len(proc.earlier) == 1:
-        return f"{stopped}; {_cadical(ctx)} {'did not answer either' if proc.timed_out else 'answered'}"
-    failed = f"{_cadical(ctx)} gave no usable answer ({_how_it_ended(proc.earlier[-1])})"
-    return f"{stopped}; {failed}; {OWN_SOLVER} ran again with the full time limit"
+        return f"{stopped}; {_cadical(ctx)} answered"
+    return f"{stopped}; {_cadical(ctx)} {_how_it_ended(proc.earlier[-1])}; {OWN_SOLVER} ran again with the full time limit"
 
 
 def solver_statements(solvers: dict[str, str]) -> list[str]:
