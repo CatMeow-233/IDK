@@ -255,7 +255,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 | `pointer` | | 由其他型別的指標得到的函式指標（`(int (*)(int))narrow`；CBMC 接受型別相近的函式）；轉換為以 `typeof` 寫出的指標型別 |
 | `div-by-zero` | 浮點數除以 `-0.0` | |
 | 所有強制類別 | CBMC 不計算的運算式：只有 `default` 的 `switch`、`return (void)t[i];`、`__builtin_prefetch` 的位址、`__builtin_expect` 的第二個引數 | |
-| 不屬於任何類別，每個規格都檢查 | 位元組既非 0 也非 1 的 `_Bool`：union 的成員，以及在轉換 `_Bool *` 的原始檔中的變數、陣列元素與 `*p`（`*(_Bool *)&byte`、`memcpy(&flag, &byte, 1)`）。CBMC 把這樣的值當作真，編譯後的程式只看最低位元 | |
+| 不屬於任何類別，每個規格都檢查 | 位元組既非 0 也非 1 的 `_Bool`：union 的成員，以及在轉換 `_Bool *` 的原始檔中的變數、陣列元素與 `*p`（`*(_Bool *)&byte`、`memcpy(&flag, &byte, 1)`）；宣告為 `inline` 而不帶 `static` 的函式，只要任一原始檔或 harness 轉換 `_Bool *` 就檢查。CBMC 把這樣的值當作真，編譯後的程式只看最低位元 | |
 | 不屬於任何類別，每個規格都檢查 | 寫入字串常值，不論經由哪個指標（`char *`、去掉 `const` 的型別轉換、`strchr` 的結果）或函式庫函式（`strcpy`、`memcpy`）。CBMC 丟棄這樣的寫入，編譯後的程式則當掉 | |
 | `unsigned-overflow` | 無號數的 `-x`（CBMC 的檢查方向相反：`x` 不為 0 時通過）；`-1u` 也是迴繞 | `offsetof(struct s, m[i - 1])` 這類非常數索引；位元欄位的宣告型別比計算型別寬時的 `+=`、`-=`、`*=` |
 | `conversion` | 放不進位元欄位的值、由位元欄位讀入較小型別的值、轉換為列舉型別的值；沒有同時要求 `unsigned-overflow` 時 `unsigned char` 與 `unsigned short` 的 `++`、`--` | 位元欄位的 `++`、`--` 與結果可能放不下的複合指定（請寫 `s.n = s.n + 1`）；`__builtin_choose_expr` 或 `_Generic` 中的位元欄位 |

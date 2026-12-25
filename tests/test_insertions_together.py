@@ -145,8 +145,9 @@ def test_the_text_of_the_inductive_gate_holds_every_mandatory_check(tmp_path, po
 
 @pytest.mark.usefixtures("needs_clang")
 def test_a_function_that_several_files_define_gets_the_same_checks_in_each(tmp_path):
-    first, second = (
-        whole_program(checked_text(tmp_path / name, SHARED + rest, EVERY_CLASS)).rpartition("\nint ")[0]
-        for name, rest in (("editable", WITHOUT_AN_ASSUMPTION), ("harness", WITH_AN_ASSUMPTION))
-    )
+    editable = checked_text(tmp_path / "editable", SHARED + WITHOUT_AN_ASSUMPTION, EVERY_CLASS)
+    harness = checked_text(tmp_path / "harness", SHARED + WITH_AN_ASSUMPTION, EVERY_CLASS)
+    program = editable.tells | harness.tells
+    first, second = (read.text_beside(program).rpartition("\nint ")[0] for read in (editable, harness))
     assert first == second and "__CPROVER_havoc_object(&at)" in first and NO_TRUTH_VALUE in first
+    assert NO_TRUTH_VALUE in editable.mandatory_checks_beside(program) and NO_TRUTH_VALUE not in editable.text

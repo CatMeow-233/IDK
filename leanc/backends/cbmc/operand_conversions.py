@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, fields, replace
+from itertools import chain
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import compile_translation
@@ -38,7 +39,7 @@ from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_uses import known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
-from leanc.rules.truth_values import truth_value_checks
+from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
@@ -104,6 +105,7 @@ class WholeProgram:
     member_arrays: frozenset[str] = frozenset()
     literals: frozenset[str] = frozenset()
     writers_used_as_values: frozenset[str] = frozenset()
+    truth_values_behind_pointers: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
@@ -114,7 +116,7 @@ class _Insertions:
     rewrite: EnumRewrite = EnumRewrite((), ())
     mandatory: tuple[Wrap, ...] = ()
     optional: tuple[Wrap, ...] = ()
-    truth_values: tuple[Wrap, ...] = ()
+    truth_values: TruthValueChecks = TruthValueChecks()
     enum_reads: tuple[Wrap, ...] = ()
     statements: tuple[Wrap, ...] = ()
     accesses: tuple[PointerAccess, ...] = ()
@@ -130,15 +132,19 @@ class _Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses((*self.truth_values, *self.enum_reads))
+        around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def every_check(self, text: str, program: WholeProgram) -> str:
-        checks = (*self.optional, *self.mandatory, *self.rewrite.operands, *self.truth_values, *self.enum_reads)
+        checks = (*self.optional, *self.mandatory, *self.rewrite.operands, *self._truth_values(program), *self.enum_reads)
         return self._beside(text, checks, program)
 
     def mandatory_checks(self, text: str, program: WholeProgram) -> str:
-        return self._beside(text, (*self.mandatory, *self.rewrite.operands, *self.truth_values), program)
+        return self._beside(text, (*self.mandatory, *self.rewrite.operands, *self._truth_values(program)), program)
+
+    def _truth_values(self, program: WholeProgram) -> tuple[Wrap, ...]:
+        in_this_unit, in_shared_functions = self.truth_values
+        return in_this_unit + in_shared_functions if program.truth_values_behind_pointers else in_this_unit
 
     def _beside(self, text: str, checks: tuple[Wrap, ...], program: WholeProgram) -> str:
         exact = (access.exact for access in self.accesses if not access.kinds.isdisjoint(program.member_arrays))
@@ -277,7 +283,7 @@ class _Unit:
         optional = (*conversions.checks, *products, *narrowings)
         statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((mandatory, optional, truth_values, enum_reads, statements, writes)):
+        if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers)
@@ -299,7 +305,7 @@ class _Unit:
             return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
         problem = self.changed_meaning(view, inserted.for_clang)
         member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
-        tells = WholeProgram(member_arrays, literals_behind_pointers(root, view), writers_used_as_values(root))
+        tells = WholeProgram(member_arrays, literals_behind_pointers(root, view), writers_used_as_values(root), truth_values_behind_pointers(root))
         return ReadUnit(problem or text, tree, inserted, tells)
 
     def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
