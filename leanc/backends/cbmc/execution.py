@@ -34,8 +34,8 @@ MAX_INVARIANT_FIELD_CHARS = 300
 INTERNAL_ERROR_RULE = "cbmc-internal-error"
 STOPPED_RUN_RULE = "cbmc-stopped-run"
 MEMORY_REMEDY = (
-    "raise memory_mb, or verify with a smaller size constant: a copy of variable size or to a variable place costs most "
-    "in an object of more than about 1000 bytes"
+    "raise memory_mb, or verify with a smaller size constant: a copy of variable size costs most in an object of more than "
+    "about 1000 bytes, and at a variable place from a few hundred bytes on"
 )
 
 ExpectedSection = Literal["result", "goals"]
