@@ -184,9 +184,16 @@ class _TextArrays:
         array, steps = self.array_and_steps(pointer)
         return None if array is None or array["kind"] in OBJECTS else self.length(array), steps
 
+    def length_behind(self, pointer: dict) -> int | None:
+        length, steps = self.length_and_steps(pointer)
+        values = [(sign, self.arrays.code.value(step)) for sign, step in steps]
+        if length is None or any(value is None for _, value in values):
+            return None
+        left = length - sum(value if sign == "+" else -value for sign, value in values)
+        return left if 0 <= left <= length else None
+
     def lengths_of_strings(self, format_literal: dict, arguments: list[dict]) -> list[Wrap]:
-        named = {at: self.length_and_steps(argument) for at, argument in enumerate(arguments)}
-        lengths = {at: length for at, (length, steps) in named.items() if length is not None and not steps}
+        lengths = {at: length for at, argument in enumerate(arguments) if (length := self.length_behind(argument)) is not None}
         while format_literal["kind"] in (PARENTHESES, *CASTS):
             [format_literal] = children(format_literal)
         if not lengths or format_literal["kind"] != STRING_LITERAL:

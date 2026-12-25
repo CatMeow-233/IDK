@@ -47,6 +47,7 @@ LENGTHS = {
     'printf("%s %d\\n" "%s", p->name, k, table[k])': '"%s %d\\n" "%s" "\\0" "lean_c_lengths:0=8,2=5"',
     'sprintf(out, ("%s%s"), out, (const char *)p->raw)': '("%s%s" "\\0" "lean_c_lengths:1=6")',
     'snprintf(out, 9, "%.*s", k, (*p).rows[1])': '"%.*s" "\\0" "lean_c_lengths:1=4"',
+    'printf("%s%s%s%s", &p->name[0], table[1] + 2, p->name + 3 - 1, p->name + 9)': '"%s%s%s%s" "\\0" "lean_c_lengths:0=8,1=3,2=6"',
     'printf("%s%s%s%s", out, plain, p->last, "x")': '"%s%s%s%s"', 'printf("%s", p->name + k)': '"%s"', 'printf("%s", (char *)p->labels)': '"%s"', 'printf(p->name, table[1])': "printf(p->name, ",
 }
 _INSERTED_RE = re.compile(
@@ -176,6 +177,10 @@ WRONG = {
     ),
     "a text from a member without an end": (
         'memset(line.tag, \'x\', sizeof line.tag);\n    line.id = 0;\n    snprintf(out, sizeof out, "%s", line.tag);\n    return total;', STRING_ENDS,
+    ),
+    "a member without an end behind its first byte": (
+        'memset(line.tag, \'x\', sizeof line.tag);\n    line.id = 0;\n    printf("%s\\n", &line.tag[0]);\n    printf("%s\\n", line.tag + 1);\n    return total;',
+        STRING_ENDS,
     ),
     "a key without an end": ('memset(key, \'x\', sizeof key);\n    printf("%s\\n", key);\n    return total;', STRING_ENDS),
 }
