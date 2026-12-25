@@ -146,6 +146,16 @@ def test_a_run_killed_beside_another_is_repeated_alone(tmp_path, pool, ending):
     assert logged(tmp_path) == ["x", "x"]
 
 
+@pytest.mark.parametrize("asked_for_s", [60, 30])
+def test_a_run_cut_at_the_output_limit_beside_another_is_not_repeated(tmp_path, pool, asked_for_s):
+    text = "echo x >> log; exec yes"
+    pool.start(shell("sleep 60", tmp_path))
+    pool.start(shell(text, tmp_path, limits=Limits(timeout_s=60, max_output_bytes=1000)))
+    result = pool.run(shell(text, tmp_path, limits=Limits(timeout_s=asked_for_s, max_output_bytes=1000)))
+    assert result.output_truncated and not result.ok and len(result.stdout) == 1000
+    assert logged(tmp_path) == ["x"] and len(pool.live) == 1
+
+
 def test_a_lost_worker_leads_to_a_run_alone(tmp_path, pool):
     command = shell("echo x >> log; [ $(wc -l < log) -gt 1 ] || sleep 60; echo done", tmp_path)
     pool.start(command)

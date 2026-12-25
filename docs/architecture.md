@@ -117,7 +117,7 @@ snapshot/   ← 規格列出的檔案（editable + 受保護檔）的複本；�
 approved/   ← 只有受保護檔的複本；在此再讀一次 harness 與驅動程式，結果必須相同，關卡才會通過
 build/      ← 物件檔、SARIF、測試執行檔（沙箱預設只把 build/ 與 raw/ 掛載為可寫）
 raw/        ← 原始機器可讀輸出（cbmc-verify.json、cbmc-vacuity.json、cbmc-paths.json、cbmc-coverage.json、inductive-verify.json、inductive-vacuity.json、*.sarif）
-logs/       ← 每次工具呼叫的 stdout/stderr（已遮蔽憑證）
+logs/       ← 工具呼叫的 stdout/stderr（已遮蔽憑證）；CBMC 的結果只在 raw/，clang 的語法樹與 cbmc 關卡的符號表不保存
 verification.json / verification.md
 ```
 

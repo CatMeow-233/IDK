@@ -96,8 +96,7 @@ def test_the_printed_paths_do_not_cost_the_list_of_unreached_code(
     assert result.details["unreached_code"] == UNREACHED
     assert set(result.details["argv"]) == {"verify", "vacuity", *covering_runs}
     assert finished(result) >= inputs
-    kept_twice = [path for path in (ctx.run_dir / "logs").glob("*cbmc-paths.stdout.txt") if path.stat().st_size]
-    assert not kept_twice and (ctx.raw_dir / "cbmc-paths.json").stat().st_size <= cut_at_bytes
+    assert (ctx.raw_dir / "cbmc-paths.json").stat().st_size <= cut_at_bytes
 
 
 def test_the_run_that_prints_the_paths_never_gets_the_full_time_limit(tmp_path, monkeypatch):

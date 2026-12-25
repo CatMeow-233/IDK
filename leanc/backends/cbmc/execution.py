@@ -4,7 +4,7 @@ import os
 import signal
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -14,14 +14,14 @@ from leanc.backends.cbmc.output import CbmcOutput, interpret_output
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, trusted_tool_terminating_signal
 from leanc.foundation.models import Diagnostic, ToolInvocation
-from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.runner import MIB, Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.specs.model import VerificationConfig
 from leanc.toolchain.context import BackendContext
 
 STAGE = "cbmc"
 TOOL = "cbmc"
-MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+MAX_OUTPUT_BYTES = 256 * MIB
 MAX_LISTED_ITEMS = 3
 GATE_WALL_SECONDS_PER_CPU_SECOND = 8
 OUT_OF_MEMORY_MARKERS = ("out of memory", "bad_alloc", "cannot allocate memory", "memory exhausted")
@@ -96,12 +96,7 @@ def execute_cbmc(
     raw_path = ctx.raw_dir / f"cbmc-{mode}.json"
     raw_path.write_text(proc.stdout, encoding="utf-8")
     raw_ref = ctx.relrun(raw_path)
-    notes = [f"output truncated at {limits.max_output_bytes} bytes"] if proc.output_truncated else []
-    logged = proc
-    if mode == "paths":
-        logged = replace(proc, stdout="")
-        notes.append(f"standard output: {raw_ref}")
-    invocation = logged.to_invocation(TOOL, ctx.run_dir, log_name, note="; ".join(notes) or None)
+    note = f"output truncated at {limits.max_output_bytes} bytes" if proc.output_truncated else None
     return CbmcRun(
         mode=mode,
         argv=list(argv),
@@ -109,7 +104,7 @@ def execute_cbmc(
         raw_path=raw_path,
         raw_ref=raw_ref,
         output=interpret_output(proc.stdout),
-        invocation=invocation,
+        invocation=proc.to_invocation(TOOL, ctx.run_dir, log_name, note, stdout_path=raw_ref),
     )
 
 

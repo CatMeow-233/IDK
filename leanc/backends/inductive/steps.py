@@ -66,10 +66,12 @@ class ToolSteps:
     def run_approved(self, tool: str, label: str, argv: list[str], env_extra: dict[str, str] | None = None) -> StepRun:
         return self.recorded(tool, label, argv, self.ctx.run_approved(argv, limits=self.limits, env_extra=env_extra))
 
-    def recorded(self, tool: str, label: str, argv: list[str], proc: ProcResult, *, logged: bool = True) -> StepRun:
+    def recorded(
+        self, tool: str, label: str, argv: list[str], proc: ProcResult, *, logged: bool = True, stdout_path: str | None = None
+    ) -> StepRun:
         self.argv[label] = list(argv)
         log_name = self.ctx.log_name(STAGE, label) if logged else None
-        self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, log_name))
+        self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, log_name, stdout_path=stdout_path))
         return StepRun(label, proc)
 
     def run_problem(self, run: StepRun) -> BuildProblem | None:
