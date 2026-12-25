@@ -83,6 +83,11 @@ provenance: {origin: human}         # human | ai-draft（AI 草案）
 一倍（牆鐘）。觸及任一上限都是 `TIMEOUT`，訊息寫明是 CPU 時間還是牆鐘時間；觸及上限時若還有其他工具同時執行（`--jobs`），會先單獨以完整上限重跑一次。
 其他關卡的 `timeout_s` 是牆鐘時間。
 
+CBMC 內建的 SAT 求解器在一次呼叫中卡住時（用掉的 CPU 時間超過 10 秒加上該次執行在這次呼叫之前所用時間的 40 倍，而且這個數小於 `timeout_s`），
+該次執行會被停下，改用 CaDiCaL（`LEANC_CADICAL`）以完整的 `timeout_s` 重跑，這時 CBMC、shell 與 CaDiCaL 的 CPU 時間合計，記憶體上限則各自計算。
+`--cover` 的執行除外：CBMC 不能把它們交給外部求解器。CaDiCaL 逾時就是 `TIMEOUT`；它因其他原因沒有給出可用的回答時，CBMC 再以自己的求解器和完整的 `timeout_s` 執行一次。
+`details.solver` 記錄每次執行由哪個求解器回答，`details.notes` 說明經過；由 CaDiCaL 回答的執行在 `details.cost` 中沒有 `variables` 與 `clauses`。
+
 CBMC 分析的規模記在 `details.cost`（每次執行的 `program_steps`、`conditions`、`variables`、`clauses`），這些數字與機器快慢無關。
 CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階段：
 
@@ -90,7 +95,7 @@ CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階�
 |---|---|
 | `while unwinding loops, last at f.0 iteration N` | 該迴圈是否每次都有進展；`unwind` / `unwindset` 是否遠大於需要；harness 的輸入範圍 |
 | `while building the formula for the solver` | harness 的陣列與物件大小、展開次數 |
-| `in the SAT solver` | 寬的乘法、除法與取餘；縮小 harness 的輸入範圍，或把 harness 拆成幾個規格；最後才加大 `timeout_s` |
+| `in the SAT solver` | 寬的乘法、除法與取餘；縮小 harness 的輸入範圍，或把 harness 拆成幾個規格；最後才加大 `timeout_s`；沒有裝 CaDiCaL 時先裝（`leanc doctor`） |
 | `while reading the program` | `timeout_s` 是否太小 |
 
 ## V2：C++20、Frama-C/WP、Lean 4
@@ -413,4 +418,5 @@ sandbox: auto         # auto | none
 | `LEANC_CLANG` / `LEANC_CBMC` | 指定工具路徑 |
 | `LEANC_GOTO_CC` / `LEANC_GOTO_INSTRUMENT` | 指定 `inductive` 關卡的 goto-cc 與 goto-instrument 路徑（必須與 cbmc 同為 5.95.1） |
 | `LEANC_CLANGXX` / `LEANC_FRAMAC` / `LEANC_LEAN` | 指定 clang++、frama-c（需 ≥ 27，含 WP）、lean 的路徑 |
+| `LEANC_CADICAL` | 指定第二個 SAT 求解器 `cadical`（只用 2.1.2 或 1.7.3；設為 `none` 之類找不到的名稱即關閉） |
 | `LEANC_LLVM_DWARFDUMP` | 指定 `llvm-dwarfdump`（LLVM 主版本須與 clang 相同；`cbmc` 關卡用它讀取記錄佈局） |
