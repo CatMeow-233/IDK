@@ -32,6 +32,7 @@ TEMPORARY_FILES_VARIABLE = "TMPDIR"
 @dataclass(frozen=True)
 class SecondTry:
     args: tuple[str, ...]
+    env: Mapping[str, str]
     directories: tuple[str, ...]
     stuck: Callable[[float], StopRule]
     answered: Callable[[ProcResult, ProcResult], bool]
@@ -75,7 +76,7 @@ class Command:
             second = replace(
                 self,
                 argv=(*self.argv, *second_try.args),
-                env={**self.env, TEMPORARY_FILES_VARIABLE: folder},
+                env={**self.env, **second_try.env, TEMPORARY_FILES_VARIABLE: folder},
                 mounts=replace(mounts, ro=[*mounts.ro, *second_try.directories]),
             )
             return second._run(abandoned, lambda _, cpu: cpu.sampled_s >= left_s)

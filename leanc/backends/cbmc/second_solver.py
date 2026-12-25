@@ -8,7 +8,7 @@ from leanc.backends.cbmc.output import MESSAGE_TEXT_KEY, interpret_output
 from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.run_ahead import SecondTry
 from leanc.foundation.runner import ProcResult
-from leanc.toolchain.cadical import cadical_directories
+from leanc.toolchain.cadical import EACH_SOLUTION_IS_CHECKED, cadical_directories
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
@@ -73,7 +73,8 @@ def second_solver(ctx: BackendContext) -> SecondTry | None:
     cadical = ctx.tools.cadical
     if cadical is None:
         return None
-    return SecondTry((EXTERNAL_SOLVER_FLAG, cadical), cadical_directories(cadical), StuckSolver, answers)
+    args = (EXTERNAL_SOLVER_FLAG, cadical)
+    return SecondTry(args, EACH_SOLUTION_IS_CHECKED, cadical_directories(cadical), StuckSolver, answers)
 
 
 def _cadical(ctx: BackendContext) -> str:
@@ -84,20 +85,13 @@ def solver_name(ctx: BackendContext, proc: ProcResult) -> str:
     return _cadical(ctx) if EXTERNAL_SOLVER_FLAG in proc.display_argv else OWN_SOLVER
 
 
-def _how_it_ended(proc: ProcResult) -> str:
-    if proc.stopped or proc.timed_out:
-        return "had no answer in the time that was left"
-    code = f"signal {proc.signal}" if proc.signal is not None else f"exit code {proc.exit_code}"
-    return f"gave no usable answer ({code})"
-
-
 def how_it_ran(ctx: BackendContext, proc: ProcResult) -> str:
     if not proc.earlier:
         return ""
-    stopped = f"{OWN_SOLVER} was stuck and was stopped"
+    stopped = f"{OWN_SOLVER} was stuck and was stopped; {_cadical(ctx)}"
     if len(proc.earlier) == 1:
-        return f"{stopped}; {_cadical(ctx)} answered"
-    return f"{stopped}; {_cadical(ctx)} {_how_it_ended(proc.earlier[-1])}; {OWN_SOLVER} ran again with the full time limit"
+        return f"{stopped} answered"
+    return f"{stopped} gave no usable answer in the time that was left; {OWN_SOLVER} ran again with the full time limit"
 
 
 def solver_statements(solvers: dict[str, str]) -> list[str]:
@@ -106,5 +100,5 @@ def solver_statements(solvers: dict[str, str]) -> list[str]:
         return []
     return [
         f"SAT solver: {solvers[modes[0]]} answered for the CBMC run(s) {', '.join(modes)}, where {OWN_SOLVER} was stuck; "
-        "nothing checks the answer of either solver"
+        "nothing checks that a formula which either solver calls unsatisfiable has no solution"
     ]

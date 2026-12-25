@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import re
 import shutil
 import time
 from pathlib import Path
@@ -72,13 +71,12 @@ WRONG_ANSWERS = {
     "the answer in other letters": "echo 's unsatisfiable'; exit 20",
     "a cut answer": "printf 's UNSAT'; exit 20",
     "unknown": "echo 's UNKNOWN'; exit 0",
-    "a cut formula": "exec {cadical} /dev/null",
+    "a cut formula": "echo 'c parsing input'; echo 'cadical: error: parse error: unexpected end of file' >&2; exit 1",
     "never an answer": "while :; do :; done",
 }
 FELL_BACK = (
-    rf"CBMC \(verify run\): {OWN_SOLVER} was stuck and was stopped; "
-    rf"{re.escape(CADICAL)} (had no answer in the time that was left|gave no usable answer \(exit code \d+\)); "
-    rf"{OWN_SOLVER} ran again with the full time limit"
+    f"{OWN_SOLVER} was stuck and was stopped; {CADICAL} gave no usable answer in the time that was left; "
+    f"{OWN_SOLVER} ran again with the full time limit"
 )
 SOLUTIONS_THAT_CBMC_DOES_NOT_CHECK = ("a solution without its values", "a solution that lacks most values")
 
@@ -122,20 +120,18 @@ def solver_runs(result: StageResult) -> list[list[str]]:
 
 
 @pytest.mark.parametrize("answer", WRONG_ANSWERS)
-def test_a_solver_that_answers_wrongly_never_gives_a_success(tmp_path, needs_toolchain, cadical, impatient, answer):
-    solver = written_solver(tmp_path, WRONG_ANSWERS[answer].replace("{cadical}", cadical))
-    result = run_cbmc(stuck_at_first(project(tmp_path, WRONG_CODE), solver))
+def test_a_solver_that_answers_wrongly_never_gives_a_success(tmp_path, needs_toolchain, impatient, answer):
+    result = run_cbmc(stuck_at_first(project(tmp_path, WRONG_CODE), written_solver(tmp_path, WRONG_ANSWERS[answer])))
     assert result.outcome is Outcome.FAIL, result.summary
     assert result.details["solver"] == {"verify": OWN_SOLVER}
-    assert re.fullmatch(FELL_BACK, result.details["notes"][0])
+    assert result.details["notes"][0] == f"CBMC (verify run): {FELL_BACK}"
     assert violations(result) == violations(run_cbmc(project(tmp_path / "own", WRONG_CODE)))
 
 
 @pytest.mark.parametrize("answer", [answer for answer, script in WRONG_ANSWERS.items() if "'s SATISFIABLE'" in script])
-def test_of_the_wrong_answers_only_a_solution_without_values_makes_an_empty_harness_pass(tmp_path, needs_toolchain, cadical, impatient, answer):
-    solver = written_solver(tmp_path, WRONG_ANSWERS[answer].replace("{cadical}", cadical))
-    ctx = stuck_at_first(project(tmp_path, RIGHT_CODE, harness=EMPTY_HARNESS), solver, spared="*--bounds-check*")
-    result = run_cbmc(ctx)
+def test_of_the_wrong_answers_only_a_solution_without_values_makes_an_empty_harness_pass(tmp_path, needs_toolchain, impatient, answer):
+    ctx = project(tmp_path, RIGHT_CODE, harness=EMPTY_HARNESS)
+    result = run_cbmc(stuck_at_first(ctx, written_solver(tmp_path, WRONG_ANSWERS[answer]), spared="*--bounds-check*"))
     assert solver_runs(result) or any("ran again" in note for note in result.details["notes"])
     assert result.outcome is (Outcome.PASS if answer in SOLUTIONS_THAT_CBMC_DOES_NOT_CHECK else Outcome.INCONCLUSIVE), result.summary
 
@@ -170,10 +166,7 @@ def test_two_stuck_solvers_are_a_timeout_that_names_both(tmp_path, needs_toolcha
     assert CADICAL not in result.summary
     assert not result.details["solver"] and not any("SAT solver:" in line for line in result.details["assumptions"])
     (stopped,) = [item.message for item in result.diagnostics if item.rule_id == "cbmc-stopped-run"]
-    assert stopped == (
-        f"CBMC (verify run) was stopped in the SAT solver; {OWN_SOLVER} was stuck and was stopped; "
-        f"{CADICAL} had no answer in the time that was left; {OWN_SOLVER} ran again with the full time limit"
-    )
+    assert stopped == f"CBMC (verify run) was stopped in the SAT solver; {FELL_BACK}"
 
 
 @pytest.mark.parametrize(("source", "outcome", "modes"), [("arr_get_ok", Outcome.PASS, ("verify", "vacuity")), ("arr_get_off_by_one", Outcome.FAIL, ("verify",))])
@@ -191,6 +184,14 @@ def test_cadical_answers_what_the_solver_in_cbmc_answers(tmp_path, needs_toolcha
     statement = f"SAT solver: {CADICAL} answered for the CBMC run(s) {', '.join(modes)}, where"
     assert sum(line.startswith(statement) for line in result.details["assumptions"]) == 1
     assert not any("--cover" in argv for argv in solver_runs(result))
+
+
+def test_the_gate_asks_cadical_to_check_its_solutions(tmp_path, needs_toolchain, cadical, impatient):
+    solver = written_solver(tmp_path, f'[ "$CADICAL_CHECK$CADICAL_CHECKPROOF" = 10 ] || exit 3; exec {cadical} "$@"')
+    ctx = project(tmp_path, WRONG_CODE)
+    ctx.sandbox = detect_sandbox("none")
+    result = run_cbmc(stuck_at_first(ctx, solver))
+    assert result.outcome is Outcome.FAIL and result.details["solver"] == {"verify": CADICAL}
 
 
 def test_cadical_answers_for_the_inductive_gate(tmp_path, needs_toolchain, cadical, impatient):

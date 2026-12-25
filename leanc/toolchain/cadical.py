@@ -6,13 +6,23 @@ import re
 from leanc.toolchain.lean import find_lean
 from leanc.toolchain.tools import find_tool, tool_version
 
-__all__ = ["CADICAL", "CADICAL_ENV", "MEASURED_CADICAL", "cadical_candidates", "cadical_directories", "cadical_problem", "find_cadical"]
+__all__ = [
+    "CADICAL",
+    "CADICAL_ENV",
+    "EACH_SOLUTION_IS_CHECKED",
+    "MEASURED_CADICAL",
+    "cadical_candidates",
+    "cadical_directories",
+    "cadical_problem",
+    "find_cadical",
+]
 
 CADICAL = "cadical"
 CADICAL_ENV = "LEANC_CADICAL"
 MEASURED_CADICAL = ("2.1.2", "1.7.3")
 PATH_THAT_A_SHELL_READS_AS_ONE_WORD_RE = re.compile(r"/[A-Za-z0-9_./+@,-]+")
 LIBRARY_DIRECTORY = "lib"
+EACH_SOLUTION_IS_CHECKED = {"CADICAL_CHECK": "1", "CADICAL_CHECKPROOF": "0"}
 
 
 def cadical_candidates() -> list[str]:

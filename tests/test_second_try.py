@@ -53,7 +53,7 @@ def command(folder: Path, first: str, second: str, *, stuck=says_waits, timeout_
     text = f'if [ "$1" = {SECOND} ]; then {second}; else echo x >> runs; {first}; fi'
     limits = Limits(timeout_s=timeout_s, busy_until=time.monotonic() + 600)
     mounts = SandboxMounts(rw=[str(folder)])
-    second_try = SecondTry((SECOND,), (), stuck, says_answer)
+    second_try = SecondTry((SECOND,), {"OF_THE_SECOND": "x"}, (), stuck, says_answer)
     argv = (SHELL, "-c", text, SHELL)
     return Command(argv, str(folder), limits, minimal_env(), sandbox=detect_sandbox(sandbox), mounts=mounts, second_try=second_try)
 
@@ -71,6 +71,12 @@ def wait_until(condition: Callable[[], bool]) -> None:
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(0.02)
+
+
+def test_only_the_second_run_gets_the_environment_of_the_second_try(tmp_path):
+    asked = command(tmp_path, f'echo "one$OF_THE_SECOND" >> seen; {STUCK_ONCE}', 'echo "two$OF_THE_SECOND" >> seen')
+    assert asked.result().stdout == "own\n"
+    assert (tmp_path / "seen").read_text() == "one\ntwox\none\n"
 
 
 def test_a_run_that_is_not_stuck_is_the_only_one(tmp_path):

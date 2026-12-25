@@ -7,15 +7,24 @@ from types import SimpleNamespace
 import pytest
 from cbmc_replay_support import write_executable
 
-from leanc.foundation.runner import run_command
+from leanc.foundation.runner import minimal_env, run_command
 from leanc.foundation.sandbox import Sandbox, SandboxMounts, detect_sandbox
 from leanc.pipeline import doctor
 from leanc.toolchain import cadical
-from leanc.toolchain.cadical import CADICAL_ENV, MEASURED_CADICAL, cadical_directories, cadical_problem, find_cadical
+from leanc.toolchain.cadical import (
+    CADICAL_ENV,
+    EACH_SOLUTION_IS_CHECKED,
+    MEASURED_CADICAL,
+    cadical_directories,
+    cadical_problem,
+    find_cadical,
+)
 from leanc.toolchain.environment import environment_info, toolchain
 from leanc.toolchain.tools import find_cbmc, tool_version
 
 ROW = "cadical (cbmc and inductive gates)"
+CLAUSES = 3
+SATISFIABLE_FORMULA = f"p cnf 3 {CLAUSES}\n1 2 0\n-1 2 0\n1 -2 3 0\n"
 UNSATISFIABLE_FORMULA = "p cnf 12 4\n1 0\n-1 12 0\n-12 0\n1 -12 0\n"
 
 
@@ -127,6 +136,16 @@ def test_a_cut_formula_gets_no_answer(tmp_path):
         ran = run_command([path, str(formula)], cwd=tmp_path)
         whole = length >= len(UNSATISFIABLE_FORMULA.rstrip())
         assert (ran.exit_code, "\ns UNSATISFIABLE" in ran.stdout, "\ns SATISFIABLE" in ran.stdout) == ((20, True, False) if whole else (1, False, False))
+
+
+def test_the_installed_solver_checks_its_solutions_in_the_environment_of_the_gates(tmp_path):
+    path = find_cadical()
+    if path is None:
+        pytest.skip("CaDiCaL not installed")
+    formula = tmp_path / "formula.cnf"
+    formula.write_text(SATISFIABLE_FORMULA)
+    said = [run_command([path, "-v", str(formula)], cwd=tmp_path, env=minimal_env(extra)).stdout for extra in ({}, EACH_SOLUTION_IS_CHECKED)]
+    assert [f"c satisfying assignment checked on {CLAUSES} clauses\n" in text for text in said] == [False, True]
 
 
 def test_the_toolchain_and_the_environment_name_the_solver(places):
