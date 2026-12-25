@@ -12,6 +12,7 @@ from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
+from leanc.backends.cbmc.operand_conversions import InductiveTexts
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
@@ -38,7 +39,7 @@ from leanc.backends.inductive.findings import (
     reason_codes,
 )
 from leanc.backends.inductive.library_calls import allocators_left
-from leanc.backends.inductive.lost_accesses import lost_access_problem
+from leanc.backends.inductive.lost_accesses import CUT_STORE, lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem, tool_error
@@ -285,9 +286,10 @@ class _Gate:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
         lost = self.lost_access(steps, self.build)
         if lost is not None and lost.outcome is Outcome.INCONCLUSIVE and not self.findings:
-            with_checks = build_inductive(self.ctx, pointer_checks=True, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
-            if with_checks.built and self.lost_access(steps, with_checks) is None:
-                self.absorb_build(with_checks)
+            texts = InductiveTexts.EXACT_STORES if lost.summary == CUT_STORE else InductiveTexts.POINTER_CHECKS
+            second = build_inductive(self.ctx, texts, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
+            if second.built and self.lost_access(steps, second) is None:
+                self.absorb_build(second)
                 lost = None
         return lost or self.verify(steps) or self.vacuity(steps)
 

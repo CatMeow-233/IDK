@@ -296,4 +296,4 @@ def test_a_second_run_without_a_result_is_no_verdict(tmp_path, monkeypatch):
 
     monkeypatch.setattr(CbmcGate, "execute_checked", stopped)
     result = run_cbmc(layout_project(tmp_path, source=FIELDS.replace("AT", "4")))
-    assert result.outcome is Outcome.TIMEOUT and "timed out" in result.summary
+    assert result.outcome is Outcome.TIMEOUT and result.summary.startswith("CBMC timed out. CBMC loses bytes"), result.summary

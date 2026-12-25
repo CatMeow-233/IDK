@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from leanc.backends.cbmc.cut_stores import cut_accesses, heap_is_bytes, shortened_records
 from leanc.backends.cbmc.execution import CbmcRun, ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
@@ -10,10 +12,11 @@ from leanc.foundation.status import Outcome
 
 __all__ = ["run_with_exact_stores"]
 
-STORE_RUN = (
-    "CBMC loses bytes of a store that starts inside one member and ends behind it, or that writes a shorter record over a longer one "
-    "({accesses}); the program was verified again with such stores written another way, and that run gives the verdict"
+LOST_BYTES = (
+    "CBMC loses bytes of a store that starts inside one member and ends behind it, or that writes a shorter record over a longer one ({accesses})"
 )
+STORE_RUN = "{lost}; the program was verified again with such stores written another way, and that run gives the verdict"
+NO_STORE_RUN = "{problem}. {lost}, so the first run does not count, and the second one, which writes such stores another way, gave no result"
 
 
 def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolProblem | None]:
@@ -29,11 +32,13 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
         return run, None
     gate.ctx.pool.discard()
     gate.inputs = with_exact_stores(gate.ctx, gate.inputs, whole_place_model(objects), shortened)
-    gate.note(STORE_RUN.format(accesses=", ".join([*found, *(f"struct {tag}" for tag in sorted(shortened))])))
+    lost = LOST_BYTES.format(accesses=", ".join([*found, *(f"struct {tag}" for tag in sorted(shortened))]))
+    gate.note(STORE_RUN.format(lost=lost))
     exact, problem = gate.execute_checked("stores")
     results = None if problem else gate.results_that_count(exact)
     if results is None:
-        return exact, problem or ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
+        problem = problem or ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
+        return exact, replace(problem, summary=NO_STORE_RUN.format(problem=problem.summary, lost=lost))
     exact.output.results = results
     gate.runs["verify"] = exact
     return exact, None

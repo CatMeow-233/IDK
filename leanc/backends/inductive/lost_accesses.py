@@ -18,7 +18,7 @@ from leanc.foundation.runner import MIB
 from leanc.rules.clang_nodes import Unit
 from leanc.toolchain.cprover import CproverTool
 
-__all__ = ["ACCESSES_LABEL", "PROGRAM_LABEL", "WrittenObjects", "lost_access_problem", "numbers_without_a_pointer_write"]
+__all__ = ["ACCESSES_LABEL", "CUT_STORE", "PROGRAM_LABEL", "WrittenObjects", "lost_access_problem", "numbers_without_a_pointer_write"]
 
 ACCESSES_LABEL = "verify accesses"
 ACCESSES_FLAGS = ("--program-only", SHOW_POINTS_TO_SETS)

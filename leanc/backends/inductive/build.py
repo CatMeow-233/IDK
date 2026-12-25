@@ -15,6 +15,7 @@ from leanc.backends.cbmc.library_models import (
     known_object_model, model_sections,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
+from leanc.backends.cbmc.operand_conversions import InductiveTexts
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
@@ -110,7 +111,6 @@ from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import cprover_pin
 
 BUILD_DIR_NAME = "inductive"
-WITH_POINTER_CHECKS_DIR_NAME = "inductive_pointers"
 SHARED_UNITS_DIR = "units"
 INSTRUMENTED_PROGRAM = "dfcc.goto"
 
@@ -205,7 +205,7 @@ class _Builder:
     steps: ToolSteps
     result: InductiveBuild
     root: Path
-    pointer_checks: bool = False
+    texts: InductiveTexts = InductiveTexts.FIRST_BUILD
     contracts: LoopContracts = field(default_factory=LoopContracts)
     editable: list[EditableUnit] = field(default_factory=list)
     harness: dict[BuildMode, PreprocessedUnit] = field(default_factory=dict)
@@ -334,7 +334,7 @@ class _Builder:
 
     def convert_operands(self) -> BuildProblem | None:
         for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel, pointer_checks=self.pointer_checks)
+            text = converted_text(self.ctx, unit.rel, self.texts)
             if isinstance(text, BuildProblem):
                 return text
             tree = editable_tree(self.steps, self.root, unit.rel, unit.pp)
@@ -343,9 +343,7 @@ class _Builder:
             self.result.trees += (tree,)
             self.editable[position] = replace(unit, pp=text)
         with_probes = self.harness[BuildMode.VACUITY].text
-        harness = converted_harness(
-            self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, pointer_checks=self.pointer_checks
-        )
+        harness = converted_harness(self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, self.texts)
         if isinstance(harness, BuildProblem):
             return harness
         self.result.trees += (harness.tree,)
@@ -363,7 +361,7 @@ class _Builder:
 
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
-        if self.pointer_checks and not match.problems:
+        if self.texts is InductiveTexts.POINTER_CHECKS and not match.problems:
             self.editable = [with_clause_pointers_checked(unit, match.matched) for unit in self.editable]
             match = match_contracts(self.editable, self.contracts.loops)
         if match.problems:
@@ -420,11 +418,12 @@ class _Builder:
             self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
         if mode is BuildMode.VERIFY:
             is_bytes = heap_is_bytes(library.functions, objects, has_typed_blocks=self.result.with_blocks_of_bytes is not None)
-            self.result.written = WrittenObjects(tuple(program), is_bytes, stores_are_exact=self.pointer_checks)
+            self.result.written = WrittenObjects(tuple(program), is_bytes, stores_are_exact=self.texts is InductiveTexts.EXACT_STORES)
         literals = literal_test(self.literals) if self.literals else ""
-        checks, checking = "", ()
-        if self.pointer_checks:
-            checks, checking = known_object_model() + model_sections()[WHOLE_PLACE], (*KNOWN_OBJECT_FUNCTIONS, WHOLE_PLACE)
+        checks, checking = {
+            InductiveTexts.POINTER_CHECKS: (known_object_model(), KNOWN_OBJECT_FUNCTIONS),
+            InductiveTexts.EXACT_STORES: (model_sections()[WHOLE_PLACE], (WHOLE_PLACE,)),
+        }.get(self.texts, ("", ()))
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text + literals + checks)
         assigning, testing = [ASSIGNED_RANGE_HOOK] if assigns_ranges else [], [LITERAL_TEST] if literals else []
         own = (*library.functions, *MEMORY_HELPERS, *checking, *assigning, *testing)
@@ -572,7 +571,9 @@ def _residual_problem(residual: list[GotoLoop]) -> BuildProblem:
     )
 
 
-def build_inductive(ctx: BackendContext, *, pointer_checks: bool = False, blocks_of_bytes: bool = False) -> InductiveBuild:
+def build_inductive(
+    ctx: BackendContext, texts: InductiveTexts = InductiveTexts.FIRST_BUILD, *, blocks_of_bytes: bool = False
+) -> InductiveBuild:
     result = InductiveBuild()
     problem = _spec_problem(ctx)
     if problem is not None:
@@ -590,8 +591,8 @@ def build_inductive(ctx: BackendContext, *, pointer_checks: bool = False, blocks
         return result
     steps = ToolSteps.start(ctx)
     result.limits = steps.limits
-    root = Path(os.path.abspath(ctx.build_dir)) / (WITH_POINTER_CHECKS_DIR_NAME if pointer_checks else BUILD_DIR_NAME)
-    builder = _Builder(ctx, inductive, steps, result, root, pointer_checks, blocks_of_bytes=blocks_of_bytes)
+    root = Path(os.path.abspath(ctx.build_dir)) / f"{BUILD_DIR_NAME}{texts}"
+    builder = _Builder(ctx, inductive, steps, result, root, texts, blocks_of_bytes=blocks_of_bytes)
     result.problem = builder.build()
     result.invocations = steps.invocations
     result.argv = steps.argv

@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
+from leanc.backends.cbmc.operand_conversions import InductiveTexts
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
@@ -102,8 +103,8 @@ def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildPr
     return None
 
 
-def converted_text(ctx: BackendContext, source: str, *, pointer_checks: bool) -> str | BuildProblem:
-    converted = converted_unit_path(ctx, source, pointer_checks=pointer_checks)
+def converted_text(ctx: BackendContext, source: str, texts: InductiveTexts) -> str | BuildProblem:
+    converted = converted_unit_path(ctx, source, texts)
     if converted is None or not converted.is_file():
         return tool_error(f"{source} {NO_CONVERTED_TEXT}")
     return converted.read_text(encoding="utf-8")

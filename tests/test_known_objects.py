@@ -14,7 +14,7 @@ from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import KNOWN_OBJECT_FILE
-from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
+from leanc.backends.cbmc.operand_conversions import InductiveTexts, ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.program_inputs import MANDATORY_CHECKS_DIR, _inductive_texts
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, unknown_pointers
@@ -263,12 +263,12 @@ def test_a_unit_that_cannot_take_the_checks_keeps_its_refusal(tmp_path, declarat
 def test_the_inductive_gate_builds_no_second_program_around_such_a_unit(tmp_path, monkeypatch):
     read = read_unit(tmp_path, program("", f"{DECLARATIONS}{HIDDEN_ACCESSES[0]}\n"))
     ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True))
-    assert list(_inductive_texts(ctx, read)) == [MANDATORY_CHECKS_DIR]
+    assert list(_inductive_texts(ctx, read)) == [MANDATORY_CHECKS_DIR, f"{MANDATORY_CHECKS_DIR}{InductiveTexts.EXACT_STORES}"]
     monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
     monkeypatch.setattr(harness_operands, "checked_program", lambda _: read.tells)
     steps = SimpleNamespace(ctx=ctx, limits=None)
     assert isinstance(harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked), harness_operands.ConvertedHarness)
-    refused = harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked, pointer_checks=True)
+    refused = harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked, (), InductiveTexts.POINTER_CHECKS)
     assert refused.summary == f"{SOURCE} {harness_operands.NO_POINTER_CHECKS}"
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, fields, replace
+from enum import StrEnum
 from itertools import chain
 from pathlib import Path
 
@@ -53,7 +54,7 @@ from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
-    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "ReadUnit", "WholeProgram", "operands_converted", "unit_tree",
+    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "InductiveTexts", "ReadUnit", "WholeProgram", "operands_converted", "unit_tree",
 ]
 
 OPERAND_RULE_ID = "operand-types"
@@ -100,6 +101,12 @@ ClangRunner = Callable[[str, list[str], Limits], ProcResult]
 
 def _in_parentheses(checks: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
     return tuple(Wrap(check.begin, check.end, "(", ")") for check in checks)
+
+
+class InductiveTexts(StrEnum):
+    FIRST_BUILD = ""
+    POINTER_CHECKS = "_pointers"
+    EXACT_STORES = "_stores"
 
 
 @dataclass(frozen=True)
@@ -192,9 +199,10 @@ class ReadUnit:
         inserted = self.inserted.with_pointer_checks
         return None if inserted is None else replace(self, inserted=inserted)
 
-    @property
-    def for_the_second_inductive_build(self) -> ReadUnit | None:
-        return self.with_exact_stores(()).with_pointer_checks
+    def for_the_build(self, build: InductiveTexts) -> ReadUnit | None:
+        if build is InductiveTexts.POINTER_CHECKS:
+            return self.with_pointer_checks
+        return self.with_exact_stores(()) if build is InductiveTexts.EXACT_STORES else self
 
 
 @dataclass(frozen=True)
