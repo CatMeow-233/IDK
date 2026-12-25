@@ -33,7 +33,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
 
 | 層 | 套件 | 模組 | 允許依賴 |
 |---|---|---|---|
-| L0 | `leanc/foundation` | `status`、`reasons`、`inductive_scope`、`models`、`errors`、`hashing`、`redact`、`text`、`workspace`、`sandbox`、`cpu_meter`、`runner`、`run_ahead` | （無） |
+| L0 | `leanc/foundation` | `status`、`reasons`、`inductive_scope`、`models`、`errors`、`hashing`、`redact`、`text`、`workspace`、`sandbox`、`cpu_meter`、`stream_pump`、`runner`、`run_ahead` | （無） |
 | L1 | `leanc/specs` | `compile_options`、`unapplied_flags`、`model`、`loader`、`approval` | foundation |
 | L1 | `leanc/lang` | `c_lexer`、`c_identifiers`、`c_expr_lexer`、`c_expr`、`cpp_lexer`、`lean_lexer`、`clang_ast`、`preprocessed_text` | foundation |
 | L1 | `leanc/reports` | `json_report`、`markdown` | foundation |
