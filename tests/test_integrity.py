@@ -277,6 +277,13 @@ def _src_rules(spec, text: str, **kw) -> set[str]:
         ("#if __has_include(<stdio.h>)\nint a;\n#endif", "TOOL_DIVERGENCE"),
         ("#if X\nint a;\n#elif defined(_FORTIFY_SOURCE)\nint b;\n#endif", "TOOL_DIVERGENCE"),
         ("#define IS_CLANG __clang__", "TOOL_DIVERGENCE"),
+        ("#define LOG(format, ...) printf(format, ## __VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(format, ...) printf(format %:%: __VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(format, ...) printf(format __VA_OPT__(,) __VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(arguments...) printf(__VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(...) printf(__VA_ARGS__, __GNUC__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(format) printf(__VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#if __VA_ARGS__\nint a;\n#endif", "TOOL_DIVERGENCE"),
         ("#undef __GNUC__", "TOOL_DIVERGENCE"),
         ("#define NDEBUG 1", "TOOL_DIVERGENCE"),
         ("#ident \"x\"", "TOOL_DIVERGENCE"),
@@ -398,6 +405,7 @@ def test_header_macro_redefinition_needs_headers(spec):
         "static int my__builtin_unreachable, __builtin_trapped, __assumed;",
         "static int f(int x) { assert(x > 0); return __LINE__ + (int)sizeof(__func__); }",
         "__attribute__((unused)) static int g(int x) { return x; }",
+        "#include <stdio.h>\n#define LOG(...) fprintf(stderr, __VA_ARGS__)\n#define SHOW(format, ...) \\\n    printf(format, __VA_ARGS__)",
     ],
 )
 def test_source_rules_have_no_false_positives(spec, snippet):
