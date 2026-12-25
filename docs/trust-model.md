@@ -147,7 +147,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | `putchar` | 較窄：傳回引數本身 | glibc 傳回 `(unsigned char)c`：300 → 44、-5 → 251 | 自己的模型 |
 | `puts` `fputs` | 較窄：不讀字串（`fputs` 只讀第一個位元組） | 沒有結尾的字串通過 | 自己的模型：字串必須在物件內結束，字串常值不需要展開；`stdout`、`stderr` 以外的串流必須是整個可讀的 `FILE`（沒有開啟過的 `FILE` 物件未偵測，glibc 在那裡當掉） |
 | `printf` `fprintf` | 較窄：不讀 `%s` 的字串、不寫 `%n`；傳回值任意 | `%n` 之後變數不變 | 格式必須是只含數值轉換的字串常值，`%s` 的引數必須是字串常值；串流同 `fputs` |
-| `malloc` `calloc` `realloc` 的區塊大小 | 錯誤：從大小運算式中的 `sizeof` 猜元素的型別與個數，並把與其他常數相乘或經轉型改變的 `sizeof` 仍當成該型別的大小 | `malloc((n + 1) * 2 * sizeof(int))` 只有一半（正確的程式得到反例）；`malloc(n * (unsigned char)sizeof(char[260]))` 每個元素 260 位元組而不是 4（漏掉越界寫入） | 兩個配置器一律由自己的模型回答，並斷言物件的大小等於要求的大小（CBMC 的指標檢查使用同一個值）。先用帶元素型別的區塊；只要有一個斷言不成立，或 CBMC 在該次執行中失敗，該次執行的任何結果都不採用，改用位元組陣列的區塊重跑（大小恰為所要求的，`tests/fixtures/library_models/allocations.c`）；重跑後仍不成立則為 `ERROR`。程式呼叫記憶體函式或 `realloc` 時直接使用位元組陣列；harness 直接呼叫 `__CPROVER_allocate` 時拒絕 |
+| `malloc` `calloc` `realloc` 的區塊大小 | 錯誤：從大小運算式中的 `sizeof` 猜元素的型別與個數，並把與其他常數相乘或經轉型改變的 `sizeof` 仍當成該型別的大小 | `malloc((n + 1) * 2 * sizeof(int))` 只有一半（正確的程式得到反例）；`malloc(n * (unsigned char)sizeof(char[260]))` 每個元素 260 位元組而不是 4（漏掉越界寫入） | 兩個配置器一律由自己的模型回答，並斷言物件的大小等於要求的大小（CBMC 的指標檢查使用同一個值）。先用帶元素型別的區塊；只要有一個斷言不成立或未能判定，或 CBMC 在該次執行中失敗，該次執行的任何結果都不採用，改用位元組陣列的區塊重跑（大小恰為所要求的，`tests/fixtures/library_models/allocations.c`）；重跑後仍不成立則為 `ERROR`，未能判定（記憶體用盡）則同其他未判定的性質：反例有效，不會通過。程式呼叫記憶體函式時直接使用位元組陣列，呼叫 `realloc` 時通常也是；harness 直接呼叫 `__CPROVER_allocate` 時拒絕 |
 | `malloc` `calloc` `realloc` 與輸出函式的 `errno` | 較窄：從不改變 `errno` | 配置失敗時 glibc 設為 `ENOMEM` | 程式使用 `errno` 時由自己的模型改為任意正值或不變；配置是否失敗由 `malloc_may_fail` 決定 |
 | `tolower` `toupper` | 負值引數（`EOF` 除外）不同 | glibc 把 -5 傳回為 251 | 自己的模型：引數必須是 `EOF` 或 `unsigned char` 的值 |
 | `__atomic_test_and_set` | 旗標值不是 0 或 1 時較窄 | 只有 1 視為已設定 | 自己的模型 |
