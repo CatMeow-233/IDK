@@ -12,7 +12,7 @@ from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
 from leanc.rules.float_quotients import DIVIDED_IN_PLACE, DIVIDED_VECTORS, DIVIDEND, DIVISOR, UNSURE_QUOTIENT
-from leanc.rules.inserted_checks import ZERO_DIVISOR
+from leanc.rules.inserted_checks import ZERO_DIVISOR, copied
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -152,7 +152,7 @@ def test_the_check_reads_the_target_as_the_division_does(tmp_path):
 @pytest.mark.usefixtures("needs_clang")
 def test_a_name_outside_ascii_is_kept(tmp_path):
     result, _ = converted(enum_context(tmp_path), f"{HEAD}float f(float größe, float y) {{ größe /= y; return größe; }}")
-    assert "(float)(größe) != 0" in result
+    assert f"(float)({copied('größe')}) != 0" in result
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

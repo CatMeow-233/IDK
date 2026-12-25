@@ -14,7 +14,7 @@ from leanc.rules.clang_tree import (
     CASTS, COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, RefusedCode, Wrap, children, end_offset, source_offset,
 )
 from leanc.rules.constant_values import EvaluatedCode
-from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value
+from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value, copied
 from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
@@ -172,7 +172,7 @@ class LiteralWrite:
     def checks(self) -> tuple[Wrap, ...]:
         if self.size is None:
             failure = WRITES_TO_A_LITERAL if self.is_certain else MAY_WRITE_TO_A_LITERAL
-            return (checked_value(self.pointer, f"{DECLARED} __typeof__({self.type_name})", f"!{LITERAL_TEST}({CHECKED_VALUE})", failure),)
+            return (checked_value(self.pointer, f"{DECLARED} __typeof__({copied(self.type_name)})", f"!{LITERAL_TEST}({CHECKED_VALUE})", failure),)
         writes_elsewhere = f"{CHECKED_VALUE} == 0 || !{LITERAL_TEST}({LEFT_VALUE})"
         return (
             _around(self.call, f"({{ void *{LEFT_VALUE} = 0; ", "; })"),

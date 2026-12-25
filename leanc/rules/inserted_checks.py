@@ -27,6 +27,7 @@ __all__ = [
     "checked_byte",
     "checked_place",
     "checked_value",
+    "copied",
     "size_of_an_element",
     "without_inserted_sizes",
 ]
@@ -86,8 +87,12 @@ def checked_place(place: dict, type_name: str, condition: str, failure: str) -> 
     return _around(place, f"(*({{ {type_name} *{CHECKED_VALUE} = ({type_name} *)&(", f"{_asserted(condition, failure)})")
 
 
+def copied(code: str) -> str:
+    return f"{SIZE_MARK}{code}{SIZE_MARK}"
+
+
 def size_of_an_element(array: str) -> str:
-    return f"{SIZE_MARK}sizeof(({array})[0]){SIZE_MARK}"
+    return copied(f"sizeof(({array})[0])")
 
 
 def without_inserted_sizes(text: str) -> str:

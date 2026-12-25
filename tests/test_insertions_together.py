@@ -8,8 +8,11 @@ from enum_operand_support import SOURCE
 from front_end_words_support import run_in
 
 from leanc.backends.cbmc.library_models import known_object_model
+from leanc.rules.constant_sites import constant_sites
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
-from leanc.rules.inserted_checks import KNOWN_OBJECT, NO_TRUTH_VALUE, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, ZERO_DIVISOR
+from leanc.rules.inserted_checks import (
+    KNOWN_OBJECT, NO_TRUTH_VALUE, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
+)
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 EVERY_CLASS = ("conversion", "enum-range", "float-overflow", "nan", "unsigned-overflow")
@@ -42,6 +45,22 @@ int main(void)
     int result = scaled(&one, ARGUMENTS);
     USE
     return 0;
+}}
+"""
+SIZES = f"""# 1 "{SOURCE}"
+struct header {{ unsigned char kind, length; }};
+struct packet {{ struct header header; unsigned char body[4]; }};
+typedef int lanes __attribute__((vector_size(4 * sizeof(int))));
+static const char *const names[] = {{"text"}};
+static void put(int *at, lanes *of) {{ *at = 1; *of = (lanes){{0}}; }}
+static int filled(unsigned char *frame, double *levels, double by, int (*rows)[2], int i, int (*use)(int *, lanes *), lanes *four)
+{{
+    *(frame + sizeof(struct header)) = 3;
+    *(frame + __builtin_offsetof(struct packet, body)) = 7;
+    levels[sizeof(int) - 3] /= by;
+    rows[_Alignof(int) - 4][i] = 5;
+    put(&rows[sizeof(char)][0], four);
+    return use((int *)(frame + sizeof(int)), four + sizeof(char)) + names[0][i];
 }}
 """
 WITH_AND_WITHOUT_POINTER_CHECKS = pytest.mark.parametrize("pointers", [False, True])
@@ -93,3 +112,13 @@ def test_each_check_still_reports_its_error(tmp_path, arguments, pointers):
 @WITH_AND_WITHOUT_POINTER_CHECKS
 def test_a_wrong_truth_value_is_still_reported(tmp_path, pointers):
     assert _failures(tmp_path, _program(SOUND[0], "", truth="2"), pointers=pointers) == {NO_TRUTH_VALUE}
+
+
+@pytest.mark.usefixtures("needs_clang")
+@WITH_AND_WITHOUT_POINTER_CHECKS
+def test_no_inserted_check_adds_a_size_constant(tmp_path, pointers):
+    read = checked_text(tmp_path / "project", SIZES, EVERY_CLASS)
+    checked = whole_program(read.with_pointer_checks if pointers else read)
+    assert all(failure in checked for failure in (WRITES_TO_A_LITERAL, UNSURE_QUOTIENT, OUTSIDE_THE_ARRAY))
+    found = constant_sites(without_inserted_sizes(checked), str, before_conversion=SIZES)
+    assert [site.text for site in found] == [site.text for site in constant_sites(SIZES, str)] and len(found) == 8

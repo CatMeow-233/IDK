@@ -9,7 +9,7 @@ from leanc.rules.clang_tree import (
     CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES, Wrap, children, end_offset, nodes, source_offset, spelled_type, wrapped,
 )
 from leanc.rules.constant_values import DOUBLE, FLOAT, EvaluatedCode
-from leanc.rules.inserted_checks import INSERTED_PREFIX
+from leanc.rules.inserted_checks import INSERTED_PREFIX, copied
 
 __all__ = ["DIVIDED_IN_PLACE", "DIVIDED_VECTORS", "DIVIDEND", "DIVISOR", "UNSURE_QUOTIENT", "quotient_checks"]
 
@@ -99,7 +99,7 @@ def _in_place(code: EvaluatedCode, node: dict, kind: str, inserted: tuple[Wrap, 
     target, divisor = children(node)
     if not _may_be_read_again(target):
         raise code.refusal(DIVIDED_IN_PLACE, node)
-    dividend = f"({kind})({_read_again(code.text, target, inserted)})"
+    dividend = f"({kind})({copied(_read_again(code.text, target, inserted))})"
     return Wrap(
         source_offset(divisor), end_offset(divisor), f"({{ {kind} {DIVISOR} = (", f"); {_assertion(dividend, kind)}; {DIVISOR}; }})"
     )
