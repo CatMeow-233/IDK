@@ -5,15 +5,18 @@ import selectors
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from enum import Enum
 
 from leanc.foundation.cpu_meter import CpuMeter
 
-__all__ = ["STDERR", "STDOUT", "PumpEnd", "ThreadedStreamPump", "stream_pump"]
+__all__ = ["STDERR", "STDOUT", "PumpEnd", "StopRule", "ThreadedStreamPump", "stream_pump"]
 
 PIPE_CHUNK_BYTES = 64 * 1024
 SELECT_POLL_INTERVAL_S = 0.25
 STDOUT, STDERR, STDIN, ABANDONED = "stdout", "stderr", "stdin", "abandoned"
+
+StopRule = Callable[[bytearray, CpuMeter], bool]
 
 
 class PumpEnd(Enum):
@@ -21,15 +24,23 @@ class PumpEnd(Enum):
     DEADLINE_PASSED = "deadline-passed"
     OUTPUT_CAP_EXCEEDED = "output-cap-exceeded"
     ABANDONED = "abandoned"
+    STOPPED = "stopped"
 
 
 class StreamPump:
     def __init__(
-        self, proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter
+        self,
+        proc: subprocess.Popen,
+        stdin_data: bytes | None,
+        max_output_bytes: int,
+        abandoned: int | None,
+        cpu: CpuMeter,
+        stop: StopRule | None,
     ):
         assert proc.stdout is not None and proc.stderr is not None
         self._proc = proc
         self._cpu = cpu
+        self._stop = stop
         self._max_output_bytes = max_output_bytes
         self._selector = selectors.DefaultSelector()
         self._selector.register(proc.stdout, selectors.EVENT_READ, STDOUT)
@@ -59,6 +70,8 @@ class StreamPump:
             if remaining <= 0:
                 return PumpEnd.DEADLINE_PASSED
             self._cpu.sample()
+            if self._stop is not None and self._stop(self.output[STDOUT], self._cpu):
+                return PumpEnd.STOPPED
             for key, _ in self._selector.select(timeout=min(remaining, SELECT_POLL_INTERVAL_S)):
                 if key.data == ABANDONED:
                     return PumpEnd.ABANDONED
@@ -197,7 +210,14 @@ class ThreadedStreamPump:
                 self._stdin_closed = True
 
 
-def stream_pump(proc: subprocess.Popen, stdin_data: bytes | None, max_output_bytes: int, abandoned: int | None, cpu: CpuMeter):
+def stream_pump(
+    proc: subprocess.Popen,
+    stdin_data: bytes | None,
+    max_output_bytes: int,
+    abandoned: int | None,
+    cpu: CpuMeter,
+    stop: StopRule | None,
+) -> StreamPump | ThreadedStreamPump:
     if os.name == "nt":
         return ThreadedStreamPump(proc, stdin_data, max_output_bytes)
-    return StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu)
+    return StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu, stop)

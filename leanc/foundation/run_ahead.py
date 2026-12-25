@@ -1,19 +1,23 @@
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import signal
+import tempfile
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from multiprocessing.connection import Connection, Pipe, wait
 from pathlib import Path
 from typing import NoReturn
 
-from leanc.foundation.runner import MIB, SIGNAL_EXIT_STATUS_BASE, Limits, ProcResult, run_command
+from leanc.foundation.runner import CPU_TIME, MIB, SIGNAL_EXIT_STATUS_BASE, Limits, ProcResult, run_command
 from leanc.foundation.sandbox import Sandbox, SandboxMounts
+from leanc.foundation.stream_pump import StopRule
 
-__all__ = ["Command", "Follow", "RunAhead", "default_jobs", "memory_budget_mb", "nothing_follows"]
+__all__ = ["Command", "Follow", "RunAhead", "SecondTry", "default_jobs", "memory_budget_mb", "nothing_follows"]
 
 MAX_DEFAULT_JOBS = 4
 MEMORY_OF_AN_UNLIMITED_RUN_MB = 1024
@@ -23,6 +27,16 @@ AVAILABLE_MEMORY = "MemAvailable:"
 CGROUP = Path("/sys/fs/cgroup")
 KIB_PER_MIB = 1024
 SIGNALS_FOR_LEANC = (signal.SIGINT, signal.SIGTERM)
+TEMPORARY_FILES_VARIABLE = "TMPDIR"
+SHARE_OF_THE_LIMIT_MEASURED_WHEN_THE_KERNEL_STOPS_A_PROCESS = 0.9
+
+
+@dataclass(frozen=True)
+class SecondTry:
+    args: tuple[str, ...]
+    directories: tuple[str, ...]
+    stuck: Callable[[float], StopRule]
+    answered: Callable[[ProcResult], bool]
 
 
 @dataclass(frozen=True)
@@ -35,6 +49,7 @@ class Command:
     sandbox: Sandbox | None = None
     mounts: SandboxMounts | None = None
     outputs: tuple[str, ...] = ()
+    second_try: SecondTry | None = None
     leftovers: tuple[str, ...] = field(default=(), compare=False)
 
     @property
@@ -46,6 +61,37 @@ class Command:
 
     def result(self, abandoned: int | None = None) -> ProcResult:
         _remove(self.outputs)
+        if self.second_try is None:
+            return self._run(abandoned)
+        first = self._run(abandoned, self.second_try.stuck(self.limits.timeout_s))
+        if not first.stopped:
+            return first
+        limit_s = math.ceil(self.limits.timeout_s)
+        second = self._second_run(self.second_try, limit_s, abandoned)
+        if second.timed_out or self.second_try.answered(second):
+            return _after([first], second)
+        if second.cpu_s >= limit_s * SHARE_OF_THE_LIMIT_MEASURED_WHEN_THE_KERNEL_STOPS_A_PROCESS:
+            return _after([first], replace(second, timed_out=True, time_limit=f"{limit_s} {CPU_TIME}"))
+        return _after([first, second], self._run(abandoned))
+
+    def _second_run(self, second_try: SecondTry, limit_s: int, abandoned: int | None) -> ProcResult:
+        mounts = self.mounts or SandboxMounts()
+        with self._folder_for_temporary_files() as folder:
+            second = replace(
+                self,
+                argv=(*self.argv, *second_try.args),
+                env={**self.env, TEMPORARY_FILES_VARIABLE: folder},
+                mounts=replace(mounts, ro=[*mounts.ro, *second_try.directories]),
+            )
+            return second._run(abandoned, lambda _, cpu: cpu.sampled_s >= limit_s)
+
+    def _folder_for_temporary_files(self) -> AbstractContextManager[str]:
+        folder = self.env[TEMPORARY_FILES_VARIABLE]
+        if self.sandbox is not None and self.sandbox.active:
+            return nullcontext(folder)
+        return tempfile.TemporaryDirectory(dir=folder, ignore_cleanup_errors=True)
+
+    def _run(self, abandoned: int | None, stop: StopRule | None = None) -> ProcResult:
         return run_command(
             self.argv,
             cwd=self.cwd,
@@ -55,6 +101,7 @@ class Command:
             sandbox=self.sandbox,
             mounts=self.mounts,
             abandoned=abandoned,
+            stop=stop,
         )
 
 
@@ -63,6 +110,16 @@ Follow = Callable[[ProcResult], None]
 
 def nothing_follows(_: ProcResult) -> None:
     return None
+
+
+def _after(earlier: Sequence[ProcResult], last: ProcResult) -> ProcResult:
+    runs = (*earlier, last)
+    return replace(
+        last,
+        earlier=tuple(replace(run, stdout="") for run in earlier),
+        cpu_s=sum(run.cpu_s for run in runs),
+        duration_s=sum(run.duration_s for run in runs),
+    )
 
 
 def _remove(outputs: Iterable[str]) -> None:

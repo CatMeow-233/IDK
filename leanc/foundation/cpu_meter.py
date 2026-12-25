@@ -26,9 +26,9 @@ class CpuMeter:
     sampled_at: float
     sampled_s: float = 0.0
 
-    def sample(self) -> None:
+    def sample(self, at_once: bool = False) -> None:
         now = time.monotonic()
-        if now - self.sampled_at < SAMPLE_INTERVAL_S:
+        if now - self.sampled_at < SAMPLE_INTERVAL_S and not at_once:
             return
         try:
             used_s = _cpu_ticks(str(self.pid)) / os.sysconf("SC_CLK_TCK")

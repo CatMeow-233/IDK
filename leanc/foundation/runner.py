@@ -22,7 +22,7 @@ from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import Redaction, environment_redaction
 from leanc.foundation.sandbox import Sandbox, SandboxKind, SandboxMounts
-from leanc.foundation.stream_pump import STDERR, STDOUT, PumpEnd, stream_pump
+from leanc.foundation.stream_pump import STDERR, STDOUT, PumpEnd, StopRule, stream_pump
 
 POSIX_DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DARWIN_EXTRA_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin"
@@ -98,6 +98,8 @@ class ProcResult:
     display_argv: list[str] = field(default_factory=list)
     time_limit: str = ""
     cpu_s: float = 0.0
+    stopped: bool = False
+    earlier: tuple[ProcResult, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -329,6 +331,7 @@ def run_command(
     sandbox: "Sandbox | None" = None,
     mounts: "SandboxMounts | None" = None,
     abandoned: int | None = None,
+    stop: StopRule | None = None,
 ) -> ProcResult:
     display_argv = _validated_argv(argv)
     requested = limits or Limits()
@@ -368,7 +371,7 @@ def run_command(
 
     deadline = start + float(limits.timeout_s)
     cpu = CpuMeter(proc.pid, start)
-    pump = stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu)
+    pump = stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu, stop)
     pump_end = pump.run_until(deadline)
     if pump_end is not PumpEnd.OUTPUTS_CLOSED:
         _kill_group(proc)
@@ -404,4 +407,5 @@ def run_command(
         display_argv=display_argv,
         time_limit=time_limit,
         cpu_s=cpu.at_most_s(),
+        stopped=pump_end is PumpEnd.STOPPED,
     )
