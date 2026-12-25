@@ -17,6 +17,7 @@ INTERNAL_NAME_PREFIXES = (
 )
 RESERVED_IDENTIFIER_PREFIX = "__"
 INTERNAL_NAME_MARKERS = ("$", "#")
+HIDDEN_EXPRESSION = "(...)"
 INTERNAL_FUNCTION_PREFIXES = ("__CPROVER", "__VERIFIER")
 SCOPE_SEPARATOR = "::"
 CPROVER_TYPE_ALIASES = (
@@ -45,7 +46,7 @@ def clean_name(name: str | None) -> str:
 
 
 def without_inserted_names(description: str) -> str:
-    return _CHECKED_EXPRESSION_RE.sub("(...)", description)
+    return _CHECKED_EXPRESSION_RE.sub(HIDDEN_EXPRESSION, description)
 
 
 def is_internal_name(name: str | None) -> bool:

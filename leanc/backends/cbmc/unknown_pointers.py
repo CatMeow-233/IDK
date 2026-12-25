@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator, Sequence
 
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL
 from leanc.backends.cbmc.library_models import MEMORY_HELPER_PREFIX
+from leanc.backends.counterexample.names import HIDDEN_EXPRESSION, without_inserted_names
 from leanc.foundation.models import Diagnostic
 from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, LOAD, Unit, called_function, inner, nodes, type_text
@@ -23,7 +24,9 @@ NULL_TARGET = "object_descriptor(NULL-object, "
 UNKNOWN_TARGET_RE = re.compile(r"unknown|object_descriptor\((?:integer_address,.*|[^,]*\$object[!@#\d]*,.*)\)")
 RENAMING_RE = re.compile(r"[!@#]\d+")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
+READ_AS_A_BYTE_RE = re.compile(r"cast\((.*), unsignedbv\[8\]\*\)")
 MAX_POINTER_CHARS = 80
+COMPUTED = "a computed pointer (to an array element or a _Bool)"
 GIVEN_TO_A_MEMORY_FUNCTION = "a pointer that a memory function such as memcpy() gets"
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in {function}()"
 UNKNOWN_OBJECT = (
@@ -37,8 +40,9 @@ def _shown(pointer: str) -> str:
     if _is_a_memory_helper(pointer):
         return GIVEN_TO_A_MEMORY_FUNCTION
     scope = SCOPE_RE.search(pointer)
-    name = SCOPE_RE.sub("", RENAMING_RE.sub("", pointer)).replace("..", ".").replace("[[", "[").replace("]]", "]")
-    return name[:MAX_POINTER_CHARS] + (f" in {scope[1]}()" if scope else "")
+    name = SCOPE_RE.sub("", RENAMING_RE.sub("", READ_AS_A_BYTE_RE.sub(r"\1", pointer)))
+    name = without_inserted_names(name.replace("..", ".").replace("[[", "[").replace("]]", "]"))
+    return (COMPUTED if name.startswith(HIDDEN_EXPRESSION) else name[:MAX_POINTER_CHARS]) + (f" in {scope[1]}()" if scope else "")
 
 
 def _is_a_memory_helper(pointer: str) -> bool:

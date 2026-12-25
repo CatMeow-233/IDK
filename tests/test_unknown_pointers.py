@@ -16,7 +16,7 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
 from leanc.backends.cbmc.program_inputs import prepare_inputs
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import COMPUTED, UNKNOWN_POINTER_RULE_ID, unknown_pointers
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.reasons import Reason
@@ -52,6 +52,12 @@ CHOSEN_BY_A_CONDITION = {
     "struct view v; if (nondet_bool()) v.cell = second; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
     "struct view v; if (nondet_bool()) v.cell = second; __CPROVER_assume(is_valid(&v)); STORE(v.cell)": "v.cell in main()",
     "struct view v[2]; if (nondet_bool()) v[1].cell = second; EITHER(v[1].cell) STORE(v[1].cell)": "v[1].cell in main()",
+}
+FLAGS = "static _Bool on[2], off[2]; unsigned char *byte = (unsigned char *)on; (void)byte; _Bool *p; __CPROVER_assume(p == on || p == off); "
+ACCESSES_OF_FLAGS = {
+    "first[0] = p[0] + p[1] + 2;": ["p + 1 in main()", "p in main()"],
+    "first[0] = 1; p[1] |= 1;": [f"{COMPUTED} in main()"],
+    "int k = nondet_int(); __CPROVER_assume(k == 0 || k == 1); struct { int used, last[2]; } own; int *q; EITHER(q) q[k] = 9;": [f"{COMPUTED} in main()"],
 }
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in main()"
 AN_ADDRESS = "unsigned long a = nondet_ulong(); __CPROVER_assume(a == (unsigned long)first || a == (unsigned long)second);"
@@ -187,6 +193,13 @@ def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool
 @pytest.mark.parametrize("statements", CHOSEN_BY_A_CONDITION)
 def test_cbmc_loses_a_store_through_a_pointer_that_a_condition_chooses(tmp_path, statements):
     assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, [CHOSEN_BY_A_CONDITION[statements]])
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("statements", ACCESSES_OF_FLAGS)
+def test_a_pointer_is_named_as_written_or_as_computed_but_never_by_an_inserted_name(tmp_path, statements):
+    flags = FLAGS if "p[" in statements else ""
+    assert store_is_seen_and_pointers_reported(tmp_path, program(flags + statements))[1] == ACCESSES_OF_FLAGS[statements]
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
