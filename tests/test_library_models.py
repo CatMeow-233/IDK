@@ -13,9 +13,11 @@ from leanc.backends.cbmc.library_models import (
     ARGUMENTS_NOT_VISIBLE,
     ASSIGNED_RANGE_HOOK,
     BYTES_LOST,
+    DECLARED_WITH_ANOTHER_KIND_OF_TYPE,
     FORMAT_REMEDY,
     MODEL_NOT_MEASURED,
     PADDING_COMPARED,
+    RefusedCall,
     called_library_functions,
     library_models,
     model_sections,
@@ -23,6 +25,7 @@ from leanc.backends.cbmc.library_models import (
 )
 from leanc.backends.cbmc.object_sizes import ALLOCATORS, ObjectSizes, object_sizes
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
+from leanc.foundation.models import Location
 from leanc.rules.c_names import (
     C23_STRING_TO_NUMBER_FUNCTIONS,
     LIBRARY_FUNCTIONS_WITH_CBMC_MODEL,
@@ -446,6 +449,35 @@ def test_the_refused_calls_of_a_program_carry_their_place_and_reason(tmp_path, n
     assert MODEL_NOT_MEASURED in found[24, "getenv"].reason
     assert found[24, "getenv"].location.function == "w_calls" and found[24, "getenv"].location.file == CALLS_FILE
     assert len(refused) == len(FORMAT_LINES) + 1 + len(PADDED_LINES) + len(POINTER_LINES) + 1
+
+
+TYPES = """typedef struct {{ int quot, rem; }} pair; typedef struct {{ float real; }} single; typedef union {{ long whole; double real; }} either;
+typedef int lanes __attribute__((vector_size(8))); typedef struct {{ struct {{ lanes at[1]; }} in; }} nested; typedef float _Complex complex;
+{declared}
+void w_calls(void) {{ {call}; }}
+"""
+INTEGER_REGISTERS = {
+    "long strtol(const char *, char **, int)": "strtol(0, 0, 0)", "char *strtol(const char *, char **, int)": "strtol(0, 0, 0)",
+    "pair div(int, int)": "div(1, 1)", "float *malloc(unsigned long)": "malloc(1)", "int isdigit(unsigned)": "isdigit(1)", "void free(double *)": "free(0)",
+}
+FLOATING_REGISTERS = {
+    "float fabsf(float)": "fabsf(1)", "double copysign(double, double)": "copysign(1, 1)", "long double fabsl(long double)": "fabsl(1)",
+}
+OTHER_REGISTERS = {
+    "float atoi(const char *)": "atoi(0)", "int isdigit(float)": "isdigit(1)", "single toupper(int)": "toupper(1)", "either labs(long)": "labs(1)",
+    "lanes strtol(const char *, char **, int)": "strtol(0, 0, 0)", "nested div(int, int)": "div(1, 1)", "complex strtoul(const char *, char **, int)":
+    "strtoul(0, 0, 0)", "float rand()": "rand()", "double strlen(const char *)": "strlen(0)", "long fabs(double)": "fabs(1)",
+    "double copysign(double, long)": "copysign(1, 1)", "long atol(double)": "atol(1)", "long strtol(const char *, char **, float)": "strtol(0, 0, 0)",
+}
+
+
+@pytest.mark.parametrize("declared, call", (INTEGER_REGISTERS | FLOATING_REGISTERS | OTHER_REGISTERS).items())
+def test_a_modelled_function_declared_for_other_registers_is_refused(tmp_path, needs_cbmc, declared, call):
+    (tmp_path / CALLS_FILE).write_text(TYPES.format(declared=f"extern {declared};", call=call))
+    table = _symbol_table(tmp_path, Path(CALLS_FILE))
+    refused = refused_calls(table, called_library_functions([table])[0])
+    place = Location(file=CALLS_FILE, line=3)
+    assert refused == ([RefusedCall(call.partition("(")[0], DECLARED_WITH_ANOTHER_KIND_OF_TYPE, place)] if declared in OTHER_REGISTERS else [])
 
 
 def test_a_called_function_without_a_visible_reference_is_refused_without_a_place(tmp_path, needs_cbmc):

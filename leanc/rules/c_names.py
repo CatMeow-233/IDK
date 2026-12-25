@@ -15,6 +15,7 @@ __all__ = [
     "LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL",
     "LIBRARY_FUNCTIONS_WITH_CBMC_MODEL",
     "NUMBER_FUNCTIONS",
+    "QUOTIENT_FUNCTIONS",
     "STRING_TO_NUMBER_FUNCTIONS",
     "TERMINATION_NAMES",
     "forbidden_definition",
@@ -31,7 +32,8 @@ CHARACTER_FUNCTIONS: frozenset[str] = frozenset(
 )
 STRING_TO_NUMBER_FUNCTIONS: frozenset[str] = frozenset({"strtol", "strtoll", "strtoul", "strtoull"})
 C23_STRING_TO_NUMBER_FUNCTIONS: frozenset[str] = frozenset(f"__isoc23_{name}" for name in STRING_TO_NUMBER_FUNCTIONS)
-NUMBER_FUNCTIONS: frozenset[str] = STRING_TO_NUMBER_FUNCTIONS | {"atoi", "atol", "atoll", "div", "ldiv", "lldiv"}
+QUOTIENT_FUNCTIONS: frozenset[str] = frozenset({"div", "ldiv", "lldiv"})
+NUMBER_FUNCTIONS: frozenset[str] = STRING_TO_NUMBER_FUNCTIONS | QUOTIENT_FUNCTIONS | {"atoi", "atol", "atoll"}
 LIBRARY_FUNCTIONS_WITH_CBMC_MODEL: frozenset[str] = CHARACTER_FUNCTIONS | NUMBER_FUNCTIONS | frozenset(
     {
         "memcpy", "memmove", "memset", "bzero", "memcmp",

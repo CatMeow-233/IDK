@@ -8,7 +8,9 @@ from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS
-from leanc.backends.cbmc.library_models import LIBRARY_MODEL_RULE_ID, NOT_A_READ_OF_THE_TABLE, model_sections
+from leanc.backends.cbmc.library_models import (
+    DECLARED_WITH_ANOTHER_KIND_OF_TYPE, LIBRARY_MODEL_RULE_ID, LOCALE_CHANGED, MODEL_NOT_MEASURED, NOT_A_READ_OF_THE_TABLE, model_sections,
+)
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL
 from leanc.foundation.models import StageResult
@@ -35,6 +37,7 @@ LONG_LITERAL = 'return puts("a literal longer than the unwinding bound") < 0;'
 UNTERMINATED = "text[4] = 'x';\n    return fputs(text, stdout) < 0;"
 HEADER_CALL = "#include <locale.h>\n#define W_LOCALE(value) (setlocale((value), \"C\") != NULL)\n"
 CHANGES_THE_LOCALE = "return W_LOCALE(text[0]) != 0;"
+LOCALE_BODY = "char *setlocale(int category, const char *name) { static char given[2]; return category != 0 && name != NULL ? given : NULL; }\n"
 LOCALE_LINE = 11
 THREE_PROBLEMS = "size_t low = (size_t)table & 1;\n    low = low++ + 1;\n    return W_LOCALE(text[0]) != low;"
 SMALL_STREAM = 'return fputs("x", (FILE *)(void *)text) < 0;'
@@ -212,6 +215,28 @@ def test_a_function_whose_model_is_not_measured_is_refused_with_its_place(tmp_pa
     assert [item.location.line for item in result.diagnostics if item.rule_id == LIBRARY_MODEL_RULE_ID] == [LOCALE_LINE]
     (code,) = [code for code in stage_reason_codes(result) if code.code is Reason.UNMODELLED_CALLEE]
     assert code.location.line == LOCALE_LINE and code.detail.startswith("setlocale()")
+
+
+@pytest.mark.parametrize(
+    ("read", "undefined", "defined"),
+    [
+        ("isalpha((unsigned char)text[0]) != 0", f"setlocale() {LOCALE_CHANGED}", Outcome.INCONCLUSIVE),
+        ("(unsigned)text[0] > 9", f"setlocale() is called; {MODEL_NOT_MEASURED}", Outcome.PASS),
+    ],
+    ids=["beside a class", "alone"],
+)
+def test_a_body_of_the_harness_does_not_change_the_locale_of_the_own_models(tmp_path, needs_cbmc, needs_dwarfdump, read, undefined, defined):
+    body, extra = f"if (!W_LOCALE(text[0])) return 0;\n    return {read};", "#include <ctype.h>\n" + HEADER_CALL
+    without_a_body = _verified(tmp_path / "undefined", body, extra=extra)
+    assert without_a_body.outcome is Outcome.INCONCLUSIVE and undefined in without_a_body.summary, without_a_body.summary
+    with_a_body = _verified(tmp_path / "defined", body, extra=extra, harness=HARNESS + LOCALE_BODY)
+    assert with_a_body.outcome is defined and (undefined in with_a_body.summary) is (defined is not Outcome.PASS), with_a_body.summary
+
+
+def test_a_library_function_with_a_wrong_floating_type_is_refused_at_its_declaration(tmp_path, needs_cbmc, needs_dwarfdump):
+    source = 'extern float atoi(const char *);\n#include "w.h"\nunsigned w_tally(const unsigned char *table, size_t count)\n{\n    return count > 9 && atoi((const char *)table) > 0;\n}\n'
+    result = run_cbmc(layout_project(tmp_path, source=source, header=HEADER.format(extra="")))
+    assert result.outcome is Outcome.INCONCLUSIVE and f"{SOURCE_FILE}:1: atoi() {DECLARED_WITH_ANOTHER_KIND_OF_TYPE}" in result.summary
 
 
 def test_a_refused_call_hides_no_other_problem(tmp_path, needs_cbmc, needs_dwarfdump):
