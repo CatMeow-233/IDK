@@ -8,6 +8,7 @@ __all__ = [
     "BEYOND_THE_BIT_FIELD",
     "BEYOND_THE_FLOAT",
     "BEYOND_THE_NARROW_TYPE",
+    "BYTE",
     "CHECKED_VALUE",
     "INSERTED_NAME_RE",
     "INSERTED_PREFIX",
@@ -20,11 +21,12 @@ __all__ = [
     "RIGHT_VALUE",
     "ZERO_DIVISOR",
     "asserted_before",
+    "checked_byte",
     "checked_place",
     "checked_value",
 ]
 
-INSERTED_PREFIX = "lean_c_"
+INSERTED_PREFIX, BYTE = "lean_c_", "unsigned char"
 INSERTED_NAME_RE = re.compile(rf"(?<![\w$]){INSERTED_PREFIX}\w*")
 CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = f"{INSERTED_PREFIX}value", f"{INSERTED_PREFIX}left", f"{INSERTED_PREFIX}right"
 OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the value does not fit the type, or is not a number)"
@@ -61,6 +63,10 @@ def asserted_before(node: dict, condition: str, failure: str) -> Wrap:
 
 def checked_value(node: dict, type_name: str, condition: str, failure: str) -> Wrap:
     return _around(node, f"({{ {type_name} {CHECKED_VALUE} = (", _asserted(condition, failure))
+
+
+def checked_byte(place: dict, condition: str, failure: str) -> Wrap:
+    return _around(place, f"({{ {BYTE} {CHECKED_VALUE} = *({BYTE} *)&(", _asserted(condition, failure))
 
 
 def checked_place(place: dict, type_name: str, condition: str, failure: str) -> Wrap:
