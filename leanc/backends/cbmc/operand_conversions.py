@@ -39,6 +39,7 @@ from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.truth_values import truth_value_checks
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
+from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.writable_literals import refuse_writable_literals
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -241,6 +242,13 @@ class _Unit:
         return _Insertions(replace(rewrite, operands=casts), mandatory, optional, truth_values, enum_reads, statements, accesses)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
+        whole = self.read_every_function(text, root, tree)
+        if isinstance(whole.checked, str):
+            return whole
+        root, used = without_unused_library_functions(root, clang_view(text), text)
+        return whole if used == text else self.read_every_function(used, root, tree)
+
+    def read_every_function(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)
         try:
             inserted = self.insertions(root, view, elements)
