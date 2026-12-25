@@ -7,22 +7,26 @@ from typing import NamedTuple
 
 __all__ = [
     "ALTERNATIVE", "CHARACTER", "LEFT", "NUMBERS", "OMITTED", "PERCENT", "POINTER", "SIGN", "SIGNED_NUMBERS", "SPACE", "STAR", "STRING",
-    "ZERO", "Conversion", "ReadArgument", "Part", "conversions", "format_and_lengths", "lengths_behind_the_format", "parsed_format",
+    "ZERO", "Conversion", "Part", "ReadArgument", "conversions", "format_and_lengths", "lengths_behind_the_format", "parsed_format",
     "read_arguments",
 ]
 
 LEFT, SIGN, SPACE, ALTERNATIVE, ZERO = "-", "+", " ", "#", "0"
 NUMBERS, CHARACTER, STRING, POINTER, PERCENT = "diouxX", "c", "s", "p", "%"
-SIGNED_NUMBERS, ALTERNATIVE_NUMBERS = "di", "oxX"
+SIGNED_NUMBERS, ALTERNATIVE_NUMBERS, FLOATING_NUMBERS = "di", "oxX", "aAeEfFgG"
 STAR, OMITTED = "*", None
-INT_BITS, LONG_BITS = 32, 64
+INT_BITS, LONG_BITS, LONG_DOUBLE_BITS = 32, 64, 128
+LENGTH_OF_A_LONG_DOUBLE = "L"
 BITS_OF_LENGTH = {"hh": 8, "h": 16, "": INT_BITS, **dict.fromkeys(("l", "ll", "j", "z", "t"), LONG_BITS)}
 END_OF_THE_FORMAT, LENGTHS_MARK = "\0", "lean_c_lengths:"
 INT_MAX = 2 ** (INT_BITS - 1) - 1
 CONVERSION_RE = re.compile(
-    r"%(?P<flags>[-+ #0']*)(?P<width>\*|\d+)?(?:\.(?P<precision>\*|\d*))?"
-    rf"(?:(?P<length>hh|h|ll|l|j|z|t|L)?(?P<value>[{NUMBERS}aAeEfFgG{CHARACTER}{POINTER}])|(?P<text>[{STRING}{PERCENT}]))"
+    r"%(?P<flags>[-+ #0']*)(?P<width>\*|[0-9]{1,10})?(?:\.(?P<precision>\*|[0-9]{0,10}))?"
+    rf"(?P<length>(?:hh?|ll?|j|z|t)(?=[{NUMBERS}])|l(?=[{FLOATING_NUMBERS}{CHARACTER}])|{LENGTH_OF_A_LONG_DOUBLE}(?=[{FLOATING_NUMBERS}]))?"
+    rf"(?P<kind>[{NUMBERS}{FLOATING_NUMBERS}{CHARACTER}{POINTER}{STRING}{PERCENT}])"
 )
+LENGTH_OF_AN_ARGUMENT = "[0-9]{1,19}=[0-9]{1,19}"
+LENGTHS_RE = re.compile(rf"{END_OF_THE_FORMAT}{LENGTHS_MARK}({LENGTH_OF_AN_ARGUMENT}(?:,{LENGTH_OF_AN_ARGUMENT})*)\Z")
 FLAGS_WITH_A_MEANING = {
     **dict.fromkeys(SIGNED_NUMBERS, {LEFT, SIGN, SPACE, ZERO}), "u": {LEFT, ZERO},
     **dict.fromkeys(ALTERNATIVE_NUMBERS, {LEFT, ALTERNATIVE, ZERO}), **dict.fromkeys((CHARACTER, STRING, POINTER), {LEFT}),
@@ -43,14 +47,10 @@ class Conversion:
         return BITS_OF_LENGTH[self.length]
 
     @property
-    def precision_is_an_argument(self) -> bool:
-        return self.precision == STAR
-
-    @property
     def is_defined(self) -> bool:
         if self.kind == PERCENT:
             return self.spelled == PERCENT * 2
-        if self.length not in (BITS_OF_LENGTH if self.kind in NUMBERS else ("",)):
+        if self.length and self.kind not in NUMBERS:
             return False
         numbers = [int(number) for number in (self.width, self.precision) if number and number != STAR]
         takes_a_precision = self.kind in NUMBERS or self.kind == STRING
@@ -69,7 +69,13 @@ class ReadArgument(NamedTuple):
 
     @property
     def bits(self) -> int:
-        return LONG_BITS if self.is_pointer else max(INT_BITS, INT_BITS if self.is_star else self.conversion.bits)
+        if self.is_floating:
+            return LONG_DOUBLE_BITS if self.conversion.length == LENGTH_OF_A_LONG_DOUBLE else LONG_BITS
+        return max(INT_BITS, self.conversion.bits) if not self.is_star and self.conversion.kind in NUMBERS else INT_BITS
+
+    @property
+    def is_floating(self) -> bool:
+        return not self.is_star and self.conversion.kind in FLOATING_NUMBERS
 
     @property
     def is_pointer(self) -> bool:
@@ -81,8 +87,9 @@ class ReadArgument(NamedTuple):
 
 
 def _conversion(match: re.Match[str]) -> Conversion:
-    kind, length = match["value"] or match["text"], match["length"] or ""
-    return Conversion(match.group(), kind, match["flags"], match["width"] or "", match["precision"], length)
+    precision = match["precision"]
+    written = f"{int(precision)}" if precision and precision != STAR else precision
+    return Conversion(match.group(), match["kind"], match["flags"], match["width"] or "", written, match["length"] or "")
 
 
 def lengths_behind_the_format(lengths: Mapping[int, int]) -> str:
@@ -90,8 +97,8 @@ def lengths_behind_the_format(lengths: Mapping[int, int]) -> str:
 
 
 def format_and_lengths(literal: str) -> tuple[str, dict[int, int]]:
-    _, mark, listed = literal.rpartition(f"{END_OF_THE_FORMAT}{LENGTHS_MARK}")
-    pairs = [pair.split("=") for pair in listed.split(",")] if mark else []
+    listed = LENGTHS_RE.search(literal)
+    pairs = [pair.split("=") for pair in listed[1].split(",")] if listed else []
     return literal.partition(END_OF_THE_FORMAT)[0], {int(argument): int(length) for argument, length in pairs}
 
 

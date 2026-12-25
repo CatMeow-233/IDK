@@ -4,14 +4,17 @@ import re
 
 import pytest
 from check_agreement_support import checked_text
-from record_layout_support import HARNESS, SOURCE_FILE, layout_project
+from library_model_support import run_tool, symbol_table
+from record_layout_support import HARNESS, SOURCE_FILE, UNIT, layout_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.format_calls import LITERAL_FORMAT, PLAIN_CONVERSIONS
+from leanc.backends.cbmc.format_calls import CAST_THE_ARGUMENT, LITERAL_FORMAT, PLAIN_CONVERSIONS
+from leanc.backends.cbmc.library_models import called_library_functions, refused_calls
 from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_FITS
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import CHECKED_VALUE, TEXT_BEYOND_THE_ARRAY
+from leanc.toolchain.tools import find_clang
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -38,6 +41,7 @@ PROMOTED = {
     'snprintf(out, 9, "%d", c)': ["((int)(c))"], 'sprintf(out, "%d%d", p->on, p->few)': ["((int)(p->on))", "((int)(p->few))"],
     'sprintf(out, "%u", color)': ["((unsigned int)(color))"], 'sprintf(out, "%u", p->kind)': ["((int)(p->kind))"], 'sprintf(out, "%d", k < 1)': ["((int)(k < 1))"],
     'sprintf(out, "%ld%s%c", 1L, out, 97)': ["((long)(1L))", "((int)(97))"], 'sprintf(out, "%s", out)': [],
+    'printf("%.*s%f", p->on, out, 1.5f)': ["((int)(p->on))"],
 }
 LENGTHS = {
     'printf("%s %d\\n" "%s", p->name, k, table[k])': '"%s %d\\n" "%s" "\\0" "lean_c_lengths:0=8,2=5"',
@@ -82,6 +86,44 @@ def test_an_argument_gets_the_type_that_the_build_passes(tmp_path, code):
 def test_a_call_in_the_place_of_another_text_keeps_its_own_steps(tmp_path):
     text = _checked(tmp_path, 'sprintf(p->name + sprintf(p->name + k, "x"), "x")').partition("return")[2]
     assert text.index("(lean_c_step0 = (({ long lean_c_step0; ") < text.index("(lean_c_step0 = (k))") < text.index("long lean_c_place = 0 + lean_c_step0;")
+
+
+VALUES = {
+    "int": "7", "unsigned": "7", "char": "'x'", "short": "7", "_Bool": "1", "enum color": "GREEN", "long": "7", "size_t": "7", "float": "1.5f", "double": "1.5",
+    "long double": "1.5", "char *": '"text"', "const byte *": '(const byte *)"text"', "const void *": '"text"', "int *": "(int *)0", "struct pair": "{1, 2}",
+    "struct big": "{1, 2, 3}",
+}
+CONVERSIONS = ("%d", "%hhd", "%hu", "%ld", "%llx", "%jd", "%zu", "%td", "%c", "%lc", "%f", "%.2e", "%lg", "%Lf", "%s", "%5.3s", "%p", "%*d", "%.*f")
+PRINTED = [(conversion, name) for conversion in CONVERSIONS for name in VALUES]
+FITTING = 6 * 6 + 5 * 2 + 4 * 2 + 1 + 2 * 3 + 4
+CALLED_WITH = """typedef unsigned long size_t; typedef unsigned char byte; enum color { RED, GREEN }; struct pair { int a, b; }; struct big { long a, b, c; };
+int printf(const char *, ...);
+int main(void)
+{
+"""
+
+
+def _program_that_prints(printed: list[tuple[str, str]]) -> str:
+    values = "".join(f"    {name} v{at} = {value};\n" for at, (name, value) in enumerate(VALUES.items()))
+    names = list(VALUES)
+    calls = "".join(f'    printf("{text}|%s\\n", {"3, " if "*" in text else ""}v{names.index(name)}, "end");\n' for text, name in printed)
+    return f'# 1 "{UNIT}"\n{CALLED_WITH}{values}{calls}    return 0;\n}}\n'
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_an_argument_is_admitted_where_the_c_library_finds_it_and_refused_where_clang_warns(tmp_path):
+    first = CALLED_WITH.count("\n") + len(VALUES) + 1
+    text = checked_text(tmp_path, _program_that_prints(PRINTED), ()).text
+    (tmp_path / UNIT).write_text(text)
+    table = symbol_table(tmp_path, UNIT)
+    refused = {call.location.line - first for call in refused_calls(table, called_library_functions([table])[0])}
+    (tmp_path / UNIT).write_text(_program_that_prints(PRINTED))
+    warnings = run_tool([str(find_clang()), "-fsyntax-only", "-Wno-everything", "-Wformat", "-fno-caret-diagnostics", UNIT], tmp_path).stderr
+    assert refused <= {int(line) - first for line in re.findall(rf"^{UNIT}:(\d+):", warnings, re.M)}
+    admitted = [pair for at, pair in enumerate(PRINTED) if at not in refused]
+    (tmp_path / UNIT).write_text(_program_that_prints(admitted))
+    assert run_tool([str(find_clang()), "-w", UNIT, "-o", "printing"], tmp_path).returncode == 0
+    assert run_tool(["./printing"], tmp_path).stdout.count("|end\n") == len(admitted) == FITTING
 
 
 SOURCE = """#include "w.h"
@@ -139,6 +181,7 @@ WRONG = {
 }
 REFUSED = {
     "a floating-point text": ('snprintf(out, sizeof out, "%.1f", 1.5);\n    return out[1] == \'.\' ? total : 9999;', PLAIN_CONVERSIONS),
+    "a double for an integer": ('printf("%d %s\\n", 1.5, key);\n    return total;', CAST_THE_ARGUMENT),
     "a chosen format": ('snprintf(out, sizeof out, count ? "%d" : "%u", 1);\n    return out[0] == \'1\' ? total : 9999;', LITERAL_FORMAT),
 }
 
@@ -165,9 +208,9 @@ def test_the_bounded_gate_finds_a_text_that_does_not_fit(tmp_path, name):
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 @pytest.mark.parametrize("name", REFUSED)
-def test_a_text_that_is_not_modelled_gives_neither_a_pass_nor_a_counterexample(tmp_path, name):
+def test_a_call_that_is_not_modelled_gives_neither_a_pass_nor_a_counterexample(tmp_path, name):
     body, remedy = REFUSED[name]
     result = _verified(tmp_path, body)
     assert result.outcome is Outcome.INCONCLUSIVE and result.failures == [], result.summary
     assert result.summary.endswith(remedy) and f"{SOURCE_FILE}:14" in result.summary
-    assert result.details["vacuity"] == {"status": "skipped", "probes": {}}
+    assert (result.details["vacuity"] == {"status": "skipped", "probes": {}}) == body.startswith("snprintf")

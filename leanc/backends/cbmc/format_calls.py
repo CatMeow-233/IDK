@@ -14,11 +14,12 @@ __all__ = [
     "Formats", "format_problem", "formats_in_use",
 ]
 
-INTEGER_TYPES = frozenset({"signedbv", "unsignedbv"})
+INTEGER_TYPES, FLOATING_TYPE = frozenset({"signedbv", "unsignedbv"}), "floatbv"
+PROMOTED_FLOAT = ("32", "64")
 POINTER_TYPE, ANY_TYPE, BYTE_WIDTH = "pointer", "empty", "8"
 UNREAD_BYTE = "\ufffd"
 LITERAL_FORMAT = 'write the format in the call and pass the text as an argument, as in printf("%s", text)'
-UNREAD_CONVERSION = "use only conversions that print an argument"
+UNREAD_CONVERSION = "use only conversions that print an argument, with a length that C defines for them"
 ONE_FOR_EACH = "pass one argument for each conversion"
 LITERAL_STRINGS = "in the inductive gate pass a literal format whose %s arguments are string literals, and print other strings with fputs()"
 BUILD_THE_TEXT = (
@@ -60,19 +61,18 @@ def _format_and_arguments(reference: FunctionReference) -> tuple[str | None, Seq
 
 def _fits(argument: Any, reads: ReadArgument) -> bool:
     given = named_sub(argument, "type")
+    width = node_id(named_sub(given, "width"))
+    if reads.is_floating:
+        return node_id(given) == FLOATING_TYPE and (width == f"{reads.bits}" or (width, f"{reads.bits}") == PROMOTED_FLOAT)
     if not reads.is_pointer:
-        return node_id(given) in INTEGER_TYPES and node_id(named_sub(given, "width")) == f"{reads.bits}"
+        return node_id(given) in INTEGER_TYPES and width == f"{reads.bits}"
     pointee = operands(given)[0] if node_id(given) == POINTER_TYPE and operands(given) else None
     is_byte = node_id(pointee) in INTEGER_TYPES and node_id(named_sub(pointee, "width")) == BYTE_WIDTH
     return pointee is not None and (not reads.is_string or is_byte or node_id(pointee) == ANY_TYPE)
 
 
-def _read_by_the_model(function: str, reads: Sequence[ReadArgument], given: Sequence[Any]) -> list[tuple[int, ReadArgument]]:
-    if function in TEXT_WRITERS:
-        return list(enumerate(reads))
-    strings = {at for at, read in enumerate(reads) if read.is_string and not _is_literal(given[at])}
-    precisions = {at - 1 for at in strings if reads[at].conversion.precision_is_an_argument}
-    return [(at, reads[at]) for at in sorted(strings | precisions)]
+def _model_reads(function: str, reads: Sequence[ReadArgument], given: Sequence[Any]) -> bool:
+    return function in TEXT_WRITERS or any(read.is_string and not _is_literal(argument) for read, argument in zip(reads, given))
 
 
 def _problem_of_the_arguments(function: str, text: str, given: Sequence[Any], *, arguments_arrive: bool) -> tuple[str, str] | None:
@@ -82,17 +82,17 @@ def _problem_of_the_arguments(function: str, text: str, given: Sequence[Any], *,
     reads = [read for conversion in conversions(parts) for read in read_arguments(conversion)]
     if len(reads) > len(given):
         return f"has fewer arguments than {text!r} reads", ONE_FOR_EACH
-    read_by_the_model = _read_by_the_model(function, reads, given)
-    if not arguments_arrive and function in TEXT_WRITERS:
-        return "is called", BUILD_THE_TEXT
-    if not arguments_arrive and read_by_the_model:
-        return f"reads a string for {text!r} that CBMC's model does not read", LITERAL_STRINGS
+    model_reads = _model_reads(function, reads, given)
+    if not arguments_arrive:
+        if function in TEXT_WRITERS:
+            return "is called", BUILD_THE_TEXT
+        return (f"reads a string for {text!r} that CBMC's model does not read", LITERAL_STRINGS) if model_reads else None
     unmodelled = [conversion.spelled for conversion in conversions(parts) if function in TEXT_WRITERS and not conversion.is_defined]
     if unmodelled:
         return f"writes {unmodelled[0]} in {text!r}", PLAIN_CONVERSIONS
-    if read_by_the_model and UNREAD_BYTE in text:
+    if model_reads and UNREAD_BYTE in text:
         return f"has a character in {text!r} that Lean C cannot read", LITERAL_FORMAT
-    for at, read in read_by_the_model:
+    for at, read in enumerate(reads):
         if not _fits(given[at], read):
             return f"gives {read.conversion.spelled} in {text!r} an argument of another type (argument {at + 1} after the format)", CAST_THE_ARGUMENT
     return None
@@ -110,7 +110,7 @@ def format_problem(reference: FunctionReference, *, arguments_arrive: bool) -> s
 def _reads_more_than_literals(reference: FunctionReference) -> bool:
     literal, given = _format_and_arguments(reference)
     reads = [read for conversion in conversions(parsed_format(format_and_lengths(literal or "")[0]) or ()) for read in read_arguments(conversion)]
-    return bool(_read_by_the_model(reference.function, reads, given)) if len(reads) <= len(given) else False
+    return len(reads) <= len(given) and _model_reads(reference.function, reads, given)
 
 
 def formats_in_use(tables: Iterable[SymbolTable], called: Collection[str]) -> dict[str, Formats]:
@@ -129,6 +129,6 @@ def formats_in_use(tables: Iterable[SymbolTable], called: Collection[str]) -> di
         of_function = [call for call in calls if call.function == function]
         read = [call for call in of_function if format_problem(call, arguments_arrive=True) is None]
         if function in TEXT_WRITERS or any(map(_reads_more_than_literals, read)):
-            texts = tuple(sorted({text for call in read if (text := _format_and_arguments(call)[0]) is not None}))
-            found[function] = Formats(texts, are_complete=0 < len(read) == len(of_function))
+            texts = [text for call in read if (text := _format_and_arguments(call)[0]) is not None and UNREAD_BYTE not in text]
+            found[function] = Formats(tuple(sorted(set(texts))), are_complete=0 < len(texts) == len(of_function))
     return found

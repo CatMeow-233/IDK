@@ -15,7 +15,7 @@ from leanc.backends.cbmc.library_models import called_library_functions, library
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_APART, TEXT_FITS, UNKNOWN_FORMAT, with_formats_written
 from leanc.rules.library_models import TEXT_WRITERS
-from leanc.rules.printf_formats import conversions, parsed_format, read_arguments
+from leanc.rules.printf_formats import conversions, format_and_lengths, lengths_behind_the_format, parsed_format, read_arguments
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "library_models"
@@ -70,7 +70,7 @@ def _random_format(chosen: random.Random) -> str:
             continue
         flags = "".join(chosen.choice(FLAGS[kind]) for _ in range(chosen.choice([0, 0, 1, 1, 2, 3])))
         width = chosen.choice(["", "", "", "1", "2", "5", "9", "24", "*", "70"])
-        precision = "" if kind == "c" else chosen.choice(["", "", "", ".", ".0", ".1", ".3", ".11", ".23", ".*", ".66"])
+        precision = "" if kind == "c" else chosen.choice(["", "", "", ".", ".0", ".1", ".3", ".11", ".010", ".*", ".66"])
         text += f"%{flags}{width}{precision}{'' if kind in 'cs' else chosen.choice(LENGTHS)}{kind}"
     return text + chosen.choice(["", ".", " end"])
 
@@ -123,6 +123,7 @@ WRONG = {
     "an unterminated string": ('printf("%s", open);', STRING_ENDS),
     "one character more than the array": ('printf("%.4s", open);', STRING_ENDS),
     "a precision from an argument": ('fprintf(stderr, "%.*s", 3 + k, open);', STRING_ENDS),
+    "a precision that starts with a zero": ('char nine[9]; memset(nine, 97, 9); printf("%.010s", nine);', STRING_ENDS),
     "a negative precision is none": ('printf("%.*s", -1, open);', STRING_ENDS),
     "no string": ('printf("%d%s", 1, k ? text : none);', STRING_ENDS),
     "no string where nothing is read": ('printf("%.0s", none);', STRING_ENDS),
@@ -177,7 +178,7 @@ def test_an_honest_call_gives_exactly_the_text_of_the_c_library(tmp_path, needs_
 CALLS = """#include <stddef.h>
 #include <stdio.h>
 #include <wchar.h>
-int (*w_writer)(char *, size_t, const char *, ...) = snprintf;
+int (*w_writer)(char *, size_t, const char *, ...) = snprintf; struct pair { int a, b; };
 void w_calls(char *out, const char *text, const wchar_t *wide, double number, long big, short small, void *any)
 {
     snprintf(out, 9, "%d%%%-5s%#lx", 1, text, big);
@@ -200,12 +201,24 @@ void w_calls(char *out, const char *text, const wchar_t *wide, double number, lo
     sprintf(out, "%s%s%p", any, (unsigned char *)out, wide);
     sprintf(out, "%d%c", 1, 'a', number);
     printf("%.1f %s", number, "literal");
+    printf("%d %s", number, text);
+    fprintf(stderr, "%ld %s", 1, text);
+    printf("%f", 1);
+    printf("%u", big);
+    printf("%s %d", text, *(struct pair *)any);
+    printf("%f", big);
+    printf("%Lf", number);
+    printf("%s", 1);
+    printf("%p", 1);
+    printf("%hf", number);
+    printf("%jc", 1);
+    printf("%g%f%Lf%c%lc%p%zu%5.*e", number, 1.5f, 1.5L, 97, (wint_t)97, any, sizeof big, 1, number, number);
 }
 """
 PLACE_AFTER_THE_FORMAT = "argument 1 after the format"
 REFUSED_LINES = {
     4: LITERAL_FORMAT, 8: LITERAL_FORMAT, 9: ONE_FOR_EACH, 10: UNREAD_CONVERSION, **dict.fromkeys(range(11, 17), PLAIN_CONVERSIONS),
-    **dict.fromkeys(range(17, 24), CAST_THE_ARGUMENT),
+    **dict.fromkeys((*range(17, 24), *range(27, 36)), CAST_THE_ARGUMENT), 36: UNREAD_CONVERSION, 37: UNREAD_CONVERSION,
 }
 
 
@@ -228,6 +241,20 @@ def test_a_program_that_prints_literals_only_keeps_the_model_that_reads_nothing(
     (tmp_path / UNIT).write_text('#include <stdio.h>\nint main(void) { return printf("%s %d", "text", 1) + fprintf(stderr, "x"); }\n')
     table = symbol_table(tmp_path, UNIT)
     assert formats_in_use([table], called_library_functions([table])[0]) == {}
+
+
+def test_a_format_with_bytes_that_are_no_utf_8_is_left_out_where_only_literals_are_printed(tmp_path, needs_cbmc):
+    printing = 'printf("%s", v[0]) + printf("caf\ufffd %d", n) + fprintf(stderr, "\ufffd")'
+    (tmp_path / UNIT).write_text(f"#include <stdio.h>\nint main(int n, char **v) {{ return {printing}; }}\n")
+    table = symbol_table(tmp_path, UNIT)
+    called = called_library_functions([table])[0]
+    assert refused_calls(table, called) == [] and formats_in_use([table], called) == {"printf": Formats(("%s",), are_complete=False)}
+
+
+@pytest.mark.parametrize("behind", ["zz", "", "0=", "0=8,", "0=8,x=1", "0=" + "9" * 5000])
+def test_other_text_behind_a_format_tells_no_lengths(behind):
+    assert format_and_lengths(f"%s\0lean_c_lengths:{behind}") == ("%s", {})
+    assert format_and_lengths(f"%s\0lean_c_lengths:{behind}\0{lengths_behind_the_format({0: 8, 2: 5})}") == ("%s", {0: 8, 2: 5})
 
 
 @pytest.mark.parametrize("texts", [("%d",), ("ab", "ac", "abc", "a", "bb"), ("caf\u00e9", "cafe?", "")])
