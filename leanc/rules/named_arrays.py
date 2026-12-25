@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import cached_property
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_DECL
@@ -42,11 +43,15 @@ FIRST_ELEMENT = f"&(*{CHECKED_VALUE})[0]"
 class Extent(Enum):
     BYTES = "as many bytes as the size argument says"
     STRING = "a string to its end"
+    COPIED = "the string that the other argument points to, to its end"
     TEXT = "a string to its end, or as many bytes as the size argument says"
     RESULT = "one byte more than the result"
     FOUND = "a string to the byte that the result points to, or to its end"
     COMPARED = "a string to its end, or to the first byte that differs from the other string"
     ELEMENT = "one object of the type that the argument points to"
+
+
+ENDS_WITH_THE_OTHER_STRING = frozenset({Extent.COMPARED, Extent.COPIED})
 
 
 class Access(NamedTuple):
@@ -61,7 +66,8 @@ ACCESSES: dict[str, Access] = {
     **dict.fromkeys(("memcpy", "memmove", "memcmp"), Access(BOTH_BYTES, 2)),
     **dict.fromkeys(("memset", "__builtin_memset"), Access({0: Extent.BYTES}, 2)),
     "bzero": Access({0: Extent.BYTES}, 1),
-    **dict.fromkeys(("strcpy", "strcat"), Access({0: Extent.STRING, 1: Extent.STRING})),
+    "strcpy": Access({0: Extent.COPIED, 1: Extent.STRING}),
+    "strcat": Access({0: Extent.STRING, 1: Extent.STRING}),
     "strncpy": Access({0: Extent.BYTES, 1: Extent.TEXT}, 2),
     "strncat": Access({0: Extent.STRING, 1: Extent.TEXT}, 2),
     "strlen": Access({0: Extent.RESULT}),
@@ -141,28 +147,26 @@ class _Function:
         self.count += 1
         return self.count
 
-    def holds_an_array(self, variable: str | None) -> bool:
-        pending, seen = [variable], set()
-        while pending:
-            variable = pending.pop()
-            if variable in seen or variable not in self.pointers.blocks:
-                continue
-            seen.add(variable)
-            read = [source for value in self.pointers.values[variable] for source in sources(value)]
-            if any(source.array is not None and self.named.ends_inside_its_object(source.array) for source in read):
-                return True
-            pending.extend(source.variable for source in read)
-        return False
+    @cached_property
+    def variables_that_hold_an_array(self) -> set[str]:
+        read = {name: [source for value in self.pointers.values[name] for source in sources(value)] for name in self.pointers.blocks}
+        holding = {name for name, given in read.items() if any(self.names_an_array(source) for source in given)}
+        while more := {name for name, given in read.items() if any(source.variable in holding for source in given)} - holding:
+            holding |= more
+        return holding
+
+    def names_an_array(self, source: Source) -> bool:
+        return source.array is not None and self.named.ends_inside_its_object(source.array)
 
     def is_known(self, source: Source) -> bool:
-        return self.holds_an_array(source.variable) if source.array is None else self.named.ends_inside_its_object(source.array)
+        return self.names_an_array(source) or source.variable in self.variables_that_hold_an_array
 
     def is_inside(self, source: Source, arguments: list[dict], at: int, access: Access) -> bool:
         length = None if source.is_moved or source.array is None else bytes_of_an_array(source.array, self.elements)
         if length is None:
             return False
         size = None if access.size is None else self.code.value(arguments[access.size])
-        other = _literal(arguments[1 - at]) if access.extents[at] is Extent.COMPARED else None
+        other = _literal(arguments[1 - at]) if access.extents[at] in ENDS_WITH_THE_OTHER_STRING else None
         ends = other is not None and (bytes_of_an_array(other, self.elements) or length + 1) <= length
         return ends or (size is not None and size <= length)
 
@@ -206,7 +210,7 @@ class _Function:
         place = [_name(part, number) for part in (PLACE, ARRAY, SIZE)]
         if extent is Extent.BYTES:
             return _call(ROWS_FIT, *place, _name(TABLE, number), _name(ROWS, number), limit)
-        if extent in (Extent.STRING, Extent.TEXT):
+        if extent in (Extent.STRING, Extent.COPIED, Extent.TEXT):
             return _call(TEXT_FITS, *place, limit if extent is Extent.TEXT else NO_LIMIT)
         if extent is Extent.FOUND:
             return _call(SEARCH_FITS, *place, CHECKED_VALUE)

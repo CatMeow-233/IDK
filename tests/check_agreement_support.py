@@ -14,7 +14,9 @@ from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.evaluation_order import open_order
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
+from leanc.backends.cbmc.library_models import array_check_model
 from leanc.backends.counterexample.properties import property_class
+from leanc.rules.named_arrays import has_array_checks
 from leanc.rules.writable_literals import literal_test
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -173,16 +175,19 @@ def with_order_checks(read: ReadUnit) -> ReadUnit:
 
 def whole_program(read: ReadUnit) -> str:
     assert isinstance(read.text, str), read.text.summary
-    return read.text + (literal_test(read.tells.literals) if read.tells.literals else "")
+    checks = array_check_model() if has_array_checks(read.text) else ""
+    return read.text + (literal_test(read.tells.literals) if read.tells.literals else "") + checks
 
 
-def model_errors(directory: Path, cases: list[tuple[Shape, tuple]], declarations: str, as_written: bool = False) -> list[set[str]]:
+def model_errors(
+    directory: Path, cases: list[tuple[Shape, tuple]], declarations: str, as_written: bool = False, unwind: int = 3
+) -> list[set[str]]:
     text = _program(cases, declarations, native=False)
     if not as_written:
         text = whole_program(checked_text(directory, text))
     (directory / "model.i").write_text(text, encoding="utf-8")
     flags = [flag for check, flag in CHECK_FLAGS.items() if check not in ("memory-leak", "enum-range", "pointer-primitive")]
-    done = run_in(directory, [str(find_cbmc()), "model.i", *flags, "--unwind", "3", "--unwinding-assertions"])
+    done = run_in(directory, [str(find_cbmc()), "model.i", *flags, "--unwind", str(unwind), "--unwinding-assertions"])
     assert "VERIFICATION" in done.stdout, done.stdout[-1500:] + done.stderr[-1500:]
     found: list[set[str]] = [set() for _ in cases]
     for failure in PROPERTY_RE.finditer(done.stdout):

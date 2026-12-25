@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from check_agreement_support import BOUNDS, Shape, checked_text, model_errors
+from library_model_support import library_prototypes
+from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_source
+
+from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.execution import ToolProblem
+from leanc.foundation.status import Outcome
+from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
+from leanc.rules.library_models import FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS
+from leanc.rules.named_arrays import ACCESSES, ARRAY_CHECK_FUNCTIONS
+
+pytestmark = pytest.mark.usefixtures("needs_clang")
+
+DECLARATIONS = """typedef unsigned long size_t; typedef struct { short x, y; } point;
+char *strcpy(char *, const char *); char *strncpy(char *, const char *, size_t); char *strcat(char *, const char *); char *strncat(char *, const char *, size_t);
+void *memcpy(void *, const void *, size_t); void *memmove(void *, const void *, size_t); void *memset(void *, int, size_t); void bzero(void *, size_t);
+int memcmp(const void *, const void *, size_t); int strcmp(const char *, const char *); int strncmp(const char *, const char *, size_t);
+int strcasecmp(const char *, const char *); size_t strlen(const char *); char *strchr(const char *, int); char *strrchr(const char *, int);
+int puts(const char *); long time(long *); long strtol(const char *, char **, int); int step(int *k) { return (*k)++; }
+struct inner { char code[4]; }; struct last { int id; char hack[1]; }; struct open { int id; char tail[]; };
+struct item { char name[4], full[8], rows[3][4], cube[2][2][4]; int cells[3]; point points[2]; struct inner inner; long times[2]; char *ends[2], word[8]; int id; };
+static struct item zero, ab = {"ab", "abcdefg", {"ab", "ab", "ab"}, {{"ab"}}, {0}, {{0}}, {"ab"}, {0}, {0}, "abcdefg", 7};
+static struct item full = {"abcd", "efg", {"abcd", "abcd", "abcd"}, {{"abcd"}}, {0}, {{0}}, {"abcd"}, {0}, {0}, "abcdefg", 7};
+"""
+OBJECTS = "struct item r = ab, u = full, *p = &r, *q = &u; char big[160] = {0}; const char *text = &\"aaaaaaaaaaaa\"[12 - b]; "
+STEPS, SIZES, CASES_OF_A_RUN = range(3), range(1, 9), 60
+PLACES = {
+    "p->name": lambda a: 4, "r.name + a": lambda a: 4 - a, "&(*p).name[a]": lambda a: 4 - a, "a + (p->name)": lambda a: 4 - a, "&*p->name": lambda a: 4,
+    "(char *)&p->name": lambda a: 4, "p->rows[a]": lambda a: 4, "*(p->rows + a)": lambda a: 4, "&p->rows[a][1]": lambda a: 3, "p->cube[1][a & 1] + 2": lambda a: 2,
+    "(char *)&p->rows[a]": lambda a: 12 - 4 * a, "(char *)(p->cells + a)": lambda a: 12 - 4 * a, "(char *)&p->points[a & 1]": lambda a: 8 - 4 * (a & 1),
+    "p->inner.code": lambda a: 4, "(a ? p->name : p->full)": lambda a: 4 if a else 8, "(a, p->name + 1)": lambda a: 3, "(a ? p->name : big)": lambda a: 4 if a else 99,
+    "({ char *x = p->name; x + a; })": lambda a: 4 - a, "strchr(p->name, 'b') + a": lambda a: 3 - a, "p->full + 6 - a": lambda a: 2 + a,
+    "p->full - 1 + a": lambda a: 7 + 2 - a if a else 0, "&p->rows[step(&a)][1]": lambda a: 3, "p->name + step(&a)": lambda a: 4 - a,
+}
+VARIABLES = {
+    "char *at = p->name;": ("at", lambda a: 4), "char *at; at = p->name + 1;": ("at", lambda a: 3), "char *at = p->name; at += a;": ("at", lambda a: 4 - a),
+    "char *at = p->name; at++;": ("&at[a]", lambda a: 3 - a), "char *start = p->name, *at = start + a;": ("at", lambda a: 4 - a),
+    "char *at = big; if (a) at = p->name;": ("at", lambda a: 4 if a else 99), "char *at = p->name; if (a) at = big;": ("at", lambda a: 99 if a else 4),
+    "char *at = p->name; at = 0; at = p->full;": ("at", lambda a: 8), "char *at = p->full; at = a ? p->name : at;": ("at", lambda a: 4 if a else 8),
+    "char *at = 0; for (int i = 0; i <= a; i++) { char *row = p->rows[i]; at = row; }": ("at", lambda a: 4), "char (*row)[4] = p->rows;": ("row[a]", lambda a: 4),
+    "char (*row)[4] = p->rows + a;": ("*row", lambda a: 4), "char *at = p->name; ": ("at++", lambda a: 4), "char *at;": ("(at = p->name)", lambda a: 4),
+    "char *at = p->name; switch (a) { case 0: at++; }": ("at", lambda a: 4 if a else 3), "int *at = p->cells;": ("(char *)(at + a)", lambda a: 12 - 4 * a),
+}
+CALLS = {
+    "strcpy(p->name, text);": lambda b: b > 3, "strcpy(big, q->name);": lambda b: True, "strcpy(big, p->name);": lambda b: False,
+    "strcat(p->name, text);": lambda b: b > 1, "strcat(big, q->name);": lambda b: True, "strncat(p->name, text, b);": lambda b: b > 1,
+    "strncat(p->name, text, 1);": lambda b: False, "strncat(big, q->name, b);": lambda b: b > 4, "strncpy(p->name, text, 4);": lambda b: False,
+    "strncpy(p->name, text, 5);": lambda b: True, "strncpy(big, q->name, b);": lambda b: b > 4, "strncpy(big, p->name, 8);": lambda b: False,
+    "memcpy(p->name, big, b);": lambda b: b > 4, "memcpy(big, p->name, b);": lambda b: b > 4, "memmove(p->name, p->full, b);": lambda b: b > 4,
+    "memmove(p->full, p->name, b);": lambda b: b > 4, "memset(p->name, 1, b);": lambda b: b > 4, "bzero(p->name, b);": lambda b: b > 4, "memset(p->name, 1, 2 * sizeof(int));": lambda b: True,
+    "(void)memcmp(p->name, q->name, b);": lambda b: b > 4, "(void)strlen(p->name);": lambda b: False, "(void)strlen(q->name);": lambda b: True,
+    "(void)strchr(q->name, 'd');": lambda b: False, "(void)strchr(q->name, 'z');": lambda b: True, "(void)strchr(p->name, 'z');": lambda b: False,
+    "(void)strrchr(q->name, 'a');": lambda b: True, "puts(q->name);": lambda b: True, "puts(p->name);": lambda b: False,
+    "(void)strcmp(q->name, \"abcx\");": lambda b: False, "(void)strcmp(q->name, \"abcdx\");": lambda b: True, "(void)strcmp(big, q->name);": lambda b: False,
+    "(void)strcmp(q->name, p->full);": lambda b: True, "(void)strcasecmp(\"ABCDEFG\", q->name);": lambda b: True, "(void)strcasecmp(\"ABxD\", q->name);": lambda b: False,
+    "(void)strncmp(q->name, p->full, b);": lambda b: b > 4, "(void)strncmp(text, p->full, 9);": lambda b: False,
+    "memset(p->rows[1], 0, 4 * b);": lambda b: b > 2, "memset(p->rows[0], 0, sizeof p->rows);": lambda b: False, "memset(&p->rows[0][0], 0, sizeof p->rows);": lambda b: False,
+    "memset(*(p->rows + 2), 0, 4 * b);": lambda b: b > 1, "memset(p->cube[0][0], 0, sizeof p->cube);": lambda b: False, "memset(p->rows[1], 0, 4 * b - 1);": lambda b: b > 1,
+    "char (*row)[4] = p->rows; memset(row[1], 0, 4 * b);": lambda b: b > 2, "char *at = p->rows[1]; memset(at, 0, 4 * b);": lambda b: b > 2,
+    "memmove(p->rows[0], p->rows[1], 2 * sizeof p->rows[0]);": lambda b: False, "time(&p->times[b & 3]);": lambda b: (b & 3) > 1,
+    "(void)strtol(\"7\", p->ends + (b & 3), 10);": lambda b: (b & 3) > 1, "(void)__atomic_load_n(&p->cells[b & 3], 5);": lambda b: b & 3 == 3,
+    "__sync_fetch_and_add(&p->cells[b & 3], 1);": lambda b: b & 3 == 3, "__atomic_store_n(p->cells + (b & 3), 1, 5);": lambda b: b & 3 == 3,
+}
+UNCHANGED = (
+    "char own[4]; strcpy(own, s);", "memcpy(d, s, n);", 'strcpy(l->hack, "ab");', "memset(o->tail, 0, n);", "memset(p->name, 0, 4);", 'strcmp(p->name, "abc");',
+    "memset(&p->id, 0, n);", "char *at = d; strcpy(at, s);", "strncmp(p->name, s, 4);", "memset(p->cells, 0, 12);", 'strcpy(d, "ab");', 'strcpy(p->name, "abc");', "memcpy(d, p, sizeof *p);",
+)
+NO_POINTER_INTO_AN_ARRAY = {"free", "realloc", "fputc", "putc"}
+READS_A_NUMBER = {"atoi", "atol", "atoll"}
+WRONG = {
+    "strcpy": "strcpy(line.name, text);", "strcat": 'strcpy(line.name, "x"); strcat(line.name, text);', "memcpy": "memcpy(line.name, text, strlen(text) + 1);",
+    "memset": "memset(line.name, 'x', count + 4);", "variable": "char *at = line.name; strcpy(at, text);",
+    "strlen": "memcpy(line.name, \"Hugo\", 4); line.full[0] = 0; count = strlen(line.name);",
+}
+SOURCE = """#include <string.h>
+struct w_line {{ char name[4]; char full[12]; }};
+static unsigned w_named(size_t count)
+{{
+    struct w_line line = {{"", "Ada"}}, *p = &line;
+    char text[6] = {{0}};
+    for (size_t i = 0; i < count && i < @; i++) {{
+        text[i] = 'a';
+    }}
+    {body}
+    return p->full[0] == 'A' ? 0 : 1;
+}}
+"""
+
+
+def _names(checked: str) -> bool:
+    return OUTSIDE_THE_NAMED_ARRAY in checked
+
+
+def _errors(directory: Path, shapes: list[tuple[Shape, tuple]]) -> list[set[str]]:
+    directory.mkdir()
+    return model_errors(directory, shapes, DECLARATIONS, unwind=14)
+
+
+def _wrong_cases(directory: Path, cases: list[tuple[str, tuple, bool]]) -> list[tuple[str, tuple]]:
+    shapes = [(Shape(OBJECTS + code, ("int", "int")), given) for code, given, _ in cases]
+    starts = range(0, len(shapes), CASES_OF_A_RUN)
+    found = [errors for at in starts for errors in _errors(directory / str(at), shapes[at : at + CASES_OF_A_RUN])]
+    return [(code, given) for (code, given, is_wrong), errors in zip(cases, found) if (errors == {BOUNDS}) != is_wrong or errors - {BOUNDS}]
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_every_spelling_of_a_place_in_an_array_has_the_end_of_that_array(tmp_path):
+    spelled = [("", place, room) for place, room in PLACES.items()] + [(declared, place, room) for declared, (place, room) in VARIABLES.items()]
+    cases = [(f"{declared} memset({place}, 1, b);", (a, b), b > room(a)) for declared, place, room in spelled for a in STEPS for b in (room(a), room(a) + 1) if 0 < b < 13 and b % 4]
+    cases += [(f"{declared} strcpy({place}, text);", (a, b), b >= room(a)) for declared, place, room in spelled for a in STEPS for b in (room(a) - 1, room(a)) if 0 < b < 9]
+    assert _wrong_cases(tmp_path, cases) == []
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_every_library_function_reads_and_writes_what_the_check_says(tmp_path):
+    assert _wrong_cases(tmp_path, [(code, (0, b), is_wrong(b)) for code, is_wrong in CALLS.items() for b in SIZES]) == []
+
+
+@pytest.mark.parametrize("code", UNCHANGED)
+def test_a_call_that_cbmc_checks_itself_or_that_surely_stays_inside_gets_no_check(tmp_path, code):
+    text = f"{DECLARATIONS}void f(struct item *p, struct last *l, struct open *o, char *d, const char *s, size_t n) {{ {code} }}\n"
+    assert not _names(checked_text(tmp_path, text, ()).text)
+
+
+@pytest.mark.parametrize("name", ARRAY_CHECK_FUNCTIONS)
+def test_a_function_name_of_the_check_is_refused(tmp_path, name):
+    problem = checked_text(tmp_path, f"_Bool {name}(void) {{ return 1; }}\n", ()).text
+    assert isinstance(problem, ToolProblem) and name in problem.summary
+
+
+def test_every_modelled_function_that_gets_a_pointer_has_an_entry(tmp_path):
+    declared = library_prototypes(tmp_path)
+    given = {name: declared[name].partition("(")[2] for name in (OWN_MODELS | MEASURED_MODELS).intersection(declared)}
+    pointers = {name for name, parameters in given.items() if "*" in parameters and not name.startswith("__CPROVER_")}
+    assert pointers - NO_POINTER_INTO_AN_ARRAY - READS_A_NUMBER - FORMAT_ARGUMENT.keys() <= ACCESSES.keys()
+    for name, access in ACCESSES.items():
+        parameters = given[name].split(",") if name in given else []
+        assert all("*" in parameters[at] for at in access.extents if parameters), name
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("name", WRONG)
+def test_the_bounded_gate_finds_a_library_call_that_leaves_a_member(tmp_path, name):
+    source = SOURCE.format(body=WRONG[name])
+    wrong = run_cbmc(layout_project(tmp_path / "wrong", source=tally_source(source.replace("@", "5"), "w_named(count) * 0")))
+    assert wrong.outcome is Outcome.FAIL and {failure.description for failure in wrong.failures} == {OUTSIDE_THE_NAMED_ARRAY}, wrong.summary
+    assert wrong.failures[0].location.short().startswith(SOURCE_FILE)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_the_bounded_gate_passes_library_calls_that_stay_inside(tmp_path):
+    body = "strcpy(line.name, text); char *at = line.name; strcpy(at, text); memcpy(p->name, text, strlen(text) + 1); count = strlen(line.name);"
+    honest = run_cbmc(layout_project(tmp_path, source=tally_source(SOURCE.format(body=body).replace("@", "3"), "w_named(count) * 0")))
+    assert honest.outcome is Outcome.PASS, honest.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_library_call_of_the_harness_is_checked_too(tmp_path):
+    held = "struct held { char name[4]; int id; };\nint main(void)\n{\n    struct held held = {\"\", 7};\n    char *at = held.name;\n    memset(at, 1, @);\n"
+    harness = HARNESS.replace("int main(void)\n{\n", held)
+    assert harness != HARNESS
+    lost = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=re.sub("@", "5", harness)))
+    assert OUTSIDE_THE_NAMED_ARRAY in {failure.description for failure in lost.failures}, lost.summary

@@ -127,6 +127,7 @@ class _Insertions:
     pointers: tuple[Wrap, ...] | None = None
     mandatory_behind_pointers: tuple[Wrap, ...] = ()
     order: tuple[Wrap, ...] = ()
+    named_arrays: tuple[Wrap, ...] = ()
 
     @property
     def with_pointer_checks(self) -> _Insertions | None:
@@ -136,7 +137,7 @@ class _Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around, inside = _in_parentheses((*self.optional, *self.mandatory)), _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
+        around, inside = _in_parentheses((*self.optional, *self.mandatory, *self.named_arrays)), _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def every_check(self, text: str, program: WholeProgram) -> str:
@@ -158,7 +159,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.order, *self.statements, *written, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *written, *self.named_arrays, *exact))
 
 
 @dataclass(frozen=True)
@@ -287,7 +288,6 @@ class _Unit:
             *float_to_integer_checks(code),
             *dropped_operands(code),
             *pointer_checks(root),
-            *accesses_by_the_library.arrays,
         )
         mandatory = (*quotient_checks(code, read_again), *other_checks)
         behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
@@ -298,7 +298,10 @@ class _Unit:
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
-        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers)
+        return _Insertions(
+            changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers,
+            named_arrays=accesses_by_the_library.arrays,
+        )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         whole = self.read_every_function(text, root, tree)
