@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from math import prod
 from typing import NamedTuple
 
-from leanc.lang.clang_ast import RECORD_DECL, VAR_DECL
+from leanc.lang.clang_ast import FUNCTION_BODY_KIND, RECORD_DECL, VAR_DECL
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, PARAMETER_DECL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function,
 )
@@ -39,7 +39,8 @@ POINTER, BITS_OF_A_BYTE, _INTEGER_KIND_RE = "*", 8, re.compile(r"(?:un)?signed (
 TEXT_PLACE, TEXT_SIZE, TEXT_STEP = f"{INSERTED_PREFIX}place", f"{INSERTED_PREFIX}size", f"{INSERTED_PREFIX}step"
 TEXT_LENGTH, TEXT_PRECISION, UNKNOWN_LENGTH = f"{INSERTED_PREFIX}length", f"{INSERTED_PREFIX}precision", -1
 SHORT_CONDITIONAL, LAST_OF_A_LIST = "BinaryConditionalOperator", ","
-CONDITIONALS = frozenset({"ConditionalOperator", SHORT_CONDITIONAL})
+CONDITIONALS = frozenset({"ConditionalOperator", SHORT_CONDITIONAL, "ChooseExpr"})
+GIVE_THEIR_LAST_PART = frozenset({PARENTHESES, "StmtExpr", FUNCTION_BODY_KIND})
 _LENGTH_RE = re.compile(r"\[([^\]]*)\]")
 
 
@@ -143,7 +144,7 @@ def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> t
 
 
 def _gives_its_last_part(node: dict) -> bool:
-    return node["kind"] == PARENTHESES or node.get("opcode") in (EXTENSION, LAST_OF_A_LIST)
+    return node["kind"] in GIVE_THEIR_LAST_PART or node.get("opcode") in (EXTENSION, LAST_OF_A_LIST)
 
 
 def _around(node: dict, opening: str, closing: str) -> Wrap:
@@ -222,6 +223,8 @@ class _TextArrays:
         place = without_parentheses(parts[0]) if pointer["kind"] == UNARY_OPERATOR and pointer["opcode"] == ADDRESS_OF else None
         if place is not None and "[" in spelled_type(place.get("type")):
             return _NamedArrays([(pointer, self.length(place))], [])
+        if place is not None and place.get("opcode") == DEREFERENCE:
+            return self.named_by(*children(place))
         if place is not None and place["kind"] == SUBSCRIPT:
             return self.behind_a_step(pointer, children(place), "+")
         if pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in SUMS:
