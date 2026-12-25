@@ -16,6 +16,7 @@ __all__ = ["KNOWN_OBJECT_CHECK", "not_null", "not_null_checks", "with_known_obje
 USED_POINTER = "lean_c_pointer_used"
 KNOWN_OBJECT_CHECK = "__VERIFIER_known_object"
 STATEMENT_EXPRESSION = "StmtExpr"
+VECTOR_LENGTH = " * sizeof("
 OPENING = f"({{ __auto_type {USED_POINTER} = ("
 VALUE = f"{USED_POINTER}; }})"
 
@@ -25,7 +26,7 @@ def not_null(pointer: str) -> str:
 
 
 def _is_a_pointer(node: dict) -> bool:
-    return "*" in type_text(node)
+    return "*" in type_text(node).replace(VECTOR_LENGTH, "")
 
 
 def _pointer_operands(access: dict) -> list[dict]:

@@ -121,10 +121,11 @@ HIDDEN_ACCESSES = [
     "static void clear(unsigned long n) { *(int *)({ n += 4; }) = 0; }",
 ]
 CHECK_RE = re.compile(r"\(\{ __auto_type lean_c_pointer_used = \(([^(){}]*)\);")
-PLACES = """static int places(struct node *n, struct node nodes[], int i, int table[2][3], int **rows, const char *text, int (*call)(int), void (**hooks)(int (*)(int)))
+PLACES = """typedef int lanes __attribute__((vector_size(16)));
+static int places(struct node *n, struct node nodes[], int i, int table[2][3], int **rows, const char *text, int (*call)(int), lanes *four, lanes two, void (**hooks)(int (*)(int)))
 {
     struct node own = {0, 0, 1}, *moved = &own; int cells[2] = {0, 0}; const int size = sizeof n->key;
-    n->key = own.key + moved->key + cells[i] + table[i][1] + rows[i][2]; *(n + 1) = nodes[i]; *text++; (&own)->key = (*call)(size); *(hooks + i) = 0;
+    n->key = own.key + moved->key + cells[i] + table[i][1] + rows[i][2]; *(n + 1) = nodes[i]; *text++; (&own)->key = (*call)(size) + (two + two)[i] + two[1] + four[1][2]; *(hooks + i) = 0;
     return "text"[i] + __extension__ ({ struct node *inner = n; inner; })->key;
 }
 """
@@ -223,10 +224,10 @@ def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(messa
 
 @pytest.mark.usefixtures("needs_clang")
 def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
-    read = read_unit(tmp_path, program("return places(0, 0, 0, 0, 0, 0, 0, 0);", DECLARATIONS + PLACES))
+    read = read_unit(tmp_path, program("lanes none = {0}; return places(0, 0, 0, 0, 0, 0, 0, 0, none, 0);", DECLARATIONS + PLACES))
     text = read.with_pointer_checks.text
     checked = CHECK_RE.findall(text[text.index("static int places") :])
-    assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "hooks"]
+    assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks"]
     assert text.count(NOT_NULL) - read.text.count(NOT_NULL) == len(read.inserted.pointers) and KNOWN_OBJECT not in text
 
 
