@@ -16,12 +16,12 @@ from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_NAMED_ARRAY, copied
 from leanc.rules.library_models import FORMAT_ARGUMENT
 from leanc.rules.member_arrays import ElementKinds
+from leanc.rules.pointer_checks import code_of_assumptions
 from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, PointerVariables, Source, sources, table_of
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 
 __all__ = [
-    "ARRAY_CHECK_FUNCTIONS",
-    "COMPARED_BYTES", "NamedArrayChecks", "has_array_checks", "library_access_checks", "refuse_an_array_check",
+    "ARRAY_CHECK_FUNCTIONS", "COMPARED_BYTES", "NamedArrayChecks", "has_array_checks", "library_access_checks", "refuse_an_array_check",
     "variables_set_inside",
 ]
 
@@ -314,14 +314,14 @@ def refuse_an_array_check(text: str) -> None:
 
 def library_access_checks(code: EvaluatedCode, elements: ElementKinds) -> NamedArrayChecks:
     named, data = NamedArrays.of(code), code.text.encode("utf-8")
-    accesses = _Accesses(TextArrays(named, elements))
+    accesses, assumed = _Accesses(TextArrays(named, elements)), code_of_assumptions(code.root)
     calls: list[Wrap] = []
     arrays: list[Wrap] = []
     variables: list[Wrap] = []
     for declaration in children(code.root):
         if declaration["kind"] != FUNCTION_DECL or not any(part["kind"] == BLOCK for part in children(declaration)):
             continue
-        found = [(node, *accesses.of(node)) for node in nodes(declaration)]
+        found = [(node, *accesses.of(node)) for node in nodes(declaration) if id(node) not in assumed]
         found = [(node, access, arguments) for node, access, arguments in found if access]
         if not found:
             continue
