@@ -5,6 +5,7 @@ import signal
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import chain, count
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -89,6 +90,11 @@ def cbmc_limits(ctx: BackendContext) -> Limits:
     )
 
 
+def new_raw_file(ctx: BackendContext, stem: str) -> Path:
+    numbers = chain([""], (f"-{number}" for number in count(2)))
+    return next(path for number in numbers if not (path := ctx.raw_dir / f"{stem}{number}.json").exists())
+
+
 def snapshot_cwd(ctx: BackendContext) -> Path:
     return Path(os.path.abspath(ctx.snapshot_dir))
 
@@ -98,7 +104,7 @@ def execute_cbmc(
 ) -> CbmcRun:
     argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs, selected=selected)
     proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
-    raw_path = ctx.raw_dir / f"cbmc-{mode}.json"
+    raw_path = new_raw_file(ctx, f"cbmc-{mode}")
     raw_path.write_text(proc.stdout, encoding="utf-8")
     raw_ref = ctx.relrun(raw_path)
     note = f"output truncated at {limits.max_output_bytes} bytes" if proc.output_truncated else None

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import CHECK_FLAGS
-from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, tool_problem
+from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, new_raw_file, tool_problem
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output, program_version
 from leanc.backends.cbmc.property_selection import (
     SHOW_PROPERTIES_FLAG,
@@ -34,7 +34,7 @@ JSON_UI_FLAG = "--json-ui"
 PROPERTY_LIST_LABEL = "vacuity properties"
 ASSIGNS_UNWIND_MARGIN = 2
 RUN_LABEL_FORMAT = "{mode} cbmc"
-RAW_NAME_FORMAT = "inductive-{mode}.json"
+RAW_NAME_FORMAT = "inductive-{mode}"
 RUN_MODE_FORMAT = "inductive {mode}"
 EXPECTED_RESULTS = "result"
 EXIT_ALL_HOLD = 0
@@ -121,8 +121,8 @@ def run_label(mode: BuildMode) -> str:
 def execute(steps: ToolSteps, mode: BuildMode, argv: list[str]) -> CbmcRun:
     ctx = steps.ctx
     proc = ctx.run(argv, **steps.options)
-    raw_path = ctx.raw_dir / RAW_NAME_FORMAT.format(mode=mode.value)
-    raw_path.parent.mkdir(parents=True, exist_ok=True)
+    ctx.raw_dir.mkdir(parents=True, exist_ok=True)
+    raw_path = new_raw_file(ctx, RAW_NAME_FORMAT.format(mode=mode.value))
     raw_path.write_text(proc.stdout, encoding="utf-8")
     raw_ref = ctx.relrun(raw_path)
     steps.recorded(CproverTool.CBMC.value, run_label(mode), argv, proc, stdout_path=raw_ref)

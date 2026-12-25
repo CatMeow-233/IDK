@@ -165,7 +165,7 @@ def test_a_copy_that_cbmc_loses_is_refused_with_the_line_of_the_call(tmp_path, n
     [pointer] = result.details[UNKNOWN_POINTERS_DETAIL]
     assert pointer == "the pointer that memcpy() gets in src/p.c:9 in keep()" and pointer in result.summary
     assert result.outcome is (Outcome.FAIL if claimed else Outcome.INCONCLUSIVE) and len(result.failures) == bool(claimed)
-    assert len(result.details[APPROVED_FILE_PROBLEMS]) == 1
+    assert result.details[APPROVED_FILE_PROBLEMS] == []
 
 
 @pytest.mark.parametrize(("may_fail", "outcome"), [(True, Outcome.FAIL), (False, Outcome.PASS)])

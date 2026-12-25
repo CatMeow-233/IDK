@@ -132,8 +132,8 @@ def test_the_gate_repeats_a_misread_program_with_blocks_of_bytes(tmp_path, more,
     assert (BLOCKS_OF_BYTES_NOTE in result.details["notes"]) == repeated
     assert all("dereference failure" in failure.description for failure in result.failures)
     assert result.details["library_models"]["own"] == ["malloc", "putchar"]
-    labels = [Path(run.stdout_path).name for run in result.invocations if run.stdout_path]
-    assert sum("verify_cbmc" in label for label in labels) == 1 + repeated, labels
+    outputs = [Path(run.stdout_path).name for run in result.invocations if run.stdout_path]
+    assert [name for name in outputs if name.startswith("inductive-verify")] == ["inductive-verify.json", "inductive-verify-2.json"][: 1 + repeated]
 
 
 @pytest.mark.parametrize(
