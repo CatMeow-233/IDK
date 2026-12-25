@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
 from enum_operand_support import SOURCE, DirectRuns, enum_context
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
-from record_layout_support import HARNESS, layout_project, tally_source
+from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
@@ -16,7 +17,13 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
 from leanc.backends.cbmc.program_inputs import prepare_inputs
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID, UNKNOWN_POINTERS_DETAIL, unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import (
+    UNKNOWN_POINTER_RULE_ID,
+    UNKNOWN_POINTERS_DETAIL,
+    pointers_the_harness_leaves_open,
+    unknown_pointer_diagnostic,
+    unknown_pointers,
+)
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.reasons import Reason
@@ -32,6 +39,7 @@ static _Bool is_valid(const struct view *view) { return view->cell == first && v
 static int opened(struct view *view, int **cell, int mode) { if (mode < 0) return -1; view->cell = first; *cell = first; return 0; }
 """
 CLAIM = "the store is lost"
+NAME = r"\w+"
 EITHER = "__CPROVER_assume({0} == first || {0} == second);"
 STORE = "*({0}) = 9;"
 CHOSEN_BY_A_CONDITION = {
@@ -52,6 +60,14 @@ CHOSEN_BY_A_CONDITION = {
     "struct view v; if (nondet_bool()) v.cell = second; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
     "struct view v; if (nondet_bool()) v.cell = second; __CPROVER_assume(is_valid(&v)); STORE(v.cell)": "v.cell in main()",
     "struct view v[2]; if (nondet_bool()) v[1].cell = second; EITHER(v[1].cell) STORE(v[1].cell)": "v[1].cell in main()",
+    "struct view v; v.count = 2; EITHER(v.cell) STORE(v.cell)": "v.cell in main()",
+    "int *p; p = nondet_pointer(); EITHER(p) STORE(p)": "p in main()",
+    "int *p; __CPROVER_assume(__CPROVER_POINTER_OFFSET(p) == 0 && __CPROVER_same_object(p, first)); STORE(p)": "p in main()",
+}
+OPEN_BUT_NOT_FOUND_IN_THE_HARNESS = {
+    "struct view v; _Bool good = v.cell == first; if (!good) return 0; STORE(v.cell)",
+    "struct view *v = malloc(sizeof *v); if (!v) return 0; EITHER(v->cell) STORE(v->cell)",
+    "EITHER(shared.cell) STORE(shared.cell)",
 }
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in main()"
 AN_ADDRESS = "unsigned long a = nondet_ulong(); __CPROVER_assume(a == (unsigned long)first || a == (unsigned long)second);"
@@ -73,6 +89,9 @@ KNOWN_OBJECTS = [
     "int *p = first; char bytes[8]; memcpy(bytes, &p, 8); int *q; memcpy(&q, bytes, 8); EITHER(q) STORE(q)",
     "int *p = nondet_bool() ? &first[0] : (int *)0; if (p) STORE(p)",
     "int n = nondet_int(); __CPROVER_assume(0 <= n && n < 2); int *p = nondet_bool() ? &first[0] : (int *)0; if (p) STORE(p + n)",
+    "struct view v, w = {first, 1}; v = w; EITHER(v.cell) STORE(v.cell)",
+    "if (nondet_bool()) { int *p; p = first; __CPROVER_assume(p != second); STORE(p) }",
+    "int *p = first; int n; __CPROVER_assume(n == 1 || p == second || p == first); STORE(p)",
 ]
 OF_THE_TARGETS = {
     ("unknown",): True,
@@ -174,7 +193,7 @@ def program(statements: str) -> str:
     return f'{HEAD}{DECLARATIONS}int main(void) {{ {statements} __CPROVER_assert(first[0] == 0, "{CLAIM}"); return 0; }}\n'
 
 
-def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool, list[str]]:
+def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool, list[str], list[str]]:
     ctx = enum_context(tmp_path)
     read = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "unit", DirectRuns(ctx, []), ())
     assert isinstance(read.text, str), read.text
@@ -183,25 +202,27 @@ def store_is_seen_and_pointers_reported(tmp_path: Path, text: str) -> tuple[bool
     argv = ["cbmc", str(unit), "--unwind", "4", "--pointer-check", SHOW_POINTS_TO_SETS, "--json-ui"]
     output = interpret_output(subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False).stdout)
     [claim] = [result for result in output.results or [] if result["description"] == CLAIM]
-    return claim["status"] == PROPERTY_VIOLATED, unknown_pointers(output.messages, [read.tree])
+    return claim["status"] == PROPERTY_VIOLATED, unknown_pointers(output.messages, [read.tree]), pointers_the_harness_leaves_open(read.tree)
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("statements", CHOSEN_BY_A_CONDITION)
 def test_cbmc_loses_a_store_through_a_pointer_that_a_condition_chooses(tmp_path, statements):
-    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, [CHOSEN_BY_A_CONDITION[statements]])
+    reported = CHOSEN_BY_A_CONDITION[statements]
+    left_open = [] if statements in OPEN_BUT_NOT_FOUND_IN_THE_HARNESS else [f"{re.match(NAME, reported)[0]} in main()"]
+    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, [reported], left_open)
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("statements", INTEGERS)
 def test_a_pointer_made_from_an_address_in_an_integer_is_reported(tmp_path, statements):
-    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, INTEGERS[statements])
+    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (False, INTEGERS[statements], [MADE_FROM_AN_INTEGER])
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("statements", KNOWN_OBJECTS)
 def test_a_store_through_an_assigned_pointer_is_seen(tmp_path, statements):
-    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (True, [])
+    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (True, [], [])
 
 
 @pytest.mark.parametrize("targets", OF_THE_TARGETS)
@@ -225,28 +246,60 @@ def test_an_unknown_target_beside_an_object_counts_only_where_a_condition_can_ch
 PREDICATE = "static bool is_table(const unsigned char *at, const unsigned char *table) { return at == table; }"
 
 
+def harness_that_chooses(choice: str) -> str:
+    return HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count").replace(
+        "    unsigned total = w_tally(table,", f"    {choice}\n    unsigned total = w_tally(at,"
+    ).replace("int main(", f"{PREDICATE}\nint main(")
+
+
+KNOWN_CHOICE = "const unsigned char *at = nondet_bool() ? table : spare;"
+
+
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 @pytest.mark.parametrize(("choice", "outcome"), [
     ("const unsigned char *at; LEANC_ASSUME(at == table || at == spare);", Outcome.INCONCLUSIVE),
     ("const unsigned char *at; LEANC_ASSUME(is_table(at, table));", Outcome.INCONCLUSIVE),
-    ("const unsigned char *at = nondet_bool() ? table : spare;", Outcome.PASS),
+    (KNOWN_CHOICE, Outcome.PASS),
 ])
 def test_the_bounded_gate_names_the_pointer_the_harness_leaves_open(tmp_path, choice, outcome):
-    harness = HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count").replace(
-        "    unsigned total = w_tally(table,", f"    {choice}\n    unsigned total = w_tally(at,"
-    ).replace("int main(", f"{PREDICATE}\nint main(")
-    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=harness))
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=harness_that_chooses(choice)))
     found = [item for item in result.diagnostics if item.rule_id == UNKNOWN_POINTER_RULE_ID]
-    assert result.outcome is outcome and len(found) == (outcome is Outcome.INCONCLUSIVE), result.summary
-    assert result.details[APPROVED_FILE_PROBLEMS] == [item.message for item in found]
+    in_the_harness = [unknown_pointer_diagnostic(["at in main()"]).message] if outcome is Outcome.INCONCLUSIVE else []
+    assert result.outcome is outcome and len(found) == len(in_the_harness), result.summary
+    assert result.details[APPROVED_FILE_PROBLEMS] == in_the_harness
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
-def test_a_pointer_that_only_the_code_leaves_open_is_no_problem_of_the_harness(tmp_path):
+@pytest.mark.parametrize("choice", [KNOWN_CHOICE, f"{KNOWN_CHOICE} LEANC_ASSUME(at == table || at == spare);"])
+def test_a_pointer_that_only_the_code_leaves_open_is_no_problem_of_the_harness(tmp_path, choice):
     source = tally_source("").replace("    if (count > 4) {\n", "    if (count > 4) {\n        unsigned char *unset;\n        *unset = 1;\n")
-    result = run_cbmc(layout_project(tmp_path, source=source))
+    result = run_cbmc(layout_project(tmp_path, source=source, harness=harness_that_chooses(choice)))
     assert result.outcome is Outcome.INCONCLUSIVE and result.details[UNKNOWN_POINTERS_DETAIL] == ["unset in w_tally()"], result.summary
     assert result.details[APPROVED_FILE_PROBLEMS] == []
+
+
+LINKED = "struct w_node { unsigned char value; const struct w_node *next; };"
+VALUE_OF_THE_NEXT = """#include "w.h"
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    const struct w_node *at = (const struct w_node *)table;
+    return count > 0 && at->next ? at->next->value : 0u;
+}
+"""
+TWO_NODES = "    struct w_node last = {1, NULL}, first = {2, &last};\n    {choice}\n    unsigned total = w_tally((const unsigned char *)at,"
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize(("choice", "outcome", "named"), [
+    ("const struct w_node *at; LEANC_ASSUME(at == &first || at == &last);", Outcome.FAIL, ["at in main()"]),
+    ("const struct w_node *at = nondet_bool() ? &first : &last;", Outcome.PASS, []),
+])
+def test_a_pointer_check_that_fails_only_through_the_harness_is_a_problem_of_the_harness(tmp_path, choice, outcome, named):
+    harness = HARNESS.replace("    unsigned total = w_tally(table,", TWO_NODES.replace("{choice}", choice))
+    header = PLAIN_HEADER.replace("unsigned w_tally(", f"{LINKED}\nunsigned w_tally(")
+    result = run_cbmc(layout_project(tmp_path, source=VALUE_OF_THE_NEXT, header=header, harness=harness))
+    assert result.outcome is outcome and any("pointer_dereference" in item.id for item in result.failures) == bool(named), result.summary
+    assert result.details[APPROVED_FILE_PROBLEMS] == [unknown_pointer_diagnostic([name]).message for name in named]
 
 
 def inductive_outcome(tmp_path, source: str, contract: dict, in_the_harness: str = ""):

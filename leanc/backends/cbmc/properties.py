@@ -12,7 +12,6 @@ from leanc.backends.counterexample.properties import (
 )
 
 HARNESS_ENTRY_POINT = "main"
-POINTER_CHECK_CLASSES = ("pointer_dereference", "precondition_instance")
 
 
 @dataclass
@@ -57,11 +56,6 @@ def tally_properties(results: list[dict]) -> PropertyTally:
         else:
             _tally_real_property(tally, result)
     return tally
-
-
-def a_pointer_check_fails(results: list[dict]) -> bool:
-    violated = tally_properties(results).violated
-    return any(property_class(result.get("property"), result.get("description")) in POINTER_CHECK_CLASSES for result in violated)
 
 
 def _same_path(first: str | None, second: str | None) -> bool:

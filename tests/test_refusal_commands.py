@@ -69,10 +69,19 @@ SETS_THE_POINTER_ON_ONE_PATH = (
     "    if ((b > 0 && a > INT_MAX - b) || (b < 0 && a < INT_MIN - b)) {\n        return CHECKED_ADD_ERR_OVERFLOW;\n    }\n"
     "    *cell = a + b;\n    return CHECKED_ADD_OK;\n}\n"
 )
+WRITES_THROUGH_IT_IN_DEAD_CODE = WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE.replace(
+    "    *cell = a > 0 ? b : 0;\n", "    if (a > b && b > a) {\n        *cell = b;\n    }\n"
+)
+COPIES_TO_A_POINTER_WITHOUT_A_VALUE = WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE.replace(
+    "    *cell = a > 0 ? b : 0;\n", "    memcpy(cell, &b, sizeof b);\n"
+).replace("\n", "\n#include <string.h>\n", 1)
+UNSET_CELL = "cell in checked_add()"
 UNSET_POINTERS = {
-    "read by no assumption": (POINTER_OF_THE_EXAMPLE, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL),
-    "beside an assumption": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL),
-    "on a path that is not taken": (POINTER_WITH_AN_ASSUMPTION, SETS_THE_POINTER_ON_ONE_PATH, Outcome.INCONCLUSIVE),
+    "read by no assumption": (POINTER_OF_THE_EXAMPLE, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, UNSET_CELL),
+    "beside an assumption": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, UNSET_CELL),
+    "on a path that is not taken": (POINTER_WITH_AN_ASSUMPTION, SETS_THE_POINTER_ON_ONE_PATH, Outcome.INCONCLUSIVE, UNSET_CELL),
+    "in code that never runs": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_IT_IN_DEAD_CODE, Outcome.FAIL, UNSET_CELL),
+    "given to memcpy": (POINTER_WITH_AN_ASSUMPTION, COPIES_TO_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, "a pointer that a memory function "),
 }
 OTHER_TEXT_BY_THE_CODE = {
     "the first source calls the helper": (ADDS_WITHOUT_A_NULL_CHECK, "", "-Wall"),
@@ -179,8 +188,10 @@ def test_a_problem_that_depends_on_the_editable_code_leaves_repair_its_rounds(ca
     assert len(data["repair_rounds"]) == (2 if proposed else 1)
 
 
-@pytest.mark.parametrize("pointer, proposed, outcome", UNSET_POINTERS.values(), ids=UNSET_POINTERS)
-def test_a_pointer_that_the_code_leaves_unset_leaves_repair_its_rounds(capsys, example_copy, needs_toolchain, pointer, proposed, outcome):
+@pytest.mark.parametrize("pointer, proposed, outcome, named", UNSET_POINTERS.values(), ids=UNSET_POINTERS)
+def test_a_pointer_that_the_code_leaves_unset_leaves_repair_its_rounds(
+    capsys, example_copy, needs_toolchain, pointer, proposed, outcome, named
+):
     project = _approved_example(capsys, example_copy, pointer=pointer)
     rounds = project / "mock" / "repair"
     good = (rounds / "round-1.json").read_text()
@@ -193,7 +204,8 @@ def test_a_pointer_that_the_code_leaves_unset_leaves_repair_its_rounds(capsys, e
     first = json.loads((Path(data["run_dir"]) / "repair" / "round-1" / "verify" / "verification.json").read_text())
     [cbmc] = [stage for stage in first["stages"] if stage["stage"] == "cbmc"]
     assert len(data["repair_rounds"]) == 2 and cbmc["outcome"] == outcome.value
-    assert cbmc["details"][UNKNOWN_POINTERS_DETAIL] == ["cell in checked_add()"]
+    (unknown,) = cbmc["details"][UNKNOWN_POINTERS_DETAIL]
+    assert unknown.startswith(named)
 
 
 @pytest.mark.parametrize("unit, recorded", [(SOURCE_FILE, []), (HARNESS_FILE, ["why"]), (None, [])])
@@ -218,7 +230,7 @@ def test_a_pointer_that_the_harness_leaves_open_stops_repair_before_the_provider
     rc, data, _ = _run(capsys, "run", str(project / "spec.yaml"), "--provider", "mock")
     assert rc == EXIT_CODES[Status.COUNTEREXAMPLE_FOUND] and data["provider"] is None and "repair_rounds" not in data
     [message] = data["messages"]
-    assert message.startswith("repair not attempted, no provider was called: no known object behind out in checked_add()")
+    assert message.startswith("repair not attempted, no provider was called: no known object behind out in main()")
 
 
 def test_a_refused_flag_stops_generation_before_the_provider(capsys, example_copy):
