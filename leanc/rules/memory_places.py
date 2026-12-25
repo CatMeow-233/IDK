@@ -153,15 +153,17 @@ def _wp_memory(lvalue: dict) -> str:
 class Verifier(NamedTuple):
     memory_of: Callable[[dict], str]
     reads_every_caller: bool
+    keeps_literals_apart: bool
 
 
-WP = Verifier(_wp_memory, reads_every_caller=False)
-CBMC = Verifier(lambda lvalue: "", reads_every_caller=True)
+WP = Verifier(_wp_memory, reads_every_caller=False, keeps_literals_apart=False)
+CBMC = Verifier(lambda lvalue: "", reads_every_caller=True, keeps_literals_apart=True)
 
 
 class Program:
     def __init__(self, units: list[Unit], verifier: Verifier):
         self.memory_of = verifier.memory_of
+        self.keeps_literals_apart = verifier.keeps_literals_apart
         self.names = {unit.name: UnitNames(unit) for unit in units}
         whole = units if verifier.reads_every_caller else []
         in_units = [node for unit in whole for node in unit.nodes()]
@@ -286,7 +288,7 @@ class FunctionPlaces:
         return value.get("value") == "0" or (value[KIND_KEY] == CALL and called_function(value) in self.program.allocators)
 
     def locations(self, lvalue: dict) -> frozenset[Location]:
-        literal = _held_literal(lvalue)
+        literal = _held_literal(lvalue) if self.program.keeps_literals_apart else None
         location = Location(PlaceKind.PRIVATE, literal["id"]) if literal else self._location(lvalue)
         named = [part["referencedDecl"] for part in nodes(lvalue) if is_variable(part)] if location is None else []
         found = {location or ALL_MEMORY, *map(self._variable, named)}

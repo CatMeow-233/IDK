@@ -136,6 +136,7 @@ ORDER_MATTERS = {
     "an initializer that changes a member it does not name": "unsigned f(void) { struct sink s = {.total = next(&s.len)}; return s.len; }",
     "an initializer that changes the array": "unsigned f(void) { unsigned t[2] = {1, t[0] = 5}; return t[0]; }",
     "an initializer of another variable": "unsigned f(void) { struct sink s = {0}; struct inner v = {s.len, grow(&s)}; return v.len; }",
+    "a struct literal that reads the counter of its own index": "void f(struct inner *v, struct sink *s) { v[s->len++] = (struct inner){s->len, 2}; }",
     "a struct from a call that changes it": "unsigned f(void) { struct sink s = opened(&s); return s.total; }",
     "a step after a comma": "unsigned f(unsigned a) { a = (0, a++); return a; }",
     "a sum in a statement expression": "unsigned f(unsigned a) { return a + ({ a = 2; a; }); }",
@@ -173,6 +174,7 @@ ONLY_CBMC_READS_THE_WHOLE_PROGRAM = {
     "{ int x = nondet_int(); __CPROVER_assume(x < n); __CPROVER_assert(0, \"probe\"); return x; } int f(void) { return pick(3) - pick(4); }",
     "functions behind a pointer that only read": "static unsigned area(const struct sink *s) { return s->len * 2; } struct shape { unsigned (*size)(const struct sink *); }; "
     "static const struct shape shape = {area}; unsigned f(struct sink *s) { return s->in.cap + shape.size(s); }",
+    "a struct literal stored behind a counter": "void f(struct inner *v, struct sink *s) { v[s->len++] = (struct inner){1, 2}; }",
     "a function that fills a new block": "static struct sink *made(const char *d) { struct sink *p = NULL; p = malloc(8); if (p) { p->len = 1; memcpy(p, d, 4); } return p; } "
     "void f(struct sink **all, struct sink *s) { all[s->len] = made(s->data); }",
 }
@@ -267,7 +269,7 @@ def test_a_struct_literal_that_reads_a_stored_member_is_reported_for_cbmc_only(t
 
 
 @pytest.mark.parametrize("code", ONLY_CBMC_READS_THE_WHOLE_PROGRAM.values(), ids=ONLY_CBMC_READS_THE_WHOLE_PROGRAM)
-def test_what_only_the_cbmc_gates_know_about_a_call(tmp_path, needs_clang, code):
+def test_what_only_the_cbmc_gates_accept(tmp_path, needs_clang, code):
     assert _lines(tmp_path, code) == set()
     assert _lines(tmp_path, code, expressions_wp_may_order_differently) == {DECLARATIONS.count("\n") + 1}
 
