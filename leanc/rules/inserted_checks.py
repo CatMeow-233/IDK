@@ -9,6 +9,7 @@ __all__ = [
     "BEYOND_THE_FLOAT",
     "BEYOND_THE_NARROW_TYPE",
     "BYTE",
+    "CUT_POINTER",
     "CHECKED_VALUE",
     "INSERTED_NAME_RE",
     "INSERTED_PREFIX",
@@ -54,6 +55,7 @@ NO_TRUTH_VALUE = "a _Bool whose byte is neither 0 nor 1"
 WRITES_TO_A_LITERAL = "write to a string literal, which stops the compiled program"
 NOT_NULL = "a pointer that the program uses is not NULL"
 KNOWN_OBJECT = "CBMC knows the place that a pointer of the program points to"
+CUT_POINTER = "a copy of pointers that ends inside a pointer: count the pointers, not what they point to (sizeof p, not sizeof *p)"
 OPEN_ORDER = "one part of an expression changes what another part reads or changes, in an open order; compute one part in a statement of its own first"
 REPLACED_MEMBER = "a struct literal reads what an earlier member of it has replaced; store the literal in a second variable first"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
@@ -69,6 +71,7 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     WRITES_TO_A_LITERAL: "string-literal",
     NOT_NULL: "pointer_dereference",
     KNOWN_OBJECT: "pointer_dereference",
+    CUT_POINTER: "pointer_dereference",
     OPEN_ORDER: "evaluation-order",
     REPLACED_MEMBER: "evaluation-order",
 }

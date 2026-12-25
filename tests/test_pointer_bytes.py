@@ -5,6 +5,7 @@ from clang_tree_support import UNIT, syntax_tree
 from known_object_support import DECLARATIONS, both_runs, program
 
 from leanc.rules.clang_nodes import Unit
+from leanc.rules.inserted_checks import CUT_POINTER
 from leanc.rules.pointer_bytes import SEEN_AS, copied_pointer_bytes
 
 FROM = "int *from = &first[1];"
@@ -48,6 +49,16 @@ LOOKED_AT = {
     "branch of a predicate": f"{IN_HALVES} __CPROVER_assume(moved(p, k)); {OR_MANY}",
     "predicate that reads": f"{IN_HALVES} __CPROVER_assume(moved_or_many(p, many)); {OR_MANY}",
     "assumption that reads": f"{IN_HALVES} __CPROVER_assume(p != first || *many > 3); {OR_MANY}",
+}
+PLACES = "int *from = &first[1], *to = first, *places[3] = {first, first, first}, *others[3] = {second, second, second}; unsigned low; int k = nondet_int();"
+COPIED_LENGTHS = {
+    "memcpy(&to, &from, sizeof *to);": True,
+    "memmove(places, places + 1, k == 1 ? 4 : 8);": True,
+    "memcpy((void *)places, (const void *)others, sizeof *places * 2 - 1);": True,
+    "memcpy(&to, &from, sizeof to);": False,
+    "if (0 <= k && k <= 3) memcpy(places, others, (unsigned long)k * sizeof *places);": False,
+    "memcpy(&low, &from, sizeof low);": False,
+    "unsigned char kept[8]; memcpy(kept, &from, 4); memcpy(kept + 4, (char *)&from + 4, 4);": False,
 }
 CHOSEN = "int *p; __CPROVER_assume(p == &first[1]); *p = 9; __CPROVER_assert(first[1] == 9 && first[0] == 0, \"right\"); __CPROVER_assert(first[1] == 0, \"wrong\");"
 TYPES = """typedef unsigned char uint8_t; typedef unsigned long uintptr_t; void *malloc(unsigned long); void free(void *); int printf(const char *, ...);
@@ -138,3 +149,10 @@ def test_a_copied_pointer_is_compared_by_its_own_value(tmp_path, name):
 def test_an_assumption_still_chooses_a_pointer_beside_copied_ones(tmp_path):
     _, _, checked, unproved = both_runs(tmp_path, program(f"{COPIES['halves']} {CHOSEN}"))
     assert checked == {"wrong"} and unproved == []
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("copy", COPIED_LENGTHS)
+def test_a_copy_that_ends_inside_a_pointer_is_reported(tmp_path, copy):
+    plain, *_ = both_runs(tmp_path, program(f"{PLACES} {copy}"))
+    assert plain == ({CUT_POINTER} if COPIED_LENGTHS[copy] else set())
