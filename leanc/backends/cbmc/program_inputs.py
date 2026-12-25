@@ -12,6 +12,7 @@ from typing import Any
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import Mode
+from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
@@ -93,6 +94,7 @@ class ProgramInputs:
     clang_views: tuple[ClangView, ...] = ()
     unconverted: ToolProblem | None = None
     trees: tuple[SyntaxTree, ...] | None = None
+    order: OpenOrder | None = None
     library: tuple[str, ...] = ()
     read: tuple[tuple[_Unit, ReadUnit], ...] = ()
     program: WholeProgram = WholeProgram()
@@ -249,8 +251,8 @@ def converted_unit_path(ctx: BackendContext, source: str, *, pointer_checks: boo
     return None if target is None else _build_root(ctx) / (POINTER_CHECKS_DIR if pointer_checks else MANDATORY_CHECKS_DIR) / target
 
 
-def record_program(root: Path, units: Iterable[ReadUnit]) -> WholeProgram:
-    program = reduce(or_, (unit.tells for unit in units))
+def record_program(root: Path, units: Iterable[ReadUnit], order: OpenOrder | None = None) -> WholeProgram:
+    program = reduce(or_, (unit.tells for unit in units), WholeProgram(order_checks=order.inserted if order else frozenset()))
     _write(root, WHOLE_PROGRAM_FILE, json.dumps({part: sorted(values) for part, values in vars(program).items()}))
     return program
 
@@ -357,7 +359,11 @@ def prepare_inputs(
     views = tuple(_clang_view(ctx, limits, unit, run) for unit in units)
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
     converted = [_operands_converted(ctx, limits, unit, invocations) for unit in units]
-    program = record_program(root, converted)
+    trees = _trees(converted)
+    order = open_order(trees) if trees else None
+    if order is not None:
+        converted = [read.with_order_checks(order.checks_in(unit.source)) for unit, read in zip(units, converted)]
+    program = record_program(root, converted, order)
     verify, vacuity, problems = [], [], []
     for unit, with_operands in zip(units, converted):
         text = with_operands.text_beside(program)
@@ -382,7 +388,8 @@ def prepare_inputs(
         project_text=project_text,
         clang_views=views,
         unconverted=problems[-1] if problems else None,
-        trees=_trees(converted),
+        trees=trees,
+        order=order,
         library=(_write(root, LITERAL_TEST_UNIT, literal_test(program.literals)),) if program.literals else (),
         read=tuple(zip(units, converted)),
         program=program,

@@ -16,12 +16,14 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, EVALUATION_ORDER_RULE_ID
 from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.preprocess import without_banner
+from leanc.backends.cbmc.program_inputs import WHOLE_PROGRAM_FILE
 from leanc.backends.inductive import run_inductive
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.pipeline.reason_codes import stage_reason_codes
 from leanc.rules.evaluation_order import STORED_BY_MEMBER, UNFIXED_ORDER
+from leanc.rules.inserted_checks import OPEN_ORDER
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 from leanc.toolchain.tools import find_clang
@@ -48,6 +50,13 @@ IN_ONE_LITERAL = WINDOW_IN_MEMBERS + (
     "    w = (struct window){.end = count, .back = w.end == 0 ? 0 : 1};\n    return table[w.end - w.back];\n}\n"
 )
 LINE_OF_THE_LITERAL = WINDOW_IN_MEMBERS.count("\n") + 1
+PUTTING = '#include "w.h"\nstruct log {\n    size_t used;\n    unsigned char bytes[2];\n};\nstatic void put(struct log *log, const unsigned char *data)\n{\n'
+APPENDED = (
+    PUTTING + "    log->bytes[log->used++] = *data;\n}\n" + SIGNATURE + "\n{\n    struct log log = {.used = count > 1};\n"
+    "    put(&log, {data});\n    return log.bytes[1];\n}\n"
+)
+LINE_OF_THE_STORE = PUTTING.count("\n") + 1
+FROM_THE_TABLE, FROM_THE_COUNTER = (APPENDED.replace("{data}", data) for data in ("table", "(const unsigned char *)&log.used"))
 CHECKED_CALL = (
     '    unsigned last = w_last(table, count);\n    LEANC_REACH("called");\n    assert(last <= 255);\n    return 0;\n}\n'
 )
@@ -140,6 +149,29 @@ def test_both_cbmc_gates_pass_the_same_code_in_two_statements(tmp_path, needs_la
     for result in (run_cbmc(ctx), run_inductive(ctx)):
         assert result.outcome is Outcome.PASS, result.summary
         assert result.details[EVALUATION_ORDER_DETAIL] == []
+
+
+def test_two_places_that_may_meet_are_compared_in_every_execution(tmp_path, needs_layout_tools):
+    assert _native_result(tmp_path, FROM_THE_COUNTER) == 1
+    apart = _trimmed_window(tmp_path / "apart", FROM_THE_TABLE)
+    for result in (run_cbmc(apart), run_inductive(apart)):
+        assert result.outcome is Outcome.PASS, result.summary
+        assert result.details[EVALUATION_ORDER_DETAIL] == []
+    meeting, place = _trimmed_window(tmp_path / "meeting", FROM_THE_COUNTER), f"{SOURCE}:{LINE_OF_THE_STORE}"
+    bounded, unbounded = run_cbmc(meeting), run_inductive(meeting)
+    assert bounded.outcome is Outcome.INCONCLUSIVE and f"{place} (changes log->used and uses *data" in bounded.summary
+    assert UNFIXED_ORDER in bounded.summary and bounded.details[EVALUATION_ORDER_DETAIL] == [place] and not bounded.failures
+    assert [code.location.short() for code in stage_reason_codes(bounded)] == [place]
+    assert unbounded.outcome is Outcome.INCONCLUSIVE and OPEN_ORDER in unbounded.summary and codes(unbounded) == [Reason.PROPERTY_UNPROVED]
+
+
+def test_the_inductive_gate_needs_its_checks_in_the_text_of_the_cbmc_gate(tmp_path, needs_layout_tools):
+    ctx = _trimmed_window(tmp_path, FROM_THE_TABLE)
+    assert run_cbmc(ctx).outcome is Outcome.PASS
+    [told] = ctx.build_dir.rglob(WHOLE_PROGRAM_FILE)
+    told.write_text("{}", encoding="utf-8")
+    result, place = run_inductive(ctx), f"{SOURCE}:{LINE_OF_THE_STORE}"
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details[EVALUATION_ORDER_DETAIL] == [place], result.summary
 
 
 @pytest.mark.parametrize(

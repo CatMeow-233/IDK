@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.operand_conversions import ClangRunner, operands_converted, unit_tree
 from leanc.backends.cbmc.program_inputs import checked_program
@@ -37,6 +38,7 @@ NOT_TOLD_TO_THE_EDITABLE_CODE = {
 class ConvertedHarness:
     texts: Mapping[BuildMode, str]
     tree: Unit
+    order: OpenOrder
     literals: frozenset[str]
 
 
@@ -53,11 +55,13 @@ def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit 
 
 
 def converted_harness(
-    steps: ToolSteps, root: Path, harness: str, with_probes: str, *, pointer_checks: bool = False
+    steps: ToolSteps, root: Path, harness: str, with_probes: str, editable: Sequence[Unit] = (), *, pointer_checks: bool = False
 ) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
     program = elsewhere | read.tells
+    order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
+    read = read.with_order_checks(order.checks_in(harness))
     checked = read.with_pointer_checks if pointer_checks else read
     if checked is None:
         return tool_error(f"{harness} {NO_POINTER_CHECKS}")
@@ -69,4 +73,4 @@ def converted_harness(
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
             return tool_error(problem.format(parts=", ".join(sorted(unread))))
-    return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}, read.tree, program.literals)
+    return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}, read.tree, order, program.literals)

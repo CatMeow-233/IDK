@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.cbmc.evaluation_order import OpenOrder
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import (
@@ -141,6 +142,7 @@ class InductiveBuild:
     cprover: str = ""
     harness_text: str = ""
     trees: tuple[Unit, ...] = ()
+    order: OpenOrder = OpenOrder(())
     library: tuple[str, ...] = ()
     limits: Limits | None = None
     harness_view: ClangView | None = None
@@ -337,10 +339,13 @@ class _Builder:
             self.result.trees += (tree,)
             self.editable[position] = replace(unit, pp=text)
         with_probes = self.harness[BuildMode.VACUITY].text
-        harness = converted_harness(self.steps, self.root, self.inductive.harness, with_probes, pointer_checks=self.pointer_checks)
+        harness = converted_harness(
+            self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, pointer_checks=self.pointer_checks
+        )
         if isinstance(harness, BuildProblem):
             return harness
         self.result.trees += (harness.tree,)
+        self.result.order = harness.order
         self.literals = harness.literals
         for mode, text in harness.texts.items():
             self.harness[mode] = replace(self.harness[mode], text=text)

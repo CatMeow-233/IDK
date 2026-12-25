@@ -106,6 +106,7 @@ class WholeProgram:
     literals: frozenset[str] = frozenset()
     writers_used_as_values: frozenset[str] = frozenset()
     truth_values_behind_pointers: frozenset[str] = frozenset()
+    order_checks: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
@@ -123,6 +124,7 @@ class _Insertions:
     literal_writes: tuple[LiteralWrite, ...] = ()
     pointers: tuple[Wrap, ...] | None = None
     mandatory_behind_pointers: tuple[Wrap, ...] = ()
+    order: tuple[Wrap, ...] = ()
 
     @property
     def with_pointer_checks(self) -> _Insertions | None:
@@ -154,7 +156,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.statements, *written, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *written, *exact))
 
 
 @dataclass(frozen=True)
@@ -173,6 +175,9 @@ class ReadUnit:
 
     def mandatory_checks_beside(self, program: WholeProgram) -> str:
         return self.inserted.mandatory_checks(self.checked, program)
+
+    def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
+        return replace(self, inserted=replace(self.inserted, order=checks))
 
     @property
     def with_pointer_checks(self) -> ReadUnit | None:

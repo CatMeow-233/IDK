@@ -18,6 +18,7 @@ from leanc.backends.cbmc.bodiless import (
 )
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, platform_architecture
 from leanc.backends.cbmc.cost import cost_figures
+from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, OpenOrder
 from leanc.backends.cbmc.execution import (
     MAX_LISTED_ITEMS,
     STAGE,
@@ -110,7 +111,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "undeclared_functions": [],
         "implicit_int": [],
         "front_end_words": [],
-        "evaluation_order": None,
+        EVALUATION_ORDER_DETAIL: None,
         "project_text": {"agreement": {}, "problems": []},
         "library_models": {"own": [], "refused": []},
         UNKNOWN_POINTERS_DETAIL: [],
@@ -284,6 +285,11 @@ class CbmcGate:
     def record_unit_problem(self, unit: str | None, reason: str) -> None:
         if unit == self.ctx.spec.verification.harness:
             self.details[APPROVED_FILE_PROBLEMS].append(reason)
+
+    def report_order(self, order: OpenOrder) -> None:
+        self.details[EVALUATION_ORDER_DETAIL] = [*(self.details[EVALUATION_ORDER_DETAIL] or []), *order.listed()]
+        self.gap_reasons.extend(order.gap_reasons())
+        self.diagnostics.extend(order.diagnostics())
 
     def refuse_names(self, found: dict[str, list[Diagnostic]]) -> None:
         self.gap_reasons.extend(found)
