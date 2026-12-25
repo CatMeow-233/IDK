@@ -76,6 +76,8 @@ _PRAGMA_OPERATOR_RE = re.compile(r"\b_Pragma\s*\(")
 _PRAGMA_OPERATOR_WORD_RE = re.compile(r"\b_Pragma\b")
 _PLAIN_STRING_ARGUMENT_RE = re.compile(r'\(\s*"((?:[^"\\\n]|\\.)*)"\s*\)')
 _TOOL_SPECIFIC_IDENT_RE = re.compile(r"\b(__\w+|_[A-Z]\w*|LEANC_\w*|NDEBUG)\b")
+VARIABLE_ARGUMENTS = "__VA_ARGS__"
+_PLAIN_VARIADIC_MACRO_RE = re.compile(rf"\s*\w+\((?:[^()]*,)?\s*\.\.\.\s*\)(?!.*(?:##|%:%:)\s*{VARIABLE_ARGUMENTS})", re.DOTALL)
 _IDENTIFIER_RE = re.compile(r"\b[A-Za-z_]\w*\b")
 _LINEMARKER_RE = re.compile(r'^#\s*(\d+)\s+"((?:[^"\\]|\\.)*)"')
 _ENTERING_LINEMARKER_RE = re.compile(r'^#\s*\d+\s+"((?:[^"\\]|\\.)*)"((?:[ \t]+\d+)*)[ \t]*$')
@@ -141,7 +143,9 @@ def defined_macro_names(code: str) -> set[str]:
 
 
 def tool_specific_identifiers(directive: Directive) -> list[str]:
-    return _TOOL_SPECIFIC_IDENT_RE.findall(directive.rest)
+    found = _TOOL_SPECIFIC_IDENT_RE.findall(directive.rest)
+    is_plain = directive.name == "define" and _PLAIN_VARIADIC_MACRO_RE.match(directive.rest) is not None
+    return [name for name in found if name != VARIABLE_ARGUMENTS] if is_plain else found
 
 
 def is_tool_specific_macro(macro: str) -> bool:

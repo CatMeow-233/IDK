@@ -176,7 +176,8 @@ class Program:
         uses_of_errno = [node for node in in_units if _names_a_function(node) and node["referencedDecl"][NAME_KEY] == ERRNO_FUNCTION]
         self.errno = ERRNO if whole and not _has_a_pointer_to_errno(uses_of_errno, in_units) else ALL_MEMORY
         self.allocators = ALLOCATORS.difference(*(unit.functions for unit in units)) if whole else frozenset()
-        allocation = Effects(writes=frozenset({self.errno})) if uses_of_errno else Effects()
+        self.changed_errno = frozenset({self.errno}) if uses_of_errno else frozenset()
+        allocation = Effects(writes=self.changed_errno)
         without_effects = FUNCTIONS_OF_THEIR_ARGUMENTS | (CHECKS_OF_THE_HARNESS if whole else frozenset())
         self.library = {**dict.fromkeys(without_effects, Effects()), **dict.fromkeys(self.allocators, allocation)}
         self.used_as_values = {key for unit in whole for key in _functions_used_as_values(unit, self.names[unit.name].second_names)}

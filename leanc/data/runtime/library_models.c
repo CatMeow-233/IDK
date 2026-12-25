@@ -480,6 +480,112 @@ __CPROVER_HIDE:;
     return leanc_any_result;
 }
 
+#line 1 "<builtin-library-fputc>"
+struct _IO_FILE;
+extern struct _IO_FILE *stdout;
+extern struct _IO_FILE *stderr;
+static void leanc_library_errno(void);
+
+int fputc(int c, struct _IO_FILE *stream)
+{
+__CPROVER_HIDE:;
+    if (stream != stdout && stream != stderr) {
+        __CPROVER_assert(__CPROVER_r_ok(stream, 216), "fputc stream is a FILE object");
+    }
+    leanc_library_errno();
+    __CPROVER_bool leanc_any_error;
+    return leanc_any_error ? -1 : (c & 255);
+}
+
+#line 1 "<builtin-library-sprintf>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "bounds"
+#pragma CPROVER check disable "pointer"
+#pragma CPROVER check disable "pointer-primitive"
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "unsigned-overflow"
+#pragma CPROVER check disable "signed-overflow"
+#pragma CPROVER check disable "conversion"
+static void leanc_library_errno(void);
+static __CPROVER_size_t leanc_text_length(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);
+
+int sprintf(char *s, const char *format, ...)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t n = ~0ul, length;
+    (void)*format;
+    leanc_library_errno();
+    __CPROVER_assert(length <= 2147483647, "the length of the text that sprintf makes fits an int");
+    return (int)length;
+}
+#pragma CPROVER check pop
+
+#line 1 "<builtin-library-snprintf>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "bounds"
+#pragma CPROVER check disable "pointer"
+#pragma CPROVER check disable "pointer-primitive"
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "unsigned-overflow"
+#pragma CPROVER check disable "signed-overflow"
+#pragma CPROVER check disable "conversion"
+static void leanc_library_errno(void);
+static __CPROVER_size_t leanc_text_length(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);
+
+int snprintf(char *s, __CPROVER_size_t n, const char *format, ...)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t length;
+    (void)*format;
+    leanc_library_errno();
+    __CPROVER_assert(length <= 2147483647, "the length of the text that snprintf makes fits an int");
+    return (int)length;
+}
+#pragma CPROVER check pop
+
+#line 1 "<builtin-library-leanc_text>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "bounds"
+#pragma CPROVER check disable "pointer"
+#pragma CPROVER check disable "pointer-primitive"
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "unsigned-overflow"
+#pragma CPROVER check disable "signed-overflow"
+#pragma CPROVER check disable "conversion"
+static __CPROVER_bool leanc_text_ends(const char *text, __CPROVER_size_t most, __CPROVER_size_t room)
+{
+__CPROVER_HIDE:;
+    if (most == 0 || !__CPROVER_r_ok(text, 1)) {
+        return most == 0 && text != (const char *)0;
+    }
+    __CPROVER_size_t left = __CPROVER_OBJECT_SIZE(text) - __CPROVER_POINTER_OFFSET(text);
+    left = room < left ? room : left;
+    const char *final = &text[left - 1];
+    if (left < most && *final != 0) {
+        const char *next = text;
+        while (left != 0 && *next++ != 0) {
+            left--;
+        }
+    }
+    return left != 0;
+}
+
+static __CPROVER_size_t leanc_text_length(const char *text, __CPROVER_size_t most, __CPROVER_size_t room)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t length = 0;
+    if (__CPROVER_r_ok(text, 1)) {
+        __CPROVER_size_t left = __CPROVER_OBJECT_SIZE(text) - __CPROVER_POINTER_OFFSET(text);
+        __CPROVER_size_t limit = left < most ? left : most;
+        limit = room < limit ? room : limit;
+        while (length < limit && text[length] != 0) {
+            length++;
+        }
+    }
+    return length;
+}
+#pragma CPROVER check pop
+
 #line 1 "<builtin-library-leanc_errno_unread>"
 static void leanc_library_errno(void)
 {

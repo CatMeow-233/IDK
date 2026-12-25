@@ -64,6 +64,7 @@ LIBRARY_CALLS = CHARACTER_CALLS | {
     "strlen": "strlen(s)", "strncat": "strncat(b, s, 1)", "strncmp": "strncmp(s, s, 1)",
     "strncpy": "strncpy(b, s, 2)", "strrchr": "strrchr(s, 'a')", "fputc": "fputc('x', stdout)",
     "putc": "putc('x', stdout)", "memchr": "memchr(s, 'a', 2)", "strnlen": "strnlen(s, 3)", "strstr": "strstr(s, s)",
+    "putchar_unlocked": "putchar_unlocked('x')", "snprintf": 'snprintf(b, 2, "x")', "sprintf": 'sprintf(b, "x")',
 }
 NO_BODY_RE = re.compile(r"no body for function (\w+)")
 

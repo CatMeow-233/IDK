@@ -9,12 +9,12 @@ from typing import get_args
 import pytest
 from cbmc_model_text_support import models_calling
 
+from leanc.backends.cbmc.format_calls import LITERAL_FORMAT, LITERAL_STRINGS, ONE_FOR_EACH, UNREAD_CONVERSION, formats_in_use
 from leanc.backends.cbmc.library_models import (
     ARGUMENTS_NOT_VISIBLE,
     ASSIGNED_RANGE_HOOK,
     BYTES_LOST,
     DECLARED_WITH_ANOTHER_KIND_OF_TYPE,
-    FORMAT_REMEDY,
     LOCALE_CHANGED,
     MODEL_NOT_MEASURED,
     PADDING_COMPARED,
@@ -41,10 +41,12 @@ from leanc.rules.library_models import (
     MEASURED_MODELS,
     OWN_ALLOCATORS,
     OWN_MODELS,
-    consumed_arguments,
+    SAME_MODEL,
+    TEXT_WRITERS,
     own_models,
     refused_models,
 )
+from leanc.rules.printf_formats import conversions, parsed_format, read_arguments
 from leanc.specs.model import CheckName
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -58,11 +60,11 @@ TOOL_TIMEOUT_S = 240
 HELPER_SECTIONS = {
     "leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails", "leanc_memory",
     "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object",
-    "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK,
+    "leanc_text", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK,
     "leanc_character_class", "leanc_string_to_number", "leanc_range_error_noted", "leanc_range_error_unread",
 }
 NOT_MODELLED_BY_CBMC = {
-    CHARACTER_TABLE, HAVOC_SLICE, "atoll", "div", "ldiv", "lldiv", "strtoll", "strtoul", "strtoull", *C23_STRING_TO_NUMBER_FUNCTIONS,
+    HAVOC_SLICE, "fputc", *SAME_MODEL, *TEXT_WRITERS, CHARACTER_TABLE, "atoll", "div", "ldiv", "lldiv", "strtoll", "strtoul", "strtoull", *C23_STRING_TO_NUMBER_FUNCTIONS,
 }
 DFCC_LIBRARY = "__CPROVER_contracts_library"
 NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
@@ -91,7 +93,8 @@ def _with_own_models(directory: Path, source: Path, *, malloc_may_fail: bool = T
     table = _symbol_table(directory, source)
     called, defined = called_library_functions([table])
     assert refused_models(called) == frozenset()
-    models = library_models(called, defined, malloc_may_fail=malloc_may_fail, objects=lambda: object_sizes([table]))
+    formats = formats_in_use([table], called)
+    models = library_models(called, defined, formats, malloc_may_fail=malloc_may_fail, objects=lambda: object_sizes([table]))
     if models is None:
         return []
     unit = directory / "library_models.i"
@@ -113,7 +116,7 @@ def test_every_library_function_editable_code_may_call_is_measured_or_answered_b
     assert not LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL & CBMC_LIBRARY_MODELS
     assert not OWN_MODELS & MEASURED_MODELS and OWN_ALLOCATORS < OWN_MODELS
     assert (OWN_MODELS | MEASURED_MODELS) - CBMC_LIBRARY_MODELS == NOT_MODELLED_BY_CBMC
-    assert set(model_sections()) == OWN_MODELS | HELPER_SECTIONS
+    assert set(model_sections()) == (OWN_MODELS - SAME_MODEL.keys()) | HELPER_SECTIONS
 
 
 def test_every_cbmc_model_that_makes_an_object_is_refused_or_one_the_object_sizes_know():
@@ -193,7 +196,9 @@ def test_models_without_a_measurement_are_refused_and_cbmc_built_ins_are_not():
     ],
 )
 def test_the_arguments_a_format_consumes(text, consumed):
-    assert consumed_arguments(text) == consumed
+    parts = parsed_format(text)
+    reads = [read for conversion in conversions(parts or ()) for read in read_arguments(conversion)]
+    assert (None if parts is None else tuple("s" if read.is_string else "" for read in reads)) == consumed
 
 
 @pytest.mark.parametrize("optimisation", ["-O0", "-O2"])
@@ -275,7 +280,7 @@ VIOLATIONS = (
     "dereference failure: deallocated dynamic object in *block", "dereference failure: deallocated dynamic object in *emptied",
     "puts argument points to a string", "puts argument is a terminated string",
     "fputs argument points to a string", "fputs argument is a terminated string",
-    "fputs stream is a FILE object", "fprintf stream is a FILE object",
+    "fputs stream is a FILE object", "fprintf stream is a FILE object", "fputc stream is a FILE object", "putc stream is a FILE object",
     "isdigit argument is EOF or an unsigned char", "isspace argument is EOF or an unsigned char",
     "dereference failure: pointer outside object bounds in (*return_value___ctype_b_loc)[(signed long int)(signed int)c]",
     "strtol base is 0 or 2 to 36", "strtoull base is 0 or 2 to 36",
@@ -458,25 +463,30 @@ void w_calls(const char *text, struct padded *p, struct nested *n, struct packed
 }
 """
 CALLS_FILE = "calls.c"
-FORMAT_LINES = {13: "%s", 14: "literal format", 15: "fewer arguments", 16: "writes memory", 17: "%.*s", 18: "literal format", 25: "%s"}
+FORMAT_LINES = {
+    14: ("literal format", LITERAL_FORMAT), 15: ("fewer arguments", ONE_FOR_EACH), 16: ("writes memory", UNREAD_CONVERSION),
+    18: ("literal format", LITERAL_FORMAT),
+}
+FORMAT_LINES_UNDER_DFCC = FORMAT_LINES | {13: ("%s", LITERAL_STRINGS), 17: ("%.*s", LITERAL_STRINGS), 25: ("%s", LITERAL_STRINGS)}
 PADDED_LINES = (19, 20, 22)
 POINTER_LINES = (26, 27, 28)
 POINTER_LINE = 8
 
 
-def test_the_refused_calls_of_a_program_carry_their_place_and_reason(tmp_path, needs_cbmc):
+@pytest.mark.parametrize("under_dfcc, format_lines", [(False, FORMAT_LINES), (True, FORMAT_LINES_UNDER_DFCC)], ids=["bounded", "inductive"])
+def test_the_refused_calls_of_a_program_carry_their_place_and_reason(tmp_path, needs_cbmc, under_dfcc, format_lines):
     (tmp_path / CALLS_FILE).write_text(CALLS)
     table = _symbol_table(tmp_path, Path(CALLS_FILE))
-    refused = refused_calls(table, called_library_functions([table])[0])
+    refused = refused_calls(table, called_library_functions([table])[0], under_dfcc=under_dfcc)
     found = {(call.location.line, call.function): call for call in refused}
     printed = {line: call.reason for (line, function), call in found.items() if function in ("printf", "fprintf")}
-    assert set(printed) == {*FORMAT_LINES, POINTER_LINE}
-    assert all(FORMAT_LINES[line] in printed[line] and FORMAT_REMEDY in printed[line] for line in FORMAT_LINES)
+    assert set(printed) == {*format_lines, POINTER_LINE}
+    assert all(problem in printed[line] and printed[line].endswith(remedy) for line, (problem, remedy) in format_lines.items())
     compared = {line: call.reason for (line, function), call in found.items() if function == "memcmp"}
     assert compared == dict.fromkeys(PADDED_LINES, PADDING_COMPARED) | dict.fromkeys(POINTER_LINES, ARGUMENTS_NOT_VISIBLE)
     assert MODEL_NOT_MEASURED in found[24, "getenv"].reason
     assert found[24, "getenv"].location.function == "w_calls" and found[24, "getenv"].location.file == CALLS_FILE
-    assert len(refused) == len(FORMAT_LINES) + 1 + len(PADDED_LINES) + len(POINTER_LINES) + 1
+    assert len(refused) == len(format_lines) + 1 + len(PADDED_LINES) + len(POINTER_LINES) + 1
 
 
 TYPES = """typedef struct {{ int quot, rem; }} pair; typedef struct {{ float real; }} single; typedef union {{ long whole; double real; }} either;
@@ -557,7 +567,7 @@ def test_the_built_ins_that_lose_bytes_are_refused_and_havoc_slice_where_no_mode
         "__CPROVER_array_set": 4, "__CPROVER_array_copy": 5, "__CPROVER_array_replace": 6,
     }
     assert all(BYTES_LOST in call.reason for call in refused.values())
-    assert {call.function for call in refused_calls(table, called, (HAVOC_SLICE,))} == {*refused, HAVOC_SLICE}
+    assert {call.function for call in refused_calls(table, called, under_dfcc=True)} == {*refused, HAVOC_SLICE}
 
 
 HELPERS_REDEFINED = """#include <errno.h>

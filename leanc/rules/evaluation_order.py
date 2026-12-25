@@ -13,6 +13,7 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import IMPLICIT_CAST, INITIALISER_LIST, POINTER_CAST, Wrap, source_offset, without_casts
 from leanc.rules.inserted_checks import OPEN_ORDER, REPLACED_MEMBER, asserted_before
+from leanc.rules.library_models import TEXT_WRITERS
 from leanc.rules.memory_places import (
     ALL_MEMORY, ASSIGNMENT, CBMC, COMPOUND_LITERAL, INLINE_ASSEMBLY, POINTER_TYPE_RE, WP, Effects, FunctionPlaces, Location, PlaceKind,
     Program, Verifier, argument_at, is_written_out, joined, overlap,
@@ -40,7 +41,7 @@ READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
         "strpbrk", "atoi", "atol", "atoll",
     }
 )
-COPYING_LIBRARY_FUNCTIONS = frozenset({"memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat"})
+COPYING_LIBRARY_FUNCTIONS = frozenset({"memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat", *TEXT_WRITERS})
 CHANGES_MEMORY = Effects(frozenset({ALL_MEMORY}), frozenset({ALL_MEMORY}))
 UNFIXED_ORDER = (
     "one part of this expression or initializer changes what another part reads or changes, and the compiler may evaluate "
@@ -274,7 +275,8 @@ class _EvaluationOrder:
         if not given or callee not in READ_ONLY_LIBRARY_FUNCTIONS | COPYING_LIBRARY_FUNCTIONS:
             return self.program.unknown_code
         behind = [Location(PlaceKind.ARGUMENT, str(at)) for at in given]
-        return Effects(frozenset(behind), frozenset(behind[:1] if callee in COPYING_LIBRARY_FUNCTIONS else ()))
+        written = frozenset(behind[:1] if callee in COPYING_LIBRARY_FUNCTIONS else ())
+        return Effects(frozenset(behind), written | (self.program.changed_errno if callee in TEXT_WRITERS else frozenset()))
 
     def report(self, node: dict, clash: str) -> None:
         self.found[node[PLACE_KEY]] = clash

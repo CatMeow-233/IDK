@@ -16,7 +16,7 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value, copied
-from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS
+from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS, TEXT_WRITERS
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
@@ -41,12 +41,13 @@ DECLARED = f"_Bool {LITERAL_TEST}(const void *);"
 SIZE_TYPE = "unsigned long"
 POSITION_OF_THE_SIZE = {
     "memcpy": 2, "memmove": 2, "memset": 2, "__builtin_memset": 2, "strncpy": 2, "bzero": 1, "__CPROVER_havoc_slice": 1,
+    "snprintf": 1,
 }
 STORES_ITS_ARGUMENT = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
 WRITERS: frozenset[str] = frozenset(
     {
-        "strcpy", "strcat", "strncat", "time", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object", *POSITION_OF_THE_SIZE,
-        *STORES_ITS_ARGUMENT,
+        "strcpy", "strcat", "strncat", "sprintf", "time", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object",
+        *POSITION_OF_THE_SIZE, *STORES_ITS_ARGUMENT,
     }
 )
 WRITTEN_ARGUMENTS = dict.fromkeys(STORES_ITS_ARGUMENT, (1,)) | {
@@ -99,6 +100,8 @@ def _uses_that_keep_no_pointer(node: dict) -> list[dict]:
     if node["kind"] == CONDITIONAL or node.get("opcode") == ONLY_THE_LAST:
         return parts[:1]
     called, name = (called_function(node), callee_name(node) or "") if node["kind"] == CALL else (None, "")
+    if called in TEXT_WRITERS:
+        return parts[2:]
     if called in FORMAT_ARGUMENT or name.startswith(CPROVER_NAME_PREFIX) and name not in WRITERS:
         return parts[1:]
     return [part for part in parts[1:] if not _may_be_written_through(part)] if called in READERS else []

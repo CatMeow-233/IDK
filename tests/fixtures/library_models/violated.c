@@ -45,6 +45,8 @@ int main(void)
     case 25: (void)atol(two + 2); break;
     case 26: (void)div(c, 0); break;
     case 27: (void)ldiv(c ? LONG_MIN : 1, -1); break;
+    case 28: fputc('x', (FILE *)(void *)text); break;
+    case 29: putc('x', (FILE *)(void *)text); break;
     }
     return 0;
 }

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Collection
 
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, CHARACTER_FUNCTIONS, NUMBER_FUNCTIONS, QUOTIENT_FUNCTIONS
@@ -22,8 +21,8 @@ __all__ = [
     "MOVING_ALLOCATOR",
     "OWN_ALLOCATORS",
     "OWN_MODELS",
-    "STRING_CONVERSION",
-    "consumed_arguments",
+    "SAME_MODEL",
+    "TEXT_WRITERS",
     "own_models",
     "refused_models",
 ]
@@ -35,14 +34,16 @@ MODEL_CALLED_BY = {"bzero": "memset", MOVING_ALLOCATOR: "malloc"}
 HAVOC_SLICE = "__CPROVER_havoc_slice"
 LOST_STORE = "no known object behind the pointer that a memory function writes through"
 BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPROVER_array_replace", "__CPROVER_array_set"})
-FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1}
+FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1, "sprintf": 1, "snprintf": 2}
+TEXT_WRITERS: frozenset[str] = frozenset({"sprintf", "snprintf"})
+SAME_MODEL = {"putc": "fputc", "putchar_unlocked": "putchar"}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
 MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATOR})
 OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
-        "fputs", "__atomic_test_and_set", *FORMAT_ARGUMENT, *OWN_ALLOCATORS, *MEMORY_WRITERS,
+        "fputs", "fputc", "__atomic_test_and_set", *FORMAT_ARGUMENT, *SAME_MODEL, *OWN_ALLOCATORS, *MEMORY_WRITERS,
         CHARACTER_TABLE, *CHARACTER_FUNCTIONS, *NUMBER_FUNCTIONS, *C23_STRING_TO_NUMBER_FUNCTIONS,
     }
 )
@@ -71,12 +72,6 @@ MEASURED_MODELS: frozenset[str] = frozenset(
     }
 )
 CPROVER_NAME_PREFIX = "__CPROVER_"
-STRING_CONVERSION = "s"
-VALUE_CONVERSION = ""
-CONVERSION_RE = re.compile(
-    r"%[-+ #0']*(?P<width>\*|\d+)?(?:\.(?P<precision>\*|\d*))?"
-    r"(?:(?:hh|h|ll|l|j|z|t|L)?(?P<value>[diouxXcaAeEfFgGp])|(?P<string>s)|(?P<percent>%))"
-)
 
 
 def own_models(called: Collection[str], defined: Collection[str]) -> frozenset[str]:
@@ -87,14 +82,3 @@ def own_models(called: Collection[str], defined: Collection[str]) -> frozenset[s
 def refused_models(called: Collection[str]) -> frozenset[str]:
     unmeasured = CBMC_LIBRARY_MODELS.intersection(called) - OWN_MODELS - MEASURED_MODELS
     return BYTE_ARRAY_BUILT_INS.intersection(called) | {name for name in unmeasured if not name.startswith(CPROVER_NAME_PREFIX)}
-
-
-def consumed_arguments(text: str) -> tuple[str, ...] | None:
-    if "%" in CONVERSION_RE.sub("", text):
-        return None
-    consumed: list[str] = []
-    for conversion in CONVERSION_RE.finditer(text):
-        consumed += [VALUE_CONVERSION for star in (conversion["width"], conversion["precision"]) if star == "*"]
-        if not conversion["percent"]:
-            consumed.append(STRING_CONVERSION if conversion["string"] else VALUE_CONVERSION)
-    return tuple(consumed)

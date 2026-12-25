@@ -73,6 +73,14 @@ static void output(void)
     ADMITTED(c == 300 && written == 44);
     ADMITTED(c == -5 && written == 251);
     NEVER(c >= 0 && c <= 255 && written != c && written != EOF);
+    int one = fputc(c, stdout), other = putc(c, stderr), unlocked = putchar_unlocked(c);
+    ADMITTED(one == EOF);
+    ADMITTED(c == 300 && one == 44);
+    NEVER(one != EOF && one != (c & 255));
+    ADMITTED(other == EOF && one != EOF);
+    NEVER(other != EOF && other != (c & 255));
+    ADMITTED(unlocked == EOF);
+    ADMITTED(c == -5 && unlocked == 251);
     int kept = errno;
     ADMITTED(kept != 0);
     int put = puts("a literal longer than the unwinding bound of the test");
@@ -89,6 +97,14 @@ static void output(void)
     kept = errno;
     ADMITTED(fprintf(stderr, "%d", c) == -1);
     ADMITTED(errno != kept);
+    kept = errno;
+    char text[8], *any = text;
+    NEVER(snprintf(text, sizeof text, "%d", c) < 1);
+    ADMITTED(errno != kept);
+    NEVER(sprintf(text, "%c%s", 'a', "b") != 2 || text[1] != 'b' || text[2] != 0);
+    ADMITTED(snprintf(NULL, 0, "%p", (void *)any) == 5);
+    ADMITTED(snprintf(NULL, 0, "%p", (void *)any) == 14);
+    ADMITTED(sprintf(text, "%.0s%.3s", any + 1, "abc") == 3 && errno != 0);
 }
 
 static void values(void)

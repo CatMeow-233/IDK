@@ -58,6 +58,8 @@ ORDER_DOES_NOT_MATTER = {
     "separate members behind one const pointer": "unsigned f(struct sink *const s) { return ((const struct sink *)s)->total + s->len++; }",
     "separate members of the elements of one array": "unsigned f(struct sink *s) { return s[0].total + s[1].len++; }",
     "an element of a member array beside the next member": "struct row { unsigned cell[2]; unsigned after; }; unsigned f(struct row *r, unsigned i) { return r->after + (r->cell[i] = 1); }",
+    "the length of a text beside where it goes": "int snprintf(char *, size_t, const char *, ...); void f(char *d, unsigned n, const char *s) "
+    "{ unsigned at = 0; at += (unsigned)snprintf(d + at, n - at, \"%s%u\", s, at); at += (unsigned)snprintf(d + at, n - at, \"%s\", s); }",
     "a chain of one value": "void f(struct sink *s, struct sink *t) { s->len = t->len = 0; table[0] = table[1] = (table[2] = 1); }",
     "a counter of another array": "void f(unsigned *rank, unsigned *seen, int v) { rank[0] = seen[v]++; }",
     "separate global variables": "unsigned f(void) { return total + twice() + first.len + second.len++; }",
@@ -162,6 +164,8 @@ ORDER_MATTERS = {
     "a length beside a change": "unsigned f(char *d) { return strlen(d) + (*d = 0); }",
     "errno beside an allocation": "int f(void) { return errno + (malloc(1) == 0); }",
     "errno in a called function": "static int last(void) { return errno; } void f(char **row, unsigned n) { errno = 0; row[last()] = calloc(1, n); }",
+    "errno beside a text": "int snprintf(char *, size_t, const char *, ...); int f(char *d) { return errno + snprintf(d, 4, \"%d\", 1); }",
+    "a text over a string that is read": "int sprintf(char *, const char *, ...); int f(char *d) { return d[0] + sprintf(d, \"%d\", 1); }",
     "a pointer to errno": "int f(int *p) { p = &errno; return *p + (malloc(1) == 0); }",
     "the address of errno from its function": "int f(int *p) { p = __errno_location(); return *p + (malloc(1) == 0); }",
     "the function behind errno passed on": "static int *kept; static int *keep(int *(*where)(void)) { kept = where(); return kept; } int f(void) { int *e = kept; (void)*keep(__errno_location); return *e + (malloc(1) == 0); }",

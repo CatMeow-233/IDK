@@ -53,8 +53,8 @@ DANGEROUS_ROWS = (
 ALLOWED_IMPORT_ROWS = (
     "memcpy", "memmove", "memset", "bzero", "memcmp", "memchr", "strlen", "strnlen", "strcmp", "strncmp", "strcpy",
     "strncpy", "strcat", "strncat", "strchr", "strrchr", "strstr", "malloc", "calloc", "realloc", "free", "abs", "labs",
-    "llabs", "__assert_fail", "__assert_rtn", "_wassert", "printf", "fprintf", "puts", "putchar", "fputs", "fputc",
-    "putc", "stdout", "stderr", "__errno_location", "__error", "_errno", "__stack_chk_fail", "__stack_chk_guard",
+    "llabs", "__assert_fail", "__assert_rtn", "_wassert", "printf", "fprintf", "puts", "putchar", "putchar_unlocked", "fputs", "fputc",
+    "putc", "snprintf", "sprintf", "stdout", "stderr", "__errno_location", "__error", "_errno", "__stack_chk_fail", "__stack_chk_guard",
     "__ctype_b_loc", "__ctype_tolower_loc", "__ctype_toupper_loc", "__isoc23_strtol", "__isoc23_strtoll", "__isoc23_strtoul",
     "__isoc23_strtoull",
 )
@@ -63,7 +63,7 @@ CHARACTER_AND_NUMBER_ROWS = (
     "isxdigit", "tolower", "toupper", "atoi", "atol", "atoll", "strtol", "strtoll", "strtoul", "strtoull", "div", "ldiv", "lldiv",
 )
 OTHER_LIBC_ROWS = (
-    "assert", "static_assert", "main", "aligned_alloc", "strdup", "strndup", "sprintf", "snprintf", "vprintf",
+    "assert", "static_assert", "main", "aligned_alloc", "strdup", "strndup", "vprintf",
     "vfprintf", "vsnprintf", "getchar", "fgets", "fopen", "fclose", "fread", "fwrite", "read", "write", "open", "close",
     "rand", "srand", "time", "clock", "sleep", "usleep", "atoi", "atol", "strtol", "strtoul", "strtoll", "strtoull",
     "qsort", "bsearch", "errno", "offsetof", "NULL", "EOF", "true", "false", "bool", "isalpha", "isdigit", "isspace",

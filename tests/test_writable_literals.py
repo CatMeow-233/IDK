@@ -134,7 +134,7 @@ static unsigned w_start(unsigned code)
 }}
 """
 HEADERS = ("ctype.h", "errno.h", "math.h", "stdio.h", "stdlib.h", "string.h", "strings.h", "time.h", "arpa/inet.h")
-NEVER_GIVEN_A_LITERAL = {"fprintf", "fputs", "free", "realloc"}
+NEVER_GIVEN_A_LITERAL = {"fprintf", "fputc", "fputs", "free", "putc", "realloc"}
 _WRITABLE_RE = re.compile(r"^(?!.*\bconst\b).*\*")
 _MODEL_RE = re.compile(r"^(?!static)([\w ]+?[ *]+)(\w+)\((.*)\)\n\{", re.MULTILINE)
 

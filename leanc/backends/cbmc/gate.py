@@ -254,7 +254,7 @@ def _checks_beside_the_verify_run(
 def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
     gate.reserve_record("verify")
     gate.start_ahead("verify")
-    if vacuity_run_wanted(gate.ctx.spec.verification, harness_text):
+    if vacuity_run_wanted(gate.ctx.spec.verification, harness_text) and not gate.stops_at_a_refused_call:
         start_vacuity(gate)
     if gate.gap_reasons or gate.inputs.unconverted is not None:
         return
@@ -373,7 +373,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         if unexplained:
             return undecided_verdict(gate, tally, verify_run)
 
-    vacuity_problem, vacuity_reasons = check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_reports))
+    vacuity_problem, vacuity_reasons = (
+        (None, []) if gate.stops_at_a_refused_call else check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_reports))
+    )
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
         return gate.fail_with(vacuity_problem, vacuity_problem.summary + _also(inconclusive))
