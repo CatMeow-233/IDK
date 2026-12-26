@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -77,12 +77,14 @@ def _unreadable(label: str, why: str) -> BuildProblem:
     return tool_error(f"inductive step '{label}': the listing cannot be read: {why}")
 
 
-def lost_access_problem(steps: ToolSteps, program: Path, unwind: int, units: Iterable[Unit]) -> BuildProblem | None:
+def lost_access_problem(
+    steps: ToolSteps, program: Path, unwind: int, units: Sequence[Unit], *, are_checked: bool = False
+) -> BuildProblem | None:
     argv = cbmc_argv(steps, BuildMode.VERIFY, program, unwind)
     text = _listing(steps, ACCESSES_LABEL, [*argv, *ACCESSES_FLAGS])
     if isinstance(text, BuildProblem):
         return text
-    listing = read_listing(text)
+    listing = read_listing(text, {name for unit in units for name in unit.functions} if are_checked else ())
     if isinstance(listing, str):
         return _unreadable(ACCESSES_LABEL, listing)
     lost = list(listing.writes())

@@ -1,61 +1,40 @@
 from __future__ import annotations
 
 import re
-import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from enum_operand_support import SOURCE, DirectRuns, enum_context
+from enum_operand_support import SOURCE
+from known_object_support import DECLARATIONS, both_runs, program, read_unit
 from record_layout_support import HARNESS, layout_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
-from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.library_models import KNOWN_OBJECT_FILE
-from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
-from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
-from leanc.backends.cbmc.program_inputs import MANDATORY_CHECKS_DIR, _inductive_texts
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, unknown_pointers
+from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.program_inputs import _inductive_texts
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, unproved_pointers
 from leanc.backends.inductive import harness_operands
 from leanc.backends.inductive.annotation import EditableUnit, match_contracts, with_clause_pointers_checked
+from leanc.backends.inductive.program import BuildMode
 from leanc.foundation.status import Outcome
 from leanc.lang.c_expr import ClauseKind, parse_clause, used_pointers
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.loop_contracts import LoopContract
-from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK, not_null
-from leanc.toolchain.context import leanc_runtime_dir
+from leanc.rules.pointer_uses import COMPARED, KNOWN_OBJECT_CHECK, MOVED_POINTER, NO_KNOWN_PLACE, known_place, not_null
 
-DECLARATIONS = f"""# 1 "{SOURCE}"
-void *malloc(unsigned long); void free(void *); int memcmp(const void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
-void *memcpy(void *, const void *, unsigned long);
-int nondet_int(void); _Bool nondet_bool(void); int *nondet_pointer(void);
-struct node {{ struct node *left, *right; int key; }}; struct list {{ struct node *first, *last; }};
-struct ops {{ int (*read)(int); int *cell; }}; struct device {{ const struct ops *ops; int level; }};
-static int first[2], second[2]; static struct node one, two, three;
-union word {{ int *p; double d; unsigned long n; unsigned char bytes[8]; }};
-static int appended(struct list *l, struct node *n) {{ if (l == 0 || n == 0) return -1; n->right = 0; l->last->right = n; l->last = n; return 0; }}
-static int used(const struct device *d) {{ if (!d || !d->ops || !d->ops->cell) return -1; *d->ops->cell = 9; return d->level; }}
-struct part {{ float share; struct part *next; }};
-static int scaled(struct part *p, const float *by) {{ if (!p || !by) return -1; p->next->share /= *by; return 0; }}
-static int peek(const struct node *n) {{ return n && n->left && n->left->right ? n->left->right->key : -1; }}
-static struct node *inserted(struct node *root, struct node *n) {{
-    struct node **link = &root;
-    while (*link) link = n->key < (*link)->key ? &(*link)->left : &(*link)->right;
-    *link = n;
-    return root;
-}}
-static _Bool starts_at(const struct list *l, int key) {{ return l && l->first && l->first->key == key; }}
-static _Bool written(int *at, int i) {{ at[i] = 9; return 1; }}
-static int *rebuilt(int *from) {{ int *to = 0; for (int i = 0; i < 8; i++) ((char *)&to)[i] = ((char *)&from)[i]; return to; }}
-"""
 MAYBE = "nondet_bool() ? &{0} : ({1} *)0"
 BEHIND_A_NULL_POINTER = {
     "list": f"struct list l = {{&one, &one}}; struct list *to = {MAYBE.format('l', 'struct list')}; int e = appended(to, &two);"
     " __CPROVER_assert(e == (to ? 0 : -1) && one.right == (to ? &two : 0), CLAIM);",
     "field of a field": f"struct ops o = {{0, {MAYBE.format('first[0]', 'int')}}}; struct device d = {{{MAYBE.format('o', 'struct ops')}, 1}};"
     f" int e = used({MAYBE.format('d', 'struct device')}); __CPROVER_assert(first[0] == (e < 0 ? 0 : 9), CLAIM);",
+    "end of a table": f"struct held {{ struct node *node; int *end; }} h = {{&one, first + 2}}, *to = {MAYBE.format('h', 'struct held')};"
+    " if (!to || nondet_bool()) return 0; to->node->key = 5; to->end[-1] = 9; __CPROVER_assert(first[1] == 9 && first[0] == 0, CLAIM);",
+    "text": f"struct label {{ const char *text; }} l = {{\"ab\"}}, *to = {MAYBE.format('l', 'struct label')}; if (!to || nondet_bool()) return 0;"
+    " __CPROVER_assert(to->text[0] == 97 && to->text[1] == 98, CLAIM);",
+    "long text": f"struct label {{ const char *text; }} l = {{\"{'-' * 300}\"}}, *to = {MAYBE.format('l', 'struct label')}; if (!to || nondet_bool()) return 0;"
+    " __CPROVER_assert(*to->text == 45 && to->text[299] == 45 && to->text[300] == 0, CLAIM);",
     "tree": f"one.left = {MAYBE.format('two', 'struct node')}; two.right = {MAYBE.format('three', 'struct node')}; three.key = 5;"
     f" int k = peek({MAYBE.format('one', 'struct node')}); __CPROVER_assert(k == -1 || k == 5, CLAIM);",
     "insertion": "one.key = nondet_int(); two.key = nondet_int(); three.key = nondet_int(); struct node *root = 0;"
@@ -106,7 +85,16 @@ LOST_ELEMENT = (
     "union word from, to; from.p = &first[1]; if (nondet_bool()) to.p = first; else to.d = from.d; int *p = to.p, *q; __CPROVER_assume(q == second);"
     ' *p = 9; __CPROVER_assert(first[1] == 0, "the store is lost");'
 )
+ELEMENT_LOST = '*p = 9; __CPROVER_assert(first[1] == 0, "the store is lost");'
+OPEN_ON_ONE_PATH = "int *p, *q = &first[1]; if (nondet_bool()) p = second;"
+CHOSEN_BY_A_BRANCH = [
+    f"{OPEN_ON_ONE_PATH} if (p != q) return 0; {ELEMENT_LOST}",
+    f"{OPEN_ON_ONE_PATH} _Bool same = q == p; if (!same) return 0; {ELEMENT_LOST}",
+    f"{OPEN_ON_ONE_PATH} if (memcmp(&p, &q, sizeof p)) return 0; {ELEMENT_LOST}",
+    f"{OPEN_ON_ONE_PATH} if (!__CPROVER_same_object(p, first) || __CPROVER_POINTER_OFFSET(p) != 4) return 0; {ELEMENT_LOST}",
+]
 CHECKED, HELPER = "f::$tmp::tmp_statement_expression$2!0@1", f"{KNOWN_OBJECT_CHECK}::1::first!0@3"
+STORED = "__VERIFIER_leanc_store::dst!0@1"
 AN_OBJECT, INSIDE_AN_OBJECT = "object_descriptor(w, 0)", "object_descriptor(w, 8)"
 TARGETS = {
     (CHECKED, "unknown"): True,
@@ -122,9 +110,25 @@ TARGETS = {
     (HELPER, "object_descriptor(integer_address, unknown)", "object_descriptor(NULL-object, unknown)", AN_OBJECT): True,
     (CHECKED, "unknown", "object_descriptor(f::1::p$object, 0)"): True,
     (CHECKED, "object_descriptor(f::1::p$object, 0)"): False,
-    (CHECKED.replace("f::", "strlen::"), "unknown"): False,
+    (CHECKED, "object_descriptor(f::1::p$object, 0)", AN_OBJECT): True,
+    (CHECKED, "object_descriptor(integer_address, unknown)", INSIDE_AN_OBJECT): True,
+    (CHECKED.replace("f::", "printf::"), "unknown"): False,
+    ("strlen::s!0@1 + 4", "unknown", "object_descriptor(integer_address, unknown)", AN_OBJECT): True,
+    ("strlen::s!0@1", "object_descriptor(integer_address, unknown)"): False,
+    ("strtol::nptr!0@1", "unknown", AN_OBJECT): False,
+    (STORED, "object_descriptor(f::1::p$object, unknown)", INSIDE_AN_OBJECT): True,
+    (STORED, "object_descriptor(f::1::p$object, unknown)"): False,
     ("f::1::p!0@1", "unknown"): False,
     (f"{CHECKED}..next", "unknown"): False,
+}
+A_NUMBER = "object_descriptor(integer_address, unknown)"
+BESIDE_AN_OPEN_POINTER = {
+    (CHECKED, "unknown", A_NUMBER, INSIDE_AN_OBJECT): True,
+    (CHECKED, "object_descriptor(NULL-object, 0)", A_NUMBER, INSIDE_AN_OBJECT): True,
+    (CHECKED, A_NUMBER, INSIDE_AN_OBJECT): False,
+    (CHECKED, "object_descriptor(f::1::p$object, 0)", INSIDE_AN_OBJECT): False,
+    ("strlen::s!0@1", "unknown", AN_OBJECT): False,
+    (STORED, "object_descriptor(f::1::p$object, unknown)", INSIDE_AN_OBJECT): False,
 }
 HIDDEN_ACCESSES = [
     "static int at(int (*f)(int)) { return (*({ int (*g)(int) = f; g; }))(1); }",
@@ -158,6 +162,11 @@ TWO_LOOPS = """void fill(struct box *b, int n)
 }
 """
 CHECKED_BEFORE = {"while (b->left": ["b"], "for (int i": ["b", "rows"], "for (n = 0": ["b", "row"]}
+PLACES_BEFORE = {
+    "while (b->left": [known_place("b")],
+    "for (int i": [known_place("b"), known_place("rows"), NO_KNOWN_PLACE, known_place("b->cells")],
+    "for (n = 0": [known_place("b"), known_place("row"), NO_KNOWN_PLACE],
+}
 BOX = """#include "w.h"
 struct box { const unsigned char *cells; size_t count; };
 static unsigned last_of(const struct box *b, const size_t *n)
@@ -174,41 +183,12 @@ unsigned w_tally(const unsigned char *table, size_t count)
 """
 CHOSEN_TABLE = "const unsigned char *at; LEANC_ASSUME(at == table || at == spare);"
 CALL_WITH_THE_TABLE = "    unsigned total = w_tally({},"
-FROM_STATEMENTS = "({ const unsigned char *at = table; at; })"
+FROM_STATEMENTS = "({ unsigned char *at = table; at; })"
 
 
 def with_a_chosen_table(call: str) -> str:
     declared = HARNESS.replace("    size_t count", "    unsigned char spare[4] = {0};\n    size_t count")
     return declared.replace(CALL_WITH_THE_TABLE.format("table"), f"    {CHOSEN_TABLE}\n{call}")
-
-
-def read_unit(tmp_path: Path, text: str) -> ReadUnit:
-    ctx = enum_context(tmp_path)
-    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "unit", DirectRuns(ctx, []), ())
-
-
-def program(statements: str, declarations: str = DECLARATIONS) -> str:
-    return f"{declarations}int main(void) {{ {statements.replace('CLAIM', chr(34) + 'claim' + chr(34))} return 0; }}\n"
-
-
-def cbmc(tmp_path: Path, text: str, *files: Path) -> CbmcOutput:
-    unit = tmp_path / "unit.i"
-    unit.write_text(text, encoding="utf-8")
-    argv = ["cbmc", str(unit), *map(str, files), "--unwind", "9", "--unwinding-assertions", "--pointer-check", SHOW_POINTS_TO_SETS, "--json-ui"]
-    return interpret_output(subprocess.run(argv, capture_output=True, text=True, timeout=240, check=False).stdout)
-
-
-def failed(output: CbmcOutput) -> set[str]:
-    assert output.results, output.errors
-    return {result["description"] for result in output.results if result["status"] != PROPERTY_HOLDS}
-
-
-def both_runs(tmp_path: Path, text: str) -> tuple[set[str], list[str], set[str], list[str]]:
-    read = read_unit(tmp_path, text)
-    plain = cbmc(tmp_path, read.text)
-    checked = cbmc(tmp_path, read.with_pointer_checks.text, leanc_runtime_dir() / KNOWN_OBJECT_FILE)
-    trees = [read.tree]
-    return failed(plain), unknown_pointers(plain.messages, trees), failed(checked), unknown_pointers(checked.messages, trees, has_checks=True)
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -230,46 +210,69 @@ def test_the_run_with_the_checks_still_finds_the_wrong_neighbour(tmp_path, name)
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
-@pytest.mark.parametrize("statements", [*LOST, LOST_ELEMENT])
+@pytest.mark.parametrize("statements", [*LOST, LOST_ELEMENT, *CHOSEN_BY_A_BRANCH])
 def test_a_lost_store_that_no_pointer_check_reports_is_not_proved(tmp_path, statements):
     plain, unknown, checked, unproved = both_runs(tmp_path, program(statements))
-    assert plain == set() and unknown and (KNOWN_OBJECT in checked or unproved)
+    assert "the store is lost" in plain or (plain == set() and unknown and ({KNOWN_OBJECT, "the store is lost"} & checked or unproved))
 
 
-@pytest.mark.parametrize("message", TARGETS)
-def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message):
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_the_rest_of_a_pointer_written_in_part_is_not_proved(tmp_path):
+    noted = "struct held { int *last; }; static int noted(struct held *to) { if (!to || nondet_bool()) return 0; *to->last = 9; return 1; }\n"
+    half = "union half { int *p; int low; } u = {first}; u.low *= !nondet_bool(); struct held held = {u.p};"
+    statements = f"{half} int e = noted(nondet_bool() ? &held : 0); __CPROVER_assert(first[0] == (e ? 9 : 0), CLAIM);"
+    plain, unknown, checked, unproved = both_runs(tmp_path, program(statements, DECLARATIONS + noted))
+    assert plain == checked == set() and unknown and unproved
+
+
+@pytest.mark.parametrize("message, may_be_numbers", [*((message, True) for message in TARGETS), *((message, False) for message in BESIDE_AN_OPEN_POINTER)])
+def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message, may_be_numbers):
     pointer, *targets = message
-    unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}})
-    assert (unknown_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], has_checks=True) == []) == TARGETS[message]
+    unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}}, nodes=lambda: [])
+    is_proved = unproved_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], may_be_numbers=may_be_numbers) == []
+    assert is_proved == (TARGETS if may_be_numbers else BESIDE_AN_OPEN_POINTER)[message]
 
 
 @pytest.mark.usefixtures("needs_clang")
 def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
     read = read_unit(tmp_path, program("lanes none = {0}; return places(0, 0, 0, 0, 0, 0, 0, 0, none, 0, 0);", DECLARATIONS + PLACES))
-    _, start, text = read.with_pointer_checks.text.partition("static int places")
+    _, start, text = read.with_pointer_checks(PointerChecks.EVERY_ACCESS).text.partition("static int places")
     checked = CHECK_RE.findall(text)
     assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks", "text", "n ? n : &own", "n", "digits"]
-    inserted = [check for check in read.inserted.pointers if check.begin > read.checked.index(start)]
+    inserted = [check for check in read.inserted.pointers.pointers if check.begin > read.checked.index(start)]
     assert text.count(KNOWN_OBJECT) == len(inserted) == text.count(NOT_NULL) + 3
 
 
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("declarations", [*HIDDEN_ACCESSES, "static int lean_c_pointer_used;", f"_Bool {KNOWN_OBJECT_CHECK}(const void *);"])
 def test_a_unit_that_cannot_take_the_checks_keeps_its_refusal(tmp_path, declarations):
-    assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).with_pointer_checks is None
+    assert read_unit(tmp_path, program("", f"{DECLARATIONS}{declarations}\n")).with_pointer_checks(PointerChecks.COPIED_POINTERS) is None
 
 
 @pytest.mark.usefixtures("needs_clang")
 def test_the_inductive_gate_builds_no_second_program_around_such_a_unit(tmp_path, monkeypatch):
     read = read_unit(tmp_path, program("", f"{DECLARATIONS}{HIDDEN_ACCESSES[0]}\n"))
     ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True))
-    assert list(_inductive_texts(ctx, read)) == [MANDATORY_CHECKS_DIR]
+    assert list(_inductive_texts(ctx, read)) == [PointerChecks.NONE]
     monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
     monkeypatch.setattr(harness_operands, "checked_program", lambda _: read.tells)
     steps = SimpleNamespace(ctx=ctx, limits=None)
     assert isinstance(harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked), harness_operands.ConvertedHarness)
-    refused = harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked, pointer_checks=True)
+    refused = harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked, checks=PointerChecks.EVERY_ACCESS)
     assert refused.summary == f"{SOURCE} {harness_operands.NO_POINTER_CHECKS}"
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_the_inductive_gate_gets_a_text_of_its_own_for_copied_pointers(tmp_path, monkeypatch):
+    read = read_unit(tmp_path, program("int *p = first; return p < second && *p == 0;"))
+    ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True))
+    texts = {checks: converted.text for checks, converted in _inductive_texts(ctx, read).items()}
+    assert [text.count(MOVED_POINTER) for text in texts.values()] == [0, 0, COMPARED.count(MOVED_POINTER)]
+    monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
+    monkeypatch.setattr(harness_operands, "checked_program", lambda _: read.tells)
+    steps = SimpleNamespace(ctx=ctx, limits=None)
+    for checks, text in texts.items():
+        assert harness_operands.converted_harness(steps, tmp_path, SOURCE, read.checked, checks=checks).texts[BuildMode.VACUITY] == text
 
 
 @pytest.mark.parametrize("clause", USED_POINTERS)
@@ -283,7 +286,8 @@ def contract(line: int, invariant: str, assigns: str, decreases: str) -> LoopCon
     return LoopContract("src/box.c", line, invariants, targets, parse_clause(decreases, ClauseKind.DECREASES))
 
 
-def test_a_loop_starts_behind_a_check_of_the_pointers_in_its_contract():
+@pytest.mark.parametrize("copied", [False, True])
+def test_a_loop_starts_behind_a_check_of_the_pointers_in_its_contract(copied):
     marked = f'# 1 "src/box.c"\n{TWO_LOOPS}'
     contracts = [
         contract(4, "0 <= b->left", "b->left", "b->left"),
@@ -294,8 +298,9 @@ def test_a_loop_starts_behind_a_check_of_the_pointers_in_its_contract():
     match = match_contracts([unit], contracts)
     expected = marked.replace("}\n    ", "} }\n    ").replace("= 0; }\n}", "= 0; } }\n}")
     for start, pointers in CHECKED_BEFORE.items():
-        expected = expected.replace(start, "{ " + "".join(map(not_null, pointers)) + start)
-    assert match.problems == () and with_clause_pointers_checked(unit, match.matched).pp == expected
+        checks = [*map(not_null, pointers), *(PLACES_BEFORE[start] if copied else [])]
+        expected = expected.replace(start, "{ " + "".join(checks) + start)
+    assert match.problems == () and with_clause_pointers_checked(unit, match.matched, copies_pointer_bytes=copied).pp == expected
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
@@ -358,7 +363,8 @@ def test_the_second_run_judges_a_pointer_that_has_no_check(tmp_path):
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_one_unit_that_cannot_take_the_checks_keeps_the_refusal(tmp_path):
-    harness = HARNESS.replace(CALL_WITH_THE_TABLE.format("table"), CALL_WITH_THE_TABLE.format(FROM_STATEMENTS))
+    call = CALL_WITH_THE_TABLE.format("table")
+    harness = HARNESS.replace(call, f"    __CPROVER_havoc_object({FROM_STATEMENTS});\n{call}")
     result = run_cbmc(layout_project(tmp_path, source=BOX, harness=harness))
     assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"], result.summary
     assert FROM_STATEMENTS in harness and "pointers" not in result.details["raw"]

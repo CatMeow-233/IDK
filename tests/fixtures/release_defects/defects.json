@@ -218,5 +218,17 @@
     "upstream": "src/goto-symex/symex_goto.cpp, skip dead instructions",
     "fixed_upstream": false,
     "answer": "leanc/rules/loop_exits.py"
+  },
+  {
+    "id": "copied_pointer",
+    "units": [
+      "copied_pointer.c"
+    ],
+    "options": [],
+    "wrong": "a store through a pointer that was copied byte by byte goes to the element that the pointer named before",
+    "shown_by": "value",
+    "upstream": "src/pointer-analysis/value_set.cpp, get_value_set_rec, a cast from an integer",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/pointer_bytes.py"
   }
 ]

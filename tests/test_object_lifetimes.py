@@ -163,7 +163,7 @@ def values_of_the_build(tmp_path: Path, text: str, names: Iterable[str], argumen
     calls = " ".join(f'for (int k = {arguments.start}; k < {arguments.stop}; k++) printf("%d ", f_{name}(k));' for name in names)
     program = f"#include <stdio.h>\n{text.split('unsigned nondet_uint')[0]}int main(void) {{ {calls} return 0; }}\n"
     (tmp_path / "native.c").write_text(program, encoding="utf-8")
-    built = run_in(tmp_path, [str(find_clang()), "-w", "-o", "native", "native.c"])
+    built = run_in(tmp_path, [str(find_clang()), "-w", "-D__CPROVER_havoc_object(object)=", "-o", "native", "native.c"])
     assert built.returncode == 0, built.stderr
     printed = run_in(tmp_path, ["./native"]).stdout.split()
     assert len(printed) == len(arguments) * len(list(names))

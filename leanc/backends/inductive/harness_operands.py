@@ -6,7 +6,7 @@ from pathlib import Path
 
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import ClangRunner, operands_converted, unit_tree
+from leanc.backends.cbmc.operand_conversions import ClangRunner, PointerChecks, operands_converted, unit_tree
 from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
@@ -55,14 +55,14 @@ def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit 
 
 
 def converted_harness(
-    steps: ToolSteps, root: Path, harness: str, with_probes: str, editable: Sequence[Unit] = (), *, pointer_checks: bool = False
+    steps: ToolSteps, root: Path, harness: str, with_probes: str, editable: Sequence[Unit] = (), checks: PointerChecks = PointerChecks.NONE
 ) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
     program = elsewhere | read.tells
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))
-    checked = read.with_pointer_checks if pointer_checks else read
+    checked = read.with_pointer_checks(checks)
     if checked is None:
         return tool_error(f"{harness} {NO_POINTER_CHECKS}")
     text = checked.text_beside(program)

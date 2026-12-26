@@ -347,10 +347,10 @@ class CbmcGate:
         self.assigned_conditions += [condition for found in sites for condition in found]
         self.harness_conditions = sites[-1]
 
-    def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = ()) -> None:
+    def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False) -> None:
         self.details[UNKNOWN_POINTERS_DETAIL] += found
         if found:
-            diagnostic = unknown_pointer_diagnostic(found, places)
+            diagnostic = unknown_pointer_diagnostic(found, places, are_copied=are_copied)
             self.diagnostics.append(diagnostic)
             self.gap_reasons.append(diagnostic.message)
             in_the_harness = pointers_the_harness_leaves_open(self.inputs.trees[-1]) if self.inputs.trees else []

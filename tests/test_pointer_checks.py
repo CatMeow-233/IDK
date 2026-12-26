@@ -137,21 +137,20 @@ def harness(statements: str, assumption: str) -> str:
 
 
 @pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("assumption", ["__CPROVER_assume(1);", ""])
 @pytest.mark.parametrize("declared", [*ARBITRARY, *LEFT_AS_DECLARED])
-def test_an_uninitialised_pointer_in_a_unit_with_assumptions_starts_arbitrary(tmp_path, declared):
-    result, _ = converted(enum_context(tmp_path), harness(declared, "__CPROVER_assume(1);"))
-    assert result == harness(ARBITRARY.get(declared, declared), "__CPROVER_assume(1);")
-    unchanged, _ = converted(enum_context(tmp_path / "other"), harness(declared, ""))
-    assert unchanged == harness(declared, "")
+def test_an_uninitialised_pointer_starts_arbitrary(tmp_path, declared, assumption):
+    result, _ = converted(enum_context(tmp_path), harness(declared, assumption))
+    assert result == harness(ARBITRARY.get(declared, declared), assumption)
 
 
 @pytest.mark.usefixtures("needs_clang")
-def test_a_function_that_several_units_may_define_starts_alike_with_and_without_an_assumption(tmp_path):
+def test_a_function_that_several_units_may_define_starts_alike_in_every_unit(tmp_path):
     text = f"{HEAD}inline int *left(int n) {{ int *at; if (n) at = &n; return at; }} static inline int *kept(int n) {{ int *at; at = &n; return at; }}"
     alike = text.replace("int *at;", f"int *at;{HAVOC.format('at')}", 1)
     assert converted(enum_context(tmp_path), text)[0] == alike
-    assumed = f"{text} void __CPROVER_assume(_Bool); int main(void) {{ __CPROVER_assume(1); }}"
-    assert converted(enum_context(tmp_path / "assumed"), assumed)[0].count(HAVOC.format("at")) == 2
+    for name, more in {"assumed": "void __CPROVER_assume(_Bool); int f(void) { __CPROVER_assume(1); }", "started": "int main(void) { return 0; }"}.items():
+        assert converted(enum_context(tmp_path / name), f"{text} {more}")[0].count(HAVOC.format("at")) == 2
 
 
 def failed_arithmetic(directory, text: str) -> bool:
