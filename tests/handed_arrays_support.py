@@ -45,6 +45,7 @@ HELPERS = {
     "mark": "static void mark@(char (*rows)[4], int n) { for (int i = 0; i < n; i++) rows[i][1] = (*(rows + i))[2] = 1; }",
     "swap": "static void swap@(char *one, char *two) { char kept = *one; *one = *two; *two = kept; }",
     "node": "static struct node *node@(const char *key) { return (struct node *)key; }",
+    "touch": "static void touch@(struct node *n) { n->value = 1; }",
     "take": "static void *take@(struct pool *p, size_t n) { if (n > sizeof p->data - p->used) return 0; void *at = p->data + p->used; p->used += n; return at; }",
     "table": "static void (*table@[2])(char *, const char *) = {set@, add@};",
 }
