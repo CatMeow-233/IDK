@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: m31-counter-in-a-harness-helper
+version: 1
+title: number of set bits
+requirement: |
+  Return the number of bits of v that are 1.
+language: {name: c, standard: c17}
+target:
+  function: w_bits
+  signature: "unsigned w_bits(unsigned v)"
+  returns: {type: "unsigned", description: "number of bits that are 1"}
+contract:
+  postconditions:
+    - {id: POST1, text: "number of bits that are 1"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 34
+  timeout_s: 300
+gates: [compile, static_analysis, cbmc]

@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: k22-rows-of-a-const-type
+version: 1
+title: rows of a named const type
+requirement: |
+  Return k for a k from 0 to 3.
+language: {name: c, standard: c17}
+target:
+  function: w_run
+  signature: "int w_run(int k)"
+  returns: {type: "int", description: "the result is k"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is k"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, cbmc]

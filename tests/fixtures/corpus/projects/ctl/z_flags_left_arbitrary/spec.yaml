@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: z-flags-left-arbitrary
+version: 1
+title: count the open doors
+requirement: |
+  Return how many of the n doors are open, and close them.
+language: {name: c, standard: c17}
+target:
+  function: w_close_all
+  signature: "int w_close_all(struct door *doors, size_t n)"
+  returns: {type: "int", description: "number of doors that were open; all are closed"}
+contract:
+  postconditions:
+    - {id: POST1, text: "number of doors that were open; all are closed"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c, src/count.c, src/copy.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, cbmc]

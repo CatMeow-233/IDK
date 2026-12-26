@@ -18,9 +18,12 @@ from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
+from leanc.rules.assembly import assembly_checks
 from leanc.rules.bit_field_operands import bit_field_casts
+from leanc.rules.byte_flows import byte_flows, bytes_reach_a_truth_value
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
+from leanc.rules.constant_objects import ConstantObjects, constant_objects
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
@@ -49,7 +52,7 @@ from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_t
 from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.whole_pointers import whole_pointer_checks
 from leanc.rules.writable_literals import (
-    LiteralWrite, literal_writes, literals_behind_pointers, refuse_names_of_added_functions, writers_used_as_values,
+    LiteralWrite, literal_writes, literals_behind_pointers, refuse_added_names, writers_used_as_values,
 )
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -111,10 +114,19 @@ class WholeProgram:
     literals: frozenset[str] = frozenset()
     writers_used_as_values: frozenset[str] = frozenset()
     truth_values_behind_pointers: frozenset[str] = frozenset()
+    byte_flows: frozenset[str] = frozenset()
+    flows_behind_const: frozenset[str] = frozenset()
+    lost_const: frozenset[str] = frozenset()
+    truth_value_holders: frozenset[str] = frozenset()
     order_checks: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
+
+    @property
+    def bytes_in_truth_values(self) -> bool:
+        flows = self.byte_flows | self.flows_behind_const if self.lost_const else self.byte_flows
+        return bytes_reach_a_truth_value(flows, self.truth_value_holders)
 
 
 class PointerChecks(Enum):
@@ -157,6 +169,7 @@ class _Insertions:
     statements: tuple[Wrap, ...] = ()
     accesses: tuple[PointerAccess, ...] = ()
     literal_writes: tuple[LiteralWrite, ...] = ()
+    constants: ConstantObjects = ConstantObjects()
     pointers: _PointerChecks | None = None
     copied_pointers: _PointerChecks | None = None
     order: tuple[Wrap, ...] = ()
@@ -182,8 +195,10 @@ class _Insertions:
         return self._beside(text, (*self.mandatory, *self.rewrite.operands, *self._truth_values(program)), program)
 
     def _truth_values(self, program: WholeProgram) -> tuple[Wrap, ...]:
-        in_this_unit, in_shared_functions = self.truth_values
-        return in_this_unit + in_shared_functions if program.truth_values_behind_pointers else in_this_unit
+        checks = self.truth_values
+        if program.bytes_in_truth_values:
+            return tuple(chain(*checks))
+        return checks.in_this_unit + checks.in_shared_functions if program.truth_values_behind_pointers else checks.in_this_unit
 
     def _beside(self, text: str, checks: tuple[Wrap, ...], program: WholeProgram) -> str:
         exact = (access.exact for access in self.accesses if not access.kinds.isdisjoint(program.member_arrays))
@@ -193,7 +208,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.order, *self.statements, *written, *self.hidden_places, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places, *exact))
 
 
 @dataclass(frozen=True)
@@ -289,7 +304,7 @@ class _Unit:
         return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
 
     def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
-        refuse_names_of_added_functions(view)
+        refuse_added_names(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
         refuse_jumps_in_loop_headers(root)
@@ -334,12 +349,17 @@ class _Unit:
         )
         truth_values, writes, stores = truth_value_checks(code), literal_writes(code), pointer_stores(code)
         optional = (*conversions.checks, *products, *narrowings)
-        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *texts.declarations)
+        statements = (
+            *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *texts.declarations, *assembly_checks(root, view),
+        )
         reserved = INSERTED_NAME_RE.search(view)
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
-        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, *behind_pointers, stores=stores)
+        constants = constant_objects(root, view, self.source)
+        return _Insertions(
+            changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores
+        )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         whole = self.read_every_function(text, root, tree)
@@ -358,7 +378,10 @@ class _Unit:
             return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
         problem = self.changed_meaning(view, inserted.for_clang)
         member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
-        tells = WholeProgram(member_arrays, literals_behind_pointers(root, view), writers_used_as_values(root), truth_values_behind_pointers(root))
+        tells = WholeProgram(
+            member_arrays, literals_behind_pointers(root, view) | inserted.constants.names, writers_used_as_values(root), truth_values_behind_pointers(root),
+            *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable),
+        )
         return ReadUnit(problem or text, tree, inserted, tells)
 
     def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:

@@ -144,7 +144,7 @@ class _Builder:
     compared_harness: ComparedHarness | None = None
     harness_units: dict[BuildMode, TrustedUnit] = field(default_factory=dict)
     entries: tuple[FunctionEntry, ...] = ()
-    literals: frozenset[str] = frozenset()
+    literals: frozenset[str] | None = None
     blocks_of_bytes: bool = False
 
     @property
@@ -347,8 +347,8 @@ class _Builder:
         if library.with_blocks_of_bytes is not None:
             text = library.with_blocks_of_bytes() if self.blocks_of_bytes else text
             self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
-        literals = literal_test(self.literals) if self.literals else ""
-        known_object = known_object_model(self.pointer_checks, self.literals)
+        literals = "" if self.literals is None else literal_test(self.literals)
+        known_object = known_object_model(self.pointer_checks, self.literals or frozenset())
         checks, checking = (known_object, KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks.are_made else ("", ())
         if self.lost_stores:
             checks, checking = checks + hidden_place_model(), (*checking, HIDDEN_PLACE)

@@ -15,6 +15,7 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.rules.clang_nodes import Unit
+from leanc.rules.constant_objects import name_in_the_source, without_objects_of
 from leanc.rules.pointer_stores import LostStore
 from leanc.specs.model import MANDATORY_CHECKS
 
@@ -27,12 +28,16 @@ NOT_TOLD_TO_THE_EDITABLE_CODE = {
     "member_arrays": "the inductive harness has a struct with an array of {parts}, which no unit of the cbmc gate has; Lean C reads "
     "the editable code there and did not learn that its pointers may point into such an array; declare the struct in a header that the cbmc "
     "harness includes too, or, for a struct of a system header, declare an object of it in the cbmc harness",
-    LITERALS: "the inductive harness keeps or passes on {parts}, and no unit of the cbmc gate has a string literal that a pointer keeps; "
-    "Lean C puts the checks for writes to string literals into the editable code there; initialise an array with the string "
-    "(`const char text[] = \"...\";`)",
+    LITERALS: "the inductive harness keeps or passes on {parts}, and no unit of the cbmc gate has a string literal or a const object that a "
+    "pointer keeps; Lean C puts the checks for writes to them into the editable code there; make it a variable of main() "
+    "(`const char text[] = \"...\";` without static)",
     "writers_used_as_values": "the inductive harness uses {parts} as a value, and no unit of the cbmc gate does; Lean C puts the checks for "
-    "writes to string literals into the editable code there; call the library function by its name",
+    "writes to string literals and const objects into the editable code there; call the library function by its name",
 }
+BYTES_NOT_TOLD = (
+    "the inductive harness passes an object that holds a _Bool, or other bytes, to editable code that may store any byte in the _Bool, and the "
+    "harness of the cbmc gate does not; Lean C puts the checks for such a _Bool into the editable code there; pass the same objects there"
+)
 
 
 @dataclass(frozen=True)
@@ -40,7 +45,7 @@ class ConvertedHarness:
     texts: Mapping[BuildMode, str]
     tree: Unit
     order: OpenOrder
-    literals: frozenset[str]
+    literals: frozenset[str] | None
 
 
 def _clang(steps: ToolSteps) -> ClangRunner:
@@ -74,5 +79,9 @@ def converted_harness(
     for part, problem in NOT_TOLD_TO_THE_EDITABLE_CODE.items():
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
-            return tool_error(problem.format(parts=", ".join(sorted(unread))))
-    return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}, read.tree, order, program.literals)
+            return tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
+    if program.bytes_in_truth_values and not elsewhere.bytes_in_truth_values:
+        return tool_error(BYTES_NOT_TOLD)
+    texts = {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}
+    kept = without_objects_of(steps.ctx.spec.verification.harness, elsewhere.literals) | read.tells.literals
+    return ConvertedHarness(texts, read.tree, order, kept if has_literal_checks else None)

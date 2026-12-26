@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: z27-record-the-file-does-not-know
+version: 1
+title: is the message urgent
+requirement: |
+  Read a message of four bytes; return 1 if its second byte is not 0, else 0.
+language: {name: c, standard: c17}
+target:
+  function: w_urgent
+  signature: "int w_urgent(const unsigned char *wire)"
+  returns: {type: "int", description: "1 if the second byte is not 0, else 0"}
+contract:
+  postconditions:
+    - {id: POST1, text: "1 if the second byte is not 0, else 0"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c, src/is.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, cbmc]
