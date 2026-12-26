@@ -43,7 +43,7 @@ HELPERS = {
     "total": "static int total@(const struct point *at, int n) { int s = 0; for (const struct point *end = at + n; at != end; at++) s += at->x; return s; }",
     "zero": "static void zero@(int *v, int n) { while (n > 0) v[--n] = 0; }",
     "mark": "static void mark@(char (*rows)[4], int n) { for (int i = 0; i < n; i++) rows[i][1] = (*(rows + i))[2] = 1; }",
-    "cell": "static void cell@(char (*rows)[4], int n) { char (*all)[4] = rows; char *at = all[0]; at[n] = 1; }",
+    "cell": "static void cell@(char (*rows)[4], int n) { char *at; char (*all)[4]; all = rows; at = all[0]; at[n] = 1; }",
     "swap": "static void swap@(char *one, char *two) { char kept = *one; *one = *two; *two = kept; }",
     "node": "static struct node *node@(const char *key) { return (struct node *)key; }",
     "touch": "static void touch@(struct node *n) { n->value = 1; }",
