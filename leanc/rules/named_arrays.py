@@ -10,14 +10,14 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.array_indexes import Arrays, TextArrays, bytes_of_an_array
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
-from leanc.rules.clang_nodes import CALL, called_function, nodes, type_text
+from leanc.rules.clang_nodes import BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, children, end_offset, source_offset
-from leanc.rules.constant_values import EvaluatedCode
+from leanc.rules.constant_values import EvaluatedCode, Number
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_NAMED_ARRAY, copied
 from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_READERS
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.pointer_checks import code_of_assumptions
-from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, PointerVariables, Source, sources, table_of
+from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, POINTER, PointerVariables, Source, sources, table_of
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 
 __all__ = [
@@ -26,7 +26,7 @@ __all__ = [
 ]
 
 STRING_LITERAL, ATOMIC_ACCESS, LOCKED_ACCESS_PREFIX = "StringLiteral", "AtomicExpr", "__sync_"
-VOID, SIZE_TYPE, NO_LIMIT = "void", "unsigned long", "~0ul"
+VOID, SIZE_TYPE, NO_LIMIT, SIZEOF, LESS = "void", "unsigned long", "~0ul", "sizeof", "-"
 OPENING_BRACE, UNNAMED = b"{", "("
 PLACE_TYPE = "const char *"
 BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES, BYTES_BETWEEN = (
@@ -190,14 +190,24 @@ class _Function:
             return False
         return self.texts.places_known_in(argument) >= sum(map(self.is_known, read))
 
+    def number_of_bytes(self, node: dict) -> Number | None:
+        node = without_parentheses(node)
+        if node["kind"] == UNEVALUATED and node["name"] == SIZEOF:
+            measured = {"type": node["argType"]} if "argType" in node else children(node)[0]
+            return None if POINTER in type_text(measured) else bytes_of_an_array(measured, self.texts.elements)
+        if node["kind"] == BINARY_OPERATOR and node["opcode"] == LESS:
+            all_of_it, left_out = map(self.number_of_bytes, children(node))
+            return all_of_it - left_out if None not in (all_of_it, left_out) and all_of_it >= left_out >= 0 else None
+        return self.code.value(node)
+
     def is_inside(self, source: Source, arguments: list[dict], at: int, use: Use) -> bool:
         length = None if source.is_moved or source.array is None else bytes_of_an_array(source.array, self.texts.elements)
         if length is None:
             return False
-        size = use.most if use.size is None else self.code.value(arguments[use.size])
+        size = use.most if use.size is None else self.number_of_bytes(arguments[use.size])
         other = _literal(arguments[1 - at]) if use.extent in ENDS_WITH_THE_OTHER_STRING else None
         ends = other is not None and (bytes_of_an_array(other, self.texts.elements) or length + 1) <= length
-        return ends or (size is not None and size <= length)
+        return ends or (size is not None and 0 <= size <= length)
 
     def check_call(self, call: dict, arguments: list[dict], access: Access) -> None:
         name, found = called_function(call), {at: list(sources(arguments[at])) for at in access if at < len(arguments)}

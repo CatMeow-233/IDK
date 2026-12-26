@@ -31,6 +31,7 @@ int memcmp(const void *, const void *, size_t); int strcmp(const char *, const c
 int strcasecmp(const char *, const char *); int strncasecmp(const char *, const char *, size_t); size_t strlen(const char *); char *strchr(const char *, int); char *strrchr(const char *, int);
 int puts(const char *); long time(long *); long strtol(const char *, char **, int); int step(int *k) { return (*k)++; }
 struct inner { char code[4]; }; struct last { int id; char hack[1]; }; struct open { int id; char tail[]; };
+typedef char *text;
 struct item { char name[4], full[8], rows[3][4], cube[2][2][4]; int cells[3]; point points[2]; struct inner inner; long times[2]; char *ends[2], word[8]; int id; };
 static struct item zero, ab = {"ab", "abcdefg", {"ab", "ab", "ab"}, {{"ab"}}, {0}, {{0}}, {"ab"}, {0}, {0}, "abcdefg", 7};
 static struct item full = {"abcd", "efg", {"abcd", "abcd", "abcd"}, {{"abcd"}}, {0}, {{0}}, {"abcd"}, {0}, {0}, "abcdefg", 7};
@@ -80,6 +81,11 @@ CALLS = {
 UNCHANGED = (
     "char own[4]; strcpy(own, s);", "memcpy(d, s, n);", 'strcpy(l->hack, "ab");', "memset(o->tail, 0, n);", "memset(p->name, 0, 4);", 'strcmp(p->name, "abc");',
     "memset(&p->id, 0, n);", "__CPROVER_assume(strlen(p->name) < 4);", "char *at = d; strcpy(at, s);", "strncmp(p->name, s, 4);", "memset(p->cells, 0, 12);", 'strcpy(d, "ab");', 'strcpy(p->name, "abc");', "memcpy(d, p, sizeof *p);",
+    "memset(p->cells, 0, sizeof p->cells);", "memcpy(p->name, s, sizeof(p->name));", "memset(p->rows, 0, sizeof p->rows);", "strncpy(p->full, s, sizeof p->full - 1);", "memcpy(p->name, s, sizeof(int));",
+)
+NOT_SURELY_INSIDE = (
+    "memset(p->points, 0, sizeof p->points);", "memcpy(p->name, s, sizeof s);", "memcpy(p->name, s, sizeof(char *));", "memset(p->name, 0, sizeof p->full);", "memcpy(p->name, s, sizeof(text));",
+    "strncpy(p->name, s, sizeof(int) - sizeof(long));", "memset(p->cells, 0, sizeof p->cells + 1);", "memcpy(p->name, s, sizeof(char[n]));", "char *at = p->full; memset(at, 0, sizeof p->full);",
 )
 NO_POINTER_INTO_AN_ARRAY = {"free", "realloc", "fputc", "putc", TEXT_ENDS}
 WRONG = {
@@ -162,6 +168,12 @@ def test_every_library_function_reads_and_writes_what_the_check_says(tmp_path):
 def test_a_call_that_cbmc_checks_itself_or_that_surely_stays_inside_gets_no_check(tmp_path, code):
     text = f"{DECLARATIONS}void f(struct item *p, struct last *l, struct open *o, char *d, const char *s, size_t n) {{ {code} }}\n"
     assert not _names(checked_text(tmp_path, text, ()).text)
+
+
+@pytest.mark.parametrize("code", NOT_SURELY_INSIDE)
+def test_a_call_whose_size_does_not_say_that_it_stays_inside_gets_a_check(tmp_path, code):
+    text = f"{DECLARATIONS}void f(struct item *p, const char *s, size_t n) {{ {code} }}\n"
+    assert _names(checked_text(tmp_path, text, ()).text)
 
 
 @pytest.mark.usefixtures("needs_cbmc")
