@@ -27,7 +27,7 @@ int printf(const char *, ...); int sprintf(char *, const char *, ...); int snpri
 int atoi(const char *); long strtol(const char *, char **, int); int puts(const char *);
 struct label8 { char text[8]; }; typedef struct { char text[4]; } card; union word { char text[4]; int number; }; typedef char row_t[4]; typedef row_t grid_t[2]; typedef const row_t fixed_t;
 struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; __typeof__(char) hidden[4]; float shares[2]; struct { char text[4]; } cards[2]; short few; struct label8 labels[3]; card deck[2]; union word words[2]; row_t cells[2]; grid_t grid, grids[3]; fixed_t kept[2]; row_t single[1], one; int codes[3]; char last[]; };
-struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; struct rows { int id; row_t row[1]; }; struct empty { int id; char tail[0]; }; enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
+struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; struct rows { int id; row_t row[1]; }; struct empty { int id; char tail[0]; }; enum color { RED, GREEN }; static char table[2][5], plain[9]; static union { struct hacked item; struct empty none; char room[16]; } packed; static int next(void) { return 1; }
 """
 PARAMETERS = "struct item *p, struct ending *e, struct hacked *h, struct rows *r, char *out, int k, char c, enum color color"
 ROOM = {
@@ -43,6 +43,7 @@ ROOM = {
     'sprintf((char *)p->grids, "x")': (24, "0"), 'sprintf((char *)(p->grids + k), "x")': (8, "0"), 'sprintf(p->grids[k][1], "x")': (4, "0"), 'sprintf((char *)(p->kept + k), "x")': (4, "0"),
     'sprintf((char *)p->single, "x")': (4, "0"), 'sprintf((char *)(&p->name + k), "x")': (8, "0"), 'sprintf((char *)r->row, "x")': None, 'sprintf((char *)(r->row + k), "x")': (4, "0"), 'sprintf((char *)p->codes, "x")': (12, "0"), 'sprintf((char *)(p->codes + k), "x")': (12, "0 + 4 * k"),
     'sprintf((char *)&p->codes[k] - 1, "x")': (12, "0 + 4 * k - 1"), 'sprintf(((struct empty *)p)->tail, "x")': None, 'sprintf((char *)&p->few, "x")': (2, "0"),
+    'sprintf(packed.item.hack, "x")': (1, "0"), 'sprintf(packed.none.tail, "x")': (0, "0"), 'sprintf((&packed.none)->tail, "x")': None,
     'sprintf((char *)((void *)p->name + k), "x")': (8, "0 + k"), 'sprintf(out = p->name, "x")': (8, "0"), 'sprintf(out = out + 1, "x")': None, 'snprintf(k ? out : p->name, 9, "x")': ("lean_c_length0", "0"),
     'snprintf(p->name, strlen(out) + 1, "%s", out)': (8, "0"),
     'sprintf(p->name + strlen(p->name), "x")': (8, "0 + strlen(p->name)"), 'sprintf(p->name + next(), "x")': (8, "0 + next()"),
