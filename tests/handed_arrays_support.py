@@ -11,9 +11,10 @@ from leanc.toolchain.tools import find_cbmc
 
 DECLARATIONS = """typedef unsigned long size_t;
 char *strcpy(char *, const char *); char *strcat(char *, const char *); void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t); size_t strlen(const char *);
+void *malloc(size_t); int puts(const char *); int printf(const char *, ...); int snprintf(char *, size_t, const char *, ...); int strcmp(const char *, const char *);
 struct inner { char code[4]; };
-struct item { int id; char name[4], full[8], rows[3][4]; struct inner inner; char word[8]; int last; };
-struct point { int x, y; }; struct node { char key[4]; int value; }; struct pool { size_t used; char data[16]; int end; }; struct flexible { int id; char data[1]; };
+struct item { int id; char name[4], full[8], rows[3][4]; struct inner inner; char word[8]; int last, rest[8]; };
+struct point { int x, y; }; struct node { char key[4]; int value; }; struct nodes { struct node list[3]; int end[12]; }; struct pool { size_t used; char data[16]; int end; }; struct flexible { int id; char data[1]; };
 struct shape { int id; struct point at[3]; int cells[2][3]; int last; union { char bytes[4]; int number; } mark; };
 static const struct item ab = {7, "ab", "abcdefg", {"ab", "ab", "ab"}, {"ab"}, "abcdefg", 9};
 """
@@ -49,6 +50,14 @@ HELPERS = {
     "touch": "static void touch@(struct node *n) { n->value = 1; }",
     "either": "static struct node *either@(struct node *list, char *key) { return list ? list + 1 : *key ? (struct node *)key : list; }",
     "take": "static void *take@(struct pool *p, size_t n) { if (n > sizeof p->data - p->used) return 0; void *at = p->data + p->used; p->used += n; return at; }",
+    "entry": "static void entry@(struct node *list, int k, const char *s) { strcpy(list[k].key, s); }",
+    "line": "static void line@(char (*rows)[4], int k, const char *s) { strcpy(rows[k], s); }",
+    "next": "static struct node *next@(struct nodes *all, int k) { return all->list + k; }",
+    "key": "static char *key@(struct node *list, int k) { return list[k].key; }",
+    "pick": "static char *pick@(char (*rows)[4], int k) { return rows[k]; }",
+    "first": "static void first@(char (*rows)[4], int k) { store@(rows[k], \"ab\", 3); }",
+    "flat": "static void flat@(char *all, int k, const char *s) { strcpy(all + 4 * k, s); }",
+    "find": "static int find@(const struct node *list, int n, const char *key) { int k = 0; while (k < n && strcmp(list[k].key, key)) k++; return k; }",
     "table": "static void (*table@[2])(char *, const char *) = {set@, add@};",
 }
 SIZES = range(1, 9)

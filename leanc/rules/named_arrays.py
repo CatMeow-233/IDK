@@ -10,7 +10,7 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.array_flows import ARRAY as FROM_AN_ARRAY, CHECKED_PLACE, Origins, flow, number_of, slot
 from leanc.rules.array_indexes import Arrays, TextArrays
-from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
+from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, LIBC_NAMES, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
     ARRAY_DECAY, BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses,
 )
@@ -38,8 +38,8 @@ BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES, BYTES
     f"__VERIFIER_{name}"
     for name in ("bytes_fit", "rows_fit", "text_fits", "search_fits", "printed_fits", "compared_bytes", "bytes_between", "array_behind")
 )
-ELEMENT_FITS, ARRAY_GIVEN, ARRAY_TAKEN, TAKEN_START, TAKEN_SIZE, TAKEN_PLACE = (
-    f"__VERIFIER_{name}" for name in ("element_fits", "array_given", "array_taken", "taken_start", "taken_size", "taken_place")
+ELEMENT_FITS, ROW_AT, ARRAY_GIVEN, ARRAY_TAKEN, TAKEN_START, TAKEN_SIZE, TAKEN_PLACE = (
+    f"__VERIFIER_{name}" for name in ("element_fits", "row_at", "array_given", "array_taken", "taken_start", "taken_size", "taken_place")
 )
 _ARRAY = (PLACE_TYPE, SIZE_TYPE)
 _PROTOTYPES = {
@@ -52,6 +52,7 @@ _PROTOTYPES = {
     BYTES_BETWEEN: (SIZE_TYPE, PLACE_TYPE, PLACE_TYPE),
     ARRAY_BEHIND: (PLACE_TYPE, PLACE_TYPE, PLACE_TYPE, TRUTH_TYPE),
     ELEMENT_FITS: (TRUTH_TYPE, PLACE_TYPE, PLACE_TYPE, *_ARRAY, SIZE_TYPE),
+    ROW_AT: (PLACE_TYPE, PLACE_TYPE, *_ARRAY, *_ARRAY),
     ARRAY_GIVEN: (VOID, SIZE_TYPE, SIZE_TYPE, *_ARRAY, *_ARRAY),
     ARRAY_TAKEN: (VOID, SIZE_TYPE, SIZE_TYPE, PLACE_TYPE),
     TAKEN_START: (PLACE_TYPE, TRUTH_TYPE),
@@ -126,6 +127,7 @@ class _Cast(NamedTuple):
 @dataclass(frozen=True)
 class NamedArrayChecks:
     calls: tuple[Wrap, ...] = ()
+    rows_in_use: frozenset[str] = frozenset()
     arrays: tuple[Wrap, ...] = ()
     variables: tuple[Wrap, ...] = ()
     flows: frozenset[str] = frozenset()
@@ -186,11 +188,13 @@ class _Function:
     blocks: list[dict]
     origins: Origins
     followed: Collection[str]
+    rows_in_use: set[str]
     numbers: dict[str, int] = field(default_factory=dict)
     ends: dict[str, tuple[Source, list[_End]]] = field(default_factory=dict)
     casts: dict[str, _Cast] = field(default_factory=dict)
     called: set[str] = field(default_factory=set)
     calls: list[Wrap] = field(default_factory=list)
+    elements: list[Wrap] = field(default_factory=list)
     declarations: list[Wrap] = field(default_factory=list)
     count: int = 0
 
@@ -211,9 +215,17 @@ class _Function:
         return is_followed or self.origins.names_an_array(source)
 
     def is_checked_by_the_text_rule(self, name: str | None, use: Use, argument: dict, read: list[Source]) -> bool:
-        if name not in TEXT_READERS | FORMAT_ARGUMENT.keys() or use.extent is Extent.ELEMENT:
+        if name not in TEXT_READERS | FORMAT_ARGUMENT.keys() or use.extent is Extent.ELEMENT or any(map(self.may_leave_its_table, read)):
             return False
-        return self.texts.places_known_in(argument) >= sum(map(self.is_known, read))
+        known = {node["id"] for node, length in self.texts.named_by(argument).lengths if length is not None}
+        return known >= {source.node["id"] for source in read if self.is_known(source)}
+
+    def may_leave_its_table(self, source: Source) -> bool:
+        return source.is_a_row and source.array["id"] not in self.rows_in_use
+
+    def uses_a_byte(self, arguments: list[dict], use: Use) -> bool:
+        size = use.most if use.size is None else self.number_of_bytes(arguments[use.size]) or 0
+        return size is None or size > 0
 
     def number_of_bytes(self, node: dict) -> Number | None:
         node = without_parentheses(node)
@@ -226,7 +238,8 @@ class _Function:
         return self.code.value(node)
 
     def is_inside(self, source: Source, arguments: list[dict], at: int, use: Use) -> bool:
-        length = None if source.is_moved or source.array is None else self.texts.bytes_of_an_array(source.array)
+        is_the_start = source.array is not None and not source.is_moved and not self.may_leave_its_table(source)
+        length = self.texts.bytes_of_an_array(source.array) if is_the_start else None
         if length is None:
             return False
         size = use.most if use.size is None else self.number_of_bytes(arguments[use.size])
@@ -236,6 +249,8 @@ class _Function:
 
     def check_call(self, call: dict, arguments: list[dict], access: Access) -> None:
         name, found = called_function(call), {at: list(sources(arguments[at])) for at in access}
+        used = [source for at, read in found.items() if self.uses_a_byte(arguments, access[at]) for source in read]
+        self.rows_in_use.update(source.array["id"] for source in used if source.is_a_row and not source.is_moved)
         checked = [
             at
             for at, read in found.items()
@@ -244,7 +259,7 @@ class _Function:
         ]
         if not checked:
             return
-        ends = {at: _End(self.next_number(), PARTS if access[at].extent is Extent.BYTES else OF_THE_ARRAY) for at in checked}
+        ends = {at: _End(self.next_number(), self.parts(access[at], found[at])) for at in checked}
         for at, end in ends.items():
             self.follow(found[at], end)
         sizes = {use.size: _name(BYTES, ends[at].number) for at, use in access.items() if at in ends and use.size is not None}
@@ -262,6 +277,9 @@ class _Function:
         for at, size in sizes.items():
             is_a_precision = at > FORMAT_ARGUMENT.get(name or "", at)
             self.calls.append(_around(arguments[at], *(_kept_precision(size) if is_a_precision else (f"({size} = (", "))"))))
+
+    def parts(self, use: Use, read: list[Source]) -> tuple[tuple[str, str], ...]:
+        return PARTS if use.extent is Extent.BYTES or self.origins.may_hold_a_row(read) else OF_THE_ARRAY
 
     def block_of(self, call: dict) -> dict:
         return max((block for block in self.blocks if source_offset(block) <= source_offset(call) < end_offset(block)), key=source_offset)
@@ -293,11 +311,11 @@ class _Function:
         self.calls.append(_around(returned, opening, f"); {self.given(self.origins.result, 0, end)}; {CHECKED_VALUE}; }})"))
 
     def check_element(self, element: Element) -> None:
-        pointer, index = element.pointer, element.index
+        pointer, index, declared = element.pointer, element.index, ""
         known = [source for source in self.origins.handed_on(pointer) if self.is_known(source)]
         if not known:
             return
-        variable, declared = _only_variable(pointer), ""
+        variable, moved = _only_variable(pointer), index or pointer
         if variable is None:
             end = _End(self.next_number())
             self.follow(known, end)
@@ -305,18 +323,22 @@ class _Function:
         else:
             self.follow_variable(variable)
             end = _End(self.numbers[variable])
-        moved = index or pointer
+        if index is not None and (declared or not can_be_read_again(pointer, self.texts.arrays)):
+            opening = f"(*({{ {declared}__auto_type {CHECKED_VALUE} = &("
+            self.elements.append(_around(element.node, opening, f"); {self.fits(CHECKED_VALUE, CHECKED_VALUE, end)}; {CHECKED_VALUE}; }}))"))
+            return
+        spelled = f"({self.texts.arrays.on_one_line(pointer)})"
+        value = "{}" if index is None else f"{spelled} + ({{}})"
         if declared or not can_be_read_again(moved, self.texts.arrays):
             opening = f"({{ {declared}{self.declared_type(moved)} {CHECKED_VALUE} = ("
-            self.calls.append(_around(moved, opening, f"); {self.fits(element, end, CHECKED_VALUE)}; {CHECKED_VALUE}; }})"))
+            closing = f"); {self.fits(value.format(CHECKED_VALUE), spelled, end)}; {CHECKED_VALUE}; }})"
+            self.calls.append(_around(moved, opening, closing))
         else:
-            self.calls.append(_around(moved, f"({self.fits(element, end, self.texts.arrays.on_one_line(moved))}, (", "))"))
+            self.calls.append(_around(moved, f"({self.fits(value.format(self.texts.arrays.on_one_line(moved)), spelled, end)}, (", "))"))
 
-    def fits(self, element: Element, end: _End, moved: str) -> str:
-        pointer = f"({self.texts.arrays.on_one_line(element.pointer)})"
-        place = f"({PLACE_TYPE})({moved if element.index is None else f'{pointer} + ({moved})'})"
+    def fits(self, place: str, pointer: str, end: _End) -> str:
         ends, size = (_name(part, end.number) for part in (ARRAY, TABLE, ROWS)), copied(f"sizeof(*{pointer})")
-        return f'__CPROVER_assert({self.call(ELEMENT_FITS, place, *ends, size)}, "{OUTSIDE_THE_POINTED_ARRAY}")'
+        return f'__CPROVER_assert({self.call(ELEMENT_FITS, f"({PLACE_TYPE})({place})", *ends, size)}, "{OUTSIDE_THE_POINTED_ARRAY}")'
 
     def taken(self, place: str, at: int, kept: str = NOWHERE) -> str:
         return self.call(ARRAY_TAKEN, number_of(place), f"{at}", kept)
@@ -342,9 +364,11 @@ class _Function:
 
     def condition(self, use: Use, end: _End, kept: str | None, size: str, argument: dict, result: str) -> str:
         array, limit = _name(ARRAY, end.number), size if use.most is None else f"{use.most}ul"
-        place = (kept or array, array, _name(SIZE, end.number))
+        ends = [variable.name for variable in end.variables]
         if use.extent is Extent.BYTES:
-            return self.call(ROWS_FIT, *place, _name(TABLE, end.number), _name(ROWS, end.number), limit)
+            return self.call(ROWS_FIT, kept or array, *ends, limit)
+        row = self.call(ROW_AT, kept or array, *ends) if end.parts == PARTS else array
+        place = (kept or array, row, _name(SIZE, end.number))
         if use.extent in (Extent.STRING, Extent.COPIED):
             return self.call(TEXT_FITS, *place, limit)
         if use.extent is Extent.FOUND:
@@ -435,14 +459,15 @@ def _only_variable(pointer: dict) -> str | None:
     return None if others else first.variable
 
 
-def _is_the_first_element(pointer: dict) -> bool:
-    return all(source.array is not None and not source.is_moved and not source.casts for source in sources(pointer))
+def _is_the_start_of_an_array(source: Source) -> bool:
+    return source.array is not None and not source.is_a_row and not source.is_moved and not source.casts
 
 
-def _needs_a_check(element: Element, arrays: Arrays) -> bool:
-    if element.index is not None:
-        return _only_variable(element.pointer) is not None and can_be_read_again(element.pointer, arrays)
-    return not _is_the_first_element(element.pointer) and all(node["kind"] != COMPOUND_LITERAL for node in nodes(element.pointer))
+def _needs_a_check(element: Element) -> bool:
+    is_the_array_itself = without_parentheses(element.pointer).get("castKind") == ARRAY_DECAY
+    if is_the_array_itself or (element.index is None and all(map(_is_the_start_of_an_array, sources(element.pointer)))):
+        return False
+    return all(node["kind"] != COMPOUND_LITERAL for node in nodes(element.pointer))
 
 
 def variables_set_inside(code: str) -> list[str]:
@@ -455,13 +480,14 @@ def has_array_checks(text: str) -> bool:
 
 def _flows(origins: Origins, node: dict, access: Access, arguments: list[dict]) -> Iterable[str]:
     if access:
-        given = [(CHECKED_PLACE, list(sources(arguments[at])), use.extent is Extent.BYTES) for at, use in access.items()]
+        given = [(CHECKED_PLACE, sources(arguments[at])) for at in access]
     elif node["kind"] == RETURN:
-        given = [(origins.result, origins.handed_on(value), True) for value in children(node)]
+        given = [(origins.result, origins.handed_on(value)) for value in children(node)]
     else:
-        given = [(slot(called_function(node), at), origins.handed_on(argument), True) for at, argument in enumerate(arguments)]
-    for destination, read, with_tables in given:
-        yield from (flow(origin, destination) for origin in origins.of(read, with_tables=with_tables))
+        name = called_function(node)
+        given = [(slot(name, at), origins.handed_on(argument)) for at, argument in enumerate(arguments) if name not in LIBC_NAMES]
+    for destination, read in given:
+        yield from (flow(origin, destination) for origin in origins.of(read))
 
 
 def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed: Collection[str] = ()) -> NamedArrayChecks:
@@ -470,6 +496,7 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
     arrays: list[Wrap] = []
     variables: list[Wrap] = []
     flows: set[str] = set()
+    rows_in_use: set[str] = set()
     for declaration in children(code.root):
         blocks = [node for node in nodes(declaration) if node["kind"] == BLOCK]
         if declaration["kind"] != FUNCTION_DECL or not blocks:
@@ -481,7 +508,7 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
             if access or node["kind"] == RETURN or (node["kind"] == CALL and called_function(node) is not None)
         }
         pointers = PointerVariables.of(declaration)
-        function = _Function(code, texts, pointers, blocks, Origins(declaration, pointers, texts), followed)
+        function = _Function(code, texts, pointers, blocks, Origins(declaration, pointers, texts), followed, rows_in_use)
         function.follow_parameters()
         for node, access, arguments in reversed(found.values()):
             flows.update(_flows(function.origins, node, access, arguments))
@@ -492,13 +519,13 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
                     function.hand_back(value)
             elif node["kind"] == CALL:
                 function.hand_over(node, arguments)
-        for element in pointed_elements(declaration, assumed):
-            if not _needs_a_check(element, texts.arrays):
+        for element in pointed_elements(declaration, assumed, rows_in_use):
+            if not _needs_a_check(element):
                 continue
             read = function.origins.handed_on(element.pointer)
-            flows.update(flow(origin, CHECKED_PLACE) for origin in function.origins.of(read, with_tables=True))
+            flows.update(flow(origin, CHECKED_PLACE) for origin in function.origins.of(read))
             function.check_element(element)
         calls += function.calls
-        arrays += function.array_checks()
+        arrays += (*function.array_checks(), *function.elements)
         variables += (*function.shadows(), *function.declarations)
-    return NamedArrayChecks(tuple(calls), tuple(arrays), tuple(variables), frozenset(flows))
+    return NamedArrayChecks(tuple(calls), frozenset(rows_in_use), tuple(arrays), tuple(variables), frozenset(flows))

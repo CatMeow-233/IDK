@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from itertools import chain
 from math import prod
@@ -137,7 +138,7 @@ class Arrays:
         return checked_value(index, type_name, inside.format(value=CHECKED_VALUE), OUTSIDE_THE_ARRAY)
 
 
-def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> tuple[Wrap, ...]:
+def array_index_checks(code: EvaluatedCode, object_bits: int | None = None, rows_in_use: Collection[str] = ()) -> tuple[Wrap, ...]:
     largest_object = 1 << POINTER_BITS - 1 - (object_bits or DEFAULT_OBJECT_BITS)
     arrays = Arrays.of(code, largest_object)
     places: dict[int, _Place | None] = {}
@@ -155,6 +156,7 @@ def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> t
         elif node.get("castKind") == ARRAY_DECAY:
             places[id(parts[0])] = place or ADDRESS
         elif node["kind"] == SUBSCRIPT:
+            place = READ if node.get("id") in rows_in_use else place
             check = arrays.check(node, place or READ, is_constant)
             checks += [] if check is None else [check]
             decayed = (part for part in parts if without_parentheses(part).get("castKind") == ARRAY_DECAY)

@@ -71,20 +71,31 @@ _Bool __VERIFIER_bytes_fit(const char *place, const char *array, __CPROVER_size_
 __CPROVER_HIDE:;
     return place == 0 || n <= __VERIFIER_room(place, array, size);
 }
+const char *__VERIFIER_row_at(const char *place, const char *row, __CPROVER_size_t size, const char *table, __CPROVER_size_t rows)
+{
+__CPROVER_HIDE:;
+    if (row == 0) {
+        return 0;
+    }
+    if (table != 0 && __VERIFIER_room(place, table, rows) == 0) {
+        return place + 1;
+    }
+    if (size == rows || __VERIFIER_room(place, row, size) != 0) {
+        return row;
+    }
+    __CPROVER_ssize_t at = ((__CPROVER_ssize_t)__CPROVER_POINTER_OFFSET(place) - (__CPROVER_ssize_t)__CPROVER_POINTER_OFFSET(row)) % (__CPROVER_ssize_t)size;
+    return place - (at < 0 ? at + (__CPROVER_ssize_t)size : at);
+}
 _Bool __VERIFIER_rows_fit(
     const char *place, const char *row, __CPROVER_size_t size, const char *table, __CPROVER_size_t rows, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
-    if (place == 0 || n <= __VERIFIER_room(place, row, size)) {
+    const char *start = table == 0 ? row : table, *first = __VERIFIER_row_at(place, row, size, table, rows);
+    __CPROVER_size_t end = table == 0 ? __CPROVER_OBJECT_SIZE(row) : rows;
+    if (__VERIFIER_bytes_fit(place, first, size, n)) {
         return 1;
     }
-    const char *start = table == 0 ? row : table;
-    __CPROVER_size_t end = table == 0 ? __CPROVER_OBJECT_SIZE(row) : rows;
-    if (size == end || n > __VERIFIER_room(place, start, end)) {
-        return 0;
-    }
-    __CPROVER_size_t at = (__CPROVER_size_t)(__CPROVER_POINTER_OFFSET(place) - __CPROVER_POINTER_OFFSET(start)) % size;
-    return n <= size - at || (at == 0 && n % size == 0);
+    return size != end && __CPROVER_POINTER_OFFSET(first) == __CPROVER_POINTER_OFFSET(place) && n % size == 0 && n <= __VERIFIER_room(place, start, end);
 }
 _Bool __VERIFIER_element_fits(const char *place, const char *array, const char *table, __CPROVER_size_t rows, __CPROVER_size_t n)
 {

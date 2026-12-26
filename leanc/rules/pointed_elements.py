@@ -23,8 +23,7 @@ def can_be_read_again(expression: dict, arrays: Arrays) -> bool:
 
 
 def _is_the_same_object(node: dict) -> bool:
-    is_a_member = node["kind"] == MEMBER and not node.get("isArrow")
-    return is_a_member or node["kind"] == PARENTHESES or node["kind"] in SELECTIONS or node.get("opcode") == EXTENSION
+    return node["kind"] == PARENTHESES or node["kind"] in SELECTIONS or node.get("opcode") == EXTENSION
 
 
 def _element(node: dict) -> Element | None:
@@ -36,19 +35,19 @@ def _element(node: dict) -> Element | None:
     return None
 
 
-def pointed_elements(function: dict, assumed: Collection[int]) -> Iterable[Element]:
+def pointed_elements(function: dict, assumed: Collection[int], rows_in_use: Collection[str]) -> Iterable[Element]:
     addresses: set[int] = set()
     read_through: set[int] = set()
     seen: set[str | None] = set()
     for node in nodes(function):
         parts, element = children(node), _element(node)
-        is_read_or_written = id(node) not in addresses and id(node) not in assumed
-        if element is not None and is_read_or_written and node.get("id") not in seen:
-            seen.add(node.get("id"))
-            yield element
+        is_an_address = id(node) in addresses and node["kind"] != MEMBER and node.get("id") not in rows_in_use
+        if element is not None and not is_an_address:
+            read_through |= {id(part) for part in parts}
+            if id(node) not in assumed and node.get("id") not in seen:
+                seen.add(node.get("id"))
+                yield element
         if node.get("opcode") == ADDRESS_OF or (node.get("castKind") == ARRAY_DECAY and id(node) not in read_through):
             addresses |= {id(part) for part in parts}
-        elif node["kind"] == SUBSCRIPT and id(node) not in addresses:
-            read_through |= {id(part) for part in parts}
         elif id(node) in addresses and _is_the_same_object(node):
             addresses |= {id(part) for part in parts}

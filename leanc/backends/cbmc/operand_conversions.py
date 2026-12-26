@@ -293,7 +293,7 @@ class _Unit:
         read_again = (*casts, *(access.exact for access in accesses))
         texts, accesses_by_the_library = text_checks(code, elements), library_access_checks(code, elements, followed)
         other_checks = (
-            *array_index_checks(code, self.ctx.spec.verification.object_bits),
+            *array_index_checks(code, self.ctx.spec.verification.object_bits, accesses_by_the_library.rows_in_use),
             *texts.checks,
             *accesses_by_the_library.calls,
             *zero_divisor_checks(code),
