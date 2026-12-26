@@ -1,0 +1,35 @@
+leanc_spec: 1
+spec_id: xj9x-blocks-cleared-under-a-contract
+version: 1
+title: clear the counts of a block
+requirement: |
+  Clear the counts behind the first totals, then note the key and the number five in the first.
+language: {name: c, standard: c17}
+target:
+  function: w_clear
+  signature: "void w_clear(struct totals *t, size_t n, unsigned key)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the lower half of the first sum keeps its value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 300
+inductive:
+  harness: harness/ind.c
+  contracts: inductive/loops.json
+  functions: [w_clear]
+gates: [compile, cbmc, inductive]
