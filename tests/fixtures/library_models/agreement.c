@@ -115,6 +115,8 @@ static void check_text_added_to_a_member(const char *left, const char *right, si
         AGREE(plain.out[i] == (i < before ? right[i] : i < before + length ? left[i - before] : 0), "strcat to a member");
         AGREE(limited.out[i] == (i < before ? right[i] : i < before + added ? left[i - before] : 0), "strncat to a member");
     }
+    char line[8] = "ab\0\0cd";
+    AGREE(strncat(line, line + 4, 1) == line && line[2] == 'c' && line[3] == 0 && line[4] == 'c', "strncat right before its source");
     AGREE(plain.first[1] == FILL && plain.behind[0] == FILL, "strcat beside a member");
     AGREE(limited.first[1] == FILL && limited.behind[0] == FILL, "strncat beside a member");
 }

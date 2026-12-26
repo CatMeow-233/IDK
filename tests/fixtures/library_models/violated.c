@@ -20,7 +20,7 @@ int main(void)
     case 0: (void)memcmp(two, nine, 9); break;
     case 1: (void)memcmp(nine, two, 9); break;
     case 2: strncat(text, text + 5, 8); break;
-    case 3: strncat(text, text + 4, 4); break;
+    case 3: strncat(text + 3, text + 5, 2); break;
     case 4: (void)tolower(-5); break;
     case 5: (void)toupper(256); break;
     case 6: (void)realloc(text, 16); break;
