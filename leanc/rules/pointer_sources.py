@@ -100,7 +100,7 @@ def _source(node: dict) -> Source:
         return Source(node, without_parentheses(parts[0]))
     if node.get("castKind") == LOAD or node.get("opcode") in STEPS or node["kind"] == COMPOUND_ASSIGNMENT:
         return Source(node, variable=_variable(parts[0]), is_moved=True)
-    return Source(node)
+    return Source(node, is_moved=node["kind"] == CALL)
 
 
 def sources(pointer: dict) -> Iterator[Source]:

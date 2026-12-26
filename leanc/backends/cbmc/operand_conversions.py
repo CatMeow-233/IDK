@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, fields, replace
+from functools import partial
 from itertools import chain
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
+from leanc.rules.array_flows import concerns, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
@@ -54,6 +56,7 @@ from leanc.toolchain.context import BackendContext
 
 __all__ = [
     "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "ReadUnit", "WholeProgram", "operands_converted", "unit_tree",
+    "with_arrays_handed_over",
 ]
 
 OPERAND_RULE_ID = "operand-types"
@@ -109,6 +112,7 @@ class WholeProgram:
     writers_used_as_values: frozenset[str] = frozenset()
     truth_values_behind_pointers: frozenset[str] = frozenset()
     order_checks: frozenset[str] = frozenset()
+    array_flows: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
@@ -128,6 +132,7 @@ class _Insertions:
     mandatory_behind_pointers: tuple[Wrap, ...] = ()
     order: tuple[Wrap, ...] = ()
     named_arrays: tuple[Wrap, ...] = ()
+    array_flows: frozenset[str] = frozenset()
 
     @property
     def with_pointer_checks(self) -> _Insertions | None:
@@ -168,6 +173,7 @@ class ReadUnit:
     tree: Unit | None = None
     inserted: _Insertions = _Insertions()
     tells: WholeProgram = WholeProgram()
+    following: Callable[[Collection[str]], ReadUnit] | None = None
 
     @property
     def text(self) -> str | ToolProblem:
@@ -186,6 +192,12 @@ class ReadUnit:
     def with_pointer_checks(self) -> ReadUnit | None:
         inserted = self.inserted.with_pointer_checks
         return None if inserted is None else replace(self, inserted=inserted)
+
+
+def with_arrays_handed_over(units: Iterable[ReadUnit], elsewhere: Collection[str] = ()) -> list[ReadUnit]:
+    units = list(units)
+    followed = followed_slots(frozenset(elsewhere).union(*(unit.tells.array_flows for unit in units)))
+    return [unit.following(followed) if unit.following and concerns(unit.tells.array_flows, followed) else unit for unit in units]
 
 
 @dataclass(frozen=True)
@@ -251,7 +263,7 @@ class _Unit:
     def integers(self) -> dict[str, IntegerType]:
         return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
 
-    def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
+    def insertions(self, root: dict, view: str, elements: ElementKinds, followed: Collection[str]) -> _Insertions:
         refuse_names_of_added_functions(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
@@ -278,7 +290,7 @@ class _Unit:
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
         accesses, pointers = pointer_accesses(code, elements), known_object_checks(root, view)
         read_again = (*casts, *(access.exact for access in accesses))
-        texts, accesses_by_the_library = text_checks(code, elements), library_access_checks(code, elements)
+        texts, accesses_by_the_library = text_checks(code, elements), library_access_checks(code, elements, followed)
         other_checks = (
             *array_index_checks(code, self.ctx.spec.verification.object_bits),
             *texts.checks,
@@ -300,7 +312,7 @@ class _Unit:
         changed = replace(rewrite, operands=casts)
         return _Insertions(
             changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers,
-            named_arrays=accesses_by_the_library.arrays,
+            named_arrays=accesses_by_the_library.arrays, array_flows=accesses_by_the_library.flows,
         )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
@@ -310,18 +322,19 @@ class _Unit:
         root, used = without_unused_library_functions(root, clang_view(text), text)
         return whole if used == text else self.read_every_function(used, root, tree)
 
-    def read_every_function(self, text: str, root: dict, tree: Unit) -> ReadUnit:
+    def read_every_function(self, text: str, root: dict, tree: Unit, followed: Collection[str] = ()) -> ReadUnit:
         view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)
         try:
-            inserted = self.insertions(root, view, elements)
+            inserted = self.insertions(root, view, elements, followed)
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)
         except RecursionError:
             return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
         problem = self.changed_meaning(view, inserted.for_clang)
         member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
-        tells = WholeProgram(member_arrays, literals_behind_pointers(root, view), writers_used_as_values(root), truth_values_behind_pointers(root))
-        return ReadUnit(problem or text, tree, inserted, tells)
+        literals, writers = literals_behind_pointers(root, view), writers_used_as_values(root)
+        tells = WholeProgram(member_arrays, literals, writers, truth_values_behind_pointers(root), array_flows=inserted.array_flows)
+        return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree))
 
     def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
         if not rewrite.operands and not rewrite.signed_types:

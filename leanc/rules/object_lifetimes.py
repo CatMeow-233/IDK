@@ -57,7 +57,7 @@ Path = tuple[dict, ...]
 class Kept(NamedTuple):
     kind: str
     name: str
-    value: str = "0"
+    value: str | None = "0"
 
     @property
     def declared(self) -> str:
@@ -234,15 +234,18 @@ def declared_in(block: dict, declarations: str) -> Wrap:
 
 
 def around_a_call(
-    call: dict, block: dict, variables: Iterable[Kept], result: tuple[str, str], asserted: Iterable[tuple[str, str]], prototypes: str = ""
+    call: dict, block: dict, variables: Iterable[Kept], result: tuple[str, str] | None = None, asserted: Iterable[tuple[str, str]] = (),
+    prototypes: str = "",
 ) -> tuple[Wrap, tuple[Wrap, ...]]:
-    kind, name = result
-    own, kept, given = ([], "", NO_VALUE) if kind == VOID else ([Kept(kind, name)], f"{name} = ", name)
+    own, kept, given = [], "", ""
+    if result is not None:
+        kind, name = result
+        own, kept, given = ([], "", f", {NO_VALUE}") if kind == VOID else ([Kept(kind, name)], f"{name} = ", f", {name}")
     variables, begin, end = list(variables), source_offset(call), end_offset(call)
     declared = "".join([*(f"{variable.declared}; " for variable in (*own, *variables)), prototypes])
-    started = "".join(f"{variable.name} = {variable.value}, " for variable in variables)
-    asserts = "".join(f'__CPROVER_assert({condition}, "{failure}"), ' for condition, failure in asserted)
-    opening, closing = f"({started}{kept}(", f"), {asserts}{given})"
+    started = "".join(f"{variable.name} = {variable.value}, " for variable in variables if variable.value is not None)
+    asserts = "".join(f', __CPROVER_assert({condition}, "{failure}")' for condition, failure in asserted)
+    opening, closing = f"({started}{kept}(", f"){asserts}{given})"
     if any(node["kind"] == COMPOUND_LITERAL for node in nodes(call)):
         return Wrap(begin, end, opening, closing), (declared_in(block, declared),)
     return Wrap(begin, end, f"({{ {declared}{opening}", f"{closing}; }})"), ()

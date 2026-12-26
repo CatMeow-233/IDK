@@ -13,7 +13,7 @@ from front_end_words_support import run_in
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.evaluation_order import open_order
 from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
+from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.library_models import array_check_model, library_models
 from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.counterexample.properties import property_class
@@ -167,7 +167,8 @@ def native_errors(directory: Path, cases: list[tuple[Shape, tuple]], declaration
 
 def checked_text(directory: Path, text: str, checks: Iterable[str] = OPTIONAL_CHECKS) -> ReadUnit:
     ctx = enum_context(directory)
-    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "checks", DirectRuns(ctx, []), tuple(checks))
+    [read] = with_arrays_handed_over([operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "checks", DirectRuns(ctx, []), tuple(checks))])
+    return read
 
 
 def with_order_checks(read: ReadUnit) -> ReadUnit:

@@ -13,7 +13,7 @@ from typing import Any
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
-from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted
+from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.library_models import array_check_model, known_object_model
@@ -360,7 +360,7 @@ def prepare_inputs(
     run = _clang_run(ctx, limits, invocations)
     views = tuple(_clang_view(ctx, limits, unit, run) for unit in units)
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
-    converted = [_operands_converted(ctx, limits, unit, invocations) for unit in units]
+    converted = with_arrays_handed_over(_operands_converted(ctx, limits, unit, invocations) for unit in units)
     trees = _trees(converted)
     order = open_order(trees) if trees else None
     if order is not None:

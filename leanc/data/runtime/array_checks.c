@@ -26,6 +26,46 @@ __CPROVER_HIDE:;
     __CPROVER_ssize_t at = (__CPROVER_ssize_t)__CPROVER_POINTER_OFFSET(place), start = (__CPROVER_ssize_t)__CPROVER_POINTER_OFFSET(array);
     return at < start || (at == start && steps_back) ? 0 : array;
 }
+static struct { __CPROVER_size_t slot, size[2]; const char *start[2]; } __CPROVER_lean_c_given[16];
+static struct { const char *place, *start[2]; __CPROVER_size_t size[2]; } __CPROVER_lean_c_taken;
+void __VERIFIER_array_given(
+    __CPROVER_size_t slot, __CPROVER_size_t at, const char *array, __CPROVER_size_t size, const char *table, __CPROVER_size_t rows)
+{
+__CPROVER_HIDE:;
+    at %= 16;
+    __CPROVER_lean_c_given[at].slot = slot;
+    __CPROVER_lean_c_given[at].start[0] = array;
+    __CPROVER_lean_c_given[at].size[0] = size;
+    __CPROVER_lean_c_given[at].start[1] = table;
+    __CPROVER_lean_c_given[at].size[1] = rows;
+}
+void __VERIFIER_array_taken(__CPROVER_size_t slot, __CPROVER_size_t at, const char *place)
+{
+__CPROVER_HIDE:;
+    at %= 16;
+    _Bool is_given = __CPROVER_lean_c_given[at].slot == slot;
+    __CPROVER_lean_c_given[at].slot = 0;
+    __CPROVER_lean_c_taken.place = place;
+    __CPROVER_lean_c_taken.start[0] = is_given ? __CPROVER_lean_c_given[at].start[0] : 0;
+    __CPROVER_lean_c_taken.size[0] = is_given ? __CPROVER_lean_c_given[at].size[0] : 0;
+    __CPROVER_lean_c_taken.start[1] = is_given ? __CPROVER_lean_c_given[at].start[1] : 0;
+    __CPROVER_lean_c_taken.size[1] = is_given ? __CPROVER_lean_c_given[at].size[1] : 0;
+}
+const char *__VERIFIER_taken_start(_Bool of_the_table)
+{
+__CPROVER_HIDE:;
+    return __CPROVER_lean_c_taken.start[of_the_table];
+}
+__CPROVER_size_t __VERIFIER_taken_size(_Bool of_the_table)
+{
+__CPROVER_HIDE:;
+    return __CPROVER_lean_c_taken.size[of_the_table];
+}
+const char *__VERIFIER_taken_place(void)
+{
+__CPROVER_HIDE:;
+    return __CPROVER_lean_c_taken.place;
+}
 _Bool __VERIFIER_bytes_fit(const char *place, const char *array, __CPROVER_size_t size, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;

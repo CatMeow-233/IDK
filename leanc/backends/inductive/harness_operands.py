@@ -6,7 +6,7 @@ from pathlib import Path
 
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import ClangRunner, operands_converted, unit_tree
+from leanc.backends.cbmc.operand_conversions import ClangRunner, operands_converted, unit_tree, with_arrays_handed_over
 from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
@@ -59,6 +59,7 @@ def converted_harness(
 ) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
+    [read] = with_arrays_handed_over([read], elsewhere.array_flows)
     program = elsewhere | read.tells
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))

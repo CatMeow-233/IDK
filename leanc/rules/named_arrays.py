@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import cached_property
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_DECL
+from leanc.rules.array_flows import ARRAY as FROM_AN_ARRAY, LIBRARY, Origins, flow, number_of, slot
 from leanc.rules.array_indexes import Arrays, TextArrays
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
@@ -31,10 +32,13 @@ __all__ = [
 STRING_LITERAL, ATOMIC_ACCESS, LOCKED_ACCESS_PREFIX = "StringLiteral", "AtomicExpr", "__sync_"
 SIZE_TYPE, NO_LIMIT, SIZEOF, LESS = "unsigned long", "~0ul", "sizeof", "-"
 UNNAMED, POINTER_TO_MORE = "(", "(*"
-PLACE_TYPE, TRUTH_TYPE = "const char *", "_Bool"
+PLACE_TYPE, TRUTH_TYPE, VOID, RETURN, NOWHERE = "const char *", "_Bool", "void", "ReturnStmt", "0"
 BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES, BYTES_BETWEEN, ARRAY_BEHIND = (
     f"__VERIFIER_{name}"
     for name in ("bytes_fit", "rows_fit", "text_fits", "search_fits", "printed_fits", "compared_bytes", "bytes_between", "array_behind")
+)
+ARRAY_GIVEN, ARRAY_TAKEN, TAKEN_START, TAKEN_SIZE, TAKEN_PLACE = (
+    f"__VERIFIER_{name}" for name in ("array_given", "array_taken", "taken_start", "taken_size", "taken_place")
 )
 _ARRAY = (PLACE_TYPE, SIZE_TYPE)
 _PROTOTYPES = {
@@ -46,9 +50,14 @@ _PROTOTYPES = {
     COMPARED_BYTES: (SIZE_TYPE, TRUTH_TYPE, SIZE_TYPE),
     BYTES_BETWEEN: (SIZE_TYPE, PLACE_TYPE, PLACE_TYPE),
     ARRAY_BEHIND: (PLACE_TYPE, PLACE_TYPE, PLACE_TYPE, TRUTH_TYPE),
+    ARRAY_GIVEN: (VOID, SIZE_TYPE, SIZE_TYPE, *_ARRAY, *_ARRAY),
+    ARRAY_TAKEN: (VOID, SIZE_TYPE, SIZE_TYPE, PLACE_TYPE),
+    TAKEN_START: (PLACE_TYPE, TRUTH_TYPE),
+    TAKEN_SIZE: (SIZE_TYPE, TRUTH_TYPE),
+    TAKEN_PLACE: (PLACE_TYPE, VOID),
 }
 ARRAY_CHECK_FUNCTIONS = (*_PROTOTYPES, "__VERIFIER_room", "__VERIFIER_ends_among_eight")
-ARRAY, SIZE, TABLE, ROWS, PLACE, BYTES, RETURNED = "array", "size", "table", "rows", "place", "bytes", "returned"
+ARRAY, SIZE, TABLE, ROWS, PLACE, BYTES, RETURNED, LAST = "array", "size", "table", "rows", "place", "bytes", "returned", "last"
 PARTS = ((ARRAY, SIZE), (TABLE, ROWS))
 OF_THE_ARRAY, OF_THE_TABLE = PARTS[:1], PARTS[1:]
 
@@ -117,6 +126,7 @@ class NamedArrayChecks:
     calls: tuple[Wrap, ...] = ()
     arrays: tuple[Wrap, ...] = ()
     variables: tuple[Wrap, ...] = ()
+    flows: frozenset[str] = frozenset()
 
 
 def _name(part: str, number: int) -> str:
@@ -166,6 +176,8 @@ class _Function:
     texts: TextArrays
     pointers: PointerVariables
     blocks: list[dict]
+    origins: Origins
+    followed: Collection[str]
     numbers: dict[str, int] = field(default_factory=dict)
     ends: dict[str, tuple[Source, list[_End]]] = field(default_factory=dict)
     casts: dict[str, _Cast] = field(default_factory=dict)
@@ -180,20 +192,15 @@ class _Function:
 
     @cached_property
     def variables_that_hold_an_array(self) -> set[str]:
-        read = {name: [source for value in self.pointers.values[name] for source in sources(value)] for name in self.pointers.blocks}
-        holding = {name for name, given in read.items() if any(self.names_an_array(source) for source in given)}
-        while more := {name for name, given in read.items() if any(source.variable in holding for source in given)} - holding:
-            holding |= more
-        return holding
-
-    def names_an_array(self, source: Source) -> bool:
-        return source.array is not None and self.texts.arrays.ends_inside_its_object(source.array)
+        holding, reached = {FROM_AN_ARRAY, *self.followed}, {name: self.origins.of_a_variable(name) for name in self.pointers.blocks}
+        return {name for name, (given, assigned) in reached.items() if not holding.isdisjoint(given | self.origins.of(assigned))}
 
     def is_the_start_of_an_array(self, source: Source) -> bool:
-        return self.names_an_array(source) and not source.is_moved
+        return self.origins.names_an_array(source) and not source.is_moved
 
     def is_known(self, source: Source) -> bool:
-        return self.names_an_array(source) or source.variable in self.variables_that_hold_an_array
+        is_followed = source.variable in self.variables_that_hold_an_array or self.origins.of_a_call(source.node) in self.followed
+        return is_followed or self.origins.names_an_array(source)
 
     def is_checked_by_the_text_rule(self, name: str | None, use: Use, argument: dict, read: list[Source]) -> bool:
         if name not in TEXT_READERS | FORMAT_ARGUMENT.keys() or use.extent is Extent.ELEMENT:
@@ -238,9 +245,8 @@ class _Function:
         conditions = [self.condition(access[at], end, kept.get(at), sizes.get(access[at].size, NO_LIMIT), arguments[at], result) for at, end in ends.items()]
         variables = [variable for end in ends.values() for variable in end.variables]
         variables += [*(Kept(PLACE_TYPE, place) for place in kept.values()), *(Kept(SIZE_TYPE, size) for size in sizes.values())]
-        block = max((block for block in self.blocks if source_offset(block) <= source_offset(call) < end_offset(block)), key=source_offset)
         asserted = [(condition, OUTSIDE_THE_NAMED_ARRAY) for condition in conditions]
-        around, declarations = around_a_call(call, block, variables, (self.declared_type(call), result), asserted)
+        around, declarations = around_a_call(call, self.block_of(call), variables, (self.declared_type(call), result), asserted)
         self.calls.append(around)
         self.declarations += declarations
         for at, place in kept.items():
@@ -248,6 +254,43 @@ class _Function:
         for at, size in sizes.items():
             is_a_precision = at > FORMAT_ARGUMENT.get(name or "", at)
             self.calls.append(_around(arguments[at], *(_kept_precision(size) if is_a_precision else (f"({size} = (", "))"))))
+
+    def block_of(self, call: dict) -> dict:
+        return max((block for block in self.blocks if source_offset(block) <= source_offset(call) < end_offset(block)), key=source_offset)
+
+    def given(self, place: str, at: int, end: _End) -> str:
+        return self.call(ARRAY_GIVEN, number_of(place), f"{at}", *(variable.name for variable in end.variables))
+
+    def hand_over(self, call: dict, arguments: list[dict]) -> None:
+        places = {at: slot(called_function(call), at) for at in range(len(arguments))}
+        found = {at: list(sources(arguments[at])) for at, place in places.items() if place in self.followed}
+        ends = {at: _End(self.next_number()) for at, read in found.items() if any(map(self.is_known, read))}
+        if not ends:
+            return
+        for at, end in ends.items():
+            self.follow(found[at], end)
+        last = max(at for at, argument in enumerate(arguments) if at in ends or any(node["kind"] == CALL for node in nodes(argument)))
+        value, kind = _name(LAST, self.next_number()), self.declared_type(arguments[last])
+        variables = [variable for end in ends.values() for variable in end.variables]
+        around, declarations = around_a_call(call, self.block_of(call), [*variables, Kept(kind, value, None)])
+        given = "".join(f"{self.given(places[at], at, end)}, " for at, end in ends.items())
+        self.calls += [around, _around(arguments[last], f"({value} = (", f"), {given}{value})")]
+        self.declarations += declarations
+
+    def hand_back(self, returned: dict) -> None:
+        read, end = list(sources(returned)), _End(self.next_number())
+        self.follow(read, end)
+        declared = "".join(f"{variable.declared} = {variable.value}; " for variable in end.variables)
+        opening = f"({{ {declared}{self.declared_type(returned)} {CHECKED_VALUE} = ("
+        self.calls.append(_around(returned, opening, f"); {self.given(self.origins.result, 0, end)}; {CHECKED_VALUE}; }})"))
+
+    def taken(self, place: str, at: int, kept: str = NOWHERE) -> str:
+        return self.call(ARRAY_TAKEN, number_of(place), f"{at}", kept)
+
+    def taken_ends(self, end: _End) -> Iterable[Kept]:
+        for at, variable in enumerate(end.variables):
+            of_the_table, is_a_size = PARTS.index(end.parts[at // 2]), at % 2
+            yield variable._replace(value=self.call(TAKEN_SIZE if is_a_size else TAKEN_START, f"{of_the_table}"))
 
     def declared_type(self, node: dict) -> str:
         spelled, code = type_text(node), self.texts.arrays.on_one_line(node)
@@ -292,6 +335,11 @@ class _Function:
             if source.is_a_row and end.parts == PARTS:
                 self.follow(table_of(source.array), _End(end.number, OF_THE_TABLE))
 
+    def follow_parameters(self) -> None:
+        for variable, at in self.origins.parameters.items():
+            if variable in self.pointers.blocks and slot(self.origins.function["name"], at) in self.followed:
+                self.follow_variable(variable)
+
     def follow_variable(self, variable: str | None) -> None:
         if variable is None or variable in self.numbers:
             return
@@ -313,10 +361,17 @@ class _Function:
         for source, ends in self.ends.values():
             if not self.is_known(source):
                 yield _around(source.node, "(" + "".join(f"{_name(ARRAY, end.number)} = 0, " for end in ends) + "(", "))")
-            elif source.array is None:
+            elif source.variable is not None:
                 yield _around(source.node, f"({''.join(self.copied_ends(self.numbers[source.variable], ends))}(", "))")
+            elif source.array is None:
+                yield self.returned_array(source.node, ends)
             else:
                 yield self.kept_array(source, ends)
+
+    def returned_array(self, call: dict, ends: list[_End]) -> Wrap:
+        opening = self.taken(self.origins.of_a_call(call), 0, f"({PLACE_TYPE})(").removesuffix(")")
+        kept = "".join(f"{variable.name} = {variable.value}, " for end in ends for variable in self.taken_ends(end))
+        return _around(call, f"({opening}", f")), {kept}({self.type_of_a_cast(call)}){self.call(TAKEN_PLACE)})")
 
     def kept_array(self, source: Source, ends: list[_End]) -> Wrap:
         no_table = "".join(f"{_name(TABLE, end.number)} = 0, " for end in ends if source.is_a_row and end.parts == PARTS)
@@ -333,11 +388,15 @@ class _Function:
         return (f"{_name(part, number)} = {_name(part, variable)}, " for number, parts in ends for pair in parts for part in pair)
 
     def shadows(self) -> Iterable[Wrap]:
+        for variable, number in self.numbers.items():
+            end, at = _End(number), self.origins.parameters.get(variable)
+            place = None if at is None else slot(self.origins.function["name"], at)
+            taken = f"{self.taken(place, at)}; " if place in self.followed else ""
+            declared = "".join(f"{kept.declared} = {kept.value}; " for kept in (self.taken_ends(end) if taken else end.variables))
+            yield declared_in(self.pointers.blocks[variable], taken + declared)
         if self.called:
             prototypes = ((name, *_PROTOTYPES[name]) for name in _PROTOTYPES if name in self.called)
             yield declared_in(self.blocks[0], "".join(f"{result} {name}({', '.join(given)}); " for name, result, *given in prototypes))
-        for variable, number in self.numbers.items():
-            yield declared_in(self.pointers.blocks[variable], "".join(f"{kept.declared} = {kept.value}; " for kept in _End(number).variables))
 
 
 def variables_set_inside(code: str) -> list[str]:
@@ -348,23 +407,45 @@ def has_array_checks(text: str) -> bool:
     return any(name in text for name in ARRAY_CHECK_FUNCTIONS)
 
 
-def library_access_checks(code: EvaluatedCode, elements: ElementKinds) -> NamedArrayChecks:
+def _flows(function: _Function, node: dict, access: Access, arguments: list[dict]) -> Iterable[str]:
+    if access:
+        given = [(LIBRARY, arguments[at], use.extent is Extent.BYTES) for at, use in access.items()]
+    elif node["kind"] == RETURN:
+        given = [(function.origins.result, value, True) for value in children(node)]
+    else:
+        given = [(slot(called_function(node), at), argument, True) for at, argument in enumerate(arguments)]
+    for destination, pointer, with_tables in given:
+        yield from (flow(origin, destination) for origin in function.origins.of(sources(pointer), with_tables=with_tables))
+
+
+def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed: Collection[str] = ()) -> NamedArrayChecks:
     texts, assumed = TextArrays(Arrays.of(code), elements), code_of_assumptions(code.root)
     calls: list[Wrap] = []
     arrays: list[Wrap] = []
     variables: list[Wrap] = []
+    flows: set[str] = set()
     for declaration in children(code.root):
         blocks = [node for node in nodes(declaration) if node["kind"] == BLOCK]
         if declaration["kind"] != FUNCTION_DECL or not blocks:
             continue
         executed = [(node, *_accesses(node)) for node in nodes(declaration) if id(node) not in assumed]
-        found = {node["id"]: (node, access, arguments) for node, access, arguments in reversed(executed) if access}
-        if not found:
-            continue
-        function = _Function(code, texts, PointerVariables.of(declaration), blocks)
-        for call, access, arguments in reversed(found.values()):
-            function.check_call(call, arguments, access)
+        found = {
+            node["id"]: (node, access, arguments)
+            for node, access, arguments in reversed(executed)
+            if access or node["kind"] == RETURN or (node["kind"] == CALL and called_function(node) is not None)
+        }
+        pointers = PointerVariables.of(declaration)
+        function = _Function(code, texts, pointers, blocks, Origins(declaration, pointers, texts.arrays), followed)
+        function.follow_parameters()
+        for node, access, arguments in reversed(found.values()):
+            flows.update(_flows(function, node, access, arguments))
+            if access:
+                function.check_call(node, arguments, access)
+            elif node["kind"] == RETURN and function.origins.result in followed:
+                function.hand_back(*children(node))
+            elif node["kind"] == CALL:
+                function.hand_over(node, arguments)
         calls += function.calls
         arrays += function.array_checks()
         variables += (*function.shadows(), *function.declarations)
-    return NamedArrayChecks(tuple(calls), tuple(arrays), tuple(variables))
+    return NamedArrayChecks(tuple(calls), tuple(arrays), tuple(variables), frozenset(flows))
