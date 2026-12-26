@@ -23,7 +23,7 @@ LOST_STORES = HeldProblemKind(
 )
 POINTER_CHECKS = (".pointer_dereference.", ".array_bounds.")
 LOST_BYTES = "CBMC loses bytes of a store that starts inside one member and ends behind it, or that writes a shorter record over a longer one ({places})"
-STORE_RUN = "{lost}; the program was verified again with these stores written another way, and that run gives the verdict"
+STORE_RUN = "{lost}; the program was verified again with these stores written another way, and only runs with them count"
 NO_STORE_RUN = "{problem}. {lost}, so the first run does not count, and the second one, which writes these stores another way, gave no result"
 STILL_LOST = "{lost}, and Lean C cannot write it another way; assign the members one by one, or copy the bytes with memcpy()"
 

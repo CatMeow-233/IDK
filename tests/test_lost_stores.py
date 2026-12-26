@@ -386,7 +386,7 @@ def test_the_bounded_gate_takes_the_verdict_of_the_exact_stores(tmp_path, fields
     statements, outcome, has_a_second_run, text = GATES[fields]
     result = run_cbmc(layout_project(tmp_path, source=FIELDS.replace("STORE", statements)))
     assert result.outcome is outcome and ("stores" in result.details["raw"]) == has_a_second_run, result.summary
-    assert any("that run gives the verdict" in note for note in result.details["notes"]) == has_a_second_run
+    assert any("only runs with them count" in note for note in result.details["notes"]) == has_a_second_run
     assert text in result.summary + " ".join(result.details["notes"])
 
 
