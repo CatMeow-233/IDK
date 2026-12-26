@@ -104,9 +104,10 @@ class _Layouts:
         self.in_a_row: set[str] = set()
         written = [node for unit in units for node in unit.nodes()]
         for node in written:
-            is_moved = node[KIND_KEY] == SUBSCRIPT or node.get("opcode") in MOVES
-            self.in_a_row |= {record_name(spelled_type(part.get("type"))) for part in (inner(node) if is_moved else ())}
-            self.in_a_row |= {record_name(spelled) for spelled in [spelled_type(node.get("type"))] if "[" in spelled}
+            moved = inner(node) if node[KIND_KEY] == SUBSCRIPT or node.get("opcode") in MOVES else ()
+            pointers = [spelled_type(part.get("type")) for part in moved]
+            self.in_a_row |= {record_name(spelled) for spelled in pointers if spelled.count(POINTER) == 1}
+            self.in_a_row |= {record_name(spelled) for spelled in [spelled_type(node.get("type"))] if "[" in spelled and POINTER not in spelled}
         self.known: dict[str, Leaves] = {}
 
     def of(self, spelled: str) -> Leaves:
@@ -141,11 +142,12 @@ class _Layouts:
         return fields[0] if record.get("tagUsed") == UNION else tuple(chain.from_iterable(fields))
 
     def is_the_start(self, start: str, whole: str) -> bool:
-        name, part = record_name(start), whole
-        while part is not None and record_name(part) != name:
+        name = record_name(start)
+        part = whole if POINTER not in start and "[" not in start and name in self.records and name not in self.in_a_row else None
+        while part is not None and part != start:
             records = self.records.get(record_name(part), []) if "[" not in part and POINTER not in part else []
             part = next((spelled_type(fields_of(record)[0]["type"]) for record in records), None)
-        return part is not None and "[" not in part and POINTER not in part and name not in self.in_a_row
+        return part is not None
 
 
 def pointee(pointer: dict) -> str:

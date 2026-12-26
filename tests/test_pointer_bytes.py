@@ -142,7 +142,7 @@ READ = {
     "struct twin": [
         "void f(void *a) { struct twin { long n; } t; memcpy(&t, a, 8); } void g(struct node *n) { struct twin { struct node *n; } t = {n}; f(&t); }"
     ],
-    "struct node": ["int f(struct node *n) { return ((struct swapped *)n)->key; }"],
+    "struct node": ["int f(struct node *n) { return ((struct swapped *)n)->key; }", "int f(struct node *n) { return ((struct node *)&n)->key; }"],
 }
 NOT_READ = [
     "typedef int lanes __attribute__((vector_size(16))); lanes f(int *p) { return *(lanes *)p + (lanes)(*(const lanes *)(p + 4)); }",
@@ -150,6 +150,7 @@ NOT_READ = [
     "char *f(struct node *n) { char *b = malloc(4); memset(n, 0, sizeof *n); b[0] = 1; printf(\"%p\", (void *)n); return b; }",
     "void f(struct node *a, struct node *b) { memcpy(a, b, sizeof *a); *a = *b; a = realloc(a, 32); }",
     "int f(struct derived *d) { return ((struct base *)d)->kind; } struct derived *g(struct base *b) { return (struct derived *)b; }",
+    "struct shape *all[4]; struct square *f(int i) { struct shape **at = all; at++; return (struct square *)(i ? all[i] : at[0]); }",
     "struct square *f(struct shape *s) { return s->sides == 4 ? (struct square *)s : 0; } struct node *g(struct node **a) { return *(struct node **)((char *)a - 8); }",
     "int f(struct node *n, void *with) { return n == with || (char *)n - (char *)with > 0 || !(void *)n; }",
     "char *f(struct item *i) { return i->value.s; } int g(struct item *i) { return i->kind; } char *h(union names *n) { return n->s; }",
