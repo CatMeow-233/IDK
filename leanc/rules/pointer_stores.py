@@ -4,6 +4,7 @@ import re
 from bisect import bisect_right
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
+from functools import partial
 from itertools import accumulate
 
 from leanc.rules.clang_nodes import CALL, called_function, is_scalar
@@ -66,7 +67,7 @@ def _record(place: dict) -> str | None:
     return tagged[1] if tagged else None if is_scalar(place) else UNNAMED_RECORD
 
 
-def _stores_to(place: dict, lines: range) -> Iterator[PointerStore]:
+def _stores_to(place: dict, lines_of_the_statement: Callable[[], range]) -> Iterator[PointerStore]:
     while place["kind"] == PARENTHESES or place.get("opcode") in PART_OF_A_NUMBER:
         [place] = children(place)
     for pointer in pointers_to(place):
@@ -74,17 +75,17 @@ def _stores_to(place: dict, lines: range) -> Iterator[PointerStore]:
         if holder is None:
             continue
         if holder.get("isArrow"):
-            yield PointerStore(_hidden(pointer, "&*"), lines)
+            yield PointerStore(_hidden(pointer, "&*"), lines_of_the_statement())
             continue
         hidden = _hidden(holder, "&")
         whole = Wrap(hidden.begin, hidden.end, f"(*{hidden.opening}", f"{hidden.closing})")
-        yield PointerStore(whole, lines, _record(holder) if holder is place else None)
+        yield PointerStore(whole, lines_of_the_statement(), _record(holder) if holder is place else None)
 
 
 def _stores(node: dict, lines_of: Callable[[dict], range]) -> Iterator[PointerStore]:
     parts = children(node)
     if node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in ASSIGNMENTS:
-        yield from _stores_to(parts[0], lines_of(node))
+        yield from _stores_to(parts[0], partial(lines_of, node))
     elif node["kind"] in (CALL, ATOMIC_ACCESS):
         is_a_call = node["kind"] == CALL
         called, arguments = (called_function(node), parts[1:]) if is_a_call else (node.get("name"), sorted(parts, key=source_offset))
