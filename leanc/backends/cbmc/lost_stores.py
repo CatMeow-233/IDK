@@ -12,6 +12,7 @@ from leanc.backends.cbmc.symbol_records import CONSTANT_ID, HEXADECIMAL_BASE, SE
 from leanc.backends.cbmc.symbol_table import PSEUDO_FILE_PREFIX, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id
 from leanc.foundation.errors import JSON_LOAD_ERRORS
 from leanc.rules.pointer_stores import UNNAMED_RECORD, LostStore
+from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK, PLACE_CHECK
 from leanc.rules.record_layout import BITS_PER_BYTE
 
 __all__ = ["UnreadableListing", "exact_lost_stores", "lost_stores", "may_lose_bytes", "shortened_records", "stores_into_parts"]
@@ -32,7 +33,12 @@ UPDATE_RE = re.compile(r"\bbyte_update_\w+\(")
 PLACE_RE = re.compile(r"^// \d+(?: file (?P<file>.+?))?(?: line (?P<line>\d+))?(?: function (?P<function>\S+))?(?: no location)? ?$", re.MULTILINE)
 WHOLE_VARIABLE_RE = re.compile(r"[\w$:]+(?:!\d+(?:@\d+)?)?#\d+")
 PLACE_BEHIND_THE_START_RE = re.compile(r"-?0*[1-9]\d*u?l*")
-TYPES_OF_ONE_BYTE = frozenset({"char", "signed char", "unsigned char", "_Bool"})
+TYPES_OF_ONE_BYTE = frozenset({"char", "signed char", "unsigned char", "_Bool", "int8_t", "uint8_t"})
+QUALIFIER_RE = re.compile(r"\b(?:const|volatile|_Atomic) ")
+TYPE_OF_A_SYSTEM_HEADER_RE = re.compile(
+    r"_\w*|\w+_t|(?:atomic|fd|u)_\w+|u(?:int|long|short)|FILE|va_list|(?:sig)?jmp_buf|memory_order|once_flag|v8hi_u"
+)
+FUNCTIONS_THAT_PROBE_ONE_BYTE = frozenset({KNOWN_OBJECT_CHECK, PLACE_CHECK})
 UPDATES_RE = re.compile(r'(?<!\\)"byteUpdateStats":\s*')
 UPDATE_LIST_KEY, UPDATE_COUNT_KEY, STEP_KEY, LOCATION_KEY = "byteUpdateList", "numOfUpdates", "ssaExpr", "sourceLocation"
 UPDATE_PREFIX, WRITTEN_AS_KEY, INSIDE = "byte_update_", "expression", frozenset({"member", "index"})
@@ -43,8 +49,9 @@ class UnreadableListing(ValueError):
     pass
 
 
-def _is_a_memory_helper(function: str, tables: Iterable[SymbolTable]) -> bool:
-    return function.startswith(MEMORY_HELPER_PREFIX) and not any(function in table and table[function].has_value for table in tables)
+def _is_an_added_helper(function: str, tables: Iterable[SymbolTable]) -> bool:
+    is_added = function.startswith(MEMORY_HELPER_PREFIX) or function in FUNCTIONS_THAT_PROBE_ONE_BYTE
+    return is_added and not any(function in table and table[function].has_value for table in tables)
 
 
 def _arguments(text: str, begin: int) -> list[str]:
@@ -77,7 +84,7 @@ def may_lose_bytes(messages: Iterable[dict], tables: Collection[SymbolTable]) ->
     values = {
         RENAMING_RE.sub("", message[VALUE_KEY])
         for message in judged
-        if (scope := SCOPE_RE.search(message[POINTER_KEY])) is None or not _is_a_memory_helper(scope[1], tables)
+        if (scope := SCOPE_RE.search(message[POINTER_KEY])) is None or not _is_an_added_helper(scope[1], tables)
     }
     accesses = (_arguments(value, access.end()) for value in values for access in ACCESS_RE.finditer(value))
     objects = {access[0] if access else "" for access in accesses if not access or ONE_BYTE_RE.fullmatch(access[-1]) is None}
@@ -90,15 +97,28 @@ def _store(place: dict) -> LostStore:
 
 
 def _of_the_project(stores: Iterable[LostStore], tables: Collection[SymbolTable]) -> frozenset[LostStore]:
-    return frozenset(store for store in stores if not (store.is_in_the_library and _is_a_memory_helper(store.function, tables)))
+    return frozenset(store for store in stores if not (store.is_in_the_library and _is_an_added_helper(store.function, tables)))
 
 
-def _may_miss_its_part(update: list[str]) -> bool:
+def _width(types: TypeSizes, node: Any) -> int:
+    try:
+        return types.width(node)
+    except UnreadableType:
+        return UNREADABLE
+
+
+def _types_of_one_byte(tables: Iterable[SymbolTable]) -> frozenset[str]:
+    named = [(symbol.base_name, _width(TypeSizes(table), symbol.type_node)) for table in tables for symbol in table.values() if symbol.is_type]
+    wide = {name for name, width in named if not 0 <= width <= BITS_PER_BYTE}
+    return (TYPES_OF_ONE_BYTE | {name for name, _ in named if name and not TYPE_OF_A_SYSTEM_HEADER_RE.fullmatch(name)}) - wide
+
+
+def _may_miss_its_part(update: list[str], of_one_byte: Collection[str]) -> bool:
     if len(update) != 4:
         return True
     changed, place, _, stored = update
     is_known = PLACE_BEHIND_THE_START_RE.fullmatch(place) is not None
-    return is_known and stored not in TYPES_OF_ONE_BYTE and WHOLE_VARIABLE_RE.fullmatch(changed) is None
+    return is_known and QUALIFIER_RE.sub("", stored) not in of_one_byte and WHOLE_VARIABLE_RE.fullmatch(changed) is None
 
 
 def stores_into_parts(listing: str, tables: Collection[SymbolTable]) -> frozenset[LostStore]:
@@ -109,21 +129,15 @@ def stores_into_parts(listing: str, tables: Collection[SymbolTable]) -> frozense
         raise UnreadableListing(f"{found} byte updates found, CBMC counts {', '.join(counted) or 'none'}")
     places = [*PLACE_RE.finditer(listed)]
     ends = [*(place.start() for place in places[1:]), len(listed)]
+    of_one_byte = _types_of_one_byte(tables)
     return _of_the_project(
         {
             _store(place.groupdict())
             for place, end in zip(places, ends)
-            if any(_may_miss_its_part(_arguments(listed, update.end())) for update in UPDATE_RE.finditer(listed, place.end(), end))
+            if any(_may_miss_its_part(_arguments(listed, update.end()), of_one_byte) for update in UPDATE_RE.finditer(listed, place.end(), end))
         },
         tables,
     )
-
-
-def _width(types: TypeSizes, node: Any) -> int:
-    try:
-        return types.width(node)
-    except UnreadableType:
-        return UNREADABLE
 
 
 def _widths(value: Any, tables: Iterable[SymbolTable]) -> set[int]:

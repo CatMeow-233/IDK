@@ -17,8 +17,8 @@ from leanc.rules.pointer_checks import (
 )
 
 __all__ = [
-    "COMPARED", "KNOWN_OBJECT_CHECK", "KNOWN_OBJECT_FUNCTIONS", "MOVED_POINTER", "NO_KNOWN_PLACE", "compared_pointers", "known_object_checks",
-    "known_place", "not_null",
+    "COMPARED", "KNOWN_OBJECT_CHECK", "KNOWN_OBJECT_FUNCTIONS", "MOVED_POINTER", "NO_KNOWN_PLACE", "PLACE_CHECK", "compared_pointers",
+    "known_object_checks", "known_place", "not_null",
 ]
 
 USED_POINTER, KNOWN_POINTER = "lean_c_pointer_used", "lean_c_pointer_known"

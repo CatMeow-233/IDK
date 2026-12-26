@@ -6,6 +6,7 @@ import pytest
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.argv import JSON_OUTPUT, SHOW_BYTE_OPERATIONS
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import WRITES_TO_A_LITERAL
@@ -29,6 +30,26 @@ unsigned w_tally(const unsigned char *table, size_t count)
     return (unsigned)(totals.sum >> 32) + totals.count;
 }
 """
+REBUILT = """#include "w.h"
+typedef unsigned char octet;
+union parts { unsigned long whole; unsigned short part[4]; };
+struct job { union parts at; unsigned long bytes; octet state, tries; };
+static void copied(void *to, const void *from, size_t n)
+{
+    octet *t = to; const octet *f = from;
+    for (size_t i = 0; i < n / 2; i++) t[i] = f[i];
+    for (size_t i = n / 2; i < n; i++) t[i] = f[i];
+}
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    struct job jobs[2] = {{{0}, 0, 0, 0}, {{0}, 0, 0, 0}}, *job = &jobs[count & 1], *again;
+    copied(&again, &job, sizeof job);
+    ((octet *)&again->bytes)[1] = table[0];
+    PART
+    return (unsigned)(job->bytes >> 8) + (unsigned)(jobs[0].at.whole >> 16);
+}
+"""
+PART = "jobs[0].at.part[1] = (unsigned short)count;"
 CLAIM, CALLED = "total <= 4u * 255u", 'LEANC_REACH("called");'
 RIGHT, LOST = "total == table[0] + (count & 1 ? 6u : 4u)", "total <= 6"
 ONLY_WITH_LOST_BYTES = "LEANC_ASSUME(table[0] > 2 && total <= 6);"
@@ -37,6 +58,10 @@ ONLY_WITH_LOST_BYTES = "LEANC_ASSUME(table[0] > 2 && total <= 6);"
 def _gate(tmp_path: Path, claim: str, step: str = "> 4", assumed: str = "") -> StageResult:
     harness = HARNESS.replace(CLAIM, claim).replace(CALLED, f"{assumed} {CALLED}")
     return run_cbmc(layout_project(tmp_path, source=SOURCE.replace("STEP", step), harness=harness))
+
+
+def _typed_lists(result: StageResult) -> int:
+    return sum(JSON_OUTPUT in run.argv for run in result.invocations if SHOW_BYTE_OPERATIONS in run.argv)
 
 
 def _inserted(result: StageResult, mode: str) -> tuple[bool, bool]:
@@ -69,3 +94,11 @@ def test_the_last_run_reports_what_only_the_exact_stores_or_the_const_objects_sh
 def test_an_assumption_that_only_lost_bytes_meet_makes_the_harness_vacuous(tmp_path):
     result = _gate(tmp_path, LOST, assumed=ONLY_WITH_LOST_BYTES)
     assert result.outcome is Outcome.INCONCLUSIVE and result.details["vacuity"]["status"] == "vacuous", result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("part, claim, typed_lists", [("", "total == table[0]", 0), (PART, "total == table[0] + count", 2)])
+def test_the_pointer_checks_are_no_stores_that_lose_bytes(tmp_path, part, claim, typed_lists):
+    result = run_cbmc(layout_project(tmp_path, source=REBUILT.replace("PART", part), harness=HARNESS.replace(CLAIM, claim)))
+    assert result.outcome is Outcome.PASS and "pointers" in result.details["raw"], result.summary
+    assert _typed_lists(result) == typed_lists and "stores" not in result.details["raw"]

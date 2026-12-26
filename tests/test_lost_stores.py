@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from cbmc_model_text_support import model_texts
 from enum_operand_support import SOURCE, DirectRuns, enum_context
 from record_layout_support import HARNESS, layout_project
 
@@ -16,7 +18,7 @@ from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import hidden_place_model
 from leanc.backends.cbmc.lost_stores import (
-    UnreadableListing, exact_lost_stores, lost_stores, may_lose_bytes, shortened_records, stores_into_parts,
+    TYPE_OF_A_SYSTEM_HEADER_RE, UnreadableListing, exact_lost_stores, lost_stores, may_lose_bytes, shortened_records, stores_into_parts,
 )
 from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
@@ -33,6 +35,7 @@ from leanc.foundation.status import Outcome
 from leanc.rules.library_models import HIDDEN_PLACE
 from leanc.rules.pointer_bytes import CopiedPointers
 from leanc.rules.pointer_stores import LostStore
+from leanc.toolchain.tools import find_cbmc, find_clang
 
 DECLARATIONS = f"""# 1 "{SOURCE}"
 void *malloc(unsigned long); void *memcpy(void *, const void *, unsigned long); long strtol(const char *, char **, int);
@@ -199,6 +202,10 @@ UPDATES = {
     "byte_update_little_endian({ .text=\"), }\\\"\", .sign=',' }, 4l, p, struct pair)": True,
     "byte_update_little_endian(m!0@1#2..stamp, 4l, p": True,
     "byte_update_little_endian(m!0@1#2..stamp, 4l, 7, unsigned char)": False,
+    "byte_update_little_endian(m!0@1#2..stamp, -1l, 7, const char)": False,
+    "byte_update_little_endian(m!0@1#2..stamp, 4l, 7, const volatile uint8_t)": False,
+    "byte_update_little_endian(m!0@1#2..stamp, 4l, 7, const unsigned int)": True,
+    "byte_update_little_endian(m!0@1#2..stamp, 4l, 7, octet)": True,
     "byte_update_little_endian(m!0@1#2..stamp, 0l, p, unsigned int)": False,
     "byte_update_little_endian(m!0@1#2..stamp, (signed long int)&x!0@1 % 2l, p, struct pair)": False,
     "byte_update_little_endian(m!0@1#2, 4l, p, struct pair)": False,
@@ -206,6 +213,15 @@ UPDATES = {
     "byte_update_little_endian(m!0@1#2..stamp, (signed long int)i!0@1#1, p, struct pair)": False,
     "byte_update_little_endian(m!0@1#2..stamp, 4l + POINTER_OFFSET(q!0@1#1), p, struct pair)": False,
 }
+
+
+NAMES = """typedef unsigned char octet, letter, uint; typedef unsigned long uint8_t; typedef struct { char c; } boxed;
+int main(void) { octet a = 0; uint b = 0; uint8_t c = 0; boxed d = {0}; letter e = 0; { typedef unsigned letter; letter f = 0; f = f; } return a + b + c + d.c + e; }
+"""
+ARE_LEFT_OUT = {"octet": True, "boxed": True, "const octet": True, "letter": False, "uint": False, "uint8_t": False, "struct octet": False}
+HEADER_RE = re.compile(r"^\s*#\s*include\s*<([^>]+)>", re.MULTILINE)
+OF_ANOTHER_SYSTEM = {"intrin.h", "windows.h"}
+ONE_BYTE = {"char", "signed char", "unsigned char"}
 
 
 def read_unit(tmp_path: Path, text: str) -> ReadUnit:
@@ -372,6 +388,37 @@ def test_a_list_that_cannot_be_read_is_no_list_without_a_lost_store(tmp_path):
 def test_a_plain_update_is_read_by_its_signs(update, may_miss):
     listing = f"\nByte Updates:\n// 7 file a b.c line 5 function f\nx!0@1#2 == {update}\n\nNumber of byte updates: 1\n"
     assert stores_into_parts(listing, []) == (frozenset({LostStore("a b.c", 5, "f")}) if may_miss else frozenset())
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+@pytest.mark.parametrize("name, is_left_out", ARE_LEFT_OUT.items())
+def test_a_type_name_stands_for_one_byte_only_where_every_type_of_that_name_does(tmp_path, name, is_left_out):
+    update = f"byte_update_little_endian(m!0@1#2..stamp, 4l, 7, {name})"
+    listing = f"\nByte Updates:\n// 7 file a.c line 5 function f\nx!0@1#2 == {update}\n\nNumber of byte updates: 1\n"
+    assert (stores_into_parts(listing, [symbols(tmp_path, NAMES)]) == frozenset()) == is_left_out
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_no_wide_type_of_the_c_library_passes_for_a_type_of_the_project(tmp_path):
+    headers = {header for text in model_texts(Path(find_cbmc()).read_bytes()) for header in HEADER_RE.findall(text)} - OF_ANOTHER_SYSTEM
+    unit = tmp_path / "headers.c"
+    unit.write_text("#define _GNU_SOURCE\n" + "".join(f"#include <{header}>\n" for header in sorted(headers)), encoding="utf-8")
+    dump = subprocess.run([find_clang(), "-fsyntax-only", "-Xclang", "-ast-dump=json", str(unit)], capture_output=True, text=True, check=True).stdout
+    typedefs = {node["name"]: node["type"] for node in json.loads(dump)["inner"] if node["kind"] == "TypedefDecl"}
+    wide = {name for name, named in typedefs.items() if named.get("desugaredQualType", named["qualType"]) not in ONE_BYTE}
+    assert len(wide) > 200 and {name for name in wide if not TYPE_OF_A_SYSTEM_HEADER_RE.fullmatch(name)} == set()
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_functions_that_check_a_pointer_are_no_stores_of_the_program(tmp_path):
+    text = program("").replace("int main", "_Bool __VERIFIER_known_object_place(const void *p) { return p != 0; }\nint main")
+    update = "byte_update_little_endian(m!0@1#2..stamp, -1l, 7, letter)"
+    place = "file <builtin-library-__VERIFIER_known_object> line 28 function __VERIFIER_known_object"
+    probe = [{"Pointer": "__VERIFIER_known_object_place::1::first!0@1", "Value": MESSAGE_AT.format("main::1::m!0@1", 0, "struct tag-pair")}]
+    for name, tables, is_a_store in (("_place", [], False), ("", [], False), ("_moved", [], True), ("_place", [symbols(tmp_path, text)], True)):
+        listing = f"\nByte Updates:\n// 7 {place}{name}\nx!0@1#2 == {update}\n\nNumber of byte updates: 1\n"
+        assert bool(stores_into_parts(listing, tables)) == is_a_store
+        assert name != "_place" or may_lose_bytes(probe, tables) == is_a_store
 
 
 @pytest.mark.usefixtures("needs_clang")
