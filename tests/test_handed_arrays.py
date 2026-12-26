@@ -16,7 +16,7 @@ from leanc.backends.inductive import run_inductive
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.array_flows import followed_slots
-from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
+from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -54,12 +54,14 @@ def test_a_program_without_an_array_that_reaches_a_library_call_through_a_functi
     assert not followed_slots(read.tells.array_flows) and "__VERIFIER_array_" not in read.text
 
 
-HEADER = "#ifndef W_H\n#define W_H\n#include <stddef.h>\nstruct w_line { char mark[2]; char name[4]; char full[12]; };\n"
+HEADER = "#ifndef W_H\n#define W_H\n#include <stddef.h>\n#include <string.h>\nstruct w_line { char mark[2]; char name[4]; char full[12]; };\n"
 HEADER += "unsigned w_tally(const unsigned char *table, size_t count);\nvoid w_set(char *to, const char *from);\nchar *w_place(struct w_line *line, int is_full);\n"
-HEADER += "static inline void w_clear(char *to, size_t size) { for (size_t i = 0; i < size; i++) to[i] = 0; }\nstatic inline void w_put(void *to, const void *from, size_t size) { __builtin_memcpy(to, from, size); }\n#endif\n"
+HEADER += "static inline void w_clear(char *to, size_t size) { for (size_t i = 0; i < size; i++) to[i] = 0; }\nstatic inline void w_put(void *to, const void *from, size_t size) { memcpy(to, from, size); }\n"
+HEADER += "inline void w_label(struct w_line *line, const char *text) { w_put(line->name, text, strlen(text) + 1); line->mark[0] = *text; }\n#endif\n"
 OTHER_FILE = "#include \"w.h\"\n#include <string.h>\nstatic int w_first(int k) { return k + 1; }\nstatic void w_second(void) { return; }\nvoid w_set(char *to, const char *from)\n{\n    w_second();\n    strcpy(to + w_first(-1), from);\n}\nchar *w_place(struct w_line *line, int is_full)\n{\n    return is_full ? line->full : line->name;\n}\n"
 IN_ANOTHER_FILE = {
     "parameter": "w_set(line.name, text);", "result": "strcpy(w_place(&line, 0), text);", "both": "w_set(w_place(&line, 0) + 1, text + 1);",
+    "function of the header": "w_put(line.name, text, strlen(text) + 1);", "loop of the header": "w_clear(line.name, strlen(text) + 1);", "shared by both files": "w_label(&line, text);",
     "two functions of one name": "strcpy(w_first(&line), text); strcpy(w_second(&line), text);", "literal": "w_set(w_place(&line, 0), count == 4 ? \"four\" : \"abc\");",
 }
 
@@ -75,7 +77,8 @@ def test_an_array_is_handed_over_to_and_from_a_function_of_another_file(tmp_path
     source = tally_source(code, "w_named(count) * 0")
     result = run_cbmc(layout_project(tmp_path, source=source, header=HEADER, more_sources=(("src/other.c", OTHER_FILE),)))
     assert result.outcome is outcome, result.summary
-    assert {failure.description for failure in result.failures} == ({OUTSIDE_THE_NAMED_ARRAY} if outcome is Outcome.FAIL else set())
+    found = OUTSIDE_THE_POINTED_ARRAY if name == "loop of the header" else OUTSIDE_THE_NAMED_ARRAY
+    assert {failure.description for failure in result.failures} == ({found} if outcome is Outcome.FAIL else set())
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
