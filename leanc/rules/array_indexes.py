@@ -12,8 +12,8 @@ from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, PARAMETER_DECL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function,
 )
 from leanc.rules.clang_tree import (
-    CASTS, EXTENSION, FIELD_DECL, IMPLICIT_CAST, INT_BITS, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset, nodes,
-    shown_code, source_offset, spelled_type, without_parentheses,
+    BOOL, CASTS, EXTENSION, FIELD_DECL, IMPLICIT_CAST, INT_BITS, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset,
+    nodes, shown_code, source_offset, spelled_type, without_parentheses,
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import (
@@ -310,6 +310,10 @@ class _TextArrays:
             checked.check(f"{TEXT_ENDS}({', '.join((kept, *checked.place_and_length(named), most))})", self.described(TEXT_WITHOUT_AN_END, text))
             checked.declared.append(DECLARED_TEXT_ENDS)
 
+    def is_a_text(self, argument: dict) -> bool:
+        element = self.pointed_to(argument)
+        return self.bytes_of(element, argument) == 1 and element != BOOL.name
+
     def is_an_int(self, argument: dict) -> bool:
         kind = self.arrays.code.integers.get(spelled_type(argument.get("type")))
         return kind is not None and kind.bits == INT_BITS
@@ -329,7 +333,7 @@ class _TextArrays:
             length, precision = self.constant_length_behind(argument), read.conversion.precision
             if length is not None:
                 lengths[at] = length
-            elif self.bytes_of(self.pointed_to(argument), argument) == 1 and (precision != STAR or self.is_an_int(arguments[at - 1])):
+            elif self.is_a_text(argument) and (precision != STAR or self.is_an_int(arguments[at - 1])):
                 kept = checked.keep(arguments[at - 1], "int ", "precision") if precision == STAR else precision
                 self.ends_inside(checked, argument, most_read(kept))
         if lengths:
