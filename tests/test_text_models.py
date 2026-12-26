@@ -194,7 +194,7 @@ ENDS_INSIDE = f"""int at, i, most;
     _Bool {TEXT_ENDS}(const char *, long, long, unsigned long), ends = at >= 0 && at + most <= 4;
     for (i = 0; i < 4; i++) {{ ends = ends || (at >= 0 && i >= at && i < at + most && record.next[i] == 0); }}
     __CPROVER_assert({TEXT_ENDS}(record.next + at, at, {LENGTH_OF_THE_ARRAY}, most) == ends, "inside the array");
-    __CPROVER_assert({TEXT_ENDS}(record.next + at, at, -1, most), "an array of unknown length"); __CPROVER_assert(!ends, "one ends");"""
+    __CPROVER_assert({TEXT_ENDS}(record.next + at, at, -1, most), "an array of unknown length"); __CPROVER_assert(!{TEXT_ENDS}(NULL, 0, 4, 0), "no text"); __CPROVER_assert(!ends, "one ends");"""
 
 
 def test_a_text_ends_inside_the_array_where_a_loop_finds_its_end(tmp_path, needs_cbmc):

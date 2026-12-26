@@ -25,9 +25,9 @@ pytestmark = pytest.mark.usefixtures("needs_clang")
 DECLARATIONS = """typedef unsigned long size_t; typedef unsigned char byte;
 int printf(const char *, ...); int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...); size_t strlen(const char *);
 int atoi(const char *); long strtol(const char *, char **, int); int puts(const char *);
-struct label8 { char text[8]; }; typedef char row_t[4]; typedef row_t grid_t[2]; typedef const row_t fixed_t;
-struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; __typeof__(char) hidden[4]; float shares[2]; struct { char text[4]; } cards[2]; short few; struct label8 labels[3]; row_t cells[2]; grid_t grid, grids[3]; fixed_t kept[2]; row_t single[1], one; int codes[3]; char last[]; };
-struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; struct rows { int id; row_t row[1]; }; struct empty { int id; char tail[0]; }; typedef struct { char text[4]; } card; enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
+struct label8 { char text[8]; }; typedef struct { char text[4]; } card; union word { char text[4]; int number; }; typedef char row_t[4]; typedef row_t grid_t[2]; typedef const row_t fixed_t;
+struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; __typeof__(char) hidden[4]; float shares[2]; struct { char text[4]; } cards[2]; short few; struct label8 labels[3]; card deck[2]; union word words[2]; row_t cells[2]; grid_t grid, grids[3]; fixed_t kept[2]; row_t single[1], one; int codes[3]; char last[]; };
+struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; struct rows { int id; row_t row[1]; }; struct empty { int id; char tail[0]; }; enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
 """
 PARAMETERS = "struct item *p, struct ending *e, struct hacked *h, struct rows *r, char *out, int k, char c, enum color color"
 ROOM = {
@@ -64,6 +64,7 @@ TEXTS_IN_AN_ARRAY = {
     'printf("%d%.3s", k, k ? p->name : out)': ("k ? (lean_c_length0 = 8, p->name) : out", "0", "lean_c_length0", "3ul"),
     'printf("%.s", p->name + k)': ("p->name + (lean_c_step0 = (k))", "0 + lean_c_step0", "8", "0ul"),
     'printf("%*.*s", 1, k, p->name + k)': ("p->name + (lean_c_step0 = (k))", "0 + lean_c_step0", "8", "(lean_c_precision0 < 0 ? ~0ul : (unsigned long)lean_c_precision0)"),
+    'printf("%s", (char *)((card *)p->name + 1))': (f"(char *)((card *)p->name + (lean_c_element0 = {size_in_bytes('*((card *)p->name + 1)')}, (lean_c_step0 = (1))))", "0 + lean_c_element0 * lean_c_step0", "8"),
     'printf("%s", (void *)(k ? p->name : out))': ("(void *)(k ? (lean_c_length0 = 8, p->name) : out)", "0", "lean_c_length0"),
     "atoi(plain)": None, "atoi(k ? plain : out)": None, "strtol(out, (char **)p->name, 10)": None, 'printf("%p", (void *)(k ? p->name : out))': None, 'printf("%s", k ? p->codes : &k)': None,
     'printf("%s", &p->on + k)': None, 'printf("%.*s", 1.5, p->name + k)': None, 'printf("%.*s", 1L, p->name + k)': None, "atoi((char *)&k)": None, "atoi((char *)(e + k))": None, "atoi((char *)&((card *)out)[k])": None,
@@ -71,7 +72,8 @@ TEXTS_IN_AN_ARRAY = {
 TEXTS_IN_STRUCTS = {
     'sprintf((char *)(p->labels + k), "x")': ("p->labels", "*(p->labels + k)"), "atoi((char *)&p->labels[k])": ("p->labels", "*(&p->labels[k])"),
     'printf("%s", (char *)p->labels)': ("p->labels", None), "atoi((char *)&p->labels)": ("p->labels", None), "atoi((char *)&p->cards[1])": ("p->cards", "*(&p->cards[1])"), "atoi((char *)p->hidden)": ("p->hidden", None),
-    "atoi((char *)&p->shares)": ("p->shares", None),
+    "atoi((char *)&p->shares)": ("p->shares", None), "atoi((char *)&p->deck[k])": ("p->deck", "*(&p->deck[k])"), "puts((char *)(p->words + k))": ("p->words", "*(p->words + k)"),
+    'printf("%s", (char *)&p->labels[1])': ("p->labels", "*(&p->labels[1])"),
 }
 REFUSED_TEXTS = {
     "atoi((char *)&p->hidden[k])": "&p->hidden[k]", 'sprintf((char *)(p->shares + 1), "x")': "p->shares + 1",
@@ -102,7 +104,7 @@ LENGTHS = {
     'printf("%s%s%s%s", out, plain, p->last, "x")': '"%s%s%s%s"', 'printf("%s", p->name + k)': '"%s"', 'printf(p->name, table[1])': "printf(({ p->name; }), ", 'printf(p->name, out)': "printf(p->name, out)",
     'printf(__extension__ "%s", p->name)': '__extension__ "%s" "\\0" "lean_c_lengths:0=8"', 'printf(__builtin_choose_expr(1, "%s", "%d"), p->name)': '({ __builtin_choose_expr(1, "%s", "%d"); })',
     'printf("%s", (__typeof__(c) *)p->name)': '"%s" "\\0" "lean_c_lengths:0=8"',
-    'printf("%s%s%s", (char *)p->cells, (char *)(p->cells + k), (char *)(p->cells + k) + 1)': '"%s%s%s" "\\0" "lean_c_lengths:0=8,1=4,2=3"', 'printf("%s", p->codes)': '"%s" "\\0" "lean_c_lengths:0=12"',
+    'printf("%s%s%s", (char *)p->cells, (char *)(p->cells + k), (char *)(p->cells + k) + 1)': '"%s%s%s" "\\0" "lean_c_lengths:0=8,1=4,2=3"', 'printf("%s", p->codes)': '"%s" "\\0" "lean_c_lengths:0=12"', 'printf("%s", (char *)(p->codes + 1))': '"%s" "\\0" "lean_c_lengths:0=8"',
 }
 ROWS = {
     "puts(p->rows[k])": "3", "atoi(k ? p->rows[2 * k] : out)": "3", 'snprintf(table[k], 5, "x")': "2", "atoi((char *)(&p->cells[k]))": "2", 'printf("%s", p->rows[k] + 1)': "3",
@@ -201,6 +203,10 @@ def test_the_row_of_a_text_is_a_row_of_the_table(tmp_path, code):
     text = _checked(tmp_path, code)
     below, at_most = (re.search(rf"\) {less} (\d) *, \"{re.escape(OUTSIDE_THE_ARRAY)}", text) for less in ("<", "<="))
     assert (below and below[1]) == ROWS[code] and (at_most is None) == (ROWS[code] is not None), text
+
+
+def test_an_index_behind_the_address_of_a_member_is_no_row_where_no_text_is_named(tmp_path):
+    assert OUTSIDE_THE_ARRAY not in _checked(tmp_path, "(&p->used)[k] + (&p->name)[k][1]")
 
 
 def test_a_failed_check_shows_the_text_that_the_call_names(tmp_path):
