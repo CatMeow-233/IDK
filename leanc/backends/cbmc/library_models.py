@@ -9,6 +9,7 @@ from typing import Any
 from leanc.backends.cbmc.format_calls import Formats, format_problem, formats_in_use
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
 from leanc.backends.cbmc.object_sizes import ObjectSizes
+from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
@@ -72,7 +73,7 @@ MEMORY_HELPERS = (
 STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\()", re.M)
 MEMORY_SECTION = "leanc_memory"
 KNOWN_OBJECT_SECTION = "leanc_known_object"
-POINTER_BYTES_ARE_COPIED = "enum {{ leanc_pointer_bytes_are_copied = {:d} }};\n"
+KNOWN_OBJECT_FACTS = "enum {{ leanc_pointers_are_copied = {:d}, leanc_offsets_are_dropped = {:d}, leanc_literals_are_used = {:d} }};\n"
 TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
 NO_FORMATS: Mapping[str, Formats] = {}
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
@@ -170,9 +171,9 @@ class LibraryModels:
 
 
 @cache
-def known_object_model(*, copies_pointer_bytes: bool) -> str:
+def known_object_model(checks: PointerChecks, *, with_literals: bool) -> str:
     text = (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8")
-    return POINTER_BYTES_ARE_COPIED.format(copies_pointer_bytes) + text
+    return KNOWN_OBJECT_FACTS.format(checks.include_comparisons, checks is PointerChecks.WITHOUT_OFFSETS, with_literals) + text
 
 
 def model_sections() -> dict[str, str]:

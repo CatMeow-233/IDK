@@ -91,7 +91,8 @@ def _program(arguments: str, use: str, truth: str = "1") -> str:
 
 def _failures(tmp_path, text: str, *, pointers: bool) -> set[str]:
     read = with_order_checks(checked_text(tmp_path / "project", text, EVERY_CLASS))
-    checked = whole_program(read.with_pointer_checks(PointerChecks.COPIED_POINTERS)) + known_object_model(copies_pointer_bytes=True) if pointers else whole_program(read)
+    checks = PointerChecks.WITHOUT_OFFSETS
+    checked = whole_program(read.with_pointer_checks(checks)) + known_object_model(checks, with_literals=True) if pointers else whole_program(read)
     assert (KNOWN_OBJECT in checked) is pointers and OPEN_ORDER in checked
     (tmp_path / "unit.i").write_text(checked, encoding="utf-8")
     done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "3", "--unwinding-assertions"])

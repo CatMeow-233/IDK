@@ -358,7 +358,7 @@ class _Builder:
 
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
-        copied = self.pointer_checks.copies_pointer_bytes
+        copied = self.pointer_checks.include_comparisons
         if self.pointer_checks.are_made and not match.problems:
             self.editable = [with_clause_pointers_checked(unit, match.matched, copies_pointer_bytes=copied) for unit in self.editable]
             match = match_contracts(self.editable, self.contracts.loops)
@@ -420,7 +420,7 @@ class _Builder:
             text = library.with_blocks_of_bytes() if self.blocks_of_bytes else text
             self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
         literals = literal_test(self.literals) if self.literals else ""
-        known_object = known_object_model(copies_pointer_bytes=self.pointer_checks.copies_pointer_bytes)
+        known_object = known_object_model(self.pointer_checks, with_literals=bool(self.literals))
         checks, checking = (known_object, KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks.are_made else ("", ())
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text + literals + checks)
         assigning, testing = [ASSIGNED_RANGE_HOOK] if assigns_ranges else [], [LITERAL_TEST] if literals else []

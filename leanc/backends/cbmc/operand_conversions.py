@@ -119,18 +119,15 @@ class PointerChecks(Enum):
     NONE = "mandatory_checks"
     EVERY_ACCESS = "mandatory_checks_pointers"
     COPIED_POINTERS = "mandatory_checks_copied_pointers"
-
-    @classmethod
-    def of(cls, copied: Collection[str]) -> PointerChecks:
-        return cls.COPIED_POINTERS if copied else cls.EVERY_ACCESS
+    WITHOUT_OFFSETS = "mandatory_checks_without_offsets"
 
     @property
     def are_made(self) -> bool:
         return self is not PointerChecks.NONE
 
     @property
-    def copies_pointer_bytes(self) -> bool:
-        return self is PointerChecks.COPIED_POINTERS
+    def include_comparisons(self) -> bool:
+        return self in (PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS)
 
 
 @dataclass(frozen=True)
@@ -156,7 +153,7 @@ class _Insertions:
     def with_pointer_checks(self, asked: PointerChecks) -> _Insertions | None:
         if not asked.are_made:
             return self
-        checks = self.copied_pointers if asked.copies_pointer_bytes else self.pointers
+        checks = self.copied_pointers if asked.include_comparisons else self.pointers
         return checks and replace(self, mandatory=checks.mandatory, statements=(*self.statements, *checks.pointers))
 
     @property

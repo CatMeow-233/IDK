@@ -40,6 +40,11 @@ SAME_MODEL = {"putc": "fputc", "putchar_unlocked": "putchar"}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
 MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATOR})
 OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
+READERS_OF_THEIR_ARGUMENTS: frozenset[str] = frozenset(
+    {
+        "strlen", "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strchr", "strrchr", "strcpy", "strncpy", "strcat", "strncat",
+    }
+)
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",

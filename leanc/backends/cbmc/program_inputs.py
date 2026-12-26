@@ -400,12 +400,12 @@ def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs, checks: Poin
         return None
     root = _build_root(ctx)
     units = [_with_text(unit, read.text_beside(inputs.program)) for (unit, _), read in zip(inputs.read, checked)]
-    known_object = _write(root, KNOWN_OBJECT_UNIT, known_object_model(copies_pointer_bytes=checks.copies_pointer_bytes))
+    model = known_object_model(checks, with_literals=bool(inputs.program.literals))
     return replace(
         inputs,
         verify=tuple(_write(root / f"{VERIFY_DIR}{POINTERS_SUFFIX}", unit.target, unit.verify) for unit in units),
         vacuity=tuple(_write(root / f"{VACUITY_DIR}{POINTERS_SUFFIX}", unit.target, unit.vacuity) for unit in units if unit.vacuity is not None),
-        library=(*inputs.library, known_object),
+        library=(*inputs.library, _write(root, KNOWN_OBJECT_UNIT, model)),
     )
 
 

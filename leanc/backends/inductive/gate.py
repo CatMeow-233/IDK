@@ -11,9 +11,10 @@ from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
+from leanc.backends.cbmc.known_objects import SecondRun
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
-from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.symbol_names import misread_names
@@ -60,7 +61,8 @@ from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, outcome_to_status
-from leanc.rules.pointer_bytes import copied_pointer_bytes
+from leanc.rules.inserted_checks import KNOWN_OBJECT
+from leanc.rules.pointer_bytes import copied_pointers
 from leanc.toolchain.context import BackendContext
 
 TOOL = "cbmc"
@@ -285,16 +287,22 @@ class _Gate:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
-        copied = copied_pointer_bytes(self.build.trees)
-        lost = self.lost_access(steps, self.build)
-        if lost is None and copied:
-            lost = inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied).message)
-        if lost is not None and lost.outcome is Outcome.INCONCLUSIVE and not self.findings:
-            with_checks = build_inductive(self.ctx, PointerChecks.of(copied), blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
-            if with_checks.built and self.lost_access(steps, with_checks, are_checked=bool(copied)) is None:
+        copied, lost = copied_pointers(self.build.trees), self.lost_access(steps, self.build)
+        if lost is None and not copied.names:
+            return self.verify(steps) or self.vacuity(steps)
+        refusal = lost or inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied.listed(), are_copied=True).message)
+        if refusal.outcome is not Outcome.INCONCLUSIVE or self.findings:
+            return refusal
+        second, diagnostics = SecondRun.of(copied, is_refused=lost is not None), list(self.diagnostics)
+        for checks in second.ways:
+            with_checks = build_inductive(self.ctx, checks, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
+            if with_checks.built and self.lost_access(steps, with_checks, are_checked=second.may_be_numbers) is None:
+                self.findings, self.diagnostics, self.runs = [], list(diagnostics), _Runs(self.runs.unwind)
                 self.absorb_build(with_checks)
-                lost = None
-        return lost or self.verify(steps) or self.vacuity(steps)
+                problem = self.verify(steps)
+                if problem is not None or checks is second.ways[-1] or all(map(_knows_the_object, self.runs.checks)):
+                    return problem or self.vacuity(steps)
+        return refusal
 
     def lost_access(self, steps: ToolSteps, build: InductiveBuild, *, are_checked: bool = False) -> BuildProblem | None:
         return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees, are_checked=are_checked)
@@ -332,6 +340,10 @@ class _Gate:
             f"contracted loops proved by induction: {loops}; checks: {', '.join(INDUCTIVE_CHECKS)} only, plus the "
             f"harness assertions; all {probes} probe(s) reached; {PASS_GAPS}; VERIFIED_INDUCTIVE scope, not PROVED"
         )
+
+
+def _knows_the_object(result: dict) -> bool:
+    return result.get("description") != KNOWN_OBJECT or result.get("status") == PROPERTY_HOLDS
 
 
 def _grouped(findings: Sequence[Finding]) -> dict[Reason, list[Finding]]:

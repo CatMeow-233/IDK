@@ -13,7 +13,7 @@ from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.program_inputs import _inductive_texts
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, unknown_pointers
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, unproved_pointers
 from leanc.backends.inductive import harness_operands
 from leanc.backends.inductive.annotation import EditableUnit, match_contracts, with_clause_pointers_checked
 from leanc.backends.inductive.program import BuildMode
@@ -21,7 +21,7 @@ from leanc.foundation.status import Outcome
 from leanc.lang.c_expr import ClauseKind, parse_clause, used_pointers
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.loop_contracts import LoopContract
-from leanc.rules.pointer_uses import COMPARED, KNOWN_OBJECT_CHECK, NO_KNOWN_PLACE, SAME_POINTER, known_place, not_null
+from leanc.rules.pointer_uses import COMPARED, KNOWN_OBJECT_CHECK, MOVED_POINTER, NO_KNOWN_PLACE, known_place, not_null
 
 MAYBE = "nondet_bool() ? &{0} : ({1} *)0"
 BEHIND_A_NULL_POINTER = {
@@ -106,7 +106,10 @@ TARGETS = {
     (CHECKED, "object_descriptor(f::1::p$object, 0)"): False,
     (CHECKED, "object_descriptor(f::1::p$object, 0)", AN_OBJECT): True,
     (CHECKED, "object_descriptor(integer_address, unknown)", INSIDE_AN_OBJECT): True,
-    (CHECKED.replace("f::", "strlen::"), "unknown"): False,
+    (CHECKED.replace("f::", "printf::"), "unknown"): False,
+    ("strlen::s!0@1 + 4", "unknown", "object_descriptor(integer_address, unknown)", AN_OBJECT): True,
+    ("strlen::s!0@1", "object_descriptor(integer_address, unknown)"): False,
+    ("strtol::nptr!0@1", "unknown", AN_OBJECT): False,
     (STORED, "object_descriptor(f::1::p$object, unknown)", INSIDE_AN_OBJECT): True,
     (STORED, "object_descriptor(f::1::p$object, unknown)"): False,
     ("f::1::p!0@1", "unknown"): False,
@@ -202,7 +205,7 @@ def test_a_lost_store_that_no_pointer_check_reports_is_not_proved(tmp_path, stat
 def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message):
     pointer, *targets = message
     unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}}, nodes=lambda: [])
-    assert (unknown_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], has_checks=True) == []) == TARGETS[message]
+    assert (unproved_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], may_be_numbers=True) == []) == TARGETS[message]
 
 
 @pytest.mark.usefixtures("needs_clang")
@@ -239,8 +242,7 @@ def test_the_inductive_gate_gets_a_text_of_its_own_for_copied_pointers(tmp_path,
     read = read_unit(tmp_path, program("int *p = first; return p < second && *p == 0;"))
     ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True))
     texts = {checks: converted.text for checks, converted in _inductive_texts(ctx, read).items()}
-    counted = [text.count(SAME_POINTER) for text in texts.values()]
-    assert counted == [0, counted[1], counted[1] + COMPARED.count(SAME_POINTER)]
+    assert [text.count(MOVED_POINTER) for text in texts.values()] == [0, 0, *[COMPARED.count(MOVED_POINTER)] * 2]
     monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
     monkeypatch.setattr(harness_operands, "checked_program", lambda _: read.tells)
     steps = SimpleNamespace(ctx=ctx, limits=None)

@@ -5,8 +5,8 @@ from clang_tree_support import UNIT, syntax_tree
 from known_object_support import DECLARATIONS, both_runs, program
 
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.inserted_checks import CUT_POINTER
-from leanc.rules.pointer_bytes import SEEN_AS, copied_pointer_bytes
+from leanc.rules.inserted_checks import CUT_POINTER, KNOWN_OBJECT
+from leanc.rules.pointer_bytes import copied_pointers
 
 FROM = "int *from = &first[1];"
 COPIES = {
@@ -17,7 +17,6 @@ COPIES = {
     " for (int i = 0; i < 8; i++) { a[i] ^= b[i]; b[i] ^= a[i]; a[i] ^= b[i]; }",
     "single bits": f"{FROM} int *to = 0; unsigned char *a = (unsigned char *)&to, *b = (unsigned char *)&from;"
     " for (int i = 0; i < 8; i++) for (int j = 0; j < 8; j++) if (b[i] >> j & 1) a[i] |= (unsigned char)(1u << j);",
-    "halves": f"{FROM} int *to = first; for (int i = 0; i < 2; i++) ((unsigned *)&to)[i] = ((unsigned *)&from)[i];",
     "a number": f"{FROM} int *to = first; *(unsigned long *)&to = (unsigned long)*(long *)&from;",
     "a struct of bytes": f"struct bytes {{ char b[8]; }}; {FROM} int *to = first; *(struct bytes *)&to = *(struct bytes *)&from;",
     "a double of a union": "union word a, b; a.p = &first[1]; b.p = first; b.d = a.d; int *to = b.p;",
@@ -25,16 +24,25 @@ COPIES = {
     "bytes of a union": "union word a, b; a.p = &first[1]; b.p = first; for (int i = 0; i < 8; i++) b.bytes[i] = a.bytes[i]; int *to = b.p;",
     "a tagged number": f"{FROM} unsigned long n; memcpy(&n, &from, sizeof n); n |= 1; int *to = (int *)(n & ~1ul);",
     "a number that moved": "unsigned long n; int *from = first, *to = second; memcpy(&n, &from, sizeof n); n += 4; memcpy(&to, &n, sizeof to);",
+    "a view with a pointer before the number": "struct view { int *p; unsigned long n; }; int *to, *row[2] = {first, first}; struct view v;"
+    " memcpy(&v, row, sizeof v); v.n += 4; memcpy(row, &v, sizeof v); to = row[1];",
     "one of two numbers": f"{FROM} unsigned long n; memcpy(&n, &from, sizeof n); int *to = nondet_bool() ? (int *)n : &first[1];",
 }
 ONE_OF_TWO = "int *at[2] = {first, to}, *p = at[nondet_bool()]; *p = 9;"
 RIGHT = '__CPROVER_assert(first[0] + first[1] == 9 && *p == 9 && second[0] == 0 && second[1] == 0, "right");'
 WRONG = '__CPROVER_assert(first[1] == 0, "wrong");'
+HALVES = f"{FROM} int *to = first; for (int i = 0; i < 2; i++) ((unsigned *)&to)[i] = ((unsigned *)&from)[i];"
+BY_BYTES = "for (int i = 0; i < 8; i++) ((char *)&to)[i] = ((char *)&from)[i];"
+LEFT_AT = {
+    "a text": f'const char *text = "aab", *from = text + 1, *to = text; {BY_BYTES} __CPROVER_assert(to[1] == 98, "right"); __CPROVER_assert(to[1] == 97, "wrong");',
+    "the end of an array": f"int *from = first + 2, *to = first; {BY_BYTES} to[-1] = 9;"
+    ' __CPROVER_assert(first[1] == 9 && first[0] == 0, "right"); __CPROVER_assert(first[1] == 0, "wrong");',
+}
 TOLD_APART = f"""{DECLARATIONS}
 static _Bool moved(int *p, int k) {{ if (p != first) return 1; return k > 3; }}
 static _Bool moved_or_many(int *p, const int *k) {{ return p != first || *k > 3; }}
 """
-WITH_NULL, IN_HALVES = "int *p = nondet_bool() ? first : rebuilt(&first[1]);", f"{COPIES['halves']} int k = nondet_int(), *many = &k, *p = nondet_bool() ? first : to;"
+WITH_NULL, IN_HALVES = "int *p = nondet_bool() ? first : rebuilt(&first[1]);", f"{HALVES} int k = nondet_int(), *many = &k, *p = nondet_bool() ? first : to;"
 BEHIND = '__CPROVER_assert(p == &first[1], "right"); __CPROVER_assert(0, "wrong");'
 OR_MANY = '__CPROVER_assert(p == &first[1] || k > 3, "right"); __CPROVER_assert(k > 3, "wrong");'
 LOOKED_AT = {
@@ -63,13 +71,15 @@ COPIED_LENGTHS = {
 CHOSEN = "int *p; __CPROVER_assume(p == &first[1]); *p = 9; __CPROVER_assert(first[1] == 9 && first[0] == 0, \"right\"); __CPROVER_assert(first[1] == 0, \"wrong\");"
 TYPES = """typedef unsigned char uint8_t; typedef unsigned long uintptr_t; void *malloc(unsigned long); void free(void *); int printf(const char *, ...);
 void *memcpy(void *, const void *, unsigned long); int memcmp(const void *, const void *, unsigned long); void *realloc(void *, unsigned long);
-void *memset(void *, int, unsigned long);
+void *memset(void *, int, unsigned long); void *memmove(void *, const void *, unsigned long);
 struct node { int key; struct node *next; }; struct base { int kind; struct node *first; }; struct derived { struct base base; char *name; };
 struct point { int x, y; }; struct swapped { struct node *next; int key; }; union value { double d; char *s; struct node *n; };
 typedef struct { char *text; unsigned long size; } text; struct item { int kind; union value value; }; struct pool { uint8_t bytes[64]; unsigned long used; };
-struct hook { void (*call)(void *); void *with; }; union names { char *s; const char *c; };
-static void push(void *items, const void *item, unsigned long size) { memcpy(items, item, size); }
+struct hook { void (*call)(void *); void *with; }; union names { char *s; const char *c; }; typedef struct node *link;
+struct view { struct node *first; unsigned long second; }; struct one { struct node *at[2]; unsigned long n; }; struct two { struct node *at; unsigned long n, m; };
+struct shape { const char *name; int sides; }; struct square { struct shape shape; long width; char *text; };
 """
+PUSH = "static void push(void *items, const void *item, unsigned long size) { memcpy(items, item, size); }\n"
 READ = {
     "char": [
         "char f(struct node **a) { char *b = ({ (char *)a; }); return *b; }",
@@ -79,10 +89,12 @@ READ = {
         "struct node *f(struct pool *p) { return (struct node *)(p->bytes + p->used); }",
         "void f(struct pool *p, struct node *n) { memcpy(p->bytes, &n, sizeof n); }",
         "void f(struct node **a, void *b) { push(b, a, 8); uint8_t *c = b; c[0] = 1; }",
+        "void f(struct node **a, void (*call)(void *)) { call(a); } int g(void *b) { return *(uint8_t *)b; }",
     ],
     "uintptr_t": [
         "uintptr_t f(struct node *n) { uintptr_t v; memcpy(&v, &n, sizeof v); return v; }",
-        "uintptr_t f(struct node *n) { return *(uintptr_t *)realloc(n, 16); }",
+        "uintptr_t f(struct node *n) { return *(uintptr_t *)realloc(n, 16); }", "void f(struct node **a, uintptr_t v) { memmove(a, &v, 8); }",
+        "uintptr_t f(link *a) { uintptr_t v; memcpy(&v, a, sizeof v); return v; }",
     ],
     "unsigned long": ["struct node *f(uintptr_t v) { return (struct node *)v; }"],
     "double": [
@@ -91,6 +103,12 @@ READ = {
     ],
     "struct point": ["int f(struct node **a, struct point *p) { void *v = p->x ? (void *)a : (void *)p; return ((struct point *)v)->x; }"],
     "unsigned char": ["int f(struct node *a, struct node *b) { return memcmp(a, b, sizeof *a); }"],
+    "struct view": ["void f(struct node **a) { struct view v; memcpy(&v, a, sizeof v); }", "void f(link a[2]) { ((struct view *)a)->second += 8; }"],
+    "struct one": ["void f(struct one *a) { ((struct two *)a)->n += 8; }"],
+    "struct shape": ["struct shape all[2]; struct square *f(void) { return (struct square *)all; }", "struct square *f(struct shape *s) { s++; return (struct square *)s; }"],
+    "struct twin": [
+        "void f(void *a) { struct twin { long n; } t; memcpy(&t, a, 8); } void g(struct node *n) { struct twin { struct node *n; } t = {n}; f(&t); }"
+    ],
     "struct node": ["int f(struct node *n) { return ((struct swapped *)n)->key; }"],
 }
 NOT_READ = [
@@ -99,6 +117,7 @@ NOT_READ = [
     "char *f(struct node *n) { char *b = malloc(4); memset(n, 0, sizeof *n); b[0] = 1; printf(\"%p\", (void *)n); return b; }",
     "void f(struct node *a, struct node *b) { memcpy(a, b, sizeof *a); *a = *b; a = realloc(a, 32); }",
     "int f(struct derived *d) { return ((struct base *)d)->kind; } struct derived *g(struct base *b) { return (struct derived *)b; }",
+    "struct square *f(struct shape *s) { return s->sides == 4 ? (struct square *)s : 0; } struct node *g(struct node **a) { return *(struct node **)((char *)a - 8); }",
     "int f(struct node *n, void *with) { return n == with || (char *)n - (char *)with > 0 || !(void *)n; }",
     "char *f(struct item *i) { return i->value.s; } int g(struct item *i) { return i->kind; } char *h(union names *n) { return n->s; }",
     "struct node *f(struct hook *h, struct node *n) { h->with = n; h->call(n); return h->with; }",
@@ -107,28 +126,51 @@ NOT_READ = [
     "struct node *f(void) { struct node *n = (void *)0; return n ? n : (struct node *)16; }",
 ]
 
+PARTS = {
+    "double f(struct item *i) { return i->value.d; }": (False, False),
+    "void f(struct node **a, uintptr_t v) { memcpy(a, &v, 8); }": (False, False),
+    "void f(struct node **a, uint8_t *b) { memcpy(a, b, 8); }": (True, False),
+    "void f(struct node **a, uintptr_t v, void *b) { memcpy(a, &v, 8); memset(b, 0, 8); }": (True, False),
+    "void f(struct node **a) { *(unsigned *)a = 0; }": (False, True),
+    "short f(void *a) { return ((short *)a)[1]; } short g(struct node *n) { return f(&n); }": (False, True),
+    "union halves { struct node *n; unsigned h[2]; }; void f(union halves *u, uint8_t *b) { u->h[0] = 0; memcpy(&u->n, b, 8); }": (True, True),
+}
 
-def seen(tmp_path, code: str) -> list[str]:
-    return copied_pointer_bytes([Unit(UNIT, syntax_tree(tmp_path, TYPES + code))])
+
+def seen(tmp_path, code: str) -> tuple[str, ...]:
+    return copied_pointers([Unit(UNIT, syntax_tree(tmp_path, TYPES + PUSH + code))]).names
 
 
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("name, code", [(name, code) for name, programs in READ.items() for code in programs])
 def test_a_program_that_reads_the_bytes_of_a_pointer_as_something_else_is_found(tmp_path, name, code):
-    assert seen(tmp_path, code) == [SEEN_AS.format(name=name)]
+    assert seen(tmp_path, code) == (name,)
 
 
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("code", NOT_READ)
 def test_a_program_that_moves_pointers_as_pointers_is_left_alone(tmp_path, code):
-    assert seen(tmp_path, code) == []
+    assert seen(tmp_path, code) == ()
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_two_structs_without_a_name_are_told_apart(tmp_path):
+    [name] = seen(tmp_path, "void f(void *a) { struct { long n; } t; memcpy(&t, a, 8); }\nvoid g(struct node *n) { struct { struct node *n; } t = {n}; f(&t); }")
+    assert name.startswith("struct (unnamed")
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("code", PARTS)
+def test_a_part_of_a_pointer_is_told_from_a_whole_one(tmp_path, code):
+    copied = copied_pointers([Unit(UNIT, syntax_tree(tmp_path, TYPES + code))])
+    assert (copied.in_bytes, copied.in_parts) == PARTS[code] and copied.names
 
 
 @pytest.mark.usefixtures("needs_clang")
 def test_a_view_that_two_units_share_is_found(tmp_path):
     ends = ["void f(struct node **a) { g(a); }", "void g(void *a) { char *b = a; b[0] = b[1]; }"]
     units = [Unit(f"{index}.c", syntax_tree(tmp_path, f"{TYPES}void g(void *a);{code}", f"{index}.c")) for index, code in enumerate(ends)]
-    assert [copied_pointer_bytes([unit]) for unit in units] == [[], []] and copied_pointer_bytes(units) == [SEEN_AS.format(name="char")]
+    assert [copied_pointers([unit]).names for unit in units] == [(), ()] and copied_pointers(units).names == ("char",)
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -136,6 +178,19 @@ def test_a_view_that_two_units_share_is_found(tmp_path):
 def test_a_copied_pointer_reaches_the_element_that_it_names(tmp_path, name):
     _, _, checked, unproved = both_runs(tmp_path, program(f"{COPIES[name]} {ONE_OF_TWO} {RIGHT} {WRONG}"))
     assert checked == {"wrong"} and unproved == []
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_a_pointer_copied_in_halves_is_not_proved(tmp_path):
+    _, _, checked, _ = both_runs(tmp_path, program(f"{HALVES} {ONE_OF_TWO} {RIGHT}"))
+    assert KNOWN_OBJECT in checked
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+@pytest.mark.parametrize("place", LEFT_AT)
+def test_a_wrong_offset_is_found_in_a_text_and_behind_an_array(tmp_path, place):
+    plain, _, checked, unproved = both_runs(tmp_path, program(LEFT_AT[place]))
+    assert "right" in plain and checked == {"wrong"} and unproved == []
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -147,7 +202,7 @@ def test_a_copied_pointer_is_compared_by_its_own_value(tmp_path, name):
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 def test_an_assumption_still_chooses_a_pointer_beside_copied_ones(tmp_path):
-    _, _, checked, unproved = both_runs(tmp_path, program(f"{COPIES['halves']} {CHOSEN}"))
+    _, _, checked, unproved = both_runs(tmp_path, program(f"{COPIES['a number of a union']} {CHOSEN}"))
     assert checked == {"wrong"} and unproved == []
 
 

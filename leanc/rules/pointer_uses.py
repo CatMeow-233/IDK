@@ -17,31 +17,35 @@ from leanc.rules.pointer_checks import (
 )
 
 __all__ = [
-    "COMPARED", "KNOWN_OBJECT_CHECK", "KNOWN_OBJECT_FUNCTIONS", "NO_KNOWN_PLACE", "SAME_POINTER", "compared_pointers", "known_object_checks",
+    "COMPARED", "KNOWN_OBJECT_CHECK", "KNOWN_OBJECT_FUNCTIONS", "MOVED_POINTER", "NO_KNOWN_PLACE", "compared_pointers", "known_object_checks",
     "known_place", "not_null",
 ]
 
 USED_POINTER, KNOWN_POINTER = "lean_c_pointer_used", "lean_c_pointer_known"
 KNOWN_OBJECT_CHECK = "__VERIFIER_known_object"
 NOT_NULL_ONLY = f"{KNOWN_OBJECT_CHECK}_not_null"
-SAME_POINTER = f"{KNOWN_OBJECT_CHECK}_same"
+SAME_POINTER, MOVED_POINTER = f"{KNOWN_OBJECT_CHECK}_same", f"{KNOWN_OBJECT_CHECK}_moved"
 PLACE_CHECK, PROBED = f"{KNOWN_OBJECT_CHECK}_place", "lean_c_pointer_probed"
-KNOWN_OBJECT_FUNCTIONS = (KNOWN_OBJECT_CHECK, NOT_NULL_ONLY, SAME_POINTER, PLACE_CHECK)
+KNOWN_OBJECT_FUNCTIONS = (KNOWN_OBJECT_CHECK, NOT_NULL_ONLY, SAME_POINTER, MOVED_POINTER, PLACE_CHECK)
 STATEMENT_EXPRESSION, ATOMIC_BUILT_IN = "StmtExpr", "AtomicExpr"
 BUILT_IN_RE, STREAM_RE = re.compile(r"__builtin_(?!va_)|__sync_"), re.compile(r"\b(?:FILE|_IO_FILE)\b")
 NO_KNOWN_PLACE = f'__CPROVER_assert(0, "{KNOWN_OBJECT}"); '
 OPENING = f"({{ __auto_type {USED_POINTER} = ("
-DECLARED = f"); _Bool {KNOWN_OBJECT_CHECK}(const void *); const void *{NOT_NULL_ONLY}(const void *), *{SAME_POINTER}(const void *); "
+DECLARED = f"); _Bool {PROBED}, {KNOWN_OBJECT_CHECK}(const void *); const void *{NOT_NULL_ONLY}(const void *), *{SAME_POINTER}(const void *); "
+
+
+def _probe(check: str, pointer: str) -> str:
+    return f'if ({PROBED}) {{ __CPROVER_assert({check}({pointer}), "{KNOWN_OBJECT}"); {NOT_NULL_ONLY}(0); }}'
 
 
 def _used_as(function: str) -> str:
     known = f"__auto_type {KNOWN_POINTER} = (__typeof__({USED_POINTER})){function}({USED_POINTER})"
-    return f'{known}; __CPROVER_assert({KNOWN_OBJECT_CHECK}({KNOWN_POINTER}), "{KNOWN_OBJECT}"); {KNOWN_POINTER}; }})'
+    return f"{known}; {_probe(KNOWN_OBJECT_CHECK, KNOWN_POINTER)} {KNOWN_POINTER}; }})"
 
 
 ACCESSED = f'{DECLARED}__CPROVER_assert({USED_POINTER} != 0, "{NOT_NULL}"); {_used_as(NOT_NULL_ONLY)}'
 GIVEN = f"{DECLARED}{_used_as(SAME_POINTER)}"
-COMPARED = f"); const void *{SAME_POINTER}(const void *); (__typeof__({USED_POINTER})){SAME_POINTER}({USED_POINTER}); }})"
+COMPARED = f"); const void *{MOVED_POINTER}(const void *); (__typeof__({USED_POINTER})){MOVED_POINTER}({USED_POINTER}); }})"
 
 
 def not_null(pointer: str) -> str:
@@ -50,8 +54,7 @@ def not_null(pointer: str) -> str:
 
 def known_place(pointer: str) -> str:
     declared = f"_Bool {PROBED}, {PLACE_CHECK}(const void *); const void *{NOT_NULL_ONLY}(const void *);"
-    known = f'__CPROVER_assert({PLACE_CHECK}({pointer}), "{KNOWN_OBJECT}")'
-    return f"{{ {declared} if ({PROBED}) {{ {known}; {NOT_NULL_ONLY}(0); }} }} "
+    return f"{{ {declared} {_probe(PLACE_CHECK, pointer)} }} "
 
 
 def _is_a_pointer(node: dict) -> bool:

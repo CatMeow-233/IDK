@@ -8,14 +8,16 @@ from enum_operand_support import SOURCE, DirectRuns, enum_context
 from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.library_models import known_object_model
-from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, operands_converted
+from leanc.backends.cbmc.known_objects import SecondRun
+from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
-from leanc.backends.cbmc.unknown_pointers import unknown_pointers
-from leanc.rules.pointer_bytes import copied_pointer_bytes
+from leanc.backends.cbmc.unknown_pointers import unknown_pointers, unproved_pointers
+from leanc.rules.inserted_checks import KNOWN_OBJECT
+from leanc.rules.pointer_bytes import copied_pointers
 
 DECLARATIONS = f"""# 1 "{SOURCE}"
 void *malloc(unsigned long); void free(void *); int memcmp(const void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
-void *memcpy(void *, const void *, unsigned long);
+void *memcpy(void *, const void *, unsigned long); void *memmove(void *, const void *, unsigned long); void *memset(void *, int, unsigned long);
 int nondet_int(void); _Bool nondet_bool(void); int *nondet_pointer(void);
 struct node {{ struct node *left, *right; int key; }}; struct list {{ struct node *first, *last; }};
 struct ops {{ int (*read)(int); int *cell; }}; struct device {{ const struct ops *ops; int level; }};
@@ -63,7 +65,11 @@ def both_runs(tmp_path: Path, text: str) -> tuple[set[str], list[str], set[str],
     read = read_unit(tmp_path, text)
     plain = cbmc(tmp_path, read.text)
     trees, model = [read.tree], tmp_path / "known_object.i"
-    checks = PointerChecks.of(copied_pointer_bytes(trees))
-    model.write_text(known_object_model(copies_pointer_bytes=checks.copies_pointer_bytes), encoding="utf-8")
-    checked = cbmc(tmp_path, read.with_pointer_checks(checks).text, model)
-    return failed(plain), unknown_pointers(plain.messages, trees), failed(checked), unknown_pointers(checked.messages, trees, has_checks=True)
+    second = SecondRun.of(copied_pointers(trees), is_refused=bool(unknown_pointers(plain.messages, trees, branches_choose=False)))
+    for checks in second.ways:
+        model.write_text(known_object_model(checks, with_literals=bool(read.tells.literals)), encoding="utf-8")
+        checked = cbmc(tmp_path, read.with_pointer_checks(checks).text, model)
+        unproved = unproved_pointers(checked.messages, trees, may_be_numbers=second.may_be_numbers)
+        if KNOWN_OBJECT not in failed(checked) and not unproved:
+            break
+    return failed(plain), unknown_pointers(plain.messages, trees), failed(checked), unproved
