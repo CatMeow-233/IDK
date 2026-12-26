@@ -168,7 +168,8 @@ def test_an_index_that_leaves_the_offset_bits_of_cbmc_is_reported(tmp_path, addr
     records = "struct s { int n; char name[4]; }; static struct s many[2], *one = &many[0]; static char (*names)[8] = &left;\n"
     text = f"{HEAD}{OBJECTS}{records}int main(void) {{ unsigned long k = {WRAPPING}; {address} *(char *)p = 1; return 0; }}\n"
     result, _ = converted(enum_context(tmp_path), text)
-    assert ADDRESSES[address] in without_index_checks(result)
+    without_the_store, _ = converted(enum_context(tmp_path / "without_the_store"), text.replace("*(char *)p = 1;", "(void)p;"))
+    assert ADDRESSES[address] in without_index_checks(without_the_store)
     assert failed_arithmetic(tmp_path, result) and not failed_arithmetic(tmp_path, text)
     in_range = result.replace(WRAPPING, "nondet_ulong() & 1").replace(WRAPPING_LITERAL, "1")
     assert not failed_arithmetic(tmp_path, in_range)
