@@ -50,6 +50,10 @@ def _unwindset_key(data: dict[str, Any], suffix: str) -> None:
     bounds[first + suffix] = bounds.pop(first)
 
 
+def _unwindset_function(data: dict[str, Any], suffix: str) -> None:
+    data["verification"]["unwindset"] = {f"main{suffix}": 3}
+
+
 def _prover(data: dict[str, Any], suffix: str) -> None:
     data["wp"]["provers"][0] += suffix
 
@@ -74,6 +78,7 @@ CHECKED_NAMES: list[tuple[str, Path, Callable[[dict[str, Any], str], None], str,
     ("target_function", SAFE_ARRAY_EXAMPLE, _target_function, "target.function", NOT_A_C_IDENTIFIER),
     ("claimed_function", SAFE_ARRAY_EXAMPLE, _claimed_function, "inductive.functions", NOT_A_C_IDENTIFIER),
     ("unwindset_key", LOOP_EXAMPLE, _unwindset_key, "verification.unwindset", UNWINDSET_KEY_SHAPE),
+    ("unwindset_function", LOOP_EXAMPLE, _unwindset_function, "verification.unwindset", UNWINDSET_KEY_SHAPE),
     ("prover", WP_EXAMPLE, _prover, "wp.provers", INVALID_PROVER),
     ("lean_statement", LEAN_EXAMPLE, _lean_statement, "lean.theorems.0.statement", NOT_A_LEAN_IDENTIFIER),
     ("lean_proof", LEAN_EXAMPLE, _lean_proof, "lean.theorems.0.proof", NOT_A_LEAN_IDENTIFIER),
