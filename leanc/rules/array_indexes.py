@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import chain
 from math import prod
@@ -58,7 +59,7 @@ class _Place(NamedTuple):
     may_be_the_end: bool = False
 
 
-READ, ADDRESS = _Place(), _Place(is_address=True, may_be_the_end=True)
+READ, ADDRESS, TEXT = _Place(), _Place(is_address=True, may_be_the_end=True), _Place(is_address=True)
 
 
 def _array_of(subscript: dict) -> tuple[dict | None, dict]:
@@ -127,13 +128,15 @@ class _Arrays:
         return checked_value(index, type_name, inside.format(value=CHECKED_VALUE), OUTSIDE_THE_ARRAY)
 
 
-def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> tuple[Wrap, ...]:
+def array_index_checks(code: EvaluatedCode, texts: Iterable[dict], object_bits: int | None = None) -> tuple[Wrap, ...]:
     largest_object = 1 << POINTER_BITS - 1 - (object_bits or DEFAULT_OBJECT_BITS)
     arrays = _Arrays(code, code.text.encode("utf-8"), _last_members(code.root), largest_object)
     places: dict[int, _Place | None] = {}
+    named_by_texts = {id(array) for array in texts}
     checks: list[Wrap] = []
     for node, is_constant in code.evaluated:
         place, parts = places.pop(id(node), None), children(node)
+        place = TEXT if id(node) in named_by_texts else place
         if node["kind"] == PARENTHESES or node["kind"] in SELECTIONS or node.get("opcode") == EXTENSION:
             places |= {id(part): place for part in parts}
         elif node["kind"] == UNARY_OPERATOR and node.get("opcode") == ADDRESS_OF:
@@ -144,7 +147,7 @@ def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> t
             places[id(parts[0])] = (place or READ)._replace(may_be_the_end=False)
         elif node.get("castKind") == ARRAY_DECAY:
             places[id(parts[0])] = place or ADDRESS
-        elif node["kind"] == SUBSCRIPT:
+        elif node["kind"] == SUBSCRIPT or (place is TEXT and node["kind"] == BINARY_OPERATOR and node["opcode"] == "+"):
             check = arrays.check(node, place or READ, is_constant)
             checks += [] if check is None else [check]
             decayed = (part for part in parts if without_parentheses(part).get("castKind") == ARRAY_DECAY)
@@ -163,6 +166,7 @@ def _around(node: dict, opening: str, closing: str) -> Wrap:
 class TextChecks(NamedTuple):
     checks: tuple[Wrap, ...] = ()
     declarations: tuple[Wrap, ...] = ()
+    texts: tuple[dict, ...] = ()
 
 
 class _NamedArrays(NamedTuple):
@@ -182,6 +186,7 @@ class _CheckedCall:
     started: list[str] = field(default_factory=list)
     asserted: list[str] = field(default_factory=list)
     wraps: list[Wrap] = field(default_factory=list)
+    texts: list[dict] = field(default_factory=list)
 
     @property
     def number(self) -> int:
@@ -216,13 +221,14 @@ class _CheckedCall:
 
     def inserted(self) -> TextChecks:
         if not self.asserted:
-            return TextChecks(tuple(self.wraps))
+            return TextChecks(tuple(self.wraps), (), tuple(self.texts))
         declared = "".join([f"{spelled_type(self.call['type'])} {self.result}; ", *self.declared])
         opening, closing = f"({''.join(self.started)}{self.result} = (", f"), {''.join(self.asserted)}{self.result})"
-        if all(node["kind"] != COMPOUND_LITERAL for node in nodes(self.call)):
-            return TextChecks((_around(self.call, f"({{ {declared}{opening}", f"{closing}; }})"), *self.wraps))
-        start = source_offset(self.blocks[-1]) + self.blocks[-1]["range"]["begin"]["tokLen"]
-        return TextChecks((_around(self.call, opening, closing), *self.wraps), (Wrap(start, start, "", f" {declared}"),))
+        around, declarations = _around(self.call, f"({{ {declared}{opening}", f"{closing}; }})"), ()
+        if any(node["kind"] == COMPOUND_LITERAL for node in nodes(self.call)):
+            start = source_offset(self.blocks[-1]) + self.blocks[-1]["range"]["begin"]["tokLen"]
+            around, declarations = _around(self.call, opening, closing), (Wrap(start, start, "", f" {declared}"),)
+        return TextChecks((around, *self.wraps), declarations, tuple(self.texts))
 
 
 @dataclass(frozen=True)
@@ -288,8 +294,13 @@ class _TextArrays:
         left = length - sum(size * value for size, value in values)
         return left if 0 <= left <= length else None
 
-    def ends_inside(self, checked: _CheckedCall, text: dict, most: str = NO_LIMIT) -> None:
+    def named_in(self, checked: _CheckedCall, text: dict) -> _NamedArrays:
         named = self.named_by(text)
+        checked.texts += [array for array, length in named.lengths if length is not None]
+        return named
+
+    def ends_inside(self, checked: _CheckedCall, text: dict, most: str = NO_LIMIT) -> None:
+        named = self.named_in(checked, text)
         if named.is_known:
             kept = checked.keep(text, "const char *", "text")
             checked.check(f"{TEXT_ENDS}({', '.join((kept, *checked.place_and_length(named), most))})", TEXT_WITHOUT_AN_END)
@@ -309,7 +320,7 @@ class _TextArrays:
         reads = [read for conversion in conversions(parsed_format(format_literal["value"][1:-1]) or ()) for read in read_arguments(conversion)]
         lengths = {}
         for at, (argument, read) in enumerate(zip(arguments, reads)):
-            if not read.is_string or not self.named_by(argument).is_known:
+            if not read.is_string or not self.named_in(checked, argument).is_known:
                 continue
             length, precision = self.constant_length_behind(argument), read.conversion.precision
             if length is not None:
@@ -321,7 +332,7 @@ class _TextArrays:
             checked.wraps.append(_around(format_literal, "", f' "\\0" "{lengths_behind_the_format(lengths)}"'))
 
     def fits(self, checked: _CheckedCall, target: dict, size: dict | None) -> None:
-        named = self.named_by(target)
+        named = self.named_in(checked, target)
         if not named.is_known:
             return
         place, length = checked.place_and_length(named)

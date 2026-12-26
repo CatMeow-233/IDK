@@ -15,7 +15,7 @@ from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_FITS
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.array_indexes import UNKNOWN_ELEMENTS
-from leanc.rules.inserted_checks import TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END
+from leanc.rules.inserted_checks import OUTSIDE_THE_ARRAY, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END
 from leanc.rules.library_models import TEXT_ENDS, TEXT_READERS
 from leanc.toolchain.tools import find_clang
 
@@ -99,6 +99,11 @@ LENGTHS = {
     'printf("%s", (__typeof__(c) *)p->name)': '"%s" "\\0" "lean_c_lengths:0=8"',
     'printf("%s%s%s", (char *)p->cells, (char *)(p->cells + k), (char *)(p->cells + k) + 1)': '"%s%s%s" "\\0" "lean_c_lengths:0=8,1=4,2=3"', 'printf("%s", p->codes)': '"%s" "\\0" "lean_c_lengths:0=12"',
 }
+ROWS = {
+    "puts(p->rows[k])": "3", "atoi(k ? p->rows[2 * k] : out)": "3", 'snprintf(table[k], 5, "x")': "2", "atoi((char *)(&p->cells[k]))": "2", 'printf("%s", p->rows[k] + 1)': "3",
+    "atoi((char *)&*(&p->cells[k]))": "2", "atoi((char *)(p->rows + k))": "3", "puts(*(k + p->rows) + 1)": "3",
+    'printf("%p", p->rows[k])': None, "atoi(&p->name[k])": None, "strlen(p->rows[k])": None,
+}
 _NAME_RE = re.compile(r"(lean_c_[a-z]+)\d+(?:_\d+)?")
 _ROOM_RE = re.compile(r"__CPROVER_assert\((?P<length>\w+) < 0 \|\| \(\((?P<place>[^&]*)\) >= 0 && ")
 
@@ -174,6 +179,13 @@ def test_an_array_whose_elements_have_one_of_two_types_is_refused(tmp_path, text
 def test_a_text_in_an_array_whose_size_lean_c_cannot_tell_is_refused(tmp_path, code):
     problem = checked_text(tmp_path, f"{DECLARATIONS}int f({PARAMETERS}) {{ return {code}; }}\n", ()).text
     assert not isinstance(problem, str) and UNKNOWN_ELEMENTS.format(code=REFUSED_TEXTS[code]) in problem.summary, problem
+
+
+@pytest.mark.parametrize("code", ROWS)
+def test_the_row_of_a_text_is_a_row_of_the_table(tmp_path, code):
+    text = _checked(tmp_path, code)
+    below, at_most = (re.search(rf"\) {less} (\d) *, \"{re.escape(OUTSIDE_THE_ARRAY)}", text) for less in ("<", "<="))
+    assert (below and below[1]) == ROWS[code] and (at_most is None) == (ROWS[code] is not None), text
 
 
 def test_a_compound_literal_of_a_checked_call_lives_as_long_as_in_the_program(tmp_path):
