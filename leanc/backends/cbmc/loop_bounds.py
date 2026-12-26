@@ -5,7 +5,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
-from leanc.backends.cbmc.argv import approved_bounds, unwind_args
+from leanc.backends.cbmc.argv import approved_bounds, unwind_args, unwindset_args
 from leanc.backends.cbmc.output import MESSAGE_TEXT_KEY, PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.symbol_table import without_link_suffix
 from leanc.backends.counterexample.properties import is_unwinding_property
@@ -14,7 +14,7 @@ from leanc.foundation.run_ahead import Command, RunBeside
 from leanc.foundation.runner import ProcResult
 from leanc.specs.model import VerificationConfig
 
-__all__ = ["BoundsSearch", "SearchBeside", "SearchEnd", "cut_loops", "entries_without_effect", "is_a_loop", "loop_of_property", "loops_not_shown_to_end", "message_texts"]
+__all__ = ["BoundsSearch", "MetLoops", "SearchBeside", "SearchEnd", "entries_without_effect", "is_a_loop", "loop_of_property", "loops_not_shown_to_end", "message_texts", "met_loops"]
 
 FIRST_LOOK_S = 2.5
 FREE_SEARCH_S = 3.0
@@ -22,7 +22,7 @@ SHARE_OF_THE_RUN = 0.2
 FIRST_ROUND_S = 0.3
 ROUND_GROWTH = 1.5
 LEAST_ROUND_LIMIT_S = 1.0
-FIRST_BOUND_OF_A_LOOP, FIRST_BOUND_OF_A_RECURSION = 2, 1
+FIRST_BOUND = 2
 ONE_BY_ONE_UP_TO, TWO_BY_TWO_UP_TO = 4, 8
 SHARE_OF_THE_MEMORY = 4
 UNWINDING_RE = re.compile(
@@ -45,7 +45,13 @@ class SearchEnd(StrEnum):
     NO_ANSWER = "CBMC gave no answer"
 
 
-def cut_loops(texts: Iterable[str]) -> dict[str, str]:
+@dataclass(frozen=True)
+class MetLoops:
+    cut: Mapping[str, str]
+    end_by_themselves: frozenset[str] = frozenset()
+
+
+def met_loops(texts: Iterable[str]) -> MetLoops:
     cut, seen, has_ended = {}, {}, False
     for text in texts:
         has_ended = has_ended or text.startswith(SYMEX_ENDED)
@@ -54,7 +60,7 @@ def cut_loops(texts: Iterable[str]) -> dict[str, str]:
             seen[found["loop"]] = place
             if found["cut"] == CUT_AT_THE_BOUND:
                 cut[found["loop"]] = place
-    return cut if has_ended else seen
+    return MetLoops(cut, frozenset(seen.keys() - cut.keys())) if has_ended else MetLoops(seen)
 
 
 def message_texts(output: CbmcOutput) -> Iterable[str]:
@@ -103,6 +109,7 @@ class BoundsSearch:
     needs_more: str = ""
     too_small: dict[str, int] = field(default_factory=dict)
     next_round_s: float = FIRST_ROUND_S
+    end_by_themselves: frozenset[str] = frozenset()
 
     def approved(self, loop: str) -> int:
         return approved_bounds(self.verification).get(loop, self.verification.unwind)
@@ -110,15 +117,23 @@ class BoundsSearch:
     def detail(self) -> dict[str, object]:
         return {"end": self.end.value if self.end is not None else None, "tried": dict(self.tried), "too_small": dict(self.too_small)}
 
-    def start(self, cut: Collection[str]) -> bool:
-        first = {loop: FIRST_BOUND_OF_A_LOOP if is_a_loop(loop) else FIRST_BOUND_OF_A_RECURSION for loop in cut}
-        self.tried |= {loop: min(bound, self.approved(loop)) for loop, bound in first.items()}
+    def start(self, met: MetLoops) -> bool:
+        self.end_by_themselves = met.end_by_themselves
+        self.tried = {loop: self._first(loop) for loop in met.cut}
         return bool(self.tried)
+
+    def _first(self, loop: str) -> int:
+        return min(FIRST_BOUND, self.approved(loop))
+
+    def _bounds_of_a_round(self) -> list[str]:
+        others = {loop: self._first(loop) for loop in approved_bounds(self.verification)}
+        bounds = others | {loop: self.approved(loop) for loop in self.end_by_themselves} | self.tried
+        return unwindset_args(min(FIRST_BOUND, self.verification.unwind), bounds)
 
     def _at_the_tried_bounds(self, limit_s: float) -> Command:
         argv, approved = self.command.argv, unwind_args(self.verification)
         start = argv.index(approved[0])
-        tried = (*argv[:start], *unwind_args(self.verification, self.tried), *argv[start + len(approved) :])
+        tried = (*argv[:start], *self._bounds_of_a_round(), *argv[start + len(approved) :])
         return replace(self.command, argv=tried, limits=replace(self.command.limits, timeout_s=max(LEAST_ROUND_LIMIT_S, limit_s)))
 
     def one_round(self, run: Callable[[Command], ProcResult], limit_s: float) -> float:
@@ -133,16 +148,16 @@ class BoundsSearch:
         if output.parse_error or (output.results is None and output.cprover_status != HOLDS_WITHOUT_ANY_PROPERTY):
             self.end = SearchEnd.NO_ANSWER
             return
-        is_open, cut = loops_not_shown_to_end(output.results or []), cut_loops(message_texts(output)).keys()
+        is_open, cut = loops_not_shown_to_end(output.results or []), met_loops(message_texts(output)).cut
+        ran_longer = self.end_by_themselves & (cut.keys() - self.tried.keys())
+        self.tried = {loop: self._first(loop) for loop in cut} | self.tried
         not_shown = {loop for loop in self.tried if _as_written(loop) in is_open}
-        new = cut - self.tried.keys()
         self.too_small |= {loop: self.tried[loop] for loop in not_shown}
         self.needs_more = next((loop for loop in sorted(not_shown) if self.tried[loop] >= self.approved(loop)), "")
         if self.needs_more:
             self.end = SearchEnd.NOT_ENOUGH
-        elif not_shown or new:
+        elif not_shown or ran_longer:
             self.tried |= {loop: min(self.approved(loop), _larger(self.tried[loop])) for loop in not_shown}
-            self.start(new)
         elif is_open:
             self.end = SearchEnd.NO_ANSWER
         else:
@@ -163,7 +178,7 @@ class _Look:
         search = self.told
         if search.end is not None or cpu.sampled_s < self.next_look_s:
             return False
-        if not search.tried and not search.start(cut_loops(text.decode("utf-8", "replace") for text in UNWINDING_MESSAGE_RE.findall(output))):
+        if not search.tried and not search.start(met_loops(text.decode("utf-8", "replace") for text in UNWINDING_MESSAGE_RE.findall(output))):
             self.next_look_s = 2 * cpu.sampled_s
             return False
         while search.end is None and search.next_round_s <= (left_s := FREE_SEARCH_S + SHARE_OF_THE_RUN * cpu.sampled_s - self.used_s):
@@ -177,11 +192,14 @@ class SearchBeside:
     command: Command
     verification: VerificationConfig
     tried: Mapping[str, int] = field(default_factory=dict)
+    end_by_themselves: frozenset[str] = frozenset()
 
     def search(self) -> BoundsSearch:
         limits = self.command.limits
         smaller = replace(limits, memory_mb=limits.memory_mb and limits.memory_mb // SHARE_OF_THE_MEMORY)
-        return BoundsSearch(replace(self.command, limits=smaller), self.verification, dict(self.tried))
+        return BoundsSearch(
+            replace(self.command, limits=smaller), self.verification, dict(self.tried), end_by_themselves=self.end_by_themselves
+        )
 
     def begin(self, run: RunBeside) -> _Look:
         return _Look(run, self.search(), FIRST_LOOK_S)

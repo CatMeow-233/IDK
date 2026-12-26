@@ -112,8 +112,10 @@ def _run_over_the_probes(gate: VacuityGate) -> CbmcRun | ToolProblem:
         return probes
     run, problem = gate.execute_checked("vacuity", probes)
     if stopped_by_a_limit(run):
-        gate.details["notes"].append(SLICED_RUN)
-        run, problem = gate.execute_checked("sliced", probes)
+        sliced, still_stopped = gate.execute_checked("sliced", probes)
+        if still_stopped is None:
+            gate.details["notes"].append(SLICED_RUN)
+            run, problem = sliced, None
     if problem is not None:
         return problem
     unanswered = unanswered_properties(run.output.results or [], probes)

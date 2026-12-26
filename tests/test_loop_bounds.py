@@ -8,7 +8,7 @@ import pytest
 
 from leanc.backends.cbmc import loop_bounds
 from leanc.backends.cbmc.argv import unwind_args
-from leanc.backends.cbmc.loop_bounds import BoundsSearch, SearchBeside, SearchEnd, cut_loops, loop_of_property, loops_not_shown_to_end
+from leanc.backends.cbmc.loop_bounds import BoundsSearch, SearchBeside, SearchEnd, MetLoops, loop_of_property, loops_not_shown_to_end, met_loops
 from leanc.backends.cbmc.loop_remedies import remedy_for_the_loops
 from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.run_ahead import Command
@@ -71,7 +71,7 @@ def command(config: VerificationConfig) -> Command:
 
 def searched(program: Program, config: VerificationConfig, *loops: str, rounds: int = 40) -> BoundsSearch:
     search = SearchBeside(command(config), config).search()
-    assert search.start(loops)
+    assert search.start(MetLoops(dict.fromkeys(loops, '')))
     for _ in range(rounds):
         if search.end is None:
             search.one_round(program, 10)
@@ -80,9 +80,9 @@ def searched(program: Program, config: VerificationConfig, *loops: str, rounds: 
 
 def test_only_loops_cut_at_the_bound_count_once_symex_has_ended():
     texts = [message("f.0", cut=False), message("f.0", cut=True), message("g.1", cut=False), message("down", cut=True)]
-    assert cut_loops([*texts, ENDED]) == {"f.0": "src/a b.c:7", "down": ""}
-    assert cut_loops(texts) == {"f.0": "src/a b.c:7", "g.1": "src/a b.c:7", "down": ""}
-    assert cut_loops(["Starting Bounded Model Checking"]) == {}
+    assert met_loops([*texts, ENDED]) == MetLoops({"f.0": "src/a b.c:7", "down": ""}, frozenset({"g.1"}))
+    assert met_loops(texts) == MetLoops({"f.0": "src/a b.c:7", "g.1": "src/a b.c:7", "down": ""})
+    assert met_loops(["Starting Bounded Model Checking"]) == MetLoops({})
 
 
 @pytest.mark.parametrize(
@@ -97,9 +97,9 @@ def test_each_loop_gets_the_least_step_that_is_enough_and_never_more_than_its_ap
     program = Program({"f.0": 9, "g.1": 3, "main.0": 2, "down": 1, "up": 5})
     search = searched(program, verification(), *program.needs)
     assert search.end is SearchEnd.FOUND
-    assert search.tried == {"f.0": 16, "g.1": 3, "main.0": 2, "down": 1, "up": 6}
+    assert search.tried == {"f.0": 16, "g.1": 3, "main.0": 2, "down": 2, "up": 6}
     assert search.too_small == {"f.0": 8, "g.1": 2, "up": 4}
-    assert program.asked[0] == {"f.0": 2, "g.1": 2, "main.0": 2, "down": 1, "up": 1}
+    assert program.asked[0] == dict.fromkeys(program.needs, 2)
 
 
 def test_a_bound_stops_at_the_entry_of_the_user_and_an_entry_above_unwind_counts_too():
@@ -128,12 +128,28 @@ def test_a_loop_that_appears_only_after_another_bound_was_raised_joins_the_searc
     program = Program({"f.0": 6, "f.1": 3}, behind={"f.1": ("f.0", 6)})
     search = searched(program, verification(), "f.0")
     assert search.end is SearchEnd.FOUND and search.tried == {"f.0": 6, "f.1": 3}
-    assert program.asked[-1] == {"f.0": 6, "f.1": 3} and program.asked[-3]["f.1"] == UNWIND
+    assert program.asked == [{"f.0": 2, "f.1": 2}, {"f.0": 3, "f.1": 2}, {"f.0": 4, "f.1": 2}, {"f.0": 6, "f.1": 2}, {"f.0": 6, "f.1": 3}]
+
+
+def test_a_loop_that_ends_by_itself_keeps_its_approved_bound_until_it_is_cut():
+    program = Program({"f.0": 6, "g.0": 5}, behind={"g.0": ("f.0", 6)})
+    search = SearchBeside(command(verification()), verification()).search()
+    assert search.start(MetLoops({"f.0": ""}, frozenset({"g.0"})))
+    while search.end is None:
+        search.one_round(program, 10)
+    assert program.asked[0] == {"f.0": 2, "g.0": UNWIND} and program.asked[4:] == [{"f.0": 6, "g.0": bound} for bound in (2, 3, 4, 6)]
+    assert search.end is SearchEnd.FOUND and search.tried == {"f.0": 6, "g.0": 6}
+
+
+def test_no_round_exceeds_an_approved_bound_below_the_first_one():
+    program = Program({"f.0": 1, "g.0": 1, "main.0": 3})
+    assert searched(program, verification(9, f__0=1), "main.0").tried == {"g.0": 2, "main.0": 3} and {asked["f.0"] for asked in program.asked} == {1}
+    assert searched(Program({"f.0": 1}), verification(1), "f.0").end is SearchEnd.NOT_LOWER
 
 
 def test_both_functions_of_a_mutual_recursion_are_raised():
-    program = Program({"even": 3, "odd": 2}, behind={"odd": ("even", 2)})
-    assert searched(program, verification(), "even").tried == {"even": 3, "odd": 2}
+    program = Program({"even": 3, "odd": 5}, behind={"odd": ("even", 3)})
+    assert searched(program, verification(), "even").tried == {"even": 3, "odd": 6}
 
 
 def test_two_static_functions_of_one_name_share_the_property_and_are_raised_together():
@@ -178,7 +194,7 @@ def test_the_bounds_do_not_depend_on_the_loops_that_were_known_at_the_start():
 
 def test_a_round_that_reaches_its_limit_says_nothing_about_the_loops():
     search = SearchBeside(command(verification()), verification()).search()
-    search.start(["f.0"])
+    search.start(MetLoops({"f.0": ""}))
     search.one_round(lambda command: ended("", 3.0, timed_out=True), 3.0)
     assert search.end is None and search.tried == {"f.0": 2} and search.next_round_s > 3
 

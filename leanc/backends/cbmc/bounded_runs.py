@@ -5,7 +5,7 @@ from collections.abc import Callable
 from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, stopped_by_a_limit
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.loop_bounds import SearchEnd, cut_loops, loops_not_shown_to_end, message_texts
+from leanc.backends.cbmc.loop_bounds import SearchEnd, loops_not_shown_to_end, message_texts, met_loops
 from leanc.backends.cbmc.loop_remedies import listed_bounds, remedy_for_the_loops
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED
 from leanc.backends.counterexample.properties import is_unwinding_property
@@ -37,7 +37,7 @@ def shown_bounds(run: CbmcRun) -> dict[str, int]:
 
 def _with_the_loops(gate: CbmcGate, run: CbmcRun, problem: ToolProblem | None) -> ToolProblem | None:
     if problem is not None and stopped_by_a_limit(run):
-        remedy = remedy_for_the_loops(cut_loops(message_texts(run.output)), gate.search, run.smaller)
+        remedy = remedy_for_the_loops(met_loops(message_texts(run.output)).cut, gate.search, run.smaller)
         problem.diagnostics += [Diagnostic(tool=TOOL, rule_id=LOOP_BOUNDS_RULE, message=remedy)] if remedy else []
     return problem
 
@@ -48,7 +48,7 @@ def _search_after_the_limit(gate: CbmcGate, mode: Mode, run: CbmcRun) -> None:
         return
     search = beside.search()
     left_s = SHARE_OF_THE_TIME_LIMIT * gate.limits.timeout_s
-    if search.tried or search.start(cut_loops(message_texts(run.output))):
+    if search.tried or search.start(met_loops(message_texts(run.output))):
         while search.end is None and left_s > 0:
             left_s -= search.one_round(gate.ctx.pool.run, left_s)
         gate.record_search(search, len(gate.invocations))

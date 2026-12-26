@@ -90,7 +90,7 @@ CBMC 內建的 SAT 求解器在一次呼叫中卡住時（用掉的 CPU 時間�
 `details.solver` 記錄每次執行由哪個求解器回答，`details.notes` 說明經過；由 CaDiCaL 回答的執行在 `details.cost` 中沒有 `variables` 與 `clauses`。
 
 verify 執行用掉 2.5 秒 CPU 時間、而且有迴圈在界限處被截斷時，`cbmc` 關卡在它旁邊尋找更小的迴圈界限（執行暫停時進行，記憶體上限為 `memory_mb` 的四分之一）：
-`--no-assertions --slice-formula` 的執行只看展開斷言，迴圈從 2、遞迴從 1 開始，不夠的才放大（4 以下每次加 1，8 以下加 2，之後加倍），不超過 `unwind` 或
+`--no-assertions --slice-formula` 的執行只看展開斷言，迴圈與遞迴都從 2 開始（自己結束的迴圈不限制），不夠的才放大（4 以下每次加 1，8 以下加 2，之後加倍），不超過 `unwind` 或
 `unwindset` 的條目。找到之後，verify 以這些界限重新執行；每一次決定判定的執行都必須自己證明所有展開斷言，否則以已批准的界限重跑（有真實的違反時除外）。
 `details.loop_bounds` 的 `used` 是每次執行使用的界限（空的表示已批准的界限），`search` 是尋找的結果。是否找到與執行的快慢有關，判定的意義不變。
 `unwindset` 中什麼都沒有指到的條目列在 `details.cbmc_warnings` 與診斷 `unwindset`；不存在的函式名稱是 `ERROR`。

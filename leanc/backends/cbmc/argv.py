@@ -100,12 +100,13 @@ def approved_bounds(verification: VerificationConfig) -> dict[str, int]:
     return _bounds_of_the_checks(verification.unwind, verification.unwindset) | verification.unwindset
 
 
+def unwindset_args(unwind: int, bounds: Mapping[str, int]) -> list[str]:
+    listed = ",".join(f"{loop}:{bound}" for loop, bound in sorted(bounds.items()))
+    return ["--unwind", str(unwind), *(["--unwindset", listed] if listed else [])]
+
+
 def unwind_args(verification: VerificationConfig, smaller: Mapping[str, int] = APPROVED_BOUNDS) -> list[str]:
-    args = ["--unwind", str(verification.unwind)]
-    bounds = {**approved_bounds(verification), **smaller}
-    if bounds:
-        args += ["--unwindset", ",".join(f"{loop}:{bound}" for loop, bound in sorted(bounds.items()))]
-    return args
+    return unwindset_args(verification.unwind, {**approved_bounds(verification), **smaller})
 
 
 def _memory_model_args(verification: VerificationConfig, cbmc_version: str | None = None) -> list[str]:

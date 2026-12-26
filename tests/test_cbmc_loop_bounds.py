@@ -15,7 +15,7 @@ from leanc.backends.cbmc.argv import ONLY_UNWINDING_ASSERTIONS, SHOW_POINTS_TO_S
 from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, CbmcGate
-from leanc.backends.cbmc.loop_bounds import BoundsSearch, SearchBeside, SearchEnd
+from leanc.backends.cbmc.loop_bounds import BoundsSearch, MetLoops, SearchBeside, SearchEnd
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.models import StageResult
 from leanc.foundation.run_ahead import RunAhead
@@ -66,7 +66,7 @@ SHAPES = {
     "a mutual recursion": Shape(
         "static int odd(int n);\nstatic int even(int n) { return n == 0 ? 0 : 2 + odd(n - 1); }\n"
         "static int odd(int n) { return n == 0 ? 0 : 2 + even(n - 1); }\nint twice(int value) { return even(value); }\n",
-        {"even": 1},
+        {"even": 2},
     ),
     "a loop of a library model": Shape(
         f"{INCLUDES}{WITH_A_TEXT}    return 2 * (int)strlen(text);\n}}\n",
@@ -203,7 +203,7 @@ def test_a_loop_unknown_at_the_start_joins_the_search_of_the_real_tool(tmp_path)
     argv = [argument for argument in verify if not argument.endswith("-check") and argument != SHOW_POINTS_TO_SETS]
     argv[argv.index("--unwind") : argv.index("--unwind")] = ONLY_UNWINDING_ASSERTIONS
     search = SearchBeside(ctx.command(argv, limits=Limits(timeout_s=60)), ctx.spec.verification).search()
-    assert search.start(["twice.1"])
+    assert search.start(MetLoops({"twice.1": ""}))
     while search.end is None:
         search.one_round(ctx.pool.run, 60)
     assert search.end is SearchEnd.FOUND and search.tried == {"twice.0": 4, "twice.1": 4}
