@@ -111,6 +111,24 @@ def test_the_run_stands_still_while_the_work_beside_it_runs_in_a_sandbox(tmp_pat
         assert result.stdout == "ready\ndone\n" and result.beside == [told]
 
 
+@dataclass
+class ReadsTheTime:
+    timeout_s: float
+
+    def __call__(self, output: bytearray, cpu: CpuMeter) -> bool:
+        return b"ready" in output and cpu.at_most_s() >= self.timeout_s
+
+
+def test_the_time_of_a_pause_is_no_cpu_time_of_the_run(tmp_path):
+    sandbox = detect_sandbox("auto")
+    if not sandbox.active:
+        pytest.skip("bwrap not available")
+    second = SecondTry(("second",), {}, (), ReadsTheTime, lambda first, second: True)
+    beside = Beside(shell("sleep 3", tmp_path), "ready", ends=False)
+    result = shell("echo ready; sleep 1", tmp_path, sandbox=sandbox, second_try=second, beside=beside, limits=Limits(timeout_s=2.5)).result()
+    assert result.beside == [""] and not result.earlier and result.duration_s > 3 and result.cpu_s < 2.5
+
+
 def test_a_whole_process_tree_is_paused_and_goes_on(tmp_path):
     pid = os.spawnv(os.P_NOWAIT, SHELL, [SHELL, "-c", f"{SHELL} -c '{BUSY}' & echo $! > {tmp_path}/child; wait"])
     child = tmp_path / "child"

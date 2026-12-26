@@ -93,8 +93,13 @@ class Command:
         return self.sandbox is not None and self.sandbox.active
 
     def _run_beside(self, abandoned: int | None, command: Command, cpu: CpuMeter) -> ProcResult:
-        with paused(cpu.pid) if self._is_sandboxed else nullcontext():
+        if not self._is_sandboxed:
             return command.result(abandoned)
+        paused_at = time.monotonic()
+        with paused(cpu.pid):
+            result = command.result(abandoned)
+        cpu.sampled_at += time.monotonic() - paused_at
+        return result
 
     def _result(self, abandoned: int | None, beside: BesideRule | None = None) -> ProcResult:
         stuck = self.second_try.stuck(self.limits.timeout_s) if self.second_try is not None else None
