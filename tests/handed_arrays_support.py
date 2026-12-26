@@ -11,7 +11,7 @@ from leanc.toolchain.tools import find_cbmc
 
 DECLARATIONS = """typedef unsigned long size_t;
 char *strcpy(char *, const char *); char *strcat(char *, const char *); void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t); size_t strlen(const char *);
-void *malloc(size_t); int puts(const char *); int printf(const char *, ...); int snprintf(char *, size_t, const char *, ...); int strcmp(const char *, const char *); int strncmp(const char *, const char *, size_t);
+void *malloc(size_t); void free(void *); int puts(const char *); int printf(const char *, ...); int snprintf(char *, size_t, const char *, ...); int strcmp(const char *, const char *); int strncmp(const char *, const char *, size_t);
 struct inner { char code[4]; };
 struct item { int id; char name[4], full[8], rows[3][4]; struct inner inner; char word[8]; int last, rest[8]; };
 struct point { int x, y; }; struct node { char key[4]; int value; }; struct nodes { struct node list[3]; int end[12]; }; struct pool { size_t used; char data[16]; int end; }; struct flexible { int id; char data[1]; };

@@ -62,6 +62,11 @@ def test_a_call_that_names_no_array_keeps_its_text_beside_one_that_does(tmp_path
     assert checked.count(f"{ARRAY_GIVEN}(0x") == 1 and " set_0(big, text);" in checked
 
 
+def test_a_function_of_the_library_is_not_followed(tmp_path):
+    flows = checked_text(tmp_path, program_of([("char *at = b ? p->name : malloc(8); set@(at, text); free(at);", 1)]), ()).tells.array_flows
+    assert sorted(flows) == ["an array -> set_0:0", "set_0:0 -> a checked place", "set_0:1 -> a checked place"]
+
+
 @pytest.mark.usefixtures("needs_cbmc")
 def test_the_memory_models_see_no_other_object_and_no_other_size(tmp_path):
     code = "struct shape s = {0}; fill@(s.cells[0], b * sizeof(int)); clear@(rows@(p), 12); zero@(s.cells[1], b); mark@(p->rows, 2); s.at[1].x = total@(s.at, b); *place@(p, 1) = 0;"

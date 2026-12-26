@@ -17,7 +17,7 @@ ROWS = {
     "snprintf(p->rows[b - 1], 4, \"%d\", b);": BEYOND_THREE, "snprintf(p->rows[b - 1], (size_t)b, \"ab\");": BEYOND_THREE, "char (*rows)[4] = p->rows; snprintf(rows[b - 1], 4, \"%d\", b);": BEYOND_THREE,
     "line@(p->rows, b - 1, \"ab\");": BEYOND_THREE, "strcpy(pick@(p->rows, b - 1), \"ab\");": BEYOND_THREE, "*pick@(p->rows, b - 1) = 0;": BEYOND_THREE, "first@(p->rows, b - 1);": BEYOND_THREE,
     "set@(p->rows[b - 1], \"ab\");": BEYOND_THREE, "fill@(p->rows[b - 1], 4);": BEYOND_THREE, "char (*rows)[4] = p->rows + 1; memset(rows[b - 1], 0, sizeof rows[0]);": lambda b: b > 2, "clear@(p->rows + b - 1, 1);": BEYOND_THREE,
-    "char (*rows)[4] = p->rows; *rows[b - 1] = 0;": BEYOND_THREE, "char (*rows)[4] = p->rows; *(b & 1 ? rows[b - 1] : p->name) = 0;": lambda b: b in (5, 7), "*(b & 1 ? p->rows[b % 4] : p->name) = 0;": lambda b: b in (3, 7),
+    "char (*rows)[4] = p->rows; *rows[b - 1] = 0;": BEYOND_THREE, "char (*rows)[4] = p->rows; strcpy((rows + 1)[b - 1], \"ab\");": lambda b: b > 2, "char (*rows)[4] = p->rows; *(b & 1 ? rows[b - 1] : p->name) = 0;": lambda b: b in (5, 7), "*(b & 1 ? p->rows[b % 4] : p->name) = 0;": lambda b: b in (3, 7),
     "struct { struct node at[3][2]; int end[20]; } grid = {{{{\"a\", 1}}}}; struct node (*line)[2] = grid.at; line[b % 7]->value = 1;": lambda b: b % 7 > 2,
 }
 FLAT = {
