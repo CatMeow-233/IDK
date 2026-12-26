@@ -128,13 +128,32 @@ def test_a_loop_that_appears_only_after_another_bound_was_raised_joins_the_searc
     program = Program({"f.0": 6, "f.1": 3}, behind={"f.1": ("f.0", 6)})
     search = searched(program, verification(), "f.0")
     assert search.end is SearchEnd.FOUND and search.tried == {"f.0": 6, "f.1": 3}
-    assert program.asked == [{"f.0": 2, "f.1": 2}, {"f.0": 3, "f.1": 2}, {"f.0": 4, "f.1": 2}, {"f.0": 6, "f.1": 2}, {"f.0": 6, "f.1": 3}]
+    assert [asked["f.1"] for asked in program.asked] == [UNWIND] * 4 + [2, 3] and program.asked[-1]["f.0"] == 6
+
+
+class Explodes(Program):
+    def __call__(self, command: Command, *_: object) -> ProcResult:
+        answered = super().__call__(command)
+        is_too_large = self.bound(command.argv, "g.0") > 9
+        return replace(answered, stdout=answered.stdout[:-1], timed_out=self.runs_out_of_time) if is_too_large else answered
+
+    runs_out_of_time = True
+
+
+@pytest.mark.parametrize("runs_out_of_time", [True, False])
+def test_a_round_without_an_answer_makes_the_next_ones_keep_unknown_loops_small(runs_out_of_time):
+    program = Explodes({"f.0": 6, "g.0": 5}, behind={"g.0": ("f.0", 3)})
+    program.runs_out_of_time = runs_out_of_time
+    search = searched(program, verification(), "f.0")
+    assert [asked["g.0"] for asked in program.asked] == [UNWIND, 2, 2, 3, 4, 6]
+    assert search.end is SearchEnd.FOUND and search.tried == {"f.0": 6, "g.0": 6}
 
 
 def test_a_loop_that_ends_by_itself_keeps_its_approved_bound_until_it_is_cut():
     program = Program({"f.0": 6, "g.0": 5}, behind={"g.0": ("f.0", 6)})
     search = SearchBeside(command(verification()), verification()).search()
     assert search.start(MetLoops({"f.0": ""}, frozenset({"g.0"})))
+    search.keeps_others_small = True
     while search.end is None:
         search.one_round(program, 10)
     assert program.asked[0] == {"f.0": 2, "g.0": UNWIND} and program.asked[4:] == [{"f.0": 6, "g.0": bound} for bound in (2, 3, 4, 6)]
@@ -144,6 +163,7 @@ def test_a_loop_that_ends_by_itself_keeps_its_approved_bound_until_it_is_cut():
 def test_no_round_exceeds_an_approved_bound_below_the_first_one():
     program = Program({"f.0": 1, "g.0": 1, "main.0": 3})
     assert searched(program, verification(9, f__0=1), "main.0").tried == {"g.0": 2, "main.0": 3} and {asked["f.0"] for asked in program.asked} == {1}
+    assert BoundsSearch(command(verification(1)), verification(1), keeps_others_small=True)._bounds_of_a_round() == ["--unwind", "1"]
     assert searched(Program({"f.0": 1}), verification(1), "f.0").end is SearchEnd.NOT_LOWER
 
 
@@ -175,7 +195,7 @@ def test_every_status_but_success_asks_for_more(status):
 )
 def test_an_answer_that_cannot_be_read_finds_no_bounds(stdout):
     search = searched(lambda command: ended(stdout), verification(), "f.0")
-    assert search.end is SearchEnd.NO_ANSWER and len(search.rounds) == 1
+    assert search.end is SearchEnd.NO_ANSWER and len(search.rounds) <= 2
 
 
 def test_loops_that_end_by_themselves_get_no_bound():
@@ -195,8 +215,9 @@ def test_the_bounds_do_not_depend_on_the_loops_that_were_known_at_the_start():
 def test_a_round_that_reaches_its_limit_says_nothing_about_the_loops():
     search = SearchBeside(command(verification()), verification()).search()
     search.start(MetLoops({"f.0": ""}))
-    search.one_round(lambda command: ended("", 3.0, timed_out=True), 3.0)
-    assert search.end is None and search.tried == {"f.0": 2} and search.next_round_s > 3
+    for next_round_is_long in (False, True):
+        search.one_round(lambda command: ended("", 3.0, timed_out=True), 3.0)
+        assert search.end is None and search.tried == {"f.0": 2} and (search.next_round_s > 3) == next_round_is_long
 
 
 def output_of(*texts: str) -> bytearray:

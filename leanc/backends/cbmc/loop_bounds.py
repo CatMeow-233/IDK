@@ -110,6 +110,7 @@ class BoundsSearch:
     too_small: dict[str, int] = field(default_factory=dict)
     next_round_s: float = FIRST_ROUND_S
     end_by_themselves: frozenset[str] = frozenset()
+    keeps_others_small: bool = False
 
     def approved(self, loop: str) -> int:
         return approved_bounds(self.verification).get(loop, self.verification.unwind)
@@ -126,6 +127,8 @@ class BoundsSearch:
         return min(FIRST_BOUND, self.approved(loop))
 
     def _bounds_of_a_round(self) -> list[str]:
+        if not self.keeps_others_small:
+            return unwind_args(self.verification, self.tried)
         others = {loop: self._first(loop) for loop in approved_bounds(self.verification)}
         bounds = others | {loop: self.approved(loop) for loop in self.end_by_themselves} | self.tried
         return unwindset_args(min(FIRST_BOUND, self.verification.unwind), bounds)
@@ -140,16 +143,20 @@ class BoundsSearch:
         proc = run(self._at_the_tried_bounds(limit_s))
         self.rounds.append(replace(proc, stdout=""))
         self.next_round_s = ROUND_GROWTH * proc.cpu_s
-        if not proc.timed_out:
-            self._read(interpret_output(proc.stdout))
+        output = interpret_output(proc.stdout)
+        is_answered = not output.parse_error and (output.results is not None or output.cprover_status == HOLDS_WITHOUT_ANY_PROPERTY)
+        if is_answered and not proc.timed_out:
+            self._read(output)
+        elif not self.keeps_others_small:
+            self.keeps_others_small, self.next_round_s = True, FIRST_ROUND_S
+        elif not proc.timed_out:
+            self.end = SearchEnd.NO_ANSWER
         return proc.cpu_s
 
     def _read(self, output: CbmcOutput) -> None:
-        if output.parse_error or (output.results is None and output.cprover_status != HOLDS_WITHOUT_ANY_PROPERTY):
-            self.end = SearchEnd.NO_ANSWER
-            return
         is_open, cut = loops_not_shown_to_end(output.results or []), met_loops(message_texts(output)).cut
-        ran_longer = self.end_by_themselves & (cut.keys() - self.tried.keys())
+        new = cut.keys() - self.tried.keys()
+        ran_longer = new & self.end_by_themselves if self.keeps_others_small else new
         self.tried = {loop: self._first(loop) for loop in cut} | self.tried
         not_shown = {loop for loop in self.tried if _as_written(loop) in is_open}
         self.too_small |= {loop: self.tried[loop] for loop in not_shown}
