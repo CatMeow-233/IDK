@@ -13,7 +13,7 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import (
     CASTS, EXTENSION, FIELD_DECL, IMPLICIT_CAST, INT_BITS, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset, nodes,
-    source_offset, spelled_type, without_parentheses,
+    shown_code, source_offset, spelled_type, without_parentheses,
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import (
@@ -299,11 +299,15 @@ class _TextArrays:
         checked.texts += [array for array, length in named.lengths if length is not None]
         return named
 
+    def described(self, failure: str, text: dict) -> str:
+        code = shown_code(self.arrays.code.text, text).replace("\\", r"\\").replace('"', r'\"')
+        return f"{failure} `{code}` names"
+
     def ends_inside(self, checked: _CheckedCall, text: dict, most: str = NO_LIMIT) -> None:
         named = self.named_in(checked, text)
         if named.is_known:
             kept = checked.keep(text, "const char *", "text")
-            checked.check(f"{TEXT_ENDS}({', '.join((kept, *checked.place_and_length(named), most))})", TEXT_WITHOUT_AN_END)
+            checked.check(f"{TEXT_ENDS}({', '.join((kept, *checked.place_and_length(named), most))})", self.described(TEXT_WITHOUT_AN_END, text))
             checked.declared.append(DECLARED_TEXT_ENDS)
 
     def is_an_int(self, argument: dict) -> bool:
@@ -338,7 +342,7 @@ class _TextArrays:
         place, length = checked.place_and_length(named)
         given = ANY_SIZE if size is None else checked.keep(size, "unsigned long ", "size")
         is_short = f"{checked.result} < {length} - {place} || {given} <= (unsigned long)({length} - {place})"
-        checked.check(f"{length} < 0 || ({place} >= 0 && {place} <= {length} && ({is_short}))", TEXT_BEYOND_THE_ARRAY)
+        checked.check(f"{length} < 0 || ({place} >= 0 && {place} <= {length} && ({is_short}))", self.described(TEXT_BEYOND_THE_ARRAY, target))
 
 
 def text_checks(code: EvaluatedCode, elements: ElementKinds) -> TextChecks:

@@ -12,6 +12,7 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.format_calls import CAST_THE_ARGUMENT, LITERAL_FORMAT, PLAIN_CONVERSIONS
 from leanc.backends.cbmc.library_models import called_library_functions, refused_calls
 from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_FITS
+from leanc.backends.counterexample.properties import property_class
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.array_indexes import UNKNOWN_ELEMENTS
@@ -145,7 +146,8 @@ def test_a_text_that_is_read_is_checked_against_the_array_that_the_call_names(tm
         return
     kept, place, length, *most = TEXTS_IN_AN_ARRAY[code]
     assert _kept(text, "lean_c_text0") == kept and _kept(text, "lean_c_result0").startswith(code.partition("(")[0])
-    assert f'__CPROVER_assert({TEXT_ENDS}(lean_c_text0, ({place}), {length}, {[*most, "~0ul"][0]}), "{TEXT_WITHOUT_AN_END}"), lean_c_result0); }})' in text
+    judged = f'__CPROVER_assert({TEXT_ENDS}(lean_c_text0, ({place}), {length}, {[*most, "~0ul"][0]}), "{TEXT_WITHOUT_AN_END} `'
+    assert judged in text and text.partition(judged)[2].partition(" names")[2].startswith('"), lean_c_result0); })')
     assert ("(lean_c_precision0 = (((int)(k))))" in text) == ("%*.*s" in code)
     assert ("lean_c_length0 = -1, " in text) == (length == "lean_c_length0") and ("lean_c_step0 = 0, " in text) == ("step0" in place)
 
@@ -186,6 +188,13 @@ def test_the_row_of_a_text_is_a_row_of_the_table(tmp_path, code):
     text = _checked(tmp_path, code)
     below, at_most = (re.search(rf"\) {less} (\d) *, \"{re.escape(OUTSIDE_THE_ARRAY)}", text) for less in ("<", "<="))
     assert (below and below[1]) == ROWS[code] and (at_most is None) == (ROWS[code] is not None), text
+
+
+def test_a_failed_check_shows_the_text_that_the_call_names(tmp_path):
+    text = _checked(tmp_path, """atoi(k ? p->name : "a\\"")""")
+    assert f'"{TEXT_WITHOUT_AN_END} `k ? p->name : \\"a\\\\\\"\\"` names"' in text, text
+    for failure, kind in ((TEXT_WITHOUT_AN_END, "precondition_instance"), (TEXT_BEYOND_THE_ARRAY, "array_bounds")):
+        assert property_class("f.assertion.1", f"{failure} `p->name in p->list` names") == kind
 
 
 def test_a_compound_literal_of_a_checked_call_lives_as_long_as_in_the_program(tmp_path):
@@ -396,7 +405,7 @@ def test_the_bounded_gate_knows_what_a_text_function_writes(tmp_path, name):
 def test_the_bounded_gate_finds_a_text_that_does_not_fit(tmp_path, name):
     body, failure = WRONG[name]
     result = _verified(tmp_path, body)
-    assert result.outcome is Outcome.FAIL and {found.description for found in result.failures} == {failure}, result.summary
+    assert result.outcome is Outcome.FAIL and all(found.description.startswith(failure) for found in result.failures), result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

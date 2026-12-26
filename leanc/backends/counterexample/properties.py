@@ -62,8 +62,9 @@ def property_class(property_id: str | None, description: str | None = None) -> s
         return "unwind"
     if identifier.endswith(RECURSION_PROPERTY_SUFFIX) or lowered.startswith(RECURSION_UNWINDING_DESCRIPTION):
         return "recursion"
-    if description in PROPERTY_CLASS_OF_INSERTED_CHECKS:
-        return PROPERTY_CLASS_OF_INSERTED_CHECKS[description]
+    inserted = (kind for failure, kind in PROPERTY_CLASS_OF_INSERTED_CHECKS.items() if (description or "").startswith(failure))
+    if (kind_of_the_check := next(inserted, None)) is not None:
+        return kind_of_the_check
     if description in (UNSURE_QUOTIENT, MAY_WRITE_TO_A_LITERAL):
         return LIMIT_CLASS
     match = _PROPERTY_ID_RE.match(identifier)
