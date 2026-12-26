@@ -89,11 +89,17 @@ def _is_unknown(target: str) -> bool:
     return UNKNOWN_TARGET_RE.fullmatch(target) is not None
 
 
+def _names_an_object(targets: Sequence[str]) -> bool:
+    return any(target == ANY_OBJECT or not _is_unknown(target) for target in targets)
+
+
 def has_a_check(pointer: str, targets: Sequence[str], functions: Collection[str]) -> bool:
     checked = CHECKED_POINTER_RE.fullmatch(pointer)
-    if checked is None or not any(target == ANY_OBJECT or not _is_unknown(target) for target in targets):
-        return False
-    return checked["function"] is None or checked["function"] in functions
+    return checked is not None and _names_an_object(targets) and (checked["function"] is None or checked["function"] in functions)
+
+
+def _comes_from_a_checked_call(pointer: str, targets: Sequence[str]) -> bool:
+    return _scope(pointer) in JUDGED_HELPERS and _names_an_object(targets)
 
 
 def _is_null(target: str) -> bool:
@@ -178,7 +184,7 @@ def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None, *, 
         for pointer, targets in accesses
         if _is_judged(pointer, targets)
         and _object_may_be_missing(targets, chosen=chosen)
-        and not (has_checks and has_a_check(pointer, targets, checked))
+        and not (has_checks and (has_a_check(pointer, targets, checked) or _comes_from_a_checked_call(pointer, targets)))
     }
     shown = {_shown(pointer, units or ()) for pointer in dereferenced}
     return sorted(shown.union(pointers_made_from_integers(units or ()) if chosen and not has_checks else ()))

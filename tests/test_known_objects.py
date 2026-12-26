@@ -88,6 +88,7 @@ CHOSEN_BY_A_BRANCH = [
     f"{OPEN_ON_ONE_PATH} if (!__CPROVER_same_object(p, first) || __CPROVER_POINTER_OFFSET(p) != 4) return 0; {ELEMENT_LOST}",
 ]
 CHECKED, HELPER = "f::$tmp::tmp_statement_expression$2!0@1", f"{KNOWN_OBJECT_CHECK}::1::first!0@3"
+STORED = "__VERIFIER_leanc_store::dst!0@1"
 AN_OBJECT, INSIDE_AN_OBJECT = "object_descriptor(w, 0)", "object_descriptor(w, 8)"
 TARGETS = {
     (CHECKED, "unknown"): True,
@@ -106,6 +107,8 @@ TARGETS = {
     (CHECKED, "object_descriptor(f::1::p$object, 0)", AN_OBJECT): True,
     (CHECKED, "object_descriptor(integer_address, unknown)", INSIDE_AN_OBJECT): True,
     (CHECKED.replace("f::", "strlen::"), "unknown"): False,
+    (STORED, "object_descriptor(f::1::p$object, unknown)", INSIDE_AN_OBJECT): True,
+    (STORED, "object_descriptor(f::1::p$object, unknown)"): False,
     ("f::1::p!0@1", "unknown"): False,
     (f"{CHECKED}..next", "unknown"): False,
 }
@@ -198,7 +201,7 @@ def test_a_lost_store_that_no_pointer_check_reports_is_not_proved(tmp_path, stat
 @pytest.mark.parametrize("message", TARGETS)
 def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message):
     pointer, *targets = message
-    unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}})
+    unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}}, nodes=lambda: [])
     assert (unknown_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], has_checks=True) == []) == TARGETS[message]
 
 
