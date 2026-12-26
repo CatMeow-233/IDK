@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from leanc.lang.c_expr import Clause, ObjectUpto, ObjectWhole, names_in, used_pointers

@@ -24,7 +24,6 @@ from leanc.backends.cbmc.unknown_pointers import (
     unknown_pointers,
 )
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
-from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import NOT_NULL
 from leanc.rules.library_models import LOST_STORE

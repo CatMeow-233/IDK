@@ -8,7 +8,7 @@ from math import lcm, prod
 
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY
 from leanc.rules.clang_nodes import (
-    ARRAY_DECAY, BINARY_OPERATOR, CALL, CASTS, COMPOUND_ASSIGNMENT, LOAD, MEMBER, PARENTHESES, SUBSCRIPT, UNARY_OPERATOR, Unit,
+    ARRAY_DECAY, BINARY_OPERATOR, CALL, CASTS, LOAD, MEMBER, PARENTHESES, SUBSCRIPT, Unit,
     called_function, inner, nodes,
 )
 from leanc.rules.clang_tree import FIELD_DECL, RECORD_DECL, spelled_type, typedefs_of
