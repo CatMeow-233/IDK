@@ -39,12 +39,16 @@ def find_project_root(spec_path: Path) -> Path:
     return start
 
 
+def _data_dir(name: str) -> Path:
+    return Path(str(resources.files("leanc") / "data" / name)).resolve()
+
+
 def leanc_include_dir() -> Path:
-    return Path(str(resources.files("leanc") / "data" / "include"))
+    return _data_dir("include")
 
 
 def leanc_runtime_dir() -> Path:
-    return Path(str(resources.files("leanc") / "data" / "runtime"))
+    return _data_dir("runtime")
 
 
 def new_run_id(prefix: str = "") -> str:
