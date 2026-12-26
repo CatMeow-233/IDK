@@ -182,6 +182,18 @@ unsigned w_tally(const unsigned char *table, size_t count)
     return last_of(count & 1 ? &own : 0, count > 1 ? &count : 0);
 }
 """
+COMPARED_BOX = BOX.replace("own = {table, count};", "own = {table, count}, *same = &own;").replace(": 0);", ": 0) + (same != &own);")
+HALF_WRITTEN = """#include "w.h"
+struct box { const unsigned char *cells; };
+static unsigned first_of(const struct box *b) { return b ? b->cells[0] : 0; }
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    union { const unsigned char *cells; unsigned half; } u = {table};
+    u.half *= count > 1;
+    struct box own = {u.cells};
+    return first_of(count ? &own : 0);
+}
+"""
 CHOSEN_TABLE = "const unsigned char *at; LEANC_ASSUME(at == table || at == spare);"
 CALL_WITH_THE_TABLE = "    unsigned total = w_tally({},"
 FROM_STATEMENTS = "({ unsigned char *at = table; at; })"
@@ -306,9 +318,22 @@ def test_a_loop_starts_behind_a_check_of_the_pointers_in_its_contract(copied):
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_bounded_gate_accepts_a_field_behind_a_null_check(tmp_path):
-    result = run_cbmc(layout_project(tmp_path, source=BOX))
+    result = run_cbmc(layout_project(tmp_path, source=COMPARED_BOX))
     assert result.outcome is Outcome.PASS and result.details["unknown_pointers"] == [], result.summary
     assert result.details["raw"]["pointers"] != result.details["raw"]["verify"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("source, outcome", [(BOX, Outcome.PASS), (BOX.replace("!b || ", ""), Outcome.FAIL)], ids=["checked", "not checked"])
+def test_a_field_behind_a_null_check_needs_no_second_run_where_no_pointer_is_compared(tmp_path, source, outcome):
+    result = run_cbmc(layout_project(tmp_path, source=source))
+    assert result.outcome is outcome and result.details["unknown_pointers"] == [] and "pointers" not in result.details["raw"], result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_field_behind_a_null_check_still_counts_beside_a_pointer_written_in_part(tmp_path):
+    result = run_cbmc(layout_project(tmp_path, source=HALF_WRITTEN))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details["unknown_pointers"], result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
@@ -316,13 +341,13 @@ def test_a_store_that_only_the_second_run_loses_keeps_the_gate_from_passing(tmp_
     lost = frozenset({LostStore("src/w.c", 9, "w_tally")})
     monkeypatch.setattr(exact_stores, "may_lose_bytes", lambda *_: True)
     monkeypatch.setattr(exact_stores, "lost_stores", lambda argv, *_: lost if any("verify_pointers" in argument for argument in argv) else frozenset())
-    result = run_cbmc(layout_project(tmp_path, source=BOX))
+    result = run_cbmc(layout_project(tmp_path, source=COMPARED_BOX))
     assert result.outcome is Outcome.INCONCLUSIVE and "src/w.c:9" in result.details["store_problem"], result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_coverage_of_a_program_that_was_verified_twice_counts_no_inserted_check(tmp_path):
-    ctx = layout_project(tmp_path, source=BOX)
+    ctx = layout_project(tmp_path, source=COMPARED_BOX)
     ctx.spec.verification.coverage = True
     result = run_cbmc(ctx)
     [covered] = result.details["coverage"].values()
@@ -342,8 +367,8 @@ def test_a_second_run_that_reaches_a_limit_is_no_refusal_of_a_pointer(tmp_path, 
     outcome, why = STOPPED[limit]
     finished = CbmcGate.execute_checked
 
-    def stopped(gate, mode, *arguments):
-        run, problem = finished(gate, mode, *arguments)
+    def stopped(gate, mode, *arguments, **limits):
+        run, problem = finished(gate, mode, *arguments, **limits)
         if mode != "pointers":
             return run, problem
         if limit == "time":
@@ -352,7 +377,7 @@ def test_a_second_run_that_reaches_a_limit_is_no_refusal_of_a_pointer(tmp_path, 
         return run, problem
 
     monkeypatch.setattr(CbmcGate, "execute_checked", stopped)
-    result = run_cbmc(layout_project(tmp_path, source=BOX))
+    result = run_cbmc(layout_project(tmp_path, source=COMPARED_BOX))
     assert result.outcome is outcome and why in result.summary and "first run found nothing wrong" in result.summary, result.summary
     assert result.details["unknown_pointers"] and UNKNOWN_OBJECT not in result.summary
 

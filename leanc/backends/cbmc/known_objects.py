@@ -68,7 +68,7 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     messages, trees = run.output.messages, gate.inputs.trees
     holds = all(result.get("status") == PROPERTY_HOLDS for result in run.output.results)
     copied = copied_pointers(trees or ()) if gate.inputs.unconverted is None else CopiedPointers()
-    found = unknown_pointers(messages, trees) + copied.listed()
+    found = unknown_pointers(messages, trees, through_no_object=bool(copied.names)) + copied.listed()
     second = SecondRun.of(copied, is_refused=bool(unknown_pointers(messages, trees, branches_choose=False)))
     checked: CbmcRun | ToolProblem | list[Location] = []
     for checks in second.ways if copied.names or (holds and found) else ():

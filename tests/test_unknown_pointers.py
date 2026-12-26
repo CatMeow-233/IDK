@@ -306,6 +306,22 @@ def test_a_pointer_of_the_heap_is_named_by_what_the_program_says(pointer):
     assert unknown_pointers([{"Pointer": pointer, "PointsToSet": ["unknown"]}], []) == [READ_FROM_THE_HEAP[pointer]]
 
 
+@pytest.mark.parametrize("pointer, is_read_through_no_object", [
+    ("main::1::p$object!0@1#2..next", True),
+    ("main::1::p$object..parts[[0]]..bytes", True),
+    ("symex::invalid_object$1657!0", True),
+    ("symex::invalid_object$1657!0 + 1", True),
+    ("main::1::p!0@1..next", False),
+    ("symex_dynamic::dynamic_object$1#2..next", False),
+    ("(main::1::c!0@1 ? symex::invalid_object$1657!0 : main::1::p!0@1)", False),
+    ("cast(main::1::p$object!0@1..next, empty*)", False),
+])
+def test_a_pointer_read_through_no_object_can_be_left_out_only_where_no_condition_chooses_a_pointer(pointer, is_read_through_no_object):
+    message = {"Pointer": pointer, "PointsToSet": ["unknown"]}
+    assert len(unknown_pointers([message], [])) == len(unknown_pointers([message], None, through_no_object=False)) == 1
+    assert len(unknown_pointers([message], [], through_no_object=False)) == (0 if is_read_through_no_object else 1)
+
+
 def test_an_unknown_target_beside_an_object_counts_only_where_a_condition_can_choose_it():
     mixed = {"Pointer": "f::p!0@1", "PointsToSet": ["unknown", "object_descriptor(first[0], 0)"]}
     assert unknown_pointers([mixed], None) == ["p in f()"]
@@ -345,6 +361,33 @@ def test_a_pointer_that_only_the_code_leaves_open_is_no_problem_of_the_harness(t
     result = run_cbmc(layout_project(tmp_path, source=source, harness=harness_that_chooses(choice)))
     assert result.outcome is Outcome.INCONCLUSIVE and result.details[UNKNOWN_POINTERS_DETAIL] == ["unset in w_tally()"], result.summary
     assert result.details[APPROVED_FILE_PROBLEMS] == []
+
+
+COUNTED_WORDS = """#include "w.h"
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    static const unsigned char *found[2];
+    const unsigned char **words = {start};
+    size_t used = 0;
+    if (count > 1) {
+        words = found;
+        words[used++] = table;
+    }
+    unsigned total = 0;
+    for (size_t i = 0; i < used + {more}; i++)
+        total += words[i][0] == 0;
+    return total * 0 + (count ? table[0] : 0u);
+}
+"""
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("start, more, outcome", [("NULL", 0, Outcome.PASS), ("NULL", 1, Outcome.FAIL), ("found", 1, Outcome.FAIL)])
+def test_a_list_without_words_is_no_unknown_pointer(tmp_path, start, more, outcome):
+    source = COUNTED_WORDS.replace("{start}", start).replace("{more}", str(more))
+    result = run_cbmc(layout_project(tmp_path, source=source))
+    assert result.outcome is outcome and result.details[UNKNOWN_POINTERS_DETAIL] == [], result.summary
+    assert "pointers" not in result.details["argv"]
 
 
 LINKED = "struct w_node { unsigned char value; const struct w_node *next; };"
