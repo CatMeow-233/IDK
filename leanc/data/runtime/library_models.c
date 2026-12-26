@@ -699,6 +699,35 @@ __CPROVER_HIDE:;
     __VERIFIER_leanc_note_block(block, size);
 }
 
+#line 1 "<builtin-library-leanc_known_sizes>"
+static __CPROVER_bool __VERIFIER_leanc_known_offset(const char *pointer);
+
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer-overflow"
+static __CPROVER_bool leanc_library_symex_knows(__CPROVER_size_t size)
+{
+__CPROVER_HIDE:;
+    static char probe[1];
+    return __VERIFIER_leanc_known_offset(probe + size);
+}
+#pragma CPROVER check pop
+
+#line 1 "<builtin-library-leanc_cleared_block>"
+static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size);
+
+static void *leanc_library_cleared_block(__CPROVER_size_t size)
+{
+__CPROVER_HIDE:;
+    if (leanc_library_symex_knows(size)) {
+        return __CPROVER_allocate(leanc_library_block_size(size), 1);
+    }
+    void *block = __CPROVER_allocate((size & 1) == 2 ? 0 : size, 0);
+    char zeros[size];
+    __CPROVER_array_set(zeros, 0);
+    __CPROVER_array_replace(block, zeros);
+    return block;
+}
+
 #line 1 "<builtin-library-__atomic_test_and_set>"
 _Bool __atomic_test_and_set(void *ptr, int memorder)
 {

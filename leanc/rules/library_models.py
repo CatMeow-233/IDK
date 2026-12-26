@@ -8,6 +8,7 @@ from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 __all__ = [
     "BYTE_ARRAY_BUILT_INS",
     "CHARACTER_TABLE",
+    "CLEARING_ALLOCATOR",
     "ERRNO_FUNCTION",
     "FLOATING_FUNCTIONS",
     "FORMAT_ARGUMENT",
@@ -36,7 +37,7 @@ __all__ = [
 
 ERRNO_FUNCTION = "__errno_location"
 CHARACTER_TABLE = "__ctype_b_loc"
-MOVING_ALLOCATOR = "realloc"
+CLEARING_ALLOCATOR, MOVING_ALLOCATOR = "calloc", "realloc"
 MODEL_CALLED_BY = {"bzero": "memset", MOVING_ALLOCATOR: "malloc"}
 HAVOC_SLICE = "__CPROVER_havoc_slice"
 LOST_STORE = "no known object behind the pointer that a memory function writes through"
