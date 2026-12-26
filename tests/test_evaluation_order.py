@@ -63,6 +63,7 @@ ORDER_DOES_NOT_MATTER = {
     "a class of a character beside a counter": "unsigned f(struct sink *s, int c) { s->data[s->len++] = isupper(c) ? 'U' : 'l'; return isdigit(s->total++) != 0; }",
     "a class of a character that a function steps over": "int f(struct sink *s) { return isupper(next(&s->len)) || isspace(*s->data++); }",
     "a number of a text beside a member": "int f(struct sink *s) { return strtol(\"12\", NULL, 10) > s->len; }",
+    "a number of a text beside a member (C23)": "long __isoc23_strtol(const char *, char **, int); int f(struct sink *s) { return __isoc23_strtol(\"12\", NULL, 10) > s->len; }",
     "numbers of two texts": "long f(const char *s, const char *t) { return strtol(s, NULL, 10) + strtoll(t, 0, 16); }",
     "a number stored where the text does not end": "void f(long *v, struct sink *s, const char *t) { char *end; v[s->len] = strtol(t, &end, 10); v[s->len] = (long)strtoul(end, &end, 0); }",
     "the lengths of two texts": "int snprintf(char *, size_t, const char *, ...); int f(const char *s, int v) { return snprintf(NULL, 0, \"%s\", s) + snprintf((char *)0, 0, \"%d\", v) + 1; }",
@@ -173,6 +174,7 @@ ORDER_MATTERS = {
     "errno beside a text": "int snprintf(char *, size_t, const char *, ...); int f(char *d) { return errno + snprintf(d, 4, \"%d\", 1); }",
     "a text over a string that is read": "int sprintf(char *, const char *, ...); int f(char *d) { return d[0] + sprintf(d, \"%d\", 1); }",
     "errno beside a number of a text": "int f(const char *s) { return errno + (strtol(s, NULL, 10) == 0); }",
+    "errno beside a number of a text (C23)": "long __isoc23_strtol(const char *, char **, int); int f(const char *s) { return errno + (__isoc23_strtol(s, NULL, 10) == 0); }",
     "the end of a number beside a read of it": "int f(const char *s) { char *end = 0; return (end == s) + (strtol(s, &end, 10) == 0); }",
     "a class of a character that changes": "int f(char *s) { return isdigit(*s) + (*s = 0); }",
     "a table of classes that the program makes": "static unsigned short own[384]; static const unsigned short *zero = own + 128; const unsigned short **__ctype_b_loc(void) { return &zero; } "

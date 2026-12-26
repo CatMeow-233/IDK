@@ -276,9 +276,10 @@ class _Unit:
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
         accesses, pointers = pointer_accesses(code, elements), known_object_checks(root, view)
         read_again = (*casts, *(access.exact for access in accesses))
+        texts = text_checks(code, elements)
         other_checks = (
             *array_index_checks(code, self.ctx.spec.verification.object_bits),
-            *text_checks(code, elements),
+            *texts.checks,
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),
@@ -288,7 +289,7 @@ class _Unit:
         behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
         truth_values, writes = truth_value_checks(code), literal_writes(code)
         optional = (*conversions.checks, *products, *narrowings)
-        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
+        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *texts.declarations)
         reserved = INSERTED_NAME_RE.search(view)
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
