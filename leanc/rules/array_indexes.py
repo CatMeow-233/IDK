@@ -11,12 +11,12 @@ from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, PARAMETER_DECL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function,
 )
 from leanc.rules.clang_tree import (
-    CASTS, EXTENSION, FIELD_DECL, IMPLICIT_CAST, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset, nodes, source_offset, spelled_type,
-    without_parentheses,
+    CASTS, EXTENSION, FIELD_DECL, IMPLICIT_CAST, INT_BITS, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset, nodes,
+    source_offset, spelled_type, without_parentheses,
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import (
-    CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_ARRAY, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END, asserted_before, checked_value,
+    BYTE, CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_ARRAY, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END, asserted_before, checked_value,
     size_of_an_element,
 )
 from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_ENDS, TEXT_READERS, TEXT_WRITERS
@@ -38,14 +38,18 @@ POINTER_BITS, DEFAULT_OBJECT_BITS = 64, 8
 OUTSIDE = "`{code}` is a constant address outside the array, which is undefined"
 UNKNOWN = "Lean C cannot tell whether the constant address `{code}` lies inside the array; write its index as a number"
 TWO_TYPES_OF_ONE_NAME = "Lean C cannot tell the size of `{code}`: several typedefs have the name of the type of its elements; rename one"
+UNKNOWN_ELEMENTS = (
+    "Lean C cannot tell the size of `{code}`, which the call reads or writes as a text: its elements are not declared with the name of an integer "
+    "type; pass an array of char, such as a member of the struct"
+)
 POINTER, ARRAY, BITS_OF_A_BYTE = "*", "[", 8
-POINTER_TO_AN_ARRAY, MAY_BE_THE_START_OF_MORE = "(*)", "1"
-UNKNOWN_LENGTH, ANY_SIZE, ANYTHING = "-1", "~0ul", "void"
+POINTER_TO_AN_ARRAY, MAY_BE_THE_START_OF_MORE = "(*)", ([""], ["0"], ["1"])
+UNKNOWN_LENGTH, ANY_SIZE, ANYTHING, NOT_A_LITERAL = "-1", "~0ul", "void", ("({ ", "; })")
 CHECKED_CALLS = TEXT_READERS | FORMAT_ARGUMENT.keys()
 DECLARED_TEXT_ENDS = f"_Bool {TEXT_ENDS}(const char *, long, long, unsigned long); "
-SHORT_CONDITIONAL, LAST_OF_A_LIST = "BinaryConditionalOperator", ","
+SHORT_CONDITIONAL, LAST_OF_A_LIST, ASSIGNMENT = "BinaryConditionalOperator", ",", "="
 CONDITIONALS = frozenset({"ConditionalOperator", SHORT_CONDITIONAL, "ChooseExpr"})
-GIVE_THEIR_LAST_PART = frozenset({PARENTHESES, "StmtExpr", FUNCTION_BODY_KIND})
+GIVE_THEIR_LAST_PART = frozenset({PARENTHESES, "StmtExpr", FUNCTION_BODY_KIND, "LabelStmt", "AttributedStmt"})
 _LENGTH_RE = re.compile(r"\[([^\]]*)\]")
 
 
@@ -149,7 +153,7 @@ def array_index_checks(code: EvaluatedCode, object_bits: int | None = None) -> t
 
 
 def _gives_its_last_part(node: dict) -> bool:
-    return node["kind"] in GIVE_THEIR_LAST_PART or node.get("opcode") in (EXTENSION, LAST_OF_A_LIST)
+    return node["kind"] in GIVE_THEIR_LAST_PART or node.get("opcode") in (EXTENSION, LAST_OF_A_LIST, ASSIGNMENT)
 
 
 def _around(node: dict, opening: str, closing: str) -> Wrap:
@@ -163,7 +167,7 @@ class TextChecks(NamedTuple):
 
 class _NamedArrays(NamedTuple):
     lengths: list[tuple[dict, int | None]]
-    steps: list[tuple[str, dict]]
+    steps: list[tuple[str, int, dict]]
 
     @property
     def is_known(self) -> bool:
@@ -199,7 +203,8 @@ class _CheckedCall:
         return name
 
     def place_and_length(self, named: _NamedArrays) -> tuple[str, str]:
-        place = "".join(["(0", *(f" {sign} {self.keep(step, 'long ', 'step')}" for sign, step in named.steps), ")"])
+        kept = [(f"{sign} {size} *" if size > 1 else sign, self.keep(step, "long ", "step")) for sign, size, step in named.steps]
+        place = "".join(["(0", *(f" {times} {step}" for times, step in kept), ")"])
         if len(named.lengths) == 1:
             return place, f"{named.lengths[0][1]}"
         length = self.declare("long ", "length", UNKNOWN_LENGTH)
@@ -225,29 +230,35 @@ class _TextArrays:
     arrays: _Arrays
     elements: ElementKinds
 
-    def bytes_of(self, written_out: str) -> int | None:
-        kind, lengths = self.elements.integers.get(written_out.partition(ARRAY)[0].strip()), _LENGTH_RE.findall(written_out)
-        return None if kind is None or not all(map(str.isdigit, lengths)) else prod(map(int, lengths)) * -(-kind.bits // BITS_OF_A_BYTE)
+    def written_out(self, spelled: str, named: dict) -> str:
+        written = self.elements.written_out(spelled)
+        if len(self.elements.typedefs.get(written.partition(ARRAY)[0].strip(), ())) > 1:
+            raise self.arrays.code.refusal(TWO_TYPES_OF_ONE_NAME, named)
+        return written
+
+    def bytes_of(self, written_out: str, named: dict) -> int:
+        element, lengths = written_out.partition(ARRAY)[0].strip(), _LENGTH_RE.findall(written_out)
+        kind = self.elements.integers.get(BYTE if element == ANYTHING else element)
+        if kind is None or not all(map(str.isdigit, lengths)):
+            raise self.arrays.code.refusal(UNKNOWN_ELEMENTS, named)
+        return prod(map(int, lengths)) * -(-kind.bits // BITS_OF_A_BYTE)
 
     def length(self, array: dict) -> int | None:
-        spelled = self.elements.written_out(spelled_type(array.get("type")))
-        if len(self.elements.typedefs.get(spelled.partition(ARRAY)[0].strip(), ())) > 1:
-            raise self.arrays.code.refusal(TWO_TYPES_OF_ONE_NAME, array)
-        may_be_longer = _LENGTH_RE.findall(spelled)[:1] == [MAY_BE_THE_START_OF_MORE] and self.arrays.length(array) is None
-        return None if array["kind"] in OBJECTS or may_be_longer else self.bytes_of(spelled)
+        if array["kind"] in OBJECTS:
+            return None
+        spelled = self.written_out(spelled_type(array.get("type")), array)
+        may_be_longer = _LENGTH_RE.findall(spelled)[:1] in MAY_BE_THE_START_OF_MORE and self.arrays.length(array) is None
+        return None if may_be_longer else self.bytes_of(spelled, array)
 
     def pointed_to(self, pointer: dict) -> str:
-        return self.elements.written_out(spelled_type(pointer.get("type")).replace(POINTER_TO_AN_ARRAY, "", 1).removesuffix(POINTER).strip())
+        return self.written_out(spelled_type(pointer.get("type")).replace(POINTER_TO_AN_ARRAY, "", 1).removesuffix(POINTER).strip(), pointer)
 
     def behind_a_step(self, stepping: dict, operands: list[dict], sign: str) -> _NamedArrays:
-        element = self.pointed_to(stepping)
-        if ARRAY in element:
-            return _NamedArrays([(stepping, self.bytes_of(element))], [])
         base, step = operands if POINTER in spelled_type(operands[0].get("type")) else reversed(operands)
-        named = self.named_by(base)
-        if not named.is_known or self.bytes_of(element) != 1:
-            return _NamedArrays([(stepping, None)], [])
-        return _NamedArrays(named.lengths, [*named.steps, (sign, step)])
+        named, element = self.named_by(base), self.pointed_to(stepping)
+        if ARRAY in element:
+            return _NamedArrays([(stepping, self.bytes_of(element, stepping))], [])
+        return _NamedArrays(named.lengths, [*named.steps, (sign, self.bytes_of(element, stepping), step)]) if named.is_known else named
 
     def named_by(self, pointer: dict) -> _NamedArrays:
         while (pointer["kind"] in CASTS and pointer.get("castKind") != ARRAY_DECAY) or _gives_its_last_part(pointer):
@@ -259,7 +270,7 @@ class _TextArrays:
         if pointer.get("castKind") == ARRAY_DECAY:
             return _NamedArrays([(pointer, self.length(without_parentheses(parts[0])))], [])
         place = without_parentheses(parts[0]) if pointer["kind"] == UNARY_OPERATOR and pointer["opcode"] == ADDRESS_OF else None
-        if place is not None and ARRAY in spelled_type(place.get("type")):
+        if place is not None and (place["kind"] == MEMBER or ARRAY in spelled_type(place.get("type"))):
             return _NamedArrays([(pointer, self.length(place))], [])
         if place is not None and place.get("opcode") == DEREFERENCE:
             return self.named_by(*children(place))
@@ -271,10 +282,10 @@ class _TextArrays:
 
     def constant_length_behind(self, pointer: dict) -> int | None:
         [(_, length), *others], steps = self.named_by(pointer)
-        values = [(sign, self.arrays.code.value(step)) for sign, step in steps]
+        values = [(size if sign == "+" else -size, self.arrays.code.value(step)) for sign, size, step in steps]
         if others or length is None or any(value is None for _, value in values):
             return None
-        left = length - sum(value if sign == "+" else -value for sign, value in values)
+        left = length - sum(size * value for size, value in values)
         return left if 0 <= left <= length else None
 
     def ends_inside(self, checked: _CheckedCall, text: dict, most: str = NO_LIMIT) -> None:
@@ -284,21 +295,26 @@ class _TextArrays:
             checked.check(f"{TEXT_ENDS}({', '.join((kept, *checked.place_and_length(named), most))})", TEXT_WITHOUT_AN_END)
             checked.declared.append(DECLARED_TEXT_ENDS)
 
+    def is_an_int(self, argument: dict) -> bool:
+        kind = self.arrays.code.integers.get(spelled_type(argument.get("type")))
+        return kind is not None and kind.bits == INT_BITS
+
     def strings_end_inside(self, checked: _CheckedCall, format_literal: dict, arguments: list[dict]) -> None:
-        while format_literal["kind"] in (PARENTHESES, *CASTS):
-            [format_literal] = children(format_literal)
+        given = format_literal
+        while format_literal["kind"] in CASTS or _gives_its_last_part(format_literal):
+            format_literal = children(format_literal)[-1]
         if format_literal["kind"] != STRING_LITERAL:
+            checked.wraps += [_around(given, *NOT_A_LITERAL)] if any(self.named_by(argument).is_known for argument in arguments) else []
             return
         reads = [read for conversion in conversions(parsed_format(format_literal["value"][1:-1]) or ()) for read in read_arguments(conversion)]
         lengths = {}
         for at, (argument, read) in enumerate(zip(arguments, reads)):
-            is_a_text = read.is_string and (self.pointed_to(argument) == ANYTHING or self.bytes_of(self.pointed_to(argument)) == 1)
-            if not is_a_text or not self.named_by(argument).is_known:
+            if not read.is_string or not self.named_by(argument).is_known:
                 continue
             length, precision = self.constant_length_behind(argument), read.conversion.precision
             if length is not None:
                 lengths[at] = length
-            else:
+            elif self.bytes_of(self.pointed_to(argument), argument) == 1 and (precision != STAR or self.is_an_int(arguments[at - 1])):
                 kept = checked.keep(arguments[at - 1], "int ", "precision") if precision == STAR else precision
                 self.ends_inside(checked, argument, most_read(kept))
         if lengths:
