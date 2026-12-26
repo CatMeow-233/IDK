@@ -52,6 +52,20 @@ unsigned w_tally(const unsigned char *table, size_t count)
 }
 """
 PART = "jobs[0].at.part[1] = (unsigned short)count;"
+TEXT = """#include "w.h"
+static const char *copied(const char *from, const char *to)
+{
+    unsigned char *in = (unsigned char *)&to; const unsigned char *out = (const unsigned char *)&from;
+    for (size_t i = 0; i < 4; i++) in[i] = out[i];
+    for (size_t i = 0; i < 4; i++) in[i + 4] = out[i + 4];
+    return to;
+}
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    const char *text = "aab", *to = copied(text, text + 1);
+    return (unsigned)to[1] + (count > 4 ? table[0] : 0);
+}
+"""
 CUT_OFF = "the list was cut off"
 CLAIM, CALLED = "total <= 4u * 255u", 'LEANC_REACH("called");'
 RIGHT, LOST = "total == table[0] + (count & 1 ? 6u : 4u)", "total <= 6"
@@ -97,6 +111,13 @@ def test_the_last_run_reports_what_only_the_exact_stores_or_the_const_objects_sh
 def test_an_assumption_that_only_lost_bytes_meet_makes_the_harness_vacuous(tmp_path):
     result = _gate(tmp_path, LOST, assumed=ONLY_WITH_LOST_BYTES)
     assert result.outcome is Outcome.INCONCLUSIVE and result.details["vacuity"]["status"] == "vacuous", result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("claim, outcome", [("total == 'a'", Outcome.PASS), ("total == 'b'", Outcome.FAIL)])
+def test_the_pointer_run_compares_the_characters_of_a_text(tmp_path, claim, outcome):
+    result = run_cbmc(layout_project(tmp_path, source=TEXT, harness=HARNESS.replace(CLAIM, claim)))
+    assert result.outcome is outcome and "pointers" in result.details["raw"], result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

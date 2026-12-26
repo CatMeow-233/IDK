@@ -98,6 +98,25 @@ ONE_OF_TWO = """int tally_below(const int *a, int n, int x)
     return CLAIM ? 0 : -1;
 }
 """
+ACROSS_MEMBERS = """struct wide { unsigned long id; unsigned low, rest; } w = {1, 2, 3}; struct pair { unsigned first, second; } p = {(unsigned)x, 5};
+    *(struct pair *)((char *)&w + 4) = p;
+"""
+STORED = "w.id >> 32 == (unsigned)x && w.low == 5 && w.rest == 3"
+OF_A_TEXT = """#include "tally.h"
+static const char *copied(const char *from, const char *to)
+{
+    unsigned char *in = (unsigned char *)&to; const unsigned char *out = (const unsigned char *)&from;
+    in[0] = out[0]; in[1] = out[1]; in[2] = out[2]; in[3] = out[3]; in[4] = out[4]; in[5] = out[5]; in[6] = out[6]; in[7] = out[7];
+    return to;
+}
+int tally_below(const int *a, int n, int x)
+{
+    int left = n;
+    while (left > 0) { left--; }
+    const char *text = "aab", *to = copied(text, text + 1);
+    return to[1] == 'CLAIM' || (a && x < 0) ? 0 : -1;
+}
+"""
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
@@ -146,3 +165,18 @@ def test_a_contract_that_reads_through_a_moving_pointer_is_not_proved_beside_cop
 def test_a_pointer_that_the_first_build_lost_is_refused_in_a_program_that_copies_bytes(tmp_path):
     result = inductive_outcome(tmp_path, HEAD + IN_A_UNION + IN_BYTES + MARKED.replace("CLAIM", RIGHT), {**COUNTDOWN, "line": 17})
     assert result.outcome is Outcome.INCONCLUSIVE and "CBMC can lose a write" in result.summary, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+@pytest.mark.parametrize("claim, outcome", [(f"{RIGHT} && {STORED}", Outcome.PASS), (WRONG, Outcome.INCONCLUSIVE), ("w.id == 1", Outcome.INCONCLUSIVE)])
+def test_a_build_with_an_exact_store_keeps_the_pointer_checks(tmp_path, claim, outcome):
+    source = (AS_A_ROW + ONE_OF_TWO).replace("CLAIM", claim).replace("    while (left > 0)", f"    {ACROSS_MEMBERS}    while (left > 0)")
+    result = inductive_outcome(tmp_path, source, {**COUNTDOWN, "line": 12})
+    assert result.outcome is outcome, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+@pytest.mark.parametrize("claim, outcome", [("a", Outcome.PASS), ("b", Outcome.INCONCLUSIVE)])
+def test_a_copied_pointer_into_a_text_is_checked_against_its_characters(tmp_path, claim, outcome):
+    result = inductive_outcome(tmp_path, OF_A_TEXT.replace("CLAIM", claim), {**COUNTDOWN, "line": 11})
+    assert result.outcome is outcome, result.summary
