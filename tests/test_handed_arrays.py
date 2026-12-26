@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import json
-import re
-from pathlib import Path
 
 import pytest
-from check_agreement_support import checked_text, whole_program
-from front_end_words_support import run_in
+from check_agreement_support import checked_text
+from handed_arrays_support import program_of, wrongly_judged
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
 from inductive_gate_support import codes
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_source
@@ -19,38 +17,9 @@ from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.array_flows import followed_slots
 from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
-from leanc.toolchain.tools import find_cbmc
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
-DECLARATIONS = """typedef unsigned long size_t;
-char *strcpy(char *, const char *); char *strcat(char *, const char *); void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t); size_t strlen(const char *);
-struct inner { char code[4]; };
-struct item { int id; char name[4], full[8], rows[3][4]; struct inner inner; char word[8]; int last; };
-static const struct item ab = {7, "ab", "abcdefg", {"ab", "ab", "ab"}, {"ab"}, "abcdefg", 9};
-"""
-HELPERS = {
-    "set": "static void set@(char *d, const char *s) { strcpy(d, s); }",
-    "add": "static void add@(char *d, const char *s) { strcat(d, s); }",
-    "fill": "static void fill@(void *d, size_t n) { memset(d, 1, n); }",
-    "old": "static void old@(n, d) size_t n; char *d; { memset(d, 1, n); }",
-    "size": "static size_t size@(const char *s) { return strlen(s); }",
-    "same": "static char *same@(char *s) { return s; }",
-    "place": "static char *place@(struct item *p, int is_full) { if (is_full) return p->full; return p->name; }",
-    "row": "static char *row@(struct item *p, int k) { return p->rows[k]; }",
-    "rows": "static char (*rows@(struct item *p))[4] { return p->rows; }",
-    "clear": "static void clear@(char (*rows)[4], size_t n) { memset(rows[0], 0, n); }",
-    "behind": "static void behind@(char *d, const char *s) { d++; set@(d, s); }",
-    "deep": "static int deep@(char *d, const char *s, int n) { if (n > 0) return deep@(d, s, n - 1); strcpy(d, s); return n; }",
-    "chosen": "static char *chosen@(char *s, char *other, int k) { char *at = s; if (k) s = other; return k ? s + 1 : at + 1; }",
-    "pair": "static struct inner pair@(char *one, char *two, const char *s) { struct inner in = {\"in\"}; strcpy(two, s); memset(one, 1, 4); return in; }",
-    "of": "static struct item *of@(char *full) { return (struct item *)(full - __builtin_offsetof(struct item, full)); }",
-    "wipe": "static void wipe@(char *full) { struct item *p = of@(full); memset(p, 0, sizeof *p); }",
-    "more": "static void more@(const char *s, ...) { __builtin_va_list list; __builtin_va_start(list, s); strcpy(__builtin_va_arg(list, char *), s); __builtin_va_end(list); }",
-    "held": "static char *held@; static char *kept@(void) { return held@; }",
-    "table": "static void (*table@[2])(char *, const char *) = {set@, add@};",
-}
-OBJECTS = "struct item r = ab, *p = &r; char big[64] = {0}; const char *text = &\"aaaaaaaaaaaa\"[12 - b];"
 CALLS = {
     "set@(p->name, text);": lambda b: b > 3, "add@(p->name, text);": lambda b: b > 1, "fill@(p->name, b);": lambda b: b > 4, "old@(b, p->name);": lambda b: b > 4,
     "fill@(&p->name[1], b);": lambda b: b > 3, "strcpy(place@(p, b & 1), text);": lambda b: b > (7 if b & 1 else 3), "set@(place@(p, b & 1), text);": lambda b: b > (7 if b & 1 else 3),
@@ -68,40 +37,20 @@ CALLS = {
     "more@(text, p->name);": lambda b: False, "held@ = p->name; set@(kept@(), text);": lambda b: False,
     "__CPROVER_assume(size@(p->name) < 4); set@(p->name, text);": lambda b: b > 3,
 }
-SIZES = range(1, 9)
-FAILED_RE = re.compile(rf"^\[[a-z]+_(\d+)\.assertion\.\d+\] .*{OUTSIDE_THE_NAMED_ARRAY}: FAILURE$", re.MULTILINE)
 UNCHANGED = (
     "set@(big, text); fill@(p, sizeof *p); set@(kept@(), text);", "(void)same@(p->name);", "(void)place@(p, 1);", "more@(text, p->name);", "table@[0](p->name, text);",
     "strcpy(p->name, text); (void)size@(text);",
 )
 
 
-def _program(cases: list[tuple[str, int]]) -> str:
-    functions = []
-    for at, (code, size) in enumerate(cases):
-        used, body = [], f"static void case@(void) {{ int b = {size}; {OBJECTS} {code} }}"
-        for name, helper in reversed(HELPERS.items()):
-            if re.search(rf"\b(?:{name}|{name.replace('held', 'kept')})@", "".join([body, *used])):
-                used.insert(0, helper)
-        functions += [part.replace("@", f"_{at}") for part in (*used, body)]
-    calls = " ".join(f"case_{at}();" for at in range(len(cases)))
-    return "\n".join([DECLARATIONS, *functions, f"int main(void) {{ {calls} return 0; }}\n"])
-
-
 @pytest.mark.usefixtures("needs_cbmc")
 def test_a_function_knows_the_array_that_its_caller_or_its_callee_names(tmp_path):
-    cases = [(code, size) for code in CALLS for size in SIZES]
-    checked = checked_text(tmp_path, _program(cases), ())
-    (tmp_path / "model.i").write_text(whole_program(checked), encoding="utf-8")
-    done = run_in(tmp_path, [str(find_cbmc()), "model.i", "--unwind", "14", "--unwinding-assertions", "--object-bits", "14"])
-    failed = {int(at) for at in FAILED_RE.findall(done.stdout)}
-    assert "VERIFICATION FAILED" in done.stdout and ".unwind." not in "".join(line for line in done.stdout.splitlines() if "FAILURE" in line)
-    assert [case for at, case in enumerate(cases) if (at in failed) != CALLS[case[0]](case[1])] == []
+    assert wrongly_judged(tmp_path, CALLS, OUTSIDE_THE_NAMED_ARRAY) == []
 
 
 @pytest.mark.parametrize("code", UNCHANGED)
 def test_a_program_without_an_array_that_reaches_a_library_call_through_a_function_keeps_its_text(tmp_path, code):
-    read = checked_text(tmp_path, _program([(code, 1)]), ())
+    read = checked_text(tmp_path, program_of([(code, 1)]), ())
     assert not followed_slots(read.tells.array_flows) and "__VERIFIER_array_" not in read.text
 
 

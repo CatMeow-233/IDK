@@ -19,6 +19,7 @@ __all__ = [
     "NO_TRUTH_VALUE",
     "OUTSIDE_THE_ARRAY",
     "OUTSIDE_THE_NAMED_ARRAY",
+    "OUTSIDE_THE_POINTED_ARRAY",
     "OUT_OF_RANGE",
     "PROPERTY_CLASS_OF_INSERTED_CHECKS",
     "OPEN_ORDER",
@@ -47,6 +48,7 @@ CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = f"{INSERTED_PREFIX}value", f"{INSERTED_
 OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the value does not fit the type, or is not a number)"
 OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
 OUTSIDE_THE_NAMED_ARRAY = "a library function reads or writes outside the array that its argument names"
+OUTSIDE_THE_POINTED_ARRAY = "a pointer reads or writes outside the array that it was made from"
 TEXT_BEYOND_THE_ARRAY = "text written beyond the end of the array that the expression names"
 TEXT_WITHOUT_AN_END = "text without an end in the array that the expression names"
 ZERO_DIVISOR = "division by zero (floating point, a zero of either sign)"
@@ -64,6 +66,7 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
     OUTSIDE_THE_NAMED_ARRAY: "array_bounds",
+    OUTSIDE_THE_POINTED_ARRAY: "array_bounds",
     TEXT_BEYOND_THE_ARRAY: "array_bounds",
     TEXT_WITHOUT_AN_END: "precondition_instance",
     ZERO_DIVISOR: "division-by-zero",

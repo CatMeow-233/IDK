@@ -29,6 +29,7 @@ RETURNS_ITS_FIRST_ARGUMENT = frozenset(
 class CastOfAPlace(NamedTuple):
     node: dict
     steps_back: bool
+    is_moved: bool
 
 
 class Source(NamedTuple):
@@ -106,8 +107,8 @@ def _source(node: dict) -> Source:
 def sources(pointer: dict) -> Iterator[Source]:
     passed_on, moved = _passed_on(pointer), _moved(pointer)
     for source in chain.from_iterable(map(sources, passed_on)):
-        is_cast = source.is_moved and pointer.get("castKind") == OTHER_TYPE
-        yield source._replace(casts=(*source.casts, CastOfAPlace(pointer, source.steps_back))) if is_cast else source
+        cast = CastOfAPlace(pointer, source.steps_back, source.is_moved)
+        yield source._replace(casts=(*source.casts, cast)) if pointer.get("castKind") == OTHER_TYPE else source
     for source in chain.from_iterable(map(sources, moved)):
         yield source._replace(is_moved=True, steps_back=source.steps_back or pointer.get("opcode") == BACK)
     if not passed_on and not moved:

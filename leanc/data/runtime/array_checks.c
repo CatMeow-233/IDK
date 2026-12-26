@@ -86,6 +86,11 @@ __CPROVER_HIDE:;
     __CPROVER_size_t at = (__CPROVER_size_t)(__CPROVER_POINTER_OFFSET(place) - __CPROVER_POINTER_OFFSET(start)) % size;
     return n <= size - at || (at == 0 && n % size == 0);
 }
+_Bool __VERIFIER_element_fits(const char *place, const char *array, const char *table, __CPROVER_size_t rows, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    return array == 0 || n <= __VERIFIER_room(place, table, rows);
+}
 _Bool __VERIFIER_ends_among_eight(const char *place, __CPROVER_size_t room)
 {
 __CPROVER_HIDE:;
