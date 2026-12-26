@@ -34,6 +34,7 @@ __all__ = [
     "checked_value",
     "copied",
     "places_are_apart",
+    "size_in_bytes",
     "size_of_an_element",
     "without_inserted_sizes",
 ]
@@ -107,6 +108,10 @@ def copied(code: str) -> str:
 
 def _size_of(place: str) -> str:
     return copied(f"sizeof({place})")
+
+
+def size_in_bytes(place: str) -> str:
+    return f"(long){_size_of(place)}"
 
 
 def size_of_an_element(array: str) -> str:

@@ -15,8 +15,8 @@ from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_FITS
 from leanc.backends.counterexample.properties import property_class
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
-from leanc.rules.array_indexes import UNKNOWN_ELEMENTS
-from leanc.rules.inserted_checks import OUTSIDE_THE_ARRAY, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END
+from leanc.rules.array_indexes import TWO_TYPES_OF_ONE_NAME, UNKNOWN_ELEMENTS
+from leanc.rules.inserted_checks import OUTSIDE_THE_ARRAY, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END, size_in_bytes
 from leanc.rules.library_models import TEXT_ENDS, TEXT_READERS
 from leanc.toolchain.tools import find_clang
 
@@ -26,7 +26,7 @@ DECLARATIONS = """typedef unsigned long size_t; typedef unsigned char byte;
 int printf(const char *, ...); int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...); size_t strlen(const char *);
 int atoi(const char *); long strtol(const char *, char **, int); int puts(const char *);
 struct label8 { char text[8]; }; typedef char row_t[4]; typedef row_t grid_t[2]; typedef const row_t fixed_t;
-struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; __typeof__(char) hidden[4]; short few; struct label8 labels[3]; row_t cells[2]; grid_t grid, grids[3]; fixed_t kept[2]; row_t single[1]; int codes[3]; char last[]; };
+struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; __typeof__(char) hidden[4]; float shares[2]; struct { char text[4]; } cards[2]; short few; struct label8 labels[3]; row_t cells[2]; grid_t grid, grids[3]; fixed_t kept[2]; row_t single[1]; int codes[3]; char last[]; };
 struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; struct rows { int id; row_t row[1]; }; struct empty { int id; char tail[0]; }; typedef struct { char text[4]; } card; enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
 """
 PARAMETERS = "struct item *p, struct ending *e, struct hacked *h, struct rows *r, char *out, int k, char c, enum color color"
@@ -68,10 +68,14 @@ TEXTS_IN_AN_ARRAY = {
     "atoi(plain)": None, "atoi(k ? plain : out)": None, "strtol(out, (char **)p->name, 10)": None, 'printf("%p", (void *)(k ? p->name : out))': None, 'printf("%s", k ? p->codes : &k)': None,
     'printf("%s", &p->on + k)': None, 'printf("%.*s", 1.5, p->name + k)': None, 'printf("%.*s", 1L, p->name + k)': None, "atoi((char *)&k)": None, "atoi((char *)(e + k))": None, "atoi((char *)&((card *)out)[k])": None,
 }
+TEXTS_IN_STRUCTS = {
+    'sprintf((char *)(p->labels + k), "x")': ("p->labels", "*(p->labels + k)"), "atoi((char *)&p->labels[k])": ("p->labels", "*(&p->labels[k])"),
+    'printf("%s", (char *)p->labels)': ("p->labels", None), "atoi((char *)&p->labels)": ("p->labels", None), "atoi((char *)&p->cards[1])": ("p->cards", "*(&p->cards[1])"), "atoi((char *)p->hidden)": ("p->hidden", None),
+    "atoi((char *)&p->shares)": ("p->shares", None),
+}
 REFUSED_TEXTS = {
-    'sprintf((char *)(p->labels + k), "x")': "p->labels", 'sprintf((char *)&p->labels[k], "x")': "p->labels", 'printf("%s", (char *)p->labels)': "p->labels",
-    "atoi((char *)&p->labels[k])": "p->labels", "atoi((char *)p->hidden)": "p->hidden", "atoi((char *)&p->labels)": "p->labels",
-    'printf("%s", (__typeof__(c) *)p->name + k)': "(__typeof__(c) *)p->name + k",
+    "atoi((char *)&p->hidden[k])": "&p->hidden[k]", 'sprintf((char *)(p->shares + 1), "x")': "p->shares + 1",
+    'printf("%s", (__typeof__(c) *)p->name + k)': "(__typeof__(c) *)p->name + k", 'printf("%s", p->hidden)': "p->hidden",
 }
 NUMBER_TYPES = {"l": "long", "ll": "long long", "ul": "unsigned long", "ull": "unsigned long long"}
 TYPES_OF_THE_READERS = {
@@ -170,17 +174,26 @@ def test_a_call_outside_every_function_or_with_too_few_arguments_gets_no_check(t
     assert checked_text(tmp_path, unit, ()).text == unit
 
 
-@pytest.mark.parametrize(("text", "is_refused"), [("p->name", True), ("p->plain", False), ("(char *)(p->name + 1)", True)])
+@pytest.mark.parametrize(("text", "is_refused"), [("p->name", False), ("p->plain", False), ("(char *)(p->name + 1)", True)])
 def test_an_array_whose_elements_have_one_of_two_types_is_refused(tmp_path, text, is_refused):
     first = "int puts(const char *); typedef char cell[4]; struct item { cell name[2]; char plain[4]; }; "
     problem = checked_text(tmp_path, f"{first}void f(struct item *p) {{ typedef char cell[8]; puts({text}); }}\n", ()).text
-    assert isinstance(problem, str) != is_refused and (not is_refused or "`p->name`: several typedefs have the name" in problem.summary)
+    assert isinstance(problem, str) != is_refused and (not is_refused or TWO_TYPES_OF_ONE_NAME.format(code="p->name + 1") in problem.summary)
 
 
 @pytest.mark.parametrize("code", REFUSED_TEXTS)
 def test_a_text_in_an_array_whose_size_lean_c_cannot_tell_is_refused(tmp_path, code):
     problem = checked_text(tmp_path, f"{DECLARATIONS}int f({PARAMETERS}) {{ return {code}; }}\n", ()).text
     assert not isinstance(problem, str) and UNKNOWN_ELEMENTS.format(code=REFUSED_TEXTS[code]) in problem.summary, problem
+
+
+@pytest.mark.parametrize("code", TEXTS_IN_STRUCTS)
+def test_a_text_in_elements_of_another_type_is_checked_against_their_size_in_the_program(tmp_path, code):
+    array, element = TEXTS_IN_STRUCTS[code]
+    text = _with_short_names(_checked(tmp_path, code))
+    assert f"(lean_c_length0 = {size_in_bytes(array)}, " in text and re.search(r", lean_c_length0, ~0ul\)|\(lean_c_length0 < 0 \|\|", text), text
+    assert ("lean_c_element0" in text) == (element is not None)
+    assert element is None or (f"(lean_c_element0 = {size_in_bytes(element)}, (lean_c_step0 = (" in text and "(0 + lean_c_element0 * lean_c_step0)" in text), text
 
 
 @pytest.mark.parametrize("code", ROWS)
