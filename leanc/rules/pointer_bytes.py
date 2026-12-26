@@ -165,7 +165,7 @@ def library_name(call: dict) -> str:
 
 def pointer_before(pointer: dict) -> dict | None:
     if pointer["kind"] == CALL:
-        return inner(pointer)[1] if library_name(pointer) in RETURNS_ITS_ARGUMENT else None
+        return next(iter(inner(pointer)[1:]), None) if library_name(pointer) in RETURNS_ITS_ARGUMENT else None
     is_a_cast = pointer["kind"] in (PARENTHESES, *CASTS) and pointer.get("castKind") not in (LOAD, ARRAY_DECAY)
     is_moved = pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in OFFSETS
     return next(filter(points_to_data, inner(pointer)), None) if is_a_cast or is_moved else None

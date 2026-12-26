@@ -25,6 +25,7 @@ QUALIFIED = "NoOp"
 ZERO, ONLY_ZERO_OR_ONE = "0", frozenset({"0", "1"})
 COPIES = frozenset({"memcpy", "memmove", "__builtin_memcpy", "__builtin_memmove"})
 SETTERS = frozenset({"memset", "__builtin_memset"})
+ARGUMENTS_OF_A_WRITER = 3
 RELEASE, REALLOCATION = "free", "realloc"
 ALLOCATIONS = frozenset({"malloc", "calloc", "aligned_alloc", "alloca", "__builtin_alloca"})
 RETURN_THEIR_ARGUMENT = COPIES | SETTERS | {REALLOCATION}
@@ -162,7 +163,7 @@ class _Unit:
 
     def _behind(self, pointer: dict) -> frozenset[str]:
         pointer = _before_conversions(pointer)
-        if pointer["kind"] == CALL and called_function(pointer) in RETURN_THEIR_ARGUMENT:
+        if pointer["kind"] == CALL and called_function(pointer) in RETURN_THEIR_ARGUMENT and _arguments(pointer):
             return self._behind(_arguments(pointer)[0])
         return self.types.behind(pointer)
 
@@ -179,7 +180,9 @@ class _Unit:
     def written_by_the_library(self) -> Iterator[_Flow]:
         for call in self.calls:
             name = called_function(call)
-            if name in COPIES:
+            if name in COPIES | SETTERS and len(_arguments(call)) < ARGUMENTS_OF_A_WRITER:
+                yield _Flow({ANOTHER_TYPE}, self.holders)
+            elif name in COPIES:
                 target, source, size = _arguments(call)
                 yield from (flow for written in self._written_by(target, size) for flow in self._flows(self._behind(source), written))
             elif name in SETTERS:

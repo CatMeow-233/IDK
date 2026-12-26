@@ -81,7 +81,7 @@ COPIED_LENGTHS = {
     "memset(places + 1, 0, (k == 1) * sizeof *places[0]);": True,
     "__builtin_memset((char *)places + 4, 0, 8);": True,
     "copy(&to, &from, sizeof *to);": True,
-    "copy(places, (void *)others, (unsigned long)k * 4 % 24);": True,
+    "copy(places, (void *)others, (k & 7ul) * 4 % 24);": True,
     "clear(&to, sizeof *to);": True,
     "memcpy(&held, &kept, sizeof held.used + sizeof *held.cell + 4);": True,
     "memset(&held, 0, k == 1 ? 28 : 24);": True,
@@ -249,5 +249,6 @@ def test_an_assumption_still_chooses_a_pointer_beside_copied_ones(tmp_path):
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("copy", COPIED_LENGTHS)
 def test_a_copy_that_ends_inside_a_pointer_is_reported(tmp_path, copy):
-    plain = failed(cbmc(tmp_path, read_unit(tmp_path, program(f"{PLACES} {copy}", DECLARATIONS + TYPED)).text))
+    checks = ("--pointer-check", "--unsigned-overflow-check")
+    plain = failed(cbmc(tmp_path, read_unit(tmp_path, program(f"{PLACES} {copy}", DECLARATIONS + TYPED)).text, checks=checks))
     assert plain == ({CUT_POINTER} if COPIED_LENGTHS[copy] else set())

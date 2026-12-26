@@ -49,10 +49,10 @@ def program(statements: str, declarations: str = DECLARATIONS) -> str:
     return f"{declarations}int main(void) {{ {statements.replace('CLAIM', chr(34) + 'claim' + chr(34))} return 0; }}\n"
 
 
-def cbmc(tmp_path: Path, text: str, *files: Path) -> CbmcOutput:
+def cbmc(tmp_path: Path, text: str, *files: Path, checks: tuple[str, ...] = ("--pointer-check",)) -> CbmcOutput:
     unit = tmp_path / "unit.i"
     unit.write_text(text, encoding="utf-8")
-    argv = ["cbmc", str(unit), *map(str, files), "--unwind", "9", "--unwinding-assertions", "--pointer-check", SHOW_POINTS_TO_SETS, "--json-ui"]
+    argv = ["cbmc", str(unit), *map(str, files), "--unwind", "9", "--unwinding-assertions", *checks, SHOW_POINTS_TO_SETS, "--json-ui"]
     return interpret_output(subprocess.run(argv, capture_output=True, text=True, timeout=240, check=False).stdout)
 
 

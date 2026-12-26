@@ -34,6 +34,11 @@ class Writer(NamedTuple):
 LIBRARY = {name: Writer((0, 1) if name in COPIERS else (0,), 2) for name in WRITERS}
 
 
+def _writer(call: dict, writers: Mapping[str, Writer]) -> Writer | None:
+    writer = writers.get(library_name(call)) if call["kind"] == CALL else None
+    return writer if writer is not None and max(*writer.places, writer.length) < len(inner(call)) - 1 else None
+
+
 def _parameter(argument: dict, parameters: list[str]) -> int | None:
     is_read = False
     while argument["kind"] in (PARENTHESES, *CASTS):
@@ -55,7 +60,7 @@ def _writers_of_the_project(root: dict) -> dict[str, Writer]:
     writers: dict[str, Writer] = {}
     for function in (node for node in inner(root) if node["kind"] == FUNCTION_DECL):
         for call in nodes(function):
-            writer = LIBRARY.get(library_name(call)) if call["kind"] == CALL else None
+            writer = _writer(call, LIBRARY)
             if writer is not None:
                 arguments = [_parameter(argument, _kept_parameters(function)) for argument in inner(call)[1:]]
                 places, length = [arguments[place] for place in writer.places], arguments[writer.length]
@@ -86,8 +91,8 @@ def _counts_elements(length: dict, spelled: str) -> bool:
 
 def _ends_in_no_member(spelled: str, members: list[tuple[str, int]]) -> str:
     end = f"({CHECKED_VALUE} % {copied(f'sizeof({spelled})')})"
-    behind = [(f"({end} - {copied(f'__builtin_offsetof({spelled}, {path})')})", count * POINTER_BYTES) for path, count in members]
-    return " && ".join(f"({place} >= {size} || {place} {IS_WHOLE})" for place, size in behind)
+    starts = [(copied(f"__builtin_offsetof({spelled}, {path})"), count * POINTER_BYTES) for path, count in members]
+    return " && ".join(f"({end} < {start} || {end} - {start} >= {size} || ({end} - {start}) {IS_WHOLE})" for start, size in starts)
 
 
 def _is_moved_by_bytes(place: dict, element: str) -> bool:
@@ -115,7 +120,7 @@ def whole_pointer_checks(root: dict) -> tuple[Wrap, ...]:
     writers, records = {**LIBRARY, **_writers_of_the_project(root)}, records_by_name([inner(root)])
     checks: list[Wrap] = []
     for call, is_constant in evaluated_nodes(root):
-        writer = None if is_constant or call["kind"] != CALL else writers.get(library_name(call))
+        writer = None if is_constant else _writer(call, writers)
         if writer is not None:
             arguments = inner(call)[1:]
             places = [arguments[place] for place in writer.places]
