@@ -7,16 +7,19 @@ from check_agreement_support import checked_text
 from handed_arrays_support import program_of, wrongly_judged
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
 from inductive_gate_support import codes
+from library_model_support import symbol_table
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.array_flows import followed_slots
 from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
+from leanc.rules.named_arrays import ARRAY_GIVEN, ELEMENT_FITS
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -52,6 +55,17 @@ def test_a_function_knows_the_array_that_its_caller_or_its_callee_names(tmp_path
 def test_a_program_without_an_array_that_reaches_a_library_call_through_a_function_keeps_its_text(tmp_path, code):
     read = checked_text(tmp_path, program_of([(code, 1)]), ())
     assert not followed_slots(read.tells.array_flows) and "__VERIFIER_array_" not in read.text
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_memory_models_see_no_other_object_and_no_other_size(tmp_path):
+    code = "struct shape s = {0}; fill@(s.cells[0], b * sizeof(int)); clear@(rows@(p), 12); zero@(s.cells[1], b); mark@(p->rows, 2); s.at[1].x = total@(s.at, b); *place@(p, 1) = 0;"
+    text = program_of([(code, 3)])
+    checked = checked_text(tmp_path, text, ()).text
+    assert ARRAY_GIVEN in checked and ELEMENT_FITS in checked
+    (tmp_path / "raw.i").write_text(text)
+    (tmp_path / "checked.i").write_text(checked)
+    assert object_sizes([symbol_table(tmp_path, "raw.i")]) == object_sizes([symbol_table(tmp_path, "checked.i")])
 
 
 HEADER = "#ifndef W_H\n#define W_H\n#include <stddef.h>\n#include <string.h>\nstruct w_line { char mark[2]; char name[4]; char full[12]; };\n"

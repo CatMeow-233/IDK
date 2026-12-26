@@ -26,7 +26,7 @@ from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, POINTER, PointerVar
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 
 __all__ = [
-    "ARRAY_CHECK_FUNCTIONS", "BYTES_BETWEEN", "COMPARED_BYTES", "NamedArrayChecks", "has_array_checks", "library_access_checks",
+    "ARRAY_CHECK_FUNCTIONS", "ARRAY_GIVEN", "BYTES_BETWEEN", "COMPARED_BYTES", "ELEMENT_FITS", "NamedArrayChecks", "has_array_checks", "library_access_checks",
     "variables_set_inside",
 ]
 

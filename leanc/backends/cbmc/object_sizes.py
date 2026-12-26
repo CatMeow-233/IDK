@@ -14,6 +14,7 @@ from leanc.backends.cbmc.symbol_table import (
 )
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
+from leanc.rules.named_arrays import ELEMENT_FITS
 from leanc.rules.record_layout import BITS_PER_BYTE
 
 __all__ = ["ALLOCATORS", "CBMC_LONGEST_FLATTENED_ARRAY", "ObjectSizes", "object_sizes"]
@@ -283,7 +284,7 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             if symbol.type_id in SEQUENCE_TYPES | RECORD_TAG_TYPES:
                 elements.append(_element(types, symbol.type_node))
             elements += [_element(types, node) for node in [*literals, *_addressed_objects(parts)]]
-            measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined)
+            measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined | {ELEMENT_FITS})
             whole = [node for node in (symbol.type_node, *literals) if node_id(node) in RECORD_TAG_TYPES]
             measured_elements += [_array_element(types, node) for node in measured]
             moved += [_array_element(types, node) for node in _moved_types(value)]
