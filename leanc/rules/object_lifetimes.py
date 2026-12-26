@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -15,7 +15,8 @@ from leanc.rules.preprocessor import Origin, origin_lines
 
 __all__ = [
     "COMPOUND_LITERAL", "COMPUTED_JUMP", "HOP_PREFIX", "JUMP_INSIDE_AN_EXPRESSION", "JUMP_OUT_OF_A_DECLARATION", "KEPT_BY_A_CONDITION",
-    "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "block_ends", "goto_behind", "refuse_outliving_temporaries",
+    "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "Kept", "around_a_call", "block_ends", "declared_in", "goto_behind",
+    "refuse_outliving_temporaries",
 ]
 
 LABEL, GOTO, COMPUTED_GOTO = "LabelStmt", "GotoStmt", "IndirectGotoStmt"
@@ -25,6 +26,7 @@ STATEMENT_EXPRESSION = "StmtExpr"
 COMPOUND_LITERAL = "CompoundLiteralExpr"
 TEMPORARY = "prvalue"
 HOP_PREFIX = f"{INSERTED_PREFIX}hop"
+VOID, NO_VALUE, POINTER = "void", "(void)0", "*"
 END_OF_A_DO_LOOP = "while"
 OUTLIVES_ITS_EXPRESSION = (
     "`{code}` points into a value that a function returned: the value ends with the full expression, but CBMC keeps it to the end of the "
@@ -50,6 +52,16 @@ _HOP_RE = re.compile(rf"{HOP_PREFIX}_\d+_\w+")
 _SEMICOLON_RE = re.compile(rb"\s*+;")
 
 Path = tuple[dict, ...]
+
+
+class Kept(NamedTuple):
+    kind: str
+    name: str
+    value: str = "0"
+
+    @property
+    def declared(self) -> str:
+        return f"{self.kind}{'' if self.kind.endswith(POINTER) else ' '}{self.name}"
 
 
 class _Block(NamedTuple):
@@ -214,6 +226,26 @@ def _keeps_a_literal(node: dict) -> bool:
 def _repeated_header(statement: dict) -> list[dict]:
     header, _ = _header_and_bodies(statement)
     return [part for part in header if statement["kind"] != FOR or part is not statement["inner"][0]]
+
+
+def declared_in(block: dict, declarations: str) -> Wrap:
+    start = source_offset(block) + block["range"]["begin"]["tokLen"]
+    return Wrap(start, start, "", f" {declarations.rstrip()}")
+
+
+def around_a_call(
+    call: dict, block: dict, variables: Iterable[Kept], result: tuple[str, str], asserted: Iterable[tuple[str, str]], prototypes: str = ""
+) -> tuple[Wrap, tuple[Wrap, ...]]:
+    kind, name = result
+    own, kept, given = ([], "", NO_VALUE) if kind == VOID else ([Kept(kind, name)], f"{name} = ", name)
+    variables, begin, end = list(variables), source_offset(call), end_offset(call)
+    declared = "".join([*(f"{variable.declared}; " for variable in (*own, *variables)), prototypes])
+    started = "".join(f"{variable.name} = {variable.value}, " for variable in variables)
+    asserts = "".join(f'__CPROVER_assert({condition}, "{failure}"), ' for condition, failure in asserted)
+    opening, closing = f"({started}{kept}(", f"), {asserts}{given})"
+    if any(node["kind"] == COMPOUND_LITERAL for node in nodes(call)):
+        return Wrap(begin, end, opening, closing), (declared_in(block, declared),)
+    return Wrap(begin, end, f"({{ {declared}{opening}", f"{closing}; }})"), ()
 
 
 def refuse_outliving_temporaries(root: dict, text: str) -> None:

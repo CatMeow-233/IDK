@@ -20,6 +20,12 @@ __CPROVER_size_t __VERIFIER_bytes_between(const char *from, const char *to)
 __CPROVER_HIDE:;
     return (__CPROVER_size_t)(__CPROVER_POINTER_OFFSET(to) - __CPROVER_POINTER_OFFSET(from));
 }
+const char *__VERIFIER_array_behind(const char *place, const char *array, _Bool steps_back)
+{
+__CPROVER_HIDE:;
+    __CPROVER_ssize_t at = (__CPROVER_ssize_t)__CPROVER_POINTER_OFFSET(place), start = (__CPROVER_ssize_t)__CPROVER_POINTER_OFFSET(array);
+    return at < start || (at == start && steps_back) ? 0 : array;
+}
 _Bool __VERIFIER_bytes_fit(const char *place, const char *array, __CPROVER_size_t size, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;

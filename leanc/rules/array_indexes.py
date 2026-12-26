@@ -21,7 +21,7 @@ from leanc.rules.inserted_checks import (
 )
 from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_ENDS, TEXT_READERS, TEXT_WRITERS
 from leanc.rules.member_arrays import ElementKinds
-from leanc.rules.object_lifetimes import COMPOUND_LITERAL
+from leanc.rules.object_lifetimes import COMPOUND_LITERAL, Kept, around_a_call
 from leanc.rules.printf_formats import (
     NO_LIMIT, STAR, conversions, lengths_behind_the_format, most_read, parsed_format, read_arguments,
 )
@@ -188,9 +188,8 @@ class _NamedArrays(NamedTuple):
 class _CheckedCall:
     call: dict
     blocks: list[dict]
-    declared: list[str] = field(default_factory=list)
-    started: list[str] = field(default_factory=list)
-    asserted: list[str] = field(default_factory=list)
+    variables: list[Kept] = field(default_factory=list)
+    asserted: list[tuple[str, str]] = field(default_factory=list)
     wraps: list[Wrap] = field(default_factory=list)
 
     @property
@@ -202,9 +201,8 @@ class _CheckedCall:
         return f"{INSERTED_PREFIX}result{self.number}"
 
     def declare(self, type_name: str, what: str, value: str = "0") -> str:
-        name = f"{INSERTED_PREFIX}{what}{self.number}_{len(self.declared)}"
-        self.declared.append(f"{type_name}{name}; ")
-        self.started.append(f"{name} = {value}, ")
+        name = f"{INSERTED_PREFIX}{what}{self.number}_{len(self.variables)}"
+        self.variables.append(Kept(type_name, name, value))
         return name
 
     def keep(self, node: dict, type_name: str, what: str) -> str:
@@ -213,25 +211,23 @@ class _CheckedCall:
         return name
 
     def place_and_length(self, named: _NamedArrays) -> tuple[str, str]:
-        place = "".join(["(0", *(f" {sign} {self.keep(step, 'long ', 'step')}" for sign, step in named.steps), ")"])
+        place = "".join(["(0", *(f" {sign} {self.keep(step, 'long', 'step')}" for sign, step in named.steps), ")"])
         if len(named.lengths) == 1:
             return place, f"{named.lengths[0][1]}"
-        length = self.declare("long ", "length", UNKNOWN_LENGTH)
+        length = self.declare("long", "length", UNKNOWN_LENGTH)
         self.wraps += [_around(node, f"({length} = {known}, ", ")") for node, known in named.lengths if known is not None]
         return place, length
 
     def check(self, condition: str, failure: str) -> None:
-        self.asserted.append(f'__CPROVER_assert({condition}, "{failure}"), ')
+        self.asserted.append((condition, failure))
 
     def inserted(self) -> TextChecks:
         if not self.asserted:
             return TextChecks(tuple(self.wraps))
-        declared = "".join([f"{spelled_type(self.call['type'])} {self.result}; ", *self.declared])
-        opening, closing = f"({''.join(self.started)}{self.result} = (", f"), {''.join(self.asserted)}{self.result})"
-        if all(node["kind"] != COMPOUND_LITERAL for node in nodes(self.call)):
-            return TextChecks((_around(self.call, f"({{ {declared}{opening}", f"{closing}; }})"), *self.wraps))
-        start = source_offset(self.blocks[-1]) + self.blocks[-1]["range"]["begin"]["tokLen"]
-        return TextChecks((_around(self.call, opening, closing), *self.wraps), (Wrap(start, start, f" {declared}", ""),))
+        result = spelled_type(self.call["type"]), self.result
+        prototypes = DECLARED_TEXT_ENDS if any(TEXT_ENDS in condition for condition, _ in self.asserted) else ""
+        around, declarations = around_a_call(self.call, self.blocks[-1], self.variables, result, self.asserted, prototypes)
+        return TextChecks((around, *self.wraps), declarations)
 
 
 @dataclass(frozen=True)
@@ -302,7 +298,6 @@ class TextArrays:
         if named.is_known:
             kept = checked.keep(text, "const char *", "text")
             checked.check(f"{TEXT_ENDS}({', '.join((kept, *checked.place_and_length(named), most))})", TEXT_WITHOUT_AN_END)
-            checked.declared.append(DECLARED_TEXT_ENDS)
 
     def strings_end_inside(self, checked: _CheckedCall, format_literal: dict, arguments: list[dict]) -> None:
         while format_literal["kind"] in (PARENTHESES, *CASTS):
@@ -319,7 +314,7 @@ class TextArrays:
             if length is not None:
                 lengths[at] = length
             else:
-                kept = checked.keep(arguments[at - 1], "int ", "precision") if precision == STAR else precision
+                kept = checked.keep(arguments[at - 1], "int", "precision") if precision == STAR else precision
                 self.ends_inside(checked, argument, most_read(kept))
         if lengths:
             checked.wraps.append(_around(format_literal, "", f' "\\0" "{lengths_behind_the_format(lengths)}"'))
@@ -329,7 +324,7 @@ class TextArrays:
         if not named.is_known:
             return
         place, length = checked.place_and_length(named)
-        given = ANY_SIZE if size is None else checked.keep(size, "unsigned long ", "size")
+        given = ANY_SIZE if size is None else checked.keep(size, "unsigned long", "size")
         is_short = f"{checked.result} < {length} - {place} || {given} <= (unsigned long)({length} - {place})"
         checked.check(f"{length} < 0 || ({place} >= 0 && {place} <= {length} && ({is_short}))", TEXT_BEYOND_THE_ARRAY)
 

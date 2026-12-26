@@ -12,16 +12,23 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, INITIALISER_LIST, PARENTHESES, children
 
-__all__ = ["BLOCK", "NULL_POINTER", "POINTER", "PointerVariables", "Source", "sources", "table_of"]
+__all__ = ["BLOCK", "NULL_POINTER", "POINTER", "CastOfAPlace", "PointerVariables", "Source", "sources", "table_of"]
 
-BLOCK, SWITCH, STATEMENT_EXPRESSION = "CompoundStmt", "SwitchStmt", "StmtExpr"
+BLOCK, STATEMENT_EXPRESSION = "CompoundStmt", "StmtExpr"
 CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE = frozenset({"ConditionalOperator", "ChooseExpr"}), "BinaryConditionalOperator"
 POINTER, POINTER_TO_AN_ARRAY, END_OF_AN_ARRAY_TYPE = "*", "(*", "]"
-ASSIGNMENT, ONLY_THE_LAST, SUMS = "=", ",", frozenset({"+", "-"})
-CASTS_OF_A_POINTER, NULL_POINTER = frozenset({"BitCast", "NoOp"}), "NullToPointer"
+ASSIGNMENT, ONLY_THE_LAST, BACK = "=", ",", "-"
+SUMS = frozenset({"+", BACK})
+OTHER_TYPE, NULL_POINTER = "BitCast", "NullToPointer"
+CASTS_OF_A_POINTER = frozenset({OTHER_TYPE, "NoOp"})
 RETURNS_ITS_FIRST_ARGUMENT = frozenset(
     {"strcpy", "strncpy", "strcat", "strncat", "strchr", "strrchr", "memcpy", "memmove", "memset", "__builtin_memset"}
 )
+
+
+class CastOfAPlace(NamedTuple):
+    node: dict
+    steps_back: bool
 
 
 class Source(NamedTuple):
@@ -29,10 +36,12 @@ class Source(NamedTuple):
     array: dict | None = None
     variable: str | None = None
     is_moved: bool = False
+    steps_back: bool = False
+    casts: tuple[CastOfAPlace, ...] = ()
 
     @property
     def is_decayed(self) -> bool:
-        return self.array is not None and without_parentheses(self.node) is self.array
+        return self.node.get("castKind") == ARRAY_DECAY
 
     @property
     def is_a_row(self) -> bool:
@@ -83,25 +92,26 @@ def _moved(node: dict) -> list[dict]:
     return parts[1:2] if node["kind"] == CALL and called_function(node) in RETURNS_ITS_FIRST_ARGUMENT else []
 
 
-def _source(node: dict, is_moved: bool) -> Source:
+def _source(node: dict) -> Source:
     parts = children(node)
     if node.get("castKind") == ARRAY_DECAY:
-        return Source(parts[0], without_parentheses(parts[0]), is_moved=is_moved)
+        return Source(node, without_parentheses(parts[0]))
     if node["kind"] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF and _is_an_array(without_parentheses(parts[0])):
-        return Source(node, without_parentheses(parts[0]), is_moved=is_moved)
+        return Source(node, without_parentheses(parts[0]))
     if node.get("castKind") == LOAD or node.get("opcode") in STEPS or node["kind"] == COMPOUND_ASSIGNMENT:
         return Source(node, variable=_variable(parts[0]), is_moved=True)
     return Source(node)
 
 
-def sources(pointer: dict, is_moved: bool = False) -> Iterator[Source]:
+def sources(pointer: dict) -> Iterator[Source]:
     passed_on, moved = _passed_on(pointer), _moved(pointer)
-    for part in passed_on:
-        yield from sources(part, is_moved)
-    for part in moved:
-        yield from sources(part, is_moved=True)
+    for source in chain.from_iterable(map(sources, passed_on)):
+        is_cast = source.is_moved and pointer.get("castKind") == OTHER_TYPE
+        yield source._replace(casts=(*source.casts, CastOfAPlace(pointer, source.steps_back))) if is_cast else source
+    for source in chain.from_iterable(map(sources, moved)):
+        yield source._replace(is_moved=True, steps_back=source.steps_back or pointer.get("opcode") == BACK)
     if not passed_on and not moved:
-        yield _source(pointer, is_moved)
+        yield _source(pointer)
 
 
 def table_of(row: dict) -> Iterator[Source]:
@@ -136,5 +146,5 @@ class PointerVariables:
             elif node["kind"] == BINARY_OPERATOR and node["opcode"] == ASSIGNMENT:
                 place, value = children(node)
                 found.values.setdefault(_variable(place) or "", []).append(value)
-            pending.extend((part, part if part["kind"] == BLOCK and node["kind"] != SWITCH else block) for part in inner(node))
+            pending.extend((part, part if part["kind"] == BLOCK else block) for part in inner(node))
         return found

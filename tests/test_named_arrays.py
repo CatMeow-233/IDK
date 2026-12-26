@@ -29,10 +29,11 @@ char *strcpy(char *, const char *); char *strncpy(char *, const char *, size_t);
 void *memcpy(void *, const void *, size_t); void *memmove(void *, const void *, size_t); void *memset(void *, int, size_t); void bzero(void *, size_t);
 int memcmp(const void *, const void *, size_t); int strcmp(const char *, const char *); int strncmp(const char *, const char *, size_t);
 int strcasecmp(const char *, const char *); int strncasecmp(const char *, const char *, size_t); size_t strlen(const char *); char *strchr(const char *, int); char *strrchr(const char *, int);
-int puts(const char *); long time(long *); long strtol(const char *, char **, int); int step(int *k) { return (*k)++; }
+int puts(const char *); int snprintf(char *, size_t, const char *, ...); long time(long *); long strtol(const char *, char **, int); int step(int *k) { return (*k)++; }
 struct inner { char code[4]; }; struct last { int id; char hack[1]; }; struct open { int id; char tail[]; };
 typedef char *text;
-struct item { char name[4], full[8], rows[3][4], cube[2][2][4]; int cells[3]; point points[2]; struct inner inner; long times[2]; char *ends[2], word[8]; int id; };
+struct item { char name[4], full[8], rows[3][4], cube[2][2][4]; int cells[3]; point points[2]; struct inner inner; long times[2]; char *ends[2], word[8]; int id; struct last lasts[2]; };
+typedef struct { short count; char text[6]; } line;
 static struct item zero, ab = {"ab", "abcdefg", {"ab", "ab", "ab"}, {{"ab"}}, {0}, {{0}}, {"ab"}, {0}, {0}, "abcdefg", 7};
 static struct item full = {"abcd", "efg", {"abcd", "abcd", "abcd"}, {{"abcd"}}, {0}, {{0}}, {"abcd"}, {0}, {0}, "abcdefg", 7};
 """
@@ -55,6 +56,7 @@ VARIABLES = {
     "char (*row)[4] = p->rows + a;": ("*row", lambda a: 4), "char *at = p->name; ": ("at++", lambda a: 4), "char *at;": ("(at = p->name)", lambda a: 4), "char *at = {p->name};": ("at + a", lambda a: 4 - a),
     "char *at = p->name; switch (a) { case 0: at++; }": ("at", lambda a: 4 if a else 3), "int *at = p->cells;": ("(char *)(at + a)", lambda a: 12 - 4 * a),
 }
+KEY_TO_ITEM = "struct item *back = (struct item *)(key - __builtin_offsetof(struct item, {})); memset(back, 0, {});"
 CALLS = {
     "strcpy(p->name, text);": lambda b: b > 3, "strcpy(big, q->name);": lambda b: True, "strcpy(big, p->name);": lambda b: False,
     "strcat(p->name, text);": lambda b: b > 1, "strcat(strcpy(p->name, \"a\"), text);": lambda b: b > 2,
@@ -77,15 +79,31 @@ CALLS = {
     "memmove(p->rows[0], p->rows[1], 2 * sizeof p->rows[0]);": lambda b: False, "time(&p->times[b & 3]);": lambda b: (b & 3) > 1,
     "(void)strtol(\"7\", p->ends + (b & 3), 10);": lambda b: (b & 3) > 1, "(void)__atomic_load_n(&p->cells[b & 3], 5);": lambda b: b & 3 == 3,
     "__sync_fetch_and_add(&p->cells[b & 3], 1);": lambda b: b & 3 == 3, "__atomic_store_n(p->cells + (b & 3), 1, 5);": lambda b: b & 3 == 3,
+    "strncpy(b & 1 ? p->name : p->full, text, 6);": lambda b: b & 1 == 1, "strncpy(b & 1 ? p->full : p->name, text, 6);": lambda b: b & 1 == 0,
+    "strcpy(p->name, \"four\");": lambda b: True, "strcpy(p->lasts[0].hack, text);": lambda b: True,
+    "strcpy(memset(p->name, 0, 4), text);": lambda b: b > 3, "strcat(strncpy(p->name, \"a\", 2), text);": lambda b: b > 2, "strcpy(memcpy(p->name, \"a\", 2), text);": lambda b: b > 3,
+    "strcpy(memmove(p->name, \"a\", 2), text);": lambda b: b > 3, "strcpy(strcat(p->name, \"c\"), text);": lambda b: b > 3, "strcpy(strncat(p->name, \"c\", 1), text);": lambda b: b > 3,
+    "strcpy(strrchr(p->name, 'b'), text);": lambda b: b > 2, "char *at = p->rows[0]; char (*rows)[4] = (char (*)[4])big; at = rows[1]; memset(at, 0, 4 * b);": lambda b: False,
+    "char **end = p->ends; if (b & 1) end = 0; (void)strtol(\"7\", end, 10);": lambda b: False, "<% char *at = p->name; strcpy(at, text); %>": lambda b: b > 3,
+    "switch (b) { char *at; default: at = p->name; strcpy(at, text); }": lambda b: b > 3, "char *at = p->name, **to = &at; *to = big; strcpy(at, text);": lambda b: False,
+    "(void)strlen((struct inner){\"ab\"}.code);": lambda b: False, "(void)strlen((struct item){\"abcd\", \"x\"}.name);": lambda b: True,
+    "(void)strcmp(p->name, (struct inner){\"ab\"}.code);": lambda b: False, "strcpy(p->name, (char[2][8]){\"no\", \"later\"}[b & 1]);": lambda b: b & 1 == 1,
+    "{strcat(strcpy((char[8]){0}, p->name), \"c\");}": lambda b: False, "const char *at = (const char[2][4]){\"off\", \"on\"}[b & 1]; puts(at); (void)strlen(at);": lambda b: False,
+    "for (int i = 0; i < 2; i++) strcpy(p->rows[i], (struct inner){\"ab\"}.code);": lambda b: False, "bzero((struct item[2]){0}[b & 1].name, b);": lambda b: b > 4,
+    "char *key = p->full; " + KEY_TO_ITEM.format("full", "sizeof *back"): lambda b: False, "char *key = p->name; " + KEY_TO_ITEM.format("name", "sizeof *back"): lambda b: False,
+    "void *start = p->full - 4; struct item *back = start; memset(back, 0, sizeof *back);": lambda b: False,
+    "memset((line *)((char *)&p->rows[1] - 6), 0, sizeof(line));": lambda b: False, "struct item *back = (struct item *)p->name; memset(back, 0, 4 + b);": lambda b: True,
+    "struct inner *end = (struct inner *)(p->name + 4 + (b & 3) - sizeof *end); memset(end, 0, sizeof *end);": lambda b: b & 3 != 0,
 }
 UNCHANGED = (
     "char own[4]; strcpy(own, s);", "memcpy(d, s, n);", 'strcpy(l->hack, "ab");', "memset(o->tail, 0, n);", "memset(p->name, 0, 4);", 'strcmp(p->name, "abc");',
     "memset(&p->id, 0, n);", "__CPROVER_assume(strlen(p->name) < 4);", "char *at = d; strcpy(at, s);", "strncmp(p->name, s, 4);", "memset(p->cells, 0, 12);", 'strcpy(d, "ab");', 'strcpy(p->name, "abc");', "memcpy(d, p, sizeof *p);",
-    "memset(p->cells, 0, sizeof p->cells);", "memcpy(p->name, s, sizeof(p->name));", "memset(p->rows, 0, sizeof p->rows);", "strncpy(p->full, s, sizeof p->full - 1);", "memcpy(p->name, s, sizeof(int));",
+    'char *at = p->name; snprintf(p->full, 8, "%s", s);', "memset(p->cells, 0, sizeof p->cells);", "memcpy(p->name, s, sizeof(p->name));", "memset(p->rows, 0, sizeof p->rows);", "strncpy(p->full, s, sizeof p->full - 1);", "memcpy(p->name, s, sizeof(int));",
 )
 NOT_SURELY_INSIDE = (
     "memset(p->points, 0, sizeof p->points);", "memcpy(p->name, s, sizeof s);", "memcpy(p->name, s, sizeof(char *));", "memset(p->name, 0, sizeof p->full);", "memcpy(p->name, s, sizeof(text));",
     "strncpy(p->name, s, sizeof(int) - sizeof(long));", "memset(p->cells, 0, sizeof p->cells + 1);", "memcpy(p->name, s, sizeof(char[n]));", "char *at = p->full; memset(at, 0, sizeof p->full);",
+    'char *at = p->name; snprintf(n ? p->full : at, 8, "%s", s);', 'char *at = p->name; snprintf(n ? at : p->full, 8, "%s", s);',
 )
 NO_POINTER_INTO_AN_ARRAY = {"free", "realloc", "fputc", "putc", TEXT_ENDS}
 WRONG = {
@@ -174,6 +192,15 @@ def test_a_call_that_cbmc_checks_itself_or_that_surely_stays_inside_gets_no_chec
 def test_a_call_whose_size_does_not_say_that_it_stays_inside_gets_a_check(tmp_path, code):
     text = f"{DECLARATIONS}void f(struct item *p, const char *s, size_t n) {{ {code} }}\n"
     assert _names(checked_text(tmp_path, text, ()).text)
+
+
+@pytest.mark.parametrize(
+    "declared, call",
+    [("char *strcpy(char *);", "strcpy(p->name)"), ("void *memcpy(void *, void *);", "memcpy(p->name, p)"), ("int strlen(void);", "strlen()")],
+)
+def test_a_call_with_too_few_arguments_gets_no_check(tmp_path, declared, call):
+    text = f"{declared} struct item {{ char name[4], full[8]; }}; void f(struct item *p) {{ {call}; }}\n"
+    assert not _names(checked_text(tmp_path, text, ()).text)
 
 
 @pytest.mark.usefixtures("needs_cbmc")

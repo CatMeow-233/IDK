@@ -10,14 +10,17 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.array_indexes import Arrays, TextArrays
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
-from leanc.rules.clang_nodes import BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses
+from leanc.rules.clang_nodes import (
+    ARRAY_DECAY, BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses,
+)
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, children, end_offset, source_offset
 from leanc.rules.constant_values import EvaluatedCode, Number
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_NAMED_ARRAY, copied
 from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_READERS
 from leanc.rules.member_arrays import ElementKinds
+from leanc.rules.object_lifetimes import Kept, around_a_call, declared_in
 from leanc.rules.pointer_checks import code_of_assumptions
-from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, POINTER, PointerVariables, Source, sources, table_of
+from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, POINTER, CastOfAPlace, PointerVariables, Source, sources, table_of
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 
 __all__ = [
@@ -26,29 +29,31 @@ __all__ = [
 ]
 
 STRING_LITERAL, ATOMIC_ACCESS, LOCKED_ACCESS_PREFIX = "StringLiteral", "AtomicExpr", "__sync_"
-VOID, SIZE_TYPE, NO_LIMIT, SIZEOF, LESS = "void", "unsigned long", "~0ul", "sizeof", "-"
-OPENING_BRACE, UNNAMED = b"{", "("
-PLACE_TYPE = "const char *"
-BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES, BYTES_BETWEEN = (
-    f"__VERIFIER_{name}" for name in ("bytes_fit", "rows_fit", "text_fits", "search_fits", "printed_fits", "compared_bytes", "bytes_between")
+SIZE_TYPE, NO_LIMIT, SIZEOF, LESS = "unsigned long", "~0ul", "sizeof", "-"
+UNNAMED, POINTER_TO_MORE = "(", "(*"
+PLACE_TYPE, TRUTH_TYPE = "const char *", "_Bool"
+BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES, BYTES_BETWEEN, ARRAY_BEHIND = (
+    f"__VERIFIER_{name}"
+    for name in ("bytes_fit", "rows_fit", "text_fits", "search_fits", "printed_fits", "compared_bytes", "bytes_between", "array_behind")
 )
 _ARRAY = (PLACE_TYPE, SIZE_TYPE)
-_PARAMETERS = {
-    BYTES_FIT: (PLACE_TYPE, *_ARRAY, SIZE_TYPE),
-    ROWS_FIT: (PLACE_TYPE, *_ARRAY, *_ARRAY, SIZE_TYPE),
-    TEXT_FITS: (PLACE_TYPE, *_ARRAY, SIZE_TYPE),
-    SEARCH_FITS: (PLACE_TYPE, *_ARRAY, PLACE_TYPE),
-    PRINTED_FITS: (PLACE_TYPE, *_ARRAY, SIZE_TYPE, SIZE_TYPE),
+_PROTOTYPES = {
+    BYTES_FIT: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, SIZE_TYPE),
+    ROWS_FIT: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, *_ARRAY, SIZE_TYPE),
+    TEXT_FITS: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, SIZE_TYPE),
+    SEARCH_FITS: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, PLACE_TYPE),
+    PRINTED_FITS: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, SIZE_TYPE, SIZE_TYPE),
+    COMPARED_BYTES: (SIZE_TYPE, TRUTH_TYPE, SIZE_TYPE),
+    BYTES_BETWEEN: (SIZE_TYPE, PLACE_TYPE, PLACE_TYPE),
+    ARRAY_BEHIND: (PLACE_TYPE, PLACE_TYPE, PLACE_TYPE, TRUTH_TYPE),
 }
-ARRAY_CHECK_FUNCTIONS = (*_PARAMETERS, COMPARED_BYTES, BYTES_BETWEEN, "__VERIFIER_room", "__VERIFIER_ends_among_eight")
-DECLARED_COMPARED_BYTES, COMPARED = f"{SIZE_TYPE} {COMPARED_BYTES}(_Bool, {SIZE_TYPE}); ", f"{COMPARED_BYTES}(0, 0)"
-DECLARED_BYTES_BETWEEN = f"{SIZE_TYPE} {BYTES_BETWEEN}({PLACE_TYPE}, {PLACE_TYPE}); "
-ARRAY, SIZE, TABLE, ROWS, PLACE, BYTES = "array", "size", "table", "rows", "place", "bytes"
+ARRAY_CHECK_FUNCTIONS = (*_PROTOTYPES, "__VERIFIER_room", "__VERIFIER_ends_among_eight")
+ARRAY, SIZE, TABLE, ROWS, PLACE, BYTES, RETURNED = "array", "size", "table", "rows", "place", "bytes", "returned"
 PARTS = ((ARRAY, SIZE), (TABLE, ROWS))
 OF_THE_ARRAY, OF_THE_TABLE = PARTS[:1], PARTS[1:]
 
 _KEPT = rf"({INSERTED_PREFIX}(?:{'|'.join(part for pair in PARTS for part in pair)})\d+)"
-_SET_RE, _DECLARED_RE = re.compile(rf"\b{_KEPT} = "), re.compile(rf"(?:{re.escape(PLACE_TYPE)}|{SIZE_TYPE} ){_KEPT} = ")
+_SET_RE, _DECLARED_RE = re.compile(rf"\b{_KEPT} = "), re.compile(rf"(?:{re.escape(PLACE_TYPE)}|{SIZE_TYPE} ){_KEPT}(?:;| = )")
 
 
 class Extent(Enum):
@@ -98,10 +103,13 @@ class _End(NamedTuple):
     parts: tuple[tuple[str, str], ...] = PARTS
 
     @property
-    def declared(self) -> str:
-        return "".join(
-            f"{PLACE_TYPE}{_name(start, self.number)} = 0; {SIZE_TYPE} {_name(size, self.number)} = 0; " for start, size in self.parts
-        )
+    def variables(self) -> list[Kept]:
+        return [Kept(kind, _name(part, self.number)) for pair in self.parts for kind, part in zip(_ARRAY, pair)]
+
+
+class _Cast(NamedTuple):
+    node: dict
+    steps_back_from: dict[int, bool]
 
 
 @dataclass(frozen=True)
@@ -113,10 +121,6 @@ class NamedArrayChecks:
 
 def _name(part: str, number: int) -> str:
     return f"{INSERTED_PREFIX}{part}{number}"
-
-
-def _call(check: str, *arguments: str) -> str:
-    return f"{check}({', '.join(arguments)})"
 
 
 def _around(node: dict, opening: str, closing: str) -> Wrap:
@@ -161,9 +165,13 @@ class _Function:
     code: EvaluatedCode
     texts: TextArrays
     pointers: PointerVariables
+    blocks: list[dict]
     numbers: dict[str, int] = field(default_factory=dict)
     ends: dict[str, tuple[Source, list[_End]]] = field(default_factory=dict)
+    casts: dict[str, _Cast] = field(default_factory=dict)
+    called: set[str] = field(default_factory=set)
     calls: list[Wrap] = field(default_factory=list)
+    declarations: list[Wrap] = field(default_factory=list)
     count: int = 0
 
     def next_number(self) -> int:
@@ -225,17 +233,16 @@ class _Function:
         for at, end in ends.items():
             self.follow(found[at], end)
         sizes = {use.size: _name(BYTES, ends[at].number) for at, use in access.items() if at in ends and use.size is not None}
+        result = _name(RETURNED, self.next_number())
         kept = {at: _name(PLACE, end.number) for at, end in ends.items() if not all(map(self.is_the_start_of_an_array, found[at]))}
-        conditions = [self.condition(access[at], end, kept.get(at), sizes.get(access[at].size, NO_LIMIT), arguments[at]) for at, end in ends.items()]
-        functions = dict.fromkeys(condition.partition("(")[0] for condition in conditions)
-        declared = "".join(f"_Bool {function}({', '.join(_PARAMETERS[function])}); " for function in functions)
-        declared += DECLARED_COMPARED_BYTES if any(COMPARED in condition for condition in conditions) else ""
-        declared += "".join(end.declared for end in ends.values()) + "".join(f"{PLACE_TYPE}{place} = 0; " for place in kept.values())
-        declared += "".join(f"{SIZE_TYPE} {size} = 0; " for size in sizes.values())
-        asserted = "".join(f'__CPROVER_assert({condition}, "{OUTSIDE_THE_NAMED_ARRAY}"); ' for condition in conditions)
-        kind = self.spelled_type(call)
-        result, value = ("", "") if kind == VOID else (f"{kind} {CHECKED_VALUE} = ", f"{CHECKED_VALUE}; ")
-        self.calls.append(_around(call, f"({{ {declared}{result}(", f"); {asserted}{value}}})"))
+        conditions = [self.condition(access[at], end, kept.get(at), sizes.get(access[at].size, NO_LIMIT), arguments[at], result) for at, end in ends.items()]
+        variables = [variable for end in ends.values() for variable in end.variables]
+        variables += [*(Kept(PLACE_TYPE, place) for place in kept.values()), *(Kept(SIZE_TYPE, size) for size in sizes.values())]
+        block = max((block for block in self.blocks if source_offset(block) <= source_offset(call) < end_offset(block)), key=source_offset)
+        asserted = [(condition, OUTSIDE_THE_NAMED_ARRAY) for condition in conditions]
+        around, declarations = around_a_call(call, block, variables, (self.spelled_type(call), result), asserted)
+        self.calls.append(around)
+        self.declarations += declarations
         for at, place in kept.items():
             self.calls.append(_around(arguments[at], f"(({self.spelled_type(arguments[at])})({place} = ({PLACE_TYPE})(", ")))"))
         for at, size in sizes.items():
@@ -243,26 +250,40 @@ class _Function:
             self.calls.append(_around(arguments[at], *(_kept_precision(size) if is_a_precision else (f"({size} = (", "))"))))
 
     def spelled_type(self, node: dict) -> str:
-        spelled = type_text(node)
-        return copied(f"__typeof__({self.texts.arrays.on_one_line(node)})") if UNNAMED in spelled else spelled
+        spelled, code = type_text(node), self.texts.arrays.on_one_line(node)
+        if UNNAMED not in spelled.replace(POINTER_TO_MORE, ""):
+            return spelled
+        return copied(f"__typeof__(&({code})[0])" if node.get("castKind") == ARRAY_DECAY else f"__typeof__({code})")
 
-    def condition(self, use: Use, end: _End, kept: str | None, size: str, argument: dict) -> str:
+    def call(self, name: str, *arguments: str) -> str:
+        self.called.add(name)
+        return f"{name}({', '.join(arguments)})"
+
+    def condition(self, use: Use, end: _End, kept: str | None, size: str, argument: dict, result: str) -> str:
         array, limit = _name(ARRAY, end.number), size if use.most is None else f"{use.most}ul"
         place = (kept or array, array, _name(SIZE, end.number))
         if use.extent is Extent.BYTES:
-            return _call(ROWS_FIT, *place, _name(TABLE, end.number), _name(ROWS, end.number), limit)
+            return self.call(ROWS_FIT, *place, _name(TABLE, end.number), _name(ROWS, end.number), limit)
         if use.extent in (Extent.STRING, Extent.COPIED):
-            return _call(TEXT_FITS, *place, limit)
+            return self.call(TEXT_FITS, *place, limit)
         if use.extent is Extent.FOUND:
-            return _call(SEARCH_FITS, *place, CHECKED_VALUE)
+            return self.call(SEARCH_FITS, *place, result)
         if use.extent is Extent.PRINTED:
-            return _call(PRINTED_FITS, *place, f"({SIZE_TYPE}){CHECKED_VALUE}", limit)
-        read = {Extent.RESULT: f"{CHECKED_VALUE} + 1", Extent.COMPARED: COMPARED}.get(use.extent)
-        return _call(BYTES_FIT, *place, read or copied(f"sizeof(*({self.texts.arrays.on_one_line(argument)}))"))
+            return self.call(PRINTED_FITS, *place, f"({SIZE_TYPE}){result}", limit)
+        if use.extent is Extent.COMPARED:
+            return self.call(BYTES_FIT, *place, self.call(COMPARED_BYTES, "0", "0"))
+        one_object = copied(f"sizeof(*({self.texts.arrays.on_one_line(argument)}))")
+        return self.call(BYTES_FIT, *place, f"{result} + 1" if use.extent is Extent.RESULT else one_object)
+
+    def gives_a_record(self, cast: CastOfAPlace) -> bool:
+        return self.texts.elements.is_a_record(self.texts.pointed_to(cast.node))
 
     def follow(self, read: Iterable[Source], end: _End) -> None:
         for source in filter(self.is_known, read):
             self.ends.setdefault(source.node["id"], (source, []))[1].append(end)
+            for cast in filter(self.gives_a_record, source.casts):
+                steps_back_from = self.casts.setdefault(cast.node["id"], _Cast(cast.node, {})).steps_back_from
+                steps_back_from[end.number] = steps_back_from.get(end.number, False) or cast.steps_back
             self.follow_variable(source.variable)
             if source.is_a_row and end.parts == PARTS:
                 self.follow(table_of(source.array), _End(end.number, OF_THE_TABLE))
@@ -280,31 +301,39 @@ class _Function:
                     self.ends.setdefault(source.node["id"], (source, []))[1].append(end)
 
     def array_checks(self) -> Iterable[Wrap]:
+        for cast, steps_back_from in self.casts.values():
+            arrays = [(_name(ARRAY, number), f"{is_a_step_back:d}") for number, is_a_step_back in steps_back_from.items()]
+            place = f"({PLACE_TYPE}){CHECKED_VALUE}"
+            kept = "".join(f"{array} = {self.call(ARRAY_BEHIND, place, array, steps_back)}; " for array, steps_back in arrays)
+            yield _around(cast, f"({{ __auto_type {CHECKED_VALUE} = (", f"); {kept}{CHECKED_VALUE}; }})")
         for source, ends in self.ends.values():
             if not self.is_known(source):
                 yield _around(source.node, "(" + "".join(f"{_name(ARRAY, end.number)} = 0, " for end in ends) + "(", "))")
             elif source.array is None:
                 yield _around(source.node, f"({''.join(self.copied_ends(self.numbers[source.variable], ends))}(", "))")
             else:
-                no_table = "".join(f"{_name(TABLE, end.number)} = 0; " for end in ends if source.is_a_row and end.parts == PARTS)
-                known = [_End(end.number, OF_THE_ARRAY) for end in ends] if source.is_a_row else ends
-                address, first, count = ("&", "[0]", self.texts.arrays.count(source.array)) if source.is_decayed else ("", "", "1")
-                size = self.texts.bytes_of_an_array(source.array)
-                size = f"{size}ul" if size else f"{BYTES_BETWEEN}(({PLACE_TYPE}){CHECKED_VALUE}, ({PLACE_TYPE})({CHECKED_VALUE} + {count}))"
-                opening = f"({{ {DECLARED_BYTES_BETWEEN if BYTES_BETWEEN in size else ''}{no_table}__auto_type {CHECKED_VALUE} = {address}("
-                pairs = ((_name(start, number), _name(length, number)) for number, parts in known for start, length in parts)
-                kept = "".join(f"{start} = ({PLACE_TYPE}){CHECKED_VALUE}; {length} = {size}; " for start, length in pairs)
-                yield _around(source.node, opening, f"){first}; {kept}{CHECKED_VALUE}; }})")
+                yield self.kept_array(source, ends)
+
+    def kept_array(self, source: Source, ends: list[_End]) -> Wrap:
+        no_table = "".join(f"{_name(TABLE, end.number)} = 0, " for end in ends if source.is_a_row and end.parts == PARTS)
+        known = [_End(end.number, OF_THE_ARRAY) for end in ends] if source.is_a_row else ends
+        [(first, _), *others] = pairs = [(_name(start, number), _name(size, number)) for number, parts in known for start, size in parts]
+        address, start, count = ("&", "[0]", self.texts.arrays.count(source.array)) if source.is_decayed else ("", "", "1")
+        value, size = f"({self.spelled_type(source.node)}){first}", self.texts.bytes_of_an_array(source.array)
+        size = f"{size}ul" if size else self.call(BYTES_BETWEEN, first, f"({PLACE_TYPE})({value} + {count})")
+        kept = "".join(f"{other} = {first}, " for other, _ in others) + "".join(f"{name} = {size}, " for _, name in pairs)
+        return _around(source.node, f"({no_table}{first} = ({PLACE_TYPE}){address}(", f"){start}, {kept}{value})")
 
     @staticmethod
     def copied_ends(variable: int, ends: Iterable[_End]) -> Iterable[str]:
         return (f"{_name(part, number)} = {_name(part, variable)}, " for number, parts in ends for pair in parts for part in pair)
 
-    def shadows(self, data: bytes) -> Iterable[Wrap]:
+    def shadows(self) -> Iterable[Wrap]:
+        if self.called:
+            prototypes = ((name, *_PROTOTYPES[name]) for name in _PROTOTYPES if name in self.called)
+            yield declared_in(self.blocks[0], "".join(f"{result} {name}({', '.join(given)}); " for name, result, *given in prototypes))
         for variable, number in self.numbers.items():
-            inside = source_offset(self.pointers.blocks[variable])
-            inside += 1 if data[inside : inside + 1] == OPENING_BRACE else 2
-            yield Wrap(inside, inside, "", f" {_End(number).declared.rstrip()}")
+            yield declared_in(self.pointers.blocks[variable], "".join(f"{kept.declared} = {kept.value}; " for kept in _End(number).variables))
 
 
 def variables_set_inside(code: str) -> list[str]:
@@ -316,22 +345,23 @@ def has_array_checks(text: str) -> bool:
 
 
 def library_access_checks(code: EvaluatedCode, elements: ElementKinds) -> NamedArrayChecks:
-    texts, data, assumed = TextArrays(Arrays.of(code), elements), code.text.encode("utf-8"), code_of_assumptions(code.root)
+    texts, assumed = TextArrays(Arrays.of(code), elements), code_of_assumptions(code.root)
     calls: list[Wrap] = []
     arrays: list[Wrap] = []
     variables: list[Wrap] = []
     for declaration in children(code.root):
-        if declaration["kind"] != FUNCTION_DECL or not any(part["kind"] == BLOCK for part in children(declaration)):
+        blocks = [node for node in nodes(declaration) if node["kind"] == BLOCK]
+        if declaration["kind"] != FUNCTION_DECL or not blocks:
             continue
         executed = {node["id"]: node for node in reversed(list(nodes(declaration))) if id(node) not in assumed}
         found = [(node, *_accesses(node)) for node in reversed(executed.values())]
         found = [(node, access, arguments) for node, access, arguments in found if access]
         if not found:
             continue
-        function = _Function(code, texts, PointerVariables.of(declaration))
+        function = _Function(code, texts, PointerVariables.of(declaration), blocks)
         for call, access, arguments in found:
             function.check_call(call, arguments, access)
         calls += function.calls
         arrays += function.array_checks()
-        variables += function.shadows(data)
+        variables += (*function.shadows(), *function.declarations)
     return NamedArrayChecks(tuple(calls), tuple(arrays), tuple(variables))
