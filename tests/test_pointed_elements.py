@@ -23,6 +23,7 @@ ELEMENTS = {
     "char *at = p->name; at[b - 1] = 0;": lambda b: b > 4, "char *at = p->name + b; at[-1] = 0;": lambda b: b > 4, "char *at = p->full + b; *--at = 0; at[-1] = 0;": lambda b: b < 2,
     "struct { unsigned n : 3; } k = {b & 7}; char *at = p->name; at[k.n] = 0; (b & 3)[at] = 0;": lambda b: 3 < b < 8, "char *at = p->name; (b - 1)[at] = 0;": lambda b: b > 4,
     "*(p->name + b) = 0;": lambda b: b > 3, "*(b & 1 ? p->name + b : p->full) = 0;": lambda b: b in (5, 7), "*place@(p, 0) = 0; *(place@(p, 0) + b) = 0;": lambda b: b > 3,
+    "char *one = p->name, *two = p->full; *(b & 1 ? one + b : two + b) = 0;": lambda b: b in (5, 7, 8), "char *one = p->name, *two = p->full; (b & 1 ? one : two)[b] = 0;": NONE,
     "char *at = p->name; int i = b - 1; at[i++] = 0;": lambda b: b > 4, "char *at = p->name; unsigned long n = b; at[n - 2] = 0;": lambda b: b in (1, 6, 7, 8), "char *at; *(at = p->name + b) = 0;": lambda b: b > 3,
     f"{SHAPE}struct point *at = s.at; (at + b)->x = 1;": lambda b: b > 2, f"{SHAPE}struct point *at = s.at; at[b].y = 1;": lambda b: b > 2, f"{SHAPE}struct point *at = &s.at[1]; at += b - 1; at->x = 0;": lambda b: b > 2,
     "char (*rows)[4] = p->rows; rows[b - 1][0] = 1;": lambda b: b > 3, "char (*rows)[4] = p->rows; rows += b - 1; (*rows)[2] = 1;": lambda b: b > 3, "char *at = p->name; at[b] += 1; at[0]++;": lambda b: b > 3,
