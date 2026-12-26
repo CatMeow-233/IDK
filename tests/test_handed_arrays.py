@@ -14,7 +14,8 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.program_inputs import prepare_inputs
-from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive import build as build_module, run_inductive
+from leanc.backends.inductive.preprocess import converted_text
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.array_flows import followed_slots
@@ -161,7 +162,7 @@ ONLY_ONE_HARNESS = {
 @pytest.mark.parametrize("more, outcome", [("0", Outcome.PASS), ("1", Outcome.INCONCLUSIVE)])
 @pytest.mark.parametrize("bounded", ["another array", "the same array"])
 @pytest.mark.parametrize("name", ONLY_ONE_HARNESS)
-def test_the_inductive_harness_hands_arrays_over_whatever_the_bounded_one_does(tmp_path, name, bounded, more, outcome):
+def test_the_inductive_harness_hands_arrays_over_whatever_the_bounded_one_does(tmp_path, monkeypatch, name, bounded, more, outcome):
     function, text, call, failure = ONLY_ONE_HARNESS[name]
     source = tmp_path / "tally.c"
     source.write_text(text, encoding="utf-8")
@@ -171,7 +172,15 @@ def test_the_inductive_harness_hands_arrays_over_whatever_the_bounded_one_does(t
     data = tally_spec_data((function,))
     ctx = tally_context(tmp_path, data=data, source=source, contracts=json.dumps({"loops": loops}), extra={**harnesses, TALLY_HEADER: PAIR_HEADER})
     prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    texts_with_every_array = set()
+
+    def recorded(*given, every_array: bool, **options):
+        texts_with_every_array.add(every_array)
+        return converted_text(*given, every_array=every_array, **options)
+
+    monkeypatch.setattr(build_module, "converted_text", recorded)
     result = run_inductive(ctx)
     assert result.outcome is outcome, result.summary
+    assert texts_with_every_array == {bounded == "another array"}
     if outcome is not Outcome.PASS:
         assert Reason.PROPERTY_UNPROVED in codes(result) and failure in result.summary
