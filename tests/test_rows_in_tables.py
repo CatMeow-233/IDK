@@ -21,7 +21,7 @@ ROWS = {
     "struct { struct node at[3][2]; int end[20]; } grid = {{{{\"a\", 1}}}}; struct node (*line)[2] = grid.at; line[b % 7]->value = 1;": lambda b: b % 7 > 2,
 }
 FLAT = {
-    "flat@(p->rows[0], b - 1, \"ab\");": BEYOND_THREE, "flat@(&p->rows[0][0], 1, text);": BEYOND_THREE, "flat@(p->rows[2], -1, text);": BEYOND_THREE, "flat@(p->rows[1], -(b & 3), \"ab\");": lambda b: b & 3 > 1,
+    "flat@(p->rows[0], b - 1, \"ab\");": BEYOND_THREE, "flat@(&p->rows[0][0], 1, text);": BEYOND_THREE, "flat@(p->rows[2], -1, text);": BEYOND_THREE, "set@(p->rows[2] - 3, text);": lambda b: b > 2, "flat@(p->rows[1], -(b & 3), \"ab\");": lambda b: b & 3 > 1,
     "char *all = &p->rows[0][0]; for (int i = 0; i < b; i++) strcpy(all + 4 * i, \"abc\");": BEYOND_THREE, "(void)size@(p->rows[0] + 4 * (b - 1));": BEYOND_THREE, "char own[3][4] = {\"a\"}; flat@(own[0], b % 3, \"ab\");": NONE,
     "char (*at)[3] = (char (*)[3])(p->word + 1), *row = at[0]; strcpy(row + 3, text);": lambda b: b > 2,
 }
