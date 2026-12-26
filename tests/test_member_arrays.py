@@ -11,9 +11,11 @@ from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
 from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source, without_the_operand_conversions
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.library_models import array_check_model
 from leanc.backends.cbmc.program_inputs import converted_unit_path
 from leanc.backends.inductive.harness_operands import NOT_TOLD_TO_THE_EDITABLE_CODE
 from leanc.foundation.status import Outcome
+from leanc.rules.inserted_checks import OUTSIDE_THE_POINTED_ARRAY
 from leanc.rules.writable_literals import LITERAL_TEST
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -27,6 +29,11 @@ TYPES = (
     "static int *same(int *p) { return p; }\n"
 )
 GRID = "struct grid g = {9, {{1, 2}, {3, 4}}, {5, 6}}; int *p = &g.cell[0][0]; int *q = p; (void)q;"
+LEAVE_THE_ARRAY = {"long_in_a_nested_struct", "typedef", "pointers", "member_of_an_element", "arrow", "array_of_rows"}
+NATIVE_START = (
+    f"#include <stdlib.h>\n#include <string.h>\n#define __CPROVER_assert(c, m) ((c) || strcmp(m, \"{OUTSIDE_THE_POINTED_ARRAY}\") == 0 ? (void)0 : abort())\n"
+    "#define __CPROVER_size_t size_t\n#define __CPROVER_ssize_t long\n#define __CPROVER_POINTER_OFFSET(p) ((size_t)(p))\n#define __CPROVER_OBJECT_SIZE(p) (~(size_t)0 / 2)\n"
+)
 FLAT = "g.cell[k / 2][k % 2]"
 READS = {
     "element": f"{GRID} int v = p[k];", "turned": f"{GRID} int v = k[p];", "sum": f"{GRID} int v = *(p + k);", "swapped_sum": f"{GRID} int v = *(k + p);",
@@ -109,6 +116,12 @@ def checked_by_cbmc(tmp_path: Path, text: str) -> str:
     return done.stdout
 
 
+def left_arrays(verdict: str) -> set[str]:
+    failed = [line for line in verdict.splitlines() if line.endswith(": FAILURE")]
+    assert all(OUTSIDE_THE_POINTED_ARRAY in line for line in failed), failed
+    return {line.partition(".")[0].removeprefix("[").removeprefix("f_") for line in failed}
+
+
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 def test_cbmc_computes_an_access_that_leaves_a_member_array_as_the_build_does(tmp_path):
     text = HEAD + functions(FORMS)
@@ -116,9 +129,9 @@ def test_cbmc_computes_an_access_that_leaves_a_member_array_as_the_build_does(tm
     read = checked_text(tmp_path, text, ())
     assert read.text.count("\n") == text.count("\n")
     verdict = checked_by_cbmc(tmp_path, whole_program(read))
-    assert "VERIFICATION SUCCESSFUL" in verdict, [line for line in verdict.splitlines() if line.endswith("FAILURE")]
+    assert left_arrays(verdict) == LEAVE_THE_ARRAY
     calls = " ".join(f"for (int k = 0; k < 4; k++) f_{name}(k);" for name in FORMS)
-    stubs = f"#include <assert.h>\n#define __CPROVER_assert(c, m) assert(c)\n_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}\n"
+    stubs = f"{NATIVE_START}_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}\n{array_check_model()}#line 1\n"
     native = f"{stubs}{read.text.split('unsigned nondet_uint')[0]}int main(void) {{ {calls} return 0; }}\n"
     (tmp_path / "native.c").write_text(native, encoding="utf-8")
     built = run_in(tmp_path, [str(find_clang()), "-w", "-o", "native", "native.c"])
@@ -148,10 +161,10 @@ def test_a_system_record_counts_where_the_project_has_an_object_of_it(tmp_path, 
 def test_a_system_record_behind_a_pointer_alone_changes_nothing(tmp_path):
     text = of_the_system(BEHIND_A_POINTER)
     read = checked_text(tmp_path, text, ())
-    assert not read.tells.member_arrays and "VERIFICATION SUCCESSFUL" in checked_by_cbmc(tmp_path, whole_program(read))
+    assert not read.tells.member_arrays and left_arrays(checked_by_cbmc(tmp_path, whole_program(read))) == {"put"}
     text = of_the_system(OF_THE_SYSTEM)
     assert set(WRONG_RE.findall(checked_by_cbmc(tmp_path, text))) >= set(OF_THE_SYSTEM) - {"typedef"}
-    assert "VERIFICATION SUCCESSFUL" in checked_by_cbmc(tmp_path, whole_program(checked_text(tmp_path, text, ())))
+    assert left_arrays(checked_by_cbmc(tmp_path, whole_program(checked_text(tmp_path, text, ())))) == set()
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

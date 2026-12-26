@@ -71,12 +71,11 @@ leanc run spec.yaml --provider mock --regenerate    # => VERIFIED_INDUCTIVE（0 
 - 模型假設：配置永遠成功；static 物件從任意值開始（本例沒有）；`memcpy` / `memmove` / `memset` 由模型取代：
   檢查來源與目的範圍，並讓目的內容變成任意值。
 - 已知缺口 D8（未偵測）：CBMC 只以整個物件檢查經由指標的存取，所以經由指標從成員陣列溢出到同一物件的相鄰欄位
-  或填充位元組的存取不會被報告為越界：指標運算（`*(p->a + i)`）、從成員取得的指標（`q = p->a; q[i]`）、經指標到達的
-  struct 的最後一個陣列的末端，以及 `memcpy` / `memmove` / `memset` 模型（bounded `cbmc` 關卡也一樣；`s->block[i]` 這種
-  索引以陣列檢查）。
-  本例兩個 `memcpy` 都寫入 `struct sponge` 內的 `s->block`，從 `block` 溢出到 `acc`、`fill`、`rounds` 的複製
-  不會被報告（assigns 是整個 `*s`，所以也不會被 assigns 抓到；只可能間接被抓到，例如覆寫 `fill` 而違反
-  invariant `s->fill < 144`）。複製進字串常值也不會被報告。
+  或填充位元組的存取不會被報告為越界：指標運算（`*(p->a + i)`）、從成員取得的指標（`q = p->a; q[i]`）、函式收到或
+  傳回的指標，以及經指標到達的 struct 的最後一個陣列的末端（bounded `cbmc` 關卡也一樣；`s->block[i]` 這種索引與
+  收到陣列本身的函式庫函式以陣列檢查）。
+  本例兩個 `memcpy` 都寫入 `struct sponge` 內的 `s->block`：從 `block` 溢出到 `acc`、`fill`、`rounds` 的複製會被回報
+  （bounded 關卡為反例，本關卡為未證明的性質）。
 - 已知缺口 D20（fail closed）：呼叫含迴圈的 CBMC 函式庫模型（`strlen`、`strcpy`、`strncpy`、`strncat`）會使
   迴圈契約的寫入集檢查失敗，這種程式碼永遠不會通過本關卡（本例沒有使用）。`free` 只有在 `main()` 走得到時，
   `goto-instrument --dfcc` 才能連結它的模型；所以 Lean C 在插裝後的 `main()` 開頭呼叫 `free((void *)0)`，

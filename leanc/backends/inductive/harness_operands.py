@@ -6,7 +6,7 @@ from pathlib import Path
 
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import ClangRunner, PointerChecks, operands_converted, unit_tree
+from leanc.backends.cbmc.operand_conversions import ClangRunner, PointerChecks, operands_converted, unit_tree, with_arrays_handed_over
 from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
@@ -14,6 +14,7 @@ from leanc.backends.inductive.problems import BuildProblem, of_the_tool, tool_er
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
+from leanc.rules.array_flows import concerns, followed_slots
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.constant_objects import name_in_the_source, without_objects_of
 from leanc.rules.pointer_stores import LostStore
@@ -46,6 +47,7 @@ class ConvertedHarness:
     tree: Unit
     order: OpenOrder
     literals: frozenset[str] | None
+    hands_more_arrays_over: bool = False
 
 
 def _clang(steps: ToolSteps) -> ClangRunner:
@@ -66,7 +68,9 @@ def converted_harness(
 ) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
+    [read] = with_arrays_handed_over([read], elsewhere.array_flows)
     program = elsewhere | read.tells
+    only_here = followed_slots(program.array_flows) - followed_slots(elsewhere.array_flows)
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))
     checked = read.with_pointer_checks(checks)
@@ -84,4 +88,4 @@ def converted_harness(
         return tool_error(BYTES_NOT_TOLD)
     texts = {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}
     kept = without_objects_of(steps.ctx.spec.verification.harness, elsewhere.literals) | read.tells.literals
-    return ConvertedHarness(texts, read.tree, order, kept if has_literal_checks else None)
+    return ConvertedHarness(texts, read.tree, order, kept if has_literal_checks else None, concerns(elsewhere.array_flows, only_here))

@@ -106,16 +106,18 @@ def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildPr
     return None
 
 
-def _with_exact_stores(ctx: BackendContext, source: str, checks: PointerChecks, lost: Collection[LostStore]) -> str | None:
-    read = ctx.read_units.get(source)
+def _with_exact_stores(ctx: BackendContext, source: str, checks: PointerChecks, lost: Collection[LostStore], every_array: bool) -> str | None:
+    read = ctx.read_units.get((source, every_array))
     checked = read and read.with_pointer_checks(checks)
     return checked and normalised_vacuity_text(checked.with_exact_stores(lost).mandatory_checks_beside(checked_program(ctx)))
 
 
-def converted_text(ctx: BackendContext, source: str, *, checks: PointerChecks, lost: Collection[LostStore] = ()) -> str | BuildProblem:
+def converted_text(
+    ctx: BackendContext, source: str, *, checks: PointerChecks, lost: Collection[LostStore] = (), every_array: bool = False
+) -> str | BuildProblem:
     if lost:
-        return _with_exact_stores(ctx, source, checks, lost) or tool_error(f"{source} {NO_CONVERTED_TEXT}")
-    converted = converted_unit_path(ctx, source, checks)
+        return _with_exact_stores(ctx, source, checks, lost, every_array) or tool_error(f"{source} {NO_CONVERTED_TEXT}")
+    converted = converted_unit_path(ctx, source, checks, every_array=every_array)
     if converted is None or not converted.is_file():
         return tool_error(f"{source} {NO_CONVERTED_TEXT}")
     return converted.read_text(encoding="utf-8")

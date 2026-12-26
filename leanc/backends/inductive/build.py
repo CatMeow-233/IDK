@@ -7,7 +7,7 @@ from pathlib import Path
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import (
-    ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, called_library_functions, hidden_place_model, inductive_library,
+    ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, array_check_model, called_library_functions, hidden_place_model, inductive_library,
     known_object_model,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
@@ -92,6 +92,7 @@ from leanc.rules.pointer_stores import LostStore
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry
+from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.object_lifetimes import goto_behind
 from leanc.rules.preprocessor import Origin, defined_macro_names
 from leanc.rules.unit_view import UnitView
@@ -262,21 +263,23 @@ class _Builder:
         return None
 
     def convert_operands(self) -> BuildProblem | None:
-        for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel, checks=self.pointer_checks, lost=self.lost_stores)
-            if isinstance(text, BuildProblem):
-                return text
+        for unit in self.editable:
             tree = editable_tree(self.steps, self.root, unit.rel, unit.pp)
             if isinstance(tree, BuildProblem):
                 return tree
             self.result.trees += (tree,)
-            self.editable[position] = replace(unit, pp=text)
         with_probes = self.harness[BuildMode.VACUITY].text
         harness = converted_harness(
             self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, self.pointer_checks, self.lost_stores
         )
         if isinstance(harness, BuildProblem):
             return harness
+        every_array = harness.hands_more_arrays_over
+        for position, unit in enumerate(self.editable):
+            text = converted_text(self.ctx, unit.rel, checks=self.pointer_checks, lost=self.lost_stores, every_array=every_array)
+            if isinstance(text, BuildProblem):
+                return text
+            self.editable[position] = replace(unit, pp=text)
         self.result.trees += (harness.tree,)
         self.result.order = harness.order
         self.literals = harness.literals
@@ -352,6 +355,8 @@ class _Builder:
         checks, checking = (known_object, KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks.are_made else ("", ())
         if self.lost_stores:
             checks, checking = checks + hidden_place_model(), (*checking, HIDDEN_PLACE)
+        if not called.isdisjoint(ARRAY_CHECK_FUNCTIONS):
+            checks, checking = checks + array_check_model(), (*checking, *ARRAY_CHECK_FUNCTIONS)
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text + literals + checks)
         assigning, testing = [ASSIGNED_RANGE_HOOK] if assigns_ranges else [], [LITERAL_TEST] if literals else []
         own = (*library.functions, *MEMORY_HELPERS, *checking, *assigning, *testing)

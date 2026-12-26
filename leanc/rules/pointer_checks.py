@@ -14,8 +14,8 @@ from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 
 __all__ = [
-    "INTEGER_TO_POINTER", "VECTOR_LENGTH", "arbitrary_start_values", "compares_objects", "comparisons_as_written", "is_a_computed_address",
-    "may_hold_a_pointer", "pointer_checks", "points_to_an_object", "points_to_data", "variables_that_start_arbitrary",
+    "INTEGER_TO_POINTER", "VECTOR_LENGTH", "arbitrary_start_values", "code_of_assumptions", "compares_objects", "comparisons_as_written",
+    "is_a_computed_address", "may_hold_a_pointer", "pointer_checks", "points_to_an_object", "points_to_data", "variables_that_start_arbitrary",
 ]
 
 FIRST, SECOND, RESULT, ANY_RESULT = (f"{INSERTED_PREFIX}pointer_{name}" for name in ("first", "second", "result", "any"))
@@ -101,7 +101,7 @@ def _assumptions(root: dict) -> Iterator[dict]:
     return (node for node in nodes(root) if node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS)
 
 
-def _code_of_assumptions(root: dict) -> set[int]:
+def code_of_assumptions(root: dict) -> set[int]:
     assumed = {id(part) for assumption in _assumptions(root) for part in nodes(assumption)}
     used_by = [
         (node["referencedDecl"]["name"], declaration.get("name"))
@@ -119,7 +119,7 @@ def _code_of_assumptions(root: dict) -> set[int]:
 def pointer_checks(root: dict) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
     subscripted: set[int] = set()
-    assumed = _code_of_assumptions(root)
+    assumed = code_of_assumptions(root)
     for node, is_constant in evaluated_nodes(root):
         if node["kind"] == SUBSCRIPT:
             subscripted |= {id(operand) for operand in inner(node)}
@@ -143,7 +143,7 @@ def _gives_a_pointer_its_value(assumed: dict) -> bool:
 
 
 def comparisons_as_written(root: dict) -> list[dict]:
-    assumed, conditions = _code_of_assumptions(root), (without_casts(inner(assumption)[1]) for assumption in _assumptions(root))
+    assumed, conditions = code_of_assumptions(root), (without_casts(inner(assumption)[1]) for assumption in _assumptions(root))
     left_alone = {id(condition) for condition in conditions if _gives_a_pointer_its_value(condition)}
     compared = (node for node, is_constant in evaluated_nodes(root) if not is_constant and _compares_data(node))
     return [node for node in compared if id(node) not in left_alone and (id(node) in assumed or not compares_objects(node))]

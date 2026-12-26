@@ -17,6 +17,7 @@ from leanc.rules.clang_tree import (
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value, copied
 from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, HIDDEN_PLACE, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS, TEXT_WRITERS
+from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
@@ -226,7 +227,7 @@ class LiteralWrite:
 
 
 def refuse_added_names(text: str) -> None:
-    for name in (LITERAL_TEST, POINTER_TO_A_CONSTANT, TEXT_ENDS, HIDDEN_PLACE):
+    for name in (LITERAL_TEST, POINTER_TO_A_CONSTANT, TEXT_ENDS, HIDDEN_PLACE, *ARRAY_CHECK_FUNCTIONS):
         if name in text:
             raise RefusedCode(f"the text holds the name {name}, which Lean C gives to something that it adds to the program")
 
@@ -267,7 +268,7 @@ def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
     elif node["kind"] in (CALL, ATOMIC_ACCESS):
         is_call = node["kind"] == CALL
         called, arguments = (called_function(node), parts[1:]) if is_call else (node.get("name"), sorted(parts, key=source_offset))
-        if called in POSITION_OF_THE_SIZE:
+        if POSITION_OF_THE_SIZE.get(called, len(arguments)) < len(arguments):
             yield LiteralWrite(arguments[0], "void *", call=node, size=arguments[POSITION_OF_THE_SIZE[called]])
         else:
             written = filter(may_be_written_through, written_through(called, arguments))
