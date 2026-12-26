@@ -14,7 +14,7 @@ from leanc.backends.cbmc.format_calls import (
 from leanc.backends.cbmc.library_models import called_library_functions, library_models, model_sections, refused_calls
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_APART, TEXT_FITS, UNKNOWN_FORMAT, with_formats_written
-from leanc.rules.library_models import TEXT_ENDS, TEXT_WRITERS
+from leanc.rules.library_models import LOOP_OF_THE_TEXT_CHECK, TEXT_ENDS, TEXT_WRITERS
 from leanc.rules.printf_formats import conversions, format_and_lengths, lengths_behind_the_format, parsed_format, read_arguments
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -187,18 +187,22 @@ def test_an_honest_call_gives_exactly_the_text_of_the_c_library(tmp_path, needs_
     assert UNKNOWN_FORMAT in results and [text for text, status in results.items() if status != "SUCCESS"] == []
 
 
+LENGTH_OF_THE_ARRAY = 4
 ENDS_INSIDE = f"""int at, i, most;
     __CPROVER_assume(at >= -1 && at <= 5 && most >= 0 && most <= 5);
     for (i = 0; i < 4; i++) {{ record.next[i] = nondet_int() ? 97 : 0; }}
     _Bool {TEXT_ENDS}(const char *, long, long, unsigned long), ends = at >= 0 && at + most <= 4;
     for (i = 0; i < 4; i++) {{ ends = ends || (at >= 0 && i >= at && i < at + most && record.next[i] == 0); }}
-    __CPROVER_assert({TEXT_ENDS}(record.next + at, at, 4, most) == ends, "inside the array");
+    __CPROVER_assert({TEXT_ENDS}(record.next + at, at, {LENGTH_OF_THE_ARRAY}, most) == ends, "inside the array");
     __CPROVER_assert({TEXT_ENDS}(record.next + at, at, -1, most), "an array of unknown length"); __CPROVER_assert(!ends, "one ends");"""
 
 
 def test_a_text_ends_inside_the_array_where_a_loop_finds_its_end(tmp_path, needs_cbmc):
     results = _results(tmp_path, PROGRAM.format(body=ENDS_INSIDE))
     assert [text for text, status in results.items() if status != "SUCCESS"] == ["one ends"]
+    printed = run_tool([str(find_cbmc()), "library.i", UNIT, *UNWINDING], tmp_path).stdout
+    rounds = {int(number) for number in re.findall(rf"^Unwinding loop {re.escape(LOOP_OF_THE_TEXT_CHECK)} iteration (\d+) ", printed, re.M)}
+    assert max(rounds) == LENGTH_OF_THE_ARRAY
 
 
 CALLS = """#include <stddef.h>

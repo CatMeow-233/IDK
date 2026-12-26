@@ -74,7 +74,7 @@ STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\(
 MEMORY_SECTION = "leanc_memory"
 KNOWN_OBJECT_SECTION = "leanc_known_object"
 TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
-TEXT_SCAN = "leanc_text_ends(text, most, (__CPROVER_size_t)(length - place))"
+TEXT_SCAN = "leanc_text_ends_in_array(text, most, length - place, length)"
 NO_FORMATS: Mapping[str, Formats] = {}
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
