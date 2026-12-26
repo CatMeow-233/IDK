@@ -14,7 +14,7 @@ from leanc.foundation.models import Diagnostic
 __all__ = ["LOOP_BOUNDS_RULE", "run_at_the_needed_bounds", "shown_bounds"]
 
 LOOP_BOUNDS_RULE = "loop-bounds"
-SHARE_OF_THE_TIME_LIMIT = 1 / 3
+SHARE_OF_THE_TIME_LIMIT = 0.1
 MAX_LISTED_LOOPS = 5
 SMALLER_BOUNDS_USED = (
     "CBMC ({mode} run) took long, so Lean C looked for smaller loop bounds and found {bounds}; the runs from here on use them, and CBMC checks in "
