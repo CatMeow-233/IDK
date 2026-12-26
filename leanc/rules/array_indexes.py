@@ -28,7 +28,7 @@ from leanc.rules.printf_formats import (
     NO_LIMIT, STAR, conversions, lengths_behind_the_format, most_read, parsed_format, read_arguments,
 )
 
-__all__ = ["Arrays", "TextArrays", "TextChecks", "array_index_checks", "text_checks"]
+__all__ = ["UNION", "Arrays", "TextArrays", "TextChecks", "array_index_checks", "text_checks"]
 
 STRING_LITERAL, UNION = "StringLiteral", "union"
 OBJECTS = frozenset({REFERENCE, STRING_LITERAL, COMPOUND_LITERAL, "PredefinedExpr"})

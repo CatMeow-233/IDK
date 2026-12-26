@@ -13,7 +13,7 @@ from leanc.rules.clang_nodes import (
 from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, INITIALISER_LIST, PARENTHESES, children
 
 __all__ = [
-    "ASSIGNMENT", "BLOCK", "CASTS_OF_A_POINTER", "CONDITIONALS", "CONDITIONAL_WITHOUT_A_MIDDLE", "NULL_POINTER", "POINTER", "STATEMENT_EXPRESSION", "CastOfAPlace",
+    "ASSIGNMENT", "BLOCK", "CASTS_OF_A_POINTER", "CONDITIONALS", "CONDITIONAL_WITHOUT_A_MIDDLE", "NULL_POINTER", "OTHER_TYPE", "POINTER", "STATEMENT_EXPRESSION", "CastOfAPlace",
     "PointerVariables", "Source", "is_a_pointer", "is_an_array", "sources", "start_value", "table_of", "variable_of",
 ]
 

@@ -14,7 +14,8 @@ from leanc.rules.pointer_sources import (
 )
 
 __all__ = [
-    "comes_from_memory", "holder_of", "initialisers", "is_a_copy", "is_a_place_without_an_array", "is_static", "moved_pointers", "stored_pointers",
+    "comes_from_memory", "holder_of", "initialisers", "is_a_copy", "is_a_place_without_an_array", "is_static", "moved_pointers", "points_to_an_object",
+    "stored_pointers",
 ]
 
 VALUE, STATEMENT, ASSEMBLY = "prvalue", "Stmt", "GCCAsmStmt"
@@ -25,7 +26,7 @@ OF_THE_COMPILER, OF_THE_VERIFIER, MORE_ARGUMENTS = "__", ("__CPROVER_", "__VERIF
 KEEP_THE_PLACE_THEY_REACH = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
 
 
-def _points_to_an_object(node: dict) -> bool:
+def points_to_an_object(node: dict) -> bool:
     return is_a_pointer(node) and not is_an_array(node) and not type_text(node).endswith(END_OF_A_FUNCTION_TYPE)
 
 
@@ -35,7 +36,7 @@ def is_a_place_without_an_array(source: Source) -> bool:
 
 def comes_from_memory(source: Source, followed: Collection[str]) -> bool:
     node = source.node
-    if not is_a_place_without_an_array(source) or source.variable in followed or not _points_to_an_object(node):
+    if not is_a_place_without_an_array(source) or source.variable in followed or not points_to_an_object(node):
         return False
     if node["kind"] == CALL:
         return (called_function(node) or OF_THE_COMPILER).startswith(OF_THE_COMPILER)
@@ -103,7 +104,7 @@ def stored_pointers(code: dict, followed: Collection[str]) -> Iterator[dict]:
 
     for user in nodes(code, parts):
         for at, part in enumerate(parts(user)):
-            is_a_value = part.get("valueCategory") == VALUE and _points_to_an_object(part)
+            is_a_value = part.get("valueCategory") == VALUE and points_to_an_object(part)
             if is_a_value and _is_kept(user, at, followed) and part["id"] not in found:
                 found.add(part["id"])
                 yield part
@@ -111,7 +112,7 @@ def stored_pointers(code: dict, followed: Collection[str]) -> Iterator[dict]:
 
 def initialisers(declaration: dict) -> Iterator[dict]:
     for value in start_value(declaration) if declaration["kind"] == VAR_DECL else ():
-        if _points_to_an_object(declaration):
+        if points_to_an_object(declaration):
             yield value
         elif is_an_array(declaration) or not is_a_pointer(declaration):
             yield from stored_pointers(value, ())
@@ -120,5 +121,5 @@ def initialisers(declaration: dict) -> Iterator[dict]:
 def moved_pointers(function: dict, followed: Collection[str]) -> Iterator[dict]:
     for node in nodes(function, inner):
         is_a_step = node["kind"] == UNARY_OPERATOR and node["opcode"] in STEPS
-        if (is_a_step or node["kind"] == COMPOUND_ASSIGNMENT) and _points_to_an_object(node) and variable_of(children(node)[0]) not in followed:
+        if (is_a_step or node["kind"] == COMPOUND_ASSIGNMENT) and points_to_an_object(node) and variable_of(children(node)[0]) not in followed:
             yield node

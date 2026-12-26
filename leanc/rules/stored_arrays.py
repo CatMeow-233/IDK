@@ -2,25 +2,28 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
+from itertools import permutations
 from typing import Any
 
-from leanc.lang.clang_ast import FUNCTION_DECL
+from leanc.lang.clang_ast import FUNCTION_DECL, RECORD_DECL
 from leanc.rules.array_flows import (
     ARRAY, CHECKED_CALL, FIRST_MEMBER, MEMORY, NOT_A_STRUCT, RESULT, TEXTS_IN_MEMORY, Origins, flow, from_a_first_member, holders_of, is_from_memory,
     slot, through_a_pointer,
 )
-from leanc.rules.array_indexes import TextArrays
+from leanc.rules.array_indexes import UNION, TextArrays
 from leanc.rules.c_names import LIBC_NAMES
 from leanc.rules.clang_nodes import CALL, REFERENCE, called_function, nodes
-from leanc.rules.clang_tree import RefusedCode, Wrap, children, end_offset, source_offset, without_casts
+from leanc.rules.clang_tree import FIELD_DECL, RefusedCode, Wrap, children, end_offset, source_offset, without_casts
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, copied
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, Kept, declared_in
-from leanc.rules.pointer_sources import PointerVariables, Source, is_a_pointer, sources, table_of
+from leanc.rules.pointer_sources import OTHER_TYPE, PointerVariables, Source, is_a_pointer, sources, table_of
 from leanc.rules.stored_pointers import (
-    holder_of, initialisers, is_a_copy, is_a_place_without_an_array, is_static, moved_pointers, stored_pointers,
+    holder_of, initialisers, is_a_copy, is_a_place_without_an_array, is_static, moved_pointers, points_to_an_object, stored_pointers,
 )
 
-__all__ = ["APPENDING", "ELEMENT_FITS", "PROTOTYPES", "StoredArrays", "function_pointer_flows", "prototype", "stored_before_the_start"]
+__all__ = [
+    "APPENDING", "ELEMENT_FITS", "PROTOTYPES", "StoredArrays", "flows_between_types", "function_pointer_flows", "prototype", "stored_before_the_start",
+]
 
 DECLARATION, RETURN, AS_A_PLACE, NOTHING, LOST = "DeclStmt", "ReturnStmt", "(const char *)", ("0", "0"), "~0ul"
 ARRAY_STORED, POINTER_MOVED, ELEMENT_FITS = "__VERIFIER_array_stored", "__VERIFIER_pointer_moved", "__VERIFIER_element_fits"
@@ -47,6 +50,21 @@ def _functions_used_as_values(root: dict) -> dict[str, dict]:
     called = {id(without_casts(children(call)[0])) for call in calls}
     references = (node for node in nodes(root) if node["kind"] == REFERENCE and id(node) not in called)
     return {node["referencedDecl"]["name"]: node for node in references if node["referencedDecl"]["kind"] == FUNCTION_DECL}
+
+
+def _types_of_one_place(node: dict, texts: TextArrays) -> list[dict]:
+    if node["kind"] == RECORD_DECL and node.get("tagUsed") == UNION:
+        return [part for part in children(node) if part["kind"] == FIELD_DECL and points_to_an_object(part)]
+    if node.get("castKind") != OTHER_TYPE:
+        return []
+    kept = [{"type": {"qualType": texts.pointed_to(pointer)}} for pointer in (node, *children(node))]
+    return kept if all(map(points_to_an_object, kept)) else []
+
+
+def flows_between_types(root: dict, texts: TextArrays) -> Iterator[str]:
+    origins = Origins(root, PointerVariables(), texts)
+    for node in nodes(root):
+        yield from (flow(one, other) for one, other in permutations(set(map(origins.memory, _types_of_one_place(node, texts))), 2))
 
 
 def function_pointer_flows(root: dict, texts: TextArrays, followed: Collection[str]) -> Iterator[str]:

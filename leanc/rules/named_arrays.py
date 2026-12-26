@@ -28,7 +28,9 @@ from leanc.rules.pointer_sources import (
     BLOCK, NULL_POINTER, POINTER, STATEMENT_EXPRESSION, PointerVariables, Source, is_a_pointer, sources, table_of,
 )
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
-from leanc.rules.stored_arrays import APPENDING, ELEMENT_FITS, PROTOTYPES, StoredArrays, function_pointer_flows, prototype, stored_before_the_start
+from leanc.rules.stored_arrays import (
+    APPENDING, ELEMENT_FITS, PROTOTYPES, StoredArrays, flows_between_types, function_pointer_flows, prototype, stored_before_the_start,
+)
 
 __all__ = [
     "ARRAY_CHECK_FUNCTIONS", "ARRAY_GIVEN", "BYTES_BETWEEN", "COMPARED_BYTES", "ELEMENT_FITS", "NamedArrayChecks", "has_array_checks", "library_access_checks",
@@ -591,5 +593,5 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
         elements += function.elements
         variables += (*function.stored.parameters, *function.shadows(), *function.declarations)
     variables += stored_before_the_start(code.root, texts, followed, flows)
-    flows.update(function_pointer_flows(code.root, texts, followed))
+    flows.update(function_pointer_flows(code.root, texts, followed), flows_between_types(code.root, texts))
     return NamedArrayChecks(tuple(calls), frozenset(rows_in_use), tuple(arrays), tuple(elements), tuple(variables), frozenset(flows))
