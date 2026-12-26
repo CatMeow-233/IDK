@@ -13,6 +13,8 @@ __all__ = [
     "FORMAT_ARGUMENT",
     "HAVOC_SLICE",
     "LOCALE_CHANGERS",
+    "LOOPS_OVER_A_TEXT",
+    "LOOP_OF_THE_TEXT_CHECK",
     "LOST_STORE",
     "MEASURED_MODELS",
     "MEMORY_READERS",
@@ -40,6 +42,8 @@ FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1, "sprintf": 1, "snprintf": 2}
 TEXT_WRITERS: frozenset[str] = frozenset({"sprintf", "snprintf"})
 TEXT_READERS: frozenset[str] = frozenset({"puts", "fputs"}) | (NUMBER_FUNCTIONS - QUOTIENT_FUNCTIONS) | C23_STRING_TO_NUMBER_FUNCTIONS
 TEXT_ENDS = "__VERIFIER_text_ends"
+LOOP_OF_THE_TEXT_CHECK = "leanc_text_ends_in_array.0"
+LOOPS_OVER_A_TEXT = ("puts.0", "fputs.0", "leanc_string_to_number.0", "leanc_text_length.0")
 SAME_MODEL = {"putc": "fputc", "putchar_unlocked": "putchar"}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
 MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATOR})

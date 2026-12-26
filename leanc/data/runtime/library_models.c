@@ -546,12 +546,12 @@ __CPROVER_HIDE:;
 #pragma CPROVER check pop
 
 #line 1 "<builtin-library-__VERIFIER_text_ends>"
-static __CPROVER_bool leanc_text_ends(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);
+static __CPROVER_bool leanc_text_ends_in_array(const char *text, __CPROVER_size_t most, __CPROVER_size_t room, __CPROVER_size_t length);
 
 _Bool __VERIFIER_text_ends(const char *text, long place, long length, unsigned long most)
 {
 __CPROVER_HIDE:;
-    return length < 0 || (place >= 0 && place <= length && leanc_text_ends(text, most, (__CPROVER_size_t)(length - place)));
+    return length < 0 || (place >= 0 && place <= length && leanc_text_ends_in_array(text, most, length - place, length));
 }
 
 #line 1 "<builtin-library-leanc_text>"
@@ -597,6 +597,22 @@ __CPROVER_HIDE:;
         length++;
     }
     return length;
+}
+
+static __CPROVER_bool leanc_text_ends_in_array(const char *text, __CPROVER_size_t most, __CPROVER_size_t room, __CPROVER_size_t length)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t left = leanc_text_limit(text, most, room);
+    if (left == most) {
+        return text != (const char *)0;
+    }
+    const char *final = &text[left - 1];
+    if (left != 0 && *final != 0) {
+        while (length-- != 0 && left != 0 && *text++ != 0) {
+            left--;
+        }
+    }
+    return left != 0;
 }
 #pragma CPROVER check pop
 

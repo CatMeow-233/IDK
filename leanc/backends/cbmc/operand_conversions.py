@@ -278,7 +278,7 @@ class _Unit:
         read_again = (*casts, *(access.exact for access in accesses))
         texts = text_checks(code, elements)
         other_checks = (
-            *array_index_checks(code, self.ctx.spec.verification.object_bits),
+            *array_index_checks(code, texts.texts, self.ctx.spec.verification.object_bits),
             *texts.checks,
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
