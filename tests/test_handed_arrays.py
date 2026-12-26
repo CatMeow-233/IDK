@@ -57,10 +57,10 @@ def test_a_program_without_an_array_that_reaches_a_library_call_through_a_functi
 HEADER = "#ifndef W_H\n#define W_H\n#include <stddef.h>\nstruct w_line { char mark[2]; char name[4]; char full[12]; };\n"
 HEADER += "unsigned w_tally(const unsigned char *table, size_t count);\nvoid w_set(char *to, const char *from);\nchar *w_place(struct w_line *line, int is_full);\n"
 HEADER += "static inline void w_clear(char *to, size_t size) { for (size_t i = 0; i < size; i++) to[i] = 0; }\nstatic inline void w_put(void *to, const void *from, size_t size) { __builtin_memcpy(to, from, size); }\n#endif\n"
-OTHER_FILE = "#include \"w.h\"\n#include <string.h>\nvoid w_set(char *to, const char *from)\n{\n    strcpy(to, from);\n}\nchar *w_place(struct w_line *line, int is_full)\n{\n    return is_full ? line->full : line->name;\n}\n"
+OTHER_FILE = "#include \"w.h\"\n#include <string.h>\nstatic int w_first(int k) { return k + 1; }\nstatic void w_second(void) { return; }\nvoid w_set(char *to, const char *from)\n{\n    w_second();\n    strcpy(to + w_first(-1), from);\n}\nchar *w_place(struct w_line *line, int is_full)\n{\n    return is_full ? line->full : line->name;\n}\n"
 IN_ANOTHER_FILE = {
     "parameter": "w_set(line.name, text);", "result": "strcpy(w_place(&line, 0), text);", "both": "w_set(w_place(&line, 0) + 1, text + 1);",
-    "literal": "w_set(w_place(&line, 0), count == 4 ? \"four\" : \"abc\");",
+    "two functions of one name": "strcpy(w_first(&line), text); strcpy(w_second(&line), text);", "literal": "w_set(w_place(&line, 0), count == 4 ? \"four\" : \"abc\");",
 }
 
 
@@ -69,7 +69,8 @@ IN_ANOTHER_FILE = {
 @pytest.mark.parametrize("name", IN_ANOTHER_FILE)
 def test_an_array_is_handed_over_to_and_from_a_function_of_another_file(tmp_path, name, length, outcome):
     body = "struct w_line line = {\"\", \"\", \"Ada\"}; char text[6] = {0}; for (size_t i = 0; i < count && i < @; i++) { text[i] = 'a'; }"
-    code = f"#include <string.h>\nstatic unsigned w_named(size_t count)\n{{\n    {body}\n    {IN_ANOTHER_FILE[name]}\n    return line.mark[0];\n}}\n"
+    same = "static char *w_first(struct w_line *line) { return line->name; }\nstatic char *w_second(struct w_line *line) { return w_first(line); }\n"
+    code = f"#include <string.h>\n{same if 'w_first' in IN_ANOTHER_FILE[name] else ''}static unsigned w_named(size_t count)\n{{\n    {body}\n    {IN_ANOTHER_FILE[name]}\n    return line.mark[0];\n}}\n"
     code = code.replace("@", length).replace("count == 4", f"count == {length} && {length} == 4")
     source = tally_source(code, "w_named(count) * 0")
     result = run_cbmc(layout_project(tmp_path, source=source, header=HEADER, more_sources=(("src/other.c", OTHER_FILE),)))

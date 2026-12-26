@@ -21,8 +21,8 @@ from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_READERS
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, Kept, around_a_call, declared_in
 from leanc.rules.pointer_checks import code_of_assumptions
-from leanc.rules.pointed_elements import Element, changes_nothing, pointed_elements
-from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, POINTER, PointerVariables, Source, sources, table_of
+from leanc.rules.pointed_elements import Element, can_be_read_again, pointed_elements
+from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, POINTER, PointerVariables, Source, is_a_pointer, sources, table_of
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 
 __all__ = [
@@ -306,15 +306,15 @@ class _Function:
             self.follow_variable(variable)
             end = _End(self.numbers[variable])
         moved = index or pointer
-        if declared or not changes_nothing(moved):
+        if declared or not can_be_read_again(moved, self.texts.arrays):
             opening = f"({{ {declared}{self.declared_type(moved)} {CHECKED_VALUE} = ("
             self.calls.append(_around(moved, opening, f"); {self.fits(element, end, CHECKED_VALUE)}; {CHECKED_VALUE}; }})"))
         else:
-            self.calls.append(_around(moved, f"({self.fits(element, end, copied(self.texts.arrays.on_one_line(moved)))}, (", "))"))
+            self.calls.append(_around(moved, f"({self.fits(element, end, self.texts.arrays.on_one_line(moved))}, (", "))"))
 
     def fits(self, element: Element, end: _End, moved: str) -> str:
         pointer = f"({self.texts.arrays.on_one_line(element.pointer)})"
-        place = f"({PLACE_TYPE})({moved if element.index is None else f'{copied(pointer)} + ({moved})'})"
+        place = f"({PLACE_TYPE})({moved if element.index is None else f'{pointer} + ({moved})'})"
         ends, size = (_name(part, end.number) for part in (ARRAY, TABLE, ROWS)), copied(f"sizeof(*{pointer})")
         return f'__CPROVER_assert({self.call(ELEMENT_FITS, place, *ends, size)}, "{OUTSIDE_THE_POINTED_ARRAY}")'
 
@@ -435,10 +435,14 @@ def _only_variable(pointer: dict) -> str | None:
     return None if others else first.variable
 
 
-def _can_be_checked(element: Element) -> bool:
+def _is_the_first_element(pointer: dict) -> bool:
+    return all(source.array is not None and not source.is_moved and not source.casts for source in sources(pointer))
+
+
+def _needs_a_check(element: Element, arrays: Arrays) -> bool:
     if element.index is not None:
-        return _only_variable(element.pointer) is not None and changes_nothing(element.pointer)
-    return all(node["kind"] != COMPOUND_LITERAL for node in nodes(element.pointer))
+        return _only_variable(element.pointer) is not None and can_be_read_again(element.pointer, arrays)
+    return not _is_the_first_element(element.pointer) and all(node["kind"] != COMPOUND_LITERAL for node in nodes(element.pointer))
 
 
 def variables_set_inside(code: str) -> list[str]:
@@ -484,10 +488,13 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
             if access:
                 function.check_call(node, arguments, access)
             elif node["kind"] == RETURN and function.origins.result in followed:
-                function.hand_back(*children(node))
+                for value in filter(is_a_pointer, children(node)):
+                    function.hand_back(value)
             elif node["kind"] == CALL:
                 function.hand_over(node, arguments)
-        for element in filter(_can_be_checked, pointed_elements(declaration, assumed)):
+        for element in pointed_elements(declaration, assumed):
+            if not _needs_a_check(element, texts.arrays):
+                continue
             read = function.origins.handed_on(element.pointer)
             flows.update(flow(origin, CHECKED_PLACE) for origin in function.origins.of(read, with_tables=True))
             function.check_element(element)

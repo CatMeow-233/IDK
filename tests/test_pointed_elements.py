@@ -19,6 +19,7 @@ ELEMENTS = {
     f"{SHAPE}zero@(s.cells[0], b);": lambda b: b > 6, f"{SHAPE}zero@(&s.cells[1][0], b);": lambda b: b > 3, "mark@(p->rows, b % 5);": lambda b: b == 4, "mark@(p->rows + 1, b % 4);": lambda b: b % 4 == 3,
     "swap@(p->name + b, p->full);": lambda b: b > 3, "swap@(&p->name[3], &p->full[b - 1]);": NONE,
     "char *at = p->name; at[b - 1] = 0;": lambda b: b > 4, "char *at = p->name + b; at[-1] = 0;": lambda b: b > 4, "char *at = p->full + b; *--at = 0; at[-1] = 0;": lambda b: b < 2,
+    "struct { unsigned n : 3; } k = {b & 7}; char *at = p->name; at[k.n] = 0; (b & 3)[at] = 0;": lambda b: 3 < b < 8, "char *at = p->name; (b - 1)[at] = 0;": lambda b: b > 4,
     "*(p->name + b) = 0;": lambda b: b > 3, "*(b & 1 ? p->name + b : p->full) = 0;": lambda b: b in (5, 7), "*place@(p, 0) = 0; *(place@(p, 0) + b) = 0;": lambda b: b > 3,
     "char *at = p->name; int i = b - 1; at[i++] = 0;": lambda b: b > 4, "char *at = p->name; unsigned long n = b; at[n - 2] = 0;": lambda b: b in (1, 6, 7, 8), "char *at; *(at = p->name + b) = 0;": lambda b: b > 3,
     f"{SHAPE}struct point *at = s.at; (at + b)->x = 1;": lambda b: b > 2, f"{SHAPE}struct point *at = s.at; at[b].y = 1;": lambda b: b > 2, f"{SHAPE}struct point *at = &s.at[1]; at += b - 1; at->x = 0;": lambda b: b > 2,
@@ -34,7 +35,7 @@ ELEMENTS = {
 }
 UNCHANGED = (
     "d[k] = 0;", "*d = 0;", "p->name[k] = 0;", "p->last = k;", "char *at = p->name; d = at;", "char *at = &p->name[k]; d = &at[1];", "char *at = p->name; k = sizeof(at[k]) + sizeof *at;", "struct item *q = p; q->last = k;",
-    "int *at = &p->last; *at = k;", "__CPROVER_assume(*(p->name + k) == 0);",
+    "int *at = &p->last; *at = k;", "*p->name = 0; p->rows[k][1] = (*p->rows)[2];", "__CPROVER_assume(*(p->name + k) == 0);",
 )
 SOURCE = """#include <string.h>
 struct w_line {{ char mark[2]; char name[4]; char full[12]; }};

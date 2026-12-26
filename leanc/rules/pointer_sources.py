@@ -12,7 +12,7 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, INITIALISER_LIST, PARENTHESES, children
 
-__all__ = ["BLOCK", "NULL_POINTER", "POINTER", "CastOfAPlace", "PointerVariables", "Source", "sources", "table_of"]
+__all__ = ["BLOCK", "NULL_POINTER", "POINTER", "CastOfAPlace", "PointerVariables", "Source", "is_a_pointer", "sources", "table_of"]
 
 BLOCK, STATEMENT_EXPRESSION = "CompoundStmt", "StmtExpr"
 CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE = frozenset({"ConditionalOperator", "ChooseExpr"}), "BinaryConditionalOperator"
@@ -49,7 +49,7 @@ class Source(NamedTuple):
         return self.array is not None and (self.array["kind"] == SUBSCRIPT or self.array.get("opcode") == DEREFERENCE)
 
 
-def _is_a_pointer(node: dict) -> bool:
+def is_a_pointer(node: dict) -> bool:
     return POINTER in type_text(node)
 
 
@@ -64,7 +64,7 @@ def _variable(node: dict) -> str | None:
 
 def _passed_on(node: dict) -> list[dict]:
     parts, kind, opcode = children(node), node["kind"], node.get("opcode")
-    if kind in (PARENTHESES, INITIALISER_LIST) or opcode == EXTENSION or (node.get("castKind") in CASTS_OF_A_POINTER and _is_a_pointer(parts[0])):
+    if kind in (PARENTHESES, INITIALISER_LIST) or opcode == EXTENSION or (node.get("castKind") in CASTS_OF_A_POINTER and is_a_pointer(parts[0])):
         return parts
     if kind == BINARY_OPERATOR and opcode in (ASSIGNMENT, ONLY_THE_LAST):
         return parts[-1:]
@@ -80,7 +80,7 @@ def _passed_on(node: dict) -> list[dict]:
 
 
 def _pointer_part(node: dict) -> list[dict]:
-    return list(filter(_is_a_pointer, children(node)))[:1]
+    return list(filter(is_a_pointer, children(node)))[:1]
 
 
 def _moved(node: dict) -> list[dict]:
@@ -141,7 +141,7 @@ class PointerVariables:
         pending = [(function, body)]
         while pending:
             node, block = pending.pop()
-            if is_automatic(node) and _is_a_pointer(node) and node["id"] not in reached:
+            if is_automatic(node) and is_a_pointer(node) and node["id"] not in reached:
                 found.blocks[node["id"]] = block
                 found.values.setdefault(node["id"], []).extend(_start_value(node))
             elif node["kind"] == BINARY_OPERATOR and node["opcode"] == ASSIGNMENT:
