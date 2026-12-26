@@ -92,7 +92,7 @@ CALLS = {
     "for (int i = 0; i < 2; i++) strcpy(p->rows[i], (struct inner){\"ab\"}.code);": lambda b: False, "bzero((struct item[2]){0}[b & 1].name, b);": lambda b: b > 4,
     "char *key = p->full; " + KEY_TO_ITEM.format("full", "sizeof *back"): lambda b: False, "char *key = p->name; " + KEY_TO_ITEM.format("name", "sizeof *back"): lambda b: False,
     "void *start = p->full - 4; struct item *back = start; memset(back, 0, sizeof *back);": lambda b: False,
-    "memset((line *)((char *)&p->rows[1] - 6), 0, sizeof(line));": lambda b: False, "struct item *back = (struct item *)p->name; memset(back, 0, 4 + b);": lambda b: True,
+    "memset((line *)((char *)&p->rows[1] - 6), 0, sizeof(line));": lambda b: False, "struct item *back = (struct item *)(p->name + a); memset(back, 0, 4 + b);": lambda b: True,
     "struct inner *end = (struct inner *)(p->name + 4 + (b & 3) - sizeof *end); memset(end, 0, sizeof *end);": lambda b: b & 3 != 0,
 }
 UNCHANGED = (
@@ -243,6 +243,8 @@ def test_the_bounded_gate_finds_a_library_call_that_leaves_a_member(tmp_path, na
 def test_the_bounded_gate_passes_library_calls_that_stay_inside(tmp_path):
     body = "strcpy(line.name, text); char *at = line.name; strcpy(at, text); memcpy(p->name, text, strlen(text) + 1); count = strlen(line.name);"
     body += "line.name[0] = count & 1 ? 'x' : 0; line.name[1] = 0; strcat(at, count & 2 ? \"yz\" : \"z\"); "
+    body += 'count += strlen((struct w_line){"", "ab"}.name); count += strcmp(line.name, (struct w_line){"", "ab"}.name) == 0; '
+    body += 'puts(strcat(strcpy((char[8]){0}, line.name), "c")); const char *word = (const char[2][4]){"off", "on"}[count & 1]; puts(word); '
     body += 'snprintf(at, sizeof line.name, "%u", (unsigned)count + 12345); printf("%s\\n", at + 1); memcpy(at, "Hugo", 4); printf("%.*s %.4s\\n", 3, at + 1, at);'
     honest = run_cbmc(layout_project(tmp_path, source=tally_source(SOURCE.format(body=body).replace("@", "3"), "w_named(count) * 0")))
     assert honest.outcome is Outcome.PASS, honest.summary
