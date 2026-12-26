@@ -6,7 +6,8 @@
 
 struct image {
     uint64_t seed;
-    uint32_t area[2];
+    uint32_t area_low;
+    uint32_t area_high;
 };
 
 int image_sized(struct image *image, uint32_t width, uint32_t height);
