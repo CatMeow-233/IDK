@@ -40,8 +40,9 @@ TYPE_OF_A_SYSTEM_HEADER_RE = re.compile(
     r"_\w*|\w+_t|(?:atomic|fd|u)_\w+|u(?:int|long|short)|FILE|va_list|(?:sig)?jmp_buf|memory_order|once_flag|v8hi_u"
 )
 FUNCTIONS_THAT_PROBE_ONE_BYTE = frozenset({KNOWN_OBJECT_CHECK, PLACE_CHECK})
-UPDATES_RE = re.compile(r'(?<!\\)"byteUpdateStats":\s*')
-UPDATE_LIST_KEY, UPDATE_COUNT_KEY, STEP_KEY, LOCATION_KEY = "byteUpdateList", "numOfUpdates", "ssaExpr", "sourceLocation"
+UPDATES_RE = re.compile(r'(?<!\\)"byteUpdateStats":\s*\{\s*"byteUpdateList":\s*\[')
+BETWEEN_STEPS_RE, LAST_STEP_RE = re.compile(r"[\s,]*"), re.compile(r'\s*\]\s*,\s*"numOfUpdates":\s*(\d+)')
+STEP_KEY, LOCATION_KEY = "ssaExpr", "sourceLocation"
 UPDATE_PREFIX, WRITTEN_AS_KEY, INSIDE = "byte_update_", "expression", frozenset({"member", "index"})
 UNREADABLE = -1
 
@@ -172,25 +173,30 @@ def _updates(step: dict) -> Iterator[dict]:
         pending += node.get("sub", ())
 
 
-def exact_lost_stores(listing: str, tables: Collection[SymbolTable]) -> frozenset[LostStore]:
-    found = UPDATES_RE.search(listing)
-    if found is None:
+def _steps(listing: str) -> Iterator[tuple[dict, list[dict]]]:
+    begin = UPDATES_RE.search(listing)
+    if begin is None:
         raise UnreadableListing("no list of byte updates")
+    place, found = begin.end(), 0
+    while (last := LAST_STEP_RE.match(listing, place)) is None:
+        step, place = CBMC_JSON.raw_decode(listing, BETWEEN_STEPS_RE.match(listing, place).end())
+        updates = [*_updates(step[STEP_KEY])]
+        found += len(updates)
+        yield step, updates
+    if found != int(last[1]):
+        raise UnreadableListing("not every byte update was found")
+
+
+def exact_lost_stores(listing: str, tables: Collection[SymbolTable]) -> frozenset[LostStore]:
     try:
-        listed, _ = CBMC_JSON.raw_decode(listing, found.end())
-        steps = [(step, [*_updates(step[STEP_KEY])]) for step in listed[UPDATE_LIST_KEY]]
-        if sum(len(updates) for _, updates in steps) != int(listed[UPDATE_COUNT_KEY]):
-            raise UnreadableListing("not every byte update was found")
-        return _of_the_project(
-            {
-                _store(step[LOCATION_KEY])
-                for step, updates in steps
-                if any(_loses_bytes(update, _type_of_the_object(step[STEP_KEY]), tables) for update in updates)
-            },
-            tables,
-        )
+        lost = {
+            _store(step[LOCATION_KEY])
+            for step, updates in _steps(listing)
+            if any(_loses_bytes(update, _type_of_the_object(step[STEP_KEY]), tables) for update in updates)
+        }
     except (*JSON_LOAD_ERRORS, KeyError, TypeError, AttributeError) as unreadable:
         raise UnreadableListing(f"{type(unreadable).__name__}: {unreadable}") from unreadable
+    return _of_the_project(lost, tables)
 
 
 def lost_stores(
