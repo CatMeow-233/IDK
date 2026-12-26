@@ -19,6 +19,7 @@ from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.counterexample.properties import property_class
 from leanc.rules.library_models import TEXT_ENDS
 from leanc.rules.named_arrays import COMPARED_BYTES, has_array_checks
+from leanc.rules.stored_arrays import APPENDING
 from leanc.rules.writable_literals import literal_test
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -181,7 +182,7 @@ def whole_program(read: ReadUnit) -> str:
     assert isinstance(read.text, str), read.text.summary
     added = [literal_test(read.tells.literals)] if read.tells.literals else []
     added += [array_check_model()] if has_array_checks(read.text) else []
-    called = {name for name in (*COMPARISONS, COMPARED_BYTES, TEXT_ENDS) if name in read.text}
+    called = {name for name in (*COMPARISONS, *sorted(APPENDING), COMPARED_BYTES, TEXT_ENDS) if name in read.text}
     models = library_models(called, (), malloc_may_fail=False, objects=lambda: NO_ARRAY) if called & {COMPARED_BYTES, TEXT_ENDS} else None
     return "".join([read.text, *added, models.text if models else ""])
 

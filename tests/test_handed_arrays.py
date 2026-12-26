@@ -37,12 +37,12 @@ CALLS = {
     "set@(p->name, (char[8]){\"no\"});": lambda b: False, "set@(p->name, (char[8]){\"later\"});": lambda b: True, "(void)size@((struct inner){\"in\"}.code);": lambda b: False,
     "strcpy(same@((struct item){0}.name), text);": lambda b: b > 3, "memset(p->name, 1, 4); p->full[b - 1] = 0; (void)size@(p->name);": lambda b: True, "(void)size@(p->name);": lambda b: False,
     "set@(big, text); fill@(big, 64); fill@(p, sizeof *p); fill@(&p->id, 4);": lambda b: False, "wipe@(p->full); fill@(of@(p->full), sizeof *p);": lambda b: False,
-    "set@(p->name, \"abc\"); table@[0](p->name, text);": lambda b: False, "(void)place@(p, 0); table@[1](p->full, text); (void)same@(p->name);": lambda b: False,
-    "more@(text, p->name);": lambda b: False, "held@ = p->name; set@(kept@(), text);": lambda b: False,
+    "set@(p->name, \"abc\"); table@[0](p->name, text);": lambda b: b > 3, "(void)place@(p, 0); table@[1](p->full, text); (void)same@(p->name);": lambda b: True,
+    "more@(text, p->name);": lambda b: b > 3, "held@ = p->name; set@(kept@(), text);": lambda b: b > 3,
     "__CPROVER_assume(size@(p->name) < 4); set@(p->name, text);": lambda b: b > 3,
 }
 UNCHANGED = (
-    "set@(big, text); fill@(p, sizeof *p); set@(kept@(), text);", "(void)same@(p->name);", "(void)place@(p, 1);", "more@(text, p->name);", "table@[0](p->name, text);",
+    "set@(big, text); fill@(p, sizeof *p); set@(kept@(), text);", "(void)same@(p->name);", "(void)place@(p, 1);", "more@(text, big);", "table@[0](big, text);",
     "strcpy(p->name, text); (void)size@(text);",
 )
 
@@ -65,7 +65,7 @@ def test_a_call_that_names_no_array_keeps_its_text_beside_one_that_does(tmp_path
 
 def test_a_function_of_the_library_is_not_followed(tmp_path):
     flows = checked_text(tmp_path, program_of([("char *at = b ? p->name : malloc(8); set@(at, text); free(at);", 1)]), ()).tells.array_flows
-    assert sorted(flows) == ["an array -> set_0:0", "set_0:0 -> a checked place", "set_0:1 -> a checked place"]
+    assert sorted(flows) == ["an array -> set_0:0", "set_0:0 -> a checked call", "set_0:1 -> a checked call"]
 
 
 @pytest.mark.usefixtures("needs_cbmc")

@@ -8,7 +8,9 @@ from functools import cached_property
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_DECL
-from leanc.rules.array_flows import ARRAY as FROM_AN_ARRAY, CHECKED_PLACE, Origins, flow, number_of, slot
+from leanc.rules.array_flows import (
+    ARRAY as FROM_AN_ARRAY, CHECKED_CALL, CHECKED_PLACE, MEMORY, NOT_A_STRUCT, OF_ANY_KIND, Origins, flow, is_from_memory, number_of, slot,
+)
 from leanc.rules.array_indexes import Arrays, TextArrays
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, LIBC_NAMES, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
@@ -26,6 +28,7 @@ from leanc.rules.pointer_sources import (
     BLOCK, NULL_POINTER, POINTER, STATEMENT_EXPRESSION, PointerVariables, Source, is_a_pointer, sources, table_of,
 )
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
+from leanc.rules.stored_arrays import APPENDING, ELEMENT_FITS, PROTOTYPES, StoredArrays, function_pointer_flows, prototype, stored_before_the_start
 
 __all__ = [
     "ARRAY_CHECK_FUNCTIONS", "ARRAY_GIVEN", "BYTES_BETWEEN", "COMPARED_BYTES", "ELEMENT_FITS", "NamedArrayChecks", "has_array_checks", "library_access_checks",
@@ -35,19 +38,20 @@ __all__ = [
 STRING_LITERAL, ATOMIC_ACCESS, LOCKED_ACCESS_PREFIX = "StringLiteral", "AtomicExpr", "__sync_"
 SIZE_TYPE, NO_LIMIT, SIZEOF, LESS = "unsigned long", "~0ul", "sizeof", "-"
 UNNAMED, POINTER_TO_MORE, POINTER_TO_A_FUNCTION = "(", "(*", "(*)("
-PLACE_TYPE, TRUTH_TYPE, VOID, RETURN, NOWHERE = "const char *", "_Bool", "void", "ReturnStmt", "0"
-BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES, BYTES_BETWEEN, ARRAY_BEHIND = (
+PLACE_TYPE, TRUTH_TYPE, VOID, RETURN, NOWHERE, THE_CALL = "const char *", "_Bool", "void", "ReturnStmt", "0", "@"
+BYTES_FIT, ROWS_FIT, TEXT_FITS, LOST_TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES, BYTES_BETWEEN, ARRAY_BEHIND = (
     f"__VERIFIER_{name}"
-    for name in ("bytes_fit", "rows_fit", "text_fits", "search_fits", "printed_fits", "compared_bytes", "bytes_between", "array_behind")
+    for name in ("bytes_fit", "rows_fit", "text_fits", "lost_text_fits", "search_fits", "printed_fits", "compared_bytes", "bytes_between", "array_behind")
 )
-ELEMENT_FITS, ROW_AT, ARRAY_GIVEN, ARRAY_TAKEN, TAKEN_START, TAKEN_SIZE, TAKEN_PLACE = (
-    f"__VERIFIER_{name}" for name in ("element_fits", "row_at", "array_given", "array_taken", "taken_start", "taken_size", "taken_place")
+ROW_AT, ARRAY_GIVEN, ARRAY_TAKEN, POINTER_TAKEN, ARRAY_FOUND, TAKEN_START, TAKEN_SIZE, TAKEN_PLACE = (
+    f"__VERIFIER_{name}" for name in ("row_at", "array_given", "array_taken", "pointer_taken", "array_found", "taken_start", "taken_size", "taken_place")
 )
 _ARRAY = (PLACE_TYPE, SIZE_TYPE)
 _PROTOTYPES = {
     BYTES_FIT: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, SIZE_TYPE),
     ROWS_FIT: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, *_ARRAY, SIZE_TYPE),
     TEXT_FITS: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, SIZE_TYPE),
+    LOST_TEXT_FITS: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, SIZE_TYPE, PLACE_TYPE),
     SEARCH_FITS: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, PLACE_TYPE),
     PRINTED_FITS: (TRUTH_TYPE, PLACE_TYPE, *_ARRAY, SIZE_TYPE, SIZE_TYPE),
     COMPARED_BYTES: (SIZE_TYPE, TRUTH_TYPE, SIZE_TYPE),
@@ -57,11 +61,14 @@ _PROTOTYPES = {
     ROW_AT: (PLACE_TYPE, PLACE_TYPE, *_ARRAY, *_ARRAY),
     ARRAY_GIVEN: (VOID, SIZE_TYPE, SIZE_TYPE, *_ARRAY, *_ARRAY),
     ARRAY_TAKEN: (VOID, SIZE_TYPE, SIZE_TYPE, PLACE_TYPE),
+    POINTER_TAKEN: (VOID, SIZE_TYPE, SIZE_TYPE, PLACE_TYPE),
+    ARRAY_FOUND: (VOID, *_ARRAY, *_ARRAY, SIZE_TYPE, TRUTH_TYPE),
+    **PROTOTYPES,
     TAKEN_START: (PLACE_TYPE, TRUTH_TYPE),
     TAKEN_SIZE: (SIZE_TYPE, TRUTH_TYPE),
     TAKEN_PLACE: (PLACE_TYPE, VOID),
 }
-ARRAY_CHECK_FUNCTIONS = (*_PROTOTYPES, "__VERIFIER_room", "__VERIFIER_ends_among_eight")
+ARRAY_CHECK_FUNCTIONS = (*_PROTOTYPES, "__VERIFIER_room", "__VERIFIER_ends_among_eight", *(f"__VERIFIER_{name}" for name in ("is_stored", "is_of_the_kind", "is_certainly_outside", "array_seen", "is_lost", "length_noted")))
 ARRAY, SIZE, TABLE, ROWS, PLACE, BYTES, RETURNED, LAST = "array", "size", "table", "rows", "place", "bytes", "returned", "last"
 PARTS = ((ARRAY, SIZE), (TABLE, ROWS))
 OF_THE_ARRAY, OF_THE_TABLE = PARTS[:1], PARTS[1:]
@@ -82,6 +89,7 @@ class Extent(Enum):
 
 
 ENDS_WITH_THE_OTHER_STRING = frozenset({Extent.COMPARED, Extent.COPIED})
+COPIES_A_TEXT, FILLS_A_TEXT = "strcpy", "strncpy"
 
 
 class Use(NamedTuple):
@@ -200,8 +208,24 @@ class _Function:
         return self.count
 
     @cached_property
+    def stored(self) -> StoredArrays:
+        return StoredArrays(self)
+
+    def new_end(self) -> _End:
+        return _End(self.next_number())
+
+    def is_taken(self, place: str) -> bool:
+        return place in self.followed or is_from_memory(place, self.followed)
+
+    def may_be_lost(self, source: Source) -> bool:
+        return any(is_from_memory(place, self.followed) for place in self.origins.behind(source, self.origins.variables).places)
+
+    def is_followed(self, source: Source) -> bool:
+        return self.is_known(source) or self.may_be_lost(source)
+
+    @cached_property
     def variables_that_hold_an_array(self) -> set[str]:
-        holding = {FROM_AN_ARRAY, *self.followed}
+        holding = {FROM_AN_ARRAY, *self.followed}.difference(MEMORY)
         return {name for name, reached in self.origins.variables.items() if not holding.isdisjoint(reached.places)}
 
     def is_the_start_of_an_array(self, source: Source) -> bool:
@@ -248,21 +272,29 @@ class _Function:
         name, found = called_function(call), {at: list(sources(arguments[at])) for at in access}
         used = [source for at, read in found.items() if self.uses_a_byte(arguments, access[at]) for source in read]
         self.rows_in_use.update(source.array["id"] for source in used if source.is_a_row and not source.is_moved)
+        lost = {at for at, read in found.items() if any(map(self.may_be_lost, read))}
+        held = {at for at, read in found.items() if any(map(self.stored.may_have_a_lost_holder, read))}
         checked = [
             at
             for at, read in found.items()
-            if any(map(self.is_known, read)) and not all(self.is_inside(one, arguments, at, access[at]) for one in read)
-            if not self.is_checked_by_the_text_rule(name, access[at], arguments[at], read)
+            if at in lost | held
+            or (any(map(self.is_known, read)) and not all(self.is_inside(one, arguments, at, access[at]) for one in read))
+            and not self.is_checked_by_the_text_rule(name, access[at], arguments[at], read)
         ]
         if not checked:
             return
-        ends = {at: _End(self.next_number(), self.parts(access[at], found[at])) for at in checked}
+        ends = {at: _End(self.next_number(), PARTS if at in lost | held else self.parts(access[at], found[at])) for at in checked}
         for at, end in ends.items():
             self.follow(found[at], end)
         sizes = {use.size: _name(BYTES, ends[at].number) for at, use in access.items() if at in ends and use.size is not None}
         result = _name(RETURNED, self.next_number())
         kept = {at: _name(PLACE, end.number) for at, end in ends.items() if not all(map(self.is_the_start_of_an_array, found[at]))}
-        conditions = [self.condition(access[at], end, kept.get(at), sizes.get(access[at].size, NO_LIMIT), arguments[at], result) for at, end in ends.items()]
+        if name == COPIES_A_TEXT and lost:
+            kept |= {at: _name(PLACE, self.next_number()) for at in (0, 1) if at not in kept}
+        conditions = [
+            self.condition(name, access[at], at, end, kept, sizes.get(access[at].size, NO_LIMIT), arguments[at], result, found[at] if at in lost else None)
+            for at, end in ends.items()
+        ]
         variables = [variable for end in ends.values() for variable in end.variables]
         variables += [*(Kept(PLACE_TYPE, place) for place in kept.values()), *(Kept(SIZE_TYPE, size) for size in sizes.values())]
         asserted = [(condition, OUTSIDE_THE_NAMED_ARRAY) for condition in conditions]
@@ -286,8 +318,9 @@ class _Function:
 
     def hand_over(self, call: dict, arguments: list[dict]) -> None:
         places = {at: slot(called_function(call), at) for at in range(len(arguments))}
-        found = {at: self.origins.handed_on(arguments[at]) for at, place in places.items() if place in self.followed}
-        ends = {at: _End(self.next_number()) for at, read in found.items() if any(map(self.is_known, read))}
+        found = {at: self.origins.handed_on(arguments[at]) for at, place in places.items() if self.is_taken(place)}
+        whole = {at for at in found if is_from_memory(places[at], self.followed) and not self.stored.is_lost_on_the_way(arguments[at])}
+        ends = {at: self.new_end() for at, read in found.items() if at in whole or any(map(self.is_known, read))}
         if not ends:
             return
         for at, end in ends.items():
@@ -301,11 +334,16 @@ class _Function:
         self.declarations += declarations
 
     def hand_back(self, returned: dict) -> None:
-        end = _End(self.next_number())
-        self.follow(self.origins.handed_on(returned), end)
+        if self.stored.is_lost_on_the_way(returned):
+            return
+        end = self.new_end()
+        self.keep(returned, self.origins.handed_on(returned), end, self.given(self.origins.result, 0, end) + self.stored.returned(returned, end))
+
+    def keep(self, pointer: dict, read: Iterable[Source], end: _End, noted: str) -> None:
+        self.follow(read, end)
         declared = "".join(f"{variable.declared} = {variable.value}; " for variable in end.variables)
-        opening = f"({{ {declared}{self.declared_type(returned)} {CHECKED_VALUE} = ("
-        self.calls.append(_around(returned, opening, f"); {self.given(self.origins.result, 0, end)}; {CHECKED_VALUE}; }})"))
+        opening = f"({{ {declared}{self.declared_type(pointer)} {CHECKED_VALUE} = ("
+        self.calls.append(_around(pointer, opening, f"); {noted}; {CHECKED_VALUE}; }})"))
 
     def check_element(self, element: Element) -> None:
         pointer, index, declared = element.pointer, element.index, ""
@@ -337,8 +375,8 @@ class _Function:
         ends, size = (_name(part, end.number) for part in (ARRAY, TABLE, ROWS)), copied(f"sizeof(*{pointer})")
         return f'__CPROVER_assert({self.call(ELEMENT_FITS, f"({PLACE_TYPE})({place})", *ends, size)}, "{OUTSIDE_THE_POINTED_ARRAY}")'
 
-    def taken(self, place: str, at: int, kept: str = NOWHERE) -> str:
-        return self.call(ARRAY_TAKEN, number_of(place), f"{at}", kept)
+    def taken(self, place: str, at: int, value: str) -> str:
+        return self.call(POINTER_TAKEN if is_from_memory(place, self.followed) else ARRAY_TAKEN, number_of(place), f"{at}", value)
 
     def taken_ends(self, end: _End) -> Iterable[Kept]:
         for at, variable in enumerate(end.variables):
@@ -360,41 +398,60 @@ class _Function:
         self.called.add(name)
         return f"{name}({', '.join(arguments)})"
 
-    def condition(self, use: Use, end: _End, kept: str | None, size: str, argument: dict, result: str) -> str:
-        array, limit = _name(ARRAY, end.number), size if use.most is None else f"{use.most}ul"
-        ends = [variable.name for variable in end.variables]
+    def condition(
+        self, function: str | None, use: Use, at: int, end: _End, kept: dict[int, str], size: str, argument: dict, result: str, lost: list[Source] | None
+    ) -> str:
+        place, limit = kept.get(at, _name(ARRAY, end.number)), size if use.most is None else f"{use.most}ul"
+        if lost is None:
+            return self.fits_into([variable.name for variable in end.variables], use, place, limit, argument, result)
+        use = Use(Extent.COMPARED) if function in APPENDING and at == 0 else use
+        text, kind = kept[1 - at if function == COPIES_A_TEXT else at], self.origins.one_kind_of(lost)
+        if use.extent not in (Extent.BYTES, Extent.ELEMENT) or function == FILLS_A_TEXT:
+            kind = NOT_A_STRUCT
+        elif kind == NOT_A_STRUCT:
+            kind = OF_ANY_KIND
+        return self.found(end, function, kind, self.fits_into([variable.value for variable in self.taken_ends(end)], use, place, limit, argument, result, text))
+
+    def found(self, end: _End, function: str | None, kind: str, condition: str) -> str:
+        return f"({self.call(ARRAY_FOUND, *(variable.name for variable in end.variables), kind, f'{function in APPENDING:d}')}, {condition})"
+
+    def fits_into(self, names: list[str], use: Use, place: str, limit: str, argument: dict, result: str, text: str | None = None) -> str:
         if use.extent is Extent.BYTES:
-            return self.call(ROWS_FIT, kept or array, *ends, limit)
-        row = self.call(ROW_AT, kept or array, *ends) if end.parts == PARTS else array
-        place = (kept or array, row, _name(SIZE, end.number))
+            return self.call(ROWS_FIT, place, *names, limit)
+        array, size, *table = names
+        inside = (place, self.call(ROW_AT, place, *names) if table else array, size)
+        if text is not None and use.extent in (Extent.STRING, Extent.COPIED, Extent.FOUND):
+            limit = f"({result} == 0 ? {NO_LIMIT} : {self.call(BYTES_BETWEEN, place, result)} + 1)" if use.extent is Extent.FOUND else limit
+            return self.call(LOST_TEXT_FITS, *inside, limit, text)
         if use.extent in (Extent.STRING, Extent.COPIED):
-            return self.call(TEXT_FITS, *place, limit)
+            return self.call(TEXT_FITS, *inside, limit)
         if use.extent is Extent.FOUND:
-            return self.call(SEARCH_FITS, *place, result)
+            return self.call(SEARCH_FITS, *inside, result)
         if use.extent is Extent.PRINTED:
-            return self.call(PRINTED_FITS, *place, f"({SIZE_TYPE}){result}", limit)
+            return self.call(PRINTED_FITS, *inside, f"({SIZE_TYPE}){result}", limit)
         if use.extent is Extent.COMPARED:
-            return self.call(BYTES_FIT, *place, self.call(COMPARED_BYTES, "0", "0"))
+            return self.call(BYTES_FIT, *inside, self.call(COMPARED_BYTES, "0", "0"))
         one_object = copied(f"sizeof(*({self.texts.arrays.on_one_line(argument)}))")
-        return self.call(BYTES_FIT, *place, f"{result} + 1" if use.extent is Extent.RESULT else one_object)
+        return self.call(BYTES_FIT, *inside, f"{result} + 1" if use.extent is Extent.RESULT else one_object)
 
     def follow(self, read: Iterable[Source], end: _End) -> None:
-        for source in filter(self.is_known, read):
+        for source in filter(self.is_followed, read):
             self.ends.setdefault(source.node["id"], (source, []))[1].append(end)
             for cast in (cast for cast in source.casts if cast.is_moved and self.origins.gives_a_struct(cast)):
                 steps_back_from = self.casts.setdefault(cast.node["id"], _Cast(cast.node, {})).steps_back_from
                 steps_back_from[end.number] = steps_back_from.get(end.number, False) or cast.steps_back
             self.follow_variable(source.variable)
+            self.stored.hold(source)
             if source.is_a_row and end.parts == PARTS:
                 self.follow(table_of(source.array), _End(end.number, OF_THE_TABLE))
 
     def follow_parameters(self) -> None:
         for variable, at in self.origins.parameters.items():
-            if variable in self.pointers.blocks and self.origins.parameter(at) in self.followed:
+            if variable in self.pointers.blocks and self.is_taken(self.origins.parameter(at)):
                 self.follow_variable(variable)
 
     def follow_variable(self, variable: str | None) -> None:
-        if variable is None or variable in self.numbers:
+        if variable not in self.pointers.blocks or variable in self.numbers:
             return
         end = _End(self.next_number())
         self.numbers[variable] = end.number
@@ -402,7 +459,7 @@ class _Function:
             read = [source for source in sources(value) if source.variable != variable and source.node.get("castKind") != NULL_POINTER]
             self.follow(read, end)
             for source in read:
-                if not self.is_known(source):
+                if not self.is_followed(source):
                     self.ends.setdefault(source.node["id"], (source, []))[1].append(end)
 
     def array_checks(self) -> Iterable[Wrap]:
@@ -412,7 +469,9 @@ class _Function:
             kept = "".join(f"{array} = {self.call(ARRAY_BEHIND, place, array, steps_back)}; " for array, steps_back in arrays)
             yield _around(cast, f"({{ {self.declared_type(cast)} {CHECKED_VALUE} = (", f"); {kept}{CHECKED_VALUE}; }})")
         for source, ends in self.ends.values():
-            if not self.is_known(source):
+            if self.origins.comes_from_memory(source) and self.may_be_lost(source):
+                yield self.stored.lost_pointer(source, ends)
+            elif not self.is_followed(source):
                 yield _around(source.node, "(" + "".join(f"{_name(ARRAY, end.number)} = 0, " for end in ends) + "(", "))")
             elif source.variable is not None:
                 yield _around(source.node, f"({''.join(self.copied_ends(self.numbers[source.variable], ends))}(", "))")
@@ -422,9 +481,9 @@ class _Function:
                 yield self.kept_array(source, ends)
 
     def returned_array(self, call: dict, ends: list[_End]) -> Wrap:
-        opening = self.taken(self.origins.of_a_call(call), 0, f"({PLACE_TYPE})(").removesuffix(")")
+        opening, closing = self.taken(self.origins.of_a_call(call), 0, f"({PLACE_TYPE})({THE_CALL})").split(THE_CALL)
         kept = "".join(f"{variable.name} = {variable.value}, " for end in ends for variable in self.taken_ends(end))
-        return _around(call, f"({opening}", f")), {kept}({self.type_of_a_cast(call)}){self.call(TAKEN_PLACE)})")
+        return _around(call, f"({opening}", f"{closing}, {kept}({self.type_of_a_cast(call)}){self.call(TAKEN_PLACE)})")
 
     def kept_array(self, source: Source, ends: list[_End]) -> Wrap:
         no_table = "".join(f"{_name(TABLE, end.number)} = 0, " for end in ends if source.is_a_row and end.parts == PARTS)
@@ -434,6 +493,7 @@ class _Function:
         value, size = f"({self.type_of_a_cast(source.node)}){first}", self.texts.bytes_of_an_array(source.array)
         size = f"{size}ul" if size else self.call(BYTES_BETWEEN, first, f"({PLACE_TYPE})({value} + {count})")
         kept = "".join(f"{other} = {first}, " for other, _ in others) + "".join(f"{name} = {size}, " for _, name in pairs)
+        kept += self.stored.without_a_table(source, first, [_name(ROWS, end.number) for end in ends if end.parts != OF_THE_ARRAY])
         return _around(source.node, f"({no_table}{first} = ({PLACE_TYPE}){address}(", f"){start}, {kept}{value})")
 
     @staticmethod
@@ -444,12 +504,11 @@ class _Function:
         for variable, number in self.numbers.items():
             end, at = _End(number), self.origins.parameters.get(variable)
             place = None if at is None else self.origins.parameter(at)
-            taken = f"{self.taken(place, at)}; " if place in self.followed else ""
+            taken = self.stored.taken(place, at) if place is not None and self.is_taken(place) else ""
             declared = "".join(f"{kept.declared} = {kept.value}; " for kept in (self.taken_ends(end) if taken else end.variables))
             yield declared_in(self.pointers.blocks[variable], taken + declared)
         if self.called:
-            prototypes = ((name, *_PROTOTYPES[name]) for name in _PROTOTYPES if name in self.called)
-            yield declared_in(self.blocks[0], "".join(f"{result} {name}({', '.join(given)}); " for name, result, *given in prototypes))
+            yield declared_in(self.blocks[0], "".join(prototype(name, kinds) for name, kinds in _PROTOTYPES.items() if name in self.called))
 
 
 def _only_variable(pointer: dict) -> str | None:
@@ -479,7 +538,7 @@ def has_array_checks(text: str) -> bool:
 
 def _flows(origins: Origins, node: dict, access: Access, arguments: list[dict]) -> Iterable[str]:
     if access:
-        given = [(CHECKED_PLACE, sources(arguments[at])) for at in access]
+        given = [(CHECKED_CALL, sources(arguments[at])) for at in access]
     elif node["kind"] == RETURN:
         given = [(origins.result, origins.handed_on(value)) for value in children(node)]
     else:
@@ -514,7 +573,7 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
             flows.update(_flows(function.origins, node, access, arguments))
             if access:
                 function.check_call(node, arguments, access)
-            elif node["kind"] == RETURN and function.origins.result in followed:
+            elif node["kind"] == RETURN and function.is_taken(function.origins.result):
                 for value in filter(is_a_pointer, children(node)):
                     function.hand_back(value)
             elif node["kind"] == CALL:
@@ -525,8 +584,12 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
             read = function.origins.handed_on(element.pointer)
             flows.update(flow(origin, CHECKED_PLACE) for origin in function.origins.of(read))
             function.check_element(element)
+        function.stored.check(assumed)
+        flows |= function.stored.flows
         calls += function.calls
         arrays += function.array_checks()
         elements += function.elements
-        variables += (*function.shadows(), *function.declarations)
+        variables += (*function.stored.parameters, *function.shadows(), *function.declarations)
+    variables += stored_before_the_start(code.root, texts, followed, flows)
+    flows.update(function_pointer_flows(code.root, texts, followed))
     return NamedArrayChecks(tuple(calls), frozenset(rows_in_use), tuple(arrays), tuple(elements), tuple(variables), frozenset(flows))

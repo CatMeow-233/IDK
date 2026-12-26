@@ -19,6 +19,7 @@ from leanc.rules.library_models import (
     MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models, refused_models,
 )
 from leanc.rules.named_arrays import COMPARED_BYTES
+from leanc.rules.stored_arrays import APPENDING
 from leanc.toolchain.context import leanc_runtime_dir
 
 __all__ = [
@@ -71,6 +72,7 @@ MEMORY_HELPERS = (
     "__VERIFIER_leanc_zero_symex_does_not_know", "__VERIFIER_leanc_way_of_a_havoc", "__VERIFIER_leanc_kept_bytes",
     "__VERIFIER_leanc_before_store",
 )
+LAST_CHARACTER, WITH_IT_NOTED = "    return dst;\n", f"    {COMPARED_BYTES}(1, last - dst);\n    return dst;\n"
 DIFFERENCE_FOUND, NOTHING_LEFT_TO_COMPARE_RE = "return ch1 < ch2", re.compile(r"^( +)(return 0;)$", re.M)
 STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\()", re.M)
 MEMORY_SECTION = "leanc_memory"
@@ -260,14 +262,14 @@ def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[s
 
 def _with_compared_bytes(section: str) -> str:
     noted = NOTHING_LEFT_TO_COMPARE_RE.sub(rf"\1{COMPARED_BYTES}(1, i);\n\1\2", section)
-    noted = noted.replace(DIFFERENCE_FOUND, f"{COMPARED_BYTES}(1, i + 1);\n            {DIFFERENCE_FOUND}")
+    noted = noted.replace(DIFFERENCE_FOUND, f"{COMPARED_BYTES}(1, i + 1);\n            {DIFFERENCE_FOUND}").replace(LAST_CHARACTER, WITH_IT_NOTED)
     return noted.replace("\n", f"\n__CPROVER_size_t {COMPARED_BYTES}(_Bool, __CPROVER_size_t);\n", 1)
 
 
 def _section(sections: Mapping[str, str], function: str, formats: Formats | None, *, notes_compared_bytes: bool) -> str:
     model = SAME_MODEL.get(function, function)
     text = sections[model].replace(model, function)
-    if notes_compared_bytes and DIFFERENCE_FOUND in text:
+    if notes_compared_bytes and (DIFFERENCE_FOUND in text or function in APPENDING):
         return _with_compared_bytes(text)
     if formats is None:
         return text

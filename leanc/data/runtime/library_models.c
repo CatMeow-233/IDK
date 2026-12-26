@@ -253,15 +253,16 @@ char *strcat(char *dst, const char *src)
 {
 __CPROVER_HIDE:;
     __CPROVER_precondition(__CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src), "strcat src/dst overlap");
-    __CPROVER_size_t i = 0;
+    __CPROVER_size_t i = 0, j = 0;
     while (dst[i] != 0) {
         i++;
     }
     char *end = dst + i, ch = 1;
-    for (__CPROVER_size_t j = 0; ch != (char)0; ++j) {
+    for (; ch != (char)0; ++j) {
         ch = src[j];
         end[j] = ch;
     }
+    char *last = end + j;
     return dst;
 }
 
