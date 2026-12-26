@@ -240,20 +240,24 @@ class _Function:
         variables += [*(Kept(PLACE_TYPE, place) for place in kept.values()), *(Kept(SIZE_TYPE, size) for size in sizes.values())]
         block = max((block for block in self.blocks if source_offset(block) <= source_offset(call) < end_offset(block)), key=source_offset)
         asserted = [(condition, OUTSIDE_THE_NAMED_ARRAY) for condition in conditions]
-        around, declarations = around_a_call(call, block, variables, (self.spelled_type(call), result), asserted)
+        around, declarations = around_a_call(call, block, variables, (self.declared_type(call), result), asserted)
         self.calls.append(around)
         self.declarations += declarations
         for at, place in kept.items():
-            self.calls.append(_around(arguments[at], f"(({self.spelled_type(arguments[at])})({place} = ({PLACE_TYPE})(", ")))"))
+            self.calls.append(_around(arguments[at], f"(({self.type_of_a_cast(arguments[at])})({place} = ({PLACE_TYPE})(", ")))"))
         for at, size in sizes.items():
             is_a_precision = at > FORMAT_ARGUMENT.get(name or "", at)
             self.calls.append(_around(arguments[at], *(_kept_precision(size) if is_a_precision else (f"({size} = (", "))"))))
 
-    def spelled_type(self, node: dict) -> str:
+    def declared_type(self, node: dict) -> str:
         spelled, code = type_text(node), self.texts.arrays.on_one_line(node)
-        if UNNAMED not in spelled.replace(POINTER_TO_MORE, ""):
+        if UNNAMED not in spelled:
             return spelled
         return copied(f"__typeof__(&({code})[0])" if node.get("castKind") == ARRAY_DECAY else f"__typeof__({code})")
+
+    def type_of_a_cast(self, node: dict) -> str:
+        spelled = type_text(node)
+        return self.declared_type(node) if UNNAMED in spelled.replace(POINTER_TO_MORE, "") else spelled
 
     def call(self, name: str, *arguments: str) -> str:
         self.called.add(name)
@@ -319,7 +323,7 @@ class _Function:
         known = [_End(end.number, OF_THE_ARRAY) for end in ends] if source.is_a_row else ends
         [(first, _), *others] = pairs = [(_name(start, number), _name(size, number)) for number, parts in known for start, size in parts]
         address, start, count = ("&", "[0]", self.texts.arrays.count(source.array)) if source.is_decayed else ("", "", "1")
-        value, size = f"({self.spelled_type(source.node)}){first}", self.texts.bytes_of_an_array(source.array)
+        value, size = f"({self.type_of_a_cast(source.node)}){first}", self.texts.bytes_of_an_array(source.array)
         size = f"{size}ul" if size else self.call(BYTES_BETWEEN, first, f"({PLACE_TYPE})({value} + {count})")
         kept = "".join(f"{other} = {first}, " for other, _ in others) + "".join(f"{name} = {size}, " for _, name in pairs)
         return _around(source.node, f"({no_table}{first} = ({PLACE_TYPE}){address}(", f"){start}, {kept}{value})")

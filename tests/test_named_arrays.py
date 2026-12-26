@@ -90,6 +90,7 @@ CALLS = {
     "(void)strcmp(p->name, (struct inner){\"ab\"}.code);": lambda b: False, "strcpy(p->name, (char[2][8]){\"no\", \"later\"}[b & 1]);": lambda b: b & 1 == 1,
     "{strcat(strcpy((char[8]){0}, p->name), \"c\");}": lambda b: False, "const char *at = (const char[2][4]){\"off\", \"on\"}[b & 1]; puts(at); (void)strlen(at);": lambda b: False,
     "for (int i = 0; i < 2; i++) strcpy(p->rows[i], (struct inner){\"ab\"}.code);": lambda b: False, "bzero((struct item[2]){0}[b & 1].name, b);": lambda b: b > 4,
+    "struct { char (*rows[2])[4]; int id; } all = {{p->rows, p->rows}, 0}; (void)__atomic_load_n(&all.rows[b & 1], 5);": lambda b: False,
     "char *key = p->full; " + KEY_TO_ITEM.format("full", "sizeof *back"): lambda b: False, "char *key = p->name; " + KEY_TO_ITEM.format("name", "sizeof *back"): lambda b: False,
     "void *start = p->full - 4; struct item *back = start; memset(back, 0, sizeof *back);": lambda b: False,
     "memset((line *)((char *)&p->rows[1] - 6), 0, sizeof(line));": lambda b: False, "struct item *back = (struct item *)(p->name + a); memset(back, 0, 4 + b);": lambda b: True,
