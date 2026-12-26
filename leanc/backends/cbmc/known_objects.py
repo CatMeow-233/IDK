@@ -48,7 +48,7 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks) -> CbmcRun | ToolProblem
 
 def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     holds = all(result.get("status") == PROPERTY_HOLDS for result in run.output.results)
-    copied = copied_pointer_bytes(gate.inputs.trees or ())
+    copied = copied_pointer_bytes(gate.inputs.trees or ()) if gate.inputs.unconverted is None else []
     found = unknown_pointers(run.output.messages, gate.inputs.trees) + copied
     checked = _checked_run(gate, PointerChecks.of(copied)) if (holds and found) or copied else []
     if isinstance(checked, CbmcRun):
