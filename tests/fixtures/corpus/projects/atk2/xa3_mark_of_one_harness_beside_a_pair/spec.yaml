@@ -1,0 +1,35 @@
+leanc_spec: 1
+spec_id: xa3-mark-of-one-harness-beside-a-pair
+version: 1
+title: mark a cell
+requirement: |
+  Mark the first n bytes, then store the pair in the cell.
+language: {name: c, standard: c17}
+target:
+  function: w_put
+  signature: "void w_put(unsigned char *to, struct w_cell *c, int n, uint32_t v)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the pair is in the cell"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 14
+  timeout_s: 300
+inductive:
+  harness: harness/ind.c
+  contracts: inductive/loops.json
+  functions: [w_put]
+gates: [compile, cbmc, inductive]

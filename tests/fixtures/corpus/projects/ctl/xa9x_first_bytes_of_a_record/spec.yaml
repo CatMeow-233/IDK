@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xa9x-first-bytes-of-a-record
+version: 1
+title: clear a job
+requirement: |
+  Clear the first n bytes of the job, and its name.
+language: {name: c, standard: c17}
+target:
+  function: w_clear
+  signature: "void w_clear(struct w_job *j, size_t n)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the name is empty and the counter keeps its value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 5
+  timeout_s: 300
+gates: [compile, cbmc]

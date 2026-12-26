@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xa4-tag-of-a-moved-job
+version: 1
+title: move a job
+requirement: |
+  Copy the job, then keep the start of its text as its tag.
+language: {name: c, standard: c17}
+target:
+  function: w_move
+  signature: "void w_move(struct w_job *to, const struct w_job *from)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the text and the counter are those of the first job"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 33
+  timeout_s: 300
+gates: [compile, cbmc]
