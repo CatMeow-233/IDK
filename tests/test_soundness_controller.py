@@ -141,8 +141,9 @@ def test_leak_sanitizer_and_cbmc_limitations_are_reported(example_copy, tmp_path
     assert NO_LEAK_CHECK_LIMITATION not in result.limitations
 
 
-def test_the_bounded_report_names_the_library_calls_that_are_not_checked_against_the_member():
-    assert "one that the program keeps in memory, in a static variable" in CBMC_MEMORY_MODEL_LIMITATION
+def test_the_bounded_report_names_the_accesses_that_are_not_checked_against_the_member():
+    ways = ("in memory", "in an integer", "in a static variable", "whose address it takes", "to a struct pointer", "a function pointer", "a variable argument list", "from one row")
+    assert all(way in CBMC_MEMORY_MODEL_LIMITATION for way in ways)
     assert SUBOBJECT_GAP in CBMC_MEMORY_MODEL_LIMITATION and "is not reported" in SUBOBJECT_GAP
 
 
