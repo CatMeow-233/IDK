@@ -132,6 +132,7 @@ class _Insertions:
     mandatory_behind_pointers: tuple[Wrap, ...] = ()
     order: tuple[Wrap, ...] = ()
     named_arrays: tuple[Wrap, ...] = ()
+    pointed_elements: tuple[Wrap, ...] = ()
     array_flows: frozenset[str] = frozenset()
 
     @property
@@ -142,7 +143,8 @@ class _Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around, inside = _in_parentheses((*self.optional, *self.mandatory, *self.named_arrays)), _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
+        around = _in_parentheses((*self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
+        inside = _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def every_check(self, text: str, program: WholeProgram) -> str:
@@ -157,14 +159,19 @@ class _Insertions:
         return in_this_unit + in_shared_functions if program.truth_values_behind_pointers else in_this_unit
 
     def _beside(self, text: str, checks: tuple[Wrap, ...], program: WholeProgram) -> str:
-        exact = (access.exact for access in self.accesses if not access.kinds.isdisjoint(program.member_arrays))
+        addressed = {(element.begin, element.end) for element in self.pointed_elements}
+        exact = (
+            access.exact
+            for access in self.accesses
+            if not access.kinds.isdisjoint(program.member_arrays) and (access.exact.begin, access.exact.end) not in addressed
+        )
         written = (
             check
             for write in self.literal_writes
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.order, *self.statements, *written, *self.named_arrays, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *written, *self.named_arrays, *self.pointed_elements, *exact))
 
 
 @dataclass(frozen=True)
@@ -313,7 +320,8 @@ class _Unit:
         changed = replace(rewrite, operands=casts)
         return _Insertions(
             changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers,
-            named_arrays=accesses_by_the_library.arrays, array_flows=accesses_by_the_library.flows,
+            named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
+            array_flows=accesses_by_the_library.flows,
         )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:

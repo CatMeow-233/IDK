@@ -131,6 +131,7 @@ class NamedArrayChecks:
     calls: tuple[Wrap, ...] = ()
     rows_in_use: frozenset[str] = frozenset()
     arrays: tuple[Wrap, ...] = ()
+    elements: tuple[Wrap, ...] = ()
     variables: tuple[Wrap, ...] = ()
     flows: frozenset[str] = frozenset()
 
@@ -497,6 +498,7 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
     texts, assumed = TextArrays(Arrays.of(code), elements), code_of_assumptions(code.root)
     calls: list[Wrap] = []
     arrays: list[Wrap] = []
+    elements: list[Wrap] = []
     variables: list[Wrap] = []
     flows: set[str] = set()
     rows_in_use: set[str] = set()
@@ -529,6 +531,7 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
             flows.update(flow(origin, CHECKED_PLACE) for origin in function.origins.of(read))
             function.check_element(element)
         calls += function.calls
-        arrays += (*function.array_checks(), *function.elements)
+        arrays += function.array_checks()
+        elements += function.elements
         variables += (*function.shadows(), *function.declarations)
-    return NamedArrayChecks(tuple(calls), frozenset(rows_in_use), tuple(arrays), tuple(variables), frozenset(flows))
+    return NamedArrayChecks(tuple(calls), frozenset(rows_in_use), tuple(arrays), tuple(elements), tuple(variables), frozenset(flows))
