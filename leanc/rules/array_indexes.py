@@ -217,7 +217,7 @@ class _CheckedCall:
         if all(node["kind"] != COMPOUND_LITERAL for node in nodes(self.call)):
             return TextChecks((_around(self.call, f"({{ {declared}{opening}", f"{closing}; }})"), *self.wraps))
         start = source_offset(self.blocks[-1]) + self.blocks[-1]["range"]["begin"]["tokLen"]
-        return TextChecks((_around(self.call, opening, closing), *self.wraps), (Wrap(start, start, f" {declared}", ""),))
+        return TextChecks((_around(self.call, opening, closing), *self.wraps), (Wrap(start, start, "", f" {declared}"),))
 
 
 @dataclass(frozen=True)

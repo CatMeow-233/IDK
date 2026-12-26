@@ -165,6 +165,8 @@ def test_a_compound_literal_of_a_checked_call_lives_as_long_as_in_the_program(tm
     assert "return (lean_c_text0 = 0, lean_c_length0 = -1, lean_c_result0 = (atoi(" in text and "), lean_c_result0); }" in text
     in_a_loop = _with_short_names(_checked(tmp_path, "({ while (k--) { atoi(k ? p->name : (out = (char[]){0})); } 0; })"))
     assert "({ while (k--) { int lean_c_result0; " in in_a_loop
+    without_a_blank = _with_short_names(_checked(tmp_path, "({ while (k--) {atoi(k ? p->name : (out = (char[]){0}));} 0; })"))
+    assert "({ while (k--) { int lean_c_result0; " in without_a_blank and "; (lean_c_text0 = 0, " in without_a_blank
 
 
 def test_a_function_of_a_header_is_changed_alike_in_every_unit(tmp_path):
