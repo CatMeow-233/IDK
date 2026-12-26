@@ -90,22 +90,24 @@ def _ends_in_no_member(spelled: str, members: list[tuple[str, int]]) -> str:
     return " && ".join(f"({place} >= {size} || {place} {IS_WHOLE})" for place, size in behind)
 
 
-def _is_moved_by_bytes(pointer: dict | None) -> bool:
-    while pointer is not None and (pointer["kind"] != BINARY_OPERATOR or POINTER in pointee(pointer)):
+def _is_moved_by_bytes(place: dict, element: str) -> bool:
+    pointer: dict | None = place
+    while pointer is not None and (pointer["kind"] != BINARY_OPERATOR or pointee(pointer) == element):
         pointer = pointer_before(pointer)
     return pointer is not None
 
 
 def _checks(places: list[dict], length: dict, records: Records) -> Iterator[Wrap]:
     types = [pointee(start_of(place)) for place in places]
-    if _counts_elements(length, types[0]) and not any(map(_is_moved_by_bytes, places)):
+    moved = [place for place, element in zip(places, types) if _is_moved_by_bytes(place, element)]
+    if _counts_elements(length, types[0]) and not moved:
         return
     if all(POINTER in spelled for spelled in types):
         yield checked_value(length, SIZE_TYPE, f"{CHECKED_VALUE} {IS_WHOLE}", CUT_POINTER)
-        for place in filter(_is_moved_by_bytes, places):
+        for place in moved:
             yield checked_value(place, SAME_TYPE, f"__CPROVER_POINTER_OFFSET({CHECKED_VALUE}) {IS_WHOLE}", CUT_POINTER)
     members = [list(_pointer_members(spelled, records)) for spelled in types if HAS_A_NAME_RE.fullmatch(spelled)]
-    if len(members) == len(types) and all(members) and not any(map(_is_moved_by_bytes, places)):
+    if len(members) == len(types) and all(members) and not moved:
         yield checked_value(length, SIZE_TYPE, _ends_in_no_member(types[0], members[0]), CUT_POINTER)
 
 

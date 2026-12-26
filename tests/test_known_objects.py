@@ -29,6 +29,12 @@ BEHIND_A_NULL_POINTER = {
     " __CPROVER_assert(e == (to ? 0 : -1) && one.right == (to ? &two : 0), CLAIM);",
     "field of a field": f"struct ops o = {{0, {MAYBE.format('first[0]', 'int')}}}; struct device d = {{{MAYBE.format('o', 'struct ops')}, 1}};"
     f" int e = used({MAYBE.format('d', 'struct device')}); __CPROVER_assert(first[0] == (e < 0 ? 0 : 9), CLAIM);",
+    "end of a table": f"struct held {{ struct node *node; int *end; }} h = {{&one, first + 2}}, *to = {MAYBE.format('h', 'struct held')};"
+    " if (!to || nondet_bool()) return 0; to->node->key = 5; to->end[-1] = 9; __CPROVER_assert(first[1] == 9 && first[0] == 0, CLAIM);",
+    "text": f"struct label {{ const char *text; }} l = {{\"ab\"}}, *to = {MAYBE.format('l', 'struct label')}; if (!to || nondet_bool()) return 0;"
+    " __CPROVER_assert(to->text[0] == 97 && to->text[1] == 98, CLAIM);",
+    "long text": f"struct label {{ const char *text; }} l = {{\"{'-' * 300}\"}}, *to = {MAYBE.format('l', 'struct label')}; if (!to || nondet_bool()) return 0;"
+    " __CPROVER_assert(*to->text == 45 && to->text[299] == 45 && to->text[300] == 0, CLAIM);",
     "tree": f"one.left = {MAYBE.format('two', 'struct node')}; two.right = {MAYBE.format('three', 'struct node')}; three.key = 5;"
     f" int k = peek({MAYBE.format('one', 'struct node')}); __CPROVER_assert(k == -1 || k == 5, CLAIM);",
     "insertion": "one.key = nondet_int(); two.key = nondet_int(); three.key = nondet_int(); struct node *root = 0;"
@@ -114,6 +120,15 @@ TARGETS = {
     (STORED, "object_descriptor(f::1::p$object, unknown)"): False,
     ("f::1::p!0@1", "unknown"): False,
     (f"{CHECKED}..next", "unknown"): False,
+}
+A_NUMBER = "object_descriptor(integer_address, unknown)"
+BESIDE_AN_OPEN_POINTER = {
+    (CHECKED, "unknown", A_NUMBER, INSIDE_AN_OBJECT): True,
+    (CHECKED, "object_descriptor(NULL-object, 0)", A_NUMBER, INSIDE_AN_OBJECT): True,
+    (CHECKED, A_NUMBER, INSIDE_AN_OBJECT): False,
+    (CHECKED, "object_descriptor(f::1::p$object, 0)", INSIDE_AN_OBJECT): False,
+    ("strlen::s!0@1", "unknown", AN_OBJECT): False,
+    (STORED, "object_descriptor(f::1::p$object, unknown)", INSIDE_AN_OBJECT): False,
 }
 HIDDEN_ACCESSES = [
     "static int at(int (*f)(int)) { return (*({ int (*g)(int) = f; g; }))(1); }",
@@ -201,11 +216,21 @@ def test_a_lost_store_that_no_pointer_check_reports_is_not_proved(tmp_path, stat
     assert "the store is lost" in plain or (plain == set() and unknown and ({KNOWN_OBJECT, "the store is lost"} & checked or unproved))
 
 
-@pytest.mark.parametrize("message", TARGETS)
-def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message):
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_the_rest_of_a_pointer_written_in_part_is_not_proved(tmp_path):
+    noted = "struct held { int *last; }; static int noted(struct held *to) { if (!to || nondet_bool()) return 0; *to->last = 9; return 1; }\n"
+    half = "union half { int *p; int low; } u = {first}; u.low *= !nondet_bool(); struct held held = {u.p};"
+    statements = f"{half} int e = noted(nondet_bool() ? &held : 0); __CPROVER_assert(first[0] == (e ? 9 : 0), CLAIM);"
+    plain, unknown, checked, unproved = both_runs(tmp_path, program(statements, DECLARATIONS + noted))
+    assert plain == checked == set() and unknown and unproved
+
+
+@pytest.mark.parametrize("message, may_be_numbers", [*((message, True) for message in TARGETS), *((message, False) for message in BESIDE_AN_OPEN_POINTER)])
+def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message, may_be_numbers):
     pointer, *targets = message
     unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}}, nodes=lambda: [])
-    assert (unproved_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], may_be_numbers=True) == []) == TARGETS[message]
+    is_proved = unproved_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], may_be_numbers=may_be_numbers) == []
+    assert is_proved == (TARGETS if may_be_numbers else BESIDE_AN_OPEN_POINTER)[message]
 
 
 @pytest.mark.usefixtures("needs_clang")
@@ -242,7 +267,7 @@ def test_the_inductive_gate_gets_a_text_of_its_own_for_copied_pointers(tmp_path,
     read = read_unit(tmp_path, program("int *p = first; return p < second && *p == 0;"))
     ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True))
     texts = {checks: converted.text for checks, converted in _inductive_texts(ctx, read).items()}
-    assert [text.count(MOVED_POINTER) for text in texts.values()] == [0, 0, *[COMPARED.count(MOVED_POINTER)] * 2]
+    assert [text.count(MOVED_POINTER) for text in texts.values()] == [0, 0, COMPARED.count(MOVED_POINTER)]
     monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
     monkeypatch.setattr(harness_operands, "checked_program", lambda _: read.tells)
     steps = SimpleNamespace(ctx=ctx, limits=None)

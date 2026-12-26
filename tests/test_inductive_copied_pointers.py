@@ -140,3 +140,9 @@ def test_a_range_behind_a_copied_pointer_is_not_taken_for_another_one(tmp_path):
 def test_a_contract_that_reads_through_a_moving_pointer_is_not_proved_beside_copied_ones(tmp_path):
     result = inductive_outcome(tmp_path, MOVING, MOVED_BY_THE_LOOP)
     assert result.outcome is Outcome.INCONCLUSIVE and f"{KNOWN_OBJECT} at src/tally.c:10" in result.summary, result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+def test_a_pointer_that_the_first_build_lost_is_refused_in_a_program_that_copies_bytes(tmp_path):
+    result = inductive_outcome(tmp_path, HEAD + IN_A_UNION + IN_BYTES + MARKED.replace("CLAIM", RIGHT), {**COUNTDOWN, "line": 17})
+    assert result.outcome is Outcome.INCONCLUSIVE and "CBMC can lose a write" in result.summary, result.summary

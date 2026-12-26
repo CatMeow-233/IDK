@@ -37,9 +37,10 @@ class SecondRun:
     def of(cls, copied: CopiedPointers, *, is_refused: bool) -> SecondRun:
         if not copied.names:
             return cls((PointerChecks.EVERY_ACCESS,), not is_refused)
-        may_be_numbers = not is_refused or not (copied.in_bytes or copied.in_parts)
-        without_offsets = (PointerChecks.WITHOUT_OFFSETS,) if may_be_numbers and not copied.in_parts else ()
-        return cls((PointerChecks.COPIED_POINTERS, *without_offsets), may_be_numbers)
+        if is_refused and (copied.in_bytes or copied.in_parts):
+            return cls((PointerChecks.COPIED_BESIDE_AN_OPEN_POINTER,), may_be_numbers=False)
+        without_offsets = () if copied.in_parts else (PointerChecks.WITHOUT_OFFSETS,)
+        return cls((PointerChecks.COPIED_POINTERS, *without_offsets), may_be_numbers=True)
 
 
 def _checked_run(gate: CbmcGate, checks: PointerChecks, *, may_be_numbers: bool) -> CbmcRun | ToolProblem | list[Location]:

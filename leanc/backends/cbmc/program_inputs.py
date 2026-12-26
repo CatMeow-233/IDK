@@ -246,7 +246,7 @@ def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
 
 def converted_unit_path(ctx: BackendContext, source: str, pointer_checks: PointerChecks = PointerChecks.NONE) -> Path | None:
     target = _target(source)
-    return None if target is None else _build_root(ctx) / pointer_checks.value / target
+    return None if target is None else _build_root(ctx) / pointer_checks.in_the_text.value / target
 
 
 def record_program(root: Path, units: Iterable[ReadUnit], order: OpenOrder | None = None) -> WholeProgram:
@@ -326,7 +326,8 @@ def _with_text(unit: _Unit, text: str) -> _Unit:
 
 
 def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[PointerChecks, ReadUnit]:
-    texts = {checks: unit.with_pointer_checks(checks) for checks in (PointerChecks if ctx.spec.inductive else (PointerChecks.NONE,))}
+    asked = {checks.in_the_text for checks in PointerChecks} if ctx.spec.inductive else {PointerChecks.NONE}
+    texts = {checks: unit.with_pointer_checks(checks) for checks in PointerChecks if checks in asked}
     return {checks: read for checks, read in texts.items() if read is not None}
 
 
@@ -400,7 +401,7 @@ def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs, checks: Poin
         return None
     root = _build_root(ctx)
     units = [_with_text(unit, read.text_beside(inputs.program)) for (unit, _), read in zip(inputs.read, checked)]
-    model = known_object_model(checks, with_literals=bool(inputs.program.literals))
+    model = known_object_model(checks, inputs.program.literals)
     return replace(
         inputs,
         verify=tuple(_write(root / f"{VERIFY_DIR}{POINTERS_SUFFIX}", unit.target, unit.verify) for unit in units),

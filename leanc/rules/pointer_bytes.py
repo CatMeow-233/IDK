@@ -89,7 +89,7 @@ def _holds_a_pointer(leaves: Leaves) -> bool:
 
 def _unlike(first: Leaves, second: Leaves) -> list[str]:
     both = islice(zip(cycle(first), cycle(second)), min(lcm(len(first), len(second)), MOST_LEAVES**2)) if first and second else ()
-    return [leaf for pair in both if pair[0] != pair[1] and _holds_a_pointer(pair) for leaf in pair if leaf != POINTER]
+    return [leaf for pair in both if pair[0] != pair[1] and _holds_a_pointer(pair) for leaf in pair if not leaf.startswith(POINTER)]
 
 
 def _parts_of_a_pointer(leaves: Iterable[str]) -> set[str]:

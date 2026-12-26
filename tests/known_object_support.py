@@ -67,7 +67,7 @@ def both_runs(tmp_path: Path, text: str) -> tuple[set[str], list[str], set[str],
     trees, model = [read.tree], tmp_path / "known_object.i"
     second = SecondRun.of(copied_pointers(trees), is_refused=bool(unknown_pointers(plain.messages, trees, branches_choose=False)))
     for checks in second.ways:
-        model.write_text(known_object_model(checks, with_literals=bool(read.tells.literals)), encoding="utf-8")
+        model.write_text(known_object_model(checks, read.tells.literals), encoding="utf-8")
         checked = cbmc(tmp_path, read.with_pointer_checks(checks).text, model)
         unproved = unproved_pointers(checked.messages, trees, may_be_numbers=second.may_be_numbers)
         if KNOWN_OBJECT not in failed(checked) and not unproved:

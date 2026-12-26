@@ -73,7 +73,8 @@ MEMORY_HELPERS = (
 STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\()", re.M)
 MEMORY_SECTION = "leanc_memory"
 KNOWN_OBJECT_SECTION = "leanc_known_object"
-KNOWN_OBJECT_FACTS = "enum {{ leanc_pointers_are_copied = {:d}, leanc_offsets_are_dropped = {:d}, leanc_literals_are_used = {:d} }};\n"
+MOST_CHARACTERS_COMPARED = 256
+KNOWN_OBJECT_FACTS = "enum {{ leanc_null_is_kept = {:d}, leanc_offsets_are_dropped = {:d}, leanc_longest_literal = {:d} }};\n"
 TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
 NO_FORMATS: Mapping[str, Formats] = {}
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
@@ -171,9 +172,10 @@ class LibraryModels:
 
 
 @cache
-def known_object_model(checks: PointerChecks, *, with_literals: bool) -> str:
+def known_object_model(checks: PointerChecks, literals: frozenset[str]) -> str:
     text = (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8")
-    return KNOWN_OBJECT_FACTS.format(checks.include_comparisons, checks is PointerChecks.WITHOUT_OFFSETS, with_literals) + text
+    longest = min(max((len(literal.encode()) for literal in literals), default=0), MOST_CHARACTERS_COMPARED)
+    return KNOWN_OBJECT_FACTS.format(checks.keep_null, checks is PointerChecks.WITHOUT_OFFSETS, longest) + text
 
 
 def model_sections() -> dict[str, str]:

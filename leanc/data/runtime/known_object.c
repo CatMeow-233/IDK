@@ -3,6 +3,9 @@
 #pragma CPROVER check disable "pointer"
 #pragma CPROVER check disable "bounds"
 #pragma CPROVER check disable "pointer-overflow"
+struct __VERIFIER_known_object_text {
+    char text[leanc_longest_literal + 1];
+};
 const void *__VERIFIER_known_object_moved(const void *pointer)
 {
 __CPROVER_HIDE:;
@@ -28,9 +31,10 @@ __CPROVER_HIDE:;
         *first = written;
     }
     is_kept = moved[offset == size ? -1 : 0] == written;
-    if (leanc_literals_are_used && !is_kept) {
-        __CPROVER_assume(any < size);
-        is_kept = (offset == size ? first[-1] : *first) != written && first[any - offset] == moved[any - offset];
+    if (leanc_longest_literal != 0 && !is_kept && offset < size) {
+        struct __VERIFIER_known_object_text read = *(struct __VERIFIER_known_object_text *)first;
+        __CPROVER_assume(any < size - offset && any < sizeof read);
+        is_kept = *first != written && read.text[any] == moved[any];
     }
     return pointer == 0 || size == 0 || is_kept;
 }
@@ -51,7 +55,7 @@ const void *__VERIFIER_known_object_not_null(const void *pointer)
 {
 __CPROVER_HIDE:;
     _Bool is_null = pointer == 0;
-    if (leanc_pointers_are_copied) {
+    if (leanc_null_is_kept) {
         __CPROVER_assume(!is_null);
     } else {
         __CPROVER_assume(pointer != 0);

@@ -120,14 +120,23 @@ class PointerChecks(Enum):
     NONE = "mandatory_checks"
     EVERY_ACCESS = "mandatory_checks_pointers"
     COPIED_POINTERS = "mandatory_checks_copied_pointers"
-    WITHOUT_OFFSETS = "mandatory_checks_without_offsets"
+    COPIED_BESIDE_AN_OPEN_POINTER = "copied beside an open pointer"
+    WITHOUT_OFFSETS = "without offsets"
 
     @property
     def are_made(self) -> bool:
         return self is not PointerChecks.NONE
 
     @property
+    def in_the_text(self) -> PointerChecks:
+        return self if self in (PointerChecks.NONE, PointerChecks.EVERY_ACCESS) else PointerChecks.COPIED_POINTERS
+
+    @property
     def include_comparisons(self) -> bool:
+        return self.in_the_text is PointerChecks.COPIED_POINTERS
+
+    @property
+    def keep_null(self) -> bool:
         return self in (PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS)
 
 

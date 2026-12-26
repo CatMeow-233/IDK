@@ -34,10 +34,15 @@ WRONG = '__CPROVER_assert(first[1] == 0, "wrong");'
 HALVES = f"{FROM} int *to = first; for (int i = 0; i < 2; i++) ((unsigned *)&to)[i] = ((unsigned *)&from)[i];"
 BY_BYTES = "for (int i = 0; i < 8; i++) ((char *)&to)[i] = ((char *)&from)[i];"
 LEFT_AT = {
-    "a text": f'const char *text = "aab", *from = text + 1, *to = text; {BY_BYTES} __CPROVER_assert(to[1] == 98, "right"); __CPROVER_assert(to[1] == 97, "wrong");',
+    "a text": f'const char *text = "aab", *from = text, *to = text + 1; {BY_BYTES} __CPROVER_assert(to[1] == 97, "right"); __CPROVER_assert(to[1] == 98, "wrong");',
+    "a number": "int *from = &first[1]; unsigned long n; memcpy(&n, &from, sizeof n); *(int *)n = 9;"
+    ' __CPROVER_assert(first[1] == 9 && first[0] == 0, "right"); __CPROVER_assert(first[1] == 0, "wrong");',
     "the end of an array": f"int *from = first + 2, *to = first; {BY_BYTES} to[-1] = 9;"
     ' __CPROVER_assert(first[1] == 9 && first[0] == 0, "right"); __CPROVER_assert(first[1] == 0, "wrong");',
 }
+PUT_TOGETHER = """struct node *from = &two, *to = &one; const unsigned char *in = (const unsigned char *)&from; unsigned char *out = (unsigned char *)&to;
+for (int i = 0; i < 8; i++) { unsigned byte = 0; for (int k = 0; k < 8; k++) byte |= in[i] >> k & 1u ? 1u << k : 0u; out[i] = (unsigned char)byte; }
+struct node *at[2] = {&one, to}; at[nondet_bool()]->key = 5; __CPROVER_assert(two.key == 0, "the store is lost"); """
 TOLD_APART = f"""{DECLARATIONS}
 static _Bool moved(int *p, int k) {{ if (p != first) return 1; return k > 3; }}
 static _Bool moved_or_many(int *p, const int *k) {{ return p != first || *k > 3; }}
@@ -81,9 +86,10 @@ COPIED_LENGTHS = {
     "memcpy(&held, &kept, sizeof held.used + sizeof *held.cell + 4);": True,
     "memset(&held, 0, k == 1 ? 28 : 24);": True,
     "memmove(rows, &rows[1], sizeof rows[0] - 1);": True,
+    "memset(rows + 1, 0, k == 1 ? 28 : 32);": True,
     "copy(&rows[1].cell, &held.cell, 4);": True,
     "memcpy(&to, &from, sizeof to);": False,
-    "copy(&to, &from, sizeof to); copy(&low, &from, sizeof low); clear(&low, sizeof low); add(&low, 3);": False,
+    "copy(&to, &from, sizeof to); copy(&low, &from, sizeof low); clear(&low, sizeof low); add((char *)&to, 7);": False,
     "memcpy(&held, &kept, sizeof held); memset(rows, 0, sizeof rows); memcpy(rows, &held, 20); memset(&held, 0, sizeof held.used);": False,
     "struct held { char *text; int size; } text = {0, 0}, *place = &text; memset(place, 0, 12); memset(place, 0, 2);": False,
     "memmove(&rows[0], &rows[1], sizeof rows[0]); memset(&numbers, 0, 5); memset(&either, 0, 4);": False,
@@ -109,6 +115,8 @@ READ = {
     "char": [
         "char f(struct node **a) { char *b = ({ (char *)a; }); return *b; }",
         "void f(struct node **a) { char *b = (char *)a; b[0] = b[1]; }", "char f(struct derived *d) { return *((char *)d + 8); }",
+        "struct hidden; char f(struct hidden *h) { return *(char *)h; }",
+        "unsigned long strlen(const char *); unsigned long f(struct node **a) { return strlen((char *)a); }",
     ],
     "uint8_t": [
         "struct node *f(struct pool *p) { return (struct node *)(p->bytes + p->used); }",
@@ -129,7 +137,7 @@ READ = {
     "struct point": ["int f(struct node **a, struct point *p) { void *v = p->x ? (void *)a : (void *)p; return ((struct point *)v)->x; }"],
     "unsigned char": ["int f(struct node *a, struct node *b) { return memcmp(a, b, sizeof *a); }"],
     "struct view": ["void f(struct node **a) { struct view v; memcpy(&v, a, sizeof v); }", "void f(link a[2]) { ((struct view *)a)->second += 8; }"],
-    "struct one": ["void f(struct one *a) { ((struct two *)a)->n += 8; }"],
+    "struct one": ["void f(struct one *a) { ((struct two *)a)->n += 8; }", "void f(struct one *a) { ((struct view *)a)->second += 8; }"],
     "struct shape": ["struct shape all[2]; struct square *f(void) { return (struct square *)all; }", "struct square *f(struct shape *s) { s++; return (struct square *)s; }"],
     "struct twin": [
         "void f(void *a) { struct twin { long n; } t; memcpy(&t, a, 8); } void g(struct node *n) { struct twin { struct node *n; } t = {n}; f(&t); }"
@@ -212,10 +220,16 @@ def test_a_pointer_copied_in_halves_is_not_proved(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
+def test_a_store_to_an_object_that_the_copy_lost_is_not_proved(tmp_path):
+    plain, _, checked, _ = both_runs(tmp_path, program(PUT_TOGETHER))
+    assert plain == set() and KNOWN_OBJECT in checked
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("place", LEFT_AT)
-def test_a_wrong_offset_is_found_in_a_text_and_behind_an_array(tmp_path, place):
-    plain, _, checked, unproved = both_runs(tmp_path, program(LEFT_AT[place]))
-    assert "right" in plain and checked == {"wrong"} and unproved == []
+def test_a_copied_pointer_names_its_place_everywhere(tmp_path, place):
+    _, _, checked, unproved = both_runs(tmp_path, program(LEFT_AT[place]))
+    assert checked == {"wrong"} and unproved == []
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
