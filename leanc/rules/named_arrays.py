@@ -201,7 +201,7 @@ class _Function:
     @cached_property
     def variables_that_hold_an_array(self) -> set[str]:
         holding = {FROM_AN_ARRAY, *self.followed}
-        return {name for name in self.pointers.blocks if not holding.isdisjoint(self.origins.of_a_variable(name))}
+        return {name for name, reached in self.origins.variables.items() if not holding.isdisjoint(reached.places)}
 
     def is_the_start_of_an_array(self, source: Source) -> bool:
         return self.origins.names_an_array(source) and not source.is_moved
@@ -310,11 +310,11 @@ class _Function:
             opening = f"({{ {declared}{self.declared_type(moved)} {CHECKED_VALUE} = ("
             self.calls.append(_around(moved, opening, f"); {self.fits(element, end, CHECKED_VALUE)}; {CHECKED_VALUE}; }})"))
         else:
-            self.calls.append(_around(moved, f"({self.fits(element, end, self.texts.arrays.on_one_line(moved))}, (", "))"))
+            self.calls.append(_around(moved, f"({self.fits(element, end, copied(self.texts.arrays.on_one_line(moved)))}, (", "))"))
 
     def fits(self, element: Element, end: _End, moved: str) -> str:
         pointer = f"({self.texts.arrays.on_one_line(element.pointer)})"
-        place = f"({PLACE_TYPE})({moved if element.index is None else f'{pointer} + ({moved})'})"
+        place = f"({PLACE_TYPE})({moved if element.index is None else f'{copied(pointer)} + ({moved})'})"
         ends, size = (_name(part, end.number) for part in (ARRAY, TABLE, ROWS)), copied(f"sizeof(*{pointer})")
         return f'__CPROVER_assert({self.call(ELEMENT_FITS, place, *ends, size)}, "{OUTSIDE_THE_POINTED_ARRAY}")'
 

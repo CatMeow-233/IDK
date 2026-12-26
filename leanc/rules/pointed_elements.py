@@ -43,7 +43,8 @@ def pointed_elements(function: dict, assumed: Collection[int]) -> Iterable[Eleme
     seen: set[str | None] = set()
     for node in nodes(function):
         parts, element = children(node), _element(node)
-        if element is not None and id(node) not in addresses | assumed and node.get("id") not in seen:
+        is_read_or_written = id(node) not in addresses and id(node) not in assumed
+        if element is not None and is_read_or_written and node.get("id") not in seen:
             seen.add(node.get("id"))
             yield element
         if node.get("opcode") == ADDRESS_OF or (node.get("castKind") == ARRAY_DECAY and id(node) not in read_through):

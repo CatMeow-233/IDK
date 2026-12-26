@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from functools import cached_property
 from hashlib import sha256
+from typing import NamedTuple
 
-from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.array_indexes import TextArrays
 from leanc.rules.clang_nodes import CALL, PARAMETER_DECL, called_function
 from leanc.rules.clang_tree import children
@@ -52,6 +52,12 @@ def concerns(flows: Collection[str], followed: Collection[str]) -> bool:
     return any(place in followed for step in flows for place in step.split(TO))
 
 
+class _Reached(NamedTuple):
+    places: frozenset[str] = frozenset()
+    with_tables: frozenset[str] = frozenset()
+    passes_a_struct: bool = False
+
+
 @dataclass(frozen=True)
 class Origins:
     function: dict
@@ -79,29 +85,40 @@ class Origins:
         name = called_function(node) if node["kind"] == CALL else None
         return None if name is None else slot(name, RESULT)
 
-    def behind(self, read: Iterable[Source], *, with_tables: bool = False) -> Iterator[Source]:
-        seen, pending = set(), list(read)
+    @cached_property
+    def variables(self) -> dict[str, _Reached]:
+        assigned = {name: [source for value in self.pointers.values[name] for source in sources(value)] for name in self.pointers.blocks}
+        readers: defaultdict[str | None, set[str]] = defaultdict(set)
+        for name, read in assigned.items():
+            for source in read:
+                for one in (source, *(table_of(source.array) if source.is_a_row else ())):
+                    readers[one.variable].add(name)
+        given = {name: frozenset({self.parameter(self.parameters[name])} if name in self.parameters else ()) for name in assigned}
+        reached = {name: _Reached(given[name], given[name]) for name in assigned}
+        pending = dict.fromkeys(assigned)
         while pending:
-            source = pending.pop()
-            yield source
-            if source.variable in self.pointers.blocks and source.variable not in seen:
-                seen.add(source.variable)
-                pending += (given for value in self.pointers.values[source.variable] for given in sources(value))
-            pending += table_of(source.array) if source.is_a_row and with_tables else ()
+            name, _ = pending.popitem()
+            found = _joined([reached[name], *(self.behind(source, reached) for source in assigned[name])])
+            if found != reached[name]:
+                reached[name] = found
+                pending |= dict.fromkeys(readers[name])
+        return reached
 
-    def of(self, read: Iterable[Source], *, with_tables: bool = False) -> set[str]:
-        found = set()
-        for source in self.behind(read, with_tables=with_tables):
-            if self.names_an_array(source):
-                found.add(ARRAY)
-            elif source.node["kind"] == CALL and (result := self.of_a_call(source.node)) is not None:
-                found.add(result)
-            elif source.variable in self.parameters and source.variable in self.pointers.blocks:
-                found.add(self.parameter(self.parameters[source.variable]))
-        return found
+    def behind(self, source: Source, variables: dict[str, _Reached]) -> _Reached:
+        result = self.of_a_call(source.node)
+        named = frozenset({ARRAY} if self.names_an_array(source) else {result} - {None})
+        tables = [self.behind(table, variables).with_tables for table in (table_of(source.array) if source.is_a_row else ())]
+        reached = _Reached(named, named.union(*tables), any(map(self.gives_a_struct, source.casts)))
+        return _joined([reached, variables.get(source.variable, _Reached())])
 
-    def of_a_variable(self, name: str) -> set[str]:
-        return self.of([Source({"kind": VAR_DECL}, variable=name)])
+    def of(self, read: Iterable[Source], *, with_tables: bool = False) -> frozenset[str]:
+        reached = _joined(self.behind(source, self.variables) for source in read)
+        return reached.with_tables if with_tables else reached.places
 
     def handed_on(self, pointer: dict) -> list[Source]:
-        return [source for source in sources(pointer) if not any(self.gives_a_struct(cast) for one in self.behind([source]) for cast in one.casts)]
+        return [source for source in sources(pointer) if not self.behind(source, self.variables).passes_a_struct]
+
+
+def _joined(reached: Iterable[_Reached]) -> _Reached:
+    places, with_tables, passes_a_struct = zip(_Reached(), *reached)
+    return _Reached(frozenset().union(*places), frozenset().union(*with_tables), any(passes_a_struct))

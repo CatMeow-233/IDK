@@ -51,6 +51,8 @@ static unsigned w_named(size_t count)
         text[i] = 'a';
     }}
     w_copy(line.name, text);
+    char *at = line.name;
+    at[sizeof line.name - 1] = *(at + sizeof(char));
     return line.mark[0];
 }}
 """
