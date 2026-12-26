@@ -5,7 +5,7 @@ import json
 import pytest
 from check_agreement_support import checked_text
 from handed_arrays_support import program_of, wrongly_judged
-from inductive_build_support import BOUNDED_HARNESS, INDUCTIVE_HARNESS, TALLY, TALLY_HEADER, tally_context, tally_spec_data
+from inductive_build_support import BOUNDED_HARNESS, INDUCTIVE_HARNESS, TALLY, TALLY_HEADER, TALLY_SOURCE, tally_context, tally_spec_data
 from inductive_gate_support import codes
 from library_model_support import symbol_table
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_source
@@ -19,8 +19,8 @@ from leanc.backends.inductive.preprocess import converted_text
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.array_flows import followed_slots
-from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
-from leanc.rules.named_arrays import ARRAY_GIVEN, ELEMENT_FITS
+from leanc.rules.inserted_checks import OPEN_ORDER, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
+from leanc.rules.named_arrays import ARRAY_GIVEN, ARRAY_TAKEN, ELEMENT_FITS
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -184,3 +184,15 @@ def test_the_inductive_harness_hands_arrays_over_whatever_the_bounded_one_does(t
     assert texts_with_every_array == {bounded == "another array"}
     if outcome is not Outcome.PASS:
         assert Reason.PROPERTY_UNPROVED in codes(result) and failure in result.summary
+
+
+def test_the_text_with_every_array_holds_the_checks_of_the_usual_text(tmp_path):
+    source = tmp_path / "tally.c"
+    log = "struct log { int *data; int used; };\nstatic void put(struct log *log, const int *from) { log->data[log->used++] = *from; }\n"
+    body = "    int own[2] = {0};\n    struct log log = {own, 0};\n    put(&log, a);\n    return n + x;\n"
+    source.write_text(f"#include \"tally.h\"\n{log}int tally_below(const int *a, int n, int x)\n{{\n{body}}}\n", encoding="utf-8")
+    ctx = tally_context(tmp_path, data=tally_spec_data(("tally_below",)), source=source)
+    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    texts = [converted_text(ctx, TALLY_SOURCE, pointer_checks=checked, every_array=every_array) for checked in (False, True) for every_array in (False, True)]
+    assert [text.count(OPEN_ORDER) for text in texts] == [1] * 4
+    assert [f"{ARRAY_TAKEN}(0x" in text for text in texts] == [False, True] * 2
