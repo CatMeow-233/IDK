@@ -177,6 +177,11 @@ GATES = {
         f"{CUT}\n struct frame *frame = malloc(8); if (!frame) return 0; frame->words[0] = ends.last; free(frame); tally.total = 0;",
         Outcome.FAIL, True, "pointer outside object bounds in frame->words",
     ),
+    "a store that only a lost value puts outside its object": (
+        "struct tally other = {100ul << 32, 0, 0};\n *(struct ends *)((unsigned char *)&other + 4) = (struct ends){8, (unsigned)count};\n"
+        " for (unsigned i = 0, at = 4; i < 2; i++, at = other.total >> 32) *(struct ends *)((unsigned char *)&tally + at) = (struct ends){9999, 0};",
+        Outcome.FAIL, True, "main.assertion",
+    ),
     "a shorter record over a longer one": (
         "struct { unsigned count, last, other; } box = {1, 2, 3}; *(struct ends *)&box = ends; if (box.other != 3) tally.total = 9999;",
         Outcome.PASS, True, "struct ends",

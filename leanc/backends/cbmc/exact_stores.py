@@ -14,7 +14,7 @@ from leanc.backends.cbmc.program_inputs import ProgramInputs, with_exact_stores
 from leanc.foundation.status import Outcome
 from leanc.rules.pointer_stores import LostStore
 
-__all__ = ["run_with_exact_stores"]
+__all__ = ["hold_lost_stores", "run_with_exact_stores"]
 
 BYTE_OPERATIONS = "byte operations"
 LOST_STORES = HeldProblemKind(
@@ -27,60 +27,71 @@ STORE_RUN = "{lost}; the program was verified again with these stores written an
 NO_STORE_RUN = "{problem}. {lost}, so the first run does not count, and the second one, which writes these stores another way, gave no result"
 STILL_LOST = "{lost}, and Lean C cannot write it another way; assign the members one by one, or copy the bytes with memcpy()"
 
-Places = Collection[tuple[str, int]]
-
 
 def _described(lost: Collection[LostStore], records: Collection[str] = ()) -> str:
     named = (f"struct {tag}" if tag else "a struct without a tag" for tag in sorted(records))
     return LOST_BYTES.format(places=", ".join([*(store.describe() for store in sorted(lost)), *named]))
 
 
-def _outside_their_objects(run: CbmcRun) -> Places:
+def _outside_their_objects(run: CbmcRun) -> set[tuple[str, int]]:
     failed = (result for result in run.output.results if result.get("status") != PROPERTY_HOLDS)
     places = (result.get("sourceLocation", {}) for result in failed if any(check in result.get("property", "") for check in POINTER_CHECKS))
     return {(posixpath.normpath(place["file"]), int(place["line"])) for place in places if "file" in place and "line" in place}
 
 
-def _lost(gate: CbmcGate, outside: Places) -> frozenset[LostStore] | ToolProblem:
+def _lost(gate: CbmcGate) -> frozenset[LostStore] | ToolProblem:
     def listing(argv: list[str]) -> str | ToolProblem:
         proc = gate.ctx.run(argv, limits=gate.limits, cwd=snapshot_cwd(gate.ctx))
         gate.invocations.append(proc.to_invocation(TOOL))
         return auxiliary_run_problem(f"cbmc ({BYTE_OPERATIONS})", proc, gate.limits) or proc.stdout
 
     try:
-        lost = lost_stores(build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify")), gate.tables, listing)
+        return lost_stores(build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify")), gate.tables, listing)
     except UnreadableListing as unreadable:
         return ToolProblem(Outcome.ERROR, f"the {BYTE_OPERATIONS} that CBMC lists cannot be read: {unreadable}")
-    return lost if isinstance(lost, ToolProblem) else frozenset(store for store in lost if (store.file, store.line) not in outside)
+
+
+def _lost_in(gate: CbmcGate, run: CbmcRun) -> frozenset[LostStore] | ToolProblem:
+    return _lost(gate) if may_lose_bytes(run.output.messages, gate.tables) else frozenset()
+
+
+def _still_lost(lost: frozenset[LostStore]) -> ToolProblem:
+    return ToolProblem(Outcome.INCONCLUSIVE, STILL_LOST.format(lost=_described(lost)))
+
+
+def hold_lost_stores(gate: CbmcGate, run: CbmcRun) -> None:
+    lost = _lost_in(gate, run)
+    if lost:
+        gate.hold_problem(LOST_STORES, _still_lost(lost) if isinstance(lost, frozenset) else lost)
 
 
 def _write_exactly(
-    gate: CbmcGate, as_written: ProgramInputs, lost: frozenset[LostStore], records: Collection[str], outside: Places
+    gate: CbmcGate, as_written: ProgramInputs, lost: frozenset[LostStore], records: Collection[str]
 ) -> frozenset[LostStore] | ToolProblem:
     written = lost
     while True:
         gate.inputs = with_exact_stores(gate.ctx, as_written, written, records)
-        lost = _lost(gate, outside)
+        lost = _lost(gate)
         if isinstance(lost, ToolProblem):
             return lost
         if lost & written:
-            return ToolProblem(Outcome.INCONCLUSIVE, STILL_LOST.format(lost=_described(lost & written)))
+            return _still_lost(lost & written)
         if not lost:
             return written
         written |= lost
 
 
 def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolProblem | None]:
-    as_written, messages, outside = gate.inputs, run.output.messages, _outside_their_objects(run)
+    as_written = gate.inputs
     if as_written.unconverted is not None:
         return run, None
     is_refuted = any(result.get("status") != PROPERTY_HOLDS for result in run.output.results)
     stored = {store.record for _, read in as_written.read for store in read.inserted.stores}
-    records = shortened_records(messages) & stored if is_refuted else frozenset()
-    lost = _lost(gate, outside) if may_lose_bytes(messages, gate.tables) else frozenset()
-    if not lost and not records:
+    records = shortened_records(run.output.messages) & stored if is_refuted else frozenset()
+    lost = _lost_in(gate, run)
+    if isinstance(lost, frozenset) and not records and {(store.file, store.line) for store in lost} <= _outside_their_objects(run):
         return run, None
-    written = lost if isinstance(lost, ToolProblem) else _write_exactly(gate, as_written, lost, records, outside)
+    written = lost if isinstance(lost, ToolProblem) else _write_exactly(gate, as_written, lost, records)
     if isinstance(written, ToolProblem):
         gate.inputs = as_written
         gate.hold_problem(LOST_STORES, written)
