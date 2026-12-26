@@ -35,7 +35,7 @@ ELEMENTS = {
 }
 UNCHANGED = (
     "d[k] = 0;", "*d = 0;", "p->name[k] = 0;", "p->last = k;", "char *at = p->name; d = at;", "char *at = &p->name[k]; d = &at[1];", "char *at = p->name; k = sizeof(at[k]) + sizeof *at;", "struct item *q = p; q->last = k;",
-    "int *at = &p->last; *at = k;", "*p->name = 0; p->rows[k][1] = (*p->rows)[2];", "__CPROVER_assume(*(p->name + k) == 0);",
+    "int *at = &p->last; *at = k;", "k = *((struct inner){\"in\"}.code + k);", "*p->name = 0; p->rows[k][1] = (*p->rows)[2];", "__CPROVER_assume(*(p->name + k) == 0);",
 )
 SOURCE = """#include <string.h>
 struct w_line {{ char mark[2]; char name[4]; char full[12]; }};
