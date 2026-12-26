@@ -57,6 +57,11 @@ def test_a_program_without_an_array_that_reaches_a_library_call_through_a_functi
     assert not followed_slots(read.tells.array_flows) and "__VERIFIER_array_" not in read.text
 
 
+def test_a_call_that_names_no_array_keeps_its_text_beside_one_that_does(tmp_path):
+    checked = checked_text(tmp_path, program_of([("set@(p->name, text); set@(big, text);", 1)]), ()).text
+    assert checked.count(f"{ARRAY_GIVEN}(0x") == 1 and " set_0(big, text);" in checked
+
+
 @pytest.mark.usefixtures("needs_cbmc")
 def test_the_memory_models_see_no_other_object_and_no_other_size(tmp_path):
     code = "struct shape s = {0}; fill@(s.cells[0], b * sizeof(int)); clear@(rows@(p), 12); zero@(s.cells[1], b); mark@(p->rows, 2); s.at[1].x = total@(s.at, b); *place@(p, 1) = 0;"
