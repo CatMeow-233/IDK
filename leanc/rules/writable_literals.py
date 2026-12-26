@@ -229,7 +229,7 @@ def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
     elif node["kind"] in (CALL, ATOMIC_ACCESS):
         is_call = node["kind"] == CALL
         called, arguments = (called_function(node), parts[1:]) if is_call else (node.get("name"), sorted(parts, key=source_offset))
-        if called in POSITION_OF_THE_SIZE:
+        if POSITION_OF_THE_SIZE.get(called, len(arguments)) < len(arguments):
             yield LiteralWrite(arguments[0], "void *", call=node, size=arguments[POSITION_OF_THE_SIZE[called]])
         else:
             written = filter(_may_be_written_through, _written_through(called, arguments))
