@@ -5,13 +5,15 @@ from pathlib import Path
 
 import pytest
 from cbmc_words_support import run_tool
+from library_model_support import models_text, symbol_table
 
 from leanc.llm.prompts import CODEGEN_SYSTEM, REPAIR_SYSTEM
 from leanc.llm.prompts.rendering import CODE_RULES_HEADING, render_code_rules
-from leanc.repair.code_rules import OPTIONAL_CHECK_ADVICE, RULES_ABOUT_AN_EDIT, code_rules
+from leanc.repair.code_rules import CBMC_ADVICE, INDUCTIVE_ADVICE, OPTIONAL_CHECK_ADVICE, RULES_ABOUT_AN_EDIT, code_rules
 from leanc.repair.policy import CONTRACTS_ONLY_RULE, INDUCTIVE_CODE_EDIT_RULE, RULES, check_generated
 from leanc.rules.acsl import ACSL_RULES
 from leanc.rules.c_names import (
+    CHARACTER_FUNCTIONS,
     LIBRARY_FUNCTIONS_WITH_CBMC_MODEL,
     LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL,
     TERMINATION_NAMES,
@@ -50,7 +52,10 @@ REFUSED_BY_RULE = {
     "TERMINATION": "void f(void) { exit(0); }\n",
     "DANGEROUS_IMPORT": "void f(void) { fork(); }\n",
 }
-LIBRARY_CALLS = {
+CHARACTER_CALLS = {name: f"{name}(b[0])" for name in CHARACTER_FUNCTIONS}
+LIBRARY_CALLS = CHARACTER_CALLS | {
+    "atoi": "atoi(s)", "atol": "atol(s)", "atoll": "atoll(s)", "strtol": "strtol(s, 0, 10)", "strtoll": "strtoll(s, 0, 10)",
+    "strtoul": "strtoul(s, 0, 10)", "strtoull": "strtoull(s, 0, 10)", "div": "div(7, 2)", "ldiv": "ldiv(7, 2)", "lldiv": "lldiv(7, 2)",
     "abs": "abs(3)", "labs": "labs(3)", "llabs": "llabs(3)", "bzero": "bzero(b, 4)", "calloc": "calloc(1, 4)",
     "malloc": "malloc(4)", "realloc": "realloc(0, 8)", "free": "free(0)", "fprintf": 'fprintf(stderr, "x")',
     "printf": 'printf("x")', "fputs": 'fputs("x", stdout)', "puts": 'puts("x")', "putchar": "putchar('x')",
@@ -59,6 +64,7 @@ LIBRARY_CALLS = {
     "strlen": "strlen(s)", "strncat": "strncat(b, s, 1)", "strncmp": "strncmp(s, s, 1)",
     "strncpy": "strncpy(b, s, 2)", "strrchr": "strrchr(s, 'a')", "fputc": "fputc('x', stdout)",
     "putc": "putc('x', stdout)", "memchr": "memchr(s, 'a', 2)", "strnlen": "strnlen(s, 3)", "strstr": "strstr(s, s)",
+    "putchar_unlocked": "putchar_unlocked('x')", "snprintf": 'snprintf(b, 2, "x")', "sprintf": 'sprintf(b, "x")',
 }
 NO_BODY_RE = re.compile(r"no body for function (\w+)")
 
@@ -112,6 +118,12 @@ def test_the_rules_follow_the_sections_of_the_spec(example, generation, expected
     assert shown - plain == expected and CONTRACTS_ONLY_RULE not in shown
 
 
+@pytest.mark.parametrize("generation", [True, False])
+def test_the_advice_about_moving_pointers_appears_only_with_the_inductive_gate(generation):
+    assert INDUCTIVE_ADVICE in code_rules(_spec("inductive_sponge"), generation=generation)
+    assert INDUCTIVE_ADVICE not in code_rules(_spec(), generation=generation)
+
+
 def test_the_advice_for_an_optional_check_appears_only_when_the_spec_enables_it():
     spec = _spec()
     text, _ = _shown(spec, generation=True)
@@ -121,6 +133,7 @@ def test_the_advice_for_an_optional_check_appears_only_when_the_spec_enables_it(
     no_cbmc = spec.model_copy(update={"gates": [gate for gate in spec.gates if gate != "cbmc"]})
     for without in (no_checks, no_cbmc):
         assert not any(advice in _shown(without, generation=True)[0] for advice in OPTIONAL_CHECK_ADVICE.values())
+    assert CBMC_ADVICE in text and CBMC_ADVICE not in _shown(no_cbmc, generation=True)[0]
     safety = [spec.contract.safety[0].model_copy(update={"checks": ["conversion"]})]
     in_contract = no_checks.model_copy(update={"contract": spec.contract.model_copy(update={"safety": safety})})
     assert OPTIONAL_CHECK_ADVICE["conversion"] in _shown(in_contract, generation=True)[0]
@@ -136,13 +149,14 @@ def test_every_library_name_in_the_prompt_is_in_its_table():
     assert "the functions the request allows" in CODEGEN_SYSTEM and "library functions the request allows" in REPAIR_SYSTEM
 
 
-def test_cbmc_has_a_body_for_exactly_the_functions_the_prompt_offers(needs_cbmc, tmp_path):
+def test_cbmc_gets_a_body_for_exactly_the_functions_the_prompt_offers(needs_cbmc, tmp_path):
     assert set(LIBRARY_CALLS) == LIBRARY_FUNCTIONS_WITH_CBMC_MODEL | LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL
     calls = "".join(f"    {call};\n" for call in LIBRARY_CALLS.values())
-    headers = "".join(f"#include <{name}.h>\n" for name in ("stdio", "stdlib", "string", "strings"))
+    headers = "".join(f"#include <{name}.h>\n" for name in ("ctype", "stdio", "stdlib", "string", "strings"))
     program = f'{headers}int main(void)\n{{\n    char b[16] = "z";\n    const char *s = "ab";\n{calls}    return 0;\n}}\n'
     (tmp_path / "calls.c").write_text(program, encoding="utf-8")
-    shown = run_tool([find_cbmc(), "calls.c", "-D_GNU_SOURCE", "--unwind", "20", "--show-vcc"], tmp_path)
+    (tmp_path / "models.i").write_text(models_text(symbol_table(tmp_path, "calls.c", "-D_GNU_SOURCE")), encoding="utf-8")
+    shown = run_tool([find_cbmc(), "calls.c", "models.i", "-D_GNU_SOURCE", "--unwind", "20", "--show-vcc"], tmp_path)
     assert set(NO_BODY_RE.findall(shown.stdout + shown.stderr)) == LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from leanc import __version__
 from leanc.foundation.errors import LeanCError
 from leanc.foundation.models import RepairRound, RunRecord, utcnow
+from leanc.foundation.run_ahead import default_jobs
 from leanc.foundation.status import EXIT_USAGE, Status, exit_code, is_success
 from leanc.llm.base import LLMProvider
 from leanc.llm.factory import get_provider
@@ -82,6 +83,7 @@ def verify_options(args, root: Path) -> VerifyOptions:
         gates=gates,
         fail_fast=bool(getattr(args, "fail_fast", False)),
         check_unapproved=bool(getattr(args, "check_unapproved", False)),
+        jobs=getattr(args, "jobs", None) or default_jobs(),
     )
 
 

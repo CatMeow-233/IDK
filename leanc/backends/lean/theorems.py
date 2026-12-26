@@ -24,6 +24,7 @@ class TheoremResult:
     axioms: list[str] = field(default_factory=list)
     reason: str = ""
     spec_error: str | None = None
+    hypotheses: str = ""
 
     def as_dict(self) -> dict:
         record = {
@@ -37,6 +38,8 @@ class TheoremResult:
             record["reason"] = self.reason
         if self.spec_error:
             record["spec_error"] = self.spec_error
+        if self.hypotheses:
+            record["hypotheses"] = self.hypotheses
         return record
 
 

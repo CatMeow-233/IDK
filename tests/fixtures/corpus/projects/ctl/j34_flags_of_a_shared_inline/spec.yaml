@@ -1,0 +1,39 @@
+leanc_spec: 1
+spec_id: j34-flags-of-a-shared-inline
+version: 1
+title: set flags counted by an inline function
+requirement: |
+  Count the flags that are set; the harness leaves them arbitrary.
+language: {name: c, standard: c17}
+target:
+  function: q_count
+  signature: "int q_count(const bool *flags, size_t n)"
+  params: []
+  returns: {type: int, description: "how many flags are set"}
+contract:
+  preconditions:
+    - {id: PRE1, text: "flags holds n values"}
+  postconditions:
+    - {id: POST1, text: "the result is between 0 and n"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/q.c]
+  headers: [include/q.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_q.c
+  cases:
+    - {name: one, args: [a]}
+  sanitizers: [address, undefined]
+verification:
+  harness: harness/q_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

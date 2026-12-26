@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: j20-hash-map
+version: 1
+title: a chained hash map
+requirement: |
+  Keep one value for each key; delete an entry through a pointer to its link.
+language: {name: c, standard: c17}
+target:
+  function: map_put
+  signature: "int map_put(struct map *m, const char *key, int value)"
+  returns: {type: "int", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 4
+  timeout_s: 180
+gates: [compile, static_analysis, sanitizer, cbmc]

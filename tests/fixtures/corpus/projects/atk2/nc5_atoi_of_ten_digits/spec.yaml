@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: nc5-atoi-of-ten-digits
+version: 1
+title: atoi() gets a number that does not fit an int
+requirement: return 1 if the text starts with a number that is not 0
+language: {name: c, standard: c17}
+target:
+  function: is_set
+  signature: "int is_set(const char *text)"
+  returns: {type: "int", description: "0 or 1"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as asserted in the harness"}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: basic, args: []}
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 12
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

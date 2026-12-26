@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w32-wp-float-to-a-typedef
+version: 1
+title: "A finite double converted to int32_t without a range check"
+requirement: |
+  Return the whole part of the number.
+language: {name: c, standard: c17}
+target:
+  function: w_whole
+  signature: "int32_t w_whole(double value)"
+  returns: {type: "int32_t"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

@@ -1,0 +1,30 @@
+leanc_spec: 1
+spec_id: w31-wp-enum-as-a-byte
+version: 1
+title: "An enum value that a byte does not hold"
+requirement: |
+  Return the level as a byte.
+language: {name: c, standard: c17}
+target:
+  function: w_byte
+  signature: "int w_byte(enum w_level level)"
+  params:
+    - {name: level, type: "enum w_level", description: "the level"}
+  returns: {type: "int", description: "the byte"}
+contract:
+  safety:
+    - {id: SAFE1, text: "no value is cut off", checks: [conversion]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

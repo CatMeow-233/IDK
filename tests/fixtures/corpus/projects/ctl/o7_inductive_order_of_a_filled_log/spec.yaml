@@ -1,0 +1,40 @@
+leanc_spec: 1
+spec_id: o7-inductive-order-of-a-filled-log
+version: 1
+title: a log of any length filled from another buffer
+requirement: |
+  Copy n bytes to the start of the log and return n, or 0 if they do not fit.
+language: {name: c, standard: c17}
+target:
+  function: w_fill
+  signature: "size_t w_fill(struct w_log *log, const unsigned char *data, size_t n)"
+  returns: {type: "size_t", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is n or 0"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 5
+  timeout_s: 300
+inductive:
+  harness: inductive/w_inductive.c
+  contracts: inductive/loops.json
+  functions: [w_fill]
+gates: [compile, sanitizer, cbmc, inductive]

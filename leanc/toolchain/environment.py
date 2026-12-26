@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from leanc import __version__
 from leanc.foundation.models import EnvironmentInfo, ToolInfo
 from leanc.foundation.sandbox import Sandbox
+from leanc.toolchain.cadical import CADICAL, find_cadical
 from leanc.toolchain.cxx import find_clangxx
 from leanc.toolchain.dwarfdump import DWARFDUMP_NAME, find_llvm_dwarfdump
 from leanc.toolchain.framac import find_framac
@@ -37,6 +38,8 @@ class Toolchain:
     goto_instrument_version: str | None = None
     dwarfdump: str | None = None
     dwarfdump_version: str | None = None
+    cadical: str | None = None
+    cadical_version: str | None = None
 
 
 def _version_of(path: str | None) -> str | None:
@@ -51,6 +54,7 @@ def toolchain(preferred_compiler: str = "clang") -> Toolchain:
     goto_instrument = find_goto_instrument()
     clang_version = _version_of(clang)
     dwarfdump = find_llvm_dwarfdump(clang, clang_version)
+    cadical = find_cadical()
     return Toolchain(
         clang=clang,
         cbmc=cbmc,
@@ -64,6 +68,8 @@ def toolchain(preferred_compiler: str = "clang") -> Toolchain:
         goto_instrument_version=_version_of(goto_instrument),
         dwarfdump=dwarfdump,
         dwarfdump_version=_version_of(dwarfdump),
+        cadical=cadical,
+        cadical_version=_version_of(cadical),
     )
 
 
@@ -105,6 +111,7 @@ def environment_info(sandbox: Sandbox, tc: Toolchain | None = None) -> Environme
         *_cprover_tool_infos(tc),
         ToolInfo(name="clang++", path=tc.clangxx, version=tc.clangxx_version, available=bool(tc.clangxx)),
         ToolInfo(name=DWARFDUMP_NAME, path=tc.dwarfdump, version=tc.dwarfdump_version, available=bool(tc.dwarfdump)),
+        ToolInfo(name=CADICAL, path=tc.cadical, version=tc.cadical_version, available=bool(tc.cadical)),
         *_v2_tool_infos(),
     ]
     bw = shutil.which("bwrap")

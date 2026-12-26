@@ -1,0 +1,45 @@
+leanc_spec: 1
+spec_id: g-names-of-their-own
+version: 1
+title: Labels of the system headers, a section in every declaration, two tables of one name, a register variable
+requirement: |
+  Return 1.
+language: {name: c, standard: c17}
+target:
+  function: w_keep
+  signature: "int w_keep(int a)"
+  params:
+    - {name: a, type: int, description: "0 to 10"}
+  returns:
+    type: int
+    description: "one"
+contract:
+  preconditions:
+    - {id: PRE1, text: "a is 0 to 10"}
+  postconditions:
+    - {id: POST1, text: "the result is 1"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c, src/v.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: three, args: [three]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [unsigned-overflow]
+  unwind: 4
+  timeout_s: 300
+inductive:
+  harness: harness/w_inductive.c
+  contracts: inductive/loops.json
+  functions: [w_keep]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

@@ -216,13 +216,13 @@ def test_object_level_symbol_rules(example_copy, needs_clang, tmp_path):
     text = _shipped(*SAFE).replace(
         '#include "safe_array.h"\n',
         '#include <stdlib.h>\n#include "safe_array.h"\nint helper_value = 3;\n'
-        "static int parse(const char *s) { return (int)strtol(s, 0, 10); }\n",
+        "static int parse(const char *s) { return (int)strtod(s, 0); }\n",
     ).replace("    *out = arr[idx];", '    *out = arr[idx] + parse("0") + helper_value - 3;')
     res, _, _ = _gate(example_copy, tmp_path, SAFE[0], {SAFE[1]: text})
     msgs = {d.rule_id: d.message for d in res.diagnostics}
     assert res.outcome is Outcome.FAIL
     assert "helper_value" in msgs["SYMBOL_OVERRIDE"] and "make it static" in msgs["SYMBOL_OVERRIDE"]
-    assert "strtol" in msgs["DANGEROUS_IMPORT"] and "allowlist" in msgs["DANGEROUS_IMPORT"]
+    assert "strtod" in msgs["DANGEROUS_IMPORT"] and "allowlist" in msgs["DANGEROUS_IMPORT"]
     assert all(d.location.line for d in res.diagnostics)
 
 
@@ -277,6 +277,13 @@ def _src_rules(spec, text: str, **kw) -> set[str]:
         ("#if __has_include(<stdio.h>)\nint a;\n#endif", "TOOL_DIVERGENCE"),
         ("#if X\nint a;\n#elif defined(_FORTIFY_SOURCE)\nint b;\n#endif", "TOOL_DIVERGENCE"),
         ("#define IS_CLANG __clang__", "TOOL_DIVERGENCE"),
+        ("#define LOG(format, ...) printf(format, ## __VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(format, ...) printf(format %:%: __VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(format, ...) printf(format __VA_OPT__(,) __VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(arguments...) printf(__VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(...) printf(__VA_ARGS__, __GNUC__)", "TOOL_DIVERGENCE"),
+        ("#define LOG(format) printf(__VA_ARGS__)", "TOOL_DIVERGENCE"),
+        ("#if __VA_ARGS__\nint a;\n#endif", "TOOL_DIVERGENCE"),
         ("#undef __GNUC__", "TOOL_DIVERGENCE"),
         ("#define NDEBUG 1", "TOOL_DIVERGENCE"),
         ("#ident \"x\"", "TOOL_DIVERGENCE"),
@@ -398,6 +405,7 @@ def test_header_macro_redefinition_needs_headers(spec):
         "static int my__builtin_unreachable, __builtin_trapped, __assumed;",
         "static int f(int x) { assert(x > 0); return __LINE__ + (int)sizeof(__func__); }",
         "__attribute__((unused)) static int g(int x) { return x; }",
+        "#include <stdio.h>\n#define LOG(...) fprintf(stderr, __VA_ARGS__)\n#define SHOW(format, ...) \\\n    printf(format, __VA_ARGS__)",
     ],
 )
 def test_source_rules_have_no_false_positives(spec, snippet):
@@ -429,14 +437,14 @@ def test_check_object_symbols_unit(spec):
         "local_fn t 0000000000000090 10\n"
         "__assert_fail W 00000000000000a0 10\n"
         "memcpy U\nmalloc U\n__udivti3 U\nring_count U\n"
-        "exit U\nfork U\n__lsan_disable U\nstrtol U\n__VERIFIER_assume w\nnondet_int U\n"
+        "exit U\nfork U\n__lsan_disable U\nstrtod U\n__VERIFIER_assume w\nnondet_int U\n"
     )
     vs = check_object_symbols(
         spec, "src/safe_array.c", syms, interface=SAFE_ARRAY_INTERFACE, defined_elsewhere={"ring_count"}
     )
     by_name = {}
     for v in vs:
-        for n in ("helper", "__assert_fail", "exit", "fork", "__lsan_disable", "strtol", "__VERIFIER_assume", "nondet_int"):
+        for n in ("helper", "__assert_fail", "exit", "fork", "__lsan_disable", "strtod", "__VERIFIER_assume", "nondet_int"):
             if f"'{n}'" in v.message or f" {n}:" in v.message or f"symbol {n}" in v.message:
                 by_name[n] = v.rule
     assert by_name == {
@@ -445,7 +453,7 @@ def test_check_object_symbols_unit(spec):
         "exit": "TERMINATION",
         "fork": "DANGEROUS_IMPORT",
         "__lsan_disable": "DANGEROUS_IMPORT",
-        "strtol": "DANGEROUS_IMPORT",
+        "strtod": "DANGEROUS_IMPORT",
         "__VERIFIER_assume": "DANGEROUS_IMPORT",
         "nondet_int": "CPROVER_BUILTIN",
     }, vs

@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import re
+
+import pytest
+from check_agreement_support import checked_text, whole_program, with_order_checks
+from enum_operand_support import SOURCE
+from front_end_words_support import run_in
+
+from leanc.backends.cbmc.library_models import known_object_model
+from leanc.rules.constant_sites import constant_sites
+from leanc.rules.float_quotients import UNSURE_QUOTIENT
+from leanc.rules.inserted_checks import (
+    KNOWN_OBJECT, NO_TRUTH_VALUE, OPEN_ORDER, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
+)
+from leanc.toolchain.tools import find_cbmc, find_clang
+
+EVERY_CLASS = ("conversion", "enum-range", "float-overflow", "nan", "unsigned-overflow")
+TEXT = f"""# 1 "{SOURCE}"
+extern int printf(const char *, ...);
+enum e {{ A, B, C }};
+union u {{ unsigned char byte; _Bool on; }};
+struct s {{ float row[2][3]; int cell[2][2]; enum e of; unsigned k : 3; union u u; }};
+static const char *const names[] = {{"scaled"}};
+static int scaled(struct s *p, int i, enum e at, float y, double z)
+{{
+    float *v = &p->row[0][0];
+    int *cells = &p->cell[0][0];
+    int kept = -1;
+again:;
+    int step = i + 1;
+    v[at + i] /= y;
+    p->row[at - A][i] = (float)(p->row[at][i] / y / z * y);
+    *(v + step) = (float)(v[step] * z / y);
+    if (kept < 0) {{ kept = (int)(p->row[at][i] / (float)z); goto again; }}
+    do cells[step + p->of] = (int)(v[at + i] / y) + (p->u.on ? p->k + 8 : 0); while (cells[step] < 0 && kept > 99);
+    int *walk = cells;
+    *walk++ += step;
+    ++*walk++;
+    p->cell[at - A][p->u.byte++ & 1] += (int)(v[i] / y);
+    return cells[step + p->of] + kept + step + cells[0] * cells[1] + (int)(walk - cells) + names[0][0];
+}}
+int main(void)
+{{
+    struct s one = {{{{{{1, 24, 36}}, {{48, 96, 192}}}}, {{{{1, 2}}, {{3, 4}}}}, B, 5, {{TRUTH}}}};
+    int result = scaled(&one, ARGUMENTS);
+    USE
+    return 0;
+}}
+"""
+SIZES = f"""# 1 "{SOURCE}"
+struct header {{ unsigned char kind, length; }};
+struct packet {{ struct header header; unsigned char body[4]; }};
+typedef int lanes __attribute__((vector_size(4 * sizeof(int))));
+static const char *const names[] = {{"text"}};
+static void put(int *at, lanes *of) {{ *at = 1; *of = (lanes){{0}}; }}
+static int filled(unsigned char *frame, double *levels, double by, int (*rows)[2], int i, int (*use)(int *, lanes *), lanes *four)
+{{
+    *(frame + sizeof(struct header)) = 3;
+    *(frame + __builtin_offsetof(struct packet, body)) = 7;
+    levels[sizeof(int) - 3] /= by;
+    rows[_Alignof(int) - 4][i] = 5;
+    put(&rows[sizeof(char)][0], four);
+    return use((int *)(frame + sizeof(int)), four + sizeof(char)) + names[0][i];
+}}
+"""
+SHARED = f"""# 1 "{SOURCE}"
+void *memcpy(void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
+static inline int *picked(int *cells) {{ int *at; at = cells; return at; }}
+static inline int *chosen(int *cells) {{ return picked(cells); }}
+inline int is_set(const _Bool *flag, int *cells) {{ return *flag ? *chosen(cells) : 0; }}
+"""
+WITHOUT_AN_ASSUMPTION = "int own(int *cells) { _Bool on = 1; int *kept; kept = cells; return is_set(&on, kept); }\n"
+WITH_AN_ASSUMPTION = "int main(void) { _Bool on = 1, copy; int cells[1] = {3}; memcpy(&copy, &on, 1); __CPROVER_assume(is_set(&copy, cells)); return 0; }\n"
+MANDATORY = (ZERO_DIVISOR, OUTSIDE_THE_ARRAY, OUT_OF_RANGE, NO_TRUTH_VALUE, UNSURE_QUOTIENT)
+WITH_AND_WITHOUT_POINTER_CHECKS = pytest.mark.parametrize("pointers", [False, True])
+FAILED_RE = re.compile(r"^\[\S+\] line \d+ (.*): FAILURE$", re.MULTILINE)
+SOUND = ["1, A, 2.0f, 4.0", "1, B, 0.25f, 2.0", "0, B, 4.0f, 8.0"]
+WRONG = {
+    "0, B, -0.0f, 8.0": ZERO_DIVISOR,
+    "0, C, 4.0f, 8.0": OUTSIDE_THE_ARRAY,
+    "1, B, 1e-9f, 1e-9": OUT_OF_RANGE,
+    "1, A, 0.25f, 1e-320": UNSURE_QUOTIENT,
+}
+
+
+def _program(arguments: str, use: str, truth: str = "1") -> str:
+    return TEXT.replace("{TRUTH}", f"{{{truth}}}").replace("ARGUMENTS", arguments).replace("USE", use)
+
+
+def _failures(tmp_path, text: str, *, pointers: bool) -> set[str]:
+    read = with_order_checks(checked_text(tmp_path / "project", text, EVERY_CLASS))
+    checked = whole_program(read.with_pointer_checks) + known_object_model() if pointers else whole_program(read)
+    assert (KNOWN_OBJECT in checked) is pointers and OPEN_ORDER in checked
+    (tmp_path / "unit.i").write_text(checked, encoding="utf-8")
+    done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "3", "--unwinding-assertions"])
+    assert "VERIFICATION" in done.stdout, done.stdout[-800:] + done.stderr[-800:]
+    return set(FAILED_RE.findall(done.stdout))
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@WITH_AND_WITHOUT_POINTER_CHECKS
+@pytest.mark.parametrize("arguments", SOUND)
+def test_the_checked_text_computes_what_the_build_does(tmp_path, arguments, pointers):
+    (tmp_path / "native.c").write_text(_program(arguments, 'printf("%d", result);'), encoding="utf-8")
+    built = run_in(tmp_path, [str(find_clang()), "-w", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-o", "native", "native.c"])
+    assert built.returncode == 0, built.stderr
+    result = run_in(tmp_path, ["./native"])
+    assert result.returncode == 0, result.stderr
+    agrees = f'__CPROVER_assert(result == {result.stdout}, "the result of the build");'
+    assert _failures(tmp_path, _program(arguments, agrees), pointers=pointers) == set()
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@WITH_AND_WITHOUT_POINTER_CHECKS
+@pytest.mark.parametrize("arguments", WRONG)
+def test_each_check_still_reports_its_error(tmp_path, arguments, pointers):
+    assert WRONG[arguments] in _failures(tmp_path, _program(arguments, ""), pointers=pointers)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@WITH_AND_WITHOUT_POINTER_CHECKS
+def test_a_wrong_truth_value_is_still_reported(tmp_path, pointers):
+    assert _failures(tmp_path, _program(SOUND[0], "", truth="2"), pointers=pointers) == {NO_TRUTH_VALUE}
+
+
+@pytest.mark.usefixtures("needs_clang")
+@WITH_AND_WITHOUT_POINTER_CHECKS
+def test_no_inserted_check_adds_a_size_constant(tmp_path, pointers):
+    read = checked_text(tmp_path / "project", SIZES, EVERY_CLASS)
+    checked = whole_program(read.with_pointer_checks if pointers else read)
+    assert all(failure in checked for failure in (WRITES_TO_A_LITERAL, UNSURE_QUOTIENT, OUTSIDE_THE_ARRAY))
+    found = constant_sites(without_inserted_sizes(checked), str, before_conversion=SIZES)
+    assert [site.text for site in found] == [site.text for site in constant_sites(SIZES, str)] and len(found) == 8
+
+
+@pytest.mark.usefixtures("needs_clang")
+@WITH_AND_WITHOUT_POINTER_CHECKS
+def test_the_text_of_the_inductive_gate_holds_every_mandatory_check(tmp_path, pointers):
+    read = checked_text(tmp_path, _program(SOUND[0], ""), EVERY_CLASS)
+    checked = read.with_pointer_checks if pointers else read
+    counted = {check: checked.text.count(check) for check in MANDATORY}
+    assert min(counted.values()) > 0
+    assert {check: checked.mandatory_checks_beside(read.tells).count(check) for check in MANDATORY} == counted
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_a_function_that_several_files_define_gets_the_same_checks_in_each(tmp_path):
+    editable = checked_text(tmp_path / "editable", SHARED + WITHOUT_AN_ASSUMPTION, EVERY_CLASS)
+    harness = checked_text(tmp_path / "harness", SHARED + WITH_AN_ASSUMPTION, EVERY_CLASS)
+    program = editable.tells | harness.tells
+    first, second = (read.text_beside(program).rpartition("\nint ")[0] for read in (editable, harness))
+    assert first == second and "__CPROVER_havoc_object(&at)" in first and NO_TRUTH_VALUE in first
+    assert NO_TRUTH_VALUE in editable.mandatory_checks_beside(program) and NO_TRUTH_VALUE not in editable.text

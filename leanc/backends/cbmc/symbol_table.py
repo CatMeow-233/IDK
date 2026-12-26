@@ -7,17 +7,21 @@ from typing import Any
 from leanc.backends.cbmc.output import only_message_value
 
 __all__ = [
+    "ARRAY_TYPE_ID",
     "CODE_TYPE_ID",
     "CPROVER_PREFIX",
     "CPROVER_DECLARATION_RULE",
     "LINK_RENAME_RE",
     "SHOW_SYMBOL_TABLE",
+    "IDENTIFIER_KEY",
     "SOURCE_LOCATION_KEY",
+    "SYMBOL_EXPRESSION_ID",
     "Symbol",
     "SymbolTable",
     "cprover_declarations",
     "is_constant_type",
     "named_sub",
+    "node_id",
     "parse_symbol_table",
     "source_place",
     "without_link_suffix",
@@ -59,8 +63,9 @@ class Symbol:
     type_id: str
     return_type_id: str | None
     type_node: Any = field(default=None, compare=False, hash=False, repr=False)
-    value_node: Any = field(default=None, compare=False, hash=False, repr=False)
     value_symbols: frozenset[str] = frozenset()
+    value_node: Any = field(default=None, compare=False, hash=False, repr=False)
+    function: str | None = None
 
     @property
     def is_global_name(self) -> bool:
@@ -99,20 +104,20 @@ def named_sub(node: Any, key: str) -> Any:
     return named.get(key) if isinstance(named, dict) else None
 
 
-def _id(node: Any) -> str | None:
+def node_id(node: Any) -> str | None:
     value = node.get("id") if isinstance(node, dict) else None
     return value if isinstance(value, str) else None
 
 
 def is_constant_type(node: Any) -> bool:
-    while _id(node) == ARRAY_TYPE_ID and _id(named_sub(node, CONSTANT_KEY)) != TRUE_ID and node.get("sub"):
+    while node_id(node) == ARRAY_TYPE_ID and node_id(named_sub(node, CONSTANT_KEY)) != TRUE_ID and node.get("sub"):
         node = node["sub"][0]
-    return _id(named_sub(node, CONSTANT_KEY)) == TRUE_ID
+    return node_id(named_sub(node, CONSTANT_KEY)) == TRUE_ID
 
 
 def source_place(location: Any) -> str | None:
-    file = _id(named_sub(location, "file"))
-    return f"{file}:{_id(named_sub(location, 'line'))}" if file else None
+    file = node_id(named_sub(location, "file"))
+    return f"{file}:{node_id(named_sub(location, 'line'))}" if file else None
 
 
 def _referenced_symbols(value: Any) -> frozenset[str]:
@@ -127,7 +132,7 @@ def _referenced_symbols(value: Any) -> frozenset[str]:
             continue
         named = node.get("namedSub")
         if node.get("id") == SYMBOL_EXPRESSION_ID:
-            identifier = _id(named.get(IDENTIFIER_KEY)) if isinstance(named, dict) else None
+            identifier = node_id(named.get(IDENTIFIER_KEY)) if isinstance(named, dict) else None
             if identifier:
                 found.add(identifier)
         if isinstance(named, dict):
@@ -146,18 +151,19 @@ def _symbol(name: str, entry: Any) -> Symbol | None:
         name=name,
         base_name=str(entry.get("baseName", "")),
         module=str(entry.get("module", "")),
-        file=_id(named_sub(location, "file")),
-        line=_id(named_sub(location, "line")),
+        file=node_id(named_sub(location, "file")),
+        line=node_id(named_sub(location, "line")),
         file_local=entry.get("isFileLocal") is True,
-        has_value=(_id(entry.get("value")) or "") not in NO_VALUE_IDS,
+        has_value=(node_id(entry.get("value")) or "") not in NO_VALUE_IDS,
         static_lifetime=entry.get("isStaticLifetime") is True,
         extern=entry.get("isExtern") is True,
         is_type=entry.get("isType") is True,
-        type_id=_id(symbol_type) or "",
-        return_type_id=_id(return_type) if return_type is not None else None,
+        type_id=node_id(symbol_type) or "",
+        return_type_id=node_id(return_type) if return_type is not None else None,
         type_node=symbol_type,
-        value_node=entry.get("value"),
         value_symbols=_referenced_symbols(entry.get("value")),
+        value_node=entry.get("value"),
+        function=node_id(named_sub(location, "function")) or None,
     )
 
 

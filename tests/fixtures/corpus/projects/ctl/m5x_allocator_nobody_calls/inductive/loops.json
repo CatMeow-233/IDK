@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/blank.c", "line": 5, "invariant": ["0 <= i", "i <= n"], "assigns": ["i", "__CPROVER_object_upto(a, (n - 1) * 4)"], "decreases": "n - i"}]}

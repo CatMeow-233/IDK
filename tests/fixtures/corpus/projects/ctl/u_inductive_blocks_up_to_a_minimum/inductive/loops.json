@@ -1,0 +1,11 @@
+{
+ "loops": [
+  {
+   "file": "src/w.c",
+   "line": 11,
+   "invariant": ["done <= count", "done != 0 || sum == 0"],
+   "assigns": ["done", "sum", "__CPROVER_object_whole(block)"],
+   "decreases": "count - done"
+  }
+ ]
+}

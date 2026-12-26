@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,10 @@ from inductive_replay_support import (
     RECORDINGS, Recorder, Replayer, cbmc_checked, load_recording, to_placeholders, write_checked_texts,
 )
 
+from leanc.backends.cbmc.library_models import LibraryModels, inductive_library
 from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL
+from leanc.backends.inductive.stand_ins import STEPS_HEADING, SymexListing, read_listing
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.pipeline.reason_codes import stage_reason_codes
@@ -24,6 +28,7 @@ PROPERTIES_LABEL = "vacuity properties"
 VACUITY_LABEL = "vacuity cbmc"
 HARNESS_PREPROCESS_LABEL = f"preprocess harness {INDUCTIVE_HARNESS}"
 APPROVED_HARNESS_LABEL = f"{HARNESS_PREPROCESS_LABEL} without the editable files"
+SYNTAX_TREE_LABEL = "clang tree of {} (as written)"
 CBMC_LABELS = (VERIFY_LABEL, PROPERTIES_LABEL, VACUITY_LABEL)
 KEPT_PROPERTY_FIELDS = ("name", "description")
 KEPT_RESULT_FIELDS = ("property", "description", "status")
@@ -34,6 +39,7 @@ RETURN_VALUE_PREFIX = "return_value_"
 ASSIGNMENT_STEP = "assignment"
 CONTRACTS_LIBRARY_FILE = "<builtin-library-__CPROVER_contracts_library>"
 HOLDS = "SUCCESS"
+NO_UNRESOLVED_POINTER = f'[{{"program": "CBMC 5.95.1 (cbmc-5.95.1)"}}{STEPS_HEADING}'
 
 ISET_ACCEPTANCE = PIPELINE_FIXTURES.parent / "acceptance" / "iset"
 ISET_PIPELINE = PIPELINE_FIXTURES / "iset"
@@ -121,7 +127,15 @@ def record_gate(ctx: BackendContext) -> tuple[StageResult, list[dict[str, Any]]]
         entry["label"] = label
         if label in CBMC_LABELS:
             entry["stdout"] = to_placeholders(ctx, compact_cbmc_stdout(entry["stdout"]))
+        elif label == ACCESSES_LABEL:
+            listing = read_listing(entry["stdout"])
+            assert isinstance(listing, SymexListing) and not any(found.pointers for found in listing.stand_ins.values()), listing
+            entry["stdout"] = NO_UNRESOLVED_POINTER
     return result, recorder.entries
+
+
+def with_one_kind_of_block(*given: Any, **ranges: Any) -> LibraryModels:
+    return replace(inductive_library(*given, **ranges), with_blocks_of_bytes=None)
 
 
 def load_gate_recording() -> list[dict[str, Any]]:
@@ -174,5 +188,5 @@ def with_class(results: Results, property_class: str) -> list[dict[str, Any]]:
 
 
 def write_gate_recording(entries: list[dict[str, Any]], path: Path = TALLY_CBMC_RECORDING) -> None:
-    cbmc_entries = [entry for entry in entries if entry["label"] in CBMC_LABELS]
+    cbmc_entries = [entry for entry in entries if entry["label"] in (ACCESSES_LABEL, *CBMC_LABELS)]
     path.write_text(json.dumps(cbmc_entries, indent=1, sort_keys=True) + "\n", encoding="utf-8")

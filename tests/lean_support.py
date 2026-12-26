@@ -7,13 +7,15 @@ from pathlib import Path
 
 from leanc.backends.lean import CHECKER_SOURCE, run_lean
 from leanc.backends.lean import gate as lean_gate
+from leanc.backends.lean.second_kernel import SecondOpinion
 from leanc.backends.lean.steps import module_olean_path
 from leanc.specs.model import Spec
 from leanc.toolchain.context import VerifyOptions, make_context
 from leanc.toolchain.lean import find_lean
 
 FORGE_TIMEOUT_S = 300
-CHECKER_IMPORT_LINES = ["import Lean.CoreM", "import Lean.Util.CollectAxioms"]
+CHECKER_IMPORT_LINES = ["import Lean.CoreM", "import Lean.Replay", "import Lean.Util.CollectAxioms"]
+FRESH_REPLAY_OFF = ("let fresh ← replayed env projectMods", "let fresh : Except String Environment := .ok env")
 SPEC_LEAN = textwrap.dedent(
     """\
     namespace T
@@ -53,6 +55,31 @@ THEOREMS = [
     {"name": "double_mono", "statement": "T.double_mono", "proof": "T.P.double_mono_proof"},
     {"name": "four", "statement": "T.four", "proof": "T.P.four_proof"},
 ]
+
+SWITCH = "inductive Switch where | on | off\n"
+NEVER_SPEC = "namespace T\ndef never : Prop := False\nend T\n"
+NEVER = [{"name": "never", "statement": "T.never", "proof": "T.P.never_proof"}]
+SWAP_RECURSOR_RULES = textwrap.dedent(
+    """\
+    import Lean
+    open Lean
+
+    def swapped (flagged : Bool) (v : RecursorVal) : RecursorVal :=
+      match v.rules with
+      | [first, second] =>
+        { v with isUnsafe := flagged, rules := [{ first with rhs := second.rhs }, { second with rhs := first.rhs }] }
+      | _ => v
+
+    def main (args : List String) : IO UInt32 := do
+      let [src, dst, modName, recursor, flagged] := args | return 2
+      let (mod, _) ← readModuleData src
+      let constants := mod.constants.map fun ci => match ci with
+        | .recInfo v => if v.name == recursor.toName then .recInfo (swapped (flagged == "true") v) else ci
+        | _ => ci
+      saveModuleData dst modName.toName { mod with constants }
+      return 0
+    """
+)
 
 
 def make_spec(proofs: list[str] | None = None, theorems: list[dict] | None = None, **lean_extra) -> Spec:
@@ -127,6 +154,10 @@ def forge_olean(olean: Path, work: Path, source: str, *arguments: str) -> None:
     )
     assert run.returncode == 0, run.stdout + run.stderr
     os.replace(forged, olean)
+
+
+def without_second_kernel(monkeypatch) -> None:
+    monkeypatch.setattr(lean_gate, "second_opinion", lambda *a: SecondOpinion(not_rechecked="switched off"))
 
 
 def module_olean(proofs, module: str) -> Path:

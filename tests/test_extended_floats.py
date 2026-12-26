@@ -22,6 +22,7 @@ from leanc.rules.c_text import (
     LITERAL_RE,
     UNREADABLE_LIST,
     has_uncertain_literal_ends,
+    WordUse,
     lines_where,
     names_declared_with,
     without_certain_literals,
@@ -33,7 +34,6 @@ from leanc.rules.extended_floats import (
     EXTENDED_FLOAT_BUILTINS,
     GCC_DOUBLE_LIMITS,
     LONG_DOUBLE,
-    ExtendedFloatUse,
     extended_float_uses,
     mentions_an_extended_float,
 )
@@ -87,7 +87,7 @@ def program(value: str, body: str = "") -> str:
     return FUNCTION.format(before=MATH, body=body, value=value)
 
 
-def uses(code: str) -> list[ExtendedFloatUse]:
+def uses(code: str) -> list[WordUse]:
     return extended_float_uses(code, lines_where(code, has_uncertain_literal_ends))
 
 

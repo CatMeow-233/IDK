@@ -21,7 +21,9 @@ from leanc.pipeline.attempt_feedback import (
 )
 from leanc.pipeline.controller import VERIFIED_INDUCTIVE_REASON, verify
 from leanc.pipeline.freshness import changed_files, status_for_workspace
-from leanc.pipeline.inductive_code_guard import BLOCKED_CANDIDATE_DIR, InductiveCodeGuard, blocked_rounds_note
+from leanc.pipeline.inductive_code_guard import (
+    BLOCKED_CANDIDATE_DIR, InductiveCodeGuard, blocked_rounds_note, inductive_passed_only_by_cbmc,
+)
 from leanc.pipeline.repair_outlook import RULED_OUT, certainly_rejected
 from leanc.pipeline.repair_progress import (
     all_gates_pass,
@@ -52,6 +54,10 @@ STALLED_LOOP_NOTE = (
     "before raising the bound"
 )
 APPROVAL_LOST_NOTE = "; stopped early: the approval of the spec no longer holds, so no further candidate can be verified"
+SAME_CODE_FAILED_NATIVELY = (
+    "the compiled C code failed on an input that the inductive harness accepts, and no loop contract changes that: the C code "
+    "or the harness must change"
+)
 CRLF = "\r\n"
 LF = "\n"
 
@@ -92,8 +98,8 @@ def _unrepairable_outcome(initial: VerificationResult, max_rounds: int) -> Repai
             status=initial.status,
             final=initial,
             message=(
-                f"{initial.status.value} is not repairable by editing the code under test "
-                "(it needs a human decision: approve the spec, adjust bounds in a new spec version, fix the toolchain, ...)"
+                f"{initial.status.value} is not repairable by a repair round (it needs a human decision: approve the spec, "
+                "adjust bounds in a new spec version, make the code change that a proof gate asks for, fix the toolchain, ...)"
                 + _stalled_loop_note(initial)
             ),
         )
@@ -211,16 +217,32 @@ class _RepairSession:
         self.rounds: list[RepairRound] = []
         self.last_attempt: AttemptFeedback | None = None
         self.stopped_by: list[str] = []
+        self.failed_natively: set[str] = set()
+        self._note_a_native_failure(initial, sources)
         self.repair_dir = run_dir / "repair"
         self.repair_dir.mkdir(parents=True, exist_ok=True)
 
     def run(self, max_rounds: int) -> None:
         for number in range(1, max_rounds + 1):
             verified = self._round(number)
-            self.stopped_by = [] if verified is None else approved_file_problems(verified)
+            self.stopped_by = [] if verified is None else self._lasting_problems(verified)
             approval_lost = verified is not None and verified.status is Status.SPEC_UNAPPROVED
             if self.stopped_by or approval_lost or (verified is not None and goal_reached(verified)):
                 break
+
+    def _lasting_problems(self, verified: VerificationResult) -> list[str]:
+        problems = approved_file_problems(verified)
+        if problems:
+            return [*problems, SPEC_REMEDY]
+        same_code_again = contracts_only_round(self.best_vr) and self._code_hash(self.best_sources) in self.failed_natively
+        return [SAME_CODE_FAILED_NATIVELY] if same_code_again else []
+
+    def _code_hash(self, sources: dict[str, str]) -> str:
+        return candidate_hash({path: sources[path] for path in self.spec.sources.editable if path in sources})
+
+    def _note_a_native_failure(self, vr: VerificationResult, sources: dict[str, str]) -> None:
+        if inductive_passed_only_by_cbmc(vr):
+            self.failed_natively.add(self._code_hash(sources))
 
     def _request(self, number: int) -> RepairRequest:
         return RepairRequest(
@@ -311,12 +333,16 @@ class _RepairSession:
             rr.note = "cycle detected: candidate identical to an earlier candidate; not re-verified"
             return False
         self.seen.add(rr.candidate_hash)
+        if self._code_hash(candidate) in self.failed_natively:
+            rr.note = f"not verified: {SAME_CODE_FAILED_NATIVELY}"
+            return False
         return True
 
     def _judge(self, rr: RepairRound, number: int, round_dir: Path, vr: VerificationResult, candidate: dict[str, str]) -> None:
         rr.verification_path = str((round_dir / "verify" / "verification.json").relative_to(self.run_dir))
         rr.status_after = vr.status
         rr.fixed_failures, rr.introduced_failures = diff_failures(self.best_vr, vr)
+        self._note_a_native_failure(vr, candidate)
         blocked = self.guard.blocked(self._editable_only(candidate), vr)
         if blocked is not None:
             rr.policy, rr.reverted = blocked, True
@@ -350,7 +376,7 @@ class _RepairSession:
             f"workspace left unchanged{blocked_rounds_note(self.rounds)}"
             + (APPROVAL_LOST_NOTE if approval_lost else "")
             + (f"; changed while the run was working: {', '.join(changed)}" if changed else "")
-            + (f"; stopped early: {'; '.join(self.stopped_by)}; {SPEC_REMEDY}" if self.stopped_by else "")
+            + (f"; stopped early: {'; '.join(self.stopped_by)}" if self.stopped_by else "")
         )
         return RepairOutcome(
             status=Status.REPAIR_EXHAUSTED, final=self.best_vr, rounds=self.rounds, changed_during_run=changed, message=message

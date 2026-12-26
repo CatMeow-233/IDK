@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: a2-wait-left-by-a-return-header
+version: 1
+title: read a level
+requirement: |
+  w_level returns the level of the line.
+language: {name: c, standard: c17}
+target:
+  function: w_level
+  signature: "unsigned w_level(struct w_line *line)"
+  returns: {type: "unsigned", description: "the level"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is the level of the line"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 120
+gates: [compile, sanitizer, cbmc]

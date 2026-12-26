@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: m1x-sizes-of-blocks
+version: 1
+title: Blocks whose sizes are products of more than two factors
+requirement: |
+  Copy the values into tables and return the last value plus one.
+language: {name: c, standard: c17}
+target:
+  function: table_last
+  signature: "long table_last(const int *given, size_t count)"
+  params:
+    - {name: given, type: "const int *", description: "count values"}
+    - {name: count, type: "size_t", description: "number of values"}
+  returns:
+    type: long
+    description: "the last value plus one, or -1 without memory"
+contract:
+  preconditions:
+    - {id: PRE1, text: "count is at least 1"}
+  postconditions:
+    - {id: POST1, text: "the result is the last value plus one"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/tables.c]
+  headers: [include/tables.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_tables.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

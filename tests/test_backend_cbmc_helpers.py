@@ -21,6 +21,7 @@ from leanc.backends.termination import (
     untrusted_program_terminating_signal,
 )
 from leanc.foundation.runner import ProcResult
+from leanc.rules.library_models import LOOP_OF_THE_TEXT_CHECK
 from leanc.specs.model import CheckName, SafetyProperty
 
 UNITS = ["/build/cbmc/verify/src/impl.i", "/build/cbmc/verify/harness/h.i"]
@@ -73,6 +74,22 @@ def test_build_argv_verify_mode(tmp_path):
     assert argv[argv.index("--object-bits") + 1] == "12"
     assert argv[-1] == "--json-ui"
     assert "-DLEANC_VACUITY_CHECK" not in argv and "--cover" not in argv
+
+
+@pytest.mark.parametrize(
+    ("bounds", "of_the_check"),
+    [
+        ({"puts.0": 42, "leanc_text_length.0": 9}, 42), ({"fputs.0": 41, "leanc_text_length.0": 43}, 43), ({"leanc_string_to_number.0": 44}, 44),
+        ({"fputs.0": 3}, 7), ({"puts.0": 42, LOOP_OF_THE_TEXT_CHECK: 5}, 5), ({"main.0": 42}, None),
+    ],
+)
+def test_the_text_check_gets_the_largest_bound_of_a_loop_over_a_text(tmp_path, bounds, of_the_check):
+    ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get", unwind=7, unwindset=bounds)
+    _fake_tools(ctx)
+    argv = build_cbmc_argv(ctx, inputs=UNITS)
+    given = dict(loop.split(":") for loop in argv[argv.index("--unwindset") + 1].split(","))
+    expected = bounds if of_the_check is None else {**bounds, LOOP_OF_THE_TEXT_CHECK: of_the_check}
+    assert given == {loop: str(bound) for loop, bound in expected.items()}
 
 
 def test_build_argv_vacuity_and_coverage_modes(tmp_path):

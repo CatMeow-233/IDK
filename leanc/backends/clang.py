@@ -4,6 +4,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from leanc.backends.clang_diagnostics import (
     crash_reason,
@@ -121,11 +122,6 @@ def object_name(rel: str) -> str:
     return rel[:-2] + ".o" if rel.endswith(".c") else rel + ".o"
 
 
-def _discard_stale_output(path: Path) -> None:
-    if path.exists():
-        path.unlink()
-
-
 def _no_error_points_at_source(errors: list[Diagnostic]) -> bool:
     return not any(d.location is not None and d.location.file for d in errors)
 
@@ -158,17 +154,27 @@ class _CompileRun:
     warning_count: int = 0
     compiled: int = 0
 
+    def object_path(self, rel: str) -> Path:
+        obj = self.obj_root / object_name(rel)
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        return obj
+
+    def options(self, obj: Path) -> dict[str, Any]:
+        return {"limits": self.limits, "cwd": self.snapshot, "outputs": (str(obj),)}
+
+    def start_ahead(self, rel: str) -> None:
+        obj = self.object_path(rel)
+        self.ctx.ahead(compile_command(self.ctx, rel, obj), **self.options(obj))
+
     def compile_source(self, index: int, rel: str) -> None:
         entry: dict = {"source": rel}
         self.files.append(entry)
         if not (self.snapshot / rel).is_file():
             self._record_missing_source(rel, entry)
             return
-        obj = self.obj_root / object_name(rel)
-        obj.parent.mkdir(parents=True, exist_ok=True)
-        _discard_stale_output(obj)
+        obj = self.object_path(rel)
         argv = compile_command(self.ctx, rel, obj)
-        proc = self.ctx.run(argv, limits=self.limits, cwd=self.snapshot)
+        proc = self.ctx.run(argv, **self.options(obj))
         self.invocations.append(proc.to_invocation(TOOL, self.ctx.run_dir, self.ctx.log_name(STAGE, rel)))
         raw_ref = self._save_stderr(index, rel, proc)
         entry.update(
@@ -370,6 +376,8 @@ def run_compile(ctx: BackendContext) -> StageResult:
     if compiler_problem is not None:
         return _stage_result(started, details, Outcome.ERROR, compiler_problem)
     run = _prepare_run(ctx, details)
+    for rel in ctx.spec.sources.editable:
+        run.start_ahead(rel)
     for index, rel in enumerate(ctx.spec.sources.editable):
         run.compile_source(index, rel)
     details.update(run.totals())

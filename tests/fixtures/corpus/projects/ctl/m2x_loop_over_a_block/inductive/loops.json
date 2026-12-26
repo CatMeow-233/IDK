@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/pairs.c", "line": 6, "invariant": ["0 <= i", "i <= n", "result == 1", "i == 0 || pairs[0] <= pairs[1]"], "assigns": ["i", "__CPROVER_object_whole(pairs)"], "decreases": "n - i"}]}

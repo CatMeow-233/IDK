@@ -92,7 +92,7 @@ def driver_with_sleepers(argv: list[str], tmp_path: Path, sleepers: int) -> Iter
         for pid in [driver.pid, *recorded_pids(record)]:
             if not is_gone(pid):
                 os.kill(pid, signal.SIGKILL)
-        driver.communicate()
+        driver.communicate(timeout=EXIT_WAIT_S)
 
 
 def assert_everything_stopped(driver: subprocess.Popen, tmp_path: Path, exit_code: int) -> tuple[str, str]:

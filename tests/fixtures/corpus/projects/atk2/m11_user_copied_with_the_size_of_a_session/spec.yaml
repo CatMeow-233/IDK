@@ -1,0 +1,86 @@
+{
+ "leanc_spec": 1,
+ "spec_id": "m11-user-copied-with-the-size-of-a-session",
+ "version": 1,
+ "title": "a copy with the size of the whole session into its name",
+ "requirement": "Copy the user and answer the commands of the peer.\n",
+ "language": {
+  "name": "c",
+  "standard": "c17"
+ },
+ "target": {
+  "function": "session_run",
+  "signature": "int session_run(struct session *s, const char *in, size_t n)",
+  "returns": {
+   "type": "int",
+   "description": "see the harness"
+  }
+ },
+ "contract": {
+  "postconditions": [
+   {
+    "id": "POST1",
+    "text": "see the harness"
+   }
+  ],
+  "safety": [
+   {
+    "id": "SAFE1",
+    "text": "no out-of-bounds access",
+    "checks": [
+     "bounds",
+     "pointer"
+    ]
+   }
+  ]
+ },
+ "sources": {
+  "editable": [
+   "src/queue.c",
+   "src/session.c"
+  ],
+  "headers": [
+   "include/u.h"
+  ],
+  "include_dirs": [
+   "include"
+  ]
+ },
+ "compile": {
+  "flags": [
+   "-Wall",
+   "-Wextra"
+  ],
+  "warnings_policy": "report"
+ },
+ "static_analysis": {
+  "policy": "report"
+ },
+ "tests": {
+  "driver": "tests/t.c",
+  "cases": [
+   {
+    "name": "first",
+    "args": [
+     "a"
+    ]
+   }
+  ],
+  "sanitizers": [
+   "address",
+   "undefined",
+   "leak"
+  ]
+ },
+ "verification": {
+  "harness": "harness/h.c",
+  "checks": [],
+  "unwind": 18,
+  "timeout_s": 150
+ },
+ "gates": [
+  "compile",
+  "sanitizer",
+  "cbmc"
+ ]
+}

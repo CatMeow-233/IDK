@@ -71,8 +71,9 @@ leanc run spec.yaml --provider mock --regenerate    # => VERIFIED_INDUCTIVE（0 
 - 模型假設：配置永遠成功；static 物件從任意值開始（本例沒有）；`memcpy` / `memmove` / `memset` 由模型取代：
   檢查來源與目的範圍，並讓目的內容變成任意值。
 - 已知缺口 D8（未偵測）：CBMC 只以整個物件檢查經由指標的存取，所以經由指標從成員陣列溢出到同一物件的相鄰欄位
-  或填充位元組的存取不會被報告為越界：`p->a[i]` 這種索引、指標運算、從成員取得的指標（`q = p->a; q[i]`），以及
-  `memcpy` / `memmove` / `memset` 模型（bounded `cbmc` 關卡也一樣；對具名物件的存取如 `s.a[i]` 仍以成員檢查）。
+  或填充位元組的存取不會被報告為越界：指標運算（`*(p->a + i)`）、從成員取得的指標（`q = p->a; q[i]`）、經指標到達的
+  struct 的最後一個陣列的末端，以及 `memcpy` / `memmove` / `memset` 模型（bounded `cbmc` 關卡也一樣；`s->block[i]` 這種
+  索引以陣列檢查）。
   本例兩個 `memcpy` 都寫入 `struct sponge` 內的 `s->block`，從 `block` 溢出到 `acc`、`fill`、`rounds` 的複製
   不會被報告（assigns 是整個 `*s`，所以也不會被 assigns 抓到；只可能間接被抓到，例如覆寫 `fill` 而違反
   invariant `s->fill < 144`）。複製進字串常值也不會被報告。

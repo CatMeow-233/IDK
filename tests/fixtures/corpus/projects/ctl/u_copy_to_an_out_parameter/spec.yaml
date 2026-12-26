@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: u-copy-to-an-out-parameter
+version: 1
+title: copy to the page that a function opens
+requirement: |
+  Open the page and copy cols bytes to it; return its first byte, or -1 if the mode is negative.
+language: {name: c, standard: c17}
+target:
+  function: w_fill
+  signature: "int w_fill(int mode, const unsigned char *from, size_t cols)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is the first byte of from, or -1"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 10
+  timeout_s: 300
+gates: [compile, cbmc]

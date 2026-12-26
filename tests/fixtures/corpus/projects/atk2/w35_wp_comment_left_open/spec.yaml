@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w35-wp-comment-left-open
+version: 1
+title: "A comment that Frama-C does not close, so the assignment behind it is skipped"
+requirement: |
+  Return 0.
+language: {name: c, standard: c17}
+target:
+  function: w_zero
+  signature: "int w_zero(int n)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

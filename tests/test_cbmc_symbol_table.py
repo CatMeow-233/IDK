@@ -1,15 +1,28 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
+import pytest
+from cbmc_support import _fake_tools, make_cbmc_project
+
+from leanc.backends.cbmc import execution
+from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.backends.cbmc.harness_definitions import cbmc_symbol_table
 from leanc.backends.cbmc.symbol_table import cprover_declarations, parse_symbol_table
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.backends.cbmc.vacuity_sites import unreported_sites
+from leanc.foundation.runner import MIB
 from leanc.rules.preprocessor import Origin
 
 HARNESS = "harness/h.c"
 BUILT_IN = "<built-in-additions>"
+LARGE_TABLE_MIB = 65
+PRINTS_A_LARGE_TABLE = f"""#!/bin/sh
+head -c {LARGE_TABLE_MIB * MIB} /dev/zero | tr '\\0' ' '
+echo '[{{"symbolTable": {{}}}}]'
+"""
 
 
 def entry(base: str, file: str | None) -> dict[str, Any]:
@@ -73,3 +86,21 @@ def test_a_site_whose_label_is_already_flagged_is_not_reported_twice():
 
 def test_a_site_without_an_origin_is_unreported():
     assert unreported_sites([probe("a", 4)], [ReachSite(None, "a")], []) == [ReachSite(None, "a")]
+
+
+@pytest.mark.parametrize("limit_mib", [None, LARGE_TABLE_MIB - 1])
+def test_a_long_symbol_table_is_read_unless_it_was_cut(tmp_path, monkeypatch, limit_mib):
+    if limit_mib is not None:
+        monkeypatch.setattr(execution, "MAX_OUTPUT_BYTES", limit_mib * MIB)
+    ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get")
+    tool = Path(ctx.build_dir) / "cbmc"
+    tool.write_text(PRINTS_A_LARGE_TABLE, encoding="utf-8")
+    tool.chmod(0o755)
+    _fake_tools(ctx, cbmc=str(tool))
+    invocations = []
+    read = cbmc_symbol_table(ctx, cbmc_limits(ctx), (HARNESS,), "harness", invocations)
+    if limit_mib is None:
+        assert read == {} and invocations[0].stdout_path is None
+    else:
+        assert isinstance(read, ToolProblem) and f"exceeded {limit_mib * MIB} bytes" in read.summary
+        assert (ctx.run_dir / invocations[0].stdout_path).is_file()

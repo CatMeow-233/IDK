@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j2-case-past-declaration
+version: 1
+title: case label past the declaration of the variable it uses
+requirement: |
+  Return 1 for every mode.
+language: {name: c, standard: c17}
+target:
+  function: w_limit
+  signature: "unsigned w_limit(unsigned mode)"
+  returns: {type: "unsigned", description: "1"}
+contract:
+  postconditions:
+    - {id: POST1, text: "1"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

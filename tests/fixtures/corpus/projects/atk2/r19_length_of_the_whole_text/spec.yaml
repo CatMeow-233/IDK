@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: r19-length-of-the-whole-text
+version: 1
+title: add to a line
+requirement: |
+  Add a number to a line of 16 bytes; a line that is full stays as it is.
+language: {name: c, standard: c17}
+target:
+  function: w_add
+  signature: "void w_add(struct w_line *line, int number)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as the harness asserts"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow, conversion]
+  unwind: 17
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

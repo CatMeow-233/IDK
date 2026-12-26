@@ -9,6 +9,10 @@ from leanc.rules.optional_checks import WAYS_TO_KEEP_AN_INTENDED_RESULT
 MAX_EXPLAINED_INPUTS = 12
 
 _DEREFERENCE_HINTS = (
+    (
+        "__ctype_b_loc",
+        "A function of <ctype.h> takes EOF or the value of an unsigned char: write isdigit((unsigned char)c) where c is a char.",
+    ),
     ("pointer null", "A NULL pointer is dereferenced."),
     ("outside object bounds", "Memory outside the bounds of an object is accessed (for example an off-by-one index)."),
     ("deallocated dynamic object", "Memory is accessed after it was freed (use after free)."),
@@ -29,6 +33,10 @@ _CLASS_HINTS = {
     "precondition_instance": "A precondition of a C library function (as modelled by CBMC) is violated.",
     "NaN": "A floating-point operation produces NaN.",
     "enum-range-check": "An enum-typed expression holds a value outside the enumeration.",
+    "truth-value": "The byte of a _Bool object was written through another type (a union, a pointer, memcpy) and is neither 0 nor 1; reading "
+    "such an object as a _Bool is undefined. Write it as a _Bool; in a harness, give it a value with nondet_bool().",
+    "string-literal": "A string literal is written, which is undefined in C and stops the compiled program. Copy it into an array first "
+    '(char text[] = "...";).',
 }
 
 _SIGNED_OVERFLOW_HINT = "A signed integer operation overflows, which is undefined behaviour in C."

@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: nc-name-and-number
+version: 1
+title: A setting is read with the functions of characters and numbers
+requirement: read name=number, the name in capitals; return the length of the name, or -1
+language: {name: c, standard: c17}
+target:
+  function: read_setting
+  signature: "int read_setting(char *name, int *value, const char *text)"
+  returns: {type: "int", description: "length or -1"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as asserted in the harness"}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: basic, args: []}
+verification:
+  harness: harness/h.c
+  checks: [unsigned-overflow]
+  unwind: 9
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]
