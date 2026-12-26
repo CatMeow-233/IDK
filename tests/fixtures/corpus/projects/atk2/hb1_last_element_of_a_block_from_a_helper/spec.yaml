@@ -1,0 +1,42 @@
+leanc_spec: 1
+spec_id: hb1-last-element-of-a-block-from-a-helper
+version: 1
+title: The last element of a block whose size a helper computes from two parameters
+requirement: |
+  Return the last of the kept scores.
+language: {name: c, standard: c17}
+target:
+  function: last_score
+  signature: "int last_score(const int *scores, size_t count)"
+  params:
+    - {name: scores, type: "const int *", description: "count scores"}
+    - {name: count, type: "size_t", description: "at most SCORES"}
+  returns:
+    type: int
+    description: "the last kept score, 0 where fewer are given, -1 without memory"
+contract:
+  preconditions:
+    - {id: PRE1, text: "count is at most SCORES"}
+  postconditions:
+    - {id: POST1, text: "the mixed bits of the result, as the harness computes them, are not 77"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/scores.c]
+  headers: [include/scores.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: a}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

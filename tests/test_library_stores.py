@@ -134,6 +134,24 @@ int main(void)
     return 0;
 }
 """,
+    "into a block whose size a function computes from two arguments": """#include <stdlib.h>
+#include <string.h>
+__CPROVER_size_t nondet_size(void);
+static void *array_of(__CPROVER_size_t count, __CPROVER_size_t size)
+{
+    return malloc(count * size);
+}
+int main(void)
+{
+    int words[4] = {1, 2, 3, 4}, *block = array_of(4, sizeof(int));
+    __CPROVER_size_t n = nondet_size();
+    __CPROVER_assume(n >= 1 && n <= 4);
+    memcpy(block, words, n * sizeof *block);
+    __CPROVER_assert(block[n - 1] == words[n - 1], "as the loop writes it");
+    __CPROVER_assert(0, "reached");
+    return 0;
+}
+""",
     "behind the end of the shorter of two objects": """#include <string.h>
 _Bool nondet_flag(void);
 int main(void)
@@ -239,6 +257,9 @@ SIZES = {
     "one row": ("int (*row)[5] = malloc(sizeof *row); free(row);", _sizes(element=4, block=4, window=20)),
     "a size kept for later": (
         "n = 3 * sizeof(struct record); char *block = malloc(n); free(block);", _sizes(element=16, block=16, window=8, fits=False, stay=True)
+    ),
+    "a size kept for a product": (
+        "n = sizeof(struct record); char *block = malloc(3 * n); free(block);", _sizes(element=16, block=16, window=8, fits=False, stay=True)
     ),
     "a size kept in an argument": (
         "char text[96]; memmove(text, text, n = 3 * sizeof(struct record)); char *block = malloc(n); free(block);",

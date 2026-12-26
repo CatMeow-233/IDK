@@ -298,7 +298,7 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             cut_records.update(_cut_record(types, node, is_block=True) for node in measured)
             whole = [node for node in whole if _bytes(types, node) != UNKNOWN_SIZE and not _has_longer_parts(types, node)]
             lossy_places.update((_bytes(types, node), _lossy_places(types, node)) for node in whole)
-    if UNKNOWN_SIZE in blocks:
+    if max(blocks) >= UNKNOWN_SIZE:
         block_elements += measured_elements
     every_named_object_fits = max(named) <= CBMC_LONGEST_FLATTENED_ARRAY
     longest_block_element = _longest(block_elements, UNKNOWN_SIZE - 1)
