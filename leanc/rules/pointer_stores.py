@@ -14,6 +14,7 @@ from leanc.rules.clang_tree import (
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.library_models import HIDDEN_PLACE
+from leanc.rules.object_lifetimes import COMPOUND_LITERAL
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.writable_literals import (
     ASSIGNMENTS, ATOMIC_ACCESS, PART_OF_A_NUMBER, WRITERS_OF_BYTES, may_be_written_through, pointers_to, written_through,
@@ -63,6 +64,10 @@ def _hidden_argument(pointer: dict) -> Wrap:
     return _wrap(pointer, f"({{ const void *{HIDDEN_PLACE}(const void *); {converted}{HIDDEN_PLACE}((const void *)(", ")); })")
 
 
+def _holds_a_literal(node: dict) -> bool:
+    return any(part["kind"] == COMPOUND_LITERAL for part in nodes(node))
+
+
 def _record(place: dict) -> str | None:
     tagged = _TAG_RE.match(spelled_type(place["type"]))
     return tagged[1] if tagged else None if is_scalar(place) else UNNAMED_RECORD
@@ -73,7 +78,7 @@ def _stores_to(place: dict, lines_of_the_statement: Callable[[], range]) -> Iter
         [place] = children(place)
     for pointer in pointers_to(place):
         holder = next((node for node in nodes(place) if any(part is pointer for part in children(node))), None)
-        if holder is None:
+        if holder is None or _holds_a_literal(holder):
             continue
         if holder.get("isArrow"):
             yield PointerStore(_hidden(pointer, "&*"), lines_of_the_statement())
@@ -91,7 +96,8 @@ def _stores(node: dict, lines_of: Callable[[dict], range]) -> Iterator[PointerSt
         is_a_call = node["kind"] == CALL
         called, arguments = (called_function(node), parts[1:]) if is_a_call else (node.get("name"), sorted(parts, key=source_offset))
         written = () if called in WRITERS_OF_BYTES else filter(may_be_written_through, written_through(called, arguments))
-        yield from (PointerStore(_hidden_argument(pointer), lines_of(node), is_an_argument=True) for pointer in written)
+        kept = (pointer for pointer in written if not _holds_a_literal(pointer))
+        yield from (PointerStore(_hidden_argument(pointer), lines_of(node), is_an_argument=True) for pointer in kept)
 
 
 def pointer_stores(code: EvaluatedCode) -> tuple[PointerStore, ...]:

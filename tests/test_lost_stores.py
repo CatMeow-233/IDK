@@ -100,6 +100,7 @@ STORES = {
     "a heap block": "struct message *h = malloc(sizeof *h); __CPROVER_assume(h != 0); *h = m; struct pair q; memcpy(&q, &p, 8);"
     " *(struct pair *)((char *)h + 4) = q; m = *h;",
 }
+WHOLE_MEMBERS = "m.stamp = (unsigned)o.stamp | (unsigned long)a << 32; m.level = b;"
 EXACT_BEFORE = {
     "a member": f"((struct pair *){PLACE})->first = a; ((struct pair *){PLACE})->second = b;",
     "a bit-field without a name around it": f"((struct inside *){PLACE})->high = a >> 4; {OTHER_BITS_KEPT}",
@@ -107,6 +108,8 @@ EXACT_BEFORE = {
     "a number that ends inside a member": "*(unsigned *)((char *)&m + 7) = a; b = a >> 8 | (o.level & 0xff000000u);"
     " a = (o.stamp >> 32 & 0xffffff) | a << 24;",
     "a buffer": "unsigned char bytes[11]; *(struct pair *)(bytes + 3) = p; p = *(struct pair *)(bytes + 3); m.stamp = (unsigned)o.stamp | (unsigned long)p.first << 32; m.level = p.second;",
+    "a literal that a library function writes": f"(void)strtol(\"7\", &(char *){{0}}, 10); {WHOLE_MEMBERS}",
+    "a member of a literal": f"(&(struct pair){{0}})->first = a; {WHOLE_MEMBERS}",
     "two reads": f"struct pair q = *(struct pair *){PLACE}; m.stamp = (unsigned)o.stamp | (unsigned long)a << 32; m.level = b; put(&p, q);"
     " __CPROVER_assert(p.first == o.stamp >> 32 && p.second == o.level, \"read\");",
 }
