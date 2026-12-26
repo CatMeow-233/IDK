@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j60-list-of-names
+version: 1
+title: list that keeps a copy of each element
+requirement: |
+  Put the first names into a list of copies of any size, take them out again and return the sum of their lengths.
+language: {name: c, standard: c17}
+target:
+  function: w_total
+  signature: "size_t w_total(const char *const *names, size_t count)"
+  returns: {type: "size_t", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is the sum of the lengths"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

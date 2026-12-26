@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j50-log-closed-by-the-size-of-a-number
+version: 1
+title: log that ends after eight notes
+requirement: |
+  Write the reason to the last cell of the log and count the note. After the eighth note the log has no cell any more.
+language: {name: c, standard: c17}
+target:
+  function: w_note
+  signature: "int w_note(struct w_log *log, const int *reason)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the log has no cell after the eighth note"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

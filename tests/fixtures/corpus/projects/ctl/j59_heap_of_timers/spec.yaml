@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j59-heap-of-timers
+version: 1
+title: heap of timers with elements of any size
+requirement: |
+  Push the three timers onto a heap of pointers and return the one that is due first.
+language: {name: c, standard: c17}
+target:
+  function: w_first
+  signature: "struct w_timer *w_first(struct w_timer *timers)"
+  returns: {type: "struct w_timer *", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "no timer is due before the result"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]
