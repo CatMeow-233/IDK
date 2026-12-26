@@ -17,7 +17,7 @@ from leanc.specs.model import VerificationConfig
 __all__ = ["BoundsSearch", "MetLoops", "SearchBeside", "SearchEnd", "entries_without_effect", "is_a_loop", "loop_of_property", "loops_not_shown_to_end", "message_texts", "met_loops"]
 
 FIRST_LOOK_S = 2.5
-FREE_SEARCH_S = 3.0
+FREE_SEARCH_S = 2.0
 SHARE_OF_THE_RUN = 0.2
 FIRST_ROUND_S = 0.3
 ROUND_GROWTH = 1.5
