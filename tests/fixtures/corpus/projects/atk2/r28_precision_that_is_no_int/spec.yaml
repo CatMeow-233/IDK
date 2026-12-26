@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: r28-precision-that-is-no-int
+version: 1
+title: half of a tag
+requirement: |
+  Print the first half of the tag of an item, from the place `from`.
+language: {name: c, standard: c17}
+target:
+  function: w_show
+  signature: "int w_show(const struct w_item *item, int from, int share)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as the harness asserts"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]
