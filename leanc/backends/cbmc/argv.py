@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from leanc.backends.cbmc.compile_flags import (
@@ -10,7 +10,7 @@ from leanc.backends.cbmc.compile_flags import (
     translate_compile_options,
 )
 from leanc.backends.cbmc.property_selection import selection_args
-from leanc.rules.library_models import LOOPS_OVER_A_TEXT, LOOP_OF_THE_TEXT_CHECK
+from leanc.rules.library_models import LOOPS_OVER_A_TEXT, LOOP_OF_THE_ARRAY_CHECK, LOOP_OF_THE_TEXT_CHECK, READERS_OF_THEIR_ARGUMENTS
 from leanc.specs.model import Spec, VerificationConfig
 from leanc.toolchain.context import BackendContext
 
@@ -36,6 +36,7 @@ NO_SELF_LOOPS_TO_ASSUMPTIONS = "--no-self-loops-to-assumptions"
 SHOW_POINTS_TO_SETS = "--show-points-to-sets"
 SHOW_BYTE_OPERATIONS = "--show-byte-ops"
 JSON_OUTPUT = "--json-ui"
+CHARACTERS_OF_A_TURN = 8
 COVERAGE_CRITERION = ("--cover", "location")
 PRINT_COVERING_PATHS = ("--show-test-suite", "--trace")
 MALLOC_MAY_FAIL_FLAGS = ("--malloc-may-fail", "--malloc-fail-null")
@@ -80,10 +81,16 @@ def _cbmc_accepts_unwinding_assertions(mode: Mode) -> bool:
     return mode not in COVER_MODES
 
 
+def _bounds_of_the_checks(unwind: int, bounds: Mapping[str, int]) -> dict[str, int]:
+    of_texts = [bounds[loop] for loop in LOOPS_OVER_A_TEXT if loop in bounds]
+    of_strings = [*of_texts, *(bound for loop, bound in bounds.items() if loop.partition(".")[0] in READERS_OF_THEIR_ARGUMENTS)]
+    found = {LOOP_OF_THE_TEXT_CHECK: max(unwind, *of_texts)} if of_texts else {}
+    return found | ({LOOP_OF_THE_ARRAY_CHECK: max(unwind, max(of_strings) // CHARACTERS_OF_A_TURN + 2)} if of_strings else {})
+
+
 def _unwind_args(verification: VerificationConfig) -> list[str]:
-    args, bounds = ["--unwind", str(verification.unwind)], verification.unwindset
-    if of_texts := [bounds[loop] for loop in LOOPS_OVER_A_TEXT if loop in bounds]:
-        bounds = {LOOP_OF_THE_TEXT_CHECK: max(verification.unwind, *of_texts), **bounds}
+    args = ["--unwind", str(verification.unwind)]
+    bounds = _bounds_of_the_checks(verification.unwind, verification.unwindset) | verification.unwindset
     if bounds:
         args += ["--unwindset", ",".join(f"{loop}:{bound}" for loop, bound in sorted(bounds.items()))]
     return args
