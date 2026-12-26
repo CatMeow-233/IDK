@@ -11,7 +11,7 @@ from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.lost_stores import lost_stores
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
-from leanc.rules.inserted_checks import WRITES_TO_A_LITERAL
+from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY, WRITES_TO_A_LITERAL
 from leanc.rules.library_models import HIDDEN_PLACE
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
@@ -49,6 +49,22 @@ unsigned w_tally(const unsigned char *table, size_t count)
     ((octet *)&again->bytes)[1] = table[0];
     PART
     return (unsigned)(job->bytes >> 8) + (unsigned)(jobs[0].at.whole >> 16);
+}
+"""
+NAMED = """#include <string.h>
+#include "w.h"
+struct entry { char name[4]; int used; };
+static void set(char *to, const char *from) { strcpy(to, from); }
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    struct entry entry = {"", 4}, *first = &entry, *same;
+    unsigned char *in = (unsigned char *)&same; const unsigned char *out = (const unsigned char *)&first;
+    char text[5] = "aaa";
+    for (size_t i = 0; i < 4; i++) in[i] = out[i];
+    for (size_t i = 0; i < 4; i++) in[i + 4] = out[i + 4];
+    text[3] = count > 3 ? LAST : 0;
+    set(same->name, text);
+    return table[0] + (unsigned)(strlen(same->name) == 3 ? 4 : 5);
 }
 """
 PART = "jobs[0].at.part[1] = (unsigned short)count;"
@@ -126,6 +142,14 @@ def test_the_pointer_checks_are_no_stores_that_lose_bytes(tmp_path, part, claim,
     result = run_cbmc(layout_project(tmp_path, source=REBUILT.replace("PART", part), harness=HARNESS.replace(CLAIM, claim)))
     assert result.outcome is Outcome.PASS and "pointers" in result.details["raw"], result.summary
     assert _typed_lists(result) == typed_lists and "stores" not in result.details["raw"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("last, outcome", [("0", Outcome.PASS), ("'a'", Outcome.FAIL)])
+def test_a_text_behind_a_copied_pointer_stays_inside_the_member_that_a_helper_gets(tmp_path, last, outcome):
+    result = run_cbmc(layout_project(tmp_path, source=NAMED.replace("LAST", last), harness=HARNESS.replace(CLAIM, "total == table[0] + 4u")))
+    assert result.outcome is outcome and "pointers" in result.details["raw"], result.summary
+    assert outcome is Outcome.PASS or OUTSIDE_THE_NAMED_ARRAY in [report.description for report in result.failures]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

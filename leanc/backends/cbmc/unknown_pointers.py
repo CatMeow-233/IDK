@@ -14,6 +14,7 @@ from leanc.rules.clang_nodes import CALL, Unit, called_function, inner, nodes, t
 from leanc.rules.clang_tree import POINTER_CAST, TRANSLATION_UNIT, typedefs_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.library_models import MEMORY_READERS, MEMORY_WRITERS, READERS_OF_THEIR_ARGUMENTS
+from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.open_pointers import pointers_only_an_assumption_chooses
 from leanc.rules.pointer_checks import compares_objects, is_a_computed_address, may_hold_a_pointer
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
@@ -88,7 +89,7 @@ def _is_judged(pointer: str, targets: Sequence[str]) -> bool:
     scope = _scope(pointer)
     if scope == STORING:
         return bool(targets) and ANY_OBJECT not in targets
-    return scope == LOADING or not scope.startswith(MEMORY_HELPER_PREFIX)
+    return scope == LOADING or not (scope in ARRAY_CHECK_FUNCTIONS or scope.startswith(MEMORY_HELPER_PREFIX))
 
 
 def _is_unknown(target: str) -> bool:
