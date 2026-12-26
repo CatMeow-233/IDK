@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xj10x-two-messages
+version: 1
+title: two messages
+requirement: |
+  Send two jobs as messages whose payload holds the pointer, and finish each job with the count.
+language: {name: c, standard: c17}
+target:
+  function: w_finish
+  signature: "void w_finish(struct job *jobs, uint32_t count)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the two jobs are finished and the third keeps its values"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 300
+gates: [compile, cbmc]

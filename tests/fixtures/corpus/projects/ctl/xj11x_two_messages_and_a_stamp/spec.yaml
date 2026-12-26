@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xj11x-two-messages-and-a-stamp
+version: 1
+title: two messages and a stamp
+requirement: |
+  Finish two jobs that come as messages, and note the lower half of the count in the second part of a stamp.
+language: {name: c, standard: c17}
+target:
+  function: w_finish
+  signature: "uint32_t w_finish(struct job *jobs, uint32_t count)"
+  returns: {type: "uint32_t", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the stamp shows the lower half of the count"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 300
+gates: [compile, cbmc]
