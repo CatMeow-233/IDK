@@ -30,6 +30,10 @@ FOLDED = {
     "array of pointers": (f"static struct frame *const p[2] = {{&{FRAME}}};", "p[0]->kind"),
     "array of structs": (f"static entry p[] = {{{{&{FRAME}}}}};", "p[0].f->kind"),
     "literal in a literal": (f"static const struct held *const p = &(const struct held){{&{FRAME}}};", "p->f->kind"),
+    "literal in a copied literal": (f"static const struct held p = (struct held){{&{FRAME}, 0}};", "p.f->kind"),
+    "literal in a copied row": (f"static table p[2] = {{(struct held){{0}}, ((struct held){{&{FRAME}, 0}})}};", "p[1].f->kind"),
+    "literal in a copied member": (f"static const struct {{ struct held h; int n; }} p = {{.h = (struct held){{&{FRAME}, 0}}, .n = 1}};", "p.h.f->kind"),
+    "member of a copied literal": (f"static struct frame *const p = ((struct held){{&{FRAME}, 0}}).f;", "p->kind"),
     "behind another object": (f"static table t = {{&{FRAME}}}; static table *const p = &t;", "p->f->kind"),
 }
 READ = {
@@ -44,6 +48,7 @@ READ = {
 IN_A_FUNCTION = f"static int f(void) {{ struct frame *const p = &{FRAME}; p->kind = 2; return p->kind == 2 && one; }}"
 UNCHANGED = {
     "typedef of a struct without a name": f"typedef struct {{ struct frame *f; }} unnamed; static unnamed p = {{&{FRAME}}}, q[2] = {{{{&{FRAME}}}}};",
+    "value in a value": f"static const struct {{ struct frame f; int n; }} p = {{{FRAME}, 1}};",
     "value": f"static const struct frame p = {FRAME}; static const struct fixed q[] = {{(struct fixed){{&named}}}};",
     "in a function": f"static int one; {IN_A_FUNCTION}",
     "const literal": "static const struct frame *const p = &(const struct frame){1};",

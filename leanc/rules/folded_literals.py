@@ -33,10 +33,13 @@ def _is_constant(spelled: str, typedefs: Mapping[str, str]) -> bool:
     return True
 
 
+def _outermost_literal(lvalue: dict) -> dict | None:
+    return next((part for part in parts_of_the_object(lvalue) if part[KIND_KEY] == COMPOUND_LITERAL), None)
+
+
 def _literals_with_an_address(constant: dict) -> Iterator[dict]:
-    read = [inner(node)[0] for node in nodes(constant) if node.get("castKind") == LOAD]
-    values = {id(part) for lvalue in read for part in parts_of_the_object(lvalue)}
-    return (node for node in nodes(constant) if node[KIND_KEY] == COMPOUND_LITERAL and id(node) not in values)
+    copied = {id(_outermost_literal(inner(node)[0])) for node in nodes(constant) if node.get("castKind") == LOAD}
+    return (node for node in nodes(constant) if node[KIND_KEY] == COMPOUND_LITERAL and id(node) not in copied)
 
 
 def folded_literals(declarations: Iterable[dict]) -> Iterator[dict]:
