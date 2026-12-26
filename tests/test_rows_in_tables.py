@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import pytest
-from handed_arrays_support import wrongly_judged
-
-from leanc.rules.inserted_checks import OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
+from handed_arrays_support import ANY_ARRAY, wrongly_judged
 
 pytestmark = pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 
 LIST, BEYOND_THREE, NONE = "struct nodes n = {{{\"ab\", 1}, {\"cd\", 2}, {\"ef\", 3}}, {4}}; ", (lambda b: b > 3), (lambda b: False)
-ANY_ARRAY = f"(?:{OUTSIDE_THE_ARRAY}|{OUTSIDE_THE_NAMED_ARRAY}|{OUTSIDE_THE_POINTED_ARRAY})"
 ROWS = {
     "strcpy(p->rows[b - 1], \"ab\");": BEYOND_THREE, "memset(p->rows[b - 1], 0, 4);": BEYOND_THREE, "memset(p->rows[0] + 1, 0, 4 * b);": lambda b: True, "memcpy(p->rows[b - 1], big, b & 3);": lambda b: b > 4, "strcpy(*(p->rows + b - 1), \"ab\");": BEYOND_THREE,
     "(void)strlen(p->rows[b - 1]);": BEYOND_THREE, "(void)strncmp(p->rows[b & 3], \"ab\", b >> 2);": lambda b: b == 7, "strcpy(b & 1 ? p->rows[b - 1] : big, \"ab\");": lambda b: b in (5, 7), "char *at = p->rows[b - 1]; strcpy(at, \"ab\");": BEYOND_THREE,

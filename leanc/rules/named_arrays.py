@@ -14,7 +14,7 @@ from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, LIBC_NAMES, STRI
 from leanc.rules.clang_nodes import (
     ARRAY_DECAY, BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses,
 )
-from leanc.rules.clang_tree import CASTS, IMPLICIT_CAST, PARENTHESES, Wrap, children, end_offset, source_offset
+from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, children, end_offset, source_offset
 from leanc.rules.constant_values import EvaluatedCode, Number
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY, copied
 from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_READERS
@@ -34,7 +34,7 @@ __all__ = [
 
 STRING_LITERAL, ATOMIC_ACCESS, LOCKED_ACCESS_PREFIX = "StringLiteral", "AtomicExpr", "__sync_"
 SIZE_TYPE, NO_LIMIT, SIZEOF, LESS = "unsigned long", "~0ul", "sizeof", "-"
-UNNAMED, POINTER_TO_MORE = "(", "(*"
+UNNAMED, POINTER_TO_MORE, POINTER_TO_A_FUNCTION = "(", "(*", "(*)("
 PLACE_TYPE, TRUTH_TYPE, VOID, RETURN, NOWHERE = "const char *", "_Bool", "void", "ReturnStmt", "0"
 BYTES_FIT, ROWS_FIT, TEXT_FITS, SEARCH_FITS, PRINTED_FITS, COMPARED_BYTES, BYTES_BETWEEN, ARRAY_BEHIND = (
     f"__VERIFIER_{name}"
@@ -146,12 +146,6 @@ def _around(node: dict, opening: str, closing: str) -> Wrap:
 
 def _kept_precision(size: str) -> tuple[str, str]:
     return f"({{ int {CHECKED_VALUE} = (", f"); {size} = {CHECKED_VALUE} < 0 ? {NO_LIMIT} : ({SIZE_TYPE}){CHECKED_VALUE}; {CHECKED_VALUE}; }})"
-
-
-def _is_a_decayed_array(node: dict) -> bool:
-    while node["kind"] == IMPLICIT_CAST and node["castKind"] != ARRAY_DECAY:
-        [node] = children(node)
-    return node.get("castKind") == ARRAY_DECAY
 
 
 def _literal(node: dict) -> dict | None:
@@ -355,7 +349,8 @@ class _Function:
         spelled, code = type_text(node), self.texts.arrays.on_one_line(node)
         if UNNAMED not in spelled:
             return spelled
-        return copied(f"__typeof__(&({code})[0])" if _is_a_decayed_array(node) else f"__typeof__({code})")
+        points_to_an_object = POINTER in spelled and POINTER_TO_A_FUNCTION not in spelled
+        return copied(f"__typeof__(&({code})[0])" if points_to_an_object else f"__typeof__({code})")
 
     def type_of_a_cast(self, node: dict) -> str:
         spelled = type_text(node)

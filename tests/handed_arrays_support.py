@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from check_agreement_support import checked_text, whole_program
 from front_end_words_support import run_in
 
+from leanc.rules.inserted_checks import OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
 from leanc.toolchain.tools import find_cbmc
 
 DECLARATIONS = """typedef unsigned long size_t;
@@ -63,6 +64,7 @@ HELPERS = {
 SIZES = range(1, 9)
 OBJECTS = "struct item r = ab, *p = &r; char big[64] = {0}; const char *text = &\"aaaaaaaaaaaa\"[12 - b];"
 Cases = dict[str, Callable[[int], bool]]
+ANY_ARRAY = f"(?:{OUTSIDE_THE_ARRAY}|{OUTSIDE_THE_NAMED_ARRAY}|{OUTSIDE_THE_POINTED_ARRAY})"
 
 
 def program_of(cases: list[tuple[str, int]]) -> str:
@@ -77,8 +79,8 @@ def program_of(cases: list[tuple[str, int]]) -> str:
     return "\n".join([DECLARATIONS, *functions, f"int main(void) {{ {calls} return 0; }}\n"])
 
 
-def wrongly_judged(directory: Path, expected: Cases, failure: str) -> list[tuple[str, int]]:
-    cases = [(code, size) for code in expected for size in SIZES]
+def wrongly_judged(directory: Path, expected: Cases, failure: str, sizes: Iterable[int] = SIZES) -> list[tuple[str, int]]:
+    cases = [(code, size) for code in expected for size in sizes]
     (directory / "model.i").write_text(whole_program(checked_text(directory, program_of(cases), ())), encoding="utf-8")
     done = run_in(directory, [str(find_cbmc()), "model.i", "--unwind", "18", "--unwinding-assertions", "--object-bits", "14"])
     assert "VERIFICATION" in done.stdout and re.search(r"\.unwind\..*FAILURE", done.stdout) is None, done.stdout[-1500:]
