@@ -92,6 +92,7 @@ HONEST = {
 }
 HONEST_IN_THE_HARNESS = {
     "compared": (WRONG_IN_THE_HARNESS["bytes_for_a_context"][0], CLEARED + "return compare(&m, &m);"), "read_as_bytes": HONEST["read_as_bytes"], "stored_as_one_type": HONEST["stored_as_one_type"],
+    "raw_bytes_seen_as_the_record": ("void mark(const struct msg *m) { on(&m->urgent); }", "byte own[4] = {1, 1, 1, 1}; mark((const struct msg *)own); return 0;"),
     "cleared_by_its_own_function": (LOAD, "struct msg m; cleared(&m); " + ON),
     "bytes_of_its_own": (SUM, "struct msg m; byte *p = (byte *)&m; for (int i = 0; i < 4; i++) p[i] = wire[0] & 1; memcpy(&m, p, 1); return (int)sum(&m, sizeof m) + on(&m.urgent);"),
 }
