@@ -177,6 +177,7 @@ GATES = {
         f"{CUT}\n struct frame *frame = malloc(8); if (!frame) return 0; frame->words[0] = ends.last; free(frame); tally.total = 0;",
         Outcome.FAIL, True, "pointer outside object bounds in frame->words",
     ),
+    "a store that ends behind its object": (CUT.replace("+ 4", "+ 14"), Outcome.FAIL, False, "pointer outside object bounds in *"),
     "a store that only a lost value puts outside its object": (
         "struct tally other = {100ul << 32, 0, 0};\n *(struct ends *)((unsigned char *)&other + 4) = (struct ends){8, (unsigned)count};\n"
         " for (unsigned i = 0, at = 4; i < 2; i++, at = other.total >> 32) *(struct ends *)((unsigned char *)&tally + at) = (struct ends){9999, 0};",
@@ -383,6 +384,22 @@ def test_the_bounded_gate_takes_the_verdict_of_the_exact_stores(tmp_path, fields
     assert result.outcome is outcome and ("stores" in result.details["raw"]) == has_a_second_run, result.summary
     assert any("that run gives the verdict" in note for note in result.details["notes"]) == has_a_second_run
     assert text in result.summary + " ".join(result.details["notes"])
+
+
+def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch):
+    left = [frozenset({LostStore("src/w.c", 12, "w_tally")}), frozenset()]
+    first, exact = (SimpleNamespace(output=SimpleNamespace(messages=[], results=[{"status": status}])) for status in ("FAILURE", None))
+    monkeypatch.setattr(exact_stores, "_lost_in", lambda *_: left.pop(0))
+    monkeypatch.setattr(exact_stores, "_lost", lambda *_: left.pop(0))
+    monkeypatch.setattr(exact_stores, "with_exact_stores", lambda *_: "exact texts")
+    done = []
+    gate = SimpleNamespace(
+        inputs=SimpleNamespace(unconverted=None, read=()), ctx=SimpleNamespace(pool=SimpleNamespace(discard=lambda: done.append("discard"))),
+        runs={"verify": first}, note=done.append, execute_checked=lambda mode: (exact, None), results_that_count=lambda run: ["counts"],
+    )
+    assert exact_stores.run_with_exact_stores(gate, first) == (exact, None)
+    assert (gate.runs["verify"], exact.output.results, gate.inputs) == (exact, ["counts"], "exact texts")
+    assert done[0] == "discard" and "src/w.c:12" in done[1]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

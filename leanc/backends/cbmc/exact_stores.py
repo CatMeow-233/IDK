@@ -10,7 +10,7 @@ from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
 from leanc.backends.cbmc.lost_stores import UnreadableListing, lost_stores, may_lose_bytes, shortened_records
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
-from leanc.backends.cbmc.program_inputs import ProgramInputs, with_exact_stores
+from leanc.backends.cbmc.program_inputs import with_exact_stores
 from leanc.foundation.status import Outcome
 from leanc.rules.pointer_stores import LostStore
 
@@ -55,30 +55,15 @@ def _lost_in(gate: CbmcGate, run: CbmcRun) -> frozenset[LostStore] | ToolProblem
     return _lost(gate) if may_lose_bytes(run.output.messages, gate.tables) else frozenset()
 
 
-def _still_lost(lost: frozenset[LostStore]) -> ToolProblem:
-    return ToolProblem(Outcome.INCONCLUSIVE, STILL_LOST.format(lost=_described(lost)))
+def _hold(gate: CbmcGate, lost: frozenset[LostStore] | ToolProblem) -> None:
+    still_lost = isinstance(lost, frozenset)
+    gate.hold_problem(LOST_STORES, ToolProblem(Outcome.INCONCLUSIVE, STILL_LOST.format(lost=_described(lost))) if still_lost else lost)
 
 
 def hold_lost_stores(gate: CbmcGate, run: CbmcRun) -> None:
     lost = _lost_in(gate, run)
     if lost:
-        gate.hold_problem(LOST_STORES, _still_lost(lost) if isinstance(lost, frozenset) else lost)
-
-
-def _write_exactly(
-    gate: CbmcGate, as_written: ProgramInputs, lost: frozenset[LostStore], records: Collection[str]
-) -> frozenset[LostStore] | ToolProblem:
-    written = lost
-    while True:
-        gate.inputs = with_exact_stores(gate.ctx, as_written, written, records)
-        lost = _lost(gate)
-        if isinstance(lost, ToolProblem):
-            return lost
-        if lost & written:
-            return _still_lost(lost & written)
-        if not lost:
-            return written
-        written |= lost
+        _hold(gate, lost)
 
 
 def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolProblem | None]:
@@ -91,13 +76,16 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     lost = _lost_in(gate, run)
     if isinstance(lost, frozenset) and not records and {(store.file, store.line) for store in lost} <= _outside_their_objects(run):
         return run, None
-    written = lost if isinstance(lost, ToolProblem) else _write_exactly(gate, as_written, lost, records)
-    if isinstance(written, ToolProblem):
+    left = lost
+    if isinstance(lost, frozenset):
+        gate.inputs = with_exact_stores(gate.ctx, as_written, lost, records)
+        left = _lost(gate)
+    if left:
         gate.inputs = as_written
-        gate.hold_problem(LOST_STORES, written)
+        _hold(gate, left)
         return run, None
     gate.ctx.pool.discard()
-    described = _described(written, records)
+    described = _described(lost, records)
     gate.note(STORE_RUN.format(lost=described))
     exact, problem = gate.execute_checked("stores")
     results = None if problem else gate.results_that_count(exact)

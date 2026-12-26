@@ -89,6 +89,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   只因另一個指標可能為 `NULL` 而不知道物件時（`p->q->r` 之前有空指標檢查），關卡會在每次存取前加上檢查並再驗證一次；檢查都成立時由該次執行給出判定，否則拒絕不變並指出行號。
   `cbmc` 關卡的摘要與 `details.unknown_pointers` 指出該指標（交給 `memcpy()` 這類函式的，則指出呼叫的檔案與行號），反例仍是反例。`inductive` 關卡拒絕每個由整數做出的指標（只有這些列在它的 `details.unknown_pointers`），以及經由可能是任意位址的指標（迴圈移動的、某條路徑上未指定值的）的寫入和重複讀取；
   這些只在摘要中指出檔案、行號與指標（在函式庫函式中則為該函式）。
+  一般寫入從一個成員中間開始、到後一個成員結尾，在 CBMC 中會遺失位元組（`*(struct pair *)((char *)&m + 4) = p`）時，關卡以精確的寫入再驗證一次，note 指出行號，判定（包括反例）取自該次執行；
+  改寫後仍遺失、或 CBMC 列不出它的寫入時，原本會通過的 `cbmc` 關卡為 `INCONCLUSIVE` 或 `TOOL_ERROR`（`details.store_problem`），反例仍是反例；`inductive` 關卡為 `INCONCLUSIVE`，摘要指出行號。
   快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
   規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。
   vacuity 文字中的每個探針位置都要在同一檔案、行與標籤上被 CBMC 回報，否則為 vacuous（`UNKNOWN`）；
