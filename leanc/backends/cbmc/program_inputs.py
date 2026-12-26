@@ -329,14 +329,17 @@ def _with_text(unit: _Unit, text: str) -> _Unit:
     return replace(unit, verify=normalised_vacuity_text(text), vacuity=text)
 
 
-def _inductive_texts(ctx: BackendContext, unit: ReadUnit, with_every_array: ReadUnit) -> dict[str, ReadUnit]:
-    if not ctx.spec.inductive:
-        return {MANDATORY_CHECKS_DIR: unit}
-    texts = {MANDATORY_CHECKS_DIR: unit, POINTER_CHECKS_DIR: unit.with_pointer_checks}
-    if isinstance(with_every_array.checked, str):
-        texts[f"{MANDATORY_CHECKS_DIR}{ARRAYS_SUFFIX}"] = with_every_array
-        texts[f"{POINTER_CHECKS_DIR}{ARRAYS_SUFFIX}"] = with_every_array.with_pointer_checks
-    return {directory: checked for directory, checked in texts.items() if checked is not None}
+def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[str, ReadUnit]:
+    checked = unit.with_pointer_checks if ctx.spec.inductive else None
+    return {MANDATORY_CHECKS_DIR: unit, **({POINTER_CHECKS_DIR: checked} if checked else {})}
+
+
+def _write_inductive_texts(ctx: BackendContext, units: Iterable[_Unit], read: Iterable[ReadUnit], program: WholeProgram, suffix: str = "") -> None:
+    for unit, with_operands in zip(units, read):
+        if isinstance(with_operands.checked, str):
+            for directory, checked in _inductive_texts(ctx, with_operands).items():
+                text = normalised_vacuity_text(checked.mandatory_checks_beside(program))
+                _write(_build_root(ctx) / f"{directory}{suffix}", unit.target, text)
 
 
 def _trees(converted: Iterable[ReadUnit]) -> tuple[SyntaxTree, ...] | None:
@@ -367,7 +370,7 @@ def prepare_inputs(
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
     read_once = [_operands_converted(ctx, limits, unit, invocations) for unit in units]
     converted = with_arrays_handed_over(read_once)
-    with_every_array = with_arrays_handed_over(read_once, by_any_harness=True) if ctx.spec.inductive else converted
+    with_every_array = with_arrays_handed_over(read_once, by_any_harness=True) if ctx.spec.inductive else []
     trees = _trees(converted)
     order = open_order(trees) if trees else None
     if order is not None:
@@ -376,7 +379,9 @@ def prepare_inputs(
         )
     program = record_program(root, converted, order)
     verify, vacuity, problems, added = [], [], [], {}
-    for unit, with_operands, handed_over in zip(units, converted, with_every_array):
+    _write_inductive_texts(ctx, units, converted, program)
+    _write_inductive_texts(ctx, units, with_every_array, program, ARRAYS_SUFFIX)
+    for unit, with_operands in zip(units, converted):
         text = with_operands.text_beside(program)
         if isinstance(text, ToolProblem):
             problems.append(text)
@@ -385,9 +390,6 @@ def prepare_inputs(
             read = _with_text(unit, text)
             if has_array_checks(text):
                 added[ARRAY_CHECKS_UNIT] = array_check_model()
-            for directory, checked in _inductive_texts(ctx, with_operands, handed_over).items():
-                mandatory = checked.mandatory_checks_beside(program)
-                _write(root / directory, unit.target, normalised_vacuity_text(mandatory))
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
