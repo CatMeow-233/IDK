@@ -26,7 +26,7 @@ DECLARATIONS = """typedef unsigned long size_t; typedef unsigned char byte;
 int printf(const char *, ...); int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...); size_t strlen(const char *);
 int atoi(const char *); long strtol(const char *, char **, int); int puts(const char *);
 struct label8 { char text[8]; }; typedef char row_t[4]; typedef row_t grid_t[2]; typedef const row_t fixed_t;
-struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; __typeof__(char) hidden[4]; float shares[2]; struct { char text[4]; } cards[2]; short few; struct label8 labels[3]; row_t cells[2]; grid_t grid, grids[3]; fixed_t kept[2]; row_t single[1]; int codes[3]; char last[]; };
+struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; __typeof__(char) hidden[4]; float shares[2]; struct { char text[4]; } cards[2]; short few; struct label8 labels[3]; row_t cells[2]; grid_t grid, grids[3]; fixed_t kept[2]; row_t single[1], one; int codes[3]; char last[]; };
 struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; struct rows { int id; row_t row[1]; }; struct empty { int id; char tail[0]; }; typedef struct { char text[4]; } card; enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
 """
 PARAMETERS = "struct item *p, struct ending *e, struct hacked *h, struct rows *r, char *out, int k, char c, enum color color"
@@ -106,7 +106,7 @@ LENGTHS = {
 }
 ROWS = {
     "puts(p->rows[k])": "3", "atoi(k ? p->rows[2 * k] : out)": "3", 'snprintf(table[k], 5, "x")': "2", "atoi((char *)(&p->cells[k]))": "2", 'printf("%s", p->rows[k] + 1)': "3",
-    "atoi((char *)&*(&p->cells[k]))": "2", "atoi((char *)(p->rows + k))": "3", "puts(*(k + p->rows) + 1)": "3",
+    "puts((char *)(&p->name + k))": "1", 'printf("%s", (&p->cards[1].text)[k])': "1", 'snprintf(*(k + &p->one), 4, "x")': "1", "atoi((char *)&*(&p->cells[k]))": "2", "atoi((char *)(p->rows + k))": "3", "puts(*(k + p->rows) + 1)": "3",
     'printf("%p", p->rows[k])': None, "atoi(&p->name[k])": None, "strlen(p->rows[k])": None,
 }
 _NAME_RE = re.compile(r"(lean_c_[a-z]+)\d+(?:_\d+)?")

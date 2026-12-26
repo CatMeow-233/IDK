@@ -59,11 +59,14 @@ class _Place(NamedTuple):
 READ, ADDRESS, TEXT = _Place(), _Place(is_address=True, may_be_the_end=True), _Place(is_address=True)
 
 
-def _array_of(subscript: dict) -> tuple[dict | None, dict]:
+def _array_of(subscript: dict, *, is_a_row: bool = False) -> tuple[dict | None, dict]:
     [first, second] = children(subscript)
-    base, index = (second, first) if without_parentheses(second).get("castKind") == ARRAY_DECAY else (first, second)
+    base, index = (first, second) if POINTER in spelled_type(first.get("type")) else (second, first)
     base = without_parentheses(base)
-    return (without_parentheses(*children(base)) if base.get("castKind") == ARRAY_DECAY else None), index
+    if base.get("castKind") == ARRAY_DECAY:
+        return without_parentheses(*children(base)), index
+    is_one_array = is_a_row and base.get("opcode") == ADDRESS_OF and without_parentheses(*children(base))["kind"] == MEMBER
+    return (base if is_one_array else None), index
 
 
 def _last_members(root: dict) -> set[str]:
@@ -98,12 +101,14 @@ class _Arrays:
         return member["kind"] not in OBJECTS
 
     def length(self, array: dict) -> int | None:
+        if array.get("opcode") == ADDRESS_OF:
+            return 1
         may_be_longer = array["kind"] == MEMBER and self.may_be_flexible(array)
         found = _LENGTH_RE.search(spelled_type(array.get("type")))
         return None if may_be_longer or found is None or not found[1].isdigit() else int(found[1])
 
     def check(self, subscript: dict, place: _Place, is_constant: bool) -> Wrap | None:
-        array, index = _array_of(subscript)
+        array, index = _array_of(subscript, is_a_row=place is TEXT)
         kind = self.code.integers.get(spelled_type(index.get("type")))
         is_narrow = kind is not None and kind.bits < LONG_BITS
         if array is None or (array["kind"] in OBJECTS and not place.is_address and (is_narrow or is_constant)):
