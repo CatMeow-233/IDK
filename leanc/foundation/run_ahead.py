@@ -8,15 +8,17 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
+from functools import partial
 from multiprocessing.connection import Connection, Pipe, wait
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn, Protocol
 
+from leanc.foundation.cpu_meter import CpuMeter, paused
 from leanc.foundation.runner import MIB, SIGNAL_EXIT_STATUS_BASE, Limits, ProcResult, run_command
 from leanc.foundation.sandbox import Sandbox, SandboxMounts
 from leanc.foundation.stream_pump import StopRule
 
-__all__ = ["Command", "Follow", "RunAhead", "SecondTry", "default_jobs", "memory_budget_mb", "nothing_follows"]
+__all__ = ["Beside", "BesideRule", "Command", "Follow", "RunAhead", "RunBeside", "SecondTry", "default_jobs", "memory_budget_mb", "nothing_follows"]
 
 MAX_DEFAULT_JOBS = 4
 MEMORY_OF_AN_UNLIMITED_RUN_MB = 1024
@@ -28,6 +30,25 @@ KIB_PER_MIB = 1024
 SIGNALS_FOR_LEANC = (signal.SIGINT, signal.SIGTERM)
 TEMPORARY_FILES_VARIABLE = "TMPDIR"
 TEMPORARY_FOLDER_PREFIX = "leanc-second-run-"
+
+
+RunBeside = Callable[["Command", CpuMeter], ProcResult]
+
+
+class BesideRule(Protocol):
+    ends_the_run: bool
+    told: Any
+
+    def __call__(self, output: bytearray, cpu: CpuMeter) -> bool: ...
+
+
+class Beside(Protocol):
+    def begin(self, run: RunBeside) -> BesideRule: ...
+
+
+def _all_asked(rules: Sequence[StopRule | None]) -> StopRule | None:
+    given = [rule for rule in rules if rule is not None]
+    return (lambda output, cpu: any([rule(output, cpu) for rule in given])) if given else None
 
 
 @dataclass(frozen=True)
@@ -50,6 +71,7 @@ class Command:
     mounts: SandboxMounts | None = None
     outputs: tuple[str, ...] = ()
     second_try: SecondTry | None = None
+    beside: Beside | None = None
     leftovers: tuple[str, ...] = field(default=(), compare=False)
 
     @property
@@ -61,10 +83,23 @@ class Command:
 
     def result(self, abandoned: int | None = None) -> ProcResult:
         _remove(self.outputs)
-        if self.second_try is None:
-            return self._run(abandoned)
-        first = self._run(abandoned, self.second_try.stuck(self.limits.timeout_s))
-        if not first.stopped:
+        if self.beside is None:
+            return self._result(abandoned)
+        rule = self.beside.begin(partial(self._run_beside, abandoned))
+        return replace(self._result(abandoned, rule), beside=rule.told)
+
+    @property
+    def _is_sandboxed(self) -> bool:
+        return self.sandbox is not None and self.sandbox.active
+
+    def _run_beside(self, abandoned: int | None, command: Command, cpu: CpuMeter) -> ProcResult:
+        with paused(cpu.pid) if self._is_sandboxed else nullcontext():
+            return command.result(abandoned)
+
+    def _result(self, abandoned: int | None, beside: BesideRule | None = None) -> ProcResult:
+        stuck = self.second_try.stuck(self.limits.timeout_s) if self.second_try is not None else None
+        first = self._run(abandoned, _all_asked((beside, stuck)))
+        if not first.stopped or self.second_try is None or (beside is not None and beside.ends_the_run):
             return first
         second = self._second_run(self.second_try, self.limits.timeout_s - first.cpu_s, abandoned)
         if self.second_try.answered(first, second):
@@ -84,7 +119,7 @@ class Command:
 
     def _folder_for_temporary_files(self) -> AbstractContextManager[str]:
         folder = self.env[TEMPORARY_FILES_VARIABLE]
-        if self.sandbox is not None and self.sandbox.active:
+        if self._is_sandboxed:
             return nullcontext(folder)
         return tempfile.TemporaryDirectory(prefix=TEMPORARY_FOLDER_PREFIX, dir=folder, ignore_cleanup_errors=True)
 
@@ -226,6 +261,8 @@ class RunAhead:
 
     @staticmethod
     def _stands_for(task: _Task, result: ProcResult, command: Command) -> bool:
+        if result.stopped:
+            return task.command == command
         if task.shared and not _ends_the_same_alone(result):
             return False
         used_s = result.duration_s if command.limits.busy_until is None else result.cpu_s

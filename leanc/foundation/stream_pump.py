@@ -75,8 +75,11 @@ class StreamPump:
             if remaining <= 0:
                 return PumpEnd.DEADLINE_PASSED
             self._cpu.sample()
-            if self._stop is not None and self._stop(self.output[STDOUT], self._cpu):
-                return PumpEnd.STOPPED
+            if self._stop is not None:
+                asked_at = time.monotonic()
+                if self._stop(self.output[STDOUT], self._cpu):
+                    return PumpEnd.STOPPED
+                deadline += time.monotonic() - asked_at
             for key, _ in self._selector.select(timeout=min(remaining, SELECT_POLL_INTERVAL_S)):
                 if key.data == ABANDONED:
                     return PumpEnd.ABANDONED

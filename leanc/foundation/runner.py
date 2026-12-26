@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 try:
     import resource
@@ -101,6 +101,7 @@ class ProcResult:
     cpu_s: float = 0.0
     stopped: bool = False
     earlier: tuple[ProcResult, ...] = ()
+    beside: Any = None
 
     @property
     def ok(self) -> bool:
