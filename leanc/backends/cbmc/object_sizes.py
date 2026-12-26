@@ -4,6 +4,7 @@ import re
 import sys
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
+from enum import Enum
 from math import prod
 from typing import Any
 
@@ -17,7 +18,7 @@ from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
 from leanc.rules.named_arrays import ELEMENT_FITS
 from leanc.rules.record_layout import BITS_PER_BYTE
 
-__all__ = ["ALLOCATORS", "CBMC_LONGEST_FLATTENED_ARRAY", "ObjectSizes", "object_sizes"]
+__all__ = ["ALLOCATORS", "CBMC_LONGEST_FLATTENED_ARRAY", "BlocksOfAnySize", "ObjectSizes", "blocks_of_any_size", "object_sizes"]
 
 CBMC_LONGEST_FLATTENED_ARRAY = 1000
 HEAP_ALLOCATORS = OWN_ALLOCATORS | {MOVING_ALLOCATOR}
@@ -34,7 +35,7 @@ COMPOUND_LITERAL_ID = "compound_literal"
 ALLOCATE_STATEMENT = "allocate"
 STRUCT_TAG = "struct_tag"
 EQUAL_PARTS = SEQUENCE_TYPES | {COMPLEX_TYPE}
-BOOL_TYPE = "c_bool"
+BOOL_TYPE, POINTER_TYPE = "c_bool", "pointer"
 MORE_THAN_A_BYTE = 2
 LONGEST_NUMBER = 8
 TYPES_WITHOUT_AN_OBJECT = frozenset({CODE_TYPE_ID, "bool", "empty", "struct"})
@@ -59,6 +60,12 @@ class ObjectSizes:
     without_elements: frozenset[int] = frozenset()
     lossy_places: frozenset[tuple[int, str]] = frozenset()
     long_elements_stay: bool = False
+
+
+class BlocksOfAnySize(Enum):
+    NONE = 0
+    WITHOUT_POINTERS = 1
+    WITH_POINTERS = 2
 
 
 def _parts(node: Any) -> list[Any]:
@@ -245,6 +252,24 @@ def _allocations(value: Any) -> Iterator[tuple[list[Any], bool]]:
     for node in _nodes(value):
         if node_id(named_sub(node, "statement")) == ALLOCATE_STATEMENT:
             yield operands(node)[:1], False
+
+
+def _holds_a_pointer(types: TypeSizes, node: Any) -> bool:
+    return node_id(node) == POINTER_TYPE or any(_holds_a_pointer(types, member) for member in _members(types, node))
+
+
+def blocks_of_any_size(tables: Iterable[SymbolTable]) -> BlocksOfAnySize:
+    sizes_are_open, elements = False, []
+    for table in tables:
+        types = TypeSizes(table)
+        for symbol in table.values():
+            if symbol.is_type or symbol.name.startswith(CPROVER_PREFIX):
+                continue
+            elements += [_holds_a_pointer(types, node) for node in _measured_types(symbol.value_node)]
+            sizes_are_open |= any(is_ours and (not sizes or prod(map(_constant, sizes)) >= UNKNOWN_SIZE) for sizes, is_ours in _allocations(symbol.value_node))
+    if not sizes_are_open:
+        return BlocksOfAnySize.NONE
+    return BlocksOfAnySize.WITH_POINTERS if any(elements) else BlocksOfAnySize.WITHOUT_POINTERS
 
 
 def _moved_types(value: Any) -> list[Any]:

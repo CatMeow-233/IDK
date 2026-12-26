@@ -195,11 +195,12 @@ def test_an_undecided_size_of_a_block_of_bytes_hides_no_verdict(
     assert _verify_runs(result) == 2 and BLOCKS_OF_BYTES_NOTE in result.details["notes"]
 
 
-def test_a_timed_out_run_is_not_repeated(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch):
+def test_a_timed_out_run_is_not_repeated_with_blocks_of_bytes(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch):
     result = _gate_with_changed_verify_runs(
         tmp_path, monkeypatch, HALF_IN_CBMC, lambda run: replace(run, proc=replace(run.proc, timed_out=True))
     )
-    assert result.outcome is Outcome.TIMEOUT and _verify_runs(result) == 1, result.summary
+    first_try_blocks_by_size_and_blocks_of_any_size = 3
+    assert result.outcome is Outcome.TIMEOUT and _verify_runs(result) == first_try_blocks_by_size_and_blocks_of_any_size, result.summary
     assert BLOCKS_OF_BYTES_NOTE not in result.details["notes"]
 
 

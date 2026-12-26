@@ -11,8 +11,8 @@ from cbmc_support import wall_clock_out_of_reach
 from inductive_iset_support import iset_project
 from integrity_support import SOURCE, by_rule, integrity_gate
 
+from leanc.backends.cbmc import block_size_search, second_solver
 from leanc.backends.cbmc import gate as cbmc_gate
-from leanc.backends.cbmc import second_solver
 from leanc.backends.cbmc.native_replay import _Replay
 from leanc.cli import JOBS_VARIABLE, MAX_JOBS, build_parser, main
 from leanc.foundation.run_ahead import RunAhead, default_jobs
@@ -126,6 +126,18 @@ def test_the_record_of_a_stuck_solver_does_not_depend_on_the_number_of_jobs(appr
     one_after_the_other = verified(root, 1)
     assert one_after_the_other[2] == "VERIFIED_BOUNDED"
     assert f"{second_solver.OWN_SOLVER} was stuck and was stopped; {second_solver.CADICAL_NAME}" in one_after_the_other[0]
+    assert verified(root, MOST_JOBS) == one_after_the_other
+
+
+def test_the_record_of_a_first_try_that_is_stopped_does_not_depend_on_the_number_of_jobs(approved, monkeypatch):
+    monkeypatch.setattr(context, "memory_budget_mb", lambda: 1 << 20)
+    monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", LONG_ENOUGH_ON_A_BUSY_MACHINE_S)
+    monkeypatch.setattr(block_size_search, "FIRST_TRY_S", 0.5)
+    wall_clock_out_of_reach(monkeypatch)
+    root = approved(CORPUS / "ctl" / "hb3x_text_that_grows")
+    one_after_the_other = verified(root, 1)
+    assert one_after_the_other[2] == "VERIFIED_BOUNDED"
+    assert block_size_search.LISTED_SIZES.format(sizes="realloc: 4, 8") in one_after_the_other[0]
     assert verified(root, MOST_JOBS) == one_after_the_other
 
 

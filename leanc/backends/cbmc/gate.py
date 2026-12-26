@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from leanc.backends.cbmc.block_size_search import TriedRun, cpu_s_of_the_first_try, limits_of_the_first_try, ran_out, run_by_block_sizes
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
@@ -149,7 +150,7 @@ def _target_without_body(gate: CbmcGate, tally: PropertyTally) -> StageResult:
 def _extra_run_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
     if verify_run.proc.earlier:
         return gate.limits
-    cap_s = max(UNREACHED_CODE_MIN_TIMEOUT_S, verify_run.proc.cpu_s)
+    cap_s = max(UNREACHED_CODE_MIN_TIMEOUT_S, verify_run.proc.cpu_s + cpu_s_of_the_first_try(gate))
     return replace(gate.limits, timeout_s=min(gate.limits.timeout_s, cap_s))
 
 
@@ -254,7 +255,7 @@ def _checks_beside_the_verify_run(
 
 def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
     gate.reserve_record("verify")
-    gate.start_ahead("verify")
+    gate.start_ahead("verify", limits_of_the_first_try(gate))
     if vacuity_run_wanted(gate.ctx.spec.verification, harness_text) and not gate.stops_at_a_refused_call:
         start_vacuity(gate)
     if gate.gap_reasons or gate.inputs.unconverted is not None:
@@ -266,16 +267,27 @@ def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
         gate.start_ahead("coverage")
 
 
-def _verify(gate: CbmcGate, harness_text: str) -> tuple[CbmcRun, ToolProblem | None]:
-    run, problem = gate.execute_checked("verify")
+def _verify_run(gate: CbmcGate) -> TriedRun:
+    run, problem = gate.execute_checked("verify", limits=limits_of_the_first_try(gate))
     if problem is None:
         results = gate.results_that_count(run)
-        if results is not None:
-            run.output.results = results
-            return run, None
-        problem = ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
-    if problem.outcome is Outcome.TIMEOUT or not gate.use_blocks_of_bytes():
-        return run, problem
+        if results is None:
+            return run, ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
+        run.output.results = results
+    return run, problem
+
+
+def _verify(gate: CbmcGate, harness_text: str) -> TriedRun:
+    def run_again() -> TriedRun:
+        _start_solver_runs(gate, harness_text)
+        return _verify_run(gate)
+
+    tried = _verify_run(gate)
+    if ran_out(tried):
+        tried = run_by_block_sizes(gate, tried, run_again)
+    _, problem = tried
+    if problem is None or problem.outcome is Outcome.TIMEOUT or not gate.use_blocks_of_bytes():
+        return tried
     _start_solver_runs(gate, harness_text)
     return _verify(gate, harness_text)
 

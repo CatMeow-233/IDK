@@ -1,0 +1,303 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from library_model_support import run_tool, symbol_table
+from native_replay_support import SIMPLE, replay_project
+
+from leanc.backends.cbmc import block_size_search, gate_state, run_cbmc
+from leanc.backends.cbmc.argv import block_sizes_argv
+from leanc.backends.cbmc.execution import execute_cbmc
+from leanc.backends.cbmc.library_models import called_library_functions, library_models
+from leanc.backends.cbmc.listed_blocks import (
+    LONGEST_LISTED_BLOCK, NOTED_SIZE_PROPERTIES, OTHER_SIZE_CHECK, BlockSizes, FoundSizes, beside_the_listed_sizes, sizes_that_occur,
+)
+from leanc.backends.cbmc.object_sizes import BlocksOfAnySize, ObjectSizes, blocks_of_any_size, object_sizes
+from leanc.backends.cbmc.property_selection import selection_args
+from leanc.foundation.models import StageResult
+from leanc.foundation.status import Outcome
+from leanc.toolchain.tools import find_cbmc
+
+START = """#include <stdlib.h>
+#include <string.h>
+struct record { char *name; int age; };
+size_t nondet_size(void);
+char nondet_letter(void);
+int main(void)
+{
+    size_t n = nondet_size(), m = nondet_size(), k = nondet_size();
+    __CPROVER_assume(n >= 1 && n <= 4 && m >= 1 && m <= 4 && k < n);
+"""
+CHECKS = ("--pointer-check", "--bounds-check", "--pointer-overflow-check", "--unwind", "9", "--unwinding-assertions")
+RESULT_RE = re.compile(r"^\[(?P<property>\S+)\] (?:file \S+ )?(?:line \d+ )?(?P<text>.*): (?P<status>SUCCESS|FAILURE)$", re.M)
+SMALL = tuple(range(9))
+NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
+LISTED = {"malloc": (*SMALL, 12, 16, 24, 32, 48, 64), "calloc": (*SMALL, 12, 16, 32, 48, 64), "realloc": (*SMALL, 16, 24, 32, 40)}
+RIGHT, WRONG = 0, 1
+OUTSIDE, GONE = "pointer outside object bounds in ", "deallocated dynamic object in "
+PROGRAMS = {
+    "the last byte and one more": ("char *p = malloc(n); p[n - 1 + WRONG] = 1; free(p);", OUTSIDE),
+    "one byte before the block": ("char *p = calloc(n, 1); p[-WRONG] = 1; free(p);", OUTSIDE),
+    "the last number and one more": ("int *p = malloc(n * sizeof *p); p[n - 1 + WRONG] = 1; free(p);", OUTSIDE),
+    "part of a number behind the end": ("char *p = malloc(n + 3 - WRONG); *(int *)(p + n - 1) = 1; free(p);", OUTSIDE),
+    "the size of the block": ("char *p = malloc(n); __CPROVER_assert(__CPROVER_OBJECT_SIZE(p) == n + WRONG, \"claim\"); free(p);", "claim"),
+    "a block starts at its first byte": ("char *p = malloc(n); __CPROVER_assert(__CPROVER_POINTER_OFFSET(p) == WRONG, \"claim\"); free(p);", "claim"),
+    "a cleared block": ("char *p = WRONG ? malloc(n) : calloc(n, 1); __CPROVER_assert(p[k] == 0, \"claim\"); free(p);", "claim"),
+    "a cleared block of numbers": ("int *p = calloc(n, sizeof *p); __CPROVER_assert(p[k] == WRONG, \"claim\"); free(p);", "claim"),
+    "bytes that realloc keeps": (
+        "char *p = malloc(n); p[k] = 7; p = realloc(p, m); __CPROVER_assert(k >= m + WRONG || p[k < m ? k : 0] == 7, \"claim\"); free(p);", "claim",
+    ),
+    "bytes that realloc adds": (
+        "char *p = calloc(n, 1); p = realloc(p, n + 1); __CPROVER_assert(p[k + WRONG] == 0, \"claim\"); free(p);", "claim",
+    ),
+    "a block that realloc shortens": ("char *p = realloc(malloc(n + 1), n); p[n - 1 + WRONG] = 1; free(p);", OUTSIDE),
+    "the old block after realloc": ("char *p = malloc(n), *q = realloc(p, n + 1); q[n] = 1; if (WRONG) p[0] = 1; free(q);", GONE),
+    "realloc of no block": ("char *p = realloc(0, n); p[n - 1 + WRONG] = 1; free(p);", OUTSIDE),
+    "realloc to no byte": ("char *p = realloc(malloc(n), n - 1); if (n > 1 || WRONG) p[0] = 1; free(p);", OUTSIDE),
+    "two blocks": ("char *p = malloc(n), *q = malloc(m); p[0] = 1; q[0] = 2; __CPROVER_assert(p != q && p[0] == 1 + WRONG, \"claim\"); free(p); free(q);", "claim"),
+    "a block freed twice": ("char *p = malloc(n), *q = p; free(p); if (WRONG) free(q);", "double free"),
+    "a pointer into the block given to free": ("char *p = malloc(n + 1); free(p + WRONG);", "free argument has offset zero"),
+    "a block after free": ("char *p = malloc(n); p[0] = 1; free(p); if (WRONG) p[0] = 2;", GONE),
+    "a block nobody frees": ("char *p = malloc(n); p[0] = 1; if (!(WRONG && n == 3)) free(p);", "dynamically allocated memory never freed"),
+    "no byte": ("char *p = malloc(n - 1); if (n > 1 || WRONG) p[0] = 1; free(p);", OUTSIDE),
+    "a copied text": ("char s[4] = {nondet_letter(), nondet_letter(), nondet_letter(), 0}, *p = malloc(strlen(s) + 1 - WRONG); if (p) strcpy(p, s); free(p);", OUTSIDE),
+    "a text that is the same": (
+        "char s[4] = {nondet_letter(), nondet_letter(), nondet_letter(), 0}, *p = malloc(strlen(s) + 1); strcpy(p, s); "
+        "__CPROVER_assert(strcmp(p, s) == 0 && strlen(p) <= 3 - WRONG, \"claim\"); free(p);", "claim",
+    ),
+    "a copy of an unknown length": (
+        "char s[4], *p = calloc(4 * n, 1); memcpy(p + 3 * k, s, m); size_t i = nondet_size(); __CPROVER_assume(i < 4 * n); "
+        "__CPROVER_assert(p[i] == (i >= 3 * k && i < 3 * k + m - WRONG ? s[i - 3 * k] : 0), \"claim\"); free(p);", "claim",
+    ),
+    "a copy of numbers of an unknown length": (
+        "int s[4], *p = calloc(n, sizeof *p); if (m > n) m = n; memcpy(p, s, m * sizeof *p); "
+        "__CPROVER_assert(p[k] == (k < m - WRONG ? s[k] : 0), \"claim\"); free(p);", "claim",
+    ),
+    "a set part of a block": (
+        "short *p = calloc(n, sizeof *p); if (m > n) m = n; memset(p, 1, m * sizeof *p); __CPROVER_assert(p[k] == (k < m - WRONG ? 257 : 0), \"claim\"); free(p);",
+        "claim",
+    ),
+    "an array of pointers": (
+        "int one = 1, two = 2, **p = malloc(n * sizeof *p); for (size_t i = 0; i < n; i++) p[i] = i ? &two : &one; "
+        "__CPROVER_assert(*p[k] == (k ? 2 : 1 + WRONG), \"claim\"); free(p);", "claim",
+    ),
+    "an array of pointers that grows": (
+        "int one = 1, two = 2, **p = malloc(n * sizeof *p); p[k] = &one; p = realloc(p, (n + 1) * sizeof *p); p[n] = &two; "
+        "__CPROVER_assert(*p[n] == 2 && *p[k] == 1 + WRONG, \"claim\"); free(p);", "claim",
+    ),
+    "records with pointers": (
+        "char text[2] = \"a\"; struct record *p = malloc(n * sizeof *p); p[k].name = text; p[k].age = 7; "
+        "__CPROVER_assert(p[k].name[0] == 'a' && p[k].age == 7 + WRONG, \"claim\"); free(p);", "claim",
+    ),
+    "records moved through a copy": (
+        "char text[2] = \"a\"; struct record one = {text, 7}, *p = calloc(n, sizeof *p); memcpy(&p[k], &one, sizeof one); "
+        "__CPROVER_assert(p[k].name == text && p[k].age == 7 + WRONG, \"claim\"); free(p);", "claim",
+    ),
+    "bytes of an unknown length into records": (
+        "struct record *p = calloc(n, sizeof *p); char s[4], *b = (char *)p; memcpy(b + 5 * k, s, m); size_t i = nondet_size(); "
+        "__CPROVER_assume(i < n * sizeof *p); __CPROVER_assert(b[i] == (i >= 5 * k && i < 5 * k + m - WRONG ? s[i - 5 * k] : 0), \"claim\"); free(p);",
+        "claim",
+    ),
+    "records that memset clears": (
+        "struct record *p = malloc(n * sizeof *p); memset(p, 0, (n - WRONG) * sizeof *p); "
+        "__CPROVER_assert(p[k].name == 0 && p[k].age == 0, \"claim\"); free(p);", "claim",
+    ),
+    "an allocation that fails": ("char *p = malloc(n); if (p || WRONG) p[0] = 1; free(p);", "pointer NULL in "),
+}
+
+
+def _program(directory: Path, body: str, sizes: BlockSizes | None | str, *defines: str) -> list[str]:
+    (directory / "unit.c").write_text(f"{START}    {body}\n    return 0;\n}}\n")
+    given = ["unit.c", *defines]
+    table = symbol_table(directory, *given)
+    called, defined = called_library_functions([table])
+    may_fail = "p || WRONG" in body
+    models = library_models(called, defined, malloc_may_fail=may_fail, objects=lambda: object_sizes([table]))
+    hold_pointers = blocks_of_any_size([table]) is BlocksOfAnySize.WITH_POINTERS
+    general = (models.with_blocks_of_bytes or (lambda: models.text))()
+    text = general if sizes == "any" else models.with_blocks_by_size(sizes, hold_pointers=hold_pointers)
+    (directory / "library.i").write_text(text)
+    return [str(find_cbmc()), *given, "library.i", *CHECKS, *(["--malloc-may-fail", "--malloc-fail-null"] if may_fail else [])]
+
+
+def _results(directory: Path, body: str, sizes: BlockSizes | str, wrong: int) -> list[dict]:
+    done = run_tool([*_program(directory, body, sizes, f"-DWRONG={wrong}"), "--memory-leak-check"], directory)
+    results = [{"property": item["property"], "description": item["text"], "status": item["status"]} for item in RESULT_RE.finditer(done.stdout)]
+    assert results and done.returncode in (0, 10), done.stdout[-2000:] + done.stderr[-2000:]
+    return results
+
+
+def _failed(results: list[dict]) -> set[str]:
+    return {result["description"] for result in results if result["status"] != "SUCCESS"}
+
+
+@pytest.mark.parametrize("name", sorted(PROGRAMS))
+def test_blocks_of_the_listed_sizes_behave_as_blocks_of_any_size(tmp_path, needs_cbmc, name):
+    body, refuted = PROGRAMS[name]
+    for sizes in ("any", LISTED):
+        for wrong in (RIGHT, WRONG):
+            results = _results(tmp_path, body, sizes, wrong)
+            counted = results if sizes == "any" else beside_the_listed_sizes(results)
+            assert counted is not None, results
+            failed = _failed(counted)
+            assert (failed == set()) if wrong == RIGHT else any(refuted in text for text in failed), (sizes, wrong, failed)
+
+
+NOTED = {
+    "sizes of a byte": ("char *p = malloc(n); p[0] = 1; free(p);", {"malloc": (1, 2, 3, 4)}),
+    "sizes of a number": ("int *p = calloc(n, sizeof *p); p[0] = 1; free(p);", {"calloc": (4, 8, 12, 16)}),
+    "sizes of realloc only": ("char *p = malloc(8); p = realloc(p, n); free(p);", {"realloc": (1, 2, 3, 4)}),
+    "sizes of a first block and of the blocks it moves to": (
+        "char *p = realloc(0, n); p = realloc(p, n + 1); free(p);", {"realloc": (1, 2, 3, 4, 5)},
+    ),
+    "a size that depends on the content of a block": (
+        "char *p = calloc(n, 1); p[k] = 1; char *q = malloc(p[0] + 1); free(p); free(q);", {"calloc": (1, 2, 3, 4), "malloc": (1, 2)},
+    ),
+    "a condition that no execution fulfils": ("char *p = malloc(n > 4 ? 9 : n); p[0] = 1; free(p);", {"malloc": (1, 2, 3, 4)}),
+    "a size symex knows": ("char *p = malloc(7); p[k] = 1; free(p);", None),
+    "a block too long for the list": ("char *p = malloc(40 * n); p[0] = 1; free(p);", None),
+}
+
+
+@pytest.mark.parametrize("name", sorted(NOTED))
+def test_the_search_finds_every_size_and_no_other(tmp_path, needs_cbmc, name):
+    body, sizes = NOTED[name]
+    argv = block_sizes_argv([*_program(tmp_path, body, None), *selection_args(NOTED_SIZE_PROPERTIES), "--json-ui"])
+    found = sizes_that_occur(run_tool(argv, tmp_path).stdout)
+    assert (None if found is None else found.sizes) == sizes
+
+
+def _listing(failed: dict[str, set[int]], conditions: int) -> str:
+    lines = [f"Generated {conditions} VCC(s), {conditions} remaining after simplification"]
+    for name in NOTED_SIZE_PROPERTIES:
+        function, number = name.partition(".")[0], int(name.rpartition(".")[2])
+        status = "FAILURE" if number - 1 in failed.get(function.rpartition("_")[2], set()) else "SUCCESS"
+        lines.append(f"[{name}] line {number} {number - 1}: {status}")
+    return "\n".join(lines)
+
+
+def test_a_list_counts_only_where_it_is_complete_and_every_size_is_short():
+    one_block = LONGEST_LISTED_BLOCK + 2
+    whole = _listing({"malloc": {3, 125}, "realloc": {0}}, one_block)
+    assert sizes_that_occur(whole) == FoundSizes({"malloc": (3, 125), "realloc": (0,)}, 2)
+    assert sizes_that_occur(_listing({"malloc": {1, 2, 9}}, 7 * one_block)) == FoundSizes({"malloc": (1, 2, 9)}, 21)
+    assert sizes_that_occur(_listing({"malloc": {3, 126}}, one_block)) is None
+    assert sizes_that_occur(_listing({}, one_block)) is None
+    assert sizes_that_occur(whole.rpartition("\n")[0]) is None and sizes_that_occur(whole.partition("\n")[2]) is None
+
+
+def test_a_run_with_listed_blocks_counts_only_where_the_list_is_shown_to_be_complete():
+    other = {"property": "main.assertion.1", "description": "assertion x > 0", "status": "SUCCESS"}
+    check = {"property": "leanc_library_other_size.assertion.1", "description": OTHER_SIZE_CHECK, "status": "SUCCESS"}
+    assert beside_the_listed_sizes([other, check]) == [other]
+    for results in ([other], [other, check, check], *([other, {**check, "status": status}] for status in ("FAILURE", "UNKNOWN", "ERROR"))):
+        assert beside_the_listed_sizes(results) is None
+
+
+def test_a_size_that_is_not_listed_fails_the_check(tmp_path, needs_cbmc):
+    results = _results(tmp_path, "char *p = malloc(n); p[0] = 1; free(p);", {"malloc": (1, 2, 4)}, RIGHT)
+    assert _failed(results) == {OTHER_SIZE_CHECK} and beside_the_listed_sizes(results) is None
+
+
+OF_ANY_SIZE = """#include "p.h"
+#include <stdlib.h>
+int twice(int value)
+{{
+    char *block = malloc({size});
+    block[{last}] = (char)value;
+    value = block[{last}];
+    free(block);
+    return value * 2;
+}}
+"""
+CORRECT = OF_ANY_SIZE.format(size="(size_t)value + 1", last="value")
+ONE_TOO_FAR = OF_ANY_SIZE.format(size="(size_t)value + (value < 6)", last="value")
+CONSTANT = OF_ANY_SIZE.format(size="9", last="value")
+SIZES = {"malloc": tuple(range(2, 10))}
+
+
+def _runs(result: StageResult) -> list[str]:
+    verify = [run.timed_out for run in result.invocations if "--bounds-check" in run.argv]
+    return ["stopped" if timed_out else "done" for timed_out in verify]
+
+
+def _gate(tmp_path: Path, monkeypatch, source: str, first_try_s: float = 0.001) -> StageResult:
+    monkeypatch.setattr(block_size_search, "FIRST_TRY_S", first_try_s)
+    return run_cbmc(replay_project(tmp_path, SIMPLE, source))
+
+
+@pytest.mark.parametrize("source, outcome", [(CORRECT, Outcome.PASS), (ONE_TOO_FAR, Outcome.FAIL)], ids=["correct", "one too far"])
+def test_the_gate_lists_the_sizes_after_a_first_try_that_takes_too_long(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, source, outcome):
+    result = _gate(tmp_path, monkeypatch, source)
+    assert result.outcome is outcome, result.summary
+    listed = ", ".join(map(str, SIZES["malloc"] if outcome is Outcome.PASS else SIZES["malloc"][:-1]))
+    assert result.details["notes"][:1] == [block_size_search.LISTED_SIZES.format(sizes=f"malloc: {listed}")]
+    assert _runs(result) == ["stopped", "done"] and result.details["library_models"]["own"] == ["malloc"]
+    assert any("outside object bounds" in failure.description for failure in result.failures) == (outcome is Outcome.FAIL)
+
+
+def test_the_gate_does_not_look_for_sizes_where_the_first_try_answers(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch):
+    result = _gate(tmp_path, monkeypatch, CORRECT, first_try_s=60.0)
+    assert result.outcome is Outcome.PASS and _runs(result) == ["done"] and result.details["notes"] == [], result.summary
+
+
+def test_a_program_without_a_block_of_any_size_has_no_first_try(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch):
+    result = _gate(tmp_path, monkeypatch, CONSTANT)
+    assert result.outcome is Outcome.PASS and _runs(result) == ["done"] and result.details["notes"] == [], result.summary
+
+
+INCOMPLETE = FoundSizes({"malloc": (2, 3, 4)}, 3)
+
+
+@pytest.mark.parametrize("found, runs, notes", [
+    (None, ["stopped", "done"], []),
+    (INCOMPLETE, ["stopped", "done", "done"], ["heap blocks whose size", block_size_search.NO_LISTED_SIZES]),
+], ids=["no list", "a list that is not complete"])
+def test_blocks_of_any_size_decide_where_the_list_does_not(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, found, runs, notes):
+    monkeypatch.setattr(block_size_search, "sizes_that_occur", lambda stdout: found)
+    result = _gate(tmp_path, monkeypatch, CORRECT)
+    assert result.outcome is Outcome.PASS and _runs(result) == runs, result.summary
+    assert len(result.details["notes"]) == len(notes) and all(map(str.startswith, result.details["notes"], notes))
+
+
+@pytest.mark.parametrize("any_size_runs_out, runs", [(False, ["stopped", "done"]), (True, ["stopped", "done", "done"])])
+def test_a_long_list_is_used_only_where_blocks_of_any_size_run_out(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, any_size_runs_out, runs):
+    def out_of_memory(ctx, mode, limits, inputs, *rest):
+        run = execute_cbmc(ctx, mode, limits, inputs, *rest)
+        if any_size_runs_out and mode == "verify" and OTHER_SIZE_CHECK not in Path(inputs[-1]).read_text():
+            run.output.results, run.proc.stderr = None, "SAT checker ran out of memory"
+        return run
+
+    monkeypatch.setattr(gate_state, "execute_cbmc", out_of_memory)
+    monkeypatch.setattr(block_size_search, "MOST_BLOCKS_AT_ONCE", 0)
+    result = _gate(tmp_path, monkeypatch, CORRECT)
+    assert result.outcome is Outcome.PASS and _runs(result) == runs, result.summary
+    assert bool(result.details["notes"]) == any_size_runs_out
+
+
+USE_OF_A_TYPE = "    struct record { char *name; int age; };\n    __CPROVER_size_t n;\n    void *block = malloc(%s);\n"
+KINDS = {
+    "7": BlocksOfAnySize.NONE,
+    "3 * sizeof(char *)": BlocksOfAnySize.NONE,
+    "n": BlocksOfAnySize.WITHOUT_POINTERS,
+    "2 * n + 1": BlocksOfAnySize.WITHOUT_POINTERS,
+    "n * sizeof(int[3])": BlocksOfAnySize.WITHOUT_POINTERS,
+    "n * sizeof(char *)": BlocksOfAnySize.WITH_POINTERS,
+    "n * sizeof(struct record)": BlocksOfAnySize.WITH_POINTERS,
+}
+
+
+@pytest.mark.parametrize("size", sorted(KINDS))
+def test_blocks_of_any_size_are_known_from_the_calls(tmp_path, needs_cbmc, size):
+    (tmp_path / "unit.c").write_text(f"#include <stdlib.h>\nint main(void)\n{{\n{USE_OF_A_TYPE % size}    return block == 0;\n}}\n")
+    assert blocks_of_any_size([symbol_table(tmp_path, "unit.c")]) is KINDS[size]
+
+
+@pytest.mark.parametrize("called, defined, offered", [
+    ({"malloc"}, set(), True), ({"calloc"}, set(), True), ({"realloc"}, set(), True), ({"realloc"}, {"malloc"}, False), ({"memcpy"}, set(), False),
+])
+def test_blocks_by_size_need_an_own_allocator_behind_every_block(called, defined, offered):
+    models = library_models(called, defined, malloc_may_fail=False, objects=lambda: NO_ARRAY)
+    assert models is not None and (models.with_blocks_by_size is not None) == offered and not models.sizes_are_listed

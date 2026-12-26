@@ -36,6 +36,7 @@ NO_SELF_LOOPS_TO_ASSUMPTIONS = "--no-self-loops-to-assumptions"
 SHOW_POINTS_TO_SETS = "--show-points-to-sets"
 SHOW_BYTE_OPERATIONS = "--show-byte-ops"
 JSON_OUTPUT = "--json-ui"
+SLICE_FORMULA = "--slice-formula"
 CHARACTERS_OF_A_TURN = 8
 COVERAGE_CRITERION = ("--cover", "location")
 PRINT_COVERING_PATHS = ("--show-test-suite", "--trace")
@@ -145,3 +146,7 @@ def build_cbmc_argv(
 def byte_operations_argv(argv: Sequence[str]) -> list[str]:
     left_out = {*CHECK_FLAGS.values(), SHOW_POINTS_TO_SETS, JSON_OUTPUT}
     return [*(argument for argument in argv if argument not in left_out), SHOW_BYTE_OPERATIONS]
+
+
+def block_sizes_argv(argv: Sequence[str]) -> list[str]:
+    return [*(argument for argument in argv if argument not in (UNWINDING_ASSERTIONS, JSON_OUTPUT)), SLICE_FORMULA]

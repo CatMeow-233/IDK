@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache, partial
 from typing import Any
 
 from leanc.backends.cbmc.format_calls import Formats, format_problem, formats_in_use
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
+from leanc.backends.cbmc.listed_blocks import BlockSizes, beside_the_listed_sizes, realloc_by_size, with_blocks_by_size
 from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.properties import tally_properties
@@ -17,7 +18,7 @@ from leanc.backends.cbmc.text_models import CHECKS_ON_AGAIN, with_formats_read, 
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
     BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, CLEARING_ALLOCATOR, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS,
-    MEASURED_MODELS, MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models,
+    MEASURED_MODELS, MEMORY_WRITERS, MODEL_CALLED_BY, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models,
     refused_models,
 )
 from leanc.rules.named_arrays import COMPARED_BYTES
@@ -179,6 +180,8 @@ class LibraryModels:
     functions: tuple[str, ...]
     text: str
     with_blocks_of_bytes: Callable[[], str] | None = None
+    with_blocks_by_size: Callable[..., str] | None = None
+    sizes_are_listed: bool = False
 
 
 @cache
@@ -307,9 +310,12 @@ def _model_text(
     *,
     malloc_may_fail: bool,
     blocks_of_bytes: bool,
+    blocks_by_size: bool = False,
 ) -> str:
     sections = dict(model_sections())
-    if {MOVING_ALLOCATOR, CLEARING_ALLOCATOR} <= set(functions):
+    if blocks_by_size:
+        sections[MOVING_ALLOCATOR] = realloc_by_size(sections)
+    elif {MOVING_ALLOCATOR, CLEARING_ALLOCATOR} <= set(functions):
         sections[CLEARING_ALLOCATOR] = _cleared_up_to_its_end(sections)
     texts = [_section(sections, name, formats.get(name), notes_compared_bytes=COMPARED_BYTES in called) for name in functions]
     texts += [sections[helper] for helper in SHARED_HELPERS if any(helper in text for text in texts)]
@@ -352,13 +358,22 @@ def library_models(
 ) -> LibraryModels | None:
     functions, objects = own_models(called, defined), cache(objects)
 
-    def text(blocks_of_bytes: bool) -> str:
-        models = _model_text(sorted(functions), called, formats, malloc_may_fail=malloc_may_fail, blocks_of_bytes=blocks_of_bytes)
+    def text(blocks_of_bytes: bool, blocks_by_size: bool = False) -> str:
+        models = _model_text(
+            sorted(functions), called, formats, malloc_may_fail=malloc_may_fail, blocks_of_bytes=blocks_of_bytes, blocks_by_size=blocks_by_size
+        )
         if MEMORY_HELPER_PREFIX not in models:
             return models
         return models + _memory_of(objects(), blocks_of_bytes=blocks_of_bytes, blocks_apart=True)
 
-    return _for_the_blocks(functions, functions, objects, text) if functions else None
+    def by_size(sizes: BlockSizes | None, *, hold_pointers: bool = False) -> str:
+        return with_blocks_by_size(text(True, blocks_by_size=True), model_sections(), sizes, hold_pointers=hold_pointers)
+
+    if not functions:
+        return None
+    models = _for_the_blocks(functions, functions, objects, text)
+    chooses = MOVING_ALLOCATOR not in functions or MODEL_CALLED_BY[MOVING_ALLOCATOR] in functions
+    return replace(models, with_blocks_by_size=by_size) if chooses and not functions.isdisjoint(OWN_ALLOCATORS) else models
 
 
 def inductive_library(
@@ -389,7 +404,12 @@ def allocators_with_a_size_check(results: Iterable[dict]) -> list[str]:
     return sorted(str(check.get("property")).partition(".")[0] for check in _size_checks(results))
 
 
-def beside_the_block_sizes(results: list[dict], allocators: Collection[str], *, blocks_are_bytes: bool) -> list[dict] | None:
+def beside_the_block_sizes(
+    results: list[dict], allocators: Collection[str], *, blocks_are_bytes: bool, sizes_are_listed: bool = False
+) -> list[dict] | None:
+    if sizes_are_listed:
+        beside = beside_the_listed_sizes(results)
+        return None if beside is None else beside_the_block_sizes(beside, allocators, blocks_are_bytes=blocks_are_bytes)
     sizes = tally_properties(_size_checks(results))
     if sizes.violated or (sizes.undecided and not blocks_are_bytes) or allocators_with_a_size_check(results) != sorted(allocators):
         return None
