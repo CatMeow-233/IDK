@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from enum import Enum
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
-from leanc.backends.cbmc.operand_conversions import InductiveTexts
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
-from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path
+from leanc.backends.cbmc.program_inputs import checked_program, checked_unit_path, converted_unit_path
 from leanc.backends.cbmc.shell_text import shell_text_problem
+from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
 from leanc.backends.inductive.problems import BuildProblem, tool_error
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.lang.c_lexer import CSource
+from leanc.rules.pointer_stores import LostStore
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 from leanc.toolchain.cprover import CproverTool
@@ -103,8 +105,16 @@ def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildPr
     return None
 
 
-def converted_text(ctx: BackendContext, source: str, texts: InductiveTexts) -> str | BuildProblem:
-    converted = converted_unit_path(ctx, source, texts)
+def _with_exact_stores(ctx: BackendContext, source: str, lost: Collection[LostStore], *, pointer_checks: bool) -> str | None:
+    read = ctx.read_units.get(source)
+    checked = read.with_pointer_checks if read and pointer_checks else read
+    return checked and normalised_vacuity_text(checked.with_exact_stores(lost).mandatory_checks_beside(checked_program(ctx)))
+
+
+def converted_text(ctx: BackendContext, source: str, lost: Collection[LostStore] = (), *, pointer_checks: bool) -> str | BuildProblem:
+    if lost:
+        return _with_exact_stores(ctx, source, lost, pointer_checks=pointer_checks) or tool_error(f"{source} {NO_CONVERTED_TEXT}")
+    converted = converted_unit_path(ctx, source, pointer_checks=pointer_checks)
     if converted is None or not converted.is_file():
         return tool_error(f"{source} {NO_CONVERTED_TEXT}")
     return converted.read_text(encoding="utf-8")

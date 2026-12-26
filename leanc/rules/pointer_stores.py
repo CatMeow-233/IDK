@@ -1,41 +1,64 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterator
+from bisect import bisect_right
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
+from itertools import accumulate
 
-from leanc.rules.clang_nodes import CALL, DEREFERENCE, SUBSCRIPT, called_function, is_scalar, type_text
+from leanc.rules.clang_nodes import CALL, called_function, is_scalar
 from leanc.rules.clang_tree import (
-    BIT_FIELD_MARK, COMPOUND_ASSIGNMENT, FIELD_DECL, MEMBER, PARENTHESES, Wrap, children, end_offset, nodes, source_offset, spelled_type,
+    COMPOUND_ASSIGNMENT, PARENTHESES, Wrap, children, end_offset, nodes, source_offset, spelled_type,
 )
 from leanc.rules.constant_values import EvaluatedCode
-from leanc.rules.inserted_checks import INSERTED_PREFIX, copied
-from leanc.rules.writable_literals import ASSIGNMENTS, ATOMIC_ACCESS, PART_OF_A_NUMBER, pointers_to, refuse_an_added_name, written_through
+from leanc.rules.inserted_checks import INSERTED_PREFIX
+from leanc.rules.preprocessor import origin_lines
+from leanc.rules.writable_literals import (
+    ASSIGNMENTS, ATOMIC_ACCESS, PART_OF_A_NUMBER, WRITERS_OF_BYTES, may_be_written_through, pointers_to, refuse_an_added_name, written_through,
+)
 
-__all__ = ["UNNAMED_RECORD", "WHOLE_PLACE", "PointerStore", "pointer_stores"]
+__all__ = ["HIDDEN_PLACE", "UNNAMED_RECORD", "LostStore", "PointerStore", "hidden_places", "pointer_stores"]
 
-WHOLE_PLACE = "__VERIFIER_whole_place"
+HIDDEN_PLACE = "__VERIFIER_hidden_place"
 STORED_PLACE = f"{INSERTED_PREFIX}place"
 UNNAMED_RECORD = ""
-SIZE = copied(f"sizeof *{STORED_PLACE}")
-TYPES_OF_ONE_BYTE = frozenset({"char", "signed char", "unsigned char", "_Bool"})
 _TAG_RE = re.compile(r"(?:struct|union) (\w+)$")
+_TYPE_WITH_A_NAME_RE = re.compile(r"[\w *]+")
+
+
+@dataclass(frozen=True, order=True)
+class LostStore:
+    file: str
+    line: int
+    function: str
+    is_in_the_library: bool = False
+
+    def describe(self) -> str:
+        return f"in {self.function}() of the C library" if self.is_in_the_library else f"{self.file}:{self.line}"
 
 
 @dataclass(frozen=True)
 class PointerStore:
-    begin: int
-    end: int
-    is_a_pointer: bool
+    hidden: Wrap
+    lines: range
     record: str | None = None
-    is_hidden: bool = False
+    is_an_argument: bool = False
 
-    def exact(self, shortened_records: Collection[str]) -> Wrap:
-        opening, address, closing = ("", "", "") if self.is_a_pointer else ("(*", "&", ")")
-        hides = int(self.is_hidden or self.record in shortened_records)
-        declared = f"const void *{WHOLE_PLACE}(const void *, unsigned long, _Bool);"
-        moved = f"(__typeof__({STORED_PLACE})){WHOLE_PLACE}((const void *){STORED_PLACE}, {SIZE}, {hides})"
-        return Wrap(self.begin, self.end, f"{opening}({{ __auto_type {STORED_PLACE} = {address}(", f"); {declared} {moved}; }}){closing}")
+
+def _wrap(node: dict, opening: str, closing: str) -> Wrap:
+    return Wrap(source_offset(node), end_offset(node), opening, closing)
+
+
+def _hidden(node: dict, address: str) -> Wrap:
+    declared = f"const void *{HIDDEN_PLACE}(const void *);"
+    moved = f"(__typeof__({STORED_PLACE})){HIDDEN_PLACE}((const void *){STORED_PLACE})"
+    return _wrap(node, f"({{ __auto_type {STORED_PLACE} = {address}(", f"); {declared} {moved}; }})")
+
+
+def _hidden_argument(pointer: dict) -> Wrap:
+    spelled = spelled_type(pointer["type"])
+    converted = f"({spelled})" if _TYPE_WITH_A_NAME_RE.fullmatch(spelled) else "(void *)"
+    return _wrap(pointer, f"({{ const void *{HIDDEN_PLACE}(const void *); {converted}{HIDDEN_PLACE}((const void *)(", ")); })")
 
 
 def _record(place: dict) -> str | None:
@@ -43,34 +66,47 @@ def _record(place: dict) -> str | None:
     return tagged[1] if tagged else None if is_scalar(place) else UNNAMED_RECORD
 
 
-def _store_to(place: dict, bit_fields: Collection[str]) -> PointerStore:
-    is_hidden = False
+def _stores_to(place: dict, lines: range) -> Iterator[PointerStore]:
     while place["kind"] == PARENTHESES or place.get("opcode") in PART_OF_A_NUMBER:
         [place] = children(place)
-    if place.get("referencedMemberDecl") in bit_fields:
-        [holder] = children(place)
-        while holder["kind"] == MEMBER and not holder.get("name"):
-            is_hidden, place, [holder] = True, holder, children(holder)
-        return PointerStore(source_offset(holder), end_offset(holder), bool(place.get("isArrow")), is_hidden=is_hidden)
-    is_whole = place["kind"] == SUBSCRIPT or place.get("opcode") == DEREFERENCE
-    return PointerStore(source_offset(place), end_offset(place), False, _record(place) if is_whole else None)
+    for pointer in pointers_to(place):
+        holder = next((node for node in nodes(place) if any(part is pointer for part in children(node))), None)
+        if holder is None:
+            continue
+        if holder.get("isArrow"):
+            yield PointerStore(_hidden(pointer, "&*"), lines)
+            continue
+        hidden = _hidden(holder, "&")
+        whole = Wrap(hidden.begin, hidden.end, f"(*{hidden.opening}", f"{hidden.closing})")
+        yield PointerStore(whole, lines, _record(holder) if holder is place else None)
 
 
-def _stores(node: dict, bit_fields: Collection[str]) -> Iterator[PointerStore]:
+def _stores(node: dict, lines_of: Callable[[dict], range]) -> Iterator[PointerStore]:
     parts = children(node)
     if node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in ASSIGNMENTS:
-        if spelled_type(parts[0]["type"]) not in TYPES_OF_ONE_BYTE and pointers_to(parts[0]):
-            yield _store_to(parts[0], bit_fields)
+        yield from _stores_to(parts[0], lines_of(node))
     elif node["kind"] in (CALL, ATOMIC_ACCESS):
         is_a_call = node["kind"] == CALL
         called, arguments = (called_function(node), parts[1:]) if is_a_call else (node.get("name"), sorted(parts, key=source_offset))
-        for pointer in written_through(called, arguments):
-            pointee, star, _ = type_text(pointer).rpartition("*")
-            if star and is_scalar({"type": {"qualType": pointee}}) and pointee.split()[-1] not in TYPES_OF_ONE_BYTE:
-                yield PointerStore(source_offset(pointer), end_offset(pointer), True)
+        written = () if called in WRITERS_OF_BYTES else filter(may_be_written_through, written_through(called, arguments))
+        yield from (PointerStore(_hidden_argument(pointer), lines_of(node), is_an_argument=True) for pointer in written)
 
 
 def pointer_stores(code: EvaluatedCode) -> tuple[PointerStore, ...]:
-    refuse_an_added_name(code.text, WHOLE_PLACE)
-    bit_fields = {node["id"] for node in nodes(code.root) if node["kind"] == FIELD_DECL and node.get(BIT_FIELD_MARK)}
-    return tuple(store for node in code.executed for store in _stores(node, bit_fields))
+    refuse_an_added_name(code.text, HIDDEN_PLACE)
+    starts = list(accumulate((len(line) + 1 for line in code.text.encode("utf-8").split(b"\n")), initial=0))
+
+    def lines_of(node: dict) -> range:
+        return range(bisect_right(starts, source_offset(node)) - 1, bisect_right(starts, end_offset(node) - 1))
+
+    return tuple(store for node in code.executed for store in _stores(node, lines_of))
+
+
+def hidden_places(text: str, stores: Iterable[PointerStore], lost: Collection[LostStore], records: Collection[str]) -> Iterator[Wrap]:
+    origins = origin_lines(text)
+    in_the_library = any(store.is_in_the_library for store in lost)
+    places = {(store.file, store.line) for store in lost if not store.is_in_the_library}
+    for store in stores:
+        spelled = {(origins[line].file, origins[line].line) for line in store.lines if origins[line] is not None}
+        if not spelled.isdisjoint(places) or store.record in records or store.is_an_argument and in_the_library:
+            yield store.hidden

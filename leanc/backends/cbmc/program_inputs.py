@@ -13,10 +13,10 @@ from typing import Any
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
-from leanc.backends.cbmc.operand_conversions import InductiveTexts, ReadUnit, WholeProgram, operands_converted
+from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
-from leanc.backends.cbmc.library_models import known_object_model
+from leanc.backends.cbmc.library_models import hidden_place_model, known_object_model
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
@@ -35,6 +35,7 @@ from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit as SyntaxTree
+from leanc.rules.pointer_stores import LostStore
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.rules.writable_literals import literal_test
 from leanc.toolchain.context import BackendContext
@@ -64,7 +65,9 @@ WITH_DEFINE = " with LEANC_VACUITY_CHECK"
 VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
+POINTERS_SUFFIX, STORES_SUFFIX = "_pointers", "_stores"
 MANDATORY_CHECKS_DIR = "mandatory_checks"
+POINTER_CHECKS_DIR = f"{MANDATORY_CHECKS_DIR}{POINTERS_SUFFIX}"
 OPERANDS_DIR = "operands"
 WHOLE_PROGRAM_FILE = "whole_program.json"
 VACUITY_MODE: Mode = "vacuity"
@@ -79,7 +82,7 @@ MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
 LIBRARY_UNIT, LITERAL_TEST_UNIT, KNOWN_OBJECT_UNIT = "+library_models.i", "+literal_test.i", "+known_object.i"
-WHOLE_PLACE_UNIT = "+whole_place.i"
+HIDDEN_PLACE_UNIT = "+hidden_place.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -246,9 +249,9 @@ def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
     return None if target is None else _build_root(ctx) / VERIFY_DIR / target
 
 
-def converted_unit_path(ctx: BackendContext, source: str, build: InductiveTexts = InductiveTexts.FIRST_BUILD) -> Path | None:
+def converted_unit_path(ctx: BackendContext, source: str, *, pointer_checks: bool = False) -> Path | None:
     target = _target(source)
-    return None if target is None else _build_root(ctx) / f"{MANDATORY_CHECKS_DIR}{build}" / target
+    return None if target is None else _build_root(ctx) / (POINTER_CHECKS_DIR if pointer_checks else MANDATORY_CHECKS_DIR) / target
 
 
 def record_program(root: Path, units: Iterable[ReadUnit], order: OpenOrder | None = None) -> WholeProgram:
@@ -328,9 +331,8 @@ def _with_text(unit: _Unit, text: str) -> _Unit:
 
 
 def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[str, ReadUnit]:
-    builds = InductiveTexts if ctx.spec.inductive else [InductiveTexts.FIRST_BUILD]
-    texts = {f"{MANDATORY_CHECKS_DIR}{build}": unit.for_the_build(build) for build in builds}
-    return {directory: read for directory, read in texts.items() if read is not None}
+    checked = unit.with_pointer_checks if ctx.spec.inductive else None
+    return {MANDATORY_CHECKS_DIR: unit, **({POINTER_CHECKS_DIR: checked} if checked else {})}
 
 
 def _trees(converted: Iterable[ReadUnit]) -> tuple[SyntaxTree, ...] | None:
@@ -365,6 +367,7 @@ def prepare_inputs(
     if order is not None:
         converted = [read.with_order_checks(order.checks_in(unit.source)) for unit, read in zip(units, converted)]
     program = record_program(root, converted, order)
+    ctx.read_units = {unit.source: replace(read, tree=None) for unit, read in zip(units, converted)}
     verify, vacuity, problems = [], [], []
     for unit, with_operands in zip(units, converted):
         text = with_operands.text_beside(program)
@@ -397,9 +400,8 @@ def prepare_inputs(
     )
 
 
-def _read_again(ctx: BackendContext, inputs: ProgramInputs, reads: Iterable[ReadUnit], suffix: str, library: str) -> ProgramInputs:
-    root = _build_root(ctx)
-    read = tuple((unit, again) for (unit, _), again in zip(inputs.read, reads))
+def _written_again(ctx: BackendContext, inputs: ProgramInputs, reads: Iterable[ReadUnit], suffix: str, library: str) -> ProgramInputs:
+    root, read = _build_root(ctx), tuple((unit, again) for (unit, _), again in zip(inputs.read, reads))
     units = [_with_text(unit, again.text_beside(inputs.program)) for unit, again in read]
     return replace(
         inputs,
@@ -414,12 +416,12 @@ def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs) -> ProgramIn
     checked = [read.with_pointer_checks for _, read in inputs.read]
     if inputs.unconverted is not None or None in checked:
         return None
-    return _read_again(ctx, inputs, checked, InductiveTexts.POINTER_CHECKS, _write(_build_root(ctx), KNOWN_OBJECT_UNIT, known_object_model()))
+    return _written_again(ctx, inputs, checked, POINTERS_SUFFIX, _write(_build_root(ctx), KNOWN_OBJECT_UNIT, known_object_model()))
 
 
-def with_exact_stores(ctx: BackendContext, inputs: ProgramInputs, model: str, shortened_records: Collection[str]) -> ProgramInputs:
-    exact = [read.with_exact_stores(shortened_records) for _, read in inputs.read]
-    return _read_again(ctx, inputs, exact, InductiveTexts.EXACT_STORES, _write(_build_root(ctx), WHOLE_PLACE_UNIT, model))
+def with_exact_stores(ctx: BackendContext, inputs: ProgramInputs, lost: Collection[LostStore], records: Collection[str]) -> ProgramInputs:
+    exact = [read.with_exact_stores(lost, records) for _, read in inputs.read]
+    return _written_again(ctx, inputs, exact, STORES_SUFFIX, _write(_build_root(ctx), HIDDEN_PLACE_UNIT, hidden_place_model()))
 
 
 def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:

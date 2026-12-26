@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import ClangRunner, InductiveTexts, operands_converted, unit_tree
+from leanc.backends.cbmc.operand_conversions import ClangRunner, operands_converted, unit_tree
 from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
@@ -15,6 +15,7 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.rules.clang_nodes import Unit
+from leanc.rules.pointer_stores import LostStore
 from leanc.specs.model import MANDATORY_CHECKS
 
 __all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
@@ -55,17 +56,18 @@ def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit 
 
 
 def converted_harness(
-    steps: ToolSteps, root: Path, harness: str, with_probes: str, editable: Sequence[Unit] = (), texts: InductiveTexts = InductiveTexts.FIRST_BUILD
+    steps: ToolSteps, root: Path, harness: str, with_probes: str, editable: Sequence[Unit] = (), lost: Collection[LostStore] = (),
+    *, pointer_checks: bool = False,
 ) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
     program = elsewhere | read.tells
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))
-    checked = read.for_the_build(texts)
+    checked = read.with_pointer_checks if pointer_checks else read
     if checked is None:
         return tool_error(f"{harness} {NO_POINTER_CHECKS}")
-    text = checked.text_beside(program)
+    text = (checked.with_exact_stores(lost) if lost else checked).text_beside(program)
     if isinstance(text, ToolProblem):
         return of_the_tool(text)
     has_literal_checks = bool(elsewhere.literals)

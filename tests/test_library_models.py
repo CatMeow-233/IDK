@@ -44,7 +44,7 @@ from leanc.rules.library_models import (
     own_models,
     refused_models,
 )
-from leanc.rules.pointer_stores import WHOLE_PLACE
+from leanc.rules.pointer_stores import HIDDEN_PLACE
 from leanc.rules.printf_formats import conversions, parsed_format, read_arguments
 from leanc.specs.model import CheckName
 from leanc.toolchain.tools import find_cbmc, find_clang
@@ -59,7 +59,7 @@ TOOL_TIMEOUT_S = 240
 HELPER_SECTIONS = {
     "leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails", "leanc_memory",
     "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object",
-    "leanc_text", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK, WHOLE_PLACE,
+    "leanc_text", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK, HIDDEN_PLACE,
     "leanc_character_class", "leanc_string_to_number", "leanc_range_error_noted", "leanc_range_error_unread",
 }
 NOT_MODELLED_BY_CBMC = {

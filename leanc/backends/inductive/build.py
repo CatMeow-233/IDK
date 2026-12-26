@@ -6,16 +6,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from leanc.backends.cbmc.cut_stores import heap_is_bytes
 from leanc.backends.cbmc.evaluation_order import OpenOrder
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import (
     ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, RefusedCall, called_library_functions, inductive_library,
-    known_object_model, model_sections,
+    hidden_place_model, known_object_model,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
-from leanc.backends.cbmc.operand_conversions import InductiveTexts
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
@@ -53,7 +51,6 @@ from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_p
 from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.library_calls import refused_call_problem
-from leanc.backends.inductive.lost_accesses import WrittenObjects
 from leanc.backends.inductive.loop_state import LOOP_STATE_DETAIL, unchecked_loop_state
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
@@ -98,7 +95,7 @@ from leanc.rules.assigned_conditions import assigned_condition_sites
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import HAVOC_SLICE, LOCALE_CHANGERS, refused_models
-from leanc.rules.pointer_stores import WHOLE_PLACE
+from leanc.rules.pointer_stores import HIDDEN_PLACE, LostStore
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
@@ -111,6 +108,7 @@ from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cprover import cprover_pin
 
 BUILD_DIR_NAME = "inductive"
+POINTER_CHECKS_SUFFIX, EXACT_STORES_SUFFIX = "_pointers", "_stores"
 SHARED_UNITS_DIR = "units"
 INSTRUMENTED_PROGRAM = "dfcc.goto"
 
@@ -150,7 +148,7 @@ class InductiveBuild:
     limits: Limits | None = None
     harness_view: ClangView | None = None
     with_blocks_of_bytes: Callable[[ToolSteps], BuildProblem | None] | None = None
-    written: WrittenObjects = WrittenObjects()
+    tables: tuple[SymbolTable, ...] = ()
 
     @property
     def refused_calls(self) -> tuple[RefusedCall, ...]:
@@ -205,7 +203,8 @@ class _Builder:
     steps: ToolSteps
     result: InductiveBuild
     root: Path
-    texts: InductiveTexts = InductiveTexts.FIRST_BUILD
+    pointer_checks: bool = False
+    lost_stores: frozenset[LostStore] = frozenset()
     contracts: LoopContracts = field(default_factory=LoopContracts)
     editable: list[EditableUnit] = field(default_factory=list)
     harness: dict[BuildMode, PreprocessedUnit] = field(default_factory=dict)
@@ -334,7 +333,7 @@ class _Builder:
 
     def convert_operands(self) -> BuildProblem | None:
         for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel, self.texts)
+            text = converted_text(self.ctx, unit.rel, self.lost_stores, pointer_checks=self.pointer_checks)
             if isinstance(text, BuildProblem):
                 return text
             tree = editable_tree(self.steps, self.root, unit.rel, unit.pp)
@@ -343,7 +342,9 @@ class _Builder:
             self.result.trees += (tree,)
             self.editable[position] = replace(unit, pp=text)
         with_probes = self.harness[BuildMode.VACUITY].text
-        harness = converted_harness(self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, self.texts)
+        harness = converted_harness(
+            self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, self.lost_stores, pointer_checks=self.pointer_checks
+        )
         if isinstance(harness, BuildProblem):
             return harness
         self.result.trees += (harness.tree,)
@@ -361,7 +362,7 @@ class _Builder:
 
     def match_sites(self) -> BuildProblem | None:
         match = match_contracts(self.editable, self.contracts.loops)
-        if self.texts is InductiveTexts.POINTER_CHECKS and not match.problems:
+        if self.pointer_checks and not match.problems:
             self.editable = [with_clause_pointers_checked(unit, match.matched) for unit in self.editable]
             match = match_contracts(self.editable, self.contracts.loops)
         if match.problems:
@@ -409,21 +410,16 @@ class _Builder:
             if problem is not None:
                 return problem
         assigns_ranges = mode is BuildMode.VERIFY and has_assigned_ranges(self.result.contracts)
-        objects = object_sizes(program)
-        library = inductive_library(called, defined, copy_models, objects, assigns_ranges=assigns_ranges)
-        self.result.library = library.functions
+        library = inductive_library(called, defined, copy_models, object_sizes(program), assigns_ranges=assigns_ranges)
+        self.result.library, self.result.tables = library.functions, tuple(program)
         text = library.text
         if library.with_blocks_of_bytes is not None:
             text = library.with_blocks_of_bytes() if self.blocks_of_bytes else text
             self.result.with_blocks_of_bytes = None if self.blocks_of_bytes else self.build_with_blocks_of_bytes
-        if mode is BuildMode.VERIFY:
-            is_bytes = heap_is_bytes(library.functions, objects, has_typed_blocks=self.result.with_blocks_of_bytes is not None)
-            self.result.written = WrittenObjects(tuple(program), is_bytes, stores_are_exact=self.texts is InductiveTexts.EXACT_STORES)
         literals = literal_test(self.literals) if self.literals else ""
-        checks, checking = {
-            InductiveTexts.POINTER_CHECKS: (known_object_model(), KNOWN_OBJECT_FUNCTIONS),
-            InductiveTexts.EXACT_STORES: (model_sections()[WHOLE_PLACE], (WHOLE_PLACE,)),
-        }.get(self.texts, ("", ()))
+        checks, checking = (known_object_model(), KNOWN_OBJECT_FUNCTIONS) if self.pointer_checks else ("", ())
+        if self.lost_stores:
+            checks, checking = checks + hidden_place_model(), (*checking, HIDDEN_PLACE)
         path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, text + literals + checks)
         assigning, testing = [ASSIGNED_RANGE_HOOK] if assigns_ranges else [], [LITERAL_TEST] if literals else []
         own = (*library.functions, *MEMORY_HELPERS, *checking, *assigning, *testing)
@@ -572,7 +568,7 @@ def _residual_problem(residual: list[GotoLoop]) -> BuildProblem:
 
 
 def build_inductive(
-    ctx: BackendContext, texts: InductiveTexts = InductiveTexts.FIRST_BUILD, *, blocks_of_bytes: bool = False
+    ctx: BackendContext, *, pointer_checks: bool = False, lost_stores: frozenset[LostStore] = frozenset(), blocks_of_bytes: bool = False
 ) -> InductiveBuild:
     result = InductiveBuild()
     problem = _spec_problem(ctx)
@@ -591,8 +587,9 @@ def build_inductive(
         return result
     steps = ToolSteps.start(ctx)
     result.limits = steps.limits
-    root = Path(os.path.abspath(ctx.build_dir)) / f"{BUILD_DIR_NAME}{texts}"
-    builder = _Builder(ctx, inductive, steps, result, root, texts, blocks_of_bytes=blocks_of_bytes)
+    suffixes = POINTER_CHECKS_SUFFIX * pointer_checks + EXACT_STORES_SUFFIX * bool(lost_stores)
+    root = Path(os.path.abspath(ctx.build_dir)) / f"{BUILD_DIR_NAME}{suffixes}"
+    builder = _Builder(ctx, inductive, steps, result, root, pointer_checks, lost_stores, blocks_of_bytes=blocks_of_bytes)
     result.problem = builder.build()
     result.invocations = steps.invocations
     result.argv = steps.argv

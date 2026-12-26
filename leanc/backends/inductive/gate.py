@@ -12,7 +12,6 @@ from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
-from leanc.backends.cbmc.operand_conversions import InductiveTexts
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
@@ -39,7 +38,7 @@ from leanc.backends.inductive.findings import (
     reason_codes,
 )
 from leanc.backends.inductive.library_calls import allocators_left
-from leanc.backends.inductive.lost_accesses import CUT_STORE, lost_access_problem
+from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem, tool_error
@@ -286,15 +285,24 @@ class _Gate:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
         lost = self.lost_access(steps, self.build)
         if lost is not None and lost.outcome is Outcome.INCONCLUSIVE and not self.findings:
-            texts = InductiveTexts.EXACT_STORES if lost.summary == CUT_STORE else InductiveTexts.POINTER_CHECKS
-            second = build_inductive(self.ctx, texts, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
-            if second.built and self.lost_access(steps, second) is None:
-                self.absorb_build(second)
-                lost = None
+            lost = self.build_again(steps, lost)
         return lost or self.verify(steps) or self.vacuity(steps)
 
+    def build_again(self, steps: ToolSteps, lost: BuildProblem) -> BuildProblem | None:
+        pointer_checks, stores, blocks_of_bytes = False, frozenset(), BLOCKS_OF_BYTES_NOTE in self.details["notes"]
+        while True:
+            pointer_checks, stores = pointer_checks or not lost.lost_stores, stores | lost.lost_stores
+            build = build_inductive(self.ctx, pointer_checks=pointer_checks, lost_stores=stores, blocks_of_bytes=blocks_of_bytes)
+            found = self.lost_access(steps, build) if build.built else lost
+            if found is None:
+                self.absorb_build(build)
+                return None
+            if found.lost_stores <= stores and (found.lost_stores or pointer_checks):
+                return found if found.lost_stores else lost
+            lost = found
+
     def lost_access(self, steps: ToolSteps, build: InductiveBuild) -> BuildProblem | None:
-        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees, build.written)
+        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees, build.tables)
 
     def replay_natively(self) -> None:
         harness = CheckedHarness(

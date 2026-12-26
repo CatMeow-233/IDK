@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Iterable
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
-from leanc.backends.cbmc.cut_stores import cut_accesses
+from leanc.backends.cbmc.lost_stores import UnreadableListing, lost_stores, may_lose_bytes
 from leanc.backends.cbmc.output import only_message_value
 from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error
@@ -18,10 +19,11 @@ from leanc.foundation.runner import MIB
 from leanc.rules.clang_nodes import Unit
 from leanc.toolchain.cprover import CproverTool
 
-__all__ = ["ACCESSES_LABEL", "CUT_STORE", "PROGRAM_LABEL", "WrittenObjects", "lost_access_problem", "numbers_without_a_pointer_write"]
+__all__ = ["ACCESSES_LABEL", "PROGRAM_LABEL", "lost_access_problem", "numbers_without_a_pointer_write"]
 
 ACCESSES_LABEL = "verify accesses"
 ACCESSES_FLAGS = ("--program-only", SHOW_POINTS_TO_SETS)
+STORES_LABEL = "verify stores"
 PROGRAM_LABEL = "verify instructions"
 PROGRAM_FLAG = "--show-goto-functions"
 MAX_LISTING_BYTES = 256 * MIB
@@ -43,21 +45,10 @@ REPEATED_READ = (
     f"CBMC can answer two reads through {ANY_ADDRESS}, with one value although the values differ, so the proof would cover too few "
     f"states. {FIXED_POINTER}, or finish all reads (p[0], p[1]) before the pointer moves or memory changes"
 )
-
-CUT_STORE = (
+LOST_STORE = (
     "CBMC loses bytes of a store or of an assigns entry that starts inside one member of a struct and ends behind it, so the member could "
     "keep its old value in the proof; assign the members one by one, or copy the bytes with memcpy(), and name the members in the assigns clause"
 )
-
-
-@dataclass(frozen=True)
-class WrittenObjects:
-    tables: tuple[SymbolTable, ...] = ()
-    heap_is_bytes: bool = False
-    stores_are_exact: bool = False
-
-
-NOTHING_WRITTEN = WrittenObjects()
 
 
 def _writes_no_pointer_target(instruction: dict) -> bool:
@@ -94,16 +85,21 @@ def _unreadable(label: str, why: str) -> BuildProblem:
     return tool_error(f"inductive step '{label}': the listing cannot be read: {why}")
 
 
-def _cut_store_problem(listing: SymexListing, written: WrittenObjects) -> BuildProblem | None:
-    stored = listing.types_made_arbitrary_at_a_known_place if written.stores_are_exact else None
-    if not listing.has_a_store_at_a_known_place or stored == frozenset():
+def _lost_store_problem(steps: ToolSteps, argv: list[str], listing: SymexListing, tables: Collection[SymbolTable]) -> BuildProblem | None:
+    if not may_lose_bytes(listing.messages, tables):
         return None
-    cut = cut_accesses(listing.messages, written.tables, heap_is_bytes=written.heap_is_bytes, stored_types=stored)
-    return inconclusive(Reason.GATE_INCONCLUSIVE, CUT_STORE, cut) if cut else None
+    try:
+        lost = lost_stores(argv, tables, partial(_listing, steps, STORES_LABEL))
+    except UnreadableListing as unreadable:
+        return _unreadable(STORES_LABEL, str(unreadable))
+    if isinstance(lost, BuildProblem) or not lost:
+        return lost or None
+    problem = inconclusive(Reason.GATE_INCONCLUSIVE, LOST_STORE, (store.describe() for store in sorted(lost)))
+    return replace(problem, lost_stores=lost)
 
 
 def lost_access_problem(
-    steps: ToolSteps, program: Path, unwind: int, units: Iterable[Unit], written: WrittenObjects = NOTHING_WRITTEN
+    steps: ToolSteps, program: Path, unwind: int, units: Iterable[Unit], tables: Collection[SymbolTable] = ()
 ) -> BuildProblem | None:
     argv = cbmc_argv(steps, BuildMode.VERIFY, program, unwind)
     text = _listing(steps, ACCESSES_LABEL, [*argv, *ACCESSES_FLAGS])
@@ -123,7 +119,7 @@ def lost_access_problem(
         lost = [write for write in lost if write.step.place.number not in quiet]
     found = lost or list(listing.repeated_reads(names_with_an_address(units)))
     if not found:
-        return _cut_store_problem(listing, written)
+        return _lost_store_problem(steps, argv, listing, tables)
     shown = [access for access in found if not access.step.is_a_check] or found
     details = dict.fromkeys(access.describe() for access in shown)
     return inconclusive(Reason.GATE_INCONCLUSIVE, LOST_WRITE if lost else REPEATED_READ, details, shown[0].location)

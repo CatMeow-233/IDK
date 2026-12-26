@@ -20,9 +20,9 @@ from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEA
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
-    "ASSIGNMENTS", "ATOMIC_ACCESS", "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "PART_OF_A_NUMBER", "READERS", "WRITERS", "LiteralWrite",
-    "literal_test", "literal_writes", "literals_behind_pointers", "pointers_to", "refuse_an_added_name", "writers_used_as_values",
-    "written_through",
+    "ASSIGNMENTS", "ATOMIC_ACCESS", "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "PART_OF_A_NUMBER", "READERS", "WRITERS", "WRITERS_OF_BYTES",
+    "LiteralWrite", "literal_test", "literal_writes", "literals_behind_pointers", "may_be_written_through", "pointers_to",
+    "refuse_an_added_name", "writers_used_as_values", "written_through",
 ]
 
 STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
@@ -45,12 +45,10 @@ POSITION_OF_THE_SIZE = {
     "snprintf": 1,
 }
 STORES_ITS_ARGUMENT = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
-WRITERS: frozenset[str] = frozenset(
-    {
-        "strcpy", "strcat", "strncat", "sprintf", "time", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object",
-        *POSITION_OF_THE_SIZE, *STORES_ITS_ARGUMENT,
-    }
+WRITERS_OF_BYTES: frozenset[str] = frozenset(
+    {"strcpy", "strcat", "strncat", "sprintf", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object", *POSITION_OF_THE_SIZE}
 )
+WRITERS: frozenset[str] = WRITERS_OF_BYTES | STORES_ITS_ARGUMENT | {"time"}
 WRITTEN_ARGUMENTS = dict.fromkeys(STORES_ITS_ARGUMENT, (1,)) | {
     "__atomic_load_n": (), "__atomic_load": (1,), "__atomic_exchange": (0, 2), "__atomic_compare_exchange": (0, 1),
     "__atomic_compare_exchange_n": (0, 1),
@@ -87,7 +85,7 @@ def _is_a_pointer(node: dict) -> bool:
     return "*" in _pointer_type(node)
 
 
-def _may_be_written_through(pointer: dict) -> bool:
+def may_be_written_through(pointer: dict) -> bool:
     spelled = _pointer_type(pointer)
     return _POINTER_TO_CONST_RE.search(spelled) is None and _NO_POINTER_TO_DATA_RE.search(spelled) is None
 
@@ -105,7 +103,7 @@ def _uses_that_keep_no_pointer(node: dict) -> list[dict]:
         return parts[2:]
     if called in FORMAT_ARGUMENT or name.startswith(CPROVER_NAME_PREFIX) and name not in WRITERS:
         return parts[1:]
-    return [part for part in parts[1:] if not _may_be_written_through(part)] if called in READERS else []
+    return [part for part in parts[1:] if not may_be_written_through(part)] if called in READERS else []
 
 
 def _takes_an_address(node: dict) -> bool:
@@ -231,7 +229,7 @@ def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
         if called in POSITION_OF_THE_SIZE:
             yield LiteralWrite(arguments[0], "void *", call=node, size=arguments[POSITION_OF_THE_SIZE[called]])
         else:
-            written = filter(_may_be_written_through, written_through(called, arguments))
+            written = filter(may_be_written_through, written_through(called, arguments))
             yield from (LiteralWrite(pointer, type_text(pointer), called is not None) for pointer in written)
 
 

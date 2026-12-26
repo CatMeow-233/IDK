@@ -945,18 +945,16 @@ __CPROVER_HIDE:;
     __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way_among(dst, 0));
 }
 
-#line 1 "<builtin-library-__VERIFIER_whole_place>"
+#line 1 "<builtin-library-__VERIFIER_hidden_place>"
 #pragma CPROVER check push
 #pragma CPROVER check disable "pointer"
 #pragma CPROVER check disable "pointer-primitive"
 #pragma CPROVER check disable "pointer-overflow"
-const void *__VERIFIER_whole_place(const void *place, __CPROVER_size_t n, _Bool hides)
+const void *__VERIFIER_hidden_place(const void *place)
 {
 __CPROVER_HIDE:;
-    const char *at = place;
-    __CPROVER_bool is_exact = !hides && __VERIFIER_leanc_one_object(at) &&
-                              !__VERIFIER_leanc_cuts_a_member(__CPROVER_OBJECT_SIZE(at), __CPROVER_POINTER_OFFSET(at), n);
-    return is_exact ? at : at + __VERIFIER_leanc_zero_symex_does_not_know();
+    unsigned char leanc_any_byte;
+    return (const char *)place + ((leanc_any_byte & 1) == 2);
 }
 #pragma CPROVER check pop
 

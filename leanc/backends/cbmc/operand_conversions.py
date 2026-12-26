@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, fields, replace
-from enum import StrEnum
 from itertools import chain
 from pathlib import Path
 
@@ -37,7 +36,7 @@ from leanc.rules.missing_checks import (
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
-from leanc.rules.pointer_stores import PointerStore, pointer_stores
+from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
@@ -54,7 +53,7 @@ from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
-    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "InductiveTexts", "ReadUnit", "WholeProgram", "operands_converted", "unit_tree",
+    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "ReadUnit", "WholeProgram", "operands_converted", "unit_tree",
 ]
 
 OPERAND_RULE_ID = "operand-types"
@@ -103,12 +102,6 @@ def _in_parentheses(checks: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
     return tuple(Wrap(check.begin, check.end, "(", ")") for check in checks)
 
 
-class InductiveTexts(StrEnum):
-    FIRST_BUILD = ""
-    POINTER_CHECKS = "_pointers"
-    EXACT_STORES = "_stores"
-
-
 @dataclass(frozen=True)
 class WholeProgram:
     member_arrays: frozenset[str] = frozenset()
@@ -135,7 +128,7 @@ class _Insertions:
     mandatory_behind_pointers: tuple[Wrap, ...] = ()
     order: tuple[Wrap, ...] = ()
     stores: tuple[PointerStore, ...] = ()
-    exact_stores: tuple[Wrap, ...] = ()
+    hidden_places: tuple[Wrap, ...] = ()
 
     @property
     def with_pointer_checks(self) -> _Insertions | None:
@@ -167,7 +160,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.order, *self.statements, *written, *self.exact_stores, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *written, *self.hidden_places, *exact))
 
 
 @dataclass(frozen=True)
@@ -190,19 +183,14 @@ class ReadUnit:
     def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, order=checks))
 
-    def with_exact_stores(self, shortened_records: Collection[str]) -> ReadUnit:
-        exact = tuple(store.exact(shortened_records) for store in self.inserted.stores)
-        return replace(self, inserted=replace(self.inserted, exact_stores=exact))
+    def with_exact_stores(self, lost: Collection[LostStore], records: Collection[str] = ()) -> ReadUnit:
+        hidden = tuple(hidden_places(self.checked, self.inserted.stores, lost, records))
+        return replace(self, inserted=replace(self.inserted, hidden_places=hidden))
 
     @property
     def with_pointer_checks(self) -> ReadUnit | None:
         inserted = self.inserted.with_pointer_checks
         return None if inserted is None else replace(self, inserted=inserted)
-
-    def for_the_build(self, build: InductiveTexts) -> ReadUnit | None:
-        if build is InductiveTexts.POINTER_CHECKS:
-            return self.with_pointer_checks
-        return self.with_exact_stores(()) if build is InductiveTexts.EXACT_STORES else self
 
 
 @dataclass(frozen=True)
@@ -305,16 +293,15 @@ class _Unit:
         )
         mandatory = (*quotient_checks(code, read_again), *other_checks)
         behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
-        truth_values, writes = truth_value_checks(code), literal_writes(code)
+        truth_values, writes, stores = truth_value_checks(code), literal_writes(code), pointer_stores(code)
         optional = (*conversions.checks, *products, *narrowings)
         statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
+        if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         return _Insertions(
-            changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers,
-            stores=pointer_stores(code),
+            changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, pointers, behind_pointers, stores=stores
         )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:

@@ -33,6 +33,8 @@ VACUITY_DEFINE = "-DLEANC_VACUITY_CHECK"
 UNWINDING_ASSERTIONS = "--unwinding-assertions"
 NO_SELF_LOOPS_TO_ASSUMPTIONS = "--no-self-loops-to-assumptions"
 SHOW_POINTS_TO_SETS = "--show-points-to-sets"
+SHOW_BYTE_OPERATIONS = "--show-byte-ops"
+JSON_OUTPUT = "--json-ui"
 COVERAGE_CRITERION = ("--cover", "location")
 PRINT_COVERING_PATHS = ("--show-test-suite", "--trace")
 MALLOC_MAY_FAIL_FLAGS = ("--malloc-may-fail", "--malloc-fail-null")
@@ -128,4 +130,9 @@ def build_cbmc_argv(
     ]
     if _cbmc_accepts_unwinding_assertions(mode):
         argv += [UNWINDING_ASSERTIONS, NO_SELF_LOOPS_TO_ASSUMPTIONS]
-    return [*argv, *_memory_model_args(verification, ctx.tools.cbmc_version), *selection_args(selected), "--json-ui"]
+    return [*argv, *_memory_model_args(verification, ctx.tools.cbmc_version), *selection_args(selected), JSON_OUTPUT]
+
+
+def byte_operations_argv(argv: Sequence[str]) -> list[str]:
+    left_out = {*CHECK_FLAGS.values(), SHOW_POINTS_TO_SETS, JSON_OUTPUT}
+    return [*(argument for argument in argv if argument not in left_out), SHOW_BYTE_OPERATIONS]
