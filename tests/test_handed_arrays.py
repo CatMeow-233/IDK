@@ -5,7 +5,7 @@ import json
 import pytest
 from check_agreement_support import checked_text
 from handed_arrays_support import program_of, wrongly_judged
-from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
+from inductive_build_support import BOUNDED_HARNESS, INDUCTIVE_HARNESS, TALLY, TALLY_HEADER, tally_context, tally_spec_data
 from inductive_gate_support import codes
 from library_model_support import symbol_table
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_source
@@ -140,3 +140,33 @@ def test_a_contract_loop_hands_arrays_over_without_a_new_assigns_target(tmp_path
     assert result.outcome is outcome, result.summary
     if outcome is not Outcome.PASS:
         assert Reason.PROPERTY_UNPROVED in codes(result) and OUTSIDE_THE_NAMED_ARRAY in result.summary
+
+
+PAIR = "#include \"leanc.h\"\n#include \"tally.h\"\n#include <string.h>\nint nondet_int(void);\nstatic struct pair pair;\nint main(void)\n{\n    int n = nondet_int();\n    LEANC_ASSUME(n >= 0 && n <= 4);\n    @\n    LEANC_REACH(\"end\");\n    return 0;\n}\n"
+PAIR_HEADER = "struct pair { int one[4], two[4], end; };\nint tally_below(const int *a, int n, int x);\nint *tally_place(struct pair *pair);\n"
+COUNTED = "#include \"tally.h\"\nint tally_below(const int *a, int n, int x)\n{\n    int c = 0;\n    for (int i = 0; i < n; i++) {\n        if (a[i] < x) { c++; }\n    }\n    return c;\n}\n"
+PLACED = "#include \"tally.h\"\nint *tally_place(struct pair *pair)\n{\n    return pair->one;\n}\n"
+ONLY_ONE_HARNESS = {
+    "parameter": ("tally_below", COUNTED, "(void)tally_below(pair.one, n + @, 0);", OUTSIDE_THE_POINTED_ARRAY),
+    "result": ("tally_place", PLACED, "int *one = tally_place(&pair); memset(one, 0, (size_t)(n + @) * sizeof *one);", OUTSIDE_THE_NAMED_ARRAY),
+}
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("more, outcome", [("0", Outcome.PASS), ("1", Outcome.INCONCLUSIVE)])
+@pytest.mark.parametrize("bounded", ["another array", "the same array"])
+@pytest.mark.parametrize("name", ONLY_ONE_HARNESS)
+def test_the_inductive_harness_hands_arrays_over_whatever_the_bounded_one_does(tmp_path, name, bounded, more, outcome):
+    function, text, call, failure = ONLY_ONE_HARNESS[name]
+    source = tmp_path / "tally.c"
+    source.write_text(text, encoding="utf-8")
+    loops = [CONTRACT | {"line": 5, "assigns": ["i", "c"]}] if text == COUNTED else []
+    plain = "int own[4] = {0}; (void)tally_below(own, n, 0);" if text == COUNTED else "(void)tally_place(&pair);"
+    harnesses = {INDUCTIVE_HARNESS: PAIR.replace("@", call.replace("@", more)), BOUNDED_HARNESS: PAIR.replace("@", call.replace("@", "0") if bounded == "the same array" else plain)}
+    data = tally_spec_data((function,))
+    ctx = tally_context(tmp_path, data=data, source=source, contracts=json.dumps({"loops": loops}), extra={**harnesses, TALLY_HEADER: PAIR_HEADER})
+    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    result = run_inductive(ctx)
+    assert result.outcome is outcome, result.summary
+    if outcome is not Outcome.PASS:
+        assert Reason.PROPERTY_UNPROVED in codes(result) and failure in result.summary

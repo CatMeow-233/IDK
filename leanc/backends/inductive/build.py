@@ -330,21 +330,22 @@ class _Builder:
         return None
 
     def convert_operands(self) -> BuildProblem | None:
-        for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel, pointer_checks=self.pointer_checks)
-            if isinstance(text, BuildProblem):
-                return text
+        for unit in self.editable:
             tree = editable_tree(self.steps, self.root, unit.rel, unit.pp)
             if isinstance(tree, BuildProblem):
                 return tree
             self.result.trees += (tree,)
-            self.editable[position] = replace(unit, pp=text)
         with_probes = self.harness[BuildMode.VACUITY].text
         harness = converted_harness(
             self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, pointer_checks=self.pointer_checks
         )
         if isinstance(harness, BuildProblem):
             return harness
+        for position, unit in enumerate(self.editable):
+            text = converted_text(self.ctx, unit.rel, pointer_checks=self.pointer_checks, every_array=harness.hands_more_arrays_over)
+            if isinstance(text, BuildProblem):
+                return text
+            self.editable[position] = replace(unit, pp=text)
         self.result.trees += (harness.tree,)
         self.result.order = harness.order
         self.literals = harness.literals

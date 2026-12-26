@@ -14,6 +14,7 @@ from leanc.backends.inductive.problems import BuildProblem, of_the_tool, tool_er
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
+from leanc.rules.array_flows import concerns, followed_slots
 from leanc.rules.clang_nodes import Unit
 from leanc.specs.model import MANDATORY_CHECKS
 
@@ -40,6 +41,7 @@ class ConvertedHarness:
     tree: Unit
     order: OpenOrder
     literals: frozenset[str]
+    hands_more_arrays_over: bool = False
 
 
 def _clang(steps: ToolSteps) -> ClangRunner:
@@ -61,6 +63,7 @@ def converted_harness(
     elsewhere = checked_program(steps.ctx)
     [read] = with_arrays_handed_over([read], elsewhere.array_flows)
     program = elsewhere | read.tells
+    only_here = followed_slots(program.array_flows) - followed_slots(elsewhere.array_flows)
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))
     checked = read.with_pointer_checks if pointer_checks else read
@@ -74,4 +77,5 @@ def converted_harness(
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
             return tool_error(problem.format(parts=", ".join(sorted(unread))))
-    return ConvertedHarness({BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}, read.tree, order, program.literals)
+    texts = {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}
+    return ConvertedHarness(texts, read.tree, order, program.literals, concerns(elsewhere.array_flows, only_here))

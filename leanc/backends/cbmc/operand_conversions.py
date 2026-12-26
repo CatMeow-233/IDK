@@ -16,7 +16,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
-from leanc.rules.array_flows import concerns, followed_slots
+from leanc.rules.array_flows import concerns, every_slot, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
@@ -194,9 +194,10 @@ class ReadUnit:
         return None if inserted is None else replace(self, inserted=inserted)
 
 
-def with_arrays_handed_over(units: Iterable[ReadUnit], elsewhere: Collection[str] = ()) -> list[ReadUnit]:
+def with_arrays_handed_over(units: Iterable[ReadUnit], elsewhere: Collection[str] = (), *, by_any_harness: bool = False) -> list[ReadUnit]:
     units = list(units)
-    followed = followed_slots(frozenset(elsewhere).union(*(unit.tells.array_flows for unit in units)))
+    flows = frozenset(elsewhere).union(*(unit.tells.array_flows for unit in units))
+    followed = every_slot(flows) if by_any_harness else followed_slots(flows)
     return [unit.following(followed) if unit.following and concerns(unit.tells.array_flows, followed) else unit for unit in units]
 
 

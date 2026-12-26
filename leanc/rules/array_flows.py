@@ -12,7 +12,7 @@ from leanc.rules.clang_nodes import CALL, PARAMETER_DECL, called_function
 from leanc.rules.clang_tree import children
 from leanc.rules.pointer_sources import CastOfAPlace, PointerVariables, Source, sources, table_of
 
-__all__ = ["ARRAY", "CHECKED_PLACE", "RESULT", "Origins", "concerns", "flow", "followed_slots", "number_of", "slot"]
+__all__ = ["ARRAY", "CHECKED_PLACE", "RESULT", "Origins", "concerns", "every_slot", "flow", "followed_slots", "number_of", "slot"]
 
 ARRAY, CHECKED_PLACE, RESULT = "an array", "a checked place", "result"
 TO, DIGITS_OF_A_NUMBER = " -> ", 16
@@ -48,8 +48,12 @@ def followed_slots(flows: Collection[str]) -> frozenset[str]:
     return frozenset(_reached(steps, ARRAY) & _reached(backwards, CHECKED_PLACE)) - {ARRAY, CHECKED_PLACE}
 
 
+def every_slot(flows: Collection[str]) -> frozenset[str]:
+    return frozenset(place for step in flows for place in step.split(TO)) - {ARRAY, CHECKED_PLACE}
+
+
 def concerns(flows: Collection[str], followed: Collection[str]) -> bool:
-    return any(place in followed for step in flows for place in step.split(TO))
+    return not every_slot(flows).isdisjoint(followed)
 
 
 class _Reached(NamedTuple):
