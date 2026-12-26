@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: xs6-words-of-a-short-frame
+version: 1
+title: checksum of a packet
+requirement: |
+  Return the checksum of the first two words of the packet, or 0 without memory.
+language: {name: c, standard: c17}
+target:
+  function: checksum_of
+  signature: "uint32_t checksum_of(const struct packet *packet)"
+  returns: {type: "uint32_t", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the checksum is the one of the two words"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/frame.c]
+  headers: [include/frame.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_frame.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/frame_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, cbmc]

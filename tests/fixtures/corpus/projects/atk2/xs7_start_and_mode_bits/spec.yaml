@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: xs7-start-and-mode-bits
+version: 1
+title: opened channel
+requirement: |
+  Write kind 1 and id 2 into the channel and set the mode of its control block; the base stays as it is.
+language: {name: c, standard: c17}
+target:
+  function: channel_opened
+  signature: "void channel_opened(struct channel *channel, uint8_t level)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the base is unchanged"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/channel.c]
+  headers: [include/channel.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_channel.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/channel_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, cbmc]

@@ -1,0 +1,40 @@
+leanc_spec: 1
+spec_id: xs6x-word-of-a-name-after-the-loop
+version: 1
+title: signed packet
+requirement: |
+  Store the checksum of the bytes and of the end of the name in the packet; the port stays as it is.
+language: {name: c, standard: c17}
+target:
+  function: packet_signed
+  signature: "void packet_signed(struct packet *packet, const uint8_t *in, size_t n)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the port is unchanged"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/packet.c]
+  headers: [include/packet.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_packet.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/packet_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+inductive:
+  harness: harness/packet_inductive.c
+  contracts: inductive/loops.json
+  functions: [packet_signed]
+gates: [compile, cbmc, inductive]
