@@ -7,7 +7,7 @@ import pytest
 from cbmc_support import make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.argv import MODES, VERIFY_MODES
+from leanc.backends.cbmc.argv import MODES, MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES
 from leanc.backends.cbmc.library_models import TEXT_SCAN, library_models
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT, ProgramInputs, with_library_models
@@ -71,15 +71,15 @@ def test_every_cbmc_run_reads_only_the_preprocessed_units_of_its_mode(tmp_path):
     assert "leanc_reach" not in (root / "verify" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
 
 
-def test_only_the_verify_runs_scan_the_texts_that_the_calls_check(tmp_path):
+def test_only_the_verify_runs_and_the_search_for_bounds_scan_the_texts_that_the_calls_check(tmp_path):
     ctx = _context(tmp_path, "count_zeros_harness")
     prepared = ProgramInputs(as_preprocessed=(), verify=("verify.i",), vacuity=("vacuity.i",), sites=(), library=("other.i",))
     for functions, reads_another_text in (({"puts", TEXT_ENDS}, True), ({"puts"}, False)):
         text = library_models(functions, (), malloc_may_fail=False, objects=lambda: None).text
         inputs = with_library_models(ctx, prepared, text)
         texts = {mode: [Path(unit).read_text(encoding="utf-8") for unit in inputs.for_mode(mode)[2:]] for mode in MODES}
-        assert {mode: inputs.for_mode(mode)[:2] for mode in MODES} == {mode: ("vacuity.i" if mode == "vacuity" else "verify.i", "other.i") for mode in MODES}
-        assert all((text in read) == (mode in VERIFY_MODES or not reads_another_text) for mode, read in texts.items())
+        assert {mode: inputs.for_mode(mode)[:2] for mode in MODES} == {mode: ("vacuity.i" if mode in VACUITY_MODES else "verify.i", "other.i") for mode in MODES}
+        assert all((text in read) == (mode in MODES_WITH_THE_TEXT_SCANS or not reads_another_text) for mode, read in texts.items())
         assert {read.replace("place <= length && 1)", f"place <= length && {TEXT_SCAN})") for [read] in texts.values()} == {text}
 
 

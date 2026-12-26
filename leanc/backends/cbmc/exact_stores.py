@@ -5,6 +5,7 @@ from collections.abc import Collection
 from dataclasses import replace
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, build_cbmc_argv
+from leanc.backends.cbmc.bounded_runs import run_at_the_needed_bounds
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
@@ -49,7 +50,7 @@ def _lost(gate: CbmcGate) -> frozenset[LostStore] | ToolProblem:
         return auxiliary_run_problem(f"cbmc ({BYTE_OPERATIONS})", proc, gate.limits) or proc.stdout
 
     try:
-        return lost_stores(build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify")), gate.tables, listing)
+        return lost_stores(build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify"), smaller=gate.smaller_bounds), gate.tables, listing)
     except UnreadableListing as unreadable:
         return ToolProblem(Outcome.ERROR, f"the {BYTE_OPERATIONS} that CBMC lists cannot be read: {unreadable}")
 
@@ -79,7 +80,7 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     lost = _lost_in(gate, run)
     if isinstance(lost, frozenset) and not records and {(store.file, store.line) for store in lost} <= _outside_their_objects(run):
         return run, None
-    left = lost
+    left, listed_at = lost, gate.smaller_bounds
     if isinstance(lost, frozenset):
         gate.inputs = with_exact_stores(gate.ctx, as_written, lost, records)
         left = _lost(gate)
@@ -90,11 +91,13 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     gate.ctx.pool.discard()
     described = _described(lost, records)
     gate.note(STORE_RUN.format(lost=described))
-    exact, problem = gate.execute_checked("stores")
+    exact, problem = run_at_the_needed_bounds(gate, "stores")
     results = None if problem else gate.results_that_count(exact)
     if results is None:
         problem = problem or ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
         return exact, replace(problem, summary=NO_STORE_RUN.format(problem=problem.summary, lost=described))
     exact.output.results = results
     gate.runs["verify"] = exact
+    if listed_at and not exact.smaller:
+        hold_lost_stores(gate, exact)
     return exact, None

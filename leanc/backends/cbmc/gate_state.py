@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
-from leanc.backends.cbmc.argv import COVER_MODES, Mode, build_cbmc_argv, compile_translation
+from leanc.backends.cbmc.argv import COVER_MODES, VERIFY_MODES, Mode, build_cbmc_argv, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
     UNDECLARED_CONSEQUENCE,
@@ -40,6 +40,7 @@ from leanc.backends.cbmc.library_models import (
     library_models,
     refused_calls,
 )
+from leanc.backends.cbmc.loop_bounds import BoundsSearch, SearchBeside, entries_without_effect
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
@@ -72,6 +73,9 @@ from leanc.toolchain.cprover import unmeasured_bounded_release
 MAX_RECORDED_WARNINGS = 50
 ASSIGNED_CONDITION_WARNING = "assignment where Boolean argument is expected"
 UNMEASURED_RELEASE_RULE_ID = "unmeasured-cbmc-release"
+UNWINDSET_RULE_ID = "unwindset"
+LOOP_BOUNDS_DETAIL = "loop_bounds"
+SEARCH_NOTE = "search for smaller loop bounds; no verdict comes from this run"
 
 
 @dataclass(frozen=True)
@@ -99,6 +103,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "checks": ctx.spec.effective_cbmc_checks(),
         "unwind": verification.unwind,
         "unwindset": dict(verification.unwindset),
+        LOOP_BOUNDS_DETAIL: {"used": {}, "search": None},
         "malloc_may_fail": verification.malloc_may_fail,
         "object_bits": verification.object_bits,
         "properties_total": 0,
@@ -156,6 +161,8 @@ class CbmcGate:
     held_problems: list[ToolProblem] = field(default_factory=list)
     assigned_conditions: list[AssignedCondition] = field(default_factory=list)
     harness_conditions: list[AssignedCondition] = field(default_factory=list)
+    smaller_bounds: Mapping[str, int] = field(default_factory=dict)
+    search: BoundsSearch | None = None
 
     @classmethod
     def start(cls, ctx: BackendContext) -> CbmcGate:
@@ -208,6 +215,7 @@ class CbmcGate:
             unreached_code=self.details["unreached_code"],
             own_models=self.details["library_models"]["own"],
             native_replay=self.details["native_replay"],
+            smaller_bounds=self.runs["verify"].smaller if "verify" in self.runs else {},
         )
         self.details["assumptions"] = scope + solver_statements(self.details["solver"])
         return StageResult(
@@ -311,8 +319,15 @@ class CbmcGate:
     def start_ahead(self, mode: Mode, limits: Limits | None = None) -> None:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")
-        argv = build_cbmc_argv(self.ctx, mode=mode, inputs=self.inputs.for_mode(mode))
-        self.ctx.ahead(argv, **analysis_options(self.ctx, mode, limits or self.limits))
+        argv = build_cbmc_argv(self.ctx, mode=mode, inputs=self.inputs.for_mode(mode), smaller=self.smaller_bounds)
+        self.ctx.ahead(argv, beside=self.search_beside(mode), **analysis_options(self.ctx, mode, limits or self.limits))
+
+    def search_beside(self, mode: Mode) -> SearchBeside | None:
+        if mode not in VERIFY_MODES or self.smaller_bounds or (self.search is not None and self.search.end is not None):
+            return None
+        argv = build_cbmc_argv(self.ctx, mode="bounds", inputs=self.inputs.for_mode(mode))
+        command = self.ctx.command(argv, **analysis_options(self.ctx, "bounds", self.limits))
+        return SearchBeside(command, self.ctx.spec.verification, dict(self.search.tried) if self.search is not None else {})
 
     def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:
@@ -320,10 +335,14 @@ class CbmcGate:
         if mode not in self.reserved:
             self.reserve_record(mode)
         record = self.reserved.pop(mode)
-        run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode), record.log_name, selected)
+        inputs, beside = self.inputs.for_mode(mode), self.search_beside(mode)
+        run = execute_cbmc(self.ctx, mode, limits or self.limits, inputs, record.log_name, selected, self.smaller_bounds, beside)
         self.invocations.insert(record.position, run.invocation)
+        if run.proc.beside is not None:
+            self.record_search(run.proc.beside, record.position + 1)
         self.runs[mode] = run
         self.details["argv"][mode] = run.argv
+        self.details[LOOP_BOUNDS_DETAIL]["used"] |= {mode: run.smaller}
         self.details["raw"][mode] = run.raw_ref
         self.details["cost"][mode] = cost_figures(run.output)
         if not run.proc.timed_out:
@@ -334,6 +353,11 @@ class CbmcGate:
             self.details["cbmc_version"] = program_version(run.output.program)
         self.platform = self.platform or run.output.platform
         return run
+
+    def record_search(self, search: BoundsSearch, position: int) -> None:
+        self.search = search
+        self.invocations[position:position] = [proc.to_invocation(TOOL, note=SEARCH_NOTE) for proc in search.rounds]
+        self.details[LOOP_BOUNDS_DETAIL]["search"] = search.detail()
 
     def execute_checked(
         self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None
@@ -387,6 +411,12 @@ class CbmcGate:
             if isinstance(location, dict) and isinstance(location.get("function"), str):
                 callers.add(location["function"])
         return callers
+
+    def report_entries_without_effect(self, run: CbmcRun) -> None:
+        for text in entries_without_effect(run.output, self.ctx.spec.verification.unwindset):
+            if text not in self.details["cbmc_warnings"]:
+                self.details["cbmc_warnings"].append(text)
+            self.diagnostics.append(Diagnostic(tool=TOOL, rule_id=UNWINDSET_RULE_ID, message=text))
 
     def record_warnings(self, run: CbmcRun) -> None:
         for warning in run.output.warnings:

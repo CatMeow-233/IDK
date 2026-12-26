@@ -12,7 +12,7 @@ from inductive_iset_support import iset_project
 from integrity_support import SOURCE, by_rule, integrity_gate
 
 from leanc.backends.cbmc import gate as cbmc_gate
-from leanc.backends.cbmc import second_solver
+from leanc.backends.cbmc import loop_bounds, second_solver
 from leanc.backends.cbmc.native_replay import _Replay
 from leanc.cli import JOBS_VARIABLE, MAX_JOBS, build_parser, main
 from leanc.foundation.run_ahead import RunAhead, default_jobs
@@ -78,6 +78,7 @@ def approved(tmp_path, needs_toolchain):
 def test_the_record_and_the_files_do_not_depend_on_the_number_of_jobs(approved, monkeypatch, name):
     monkeypatch.setattr(context, "memory_budget_mb", lambda: 1 << 20)
     monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", LONG_ENOUGH_ON_A_BUSY_MACHINE_S)
+    monkeypatch.setattr(loop_bounds, "FIRST_LOOK_S", LONG_ENOUGH_ON_A_BUSY_MACHINE_S)
     wall_clock_out_of_reach(monkeypatch)
     unused: list[tuple[str, ...]] = []
     started: list[tuple[str, ...]] = []

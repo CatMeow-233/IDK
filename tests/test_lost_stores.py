@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from cbmc_model_text_support import model_texts
 from enum_operand_support import SOURCE, DirectRuns, enum_context
+from loop_bounds_support import search_at_once, used_bounds
 from record_layout_support import HARNESS, layout_project
 
 from leanc.backends.cbmc import exact_stores, run_cbmc
@@ -444,14 +445,43 @@ def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch)
     monkeypatch.setattr(exact_stores, "_lost_in", lambda *_: left.pop(0))
     monkeypatch.setattr(exact_stores, "_lost", lambda *_: left.pop(0))
     monkeypatch.setattr(exact_stores, "with_exact_stores", lambda *_: "exact texts")
+    monkeypatch.setattr(exact_stores, "run_at_the_needed_bounds", lambda gate, mode: (exact, None))
     done = []
     gate = SimpleNamespace(
         inputs=SimpleNamespace(unconverted=None, read=()), ctx=SimpleNamespace(pool=SimpleNamespace(discard=lambda: done.append("discard"))),
-        runs={"verify": first}, note=done.append, execute_checked=lambda mode: (exact, None), results_that_count=lambda run: ["counts"],
+        runs={"verify": first}, note=done.append, smaller_bounds={}, results_that_count=lambda run: ["counts"],
     )
     assert exact_stores.run_with_exact_stores(gate, first) == (exact, None)
     assert (gate.runs["verify"], exact.output.results, gate.inputs) == (exact, ["counts"], "exact texts")
     assert done[0] == "discard" and "src/w.c:12" in done[1]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("is_shown", [True, False])
+def test_the_list_of_lost_stores_covers_the_bounds_of_the_run_that_counts(tmp_path, monkeypatch, is_shown):
+    listed_at, listing, finished = [], exact_stores._lost, CbmcGate.execute
+
+    def listed(gate):
+        listed_at.append(dict(gate.smaller_bounds))
+        return listing(gate)
+
+    def judged(gate, mode, *given):
+        run = finished(gate, mode, *given)
+        for item in run.output.results or []:
+            item["status"] = "UNKNOWN" if mode == "stores" and run.smaller and not is_shown and ".unwind." in item["property"] else item["status"]
+        return run
+
+    search_at_once(monkeypatch)
+    monkeypatch.setattr(exact_stores, "_lost", listed)
+    monkeypatch.setattr(CbmcGate, "execute", judged)
+    ctx = layout_project(tmp_path, source=FIELDS.replace("STORE", f"{CUT} tally.total = 0;"))
+    ctx.spec.verification.unwind = 20
+    result = run_cbmc(ctx)
+    used = used_bounds(result)
+    smaller = used["verify"]
+    assert result.outcome is Outcome.PASS, result.summary
+    assert "w_tally.0" in smaller and used["stores"] == used["vacuity"] == (smaller if is_shown else {})
+    assert listed_at == [smaller, smaller] + ([] if is_shown else [{}])
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from enum_operand_support import SOURCE
 from known_object_support import DECLARATIONS, both_runs, program, read_unit
+from loop_bounds_support import search_at_once, used_bounds
 from record_layout_support import HARNESS, layout_project
 
 from leanc.backends.cbmc import exact_stores, run_cbmc
@@ -355,6 +356,37 @@ def test_a_second_run_that_reaches_a_limit_is_no_refusal_of_a_pointer(tmp_path, 
     result = run_cbmc(layout_project(tmp_path, source=BOX))
     assert result.outcome is outcome and why in result.summary and "first run found nothing wrong" in result.summary, result.summary
     assert result.details["unknown_pointers"] and UNKNOWN_OBJECT not in result.summary
+
+
+LOOP_IN_THE_BOX = BOX.replace("return *b->cells;", "unsigned sum = 0;\n    for (size_t i = 0; i < b->count; i++)\n        sum += b->cells[i];\n    return sum;")
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_the_second_run_uses_the_smaller_bounds_and_shows_them_itself(tmp_path, monkeypatch):
+    search_at_once(monkeypatch)
+    result = run_cbmc(layout_project(tmp_path, source=LOOP_IN_THE_BOX))
+    assert result.outcome is Outcome.PASS, result.summary
+    used = used_bounds(result)
+    assert set(used) >= {"verify", "pointers", "vacuity"} and used["pointers"] == used["verify"] == used["vacuity"] and "last_of.0" in used["pointers"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_second_run_that_does_not_show_the_smaller_bounds_runs_again_with_the_approved_ones(tmp_path, monkeypatch):
+    finished = CbmcGate.execute
+
+    def not_shown(gate, mode, *given):
+        run = finished(gate, mode, *given)
+        for item in run.output.results or []:
+            item["status"] = "UNKNOWN" if mode == "pointers" and run.smaller and ".unwind." in item["property"] else item["status"]
+        return run
+
+    search_at_once(monkeypatch)
+    monkeypatch.setattr(CbmcGate, "execute", not_shown)
+    result = run_cbmc(layout_project(tmp_path, source=LOOP_IN_THE_BOX))
+    used = used_bounds(result)
+    covering = {mode: bounds for mode, bounds in used.items() if mode in ("coverage", "paths")}
+    assert result.outcome is Outcome.PASS and used["verify"] and used["pointers"] == used["vacuity"] == {}, result.summary
+    assert all(bounds == used["verify"] for bounds in covering.values()) and covering
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

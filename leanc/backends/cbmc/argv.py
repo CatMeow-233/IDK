@@ -44,9 +44,15 @@ NO_MALLOC_MAY_FAIL_FLAG = "--no-malloc-may-fail"
 CBMC_DEFAULT_MALLOC_MAY_FAIL_MAJOR = 6
 _CBMC_MAJOR_RE = re.compile(r"^\s*(\d+)\.")
 
-Mode = Literal["verify", "stores", "pointers", "vacuity", "coverage", "paths"]
-MODES: tuple[str, ...] = ("verify", "stores", "pointers", "vacuity", "coverage", "paths")
+SLICE_FORMULA = "--slice-formula"
+ONLY_UNWINDING_ASSERTIONS = ("--no-assertions", SLICE_FORMULA)
+
+Mode = Literal["verify", "stores", "pointers", "bounds", "vacuity", "sliced", "coverage", "paths"]
+MODES: tuple[str, ...] = ("verify", "stores", "pointers", "bounds", "vacuity", "sliced", "coverage", "paths")
 VERIFY_MODES = ("verify", "stores", "pointers")
+MODES_WITH_THE_TEXT_SCANS = (*VERIFY_MODES, "bounds")
+VACUITY_MODES = ("vacuity", "sliced")
+APPROVED_BOUNDS: Mapping[str, int] = {}
 COVER_MODES = ("coverage", "paths")
 
 
@@ -70,8 +76,10 @@ def _property_check_flags(spec: Spec) -> list[str]:
 
 
 def _mode_args(spec: Spec, mode: Mode) -> list[str]:
-    if mode == "vacuity":
-        return []
+    if mode in VACUITY_MODES:
+        return [SLICE_FORMULA] if mode == "sliced" else []
+    if mode == "bounds":
+        return [*ONLY_UNWINDING_ASSERTIONS]
     if mode in VERIFY_MODES:
         return [*_property_check_flags(spec), SHOW_POINTS_TO_SETS]
     return [*COVERAGE_CRITERION, *(PRINT_COVERING_PATHS if mode == "paths" else ())]
@@ -88,9 +96,13 @@ def _bounds_of_the_checks(unwind: int, bounds: Mapping[str, int]) -> dict[str, i
     return found | ({LOOP_OF_THE_ARRAY_CHECK: max(unwind, max(of_strings) // CHARACTERS_OF_A_TURN + 2)} if of_strings else {})
 
 
-def _unwind_args(verification: VerificationConfig) -> list[str]:
+def approved_bounds(verification: VerificationConfig) -> dict[str, int]:
+    return _bounds_of_the_checks(verification.unwind, verification.unwindset) | verification.unwindset
+
+
+def unwind_args(verification: VerificationConfig, smaller: Mapping[str, int] = APPROVED_BOUNDS) -> list[str]:
     args = ["--unwind", str(verification.unwind)]
-    bounds = _bounds_of_the_checks(verification.unwind, verification.unwindset) | verification.unwindset
+    bounds = {**approved_bounds(verification), **smaller}
     if bounds:
         args += ["--unwindset", ",".join(f"{loop}:{bound}" for loop, bound in sorted(bounds.items()))]
     return args
@@ -119,7 +131,12 @@ def cbmc_source_args(ctx: BackendContext) -> list[str]:
 
 
 def build_cbmc_argv(
-    ctx: BackendContext, *, mode: Mode = "verify", inputs: Sequence[str], selected: Sequence[str] = ()
+    ctx: BackendContext,
+    *,
+    mode: Mode = "verify",
+    inputs: Sequence[str],
+    selected: Sequence[str] = (),
+    smaller: Mapping[str, int] = APPROVED_BOUNDS,
 ) -> list[str]:
     if mode not in MODES:
         raise ValueError(f"unknown CBMC mode {mode!r} (expected one of {', '.join(MODES)})")
@@ -135,7 +152,7 @@ def build_cbmc_argv(
         *inputs,
         *compile_translation(spec).semantic_args,
         *_mode_args(spec, mode),
-        *_unwind_args(verification),
+        *unwind_args(verification, smaller),
     ]
     if _cbmc_accepts_unwinding_assertions(mode):
         argv += [UNWINDING_ASSERTIONS, NO_SELF_LOOPS_TO_ASSUMPTIONS]

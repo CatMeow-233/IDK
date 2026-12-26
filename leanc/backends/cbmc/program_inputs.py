@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
-from leanc.backends.cbmc.argv import VERIFY_MODES, Mode
+from leanc.backends.cbmc.argv import MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES, Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, WholeProgram, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
@@ -69,7 +69,6 @@ CONVERTED_SUFFIX = "_converted"
 POINTERS_SUFFIX, STORES_SUFFIX, ARRAYS_SUFFIX = "_pointers", "_stores", "_arrays"
 OPERANDS_DIR = "operands"
 WHOLE_PROGRAM_FILE = "whole_program.json"
-VACUITY_MODE: Mode = "vacuity"
 PARENT_DIR = ".."
 EDITABLE_ROLE = "editable source"
 HARNESS_ROLE = "harness"
@@ -109,10 +108,10 @@ class ProgramInputs:
         return self.vacuity or self.verify
 
     def for_mode(self, mode: Mode) -> tuple[str, ...]:
-        if mode in VERIFY_MODES:
+        if mode in MODES_WITH_THE_TEXT_SCANS:
             return self.verify + self.library
         library = tuple(self.read_by_the_probes.get(path, path) for path in self.library)
-        if mode != VACUITY_MODE:
+        if mode not in VACUITY_MODES:
             return self.verify + library
         if not self.vacuity:
             raise ValueError("the vacuity run was not prepared: no vacuity translation units")

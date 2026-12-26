@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from leanc.backends.cbmc.bounded_runs import run_at_the_needed_bounds
 from leanc.backends.cbmc.exact_stores import hold_lost_stores
 from leanc.backends.cbmc.execution import MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
@@ -49,7 +50,7 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks, *, may_be_numbers: bool)
     if checked is None:
         return []
     gate.inputs = checked
-    run, problem = gate.execute_checked("pointers")
+    run, problem = run_at_the_needed_bounds(gate, "pointers")
     if problem is None and ran_out_of_memory(run):
         problem = ToolProblem(Outcome.ERROR, OUT_OF_MEMORY.format(memory_mb=gate.limits.memory_mb))
     results = None if problem else gate.results_that_count(run)
