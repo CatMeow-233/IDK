@@ -20,6 +20,7 @@ from leanc.rules.library_models import (
     MEASURED_MODELS, MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models,
     refused_models,
 )
+from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
 from leanc.toolchain.context import leanc_runtime_dir
 
 __all__ = [
@@ -176,8 +177,8 @@ class LibraryModels:
 @cache
 def known_object_model(checks: PointerChecks, literals: frozenset[str]) -> str:
     text = (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8")
-    compared = literals if checks.include_comparisons else frozenset()
-    longest = min(max((len(literal.encode()) for literal in compared), default=0), MOST_CHARACTERS_COMPARED)
+    texts = (literal for literal in literals if checks.include_comparisons and not literal.startswith(POINTER_TO_A_CONSTANT))
+    longest = min(max((len(literal.encode()) for literal in texts), default=0), MOST_CHARACTERS_COMPARED)
     return KNOWN_OBJECT_FACTS.format(checks.keep_null, checks is PointerChecks.WITHOUT_OFFSETS, longest) + text
 
 

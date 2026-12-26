@@ -7,13 +7,15 @@ from check_agreement_support import checked_text, whole_program, with_order_chec
 from enum_operand_support import SOURCE
 from front_end_words_support import run_in
 
-from leanc.backends.cbmc.library_models import known_object_model
+from leanc.backends.cbmc.library_models import hidden_place_model, known_object_model
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.rules.constant_sites import constant_sites
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import (
     KNOWN_OBJECT, NO_TRUTH_VALUE, OPEN_ORDER, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
 )
+from leanc.rules.pointer_stores import LostStore
+from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 EVERY_CLASS = ("conversion", "enum-range", "float-overflow", "nan", "unsigned-overflow")
@@ -71,6 +73,28 @@ static inline int *picked(int *cells) {{ int *at; at = cells; return at; }}
 static inline int *chosen(int *cells) {{ return picked(cells); }}
 inline int is_set(const _Bool *flag, int *cells) {{ return *flag ? *chosen(cells) : 0; }}
 """
+TOGETHER = f"""# 1 "{SOURCE}"
+struct frame {{ unsigned long id; _Bool on; unsigned char kind; unsigned short rest; struct frame *next; }};
+struct tail {{ unsigned short high; unsigned char on, kind; }};
+static const unsigned char kinds[2] = {{5, 6}};
+static const unsigned char *kind_of(int i) {{ return &kinds[i & 1]; }}
+static int filled(struct frame *f, int i, unsigned char on)
+{{
+    struct frame *to = 0;
+    for (unsigned at = 0; at < sizeof to; at++) ((unsigned char *)&to)[at] = ((unsigned char *)&f)[at];
+    __asm__ volatile("" : : : "memory");
+    struct tail tail = {{3, on, *kind_of(i)}};
+    *(struct tail *)((unsigned char *)to + 6) = tail;
+    if (i > 3) *(unsigned char *)kind_of(i) = 1;
+    return (to->on ? 10 : 20) + to->kind + (int)(to->id >> 48) * 100;
+}}
+int main(void)
+{{
+    struct frame f = {{0}};
+    __CPROVER_assert(filled(ARGUMENTS) == RESULT, "the result of the build");
+    return 0;
+}}
+"""
 WITHOUT_AN_ASSUMPTION = "int own(int *cells) { _Bool on = 1; int *kept; kept = cells; return is_set(&on, kept); }\n"
 WITH_AN_ASSUMPTION = "int main(void) { _Bool on = 1, copy; int cells[1] = {3}; memcpy(&copy, &on, 1); __CPROVER_assume(is_set(&copy, cells)); return 0; }\n"
 MANDATORY = (ZERO_DIVISOR, OUTSIDE_THE_ARRAY, OUT_OF_RANGE, NO_TRUTH_VALUE, UNSURE_QUOTIENT)
@@ -94,8 +118,12 @@ def _failures(tmp_path, text: str, *, pointers: bool) -> set[str]:
     checks = PointerChecks.WITHOUT_OFFSETS
     checked = whole_program(read.with_pointer_checks(checks)) + known_object_model(checks, frozenset({'"text"'})) if pointers else whole_program(read)
     assert (KNOWN_OBJECT in checked) is pointers and OPEN_ORDER in checked
-    (tmp_path / "unit.i").write_text(checked, encoding="utf-8")
-    done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "3", "--unwinding-assertions"])
+    return _failures_of(tmp_path, checked)
+
+
+def _failures_of(tmp_path, program: str, unwind: int = 3) -> set[str]:
+    (tmp_path / "unit.i").write_text(program, encoding="utf-8")
+    done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", str(unwind), "--unwinding-assertions"])
     assert "VERIFICATION" in done.stdout, done.stdout[-800:] + done.stderr[-800:]
     return set(FAILED_RE.findall(done.stdout))
 
@@ -154,3 +182,30 @@ def test_a_function_that_several_files_define_gets_the_same_checks_in_each(tmp_p
     first, second = (read.text_beside(program).rpartition("\nint ")[0] for read in (editable, harness))
     assert first == second and "__CPROVER_havoc_object(&at)" in first and NO_TRUTH_VALUE in first
     assert NO_TRUTH_VALUE in editable.mandatory_checks_beside(program) and NO_TRUTH_VALUE not in editable.text
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("checks", [PointerChecks.NONE, PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS])
+@pytest.mark.parametrize(
+    "arguments, result, failures",
+    [
+        ("&f, 1, 1", 316, set()),
+        ("&f, 0, 0", 325, set()),
+        ("&f, 1, 1", 16, {"the result of the build"}),
+        ("&f, 1, 2", 316, {NO_TRUTH_VALUE}),
+        ("&f, 5, 1", 316, {WRITES_TO_A_LITERAL}),
+    ],
+)
+def test_the_checks_of_a_copied_pointer_a_store_across_members_a_flag_and_a_table_stand_together(tmp_path, checks, arguments, result, failures):
+    text = TOGETHER.replace("ARGUMENTS", arguments).replace("RESULT", str(result))
+    read = checked_text(tmp_path / "project", text, EVERY_CLASS)
+    every_store = {LostStore(SOURCE, line, "filled") for line in range(1, text.count("\n"))}
+    checked = read.with_exact_stores(every_store).with_pointer_checks(checks)
+    model = known_object_model(checks, read.tells.literals) if checks.are_made else ""
+    assert _failures_of(tmp_path, whole_program(checked) + hidden_place_model() + model, unwind=9) == failures
+
+
+def test_the_name_of_a_const_object_is_no_text_to_compare():
+    texts, checks = frozenset({'"a text"'}), PointerChecks.COPIED_POINTERS
+    assert known_object_model(checks, texts | {f"{POINTER_TO_A_CONSTANT}src_2f_w_2e_c_0_0_kinds"}) == known_object_model(checks, texts)
+    assert known_object_model(checks, frozenset()) != known_object_model(checks, texts)
