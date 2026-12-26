@@ -10,6 +10,7 @@ from leanc.backends.cbmc.compile_flags import (
     translate_compile_options,
 )
 from leanc.backends.cbmc.property_selection import selection_args
+from leanc.rules.library_models import LOOPS_OVER_A_TEXT, LOOP_OF_THE_TEXT_CHECK
 from leanc.specs.model import Spec, VerificationConfig
 from leanc.toolchain.context import BackendContext
 
@@ -78,10 +79,11 @@ def _cbmc_accepts_unwinding_assertions(mode: Mode) -> bool:
 
 
 def _unwind_args(verification: VerificationConfig) -> list[str]:
-    args = ["--unwind", str(verification.unwind)]
-    if verification.unwindset:
-        bounds = ",".join(f"{loop}:{bound}" for loop, bound in sorted(verification.unwindset.items()))
-        args += ["--unwindset", bounds]
+    args, bounds = ["--unwind", str(verification.unwind)], verification.unwindset
+    if of_texts := [bounds[loop] for loop in LOOPS_OVER_A_TEXT if loop in bounds]:
+        bounds = {LOOP_OF_THE_TEXT_CHECK: max(verification.unwind, *of_texts), **bounds}
+    if bounds:
+        args += ["--unwindset", ",".join(f"{loop}:{bound}" for loop, bound in sorted(bounds.items()))]
     return args
 
 

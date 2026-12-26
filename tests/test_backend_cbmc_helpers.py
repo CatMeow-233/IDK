@@ -75,6 +75,18 @@ def test_build_argv_verify_mode(tmp_path):
     assert "-DLEANC_VACUITY_CHECK" not in argv and "--cover" not in argv
 
 
+@pytest.mark.parametrize(
+    ("bounds", "of_the_check"),
+    [({"puts.0": 42, "leanc_text_length.0": 9}, "leanc_text_ends.0:42,"), ({"fputs.0": 3}, "leanc_text_ends.0:7,"), ({"main.0": 42}, "")],
+)
+def test_the_text_check_gets_the_largest_bound_of_a_loop_over_a_text(tmp_path, bounds, of_the_check):
+    ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get", unwind=7, unwindset=bounds)
+    _fake_tools(ctx)
+    argv = build_cbmc_argv(ctx, inputs=UNITS)
+    given = argv[argv.index("--unwindset") + 1]
+    assert ("leanc_text_ends.0" in given) == bool(of_the_check) and of_the_check in f"{given}," and all(f"{loop}:{bound}" in given for loop, bound in bounds.items())
+
+
 def test_build_argv_vacuity_and_coverage_modes(tmp_path):
     ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get")
     _fake_tools(ctx)
