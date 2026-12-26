@@ -8,7 +8,7 @@ from enum_operand_support import SOURCE
 from known_object_support import DECLARATIONS, both_runs, program, read_unit
 from record_layout_support import HARNESS, layout_project
 
-from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc import exact_stores, run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.operand_conversions import PointerChecks
@@ -21,6 +21,7 @@ from leanc.foundation.status import Outcome
 from leanc.lang.c_expr import ClauseKind, parse_clause, used_pointers
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.loop_contracts import LoopContract
+from leanc.rules.pointer_stores import LostStore
 from leanc.rules.pointer_uses import COMPARED, KNOWN_OBJECT_CHECK, MOVED_POINTER, NO_KNOWN_PLACE, known_place, not_null
 
 MAYBE = "nondet_bool() ? &{0} : ({1} *)0"
@@ -308,6 +309,15 @@ def test_the_bounded_gate_accepts_a_field_behind_a_null_check(tmp_path):
     result = run_cbmc(layout_project(tmp_path, source=BOX))
     assert result.outcome is Outcome.PASS and result.details["unknown_pointers"] == [], result.summary
     assert result.details["raw"]["pointers"] != result.details["raw"]["verify"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_store_that_only_the_second_run_loses_keeps_the_gate_from_passing(tmp_path, monkeypatch):
+    lost = frozenset({LostStore("src/w.c", 9, "w_tally")})
+    monkeypatch.setattr(exact_stores, "may_lose_bytes", lambda *_: True)
+    monkeypatch.setattr(exact_stores, "lost_stores", lambda argv, *_: lost if any("verify_pointers" in argument for argument in argv) else frozenset())
+    result = run_cbmc(layout_project(tmp_path, source=BOX))
+    assert result.outcome is Outcome.INCONCLUSIVE and "src/w.c:9" in result.details["store_problem"], result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

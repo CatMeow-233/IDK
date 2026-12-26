@@ -14,6 +14,7 @@ from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.known_objects import SecondRun
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
+from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
@@ -64,6 +65,7 @@ from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.inserted_checks import KNOWN_OBJECT
 from leanc.rules.pointer_bytes import copied_pointers
+from leanc.rules.pointer_stores import LostStore
 from leanc.toolchain.context import BackendContext
 
 TOOL = "cbmc"
@@ -101,6 +103,7 @@ class _Gate:
     findings: list[Finding] = field(default_factory=list)
     runs: _Runs = field(default_factory=_Runs)
     misread_names: dict[str, list[Diagnostic]] = field(default_factory=dict)
+    exact_stores: frozenset[LostStore] = frozenset()
 
     def absorb_build(self, build: InductiveBuild) -> None:
         self.build = build
@@ -288,25 +291,41 @@ class _Gate:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
-        copied, lost = copied_pointers(self.build.trees), self.lost_access(steps, self.build)
+        lost = self.lost_access(steps, self.build)
+        if lost is not None and lost.lost_stores and not self.findings:
+            lost = self.build_again(steps, PointerChecks.NONE, lost)
+        copied = copied_pointers(self.build.trees)
         if lost is None and not copied.names:
             return self.verify(steps) or self.vacuity(steps)
         refusal = lost or inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied.listed(), are_copied=True).message)
-        if refusal.outcome is not Outcome.INCONCLUSIVE or self.findings:
+        if refusal.outcome is not Outcome.INCONCLUSIVE or refusal.lost_stores or self.findings:
             return refusal
         second, diagnostics = SecondRun.of(copied, is_refused=lost is not None), list(self.diagnostics)
         for checks in second.ways:
-            with_checks = build_inductive(self.ctx, checks, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
-            if with_checks.built and self.lost_access(steps, with_checks, are_checked=second.may_be_numbers) is None:
-                self.findings, self.diagnostics, self.runs = [], list(diagnostics), _Runs(self.runs.unwind)
-                self.absorb_build(with_checks)
+            self.findings, self.diagnostics, self.runs = [], list(diagnostics), _Runs(self.runs.unwind)
+            still_lost = self.build_again(steps, checks, refusal, are_checked=second.may_be_numbers)
+            if still_lost is None:
                 problem = self.verify(steps)
                 if problem is not None or checks is second.ways[-1] or all(map(_knows_the_object, self.runs.checks)):
                     return problem or self.vacuity(steps)
+            elif still_lost.lost_stores:
+                refusal = still_lost
         return refusal
 
+    def build_again(self, steps: ToolSteps, checks: PointerChecks, lost: BuildProblem, *, are_checked: bool = False) -> BuildProblem | None:
+        while True:
+            self.exact_stores |= lost.lost_stores
+            build = build_inductive(self.ctx, checks, self.exact_stores, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
+            found = self.lost_access(steps, build, are_checked=are_checked) if build.built else lost
+            if found is None:
+                self.absorb_build(build)
+            if found is None or found.lost_stores <= self.exact_stores:
+                return found
+            lost = found
+
     def lost_access(self, steps: ToolSteps, build: InductiveBuild, *, are_checked: bool = False) -> BuildProblem | None:
-        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees, are_checked=are_checked)
+        program, unwind = build.verify.instrumented, self.runs.unwind
+        return lost_access_problem(steps, program, unwind, build.trees, build.tables, are_checked=are_checked)
 
     def replay_natively(self) -> None:
         harness = CheckedHarness(

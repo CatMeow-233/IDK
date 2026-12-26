@@ -959,6 +959,19 @@ __CPROVER_HIDE:;
     __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way_among(dst, 0));
 }
 
+#line 1 "<builtin-library-__VERIFIER_hidden_place>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer"
+#pragma CPROVER check disable "pointer-primitive"
+#pragma CPROVER check disable "pointer-overflow"
+const void *__VERIFIER_hidden_place(const void *place)
+{
+__CPROVER_HIDE:;
+    unsigned char leanc_any_byte;
+    return (const char *)place + ((leanc_any_byte & 1) == 2);
+}
+#pragma CPROVER check pop
+
 #line 1 "<builtin-library-isalnum>"
 static int leanc_character_class(int c, int bit);
 

@@ -16,8 +16,9 @@ from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, CODE_TYPE_ID, IDENTI
 from leanc.backends.cbmc.text_models import CHECKS_ON_AGAIN, with_formats_read, with_formats_written
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, LOCALE_CHANGERS, MEASURED_MODELS,
-    MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models, refused_models,
+    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS,
+    MEASURED_MODELS, MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models,
+    refused_models,
 )
 from leanc.toolchain.context import leanc_runtime_dir
 
@@ -41,6 +42,7 @@ __all__ = [
     "beside_the_block_sizes",
     "called_library_functions",
     "formats_in_use",
+    "hidden_place_model",
     "inductive_library",
     "known_object_model",
     "library_models",
@@ -248,6 +250,10 @@ def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: b
     known = _objects_text(objects, ends, blocks_are_bytes=blocks_are_bytes, blocks_apart=blocks_apart)
     by_type = [_without_elements_text(objects), _cuts_text(objects), _ends_text(ends), sections[typed_blocks], known_object]
     return "".join([known, sections[MEMORY_SECTION], *by_type, CHECKS_ON_AGAIN])
+
+
+def hidden_place_model() -> str:
+    return model_sections()[HIDDEN_PLACE]
 
 
 def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[str], frozenset[str]]:

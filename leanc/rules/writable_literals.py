@@ -16,12 +16,13 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value, copied
-from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS, TEXT_WRITERS
+from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, HIDDEN_PLACE, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS, TEXT_WRITERS
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
-    "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "READERS", "WRITERS", "LiteralWrite", "literal_test", "literal_writes",
-    "literals_behind_pointers", "refuse_names_of_added_functions", "writers_used_as_values",
+    "ASSIGNMENTS", "ATOMIC_ACCESS", "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "PART_OF_A_NUMBER", "READERS", "WRITERS", "WRITERS_OF_BYTES",
+    "LiteralWrite", "literal_test", "literal_writes", "literals_behind_pointers", "may_be_written_through", "pointers_to",
+    "refuse_names_of_added_functions", "writers_used_as_values", "written_through",
 ]
 
 STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
@@ -44,12 +45,10 @@ POSITION_OF_THE_SIZE = {
     "snprintf": 1,
 }
 STORES_ITS_ARGUMENT = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
-WRITERS: frozenset[str] = frozenset(
-    {
-        "strcpy", "strcat", "strncat", "sprintf", "time", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object",
-        *POSITION_OF_THE_SIZE, *STORES_ITS_ARGUMENT,
-    }
+WRITERS_OF_BYTES: frozenset[str] = frozenset(
+    {"strcpy", "strcat", "strncat", "sprintf", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object", *POSITION_OF_THE_SIZE}
 )
+WRITERS: frozenset[str] = WRITERS_OF_BYTES | STORES_ITS_ARGUMENT | {"time"}
 WRITTEN_ARGUMENTS = dict.fromkeys(STORES_ITS_ARGUMENT, (1,)) | {
     "__atomic_load_n": (), "__atomic_load": (1,), "__atomic_exchange": (0, 2), "__atomic_compare_exchange": (0, 1),
     "__atomic_compare_exchange_n": (0, 1),
@@ -86,7 +85,7 @@ def _is_a_pointer(node: dict) -> bool:
     return "*" in _pointer_type(node)
 
 
-def _may_be_written_through(pointer: dict) -> bool:
+def may_be_written_through(pointer: dict) -> bool:
     spelled = _pointer_type(pointer)
     return _POINTER_TO_CONST_RE.search(spelled) is None and _NO_POINTER_TO_DATA_RE.search(spelled) is None
 
@@ -104,7 +103,7 @@ def _uses_that_keep_no_pointer(node: dict) -> list[dict]:
         return parts[2:]
     if called in FORMAT_ARGUMENT or name.startswith(CPROVER_NAME_PREFIX) and name not in WRITERS:
         return parts[1:]
-    return [part for part in parts[1:] if not _may_be_written_through(part)] if called in READERS else []
+    return [part for part in parts[1:] if not may_be_written_through(part)] if called in READERS else []
 
 
 def _takes_an_address(node: dict) -> bool:
@@ -145,7 +144,7 @@ def writers_used_as_values(root: dict) -> frozenset[str]:
     return WRITERS.intersection(functions)
 
 
-def _pointers_to(place: dict) -> list[dict]:
+def pointers_to(place: dict) -> list[dict]:
     parts = children(place)
     if place["kind"] in LITERALS:
         return [place]
@@ -156,13 +155,13 @@ def _pointers_to(place: dict) -> list[dict]:
         if parts[0].get("castKind") != ARRAY_DECAY and _is_a_pointer(parts[0]):
             return parts
     is_around = place["kind"] in AROUND_A_PLACE or place.get("opcode") in PART_OF_A_NUMBER
-    return [pointer for part in parts for pointer in _pointers_to(part)] if is_around else []
+    return [pointer for part in parts for pointer in pointers_to(part)] if is_around else []
 
 
 def _names_an_object(pointer: dict) -> bool:
     parts = children(pointer)
     if _takes_an_address(pointer):
-        return not _pointers_to(parts[0])
+        return not pointers_to(parts[0])
     if pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in OFFSETS:
         return any(map(_names_an_object, filter(_is_a_pointer, parts)))
     return pointer["kind"] in (PARENTHESES, *CASTS) and _names_an_object(parts[0])
@@ -190,7 +189,7 @@ class LiteralWrite:
 
 
 def refuse_names_of_added_functions(text: str) -> None:
-    for name in (LITERAL_TEST, TEXT_ENDS):
+    for name in (LITERAL_TEST, TEXT_ENDS, HIDDEN_PLACE):
         if name in text:
             raise RefusedCode(f"the text holds the name {name}, which Lean C gives to a function that it adds to the program")
 
@@ -210,7 +209,7 @@ def _around(node: dict, opening: str, closing: str) -> Wrap:
     return Wrap(source_offset(node), end_offset(node), opening, closing)
 
 
-def _written_through(called: str | None, arguments: list[dict]) -> list[dict]:
+def written_through(called: str | None, arguments: list[dict]) -> list[dict]:
     if called is None:
         return arguments
     if called in WRITTEN_ARGUMENTS:
@@ -223,7 +222,7 @@ def _written_through(called: str | None, arguments: list[dict]) -> list[dict]:
 def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
     parts = children(node)
     if node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in ASSIGNMENTS:
-        for pointer in _pointers_to(parts[0]):
+        for pointer in pointers_to(parts[0]):
             yield LiteralWrite(pointer, f"&*({_written(text, pointer)})")
     elif node["kind"] in (CALL, ATOMIC_ACCESS):
         is_call = node["kind"] == CALL
@@ -231,7 +230,7 @@ def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
         if called in POSITION_OF_THE_SIZE:
             yield LiteralWrite(arguments[0], "void *", call=node, size=arguments[POSITION_OF_THE_SIZE[called]])
         else:
-            written = filter(_may_be_written_through, _written_through(called, arguments))
+            written = filter(may_be_written_through, written_through(called, arguments))
             yield from (LiteralWrite(pointer, type_text(pointer), called is not None) for pointer in written)
 
 

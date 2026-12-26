@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from leanc.backends.cbmc.exact_stores import hold_lost_stores
 from leanc.backends.cbmc.execution import MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.operand_conversions import PointerChecks
@@ -56,6 +57,7 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks, *, may_be_numbers: bool)
     if results is not None and not failed and not unproved_pointers(run.output.messages, checked.trees, may_be_numbers=may_be_numbers):
         run.output.results = results
         gate.runs["verify"] = run
+        hold_lost_stores(gate, run)
         return run
     gate.inputs = as_written
     places = [location_from_cbmc(item.get("sourceLocation")) for item in failed]

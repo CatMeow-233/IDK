@@ -1,0 +1,11 @@
+{
+  "loops": [
+    {
+      "file": "src/level.c",
+      "line": 8,
+      "invariant": ["i <= n", "sum <= 255 * i"],
+      "assigns": ["i", "sum"],
+      "decreases": "n - i"
+    }
+  ]
+}

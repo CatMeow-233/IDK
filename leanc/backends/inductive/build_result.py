@@ -7,6 +7,7 @@ from typing import Any
 
 from leanc.backends.cbmc.evaluation_order import OpenOrder
 from leanc.backends.cbmc.library_models import RefusedCall
+from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.backends.inductive.harness_calls import CallSite, ReturnKind
@@ -57,6 +58,7 @@ class InductiveBuild:
     limits: Limits | None = None
     harness_view: ClangView | None = None
     with_blocks_of_bytes: Callable[[ToolSteps], BuildProblem | None] | None = None
+    tables: tuple[SymbolTable, ...] = ()
 
     @property
     def refused_calls(self) -> tuple[RefusedCall, ...]:

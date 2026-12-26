@@ -129,6 +129,7 @@ class StandIn:
 class SymexListing:
     stand_ins: dict[str, StandIn]
     steps: tuple[Step, ...]
+    messages: tuple[dict, ...] = ()
 
     def _unresolved(self, name: str, function: str | None) -> dict[str, StandIn]:
         same = {full: found for full, found in self.stand_ins.items() if _without_scopes(full) == name}
@@ -236,6 +237,7 @@ def read_listing(listing: str, checked: Collection[str] = ()) -> SymexListing | 
     if not heading:
         return f"no line {STEPS_HEADING.strip()!r}"
     try:
-        return SymexListing(_stand_ins(CBMC_JSON.decode(messages + END_OF_LIST), checked), tuple(_steps(steps)))
+        listed = CBMC_JSON.decode(messages + END_OF_LIST)
+        return SymexListing(_stand_ins(listed, checked), tuple(_steps(steps)), tuple(listed))
     except (*JSON_LOAD_ERRORS, KeyError, TypeError, AttributeError) as unreadable:
         return f"{type(unreadable).__name__}: {unreadable}"

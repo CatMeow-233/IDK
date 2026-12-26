@@ -38,6 +38,7 @@ from leanc.rules.missing_checks import (
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
+from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
@@ -159,6 +160,8 @@ class _Insertions:
     pointers: _PointerChecks | None = None
     copied_pointers: _PointerChecks | None = None
     order: tuple[Wrap, ...] = ()
+    stores: tuple[PointerStore, ...] = ()
+    hidden_places: tuple[Wrap, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> _Insertions | None:
         if not asked.are_made:
@@ -190,7 +193,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.order, *self.statements, *written, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *written, *self.hidden_places, *exact))
 
 
 @dataclass(frozen=True)
@@ -212,6 +215,10 @@ class ReadUnit:
 
     def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, order=checks))
+
+    def with_exact_stores(self, lost: Collection[LostStore], records: Collection[str] = ()) -> ReadUnit:
+        hidden = tuple(hidden_places(self.checked, self.inserted.stores, lost, records))
+        return replace(self, inserted=replace(self.inserted, hidden_places=hidden))
 
     def with_pointer_checks(self, asked: PointerChecks) -> ReadUnit | None:
         inserted = self.inserted.with_pointer_checks(asked)
@@ -325,14 +332,14 @@ class _Unit:
             None if checks is None else _PointerChecks(checks, (*quotient_checks(code, (*read_again, *checks)), *other_checks))
             for checks in (pointers, copied_pointers)
         )
-        truth_values, writes = truth_value_checks(code), literal_writes(code)
+        truth_values, writes, stores = truth_value_checks(code), literal_writes(code), pointer_stores(code)
         optional = (*conversions.checks, *products, *narrowings)
         statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *texts.declarations)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
+        if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
-        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, *behind_pointers)
+        return _Insertions(changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, *behind_pointers, stores=stores)
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
         whole = self.read_every_function(text, root, tree)

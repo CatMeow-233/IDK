@@ -45,6 +45,7 @@ from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.shared_definitions import UnitTable
+from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.cbmc.unknown_pointers import (
     UNKNOWN_POINTERS_DETAIL,
@@ -145,6 +146,7 @@ class CbmcGate:
     platform: str | None = None
     inputs: ProgramInputs | None = None
     models: LibraryModels | None = None
+    tables: tuple[SymbolTable, ...] = ()
     runs: dict[Mode, CbmcRun] = field(default_factory=dict)
     reserved: dict[Mode, ReservedRecord] = field(default_factory=dict)
     bodiless_functions: list[str] = field(default_factory=list)
@@ -237,7 +239,8 @@ class CbmcGate:
     def use_library_models(self, harness: UnitTable, editable: list[UnitTable]) -> None:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")
-        called, defined = called_library_functions(unit.symbols for unit in (harness, *editable))
+        self.tables = tuple(unit.symbols for unit in (harness, *editable))
+        called, defined = called_library_functions(self.tables)
         in_the_harness = {call.describe(): call for call in refused_calls(harness.symbols, called)}
         in_editable_units = {call.describe(): call for unit in editable for call in refused_calls(unit.symbols, called)}
         refused = [call for _, call in sorted({**in_editable_units, **in_the_harness}.items())]
@@ -251,9 +254,9 @@ class CbmcGate:
         self.models = library_models(
             called,
             defined,
-            formats_in_use((unit.symbols for unit in (harness, *editable)), called),
+            formats_in_use(self.tables, called),
             malloc_may_fail=self.ctx.spec.verification.malloc_may_fail,
-            objects=lambda: object_sizes(unit.symbols for unit in (harness, *editable)),
+            objects=lambda: object_sizes(self.tables),
         )
         if self.models is not None:
             self.inputs = with_library_models(self.ctx, self.inputs, self.models.text)

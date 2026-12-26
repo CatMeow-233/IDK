@@ -9,6 +9,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.assigned_conditions import AssignedCondition, assigned_conditions_text, refused_conditions
+from leanc.rules.pointer_stores import LostStore
 from leanc.specs.model import Spec
 
 STAGE = "inductive"
@@ -25,6 +26,7 @@ class BuildProblem:
     location: Location | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
     refused_calls: tuple[RefusedCall, ...] = ()
+    lost_stores: frozenset[LostStore] = frozenset()
 
     def describe(self) -> str:
         if not self.details:

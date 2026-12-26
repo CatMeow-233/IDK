@@ -12,6 +12,7 @@ __all__ = [
     "FLOATING_FUNCTIONS",
     "FORMAT_ARGUMENT",
     "HAVOC_SLICE",
+    "HIDDEN_PLACE",
     "LOCALE_CHANGERS",
     "LOST_STORE",
     "MEASURED_MODELS",
@@ -39,7 +40,7 @@ BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPR
 FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1, "sprintf": 1, "snprintf": 2}
 TEXT_WRITERS: frozenset[str] = frozenset({"sprintf", "snprintf"})
 TEXT_READERS: frozenset[str] = frozenset({"puts", "fputs"}) | (NUMBER_FUNCTIONS - QUOTIENT_FUNCTIONS) | C23_STRING_TO_NUMBER_FUNCTIONS
-TEXT_ENDS = "__VERIFIER_text_ends"
+TEXT_ENDS, HIDDEN_PLACE = "__VERIFIER_text_ends", "__VERIFIER_hidden_place"
 SAME_MODEL = {"putc": "fputc", "putchar_unlocked": "putchar"}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
 MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATOR})

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +15,7 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.rules.clang_nodes import Unit
+from leanc.rules.pointer_stores import LostStore
 from leanc.specs.model import MANDATORY_CHECKS
 
 __all__ = ["ConvertedHarness", "converted_harness", "editable_tree"]
@@ -55,7 +56,8 @@ def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit 
 
 
 def converted_harness(
-    steps: ToolSteps, root: Path, harness: str, with_probes: str, editable: Sequence[Unit] = (), checks: PointerChecks = PointerChecks.NONE
+    steps: ToolSteps, root: Path, harness: str, with_probes: str, editable: Sequence[Unit] = (), checks: PointerChecks = PointerChecks.NONE,
+    lost: Collection[LostStore] = (),
 ) -> ConvertedHarness | BuildProblem:
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
@@ -65,7 +67,7 @@ def converted_harness(
     checked = read.with_pointer_checks(checks)
     if checked is None:
         return tool_error(f"{harness} {NO_POINTER_CHECKS}")
-    text = checked.text_beside(program)
+    text = (checked.with_exact_stores(lost) if lost else checked).text_beside(program)
     if isinstance(text, ToolProblem):
         return of_the_tool(text)
     has_literal_checks = bool(elsewhere.literals)

@@ -82,6 +82,7 @@ class BackendContext:
     build_epoch_s: int = 0
     shared_sources: tuple[tuple[str, ...], ...] = ()
     driver_objects: dict[str, Any] = field(default_factory=dict)
+    read_units: dict[str, Any] = field(default_factory=dict)
     pool: RunAhead = field(default_factory=RunAhead)
     _counter: int = 0
 
