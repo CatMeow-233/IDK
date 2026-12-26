@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: xs8-pair-into-a-heap-block
+version: 1
+title: new device
+requirement: |
+  Make a device with the id, the flags and the errors, or return NULL.
+language: {name: c, standard: c17}
+target:
+  function: device_made
+  signature: "struct device *device_made(uint64_t id, uint32_t flags, uint32_t errors)"
+  returns: {type: "struct device *", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the id is the one given"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/device.c]
+  headers: [include/device.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_device.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/device_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, cbmc]

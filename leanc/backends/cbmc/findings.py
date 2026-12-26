@@ -35,6 +35,7 @@ from leanc.backends.counterexample.reports import (
 from leanc.backends.counterexample.trace import steps_of
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult
 from leanc.foundation.status import Outcome
+from leanc.rules.assembly import LEFT_OUT_BY_CBMC
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.library_models import LOST_STORE
 from leanc.rules.object_lifetimes import goto_behind
@@ -53,6 +54,7 @@ HOW_TO_STAY_WITHIN_THE_LIMIT = {
     UNSURE_QUOTIENT: "let the harness assume `x == 0 || fabs(x) >= FLT_MIN` (DBL_MIN for a double), or divide float values as "
     "`(float)((double)x / (double)y)`, which gives the same result",
     MAY_WRITE_TO_A_LITERAL: "call the library function by its name, or make the parameter a pointer to const",
+    LEFT_OUT_BY_CBMC: "write the function in C, or call a compiler builtin (`__builtin_bswap32`, `__builtin_add_overflow`) instead",
 }
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
 UNAPPLIED_FLAGS = HeldProblemKind(

@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: k8-const-tables-and-texts
+version: 1
+title: name of a day
+requirement: |
+  Write the first three letters of the name of day k to out.
+language: {name: c, standard: c17}
+target:
+  function: w_day
+  signature: "size_t w_day(char *out, unsigned k)"
+  returns: {type: "size_t", description: "3, with the name in out, or 0 for a day above 2"}
+contract:
+  postconditions:
+    - {id: POST1, text: "3, with the name in out, or 0 for a day above 2"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c, src/days.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, cbmc]

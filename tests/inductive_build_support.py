@@ -156,11 +156,12 @@ SCANNED_CONTRACT = {
 RETURN_ONLY = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
 
 
-def scanned_inductively(tmp_path: Path, source: str, harness: str) -> tuple[BackendContext, StageResult]:
+def scanned_inductively(tmp_path: Path, source: str, harness: str, extra: dict[str, str] | None = None) -> tuple[BackendContext, StageResult]:
     tmp_path.mkdir(exist_ok=True)
     path = tmp_path / "tally.c"
     path.write_text(source, encoding="utf-8")
     data = tally_spec_data(("tally_below",))
-    ctx = tally_context(tmp_path, data=data, source=path, contracts=json.dumps({"loops": [SCANNED_CONTRACT]}), extra={INDUCTIVE_HARNESS: harness})
+    files = {INDUCTIVE_HARNESS: harness, **(extra or {})}
+    ctx = tally_context(tmp_path, data=data, source=path, contracts=json.dumps({"loops": [SCANNED_CONTRACT]}), extra=files)
     prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
     return ctx, run_inductive(ctx)

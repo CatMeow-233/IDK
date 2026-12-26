@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xj3-flag-byte-stored-over-two-members
+version: 1
+title: switch a led
+requirement: |
+  Switch the led on if the key is known, and note its mode and the key.
+language: {name: c, standard: c17}
+target:
+  function: w_set
+  signature: "void w_set(struct led *led, unsigned key)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the led is on if and only if its byte is not 0"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c, src/on.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 300
+gates: [compile, cbmc]

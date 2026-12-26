@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: xj8x-flag-and-pointer-cleared-by-words
+version: 1
+title: clear a record
+requirement: |
+  Clear the record.
+language: {name: c, standard: c17}
+target:
+  function: w_words
+  signature: "void w_words(struct record *r, const uint64_t *from)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "every member is 0"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c, src/on.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

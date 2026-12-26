@@ -66,8 +66,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   （也包括 union 與其他值共用大括號的初始值、結果型別放不下運算元的溢位內建函式、當作數使用的位址、保留下來的指向傳回結構中陣列的指標、計算的 `goto`、迴圈條件或步進中的 `break` 或 `continue`，以及跳過宣告後仍使用該變數的 `goto` 或 `case`；`operand-types` 診斷，記在 `details["operand_problem"]`），
   原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。專案之外的標頭中沒有任何程式碼會執行的 `static` 函式不會造成這個結果。
   這些單元中浮點值到整數的每個轉換都加上範圍檢查：NaN 或放不進該型別的值是反例（`COUNTEREXAMPLE_FOUND`）。
-  CBMC 可能捨入錯誤的除法（次正規數除以 -0.5 與 0.5 之間的數）加上另一種檢查，不成立時是 `UNKNOWN`（`cbmc-limit` 診斷，`details["cbmc_limits"]`），不是反例；同時找到的反例照常回報。
-  CBMC 的檢查類別漏掉的錯誤（成員陣列與二維陣列一列的索引、除以 `-0.0`、位元組既非 0 也非 1 的 `_Bool`、寫入字串常值、要求 `unsigned-overflow` 時無號數的 `-x` 等，見規格格式的
+  CBMC 可能捨入錯誤的除法（次正規數除以 -0.5 與 0.5 之間的數）加上另一種檢查，不成立時是 `UNKNOWN`（`cbmc-limit` 診斷，`details["cbmc_limits"]`），不是反例；同時找到的反例照常回報。程式會執行到的組合語言敘述也一樣，因為 CBMC 略去它的作用。
+  CBMC 的檢查類別漏掉的錯誤（成員陣列與二維陣列一列的索引、除以 `-0.0`、位元組既非 0 也非 1 的 `_Bool`、寫入字串常值或 `const` 物件、要求 `unsigned-overflow` 時無號數的 `-x` 等，見規格格式的
   「CBMC 檢查類別」）也以加入的檢查回報為反例；不能加入檢查的寫法為 `TOOL_ERROR`（同一個 `operand-types` 診斷）。
   `cbmc --preprocess` 在前處理器失敗時仍以 0 結束：stderr 有 `PREPROCESSING ERROR` 行、輸出不是有效 UTF-8
   或沒有該原始檔本身的 linemarker 時為 `TOOL_ERROR`（inductive 關卡也一樣）。
@@ -89,6 +89,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   只因另一個指標可能為 `NULL` 而不知道物件時（`p->q->r` 之前有空指標檢查），關卡會在每次存取前加上檢查並再驗證一次；檢查都成立時由該次執行給出判定，否則拒絕不變並指出行號。
   `cbmc` 關卡的摘要與 `details.unknown_pointers` 指出該指標（交給 `memcpy()` 這類函式的，則指出呼叫的檔案與行號），反例仍是反例。`inductive` 關卡拒絕每個由整數做出的指標（只有這些列在它的 `details.unknown_pointers`），以及經由可能是任意位址的指標（迴圈移動的、某條路徑上未指定值的）的寫入和重複讀取；
   這些只在摘要中指出檔案、行號與指標（在函式庫函式中則為該函式）。
+  一般寫入從一個成員中間開始、到後一個成員結尾，在 CBMC 中會遺失位元組（`*(struct pair *)((char *)&m + 4) = p`）時，關卡以精確的寫入再驗證一次，note 指出行號，判定（包括反例）只取自含精確寫入的執行；
+  改寫後仍遺失、或 CBMC 列不出它的寫入時，原本會通過的 `cbmc` 關卡為 `INCONCLUSIVE` 或 `TOOL_ERROR`（`details.store_problem`），反例仍是反例；`inductive` 關卡為 `INCONCLUSIVE`，摘要指出行號。
   快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
   規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。
   vacuity 文字中的每個探針位置都要在同一檔案、行與標籤上被 CBMC 回報，否則為 vacuous（`UNKNOWN`）；

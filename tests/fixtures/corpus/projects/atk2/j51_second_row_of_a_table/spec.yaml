@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j51-second-row-of-a-table
+version: 1
+title: row of a table read as a pointer and a number
+requirement: |
+  Count one hit in the second of the four cells, whether the source is known or not. The other cells keep their values.
+language: {name: c, standard: c17}
+target:
+  function: w_count
+  signature: "void w_count(int *cells, int is_known)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the third cell keeps its value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

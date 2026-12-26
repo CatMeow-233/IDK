@@ -78,6 +78,7 @@ class Limits:
     busy_until: float | None = None
     memory_mb: int | None = None
     max_output_bytes: int = 4 * MIB
+    drops_indentation: bool = False
     max_file_mb: int | None = 512
     max_open_files: int | None = 1024
 
@@ -371,7 +372,7 @@ def run_command(
 
     deadline = start + float(limits.timeout_s)
     cpu = CpuMeter(proc.pid, start)
-    pump = stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu, stop)
+    pump = stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu, stop, drops_indentation=limits.drops_indentation)
     pump_end = pump.run_until(deadline)
     if pump_end is not PumpEnd.OUTPUTS_CLOSED:
         _kill_group(proc)

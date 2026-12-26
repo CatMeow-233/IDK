@@ -110,6 +110,30 @@
     "answer": "leanc/rules/writable_literals.py"
   },
   {
+    "id": "const_object_write",
+    "units": [
+      "const_object_write.c"
+    ],
+    "options": [],
+    "wrong": "a write to a const object with static storage is performed and not reported",
+    "shown_by": "sanitizer",
+    "upstream": null,
+    "fixed_upstream": false,
+    "answer": "leanc/rules/constant_objects.py"
+  },
+  {
+    "id": "assembly_statement",
+    "units": [
+      "assembly_statement.c"
+    ],
+    "options": [],
+    "wrong": "an assembly statement is left out without a message",
+    "shown_by": "value",
+    "upstream": null,
+    "fixed_upstream": false,
+    "answer": "leanc/rules/assembly.py"
+  },
+  {
     "id": "row_behind_a_row",
     "units": [
       "row_behind_a_row.c"
@@ -218,5 +242,17 @@
     "upstream": "src/goto-symex/symex_goto.cpp, skip dead instructions",
     "fixed_upstream": false,
     "answer": "leanc/rules/loop_exits.py"
+  },
+  {
+    "id": "copied_pointer",
+    "units": [
+      "copied_pointer.c"
+    ],
+    "options": [],
+    "wrong": "a store through a pointer that was copied byte by byte goes to the element that the pointer named before",
+    "shown_by": "value",
+    "upstream": "src/pointer-analysis/value_set.cpp, get_value_set_rec, a cast from an integer",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/pointer_bytes.py"
   }
 ]

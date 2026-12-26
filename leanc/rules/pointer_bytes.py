@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from itertools import chain, cycle, islice
+from math import lcm, prod
+
+from leanc.lang.clang_ast import KIND_KEY, NAME_KEY
+from leanc.rules.clang_nodes import (
+    ARRAY_DECAY, BINARY_OPERATOR, CALL, CASTS, LOAD, MEMBER, PARENTHESES, SUBSCRIPT, Unit,
+    called_function, inner, nodes,
+)
+from leanc.rules.clang_tree import FIELD_DECL, RECORD_DECL, spelled_type, typedefs_of
+from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
+from leanc.rules.pointer_checks import VECTOR_LENGTH, is_a_computed_address, points_to_an_object, points_to_data
+
+__all__ = [
+    "COPIERS", "WRITERS", "CopiedPointers", "copied_pointers", "fields_of", "library_name", "pointee", "pointer_before", "pointers_in",
+    "record_name", "records_by_name", "start_of",
+]
+
+POINTER, SEVERAL, VOID, FUNCTION_END, UNION = "*", "?", "void", ")", "union"
+COMPILER_PREFIX = "__builtin_"
+OFFSETS, MOVES = frozenset({"+", "-"}), frozenset({"+", "-", "+=", "-=", "++", "--"})
+READS_NO_MORE_THAN_THE_ADDRESS = frozenset({"==", "!=", "<", ">", "<=", ">=", "-", "&&", "||", "!"})
+CASTS_TO_A_NUMBER = frozenset({"PointerToBoolean", "PointerToIntegral", "ToVoid"})
+STATEMENT_END, RETURN = "Stmt", "ReturnStmt"
+COPIERS = frozenset({"memcpy", "memmove"})
+WRITERS = COPIERS | {"memset"}
+RETURNS_ITS_ARGUMENT = WRITERS | {MOVING_ALLOCATOR}
+COMPARISON, BYTE = "memcmp", "unsigned char"
+SEEN_AS = "a pointer that the program also reads or makes as `{name}`"
+MOST_LEAVES = 256
+_TAG_RE, _RECORD_RE = re.compile(r"\b(?:struct|union|enum)\b\s*"), re.compile(r"\b(?:struct|union)\b")
+_UNNAMED_RE = re.compile(r"\((?:unnamed|anonymous) [^()]*\)")
+_LENGTH_RE, _POINTER_DECLARATOR_RE = re.compile(r"\[(\d+)\]"), re.compile(r"\((\**)\*((?:\[\d*\])*)\)")
+_BYTE_RE = re.compile(r"(?:(?:un)?signed )?char|_Bool")
+_WHOLE_RE = re.compile(r"\*|(?:(?:un)?signed )?(?:long|long long|__int128)|(?:long )?double")
+
+Leaves = tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CopiedPointers:
+    names: tuple[str, ...] = ()
+    in_bytes: bool = False
+    in_parts: bool = False
+
+    def listed(self) -> list[str]:
+        return [SEEN_AS.format(name=name) for name in self.names]
+
+
+def fields_of(record: dict) -> list[dict]:
+    return [part for part in inner(record) if part[KIND_KEY] == FIELD_DECL]
+
+
+def record_name(spelled: str) -> str:
+    return _TAG_RE.sub("", spelled.partition("[")[0].partition(POINTER)[0]).strip()
+
+
+def _named_records(siblings: Sequence[dict]) -> Iterator[tuple[str, dict]]:
+    for record, following in zip(siblings, [*siblings[1:], {}]):
+        if record[KIND_KEY] == RECORD_DECL and fields_of(record):
+            yield record.get(NAME_KEY) or record_name(spelled_type(following.get("type"))), record
+
+
+def records_by_name(units: Iterable[list[dict]]) -> dict[str, list[dict]]:
+    records: dict[str, list[dict]] = {}
+    for declarations in units:
+        for siblings in chain([declarations], map(inner, chain.from_iterable(map(nodes, declarations)))):
+            for name, record in _named_records(siblings):
+                records.setdefault(name, []).append(record)
+    return records
+
+
+def pointers_in(spelled: str) -> int:
+    declarator = _POINTER_DECLARATOR_RE.search(spelled)
+    return prod(map(int, _LENGTH_RE.findall(declarator[2] if declarator else spelled[spelled.rindex(POINTER) :])))
+
+
+def _repeated(leaves: Leaves, times: int) -> Leaves:
+    return leaves * times if len(leaves) * times <= MOST_LEAVES else tuple(f"{leaf}[{times}]" for leaf in leaves)
+
+
+def _holds_a_pointer(leaves: Leaves) -> bool:
+    return any(POINTER in leaf for leaf in leaves)
+
+
+def _unlike(first: Leaves, second: Leaves) -> list[str]:
+    both = islice(zip(cycle(first), cycle(second)), min(lcm(len(first), len(second)), MOST_LEAVES**2)) if first and second else ()
+    return [leaf for pair in both if pair[0] != pair[1] and _holds_a_pointer(pair) for leaf in pair if not leaf.startswith(POINTER)]
+
+
+def _parts_of_a_pointer(leaves: Iterable[str]) -> set[str]:
+    parts = {_LENGTH_RE.sub("", part) for leaf in leaves for part in leaf.removeprefix(SEVERAL).split("|")}
+    return {part for part in parts if _WHOLE_RE.fullmatch(part) is None}
+
+
+class _Layouts:
+    def __init__(self, units: Sequence[Unit]) -> None:
+        self.typedefs = typedefs_of({KIND_KEY: "", "inner": [declaration for unit in units for declaration in unit.declarations]})
+        self.records = records_by_name(unit.declarations for unit in units)
+        self.in_a_row: set[str] = set()
+        written = [node for unit in units for node in unit.nodes()]
+        for node in written:
+            moved = inner(node) if node[KIND_KEY] == SUBSCRIPT or node.get("opcode") in MOVES else ()
+            pointers = [spelled_type(part.get("type")) for part in moved]
+            self.in_a_row |= {record_name(spelled) for spelled in pointers if spelled.count(POINTER) == 1}
+            self.in_a_row |= {record_name(spelled) for spelled in [spelled_type(node.get("type"))] if "[" in spelled and POINTER not in spelled}
+        self.known: dict[str, Leaves] = {}
+
+    def of(self, spelled: str) -> Leaves:
+        if spelled not in self.known:
+            self.known[spelled] = (spelled,)
+            self.known[spelled] = self._read(spelled)
+        return self.known[spelled]
+
+    def _read(self, spelled: str) -> Leaves:
+        spelled = spelled.replace(VECTOR_LENGTH, "")
+        is_a_function = spelled.endswith(FUNCTION_END) and _UNNAMED_RE.search(spelled) is None
+        if POINTER in spelled and (not is_a_function or _POINTER_DECLARATOR_RE.search(spelled)):
+            return _repeated((POINTER,), pointers_in(spelled))
+        if spelled == VOID or is_a_function:
+            return ()
+        element, bracket, lengths = spelled.partition("[")
+        name = _TAG_RE.sub("", element).strip()
+        meanings = {self.of(named) for named in self.typedefs.get(name, ()) if named not in (spelled, element.strip())}
+        meanings |= {self._of_a_record(record) for record in self.records.get(name, ())}
+        if len(meanings) > 1 and any(map(_holds_a_pointer, meanings)):
+            return (SEVERAL + "|".join(chain.from_iterable(sorted(meanings))),)
+        opaque = f"{POINTER}{name}" if _RECORD_RE.search(element) else name
+        leaves = tuple(chain.from_iterable(sorted(meanings))) or (opaque,)
+        if _holds_a_pointer(leaves):
+            return _repeated(leaves, prod(map(int, _LENGTH_RE.findall(bracket + lengths))))
+        return tuple(f"{leaf}{bracket}{lengths}" for leaf in leaves)
+
+    def _of_a_record(self, record: dict) -> Leaves:
+        fields = [self.of(spelled_type(field["type"])) for field in fields_of(record)]
+        if record.get("tagUsed") == UNION and len(set(fields)) > 1:
+            return ("|".join(chain.from_iterable(fields)),)
+        return fields[0] if record.get("tagUsed") == UNION else tuple(chain.from_iterable(fields))
+
+    def is_the_start(self, start: str, whole: str) -> bool:
+        name = record_name(start)
+        part = whole if POINTER not in start and "[" not in start and name in self.records and name not in self.in_a_row else None
+        while part is not None and part != start:
+            records = self.records.get(record_name(part), []) if "[" not in part and POINTER not in part else []
+            part = next((spelled_type(fields_of(record)[0]["type"]) for record in records), None)
+        return part is not None
+
+
+def pointee(pointer: dict) -> str:
+    spelled = spelled_type(pointer["type"])
+    declarator = _POINTER_DECLARATOR_RE.search(spelled)
+    if declarator is None:
+        return spelled[: spelled.rindex(POINTER)].strip()
+    left = f"({declarator[1]})" if declarator[1] else ""
+    return f"{spelled[: declarator.start()]}{left}{spelled[declarator.end() :]}"
+
+
+def library_name(call: dict) -> str:
+    return (called_function(call) or "").removeprefix(COMPILER_PREFIX)
+
+
+def pointer_before(pointer: dict) -> dict | None:
+    if pointer["kind"] == CALL:
+        return inner(pointer)[1] if library_name(pointer) in RETURNS_ITS_ARGUMENT else None
+    is_a_cast = pointer["kind"] in (PARENTHESES, *CASTS) and pointer.get("castKind") not in (LOAD, ARRAY_DECAY)
+    is_moved = pointer["kind"] == BINARY_OPERATOR and pointer["opcode"] in OFFSETS
+    return next(filter(points_to_data, inner(pointer)), None) if is_a_cast or is_moved else None
+
+
+def start_of(pointer: dict) -> dict:
+    while (before := pointer_before(pointer)) is not None:
+        pointer = before
+    return pointer
+
+
+def _keeps_no_pointer(user: dict, pointer: dict) -> bool:
+    is_a_number = user.get("opcode") in READS_NO_MORE_THAN_THE_ADDRESS or user.get("castKind") in CASTS_TO_A_NUMBER
+    is_a_result_nobody_uses = pointer["kind"] == CALL and user["kind"].endswith(STATEMENT_END) and user["kind"] != RETURN
+    return is_a_number or is_a_result_nobody_uses
+
+
+class _Views:
+    def __init__(self, units: Sequence[Unit]) -> None:
+        self.layouts = _Layouts(units)
+        self.functions = {None, *(name for unit in units for name in unit.functions)}
+        self.names: set[str] = set()
+        self.parts: set[str] = set()
+        self.behind_void: dict[bool, set[str]] = {True: set(), False: set()}
+
+    def add(self, name: str, leaves: Iterable[str]) -> None:
+        self.names.add(name)
+        self.parts |= _parts_of_a_pointer(leaves)
+
+    def compare(self, first: str, second: str) -> None:
+        leaves = {name: self.layouts.of(name) for name in (first, second)}
+        shorter, longer = sorted((first, second), key=lambda name: len(leaves[name]))
+        unlike = _unlike(leaves[first], leaves[second])
+        if unlike and not self.layouts.is_the_start(shorter, longer):
+            self.add(min(first, second, key=lambda name: set(unlike).isdisjoint(leaves[name])), unlike)
+        for name in filter(leaves.get, leaves):
+            if leaves[name][0].startswith(SEVERAL):
+                self.add(name, leaves[name])
+            if not leaves[shorter]:
+                self.behind_void[_holds_a_pointer(leaves[name])].add(name)
+
+    def _is_only_read(self, user: dict, pointer: dict) -> bool:
+        is_given_to_the_library = user["kind"] == CALL and called_function(user) not in self.functions
+        return _keeps_no_pointer(user, pointer) or (is_given_to_the_library and pointee(pointer) == VOID)
+
+    def _look_at_the_memory_of(self, call: dict) -> None:
+        name = library_name(call)
+        if name in WRITERS or name == COMPARISON:
+            places = [pointee(start_of(argument)) for argument in inner(call)[1:3] if points_to_an_object(argument)]
+            if name in WRITERS and VOID in places:
+                self.parts.add(BYTE)
+            for place in places[1:] if name in COPIERS else ():
+                self.compare(places[0], place)
+            for place in places if name == COMPARISON else ():
+                self.compare(place, BYTE)
+
+    def look_at(self, user: dict) -> None:
+        if user["kind"] == CALL:
+            self._look_at_the_memory_of(user)
+        if is_a_computed_address(user):
+            number = spelled_type(inner(user)[0]["type"])
+            self.add(number, self.layouts.of(number))
+        before = pointer_before(user) if points_to_data(user) else None
+        for pointer in filter(points_to_an_object, inner(user)):
+            start = start_of(pointer)
+            is_new = start["kind"] == CALL and library_name(start) in OWN_ALLOCATORS
+            if pointer is not before and start is not pointer and not is_new and not self._is_only_read(user, pointer):
+                self.compare(pointee(start), pointee(pointer))
+
+    def seen(self) -> CopiedPointers:
+        for name in self.behind_void[False] if self.behind_void[True] else ():
+            self.add(name, self.layouts.of(name))
+        are_bytes = {part: _BYTE_RE.fullmatch(part) is not None for part in self.parts}
+        return CopiedPointers(tuple(sorted(self.names)), any(are_bytes.values()), not all(are_bytes.values()))
+
+
+def _members_beside_a_pointer(layouts: _Layouts) -> Iterator[tuple[str, list[str]]]:
+    for record in chain.from_iterable(layouts.records.values()):
+        if record.get("tagUsed") == UNION:
+            leaves = {field["id"]: layouts.of(spelled_type(field["type"])) for field in fields_of(record)}
+            pointers = [found for found in leaves.values() if _holds_a_pointer(found)]
+            yield from ((member, [leaf for pointer in pointers for leaf in _unlike(found, pointer)]) for member, found in leaves.items())
+
+
+def copied_pointers(units: Sequence[Unit]) -> CopiedPointers:
+    views = _Views(units)
+    members = {member: unlike for member, unlike in _members_beside_a_pointer(views.layouts) if unlike}
+    for node in chain.from_iterable(unit.nodes() for unit in units):
+        views.look_at(node)
+        if node["kind"] == MEMBER and node.get("referencedMemberDecl") in members:
+            views.add(spelled_type(node["type"]), members[node["referencedMemberDecl"]])
+    return views.seen()

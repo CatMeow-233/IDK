@@ -1,0 +1,35 @@
+leanc_spec: 1
+spec_id: k-table-of-a-header-function
+version: 1
+title: xor of any length
+requirement: |
+  Copy the repeated key of four bytes over the n bytes of out.
+language: {name: c, standard: c17}
+target:
+  function: w_xor
+  signature: "void w_xor(uint8_t *out, const uint8_t *key, size_t n)"
+  returns: {type: "void", description: "none"}
+contract:
+  postconditions:
+    - {id: POST1, text: "out[i] is key[i % 4]"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 6
+  timeout_s: 180
+inductive:
+  harness: harness/ind.c
+  contracts: inductive/loops.json
+  functions: [w_xor]
+gates: [compile, static_analysis, cbmc, inductive]

@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: j56-mark-behind-a-countdown
+version: 1
+title: mark that is set after a countdown
+requirement: |
+  Count down from n to 0, then set the second of the four marks, whether the source is known or not. The other marks keep their values.
+language: {name: c, standard: c17}
+target:
+  function: count_down
+  signature: "int count_down(int *marks, size_t n, int is_known)"
+  returns: {type: "int", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 180
+inductive:
+  harness: harness/ind.c
+  contracts: inductive/loops.json
+  functions: [count_down]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

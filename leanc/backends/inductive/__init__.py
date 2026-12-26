@@ -1,4 +1,5 @@
-from leanc.backends.inductive.build import BuiltProgram, InductiveBuild, build_inductive
+from leanc.backends.inductive.build import build_inductive
+from leanc.backends.inductive.build_result import BuiltProgram, InductiveBuild
 from leanc.backends.inductive.gate import run_inductive
 from leanc.backends.inductive.harness_calls import (
     ASSUME_AFTER_CLAIMED_CALL_LABEL,

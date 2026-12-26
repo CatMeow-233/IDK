@@ -1,0 +1,17 @@
+{
+ "loops": [
+  {
+   "file": "src/w.c",
+   "line": 10,
+   "invariant": [
+    "i >= 1 && i <= 2 * n",
+    "(unsigned)t[0].sum == 3"
+   ],
+   "assigns": [
+    "i",
+    "__CPROVER_object_whole(t)"
+   ],
+   "decreases": "2 * n - i"
+  }
+ ]
+}

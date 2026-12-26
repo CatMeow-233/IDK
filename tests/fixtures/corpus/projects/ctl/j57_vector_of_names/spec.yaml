@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j57-vector-of-names
+version: 1
+title: length of the longest name in a vector
+requirement: |
+  Keep the names in a vector of any element type and return the length of the longest one, or 0 when there is no memory.
+language: {name: c, standard: c17}
+target:
+  function: w_longest
+  signature: "size_t w_longest(const char *const *names, size_t count)"
+  returns: {type: "size_t", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is the length of the longest name"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

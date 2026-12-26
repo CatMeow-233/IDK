@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: xs3-range-of-a-block
+version: 1
+title: restored statistics
+requirement: |
+  Make a record with the total and the saved range, or return NULL.
+language: {name: c, standard: c17}
+target:
+  function: stats_restored
+  signature: "struct stats *stats_restored(uint64_t total, const struct range *saved)"
+  returns: {type: "struct stats *", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the total is the one given"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/stats.c]
+  headers: [include/stats.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_stats.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/stats_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, cbmc]

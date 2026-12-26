@@ -11,14 +11,18 @@ from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
+from leanc.backends.cbmc.known_objects import SecondRun
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
+from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.symbol_names import misread_names
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, pointers_made_from_integers, unknown_pointer_diagnostic
 from leanc.backends.counterexample.trace import steps_of
-from leanc.backends.inductive.build import InductiveBuild, build_inductive
+from leanc.backends.inductive.build import build_inductive
+from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.checks import (
     harness_assertion_counts,
     harness_rule_problem,
@@ -41,7 +45,7 @@ from leanc.backends.inductive.library_calls import allocators_left
 from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
-from leanc.backends.inductive.problems import STAGE, BuildProblem, tool_error
+from leanc.backends.inductive.problems import STAGE, BuildProblem, inconclusive, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.runs import (
     INDUCTIVE_CHECKS,
@@ -59,6 +63,9 @@ from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, outcome_to_status
+from leanc.rules.inserted_checks import KNOWN_OBJECT
+from leanc.rules.pointer_bytes import copied_pointers
+from leanc.rules.pointer_stores import LostStore
 from leanc.toolchain.context import BackendContext
 
 TOOL = "cbmc"
@@ -96,6 +103,7 @@ class _Gate:
     findings: list[Finding] = field(default_factory=list)
     runs: _Runs = field(default_factory=_Runs)
     misread_names: dict[str, list[Diagnostic]] = field(default_factory=dict)
+    exact_stores: frozenset[LostStore] = frozenset()
 
     def absorb_build(self, build: InductiveBuild) -> None:
         self.build = build
@@ -284,15 +292,40 @@ class _Gate:
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
         lost = self.lost_access(steps, self.build)
-        if lost is not None and lost.outcome is Outcome.INCONCLUSIVE and not self.findings:
-            with_checks = build_inductive(self.ctx, pointer_checks=True, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
-            if with_checks.built and self.lost_access(steps, with_checks) is None:
-                self.absorb_build(with_checks)
-                lost = None
-        return lost or self.verify(steps) or self.vacuity(steps)
+        if lost is not None and lost.lost_stores and not self.findings:
+            lost = self.build_again(steps, PointerChecks.NONE, lost)
+        copied = copied_pointers(self.build.trees)
+        if lost is None and not copied.names:
+            return self.verify(steps) or self.vacuity(steps)
+        refusal = lost or inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied.listed(), are_copied=True).message)
+        if refusal.outcome is not Outcome.INCONCLUSIVE or refusal.lost_stores or self.findings:
+            return refusal
+        second, diagnostics = SecondRun.of(copied, is_refused=lost is not None), list(self.diagnostics)
+        for checks in second.ways:
+            self.findings, self.diagnostics, self.runs = [], list(diagnostics), _Runs(self.runs.unwind)
+            still_lost = self.build_again(steps, checks, refusal, are_checked=second.may_be_numbers)
+            if still_lost is None:
+                problem = self.verify(steps)
+                if problem is not None or checks is second.ways[-1] or all(map(_knows_the_object, self.runs.checks)):
+                    return problem or self.vacuity(steps)
+            elif still_lost.lost_stores:
+                refusal = still_lost
+        return refusal
 
-    def lost_access(self, steps: ToolSteps, build: InductiveBuild) -> BuildProblem | None:
-        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees)
+    def build_again(self, steps: ToolSteps, checks: PointerChecks, lost: BuildProblem, *, are_checked: bool = False) -> BuildProblem | None:
+        while True:
+            self.exact_stores |= lost.lost_stores
+            build = build_inductive(self.ctx, checks, self.exact_stores, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
+            found = self.lost_access(steps, build, are_checked=are_checked) if build.built else lost
+            if found is None:
+                self.absorb_build(build)
+            if found is None or found.lost_stores <= self.exact_stores:
+                return found
+            lost = found
+
+    def lost_access(self, steps: ToolSteps, build: InductiveBuild, *, are_checked: bool = False) -> BuildProblem | None:
+        program, unwind = build.verify.instrumented, self.runs.unwind
+        return lost_access_problem(steps, program, unwind, build.trees, build.tables, are_checked=are_checked)
 
     def replay_natively(self) -> None:
         harness = CheckedHarness(
@@ -327,6 +360,10 @@ class _Gate:
             f"contracted loops proved by induction: {loops}; checks: {', '.join(INDUCTIVE_CHECKS)} only, plus the "
             f"harness assertions; all {probes} probe(s) reached; {PASS_GAPS}; VERIFIED_INDUCTIVE scope, not PROVED"
         )
+
+
+def _knows_the_object(result: dict) -> bool:
+    return result.get("description") != KNOWN_OBJECT or result.get("status") == PROPERTY_HOLDS
 
 
 def _grouped(findings: Sequence[Finding]) -> dict[Reason, list[Finding]]:

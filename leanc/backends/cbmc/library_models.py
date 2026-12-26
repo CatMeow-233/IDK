@@ -9,15 +9,18 @@ from typing import Any
 from leanc.backends.cbmc.format_calls import Formats, format_problem, formats_in_use
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
 from leanc.backends.cbmc.object_sizes import ObjectSizes
+from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.backends.cbmc.text_models import CHECKS_ON_AGAIN, with_formats_read, with_formats_written
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, LOCALE_CHANGERS, MEASURED_MODELS,
-    MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models, refused_models,
+    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS,
+    MEASURED_MODELS, MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models,
+    refused_models,
 )
+from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
 from leanc.toolchain.context import leanc_runtime_dir
 
 __all__ = [
@@ -40,6 +43,7 @@ __all__ = [
     "beside_the_block_sizes",
     "called_library_functions",
     "formats_in_use",
+    "hidden_place_model",
     "inductive_library",
     "known_object_model",
     "library_models",
@@ -73,6 +77,8 @@ MEMORY_HELPERS = (
 STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\()", re.M)
 MEMORY_SECTION = "leanc_memory"
 KNOWN_OBJECT_SECTION = "leanc_known_object"
+MOST_CHARACTERS_COMPARED = 256
+KNOWN_OBJECT_FACTS = "enum {{ leanc_null_is_kept = {:d}, leanc_offsets_are_dropped = {:d}, leanc_longest_literal = {:d} }};\n"
 TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
 TEXT_SCAN = "leanc_text_ends_in_array(text, most, length - place, length)"
 NO_FORMATS: Mapping[str, Formats] = {}
@@ -171,8 +177,11 @@ class LibraryModels:
 
 
 @cache
-def known_object_model() -> str:
-    return (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8")
+def known_object_model(checks: PointerChecks, literals: frozenset[str]) -> str:
+    text = (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8")
+    texts = (literal for literal in literals if checks.include_comparisons and not literal.startswith(POINTER_TO_A_CONSTANT))
+    longest = min(max((len(literal.encode()) for literal in texts), default=0), MOST_CHARACTERS_COMPARED)
+    return KNOWN_OBJECT_FACTS.format(checks.keep_null, checks is PointerChecks.WITHOUT_OFFSETS, longest) + text
 
 
 def model_sections() -> dict[str, str]:
@@ -248,6 +257,10 @@ def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: b
 
 def without_text_scans(models: str) -> str:
     return models.replace(TEXT_SCAN, "1")
+
+
+def hidden_place_model() -> str:
+    return model_sections()[HIDDEN_PLACE]
 
 
 def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[str], frozenset[str]]:

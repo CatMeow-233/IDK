@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xj4-operations-changed-behind-a-copied-pointer
+version: 1
+title: call one of two operations
+requirement: |
+  Call the operation that the key chooses. Both operations stay as they are.
+language: {name: c, standard: c17}
+target:
+  function: w_call
+  signature: "int w_call(unsigned key, int x)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is the one of the chosen operation unless the key is known"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c, src/run.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 300
+gates: [compile, cbmc]
