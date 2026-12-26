@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import signal
@@ -114,6 +115,15 @@ def test_output_cap_applies_to_stderr(tmp_path):
 def test_output_below_cap_is_complete(tmp_path):
     res = run_command([SH, "-c", "printf 'a%.0s' $(seq 1 5000)"], cwd=tmp_path, limits=Limits(max_output_bytes=5000))
     assert res.ok and res.output_truncated is False and res.stdout == "a" * 5000
+
+
+def test_indentation_that_is_dropped_does_not_count_as_output(tmp_path):
+    text = "{\n" + "".join(f"{' ' * width}\"a  {width}\": [\n{' ' * 3 * width}{width} ],\n" for width in range(0, 4000, 7)) + "}"
+    (tmp_path / "text").write_text(text)
+    limits = Limits(max_output_bytes=20_000)
+    whole, shorter = (run_command([CAT, "text"], cwd=tmp_path, limits=dataclasses.replace(limits, drops_indentation=drops)) for drops in (False, True))
+    assert whole.output_truncated and not shorter.output_truncated
+    assert shorter.stdout == "\n".join(line.lstrip(" ") for line in text.split("\n"))
 
 
 def test_secrets_in_parent_environment_are_not_visible(tmp_path, monkeypatch):

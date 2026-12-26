@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Callable, Collection, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from itertools import accumulate
 
@@ -33,6 +33,7 @@ class LostStore:
     line: int
     function: str
     is_in_the_library: bool = False
+    doubt: str = field(default="", compare=False)
 
     def describe(self) -> str:
         return f"in {self.function}() of the C library" if self.is_in_the_library else f"{self.file}:{self.line}"

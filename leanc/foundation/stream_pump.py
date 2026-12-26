@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import selectors
 import subprocess
 import threading
@@ -13,6 +14,7 @@ from leanc.foundation.cpu_meter import CpuMeter
 __all__ = ["STDERR", "STDOUT", "PumpEnd", "StopRule", "ThreadedStreamPump", "stream_pump"]
 
 PIPE_CHUNK_BYTES = 64 * 1024
+INDENTATION_RE = re.compile(rb"\n +")
 SELECT_POLL_INTERVAL_S = 0.25
 STDOUT, STDERR, STDIN, ABANDONED = "stdout", "stderr", "stdin", "abandoned"
 
@@ -36,12 +38,15 @@ class StreamPump:
         abandoned: int | None,
         cpu: CpuMeter,
         stop: StopRule | None,
+        *,
+        drops_indentation: bool,
     ):
         assert proc.stdout is not None and proc.stderr is not None
         self._proc = proc
         self._cpu = cpu
         self._stop = stop
         self._max_output_bytes = max_output_bytes
+        self._drops_indentation = drops_indentation
         self._selector = selectors.DefaultSelector()
         self._selector.register(proc.stdout, selectors.EVENT_READ, STDOUT)
         self._selector.register(proc.stderr, selectors.EVENT_READ, STDERR)
@@ -101,6 +106,8 @@ class StreamPump:
             self._open_outputs -= 1
             return
         captured = self.output[key.data]
+        if self._drops_indentation:
+            chunk = INDENTATION_RE.sub(b"\n", chunk.lstrip(b" ") if captured.endswith(b"\n") else chunk)
         room = self._max_output_bytes - len(captured)
         if room > 0:
             captured.extend(chunk[:room])
@@ -217,7 +224,9 @@ def stream_pump(
     abandoned: int | None,
     cpu: CpuMeter,
     stop: StopRule | None,
+    *,
+    drops_indentation: bool = False,
 ) -> StreamPump | ThreadedStreamPump:
     if os.name == "nt":
         return ThreadedStreamPump(proc, stdin_data, max_output_bytes)
-    return StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu, stop)
+    return StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu, stop, drops_indentation=drops_indentation)

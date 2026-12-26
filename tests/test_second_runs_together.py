@@ -5,8 +5,10 @@ from pathlib import Path
 import pytest
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project
 
-from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc import exact_stores, run_cbmc
 from leanc.backends.cbmc.argv import JSON_OUTPUT, SHOW_BYTE_OPERATIONS
+from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.lost_stores import lost_stores
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import WRITES_TO_A_LITERAL
@@ -50,6 +52,7 @@ unsigned w_tally(const unsigned char *table, size_t count)
 }
 """
 PART = "jobs[0].at.part[1] = (unsigned short)count;"
+CUT_OFF = "the list was cut off"
 CLAIM, CALLED = "total <= 4u * 255u", 'LEANC_REACH("called");'
 RIGHT, LOST = "total == table[0] + (count & 1 ? 6u : 4u)", "total <= 6"
 ONLY_WITH_LOST_BYTES = "LEANC_ASSUME(table[0] > 2 && total <= 6);"
@@ -102,3 +105,17 @@ def test_the_pointer_checks_are_no_stores_that_lose_bytes(tmp_path, part, claim,
     result = run_cbmc(layout_project(tmp_path, source=REBUILT.replace("PART", part), harness=HARNESS.replace(CLAIM, claim)))
     assert result.outcome is Outcome.PASS and "pointers" in result.details["raw"], result.summary
     assert _typed_lists(result) == typed_lists and "stores" not in result.details["raw"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("claim, outcome", [("total == table[0] + count", Outcome.INCONCLUSIVE), ("total == table[0]", Outcome.FAIL)])
+def test_a_list_that_is_cut_off_says_so_and_hides_no_counterexample(tmp_path, monkeypatch, claim, outcome):
+    cut_off = ToolProblem(Outcome.ERROR, CUT_OFF)
+    monkeypatch.setattr(
+        exact_stores, "lost_stores",
+        lambda argv, tables, listing: lost_stores(argv, tables, lambda shown: cut_off if JSON_OUTPUT in shown else listing(shown)),
+    )
+    result = run_cbmc(layout_project(tmp_path, source=REBUILT.replace("PART", PART), harness=HARNESS.replace(CLAIM, claim)))
+    problem = result.details["store_problem"]
+    assert result.outcome is outcome, result.summary
+    assert problem.startswith("CBMC may lose bytes") and CUT_OFF in problem and "src/w.c:16" in problem

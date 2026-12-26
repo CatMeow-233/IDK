@@ -27,8 +27,8 @@ from leanc.backends.inductive import gate as inductive_gate
 from leanc.backends.inductive import lost_accesses
 from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.gate import _Gate
-from leanc.backends.inductive.lost_accesses import LOST_STORE, LOST_WRITE, STORES_LABEL, lost_access_problem
-from leanc.backends.inductive.problems import inconclusive
+from leanc.backends.inductive.lost_accesses import LOST_STORE, LOST_WRITE, MAY_LOSE_A_STORE, STORES_LABEL, lost_access_problem
+from leanc.backends.inductive.problems import inconclusive, tool_error
 from leanc.backends.inductive.stand_ins import STEPS_HEADING
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -366,6 +366,7 @@ def test_the_typed_list_only_narrows_what_the_plain_one_finds(tmp_path):
     for answer in (typed, typed[:-200], "[]", re.sub(r'"numOfUpdates": "?\d+', '"numOfUpdates": 0', typed), ToolProblem(Outcome.ERROR, "out of memory")):
         found = lost_stores([], [table], lambda argv: answer if JSON_OUTPUT in argv else plain)
         assert found == (lost if answer == typed else in_parts)
+        assert all(bool(store.doubt) == (answer != typed) for store in found)
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -483,17 +484,22 @@ def test_a_store_that_stays_lost_or_unknown_never_passes_and_hides_no_counterexa
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
-@pytest.mark.parametrize("store, is_lost", [("a struct", True), ("a member", False)])
-def test_the_inductive_gate_reads_the_stores_from_the_list_of_byte_operations(tmp_path, monkeypatch, store, is_lost):
+@pytest.mark.parametrize("store, is_cut_off, is_lost", [("a struct", False, True), ("a member", False, False), ("a struct", True, True)])
+def test_the_inductive_gate_reads_the_stores_from_the_list_of_byte_operations(tmp_path, monkeypatch, store, is_cut_off, is_lost):
+    def listing(_, label, argv):
+        if is_cut_off and argv[-1] == JSON_OUTPUT:
+            return tool_error("the list was cut off")
+        return symex(tmp_path, "unit.i", text, *argv) if label == STORES_LABEL else accesses
+
     text = program((STORES | EXACT_BEFORE)[store])
     accesses = symex(tmp_path, "unit.i", text, JSON_OUTPUT, SHOW_POINTS_TO_SETS).rstrip().removesuffix("]") + STEPS_HEADING
     monkeypatch.setattr(lost_accesses, "cbmc_argv", lambda *_: [])
-    monkeypatch.setattr(lost_accesses, "_listing", lambda _, label, argv: symex(tmp_path, "unit.i", text, *argv) if label == STORES_LABEL else accesses)
+    monkeypatch.setattr(lost_accesses, "_listing", listing)
     problem = lost_access_problem(None, tmp_path, 1, [], [symbols(tmp_path, text)])
     assert (problem is not None) == is_lost
     if is_lost:
         [found] = problem.lost_stores
-        assert problem.outcome is Outcome.INCONCLUSIVE and problem.describe() == f"{LOST_STORE}: {SOURCE}:{found.line}"
+        assert problem.outcome is Outcome.INCONCLUSIVE and problem.describe() == f"{MAY_LOSE_A_STORE if is_cut_off else LOST_STORE}: {SOURCE}:{found.line}"
 
 
 FIRST_STORE, SECOND_STORE = (frozenset({LostStore("src/a.c", line, "f")}) for line in (3, 5))

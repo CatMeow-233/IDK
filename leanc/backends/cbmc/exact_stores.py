@@ -4,7 +4,7 @@ import posixpath
 from collections.abc import Collection
 from dataclasses import replace
 
-from leanc.backends.cbmc.argv import build_cbmc_argv
+from leanc.backends.cbmc.argv import JSON_OUTPUT, build_cbmc_argv
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
@@ -22,15 +22,18 @@ LOST_STORES = HeldProblemKind(
     consequence="CBMC can lose bytes of a store that starts inside one member and ends behind it, so this gate cannot pass",
 )
 POINTER_CHECKS = (".pointer_dereference.", ".array_bounds.")
-LOST_BYTES = "CBMC loses bytes of a store that starts inside one member and ends behind it, or that writes a shorter record over a longer one ({places})"
+STORES_OF_THIS_KIND = "bytes of a store that starts inside one member and ends behind it, or that writes a shorter record over a longer one ({places})"
+LOST_BYTES = f"CBMC loses {STORES_OF_THIS_KIND}"
+MAY_LOSE_BYTES = f"CBMC may lose {STORES_OF_THIS_KIND}; its list of changed bytes, which would tell, cannot be read ({{doubt}})"
 STORE_RUN = "{lost}; the program was verified again with these stores written another way, and only runs with them count"
 NO_STORE_RUN = "{problem}. {lost}, so the first run does not count, and the second one, which writes these stores another way, gave no result"
 STILL_LOST = "{lost}, and Lean C cannot write it another way; assign the members one by one, or copy the bytes with memcpy()"
 
 
 def _described(lost: Collection[LostStore], records: Collection[str] = ()) -> str:
+    doubt = next((store.doubt for store in sorted(lost) if store.doubt), "")
     named = (f"struct {tag}" if tag else "a struct without a tag" for tag in sorted(records))
-    return LOST_BYTES.format(places=", ".join([*(store.describe() for store in sorted(lost)), *named]))
+    return (MAY_LOSE_BYTES if doubt else LOST_BYTES).format(doubt=doubt, places=", ".join([*(store.describe() for store in sorted(lost)), *named]))
 
 
 def _outside_their_objects(run: CbmcRun) -> set[tuple[str, int]]:
@@ -41,7 +44,7 @@ def _outside_their_objects(run: CbmcRun) -> set[tuple[str, int]]:
 
 def _lost(gate: CbmcGate) -> frozenset[LostStore] | ToolProblem:
     def listing(argv: list[str]) -> str | ToolProblem:
-        proc = gate.ctx.run(argv, limits=gate.limits, cwd=snapshot_cwd(gate.ctx))
+        proc = gate.ctx.run(argv, limits=replace(gate.limits, drops_indentation=argv[-1] == JSON_OUTPUT), cwd=snapshot_cwd(gate.ctx))
         gate.invocations.append(proc.to_invocation(TOOL))
         return auxiliary_run_problem(f"cbmc ({BYTE_OPERATIONS})", proc, gate.limits) or proc.stdout
 

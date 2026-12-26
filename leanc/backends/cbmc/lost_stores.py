@@ -3,6 +3,7 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator
+from dataclasses import replace
 from typing import Any, TypeVar
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, byte_operations_argv
@@ -202,9 +203,12 @@ def lost_stores(
         return found
     typed = listing([*shown, JSON_OUTPUT])
     try:
-        return exact_lost_stores(typed, tables) if isinstance(typed, str) else found
-    except UnreadableListing:
-        return found
+        if isinstance(typed, str):
+            return exact_lost_stores(typed, tables)
+        doubt = typed.summary
+    except UnreadableListing as unreadable:
+        doubt = str(unreadable)
+    return frozenset(replace(store, doubt=doubt) for store in found)
 
 
 def shortened_records(messages: Iterable[dict]) -> frozenset[str]:
