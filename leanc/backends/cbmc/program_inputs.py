@@ -3,20 +3,20 @@ from __future__ import annotations
 import json
 import os
 import posixpath
-from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from functools import reduce
 from operator import or_
 from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
-from leanc.backends.cbmc.argv import Mode
+from leanc.backends.cbmc.argv import VERIFY_MODES, Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
-from leanc.backends.cbmc.library_models import known_object_model
+from leanc.backends.cbmc.library_models import known_object_model, without_text_scans
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
@@ -80,6 +80,7 @@ MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
 LIBRARY_UNIT, LITERAL_TEST_UNIT, KNOWN_OBJECT_UNIT = "+library_models.i", "+literal_test.i", "+known_object.i"
+LIBRARY_OF_THE_PROBES_UNIT = "+library_models_of_the_probes.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -96,6 +97,7 @@ class ProgramInputs:
     trees: tuple[SyntaxTree, ...] | None = None
     order: OpenOrder | None = None
     library: tuple[str, ...] = ()
+    read_by_the_probes: Mapping[str, str] = field(default_factory=dict)
     read: tuple[tuple[_Unit, ReadUnit], ...] = ()
     program: WholeProgram = WholeProgram()
 
@@ -104,11 +106,14 @@ class ProgramInputs:
         return self.vacuity or self.verify
 
     def for_mode(self, mode: Mode) -> tuple[str, ...]:
-        if mode != VACUITY_MODE:
+        if mode in VERIFY_MODES:
             return self.verify + self.library
+        library = tuple(self.read_by_the_probes.get(path, path) for path in self.library)
+        if mode != VACUITY_MODE:
+            return self.verify + library
         if not self.vacuity:
             raise ValueError("the vacuity run was not prepared: no vacuity translation units")
-        return self.vacuity + self.library
+        return self.vacuity + library
 
 
 @dataclass(frozen=True)
@@ -412,8 +417,10 @@ def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs) -> ProgramIn
 
 
 def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
-    models = _write(_build_root(ctx), LIBRARY_UNIT, text)
-    return replace(inputs, library=(*(path for path in inputs.library if path != models), models))
+    root, without_scans = _build_root(ctx), without_text_scans(text)
+    models = _write(root, LIBRARY_UNIT, text)
+    of_the_probes = {} if without_scans == text else {models: _write(root, LIBRARY_OF_THE_PROBES_UNIT, without_scans)}
+    return replace(inputs, library=(*(path for path in inputs.library if path != models), models), read_by_the_probes=of_the_probes)
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:

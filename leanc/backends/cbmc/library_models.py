@@ -46,6 +46,7 @@ __all__ = [
     "memory_text",
     "model_sections",
     "refused_calls",
+    "without_text_scans",
 ]
 
 LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE = "library_models.c", "known_object.c"
@@ -73,6 +74,7 @@ STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\(
 MEMORY_SECTION = "leanc_memory"
 KNOWN_OBJECT_SECTION = "leanc_known_object"
 TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
+TEXT_SCAN = "leanc_text_ends(text, most, (__CPROVER_size_t)(length - place))"
 NO_FORMATS: Mapping[str, Formats] = {}
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
@@ -242,6 +244,10 @@ def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: b
     known = _objects_text(objects, ends, blocks_are_bytes=blocks_are_bytes, blocks_apart=blocks_apart)
     by_type = [_without_elements_text(objects), _cuts_text(objects), _ends_text(ends), sections[typed_blocks], known_object]
     return "".join([known, sections[MEMORY_SECTION], *by_type, CHECKS_ON_AGAIN])
+
+
+def without_text_scans(models: str) -> str:
+    return models.replace(TEXT_SCAN, "1")
 
 
 def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[str], frozenset[str]]:
