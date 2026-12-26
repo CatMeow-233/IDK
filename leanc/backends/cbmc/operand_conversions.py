@@ -46,6 +46,7 @@ from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
+from leanc.rules.whole_pointers import whole_pointer_checks
 from leanc.rules.writable_literals import (
     LiteralWrite, literal_writes, literals_behind_pointers, refuse_a_literal_test, writers_used_as_values,
 )
@@ -307,6 +308,7 @@ class _Unit:
             *float_to_integer_checks(code),
             *dropped_operands(code),
             *pointer_checks(root),
+            *whole_pointer_checks(root),
         )
         mandatory = (*quotient_checks(code, read_again), *other_checks)
         behind_pointers = (

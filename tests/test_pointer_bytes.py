@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 from clang_tree_support import UNIT, syntax_tree
-from known_object_support import DECLARATIONS, both_runs, program
+from known_object_support import DECLARATIONS, both_runs, cbmc, failed, program, read_unit
 
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.inserted_checks import CUT_POINTER, KNOWN_OBJECT
@@ -58,15 +58,40 @@ LOOKED_AT = {
     "predicate that reads": f"{IN_HALVES} __CPROVER_assume(moved_or_many(p, many)); {OR_MANY}",
     "assumption that reads": f"{IN_HALVES} __CPROVER_assume(p != first || *many > 3); {OR_MANY}",
 }
-PLACES = "int *from = &first[1], *to = first, *places[3] = {first, first, first}, *others[3] = {second, second, second}; unsigned low; int k = nondet_int();"
+TYPED = """struct held { int used; int *cell; struct { unsigned char kind; int *names[1]; } in; }; union either { int *p; int n; };
+static void copy(void *to, const void *from, unsigned long n) { if (n != 0) memcpy(to, from, n); }
+static void clear(void *place, unsigned long n) { memset((char *)place, 0, n); }
+static void add(char *place, unsigned long n) { place += 0; n++; memset(place, 0, n); }
+"""
+PLACES = "struct held held = {1, first, {2, {first}}}, kept = held, rows[2] = {held, held}; struct { int a, b; } numbers; union either either; int *from = &first[1], *to = first, *one[1] = {first}, *other[1] = {second}, *places[3] = {first, first, first}, *others[3] = {second, second, second}; unsigned low; int k = nondet_int();"
 COPIED_LENGTHS = {
     "memcpy(&to, &from, sizeof *to);": True,
     "memmove(places, places + 1, k == 1 ? 4 : 8);": True,
     "memcpy((void *)places, (const void *)others, sizeof *places * 2 - 1);": True,
+    "__builtin_memcpy(&to, &from, sizeof *to);": True,
+    "memcpy(&one, &other, sizeof(int));": True,
+    "memcpy((char *)&to + 4, (char *)&from + 4, 4);": True,
+    "memmove((char *)places + 4, (char *)places, 8);": True,
+    "memset(&to, 0, sizeof *to);": True,
+    "memset(places + 1, 0, (k == 1) * sizeof *places[0]);": True,
+    "__builtin_memset((char *)places + 4, 0, 8);": True,
+    "copy(&to, &from, sizeof *to);": True,
+    "copy(places, (void *)others, (unsigned long)k * 4 % 24);": True,
+    "clear(&to, sizeof *to);": True,
+    "memcpy(&held, &kept, sizeof held.used + sizeof *held.cell + 4);": True,
+    "memset(&held, 0, k == 1 ? 28 : 24);": True,
+    "memmove(rows, &rows[1], sizeof rows[0] - 1);": True,
+    "copy(&rows[1].cell, &held.cell, 4);": True,
     "memcpy(&to, &from, sizeof to);": False,
+    "copy(&to, &from, sizeof to); copy(&low, &from, sizeof low); clear(&low, sizeof low); add(&low, 3);": False,
+    "memcpy(&held, &kept, sizeof held); memset(rows, 0, sizeof rows); memcpy(rows, &held, 20); memset(&held, 0, sizeof held.used);": False,
+    "struct held { char *text; int size; } text = {0, 0}, *place = &text; memset(place, 0, 12); memset(place, 0, 2);": False,
+    "memmove(&rows[0], &rows[1], sizeof rows[0]); memset(&numbers, 0, 5); memset(&either, 0, 4);": False,
+    "memcpy((char *)places + 8, (char *)others + 8, 16);": False,
+    "memset(places, 0, sizeof places); memset(places + 1, 0, 2 * sizeof *places); memset(&low, 0, sizeof low);": False,
     "if (0 <= k && k <= 3) memcpy(places, others, (unsigned long)k * sizeof *places);": False,
     "memcpy(&low, &from, sizeof low);": False,
-    "unsigned char kept[8]; memcpy(kept, &from, 4); memcpy(kept + 4, (char *)&from + 4, 4);": False,
+    "unsigned char half[8]; memcpy(half, &from, 4); memcpy(half + 4, (char *)&from + 4, 4);": False,
 }
 CHOSEN = "int *p; __CPROVER_assume(p == &first[1]); *p = 9; __CPROVER_assert(first[1] == 9 && first[0] == 0, \"right\"); __CPROVER_assert(first[1] == 0, \"wrong\");"
 TYPES = """typedef unsigned char uint8_t; typedef unsigned long uintptr_t; void *malloc(unsigned long); void free(void *); int printf(const char *, ...);
@@ -209,5 +234,5 @@ def test_an_assumption_still_chooses_a_pointer_beside_copied_ones(tmp_path):
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("copy", COPIED_LENGTHS)
 def test_a_copy_that_ends_inside_a_pointer_is_reported(tmp_path, copy):
-    plain, *_ = both_runs(tmp_path, program(f"{PLACES} {copy}"))
+    plain = failed(cbmc(tmp_path, read_unit(tmp_path, program(f"{PLACES} {copy}", DECLARATIONS + TYPED)).text))
     assert plain == ({CUT_POINTER} if COPIED_LENGTHS[copy] else set())

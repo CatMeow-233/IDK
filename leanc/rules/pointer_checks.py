@@ -11,7 +11,7 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, end_offset, source_offset, typedefs_of, without_casts
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
-from leanc.rules.inserted_checks import CHECKED_VALUE, CUT_POINTER, INSERTED_PREFIX, checked_value, copied
+from leanc.rules.inserted_checks import INSERTED_PREFIX
 
 __all__ = [
     "INTEGER_TO_POINTER", "VECTOR_LENGTH", "arbitrary_start_values", "compares_objects", "comparisons_as_written", "is_a_computed_address",
@@ -24,13 +24,11 @@ EQUALITIES = frozenset({EQUAL, "!="})
 COMPARISONS = EQUALITIES | {"<", ">", "<=", ">=", "-"}
 NULL_TO_POINTER, INTEGER_TO_POINTER = "NullToPointer", "IntegralToPointer"
 NUMBERS_AS_POINTERS = frozenset({NULL_TO_POINTER, INTEGER_TO_POINTER})
-VECTOR_LENGTH, SIZE_TYPE = " * sizeof(", "unsigned long"
+VECTOR_LENGTH = " * sizeof("
 ENTRY_POINT = "main"
-COPIERS = frozenset({"memcpy", "memmove", "__builtin_memcpy", "__builtin_memmove"})
-WHOLE_POINTERS = f"{CHECKED_VALUE} % {copied('sizeof(void *)')} == 0"
 SWITCH, BLOCK, DECLARATIONS = "SwitchStmt", "CompoundStmt", "DeclStmt"
 _POINTER_OR_RECORD_RE = re.compile(r"\*|\b(?:struct|union|typeof)\b")
-_WORD_RE, _POINTER_TO_A_POINTER_RE = re.compile(r"\w+"), re.compile(r"\*[\s\w]*\*[\s\w]*$")
+_WORD_RE = re.compile(r"\w+")
 _FUNCTION_POINTER_RE = re.compile(r"\(\*(?:\s*(?:const|volatile|restrict))*\)\(")
 
 
@@ -118,16 +116,6 @@ def _code_of_assumptions(root: dict) -> set[int]:
     return assumed | {id(part) for body in bodies for part in nodes(body)}
 
 
-def _names_pointers(place: dict) -> bool:
-    while place["kind"] in (PARENTHESES, *CASTS) and place.get("castKind") not in (LOAD, ARRAY_DECAY):
-        [place] = inner(place)
-    return _POINTER_TO_A_POINTER_RE.search(type_text(place).replace(VECTOR_LENGTH, "")) is not None
-
-
-def _copies_pointers(node: dict) -> bool:
-    return node["kind"] == CALL and called_function(node) in COPIERS and all(map(_names_pointers, inner(node)[1:3]))
-
-
 def pointer_checks(root: dict) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
     subscripted: set[int] = set()
@@ -139,8 +127,6 @@ def pointer_checks(root: dict) -> tuple[Wrap, ...]:
             continue
         if compares_objects(node):
             checks += _comparison(node)
-        elif _copies_pointers(node):
-            checks.append(checked_value(inner(node)[3], SIZE_TYPE, WHOLE_POINTERS, CUT_POINTER))
         elif _takes_an_address(node, subscripted):
             checks += [_wrap(array, "(", " + 0)") for array in _indexed_arrays(node)]
     return tuple(checks)
