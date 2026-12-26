@@ -12,7 +12,8 @@ from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.rules.constant_sites import constant_sites
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import (
-    KNOWN_OBJECT, NO_TRUTH_VALUE, OPEN_ORDER, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
+    KNOWN_OBJECT, NO_TRUTH_VALUE, OPEN_ORDER, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY,
+    WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
 )
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
@@ -74,11 +75,14 @@ static inline int *chosen(int *cells) {{ return picked(cells); }}
 inline int is_set(const _Bool *flag, int *cells) {{ return *flag ? *chosen(cells) : 0; }}
 """
 TOGETHER = f"""# 1 "{SOURCE}"
-struct frame {{ unsigned long id; _Bool on; unsigned char kind; unsigned short rest; struct frame *next; }};
+char *strcpy(char *, const char *);
+struct frame {{ unsigned long id; _Bool on; unsigned char kind; unsigned short rest; char name[4], code[4], last; struct frame *next; }};
 struct tail {{ unsigned short high; unsigned char on, kind; }};
 static const unsigned char kinds[2] = {{5, 6}};
 static const unsigned char *kind_of(int i) {{ return &kinds[i & 1]; }}
-static int filled(struct frame *f, int i, unsigned char on)
+static char *code_of(struct frame *f) {{ return f->code; }}
+static void put(char *to, int at) {{ to[at] = 'x'; }}
+static int filled(struct frame *f, int i, unsigned char on, int at)
 {{
     struct frame *to = 0;
     for (unsigned at = 0; at < sizeof to; at++) ((unsigned char *)&to)[at] = ((unsigned char *)&f)[at];
@@ -86,6 +90,8 @@ static int filled(struct frame *f, int i, unsigned char on)
     struct tail tail = {{3, on, *kind_of(i)}};
     *(struct tail *)((unsigned char *)to + 6) = tail;
     if (i > 3) *(unsigned char *)kind_of(i) = 1;
+    put(to->name, at < 5 ? at : 0);
+    strcpy(code_of(to), at < 5 ? "abc" : "long");
     return (to->on ? 10 : 20) + to->kind + (int)(to->id >> 48) * 100;
 }}
 int main(void)
@@ -189,14 +195,16 @@ def test_a_function_that_several_files_define_gets_the_same_checks_in_each(tmp_p
 @pytest.mark.parametrize(
     "arguments, result, failures",
     [
-        ("&f, 1, 1", 316, set()),
-        ("&f, 0, 0", 325, set()),
-        ("&f, 1, 1", 16, {"the result of the build"}),
-        ("&f, 1, 2", 316, {NO_TRUTH_VALUE}),
-        ("&f, 5, 1", 316, {WRITES_TO_A_LITERAL}),
+        ("&f, 1, 1, 3", 316, set()),
+        ("&f, 0, 0, 3", 325, set()),
+        ("&f, 1, 1, 3", 16, {"the result of the build"}),
+        ("&f, 1, 2, 3", 316, {NO_TRUTH_VALUE}),
+        ("&f, 5, 1, 3", 316, {WRITES_TO_A_LITERAL}),
+        ("&f, 1, 1, 4", 316, {OUTSIDE_THE_POINTED_ARRAY}),
+        ("&f, 1, 1, 5", 316, {OUTSIDE_THE_NAMED_ARRAY}),
     ],
 )
-def test_the_checks_of_a_copied_pointer_a_store_across_members_a_flag_and_a_table_stand_together(tmp_path, checks, arguments, result, failures):
+def test_the_checks_of_a_copied_pointer_a_store_across_members_a_flag_a_table_and_two_helpers_stand_together(tmp_path, checks, arguments, result, failures):
     text = TOGETHER.replace("ARGUMENTS", arguments).replace("RESULT", str(result))
     read = checked_text(tmp_path / "project", text, EVERY_CLASS)
     every_store = {LostStore(SOURCE, line, "filled") for line in range(1, text.count("\n"))}
