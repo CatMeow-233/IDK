@@ -44,6 +44,7 @@ __all__ = [
     "array_check_model",
     "beside_the_block_sizes",
     "called_library_functions",
+    "for_the_probes",
     "formats_in_use",
     "hidden_place_model",
     "inductive_library",
@@ -52,7 +53,6 @@ __all__ = [
     "memory_text",
     "model_sections",
     "refused_calls",
-    "without_text_scans",
 ]
 
 LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE, ARRAY_CHECKS_FILE = "library_models.c", "known_object.c", "array_checks.c"
@@ -83,7 +83,8 @@ KNOWN_OBJECT_SECTION = "leanc_known_object"
 MOST_CHARACTERS_COMPARED = 256
 KNOWN_OBJECT_FACTS = "enum {{ leanc_null_is_kept = {:d}, leanc_offsets_are_dropped = {:d}, leanc_longest_literal = {:d} }};\n"
 TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
-TEXT_SCAN = "leanc_text_ends_in_array(text, most, length - place, length)"
+CHECK_RE = re.compile(r"^(_Bool __VERIFIER_\w+\([^)]*\)\n\{\n).*?^\}$", re.M | re.S)
+A_CHECK_THAT_HOLDS = r"\1__CPROVER_HIDE:;\n    return 1;\n}"
 NO_FORMATS: Mapping[str, Formats] = {}
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
@@ -263,8 +264,8 @@ def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: b
     return "".join([known, sections[MEMORY_SECTION], *by_type, CHECKS_ON_AGAIN])
 
 
-def without_text_scans(models: str) -> str:
-    return models.replace(TEXT_SCAN, "1")
+def for_the_probes(models: str) -> str:
+    return CHECK_RE.sub(A_CHECK_THAT_HOLDS, models)
 
 
 def hidden_place_model() -> str:

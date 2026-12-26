@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
 import pytest
 from cbmc_support import make_cbmc_project
+from record_layout_support import HARNESS as HARNESS_OF_THE_PLACED, SOURCE_FILE, layout_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import MODES, VERIFY_MODES
-from leanc.backends.cbmc.library_models import TEXT_SCAN, library_models
+from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, library_models
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT, ProgramInputs, with_library_models
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
@@ -39,6 +41,18 @@ OVERLAPPING_COPY = (
     "int add(int a, int b)\n{\n    char buf[8] = {0};\n    memcpy(buf + 1, buf, 4);\n    return (a & 1) + (b & 1) + buf[0];\n}\n"
 )
 OVERLAPPING_COPY_LINE = 7
+ADDED_CHECK_RE = re.compile(r"^_Bool (__VERIFIER_\w+)\([^)]*\)\n\{\n(.*?)^\}$", re.M | re.S)
+HOLDS = "__CPROVER_HIDE:;\n    return 1;\n"
+ARRAY_CHECKS = "+array_checks"
+PLACED = (
+    '#include "w.h"\n#include <string.h>\nstruct line { char name[4], full[8]; };\n'
+    "static char *place(struct line *line, int is_full)\n{\n    return is_full ? line->full : line->name;\n}\n"
+    "static void put(char *to, const unsigned char *from, size_t size)\n{\n    memcpy(to, from, size);\n}\n"
+    "unsigned w_tally(const unsigned char *table, size_t count)\n{\n    struct line line = {{0}, {0}};\n"
+    "    put(place(&line, count == 1), table, count);\n    if (line.full[0] != (count == 1 ? (char)table[0] : 0)) {\n"
+    "        return 9999;\n    }\n    return count;\n}\n"
+)
+NEVER_REACHED = PLACED[: PLACED.index("return 9999")].count("\n") + 1
 
 
 def _context(tmp_path: Path, harness: str, **verification) -> BackendContext:
@@ -80,7 +94,30 @@ def test_only_the_verify_runs_scan_the_texts_that_the_calls_check(tmp_path):
         texts = {mode: [Path(unit).read_text(encoding="utf-8") for unit in inputs.for_mode(mode)[2:]] for mode in MODES}
         assert {mode: inputs.for_mode(mode)[:2] for mode in MODES} == {mode: ("vacuity.i" if mode == "vacuity" else "verify.i", "other.i") for mode in MODES}
         assert all((text in read) == (mode in VERIFY_MODES or not reads_another_text) for mode, read in texts.items())
-        assert {read.replace("place <= length && 1)", f"place <= length && {TEXT_SCAN})") for [read] in texts.values()} == {text}
+        assert {_with_the_checks_of(text, read) for [read] in texts.values()} == {text}
+
+
+def _with_the_checks_of(text: str, read: str) -> str:
+    checks = {check[1]: check[0] for check in ADDED_CHECK_RE.finditer(text)}
+    return ADDED_CHECK_RE.sub(lambda check: checks[check[1]] if check[2] == HOLDS else check[0], read)
+
+
+def test_the_probes_read_every_check_of_an_array_as_one_that_holds():
+    checks = array_check_model()
+    of_the_probes = for_the_probes(checks)
+    bodies = {check[1]: check[2] for check in ADDED_CHECK_RE.finditer(of_the_probes)}
+    assert sorted(bodies) == sorted(re.findall(r"^_Bool (\w+)\(", checks, re.M)) and set(bodies.values()) == {HOLDS}
+    assert len(bodies) > 5 and _with_the_checks_of(checks, of_the_probes) == checks
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_the_probes_run_the_program_with_the_place_that_a_helper_returns(tmp_path):
+    ctx = layout_project(tmp_path, source=PLACED, harness=HARNESS_OF_THE_PLACED)
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    read = {mode: [Path(unit).name for unit in _units(argv) if ARRAY_CHECKS in unit] for mode, argv in result.details["argv"].items()}
+    assert read == {"verify": ["+array_checks.i"], "vacuity": ["+array_checks_of_the_probes.i"], "coverage": ["+array_checks_of_the_probes.i"]}
+    assert result.details["unreached_code"]["files"] == {SOURCE_FILE: {"functions": [], "lines": [NEVER_REACHED]}}
 
 
 def test_a_harness_armed_by_the_raw_verify_output_sees_the_state_before_the_verify_run(tmp_path):

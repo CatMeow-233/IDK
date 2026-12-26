@@ -16,7 +16,7 @@ from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, WholeProgram, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
-from leanc.backends.cbmc.library_models import array_check_model, hidden_place_model, known_object_model, without_text_scans
+from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, hidden_place_model, known_object_model
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
@@ -81,7 +81,7 @@ MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
 LIBRARY_UNIT, LITERAL_TEST_UNIT, KNOWN_OBJECT_UNIT = "+library_models.i", "+literal_test.i", "+known_object.i"
-LIBRARY_OF_THE_PROBES_UNIT = "+library_models_of_the_probes.i"
+OF_THE_PROBES_SUFFIX = "_of_the_probes"
 HIDDEN_PLACE_UNIT = "+hidden_place.i"
 ARRAY_CHECKS_UNIT = "+array_checks.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
@@ -306,6 +306,12 @@ def _write(root: Path, target: str, text: str) -> str:
     return str(path)
 
 
+def _write_for_every_run(root: Path, target: str, text: str) -> dict[str, str]:
+    path, shorter = _write(root, target, text), for_the_probes(text)
+    stem, suffix = posixpath.splitext(target)
+    return {path: path if shorter == text else _write(root, f"{stem}{OF_THE_PROBES_SUFFIX}{suffix}", shorter)}
+
+
 def _collision(units: list[_Unit]) -> ToolProblem | None:
     seen: dict[str, str] = {}
     for unit in units:
@@ -392,7 +398,7 @@ def prepare_inputs(
         for every_array, texts in ((False, converted), (True, with_every_array))
         for unit, read in zip(units, texts)
     }
-    verify, vacuity, problems, added = [], [], [], {}
+    verify, vacuity, problems, arrays = [], [], [], {}
     _write_inductive_texts(ctx, units, converted, program)
     _write_inductive_texts(ctx, units, with_every_array, program, ARRAYS_SUFFIX)
     for unit, with_operands in zip(units, converted):
@@ -403,13 +409,12 @@ def prepare_inputs(
         else:
             read = _with_text(unit, text)
             if has_array_checks(text):
-                added[ARRAY_CHECKS_UNIT] = array_check_model()
+                arrays = _write_for_every_run(root, ARRAY_CHECKS_UNIT, array_check_model())
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
             vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))
-    if program.literals:
-        added[LITERAL_TEST_UNIT] = literal_test(program.literals)
+    literals = [_write(root, LITERAL_TEST_UNIT, literal_test(program.literals))] if program.literals else []
     return ProgramInputs(
         as_preprocessed=as_preprocessed,
         verify=tuple(verify),
@@ -421,7 +426,8 @@ def prepare_inputs(
         unconverted=problems[-1] if problems else None,
         trees=trees,
         order=order,
-        library=tuple(_write(root, name, added[name]) for name in sorted(added)),
+        library=(*arrays, *literals),
+        read_by_the_probes=arrays,
         read=tuple((unit, replace(read, following=None)) for unit, read in zip(units, converted)),
         program=program,
     )
@@ -453,10 +459,9 @@ def with_exact_stores(ctx: BackendContext, inputs: ProgramInputs, lost: Collecti
 
 
 def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
-    root, without_scans = _build_root(ctx), without_text_scans(text)
-    models = _write(root, LIBRARY_UNIT, text)
-    of_the_probes = {} if without_scans == text else {models: _write(root, LIBRARY_OF_THE_PROBES_UNIT, without_scans)}
-    return replace(inputs, library=(*(path for path in inputs.library if path != models), models), read_by_the_probes=of_the_probes)
+    models = _write_for_every_run(_build_root(ctx), LIBRARY_UNIT, text)
+    others = (path for path in inputs.library if path not in models)
+    return replace(inputs, library=(*others, *models), read_by_the_probes={**inputs.read_by_the_probes, **models})
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:
