@@ -142,7 +142,7 @@ def test_leak_sanitizer_and_cbmc_limitations_are_reported(example_copy, tmp_path
 
 
 def test_the_bounded_report_names_the_accesses_that_are_not_checked_against_the_member():
-    ways = ("in memory", "in an integer", "in a static variable", "whose address it takes", "to a struct pointer", "a function pointer", "a variable argument list", "from one row")
+    ways = ("in memory", "in an integer", "in a static variable", "whose address it takes", "to a struct pointer", "a function pointer", "a variable argument list", "a compound literal", "from one row", "that is no array")
     assert all(way in CBMC_MEMORY_MODEL_LIMITATION for way in ways)
     assert SUBOBJECT_GAP in CBMC_MEMORY_MODEL_LIMITATION and "is not reported" in SUBOBJECT_GAP
 

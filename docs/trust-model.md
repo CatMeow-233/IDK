@@ -296,9 +296,9 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
   claimed 函式時其中的任何寫入、包住斷言的分支、helper 函式。列出的 `LEANC_ASSUME` 只是上界；結論只和 harness 的斷言一樣強，
   批准者必須審查整個 harness。
 * **同一物件內的溢出（D8，未偵測）**：離開成員陣列但仍在同一物件內的存取，程式把指標存在記憶體、整數、靜態變數或位址被取用的變數中（交給
-  `memcpy` 或 `strcpy` 時也一樣，語料 `gaps/s4_text_added_behind_a_cursor`），把它或同一變數的另一個值轉成 struct 指標，或經由函式
-  指標（語料 `gaps/s5_text_added_through_a_function_pointer`）或可變引數傳遞時不會被回報；由表格的一列走到另一列、經指標到達的 struct
-  的最後一個陣列的末端（可能是彈性陣列）也一樣；有界的 `cbmc` 關卡也一樣（`s.a[i]`、`p->a[i]`、`*(p->a + i)`、`q = p->a; q[i]` 與函式庫呼叫以陣列檢查，經由參數或函式傳回值也是）。
+  `memcpy` 或 `strcpy` 時也一樣，語料 `gaps/s4_text_added_behind_a_cursor`），把它或同一變數的另一個值轉成 struct 指標，經由函式指標
+  （語料 `gaps/s5_text_added_through_a_function_pointer`）或可變引數傳遞，或在含複合字面值的運算式中讀取元素時不會被回報；由表格的一列
+  走到另一列、經指標到達的 struct 的最後一個陣列的末端（可能是彈性陣列）、離開不是陣列的成員的存取（`memcpy(&p->count, s, 8)`）也一樣；有界的 `cbmc` 關卡也一樣（`s.a[i]`、`p->a[i]`、`*(p->a + i)`、`q = p->a; q[i]` 與函式庫呼叫以陣列檢查，經由參數或函式傳回值也是）。
 * **函式庫模型中的迴圈（D20，fail closed）**：`goto-instrument --dfcc` 自己連結 CPROVER 函式庫模型；呼叫 `strlen`、`strcpy`、
   `strncpy`、`strncat` 會產生假的寫入集失敗，這種程式碼永遠無法通過本關卡（不完備，從不是錯誤的通過）。`abs`、`malloc`、`free`
   沒有問題；Lean C 在插裝後的 `main()` 開頭呼叫 `free((void *)0)`，讓 DFCC 一定能連結 `free` 的模型。

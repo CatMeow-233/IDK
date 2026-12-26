@@ -24,11 +24,12 @@ SUBOBJECT_GAP = (
     "an access that overflows a member array into a neighbouring field or the padding of the same object is not reported "
     "where Lean C does not know the array that the pointer comes from: the program keeps the pointer in memory, in an "
     "integer, in a static variable or in a variable whose address it takes, casts it or another value of the same variable "
-    "to a struct pointer, or passes it through a function pointer or a variable argument list; nor is a step from one row "
-    "of a table into another, or the end of the last array of a struct reached through a pointer, which may be a flexible "
-    "one: CBMC checks these against the whole object only (an index of the array itself, s.a[i] or p->a[i], and accesses "
-    "and library calls through an expression, a local pointer, a parameter or the result of a function that was made from "
-    "it are checked against the array)"
+    "to a struct pointer, passes it through a function pointer or a variable argument list, or reads an element in an "
+    "expression with a compound literal; nor is a step from one row of a table into another, the end of the last array of "
+    "a struct reached through a pointer, which may be a flexible one, or an access that leaves a member that is no array: "
+    "CBMC checks these against the whole object only (an index of the array itself, s.a[i] or p->a[i], and accesses and "
+    "library calls through an expression, a local pointer, a parameter or the result of a function that was made from it "
+    "are checked against the array)"
 )
 SUBOBJECT_GAP_SHORT = (
     "accesses that overflow a member array inside its object are not reported where the pointer was kept in memory or went "
