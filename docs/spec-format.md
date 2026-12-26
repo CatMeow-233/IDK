@@ -58,7 +58,7 @@ verification:                       # CBMC
   harness: harness/safe_array_get_harness.c   # 受保護
   checks: [unsigned-overflow, conversion]     # 額外檢查（強制檢查永遠開啟，見下）
   unwind: 9
-  unwindset: {}                     # 例如 {"sum_array.0": 17}
+  unwindset: {}                     # 例如 {"sum_array.0": 17}（迴圈 0 最多跑 16 次）、{"walk": 3}（函式最多自我呼叫 3 層）
   input_bounds:                     # 記錄用：原樣寫入報告；沒有工具拿它與 harness 比對，實際輸入由 harness 決定
     - {name: len, min: "0", max: "8"}
   malloc_may_fail: false            # true：malloc 可回傳 NULL（不能與 inductive 關卡一起使用）
@@ -74,7 +74,7 @@ provenance: {origin: human}         # human | ai-draft（AI 草案）
 ```
 
 名稱欄位必須整串符合各自的格式，結尾的換行也算不符合：`target.function` 與 `inductive.functions`（C 識別字）、
-`verification.unwindset` 的鍵、`wp.provers`、`lean.theorems` 的 `statement` / `proof`（Lean 名稱）在載入規格時拒絕；
+`verification.unwindset` 的鍵（`函式.N` 是迴圈，只寫函式名稱是遞迴；`f.00` 這種寫法 CBMC 會默默忽略，所以拒絕）、`wp.provers`、`lean.theorems` 的 `statement` / `proof`（Lean 名稱）在載入規格時拒絕；
 `static_analysis.extra_checkers` 在 `static_analysis` 關卡執行分析器之前拒絕（`ERROR`）。已知例外：`spec_id`、
 `target.params[].name` 與 `leanc spec draft --id` 目前仍接受結尾的一個換行（不影響任何關卡的判定；是否收緊由專案負責人決定）。
 
@@ -89,12 +89,20 @@ CBMC 內建的 SAT 求解器在一次呼叫中卡住時（用掉的 CPU 時間�
 有多個違反或多個探針時常會如此，因為 CBMC 每找到一個就讓 CaDiCaL 從頭求解一次，自己的求解器則接著上一次的結果繼續。所以一次 `TIMEOUT` 最多要花兩倍的時間。
 `details.solver` 記錄每次執行由哪個求解器回答，`details.notes` 說明經過；由 CaDiCaL 回答的執行在 `details.cost` 中沒有 `variables` 與 `clauses`。
 
+verify 執行用掉 2.5 秒 CPU 時間、而且有迴圈在界限處被截斷時，`cbmc` 關卡在它旁邊尋找更小的迴圈界限（執行暫停時進行，記憶體上限為 `memory_mb` 的四分之一）：
+`--no-assertions --slice-formula` 的執行只看展開斷言，迴圈從 2、遞迴從 1 開始，不夠的才放大（4 以下每次加 1，8 以下加 2，之後加倍），不超過 `unwind` 或
+`unwindset` 的條目。找到之後，verify 以這些界限重新執行；每一次決定判定的執行都必須自己證明所有展開斷言，否則以已批准的界限重跑（有真實的違反時除外）。
+`details.loop_bounds` 的 `used` 是每次執行使用的界限（空的表示已批准的界限），`search` 是尋找的結果。是否找到與執行的快慢有關，判定的意義不變。
+`unwindset` 中什麼都沒有指到的條目列在 `details.cbmc_warnings` 與診斷 `unwindset`；不存在的函式名稱是 `ERROR`。
+觸及上限的執行之後，尋找最多再用 `timeout_s` 的三分之一，找到時再執行一次。觸及上限的 vacuity 執行以 `--slice-formula` 再執行一次
+（`details.argv.sliced`）：只丟棄沒有任何假設或探針用到的指定，假設全部保留；它的路徑缺少輸入，所以不用於原生重放。
+
 CBMC 分析的規模記在 `details.cost`（每次執行的 `program_steps`、`conditions`、`variables`、`clauses`），這些數字與機器快慢無關。
 CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階段：
 
 | 停在 | 先檢查 |
 |---|---|
-| `while unwinding loops, last at f.0 iteration N` | 該迴圈是否每次都有進展；`unwind` / `unwindset` 是否遠大於需要；harness 的輸入範圍 |
+| `while unwinding loops, last at f.0 iteration N` | 該迴圈是否每次都有進展；診斷 `loop-bounds` 建議的 `unwindset` 條目；harness 的輸入範圍 |
 | `while building the formula for the solver` | harness 的陣列與物件大小、展開次數 |
 | `in the SAT solver` | 寬的乘法、除法與取餘；縮小 harness 的輸入範圍，或把 harness 拆成幾個規格；最後才加大 `timeout_s`；沒有裝 CaDiCaL 時先裝（`leanc doctor`） |
 | `while reading the program` | `timeout_s` 是否太小 |
