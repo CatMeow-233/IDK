@@ -215,7 +215,7 @@ def _written_through(called: str | None, arguments: list[dict]) -> list[dict]:
     if called is None:
         return arguments
     if called in WRITTEN_ARGUMENTS:
-        return [arguments[position] for position in WRITTEN_ARGUMENTS[called]]
+        return [arguments[position] for position in WRITTEN_ARGUMENTS[called] if position < len(arguments)]
     if called in WRITERS or _ATOMIC_RE.fullmatch(called):
         return arguments[:1]
     return arguments[-1:] if _OVERFLOW_CHECK_RE.fullmatch(called) else []

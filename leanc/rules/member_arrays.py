@@ -51,6 +51,14 @@ class ElementKinds:
         integer = self.integers.get(name)
         return name if integer is None else f"{'signed' if integer.signed else 'unsigned'} {integer.bits}"
 
+    def written_out(self, spelled: str) -> str:
+        name, opening, lengths = spelled.partition("[")
+        aliases = self.typedefs.get(name.strip(), set())
+        if len(aliases) != 1 or name.strip() in aliases:
+            return spelled
+        element, opening_of_the_element, its_lengths = self.written_out(*aliases).partition("[")
+        return f"{element}{opening}{lengths}{opening_of_the_element}{its_lengths}"
+
     def in_member_arrays(self, project: Iterable[dict], declarations: Iterable[dict]) -> frozenset[str]:
         records, pending = _records_by_name(declarations), list(project)
         found: set[str] = set()

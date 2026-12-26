@@ -8,7 +8,7 @@ from functools import cached_property
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_DECL
-from leanc.rules.array_indexes import Arrays, TextArrays, bytes_of_an_array
+from leanc.rules.array_indexes import Arrays, TextArrays
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, children, end_offset, source_offset
@@ -148,10 +148,12 @@ def _accesses(node: dict) -> tuple[Access, list[dict]]:
     if node["kind"] == ATOMIC_ACCESS:
         return ONE_ELEMENT, sorted(children(node), key=source_offset)
     name, arguments = called_function(node) or "" if node["kind"] == CALL else "", children(node)[1:]
-    if name in FORMAT_ARGUMENT:
+    access = ONE_ELEMENT if name.startswith(LOCKED_ACCESS_PREFIX) else ACCESSES.get(name, {})
+    if FORMAT_ARGUMENT.get(name, len(arguments)) < len(arguments):
         literal = _literal(arguments[FORMAT_ARGUMENT[name]])
-        return WRITTEN_TEXTS.get(name, {}) | ({} if literal is None else _printed_strings(literal, FORMAT_ARGUMENT[name] + 1)), arguments
-    return ONE_ELEMENT if name.startswith(LOCKED_ACCESS_PREFIX) else ACCESSES.get(name, {}), arguments
+        access = WRITTEN_TEXTS.get(name, {}) | ({} if literal is None else _printed_strings(literal, FORMAT_ARGUMENT[name] + 1))
+    needed = [at for given, use in access.items() for at in (given, use.size) if at is not None]
+    return access if max(needed, default=0) < len(arguments) else {}, arguments
 
 
 @dataclass
@@ -194,23 +196,23 @@ class _Function:
         node = without_parentheses(node)
         if node["kind"] == UNEVALUATED and node["name"] == SIZEOF:
             measured = {"type": node["argType"]} if "argType" in node else children(node)[0]
-            return None if POINTER in type_text(measured) else bytes_of_an_array(measured, self.texts.elements)
+            return None if POINTER in type_text(measured) else self.texts.bytes_of_an_array(measured)
         if node["kind"] == BINARY_OPERATOR and node["opcode"] == LESS:
             all_of_it, left_out = map(self.number_of_bytes, children(node))
             return all_of_it - left_out if None not in (all_of_it, left_out) and all_of_it >= left_out >= 0 else None
         return self.code.value(node)
 
     def is_inside(self, source: Source, arguments: list[dict], at: int, use: Use) -> bool:
-        length = None if source.is_moved or source.array is None else bytes_of_an_array(source.array, self.texts.elements)
+        length = None if source.is_moved or source.array is None else self.texts.bytes_of_an_array(source.array)
         if length is None:
             return False
         size = use.most if use.size is None else self.number_of_bytes(arguments[use.size])
         other = _literal(arguments[1 - at]) if use.extent in ENDS_WITH_THE_OTHER_STRING else None
-        ends = other is not None and (bytes_of_an_array(other, self.texts.elements) or length + 1) <= length
+        ends = other is not None and (self.texts.bytes_of_an_array(other) or length + 1) <= length
         return ends or (size is not None and 0 <= size <= length)
 
     def check_call(self, call: dict, arguments: list[dict], access: Access) -> None:
-        name, found = called_function(call), {at: list(sources(arguments[at])) for at in access if at < len(arguments)}
+        name, found = called_function(call), {at: list(sources(arguments[at])) for at in access}
         checked = [
             at
             for at, read in found.items()
@@ -287,7 +289,7 @@ class _Function:
                 no_table = "".join(f"{_name(TABLE, end.number)} = 0; " for end in ends if source.is_a_row and end.parts == PARTS)
                 known = [_End(end.number, OF_THE_ARRAY) for end in ends] if source.is_a_row else ends
                 address, first, count = ("&", "[0]", self.texts.arrays.count(source.array)) if source.is_decayed else ("", "", "1")
-                size = bytes_of_an_array(source.array, self.texts.elements)
+                size = self.texts.bytes_of_an_array(source.array)
                 size = f"{size}ul" if size else f"{BYTES_BETWEEN}(({PLACE_TYPE}){CHECKED_VALUE}, ({PLACE_TYPE})({CHECKED_VALUE} + {count}))"
                 opening = f"({{ {DECLARED_BYTES_BETWEEN if BYTES_BETWEEN in size else ''}{no_table}__auto_type {CHECKED_VALUE} = {address}("
                 pairs = ((_name(start, number), _name(length, number)) for number, parts in known for start, length in parts)
