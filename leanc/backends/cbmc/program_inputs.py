@@ -422,7 +422,7 @@ def prepare_inputs(
         trees=trees,
         order=order,
         library=tuple(_write(root, name, added[name]) for name in sorted(added)),
-        read=tuple(zip(units, converted)),
+        read=tuple((unit, replace(read, following=None)) for unit, read in zip(units, converted)),
         program=program,
     )
 

@@ -222,7 +222,8 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places, *self.named_arrays, *self.pointed_elements, *exact))
+        around = (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
+        return wrapped(text, (*around, *self.named_arrays, *self.pointed_elements, *exact))
 
 
 @dataclass(frozen=True)
