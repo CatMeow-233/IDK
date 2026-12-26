@@ -17,6 +17,7 @@ ELEMENTS = {
     "memset(p->name, 1, 4); p->full[b - 1] = 0; (void)count@(p->name);": ALL, "(void)sum@(p->name, b);": lambda b: b > 4, "(void)sum@(p, 12); (void)sum@(&p->id, 4);": NONE,
     f"{SHAPE}(void)total@(s.at, b);": lambda b: b > 3, f"{SHAPE}(void)total@(s.at + 1, b & 3);": lambda b: b & 3 == 3,
     f"{SHAPE}zero@(s.cells[0], b);": lambda b: b > 6, f"{SHAPE}zero@(&s.cells[1][0], b);": lambda b: b > 3, "mark@(p->rows, b % 5);": lambda b: b == 4, "mark@(p->rows + 1, b % 4);": lambda b: b % 4 == 3,
+    "cell@(p->rows, b + 6);": lambda b: b > 5, "char *one = p->name, *two = one, *at = two; at[b - 1] = 0;": lambda b: b > 4,
     "swap@(p->name + b, p->full);": lambda b: b > 3, "swap@(&p->name[3], &p->full[b - 1]);": NONE,
     "char *at = p->name; at[b - 1] = 0;": lambda b: b > 4, "char *at = p->name + b; at[-1] = 0;": lambda b: b > 4, "char *at = p->full + b; *--at = 0; at[-1] = 0;": lambda b: b < 2,
     "struct { unsigned n : 3; } k = {b & 7}; char *at = p->name; at[k.n] = 0; (b & 3)[at] = 0;": lambda b: 3 < b < 8, "char *at = p->name; (b - 1)[at] = 0;": lambda b: b > 4,
