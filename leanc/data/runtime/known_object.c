@@ -21,7 +21,7 @@ _Bool __VERIFIER_known_object_place(const void *pointer)
 {
 __CPROVER_HIDE:;
     _Bool same, is_kept;
-    char written, *first = same ? (char *)pointer : 0, *second = same ? (char *)pointer : 0;
+    char written, kept, *first = same ? (char *)pointer : 0, *second = same ? (char *)pointer : 0;
     const char *moved = __VERIFIER_known_object_moved(second);
     __CPROVER_size_t any, size = __CPROVER_OBJECT_SIZE(pointer), offset = __CPROVER_POINTER_OFFSET(pointer);
     __CPROVER_assume(same);
@@ -30,11 +30,12 @@ __CPROVER_HIDE:;
     } else {
         *first = written;
     }
-    is_kept = moved[offset == size ? -1 : 0] == written;
-    if (leanc_longest_literal != 0 && !is_kept && offset < size) {
+    kept = offset == size ? first[-1] : *first;
+    is_kept = moved[offset == size ? -1 : 0] == kept;
+    if (leanc_longest_literal != 0 && kept != written) {
         struct __VERIFIER_known_object_text read = *(struct __VERIFIER_known_object_text *)first;
-        __CPROVER_assume(any < size - offset && any < sizeof read);
-        is_kept = *first != written && read.text[any] == moved[any];
+        __CPROVER_assume(offset == size || (any < size - offset && any < sizeof read));
+        is_kept = offset < size && read.text[any] == moved[any];
     }
     return pointer == 0 || size == 0 || is_kept;
 }

@@ -174,7 +174,8 @@ class LibraryModels:
 @cache
 def known_object_model(checks: PointerChecks, literals: frozenset[str]) -> str:
     text = (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8")
-    longest = min(max((len(literal.encode()) for literal in literals), default=0), MOST_CHARACTERS_COMPARED)
+    compared = literals if checks.include_comparisons else frozenset()
+    longest = min(max((len(literal.encode()) for literal in compared), default=0), MOST_CHARACTERS_COMPARED)
     return KNOWN_OBJECT_FACTS.format(checks.keep_null, checks is PointerChecks.WITHOUT_OFFSETS, longest) + text
 
 
