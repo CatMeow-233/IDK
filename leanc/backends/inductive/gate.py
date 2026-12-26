@@ -20,7 +20,8 @@ from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_st
 from leanc.backends.cbmc.symbol_names import misread_names
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, pointers_made_from_integers, unknown_pointer_diagnostic
 from leanc.backends.counterexample.trace import steps_of
-from leanc.backends.inductive.build import InductiveBuild, build_inductive
+from leanc.backends.inductive.build import build_inductive
+from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.checks import (
     harness_assertion_counts,
     harness_rule_problem,

@@ -1,23 +1,19 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
 
-from leanc.backends.cbmc.evaluation_order import OpenOrder
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import (
-    ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, RefusedCall, called_library_functions, inductive_library,
+    ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, called_library_functions, inductive_library,
     known_object_model,
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
-from leanc.backends.cbmc.text_agreement import ClangView
-from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
+from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, reach_sites, vacuity_divergence
 from leanc.backends.inductive.annotation import (
     EditableUnit,
     claimed_entries,
@@ -28,6 +24,7 @@ from leanc.backends.inductive.annotation import (
     verify_text,
     with_clause_pointers_checked,
 )
+from leanc.backends.inductive.build_result import BuiltProgram, InductiveBuild
 from leanc.backends.inductive.cbmc_only_words import (
     WORD_RULE,
     cbmc_only_word_problems,
@@ -38,9 +35,7 @@ from leanc.backends.inductive.editable_entry import editable_includes, entry_fla
 from leanc.backends.inductive.editable_objects import editable_constant_objects, harness_constant_problems
 from leanc.backends.inductive.harness_calls import (
     ENTRY_POINT,
-    CallSite,
     HarnessLayout,
-    ReturnKind,
     harness_layout,
     instrumented_harness,
     reserved_identifier_problems,
@@ -52,7 +47,7 @@ from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_p
 from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.library_calls import refused_call_problem
-from leanc.backends.inductive.loop_state import LOOP_STATE_DETAIL, unchecked_loop_state
+from leanc.backends.inductive.loop_state import unchecked_loop_state
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
@@ -88,17 +83,14 @@ from leanc.backends.inductive.program import (
 from leanc.backends.inductive.assigned_ranges import has_assigned_ranges
 from leanc.backends.inductive.steps import StepRun, ToolSteps
 from leanc.backends.inductive.symbols import claimed_problems, return_kinds
-from leanc.foundation.models import ToolInvocation
 from leanc.foundation.reasons import Reason
-from leanc.foundation.runner import Limits
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
-from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import HAVOC_SLICE, LOCALE_CHANGERS, refused_models
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
-from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
+from leanc.rules.loop_sites import FunctionEntry
 from leanc.rules.object_lifetimes import goto_behind
 from leanc.rules.preprocessor import Origin, defined_macro_names
 from leanc.rules.unit_view import UnitView
@@ -111,68 +103,6 @@ BUILD_DIR_NAME = "inductive"
 WITH_POINTER_CHECKS_DIR_NAME = "inductive_pointers"
 SHARED_UNITS_DIR = "units"
 INSTRUMENTED_PROGRAM = "dfcc.goto"
-
-
-@dataclass(frozen=True)
-class BuiltProgram:
-    mode: BuildMode
-    linked: Path
-    instrumented: Path
-
-
-@dataclass
-class InductiveBuild:
-    problem: BuildProblem | None = None
-    invocations: list[ToolInvocation] = field(default_factory=list)
-    argv: dict[str, list[str]] = field(default_factory=dict)
-    contracts: tuple[MatchedLoop, ...] = ()
-    claimed_calls: tuple[CallSite, ...] = ()
-    entries: tuple[FunctionEntry, ...] = ()
-    harness_assumptions: tuple[str, ...] = ()
-    editable_assumptions: dict[str, list[str]] = field(default_factory=dict)
-    harness_unit: str = ""
-    returns: Mapping[str, ReturnKind] = field(default_factory=dict)
-    function_probes: tuple[str, ...] = ()
-    loop_probes: tuple[str, ...] = ()
-    return_probes: tuple[str, ...] = ()
-    reach_sites: tuple[ReachSite, ...] = ()
-    verify: BuiltProgram | None = None
-    vacuity: BuiltProgram | None = None
-    bodiless: tuple[str, ...] = ()
-    unchecked_loop_state: tuple[str, ...] = ()
-    cprover: str = ""
-    harness_text: str = ""
-    trees: tuple[Unit, ...] = ()
-    order: OpenOrder = OpenOrder(())
-    library: tuple[str, ...] = ()
-    limits: Limits | None = None
-    harness_view: ClangView | None = None
-    with_blocks_of_bytes: Callable[[ToolSteps], BuildProblem | None] | None = None
-
-    @property
-    def refused_calls(self) -> tuple[RefusedCall, ...]:
-        return () if self.problem is None else self.problem.refused_calls
-
-    @property
-    def built(self) -> bool:
-        return self.problem is None and self.verify is not None and self.vacuity is not None
-
-    def details(self) -> dict[str, Any]:
-        return {
-            "cprover": self.cprover,
-            "argv": dict(self.argv),
-            "harness_text": self.harness_text,
-            "library_models": {"own": list(self.library), "refused": [call.detail() for call in self.refused_calls]},
-            "contracts": [item.contract.location for item in self.contracts],
-            "claimed_calls": [{"function": call.function, "location": call.where} for call in self.claimed_calls],
-            "probes": {
-                "function": list(self.function_probes),
-                "loop": list(self.loop_probes),
-                "return": list(self.return_probes),
-            },
-            "unmodelled_bodiless_after_dfcc": list(self.bodiless),
-            LOOP_STATE_DETAIL: list(self.unchecked_loop_state),
-        }
 
 
 def _missing_inputs(ctx: BackendContext, inductive: InductiveConfig) -> list[str]:

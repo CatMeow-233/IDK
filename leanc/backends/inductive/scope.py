@@ -13,7 +13,7 @@ from leanc.backends.cbmc.assumptions import (
     own_models_statements,
 )
 from leanc.backends.cbmc.compile_flags import platform_architecture
-from leanc.backends.inductive.build import InductiveBuild
+from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.evidence import EvidencedLoop
 from leanc.backends.inductive.runs import INDUCTIVE_CHECKS
 from leanc.foundation.inductive_scope import HARNESS_NARROWING, SUBOBJECT_GAP
