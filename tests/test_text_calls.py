@@ -24,7 +24,7 @@ DECLARATIONS = """typedef unsigned long size_t; typedef unsigned char byte;
 int printf(const char *, ...); int sprintf(char *, const char *, ...); int snprintf(char *, size_t, const char *, ...); size_t strlen(const char *);
 int atoi(const char *); long strtol(const char *, char **, int); int puts(const char *);
 struct label8 { char text[8]; }; typedef char row_t[4]; typedef row_t grid_t[2]; typedef const row_t fixed_t;
-struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; short few; struct label8 labels[3]; row_t cells[2]; grid_t grid, grids[3]; fixed_t kept[2]; int codes[3]; char last[]; };
+struct item { char name[8]; int used; byte raw[6]; char rows[3][4]; _Bool on; unsigned kind : 3; short few; struct label8 labels[3]; row_t cells[2]; grid_t grid, grids[3]; fixed_t kept[2]; row_t single[1]; int codes[3]; char last[]; };
 struct ending { int id; char end[4]; }; struct hacked { int id; char hack[1]; }; struct rows { int id; row_t row[1]; }; enum color { RED, GREEN }; static char table[2][5], plain[9]; static int next(void) { return 1; }
 """
 PARAMETERS = "struct item *p, struct ending *e, struct hacked *h, struct rows *r, char *out, int k, char c, enum color color"
@@ -39,7 +39,7 @@ ROOM = {
     'sprintf((char *)(p->rows + k), "x")': (4, "0"), 'sprintf((char *)(p->rows + 1) + k, "x")': (4, "0 + k"), 'sprintf((char *)p->cells, "x")': (8, "0"), 'sprintf((char *)(k + p->cells), "x")': (4, "0"),
     'sprintf((char *)(&p->cells[0] + k), "x")': (4, "0"), 'sprintf((char *)p->cells + 4 * k, "x")': (8, "0 + 4 * k"), 'sprintf(p->cells[k] + 1, "x")': (4, "0 + 1"), 'sprintf((char *)p->grid, "x")': (8, "0"),
     'sprintf((char *)p->grids, "x")': (24, "0"), 'sprintf((char *)(p->grids + k), "x")': (8, "0"), 'sprintf(p->grids[k][1], "x")': (4, "0"), 'sprintf((char *)(p->kept + k), "x")': (4, "0"),
-    'sprintf((char *)(&p->name + k), "x")': (8, "0"), 'sprintf((char *)r->row, "x")': None, 'sprintf((char *)(r->row + k), "x")': (4, "0"), 'sprintf((char *)p->codes, "x")': (12, "0"), 'sprintf((char *)(p->codes + k), "x")': None,
+    'sprintf((char *)p->single, "x")': (4, "0"), 'sprintf((char *)(&p->name + k), "x")': (8, "0"), 'sprintf((char *)r->row, "x")': None, 'sprintf((char *)(r->row + k), "x")': (4, "0"), 'sprintf((char *)p->codes, "x")': (12, "0"), 'sprintf((char *)(p->codes + k), "x")': None,
     'sprintf((char *)(p->labels + k), "x")': None, 'snprintf(k ? out : p->name, 9, "x")': ("lean_c_length0", "0"),
     'snprintf(p->name, strlen(out) + 1, "%s", out)': (8, "0"), 'sprintf((char *)&p->labels[k], "x")': None, 'sprintf((char *)p->labels, "x")': None,
     'sprintf(p->name + strlen(p->name), "x")': (8, "0 + strlen(p->name)"), 'sprintf(p->name + next(), "x")': (8, "0 + next()"),
@@ -68,7 +68,8 @@ TYPES_OF_THE_READERS = {
     **{f"{prefix}strto{end}": (name, "const char *, char **, int", "p->name, 0, 10") for end, name in NUMBER_TYPES.items() for prefix in ("", "__isoc23_")},
     "fputs": ("int", "const char *, void *", "p->name, 0"),
 }
-CALLS_WITH_TOO_FEW_ARGUMENTS = (
+CALLS_WITHOUT_A_CHECK = (
+    "int atoi(const char *); extern struct item { char name[8]; } one; int kept = __builtin_choose_expr(1, 3, atoi(one.name));\n",
     "int atoi(void); int f(void) { return atoi(); }\n", "int printf(void); int f(void) { return printf(); }\n",
     "int snprintf(char *, unsigned long); int f(char *s) { return snprintf(s, 1); }\n", "long strtol(const char *); long f(const char *s) { return strtol(s); }\n",
 )
@@ -145,8 +146,8 @@ def test_the_list_of_the_functions_that_read_a_text_is_complete():
     assert TYPES_OF_THE_READERS.keys() == TEXT_READERS
 
 
-@pytest.mark.parametrize("unit", CALLS_WITH_TOO_FEW_ARGUMENTS)
-def test_a_call_with_fewer_arguments_than_the_library_function_reads_gets_no_check(tmp_path, unit):
+@pytest.mark.parametrize("unit", CALLS_WITHOUT_A_CHECK)
+def test_a_call_outside_every_function_or_with_too_few_arguments_gets_no_check(tmp_path, unit):
     assert checked_text(tmp_path, unit, ()).text == unit
 
 
@@ -161,6 +162,13 @@ def test_a_compound_literal_of_a_checked_call_lives_as_long_as_in_the_program(tm
     text = _with_short_names(_checked(tmp_path, "atoi(k ? p->name : (out = (char[]){0}))"))
     assert "{ int lean_c_result0; const char *lean_c_text0; long lean_c_length0; " in text and "({" not in text.partition("int f(")[2]
     assert "return (lean_c_text0 = 0, lean_c_length0 = -1, lean_c_result0 = (atoi(" in text and "), lean_c_result0); }" in text
+    in_a_loop = _with_short_names(_checked(tmp_path, "({ while (k--) { atoi(k ? p->name : (out = (char[]){0})); } 0; })"))
+    assert "({ while (k--) { int lean_c_result0; " in in_a_loop
+
+
+def test_a_function_of_a_header_is_changed_alike_in_every_unit(tmp_path):
+    first, second = (checked_text(tmp_path, f"{before}{DECLARATIONS}int f({PARAMETERS}) {{ return atoi(p->name + k); }}\n", ()).text for before in ("", "int one;\n"))
+    assert "lean_c_result" in first and second == f"int one;\n{first}"
 
 
 @pytest.mark.parametrize("code", LENGTHS)
