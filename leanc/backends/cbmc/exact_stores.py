@@ -27,7 +27,7 @@ LOST_BYTES = f"CBMC loses {STORES_OF_THIS_KIND}"
 MAY_LOSE_BYTES = f"CBMC may lose {STORES_OF_THIS_KIND}; its list of changed bytes, which would tell, cannot be read ({{doubt}})"
 STORE_RUN = "{lost}; the program was verified again with these stores written another way, and only runs with them count"
 NO_STORE_RUN = "{problem}. {lost}, so the first run does not count, and the second one, which writes these stores another way, gave no result"
-STILL_LOST = "{lost}, and Lean C cannot write it another way; assign the members one by one, or copy the bytes with memcpy()"
+STILL_LOST = "{lost}, and no run of this gate computes it exactly; assign the members one by one, or copy the bytes with memcpy()"
 
 
 def _described(lost: Collection[LostStore], records: Collection[str] = ()) -> str:
