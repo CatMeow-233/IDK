@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from itertools import chain
 
 from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
@@ -12,6 +13,7 @@ from leanc.rules.clang_nodes import (
 from leanc.rules.clang_tree import CASTS, Wrap, end_offset, source_offset
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.library_models import CPROVER_NAME_PREFIX, OWN_MODELS
+from leanc.rules.object_lifetimes import COMPOUND_LITERAL
 from leanc.rules.pointer_checks import (
     INTEGER_TO_POINTER, VECTOR_LENGTH, comparisons_as_written, is_a_computed_address, points_to_an_object, points_to_data,
 )
@@ -28,6 +30,7 @@ SAME_POINTER, MOVED_POINTER = f"{KNOWN_OBJECT_CHECK}_same", f"{KNOWN_OBJECT_CHEC
 PLACE_CHECK, PROBED = f"{KNOWN_OBJECT_CHECK}_place", "lean_c_pointer_probed"
 KNOWN_OBJECT_FUNCTIONS = (KNOWN_OBJECT_CHECK, NOT_NULL_ONLY, SAME_POINTER, MOVED_POINTER, PLACE_CHECK)
 STATEMENT_EXPRESSION, ATOMIC_BUILT_IN = "StmtExpr", "AtomicExpr"
+CONDITIONAL, CONDITIONALS = "ConditionalOperator", frozenset({"ConditionalOperator", "BinaryConditionalOperator"})
 BUILT_IN_RE, STREAM_RE = re.compile(r"__builtin_(?!va_)|__sync_"), re.compile(r"\b(?:FILE|_IO_FILE)\b")
 NO_KNOWN_PLACE = f'__CPROVER_assert(0, "{KNOWN_OBJECT}"); '
 OPENING = f"({{ __auto_type {USED_POINTER} = ("
@@ -104,9 +107,23 @@ def _check(access: dict, operand: dict, pointer: dict) -> str | None:
     return ACCESSED if is_moved or points_to_an_object(operand) or is_a_computed_address(_without_casts(operand)) else None
 
 
+def _holds_a_literal(pointer: dict) -> bool:
+    return any(node["kind"] == COMPOUND_LITERAL for node in nodes(pointer))
+
+
+def _beside_a_literal(operand: dict) -> list[dict]:
+    chosen = _without_casts(operand)
+    if chosen["kind"] not in CONDITIONALS or not _holds_a_literal(chosen):
+        return [operand]
+    parts = inner(chosen)
+    arms = parts[1:] if chosen["kind"] == CONDITIONAL else [parts[0], parts[-1]]
+    return [pointer for arm in arms for pointer in _beside_a_literal(arm)]
+
+
 def _uses(root: dict) -> Iterator[tuple[dict, str | None]]:
     for access, is_constant in evaluated_nodes(root):
-        for operand in [] if is_constant or _gives_its_arguments_to_the_project(access) else _pointer_operands(access):
+        operands = [] if is_constant or _gives_its_arguments_to_the_project(access) else _pointer_operands(access)
+        for operand in chain.from_iterable(map(_beside_a_literal, operands)):
             pointer = _moved_pointer(operand)
             check = _check(access, operand, pointer)
             if check is None or not _names_its_object(pointer):
@@ -117,6 +134,8 @@ def known_object_checks(root: dict, text: str) -> tuple[Wrap, ...] | None:
     uses = list(_uses(root))
     unchecked = (part for pointer, check in uses if check is None for part in nodes(pointer))
     if USED_POINTER in text or KNOWN_OBJECT_CHECK in text or any(map(_may_look_checked, unchecked)):
+        return None
+    if any(check is not None and _holds_a_literal(pointer) for pointer, check in uses):
         return None
     return tuple(Wrap(source_offset(pointer), end_offset(pointer), OPENING, check) for pointer, check in uses if check)
 

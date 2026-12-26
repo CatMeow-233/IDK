@@ -55,6 +55,7 @@ NAMED = """#include <string.h>
 #include "w.h"
 struct entry { char name[4]; int used; };
 static void set(char *to, const char *from) { strcpy(to, from); }
+static const char *given(const char *from) { return from; }
 unsigned w_tally(const unsigned char *table, size_t count)
 {
     struct entry entry = {"", 4}, *first = &entry, *same;
@@ -67,6 +68,7 @@ unsigned w_tally(const unsigned char *table, size_t count)
     return table[0] + (unsigned)(strlen(same->name) == 3 ? 4 : 5);
 }
 """
+LITERAL = "(char[]){'a', 'a', 'a', 0}"
 PART = "jobs[0].at.part[1] = (unsigned short)count;"
 TEXT = """#include "w.h"
 static const char *copied(const char *from, const char *to)
@@ -150,6 +152,14 @@ def test_a_text_behind_a_copied_pointer_stays_inside_the_member_that_a_helper_ge
     result = run_cbmc(layout_project(tmp_path, source=NAMED.replace("LAST", last), harness=HARNESS.replace(CLAIM, "total == table[0] + 4u")))
     assert result.outcome is outcome and "pointers" in result.details["raw"], result.summary
     assert outcome is Outcome.PASS or OUTSIDE_THE_NAMED_ARRAY in [report.description for report in result.failures]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("chosen, outcome", [(f"count > 3 ? given(text) : {LITERAL}", Outcome.PASS), (f"given({LITERAL})", Outcome.INCONCLUSIVE)])
+def test_a_compound_literal_lives_on_beside_the_checks_of_a_copied_pointer(tmp_path, chosen, outcome):
+    source = NAMED.replace("LAST", "0").replace("set(same->name, text)", f"strcpy(same->name, {chosen})")
+    result = run_cbmc(layout_project(tmp_path, source=source, harness=HARNESS.replace(CLAIM, "total == table[0] + 4u")))
+    assert result.outcome is outcome, result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
