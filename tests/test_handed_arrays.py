@@ -77,7 +77,7 @@ HEADER = "#ifndef W_H\n#define W_H\n#include <stddef.h>\n#include <string.h>\nst
 HEADER += "unsigned w_tally(const unsigned char *table, size_t count);\nvoid w_set(char *to, const char *from);\nchar *w_place(struct w_line *line, int is_full);\n"
 HEADER += "static inline void w_clear(char *to, size_t size) { for (size_t i = 0; i < size; i++) to[i] = 0; }\nstatic inline void w_put(void *to, const void *from, size_t size) { memcpy(to, from, size); }\n"
 HEADER += "inline void w_label(struct w_line *line, const char *text) { w_put(line->name, text, strlen(text) + 1); line->mark[0] = *text; }\n#endif\n"
-OTHER_FILE = "#include \"w.h\"\n#include <string.h>\nstatic int w_first(int k) { return k + 1; }\nstatic void w_second(void) { return; }\nvoid w_set(char *to, const char *from)\n{\n    w_second();\n    strcpy(to + w_first(-1), from);\n}\nchar *w_place(struct w_line *line, int is_full)\n{\n    return is_full ? line->full : line->name;\n}\n"
+OTHER_FILE = "#include \"w.h\"\n#include <string.h>\nstatic int w_first(int k) { return k + 1; }\nstatic void w_second(void) { return (void)w_first(1); }\nvoid w_set(char *to, const char *from)\n{\n    w_second();\n    strcpy(to + w_first(-1), from);\n}\nchar *w_place(struct w_line *line, int is_full)\n{\n    return is_full ? line->full : line->name;\n}\n"
 IN_ANOTHER_FILE = {
     "parameter": "w_set(line.name, text);", "result": "strcpy(w_place(&line, 0), text);", "both": "w_set(w_place(&line, 0) + 1, text + 1);",
     "function of the header": "w_put(line.name, text, strlen(text) + 1);", "loop of the header": "w_clear(line.name, strlen(text) + 1);", "shared by both files": "w_label(&line, text);",

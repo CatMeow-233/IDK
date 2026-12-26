@@ -135,7 +135,7 @@ SCOPE_PATTERNS = tuple(
         r"non-const static objects start(?:ing)? arbitrary",
         r"allocations (?:are )?assumed to succeed",
         r"overflows a member array into a neighbouring field or the padding of the same object",
-        r"pointer arithmetic",
+        r"keeps (?:the pointer )?in memory",
         r"strlen",
         r"fail closed",
     )
