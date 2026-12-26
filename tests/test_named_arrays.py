@@ -99,7 +99,7 @@ CALLS = {
 UNCHANGED = (
     "char own[4]; strcpy(own, s);", "memcpy(d, s, n);", 'strcpy(l->hack, "ab");', "memset(o->tail, 0, n);", "memset(p->name, 0, 4);", 'strcmp(p->name, "abc");',
     "memset(&p->id, 0, n);", "__CPROVER_assume(strlen(p->name) < 4);", "char *at = d; strcpy(at, s);", "strncmp(p->name, s, 4);", "memset(p->cells, 0, 12);", 'strcpy(d, "ab");', 'strcpy(p->name, "abc");', "memcpy(d, p, sizeof *p);",
-    'char *at = p->name; snprintf(p->full, 8, "%s", s);', "memset(p->cells, 0, sizeof p->cells);", "memcpy(p->name, s, sizeof(p->name));", "memset(p->rows, 0, sizeof p->rows);", "strncpy(p->full, s, sizeof p->full - 1);", "memcpy(p->name, s, sizeof(int));",
+    'char *at = p->name; snprintf(p->full, 8, "%s", s);', "memset(p->cells, 0, sizeof p->cells);", "memcpy(p->name, s, sizeof(p->name));", "memset(p->rows, 0, sizeof p->rows);", "strncpy(p->full, s, sizeof p->full - 1);", "memcpy(p->name, s, sizeof(int));", "memcpy(p->rows[n], s, 4);",
 )
 NOT_SURELY_INSIDE = (
     "memset(p->points, 0, sizeof p->points);", "memcpy(p->name, s, sizeof s);", "memcpy(p->name, s, sizeof(char *));", "memset(p->name, 0, sizeof p->full);", "memcpy(p->name, s, sizeof(text));",

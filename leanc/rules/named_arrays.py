@@ -22,7 +22,9 @@ from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, Kept, around_a_call, declared_in
 from leanc.rules.pointer_checks import code_of_assumptions
 from leanc.rules.pointed_elements import Element, can_be_read_again, pointed_elements
-from leanc.rules.pointer_sources import BLOCK, NULL_POINTER, POINTER, PointerVariables, Source, is_a_pointer, sources, table_of
+from leanc.rules.pointer_sources import (
+    BLOCK, NULL_POINTER, POINTER, STATEMENT_EXPRESSION, PointerVariables, Source, is_a_pointer, sources, table_of,
+)
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 
 __all__ = [
@@ -324,7 +326,7 @@ class _Function:
             self.follow_variable(variable)
             end = _End(self.numbers[variable])
         if index is not None and (declared or not can_be_read_again(pointer, self.texts.arrays)):
-            opening = f"(*({{ {declared}__auto_type {CHECKED_VALUE} = &("
+            opening = f"(*({{ {declared}{self.declared_type(pointer)} {CHECKED_VALUE} = &("
             self.elements.append(_around(element.node, opening, f"); {self.fits(CHECKED_VALUE, CHECKED_VALUE, end)}; {CHECKED_VALUE}; }}))"))
             return
         spelled = f"({self.texts.arrays.on_one_line(pointer)})"
@@ -412,7 +414,7 @@ class _Function:
             arrays = [(_name(ARRAY, number), f"{is_a_step_back:d}") for number, is_a_step_back in steps_back_from.items()]
             place = f"({PLACE_TYPE}){CHECKED_VALUE}"
             kept = "".join(f"{array} = {self.call(ARRAY_BEHIND, place, array, steps_back)}; " for array, steps_back in arrays)
-            yield _around(cast, f"({{ __auto_type {CHECKED_VALUE} = (", f"); {kept}{CHECKED_VALUE}; }})")
+            yield _around(cast, f"({{ {self.declared_type(cast)} {CHECKED_VALUE} = (", f"); {kept}{CHECKED_VALUE}; }})")
         for source, ends in self.ends.values():
             if not self.is_known(source):
                 yield _around(source.node, "(" + "".join(f"{_name(ARRAY, end.number)} = 0, " for end in ends) + "(", "))")
@@ -456,7 +458,8 @@ class _Function:
 
 def _only_variable(pointer: dict) -> str | None:
     first, *others = sources(pointer)
-    return None if others else first.variable
+    may_be_out_of_scope = any(node["kind"] == STATEMENT_EXPRESSION for node in nodes(pointer))
+    return None if others or may_be_out_of_scope else first.variable
 
 
 def _is_the_start_of_an_array(source: Source) -> bool:

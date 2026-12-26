@@ -37,6 +37,7 @@ ELEMENTS = {
     "(&p->name[0])[b - 1] = 0;": lambda b: b > 4, "((unsigned char *)p->name)[b - 1] = 0;": lambda b: b > 4, "(p->name + 1)[b - 1] = 0;": lambda b: b > 3, "place@(p, b & 1)[b - 1] = 0;": lambda b: b in (6, 8),
     f"{SHAPE}(s.at + 1)[b - 1].y = 0;": lambda b: b > 2, "(b & 1 ? p->name : big)[b] = 0;": lambda b: b in (5, 7), "char *at = p->name; int i = 0; (at + i++)[b - 1] = 0; at[i + 2] = 0;": lambda b: b > 4,
     f"{SHAPE}struct point *made = 0, *at = b & 1 ? s.at : (made = malloc(9 * sizeof *made)); at[b].x = 0;": lambda b: b in (3, 5, 7), "char (*rows)[4] = p->rows; (rows + 1)[b - 1][0] = 1;": lambda b: b > 2,
+    "({ char *own = p->name; own; })[b - 1] = 0;": lambda b: b > 4, "*({ char *own = p->name; own + b; }) = 0;": lambda b: b > 3, "same@(same@(p->name))[b - 1] = 0;": lambda b: b > 4, "(p->name + 2)[((int[]){0, 1, 2})[b % 3]] = 0;": lambda b: b % 3 == 2,
     "struct { enum color { RED, BLUE } c[2]; int z; } f = {{RED}, 1}; f.z = (&f.c[0])[b & 1] == BLUE;": NONE, "struct { _Bool on[2]; int z; } f = {{0}, 1}; if ((&f.on[0])[b & 1]) f.z = 2;": NONE,
     "struct node n = {\"ab\", 5}, *all[2] = {&n, &n}; struct { struct node *list[2]; int end; } two = {{&n, &n}}; (void)&all[b & 1]->value; (void)&(&two.list[0])[b & 1]->key;": NONE,
     "*(struct inner){\"in\"}.code = 1;": NONE, "((struct inner){\"in\"}.code + 1)[b & 1] = 1;": NONE, "char *at = (struct inner){\"in\"}.code; at[b - 1] = 0;": lambda b: b > 4, "char *at = p->name, **to = &at; *to = big; at[b + 8] = 0;": NONE,

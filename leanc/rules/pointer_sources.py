@@ -12,7 +12,9 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, INITIALISER_LIST, PARENTHESES, children
 
-__all__ = ["BLOCK", "NULL_POINTER", "POINTER", "CastOfAPlace", "PointerVariables", "Source", "is_a_pointer", "sources", "table_of"]
+__all__ = [
+    "BLOCK", "NULL_POINTER", "POINTER", "STATEMENT_EXPRESSION", "CastOfAPlace", "PointerVariables", "Source", "is_a_pointer", "sources", "table_of",
+]
 
 BLOCK, STATEMENT_EXPRESSION = "CompoundStmt", "StmtExpr"
 CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE = frozenset({"ConditionalOperator", "ChooseExpr"}), "BinaryConditionalOperator"

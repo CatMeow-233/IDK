@@ -11,7 +11,7 @@ LIST, BEYOND_THREE, NONE = "struct nodes n = {{{\"ab\", 1}, {\"cd\", 2}, {\"ef\"
 ANY_ARRAY = f"(?:{OUTSIDE_THE_ARRAY}|{OUTSIDE_THE_NAMED_ARRAY}|{OUTSIDE_THE_POINTED_ARRAY})"
 ROWS = {
     "strcpy(p->rows[b - 1], \"ab\");": BEYOND_THREE, "memset(p->rows[b - 1], 0, 4);": BEYOND_THREE, "memcpy(p->rows[b - 1], big, b & 3);": lambda b: b > 4, "strcpy(*(p->rows + b - 1), \"ab\");": BEYOND_THREE,
-    "(void)strlen(p->rows[b - 1]);": BEYOND_THREE, "strcpy(b & 1 ? p->rows[b - 1] : big, \"ab\");": lambda b: b in (5, 7), "char *at = p->rows[b - 1]; strcpy(at, \"ab\");": BEYOND_THREE,
+    "(void)strlen(p->rows[b - 1]);": BEYOND_THREE, "(void)strncmp(p->rows[b & 3], \"ab\", b >> 2);": lambda b: b == 7, "strcpy(b & 1 ? p->rows[b - 1] : big, \"ab\");": lambda b: b in (5, 7), "char *at = p->rows[b - 1]; strcpy(at, \"ab\");": BEYOND_THREE,
     "strcpy(p->rows[b - 1] - 4, \"ab\");": lambda b: b in (1, 5, 6, 7, 8), "memset(p->rows[b % 4], 0, 4 * (3 - b % 4));": NONE, "fill@(p->rows[b % 4], 4 * (3 - b % 4));": NONE,
     "puts(p->rows[b - 1]);": BEYOND_THREE, "puts((char *)(p->rows + b - 1));": BEYOND_THREE, "printf(\"%s\", p->rows[b - 1]);": BEYOND_THREE, "printf(\"%.*s\", b & 1, p->rows[b - 1]);": lambda b: b > 4,
     "snprintf(p->rows[b - 1], 4, \"%d\", b);": BEYOND_THREE, "snprintf(p->rows[b - 1], (size_t)b, \"ab\");": BEYOND_THREE, "char (*rows)[4] = p->rows; snprintf(rows[b - 1], 4, \"%d\", b);": BEYOND_THREE,
