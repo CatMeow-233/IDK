@@ -324,8 +324,6 @@ def text_checks(code: EvaluatedCode, elements: ElementKinds) -> TextChecks:
         if name not in CHECKED_CALLS or len(given) <= FORMAT_ARGUMENT.get(name, 0):
             continue
         blocks = [block for block in blocks if end_offset(block) > source_offset(node)]
-        if not blocks:
-            continue
         checked = _CheckedCall(node, blocks)
         if name in TEXT_READERS:
             texts.ends_inside(checked, given[0])
