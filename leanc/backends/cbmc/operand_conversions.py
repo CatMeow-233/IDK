@@ -45,7 +45,7 @@ from leanc.rules.unchecked_conversions import CheckedConversions, checked_conver
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.writable_literals import (
-    LiteralWrite, literal_writes, literals_behind_pointers, refuse_a_literal_test, writers_used_as_values,
+    LiteralWrite, literal_writes, literals_behind_pointers, refuse_names_of_added_functions, writers_used_as_values,
 )
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -250,7 +250,7 @@ class _Unit:
         return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
 
     def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
-        refuse_a_literal_test(view)
+        refuse_names_of_added_functions(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
         refuse_jumps_in_loop_headers(root)
@@ -276,9 +276,10 @@ class _Unit:
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
         accesses, pointers = pointer_accesses(code, elements), known_object_checks(root, view)
         read_again = (*casts, *(access.exact for access in accesses))
+        texts = text_checks(code, elements)
         other_checks = (
             *array_index_checks(code, self.ctx.spec.verification.object_bits),
-            *text_checks(code, elements),
+            *texts.checks,
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),
@@ -288,7 +289,7 @@ class _Unit:
         behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
         truth_values, writes = truth_value_checks(code), literal_writes(code)
         optional = (*conversions.checks, *products, *narrowings)
-        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
+        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *texts.declarations)
         reserved = INSERTED_NAME_RE.search(view)
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))

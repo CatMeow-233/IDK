@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 __all__ = [
-    "ALTERNATIVE", "CHARACTER", "LEFT", "NUMBERS", "OMITTED", "PERCENT", "POINTER", "SIGN", "SIGNED_NUMBERS", "SPACE", "STAR", "STRING",
-    "ZERO", "Conversion", "Part", "ReadArgument", "conversions", "format_and_lengths", "lengths_behind_the_format", "parsed_format",
+    "ALTERNATIVE", "CHARACTER", "LEFT", "NO_LIMIT", "NUMBERS", "OMITTED", "PERCENT", "POINTER", "SIGN", "SIGNED_NUMBERS", "SPACE", "STAR", "STRING",
+    "ZERO", "Conversion", "Part", "ReadArgument", "conversions", "format_and_lengths", "lengths_behind_the_format", "most_read", "parsed_format",
     "read_arguments",
 ]
 
@@ -20,6 +20,7 @@ LENGTH_OF_A_LONG_DOUBLE = "L"
 BITS_OF_LENGTH = {"hh": 8, "h": 16, "": INT_BITS, **dict.fromkeys(("l", "ll", "j", "z", "t"), LONG_BITS)}
 END_OF_THE_FORMAT, LENGTHS_MARK = "\0", "lean_c_lengths:"
 INT_MAX = 2 ** (INT_BITS - 1) - 1
+NO_LIMIT = "~0ul"
 CONVERSION_RE = re.compile(
     r"%(?P<flags>[-+ #0']*)(?P<width>\*|[0-9]{1,10})?(?:\.(?P<precision>\*|[0-9]{0,10}))?"
     rf"(?P<length>(?:hh?|ll?|j|z|t)(?=[{NUMBERS}])|l(?=[{FLOATING_NUMBERS}{CHARACTER}])|{LENGTH_OF_A_LONG_DOUBLE}(?=[{FLOATING_NUMBERS}]))?"
@@ -84,6 +85,13 @@ class ReadArgument(NamedTuple):
     @property
     def is_string(self) -> bool:
         return not self.is_star and self.conversion.kind == STRING
+
+
+def most_read(precision: str | None) -> str:
+    if precision is OMITTED:
+        return NO_LIMIT
+    precision = precision or "0"
+    return f"{precision}ul" if precision.isdigit() else f"({precision} < 0 ? {NO_LIMIT} : (unsigned long){precision})"
 
 
 def _conversion(match: re.Match[str]) -> Conversion:

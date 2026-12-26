@@ -17,11 +17,11 @@ from leanc.rules.clang_nodes import (
     FunctionKey, Unit, called_function, inner, is_automatic, is_scalar, nodes, taken_addresses, type_text, variables, without_parentheses,
 )
 from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, source_offset, without_casts
-from leanc.rules.library_models import ERRNO_FUNCTION
+from leanc.rules.library_models import CHARACTER_TABLE, ERRNO_FUNCTION
 
 __all__ = [
     "ALL_MEMORY", "ANY_MEMBER", "ASSIGNMENT", "CBMC", "COMPOUND_LITERAL", "INLINE_ASSEMBLY", "NOT_AN_ORDINARY_OBJECT_RE", "POINTER_TYPE_RE", "WP", "Effects", "FunctionPlaces", "Location", "PlaceKind",
-    "Program", "Verifier", "argument_at", "is_variable", "is_written_out", "joined", "overlap",
+    "Program", "Verifier", "argument_at", "is_a_null_pointer", "is_variable", "is_written_out", "joined", "overlap",
 ]
 
 ASSIGNMENT = "="
@@ -136,6 +136,10 @@ def is_written_out(node: dict) -> bool:
     return isinstance(begin.get("offset"), int) and isinstance(end.get("offset"), int) and isinstance(end.get("tokLen"), int)
 
 
+def is_a_null_pointer(node: dict) -> bool:
+    return without_casts(node).get("value") == "0"
+
+
 def argument_at(position: str, arguments: list[dict]) -> dict | None:
     return arguments[int(position)] if position.isdigit() and int(position) < len(arguments) else None
 
@@ -176,6 +180,7 @@ class Program:
         uses_of_errno = [node for node in in_units if _names_a_function(node) and node["referencedDecl"][NAME_KEY] == ERRNO_FUNCTION]
         self.errno = ERRNO if whole and not _has_a_pointer_to_errno(uses_of_errno, in_units) else ALL_MEMORY
         self.allocators = ALLOCATORS.difference(*(unit.functions for unit in units)) if whole else frozenset()
+        self.constant_tables = {CHARACTER_TABLE}.difference(*(unit.functions for unit in units))
         self.changed_errno = frozenset({self.errno}) if uses_of_errno else frozenset()
         allocation = Effects(writes=self.changed_errno)
         without_effects = FUNCTIONS_OF_THEIR_ARGUMENTS | (CHECKS_OF_THE_HARNESS if whole else frozenset())
@@ -295,8 +300,12 @@ class FunctionPlaces:
         return {id(part): node for node in nodes(self.body) for part in inner(node)}
 
     def _is_a_new_block(self, value: dict) -> bool:
-        value = without_casts(value)
-        return value.get("value") == "0" or (value[KIND_KEY] == CALL and called_function(value) in self.program.allocators)
+        call = without_casts(value)
+        return is_a_null_pointer(value) or (call[KIND_KEY] == CALL and called_function(call) in self.program.allocators)
+
+    def _is_in_a_constant_table(self, pointer: dict) -> bool:
+        call = without_parentheses(inner(pointer)[0]) if is_unary(pointer, DEREFERENCE) else pointer
+        return call[KIND_KEY] == CALL and called_function(call) in self.program.constant_tables
 
     def locations(self, lvalue: dict) -> frozenset[Location]:
         literal = _held_literal(lvalue) if self.program.keeps_literals_apart else None
@@ -406,6 +415,8 @@ class FunctionPlaces:
         if value.get("opcode") in OFFSETS:
             return self._behind_an_offset(value)
         source = without_parentheses(inner(value)[0]) if value.get("castKind") == LOAD or value.get("opcode") in STEPS else value
+        if self._is_in_a_constant_table(source):
+            return LITERAL
         if not is_variable(source):
             return self._behind_a_member(source)
         name = source["referencedDecl"]["id"]

@@ -507,7 +507,8 @@ __CPROVER_HIDE:;
 #pragma CPROVER check disable "signed-overflow"
 #pragma CPROVER check disable "conversion"
 static void leanc_library_errno(void);
-static __CPROVER_size_t leanc_text_length(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);
+static __CPROVER_size_t leanc_text_limit(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);
+static __CPROVER_size_t leanc_text_length(const char *text, __CPROVER_size_t limit);
 
 int sprintf(char *s, const char *format, ...)
 {
@@ -530,7 +531,8 @@ __CPROVER_HIDE:;
 #pragma CPROVER check disable "signed-overflow"
 #pragma CPROVER check disable "conversion"
 static void leanc_library_errno(void);
-static __CPROVER_size_t leanc_text_length(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);
+static __CPROVER_size_t leanc_text_limit(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);
+static __CPROVER_size_t leanc_text_length(const char *text, __CPROVER_size_t limit);
 
 int snprintf(char *s, __CPROVER_size_t n, const char *format, ...)
 {
@@ -542,6 +544,15 @@ __CPROVER_HIDE:;
     return (int)length;
 }
 #pragma CPROVER check pop
+
+#line 1 "<builtin-library-__VERIFIER_text_ends>"
+static __CPROVER_bool leanc_text_ends(const char *text, __CPROVER_size_t most, __CPROVER_size_t room);
+
+_Bool __VERIFIER_text_ends(const char *text, long place, long length, unsigned long most)
+{
+__CPROVER_HIDE:;
+    return length < 0 || (place >= 0 && place <= length && leanc_text_ends(text, most, (__CPROVER_size_t)(length - place)));
+}
 
 #line 1 "<builtin-library-leanc_text>"
 #pragma CPROVER check push
@@ -570,17 +581,20 @@ __CPROVER_HIDE:;
     return left != 0;
 }
 
-static __CPROVER_size_t leanc_text_length(const char *text, __CPROVER_size_t most, __CPROVER_size_t room)
+static __CPROVER_size_t leanc_text_limit(const char *text, __CPROVER_size_t most, __CPROVER_size_t room)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t left = __CPROVER_r_ok(text, 1) ? __CPROVER_OBJECT_SIZE(text) - __CPROVER_POINTER_OFFSET(text) : 0;
+    __CPROVER_size_t limit = left < most ? left : most;
+    return room < limit ? room : limit;
+}
+
+static __CPROVER_size_t leanc_text_length(const char *text, __CPROVER_size_t limit)
 {
 __CPROVER_HIDE:;
     __CPROVER_size_t length = 0;
-    if (__CPROVER_r_ok(text, 1)) {
-        __CPROVER_size_t left = __CPROVER_OBJECT_SIZE(text) - __CPROVER_POINTER_OFFSET(text);
-        __CPROVER_size_t limit = left < most ? left : most;
-        limit = room < limit ? room : limit;
-        while (length < limit && text[length] != 0) {
-            length++;
-        }
+    while (length < limit && text[length] != 0) {
+        length++;
     }
     return length;
 }

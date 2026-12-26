@@ -36,11 +36,12 @@ MAX_INVARIANT_FIELD_CHARS = 300
 INTERNAL_ERROR_RULE = "cbmc-internal-error"
 STOPPED_RUN_RULE = "cbmc-stopped-run"
 MEMORY_REMEDY = (
-    "use fewer or shorter nondet_ inputs in the harness or a smaller unwind, then raise memory_mb. Three things cost most, where the program "
+    "use fewer or shorter nondet_ inputs in the harness or a smaller unwind, then raise memory_mb. Four things cost most, where the program "
     "does them: a copy whose size or place is no constant into an object of more than a few hundred bytes (verify with a smaller size "
     "constant); such a copy into a buffer that grows, while the program makes heap records behind a condition or more than 8 of them (make "
-    "them without a condition, or as variables); and a goto back out of a loop, which multiplies the rounds of both (write one loop, or "
-    "give one of the two its own bound in verification.unwindset)"
+    "them without a condition, or as variables); a text that snprintf() or sprintf() writes into a heap block whose size is no constant "
+    "(give the block room for the longest text, as in malloc(48)); and a goto back out of a loop, which multiplies the rounds of both "
+    "(write one loop, or give one of the two its own bound in verification.unwindset)"
 )
 
 ExpectedSection = Literal["result", "goals"]
