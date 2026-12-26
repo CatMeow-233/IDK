@@ -142,7 +142,7 @@ def test_leak_sanitizer_and_cbmc_limitations_are_reported(example_copy, tmp_path
 
 
 def test_the_bounded_report_names_the_library_calls_that_are_not_checked_against_the_member():
-    assert "a pointer that a function gets, returns or keeps in memory, also where it gives it to memcpy or strcpy" in CBMC_MEMORY_MODEL_LIMITATION
+    assert "one that the program keeps in memory, in a static variable" in CBMC_MEMORY_MODEL_LIMITATION
     assert SUBOBJECT_GAP in CBMC_MEMORY_MODEL_LIMITATION and "is not reported" in SUBOBJECT_GAP
 
 

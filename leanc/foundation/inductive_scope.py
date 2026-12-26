@@ -21,13 +21,15 @@ HARNESS_NARROWING = (
 )
 UNREACHED_STATES = "states the harness as written does not reach"
 SUBOBJECT_GAP = (
-    "an access that overflows a member array into a neighbouring field or the padding of the same object (through "
-    "pointer arithmetic such as *(p->a + i), a pointer taken from the member such as q = p->a; q[i], a pointer that a "
-    "function gets, returns or keeps in memory, also where it gives it to memcpy or strcpy, or the end of the last "
-    "array of a struct reached through a pointer, which may be a flexible one) "
-    "is not reported: CBMC checks these against the whole object only (an index of the array itself, s.a[i] or p->a[i], "
-    "and a library function that gets the array or a local pointer into it are checked against the array)"
+    "an access that overflows a member array into a neighbouring field or the padding of the same object is not reported "
+    "where Lean C does not follow the pointer to it: one that the program keeps in memory, in a static variable or in a "
+    "variable whose address it takes, that went through a struct pointer or a call through a function pointer, an index "
+    "of the result of a call or of a conditional expression, a step from one row of a table into another, or the end of "
+    "the last array of a struct reached through a pointer, which may be a flexible one: CBMC checks these against the "
+    "whole object only (an index of the array itself, s.a[i] or p->a[i], and accesses and library calls through a local "
+    "pointer, a parameter or the result of a function that was made from it are checked against the array)"
 )
 SUBOBJECT_GAP_SHORT = (
-    "accesses through a pointer made from a member array that overflow the array inside its object are not reported"
+    "accesses that overflow a member array inside its object are not reported where the pointer was kept in memory or went "
+    "through a struct pointer"
 )
