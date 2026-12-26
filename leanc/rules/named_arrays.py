@@ -357,13 +357,12 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds) -> NamedA
         blocks = [node for node in nodes(declaration) if node["kind"] == BLOCK]
         if declaration["kind"] != FUNCTION_DECL or not blocks:
             continue
-        executed = {node["id"]: node for node in reversed(list(nodes(declaration))) if id(node) not in assumed}
-        found = [(node, *_accesses(node)) for node in reversed(executed.values())]
-        found = [(node, access, arguments) for node, access, arguments in found if access]
+        executed = [(node, *_accesses(node)) for node in nodes(declaration) if id(node) not in assumed]
+        found = {node["id"]: (node, access, arguments) for node, access, arguments in reversed(executed) if access}
         if not found:
             continue
         function = _Function(code, texts, PointerVariables.of(declaration), blocks)
-        for call, access, arguments in found:
+        for call, access, arguments in reversed(found.values()):
             function.check_call(call, arguments, access)
         calls += function.calls
         arrays += function.array_checks()
