@@ -36,7 +36,10 @@ ROOM = {
     'sprintf((char *)p->rows, "x")': (12, "0"), 'sprintf(plain, "x")': None, 'sprintf(plain + k, "x")': None, 'sprintf(out, "x")': None,
     'sprintf((char *)&p->name, "x")': (8, "0"), 'sprintf((char *)&table[k], "x")': (5, "0"), 'sprintf(e->end, "x")': (4, "0"),
     'sprintf(h->hack, "x")': None, 'sprintf((*h).hack, "x")': None, 'sprintf(p->last, "x")': None, 'sprintf(&out[k], "x")': None, 'sprintf((char *)p, "x")': None,
-    'sprintf((char *)(p->rows + k), "x")': None,
+    'sprintf((char *)(p->rows + k), "x")': (4, "0"), 'sprintf((char *)(p->rows + 1) + k, "x")': (4, "0 + k"), 'sprintf((char *)p->cells, "x")': (8, "0"), 'sprintf((char *)(k + p->cells), "x")': (4, "0"),
+    'sprintf((char *)(&p->cells[0] + k), "x")': (4, "0"), 'sprintf((char *)p->cells + 4 * k, "x")': (8, "0 + 4 * k"), 'sprintf(p->cells[k] + 1, "x")': (4, "0 + 1"), 'sprintf((char *)p->grid, "x")': (8, "0"),
+    'sprintf((char *)p->grids, "x")': (24, "0"), 'sprintf((char *)(p->grids + k), "x")': (8, "0"), 'sprintf(p->grids[k][1], "x")': (4, "0"), 'sprintf((char *)(p->kept + k), "x")': (4, "0"),
+    'sprintf((char *)(&p->name + k), "x")': (8, "0"), 'sprintf((char *)r->row, "x")': None, 'sprintf((char *)(r->row + k), "x")': (4, "0"), 'sprintf((char *)p->codes, "x")': (12, "0"), 'sprintf((char *)(p->codes + k), "x")': None,
     'sprintf((char *)(p->labels + k), "x")': None, 'snprintf(k ? out : p->name, 9, "x")': ("lean_c_length0", "0"),
     'snprintf(p->name, strlen(out) + 1, "%s", out)': (8, "0"), 'sprintf((char *)&p->labels[k], "x")': None, 'sprintf((char *)p->labels, "x")': None,
     'sprintf(p->name + strlen(p->name), "x")': (8, "0 + strlen(p->name)"), 'sprintf(p->name + next(), "x")': (8, "0 + next()"),
@@ -52,12 +55,12 @@ TEXTS_IN_AN_ARRAY = {
     "atoi(&*(p->name + k))": ("&*({ (p->name + (lean_c_step0 = (k))); })", "0 + lean_c_step0", "8"), "atoi(({ k++; p->name; }))": ("({ k++; p->name; })", "0", "8"),
     "atoi(({ k ? p->name : out; }))": ("({ k ? (lean_c_length0 = 8, p->name) : out; })", "0", "lean_c_length0"), "atoi(__extension__ p->name)": ("__extension__ p->name", "0", "8"),
     "atoi(__builtin_choose_expr(1, &*p->name, out))": ("__builtin_choose_expr(1, &*(lean_c_length0 = 8, p->name), out)", "0", "lean_c_length0"),
-    "atoi(p->name ?: out)": ("(lean_c_length0 = 8, p->name) ?: out", "0", "lean_c_length0"), "atoi((char *)(p->rows + k))": None,
+    "atoi(p->name ?: out)": ("(lean_c_length0 = 8, p->name) ?: out", "0", "lean_c_length0"), "atoi((char *)(p->rows + k))": ("(char *)(p->rows + k)", "0", "4"),
     'printf("%d%.3s", k, k ? p->name : out)': ("k ? (lean_c_length0 = 8, p->name) : out", "0", "lean_c_length0", "3ul"),
     'printf("%.s", p->name + k)': ("p->name + (lean_c_step0 = (k))", "0 + lean_c_step0", "8", "0ul"),
     'printf("%*.*s", 1, k, p->name + k)': ("p->name + (lean_c_step0 = (k))", "0 + lean_c_step0", "8", "(lean_c_precision0 < 0 ? ~0ul : (unsigned long)lean_c_precision0)"),
     'printf("%s", (void *)(k ? p->name : out))': ("(void *)(k ? (lean_c_length0 = 8, p->name) : out)", "0", "lean_c_length0"),
-    "atoi(plain)": None, "atoi(k ? plain : out)": None, "strtol(out, (char **)p->name, 10)": None, 'printf("%p", (void *)(k ? p->name : out))': None,
+    "atoi(plain)": None, "atoi(k ? plain : out)": None, "strtol(out, (char **)p->name, 10)": None, 'printf("%p", (void *)(k ? p->name : out))': None, 'printf("%s", k ? p->codes : &k)': None,
 }
 NUMBER_TYPES = {"l": "long", "ll": "long long", "ul": "unsigned long", "ull": "unsigned long long"}
 TYPES_OF_THE_READERS = {
@@ -81,6 +84,7 @@ LENGTHS = {
     'snprintf(out, 9, "%.*s", k, (*p).rows[1])': '"%.*s" "\\0" "lean_c_lengths:1=4"',
     'printf("%s%s%s%s", &p->name[0], table[1] + 2, p->name + 3 - 1, p->name + 9)': '"%s%s%s%s" "\\0" "lean_c_lengths:0=8,1=3,2=6"',
     'printf("%s%s%s%s", out, plain, p->last, "x")': '"%s%s%s%s"', 'printf("%s", p->name + k)': '"%s"', 'printf("%s", (char *)p->labels)': '"%s"', 'printf(p->name, table[1])': "printf(p->name, ",
+    'printf("%s%s%s", (char *)p->cells, (char *)(p->cells + k), (char *)(p->cells + k) + 1)': '"%s%s%s" "\\0" "lean_c_lengths:0=8,1=4,2=3"', 'printf("%s", p->codes)': '"%s"',
 }
 _NAME_RE = re.compile(r"(lean_c_[a-z]+)\d+(?:_\d+)?")
 _ROOM_RE = re.compile(r"__CPROVER_assert\((?P<length>\w+) < 0 \|\| \(\((?P<place>[^&]*)\) >= 0 && ")
@@ -144,6 +148,13 @@ def test_the_list_of_the_functions_that_read_a_text_is_complete():
 @pytest.mark.parametrize("unit", CALLS_WITH_TOO_FEW_ARGUMENTS)
 def test_a_call_with_fewer_arguments_than_the_library_function_reads_gets_no_check(tmp_path, unit):
     assert checked_text(tmp_path, unit, ()).text == unit
+
+
+@pytest.mark.parametrize(("text", "is_refused"), [("p->name", True), ("p->plain", False), ("(char *)(p->name + 1)", True)])
+def test_an_array_whose_elements_have_one_of_two_types_is_refused(tmp_path, text, is_refused):
+    first = "int puts(const char *); typedef char cell[4]; struct item { cell name[2]; char plain[4]; }; "
+    problem = checked_text(tmp_path, f"{first}void f(struct item *p) {{ typedef char cell[8]; puts({text}); }}\n", ()).text
+    assert isinstance(problem, str) != is_refused and (not is_refused or "`p->name`: several typedefs have the name" in problem.summary)
 
 
 def test_a_compound_literal_of_a_checked_call_lives_as_long_as_in_the_program(tmp_path):
@@ -253,6 +264,9 @@ HONEST = {
     "a text behind a place in a member": 'sprintf(line.text, "%u %u", total % 100, total % 7);\n    size_t at = strlen(line.text) - 1;\n'
     '    printf("%s", line.text + at);\n    puts(&line.text[at]);\n    return (unsigned)atoi(line.text + at) == total % 7 && strtol(line.text, NULL, 10) == (long)(total % 100) ? total : 9999;',
     "a precision that ends the text of a member": 'memset(line.tag, \'x\', sizeof line.tag);\n    printf("%.*s", (int)(4 - total % 4), line.tag + total % 4);\n    return total;',
+    "a text of a row": 'sprintf(line.cells[total % 2], "%u", total % 1000);\n    puts((const char *)(line.cells + total % 2));\n'
+    '    printf("%s%s", (const char *)line.cells, (const char *)(line.cells + total % 2));\n    return (unsigned)atoi((const char *)(line.cells + total % 2)) == total % 1000 ? total : 9999;',
+    "a text in a row": 'snprintf((char *)(line.cells + total % 2), sizeof(cell), "%u", total);\n    return line.after == 7 && line.last[0] == 0 && line.cells[total % 2][3] == 0 ? total : 9999;',
     "a text that a later argument ends": 'memset(line.tag, \'1\', sizeof line.tag);\n    line.id = 0;\n    return strtol(line.tag, NULL, w_filled(line.tag, total % 4)) <= 111 ? total : 9999;',
     "a compound literal as a text": 'puts(total % 2 ? line.text : (char[]){\'#\', 0});\n    return atoi((struct w_line){{(char)(\'0\' + total % 10)}, 1, "", 2, {""}, ""}.text) == (int)(total % 10) ? total : 9999;',
     "compound literals in a loop": 'const char *kept = "";\n    for (unsigned i = 0; i < 2; i++) {\n'
@@ -265,7 +279,7 @@ HONEST = {
     "printed strings": 'printf("%s %u\\n", key, total);\n    fprintf(stderr, "%-4.2s", key + 1);\n    fputc(key[0], stdout);\n    putc(\'x\', stderr);\n    return total;',
 }
 ASSERTED_BEHIND_THE_CALL = {
-    "a text in one of two members", "a text behind a place in a member", "a precision that ends the text of a member", "a text that a later argument ends",
+    "a text in one of two members", "a text behind a place in a member", "a precision that ends the text of a member", "a text of a row", "a text that a later argument ends",
     "a compound literal as a text", "compound literals in a loop",
 }
 WRONG = {
@@ -310,6 +324,10 @@ WRONG = {
     "a printed text that a later argument fills": (
         'line.id = 0;\n    printf("%s:%d", line.tag + total % 2, w_filled(line.tag, total % 5));\n    return total;', TEXT_WITHOUT_AN_END,
     ),
+    "a number of a row without an end": (
+        'w_filled(line.cells[0], total % 5);\n    return atoi((const char *)(line.cells + total % 2)) >= 0 ? total : 9999;', TEXT_WITHOUT_AN_END,
+    ),
+    "a text beyond its row": ('snprintf((char *)(line.cells + total % 2), sizeof line.cells, "%u", 1000 + total);\n    return total;', TEXT_BEYOND_THE_ARRAY),
     "a key without an end": ('memset(key, \'x\', sizeof key);\n    printf("%s\\n", key);\n    return total;', STRING_ENDS),
 }
 REFUSED = {

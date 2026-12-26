@@ -37,8 +37,10 @@ LONG_BITS = 64
 POINTER_BITS, DEFAULT_OBJECT_BITS = 64, 8
 OUTSIDE = "`{code}` is a constant address outside the array, which is undefined"
 UNKNOWN = "Lean C cannot tell whether the constant address `{code}` lies inside the array; write its index as a number"
-POINTER, BITS_OF_A_BYTE, _INTEGER_KIND_RE = "*", 8, re.compile(r"(?:un)?signed (\d+)")
-UNKNOWN_LENGTH, ANY_SIZE = "-1", "~0ul"
+TWO_TYPES_OF_ONE_NAME = "Lean C cannot tell the size of `{code}`: several typedefs have the name of the type of its elements; rename one"
+POINTER, ARRAY, BITS_OF_A_BYTE = "*", "[", 8
+POINTER_TO_AN_ARRAY, MAY_BE_THE_START_OF_MORE = "(*)", "1"
+UNKNOWN_LENGTH, ANY_SIZE, ANYTHING = "-1", "~0ul", "void"
 CHECKED_CALLS = TEXT_READERS | FORMAT_ARGUMENT.keys()
 DECLARED_TEXT_ENDS = f"_Bool {TEXT_ENDS}(const char *, long, long, unsigned long); "
 SHORT_CONDITIONAL, LAST_OF_A_LIST = "BinaryConditionalOperator", ","
@@ -223,22 +225,27 @@ class _TextArrays:
     arrays: _Arrays
     elements: ElementKinds
 
-    def bytes_of_an_element(self, spelled: str) -> int | None:
-        kinds = [_INTEGER_KIND_RE.fullmatch(kind) for kind in self.elements.of(spelled.removesuffix(POINTER))]
-        return -(-int(kinds[0][1]) // BITS_OF_A_BYTE) if len(kinds) == 1 and kinds[0] is not None else None
+    def bytes_of(self, written_out: str) -> int | None:
+        kind, lengths = self.elements.integers.get(written_out.partition(ARRAY)[0].strip()), _LENGTH_RE.findall(written_out)
+        return None if kind is None or not all(map(str.isdigit, lengths)) else prod(map(int, lengths)) * -(-kind.bits // BITS_OF_A_BYTE)
 
     def length(self, array: dict) -> int | None:
-        spelled = spelled_type(array.get("type"))
-        size, lengths = self.bytes_of_an_element(spelled), _LENGTH_RE.findall(spelled)
-        if array["kind"] in OBJECTS or size is None or not all(map(str.isdigit, lengths)):
-            return None
-        length = prod(map(int, lengths)) * size
-        return length if length > size or self.arrays.length(array) is not None else None
+        spelled = self.elements.written_out(spelled_type(array.get("type")))
+        if len(self.elements.typedefs.get(spelled.partition(ARRAY)[0].strip(), ())) > 1:
+            raise self.arrays.code.refusal(TWO_TYPES_OF_ONE_NAME, array)
+        may_be_longer = _LENGTH_RE.findall(spelled)[:1] == [MAY_BE_THE_START_OF_MORE] and self.arrays.length(array) is None
+        return None if array["kind"] in OBJECTS or may_be_longer else self.bytes_of(spelled)
+
+    def pointed_to(self, pointer: dict) -> str:
+        return self.elements.written_out(spelled_type(pointer.get("type")).replace(POINTER_TO_AN_ARRAY, "", 1).removesuffix(POINTER).strip())
 
     def behind_a_step(self, stepping: dict, operands: list[dict], sign: str) -> _NamedArrays:
+        element = self.pointed_to(stepping)
+        if ARRAY in element:
+            return _NamedArrays([(stepping, self.bytes_of(element))], [])
         base, step = operands if POINTER in spelled_type(operands[0].get("type")) else reversed(operands)
         named = self.named_by(base)
-        if not named.is_known or self.bytes_of_an_element(spelled_type(stepping.get("type"))) != 1:
+        if not named.is_known or self.bytes_of(element) != 1:
             return _NamedArrays([(stepping, None)], [])
         return _NamedArrays(named.lengths, [*named.steps, (sign, step)])
 
@@ -252,7 +259,7 @@ class _TextArrays:
         if pointer.get("castKind") == ARRAY_DECAY:
             return _NamedArrays([(pointer, self.length(without_parentheses(parts[0])))], [])
         place = without_parentheses(parts[0]) if pointer["kind"] == UNARY_OPERATOR and pointer["opcode"] == ADDRESS_OF else None
-        if place is not None and "[" in spelled_type(place.get("type")):
+        if place is not None and ARRAY in spelled_type(place.get("type")):
             return _NamedArrays([(pointer, self.length(place))], [])
         if place is not None and place.get("opcode") == DEREFERENCE:
             return self.named_by(*children(place))
@@ -285,7 +292,8 @@ class _TextArrays:
         reads = [read for conversion in conversions(parsed_format(format_literal["value"][1:-1]) or ()) for read in read_arguments(conversion)]
         lengths = {}
         for at, (argument, read) in enumerate(zip(arguments, reads)):
-            if not read.is_string or not self.named_by(argument).is_known:
+            is_a_text = read.is_string and (self.pointed_to(argument) == ANYTHING or self.bytes_of(self.pointed_to(argument)) == 1)
+            if not is_a_text or not self.named_by(argument).is_known:
                 continue
             length, precision = self.constant_length_behind(argument), read.conversion.precision
             if length is not None:
