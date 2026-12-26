@@ -72,11 +72,11 @@ covered states, not the covered set, so the approver must review the whole harne
 Functions that are not claimed, states the harness as written does not reach and the extra
 verification.checks classes have only the bounded CBMC result. Known gaps: an access that
 overflows a member array into a neighbouring field or the padding of the same object
-is not reported where the program keeps the pointer in memory or the pointer went through a
-struct pointer, nor at the end of the last array of a struct reached through a pointer (an
-index of the array and accesses and library calls through a local pointer, a parameter or
-the result of a function are checked); library models such as strlen make the gate fail
-closed. It is never reported as PROVED.
+is not reported where the program keeps the pointer in memory, casts it to a struct pointer
+or passes it through a function pointer, nor at the end of the last array of a struct
+reached through a pointer (an index of the array and accesses and library calls through a
+local pointer, a parameter or the result of a function are checked); library models such as
+strlen make the gate fail closed. It is never reported as PROVED.
 
 `leanc generate` exits 0 when generation succeeded (the code is NOT verified yet);
 `leanc report` exits with the run's status, or 20 if a successful run's files changed since.
