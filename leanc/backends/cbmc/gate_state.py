@@ -289,10 +289,10 @@ class CbmcGate:
         self.inputs = with_library_models(self.ctx, self.inputs, models.text)
         self.note(note)
 
-    def use_blocks_of_bytes(self) -> bool:
+    def use_blocks_of_bytes(self, note: str = BLOCKS_OF_BYTES_NOTE) -> bool:
         if self.models is None or self.models.with_blocks_of_bytes is None:
             return False
-        self.replace_models(replace(self.models, text=self.models.with_blocks_of_bytes(), with_blocks_of_bytes=None), BLOCKS_OF_BYTES_NOTE)
+        self.replace_models(replace(self.models, text=self.models.with_blocks_of_bytes(), with_blocks_of_bytes=None), note)
         return True
 
     def results_that_count(self, run: CbmcRun) -> list[dict] | None:

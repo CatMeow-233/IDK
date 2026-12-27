@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from leanc.backends.cbmc.symbol_table import SOURCE_LOCATION_KEY, Symbol, SymbolTable, named_sub, node_id
-from leanc.rules.record_layout import Member, Record, RecordKind, RecordSet, record_label
+from leanc.rules.record_layout import BITS_PER_BYTE, Member, Record, RecordKind, RecordSet, record_label
 
 __all__ = ["BIT_FIELD_TYPE", "COMPLEX_TYPE", "RECORD_TAG_TYPES", "SEQUENCE_TYPES", "TypeSizes", "UnreadableType", "cbmc_records"]
 
@@ -85,6 +85,22 @@ class TypeSizes:
             return int(value, HEXADECIMAL_BASE)
         except ValueError as error:
             raise UnreadableType(f"a {node_id(node)} type whose size {value[:40]!r} is not a number") from error
+
+    def shifted_bit_fields(self, node: Any, begin: int = 0) -> list[tuple[int, int]]:
+        node = self.resolved(node)
+        if node_id(node) == BIT_FIELD_TYPE:
+            end = begin + self.width(node)
+            return [(begin, end)] if begin % BITS_PER_BYTE and end > -(-begin // BITS_PER_BYTE) * BITS_PER_BYTE else []
+        if node_id(node) in SEQUENCE_TYPES:
+            element = _only_sub(node)
+            starts = range(begin, begin + self.width(node), self.width(element)) if self.shifted_bit_fields(element) else ()
+            return [field for start in starts for field in self.shifted_bit_fields(element, start)]
+        found = []
+        for component in _components(node):
+            member = named_sub(component, "type")
+            found += self.shifted_bit_fields(member, begin)
+            begin += self.width(member) if node_id(node) == "struct" else 0
+        return found
 
     def element_bits(self, node: Any) -> int | None:
         element = None

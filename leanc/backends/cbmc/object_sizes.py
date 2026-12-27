@@ -228,7 +228,7 @@ def _cut_record(types: TypeSizes, node: Any, *, is_block: bool) -> tuple[str, st
     while node_id(node) in SEQUENCE_TYPES:
         node = operands(node)[0]
     size = _bytes(types, node)
-    if size == UNKNOWN_SIZE:
+    if size == UNKNOWN_SIZE or (total == UNKNOWN_SIZE and types.shifted_bit_fields(node)):
         return ANY_STORE
     return ALWAYS if total == UNKNOWN_SIZE else where, _cuts(types, node, f"(at % {size})") if _members(types, node) else ""
 

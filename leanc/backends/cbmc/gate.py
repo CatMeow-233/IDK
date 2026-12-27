@@ -8,7 +8,7 @@ from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platf
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
 from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
-from leanc.backends.cbmc.exact_stores import run_with_exact_stores
+from leanc.backends.cbmc.exact_stores import run_with_exact_stores, use_blocks_that_hold_every_store
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
     OPERAND_AGREEMENT,
@@ -255,6 +255,7 @@ def _checks_beside_the_verify_run(
 
 
 def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits) -> None:
+    use_blocks_that_hold_every_store(gate)
     keep_the_zeros(gate)
     gate.reserve_record("verify")
     gate.start_ahead("verify", verify_limits)
