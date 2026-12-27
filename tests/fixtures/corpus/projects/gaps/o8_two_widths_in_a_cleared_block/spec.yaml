@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: o8-two-widths-in-a-cleared-block
+version: 1
+title: A number written over a shorter one in a cleared block
+requirement: |
+  Make a block of size zero bytes that starts with kind.
+language: {name: c, standard: c17}
+target:
+  function: make_header
+  signature: "unsigned char *make_header(size_t size, uint32_t kind)"
+  returns: {type: "unsigned char *", description: "the block"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 4
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]
