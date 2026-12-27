@@ -108,7 +108,7 @@ def followed_slots(flows: Collection[str]) -> frozenset[str]:
     found = followed.union(place if is_a_place_in_memory(place) else from_memory(place) for place in lost) - NO_SLOTS
     doubtful = {BYTES_OF_A_STRUCT, *(place for origin, place in values if origin == IN_FRONT_OF_MORE)}
     found |= doubtful & _reached(_backwards(values), ADDED_TO)
-    found |= {LAID_OVER for place in _reached(_backwards(steps), ADDED_TO) if place == LAID_OVER or is_a_place_in_memory(place)}
+    found |= {LAID_OVER for place in _reached(_backwards(steps), ADDED_TO) if place == LAID_OVER or (lost and is_a_place_in_memory(place))}
     longest = max((int(length) for length, destination in steps if destination == LENGTHS), default=0)
     return frozenset(found | ({of_the_length(longest)} if lost and longest else set()))
 
