@@ -114,6 +114,7 @@ def test_the_run_stands_still_while_the_work_beside_it_runs_in_a_sandbox(tmp_pat
 @dataclass
 class ReadsTheTime:
     timeout_s: float
+    waits: bool
 
     def __call__(self, output: bytearray, cpu: CpuMeter) -> bool:
         return b"ready" in output and cpu.at_most_s() >= self.timeout_s
@@ -171,6 +172,7 @@ def test_an_abandoned_run_takes_the_work_beside_it_along(tmp_path):
 @dataclass
 class StoppedAtOnce:
     timeout_s: float
+    waits: bool
 
     def __call__(self, output: bytearray, cpu: CpuMeter) -> bool:
         return b"ready" in output
