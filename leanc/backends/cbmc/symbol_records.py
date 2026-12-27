@@ -54,6 +54,10 @@ def components(node: Any) -> list[Any]:
     return [component for component in _all_components(node) if not _is_named(component, ADDED_MEMBER)]
 
 
+def _is_padding(component: Any) -> bool:
+    return named_sub(component, "#is_padding") is not None
+
+
 def _holds_a_mark(record: Any) -> bool:
     return any(_is_named(component, MARK_OF_AN_ADDED_RECORD) for component in _all_components(record))
 
@@ -106,9 +110,12 @@ class TypeSizes:
             for apart, copy in copies
         )
 
-    def is_read_by_element(self, union: Any) -> bool:
+    def is_misread(self, union: Any) -> bool:
+        parts = _all_components(union)
+        if _holds_a_mark(union):
+            return any(map(_is_padding, parts))
         try:
-            return self.shows_other_members(union) or any(map(self.holds_a_long_array, _all_components(union)))
+            return self.shows_other_members(union) or any(map(self.holds_a_long_array, parts))
         except UnreadableType:
             return True
 
@@ -181,7 +188,7 @@ class TypeSizes:
             width = self.width(member_type)
             anonymous = named_sub(component, "anonymous") is not None
             bit_field = node_id(member_type) == BIT_FIELD_TYPE
-            if named_sub(component, "#is_padding") is None and not (anonymous and bit_field):
+            if not _is_padding(component) and not (anonymous and bit_field):
                 name = "" if anonymous else (node_id(named_sub(component, "name")) or "")
                 found.extend(self.member(member_type, offset, width, path, name, bit_field, depth))
             if sequential:
@@ -249,5 +256,5 @@ def cbmc_records(table: SymbolTable, cwd: str) -> RecordSet:
 def unions_with_a_long_array(table: SymbolTable) -> list[str]:
     types = TypeSizes(table)
     unions = (symbol for symbol in table.values() if symbol.is_type and symbol.type_id == UNION)
-    found = (union for union in unions if not types.is_added(union.type_node) and types.is_read_by_element(union.type_node))
+    found = (union for union in unions if types.is_misread(union.type_node))
     return sorted(f"{union.where()}: {record_label(RecordKind.UNION, node_id(named_sub(union.type_node, 'tag')))}" for union in found)

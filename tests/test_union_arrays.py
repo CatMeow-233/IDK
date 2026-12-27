@@ -359,6 +359,13 @@ def test_a_struct_that_the_syntax_tree_hides_may_hold_a_long_array(tmp_path):
     assert "union { union { struct text text; char lean_c_union_mark_text : 1; }; byte raw[8]; } u = {{{0}}};" in text
 
 
+@pytest.mark.parametrize("letters, found", [(100, ["src/impl.c:1: unnamed union"]), (112, [])])
+def test_an_added_union_with_padding_is_refused(tmp_path, letters, found):
+    text = f'# 1 "src/impl.c"\nunion box {{ int n; _Alignas(16) char letters[{letters}]; short many[130]; }}; int main(void) {{ return sizeof(union box); }}\n'
+    (tmp_path / "unit.i").write_text(_converted(tmp_path, text))
+    assert unions_with_a_long_array(symbol_table(tmp_path, "unit.i")) == found
+
+
 SHORT, LONG = "struct text { byte letters[4]; };", "struct text { byte letters[100]; };"
 OF_THE_FILE, OF_THE_BLOCK = "union message { unsigned kind; struct text text; };", "union note { unsigned kind; texts text; struct text one; };"
 

@@ -31,7 +31,8 @@ SCOPES = frozenset({FUNCTION_DECL, "CompoundStmt", "ForStmt"})
 NAME_OF_A_TYPEDEF, OWNED_RECORD, CAST_TO_A_UNION = "typeAliasDeclId", "ownedTagDecl", "ToUnion"
 LONG_ARRAY_IN_A_UNION = (
     "CBMC can read an old value from an array of more than 64 elements in a union, and Lean C could not set such an array apart; define the "
-    "union type and the types of its members on their own first, not inside an expression or a parameter list"
+    "union type and the types of its members on their own first, not inside an expression or a parameter list, and give an aligned array a "
+    "length that is a multiple of its alignment"
 )
 CAST = (
     "CBMC cannot convert `{code}`: Lean C sets the member `{member}`, which holds an array of more than 64 elements, apart in the copy of "
