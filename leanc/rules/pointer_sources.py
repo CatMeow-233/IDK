@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from itertools import chain
@@ -19,7 +20,8 @@ __all__ = [
 
 BLOCK, STATEMENT_EXPRESSION = "CompoundStmt", "StmtExpr"
 CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE = frozenset({"ConditionalOperator", "ChooseExpr"}), "BinaryConditionalOperator"
-POINTER, POINTER_TO_AN_ARRAY, ARRAY_OF_POINTERS_TO_ARRAYS, END_OF_AN_ARRAY_TYPE = "*", "(*", "(*[", "]"
+POINTER, POINTER_TO_AN_ARRAY, END_OF_AN_ARRAY_TYPE = "*", "(*", "]"
+_ARRAY_OF_POINTERS_RE = re.compile(r"\(\*(?:\s*(?:const|volatile|restrict|_Atomic))*\s*\[")
 ASSIGNMENT, ONLY_THE_LAST, BACK = "=", ",", "-"
 SUMS = frozenset({"+", BACK})
 OTHER_TYPE, NULL_POINTER = "BitCast", "NullToPointer"
@@ -58,7 +60,7 @@ def is_a_pointer(node: dict) -> bool:
 
 def is_an_array(node: dict) -> bool:
     spelled = type_text(node)
-    return ARRAY_OF_POINTERS_TO_ARRAYS in spelled or (spelled.endswith(END_OF_AN_ARRAY_TYPE) and POINTER_TO_AN_ARRAY not in spelled)
+    return _ARRAY_OF_POINTERS_RE.search(spelled) is not None or (spelled.endswith(END_OF_AN_ARRAY_TYPE) and POINTER_TO_AN_ARRAY not in spelled)
 
 
 def variable_of(node: dict) -> str | None:
