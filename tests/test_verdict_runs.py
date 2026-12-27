@@ -12,6 +12,7 @@ from front_end_words_support import run_in
 from record_layout_support import HARNESS, layout_project, tally_source
 
 from leanc.backends.cbmc import block_size_search, exact_stores, gate_state, known_objects, known_zeros, run_cbmc, verdict_runs
+from leanc.backends.cbmc.arbitrary_values import ArbitraryValue
 from leanc.backends.cbmc.argv import CHECK_FLAGS, SHOW_BYTE_OPERATIONS, VERIFY_MODES
 from leanc.backends.cbmc.execution import ToolProblem, execute_cbmc
 from leanc.backends.cbmc.gate_state import CbmcGate
@@ -115,13 +116,24 @@ def test_only_a_short_try_by_size_that_took_too_long_is_made_again(gate, monkeyp
     assert [text for _, text in asked] == [WITH_ANY_SIZE, BY_LISTED_SIZE, WITH_ANY_SIZE, BY_LISTED_SIZE][: 2 + tries]
 
 
+@pytest.mark.parametrize("mode", VERIFY_MODES)
+@pytest.mark.parametrize("listed, counts", [(_results(SIZE, COMPLETE), True), (_results(SIZE), False), (Outcome.TIMEOUT, False)], ids=["complete", "incomplete", "too long"])
+def test_a_record_that_cbmc_cannot_read_is_read_in_blocks_of_the_listed_sizes(gate, monkeypatch, mode, listed, counts):
+    monkeypatch.setattr(verdict_runs, "arbitrary_values", lambda _: [ArbitraryValue("typecast", is_a_record_from_a_byte=True)])
+    asked = _answers(monkeypatch, [_results(SIZE), listed])
+    run, problem = verdict_runs.run_for_the_verdict(gate, mode)
+    assert problem is None and run.output.results == [CLAIM] and asked == [(mode, WITH_ANY_SIZE), (mode, BY_LISTED_SIZE)]
+    assert gate.runs[mode] is run and gate.models.text == (BY_LISTED_SIZE if counts else WITH_ANY_SIZE)
+    assert gate.details["notes"][1:] == [] if counts else [NO_LISTED_SIZES]
+
+
 def _sources(directory: str) -> list[str]:
     return [path.read_text(encoding="utf-8") for path in sorted(Path(directory).glob("*.py"))]
 
 
 def test_no_other_code_starts_a_run_for_the_verdict_or_reads_its_results():
     package = str(Path(verdict_runs.__file__).parent)
-    for call in ("gate.results_that_count(", "return run_by_block_sizes("):
+    for call in ("gate.results_that_count(", " = run_by_block_sizes(", " = run_with_records_that_are_read("):
         assert sum(text.count(call) for text in _sources(package)) == 1, call
     started = [mode for mode in VERIFY_MODES for text in _sources(package) if f'execute_checked("{mode}"' in text or f'execute("{mode}"' in text]
     assert started == [] and sum(text.count("run_for_the_verdict(gate, ") for text in _sources(package)) == len(VERIFY_MODES)
