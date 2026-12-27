@@ -16,15 +16,19 @@ from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_declarations, pr
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import refuse_address_values
 from leanc.rules.array_flows import concerns, every_slot, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
+from leanc.rules.array_lengths import (
+    NO_LENGTH, OUTSIDE_FUNCTIONS, Lengths, listed_lengths, refuse_another_program, refuse_unwritten_lengths, uses_of_open_arrays, written_lengths,
+)
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.assembly import assembly_checks
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.byte_flows import byte_flows, bytes_reach_a_truth_value
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
+from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
 from leanc.rules.constant_objects import ConstantObjects, constant_objects
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.direct_allocations import refuse_direct_allocations
@@ -34,6 +38,7 @@ from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.folded_literals import refuse_folded_literals
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE, INSERTED_PREFIX
+from leanc.rules.loop_callees import functions_main_may_run
 from leanc.rules.loop_exits import loop_exits
 from leanc.rules.loop_headers import refuse_jumps_in_loop_headers
 from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
@@ -63,8 +68,8 @@ from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
-    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "PointerChecks", "ReadUnit", "WholeProgram", "operands_converted", "unit_tree",
-    "with_arrays_handed_over",
+    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "PointerChecks", "ReadUnit", "WholeProgram", "open_array_problem",
+    "operands_converted", "unit_tree", "with_arrays_handed_over",
 ]
 
 OPERAND_RULE_ID = "operand-types"
@@ -107,6 +112,7 @@ NOT_CONVERTIBLE_IN_PLACE = (
 )
 
 ClangRunner = Callable[[str, list[str], Limits], ProcResult]
+NO_LENGTHS: Lengths = {}
 
 
 def _in_parentheses(checks: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
@@ -125,6 +131,7 @@ class WholeProgram:
     truth_value_holders: frozenset[str] = frozenset()
     order_checks: frozenset[str] = frozenset()
     array_flows: frozenset[str] = frozenset()
+    array_lengths: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
@@ -264,6 +271,20 @@ def with_arrays_handed_over(units: Iterable[ReadUnit], elsewhere: Collection[str
     return [unit.following(followed) if unit.following and concerns(unit.tells.array_flows, followed) else unit for unit in units]
 
 
+def open_array_problem(units: Iterable[Unit]) -> ToolProblem | None:
+    units = list(units)
+    uses = [(unit, function, use) for unit in units for function, use in uses_of_open_arrays(unit.declarations)]
+    run = functions_main_may_run(units) | {OUTSIDE_FUNCTIONS} if uses else frozenset()
+    for unit, function, use in uses:
+        if function in run:
+            file, line = use[PLACE_KEY]
+            place = Location(file=file, line=line)
+            summary = f"{place.short()}: {NO_LENGTH.format(name=use['referencedDecl']['name'])}"
+            found = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=place)
+            return ToolProblem(Outcome.INCONCLUSIVE, summary, [found], unit.name)
+    return None
+
+
 @dataclass(frozen=True)
 class _Unit:
     ctx: BackendContext
@@ -274,13 +295,14 @@ class _Unit:
     checks: Collection[str]
 
     def refused(self, code: RefusedCode, view: str, text: str) -> ToolProblem:
+        outcome = Outcome.INCONCLUSIVE if isinstance(code, MisreadCode) else Outcome.ERROR
         if code.offset is None:
-            return self.problem(str(code))
+            return self.problem(str(code), outcome)
         origin = origin_lines(text)[view.encode("utf-8").count(b"\n", 0, code.offset)]
         if origin is None:
-            return self.problem(str(code))
+            return self.problem(str(code), outcome)
         place = Location(file=snapshot_file(self.ctx)(origin.file) or origin.file, line=origin.line)
-        return self.problem(f"{place.short()}: {code}", place=place)
+        return self.problem(f"{place.short()}: {code}", outcome, place=place)
 
     def problem(
         self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE, place: Location | None = None
@@ -323,6 +345,25 @@ class _Unit:
         except RefusedCode as unreadable:
             return self.problem(str(unreadable))
 
+    def with_array_lengths(self, text: str, known: Lengths) -> tuple[str, dict, Unit] | ToolProblem:
+        syntax = self.syntax(text)
+        if isinstance(syntax, ToolProblem):
+            return syntax
+        [root, tree], view = syntax, clang_view(text)
+        try:
+            lengths = written_lengths(root, view, known)
+            if lengths:
+                text = wrapped(text, lengths)
+                completed = self.syntax(text)
+                if isinstance(completed, ToolProblem):
+                    return completed
+                refuse_another_program(root, completed[0])
+                [root, tree], view = completed, clang_view(text)
+            refuse_unwritten_lengths(root, known)
+        except RefusedCode as refused:
+            return self.refused(refused, view, text)
+        return text, root, tree
+
     @property
     def integers(self) -> dict[str, IntegerType]:
         return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
@@ -340,8 +381,8 @@ class _Unit:
         refuse_function_pointers_of_another_type(root, view)
         refuse_outliving_temporaries(root, view)
         refuse_folded_literals(root, view)
-        rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root)))
         code = EvaluatedCode.of(root, view, elements.integers)
+        rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root)))
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
         conversions, negations = CheckedConversions(), ()
         if wraps_are_reported:
@@ -400,7 +441,7 @@ class _Unit:
     def read_every_function(self, text: str, root: dict, tree: Unit, followed: Collection[str] = ()) -> ReadUnit:
         view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)
         try:
-            inserted = self.insertions(root, view, elements, followed)
+            inserted, lengths = self.insertions(root, view, elements, followed), listed_lengths(root)
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)
         except RecursionError:
@@ -410,6 +451,7 @@ class _Unit:
         tells = WholeProgram(
             member_arrays, literals_behind_pointers(root, view) | inserted.constants.names, writers_used_as_values(root), truth_values_behind_pointers(root),
             *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable), array_flows=inserted.array_flows,
+            array_lengths=lengths,
         )
         return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree))
 
@@ -430,23 +472,21 @@ class _Unit:
 
 
 def operands_converted(
-    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner, checks: Collection[str]
+    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner, checks: Collection[str],
+    known_lengths: Lengths = NO_LENGTHS,
 ) -> ReadUnit:
     unit = _Unit(ctx, limits, source, directory, run, checks)
     requested = [SHORT_ENUM_FLAGS[entry] for entry in ctx.spec.compile.flags if entry in SHORT_ENUM_FLAGS]
     if requested and requested[-1] and may_read_enums_differently(text):
         return ReadUnit(unit.problem(SHORT_ENUMS_PROBLEM))
     directory.mkdir(parents=True, exist_ok=True)
-    syntax = unit.syntax(text)
-    if isinstance(syntax, ToolProblem):
-        return ReadUnit(syntax)
-    root, tree = syntax
-    return unit.read(text, root, tree)
+    completed = unit.with_array_lengths(text, known_lengths)
+    return ReadUnit(completed) if isinstance(completed, ToolProblem) else unit.read(*completed)
 
 
 def unit_tree(
-    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner
+    ctx: BackendContext, limits: Limits, source: str, text: str, directory: Path, run: ClangRunner, known_lengths: Lengths = NO_LENGTHS
 ) -> Unit | ToolProblem:
     directory.mkdir(parents=True, exist_ok=True)
-    syntax = _Unit(ctx, limits, source, directory, run, ()).syntax(text)
-    return syntax if isinstance(syntax, ToolProblem) else syntax[1]
+    completed = _Unit(ctx, limits, source, directory, run, ()).with_array_lengths(text, known_lengths)
+    return completed if isinstance(completed, ToolProblem) else completed[-1]

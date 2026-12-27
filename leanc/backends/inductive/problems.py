@@ -44,12 +44,14 @@ def timed_out(summary: str) -> BuildProblem:
     return BuildProblem(Outcome.TIMEOUT, Reason.GATE_TIMEOUT, summary)
 
 
-def of_the_tool(problem: ToolProblem) -> BuildProblem:
-    return timed_out(problem.summary) if problem.outcome is Outcome.TIMEOUT else tool_error(problem.summary)
-
-
 def inconclusive(reason: Reason, summary: str, details: Iterable[str] = (), location: Location | None = None) -> BuildProblem:
     return BuildProblem(Outcome.INCONCLUSIVE, reason, summary, tuple(details), location)
+
+
+def of_the_tool(problem: ToolProblem) -> BuildProblem:
+    if problem.outcome is Outcome.INCONCLUSIVE:
+        return inconclusive(Reason.GATE_INCONCLUSIVE, problem.summary)
+    return timed_out(problem.summary) if problem.outcome is Outcome.TIMEOUT else tool_error(problem.summary)
 
 
 def assigned_conditions_problem(spec: Spec, found: Iterable[AssignedCondition]) -> BuildProblem | None:

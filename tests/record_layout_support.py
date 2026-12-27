@@ -313,7 +313,7 @@ def without_the_layout_step(monkeypatch) -> None:
 
 
 def without_the_operand_conversions(monkeypatch) -> None:
-    monkeypatch.setattr(program_inputs_module, "_operands_converted", lambda ctx, limits, unit, invocations: ReadUnit(unit.vacuity or unit.verify))
+    monkeypatch.setattr(program_inputs_module, "_operands_converted", lambda ctx, limits, unit, *_: ReadUnit(unit.vacuity or unit.verify))
 
 
 def without_the_word_rule(monkeypatch) -> None:

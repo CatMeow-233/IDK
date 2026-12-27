@@ -25,6 +25,7 @@ __all__ = [
     "INITIALISER_LIST",
     "INT_BITS",
     "MEMBER",
+    "MisreadCode",
     "PARENTHESES",
     "POINTER_CAST",
     "SELECTIONS",
@@ -37,6 +38,7 @@ __all__ = [
     "as_written",
     "children",
     "constant_of",
+    "end_of_the_name",
     "end_offset",
     "enumerators_of",
     "has_source",
@@ -94,6 +96,10 @@ class RefusedCode(ValueError):
     def __init__(self, why: str, offset: int | None = None) -> None:
         super().__init__(why)
         self.offset = offset
+
+
+class MisreadCode(RefusedCode):
+    pass
 
 
 @dataclass(frozen=True)
@@ -217,6 +223,13 @@ def end_offset(node: dict) -> int:
     if not isinstance(length, int):
         raise RefusedCode(f"clang gave a {node.get('kind')} no token length")
     return source_offset(node, "end") + length
+
+
+def end_of_the_name(declaration: dict) -> int:
+    name = declaration.get("loc") or {}
+    if not isinstance(name.get("offset"), int) or not isinstance(name.get("tokLen"), int):
+        raise RefusedCode(f"clang gave the name of a {declaration.get('kind')} no plain source position")
+    return name["offset"] + name["tokLen"]
 
 
 def has_source(node: dict) -> bool:

@@ -294,6 +294,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         return gate.stopped(inputs)
     gate.use_inputs(inputs)
     gate.read_texts(inputs)
+    if inputs.unconverted is not None and inputs.unconverted.outcome is Outcome.INCONCLUSIVE:
+        gate.hold_problem(OPERAND_AGREEMENT, inputs.unconverted)
+        return gate.fail_with(inputs.unconverted)
     words = check_front_end_words(ctx, inputs)
     gate.details["front_end_words"] = words.listed()
     gate.gap_reasons.extend(words.gap_reasons())
