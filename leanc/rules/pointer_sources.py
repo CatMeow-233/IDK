@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from itertools import chain
@@ -13,12 +14,15 @@ from leanc.rules.clang_nodes import (
 from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, INITIALISER_LIST, PARENTHESES, children
 
 __all__ = [
-    "BLOCK", "NULL_POINTER", "POINTER", "STATEMENT_EXPRESSION", "CastOfAPlace", "PointerVariables", "Source", "is_a_pointer", "sources", "table_of",
+    "ASSIGNMENT", "BLOCK", "CASTS_OF_A_POINTER", "CONDITIONALS", "CONDITIONAL_WITHOUT_A_MIDDLE", "NULL_POINTER", "OTHER_TYPE", "POINTER",
+    "RETURNS_ITS_FIRST_ARGUMENT", "STATEMENT_EXPRESSION", "SUMS", "CastOfAPlace", "PointerVariables", "Source", "is_a_pointer", "is_an_array", "sources",
+    "start_value", "table_of", "variable_of",
 ]
 
 BLOCK, STATEMENT_EXPRESSION = "CompoundStmt", "StmtExpr"
 CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE = frozenset({"ConditionalOperator", "ChooseExpr"}), "BinaryConditionalOperator"
 POINTER, POINTER_TO_AN_ARRAY, END_OF_AN_ARRAY_TYPE = "*", "(*", "]"
+_ARRAY_OF_POINTERS_RE = re.compile(r"\(\*(?:\s*(?:const|volatile|restrict|_Atomic))*\s*\[")
 ASSIGNMENT, ONLY_THE_LAST, BACK = "=", ",", "-"
 SUMS = frozenset({"+", BACK})
 OTHER_TYPE, NULL_POINTER = "BitCast", "NullToPointer"
@@ -55,11 +59,12 @@ def is_a_pointer(node: dict) -> bool:
     return POINTER in type_text(node)
 
 
-def _is_an_array(node: dict) -> bool:
-    return type_text(node).endswith(END_OF_AN_ARRAY_TYPE) and POINTER_TO_AN_ARRAY not in type_text(node)
+def is_an_array(node: dict) -> bool:
+    spelled = type_text(node)
+    return _ARRAY_OF_POINTERS_RE.search(spelled) is not None or (spelled.endswith(END_OF_AN_ARRAY_TYPE) and POINTER_TO_AN_ARRAY not in spelled)
 
 
-def _variable(node: dict) -> str | None:
+def variable_of(node: dict) -> str | None:
     node = without_parentheses(node)
     return node["referencedDecl"]["id"] if node["kind"] == REFERENCE and node["referencedDecl"]["kind"] in (VAR_DECL, PARAMETER_DECL) else None
 
@@ -99,10 +104,10 @@ def _source(node: dict) -> Source:
     parts = children(node)
     if node.get("castKind") == ARRAY_DECAY:
         return Source(node, without_parentheses(parts[0]))
-    if node["kind"] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF and _is_an_array(without_parentheses(parts[0])):
+    if node["kind"] == UNARY_OPERATOR and node["opcode"] == ADDRESS_OF and is_an_array(without_parentheses(parts[0])):
         return Source(node, without_parentheses(parts[0]))
     if node.get("castKind") == LOAD or node.get("opcode") in STEPS or node["kind"] == COMPOUND_ASSIGNMENT:
-        return Source(node, variable=_variable(parts[0]), is_moved=True)
+        return Source(node, variable=variable_of(parts[0]), is_moved=True)
     return Source(node, is_moved=node["kind"] == CALL)
 
 
@@ -125,7 +130,7 @@ def table_of(row: dict) -> Iterator[Source]:
             yield source
 
 
-def _start_value(declaration: dict) -> list[dict]:
+def start_value(declaration: dict) -> list[dict]:
     values = [part for part in children(declaration) if not part["kind"].endswith(ATTRIBUTE_SUFFIX)]
     return values[:1] if "init" in declaration else []
 
@@ -134,6 +139,7 @@ def _start_value(declaration: dict) -> list[dict]:
 class PointerVariables:
     blocks: dict[str, dict] = field(default_factory=dict)
     values: dict[str, list[dict]] = field(default_factory=dict)
+    set_otherwise: set[str | None] = field(default_factory=set)
 
     @classmethod
     def of(cls, function: dict) -> PointerVariables:
@@ -145,9 +151,12 @@ class PointerVariables:
             node, block = pending.pop()
             if is_automatic(node) and is_a_pointer(node) and node["id"] not in reached:
                 found.blocks[node["id"]] = block
-                found.values.setdefault(node["id"], []).extend(_start_value(node))
+                found.values.setdefault(node["id"], []).extend(start_value(node))
+                found.set_otherwise.update([node["id"]] if node["kind"] == PARAMETER_DECL else ())
             elif node["kind"] == BINARY_OPERATOR and node["opcode"] == ASSIGNMENT:
                 place, value = children(node)
-                found.values.setdefault(_variable(place) or "", []).append(value)
+                found.values.setdefault(variable_of(place) or "", []).append(value)
+            elif node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in STEPS:
+                found.set_otherwise.add(variable_of(children(node)[0]))
             pending.extend((part, part if part["kind"] == BLOCK else block) for part in inner(node))
         return found

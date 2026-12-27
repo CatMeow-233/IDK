@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import chain
 from math import prod
 from typing import NamedTuple
@@ -33,7 +34,7 @@ STRING_LITERAL = "StringLiteral"
 OBJECTS = frozenset({REFERENCE, STRING_LITERAL, COMPOUND_LITERAL, "PredefinedExpr"})
 SUMS, VARIABLES = frozenset({"+", "-"}), frozenset({VAR_DECL, PARAMETER_DECL})
 LINKS_OF_A_SUM = frozenset({IMPLICIT_CAST, PARENTHESES, "IntegerLiteral"})
-LONG = "long"
+LONG, UNION = "long", "union"
 LONG_BITS = 64
 POINTER_BITS, DEFAULT_OBJECT_BITS = 64, 8
 OUTSIDE = "`{code}` is a constant address outside the array, which is undefined"
@@ -69,9 +70,10 @@ def _array_of(subscript: dict, *, is_a_row: bool = False) -> tuple[dict | None, 
     return (base if is_one_array else None), index
 
 
-def _last_members(root: dict) -> set[str]:
-    members = ([part["id"] for part in children(node) if part["kind"] == FIELD_DECL] for node in nodes(root) if node["kind"] == RECORD_DECL)
-    return {listed[-1] for listed in members if listed}
+def _members(root: dict) -> Iterator[tuple[bool, list[str]]]:
+    records = (node for node in nodes(root) if node["kind"] == RECORD_DECL)
+    listed = ((node.get("tagUsed") == UNION, [part["id"] for part in children(node) if part["kind"] == FIELD_DECL]) for node in records)
+    return (record for record in listed if record[1])
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,10 @@ class Arrays:
     data: bytes
     last_members: set[str]
     largest_object: int
+
+    @cached_property
+    def first_members(self) -> set[str]:
+        return {member for is_a_union, listed in _members(self.code.root) for member in (listed if is_a_union else listed[:1])}
 
     def on_one_line(self, node: dict) -> str:
         return " ".join(self.data[source_offset(node) : end_offset(node)].decode("utf-8").split())
@@ -102,7 +108,7 @@ class Arrays:
 
     @classmethod
     def of(cls, code: EvaluatedCode, largest_object: int = 0) -> Arrays:
-        return cls(code, code.text.encode("utf-8"), _last_members(code.root), largest_object)
+        return cls(code, code.text.encode("utf-8"), {listed[-1] for _, listed in _members(code.root)}, largest_object)
 
     def ends_inside_its_object(self, array: dict) -> bool:
         lengths = _LENGTH_RE.findall(spelled_type(array.get("type")))

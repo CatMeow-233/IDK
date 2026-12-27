@@ -32,7 +32,7 @@ GRID = "struct grid g = {9, {{1, 2}, {3, 4}}, {5, 6}}; int *p = &g.cell[0][0]; i
 LEAVE_THE_ARRAY = {"long_in_a_nested_struct", "typedef", "pointers", "member_of_an_element", "arrow", "array_of_rows"}
 NATIVE_START = (
     f"#include <stdlib.h>\n#include <string.h>\n#define __CPROVER_assert(c, m) ((c) || strcmp(m, \"{OUTSIDE_THE_POINTED_ARRAY}\") == 0 ? (void)0 : abort())\n"
-    "#define __CPROVER_size_t size_t\n#define __CPROVER_ssize_t long\n#define __CPROVER_POINTER_OFFSET(p) ((size_t)(p))\n#define __CPROVER_OBJECT_SIZE(p) (~(size_t)0 / 2)\n"
+    "#define __CPROVER_size_t size_t\n#define __CPROVER_ssize_t long\n#define __CPROVER_POINTER_OFFSET(p) ((size_t)(p))\n#define __CPROVER_POINTER_OBJECT(p) 1ul\n#define __CPROVER_OBJECT_SIZE(p) (~(size_t)0 / 2)\n"
 )
 FLAT = "g.cell[k / 2][k % 2]"
 READS = {
@@ -131,7 +131,7 @@ def test_cbmc_computes_an_access_that_leaves_a_member_array_as_the_build_does(tm
     verdict = checked_by_cbmc(tmp_path, whole_program(read))
     assert left_arrays(verdict) == LEAVE_THE_ARRAY
     calls = " ".join(f"for (int k = 0; k < 4; k++) f_{name}(k);" for name in FORMS)
-    stubs = f"{NATIVE_START}_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}\n{array_check_model()}#line 1\n"
+    stubs = f"{NATIVE_START}_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}\n{array_check_model().replace("extern ", "static ")}#line 1\n"
     native = f"{stubs}{read.text.split('unsigned nondet_uint')[0]}int main(void) {{ {calls} return 0; }}\n"
     (tmp_path / "native.c").write_text(native, encoding="utf-8")
     built = run_in(tmp_path, [str(find_clang()), "-w", "-o", "native", "native.c"])

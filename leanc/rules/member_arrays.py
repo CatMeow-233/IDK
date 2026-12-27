@@ -10,7 +10,7 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.constant_values import EvaluatedCode
 
-__all__ = ["ElementKinds", "PointerAccess", "pointer_accesses"]
+__all__ = ["ElementKinds", "PointerAccess", "pointer_accesses", "records_by_name", "type_name"]
 
 POINTER_KIND = "pointer"
 ADDITIONS = frozenset({"+", "-"})
@@ -23,7 +23,7 @@ ELEMENT, POINTER = ("(*({ &", "; }))"), ("({ ", "; })")
 _TAG_WORD_RE = re.compile(r"\b(?:struct|union|enum)\b\s*")
 
 
-def _name(spelled: str) -> str:
+def type_name(spelled: str) -> str:
     return _TAG_WORD_RE.sub("", spelled.split("[")[0]).strip()
 
 
@@ -36,14 +36,14 @@ class ElementKinds:
         pending, seen, kinds = [spelled], set(), set()
         while pending:
             spelled = pending.pop()
-            name = _name(spelled)
+            name = type_name(spelled)
             if "*" in spelled:
                 kinds.add(POINTER_KIND)
             elif name not in seen:
                 seen.add(name)
                 aliases = self.typedefs.get(name, {name})
-                pending.extend(alias for alias in aliases if _name(alias) != name)
-                if any(_name(alias) == name for alias in aliases):
+                pending.extend(alias for alias in aliases if type_name(alias) != name)
+                if any(type_name(alias) == name for alias in aliases):
                     kinds.add(self._kind(name))
         return frozenset(kinds)
 
@@ -63,7 +63,7 @@ class ElementKinds:
         return f"{element}{opening}{lengths}{opening_of_the_element}{its_lengths}"
 
     def in_member_arrays(self, project: Iterable[dict], declarations: Iterable[dict]) -> frozenset[str]:
-        records, pending = _records_by_name(declarations), list(project)
+        records, pending = records_by_name(declarations), list(project)
         found: set[str] = set()
         while pending:
             types = {(spelled_type(node.get(key)), node["kind"]) for node in nodes(pending.pop()) for key in TYPE_KEYS}
@@ -76,9 +76,9 @@ class ElementKinds:
         return frozenset(found)
 
 
-def _records_by_name(declarations: Iterable[dict]) -> dict[str | None, list[dict]]:
+def records_by_name(declarations: Iterable[dict]) -> dict[str | None, list[dict]]:
     written = [node for declaration in declarations for node in nodes(declaration)]
-    names = {node["decl"]["id"]: _name(spelled_type(node["type"])) for node in written if node["kind"] == RECORD_TYPE}
+    names = {node["decl"]["id"]: type_name(spelled_type(node["type"])) for node in written if node["kind"] == RECORD_TYPE}
     records: dict[str | None, list[dict]] = {}
     for record in written:
         if record["kind"] == RECORD_DECL:
