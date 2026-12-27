@@ -12,11 +12,13 @@ from record_layout_support import layout_project
 
 from leanc.backends.cbmc.argv import build_cbmc_argv
 from leanc.backends.cbmc.gate import run_cbmc
-from leanc.backends.cbmc.library_models import called_library_functions, refused_calls
+from leanc.backends.cbmc.library_models import called_library_functions, known_object_model, refused_calls
 from leanc.backends.cbmc.object_sizes import object_sizes
+from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.property_selection import PROPERTY_FLAG
 from leanc.backends.cbmc.symbol_records import cbmc_records, unions_with_a_long_array
 from leanc.foundation.status import Outcome
+from leanc.rules.array_check_functions import ARRAY_STORED
 from leanc.rules.record_layout import compare_layouts
 from leanc.rules.union_arrays import ADDED_MEMBER, CAST, LONG_ARRAY_IN_A_UNION
 from leanc.toolchain.tools import find_cbmc, find_clang
@@ -252,6 +254,20 @@ def test_every_claim_is_judged_as_the_compiled_program_does(tmp_path):
     as_written = _program(_claims())
     assert {name for name, judged in _judged(tmp_path, as_written).items() if judged == (True, False)} == RIGHT_TODAY
     assert set(_judged(tmp_path, _converted(tmp_path, as_written)).values()) == {(True, False)}
+
+
+WITH_A_KEPT_POINTER = """char *strcat(char *, const char *); struct person { char name[4], city[4]; }; struct cursor { char *at; };
+static struct person person; static struct cursor cursor = {person.name};
+unsigned nondet_uint(void); int main(void) { strcat(cursor.at, "ab"); unsigned v = nondet_uint();
+"""
+
+
+@pytest.mark.parametrize("checks", [PointerChecks.NONE, PointerChecks.EVERY_ACCESS, PointerChecks.COPIED_POINTERS])
+def test_every_claim_is_judged_so_beside_a_kept_pointer_and_with_pointer_checks(tmp_path, checks):
+    read = checked_text(tmp_path, _program(_claims()).replace(SOLVER, WITH_A_KEPT_POINTER), ())
+    model = known_object_model(checks, read.tells.literals) if checks.are_made else ""
+    assert ARRAY_STORED in read.text
+    assert set(_judged(tmp_path, whole_program(read.with_pointer_checks(checks)) + model).values()) == {(True, False)}
 
 
 def test_no_element_has_a_name_that_nothing_assigns(tmp_path):
