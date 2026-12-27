@@ -265,6 +265,7 @@ def test_a_description_shows_no_name_that_only_the_checked_text_holds():
         "array.w dynamic object upper bound in p->w[tmp_statement_expression$1]": "array.w dynamic object upper bound in p->w[(...)]",
         "dereference failure: pointer NULL in *((unsigned char *)lean_c_value)": "dereference failure: pointer NULL in *((unsigned char *)(...))",
         "arithmetic overflow on signed + in my_lean_c_value + 1": "arithmetic overflow on signed + in my_lean_c_value + 1",
+        "dereference failure: pointer NULL in *m.lean_c_union_start_text.next": "dereference failure: pointer NULL in *m.text.next",
         "array upper bound in byte_extract_little_endian(byte_extract_little_endian(u.m[(signed long int)(i % 4)], 0l, union), 0l, char [208l])[1l]":
             "array upper bound in byte_extract_little_endian(u.m[(signed long int)(i % 4)], 0l, char [208l])[1l]",
     }

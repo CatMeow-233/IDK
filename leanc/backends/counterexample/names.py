@@ -5,6 +5,7 @@ from typing import Any
 
 from leanc.backends.counterexample.json_fields import UNNAMED_MEMBER
 from leanc.rules.inserted_checks import INSERTED_PREFIX
+from leanc.rules.union_arrays import START_OF_A_STRUCT
 
 INTERNAL_NAME_PREFIXES = (
     "return_value_",
@@ -57,7 +58,8 @@ def without_inserted_names(description: str) -> str:
     whole = None
     while whole != description:
         whole, description = description, _WHOLE_UNNAMED_UNION_RE.sub(r"\1", description)
-    return _CHECKED_EXPRESSION_RE.sub(HIDDEN_EXPRESSION, _UNNAMED_MEMBER_RE.sub("", description))
+    description = _UNNAMED_MEMBER_RE.sub("", description).replace(START_OF_A_STRUCT, "")
+    return _CHECKED_EXPRESSION_RE.sub(HIDDEN_EXPRESSION, description)
 
 
 def is_internal_name(name: str | None) -> bool:

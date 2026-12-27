@@ -12,7 +12,7 @@ from leanc.rules.clang_tree import (
 from leanc.rules.initialisers import DESIGNATOR_STARTS, INITIALISED_MEMBER_OF_A_UNION, OPEN, without_digraphs
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 
-__all__ = ["ADDED_MEMBER", "MARK_OF_AN_ADDED_RECORD", "long_arrays_apart"]
+__all__ = ["ADDED_MEMBER", "MARK_OF_AN_ADDED_RECORD", "START_OF_A_STRUCT", "long_arrays_apart"]
 
 MOST_ELEMENTS_CBMC_SPLITS = 64
 ADDED_MEMBER = f"{INSERTED_PREFIX}union_"
