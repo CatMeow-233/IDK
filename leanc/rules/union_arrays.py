@@ -89,7 +89,8 @@ class _Types:
                 continue
             place = _PLACE_RE.search(element)
             element = place[1] if place else _SCOPE_RE.sub("", element)
-            if element.startswith(TYPE_OF) or (element.startswith(RECORDS) and element not in self.records):
+            is_a_record = bool(place) or element.startswith(RECORDS)
+            if element.startswith(TYPE_OF) or (is_a_record and element not in self.records):
                 most = max(most, MOST_ELEMENTS_CBMC_SPLITS + 1)
             records.update((record["id"], record) for record in self.records.get(element, ()))
             pending += self.typedefs.get(element, ())
