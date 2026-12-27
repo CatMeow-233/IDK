@@ -38,6 +38,7 @@ LISTED_REALLOC, MOVING_ALLOCATOR = "leanc_listed_realloc", "realloc"
 OTHER_SIZE_FUNCTION = "leanc_library_other_size"
 OTHER_SIZE_CHECK = "leanc_model: every block has a size that the model lists"
 BLOCK_OF_ANY_SIZE, BLOCK_BY_SIZE = "__CPROVER_allocate(leanc_library_block_size(", "leanc_library_block_by_size(("
+ZEROS_HIDDEN = "    __VERIFIER_hide_the_zeros(allocated);\n"
 NOTED_SIZES = "leanc_library_sizes_of_"
 SIZES_AND_MORE = LONGEST_LISTED_BLOCK + 2
 NOTED_SIZE_PROPERTIES = tuple(f"{NOTED_SIZES}{name}.assertion.{number + 1}" for name in CLEARED for number in range(SIZES_AND_MORE))
@@ -98,7 +99,8 @@ def realloc_by_size(sections: Mapping[str, str]) -> str:
 
 def with_blocks_by_size(models: str, sections: Mapping[str, str], sizes: BlockSizes | None, *, hold_pointers: bool = False) -> str:
     chosen = _noting_the_sizes() if sizes is None else _choosing_by_size(sizes, hold_pointers)
-    return sections[KNOWN_SIZES] + sections[LISTED_SIZES] + chosen + models.replace(BLOCK_OF_ANY_SIZE, BLOCK_BY_SIZE)
+    by_size = models.replace(ZEROS_HIDDEN, "").replace(BLOCK_OF_ANY_SIZE, BLOCK_BY_SIZE)
+    return sections[KNOWN_SIZES] + sections[LISTED_SIZES] + chosen + by_size
 
 
 def sizes_that_occur(stdout: str) -> FoundSizes | None:
