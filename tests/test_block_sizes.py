@@ -10,7 +10,7 @@ from goto_pipeline_support import instrumented, linked, run_tool
 from native_replay_support import SIMPLE, replay_project
 
 import leanc.backends.cbmc.library_models as model_choice
-from leanc.backends.cbmc import block_size_search, gate_state, run_cbmc
+from leanc.backends.cbmc import gate_state, run_cbmc
 from leanc.backends.cbmc.execution import CbmcRun, execute_cbmc
 from leanc.backends.cbmc.library_models import (
     BLOCK_SIZE_CHECK, BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, LibraryModels, beside_the_block_sizes, called_library_functions, inductive_library, library_models,
@@ -140,9 +140,6 @@ CBMC_FAILS = BLOCK_IN_TWICE.format(size="(size_t)value * sizeof(char[260])", las
 READ_RIGHT = BLOCK_IN_TWICE.format(size="((size_t)value + 1) * sizeof(int)", last="4 * value + 3")
 
 
-ENOUGH_FOR_EVERY_RUN_S = 60.0
-
-
 def _verify_runs(result: StageResult) -> int:
     return sum(LIBRARY_UNIT in " ".join(run.argv) and "--bounds-check" in run.argv for run in result.invocations)
 
@@ -152,8 +149,7 @@ def _verify_runs(result: StageResult) -> int:
     [(READ_RIGHT, Outcome.PASS, 1), (HALF_IN_CBMC, Outcome.PASS, 2), (LONGER_IN_CBMC, Outcome.FAIL, 2), (CBMC_FAILS, Outcome.PASS, 2)],
     ids=["read right", "half the size", "a longer block", "cbmc fails on the type"],
 )
-def test_the_gate_repeats_a_misread_program_with_blocks_of_bytes(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, source, outcome, runs):
-    monkeypatch.setattr(block_size_search, "FIRST_TRY_S", ENOUGH_FOR_EVERY_RUN_S)
+def test_the_gate_repeats_a_misread_program_with_blocks_of_bytes(tmp_path, needs_cbmc, needs_dwarfdump, source, outcome, runs):
     result = run_cbmc(replay_project(tmp_path, SIMPLE, source))
     assert result.outcome is outcome, result.summary
     assert _verify_runs(result) == runs and (BLOCKS_OF_BYTES_NOTE in result.details["notes"]) == (runs == 2)
