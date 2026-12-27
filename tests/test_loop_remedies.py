@@ -90,7 +90,7 @@ def test_a_run_stopped_while_unrolling_names_the_loops_at_their_bound_apart_from
     config = verification(30)
     texts = [message("three.0", cut=False, iteration=3), message("leaves", cut=False, iteration=30), message("leaves", cut=True, iteration=31)]
     remedy = remedy_for_the_loops(met_loops(texts), stopped_search(config, {"leaves": 2}), {}) or ""
-    at_the_bound, _, others = remedy.partition("It was stopped before it was done with these loops: ")
+    at_the_bound, _, others = remedy.partition("CBMC was stopped before it was done with these loops: ")
     assert "to their full bound: leaves() (it calls itself), 30 times." in at_the_bound and "three.0" not in at_the_bound
     assert others.startswith("three.0 at src/a b.c:7, 3 times so far.") and entry_in(remedy) == {"leaves": 3}
     nothing_cut = remedy_for_the_loops(met_loops(texts[:1]), stopped_search(config, {"three.0": 2}), {}) or ""
@@ -105,6 +105,8 @@ def test_a_recursion_is_named_as_the_search_found_it():
     assert "leaves() (it calls itself), 30 times" in unknown and entry_in(unknown) == {} and LINK_NAMES not in unknown
     known = remedy_for_the_loops(met, stopped_search(config, {}, recursions=frozenset({"leaves$link1"})), {}, {"leaves"}) or ""
     assert "leaves$link1() (it calls itself), 30 times" in known and entry_in(known) == {"leaves$link1": 3} and LINK_NAMES in known
+    both = remedy_for_the_loops(met, stopped_search(config, {}, recursions=frozenset({"leaves", "leaves$link1"})), {}, {"leaves"}) or ""
+    assert "leaves() (it calls itself), 4 times; leaves$link1() (it calls itself), 30 times" in both and entry_in(both) == {"leaves$link1": 3}
 
 
 def test_what_was_tried_is_told_in_the_remedy():

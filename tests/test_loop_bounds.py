@@ -128,6 +128,12 @@ def test_both_functions_of_a_mutual_recursion_are_raised():
     assert searched(program, verification(), "even").tried == {"even": 3, "odd": 6}
 
 
+def test_a_recursion_that_a_round_did_not_reach_keeps_its_small_bound():
+    program = Program({"f.0": 4, "down": 3}, behind={"down": ("f.0", 4)})
+    search = searched(program, verification(), "f.0", "down")
+    assert [asked["down"] for asked in program.asked] == [2, 2, 2, 3] and search.tried == {"f.0": 4, "down": 3}
+
+
 @pytest.mark.parametrize(
     ("needs", "found"),
     [

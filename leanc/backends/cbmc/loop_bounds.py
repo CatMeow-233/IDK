@@ -197,14 +197,12 @@ class BoundsSearch:
     def _first(self, loop: str) -> int:
         return min(FIRST_BOUND, self.approved(loop))
 
-    def _known(self) -> dict[str, int]:
-        return {loop: bound for loop, bound in self.tried.items() if is_a_loop(loop) or loop in self.recursions}
-
     def _bounds_of_a_round(self) -> list[str]:
         if not self.keeps_others_small:
             return unwind_args(self.verification, self.tried)
         others = {loop: self._first(loop) for loop in approved_bounds(self.verification)}
-        bounds = others | {loop: self.approved(loop) for loop in self.end_by_themselves} | self._known()
+        with_a_symbol = {loop: bound for loop, bound in self.tried.items() if is_a_loop(loop) or loop in self.recursions}
+        bounds = others | {loop: self.approved(loop) for loop in self.end_by_themselves} | with_a_symbol
         return unwindset_args(min(FIRST_BOUND, self.verification.unwind), bounds)
 
     def _at_the_tried_bounds(self, limit_s: float) -> Command:
@@ -230,10 +228,9 @@ class BoundsSearch:
     def _read(self, output: CbmcOutput) -> None:
         still_open, cut = open_loops(output), _cut_loops(output)
         self.recursions |= {loop for loop in cut if not is_a_loop(loop)}
-        known = self._known()
-        new = cut.keys() - known.keys()
+        new = cut.keys() - self.tried.keys()
         ran_longer = new & self.end_by_themselves if self.keeps_others_small else new
-        self.tried = {loop: self._first(loop) for loop in cut} | known
+        self.tried = {loop: self._first(loop) for loop in cut} | self.tried
         at_their_bounds = [found for found in still_open if all(self._is_at_its_bound(loop) for loop in found.suspects)]
         larger = {loop for found in still_open for loop in found.suspects if loop in self.tried and not self._is_at_its_bound(loop)}
         certain = {found.suspects[0] for found in still_open if found.is_violated and len(found.suspects) == 1}

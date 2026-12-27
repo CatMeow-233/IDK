@@ -19,9 +19,9 @@ NEEDS_MORE = (
 )
 LOWERED = "CBMC reached this limit although Lean C had already lowered the loops to {bounds}."
 NOTHING_LOWER = "Lean C found no bounds below those that the loops have: {bounds}."
-IN_BETWEEN = "It did not try the numbers in between."
+IN_BETWEEN = "Lean C did not try the numbers in between."
 AT_THE_FULL_BOUND = "CBMC unrolled these loops to their full bound: {loops}."
-STILL_UNROLLING = "It was stopped before it was done with these loops: {loops}."
+STILL_UNROLLING = "CBMC was stopped before it was done with these loops: {loops}."
 NOT_TRIED = "Lean C did not try smaller bounds."
 TRIED = "Lean C tried smaller bounds and was not done in the time for it; too small were {too_small}."
 TRIED_ONCE = "Lean C tried smaller bounds and was not done in the time for it."
@@ -51,12 +51,8 @@ def listed_bounds(bounds: Mapping[str, int], too_small: Mapping[str, int] | None
 
 
 def _described(loop: str, met: MetLoop, so_far: str = "") -> str:
-    what = loop if is_a_loop(loop) else f"{loop}() (it calls itself)"
-    return f"{what}{f' at {met.place}' if met.place else ''}, {_rounds(loop, met)} times{so_far}"
-
-
-def _rounds(loop: str, met: MetLoop) -> int:
-    return met.iteration if is_a_loop(loop) else met.iteration - 1
+    what, rounds = (loop, met.iteration) if is_a_loop(loop) else (f"{loop}() (it calls itself)", met.iteration - 1)
+    return f"{what}{f' at {met.place}' if met.place else ''}, {rounds} times{so_far}"
 
 
 def _what_was_tried(search: BoundsSearch) -> str:
@@ -100,7 +96,8 @@ def _after_the_search(met: MetLoops, search: BoundsSearch, smaller: Mapping[str,
 
 def _with_symbols(met: Mapping[str, MetLoop], search: BoundsSearch) -> dict[str, MetLoop]:
     symbols = {loop: [name for name in sorted(search.recursions) if without_link_suffix(name) == loop] for loop in met}
-    return {name: loop for written, loop in met.items() for name in symbols[written] or [written]}
+    known = {name: MetLoop("", search.approved(name) + 1) for names in symbols.values() for name in names}
+    return known | {loop: met[loop] for loop, names in symbols.items() if not names}
 
 
 def _without_the_answer(met: MetLoops, search: BoundsSearch, shared_names: Collection[str]) -> str | None:
