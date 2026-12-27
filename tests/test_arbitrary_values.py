@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,8 @@ from record_layout_support import HARNESS_FILE, PLAIN_HEADER, SIGNATURE, SOURCE_
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.arbitrary_values import (
-    ANOTHER_WAY, ARBITRARY_VALUE_RULE_ID, ARBITRARY_VALUES, AS_AN_INTEGER, BLOCK_OF_CONSTANT_SIZE, UNREAD, arbitrary_values, no_certain_answer,
+    ANOTHER_WAY, ARBITRARY_VALUE_RULE_ID, ARBITRARY_VALUES, AS_AN_INTEGER, BLOCK_OF_CONSTANT_SIZE, IGNORED, NOTES_OF_THE_LINKER, UNREAD,
+    arbitrary_values, no_certain_answer,
 )
 from leanc.backends.cbmc.block_size_search import RECORDS_OF_A_BYTE
 from leanc.foundation.models import StageResult
@@ -22,6 +24,8 @@ from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.toolchain.tools import find_cbmc
 
+QUOTED_NAME = ' "'
+READ_BEFORE_THE_SOLVER = {"ignoring excess initializers", "ignoring new value in module ", "ignoring specification of underlying type for enum"}
 IN_THE_PROJECT = "\n  * #source_location: \n    * file: src/w.c\n    * line: 7\n    * function: w_tally\n    * working_directory: /work"
 OF_CBMC = "\n  * #source_location: \n    * file: <built-in-additions>\n    * line: 6\n    * working_directory: /work"
 SIZE_TYPE = "\n  * type: unsignedbv\n      * width: 64\n      * #c_type: unsigned_long_int"
@@ -89,6 +93,14 @@ def test_every_other_expression_that_cbmc_ignores_is_an_arbitrary_value(text):
     [value] = arbitrary_values(_messages(*HARMLESS, text, text))
     assert (value.describe(), value.remedy) == (described, remedy)
     assert described in no_certain_answer([value]) and remedy in no_certain_answer([value])
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_the_program_holds_no_other_message_that_ignores_something():
+    binary = Path(find_cbmc()).resolve().read_bytes()
+    texts = {found.decode() for found in re.findall(rb"[ -~]*ignoring[ -~]*", binary)}
+    of_the_linker = {f"ignoring {note.removesuffix(QUOTED_NAME)}" for note in NOTES_OF_THE_LINKER}
+    assert texts == {IGNORED, *of_the_linker, *READ_BEFORE_THE_SOLVER}
 
 
 @pytest.mark.usefixtures("needs_cbmc")
