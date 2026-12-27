@@ -185,6 +185,12 @@ CASES = {
         "u.word = v; byte was = u.raw[1]; u.word = v + 256; u.ß.ü = 9;",
         "was == (byte)(v >> 8) && u.ß.長 == (byte)((v + 256) >> 8) && w.raw[1] == 6 && d.raw[1] == 8 && u.raw[92] == 9", "u.raw[1] == was",
     ),
+    "pointers on both sides of a long array": (
+        'int a = v, b = 7; union { struct { int *left; char name[80]; int *right; } node; long raw[12]; } c = {.node = {&a, "", &b}}; int was = *c.node.right; '
+        "c.raw[1] = v; char first = c.node.name[0]; c.raw[1] = v + 1l; c.node.right = v & 1 ? c.node.left : &b; *c.node.right = 5;",
+        "was == 7 && first == (char)v && c.node.name[0] == (char)(v + 1) && *c.node.right == 5 && (v & 1 ? a == 5 && b == 7 : a == (int)v && b == 5)",
+        "c.node.name[0] == first",
+    ),
     "initialisers": (
         'union bytes a = {{1, 2}}, b = {.raw = {4, 5}}; union first { byte raw[90]; int n; struct text text; } c = {{7, 8}}, d = {0}, '
         'e = {.text = {1, 2, "xy"}}, f = {"\\3\\4"}, list[2] = {{{9}}, {.raw = "z"}}; struct { int n; union first u; } g = {5, {{6}}}; '
