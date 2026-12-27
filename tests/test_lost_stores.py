@@ -458,8 +458,8 @@ def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch)
 def test_a_second_run_without_a_result_is_no_verdict(tmp_path, monkeypatch):
     finished = CbmcGate.execute_checked
 
-    def stopped(gate, mode, *arguments):
-        run, problem = finished(gate, mode, *arguments)
+    def stopped(gate, mode, *arguments, **limits):
+        run, problem = finished(gate, mode, *arguments, **limits)
         return run, ToolProblem(Outcome.TIMEOUT, "CBMC timed out") if mode == "stores" else problem
 
     monkeypatch.setattr(CbmcGate, "execute_checked", stopped)
