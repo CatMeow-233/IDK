@@ -23,7 +23,6 @@ LISTED_SIZES = (
     "heap blocks whose size is no constant took CBMC too long or too much memory, so each of them became one block for every size that "
     "occurs ({sizes}); a check of the same run shows that no other size occurs, and only runs with these blocks count"
 )
-NO_LISTED_SIZES = "the run with one heap block for every size gave no result; blocks of any size were used again"
 
 
 def _for_at_most(limits: Limits, timeout_s: float) -> Limits:
@@ -59,9 +58,9 @@ def _found_sizes(gate: CbmcGate, models: LibraryModels) -> FoundSizes | None:
     return sizes_that_occur(proc.stdout)
 
 
-def _by_size(models: LibraryModels, found: FoundSizes) -> LibraryModels:
+def _by_size(models: LibraryModels, found: FoundSizes, of_any_size: LibraryModels) -> LibraryModels:
     text = models.with_blocks_by_size(found.sizes)
-    return replace(models, text=text, with_blocks_by_size=None, with_blocks_of_bytes=None, sizes_are_listed=True)
+    return replace(of_any_size, text=text, with_blocks_of_bytes=None, of_any_size=of_any_size)
 
 
 def run_by_block_sizes(gate: CbmcGate, tried: TriedRun, run_again: Callable[[Limits], TriedRun]) -> TriedRun:
@@ -72,10 +71,10 @@ def run_by_block_sizes(gate: CbmcGate, tried: TriedRun, run_again: Callable[[Lim
     had_the_full_limit = not tried[0].proc.timed_out or limits_of_the_first_try(gate) == gate.limits
 
     def by_size(sizes: FoundSizes, limits: Limits) -> TriedRun:
-        gate.replace_models(_by_size(models, sizes), LISTED_SIZES.format(sizes=sizes.describe()))
+        gate.replace_models(_by_size(models, sizes, of_any_size), LISTED_SIZES.format(sizes=sizes.describe()))
         listed = run_again(limits)
         if listed[1] is not None:
-            gate.replace_models(of_any_size, NO_LISTED_SIZES)
+            gate.use_blocks_of_any_size()
         return listed
 
     gate.models = of_any_size

@@ -9,6 +9,7 @@ from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import with_pointer_checks
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, listed, unknown_pointers, unproved_pointers
+from leanc.backends.cbmc.verdict_runs import run_for_the_verdict
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
@@ -49,13 +50,12 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks, *, may_be_numbers: bool)
     if checked is None:
         return []
     gate.inputs = checked
-    run, problem = gate.execute_checked("pointers")
+    run, problem = run_for_the_verdict(gate, "pointers")
     if problem is None and ran_out_of_memory(run):
         problem = ToolProblem(Outcome.ERROR, OUT_OF_MEMORY.format(memory_mb=gate.limits.memory_mb))
-    results = None if problem else gate.results_that_count(run)
-    failed = [item for item in results or [] if item.get("description") in (NOT_NULL, KNOWN_OBJECT) and item.get("status") != PROPERTY_HOLDS]
-    if results is not None and not failed and not unproved_pointers(run.output.messages, checked.trees, may_be_numbers=may_be_numbers):
-        run.output.results = results
+    results = [] if problem else run.output.results
+    failed = [item for item in results if item.get("description") in (NOT_NULL, KNOWN_OBJECT) and item.get("status") != PROPERTY_HOLDS]
+    if problem is None and not failed and not unproved_pointers(run.output.messages, checked.trees, may_be_numbers=may_be_numbers):
         gate.runs["verify"] = run
         hold_lost_stores(gate, run)
         return run

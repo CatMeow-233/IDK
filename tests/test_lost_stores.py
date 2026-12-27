@@ -450,7 +450,7 @@ def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch)
     done = []
     gate = SimpleNamespace(
         inputs=SimpleNamespace(unconverted=None, read=()), ctx=SimpleNamespace(pool=SimpleNamespace(discard=lambda: done.append("discard"))),
-        runs={"verify": first}, note=done.append, execute_checked=lambda mode: (exact, None), results_that_count=lambda run: ["counts"],
+        runs={"verify": first}, note=done.append, execute_checked=lambda mode, limits: (exact, None), results_that_count=lambda run: ["counts"],
     )
     assert exact_stores.run_with_exact_stores(gate, first) == (exact, None)
     assert (gate.runs["verify"], exact.output.results, gate.inputs) == (exact, ["counts"], "exact texts")
@@ -461,8 +461,8 @@ def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch)
 def test_a_second_run_without_a_result_is_no_verdict(tmp_path, monkeypatch):
     finished = CbmcGate.execute_checked
 
-    def stopped(gate, mode, *arguments):
-        run, problem = finished(gate, mode, *arguments)
+    def stopped(gate, mode, *arguments, **limits):
+        run, problem = finished(gate, mode, *arguments, **limits)
         return run, ToolProblem(Outcome.TIMEOUT, "CBMC timed out") if mode == "stores" else problem
 
     monkeypatch.setattr(CbmcGate, "execute_checked", stopped)

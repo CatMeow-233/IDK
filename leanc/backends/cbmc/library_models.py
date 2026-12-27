@@ -38,6 +38,7 @@ __all__ = [
     "LOCALE_CHANGED",
     "MEMORY_HELPERS",
     "NOT_A_READ_OF_THE_TABLE",
+    "NO_LISTED_SIZES",
     "SHARED_HELPERS",
     "LIBRARY_MODEL_RULE_ID",
     "LibraryModels",
@@ -89,9 +90,9 @@ KNOWN_OBJECT_FACTS = "enum {{ leanc_null_is_kept = {:d}, leanc_offsets_are_dropp
 TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
 CHECK_RE = re.compile(r"^(_Bool __VERIFIER_\w+\([^)]*\)\n\{\n).*?^\}$", re.M | re.S)
 A_CHECK_THAT_HOLDS = r"\1__CPROVER_HIDE:;\n    return 1;\n}"
-NO_FORMATS: Mapping[str, Formats] = {}
 NOTE_RE = re.compile(rf"^(void (?:{'|'.join(NOTES_FOR_THE_CHECKS)})\([^)]*\)\n\{{\n).*?^\}}$", re.M | re.S)
 A_NOTE_NOBODY_READS = r"\1__CPROVER_HIDE:;\n}"
+NO_FORMATS: Mapping[str, Formats] = {}
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
 UNKNOWN_TYPED_BLOCKS = "leanc_unknown_typed_blocks"
@@ -130,6 +131,7 @@ BLOCKS_OF_BYTES_NOTE = (
     "asks for, failed, could not decide the size, or could not make a range of a block arbitrary; nothing of that run counts, and the "
     "runs were repeated with blocks of bytes, which have the size asked for"
 )
+NO_LISTED_SIZES = "the run with one heap block for every size gave no result; blocks of any size were used again"
 MODEL_NOT_MEASURED = (
     "CBMC's model of it is not known to allow every result and effect of the C library, so CBMC could miss behaviour "
     "of the build; compute the value without it, or give it a body in the harness that allows them all"
@@ -185,8 +187,12 @@ class LibraryModels:
     text: str
     with_blocks_of_bytes: Callable[[], str] | None = None
     with_blocks_by_size: Callable[..., str] | None = None
-    sizes_are_listed: bool = False
     typed_blocks_first: bool = False
+    of_any_size: LibraryModels | None = None
+
+    @property
+    def sizes_are_listed(self) -> bool:
+        return self.of_any_size is not None
 
 
 @cache

@@ -34,6 +34,7 @@ from leanc.backends.cbmc.execution import (
 from leanc.backends.cbmc.implicit_int import ImplicitInt
 from leanc.backends.cbmc.library_models import (
     BLOCKS_OF_BYTES_NOTE,
+    NO_LISTED_SIZES,
     LibraryModels,
     beside_the_block_sizes,
     called_library_functions,
@@ -290,6 +291,12 @@ class CbmcGate:
             return False
         of_bytes = replace(self.models, text=self.models.with_blocks_of_bytes(), with_blocks_of_bytes=None, typed_blocks_first=False)
         self.replace_models(of_bytes, BLOCKS_OF_BYTES_NOTE)
+        return True
+
+    def use_blocks_of_any_size(self) -> bool:
+        if self.models is None or self.models.of_any_size is None:
+            return False
+        self.replace_models(self.models.of_any_size, NO_LISTED_SIZES)
         return True
 
     def results_that_count(self, run: CbmcRun) -> list[dict] | None:

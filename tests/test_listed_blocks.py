@@ -13,7 +13,7 @@ from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc.argv import block_sizes_argv
 from leanc.backends.cbmc.execution import execute_cbmc
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.library_models import LibraryModels, called_library_functions, library_models
+from leanc.backends.cbmc.library_models import NO_LISTED_SIZES, LibraryModels, called_library_functions, library_models
 from leanc.backends.cbmc.listed_blocks import (
     LONGEST_LISTED_BLOCK, NOTED_SIZE_PROPERTIES, OTHER_SIZE_CHECK, BlockSizes, FoundSizes, beside_the_listed_sizes, sizes_that_occur,
 )
@@ -284,7 +284,7 @@ INCOMPLETE = FoundSizes({"malloc": (2, 3, 4)}, 3)
 
 @pytest.mark.parametrize("found, runs, notes", [
     (None, ["stopped", "done"], []),
-    (INCOMPLETE, ["stopped", "done", "done"], ["heap blocks whose size", block_size_search.NO_LISTED_SIZES]),
+    (INCOMPLETE, ["stopped", "done", "done"], ["heap blocks whose size", NO_LISTED_SIZES]),
 ], ids=["no list", "a list that is not complete"])
 def test_blocks_of_any_size_decide_where_the_list_does_not(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, found, runs, notes):
     monkeypatch.setattr(block_size_search, "sizes_that_occur", lambda stdout: found)
@@ -309,7 +309,7 @@ def _record_limits(monkeypatch, *, any_size_runs_out: bool) -> list[float]:
 
 SHORT, FULL = 20.0, 120.0
 FIRST = ALREADY_OVER = 0.001
-BY_SIZE, OF_ANY_SIZE_AGAIN = "heap blocks whose size", block_size_search.NO_LISTED_SIZES
+BY_SIZE, OF_ANY_SIZE_AGAIN = "heap blocks whose size", NO_LISTED_SIZES
 
 
 @pytest.mark.parametrize(
@@ -341,7 +341,7 @@ def test_the_order_of_the_verify_runs(tmp_path, needs_cbmc, needs_dwarfdump, mon
 @pytest.mark.parametrize("sizes_are_listed", [False, True])
 def test_the_runs_after_the_verify_run_get_the_time_of_a_first_try_too(tmp_path, sizes_are_listed):
     gate = CbmcGate.start(replay_project(tmp_path, SIMPLE))
-    gate.models = LibraryModels((), "", sizes_are_listed=sizes_are_listed)
+    gate.models = LibraryModels((), "", of_any_size=LibraryModels((), "") if sizes_are_listed else None)
     verify_run = SimpleNamespace(proc=SimpleNamespace(cpu_s=4.0, earlier=()))
     first_try_s = block_size_search.FIRST_TRY_S if sizes_are_listed else 0.0
     assert cbmc_gate._extra_run_limits(gate, verify_run).timeout_s == 4.0 + first_try_s
@@ -407,12 +407,6 @@ def test_blocks_of_any_size_are_known_from_the_calls(tmp_path, needs_cbmc, size)
     assert blocks_of_any_size([symbol_table(tmp_path, "unit.c")]) is KINDS[size]
 
 
-@pytest.mark.parametrize("called, defined, offered", [
-    ({"malloc"}, set(), True), ({"calloc"}, set(), True), ({"realloc"}, set(), True), ({"realloc"}, {"malloc"}, False), ({"memcpy"}, set(), False),
-])
-def test_blocks_by_size_need_an_own_allocator_behind_every_block(called, defined, offered):
-    models = library_models(called, defined, malloc_may_fail=False, objects=lambda: NO_ARRAY)
-    assert models is not None and (models.with_blocks_by_size is not None) == offered and not models.sizes_are_listed
 def test_a_size_in_a_check_of_lean_c_says_nothing_about_the_blocks(tmp_path, needs_cbmc):
     check = "__CPROVER_assert(__VERIFIER_element_fits(block, block, 0, 0, sizeof(char *)), \"inside\");"
     declared = "_Bool __VERIFIER_element_fits(const char *, const char *, const char *, unsigned long, unsigned long);"
@@ -420,3 +414,9 @@ def test_a_size_in_a_check_of_lean_c_says_nothing_about_the_blocks(tmp_path, nee
     assert blocks_of_any_size([symbol_table(tmp_path, "unit.c")]) is BlocksOfAnySize.WITHOUT_POINTERS
 
 
+@pytest.mark.parametrize("called, defined, offered", [
+    ({"malloc"}, set(), True), ({"calloc"}, set(), True), ({"realloc"}, set(), True), ({"realloc"}, {"malloc"}, False), ({"memcpy"}, set(), False),
+])
+def test_blocks_by_size_need_an_own_allocator_behind_every_block(called, defined, offered):
+    models = library_models(called, defined, malloc_may_fail=False, objects=lambda: NO_ARRAY)
+    assert models is not None and (models.with_blocks_by_size is not None) == offered and not models.sizes_are_listed

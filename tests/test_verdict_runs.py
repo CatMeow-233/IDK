@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from front_end_words_support import run_in
+from record_layout_support import HARNESS, layout_project, tally_source
+
+from leanc.backends.cbmc import block_size_search, gate_state, run_cbmc, verdict_runs
+from leanc.backends.cbmc.argv import CHECK_FLAGS, VERIFY_MODES
+from leanc.backends.cbmc.execution import ToolProblem, execute_cbmc
+from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, NO_LISTED_SIZES, WRONG_BLOCK_SIZE, LibraryModels
+from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK, FoundSizes
+from leanc.backends.cbmc.program_inputs import LIBRARY_UNIT, ProgramInputs
+from leanc.foundation.models import StageResult
+from leanc.foundation.status import Outcome
+from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL, OUTSIDE_THE_NAMED_ARRAY
+from leanc.toolchain.tools import find_cbmc
+
+ALREADY_OVER, BY_SIZE = 0.001, "heap blocks whose size"
+HOLDS, FAILS = "SUCCESS", "FAILURE"
+CLAIM = {"property": "main.assertion.1", "description": "assertion x > 0", "status": HOLDS}
+SIZE = {"property": "malloc.assertion.1", "description": BLOCK_SIZE_CHECK, "status": HOLDS}
+COMPLETE = {"property": "leanc_library_other_size.assertion.1", "description": OTHER_SIZE_CHECK, "status": HOLDS}
+WITH_ANY_SIZE, BY_LISTED_SIZE = "any size", "by size"
+
+
+def _results(*checks: dict, **changed: str) -> list[dict]:
+    return [CLAIM, *(check | changed for check in checks)]
+
+
+@pytest.fixture
+def gate(tmp_path, monkeypatch) -> CbmcGate:
+    gate = CbmcGate.start(layout_project(tmp_path, source=tally_source("")))
+    gate.inputs = ProgramInputs(as_preprocessed=(), verify=(), vacuity=(), sites=())
+    gate.models = LibraryModels(("malloc",), WITH_ANY_SIZE, with_blocks_by_size=lambda sizes: BY_LISTED_SIZE)
+    monkeypatch.setattr(block_size_search, "_found_sizes", lambda *_: FoundSizes({"malloc": (1, 2)}, 1))
+    return gate
+
+
+def _answers(monkeypatch, answers: list[list[dict] | Outcome]) -> list[tuple[str, str]]:
+    asked = []
+
+    def execute_checked(gate, mode, limits):
+        asked.append((mode, gate.models.text))
+        answer = answers.pop(0)
+        stopped = answer is Outcome.TIMEOUT
+        output = SimpleNamespace(results=None if stopped else answer, messages=[], error_texts=lambda: [])
+        run = SimpleNamespace(proc=SimpleNamespace(timed_out=stopped, stderr=""), output=output)
+        return run, ToolProblem(answer, "stopped") if stopped else None
+
+    monkeypatch.setattr(CbmcGate, "execute_checked", execute_checked)
+    return asked
+
+
+OF_ANY_SIZE = {
+    "complete": ([_results(SIZE)], [WITH_ANY_SIZE], None),
+    "no size check": ([_results()], [WITH_ANY_SIZE], WRONG_BLOCK_SIZE),
+    "a wrong size": ([_results(SIZE, status=FAILS)], [WITH_ANY_SIZE], WRONG_BLOCK_SIZE),
+    "too long, then by size": ([Outcome.TIMEOUT, _results(SIZE, COMPLETE)], [WITH_ANY_SIZE, BY_LISTED_SIZE], None),
+    "too long, then an incomplete list": (
+        [Outcome.TIMEOUT, _results(SIZE, COMPLETE | {"status": FAILS}), _results(SIZE)], [WITH_ANY_SIZE, BY_LISTED_SIZE, WITH_ANY_SIZE], None,
+    ),
+    "too long, then a list without its check": ([Outcome.TIMEOUT, _results(SIZE), _results(SIZE)], [WITH_ANY_SIZE, BY_LISTED_SIZE, WITH_ANY_SIZE], None),
+    "too long, then no size check beside the list": (
+        [Outcome.TIMEOUT, _results(COMPLETE), _results(SIZE)], [WITH_ANY_SIZE, BY_LISTED_SIZE, WITH_ANY_SIZE], None,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", OF_ANY_SIZE)
+@pytest.mark.parametrize("mode", VERIFY_MODES)
+def test_every_run_for_the_verdict_counts_only_with_the_sizes_of_its_blocks(gate, monkeypatch, mode, name):
+    answers, texts, problem = OF_ANY_SIZE[name]
+    asked = _answers(monkeypatch, list(answers))
+    run, found = verdict_runs.run_for_the_verdict(gate, mode)
+    assert asked == [(mode, text) for text in texts] and (found and found.summary) == problem
+    assert problem is not None or run.output.results == [CLAIM]
+
+
+@pytest.mark.parametrize("mode", VERIFY_MODES)
+@pytest.mark.parametrize("answers, texts", [
+    ([_results(SIZE, COMPLETE)], [BY_LISTED_SIZE]),
+    ([_results(SIZE, COMPLETE, status=FAILS), _results(SIZE)], [BY_LISTED_SIZE, WITH_ANY_SIZE]),
+    ([_results(SIZE), _results(SIZE)], [BY_LISTED_SIZE, WITH_ANY_SIZE]),
+], ids=["complete", "incomplete", "no check of the list"])
+def test_a_list_that_an_earlier_run_found_must_be_complete_in_a_later_one_too(gate, monkeypatch, mode, answers, texts):
+    gate.models = LibraryModels(("malloc",), BY_LISTED_SIZE, of_any_size=LibraryModels(("malloc",), WITH_ANY_SIZE))
+    asked = _answers(monkeypatch, list(answers))
+    run, problem = verdict_runs.run_for_the_verdict(gate, mode)
+    assert problem is None and run.output.results == [CLAIM] and asked == [(mode, text) for text in texts]
+    assert gate.details["notes"] == [NO_LISTED_SIZES] * (len(texts) - 1)
+
+
+def _sources(directory: str) -> list[str]:
+    return [path.read_text(encoding="utf-8") for path in sorted(Path(directory).glob("*.py"))]
+
+
+def test_no_other_code_starts_a_run_for_the_verdict_or_reads_its_results():
+    package = str(Path(verdict_runs.__file__).parent)
+    for call in ("gate.results_that_count(", "return run_by_block_sizes("):
+        assert sum(text.count(call) for text in _sources(package)) == 1, call
+    started = [mode for mode in VERIFY_MODES for text in _sources(package) if f'execute_checked("{mode}"' in text or f'execute("{mode}"' in text]
+    assert started == [] and sum(text.count("run_for_the_verdict(gate, ") for text in _sources(package)) == len(VERIFY_MODES)
+
+
+EVERY_PART = """#include <stdlib.h>
+#include <string.h>
+#include "w.h"
+struct totals { unsigned long sum; unsigned count, last; };
+struct summary { unsigned count, last; };
+struct entry { char name[4]; unsigned used; };
+struct view { char *name; };
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    union { struct entry *p; unsigned long bits; } from, to;
+    struct totals totals = {1, 0, 0};
+    struct summary summary = {table[0] % 2u, 0};
+    *(struct summary *)((char *)&totals + 4) = summary;
+    from.p = calloc((totals.sum >> 32) + 1, sizeof(struct entry));
+    if (from.p == NULL) {
+        return 0;
+    }
+    from.p->used = 7;
+    to.bits = from.bits;
+    struct view view = {to.p[totals.sum >> 32].name};
+    strcat(view.name, count > 2 ? "LONGEST" : "a");
+    unsigned total = from.p->used;
+    free(from.p);
+    return total;
+}
+"""
+CHECKS_OF_THE_POINTERS = {NOT_NULL, KNOWN_OBJECT}
+
+
+def _recorded(monkeypatch, directory: Path) -> list[tuple[str, bool, Path]]:
+    recorded = []
+
+    def execute(ctx, mode, limits, inputs, *rest):
+        if mode in VERIFY_MODES:
+            place = directory / f"{len(recorded)}"
+            place.mkdir(parents=True)
+            for number, unit in enumerate(inputs):
+                (place / f"{number}.i").write_text(Path(unit).read_text(encoding="utf-8"), encoding="utf-8")
+            library = next(Path(unit) for unit in inputs if Path(unit).name == LIBRARY_UNIT)
+            recorded.append((mode, OTHER_SIZE_CHECK in library.read_text(encoding="utf-8"), place))
+        return execute_cbmc(ctx, mode, limits, inputs, *rest)
+
+    monkeypatch.setattr(gate_state, "execute_cbmc", execute)
+    return recorded
+
+
+def _kind(description: str) -> str:
+    return description.partition(" in ")[0].replace("leanc_listed_realloc", "realloc")
+
+
+def _properties(place: Path) -> set[tuple[str, str, str]]:
+    units = sorted(unit.name for unit in place.iterdir())
+    done = run_in(place, [str(find_cbmc()), *units, *CHECK_FLAGS.values(), "--show-properties", "--json-ui"])
+    listed = next(message["properties"] for message in json.loads(done.stdout) if "properties" in message)
+    return {(item["name"].rpartition(".")[0], item["sourceLocation"].get("line", ""), _kind(item["description"])) for item in listed}
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("longest, outcome", [("abc", Outcome.PASS), ("abcd", Outcome.FAIL)])
+def test_every_text_for_the_verdict_holds_every_check_of_the_one_before(tmp_path, monkeypatch, longest, outcome):
+    monkeypatch.setattr(block_size_search, "FIRST_TRY_S", ALREADY_OVER)
+    recorded = _recorded(monkeypatch, tmp_path / "texts")
+    harness = HARNESS.replace("total <= 4u * 255u", "total == 7")
+    result: StageResult = run_cbmc(layout_project(tmp_path, source=EVERY_PART.replace("LONGEST", longest), harness=harness))
+    assert result.outcome is outcome, result.summary
+    assert (OUTSIDE_THE_NAMED_ARRAY in {failure.description for failure in result.failures}) == (outcome is Outcome.FAIL)
+    assert [(mode, is_listed) for mode, is_listed, _ in recorded] == [
+        ("verify", False), ("verify", True), ("stores", True), ("stores", False), ("pointers", False),
+    ]
+    first, *others = (_properties(place) for _, _, place in recorded)
+    kinds = [{kind for *_, kind in place} for place in (first, *others)]
+    assert {OUTSIDE_THE_NAMED_ARRAY, BLOCK_SIZE_CHECK} <= kinds[0] and CHECKS_OF_THE_POINTERS.isdisjoint(kinds[0]) and CHECKS_OF_THE_POINTERS <= kinds[-1]
+    assert [first - later for later in others] == [set()] * len(others)

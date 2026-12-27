@@ -7,10 +7,10 @@ from dataclasses import replace
 from leanc.backends.cbmc.argv import JSON_OUTPUT, build_cbmc_argv
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
-from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
 from leanc.backends.cbmc.lost_stores import UnreadableListing, lost_stores, may_lose_bytes, shortened_records
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import with_exact_stores
+from leanc.backends.cbmc.verdict_runs import run_for_the_verdict
 from leanc.foundation.status import Outcome
 from leanc.rules.pointer_stores import LostStore
 
@@ -90,11 +90,8 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     gate.ctx.pool.discard()
     described = _described(lost, records)
     gate.note(STORE_RUN.format(lost=described))
-    exact, problem = gate.execute_checked("stores")
-    results = None if problem else gate.results_that_count(exact)
-    if results is None:
-        problem = problem or ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
+    exact, problem = run_for_the_verdict(gate, "stores")
+    if problem is not None:
         return exact, replace(problem, summary=NO_STORE_RUN.format(problem=problem.summary, lost=described))
-    exact.output.results = results
     gate.runs["verify"] = exact
     return exact, None
