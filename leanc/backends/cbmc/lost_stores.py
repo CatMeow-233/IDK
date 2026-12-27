@@ -154,13 +154,14 @@ def _type_of_the_object(step: dict) -> Any:
     return named_sub(node, "type")
 
 
-def _is_a_whole_block(node: Any) -> bool:
-    return node_id(node) == ARRAY_TYPE_ID and node_id(named_sub(node, "size")) == SYMBOL_EXPRESSION_ID
+def _is_a_whole_block_of_bytes(node: Any) -> bool:
+    is_a_whole_block = node_id(node) == ARRAY_TYPE_ID and node_id(named_sub(node, "size")) == SYMBOL_EXPRESSION_ID
+    return is_a_whole_block and 0 <= _width(TypeSizes({}), node["sub"][0]) <= BITS_PER_BYTE
 
 
 def _loses_bytes(update: dict, of_the_object: Any, tables: Collection[SymbolTable]) -> bool:
     changed, place, stored = update["sub"]
-    if node_id(place) != CONSTANT_ID or named_sub(changed, "type") == of_the_object or _is_a_whole_block(named_sub(changed, "type")):
+    if node_id(place) != CONSTANT_ID or named_sub(changed, "type") == of_the_object or _is_a_whole_block_of_bytes(named_sub(changed, "type")):
         return False
     here, there = _widths(changed, tables), _widths(stored, tables)
     if not here or not there:
