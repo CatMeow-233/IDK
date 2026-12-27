@@ -15,10 +15,11 @@ from leanc.rules.clang_nodes import CALL, REFERENCE, called_function, nodes
 from leanc.rules.clang_tree import RefusedCode, Wrap, children, end_offset, source_offset, without_casts
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, copied
 from leanc.rules.pointer_places import MEMORY, MemoryPlaces, argument_through_a_pointer, place_in_memory
-from leanc.rules.object_lifetimes import COMPOUND_LITERAL, Kept, declared_in, may_be_jumped_over
+from leanc.rules.object_lifetimes import COMPOUND_LITERAL, Kept, declared_in
 from leanc.rules.pointer_sources import PointerVariables, Source, is_a_pointer, sources, table_of
 from leanc.rules.stored_pointers import (
-    StoredPointer, holder_of, initialisers, is_a_copy, is_a_place_without_an_array, is_static, moved_pointers, points_to_an_object, stored_pointers,
+    StoredPointer, holder_of, initialisers, is_a_copy, is_a_place_without_an_array, is_static, may_be_jumped_over, moved_pointers,
+    points_to_an_object, stored_pointers,
 )
 
 __all__ = [

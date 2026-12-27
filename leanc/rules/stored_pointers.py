@@ -10,7 +10,7 @@ from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, COMPOUND_ASSIGNMENT, DEREFERENCE, LOAD, MEMBER, STEPS, SUBSCRIPT, UNARY_OPERATOR,
     called_function, inner, is_automatic, type_text,
 )
-from leanc.rules.clang_tree import CASTS, CONSTANT_EXPR, INITIALISER_LIST, PARENTHESES, SELECTIONS, children, nodes, without_casts, without_parentheses
+from leanc.rules.clang_tree import CASTS, CONSTANT_EXPR, INITIALISER_LIST, PARENTHESES, SELECTIONS, children, nodes, source_offset, without_casts, without_parentheses
 from leanc.rules.pointer_places import ANYWHERE, MEMORY, MemoryPlaces, argument_through_a_pointer, place_in_memory
 from leanc.rules.pointer_sources import (
     ASSIGNMENT, CASTS_OF_A_POINTER, CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE, NULL_POINTER, POINTER, PointerVariables, Source, is_a_pointer, is_an_array,
@@ -18,8 +18,8 @@ from leanc.rules.pointer_sources import (
 )
 
 __all__ = [
-    "StoredPointer", "comes_from_memory", "holder_of", "initialisers", "is_a_copy", "is_a_place_without_an_array", "is_static", "moved_pointers",
-    "points_to_an_object", "stored_pointers",
+    "StoredPointer", "comes_from_memory", "holder_of", "initialisers", "is_a_copy", "is_a_place_without_an_array", "is_static", "may_be_jumped_over",
+    "moved_pointers", "points_to_an_object", "stored_pointers",
 ]
 
 VALUE, STATEMENT, ASSEMBLY = "prvalue", "Stmt", "GCCAsmStmt"
@@ -31,6 +31,7 @@ LIST_OF_ARGUMENTS, ONLY_LOOK_AT_THE_CODE = "__va_list_tag", frozenset(
     f"__builtin_{name}" for name in ("constant_p", "object_size", "dynamic_object_size")
 )
 _VECTOR_SIZE_RE = re.compile(r"__vector_size__\((?:[^()]|\([^()]*\))*\)")
+SWITCH, LABEL, CASES, JUMPS = "SwitchStmt", "LabelStmt", frozenset({"CaseStmt", "DefaultStmt"}), frozenset({"GotoStmt", "IndirectGotoStmt"})
 KEEP_THE_PLACE_THEY_REACH = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
 
 
@@ -170,6 +171,18 @@ def initialisers(declaration: dict, places: MemoryPlaces) -> Iterator[StoredPoin
         if points_to_an_object(declaration) and not _is_an_empty_list(value):
             yield StoredPointer(_without_braces(value), {MEMORY})
         yield from stored_pointers(value, (), places)
+
+
+def may_be_jumped_over(declaration: dict, block: dict, function: dict) -> bool:
+    start = source_offset(declaration)
+
+    def outside_later_switches(node: dict) -> list[dict]:
+        return [] if node["kind"] == SWITCH and source_offset(node) > start else children(node)
+
+    if any(node["kind"] in CASES and source_offset(node) > start for node in nodes(block, outside_later_switches)):
+        return True
+    has_a_label_behind = any(node["kind"] == LABEL and source_offset(node) > start for node in nodes(block))
+    return has_a_label_behind and any(node["kind"] in JUMPS and source_offset(node) < start for node in nodes(function))
 
 
 def moved_pointers(function: dict, followed: Collection[str]) -> Iterator[dict]:
