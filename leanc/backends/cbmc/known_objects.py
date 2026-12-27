@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 from leanc.backends.cbmc.exact_stores import hold_lost_stores
 from leanc.backends.cbmc.execution import MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
-from leanc.backends.cbmc.known_zeros import keep_the_zeros
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import with_pointer_checks
