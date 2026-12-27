@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from itertools import zip_longest
+from itertools import chain, zip_longest
 
-from leanc.lang.clang_ast import EXTERN_STORAGE, FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
+from leanc.lang.clang_ast import EXTERN_STORAGE, FUNCTION_DECL, PLACE_KEY, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules import clang_nodes
 from leanc.rules.clang_nodes import ADDRESS_OF, BINARY_OPERATOR, DEREFERENCE, REFERENCE, SUBSCRIPT, UNARY_OPERATOR
 from leanc.rules.clang_tree import (
@@ -33,8 +33,8 @@ UNKNOWN_LENGTH_BEHIND_A_POINTER = (
     "CBMC cannot read an element through a pointer to an array without a length; write the length in the type of the pointer, or point to the elements"
 )
 NO_LENGTH = (
-    "no file that is checked gives the array `{name}` a length, so nothing checks its bounds and CBMC lets a value of one path hold on every path; "
-    "write the length at its declaration, or define the array in the harness"
+    "no file that is checked defines the array `{name}`, and no header gives it a length, so nothing can check its bounds; write the length at its "
+    "declaration in the header, or define the array in the harness (a length that only an editable file declares does not count)"
 )
 CHANGED_BY_A_LENGTH = (
     "the length of an array that the file completes further down changes other code above, for example a typeof of that array; write the length "
@@ -67,6 +67,10 @@ class _Array:
     is_shared: bool
     declarations: list[dict] = field(default_factory=list)
 
+    @property
+    def is_defined(self) -> bool:
+        return any(node.get(STORAGE_CLASS_KEY) != EXTERN_STORAGE or node.get("init") for node in self.declarations)
+
     def length(self, elsewhere: Lengths) -> str:
         lengths = {length for length in map(length_of, self.declarations) if length}
         if self.is_shared:
@@ -76,12 +80,12 @@ class _Array:
         return next(iter(lengths), UNKNOWN)
 
 
-def _arrays(root: dict) -> dict[str, _Array]:
-    outside_functions = {node["id"]: node for node in children(root) if node["kind"] == VAR_DECL}
+def _arrays(declarations: list[dict]) -> dict[str, _Array]:
+    outside_functions = {node["id"]: node for node in declarations if node["kind"] == VAR_DECL}
     of_this_file = {node["name"] for node in outside_functions.values() if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE}
     by_name: dict[str, _Array] = {}
     found: dict[str, _Array] = {}
-    for node in nodes(root):
+    for node in chain.from_iterable(map(nodes, declarations)):
         if node["kind"] == VAR_DECL and length_of(node) is not None:
             name, array = node["name"], _Array(node["name"], is_shared=False)
             if node["id"] in outside_functions or node.get(STORAGE_CLASS_KEY) == EXTERN_STORAGE:
@@ -97,7 +101,7 @@ def _is_open(node: dict) -> bool:
 
 def _read_too_early(root: dict, elsewhere: Lengths) -> Iterator[tuple[dict, _Array, str]]:
     references = [node for node in nodes(root) if _is_open(node)]
-    arrays = _arrays(root) if references else {}
+    arrays = _arrays(children(root)) if references else {}
     for reference in references:
         array = arrays[reference["referencedDecl"]["id"]]
         length = array.length(elsewhere)
@@ -169,18 +173,24 @@ def _addresses_that_stay_numbers(root: dict) -> Iterator[dict]:
             yield from map(_array_whose_address, children(node))
 
 
-def uses_of_open_arrays(declarations: Iterable[dict]) -> Iterator[tuple[str, dict]]:
+def uses_of_open_arrays(declarations: list[dict], known: Collection[str]) -> Iterator[tuple[str, dict]]:
+    arrays = _arrays(declarations)
+    unknown = {identity for identity, array in arrays.items() if array.is_shared and array.name not in known}
     for declaration in declarations:
         function = declaration["name"] if declaration["kind"] == FUNCTION_DECL else OUTSIDE_FUNCTIONS
-        named = [node for node in clang_nodes.nodes(declaration) if _is_open(node)]
+        references = (node for node in clang_nodes.nodes(declaration) if node["kind"] == REFERENCE)
+        named = [node for node in references if _is_open(node) or node["referencedDecl"]["id"] in unknown]
         numbers = set(map(id, _addresses_that_stay_numbers(declaration))) if named else set()
         yield from ((function, node) for node in named if id(node) not in numbers)
 
 
-def listed_lengths(root: dict) -> frozenset[str]:
-    shared = {array.name: array for array in _arrays(root).values() if array.is_shared}
-    lengths = {name: array.length({}) for name, array in shared.items()}
-    return frozenset(NAME_AND_LENGTH.format(name=name, length=length) for name, length in lengths.items() if length.isdigit())
+def listed_lengths(root: dict, is_editable: Callable[[str], bool]) -> frozenset[str]:
+    listed: set[str] = set()
+    for array in _arrays(children(root)).values():
+        first = next((node for node in array.declarations if array.is_shared and length_of(node)), None)
+        if first is not None and (array.is_defined or PLACE_KEY not in first or not is_editable(first[PLACE_KEY][0])):
+            listed.add(NAME_AND_LENGTH.format(name=array.name, length=array.length({})))
+    return frozenset(listed)
 
 
 def lengths_by_name(listed: Iterable[str]) -> dict[str, frozenset[str]]:

@@ -346,7 +346,7 @@ def _operands_converted(
 
 
 def _reads_one_of(arrays: Collection[str], unit: SyntaxTree | None) -> bool:
-    return unit is not None and any(use["referencedDecl"]["name"] in arrays for _, use in uses_of_open_arrays(unit.declarations))
+    return unit is not None and any(use["referencedDecl"]["name"] in arrays for _, use in uses_of_open_arrays(unit.declarations, arrays))
 
 
 def _read(ctx: BackendContext, limits: Limits, units: Iterable[_Unit], invocations: list[ToolInvocation]) -> list[ReadUnit]:
@@ -432,7 +432,7 @@ def prepare_inputs(
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
             vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))
-    without_a_length = open_array_problem(trees) if trees and not problems else None
+    without_a_length = open_array_problem(trees, lengths_by_name(program.array_lengths)) if trees and not problems else None
     problems += [without_a_length] if without_a_length else []
     literals = [_write(root, LITERAL_TEST_UNIT, literal_test(program.literals))] if program.literals else []
     return ProgramInputs(

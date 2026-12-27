@@ -123,6 +123,8 @@ def test_two_programs_that_differ_in_more_than_a_length_are_told_apart():
 
 OPEN = {
     "a read": ("int f(int i) { return t[i]; }", True),
+    "a read behind a length that the editable file declares": ("extern int t[4]; int f(int i) { return t[i & 3]; }", True),
+    "a read of an array that the file defines": ("int t[4]; int f(int i) { return t[i & 3]; }", False),
     "a store at a known place": ("void f(int i) { t[2] = i; }", True),
     "a pointer to it": ("int *f(int i) { return t + i; }", True),
     "an argument": ("int g(int *); int f(int i) { return g(t); }", True),
@@ -137,7 +139,7 @@ OPEN = {
 def test_an_array_that_nobody_gives_a_length_is_refused_where_its_elements_are_used(tmp_path, name):
     declarations, is_used = OPEN[name]
     read = checked_text(tmp_path, f"{START}extern int t[]; {declarations}\nint main(void) {{ f(1); return 0; }}\n", ())
-    problem = open_array_problem([read.tree])
+    problem = open_array_problem([read.tree], lengths_by_name(read.tells.array_lengths))
     assert isinstance(read.text, str) and (is_misread_at(problem, 3, NO_LENGTH.format(name="t")) if is_used else problem is None), problem
 
 
@@ -170,6 +172,7 @@ WHERE_THE_TABLE_IS = {
     "in another file": (SOURCE.replace("DEFINITION\n", ""), {"more_sources": (("src/slots.c", OTHER_FILE),)}),
     "in the harness": (SOURCE.replace("DEFINITION\n", ""), {"harness": IN_THE_HARNESS}),
     "in the driver only": (SOURCE.replace("DEFINITION\n", ""), {}),
+    "in the driver only, with a length in the editable file": (SOURCE.replace("DEFINITION", "extern unsigned slots[8];"), {}),
 }
 CLAIMS = {"right": ("3", STORED, Outcome.PASS), "lost store": ("3", UNTOUCHED, Outcome.FAIL), "out of bounds": ("4", "1", Outcome.FAIL)}
 
@@ -180,11 +183,19 @@ CLAIMS = {"right": ("3", STORED, Outcome.PASS), "lost store": ("3", UNTOUCHED, O
 def test_the_gate_checks_a_table_whose_header_has_no_length(tmp_path, place, claim):
     (source, files), (last, holds, outcome) = WHERE_THE_TABLE_IS[place], CLAIMS[claim]
     result = run_cbmc(layout_project(tmp_path, source=source.replace("CLAIM", holds), header=HEADER.replace("LAST", last), **files))
-    if place == "in the driver only":
+    if place.startswith("in the driver only"):
         assert result.outcome is Outcome.INCONCLUSIVE and NO_LENGTH.format(name="slots") in result.summary, result.summary
         assert result.details["argv"] == {} and result.failures == []
     else:
         assert result.outcome is outcome, result.summary
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_a_length_in_a_header_counts_for_a_table_that_only_the_driver_defines(tmp_path):
+    more = 'extern unsigned slots[4];\nunsigned w_tally'
+    source, header = SOURCE.replace("DEFINITION\n", "").replace("CLAIM", STORED), HEADER.replace("LAST", "3").replace("unsigned w_tally", more)
+    result = run_cbmc(layout_project(tmp_path, source=source, header=header))
+    assert result.outcome is Outcome.PASS, result.summary
 
 
 @pytest.mark.usefixtures("needs_layout_tools")

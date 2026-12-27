@@ -73,7 +73,7 @@ def converted_harness(
     elsewhere = checked_program(steps.ctx)
     known = lengths_by_name(elsewhere.array_lengths)
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS, known)
-    without_a_length = open_array_problem([*editable, read.tree]) if isinstance(read.checked, str) else None
+    without_a_length = open_array_problem([*editable, read.tree], known.keys() | lengths_by_name(read.tells.array_lengths)) if isinstance(read.checked, str) else None
     if without_a_length is not None:
         return of_the_tool(without_a_length)
     [read] = with_arrays_handed_over([read], elsewhere.array_flows)

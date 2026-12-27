@@ -273,9 +273,9 @@ def with_arrays_handed_over(units: Iterable[ReadUnit], elsewhere: Collection[str
     return [unit.following(followed) if unit.following and concerns(unit.tells.array_flows, followed) else unit for unit in units]
 
 
-def open_array_problem(units: Iterable[Unit]) -> ToolProblem | None:
+def open_array_problem(units: Iterable[Unit], known: Collection[str]) -> ToolProblem | None:
     units = list(units)
-    uses = [(unit, function, use) for unit in units for function, use in uses_of_open_arrays(unit.declarations)]
+    uses = [(unit, function, use) for unit in units for function, use in uses_of_open_arrays(unit.declarations, known)]
     run = functions_main_may_run(units) | {OUTSIDE_FUNCTIONS} if uses else frozenset()
     for unit, function, use in uses:
         if function in run:
@@ -347,15 +347,18 @@ class _Unit:
         except RefusedCode as unreadable:
             return self.problem(str(unreadable))
 
-    def with_array_lengths(self, text: str, known: Lengths) -> tuple[str, dict, Unit] | ToolProblem:
+    def is_editable(self, file: str) -> bool:
+        return (snapshot_file(self.ctx)(file) or file) in self.ctx.spec.sources.editable
+
+    def with_array_lengths(self, text: str, known: Lengths) -> tuple[str, dict, Unit, frozenset[str]] | ToolProblem:
         syntax = self.syntax(text)
         if isinstance(syntax, ToolProblem):
             return syntax
         [root, tree], view = syntax, clang_view(text)
         try:
-            lengths = written_lengths(root, view, known)
-            if lengths:
-                text = wrapped(text, lengths)
+            listed, written = listed_lengths(root, self.is_editable), written_lengths(root, view, known)
+            if written:
+                text = wrapped(text, written)
                 completed = self.syntax(text)
                 if isinstance(completed, ToolProblem):
                     return completed
@@ -364,7 +367,7 @@ class _Unit:
             refuse_unwritten_lengths(root, known)
         except RefusedCode as refused:
             return self.refused(refused, view, text)
-        return text, root, tree
+        return text, root, tree, listed
 
     @property
     def integers(self) -> dict[str, IntegerType]:
@@ -435,17 +438,17 @@ class _Unit:
             array_flows=accesses_by_the_library.flows,
         )
 
-    def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
-        whole = self.read_every_function(text, root, tree)
+    def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:
+        whole = self.read_every_function(text, root, tree, lengths)
         if isinstance(whole.checked, str):
             return whole
         root, used = without_unused_library_functions(root, clang_view(text), text)
-        return whole if used == text else self.read_every_function(used, root, tree)
+        return whole if used == text else self.read_every_function(used, root, tree, lengths)
 
-    def read_every_function(self, text: str, root: dict, tree: Unit, followed: Collection[str] = ()) -> ReadUnit:
+    def read_every_function(self, text: str, root: dict, tree: Unit, lengths: frozenset[str], followed: Collection[str] = ()) -> ReadUnit:
         view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)
         try:
-            inserted, lengths = self.insertions(root, view, elements, followed), listed_lengths(root)
+            inserted = self.insertions(root, view, elements, followed)
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)
         except RecursionError:
@@ -457,7 +460,7 @@ class _Unit:
             *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable), array_flows=inserted.array_flows,
             array_lengths=lengths,
         )
-        return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree))
+        return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree, lengths))
 
     def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:
         if not rewrite.operands and not rewrite.signed_types:
@@ -493,4 +496,4 @@ def unit_tree(
 ) -> Unit | ToolProblem:
     directory.mkdir(parents=True, exist_ok=True)
     completed = _Unit(ctx, limits, source, directory, run, ()).with_array_lengths(text, known_lengths)
-    return completed if isinstance(completed, ToolProblem) else completed[-1]
+    return completed if isinstance(completed, ToolProblem) else completed[2]
