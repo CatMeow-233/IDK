@@ -59,6 +59,7 @@ from leanc.rules.union_arrays import long_arrays_apart
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
+from leanc.rules.variable_arrays import lengths_of_constants, variable_array_checks
 from leanc.rules.whole_pointers import whole_pointer_checks
 from leanc.rules.writable_literals import (
     LiteralWrite, literal_writes, literals_behind_pointers, refuse_added_names, writers_used_as_values,
@@ -382,7 +383,8 @@ class _Unit:
         refuse_outliving_temporaries(root, view)
         refuse_folded_literals(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
-        rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root)))
+        written = lengths_of_constants(root, view)
+        rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root), *written))
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
         conversions, negations = CheckedConversions(), ()
         if wraps_are_reported:
@@ -407,6 +409,7 @@ class _Unit:
             *dropped_operands(code),
             *pointer_checks(root),
             *whole_pointer_checks(root),
+            *variable_array_checks(root, view),
         )
         mandatory = (*quotient_checks(code, read_again), *other_checks)
         behind_pointers = (

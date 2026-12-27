@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from itertools import chain, repeat
+
+from leanc.lang.clang_ast import VAR_DECL
+from leanc.rules.array_lengths import array_type, start_of_the_lengths
+from leanc.rules.array_sizes import VARIABLE_SIZE_RE, variable_size_in
+from leanc.rules.c_text import LITERAL, WORD_RE
+from leanc.rules.clang_nodes import REFERENCE, UNEVALUATED
+from leanc.rules.clang_tree import (
+    FIELD_DECL, PARENTHESES, TYPEDEF_DECL, MisreadCode, Wrap, children, end_of_the_name, has_source, nodes, shortened, shown_code, source_offset,
+)
+from leanc.rules.initialisers import without_digraphs
+from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY, copied
+
+__all__ = ["LENGTH_OF_A_VARIABLE", "SHOWN_SIZE", "STEP_IN_A_LENGTH", "VARIABLE_ROWS", "lengths_of_constants", "variable_array_checks"]
+
+WITH_A_FIXED_TYPE, BRACKET = frozenset({VAR_DECL, FIELD_DECL, TYPEDEF_DECL}), "["
+MOST_ELEMENTS = 0x7FFFFFFF
+NO_EXPRESSIONS = ("Decl", "Type", "Attr")
+VARIABLE_ROWS = (
+    "CBMC stores and reads the wrong elements, or stops, where the type `{type}` has a variable size; it is right only for a variable that is "
+    "declared with one variable length, the first one, as in `char text[length][8];`; take a constant length, or a block of malloc"
+)
+STEP_IN_A_LENGTH = "`{length}` is the length of an array and changes a variable; write the change in a statement of its own"
+SHOWN_SIZE = (
+    "`{code}` is the size of a variable-length array, and CBMC can store to one element and read another one where the program compares it; use "
+    "the variable that holds the length"
+)
+LENGTH_OF_A_VARIABLE = (
+    "the variable `{name}` is the length of an array; the compiler takes its value, but CBMC keeps its name and can lose stores to such an array; "
+    "make it an enumeration constant or a macro"
+)
+_OPENING_RE = re.compile(r"[\s)]*\[")
+_STEP_RE = re.compile(r"\+\+|--")
+_BRACKET_RE = re.compile(rf"{LITERAL}|(?P<open>\[)|(?P<close>\])")
+_LENGTH_RE = re.compile(r"\[(\d+)\]")
+_SIZEOF_RE = re.compile(r"\bsizeof\s*(?:\([^()]*\)|\w+)")
+_OBJECT_SIZE_RE = re.compile(r"\b(?:__CPROVER_OBJECT_SIZE|__builtin_(?:dynamic_)?object_size)\b")
+
+
+def _end_of_a_length(code: str, begin: int) -> int:
+    depth = 1
+    for bracket in _BRACKET_RE.finditer(code, begin):
+        depth += (bracket["open"] is not None) - (bracket["close"] is not None)
+        if depth == 0:
+            return bracket.start()
+    return len(code)
+
+
+def _has_one_variable_length(declaration: dict) -> bool:
+    spelled = array_type(declaration)
+    begin = start_of_the_lengths(spelled) + 1
+    return VARIABLE_SIZE_RE.search(spelled[_end_of_a_length(spelled, begin) :]) is None
+
+
+def _refusal(node: dict) -> MisreadCode:
+    return MisreadCode(VARIABLE_ROWS.format(type=shortened(array_type(node))), source_offset(node) if has_source(node) else None)
+
+
+def _positive_length(declaration: dict, code: str) -> Wrap:
+    opening = _OPENING_RE.match(code, end_of_the_name(declaration))
+    if opening is None or not _has_one_variable_length(declaration):
+        raise _refusal(declaration)
+    begin, end = opening.end(), _end_of_a_length(code, opening.end())
+    length = code[begin:end].encode("latin-1").decode("utf-8")
+    if _STEP_RE.search(length):
+        raise MisreadCode(STEP_IN_A_LENGTH.format(length=shortened(length)), begin)
+    value = f"(long){copied(f'({" ".join(length.split())})')}"
+    checked = f"__CPROVER_assert({value} > 0 && {value} <= {MOST_ELEMENTS}, \"{NO_LENGTH_OF_AN_ARRAY}\")"
+    return Wrap(begin, end, f"({checked}, (unsigned long)(", "))")
+
+
+def _checks(root: dict, text: str, code: str) -> Iterator[Wrap]:
+    for node in nodes(root):
+        is_an_array = start_of_the_lengths(array_type(node)) is not None
+        is_an_expression = not node["kind"].endswith(NO_EXPRESSIONS)
+        if node["kind"] == UNEVALUATED and any(variable_size_in(operand.get("type") or {}) for operand in children(node)):
+            raise MisreadCode(SHOWN_SIZE.format(code=shown_code(text, node)), source_offset(node))
+        if not variable_size_in(node.get("type") or {}):
+            continue
+        if node["kind"] == VAR_DECL and is_an_array:
+            yield _positive_length(node, code)
+        elif is_an_expression and not (is_an_array and node["kind"] in (REFERENCE, PARENTHESES)):
+            raise _refusal(node)
+
+
+def _own_lengths(declaration: dict, code: str) -> Iterator[tuple[int, int]]:
+    end = end_of_the_name(declaration)
+    while (opening := _OPENING_RE.match(code, end)) is not None:
+        inside = _end_of_a_length(code, opening.end())
+        yield opening.end(), inside
+        end = inside + 1
+
+
+def _numbers_for_constants(root: dict, code: str) -> Iterator[Wrap]:
+    constants = {
+        node["name"] for node in nodes(root) if node["kind"] == VAR_DECL and node.get("init") and node["type"]["qualType"].startswith("const ")
+    }
+    declarations = [node for node in nodes(root) if node["kind"] in WITH_A_FIXED_TYPE and has_source(node)] if constants else []
+    for declaration in declarations:
+        spelled = array_type(declaration)
+        if BRACKET not in spelled or variable_size_in(declaration["type"]):
+            continue
+        start = start_of_the_lengths(spelled)
+        values = [] if start is None else _LENGTH_RE.findall(spelled, start)
+        for (begin, end), value in zip(_own_lengths(declaration, code), chain(values, repeat(None))):
+            named = constants.intersection(WORD_RE.findall(_SIZEOF_RE.sub("", code[begin:end])))
+            if named and value is None:
+                raise MisreadCode(LENGTH_OF_A_VARIABLE.format(name=min(named)), begin)
+            if named:
+                yield Wrap(begin, end, f"(1 ? {value} : (", "))")
+
+
+def _code(text: str) -> str:
+    return without_digraphs(text.encode("utf-8").decode("latin-1"))
+
+
+def lengths_of_constants(root: dict, text: str) -> tuple[Wrap, ...]:
+    return tuple(_numbers_for_constants(root, _code(text)))
+
+
+def variable_array_checks(root: dict, text: str) -> tuple[Wrap, ...]:
+    code = _code(text)
+    checks = tuple(_checks(root, text, code))
+    shown = _OBJECT_SIZE_RE.search(code) if checks else None
+    if shown is not None:
+        raise MisreadCode(SHOWN_SIZE.format(code=shown.group()), shown.start())
+    return checks
