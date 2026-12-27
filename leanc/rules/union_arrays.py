@@ -18,7 +18,7 @@ MOST_ELEMENTS_CBMC_SPLITS = 64
 ADDED_MEMBER = f"{INSERTED_PREFIX}union_"
 MARK_OF_AN_ADDED_RECORD, START_OF_A_STRUCT = f"{ADDED_MEMBER}mark_", f"{ADDED_MEMBER}start_"
 UNION, CLOSE, POINTER, TYPE_OF, NEWLINE = "union", "}", "*", "typeof", "\n"
-DESIGNATED = ("=", ":")
+DESIGNATED, RECORDS = ("=", ":"), ("struct ", "union ")
 PACKED, PACKED_BY_A_PRAGMA = "PackedAttr", "MaxFieldAlignmentAttr"
 HIDDEN = (
     "CBMC can read an old value from an array of more than 64 elements in a union, and Lean C does not see the members of the union "
@@ -86,10 +86,10 @@ class _Types:
             element = name.removesuffix(lengths).strip()
             if pointers or element.endswith(POINTER):
                 continue
-            if element.startswith(TYPE_OF):
-                most = max(most, MOST_ELEMENTS_CBMC_SPLITS + 1)
             place = _PLACE_RE.search(element)
             element = place[1] if place else _SCOPE_RE.sub("", element)
+            if element.startswith(TYPE_OF) or (element.startswith(RECORDS) and element not in self.records):
+                most = max(most, MOST_ELEMENTS_CBMC_SPLITS + 1)
             records.update((record["id"], record) for record in self.records.get(element, ()))
             pending += self.typedefs.get(element, ())
         return _Meaning(most, tuple(records.values()))

@@ -282,6 +282,12 @@ def test_a_union_that_the_syntax_tree_hides_is_refused(tmp_path, hidden):
     assert checked_text(tmp_path, short, ()).text == short
 
 
+def test_a_struct_that_the_syntax_tree_hides_may_hold_a_long_array(tmp_path):
+    hidden = "int n = sizeof(struct text { byte n; char letters[100]; }); union { struct text text; byte raw[8]; } u = {0};"
+    text = checked_text(tmp_path, f'# 1 "src/impl.c"\ntypedef unsigned char byte; int f(void) {{ {hidden} return u.raw[0] + n; }}\n', ()).text
+    assert "union { union { struct text text; char lean_c_union_mark_text : 1; }; byte raw[8]; } u = {{{0}}};" in text
+
+
 def test_a_loop_still_ends_at_a_length_in_front_of_the_long_array(tmp_path):
     body = "union message m; m.text.length = 5; byte sum = 0; for (byte i = 0; i < m.text.length; i++) sum += m.text.letters[i] ? 1 : 2;"
     text = _converted(tmp_path, f"{TYPES}int main(void) {{ {body} return sum; }}\n")
