@@ -6,12 +6,15 @@ from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.block_size_search import TriedRun, limits_of_the_first_try, ran_out, run_by_block_sizes
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.harness_definitions import long_union_problem_in
 from leanc.backends.cbmc.known_zeros import keep_the_zeros
 from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 
 __all__ = ["run_for_the_verdict"]
+
+LATER_TEXT = "text of the {mode} run"
 
 
 def _run_that_counts(gate: CbmcGate, mode: Mode, limits: Limits) -> TriedRun:
@@ -26,7 +29,7 @@ def _run_that_counts(gate: CbmcGate, mode: Mode, limits: Limits) -> TriedRun:
     return run, None
 
 
-def run_for_the_verdict(gate: CbmcGate, mode: Mode, start_beside: Callable[[Limits], None] | None = None) -> TriedRun:
+def _with_fitting_blocks(gate: CbmcGate, mode: Mode, start_beside: Callable[[Limits], None] | None) -> TriedRun:
     def run_again(limits: Limits) -> TriedRun:
         if start_beside is not None:
             start_beside(limits)
@@ -37,3 +40,10 @@ def run_for_the_verdict(gate: CbmcGate, mode: Mode, start_beside: Callable[[Limi
         return run_by_block_sizes(gate, tried, run_again)
     list_is_incomplete = tried[1] is not None and gate.use_blocks_of_any_size()
     return run_again(gate.limits) if list_is_incomplete else tried
+
+
+def run_for_the_verdict(gate: CbmcGate, mode: Mode, start_beside: Callable[[Limits], None] | None = None) -> TriedRun:
+    run, problem = _with_fitting_blocks(gate, mode, start_beside)
+    if problem is None and mode != "verify":
+        problem = long_union_problem_in(gate.ctx, gate.limits, gate.inputs.verify, LATER_TEXT.format(mode=mode), gate.invocations)
+    return run, problem

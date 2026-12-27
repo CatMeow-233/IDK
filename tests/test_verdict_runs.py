@@ -11,7 +11,7 @@ import pytest
 from front_end_words_support import run_in
 from record_layout_support import HARNESS, layout_project, tally_source
 
-from leanc.backends.cbmc import block_size_search, gate_state, known_zeros, run_cbmc, verdict_runs
+from leanc.backends.cbmc import block_size_search, exact_stores, gate_state, known_objects, known_zeros, run_cbmc, verdict_runs
 from leanc.backends.cbmc.argv import CHECK_FLAGS, SHOW_BYTE_OPERATIONS, VERIFY_MODES
 from leanc.backends.cbmc.execution import ToolProblem, execute_cbmc
 from leanc.backends.cbmc.gate_state import CbmcGate
@@ -22,6 +22,7 @@ from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL, OUTSIDE_THE_NAMED_ARRAY
+from leanc.rules.union_arrays import LONG_ARRAY_IN_A_UNION
 from leanc.toolchain.tools import find_cbmc
 
 ALREADY_OVER, BY_SIZE = 0.001, "heap blocks whose size"
@@ -226,3 +227,20 @@ def test_every_text_for_the_verdict_holds_every_check_of_the_one_before(tmp_path
     kinds = [{kind for *_, kind in place} for place in (first, *others)]
     assert {OUTSIDE_THE_NAMED_ARRAY, BLOCK_SIZE_CHECK} <= kinds[0] and CHECKS_OF_THE_POINTERS.isdisjoint(kinds[0]) and CHECKS_OF_THE_POINTERS <= kinds[-1]
     assert [first - later for later in others] == [set()] * len(others)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("module, changes_the_text", [(exact_stores, "with_exact_stores"), (known_objects, "with_pointer_checks")])
+def test_a_union_with_a_long_array_that_only_a_later_text_holds_gives_no_verdict(tmp_path, monkeypatch, module, changes_the_text):
+    written = getattr(module, changes_the_text)
+
+    def with_a_union(*arguments):
+        inputs = written(*arguments)
+        with Path(inputs.verify[0]).open("a", encoding="utf-8") as unit:
+            unit.write("union late { int number; char text[65]; } late;\n")
+        return inputs
+
+    monkeypatch.setattr(module, changes_the_text, with_a_union)
+    harness = HARNESS.replace("total <= 4u * 255u", "total == 7")
+    result = run_cbmc(layout_project(tmp_path, source=EVERY_PART.replace("LONGEST", "abc"), harness=harness))
+    assert result.outcome is Outcome.ERROR and LONG_ARRAY_IN_A_UNION in result.summary and "union late" in result.summary, result.summary
