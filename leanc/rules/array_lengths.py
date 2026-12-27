@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from itertools import zip_longest
 
 from leanc.lang.clang_ast import EXTERN_STORAGE, FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
+from leanc.rules import clang_nodes
 from leanc.rules.clang_nodes import ADDRESS_OF, BINARY_OPERATOR, DEREFERENCE, REFERENCE, SUBSCRIPT, UNARY_OPERATOR
 from leanc.rules.clang_tree import (
     CASTS, IMPLICIT_CAST, PARENTHESES, POINTER_CAST, MisreadCode, Wrap, children, end_of_the_name, has_source, nodes, source_offset, spelled_type, without_casts,
@@ -171,7 +172,7 @@ def _addresses_that_stay_numbers(root: dict) -> Iterator[dict]:
 def uses_of_open_arrays(declarations: Iterable[dict]) -> Iterator[tuple[str, dict]]:
     for declaration in declarations:
         function = declaration["name"] if declaration["kind"] == FUNCTION_DECL else OUTSIDE_FUNCTIONS
-        named = [node for node in nodes(declaration) if _is_open(node)]
+        named = [node for node in clang_nodes.nodes(declaration) if _is_open(node)]
         numbers = set(map(id, _addresses_that_stay_numbers(declaration))) if named else set()
         yield from ((function, node) for node in named if id(node) not in numbers)
 

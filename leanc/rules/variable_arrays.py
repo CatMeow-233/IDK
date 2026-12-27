@@ -75,15 +75,14 @@ def _positive_length(declaration: dict, code: str) -> Wrap:
 
 def _checks(root: dict, text: str, code: str) -> Iterator[Wrap]:
     for node in nodes(root):
-        is_an_array = start_of_the_lengths(array_type(node)) is not None
-        is_an_expression = not node["kind"].endswith(NO_EXPRESSIONS)
         if node["kind"] == UNEVALUATED and any(variable_size_in(operand.get("type") or {}) for operand in children(node)):
             raise MisreadCode(SHOWN_SIZE.format(code=shown_code(text, node)), source_offset(node))
         if not variable_size_in(node.get("type") or {}):
             continue
+        is_an_array = start_of_the_lengths(array_type(node)) is not None
         if node["kind"] == VAR_DECL and is_an_array:
             yield _positive_length(node, code)
-        elif is_an_expression and not (is_an_array and node["kind"] in (REFERENCE, PARENTHESES)):
+        elif not node["kind"].endswith(NO_EXPRESSIONS) and not (is_an_array and node["kind"] in (REFERENCE, PARENTHESES)):
             raise _refusal(node)
 
 

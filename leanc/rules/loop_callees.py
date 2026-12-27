@@ -27,15 +27,16 @@ def _called_through_a_pointer(part: dict) -> bool:
     return any(node[KIND_KEY] == CALL and called_function(node) is None for node in nodes(part))
 
 
+def _functions_passed_on(units: Sequence[Unit]) -> set[str]:
+    return _function_names(node for unit in units for part in unit.declarations for node in clang_tree.nodes(part, _parts_but_a_named_callee))
+
+
 def _functions_run_from(starts: Iterable[dict], units: Sequence[Unit]) -> frozenset[str]:
     bodies: dict[str, list[dict]] = defaultdict(list)
     for unit in units:
         for name, definition in unit.functions.items():
             bodies[name].append(definition)
-    passed_on = _function_names(
-        node for unit in units for part in unit.declarations for node in clang_tree.nodes(part, _parts_but_a_named_callee)
-    )
-    pending = list(starts)
+    passed_on, pending = _functions_passed_on(units), list(starts)
     run: set[str] = set()
     while pending:
         part = pending.pop()
@@ -51,4 +52,5 @@ def functions_loops_may_run(units: Sequence[Unit], with_loops: Collection[str]) 
 
 
 def functions_main_may_run(units: Sequence[Unit]) -> frozenset[str]:
-    return _functions_run_from([unit.functions[MAIN] for unit in units if MAIN in unit.functions], units) | {MAIN}
+    starts = _functions_passed_on(units) | {MAIN}
+    return _functions_run_from([unit.functions[name] for unit in units for name in starts & unit.functions.keys()], units) | starts
