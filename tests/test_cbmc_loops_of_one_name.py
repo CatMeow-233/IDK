@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from loop_bounds_support import never_search_beside_a_run, search_at_once, search_of, stop_at, used_bounds
+from loop_bounds_support import never_search_beside_a_run, rounds_of_the_search, search_at_once, search_of, stop_at, used_bounds
 from native_replay_support import SIMPLE, replay_project
 
 from leanc.backends.cbmc import bounded_runs, run_cbmc
@@ -17,18 +17,19 @@ from leanc.foundation.status import Outcome
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 
 TWO = "int twice(int value);\nint again(int value);\n"
-FIRST = '#include "p.h"\n{steps}int twice(int value)\n{{\n    return step(value) + again(value);\n}}\n'
+FIRST = '#include "p.h"\n{steps}int twice(int value)\n{{\n    return {called}(value) + again(value);\n}}\n'
 SECOND = '#include "p.h"\n\n\n{steps}int again(int value)\n{{\n    return step(value);\n}}\n'
 LOOP = "static int step(int n)\n{\n    int s = 0;\n    for (int i = 0; i < n; i++)\n        s++;\n    return s;\n}\n"
 AT_MOST_TWO_ROUNDS = LOOP.replace("i < n", "i < n % 3").replace("return s", "return s - s + n")
 STRAIGHT = "static int step(int n) { return n; }\n"
+A_VARIABLE = "static int step = 1;\nstatic int use(int n)\n{\n    step = n;\n    return step;\n}\n"
 RECURSION = "static int step(int n)\n{\n    return n <= 0 ? 0 : 1 + step(n - 1);\n}\n"
 SECOND_LOOP, FIRST_LOOP = "src/q.c:7 in step()", "src/p.c:5 in step()"
 
 
-def checked(tmp_path: Path, first: str, second: str, header: str = TWO, unwind: int = 20, **verification) -> StageResult:
-    sources = {"src/q.c": SECOND.format(steps=second)}
-    ctx = replay_project(tmp_path, SIMPLE, FIRST.format(steps=first), header, more_sources=sources, unwind=unwind, **verification)
+def checked(tmp_path: Path, first: str, second: str, header: str = TWO, unwind: int = 20, called: str = "step", **verification) -> StageResult:
+    source, more = FIRST.format(steps=first, called=called), {"src/q.c": SECOND.format(steps=second)}
+    ctx = replay_project(tmp_path, SIMPLE, source, header, more_sources=more, unwind=unwind, **verification)
     return run_cbmc(ctx)
 
 
@@ -80,6 +81,14 @@ def test_each_function_of_a_shared_name_gets_its_own_bound(tmp_path, monkeypatch
     assert used_bounds(result)["verify"] == found == search_of(result)["tried"]
     told = next(line for line in result.details["assumptions"] if line.startswith("bounded model checking"))
     assert (LINK_NAMES in told) == any("$link" in loop for loop in found)
+
+
+def test_a_recursion_that_shares_its_name_with_a_variable_is_found_too(tmp_path, monkeypatch):
+    search_at_once(monkeypatch)
+    result = checked(tmp_path, A_VARIABLE, RECURSION, called="use")
+    assert result.outcome is Outcome.PASS and used_bounds(result)["verify"] == {"step$link1": 8}, result.summary
+    refused, *answered = rounds_of_the_search(result)
+    assert "step:2" in refused and all("--unwindset" not in argv or "step$link1" in argv[argv.index("--unwindset") + 1] for argv in answered)
 
 
 def test_an_entry_that_limits_only_the_other_function_of_its_name_is_reported(tmp_path, monkeypatch):
