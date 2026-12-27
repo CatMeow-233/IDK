@@ -53,6 +53,7 @@ from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, p
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
+from leanc.rules.static_values import static_values
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
 from leanc.rules.union_arrays import long_arrays_apart
@@ -383,7 +384,7 @@ class _Unit:
         refuse_outliving_temporaries(root, view)
         refuse_folded_literals(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
-        written = lengths_of_constants(root, view)
+        written = (*static_values(code), *lengths_of_constants(root, view))
         rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root), *written))
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
         conversions, negations = CheckedConversions(), ()

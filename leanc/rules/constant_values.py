@@ -9,7 +9,7 @@ from leanc.rules.clang_tree import (
     CASTS, ENUM_DECL, PARENTHESES, IntegerType, RefusedCode, children, enumerators_of, nodes, shown_code, source_offset, spelled_type,
 )
 
-__all__ = ["DOUBLE", "FLOAT", "FLOATING_TYPES", "FLOAT_TO_INTEGER", "Constants", "EvaluatedCode"]
+__all__ = ["DOUBLE", "FLOAT", "FLOATING_TYPES", "FLOAT_TO_INTEGER", "Constants", "EvaluatedCode", "Number"]
 
 FLOAT_TO_INTEGER = "FloatingToIntegral"
 Number = int | float
