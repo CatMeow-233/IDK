@@ -1,0 +1,11 @@
+{
+ "loops": [
+  {
+   "file": "src/m.c",
+   "line": 11,
+   "invariant": ["i <= n", "0 <= counter.count && counter.count <= counter.limit"],
+   "assigns": ["i", "counter.count"],
+   "decreases": "n - i"
+  }
+ ]
+}
