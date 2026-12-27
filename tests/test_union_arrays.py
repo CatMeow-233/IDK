@@ -156,9 +156,9 @@ CASES = {
         "was == (int)v && *t.named.first == 7 && a == 5 && t.slots[99] == 0 && t.ways[3](3) == 4", "*(int *)t.slots[0] == 5",
     ),
     "types that typeof names": (
-        "struct text text = {0}, *old = &text; union { unsigned word; __typeof__(*old) texts[2]; } u = {0}; union { long word; __typeof__(int (*)(int)) ways[70]; } w = {0}; "
+        "struct text text = {0}, *old = &text; union { unsigned word; __typeof__(*old) texts[2]; struct text pair[2]; } u = {0}; union { long word; __typeof__(int (*)(int)) ways[70]; } w = {0}; "
         "u.word = v; char was = u.texts[0].letters[0]; u.word = v ^ 65536; w.word = 1; int none = !w.ways[0]; w.word = 0;",
-        "was == (char)(v >> 16) && u.texts[0].letters[0] == (was ^ 1) && !none && !w.ways[0]",
+        "was == (char)(v >> 16) && u.texts[0].letters[0] == (was ^ 1) && u.pair[0].letters[0] == u.texts[0].letters[0] && !none && !w.ways[0]",
         "u.texts[0].letters[0] == was || none == !w.ways[0]",
     ),
     "a vector": (
@@ -173,6 +173,11 @@ CASES = {
         "union { unsigned word; struct { enum { OFF, ON } state; byte raw[80]; } a; struct { struct head { byte n, m; } head; byte raw[80]; } b; } u = {0}; "
         "u.word = v; byte was = u.b.raw[0]; u.b.head.n = 1; u.word = v ^ 65536;",
         "was == (byte)(v >> 16) && u.b.raw[0] == (was ^ 1) && u.b.head.n == (byte)v && u.a.state == (int)(v ^ 65536)", "u.b.raw[0] == was",
+    ),
+    "arrays that the second view leaves out": (
+        "union { unsigned word; struct { byte n; _Alignas(16) byte wide[100]; int end; } a; struct { byte n; byte left[100], right[90]; int end; } b; } u = {0}; "
+        "u.word = v; byte was = u.b.left[0]; u.b.end = 7; u.a.wide[3] = v; u.word = v + 256;",
+        "was == (byte)(v >> 8) && u.b.left[0] == (byte)((v + 256) >> 8) && u.a.n == u.b.n && u.b.end == 7 && u.b.left[18] == (byte)v", "u.b.left[0] == was",
     ),
     "digraphs, a GNU designator and names that are not ASCII": (
         "union <% unsigned char raw<:100:>; unsigned word; struct { byte ä, 長; byte ö[90]; byte ü; } ß; %> u = <%0%>, w = <%<%5, 6%>%>, d = {raw: {7, 8}}; "
@@ -256,6 +261,8 @@ LEFT_ALONE = {
     "a pointer to a long array": "union u { byte (*raw)[256]; struct text *text; void (*call)(byte raw[256]); } u;",
     "a long array of a union in another union": "union u { int n; union { int m; byte raw[64]; } v; } u; byte raw[256];",
     "an array of unions": "union u { int n; byte raw[4]; } u[256];",
+    "a vector of at most 64 elements": "typedef byte half __attribute__((vector_size(64))); union u { half half, two[2]; byte raw[64]; } u;",
+    "an enumeration without a tag": "union u { enum { A, B } state, more[2]; byte raw[64]; } u;",
 }
 
 
@@ -272,28 +279,31 @@ struct __attribute__((packed)) tight { byte n; unsigned words[70]; };
 struct flags { unsigned kind : 5, length : 11; byte raw[70]; };
 union wide { int n; unsigned long words[70]; const char *names[65], first[3], *last; };
 union mixed { rows rows; struct tight tight; struct flags flags; struct { short a; struct tight b[2]; }; union wide wide; };
+struct sealed { byte raw[100]; int sum; };
+struct spread { byte n; int sum; byte raw[100]; };
+union envelope { struct sealed one, two; int n; };
 struct __attribute__((packed)) frame { byte n; union { unsigned words[70]; struct { byte kind; byte raw[279]; } part; } u; byte end; };
 #pragma pack(push, 2)
-struct pair { short n; union { unsigned words[70]; long all[35]; byte raw[66]; }; int end; };
+struct pair { short n; union { unsigned words[70]; long all[35]; byte raw[66]; struct spread spread; }; int end; };
 #pragma pack(pop)
 void *malloc(unsigned long); unsigned long nondet_ulong(void);
 int main(void)
 {
-    union mixed *mixed = malloc(nondet_ulong() * sizeof *mixed); struct frame *frame = malloc(sizeof *frame); struct pair pairs[2];
-    return mixed->flags.kind + frame->end + pairs[1].end;
+    union envelope envelope = {.n = 1}; union mixed *mixed = malloc(nondet_ulong() * sizeof *mixed); struct frame *frame = malloc(sizeof *frame); struct pair pairs[2];
+    return mixed->flags.kind + frame->end + pairs[1].end + envelope.one.sum;
 }
 """
 
 
 def test_the_added_records_change_no_size_and_no_place(tmp_path):
     with_records_added = checked_text(tmp_path, RECORDS, ()).text
-    assert with_records_added.count(f"char {ADDED_MEMBER}") == 14, with_records_added
+    assert with_records_added.count(f"char {ADDED_MEMBER}") == 17, with_records_added
     (tmp_path / "before.i").write_text(RECORDS)
     (tmp_path / "after.i").write_text(with_records_added)
     tables = [symbol_table(tmp_path, f"{name}.i") for name in ("before", "after")]
     before, after = (cbmc_records(table, str(tmp_path)) for table in tables)
-    assert object_sizes(tables[:1]) == object_sizes(tables[1:])
-    assert len(after.records) == len(before.records) == 11 and compare_layouts(after, before, lambda record: True) == []
+    assert object_sizes(tables[:1]) == object_sizes(tables[1:]) and unions_with_a_long_array(tables[1]) == []
+    assert len(after.records) == len(before.records) == 14 and compare_layouts(after, before, lambda record: True) == []
 
 
 HOLDING_TEXT = "union box { unsigned kind; struct text body; }"
@@ -394,12 +404,20 @@ def test_a_cast_to_a_union_names_the_member(tmp_path):
         _converted(tmp_path, text.replace("CAST", accepted))
 
 
-@pytest.mark.parametrize("members", ["int length; byte letters[200];", "byte letters[200]; int length;", "byte letters[200]; struct { int length; }; byte more[90];"])
+SIDES = {
+    "int length; byte letters[200];": 1,
+    "byte letters[200]; int length;": 2,
+    "byte letters[200]; struct { int length; }; byte more[90];": 2,
+}
+
+
+@pytest.mark.parametrize("members", sorted(SIDES))
 def test_a_loop_still_ends_at_a_length_beside_the_long_array(tmp_path, members):
     union = f"union {{ unsigned kind; struct {{ {members} }} text; }} m;"
     body = f"{union} m.text.length = 5; byte sum = 0; for (byte i = 0; i < m.text.length; i++) {{ m.text.letters[i] = v; sum += m.text.letters[i] ? 1 : 2; }}"
     text = _converted(tmp_path, f"{TYPES}{SOLVER}{body} __CPROVER_assert(sum == (v % 256 ? 5 : 10), \"sum\"); return sum; }}\n")
     (tmp_path / "loop.i").write_text(text)
+    assert text.count("byte letters[200];") == SIDES[members] and text.count("byte more[90];") <= 1
     runs = [run_tool([str(find_cbmc()), "loop.i", "--unwind", unwind, "--unwinding-assertions"], tmp_path).stdout for unwind in ("6", "200")]
     assert len({STEPS_RE.search(run)[1] for run in runs}) == 1 and all("VERIFICATION SUCCESSFUL" in run for run in runs)
 

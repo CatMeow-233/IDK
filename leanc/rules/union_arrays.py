@@ -42,7 +42,6 @@ _NUMBER_RE = re.compile(r"\d+")
 _LENGTHS_RE = re.compile(r"(?:\[\d*\])+$")
 _POINTERS_RE = re.compile(r"\([*^][^()]*?(?P<lengths>(?:\[\d*\])*)\)")
 _PLACE_RE = re.compile(r":\d+:\d+(?=\)$)")
-_PLAIN_TYPE_RE = re.compile(r"[\w$ ]+")
 _DECLARATION_TOKEN_RE = re.compile(rf"{LITERAL}|(?P<open>[({{[])|(?P<close>[)}}\]])|(?P<end>;)")
 _NAMES_A_TYPE_RE = re.compile(r"\b(?:union|enum)\b[^;{]*\{|\bstruct\s+[^;{\s][^;{]*\{")
 _UNION_RE = re.compile(rf"\b{UNION}\b")
@@ -134,8 +133,7 @@ class _Types:
             place = _PLACE_RE.search(element)
             known = [found for found in self.declared.get(place[0] if place else element, ()) if found.known_from <= at <= found.end_of_the_scope]
             if not known:
-                is_open = element.startswith(RECORDS) or (place is None and _PLAIN_TYPE_RE.fullmatch(element) is None)
-                return _Meaning(max(most, MAY_BE_LONG) if is_open else most)
+                return _Meaning(max(most, MAY_BE_LONG) if element.startswith(RECORDS) else most)
             node = known[-1].node
             if node["kind"] == RECORD_DECL:
                 return _Meaning(most, node)
@@ -194,7 +192,7 @@ class _Unit:
             if any(map(self.types.holds_a_long_array, together)):
                 self.apart.update(member["id"] for member in together)
                 name = self.name_in_the_union(together[0]) + "_packed" * is_packed
-                beside = "" if is_packed or len(together) > 1 else self.members_beside_the_arrays(together[0])
+                beside = "" if is_packed else self.members_beside_the_arrays(together[0])
                 start = f" struct {{ {beside} }} {START_OF_A_STRUCT}{name};" if beside else ""
                 closing = f" char {MARK_OF_AN_ADDED_RECORD}{name} : 1; }};{start}"
                 yield Wrap(begin, self.end_of_the_declaration(begin), f"{UNION} {{ ", closing)
