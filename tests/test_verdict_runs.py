@@ -22,7 +22,7 @@ from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL, OUTSIDE_THE_NAMED_ARRAY
-from leanc.rules.union_arrays import LONG_ARRAY_IN_A_UNION
+from leanc.rules.union_arrays import MISREAD_UNION
 from leanc.toolchain.tools import find_cbmc
 
 ALREADY_OVER, BY_SIZE = 0.001, "heap blocks whose size"
@@ -44,7 +44,7 @@ def gate(tmp_path, monkeypatch) -> CbmcGate:
     gate.inputs = ProgramInputs(as_preprocessed=(), verify=(), vacuity=(), sites=())
     gate.models = LibraryModels(("malloc",), WITH_ANY_SIZE, with_blocks_by_size=lambda sizes: BY_LISTED_SIZE)
     monkeypatch.setattr(block_size_search, "_found_sizes", lambda *_: FoundSizes({"malloc": (1, 2)}, 1))
-    monkeypatch.setattr(verdict_runs, "long_union_problem_in", lambda *_: None)
+    monkeypatch.setattr(verdict_runs, "misread_union_problem_in", lambda *_: None)
     return gate
 
 
@@ -244,4 +244,4 @@ def test_a_union_with_a_long_array_that_only_a_later_text_holds_gives_no_verdict
     monkeypatch.setattr(module, changes_the_text, with_a_union)
     harness = HARNESS.replace("total <= 4u * 255u", "total == 7")
     result = run_cbmc(layout_project(tmp_path, source=EVERY_PART.replace("LONGEST", "abc"), harness=harness))
-    assert result.outcome is Outcome.ERROR and LONG_ARRAY_IN_A_UNION in result.summary and "union late" in result.summary, result.summary
+    assert result.outcome is Outcome.ERROR and MISREAD_UNION in result.summary and "union late" in result.summary, result.summary

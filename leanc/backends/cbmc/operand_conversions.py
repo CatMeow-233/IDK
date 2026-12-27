@@ -50,7 +50,7 @@ from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
-from leanc.rules.union_arrays import long_arrays_apart
+from leanc.rules.union_arrays import UnionTexts, union_texts
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
@@ -125,6 +125,9 @@ class WholeProgram:
     truth_value_holders: frozenset[str] = frozenset()
     order_checks: frozenset[str] = frozenset()
     array_flows: frozenset[str] = frozenset()
+    pointers_in_unions: frozenset[str] = frozenset()
+    pointers_read_by_a_cast: frozenset[str] = frozenset()
+    unions_that_start_open: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
@@ -184,6 +187,7 @@ class _Insertions:
     named_arrays: tuple[Wrap, ...] = ()
     pointed_elements: tuple[Wrap, ...] = ()
     array_flows: frozenset[str] = frozenset()
+    unions: UnionTexts = UnionTexts()
 
     def with_pointer_checks(self, asked: PointerChecks) -> _Insertions | None:
         if not asked.are_made:
@@ -224,7 +228,8 @@ class _Insertions:
             for check in write.checks
         )
         around = (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
-        return wrapped(text, (*around, *self.named_arrays, *self.pointed_elements, *exact))
+        unions = self.unions.text(program.pointers_read_by_a_cast, program.unions_that_start_open)
+        return wrapped(text, (*around, *unions, *self.named_arrays, *self.pointed_elements, *exact))
 
 
 @dataclass(frozen=True)
@@ -377,17 +382,17 @@ class _Unit:
         declared = (*texts.declarations, *accesses_by_the_library.variables)
         statements = (
             *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *declared, *assembly_checks(root, view),
-            *long_arrays_apart(root, view),
         )
+        unions = union_texts(root, view)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes, stores)):
+        if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
         return _Insertions(
             changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
-            array_flows=accesses_by_the_library.flows,
+            array_flows=accesses_by_the_library.flows, unions=unions,
         )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:
@@ -410,6 +415,8 @@ class _Unit:
         tells = WholeProgram(
             member_arrays, literals_behind_pointers(root, view) | inserted.constants.names, writers_used_as_values(root), truth_values_behind_pointers(root),
             *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable), array_flows=inserted.array_flows,
+            pointers_in_unions=inserted.unions.pointers, pointers_read_by_a_cast=inserted.unions.read_by_a_cast,
+            unions_that_start_open=inserted.unions.start_open,
         )
         return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree))
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
@@ -40,6 +40,11 @@ BYTES_NOT_TOLD = (
     "harness of the cbmc gate does not; Lean C puts the checks for such a _Bool into the editable code there; pass the same objects there"
 )
 
+CASTS_NOT_TOLD = (
+    "the inductive harness has a cast to a pointer behind which it reads {parts}, and no unit of the cbmc gate reads such pointers after a cast; "
+    "Lean C decides by these casts how CBMC reads the unions with pointers in the editable code; make the same cast in the harness of the cbmc gate"
+)
+
 
 @dataclass(frozen=True)
 class ConvertedHarness:
@@ -69,7 +74,7 @@ def converted_harness(
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
     [read] = with_arrays_handed_over([read], elsewhere.array_flows)
-    program = elsewhere | read.tells
+    program = replace(elsewhere | read.tells, unions_that_start_open=elsewhere.unions_that_start_open)
     only_here = followed_slots(program.array_flows) - followed_slots(elsewhere.array_flows)
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))
@@ -84,6 +89,9 @@ def converted_harness(
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
             return tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
+    read_here = read.tells.pointers_read_by_a_cast - elsewhere.pointers_read_by_a_cast
+    if any(read != shown for read in read_here for shown in elsewhere.pointers_in_unions):
+        return tool_error(CASTS_NOT_TOLD.format(parts=", ".join(sorted(read_here))))
     if program.bytes_in_truth_values and not elsewhere.bytes_in_truth_values:
         return tool_error(BYTES_NOT_TOLD)
     texts = {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}

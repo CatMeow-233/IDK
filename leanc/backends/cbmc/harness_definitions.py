@@ -6,12 +6,12 @@ from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.program_inputs import ProgramInputs, preprocessed_harness
 from leanc.backends.cbmc.shared_definitions import UnitTable, detached_names, differing_definitions, external_definitions
-from leanc.backends.cbmc.symbol_records import unions_with_a_long_array
+from leanc.backends.cbmc.symbol_records import misread_unions
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
-from leanc.rules.union_arrays import LONG_ARRAY_IN_A_UNION
+from leanc.rules.union_arrays import MISREAD_UNION
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
@@ -22,8 +22,8 @@ __all__ = [
     "cbmc_symbol_table",
     "detached_name_problem",
     "harness_symbol_table",
-    "long_union_problem",
-    "long_union_problem_in",
+    "misread_union_problem",
+    "misread_union_problem_in",
     "shadowed_definition_problem",
     "shadowed_harness_definitions",
     "shared_definition_problem",
@@ -33,7 +33,7 @@ __all__ = [
 HARNESS_DEFINITION_RULE_ID = "harness-definition-shadowed"
 SHARED_DEFINITION_RULE_ID = "shared-definition-differs"
 DETACHED_NAME_RULE_ID = "static-name-detaches-shared-one"
-UNION_RULE_ID = "long-array-in-a-union"
+UNION_RULE_ID = "misread-union"
 HARNESS_PART = "harness"
 MAX_LISTED_NAMES = 5
 SHADOWED_CONSEQUENCE = (
@@ -125,16 +125,16 @@ def shared_definition_problem(ctx: BackendContext, harness: UnitTable, editable:
     return _definition_problem(ctx, SHARED_DEFINITION_RULE_ID, lead, found, SHARED_CONSEQUENCE)
 
 
-def long_union_problem(ctx: BackendContext, tables: Iterable[SymbolTable]) -> ToolProblem | None:
-    found = sorted({union for table in tables for union in unions_with_a_long_array(table)})
-    return _definition_problem(ctx, UNION_RULE_ID, LONG_ARRAY_IN_A_UNION, found)
+def misread_union_problem(ctx: BackendContext, tables: Iterable[SymbolTable]) -> ToolProblem | None:
+    found = sorted({union for table in tables for union in misread_unions(table)})
+    return _definition_problem(ctx, UNION_RULE_ID, MISREAD_UNION, found)
 
 
-def long_union_problem_in(
+def misread_union_problem_in(
     ctx: BackendContext, limits: Limits, units: tuple[str, ...], label: str, invocations: list[ToolInvocation]
 ) -> ToolProblem | None:
     table = cbmc_symbol_table(ctx, limits, units, label, invocations)
-    return table if isinstance(table, ToolProblem) else long_union_problem(ctx, [table])
+    return table if isinstance(table, ToolProblem) else misread_union_problem(ctx, [table])
 
 
 def detached_name_problem(ctx: BackendContext, harness: UnitTable, editable: list[UnitTable]) -> ToolProblem | None:

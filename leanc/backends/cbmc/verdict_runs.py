@@ -6,7 +6,7 @@ from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.block_size_search import TriedRun, limits_of_the_first_try, ran_out, run_by_block_sizes
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.harness_definitions import long_union_problem_in
+from leanc.backends.cbmc.harness_definitions import misread_union_problem_in
 from leanc.backends.cbmc.known_zeros import keep_the_zeros
 from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
 from leanc.foundation.runner import Limits
@@ -45,5 +45,5 @@ def _with_fitting_blocks(gate: CbmcGate, mode: Mode, start_beside: Callable[[Lim
 def run_for_the_verdict(gate: CbmcGate, mode: Mode, start_beside: Callable[[Limits], None] | None = None) -> TriedRun:
     run, problem = _with_fitting_blocks(gate, mode, start_beside)
     if problem is None and mode != "verify":
-        problem = long_union_problem_in(gate.ctx, gate.limits, gate.inputs.verify, LATER_TEXT.format(mode=mode), gate.invocations)
+        problem = misread_union_problem_in(gate.ctx, gate.limits, gate.inputs.verify, LATER_TEXT.format(mode=mode), gate.invocations)
     return run, problem

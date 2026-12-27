@@ -480,7 +480,7 @@ def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch)
     done = []
     monkeypatch.setattr(exact_stores, "keep_the_zeros", lambda gate: done.append(gate.inputs))
     monkeypatch.setattr(verdict_runs, "keep_the_zeros", lambda gate: None)
-    monkeypatch.setattr(verdict_runs, "long_union_problem_in", lambda *_: None)
+    monkeypatch.setattr(verdict_runs, "misread_union_problem_in", lambda *_: None)
     gate = SimpleNamespace(
         inputs=SimpleNamespace(unconverted=None, read=()), ctx=SimpleNamespace(pool=SimpleNamespace(discard=lambda: done.append("discard"))),
         runs={"verify": first}, models=None, limits=None, invocations=[], note=done.append, execute_checked=lambda mode, limits: (exact, None), results_that_count=lambda run: ["counts"],
