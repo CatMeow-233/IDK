@@ -10,7 +10,7 @@ from record_layout_support import HARNESS as HARNESS_OF_THE_PLACED, SOURCE_FILE,
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import MODES, VERIFY_MODES
-from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, library_models
+from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, library_models, model_sections
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT, ProgramInputs, with_library_models
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
@@ -108,6 +108,7 @@ def test_the_probes_read_every_check_of_an_array_as_one_that_holds():
     bodies = {check[1]: check[2] for check in ADDED_CHECK_RE.finditer(of_the_probes)}
     assert sorted(bodies) == sorted(re.findall(r"^_Bool (\w+)\(", checks, re.M)) and set(bodies.values()) == {HOLDS}
     assert len(bodies) > 5 and _with_the_checks_of(checks, of_the_probes) == checks
+    assert [name for name, model in model_sections().items() if for_the_probes(model) != model] == [TEXT_ENDS]
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
