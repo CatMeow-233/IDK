@@ -94,6 +94,7 @@ verify 執行用掉 2.5 秒 CPU 時間、而且有迴圈在界限處被截斷時
 `unwindset` 的條目。找到之後，verify 以這些界限重新執行；每一次決定判定的執行都必須自己證明所有展開斷言，否則以已批准的界限重跑（有真實的違反時除外）。
 `details.loop_bounds` 的 `used` 是每次執行使用的界限（空的表示已批准的界限），`search` 是尋找的結果。是否找到與執行的快慢有關，判定的意義不變。
 `unwindset` 中什麼都沒有指到的條目列在 `details.cbmc_warnings` 與診斷 `unwindset`；不存在的函式名稱是 `ERROR`。
+兩個檔案各有一個同名的 static 函式 `f` 時，CBMC 把第二個叫作 `f$link1`：條目 `f.0`、`f` 只指第一個，第二個要寫 `f$link1.0`、`f$link1`。
 觸及上限的執行之後，尋找最多再用 `timeout_s` 的十分之一，找到時再執行一次。觸及上限的 vacuity 執行以 `--slice-formula` 再執行一次
 （`details.argv.sliced`）：只丟棄沒有任何假設或探針用到的指定，假設全部保留；它的路徑缺少輸入，所以不用於原生重放。
 
@@ -102,7 +103,7 @@ CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階�
 
 | 停在 | 先檢查 |
 |---|---|
-| `while unwinding loops, last at f.0 iteration N` | 該迴圈是否每次都有進展；診斷 `loop-bounds` 建議的 `unwindset` 條目；harness 的輸入範圍 |
+| `while unwinding loops, last at f.0 iteration N` | 該迴圈是否每次都有進展；診斷 `loop-bounds` 列出的迴圈與 `unwindset` 條目的例子；harness 的輸入範圍 |
 | `while building the formula for the solver` | harness 的陣列與物件大小、展開次數 |
 | `in the SAT solver` | 寬的乘法、除法與取餘；縮小 harness 的輸入範圍，或把 harness 拆成幾個規格；最後才加大 `timeout_s`；沒有裝 CaDiCaL 時先裝（`leanc doctor`） |
 | `while reading the program` | `timeout_s` 是否太小 |
