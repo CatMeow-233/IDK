@@ -290,19 +290,49 @@ def test_blocks_of_any_size_decide_where_the_list_does_not(tmp_path, needs_cbmc,
     assert len(result.details["notes"]) == len(notes) and all(map(str.startswith, result.details["notes"], notes))
 
 
-@pytest.mark.parametrize("any_size_runs_out, runs", [(False, ["stopped", "done"]), (True, ["stopped", "done", "done"])])
-def test_a_long_list_is_used_only_where_blocks_of_any_size_run_out(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, any_size_runs_out, runs):
-    def out_of_memory(ctx, mode, limits, inputs, *rest):
+def _record_limits(monkeypatch, *, any_size_runs_out: bool) -> list[float]:
+    given: list[float] = []
+
+    def execute(ctx, mode, limits, inputs, *rest):
         run = execute_cbmc(ctx, mode, limits, inputs, *rest)
+        given.extend([limits.timeout_s] if mode == "verify" else [])
         if any_size_runs_out and mode == "verify" and OTHER_SIZE_CHECK not in Path(inputs[-1]).read_text():
             run.output.results, run.proc.stderr = None, "SAT checker ran out of memory"
         return run
 
-    monkeypatch.setattr(gate_state, "execute_cbmc", out_of_memory)
-    monkeypatch.setattr(block_size_search, "MOST_BLOCKS_AT_ONCE", 0)
+    monkeypatch.setattr(gate_state, "execute_cbmc", execute)
+    return given
+
+
+SHORT, FULL = 20.0, 120.0
+FIRST = ALREADY_OVER = 0.001
+BY_SIZE, OF_ANY_SIZE_AGAIN = "heap blocks whose size", block_size_search.NO_LISTED_SIZES
+
+
+@pytest.mark.parametrize(
+    "changed, any_size_runs_out, limits, notes",
+    [
+        ({}, False, [FIRST, SHORT], [BY_SIZE]),
+        ({"MOST_BLOCKS_AT_ONCE": 0}, False, [FIRST, FULL], []),
+        ({"MOST_BLOCKS_AT_ONCE": 0}, True, [FIRST, FULL, FULL], [BY_SIZE]),
+        ({"seconds_on_the_arrays": lambda output: 0.9}, False, [FIRST, FULL], []),
+        ({"seconds_on_the_arrays": lambda output: 0.9}, True, [FIRST, FULL, FULL], [BY_SIZE]),
+        ({"seconds_on_the_arrays": lambda output: 1.0}, False, [FIRST, SHORT], [BY_SIZE]),
+        ({"LISTED_TRY_S": ALREADY_OVER}, False, [FIRST, ALREADY_OVER, FULL], [BY_SIZE, OF_ANY_SIZE_AGAIN]),
+        ({"LISTED_TRY_S": ALREADY_OVER}, True, [FIRST, ALREADY_OVER, FULL, FULL], [BY_SIZE, OF_ANY_SIZE_AGAIN, BY_SIZE]),
+    ],
+    ids=[
+        "a short list", "a long list", "a long list after any size ran out", "cheap arrays", "cheap arrays and any size ran out", "costly arrays",
+        "the list takes too long", "the list takes too long and any size ran out",
+    ],
+)
+def test_the_order_of_the_verify_runs(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, changed, any_size_runs_out, limits, notes):
+    given = _record_limits(monkeypatch, any_size_runs_out=any_size_runs_out)
+    for name, value in {"LISTED_TRY_S": SHORT, **changed}.items():
+        monkeypatch.setattr(block_size_search, name, value)
     result = _gate(tmp_path, monkeypatch, CORRECT)
-    assert result.outcome is Outcome.PASS and _runs(result) == runs, result.summary
-    assert bool(result.details["notes"]) == any_size_runs_out
+    assert result.outcome is Outcome.PASS and given == limits, result.summary
+    assert len(result.details["notes"]) == len(notes) and all(map(str.startswith, result.details["notes"], notes))
 
 
 USE_OF_A_TYPE = "    struct record { char *name; int age; };\n    __CPROVER_size_t n;\n    void *block = malloc(%s);\n"

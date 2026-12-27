@@ -14,6 +14,7 @@ READING = "while reading the program"
 UNWINDING = "while unwinding loops"
 BUILDING_THE_FORMULA = "while building the formula for the solver"
 SOLVING = "in the SAT solver"
+_ARRAYS_WRITTEN_RE = re.compile(r"Runtime Post-process: (?P<seconds>\S+)s$")
 _SOLVER_AT_WORK_RE = re.compile(r"Solving with |\d+ variables, \d+ clauses")
 _PHASE_STARTS = (
     ("Starting Bounded Model Checking", UNWINDING),
@@ -37,6 +38,11 @@ def cost_figures(output: CbmcOutput) -> dict[str, int]:
 
 def stopped_in_the_solver(output: CbmcOutput) -> bool:
     return any(_SOLVER_AT_WORK_RE.match(text) for text in _texts(output)[-1:])
+
+
+def seconds_on_the_arrays(output: CbmcOutput) -> float | None:
+    written = [found for text in _texts(output) if (found := _ARRAYS_WRITTEN_RE.match(text))]
+    return float(written[-1]["seconds"]) if written else None
 
 
 def where_it_stopped(output: CbmcOutput) -> str:

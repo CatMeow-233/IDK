@@ -253,9 +253,9 @@ def _checks_beside_the_verify_run(
     return replace(checks, dependent=dependent, implicit=check_implicit_int(ctx, limits, inputs, invocations))
 
 
-def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
+def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits) -> None:
     gate.reserve_record("verify")
-    gate.start_ahead("verify", limits_of_the_first_try(gate))
+    gate.start_ahead("verify", verify_limits)
     if vacuity_run_wanted(gate.ctx.spec.verification, harness_text) and not gate.stops_at_a_refused_call:
         start_vacuity(gate)
     if gate.gap_reasons or gate.inputs.unconverted is not None:
@@ -267,8 +267,8 @@ def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
         gate.start_ahead("coverage")
 
 
-def _verify_run(gate: CbmcGate) -> TriedRun:
-    run, problem = gate.execute_checked("verify", limits=limits_of_the_first_try(gate))
+def _verify_run(gate: CbmcGate, limits: Limits) -> TriedRun:
+    run, problem = gate.execute_checked("verify", limits=limits)
     if problem is None:
         results = gate.results_that_count(run)
         if results is None:
@@ -278,17 +278,17 @@ def _verify_run(gate: CbmcGate) -> TriedRun:
 
 
 def _verify(gate: CbmcGate, harness_text: str) -> TriedRun:
-    def run_again() -> TriedRun:
-        _start_solver_runs(gate, harness_text)
-        return _verify_run(gate)
+    def run_again(limits: Limits) -> TriedRun:
+        _start_solver_runs(gate, harness_text, limits)
+        return _verify_run(gate, limits)
 
-    tried = _verify_run(gate)
+    tried = _verify_run(gate, limits_of_the_first_try(gate))
     if ran_out(tried):
         tried = run_by_block_sizes(gate, tried, run_again)
     _, problem = tried
     if problem is None or problem.outcome is Outcome.TIMEOUT or not gate.use_blocks_of_bytes():
         return tried
-    _start_solver_runs(gate, harness_text)
+    _start_solver_runs(gate, harness_text, limits_of_the_first_try(gate))
     return _verify(gate, harness_text)
 
 
@@ -321,7 +321,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         tables = cprover_declaration_problem(unit.symbols for unit in (harness_table, *editable_tables)) or tables
     if not isinstance(tables, ToolProblem):
         gate.use_library_models(harness_table, editable_tables)
-        _start_solver_runs(gate, harness_text)
+        _start_solver_runs(gate, harness_text, limits_of_the_first_try(gate))
         beside = _checks_beside_the_verify_run(gate, inputs, harness_table, editable_tables)
     verify_run, problem = _verify(gate, harness_text)
     if problem:
