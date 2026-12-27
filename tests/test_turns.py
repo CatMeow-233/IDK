@@ -9,14 +9,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import groupby
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cbmc_support import wall_clock_out_of_reach
 from second_try_support import PLENTY_MB, SECOND, command, wait_until
 
+from leanc.foundation import run_ahead
 from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.run_ahead import Command, RunAhead, RunBeside
-from leanc.foundation.runner import Limits
+from leanc.foundation.runner import Limits, ProcResult, RunningCommand, start_command
+from leanc.foundation.sandbox import detect_sandbox
 from leanc.foundation.turns import ROOM_PER_MEMORY_OF_THE_FIRST, limits_beside
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -137,6 +140,16 @@ def test_a_second_run_without_an_answer_lets_the_first_one_go_on(tmp_path, secon
     assert (tmp_path / "runs").read_text() == "x\n"
 
 
+def test_a_second_run_that_cannot_start_leaves_the_first_one_alone(tmp_path, monkeypatch):
+    def start(argv: tuple[str, ...], **options: Any) -> RunningCommand | ProcResult:
+        return start_command(["/no/such/program"], cwd=tmp_path) if argv[-1] == SECOND else start_command(argv, **options)
+
+    monkeypatch.setattr(run_ahead, "start_command", start)
+    result = turns(tmp_path, f"{works('1', 1)}; echo own", "echo answer").result()
+    assert (result.stdout, result.earlier) == ("own\n", ())
+    assert (tmp_path / "runs").read_text() == "x\n"
+
+
 def test_each_run_has_the_whole_time_limit(tmp_path):
     result = turns(tmp_path, works("1", FOR_EVER), f"{works('2', 2)}; echo answer", timeout_s=3).result()
     assert result.stdout == "answer\n"
@@ -150,6 +163,12 @@ def test_after_the_time_limit_of_the_first_run_the_second_one_goes_on_alone(tmp_
     result = turns(tmp_path, works("1", FOR_EVER), late, timeout_s=4, stuck=slow_only_at_first).result()
     assert result.stdout == "answer\n" and not result.timed_out
     assert turns_taken(tmp_path)[-1][0] == "2"
+
+
+def test_without_a_sandbox_the_first_run_is_stopped_only_when_it_is_stuck(tmp_path):
+    asked = replace(turns(tmp_path, works("1", FOR_EVER), "echo answer"), sandbox=detect_sandbox("none"))
+    result = asked.result()
+    assert result.stdout == "answer\n" and result.earlier[0].cpu_s >= STUCK_S
 
 
 def test_two_runs_without_an_answer_are_a_time_limit_of_the_first(tmp_path):
@@ -202,6 +221,7 @@ def test_no_run_stays_when_leanc_is_killed_while_one_is_paused(tmp_path, paused,
 
 @dataclass
 class EndsTheRunLater:
+    after_s: float = STUCK_S
     ends_the_run: bool = False
     told: str = "smaller bounds"
 
@@ -209,7 +229,7 @@ class EndsTheRunLater:
         return self
 
     def __call__(self, _: bytearray, cpu: CpuMeter) -> bool:
-        self.ends_the_run = cpu.sampled_s >= STUCK_S
+        self.ends_the_run = cpu.sampled_s >= self.after_s
         return self.ends_the_run
 
 
@@ -217,7 +237,7 @@ def test_the_work_beside_the_first_run_ends_both(tmp_path):
     asked = replace(turns(tmp_path, works("1", FOR_EVER), works("2", FOR_EVER)), beside=EndsTheRunLater())
     result = asked.result()
     assert (result.stopped, result.earlier, result.beside) == (True, (), "smaller bounds")
-    assert result.display_argv[-1] != SECOND and result.cpu_s > STUCK_S + SLOW_S
+    assert result.display_argv[-1] != SECOND and STUCK_S + SLOW_S < result.cpu_s < 4 * STUCK_S
     wait_until_both_are_gone(tmp_path)
 
 
@@ -242,11 +262,20 @@ def test_the_second_run_may_hold_half_of_what_the_first_one_leaves(tmp_path):
     assert MEMORY_MB / 2 - 100 < allowed_mb(result.stdout) < MEMORY_MB / 2
 
 
-def test_a_large_first_run_is_not_paused_but_stopped_later(tmp_path):
+def with_a_large_first_run(folder: Path) -> Command:
     large = works("1", FOR_EVER, MEMORY_MB // ROOM_PER_MEMORY_OF_THE_FIRST)
-    result = turns(tmp_path, large, SAYS_ITS_LIMIT, memory_mb=MEMORY_MB, stuck=lambda _, waits: lambda _, cpu: cpu.sampled_s >= (1.3 if waits else 2)).result()
+    return turns(folder, large, SAYS_ITS_LIMIT, memory_mb=MEMORY_MB, stuck=lambda _, waits: lambda _, cpu: cpu.sampled_s >= (1.3 if waits else 2))
+
+
+def test_a_large_first_run_is_not_paused_but_stopped_later(tmp_path):
+    result = with_a_large_first_run(tmp_path).result()
     assert allowed_mb(result.stdout) == MEMORY_MB
     assert result.earlier[0].cpu_s >= 2 and [mark for mark, _ in turns_taken(tmp_path)] == ["1"]
+
+
+def test_the_work_beside_a_large_first_run_is_still_asked(tmp_path):
+    result = replace(with_a_large_first_run(tmp_path), beside=EndsTheRunLater(2)).result()
+    assert (result.stopped, result.earlier, result.beside) == (True, (), "smaller bounds")
 
 
 def test_a_first_run_that_grows_ends_the_second_one(tmp_path):
