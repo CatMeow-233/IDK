@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +27,7 @@ CLAIM = {"property": "main.assertion.1", "description": "assertion x > 0", "stat
 SIZE = {"property": "malloc.assertion.1", "description": BLOCK_SIZE_CHECK, "status": HOLDS}
 COMPLETE = {"property": "leanc_library_other_size.assertion.1", "description": OTHER_SIZE_CHECK, "status": HOLDS}
 WITH_ANY_SIZE, BY_LISTED_SIZE = "any size", "by size"
+OUT_OF_MEMORY = "SAT checker ran out of memory"
 
 
 def _results(*checks: dict, **changed: str) -> list[dict]:
@@ -47,10 +49,10 @@ def _answers(monkeypatch, answers: list[list[dict] | Outcome]) -> list[tuple[str
     def execute_checked(gate, mode, limits):
         asked.append((mode, gate.models.text))
         answer = answers.pop(0)
-        stopped = answer is Outcome.TIMEOUT
-        output = SimpleNamespace(results=None if stopped else answer, messages=[], error_texts=lambda: [])
-        run = SimpleNamespace(proc=SimpleNamespace(timed_out=stopped, stderr=""), output=output)
-        return run, ToolProblem(answer, "stopped") if stopped else None
+        stopped = isinstance(answer, Outcome)
+        output = SimpleNamespace(results=None if stopped else answer, messages=[], error_texts=lambda: [OUT_OF_MEMORY] * stopped)
+        run = SimpleNamespace(proc=SimpleNamespace(timed_out=answer is Outcome.TIMEOUT, stderr=""), output=output)
+        return run, ToolProblem(answer, OUT_OF_MEMORY) if stopped else None
 
     monkeypatch.setattr(CbmcGate, "execute_checked", execute_checked)
     return asked
@@ -93,6 +95,19 @@ def test_a_list_that_an_earlier_run_found_must_be_complete_in_a_later_one_too(ga
     run, problem = verdict_runs.run_for_the_verdict(gate, mode)
     assert problem is None and run.output.results == [CLAIM] and asked == [(mode, text) for text in texts]
     assert gate.details["notes"] == [NO_LISTED_SIZES] * (len(texts) - 1)
+
+
+@pytest.mark.parametrize("by_size, listed_try_s, tries", [
+    (Outcome.ERROR, 0.5, 1), (_results(SIZE), 0.5, 1), (Outcome.TIMEOUT, 0.5, 2), (Outcome.TIMEOUT, 2.0, 1),
+], ids=["out of memory", "an incomplete list", "a short try", "a try with the full limit"])
+def test_only_a_short_try_by_size_that_took_too_long_is_made_again(gate, monkeypatch, by_size, listed_try_s, tries):
+    monkeypatch.setattr(block_size_search, "FIRST_TRY_S", ALREADY_OVER)
+    monkeypatch.setattr(block_size_search, "LISTED_TRY_S", listed_try_s)
+    gate.limits = replace(gate.limits, timeout_s=1.0)
+    asked = _answers(monkeypatch, [Outcome.TIMEOUT, by_size, Outcome.TIMEOUT, Outcome.TIMEOUT])
+    _, problem = verdict_runs.run_for_the_verdict(gate, "verify")
+    assert problem is not None and problem.outcome is Outcome.TIMEOUT
+    assert [text for _, text in asked] == [WITH_ANY_SIZE, BY_LISTED_SIZE, WITH_ANY_SIZE, BY_LISTED_SIZE][: 2 + tries]
 
 
 def _sources(directory: str) -> list[str]:
