@@ -11,6 +11,7 @@ from record_layout_support import layout_project
 
 from leanc.backends.cbmc.argv import build_cbmc_argv
 from leanc.backends.cbmc.gate import run_cbmc
+from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.property_selection import PROPERTY_FLAG
 from leanc.backends.cbmc.symbol_records import cbmc_records
 from leanc.foundation.status import Outcome
@@ -243,7 +244,12 @@ struct __attribute__((packed)) frame { byte n; union { unsigned words[70]; struc
 #pragma pack(push, 2)
 struct pair { short n; union { unsigned words[70]; long all[35]; byte raw[66]; }; int end; };
 #pragma pack(pop)
-int main(void) { union mixed mixed; struct frame frame; struct pair pair; return mixed.flags.kind + frame.end + pair.end; }
+void *malloc(unsigned long); unsigned long nondet_ulong(void);
+int main(void)
+{
+    union mixed *mixed = malloc(nondet_ulong() * sizeof *mixed); struct frame *frame = malloc(sizeof *frame); struct pair pairs[2];
+    return mixed->flags.kind + frame->end + pairs[1].end;
+}
 """
 
 
@@ -252,7 +258,9 @@ def test_the_added_records_change_no_size_and_no_place(tmp_path):
     assert with_records_added.count(f"char {ADDED_MEMBER}") == 14, with_records_added
     (tmp_path / "before.i").write_text(RECORDS)
     (tmp_path / "after.i").write_text(with_records_added)
-    before, after = (cbmc_records(symbol_table(tmp_path, f"{name}.i"), str(tmp_path)) for name in ("before", "after"))
+    tables = [symbol_table(tmp_path, f"{name}.i") for name in ("before", "after")]
+    before, after = (cbmc_records(table, str(tmp_path)) for table in tables)
+    assert object_sizes(tables[:1]) == object_sizes(tables[1:])
     assert len(after.records) == len(before.records) == 11 and compare_layouts(after, before, lambda record: True) == []
 
 

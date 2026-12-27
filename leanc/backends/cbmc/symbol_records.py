@@ -68,6 +68,13 @@ class TypeSizes:
             raise UnreadableType(f"the tag {identifier} that is not in the symbol table")
         return symbol.type_node
 
+    def components(self, node: Any) -> list[Any]:
+        found = []
+        for component in components(node):
+            tag = self.table.get(node_id(named_sub(named_sub(component, "type"), "identifier")) or "")
+            found += self.components(tag.type_node) if tag is not None and _is_added(tag.type_node) else [component]
+        return found
+
     def width(self, node: Any, depth: int = 0) -> int:
         if depth > MAX_TYPE_DEPTH:
             raise UnreadableType("types nested too deep")
@@ -111,7 +118,7 @@ class TypeSizes:
             starts = range(begin, begin + self.width(node), self.width(element)) if self.shifted_bit_fields(element) else ()
             return [field for start in starts for field in self.shifted_bit_fields(element, start)]
         found = []
-        for component in components(node):
+        for component in self.components(node):
             member = named_sub(component, "type")
             found += self.shifted_bit_fields(member, begin)
             begin += self.width(member) if node_id(node) == "struct" else 0
@@ -132,7 +139,7 @@ class TypeSizes:
         sequential = node_id(node) == "struct"
         found: list[Member] = []
         offset = base
-        for component in components(node):
+        for component in self.components(node):
             member_type = named_sub(component, "type")
             width = self.width(member_type)
             anonymous = named_sub(component, "anonymous") is not None

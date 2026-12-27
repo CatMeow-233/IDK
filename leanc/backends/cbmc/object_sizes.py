@@ -9,9 +9,7 @@ from math import prod
 from typing import Any
 
 from leanc.backends.cbmc.function_references import function_references, operands, without_casts
-from leanc.backends.cbmc.symbol_records import (
-    BIT_FIELD_TYPE, COMPLEX_TYPE, RECORD_TAG_TYPES, SEQUENCE_TYPES, TypeSizes, UnreadableType, components,
-)
+from leanc.backends.cbmc.symbol_records import BIT_FIELD_TYPE, COMPLEX_TYPE, RECORD_TAG_TYPES, SEQUENCE_TYPES, TypeSizes, UnreadableType
 from leanc.backends.cbmc.symbol_table import (
     CODE_TYPE_ID, CPROVER_PREFIX, IDENTIFIER_KEY, SOURCE_LOCATION_KEY, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id,
 )
@@ -119,7 +117,7 @@ def _members(types: TypeSizes, node: Any) -> list[Any]:
         return operands(node)
     if node_id(node) not in RECORD_TAG_TYPES:
         return []
-    return [named_sub(member, "type") for member in components(types.resolved(node))]
+    return [named_sub(member, "type") for member in types.components(types.resolved(node))]
 
 
 def _has_inner_bit_fields(types: TypeSizes, node: Any, outer: int = 0) -> bool:
