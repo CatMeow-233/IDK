@@ -17,7 +17,7 @@ from leanc.rules.member_arrays import records_by_name, type_name
 __all__ = ["FLEXIBLE_VALUES", "READ_BEHIND_A_POINTER", "READ_TOO_EARLY", "static_values"]
 
 NO_VALUE, NEWLINE = "ImplicitValueInitExpr", b"\n"
-MARK_OF_A_CHANGED_NAME, CONSTANT, TOO_LARGE_FOR_A_LITERAL = "$", "const ", 1 << 63
+MARK_OF_A_CHANGED_NAME, TOO_LARGE_FOR_A_LITERAL = "$", 1 << 63
 FLEXIBLE_VALUES = (
     "CBMC gives the last member of `{code}`, an array without a length, no elements, whatever the initialiser says; give the array a length in "
     "the type, or fill a block of malloc in the harness"
@@ -63,7 +63,7 @@ def _refuse_values_of_an_open_array(root: dict, text: str) -> None:
 def _known_values(code: EvaluatedCode) -> dict[str, Number]:
     constants, known = code.constants, dict(code.constants.enumerators)
     for node in children(code.root):
-        if node["kind"] == VAR_DECL and node.get("init") and node["type"]["qualType"].startswith(CONSTANT):
+        if node["kind"] == VAR_DECL and node.get("init"):
             value = replace(constants, enumerators=known).value(children(node)[0])
             if value is not None and abs(value) < TOO_LARGE_FOR_A_LITERAL:
                 known[node["id"]] = value

@@ -87,11 +87,16 @@ def test_cbmc_reads_other_rows_wrong_and_stops_at_a_pointer_to_them(tmp_path):
 CONSTANTS = {
     "an array": ("static const long KEY = 4; static int t[KEY]; static void put(unsigned i, int x) { t[i] = x; }", "t[1] = 7; put(at, v);", "t[at] == v", "t[1] == 7"),
     "rows": ("static const long KEY = 4; static char t[3][KEY]; static void put(unsigned i, int x) { t[i % 3][i] = x; }", "t[1][1] = 7; put(at, 1);", "t[at % 3][at] == 1", "t[1][1] == 7"),
+    "rows of a type with a name": (
+        "typedef const long fixed; static fixed KEY = 4; static char t[3][KEY]; static void put(unsigned i, int x) { t[i % 3][i] = x; }", "t[1][1] = 7; put(at, 1);",
+        "t[at % 3][at] == 1", "t[1][1] == 7",
+    ),
     "a member": ("static const int KEY = 4; static struct { int n; int v[KEY]; } t; static void put(unsigned i, int x) { t.v[i] = x; }", "t.v[1] = 7; put(at, v);", "t.v[at] == v && t.n == 0", "t.v[1] == 7"),
     "a type name": ("static const unsigned long KEY = 2; typedef int row[KEY + 2]; static row t; static void put(unsigned i, int x) { t[i] = x; }", "put(at, v);", "t[at] == v", "t[1] == 0"),
 }
 RAW_WITH_A_CONSTANT = {
     ("an array", "count"): RIGHT, ("an array", "zcount"): STOPS, ("rows", "count"): ("FAILURE", "SUCCESS"), ("rows", "zcount"): STOPS,
+    ("rows of a type with a name", "count"): ("FAILURE", "SUCCESS"),
     ("a member", "count"): STOPS, ("a member", "zcount"): STOPS, ("a type name", "count"): STOPS, ("a type name", "zcount"): STOPS,
 }
 

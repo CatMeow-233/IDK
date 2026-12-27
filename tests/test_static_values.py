@@ -19,6 +19,7 @@ MADE_OF_CONSTANTS = {
     "a name that starts like the other one": ("static const int row = 4; static int rows = row + 1;", "rows == 5", "rows == 4", RIGHT),
     "a name that the other one starts like": ("static const int rows = 4; static int row = rows + 1;", "row == 5", "row == 4", ARBITRARY),
     "a constant made of a constant": ("static const int b = 4; static const int c = b + 1; static int a = c * b;", "a == 20", "a == 16", ARBITRARY),
+    "a list that a pointer names": ("static const int z = 4; static const int *const p = (const int[]){z, 2};", "p[0] == 4", "p[0] == 2", ARBITRARY),
     "a list": ("static const int a = 1, z = 5; static int list[2] = {a, z};", "list[0] + list[1] == 6", "list[1] == 0", ARBITRARY),
     "other types": (
         "static const unsigned long zu = 4000000000u; static const signed char zc = -3; static const float zf = 0.1f; static const double zd = 0.1;"

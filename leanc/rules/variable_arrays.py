@@ -8,7 +8,7 @@ from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.array_lengths import array_type, start_of_the_lengths
 from leanc.rules.array_sizes import VARIABLE_SIZE_RE, variable_size_in
 from leanc.rules.c_text import LITERAL, WORD_RE
-from leanc.rules.clang_nodes import REFERENCE, UNEVALUATED
+from leanc.rules.clang_nodes import REFERENCE, UNEVALUATED, type_text
 from leanc.rules.clang_tree import (
     FIELD_DECL, PARENTHESES, TYPEDEF_DECL, MisreadCode, Wrap, children, end_of_the_name, has_source, nodes, shortened, shown_code, source_offset,
 )
@@ -17,7 +17,7 @@ from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY, copied
 
 __all__ = ["LENGTH_OF_A_VARIABLE", "SHOWN_SIZE", "STEP_IN_A_LENGTH", "VARIABLE_ROWS", "lengths_of_constants", "variable_array_checks"]
 
-WITH_A_FIXED_TYPE, BRACKET = frozenset({VAR_DECL, FIELD_DECL, TYPEDEF_DECL}), "["
+WITH_A_FIXED_TYPE, BRACKET, CONSTANT = frozenset({VAR_DECL, FIELD_DECL, TYPEDEF_DECL}), "[", "const "
 MOST_ELEMENTS = 0x7FFFFFFF
 NO_EXPRESSIONS = ("Decl", "Type", "Attr")
 VARIABLE_ROWS = (
@@ -95,9 +95,7 @@ def _own_lengths(declaration: dict, code: str) -> Iterator[tuple[int, int]]:
 
 
 def _numbers_for_constants(root: dict, code: str) -> Iterator[Wrap]:
-    constants = {
-        node["name"] for node in nodes(root) if node["kind"] == VAR_DECL and node.get("init") and node["type"]["qualType"].startswith("const ")
-    }
+    constants = {node["name"] for node in nodes(root) if node["kind"] == VAR_DECL and node.get("init") and type_text(node).startswith(CONSTANT)}
     declarations = [node for node in nodes(root) if node["kind"] in WITH_A_FIXED_TYPE and has_source(node)] if constants else []
     for declaration in declarations:
         spelled = array_type(declaration)
