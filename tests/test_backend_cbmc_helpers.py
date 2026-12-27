@@ -21,7 +21,7 @@ from leanc.backends.termination import (
     untrusted_program_terminating_signal,
 )
 from leanc.foundation.runner import ProcResult
-from leanc.rules.library_models import LOOP_OF_THE_ARRAY_CHECK, LOOP_OF_THE_TEXT_CHECK
+from leanc.rules.library_models import LOOP_OF_THE_ARRAY_CHECK, LOOP_OF_THE_STORED_CHECK, LOOP_OF_THE_TEXT_CHECK
 from leanc.specs.model import CheckName, SafetyProperty
 
 UNITS = ["/build/cbmc/verify/src/impl.i", "/build/cbmc/verify/harness/h.i"]
@@ -79,9 +79,10 @@ def test_build_argv_verify_mode(tmp_path):
 @pytest.mark.parametrize(
     ("bounds", "of_the_checks"),
     [
-        ({"puts.0": 42, "leanc_text_length.0": 9}, (42, 7)), ({"fputs.0": 41, "leanc_text_length.0": 43}, (43, 7)), ({"leanc_string_to_number.0": 88}, (88, 13)),
-        ({"fputs.0": 3}, (7, 7)), ({"puts.0": 42, LOOP_OF_THE_TEXT_CHECK: 5}, (5, 7)), ({"main.0": 42}, ()),
-        ({"strcat.0": 65, "strcat.1": 9}, (None, 10)), ({"strlen.0": 90, "puts.0": 9}, (9, 13)), ({"strcpy.0": 65, LOOP_OF_THE_ARRAY_CHECK: 3}, (None, 3)),
+        ({"puts.0": 42, "leanc_text_length.0": 9}, (42, 7, 7)), ({"fputs.0": 41, "leanc_text_length.0": 43}, (43, 7, 7)),
+        ({"leanc_string_to_number.0": 88}, (88, 13, 13)), ({"fputs.0": 3}, (7, 7, 7)), ({"puts.0": 42, LOOP_OF_THE_TEXT_CHECK: 5}, (5, 7, 7)),
+        ({"main.0": 42}, ()), ({"strcat.0": 65, "strcat.1": 9}, (None, 10, 10)), ({"strlen.0": 90, "puts.0": 9}, (9, 13, 13)),
+        ({"strcpy.0": 65, LOOP_OF_THE_ARRAY_CHECK: 3}, (None, 3, 10)), ({"strcpy.0": 65, LOOP_OF_THE_STORED_CHECK: 3}, (None, 10, 3)),
     ],
 )
 def test_the_text_checks_get_the_largest_bound_of_a_loop_over_a_text(tmp_path, bounds, of_the_checks):
@@ -89,7 +90,7 @@ def test_the_text_checks_get_the_largest_bound_of_a_loop_over_a_text(tmp_path, b
     _fake_tools(ctx)
     argv = build_cbmc_argv(ctx, inputs=UNITS)
     given = dict(loop.split(":") for loop in argv[argv.index("--unwindset") + 1].split(","))
-    expected = bounds | dict(zip((LOOP_OF_THE_TEXT_CHECK, LOOP_OF_THE_ARRAY_CHECK), of_the_checks))
+    expected = bounds | dict(zip((LOOP_OF_THE_TEXT_CHECK, LOOP_OF_THE_ARRAY_CHECK, LOOP_OF_THE_STORED_CHECK), of_the_checks))
     assert given == {loop: str(bound) for loop, bound in expected.items() if bound is not None}
 
 

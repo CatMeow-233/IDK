@@ -10,7 +10,9 @@ from leanc.backends.cbmc.compile_flags import (
     translate_compile_options,
 )
 from leanc.backends.cbmc.property_selection import selection_args
-from leanc.rules.library_models import LOOPS_OVER_A_TEXT, LOOP_OF_THE_ARRAY_CHECK, LOOP_OF_THE_TEXT_CHECK, READERS_OF_THEIR_ARGUMENTS
+from leanc.rules.library_models import (
+    LOOPS_OVER_A_TEXT, LOOP_OF_THE_ARRAY_CHECK, LOOP_OF_THE_STORED_CHECK, LOOP_OF_THE_TEXT_CHECK, READERS_OF_THEIR_ARGUMENTS,
+)
 from leanc.specs.model import Spec, VerificationConfig
 from leanc.toolchain.context import BackendContext
 
@@ -86,7 +88,8 @@ def _bounds_of_the_checks(unwind: int, bounds: Mapping[str, int]) -> dict[str, i
     of_texts = [bounds[loop] for loop in LOOPS_OVER_A_TEXT if loop in bounds]
     of_strings = [*of_texts, *(bound for loop, bound in bounds.items() if loop.partition(".")[0] in READERS_OF_THEIR_ARGUMENTS)]
     found = {LOOP_OF_THE_TEXT_CHECK: max(unwind, *of_texts)} if of_texts else {}
-    return found | ({LOOP_OF_THE_ARRAY_CHECK: max(unwind, max(of_strings) // CHARACTERS_OF_A_TURN + 2)} if of_strings else {})
+    array_checks = (LOOP_OF_THE_ARRAY_CHECK, LOOP_OF_THE_STORED_CHECK)
+    return found | (dict.fromkeys(array_checks, max(unwind, max(of_strings) // CHARACTERS_OF_A_TURN + 2)) if of_strings else {})
 
 
 def _unwind_args(verification: VerificationConfig) -> list[str]:

@@ -16,6 +16,7 @@ __all__ = [
     "LOCALE_CHANGERS",
     "LOOPS_OVER_A_TEXT",
     "LOOP_OF_THE_ARRAY_CHECK",
+    "LOOP_OF_THE_STORED_CHECK",
     "LOOP_OF_THE_TEXT_CHECK",
     "LOST_STORE",
     "MEASURED_MODELS",
@@ -49,6 +50,7 @@ TEXT_READERS: frozenset[str] = frozenset({"puts", "fputs"}) | (NUMBER_FUNCTIONS 
 TEXT_ENDS, HIDDEN_PLACE = "__VERIFIER_text_ends", "__VERIFIER_hidden_place"
 TEXT_SCAN, NUMBER_READER = "leanc_text_ends_in_array", "leanc_string_to_number"
 LOOP_OF_THE_TEXT_CHECK, LOOP_OF_THE_ARRAY_CHECK = f"{TEXT_SCAN}.0", "__VERIFIER_text_fits.0"
+LOOP_OF_THE_STORED_CHECK = "__VERIFIER_chosen_text_fits.0"
 LOOPS_OVER_A_TEXT = ("puts.0", "fputs.0", f"{NUMBER_READER}.0", "leanc_text_length.0")
 SAME_MODEL = {"putc": "fputc", "putchar_unlocked": "putchar"}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
