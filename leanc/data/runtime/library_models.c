@@ -958,12 +958,8 @@ static void __VERIFIER_leanc_keep_bytes(char *moved, const char *old)
 {
 __CPROVER_HIDE:;
     __CPROVER_size_t size = __CPROVER_OBJECT_SIZE(old);
-    if (__VERIFIER_leanc_known_size(moved) && __VERIFIER_leanc_known_size(old)) {
-        if (__CPROVER_OBJECT_SIZE(moved) <= size) {
-            __VERIFIER_leanc_load(moved, old);
-        } else {
-            __VERIFIER_leanc_store(moved, old, size);
-        }
+    if (__VERIFIER_leanc_known_size(moved) && __VERIFIER_leanc_known_size(old) && __CPROVER_OBJECT_SIZE(moved) <= size) {
+        __VERIFIER_leanc_load(moved, old);
     } else if (__VERIFIER_leanc_one_object(old)) {
         __CPROVER_array_replace(moved, old);
     } else {

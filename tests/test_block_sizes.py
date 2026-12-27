@@ -234,6 +234,9 @@ MOVES = {
     "one of two blocks": (
         "char *q = calloc(3, 1), *r = calloc(6, 1), *p = realloc(k ? q : r, 8); free(k ? r : q);", "p[2] == 0 && (k || p[5] == 0)", "p[k ? 3 : 6] != 7",
     ),
+    "one of two blocks, the longer one first": (
+        "char *q = calloc(6, 1), *r = calloc(3, 1), *p = realloc(k ? q : r, 8); free(k ? r : q);", "p[2] == 0 && (!k || p[5] == 0)", "p[k ? 6 : 3] != 7",
+    ),
     "a block that ends inside a member": (
         "struct { long id; struct { int kind; long size; } type; } *p = calloc(10, 1); p = realloc(p, 2 * sizeof *p);",
         "p[0].id == 0 && ((char *)p)[9] == 0", "((char *)p)[10] != 7",
