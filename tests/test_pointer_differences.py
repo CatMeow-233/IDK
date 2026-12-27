@@ -33,6 +33,7 @@ USES = {
     "int t[4], *p = t, *q = t + 3; if (p - q < 0) { seen = 1; }": 1, "char t[4], *p = t; seen = p++ - &t[3]; seen += (int)(p - t);": -2,
     "char t[4], *p = t; for (; p - t < 3; p++) seen++; seen += t - p;": 0, "int t[4]; long d = &t[0]\n - &t[2]; seen = d;": -2,
     "int t[4]; int *p = t; seen = (p += 2) - (p += 0) + sizeof(p - t);": 8, "short t[4]; switch (t - &t[2]) { case -2: seen = 5; }": 5,
+    "float t[9] = {0, 6}; char c[5], *p = c + 1, *q = c + 4; t[(p - q) + 4] /= 0.25f; seen = t[4 + (p - q)];": 24,
     "int t[4], n = 0; int *at[2] = {t, t + 3}; seen = at[n++] - at[n++]; seen += n;": -1,
 }
 WRONG = {

@@ -12,6 +12,18 @@
     "answer": "leanc/rules/float_quotients.py"
   },
   {
+    "id": "quotient_of_known_numbers",
+    "units": [
+      "quotient_of_known_numbers.c"
+    ],
+    "options": [],
+    "wrong": "a quotient of two numbers that symex knows can be one step too low",
+    "shown_by": "value",
+    "upstream": "",
+    "fixed_upstream": null,
+    "answer": "leanc/rules/float_quotients.py"
+  },
+  {
     "id": "goto_out_of_a_block",
     "units": [
       "goto_out_of_a_block.c"

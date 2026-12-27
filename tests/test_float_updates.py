@@ -77,3 +77,13 @@ def test_cbmc_computes_every_form_as_the_build_does(tmp_path, matrix, most):
     assert wrong_forms(tmp_path, converted_program(tmp_path, text), forms) == (set(), set(), set())
     wrong, _, ignored = wrong_forms(tmp_path, model_program(DECLARATIONS, forms[:most], INPUTS, values[:most]), forms)
     assert wrong and ignored == {"floatbv_typecast"}
+
+
+def test_a_bit_field_of_a_static_object_that_is_initialised_from_a_number_has_the_value_of_the_build(tmp_path):
+    fields = "struct p { unsigned percent : 7; _Bool on : 1; signed char c : 8; }; struct o { int n; struct p in[2]; };\n"
+    objects = "static struct p x = {.percent = 50.5, .on = 0.5, .c = -3.7f}; static const struct p t[2] = {{1, 0, 0}, {.c = 100 * 0.5}}; struct o g = {1.5, {{2.5, 1, 2.5}}};\n"
+    forms = ["return x.percent * 100 + x.on * 10 + x.c;", "return t[0].percent + t[1].c;", "return g.n + g.in[0].percent * 10 + g.in[0].on * 100 + g.in[0].c;"]
+    values = native_values(tmp_path, fields + objects, forms, INPUTS[:1])
+    text = model_program(fields + objects, forms, INPUTS[:1], values)
+    assert wrong_forms(tmp_path, converted_program(tmp_path, text), forms) == (set(), set(), set())
+    assert wrong_forms(tmp_path, text, forms)[0] == set(forms)

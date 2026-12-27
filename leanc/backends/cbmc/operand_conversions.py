@@ -359,7 +359,8 @@ class _Unit:
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
         accesses, pointers = pointer_accesses(code, elements), known_object_checks(root, view)
         copied_pointers = None if pointers is None else (*pointers, *compared_pointers(root))
-        read_again = (*casts, *(access.exact for access in accesses))
+        differences = pointer_differences(root, view)
+        read_again = (*differences, *casts, *(access.exact for access in accesses))
         texts, accesses_by_the_library = text_checks(code, elements), library_access_checks(code, elements, followed)
         other_checks = (
             *array_index_checks(code, {*texts.rows_in_use, *accesses_by_the_library.rows_in_use}, self.ctx.spec.verification.object_bits),
@@ -372,12 +373,12 @@ class _Unit:
             *whole_pointer_checks(root),
         )
 
-        def mandatory_checks(inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
-            return *pointer_differences(root, view), *quotient_checks(code, inserted), *float_updates(code, inserted), *other_checks
+        def beside_the_quotients(inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
+            return *differences, *quotient_checks(code, inserted), *float_updates(code, inserted), *other_checks
 
-        mandatory = mandatory_checks(read_again)
+        mandatory = beside_the_quotients(read_again)
         behind_pointers = (
-            None if checks is None else _PointerChecks(checks, mandatory_checks((*read_again, *checks))) for checks in (pointers, copied_pointers)
+            None if checks is None else _PointerChecks(checks, beside_the_quotients((*read_again, *checks))) for checks in (pointers, copied_pointers)
         )
         truth_values, writes, stores = truth_value_checks(code), literal_writes(code), pointer_stores(code)
         optional = (*conversions.checks, *products, *narrowings)
