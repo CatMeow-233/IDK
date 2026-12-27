@@ -7,6 +7,8 @@ from pathlib import Path
 from check_agreement_support import checked_text, whole_program
 from library_model_support import run_tool
 
+from leanc.backends.cbmc import operand_conversions
+from leanc.rules.union_arrays import UnionTexts
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 FUNCTION = "static int case_{number}(unsigned v, int wrong)\n{{\n    {statements}\n    return wrong ? ({wrong}) : ({right});\n}}\n"
@@ -15,6 +17,10 @@ SOLVER = "unsigned nondet_uint(void); int main(void) { unsigned v = nondet_uint(
 RESULT_RE = re.compile(r"^\[main\.assertion\.\d+\] line \d+ (?P<claim>right|wrong) (?P<number>\d+): (?P<status>SUCCESS|FAILURE)$", re.M)
 
 Cases = Mapping[str, tuple[str, str, str]]
+
+
+def leave_unions_as_written(monkeypatch) -> None:
+    monkeypatch.setattr(operand_conversions, "union_texts", lambda root, text: UnionTexts())
 
 
 def program(types: str, cases: Cases, main: str) -> str:

@@ -4,6 +4,7 @@ import pytest
 from enum_operand_support import converted, enum_context
 from front_end_words_support import cbmc_agrees, cbmc_disagrees
 from record_layout_support import layout_project, tally_source, without_the_operand_conversions
+from union_support import leave_unions_as_written
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
@@ -116,12 +117,14 @@ def test_a_union_that_shares_its_braces_is_refused_even_where_cbmc_reads_it_alik
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 @pytest.mark.parametrize("name", READ_ALIKE)
-def test_a_neighbour_cbmc_reads_as_clang_does_is_accepted(tmp_path, name):
+def test_a_neighbour_cbmc_reads_as_clang_does_is_accepted(tmp_path, monkeypatch, name):
     text = _program(READ_ALIKE[name])
-    result, runs = converted(enum_context(tmp_path), text)
-    assert result == text, result
+    with_unions_apart, _ = converted(enum_context(tmp_path / "apart"), text)
+    leave_unions_as_written(monkeypatch)
+    result, runs = converted(enum_context(tmp_path / "as_written"), text)
+    assert result == text != with_unions_apart, result
     assert len(runs) == 1
-    assert cbmc_agrees(tmp_path, text)
+    assert cbmc_agrees(tmp_path, text) and cbmc_agrees(tmp_path, with_unions_apart)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

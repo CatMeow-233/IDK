@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import pytest
 from enum_operand_support import TOOL_TIMEOUT_S, converted, enum_context, refuted_forms
+from union_support import leave_unions_as_written
 
 from leanc.backends.cbmc import operand_conversions as conversions_module
 from leanc.backends.cbmc.execution import ToolProblem
@@ -219,7 +220,8 @@ def test_a_bit_field_of_a_record_the_syntax_tree_does_not_show_is_refused(tmp_pa
     assert DEFINED_IN_AN_EXPRESSION.format(code=definition) in _problem(tmp_path, text)
 
 
-def test_a_record_without_a_bit_field_may_be_defined_in_an_expression(tmp_path):
+def test_a_record_without_a_bit_field_may_be_defined_in_an_expression(tmp_path, monkeypatch):
+    leave_unions_as_written(monkeypatch)
     text = _function("return sizeof(struct { char c; int m[sizeof(x) ? 1 : 2]; }) + ((union { int n; unsigned char b[4]; }){7}).b[0];")
     result, _ = converted(enum_context(tmp_path), text)
     assert result == text, result

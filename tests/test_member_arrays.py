@@ -9,6 +9,7 @@ from enum_operand_support import SOURCE, converted, enum_context, without_index_
 from front_end_words_support import run_in
 from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
 from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source, without_the_operand_conversions
+from union_support import leave_unions_as_written
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.library_models import array_check_model
@@ -141,7 +142,8 @@ def test_cbmc_computes_an_access_that_leaves_a_member_array_as_the_build_does(tm
 
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("text", UNTOUCHED)
-def test_an_access_that_cbmc_computes_right_is_kept(tmp_path, text):
+def test_an_access_that_cbmc_computes_right_is_kept(tmp_path, monkeypatch, text):
+    leave_unions_as_written(monkeypatch)
     result = exact(tmp_path, HEAD + TYPES + text)
     assert without_index_checks(result) == HEAD + TYPES + text, result
 

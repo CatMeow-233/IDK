@@ -4,6 +4,7 @@ import pytest
 from check_agreement_support import BOUNDS, SIGNED, TRUTH_VALUE, Shape, checked_text, differences, model_errors
 from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
 from record_layout_support import HARNESS, PLAIN_HEADER, SOURCE_FILE, layout_project, tally_source
+from union_support import leave_unions_as_written
 
 from leanc.backends.cbmc import operand_conversions, run_cbmc
 from leanc.backends.inductive.harness_operands import BYTES_NOT_TOLD
@@ -111,7 +112,8 @@ def test_unnamed_records_without_a_bool_tell_nothing(tmp_path):
 
 
 @pytest.mark.parametrize("code", HOLDS_ZERO_OR_ONE)
-def test_a_bool_that_is_only_written_as_a_bool_gets_no_check(tmp_path, code):
+def test_a_bool_that_is_only_written_as_a_bool_gets_no_check(tmp_path, monkeypatch, code):
+    leave_unions_as_written(monkeypatch)
     text = f"{DECLARATIONS}void f(int a) {{ {code} }}\n"
     assert checked_text(tmp_path, text, ()).text == text
 
