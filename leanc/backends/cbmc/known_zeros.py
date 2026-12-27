@@ -26,7 +26,7 @@ def listed_byte_operations(gate: CbmcGate, limits: Limits, argv: list[str]) -> s
 
 
 def keep_the_zeros(gate: CbmcGate) -> None:
-    if gate.inputs.zeros_are_known is not None or not gate.clears_blocks_of_any_size:
+    if gate.inputs.zeros_are_known is not None or not gate.clears_blocks_of_any_size or gate.models.sizes_are_listed:
         return
     known = replace(gate.inputs, zeros_are_known=True)
     listing = partial(listed_byte_operations, gate, limits_before_the_first_run(gate))

@@ -277,7 +277,8 @@ class CbmcGate:
 
     @property
     def clears_blocks_of_any_size(self) -> bool:
-        return self.models is not None and hides_zeros(self.models.text) and blocks_of_any_size(self.tables) is not BlocksOfAnySize.NONE
+        models = self.models and (self.models.of_any_size or self.models)
+        return models is not None and hides_zeros(models.text) and blocks_of_any_size(self.tables) is not BlocksOfAnySize.NONE
 
     @property
     def stops_at_a_refused_call(self) -> bool:

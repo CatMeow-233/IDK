@@ -8,8 +8,11 @@ from goto_pipeline_support import instrumented, linked, run_tool
 from library_model_support import symbol_table
 from record_layout_support import layout_project
 
+from leanc.backends.cbmc import block_size_search
 from leanc.backends.cbmc.argv import JSON_OUTPUT
+from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate import run_cbmc
+from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import LibraryModels, called_library_functions, inductive_library, library_models
 from leanc.backends.cbmc.listed_blocks import ZEROS_HIDDEN, without_hidden_zeros
 from leanc.backends.cbmc.lost_stores import names_a_byte_twice
@@ -23,6 +26,7 @@ RESULT_RE = re.compile(r"^\[main\.\S+\] line \d+ (?P<claim>(?:right|wrong): .*|r
 LEFT_RE = re.compile(r"^Generated \d+ VCC\(s\), (?P<left>\d+) remaining after simplification$", re.M)
 OPTIONS = ("--object-bits", "10", "--unwind", "12")
 KNOWN_ZEROS = "known_zeros/+library_models.i"
+NO_RESULT = ToolProblem(Outcome.TIMEOUT, "CBMC timed out")
 TABLE = """#include "w.h"
 #include <stdlib.h>
 #include <string.h>
@@ -250,10 +254,18 @@ def test_a_search_in_an_empty_table_passes_where_no_store_covers_another(tmp_pat
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
-def test_a_refused_pointer_from_a_cleared_block_names_the_way_out(tmp_path):
+@pytest.mark.parametrize("first_try_s, pointers_run, outcome", [(0.001, None, Outcome.INCONCLUSIVE), (60.0, NO_RESULT, Outcome.TIMEOUT)], ids=["listed", "no result"])
+def test_a_refused_pointer_from_a_cleared_block_names_the_way_out(tmp_path, monkeypatch, first_try_s, pointers_run, outcome):
+    finished = CbmcGate.execute_checked
+
+    def executed(gate, mode, *arguments, **limits):
+        return (gate.runs["verify"], pointers_run) if pointers_run and mode == "pointers" else finished(gate, mode, *arguments, **limits)
+
+    monkeypatch.setattr(CbmcGate, "execute_checked", executed)
+    monkeypatch.setattr(block_size_search, "FIRST_TRY_S", first_try_s)
     stores = "kept->used = 1; kept->spare = 2; kept->used = count;"
-    result = run_cbmc(layout_project(tmp_path, source=TABLE.replace("STORES", stores).replace("KEPT", "0"), timeout_s=5))
-    assert result.outcome is not Outcome.PASS and FROM_A_CLEARED_BLOCK in result.summary
+    result = run_cbmc(layout_project(tmp_path, source=TABLE.replace("STORES", stores).replace("KEPT", "0")))
+    assert result.outcome is outcome and FROM_A_CLEARED_BLOCK in result.summary, result.summary
 
 
 @pytest.mark.parametrize("block", KNOWN_BLOCKS)
