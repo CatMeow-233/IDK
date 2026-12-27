@@ -4,8 +4,12 @@ import pytest
 from call_shapes_support import CHOICE, HEAD, USE_AFTER_RETURN, compared, converted, failed_checks, named, one_of, results_of_the_build
 from check_agreement_support import checked_text
 from enum_operand_support import is_refused_at
+from record_layout_support import layout_project, tally_source
 
+from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.counterexample.names import without_inserted_names
+from leanc.foundation.status import Outcome
 from leanc.rules.parameter_copies import GIVEN_PREFIX, STARTS_THE_OTHER_ARGUMENTS
 
 TYPES = (
@@ -98,6 +102,11 @@ UNTOUCHED = [
     "static int f(int k) { const int *p = ((struct s){k}).t; return at(p) + at(&(struct s){k}.a) + mk(k).t[1]; }\n",
     "int main(int count, char **arguments) { return at(&count); }\n",
 ]
+RAISED = "struct w_limits { unsigned low, high; };\nstatic void w_put(unsigned *to)\n{\n    *to += 1;\n}\n"
+RAISED_BY_VALUE = {
+    "renamed": "static unsigned w_raised(struct w_limits limits, unsigned count)\n{\n    w_put(&limits.low);\n    return limits.low + count;\n}\n",
+    "in_a_block": "static unsigned w_raised(limits, count) struct w_limits limits; unsigned count;\n{\n    w_put(&limits.low);\n    return limits.low + count;\n}\n",
+}
 STARTS_FROM_ITS_COPY = "static int f(int last, ...) { __builtin_va_list list; __builtin_va_start(list, last); put(&last, 3); return last; }\n"
 
 
@@ -141,3 +150,18 @@ def test_the_last_parameter_before_others_cannot_be_replaced(tmp_path):
     read = checked_text(tmp_path, HEAD + TYPES + STARTS_FROM_ITS_COPY, ())
     why = STARTS_THE_OTHER_ARGUMENTS.format(code="__builtin_va_start(list, last)", name="last")
     assert is_refused_at(read.text, 6, why), read.text
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("name", RAISED_BY_VALUE)
+def test_a_counterexample_shows_the_parameter_and_not_its_copy(tmp_path, name):
+    source = tally_source(RAISED + RAISED_BY_VALUE[name], "w_raised((struct w_limits){(unsigned)count, 9}, 1)")
+    result = run_cbmc(layout_project(tmp_path, source=source))
+    assert result.outcome is Outcome.FAIL, result.summary
+    shown = [step.text for failure in result.failures for step in failure.trace]
+    assert "call w_raised(limits.low=4, limits.high=9, count=1)" in shown, shown
+    assert not any("lean_c" in text or "$$" in text for text in (*shown, *(failure.description for failure in result.failures)))
+
+
+def test_a_report_names_a_variable_beside_another_of_its_name_as_it_is_written():
+    assert without_inserted_names("pointer outside object bounds in f_text$$1$$1$$x[0l] + y$$z") == "pointer outside object bounds in x[0l] + y$$z"
