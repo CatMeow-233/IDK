@@ -131,7 +131,7 @@ def test_cbmc_computes_an_access_that_leaves_a_member_array_as_the_build_does(tm
     verdict = checked_by_cbmc(tmp_path, whole_program(read))
     assert left_arrays(verdict) == LEAVE_THE_ARRAY
     calls = " ".join(f"for (int k = 0; k < 4; k++) f_{name}(k);" for name in FORMS)
-    stubs = f"{NATIVE_START}_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}\n{array_check_model()}#line 1\n"
+    stubs = f"{NATIVE_START}_Bool {LITERAL_TEST}(const void *p) {{ return !p; }}\n{array_check_model().replace("extern ", "static ")}#line 1\n"
     native = f"{stubs}{read.text.split('unsigned nondet_uint')[0]}int main(void) {{ {calls} return 0; }}\n"
     (tmp_path / "native.c").write_text(native, encoding="utf-8")
     built = run_in(tmp_path, [str(find_clang()), "-w", "-o", "native", "native.c"])

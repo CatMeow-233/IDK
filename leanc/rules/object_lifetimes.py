@@ -16,12 +16,13 @@ from leanc.rules.preprocessor import Origin, origin_lines
 __all__ = [
     "COMPOUND_LITERAL", "COMPUTED_JUMP", "HOP_PREFIX", "JUMP_INSIDE_AN_EXPRESSION", "JUMP_OUT_OF_A_DECLARATION", "KEPT_BY_A_CONDITION",
     "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "Kept", "around_a_call", "block_ends", "declared_in", "goto_behind",
-    "refuse_outliving_temporaries",
+    "may_be_jumped_over", "refuse_outliving_temporaries",
 ]
 
 LABEL, GOTO, COMPUTED_GOTO = "LabelStmt", "GotoStmt", "IndirectGotoStmt"
 DECLARATION, FOR, IF, DO = "DeclStmt", "ForStmt", "IfStmt", "DoStmt"
-STATEMENTS_THAT_ARE_BLOCKS = frozenset({IF, DO, FOR, "WhileStmt", "SwitchStmt"})
+SWITCH, CASES = "SwitchStmt", frozenset({"CaseStmt", "DefaultStmt"})
+STATEMENTS_THAT_ARE_BLOCKS = frozenset({IF, DO, FOR, "WhileStmt", SWITCH})
 STATEMENT_EXPRESSION = "StmtExpr"
 COMPOUND_LITERAL = "CompoundLiteralExpr"
 TEMPORARY = "prvalue"
@@ -179,6 +180,18 @@ def goto_behind(place: Origin, text: str) -> Origin | None:
     pairs = (pair for places in named.values() for pair in zip(places[::2], places[1::2]))
     behind = {goto for (goto, _), (label, line) in pairs if label == place and END_OF_A_DO_LOOP not in line}
     return behind.pop() if len(behind) == 1 else None
+
+
+def may_be_jumped_over(declaration: dict, block: dict, function: dict) -> bool:
+    start = source_offset(declaration)
+
+    def outside_later_switches(node: dict) -> list[dict]:
+        return [] if node["kind"] == SWITCH and source_offset(node) > start else children(node)
+
+    if any(node["kind"] in CASES and source_offset(node) > start for node in nodes(block, outside_later_switches)):
+        return True
+    has_a_label_behind = any(node["kind"] == LABEL and source_offset(node) > start for node in nodes(block))
+    return has_a_label_behind and any(node["kind"] in (GOTO, COMPUTED_GOTO) and source_offset(node) < start for node in nodes(function))
 
 
 def _inside_the_block(node: dict) -> list[dict]:

@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from functools import cached_property
 from itertools import chain
 from math import prod
 from typing import NamedTuple
@@ -28,9 +27,9 @@ from leanc.rules.printf_formats import (
     NO_LIMIT, STAR, conversions, lengths_behind_the_format, most_read, parsed_format, read_arguments,
 )
 
-__all__ = ["UNION", "Arrays", "TextArrays", "TextChecks", "array_index_checks", "text_checks"]
+__all__ = ["Arrays", "TextArrays", "TextChecks", "array_index_checks", "text_checks"]
 
-STRING_LITERAL, UNION = "StringLiteral", "union"
+STRING_LITERAL = "StringLiteral"
 OBJECTS = frozenset({REFERENCE, STRING_LITERAL, COMPOUND_LITERAL, "PredefinedExpr"})
 SUMS, VARIABLES = frozenset({"+", "-"}), frozenset({VAR_DECL, PARAMETER_DECL})
 LINKS_OF_A_SUM = frozenset({IMPLICIT_CAST, PARENTHESES, "IntegerLiteral"})
@@ -96,12 +95,6 @@ class Arrays:
         if member["kind"] == SUBSCRIPT:
             return _array_of(member)[0] is None
         return member["kind"] not in OBJECTS
-
-    @cached_property
-    def first_members(self) -> set[str]:
-        records = (node for node in nodes(self.code.root) if node["kind"] == RECORD_DECL)
-        fields = ((record, [part["id"] for part in children(record) if part["kind"] == FIELD_DECL]) for record in records)
-        return {first for record, listed in fields for first in (listed if record.get("tagUsed") == UNION else listed[:1])}
 
     @classmethod
     def of(cls, code: EvaluatedCode, largest_object: int = 0) -> Arrays:

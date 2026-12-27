@@ -136,6 +136,7 @@ def start_value(declaration: dict) -> list[dict]:
 class PointerVariables:
     blocks: dict[str, dict] = field(default_factory=dict)
     values: dict[str, list[dict]] = field(default_factory=dict)
+    set_otherwise: set[str | None] = field(default_factory=set)
 
     @classmethod
     def of(cls, function: dict) -> PointerVariables:
@@ -148,8 +149,11 @@ class PointerVariables:
             if is_automatic(node) and is_a_pointer(node) and node["id"] not in reached:
                 found.blocks[node["id"]] = block
                 found.values.setdefault(node["id"], []).extend(start_value(node))
+                found.set_otherwise.update([node["id"]] if node["kind"] == PARAMETER_DECL else ())
             elif node["kind"] == BINARY_OPERATOR and node["opcode"] == ASSIGNMENT:
                 place, value = children(node)
                 found.values.setdefault(variable_of(place) or "", []).append(value)
+            elif node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in STEPS:
+                found.set_otherwise.add(variable_of(children(node)[0]))
             pending.extend((part, part if part["kind"] == BLOCK else block) for part in inner(node))
         return found

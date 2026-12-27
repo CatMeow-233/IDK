@@ -9,21 +9,22 @@ from typing import NamedTuple
 
 from leanc.rules.array_indexes import TextArrays
 from leanc.rules.c_names import LIBC_NAMES
-from leanc.rules.clang_nodes import ARRAY_DECAY, CALL, PARAMETER_DECL, SUBSCRIPT, UNARY_OPERATOR, called_function
+from leanc.rules.clang_nodes import ADDRESS_OF, CALL, MEMBER, PARAMETER_DECL, called_function
 from leanc.rules.clang_tree import children, without_parentheses
-from leanc.rules.pointer_sources import POINTER, CastOfAPlace, PointerVariables, Source, is_a_pointer, sources, table_of
+from leanc.rules.pointer_places import is_a_place_in_memory, memory_behind, steps_within_memory
+from leanc.rules.pointer_sources import NULL_POINTER, CastOfAPlace, PointerVariables, Source, sources, table_of
 from leanc.rules.stored_pointers import comes_from_memory, holder_of
 
 __all__ = [
-    "ARRAY", "NOT_A_STRUCT", "OF_ANY_KIND", "CHECKED_PLACE", "CHECKED_CALL", "FIRST_MEMBER", "MEMORY", "RESULT", "STRUCTS_IN_MEMORY", "TEXTS_IN_MEMORY", "Origins", "concerns", "every_slot", "flow", "followed_slots",
-    "from_a_first_member", "from_memory", "holders_of", "is_from_memory", "number_of", "slot", "through_a_pointer",
+    "ADDED_TO", "ARRAY", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "NOT_A_STRUCT", "OF_ANY_KIND", "RESULT", "Origins", "concerns",
+    "every_slot", "flow", "followed_slots", "from_memory", "holders_of", "is_from_memory", "longest_array", "number_of", "of_the_length", "slot",
+    "through_a_pointer",
 ]
 
-ARRAY, FIRST_MEMBER, CHECKED_PLACE, CHECKED_CALL, RESULT = "an array", "a first member", "a checked place", "a checked call", "result"
-MEMORY = TEXTS_IN_MEMORY, STRUCTS_IN_MEMORY, OTHERS_IN_MEMORY = tuple(f"a pointer to {kind} in memory" for kind in ("text", "a struct", "something else"))
-NO_SLOTS = {ARRAY, FIRST_MEMBER, CHECKED_PLACE, CHECKED_CALL}
-TO, DIGITS_OF_A_NUMBER, BITS_OF_A_BYTE, BEGIN_OF_THE_LENGTHS = " -> ", 16, 8, "["
-FLOATS = frozenset({"float", "double", "long double"})
+ARRAY, CHECKED_PLACE, CHECKED_CALL, RESULT = "an array", "a checked place", "a checked call", "result"
+BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS = "a struct or a row as bytes", "a text that strcat() or strncat() reads", "the lengths of the arrays"
+NO_SLOTS = {ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS}
+TO, AS_A_HOLDER, DIGITS_OF_A_NUMBER, BEGIN_OF_THE_LENGTHS = " -> ", " as a holder", 16, "["
 ANYTHING, OF_ANY_KIND, NOT_A_STRUCT = "void", "0", "1"
 
 
@@ -43,8 +44,8 @@ def from_memory(place: str) -> str:
     return f"{place} from memory"
 
 
-def from_a_first_member(place: str) -> str:
-    return f"{place} from {FIRST_MEMBER}"
+def of_the_length(length: int) -> str:
+    return flow(f"{length}", LENGTHS)
 
 
 def through_a_pointer(function: str) -> str:
@@ -67,35 +68,45 @@ def _backwards(steps: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
     return [(destination, origin) for origin, destination in steps]
 
 
-def _steps(flows: Collection[str]) -> list[tuple[str, str]]:
-    return [(origin, destination) for origin, _, destination in (step.partition(TO) for step in flows)]
+def _steps(flows: Collection[str], *, only_values: bool = False) -> list[tuple[str, str]]:
+    steps = [(origin, destination) for origin, _, destination in (step.partition(TO) for step in flows)]
+    return [(origin.removesuffix(AS_A_HOLDER), destination) for origin, destination in steps if not (only_values and origin.endswith(AS_A_HOLDER))]
 
 
 def followed_slots(flows: Collection[str]) -> frozenset[str]:
     steps = _steps(flows)
-    outside_memory = [step for step in steps if step[0] not in MEMORY]
+    within_memory = steps_within_memory(steps)
+    steps += within_memory
+    outside_memory = [step for step in steps if not is_a_place_in_memory(step[0])]
     to_a_call = _reached(_backwards(steps), CHECKED_CALL)
     from_an_array = _reached(outside_memory, ARRAY)
     followed = from_an_array & (_reached(_backwards(outside_memory), CHECKED_PLACE, CHECKED_CALL) | to_a_call)
-    lost = _reached(steps, *followed.intersection(MEMORY)) & to_a_call - NO_SLOTS
-    first_members = map(from_a_first_member, _reached(outside_memory, FIRST_MEMBER) & followed - NO_SLOTS - {*MEMORY})
-    return frozenset(followed.union(lost.intersection(MEMORY), map(from_memory, lost.difference(MEMORY)), first_members)) - NO_SLOTS
+    lost = _reached(steps, *filter(is_a_place_in_memory, followed)) & to_a_call - NO_SLOTS
+    found = followed.union(place if is_a_place_in_memory(place) else from_memory(place) for place in lost) - NO_SLOTS
+    is_refused = ADDED_TO in _reached([*_steps(flows, only_values=True), *within_memory], BYTES_OF_A_STRUCT)
+    longest = max((int(length) for length, destination in steps if destination == LENGTHS), default=0)
+    return frozenset(found | ({BYTES_OF_A_STRUCT} if is_refused else set()) | ({of_the_length(longest)} if lost and longest else set()))
 
 
 def every_slot(flows: Collection[str]) -> frozenset[str]:
     steps = _steps(flows)
-    to_a_call = _reached(_backwards(steps), CHECKED_CALL) - NO_SLOTS
+    to_a_call = _reached(_backwards([*steps, *steps_within_memory(steps)]), CHECKED_CALL) - NO_SLOTS
     places = {place for step in steps for place in step} - NO_SLOTS
-    return frozenset(places.union(map(from_memory, to_a_call), map(from_a_first_member, places)))
+    return frozenset(places.union(map(from_memory, to_a_call)))
+
+
+def longest_array(followed: Collection[str]) -> int:
+    return max((int(length) for length, destination in _steps(followed) if destination == LENGTHS), default=0)
 
 
 def is_from_memory(place: str, followed: Collection[str]) -> bool:
-    return (place if place in MEMORY else from_memory(place)) in followed
+    return (place if is_a_place_in_memory(place) else from_memory(place)) in followed
 
 
 def concerns(flows: Collection[str], followed: Collection[str]) -> bool:
     places = {place for step in _steps(flows) for place in step}
-    return not places.union(map(from_memory, places)).isdisjoint(followed)
+    has_more_to_read = LENGTHS in places and longest_array(followed) > 0
+    return has_more_to_read or not places.union(map(from_memory, places)).isdisjoint(followed)
 
 
 class _Reached(NamedTuple):
@@ -133,15 +144,6 @@ class Origins:
     def gives_a_struct(self, cast: CastOfAPlace) -> bool:
         return self.texts.elements.is_a_record(self.texts.pointed_to(cast.node))
 
-    def memory(self, pointer: dict) -> str:
-        pointed_to = self.texts.pointed_to(pointer)
-        element = pointed_to.partition(BEGIN_OF_THE_LENGTHS)[0].strip()
-        if self.texts.elements.is_a_record(element):
-            return STRUCTS_IN_MEMORY
-        integer = self.texts.elements.integers.get(element)
-        is_longer = POINTER in pointed_to or element in FLOATS or (integer is not None and integer.bits > BITS_OF_A_BYTE)
-        return OTHERS_IN_MEMORY if is_longer else TEXTS_IN_MEMORY
-
     def comes_from_memory(self, source: Source) -> bool:
         return comes_from_memory(source, self.pointers.blocks)
 
@@ -156,10 +158,23 @@ class Origins:
         kinds = set(map(self.kind, read_as))
         return kinds.pop() if len(kinds) == 1 else OF_ANY_KIND
 
-    def is_a_first_member(self, array: dict) -> bool:
-        while array["kind"] == SUBSCRIPT and (base := next(filter(is_a_pointer, children(array)))).get("castKind") == ARRAY_DECAY:
-            array = without_parentheses(children(base)[0])
-        return array["kind"] in (SUBSCRIPT, UNARY_OPERATOR) or array.get("referencedMemberDecl") in self.texts.arrays.first_members
+    def points_to_bytes(self, pointer: dict) -> bool:
+        pointed_to = self.texts.pointed_to(pointer)
+        return pointed_to == ANYTHING or (BEGIN_OF_THE_LENGTHS not in pointed_to and self.texts.bytes_of(pointed_to) == 1)
+
+    def is_a_struct_as_bytes(self, source: Source) -> bool:
+        node, pointed_to = source.node, self.texts.pointed_to(source.node)
+        place = without_parentheses(children(node)[0]) if node.get("opcode") == ADDRESS_OF else None
+        if self.points_to_bytes(node):
+            return place is not None and place["kind"] == MEMBER and not self.texts.arrays.may_be_flexible(place)
+        if node.get("castKind") == NULL_POINTER or not any(self.points_to_bytes(cast.node) for cast in source.casts):
+            return False
+        is_a_struct_or_a_table = BEGIN_OF_THE_LENGTHS in pointed_to or self.texts.elements.is_a_record(pointed_to)
+        is_one_array = pointed_to.count(BEGIN_OF_THE_LENGTHS) == 1 and self.texts.bytes_of(pointed_to) is not None
+        return not (place is not None and is_one_array) if is_a_struct_or_a_table else source.array is None
+
+    def kind_of_the_array(self, read: list[Source]) -> str:
+        return NOT_A_STRUCT if any(map(self.passes_a_struct, read)) else self.one_kind_of(read)
 
     def of_a_call(self, node: dict) -> str | None:
         name = called_function(node) if node["kind"] == CALL else None
@@ -186,19 +201,26 @@ class Origins:
 
     def behind(self, source: Source, variables: dict[str, _Reached]) -> _Reached:
         result = self.of_a_call(source.node)
-        named = frozenset({self.memory(source.node)} if self.comes_from_memory(source) else {result} - {None})
+        named = frozenset({memory_behind(source.node)} if self.comes_from_memory(source) else {result} - {None})
         if self.names_an_array(source):
-            named = frozenset({ARRAY, FIRST_MEMBER} if self.is_a_first_member(source.array) else {ARRAY})
+            named = frozenset({ARRAY})
+        if self.is_a_struct_as_bytes(source):
+            named |= {BYTES_OF_A_STRUCT}
         tables = [self.behind(table, variables).with_tables for table in (table_of(source.array) if source.is_a_row else ())]
         holders = [self.behind(holder, variables) for holder in holders_of(source)]
-        held_by = frozenset().union(*(reached.with_tables | reached.holders for reached in holders)) - {ARRAY, FIRST_MEMBER}
+        held_by = frozenset().union(*(reached.with_tables | reached.holders for reached in holders)) - {ARRAY, BYTES_OF_A_STRUCT}
         reached = _Reached(named, named.union(*tables), held_by, may_be_a_row=source.is_a_row or result is not None)
         reached = _joined([reached, variables.get(source.variable, _Reached())])
-        return reached._replace(passes_a_struct=reached.passes_a_struct or (not reached.with_tables <= {*MEMORY} and any(map(self.gives_a_struct, source.casts))))
+        is_known = any(not is_a_place_in_memory(place) for place in reached.with_tables - {BYTES_OF_A_STRUCT})
+        return reached._replace(passes_a_struct=reached.passes_a_struct or (is_known and any(map(self.gives_a_struct, source.casts))))
 
-    def of(self, read: Iterable[Source]) -> frozenset[str]:
+    def places(self, read: Iterable[Source]) -> frozenset[str]:
+        return _joined(self.behind(source, self.variables) for source in read).places
+
+    def flows(self, read: Iterable[Source], destination: str) -> Iterator[str]:
         reached = _joined(self.behind(source, self.variables) for source in read)
-        return reached.with_tables | reached.holders
+        yield from (flow(origin, destination) for origin in reached.places - {destination})
+        yield from (flow(f"{origin}{AS_A_HOLDER}", destination) for origin in (reached.with_tables | reached.holders) - reached.places)
 
     def may_hold_a_row(self, read: Iterable[Source]) -> bool:
         return _joined(self.behind(source, self.variables) for source in read).may_be_a_row

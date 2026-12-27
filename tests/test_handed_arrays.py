@@ -65,7 +65,8 @@ def test_a_call_that_names_no_array_keeps_its_text_beside_one_that_does(tmp_path
 
 def test_a_function_of_the_library_is_not_followed(tmp_path):
     flows = checked_text(tmp_path, program_of([("char *at = b ? p->name : malloc(8); set@(at, text); free(at);", 1)]), ()).tells.array_flows
-    assert sorted(flows) == ["an array -> set_0:0", "set_0:0 -> a checked call", "set_0:1 -> a checked call"]
+    assert not any("free" in step for step in flows)
+    assert sorted(step for step in flows if "set_0" in step) == ["an array -> set_0:0", "set_0:0 -> a checked call", "set_0:1 -> a checked call"]
 
 
 @pytest.mark.usefixtures("needs_cbmc")
