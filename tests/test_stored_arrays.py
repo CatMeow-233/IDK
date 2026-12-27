@@ -180,6 +180,7 @@ A_STRUCT_AS_A_TEXT = (
     "struct { char mark, more[4]; } m = {0, \"\"}; strcat(&m.mark, text);", "int *id = &p->id; strcat((char *)id, text);", "strncat(strcpy((char *)&p->rows[1], \"a\"), text, 2);", "char *(*f)(char *, const char *) = strcat; f((char *)&p->rows[1], text);", "strcat(big, (char *)&p->rows[1]);",
 )
 LAID_OVER = {
+    "struct { char *at; struct wide@ *in; } c = {t->list[1].name, (struct wide@ *)t->list[1].name}; strcat(c.in->code, \"\");": 0, "struct cursor c = {t->list[1].name}; strcat(wide_of@(c.at)->code, \"\");": 0,
     "struct wide@ *in = (struct wide@ *)p->name; strcat(in->code, text);": 0, "wide_put@((struct wide@ *)p->name, text);": 0, "strcat(wide_of@(p->name)->code, text);": 0, "struct { struct wide@ *in; } c = {(struct wide@ *)p->name}; strcat(c.in->code, text);": 0,
     "struct cell c = {p->name}; struct wide@ *in = c.data; strcat(in->code, text);": 0, "struct wide@ *in = (struct wide@ *)p->name; struct cursor c = {in->code}; strcat(c.at, text);": 0, "p->last[0] = 0; struct wide@ *in = (struct wide@ *)p->last; strcat(in->code, text);": 11,
     "p->last[4] = 0; struct head@ *in = (struct head@ *)p->last; head_put@(in, text);": 3, "p->last[4] = 0; struct { struct head@ *in; } c = {(struct head@ *)p->last}; strcat(c.in->tag, text);": 3,
@@ -333,7 +334,7 @@ ONLY_WAY_IN_A_PROGRAM = (
     "void (*f)(const char *, ...) = more@; f(text, p->name);", "char *(*f)(const char *, int) = strchr; char *end = f(p->name, 0); strcat(end, text);", "char *(*f)(char *, const char *) = strcpy; strcat(f(p->name, \"ab\"), text);",
     "long (*f)(const char *, char **, int) = strtol; char *at; (void)f(p->name, &at, 10); strcat(at, text);", "union { char *at; long number; } u = {p->name}; strcat((char *)u.number, text);",
     "char *at = p->name; long number; memcpy(&number, &at, sizeof at); strcat((char *)number, text);", "struct cursor c = {big, p->name}; char **l = &c.at; strcat(l[1], text);", "struct { char *l[2], *other; } o = {{big, big}, p->name}; struct { char **l; } v = {o.l}; strcat(v.l[2], text);",
-    "struct { struct cursor in; char *other; } o = {{big, big}, p->name}; struct cursor *q = &o.in; strcat(q[1].at, text);",
+    "struct { struct cursor in; char *other; } o = {{big, big}, p->name}; struct cursor *q = &o.in; strcat(q[1].at, text);", "void *(*copy)(void *, const void *, size_t) = memcpy; char *kept, *at = p->name; copy(&kept, &at, sizeof at); strcat(kept, text);",
     "p->full[1] = 0; struct cursor a = {p->name, p->name + 4}, c = {p->full, p->full + 8}; strcat(c.at, \"x\"); while (a.at < a.end) a.at++; a.at = p->name; strcat(a.at, text);",
 )
 
