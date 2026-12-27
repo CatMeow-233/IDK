@@ -12,7 +12,7 @@ from leanc.backends.cbmc.listed_blocks import NOTED_SIZE_PROPERTIES, FoundSizes,
 from leanc.backends.cbmc.program_inputs import texts_that_note_sizes
 from leanc.foundation.runner import Limits
 
-__all__ = ["TriedRun", "cpu_s_of_the_first_try", "limits_of_the_first_try", "ran_out", "run_by_block_sizes"]
+__all__ = ["TriedRun", "cpu_s_of_the_first_try", "limits_of_the_first_try", "ran_out", "run_by_block_sizes", "run_with_records_that_are_read"]
 
 TriedRun = tuple[CbmcRun, ToolProblem | None]
 
@@ -22,6 +22,10 @@ SEARCH_LOG = "sizes of the heap blocks"
 LISTED_SIZES = (
     "heap blocks whose size is no constant took CBMC too long or too much memory, so each of them became one block for every size that "
     "occurs ({sizes}); a check of the same run shows that no other size occurs, and only runs with these blocks count"
+)
+RECORDS_OF_A_BYTE = (
+    "CBMC cannot read a record of one byte with bit-fields in a heap block whose size is no constant, so each such block became one block for "
+    "every size that occurs ({sizes}); a check of the same run shows that no other size occurs, and only runs with these blocks count"
 )
 
 
@@ -97,3 +101,17 @@ def run_by_block_sizes(gate: CbmcGate, tried: TriedRun, run_again: Callable[[Lim
         return tried
     listed = by_size(found, gate.limits)
     return listed if listed[1] is None else tried
+
+
+def run_with_records_that_are_read(gate: CbmcGate, tried: TriedRun, run_again: Callable[[Limits], TriedRun]) -> TriedRun:
+    models = gate.models
+    found = _found_sizes(gate, models) if models is not None and models.with_blocks_by_size is not None else None
+    if found is None:
+        return tried
+    of_any_size = replace(models, with_blocks_by_size=None)
+    gate.replace_models(_by_size(models, found, of_any_size), RECORDS_OF_A_BYTE.format(sizes=found.describe()))
+    listed = run_again(gate.limits)
+    if listed[1] is None:
+        return listed
+    gate.use_blocks_of_any_size()
+    return tried

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from leanc.backends.cbmc.arbitrary_values import arbitrary_values
 from leanc.backends.cbmc.argv import Mode
-from leanc.backends.cbmc.block_size_search import TriedRun, limits_of_the_first_try, ran_out, run_by_block_sizes
+from leanc.backends.cbmc.block_size_search import (
+    TriedRun, limits_of_the_first_try, ran_out, run_by_block_sizes, run_with_records_that_are_read,
+)
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.harness_definitions import long_union_problem_in
@@ -37,9 +40,13 @@ def _with_fitting_blocks(gate: CbmcGate, mode: Mode, start_beside: Callable[[Lim
 
     tried = _run_that_counts(gate, mode, limits_of_the_first_try(gate))
     if ran_out(tried):
-        return run_by_block_sizes(gate, tried, run_again)
-    list_is_incomplete = tried[1] is not None and gate.use_blocks_of_any_size()
-    return run_again(gate.limits) if list_is_incomplete else tried
+        tried = run_by_block_sizes(gate, tried, run_again)
+    elif tried[1] is not None and gate.use_blocks_of_any_size():
+        tried = run_again(gate.limits)
+    if tried[1] is None and any(value.is_a_record_from_a_byte for value in arbitrary_values(tried[0].output.messages)):
+        tried = run_with_records_that_are_read(gate, tried, run_again)
+        gate.runs[mode] = tried[0]
+    return tried
 
 
 def run_for_the_verdict(gate: CbmcGate, mode: Mode, start_beside: Callable[[Limits], None] | None = None) -> TriedRun:

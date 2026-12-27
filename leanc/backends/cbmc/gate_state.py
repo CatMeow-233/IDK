@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUES
 from leanc.backends.cbmc.argv import COVER_MODES, Mode, build_cbmc_argv, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
@@ -112,6 +113,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "unwind_failures": [],
         "unmodelled_violations": [],
         "cbmc_limits": [],
+        ARBITRARY_VALUES: [],
         "bodiless_functions": {"modelled": [], "unmodelled": []},
         "undeclared_functions": [],
         "implicit_int": [],

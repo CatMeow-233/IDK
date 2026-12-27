@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUE_RULE_ID, ARBITRARY_VALUES, arbitrary_values, no_certain_answer
 from leanc.backends.cbmc.bodiless import (
     DependentViolation,
     ViolationSplit,
@@ -113,6 +114,33 @@ def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
         gate.record_unit_problem(location.file if location else None, reason)
         gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=LIMIT_CLASS, severity="warning", message=reason, location=location))
     return real
+
+
+def _named(result: dict) -> str:
+    return f"{result.get('description')} [{result.get('property')}]"
+
+
+def without_uncertain_violations(gate: CbmcGate, violated: list[dict], verify_run: CbmcRun) -> list[dict]:
+    values = arbitrary_values(verify_run.output.messages)
+    gate.details[ARBITRARY_VALUES] = [value.describe() for value in values]
+    if not values:
+        return violated
+    reason = no_certain_answer(values)
+    reported = f"; CBMC reports {', '.join(map(_named, violated[:MAX_LISTED_ITEMS]))}" if violated else ""
+    gate.gap_reasons.append(reason + reported)
+    for file in {value.location.file for value in values if value.location}:
+        gate.record_unit_problem(file, reason)
+    gate.diagnostics.extend(
+        Diagnostic(
+            tool=TOOL,
+            rule_id=ARBITRARY_VALUE_RULE_ID,
+            severity="warning",
+            message=f"{_named(result)} is not shown to be a counterexample: CBMC used an arbitrary value where it cannot compute an expression",
+            location=location_from_cbmc(result.get("sourceLocation")),
+        )
+        for result in violated
+    )
+    return []
 
 
 def report_counterexamples(gate: CbmcGate, violated: list[dict], verify_run: CbmcRun) -> list[FailureReport]:

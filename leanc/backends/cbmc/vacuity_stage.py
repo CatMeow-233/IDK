@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Protocol
 
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUES, arbitrary_values, no_certain_answer
 from leanc.backends.cbmc.argv import Mode, build_cbmc_argv
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, analysis_options, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness import find_probes
@@ -137,4 +138,8 @@ def check_vacuity(gate: VacuityGate, harness_text: str, unwind_insufficient: boo
     if unreported:
         verdict.details["status"] = VACUOUS_STATUS
         reasons.append(unreported_reason(unreported))
+    values = [] if gate.details.get(ARBITRARY_VALUES) else arbitrary_values(vacuity_run.output.messages)
+    if values:
+        gate.details[ARBITRARY_VALUES] = [value.describe() for value in values]
+        reasons.append(no_certain_answer(values))
     return None, [reason + (UNWIND_CUTOFF_SUFFIX if unwind_insufficient else "") for reason in reasons]

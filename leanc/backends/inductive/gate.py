@@ -7,6 +7,7 @@ from itertools import chain
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUES, arbitrary_values, no_certain_answer
 from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
@@ -104,6 +105,7 @@ class _Gate:
     runs: _Runs = field(default_factory=_Runs)
     misread_names: dict[str, list[Diagnostic]] = field(default_factory=dict)
     exact_stores: frozenset[LostStore] = frozenset()
+    in_the_harness: list[str] = field(default_factory=list)
 
     def absorb_build(self, build: InductiveBuild) -> None:
         self.build = build
@@ -125,7 +127,7 @@ class _Gate:
     def record_approved_file_problems(self, dependent: BuildProblem | None) -> None:
         harness = self.ctx.spec.inductive.harness
         in_the_harness = [call for call in self.build.refused_calls if call.location and call.location.file == harness]
-        self.details[APPROVED_FILE_PROBLEMS] = [*(call.describe() for call in in_the_harness), *self.misread_names]
+        self.details[APPROVED_FILE_PROBLEMS] = [*(call.describe() for call in in_the_harness), *self.misread_names, *self.in_the_harness]
         harness_tree = self.build.trees[-1:] if self.details.get(UNKNOWN_POINTERS_DETAIL) else ()
         made = sorted(set(pointers_made_from_integers(harness_tree)))
         self.details[APPROVED_FILE_PROBLEMS] += [unknown_pointer_diagnostic(made).message] if made else []
@@ -234,7 +236,16 @@ class _Gate:
         failed = [result for result in not_holding(results) if result.get("property") != COMPLETENESS_CHECK]
         self.findings += property_findings(failed, frozenset(unmodelled), checked.run.raw_ref)
         self.findings += callee_findings(unmodelled)
+        self.find_arbitrary_values(checked)
         return None
+
+    def find_arbitrary_values(self, checked: CheckedRun) -> None:
+        values = arbitrary_values(checked.run.output.messages)
+        found = Finding(Reason.GATE_INCONCLUSIVE, no_certain_answer(values), values[0].location) if values else None
+        if found is not None and found not in self.findings:
+            self.details[ARBITRARY_VALUES] = [value.describe() for value in values]
+            self.findings.append(found)
+            self.in_the_harness += [found.detail] * any(value.location and value.location.file == self.ctx.spec.inductive.harness for value in values)
 
     def vacuity(self, steps: ToolSteps) -> BuildProblem | None:
         build = self.build
@@ -261,6 +272,7 @@ class _Gate:
         if judgement.problem is not None:
             return judgement.problem
         self.findings += judgement.findings
+        self.find_arbitrary_values(checked)
         return None
 
     def check(self, steps: ToolSteps) -> BuildProblem | None:
