@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: ba4-inductive-label-behind-a-cursor
+version: 1
+title: a label behind a kept pointer
+requirement: |
+  Mark a label, store its kind and size as one word, and count the odd bytes.
+language: {name: c, standard: c17}
+target:
+  function: w_fill
+  signature: "unsigned w_fill(char *name, uint16_t *kinds, const unsigned char *bytes, size_t n, uint32_t word)"
+  returns: {type: "int", description: "as the harness asserts"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 90
+inductive:
+  harness: harness/i.c
+  functions: [w_fill]
+  contracts: src/loops.json
+gates: [compile, sanitizer, cbmc, inductive]
