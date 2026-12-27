@@ -361,6 +361,21 @@ static __CPROVER_bool leanc_library_allocation_fails(void);
 static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size);
 static void leanc_library_note_block(const char *block, __CPROVER_size_t size);
 
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer"
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "pointer-primitive"
+static void __VERIFIER_hide_the_zeros(char *block)
+{
+__CPROVER_HIDE:;
+    const char *end = block + __CPROVER_OBJECT_SIZE(block), *same_end = end;
+    if (!__CPROVER_array_equal(end, same_end)) {
+        unsigned char leanc_any_byte;
+        *block = (leanc_any_byte & 1) == 2;
+    }
+}
+#pragma CPROVER check pop
+
 void *calloc(__CPROVER_size_t nmemb, __CPROVER_size_t size)
 {
 __CPROVER_HIDE:;
@@ -370,6 +385,7 @@ __CPROVER_HIDE:;
         return (void *)0;
     }
     void *allocated = __CPROVER_allocate(leanc_library_block_size(alloc_size), 1);
+    __VERIFIER_hide_the_zeros(allocated);
     leanc_library_note_block(allocated, alloc_size);
     if (leanc_library_allocation_fails()) {
         return (void *)0;

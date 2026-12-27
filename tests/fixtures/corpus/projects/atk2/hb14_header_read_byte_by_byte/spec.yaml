@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: hb14-header-read-byte-by-byte
+version: 1
+title: Headers with bit-fields read byte by byte, with a wrong class for one length
+requirement: |
+  Read the headers and return the highest class of their lengths, 0 to 3: the length in steps of 2048, and 3 for the length 0x1234.
+language: {name: c, standard: c17}
+target:
+  function: headers_class
+  signature: "unsigned headers_class(const unsigned char *raw, size_t count)"
+  returns: {type: "unsigned", description: "the highest class"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

@@ -1,21 +1,24 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import pytest
 from front_end_words_support import run_in
 from record_layout_support import HARNESS, layout_project, tally_source
 
-from leanc.backends.cbmc import block_size_search, gate_state, run_cbmc, verdict_runs
+from leanc.backends.cbmc import block_size_search, gate_state, known_zeros, run_cbmc, verdict_runs
 from leanc.backends.cbmc.argv import CHECK_FLAGS, SHOW_BYTE_OPERATIONS, VERIFY_MODES
 from leanc.backends.cbmc.execution import ToolProblem, execute_cbmc
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, NO_LISTED_SIZES, WRONG_BLOCK_SIZE, LibraryModels
 from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK, FoundSizes
-from leanc.backends.cbmc.program_inputs import LIBRARY_UNIT, ProgramInputs
+from leanc.backends.cbmc.lost_stores import names_a_byte_twice
+from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL, OUTSIDE_THE_NAMED_ARRAY
@@ -152,7 +155,32 @@ CHECKS_OF_THE_POINTERS = {NOT_NULL, KNOWN_OBJECT}
 LISTINGS_WITH_OTHER_BLOCKS = 4
 
 
-def _recorded(monkeypatch, directory: Path) -> list[tuple[str, bool, Path]]:
+class _Recorded(NamedTuple):
+    mode: str
+    units: list[str]
+    copied_to: Path
+
+    @property
+    def is_listed(self) -> bool:
+        return any(OTHER_SIZE_CHECK in unit.read_text(encoding="utf-8") for unit in self.copied_to.iterdir())
+
+
+def _units(arguments: Iterable[str]) -> list[str]:
+    return [argument for argument in arguments if argument.endswith(".i")]
+
+
+def _recorded_decisions(monkeypatch) -> list[tuple[list[str], bool]]:
+    decided = []
+
+    def decide(argv, *rest):
+        decided.append((_units(argv), names_a_byte_twice(argv, *rest)))
+        return decided[-1][1]
+
+    monkeypatch.setattr(known_zeros, "names_a_byte_twice", decide)
+    return decided
+
+
+def _recorded(monkeypatch, directory: Path) -> list[_Recorded]:
     recorded = []
 
     def execute(ctx, mode, limits, inputs, *rest):
@@ -161,8 +189,7 @@ def _recorded(monkeypatch, directory: Path) -> list[tuple[str, bool, Path]]:
             place.mkdir(parents=True)
             for number, unit in enumerate(inputs):
                 (place / f"{number}.i").write_text(Path(unit).read_text(encoding="utf-8"), encoding="utf-8")
-            library = next(Path(unit) for unit in inputs if Path(unit).name == LIBRARY_UNIT)
-            recorded.append((mode, OTHER_SIZE_CHECK in library.read_text(encoding="utf-8"), place))
+            recorded.append(_Recorded(mode, list(inputs), place))
         return execute_cbmc(ctx, mode, limits, inputs, *rest)
 
     monkeypatch.setattr(gate_state, "execute_cbmc", execute)
@@ -184,17 +211,18 @@ def _properties(place: Path) -> set[tuple[str, str, str]]:
 @pytest.mark.parametrize("longest, outcome", [("abc", Outcome.PASS), ("abcd", Outcome.FAIL)])
 def test_every_text_for_the_verdict_holds_every_check_of_the_one_before(tmp_path, monkeypatch, longest, outcome):
     monkeypatch.setattr(block_size_search, "FIRST_TRY_S", ALREADY_OVER)
-    recorded = _recorded(monkeypatch, tmp_path / "texts")
+    recorded, decided = _recorded(monkeypatch, tmp_path / "texts"), _recorded_decisions(monkeypatch)
     harness = HARNESS.replace("total <= 4u * 255u", "total == 7")
     result: StageResult = run_cbmc(layout_project(tmp_path, source=EVERY_PART.replace("LONGEST", longest), harness=harness))
     assert result.outcome is outcome, result.summary
     assert (OUTSIDE_THE_NAMED_ARRAY in {failure.description for failure in result.failures}) == (outcome is Outcome.FAIL)
-    assert [(mode, is_listed) for mode, is_listed, _ in recorded] == [
+    assert [(run.mode, run.is_listed) for run in recorded] == [
         ("verify", False), ("verify", True), ("stores", True), ("stores", False), ("pointers", False),
     ]
-    listings = [run for run in result.invocations if SHOW_BYTE_OPERATIONS in run.argv and "--json-ui" not in run.argv]
-    assert len(listings) == LISTINGS_WITH_OTHER_BLOCKS
-    first, *others = (_properties(place) for _, _, place in recorded)
+    listings = [_units(run.argv) for run in result.invocations if SHOW_BYTE_OPERATIONS in run.argv and "--json-ui" not in run.argv]
+    assert len(listings) == LISTINGS_WITH_OTHER_BLOCKS + len(decided)
+    assert decided == [(run.units, False) for run in recorded if not run.is_listed]
+    first, *others = (_properties(run.copied_to) for run in recorded)
     kinds = [{kind for *_, kind in place} for place in (first, *others)]
     assert {OUTSIDE_THE_NAMED_ARRAY, BLOCK_SIZE_CHECK} <= kinds[0] and CHECKS_OF_THE_POINTERS.isdisjoint(kinds[0]) and CHECKS_OF_THE_POINTERS <= kinds[-1]
     assert [first - later for later in others] == [set()] * len(others)

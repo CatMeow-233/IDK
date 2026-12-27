@@ -20,7 +20,7 @@ from leanc.rules.pointer_checks import compares_objects, is_a_computed_address, 
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
 __all__ = [
-    "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
+    "FROM_A_CLEARED_BLOCK", "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
     "pointers_the_harness_leaves_open", "unknown_pointer_diagnostic", "unknown_pointers",
     "unproved_pointers",
 ]
@@ -55,6 +55,10 @@ UNKNOWN_OBJECT = (
     "CBMC drops a store through a pointer when it does not know every object the pointer may have; assign the pointer instead of choosing "
     "its object by a condition, for example `view.cell = nondet_bool() ? first : second;`, and give it a value where it is declared, for "
     "example 0"
+)
+FROM_A_CLEARED_BLOCK = (
+    ". A pointer that the program reads from a block of calloc() before it stores one there may have no known object either, if the size of "
+    "the block is not known before the run; call calloc() with a constant size in the harness"
 )
 COPIED_POINTER = (
     "Lean C could not prove that CBMC uses the object and the element that the pointer names after the program handled it as something else; "
@@ -223,10 +227,12 @@ def listed(items: Sequence[str]) -> str:
     return ", ".join(items[:MAX_LISTED_ITEMS]) + more
 
 
-def unknown_pointer_diagnostic(pointers: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False) -> Diagnostic:
+def unknown_pointer_diagnostic(
+    pointers: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False, may_be_cleared: bool = False
+) -> Diagnostic:
     lines = list(dict.fromkeys(place.short() for place in places))
     used = f", used at {listed(lines)}" if lines else ""
-    message = f"no known object behind {listed(pointers)}{used}: {COPIED_POINTER if are_copied else UNKNOWN_OBJECT}"
+    message = f"no known object behind {listed(pointers)}{used}: {COPIED_POINTER if are_copied else UNKNOWN_OBJECT}{FROM_A_CLEARED_BLOCK * may_be_cleared}"
     return Diagnostic(
         tool=TOOL, rule_id=UNKNOWN_POINTER_RULE_ID, severity="warning", message=message, location=places[0] if places else None
     )

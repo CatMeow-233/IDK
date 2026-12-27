@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import posixpath
 import re
+import sys
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import replace
+from functools import partial
+from itertools import pairwise
 from typing import Any, TypeVar
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, byte_operations_argv
@@ -16,7 +19,10 @@ from leanc.rules.pointer_stores import UNNAMED_RECORD, LostStore
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK, PLACE_CHECK
 from leanc.rules.record_layout import BITS_PER_BYTE
 
-__all__ = ["UnreadableListing", "exact_lost_stores", "lost_stores", "may_lose_bytes", "shortened_records", "stores_into_parts"]
+__all__ = [
+    "UnreadableListing", "exact_lost_stores", "hold_shifted_bit_fields", "lost_stores", "may_lose_bytes", "names_a_byte_twice", "shortened_records",
+    "stores_into_parts",
+]
 
 Problem = TypeVar("Problem")
 
@@ -33,7 +39,7 @@ UPDATES_COUNT_RE = re.compile(r"^Number of byte updates: (\d+)$", re.MULTILINE)
 UPDATE_RE = re.compile(r"\bbyte_update_\w+\(")
 PLACE_RE = re.compile(r"^// \d+(?: file (?P<file>.+?))?(?: line (?P<line>\d+))?(?: function (?P<function>\S+))?(?: no location)? ?$", re.MULTILINE)
 WHOLE_VARIABLE_RE = re.compile(r"[\w$:]+(?:!\d+(?:@\d+)?)?#\d+")
-PLACE_BEHIND_THE_START_RE = re.compile(r"-?0*[1-9]\d*u?l*")
+KNOWN_PLACE_RE, PLACE_BEHIND_THE_START_RE = re.compile(r"-?\d+u?l*"), re.compile(r"-?0*[1-9]\d*u?l*")
 TYPES_OF_ONE_BYTE = frozenset({"char", "signed char", "unsigned char", "_Bool", "int8_t", "uint8_t"})
 QUALIFIER_RE = re.compile(r"\b(?:const|volatile|_Atomic) ")
 TYPE_OF_A_SYSTEM_HEADER_RE = re.compile(
@@ -44,6 +50,7 @@ UPDATES_RE = re.compile(r'(?<!\\)"byteUpdateStats":\s*\{\s*"byteUpdateList":\s*\
 BETWEEN_STEPS_RE, LAST_STEP_RE = re.compile(r"[\s,]*"), re.compile(r'\s*\]\s*,\s*"numOfUpdates":\s*(\d+)')
 STEP_KEY, LOCATION_KEY = "ssaExpr", "sourceLocation"
 UPDATE_PREFIX, WRITTEN_AS_KEY, INSIDE = "byte_update_", "expression", frozenset({"member", "index"})
+ANYWHERE = (-sys.maxsize, sys.maxsize)
 UNREADABLE = -1
 
 
@@ -81,6 +88,17 @@ def _is_a_buffer(name: str, tables: Iterable[SymbolTable]) -> bool:
         return False
 
 
+def _holds_a_shifted_bit_field(types: TypeSizes, node: Any) -> bool:
+    try:
+        return bool(types.shifted_bit_fields(node))
+    except UnreadableType:
+        return True
+
+
+def hold_shifted_bit_fields(tables: Iterable[SymbolTable]) -> bool:
+    return any(symbol.is_type and _holds_a_shifted_bit_field(TypeSizes(table), symbol.type_node) for table in tables for symbol in table.values())
+
+
 def may_lose_bytes(messages: Iterable[dict], tables: Collection[SymbolTable]) -> bool:
     judged = (message for message in messages if ACCESS_RE.search(message.get(VALUE_KEY, "")))
     values = {
@@ -89,7 +107,8 @@ def may_lose_bytes(messages: Iterable[dict], tables: Collection[SymbolTable]) ->
         if (scope := SCOPE_RE.search(message[POINTER_KEY])) is None or not _is_an_added_helper(scope[1], tables)
     }
     accesses = (_arguments(value, access.end()) for value in values for access in ACCESS_RE.finditer(value))
-    objects = {access[0] if access else "" for access in accesses if not access or ONE_BYTE_RE.fullmatch(access[-1]) is None}
+    one_byte_counts = hold_shifted_bit_fields(tables)
+    objects = {access[0] if access else "" for access in accesses if not access or one_byte_counts or ONE_BYTE_RE.fullmatch(access[-1]) is None}
     return not all(_is_a_buffer(name, tables) for name in objects)
 
 
@@ -115,31 +134,31 @@ def _types_of_one_byte(tables: Iterable[SymbolTable]) -> frozenset[str]:
     return (TYPES_OF_ONE_BYTE | {name for name, _ in named if name and not TYPE_OF_A_SYSTEM_HEADER_RE.fullmatch(name)}) - wide
 
 
-def _may_miss_its_part(update: list[str], of_one_byte: Collection[str]) -> bool:
+def _may_miss_its_part(update: list[str], of_one_byte: Collection[str], *, may_cut_a_bit_field: bool) -> bool:
     if len(update) != 4:
         return True
     changed, place, _, stored = update
+    if may_cut_a_bit_field:
+        return KNOWN_PLACE_RE.fullmatch(place) is not None
     is_known = PLACE_BEHIND_THE_START_RE.fullmatch(place) is not None
     return is_known and QUALIFIER_RE.sub("", stored) not in of_one_byte and WHOLE_VARIABLE_RE.fullmatch(changed) is None
 
 
-def stores_into_parts(listing: str, tables: Collection[SymbolTable]) -> frozenset[LostStore]:
+def _steps_listed(listing: str) -> Iterator[tuple[dict, list[Callable[[], list[str]]]]]:
     _, heading, listed = listing.rpartition(UPDATES_HEADING)
     counted = UPDATES_COUNT_RE.findall(listed)
     found = len(UPDATE_RE.findall(listed))
     if not heading or [str(found)] != counted:
         raise UnreadableListing(f"{found} byte updates found, CBMC counts {', '.join(counted) or 'none'}")
     places = [*PLACE_RE.finditer(listed)]
-    ends = [*(place.start() for place in places[1:]), len(listed)]
-    of_one_byte = _types_of_one_byte(tables)
-    return _of_the_project(
-        {
-            _store(place.groupdict())
-            for place, end in zip(places, ends)
-            if any(_may_miss_its_part(_arguments(listed, update.end()), of_one_byte) for update in UPDATE_RE.finditer(listed, place.end(), end))
-        },
-        tables,
-    )
+    for place, end in zip(places, [*(place.start() for place in places[1:]), len(listed)]):
+        yield place.groupdict(), [partial(_arguments, listed, update.end()) for update in UPDATE_RE.finditer(listed, place.end(), end)]
+
+
+def stores_into_parts(listing: str, tables: Collection[SymbolTable]) -> frozenset[LostStore]:
+    may_miss = partial(_may_miss_its_part, of_one_byte=_types_of_one_byte(tables), may_cut_a_bit_field=hold_shifted_bit_fields(tables))
+    lost = {_store(place) for place, updates in _steps_listed(listing) if any(may_miss(arguments()) for arguments in updates)}
+    return _of_the_project(lost, tables)
 
 
 def _widths(value: Any, tables: Iterable[SymbolTable]) -> set[int]:
@@ -159,14 +178,37 @@ def _is_a_whole_block_of_bytes(node: Any) -> bool:
     return is_a_whole_block and 0 <= _width(TypeSizes({}), node["sub"][0]) <= BITS_PER_BYTE
 
 
+def _begin(place: dict) -> int:
+    return int(node_id(named_sub(place, "value")), HEXADECIMAL_BASE) * BITS_PER_BYTE
+
+
+def _is_cut(field: tuple[int, int], begin: int, end: int) -> bool:
+    return begin < field[1] and end > field[0] and not (begin <= field[0] and end >= field[1])
+
+
+def _cuts_a_bit_field(array: Any, begin: int, widths: set[int], tables: Iterable[SymbolTable]) -> bool:
+    if node_id(array) not in SEQUENCE_TYPES or node_id(named_sub(array, "size")) == CONSTANT_ID:
+        return False
+    element = array["sub"][0]
+    layouts = [(types.width(element), types.shifted_bit_fields(element)) for types in map(TypeSizes, tables) if _width(types, element) != UNREADABLE]
+    for size, fields in layouts:
+        for end in (begin + width for width in widths) if fields else ():
+            touched = {place // size * size for place in (begin, end - 1)}
+            if any(_is_cut(field, begin - start, end - start) for start in touched for field in fields):
+                return True
+    return not layouts or (not widths and any(fields for _, fields in layouts))
+
+
 def _loses_bytes(update: dict, of_the_object: Any, tables: Collection[SymbolTable]) -> bool:
     changed, place, stored = update["sub"]
-    if node_id(place) != CONSTANT_ID or named_sub(changed, "type") == of_the_object or _is_a_whole_block_of_bytes(named_sub(changed, "type")):
+    if node_id(place) != CONSTANT_ID:
         return False
-    here, there = _widths(changed, tables), _widths(stored, tables)
+    here, there, written = _widths(changed, tables), _widths(stored, tables), named_sub(changed, "type")
+    if written == of_the_object or _is_a_whole_block_of_bytes(written):
+        return _cuts_a_bit_field(written, _begin(place), there, tables)
     if not here or not there:
         return True
-    return int(node_id(named_sub(place, "value")), HEXADECIMAL_BASE) * BITS_PER_BYTE + max(there) > min(here)
+    return _begin(place) + max(there) > min(here)
 
 
 def _updates(step: dict) -> Iterator[dict]:
@@ -192,16 +234,46 @@ def _steps(listing: str) -> Iterator[tuple[dict, list[dict]]]:
         raise UnreadableListing("not every byte update was found")
 
 
-def exact_lost_stores(listing: str, tables: Collection[SymbolTable]) -> frozenset[LostStore]:
+def _places_where(listing: str, holds: Callable[[dict, list[dict]], bool]) -> list[dict]:
     try:
-        lost = {
-            _store(step[LOCATION_KEY])
-            for step, updates in _steps(listing)
-            if any(_loses_bytes(update, _type_of_the_object(step[STEP_KEY]), tables) for update in updates)
-        }
+        return [step[LOCATION_KEY] for step, updates in _steps(listing) if holds(step[STEP_KEY], updates)]
     except (*JSON_LOAD_ERRORS, KeyError, TypeError, AttributeError) as unreadable:
         raise UnreadableListing(f"{type(unreadable).__name__}: {unreadable}") from unreadable
-    return _of_the_project(lost, tables)
+
+
+def exact_lost_stores(listing: str, tables: Collection[SymbolTable]) -> frozenset[LostStore]:
+    def loses_bytes(step: dict, updates: list[dict]) -> bool:
+        return any(_loses_bytes(update, _type_of_the_object(step), tables) for update in updates)
+
+    return _of_the_project(map(_store, _places_where(listing, loses_bytes)), tables)
+
+
+def _covers_a_byte_again(update: dict, tables: Collection[SymbolTable]) -> bool:
+    if _widths(update, tables):
+        return False
+    ranges: list[tuple[int, int]] = []
+    while update["id"].startswith(UPDATE_PREFIX):
+        update, place, stored = update["sub"]
+        widths = _widths(stored, tables)
+        is_known = node_id(place) == CONSTANT_ID and widths
+        ranges.append((_begin(place), _begin(place) + max(widths)) if is_known else ANYWHERE)
+    return any(end > begin for (_, end), (begin, _) in pairwise(sorted(ranges)))
+
+
+def names_a_byte_twice(argv: list[str], tables: Collection[SymbolTable], listing: Callable[[list[str]], str | Problem]) -> bool:
+    def covers_a_byte_again(_: dict, updates: list[dict]) -> bool:
+        inner = {id(update["sub"][0]) for update in updates}
+        return any(_covers_a_byte_again(update, tables) for update in updates if id(update) not in inner)
+
+    shown = byte_operations_argv(argv)
+    text = listing(shown)
+    try:
+        if not isinstance(text, str) or all(len(updates) < 2 for _, updates in _steps_listed(text)):
+            return not isinstance(text, str)
+        typed = listing([*shown, JSON_OUTPUT])
+        return not isinstance(typed, str) or bool(_places_where(typed, covers_a_byte_again))
+    except UnreadableListing:
+        return True
 
 
 def lost_stores(

@@ -9,7 +9,7 @@ from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platf
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
 from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
-from leanc.backends.cbmc.exact_stores import run_with_exact_stores
+from leanc.backends.cbmc.exact_stores import run_with_exact_stores, use_blocks_that_hold_every_store
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
     OPERAND_AGREEMENT,
@@ -31,12 +31,14 @@ from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import (
     detached_name_problem,
+    long_union_problem,
     shadowed_definition_problem,
     shared_definition_problem,
     unit_symbol_tables,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitIntCheck, check_implicit_int
 from leanc.backends.cbmc.known_objects import run_with_known_objects
+from leanc.backends.cbmc.known_zeros import keep_the_zeros
 from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay, start_replay_build
 from leanc.backends.cbmc.program_inputs import (
     ProgramInputs,
@@ -255,6 +257,7 @@ def _checks_beside_the_verify_run(
 
 
 def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits) -> None:
+    keep_the_zeros(gate)
     gate.reserve_record("verify")
     gate.start_ahead("verify", verify_limits)
     if vacuity_run_wanted(gate.ctx.spec.verification, harness_text) and not gate.stops_at_a_refused_call:
@@ -303,9 +306,12 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
     if not isinstance(tables, ToolProblem):
         harness_table, editable_tables = tables
-        tables = cprover_declaration_problem(unit.symbols for unit in (harness_table, *editable_tables)) or tables
+        symbols = [unit.symbols for unit in (harness_table, *editable_tables)]
+        unions = long_union_problem(ctx, symbols) if inputs.unconverted is None else None
+        tables = cprover_declaration_problem(symbols) or unions or tables
     if not isinstance(tables, ToolProblem):
         gate.use_library_models(harness_table, editable_tables)
+        use_blocks_that_hold_every_store(gate)
         _start_solver_runs(gate, harness_text, limits_of_the_first_try(gate))
         beside = _checks_beside_the_verify_run(gate, inputs, harness_table, editable_tables)
     verify_run, problem = _verify(gate, harness_text)

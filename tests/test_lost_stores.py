@@ -12,7 +12,7 @@ from cbmc_model_text_support import model_texts
 from enum_operand_support import SOURCE, DirectRuns, enum_context
 from record_layout_support import HARNESS, layout_project
 
-from leanc.backends.cbmc import exact_stores, run_cbmc
+from leanc.backends.cbmc import exact_stores, run_cbmc, verdict_runs
 from leanc.backends.cbmc.argv import JSON_OUTPUT, SHOW_BYTE_OPERATIONS, SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.gate_state import CbmcGate
@@ -475,15 +475,18 @@ def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch)
     first, exact = (SimpleNamespace(output=SimpleNamespace(messages=[], results=[{"status": status}])) for status in ("FAILURE", None))
     monkeypatch.setattr(exact_stores, "_lost_in", lambda *_: left.pop(0))
     monkeypatch.setattr(exact_stores, "_lost", lambda *_: left.pop(0))
-    monkeypatch.setattr(exact_stores, "with_exact_stores", lambda *_: "exact texts")
+    texts = SimpleNamespace(verify=("exact texts",))
+    monkeypatch.setattr(exact_stores, "with_exact_stores", lambda *_: texts)
     done = []
+    monkeypatch.setattr(exact_stores, "keep_the_zeros", lambda gate: done.append(gate.inputs))
+    monkeypatch.setattr(verdict_runs, "keep_the_zeros", lambda gate: None)
     gate = SimpleNamespace(
         inputs=SimpleNamespace(unconverted=None, read=()), ctx=SimpleNamespace(pool=SimpleNamespace(discard=lambda: done.append("discard"))),
         runs={"verify": first}, models=None, limits=None, note=done.append, execute_checked=lambda mode, limits: (exact, None), results_that_count=lambda run: ["counts"],
     )
     assert exact_stores.run_with_exact_stores(gate, first) == (exact, None)
-    assert (gate.runs["verify"], exact.output.results, gate.inputs) == (exact, ["counts"], "exact texts")
-    assert done[0] == "discard" and "src/w.c:12" in done[1]
+    assert (gate.runs["verify"], exact.output.results, gate.inputs) == (exact, ["counts"], texts)
+    assert done[:2] == [texts, "discard"] and "src/w.c:12" in done[2]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

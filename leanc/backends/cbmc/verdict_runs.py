@@ -6,6 +6,7 @@ from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.block_size_search import TriedRun, limits_of_the_first_try, ran_out, run_by_block_sizes
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.known_zeros import keep_the_zeros
 from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
@@ -14,6 +15,7 @@ __all__ = ["run_for_the_verdict"]
 
 
 def _run_that_counts(gate: CbmcGate, mode: Mode, limits: Limits) -> TriedRun:
+    keep_the_zeros(gate)
     run, problem = gate.execute_checked(mode, limits=limits)
     if problem is not None:
         return run, problem

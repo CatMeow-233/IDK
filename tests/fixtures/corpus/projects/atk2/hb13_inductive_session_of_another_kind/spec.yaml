@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: hb13-inductive-session-of-another-kind
+version: 1
+title: A session whose kind is set twice, with a wrong limit
+requirement: |
+  Make a session of the kind with an empty key; a service may send 1000 messages, any other session 10.
+language: {name: c, standard: c17}
+target:
+  function: session_new
+  signature: "struct session *session_new(size_t key_length, uint32_t kind)"
+  returns: {type: "struct session *", description: "the session"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer]
+  unwind: 4
+  timeout_s: 90
+inductive:
+  harness: inductive/h.c
+  contracts: inductive/loops.json
+  functions: [session_new]
+gates: [compile, cbmc, inductive]

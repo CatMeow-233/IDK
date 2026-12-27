@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: hb16-inductive-value-into-a-bit-field
+version: 1
+title: A value stored over a part of a bit-field, with a wrong claim
+requirement: |
+  Make room for the frames and store a tagged value behind the id of the first one.
+language: {name: c, standard: c17}
+target:
+  function: frames_new
+  signature: "unsigned char *frames_new(size_t count, uint32_t value)"
+  returns: {type: "unsigned char *", description: "the frames"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer]
+  unwind: 4
+  timeout_s: 90
+inductive:
+  harness: inductive/h.c
+  contracts: inductive/loops.json
+  functions: [frames_new]
+gates: [compile, cbmc, inductive]

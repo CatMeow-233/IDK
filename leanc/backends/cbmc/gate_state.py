@@ -42,6 +42,7 @@ from leanc.backends.cbmc.library_models import (
     library_models,
     refused_calls,
 )
+from leanc.backends.cbmc.listed_blocks import hides_zeros
 from leanc.backends.cbmc.object_sizes import BlocksOfAnySize, blocks_of_any_size, object_sizes
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
@@ -275,6 +276,10 @@ class CbmcGate:
         self.models = replace(models, with_blocks_by_size=by_size, typed_blocks_first=typed_blocks_first)
 
     @property
+    def clears_blocks_of_any_size(self) -> bool:
+        return self.models is not None and hides_zeros(self.models.text) and blocks_of_any_size(self.tables) is not BlocksOfAnySize.NONE
+
+    @property
     def stops_at_a_refused_call(self) -> bool:
         return any(call["function"] in TEXT_WRITERS for call in self.details["library_models"]["refused"])
 
@@ -286,11 +291,11 @@ class CbmcGate:
         self.inputs = with_library_models(self.ctx, self.inputs, models.text)
         self.note(note)
 
-    def use_blocks_of_bytes(self) -> bool:
+    def use_blocks_of_bytes(self, note: str = BLOCKS_OF_BYTES_NOTE) -> bool:
         if self.models is None or self.models.with_blocks_of_bytes is None:
             return False
         of_bytes = replace(self.models, text=self.models.with_blocks_of_bytes(), with_blocks_of_bytes=None, typed_blocks_first=False)
-        self.replace_models(of_bytes, BLOCKS_OF_BYTES_NOTE)
+        self.replace_models(of_bytes, note)
         return True
 
     def use_blocks_of_any_size(self) -> bool:
@@ -381,7 +386,7 @@ class CbmcGate:
     def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False) -> None:
         self.details[UNKNOWN_POINTERS_DETAIL] += found
         if found:
-            diagnostic = unknown_pointer_diagnostic(found, places, are_copied=are_copied)
+            diagnostic = unknown_pointer_diagnostic(found, places, are_copied=are_copied, may_be_cleared=self.clears_blocks_of_any_size)
             self.diagnostics.append(diagnostic)
             self.gap_reasons.append(diagnostic.message)
             in_the_harness = pointers_the_harness_leaves_open(self.inputs.trees[-1]) if self.inputs.trees else []

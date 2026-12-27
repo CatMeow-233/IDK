@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: hb15x-name-in-an-empty-table
+version: 1
+title: A name looked up in an empty table and in one that holds it
+requirement: |
+  Find the place of a name in a table whose free places are NULL, or return -1.
+language: {name: c, standard: c17}
+target:
+  function: names_find
+  signature: "long names_find(const char *const *names, size_t room, const char *name)"
+  returns: {type: "long", description: "the place of the name, or -1"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 4
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

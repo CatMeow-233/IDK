@@ -118,7 +118,7 @@ def _members(types: TypeSizes, node: Any) -> list[Any]:
         return operands(node)
     if node_id(node) not in RECORD_TAG_TYPES:
         return []
-    return [named_sub(member, "type") for member in operands(named_sub(types.resolved(node), "components"))]
+    return [named_sub(member, "type") for member in types.components(types.resolved(node))]
 
 
 def _has_inner_bit_fields(types: TypeSizes, node: Any, outer: int = 0) -> bool:
@@ -229,7 +229,7 @@ def _cut_record(types: TypeSizes, node: Any, *, is_block: bool) -> tuple[str, st
     while node_id(node) in SEQUENCE_TYPES:
         node = operands(node)[0]
     size = _bytes(types, node)
-    if size == UNKNOWN_SIZE:
+    if size == UNKNOWN_SIZE or (total == UNKNOWN_SIZE and types.shifted_bit_fields(node)):
         return ANY_STORE
     return ALWAYS if total == UNKNOWN_SIZE else where, _cuts(types, node, f"(at % {size})") if _members(types, node) else ""
 

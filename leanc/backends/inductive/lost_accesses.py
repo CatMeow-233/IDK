@@ -46,7 +46,7 @@ REPEATED_READ = (
     f"states. {FIXED_POINTER}, or finish all reads (p[0], p[1]) before the pointer moves or memory changes"
 )
 CHANGED_BYTES = (
-    "bytes of a store or of an assigns entry that starts inside one member of a struct and ends behind it, so the member could "
+    "bytes of a store or of an assigns entry that starts inside one member of a struct and ends behind it or covers a part of a bit-field, so the member could "
     "keep its old value in the proof; assign the members one by one, or copy the bytes with memcpy(), and name the members in the assigns clause"
 )
 LOST_STORE = f"CBMC loses {CHANGED_BYTES}"

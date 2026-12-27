@@ -9,7 +9,10 @@ from leanc.rules.clang_tree import (
     INITIALISER_LIST, RefusedCode, children, end_offset, has_source, nodes, shown_code, source_offset, spelled_type,
 )
 
-__all__ = ["MISPLACED", "MISREAD", "refuse_misread_initialisers"]
+__all__ = [
+    "DESIGNATOR_STARTS", "INITIALISED_MEMBER_OF_A_UNION", "MISPLACED", "MISREAD", "OPEN", "refuse_misread_initialisers",
+    "without_digraphs",
+]
 
 REPLACED_IN_PART = "DesignatedInitUpdateExpr"
 INITIALISED_MEMBER_OF_A_UNION = "field"
@@ -49,7 +52,7 @@ class _Written:
         return _DESIGNATED_RE.match(self.code) is not None
 
 
-def _without_digraphs(text: str) -> str:
+def without_digraphs(text: str) -> str:
     for digraph, meaning in DIGRAPHS.items():
         text = text.replace(digraph, meaning)
     return text
@@ -162,7 +165,7 @@ class _Text:
 
 
 def refuse_misread_initialisers(root: dict, text: str) -> None:
-    source = _Text(_without_digraphs(text.encode("utf-8").decode("latin-1")))
+    source = _Text(without_digraphs(text.encode("utf-8").decode("latin-1")))
     lists = [node for node in nodes(root) if node.get("kind") == INITIALISER_LIST]
     for misplaced in filter(None, map(_string_among_characters, lists)):
         raise RefusedCode(MISPLACED.format(code=shown_code(text, misplaced)), source_offset(misplaced))

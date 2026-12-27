@@ -3,26 +3,33 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Collection
 from dataclasses import replace
+from functools import partial
 
-from leanc.backends.cbmc.argv import JSON_OUTPUT, build_cbmc_argv
-from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, auxiliary_run_problem, snapshot_cwd
+from leanc.backends.cbmc.argv import build_cbmc_argv
+from leanc.backends.cbmc.execution import CbmcRun, ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
-from leanc.backends.cbmc.lost_stores import UnreadableListing, lost_stores, may_lose_bytes, shortened_records
+from leanc.backends.cbmc.known_zeros import BYTE_OPERATIONS, keep_the_zeros, limits_before_the_first_run, listed_byte_operations
+from leanc.backends.cbmc.lost_stores import UnreadableListing, hold_shifted_bit_fields, lost_stores, may_lose_bytes, shortened_records
+from leanc.backends.cbmc.object_sizes import BlocksOfAnySize, blocks_of_any_size
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import with_exact_stores
 from leanc.backends.cbmc.verdict_runs import run_for_the_verdict
+from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.rules.pointer_stores import LostStore
 
-__all__ = ["hold_lost_stores", "run_with_exact_stores"]
+__all__ = ["hold_lost_stores", "run_with_exact_stores", "use_blocks_that_hold_every_store"]
 
-BYTE_OPERATIONS = "byte operations"
 LOST_STORES = HeldProblemKind(
     detail_key="store_problem",
-    consequence="CBMC can lose bytes of a store that starts inside one member and ends behind it, so this gate cannot pass",
+    consequence="CBMC can lose bytes of a store that starts inside one member and ends behind it or covers a part of a bit-field, so this gate cannot pass",
 )
 POINTER_CHECKS = (".pointer_dereference.", ".array_bounds.")
-STORES_OF_THIS_KIND = "bytes of a store that starts inside one member and ends behind it, or that writes a shorter record over a longer one ({places})"
+STORES_OF_THIS_KIND = (
+    "bytes of a store that starts inside one member and ends behind it, covers a part of a bit-field, or writes a shorter record over a longer "
+    "one ({places})"
+)
+BLOCKS_THAT_HOLD_THEM = "{lost}; the heap blocks of this run are blocks of bytes, which hold every store into them"
 LOST_BYTES = f"CBMC loses {STORES_OF_THIS_KIND}"
 MAY_LOSE_BYTES = f"CBMC may lose {STORES_OF_THIS_KIND}; its list of changed bytes, which would tell, cannot be read ({{doubt}})"
 STORE_RUN = "{lost}; the program was verified again with these stores written another way, and only runs with them count"
@@ -42,20 +49,26 @@ def _outside_their_objects(run: CbmcRun) -> set[tuple[str, int]]:
     return {(posixpath.normpath(place["file"]), int(place["line"])) for place in places if "file" in place and "line" in place}
 
 
-def _lost(gate: CbmcGate) -> frozenset[LostStore] | ToolProblem:
-    def listing(argv: list[str]) -> str | ToolProblem:
-        proc = gate.ctx.run(argv, limits=replace(gate.limits, drops_indentation=argv[-1] == JSON_OUTPUT), cwd=snapshot_cwd(gate.ctx))
-        gate.invocations.append(proc.to_invocation(TOOL))
-        return auxiliary_run_problem(f"cbmc ({BYTE_OPERATIONS})", proc, gate.limits) or proc.stdout
-
+def _lost(gate: CbmcGate, limits: Limits | None = None) -> frozenset[LostStore] | ToolProblem:
+    argv = build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify"))
     try:
-        return lost_stores(build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify")), gate.tables, listing)
+        return lost_stores(argv, gate.tables, partial(listed_byte_operations, gate, limits or gate.limits))
     except UnreadableListing as unreadable:
         return ToolProblem(Outcome.ERROR, f"the {BYTE_OPERATIONS} that CBMC lists cannot be read: {unreadable}")
 
 
 def _lost_in(gate: CbmcGate, run: CbmcRun) -> frozenset[LostStore] | ToolProblem:
     return _lost(gate) if may_lose_bytes(run.output.messages, gate.tables) else frozenset()
+
+
+def use_blocks_that_hold_every_store(gate: CbmcGate) -> None:
+    if gate.models is None or gate.models.with_blocks_of_bytes is None or not hold_shifted_bit_fields(gate.tables):
+        return
+    if blocks_of_any_size(gate.tables) is BlocksOfAnySize.NONE:
+        return
+    lost = _lost(gate, limits_before_the_first_run(gate))
+    if lost and isinstance(lost, frozenset):
+        gate.use_blocks_of_bytes(BLOCKS_THAT_HOLD_THEM.format(lost=_described(lost)))
 
 
 def _hold(gate: CbmcGate, lost: frozenset[LostStore] | ToolProblem) -> None:
@@ -82,6 +95,7 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     left = lost
     if isinstance(lost, frozenset):
         gate.inputs = with_exact_stores(gate.ctx, as_written, lost, records)
+        keep_the_zeros(gate)
         left = _lost(gate)
     if left:
         gate.inputs = as_written

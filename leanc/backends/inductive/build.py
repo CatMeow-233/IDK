@@ -12,6 +12,7 @@ from leanc.backends.cbmc.library_models import (
 )
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.symbol_records import unions_with_a_long_array
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, reach_sites, vacuity_divergence
 from leanc.backends.inductive.annotation import (
@@ -95,6 +96,7 @@ from leanc.rules.loop_sites import FunctionEntry
 from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.object_lifetimes import goto_behind
 from leanc.rules.preprocessor import Origin, defined_macro_names
+from leanc.rules.union_arrays import LONG_ARRAY_IN_A_UNION
 from leanc.rules.unit_view import UnitView
 from leanc.rules.writable_literals import LITERAL_TEST, literal_test
 from leanc.specs.model import InductiveConfig
@@ -395,6 +397,9 @@ class _Builder:
         declared = cprover_declarations(program.table)
         if declared:
             return tool_error(f"the linked {mode.value} program {CPROVER_DECLARATION_RULE}", declared)
+        unions = unions_with_a_long_array(program.table)
+        if unions:
+            return tool_error(LONG_ARRAY_IN_A_UNION, unions)
         undeclared = undeclared_problem(program)
         return undeclared if undeclared is not None else program
 
