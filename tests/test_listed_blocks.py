@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from library_model_support import run_tool, symbol_table
 from native_replay_support import SIMPLE, replay_project
 
 from leanc.backends.cbmc import block_size_search, gate_state, run_cbmc
+from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc.argv import block_sizes_argv
 from leanc.backends.cbmc.execution import execute_cbmc
-from leanc.backends.cbmc.library_models import called_library_functions, library_models
+from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.library_models import LibraryModels, called_library_functions, library_models
 from leanc.backends.cbmc.listed_blocks import (
     LONGEST_LISTED_BLOCK, NOTED_SIZE_PROPERTIES, OTHER_SIZE_CHECK, BlockSizes, FoundSizes, beside_the_listed_sizes, sizes_that_occur,
 )
@@ -333,6 +336,51 @@ def test_the_order_of_the_verify_runs(tmp_path, needs_cbmc, needs_dwarfdump, mon
     result = _gate(tmp_path, monkeypatch, CORRECT)
     assert result.outcome is Outcome.PASS and given == limits, result.summary
     assert len(result.details["notes"]) == len(notes) and all(map(str.startswith, result.details["notes"], notes))
+
+
+@pytest.mark.parametrize("sizes_are_listed", [False, True])
+def test_the_runs_after_the_verify_run_get_the_time_of_a_first_try_too(tmp_path, sizes_are_listed):
+    gate = CbmcGate.start(replay_project(tmp_path, SIMPLE))
+    gate.models = LibraryModels((), "", sizes_are_listed=sizes_are_listed)
+    verify_run = SimpleNamespace(proc=SimpleNamespace(cpu_s=4.0, earlier=()))
+    first_try_s = block_size_search.FIRST_TRY_S if sizes_are_listed else 0.0
+    assert cbmc_gate._extra_run_limits(gate, verify_run).timeout_s == 4.0 + first_try_s
+
+
+LIST_OF_POINTERS = """#include "p.h"
+#include <stdlib.h>
+#include <string.h>
+struct cell {{ int mark; }};
+int twice(int value)
+{{
+    struct cell one = {{0}}, two = {{0}};
+    size_t count = value > 4 ? 2 : 1;
+    struct cell **cells = malloc(count * sizeof *cells);
+    {cleared}
+    for (size_t i = 0; i < count; i++) {{
+        cells[i] = i ? &two : &one;
+    }}
+    for (size_t i = 0; i < count; i++) {{
+        cells[i]->mark = value{wrong};
+    }}
+    value = one.mark + (count > 1 ? two.mark : value);
+    free(cells);
+    return value;
+}}
+"""
+IN_BYTES = "memset(cells, 0, count * sizeof *cells);"
+
+
+@pytest.mark.parametrize("wrong, outcome", [("", Outcome.PASS), (" + (i > 0)", Outcome.FAIL)], ids=["correct", "wrong"])
+def test_listed_blocks_keep_the_objects_behind_the_pointers_they_hold(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, wrong, outcome):
+    result = _gate(tmp_path, monkeypatch, LIST_OF_POINTERS.format(cleared=IN_BYTES, wrong=wrong))
+    assert result.outcome is outcome, result.summary
+    assert _runs(result) == ["stopped", "done"] and result.details["notes"][:1] == [block_size_search.LISTED_SIZES.format(sizes="malloc: 8, 16")]
+
+
+def test_typed_blocks_with_pointers_are_not_listed(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch):
+    result = _gate(tmp_path, monkeypatch, LIST_OF_POINTERS.format(cleared="", wrong=""))
+    assert result.outcome is Outcome.PASS and _runs(result) == ["done"] and result.details["notes"] == [], result.summary
 
 
 USE_OF_A_TYPE = "    struct record { char *name; int age; };\n    __CPROVER_size_t n;\n    void *block = malloc(%s);\n"
