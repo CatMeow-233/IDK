@@ -9,22 +9,24 @@ from typing import NamedTuple
 
 from leanc.rules.array_indexes import TextArrays
 from leanc.rules.c_names import LIBC_NAMES
-from leanc.rules.clang_nodes import ADDRESS_OF, CALL, MEMBER, PARAMETER_DECL, called_function
-from leanc.rules.clang_tree import children, without_parentheses
-from leanc.rules.pointer_places import is_a_place_in_memory, memory_behind, steps_within_memory
+from leanc.rules.clang_nodes import ADDRESS_OF, ARRAY_DECAY, CALL, MEMBER, PARAMETER_DECL, REFERENCE, called_function, nodes
+from leanc.rules.clang_tree import children, spelled_type, without_parentheses
+from leanc.rules.pointer_places import MAY_STEP_TO_THE_NEXT_MEMBER, is_a_place_in_memory, memory_behind, one_place, steps_within_memory
 from leanc.rules.pointer_sources import NULL_POINTER, CastOfAPlace, PointerVariables, Source, sources, table_of
 from leanc.rules.stored_pointers import comes_from_memory, holder_of
 
 __all__ = [
-    "ADDED_TO", "ARRAY", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "FROM_ELSEWHERE", "NOT_A_STRUCT", "OF_ANY_KIND", "RESULT", "Origins", "concerns",
-    "every_slot", "flow", "followed_slots", "from_memory", "holders_of", "is_from_memory", "longest_array", "number_of", "of_the_length", "slot",
-    "through_a_pointer",
+    "ADDED_TO", "ARRAY", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "FROM_ELSEWHERE", "IN_FRONT_OF_MORE", "LAID_OVER", "NOT_A_STRUCT",
+    "OF_ANY_KIND", "RESULT",
+    "Origins", "concerns", "every_slot", "flow", "followed_slots", "from_memory", "holders_of", "is_an_open_array", "is_from_memory",
+    "lengths_of_arrays", "longest_array", "number_of", "of_the_length", "open_array_of", "slot", "through_a_pointer",
 ]
 
 ARRAY, CHECKED_PLACE, CHECKED_CALL, RESULT = "an array", "a checked place", "a checked call", "result"
 BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS = "a struct or a row as bytes", "a text that strcat() or strncat() reads", "the lengths of the arrays"
-FROM_ELSEWHERE = "a pointer from elsewhere"
-NO_SLOTS = {ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS, FROM_ELSEWHERE}
+FROM_ELSEWHERE, LAID_OVER = "a pointer from elsewhere", "an array of a struct laid over another array"
+OPEN_ARRAY, IN_FRONT_OF_MORE = "the open array of ", "a struct in front of other data"
+NO_SLOTS = {ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS, FROM_ELSEWHERE, LAID_OVER, IN_FRONT_OF_MORE}
 TO, AS_A_HOLDER, DIGITS_OF_A_NUMBER, BEGIN_OF_THE_LENGTHS = " -> ", " as a holder", 16, "["
 ANYTHING, OF_ANY_KIND, NOT_A_STRUCT = "void", "0", "1"
 
@@ -45,12 +47,25 @@ def from_memory(place: str) -> str:
     return f"{place} from memory"
 
 
+def open_array_of(struct: str) -> str:
+    return f"{OPEN_ARRAY}{struct}"
+
+
+def is_an_open_array(place: str) -> bool:
+    return place.startswith(OPEN_ARRAY)
+
+
 def of_the_length(length: int) -> str:
     return flow(f"{length}", LENGTHS)
 
 
 def through_a_pointer(function: str) -> str:
     return slot(function, f"{RESULT} through a function pointer")
+
+
+def lengths_of_arrays(root: dict, texts: TextArrays) -> Iterator[str]:
+    arrays = (without_parentheses(children(node)[0]) for node in nodes(root) if ARRAY_DECAY == node.get("castKind") or ADDRESS_OF == node.get("opcode"))
+    return map(of_the_length, filter(None, map(texts.bytes_of_an_array, arrays)))
 
 
 def _reached(steps: Iterable[tuple[str, str]], *starts: str) -> set[str]:
@@ -74,25 +89,33 @@ def _steps(flows: Collection[str], *, only_values: bool = False) -> list[tuple[s
     return [(origin.removesuffix(AS_A_HOLDER), destination) for origin, destination in steps if not (only_values and origin.endswith(AS_A_HOLDER))]
 
 
+def _within_memory(steps: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    is_added_to = any(map(is_a_place_in_memory, _reached(_backwards(steps), ADDED_TO)))
+    may_step = any(destination == MAY_STEP_TO_THE_NEXT_MEMBER for _, destination in steps)
+    return one_place(steps) if is_added_to and may_step else steps_within_memory(steps)
+
+
 def followed_slots(flows: Collection[str]) -> frozenset[str]:
-    steps = _steps(flows)
-    within_memory = steps_within_memory(steps)
-    steps += within_memory
+    steps, values = _steps(flows), _steps(flows, only_values=True)
+    values += steps_within_memory(steps)
+    steps += _within_memory(steps)
     outside_memory = [step for step in steps if not is_a_place_in_memory(step[0])]
     to_a_call = _reached(_backwards(steps), CHECKED_CALL)
     from_an_array = _reached(outside_memory, ARRAY)
     followed = from_an_array & (_reached(_backwards(outside_memory), CHECKED_PLACE, CHECKED_CALL) | to_a_call)
     lost = _reached(steps, *filter(is_a_place_in_memory, followed)) & to_a_call - NO_SLOTS
     found = followed.union(place if is_a_place_in_memory(place) else from_memory(place) for place in lost) - NO_SLOTS
-    is_refused = ADDED_TO in _reached([*_steps(flows, only_values=True), *within_memory], BYTES_OF_A_STRUCT)
+    doubtful = {BYTES_OF_A_STRUCT, *(place for origin, place in values if origin == IN_FRONT_OF_MORE)}
+    found |= doubtful & _reached(_backwards(values), ADDED_TO)
+    found |= {LAID_OVER} & _reached(_backwards(steps), ADDED_TO)
     longest = max((int(length) for length, destination in steps if destination == LENGTHS), default=0)
-    return frozenset(found | ({BYTES_OF_A_STRUCT} if is_refused else set()) | ({of_the_length(longest)} if lost and longest else set()))
+    return frozenset(found | ({of_the_length(longest)} if lost and longest else set()))
 
 
 def every_slot(flows: Collection[str]) -> frozenset[str]:
     steps = _steps(flows)
-    to_a_call = _reached(_backwards([*steps, *steps_within_memory(steps)]), CHECKED_CALL) - NO_SLOTS
-    places = {place for step in steps for place in step} - NO_SLOTS
+    to_a_call = _reached(_backwards([*steps, *_within_memory(steps)]), CHECKED_CALL) - NO_SLOTS
+    places = {place for step in steps for place in step if not is_an_open_array(place)} - NO_SLOTS
     return frozenset(places.union(map(from_memory, to_a_call)))
 
 
@@ -142,6 +165,12 @@ class Origins:
     def names_an_array(self, source: Source) -> bool:
         return source.array is not None and self.texts.arrays.ends_inside_its_object(source.array)
 
+    def struct_of_an_open_array(self, source: Source) -> str | None:
+        if source.array is None or source.array["kind"] != MEMBER or self.names_an_array(source):
+            return None
+        [struct] = children(source.array)
+        return self.texts.pointed_to(struct) if source.array.get("isArrow") else self.texts.elements.written_out(spelled_type(struct["type"]))
+
     def gives_a_struct(self, cast: CastOfAPlace) -> bool:
         return self.texts.elements.is_a_record(self.texts.pointed_to(cast.node))
 
@@ -172,7 +201,8 @@ class Origins:
             return False
         is_a_struct_or_a_table = BEGIN_OF_THE_LENGTHS in pointed_to or self.texts.elements.is_a_record(pointed_to)
         is_one_array = pointed_to.count(BEGIN_OF_THE_LENGTHS) == 1 and self.texts.bytes_of(pointed_to) is not None
-        return not (place is not None and is_one_array) if is_a_struct_or_a_table else source.array is None
+        is_a_whole_variable = place is not None and place["kind"] == REFERENCE
+        return not (place is not None and is_one_array) if is_a_struct_or_a_table else source.array is None and not is_a_whole_variable
 
     def kind_of_the_array(self, read: list[Source]) -> str:
         return NOT_A_STRUCT if any(map(self.passes_a_struct, read)) else self.one_kind_of(read)
@@ -205,14 +235,18 @@ class Origins:
         named = frozenset({memory_behind(source.node)} if self.comes_from_memory(source) else {result} - {None})
         if self.names_an_array(source):
             named = frozenset({ARRAY})
+        holders = [self.behind(holder, variables) for holder in holders_of(source)]
+        if self.names_an_array(source) and any(holder.passes_a_struct for holder in holders):
+            named |= {LAID_OVER}
         if self.is_a_struct_as_bytes(source):
             named |= {BYTES_OF_A_STRUCT}
+        if (struct := self.struct_of_an_open_array(source)) is not None:
+            named |= {open_array_of(struct)}
         tables = [self.behind(table, variables).with_tables for table in (table_of(source.array) if source.is_a_row else ())]
-        holders = [self.behind(holder, variables) for holder in holders_of(source)]
-        held_by = frozenset().union(*(reached.with_tables | reached.holders for reached in holders)) - {ARRAY, BYTES_OF_A_STRUCT}
+        held_by = frozenset().union(*(reached.with_tables | reached.holders for reached in holders)) - {ARRAY, BYTES_OF_A_STRUCT, LAID_OVER}
         reached = _Reached(named, named.union(*tables), held_by, may_be_a_row=source.is_a_row or result is not None)
         reached = _joined([reached, variables.get(source.variable, _Reached())])
-        is_known = any(not is_a_place_in_memory(place) for place in reached.with_tables - {BYTES_OF_A_STRUCT})
+        is_known = any(not (is_a_place_in_memory(place) or is_an_open_array(place)) for place in reached.with_tables - {BYTES_OF_A_STRUCT})
         return reached._replace(passes_a_struct=reached.passes_a_struct or (is_known and any(map(self.gives_a_struct, source.casts))))
 
     def places(self, read: Iterable[Source]) -> frozenset[str]:

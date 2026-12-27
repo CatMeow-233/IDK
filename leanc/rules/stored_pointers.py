@@ -13,12 +13,12 @@ from leanc.rules.clang_nodes import (
 from leanc.rules.clang_tree import CASTS, CONSTANT_EXPR, INITIALISER_LIST, PARENTHESES, SELECTIONS, children, nodes, source_offset, without_casts, without_parentheses
 from leanc.rules.pointer_places import ANYWHERE, MEMORY, MemoryPlaces, argument_through_a_pointer, place_in_memory
 from leanc.rules.pointer_sources import (
-    ASSIGNMENT, CASTS_OF_A_POINTER, CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE, NULL_POINTER, POINTER, PointerVariables, Source, is_a_pointer, is_an_array,
-    start_value, variable_of,
+    ASSIGNMENT, CASTS_OF_A_POINTER, CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE, NULL_POINTER, POINTER, RETURNS_ITS_FIRST_ARGUMENT, PointerVariables, Source,
+    is_a_pointer, is_an_array, start_value, variable_of,
 )
 
 __all__ = [
-    "StoredPointer", "comes_from_memory", "holder_of", "initialisers", "is_a_copy", "is_a_place_without_an_array", "is_static", "may_be_jumped_over",
+    "GIVE_BACK_AN_ARGUMENT", "StoredPointer", "comes_from_memory", "holder_of", "initialisers", "is_a_copy", "is_a_place_without_an_array", "is_static", "may_be_jumped_over",
     "moved_pointers", "points_to_an_object", "stored_pointers",
 ]
 
@@ -33,6 +33,7 @@ LIST_OF_ARGUMENTS, ONLY_LOOK_AT_THE_CODE = "__va_list_tag", frozenset(
 _VECTOR_SIZE_RE = re.compile(r"__vector_size__\((?:[^()]|\([^()]*\))*\)")
 SWITCH, LABEL, CASES, JUMPS = "SwitchStmt", "LabelStmt", frozenset({"CaseStmt", "DefaultStmt"}), frozenset({"GotoStmt", "IndirectGotoStmt"})
 KEEP_THE_PLACE_THEY_REACH = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
+GIVE_BACK_AN_ARGUMENT = KEEP_THE_PLACE_THEY_REACH | RETURNS_ITS_FIRST_ARGUMENT
 
 
 def points_to_an_object(node: dict) -> bool:
@@ -85,6 +86,10 @@ def holder_of(array: dict) -> dict | None:
         array = part
 
 
+def _takes_more_arguments(call: dict) -> bool:
+    return type_text(without_casts(children(call)[0])).endswith(MORE_ARGUMENTS)
+
+
 def _is_kept_by_a_call(call: dict, at: int) -> bool:
     name = called_function(call)
     if name is None or at == 0:
@@ -93,7 +98,7 @@ def _is_kept_by_a_call(call: dict, at: int) -> bool:
         return at == 1 and any(without_casts(end).get("castKind") != NULL_POINTER for end in children(call)[2:3])
     if name in LIBC_NAMES | ONLY_LOOK_AT_THE_CODE or name.startswith(OF_THE_VERIFIER):
         return False
-    return name.startswith(OF_THE_COMPILER) or type_text(without_casts(children(call)[0])).endswith(MORE_ARGUMENTS)
+    return name.startswith(OF_THE_COMPILER) or _takes_more_arguments(call)
 
 
 def _is_kept(user: dict, at: int, followed: Collection[str]) -> bool:
@@ -124,7 +129,7 @@ def _places_of(user: dict, at: int) -> Collection[str]:
     if user["kind"] == BINARY_OPERATOR:
         return {place_in_memory(children(user)[0])}
     if user["kind"] == CALL and called_function(user) is None:
-        return {argument_through_a_pointer(at - 1)}
+        return {argument_through_a_pointer(at - 1), *({MEMORY} if _takes_more_arguments(user) else ())}
     return {MEMORY} if user["kind"] in (VAR_DECL, CALL, *CASTS) else ANYWHERE
 
 

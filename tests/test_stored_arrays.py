@@ -69,6 +69,11 @@ HELPERS = {
     "whole": "static struct person *const whole@ = &(struct person){\"ab\", \"x\", 1};",
     "literal": "static char *literal@ = (struct item){7, \"ab\"}.name;",
     "city": "static void city@(struct person *p, const char *s) { strcat(p->city, s); }",
+    "wide": "struct wide@ { char code[12]; }; static void wide_put@(struct wide@ *in, const char *s) { strcat(in->code, s); } static struct wide@ *wide_of@(char *at) { return (struct wide@ *)at; }",
+    "head": "struct head@ { int n; char tag[4], text[8]; }; static void head_put@(struct head@ *in, const char *s) { strcat(in->tag, s); }",
+    "mark": "struct mark@ { int n; char text[1]; }; static void mark_put@(struct mark@ *in, const char *s) { strcat(in->text, s); }",
+    "node": "struct node@ { struct node@ *next; char text[]; };",
+    "many": "static void many@(char *a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k, int l, int m, int n, int o, int q, char *to, const char *s) { *a = 0; strcat(to, s); }",
 }
 WAYS = {
     "struct cursor c = {p->name}; put@(&c, text);", "struct cursor c; c.at = p->name; all@(c, text);", "struct cursor c; set@(&c, p->name); strcat(c.at, text);",
@@ -171,6 +176,17 @@ A_STRUCT_AS_A_TEXT = (
     "void *row = &p->rows[1]; add@(row, text);", "struct { struct inner in; char more[4]; } m = {{\"ab\"}, \"\"}; strcat((char *)&m.in, text);", "struct { struct inner in; char more[4]; } m = {{\"ab\"}, \"\"}; struct cell c = {&m.in}; strcat(c.data, text);",
     "struct { char mark, more[4]; } m = {0, \"\"}; strcat(&m.mark, text);", "int *id = &p->id; strcat((char *)id, text);", "strncat(strcpy((char *)&p->rows[1], \"a\"), text, 2);", "char *(*f)(char *, const char *) = strcat; f((char *)&p->rows[1], text);", "strcat(big, (char *)&p->rows[1]);",
 )
+LAID_OVER = {
+    "struct wide@ *in = (struct wide@ *)p->name; strcat(in->code, text);": 0, "wide_put@((struct wide@ *)p->name, text);": 0, "strcat(wide_of@(p->name)->code, text);": 0, "struct { struct wide@ *in; } c = {(struct wide@ *)p->name}; strcat(c.in->code, text);": 0,
+    "struct cell c = {p->name}; struct wide@ *in = c.data; strcat(in->code, text);": 0, "struct wide@ *in = (struct wide@ *)p->name; struct cursor c = {in->code}; strcat(c.at, text);": 0, "p->last[0] = 0; struct wide@ *in = (struct wide@ *)p->last; strcat(in->code, text);": 11,
+    "p->last[4] = 0; struct head@ *in = (struct head@ *)p->last; head_put@(in, text);": 3, "p->last[4] = 0; struct { struct head@ *in; } c = {(struct head@ *)p->last}; strcat(c.in->tag, text);": 3,
+    "char heap[24] = {0}; struct head@ *in = (struct head@ *)heap; strcat(in->tag, \"abc\"); strcat(in->text, text);": 7,
+    "struct { int id; char data[24]; int more; } f = {1, {0}, 2}; struct cursor c = {f.data}; struct head@ *in = (struct head@ *)(c.at + 4); strcat(in->tag, text); strcat(in->text, \"abc\");": 3,
+}
+IN_FRONT_OF_MORE = (
+    "struct { struct mark@ first; char full[8]; } o = {{1, \"\"}, \"\"}; mark_put@(&o.first, text);", "struct mark@ v[2] = {{1, \"\"}, {2, \"\"}}, *q = v; q++; mark_put@(q, text);",
+    "struct mark@ *v = malloc(2 * sizeof *v), *q = v; q->text[0] = 0; q = q + 1; q->text[0] = 0; struct cursor c = {q->text}; strcat(c.at, text); free(v);",
+)
 SKIPPED = (
     "switch (b) { static struct item own; static char *at = own.name; default: strcat(at, text); }", "static struct item own; if (b) goto add; static char *at = own.name; add: strcat(at, text);",
 )
@@ -248,6 +264,11 @@ def test_an_array_of_a_table_that_was_stored_lies_in_that_table(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc")
+def test_an_array_of_a_struct_that_lies_over_another_array_lies_in_that_array(tmp_path):
+    assert _wrongly_judged(tmp_path, _at_the_edge(LAID_OVER)) == []
+
+
+@pytest.mark.usefixtures("needs_cbmc")
 @pytest.mark.parametrize("programs", [RIGHT, RIGHT_WITH_THE_BYTES_OF_A_STRUCT], ids=["arrays", "structs"])
 def test_right_programs_with_stored_pointers_have_no_failure(tmp_path, programs):
     assert _wrongly_judged(tmp_path, [(code, 1, False) for code in programs]) == []
@@ -267,6 +288,8 @@ def test_a_program_without_a_stored_array_and_a_call_through_a_pointer_from_memo
 REFUSED = [(code, "name the array of characters itself") for code in (*A_STRUCT_AS_A_TEXT, *(code % "strcat" for code in READ_AS_A_STRUCT))]
 REFUSED += [(code, "a jump can skip the declaration") for code in SKIPPED] + [("strcat(literal@, text);", "a compound literal at file scope")]
 REFUSED += [("struct cursor c = {p->name}; char *(*f)(char *, const char *) = strcat; f(c.at, text);", "`strcat` is used as a value")]
+REFUSED += [(code, "in front of other data") for code in IN_FRONT_OF_MORE]
+REFUSED += [("many@(p->full, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, p->name, text);", "numbers differ by 16")]
 
 
 @pytest.mark.parametrize("code, why", REFUSED)
@@ -281,6 +304,8 @@ NOT_REFUSED = (
     "strcat((char *)p->cells, text);", "struct { char mark, more[4]; } m = {'x', \"\"}; strncat(p->name, &m.mark, 1);", "struct { int n; char data; } *old = malloc(20); old->data = 0; strcat(&old->data, text); strcat(p->name, text); free(old);",
     "char *(*f)(char *, const char *) = strcat; f(big, text);", "struct inner in = {\"ab\"}, *at = &in; strcpy((char *)at, text); strcat(p->name, text);", "strcat((char *)&p->name, text);", "strcat(&p->name[1], text);",
     "struct cell c = {&t->list[1]}; struct person *who = c.data; strcat(who->name, text); add@(who->city, text);", "static char *at; static struct item own; if (b) goto add; at = own.name; add: strcat(big, text); puts(at);",
+    "struct node@ *m = malloc(sizeof *m + 8), *k = malloc(sizeof *k + 8); m->next = k; k->next = 0; k->text[0] = m->text[0] = 0; for (struct node@ *q = m; q; q = q->next) strcat(q->text, text); free(m); free(k);",
+    "struct last { int n; char text[1]; } v[2] = {{1, \"\"}, {2, \"\"}}; v[1].text[0] = 0; strcat(p->name, text);", "many@(big, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, p->name, text);",
     "static struct item own; static char *at = own.name; switch (b) { case 1: strcat(at, text); default: puts(at); }", "memset((char *)p + __builtin_offsetof(struct item, name), 0, b); struct cursor c = {p->name}; strcat(c.at, text);",
 )
 
@@ -294,6 +319,11 @@ ONLY_WAY_IN_A_PROGRAM = (
     "struct cursor c = {p->name}; void (*f)(void *, const char *) = visited@; f(&c, text);", "void (*f)(int, char *, const char *) = second@; f(1, p->name, text);",
     "struct cursor c = {p->name}; char **to = &c.at; strcat(*to, text);", "struct cursor c; char **to = &c.at; *to = p->name; strcat(c.at, text);", "struct { char *l[2]; } c = {{p->full, p->name}}; char **to = c.l; strcat(to[1], text);",
     "struct { int n; struct { char *at; }; } c = {1, {p->name}}; strcat(c.at, text);", "struct cursor c; __atomic_store_n(&c.at, p->name, 0); strcat(c.at, text);",
+    "void (*f)(const char *, ...) = more@; f(text, p->name);", "char *(*f)(const char *, int) = strchr; char *end = f(p->name, 0); strcat(end, text);", "char *(*f)(char *, const char *) = strcpy; strcat(f(p->name, \"ab\"), text);",
+    "long (*f)(const char *, char **, int) = strtol; char *at; (void)f(p->name, &at, 10); strcat(at, text);", "union { char *at; long number; } u = {p->name}; strcat((char *)u.number, text);",
+    "char *at = p->name; long number; memcpy(&number, &at, sizeof at); strcat((char *)number, text);", "struct cursor c = {big, p->name}; char **l = &c.at; strcat(l[1], text);", "struct { char *l[2], *other; } o = {{big, big}, p->name}; struct { char **l; } v = {o.l}; strcat(v.l[2], text);",
+    "struct { struct cursor in; char *other; } o = {{big, big}, p->name}; struct cursor *q = &o.in; strcat(q[1].at, text);",
+    "p->full[1] = 0; struct cursor a = {p->name, p->name + 4}, c = {p->full, p->full + 8}; strcat(c.at, \"x\"); while (a.at < a.end) a.at++; a.at = p->name; strcat(a.at, text);",
 )
 
 

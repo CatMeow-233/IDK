@@ -15,15 +15,16 @@ from leanc.rules.library_models import OWN_ALLOCATORS
 from leanc.rules.member_arrays import records_by_name, type_name
 
 __all__ = [
-    "ANYWHERE", "MEMORY", "SEEN_AS_BYTES", "MemoryPlaces", "argument_through_a_pointer", "is_a_place_in_memory", "memory_behind", "place_in_memory",
-    "steps_within_memory",
+    "ANYWHERE", "MAY_STEP_TO_THE_NEXT_MEMBER", "MEMORY", "SEEN_AS_BYTES", "MemoryPlaces", "argument_through_a_pointer", "is_a_place_in_memory",
+    "memory_behind", "one_place", "place_in_memory", "steps_within_memory",
 ]
 
 MEMORY, MEMBER_IN_MEMORY, SEEN_AS_BYTES = "memory", "member ", "a pointer that may be read as one of another type"
-ANY_MEMBER = MEMBER_IN_MEMORY
+ANY_MEMBER, MAY_STEP_TO_THE_NEXT_MEMBER = MEMBER_IN_MEMORY, "a pointer into a struct that holds pointers"
 ANYWHERE = frozenset({MEMORY, ANY_MEMBER})
 UNION, POINTER, BEGIN_OF_THE_LENGTHS, IN_ANOTHER_FILE = "union", "*", "[", " or one of another file"
 NEW_LINE, _UNNAMED_RE = b"\n", re.compile(r":(\d+:\d+)\)$")
+INTEGER_TO_POINTER, FROM_A_NUMBER = "IntegralToPointer", ("a number", "a pointer made from a number")
 COPIES_WHAT_IT_READS = frozenset({"memcpy", "memmove", "realloc", "qsort", "bsearch"})
 
 
@@ -55,10 +56,17 @@ def memory_behind(value: dict) -> str:
     return place_in_memory(value)
 
 
+def _places(steps: Collection[tuple[str, str]]) -> set[str]:
+    return {place for step in steps for place in step if is_a_place_in_memory(place)}
+
+
+def one_place(steps: Collection[tuple[str, str]]) -> list[tuple[str, str]]:
+    return list(permutations(_places(steps), 2))
+
+
 def steps_within_memory(steps: Collection[tuple[str, str]]) -> list[tuple[str, str]]:
-    places = {place for step in steps for place in step if is_a_place_in_memory(place)}
     kinds = {kind for kind, destination in steps if destination == SEEN_AS_BYTES}
-    return list(permutations(places, 2)) if len(kinds) > 1 else [(ANY_MEMBER, place) for place in places - ANYWHERE]
+    return one_place(steps) if len(kinds) > 1 else [(ANY_MEMBER, place) for place in _places(steps) - ANYWHERE]
 
 
 @dataclass(frozen=True)
@@ -91,12 +99,13 @@ class MemoryPlaces:
         return places
 
     def may_hold_a_pointer(self, spelled: str) -> bool:
+        spelled = spelled.partition(BEGIN_OF_THE_LENGTHS)[0].strip()
         if POINTER in spelled or not self.texts.elements.is_a_record(spelled):
             return POINTER in spelled
         if spelled not in self.known:
             self.known[spelled] = False
-            held = [spelled_type(part["type"]).partition(BEGIN_OF_THE_LENGTHS)[0].strip() for fields in self.members(spelled) for part in fields]
-            self.known[spelled] = not held or any(self.may_hold_a_pointer(self.texts.elements.written_out(part)) for part in held)
+            held = [self.texts.elements.written_out(spelled_type(part["type"])) for fields in self.members(spelled) for part in fields]
+            self.known[spelled] = not held or any(map(self.may_hold_a_pointer, held))
         return self.known[spelled]
 
     def kinds_seen_as_bytes(self, root: dict) -> Iterator[str]:
@@ -105,6 +114,8 @@ class MemoryPlaces:
             if node["kind"] == RECORD_DECL and node.get("tagUsed") == UNION:
                 kept = [part for part in children(node) if part["kind"] == FIELD_DECL and self.may_hold_a_pointer(spelled_type(part["type"]))]
                 yield from (part["id"] for part in kept if len(kept) > 1)
+            elif node.get("castKind") == INTEGER_TO_POINTER:
+                yield from FROM_A_NUMBER
             elif node.get("castKind") == POINTER_CAST and arguments.get(id(node)) not in LIBC_NAMES - COPIES_WHAT_IT_READS:
                 [pointer], value = children(node), without_casts(node)
                 if value["kind"] != CALL or called_function(value) not in OWN_ALLOCATORS:
@@ -116,5 +127,9 @@ class MemoryPlaces:
         yield from ((kind, SEEN_AS_BYTES) for kind in self.kinds_seen_as_bytes(root))
         for taken in taken_addresses(root):
             [value] = children(taken)
-            if POINTER in type_text(value) and (place := place_in_memory(value)) != MEMORY:
+            if (place := place_in_memory(value)) == MEMORY:
+                continue
+            if POINTER in type_text(value):
                 yield from permutations((place, MEMORY))
+            if self.may_hold_a_pointer(self.texts.elements.written_out(spelled_type(value["type"]))):
+                yield (MEMORY, MAY_STEP_TO_THE_NEXT_MEMBER)

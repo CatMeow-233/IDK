@@ -222,7 +222,7 @@ __CPROVER_HIDE:;
         __VERIFIER_pointer_seen(place, kind);
     } else if (table == 0 || __VERIFIER_is_lost(rows)) {
         __VERIFIER_row_stored(place, array, size, table, kind);
-    } else if (rows == 0) {
+    } else if (rows == 0 && size != 0) {
         __VERIFIER_pointer_moved(array, place, kind);
     } else if (table != __CPROVER_lean_c_chosen.table || rows != __CPROVER_lean_c_chosen.rows) {
         __VERIFIER_pointer_seen(place, kind);

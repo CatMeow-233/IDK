@@ -14,19 +14,20 @@ from leanc.rules.array_check_functions import (
     TAKEN_SIZE, TAKEN_START, TEXT_FITS, CHOSEN_TEXT_FITS, prototypes,
 )
 from leanc.rules.array_flows import (
-    ADDED_TO, ARRAY as FROM_AN_ARRAY, CHECKED_CALL, CHECKED_PLACE, NOT_A_STRUCT, OF_ANY_KIND, Origins, flow, is_from_memory, longest_array, number_of,
-    of_the_length, slot,
+    ADDED_TO, ARRAY as FROM_AN_ARRAY, CHECKED_CALL, CHECKED_PLACE, NOT_A_STRUCT, OF_ANY_KIND, Origins, flow, is_from_memory, lengths_of_arrays,
+    longest_array, number_of, slot,
 )
 from leanc.rules.array_indexes import Arrays, TextArrays
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, LIBC_NAMES, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses,
+    ARRAY_DECAY, BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses,
 )
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, children, end_offset, source_offset
 from leanc.rules.constant_values import EvaluatedCode, Number
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY, copied
 from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_READERS
 from leanc.rules.member_arrays import ElementKinds
+from leanc.rules.open_arrays import open_arrays_in_front_of_more
 from leanc.rules.pointer_places import MemoryPlaces, is_a_place_in_memory
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, Kept, around_a_call, declared_in
 from leanc.rules.pointer_checks import code_of_assumptions
@@ -36,7 +37,7 @@ from leanc.rules.pointer_sources import (
 )
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 from leanc.rules.stored_arrays import (
-    APPENDING, StoredArrays, function_pointer_flows, refuse_structs_as_texts, stored_before_the_start,
+    APPENDING, StoredArrays, function_pointer_flows, refuse_an_array_in_the_place_of_another, refuse_structs_as_texts, stored_before_the_start,
 )
 
 __all__ = [
@@ -308,6 +309,7 @@ class _Function:
         ends = {at: self.new_end() for at, read in found.items() if at in whole or any(map(self.is_known, read))}
         if not ends:
             return
+        refuse_an_array_in_the_place_of_another(call, ends)
         for at, end in ends.items():
             self.follow(found[at], end)
         last = max(at for at, argument in enumerate(arguments) if at in ends or any(node["kind"] == CALL for node in nodes(argument)))
@@ -486,7 +488,8 @@ class _Function:
         value, size = f"({self.type_of_a_cast(source.node)}){first}", self.texts.bytes_of_an_array(source.array)
         size = f"{size}ul" if size else self.call(BYTES_BETWEEN, first, f"({PLACE_TYPE})({value} + {count})")
         kept = "".join(f"{other} = {first}, " for other, _ in others) + "".join(f"{name} = {size}, " for _, name in pairs)
-        kept += self.stored.without_a_table(source, first, [_name(ROWS, end.number) for end in ends if end.parts != OF_THE_ARRAY])
+        sizes = ([_name(part, end.number) for end in ends if end.parts != other] for part, other in ((ROWS, OF_THE_ARRAY), (SIZE, OF_THE_TABLE)))
+        kept += self.stored.without_a_table(source, first, size, *sizes)
         return _around(source.node, f"({no_table}{first} = ({PLACE_TYPE}){address}(", f"){start}, {kept}{value})")
 
     @staticmethod
@@ -543,11 +546,6 @@ def _flows(function: _Function, node: dict, access: Access, arguments: list[dict
         yield from origins.flows(read, destination)
 
 
-def _lengths_of_arrays(root: dict, texts: TextArrays) -> Iterable[str]:
-    arrays = (without_parentheses(children(node)[0]) for node in nodes(root) if ARRAY_DECAY == node.get("castKind") or ADDRESS_OF == node.get("opcode"))
-    return map(of_the_length, filter(None, map(texts.bytes_of_an_array, arrays)))
-
-
 def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed: Collection[str] = ()) -> NamedArrayChecks:
     texts, assumed = TextArrays(Arrays.of(code), elements), code_of_assumptions(code.root)
     places, followed = MemoryPlaces(texts), frozenset(followed)
@@ -593,5 +591,6 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
         elements += function.elements
         variables += (*function.stored.parameters, *function.shadows(), *function.declarations)
     variables += stored_before_the_start(code.root, texts, places, followed, flows)
-    flows.update(function_pointer_flows(code.root, texts, followed), (flow(*step) for step in places.joined(code.root)), _lengths_of_arrays(code.root, texts))
+    flows.update(open_arrays_in_front_of_more(code.root, places), lengths_of_arrays(code.root, texts), (flow(*step) for step in places.joined(code.root)))
+    flows.update(function_pointer_flows(code.root, texts, followed))
     return NamedArrayChecks(tuple(calls), frozenset(rows_in_use), tuple(arrays), tuple(elements), tuple(variables), frozenset(flows))

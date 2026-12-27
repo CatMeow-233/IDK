@@ -7,7 +7,8 @@ from typing import Any
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.array_check_functions import ARRAY_STORED, CHOSEN_BYTES_FIT, CHOSEN_FITS, ELEMENT_FITS, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, prototypes
 from leanc.rules.array_flows import (
-    ADDED_TO, BYTES_OF_A_STRUCT, CHECKED_CALL, NOT_A_STRUCT, OF_ANY_KIND, RESULT, Origins, flow, holders_of, is_from_memory, slot, through_a_pointer,
+    ADDED_TO, BYTES_OF_A_STRUCT, CHECKED_CALL, LAID_OVER, NOT_A_STRUCT, OF_ANY_KIND, RESULT, Origins, flow, holders_of, is_an_open_array, is_from_memory,
+    slot, through_a_pointer,
 )
 from leanc.rules.array_indexes import TextArrays
 from leanc.rules.c_names import LIBC_NAMES
@@ -18,12 +19,12 @@ from leanc.rules.pointer_places import MEMORY, MemoryPlaces, argument_through_a_
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, Kept, declared_in
 from leanc.rules.pointer_sources import PointerVariables, Source, is_a_pointer, sources, table_of
 from leanc.rules.stored_pointers import (
-    StoredPointer, holder_of, initialisers, is_a_copy, is_a_place_without_an_array, is_static, may_be_jumped_over, moved_pointers,
+    GIVE_BACK_AN_ARGUMENT, StoredPointer, holder_of, initialisers, is_a_copy, is_a_place_without_an_array, is_static, may_be_jumped_over, moved_pointers,
     points_to_an_object, stored_pointers,
 )
 
 __all__ = [
-    "APPENDING", "StoredArrays", "function_pointer_flows", "refuse_structs_as_texts", "stored_before_the_start",
+    "APPENDING", "StoredArrays", "function_pointer_flows", "refuse_an_array_in_the_place_of_another", "refuse_structs_as_texts", "stored_before_the_start",
 ]
 
 DECLARATION, RETURN, AS_A_PLACE, NOTHING, LOST = "DeclStmt", "ReturnStmt", "(const char *)", ("0", "0"), "~0ul"
@@ -36,6 +37,15 @@ APPENDS_THROUGH_A_POINTER = (
 APPENDS_TO_A_STRUCT = (
     "a pointer to a struct, to a row of a table or to a single member is used as a pointer to characters here, and it can reach strcat() or "
     "strncat(), where Lean C cannot see which array it stands for; name the array of characters itself, for example `person->name` or `names[i]`"
+)
+APPENDS_TO_AN_OPEN_ARRAY = (
+    "the last array of a struct has the length [], [0] or [1] here, and strcat() or strncat() can reach it, but the program also puts such a "
+    "struct in front of other data, so Lean C cannot see where the array ends; give the array its length"
+)
+ARRAYS_GIVEN_AT_ONCE = 16
+TOO_MANY_PARAMETERS = (
+    f"two arguments of this call whose numbers differ by {ARRAYS_GIVEN_AT_ONCE} point into arrays, and Lean C keeps one of them; "
+    f"give the function {ARRAYS_GIVEN_AT_ONCE} parameters at most"
 )
 IN_A_FILE_SCOPE_LITERAL = (
     "a pointer that the program keeps points into a compound literal at file scope, which no other code can name; "
@@ -60,6 +70,8 @@ def function_pointer_flows(root: dict, texts: TextArrays, followed: Collection[s
         if not followed.isdisjoint(both):
             raise RefusedCode(APPENDS_THROUGH_A_POINTER.format(name=name), source_offset(used[name]))
         yield from (flow(place, end) for place in both for end in (CHECKED_CALL, ADDED_TO))
+    if not GIVE_BACK_AN_ARGUMENT.isdisjoint(used):
+        yield flow(argument_through_a_pointer(0), MEMORY)
     used = used.keys() - LIBC_NAMES
     for function in (node for node in nodes(root) if used and node["kind"] == FUNCTION_DECL and node["name"] in used):
         name, origins = function["name"], Origins(function, PointerVariables(), texts)
@@ -70,13 +82,18 @@ def function_pointer_flows(root: dict, texts: TextArrays, followed: Collection[s
 
 
 def refuse_structs_as_texts(root: dict, texts: TextArrays, followed: Collection[str]) -> None:
-    if BYTES_OF_A_STRUCT not in followed:
+    origins, refused = Origins(root, PointerVariables(), texts), {place for place in followed if place == BYTES_OF_A_STRUCT or is_an_open_array(place)}
+    if not refused:
         return
-    origins = Origins(root, PointerVariables(), texts)
     read_at_once = {id(part) for call in nodes(root) if call["kind"] == CALL for part in children(call) if called_function(call) in LIBC_NAMES - APPENDING}
     for node in nodes(root):
-        if is_a_pointer(node) and id(node) not in read_at_once and BYTES_OF_A_STRUCT in origins.places(sources(node)):
-            raise RefusedCode(APPENDS_TO_A_STRUCT, source_offset(node))
+        if is_a_pointer(node) and id(node) not in read_at_once and (found := refused & origins.places(sources(node))):
+            raise RefusedCode(APPENDS_TO_A_STRUCT if BYTES_OF_A_STRUCT in found else APPENDS_TO_AN_OPEN_ARRAY, source_offset(node))
+
+
+def refuse_an_array_in_the_place_of_another(call: dict, given: Collection[int]) -> None:
+    if len({at % ARRAYS_GIVEN_AT_ONCE for at in given}) < len(given):
+        raise RefusedCode(TOO_MANY_PARAMETERS, source_offset(call))
 
 
 def _noted_at_the_start(origins: Origins, value: dict) -> Iterator[str]:
@@ -229,8 +246,8 @@ class StoredArrays:
         return f"; {self.store(pointer, CHECKED_VALUE, (variable.name for variable in end.variables))}" if is_noted else ""
 
     def may_have_a_lost_holder(self, source: Source) -> bool:
-        holders = self.origins.behind(source, self.origins.variables).holders
-        return any(is_from_memory(place, self.function.followed) for place in holders)
+        reached, followed = self.origins.behind(source, self.origins.variables), self.function.followed
+        return LAID_OVER in reached.places & followed or any(is_from_memory(place, followed) for place in reached.holders)
 
     def hold(self, source: Source) -> None:
         if source.array is not None and source.node["id"] not in self.held and self.may_have_a_lost_holder(source):
@@ -246,12 +263,13 @@ class StoredArrays:
             is_inside = function.call(CHOSEN_BYTES_FIT, table, place, OF_ANY_KIND, used)
         return function.unless_lost(size, "1", function.unless_lost(rows, is_inside, "1"))
 
-    def without_a_table(self, source: Source, array: str, sizes: Iterable[str]) -> str:
+    def without_a_table(self, source: Source, array: str, size: str, all_sizes: Iterable[str], own_sizes: Iterable[str]) -> str:
         if source.node["id"] not in self.held:
             return ""
         function, end, kind = self.function, self.held[source.node["id"]], self.origins.kind(holder_of(source.array))
         start, own_size, table, all_rows = (variable.name for variable in end.variables)
-        behind, known = function.call(CHOSEN_FITS, start, array, kind, "0", "1"), function.call(ELEMENT_FITS, array, start, table, all_rows, "1")
+        behind, known = function.call(CHOSEN_FITS, start, array, kind, "0", size), function.call(ELEMENT_FITS, array, start, table, all_rows, size)
         is_inside = function.unless_lost(own_size, behind, known)
         moved = function.call(POINTER_MOVED, start, array, self.origins.kind(source.node))
-        return f"({is_inside} ? (void)0 : ({''.join(f'{size} = 0ul, ' for size in sizes)}{moved})), "
+        none = "".join([*(f"{name} = 0ul, " for name in all_sizes), *(f"{name} = {function.unless_lost(own_size, size, '0ul')}, " for name in own_sizes)])
+        return f"({is_inside} ? (void)0 : ({none}{moved})), "
