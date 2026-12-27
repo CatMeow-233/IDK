@@ -294,7 +294,7 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-realloc>"
-static void __VERIFIER_leanc_load(char *copy, const char *src);
+static void __VERIFIER_leanc_keep_bytes(char *moved, const char *old);
 static __CPROVER_bool __VERIFIER_leanc_known_size(const char *dst);
 static __CPROVER_size_t __VERIFIER_leanc_zero_symex_does_not_know(void);
 static void leanc_library_errno(void);
@@ -323,7 +323,7 @@ __CPROVER_HIDE:;
     }
     void *moved = malloc((malloc_size & 1) == 2 ? 0 : malloc_size);
     if (moved != (void *)0) {
-        __VERIFIER_leanc_load(moved, ptr);
+        __VERIFIER_leanc_keep_bytes(moved, ptr);
         free(ptr);
     }
     return moved;
@@ -700,6 +700,84 @@ __CPROVER_HIDE:;
     __VERIFIER_leanc_note_block(block, size);
 }
 
+#line 1 "<builtin-library-leanc_known_sizes>"
+static __CPROVER_bool __VERIFIER_leanc_known_offset(const char *pointer);
+
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer-overflow"
+static __CPROVER_bool leanc_library_symex_knows(__CPROVER_size_t size)
+{
+__CPROVER_HIDE:;
+    static char probe[1];
+    return __VERIFIER_leanc_known_offset(probe + size);
+}
+#pragma CPROVER check pop
+
+#line 1 "<builtin-library-leanc_listed_sizes>"
+static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size);
+static void __VERIFIER_leanc_keep_bytes(char *moved, const char *old);
+
+enum { leanc_no_realloc, leanc_realloc_of_null, leanc_realloc_that_moves };
+static int leanc_library_realloc;
+static const char *leanc_library_moved;
+
+static void *leanc_library_filled(void *allocated)
+{
+__CPROVER_HIDE:;
+    if (leanc_library_realloc == leanc_realloc_that_moves) {
+        __VERIFIER_leanc_keep_bytes(allocated, leanc_library_moved);
+    }
+    return allocated;
+}
+
+static void leanc_library_other_size(void)
+{
+__CPROVER_HIDE:;
+    __CPROVER_assert(0, "leanc_model: every block has a size that the model lists");
+    __CPROVER_assume(0);
+}
+
+#line 1 "<builtin-library-leanc_listed_realloc>"
+static __CPROVER_bool __VERIFIER_leanc_known_size(const char *dst);
+static __CPROVER_size_t __VERIFIER_leanc_zero_symex_does_not_know(void);
+static void leanc_library_errno(void);
+void *malloc(__CPROVER_size_t malloc_size);
+void free(void *ptr);
+
+void *leanc_listed_realloc(void *ptr, __CPROVER_size_t malloc_size)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(ptr == 0 || __CPROVER_DYNAMIC_OBJECT(ptr), "realloc argument is dynamic object");
+    leanc_library_errno();
+    if (ptr == 0) {
+        leanc_library_realloc = leanc_realloc_of_null;
+        void *first = malloc(malloc_size);
+        leanc_library_realloc = leanc_no_realloc;
+        return first;
+    }
+    __CPROVER_bool leanc_any_null;
+    if (malloc_size == 0 && leanc_any_null) {
+        free(ptr);
+        return (void *)0;
+    }
+    __CPROVER_bool leanc_any_stays;
+    if (malloc_size <= __CPROVER_OBJECT_SIZE(ptr) && leanc_any_stays) {
+        return ptr;
+    }
+    if (!__VERIFIER_leanc_known_size(ptr) || __CPROVER_OBJECT_SIZE(ptr) == leanc_size_of_a_block_of_any_size) {
+        malloc_size += __VERIFIER_leanc_zero_symex_does_not_know();
+    }
+    leanc_library_moved = ptr;
+    leanc_library_realloc = leanc_realloc_that_moves;
+    void *moved = malloc((malloc_size & 1) == 2 ? 0 : malloc_size);
+    leanc_library_realloc = leanc_no_realloc;
+    leanc_library_moved = (const char *)0;
+    if (moved != (void *)0) {
+        free(ptr);
+    }
+    return moved;
+}
+
 #line 1 "<builtin-library-__atomic_test_and_set>"
 _Bool __atomic_test_and_set(void *ptr, int memorder)
 {
@@ -874,6 +952,22 @@ __CPROVER_HIDE:;
         }
     } else {
         __VERIFIER_leanc_store_into_a_block(dst, bytes, n);
+    }
+}
+
+static void __VERIFIER_leanc_keep_bytes(char *moved, const char *old)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t size = __CPROVER_OBJECT_SIZE(old);
+    if (__VERIFIER_leanc_known_size(moved) && __VERIFIER_leanc_known_size(old) && __CPROVER_OBJECT_SIZE(moved) <= size) {
+        __VERIFIER_leanc_load(moved, old);
+    } else if (__VERIFIER_leanc_one_object(old)) {
+        __CPROVER_array_replace(moved, old);
+    } else {
+        size = __VERIFIER_leanc_size(size);
+        char bytes[size];
+        __VERIFIER_leanc_load(bytes, old);
+        __CPROVER_array_replace(moved, bytes);
     }
 }
 

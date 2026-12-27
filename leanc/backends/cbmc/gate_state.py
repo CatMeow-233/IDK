@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,7 @@ from leanc.backends.cbmc.library_models import (
     library_models,
     refused_calls,
 )
-from leanc.backends.cbmc.object_sizes import object_sizes
+from leanc.backends.cbmc.object_sizes import BlocksOfAnySize, blocks_of_any_size, object_sizes
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
@@ -259,26 +260,45 @@ class CbmcGate:
             objects=lambda: object_sizes(self.tables),
         )
         if self.models is not None:
+            self._keep_blocks_by_size_where_they_help(self.models)
             self.inputs = with_library_models(self.ctx, self.inputs, self.models.text)
             self.details["library_models"]["own"] = list(self.models.functions)
+
+    def _keep_blocks_by_size_where_they_help(self, models: LibraryModels) -> None:
+        if models.with_blocks_by_size is None:
+            return
+        open_blocks = blocks_of_any_size(self.tables)
+        hold_pointers = open_blocks is BlocksOfAnySize.WITH_POINTERS
+        help_here = open_blocks is not BlocksOfAnySize.NONE and not (hold_pointers and models.with_blocks_of_bytes is not None)
+        by_size = partial(models.with_blocks_by_size, hold_pointers=hold_pointers) if help_here else None
+        self.models = replace(models, with_blocks_by_size=by_size)
 
     @property
     def stops_at_a_refused_call(self) -> bool:
         return any(call["function"] in TEXT_WRITERS for call in self.details["library_models"]["refused"])
 
+    def replace_models(self, models: LibraryModels, note: str) -> None:
+        if self.inputs is None:
+            raise ValueError("the CBMC translation units were not prepared")
+        self.models = models
+        self.ctx.pool.discard()
+        self.inputs = with_library_models(self.ctx, self.inputs, models.text)
+        self.note(note)
+
     def use_blocks_of_bytes(self) -> bool:
         if self.models is None or self.models.with_blocks_of_bytes is None:
             return False
-        self.models = LibraryModels(self.models.functions, self.models.with_blocks_of_bytes())
-        self.ctx.pool.discard()
-        self.inputs = with_library_models(self.ctx, self.inputs, self.models.text)
-        self.note(BLOCKS_OF_BYTES_NOTE)
+        self.replace_models(replace(self.models, text=self.models.with_blocks_of_bytes(), with_blocks_of_bytes=None), BLOCKS_OF_BYTES_NOTE)
         return True
 
     def results_that_count(self, run: CbmcRun) -> list[dict] | None:
         models = self.models or LibraryModels((), "")
-        allocators = OWN_ALLOCATORS.intersection(models.functions)
-        return beside_the_block_sizes(run.output.results, allocators, blocks_are_bytes=models.with_blocks_of_bytes is None)
+        return beside_the_block_sizes(
+            run.output.results,
+            OWN_ALLOCATORS.intersection(models.functions),
+            blocks_are_bytes=models.with_blocks_of_bytes is None,
+            sizes_are_listed=models.sizes_are_listed,
+        )
 
     def stopped(self, problem: ToolProblem) -> StageResult:
         self.diagnostics.extend(problem.diagnostics)

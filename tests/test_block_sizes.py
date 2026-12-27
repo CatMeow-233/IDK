@@ -192,11 +192,12 @@ def test_an_undecided_size_of_a_block_of_bytes_hides_no_verdict(
     assert _verify_runs(result) == 2 and BLOCKS_OF_BYTES_NOTE in result.details["notes"]
 
 
-def test_a_timed_out_run_is_not_repeated(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch):
+def test_a_timed_out_run_is_not_repeated_with_blocks_of_bytes(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch):
     result = _gate_with_changed_verify_runs(
         tmp_path, monkeypatch, HALF_IN_CBMC, lambda run: replace(run, proc=replace(run.proc, timed_out=True))
     )
-    assert result.outcome is Outcome.TIMEOUT and _verify_runs(result) == 1, result.summary
+    first_try_blocks_by_size_and_blocks_of_any_size = 3
+    assert result.outcome is Outcome.TIMEOUT and _verify_runs(result) == first_try_blocks_by_size_and_blocks_of_any_size, result.summary
     assert BLOCKS_OF_BYTES_NOTE not in result.details["notes"]
 
 
@@ -204,3 +205,56 @@ def test_the_size_checks_are_no_property_of_the_program(tmp_path, needs_cbmc, ne
     harness = 'int main(void)\n{\n    void *block = malloc(3);\n    LEANC_REACH("made");\n    return block == NULL;\n}\n'
     result = run_cbmc(replay_project(tmp_path, harness, '#include "p.h"\nint twice(int value) { return value; }\n'))
     assert result.outcome is Outcome.INCONCLUSIVE and result.details["properties_total"] == 0, result.summary
+
+
+KEPT, ADDED = "the bytes that stay", "the bytes that realloc adds"
+MOVED = """#include <stdlib.h>
+#include <string.h>
+size_t nondet_size_t(void);
+int main(void)
+{{
+    size_t n = nondet_size_t(), k = nondet_size_t();
+    __CPROVER_assume(n >= 1 && n <= 3 && k < n);
+    {body}
+    return 0;
+}}
+"""
+CLAIMS = f'__CPROVER_assert({{kept}}, "{KEPT}"); __CPROVER_assert({{added}}, "{ADDED}"); free(p);'
+MOVES = {
+    "a cleared block of any size": ("int *p = realloc(calloc(n, sizeof *p), (n + 1) * sizeof *p);", "p[k] == 0", "p[n] != 77"),
+    "a cleared block of a known size": ("char *p = realloc(calloc(200, 1), 200 + n);", "p[199] == 0", "p[200] != 7"),
+    "a known size to any size": ("int *p = malloc(8); p[1] = 5; p = realloc(p, 8 + 4 * n);", "p[1] == 5", "p[2] != 77"),
+    "a known size to a known size": ("int *p = malloc(16); p[3] = 5; p = realloc(p, 32);", "p[3] == 5", "p[5] != 77"),
+    "any size to a known size": ("int *p = malloc(4 * n); p[k] = 5; p = realloc(p, 32);", "p[k] == 5", "p[n] != 77"),
+    "two added bytes": ("char *p = malloc(8); p[7] = 5; p = realloc(p, 32);", "p[7] == 5", "p[24] == p[25]"),
+    "a long set block": ("char *p = malloc(100); memset(p, 0, 100); p = realloc(p, 200);", "p[99] == 0", "p[150] != 7"),
+    "a block that shrinks and grows": (
+        "char *p = malloc(n + 1); p[k] = 5; p[n] = 7; p = realloc(realloc(p, n), n + 1);", "p[k] == 5", "p[n] == 7",
+    ),
+    "one of two blocks": (
+        "char *q = calloc(3, 1), *r = calloc(6, 1), *p = realloc(k ? q : r, 8); free(k ? r : q);", "p[2] == 0 && (k || p[5] == 0)", "p[k ? 3 : 6] != 7",
+    ),
+    "one of two blocks, the longer one first": (
+        "char *q = calloc(6, 1), *r = calloc(3, 1), *p = realloc(k ? q : r, 8); free(k ? r : q);", "p[2] == 0 && (!k || p[5] == 0)", "p[k ? 6 : 3] != 7",
+    ),
+    "a block that ends inside a member": (
+        "struct { long id; struct { int kind; long size; } type; } *p = calloc(10, 1); p = realloc(p, 2 * sizeof *p);",
+        "p[0].id == 0 && ((char *)p)[9] == 0", "((char *)p)[10] != 7",
+    ),
+    "no byte": ("char *p = realloc(malloc(0), n);", "n < 4", "p[0] != 7"),
+}
+
+
+@pytest.mark.parametrize("gate_name", sorted(GATES))
+@pytest.mark.parametrize("name", sorted(MOVES))
+def test_realloc_keeps_the_old_bytes_and_adds_arbitrary_ones(tmp_path, needs_cbmc, monkeypatch, gate_name, name):
+    program, models_of = GATES[gate_name]
+    source, (body, kept, added) = tmp_path / "moved.c", MOVES[name]
+    source.write_text(MOVED.format(body=f"{body} {CLAIMS.format(kept=kept, added=added)}"))
+    monkeypatch.setitem(globals(), "ALLOCATIONS", source)
+    table = parse_symbol_table(run_tool([str(find_cbmc()), str(source), *SHOW_SYMBOL_TABLE], tmp_path).stdout)
+    models = models_of(*called_library_functions([table]), object_sizes([table]))
+    (tmp_path / "library.i").write_text(models.text)
+    done = run_tool([str(find_cbmc()), *program(tmp_path), *MANY_BLOCKS], tmp_path)
+    found = {item["text"]: item["status"] for item in RESULT_RE.finditer(done.stdout) if item["function"] == "main"}
+    assert {text: found.get(text) for text in (KEPT, ADDED)} == {KEPT: PROPERTY_HOLDS, ADDED: PROPERTY_VIOLATED}, done.stdout[-2000:]

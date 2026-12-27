@@ -58,7 +58,8 @@ VIOLATED = FIXTURES / "violated.c"
 TOOL_TIMEOUT_S = 240
 HELPER_SECTIONS = {
     "leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails", "leanc_memory",
-    "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object",
+    "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object", "leanc_known_sizes",
+    "leanc_listed_sizes", "leanc_listed_realloc",
     "leanc_text", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK, HIDDEN_PLACE,
     "leanc_character_class", "leanc_string_to_number", "leanc_range_error_noted", "leanc_range_error_unread",
 }

@@ -55,6 +55,7 @@ __all__ = [
     "prepare_inputs",
     "preprocessed_harness",
     "record_program",
+    "texts_that_note_sizes",
     "with_exact_stores",
     "with_library_models",
     "with_pointer_checks",
@@ -82,6 +83,7 @@ INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
 LIBRARY_UNIT, LITERAL_TEST_UNIT, KNOWN_OBJECT_UNIT = "+library_models.i", "+literal_test.i", "+known_object.i"
 OF_THE_PROBES_SUFFIX = "_of_the_probes"
+LIBRARY_THAT_NOTES_SIZES_UNIT = "+library_models_that_note_sizes.i"
 HIDDEN_PLACE_UNIT = "+hidden_place.i"
 ARRAY_CHECKS_UNIT = "+array_checks.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
@@ -462,6 +464,11 @@ def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -
     models = _write_for_every_run(_build_root(ctx), LIBRARY_UNIT, text)
     others = (path for path in inputs.library if path not in models)
     return replace(inputs, library=(*others, *models), read_by_the_probes={**inputs.read_by_the_probes, **models})
+
+
+def texts_that_note_sizes(ctx: BackendContext, inputs: ProgramInputs, text: str) -> tuple[str, ...]:
+    beside_the_models = (path for path in inputs.library if Path(path).name != LIBRARY_UNIT)
+    return (*inputs.verify, *beside_the_models, _write(_build_root(ctx), LIBRARY_THAT_NOTES_SIZES_UNIT, text))
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:

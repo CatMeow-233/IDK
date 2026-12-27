@@ -36,6 +36,9 @@ CHECKED_POINTER_RE = re.compile(
     rf"(?:cast\()*(?:{KNOWN_OBJECT_CHECK}(?:_place)?|(?P<function>\w+))::(?(function)\$tmp::tmp_statement_expression(?:\$\d+)?|(?:1::)?\w+)"
     r"!\d+@\d+(?:, [^()]*\))*(?: \+ .*)?"
 )
+THROUGH_NO_OBJECT_RE = re.compile(
+    r"(?:symex::invalid_object(?:\$\d+)?|[\w:$]+\$object)[!@#\d]*(?:\.\.\w+|\[\[\d+\]\])*(?: \+ [^,]*)?"
+)
 RENAMING_RE = re.compile(r"[!@#]\d+|\$object\b")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
 READ_THROUGH_RE = re.compile(r"byte_extract_\w+\(.*, pointer_offset\((\w+::[^()]*)\), .*")
@@ -188,10 +191,17 @@ def _judged_accesses(messages: Iterable[dict]) -> Iterator[tuple[str, Sequence[s
     return (access for access in accesses if _is_judged(*access))
 
 
-def unknown_pointers(messages: Iterable[dict], units: Sequence[Unit] | None, *, branches_choose: bool = True) -> list[str]:
+def unknown_pointers(
+    messages: Iterable[dict], units: Sequence[Unit] | None, *, branches_choose: bool = True, through_no_object: bool = True
+) -> list[str]:
     chooses = _a_condition_chooses_a_pointer if branches_choose else _an_assumption_chooses_a_pointer
     chosen = units is None or chooses(units)
-    found = {_shown(pointer, units or ()) for pointer, targets in _judged_accesses(messages) if _object_may_be_missing(targets, chosen=chosen)}
+    found = {
+        _shown(pointer, units or ())
+        for pointer, targets in _judged_accesses(messages)
+        if _object_may_be_missing(targets, chosen=chosen)
+        and (chosen or through_no_object or THROUGH_NO_OBJECT_RE.fullmatch(pointer) is None)
+    }
     return sorted(found.union(pointers_made_from_integers(units or ()) if chosen else ()))
 
 
