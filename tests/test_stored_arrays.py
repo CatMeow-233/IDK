@@ -354,6 +354,12 @@ def test_a_file_that_only_stores_or_moves_a_pointer_is_read_again_beside_an_arra
     assert concerns(flows, {TEXT}) and not concerns(flows, {DATA})
 
 
+def test_only_an_array_inside_an_object_bounds_the_loop_over_a_text(tmp_path):
+    code = "struct line { char text[8]; int used; }; struct cursor { char *at; }; char big[64], *puts_of(char *); void step(struct line *l, struct cursor *c) { c->at = l->text; puts_of(big); }\n"
+    flows = checked_text(tmp_path, code, ()).tells.array_flows
+    assert of_the_length(8) in flows and of_the_length(64) not in flows
+
+
 TEXT, DATA = "member at", "member data"
 
 

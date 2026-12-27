@@ -70,7 +70,7 @@ def through_a_pointer(function: str) -> str:
 
 def lengths_of_arrays(root: dict, texts: TextArrays) -> Iterator[str]:
     arrays = (without_parentheses(children(node)[0]) for node in nodes(root) if ARRAY_DECAY == node.get("castKind") or ADDRESS_OF == node.get("opcode"))
-    return map(of_the_length, filter(None, map(texts.bytes_of_an_array, arrays)))
+    return map(of_the_length, filter(None, map(texts.bytes_of_an_array, filter(texts.arrays.ends_inside_its_object, arrays))))
 
 
 def _reached(steps: Iterable[tuple[str, str]], *starts: str) -> set[str]:
