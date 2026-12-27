@@ -340,8 +340,33 @@ def test_pointers_keep_their_names_where_nothing_reads_them_as_others(tmp_path, 
 ])
 def test_one_unit_decides_for_all(tmp_path, told, keeps_names):
     unit = checked_text(tmp_path, f"{NODES.replace('UNION_MEMBERS', OPERANDS)}void put(Node **n) {{ (*n)->as.number = 0; }}\n", ())
-    assert unit.tells.pointers_in_unions == unit.tells.pointers_beside_others == {"struct node *"} and unit.tells.pointers_between_units == {"put:0 as struct node **"}
+    assert unit.tells.pointers_in_unions == unit.tells.pointers_beside_others == {"struct node *"}
+    assert "put:0 as struct node **" in unit.tells.pointers_between_units
     assert (ADDED_MEMBER in unit.text_beside(told)) is not keeps_names
+
+
+SHARED = "void put(Node **); Node **kept(Node *); extern const Node shelf[]; void each(void (*)(Node *));"
+OTHER_UNITS = {
+    "the same text": (f"{NODES.replace('UNION_MEMBERS', OPERANDS)}{SHARED}", True),
+    "the tag and a length": (f"{NODES.replace('UNION_MEMBERS', OPERANDS)}void put(struct node **n) {{ }} const struct node shelf[3];", True),
+    "a type of its own": ("struct text { char *at; }; struct text *first(void);", True),
+    "another parameter": ("struct text { char *at; }; void put(struct text **);", False),
+    "a parameter of any type": ("void put(void *);", False),
+    "another result": ("struct text { char *at; }; struct node; struct text **kept(struct node *);", False),
+    "another object": ("extern struct text { char *at; } shelf[];", False),
+    "another function that is called back": ("struct text; void each(void (*)(struct text *));", False),
+    "another struct of this name": ("struct node { int kind; union { long number; char *text; } as; };", False),
+    "another type of this name": ("typedef struct text { char *at; } Node;", False),
+}
+
+
+@pytest.mark.parametrize("name", sorted(OTHER_UNITS))
+def test_units_that_read_one_object_as_two_types_lose_the_names(tmp_path, name):
+    other, keeps_names = OTHER_UNITS[name]
+    units = f"{NODES.replace('UNION_MEMBERS', OPERANDS)}{MALLOC}{SHARED}", other
+    first, second = (checked_text(tmp_path / str(number), f"{unit}\n", ()).tells for number, unit in enumerate(units))
+    assert first.pointer_reads.leave_the_names_of(frozenset({"struct node *"}))
+    assert (first | second).pointer_reads.leave_the_names_of(frozenset({"struct node *"})) is keeps_names
 
 
 POINTED = """#include "tally.h"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import reduce
 from math import prod
@@ -125,6 +126,10 @@ class DeclaredTypes:
         place = _PLACE_RE.search(name)
         return self.declared.get(place[0] if place else name, [])
 
+    def meanings(self) -> Iterator[tuple[str, dict, str]]:
+        named = ((name, found.node) for name, declared in self.declared.items() if _PLACE_RE.match(f"{name})") is None for found in declared)
+        yield from ((name, node, self.shape(node) if node["kind"] == RECORD_DECL else self.pointer(name)) for name, node in named)
+
     def pointer(self, name: str) -> str:
         pointee = _POINTEE_RE.match(name)[0]
         around, pointee = "".join(name[len(pointee) :].split()), pointee.strip()
@@ -192,6 +197,10 @@ class DeclaredTypes:
             return f"{f'void {POINTER}' if pointer else INT.name if number.startswith(ENUM) else number} {name}{lengths}"
         parts = " ".join(self.written_out(member, f"{part}{index}", part) for index, member in enumerate(members(record)))
         return f"{record['tagUsed']} {{ {parts} }} {name}{lengths}"
+
+    def shape(self, record: dict) -> str:
+        parts = [(meaning, self.shape(meaning.record) if meaning.record else meaning.pointer or meaning.number) for meaning in map(self.meaning, members(record))]
+        return f"{record['tagUsed']} {{ {' '.join(f'{shape}[{meaning.elements}];' for meaning, shape in parts)} }}"
 
     def pointee(self, pointer: str, node: dict) -> Held:
         return self.held({**node, "type": {"qualType": pointer.removesuffix(POINTER).strip()}}) if pointer.endswith(POINTER) else Held()

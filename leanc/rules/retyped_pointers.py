@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
@@ -13,9 +14,10 @@ from leanc.rules.pointer_bytes import COPIERS, library_name, start_of
 __all__ = ["PointerReads", "pointers_beside_others", "pointers_between_units", "pointers_read_as_others"]
 
 NULL, FROM_A_NUMBER, NEXT_ARGUMENT, VOID = "NullToPointer", "IntegralToPointer", "VAArgExpr", "void"
-STATIC, UNION, MEMBER_IN_USE = "static", "union", "referencedMemberDecl"
+STATIC, UNION, MEMBER_IN_USE, OPEN_PARAMETERS, RESULT = "static", "union", "referencedMemberDecl", "(", "result"
 CASTS_TO_A_POINTER = frozenset({POINTER_CAST, FROM_A_NUMBER})
-UNKNOWN, SHARED_AS = frozenset({UNKNOWN_POINTER}), " as "
+UNKNOWN, SHARED_AS, ANY_LENGTH = frozenset({UNKNOWN_POINTER}), " as ", "[]"
+_LENGTH_RE = re.compile(r"\[\d+\]")
 
 
 @dataclass(frozen=True)
@@ -45,7 +47,7 @@ class _Casts:
         [operand], target = children(cast), self.types.pointer(spelled_type(cast["type"]))
         start = start_of(operand)
         source = self.types.pointer(spelled_type(start["type"]))
-        if source == target or target.endswith(FUNCTION_END) or POINTER not in target or self._is_a_new_block(start):
+        if source == target or POINTER not in target or self._is_a_new_block(start):
             return frozenset()
         if not target.endswith(POINTER):
             return UNKNOWN
@@ -74,18 +76,29 @@ def pointers_beside_others(written: Iterable[dict], types: DeclaredTypes, set_me
     in_use = {node.get(MEMBER_IN_USE) for node in written}.union(set_members)
     unions = [node for node in written if is_a_definition(node) and node["tagUsed"] == UNION and in_use.intersection(member["id"] for member in members(node))]
     pointers = ((pointer, union) for union in unions for pointer in frozenset().union(*(part.pointers for part in types.held_by_the_members(union))))
-    return frozenset(pointer for pointer, union in pointers if pointer == UNKNOWN_POINTER or types.pointers_behind(pointer, union))
+    leads_on = (UNKNOWN_POINTER, FUNCTION_END)
+    return frozenset(pointer for pointer, union in pointers if pointer.endswith(leads_on) or types.pointers_behind(pointer, union))
 
 
 def _shared(node: dict) -> Iterator[tuple[str, str]]:
     if node["kind"] == VAR_DECL:
-        yield node["name"], spelled_type(node["type"])
-    parameters = [part for part in children(node) if part["kind"] == PARAMETER_DECL] if node["kind"] == FUNCTION_DECL else []
-    for number, parameter in enumerate(parameters):
+        yield node["name"], _LENGTH_RE.sub(ANY_LENGTH, spelled_type(node["type"]))
+        return
+    result, _, parameters = node["type"]["qualType"].partition(OPEN_PARAMETERS)
+    yield f"{node['name']}:{RESULT}", node["type"]["qualType"] if parameters.startswith(POINTER) else spelled_type({"qualType": result.strip()})
+    for number, parameter in enumerate(part for part in children(node) if part["kind"] == PARAMETER_DECL):
         yield f"{node['name']}:{number}", spelled_type(parameter["type"])
+
+
+def _can_lead_to_a_pointer(pointer: str, node: dict, types: DeclaredTypes) -> bool:
+    if is_a_definition(node):
+        return any(part.pointers for part in types.held_by_the_members(node))
+    is_open = pointer.startswith(f"{VOID} {POINTER}") or pointer.endswith(FUNCTION_END)
+    return is_open or bool(types.pointers_behind(pointer, node) or types.held({**node, "type": {"qualType": pointer}}).pointers)
 
 
 def pointers_between_units(root: dict, types: DeclaredTypes) -> frozenset[str]:
     external = (node for node in children(root) if node["kind"] in (FUNCTION_DECL, VAR_DECL) and node.get(STORAGE_CLASS_KEY) != STATIC)
-    declared = ((name, types.pointer(spelled), node) for node in external for name, spelled in _shared(node))
-    return frozenset(f"{name}{SHARED_AS}{pointer}" for name, pointer, node in declared if types.pointers_behind(pointer, node))
+    shared = ((name, node, types.pointer(spelled)) for node in external for name, spelled in _shared(node))
+    declared = (*shared, *types.meanings())
+    return frozenset(f"{name}{SHARED_AS}{meaning}" for name, node, meaning in declared if _can_lead_to_a_pointer(meaning, node, types))
