@@ -17,6 +17,7 @@ from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
 from leanc.backends.cbmc.unknown_pointers import (
     COMPUTED,
+    THROUGH_NO_OBJECT,
     UNKNOWN_POINTER_RULE_ID,
     UNKNOWN_POINTERS_DETAIL,
     lost_store,
@@ -298,6 +299,7 @@ READ_FROM_THE_HEAP = {
     ),
     "symex_dynamic::dynamic_object$1#2..next": "a pointer in a block of the heap (dynamic_object$1.next)",
     "put::1::link$object#1": "link in put()",
+    "symex::invalid_object$122!0#1..card": THROUGH_NO_OBJECT,
 }
 
 

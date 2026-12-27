@@ -44,11 +44,12 @@ SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
 READ_THROUGH_RE = re.compile(r"byte_extract_\w+\(.*, pointer_offset\((\w+::[^()]*)\), .*")
 READ_AS_A_BYTE_RE = re.compile(r"cast\((.*), unsignedbv\[8\]\*\)")
 MAX_POINTER_CHARS = 80
-HEAP_SCOPE = "symex_dynamic"
+HEAP_SCOPE, NO_OBJECT_SCOPE = "symex_dynamic", "symex"
 STORING, LOADING = f"{MEMORY_HELPER_PREFIX}store", f"{MEMORY_HELPER_PREFIX}load"
 JUDGED_HELPERS = {STORING: MEMORY_WRITERS | {"bzero"}, LOADING: MEMORY_READERS}
 CHECKED_CALLS = JUDGED_HELPERS.keys() | READERS_OF_THEIR_ARGUMENTS
 COMPUTED = "a computed pointer (to an array element or a _Bool)"
+THROUGH_NO_OBJECT = "a pointer that is read through a pointer without a known object"
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in {function}()"
 UNKNOWN_OBJECT = (
     "CBMC drops a store through a pointer when it does not know every object the pointer may have; assign the pointer instead of choosing "
@@ -81,6 +82,8 @@ def _shown(pointer: str, units: Iterable[Unit]) -> str:
     scope = _scope(pointer)
     if scope in JUDGED_HELPERS:
         return f"a pointer that a memory function gets{_calls_shown(JUDGED_HELPERS[scope], units)}"
+    if scope == NO_OBJECT_SCOPE:
+        return THROUGH_NO_OBJECT
     name = SCOPE_RE.sub("", RENAMING_RE.sub("", READ_AS_A_BYTE_RE.sub(r"\1", pointer)))
     name = without_inserted_names(name.replace("..", ".").replace("[[", "[").replace("]]", "]"))
     shown = COMPUTED if name.startswith(HIDDEN_EXPRESSION) else name[:MAX_POINTER_CHARS]
