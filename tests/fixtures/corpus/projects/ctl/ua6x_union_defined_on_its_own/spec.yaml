@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: ua6x-union-defined-on-its-own
+version: 1
+title: Set a number
+requirement: |
+  Store the value at the place.
+language: {name: c, standard: c17}
+target:
+  function: number_set
+  signature: "void number_set(uint32_t *place, uint32_t value)"
+  returns: {type: "void", description: "nothing"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 4
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]
