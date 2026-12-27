@@ -3,10 +3,12 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Collection
 from dataclasses import replace
+from functools import partial
 
-from leanc.backends.cbmc.argv import JSON_OUTPUT, build_cbmc_argv
-from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, auxiliary_run_problem, snapshot_cwd
+from leanc.backends.cbmc.argv import build_cbmc_argv
+from leanc.backends.cbmc.execution import CbmcRun, ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
+from leanc.backends.cbmc.known_zeros import BYTE_OPERATIONS, keep_the_zeros, listed_byte_operations
 from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
 from leanc.backends.cbmc.lost_stores import UnreadableListing, lost_stores, may_lose_bytes, shortened_records
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
@@ -16,7 +18,6 @@ from leanc.rules.pointer_stores import LostStore
 
 __all__ = ["hold_lost_stores", "run_with_exact_stores"]
 
-BYTE_OPERATIONS = "byte operations"
 LOST_STORES = HeldProblemKind(
     detail_key="store_problem",
     consequence="CBMC can lose bytes of a store that starts inside one member and ends behind it, so this gate cannot pass",
@@ -43,13 +44,9 @@ def _outside_their_objects(run: CbmcRun) -> set[tuple[str, int]]:
 
 
 def _lost(gate: CbmcGate) -> frozenset[LostStore] | ToolProblem:
-    def listing(argv: list[str]) -> str | ToolProblem:
-        proc = gate.ctx.run(argv, limits=replace(gate.limits, drops_indentation=argv[-1] == JSON_OUTPUT), cwd=snapshot_cwd(gate.ctx))
-        gate.invocations.append(proc.to_invocation(TOOL))
-        return auxiliary_run_problem(f"cbmc ({BYTE_OPERATIONS})", proc, gate.limits) or proc.stdout
-
+    argv = build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify"))
     try:
-        return lost_stores(build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify")), gate.tables, listing)
+        return lost_stores(argv, gate.tables, partial(listed_byte_operations, gate, gate.limits))
     except UnreadableListing as unreadable:
         return ToolProblem(Outcome.ERROR, f"the {BYTE_OPERATIONS} that CBMC lists cannot be read: {unreadable}")
 
@@ -82,6 +79,7 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     left = lost
     if isinstance(lost, frozenset):
         gate.inputs = with_exact_stores(gate.ctx, as_written, lost, records)
+        keep_the_zeros(gate)
         left = _lost(gate)
     if left:
         gate.inputs = as_written

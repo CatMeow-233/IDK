@@ -36,6 +36,7 @@ from leanc.backends.cbmc.harness_definitions import (
 )
 from leanc.backends.cbmc.implicit_int import ImplicitIntCheck, check_implicit_int
 from leanc.backends.cbmc.known_objects import run_with_known_objects
+from leanc.backends.cbmc.known_zeros import keep_the_zeros
 from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
 from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay, start_replay_build
 from leanc.backends.cbmc.program_inputs import (
@@ -254,6 +255,7 @@ def _checks_beside_the_verify_run(
 
 
 def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits) -> None:
+    keep_the_zeros(gate)
     gate.reserve_record("verify")
     gate.start_ahead("verify", verify_limits)
     if vacuity_run_wanted(gate.ctx.spec.verification, harness_text) and not gate.stops_at_a_refused_call:

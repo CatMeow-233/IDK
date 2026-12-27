@@ -6,16 +6,45 @@ from pathlib import Path
 import pytest
 from goto_pipeline_support import instrumented, linked, run_tool
 from library_model_support import symbol_table
+from record_layout_support import layout_project
 
+from leanc.backends.cbmc.argv import JSON_OUTPUT
+from leanc.backends.cbmc.gate import run_cbmc
 from leanc.backends.cbmc.library_models import LibraryModels, called_library_functions, inductive_library, library_models
-from leanc.backends.cbmc.listed_blocks import ZEROS_HIDDEN
+from leanc.backends.cbmc.listed_blocks import ZEROS_HIDDEN, without_hidden_zeros
+from leanc.backends.cbmc.lost_stores import names_a_byte_twice
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, PROPERTY_VIOLATED
+from leanc.backends.cbmc.unknown_pointers import FROM_A_CLEARED_BLOCK
+from leanc.foundation.status import Outcome
 from leanc.toolchain.tools import find_cbmc
 
 RESULT_RE = re.compile(r"^\[main\.\S+\] line \d+ (?P<claim>(?:right|wrong): .*|reached): (?P<status>SUCCESS|FAILURE)$", re.M)
 LEFT_RE = re.compile(r"^Generated \d+ VCC\(s\), (?P<left>\d+) remaining after simplification$", re.M)
 OPTIONS = ("--object-bits", "10", "--unwind", "12")
+KNOWN_ZEROS = "known_zeros/+library_models.i"
+TABLE = """#include "w.h"
+#include <stdlib.h>
+#include <string.h>
+static size_t place_of(const char *const *names, size_t room, const char *name)
+{
+    for (size_t i = 0; i < room; i++)
+        if (names[i] != NULL && strcmp(names[i], name) == 0)
+            return i;
+    return room;
+}
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    size_t room = count + 1;
+    struct { size_t used, spare; const char *names[]; } *kept = calloc(1, sizeof *kept + room * sizeof(char *));
+    if (kept == NULL || table == NULL)
+        return 0;
+    STORES
+    unsigned total = place_of(kept->names, room, "a") != room || KEPT ? 9999 : 0;
+    free(kept);
+    return total;
+}
+"""
 REACHED = "reached"
 PROGRAM = """#include <stdint.h>
 #include <stdlib.h>
@@ -77,6 +106,13 @@ OTHER_OBJECTS = {
     "a static member": "memset(({ static struct { int before; unsigned char bytes[1100]; } kept; kept.bytes; }), 0, 1)",
     "a block of a known size": "calloc(1100, 1)", "a block set to zero": "memset(malloc(8 * n), 0, 8 * n)",
     "a cleared block that moves": "realloc(calloc(1, 8 * n), 40)", "a cleared block of a known size that moves": "realloc(calloc(32, 1), 8 * n)",
+}
+APART = {
+    "one constant": ("*(uint32_t *)(p + 4) = 7;", "p[4] == 7 && p[3] == 0", "p[4] == 0"),
+    "side by side": ("*(uint32_t *)p = 1; *(uint32_t *)(p + 4) = v; ", "p[0] == 1 && p[4] == (v & 255)", "p[4] == 0"),
+    "again at once": ("*(uint32_t *)p = 1; *(uint32_t *)p = v;", "p[0] == (v & 255)", "p[0] == 1"),
+    "over a variable": ("*(uint32_t *)p = v; *(uint16_t *)(p + 2) = 7;", "p[1] == (v >> 8 & 255) && p[2] == 7", "p[2] == (v >> 16 & 255)"),
+    "one of two": ("if (v & 1) *(uint32_t *)p = 5; else *(uint16_t *)(p + 2) = 7;", "p[2] == (v & 1 ? 0 : 7)", "p[2] == 7"),
 }
 TWO_CONSTANTS = ("*(uint16_t *)(p + 2) = 5; *(uint32_t *)p = 7;", "p[2] == 0", "p[2] == 5")
 A_BLOCK_OF_NUMBERS = "calloc(1, 2 * n * sizeof(uint32_t))"
@@ -150,14 +186,74 @@ def test_two_constants_that_overlap_leave_everything_reachable(tmp_path, needs_c
 def test_cbmc_keeps_only_the_paths_on_which_both_stores_agree(tmp_path, needs_cbmc, calls):
     _program(tmp_path, BLOCKS["a list"], CALLS[calls])
     models, program = _bounded(tmp_path)
-    found = _claims(tmp_path, program, models.text.replace(ZEROS_HIDDEN, ""))
+    found = _claims(tmp_path, program, without_hidden_zeros(models.text))
     assert found == {**dict.fromkeys(_expected(CALLS[calls]), PROPERTY_HOLDS), REACHED: PROPERTY_VIOLATED}
+
+
+def _zeros_must_be_hidden(directory: Path, name: str, case: tuple[str, str, str], text: str) -> bool:
+    _program(directory, BLOCKS["a list"], {name: case})
+    (directory / "library.i").write_text(text)
+    tables = [symbol_table(directory, "program.c")]
+    return names_a_byte_twice(["program.c", "library.i", *OPTIONS], tables, lambda shown: run_tool([str(find_cbmc()), *shown], directory).stdout)
+
+
+@pytest.mark.parametrize("name", [*NUMBERS, *COPIES, *APART])
+def test_the_zeros_are_hidden_only_where_a_store_covers_a_byte_again(tmp_path, needs_cbmc, name):
+    case = (NUMBERS | COPIES | APART)[name]
+    _program(tmp_path, BLOCKS["a list"], {name: case})
+    models, program = _bounded(tmp_path)
+    for text in dict.fromkeys((models.text, (models.with_blocks_of_bytes or (lambda: models.text))())):
+        known = without_hidden_zeros(text)
+        is_right = _claims(tmp_path, program, known) == _expected({name: case})
+        assert is_right == (name in APART)
+        assert _zeros_must_be_hidden(tmp_path, name, case, known) != is_right
+
+
+def test_the_zeros_are_hidden_where_the_list_cannot_be_read(tmp_path, needs_cbmc):
+    _program(tmp_path, BLOCKS["a list"], APART)
+    models, _ = _bounded(tmp_path)
+    argv, tables = ["program.c", *OPTIONS], [symbol_table(tmp_path, "program.c")]
+    (tmp_path / "library.i").write_text(without_hidden_zeros(models.text))
+    shown = {json: run_tool([str(find_cbmc()), *argv, "library.i", "--show-byte-ops", *json], tmp_path).stdout for json in ((), (JSON_OUTPUT,))}
+
+    def is_hidden(plain: object, typed: object) -> bool:
+        return names_a_byte_twice(argv, tables, lambda listed: typed if JSON_OUTPUT in listed else plain)
+
+    plain, typed = shown[()], shown[(JSON_OUTPUT,)]
+    assert not is_hidden(plain, typed)
+    assert names_a_byte_twice(argv, [], lambda listed: typed if JSON_OUTPUT in listed else plain)
+    assert is_hidden(None, typed) and is_hidden(plain, None) and is_hidden(plain[:-60], typed) and is_hidden(plain, typed[: len(typed) // 2])
 
 
 def test_a_cleared_block_of_longer_elements_needs_no_other_way(tmp_path, needs_cbmc):
     _program(tmp_path, A_BLOCK_OF_NUMBERS, NUMBERS)
     models, program = _bounded(tmp_path)
-    assert _claims(tmp_path, program, models.text) == _claims(tmp_path, program, models.text.replace(ZEROS_HIDDEN, "")) == _expected(NUMBERS)
+    assert _claims(tmp_path, program, models.text) == _claims(tmp_path, program, without_hidden_zeros(models.text)) == _expected(NUMBERS)
+
+
+TABLES = {
+    "constants side by side": ("kept->used = 1; kept->spare = 2;", "kept->used != 1", Outcome.PASS, True),
+    "a constant and an address": ("kept->spare = 2; kept->names[0] = \"b\";", "kept->used != 0", Outcome.PASS, True),
+    "an address at a computed place": ("kept->spare = 2; kept->names[room - 1 - count] = \"b\";", "kept->used != 0", Outcome.PASS, False),
+    "a wrong claim": ("kept->used = 1; kept->spare = 2;", "kept->spare == 2", Outcome.FAIL, True),
+    "a member set twice": ("kept->used = 1; kept->spare = 2; kept->used = table[0];", "count > 0 && kept->used == 77", Outcome.FAIL, False),
+}
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("name", TABLES)
+def test_a_search_in_an_empty_table_passes_where_no_store_covers_another(tmp_path, name):
+    stores, claim, outcome, zeros_are_known = TABLES[name]
+    result = run_cbmc(layout_project(tmp_path, source=TABLE.replace("STORES", stores).replace("KEPT", claim)))
+    assert result.outcome is outcome, result.summary
+    assert any(argument.endswith(KNOWN_ZEROS) for argument in result.details["argv"]["verify"]) == zeros_are_known
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_refused_pointer_from_a_cleared_block_names_the_way_out(tmp_path):
+    stores = "kept->used = 1; kept->spare = 2; kept->used = count;"
+    result = run_cbmc(layout_project(tmp_path, source=TABLE.replace("STORES", stores).replace("KEPT", "0"), timeout_s=5))
+    assert result.outcome is not Outcome.PASS and FROM_A_CLEARED_BLOCK in result.summary
 
 
 @pytest.mark.parametrize("block", KNOWN_BLOCKS)

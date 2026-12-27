@@ -5,10 +5,11 @@ from dataclasses import dataclass, replace
 from leanc.backends.cbmc.exact_stores import hold_lost_stores
 from leanc.backends.cbmc.execution import MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
+from leanc.backends.cbmc.known_zeros import keep_the_zeros
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import with_pointer_checks
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, listed, unknown_pointers, unproved_pointers
+from leanc.backends.cbmc.unknown_pointers import FROM_A_CLEARED_BLOCK, UNKNOWN_POINTERS_DETAIL, listed, unknown_pointers, unproved_pointers
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
@@ -49,6 +50,7 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks, *, may_be_numbers: bool)
     if checked is None:
         return []
     gate.inputs = checked
+    keep_the_zeros(gate)
     run, problem = gate.execute_checked("pointers")
     if problem is None and ran_out_of_memory(run):
         problem = ToolProblem(Outcome.ERROR, OUT_OF_MEMORY.format(memory_mb=gate.limits.memory_mb))
@@ -80,7 +82,7 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     if isinstance(checked, ToolProblem):
         gate.details[UNKNOWN_POINTERS_DETAIL] += found
         first = NOTHING_WRONG if holds else MAY_BE_WRONG
-        why = WHY_A_SECOND_RUN.format(problem=checked.summary, pointers=listed(found), first=first)
+        why = WHY_A_SECOND_RUN.format(problem=checked.summary, pointers=listed(found), first=first) + FROM_A_CLEARED_BLOCK * gate.clears_blocks_of_any_size
         gate.hold_problem(POINTER_RUN, replace(checked, summary=why))
     else:
         gate.refuse_pointers(found, checked, are_copied=bool(copied.names))

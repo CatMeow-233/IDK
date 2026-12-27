@@ -445,13 +445,14 @@ def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch)
     monkeypatch.setattr(exact_stores, "_lost", lambda *_: left.pop(0))
     monkeypatch.setattr(exact_stores, "with_exact_stores", lambda *_: "exact texts")
     done = []
+    monkeypatch.setattr(exact_stores, "keep_the_zeros", lambda gate: done.append(gate.inputs))
     gate = SimpleNamespace(
         inputs=SimpleNamespace(unconverted=None, read=()), ctx=SimpleNamespace(pool=SimpleNamespace(discard=lambda: done.append("discard"))),
         runs={"verify": first}, note=done.append, execute_checked=lambda mode: (exact, None), results_that_count=lambda run: ["counts"],
     )
     assert exact_stores.run_with_exact_stores(gate, first) == (exact, None)
     assert (gate.runs["verify"], exact.output.results, gate.inputs) == (exact, ["counts"], "exact texts")
-    assert done[0] == "discard" and "src/w.c:12" in done[1]
+    assert done[:2] == ["exact texts", "discard"] and "src/w.c:12" in done[2]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

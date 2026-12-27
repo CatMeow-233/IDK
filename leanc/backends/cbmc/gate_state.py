@@ -274,6 +274,10 @@ class CbmcGate:
         self.models = replace(models, with_blocks_by_size=by_size)
 
     @property
+    def clears_blocks_of_any_size(self) -> bool:
+        return bool(self.inputs.with_known_zeros) and blocks_of_any_size(self.tables) is not BlocksOfAnySize.NONE
+
+    @property
     def stops_at_a_refused_call(self) -> bool:
         return any(call["function"] in TEXT_WRITERS for call in self.details["library_models"]["refused"])
 
@@ -373,7 +377,7 @@ class CbmcGate:
     def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False) -> None:
         self.details[UNKNOWN_POINTERS_DETAIL] += found
         if found:
-            diagnostic = unknown_pointer_diagnostic(found, places, are_copied=are_copied)
+            diagnostic = unknown_pointer_diagnostic(found, places, are_copied=are_copied, may_be_cleared=self.clears_blocks_of_any_size)
             self.diagnostics.append(diagnostic)
             self.gap_reasons.append(diagnostic.message)
             in_the_harness = pointers_the_harness_leaves_open(self.inputs.trees[-1]) if self.inputs.trees else []

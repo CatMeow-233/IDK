@@ -17,6 +17,7 @@ __all__ = [
     "realloc_by_size",
     "sizes_that_occur",
     "with_blocks_by_size",
+    "without_hidden_zeros",
 ]
 
 BlockSizes = Mapping[str, tuple[int, ...]]
@@ -97,9 +98,13 @@ def realloc_by_size(sections: Mapping[str, str]) -> str:
     return sections[LISTED_REALLOC].replace(LISTED_REALLOC, MOVING_ALLOCATOR)
 
 
+def without_hidden_zeros(models: str) -> str:
+    return models.replace(ZEROS_HIDDEN, "")
+
+
 def with_blocks_by_size(models: str, sections: Mapping[str, str], sizes: BlockSizes | None, *, hold_pointers: bool = False) -> str:
     chosen = _noting_the_sizes() if sizes is None else _choosing_by_size(sizes, hold_pointers)
-    by_size = models.replace(ZEROS_HIDDEN, "").replace(BLOCK_OF_ANY_SIZE, BLOCK_BY_SIZE)
+    by_size = without_hidden_zeros(models).replace(BLOCK_OF_ANY_SIZE, BLOCK_BY_SIZE)
     return sections[KNOWN_SIZES] + sections[LISTED_SIZES] + chosen + by_size
 
 

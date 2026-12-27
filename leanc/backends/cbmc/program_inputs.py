@@ -17,6 +17,7 @@ from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, Who
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.library_models import array_check_model, hidden_place_model, known_object_model, without_text_scans
+from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
@@ -83,6 +84,7 @@ INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
 LIBRARY_UNIT, LITERAL_TEST_UNIT, KNOWN_OBJECT_UNIT = "+library_models.i", "+literal_test.i", "+known_object.i"
 LIBRARY_OF_THE_PROBES_UNIT = "+library_models_of_the_probes.i"
+KNOWN_ZEROS_DIR = "known_zeros"
 LIBRARY_THAT_NOTES_SIZES_UNIT = "+library_models_that_note_sizes.i"
 HIDDEN_PLACE_UNIT = "+hidden_place.i"
 ARRAY_CHECKS_UNIT = "+array_checks.i"
@@ -103,6 +105,8 @@ class ProgramInputs:
     order: OpenOrder | None = None
     library: tuple[str, ...] = ()
     read_by_the_probes: Mapping[str, str] = field(default_factory=dict)
+    with_known_zeros: Mapping[str, str] = field(default_factory=dict)
+    zeros_are_known: bool = False
     read: tuple[tuple[_Unit, ReadUnit], ...] = ()
     program: WholeProgram = WholeProgram()
 
@@ -111,9 +115,11 @@ class ProgramInputs:
         return self.vacuity or self.verify
 
     def for_mode(self, mode: Mode) -> tuple[str, ...]:
+        models = self.with_known_zeros if self.zeros_are_known else {}
+        library = tuple(models.get(path, path) for path in self.library)
         if mode in VERIFY_MODES:
-            return self.verify + self.library
-        library = tuple(self.read_by_the_probes.get(path, path) for path in self.library)
+            return self.verify + library
+        library = tuple(self.read_by_the_probes.get(path, path) for path in library)
         if mode != VACUITY_MODE:
             return self.verify + library
         if not self.vacuity:
@@ -437,6 +443,7 @@ def _written_again(ctx: BackendContext, inputs: ProgramInputs, reads: Iterable[R
         verify=tuple(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, unit.verify) for unit in units),
         vacuity=tuple(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, unit.vacuity) for unit in units if unit.vacuity is not None),
         library=(*inputs.library, library),
+        zeros_are_known=False,
         read=read,
     )
 
@@ -454,11 +461,25 @@ def with_exact_stores(ctx: BackendContext, inputs: ProgramInputs, lost: Collecti
     return _written_again(ctx, inputs, exact, STORES_SUFFIX, _write(_build_root(ctx), HIDDEN_PLACE_UNIT, hidden_place_model()))
 
 
-def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
-    root, without_scans = _build_root(ctx), without_text_scans(text)
+def _written_models(ctx: BackendContext, text: str, directory: str = "") -> tuple[str, dict[str, str]]:
+    root, without_scans = _build_root(ctx) / directory, without_text_scans(text)
     models = _write(root, LIBRARY_UNIT, text)
-    of_the_probes = {} if without_scans == text else {models: _write(root, LIBRARY_OF_THE_PROBES_UNIT, without_scans)}
-    return replace(inputs, library=(*(path for path in inputs.library if path != models), models), read_by_the_probes=of_the_probes)
+    return models, {} if without_scans == text else {models: _write(root, LIBRARY_OF_THE_PROBES_UNIT, without_scans)}
+
+
+def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
+    models, of_the_probes = _written_models(ctx, text)
+    with_known_zeros, known = {}, without_hidden_zeros(text)
+    if known != text:
+        with_known_zeros[models], also = _written_models(ctx, known, KNOWN_ZEROS_DIR)
+        of_the_probes |= also
+    return replace(
+        inputs,
+        library=(*(path for path in inputs.library if path != models), models),
+        read_by_the_probes=of_the_probes,
+        with_known_zeros=with_known_zeros,
+        zeros_are_known=False,
+    )
 
 
 def texts_that_note_sizes(ctx: BackendContext, inputs: ProgramInputs, text: str) -> tuple[str, ...]:
