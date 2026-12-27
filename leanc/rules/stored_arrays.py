@@ -80,12 +80,13 @@ def refuse_structs_as_texts(root: dict, texts: TextArrays, followed: Collection[
 
 def _noted_at_the_start(origins: Origins, value: dict) -> Iterator[str]:
     spelled, is_in_a_literal = origins.texts.arrays.on_one_line, any(node["kind"] == COMPOUND_LITERAL for node in nodes(value))
-    place = f"{AS_A_PLACE}({spelled(value)})"
     for source in sources(value):
+        if not origins.names_an_array(source) and not is_a_place_without_an_array(source):
+            continue
+        place = f"{AS_A_PLACE}({spelled(value)})"
         if not origins.names_an_array(source):
-            if is_a_place_without_an_array(source):
-                unknown = ", ".join((place, *NOTHING, *NOTHING, origins.kind(value)))
-                yield f"{POINTERS_SEEN_EVERYWHERE}(); " if is_in_a_literal else f"{ARRAY_STORED}({unknown}); "
+            unknown = ", ".join((place, *NOTHING, *NOTHING, origins.kind(value)))
+            yield f"{POINTERS_SEEN_EVERYWHERE}(); " if is_in_a_literal else f"{ARRAY_STORED}({unknown}); "
             continue
         if is_in_a_literal:
             raise RefusedCode(IN_A_FILE_SCOPE_LITERAL, source_offset(value))
