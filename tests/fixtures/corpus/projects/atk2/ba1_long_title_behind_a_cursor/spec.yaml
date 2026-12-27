@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: ba1-long-title-behind-a-cursor
+version: 1
+title: a title behind a kept pointer
+requirement: |
+  Set the title of a page through a cursor that is kept in a struct.
+language: {name: c, standard: c17}
+target:
+  function: page_title
+  signature: "int page_title(struct page *p, const char *text)"
+  returns: {type: "int", description: "as the harness asserts"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 5
+  timeout_s: 300
+  unwindset: {strcpy.0: 68, strlen.0: 68}
+gates: [compile, sanitizer, cbmc]

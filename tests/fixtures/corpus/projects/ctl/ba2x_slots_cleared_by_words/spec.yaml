@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: ba2x-slots-cleared-by-words
+version: 1
+title: slots cleared by words
+requirement: |
+  Clear records that hold a pointer, 8 bytes at a time.
+language: {name: c, standard: c17}
+target:
+  function: slots_reset
+  signature: "int slots_reset(struct slot *slots, size_t count)"
+  returns: {type: "int", description: "as the harness asserts"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 90
+gates: [compile, sanitizer, cbmc]
