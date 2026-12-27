@@ -128,7 +128,7 @@ class _Types:
             lengths = pointers["lengths"] if pointers else "".join(_LENGTHS_RE.findall(name))
             element = name.removesuffix(lengths).strip()
             most = max(most, *map(int, _NUMBER_RE.findall(name if ATTRIBUTE in name else lengths)), 0)
-            if pointers or element.endswith(POINTER) or ATTRIBUTE in name:
+            if pointers or element.endswith(POINTER):
                 return _Meaning(most)
             place = _PLACE_RE.search(element)
             known = [found for found in self.declared.get(place[0] if place else element, ()) if found.known_from <= at <= found.end_of_the_scope]
