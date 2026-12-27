@@ -133,6 +133,7 @@ def test_the_record_of_a_first_try_that_is_stopped_does_not_depend_on_the_number
     monkeypatch.setattr(context, "memory_budget_mb", lambda: 1 << 20)
     monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", LONG_ENOUGH_ON_A_BUSY_MACHINE_S)
     monkeypatch.setattr(block_size_search, "FIRST_TRY_S", 0.5)
+    monkeypatch.setattr(block_size_search, "COSTLY_ARRAYS_S", 0.0)
     wall_clock_out_of_reach(monkeypatch)
     root = approved(CORPUS / "ctl" / "hb3x_text_that_grows")
     one_after_the_other = verified(root, 1)

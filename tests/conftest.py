@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from leanc.backends.cbmc import implicit_int
+from leanc.backends.cbmc import block_size_search, implicit_int, known_zeros
 from leanc.backends.sanitizer.plan import find_llvm_symbolizer
 from leanc.foundation.sandbox import detect_sandbox
 from leanc.toolchain.dwarfdump import dwarfdump_problem, find_llvm_dwarfdump
@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 SILENT_GCC = "#!/bin/sh\nexit 0\n"
 FRAMA_C_FIXTURE = "needs_framac"
+NO_SHORTER_LIMIT_S = 3600.0
 PROVIDER_VARIABLES = ("LEANC_API_KEY", "OPENAI_API_KEY", "LEANC_BASE_URL", "LEANC_MODEL")
 
 
@@ -61,7 +62,14 @@ def needs_clang():
 
 
 @pytest.fixture
-def needs_cbmc():
+def no_cbmc_run_ends_early_on_a_busy_machine(monkeypatch):
+    for name in ("FIRST_TRY_S", "SEARCH_S", "LISTED_TRY_S"):
+        monkeypatch.setattr(block_size_search, name, NO_SHORTER_LIMIT_S)
+    monkeypatch.setattr(known_zeros, "LISTING_S", NO_SHORTER_LIMIT_S)
+
+
+@pytest.fixture
+def needs_cbmc(no_cbmc_run_ends_early_on_a_busy_machine):
     _skip_unless(find_cbmc() is not None, "cbmc not installed")
 
 

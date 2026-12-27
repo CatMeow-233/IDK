@@ -366,12 +366,12 @@ def test_the_order_of_the_verify_runs(tmp_path, needs_cbmc, needs_dwarfdump, mon
 
 
 @pytest.mark.parametrize("sizes_are_listed", [False, True])
-def test_the_runs_after_the_verify_run_get_the_time_of_a_first_try_too(tmp_path, sizes_are_listed):
+def test_the_runs_after_the_verify_run_get_the_time_of_a_first_try_too(tmp_path, monkeypatch, sizes_are_listed):
+    monkeypatch.setattr(block_size_search, "FIRST_TRY_S", 5.0)
     gate = CbmcGate.start(replay_project(tmp_path, SIMPLE))
     gate.models = LibraryModels((), "", of_any_size=LibraryModels((), "") if sizes_are_listed else None)
     verify_run = SimpleNamespace(proc=SimpleNamespace(cpu_s=4.0, earlier=()))
-    first_try_s = block_size_search.FIRST_TRY_S if sizes_are_listed else 0.0
-    assert cbmc_gate._extra_run_limits(gate, verify_run).timeout_s == 4.0 + first_try_s
+    assert cbmc_gate._extra_run_limits(gate, verify_run).timeout_s == (9.0 if sizes_are_listed else 4.0)
 
 
 LIST_OF_POINTERS = """#include "p.h"
