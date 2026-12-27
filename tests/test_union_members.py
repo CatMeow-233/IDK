@@ -140,6 +140,13 @@ CASES = {
     "a union that typeof defines": (
         "__typeof__(union { word words[2]; byte bytes[8]; }) m = {{v, 1}}; for (int i = 0; i < 1; i++) m.words[i] ^= 5;", "m.bytes[0] == (byte)(v ^ 5)", "m.bytes[0] == (byte)v",
     ),
+    "texts that start a union with pointers": (
+        """struct kid { int k; } kid = {5}; union small { char tag[4]; double *d; struct { struct kid *p; long c; } l; };
+        struct { int kind; union small u; int after; } s = {1, {{"xyz"}}, 2};
+        union small a = {"abc"}, b = {{"abc",}}, c = {.tag = {"abc"}}, d[2] = {{"ab" "c"}, {.l = {&kid, 1}}}; a.tag[0] = v;""",
+        "a.tag[0] == (char)v && b.tag[1] == 'b' && c.tag[2] == 'c' && d[0].tag[2] == 'c' && d[1].l.p->k == 5 && s.u.tag[1] == 'y' && s.after == 2",
+        "a.tag[0] == 'a'",
+    ),
     "a type that is named after itself": (
         "typedef enum { NONE, ONE, TWO } state; typedef int number; typedef struct { state now; state *next; } step; union { step step; state states[2]; byte bytes[8]; } u = {{ONE, 0}}; "
         "for (int i = 0; i < 2; i++) u.states[i] = (state)(u.states[i] + (int)(v & 1));", "u.bytes[0] == 1 + (v & 1) && u.step.now == 1 + (v & 1)", "u.bytes[0] == 1 + 2 * (v & 1)",
@@ -153,6 +160,7 @@ CASES = {
 RIGHT_TODAY = {
     "two bytes swapped", "a union in a struct in a union", "numbers of several widths", "bit-fields", "a float beside a number", "unions that a cast and a literal define",
     "a type that is named after itself",
+    "texts that start a union with pointers",
 }
 OPTIONS = ("--unwind", "9", "--unwinding-assertions", "--object-bits", "10", "--pointer-check")
 

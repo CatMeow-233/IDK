@@ -15,6 +15,7 @@ from leanc.rules.declared_types import POINTER_SIZE, UNKNOWN_POINTER, DeclaredTy
 from leanc.rules.initialisers import DESIGNATOR_STARTS, INITIALISED_MEMBER_OF_A_UNION, OPEN, without_digraphs
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.library_models import MOVING_ALLOCATOR
+from leanc.rules.memory_places import STRING_LITERAL
 from leanc.rules.pointer_bytes import library_name
 from leanc.rules.retyped_pointers import PointerReads, pointers_beside_others, pointers_between_units, pointers_read_as_others
 
@@ -136,11 +137,17 @@ class _Unit:
 
     def with_its_own_braces(self, initialiser: dict, designator: str = "") -> Iterator[Wrap]:
         for value in filter(has_source, children(initialiser)):
-            begin = source_offset(value)
+            begin, end = self._with_the_braces_of_a_string(initialiser, value)
             is_named = self.code.startswith(DESIGNATOR_STARTS, begin) or self.code[:begin].rstrip().endswith(DESIGNATED)
             if not is_named:
                 inner = 1 if value["kind"] == INITIALISER_LIST and not self.code.startswith(OPEN, begin) else 0
-                yield Wrap(begin, end_offset(value), f"{OPEN}{designator}{OPEN * inner}", CLOSE * (1 + inner))
+                yield Wrap(begin, end, f"{OPEN}{designator}{OPEN * inner}", CLOSE * (1 + inner))
+
+    def _with_the_braces_of_a_string(self, initialiser: dict, value: dict) -> tuple[int, int]:
+        begin, end = source_offset(value), end_offset(value)
+        opened = len(self.code[:begin].rstrip()) - 1
+        is_in_braces = value["kind"] == STRING_LITERAL and self.code[opened] == OPEN and opened > source_offset(initialiser)
+        return (opened, self.code.index(CLOSE, end) + 1) if is_in_braces else (begin, end)
 
     def longest_member_first(self, union: dict) -> str:
         first, *others = members(union)
