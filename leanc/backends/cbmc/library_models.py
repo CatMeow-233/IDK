@@ -12,7 +12,7 @@ from leanc.backends.cbmc.listed_blocks import BlockSizes, beside_the_listed_size
 from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.properties import tally_properties
-from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES
+from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES, components
 from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.backends.cbmc.text_models import CHECKS_ON_AGAIN, with_formats_read, with_formats_written
 from leanc.foundation.models import Diagnostic, Location
@@ -417,7 +417,7 @@ def _held(table: SymbolTable, node: Any, seen: frozenset[str] = frozenset()) -> 
     elif node_id(node) == ARRAY_TYPE_ID:
         for part in operands(node):
             yield from _held(table, part, seen)
-    for component in operands(named_sub(node, "components")):
+    for component in components(node):
         yield component
         yield from _held(table, named_sub(component, "type"), seen)
 

@@ -4,7 +4,7 @@ import copy
 import re
 from typing import Any
 
-from leanc.backends.counterexample.json_fields import as_dict, as_int, as_list
+from leanc.backends.counterexample.json_fields import as_dict, as_int, as_list, named_member
 from leanc.backends.counterexample.names import (
     clean_name,
     clean_type,
@@ -62,7 +62,7 @@ def _is_padding_member(member: dict) -> bool:
 
 
 def _render_struct(members: list, depth: int, max_elements: int) -> str:
-    fields = [member for member in members if isinstance(member, dict) and not _is_padding_member(member)]
+    fields = [member for member in map(named_member, members) if member and not _is_padding_member(member)]
     parts = [
         f".{field.get('name', UNKNOWN_VALUE)}={_render(field.get('value'), depth + 1, max_elements)}"
         for field in fields[:max_elements]
@@ -145,7 +145,7 @@ def _member_slot(node: dict, name: str) -> dict | None:
     members = node.get("members")
     if not isinstance(members, list):
         return None
-    slot = next((member for member in members if isinstance(member, dict) and member.get("name") == name), None)
+    slot = next((member for member in map(named_member, members) if member.get("name") == name), None)
     if slot is None:
         slot = {"name": name, "value": {}}
         members.append(slot)

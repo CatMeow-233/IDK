@@ -6,8 +6,11 @@ from typing import Any
 
 from leanc.backends.cbmc.symbol_table import SOURCE_LOCATION_KEY, Symbol, SymbolTable, named_sub, node_id
 from leanc.rules.record_layout import BITS_PER_BYTE, Member, Record, RecordKind, RecordSet, record_label
+from leanc.rules.union_arrays import ADDED_MEMBER, MARK_OF_AN_ADDED_RECORD
 
-__all__ = ["BIT_FIELD_TYPE", "COMPLEX_TYPE", "RECORD_TAG_TYPES", "SEQUENCE_TYPES", "TypeSizes", "UnreadableType", "cbmc_records"]
+__all__ = [
+    "BIT_FIELD_TYPE", "COMPLEX_TYPE", "RECORD_TAG_TYPES", "SEQUENCE_TYPES", "TypeSizes", "UnreadableType", "cbmc_records", "components",
+]
 
 RECORD_KINDS = {"struct": RecordKind.STRUCT, "union": RecordKind.UNION}
 RECORD_TAG_TYPES = frozenset({"struct_tag", "union_tag"})
@@ -34,10 +37,22 @@ def _only_sub(node: Any) -> Any:
     return sub[0]
 
 
-def _components(node: Any) -> list[Any]:
+def _all_components(node: Any) -> list[Any]:
     listed = named_sub(node, "components")
     sub = listed.get("sub") if isinstance(listed, dict) else None
     return list(sub) if isinstance(sub, list) else []
+
+
+def _is_named(component: Any, prefix: str) -> bool:
+    return (node_id(named_sub(component, "name")) or "").startswith(prefix)
+
+
+def components(node: Any) -> list[Any]:
+    return [component for component in _all_components(node) if not _is_named(component, ADDED_MEMBER)]
+
+
+def _is_added(record: Any) -> bool:
+    return any(_is_named(component, MARK_OF_AN_ADDED_RECORD) for component in _all_components(record))
 
 
 @dataclass
@@ -70,9 +85,9 @@ class TypeSizes:
         if type_id == COMPLEX_TYPE:
             return COMPLEX_PARTS * self.width(_only_sub(node), depth + 1)
         if type_id == "struct":
-            return sum(self.width(named_sub(c, "type"), depth + 1) for c in _components(node))
+            return sum(self.width(named_sub(c, "type"), depth + 1) for c in _all_components(node))
         if type_id == "union":
-            return max((self.width(named_sub(c, "type"), depth + 1) for c in _components(node)), default=0)
+            return max((self.width(named_sub(c, "type"), depth + 1) for c in _all_components(node)), default=0)
         raise UnreadableType(f"the type id {type_id!r}")
 
     @staticmethod
@@ -96,7 +111,7 @@ class TypeSizes:
             starts = range(begin, begin + self.width(node), self.width(element)) if self.shifted_bit_fields(element) else ()
             return [field for start in starts for field in self.shifted_bit_fields(element, start)]
         found = []
-        for component in _components(node):
+        for component in components(node):
             member = named_sub(component, "type")
             found += self.shifted_bit_fields(member, begin)
             begin += self.width(member) if node_id(node) == "struct" else 0
@@ -117,7 +132,7 @@ class TypeSizes:
         sequential = node_id(node) == "struct"
         found: list[Member] = []
         offset = base
-        for component in _components(node):
+        for component in components(node):
             member_type = named_sub(component, "type")
             width = self.width(member_type)
             anonymous = named_sub(component, "anonymous") is not None
@@ -175,7 +190,8 @@ def cbmc_records(table: SymbolTable, cwd: str) -> RecordSet:
     types = TypeSizes(table)
     records: dict[str, Record] = {}
     for symbol in table.values():
-        if symbol.is_type and symbol.type_id in RECORD_KINDS and named_sub(symbol.type_node, "incomplete") is None:
+        is_complete = symbol.is_type and symbol.type_id in RECORD_KINDS and named_sub(symbol.type_node, "incomplete") is None
+        if is_complete and not _is_added(symbol.type_node):
             records[symbol.name] = _record(symbol, types, cwd)
     typedefs: dict[str, Record] = {}
     for symbol in table.values():
