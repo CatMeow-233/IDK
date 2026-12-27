@@ -128,9 +128,10 @@ class _Unit:
         raise RefusedCode(f"the end of the declaration `{shortened(self.code[begin:])}` cannot be found", begin)
 
     def name_in_the_union(self, member: dict) -> str:
-        while "name" not in member:
-            member = _members(self.types.meaning(spelled_type(member["type"])).records[0])[0]
-        return member["name"]
+        if member.get("name"):
+            return member["name"]
+        inside = (part for record in self.types.meaning(spelled_type(member["type"])).records for part in _members(record))
+        return next(filter(None, map(self.name_in_the_union, inside)), "")
 
     def members_before_the_array(self, member: dict) -> str:
         meaning = self.types.meaning(spelled_type(member["type"]))

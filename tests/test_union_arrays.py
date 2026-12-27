@@ -163,6 +163,12 @@ CASES = {
         "h.at[1].x == 3 && h.at[0].y == 2 && h.at[69].y == 0",
         "a.raw[2] == a.raw[0] || c.raw[1] == c.raw[0] || h.at[1].x == h.at[0].x",
     ),
+    "initialisers of unnamed members": (
+        "union { struct { byte kind, n; char raw[100]; int end; }; unsigned word; struct { struct {}; byte deep[80]; }; } u = {.kind = 1, .n = 2, "
+        '.raw = {3, 4}, .end = 5}, t = {{1, 2, "xy", 6}}, w = {.word = 0x0201};',
+        "u.kind == 1 && u.n == 2 && u.raw[1] == 4 && u.raw[2] == 0 && u.end == 5 && u.deep[3] == 4 && t.raw[1] == 121 && t.end == 6 && "
+        "w.kind == 1 && w.n == 2 && w.raw[0] == 0", "u.raw[1] == u.raw[0] || w.kind == w.n",
+    ),
 }
 RIGHT_TODAY = {f"64 elements of {type}" for type in ELEMENTS} | {
     "a union in a union", "a heap block of an unknown size", "a cast over other memory",
