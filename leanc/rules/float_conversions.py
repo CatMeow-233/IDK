@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from leanc.rules.clang_tree import BIT_FIELD_MARK, IMPLICIT_CAST, INITIALISER_LIST, IntegerType, Wrap, children, nodes, spelled_type
+from leanc.rules.clang_tree import IMPLICIT_CAST, INITIALISER_LIST, IntegerType, Wrap, children, spelled_type
 from leanc.rules.constant_values import DOUBLE, FLOAT, FLOAT_TO_INTEGER, EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, OUT_OF_RANGE, checked_value
 
@@ -28,11 +28,10 @@ def _initialises_a_record(node: dict) -> bool:
 
 def float_to_integer_checks(code: EvaluatedCode) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
-    has_bit_fields = any(node.get(BIT_FIELD_MARK) for node in nodes(code.root))
     listed: set[int] = set()
     for node, is_constant in code.evaluated:
         kind = code.integers.get(spelled_type(node.get("type")))
-        if has_bit_fields and _initialises_a_record(node):
+        if _initialises_a_record(node):
             listed |= {id(element) for element in children(node) if element["kind"] == IMPLICIT_CAST}
         if node.get("castKind") != FLOAT_TO_INTEGER:
             continue

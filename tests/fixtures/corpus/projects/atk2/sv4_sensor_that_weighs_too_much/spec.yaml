@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: sv4-sensor-that-weighs-too-much
+version: 1
+title: Load of a sensor
+requirement: |
+  The load of a sensor in percent, and one more where it is valid.
+language: {name: c, standard: c17}
+target:
+  function: load
+  signature: "unsigned load(const struct sensor *sensor)"
+  returns: {type: "unsigned", description: "the load"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no undefined behaviour", checks: [bounds, pointer, signed-overflow]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 6
+  timeout_s: 120
+inductive:
+  harness: inductive/h.c
+  contracts: inductive/loops.json
+  functions: [load]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

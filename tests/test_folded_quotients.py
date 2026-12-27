@@ -40,7 +40,8 @@ WRONG = {
 RIGHT = {"float": [(1.0, 3.0), (_single(0.1), _single(0.7)), (6.0, 2.0)], "double": [(1.0, 3.0), (0.1, 0.7), (1e300, 0.3)]}
 WAYS = {
     "literals": "return {a} / {b};", "variables": "{t} a = {a}, b = {b}; return a / b;", "a constant table": "static const {t} t[2] = {{1, {b}}}; {t} r = 0; for (int n = 0; n < 2; n++) r = {a} / t[n]; return r;",
-    "in place": "{t} t[2] = {{{a}, 0}}, *p = t; p[one - 1] /= {b}; return t[0];", "an argument": "return divided({a}, {b});", "a static initialiser": "static const {t} r = {a} / {b}; return r;",
+    "in place": "{t} t[2] = {{{a}, 0}}, *p = t; p[one - 1] /= {b}; return t[0];",
+    "an argument": "return divided({a}, {b});", "a static initialiser": "static const {t} r = {a} / {b}; return r;",
     "a member": "struct {{ {t} a, b; }} s = {{.a = {a}}}; s.b = {b}; return s.a / s.b;", "a quotient of a quotient": "return {a} / ({b} / 1) / 1;", "a file constant": "return kept;",
     "behind a branch": "{t} a = {a}; if (one > 5) a = 7; return a / {b};", "an initialiser with a size": "static {t} r = {a} / ({b} * sizeof(char)); return r;",
     "an unknown dividend": "{t} a = {a}; if (one > 1) a = 2 * a; return a / {b};",
@@ -117,3 +118,13 @@ def test_only_a_quotient_that_cbmc_folds_wrongly_changes_a_constant(tmp_path):
     text = f'# 1 "{SOURCE}"\nstatic const float right = 1.0f / 3, wrong = 1.29f / 0.33f; enum {{ N = (int)(7.0 / 2) }}; static double none = 0.0 / 5;\n'
     read = checked_text(tmp_path, text, ())
     assert read.text == text.replace("1.29f / 0.33f", "(0 ? 1.29f / 0.33f : 0x1.f45d160000000p+1f)")
+
+
+def test_a_quotient_in_a_place_that_is_named_once_is_right_too(tmp_path):
+    steps = "float t[2] = {1.29f, 2.58f}, *p = t; *p++ /= 2.64f; *p++ /= 5.28f; double d[1] = {0.3}; int n = 0; d[n++] /= 0.7;"
+    text = (
+        f'# 1 "{SOURCE}"\nint main(void) {{ {steps} __CPROVER_assert(p == t + 2 && t[0] == 0x1.f45d16p-2f && t[1] == t[0], "case 0"); '
+        f'__CPROVER_assert(n == 1 && d[0] == {(0.3 / 0.7).hex()}, "case 1"); return 0; }}\n'
+    )
+    assert _wrong_cases(tmp_path, whole_program(checked_text(tmp_path / "project", text, ()))) == set()
+    assert _wrong_cases(tmp_path, text) == {0}

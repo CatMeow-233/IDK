@@ -36,6 +36,8 @@ BEYOND_EVERY_DOUBLE = 2**1024
 WIDER = {FLOAT: DOUBLE, DOUBLE: "__float128"}
 EXACT_QUOTIENT = dict(zip((FLOAT, DOUBLE), EXACT_QUOTIENTS))
 EXACT_MANTISSAS = (0.0, 0.5)
+ANY_VALUE, ANY_BYTE = f"{INSERTED_PREFIX}any", f"{INSERTED_PREFIX}byte"
+HIDDEN_FROM_SYMEX = f"); unsigned char {ANY_BYTE}; ({ANY_BYTE} & 1) == 2 ? {ANY_VALUE} : {DIVISOR}; }})"
 INTEGER_TO_FLOAT, FLOAT_TO_FLOAT = "IntegralToFloating", "FloatingCast"
 READ_AGAIN = CASTS | {
     REFERENCE, MEMBER, PARENTHESES, SUBSCRIPT, BINARY_OPERATOR, UNARY_OPERATOR, UNEVALUATED, "ConditionalOperator", "IntegerLiteral", "CharacterLiteral",
@@ -47,8 +49,8 @@ UNSURE_QUOTIENT = (
     "divisor lies between -0.5 and 0.5"
 )
 DIVIDED_IN_PLACE = (
-    "CBMC may round the quotient of `{code}` wrongly (a subnormal dividend with a divisor between -0.5 and 0.5, or two numbers that it knows), and "
-    "Lean C cannot check it in place; write `x = x / y` instead of `x /= y`"
+    "CBMC may round the quotient of `{code}` wrongly (subnormal dividend, divisor between -0.5 and 0.5), and Lean C "
+    "cannot check it in place; write `x = x / y` instead of `x /= y`"
 )
 DIVIDED_VECTORS = (
     "`{code}` divides vectors: CBMC may round an element wrongly (subnormal dividend, divisor between -0.5 and 0.5), and Lean C checks only the "
@@ -147,9 +149,11 @@ def quotient_in_place(kind: str, dividend: str, assertion: str = "") -> tuple[st
     return f"({{ {kind} {DIVIDEND} = ({dividend}), {DIVISOR} = (", f"), {QUOTIENT} = {DIVIDEND} / {DIVISOR}; {assertion}{_exact(kind)}"
 
 
-def _in_place(code: EvaluatedCode, node: dict, kind: str, assertion: str, inserted: tuple[Wrap, ...]) -> tuple[Wrap, Wrap]:
+def _in_place(code: EvaluatedCode, node: dict, kind: str, assertion: str, inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
     target, divisor = children(node)
     slash = taken_out(code.text.encode("utf-8"), end_offset(target), source_offset(divisor), node["opcode"])
+    if not assertion and not may_be_read_again(target):
+        return (Wrap(source_offset(divisor), end_offset(divisor), f"({{ {kind} {ANY_VALUE}, {DIVISOR} = (", HIDDEN_FROM_SYMEX),)
     if slash is None or not may_be_read_again(target):
         raise code.refusal(DIVIDED_IN_PLACE, node)
     around = quotient_in_place(kind, read_again(code.text, target, inserted), assertion)

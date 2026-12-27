@@ -67,6 +67,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。專案之外的標頭中沒有任何程式碼會執行的 `static` 函式不會造成這個結果。
   這些單元中浮點值到整數的每個轉換都加上範圍檢查：NaN 或放不進該型別的值是反例（`COUNTEREXAMPLE_FOUND`）。
   CBMC 可能捨入錯誤的除法（次正規數除以 -0.5 與 0.5 之間的數）加上另一種檢查，不成立時是 `UNKNOWN`（`cbmc-limit` 診斷，`details["cbmc_limits"]`），不是反例；同時找到的反例照常回報。程式會執行到的組合語言敘述也一樣，因為 CBMC 略去它的作用。
+  CBMC 無法計算某個運算式時會改用任意值，只輸出警告：判定所依據的執行或 vacuity 執行中有這樣的值時是 `UNKNOWN`（`cbmc-arbitrary-value` 診斷，`details["arbitrary_values"]`；`inductive` 關卡為 `INCONCLUSIVE`），既不是成功，也不是反例。
   CBMC 的檢查類別漏掉的錯誤（成員陣列與二維陣列一列的索引、除以 `-0.0`、位元組既非 0 也非 1 的 `_Bool`、寫入字串常值或 `const` 物件、要求 `unsigned-overflow` 時無號數的 `-x` 等，見規格格式的
   「CBMC 檢查類別」）也以加入的檢查回報為反例；不能加入檢查的寫法為 `TOOL_ERROR`（同一個 `operand-types` 診斷）。
   `cbmc --preprocess` 在前處理器失敗時仍以 0 結束：stderr 有 `PREPROCESSING ERROR` 行、輸出不是有效 UTF-8

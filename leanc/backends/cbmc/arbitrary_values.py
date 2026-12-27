@@ -62,7 +62,7 @@ def arbitrary_values(messages: Iterable[dict]) -> list[ArbitraryValue]:
     texts = (str(message.get(MESSAGE_TEXT_KEY, "")).strip("\n") for message in messages if message.get(MESSAGE_TYPE_KEY) == WARNING_TYPE)
     ignored = (text.removeprefix(IGNORED) for text in texts if text.startswith(IGNORED.rstrip()))
     made_up = (text for text in ignored if not text.startswith(NOTES_OF_THE_LINKER) and _SIZE_OF_ITS_OWN_MEMORY_RE.fullmatch(text) is None)
-    values = map(ArbitraryValue.read, made_up)
+    values = map(ArbitraryValue.read, dict.fromkeys(made_up))
     return list({(value.describe(), value.remedy): value for value in values}.values())
 
 

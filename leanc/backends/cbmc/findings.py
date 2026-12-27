@@ -50,6 +50,10 @@ STALLED_LOOP_TEXT = (
     "in the trace of {loops} the last iterations changed nothing, so first check in the code whether the loop makes "
     "progress"
 )
+COUNTED_ON = (
+    "for a loop that stands directly behind an if or if/else whose condition CBMC knows, CBMC goes on counting where the last execution of the "
+    "loop stopped, so such an inner loop can need a larger bound than its rounds, or a statement like `total += 0;` before it"
+)
 OPERAND_AGREEMENT = HeldProblemKind(detail_key="operand_problem", consequence=NO_OPERAND_AGREEMENT)
 HOW_TO_STAY_WITHIN_THE_LIMIT = {
     UNSURE_QUOTIENT: "let the harness assume `x == 0 || fabs(x) >= FLT_MIN` (DBL_MIN for a double), or divide float values as "
@@ -228,7 +232,7 @@ def insufficient_unwind_text(gate: CbmcGate, reports: list[FailureReport]) -> st
     return (
         f"{len(reports)} unwinding assertion(s) failed ({loops}): the unwind bound {unwind} is "
         "insufficient, so executions needing more iterations were not explored and the result is not sound "
-        "for the input space; raising the bound requires a re-approved spec"
+        f"for the input space; raising the bound requires a re-approved spec; {COUNTED_ON}"
         + (f"; {STALLED_LOOP_TEXT.format(loops=', '.join(stalled[:MAX_LISTED_ITEMS]))}" if stalled else "")
     )
 

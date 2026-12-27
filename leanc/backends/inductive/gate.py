@@ -315,6 +315,7 @@ class _Gate:
         second, diagnostics = SecondRun.of(copied, is_refused=lost is not None), list(self.diagnostics)
         for checks in second.ways:
             self.findings, self.diagnostics, self.runs = [], list(diagnostics), _Runs(self.runs.unwind)
+            self.in_the_harness, self.details[ARBITRARY_VALUES] = [], []
             still_lost = self.build_again(steps, checks, refusal, are_checked=second.may_be_numbers)
             if still_lost is None:
                 problem = self.verify(steps)
