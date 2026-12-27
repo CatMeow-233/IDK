@@ -262,7 +262,7 @@ def test_a_text_added_at_a_place_that_cannot_be_named_is_refused(tmp_path, code,
 NOT_REFUSED = (
     "struct { const char *name; void *value; } options[] = {{\"id\", &p->id}, {p->full, &p->name}}; *(int *)options[0].value = 0; strcat(big, options[1].name); strcat(p->name, text);",
     "struct { char *at; int *id; } v = {p->name, &p->id}; *v.id = 0; strcat(v.at, text);", "struct person *who = &t->list[1], *back = (struct person *)((char *)&who->age - __builtin_offsetof(struct person, age)); strcat(back->name, text); add@(back->city, text);",
-    "strcat((char *)p->cells, text);", "struct { int n; char data; } *old = malloc(20); old->data = 0; strcat(&old->data, text); strcat(p->name, text); free(old);",
+    "strcat((char *)p->cells, text);", "struct { char mark, more[4]; } m = {'x', \"\"}; strncat(p->name, &m.mark, 1);", "struct { int n; char data; } *old = malloc(20); old->data = 0; strcat(&old->data, text); strcat(p->name, text); free(old);",
     "char *(*f)(char *, const char *) = strcat; f(big, text);", "struct inner in = {\"ab\"}, *at = &in; strcpy((char *)at, text); strcat(p->name, text);", "strcat((char *)&p->name, text);", "strcat(&p->name[1], text);",
     "struct cell c = {&t->list[1]}; struct person *who = c.data; strcat(who->name, text); add@(who->city, text);", "static char *at; static struct item own; if (b) goto add; at = own.name; add: strcat(big, text); puts(at);",
     "static struct item own; static char *at = own.name; switch (b) { case 1: strcat(at, text); default: puts(at); }", "memset((char *)p + __builtin_offsetof(struct item, name), 0, b); struct cursor c = {p->name}; strcat(c.at, text);",

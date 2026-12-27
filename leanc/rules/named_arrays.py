@@ -526,11 +526,12 @@ def has_array_checks(text: str) -> bool:
     return any(name in text for name in ARRAY_CHECK_FUNCTIONS)
 
 
-def _flows(origins: Origins, node: dict, access: Access, arguments: list[dict]) -> Iterable[str]:
-    name = called_function(node) if node["kind"] == CALL else None
+def _flows(function: _Function, node: dict, access: Access, arguments: list[dict]) -> Iterable[str]:
+    origins, name = function.origins, called_function(node) if node["kind"] == CALL else None
     if access:
-        ends = (CHECKED_CALL, ADDED_TO) if name in APPENDING else (CHECKED_CALL,)
-        given = [(end, sources(arguments[at])) for at in access for end in ends]
+        reads_one_byte = {at for at, use in access.items() if use.size is not None and function.number_of_bytes(arguments[use.size]) == 1}
+        given = [(CHECKED_CALL, sources(arguments[at])) for at in access]
+        given += [(ADDED_TO, sources(arguments[at])) for at in access.keys() - reads_one_byte if name in APPENDING]
     elif node["kind"] == RETURN:
         given = [(origins.result, origins.handed_on(value)) for value in children(node)]
     else:
@@ -568,7 +569,7 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
         function = _Function(code, texts, pointers, blocks, Origins(declaration, pointers, texts), followed, rows_in_use, places)
         function.follow_parameters()
         for node, access, arguments in reversed(found.values()):
-            flows.update(_flows(function.origins, node, access, arguments))
+            flows.update(_flows(function, node, access, arguments))
             if access:
                 function.check_call(node, arguments, access)
             elif node["kind"] == RETURN and function.is_taken(function.origins.result):
