@@ -127,6 +127,13 @@ def test_the_inductive_gate_starts_with_the_same_value(tmp_path, claim, outcome)
     assert result.outcome is outcome, result.summary
 
 
+@pytest.mark.usefixtures("needs_toolchain")
+def test_the_inductive_gate_names_what_cbmc_drops(tmp_path):
+    source = COUNTED.replace("static const int zero = 0;", f'{MESSAGE} static const struct message zeros = {{7, 1, "ok"}}; static const int zero = 0;')
+    result = inductive_outcome(tmp_path, source.replace("CLAIM", "zeros.code"), COUNTDOWN)
+    assert result.outcome is Outcome.INCONCLUSIVE and FLEXIBLE_VALUES.format(code='{7, 1, "ok"}') in result.summary, result.summary
+
+
 def test_a_value_behind_a_pointer_is_refused(tmp_path):
     problem = checked_text(tmp_path, f"{START}static const int z[2] = {{1, 2}}; static const int a = *(z + 1);\n", ()).text
     assert is_misread_at(problem, 3, READ_BEHIND_A_POINTER.format(name="a")), problem
