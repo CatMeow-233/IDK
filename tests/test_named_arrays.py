@@ -13,6 +13,7 @@ from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_so
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.backends.cbmc.library_models import array_check_model
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.inductive import run_inductive
@@ -219,6 +220,11 @@ def test_the_memory_models_see_no_other_object_and_no_other_size(tmp_path):
 def test_a_function_name_of_the_check_is_refused(tmp_path, name):
     problem = checked_text(tmp_path, f"_Bool {name}(void) {{ return 1; }}\n", ()).text
     assert isinstance(problem, ToolProblem) and name in problem.summary
+
+
+def test_every_function_that_the_checks_define_is_known_by_name():
+    defined = re.findall(r"^[\w ]+?[ *]+(__VERIFIER_\w+)\([^;{]*\)\n\{", array_check_model(), re.M)
+    assert sorted(defined) == sorted(ARRAY_CHECK_FUNCTIONS)
 
 
 def test_every_modelled_function_that_gets_a_pointer_has_an_entry(tmp_path):
