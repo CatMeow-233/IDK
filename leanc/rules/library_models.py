@@ -29,6 +29,7 @@ __all__ = [
     "SAME_MODEL",
     "TEXT_ENDS",
     "TEXT_READERS",
+    "TEXT_SCAN",
     "TEXT_WRITERS",
     "own_models",
     "refused_models",
@@ -45,8 +46,9 @@ FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1, "sprintf": 1, "snprintf": 2}
 TEXT_WRITERS: frozenset[str] = frozenset({"sprintf", "snprintf"})
 TEXT_READERS: frozenset[str] = frozenset({"puts", "fputs"}) | (NUMBER_FUNCTIONS - QUOTIENT_FUNCTIONS) | C23_STRING_TO_NUMBER_FUNCTIONS
 TEXT_ENDS, HIDDEN_PLACE = "__VERIFIER_text_ends", "__VERIFIER_hidden_place"
-LOOP_OF_THE_TEXT_CHECK, LOOP_OF_THE_ARRAY_CHECK = "leanc_text_ends_in_array.0", "__VERIFIER_text_fits.0"
-LOOPS_OVER_A_TEXT = ("puts.0", "fputs.0", "leanc_string_to_number.0", "leanc_text_length.0")
+TEXT_SCAN, NUMBER_READER = "leanc_text_ends_in_array", "leanc_string_to_number"
+LOOP_OF_THE_TEXT_CHECK, LOOP_OF_THE_ARRAY_CHECK = f"{TEXT_SCAN}.0", "__VERIFIER_text_fits.0"
+LOOPS_OVER_A_TEXT = ("puts.0", "fputs.0", f"{NUMBER_READER}.0", "leanc_text_length.0")
 SAME_MODEL = {"putc": "fputc", "putchar_unlocked": "putchar"}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
 MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATOR})
@@ -54,6 +56,7 @@ OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 READERS_OF_THEIR_ARGUMENTS: frozenset[str] = frozenset(
     {
         "strlen", "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strchr", "strrchr", "strcpy", "strncpy", "strcat", "strncat",
+        "puts", "fputs", NUMBER_READER, TEXT_SCAN,
     }
 )
 OWN_MODELS: frozenset[str] = frozenset(

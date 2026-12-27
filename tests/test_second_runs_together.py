@@ -68,6 +68,21 @@ unsigned w_tally(const unsigned char *table, size_t count)
     return table[0] + (unsigned)(strlen(same->name) == 3 ? 4 : 5);
 }
 """
+READ = (
+    NAMED.replace("#include <string.h>\n", "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n")
+    .replace("int used; }", "int used; char *end; }").replace('"aaa"', '"421"').replace("set(same->name, text);", "memcpy(same->name, text, 4);\n    CALL")
+    .replace("(unsigned)(strlen(same->name) == 3 ? 4 : 5)", "(VALUE)")
+)
+SECOND_HALF = "    for (size_t i = 0; i < 4; i++) in[i + 4] = out[i + 4];\n"
+END_KEPT = "strtol(same->name, &same->end, 10);"
+CALLS_THAT_READ_A_TEXT = {
+    "puts": ("puts(same->name);", "1", "1", "'1'"),
+    "fputs": ("fputs(same->name, stdout);", "1", "1", "'1'"),
+    "atoi": ("int number = atoi(same->name);", "number == 421", "number == 421", "'1'"),
+    "atoi, another number": ("int number = atoi(same->name);", "number == 421", "number == 42", "0"),
+    "strtol": (END_KEPT, "entry.end == entry.name + 3", "entry.end == entry.name + 3", "'1'"),
+    "strtol, a lost end": (END_KEPT, "entry.end == entry.name + 3", "entry.end == 0", "0"),
+}
 LITERAL = "(char[]){'a', 'a', 'a', 0}"
 PART = "jobs[0].at.part[1] = (unsigned short)count;"
 TEXT = """#include "w.h"
@@ -152,6 +167,31 @@ def test_a_text_behind_a_copied_pointer_stays_inside_the_member_that_a_helper_ge
     result = run_cbmc(layout_project(tmp_path, source=NAMED.replace("LAST", last), harness=HARNESS.replace(CLAIM, "total == table[0] + 4u")))
     assert result.outcome is outcome and "pointers" in result.details["raw"], result.summary
     assert outcome is Outcome.PASS or OUTSIDE_THE_NAMED_ARRAY in [report.description for report in result.failures]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("is_right", [True, False])
+@pytest.mark.parametrize("name", CALLS_THAT_READ_A_TEXT)
+def test_a_text_behind_a_copied_pointer_without_a_start_value_is_read_by_the_library(tmp_path, name, is_right):
+    call, value, wrong_value, last = CALLS_THAT_READ_A_TEXT[name]
+    source = READ.replace("CALL", call).replace("VALUE", value if is_right else wrong_value).replace("LAST", "0" if is_right else last)
+    result = run_cbmc(layout_project(tmp_path, source=source, harness=HARNESS.replace(CLAIM, "total == table[0] + 1u")))
+    assert result.outcome is (Outcome.PASS if is_right else Outcome.FAIL) and "pointers" in result.details["raw"], result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_text_behind_a_pointer_copied_in_half_is_not_accepted(tmp_path):
+    source = READ.replace("CALL", "puts(same->name);").replace("VALUE", "4").replace("LAST", "0").replace(SECOND_HALF, "")
+    assert run_cbmc(layout_project(tmp_path, source=source)).outcome is Outcome.FAIL
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("start, outcome", [("", Outcome.INCONCLUSIVE), (" = 0", Outcome.PASS)])
+def test_a_start_value_helps_where_printf_reads_the_text_of_a_copied_pointer(tmp_path, start, outcome):
+    source = READ.replace("CALL", 'printf("%s", same->name);').replace("VALUE", "4").replace("LAST", "0").replace("*same;", f"*same{start};")
+    result = run_cbmc(layout_project(tmp_path, source=source))
+    assert result.outcome is outcome, result.summary
+    assert outcome is Outcome.PASS or "give it a value where it is declared, for example 0" in result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

@@ -54,7 +54,8 @@ UNKNOWN_OBJECT = (
 )
 COPIED_POINTER = (
     "Lean C could not prove that CBMC uses the object and the element that the pointer names after the program handled it as something else; "
-    "copy a pointer as a whole (`to = from;` or `memcpy(&to, &from, sizeof to);`) and do not put it together from numbers or parts"
+    "copy a pointer as a whole (`to = from;` or `memcpy(&to, &from, sizeof to);`) or give it a value where it is declared, for example 0, "
+    "and do not put it together from numbers or parts"
 )
 
 

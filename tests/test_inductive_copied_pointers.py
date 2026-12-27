@@ -117,6 +117,30 @@ int tally_below(const int *a, int n, int x)
     return to[1] == 'CLAIM' || (a && x < 0) ? 0 : -1;
 }
 """
+NAMES = """#include <stdlib.h>
+#include "tally.h"
+struct mark { char name[4]; char *end; };
+static struct mark marks[2];
+union word { struct mark *p; double d; };
+static struct mark *copied(struct mark *from, struct mark *other) { union word a, b; a.p = from; b.p = other; b.d = a.d; return b.p; }
+int tally_below(const int *a, int n, int x)
+{
+    int left = n, is_second = a && x == 7;
+    struct mark *at = is_second ? copied(&marks[1], &marks[0]) : &marks[0];
+    marks[0].name[0] = '4'; marks[1].name[0] = '7'; marks[0].name[1] = marks[1].name[1] = 0; marks[0].end = marks[1].end = 0;
+    while (left > 0) { left--; }
+    long number = strtol(at->name, &at->end, 10);
+    return CLAIM ? 0 : -1;
+}
+"""
+READ_AND_KEPT = "number == (is_second ? 7 : 4) && marks[is_second].end == marks[is_second].name + 1 && !marks[!is_second].end"
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")
+@pytest.mark.parametrize("claim, outcome", [(READ_AND_KEPT, Outcome.PASS), ("number == 4", Outcome.INCONCLUSIVE), ("!marks[1].end", Outcome.INCONCLUSIVE)])
+def test_a_library_function_reads_a_text_and_stores_behind_a_copied_pointer(tmp_path, claim, outcome):
+    result = inductive_outcome(tmp_path, NAMES.replace("CLAIM", claim), {**COUNTDOWN, "line": 12})
+    assert result.outcome is outcome, result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")

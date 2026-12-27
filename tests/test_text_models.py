@@ -14,7 +14,7 @@ from leanc.backends.cbmc.format_calls import (
 from leanc.backends.cbmc.library_models import called_library_functions, library_models, model_sections, refused_calls
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.text_models import STRING_ENDS, TEXT_APART, TEXT_FITS, UNKNOWN_FORMAT, with_formats_written
-from leanc.rules.library_models import LOOP_OF_THE_TEXT_CHECK, TEXT_ENDS, TEXT_WRITERS
+from leanc.rules.library_models import LOOP_OF_THE_TEXT_CHECK, TEXT_ENDS, TEXT_SCAN, TEXT_WRITERS
 from leanc.rules.printf_formats import conversions, format_and_lengths, lengths_behind_the_format, parsed_format, read_arguments
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -43,6 +43,13 @@ def _results(directory: Path, source: str, *flags: str) -> dict[str, str]:
     [results] = [message["result"] for message in listed if "result" in message]
     failed = {result["description"] for result in results if result["status"] != "SUCCESS"}
     return {result["description"]: "FAILURE" if result["description"] in failed else "SUCCESS" for result in results}
+
+
+def test_only_the_check_beside_a_call_scans_a_text_in_an_array():
+    sections, formats = model_sections(), [f"%s{lengths_behind_the_format({0: 4})}"]
+    texts = sections | {name: with_formats_written(sections[name], formats, are_complete=True) for name in TEXT_WRITERS}
+    assert [name for name, text in texts.items() if f"{TEXT_SCAN}(" in text] == [TEXT_ENDS, "leanc_text"]
+    assert texts["leanc_text"].count(f"{TEXT_SCAN}(") == 1
 
 
 @pytest.mark.parametrize("optimisation", ["-O0", "-O2"])

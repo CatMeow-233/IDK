@@ -97,6 +97,7 @@ CHOSEN_BY_A_BRANCH = [
 CHECKED, HELPER = "f::$tmp::tmp_statement_expression$2!0@1", f"{KNOWN_OBJECT_CHECK}::1::first!0@3"
 STORED = "__VERIFIER_leanc_store::dst!0@1"
 AN_OBJECT, INSIDE_AN_OBJECT = "object_descriptor(w, 0)", "object_descriptor(w, 8)"
+A_NUMBER = "object_descriptor(integer_address, unknown)"
 TARGETS = {
     (CHECKED, "unknown"): True,
     (f"{CHECKED} + cast(f::1::i!0@1#2, signedbv[64])", "unknown"): True,
@@ -117,18 +118,24 @@ TARGETS = {
     ("strlen::s!0@1 + 4", "unknown", "object_descriptor(integer_address, unknown)", AN_OBJECT): True,
     ("strlen::s!0@1", "object_descriptor(integer_address, unknown)"): False,
     ("strtol::nptr!0@1", "unknown", AN_OBJECT): False,
+    ("puts::$tmp::tmp_post_next!0@2", A_NUMBER, INSIDE_AN_OBJECT): True,
+    ("puts::s!0@1", A_NUMBER): False,
+    ("leanc_string_to_number::endptr!0@1", "unknown", AN_OBJECT): True,
+    ("leanc_text_ends_in_array::1::final!0@1", "unknown", AN_OBJECT): True,
+    ("leanc_text_ends::1::final!0@1", "unknown", AN_OBJECT): False,
+    ("snprintf::$tmp::tmp_statement_expression!0@1", "unknown", AN_OBJECT): False,
     (STORED, "object_descriptor(f::1::p$object, unknown)", INSIDE_AN_OBJECT): True,
     (STORED, "object_descriptor(f::1::p$object, unknown)"): False,
     ("f::1::p!0@1", "unknown"): False,
     (f"{CHECKED}..next", "unknown"): False,
 }
-A_NUMBER = "object_descriptor(integer_address, unknown)"
 BESIDE_AN_OPEN_POINTER = {
     (CHECKED, "unknown", A_NUMBER, INSIDE_AN_OBJECT): True,
     (CHECKED, "object_descriptor(NULL-object, 0)", A_NUMBER, INSIDE_AN_OBJECT): True,
     (CHECKED, A_NUMBER, INSIDE_AN_OBJECT): False,
     (CHECKED, "object_descriptor(f::1::p$object, 0)", INSIDE_AN_OBJECT): False,
     ("strlen::s!0@1", "unknown", AN_OBJECT): False,
+    ("puts::s!0@1", "unknown", AN_OBJECT): False,
     (STORED, "object_descriptor(f::1::p$object, unknown)", INSIDE_AN_OBJECT): False,
 }
 HIDDEN_ACCESSES = [
