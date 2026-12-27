@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import pytest
 from call_shapes_support import HEAD, OPTIONS, compared, converted, failed_checks, named, one_of, results_of_the_build
+from check_agreement_support import checked_text, whole_program, with_order_checks
 from front_end_words_support import run_in
 
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.rules.called_pointers import CALLED_POINTER
+from leanc.rules.inserted_checks import OPEN_ORDER
 from leanc.toolchain.tools import find_cbmc
 
 TYPES = (
@@ -111,3 +113,13 @@ def test_functions_that_the_table_does_not_name_are_not_run(tmp_path):
 @pytest.mark.parametrize("text", UNTOUCHED)
 def test_a_call_that_reads_no_constant_object_is_left_as_it_is(tmp_path, text):
     assert CALLED_POINTER not in converted(tmp_path, TYPES + text)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("places, failures", [("&a, &b", set()), ("&a, &a", {("f", OPEN_ORDER)})])
+def test_a_call_whose_order_is_checked_reads_its_pointer_behind_the_check(tmp_path, places, failures):
+    code = f"{TYPES}static const handler all[2] = {{one, one}};\nstatic int f(int *p, int *q) {{ return all[*p & 1](++*q) + 1; }}\n"
+    read = with_order_checks(checked_text(tmp_path / "project", f"{HEAD}{code}int main(void) {{ int a = 1, b = 2; f({places}); return 0; }}\n", ()))
+    text = whole_program(read)
+    assert OPEN_ORDER in text and CALLED_POINTER in text
+    assert failed_checks(tmp_path, text) == failures
