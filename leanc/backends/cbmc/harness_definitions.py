@@ -23,6 +23,7 @@ __all__ = [
     "detached_name_problem",
     "harness_symbol_table",
     "long_union_problem",
+    "long_union_problem_in",
     "shadowed_definition_problem",
     "shadowed_harness_definitions",
     "shared_definition_problem",
@@ -127,6 +128,13 @@ def shared_definition_problem(ctx: BackendContext, harness: UnitTable, editable:
 def long_union_problem(ctx: BackendContext, tables: Iterable[SymbolTable]) -> ToolProblem | None:
     found = sorted({union for table in tables for union in unions_with_a_long_array(table)})
     return _definition_problem(ctx, UNION_RULE_ID, LONG_ARRAY_IN_A_UNION, found)
+
+
+def long_union_problem_in(
+    ctx: BackendContext, limits: Limits, units: tuple[str, ...], label: str, invocations: list[ToolInvocation]
+) -> ToolProblem | None:
+    table = cbmc_symbol_table(ctx, limits, units, label, invocations)
+    return table if isinstance(table, ToolProblem) else long_union_problem(ctx, [table])
 
 
 def detached_name_problem(ctx: BackendContext, harness: UnitTable, editable: list[UnitTable]) -> ToolProblem | None:
