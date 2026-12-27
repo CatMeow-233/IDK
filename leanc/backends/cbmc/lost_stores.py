@@ -10,7 +10,7 @@ from leanc.backends.cbmc.argv import JSON_OUTPUT, byte_operations_argv
 from leanc.backends.cbmc.library_models import MEMORY_HELPER_PREFIX
 from leanc.backends.cbmc.output import CBMC_JSON
 from leanc.backends.cbmc.symbol_records import CONSTANT_ID, HEXADECIMAL_BASE, SEQUENCE_TYPES, TypeSizes, UnreadableType
-from leanc.backends.cbmc.symbol_table import PSEUDO_FILE_PREFIX, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id
+from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, PSEUDO_FILE_PREFIX, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id
 from leanc.foundation.errors import JSON_LOAD_ERRORS
 from leanc.rules.pointer_stores import UNNAMED_RECORD, LostStore
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK, PLACE_CHECK
@@ -154,9 +154,13 @@ def _type_of_the_object(step: dict) -> Any:
     return named_sub(node, "type")
 
 
+def _is_a_whole_block(node: Any) -> bool:
+    return node_id(node) == ARRAY_TYPE_ID and node_id(named_sub(node, "size")) == SYMBOL_EXPRESSION_ID
+
+
 def _loses_bytes(update: dict, of_the_object: Any, tables: Collection[SymbolTable]) -> bool:
     changed, place, stored = update["sub"]
-    if node_id(place) != CONSTANT_ID or named_sub(changed, "type") == of_the_object:
+    if node_id(place) != CONSTANT_ID or named_sub(changed, "type") == of_the_object or _is_a_whole_block(named_sub(changed, "type")):
         return False
     here, there = _widths(changed, tables), _widths(stored, tables)
     if not here or not there:

@@ -372,6 +372,34 @@ def test_the_typed_list_only_narrows_what_the_plain_one_finds(tmp_path):
         assert all(bool(store.doubt) == (answer != typed) for store in found)
 
 
+IN_A_BLOCK_OF_ANY_SIZE = f"""# 1 "{SOURCE}"
+void *calloc(unsigned long, unsigned long);
+struct entry {{ char name[4]; unsigned used; }};
+int main(void)
+{{
+    unsigned long n;
+    __CPROVER_assume(n >= 1 && n <= 2);
+    struct entry *p = calloc(n * 8, 1);
+    p->used = 0x01020304;
+    char *text = p[n - 1].name;
+    int at = 0;
+    while (text[at] != 0) at++;
+    __CPROVER_assert(at == 0 && p->used == 0x01020304 && ((char *)p)[4] == 4 && ((char *)p)[7] == 1, "every byte is stored");
+    __CPROVER_assert(n == 1 || p[1].used == 0, "no other byte is stored");
+    return 0;
+}}
+"""
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_a_store_into_a_block_of_any_size_is_exact_where_a_condition_repeats_it(tmp_path):
+    table = symbols(tmp_path, IN_A_BLOCK_OF_ANY_SIZE)
+    plain = symex(tmp_path, "unit.i", IN_A_BLOCK_OF_ANY_SIZE, SHOW_BYTE_OPERATIONS)
+    assert {store.function for store in stores_into_parts(plain, [table])} >= {"main"}
+    assert listed(tmp_path, "unit.i", IN_A_BLOCK_OF_ANY_SIZE, table) == frozenset()
+    assert failed(verified(tmp_path, "unit.i", IN_A_BLOCK_OF_ANY_SIZE)) == set()
+
+
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 def test_a_list_that_cannot_be_read_is_no_list_without_a_lost_store(tmp_path):
     text = program(STORES["a struct"])
@@ -450,7 +478,7 @@ def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch)
     done = []
     gate = SimpleNamespace(
         inputs=SimpleNamespace(unconverted=None, read=()), ctx=SimpleNamespace(pool=SimpleNamespace(discard=lambda: done.append("discard"))),
-        runs={"verify": first}, note=done.append, execute_checked=lambda mode, limits: (exact, None), results_that_count=lambda run: ["counts"],
+        runs={"verify": first}, models=None, limits=None, note=done.append, execute_checked=lambda mode, limits: (exact, None), results_that_count=lambda run: ["counts"],
     )
     assert exact_stores.run_with_exact_stores(gate, first) == (exact, None)
     assert (gate.runs["verify"], exact.output.results, gate.inputs) == (exact, ["counts"], "exact texts")
