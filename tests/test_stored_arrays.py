@@ -59,6 +59,8 @@ HELPERS = {
     "find": "static void find@(struct item *p, void *out) { *(void **)out = p->name; }",
     "past": "static char *past@(char *at) { return at + 4; }",
     "clear": "static void clear@(void *d, size_t n) { void **to = &d; memset(*to, 0, n); }",
+    "behind": "static struct person *behind@(struct person *q) { return q + 1; }",
+    "fill": "static void fill@(char *d) { strcpy(d, \"abc\"); }",
     "opened": "static int opened@(struct cursor *c, char *at) { c->at = at; return 1; }",
     "joined": "static int joined@(char *d, const char *s) { strcat(d, s); return 1; }",
     "second": "static void second@(int n, char *d, const char *s) { (void)n; strcat(d, s); }",
@@ -126,7 +128,16 @@ OF_STRUCTS = {
     "struct view v = {t->list}; memcpy(v.who[b].name, \"ab\", 3);": lambda b: b > 2, "struct view v = {t->list}; char *at = v.who[b].name; if (b < 3) strcat(at, \"a\");": lambda b: False,
     "struct view v = {.cells = p->cells}; memset(v.cells, 0, b * sizeof *v.cells);": lambda b: b > 2, "struct view v = {.cells = p->cells + 1}; strncpy((char *)v.cells, text, 4 * b);": lambda b: b > 1,
 }
+FROM_A_STORED_TABLE = (
+    "struct view v = {t->list}; const char *l[1]; l[0] = v.who[b].name; strcpy((char *)l[0], \"ab\");", "struct view v = {t->list}; char *l[1]; l[0] = v.who[b].city + 1; *l[0] = 0; strcat(l[0], \"\");",
+    "struct view v = {t->list}; char *at = v.who[b].name; struct cursor c = {at}; strcpy(c.at, \"ab\");", "struct view v = {t->list}, w; w.who = v.who + b; struct cursor c = {w.who->city}; strcat(c.at, \"\");",
+    "struct view v = {t->list}; struct cursor c = {(*behind@(v.who + b - 1)).city}; strcat(c.at, \"\");", "struct view v = {.rows = p->rows}; struct cursor c = {v.rows[b]}; strcat(c.at, \"\");",
+    "struct view v = {.rows = p->rows}; strcpy(v.rows[0] + 4 * b, \"abc\");", "struct view v = {.rows = p->rows}; char *at = v.rows[0]; at += 4 * b; *at = 0; strcat(at, \"\");", "struct view v = {.rows = p->rows}; char *at = v.rows[0]; at += 4 * b; *at = 0; struct cursor c = {at}; strcat(c.at, \"\");",
+    "struct view v = {.rows = p->rows}; struct cursor c = {v.rows[1]}; c.at += 4 * (b - 1); strcpy(c.at, \"abc\");", "struct view v = {.rows = p->rows}; memset(v.rows[1], 0, 4 * b);", "struct view v = {.rows = p->rows}; struct cursor c = {v.rows[1]}; memset(c.at, 0, 4 * b);",
+    "struct view v = {.rows = p->rows}; char (*q)[4] = v.rows; q += b; struct cursor c = {*q}; strcat(c.at, \"\");", "struct view v = {.rows = p->rows}; v.rows += b; struct cursor c = {*v.rows}; strcat(c.at, \"\");", "struct view v = {.rows = p->rows}; fill@(v.rows[0] + 4 * b);",
+)
 RIGHT = (
+    "struct view v = {.rows = p->rows}; struct cursor c = {v.rows[1]}; for (int i = 0; i < 2; i++, c.at += 4) strcat(strcpy(c.at, \"ab\"), \"c\"); memset(v.rows[1], 0, 8); char (*heap)[4] = malloc(12); struct view w = {.rows = heap}; c.at = w.rows[1]; memset(c.at, 0, 8); c.at += 4; strcpy(c.at, \"abc\"); free(heap);",
     "struct cursor c = {p->name, p->name + 4}, d = {p->full}; d.at += 2; strcpy(d.at, \"abc\"); memset(d.at, 0, 4); puts(c.end - 4);",
     "struct view v = {t->list, t}; strcpy(v.town->title, \"abcdefg\"); strcat(v.town->title, \"\"); strcpy(v.who->city, \"abcdefg\"); memset(v.town, 0, sizeof *t);",
     "struct cell c = {&t->list[1]}; const char *label = t->list[1].name, *labels[1] = {label}; strcpy(((struct person *)c.data)->city, \"abcdefg\"); strcat(((struct person *)c.data)->city, \"\"); (void)strlen(labels[0]); memcpy(c.data, t, sizeof(struct person));",
@@ -229,6 +240,11 @@ def test_a_stored_pointer_keeps_its_array_when_it_moves(tmp_path):
 @pytest.mark.usefixtures("needs_cbmc")
 def test_a_stored_pointer_to_a_struct_or_a_row_keeps_its_table(tmp_path):
     assert _wrongly_judged(tmp_path, [(code, size, is_wrong(size)) for code, is_wrong in OF_STRUCTS.items() for size in range(1, 4)]) == []
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_an_array_of_a_table_that_was_stored_lies_in_that_table(tmp_path):
+    assert _wrongly_judged(tmp_path, [(code, size, size > 2) for code in FROM_A_STORED_TABLE for size in range(1, 4)]) == []
 
 
 @pytest.mark.usefixtures("needs_cbmc")

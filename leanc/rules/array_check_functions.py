@@ -51,7 +51,7 @@ _PROTOTYPES = {
     CHOSEN_TEXT_FITS: (TRUTH_TYPE, PLACE_TYPE, *START_AND_SIZE, TRUTH_TYPE, SIZE_TYPE, *START_AND_SIZE),
 }
 _CALLED_BY_THESE = _functions(
-    "room", "ends_among_eight", "is_in_one_object", "place_in", "may_be_behind", "is_the_only_end", "is_behind", "chosen_room", "pointer_seen", "is_the_chosen_row"
+    "room", "ends_among_eight", "is_in_one_object", "place_in", "may_be_behind", "is_the_only_end", "is_behind", "chosen_room", "pointer_seen", "is_the_chosen_row", "chosen_stored", "row_stored"
 )
 ARRAY_CHECK_FUNCTIONS = (*_PROTOTYPES, *_CALLED_BY_THESE)
 

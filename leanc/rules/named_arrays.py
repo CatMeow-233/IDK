@@ -277,6 +277,9 @@ class _Function:
             self.condition(name, access[at], at, end, kept, sizes.get(access[at].size, NO_LIMIT), arguments[at], result, found[at] if at in lost else None)
             for at, end in ends.items()
         ]
+        for at in (lost | held).intersection(ends):
+            used = sizes.get(access[at].size, NO_LIMIT) if access[at].extent is Extent.BYTES else None
+            conditions.append(self.stored.lies_in_its_table(ends[at], kept.get(at, _name(ARRAY, ends[at].number)), name in APPENDING, used))
         variables = [variable for end in ends.values() for variable in end.variables]
         variables += [*(Kept(PLACE_TYPE, place) for place in kept.values()), *(Kept(SIZE_TYPE, size) for size in sizes.values())]
         asserted = [(condition, OUTSIDE_THE_NAMED_ARRAY) for condition in conditions]

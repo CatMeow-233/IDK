@@ -74,7 +74,7 @@ extern struct {
 extern const char *__CPROVER_lean_c_sought;
 static struct {
     __CPROVER_size_t place;
-    _Bool is_stored, is_outside, is_certain, is_entered, is_shared, is_met;
+    _Bool is_stored, is_outside, is_certain, is_entered, is_shared, is_met, is_a_table, is_a_row_alone;
 } __CPROVER_lean_c_stored;
 _Bool __VERIFIER_is_in_one_object(const char *pointer, const char *other)
 {
@@ -101,7 +101,8 @@ _Bool __VERIFIER_is_behind(const char *pointer, __CPROVER_size_t kind, _Bool is_
 __CPROVER_HIDE:;
     __CPROVER_size_t place = __VERIFIER_place_in(pointer, __CPROVER_lean_c_chosen.table);
     _Bool may_be_another = !is_added_to && (kind < 2 || kind != __CPROVER_lean_c_chosen.kind);
-    if (!__VERIFIER_may_be_behind(pointer) || (may_be_another && __CPROVER_lean_c_stored.is_entered)) {
+    _Bool may_walk_on = __CPROVER_lean_c_stored.is_a_row_alone && (kind != 1 || place >= __CPROVER_lean_c_chosen.rows);
+    if (!__VERIFIER_may_be_behind(pointer) || (may_be_another && __CPROVER_lean_c_stored.is_entered) || may_walk_on) {
         return 0;
     }
     if (place < __CPROVER_lean_c_chosen.rows) {
@@ -184,23 +185,52 @@ __CPROVER_HIDE:;
     return __CPROVER_lean_c_chosen.row == row + __CPROVER_lean_c_chosen.row_number * (__CPROVER_ssize_t)size &&
            __CPROVER_lean_c_chosen.edge == row + __CPROVER_lean_c_chosen.edge_number * (__CPROVER_ssize_t)size;
 }
+void __VERIFIER_chosen_stored(const char *place, _Bool is_a_row_alone)
+{
+__CPROVER_HIDE:;
+    _Bool is_chosen;
+    if (is_chosen || !__CPROVER_lean_c_stored.is_stored) {
+        __CPROVER_lean_c_stored.is_stored = __CPROVER_lean_c_stored.is_certain = 1;
+        __CPROVER_lean_c_stored.is_a_row_alone = is_a_row_alone;
+        __CPROVER_lean_c_stored.place = __VERIFIER_place_in(place, __CPROVER_lean_c_chosen.table);
+        __CPROVER_lean_c_stored.is_outside =
+            __VERIFIER_is_in_one_object(place, __CPROVER_lean_c_chosen.table) && __CPROVER_lean_c_stored.place >= __CPROVER_lean_c_chosen.rows;
+    }
+}
+void __VERIFIER_row_stored(const char *place, const char *row, __CPROVER_size_t size, const char *table, __CPROVER_size_t kind)
+{
+__CPROVER_HIDE:;
+    _Bool is_in_the_table = table != 0 && __CPROVER_lean_c_stored.is_a_table && __VERIFIER_is_in_one_object(table, __CPROVER_lean_c_chosen.table) &&
+                            __VERIFIER_place_in(table, __CPROVER_lean_c_chosen.table) < __CPROVER_lean_c_chosen.rows;
+    _Bool is_the_row = __CPROVER_lean_c_chosen.table == row && __CPROVER_lean_c_chosen.rows == size;
+    if (size == __CPROVER_lean_c_chosen.size && kind == __CPROVER_lean_c_chosen.kind && (is_in_the_table || is_the_row) &&
+        __VERIFIER_is_the_chosen_row(row, size)) {
+        __VERIFIER_chosen_stored(place, !is_in_the_table);
+    } else if (table != 0) {
+        __VERIFIER_pointer_moved(table, place, kind);
+    } else {
+        __VERIFIER_pointer_seen(place, kind);
+    }
+}
 void __VERIFIER_array_stored(
     const char *place, const char *array, __CPROVER_size_t size, const char *table, __CPROVER_size_t rows, __CPROVER_size_t kind)
 {
 __CPROVER_HIDE:;
-    _Bool is_chosen, has_a_table = table != 0 && !__VERIFIER_is_lost(rows);
-    const char *start = has_a_table ? table : array;
-    __CPROVER_size_t length = has_a_table ? rows : size;
     if (__VERIFIER_is_lost(size)) {
         __VERIFIER_pointer_moved(array, place, kind);
-    } else if (array == 0 || start != __CPROVER_lean_c_chosen.table || length != __CPROVER_lean_c_chosen.rows) {
+    } else if (array == 0) {
         __VERIFIER_pointer_seen(place, kind);
-    } else if (
-        (is_chosen || !__CPROVER_lean_c_stored.is_stored) && kind == __CPROVER_lean_c_chosen.kind && size == __CPROVER_lean_c_chosen.size &&
-        __VERIFIER_is_the_chosen_row(array, size)) {
-        __CPROVER_lean_c_stored.is_stored = __CPROVER_lean_c_stored.is_certain = 1;
-        __CPROVER_lean_c_stored.place = __VERIFIER_place_in(place, start);
-        __CPROVER_lean_c_stored.is_outside = __VERIFIER_is_in_one_object(place, start) && __CPROVER_lean_c_stored.place >= length;
+    } else if (table == 0 || __VERIFIER_is_lost(rows)) {
+        __VERIFIER_row_stored(place, array, size, table, kind);
+    } else if (rows == 0) {
+        __VERIFIER_pointer_moved(array, place, kind);
+    } else if (table != __CPROVER_lean_c_chosen.table || rows != __CPROVER_lean_c_chosen.rows) {
+        __VERIFIER_pointer_seen(place, kind);
+    } else {
+        __CPROVER_lean_c_stored.is_a_table = 1;
+        if (kind == __CPROVER_lean_c_chosen.kind && size == __CPROVER_lean_c_chosen.size && __VERIFIER_is_the_chosen_row(array, size)) {
+            __VERIFIER_chosen_stored(place, 0);
+        }
     }
 }
 const char *__VERIFIER_taken_start(_Bool of_the_table)

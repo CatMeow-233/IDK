@@ -5,9 +5,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from leanc.lang.clang_ast import FUNCTION_DECL
-from leanc.rules.array_check_functions import ARRAY_STORED, CHOSEN_FITS, ELEMENT_FITS, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, prototypes
+from leanc.rules.array_check_functions import ARRAY_STORED, CHOSEN_BYTES_FIT, CHOSEN_FITS, ELEMENT_FITS, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, prototypes
 from leanc.rules.array_flows import (
-    ADDED_TO, BYTES_OF_A_STRUCT, CHECKED_CALL, RESULT, Origins, flow, holders_of, is_from_memory, slot, through_a_pointer,
+    ADDED_TO, BYTES_OF_A_STRUCT, CHECKED_CALL, NOT_A_STRUCT, OF_ANY_KIND, RESULT, Origins, flow, holders_of, is_from_memory, slot, through_a_pointer,
 )
 from leanc.rules.array_indexes import TextArrays
 from leanc.rules.c_names import LIBC_NAMES
@@ -237,6 +237,13 @@ class StoredArrays:
             declared = "".join(f"{kept.declared} = {kept.value}; " for kept in end.variables)
             self.function.declarations.append(declared_in(self.function.blocks[0], declared))
 
+    def lies_in_its_table(self, end: Any, place: str, is_added_to: bool, used: str | None) -> str:
+        function, (_, size, table, rows) = self.function, (variable.name for variable in end.variables)
+        is_inside = function.call(CHOSEN_FITS, table, place, NOT_A_STRUCT, f"{is_added_to:d}", "1")
+        if used is not None:
+            is_inside = function.call(CHOSEN_BYTES_FIT, table, place, OF_ANY_KIND, used)
+        return function.unless_lost(size, "1", function.unless_lost(rows, is_inside, "1"))
+
     def without_a_table(self, source: Source, array: str, sizes: Iterable[str]) -> str:
         if source.node["id"] not in self.held:
             return ""
@@ -244,4 +251,5 @@ class StoredArrays:
         start, own_size, table, all_rows = (variable.name for variable in end.variables)
         behind, known = function.call(CHOSEN_FITS, start, array, kind, "0", "1"), function.call(ELEMENT_FITS, array, start, table, all_rows, "1")
         is_inside = function.unless_lost(own_size, behind, known)
-        return f"({is_inside} ? (void)0 : (void)({''.join(f'{size} = ' for size in sizes)}0ul)), "
+        moved = function.call(POINTER_MOVED, start, array, self.origins.kind(source.node))
+        return f"({is_inside} ? (void)0 : ({''.join(f'{size} = 0ul, ' for size in sizes)}{moved})), "
