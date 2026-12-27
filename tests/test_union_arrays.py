@@ -372,9 +372,9 @@ def test_a_struct_that_the_syntax_tree_hides_may_hold_a_long_array(tmp_path):
     assert "union { union { struct text text; char lean_c_union_mark_text : 1; }; byte raw[8]; } u = {{{0}}};" in text
 
 
-@pytest.mark.parametrize("last, refused", [("byte sum", []), ("int sum", ["memcmp"])])
+@pytest.mark.parametrize("last, refused", [("", []), ("int sum;", ["memcmp"])])
 def test_the_padding_of_an_added_struct_is_none_of_the_program(tmp_path, last, refused):
-    union = f"union message {{ struct {{ byte kind; byte raw[100]; {last}; }} text; }} a, b;"
+    union = f"union message {{ struct {{ byte kind; byte raw[100]; {last} }} text; }} a, b;"
     text = f'# 1 "src/impl.c"\ntypedef unsigned char byte; int memcmp(const void *, const void *, unsigned long); {union} int main(void) {{ return memcmp(&a, &b, sizeof a); }}\n'
     (tmp_path / "unit.i").write_text(_converted(tmp_path, text))
     table = symbol_table(tmp_path, "unit.i")
