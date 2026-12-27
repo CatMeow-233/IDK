@@ -7,12 +7,13 @@ from enum_operand_support import SOURCE, DirectRuns, enum_context
 
 from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.library_models import known_object_model
+from leanc.backends.cbmc.library_models import known_object_model, model_sections
 from leanc.backends.cbmc.known_objects import SecondRun
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.unknown_pointers import unknown_pointers, unproved_pointers
 from leanc.rules.inserted_checks import KNOWN_OBJECT
+from leanc.rules.library_models import EXACT_QUOTIENTS
 from leanc.rules.pointer_bytes import copied_pointers
 
 DECLARATIONS = f"""# 1 "{SOURCE}"
@@ -61,14 +62,18 @@ def failed(output: CbmcOutput) -> set[str]:
     return {result["description"] for result in output.results if result["status"] != PROPERTY_HOLDS}
 
 
+def _with_quotients(text: str) -> str:
+    return text + "".join(model_sections()[name] for name in EXACT_QUOTIENTS if f"{name}(" in text)
+
+
 def both_runs(tmp_path: Path, text: str) -> tuple[set[str], list[str], set[str], list[str]]:
     read = read_unit(tmp_path, text)
-    plain = cbmc(tmp_path, read.text)
+    plain = cbmc(tmp_path, _with_quotients(read.text))
     trees, model = [read.tree], tmp_path / "known_object.i"
     second = SecondRun.of(copied_pointers(trees), is_refused=bool(unknown_pointers(plain.messages, trees, branches_choose=False)))
     for checks in second.ways:
         model.write_text(known_object_model(checks, read.tells.literals), encoding="utf-8")
-        checked = cbmc(tmp_path, read.with_pointer_checks(checks).text, model)
+        checked = cbmc(tmp_path, _with_quotients(read.with_pointer_checks(checks).text), model)
         unproved = unproved_pointers(checked.messages, trees, may_be_numbers=second.may_be_numbers)
         if KNOWN_OBJECT not in failed(checked) and not unproved:
             break
