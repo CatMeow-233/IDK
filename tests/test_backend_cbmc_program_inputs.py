@@ -16,6 +16,7 @@ from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT, Progr
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.cbmc.vacuity_sites import SITE_ID_INFIX
 from leanc.foundation.status import Outcome, Status
+from leanc.rules.array_check_functions import ARRAY_TAKEN, NOTES_FOR_THE_CHECKS, POINTER_TAKEN
 from leanc.rules.library_models import TEXT_ENDS
 from leanc.toolchain.context import BackendContext
 
@@ -43,6 +44,9 @@ OVERLAPPING_COPY = (
 OVERLAPPING_COPY_LINE = 7
 ADDED_CHECK_RE = re.compile(r"^_Bool (__VERIFIER_\w+)\([^)]*\)\n\{\n(.*?)^\}$", re.M | re.S)
 HOLDS = "__CPROVER_HIDE:;\n    return 1;\n"
+NOTE_RE = re.compile(r"^void (__VERIFIER_\w+)\([^)]*\)\n\{\n(.*?)^\}$", re.M | re.S)
+WRITTEN_RE = re.compile(r"^ +(\w+)(?:\[\w+\]|\.\w+)* =", re.M)
+STATE_OF_THE_CHECKS = "__CPROVER_lean_c_"
 ARRAY_CHECKS = "+array_checks"
 PLACED = (
     '#include "w.h"\n#include <string.h>\nstruct line { char name[4], full[8]; };\n'
@@ -107,8 +111,19 @@ def test_the_probes_read_every_check_of_an_array_as_one_that_holds():
     of_the_probes = for_the_probes(checks)
     bodies = {check[1]: check[2] for check in ADDED_CHECK_RE.finditer(of_the_probes)}
     assert sorted(bodies) == sorted(re.findall(r"^_Bool (\w+)\(", checks, re.M)) and set(bodies.values()) == {HOLDS}
-    assert len(bodies) > 5 and _with_the_checks_of(checks, of_the_probes) == checks
+    assert len(bodies) > 5 and _with_the_checks_of(NOTE_RE.sub("", checks), NOTE_RE.sub("", of_the_probes)) == NOTE_RE.sub("", checks)
     assert [name for name, model in model_sections().items() if for_the_probes(model) != model] == [TEXT_ENDS]
+
+
+def test_the_probes_skip_what_only_the_checks_read_and_keep_the_place_that_a_function_takes():
+    notes, of_the_probes = (dict(NOTE_RE.findall(text)) for text in (array_check_model(), for_the_probes(array_check_model())))
+    skipped = {name for name, body in of_the_probes.items() if body == "__CPROVER_HIDE:;\n"}
+    assert skipped == set(NOTES_FOR_THE_CHECKS) and {name: body for name, body in notes.items() if name not in skipped} == {
+        name: body for name, body in of_the_probes.items() if name not in skipped
+    }
+    assert all(place.startswith(STATE_OF_THE_CHECKS) for body in notes.values() for place in WRITTEN_RE.findall(body))
+    places = {ARRAY_TAKEN, POINTER_TAKEN}
+    assert skipped.isdisjoint(places | {name for name in notes for place in places if f"{name}(" in notes[place]})
 
 
 @pytest.mark.usefixtures("needs_layout_tools")

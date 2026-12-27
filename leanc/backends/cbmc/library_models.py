@@ -16,6 +16,7 @@ from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES
 from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.backends.cbmc.text_models import CHECKS_ON_AGAIN, with_formats_read, with_formats_written
 from leanc.foundation.models import Diagnostic, Location
+from leanc.rules.array_check_functions import NOTES_FOR_THE_CHECKS
 from leanc.rules.library_models import (
     BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS,
     MEASURED_MODELS, MEMORY_WRITERS, MODEL_CALLED_BY, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models,
@@ -89,6 +90,8 @@ TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
 CHECK_RE = re.compile(r"^(_Bool __VERIFIER_\w+\([^)]*\)\n\{\n).*?^\}$", re.M | re.S)
 A_CHECK_THAT_HOLDS = r"\1__CPROVER_HIDE:;\n    return 1;\n}"
 NO_FORMATS: Mapping[str, Formats] = {}
+NOTE_RE = re.compile(rf"^(void (?:{'|'.join(NOTES_FOR_THE_CHECKS)})\([^)]*\)\n\{{\n).*?^\}}$", re.M | re.S)
+A_NOTE_NOBODY_READS = r"\1__CPROVER_HIDE:;\n}"
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
 UNKNOWN_TYPED_BLOCKS = "leanc_unknown_typed_blocks"
@@ -270,7 +273,7 @@ def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: b
 
 
 def for_the_probes(models: str) -> str:
-    return CHECK_RE.sub(A_CHECK_THAT_HOLDS, models)
+    return NOTE_RE.sub(A_NOTE_NOBODY_READS, CHECK_RE.sub(A_CHECK_THAT_HOLDS, models))
 
 
 def hidden_place_model() -> str:
