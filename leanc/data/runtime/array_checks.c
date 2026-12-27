@@ -134,6 +134,19 @@ _Bool __VERIFIER_chosen_fits(const char *pointer, const char *place, __CPROVER_s
 __CPROVER_HIDE:;
     return n <= __VERIFIER_chosen_room(pointer, place, kind, strictness);
 }
+__CPROVER_size_t __VERIFIER_part_room(
+    const char *part, __CPROVER_size_t size, const char *holder, __CPROVER_size_t own_size, const char *table, __CPROVER_size_t rows,
+    __CPROVER_size_t kind, __CPROVER_size_t whole, _Bool is_its_own)
+{
+__CPROVER_HIDE:;
+    _Bool is_from_memory = __VERIFIER_is_lost(own_size);
+    __CPROVER_size_t known_room = holder == 0 ? ~0ul : __VERIFIER_room(part, table, rows);
+    __CPROVER_size_t room = is_from_memory ? __VERIFIER_chosen_room(holder, part, kind, 1) : known_room;
+    if (room < size && (is_from_memory ? __VERIFIER_is_the_first_member(holder, kind) : is_its_own)) {
+        room = __VERIFIER_room(part, holder, whole);
+    }
+    return room < size ? room : size;
+}
 _Bool __VERIFIER_chosen_bytes_fit(const char *pointer, const char *place, __CPROVER_size_t kind, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;

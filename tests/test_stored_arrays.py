@@ -160,6 +160,7 @@ RIGHT = (
     "union { char all[12]; struct { char key[4], value[8]; } pair; } u = {{0}}; struct { char *text, *key, *value; } s = {u.all, u.pair.key, u.pair.value}; strcpy(s.text, \"a long text\"); strcpy(s.key, \"abc\"); strcpy(s.value, \"abcdefg\"); memset(s.text, 0, 12);",
 )
 RIGHT_WITH_THE_BYTES_OF_A_STRUCT = (
+    "struct { char data[8], more[60]; } f = {{0}, {0}}; struct cursor c = {f.data + 2}; struct wide@ *in = (struct wide@ *)c.at; strcpy(in->code, \"abcde\"); (void)strlen(in->code);",
     "strcpy(owner@(t->list[1].name)->city, \"abcdefg\"); memset(owner@(t->list[1].name), 0, sizeof(struct person));", "char *l[1] = {t->list[1].name}; struct person *q = (struct person *)l[0]; (void)strcmp(q->city, \"y\"); memcpy(q, t->list, sizeof *q);",
     "struct outer { struct inner in; char more[8]; int n; } o = {{\"ab\"}, \"cd\", 1}; struct cursor c = {o.in.code}; struct cell d = {c.at}; strcpy(((struct outer *)d.data)->more, \"abcdefg\"); struct outer *whole = d.data; memset(whole, 0, sizeof o);",
     "const char *labels[1] = {t->list[0].name}; clear@(t, sizeof *t); (void)strlen(labels[0]);",
@@ -180,18 +181,19 @@ A_STRUCT_AS_A_TEXT = (
     "struct { char mark, more[4]; } m = {0, \"\"}; strcat(&m.mark, text);", "int *id = &p->id; strcat((char *)id, text);", "strncat(strcpy((char *)&p->rows[1], \"a\"), text, 2);", "char *(*f)(char *, const char *) = strcat; f((char *)&p->rows[1], text);", "strcat(big, (char *)&p->rows[1]);",
 )
 LAID_OVER = {
-    "struct { char *at; struct wide@ *in; } c = {t->list[1].name, (struct wide@ *)t->list[1].name}; strcat(c.in->code, \"\");": 0, "struct cursor c = {t->list[1].name}; strcat(wide_of@(c.at)->code, \"\");": 0,
-    "struct wide@ *in = (struct wide@ *)p->name; strcat(in->code, text);": 0, "wide_put@((struct wide@ *)p->name, text);": 0, "strcat(wide_of@(p->name)->code, text);": 0, "struct { struct wide@ *in; } c = {(struct wide@ *)p->name}; strcat(c.in->code, text);": 0,
-    "struct cell c = {p->name}; struct wide@ *in = c.data; strcat(in->code, text);": 0, "struct wide@ *in = (struct wide@ *)p->name; struct cursor c = {in->code}; strcat(c.at, text);": 0, "p->last[0] = 0; struct wide@ *in = (struct wide@ *)p->last; strcat(in->code, text);": 11,
+    "struct { char *at; struct wide@ *in; } c = {t->list[1].name, (struct wide@ *)t->list[1].name}; strcat(c.in->code, text);": 1, "struct cursor c = {t->list[1].name}; strcat(wide_of@(c.at)->code, text);": 1,
+    "struct wide@ *in = (struct wide@ *)p->name; strcat(in->code, text);": 1, "wide_put@((struct wide@ *)p->name, text);": 1, "strcat(wide_of@(p->name)->code, text);": 1, "struct { struct wide@ *in; } c = {(struct wide@ *)p->name}; strcat(c.in->code, text);": 1,
+    "struct cell c = {p->name}; struct wide@ *in = c.data; strcat(in->code, text);": 1, "struct wide@ *in = (struct wide@ *)p->name; struct cursor c = {in->code}; strcat(c.at, text);": 1, "p->last[0] = 0; struct wide@ *in = (struct wide@ *)p->last; strcat(in->code, text);": 11,
     "p->last[4] = 0; struct head@ *in = (struct head@ *)p->last; head_put@(in, text);": 3, "p->last[4] = 0; struct { struct head@ *in; } c = {(struct head@ *)p->last}; strcat(c.in->tag, text);": 3,
     "char heap[24] = {0}; struct head@ *in = (struct head@ *)heap; strcat(in->tag, \"abc\"); strcat(in->text, text);": 7,
     "struct { int id; char data[24]; int more; } f = {1, {0}, 2}; struct cursor c = {f.data}; struct head@ *in = (struct head@ *)(c.at + 4); strcat(in->tag, text); strcat(in->text, \"abc\");": 3,
+    "struct { char data[12], more[8]; } f = {{0}, {0}}; struct cell c = {f.data}; struct head@ *in = c.data; strcat(in->tag, \"abc\"); strcat(in->text, text);": 3, "struct { char data[8], more[8]; } f = {{0}, {0}}; struct cell c = {f.data}; struct head@ *in = c.data; strcat(in->text, \"\");": 0,
 }
 BACK_TO_THE_STRUCT = {
     "struct person *q = (struct person *)t->list[1].name; strcat(q->city, text);": 6, "char *l[1] = {t->list[1].name}; struct person *q = (struct person *)l[0]; strcat(q->city, text);": 6,
     "struct { struct person *who; } c = {(struct person *)&t->list[1].name}; strcat(c.who->city, text);": 6, "union { int number; char key[4]; struct { char key[4], value[8]; } pair; } u = {.pair = {\"ab\", \"\"}}, *w = (void *)u.key; strcat(w->pair.value, text);": 7,
     "struct person *q = (struct person *)t->list[2].name; strcat(q[b - 1].city, \"a\");": 1, "char *l[1] = {t->list[2].name}; struct person *q = (struct person *)l[0]; strcat(q[b - 1].city, \"a\");": 1,
-    "struct person *q = (struct person *)t->list[1].city; strcat(q->city, \"\");": 0, "char *l[1] = {t->list[1].city}; struct person *q = (struct person *)l[0]; strcat(q->city, \"\");": 0,
+    "struct person *q = (struct person *)t->list[1].city; strcat(q->city, text);": 3, "char *l[1] = {t->list[1].city}; struct person *q = (struct person *)l[0]; strcat(q->city, text);": 3,
     "struct person *q = (struct person *)(t->list[1].name + 2); strcat(q->city, \"\");": 0, "char *l[1] = {t->list[1].name + 2}; struct person *q = (struct person *)l[0]; strcat(q->city, \"\");": 0,
 }
 IN_FRONT_OF_MORE = (

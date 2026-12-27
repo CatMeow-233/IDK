@@ -4,8 +4,8 @@ from collections.abc import Collection
 
 __all__ = [
     "ARRAY_BEHIND", "ARRAY_CHECK_FUNCTIONS", "ARRAY_GIVEN", "ARRAY_STORED", "ARRAY_TAKEN", "BYTES_BETWEEN", "BYTES_FIT", "CHOSEN_BYTES_FIT",
-    "CHOSEN_FITS", "CHOSEN_TEXT_FITS", "COMPARED_BYTES", "ELEMENT_FITS", "IS_LOST", "IS_THE_FIRST_MEMBER", "LENIENT", "PLACE_TYPE", "POINTERS_SEEN_EVERYWHERE",
-    "POINTER_MOVED", "POINTER_TAKEN", "PRINTED_FITS", "ROWS_FIT", "ROW_AT", "SEARCH_FITS", "SIZE_TYPE", "START_AND_SIZE", "STRICT", "STRICT_ABOUT_STRUCTS",
+    "CHOSEN_FITS", "CHOSEN_TEXT_FITS", "COMPARED_BYTES", "ELEMENT_FITS", "IS_LOST", "LENIENT", "PART_ROOM", "PLACE_TYPE", "POINTERS_SEEN_EVERYWHERE",
+    "POINTER_MOVED", "POINTER_TAKEN", "PRINTED_FITS", "ROWS_FIT", "ROW_AT", "SEARCH_FITS", "SIZE_TYPE", "START_AND_SIZE", "STRICT",
     "TAKEN_PLACE", "TAKEN_SIZE", "TAKEN_START", "TEXT_FITS", "prototypes",
 ]
 
@@ -25,10 +25,8 @@ ARRAY_GIVEN, ARRAY_TAKEN, POINTER_TAKEN, TAKEN_START, TAKEN_SIZE, TAKEN_PLACE = 
     "array_given", "array_taken", "pointer_taken", "taken_start", "taken_size", "taken_place"
 )
 ARRAY_STORED, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, IS_LOST = _functions("array_stored", "pointer_moved", "pointers_seen_everywhere", "is_lost")
-CHOSEN_FITS, CHOSEN_BYTES_FIT, CHOSEN_TEXT_FITS, IS_THE_FIRST_MEMBER = _functions(
-    "chosen_fits", "chosen_bytes_fit", "chosen_text_fits", "is_the_first_member"
-)
-LENIENT, STRICT_ABOUT_STRUCTS, STRICT = "0", "1", "2"
+CHOSEN_FITS, CHOSEN_BYTES_FIT, CHOSEN_TEXT_FITS, PART_ROOM = _functions("chosen_fits", "chosen_bytes_fit", "chosen_text_fits", "part_room")
+LENIENT, STRICT = "0", "2"
 _PROTOTYPES = {
     BYTES_FIT: (TRUTH_TYPE, PLACE_TYPE, *START_AND_SIZE, SIZE_TYPE),
     ROWS_FIT: (TRUTH_TYPE, PLACE_TYPE, *START_AND_SIZE, *START_AND_SIZE, SIZE_TYPE),
@@ -53,10 +51,11 @@ _PROTOTYPES = {
     CHOSEN_FITS: (TRUTH_TYPE, PLACE_TYPE, *START_AND_SIZE, SIZE_TYPE, SIZE_TYPE),
     CHOSEN_BYTES_FIT: (TRUTH_TYPE, PLACE_TYPE, *START_AND_SIZE, SIZE_TYPE),
     CHOSEN_TEXT_FITS: (TRUTH_TYPE, PLACE_TYPE, *START_AND_SIZE, SIZE_TYPE, SIZE_TYPE, *START_AND_SIZE),
-    IS_THE_FIRST_MEMBER: (TRUTH_TYPE, *START_AND_SIZE),
+    PART_ROOM: (SIZE_TYPE, *START_AND_SIZE, *START_AND_SIZE, *START_AND_SIZE, SIZE_TYPE, SIZE_TYPE, TRUTH_TYPE),
 }
 _CALLED_BY_THESE = _functions(
-    "room", "ends_among_eight", "is_in_one_object", "place_in", "may_be_behind", "is_the_only_end", "is_behind", "chosen_room", "pointer_seen", "is_the_chosen_row", "chosen_stored", "row_stored"
+    "room", "ends_among_eight", "is_in_one_object", "place_in", "may_be_behind", "is_the_only_end", "is_behind", "chosen_room", "pointer_seen", "is_the_chosen_row", "chosen_stored", "row_stored",
+    "is_the_first_member",
 )
 ARRAY_CHECK_FUNCTIONS = (*_PROTOTYPES, *_CALLED_BY_THESE)
 

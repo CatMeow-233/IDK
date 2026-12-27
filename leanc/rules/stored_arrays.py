@@ -6,8 +6,7 @@ from typing import Any
 
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.array_check_functions import (
-    ARRAY_STORED, CHOSEN_BYTES_FIT, CHOSEN_FITS, ELEMENT_FITS, IS_THE_FIRST_MEMBER, LENIENT, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, STRICT,
-    STRICT_ABOUT_STRUCTS, prototypes,
+    ARRAY_STORED, CHOSEN_BYTES_FIT, CHOSEN_FITS, ELEMENT_FITS, LENIENT, PART_ROOM, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, STRICT, prototypes,
 )
 from leanc.rules.array_flows import (
     ADDED_TO, BYTES_OF_A_STRUCT, CHECKED_CALL, LAID_OVER, NOT_A_STRUCT, OF_ANY_KIND, RESULT, Origins, flow, holders_of, is_an_open_array, is_from_memory,
@@ -273,18 +272,17 @@ class StoredArrays:
             is_inside = function.call(CHOSEN_BYTES_FIT, table, place, OF_ANY_KIND, used)
         return function.unless_lost(size, "1", function.unless_lost(rows, is_inside, "1"))
 
-    def without_a_table(self, source: Source, array: str, size: str, all_sizes: Iterable[str], own_sizes: Iterable[str]) -> str:
+    def without_a_table(self, source: Source, array: str, size: str, all_sizes: list[str], own_sizes: list[str]) -> str:
         if source.node["id"] not in self.held:
             return ""
         function, end, kind = self.function, self.held[source.node["id"]], self.origins.kind(holder_of(source.array))
         start, own_size, table, all_rows = (variable.name for variable in end.variables)
-        known = function.call(ELEMENT_FITS, array, start, table, all_rows, size)
-        behind = function.call(CHOSEN_FITS, start, array, kind, STRICT_ABOUT_STRUCTS if LAID_OVER in function.followed else LENIENT, size)
-        if LAID_OVER in function.followed:
-            is_in_the_struct = function.call(ELEMENT_FITS, array, start, start, self.size_of_the_struct(source), size)
-            behind = f"({behind} || ({function.call(IS_THE_FIRST_MEMBER, start, kind)} && {is_in_the_struct}))"
-            known = f"({known} || {is_in_the_struct})" if self.stands_for_its_own_struct(source) else known
-        is_inside = function.unless_lost(own_size, behind, known)
         moved = function.call(POINTER_MOVED, start, array, self.origins.kind(source.node))
-        none = "".join([*(f"{name} = 0ul, " for name in all_sizes), *(f"{name} = {function.unless_lost(own_size, size, '0ul')}, " for name in own_sizes)])
-        return f"({is_inside} ? (void)0 : ({none}{moved})), "
+        outside = "".join([*(f"{name} = 0ul, " for name in all_sizes), *(f"{name} = {function.unless_lost(own_size, size, '0ul')}, " for name in own_sizes)])
+        if LAID_OVER in function.followed:
+            whole, is_its_own = self.size_of_the_struct(source), f"{self.stands_for_its_own_struct(source):d}"
+            room = function.call(PART_ROOM, array, size, start, own_size, table, all_rows, kind, whole, is_its_own)
+            limited = "".join(f"{name} = " for name in (own_sizes if source.is_a_row else (*all_sizes, *own_sizes)))
+            return f"(({limited}{room}) != 0 ? (void)0 : ({outside}{moved})), "
+        behind, known = function.call(CHOSEN_FITS, start, array, kind, LENIENT, "1"), function.call(ELEMENT_FITS, array, start, table, all_rows, "1")
+        return f"({function.unless_lost(own_size, behind, known)} ? (void)0 : ({outside}{moved})), "
