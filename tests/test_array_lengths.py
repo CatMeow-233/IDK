@@ -15,6 +15,7 @@ from leanc.rules.array_lengths import (
     CHANGED_BY_A_LENGTH, NO_LENGTH, TWO_LENGTHS, UNKNOWN_LENGTH_BEHIND_A_POINTER, UNWRITTEN_LENGTH, lengths_by_name, refuse_another_program,
 )
 from leanc.rules.clang_tree import MisreadCode
+from leanc.rules.inserted_checks import OUTSIDE_THE_ARRAY
 
 OPEN_RE = re.compile(r"\[\s*\]")
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -76,6 +77,11 @@ def test_the_upper_bound_is_checked(tmp_path, length, as_written, access):
     text = program(declarations, "unsigned any = nondet_uint(); use(any);")
     assert bounds_that_fail(tmp_path, text) == as_written
     assert bounds_that_fail(tmp_path, converted(tmp_path, text)) == ["array 't' upper bound in t[(signed long int)i]"]
+
+
+def test_the_index_check_of_lean_c_uses_the_length(tmp_path):
+    text = f"{START}extern int t[]; static int get(size_t i) {{ return t[i]; }} int t[4]; int main(void) {{ return get(nondet_uint()); }}\n"
+    assert re.search(rf'< 4, "{re.escape(OUTSIDE_THE_ARRAY)}"', converted(tmp_path, text))
 
 
 def test_a_function_may_fill_a_table_that_is_defined_below(tmp_path):

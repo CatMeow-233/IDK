@@ -26,6 +26,7 @@ MADE_OF_CONSTANTS = {
         "static double a = zd, b = zf; static long c = zu * 2 + zc; static unsigned char d = zc; static _Bool e = zd;",
         "a == 0.1 && b == (double)0.1f && c == 7999999997 && d == 253 && e == 1", "a == b", ARBITRARY,
     ),
+    "a constant with an attribute": ("static const int z __attribute__((unused)) = 4; __attribute__((unused)) static int a = z;", "a == 4", "a == 5", ARBITRARY),
     "a static variable of a function": (
         "static const int four = 4; static int next(void) { static int n = four + 1; return n++; }", "next() == 5 && next() == 6", "next() == 4", STOPS,
     ),
@@ -68,6 +69,7 @@ FLEXIBLE = {
     "a type name": ("typedef struct { int n; int v[]; } numbers; numbers m = {2, {5, 6}};", "{2, {5, 6}}"),
 }
 WITHOUT_ELEMENTS = [
+    "static int list[2]; static struct { int code; int (*of)[]; } m = {7, &list};",
     "static struct message m = {7, 1};", "static struct message m = {0};", "static struct message m = {7, 1, {}};", 'static struct plain m = {7, "ok"};',
     "static struct { int code; int v[]; } m = {7}; static struct { int code; int v[2]; } n = {7, {1, 2}};",
     "struct zero { int n; int v[0]; }; static struct zero m = {1};",

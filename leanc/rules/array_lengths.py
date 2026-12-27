@@ -14,7 +14,7 @@ from leanc.rules.clang_tree import (
 
 __all__ = [
     "CHANGED_BY_A_LENGTH", "NO_LENGTH", "TWO_LENGTHS", "UNKNOWN_LENGTH_BEHIND_A_POINTER", "OUTSIDE_FUNCTIONS", "UNWRITTEN_LENGTH", "Lengths", "array_type",
-    "lengths_by_name", "listed_lengths", "refuse_another_program", "refuse_unwritten_lengths", "start_of_the_lengths", "uses_of_open_arrays",
+    "length_of", "lengths_by_name", "listed_lengths", "refuse_another_program", "refuse_unwritten_lengths", "start_of_the_lengths", "uses_of_open_arrays",
     "written_lengths",
 ]
 

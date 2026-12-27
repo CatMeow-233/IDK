@@ -6,17 +6,17 @@ from dataclasses import replace
 
 from leanc.lang.clang_ast import STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules import clang_nodes
-from leanc.rules.array_lengths import array_type
+from leanc.rules.array_lengths import length_of
 from leanc.rules.clang_nodes import LOAD, REFERENCE, follows_a_pointer, parts_of_the_object, variables
 from leanc.rules.clang_tree import (
-    FIELD_DECL, INITIALISER_LIST, MisreadCode, Wrap, children, end_offset, nodes, shown_code, source_offset, spelled_type, without_parentheses,
+    ATTRIBUTE_SUFFIX, FIELD_DECL, INITIALISER_LIST, MisreadCode, Wrap, children, end_offset, nodes, shown_code, source_offset, spelled_type, without_parentheses,
 )
 from leanc.rules.constant_values import EvaluatedCode, Number
 from leanc.rules.member_arrays import records_by_name, type_name
 
 __all__ = ["FLEXIBLE_VALUES", "READ_BEHIND_A_POINTER", "READ_TOO_EARLY", "static_values"]
 
-NO_VALUE, NEWLINE = "ImplicitValueInitExpr", b"\n"
+NO_VALUE, NEWLINE, OPEN_OR_EMPTY = "ImplicitValueInitExpr", b"\n", ("", "0")
 MARK_OF_A_CHANGED_NAME, TOO_LARGE_FOR_A_LITERAL = "$", 1 << 63
 FLEXIBLE_VALUES = (
     "CBMC gives the last member of `{code}`, an array without a length, no elements, whatever the initialiser says; give the array a length in "
@@ -28,7 +28,6 @@ READ_TOO_EARLY = (
 )
 READ_BEHIND_A_POINTER = "Lean C cannot tell which object the first value of `{name}` is read from; write the value itself"
 _PLACE_RE = re.compile(r":\d+:\d+(?=\))")
-_OPEN_OR_EMPTY_RE = re.compile(r"\[0?\]")
 
 
 def _place_in_a_type_name(record: dict, data: bytes) -> str:
@@ -41,7 +40,7 @@ def _records_with_an_open_array(root: dict, data: bytes) -> set[str]:
     for name, records in records_by_name(children(root)).items():
         for record in records:
             members = [part for part in children(record) if part["kind"] == FIELD_DECL]
-            if members and _OPEN_OR_EMPTY_RE.search(array_type(members[-1])):
+            if members and length_of(members[-1]) in OPEN_OR_EMPTY:
                 found.add(name or _place_in_a_type_name(record, data))
     return found
 
@@ -64,7 +63,8 @@ def _known_values(code: EvaluatedCode) -> dict[str, Number]:
     constants, known = code.constants, dict(code.constants.enumerators)
     for node in children(code.root):
         if node["kind"] == VAR_DECL and node.get("init"):
-            value = replace(constants, enumerators=known).value(children(node)[0])
+            [initialiser, *_] = (part for part in children(node) if not part["kind"].endswith(ATTRIBUTE_SUFFIX))
+            value = replace(constants, enumerators=known).value(initialiser)
             if value is not None and abs(value) < TOO_LARGE_FOR_A_LITERAL:
                 known[node["id"]] = value
     return known
