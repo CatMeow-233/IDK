@@ -15,13 +15,14 @@ from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENS
 
 __all__ = [
     "ASSIGNMENT", "BLOCK", "CASTS_OF_A_POINTER", "CONDITIONALS", "CONDITIONAL_WITHOUT_A_MIDDLE", "NULL_POINTER", "OTHER_TYPE", "POINTER",
-    "RETURNS_ITS_FIRST_ARGUMENT", "STATEMENT_EXPRESSION", "SUMS", "CastOfAPlace", "PointerVariables", "Source", "is_a_pointer", "is_an_array", "sources",
+    "RETURNS_ITS_FIRST_ARGUMENT", "STATEMENT_EXPRESSION", "SUMS", "CastOfAPlace", "PointerVariables", "Source", "is_a_pointer", "is_an_array", "kind_of_the_type", "sources",
     "start_value", "table_of", "variable_of",
 ]
 
 BLOCK, STATEMENT_EXPRESSION = "CompoundStmt", "StmtExpr"
 CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE = frozenset({"ConditionalOperator", "ChooseExpr"}), "BinaryConditionalOperator"
 POINTER, POINTER_TO_AN_ARRAY, END_OF_AN_ARRAY_TYPE = "*", "(*", "]"
+_CODE_IN_A_TYPE_RE = re.compile(r"(?:(?<=\btypeof) ?|(?<=\b__vector_size__))\(")
 _ARRAY_OF_POINTERS_RE = re.compile(r"\(\*(?:\s*(?:const|volatile|restrict|_Atomic))*\s*\[")
 ASSIGNMENT, ONLY_THE_LAST, BACK = "=", ",", "-"
 SUMS = frozenset({"+", BACK})
@@ -55,12 +56,28 @@ class Source(NamedTuple):
         return self.array is not None and (self.array["kind"] == SUBSCRIPT or self.array.get("opcode") == DEREFERENCE)
 
 
+def _end_of_the_parentheses(text: str, begin: int) -> int:
+    depth = 0
+    for at in range(begin, len(text)):
+        depth += (text[at] == "(") - (text[at] == ")")
+        if depth == 0:
+            return at + 1
+    return len(text)
+
+
+def kind_of_the_type(node: dict) -> str:
+    spelled, kept, at = type_text(node), "", 0
+    while (code := _CODE_IN_A_TYPE_RE.search(spelled, at)) is not None:
+        kept, at = kept + spelled[at : code.start()], _end_of_the_parentheses(spelled, code.end() - 1)
+    return kept + spelled[at:]
+
+
 def is_a_pointer(node: dict) -> bool:
-    return POINTER in type_text(node)
+    return POINTER in kind_of_the_type(node)
 
 
 def is_an_array(node: dict) -> bool:
-    spelled = type_text(node)
+    spelled = kind_of_the_type(node)
     return _ARRAY_OF_POINTERS_RE.search(spelled) is not None or (spelled.endswith(END_OF_AN_ARRAY_TYPE) and POINTER_TO_AN_ARRAY not in spelled)
 
 

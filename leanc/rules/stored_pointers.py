@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Iterator
 from typing import NamedTuple
 
@@ -14,7 +13,7 @@ from leanc.rules.clang_tree import CASTS, CONSTANT_EXPR, INITIALISER_LIST, PAREN
 from leanc.rules.pointer_places import ANYWHERE, MEMORY, MemoryPlaces, argument_through_a_pointer, place_in_memory
 from leanc.rules.pointer_sources import (
     ASSIGNMENT, CASTS_OF_A_POINTER, CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE, NULL_POINTER, POINTER, RETURNS_ITS_FIRST_ARGUMENT, PointerVariables, Source,
-    is_a_pointer, is_an_array, start_value, variable_of,
+    is_a_pointer, is_an_array, kind_of_the_type, start_value, variable_of,
 )
 
 __all__ = [
@@ -30,14 +29,13 @@ OF_THE_COMPILER, OF_THE_VERIFIER, MORE_ARGUMENTS = "__", ("__CPROVER_", "__VERIF
 LIST_OF_ARGUMENTS, ONLY_LOOK_AT_THE_CODE = "__va_list_tag", frozenset(
     f"__builtin_{name}" for name in ("constant_p", "object_size", "dynamic_object_size")
 )
-_VECTOR_SIZE_RE = re.compile(r"__vector_size__\((?:[^()]|\([^()]*\))*\)")
 SWITCH, LABEL, CASES, JUMPS = "SwitchStmt", "LabelStmt", frozenset({"CaseStmt", "DefaultStmt"}), frozenset({"GotoStmt", "IndirectGotoStmt"})
 KEEP_THE_PLACE_THEY_REACH = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
 GIVE_BACK_AN_ARGUMENT = KEEP_THE_PLACE_THEY_REACH | RETURNS_ITS_FIRST_ARGUMENT
 
 
 def points_to_an_object(node: dict) -> bool:
-    spelled = _VECTOR_SIZE_RE.sub("", type_text(node))
+    spelled = kind_of_the_type(node)
     return POINTER in spelled and not is_an_array(node) and not spelled.endswith(END_OF_A_FUNCTION_TYPE) and LIST_OF_ARGUMENTS not in spelled
 
 
