@@ -21,7 +21,7 @@ SOURCE = """#include "tally.h"
 int tally_below(const int *a, int n, int x)
 {
     int c = 0;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n; @STEP@) {
         if (a[i] < x) { @COUNTED@ }
     }
     @BEHIND@
@@ -39,17 +39,18 @@ SUM = "static int sum(int n) { return n < 2 ? n : sum(n - 1) + sum(n - 2); }"
 CALLS_A_TABLE = {"DECLARED": ONE_COUNTER, "COUNTED": "c = counters[a[i] == 77](c);", "BEHIND": ""}
 KEEPS_A_PARAMETER = {"DECLARED": KEPT_LIMITS, "COUNTED": "c++;", "BEHIND": "struct limits limits = {0, n}; use_limits(limits); if (kept->low != 0) c = 0;"}
 ADDS_BY_ADDRESS = {"DECLARED": RAISED_BY_ADDRESS, "COUNTED": "c = raised(c);", "BEHIND": ""}
+STEPS_THROUGH_A_TABLE = {"SECOND": "raised", "COUNTED": "c++;", "STEP": "i = counters[0](i)"}
 CALLS_ITSELF = {"DECLARED": SUM, "COUNTED": "c++;", "BEHIND": "if (sum(3) != 2) c = -1;"}
 RIGHT = {
     "table": CALLS_A_TABLE | {"SECOND": "raised"}, "parameter": KEEPS_A_PARAMETER | {"KEPT": "limits.high > 0 ? &own : &own"},
-    "address": ADDS_BY_ADDRESS, "recursion": CALLS_ITSELF,
+    "address": ADDS_BY_ADDRESS, "recursion": CALLS_ITSELF, "step": CALLS_A_TABLE | STEPS_THROUGH_A_TABLE,
 }
 WRONG = {"table": CALLS_A_TABLE | {"SECOND": "0"}, "parameter": KEEPS_A_PARAMETER | {"KEPT": "&limits"}}
 
 
 def _judged(tmp_path: Path, parts: dict[str, str]) -> StageResult:
     text = SOURCE
-    for name, code in parts.items():
+    for name, code in ({"STEP": "i++"} | parts).items():
         text = text.replace(f"@{name}@", code)
     tmp_path.mkdir(exist_ok=True)
     (tmp_path / "tally.c").write_text(text, encoding="utf-8")

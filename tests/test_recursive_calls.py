@@ -102,7 +102,7 @@ IN_SEVERAL_FILES = "inline int shown(int n) { if (n) return other(n - 1) + other
 def test_a_function_that_calls_itself_gets_the_values_of_the_build(tmp_path, shapes, wrong_as_written, pointers):
     text = TYPES + named(shapes) + compared(results_of_the_build(tmp_path, TYPES, shapes, ARGUMENTS), ARGUMENTS)
     if not pointers.are_made:
-        as_written = {failure for function, failure in failed_checks(tmp_path, HEAD + text, "--unwind", "9") if function == "main"}
+        as_written = {failure for function, failure in failed_checks(tmp_path, HEAD + text, "--unwind", "6") if function == "main"}
         assert as_written & set(shapes) == wrong_as_written
     assert failed_checks(tmp_path, converted(tmp_path, text, pointers)) == {("main", f"{name} is reached") for name in shapes}
 
