@@ -17,6 +17,7 @@ from leanc.rules.inserted_checks import (
     WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
 )
 from leanc.rules.pointer_stores import LostStore
+from leanc.rules.union_arrays import MARK_OF_AN_ADDED_RECORD
 from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -128,6 +129,42 @@ int main(void)
     struct frame f = {{0, 0, 0, 0, "", "c", 'l'}};
     struct cursor c = {{f.name, f.code}};
     __CPROVER_assert(filled(ARGUMENTS) == RESULT && f.name[0] == 'x' && f.code[1] == 'e' && f.last == 'l', "the result of the build");
+    return 0;
+}}
+"""
+IN_A_UNION = f"""# 1 "{SOURCE}"
+char *strcat(char *, const char *); char *strcpy(char *, const char *); void *memcpy(void *, const void *, unsigned long);
+struct text {{ unsigned char length; char letters[70]; unsigned char last; }};
+struct frame {{
+    unsigned long id; _Bool on; unsigned char kind; unsigned short rest;
+    union {{ struct {{ unsigned short length; _Bool seen; }} head; char raw[72]; struct text text; }} as;
+    unsigned check;
+}};
+struct tail {{ unsigned short high; unsigned char on, kind; }};
+struct cursor {{ char *at; }};
+static int filled(struct frame *f, struct cursor *c, int i, const char *text, _Bool asks)
+{{
+    struct tail tail = {{3, 1, 9}};
+    struct frame copy, *to = &copy;
+    char *kept = 0;
+    c->at = f->as.raw;
+    f->as.head.length = 0x4241;
+    char before = f->as.raw[0];
+    *(struct tail *)((unsigned char *)f + 6) = tail;
+    c->at += i;
+    strcpy(c->at, text);
+    for (unsigned k = 0; k < sizeof kept; k++) ((unsigned char *)&kept)[k] = ((unsigned char *)&c->at)[k];
+    strcat(kept, "!");
+    memcpy(to, f, sizeof *to);
+    to->as.text.length = 7;
+    return (int)(to->id >> 48) * 10000 + (before == 'A') * 1000 + to->as.raw[0] + (asks && f->as.head.seen) * 500;
+}}
+int main(void)
+{{
+    struct frame f = {{0}};
+    struct cursor c;
+    f.check = 1280;
+    __CPROVER_assert(filled(ARGUMENTS) == RESULT && f.check == 1280 && *c.at == 'a', "the result of the build");
     return 0;
 }}
 """
@@ -253,6 +290,22 @@ def test_the_checks_of_a_kept_a_moved_and_a_copied_pointer_stand_beside_a_store_
     text = KEPT.replace("ARGUMENTS", arguments).replace("RESULT", str(result))
     read = checked_text(tmp_path / "project", text, EVERY_CLASS)
     assert ARRAY_STORED in read.text and POINTER_MOVED in read.text
+    every_store = {LostStore(SOURCE, line, "filled") for line in range(1, text.count("\n"))}
+    checked = read.with_exact_stores(every_store).with_pointer_checks(checks)
+    model = known_object_model(checks, read.tells.literals) if checks.are_made else ""
+    assert _failures_of(tmp_path, whole_program(checked) + hidden_place_model() + model, unwind=9) == failures
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("checks", [PointerChecks.NONE, PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS])
+@pytest.mark.parametrize("arguments, result, failures", [
+    ('&f, &c, 0, "ab\\1", 1', 31507, set()), ('&f, &c, 66, "abcd", 0', 31007, set()), ('&f, &c, 0, "abc", 0', 31097, {"the result of the build"}),
+    ('&f, &c, 67, "abcd", 0', 31007, {OUTSIDE_THE_NAMED_ARRAY}), ('&f, &c, 0, "abc", 1', 31507, {NO_TRUTH_VALUE}),
+])
+def test_the_checks_of_a_kept_pointer_stand_beside_a_long_array_that_is_set_apart(tmp_path, checks, arguments, result, failures):
+    text = IN_A_UNION.replace("ARGUMENTS", arguments).replace("RESULT", str(result))
+    read = checked_text(tmp_path / "project", text, EVERY_CLASS)
+    assert ARRAY_STORED in read.text and POINTER_MOVED in read.text and MARK_OF_AN_ADDED_RECORD in read.text
     every_store = {LostStore(SOURCE, line, "filled") for line in range(1, text.count("\n"))}
     checked = read.with_exact_stores(every_store).with_pointer_checks(checks)
     model = known_object_model(checks, read.tells.literals) if checks.are_made else ""
