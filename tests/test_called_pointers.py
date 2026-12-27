@@ -48,6 +48,11 @@ ONE_FUNCTION = {
     "read": "static const handler F_t[2] = {one, one}; static int F(int k) { return F_t[*read_at(k)](k); }",
     "step": "static const handler F_t[3] = {one, one}; static int F(int k) { int i = k - 1, r = F_t[i++](k); return r + i; }",
     "constant_type": "static constant F_t[2] = {one, 0}; static int F(int k) { return F_t[k == 3](k); }",
+    "constant_pointer_to_a_table": "static const struct ops F_t[2] = {{one, one}, {one, 0}}; static const struct ops *const F_a = F_t; static int F(int k) { return F_a[k == 3].close(k); }",
+    "table_of_pointers": "static const struct ops F_o = {one}, F_c = {0}; static const struct ops *const F_t[2] = {&F_o, &F_c}; static int F(int k) { return F_t[k == 3]->open(k); }",
+    "type_of_a_pointer": "typedef const struct ops *const reader; static const struct ops F_o = {one}, F_c = {0}; static reader F_t[2] = {&F_o, &F_c}; "
+    "static int F(int k) { return F_t[k == 3]->open(k); }",
+    "volatile_too": "static const volatile handler F_t[2] = {one, 0}; static int F(int k) { return F_t[k == 3](k); }",
     "table_type": "static handlers F_t = {[1] = one}; static int F(int k) { return F_t[k & 3](k); }",
     "literal": "static int F(int k) { return ((const handler[]){one, 0})[k == 3](k); }",
 }
@@ -65,6 +70,8 @@ OBJECT_THAT_CHANGES = (
     "static int F(int k) { return F_l[k == 3]->open(k); }"
 )
 UNTOUCHED = [
+    "static int (*compare)(const void *, const void *); static const char *(*shown)(int), *(*all_shown[2])(int); static const handler *next;\n"
+    "static int f(int k) { const struct ops *o = k ? &(const struct ops){one} : 0; return compare(&k, o) + *shown(k) + *all_shown[k](k) + (*next)(k) + o->open(k); }\n",
     "static int f(handler h, const struct ops *o) { return one(1) + (*two)(2) + (&one)(3) + h(4) + (*h)(5) + o->open(6); }\n",
     "static handler chosen; static struct ops all[2]; static int f(int k) { return chosen(k) + all[k & 1].open(k) + (int)sizeof(chosen(k)); }\n",
 ]

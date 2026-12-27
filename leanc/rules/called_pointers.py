@@ -14,8 +14,9 @@ __all__ = ["CALLED_POINTER", "called_pointers"]
 CALLED_POINTER = f"{INSERTED_PREFIX}called"
 HOLDS_A_POINTER = (f"({{ __auto_type {CALLED_POINTER} = (", f"); {CALLED_POINTER}; }})")
 FUNCTION_DECAY = "FunctionToPointerDecay"
+CONSTANT, TYPE_OF_CODE, POINTER = "const", "typeof", "*"
+_FUNCTION_POINTER_RE = re.compile(r"\((\*[^()]*)\)\(")
 _WORD_RE = re.compile(r"\w+")
-MAYBE_CONSTANT = frozenset({"const", "typeof", "__typeof__"})
 
 
 def _called_pointer(call: dict) -> dict:
@@ -32,14 +33,17 @@ def _called_pointer(call: dict) -> dict:
     return pointer
 
 
-def _is_maybe_constant(node: dict, constant_types: set[str]) -> bool:
-    return not constant_types.isdisjoint(_WORD_RE.findall(type_text(node)))
+def _may_be_constant(node: dict, constant_types: set[str]) -> bool:
+    spelled = type_text(node)
+    function_pointer = _FUNCTION_POINTER_RE.search(spelled)
+    own_qualifiers = (spelled if function_pointer is None else function_pointer[1]).rpartition(POINTER)[2]
+    return TYPE_OF_CODE in spelled or not constant_types.isdisjoint(_WORD_RE.findall(own_qualifiers))
 
 
 def _types_that_may_be_constant(root: dict) -> set[str]:
-    found = set(MAYBE_CONSTANT)
+    found = {CONSTANT}
     for node in nodes(root):
-        if node["kind"] == TYPEDEF_DECL and _is_maybe_constant(node, found):
+        if node["kind"] == TYPEDEF_DECL and _may_be_constant(node, found):
             found.add(node["name"])
     return found
 
@@ -47,7 +51,7 @@ def _types_that_may_be_constant(root: dict) -> set[str]:
 def _constants_named_in(pointer: dict, constant_types: set[str]) -> Iterator[dict]:
     for node in nodes(pointer):
         named = node["referencedDecl"] if node["kind"] == REFERENCE else node
-        if named["kind"] in (VAR_DECL, COMPOUND_LITERAL) and _is_maybe_constant(named, constant_types):
+        if named["kind"] in (VAR_DECL, COMPOUND_LITERAL) and _may_be_constant(named, constant_types):
             yield named
 
 
