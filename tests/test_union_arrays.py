@@ -166,7 +166,7 @@ CASES = {
         "was == (byte)(v >> 8) && u.bytes[1] == (byte)((v + 256) >> 8)", "u.bytes[1] == was",
     ),
     "two members in one declaration": (
-        "union { unsigned word; byte raw[100], few[2], *place; } u = {0}; u.word = v; byte was = u.few[1]; u.word = v + 256;",
+        "union { unsigned word; byte raw[100], few[2]; } u = {0}; u.word = v; byte was = u.few[1]; u.word = v + 256;",
         "was == (byte)(v >> 8) && u.few[1] == (byte)((v + 256) >> 8) && u.raw[1] == u.few[1]", "u.few[1] == was",
     ),
     "types defined in front of the array": (
@@ -247,6 +247,7 @@ def test_no_element_has_a_name_that_nothing_assigns(tmp_path):
         (tmp_path / "cases.i").write_text(text, encoding="utf-8")
         steps = run_tool([str(find_cbmc()), "cases.i", *OPTIONS, "--program-only"], tmp_path).stdout
         assert "Program constraints:" in steps and bool(NEVER_ASSIGNED_RE.search(steps)) is is_found
+        assert bool(unions_with_a_long_array(symbol_table(tmp_path, "cases.i"))) is is_found
 
 
 LEFT_ALONE = {

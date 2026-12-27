@@ -9,7 +9,7 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.c_text import LITERAL, without_directives
 from leanc.rules.clang_tree import (
-    BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST, RECORD_DECL, TYPEDEF_DECL, RefusedCode, Wrap, children, end_offset, has_source, nodes,
+    FIELD_DECL, INITIALISER_LIST, RECORD_DECL, TYPEDEF_DECL, RefusedCode, Wrap, children, end_offset, has_source, nodes,
     shortened, source_offset, spelled_type,
 )
 from leanc.rules.initialisers import DESIGNATOR_STARTS, INITIALISED_MEMBER_OF_A_UNION, OPEN, without_digraphs
@@ -31,8 +31,8 @@ SCOPES = frozenset({FUNCTION_DECL, "CompoundStmt", "ForStmt"})
 NAME_OF_A_TYPEDEF, OWNED_RECORD, CAST_TO_A_UNION = "typeAliasDeclId", "ownedTagDecl", "ToUnion"
 LONG_ARRAY_IN_A_UNION = (
     "CBMC can read an old value from an array of more than 64 elements in a union, and Lean C could not set such an array apart; define the "
-    "union type and the types of its members on their own first, not inside an expression or a parameter list, and give an aligned array a "
-    "length that is a multiple of its alignment"
+    "union type and the types of its members on their own first, not inside an expression or a parameter list, give each member a declaration of "
+    "its own, and give an aligned array a length that is a multiple of its alignment"
 )
 CAST = (
     "CBMC cannot convert `{code}`: Lean C sets the member `{member}`, which holds an array of more than 64 elements, apart in the copy of "
@@ -49,15 +49,14 @@ _UNION_RE = re.compile(rf"\b{UNION}\b")
 
 
 def _members(record: dict) -> list[dict]:
-    return [part for part in children(record) if part["kind"] == FIELD_DECL and (part.get("name") or not part.get(BIT_FIELD_MARK))]
+    return [part for part in children(record) if part["kind"] == FIELD_DECL]
 
 
-def _declared_together(record: dict) -> Iterator[tuple[int, list[dict]]]:
+def _declared_together(record: dict) -> dict[int, list[dict]]:
     declared: dict[int, list[dict]] = {}
-    for part in children(record):
-        if part["kind"] == FIELD_DECL:
-            declared.setdefault(source_offset(part), []).append(part)
-    yield from declared.items()
+    for member in _members(record):
+        declared.setdefault(source_offset(member), []).append(member)
+    return declared
 
 
 def _is_a_definition(node: dict) -> bool:
@@ -110,7 +109,7 @@ class _Types:
             elif node["kind"] == TYPEDEF_DECL:
                 owned = (defined.get((part.get(OWNED_RECORD) or {}).get("id")) for part in nodes(node))
                 own = next((record for record in owned if record and node["type"]["qualType"] == f"{record['tagUsed']} {node['name']}"), None)
-                self._declare(node["name"], _end(node) + 1, end, own if own is not None and not own.get("name") else node)
+                self._declare(node["name"], _end(node) + 1, end, own or node)
             inner = end_offset(node) if node["kind"] in SCOPES and has_source(node) else end
             pending.extend((child, inner) for child in reversed(children(node)))
 
@@ -178,7 +177,7 @@ class _Unit:
         if most or struct is None or _has(struct, PACKED, PACKED_BY_A_PRAGMA):
             return ""
         copied, up_to_the_last_short_one = [], 0
-        for begin, together in _declared_together(struct):
+        for begin, together in _declared_together(struct).items():
             written = self.written(begin, self.end_of_the_declaration(begin))
             is_long = any(map(self.types.holds_a_long_array, together))
             if _NAMES_A_TYPE_RE.search(written) or (is_long and (len(together) > 1 or _has(together[0], ALIGNED))):
@@ -191,7 +190,7 @@ class _Unit:
 
     def read_a_union(self, union: dict) -> Iterator[Wrap]:
         is_packed = _has(union, PACKED_BY_A_PRAGMA)
-        for begin, together in _declared_together(union):
+        for begin, together in _declared_together(union).items():
             if any(map(self.types.holds_a_long_array, together)):
                 self.apart.update(member["id"] for member in together)
                 name = self.name_in_the_union(together[0]) + "_packed" * is_packed
