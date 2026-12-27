@@ -115,6 +115,14 @@ def test_only_a_short_try_by_size_that_took_too_long_is_made_again(gate, monkeyp
     assert [text for _, text in asked] == [WITH_ANY_SIZE, BY_LISTED_SIZE, WITH_ANY_SIZE, BY_LISTED_SIZE][: 2 + tries]
 
 
+def test_blocks_of_bytes_get_the_short_first_try(gate):
+    gate.limits = replace(gate.limits, timeout_s=2 * block_size_search.FIRST_TRY_S)
+    gate.models = replace(gate.models, with_blocks_of_bytes=lambda: WITH_ANY_SIZE, typed_blocks_first=True)
+    assert block_size_search.limits_of_the_first_try(gate) == gate.limits
+    assert gate.use_blocks_of_bytes()
+    assert block_size_search.limits_of_the_first_try(gate) == replace(gate.limits, timeout_s=block_size_search.FIRST_TRY_S)
+
+
 def _sources(directory: str) -> list[str]:
     return [path.read_text(encoding="utf-8") for path in sorted(Path(directory).glob("*.py"))]
 

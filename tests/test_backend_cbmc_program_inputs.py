@@ -115,6 +115,17 @@ def test_inputs_that_are_put_back_read_the_models_of_the_present_blocks(tmp_path
             assert {Path(path).read_text(encoding="utf-8") for path in models} == {expected}
 
 
+def test_the_probes_read_the_shorter_checks_beside_known_zeros_too(tmp_path):
+    ctx = _context(tmp_path, "count_zeros_harness")
+    prepared = ProgramInputs(as_preprocessed=(), verify=("verify.i",), vacuity=("vacuity.i",), sites=())
+    text = library_models({"calloc", "puts", TEXT_ENDS}, (), malloc_may_fail=False, objects=lambda: None).text
+    known = without_hidden_zeros(text)
+    inputs = replace(with_library_models(ctx, prepared, text), zeros_are_known=True)
+    assert len({text, known, for_the_probes(known)}) == 3
+    read = {mode: Path(inputs.for_mode(mode)[-1]).read_text(encoding="utf-8") for mode in MODES}
+    assert read == {mode: known if mode in VERIFY_MODES else for_the_probes(known) for mode in MODES}
+
+
 def test_the_search_for_block_sizes_reads_the_checks_as_the_probes_do(tmp_path):
     ctx = _context(tmp_path, "count_zeros_harness")
     prepared = ProgramInputs(

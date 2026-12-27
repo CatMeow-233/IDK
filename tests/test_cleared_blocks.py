@@ -244,13 +244,28 @@ TABLES = {
 }
 
 
+@pytest.fixture
+def started_ahead(monkeypatch) -> dict[str, list[str]]:
+    started, start = {}, CbmcGate.start_ahead
+
+    def start_ahead(gate, mode, *limits):
+        started[mode] = list(gate.inputs.for_mode(mode))
+        start(gate, mode, *limits)
+
+    monkeypatch.setattr(CbmcGate, "start_ahead", start_ahead)
+    return started
+
+
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 @pytest.mark.parametrize("name", TABLES)
-def test_a_search_in_an_empty_table_passes_where_no_store_covers_another(tmp_path, name):
+def test_a_search_in_an_empty_table_passes_where_no_store_covers_another(tmp_path, started_ahead, name):
     stores, claim, outcome, zeros_are_known = TABLES[name]
     result = run_cbmc(layout_project(tmp_path, source=TABLE.replace("STORES", stores).replace("KEPT", claim)))
     assert result.outcome is outcome, result.summary
-    assert any(argument.endswith(KNOWN_ZEROS) for argument in result.details["argv"]["verify"]) == zeros_are_known
+    read = {mode: [argument for argument in argv if argument.endswith(".i")] for mode, argv in result.details["argv"].items()}
+    assert any(unit.endswith(KNOWN_ZEROS) for unit in read["verify"]) == zeros_are_known
+    both = started_ahead.keys() & read.keys()
+    assert "verify" in both and [started_ahead[mode] for mode in both] == [read[mode] for mode in both]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
