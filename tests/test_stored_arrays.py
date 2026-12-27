@@ -287,6 +287,12 @@ def test_one_way_through_memory_is_enough(tmp_path, code):
     assert _wrongly_judged(tmp_path, _at_the_edge({code: 1})) == []
 
 
+@pytest.mark.parametrize("code", ["c->at++;", "c->at += 2;", "static char own[9]; c->at = own;", "*c = (struct cursor){0, big};"])
+def test_a_file_that_only_stores_or_moves_a_pointer_is_read_again_beside_an_array(tmp_path, code):
+    flows = checked_text(tmp_path, f"struct cursor {{ char *end, *at; }}; char big[64]; void step(struct cursor *c) {{ {code} }}\n", ()).tells.array_flows
+    assert concerns(flows, {TEXT}) and not concerns(flows, {DATA})
+
+
 TEXT, DATA = "member at", "member data"
 
 

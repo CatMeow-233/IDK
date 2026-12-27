@@ -99,8 +99,7 @@ def _noted_at_the_start(origins: Origins, value: dict) -> Iterator[str]:
 def _stored_by_initialisers(origins: Origins, stored: Iterable[StoredPointer], followed: Collection[str], flows: set[str]) -> str:
     code = ""
     for value, places in stored:
-        for place in places:
-            flows.update(origins.flows(sources(value), place))
+        flows.update(origins.kept_at(sources(value), places))
         if not followed.isdisjoint(places):
             code += "".join(_noted_at_the_start(origins, value))
     return code
@@ -140,7 +139,9 @@ class StoredArrays:
         for stored in (*stored_pointers(self.code, variables.blocks, self.function.places), *self.lost_on_the_way()):
             self.keep(*stored)
         for move in moved_pointers(self.code, variables.blocks):
-            if place_in_memory(children(move)[0]) in followed:
+            place = place_in_memory(children(move)[0])
+            self.flows.update(self.origins.kept_at((), (place,)))
+            if place in followed:
                 self.move(move)
         for statement in nodes(self.code):
             static = filter(is_static, children(statement) if statement["kind"] == DECLARATION else ())
@@ -182,8 +183,7 @@ class StoredArrays:
 
     def keep(self, pointer: dict, places: Collection[str]) -> None:
         function, read = self.function, list(sources(pointer))
-        for place in places:
-            self.flows.update(self.origins.flows(read, place))
+        self.flows.update(self.origins.kept_at(read, places))
         copied_whole = is_a_copy(pointer, function.pointers)
         if not function.followed.isdisjoint(places) and any(self.is_news(one, copied_whole) for one in read):
             end = function.new_end()

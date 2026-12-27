@@ -16,14 +16,15 @@ from leanc.rules.pointer_sources import NULL_POINTER, CastOfAPlace, PointerVaria
 from leanc.rules.stored_pointers import comes_from_memory, holder_of
 
 __all__ = [
-    "ADDED_TO", "ARRAY", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "NOT_A_STRUCT", "OF_ANY_KIND", "RESULT", "Origins", "concerns",
+    "ADDED_TO", "ARRAY", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "FROM_ELSEWHERE", "NOT_A_STRUCT", "OF_ANY_KIND", "RESULT", "Origins", "concerns",
     "every_slot", "flow", "followed_slots", "from_memory", "holders_of", "is_from_memory", "longest_array", "number_of", "of_the_length", "slot",
     "through_a_pointer",
 ]
 
 ARRAY, CHECKED_PLACE, CHECKED_CALL, RESULT = "an array", "a checked place", "a checked call", "result"
 BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS = "a struct or a row as bytes", "a text that strcat() or strncat() reads", "the lengths of the arrays"
-NO_SLOTS = {ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS}
+FROM_ELSEWHERE = "a pointer from elsewhere"
+NO_SLOTS = {ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS, FROM_ELSEWHERE}
 TO, AS_A_HOLDER, DIGITS_OF_A_NUMBER, BEGIN_OF_THE_LENGTHS = " -> ", " as a holder", 16, "["
 ANYTHING, OF_ANY_KIND, NOT_A_STRUCT = "void", "0", "1"
 
@@ -216,6 +217,11 @@ class Origins:
 
     def places(self, read: Iterable[Source]) -> frozenset[str]:
         return _joined(self.behind(source, self.variables) for source in read).places
+
+    def kept_at(self, read: Iterable[Source], places: Iterable[str]) -> Iterator[str]:
+        read = list(read)
+        for place in places:
+            yield from (flow(FROM_ELSEWHERE, place), *self.flows(read, place))
 
     def flows(self, read: Iterable[Source], destination: str) -> Iterator[str]:
         reached = _joined(self.behind(source, self.variables) for source in read)
