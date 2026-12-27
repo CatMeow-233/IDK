@@ -39,6 +39,7 @@ RESULT_RE = re.compile(r"^\[(?P<property>\S+)\] (?:file \S+ )?(?:line \d+ )?(?P<
 SMALL = tuple(range(9))
 NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
 LISTED = {"malloc": (*SMALL, 12, 16, 24, 32, 48, 64), "calloc": (*SMALL, 12, 16, 32, 48, 64), "realloc": (*SMALL, 10, 12, 14, 16, 20, 24, 32, 40)}
+MORE_THAN_64_BYTES = {"malloc": (48, 64, 80, 88, 96, 104), "realloc": (48, 64, 80, 96)}
 RIGHT, WRONG = 0, 1
 OUTSIDE, GONE = "pointer outside object bounds in ", "deallocated dynamic object in "
 PROGRAMS = {
@@ -124,6 +125,20 @@ PROGRAMS = {
     ),
     "an allocation that fails": ("char *p = malloc(n); if (p || WRONG) p[0] = 1; free(p);", "pointer NULL in "),
 }
+LONG_BLOCKS = {
+    "two records of a long block that change places": (
+        "struct record *p = malloc((n + 2) * sizeof *p), was; ((char *)&p[0].age)[1] = 5; ((char *)&p[1].age)[1] = 6; was = p[0]; p[0] = p[1]; p[1] = was; "
+        "__CPROVER_assert(((char *)&p[0].age)[1] == 6 && ((char *)&p[1].age)[1] == 5 + WRONG, \"claim\"); free(p);", "claim",
+    ),
+    "a text in a long block": (
+        "struct node *p = malloc(sizeof *p + 8 * n); p->next = 0; strcpy(p->name, \"abc\"); strcat(p->name, \"d\"); "
+        "__CPROVER_assert(p->next == 0 && p->name[1] == 'b' && strlen(p->name) == 4 + WRONG, \"claim\"); free(p);", "claim",
+    ),
+    "a long block that realloc moves": (
+        "char text[2] = \"a\"; struct record *p = malloc(4 * sizeof *p); p->name = text; p->age = 7; p = realloc(p, (n + 2) * sizeof *p); p[n + 1] = *p; "
+        "__CPROVER_assert(((char *)p)[8] == 7 && *p->name == 'a' && p[n + 1].age == 7 + WRONG, \"claim\"); free(p);", "claim",
+    ),
+}
 
 
 def _program(directory: Path, body: str, sizes: BlockSizes | None | str, *defines: str) -> list[str]:
@@ -151,10 +166,10 @@ def _failed(results: list[dict]) -> set[str]:
     return {result["description"] for result in results if result["status"] != "SUCCESS"}
 
 
-@pytest.mark.parametrize("name", sorted(PROGRAMS))
+@pytest.mark.parametrize("name", sorted(PROGRAMS | LONG_BLOCKS))
 def test_blocks_of_the_listed_sizes_behave_as_blocks_of_any_size(tmp_path, needs_cbmc, name):
-    body, refuted = PROGRAMS[name]
-    for sizes in ("any", LISTED):
+    body, refuted = (PROGRAMS | LONG_BLOCKS)[name]
+    for sizes in ("any", MORE_THAN_64_BYTES if name in LONG_BLOCKS else LISTED):
         for wrong in (RIGHT, WRONG):
             results = _results(tmp_path, body, sizes, wrong)
             counted = results if sizes == "any" else beside_the_listed_sizes(results)
