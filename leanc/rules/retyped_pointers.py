@@ -14,7 +14,7 @@ from leanc.rules.pointer_bytes import COPIERS, library_name, start_of
 __all__ = ["PointerReads", "pointers_beside_others", "pointers_between_units", "pointers_read_as_others"]
 
 NULL, FROM_A_NUMBER, NEXT_ARGUMENT, VOID = "NullToPointer", "IntegralToPointer", "VAArgExpr", "void"
-STATIC, UNION, MEMBER_IN_USE, OPEN_PARAMETERS, RESULT = "static", "union", "referencedMemberDecl", "(", "result"
+EXTERN, UNION, MEMBER_IN_USE, OPEN_PARAMETERS, RESULT = "extern", "union", "referencedMemberDecl", "(", "result"
 CASTS_TO_A_POINTER = frozenset({POINTER_CAST, FROM_A_NUMBER})
 UNKNOWN, SHARED_AS, ANY_LENGTH = frozenset({UNKNOWN_POINTER}), " as ", "[]"
 _LENGTH_RE = re.compile(r"\[\d+\]")
@@ -63,7 +63,8 @@ class _Casts:
         if node.get("castKind") in CASTS_TO_A_POINTER:
             return self._read_after(node)
         if node["kind"] == NEXT_ARGUMENT:
-            return self.types.pointers_behind(self.types.pointer(spelled_type(node["type"])), node)
+            inside = self.types.held(node).pointers if self.types.meaning(node).record else frozenset()
+            return inside | self.types.pointers_behind(self.types.pointer(spelled_type(node["type"])), node)
         return self._read_after_a_copy(node) if node["kind"] == CALL and library_name(node) in COPIERS else frozenset()
 
 
@@ -97,8 +98,10 @@ def _can_lead_to_a_pointer(pointer: str, node: dict, types: DeclaredTypes) -> bo
     return is_open or bool(types.pointers_behind(pointer, node) or types.held({**node, "type": {"qualType": pointer}}).pointers)
 
 
-def pointers_between_units(root: dict, types: DeclaredTypes) -> frozenset[str]:
-    external = (node for node in children(root) if node["kind"] in (FUNCTION_DECL, VAR_DECL) and node.get(STORAGE_CLASS_KEY) != STATIC)
+def pointers_between_units(written: Iterable[dict], types: DeclaredTypes) -> frozenset[str]:
+    at_file_scope = {node["id"] for node in children(types.root)}
+    declared_here = ((node, node.get(STORAGE_CLASS_KEY)) for node in written if node["kind"] in (FUNCTION_DECL, VAR_DECL))
+    external = (node for node, storage in declared_here if storage == EXTERN or (storage is None and (node["kind"] == FUNCTION_DECL or node["id"] in at_file_scope)))
     shared = ((name, node, types.pointer(spelled)) for node in external for name, spelled in _shared(node))
     declared = (*shared, *types.meanings())
     return frozenset(f"{name}{SHARED_AS}{meaning}" for name, node, meaning in declared if _can_lead_to_a_pointer(meaning, node, types))

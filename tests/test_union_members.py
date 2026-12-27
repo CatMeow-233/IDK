@@ -311,6 +311,7 @@ IN_USE = {
     "a copied node": (f"{MALLOC} void f(Node *n, const struct node *m) {{ __builtin_memcpy(n, m, sizeof *n); }}", True),
     "a copied pointer": (f"{MALLOC} void f(void **p, Node **n) {{ __builtin_memcpy(&p, &n, sizeof p); }}", False),
     "an argument of a list": (f"{MALLOC} void f(int n, ...) {{ __builtin_va_list l; __builtin_va_start(l, n); *__builtin_va_arg(l, void **) = 0; }}", False),
+    "a struct of a list": (f"struct text {{ char *at; }}; {MALLOC} char f(int n, ...) {{ __builtin_va_list l; __builtin_va_start(l, n); return *__builtin_va_arg(l, struct text).at; }}", False),
     "a union of pointers to pointers": (f"{MALLOC} void f(Node **n) {{ union {{ Node **n; void **p; }} u = {{n}}; *u.p = 0; }}", False),
 }
 
@@ -354,6 +355,9 @@ OTHER_UNITS = {
     "a parameter of any type": ("void put(void *);", False),
     "another result": ("struct text { char *at; }; struct node; struct text **kept(struct node *);", False),
     "another object": ("extern struct text { char *at; } shelf[];", False),
+    "another object in a block": ("struct text { char *at; }; void f(void) { extern struct text shelf[]; shelf[0].at = 0; }", False),
+    "another function in a block": ("struct text { char *at; }; void f(void) { void put(struct text **); put(0); }", False),
+    "a variable of its own in a block": ("struct text { char *at; }; void f(void) { struct text shelf[2], *kept = shelf; kept->at = 0; }", True),
     "another function that is called back": ("struct text; void each(void (*)(struct text *));", False),
     "another struct of this name": ("struct node { int kind; union { long number; char *text; } as; };", False),
     "another type of this name": ("typedef struct text { char *at; } Node;", False),

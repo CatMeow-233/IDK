@@ -242,5 +242,5 @@ def union_texts(root: dict, text: str) -> UnionTexts:
         unit.refuse_a_cast(cast, apart)
     texts = [*apart.values(), *([UnionText(tuple(hidden))] if hidden else [])]
     start_open = frozenset(library_name(node) if node["kind"] == CALL else node["name"] for node in written if unit.starts_open(node, apart))
-    beside, between = pointers_beside_others(written, unit.types, initialisers), pointers_between_units(root, unit.types)
+    beside, between = pointers_beside_others(written, unit.types, initialisers), pointers_between_units(written, unit.types)
     return UnionTexts(tuple(texts), PointerReads(pointers_read_as_others(written, unit.types), beside, between, start_open))
