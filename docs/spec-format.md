@@ -83,10 +83,13 @@ provenance: {origin: human}         # human | ai-draft（AI 草案）
 一倍（牆鐘）。觸及任一上限都是 `TIMEOUT`，訊息寫明是 CPU 時間還是牆鐘時間；觸及上限時若還有其他工具同時執行（`--jobs`），會先單獨以完整上限重跑一次。
 其他關卡的 `timeout_s` 是牆鐘時間。
 
-CBMC 內建的 SAT 求解器在一次呼叫中卡住時（用掉的 CPU 時間超過 10 秒加上該次執行在這次呼叫之前所用時間的 40 倍，而且這時還沒有到 `timeout_s`），
-該次執行會被停下，改用 CaDiCaL（`LEANC_CADICAL`）在 `timeout_s` 剩下的時間內重跑，這時 CBMC、shell 與 CaDiCaL 的 CPU 時間合計，記憶體上限則各自計算。
-`--cover` 的執行除外：CBMC 不能把它們交給外部求解器。CaDiCaL 在這段時間內沒有給出可用的回答時，CBMC 再以自己的求解器和完整的 `timeout_s` 執行一次；
-有多個違反或多個探針時常會如此，因為 CBMC 每找到一個就讓 CaDiCaL 從頭求解一次，自己的求解器則接著上一次的結果繼續。所以一次 `TIMEOUT` 最多要花兩倍的時間。
+CBMC 內建的 SAT 求解器在一次呼叫中花很久時（用掉的 CPU 時間超過 10 秒加上該次執行在這次呼叫之前所用時間的 10 倍，而且這時還沒有到 `timeout_s`），
+CaDiCaL（`LEANC_CADICAL`）與它輪流執行：該次執行被暫停，同一個 CBMC 指令改用 CaDiCaL，直到用掉被暫停者兩倍的 CPU 時間（CBMC、shell 與 CaDiCaL 合計），
+然後換被暫停的執行，直到用掉另一方的兩倍，如此交替，直到其中一個給出回答。兩者各有完整的 `timeout_s`，所以一次 `TIMEOUT` 最多要花兩倍的時間；
+已做的工作不會丟掉，而且兩者的記憶體合計不超過 `memory_mb`：暫停中的執行佔多少，另一方就只能用剩下的一半（CBMC 與 CaDiCaL 各自計算）。
+沒有沙箱，或該次執行已佔用超過 `memory_mb` 的五分之一時，不暫停：它繼續到 10 秒加上 40 倍，然後被停下，改用 CaDiCaL 在 `timeout_s` 剩下的時間內重跑
+（記憶體上限各自計算）；沒有可用的回答時，CBMC 再以自己的求解器和完整的 `timeout_s` 執行一次。`--cover` 的執行除外：CBMC 不能把它們交給外部求解器。
+有多個違反或多個探針時，CBMC 每找到一個就讓 CaDiCaL 從頭求解一次，自己的求解器則接著上一次的結果繼續；它每前進一次就重新獲得一段耐心，用完之前不再輪流。
 `details.solver` 記錄每次執行由哪個求解器回答，`details.notes` 說明經過；由 CaDiCaL 回答的執行在 `details.cost` 中沒有 `variables` 與 `clauses`。
 
 verify 執行用掉 2.5 秒 CPU 時間、而且有迴圈在界限處被截斷時，`cbmc` 關卡在它旁邊尋找更小的迴圈界限（執行暫停時進行，記憶體上限為 `memory_mb` 的四分之一）：
