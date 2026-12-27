@@ -273,7 +273,8 @@ def every_line(text: str) -> frozenset[LostStore]:
 
 
 def both_runs(tmp_path: Path, text: str) -> tuple[set[str], frozenset[LostStore], set[str]]:
-    read, table = read_unit(tmp_path, text), symbols(tmp_path, text)
+    read = read_unit(tmp_path, text)
+    table = symbols(tmp_path, read.text)
     first = verified(tmp_path, "first.i", read.text)
     records = shortened_records(first.messages) & {store.record for store in read.inserted.stores}
     lost = listed(tmp_path, "first.i", read.text, table)
