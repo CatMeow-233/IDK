@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from leanc.lang.clang_ast import FUNCTION_DECL
-from leanc.rules.array_check_functions import ARRAY_STORED, ELEMENT_FITS, CHOSEN_FITS, POINTER_MOVED, prototypes
+from leanc.rules.array_check_functions import ARRAY_STORED, CHOSEN_FITS, ELEMENT_FITS, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, prototypes
 from leanc.rules.array_flows import (
     ADDED_TO, BYTES_OF_A_STRUCT, CHECKED_CALL, RESULT, Origins, flow, holders_of, is_from_memory, slot, through_a_pointer,
 )
@@ -44,6 +44,7 @@ SKIPPED_START = (
     "a jump can skip the declaration of a static pointer to an array, and Lean C notes the array there; move the declaration to the start of the function"
 )
 
+
 def _functions_used_as_values(root: dict) -> dict[str, dict]:
     calls = [node for node in nodes(root) if node["kind"] == CALL and called_function(node) is not None]
     called = {id(without_casts(children(call)[0])) for call in calls}
@@ -77,20 +78,22 @@ def refuse_structs_as_texts(root: dict, texts: TextArrays, followed: Collection[
             raise RefusedCode(APPENDS_TO_A_STRUCT, source_offset(node))
 
 
-def _constant_arrays(origins: Origins, value: dict) -> Iterator[tuple[str, ...]]:
-    spelled = origins.texts.arrays.on_one_line
+def _noted_at_the_start(origins: Origins, value: dict) -> Iterator[str]:
+    spelled, is_in_a_literal = origins.texts.arrays.on_one_line, any(node["kind"] == COMPOUND_LITERAL for node in nodes(value))
+    place = f"{AS_A_PLACE}({spelled(value)})"
     for source in sources(value):
-        is_a_literal = any(node["kind"] == COMPOUND_LITERAL for node in nodes(value))
         if not origins.names_an_array(source):
-            if is_a_place_without_an_array(source) and not is_a_literal:
-                yield f"{AS_A_PLACE}({spelled(value)})", *NOTHING, *NOTHING, origins.kind(value)
+            if is_a_place_without_an_array(source):
+                unknown = ", ".join((place, *NOTHING, *NOTHING, origins.kind(value)))
+                yield f"{POINTERS_SEEN_EVERYWHERE}(); " if is_in_a_literal else f"{ARRAY_STORED}({unknown}); "
             continue
-        if is_a_literal:
+        if is_in_a_literal:
             raise RefusedCode(IN_A_FILE_SCOPE_LITERAL, source_offset(value))
         table = next(filter(origins.names_an_array, table_of(source.array)), None) if source.is_a_row else source
         named = [spelled(part.array) for part in (source, table) if part is not None]
         sizes = [part for array in named for part in (f"{AS_A_PLACE}&({array})[0]", copied(f"sizeof({array})"))]
-        yield f"{AS_A_PLACE}({spelled(value)})", *sizes, *(NOTHING if table is None else ()), origins.kind_of_the_array([source])
+        known = ", ".join((place, *sizes, *(NOTHING if table is None else ()), origins.kind_of_the_array([source])))
+        yield f"{ARRAY_STORED}({known}); "
 
 
 def _stored_by_initialisers(origins: Origins, stored: Iterable[StoredPointer], followed: Collection[str], flows: set[str]) -> str:
@@ -99,7 +102,7 @@ def _stored_by_initialisers(origins: Origins, stored: Iterable[StoredPointer], f
         for place in places:
             flows.update(origins.flows(sources(value), place))
         if not followed.isdisjoint(places):
-            code += "".join(f"{ARRAY_STORED}({', '.join(given)}); " for given in _constant_arrays(origins, value))
+            code += "".join(_noted_at_the_start(origins, value))
     return code
 
 
@@ -108,7 +111,8 @@ def stored_before_the_start(root: dict, texts: TextArrays, places: MemoryPlaces,
     code = _stored_by_initialisers(Origins(root, PointerVariables(), texts), stored, followed, flows)
     if code:
         end = len(texts.arrays.data)
-        yield Wrap(end, end, STORED_AT_THE_START.format(number=end, declared=prototypes({ARRAY_STORED}), code=code), "")
+        declared = prototypes([name for name in (ARRAY_STORED, POINTERS_SEEN_EVERYWHERE) if name in code])
+        yield Wrap(end, end, STORED_AT_THE_START.format(number=end, declared=declared, code=code), "")
 
 
 @dataclass

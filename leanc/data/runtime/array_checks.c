@@ -153,6 +153,11 @@ __CPROVER_HIDE:;
         __CPROVER_lean_c_stored.is_entered = 1;
     }
 }
+void __VERIFIER_pointers_seen_everywhere(void)
+{
+__CPROVER_HIDE:;
+    __CPROVER_lean_c_stored.is_met = __CPROVER_lean_c_stored.is_shared = __CPROVER_lean_c_stored.is_entered = 1;
+}
 void __VERIFIER_pointer_moved(const char *from, const char *to, __CPROVER_size_t kind)
 {
 __CPROVER_HIDE:;

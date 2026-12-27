@@ -64,6 +64,7 @@ HELPERS = {
     "second": "static void second@(int n, char *d, const char *s) { (void)n; strcat(d, s); }",
     "visited": "static void visited@(void *context, const char *s) { struct cursor *c = context; strcat(c->at, s); }",
     "held": "static struct item held@; static struct cursor *const held_cursor@ = &(struct cursor){held@.name}; static char *const *const held_list@ = (char *const[]){held@.full, held@.name}, *held_text@ = {held@.name};",
+    "whole": "static struct person *const whole@ = &(struct person){\"ab\", \"x\", 1};",
     "literal": "static char *literal@ = (struct item){7, \"ab\"}.name;",
     "city": "static void city@(struct person *p, const char *s) { strcat(p->city, s); }",
 }
@@ -142,6 +143,7 @@ RIGHT = (
     "union { char all[12]; struct { char key[4], value[8]; } pair; } u = {{0}}; struct { char *text, *key, *value; } s = {u.all, u.pair.key, u.pair.value}; strcpy(s.text, \"a long text\"); strcpy(s.key, \"abc\"); strcpy(s.value, \"abcdefg\"); memset(s.text, 0, 12);",
 )
 RIGHT_WITH_THE_BYTES_OF_A_STRUCT = (
+    "const char *labels[1] = {whole@->name}; memset(whole@, 0, sizeof *whole@); (void)strlen(labels[0]);",
     "const char *labels[1] = {t->list[0].name}; clear@(t, sizeof *t); (void)strlen(labels[0]);",
     "struct { char tag[4], name[8]; int n; } m = {\"a\", \"b\", 1}; const char *labels[2] = {m.tag, m.name}; struct cell c = {&m}; memcpy(c.data, big, 2); c.data = (char *)c.data + 2; memcpy(c.data, big, 4); c.data = (char *)c.data + 4; memcpy(c.data, big, 10); (void)strlen(labels[b & 1]);",
     "struct cell c = {t->list}; const char *labels[1] = {t->list[0].name}; char *at = c.data; at += sizeof(struct person); struct cursor d = {at}; strcpy(d.at, \"abc\"); (void)strlen(labels[0]);",
