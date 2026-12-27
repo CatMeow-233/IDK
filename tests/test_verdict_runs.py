@@ -9,7 +9,7 @@ from front_end_words_support import run_in
 from record_layout_support import HARNESS, layout_project, tally_source
 
 from leanc.backends.cbmc import block_size_search, gate_state, run_cbmc, verdict_runs
-from leanc.backends.cbmc.argv import CHECK_FLAGS, VERIFY_MODES
+from leanc.backends.cbmc.argv import CHECK_FLAGS, SHOW_BYTE_OPERATIONS, VERIFY_MODES
 from leanc.backends.cbmc.execution import ToolProblem, execute_cbmc
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, NO_LISTED_SIZES, WRONG_BLOCK_SIZE, LibraryModels
@@ -134,6 +134,7 @@ unsigned w_tally(const unsigned char *table, size_t count)
 }
 """
 CHECKS_OF_THE_POINTERS = {NOT_NULL, KNOWN_OBJECT}
+LISTINGS_WITH_OTHER_BLOCKS = 4
 
 
 def _recorded(monkeypatch, directory: Path) -> list[tuple[str, bool, Path]]:
@@ -176,6 +177,8 @@ def test_every_text_for_the_verdict_holds_every_check_of_the_one_before(tmp_path
     assert [(mode, is_listed) for mode, is_listed, _ in recorded] == [
         ("verify", False), ("verify", True), ("stores", True), ("stores", False), ("pointers", False),
     ]
+    listings = [run for run in result.invocations if SHOW_BYTE_OPERATIONS in run.argv and "--json-ui" not in run.argv]
+    assert len(listings) == LISTINGS_WITH_OTHER_BLOCKS
     first, *others = (_properties(place) for _, _, place in recorded)
     kinds = [{kind for *_, kind in place} for place in (first, *others)]
     assert {OUTSIDE_THE_NAMED_ARRAY, BLOCK_SIZE_CHECK} <= kinds[0] and CHECKS_OF_THE_POINTERS.isdisjoint(kinds[0]) and CHECKS_OF_THE_POINTERS <= kinds[-1]

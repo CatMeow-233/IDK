@@ -70,7 +70,7 @@ def hold_lost_stores(gate: CbmcGate, run: CbmcRun) -> None:
 
 
 def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolProblem | None]:
-    as_written = gate.inputs
+    as_written, models = gate.inputs, gate.models
     if as_written.unconverted is not None:
         return run, None
     is_refuted = any(result.get("status") != PROPERTY_HOLDS for result in run.output.results)
@@ -94,4 +94,6 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     if problem is not None:
         return exact, replace(problem, summary=NO_STORE_RUN.format(problem=problem.summary, lost=described))
     gate.runs["verify"] = exact
+    if gate.models is not models:
+        hold_lost_stores(gate, exact)
     return exact, None
