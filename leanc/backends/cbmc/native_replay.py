@@ -73,6 +73,7 @@ MAX_RUNS_CUT_SHORT = 3
 MAX_TREE_BYTES = 64 * MIB
 PLAN = sanitizer_plan(("address", "undefined"))
 HARNESS_PLAN = sanitizer_plan(("address",))
+EVERY_CALL_STAYS = "-fno-inline"
 SAME_UNINITIALISED_BYTES = "-ftrivial-auto-var-init=pattern"
 REPORTS_COMPARISONS = ("-Xclang", "-fsanitize-coverage-type=1", "-Xclang", "-fsanitize-coverage-trace-cmp")
 QUIET_FLAGS = (*DIAGNOSTIC_FLAGS, "-w", "-Wno-error", "-Qunused-arguments")
@@ -208,8 +209,8 @@ class _Replay:
         clang, runtime = str(ctx.tools.clang), leanc_runtime_dir() / RUNTIME_SOURCE
         objects = [str(self.directory / name) for name in ("harness.o", "runtime.o")]
         program = [
-            clang, *instrumented_compile_flags(ctx, PLAN), SAME_UNINITIALISED_BYTES, *REPORTS_COMPARISONS, *ctx.spec.sources.editable,
-            INPUT_TYPE_BY_SUFFIX, *objects, *WRAP_FLAGS, "-o", str(self.directory / PROGRAM_NAME),
+            clang, *instrumented_compile_flags(ctx, PLAN), EVERY_CALL_STAYS, SAME_UNINITIALISED_BYTES, *REPORTS_COMPARISONS,
+            *ctx.spec.sources.editable, INPUT_TYPE_BY_SUFFIX, *objects, *WRAP_FLAGS, "-o", str(self.directory / PROGRAM_NAME),
         ]
         return {
             "compile the harness": self.harness_argv((*HARNESS_FLAGS, objects[0]), self.written("harness_replay.i", harness_text)),

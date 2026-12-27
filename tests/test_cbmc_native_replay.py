@@ -17,7 +17,7 @@ from native_replay_support import (
     statement,
 )
 
-from leanc.backends.cbmc import native_replay, run_cbmc
+from leanc.backends.cbmc import native_replay, operand_conversions, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NOTHING_REPLAYED
 from leanc.backends.cbmc.native_replay import (
     CONTRADICTION,
@@ -38,6 +38,18 @@ from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import RefusedCode
 from leanc.toolchain.context import leanc_runtime_dir
 
+RETURNED_PARAMETER = """#include "p.h"
+struct pair { int first, second; };
+static const int *second_of(struct pair pair)
+{
+    return &pair.second;
+}
+int twice(int value)
+{
+    struct pair pair = {value, value * 2};
+    return *second_of(pair);
+}
+"""
 EVERY_SOURCE = """struct inner { char letters[3]; bool flag; };
 struct whole { short small; double ratio; struct inner nested; };
 struct whole nondet_whole(void);
@@ -196,6 +208,14 @@ CALLS_ON_BOTH_SIDES = OWN_END + """int main(void)
     return 0;
 }
 """
+
+
+@pytest.mark.parametrize("option, outcome", [(native_replay.EVERY_CALL_STAYS, Outcome.INCONCLUSIVE), ("-O1", Outcome.PASS)])
+def test_the_replay_sees_a_use_after_return_that_inlining_hides(option, outcome, tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_replay, "EVERY_CALL_STAYS", option)
+    monkeypatch.setattr(operand_conversions, "parameter_copies", lambda root, text: ())
+    result = run_cbmc(replay_project(tmp_path, SIMPLE, source=RETURNED_PARAMETER, flags=("-O2",)))
+    assert result.outcome is outcome and ("stack-use-after-return" in result.summary) is (outcome is not Outcome.PASS), result.summary
 
 
 def test_a_contradiction_lists_the_values_in_the_order_the_run_got_them(tmp_path, needs_toolchain):
