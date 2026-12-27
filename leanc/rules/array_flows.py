@@ -37,7 +37,11 @@ def slot(function: str, place: int | str) -> str:
 
 
 def number_of(place: str) -> str:
-    return f"{int(sha256(place.encode('utf-8')).hexdigest()[:DIGITS_OF_A_NUMBER], 16) // 2 * 2:#x}ul"
+    return f"0x{sha256(place.encode('utf-8')).hexdigest()[:DIGITS_OF_A_NUMBER]}ul"
+
+
+def _even_number_of(struct: str) -> str:
+    return f"({number_of(struct)} << 1)"
 
 
 def flow(origin: str, destination: str) -> str:
@@ -191,7 +195,7 @@ class Origins:
     def kind(self, pointer: dict) -> str:
         pointed_to = self.texts.pointed_to(pointer).partition(BEGIN_OF_THE_LENGTHS)[0].strip()
         if self.texts.elements.is_a_record(pointed_to):
-            return number_of(type_name(pointed_to))
+            return _even_number_of(type_name(pointed_to))
         return OF_ANY_KIND if pointed_to == ANYTHING else NOT_A_STRUCT
 
     def one_kind_of(self, read: Iterable[Source]) -> str:
@@ -220,7 +224,7 @@ class Origins:
         if reached.passes_a_struct:
             return NOT_A_STRUCT if reached.is_foreign or kind in (OF_ANY_KIND, NOT_A_STRUCT) else f"{kind}{IN_FRONT_OF_IT}"
         if kind == NOT_A_STRUCT and self.is_the_first_member(source):
-            return f"{number_of(self.struct_around(source))}{IN_FRONT_OF_IT}"
+            return f"{_even_number_of(self.struct_around(source))}{IN_FRONT_OF_IT}"
         return kind
 
     def of_a_call(self, node: dict) -> str | None:
