@@ -26,11 +26,15 @@ NO_VALUE, END_OF_A_FUNCTION_TYPE = "ImplicitValueInitExpr", ")"
 USED_AT_ONCE = CASTS_OF_A_POINTER | {"ToVoid", "PointerToBoolean"}
 PASS_ON_OR_USE = SELECTIONS | CONDITIONALS | {UNARY_OPERATOR, SUBSCRIPT, MEMBER, PARENTHESES, CONSTANT_EXPR, CONDITIONAL_WITHOUT_A_MIDDLE, "OpaqueValueExpr"}
 OF_THE_COMPILER, OF_THE_VERIFIER, MORE_ARGUMENTS = "__", ("__CPROVER_", "__VERIFIER_"), "...)"
+LIST_OF_ARGUMENTS, ONLY_LOOK_AT_THE_CODE = "__va_list_tag", frozenset(
+    f"__builtin_{name}" for name in ("constant_p", "object_size", "dynamic_object_size")
+)
 KEEP_THE_PLACE_THEY_REACH = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
 
 
 def points_to_an_object(node: dict) -> bool:
-    return is_a_pointer(node) and not is_an_array(node) and not type_text(node).endswith(END_OF_A_FUNCTION_TYPE)
+    spelled = type_text(node)
+    return is_a_pointer(node) and not is_an_array(node) and not spelled.endswith(END_OF_A_FUNCTION_TYPE) and LIST_OF_ARGUMENTS not in spelled
 
 
 def is_a_place_without_an_array(source: Source) -> bool:
@@ -84,7 +88,7 @@ def _is_kept_by_a_call(call: dict, at: int) -> bool:
         return at > 0
     if name in KEEP_THE_PLACE_THEY_REACH:
         return at == 1 and any(without_casts(end).get("castKind") != NULL_POINTER for end in children(call)[2:3])
-    if name in LIBC_NAMES or name.startswith(OF_THE_VERIFIER):
+    if name in LIBC_NAMES | ONLY_LOOK_AT_THE_CODE or name.startswith(OF_THE_VERIFIER):
         return False
     return name.startswith(OF_THE_COMPILER) or type_text(without_casts(children(call)[0])).endswith(MORE_ARGUMENTS)
 
