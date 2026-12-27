@@ -44,6 +44,7 @@ from leanc.rules.missing_checks import (
 from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
+from leanc.rules.parameter_copies import parameter_copies
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
@@ -379,7 +380,7 @@ class _Unit:
         declared = (*texts.declarations, *accesses_by_the_library.variables)
         statements = (
             *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *declared, *assembly_checks(root, view),
-            *long_arrays_apart(root, view),
+            *long_arrays_apart(root, view), *parameter_copies(root, view),
         )
         held = called_pointers(root)
         reserved = INSERTED_NAME_RE.search(view)

@@ -268,6 +268,18 @@
     "answer": "leanc/rules/called_pointers.py"
   },
   {
+    "id": "kept_parameter",
+    "units": [
+      "kept_parameter.c"
+    ],
+    "options": [],
+    "wrong": "a pointer to a parameter stays valid after the function has returned",
+    "shown_by": "sanitizer",
+    "upstream": "src/goto-programs/goto_convert_functions.cpp, convert_function",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/parameter_copies.py"
+  },
+  {
     "id": "access_behind_a_block",
     "units": [
       "access_behind_a_block.c"
