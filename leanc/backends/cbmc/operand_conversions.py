@@ -49,6 +49,7 @@ from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.recursive_calls import recursive_code
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
@@ -375,14 +376,15 @@ class _Unit:
             None if checks is None else _PointerChecks(checks, (*quotient_checks(code, (*read_again, *checks)), *other_checks))
             for checks in (pointers, copied_pointers)
         )
+        recursion = recursive_code(root, view)
         truth_values, writes, stores = truth_value_checks(code), literal_writes(code), pointer_stores(code)
         optional = (*conversions.checks, *products, *narrowings)
         declared = (*texts.declarations, *accesses_by_the_library.variables)
         statements = (
             *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *declared, *assembly_checks(root, view),
-            *long_arrays_apart(root, view), *parameter_copies(root, view),
+            *long_arrays_apart(root, view), *parameter_copies(root, view), *recursion.statements,
         )
-        held = called_pointers(root)
+        held = (*called_pointers(root), *recursion.values)
         reserved = INSERTED_NAME_RE.search(view)
         if reserved is not None and any((held, mandatory, optional, *truth_values, enum_reads, statements, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))

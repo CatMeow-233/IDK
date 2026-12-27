@@ -189,14 +189,14 @@ def _holds_a_literal(node: dict) -> bool:
     return any(part["kind"] == COMPOUND_LITERAL for part in nodes(node, _inside_the_block))
 
 
-def _header_and_bodies(statement: dict) -> tuple[list[dict], list[dict]]:
+def header_and_bodies(statement: dict) -> tuple[list[dict], list[dict]]:
     parts = children(statement)
     first, last = {IF: (1, len(parts)), DO: (0, 1)}.get(statement["kind"], (len(parts) - 1, len(parts)))
     return [*parts[:first], *parts[last:]], parts[first:last]
 
 
 def _unmarked_blocks(statement: dict) -> Iterator[dict]:
-    header, bodies = _header_and_bodies(statement)
+    header, bodies = header_and_bodies(statement)
     if any(map(_holds_a_literal, header)):
         yield statement
     yield from filter(_holds_a_literal, bodies)
@@ -224,7 +224,7 @@ def _keeps_a_literal(node: dict) -> bool:
 
 
 def _repeated_header(statement: dict) -> list[dict]:
-    header, _ = _header_and_bodies(statement)
+    header, _ = header_and_bodies(statement)
     return [part for part in header if statement["kind"] != FOR or part is not statement["inner"][0]]
 
 

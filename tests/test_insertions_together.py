@@ -10,12 +10,14 @@ from front_end_words_support import run_in
 from leanc.backends.cbmc.library_models import hidden_place_model, known_object_model
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.rules.array_check_functions import ARRAY_STORED, POINTER_MOVED
+from leanc.rules.called_pointers import CALLED_POINTER
 from leanc.rules.constant_sites import constant_sites
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import (
     KNOWN_OBJECT, NO_TRUTH_VALUE, OPEN_ORDER, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY,
     WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
 )
+from leanc.rules.parameter_copies import GIVEN_PREFIX
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.union_arrays import MARK_OF_AN_ADDED_RECORD
 from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
@@ -168,6 +170,31 @@ int main(void)
     return 0;
 }}
 """
+CALLS = f"""# 1 "{SOURCE}"
+char *strcpy(char *, const char *); unsigned long strlen(const char *);
+struct frame {{ int id; char name[4], code[4], last; _Bool on; }};
+typedef long (*step)(struct frame, int);
+static long added(struct frame f, int n);
+static const step steps[2] = {{added, 0}};
+static long added(struct frame f, int n)
+{{
+    char *at = f.name;
+    const char **kept, *text = f.on ? TEXT : "c";
+    kept = &text;
+    long sum = 0;
+    if (n > 1) sum = steps[n == 5](f, n - 1) + steps[0](f, n - 2) * f.id;
+    else if (n) {{ int *p = &f.id; at[1] = 0; *p += 1; sum = *p == f.id && steps[0](f, 0) > 0 ? steps[0](f, 0) * 2 + added(f, 0) : -1; }}
+    strcpy(at, *kept);
+    return n ? sum : (long)strlen(at) + f.id;
+}}
+int main(void)
+{{
+    struct frame f = {{5, "", "", 'l', 1}};
+    *(unsigned char *)&f.on = TRUTH;
+    __CPROVER_assert(added(f, ROUNDS) == RESULT && f.id == 5 && f.name[0] == 0, "the result of the build");
+    return 0;
+}}
+"""
 WITHOUT_AN_ASSUMPTION = "int own(int *cells) { _Bool on = 1; int *kept; kept = cells; return is_set(&on, kept); }\n"
 WITH_AN_ASSUMPTION = "int main(void) { _Bool on = 1, copy; int cells[1] = {3}; memcpy(&copy, &on, 1); __CPROVER_assume(is_set(&copy, cells)); return 0; }\n"
 MANDATORY = (ZERO_DIVISOR, OUTSIDE_THE_ARRAY, OUT_OF_RANGE, NO_TRUTH_VALUE, UNSURE_QUOTIENT)
@@ -310,6 +337,23 @@ def test_the_checks_of_a_kept_pointer_stand_beside_a_long_array_that_is_set_apar
     checked = read.with_exact_stores(every_store).with_pointer_checks(checks)
     model = known_object_model(checks, read.tells.literals) if checks.are_made else ""
     assert _failures_of(tmp_path, whole_program(checked) + hidden_place_model() + model, unwind=9) == failures
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("checks", [PointerChecks.NONE, PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS])
+@pytest.mark.parametrize("text, truth, rounds, result, failures", [
+    ('"ab"', 1, 0, 7, set()), ('"ab"', 1, 1, 24, set()), ('"abc"', 0, 3, 156, set()), ('"ab"', 1, 2, 7, {"the result of the build"}),
+    ('"abcd"', 1, 0, 9, {OUTSIDE_THE_NAMED_ARRAY}), ('"ab"', 2, 0, 7, {NO_TRUTH_VALUE}), ('"ab"', 1, 5, 0, {"NULL"}),
+])
+def test_the_checks_stand_together_in_a_copy_of_a_parameter_a_called_table_and_a_recursion(tmp_path, checks, text, truth, rounds, result, failures):
+    code = CALLS.replace("TEXT", text).replace("TRUTH", str(truth)).replace("ROUNDS", str(rounds)).replace("RESULT", str(result))
+    read = checked_text(tmp_path / "project", code, EVERY_CLASS)
+    assert all(inserted in read.text for inserted in (GIVEN_PREFIX, "{ sum = ", f"({{ ({{ __auto_type {CALLED_POINTER}"))
+    every_store = {LostStore(SOURCE, line, "added") for line in range(1, code.count("\n"))}
+    checked = read.with_exact_stores(every_store).with_pointer_checks(checks)
+    model = known_object_model(checks, read.tells.literals) if checks.are_made else ""
+    found = _failures_of(tmp_path, whole_program(checked) + hidden_place_model() + model, unwind=9)
+    assert {"NULL" if failure.startswith("dereferenced function pointer") else failure for failure in found} == failures
 
 
 def test_the_name_of_a_const_object_is_no_text_to_compare():
