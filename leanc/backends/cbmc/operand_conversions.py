@@ -47,6 +47,7 @@ from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.retyped_pointers import PointerReads
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
@@ -126,7 +127,9 @@ class WholeProgram:
     order_checks: frozenset[str] = frozenset()
     array_flows: frozenset[str] = frozenset()
     pointers_in_unions: frozenset[str] = frozenset()
-    pointers_read_by_a_cast: frozenset[str] = frozenset()
+    pointers_read_as_others: frozenset[str] = frozenset()
+    pointers_beside_others: frozenset[str] = frozenset()
+    pointers_between_units: frozenset[str] = frozenset()
     unions_that_start_open: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
@@ -136,6 +139,10 @@ class WholeProgram:
     def bytes_in_truth_values(self) -> bool:
         flows = self.byte_flows | self.flows_behind_const if self.lost_const else self.byte_flows
         return bytes_reach_a_truth_value(flows, self.truth_value_holders)
+
+    @property
+    def pointer_reads(self) -> PointerReads:
+        return PointerReads(self.pointers_read_as_others, self.pointers_beside_others, self.pointers_between_units, self.unions_that_start_open)
 
 
 class PointerChecks(Enum):
@@ -228,8 +235,7 @@ class _Insertions:
             for check in write.checks
         )
         around = (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
-        unions = self.unions.text(program.pointers_read_by_a_cast, program.unions_that_start_open)
-        return wrapped(text, (*around, *unions, *self.named_arrays, *self.pointed_elements, *exact))
+        return wrapped(text, (*around, *self.unions.beside(program.pointer_reads), *self.named_arrays, *self.pointed_elements, *exact))
 
 
 @dataclass(frozen=True)
@@ -412,11 +418,12 @@ class _Unit:
             return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
         problem = self.changed_meaning(view, inserted.for_clang)
         member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
+        reads = inserted.unions.reads
         tells = WholeProgram(
             member_arrays, literals_behind_pointers(root, view) | inserted.constants.names, writers_used_as_values(root), truth_values_behind_pointers(root),
             *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable), array_flows=inserted.array_flows,
-            pointers_in_unions=inserted.unions.pointers, pointers_read_by_a_cast=inserted.unions.read_by_a_cast,
-            unions_that_start_open=inserted.unions.start_open,
+            pointers_in_unions=inserted.unions.pointers, pointers_read_as_others=reads.as_others, pointers_beside_others=reads.beside_others,
+            pointers_between_units=reads.between_units, unions_that_start_open=reads.start_open,
         )
         return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree))
 
