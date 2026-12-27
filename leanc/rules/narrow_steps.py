@@ -15,6 +15,7 @@ __all__ = ["narrow_steps"]
 
 BLOCK, FOR, STATEMENT_EXPRESSION = "CompoundStmt", "ForStmt", "StmtExpr"
 STEP_OF_A_FOR = 3
+POINTER = "*"
 STEP_BACK = {"++": "-", "--": "+"}
 
 
@@ -45,17 +46,26 @@ def _written_as_an_assignment(code: bytes, node: dict, value: IntegerType | None
     return removed, Wrap(begin, end, "(", f"{assigned})")
 
 
+def _type_of(code: EvaluatedCode, spelled: str) -> IntegerType | None:
+    return code.integers.get(spelled) or (None if spelled.endswith(POINTER) else enum_kinds(code.root, code.text)(spelled))
+
+
+def _width(code: EvaluatedCode, place: dict) -> int | None:
+    member = without_parentheses(place).get("referencedMemberDecl")
+    declared = (node for node in nodes(code.root) if node["kind"] == FIELD_DECL and node["id"] == member and node.get(BIT_FIELD_MARK))
+    return next(map(constant_of, declared), None) if member is not None else None
+
+
 def narrow_steps(code: EvaluatedCode) -> tuple[Wrap, ...]:
-    text, enums = code.text.encode("utf-8"), enum_kinds(code.root, code.text)
-    widths = {node["id"]: constant_of(node) for node in nodes(code.root) if node["kind"] == FIELD_DECL and node.get(BIT_FIELD_MARK)}
+    text = code.text.encode("utf-8")
+    kinds: dict[str, IntegerType | None] = {}
     wraps: list[Wrap] = []
     for node, is_alone in _steps(code):
         spelled = spelled_type(node.get("type"))
-        kind = code.integers.get(spelled) or enums(spelled)
-        width = widths.get(without_parentheses(*children(node)).get("referencedMemberDecl"))
-        if kind is None:
+        kind = kinds[spelled] if spelled in kinds else kinds.setdefault(spelled, _type_of(code, spelled))
+        if kind is None or not (kind.enum or (kind.signed and kind.bits < INT_BITS)):
             continue
-        is_used = bool(node.get("isPostfix")) and not is_alone
+        width, is_used = _width(code, *children(node)), bool(node.get("isPostfix")) and not is_alone
         is_narrow = kind.signed and kind.bits < INT_BITS and width in (None, kind.bits)
         aborts = kind.enum and width is not None and (not is_used or width == kind.bits)
         if is_narrow or aborts:
