@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from goto_pipeline_support import instrumented, linked, run_tool
 from library_model_support import symbol_table
-from record_layout_support import layout_project
+from record_layout_support import HARNESS, layout_project
 
 from leanc.backends.cbmc import block_size_search
 from leanc.backends.cbmc.argv import JSON_OUTPUT
@@ -266,6 +266,41 @@ def test_a_refused_pointer_from_a_cleared_block_names_the_way_out(tmp_path, monk
     stores = "kept->used = 1; kept->spare = 2; kept->used = count;"
     result = run_cbmc(layout_project(tmp_path, source=TABLE.replace("STORES", stores).replace("KEPT", "0")))
     assert result.outcome is outcome and FROM_A_CLEARED_BLOCK in result.summary, result.summary
+
+
+BEHIND_A_COPIED_POINTER = """#include "w.h"
+#include <stdlib.h>
+#include <string.h>
+struct record { unsigned short kind, size; char name[8]; };
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    struct record *records = calloc(1, sizeof *records + count);
+    if (records == NULL || table == NULL)
+        return 0;
+    union { char *at; unsigned long bits; } from, to;
+    from.at = records->name;
+    to.bits = from.bits;
+    records->size = 5;
+    STORE
+    strcpy(to.at, "ab");
+    unsigned size = records->size;
+    free(records);
+    return size;
+}
+"""
+OVER_THE_SIZE = "unsigned word = (unsigned)count << 16; memcpy(records, &word, sizeof word);"
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("store, claim, outcome, zeros_are_known", [
+    ("records->kind = 1;", "total == 5", Outcome.PASS, True), (OVER_THE_SIZE, "total == count", Outcome.PASS, False),
+    (OVER_THE_SIZE, "total == 5", Outcome.FAIL, False),
+], ids=["side by side", "covered again", "a wrong claim"])
+def test_the_run_with_pointer_checks_decides_about_the_zeros_of_its_own_text(tmp_path, store, claim, outcome, zeros_are_known):
+    harness = HARNESS.replace("total <= 4u * 255u", claim)
+    result = run_cbmc(layout_project(tmp_path, source=BEHIND_A_COPIED_POINTER.replace("STORE", store), harness=harness))
+    assert result.outcome is outcome, result.summary
+    assert any(argument.endswith(KNOWN_ZEROS) for argument in result.details["argv"]["pointers"]) == zeros_are_known
 
 
 @pytest.mark.parametrize("block", KNOWN_BLOCKS)
