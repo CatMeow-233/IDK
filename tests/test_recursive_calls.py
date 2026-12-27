@@ -55,6 +55,15 @@ SKIPPED = {
     "fraction": "static double F_half(int n) { return n < 2 ? n + 0.5 : F_half(n - 1) + F_half(n - 2); } static int F(int n) { return (int)(F_half(n) * 2); }",
     "text": "static const char *F_text(int n) { return n < 2 ? \"ab\" : F_text(n - 1)[1] == F_text(n - 2)[1] ? \"cde\" : \"f\"; } "
     "static int F(int n) { return F_text(n)[1]; }",
+    "variable_behind_a_goto": "static int F(int n) { int r = n; if (n < 2) goto out; int s = n * 10; r = F(n - 1) + s; out: return r; }",
+    "variables_behind_a_goto": "static int F(int n) { int r = n; if (n < 2) goto out; int a = F(n - 1); int b = F(n - 2); r = a + b; out: return r; }",
+    "variables_of_a_case": "static int F(int n) { int r; switch (n) { default: ; int a = F(n - 1); int b = F(n - 2); r = a * b; break; case 0: r = 1; break; case 1: r = 2; } return r; }",
+    "declared_by_a_case": "static int F(int n) { int r; switch (n) { default: int a = F(n - 1); int b = F(n - 2); r = a * b; break; case 0: r = 1; break; case 1: r = 2; } return r; }",
+    "struct_behind_a_goto": "static int F(int n) { struct pair p = {n}; if (n < 2) goto out; struct pair q = {F(n - 1)}; p.a = F(n - 2) + q.a; out: return p.a; }",
+    "address_given_to_a_call": "static void F_put(int v, int *to) { *to = v; } "
+    "static int F(int n) { int r = n; if (n < 2) goto out; int s; F_put(n * 10, &s); r = F(n - 1) + s; out: return r; }",
+    "two_labels": "static int F(int n) { int r = 1; if (n < 1) goto out; int a = n * 3; if (n < 2) goto less; int b = n * 5; "
+    "r = F(n - 1) + F(n - 2) + a + b; less: r += 2; out: return r; }",
     "initial_value": "static int F(int n) { int r = n < 2 ? n : F(n - 1) + F(n - 2), s = r > 0 && add(F(0), r) > 1; return r + s; }",
 }
 RIGHT_AS_WRITTEN = {
@@ -77,6 +86,13 @@ UNTOUCHED = {
     "kept_literal": "static int F_of(const int *p) { return *p; } static int F(int n) { return n < 2 ? n : F_of((int[]){n}) + F(n - 2); }",
 }
 FIBONACCI = "static unsigned w_fib(unsigned n)\n{\n    return n < 2 ? n : w_fib(n - 1) + w_fib(n - 2);\n}\n"
+NEEDED_BEHIND = {
+    "address": "int s = n * 10; p = &s; r = F(n - 2); out: return *p + r;",
+    "static": "static int s = 3; int t = n; r = F(n - 2) + t; out: return s + r;",
+    "type": "typedef int count; count s = n; r = F(n - 2) + s; out: return (count)r;",
+    "literal": "int s = n; p = (int[]){n, s}; r = F(n - 2); out: return *p + r;",
+    "goto_back": "int s = n; r = F(n - 2) + s; if (r == 99) goto start; out: return r;",
+}
 IN_SEVERAL_FILES = "inline int shown(int n) { if (n) return other(n - 1) + other(n - 2); return 0; }\n"
 
 
@@ -86,7 +102,7 @@ IN_SEVERAL_FILES = "inline int shown(int n) { if (n) return other(n - 1) + other
 def test_a_function_that_calls_itself_gets_the_values_of_the_build(tmp_path, shapes, wrong_as_written, pointers):
     text = TYPES + named(shapes) + compared(results_of_the_build(tmp_path, TYPES, shapes, ARGUMENTS), ARGUMENTS)
     if not pointers.are_made:
-        as_written = {failure for function, failure in failed_checks(tmp_path, HEAD + text) if function == "main"}
+        as_written = {failure for function, failure in failed_checks(tmp_path, HEAD + text, "--unwind", "9") if function == "main"}
         assert as_written & set(shapes) == wrong_as_written
     assert failed_checks(tmp_path, converted(tmp_path, text, pointers)) == {("main", f"{name} is reached") for name in shapes}
 
@@ -106,6 +122,14 @@ def test_the_value_of_the_first_call_is_never_too_narrow_as_written(tmp_path):
 def test_other_code_is_left_as_it_is(tmp_path, name):
     text = TYPES + named({name: UNTOUCHED[name]})
     assert converted(tmp_path, text) == HEAD + text
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("name", NEEDED_BEHIND)
+def test_what_the_code_behind_a_label_needs_stays_outside_a_block(tmp_path, name):
+    code = f"static int F(int n) {{ int r = n, *p = &r; start: if (n < 2) goto out; {NEEDED_BEHIND[name]} }}"
+    kept = converted(tmp_path, named({"kept": code}))
+    assert "{ r = f_kept(n - 2)" in kept and not any(f"goto out; {{ {word}" in kept for word in ("int", "static", "typedef"))
 
 
 @pytest.mark.usefixtures("needs_clang")

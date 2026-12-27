@@ -12,18 +12,18 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import IMPLICIT_CAST, INITIALISER_LIST, Wrap, end_offset, source_offset
 from leanc.rules.object_lifetimes import (
-    COMPOUND_LITERAL, DECLARATION, DO, FOR, LABEL, STATEMENTS_THAT_ARE_BLOCKS, header_and_bodies, statement_end,
+    COMPOUND_LITERAL, DECLARATION, DO, FOR, STATEMENTS_THAT_ARE_BLOCKS, header_and_bodies, statement_end,
 )
+from leanc.rules.skipped_variables import BLOCK, LABELS, blocks_of_skipped_variables
 
 __all__ = ["RecursiveCode", "recursive_code"]
 
 ENTRY_POINT, ANY_FUNCTION = "main", ""
 OUTSIDE_THE_PROGRAM = ("__builtin_", "__CPROVER_", "__VERIFIER_", "nondet_")
 CONDITIONAL, SHORT_CONDITIONAL, LOGICAL_OPERATORS = "ConditionalOperator", "BinaryConditionalOperator", frozenset({"&&", "||"})
-LABELS = frozenset({LABEL, "CaseStmt", "DefaultStmt"})
 LEFT_AS_WRITTEN = LABELS | {FUNCTION_BODY_KIND, DECLARATION}
 STEP_OF_A_FOR = 3
-VALUE, FIRST_ELEMENT, STATEMENT = ("({ ", "; })"), ("({ &(", ")[0]; })"), ("{ ", " }")
+VALUE, FIRST_ELEMENT = ("({ ", "; })"), ("({ &(", ")[0]; })")
 
 
 class RecursiveCode(NamedTuple):
@@ -134,8 +134,9 @@ def recursive_code(root: dict, text: str) -> RecursiveCode:
         skipped = filter(_holds_a_call, _skipped_values(code, has_labels))
         values += [_value_in_a_block(value) for value in skipped if not _keeps_a_literal(value)]
         statements += [
-            Wrap(source_offset(statement), statement_end(statement, data), *STATEMENT)
+            Wrap(source_offset(statement), statement_end(statement, data), *BLOCK)
             for statement in filter(_holds_a_call, _skipped_statements(code, has_labels))
             if statement["kind"] not in LEFT_AS_WRITTEN
         ]
+        statements += blocks_of_skipped_variables(function, data)
     return RecursiveCode(tuple(values), tuple(statements))
