@@ -61,6 +61,10 @@ def slow_then_stuck(_: float, waits: bool) -> Callable[[bytearray, CpuMeter], bo
     return lambda _, cpu: cpu.sampled_s >= (SLOW_S if waits else STUCK_S)
 
 
+def slow_only_at_first(_: float, waits: bool) -> Callable[[bytearray, CpuMeter], bool]:
+    return lambda _, cpu: waits and SLOW_S <= cpu.sampled_s < STUCK_S
+
+
 def turns(folder: Path, first: str, second: str, *, timeout_s: float = 60.0, memory_mb: int | None = None, stuck=slow_then_stuck) -> Command:
     asked = command(folder, first, second, stuck=stuck, timeout_s=timeout_s, sandbox="auto")
     return replace(asked, limits=replace(asked.limits, memory_mb=memory_mb))
@@ -143,7 +147,7 @@ def test_each_run_has_the_whole_time_limit(tmp_path):
 
 def test_after_the_time_limit_of_the_first_run_the_second_one_goes_on_alone(tmp_path):
     late = f"{works('2', 3.4)}; echo answer"
-    result = turns(tmp_path, works("1", FOR_EVER), late, timeout_s=4).result()
+    result = turns(tmp_path, works("1", FOR_EVER), late, timeout_s=4, stuck=slow_only_at_first).result()
     assert result.stdout == "answer\n" and not result.timed_out
     assert turns_taken(tmp_path)[-1][0] == "2"
 
