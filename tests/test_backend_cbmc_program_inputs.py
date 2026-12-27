@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from record_layout_support import HARNESS as HARNESS_OF_THE_PLACED, SOURCE_FILE,
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import MODES, VERIFY_MODES
 from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, library_models, model_sections
+from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT, ProgramInputs, texts_that_note_sizes, with_library_models
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
@@ -99,6 +101,18 @@ def test_only_the_verify_runs_scan_the_texts_that_the_calls_check(tmp_path):
         assert {mode: inputs.for_mode(mode)[:2] for mode in MODES} == {mode: ("vacuity.i" if mode == "vacuity" else "verify.i", "other.i") for mode in MODES}
         assert all((text in read) == (mode in VERIFY_MODES or not reads_another_text) for mode, read in texts.items())
         assert {_with_the_checks_of(text, read) for [read] in texts.values()} == {text}
+
+
+def test_inputs_that_are_put_back_read_the_models_of_the_present_blocks(tmp_path):
+    ctx = _context(tmp_path, "count_zeros_harness")
+    prepared = ProgramInputs(as_preprocessed=(), verify=("verify.i",), vacuity=("vacuity.i",), sites=())
+    cleared, plain = (library_models({name}, (), malloc_may_fail=False, objects=lambda: None).text for name in ("calloc", "malloc"))
+    earlier = with_library_models(ctx, prepared, cleared)
+    for text in (cleared, plain, cleared):
+        assert with_library_models(ctx, earlier, text).zeros_are_known is None
+        for zeros_are_known, expected in ((None, text), (False, text), (True, without_hidden_zeros(text))):
+            models = {replace(earlier, zeros_are_known=zeros_are_known).for_mode(mode)[-1] for mode in MODES}
+            assert {Path(path).read_text(encoding="utf-8") for path in models} == {expected}
 
 
 def test_the_search_for_block_sizes_reads_the_checks_as_the_probes_do(tmp_path):
