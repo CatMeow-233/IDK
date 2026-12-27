@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from check_agreement_support import checked_text, whole_program
 from enum_operand_support import is_refused_at
+from inductive_outcome_support import inductive_outcome
 from library_model_support import run_tool, symbol_table
 from record_layout_support import layout_project
 
@@ -350,3 +351,26 @@ def test_the_gate_checks_the_bytes_of_a_message(tmp_path, letters, claim, outcom
     for mode, argv in result.details["argv"].items():
         without_selection = " ".join(argv).partition(f" {PROPERTY_FLAG} ")[0]
         assert " ".join(build_cbmc_argv(ctx, mode=mode, inputs=[part for part in argv if part.endswith(".i")])).startswith(without_selection)
+
+
+COUNTED = """#include "tally.h"
+union message { unsigned number; unsigned char raw[200]; };
+int tally_below(const int *a, int n, int x)
+{
+    union message message = {0};
+    int left = n;
+    message.number = (unsigned)x;
+    unsigned char was = message.raw[0];
+    while (left > 0) { left--; }
+    message.number = (unsigned)x + (a && x == 7);
+    return CLAIM ? 0 : -1;
+}
+"""
+COUNTDOWN = {"file": "src/tally.c", "line": 9, "invariant": ["left <= n", "0 <= left || left == n"], "assigns": ["left"], "decreases": "left"}
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("claim, outcome", [("message.raw[0] == was + (a && x == 7)", Outcome.PASS), ("message.raw[0] == was", Outcome.INCONCLUSIVE)])
+def test_the_inductive_gate_reads_the_new_bytes(tmp_path, claim, outcome):
+    result = inductive_outcome(tmp_path, COUNTED.replace("CLAIM", claim), COUNTDOWN)
+    assert result.outcome is outcome and (outcome is Outcome.PASS or "property_unproved" in result.summary), result.summary
