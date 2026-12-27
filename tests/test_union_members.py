@@ -140,6 +140,10 @@ CASES = {
     "a union that typeof defines": (
         "__typeof__(union { word words[2]; byte bytes[8]; }) m = {{v, 1}}; for (int i = 0; i < 1; i++) m.words[i] ^= 5;", "m.bytes[0] == (byte)(v ^ 5)", "m.bytes[0] == (byte)v",
     ),
+    "a type that is named after itself": (
+        "typedef enum { NONE, ONE, TWO } state; typedef int number; typedef struct { state now; state *next; } step; union { step step; state states[2]; byte bytes[8]; } u = {{ONE, 0}}; "
+        "for (int i = 0; i < 2; i++) u.states[i] = (state)(u.states[i] + (int)(v & 1));", "u.bytes[0] == 1 + (v & 1) && u.step.now == 1 + (v & 1)", "u.bytes[0] == 1 + 2 * (v & 1)",
+    ),
     "unions that a cast and a literal define": (
         "word room[2] = {v, 1}; for (int i = 0; i < 1; i++) ((union { word words[2]; byte bytes[8]; } *)room)->words[i] ^= 5; "
         "byte second = ((union { word n; byte b[4]; }){room[0]}).b[1], third = ((union { word n; byte b[4]; }){.n = v}).b[2];",
@@ -148,6 +152,7 @@ CASES = {
 }
 RIGHT_TODAY = {
     "two bytes swapped", "a union in a struct in a union", "numbers of several widths", "bit-fields", "a float beside a number", "unions that a cast and a literal define",
+    "a type that is named after itself",
 }
 OPTIONS = ("--unwind", "9", "--unwinding-assertions", "--object-bits", "10", "--pointer-check")
 
@@ -211,6 +216,33 @@ def test_a_second_view_names_only_the_pointers(tmp_path):
     assert named == {("pointer", number) for number in (0, 1, 2, 4)} and text.count(START_OF_A_STRUCT) == 4
     assert compare_layouts(*(cbmc_records(table, str(tmp_path)) for table in (after, before)), lambda record: True) == []
     assert "VERIFICATION SUCCESSFUL" in run_tool([str(find_cbmc()), "after.i", "--pointer-check", "--bounds-check"], tmp_path).stdout
+
+
+CHILDREN = """# 1 "src/impl.c"
+struct json { int kind; union { long number; const char *text; struct { struct json *items; unsigned long count; } list; } as; };
+static long total(const struct json *json)
+{
+    if (json->kind == 0) return json->as.number;
+    if (json->kind == 1) return json->as.text[0];
+    long sum = 0;
+    for (unsigned long i = 0; i < json->as.list.count; i++) sum += total(&json->as.list.items[i]);
+    return sum;
+}
+int nondet_int(void); void __CPROVER_assert(_Bool, const char *);
+int main(void)
+{
+    struct json inside[2] = {{0, {2}}, {1, {.text = "x"}}}, outside[2] = {{2, {.list = {inside, 2}}}, {0, {1}}}, all = {2, {.list = {outside, 2}}};
+    int number = nondet_int(); inside[0].as.number = number;
+    __CPROVER_assert(total(&all) == (long)number + 121, "total"); return 0;
+}
+"""
+STEPS_RE = re.compile(r"^size of program expression: (\d+) steps$", re.M)
+
+
+def test_symex_follows_the_pointers_of_a_value_that_is_known(tmp_path):
+    (tmp_path / "unit.i").write_text(converted(tmp_path, CHILDREN))
+    done = run_tool([str(find_cbmc()), "unit.i", "--unwind", "5", "--unwinding-assertions", "--pointer-check"], tmp_path).stdout
+    assert "VERIFICATION SUCCESSFUL" in done and int(STEPS_RE.search(done)[1]) < 1000
 
 
 BIT_FIELD = "unsigned f : 5;"

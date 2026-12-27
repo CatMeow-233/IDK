@@ -3,16 +3,21 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
+from functools import reduce
 from math import prod
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_DECL
-from leanc.rules.clang_tree import FIELD_DECL, RECORD_DECL, TYPEDEF_DECL, children, end_offset, has_source, nodes, source_offset, spelled_type
+from leanc.rules.clang_tree import (
+    BIT_FIELD_MARK, FIELD_DECL, INT, INTEGERS, RECORD_DECL, TYPEDEF_DECL, children, end_offset, has_source, nodes, source_offset, spelled_type,
+)
 
-__all__ = ["ARRAY_END", "FUNCTION_END", "POINTER", "UNKNOWN_POINTER", "DeclaredTypes", "Held", "is_a_definition", "members"]
+__all__ = ["ARRAY_END", "FUNCTION_END", "POINTER", "POINTER_SIZE", "UNKNOWN_POINTER", "DeclaredTypes", "Held", "is_a_definition", "members", "rounded_up"]
 
 POINTER, UNKNOWN_POINTER, ATTRIBUTE, NEWLINE, ARRAY_END, FUNCTION_END = "*", "?", "__attribute__", "\n", "]", ")"
-RECORDS, NAMES_THAT_HIDE_A_TYPE = ("struct ", "union "), ("typeof", "_Atomic")
+UNION, ENUM, RECORDS, NAMES_THAT_HIDE_A_TYPE, ATTRIBUTE_SUFFIX = "union", "enum ", ("struct ", "union "), ("typeof", "_Atomic"), "Attr"
+POINTER_SIZE = 8
+SIZES = {**{name: -(-kind.bits // 8) for name, kind in INTEGERS.items()}, "float": 4, "double": 8}
 SCOPES = frozenset({FUNCTION_DECL, "CompoundStmt", "ForStmt"})
 NAME_OF_A_TYPEDEF, OWNED_RECORD = "typeAliasDeclId", "ownedTagDecl"
 _LENGTH_RE = re.compile(r"\[(\d*)\]")
@@ -30,13 +35,22 @@ def is_a_definition(node: dict) -> bool:
     return node["kind"] == RECORD_DECL and bool(node.get("completeDefinition"))
 
 
+def rounded_up(size: int, alignment: int) -> int:
+    return -(-size // alignment) * alignment
+
+
+def _has_an_attribute(node: dict) -> bool:
+    return any(part["kind"].endswith(ATTRIBUTE_SUFFIX) for part in children(node))
+
+
 def _end(node: dict) -> int:
     return end_offset(node) if has_source(node) else 0
 
 
 def _type_as_named(node: dict) -> str:
-    described = node["type"]
-    return spelled_type({"qualType": described["qualType"]} if NAME_OF_A_TYPEDEF in described else described)
+    described, as_written = node["type"], spelled_type({"qualType": node["type"]["qualType"]})
+    names_itself = node["kind"] == TYPEDEF_DECL and spelled_type(described) == node["name"]
+    return as_written if NAME_OF_A_TYPEDEF in described or names_itself else spelled_type(described)
 
 
 class _Scope(NamedTuple):
@@ -50,7 +64,8 @@ class _Declared(NamedTuple):
     node: dict
 
     def is_meant(self, named_at: int, used_at: int) -> bool:
-        return self.scope.begin <= named_at <= self.scope.end and self.known_from <= used_at
+        is_known = self.known_from <= (named_at if self.node["kind"] == TYPEDEF_DECL else used_at)
+        return is_known and self.scope.begin <= named_at <= self.scope.end
 
 
 class _Meaning(NamedTuple):
@@ -59,6 +74,14 @@ class _Meaning(NamedTuple):
     record: dict | None = None
     number: str = ""
     elements: int = 1
+
+
+class _Layout(NamedTuple):
+    size: int
+    alignment: int
+
+    def end(self, begin: int) -> int:
+        return rounded_up(begin, self.alignment) + self.size
 
 
 class Held(NamedTuple):
@@ -109,9 +132,10 @@ class DeclaredTypes:
         meant = {node["id"] if node["kind"] == RECORD_DECL else _type_as_named(node) for node in declared}
         if len(meant) > 1:
             return UNKNOWN_POINTER
-        if not declared or declared[0]["kind"] == RECORD_DECL:
-            tag = declared[0].get("name") if declared else None
-            return f"{declared[0]['tagUsed']} {tag} {around}" if tag else f"{pointee} {around}"
+        if declared and declared[0]["kind"] == RECORD_DECL and declared[0].get("name"):
+            return f"{declared[0]['tagUsed']} {declared[0]['name']} {around}"
+        if not declared or declared[0]["kind"] == RECORD_DECL or meant == {pointee}:
+            return f"{pointee} {around}"
         [alias] = meant
         return UNKNOWN_POINTER if alias.endswith((ARRAY_END, FUNCTION_END)) else self.pointer(f"{alias} {around}")
 
@@ -127,13 +151,13 @@ class DeclaredTypes:
             is_an_array = is_an_array or bool(lengths) or ATTRIBUTE in name
             elements *= prod(int(length or 0) for length in _LENGTH_RE.findall(lengths))
             if pointers or element.endswith(POINTER):
-                return _Meaning(is_an_array, self.pointer(element))
+                return _Meaning(is_an_array, self.pointer(element), elements=elements)
             known = [found for found in self._named(element) if found.is_meant(named_at, used_at)]
             if not known:
                 return UNKNOWN if element.startswith(RECORDS) else _Meaning(is_an_array, number=element, elements=elements)
             node = known[-1].node
             if node["kind"] == RECORD_DECL:
-                return _Meaning(is_an_array, record=node)
+                return _Meaning(is_an_array, record=node, elements=elements)
 
     def held(self, node: dict) -> Held:
         is_an_array, pointer, record, *_ = self.meaning(node)
@@ -144,6 +168,22 @@ class DeclaredTypes:
 
     def held_by_the_members(self, record: dict) -> list[Held]:
         return [self.held(member) for member in members(record)]
+
+    def layout(self, node: dict) -> _Layout | None:
+        is_an_array, pointer, record, number, elements = self.meaning(node)
+        if (is_an_array and not elements) or pointer == UNKNOWN_POINTER or node.get(BIT_FIELD_MARK) or _has_an_attribute(node):
+            return None
+        size = POINTER_SIZE if pointer else SIZES[INT.name] if number.startswith(ENUM) else SIZES.get(number)
+        element = self._layout_of(record) if record else size and _Layout(size, size)
+        return element and _Layout(element.size * elements, element.alignment)
+
+    def _layout_of(self, record: dict) -> _Layout | None:
+        parts = [self.layout(member) for member in members(record)]
+        if None in parts or not parts or _has_an_attribute(record):
+            return None
+        end = max(part.size for part in parts) if record["tagUsed"] == UNION else reduce(lambda at, part: part.end(at), parts, 0)
+        alignment = max(part.alignment for part in parts)
+        return _Layout(rounded_up(end, alignment), alignment)
 
     def pointee(self, pointer: str, node: dict) -> Held:
         return self.held({**node, "type": {"qualType": pointer.removesuffix(POINTER).strip()}}) if pointer.endswith(POINTER) else Held()

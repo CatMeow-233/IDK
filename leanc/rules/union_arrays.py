@@ -8,10 +8,10 @@ from functools import reduce
 from leanc.rules.c_text import LITERAL, without_directives
 from leanc.rules.clang_nodes import CALL, PARAMETER_DECL, is_automatic
 from leanc.rules.clang_tree import (
-    BIT_FIELD_MARK, INITIALISER_LIST, INT, INTEGERS, RECORD_DECL, RefusedCode, Wrap, children, end_offset, has_source, hidden_definitions, nodes, shortened, source_offset,
+    BIT_FIELD_MARK, INITIALISER_LIST, INT, RECORD_DECL, RefusedCode, Wrap, children, end_offset, has_source, hidden_definitions, nodes, shortened, source_offset,
     spelled_type,
 )
-from leanc.rules.declared_types import UNKNOWN_POINTER, DeclaredTypes, is_a_definition, members
+from leanc.rules.declared_types import POINTER_SIZE, UNKNOWN_POINTER, DeclaredTypes, is_a_definition, members, rounded_up
 from leanc.rules.initialisers import DESIGNATOR_STARTS, INITIALISED_MEMBER_OF_A_UNION, OPEN, without_digraphs
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.library_models import MOVING_ALLOCATOR
@@ -22,9 +22,8 @@ __all__ = ["ADDED_MEMBER", "CAST", "MARK_OF_AN_ADDED_RECORD", "MISREAD_UNION", "
 
 ADDED_MEMBER = f"{INSERTED_PREFIX}union_"
 MARK_OF_AN_ADDED_RECORD, START_OF_A_STRUCT = f"{ADDED_MEMBER}mark_", f"{ADDED_MEMBER}start_"
-ROOM, ALIGNMENT, INSIDE, HIDDEN = f"{ADDED_MEMBER}room_", f"{ADDED_MEMBER}alignment_", "of_", "at_"
-POINTER_SIZE = 8
-SIZES = {**{name: -(-kind.bits // 8) for name, kind in INTEGERS.items()}, "float": 4, "double": 8}
+ROOM, ALIGNMENT, LONGEST_FIRST = f"{ADDED_MEMBER}room_", f"{ADDED_MEMBER}alignment_", f"{ADDED_MEMBER}longest_"
+INSIDE, HIDDEN = "of_", "at_"
 UNION, ENUM, CLOSE, DESIGNATED, CAST_TO_A_UNION = "union", "enum ", "}", ("=", ":"), "ToUnion"
 PACKED, PACKED_BY_A_PRAGMA, ALIGNED = "PackedAttr", "MaxFieldAlignmentAttr", "AlignedAttr"
 BLOCKS_WITH_OPEN_BYTES = frozenset({"malloc", MOVING_ALLOCATOR})
@@ -39,6 +38,7 @@ CAST = (
 )
 _DECLARATION_TOKEN_RE = re.compile(rf"{LITERAL}|(?P<open>[({{[])|(?P<close>[)}}\]])|(?P<end>;)")
 _NEXT_RE = re.compile(r"[\s;]*")
+_NAMES_A_TYPE_RE = re.compile(r"\b(?:union|struct)\s+[^;{\s][^;{]*\{|\benum\b[^;{]*\{")
 _ONLY_ZEROS_RE = re.compile(r"[{}0\s]*")
 
 
@@ -58,7 +58,7 @@ def _has(record: dict, *attributes: str) -> bool:
 
 
 def _room_for_numbers(size: int, name: str) -> str:
-    room = f"char {ROOM}{name}[{-(-size // POINTER_SIZE) * POINTER_SIZE}]; long {ALIGNMENT}{name};"
+    room = f"char {ROOM}{name}[{rounded_up(size, POINTER_SIZE)}]; long {ALIGNMENT}{name};"
     return f"{UNION} {{ {room} char {MARK_OF_AN_ADDED_RECORD}{name} : 1; }};"
 
 
@@ -117,13 +117,6 @@ class _Unit:
         parts = [] if struct is None or _is_a_union(struct) else members(struct)
         return self._is_a_pointer(member) or (bool(parts) and all(map(self._is_a_pointer, parts)))
 
-    def _end_of_the_number(self, begin: int | None, member: dict) -> int | None:
-        *_, name, elements = self.types.meaning(member)
-        size = SIZES[INT.name] if name.startswith(ENUM) else SIZES.get(name)
-        if begin is None or size is None or member.get(BIT_FIELD_MARK) or _has(member, ALIGNED):
-            return None
-        return -(-begin // size) * size + size * elements
-
     def pointers_beside(self, member: dict) -> str:
         struct, name = self.types.meaning(member).record, self.name_in_the_union(member)
         if struct is None or _is_a_union(struct) or _has(struct, PACKED, PACKED_BY_A_PRAGMA):
@@ -135,19 +128,33 @@ class _Unit:
                 shown += [*room, self.written(begin, self.end_of_the_declaration(begin))]
                 numbers = 0
                 continue
-            numbers = reduce(self._end_of_the_number, together, numbers)
-            if numbers is None:
+            layouts = [self.types.layout(part) for part in together]
+            if None in layouts:
                 break
+            numbers = reduce(lambda at, layout: layout.end(at), layouts, numbers)
         is_marked = any(MARK_OF_AN_ADDED_RECORD in part for part in shown)
         return " ".join(shown if is_marked else [*shown, _room_for_numbers(POINTER_SIZE, name)]) if shown else ""
 
-    def with_its_own_braces(self, initialiser: dict) -> Iterator[Wrap]:
+    def with_its_own_braces(self, initialiser: dict, designator: str = "") -> Iterator[Wrap]:
         for value in filter(has_source, children(initialiser)):
             begin = source_offset(value)
             is_named = self.code.startswith(DESIGNATOR_STARTS, begin) or self.code[:begin].rstrip().endswith(DESIGNATED)
             if not is_named:
-                braces = 1 + (value["kind"] == INITIALISER_LIST and not self.code.startswith(OPEN, begin))
-                yield Wrap(begin, end_offset(value), OPEN * braces, CLOSE * braces)
+                inner = 1 if value["kind"] == INITIALISER_LIST and not self.code.startswith(OPEN, begin) else 0
+                yield Wrap(begin, end_offset(value), f"{OPEN}{designator}{OPEN * inner}", CLOSE * (1 + inner))
+
+    def longest_member_first(self, union: dict) -> str:
+        first, *others = members(union)
+        layouts = [self.types.layout(member) for member in (first, *others)]
+        if not first.get("name") or None in layouts:
+            return ""
+        layout, longest = max(zip(layouts, (first, *others)), key=lambda found: found[0].size)
+        begin = source_offset(longest)
+        written = self.written(begin, self.end_of_the_declaration(begin))
+        if begin == source_offset(first) or layout.size % layouts[0].alignment or _NAMES_A_TYPE_RE.search(written):
+            return ""
+        name = self.name_in_the_union(longest)
+        return f"{UNION} {{ {written} char {MARK_OF_AN_ADDED_RECORD}{name} : 1; }} {LONGEST_FIRST}{name}; "
 
     def read_a_union(self, union: dict, initialisers: dict[str, list[dict]]) -> UnionText | None:
         held = self.types.held_by_the_members(union)
@@ -156,12 +163,18 @@ class _Unit:
         if not has_arrays and not pointers:
             return None
         is_packed = _has(union, PACKED_BY_A_PRAGMA)
+        longest = self.longest_member_first(union) if pointers else ""
         apart, beside = [], []
         for begin, together in _declared_together(union).items():
             name = self.name_in_the_union(together[0]) + "_packed" * is_packed
             wrap = self.set_apart(begin, name, "" if is_packed else self.room_of_bit_fields(together, name))
-            braces = [brace for member in together for value in initialisers.get(member["id"], ()) for brace in self.with_its_own_braces(value)]
-            apart += [wrap, *braces]
+            values = [(member, value) for member in together for value in initialisers.get(member["id"], ())]
+            braces = [brace for _, value in values for brace in self.with_its_own_braces(value)]
+            if longest and not apart:
+                named = [brace for member, value in values for brace in self.with_its_own_braces(value, f".{member.get('name')} = ")]
+                apart += [replace(wrap, opening=f"{wrap.opening}{longest}"), *named]
+            else:
+                apart += [wrap, *braces]
             if has_arrays and not all(map(self._holds_only_pointers, together)):
                 start = self.pointers_beside(together[0])
                 beside += [replace(wrap, closing=f"{wrap.closing} struct {{ {start} }} {START_OF_A_STRUCT}{name};") if start else wrap, *braces]
