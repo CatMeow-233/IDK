@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: ua9x-inductive-key-applied-once
+version: 1
+title: mask one half of a value
+requirement: |
+  mask one half of a value
+language: {name: c, standard: c17}
+target:
+  function: masked_start
+  signature: "uint32_t masked_start(uint32_t length, uint32_t key)"
+  returns: {type: "uint32_t", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 5
+  timeout_s: 90
+inductive:
+  harness: inductive/h.c
+  contracts: inductive/loops.json
+  functions: [masked_start]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]
