@@ -96,25 +96,31 @@ _Bool __VERIFIER_is_the_only_end(const char *pointer)
 __CPROVER_HIDE:;
     return pointer == __CPROVER_lean_c_sought && !__CPROVER_lean_c_stored.is_met;
 }
-_Bool __VERIFIER_is_behind(const char *pointer, __CPROVER_size_t kind, _Bool is_added_to)
+_Bool __VERIFIER_is_behind(const char *pointer, __CPROVER_size_t kind, __CPROVER_size_t strictness)
 {
 __CPROVER_HIDE:;
     __CPROVER_size_t place = __VERIFIER_place_in(pointer, __CPROVER_lean_c_chosen.table);
-    _Bool may_be_another = !is_added_to && (kind < 2 || kind != __CPROVER_lean_c_chosen.kind);
+    _Bool may_be_another = strictness < 2 && (kind < 2 || kind != __CPROVER_lean_c_chosen.kind);
+    _Bool may_be_the_struct = kind > 1 ? strictness == 0 || __CPROVER_lean_c_stored.is_shared : kind == 0 && __CPROVER_lean_c_stored.is_shared;
     _Bool may_walk_on = __CPROVER_lean_c_stored.is_a_row_alone && (kind != 1 || place >= __CPROVER_lean_c_chosen.rows);
     if (!__VERIFIER_may_be_behind(pointer) || (may_be_another && __CPROVER_lean_c_stored.is_entered) || may_walk_on) {
         return 0;
     }
     if (place < __CPROVER_lean_c_chosen.rows) {
-        return !(may_be_another && kind != 1 && __CPROVER_lean_c_stored.is_shared && pointer == __CPROVER_lean_c_chosen.row);
+        return !(may_be_another && may_be_the_struct && pointer == __CPROVER_lean_c_chosen.row);
     }
     return __CPROVER_lean_c_stored.is_outside && place == __CPROVER_lean_c_stored.place &&
-           (is_added_to || (__CPROVER_lean_c_stored.is_certain && (place != __CPROVER_lean_c_chosen.rows || __VERIFIER_is_the_only_end(pointer))));
+           (strictness == 2 || (__CPROVER_lean_c_stored.is_certain && (place != __CPROVER_lean_c_chosen.rows || __VERIFIER_is_the_only_end(pointer))));
 }
-__CPROVER_size_t __VERIFIER_chosen_room(const char *pointer, const char *place, __CPROVER_size_t kind, _Bool is_added_to)
+_Bool __VERIFIER_is_the_first_member(const char *pointer, __CPROVER_size_t kind)
 {
 __CPROVER_HIDE:;
-    if (place == 0 || !__VERIFIER_is_behind(pointer, kind, is_added_to)) {
+    return pointer == __CPROVER_lean_c_chosen.row && __CPROVER_lean_c_chosen.kind == kind + 1;
+}
+__CPROVER_size_t __VERIFIER_chosen_room(const char *pointer, const char *place, __CPROVER_size_t kind, __CPROVER_size_t strictness)
+{
+__CPROVER_HIDE:;
+    if (place == 0 || !__VERIFIER_is_behind(pointer, kind, strictness)) {
         return ~0ul;
     }
     if (__VERIFIER_place_in(place, __CPROVER_lean_c_chosen.table) >= __CPROVER_lean_c_chosen.rows) {
@@ -123,10 +129,10 @@ __CPROVER_HIDE:;
     __CPROVER_size_t at = __VERIFIER_place_in(place, __CPROVER_lean_c_chosen.row);
     return at < __CPROVER_lean_c_chosen.size ? __CPROVER_lean_c_chosen.size - at : ~0ul;
 }
-_Bool __VERIFIER_chosen_fits(const char *pointer, const char *place, __CPROVER_size_t kind, _Bool is_added_to, __CPROVER_size_t n)
+_Bool __VERIFIER_chosen_fits(const char *pointer, const char *place, __CPROVER_size_t kind, __CPROVER_size_t strictness, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
-    return n <= __VERIFIER_chosen_room(pointer, place, kind, is_added_to);
+    return n <= __VERIFIER_chosen_room(pointer, place, kind, strictness);
 }
 _Bool __VERIFIER_chosen_bytes_fit(const char *pointer, const char *place, __CPROVER_size_t kind, __CPROVER_size_t n)
 {
@@ -149,7 +155,7 @@ __CPROVER_HIDE:;
     if (is_the_start) {
         __CPROVER_lean_c_stored.is_shared = 1;
     }
-    if ((kind == 1 || (kind == 0 && !is_the_start)) && __VERIFIER_is_in_one_object(pointer, __CPROVER_lean_c_chosen.table) &&
+    if ((kind % 2 == 1 || (kind == 0 && !is_the_start)) && __VERIFIER_is_in_one_object(pointer, __CPROVER_lean_c_chosen.table) &&
         __VERIFIER_place_in(pointer, __CPROVER_lean_c_chosen.table) < __CPROVER_lean_c_chosen.rows) {
         __CPROVER_lean_c_stored.is_entered = 1;
     }
@@ -308,10 +314,11 @@ __CPROVER_HIDE:;
     return 0;
 }
 _Bool __VERIFIER_chosen_text_fits(
-    const char *pointer, const char *place, __CPROVER_size_t kind, _Bool is_added_to, __CPROVER_size_t n, const char *text, __CPROVER_size_t longest)
+    const char *pointer, const char *place, __CPROVER_size_t kind, __CPROVER_size_t strictness, __CPROVER_size_t n, const char *text,
+    __CPROVER_size_t longest)
 {
 __CPROVER_HIDE:;
-    __CPROVER_size_t room = __VERIFIER_chosen_room(pointer, place, kind, is_added_to);
+    __CPROVER_size_t room = __VERIFIER_chosen_room(pointer, place, kind, strictness);
     if (n <= room) {
         return 1;
     }

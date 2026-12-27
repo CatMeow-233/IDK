@@ -7,6 +7,7 @@ from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.array_flows import IN_FRONT_OF_MORE, flow, open_array_of
 from leanc.rules.clang_nodes import COMPOUND_ASSIGNMENT, STEPS, SUBSCRIPT, nodes
 from leanc.rules.clang_tree import FIELD_DECL, spelled_type
+from leanc.rules.member_arrays import type_name
 from leanc.rules.pointer_places import MemoryPlaces
 from leanc.rules.pointer_sources import SUMS, is_a_pointer
 
@@ -29,4 +30,4 @@ def open_arrays_in_front_of_more(root: dict, places: MemoryPlaces) -> Iterator[s
     for struct in set(filter(places.texts.elements.is_a_record, _structs_in_front_of_more(root, places))):
         last_members = (places.texts.elements.written_out(spelled_type(fields[-1]["type"])) for fields in places.members(struct))
         if any(map(_LENGTH_OF_AN_OPEN_ARRAY_RE.match, last_members)):
-            yield flow(IN_FRONT_OF_MORE, open_array_of(struct))
+            yield flow(IN_FRONT_OF_MORE, open_array_of(type_name(struct)))

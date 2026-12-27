@@ -10,8 +10,8 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.array_check_functions import (
     ARRAY_BEHIND, ARRAY_CHECK_FUNCTIONS, ARRAY_GIVEN, ARRAY_TAKEN, BYTES_BETWEEN, BYTES_FIT, CHOSEN_BYTES_FIT, COMPARED_BYTES, ELEMENT_FITS,
-    CHOSEN_FITS, IS_LOST, PLACE_TYPE, POINTER_TAKEN, PRINTED_FITS, ROW_AT, ROWS_FIT, SEARCH_FITS, SIZE_TYPE, START_AND_SIZE, TAKEN_PLACE,
-    TAKEN_SIZE, TAKEN_START, TEXT_FITS, CHOSEN_TEXT_FITS, prototypes,
+    CHOSEN_FITS, IS_LOST, LENIENT, PLACE_TYPE, POINTER_TAKEN, PRINTED_FITS, ROW_AT, ROWS_FIT, SEARCH_FITS, SIZE_TYPE, START_AND_SIZE, STRICT,
+    TAKEN_PLACE, TAKEN_SIZE, TAKEN_START, TEXT_FITS, CHOSEN_TEXT_FITS, prototypes,
 )
 from leanc.rules.array_flows import (
     ADDED_TO, ARRAY as FROM_AN_ARRAY, CHECKED_CALL, CHECKED_PLACE, NOT_A_STRUCT, OF_ANY_KIND, Origins, flow, is_from_memory, lengths_of_arrays,
@@ -401,7 +401,7 @@ class _Function:
             kind = OF_ANY_KIND
         if use.extent is Extent.BYTES:
             return self.unless_lost(names[1], self.call(CHOSEN_BYTES_FIT, names[0], place, kind, limit), known)
-        behind, longest = (names[0], place, kind, f"{function in APPENDING:d}"), f"{longest_array(self.followed)}ul"
+        behind, longest = (names[0], place, kind, STRICT if function in APPENDING else LENIENT), f"{longest_array(self.followed)}ul"
         if use.extent in (Extent.STRING, Extent.COPIED, Extent.FOUND):
             limit = f"({result} == 0 ? {NO_LIMIT} : {self.call(BYTES_BETWEEN, place, result)} + 1)" if use.extent is Extent.FOUND else limit
             return self.unless_lost(names[1], self.call(CHOSEN_TEXT_FITS, *behind, limit, copied_from, longest), known)

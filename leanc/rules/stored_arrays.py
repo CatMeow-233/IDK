@@ -5,7 +5,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from leanc.lang.clang_ast import FUNCTION_DECL
-from leanc.rules.array_check_functions import ARRAY_STORED, CHOSEN_BYTES_FIT, CHOSEN_FITS, ELEMENT_FITS, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, prototypes
+from leanc.rules.array_check_functions import (
+    ARRAY_STORED, CHOSEN_BYTES_FIT, CHOSEN_FITS, ELEMENT_FITS, IS_THE_FIRST_MEMBER, LENIENT, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, STRICT,
+    STRICT_ABOUT_STRUCTS, prototypes,
+)
 from leanc.rules.array_flows import (
     ADDED_TO, BYTES_OF_A_STRUCT, CHECKED_CALL, LAID_OVER, NOT_A_STRUCT, OF_ANY_KIND, RESULT, Origins, flow, holders_of, is_an_open_array, is_from_memory,
     slot, through_a_pointer,
@@ -111,7 +114,7 @@ def _noted_at_the_start(origins: Origins, value: dict) -> Iterator[str]:
         table = next(filter(origins.names_an_array, table_of(source.array)), None) if source.is_a_row else source
         named = [spelled(part.array) for part in (source, table) if part is not None]
         sizes = [part for array in named for part in (f"{AS_A_PLACE}&({array})[0]", copied(f"sizeof({array})"))]
-        known = ", ".join((place, *sizes, *(NOTHING if table is None else ()), origins.kind_of_the_array([source])))
+        known = ", ".join((place, *sizes, *(NOTHING if table is None else ()), origins.kind_of_the_array(source)))
         yield f"{ARRAY_STORED}({known}); "
 
 
@@ -149,7 +152,7 @@ class StoredArrays:
         return self.origins.function
 
     def store(self, pointer: dict, place: str, given: Iterable[str], kind: str | None = None) -> str:
-        kinds = {self.origins.kind_of_the_array([source]) for source in sources(pointer) if self.function.is_known(source)}
+        kinds = {self.origins.kind_of_the_array(source) for source in sources(pointer) if self.function.is_known(source)}
         kind = kind or (kinds.pop() if len(kinds) == 1 else self.origins.kind(pointer))
         return self.function.call(ARRAY_STORED, f"{AS_A_PLACE}{place}", *given, kind)
 
@@ -256,9 +259,16 @@ class StoredArrays:
             declared = "".join(f"{kept.declared} = {kept.value}; " for kept in end.variables)
             self.function.declarations.append(declared_in(self.function.blocks[0], declared))
 
+    def size_of_the_struct(self, source: Source) -> str:
+        return copied(f"sizeof(*({self.origins.texts.arrays.on_one_line(holder_of(source.array))}))")
+
+    def stands_for_its_own_struct(self, source: Source) -> bool:
+        holders = [self.origins.behind(holder, self.origins.variables) for holder in holders_of(source)]
+        return any(holder.passes_a_struct for holder in holders) and not any(holder.is_foreign for holder in holders)
+
     def lies_in_its_table(self, end: Any, place: str, is_added_to: bool, used: str | None) -> str:
         function, (_, size, table, rows) = self.function, (variable.name for variable in end.variables)
-        is_inside = function.call(CHOSEN_FITS, table, place, NOT_A_STRUCT, f"{is_added_to:d}", "1")
+        is_inside = function.call(CHOSEN_FITS, table, place, NOT_A_STRUCT, STRICT if is_added_to else LENIENT, "1")
         if used is not None:
             is_inside = function.call(CHOSEN_BYTES_FIT, table, place, OF_ANY_KIND, used)
         return function.unless_lost(size, "1", function.unless_lost(rows, is_inside, "1"))
@@ -268,7 +278,12 @@ class StoredArrays:
             return ""
         function, end, kind = self.function, self.held[source.node["id"]], self.origins.kind(holder_of(source.array))
         start, own_size, table, all_rows = (variable.name for variable in end.variables)
-        behind, known = function.call(CHOSEN_FITS, start, array, kind, "0", size), function.call(ELEMENT_FITS, array, start, table, all_rows, size)
+        known = function.call(ELEMENT_FITS, array, start, table, all_rows, size)
+        behind = function.call(CHOSEN_FITS, start, array, kind, STRICT_ABOUT_STRUCTS if LAID_OVER in function.followed else LENIENT, size)
+        if LAID_OVER in function.followed:
+            is_in_the_struct = function.call(ELEMENT_FITS, array, start, start, self.size_of_the_struct(source), size)
+            behind = f"({behind} || ({function.call(IS_THE_FIRST_MEMBER, start, kind)} && {is_in_the_struct}))"
+            known = f"({known} || {is_in_the_struct})" if self.stands_for_its_own_struct(source) else known
         is_inside = function.unless_lost(own_size, behind, known)
         moved = function.call(POINTER_MOVED, start, array, self.origins.kind(source.node))
         none = "".join([*(f"{name} = 0ul, " for name in all_sizes), *(f"{name} = {function.unless_lost(own_size, size, '0ul')}, " for name in own_sizes)])

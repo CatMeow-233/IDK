@@ -11,6 +11,7 @@ from leanc.rules.array_indexes import TextArrays
 from leanc.rules.c_names import LIBC_NAMES
 from leanc.rules.clang_nodes import ADDRESS_OF, ARRAY_DECAY, CALL, MEMBER, PARAMETER_DECL, REFERENCE, called_function, nodes
 from leanc.rules.clang_tree import children, spelled_type, without_parentheses
+from leanc.rules.member_arrays import type_name
 from leanc.rules.pointer_places import MAY_STEP_TO_THE_NEXT_MEMBER, is_a_place_in_memory, memory_behind, one_place, steps_within_memory
 from leanc.rules.pointer_sources import NULL_POINTER, CastOfAPlace, PointerVariables, Source, sources, table_of
 from leanc.rules.stored_pointers import comes_from_memory, holder_of
@@ -28,7 +29,7 @@ FROM_ELSEWHERE, LAID_OVER = "a pointer from elsewhere", "an array of a struct la
 OPEN_ARRAY, IN_FRONT_OF_MORE = "the open array of ", "a struct in front of other data"
 NO_SLOTS = {ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS, FROM_ELSEWHERE, LAID_OVER, IN_FRONT_OF_MORE}
 TO, AS_A_HOLDER, DIGITS_OF_A_NUMBER, BEGIN_OF_THE_LENGTHS = " -> ", " as a holder", 16, "["
-ANYTHING, OF_ANY_KIND, NOT_A_STRUCT = "void", "0", "1"
+ANYTHING, OF_ANY_KIND, NOT_A_STRUCT, IN_FRONT_OF_IT = "void", "0", "1", " + 1"
 
 
 def slot(function: str, place: int | str) -> str:
@@ -36,7 +37,7 @@ def slot(function: str, place: int | str) -> str:
 
 
 def number_of(place: str) -> str:
-    return f"0x{sha256(place.encode('utf-8')).hexdigest()[:DIGITS_OF_A_NUMBER]}ul"
+    return f"{int(sha256(place.encode('utf-8')).hexdigest()[:DIGITS_OF_A_NUMBER], 16) // 2 * 2:#x}ul"
 
 
 def flow(origin: str, destination: str) -> str:
@@ -107,7 +108,7 @@ def followed_slots(flows: Collection[str]) -> frozenset[str]:
     found = followed.union(place if is_a_place_in_memory(place) else from_memory(place) for place in lost) - NO_SLOTS
     doubtful = {BYTES_OF_A_STRUCT, *(place for origin, place in values if origin == IN_FRONT_OF_MORE)}
     found |= doubtful & _reached(_backwards(values), ADDED_TO)
-    found |= {LAID_OVER} & _reached(_backwards(steps), ADDED_TO)
+    found |= {LAID_OVER for place in _reached(_backwards(steps), ADDED_TO) if place == LAID_OVER or is_a_place_in_memory(place)}
     longest = max((int(length) for length, destination in steps if destination == LENGTHS), default=0)
     return frozenset(found | ({of_the_length(longest)} if lost and longest else set()))
 
@@ -139,6 +140,7 @@ class _Reached(NamedTuple):
     holders: frozenset[str] = frozenset()
     passes_a_struct: bool = False
     may_be_a_row: bool = False
+    is_foreign: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,11 +167,20 @@ class Origins:
     def names_an_array(self, source: Source) -> bool:
         return source.array is not None and self.texts.arrays.ends_inside_its_object(source.array)
 
-    def struct_of_an_open_array(self, source: Source) -> str | None:
-        if source.array is None or source.array["kind"] != MEMBER or self.names_an_array(source):
+    def struct_around(self, source: Source) -> str | None:
+        if source.array is None or source.array["kind"] != MEMBER:
             return None
         [struct] = children(source.array)
-        return self.texts.pointed_to(struct) if source.array.get("isArrow") else self.texts.elements.written_out(spelled_type(struct["type"]))
+        return type_name(self.texts.pointed_to(struct) if source.array.get("isArrow") else self.texts.elements.written_out(spelled_type(struct["type"])))
+
+    def struct_of_an_open_array(self, source: Source) -> str | None:
+        return None if self.names_an_array(source) else self.struct_around(source)
+
+    def is_the_first_member(self, source: Source) -> bool:
+        return source.array is not None and source.array.get("referencedMemberDecl") in self.texts.arrays.first_members
+
+    def gives_its_own_struct(self, source: Source, cast: CastOfAPlace) -> bool:
+        return self.is_the_first_member(source) and not cast.is_moved and self.struct_around(source) == type_name(self.texts.pointed_to(cast.node))
 
     def gives_a_struct(self, cast: CastOfAPlace) -> bool:
         return self.texts.elements.is_a_record(self.texts.pointed_to(cast.node))
@@ -180,7 +191,7 @@ class Origins:
     def kind(self, pointer: dict) -> str:
         pointed_to = self.texts.pointed_to(pointer).partition(BEGIN_OF_THE_LENGTHS)[0].strip()
         if self.texts.elements.is_a_record(pointed_to):
-            return number_of(pointed_to)
+            return number_of(type_name(pointed_to))
         return OF_ANY_KIND if pointed_to == ANYTHING else NOT_A_STRUCT
 
     def one_kind_of(self, read: Iterable[Source]) -> str:
@@ -204,8 +215,13 @@ class Origins:
         is_a_whole_variable = place is not None and place["kind"] == REFERENCE
         return not (place is not None and is_one_array) if is_a_struct_or_a_table else source.array is None and not is_a_whole_variable
 
-    def kind_of_the_array(self, read: list[Source]) -> str:
-        return NOT_A_STRUCT if any(map(self.passes_a_struct, read)) else self.one_kind_of(read)
+    def kind_of_the_array(self, source: Source) -> str:
+        reached, kind = self.behind(source, self.variables), self.one_kind_of([source])
+        if reached.passes_a_struct:
+            return NOT_A_STRUCT if reached.is_foreign or kind in (OF_ANY_KIND, NOT_A_STRUCT) else f"{kind}{IN_FRONT_OF_IT}"
+        if kind == NOT_A_STRUCT and self.is_the_first_member(source):
+            return f"{number_of(self.struct_around(source))}{IN_FRONT_OF_IT}"
+        return kind
 
     def of_a_call(self, node: dict) -> str | None:
         name = called_function(node) if node["kind"] == CALL else None
@@ -247,7 +263,9 @@ class Origins:
         reached = _Reached(named, named.union(*tables), held_by, may_be_a_row=source.is_a_row or result is not None)
         reached = _joined([reached, variables.get(source.variable, _Reached())])
         is_known = any(not (is_a_place_in_memory(place) or is_an_open_array(place)) for place in reached.with_tables - {BYTES_OF_A_STRUCT})
-        return reached._replace(passes_a_struct=reached.passes_a_struct or (is_known and any(map(self.gives_a_struct, source.casts))))
+        casts = [cast for cast in source.casts if is_known and self.gives_a_struct(cast)]
+        is_foreign = not all(self.gives_its_own_struct(source, cast) for cast in casts)
+        return reached._replace(passes_a_struct=reached.passes_a_struct or bool(casts), is_foreign=reached.is_foreign or is_foreign)
 
     def places(self, read: Iterable[Source]) -> frozenset[str]:
         return _joined(self.behind(source, self.variables) for source in read).places
@@ -284,5 +302,5 @@ def _read_with(source: Source) -> Iterator[Source]:
 
 
 def _joined(reached: Iterable[_Reached]) -> _Reached:
-    places, with_tables, holders, passes_a_struct, may_be_a_row = zip(_Reached(), *reached)
-    return _Reached(*(frozenset().union(*parts) for parts in (places, with_tables, holders)), any(passes_a_struct), any(may_be_a_row))
+    *places, passes_a_struct, may_be_a_row, is_foreign = zip(_Reached(), *reached)
+    return _Reached(*(frozenset().union(*parts) for parts in places), any(passes_a_struct), any(may_be_a_row), any(is_foreign))

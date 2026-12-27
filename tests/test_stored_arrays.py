@@ -72,6 +72,7 @@ HELPERS = {
     "wide": "struct wide@ { char code[12]; }; static void wide_put@(struct wide@ *in, const char *s) { strcat(in->code, s); } static struct wide@ *wide_of@(char *at) { return (struct wide@ *)at; }",
     "head": "struct head@ { int n; char tag[4], text[8]; }; static void head_put@(struct head@ *in, const char *s) { strcat(in->tag, s); }",
     "mark": "struct mark@ { int n; char text[1]; }; static void mark_put@(struct mark@ *in, const char *s) { strcat(in->text, s); }",
+    "owner": "static struct person *owner@(char *name) { return (struct person *)name; }",
     "node": "struct node@ { struct node@ *next; char text[]; };",
     "many": "static void many@(char *a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k, int l, int m, int n, int o, int q, char *to, const char *s) { *a = 0; strcat(to, s); }",
 }
@@ -159,7 +160,8 @@ RIGHT = (
     "union { char all[12]; struct { char key[4], value[8]; } pair; } u = {{0}}; struct { char *text, *key, *value; } s = {u.all, u.pair.key, u.pair.value}; strcpy(s.text, \"a long text\"); strcpy(s.key, \"abc\"); strcpy(s.value, \"abcdefg\"); memset(s.text, 0, 12);",
 )
 RIGHT_WITH_THE_BYTES_OF_A_STRUCT = (
-    "const char *labels[1] = {whole@->name}; memset(whole@, 0, sizeof *whole@); (void)strlen(labels[0]);",
+    "strcpy(owner@(t->list[1].name)->city, \"abcdefg\"); memset(owner@(t->list[1].name), 0, sizeof(struct person));", "char *l[1] = {t->list[1].name}; struct person *q = (struct person *)l[0]; (void)strcmp(q->city, \"y\"); memcpy(q, t->list, sizeof *q);",
+    "struct outer { struct inner in; char more[8]; int n; } o = {{\"ab\"}, \"cd\", 1}; struct cursor c = {o.in.code}; struct cell d = {c.at}; strcpy(((struct outer *)d.data)->more, \"abcdefg\"); struct outer *whole = d.data; memset(whole, 0, sizeof o);",
     "const char *labels[1] = {t->list[0].name}; clear@(t, sizeof *t); (void)strlen(labels[0]);",
     "struct { char tag[4], name[8]; int n; } m = {\"a\", \"b\", 1}; const char *labels[2] = {m.tag, m.name}; struct cell c = {&m}; memcpy(c.data, big, 2); c.data = (char *)c.data + 2; memcpy(c.data, big, 4); c.data = (char *)c.data + 4; memcpy(c.data, big, 10); (void)strlen(labels[b & 1]);",
     "struct cell c = {t->list}; const char *labels[1] = {t->list[0].name}; char *at = c.data; at += sizeof(struct person); struct cursor d = {at}; strcpy(d.at, \"abc\"); (void)strlen(labels[0]);",
@@ -171,6 +173,7 @@ RIGHT_WITH_THE_BYTES_OF_A_STRUCT = (
     "struct { char tag[4], name[8]; int n; } m = {\"a\", \"b\", 1}; const char *labels[2] = {m.tag, m.name}; struct cursor c = {(char *)&m}; for (int i = 0; i < 12; i++) *c.at++ = 0; memset(c.at, 0, sizeof m.n); (void)strlen(labels[b & 1]);",
     "struct cursor c = {(char *)p}, d = {(char *)p}; c.at = strchr(c.at, 'z'); if (c.at) *c.at = 0; memset(d.at, 0, sizeof *p);",
 )
+RIGHT_BEHIND_A_LITERAL = ("const char *labels[1] = {whole@->name}; memset(whole@, 0, sizeof *whole@); (void)strlen(labels[0]);",)
 A_STRUCT_AS_A_TEXT = (
     "strcat((char *)p + __builtin_offsetof(struct item, name), text);", "struct cursor c = {(char *)p + __builtin_offsetof(struct item, name)}; strcat(c.at, text);", "strcat((char *)&p->rows[1], text);", "strcat(p->rows + 1, text);",
     "void *row = &p->rows[1]; add@(row, text);", "struct { struct inner in; char more[4]; } m = {{\"ab\"}, \"\"}; strcat((char *)&m.in, text);", "struct { struct inner in; char more[4]; } m = {{\"ab\"}, \"\"}; struct cell c = {&m.in}; strcat(c.data, text);",
@@ -182,6 +185,13 @@ LAID_OVER = {
     "p->last[4] = 0; struct head@ *in = (struct head@ *)p->last; head_put@(in, text);": 3, "p->last[4] = 0; struct { struct head@ *in; } c = {(struct head@ *)p->last}; strcat(c.in->tag, text);": 3,
     "char heap[24] = {0}; struct head@ *in = (struct head@ *)heap; strcat(in->tag, \"abc\"); strcat(in->text, text);": 7,
     "struct { int id; char data[24]; int more; } f = {1, {0}, 2}; struct cursor c = {f.data}; struct head@ *in = (struct head@ *)(c.at + 4); strcat(in->tag, text); strcat(in->text, \"abc\");": 3,
+}
+BACK_TO_THE_STRUCT = {
+    "struct person *q = (struct person *)t->list[1].name; strcat(q->city, text);": 6, "char *l[1] = {t->list[1].name}; struct person *q = (struct person *)l[0]; strcat(q->city, text);": 6,
+    "struct { struct person *who; } c = {(struct person *)&t->list[1].name}; strcat(c.who->city, text);": 6, "union { int number; char key[4]; struct { char key[4], value[8]; } pair; } u = {.pair = {\"ab\", \"\"}}, *w = (void *)u.key; strcat(w->pair.value, text);": 7,
+    "struct person *q = (struct person *)t->list[2].name; strcat(q[b - 1].city, \"a\");": 1, "char *l[1] = {t->list[2].name}; struct person *q = (struct person *)l[0]; strcat(q[b - 1].city, \"a\");": 1,
+    "struct person *q = (struct person *)t->list[1].city; strcat(q->city, \"\");": 0, "char *l[1] = {t->list[1].city}; struct person *q = (struct person *)l[0]; strcat(q->city, \"\");": 0,
+    "struct person *q = (struct person *)(t->list[1].name + 2); strcat(q->city, \"\");": 0, "char *l[1] = {t->list[1].name + 2}; struct person *q = (struct person *)l[0]; strcat(q->city, \"\");": 0,
 }
 IN_FRONT_OF_MORE = (
     "struct { struct mark@ first; char full[8]; } o = {{1, \"\"}, \"\"}; mark_put@(&o.first, text);", "struct mark@ v[2] = {{1, \"\"}, {2, \"\"}}, *q = v; q++; mark_put@(q, text);",
@@ -225,7 +235,7 @@ def _wrongly_judged(directory, cases: Cases) -> list[tuple[str, int]]:
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-@pytest.mark.parametrize("programs", [RIGHT, sorted(WAYS), RIGHT_WITH_THE_BYTES_OF_A_STRUCT], ids=["right", "ways", "structs"])
+@pytest.mark.parametrize("programs", [RIGHT, sorted(WAYS), RIGHT_WITH_THE_BYTES_OF_A_STRUCT, RIGHT_BEHIND_A_LITERAL], ids=["right", "ways", "structs", "literal"])
 def test_the_inserted_code_breaks_no_check_that_a_spec_can_ask_for(tmp_path, programs):
     cases = [(code, 1, False) for code in programs if "snprintf" not in code]
     (tmp_path / "model.i").write_text(whole_program(checked_text(tmp_path, _program(cases))), encoding="utf-8")
@@ -264,12 +274,13 @@ def test_an_array_of_a_table_that_was_stored_lies_in_that_table(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-def test_an_array_of_a_struct_that_lies_over_another_array_lies_in_that_array(tmp_path):
-    assert _wrongly_judged(tmp_path, _at_the_edge(LAID_OVER)) == []
+@pytest.mark.parametrize("programs", [LAID_OVER, BACK_TO_THE_STRUCT], ids=["another struct", "its own struct"])
+def test_an_array_of_a_struct_that_lies_over_another_array_lies_in_that_array(tmp_path, programs):
+    assert _wrongly_judged(tmp_path, _at_the_edge(programs)) == []
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-@pytest.mark.parametrize("programs", [RIGHT, RIGHT_WITH_THE_BYTES_OF_A_STRUCT], ids=["arrays", "structs"])
+@pytest.mark.parametrize("programs", [RIGHT, RIGHT_WITH_THE_BYTES_OF_A_STRUCT, RIGHT_BEHIND_A_LITERAL], ids=["arrays", "structs", "literal"])
 def test_right_programs_with_stored_pointers_have_no_failure(tmp_path, programs):
     assert _wrongly_judged(tmp_path, [(code, 1, False) for code in programs]) == []
 
