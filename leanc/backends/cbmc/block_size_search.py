@@ -31,7 +31,7 @@ def _for_at_most(limits: Limits, timeout_s: float) -> Limits:
 
 
 def limits_of_the_first_try(gate: CbmcGate) -> Limits:
-    if gate.models is None or gate.models.with_blocks_by_size is None:
+    if gate.models is None or gate.models.with_blocks_by_size is None or gate.models.typed_blocks_first:
         return gate.limits
     return _for_at_most(gate.limits, FIRST_TRY_S)
 
@@ -69,7 +69,7 @@ def run_by_block_sizes(gate: CbmcGate, tried: TriedRun, run_again: Callable[[Lim
     if models is None or models.with_blocks_by_size is None:
         return tried
     of_any_size = replace(models, with_blocks_by_size=None)
-    had_the_full_limit = not tried[0].proc.timed_out or gate.limits.timeout_s <= FIRST_TRY_S
+    had_the_full_limit = not tried[0].proc.timed_out or limits_of_the_first_try(gate) == gate.limits
 
     def by_size(sizes: FoundSizes, limits: Limits) -> TriedRun:
         gate.replace_models(_by_size(models, sizes), LISTED_SIZES.format(sizes=sizes.describe()))

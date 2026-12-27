@@ -186,6 +186,7 @@ class LibraryModels:
     with_blocks_of_bytes: Callable[[], str] | None = None
     with_blocks_by_size: Callable[..., str] | None = None
     sizes_are_listed: bool = False
+    typed_blocks_first: bool = False
 
 
 @cache

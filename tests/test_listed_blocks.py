@@ -378,9 +378,15 @@ def test_listed_blocks_keep_the_objects_behind_the_pointers_they_hold(tmp_path, 
     assert _runs(result) == ["stopped", "done"] and result.details["notes"][:1] == [block_size_search.LISTED_SIZES.format(sizes="malloc: 8, 16")]
 
 
-def test_typed_blocks_with_pointers_are_not_listed(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch):
-    result = _gate(tmp_path, monkeypatch, LIST_OF_POINTERS.format(cleared="", wrong=""))
-    assert result.outcome is Outcome.PASS and _runs(result) == ["done"] and result.details["notes"] == [], result.summary
+@pytest.mark.parametrize("wrong, outcome", [("", Outcome.PASS), (" + (i > 0)", Outcome.FAIL)], ids=["correct", "wrong"])
+@pytest.mark.parametrize("any_size_runs_out, limits, notes", [(False, [FULL], []), (True, [FULL, FULL], [BY_SIZE])], ids=["enough memory", "ran out"])
+def test_typed_blocks_with_pointers_are_listed_only_where_they_ran_out(
+    tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, wrong, outcome, any_size_runs_out, limits, notes
+):
+    given = _record_limits(monkeypatch, any_size_runs_out=any_size_runs_out)
+    result = _gate(tmp_path, monkeypatch, LIST_OF_POINTERS.format(cleared="", wrong=wrong))
+    assert result.outcome is outcome and given == limits, result.summary
+    assert len(result.details["notes"]) == len(notes) and all(map(str.startswith, result.details["notes"], notes))
 
 
 USE_OF_A_TYPE = "    struct record { char *name; int age; };\n    __CPROVER_size_t n;\n    void *block = malloc(%s);\n"

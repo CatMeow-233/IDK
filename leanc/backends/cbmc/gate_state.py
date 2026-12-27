@@ -269,9 +269,9 @@ class CbmcGate:
             return
         open_blocks = blocks_of_any_size(self.tables)
         hold_pointers = open_blocks is BlocksOfAnySize.WITH_POINTERS
-        help_here = open_blocks is not BlocksOfAnySize.NONE and not (hold_pointers and models.with_blocks_of_bytes is not None)
-        by_size = partial(models.with_blocks_by_size, hold_pointers=hold_pointers) if help_here else None
-        self.models = replace(models, with_blocks_by_size=by_size)
+        by_size = None if open_blocks is BlocksOfAnySize.NONE else partial(models.with_blocks_by_size, hold_pointers=hold_pointers)
+        typed_blocks_first = hold_pointers and models.with_blocks_of_bytes is not None
+        self.models = replace(models, with_blocks_by_size=by_size, typed_blocks_first=typed_blocks_first)
 
     @property
     def stops_at_a_refused_call(self) -> bool:
@@ -288,7 +288,8 @@ class CbmcGate:
     def use_blocks_of_bytes(self) -> bool:
         if self.models is None or self.models.with_blocks_of_bytes is None:
             return False
-        self.replace_models(replace(self.models, text=self.models.with_blocks_of_bytes(), with_blocks_of_bytes=None), BLOCKS_OF_BYTES_NOTE)
+        of_bytes = replace(self.models, text=self.models.with_blocks_of_bytes(), with_blocks_of_bytes=None, typed_blocks_first=False)
+        self.replace_models(of_bytes, BLOCKS_OF_BYTES_NOTE)
         return True
 
     def results_that_count(self, run: CbmcRun) -> list[dict] | None:
