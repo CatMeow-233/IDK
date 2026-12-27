@@ -4,7 +4,7 @@ import os
 import signal
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain, count
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -105,7 +105,8 @@ def snapshot_cwd(ctx: BackendContext) -> Path:
 
 
 def analysis_options(ctx: BackendContext, mode: Mode, limits: Limits) -> dict[str, Any]:
-    return {"limits": limits, "cwd": snapshot_cwd(ctx), "second_try": None if mode in COVER_MODES else second_solver(ctx)}
+    second_try = None if mode in COVER_MODES else second_solver(ctx)
+    return {"limits": replace(limits, drops_indentation=True), "cwd": snapshot_cwd(ctx), "second_try": second_try}
 
 
 def execute_cbmc(

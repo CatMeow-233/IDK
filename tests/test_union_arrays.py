@@ -439,6 +439,7 @@ def test_the_gate_checks_the_bytes_of_a_message(tmp_path, letters, claim, outcom
     result = run_cbmc(ctx)
     assert result.outcome is outcome, result.summary
     assert "$anon" not in str(result.failures) and ADDED_MEMBER not in str(result.failures)
+    assert all("\n " not in (ctx.run_dir / raw).read_text() for raw in result.details["raw"].values())
     checked = [Path(unit).read_text() for argv in result.details["argv"].values() for unit in argv if unit.endswith("src/w.i")]
     assert {ADDED_MEMBER in text for text in checked} == {letters > 64}
     for mode, argv in result.details["argv"].items():
