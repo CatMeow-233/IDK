@@ -256,6 +256,18 @@
     "answer": "leanc/rules/pointer_bytes.py"
   },
   {
+    "id": "table_of_one_function",
+    "units": [
+      "table_of_one_function.c"
+    ],
+    "options": [],
+    "wrong": "a call through a constant table that names one function loses every check of the expression that chooses it",
+    "shown_by": "sanitizer",
+    "upstream": "src/goto-programs/remove_function_pointers.cpp, one candidate",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/called_pointers.py"
+  },
+  {
     "id": "access_behind_a_block",
     "units": [
       "access_behind_a_block.c"
