@@ -219,7 +219,14 @@ def test_a_second_view_names_only_the_pointers(tmp_path):
 
 
 CHILDREN = """# 1 "src/impl.c"
-struct json { int kind; union { long number; const char *text; struct { struct json *items; unsigned long count; } list; } as; };
+struct json {
+    int kind;
+    union {
+        long number;
+        const char *text;
+        struct { struct json *items; unsigned long count; } list;
+    } as;
+};
 static long total(const struct json *json)
 {
     if (json->kind == 0) return json->as.number;
@@ -240,8 +247,11 @@ STEPS_RE = re.compile(r"^size of program expression: (\d+) steps$", re.M)
 
 
 def test_symex_follows_the_pointers_of_a_value_that_is_known(tmp_path):
-    (tmp_path / "unit.i").write_text(converted(tmp_path, CHILDREN))
-    done = run_tool([str(find_cbmc()), "unit.i", "--unwind", "5", "--unwinding-assertions", "--pointer-check"], tmp_path).stdout
+    for name, text in (("before.i", CHILDREN), ("after.i", converted(tmp_path, CHILDREN))):
+        (tmp_path / name).write_text(text)
+    before, after = (cbmc_records(symbol_table(tmp_path, name), str(tmp_path)) for name in ("before.i", "after.i"))
+    assert compare_layouts(after, before, lambda record: True) == [] and len(after.records) == len(before.records) == 3
+    done = run_tool([str(find_cbmc()), "after.i", "--unwind", "5", "--unwinding-assertions", "--pointer-check"], tmp_path).stdout
     assert "VERIFICATION SUCCESSFUL" in done and int(STEPS_RE.search(done)[1]) < 1000
 
 

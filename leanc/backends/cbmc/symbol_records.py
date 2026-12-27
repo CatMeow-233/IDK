@@ -111,8 +111,9 @@ class TypeSizes:
         return tag is not None and tag.type_id == UNION and _holds_a_mark(tag.type_node)
 
     def is_added(self, record: Any) -> bool:
-        members = [named_sub(component, "type") for component in _all_components(record)]
-        return _holds_a_mark(record) or (node_id(record) == STRUCT and any(map(self.is_an_added_union, members)))
+        parts = _all_components(record)
+        holds_an_added_union = node_id(record) == STRUCT and any(self.is_an_added_union(named_sub(part, "type")) for part in parts)
+        return _holds_a_mark(record) or holds_an_added_union or (bool(parts) and all(_is_named(part, ADDED_MEMBER) or _is_padding(part) for part in parts))
 
     def components(self, node: Any) -> list[Any]:
         found = []

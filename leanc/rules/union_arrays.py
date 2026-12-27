@@ -22,7 +22,7 @@ __all__ = ["ADDED_MEMBER", "CAST", "MARK_OF_AN_ADDED_RECORD", "MISREAD_UNION", "
 
 ADDED_MEMBER = f"{INSERTED_PREFIX}union_"
 MARK_OF_AN_ADDED_RECORD, START_OF_A_STRUCT = f"{ADDED_MEMBER}mark_", f"{ADDED_MEMBER}start_"
-ROOM, ALIGNMENT, LONGEST_FIRST = f"{ADDED_MEMBER}room_", f"{ADDED_MEMBER}alignment_", f"{ADDED_MEMBER}longest_"
+ROOM, ALIGNMENT, LONGEST_FIRST, PART = (f"{ADDED_MEMBER}{name}_" for name in ("room", "alignment", "longest", "part"))
 INSIDE, HIDDEN = "of_", "at_"
 UNION, ENUM, CLOSE, DESIGNATED, CAST_TO_A_UNION = "union", "enum ", "}", ("=", ":"), "ToUnion"
 PACKED, PACKED_BY_A_PRAGMA, ALIGNED = "PackedAttr", "MaxFieldAlignmentAttr", "AlignedAttr"
@@ -38,7 +38,6 @@ CAST = (
 )
 _DECLARATION_TOKEN_RE = re.compile(rf"{LITERAL}|(?P<open>[({{[])|(?P<close>[)}}\]])|(?P<end>;)")
 _NEXT_RE = re.compile(r"[\s;]*")
-_NAMES_A_TYPE_RE = re.compile(r"\b(?:union|struct)\s+[^;{\s][^;{]*\{|\benum\b[^;{]*\{")
 _ONLY_ZEROS_RE = re.compile(r"[{}0\s]*")
 
 
@@ -145,16 +144,16 @@ class _Unit:
 
     def longest_member_first(self, union: dict) -> str:
         first, *others = members(union)
-        layouts = [self.types.layout(member) for member in (first, *others)]
-        if not first.get("name") or None in layouts:
+        layouts = [(self.types.layout(member), member) for member in (first, *others)]
+        if not first.get("name") or None in (layout for layout, _ in layouts):
             return ""
-        layout, longest = max(zip(layouts, (first, *others)), key=lambda found: found[0].size)
-        begin = source_offset(longest)
-        written = self.written(begin, self.end_of_the_declaration(begin))
-        if begin == source_offset(first) or layout.size % layouts[0].alignment or _NAMES_A_TYPE_RE.search(written):
+        size = max(layout.size for layout, _ in layouts)
+        longest = [(self.types.held(member), member) for layout, member in layouts if layout.size == size]
+        with_pointers = [member for held, member in longest if held.pointers]
+        shows_numbers_only = any(held.arrays and not held.pointers for held, _ in longest)
+        if not with_pointers or shows_numbers_only or with_pointers[0] is first or size % layouts[0][0].alignment:
             return ""
-        name = self.name_in_the_union(longest)
-        return f"{UNION} {{ {written} char {MARK_OF_AN_ADDED_RECORD}{name} : 1; }} {LONGEST_FIRST}{name}; "
+        return self.types.written_out(with_pointers[0], f"{LONGEST_FIRST}{self.name_in_the_union(with_pointers[0])}", PART) + " "
 
     def read_a_union(self, union: dict, initialisers: dict[str, list[dict]]) -> UnionText | None:
         held = self.types.held_by_the_members(union)

@@ -185,6 +185,14 @@ class DeclaredTypes:
         alignment = max(part.alignment for part in parts)
         return _Layout(rounded_up(end, alignment), alignment)
 
+    def written_out(self, node: dict, name: str, part: str) -> str:
+        is_an_array, pointer, record, number, elements = self.meaning(node)
+        lengths = f"[{elements}];" if is_an_array else ";"
+        if record is None:
+            return f"{f'void {POINTER}' if pointer else INT.name if number.startswith(ENUM) else number} {name}{lengths}"
+        parts = " ".join(self.written_out(member, f"{part}{index}", part) for index, member in enumerate(members(record)))
+        return f"{record['tagUsed']} {{ {parts} }} {name}{lengths}"
+
     def pointee(self, pointer: str, node: dict) -> Held:
         return self.held({**node, "type": {"qualType": pointer.removesuffix(POINTER).strip()}}) if pointer.endswith(POINTER) else Held()
 
