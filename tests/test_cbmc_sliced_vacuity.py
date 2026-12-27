@@ -4,12 +4,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from loop_bounds_support import LIMITS, stop_at
 from native_replay_support import SIMPLE, replay_project, replayed
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import SLICE_FORMULA
-from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.output import interpret_output
 from leanc.backends.counterexample.trace import steps_of
 from leanc.foundation.models import StageResult
@@ -76,23 +75,18 @@ def test_a_sliced_trace_lacks_the_inputs_that_the_probe_does_not_need(tmp_path):
     assert "other" in assigned[0] and "needed" in assigned[1] and "other" not in assigned[1]
 
 
-def gate_out_of_time_in_the_vacuity_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, harness: str) -> StageResult:
-    finished = CbmcGate.execute_checked
-
-    def out_of_time(gate, mode, *given, **limits):
-        run, problem = finished(gate, mode, *given, **limits)
-        if mode == "vacuity":
-            run.proc.timed_out, run.output.results, problem = True, None, ToolProblem(Outcome.TIMEOUT, "stopped")
-        return run, problem
-
-    monkeypatch.setattr(CbmcGate, "execute_checked", out_of_time)
+def gate_stopped_in_the_vacuity_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, harness: str, limit: str = "the time") -> StageResult:
+    stop_at(monkeypatch, limit, lambda run: run.mode == "vacuity")
     return run_cbmc(replay_project(tmp_path, harness))
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
-@pytest.mark.parametrize("assumed, outcome", [("value > 0 && value < 9", Outcome.PASS), ("value > 9 && value < 9", Outcome.INCONCLUSIVE)])
-def test_a_vacuity_run_that_reaches_a_limit_is_repeated_with_slicing(tmp_path, monkeypatch, assumed, outcome):
-    result = gate_out_of_time_in_the_vacuity_run(monkeypatch, tmp_path, SIMPLE.replace("value > 0 && value < 9", assumed))
+@pytest.mark.parametrize(
+    ("limit", "assumed", "outcome"),
+    [*((limit, "value > 0 && value < 9", Outcome.PASS) for limit in LIMITS), *((limit, "value > 9 && value < 9", Outcome.INCONCLUSIVE) for limit in LIMITS)],
+)
+def test_a_vacuity_run_that_reaches_a_limit_is_repeated_with_slicing(tmp_path, monkeypatch, limit, assumed, outcome):
+    result = gate_stopped_in_the_vacuity_run(monkeypatch, tmp_path, SIMPLE.replace("value > 0 && value < 9", assumed), limit)
     argv = result.details["argv"]
     assert result.outcome is outcome and {mode for mode in argv if SLICE_FORMULA in argv[mode]} == {"sliced"}, result.summary
     assert [argument for argument in argv["sliced"] if argument != SLICE_FORMULA] == argv["vacuity"]
@@ -103,6 +97,6 @@ def test_a_vacuity_run_that_reaches_a_limit_is_repeated_with_slicing(tmp_path, m
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_native_replay_gets_the_inputs_of_a_whole_run_only(tmp_path, monkeypatch):
     whole = run_cbmc(replay_project(tmp_path / "whole", SIMPLE))
-    sliced = gate_out_of_time_in_the_vacuity_run(monkeypatch, tmp_path / "sliced", SIMPLE)
+    sliced = gate_stopped_in_the_vacuity_run(monkeypatch, tmp_path / "sliced", SIMPLE)
     assert whole.outcome is sliced.outcome is Outcome.PASS and "sliced" not in whole.details["argv"]
     assert 0 < replayed(sliced)["inputs"] < replayed(whole)["inputs"]

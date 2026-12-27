@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from functools import partial
 
 import pytest
 
 from leanc.backends.cbmc import loop_bounds
 from leanc.backends.cbmc.argv import unwind_args
-from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, SEARCH_NOTE
+from leanc.backends.cbmc.execution import CbmcRun
+from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, SEARCH_NOTE, CbmcGate
 from leanc.backends.cbmc.loop_bounds import BoundsSearch, MetLoop, MetLoops, SearchBeside
 from leanc.backends.cbmc.symbol_table import without_link_suffix
 from leanc.foundation.models import StageResult
@@ -27,6 +29,46 @@ def search_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def never_search_beside_a_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(loop_bounds, "FIRST_LOOK_S", LONG_ENOUGH_S)
+
+
+def _out_of_time(run: CbmcRun) -> None:
+    run.proc.timed_out, run.output.results = True, None
+
+
+def _cut_output(run: CbmcRun) -> None:
+    run.proc.output_truncated, run.output.results = True, None
+
+
+def _ends_with(text: str, run: CbmcRun) -> None:
+    run.output.errors.append({"messageText": text, "messageType": "ERROR"})
+    run.output.results = None
+
+
+def _solver_out_of_memory(run: CbmcRun) -> None:
+    results = run.output.results or []
+    _ends_with("SAT checker ran out of memory", run)
+    run.output.results = [{**result, "status": "ERROR"} if result["status"] == "SUCCESS" else result for result in results]
+
+
+LIMITS = {
+    "the time": _out_of_time,
+    "the memory": partial(_ends_with, "Out of memory"),
+    "the memory of the solver": _solver_out_of_memory,
+    "the objects": partial(_ends_with, "too many addressed objects: maximum number of objects is set to 2^n=256"),
+    "the output": _cut_output,
+}
+
+
+def stop_at(monkeypatch: pytest.MonkeyPatch, limit: str, stops: Callable[[CbmcRun], bool]) -> None:
+    finished = CbmcGate.execute
+
+    def stopped(gate: CbmcGate, *given, **limits) -> CbmcRun:
+        run = finished(gate, *given, **limits)
+        if stops(run):
+            LIMITS[limit](run)
+        return run
+
+    monkeypatch.setattr(CbmcGate, "execute", stopped)
 
 
 def used_bounds(result: StageResult) -> dict[str, dict[str, int]]:

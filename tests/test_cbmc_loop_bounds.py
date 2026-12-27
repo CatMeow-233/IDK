@@ -7,19 +7,21 @@ from pathlib import Path
 import pytest
 from inductive_build_support import tally_context, tally_spec_data
 from inductive_replay_support import cbmc_checked
-from loop_bounds_support import never_search_beside_a_run, rounds_of_the_search, search_at_once, search_of, used_bounds
+from loop_bounds_support import LIMITS, never_search_beside_a_run, rounds_of_the_search, search_at_once, search_of, stop_at, used_bounds
 from native_replay_support import HEADER, replay_project, replayed
 
 from leanc.backends.cbmc import bounded_runs, run_cbmc
 from leanc.backends.cbmc.argv import ONLY_UNWINDING_ASSERTIONS, SHOW_POINTS_TO_SETS, SLICE_FORMULA
-from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE
-from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE, shown_bounds
+from leanc.backends.cbmc.execution import CbmcRun
 from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, CbmcGate
 from leanc.backends.cbmc.loop_bounds import BoundsSearch, MetLoop, MetLoops, SearchBeside, SearchEnd
+from leanc.backends.cbmc.loop_remedies import NO_ENTRY
+from leanc.backends.cbmc.output import CbmcOutput
 from leanc.backends.inductive import run_inductive
-from leanc.foundation.models import StageResult
+from leanc.foundation.models import StageResult, ToolInvocation
 from leanc.foundation.run_ahead import RunAhead
-from leanc.foundation.runner import Limits
+from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
@@ -249,24 +251,16 @@ def test_the_smaller_bounds_do_not_depend_on_the_number_of_jobs(tmp_path, monkey
     assert records[0] == records[1] and records[0][2]["verify"] == {"twice.0": 4}
 
 
-@pytest.mark.parametrize("jobs", [1, 4])
-def test_the_search_goes_on_after_a_limit(tmp_path, monkeypatch, jobs):
-    finished = CbmcGate.execute_checked
-
-    def out_of_time(gate: CbmcGate, mode, *given, **limits):
-        run, problem = finished(gate, mode, *given, **limits)
-        if mode == "verify" and not run.smaller:
-            run.proc.timed_out, problem = True, ToolProblem(Outcome.TIMEOUT, "stopped")
-        return run, problem
-
+@pytest.mark.parametrize(("limit", "jobs"), [*((limit, 1) for limit in LIMITS), ("the time", 4)])
+def test_the_search_goes_on_after_every_limit(tmp_path, monkeypatch, limit, jobs):
     never_search_beside_a_run(monkeypatch)
-    monkeypatch.setattr(CbmcGate, "execute_checked", out_of_time)
+    stop_at(monkeypatch, limit, lambda run: run.mode == "verify" and not run.smaller)
     ctx = project(tmp_path, f'#include "p.h"\n{LOOP}')
     ctx.pool = RunAhead(jobs, 1 << 20)
     result = run_cbmc(ctx)
     ctx.pool.close()
     assert result.outcome is Outcome.PASS and used_bounds(result)["verify"] == {"twice.0": 4}, result.summary
-    assert len(rounds_of_the_search(result)) == 3
+    assert len(rounds_of_the_search(result)) == 3 and not [item for item in result.diagnostics if item.rule_id == LOOP_BOUNDS_RULE]
 
 
 def test_the_inductive_gate_keeps_its_bounds_and_its_whole_formula(tmp_path, monkeypatch):
@@ -278,16 +272,45 @@ def test_the_inductive_gate_keeps_its_bounds_and_its_whole_formula(tmp_path, mon
     assert not any({"--unwindset", "--no-assertions", SLICE_FORMULA} & set(argv) for argv in runs) and LOOP_BOUNDS_DETAIL not in result.details
 
 
-def test_a_run_that_ends_at_a_limit_names_the_loops_and_an_entry(tmp_path, monkeypatch):
-    def out_of_time(gate: CbmcGate, mode, *given, **limits):
-        run, problem = finished(gate, mode, *given, **limits)
-        run.proc.timed_out = run.proc.timed_out or mode == "verify"
-        return run, problem or ToolProblem(Outcome.TIMEOUT, "stopped")
-
-    finished = CbmcGate.execute_checked
+@pytest.mark.parametrize("limit", LIMITS)
+def test_a_run_that_ends_at_a_limit_names_the_loops_and_an_entry(tmp_path, monkeypatch, limit):
     never_search_beside_a_run(monkeypatch)
-    monkeypatch.setattr(CbmcGate, "execute_checked", out_of_time)
+    stop_at(monkeypatch, limit, lambda run: run.mode == "verify")
     monkeypatch.setattr(bounded_runs, "SHARE_OF_THE_TIME_LIMIT", 0)
     result = checked(tmp_path, LOOP)
     [told] = [item.message for item in result.diagnostics if item.rule_id == LOOP_BOUNDS_RULE]
-    assert result.outcome is Outcome.TIMEOUT and "twice.0 at src/p.c:5, 40 times" in told and 'verification.unwindset: {"twice.0": 9}' in told
+    assert result.outcome is (Outcome.TIMEOUT if limit == "the time" else Outcome.ERROR), result.summary
+    assert "twice.0 at src/p.c:5, 40 times" in told and 'verification.unwindset: {"twice.0": 9}' in told
+
+
+@pytest.mark.parametrize("limit", LIMITS)
+def test_a_run_at_smaller_bounds_that_ends_at_a_limit_names_them(tmp_path, monkeypatch, limit):
+    search_at_once(monkeypatch)
+    stop_at(monkeypatch, limit, lambda run: run.mode == "verify" and bool(run.smaller))
+    result = checked(tmp_path, LOOP)
+    [told] = [item.message for item in result.diagnostics if item.rule_id == LOOP_BOUNDS_RULE]
+    assert result.outcome is not Outcome.PASS and "already lowered the loops to twice.0: 4 (3 is too small)" in told and NO_ENTRY in told
+
+
+def test_a_property_that_fails_before_the_limit_is_a_counterexample_without_advice_about_loops(tmp_path, monkeypatch):
+    never_search_beside_a_run(monkeypatch)
+    stop_at(monkeypatch, "the memory of the solver", lambda run: run.mode == "verify")
+    result = checked(tmp_path, WRONG_AT_THREE)
+    assert result.outcome is Outcome.FAIL and failures(result) == {("main.assertion.1", "counterexample")}
+    assert not rounds_of_the_search(result) and not [item for item in result.diagnostics if item.rule_id == LOOP_BOUNDS_RULE]
+
+
+@pytest.mark.parametrize(
+    ("results", "shown"),
+    [
+        ([{"property": "f.unwind.0", "status": "SUCCESS"}, {"property": "main.assertion.1", "status": "FAILURE"}], {"f.0": 3}),
+        *(([{"property": "f.unwind.0", "status": status}], {}) for status in ("FAILURE", "UNKNOWN", "ERROR", None)),
+        ([{"property": "f.unwind.0", "status": "SUCCESS"}, {"property": "down$link1.recursion", "status": "FAILURE"}], {}),
+        ([], {"f.0": 3}),
+        (None, {}),
+    ],
+)
+def test_a_later_run_gets_only_bounds_that_the_run_itself_showed_to_be_enough(tmp_path, results, shown):
+    output = CbmcOutput(results=results)
+    run = CbmcRun("verify", [], ProcResult([], "/", 0, None, False, False, 0.1, "", ""), tmp_path, "", output, ToolInvocation(tool="cbmc", argv=[], cwd=""), {"f.0": 3})
+    assert shown_bounds(run) == shown

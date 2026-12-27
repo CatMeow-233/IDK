@@ -3,10 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from loop_bounds_support import never_search_beside_a_run, search_at_once, search_of, used_bounds
+from loop_bounds_support import never_search_beside_a_run, search_at_once, search_of, stop_at, used_bounds
 from native_replay_support import SIMPLE, replay_project
 
-from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc import bounded_runs, run_cbmc
+from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE
 from leanc.backends.cbmc.gate_state import UNWINDSET_RULE_ID
 from leanc.backends.cbmc.loop_bounds import SearchEnd
 from leanc.backends.cbmc.loop_remedies import LINK_NAMES
@@ -87,3 +88,13 @@ def test_an_entry_that_limits_only_the_other_function_of_its_name_is_reported(tm
     assert "step provided with unwindset does not match the recursion that CBMC cut at its bound: that is step$link1" in told
     second = checked(tmp_path / "second", STRAIGHT, RECURSION, unwindset={"step$link1": 9})
     assert second.outcome is Outcome.PASS and told_about_entries(second) == [], second.summary
+
+
+@pytest.mark.parametrize(("first", "is_shared"), [(STRAIGHT, True), (STRAIGHT.replace("step", "other") + "int step(int value);\n", False)])
+def test_a_recursion_that_may_be_of_either_function_gets_no_entry_as_long_as_no_round_answered(tmp_path, monkeypatch, first, is_shared):
+    never_search_beside_a_run(monkeypatch)
+    stop_at(monkeypatch, "the memory", lambda run: run.mode == "verify")
+    monkeypatch.setattr(bounded_runs, "SHARE_OF_THE_TIME_LIMIT", 0)
+    result = checked(tmp_path, first, RECURSION if is_shared else RECURSION.replace("static ", ""))
+    [told] = [item.message for item in result.diagnostics if item.rule_id == LOOP_BOUNDS_RULE]
+    assert "step() (it calls itself), 20 times" in told and ('verification.unwindset: {"step": 3}' in told) == (not is_shared)
