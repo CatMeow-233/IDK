@@ -242,7 +242,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
   （`INCONCLUSIVE`）。否則未宣告的 `nondet_ulonglong()` 只產生 `int` 範圍的值，2^40 才出現的缺陷會通過（量測）。
 * **殘留迴圈在 CBMC 之前停止（D9）**：DFCC 之後，`<builtin-library-*>` 與 harness 以外仍沒有契約的迴圈是 `loop_without_contract`
   （`INCONCLUSIVE`），CBMC 不執行。
-* **證據（D10）**：verify 執行是 `cbmc dfcc.goto --no-library <強制檢查> --show-points-to-sets --unwind U --unwinding-assertions
+* **證據（D10）**：verify 執行是 `cbmc dfcc.goto --no-library <強制檢查> --retain-trivial-checks --unwind U --unwinding-assertions
   --no-self-loops-to-assumptions [--object-bits N] --json-ui`，U = max(`verification.unwind`, 最長的 assigns 清單 + 2)。每個契約
   必須對應恰好一個 CBMC 迴圈，並有 `loop_invariant_base`、`loop_invariant_step`、`loop_decreases`、`loop_assigns`、
   `loop_step_unwinding` 五個類別，否則 `ERROR`（harness 走不到的契約是 `contract_rejected`）。CBMC 無法判定的性質、harness 斷言

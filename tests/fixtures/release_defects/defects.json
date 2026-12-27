@@ -254,5 +254,17 @@
     "upstream": "src/pointer-analysis/value_set.cpp, get_value_set_rec, a cast from an integer",
     "fixed_upstream": false,
     "answer": "leanc/rules/pointer_bytes.py"
+  },
+  {
+    "id": "access_behind_a_block",
+    "units": [
+      "access_behind_a_block.c"
+    ],
+    "options": [],
+    "wrong": "an access that was checked inside a block gets no check behind the end of it",
+    "shown_by": "sanitizer",
+    "upstream": "src/ansi-c/goto_check_c.cpp, add_guarded_property; --retain-trivial-checks avoids it",
+    "fixed_upstream": false,
+    "answer": "leanc/backends/cbmc/argv.py"
   }
 ]
