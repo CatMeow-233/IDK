@@ -26,6 +26,7 @@ from leanc.toolchain.tools import find_cbmc
 START = """#include <stdlib.h>
 #include <string.h>
 struct record { char *name; int age; };
+struct node { struct node *next; char name[64]; };
 size_t nondet_size(void);
 char nondet_letter(void);
 int main(void)
@@ -160,6 +161,17 @@ def test_blocks_of_the_listed_sizes_behave_as_blocks_of_any_size(tmp_path, needs
             assert counted is not None, results
             failed = _failed(counted)
             assert (failed == set()) if wrong == RIGHT else any(refuted in text for text in failed), (sizes, wrong, failed)
+
+
+def test_a_letter_in_a_long_listed_block_with_a_pointer_is_no_old_one(tmp_path, needs_cbmc):
+    body = (
+        "struct node *p = malloc(sizeof *p + 8 * (n > 1)); p->next = 0; p->name[0] = 'a'; char was = p->name[0]; p->name[0] = 'b'; "
+        "__CPROVER_assert(WRONG ? p->name[0] == was : was == 'a' && p->name[0] == 'b', \"claim\"); free(p);"
+    )
+    for wrong, refuted in ((RIGHT, set()), (WRONG, {"claim"})):
+        results = beside_the_listed_sizes(_results(tmp_path, body, {"malloc": (72, 80)}, wrong))
+        assert results is not None and _failed(results) == refuted
+    assert "union leanc_bytes_of_72 " in (tmp_path / "library.i").read_text()
 
 
 NOTED = {

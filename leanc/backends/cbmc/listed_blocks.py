@@ -62,7 +62,7 @@ __CPROVER_HIDE:;
 
 """
 BLOCK_OF_A_LISTED_SIZE = "        if (size == {size}) {{ return leanc_library_filled(__CPROVER_allocate({object}, {cleared})); }}\n"
-UNION_OF_BYTES = "union leanc_bytes_of_{size} {{ char bytes[{size}]; }};\n"
+UNION_OF_BYTES = "union leanc_bytes_of_{size} {{ union {{ char bytes[{size}]; }}; }};\n"
 POINTER_BYTES = 8
 LONG_BLOCK = f"leanc_library_filled(__CPROVER_allocate({LONGEST_LISTED_BLOCK}, cleared))"
 
