@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 
 from leanc.backends.cbmc.symbol_table import SOURCE_LOCATION_KEY, Symbol, SymbolTable, named_sub, node_id
 from leanc.rules.record_layout import BITS_PER_BYTE, Member, Record, RecordKind, RecordSet, record_label
-from leanc.rules.union_arrays import ADDED_MEMBER, MARK_OF_AN_ADDED_RECORD
+from leanc.rules.union_arrays import ADDED_MEMBER, MARK_OF_AN_ADDED_RECORD, MOST_ELEMENTS_CBMC_SPLITS, START_OF_A_STRUCT
 
 __all__ = [
     "BIT_FIELD_TYPE", "COMPLEX_TYPE", "RECORD_TAG_TYPES", "SEQUENCE_TYPES", "TypeSizes", "UnreadableType", "cbmc_records", "components",
+    "unions_with_a_long_array",
 ]
 
-RECORD_KINDS = {"struct": RecordKind.STRUCT, "union": RecordKind.UNION}
+STRUCT, UNION = "struct", "union"
+RECORD_KINDS = {STRUCT: RecordKind.STRUCT, UNION: RecordKind.UNION}
 RECORD_TAG_TYPES = frozenset({"struct_tag", "union_tag"})
 TAG_TYPES = RECORD_TAG_TYPES | {"c_enum_tag"}
 WIDTH_TYPES = frozenset({"signedbv", "unsignedbv", "bv", "c_bool", "floatbv", "fixedbv", "pointer", "c_bit_field", "bool"})
@@ -51,7 +54,7 @@ def components(node: Any) -> list[Any]:
     return [component for component in _all_components(node) if not _is_named(component, ADDED_MEMBER)]
 
 
-def _is_added(record: Any) -> bool:
+def _holds_a_mark(record: Any) -> bool:
     return any(_is_named(component, MARK_OF_AN_ADDED_RECORD) for component in _all_components(record))
 
 
@@ -68,12 +71,46 @@ class TypeSizes:
             raise UnreadableType(f"the tag {identifier} that is not in the symbol table")
         return symbol.type_node
 
+    def is_an_added_union(self, node: Any) -> bool:
+        tag = self.table.get(node_id(named_sub(node, "identifier")) or "")
+        return tag is not None and tag.type_id == UNION and _holds_a_mark(tag.type_node)
+
+    def is_added(self, record: Any) -> bool:
+        members = [named_sub(component, "type") for component in _all_components(record)]
+        return _holds_a_mark(record) or (node_id(record) == STRUCT and any(map(self.is_an_added_union, members)))
+
     def components(self, node: Any) -> list[Any]:
         found = []
         for component in components(node):
-            tag = self.table.get(node_id(named_sub(named_sub(component, "type"), "identifier")) or "")
-            found += self.components(tag.type_node) if tag is not None and _is_added(tag.type_node) else [component]
+            member = named_sub(component, "type")
+            found += self.components(self.resolved(member)) if self.is_an_added_union(member) else [component]
         return found
+
+    def holds_a_long_array(self, component: Any) -> bool:
+        return self._is_long(named_sub(component, "type"))
+
+    def _is_long(self, node: Any) -> bool:
+        node = self.resolved(node)
+        if node_id(node) in SEQUENCE_TYPES:
+            return self.count(node) > MOST_ELEMENTS_CBMC_SPLITS or self._is_long(_only_sub(node))
+        return node_id(node) == STRUCT and any(map(self.holds_a_long_array, _all_components(node)))
+
+    def _inside(self, component: Any) -> list[Member]:
+        return self.members(self.resolved(named_sub(component, "type")), 0, ())
+
+    def shows_other_members(self, union: Any) -> bool:
+        parts = _all_components(union)
+        copies = ((apart, copy) for apart, copy in pairwise(parts) if _is_named(copy, START_OF_A_STRUCT))
+        return any(
+            not {*self._inside(copy)} <= {member for struct in components(self.resolved(named_sub(apart, "type"))) for member in self._inside(struct)}
+            for apart, copy in copies
+        )
+
+    def is_read_by_element(self, union: Any) -> bool:
+        try:
+            return self.shows_other_members(union) or any(map(self.holds_a_long_array, _all_components(union)))
+        except UnreadableType:
+            return True
 
     def width(self, node: Any, depth: int = 0) -> int:
         if depth > MAX_TYPE_DEPTH:
@@ -91,9 +128,9 @@ class TypeSizes:
             return self.count(node) * self.width(_only_sub(node), depth + 1)
         if type_id == COMPLEX_TYPE:
             return COMPLEX_PARTS * self.width(_only_sub(node), depth + 1)
-        if type_id == "struct":
+        if type_id == STRUCT:
             return sum(self.width(named_sub(c, "type"), depth + 1) for c in _all_components(node))
-        if type_id == "union":
+        if type_id == UNION:
             return max((self.width(named_sub(c, "type"), depth + 1) for c in _all_components(node)), default=0)
         raise UnreadableType(f"the type id {type_id!r}")
 
@@ -121,7 +158,7 @@ class TypeSizes:
         for component in self.components(node):
             member = named_sub(component, "type")
             found += self.shifted_bit_fields(member, begin)
-            begin += self.width(member) if node_id(node) == "struct" else 0
+            begin += self.width(member) if node_id(node) == STRUCT else 0
         return found
 
     def element_bits(self, node: Any) -> int | None:
@@ -136,7 +173,7 @@ class TypeSizes:
     def members(self, node: Any, base: int, path: tuple[str, ...], depth: int = 0) -> list[Member]:
         if depth > MAX_TYPE_DEPTH:
             raise UnreadableType("records nested too deep")
-        sequential = node_id(node) == "struct"
+        sequential = node_id(node) == STRUCT
         found: list[Member] = []
         offset = base
         for component in self.components(node):
@@ -198,7 +235,7 @@ def cbmc_records(table: SymbolTable, cwd: str) -> RecordSet:
     records: dict[str, Record] = {}
     for symbol in table.values():
         is_complete = symbol.is_type and symbol.type_id in RECORD_KINDS and named_sub(symbol.type_node, "incomplete") is None
-        if is_complete and not _is_added(symbol.type_node):
+        if is_complete and not types.is_added(symbol.type_node):
             records[symbol.name] = _record(symbol, types, cwd)
     typedefs: dict[str, Record] = {}
     for symbol in table.values():
@@ -207,3 +244,10 @@ def cbmc_records(table: SymbolTable, cwd: str) -> RecordSet:
             if target is not None:
                 typedefs[symbol.name] = target
     return RecordSet(tuple(records.values()), typedefs)
+
+
+def unions_with_a_long_array(table: SymbolTable) -> list[str]:
+    types = TypeSizes(table)
+    unions = (symbol for symbol in table.values() if symbol.is_type and symbol.type_id == UNION)
+    found = (union for union in unions if not types.is_added(union.type_node) and types.is_read_by_element(union.type_node))
+    return sorted(f"{union.where()}: {record_label(RecordKind.UNION, node_id(named_sub(union.type_node, 'tag')))}" for union in found)

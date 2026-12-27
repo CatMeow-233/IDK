@@ -14,11 +14,10 @@ from leanc.backends.cbmc.argv import build_cbmc_argv
 from leanc.backends.cbmc.gate import run_cbmc
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.property_selection import PROPERTY_FLAG
-from leanc.backends.cbmc.symbol_records import cbmc_records
+from leanc.backends.cbmc.symbol_records import cbmc_records, unions_with_a_long_array
 from leanc.foundation.status import Outcome
-from leanc.rules.clang_tree import shortened
 from leanc.rules.record_layout import compare_layouts
-from leanc.rules.union_arrays import ADDED_MEMBER, HIDDEN
+from leanc.rules.union_arrays import ADDED_MEMBER, CAST, LONG_ARRAY_IN_A_UNION
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 TYPES = """# 1 "src/impl.c"
@@ -27,6 +26,7 @@ typedef unsigned long size_t;
 void *malloc(size_t); void free(void *); void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t);
 int memcmp(const void *, const void *, size_t); char *strcpy(char *, const char *); size_t strlen(const char *); int strcmp(const char *, const char *);
 typedef byte page[128];
+typedef byte block __attribute__((vector_size(128)));
 struct point { unsigned short x, y; };
 struct text { byte kind, length; char letters[198]; };
 typedef struct { unsigned id; struct text text; int last; } letter;
@@ -155,6 +155,30 @@ CASES = {
         "*(int *)t.slots[1] = 5; t.ways[3] = next;",
         "was == (int)v && *t.named.first == 7 && a == 5 && t.slots[99] == 0 && t.ways[3](3) == 4", "*(int *)t.slots[0] == 5",
     ),
+    "types that typeof names": (
+        "struct text text = {0}, *old = &text; union { unsigned word; __typeof__(*old) texts[2]; } u = {0}; union { long word; __typeof__(int (*)(int)) ways[70]; } w = {0}; "
+        "u.word = v; char was = u.texts[0].letters[0]; u.word = v ^ 65536; w.word = 1; int none = !w.ways[0]; w.word = 0;",
+        "was == (char)(v >> 16) && u.texts[0].letters[0] == (was ^ 1) && !none && !w.ways[0]",
+        "u.texts[0].letters[0] == was || none == !w.ways[0]",
+    ),
+    "a vector": (
+        "union { unsigned word; block block; byte bytes[128]; } u = {0}; u.word = v; byte was = u.bytes[1]; u.word = v + 256;",
+        "was == (byte)(v >> 8) && u.bytes[1] == (byte)((v + 256) >> 8)", "u.bytes[1] == was",
+    ),
+    "two members in one declaration": (
+        "union { unsigned word; byte raw[100], few[2], *place; } u = {0}; u.word = v; byte was = u.few[1]; u.word = v + 256;",
+        "was == (byte)(v >> 8) && u.few[1] == (byte)((v + 256) >> 8) && u.raw[1] == u.few[1]", "u.few[1] == was",
+    ),
+    "types defined in front of the array": (
+        "union { unsigned word; struct { enum { OFF, ON } state; byte raw[80]; } a; struct { struct head { byte n, m; } head; byte raw[80]; } b; } u = {0}; "
+        "u.word = v; byte was = u.b.raw[0]; u.b.head.n = 1; u.word = v ^ 65536;",
+        "was == (byte)(v >> 16) && u.b.raw[0] == (was ^ 1) && u.b.head.n == (byte)v && u.a.state == (int)(v ^ 65536)", "u.b.raw[0] == was",
+    ),
+    "digraphs, a GNU designator and names that are not ASCII": (
+        "union <% unsigned char raw<:100:>; unsigned word; struct { byte ä, 長; byte ö[90]; byte ü; } ß; %> u = <%0%>, w = <%<%5, 6%>%>, d = {raw: {7, 8}}; "
+        "u.word = v; byte was = u.raw[1]; u.word = v + 256; u.ß.ü = 9;",
+        "was == (byte)(v >> 8) && u.ß.長 == (byte)((v + 256) >> 8) && w.raw[1] == 6 && d.raw[1] == 8 && u.raw[92] == 9", "u.raw[1] == was",
+    ),
     "initialisers": (
         'union bytes a = {{1, 2}}, b = {.raw = {4, 5}}; union first { byte raw[90]; int n; struct text text; } c = {{7, 8}}, d = {0}, '
         'e = {.text = {1, 2, "xy"}}, f = {"\\3\\4"}, list[2] = {{{9}}, {.raw = "z"}}; struct { int n; union first u; } g = {5, {{6}}}; '
@@ -207,7 +231,7 @@ def _converted(directory: Path, text: str) -> str:
 
 def test_every_claim_is_judged_as_the_compiled_program_does(tmp_path):
     loops = "".join(f"for (int i = 0; i < 8; i++) printf(\"%d %d %d\\n\", {number}, case_{number}(values[i], 0), case_{number}(values[i], 1));\n" for number in range(len(CASES)))
-    (tmp_path / "native.c").write_text(_program(f"{NATIVE}{loops}return 0; }}\n"))
+    (tmp_path / "native.c").write_text(_program(f"{NATIVE}{loops}return 0; }}\n"), encoding="utf-8")
     built = run_tool([str(find_clang()), "-w", "-fsanitize=address,undefined", "-fno-sanitize=alignment", "native.c", "-o", "native"], tmp_path)
     assert built.returncode == 0, built.stderr
     told = [tuple(map(int, line.split())) for line in run_tool(["./native"], tmp_path).stdout.splitlines()]
@@ -271,22 +295,62 @@ def test_the_added_records_change_no_size_and_no_place(tmp_path):
     assert len(after.records) == len(before.records) == 11 and compare_layouts(after, before, lambda record: True) == []
 
 
-@pytest.mark.parametrize(
-    "hidden", ["union bytes { int n; byte raw[100]; }", "union { int n; struct text text; }", "struct { int n; union { int m; byte raw[size]; } u; }"]
-)
-def test_a_union_that_the_syntax_tree_hides_is_refused(tmp_path, hidden):
-    text = '# 1 "src/impl.c"\ntypedef unsigned char byte; enum { size = 100 }; struct text { byte n; char letters[100]; };\n'
-    text += f"unsigned long f(void) {{ return sizeof({hidden}); }}\n"
-    problem = checked_text(tmp_path, text, ()).text
-    assert is_refused_at(problem, 2, HIDDEN.format(code=shortened(hidden))), problem
-    short = text.replace("raw[100]", "raw[8]").replace("raw[size]", "raw[8]").replace("text text", "text *text")
-    assert checked_text(tmp_path, short, ()).text == short
+HOLDING_TEXT = "union box { unsigned kind; struct text body; }"
+NOT_SET_APART = {
+    "in sizeof": f"union box *m = malloc(sizeof({HOLDING_TEXT})); m->kind = 1;",
+    "beside a pointer": "union box *m = malloc(sizeof(union box { unsigned kind; struct text *next, body; })); m->kind = 1;",
+    "with a type that typeof names": "struct text t; union box *m = malloc(sizeof(union box { unsigned kind; __typeof__(t) body; })); m->kind = 1;",
+    "in typeof": f"__typeof__({HOLDING_TEXT}) m; m.kind = 1;",
+    "with an object behind it": f"unsigned long size = sizeof({HOLDING_TEXT}); union box m; m.kind = size;",
+    "of a hidden struct": (
+        "unsigned long size = sizeof(struct __attribute__((packed)) page { unsigned char bytes[90]; }); "
+        "union box *m = malloc(sizeof(union box { unsigned kind; struct page body; })); m->kind = size;"
+    ),
+    "of a struct that hides another one": (
+        "struct part { unsigned kind, more; }; { unsigned long size = sizeof(struct part { char bytes[90]; }); "
+        "union box { unsigned kind; struct part body; } m; m.kind = size; }"
+    ),
+    "of a constant that hides another one": (
+        "enum { ROOM = 3 }; struct part { char name[ROOM]; char text[90]; int end; }; { enum { ROOM = 5 }; union box { unsigned kind; struct part body; } m; m.kind = 1; }"
+    ),
+}
 
 
-def test_a_union_and_its_struct_may_both_be_hidden(tmp_path):
-    struct, union = "struct text { byte n; char letters[100]; }", "union { int n; struct text text; }"
-    text = f'# 1 "src/impl.c"\ntypedef unsigned char byte; unsigned long f(void) {{ return sizeof({struct}) + sizeof({union}); }}\n'
-    assert is_refused_at(checked_text(tmp_path, text, ()).text, 1, HIDDEN.format(code=union))
+@pytest.mark.parametrize("name", sorted(NOT_SET_APART))
+def test_the_symbol_table_shows_a_union_that_is_not_set_apart(tmp_path, name):
+    start = '# 1 "src/impl.c"\nvoid *malloc(unsigned long); struct text { char letters[LETTERS]; };\n'
+    text = f"{start}int main(void) {{ {NOT_SET_APART[name]} return 0; }}\n".replace("LETTERS", "100")
+    for number, (read, is_open) in enumerate(((text, True), (text.replace("[100]", "[10]").replace("[90]", "[9]"), False))):
+        (tmp_path / f"{number}.i").write_text(_converted(tmp_path, read))
+        assert unions_with_a_long_array(symbol_table(tmp_path, f"{number}.i")) == ["src/impl.c:2: union box"] * is_open
+
+
+HIDDEN_IN_THE_HARNESS = """#include <assert.h>
+#include <stdlib.h>
+#include "leanc.h"
+#include "w.h"
+int main(void)
+{
+    unsigned char table[1] = {0};
+    union box *box = malloc(sizeof(union box { unsigned kind; struct text *next, body; }));
+    box->kind = w_tally(table, 1);
+    char first = box->body.letters[0];
+    box->kind = nondet_uint();
+    LEANC_REACH("called");
+    assert(box->body.letters[0] == first);
+    return 0;
+}
+"""
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("letters, outcome", [(198, Outcome.ERROR), (62, Outcome.FAIL)])
+def test_the_gate_refuses_a_union_that_is_not_set_apart(tmp_path, letters, outcome):
+    header = HEADER.replace("LETTERS + 2", str(letters + 2)).replace("LETTERS", str(letters))
+    source = SOURCE.replace("CLAIM", "1")
+    ctx = layout_project(tmp_path, source=source, header=header, harness=HIDDEN_IN_THE_HARNESS, more_sources=(("src/clear.c", CLEAR),))
+    result = run_cbmc(ctx)
+    assert result.outcome is outcome and (f"{LONG_ARRAY_IN_A_UNION}: " in result.summary) is (outcome is Outcome.ERROR), result.summary
 
 
 def test_a_struct_that_the_syntax_tree_hides_may_hold_a_long_array(tmp_path):
@@ -295,9 +359,38 @@ def test_a_struct_that_the_syntax_tree_hides_may_hold_a_long_array(tmp_path):
     assert "union { union { struct text text; char lean_c_union_mark_text : 1; }; byte raw[8]; } u = {{{0}}};" in text
 
 
-def test_a_loop_still_ends_at_a_length_in_front_of_the_long_array(tmp_path):
-    body = "union message m; m.text.length = 5; byte sum = 0; for (byte i = 0; i < m.text.length; i++) sum += m.text.letters[i] ? 1 : 2;"
-    text = _converted(tmp_path, f"{TYPES}int main(void) {{ {body} return sum; }}\n")
+SHORT, LONG = "struct text { byte letters[4]; };", "struct text { byte letters[100]; };"
+OF_THE_FILE, OF_THE_BLOCK = "union message { unsigned kind; struct text text; };", "union note { unsigned kind; texts text; struct text one; };"
+
+
+@pytest.mark.parametrize("of_the_file, of_the_block, apart", [(SHORT, LONG, ("struct text one",)), (LONG, SHORT, ("struct text text", "texts text"))])
+def test_a_type_name_means_what_its_scope_declares(tmp_path, of_the_file, of_the_block, apart):
+    text = (
+        f'# 1 "src/impl.c"\ntypedef unsigned char byte; {of_the_file} typedef struct text texts[2]; {OF_THE_FILE}\n'
+        f"unsigned f(union message m) {{ {of_the_block} {OF_THE_BLOCK} union note n = {{m.kind}}; return n.kind; }}\n"
+        "union reply { struct text text; unsigned kind; };\n"
+    )
+    read = checked_text(tmp_path, text, ()).text
+    members = ("struct text text", "texts text", "struct text one", "struct text text")
+    assert [f"union {{ {member}; char {ADDED_MEMBER}" in line for member, line in zip(members, (*read.splitlines()[1:3], read.splitlines()[2], read.splitlines()[3]))] == [
+        member in apart for member in members
+    ], read
+
+
+def test_a_cast_to_a_union_names_the_member(tmp_path):
+    text = '# 1 "src/impl.c"\nstruct text { char letters[100]; }; union message { unsigned kind; struct text text; };\n'
+    text += "union message f(struct text t) { return CAST; }\n"
+    problem = checked_text(tmp_path, text.replace("CAST", "(union message)t"), ()).text
+    assert is_refused_at(problem, 2, CAST.format(code="(union message)t", member="text", union="union message")), problem
+    for accepted in ("(union message)5u", "(union message){.text = t}"):
+        _converted(tmp_path, text.replace("CAST", accepted))
+
+
+@pytest.mark.parametrize("members", ["int length; byte letters[200];", "byte letters[200]; int length;", "byte letters[200]; struct { int length; }; byte more[90];"])
+def test_a_loop_still_ends_at_a_length_beside_the_long_array(tmp_path, members):
+    union = f"union {{ unsigned kind; struct {{ {members} }} text; }} m;"
+    body = f"{union} m.text.length = 5; byte sum = 0; for (byte i = 0; i < m.text.length; i++) {{ m.text.letters[i] = v; sum += m.text.letters[i] ? 1 : 2; }}"
+    text = _converted(tmp_path, f"{TYPES}{SOLVER}{body} __CPROVER_assert(sum == (v % 256 ? 5 : 10), \"sum\"); return sum; }}\n")
     (tmp_path / "loop.i").write_text(text)
     runs = [run_tool([str(find_cbmc()), "loop.i", "--unwind", unwind, "--unwinding-assertions"], tmp_path).stdout for unwind in ("6", "200")]
     assert len({STEPS_RE.search(run)[1] for run in runs}) == 1 and all("VERIFICATION SUCCESSFUL" in run for run in runs)
@@ -374,3 +467,11 @@ COUNTDOWN = {"file": "src/tally.c", "line": 9, "invariant": ["left <= n", "0 <= 
 def test_the_inductive_gate_reads_the_new_bytes(tmp_path, claim, outcome):
     result = inductive_outcome(tmp_path, COUNTED.replace("CLAIM", claim), COUNTDOWN)
     assert result.outcome is outcome and (outcome is Outcome.PASS or "property_unproved" in result.summary), result.summary
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("letters, outcome", [(100, Outcome.ERROR), (10, Outcome.PASS)])
+def test_the_inductive_gate_refuses_a_union_that_is_not_set_apart(tmp_path, letters, outcome):
+    hidden = f"unsigned long size = sizeof(union box {{ unsigned kind; struct {{ char letters[{letters}]; }} body; }}); union box *box = 0; (void)box; (void)size;\n"
+    result = inductive_outcome(tmp_path, COUNTED.replace("CLAIM", "1"), COUNTDOWN, in_the_harness=hidden)
+    assert result.outcome is outcome and (LONG_ARRAY_IN_A_UNION in result.summary) is (outcome is Outcome.ERROR), result.summary

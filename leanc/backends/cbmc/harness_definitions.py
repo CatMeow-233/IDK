@@ -1,22 +1,28 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.program_inputs import ProgramInputs, preprocessed_harness
 from leanc.backends.cbmc.shared_definitions import UnitTable, detached_names, differing_definitions, external_definitions
+from leanc.backends.cbmc.symbol_records import unions_with_a_long_array
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
+from leanc.rules.union_arrays import LONG_ARRAY_IN_A_UNION
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
     "DETACHED_NAME_RULE_ID",
     "HARNESS_DEFINITION_RULE_ID",
     "SHARED_DEFINITION_RULE_ID",
+    "UNION_RULE_ID",
     "cbmc_symbol_table",
     "detached_name_problem",
     "harness_symbol_table",
+    "long_union_problem",
     "shadowed_definition_problem",
     "shadowed_harness_definitions",
     "shared_definition_problem",
@@ -26,6 +32,7 @@ __all__ = [
 HARNESS_DEFINITION_RULE_ID = "harness-definition-shadowed"
 SHARED_DEFINITION_RULE_ID = "shared-definition-differs"
 DETACHED_NAME_RULE_ID = "static-name-detaches-shared-one"
+UNION_RULE_ID = "long-array-in-a-union"
 HARNESS_PART = "harness"
 MAX_LISTED_NAMES = 5
 SHADOWED_CONSEQUENCE = (
@@ -92,7 +99,7 @@ def unit_symbol_tables(
     return tables[0], tables[1:]
 
 
-def _definition_problem(ctx: BackendContext, rule_id: str, lead: str, found: list[str], consequence: str) -> ToolProblem | None:
+def _definition_problem(ctx: BackendContext, rule_id: str, lead: str, found: list[str], consequence: str = "") -> ToolProblem | None:
     if not found:
         return None
     shown = "; ".join(found[:MAX_LISTED_NAMES])
@@ -100,7 +107,7 @@ def _definition_problem(ctx: BackendContext, rule_id: str, lead: str, found: lis
     location = Location(file=ctx.spec.verification.harness) if ctx.spec.verification else None
     return ToolProblem(
         Outcome.ERROR,
-        f"{lead}: {shown}{more}; {consequence}; no verdict is possible",
+        "; ".join(filter(None, [f"{lead}: {shown}{more}", consequence, "no verdict is possible"])),
         [Diagnostic(tool=TOOL, rule_id=rule_id, severity="error", message=item, location=location) for item in found],
     )
 
@@ -115,6 +122,11 @@ def shared_definition_problem(ctx: BackendContext, harness: UnitTable, editable:
     found = differing_definitions(harness, editable)
     lead = "a definition that several files compile does not mean the same in each of them"
     return _definition_problem(ctx, SHARED_DEFINITION_RULE_ID, lead, found, SHARED_CONSEQUENCE)
+
+
+def long_union_problem(ctx: BackendContext, tables: Iterable[SymbolTable]) -> ToolProblem | None:
+    found = sorted({union for table in tables for union in unions_with_a_long_array(table)})
+    return _definition_problem(ctx, UNION_RULE_ID, LONG_ARRAY_IN_A_UNION, found)
 
 
 def detached_name_problem(ctx: BackendContext, harness: UnitTable, editable: list[UnitTable]) -> ToolProblem | None:
