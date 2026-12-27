@@ -373,31 +373,32 @@ def test_the_typed_list_only_narrows_what_the_plain_one_finds(tmp_path):
 
 
 IN_A_BLOCK_OF_ANY_SIZE = f"""# 1 "{SOURCE}"
-void *calloc(unsigned long, unsigned long);
 struct entry {{ char name[4]; unsigned used; }};
 int main(void)
 {{
-    unsigned long n;
-    __CPROVER_assume(n >= 1 && n <= 2);
-    struct entry *p = calloc(n * 8, 1);
-    p->used = 0x01020304;
-    char *text = p[n - 1].name;
+    unsigned long n, first = 8 / sizeof(ELEMENT);
+    __CPROVER_assume(n == first || n == 2 * first);
+    char *p = __CPROVER_allocate(n * sizeof(ELEMENT), 1);
+    *(unsigned short *)(p + 5) = 0x0102;
+    char *text = n == first ? p : p + 8;
     int at = 0;
     while (text[at] != 0) at++;
-    __CPROVER_assert(at == 0 && p->used == 0x01020304 && ((char *)p)[4] == 4 && ((char *)p)[7] == 1, "every byte is stored");
-    __CPROVER_assert(n == 1 || p[1].used == 0, "no other byte is stored");
+    __CPROVER_assert(at == 0 && p[4] == 0 && p[5] == 2 && p[6] == 1 && p[7] == 0, "every byte is stored");
+    __CPROVER_assert(n == first || p[13] == 0, "no other byte is stored");
     return 0;
 }}
 """
+IS_A_BYTE = {"char": True, "unsigned char": True, "unsigned short": False, "unsigned": False, "struct entry": False}
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-def test_a_store_into_a_block_of_any_size_is_exact_where_a_condition_repeats_it(tmp_path):
-    table = symbols(tmp_path, IN_A_BLOCK_OF_ANY_SIZE)
-    plain = symex(tmp_path, "unit.i", IN_A_BLOCK_OF_ANY_SIZE, SHOW_BYTE_OPERATIONS)
-    assert {store.function for store in stores_into_parts(plain, [table])} >= {"main"}
-    assert listed(tmp_path, "unit.i", IN_A_BLOCK_OF_ANY_SIZE, table) == frozenset()
-    assert failed(verified(tmp_path, "unit.i", IN_A_BLOCK_OF_ANY_SIZE)) == set()
+@pytest.mark.parametrize("element, is_a_byte", IS_A_BYTE.items())
+def test_a_store_that_a_condition_repeats_is_exact_only_in_a_block_of_bytes(tmp_path, element, is_a_byte):
+    text = IN_A_BLOCK_OF_ANY_SIZE.replace("ELEMENT", element)
+    table, plain = symbols(tmp_path, text), symex(tmp_path, "unit.i", text, SHOW_BYTE_OPERATIONS)
+    assert text[: text.index("while")].count("\n") in {store.line for store in stores_into_parts(plain, [table])}
+    assert ({store.line for store in listed(tmp_path, "unit.i", text, table)} == set()) == is_a_byte
+    assert failed(verified(tmp_path, "unit.i", text)) == set()
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
