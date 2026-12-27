@@ -15,7 +15,7 @@ from leanc.backends.cbmc.argv import ONLY_UNWINDING_ASSERTIONS, SHOW_POINTS_TO_S
 from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, CbmcGate
-from leanc.backends.cbmc.loop_bounds import BoundsSearch, MetLoops, SearchBeside, SearchEnd
+from leanc.backends.cbmc.loop_bounds import BoundsSearch, MetLoop, MetLoops, SearchBeside, SearchEnd
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.models import StageResult
 from leanc.foundation.run_ahead import RunAhead
@@ -203,7 +203,7 @@ def test_a_loop_unknown_at_the_start_joins_the_search_of_the_real_tool(tmp_path)
     argv = [argument for argument in verify if not argument.endswith("-check") and argument != SHOW_POINTS_TO_SETS]
     argv[argv.index("--unwind") : argv.index("--unwind")] = ONLY_UNWINDING_ASSERTIONS
     search = SearchBeside(ctx.command(argv, limits=Limits(timeout_s=60)), ctx.spec.verification).search()
-    assert search.start(MetLoops({"twice.1": ""}))
+    assert search.start(MetLoops({"twice.1": MetLoop()}))
     while search.end is None:
         search.one_round(ctx.pool.run, 60)
     assert search.end is SearchEnd.FOUND and search.tried == {"twice.0": 4, "twice.1": 4}

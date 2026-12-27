@@ -6,15 +6,30 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from leanc.backends.cbmc.argv import approved_bounds, unwind_args, unwindset_args
-from leanc.backends.cbmc.output import MESSAGE_TEXT_KEY, PROPERTY_HOLDS, CbmcOutput, interpret_output
+from leanc.backends.cbmc.output import MESSAGE_TEXT_KEY, PROPERTY_HOLDS, PROPERTY_VIOLATED, CbmcOutput, interpret_output
 from leanc.backends.cbmc.symbol_table import without_link_suffix
 from leanc.backends.counterexample.properties import is_unwinding_property
+from leanc.backends.counterexample.trace import steps_of
 from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.run_ahead import Command, RunBeside
 from leanc.foundation.runner import ProcResult
 from leanc.specs.model import VerificationConfig
 
-__all__ = ["BoundsSearch", "MetLoops", "SearchBeside", "SearchEnd", "entries_without_effect", "is_a_loop", "loop_of_property", "loops_not_shown_to_end", "message_texts", "met_loops"]
+__all__ = [
+    "BoundsSearch",
+    "MetLoop",
+    "MetLoops",
+    "OpenLoop",
+    "SearchBeside",
+    "SearchEnd",
+    "entries_without_effect",
+    "is_a_loop",
+    "loop_of_property",
+    "met_in",
+    "met_loops",
+    "open_loops",
+    "place_of_the_failure",
+]
 
 FIRST_LOOK_S = 2.5
 FREE_SEARCH_S = 2.0
@@ -26,11 +41,15 @@ FIRST_BOUND = 2
 ONE_BY_ONE_UP_TO, TWO_BY_TWO_UP_TO = 4, 8
 SHARE_OF_THE_MEMORY = 4
 UNWINDING_RE = re.compile(
-    r"(?P<cut>Not u|U)nwinding (?:loop|recursion) (?P<loop>\S+) iteration \d+(?: file (?P<file>.+) line (?P<line>\d+) function )?"
+    r"(?P<cut>Not u|U)nwinding (?:loop|recursion) (?P<loop>\S+) iteration (?P<iteration>\d+)(?: file (?P<file>.+) line (?P<line>\d+) function )?"
 )
 UNWINDING_MESSAGE_RE = re.compile(rb'"messageText": "((?:Not u|U)nwinding [^"]*|size of program expression: [^"]*)"')
 UNKNOWN_LOOP_RE = re.compile(r"loop identifier (?P<loop>\S+) .*provided with unwindset")
 NO_SUCH_RECURSION = "function identifier {name} provided with unwindset does not match any recursion: CBMC met no call of {name}() inside {name}()"
+OTHER_RECURSION = (
+    "function identifier {name} provided with unwindset does not match the recursion that CBMC cut at its bound: that is {others}, another function "
+    "of this name in the program, and its entry has that name"
+)
 CUT_AT_THE_BOUND = "Not u"
 SYMEX_ENDED = "size of program expression: "
 UNWINDING_PROPERTY_RE = re.compile(r"(?P<function>.+?)(?:\.unwind(?P<number>\.\d+)|\.recursion)")
@@ -46,30 +65,51 @@ class SearchEnd(StrEnum):
 
 
 @dataclass(frozen=True)
+class MetLoop:
+    place: str = ""
+    iteration: int = 0
+
+
+@dataclass(frozen=True)
 class MetLoops:
-    cut: Mapping[str, str]
+    cut: Mapping[str, MetLoop]
+    unfinished: Mapping[str, MetLoop] = field(default_factory=dict)
     end_by_themselves: frozenset[str] = frozenset()
 
 
+@dataclass(frozen=True)
+class OpenLoop:
+    property_id: str
+    suspects: tuple[str, ...]
+    is_violated: bool
+
+    def __str__(self) -> str:
+        return " or ".join(self.suspects)
+
+
 def met_loops(texts: Iterable[str]) -> MetLoops:
-    cut, seen, has_ended = {}, {}, False
+    cut, unwound, has_ended = {}, {}, False
     for text in texts:
         has_ended = has_ended or text.startswith(SYMEX_ENDED)
         if found := UNWINDING_RE.match(text):
-            place = f"{found['file']}:{found['line']}" if found["file"] else ""
-            seen[found["loop"]] = place
-            if found["cut"] == CUT_AT_THE_BOUND:
-                cut[found["loop"]] = place
-    return MetLoops(cut, frozenset(seen.keys() - cut.keys())) if has_ended else MetLoops(seen)
+            met = MetLoop(f"{found['file']}:{found['line']}" if found["file"] else "", int(found["iteration"]))
+            loops = cut if found["cut"] == CUT_AT_THE_BOUND else unwound
+            loops[found["loop"]] = max(met, loops.get(found["loop"], met), key=lambda loop: loop.iteration)
+    others = {loop: met for loop, met in unwound.items() if loop not in cut}
+    return MetLoops(cut, end_by_themselves=frozenset(others)) if has_ended else MetLoops(cut, others)
 
 
-def message_texts(output: CbmcOutput) -> Iterable[str]:
+def _message_texts(output: CbmcOutput) -> Iterable[str]:
     return (str(message.get(MESSAGE_TEXT_KEY, "")) for message in output.messages)
+
+
+def met_in(output: CbmcOutput) -> MetLoops:
+    return met_loops(_message_texts(output))
 
 
 def loop_of_property(property_id: str) -> str:
     found = UNWINDING_PROPERTY_RE.fullmatch(property_id)
-    return f"{without_link_suffix(found['function'])}{found['number'] or ''}" if found else ""
+    return f"{found['function']}{found['number'] or ''}" if found else ""
 
 
 def _as_written(loop: str) -> str:
@@ -77,20 +117,50 @@ def _as_written(loop: str) -> str:
     return f"{without_link_suffix(named['function'])}{named['number'] or ''}" if named else loop
 
 
+def _unwinding_results(output: CbmcOutput) -> list[dict]:
+    return [result for result in output.results or [] if is_unwinding_property(result)]
+
+
+def _cut_recursions(output: CbmcOutput) -> set[str]:
+    return {loop for result in _unwinding_results(output) if (loop := loop_of_property(str(result.get("property")))) and not is_a_loop(loop)}
+
+
+def _cut_loops(output: CbmcOutput) -> dict[str, MetLoop]:
+    return {loop: met for loop, met in met_in(output).cut.items() if is_a_loop(loop)} | dict.fromkeys(_cut_recursions(output), MetLoop())
+
+
+def place_of_the_failure(result: dict) -> dict:
+    failed = [step for step in steps_of(result.get("trace")) if step.get("stepType") == "failure" and step.get("property") == result.get("property")]
+    return next((step["sourceLocation"] for step in failed if isinstance(step.get("sourceLocation"), dict)), {})
+
+
+def open_loops(output: CbmcOutput) -> list[OpenLoop]:
+    not_shown = [result for result in _unwinding_results(output) if result.get("status") != PROPERTY_HOLDS]
+    cut, found = _cut_loops(output) if not_shown else {}, []
+    for result in not_shown:
+        property_id, place = str(result.get("property")), place_of_the_failure(result)
+        name = loop_of_property(property_id)
+        of_the_name = {loop: met.place for loop, met in cut.items() if _as_written(loop) == name} if is_a_loop(name) else {}
+        there = [loop for loop, where in of_the_name.items() if where == f"{place.get('file')}:{place.get('line')}"]
+        found.append(OpenLoop(property_id, tuple(sorted(there or of_the_name or [name])), result.get("status") == PROPERTY_VIOLATED))
+    return found
+
+
 def entries_without_effect(output: CbmcOutput, unwindset: Collection[str]) -> list[str]:
-    texts = [*message_texts(output)]
-    recursions = {found["loop"] for text in texts if (found := UNWINDING_RE.match(text)) and not is_a_loop(found["loop"])}
+    texts = [*_message_texts(output)]
+    met = {found["loop"] for text in texts if (found := UNWINDING_RE.match(text)) and not is_a_loop(found["loop"])}
     reported = [text for text in texts if (found := UNKNOWN_LOOP_RE.match(text)) and found["loop"] in unwindset]
-    never_met = [name for name in sorted(unwindset) if not is_a_loop(name) and without_link_suffix(name) not in recursions]
-    return reported + [NO_SUCH_RECURSION.format(name=name) for name in never_met]
+    for name in sorted(name for name in unwindset if not is_a_loop(name)):
+        cut = {recursion for recursion in _cut_recursions(output) if _as_written(recursion) == _as_written(name)}
+        if _as_written(name) not in met:
+            reported.append(NO_SUCH_RECURSION.format(name=name))
+        elif cut and name not in cut:
+            reported.append(OTHER_RECURSION.format(name=name, others=", ".join(sorted(cut))))
+    return reported
 
 
 def is_a_loop(name: str) -> bool:
     return "." in name
-
-
-def loops_not_shown_to_end(results: Iterable[dict]) -> list[str]:
-    return [loop_of_property(str(result.get("property"))) for result in results if is_unwinding_property(result) and result.get("status") != PROPERTY_HOLDS]
 
 
 def _larger(bound: int) -> int:
@@ -106,11 +176,12 @@ class BoundsSearch:
     tried: dict[str, int] = field(default_factory=dict)
     rounds: list[ProcResult] = field(default_factory=list)
     end: SearchEnd | None = None
-    needs_more: str = ""
+    needs_more: tuple[str, ...] = ()
     too_small: dict[str, int] = field(default_factory=dict)
     next_round_s: float = FIRST_ROUND_S
     end_by_themselves: frozenset[str] = frozenset()
     keeps_others_small: bool = False
+    recursions: frozenset[str] = frozenset()
 
     def approved(self, loop: str) -> int:
         return approved_bounds(self.verification).get(loop, self.verification.unwind)
@@ -120,17 +191,20 @@ class BoundsSearch:
 
     def start(self, met: MetLoops) -> bool:
         self.end_by_themselves = met.end_by_themselves
-        self.tried = {loop: self._first(loop) for loop in met.cut}
+        self.tried = {loop: self._first(loop) for loop in (*met.cut, *met.unfinished)}
         return bool(self.tried)
 
     def _first(self, loop: str) -> int:
         return min(FIRST_BOUND, self.approved(loop))
 
+    def _known(self) -> dict[str, int]:
+        return {loop: bound for loop, bound in self.tried.items() if is_a_loop(loop) or loop in self.recursions}
+
     def _bounds_of_a_round(self) -> list[str]:
         if not self.keeps_others_small:
             return unwind_args(self.verification, self.tried)
         others = {loop: self._first(loop) for loop in approved_bounds(self.verification)}
-        bounds = others | {loop: self.approved(loop) for loop in self.end_by_themselves} | self.tried
+        bounds = others | {loop: self.approved(loop) for loop in self.end_by_themselves} | self._known()
         return unwindset_args(min(FIRST_BOUND, self.verification.unwind), bounds)
 
     def _at_the_tried_bounds(self, limit_s: float) -> Command:
@@ -154,23 +228,30 @@ class BoundsSearch:
         return proc.cpu_s
 
     def _read(self, output: CbmcOutput) -> None:
-        is_open, cut = loops_not_shown_to_end(output.results or []), met_loops(message_texts(output)).cut
-        new = cut.keys() - self.tried.keys()
+        still_open, cut = open_loops(output), _cut_loops(output)
+        self.recursions |= {loop for loop in cut if not is_a_loop(loop)}
+        known = self._known()
+        new = cut.keys() - known.keys()
         ran_longer = new & self.end_by_themselves if self.keeps_others_small else new
-        self.tried = {loop: self._first(loop) for loop in cut} | self.tried
-        not_shown = {loop for loop in self.tried if _as_written(loop) in is_open}
-        self.too_small |= {loop: self.tried[loop] for loop in not_shown}
-        self.needs_more = next((loop for loop in sorted(not_shown) if self.tried[loop] >= self.approved(loop)), "")
-        if self.needs_more:
-            self.end = SearchEnd.NOT_ENOUGH
-        elif not_shown or ran_longer:
-            self.tried |= {loop: min(self.approved(loop), _larger(self.tried[loop])) for loop in not_shown}
-        elif is_open:
+        self.tried = {loop: self._first(loop) for loop in cut} | known
+        at_their_bounds = [found for found in still_open if all(self._is_at_its_bound(loop) for loop in found.suspects)]
+        larger = {loop for found in still_open for loop in found.suspects if loop in self.tried and not self._is_at_its_bound(loop)}
+        certain = {found.suspects[0] for found in still_open if found.is_violated and len(found.suspects) == 1}
+        self.too_small |= {loop: self.tried[loop] for loop in sorted(certain & self.tried.keys())}
+        if at_their_bounds:
+            self.needs_more = next((found.suspects for found in at_their_bounds if found.is_violated), ())
+            self.end = SearchEnd.NOT_ENOUGH if self.needs_more else SearchEnd.NO_ANSWER
+        elif larger or ran_longer:
+            self.tried |= {loop: min(self.approved(loop), _larger(self.tried[loop])) for loop in larger}
+        elif still_open:
             self.end = SearchEnd.NO_ANSWER
         else:
             self.tried = {loop: self.tried[loop] for loop in sorted(cut)}
             lower = {loop: bound for loop, bound in self.tried.items() if bound < self.approved(loop)}
             self.tried, self.end = (lower, SearchEnd.FOUND) if lower else (self.tried, SearchEnd.NOT_LOWER)
+
+    def _is_at_its_bound(self, loop: str) -> bool:
+        return loop in self.tried and self.tried[loop] >= self.approved(loop)
 
 
 @dataclass
@@ -198,15 +279,15 @@ class _Look:
 class SearchBeside:
     command: Command
     verification: VerificationConfig
-    tried: Mapping[str, int] = field(default_factory=dict)
-    end_by_themselves: frozenset[str] = frozenset()
+    earlier: BoundsSearch | None = None
 
     def search(self) -> BoundsSearch:
         limits = self.command.limits
-        smaller = replace(limits, memory_mb=limits.memory_mb and limits.memory_mb // SHARE_OF_THE_MEMORY)
-        return BoundsSearch(
-            replace(self.command, limits=smaller), self.verification, dict(self.tried), end_by_themselves=self.end_by_themselves
-        )
+        command = replace(self.command, limits=replace(limits, memory_mb=limits.memory_mb and limits.memory_mb // SHARE_OF_THE_MEMORY))
+        if self.earlier is None:
+            return BoundsSearch(command, self.verification)
+        known = {"tried": dict(self.earlier.tried), "too_small": dict(self.earlier.too_small)}
+        return replace(self.earlier, command=command, rounds=[], next_round_s=FIRST_ROUND_S, **known)
 
     def begin(self, run: RunBeside) -> _Look:
         return _Look(run, self.search(), FIRST_LOOK_S)

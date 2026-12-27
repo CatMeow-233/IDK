@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 
 from leanc.backends.cbmc.bodiless import UNMODELLED_CONSEQUENCE
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation
-from leanc.backends.cbmc.loop_remedies import listed_bounds
+from leanc.backends.cbmc.loop_remedies import listed_bounds, with_link_names_explained
 from leanc.backends.cbmc.static_state import static_state_statement
 from leanc.rules.library_models import TEXT_ENDS
 from leanc.specs.model import InputBound
@@ -91,7 +91,7 @@ def _unwinding_statement(ctx: BackendContext, version: str | None, smaller: Mapp
         per_loop = ", ".join(f"{loop}={bound}" for loop, bound in sorted(verification.unwindset.items()))
         statement += f" (per-loop bounds: {per_loop})"
     if smaller:
-        statement += f"; {SMALLER_BOUNDS_LABEL}: {listed_bounds(smaller)}"
+        statement += f"; {SMALLER_BOUNDS_LABEL}: {with_link_names_explained(listed_bounds(smaller))}"
     return statement + (
         "; unwinding assertions are enabled, so a loop needing more iterations makes the result inconclusive"
     )

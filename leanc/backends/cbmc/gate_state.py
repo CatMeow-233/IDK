@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -327,10 +327,7 @@ class CbmcGate:
             return None
         argv = build_cbmc_argv(self.ctx, mode="bounds", inputs=self.inputs.for_mode(mode))
         command = self.ctx.command(argv, **analysis_options(self.ctx, "bounds", self.limits))
-        beside = SearchBeside(command, self.ctx.spec.verification)
-        if self.search is None:
-            return beside
-        return replace(beside, tried=dict(self.search.tried), end_by_themselves=self.search.end_by_themselves)
+        return SearchBeside(command, self.ctx.spec.verification, self.search)
 
     def execute(self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None) -> CbmcRun:
         if self.inputs is None:

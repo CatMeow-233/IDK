@@ -1,12 +1,23 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable, Sequence
+
 import pytest
 
 from leanc.backends.cbmc import loop_bounds
+from leanc.backends.cbmc.argv import unwind_args
 from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, SEARCH_NOTE
+from leanc.backends.cbmc.loop_bounds import BoundsSearch, MetLoop, MetLoops, SearchBeside
+from leanc.backends.cbmc.symbol_table import without_link_suffix
 from leanc.foundation.models import StageResult
+from leanc.foundation.run_ahead import Command
+from leanc.foundation.runner import Limits, ProcResult, minimal_env
+from leanc.specs.model import VerificationConfig
 
 LONG_ENOUGH_S = 1000.0
+ENDED = "size of program expression: 90 steps"
+UNWIND = 40
 
 
 def search_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -28,3 +39,82 @@ def search_of(result: StageResult) -> dict:
 
 def rounds_of_the_search(result: StageResult) -> list[list[str]]:
     return [item.argv for item in result.invocations if item.note == SEARCH_NOTE]
+
+
+def verification(unwind: int = UNWIND, **unwindset: int) -> VerificationConfig:
+    return VerificationConfig(harness="h.c", unwind=unwind, unwindset={name.replace("__", "."): bound for name, bound in unwindset.items()})
+
+
+def file_of(loop: str) -> str:
+    return "src/a b.c" if without_link_suffix(loop.partition(".")[0]) == loop.partition(".")[0] else "src/c.c"
+
+
+def message(loop: str, *, cut: bool, iteration: int = 3) -> str:
+    function = loop.partition(".")[0]
+    kind, name, place = ("loop", loop, f" file {file_of(loop)} line 7 function {function} thread 0") if "." in loop else ("recursion", without_link_suffix(loop), "")
+    return f"{'Not unwinding' if cut else 'Unwinding'} {kind} {name} iteration {iteration}{place}"
+
+
+def property_of(loop: str) -> str:
+    function, _, number = loop.partition(".")
+    return f"{without_link_suffix(function)}.unwind.{number}" if number else f"{loop}.recursion"
+
+
+def unwinding_results(shown: dict[str, bool]) -> list[dict]:
+    results: dict[str, dict] = {}
+    for loop, holds in shown.items():
+        name = property_of(loop)
+        result = results.setdefault(name, {"property": name, "status": "SUCCESS"})
+        if not holds and result["status"] == "SUCCESS":
+            at = {"file": file_of(loop), "line": "7"}
+            result |= {"status": "FAILURE", "trace": [{"stepType": "failure", "property": name, "sourceLocation": at}]}
+    return [*results.values()]
+
+
+def printed(texts: Iterable[str], results: Sequence[dict] | None, status: str = "") -> str:
+    messages: list[dict] = [{"program": "CBMC 5.95.1 (cbmc-5.95.1)"}, *({"messageText": text, "messageType": "STATUS-MESSAGE"} for text in texts)]
+    messages += [{"result": list(results)}] if results is not None else []
+    return json.dumps(messages + ([{"cProverStatus": status}] if status else []))
+
+
+def ended(stdout: str, cpu_s: float = 0.1, *, timed_out: bool = False) -> ProcResult:
+    return ProcResult([], "/", 0, None, timed_out, False, cpu_s, stdout, "", cpu_s=cpu_s)
+
+
+class Program:
+    def __init__(self, needs: dict[str, int], behind: dict[str, tuple[str, int]] | None = None, cost_s: float = 0.1):
+        self.needs, self.behind, self.cost_s = needs, behind or {}, cost_s
+        self.asked: list[dict[str, int]] = []
+        self.limits: list[float] = []
+
+    def bound(self, argv: Sequence[str], loop: str) -> int:
+        given = argv[argv.index("--unwindset") + 1].split(",") if "--unwindset" in argv else []
+        bounds = {name: int(value) for name, _, value in (entry.rpartition(":") for entry in given)}
+        return bounds.get(loop, int(argv[argv.index("--unwind") + 1]))
+
+    def __call__(self, command: Command, *_: object) -> ProcResult:
+        argv = command.argv
+        self.asked.append({loop: self.bound(argv, loop) for loop in self.needs})
+        self.limits.append(command.limits.timeout_s)
+        met = [loop for loop in self.needs if loop not in self.behind or self.bound(argv, self.behind[loop][0]) >= self.behind[loop][1]]
+        texts = [message(loop, cut=True, iteration=self.bound(argv, loop)) for loop in met]
+        results = unwinding_results({loop: self.bound(argv, loop) >= self.needs[loop] for loop in met})
+        return ended(printed([*texts, ENDED], results), self.cost_s)
+
+
+def command(config: VerificationConfig) -> Command:
+    argv = ("cbmc", "h.i", *unwind_args(config), "--unwinding-assertions", "--json-ui")
+    return Command(argv, "/", Limits(timeout_s=60, memory_mb=4096), minimal_env())
+
+
+def cut_at_the_bound(*loops: str) -> MetLoops:
+    return MetLoops({without_link_suffix(loop): MetLoop("src/m.c:7" if "." in loop else "", UNWIND if "." in loop else UNWIND + 1) for loop in loops})
+
+
+def searched(program: Program, config: VerificationConfig, *loops: str, rounds: int = 40) -> BoundsSearch:
+    search = SearchBeside(command(config), config).search()
+    assert search.start(cut_at_the_bound(*loops))
+    for _ in range(rounds):
+        if search.end is None:
+            search.one_round(program, 10)
+    return search
