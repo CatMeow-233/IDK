@@ -19,7 +19,7 @@ TYPES = (
     "static int at(const int *p) { return *p; } static void put(int *p, int v) { *p = v; } static int pick(int v) { return v + 1; }\n"
     "static int *kept; static const struct s *kept_struct;\n"
 )
-DECLARED = "void *malloc(unsigned long); void free(void *);\n"
+DECLARED = "void *malloc(unsigned long); void free(void *); void *memcpy(void *, const void *, unsigned long); int memcmp(const void *, const void *, unsigned long);\n"
 ARGUMENTS = range(5)
 ENDED = {
     "int": "static int *F_at(int x) { return &x; } static int F(int k) { return *F_at(k); }",
@@ -63,6 +63,7 @@ ENDED = {
     "behind_a_goto": "static int *F_at(int x) { int *p = &x; if (x) goto out; x = 2; out: return p; } static int F(int k) { return *F_at(k); }",
     "in_a_loop": "static int *F_at(int x) { for (;;) { int y = x; if (y) return &x; x++; } } static int F(int k) { return *F_at(k); }",
     "inline": "static inline int *F_at(int x) { return &x; } static int F(int k) { return *F_at(k); }",
+    "through_a_library_function": "static int *F_at(int x, int y) { return memcpy(&x, &y, sizeof x); } static int F(int k) { return *F_at(1, k); }",
     "written": "static int *F_at(int x) { return &x; } static int F(int k) { *F_at(k) = 3; return 3; }",
     "wide_struct": "static int *F_at(struct wide x) { return x.v; } static int F(int k) { struct wide l; l.v[0] = l.v[1] = k; return F_at(l)[1]; }",
 }
@@ -100,6 +101,8 @@ UNTOUCHED = [
     "static int f(struct s x, int i) { return x.t[i] + x.m[i][0] + x.a + (int)sizeof(&x); }\n",
     "static int f(struct s *x, int *y) { return at(&x->a) + at(&y[1]) + at(x->t); }\n",
     "static int f(int k) { const int *p = ((struct s){k}).t; return at(p) + at(&(struct s){k}.a) + mk(k).t[1]; }\n",
+    "static void f(unsigned x, struct s y, unsigned char *out) { memcpy(out, &x, sizeof x); memcpy(out, y.t, sizeof y.t); }\n",
+    "static int f(struct s x, int i, const int *p) { return *(x.t + i) + (&*x.m[1])[i] + (p == &x.a) + memcmp(&x, p, sizeof x); }\n",
     "int main(int count, char **arguments) { return at(&count); }\n",
 ]
 RAISED = "struct w_limits { unsigned low, high; };\nstatic void w_put(unsigned *to)\n{\n    *to += 1;\n}\n"
@@ -113,7 +116,7 @@ STARTS_FROM_ITS_COPY = "static int f(int last, ...) { __builtin_va_list list; __
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 @pytest.mark.parametrize("pointers", [PointerChecks.NONE, PointerChecks.COPIED_POINTERS])
 def test_every_use_of_a_parameter_behind_its_call_is_reported(tmp_path, pointers):
-    assert results_of_the_build(tmp_path, TYPES, ENDED, [3]) == {name: [USE_AFTER_RETURN] for name in ENDED}
+    assert results_of_the_build(tmp_path, DECLARED + TYPES, ENDED, [3]) == {name: [USE_AFTER_RETURN] for name in ENDED}
     text = DECLARED + TYPES + named(ENDED) + one_of(f"f_{name}(3);" for name in ENDED)
     if not pointers.are_made:
         assert failed_checks(tmp_path, HEAD + text) == set()
@@ -142,7 +145,7 @@ def test_a_report_names_the_parameter_as_it_is_written(tmp_path):
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("text", UNTOUCHED)
 def test_a_parameter_whose_address_stays_inside_is_left_as_it_is(tmp_path, text):
-    assert GIVEN_PREFIX not in converted(tmp_path, TYPES + text)
+    assert GIVEN_PREFIX not in converted(tmp_path, DECLARED + TYPES + text)
 
 
 @pytest.mark.usefixtures("needs_clang")

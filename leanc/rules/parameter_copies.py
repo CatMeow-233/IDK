@@ -8,6 +8,7 @@ from leanc.rules.clang_nodes import CALL, PARAMETER_DECL, REFERENCE, callee_name
 from leanc.rules.clang_tree import RefusedCode, Wrap, shown_code, source_offset
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, declared_in
+from leanc.rules.writable_literals import kept_addresses
 
 __all__ = ["GIVEN_PREFIX", "STARTS_THE_OTHER_ARGUMENTS", "parameter_copies"]
 
@@ -26,7 +27,8 @@ def _object_in(place: dict) -> str | None:
 
 
 def _pointed_to(function: dict) -> list[dict]:
-    taken = {_object_in(inner(address)[0]) for address in taken_addresses(function)}
+    kept = {id(address) for address in kept_addresses(function)}
+    taken = {_object_in(inner(address)[0]) for address in taken_addresses(function) if id(address) in kept}
     return [node for node in inner(function) if node["kind"] == PARAMETER_DECL and node["id"] in taken]
 
 
