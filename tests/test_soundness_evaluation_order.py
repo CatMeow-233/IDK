@@ -218,14 +218,15 @@ def test_an_open_order_in_the_inductive_harness_alone_is_reported(inductive_ctx)
     entries = load_gate_recording()
     recorded = next(entry["stdout"] for entry in entries if entry["label"] == HARNESS_WITH_PROBES)
     text = without_banner(from_placeholders(inductive_ctx, recorded))
-    place = {"offset": text.index(MAIN_FUNCTION), "col": 1, "tokLen": 1}
+    first = {"offset": text.index(MAIN_FUNCTION), "col": 1, "tokLen": 1}
+    place = {"begin": first, "end": first}
     line = (inductive_ctx.snapshot_dir / INDUCTIVE_HARNESS).read_text().split(MAIN_FUNCTION)[0].count("\n") + 1
-    variable = {"kind": "DeclRefExpr", "referencedDecl": {"id": "0x1", "kind": "VarDecl", "name": "n"}, "range": {"begin": place}}
+    variable = {"kind": "DeclRefExpr", "referencedDecl": {"id": "0x1", "kind": "VarDecl", "name": "n"}, "range": place}
     read = {"kind": "ImplicitCastExpr", "castKind": "LValueToRValue", "inner": [variable]}
     step = {"kind": "UnaryOperator", "opcode": "++", "inner": [variable]}
-    total = {"kind": "BinaryOperator", "opcode": "+", "inner": [read, step], "range": {"begin": place}}
+    total = {"kind": "BinaryOperator", "opcode": "+", "inner": [read, step], "range": place}
     body = {"kind": "CompoundStmt", "inner": [total]}
-    tree = {"kind": "TranslationUnitDecl", "inner": [{"kind": "FunctionDecl", "name": "main", "range": {"begin": place}, "inner": [body]}]}
+    tree = {"kind": "TranslationUnitDecl", "inner": [{"kind": "FunctionDecl", "name": "main", "range": place, "inner": [body]}]}
     entries = mutated(entries, HARNESS_TREE, lambda entry: entry.update(stdout=json.dumps(tree)))
     result, _ = replay_gate(inductive_ctx, entries)
     assert result.outcome is Outcome.INCONCLUSIVE and result.details[EVALUATION_ORDER_DETAIL] == [f"{INDUCTIVE_HARNESS}:{line}"]
