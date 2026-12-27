@@ -12,6 +12,7 @@ from record_layout_support import layout_project
 
 from leanc.backends.cbmc.argv import build_cbmc_argv
 from leanc.backends.cbmc.gate import run_cbmc
+from leanc.backends.cbmc.library_models import called_library_functions, refused_calls
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.property_selection import PROPERTY_FLAG
 from leanc.backends.cbmc.symbol_records import cbmc_records, unions_with_a_long_array
@@ -312,6 +313,7 @@ NOT_SET_APART = {
     "beside a pointer": "union box *m = malloc(sizeof(union box { unsigned kind; struct text *next, body; })); m->kind = 1;",
     "with a type that typeof names": "struct text t; union box *m = malloc(sizeof(union box { unsigned kind; __typeof__(t) body; })); m->kind = 1;",
     "in typeof": f"__typeof__({HOLDING_TEXT}) m; m.kind = 1;",
+    "of two texts": "union box *m = malloc(sizeof(union box { unsigned kind; struct text body[2]; })); m->kind = 1;",
     "with an object behind it": f"unsigned long size = sizeof({HOLDING_TEXT}); union box m; m.kind = size;",
     "of a hidden struct": (
         "unsigned long size = sizeof(struct __attribute__((packed)) page { unsigned char bytes[90]; }); "
@@ -368,6 +370,15 @@ def test_a_struct_that_the_syntax_tree_hides_may_hold_a_long_array(tmp_path):
     hidden = "int n = sizeof(struct text { byte n; char letters[100]; }); union { struct text text; byte raw[8]; } u = {0};"
     text = checked_text(tmp_path, f'# 1 "src/impl.c"\ntypedef unsigned char byte; int f(void) {{ {hidden} return u.raw[0] + n; }}\n', ()).text
     assert "union { union { struct text text; char lean_c_union_mark_text : 1; }; byte raw[8]; } u = {{{0}}};" in text
+
+
+@pytest.mark.parametrize("last, refused", [("byte sum", []), ("int sum", ["memcmp"])])
+def test_the_padding_of_an_added_struct_is_none_of_the_program(tmp_path, last, refused):
+    union = f"union message {{ struct {{ byte kind; byte raw[100]; {last}; }} text; }} a, b;"
+    text = f'# 1 "src/impl.c"\ntypedef unsigned char byte; int memcmp(const void *, const void *, unsigned long); {union} int main(void) {{ return memcmp(&a, &b, sizeof a); }}\n'
+    (tmp_path / "unit.i").write_text(_converted(tmp_path, text))
+    table = symbol_table(tmp_path, "unit.i")
+    assert [call.function for call in refused_calls(table, called_library_functions((table,))[0])] == refused
 
 
 @pytest.mark.parametrize("letters, found", [(100, ["src/impl.c:1: unnamed union"]), (112, [])])
