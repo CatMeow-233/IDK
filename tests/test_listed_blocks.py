@@ -65,6 +65,7 @@ PROGRAMS = {
         "char *p = malloc(n + 1); p[k] = 5; p[n] = 7; p = realloc(realloc(p, n), n + 1); "
         "__CPROVER_assert(p[k] == 5 && (!WRONG || p[n] == 7), \"claim\"); free(p);", "claim",
     ),
+    "a known size after any size": ("char *p = malloc(n); p[k] = 5; p = realloc(p, 8); __CPROVER_assert(p[k] == 5, \"kept\"); p[7 + WRONG] = 1; free(p);", OUTSIDE),
     "a block that realloc shortens": ("char *p = realloc(malloc(n + 1), n); p[n - 1 + WRONG] = 1; free(p);", OUTSIDE),
     "the old block after realloc": ("char *p = malloc(n), *q = realloc(p, n + 1); q[n] = 1; if (WRONG) p[0] = 1; free(q);", GONE),
     "realloc of no block": ("char *p = realloc(0, n); p[n - 1 + WRONG] = 1; free(p);", OUTSIDE),
@@ -165,6 +166,11 @@ NOTED = {
     "sizes of a first block and of the blocks it moves to": (
         "char *p = realloc(0, n); p = realloc(p, n + 1); free(p);", {"realloc": (1, 2, 3, 4, 5)},
     ),
+    "a known size after any size": ("char *p = malloc(n); p = realloc(p, 8); free(p);", {"malloc": (1, 2, 3, 4), "realloc": (8,)}),
+    "known sizes beside any size": (
+        "char *p = realloc(malloc(100), 200), *q = malloc(n); free(p); free(q);", {"malloc": (1, 2, 3, 4)},
+    ),
+    "a long known size after any size": ("char *p = malloc(n); p = realloc(p, 200); free(p);", None),
     "a size that depends on the content of a block": (
         "char *p = calloc(n, 1); p[k] = 1; char *q = malloc(p[0] + 1); free(p); free(q);", {"calloc": (1, 2, 3, 4), "malloc": (1, 2)},
     ),
@@ -227,8 +233,8 @@ int twice(int value)
 """
 CORRECT = OF_ANY_SIZE.format(size="(size_t)value + 1", last="value")
 ONE_TOO_FAR = OF_ANY_SIZE.format(size="(size_t)value + (value < 6)", last="value")
+MOVED_TO_A_KNOWN_SIZE = CORRECT.replace("    value = block", "    block = realloc(block, 16);\n    block[15] = 1;\n    value = block")
 CONSTANT = OF_ANY_SIZE.format(size="9", last="value")
-SIZES = {"malloc": tuple(range(2, 10))}
 
 
 def _runs(result: StageResult) -> list[str]:
@@ -241,13 +247,22 @@ def _gate(tmp_path: Path, monkeypatch, source: str, first_try_s: float = 0.001) 
     return run_cbmc(replay_project(tmp_path, SIMPLE, source))
 
 
-@pytest.mark.parametrize("source, outcome", [(CORRECT, Outcome.PASS), (ONE_TOO_FAR, Outcome.FAIL)], ids=["correct", "one too far"])
-def test_the_gate_lists_the_sizes_after_a_first_try_that_takes_too_long(tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, source, outcome):
+@pytest.mark.parametrize(
+    "source, outcome, sizes",
+    [
+        (CORRECT, Outcome.PASS, "malloc: 2, 3, 4, 5, 6, 7, 8, 9"),
+        (ONE_TOO_FAR, Outcome.FAIL, "malloc: 2, 3, 4, 5, 6, 7, 8"),
+        (MOVED_TO_A_KNOWN_SIZE, Outcome.PASS, "malloc: 2, 3, 4, 5, 6, 7, 8, 9; realloc: 16"),
+    ],
+    ids=["correct", "one too far", "moved to a known size"],
+)
+def test_the_gate_lists_the_sizes_after_a_first_try_that_takes_too_long(
+    tmp_path, needs_cbmc, needs_dwarfdump, monkeypatch, source, outcome, sizes
+):
     result = _gate(tmp_path, monkeypatch, source)
     assert result.outcome is outcome, result.summary
-    listed = ", ".join(map(str, SIZES["malloc"] if outcome is Outcome.PASS else SIZES["malloc"][:-1]))
-    assert result.details["notes"][:1] == [block_size_search.LISTED_SIZES.format(sizes=f"malloc: {listed}")]
-    assert _runs(result) == ["stopped", "done"] and result.details["library_models"]["own"] == ["malloc"]
+    assert result.details["notes"][:1] == [block_size_search.LISTED_SIZES.format(sizes=sizes)]
+    assert _runs(result) == ["stopped", "done"] and "malloc" in result.details["library_models"]["own"]
     assert any("outside object bounds" in failure.description for failure in result.failures) == (outcome is Outcome.FAIL)
 
 

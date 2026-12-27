@@ -763,7 +763,7 @@ __CPROVER_HIDE:;
     if (malloc_size <= __CPROVER_OBJECT_SIZE(ptr) && leanc_any_stays) {
         return ptr;
     }
-    if (!__VERIFIER_leanc_known_size(ptr)) {
+    if (!__VERIFIER_leanc_known_size(ptr) || __CPROVER_OBJECT_SIZE(ptr) == leanc_size_of_a_block_of_any_size) {
         malloc_size += __VERIFIER_leanc_zero_symex_does_not_know();
     }
     leanc_library_moved = ptr;

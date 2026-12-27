@@ -31,7 +31,7 @@ class FoundSizes:
         return "; ".join(f"{name}: {', '.join(map(str, self.sizes[name]))}" for name in sorted(self.sizes))
 
 
-LONGEST_LISTED_BLOCK = 125
+LONGEST_LISTED_BLOCK, NO_SIZE = 125, -1
 CLEARED = {"malloc": 0, "realloc": 0, "calloc": 1}
 KNOWN_SIZES, LISTED_SIZES = "leanc_known_sizes", "leanc_listed_sizes"
 LISTED_REALLOC, MOVING_ALLOCATOR = "leanc_listed_realloc", "realloc"
@@ -44,6 +44,7 @@ NOTED_SIZE_PROPERTIES = tuple(f"{NOTED_SIZES}{name}.assertion.{number + 1}" for 
 NOTED_SIZE_RE = re.compile(rf"^\[{NOTED_SIZES}(?P<name>\w+)\.assertion\.(?P<number>\d+)\] .*: (?P<status>SUCCESS|FAILURE)$", re.M)
 CONDITIONS_RE = re.compile(r"^Generated (?P<count>\d+) VCC\(s\)", re.M)
 CHOSEN_BY_SIZE = """#line 1 "<builtin-library-leanc_block_by_size>"
+enum {{ leanc_size_of_a_block_of_any_size = {any_size} }};
 {helpers}static void *leanc_library_block_by_size(__CPROVER_size_t size, __CPROVER_bool cleared)
 {{
 __CPROVER_HIDE:;
@@ -81,14 +82,14 @@ def _listed(sizes: BlockSizes, name: str, hold_pointers: bool) -> str:
 
 def _noting_the_sizes() -> str:
     helpers = "".join(map(_noted, CLEARED))
-    return CHOSEN_BY_SIZE.format(helpers=helpers, otherwise=LONG_BLOCK, **{name: f"        {NOTED_SIZES}{name}(size);\n" for name in CLEARED})
+    return CHOSEN_BY_SIZE.format(any_size=LONGEST_LISTED_BLOCK, helpers=helpers, otherwise=LONG_BLOCK, **{name: f"        {NOTED_SIZES}{name}(size);\n" for name in CLEARED})
 
 
 def _choosing_by_size(sizes: BlockSizes, hold_pointers: bool) -> str:
     in_unions = sorted({size for listed in sizes.values() for size in listed if _in_a_union(size, hold_pointers)})
     unions = "".join(UNION_OF_BYTES.format(size=size) for size in in_unions)
     otherwise = f"{OTHER_SIZE_FUNCTION}(), (void *)0"
-    return CHOSEN_BY_SIZE.format(helpers=unions, otherwise=otherwise, **{name: _listed(sizes, name, hold_pointers) for name in CLEARED})
+    return CHOSEN_BY_SIZE.format(any_size=NO_SIZE, helpers=unions, otherwise=otherwise, **{name: _listed(sizes, name, hold_pointers) for name in CLEARED})
 
 
 def realloc_by_size(sections: Mapping[str, str]) -> str:
