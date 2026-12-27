@@ -30,7 +30,8 @@ _PLACE_RE = re.compile(r"(:\d+:\d+)\)$")
 _SCOPE_RE = re.compile(r"[\w$]+::")
 _BRACKETS_RE = re.compile(r"\[([^\]]*)\]")
 _DECLARATION_TOKEN_RE = re.compile(rf"{LITERAL}|(?P<open>[({{[])|(?P<close>[)}}\]])|(?P<end>;)")
-_HELD_TYPE_RE = re.compile(r"(?<![\w$])(?:(?:struct|union)\s+)?[A-Za-z_]\w*+(?!\s*\*)")
+_HELD_TYPE_RE = re.compile(r"(?<![\w$])(?:(?:struct|union)\s+)?[A-Za-z_]\w*+(?!\s*[*{])")
+_DEFINED_RECORD_RE = re.compile(r"\b(?:struct|union)\s+[A-Za-z_]\w*(?=\s*\{)")
 _UNION_RE = re.compile(rf"\b{UNION}\b")
 
 
@@ -102,15 +103,20 @@ class _Types:
         )
 
     def hidden_union_with_a_long_array(self) -> tuple[int, str] | None:
-        found = hidden_definitions(self.root, self.code)
-        return next(((offset, text) for offset, text in found if _UNION_RE.search(text) and self._may_hold_a_long_array(text)), None)
+        hidden = list(hidden_definitions(self.root, self.code))
+        long = {" ".join(name.split()) for _, text in hidden if _spells_a_long_array(text) for name in _DEFINED_RECORD_RE.findall(text)}
+        unions = ((offset, text) for offset, text in hidden if _UNION_RE.search(text))
+        return next(((offset, text) for offset, text in unions if _spells_a_long_array(text) or self._holds_one_of(text, long)), None)
 
-    def _may_hold_a_long_array(self, definition: str) -> bool:
-        lengths = filter(None, map(str.strip, _BRACKETS_RE.findall(definition)))
-        if any(not length.isdecimal() or int(length) > MOST_ELEMENTS_CBMC_SPLITS for length in lengths):
-            return True
+    def _holds_one_of(self, definition: str, long: set[str]) -> bool:
         held = {" ".join(name.split()) for name in _HELD_TYPE_RE.findall(definition)}
-        return any(self.hold_a_long_array(name, below_unions=True) for name in held)
+        known = (name for name in held if name in self.records or name in self.typedefs)
+        return not held.isdisjoint(long) or any(self.hold_a_long_array(name, below_unions=True) for name in known)
+
+
+def _spells_a_long_array(definition: str) -> bool:
+    lengths = filter(None, map(str.strip, _BRACKETS_RE.findall(definition)))
+    return any(not length.isdecimal() or int(length) > MOST_ELEMENTS_CBMC_SPLITS for length in lengths)
 
 
 @dataclass

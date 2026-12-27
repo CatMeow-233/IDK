@@ -271,7 +271,7 @@ def test_the_added_records_change_no_size_and_no_place(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "hidden", ["union { int n; byte raw[100]; }", "union { int n; struct text text; }", "struct { int n; union { int m; byte raw[size]; } u; }"]
+    "hidden", ["union bytes { int n; byte raw[100]; }", "union { int n; struct text text; }", "struct { int n; union { int m; byte raw[size]; } u; }"]
 )
 def test_a_union_that_the_syntax_tree_hides_is_refused(tmp_path, hidden):
     text = '# 1 "src/impl.c"\ntypedef unsigned char byte; enum { size = 100 }; struct text { byte n; char letters[100]; };\n'
@@ -280,6 +280,12 @@ def test_a_union_that_the_syntax_tree_hides_is_refused(tmp_path, hidden):
     assert is_refused_at(problem, 2, HIDDEN.format(code=shortened(hidden))), problem
     short = text.replace("raw[100]", "raw[8]").replace("raw[size]", "raw[8]").replace("text text", "text *text")
     assert checked_text(tmp_path, short, ()).text == short
+
+
+def test_a_union_and_its_struct_may_both_be_hidden(tmp_path):
+    struct, union = "struct text { byte n; char letters[100]; }", "union { int n; struct text text; }"
+    text = f'# 1 "src/impl.c"\ntypedef unsigned char byte; unsigned long f(void) {{ return sizeof({struct}) + sizeof({union}); }}\n'
+    assert is_refused_at(checked_text(tmp_path, text, ()).text, 1, HIDDEN.format(code=union))
 
 
 def test_a_struct_that_the_syntax_tree_hides_may_hold_a_long_array(tmp_path):
