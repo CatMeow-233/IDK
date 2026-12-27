@@ -14,7 +14,6 @@ from leanc.backends.cbmc import gate_state, run_cbmc
 from leanc.backends.cbmc.execution import CbmcRun, execute_cbmc
 from leanc.backends.cbmc.library_models import (
     BLOCK_SIZE_CHECK, BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, LibraryModels, beside_the_block_sizes, called_library_functions, inductive_library, library_models,
-    model_sections,
 )
 from leanc.backends.cbmc.object_sizes import ObjectSizes, object_sizes
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, PROPERTY_VIOLATED
@@ -29,8 +28,6 @@ MANY_BLOCKS = ("--object-bits", "12")
 RESULT_RE = re.compile(r"^\[(?P<function>[^\s.]+)\S*\] (?:file \S+ )?(?:line \d+ )?(?P<text>.*): (?P<status>SUCCESS|FAILURE)$", re.M)
 SIZE_CHECK_RE = re.compile(r'__CPROVER_assert\((?P<holds>__CPROVER_OBJECT_SIZE\(allocated\) == \w+), "leanc_model: [^"]*"\);')
 NOTICED = "size_is_wrong"
-CLEARED_BEHIND_ITS_END = "__CPROVER_allocate(leanc_library_block_size(alloc_size), 1)"
-NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
 CHECKED_SIZES = {f"malloc {BLOCK_SIZE_CHECK}", f"calloc {BLOCK_SIZE_CHECK}"}
 CHECKED_BLOCKS = 470
 SMALLER = "long enough: "
@@ -210,40 +207,51 @@ def test_the_size_checks_are_no_property_of_the_program(tmp_path, needs_cbmc, ne
     assert result.outcome is Outcome.INCONCLUSIVE and result.details["properties_total"] == 0, result.summary
 
 
-CLEARED_AND_MOVED = """#include <stdlib.h>
+KEPT, ADDED = "the bytes that stay", "the bytes that realloc adds"
+MOVED = """#include <stdlib.h>
+#include <string.h>
 size_t nondet_size_t(void);
 int main(void)
-{
+{{
     size_t n = nondet_size_t(), k = nondet_size_t();
-    __CPROVER_assume(n >= 1 && n <= 3 && k <= n);
-    int *cells = realloc(calloc(n, sizeof *cells), (n + 1) * sizeof *cells);
-    __CPROVER_assert(k == n || cells[k] == 0, "the old elements are cleared");
-    __CPROVER_assert(k < n || cells[k] != 77, "the new element is cleared");
+    __CPROVER_assume(n >= 1 && n <= 3 && k < n);
+    {body}
     return 0;
-}
+}}
 """
+CLAIMS = f'__CPROVER_assert({{kept}}, "{KEPT}"); __CPROVER_assert({{added}}, "{ADDED}"); free(p);'
+MOVES = {
+    "a cleared block of any size": ("int *p = realloc(calloc(n, sizeof *p), (n + 1) * sizeof *p);", "p[k] == 0", "p[n] != 77"),
+    "a cleared block of a known size": ("char *p = realloc(calloc(200, 1), 200 + n);", "p[199] == 0", "p[200] != 7"),
+    "a known size to any size": ("int *p = malloc(8); p[1] = 5; p = realloc(p, 8 + 4 * n);", "p[1] == 5", "p[2] != 77"),
+    "a known size to a known size": ("int *p = malloc(16); p[3] = 5; p = realloc(p, 32);", "p[3] == 5", "p[5] != 77"),
+    "any size to a known size": ("int *p = malloc(4 * n); p[k] = 5; p = realloc(p, 32);", "p[k] == 5", "p[n] != 77"),
+    "two added bytes": ("char *p = malloc(8); p[7] = 5; p = realloc(p, 32);", "p[7] == 5", "p[24] == p[25]"),
+    "a long set block": ("char *p = malloc(100); memset(p, 0, 100); p = realloc(p, 200);", "p[99] == 0", "p[150] != 7"),
+    "a block that shrinks and grows": (
+        "char *p = malloc(n + 1); p[k] = 5; p[n] = 7; p = realloc(realloc(p, n), n + 1);", "p[k] == 5", "p[n] == 7",
+    ),
+    "one of two blocks": (
+        "char *q = calloc(3, 1), *r = calloc(6, 1), *p = realloc(k ? q : r, 8); free(k ? r : q);", "p[2] == 0 && (k || p[5] == 0)", "p[k ? 3 : 6] != 7",
+    ),
+    "a block that ends inside a member": (
+        "struct { long id; struct { int kind; long size; } type; } *p = calloc(10, 1); p = realloc(p, 2 * sizeof *p);",
+        "p[0].id == 0 && ((char *)p)[9] == 0", "((char *)p)[10] != 7",
+    ),
+    "no byte": ("char *p = realloc(malloc(0), n);", "n < 4", "p[0] != 7"),
+}
 
 
 @pytest.mark.parametrize("gate_name", sorted(GATES))
-def test_the_bytes_that_realloc_adds_to_a_cleared_block_are_arbitrary(tmp_path, needs_cbmc, monkeypatch, gate_name):
+@pytest.mark.parametrize("name", sorted(MOVES))
+def test_realloc_keeps_the_old_bytes_and_adds_arbitrary_ones(tmp_path, needs_cbmc, monkeypatch, gate_name, name):
     program, models_of = GATES[gate_name]
-    source = tmp_path / "moved.c"
-    source.write_text(CLEARED_AND_MOVED)
+    source, (body, kept, added) = tmp_path / "moved.c", MOVES[name]
+    source.write_text(MOVED.format(body=f"{body} {CLAIMS.format(kept=kept, added=added)}"))
     monkeypatch.setitem(globals(), "ALLOCATIONS", source)
     table = parse_symbol_table(run_tool([str(find_cbmc()), str(source), *SHOW_SYMBOL_TABLE], tmp_path).stdout)
     models = models_of(*called_library_functions([table]), object_sizes([table]))
     (tmp_path / "library.i").write_text(models.text)
     done = run_tool([str(find_cbmc()), *program(tmp_path), *MANY_BLOCKS], tmp_path)
     found = {item["text"]: item["status"] for item in RESULT_RE.finditer(done.stdout) if item["function"] == "main"}
-    claims = {text: status for text, status in found.items() if "cleared" in text}
-    assert claims == {"the old elements are cleared": PROPERTY_HOLDS, "the new element is cleared": PROPERTY_VIOLATED}, done.stdout[-2000:]
-
-
-@pytest.mark.parametrize("called, clears_up_to_the_end", [({"calloc"}, False), ({"realloc"}, False), ({"calloc", "realloc"}, True)])
-def test_calloc_clears_nothing_behind_a_block_that_realloc_can_move(called, clears_up_to_the_end):
-    texts = [
-        library_models(called, set(), malloc_may_fail=False, objects=lambda: NO_ARRAY).text,
-        inductive_library(called, set(), frozenset(), NO_ARRAY, assigns_ranges=False).text,
-    ]
-    assert [model_sections()["leanc_cleared_block"] in text for text in texts] == [clears_up_to_the_end] * 2
-    assert [CLEARED_BEHIND_ITS_END in text for text in texts] == ["calloc" in called and not clears_up_to_the_end] * 2
+    assert {text: found.get(text) for text in (KEPT, ADDED)} == {KEPT: PROPERTY_HOLDS, ADDED: PROPERTY_VIOLATED}, done.stdout[-2000:]

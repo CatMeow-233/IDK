@@ -34,7 +34,7 @@ CHECKS = ("--pointer-check", "--bounds-check", "--pointer-overflow-check", "--un
 RESULT_RE = re.compile(r"^\[(?P<property>\S+)\] (?:file \S+ )?(?:line \d+ )?(?P<text>.*): (?P<status>SUCCESS|FAILURE)$", re.M)
 SMALL = tuple(range(9))
 NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
-LISTED = {"malloc": (*SMALL, 12, 16, 24, 32, 48, 64), "calloc": (*SMALL, 12, 16, 32, 48, 64), "realloc": (*SMALL, 16, 24, 32, 40)}
+LISTED = {"malloc": (*SMALL, 12, 16, 24, 32, 48, 64), "calloc": (*SMALL, 12, 16, 32, 48, 64), "realloc": (*SMALL, 10, 12, 14, 16, 20, 24, 32, 40)}
 RIGHT, WRONG = 0, 1
 OUTSIDE, GONE = "pointer outside object bounds in ", "deallocated dynamic object in "
 PROGRAMS = {
@@ -51,6 +51,19 @@ PROGRAMS = {
     ),
     "bytes that realloc adds": (
         "char *p = calloc(n, 1); p = realloc(p, n + 1); __CPROVER_assert(p[k + WRONG] == 0, \"claim\"); free(p);", "claim",
+    ),
+    "a number that realloc adds": (
+        "int *p = malloc(n * 4); p = realloc(p, 4 * n + 4); __CPROVER_assert(!WRONG || p[n] != 77, \"claim\"); free(p);", "claim",
+    ),
+    "a number that realloc adds to a block of a known size": (
+        "int *p = malloc(8); p[1] = 5; p = realloc(p, 8 + 4 * n); __CPROVER_assert(p[1] == 5 && (!WRONG || p[2] != 77), \"claim\"); free(p);", "claim",
+    ),
+    "two bytes that realloc adds": (
+        "char *p = calloc(8, 1); p = realloc(p, 8 + 2 * n); __CPROVER_assert(p[k] == 0 && (!WRONG || p[8] == p[9]), \"claim\"); free(p);", "claim",
+    ),
+    "a block that shrinks and grows": (
+        "char *p = malloc(n + 1); p[k] = 5; p[n] = 7; p = realloc(realloc(p, n), n + 1); "
+        "__CPROVER_assert(p[k] == 5 && (!WRONG || p[n] == 7), \"claim\"); free(p);", "claim",
     ),
     "a block that realloc shortens": ("char *p = realloc(malloc(n + 1), n); p[n - 1 + WRONG] = 1; free(p);", OUTSIDE),
     "the old block after realloc": ("char *p = malloc(n), *q = realloc(p, n + 1); q[n] = 1; if (WRONG) p[0] = 1; free(q);", GONE),

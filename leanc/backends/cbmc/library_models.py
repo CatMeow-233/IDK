@@ -17,7 +17,7 @@ from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, CODE_TYPE_ID, IDENTI
 from leanc.backends.cbmc.text_models import CHECKS_ON_AGAIN, with_formats_read, with_formats_written
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, CLEARING_ALLOCATOR, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS,
+    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS,
     MEASURED_MODELS, MEMORY_WRITERS, MODEL_CALLED_BY, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models,
     refused_models,
 )
@@ -85,8 +85,6 @@ MOST_CHARACTERS_COMPARED = 256
 KNOWN_OBJECT_FACTS = "enum {{ leanc_null_is_kept = {:d}, leanc_offsets_are_dropped = {:d}, leanc_longest_literal = {:d} }};\n"
 TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
 TEXT_SCAN = "leanc_text_ends_in_array(text, most, length - place, length)"
-KNOWN_SIZES, CLEARED_BLOCK = "leanc_known_sizes", "leanc_cleared_block"
-ZERO_BEHIND_ITS_END, ZERO_UP_TO_ITS_END = "__CPROVER_allocate(leanc_library_block_size(alloc_size), 1)", "leanc_library_cleared_block(alloc_size)"
 NO_FORMATS: Mapping[str, Formats] = {}
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
@@ -288,10 +286,6 @@ def _with_compared_bytes(section: str) -> str:
     return noted.replace("\n", f"\n__CPROVER_size_t {COMPARED_BYTES}(_Bool, __CPROVER_size_t);\n", 1)
 
 
-def _cleared_up_to_its_end(sections: Mapping[str, str]) -> str:
-    return sections[KNOWN_SIZES] + sections[CLEARED_BLOCK] + sections[CLEARING_ALLOCATOR].replace(ZERO_BEHIND_ITS_END, ZERO_UP_TO_ITS_END)
-
-
 def _section(sections: Mapping[str, str], function: str, formats: Formats | None, *, notes_compared_bytes: bool) -> str:
     model = SAME_MODEL.get(function, function)
     text = sections[model].replace(model, function)
@@ -315,8 +309,6 @@ def _model_text(
     sections = dict(model_sections())
     if blocks_by_size:
         sections[MOVING_ALLOCATOR] = realloc_by_size(sections)
-    elif {MOVING_ALLOCATOR, CLEARING_ALLOCATOR} <= set(functions):
-        sections[CLEARING_ALLOCATOR] = _cleared_up_to_its_end(sections)
     texts = [_section(sections, name, formats.get(name), notes_compared_bytes=COMPARED_BYTES in called) for name in functions]
     texts += [sections[helper] for helper in SHARED_HELPERS if any(helper in text for text in texts)]
     if any(RANGE_ERROR_HELPER in text for text in texts):
