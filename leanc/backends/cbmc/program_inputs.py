@@ -467,8 +467,8 @@ def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -
 
 
 def texts_that_note_sizes(ctx: BackendContext, inputs: ProgramInputs, text: str) -> tuple[str, ...]:
-    beside_the_models = (path for path in inputs.library if Path(path).name != LIBRARY_UNIT)
-    return (*inputs.verify, *beside_the_models, _write(_build_root(ctx), LIBRARY_THAT_NOTES_SIZES_UNIT, text))
+    beside_the_models = (inputs.read_by_the_probes.get(path, path) for path in inputs.library if Path(path).name != LIBRARY_UNIT)
+    return (*inputs.verify, *beside_the_models, _write(_build_root(ctx), LIBRARY_THAT_NOTES_SIZES_UNIT, for_the_probes(text)))
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:

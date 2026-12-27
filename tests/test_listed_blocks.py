@@ -407,3 +407,10 @@ def test_blocks_of_any_size_are_known_from_the_calls(tmp_path, needs_cbmc, size)
 def test_blocks_by_size_need_an_own_allocator_behind_every_block(called, defined, offered):
     models = library_models(called, defined, malloc_may_fail=False, objects=lambda: NO_ARRAY)
     assert models is not None and (models.with_blocks_by_size is not None) == offered and not models.sizes_are_listed
+def test_a_size_in_a_check_of_lean_c_says_nothing_about_the_blocks(tmp_path, needs_cbmc):
+    check = "__CPROVER_assert(__VERIFIER_element_fits(block, block, 0, 0, sizeof(char *)), \"inside\");"
+    declared = "_Bool __VERIFIER_element_fits(const char *, const char *, const char *, unsigned long, unsigned long);"
+    (tmp_path / "unit.c").write_text(f"#include <stdlib.h>\n{declared}\nint main(void)\n{{\n{USE_OF_A_TYPE % 'n'}    {check}\n    return 0;\n}}\n")
+    assert blocks_of_any_size([symbol_table(tmp_path, "unit.c")]) is BlocksOfAnySize.WITHOUT_POINTERS
+
+

@@ -12,7 +12,7 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import MODES, VERIFY_MODES
 from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, library_models, model_sections
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
-from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT, ProgramInputs, with_library_models
+from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT, ProgramInputs, texts_that_note_sizes, with_library_models
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.cbmc.vacuity_sites import SITE_ID_INFIX
 from leanc.foundation.status import Outcome, Status
@@ -99,6 +99,16 @@ def test_only_the_verify_runs_scan_the_texts_that_the_calls_check(tmp_path):
         assert {mode: inputs.for_mode(mode)[:2] for mode in MODES} == {mode: ("vacuity.i" if mode == "vacuity" else "verify.i", "other.i") for mode in MODES}
         assert all((text in read) == (mode in VERIFY_MODES or not reads_another_text) for mode, read in texts.items())
         assert {_with_the_checks_of(text, read) for [read] in texts.values()} == {text}
+
+
+def test_the_search_for_block_sizes_reads_the_checks_as_the_probes_do(tmp_path):
+    ctx = _context(tmp_path, "count_zeros_harness")
+    prepared = ProgramInputs(
+        as_preprocessed=(), verify=("verify.i",), vacuity=("vacuity.i",), sites=(), library=("arrays.i", "other.i"), read_by_the_probes={"arrays.i": "short.i"},
+    )
+    text = library_models({"puts", TEXT_ENDS}, (), malloc_may_fail=False, objects=lambda: None).text
+    *units, models = texts_that_note_sizes(ctx, with_library_models(ctx, prepared, "the models of the verify run"), text)
+    assert units == ["verify.i", "short.i", "other.i"] and Path(models).read_text(encoding="utf-8") == for_the_probes(text) != text
 
 
 def _with_the_checks_of(text: str, read: str) -> str:

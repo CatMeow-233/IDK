@@ -31,6 +31,7 @@ CONSTANT_ID = "constant"
 ADDRESS_ID = "address_of"
 SIDE_EFFECT_ID, STATEMENT_EXPRESSION = "side_effect", "statement_expression"
 OF_LEAN_C = (INSERTED_PREFIX, "__VERIFIER_", "__CPROVER_assert")
+SIZES_OF_LEAN_C = frozenset({ELEMENT_FITS})
 COMPOUND_LITERAL_ID = "compound_literal"
 ALLOCATE_STATEMENT = "allocate"
 STRUCT_TAG = "struct_tag"
@@ -265,7 +266,7 @@ def blocks_of_any_size(tables: Iterable[SymbolTable]) -> BlocksOfAnySize:
         for symbol in table.values():
             if symbol.is_type or symbol.name.startswith(CPROVER_PREFIX):
                 continue
-            elements += [_holds_a_pointer(types, node) for node in _measured_types(symbol.value_node)]
+            elements += [_holds_a_pointer(types, node) for node in _measured_types(symbol.value_node, SIZES_OF_LEAN_C)]
             sizes_are_open |= any(is_ours and (not sizes or prod(map(_constant, sizes)) >= UNKNOWN_SIZE) for sizes, is_ours in _allocations(symbol.value_node))
     if not sizes_are_open:
         return BlocksOfAnySize.NONE
@@ -309,7 +310,7 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             if symbol.type_id in SEQUENCE_TYPES | RECORD_TAG_TYPES:
                 elements.append(_element(types, symbol.type_node))
             elements += [_element(types, node) for node in [*literals, *_addressed_objects(parts)]]
-            measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined | {ELEMENT_FITS})
+            measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined | SIZES_OF_LEAN_C)
             whole = [node for node in (symbol.type_node, *literals) if node_id(node) in RECORD_TAG_TYPES]
             measured_elements += [_array_element(types, node) for node in measured]
             moved += [_array_element(types, node) for node in _moved_types(value)]
