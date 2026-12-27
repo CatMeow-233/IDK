@@ -31,9 +31,10 @@ from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
+from leanc.rules.float_updates import float_updates
 from leanc.rules.folded_literals import refuse_folded_literals
 from leanc.rules.initialisers import refuse_misread_initialisers
-from leanc.rules.inserted_checks import INSERTED_NAME_RE, INSERTED_PREFIX
+from leanc.rules.inserted_checks import COMMENT_START, INSERTED_NAME_RE, INSERTED_PREFIX
 from leanc.rules.loop_exits import loop_exits
 from leanc.rules.loop_headers import refuse_jumps_in_loop_headers
 from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
@@ -41,9 +42,11 @@ from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
 )
 from leanc.rules.named_arrays import library_access_checks
+from leanc.rules.narrow_steps import narrow_steps
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
+from leanc.rules.pointer_differences import pointer_differences
 from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
@@ -110,7 +113,7 @@ ClangRunner = Callable[[str, list[str], Limits], ProcResult]
 
 
 def _in_parentheses(checks: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
-    return tuple(Wrap(check.begin, check.end, "(", ")") for check in checks)
+    return tuple(Wrap(check.begin, check.end, "(", ")") for check in checks if check.opening != COMMENT_START)
 
 
 @dataclass(frozen=True)
@@ -184,6 +187,7 @@ class _Insertions:
     named_arrays: tuple[Wrap, ...] = ()
     pointed_elements: tuple[Wrap, ...] = ()
     array_flows: frozenset[str] = frozenset()
+    steps: tuple[Wrap, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> _Insertions | None:
         if not asked.are_made:
@@ -224,7 +228,7 @@ class _Insertions:
             for check in write.checks
         )
         around = (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
-        return wrapped(text, (*around, *self.named_arrays, *self.pointed_elements, *exact))
+        return wrapped(text, (*around, *self.named_arrays, *self.pointed_elements, *exact, *self.steps))
 
 
 @dataclass(frozen=True)
@@ -367,10 +371,13 @@ class _Unit:
             *pointer_checks(root),
             *whole_pointer_checks(root),
         )
-        mandatory = (*quotient_checks(code, read_again), *other_checks)
+
+        def mandatory_checks(inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
+            return *pointer_differences(root, view), *quotient_checks(code, inserted), *float_updates(code, inserted), *other_checks
+
+        mandatory = mandatory_checks(read_again)
         behind_pointers = (
-            None if checks is None else _PointerChecks(checks, (*quotient_checks(code, (*read_again, *checks)), *other_checks))
-            for checks in (pointers, copied_pointers)
+            None if checks is None else _PointerChecks(checks, mandatory_checks((*read_again, *checks))) for checks in (pointers, copied_pointers)
         )
         truth_values, writes, stores = truth_value_checks(code), literal_writes(code), pointer_stores(code)
         optional = (*conversions.checks, *products, *narrowings)
@@ -387,7 +394,7 @@ class _Unit:
         return _Insertions(
             changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
-            array_flows=accesses_by_the_library.flows,
+            array_flows=accesses_by_the_library.flows, steps=narrow_steps(code),
         )
 
     def read(self, text: str, root: dict, tree: Unit) -> ReadUnit:

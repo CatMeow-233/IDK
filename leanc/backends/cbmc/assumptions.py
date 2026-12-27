@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from leanc.backends.cbmc.bodiless import UNMODELLED_CONSEQUENCE
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation
 from leanc.backends.cbmc.static_state import static_state_statement
-from leanc.rules.library_models import TEXT_ENDS
+from leanc.rules.library_models import EXACT_QUOTIENTS, TEXT_ENDS
 from leanc.specs.model import InputBound
 from leanc.toolchain.context import BackendContext
 
@@ -109,7 +109,7 @@ def _model_statements(ctx: BackendContext) -> list[str]:
 
 
 def own_models_statements(functions: Sequence[str]) -> list[str]:
-    of_the_program = [name for name in functions if name != TEXT_ENDS]
+    of_the_program = [name for name in functions if name not in (TEXT_ENDS, *EXACT_QUOTIENTS)]
     return [f"{OWN_MODELS_TEXT}: {', '.join(of_the_program)}"] if of_the_program else []
 
 

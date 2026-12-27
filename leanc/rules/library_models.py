@@ -8,6 +8,7 @@ from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 __all__ = [
     "BYTE_ARRAY_BUILT_INS",
     "CHARACTER_TABLE",
+    "EXACT_QUOTIENTS",
     "ERRNO_FUNCTION",
     "FLOATING_FUNCTIONS",
     "FORMAT_ARGUMENT",
@@ -48,6 +49,7 @@ FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1, "sprintf": 1, "snprintf": 2}
 TEXT_WRITERS: frozenset[str] = frozenset({"sprintf", "snprintf"})
 TEXT_READERS: frozenset[str] = frozenset({"puts", "fputs"}) | (NUMBER_FUNCTIONS - QUOTIENT_FUNCTIONS) | C23_STRING_TO_NUMBER_FUNCTIONS
 TEXT_ENDS, HIDDEN_PLACE = "__VERIFIER_text_ends", "__VERIFIER_hidden_place"
+EXACT_QUOTIENTS = ("__VERIFIER_quotientf", "__VERIFIER_quotient")
 TEXT_SCAN, NUMBER_READER = "leanc_text_ends_in_array", "leanc_string_to_number"
 LOOP_OF_THE_TEXT_CHECK, LOOP_OF_THE_ARRAY_CHECK = f"{TEXT_SCAN}.0", "__VERIFIER_text_fits.0"
 LOOP_OF_THE_STORED_CHECK = "__VERIFIER_chosen_text_fits.0"
@@ -65,7 +67,7 @@ READERS_OF_THEIR_ARGUMENTS: frozenset[str] = frozenset(
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strcat", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
-        "fputs", "fputc", "__atomic_test_and_set", TEXT_ENDS, *FORMAT_ARGUMENT, *SAME_MODEL, *OWN_ALLOCATORS, *MEMORY_WRITERS,
+        "fputs", "fputc", "__atomic_test_and_set", TEXT_ENDS, *EXACT_QUOTIENTS, *FORMAT_ARGUMENT, *SAME_MODEL, *OWN_ALLOCATORS, *MEMORY_WRITERS,
         CHARACTER_TABLE, *CHARACTER_FUNCTIONS, *NUMBER_FUNCTIONS, *C23_STRING_TO_NUMBER_FUNCTIONS,
     }
 )

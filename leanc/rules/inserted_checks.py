@@ -9,6 +9,7 @@ __all__ = [
     "BEYOND_THE_FLOAT",
     "BEYOND_THE_NARROW_TYPE",
     "BYTE",
+    "COMMENT_START",
     "CUT_POINTER",
     "CHECKED_VALUE",
     "INSERTED_NAME_RE",
@@ -39,11 +40,13 @@ __all__ = [
     "places_are_apart",
     "size_in_bytes",
     "size_of_an_element",
+    "taken_out",
     "without_inserted_sizes",
 ]
 
 INSERTED_PREFIX, BYTE = "lean_c_", "unsigned char"
 INSERTED_NAME_RE = re.compile(rf"(?<![\w$]){INSERTED_PREFIX}\w*")
+COMMENT_START, COMMENT_END = "/* ", " */"
 SIZE_MARK = f"/*{INSERTED_PREFIX}size*/"
 INSERTED_SIZE_RE = re.compile(rf"{re.escape(SIZE_MARK)}.*?{re.escape(SIZE_MARK)}")
 CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = f"{INSERTED_PREFIX}value", f"{INSERTED_PREFIX}left", f"{INSERTED_PREFIX}right"
@@ -109,6 +112,13 @@ def checked_byte(place: dict, condition: str, failure: str) -> Wrap:
 
 def checked_place(place: dict, type_name: str, condition: str, failure: str) -> Wrap:
     return _around(place, f"(*({{ {type_name} *{CHECKED_VALUE} = ({type_name} *)&(", f"{_asserted(condition, failure)})")
+
+
+def taken_out(code: bytes, begin: int, end: int, operator: str) -> Wrap | None:
+    if code[begin:end].strip() != operator.encode():
+        return None
+    start = code.index(operator.encode(), begin)
+    return Wrap(start, start + len(operator.removesuffix("=")), COMMENT_START, COMMENT_END)
 
 
 def copied(code: str) -> str:

@@ -1115,6 +1115,36 @@ __CPROVER_HIDE:;
 }
 #pragma CPROVER check pop
 
+#line 1 "<builtin-library-__VERIFIER_quotientf>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "div-by-zero"
+#pragma CPROVER check disable "float-overflow"
+#pragma CPROVER check disable "nan"
+float __VERIFIER_quotientf(float dividend, float divisor, float quotient)
+{
+__CPROVER_HIDE:;
+    static char probe[2];
+    const char *place = probe + (dividend != divisor), *same_place = place;
+    return __CPROVER_array_equal(place, same_place) ? (float)((double)dividend / (double)divisor) : quotient;
+}
+#pragma CPROVER check pop
+
+#line 1 "<builtin-library-__VERIFIER_quotient>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "div-by-zero"
+#pragma CPROVER check disable "float-overflow"
+#pragma CPROVER check disable "nan"
+double __VERIFIER_quotient(double dividend, double divisor, double quotient)
+{
+__CPROVER_HIDE:;
+    static char probe[2];
+    const char *place = probe + (dividend != divisor), *same_place = place;
+    return __CPROVER_array_equal(place, same_place) ? (double)((__float128)dividend / (__float128)divisor) : quotient;
+}
+#pragma CPROVER check pop
+
 #line 1 "<builtin-library-isalnum>"
 static int leanc_character_class(int c, int bit);
 

@@ -2,22 +2,39 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator
+from ctypes import c_float
 from dataclasses import replace
+from fractions import Fraction
+from typing import NamedTuple
 
 from leanc.rules.clang_nodes import BINARY_OPERATOR, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, UNEVALUATED
 from leanc.rules.clang_tree import (
     CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES, Wrap, children, end_offset, nodes, source_offset, spelled_type, wrapped,
 )
 from leanc.rules.constant_values import DOUBLE, FLOAT, EvaluatedCode
-from leanc.rules.inserted_checks import INSERTED_PREFIX, copied
+from leanc.rules.inserted_checks import INSERTED_PREFIX, copied, taken_out
+from leanc.rules.library_models import EXACT_QUOTIENTS
 
-__all__ = ["DIVIDED_IN_PLACE", "DIVIDED_VECTORS", "DIVIDEND", "DIVISOR", "UNSURE_QUOTIENT", "quotient_checks"]
+__all__ = [
+    "DIVIDED_IN_PLACE", "DIVIDED_VECTORS", "DIVIDEND", "DIVISOR", "UNSURE_QUOTIENT", "is_folded_wrongly", "may_be_read_again", "quotient_checks", "quotient_in_place",
+    "read_again",
+]
+
+
+class Mantissa(NamedTuple):
+    bits: int
+    smallest_exponent: int
+
 
 DIVIDEND, DIVISOR, QUOTIENT = f"{INSERTED_PREFIX}dividend", f"{INSERTED_PREFIX}divisor", f"{INSERTED_PREFIX}quotient"
 SMALLEST_NORMAL = {FLOAT: "0x1p-126f", DOUBLE: "0x1p-1022"}
 SUFFIX = {FLOAT: "f", DOUBLE: ""}
 SMALLEST_NORMAL_VALUE = {FLOAT: 2.0**-126, DOUBLE: 2.0**-1022}
 SURE_DIVISOR = 0.5
+MANTISSA = {FLOAT: Mantissa(23, -126), DOUBLE: Mantissa(52, -1022)}
+BEYOND_EVERY_DOUBLE = 2**1024
+WIDER = {FLOAT: DOUBLE, DOUBLE: "__float128"}
+EXACT_QUOTIENT = dict(zip((FLOAT, DOUBLE), EXACT_QUOTIENTS))
 EXACT_MANTISSAS = (0.0, 0.5)
 INTEGER_TO_FLOAT, FLOAT_TO_FLOAT = "IntegralToFloating", "FloatingCast"
 READ_AGAIN = CASTS | {
@@ -30,8 +47,8 @@ UNSURE_QUOTIENT = (
     "divisor lies between -0.5 and 0.5"
 )
 DIVIDED_IN_PLACE = (
-    "CBMC may round the quotient of `{code}` wrongly (subnormal dividend, divisor between -0.5 and 0.5), and Lean C cannot check it in place; "
-    "write `x = x / y` instead of `x /= y`"
+    "CBMC may round the quotient of `{code}` wrongly (a subnormal dividend with a divisor between -0.5 and 0.5, or two numbers that it knows), and "
+    "Lean C cannot check it in place; write `x = x / y` instead of `x /= y`"
 )
 DIVIDED_VECTORS = (
     "`{code}` divides vectors: CBMC may round an element wrongly (subnormal dividend, divisor between -0.5 and 0.5), and Lean C checks only the "
@@ -67,60 +84,109 @@ def _is_a_sure_divisor(code: EvaluatedCode, divisor: dict) -> bool:
     return _is_whole(divisor)
 
 
-def _divisions(code: EvaluatedCode) -> Iterator[tuple[dict, str]]:
-    for node in code.executed:
-        in_place = node["kind"] == COMPOUND_ASSIGNMENT and node["opcode"] == "/="
+def _divisions(code: EvaluatedCode) -> Iterator[tuple[dict, str, bool]]:
+    for node, is_constant in code.evaluated:
+        in_place = node["kind"] == COMPOUND_ASSIGNMENT and node["opcode"] == "/=" and spelled_type(node.get("type")) not in code.integers
         if in_place or (node["kind"] == BINARY_OPERATOR and node["opcode"] == "/"):
             kind = spelled_type(node.get("computeResultType") or node.get("type"))
-            if VECTOR in kind and any(name in kind for name in SMALLEST_NORMAL):
+            if VECTOR in kind and not is_constant and any(name in kind for name in SMALLEST_NORMAL):
                 raise code.refusal(DIVIDED_VECTORS, node)
             if kind in SMALLEST_NORMAL:
-                yield node, kind
+                yield node, kind, is_constant
 
 
-def _assertion(dividend: str, kind: str) -> str:
+def is_folded_wrongly(dividend: float, divisor: float, kind: str) -> bool:
+    if not divisor or not math.isfinite(dividend) or not math.isfinite(divisor):
+        return False
+    (numerator, unit), (denominator, other) = (_significand(abs(value), kind) for value in (dividend, divisor))
+    scale, more_bits = Fraction(2) ** (unit - other), 2 * MANTISSA[kind].bits
+    exact, folded = Fraction(numerator, denominator) * scale, Fraction((numerator << more_bits) // denominator, 1 << more_bits) * scale
+    return exact < BEYOND_EVERY_DOUBLE and _rounded(exact, kind) != _rounded(folded, kind)
+
+
+def _significand(value: float, kind: str) -> tuple[int, int]:
+    bits, smallest_exponent = MANTISSA[kind]
+    unit = max(math.frexp(value)[1] - 1, smallest_exponent) - bits
+    return int(Fraction(value) / Fraction(2) ** unit), unit
+
+
+def _rounded(value: Fraction, kind: str) -> float:
+    return float(value) if kind == DOUBLE else c_float(float(value)).value
+
+
+def _may_be_folded_wrongly(code: EvaluatedCode, dividend: dict, divisor: dict, kind: str) -> bool:
+    values = code.value(dividend), code.value(divisor)
+    if None not in values:
+        return is_folded_wrongly(*map(float, values), kind)
+    return values[0] != 0 and (values[1] is None or abs(math.frexp(values[1])[0]) not in EXACT_MANTISSAS)
+
+
+def _assertion(kind: str) -> str:
     suffix = SUFFIX[kind]
-    is_subnormal = f"{dividend} != 0 && __CPROVER_fabs{suffix}({dividend}) < {SMALLEST_NORMAL[kind]}"
+    is_subnormal = f"{DIVIDEND} != 0 && __CPROVER_fabs{suffix}({DIVIDEND}) < {SMALLEST_NORMAL[kind]}"
     is_small = f"{DIVISOR} != 0 && __CPROVER_fabs{suffix}({DIVISOR}) < {SURE_DIVISOR}{suffix}"
-    return f'__CPROVER_assert(!({is_subnormal} && {is_small}), "{UNSURE_QUOTIENT}")'
+    return f'__CPROVER_assert(!({is_subnormal} && {is_small}), "{UNSURE_QUOTIENT}"); '
 
 
-def _may_be_read_again(place: dict) -> bool:
+def _exact(kind: str) -> str:
+    function = EXACT_QUOTIENT[kind]
+    return f"{kind} {function}({kind}, {kind}, {kind}); {function}({DIVIDEND}, {DIVISOR}, {QUOTIENT}); }})"
+
+
+def may_be_read_again(place: dict) -> bool:
     return all(node["kind"] in READ_AGAIN and node.get("opcode") not in EFFECTS for node in nodes(place))
 
 
-def _read_again(text: str, place: dict, inserted: tuple[Wrap, ...]) -> str:
+def read_again(text: str, place: dict, inserted: tuple[Wrap, ...]) -> str:
     begin, end = source_offset(place), end_offset(place)
     inside = [replace(wrap, begin=wrap.begin - begin, end=wrap.end - begin) for wrap in inserted if begin <= wrap.begin and wrap.end <= end]
-    return wrapped(text.encode("utf-8")[begin:end].decode("utf-8"), inside).replace("\n", " ")
+    return copied(wrapped(text.encode("utf-8")[begin:end].decode("utf-8"), inside).replace("\n", " "))
 
 
-def _in_place(code: EvaluatedCode, node: dict, kind: str, inserted: tuple[Wrap, ...]) -> Wrap:
+def quotient_in_place(kind: str, dividend: str, assertion: str = "") -> tuple[str, str]:
+    return f"({{ {kind} {DIVIDEND} = ({dividend}), {DIVISOR} = (", f"), {QUOTIENT} = {DIVIDEND} / {DIVISOR}; {assertion}{_exact(kind)}"
+
+
+def _in_place(code: EvaluatedCode, node: dict, kind: str, assertion: str, inserted: tuple[Wrap, ...]) -> tuple[Wrap, Wrap]:
     target, divisor = children(node)
-    if not _may_be_read_again(target):
+    slash = taken_out(code.text.encode("utf-8"), end_offset(target), source_offset(divisor), node["opcode"])
+    if slash is None or not may_be_read_again(target):
         raise code.refusal(DIVIDED_IN_PLACE, node)
-    dividend = f"({kind})({copied(_read_again(code.text, target, inserted))})"
-    return Wrap(
-        source_offset(divisor), end_offset(divisor), f"({{ {kind} {DIVISOR} = (", f"); {_assertion(dividend, kind)}; {DIVISOR}; }})"
-    )
+    around = quotient_in_place(kind, read_again(code.text, target, inserted), assertion)
+    return slash, Wrap(source_offset(divisor), end_offset(divisor), *around)
 
 
-def _between(node: dict, kind: str) -> tuple[Wrap, Wrap]:
+def _between(node: dict, kind: str, assertion: str) -> tuple[Wrap, Wrap]:
     dividend, divisor = children(node)
     return (
         Wrap(source_offset(dividend), end_offset(dividend), f"({{ {kind} {DIVIDEND} = (", f"), {DIVISOR}, {QUOTIENT} = {DIVIDEND}"),
-        Wrap(source_offset(divisor), end_offset(divisor), f"({DIVISOR} = (", f")); {_assertion(DIVIDEND, kind)}; {QUOTIENT}; }})"),
+        Wrap(source_offset(divisor), end_offset(divisor), f"({DIVISOR} = (", f")); {assertion}{_exact(kind)}"),
     )
+
+
+def _constant_quotient(code: EvaluatedCode, node: dict, kind: str) -> tuple[Wrap, ...]:
+    values = [code.value(operand) for operand in children(node)]
+    begin, end = source_offset(node), end_offset(node)
+    if None not in values:
+        is_wrong = is_folded_wrongly(*map(float, values), kind)
+        return (Wrap(begin, end, "(0 ? ", f" : {code.value(node).hex()}{SUFFIX[kind]})"),) if is_wrong else ()
+    wider = f"({WIDER[kind]})("
+    return (Wrap(begin, end, f"(({kind})(", "))"), *(Wrap(source_offset(part), end_offset(part), wider, ")") for part in children(node)))
 
 
 def quotient_checks(code: EvaluatedCode, inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
-    for node, kind in _divisions(code):
+    for node, kind, is_constant in _divisions(code):
         dividend, divisor = children(node)
-        if _is_never_subnormal(code, dividend, kind) or _is_a_sure_divisor(code, divisor):
+        if is_constant:
+            checks += _constant_quotient(code, node, kind)
             continue
+        if not _may_be_folded_wrongly(code, dividend, divisor, kind):
+            continue
+        is_sure = _is_never_subnormal(code, dividend, kind) or _is_a_sure_divisor(code, divisor)
+        assertion = "" if is_sure else _assertion(kind)
         if node["kind"] == COMPOUND_ASSIGNMENT:
-            checks.append(_in_place(code, node, kind, inserted))
+            checks += _in_place(code, node, kind, assertion, inserted)
         else:
-            checks += _between(node, kind)
+            checks += _between(node, kind, assertion)
     return tuple(checks)
