@@ -190,6 +190,7 @@ LAID_OVER = {
     "struct { char data[12], more[8]; } f = {{0}, {0}}; struct cell c = {f.data}; struct head@ *in = c.data; strcat(in->tag, \"abc\"); strcat(in->text, text);": 3, "struct { char data[8], more[8]; } f = {{0}, {0}}; struct cell c = {f.data}; struct head@ *in = c.data; strcat(in->text, \"\");": 0,
 }
 BACK_TO_THE_STRUCT = {
+    "struct view v = {t->list}; struct person one = {\"ab\", \"y\", 1}, *who = b < 9 ? &one : v.who; strcat(who->city, text);": 6,
     "struct person *q = (struct person *)t->list[1].name; strcat(q->city, text);": 6, "char *l[1] = {t->list[1].name}; struct person *q = (struct person *)l[0]; strcat(q->city, text);": 6,
     "struct { struct person *who; } c = {(struct person *)&t->list[1].name}; strcat(c.who->city, text);": 6, "union { int number; char key[4]; struct { char key[4], value[8]; } pair; } u = {.pair = {\"ab\", \"\"}}, *w = (void *)u.key; strcat(w->pair.value, text);": 7,
     "struct person *q = (struct person *)t->list[2].name; strcat(q[b - 1].city, \"a\");": 1, "char *l[1] = {t->list[2].name}; struct person *q = (struct person *)l[0]; strcat(q[b - 1].city, \"a\");": 1,
