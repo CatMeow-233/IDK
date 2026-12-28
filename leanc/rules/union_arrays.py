@@ -19,7 +19,7 @@ from leanc.rules.memory_places import STRING_LITERAL
 from leanc.rules.pointer_bytes import library_name
 from leanc.rules.retyped_pointers import PointerReads, pointers_beside_others, pointers_between_units, pointers_read_as_others
 
-__all__ = ["ADDED_MEMBER", "CAST", "MARK_OF_AN_ADDED_RECORD", "MISREAD_UNION", "START_OF_A_STRUCT", "UnionText", "UnionTexts", "union_texts"]
+__all__ = ["ADDED_MEMBER", "CAST", "MARK_OF_AN_ADDED_RECORD", "MISREAD_UNION", "NO_END", "START_OF_A_STRUCT", "UnionText", "UnionTexts", "union_texts"]
 
 ADDED_MEMBER = f"{INSERTED_PREFIX}union_"
 MARK_OF_AN_ADDED_RECORD, START_OF_A_STRUCT = f"{ADDED_MEMBER}mark_", f"{ADDED_MEMBER}start_"
@@ -37,6 +37,7 @@ CAST = (
     "CBMC cannot convert `{code}`: Lean C sets the members of this union apart in the copy that CBMC reads; name the member instead, as in "
     "`({union}){{.{member} = ...}}`"
 )
+NO_END = "the end of the declaration `{code}` cannot be found; write a `;` behind it"
 _DECLARATION_TOKEN_RE = re.compile(rf"{LITERAL}|(?P<open>[({{[])|(?P<close>[)}}\]])|(?P<end>;)")
 _NEXT_RE = re.compile(r"[\s;]*")
 _ONLY_ZEROS_RE = re.compile(r"[{}0\s]*")
@@ -97,9 +98,11 @@ class _Unit:
         depth = 0
         for token in _DECLARATION_TOKEN_RE.finditer(self.code, begin):
             depth += (token["open"] is not None) - (token["close"] is not None)
+            if depth < 0:
+                break
             if token["end"] and depth == 0:
                 return token.end()
-        raise RefusedCode(f"the end of the declaration `{shortened(self.code[begin:])}` cannot be found", begin)
+        raise RefusedCode(NO_END.format(code=shortened(self.code[begin:])), begin)
 
     def name_in_the_union(self, member: dict) -> str:
         if member.get("name"):

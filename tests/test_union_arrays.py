@@ -21,7 +21,7 @@ from leanc.backends.cbmc.symbol_records import cbmc_records, misread_unions
 from leanc.foundation.status import Outcome
 from leanc.rules.array_check_functions import ARRAY_STORED
 from leanc.rules.record_layout import compare_layouts
-from leanc.rules.union_arrays import ADDED_MEMBER, CAST, MISREAD_UNION
+from leanc.rules.union_arrays import ADDED_MEMBER, CAST, MISREAD_UNION, NO_END
 from leanc.toolchain.tools import find_cbmc
 
 TYPES = """# 1 "src/impl.c"
@@ -410,6 +410,11 @@ def test_a_cast_to_a_union_names_the_member(tmp_path):
         assert is_refused_at(problem, 2, CAST.format(code=cast, member=member, union="union message")), problem
     for accepted in ("(union message){.text = t}", "(union number)5u"):
         converted(tmp_path, text.replace("CAST", accepted).replace("RESULT", accepted[1:].partition(")")[0]))
+
+
+def test_a_member_that_no_semicolon_ends_is_refused(tmp_path):
+    problem = checked_text(tmp_path, '# 1 "src/impl.c"\nunion box { int cells[2]; int sum } box;\nint f(void) { return box.sum; }\n', ()).text
+    assert is_refused_at(problem, 1, NO_END.partition("`")[0]) and "int sum } box;" in problem.summary, problem
 
 
 @pytest.mark.parametrize("members", ["int length; byte letters[40];", "byte letters[40]; int length;"])
