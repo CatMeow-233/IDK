@@ -134,7 +134,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 * **CBMC 也必須有的執行**：重放之後，`cbmc` 關卡在 CBMC 的公式中尋找其中最多 16 次執行到底的執行：同樣的 `nondet_*` 值，而且直到 `main()` 結束，harness 斷言中與它的變數在探針處同樣的數值、同樣多個。少了一次就是 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-path` 寫明輸入，以及 CBMC 沒有算出的第一個數值與它的位置，
   因為 CBMC 的結論涵蓋每一次執行。`details.native_paths` 為 `compared` / `missing`，或以 `not_compared` 寫明為什麼沒有比較（沒有數值可比、太耗時、沒有重放），這不改變狀態。
   不比較的數值：指標、`long double`；探針處變數中的列舉、位元欄位、union 成員、`register` 變數、標籤有兩個定義的 struct、陣列第 8 個之後的元素與第 32 個之後的數值；一次執行中第 128 個之後的數值；harness 看不到的數值。
-* **反例的輸入也重放**：`details.counterexamples_natively` 與每個反例的說明寫明編譯後的程式用同樣的輸入是否也失敗；重放檢查不到的性質（記憶體洩漏、無號溢位、轉換、浮點溢位、NaN、指標運算、列舉範圍，以及 harness 自己程式碼中的溢位、除法、移位與索引）不寫「不失敗」。狀態仍是 `COUNTEREXAMPLE_FOUND`：從未設定的記憶體、sanitizer 不回報的未定義行為，或 CBMC 算錯的值，都可能使編譯後的程式不失敗。
+* **反例的輸入也重放**：`details.counterexamples_natively` 與每個反例的說明寫明編譯後的程式用同樣的輸入是否也失敗；重放檢查不到的性質（記憶體洩漏、無號溢位、轉換、同一物件內越過成員陣列、浮點溢位、NaN、指標運算、列舉範圍，以及 harness 自己程式碼中的溢位、除法、移位與索引）不寫「不失敗」。狀態仍是 `COUNTEREXAMPLE_FOUND`：從未設定的記憶體、sanitizer 不回報的未定義行為，或 CBMC 算錯的值，都可能使編譯後的程式不失敗。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、

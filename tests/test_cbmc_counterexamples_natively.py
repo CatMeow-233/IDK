@@ -20,6 +20,7 @@ LEAK = twice("int *room = malloc(sizeof *room);\n    if (value != 7)\n        fr
 UNSIGNED = twice("unsigned many = (unsigned)value * 1000000000u;\n    return value * 2 + (many == 1);")
 NARROWED = twice("signed char low = (signed char)(value * 40);\n    (void)low;\n    return value * 2;")
 TOO_LARGE = twice("int most = INT_MAX - 6 + value;\n    (void)most;\n    return value * 2;")
+PAST_A_MEMBER = twice("struct { int room[4], next; } all = {0};\n    int *first = all.room;\n    first[value % 5] = 1;\n    return value * 2;")
 INFINITE = twice("double most = 1e308 * value;\n    (void)most;\n    return value * 2;")
 IN_THE_HARNESS = SIMPLE.replace("return 0;", "int most = 2147483640 + value;\n    (void)most;\n    return 0;")
 
@@ -53,6 +54,7 @@ def test_a_counterexample_says_what_the_compiled_program_does_with_its_inputs(so
         ("unsigned-overflow", SIMPLE, UNSIGNED, None),
         ("conversion", SIMPLE, NARROWED, None),
         ("float-overflow", SIMPLE, INFINITE, None),
+        ("bounds", SIMPLE, PAST_A_MEMBER, None),
         ("signed-overflow", IN_THE_HARNESS, SOURCE, None),
         ("signed-overflow", SIMPLE, TOO_LARGE, True),
     ],

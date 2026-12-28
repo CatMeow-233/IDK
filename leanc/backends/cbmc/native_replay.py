@@ -45,6 +45,9 @@ from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import MIB, WALL_SECONDS_PER_CPU_SECOND, Limits, ProcResult
 from leanc.foundation.sandbox import SandboxMounts
 from leanc.rules.clang_tree import RefusedCode
+from leanc.rules.inserted_checks import (
+    CUT_POINTER, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END,
+)
 from leanc.rules.preprocessor import Origin
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 
@@ -93,6 +96,7 @@ RUNTIME_FLAGS = ("-std=c17", "-O0", "-fno-builtin", "-c", "-o")
 WRAP_FLAGS = tuple(f"-Wl,--wrap={name}" for name in ("main", "malloc", "calloc", "realloc"))
 CHECKED_IN_ALL_CODE = frozenset({"assertion", "pointer_dereference", "precondition_instance"})
 CHECKED_IN_EDITABLE_CODE = frozenset({"array_bounds", "division-by-zero", "undefined-shift"})
+WITHIN_ONE_OBJECT = (OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END, CUT_POINTER)
 SIGNED_ARITHMETIC_RE = re.compile(r"arithmetic overflow on signed (?!.*type conversion)")
 FAILED_CHECK_RE = re.compile(r"LEANC-REPLAY-FAILED (?P<file>[^:]*):(?P<line>[0-9]*):(?P<text>.*)")
 
@@ -405,6 +409,8 @@ def _is_checked_natively(result: dict, editable: Collection[str]) -> bool:
     if location is None or location.file is None or is_cprover_pseudo_file(location.file):
         return False
     description = str(result.get("description"))
+    if description.startswith(WITHIN_ONE_OBJECT):
+        return False
     kind = property_class(result.get("property"), description)
     in_editable_code = kind in CHECKED_IN_EDITABLE_CODE or SIGNED_ARITHMETIC_RE.match(description) is not None
     return kind in CHECKED_IN_ALL_CODE or (location.file in editable and in_editable_code)
