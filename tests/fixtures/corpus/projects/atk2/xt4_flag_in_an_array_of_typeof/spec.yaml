@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: xt4-flag-in-an-array-of-typeof
+version: 1
+title: Read the flags of a message
+requirement: |
+  Copy the two flag bytes of a message and count the flags that are set.
+language: {name: c, standard: c17}
+target:
+  function: message_flags
+  signature: "int message_flags(const uint8_t *bytes, struct flags *flags)"
+  returns: {type: "int", description: "the number of flags that are set"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

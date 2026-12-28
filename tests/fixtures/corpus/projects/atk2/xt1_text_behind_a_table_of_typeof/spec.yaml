@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: xt1-text-behind-a-table-of-typeof
+version: 1
+title: Add a word to one column of a label
+requirement: |
+  Add the word for the column to its text: the first column is short, the second is long.
+language: {name: c, standard: c17}
+target:
+  function: label_mark
+  signature: "int label_mark(struct label *label, unsigned column)"
+  returns: {type: "int", description: "the number of letters of the column"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]
