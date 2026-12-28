@@ -46,12 +46,14 @@ _BRACKET_RE = re.compile(rf"{LITERAL}|(?P<open>\[)|(?P<close>\])")
 _BRACKET_OR_DIVISION_RE = re.compile(rf"{_BRACKET_RE.pattern}|(?P<division>/)")
 _LENGTH_RE = re.compile(r"\[(\d+)\]")
 _SIZEOF_RE = re.compile(r"\bsizeof\s*(?:\([^()]*\)|\w+)")
+_SIZE_RE = re.compile(r"\b(?:sizeof|_Alignof|__alignof(?:__)?|__builtin_offsetof)\b\s*(?:(?P<open>\()|[*&\s]*\w+(?:\s*(?:\.|->)\s*\w+|\[[^][]*\])*)")
+_PARENTHESIS_RE = re.compile(rf"{LITERAL}|(?P<open>\()|(?P<close>\))")
 _OBJECT_SIZE_RE = re.compile(r"\b(?:__CPROVER_OBJECT_SIZE|__builtin_(?:dynamic_)?object_size)\b")
 
 
-def _end_of_a_length(code: str, begin: int) -> int:
+def _end_of_a_length(code: str, begin: int, brackets: re.Pattern[str] = _BRACKET_RE) -> int:
     depth = 1
-    for bracket in _BRACKET_RE.finditer(code, begin):
+    for bracket in brackets.finditer(code, begin):
         depth += (bracket["open"] is not None) - (bracket["close"] is not None)
         if depth == 0:
             return bracket.start()
@@ -103,6 +105,14 @@ def _names_a_floating_number(code: str) -> bool:
     return _FLOATING_TYPE_RE.search(code) is not None or _FLOATING_NUMBER_RE.search(code) is not None
 
 
+def _without_sizes(length: str) -> str:
+    kept, end = [], 0
+    while (size := _SIZE_RE.search(length, end)) is not None:
+        kept.append(length[end : size.start()])
+        end = _end_of_a_length(length, size.end(), _PARENTHESIS_RE) + 1 if size["open"] else size.end()
+    return " ".join([*kept, length[end:]])
+
+
 def refuse_hidden_quotients(root: dict, text: str) -> None:
     code = without_directives(_code(text))
     if not _names_a_floating_number(code):
@@ -114,9 +124,9 @@ def refuse_hidden_quotients(root: dict, text: str) -> None:
             opened.append(token.end())
         elif token["close"] and len(opened) > 1:
             begin = opened.pop()
-            length = code[begin : token.start()]
-            if begin in divides and (_names_a_floating_number(length) or not floating.isdisjoint(WORD_RE.findall(length))):
-                raise MisreadCode(QUOTIENT_IN_A_LENGTH.format(length=shortened(length)), begin)
+            numbers = _without_sizes(code[begin : token.start()]) if begin in divides else ""
+            if _names_a_floating_number(numbers) or not floating.isdisjoint(WORD_RE.findall(numbers)):
+                raise MisreadCode(QUOTIENT_IN_A_LENGTH.format(length=shortened(code[begin : token.start()])), begin)
         elif token["division"] and token.start() not in shown:
             divides.add(opened[-1])
 

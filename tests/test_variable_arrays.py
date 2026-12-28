@@ -74,6 +74,7 @@ REFUSED = {
     "a quotient of variables in the length": ("float x[2] = {1, 3}; char a[(x[0] / v < 1) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(x[0] / v < 1) + 1")),
     "a quotient in a constant length": ("static char a[(int)(1.29f / 0.33f < 3.9) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(int)(1.29f / 0.33f < 3.9) + 1")),
     "a quotient that a cast makes floating": ("static char a[(int)((float)5 / 3) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(int)((float)5 / 3) + 1")),
+    "a floating quotient of a size": ("static char a[(int)(sizeof(double) / 3.0)]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(int)(sizeof(double) / 3.0)")),
     "a quotient in the length of a literal": ("char *a = (char[(int)(1.29f / 0.33f < 3.9) + 1]){0}; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(int)(1.29f / 0.33f < 3.9) + 1")),
     "a quotient as a designator": ("char a[3] = {[(int)(1.29f / 0.33f < 3.9)] = 1};", QUOTIENT_IN_A_LENGTH.format(length="(int)(1.29f / 0.33f < 3.9)")),
     "a quotient of a number in the length": ("char a[(v / .5 < 9) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(v / .5 < 9) + 1")),
@@ -85,6 +86,19 @@ def test_other_types_of_a_variable_size_are_refused(tmp_path, name):
     body, why = REFUSED[name]
     problem = checked_text(tmp_path, f"{START}int f(int v, unsigned at) {{ {body} return 0; }}\n", ()).text
     assert is_misread_at(problem, 3, why), problem
+
+
+LANES = f"{START}struct lane {{ double x[2]; int y; }}; static double table[4]; static struct lane lanes[3]; double half(int);\n"
+WHOLE_QUOTIENTS = [
+    "sizeof table / sizeof table[0]", "sizeof(table) / sizeof *table", "(sizeof(table) / sizeof((table)[0]))", "sizeof lanes[0].x / sizeof(double)", "32 / _Alignof(double)",
+    "sizeof(struct lane) / sizeof(((struct lane *)0)->x)", "__builtin_offsetof(struct lane, y) / 8", "sizeof(\")\") / 1", "sizeof(half(3) / 2.0) / 4",
+]
+
+
+@pytest.mark.parametrize("length", WHOLE_QUOTIENTS)
+def test_a_quotient_of_sizes_is_accepted_as_a_length(tmp_path, length):
+    text = f"{LANES}static int seen[{length}]; int f(int v) {{ int own[{length}] = {{v}}; return own[0] + seen[0]; }}\n"
+    assert converted(tmp_path, text) == text
 
 
 def test_cbmc_reads_other_rows_wrong_and_stops_at_a_pointer_to_them(tmp_path):
