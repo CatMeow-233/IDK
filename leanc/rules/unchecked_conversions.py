@@ -48,7 +48,7 @@ INCREMENTS = {"++": -1, "--": 0}
 BITWISE = frozenset({"&=", "|=", "^="})
 TOWARDS_ZERO = frozenset({">>=", "/=", "%="})
 WRAPPING = frozenset({"+=", "-=", "*="})
-NO_RECORD_ENDS, VECTOR = ("]", "*", ")"), "vector"
+NO_RECORD_ENDS, VECTOR = ("]", "*", ")"), "__vector_size__("
 READ_AS_WRITTEN = SELECTIONS | {MEMBER}
 CHANGED_IN_PLACE = (
     "CBMC does not report that the result of `{code}` does not fit the bit-field (check conversion of the spec); write `x = x + y` instead "

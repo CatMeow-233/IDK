@@ -78,6 +78,7 @@ CHANGING = """struct row { int head; float at[3]; double sum; };
 static float kept; static float next(void) { kept += 1; return 2.5f; } static double of(struct fields *s, int by) { s->unsigned_31 = s->unsigned_31 + by; return 2.5; }
 static double lifted(double *p) { *p += 1; return 4; } static float raised(float *p) { *p = *p + 1; return 4.0f; } static float counted(int *p) { *p += 8; return 2.5f; }
 """
+LANES = "int lanes __attribute__((vector_size(16))) = {d, 1.5, 2, 3};"
 FOLDED_WRONGLY = "(int)(a / b * 0x1p22f) & 3"
 
 
@@ -144,7 +145,7 @@ def test_a_number_that_does_not_fit_the_bit_field_is_reported(tmp_path, checks):
         for store in stores
         for value, fits in _limits(kind, width).items()
     ]
-    cases += [("s.unsigned_4 = (unsigned)d;", 17.5, True), ("int n = d; s.unsigned_4 = n;", 17.5, True), ("s.int_32 = d;", 2.0**31, False)]
+    cases += [("s.unsigned_4 = (unsigned)d;", 17.5, True), ("struct vector { unsigned n : 3; } v = {d};", 8.0, False), (LANES, 9.0, True), ("int n = d; s.unsigned_4 = n;", 17.5, True), ("s.int_32 = d;", 2.0**31, False)]
     functions = "".join(f"static void case_{index}(double d) {{ struct fields s = {{0}}; {store} }}\n" for index, (store, _, _) in enumerate(cases))
     calls = " ".join(f"case_{index}({value.hex()});" for index, (_, value, _) in enumerate(cases))
     text = f'# 1 "{SOURCE}"\n{DECLARATIONS}{functions}int main(void) {{ {calls} return 0; }}\n'
