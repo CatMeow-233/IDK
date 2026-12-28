@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import struct
 import subprocess
 from dataclasses import replace
 
@@ -17,7 +18,7 @@ from native_replay_support import (
     statement,
 )
 
-from leanc.backends.cbmc import native_replay, operand_conversions, run_cbmc
+from leanc.backends.cbmc import native_replay, operand_conversions, replay_harness, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NOTHING_REPLAYED
 from leanc.backends.cbmc.native_replay import (
     CONTRADICTION,
@@ -31,11 +32,13 @@ from leanc.backends.cbmc.native_replay import (
 )
 from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, Place, ValueKind, replay_inputs
-from leanc.backends.cbmc.replay_request import MAX_PATHS, MAX_REQUEST_BYTES
+from leanc.backends.cbmc.replay_request import MAX_PATHS, MAX_REQUEST_BYTES, MOST_NUMBERS_OF_A_RUN
+from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.foundation.models import StageResult
 from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import RefusedCode
+from leanc.rules.preprocessor import Origin
 from leanc.toolchain.context import leanc_runtime_dir
 
 RETURNED_PARAMETER = """#include "p.h"
@@ -126,16 +129,75 @@ def test_every_input_gets_the_value_that_cbmc_chose(tmp_path, needs_toolchain):
     assert replayed(result)["inputs"] > sum(replayed(result)["not_completed"].values())
 
 
-def test_one_changed_byte_of_an_input_is_noticed(tmp_path, monkeypatch, needs_toolchain):
+def test_one_changed_byte_of_an_input_is_noticed_where_no_other_input_reaches_the_probe(tmp_path, monkeypatch, needs_toolchain):
     def changed(trace, sites):
         read = replay_inputs(trace, sites)
         assert read.data.count(OTHER_LETTER[0]) <= 1
         return replace(read, data=read.data.replace(*OTHER_LETTER))
 
     monkeypatch.setattr(native_replay, "replay_inputs", changed)
-    result = run_cbmc(replay_project(tmp_path, EVERY_SOURCE))
-    assert replayed(result)["not_completed"] == {STOPPED_BECAUSE[62]: replayed(result)["inputs"]}
-    assert ": none of " in statement(result) and NOTHING_REPLAYED in statement(result)
+    found = contradiction(run_cbmc(replay_project(tmp_path, EVERY_SOURCE)), "CBMC reaches the LEANC_REACH at harness/h.c:")
+    assert "only with values that the compiled program does not have" in found and "stops at an assumption before it" in found
+
+
+@pytest.mark.parametrize(
+    ("condition", "exact", "outcome", "said"),
+    [
+        ("value == 7", True, Outcome.INCONCLUSIVE, "CBMC reaches the LEANC_REACH"),
+        ("value == 7", False, Outcome.PASS, "; no run came to the LEANC_REACH at harness/h.c:10"),
+        ("value > 0 && value < 9", True, Outcome.PASS, NATIVE_REPLAY_IS_EVIDENCE),
+    ],
+)
+def test_a_probe_counts_as_invented_only_where_every_run_stops_before_it(condition, exact, outcome, said, tmp_path, monkeypatch, needs_toolchain):
+    def with_a_value_that_the_harness_excludes(trace, sites):
+        read = replay_inputs(trace, sites)
+        return replace(read, data=read.data[:16] + struct.pack("<i", -5) + read.data[20:], exact=exact)
+
+    monkeypatch.setattr(native_replay, "replay_inputs", with_a_value_that_the_harness_excludes)
+    monkeypatch.setattr(native_replay, "constants_spelled_in", lambda texts: [])
+    monkeypatch.setattr(native_replay, "CHANGED_COPIES", 64 if exact and "<" in condition else 0)
+    result = run_cbmc(replay_project(tmp_path, SIMPLE.replace("value > 0 && value < 9", condition)))
+    assert result.outcome is outcome, result.summary
+    assert said in (result.summary if outcome is Outcome.INCONCLUSIVE else statement(result))
+
+
+def test_a_probe_without_a_mark_in_the_text_of_clang_is_not_judged(tmp_path, monkeypatch, needs_toolchain):
+    def without_an_input(trace, sites):
+        return replace(replay_inputs(trace, sites), data=struct.pack("<IIQ", 1, InputKind.UNKNOWN, 0))
+
+    monkeypatch.setattr(native_replay, "replay_inputs", without_an_input)
+    monkeypatch.setattr(replay_harness, "REACH_VERIFY_EXPANSION", "((void)1)")
+    result = run_cbmc(replay_project(tmp_path, SIMPLE))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert replayed(result)["probes_not_reached"] == [] and set(replayed(result)["not_completed"]) == {STOPPED_BECAUSE[62]}
+
+
+PLACED = """#include <stdint.h>
+int main(void)
+{
+    static _Alignas(ALIGNMENT) unsigned char pool[128];
+    int value = nondet_int();
+    LEANC_ASSUME(value > 0 && value < 9);
+    LEANC_ASSUME((uintptr_t)(pool + 16) % 4096 == 16);
+    LEANC_REACH("called");
+    assert(twice(value) == value + value);
+    return 0;
+}
+"""
+
+
+@pytest.mark.parametrize("alignment", ["16", "4096"])
+def test_a_probe_behind_an_assumption_about_an_address_is_not_judged(alignment, tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, PLACED.replace("ALIGNMENT", alignment)))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert replayed(result)["probes_not_reached"] in ([], ["harness/h.c:12"]), "the loader may place the pool well"
+
+
+def test_only_a_trace_that_ends_at_a_probe_has_a_probe_at_its_end():
+    end = {"stepType": "failure", "reason": "leanc_reach:called", "sourceLocation": {"file": "./harness/h.c", "line": "10"}}
+    assert native_replay._probe_at_the_end([{}, end]) == Origin("harness/h.c", 10)
+    others = [{**end, "reason": "assertion value == 7"}, {**end, "sourceLocation": {"file": "harness/h.c"}}, {**end, "sourceLocation": {}}]
+    assert [native_replay._probe_at_the_end(trace) for trace in ([], *([end, other] for other in others))] == [None] * 4
 
 
 FORGED = (
@@ -397,6 +459,7 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     assert f"MAX_RUNS_CUT_SHORT = {native_replay.MAX_RUNS_CUT_SHORT} }};" in runtime
     assert f"WALL_TIME_PER_CPU_TIME = {WALL_SECONDS_PER_CPU_SECOND}, " in runtime
     assert f"MAX_PATHS = {MAX_PATHS}, " in runtime and MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
+    assert f"MAX_NUMBERS = {MOST_NUMBERS_OF_A_RUN}, " in runtime
     leaves = {name: value for name, value in re.findall(r"LEAF_(\w+) = '(.)'", runtime)}
     assert leaves == {kind.name: kind.value for kind in ValueKind if kind is not ValueKind.UNSIGNED}
     kinds = ", ".join(f"INPUT_{kind.name} = {kind.value}" for kind in InputKind)
@@ -430,11 +493,11 @@ int main(void)
 """
 
 
-def harness_sites(tmp_path, text: str):
+def harness_sites(tmp_path, text: str, **options: bool):
     unit = tmp_path / "h.i"
     unit.write_text(text, encoding="utf-8")
     tree = subprocess.run(["clang", *native_replay.TREE_FLAGS, "-x", "cpp-output", str(unit)], capture_output=True, text=True, check=True)
-    return read_harness(text, tree.stdout)
+    return read_harness(text, tree.stdout, **options)
 
 
 def test_the_harness_gets_its_inputs_where_cbmc_chooses_them(tmp_path, needs_clang):
@@ -467,6 +530,39 @@ def test_calls_on_both_sides_of_an_assignment_have_no_common_order(operator, tmp
     statements = f"int a[2]; a[nondet_int()] {operator} (nondet_int());"
     text = declared_for_replay(f'# 1 "harness/h.c"\nint nondet_int(void);\nint main(void) {{ {statements} return 0; }}\n')
     assert not harness_sites(tmp_path, text).sites.in_order
+
+
+@pytest.mark.parametrize(
+    ("before", "statements", "is_open"),
+    [
+        ("static struct level level;", "level.used = 1;", True),
+        ("extern struct level shared;", "__CPROVER_assume(shared.used == 1);", True),
+        ("", "static int kept; kept = 1;", True),
+        ("", "extern int seen; __CPROVER_assume(seen);", True),
+        ("static struct level level; static struct level *const where = &level;", "where->used = 1;", True),
+        ("static struct level level; static const int limits[2] = {1, 2}; typedef const int fixed; fixed most = 3;", "return limits[0] + most;", False),
+        ("struct level nondet_level(void);", "struct level level = nondet_level(); auto int i = level.used;", False),
+    ],
+)
+def test_a_static_object_that_the_harness_names_starts_with_a_value_that_no_input_holds(before, statements, is_open, tmp_path, needs_clang):
+    text = declared_for_replay(f'# 1 "harness/h.c"\nstruct level {{ int used; }}; {before}\nint main(void) {{ {statements} return 0; }}\n')
+    assert harness_sites(tmp_path, text, static_objects_are_open=True).sites.starts_as_built is not is_open
+    assert harness_sites(tmp_path, text).sites.starts_as_built
+
+
+@pytest.mark.parametrize(("assumed", "is_address"), [("(unsigned long)&value % 64 == 0", True), ("value == 1 && &value != 0", False)])
+def test_the_harness_says_whether_it_assumes_an_address(assumed, is_address, tmp_path, needs_clang):
+    text = declared_for_replay(f'# 1 "harness/h.c"\nint main(void) {{ int value; __CPROVER_assume({assumed}); return 0; }}\n')
+    assert harness_sites(tmp_path, text).assumes_an_address is is_address
+
+
+def test_no_more_probes_are_marked_than_a_run_can_note():
+    probe = f"    {replay_harness.REACH_VERIFY_EXPANSION};"
+    text = "\n".join(['# 1 "harness/h.c"', "int main(void)", "{", *[probe] * 70, "}", ""])
+    sites = [ReachSite(Origin("harness/h.c", line), "") for line in range(3, 73)]
+    marked = declared_for_replay(text, sites)
+    assert marked.count("leanc_replay_reached(") == 1 + replay_harness.MOST_MARKED_PLACES == 65 and probe in marked
+    assert list(replay_harness.probes_marked_in(marked, sites).values()) == list(range(64))
 
 
 def test_an_unreadable_syntax_tree_is_a_reason():

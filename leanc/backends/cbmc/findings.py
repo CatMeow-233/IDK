@@ -27,6 +27,7 @@ from leanc.backends.cbmc.execution import (
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.loop_bounds import OpenLoop, open_loops, open_loops_below_their_bound, place_of_the_failure
 from leanc.backends.cbmc.loop_remedies import listed_bounds
+from leanc.backends.cbmc.native_replay import fails_natively
 from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.properties import PropertyTally
 from leanc.backends.cbmc.unknown_pointers import lost_store
@@ -73,6 +74,12 @@ HOW_TO_STAY_WITHIN_THE_LIMIT = {
     LEFT_OUT_BY_CBMC: "write the function in C, or call a compiler builtin (`__builtin_bswap32`, `__builtin_add_overflow`) instead",
 }
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
+COUNTEREXAMPLES_NATIVELY = "counterexamples_natively"
+FAILS_NATIVELY = " The compiled program fails with these inputs too."
+DOES_NOT_FAIL_NATIVELY = (
+    " But the compiled program does not fail with these inputs, so check the values first: the failure can depend on memory that the program "
+    "never sets, on undefined behaviour that no sanitizer reports, or on a value that CBMC computes otherwise than the compiled program"
+)
 UNAPPLIED_FLAGS = HeldProblemKind(
     detail_key="unapplied_flags_problem",
     consequence="the program CBMC checks is not shown to be the one compile.flags build, so this gate cannot pass",
@@ -180,6 +187,13 @@ def report_counterexamples(gate: CbmcGate, violated: list[dict], verify_run: Cbm
     return reports
 
 
+def compare_with_the_compiled_program(gate: CbmcGate, violated: list[dict], reports: list[FailureReport]) -> None:
+    for failure, fails in zip(reports, fails_natively(gate, violated), strict=True):
+        if fails is not None:
+            failure.explanation += FAILS_NATIVELY if fails else DOES_NOT_FAIL_NATIVELY
+            gate.details[COUNTEREXAMPLES_NATIVELY][failure.property_id] = fails
+
+
 def _at_the_written_goto(gate: CbmcGate, result: dict) -> dict:
     location = location_from_cbmc(result.get("sourceLocation"))
     if gate.inputs is None or location is None or location.file is None or location.line is None:
@@ -278,6 +292,12 @@ def _counterexample_summary(failure: FailureReport) -> str:
     return summary
 
 
+def _not_seen_natively(gate: CbmcGate, counterexamples: list[FailureReport]) -> str:
+    replayed = gate.details[COUNTEREXAMPLES_NATIVELY]
+    ids = [failure.property_id for failure in counterexamples if replayed.get(failure.property_id) is False]
+    return f".{DOES_NOT_FAIL_NATIVELY} ({', '.join(ids[:MAX_LISTED_ITEMS])})" if ids else ""
+
+
 @dataclass(frozen=True)
 class ViolationFindings:
     counterexamples: list[FailureReport]
@@ -295,6 +315,7 @@ def counterexample_verdict(
     )
     if len(counterexamples) > MAX_LISTED_ITEMS:
         summary += f"; and {len(counterexamples) - MAX_LISTED_ITEMS} more"
+    summary += _not_seen_natively(gate, counterexamples)
     if unwind_text:
         summary += f". In addition, {unwind_text}"
     operands = gate.details.get(OPERAND_AGREEMENT.detail_key)

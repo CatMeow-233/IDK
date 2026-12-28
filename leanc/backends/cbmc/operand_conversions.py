@@ -143,6 +143,11 @@ class ReadUnit:
     def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, order=checks))
 
+    def with_looks(self, looks: tuple[Wrap, ...], program: WholeProgram) -> str:
+        looked_at = replace(self.inserted, looks=looks)
+        looked_at.refuse_crossings(self.checked, program)
+        return looked_at.every_check(self.checked, program)
+
     def with_exact_stores(self, lost: Collection[LostStore], records: Collection[str] = ()) -> ReadUnit:
         hidden = tuple(hidden_places(self.checked, self.inserted.stores, lost, records))
         return replace(self, inserted=replace(self.inserted, hidden_places=hidden))

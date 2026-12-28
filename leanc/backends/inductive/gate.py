@@ -302,7 +302,9 @@ class _Gate:
     def check_programs(self, steps: ToolSteps) -> BuildProblem | None:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
-            start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
+            start_replay_build(
+                self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.reach_sites, self.build.limits
+            )
         lost = self.lost_access(steps, self.build)
         if lost is not None and lost.lost_stores and not self.findings:
             lost = self.build_again(steps, PointerChecks.NONE, lost)
@@ -346,6 +348,8 @@ class _Gate:
             view=self.build.harness_view,
             checks=self.runs.checks,
             traces=[steps_of(probe["trace"]) for probe in self.runs.probes if probe.get("trace")],
+            probes=self.build.reach_sites,
+            static_objects_are_open=True,
         )
         replayed = replay_harness(self.ctx, STAGE, harness, self.invocations, self.build.limits)
         if isinstance(replayed, Diagnostic):
@@ -353,7 +357,7 @@ class _Gate:
             self.details[CONTRADICTION_DETAIL] = replayed.message
             self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, replayed.message))
         else:
-            self.details[DETAIL_KEY] = replayed
+            self.details[DETAIL_KEY] = replayed.details
 
     def verdict(self) -> StageResult:
         if self.findings:

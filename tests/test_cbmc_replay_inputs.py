@@ -188,3 +188,21 @@ NOTHING_KNOWN = record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
 def test_allocations_and_values_that_cannot_be_taken_over(trace, data, exact):
     read = replay_inputs(trace, SITES)
     assert (read.data, read.exact) == (data, exact)
+
+
+def inside_of(name: str, file: str, *steps: dict) -> list[dict]:
+    call, ended = edge("call", name), edge("return", name, file)
+    return [{**call, "function": {"displayName": name, "sourceLocation": {"file": file, "line": "1"}}}, *steps, ended]
+
+
+def without_a_location(steps: list[dict]) -> list[dict]:
+    return [{key: value for key, value in steps[0].items() if key != "sourceLocation"}, *steps[1:]]
+
+
+def test_a_call_without_a_location_belongs_to_the_function_that_runs():
+    one = without_a_location(allocation("malloc", requested(1), new_object(ONE_BYTE)))
+    known = record(ALLOCATION_ID, b"\x09", b"s")
+    helper, library = inside_of("helper", "src/p.c", *one), inside_of("strdup", LIBRARY.format(name="strdup"), *one)
+    trace = inside_of("main", HARNESS, *one, *helper, *library, *inside_of("cut", HARNESS)[:1], edge("return", "unknown"), *one)
+    assert replay_inputs(trace, SITES).data == known * 3
+    assert replay_inputs(one, SITES).data == b""
