@@ -176,8 +176,9 @@ OPEN = {
     "a function that a table names": ("static int g(int i) { return t[i]; } static int (*calls[1])(int) = {g}; int f(int i) { return calls[0](i); }", True),
     "a function that nothing calls": ("static inline int g(int i) { return t[i]; } int f(int i) { return i; }", False),
     "addresses that are compared": (
-        "extern int u[]; int f(int i) { return &t[1] == u + i || t != u || t < u || t + i > u || t <= u || t >= u || t - u || (t && i) || !t || (_Bool)t; }", False,
+        "extern int u[]; int f(int i) { return &t[1] == u + i || t != u || t < u || t + i > u || t <= u || t >= u || t - u || (t && i) || !t; }", False,
     ),
+    "a truth value of the address": ("_Bool f(int i) { return t; }", False),
 }
 
 
@@ -196,6 +197,7 @@ OF_A_RECORD = {
     "an address that is compared": (f"{PAIR} int f(const struct pair *p) {{ return p == &limit; }}", False),
     "an object that the file defines": (f"{PAIR} const struct pair limit = {{1}}; int f(int i) {{ return limit.b[i & 1]; }}", False),
     "a type of the header": (f'\n# 9 "include/w.h" 1\n{PAIR}\n# 3 "src/impl.c" 2\nint f(int i) {{ return limit.b[i & 1]; }}', False),
+    "a type that no file writes out": ("int g(const void *); int f(int i) { return g(&limit) + i; }", False),
     "a type name of the header": (f"typedef struct pair limits; extern limits more; {PAIR} int f(int i) {{ return more.b[i & 1]; }}", True),
 }
 
