@@ -9,6 +9,7 @@ from enum_operand_support import is_refused_at
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
 from inductive_gate_support import codes
 from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_project, tally_source
+from union_support import leave_unions_as_written
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
@@ -118,7 +119,8 @@ def test_an_index_that_wraps_around_is_found_in_every_array(tmp_path, kind):
 
 
 @pytest.mark.parametrize("text", CONSTANT_ADDRESSES)
-def test_a_constant_address_inside_the_array_stays(tmp_path, text):
+def test_a_constant_address_inside_the_array_stays(tmp_path, monkeypatch, text):
+    leave_unions_as_written(monkeypatch)
     assert checked_text(tmp_path, DECLARATIONS + text, ()).text == DECLARATIONS + text
 
 
