@@ -49,6 +49,7 @@ from leanc.rules.missing_checks import (
 )
 from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.narrow_steps import narrow_steps
+from leanc.rules.null_arms import null_arms
 from leanc.rules.number_macros import number_macros
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
@@ -60,12 +61,14 @@ from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.recursive_calls import recursive_code
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
+from leanc.rules.static_literals import static_literals
 from leanc.rules.static_values import static_values
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import truth_value_checks, truth_values_behind_pointers
 from leanc.rules.typeof_types import names_of_types
 from leanc.rules.union_arrays import union_texts
 from leanc.rules.unchecked_conversions import CheckedConversions, bit_fields_of_numbers, checked_conversions, checked_enum_reads, refuse_unreported_wraps
+from leanc.rules.unnamed_bit_fields import unnamed_bit_fields
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.variable_arrays import lengths_of_constants, refuse_hidden_quotients, variable_array_checks
@@ -283,7 +286,9 @@ class _Unit:
         refuse_folded_literals(root, view)
         refuse_hidden_quotients(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
-        written = (*static_values(code), *lengths_of_constants(root, view))
+        written = (
+            *static_values(code), *lengths_of_constants(root, view), *static_literals(root, view), *unnamed_bit_fields(root, view), *null_arms(root),
+        )
         rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root), *written))
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
         conversions, negations = CheckedConversions(), ()

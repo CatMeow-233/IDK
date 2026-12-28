@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import pytest
+from call_shapes_support import HEAD, compared_for_any_argument, converted, failed_checks, named, results_of_the_build
+from check_agreement_support import checked_text
+from front_end_words_support import run_in
+from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source
+
+from leanc.backends.cbmc import run_cbmc
+from leanc.foundation.status import Outcome
+from leanc.toolchain.tools import find_cbmc
+
+pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+
+TYPES = """struct point { int x, y; }; struct line { struct point a, b; }; typedef struct point pt; union u { int i; float f; }; struct vec { float x, y; };
+struct entry { const char *name; union u value; int marks[2]; }; enum kind { NONE, SOME };
+static char name[6] = "hello"; static char rows[2][3] = {"ab", "cd"}; struct holder { char text[4]; int k; } held = {"abc", 1};
+"""
+NULL_ARMS = {
+    "either_arm": "int F(int n) { const char *p = n ? \"text\" : 0, *q = n > 1 ? 0 : name; return (p ? p[n & 1] : 1) * 1000 + (q ? q[1] : 2); }",
+    "every_zero": (
+        "int F(int n) { const char *p = n ? rows[1] : 0L, *q = n > 1 ? \"x\" : '\\0', *r = n ? \"y\" : (NONE), *s = n ? held.text : (1 - 1), *t = n ? \"z\" : 0u; "
+        "return (p ? *p : 1) + (q ? *q : 2) * 3 + (r ? *r : 3) * 5 + (s ? *s : 4) * 7 + (t ? *t : 5) * 11; }"
+    ),
+    "nested": "int F(int n) { const char *p = n ? n > 1 ? n > 2 ? \"a\" : 0 : \"b\" : 0; return p ? *p : 7; }",
+    "compared": "int F(int n) { return ((n ? \"z\" : 0) != 0) + ((n > 1 ? 0 : name) == name) * 2 + !(n ? 0 : rows[0]) * 4; }",
+    "handed_over": "static int F_l(const char *p) { return p ? *p : -1; }\nint F(int n) { return F_l(n ? \"q\" : 0) + F_l(n > 2 ? (char[]){\"r\"} : 0); }",
+    "without_a_middle": "int F(int n) { const char *p = name ?: 0, *q = (n ? \"s\" : 0) ?: \"t\"; return *p + *q * 2; }",
+    "static": (
+        "static const char *F_p = SOME ? \"plus\" : 0, *F_t[2] = {NONE ? \"a\" : 0, SOME ? \"b\" : NONE}; "
+        "int F(int n) { static const char *const k[2] = {1 ? \"k\" : 0, 0 ? \"m\" : 0}; return F_p[n] + (F_t[n & 1] ? *F_t[n & 1] : 7) + (k[n & 1] ? 1 : 2); }"
+    ),
+}
+LITERALS = {
+    "a_struct": "int F(int n) { static struct point p = (struct point){10, 20}, q = ((pt){.y = 3}); p.x += n; return p.x * 10 + p.y + q.x + q.y; }",
+    "nested": (
+        "int F(int n) { static struct line l = {.b = (struct point){1, 2}}; "
+        "static struct point t[] = {(struct point){1, 2}, {3, 4}, [3] = ((struct point){5, 6})}; static struct line m = (struct line){(struct point){7, 8}, (pt){9, 1}}; "
+        "return t[n].x * 100 + t[n].y * 10 + l.b.y + l.a.x + m.a.y * 1000 + m.b.x; }"
+    ),
+    "an_array": "static int F_t[] = (int[]){3, 4, 5, 6}; int F(int n) { static int v[] = (int[]){4, 5, 6, 7}; static char s[] = (char[]){\"abc\"}; return v[n] + s[n] * 10 + F_t[n] + (int)sizeof s; }",
+    "a_number": "int F(int n) { static const double k = (const double){2.5}; static int i = (int){7}; return (int)(k * 2) + i * n; }",
+    "a_union": "int F(int n) { static union u w = (union u){.f = 1.0f}, z[2] = {(union u){3}, {.f = 2}}; return (w.i >> 20) + (z[n & 1].i >> 20) + z[0].i; }",
+    "with_other_forms": (
+        "int F(int n) { static struct vec z = (struct vec){(float){1.5f}, __builtin_inff()}; "
+        "static struct entry e[2] = {(struct entry){1 ? \"one\" : 0, {.f = 2}, {3, 4}}, {0 ? \"two\" : 0, (union u){5}, {6}}}; "
+        "return (z.y > 1e30f) + (int)(z.x * 2) + (e[n & 1].name ? *e[0].name : 9) + e[n & 1].marks[n >> 1] * 10; }"
+    ),
+    "a_pointer": "static int *F_p = (int[]){1, 2, 3, 4}; int F(int n) { struct point p = (struct point){n, 2}; return F_p[n] + p.x; }",
+}
+FIELDS = ["int : 0", "signed char : 0", "char : 0", "short : 0", "const int : 0", "signed : 0", "enum kind : 0", "enum kind : 3", "unsigned : 0", "int : 3", "short : 2"]
+
+
+def _values(directory, shapes, *, as_written=False):
+    values = results_of_the_build(directory, TYPES, shapes, range(4))
+    program = f"{TYPES}{named(shapes)}{compared_for_any_argument(values, 1)}"
+    return failed_checks(directory, HEAD + program if as_written else converted(directory, program))
+
+
+@pytest.mark.parametrize("shapes", [NULL_ARMS, LITERALS], ids=["null arms", "static literals"])
+def test_every_form_has_the_value_of_the_build(tmp_path, shapes):
+    assert _values(tmp_path, shapes) == {("main", f"{name} is reached") for name in shapes}
+
+
+@pytest.mark.parametrize("shapes, why", [
+    *(({name: code}, "operator .: not defined for types") for name, code in NULL_ARMS.items()),
+    *(({name: code}, "expected constant expression|cannot be initialized") for name, code in LITERALS.items() if name != "a_pointer"),
+], ids=lambda found: next(iter(found)) if isinstance(found, dict) else "")
+def test_cbmc_itself_stops_at_every_form(tmp_path, shapes, why):
+    with pytest.raises(AssertionError, match=why):
+        _values(tmp_path, shapes, as_written=True)
+
+
+@pytest.mark.parametrize("code", [
+    "const char *f(int n, const char *p) { return n ? p : 0; }", "const char *f(int n) { return n ? name : (void *)0; }", "const char *f(int n) { return n ? \"a\" : \"bc\"; }",
+    "struct point p = (struct point){1, 2}, *q = &(struct point){3, 4}; int *r = (int[]){5};",
+])
+def test_what_cbmc_reads_right_stays_as_it_is(tmp_path, code):
+    text = checked_text(tmp_path, f"{HEAD}{TYPES}{code}\n", ()).text
+    assert ("((void *)(" in text, "/* " in text) == (False, code.startswith("struct point p"))
+
+
+@pytest.mark.parametrize("field", FIELDS)
+def test_an_unnamed_bit_field_keeps_its_place_and_lets_cbmc_print_the_struct(tmp_path, field):
+    record = f"struct words {{ unsigned a : 3; {field}; unsigned b : 4; unsigned char c; }};\n"
+    shape = {
+        "parts": "int F(int n) { struct words w = {5, 9, 77}; static struct words s = {1, 2, 3}; w.b = w.b + n; unsigned char *q = (unsigned char *)&w; "
+        "return s.b * 3 + w.a * 100 + w.b * 1000 + (int)sizeof w + q[0] + q[sizeof w - 1] + q[sizeof w / 2]; }"
+    }
+    values = results_of_the_build(tmp_path, TYPES + record, shape, range(4))
+    program = f"{TYPES}{record}{named(shape)}{compared_for_any_argument(values, 1)}"
+    assert failed_checks(tmp_path, converted(tmp_path / "text", program)) == {("main", "parts is reached")}
+    shown = run_in(tmp_path, [str(find_cbmc()), "model.i", "--show-symbol-table", "--json-ui"])
+    assert shown.returncode == 0 and "__CPROVER_initialize" in shown.stdout
+
+
+@pytest.mark.parametrize("field, why", [("int : 0", "width >= 1"), ("enum kind : 3", "syntax error")])
+def test_cbmc_itself_cannot_read_such_a_struct(tmp_path, field, why):
+    (tmp_path / "raw.i").write_text(f"{TYPES}struct s {{ int a : 3; {field}; int b : 4; }} x = {{1, 2}};\nint main(void) {{ return x.a; }}\n", encoding="utf-8")
+    shown = run_in(tmp_path, [str(find_cbmc()), "raw.i", "--show-symbol-table", "--json-ui"])
+    assert shown.returncode != 0 and why in shown.stdout + shown.stderr
+
+
+@pytest.mark.parametrize("record", ["struct s { int a : 3, : 0, b : 4; };", "struct s { _Bool a : 1; _Bool : 0; int : 4; };"])
+def test_a_shared_declaration_and_other_widths_stay_as_they_are(tmp_path, record):
+    assert checked_text(tmp_path, f"{HEAD}{record}\n", ()).text == f"{HEAD}{record}\n"
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_a_struct_that_cbmc_lays_out_otherwise_does_not_pass(tmp_path):
+    for field, outcome in (("signed char : 0", Outcome.PASS), ("int : 0", Outcome.ERROR), ("unsigned : 0", Outcome.ERROR)):
+        helper = f"struct w_bits {{ char a : 3; {field}; char b : 4; }};\nstatic int w_b(void)\n{{\n    struct w_bits bits = {{1, 3}};\n    return bits.b;\n}}"
+        source = tally_source(helper, "0").replace("    return total;", "    return total + (w_b() != 3);")
+        assert run_cbmc(layout_project(tmp_path / field.replace(" ", "_"), source=source, harness=HARNESS)).outcome is outcome
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_the_gate_reads_the_forms_together(tmp_path):
+    header = PLAIN_HEADER.replace("#endif\n", "struct w_state { int mode : 3; int : 0; int level : 5; };\n#endif\n")
+    helper = (
+        "static const char *w_text(size_t count)\n{\n    return count > 2 ? \"many\" : 0;\n}\n"
+        "static int w_level(size_t count)\n{\n    static struct w_state state = (struct w_state){1, 7};\n    state.level = count > 9 ? 0 : state.level;\n    return state.level + state.mode;\n}\n"
+    )
+    source = tally_source(helper, "0").replace("    return total;", "    return total + (w_text(count) && w_text(count)[0] != 'm') + (w_level(count) != @LEVEL@);")
+    for level, outcome in ((8, Outcome.PASS), (9, Outcome.FAIL)):
+        harness = HARNESS.replace("total <= 4u * 255u", "total != 1021u || count < 4")
+        ctx = layout_project(tmp_path / str(level), source=source.replace("@LEVEL@", str(level)), header=header, harness=harness)
+        assert run_cbmc(ctx).outcome is outcome
