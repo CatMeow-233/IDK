@@ -61,9 +61,12 @@ static void stores(struct node *n, struct entry *e, char *t, int *v, int i, stru
 }
 """
 
-
+ARRAYS_WITHOUT_AN_INDEX = (
+    "*rows[k]", "*(rows + k)[0]", "(*rows)[k]", "**(rows + k)", "*(k ? rows[k] : rows[0])", "*(0, rows[k])", "*({ rows[k]; })", "*same(rows[k])", "*(rows[k] + 0)", "*(p.list + k)->text",
+    "*list[k].text", "*(list + k)->text", "*list[k].next->text", "*(k ? list[k].next->text : list[0].next->text)", "*(0, list[k].next->text)", "*({ list[k].next->text; })", "(*list[k].grid)[0]", "*(*list[k].grid)", "*list[k].next->grid[1]",
+)
 CHECKED = [
-    "(e)", "(i)", "(0)", "(i++)", "(t++)", "(({ (t + i); }))", "(i)", "(r)", "(r)", "((c ? e : e + 1))", "((r + i))", "&((*({ &all[i]; }))[2])", "&((*({ &(*all)[i]; })))",
+    "&*(e)", "(i)", "(0)", "(i++)", "&*(t++)", "&*(({ (t + i); }))", "(i)", "&*(r)", "&*(r)", "&*((c ? e : e + 1))", "&*((r + i))", "&((*({ &all[i]; }))[2])", "&((*({ &(*all)[i]; })))",
 ]
 
 
@@ -105,6 +108,16 @@ def test_a_store_through_null_is_still_reported_as_one(tmp_path):
     output, _ = _run(tmp_path, _main("struct entry *none = 0; reset(n ? all : none, m > 0);", "1", 1))
     failed = _failed(output)
     assert BEHIND_THE_OBJECT not in failed and any("pointer NULL" in found for found in failed)
+
+
+def test_a_store_to_the_first_element_of_an_array_reaches_that_array(tmp_path):
+    types = "struct line { char text[4], grid[2][3]; struct line *next; }; struct page { int used; char rows[3][4]; struct line list[3]; int end; };"
+    start = "struct page p = {7}; char (*rows)[4] = p.rows; struct line *list = p.list; for (int i = 0; i < 3; i++) list[i].next = &list[i];"
+    stores = [f"case {at}: {place} = 1; {place} += 4; __CPROVER_assert({place} == 5, \"kept\"); break;" for at, place in enumerate(ARRAYS_WITHOUT_AN_INDEX)]
+    changed = "int sum = 0; for (unsigned i = 0; i < sizeof p.rows; i++) sum += p.rows[i / 4][i % 4]; for (int i = 0; i < 3; i++) sum += list[i].text[0] + list[i].grid[0][0] + list[i].grid[1][0];"
+    body = f"int k = nondet_int(), way = nondet_int(); __CPROVER_assume(k >= 0 && k < 3); {start} switch (way) {{ {' '.join(stores)} default: return 0; }} {changed}"
+    text = f'{DECLARATIONS}{types}\nstatic char *same(char *at) {{ return at; }}\nint main(void) {{ {body} __CPROVER_assert(sum == 5 && p.used == 7 && p.end == 0, "claim"); return 0; }}\n'
+    assert _failed(_run(tmp_path, text, unwind=13)[0]) == set()
 
 
 def test_an_index_keeps_its_value_whatever_its_type(tmp_path):

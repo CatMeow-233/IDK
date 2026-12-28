@@ -16,7 +16,8 @@ from leanc.rules.pointer_stores import is_an_assignment, pointers_with_their_hol
 __all__ = ["STORED_AT", "StoredPlace", "moved_elements", "stored_places"]
 
 STORED_AT, IS_BEHIND = f"{INSERTED_PREFIX}stored_at", f"{INSERTED_PREFIX}is_behind"
-KEPT = f"({{ __auto_type {STORED_AT} = ("
+KEPT = f"({{ __auto_type {STORED_AT} = "
+KEPT_NUMBER, KEPT_POINTER, KEPT_ELEMENT = f"{KEPT}(", f"{KEPT}&*(", f"(*{KEPT}&("
 INTEGER_LITERAL = "IntegerLiteral"
 
 
@@ -39,18 +40,18 @@ def _stops_behind_the_object(place: str) -> str:
     )
 
 
-def _kept(node: dict, place: str, opening: str = KEPT, closing: str = "") -> Wrap:
+def _kept(node: dict, place: str, opening: str, closing: str = "") -> Wrap:
     return Wrap(source_offset(node), end_offset(node), opening, f"); {_stops_behind_the_object(place)}{STORED_AT}; }}){closing}")
 
 
 def _checked(pointer: dict, holder: dict) -> Wrap:
     if holder["kind"] != SUBSCRIPT:
-        return _kept(pointer, STORED_AT)
+        return _kept(pointer, STORED_AT, KEPT_POINTER)
     [index] = (part for part in children(holder) if part is not pointer)
     plain = without_parentheses(pointer)
     if plain.get("castKind") == LOAD and variable_of(children(plain)[0]) is not None:
-        return _kept(index, f"{without_parentheses(children(plain)[0])['referencedDecl']['name']} + {STORED_AT}")
-    return _kept(holder, STORED_AT, f"(*({{ __auto_type {STORED_AT} = &(", ")")
+        return _kept(index, f"{without_parentheses(children(plain)[0])['referencedDecl']['name']} + {STORED_AT}", KEPT_NUMBER)
+    return _kept(holder, STORED_AT, KEPT_ELEMENT, ")")
 
 
 def moved_elements(code: Iterable[dict]) -> Iterator[str]:
