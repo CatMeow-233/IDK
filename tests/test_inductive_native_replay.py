@@ -35,6 +35,9 @@ int tally_below(const int *a, int n, int x)
 """
 
 
+ASSUMES_A_STATIC_OBJECT = 'static int step;\nint main(void)\n{\n    LEANC_ASSUME(step == 3);\n    LEANC_REACH("step");'
+
+
 def below_natively(
     tmp_path: Path, own_end: str, gates: tuple[str, ...] = ("compile", "sanitizer", "cbmc"), start_of_main: str = "int main(void)\n{"
 ) -> StageResult:
@@ -92,6 +95,6 @@ def test_a_probe_of_the_inductive_harness_that_no_native_run_reaches_keeps_the_g
 
 
 def test_a_probe_behind_an_assumption_about_a_static_object_is_not_judged(tmp_path, needs_toolchain):
-    result = below_natively(tmp_path, "own_end", start_of_main="static int step;\nint main(void)\n{\n    LEANC_ASSUME(step == 3);")
+    result = below_natively(tmp_path, "own_end", start_of_main=ASSUMES_A_STATIC_OBJECT)
     assert result.outcome is Outcome.PASS, result.summary
     assert "; no run came to the LEANC_REACH at " in statements(result)[0]
