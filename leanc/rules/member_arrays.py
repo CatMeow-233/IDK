@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 
 from leanc.rules.clang_nodes import ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, SUBSCRIPT, UNARY_OPERATOR, inner
 from leanc.rules.clang_tree import (
-    FIELD_DECL, MEMBER, RECORD_DECL, IntegerType, Wrap, end_offset, nodes, source_offset, spelled_type, without_casts,
+    CODE_IN_A_TYPE, FIELD_DECL, MEMBER, RECORD_DECL, IntegerType, Wrap, end_offset, nodes, source_offset, spelled_type, without_casts,
 )
 from leanc.rules.constant_values import EvaluatedCode
 
-__all__ = ["ElementKinds", "PointerAccess", "pointer_accesses", "records_by_name", "type_name"]
+__all__ = ["ElementKinds", "PointerAccess", "may_be_one_kind", "pointer_accesses", "records_by_name", "type_name"]
 
-POINTER_KIND = "pointer"
+POINTER_KIND, UNKNOWN_KIND = "pointer", "a type written with typeof"
 ADDITIONS = frozenset({"+", "-"})
 INTEGER_LITERAL = "IntegerLiteral"
 STATEMENT_EXPRESSION = "StmtExpr"
@@ -25,6 +25,10 @@ _TAG_WORD_RE = re.compile(r"\b(?:struct|union|enum)\b\s*")
 
 def type_name(spelled: str) -> str:
     return _TAG_WORD_RE.sub("", spelled.split("[")[0]).strip()
+
+
+def may_be_one_kind(kinds: Collection[str], others: Collection[str]) -> bool:
+    return bool(kinds and others) and (UNKNOWN_KIND in {*kinds, *others} or not set(kinds).isdisjoint(others))
 
 
 class ElementKinds:
@@ -41,7 +45,7 @@ class ElementKinds:
                 kinds.add(POINTER_KIND)
             elif name not in seen:
                 seen.add(name)
-                aliases = self.typedefs.get(name, {name})
+                aliases = self.typedefs.get(name, {UNKNOWN_KIND if CODE_IN_A_TYPE in name else name})
                 pending.extend(alias for alias in aliases if type_name(alias) != name)
                 if any(type_name(alias) == name for alias in aliases):
                     kinds.add(self._kind(name))
@@ -50,6 +54,10 @@ class ElementKinds:
     def _kind(self, name: str) -> str:
         integer = self.integers.get(name)
         return name if integer is None else f"{'signed' if integer.signed else 'unsigned'} {integer.bits}"
+
+    def is_unknown(self, element: str) -> bool:
+        types = self.typedefs.get(element, ())
+        return len(types) > 1 or (not types and CODE_IN_A_TYPE in element)
 
     def is_a_record(self, spelled: str) -> bool:
         return spelled.startswith(RECORDS) or spelled in self.typedefs.get(spelled, ())
@@ -69,7 +77,7 @@ class ElementKinds:
             types = {(spelled_type(node.get(key)), node["kind"]) for node in nodes(pending.pop()) for key in TYPE_KEYS}
             for spelled, declared_as in types:
                 kinds = self.of(spelled)
-                if declared_as == FIELD_DECL and "[" in spelled:
+                if "[" in spelled and (declared_as == FIELD_DECL or UNKNOWN_KIND in kinds):
                     found |= kinds
                 for name in kinds:
                     pending.extend(records.pop(name, ()))

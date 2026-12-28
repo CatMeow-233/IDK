@@ -9,7 +9,7 @@ from itertools import permutations
 from leanc.lang.clang_ast import RECORD_DECL
 from leanc.rules.array_indexes import TextArrays
 from leanc.rules.c_names import LIBC_NAMES
-from leanc.rules.clang_nodes import ARRAY_DECAY, CALL, COMPOUND_ASSIGNMENT, MEMBER, STEPS, SUBSCRIPT, called_function, nodes, taken_addresses, type_text
+from leanc.rules.clang_nodes import ARRAY_DECAY, CALL, COMPOUND_ASSIGNMENT, MEMBER, STEPS, SUBSCRIPT, called_function, nodes, taken_addresses
 from leanc.rules.clang_tree import BIT_FIELD_MARK, CASTS, FIELD_DECL, POINTER_CAST, children, has_source, source_offset, spelled_type, without_casts, without_parentheses
 from leanc.rules.library_models import OWN_ALLOCATORS
 from leanc.rules.member_arrays import records_by_name, type_name
@@ -98,13 +98,17 @@ class MemoryPlaces:
             places.append(set(map(_member, named)) if named and None not in named else ANYWHERE)
         return places
 
+    def may_be_a_pointer(self, spelled: str) -> bool:
+        element = self.texts.elements.written_out(spelled).partition(BEGIN_OF_THE_LENGTHS)[0].strip()
+        return POINTER in element or self.texts.elements.is_unknown(element)
+
     def may_hold_a_pointer(self, spelled: str) -> bool:
-        spelled = spelled.partition(BEGIN_OF_THE_LENGTHS)[0].strip()
-        if POINTER in spelled or not self.texts.elements.is_a_record(spelled):
-            return POINTER in spelled
+        spelled = self.texts.elements.written_out(spelled).partition(BEGIN_OF_THE_LENGTHS)[0].strip()
+        if self.may_be_a_pointer(spelled) or not self.texts.elements.is_a_record(spelled):
+            return self.may_be_a_pointer(spelled)
         if spelled not in self.known:
             self.known[spelled] = False
-            held = [self.texts.elements.written_out(spelled_type(part["type"])) for fields in self.members(spelled) for part in fields]
+            held = [spelled_type(part["type"]) for fields in self.members(spelled) for part in fields]
             self.known[spelled] = not held or any(map(self.may_hold_a_pointer, held))
         return self.known[spelled]
 
@@ -129,7 +133,7 @@ class MemoryPlaces:
             [value] = children(taken)
             if (place := place_in_memory(value)) == MEMORY:
                 continue
-            if POINTER in type_text(value):
+            if self.may_be_a_pointer(spelled_type(value["type"])):
                 yield from permutations((place, MEMORY))
-            if self.may_hold_a_pointer(self.texts.elements.written_out(spelled_type(value["type"]))):
+            if self.may_hold_a_pointer(spelled_type(value["type"])):
                 yield (MEMORY, MAY_STEP_TO_THE_NEXT_MEMBER)

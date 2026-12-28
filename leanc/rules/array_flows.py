@@ -186,8 +186,14 @@ class Origins:
     def gives_its_own_struct(self, source: Source, cast: CastOfAPlace) -> bool:
         return self.is_the_first_member(source) and not cast.is_moved and self.struct_around(source) == type_name(self.texts.pointed_to(cast.node))
 
+    def may_be_a_struct(self, pointed_to: str) -> bool:
+        return self.texts.elements.is_a_record(pointed_to) or self.texts.elements.is_unknown(pointed_to)
+
     def gives_a_struct(self, cast: CastOfAPlace) -> bool:
-        return self.texts.elements.is_a_record(self.texts.pointed_to(cast.node))
+        return self.may_be_a_struct(self.texts.pointed_to(cast.node))
+
+    def may_give_bytes(self, cast: CastOfAPlace) -> bool:
+        return self.points_to_bytes(cast.node) or self.texts.elements.is_unknown(self.texts.pointed_to(cast.node))
 
     def comes_from_memory(self, source: Source) -> bool:
         return comes_from_memory(source, self.pointers.blocks)
@@ -196,7 +202,7 @@ class Origins:
         pointed_to = self.texts.pointed_to(pointer).partition(BEGIN_OF_THE_LENGTHS)[0].strip()
         if self.texts.elements.is_a_record(pointed_to):
             return _even_number_of(type_name(pointed_to))
-        return OF_ANY_KIND if pointed_to == ANYTHING else NOT_A_STRUCT
+        return OF_ANY_KIND if pointed_to == ANYTHING or self.texts.elements.is_unknown(pointed_to) else NOT_A_STRUCT
 
     def one_kind_of(self, read: Iterable[Source]) -> str:
         read_as = (next((cast.node for cast in source.casts if self.gives_a_struct(cast)), source.node) for source in read)
@@ -212,9 +218,9 @@ class Origins:
         place = without_parentheses(children(node)[0]) if node.get("opcode") == ADDRESS_OF else None
         if self.points_to_bytes(node):
             return place is not None and place["kind"] == MEMBER and not self.texts.arrays.may_be_flexible(place)
-        if node.get("castKind") == NULL_POINTER or not any(self.points_to_bytes(cast.node) for cast in source.casts):
+        if node.get("castKind") == NULL_POINTER or not any(map(self.may_give_bytes, source.casts)):
             return False
-        is_a_struct_or_a_table = BEGIN_OF_THE_LENGTHS in pointed_to or self.texts.elements.is_a_record(pointed_to)
+        is_a_struct_or_a_table = BEGIN_OF_THE_LENGTHS in pointed_to or self.may_be_a_struct(pointed_to)
         is_one_array = pointed_to.count(BEGIN_OF_THE_LENGTHS) == 1 and self.texts.known_bytes_of(pointed_to) is not None
         is_a_whole_variable = place is not None and place["kind"] == REFERENCE
         return not (place is not None and is_one_array) if is_a_struct_or_a_table else source.array is None and not is_a_whole_variable

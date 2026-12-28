@@ -24,7 +24,7 @@ from leanc.rules.assembly import assembly_checks
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.byte_flows import byte_flows, bytes_reach_a_truth_value
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, typedefs_of, wrapped
+from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, wrapped
 from leanc.rules.constant_objects import ConstantObjects, constant_objects
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.direct_allocations import refuse_direct_allocations
@@ -36,7 +36,7 @@ from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE, INSERTED_PREFIX
 from leanc.rules.loop_exits import loop_exits
 from leanc.rules.loop_headers import refuse_jumps_in_loop_headers
-from leanc.rules.member_arrays import ElementKinds, PointerAccess, pointer_accesses
+from leanc.rules.member_arrays import ElementKinds, PointerAccess, may_be_one_kind, pointer_accesses
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
 )
@@ -50,6 +50,7 @@ from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
+from leanc.rules.typeof_types import names_of_types
 from leanc.rules.union_arrays import long_arrays_apart
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
@@ -215,7 +216,7 @@ class _Insertions:
         exact = (
             access.exact
             for access in self.accesses
-            if not access.kinds.isdisjoint(program.member_arrays) and (access.exact.begin, access.exact.end) not in addressed
+            if may_be_one_kind(access.kinds, program.member_arrays) and (access.exact.begin, access.exact.end) not in addressed
         )
         written = (
             check
@@ -398,7 +399,7 @@ class _Unit:
         return whole if used == text else self.read_every_function(used, root, tree)
 
     def read_every_function(self, text: str, root: dict, tree: Unit, followed: Collection[str] = ()) -> ReadUnit:
-        view, elements = clang_view(text), ElementKinds(typedefs_of(root), self.integers)
+        view, elements = clang_view(text), ElementKinds(names_of_types(root), self.integers)
         try:
             inserted = self.insertions(root, view, elements, followed)
         except RefusedCode as refused:

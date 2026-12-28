@@ -9,8 +9,10 @@ from front_end_words_support import run_in
 
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
-from leanc.rules.clang_tree import CODE_IN_A_TYPE, RefusedCode, nodes, parsed_tree, with_shown_code
+from leanc.rules.clang_tree import CODE_IN_A_TYPE, RefusedCode, integer_types, nodes, parsed_tree, spelled_type, with_shown_code
+from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.pointer_sources import is_a_pointer, is_an_array
+from leanc.rules.typeof_types import names_of_types
 from leanc.toolchain.tools import find_clang
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
@@ -26,6 +28,7 @@ MEANINGS = {
     "inner_t": "struct inner[2]", "named": "char *[2]", "*named": "char[2]",
 }
 WITHOUT_A_MEANING = ("letter + 1", "size(text)", "&letter", "\"[*\"[0]", "sizeof \"(\"", "*(far->in + 1)", "__typeof__(*text)", "__typeof__(letter + 1)", "char (*)[3]")
+OF_TWO_FUNCTIONS = "int first(char **x) { struct { __typeof__(*x) shown[2]; } s = {{*x}}; return !s.shown; } int second(%s *x) { return !x; }"
 
 
 def _tree(directory, text: str) -> tuple[dict, dict]:
@@ -33,6 +36,13 @@ def _tree(directory, text: str) -> tuple[dict, dict]:
     done = run_in(directory, [str(find_clang()), "-w", "-std=gnu17", *AST_DUMP_FLAGS, "unit.c"])
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout), parsed_tree(done.stdout)
+
+
+def _meaning(root: dict) -> str | None:
+    [shown] = (spelled_type(node["type"]) for node in nodes(root) if node["kind"] == "FieldDecl" and node.get("name") == "shown")
+    elements = ElementKinds(names_of_types(root), integer_types(char_is_unsigned=False))
+    written_out = elements.written_out(shown)
+    return None if elements.is_unknown(written_out.partition("[")[0].strip()) else written_out
 
 
 def test_every_rule_reads_a_name_where_a_type_holds_the_operand_of_a_typeof(tmp_path):
@@ -45,6 +55,36 @@ def test_every_rule_reads_a_name_where_a_type_holds_the_operand_of_a_typeof(tmp_
     for written, named in of_a_typeof:
         node = {"type": named}
         assert "desugaredQualType" in named or (is_a_pointer(node), is_an_array(node)) == (written.endswith("*"), written.endswith("]")), written
+
+
+@pytest.mark.parametrize("operand", MEANINGS)
+def test_the_declarations_tell_what_a_typeof_names(tmp_path, operand):
+    _, root = _tree(tmp_path, f"{DECLARATIONS}struct s {{ __typeof__({operand}) shown[2]; }};")
+    assert _meaning(root) == MEANINGS[operand]
+
+
+@pytest.mark.parametrize("operand", WITHOUT_A_MEANING)
+def test_a_typeof_that_no_declaration_tells_is_unknown(tmp_path, operand):
+    _, root = _tree(tmp_path, f"{DECLARATIONS}struct s {{ __typeof__({operand}) shown[2]; }};")
+    assert _meaning(root) is None
+
+
+def test_an_access_to_an_element_tells_what_the_typeof_names(tmp_path):
+    _, root = _tree(tmp_path, f"{DECLARATIONS}struct s {{ __typeof__(letter + 1) shown[2]; }}; int f(struct s *s) {{ return s->shown[1]; }}")
+    assert _meaning(root) == "int[2]"
+
+
+@pytest.mark.parametrize("other, meaning", [("char *", "char *[2]"), ("char *const", "char *[2]"), ("int", None), ("char", None)])
+def test_a_name_that_is_declared_with_two_types_tells_nothing(tmp_path, other, meaning):
+    _, root = _tree(tmp_path, DECLARATIONS + OF_TWO_FUNCTIONS % other)
+    assert _meaning(root) == meaning
+
+
+@pytest.mark.parametrize("other, meaning", [("char", "int[2]"), ("long", None)])
+def test_an_access_counts_only_if_the_names_in_the_operand_have_one_type(tmp_path, other, meaning):
+    use = "int f(char x) { struct { __typeof__(x + 1) shown[2]; } s = {{x}}; return s.shown[0]; }"
+    _, root = _tree(tmp_path, f"{use} int g({other} x) {{ return x != 0; }}")
+    assert _meaning(root) == meaning
 
 
 def test_a_message_shows_the_operand_again(tmp_path):

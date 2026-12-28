@@ -11,9 +11,10 @@ from leanc.rules.clang_nodes import (
     ARRAY_DECAY, BINARY_OPERATOR, CALL, CASTS, LOAD, MEMBER, PARENTHESES, SUBSCRIPT, Unit,
     called_function, inner, nodes,
 )
-from leanc.rules.clang_tree import FIELD_DECL, RECORD_DECL, spelled_type, typedefs_of
+from leanc.rules.clang_tree import CODE_IN_A_TYPE, FIELD_DECL, RECORD_DECL, spelled_type, with_shown_code
 from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
 from leanc.rules.pointer_checks import VECTOR_LENGTH, is_a_computed_address, points_to_an_object, points_to_data
+from leanc.rules.typeof_types import is_a_typeof, names_of_types
 
 __all__ = [
     "COPIERS", "WRITERS", "CopiedPointers", "copied_pointers", "fields_of", "library_name", "pointee", "pointer_before", "pointers_in",
@@ -48,7 +49,7 @@ class CopiedPointers:
     in_parts: bool = False
 
     def listed(self) -> list[str]:
-        return [SEEN_AS.format(name=name) for name in self.names]
+        return [SEEN_AS.format(name=with_shown_code(name)) for name in self.names]
 
 
 def fields_of(record: dict) -> list[dict]:
@@ -99,7 +100,7 @@ def _parts_of_a_pointer(leaves: Iterable[str]) -> set[str]:
 
 class _Layouts:
     def __init__(self, units: Sequence[Unit]) -> None:
-        self.typedefs = typedefs_of({KIND_KEY: "", "inner": [declaration for unit in units for declaration in unit.declarations]})
+        self.typedefs = names_of_types({KIND_KEY: "", "inner": [declaration for unit in units for declaration in unit.declarations]})
         self.records = records_by_name(unit.declarations for unit in units)
         self.in_a_row: set[str] = set()
         written = [node for unit in units for node in unit.nodes()]
@@ -118,7 +119,7 @@ class _Layouts:
 
     def _read(self, spelled: str) -> Leaves:
         spelled = spelled.replace(VECTOR_LENGTH, "")
-        is_a_function = spelled.endswith(FUNCTION_END) and _UNNAMED_RE.search(spelled) is None
+        is_a_function = spelled.endswith(FUNCTION_END) and not is_a_typeof(spelled) and _UNNAMED_RE.search(spelled) is None
         if POINTER in spelled and (not is_a_function or _POINTER_DECLARATOR_RE.search(spelled)):
             return _repeated((POINTER,), pointers_in(spelled))
         if spelled == VOID or is_a_function:
@@ -129,7 +130,7 @@ class _Layouts:
         meanings |= {self._of_a_record(record) for record in self.records.get(name, ())}
         if len(meanings) > 1 and any(map(_holds_a_pointer, meanings)):
             return (SEVERAL + "|".join(chain.from_iterable(sorted(meanings))),)
-        opaque = f"{POINTER}{name}" if _RECORD_RE.search(element) else name
+        opaque = f"{POINTER}{name}" if _RECORD_RE.search(element) or CODE_IN_A_TYPE in name else name
         leaves = tuple(chain.from_iterable(sorted(meanings))) or (opaque,)
         if _holds_a_pointer(leaves):
             return _repeated(leaves, prod(map(int, _LENGTH_RE.findall(bracket + lengths))))

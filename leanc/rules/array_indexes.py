@@ -13,7 +13,7 @@ from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, PARAMETER_DECL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function,
 )
 from leanc.rules.clang_tree import (
-    BOOL, CASTS, EXTENSION, FIELD_DECL, IMPLICIT_CAST, INT_BITS, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset,
+    BOOL, CASTS, CODE_IN_A_TYPE, EXTENSION, FIELD_DECL, IMPLICIT_CAST, INT_BITS, MEMBER, PARENTHESES, SELECTIONS, UNSIGNED_INT, Wrap, children, end_offset,
     nodes, shown_code, source_offset, spelled_type, without_parentheses,
 )
 from leanc.rules.constant_values import EvaluatedCode
@@ -189,6 +189,10 @@ def _element(written_out: str) -> str:
     return BYTE if element == ANYTHING else element
 
 
+def _is_written_with_typeof(node: dict) -> bool:
+    return CODE_IN_A_TYPE in spelled_type(node.get("type"))
+
+
 class TextChecks(NamedTuple):
     checks: tuple[Wrap, ...] = ()
     declarations: tuple[Wrap, ...] = ()
@@ -273,14 +277,16 @@ class TextArrays:
 
     def bytes_behind(self, pointer: dict) -> int | str:
         pointed_to = self.type_of_a_text(pointer)
-        if _element(pointed_to) not in self.elements.integers and not self.elements.is_a_record(_element(pointed_to)):
+        is_known = _element(pointed_to) in self.elements.integers or self.elements.is_a_record(_element(pointed_to))
+        if not is_known or _is_written_with_typeof(pointer):
             raise self.arrays.code.refusal(UNKNOWN_ELEMENTS, pointer)
         return self.bytes_of(pointed_to, f"*({self.arrays.on_one_line(pointer)})")
 
     def length(self, array: dict) -> int | str | None:
         if array["kind"] in OBJECTS:
             return None
-        spelled = self.elements.written_out(spelled_type(array.get("type")))
+        spelled = spelled_type(array.get("type"))
+        spelled = spelled if _is_written_with_typeof(array) else self.elements.written_out(spelled)
         may_be_longer = _LENGTH_RE.findall(spelled)[:1] in MAY_BE_THE_START_OF_MORE and self.arrays.length(array) is None
         return None if may_be_longer else self.bytes_of(spelled, self.arrays.on_one_line(array))
 

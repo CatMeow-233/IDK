@@ -27,7 +27,9 @@ def _structs_in_front_of_more(root: dict, places: MemoryPlaces) -> Iterator[str]
 
 
 def open_arrays_in_front_of_more(root: dict, places: MemoryPlaces) -> Iterator[str]:
-    for struct in set(filter(places.texts.elements.is_a_record, _structs_in_front_of_more(root, places))):
-        last_members = (places.texts.elements.written_out(spelled_type(fields[-1]["type"])) for fields in places.members(struct))
+    elements, found = places.texts.elements, set(_structs_in_front_of_more(root, places))
+    structs = filter(None, places.records) if any(map(elements.is_unknown, found)) else filter(elements.is_a_record, found)
+    for struct in set(map(type_name, structs)):
+        last_members = (elements.written_out(spelled_type(fields[-1]["type"])) for fields in places.members(struct))
         if any(map(_LENGTH_OF_AN_OPEN_ARRAY_RE.match, last_members)):
-            yield flow(IN_FRONT_OF_MORE, open_array_of(type_name(struct)))
+            yield flow(IN_FRONT_OF_MORE, open_array_of(struct))

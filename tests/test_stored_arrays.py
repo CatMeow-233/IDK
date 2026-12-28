@@ -211,9 +211,24 @@ UNCHANGED = (
 OBJECTS = "struct item r = ab, *p = &r; struct town a_town = home, *t = &a_town; char big[64] = {0}; const char *text = &\"aaaaaaaaaaaa\"[12 - b];"
 CASES_OF_A_RUN = 40
 Cases = list[tuple[str, int, bool]]
+OF_ELEMENTS = "extern char letter; extern int number; extern struct person *nobody; typedef char letter_t; typedef int number_t; typedef struct person person_t;\n"
+ELEMENTS = {
+    "typedef": {"char": "letter_t", "int": "number_t", "struct person": "person_t"},
+    "typeof": {"char": "__typeof__(letter)", "int": "__typeof__(number)", "struct person": "__typeof__(*nobody)"},
+    "unknown": {"char": "__typeof__(*(&letter))", "int": "__typeof__(number + 0)", "struct person": "__typeof__(*(nobody + 0))"},
+}
+ONLY_IN_KNOWN_ELEMENTS = (
+    "(struct inner *)p->name, text", "find@(p, &at)", "strcat(cast@(p), text)", "two.next->data", "strcat(q->city, text)", "strcat(q[b - 1].city, ",
+)
 
 
-def _program(cases: Cases) -> str:
+def _declared_by(elements: str) -> str:
+    before, structs = DECLARATIONS.split("struct inner {")
+    declared = re.sub(r"\b(char|int|struct person) (?=\w+\[)", lambda element: f"{ELEMENTS[elements][element[1]]} ", f"struct inner {{{structs}")
+    return f"{before}{OF_ELEMENTS}{declared}"
+
+
+def _program(cases: Cases, declarations: str = DECLARATIONS) -> str:
     functions = []
     for at, (code, size, _) in enumerate(cases):
         used, body = [], f"static void case@(void) {{ int b = {size}; {OBJECTS} {code} }}"
@@ -222,15 +237,15 @@ def _program(cases: Cases) -> str:
                 used.insert(0, helper)
         functions += [part.replace("@", f"_{at}") for part in (*used, body)]
     calls = " ".join(f"case_{at}();" for at in range(len(cases)))
-    return "\n".join([DECLARATIONS, *functions, f"int main(void) {{ {calls} return 0; }}\n"])
+    return "\n".join([declarations, *functions, f"int main(void) {{ {calls} return 0; }}\n"])
 
 
-def _wrongly_judged(directory, cases: Cases) -> list[tuple[str, int]]:
+def _wrongly_judged(directory, cases: Cases, declarations: str = DECLARATIONS) -> list[tuple[str, int]]:
     wrong = []
     for start in range(0, len(cases), CASES_OF_A_RUN):
         some, place = cases[start : start + CASES_OF_A_RUN], directory / str(start)
         place.mkdir()
-        (place / "model.i").write_text(whole_program(checked_text(place, _program(some), ())), encoding="utf-8")
+        (place / "model.i").write_text(whole_program(checked_text(place, _program(some, declarations), ())), encoding="utf-8")
         done = run_in(place, [str(find_cbmc()), "model.i", "--unwind", "34", "--unwinding-assertions", "--object-bits", "14"])
         assert "VERIFICATION" in done.stdout and re.search(r"\.unwind\..*FAILURE", done.stdout) is None, done.stdout[-1500:]
         failed = {int(at) for at in re.findall(rf"^\[[a-z_]+_(\d+)\.assertion\.\d+\] .*{OUTSIDE_THE_NAMED_ARRAY}: FAILURE$", done.stdout, re.MULTILINE)}
@@ -255,6 +270,16 @@ def _at_the_edge(most: dict[str, int]) -> Cases:
 @pytest.mark.usefixtures("needs_cbmc")
 def test_a_text_added_through_a_pointer_that_was_stored_stays_inside_its_array(tmp_path):
     assert _wrongly_judged(tmp_path, _at_the_edge(dict.fromkeys(sorted(WAYS), 1))) == []
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+@pytest.mark.parametrize("elements", ELEMENTS)
+def test_a_stored_pointer_keeps_its_array_however_the_elements_are_written(tmp_path, elements):
+    of_a_table = [(code, size, size > 2) for code in FROM_A_STORED_TABLE for size in (2, 3)]
+    for at, cases in enumerate((*map(_at_the_edge, (dict.fromkeys(sorted(WAYS), 1), MOVED, LAID_OVER, BACK_TO_THE_STRUCT)), of_a_table)):
+        known = [case for case in cases if elements != "unknown" or not any(code in case[0] for code in ONLY_IN_KNOWN_ELEMENTS)]
+        (tmp_path / f"{at}").mkdir()
+        assert _wrongly_judged(tmp_path / f"{at}", known[list(ELEMENTS).index(elements) :: len(ELEMENTS)], _declared_by(elements)) == []
 
 
 @pytest.mark.usefixtures("needs_cbmc")
