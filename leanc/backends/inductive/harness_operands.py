@@ -41,8 +41,8 @@ BYTES_NOT_TOLD = (
 )
 
 POINTERS_NOT_TOLD = (
-    "a function of the inductive harness calls itself while it holds a union with pointers, or lets a function of the editable code do so, and no "
-    "unit of the cbmc gate does; Lean C decides by this how CBMC reads such unions in the editable code; make the same calls in the harness of the "
+    "a function can be called again while it uses the address of an object of its own that holds a union with pointers, and only the inductive "
+    "harness makes these calls; Lean C decides by them how CBMC reads such unions in the editable code; make the same calls in the harness of the "
     "cbmc gate"
 )
 
