@@ -257,6 +257,26 @@ def test_bounds_and_sizes_of_one_step_are_the_guess_of_the_next(program):
     simulated.ran.clear()
     run, problem = run_for_the_verdict(simulated.gate, "pointers")
     assert problem is None and simulated.ran == [(LISTED, SMALLER, FULL), (LISTED, APPROVED, FULL)] and not run.smaller
+    goes_on = simulated.gate.search
+    assert (goes_on.end, goes_on.tried, goes_on.too_small) == (None, {LOOP: 6}, FOUND)
+
+
+def test_what_a_loop_needs_in_one_text_is_not_said_of_the_next_one(program):
+    simulated = program(_needs(NEVER, 2, 9, 1), arrays_s=0.0, is_found_after_a_limit=True, needs_more_than_approved=True, needed_bound=2 * UNWIND, claim=FAILS)
+    assert run_for_the_verdict(simulated.gate, "verify")[0].smaller == {LOOP: 8} and simulated.gate.search.needs_more == (LOOP,)
+    simulated.needs_more_than_approved, simulated.needed_bound, simulated.claim = False, FOUND[LOOP], HOLDS
+    simulated.ran.clear()
+    run, problem = run_for_the_verdict(simulated.gate, "stores")
+    assert problem is None and run.smaller == FOUND and simulated.ran[0] == (ANY_SIZE, APPROVED, FULL)
+    assert simulated.gate.details["loop_bounds"]["search"]["end"] == SearchEnd.FOUND.value
+
+
+def test_what_a_loop_needs_in_a_run_that_does_not_count_is_not_said_of_the_next_one(program):
+    simulated = program(_needs(NEVER, NEVER, 9, 9), needs_more_than_approved=True, found_beside_s=5.5, first_complete_list=NEVER)
+    ended_at, begin = [], simulated.gate.begin_another_text
+    simulated.gate.begin_another_text = lambda: (ended_at.append(simulated.gate.search and simulated.gate.search.end), begin())
+    _, problem = run_for_the_verdict(simulated.gate, "verify")
+    assert problem is not None and LISTED in {blocks for blocks, *_ in simulated.ran} and ended_at == [None, SearchEnd.NOT_ENOUGH]
 
 
 def test_found_bounds_that_a_run_does_not_show_are_given_up_for_every_later_run(program):

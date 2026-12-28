@@ -8,6 +8,7 @@ from typing import NamedTuple
 
 import pytest
 from front_end_words_support import run_in
+from loop_bounds_support import command
 from record_layout_support import layout_project, tally_source
 from verdict_runs_support import ALREADY_OVER, EVERY_PART, EVERY_PART_HARNESS
 
@@ -17,6 +18,7 @@ from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, execute_cbmc
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, NO_LISTED_SIZES, WRONG_BLOCK_SIZE, LibraryModels
 from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK, FoundSizes
+from leanc.backends.cbmc.loop_bounds import BoundsSearch, SearchEnd
 from leanc.backends.cbmc.lost_stores import names_a_byte_twice
 from leanc.backends.cbmc.output import MESSAGE_TEXT_KEY, CbmcOutput
 from leanc.backends.cbmc.program_inputs import ProgramInputs
@@ -124,6 +126,18 @@ def test_blocks_of_bytes_get_the_short_first_try(gate):
     assert block_size_search.limits_of_the_first_try(gate) == gate.limits
     assert gate.use_blocks_of_bytes()
     assert block_size_search.limits_of_the_first_try(gate) == replace(gate.limits, timeout_s=block_size_search.FIRST_TRY_S)
+
+
+@pytest.mark.parametrize("end", SearchEnd)
+def test_only_a_search_without_an_answer_starts_again_beside_other_blocks(gate, monkeypatch, end):
+    monkeypatch.setattr(gate_state, "with_library_models", lambda ctx, inputs, text: inputs)
+    config = gate.ctx.spec.verification
+    gate.use_search(BoundsSearch(command(config), config, tried={"w_tally.0": config.unwind}, end=end))
+    assert gate.search_beside("verify") is None
+    gate.replace_models(gate.models, "other blocks")
+    beside = gate.search_beside("verify")
+    assert (beside is not None) == (end is SearchEnd.NO_ANSWER)
+    assert beside is None or (beside.search().end, beside.search().tried) == (None, {"w_tally.0": config.unwind})
 
 
 def _sources(directory: str) -> list[str]:

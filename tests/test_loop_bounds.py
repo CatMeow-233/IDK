@@ -194,6 +194,28 @@ def output_of_results(results: list[dict], *texts: str):
     return interpret_output(printed([*texts, ENDED], results))
 
 
+def test_another_text_gets_the_found_bounds_as_a_guess_and_no_conclusion_about_the_first_one():
+    found = searched(Program({"f.0": 4, "g.0": 3}), verification(), "f.0", "g.0")
+    guess = found.for_another_text()
+    assert (guess.end, guess.smaller, guess.too_small) == (SearchEnd.FOUND, {"f.0": 4, "g.0": 3}, {}) and found.too_small == {"f.0": 3, "g.0": 2}
+    refuted = searched(Program({"f.0": 99, "g.0": 5}), verification(), "f.0", "g.0")
+    assert refuted.needs_more == ("f.0",) and refuted.too_small["f.0"] == UNWIND
+    again = SearchBeside(command(verification()), verification(), refuted.for_another_text()).search()
+    assert (again.end, again.tried, again.needs_more, again.too_small, again.is_answering) == (None, {"g.0": 6}, (), {}, False)
+    program = Program({"f.0": 3, "g.0": 5})
+    while again.end is None:
+        again.one_round(program, 10)
+    assert (again.end, again.tried, again.too_small) == (SearchEnd.FOUND, {"f.0": 3, "g.0": 6}, {"f.0": 2})
+
+
+def test_a_run_that_refutes_its_bounds_tells_the_search_where_to_go_on():
+    search = replace(searched(Program({"f.0": 4, "g.0": 3}), verification(), "f.0", "g.0"), needs_more=("h.0",))
+    refuting = output_of_results(unwinding_results({"f.0": False, "g.0": True}), message("f.0", cut=True), message("g.0", cut=True))
+    goes_on = search.after_a_run_at_its_bounds(refuting)
+    assert (goes_on.end, goes_on.tried, goes_on.too_small, goes_on.needs_more) == (None, {"f.0": 6, "g.0": 3}, {"f.0": 4, "g.0": 2}, ())
+    assert (search.end, search.tried, search.too_small) == (SearchEnd.FOUND, {"f.0": 4, "g.0": 3}, {"f.0": 3, "g.0": 2})
+
+
 @pytest.mark.parametrize("status", ["UNKNOWN", "ERROR", "FAILURE", None])
 def test_every_status_but_success_leaves_a_loop_open(status):
     results = [{"property": "f.unwind.0", "status": status}, {"property": "f.unwind.1", "status": "SUCCESS"}, {"property": "f.assertion.1", "status": status}]

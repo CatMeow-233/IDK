@@ -9,6 +9,7 @@ from inductive_build_support import tally_context, tally_spec_data
 from inductive_replay_support import cbmc_checked
 from loop_bounds_support import LIMITS, never_search_beside_a_run, rounds_of_the_search, search_at_once, search_of, stop_at, used_bounds
 from native_replay_support import HEADER, replay_project, replayed
+from verdict_runs_support import bounds_of
 
 from leanc.backends.cbmc import bounded_runs, run_cbmc
 from leanc.backends.cbmc.argv import ONLY_UNWINDING_ASSERTIONS, SHOW_POINTS_TO_SETS, SLICE_FORMULA
@@ -267,8 +268,14 @@ def test_an_entry_that_names_nothing_is_reported(tmp_path, monkeypatch, entry, o
 
 @pytest.mark.parametrize("source", [LOOP, WRONG_AT_THREE])
 def test_the_smaller_bounds_do_not_depend_on_the_number_of_jobs(tmp_path, monkeypatch, source):
+    records, started, start = [], [], RunAhead.start
+
+    def recorded_start(pool, command, *follow):
+        started.append(command.argv)
+        start(pool, command, *follow)
+
     search_at_once(monkeypatch)
-    records = []
+    monkeypatch.setattr(RunAhead, "start", recorded_start)
     for jobs in (1, 4):
         ctx = project(tmp_path / str(jobs), f'#include "p.h"\n{source}')
         ctx.pool = RunAhead(jobs, 1 << 20)
@@ -277,6 +284,8 @@ def test_the_smaller_bounds_do_not_depend_on_the_number_of_jobs(tmp_path, monkey
         details = {key: result.details[key] for key in ("assumptions", "vacuity", "unreached_code", "notes", "properties_total", "native_replay")}
         records.append((result.outcome, result.summary, used_bounds(result), search_of(result)["tried"], details, failures(result)))
     assert records[0] == records[1] and records[0][2]["verify"] == {"twice.0": 4}
+    ahead = [bounds_of(argv) for argv in started if SHOW_POINTS_TO_SETS in argv]
+    assert ahead == [f"--unwind {WIDE}", f"--unwind {WIDE} --unwindset twice.0:4"] * 2
 
 
 @pytest.mark.parametrize(("limit", "jobs"), [*((limit, 1) for limit in LIMITS), ("the time", 4)])
