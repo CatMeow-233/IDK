@@ -194,9 +194,17 @@ def test_a_loop_that_needs_more_than_the_approved_bound_is_reported_as_without_a
 RUNS_AWAY = LOOP.replace("    return sum;", "    for (int i = 0; i != value + 60 * (value == 3); i++)\n        sum += i & 0;\n    return sum;")
 
 
-@pytest.mark.parametrize("source, outcome", [(RUNS_AWAY, Outcome.INCONCLUSIVE), (RUNS_AWAY.replace("sum += 2;", "sum += i == 1 ? 3 : 2;"), Outcome.FAIL)], ids=["right", "wrong"])
+WRONG_AT_TWO = RUNS_AWAY.replace("sum += 2;", "sum += i == 1 ? 3 : 2;")
+WRONG_AFTER_TWELVE_ROUNDS = RUNS_AWAY.replace("sum += i & 0;", "sum += value == 3 && i == 12 ? 1 / (i - 12) : 0;")
+WITH_ENOUGH_FOR_THE_OTHER = {"twice.0": 4}
+
+
+@pytest.mark.parametrize("source, outcome, bounds", [
+    (RUNS_AWAY, Outcome.INCONCLUSIVE, WITH_ENOUGH_FOR_THE_OTHER), (WRONG_AFTER_TWELVE_ROUNDS, Outcome.FAIL, WITH_ENOUGH_FOR_THE_OTHER),
+    (WRONG_AT_TWO, Outcome.FAIL, WITH_ENOUGH_FOR_THE_OTHER | {"twice.1": 8}),
+], ids=["right", "wrong after many rounds", "wrong"])
 @pytest.mark.parametrize("limit", [None, "the time", "the memory"])
-def test_the_other_loops_stay_small_beside_one_that_needs_more_than_its_approved_bound(tmp_path, monkeypatch, source, outcome, limit):
+def test_the_other_loops_stay_small_beside_one_that_needs_more_than_its_approved_bound(tmp_path, monkeypatch, source, outcome, bounds, limit):
     never_search_beside_a_run(monkeypatch)
     approved = checked(tmp_path / "approved", source)
     if limit is None:
@@ -204,9 +212,10 @@ def test_the_other_loops_stay_small_beside_one_that_needs_more_than_its_approved
     else:
         stop_at(monkeypatch, limit, lambda run: run.mode == "verify" and not run.smaller)
     result = checked(tmp_path / "searched", source)
-    assert search_of(result)["end"] == SearchEnd.NOT_ENOUGH.value and used_bounds(result)["verify"] == {"twice.0": 4}, result.summary
-    assert (result.outcome, result.summary, failures(result)) == (outcome, approved.summary, failures(approved)), approved.summary
-    assert outcome is Outcome.FAIL or used_bounds(result)["vacuity"] == {"twice.0": 4}
+    assert search_of(result)["end"] == SearchEnd.NOT_ENOUGH.value and used_bounds(result)["verify"] == bounds, result.summary
+    assert (result.outcome, approved.outcome) == (outcome, outcome) and failures(result) <= failures(approved), result.summary
+    assert "twice.1" in bounds or (result.summary, failures(result)) == (approved.summary, failures(approved)), approved.summary
+    assert outcome is Outcome.FAIL or used_bounds(result)["vacuity"] == bounds
     assert any("twice.1 needs more than the approved bound" in note for note in result.details["notes"])
 
 

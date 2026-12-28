@@ -29,6 +29,10 @@ A_LOOP_NEEDS_MORE = (
     "for some input {loops} needs more than the approved bound, so CBMC ({mode} run) cannot end with a success; the runs from here on unroll the other "
     "loops only as far as they need: {bounds}"
 )
+AN_ERROR_WITHIN_FEW_ROUNDS = (
+    "for some input {loops} needs more than the approved bound, so CBMC ({mode} run) cannot end with a success; a run with a few rounds of that loop "
+    "shows an error ({bounds})"
+)
 BOUNDS_DO_NOT_HOLD = (
     "with the smaller loop bounds CBMC did not show in the {mode} run that {loops} ends; that run does not count, and the approved bounds are used again"
 )
@@ -84,6 +88,19 @@ def _back_to_the_approved_bounds(gate: CbmcGate, mode: Mode, run: CbmcRun, searc
     gate.use_search(search)
 
 
+def _note_the_bounds(gate: CbmcGate, mode: Mode, why: str) -> None:
+    gate.note(why.format(mode=mode, bounds=listed_bounds(gate.smaller_bounds), loops=" or ".join(gate.search.needs_more)))
+
+
+def _run_with_few_rounds(gate: CbmcGate, run_once: Callable[[], TriedRun]) -> TriedRun:
+    present = gate.smaller_bounds
+    gate.use_bounds(gate.search.with_few_rounds)
+    tried = run_once()
+    if tried[1] is not None or not _violates_a_property(tried[0]):
+        gate.use_bounds(present)
+    return tried
+
+
 def run_at_the_needed_bounds(gate: CbmcGate, mode: Mode, run_once: Callable[[], TriedRun], loops_can_be_the_cost: Callable[[CbmcRun], bool]) -> TriedRun:
     run, problem = run_once()
     if run.smaller:
@@ -95,11 +112,15 @@ def run_at_the_needed_bounds(gate: CbmcGate, mode: Mode, run_once: Callable[[], 
         if not stopped_by_a_limit(run) or (problem is None and _violates_a_property(run)) or not loops_can_be_the_cost(run):
             return run, problem
         _search_after_the_limit(gate, mode, run)
+    if gate.search is not None and gate.search.with_few_rounds:
+        few = _run_with_few_rounds(gate, run_once)
+        if few[1] is None and _violates_a_property(few[0]):
+            _note_the_bounds(gate, mode, AN_ERROR_WITHIN_FEW_ROUNDS)
+            return few
     if gate.search is None or not gate.search.smaller:
         return run, problem
     gate.use_the_found_bounds()
-    why = A_LOOP_NEEDS_MORE if gate.search.needs_more else SMALLER_BOUNDS_USED
-    gate.note(why.format(mode=mode, bounds=listed_bounds(gate.smaller_bounds), loops=" or ".join(gate.search.needs_more)))
+    _note_the_bounds(gate, mode, A_LOOP_NEEDS_MORE if gate.search.needs_more else SMALLER_BOUNDS_USED)
     run, problem = run_once()
     if _shows_its_bounds(run, problem):
         return run, problem

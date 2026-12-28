@@ -198,6 +198,11 @@ class BoundsSearch:
         return {loop: bound for loop, bound in self.tried.items() if bound < self.approved(loop)} if are_enough_for_the_others else {}
 
     @property
+    def with_few_rounds(self) -> dict[str, int]:
+        few = {loop: TWO_BY_TWO_UP_TO for loop in self.needs_more if TWO_BY_TWO_UP_TO < self.approved(loop)}
+        return {**self.smaller, **few} if few else {}
+
+    @property
     def is_answering(self) -> bool:
         return self.end is None and bool(self.rounds) and not self.keeps_others_small
 

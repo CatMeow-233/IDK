@@ -83,6 +83,9 @@ def test_a_loop_that_needs_more_than_its_approved_bound_ends_the_search_and_is_n
 def test_the_other_loops_are_raised_to_their_need_beside_one_that_needs_more_than_its_approved_bound():
     search = searched(Program({"f.0": 9, "g.0": 5, "down": 3}), verification(f__0=3, down=3), "f.0", "g.0", "down")
     assert search.end is SearchEnd.NOT_ENOUGH and search.needs_more == ("f.0",) and search.smaller == {"g.0": 6}
+    assert search.with_few_rounds == {}
+    longer = searched(Program({"f.0": 99, "g.0": 5}), verification(), "f.0", "g.0")
+    assert longer.end is SearchEnd.NOT_ENOUGH and longer.with_few_rounds == {"f.0": 8, "g.0": 6} and longer.smaller == {"g.0": 6}
 
 
 def test_the_bounds_of_a_search_without_an_end_are_not_used():
