@@ -16,6 +16,7 @@ from leanc.backends.cbmc.replay_inputs import InputSites, ReplayInputs, replay_i
 from leanc.backends.cbmc.replay_request import (
     MAX_PATHS,
     ReplayLimits,
+    RunEndings,
     constants_spelled_in,
     listed_values,
     paths_that_fit,
@@ -62,7 +63,8 @@ RULE_ID = "native-replay"
 SANITIZER_GATE = "sanitizer"
 REPLAY_DIR = "replay"
 RUNTIME_SOURCE = "harness_replay.c"
-PROGRAM_NAME = "replay"
+PROGRAM_NAME, PROGRAM_WITH_EVERY_CALL = "replay", "replay_every_call"
+RUN_OF = {PROGRAM_NAME: "native replay", PROGRAM_WITH_EVERY_CALL: "native replay without inlining"}
 BUDGET_S = 10.0
 RUN_LIMIT_S = 2.0
 TIME_TO_REPORT_S = 1.0
@@ -73,6 +75,7 @@ MAX_RUNS_CUT_SHORT = 3
 MAX_TREE_BYTES = 64 * MIB
 PLAN = sanitizer_plan(("address", "undefined"))
 HARNESS_PLAN = sanitizer_plan(("address",))
+NO_INLINING = "-fno-inline"
 SAME_UNINITIALISED_BYTES = "-ftrivial-auto-var-init=pattern"
 REPORTS_COMPARISONS = ("-Xclang", "-fsanitize-coverage-type=1", "-Xclang", "-fsanitize-coverage-trace-cmp")
 QUIET_FLAGS = (*DIAGNOSTIC_FLAGS, "-w", "-Wno-error", "-Qunused-arguments")
@@ -207,14 +210,13 @@ class _Replay:
         ctx = self.ctx
         clang, runtime = str(ctx.tools.clang), leanc_runtime_dir() / RUNTIME_SOURCE
         objects = [str(self.directory / name) for name in ("harness.o", "runtime.o")]
-        program = [
-            clang, *instrumented_compile_flags(ctx, PLAN), SAME_UNINITIALISED_BYTES, *REPORTS_COMPARISONS, *ctx.spec.sources.editable,
-            INPUT_TYPE_BY_SUFFIX, *objects, *WRAP_FLAGS, "-o", str(self.directory / PROGRAM_NAME),
-        ]
+        compiler = [clang, *instrumented_compile_flags(ctx, PLAN), SAME_UNINITIALISED_BYTES, *REPORTS_COMPARISONS]
+        linked = [*ctx.spec.sources.editable, INPUT_TYPE_BY_SUFFIX, *objects, *WRAP_FLAGS, "-o"]
         return {
             "compile the harness": self.harness_argv((*HARNESS_FLAGS, objects[0]), self.written("harness_replay.i", harness_text)),
             "compile the runtime": [clang, *RUNTIME_FLAGS, objects[1], sandbox_visible_path(runtime)],
-            "build": program,
+            "build": [*compiler, *linked, str(self.directory / PROGRAM_NAME)],
+            "build without inlining": [*compiler, NO_INLINING, *linked, str(self.directory / PROGRAM_WITH_EVERY_CALL)],
         }
 
     def places_of_check(self, text: str) -> tuple[Location, ...]:
@@ -243,42 +245,49 @@ class _Replay:
         location = finding.places[0] if len(finding.places) == 1 else None
         return Diagnostic(tool=TOOL, rule_id=RULE_ID, severity="error", message=text, location=location)
 
-    def request(self, paths: Sequence[ReplayInputs]) -> bytes:
+    def request(self, paths: Sequence[ReplayInputs], copies: int) -> bytes:
         ctx, sources = self.ctx, self.ctx.spec.sources
         texts = [
             (ctx.snapshot_dir / source).read_text(encoding="utf-8", errors="replace")
             for source in (self.harness.source, *sources.editable, *sources.headers)
         ]
         limits = ReplayLimits(ctx.spec.tests.memory_mb, ctx.timeout(RUN_LIMIT_S), ctx.timeout(BUDGET_S))
-        return replay_request(
-            paths, copies=CHANGED_COPIES, constants=constants_spelled_in(texts), harness_text=texts[0], limits=limits
-        )
+        return replay_request(paths, copies=copies, constants=constants_spelled_in(texts), harness_text=texts[0], limits=limits)
 
-    def run(self, request: bytes) -> ProcResult:
+    def run(self, program: str, request: bytes) -> ProcResult:
         ctx = self.ctx
         symbolizer = find_llvm_symbolizer(str(ctx.tools.clang), ctx.tools.clang_version, sandbox_active=ctx.sandbox.active)
         proc = ctx.run(
-            [str(self.directory / PROGRAM_NAME)],
+            [str(self.directory / program)],
             limits=Limits(timeout_s=WALL_SECONDS_PER_CPU_SECOND * (ctx.timeout(BUDGET_S) + TIME_TO_REPORT_S)),
             cwd=self.directory,
             env_extra=sanitizer_env(PLAN, LIMITED_BY_THE_RUNTIME, symbolizer),
             stdin_data=request,
             mounts=SandboxMounts(ro=[str(self.directory)], rw=[]),
         )
-        self.invocations.append(proc.to_invocation(RULE_ID, ctx.run_dir, ctx.log_name(self.stage, "native replay")))
+        self.invocations.append(proc.to_invocation(RULE_ID, ctx.run_dir, ctx.log_name(self.stage, RUN_OF[program])))
         return proc
+
+    def run_paths(self, program: str, paths: list[ReplayInputs], sites: InputSites, copies: int = 0) -> RunEndings | Diagnostic:
+        proc = self.run(program, self.request(paths, copies))
+        endings = run_endings(proc.stdout)
+        if proc.exit_code == CONTRADICTION:
+            inputs = CHOSEN_BY_CBMC if len(endings.codes) <= len(paths) else CHANGED_COPY
+            return self.contradiction(inputs.format(values=listed_values(endings.taken, sites, paths)), proc.stderr)
+        has_all_results = proc.exit_code == FINISHED and len(endings.codes) >= len(paths)
+        return endings if has_all_results else replace(endings, codes=(NO_RESULT_CODE,) * len(paths))
 
     def replay(self, sites: InputSites) -> dict | Diagnostic:
         chosen = list(dict.fromkeys(replay_inputs(trace, sites) for trace in self.harness.traces))
         paths = paths_that_fit(chosen)
-        proc = self.run(self.request(paths))
-        endings = run_endings(proc.stdout)
+        endings = self.run_paths(PROGRAM_NAME, paths, sites, CHANGED_COPIES)
+        if isinstance(endings, Diagnostic):
+            return endings
         codes = endings.codes
-        if proc.exit_code == CONTRADICTION:
-            inputs = CHOSEN_BY_CBMC if len(codes) <= len(paths) else CHANGED_COPY
-            return self.contradiction(inputs.format(values=listed_values(endings.taken, sites, paths)), proc.stderr)
-        if proc.exit_code != FINISHED or len(codes) < len(paths):
-            codes = (NO_RESULT_CODE,) * len(paths)
+        completed = [inputs for code, inputs in zip(codes, paths, strict=False) if code == FINISHED]
+        repeated = self.run_paths(PROGRAM_WITH_EVERY_CALL, completed, sites) if completed else endings
+        if isinstance(repeated, Diagnostic):
+            return repeated
         chosen_by_cbmc = [_why_not_completed(code, inputs.exact) for code, inputs in zip(codes, paths, strict=False)]
         chosen_by_cbmc += [NOT_STARTED] * (len(chosen) - len(paths))
         copies = [_why_not_completed(code) for code in codes[len(paths) :]]

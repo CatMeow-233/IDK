@@ -1,0 +1,11 @@
+{
+ "loops": [
+  {
+   "file": "src/m.c",
+   "line": 16,
+   "invariant": ["i <= n", "0 <= state && state <= 100"],
+   "assigns": ["i", "state"],
+   "decreases": "n - i"
+  }
+ ]
+}

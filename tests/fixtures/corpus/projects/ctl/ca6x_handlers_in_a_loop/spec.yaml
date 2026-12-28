@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: i-handlers-in-a-loop
+version: 1
+title: i_handlers_in_a_loop
+requirement: |
+  i_handlers_in_a_loop
+language: {name: c, standard: c17}
+target:
+  function: run_all
+  signature: "int run_all(const unsigned char *codes, size_t n)"
+  returns: {type: "int", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 6
+  timeout_s: 90
+inductive:
+  harness: harness/ind.c
+  contracts: inductive/loops.json
+  functions: [run_all]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

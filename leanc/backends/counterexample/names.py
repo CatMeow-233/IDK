@@ -5,6 +5,7 @@ from typing import Any
 
 from leanc.backends.counterexample.json_fields import UNNAMED_MEMBER
 from leanc.rules.inserted_checks import INSERTED_PREFIX
+from leanc.rules.parameter_copies import GIVEN_PREFIX
 from leanc.rules.union_arrays import START_OF_A_STRUCT
 
 INTERNAL_NAME_PREFIXES = (
@@ -34,6 +35,7 @@ _UNNAMED_MEMBERS_RE = re.compile(rf"(?:{_UNNAMED_MEMBER_RE.pattern})+(?=\.(?!\$|
 _WHOLE_UNNAMED_UNION_RE = re.compile(r"byte_extract_little_endian\(((?:[^()]|\([^()]*\))*), 0l, union\)")
 _SUFFIXED_INDEX_RE = re.compile(r"\[(-?\d+)[uUlL]*\]")
 _CHECKED_EXPRESSION_RE = re.compile(rf"(?<![\w$])(?:tmp_statement_expression(?:\$\d+)?|{INSERTED_PREFIX}\w+)")
+_NAME_BESIDE_ANOTHER_RE = re.compile(r"(?<![\w$])\w+(?:\$\$\d+)+\$\$(?=\w)")
 _BASE_NAME_END_RE = re.compile(r"[\[.]")
 
 
@@ -51,6 +53,7 @@ def clean_name(name: str | None) -> str:
     cleaned = strip_decorations(str(name))
     if SCOPE_SEPARATOR in cleaned and "[" not in cleaned and "." not in cleaned:
         cleaned = cleaned.split(SCOPE_SEPARATOR)[-1]
+    cleaned = cleaned.removeprefix(GIVEN_PREFIX)
     return _SUFFIXED_INDEX_RE.sub(r"[\1]", cleaned)
 
 
@@ -58,7 +61,7 @@ def without_inserted_names(description: str) -> str:
     whole = None
     while whole != description:
         whole, description = description, _WHOLE_UNNAMED_UNION_RE.sub(r"\1", description)
-    description = _UNNAMED_MEMBER_RE.sub("", description).replace(START_OF_A_STRUCT, "")
+    description = _UNNAMED_MEMBER_RE.sub("", _NAME_BESIDE_ANOTHER_RE.sub("", description)).replace(START_OF_A_STRUCT, "")
     return _CHECKED_EXPRESSION_RE.sub(HIDDEN_EXPRESSION, description)
 
 

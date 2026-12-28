@@ -36,6 +36,7 @@ VACUITY_DEFINE = "-DLEANC_VACUITY_CHECK"
 UNWINDING_ASSERTIONS = "--unwinding-assertions"
 NO_SELF_LOOPS_TO_ASSUMPTIONS = "--no-self-loops-to-assumptions"
 SHOW_POINTS_TO_SETS = "--show-points-to-sets"
+RETAIN_TRIVIAL_CHECKS = "--retain-trivial-checks"
 SHOW_BYTE_OPERATIONS = "--show-byte-ops"
 JSON_OUTPUT = "--json-ui"
 CHARACTERS_OF_A_TURN = 8
@@ -83,7 +84,7 @@ def _mode_args(spec: Spec, mode: Mode) -> list[str]:
     if mode == "bounds":
         return [*ONLY_UNWINDING_ASSERTIONS]
     if mode in VERIFY_MODES:
-        return [*_property_check_flags(spec), SHOW_POINTS_TO_SETS]
+        return [*_property_check_flags(spec), RETAIN_TRIVIAL_CHECKS, SHOW_POINTS_TO_SETS]
     return [*COVERAGE_CRITERION, *(PRINT_COVERING_PATHS if mode == "paths" else ())]
 
 
@@ -164,7 +165,7 @@ def build_cbmc_argv(
 
 
 def byte_operations_argv(argv: Sequence[str]) -> list[str]:
-    left_out = {*CHECK_FLAGS.values(), SHOW_POINTS_TO_SETS, JSON_OUTPUT}
+    left_out = {*CHECK_FLAGS.values(), RETAIN_TRIVIAL_CHECKS, SHOW_POINTS_TO_SETS, JSON_OUTPUT}
     return [*(argument for argument in argv if argument not in left_out), SHOW_BYTE_OPERATIONS]
 
 

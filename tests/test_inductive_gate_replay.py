@@ -153,7 +153,7 @@ def test_cbmc_runs_get_exactly_these_arguments(tmp_path, recording):
     probes = [entry["name"] for entry in names if entry["description"].startswith(PROBE_PREFIXES)]
     bound = [NO_LIBRARY, "--unwind", "4", "--unwinding-assertions"]
     mandatory = [CHECK_FLAGS[check] for check in MANDATORY_CHECKS]
-    assert verify[2:] == [NO_LIBRARY, *mandatory, *bound[1:], "--no-self-loops-to-assumptions", "--object-bits", "16", "--json-ui"]
+    assert verify[2:] == [NO_LIBRARY, *mandatory, "--retain-trivial-checks", *bound[1:], "--no-self-loops-to-assumptions", "--object-bits", "16", "--json-ui"]
     assert properties[2:] == [*bound, "--object-bits", "16", "--json-ui", "--show-properties"]
     selected = [argument for name in probes for argument in ("--property", name)]
     assert vacuity[2:] == [*bound, "--object-bits", "16", *selected, "--json-ui"] and len(probes) == 15

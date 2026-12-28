@@ -76,9 +76,9 @@ def exact_program(result: str) -> str:
 
 
 def judged(tmp_path, call: str, more: str = "") -> str | ToolProblem:
-    text = f'# 1 "{SOURCE}"{TYPES}{more}\nint f({PARAMETERS})\n{{\n    return {call};\n}}\n'
-    result, _ = converted(enum_context(tmp_path), text)
-    return result if isinstance(result, ToolProblem) or result != text else "accepted"
+    returned = f"\n    return {call};\n}}\n"
+    result, _ = converted(enum_context(tmp_path), f'# 1 "{SOURCE}"{TYPES}{more}\nint f({PARAMETERS})\n{{{returned}')
+    return "accepted" if isinstance(result, str) and result.endswith(returned) else result
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")

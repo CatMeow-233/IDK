@@ -7,7 +7,7 @@ from leanc.lang.clang_ast import FUNCTION_DECL, VAR_DECL
 from leanc.rules.clang_nodes import REFERENCE, inner, is_automatic, nodes
 from leanc.rules.clang_tree import RefusedCode, source_offset
 
-__all__ = ["SKIPPED_DECLARATION", "refuse_skipped_declarations"]
+__all__ = ["CASES", "SKIPPED_DECLARATION", "refuse_skipped_declarations"]
 
 SKIPPED_DECLARATION = (
     "a jump to this label skips the declaration of `{name}`, which is used after it: CBMC then gives `{name}` the value it has on the way "

@@ -64,6 +64,10 @@ def test_a_changed_copy_finds_a_value_that_has_no_path_of_its_own(tmp_path, need
     assert run_endings(endings_printed(ctx)).codes[-1] == CONTRADICTION and replayed(result) is None
 
 
+SPREAD_OVER_TWO_FUNCTIONS = SOURCE_START + """static unsigned mixed(unsigned code) { return code * 2654435761u; }
+static unsigned top(unsigned code) { return code >> 12; }
+int twice(int value) { return value * 2 + (top(mixed((unsigned)value)) == 123456 ? BIAS : 0); }
+"""
 COMPUTED = SOURCE_START + f"""int twice(int value)
 {{
     unsigned mixed = (unsigned)value;
@@ -83,6 +87,13 @@ def test_a_copy_finds_the_one_value_for_which_a_comparison_of_a_computed_value_h
 IN_THE_HARNESS_ONLY = f"""unsigned mixed = (unsigned)value;
     mixed ^= mixed >> 7;
     assert(mixed != {SPECIAL ^ SPECIAL >> 7}u || doubled == value + value);"""
+
+
+@pytest.mark.parametrize("option, outcome", [((), Outcome.INCONCLUSIVE), ((native_replay.NO_INLINING,), Outcome.PASS)])
+def test_a_comparison_that_inlining_makes_from_two_functions_is_followed(option, outcome, tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_replay, "REPORTS_COMPARISONS", (*native_replay.REPORTS_COMPARISONS, *option))
+    result = run_cbmc(replay_project(tmp_path, WIDE.replace("100000", "1000000000"), SPREAD_OVER_TWO_FUNCTIONS, BIASED_HEADER))
+    assert result.outcome is outcome, result.summary
 
 
 def test_a_comparison_that_only_the_harness_makes_is_followed(tmp_path, needs_toolchain):

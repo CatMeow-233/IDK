@@ -146,7 +146,7 @@ def test_an_uninitialised_pointer_starts_arbitrary(tmp_path, declared, assumptio
 
 @pytest.mark.usefixtures("needs_clang")
 def test_a_function_that_several_units_may_define_starts_alike_in_every_unit(tmp_path):
-    text = f"{HEAD}inline int *left(int n) {{ int *at; if (n) at = &n; return at; }} static inline int *kept(int n) {{ int *at; at = &n; return at; }}"
+    text = f"{HEAD}extern int one; inline int *left(int n) {{ int *at; if (n) at = &one; return at; }} static inline int *kept(void) {{ int *at; at = &one; return at; }}"
     alike = text.replace("int *at;", f"int *at;{HAVOC.format('at')}", 1)
     assert converted(enum_context(tmp_path), text)[0] == alike
     for name, more in {"assumed": "void __CPROVER_assume(_Bool); int f(void) { __CPROVER_assume(1); }", "started": "int main(void) { return 0; }"}.items():

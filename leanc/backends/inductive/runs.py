@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from leanc.backends.cbmc.argv import CHECK_FLAGS
+from leanc.backends.cbmc.argv import CHECK_FLAGS, RETAIN_TRIVIAL_CHECKS
 from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, new_raw_file, tool_problem
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output, program_version
 from leanc.backends.cbmc.property_selection import (
@@ -79,7 +79,7 @@ def cbmc_argv(
         cbmc,
         str(program),
         NO_LIBRARY_FLAG,
-        *(check_flags() if mode is BuildMode.VERIFY else []),
+        *([*check_flags(), RETAIN_TRIVIAL_CHECKS] if mode is BuildMode.VERIFY else []),
         UNWIND_FLAG,
         str(unwind),
         UNWINDING_ASSERTIONS_FLAG,

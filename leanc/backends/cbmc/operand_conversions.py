@@ -23,6 +23,7 @@ from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.assembly import assembly_checks
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.byte_flows import byte_flows, bytes_reach_a_truth_value
+from leanc.rules.called_pointers import called_pointers
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, RefusedCode, Wrap, integer_types, parsed_tree, wrapped
 from leanc.rules.constant_objects import ConstantObjects, constant_objects
@@ -43,10 +44,12 @@ from leanc.rules.missing_checks import (
 from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
+from leanc.rules.parameter_copies import parameter_copies
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
+from leanc.rules.recursive_calls import recursive_code
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
@@ -169,6 +172,7 @@ class _PointerChecks:
 @dataclass(frozen=True)
 class _Insertions:
     rewrite: EnumRewrite = EnumRewrite((), ())
+    held: tuple[Wrap, ...] = ()
     mandatory: tuple[Wrap, ...] = ()
     optional: tuple[Wrap, ...] = ()
     truth_values: TruthValueChecks = TruthValueChecks()
@@ -194,7 +198,7 @@ class _Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around = _in_parentheses((*self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
+        around = _in_parentheses((*self.held, *self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
         inside = _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
@@ -224,7 +228,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        around = (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
+        around = (*self.held, *checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
         return wrapped(text, (*around, *self.named_arrays, *self.pointed_elements, *exact))
 
 
@@ -373,20 +377,22 @@ class _Unit:
             None if checks is None else _PointerChecks(checks, (*quotient_checks(code, (*read_again, *checks)), *other_checks))
             for checks in (pointers, copied_pointers)
         )
+        recursion = recursive_code(root, view)
         truth_values, writes, stores = truth_value_checks(code), literal_writes(code), pointer_stores(code)
         optional = (*conversions.checks, *products, *narrowings)
         declared = (*texts.declarations, *accesses_by_the_library.variables)
         statements = (
             *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *declared, *assembly_checks(root, view),
-            *long_arrays_apart(root, view),
+            *long_arrays_apart(root, view), *parameter_copies(root, view), *recursion.statements,
         )
+        held = (*called_pointers(code), *recursion.values)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes, stores)):
+        if reserved is not None and any((held, mandatory, optional, *truth_values, enum_reads, statements, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
         return _Insertions(
-            changed, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
+            changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
             array_flows=accesses_by_the_library.flows,
         )
