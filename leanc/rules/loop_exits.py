@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from leanc.rules.clang_tree import Wrap, children, nodes, source_offset
 
-__all__ = ["loop_exits"]
+__all__ = ["JUMP_TO_THE_EXIT", "loop_exits"]
 
 DO = "DoStmt"
 BEHIND_THE_BODY = b"while"

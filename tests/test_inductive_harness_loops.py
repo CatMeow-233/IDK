@@ -140,7 +140,9 @@ STUBS = {
     "a plain write": "void send(int count) { for (int i = 0; i < count; i++) sent++; }",
     "a loop of goto": "void send(int count) { int i = 0; more: { int one = 1; sent += one; } if (++i < count) goto more; }",
     "a loop behind another call": "static void add(int k) { do { int one = 1; sent += one; } while (--k > 0); } void send(int count) { add(count); }",
+    "a macro that is left early": "static void add(int k) { do { if (k == 0) break; int one = 1; sent += one; } while (0); } void send(int count) { add(count); }",
 }
+RUN_ONCE = "#define CHECK(c) do { if (!(c)) { assert(0); } } while (0)\n#define ADD(k) do { int one = k; CHECK(one > 0); sent += one; } while (0)\n"
 
 
 def _stub_gate(tmp_path: Path, stub: str) -> StageResult:
@@ -155,8 +157,14 @@ def test_a_loop_of_the_harness_that_a_contracted_loop_runs_gives_no_verdict(tmp_
     assert f"{INDUCTIVE_HARNESS}:5 (CBMC loop " in result.summary and RUN_BY_A_CONTRACTED_LOOP in result.summary
 
 
-def test_a_function_of_the_harness_without_a_loop_is_compared_with_the_assigns_clause(tmp_path, needs_cbmc):
-    result = _stub_gate(tmp_path, "void send(int count) { sent += count; }")
+def test_a_macro_of_the_harness_that_runs_once_is_no_loop(tmp_path, needs_cbmc):
+    result = _stub_gate(tmp_path, f"{RUN_ONCE}void send(int count) {{ if (count != 1) ADD(count); else CHECK(count > 0); }}")
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+@pytest.mark.parametrize("body", ["sent += count;", "ADD(count);"])
+def test_a_function_of_the_harness_without_a_loop_is_compared_with_the_assigns_clause(tmp_path, needs_cbmc, body):
+    result = _stub_gate(tmp_path, f"{RUN_ONCE}void send(int count) {{ {body} }}")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.INDUCTIVE_STEP_FAILED]
     assert "Check that sent is assignable" in result.summary
 
@@ -177,6 +185,11 @@ WRITTEN = {
     "for (;;) k++;": "for (; ({ int lean_c_first = 0; }), 1;) k++;",
     "for (k = ({ 1; });f(k); k++) ;": "for (k = ({ 1; }); ({ int lean_c_first = 0; }), (__CPROVER_assert(leanc_claimed_calls == 0, "
     '"leanc_claimed_call:f"), leanc_claimed_calls = 1, f(k)); k++) ;',
+    "if (k) do { k--; } while (0); else k++;": "if (k) { /*do*/ { k--; } /*while*/ /*(({ int lean_c_first = 0; }), 0)*/; } else k++;",
+    "do { if (0) break; { do { if (0) break; k--; } while (0); } } while (0);": "{ /*do*/ {/* if (0) break; */{ { /*do*/ {/* if (0) break; */k--; } "
+    "/*while*/ /*(({ int lean_c_first = 0; }), 0)*/; } } } /*while*/ /*(({ int lean_c_first = 0; }), 0)*/; }",
+    "do { if (k) break; } while (0);": "do if (({ int lean_c_first = 0; }), 0) ; else  { if (k) break; } while (({ int lean_c_first = 0; }), 0);",
+    "do { k++; } while (0 && k);": "do if (({ int lean_c_first = 0; }), 0) ; else  { k++; } while (({ int lean_c_first = 0; }), 0 && k);",
     "while (\nk) {}": "while (({ int lean_c_first = 0; }), \nk) {}",
 }
 

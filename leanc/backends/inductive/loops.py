@@ -19,7 +19,7 @@ LOOPS_KEY = "loops"
 BUILTIN_LIBRARY_PREFIX = "<builtin-library-"
 RUN_BY_A_CONTRACTED_LOOP = (
     ": a contracted loop of the editable code calls this harness function, and CBMC does not compare what a loop without a contract writes "
-    "with the assigns clause; write the function without a loop"
+    "with the assigns clause; write the function without a loop (`do { ... } while (0)`, also of a macro, is one if it holds break or continue)"
 )
 
 
