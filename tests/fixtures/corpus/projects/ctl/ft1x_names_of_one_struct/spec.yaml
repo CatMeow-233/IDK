@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: names-of-one-struct
+version: 1
+title: Names of one struct
+requirement: |
+  Join the two names of a user, shorten the first one, and take a line out of a table.
+language: {name: c, standard: c17}
+target:
+  function: name_user
+  signature: "void name_user(struct user *user)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no undefined behaviour", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer]
+  unwind: 16
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]
