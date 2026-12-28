@@ -35,6 +35,8 @@ int main(void)
     __CPROVER_assert(seen == BLUE, "blue");
     assert(counted());
     assert(first && (_Bool)(p.left != 4));
+    struct both { int first; } twofold = { 1 };
+    { struct both { int second; } other = { 2 }; other.second = twofold.first; }
     { int deep = helper(2); __CPROVER_assert(0, "leanc_reach:" "end"); }
     int behind = fast;
     return 0;

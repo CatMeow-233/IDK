@@ -214,7 +214,7 @@ def native_paths_statement(paths: dict) -> str:
     compared = f"{NATIVE_PATHS_LABEL}: {paths['compared']} runs of the compiled program to the end of the harness"
     if paths["missing"]:
         return f"{compared}; CBMC does not have {paths['missing']} of them"
-    return f"{compared}; CBMC has each of them, with the same input and the same numbers in the harness: {NATIVE_PATHS_ARE_EVIDENCE}"
+    return f"{compared}; CBMC has each of them, with the same input and the same numbers where Lean C compares them in the harness: {NATIVE_PATHS_ARE_EVIDENCE}"
 
 
 def scope_assumptions(

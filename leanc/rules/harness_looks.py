@@ -85,10 +85,6 @@ def _looked_at(condition: dict) -> Iterator[dict]:
         yield condition
 
 
-def _is_plain_text(node: dict) -> bool:
-    return all(isinstance(node["range"][end].get("offset"), int) for end in ("begin", "end"))
-
-
 def _is_a_constant(node: dict) -> bool:
     value = without_casts(node)
     return value["kind"] in LITERALS or (value["kind"] == REFERENCE and value["referencedDecl"]["kind"] == ENUM_CONSTANT_DECL)
@@ -147,7 +143,7 @@ def _looks_at_the_assertions(functions: Iterable[dict], text: str) -> Iterator[L
     for condition in (condition for function in functions for condition in _conditions(function)):
         for node in _looked_at(condition):
             spelled = number_type(node)
-            if spelled is not None and _is_plain_text(node) and not _is_a_constant(node):
+            if spelled is not None and not _is_a_constant(node):
                 yield Look(source_offset(node), end_offset(node), spelled, shown_code(text, node), *node.get(PLACE_KEY, ("", 0)))
 
 

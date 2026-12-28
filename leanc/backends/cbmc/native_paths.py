@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import re
 import struct
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from itertools import combinations
 
@@ -35,16 +36,14 @@ COST_BESIDE_THE_VACUITY_RUN = 1.3
 COMPARED, MISSING, NOT_COMPARED = "compared", "missing", "not_compared"
 ADDRESSES = range(5 << 44, 8 << 44)
 NOT_A_NUMBER = 0x7FF8000000000000
-NOWHERE = -1
-WORD_BITS, TURN, PLACE_SHIFT = 64, 7, 40
-WORD = 1 << WORD_BITS
+WORD = 1 << 64
+ENTRY_POINT_OPTION = "--function"
 ANY_INPUT = f"__VERIFIER_nondet_{INSERTED_PREFIX}"
-ANSWER_RE = re.compile(
-    rf"^\[{LOOKED_AT}\.assertion\.(?P<number>[0-9]+)\] .*: (?P<status>{PROPERTY_HOLDS}|{PROPERTY_VIOLATED})$", re.M
+RUN, TIMES, SEEN, ALL, FIRST, MOST, NUMBERS, IS_CUT, NUMBER, RUNS_THE_HARNESS = (
+    f"{INSERTED_PREFIX}{name}"
+    for name in ("run", "times", "seen", "all", "first", "most", "numbers", "is_cut", "number", "runs_the_harness")
 )
-RUN, LEFT_THE_PATH, INPUTS_READ, SEEN, FUNCTIONS, INPUTS = (
-    f"{INSERTED_PREFIX}{name}" for name in ("run", "left_the_path", "inputs_read", "seen", "functions", "inputs")
-)
+ANSWER = r"^\[{function}\.assertion\.(?P<number>[0-9]+)\] .*: (?P<status>{holds}|{violated})$"
 FLOAT_AS_BITS = f"""static long long {INSERTED_PREFIX}bits(double value)
 {{
 __CPROVER_HIDE:;
@@ -54,6 +53,7 @@ __CPROVER_HIDE:;
 }}
 """
 NOT_REPLAYED = "the harness was not replayed"
+NO_ANSWER = f"CBMC ({LOG_NAME} run) gave no answer for every run"
 CALLS_IN_ANOTHER_ORDER = "the harness calls functions on both sides of an assignment, whose order CBMC and clang choose differently"
 OTHER_NUMBERS = "clang and CBMC read different numbers in the harness"
 TOO_EXPENSIVE = (
@@ -63,9 +63,13 @@ NOTHING_LOOKED_AT = (
     "no run of the compiled program to the end of the harness has a number to compare: a variable of the harness at a LEANC_REACH, or a number "
     "in an assertion"
 )
-MISSING_RUN = (
-    "CBMC and the compiled program disagree: with {inputs} the compiled program runs to the end of the harness, and `{code}` is {value} at "
-    "{place}; CBMC has no run with this input and this value, so its answer does not cover this program"
+DISAGREE = "CBMC and the compiled program disagree: with {inputs} the compiled program runs to the end of the harness, and "
+MISSING_NUMBER = (
+    "`{code}` is {value} at {place}; CBMC has no run with this input and this value, so its answer does not cover this program"
+)
+OTHER_END = (
+    "`{code}` is {value} at {place}, the last number that Lean C compares there; CBMC has no run with this input that comes to the end with "
+    "the same numbers, so its answer does not cover this program"
 )
 
 
@@ -74,38 +78,41 @@ def _literal(value: int) -> str:
     return f"{signed}ll" if signed > -WORD // 2 else f"({signed + 1}ll - 1)"
 
 
-def _table(name: str, rows: Sequence[Sequence[int]]) -> str:
-    length = max(1, *map(len, rows))
-    filled = ("{" + ", ".join(map(_literal, (*row, *[NOWHERE] * (length - len(row))))) + "}" for row in rows)
-    return f"static const long long {name}[{len(rows)}][{length}] = {{{', '.join(filled)}}};\n"
+def _table(kind: str, name: str, rows: Iterable[Iterable[int]]) -> str:
+    filled = ["{" + ", ".join(map(_literal, row)) + "}" for row in rows]
+    return f"static const {kind} {name}[][{filled[0].count(',') + 1}] = {{{', '.join(filled)}}};\n"
 
 
-def _digest(looks: Sequence[tuple[int, int]]) -> int:
-    seen = 0
-    for place, value in looks:
-        turned = seen << TURN | seen >> (WORD_BITS - TURN)
-        seen = (turned ^ (place + 1) << PLACE_SHIFT ^ value) % WORD
-    return seen
+def _by_place(run: NativeRun, looks: int) -> dict[int, list[int]]:
+    found: dict[int, list[int]] = defaultdict(list)
+    for place, value in (*run.looks, *((looks + function, value) for function, value in run.inputs)):
+        found[place].append(value)
+    return found
 
 
-def _definitions(runs: Sequence[NativeRun]) -> str:
-    functions = [[function for function, _ in run.inputs] for run in runs]
-    inputs = [[value for _, value in run.inputs] for run in runs]
-    ends = "".join(
-        f'    __CPROVER_assert({LEFT_THE_PATH} || {RUN} != {number} || {SEEN} != {_digest(run.looks)}ull, "native run {number}");\n'
-        for number, run in enumerate(runs)
-    )
+def _definitions(runs: Sequence[NativeRun], looks: int, functions: int, asks_at_each_look: bool = False) -> str:
+    numbers = [_by_place(run, looks) for run in runs]
+    places = range(looks + functions + 1)
+    longest = [max(len(run[place]) for run in numbers) for place in places]
+    rows = [[run[place][at] if at < len(run[place]) else 0 for run in numbers] for place in places for at in range(longest[place])]
+    after_a_look = [f'__CPROVER_assert({SEEN}[0] != {number + 1}, "look");' for number in range(len(runs[0].looks))] if asks_at_each_look else []
+    at_the_end = [f'__CPROVER_assert({RUN} != {number}, "native run");' for number in range(len(runs))]
     return f"""extern unsigned {RUN};
-static _Bool {LEFT_THE_PATH};
-static unsigned {INPUTS_READ};
-static unsigned long long {SEEN};
-{_table(FUNCTIONS, functions)}{_table(INPUTS, inputs)}{FLOAT_AS_BITS}
+static unsigned {TIMES}[{len(places)}], {SEEN}[2];
+{_table("unsigned", FIRST, ([sum(longest[:place])] for place in places))}{_table("unsigned", MOST, ([len(run[place]) for run in numbers] for place in places))}\
+{_table("long long", NUMBERS, rows)}{_table("unsigned", ALL, ([len(run.looks), len(run.inputs)] for run in runs))}\
+{_table("_Bool", IS_CUT, ([run.is_cut] for run in runs))}{FLOAT_AS_BITS}
+static void {NUMBER}(unsigned place, long long value)
+{{
+__CPROVER_HIDE:;
+    unsigned at = {TIMES}[place]++;
+    __CPROVER_assume(at < {MOST}[place][{RUN}] ? {NUMBERS}[{FIRST}[place][0] + at][{RUN}] == value : {IS_CUT}[{RUN}][0]);
+}}
 void {INPUT}(unsigned function, long long value)
 {{
 __CPROVER_HIDE:;
-    if ({INPUTS_READ} < {max(map(len, inputs))} && {FUNCTIONS}[{RUN}][{INPUTS_READ}] != {NOWHERE})
-        {LEFT_THE_PATH} = {LEFT_THE_PATH} || {FUNCTIONS}[{RUN}][{INPUTS_READ}] != function || {INPUTS}[{RUN}][{INPUTS_READ}] != value;
-    {INPUTS_READ}++;
+    {NUMBER}({looks} + function, value);
+    {SEEN}[1]++;
 }}
 void {FLOAT_INPUT}(unsigned function, double value)
 {{
@@ -115,14 +122,25 @@ __CPROVER_HIDE:;
 long long {LOOKED_AT}(unsigned place, long long value)
 {{
 __CPROVER_HIDE:;
-    {SEEN} = ({SEEN} << {TURN} | {SEEN} >> {WORD_BITS - TURN}) ^ (unsigned long long)(place + 1) << {PLACE_SHIFT} ^ (unsigned long long)value;
-{ends}    return value;
+    {NUMBER}(place, value);
+    {SEEN}[0]++;
+    {" ".join(after_a_look)}
+    return value;
 }}
 double {LOOKED_AT_FLOAT}(unsigned place, double value)
 {{
 __CPROVER_HIDE:;
     {LOOKED_AT}(place, {INSERTED_PREFIX}bits(value));
     return value;
+}}
+int main(void);
+void {RUNS_THE_HARNESS}(void)
+{{
+__CPROVER_HIDE:;
+    __CPROVER_assume({RUN} < {len(runs)});
+    main();
+    __CPROVER_assume({SEEN}[0] >= {ALL}[{RUN}][0] && {SEEN}[1] >= {ALL}[{RUN}][1]);
+    {" ".join(at_the_end)}
 }}
 """
 
@@ -137,24 +155,33 @@ def _input_functions(harness: ReplayHarness) -> str:
 
 
 def _kinds_of_numbers(run: NativeRun) -> set[tuple]:
-    inputs = [(INPUTS, at, value) for at, (_, value) in enumerate(run.inputs)]
-    looks = [(SEEN, place, value) for place, value in run.looks]
-    kinds = [(name, at, value if value < 2 else 1 + value.bit_length()) for name, at, value in (*inputs, *looks)]
+    inputs = [(True, at, value) for at, (_, value) in enumerate(run.inputs)]
+    looks = [(False, place, value) for place, value in run.looks]
+    kinds = [(is_input, at, value if value < 2 else 1 + value.bit_length()) for is_input, at, value in (*inputs, *looks)]
     return {*kinds, *combinations((*kinds[: min(len(inputs), PAIRED_NUMBERS)], *kinds[len(inputs) :][:PAIRED_NUMBERS]), 2)}
+
+
+def _way_through(run: NativeRun) -> tuple[int, ...]:
+    return tuple(place for place, _ in run.looks)
 
 
 def _runs_to_look_for(runs: Sequence[NativeRun], most: int) -> list[NativeRun]:
     without_addresses = [run for run in runs if not any(value in ADDRESSES for _, value in (*run.inputs, *run.looks))]
     different = {(run.inputs, run.looks): run for run in reversed(without_addresses)}.values()
-    left = [(run, _kinds_of_numbers(run)) for run in reversed(different)]
+    left = [(run, _way_through(run), _kinds_of_numbers(run)) for run in reversed(different)]
     chosen: list[NativeRun] = []
     known: set[tuple] = set()
+
+    def is_worth(found: tuple[NativeRun, tuple, set[tuple]]) -> tuple[bool, bool, int]:
+        run, way, kinds = found
+        return run.inputs not in known, way not in known, len(kinds - known)
+
     while left and len(chosen) < most:
         own = [found for found in left if not found[0].is_copy] if len(chosen) < most // 2 else []
-        best = max(own or left, key=lambda found: len(found[1] - known))
+        run, way, kinds = best = max(own or left, key=is_worth)
         left.remove(best)
-        chosen.append(best[0])
-        known |= best[1]
+        chosen.append(run)
+        known |= {run.inputs, way, *kinds}
     return chosen
 
 
@@ -166,33 +193,38 @@ class _Comparison:
     looks: Sequence[Look]
     runs: Sequence[NativeRun]
 
-    def missing_runs(self) -> list[NativeRun] | str:
+    def reached(self, runs: Sequence[NativeRun], assertions: int, *, asks_at_each_look: bool = False) -> list[bool] | str:
         ctx = self.gate.ctx
         limits = replace(self.gate.limits, timeout_s=min(self.gate.limits.timeout_s, max(LEAST_TIMEOUT_S, _share_s(self.gate))))
         wraps = tuple(look.wrap(number) for number, look in enumerate(self.looks))
-        texts = with_looks_in_the_harness(ctx, self.judged, wraps, f"{LOOK_DECLARATIONS}\n", _input_functions(self.harness), _definitions(self.runs))
-        selected = [f"{LOOKED_AT}.assertion.{number + 1}" for number in range(len(self.runs))]
+        definitions = _definitions(runs, len(self.looks), len(self.harness.sites.functions), asks_at_each_look)
+        texts = with_looks_in_the_harness(ctx, self.judged, wraps, f"{LOOK_DECLARATIONS}\n", _input_functions(self.harness), definitions)
+        function = LOOKED_AT if asks_at_each_look else RUNS_THE_HARNESS
+        selected = [f"{function}.assertion.{number + 1}" for number in range(assertions)]
         argv = [argument for argument in build_cbmc_argv(ctx, mode="vacuity", inputs=texts, selected=selected) if argument != JSON_OUTPUT]
-        proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
+        proc = ctx.run([*argv, ENTRY_POINT_OPTION, RUNS_THE_HARNESS], limits=limits, cwd=snapshot_cwd(ctx))
         self.gate.invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, LOG_NAME)))
-        answers = {int(answer["number"]) - 1: answer["status"] for answer in ANSWER_RE.finditer(proc.stdout)}
-        if answers.keys() != set(range(len(self.runs))):
+        answer = re.compile(ANSWER.format(function=function, holds=PROPERTY_HOLDS, violated=PROPERTY_VIOLATED), re.M)
+        answers = {int(found["number"]): found["status"] == PROPERTY_VIOLATED for found in answer.finditer(proc.stdout)}
+        if answers.keys() != set(range(1, assertions + 1)):
             problem = auxiliary_run_problem(f"CBMC ({LOG_NAME} run)", proc, limits)
-            return problem.summary if problem else f"CBMC ({LOG_NAME} run) gave no answer for every run"
-        return [run for number, run in enumerate(self.runs) if answers[number] == PROPERTY_HOLDS]
+            return problem.summary if problem and not answers else NO_ANSWER
+        return [answers[number] for number in sorted(answers)]
 
-    def number_that_cbmc_lacks(self, run: NativeRun) -> tuple[int, int]:
-        prefixes = [replace(run, looks=run.looks[:length]) for length in range(1, len(run.looks) + 1)]
-        missing = replace(self, runs=prefixes).missing_runs()
-        return missing[0].looks[-1] if missing and isinstance(missing, list) else run.looks[-1]
+    def missing_runs(self) -> list[NativeRun] | str:
+        reached = self.reached(self.runs, len(self.runs))
+        return reached if isinstance(reached, str) else [run for run, is_reached in zip(self.runs, reached, strict=True) if not is_reached]
 
     def disagreement(self, run: NativeRun) -> Diagnostic:
         names = {number: name for name, number in self.harness.sites.functions.items()}
         inputs = [f"{names[number]}()={_shown(value, self.harness.input_types[number])}" for number, value in run.inputs]
-        place, value = self.number_that_cbmc_lacks(run)
+        reached = self.reached([run], len(run.looks), asks_at_each_look=True)
+        lacking = [] if isinstance(reached, str) else [look for look, is_reached in zip(run.looks, reached, strict=True) if not is_reached]
+        place, value = lacking[0] if lacking else run.looks[-1]
         look = self.looks[place]
         location = Location(file=look.file, line=look.line)
-        message = MISSING_RUN.format(inputs=_listed(inputs), code=look.code, value=_shown(value, look.type), place=location.short())
+        text = DISAGREE + (MISSING_NUMBER if lacking else OTHER_END)
+        message = text.format(inputs=_listed(inputs), code=look.code, value=_shown(value, look.type), place=location.short())
         return Diagnostic(tool=TOOL, rule_id=RULE_ID, severity="error", message=message, location=location)
 
 

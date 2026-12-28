@@ -8,7 +8,8 @@ from native_replay_support import HEADER, SIMPLE, SOURCE, replay_project
 from leanc.backends.cbmc import native_paths, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_PATHS_ARE_EVIDENCE, NATIVE_PATHS_LABEL
 from leanc.backends.cbmc.native_paths import (
-    CALLS_IN_ANOTHER_ORDER, COMPARED, DETAIL_KEY, MISSING, MOST_RUNS, NOT_COMPARED, NOT_REPLAYED, NOTHING_LOOKED_AT, OTHER_NUMBERS, RULE_ID,
+    CALLS_IN_ANOTHER_ORDER, COMPARED, DETAIL_KEY, MISSING, MOST_RUNS, NO_ANSWER, NOT_COMPARED, NOT_REPLAYED, NOTHING_LOOKED_AT, OTHER_NUMBERS,
+    RULE_ID,
 )
 from leanc.backends.cbmc.replay_request import NativeRun
 from leanc.foundation.models import StageResult
@@ -94,6 +95,28 @@ def test_cbmc_has_every_run_of_the_compiled_program(tmp_path, needs_toolchain):
     assert f"{MOST_RUNS} runs of the compiled program" in statement(result) and NATIVE_PATHS_ARE_EVIDENCE in statement(result)
 
 
+CHANGES_TWO_MEMBERS_AT_ONCE = """#include "p.h"
+struct totals { unsigned long sum; int count; };
+struct summary { int high, count; };
+int twice(int value)
+{
+    union { struct totals *p; unsigned long bits; } from, to;
+    struct totals totals = {1, 0};
+    struct summary summary = {value, value};
+    from.p = &totals;
+    to.bits = from.bits;
+    *(struct summary *)((char *)to.p + 4) = summary;
+    return totals.count + (int)(totals.sum >> 32);
+}
+"""
+
+
+def test_the_runs_are_looked_for_in_the_text_that_was_judged(tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, SIMPLE, CHANGES_TWO_MEMBERS_AT_ONCE))
+    assert result.outcome is Outcome.PASS and "stores" in result.details["raw"], result.summary
+    assert compared(result)[COMPARED] > 4 and compared(result)[MISSING] == 0
+
+
 SHARED_CHECKS = HEADER + """#include <assert.h>
 static inline int own(int value) { assert(value != 3); return value; }
 inline int shared(int value) { assert(value != 5); return value; }
@@ -132,6 +155,28 @@ def test_a_value_that_only_the_compiled_program_computes_is_found(tmp_path, need
     found = lost(run_cbmc(replay_project(tmp_path, loose, ONLY_IN_THE_BUILD)))
     ends = [f"with nondet_int()={number} the compiled program runs to the end of the harness, and `doubled` is {2 * number + 1} " for number in (2, 5, 8)]
     assert any(text in found for text in ends) and found.startswith("harness/h.c:10 "), found
+
+
+ERROR_CODES = {"OK": "0", "BROKEN": "2"}
+WHAT_THE_HARNESS_SEES = {
+    "a number that nothing sets": ("assert(state != BROKEN);\n    LEANC_REACH(\"called\");", "`state` is 1 at harness/h.c:"),
+    "0 and -1": ("LEANC_REACH(\"called\");\n    assert(state == OTHER || state == OK);", "`state` is -1 at harness/h.c:"),
+    "a buffer that nothing sets": ("char text[8];\n    LEANC_REACH(\"called\");\n    assert(state != BROKEN);", "`state` is 1 at harness/h.c:"),
+    "a branch that only CBMC takes": (
+        "if (state != OTHER) {\n        LEANC_REACH(\"as it should be\");\n        assert(state == OK);\n    }",
+        "the last number that Lean C compares there; CBMC has no run with this input that comes to the end with the same numbers",
+    ),
+}
+
+
+@pytest.mark.parametrize("seen", WHAT_THE_HARNESS_SEES)
+def test_a_wrong_number_is_found_whatever_else_the_harness_sees(seen, tmp_path, needs_toolchain):
+    checked, said = WHAT_THE_HARNESS_SEES[seen]
+    other = "-1" if "`state` is -1" in said else "1"
+    start = "int main(void)\n{\n    int never;\n    int value = nondet_int();\n    LEANC_ASSUME(value >= 0 && value < 3);\n    LEANC_REACH(\"start\");\n"
+    harness = f"enum {{ OK = 0, OTHER = {other}, BROKEN = 2 }};\n{start}    int state = twice(value);\n    {checked}\n    return 0;\n}}\n"
+    source = ONLY_IN_THE_BUILD.replace("value * 2 + (int)(change.bits >> 63) * (value % 3 == 2)", f"value % 3 == 2 && change.bits >> 63 ? {other} : 0")
+    assert said in lost(run_cbmc(replay_project(tmp_path, harness, source)))
 
 
 @pytest.mark.parametrize(
@@ -180,7 +225,8 @@ def test_a_pass_says_why_no_run_was_compared(harness, options, why, tmp_path, ne
         ("_share_s", lambda gate: 0.0, "more than a quarter of the CPU time"),
         ("LEAST_TIMEOUT_S", 0.0, "timed out"),
         ("looks_in_the_harness", lambda declarations, text: [], OTHER_NUMBERS),
-        ("LOOKED_AT", "another_function", "gave no answer for every run"),
+        ("ENTRY_POINT_OPTION", "--no-such-option", "failed with exit code"),
+        ("ANSWER", native_paths.ANSWER.replace("[0-9]+", "[1-5]"), NO_ANSWER),
     ],
 )
 def test_a_comparison_that_cannot_be_made_changes_no_verdict(name, value, why, tmp_path, monkeypatch, needs_toolchain):

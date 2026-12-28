@@ -27,6 +27,7 @@ __all__ = [
 MAX_PATHS = 32
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_CONSTANTS = 4096
+MOST_NUMBERS_OF_A_RUN = 128
 REQUEST = "<QIIIIIII4x"
 WORD_BITS = 64
 WORD_BYTES = 8
@@ -62,6 +63,10 @@ class NativeRun:
     inputs: tuple[tuple[int, int], ...]
     looks: tuple[tuple[int, int], ...]
     is_copy: bool = False
+
+    @property
+    def is_cut(self) -> bool:
+        return max(len(self.inputs), len(self.looks)) >= MOST_NUMBERS_OF_A_RUN
 
 
 @dataclass(frozen=True)

@@ -167,6 +167,16 @@ def test_finished_runs_are_written_down_with_their_inputs_and_looks(tmp_path, mo
     assert code == FINISHED and endings.finished == ()
 
 
+def test_runs_whose_numbers_find_no_room_are_left_out(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 512)
+    body = """    unsigned char value;
+    leanc_replay_input(1, &value, 1);
+    for (int i = 0; i < 128; i++) { lean_c_input(1, -1 - value); lean_c_looked_at(1000000 + i, -1 - value); }"""
+    code, endings, _ = run_program(tmp_path, body, record(1, b"\1", b"u"), options=ReplayOption.KEEPS_RUNS)
+    assert code == FINISHED and endings.codes.count(FINISHED) == 513 and 200 < len(endings.finished) < 513
+    assert {(len(run.inputs), len(run.looks), run.is_cut) for run in endings.finished} == {(128, 128, True)}
+
+
 def test_every_path_is_replayed_where_the_request_asks_for_it(tmp_path, monkeypatch, needs_clang):
     monkeypatch.setattr(harness_replay_support, "COPIES", 0)
     body = "    unsigned char value;\n    leanc_replay_input(1, &value, 1);\n    assert(value != 7);"
