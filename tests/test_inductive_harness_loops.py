@@ -201,3 +201,19 @@ def test_the_first_write_of_a_loop_goes_to_a_variable_of_the_loop(loop):
     assert layout.problems == ()
     written = instrumented_harness(text, layout, INDUCTIVE_HARNESS)
     assert WRITTEN[loop] in written and "static void g(void) { for (;;) ; }" in written
+
+
+FIRST, FRONT = "({ int lean_c_first = 0; }), ", "{ int lean_c_front; "
+STANDING = {
+    "if (k) while (k) k--; else k++;": f"if (k) {FRONT}while ({FIRST}k) k--; }} else k++;",
+    "do k--; while (k); k++;": f"{FRONT}do if (({{ int lean_c_first = 0; }}), 0) ; else  k--; while ({FIRST}k); }} k++;",
+    "for (;;) while (k) { k--; }": f"{FRONT}for (; {FIRST}1;) {FRONT}while ({FIRST}k) {{ k--; }} }} }}",
+    "if (k) do { k--; } while (0); else k++;": f"if (k) {{ /*do*/ {{ k--; }} /*while*/ /*({FIRST}0)*/; }} else k++;",
+}
+
+
+@pytest.mark.parametrize("loop", STANDING)
+def test_each_loop_of_the_harness_stands_behind_a_declaration(loop):
+    text = f'# 1 "{INDUCTIVE_HARNESS}"\nint main(void) {{ {loop} f(1); }}\n'
+    layout = harness_layout(text, ["f"], INDUCTIVE_HARNESS, as_written=False)
+    assert layout.problems == () and STANDING[loop] in instrumented_harness(text, layout, INDUCTIVE_HARNESS)

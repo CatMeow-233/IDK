@@ -71,6 +71,6 @@ def loops_of_the_harness(view: UnitView, harness: str) -> HarnessLoops:
     blocks = {keyword: _as_a_block(view, keyword) for keyword in in_the_harness}
     loops = [keyword for keyword, block in blocks.items() if not block]
     starts = (*blocks.values(), [start for keyword in loops if (start := _start(view, keyword)) is not None])
-    ends_of_do_loops = {while_of_a_do_loop(view, keyword.end()) for keyword in loops if keyword.group() == DO}
+    ends_of_do_loops = {while_of_a_do_loop(view, keyword.end()) for keyword in in_the_harness if keyword.group() == DO}
     ends = ((keyword.start(), statement_end(view, keyword.start())) for keyword in loops if keyword.start() not in ends_of_do_loops)
     return HarnessLoops(tuple(chain.from_iterable(starts)), tuple((start, end) for start, end in ends if end is not None))
