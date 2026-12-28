@@ -10,7 +10,7 @@ from leanc.rules.unit_view import UnitView
 
 __all__ = [
     "BEHIND_A_LOOP", "IN_FRONT_OF_A_LOOP", "clause_end", "in_front_of_a_contracted_loop", "is_run_by_another_loop", "places_of_do_loops",
-    "statement_end",    "tests_for_bit_fields", "while_of_a_do_loop",
+    "statement_end", "tests_for_bit_fields", "while_of_a_do_loop",
 ]
 
 FRONT, ANY = "lean_c_front", "lean_c_any"
