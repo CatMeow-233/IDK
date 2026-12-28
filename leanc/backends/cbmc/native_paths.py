@@ -5,7 +5,7 @@ import struct
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from itertools import combinations
+from itertools import combinations, zip_longest
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, build_cbmc_argv
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
@@ -39,9 +39,9 @@ NOT_A_NUMBER = 0x7FF8000000000000
 WORD = 1 << 64
 ENTRY_POINT_OPTION = "--function"
 ANY_INPUT = f"__VERIFIER_nondet_{INSERTED_PREFIX}"
-RUN, TIMES, SEEN, ALL, FIRST, MOST, NUMBERS, IS_CUT, NUMBER, RUNS_THE_HARNESS = (
+RUN, TIMES, SEEN, ALL, MOST, NUMBERS, IS_CUT, NUMBER, RUNS_THE_HARNESS = (
     f"{INSERTED_PREFIX}{name}"
-    for name in ("run", "times", "seen", "all", "first", "most", "numbers", "is_cut", "number", "runs_the_harness")
+    for name in ("run", "times", "seen", "all", "most", "numbers", "is_cut", "number", "runs_the_harness")
 )
 ANSWER = r"^\[{function}\.assertion\.(?P<number>[0-9]+)\] .*: (?P<status>{holds}|{violated})$"
 FLOAT_AS_BITS = f"""static long long {INSERTED_PREFIX}bits(double value)
@@ -93,20 +93,21 @@ def _by_place(run: NativeRun, looks: int) -> dict[int, list[int]]:
 def _definitions(runs: Sequence[NativeRun], looks: int, functions: int, asks_at_each_look: bool = False) -> str:
     numbers = [_by_place(run, looks) for run in runs]
     places = range(looks + functions + 1)
-    longest = [max(len(run[place]) for run in numbers) for place in places]
-    rows = [[run[place][at] if at < len(run[place]) else 0 for run in numbers] for place in places for at in range(longest[place])]
+    rows = (list(zip_longest(*(run[place] for run in numbers), fillvalue=0)) or [(0,) * len(runs)] for place in places)
+    tables = "".join(_table("long long", f"{NUMBERS}{place}", turns) for place, turns in zip(places, rows))
     after_a_look = [f'__CPROVER_assert({SEEN}[0] != {number + 1}, "look");' for number in range(len(runs[0].looks))] if asks_at_each_look else []
     at_the_end = [f'__CPROVER_assert({RUN} != {number}, "native run");' for number in range(len(runs))]
     return f"""extern unsigned {RUN};
 static unsigned {TIMES}[{len(places)}], {SEEN}[2];
-{_table("unsigned", FIRST, ([sum(longest[:place])] for place in places))}{_table("unsigned", MOST, ([len(run[place]) for run in numbers] for place in places))}\
-{_table("long long", NUMBERS, rows)}{_table("unsigned", ALL, ([len(run.looks), len(run.inputs)] for run in runs))}\
+{_table("unsigned", MOST, ([len(run[place]) for run in numbers] for place in places))}\
+{tables}static const long long (*const {NUMBERS}[])[{len(runs)}] = {{{", ".join(f"{NUMBERS}{place}" for place in places)}}};
+{_table("unsigned", ALL, ([len(run.looks), len(run.inputs)] for run in runs))}\
 {_table("_Bool", IS_CUT, ([run.is_cut] for run in runs))}{FLOAT_AS_BITS}
 static void {NUMBER}(unsigned place, long long value)
 {{
 __CPROVER_HIDE:;
     unsigned at = {TIMES}[place]++;
-    __CPROVER_assume(at < {MOST}[place][{RUN}] ? {NUMBERS}[{FIRST}[place][0] + at][{RUN}] == value : {IS_CUT}[{RUN}][0]);
+    __CPROVER_assume(at < {MOST}[place][{RUN}] ? {NUMBERS}[place][at][{RUN}] == value : {IS_CUT}[{RUN}][0]);
 }}
 void {INPUT}(unsigned function, long long value)
 {{
