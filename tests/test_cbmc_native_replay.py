@@ -210,11 +210,11 @@ CALLS_ON_BOTH_SIDES = OWN_END + """int main(void)
 """
 
 
-@pytest.mark.parametrize("option, outcome", [(native_replay.EVERY_CALL_STAYS, Outcome.INCONCLUSIVE), ("-O1", Outcome.PASS)])
+@pytest.mark.parametrize("option, outcome", [(native_replay.NO_INLINING, Outcome.INCONCLUSIVE), ("-O1", Outcome.PASS)])
 def test_the_replay_sees_a_use_after_return_that_inlining_hides(option, outcome, tmp_path, monkeypatch, needs_toolchain):
-    monkeypatch.setattr(native_replay, "EVERY_CALL_STAYS", option)
+    monkeypatch.setattr(native_replay, "NO_INLINING", option)
     monkeypatch.setattr(operand_conversions, "parameter_copies", lambda root, text: ())
-    result = run_cbmc(replay_project(tmp_path, SIMPLE, source=RETURNED_PARAMETER, flags=("-O2",)))
+    result = run_cbmc(replay_project(tmp_path, SIMPLE, source=RETURNED_PARAMETER))
     assert result.outcome is outcome and ("stack-use-after-return" in result.summary) is (outcome is not Outcome.PASS), result.summary
 
 
