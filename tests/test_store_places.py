@@ -101,6 +101,12 @@ def test_a_sorted_block_of_the_heap_keeps_its_known_object(tmp_path):
     assert _failed(output) == set() and unknown == []
 
 
+def test_a_store_through_null_is_still_reported_as_one(tmp_path):
+    output, _ = _run(tmp_path, _main("struct entry *none = 0; reset(n ? all : none, m > 0);", "1", 1))
+    failed = _failed(output)
+    assert BEHIND_THE_OBJECT not in failed and any("pointer NULL" in found for found in failed)
+
+
 def test_an_index_keeps_its_value_whatever_its_type(tmp_path):
     index = "enum place { FIRST, SECOND, LAST = 0x80000000u }; struct bits { unsigned at : 3; }; typedef unsigned char byte;"
     stores = "v[b.at] = 1; v[(enum place)(n - 1)] = 2; v[c] = 3; v[f] += 4; v[z - 1] = 5; n[v] = 6; v[c - 1]++; *(v + n) += 7;"

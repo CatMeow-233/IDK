@@ -31,7 +31,8 @@ class StoredPlace:
 
 
 def _stops_behind_the_object(place: str) -> str:
-    is_behind = f"(long)__CPROVER_POINTER_OFFSET({place}) >= (long)__CPROVER_OBJECT_SIZE({place})"
+    offset = f"(long)__CPROVER_POINTER_OFFSET({place})"
+    is_behind = f"{offset} > 0 && {offset} >= (long)__CPROVER_OBJECT_SIZE({place})"
     return (
         f"void {ENDS_IF}(_Bool); _Bool {IS_BEHIND} = {is_behind}; "
         f'__CPROVER_assert(!{IS_BEHIND}, "{BEHIND_THE_OBJECT}"); {ENDS_IF}({IS_BEHIND}); '
