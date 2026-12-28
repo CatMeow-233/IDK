@@ -73,7 +73,8 @@ RANGE_ERROR_NOTED = "leanc_range_error_noted"
 RANGE_ERROR_UNREAD = "leanc_range_error_unread"
 RANGE_ERROR_HELPER = "leanc_library_range_error"
 SHARED_HELPERS = ("leanc_character_class", "leanc_string_to_number")
-BYTES_APART = "leanc_bytes_apart"
+BYTES_APART, TEXT_COPIED = "leanc_bytes_apart", "leanc_text_copied"
+EVERY_TEXT_IS_SEEN, A_TEXT_IS_UNSEEN = "leanc_every_text_is_seen", "leanc_a_text_is_unseen"
 ALLOCATION_HELPER = "leanc_library_allocation_fails"
 MEMORY_HELPER_PREFIX = "__VERIFIER_leanc_"
 MEMORY_HELPERS = (
@@ -317,6 +318,7 @@ def _model_text(
     formats: Mapping[str, Formats] = NO_FORMATS,
     *,
     malloc_may_fail: bool,
+    every_text_is_seen: bool,
     blocks_of_bytes: bool,
     blocks_by_size: bool = False,
 ) -> str:
@@ -324,6 +326,8 @@ def _model_text(
     if blocks_by_size:
         sections[MOVING_ALLOCATOR] = realloc_by_size(sections)
     texts = [_section(sections, name, formats.get(name), notes_compared_bytes=COMPARED_BYTES in called) for name in functions]
+    if any(TEXT_COPIED in text for text in texts):
+        texts.append(sections[EVERY_TEXT_IS_SEEN if every_text_is_seen else A_TEXT_IS_UNSEEN])
     texts += [sections[helper] for helper in (*SHARED_HELPERS, BYTES_APART) if any(helper in text for text in texts)]
     if any(RANGE_ERROR_HELPER in text for text in texts):
         texts.append(sections[RANGE_ERROR_NOTED if ERRNO_FUNCTION in called else RANGE_ERROR_UNREAD])
@@ -361,12 +365,14 @@ def library_models(
     *,
     malloc_may_fail: bool,
     objects: Callable[[], ObjectSizes],
+    every_text_is_seen: bool = False,
 ) -> LibraryModels | None:
     functions, objects = own_models(called, defined), cache(objects)
 
     def text(blocks_of_bytes: bool, blocks_by_size: bool = False) -> str:
         models = _model_text(
-            sorted(functions), called, formats, malloc_may_fail=malloc_may_fail, blocks_of_bytes=blocks_of_bytes, blocks_by_size=blocks_by_size
+            sorted(functions), called, formats, malloc_may_fail=malloc_may_fail, every_text_is_seen=every_text_is_seen,
+            blocks_of_bytes=blocks_of_bytes, blocks_by_size=blocks_by_size,
         )
         if MEMORY_HELPER_PREFIX not in models:
             return models
@@ -395,7 +401,7 @@ def inductive_library(
     ranges = model_sections()[ASSIGNED_RANGE_HOOK] if assigns_ranges else ""
 
     def text(blocks_of_bytes: bool) -> str:
-        models = _model_text(sorted(functions), called, malloc_may_fail=False, blocks_of_bytes=blocks_of_bytes)
+        models = _model_text(sorted(functions), called, malloc_may_fail=False, every_text_is_seen=False, blocks_of_bytes=blocks_of_bytes)
         memory = _memory_of(objects, blocks_of_bytes=blocks_of_bytes, blocks_apart=False)
         return STATIC_HELPER_RE.sub("", ranges + models + memory)
 

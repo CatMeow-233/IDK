@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from functools import partial
 from pathlib import Path
 from typing import get_args
 
@@ -53,7 +54,8 @@ HELPER_SECTIONS = {
     "leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails", "leanc_memory",
     "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object", "leanc_known_sizes", "leanc_listed_sizes", "leanc_listed_realloc",
     "leanc_text", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK, HIDDEN_PLACE,
-    "leanc_character_class", "leanc_string_to_number", "leanc_bytes_apart", "leanc_range_error_noted", "leanc_range_error_unread",
+    "leanc_character_class", "leanc_string_to_number", "leanc_bytes_apart", "leanc_every_text_is_seen", "leanc_a_text_is_unseen",
+    "leanc_range_error_noted", "leanc_range_error_unread",
 }
 NOT_MODELLED_BY_CBMC = {
     HAVOC_SLICE, TEXT_ENDS, "fputc", *SAME_MODEL, *TEXT_WRITERS, CHARACTER_TABLE, "atoll", "div", "ldiv", "lldiv", "strtoll", "strtoul", "strtoull", *C23_STRING_TO_NUMBER_FUNCTIONS,
@@ -86,7 +88,8 @@ def _with_own_models(directory: Path, source: Path, *, malloc_may_fail: bool = T
     called, defined = called_library_functions([table])
     assert refused_models(called) == frozenset()
     formats = formats_in_use([table], called)
-    models = library_models(called, defined, formats, malloc_may_fail=malloc_may_fail, objects=lambda: object_sizes([table]))
+    sizes = partial(object_sizes, [table])
+    models = library_models(called, defined, formats, malloc_may_fail=malloc_may_fail, objects=sizes, every_text_is_seen=True)
     if models is None:
         return []
     unit = directory / "library_models.i"

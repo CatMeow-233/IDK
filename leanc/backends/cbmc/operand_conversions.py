@@ -18,7 +18,7 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import refuse_address_values
-from leanc.rules.array_flows import concerns, every_slot, followed_slots
+from leanc.rules.array_flows import concerns, copies_a_text_unseen, every_slot, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_lengths import (
     NO_LENGTH, OUTSIDE_FUNCTIONS, OWN_RECORD, Lengths, length_of, listed_lengths, places_of_two_lengths, refuse_another_program,
@@ -143,6 +143,10 @@ class WholeProgram:
     def bytes_in_truth_values(self) -> bool:
         flows = self.byte_flows | self.flows_behind_const if self.lost_const else self.byte_flows
         return bytes_reach_a_truth_value(flows, self.truth_value_holders)
+
+    @property
+    def every_text_is_seen(self) -> bool:
+        return not copies_a_text_unseen(self.array_flows)
 
 
 class PointerChecks(Enum):

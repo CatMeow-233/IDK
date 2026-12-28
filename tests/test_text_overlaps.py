@@ -100,7 +100,7 @@ SOME_OF_EACH = 20000
 def test_every_overlap_in_a_small_buffer_is_judged_as_the_bytes_that_are_read_and_written_say(tmp_path, needs_clang):
     sections = model_sections()
     names = "".join(f"#define {name} own_{name}\n" for name in WAYS)
-    (tmp_path / "models.c").write_text(NATIVE_MODELS + names + "".join(sections[name] for name in ("leanc_bytes_apart", *WAYS)), encoding="utf-8")
+    (tmp_path / "models.c").write_text(NATIVE_MODELS + names + "".join(sections[name] for name in ("leanc_every_text_is_seen", "leanc_bytes_apart", *WAYS)), encoding="utf-8")
     (tmp_path / "buffer.c").write_text(NATIVE, encoding="utf-8")
     built = run_in(tmp_path, [str(find_clang()), "-O1", "-fno-builtin", "-w", "buffer.c", "models.c", "-o", "buffer"])
     assert built.returncode == 0, built.stderr
@@ -165,9 +165,10 @@ def _failures(directory: Path, shape: str, name: str) -> set[str]:
         source=SOURCE, oracle=ORACLE, declared=declared, size=size, whole=whole, steps=steps, to=to, given=given, appends=way & APPENDS, pads=way & PADS,
         limit="n" if way & IS_LIMITED else "-1ul", call=f"{name}(to, from{', n' if way & IS_LIMITED else ''})",
     )
-    program = whole_program(checked_text(directory, text, ()))
+    read = checked_text(directory, text, ())
+    program = whole_program(read)
     if f"\nchar *{name}(char *dst" not in program:
-        program += library_models({name}, (), malloc_may_fail=False, objects=lambda: NO_ARRAY).text
+        program += library_models({name}, (), malloc_may_fail=False, objects=lambda: NO_ARRAY, every_text_is_seen=read.tells.every_text_is_seen).text
     noted = re.sub(rf'__CPROVER_assert\(([^;]*),\s+"{name} src/dst overlap"\);', r"{ extern _Bool is_apart; is_apart = is_apart && (\1); }", program)
     assert noted != program
     (directory / "model.i").write_text(noted, encoding="utf-8")

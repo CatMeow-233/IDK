@@ -13,17 +13,19 @@ from leanc.backends.counterexample.trace import (
     summarize_trace,
 )
 from leanc.foundation.models import FailureReport, Location
-from leanc.rules.library_models import OVERLAPPING_TEXTS
+from leanc.rules.library_models import COPIED_BESIDE_AN_UNSEEN_TEXT, OVERLAPPING_TEXTS
 
 MAX_UNWIND_TRACE_STEPS = 30
+FOUND_BEHIND_THE_CALL = OVERLAPPING_TEXTS | {COPIED_BESIDE_AN_UNSEEN_TEXT}
 UNWIND_CUTOFF_CAVEAT = (
     " Unwinding assertions also failed in this verification: the probe may be unreachable only "
     "because executions needing more loop iterations than the unwind bound were not explored."
 )
 
 
-def _failure_location(result: dict, steps: list[dict], property_id: str) -> Location | None:
-    call = library_call_at_failure(steps, property_id) if result.get("description") in OVERLAPPING_TEXTS else None
+def location_of_a_failure(result: dict) -> Location | None:
+    steps, property_id = steps_of(result.get("trace")), str(result.get("property"))
+    call = library_call_at_failure(steps, property_id) if result.get("description") in FOUND_BEHIND_THE_CALL else None
     location = location_from_cbmc(result.get("sourceLocation")) if call is None else call[1]
     if location is not None:
         return location
@@ -49,7 +51,7 @@ def failure_from_cbmc_property(
         tool=CBMC_TOOL,
         property_id=property_id,
         description=str(fields.get("description") or property_id),
-        location=_failure_location(fields, steps, property_id),
+        location=location_of_a_failure(fields),
         inputs=extract_inputs(steps, harness, target_function, property_id=property_id),
         call_stack=call_stack_at_failure(steps, property_id),
         trace=summarize_trace(steps),

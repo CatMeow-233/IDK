@@ -37,7 +37,8 @@ from leanc.rules.pointer_sources import (
 )
 from leanc.rules.printf_formats import STAR, conversions, parsed_format, read_arguments
 from leanc.rules.stored_arrays import (
-    APPENDING, StoredArrays, function_pointer_flows, refuse_an_array_in_the_place_of_another, refuse_structs_as_texts, stored_before_the_start,
+    APPENDING, StoredArrays, flows_of_a_copy, function_pointer_flows, refuse_an_array_in_the_place_of_another, refuse_structs_as_texts,
+    stored_before_the_start,
 )
 
 __all__ = [
@@ -542,6 +543,7 @@ def _flows(function: _Function, node: dict, access: Access, arguments: list[dict
         given = [(origins.result, origins.handed_on(value)) for value in children(node)]
     else:
         given = [(slot(name, at), origins.handed_on(argument)) for at, argument in enumerate(arguments) if name not in LIBC_NAMES]
+    yield from flows_of_a_copy(origins, name, arguments, is_checked=bool(access))
     for destination, read in given:
         yield from origins.flows(read, destination)
 

@@ -8,6 +8,7 @@ from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 __all__ = [
     "BYTE_ARRAY_BUILT_INS",
     "CHARACTER_TABLE",
+    "COPIED_BESIDE_AN_UNSEEN_TEXT",
     "ERRNO_FUNCTION",
     "FLOATING_FUNCTIONS",
     "FORMAT_ARGUMENT",
@@ -71,6 +72,9 @@ OWN_MODELS: frozenset[str] = frozenset(
     }
 )
 OVERLAPPING_TEXTS: frozenset[str] = frozenset(f"{name} src/dst overlap" for name in ("strcpy", "strncpy", "strcat", "strncat"))
+COPIED_BESIDE_AN_UNSEEN_TEXT = (
+    "a text is copied inside one object, in a program that copies texts through pointers behind which Lean C cannot see every array"
+)
 MODELS_OF_THE_C_LOCALE: frozenset[str] = frozenset(
     {
         "strcasecmp", "strncasecmp", CHARACTER_TABLE, *CHARACTER_FUNCTIONS, *(NUMBER_FUNCTIONS - QUOTIENT_FUNCTIONS),

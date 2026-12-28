@@ -250,10 +250,12 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-strcpy>"
 static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
 
 char *strcpy(char *dst, const char *src)
 {
 __CPROVER_HIDE:;
+    leanc_text_copied(dst, src, ~0ul);
     __CPROVER_size_t i = 0, apart = leanc_bytes_apart(src, dst, 0);
     char ch;
     do {
@@ -267,10 +269,12 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-strncpy>"
 static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
 
 char *strncpy(char *dst, const char *src, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
+    leanc_text_copied(dst, src, n);
     __CPROVER_size_t i = 0, apart = leanc_bytes_apart(src, dst, 0);
     char ch;
     _Bool end;
@@ -286,10 +290,12 @@ __CPROVER_HIDE:;
 
 #line 1 "<builtin-library-strcat>"
 static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
 
 char *strcat(char *dst, const char *src)
 {
 __CPROVER_HIDE:;
+    leanc_text_copied(dst, src, ~0ul);
     __CPROVER_size_t i = 0, j = 0;
     while (dst[i] != 0) {
         i++;
@@ -307,9 +313,12 @@ __CPROVER_HIDE:;
 }
 
 #line 1 "<builtin-library-strncat>"
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
+
 char *strncat(char *dst, const char *src, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
+    leanc_text_copied(dst, src, n);
     __CPROVER_size_t i = 0, j = 0;
     while (dst[i] != 0) {
         i++;
@@ -328,6 +337,23 @@ __CPROVER_HIDE:;
         n == 0 || __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= last || dst >= src + j,
         "strncat src/dst overlap");
     return dst;
+}
+
+#line 1 "<builtin-library-leanc_every_text_is_seen>"
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+}
+
+#line 1 "<builtin-library-leanc_a_text_is_unseen>"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_assert(
+        leanc_bytes_apart(src, dst, 0) >= n,
+        "a text is copied inside one object, in a program that copies texts through pointers behind which Lean C cannot see every array");
 }
 
 #line 1 "<builtin-library-leanc_bytes_apart>"

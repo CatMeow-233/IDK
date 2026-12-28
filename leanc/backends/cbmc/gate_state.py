@@ -260,6 +260,7 @@ class CbmcGate:
             formats_in_use(self.tables, called),
             malloc_may_fail=self.ctx.spec.verification.malloc_may_fail,
             objects=lambda: object_sizes(self.tables),
+            every_text_is_seen=self.inputs.program.every_text_is_seen,
         )
         if self.models is not None:
             self._keep_blocks_by_size_where_they_help(self.models)
