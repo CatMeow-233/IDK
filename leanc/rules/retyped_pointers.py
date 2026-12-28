@@ -14,7 +14,7 @@ from leanc.rules.pointer_bytes import COPIERS, library_name, start_of
 __all__ = ["PointerReads", "pointers_beside_others", "pointers_between_units", "pointers_read_as_others"]
 
 NULL, FROM_A_NUMBER, NEXT_ARGUMENT, VOID = "NullToPointer", "IntegralToPointer", "VAArgExpr", "void"
-EXTERN, UNION, MEMBER_IN_USE, OPEN_PARAMETERS, RESULT = "extern", "union", "referencedMemberDecl", "(", "result"
+STATIC, EXTERN, UNION, MEMBER_IN_USE, OPEN_PARAMETERS, RESULT = "static", "extern", "union", "referencedMemberDecl", "(", "result"
 CASTS_TO_A_POINTER = frozenset({POINTER_CAST, FROM_A_NUMBER})
 UNKNOWN, SHARED_AS, ANY_LENGTH = frozenset({UNKNOWN_POINTER}), " as ", "[]"
 _LENGTH_RE = re.compile(r"\[\d+\]")
@@ -99,9 +99,10 @@ def _can_lead_to_a_pointer(pointer: str, node: dict, types: DeclaredTypes) -> bo
 
 
 def pointers_between_units(written: Iterable[dict], types: DeclaredTypes) -> frozenset[str]:
-    at_file_scope = {node["id"] for node in children(types.root)}
-    declared_here = ((node, node.get(STORAGE_CLASS_KEY)) for node in written if node["kind"] in (FUNCTION_DECL, VAR_DECL))
-    external = (node for node, storage in declared_here if storage == EXTERN or (storage is None and (node["kind"] == FUNCTION_DECL or node["id"] in at_file_scope)))
+    at_file_scope = (node for node in children(types.root) if node["kind"] == VAR_DECL and node.get(STORAGE_CLASS_KEY) != STATIC)
+    in_a_block = (node for node in written if node["kind"] == VAR_DECL and node.get(STORAGE_CLASS_KEY) == EXTERN)
+    functions = (node for node in written if node["kind"] == FUNCTION_DECL and node.get(STORAGE_CLASS_KEY) != STATIC)
+    external = (*at_file_scope, *in_a_block, *functions)
     shared = ((name, node, types.pointer(spelled)) for node in external for name, spelled in _shared(node))
     declared = (*shared, *types.meanings())
     return frozenset(f"{name}{SHARED_AS}{meaning}" for name, node, meaning in declared if _can_lead_to_a_pointer(meaning, node, types))
