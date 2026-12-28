@@ -274,8 +274,12 @@ class BoundsSearch:
             lower = {loop: bound for loop, bound in self.tried.items() if bound < self.approved(loop)}
             self.tried, self.end = (lower, SearchEnd.FOUND) if lower else (self.tried, SearchEnd.NOT_LOWER)
 
+    def for_another_text(self) -> BoundsSearch:
+        known = replace(self, needs_more=(), too_small={})
+        return replace(known, end=None, tried=self.smaller, rounds=[]) if self.end is SearchEnd.NOT_ENOUGH else known
+
     def after_a_run_at_its_bounds(self, output: CbmcOutput) -> BoundsSearch:
-        goes_on = replace(self, end=None, tried=dict(self.tried), too_small=dict(self.too_small))
+        goes_on = replace(self, end=None, tried=dict(self.tried), needs_more=(), too_small=dict(self.too_small))
         goes_on._read(output)
         return goes_on
 

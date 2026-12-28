@@ -26,12 +26,12 @@ SMALLER_BOUNDS_USED = (
     "the runs that decide that no loop needs more"
 )
 A_LOOP_NEEDS_MORE = (
-    "for some input {loops} needs more than the approved bound, so CBMC ({mode} run) cannot end with a success; the runs from here on unroll the other "
-    "loops only as far as they need: {bounds}"
+    "CBMC ({mode} run) found an input for which {loops} needs more than the approved bound, so this run cannot end with a success; the next runs "
+    "unroll the other loops only as far as they need: {bounds}"
 )
 AN_ERROR_WITHIN_FEW_ROUNDS = (
-    "for some input {loops} needs more than the approved bound, so CBMC ({mode} run) cannot end with a success; a run with a few rounds of that loop "
-    "shows an error ({bounds})"
+    "CBMC ({mode} run) found an input for which {loops} needs more than the approved bound, so this run cannot end with a success; a run with a few "
+    "rounds of that loop shows an error ({bounds})"
 )
 BOUNDS_DO_NOT_HOLD = (
     "with the smaller loop bounds CBMC did not show in the {mode} run that {loops} ends; that run does not count, and the approved bounds are used again"
@@ -119,7 +119,7 @@ def run_at_the_needed_bounds(gate: CbmcGate, mode: Mode, run_once: Callable[[], 
             return few
     if gate.search is None or not gate.search.smaller:
         return run, problem
-    gate.use_the_found_bounds()
+    gate.use_bounds(gate.search.smaller)
     _note_the_bounds(gate, mode, A_LOOP_NEEDS_MORE if gate.search.needs_more else SMALLER_BOUNDS_USED)
     run, problem = run_once()
     if _shows_its_bounds(run, problem):

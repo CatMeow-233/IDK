@@ -104,6 +104,8 @@ class _Plan:
         results = None if problem is not None else self.gate.results_that_count(run)
         if results is None:
             self.not_enough_s[self._are_listed, self._bounds] = limit_s if run.proc.timed_out else math.inf
+            if problem is None:
+                self.gate.begin_another_text()
             return run, problem or ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
         run.output.results = results
         return run, None
@@ -142,7 +144,7 @@ class _Plan:
 
 
 def run_for_the_verdict(gate: CbmcGate, mode: Mode, start_beside: StartBeside | None = None) -> TriedRun:
-    gate.use_the_found_bounds()
+    gate.begin_another_text()
     plan = _Plan(gate, mode, start_beside, ends_at_s=gate.used_s + time_of_a_step_s(gate.limits.timeout_s))
     run, problem = plan.result()
     if start_beside is not None and problem is not None and problem.outcome is not Outcome.TIMEOUT and gate.use_blocks_of_bytes():

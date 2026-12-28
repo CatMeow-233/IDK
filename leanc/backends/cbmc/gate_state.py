@@ -296,8 +296,9 @@ class CbmcGate:
         if smaller != self.smaller_bounds:
             self.inputs = replace(self.inputs, smaller_bounds=dict(smaller), zeros_are_known=None)
 
-    def use_the_found_bounds(self) -> None:
-        if self.search is not None and self.search.smaller:
+    def begin_another_text(self) -> None:
+        if self.search is not None:
+            self.use_search(self.search.for_another_text())
             self.use_bounds(self.search.smaller)
 
     @property

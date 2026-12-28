@@ -3,12 +3,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from loop_bounds_support import search_at_once, used_bounds
+from loop_bounds_support import search_at_once, search_of, stop_at, used_bounds
 from record_layout_support import HARNESS, layout_project
 
 from leanc.backends.cbmc import exact_stores, run_cbmc
+from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.loop_bounds import SearchEnd
 from leanc.backends.cbmc.lost_stores import UnreadableListing
 from leanc.foundation.status import Outcome
 from leanc.rules.pointer_stores import LostStore
@@ -110,6 +112,40 @@ def test_the_list_of_lost_stores_covers_the_bounds_of_the_run_that_counts(tmp_pa
     assert result.outcome is Outcome.PASS, result.summary
     assert "w_tally.0" in smaller and used["stores"] == used["vacuity"] == (smaller if is_shown else {})
     assert listed_at == [smaller, smaller] + ([] if is_shown else [{}])
+
+
+LOST_BYTES_CHOOSE_THE_ROUNDS = """#include <string.h>
+#include "w.h"
+struct tally { unsigned long total; unsigned count, last; };
+struct ends { unsigned count, last; };
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    struct tally tally;
+    struct ends ends = {(unsigned)count, 9};
+    unsigned sum = 0;
+    memset(&tally, 0, 4);
+    *(struct ends *)((unsigned char *)&tally + 4) = ends;
+    for (size_t i = 0; i < tally.total >> 32; i++)
+        sum += table[i];
+    return sum;
+}
+"""
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("limit", [None, "the time"])
+def test_a_loop_that_runs_too_often_only_where_bytes_are_lost_is_not_blamed(tmp_path, monkeypatch, limit):
+    search_at_once(monkeypatch)
+    if limit is not None:
+        stop_at(monkeypatch, limit, lambda run: run.mode == "stores")
+    ctx = layout_project(tmp_path, source=LOST_BYTES_CHOOSE_THE_ROUNDS)
+    ctx.spec.verification.unwind = 30
+    result = run_cbmc(ctx)
+    advice = " ".join(item.message for item in result.diagnostics if item.rule_id == LOOP_BOUNDS_RULE)
+    assert result.outcome is (Outcome.PASS if limit is None else Outcome.TIMEOUT) and "w_tally.0 needs more" not in result.summary + advice, result.summary
+    assert any("(verify run) found an input for which w_tally.0 needs more than the approved bound" in note for note in result.details["notes"])
+    assert search_of(result)["end"] == SearchEnd.FOUND.value and used_bounds(result)["stores"] == {"w_tally.0": 6}
+    assert (limit is None) == (not advice) and (limit is None or "already lowered the loops to w_tally.0: 6 (4 is too small)" in advice)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
