@@ -52,6 +52,7 @@ class Program:
     first_complete_list: float = 1
     needed_bound: int = FOUND[LOOP]
     needs_more_than_approved: bool = False
+    runs_away_beside_it: tuple[str, ...] = ()
     claim: str = HOLDS
     rounds: list[ProcResult] = field(default_factory=list)
     ran: list[tuple[str, str, float]] = field(default_factory=list)
@@ -61,6 +62,8 @@ class Program:
         search = BoundsSearch(command(verification()), verification(), tried=tried, rounds=self.rounds, end=SearchEnd.FOUND if is_found else None)
         if self.needs_more_than_approved:
             search = replace(search, tried={LOOP: UNWIND}, end=SearchEnd.NOT_ENOUGH, needs_more=(LOOP,))
+        if self.runs_away_beside_it:
+            search = replace(search, tried=tried | dict.fromkeys(self.runs_away_beside_it, UNWIND), end=SearchEnd.NOT_ENOUGH, needs_more=self.runs_away_beside_it)
         self.gate.use_search(search)
 
     def _results(self, blocks: str) -> list[dict]:
@@ -301,6 +304,18 @@ def test_found_bounds_that_a_run_does_not_show_are_given_up_for_every_later_run(
         assert problem is None and not run.smaller
     refuted = [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT), (ANY_SIZE, APPROVED, SHORT)]
     assert simulated.ran == [*refuted, (LISTED, APPROVED, LISTED_TRY), (LISTED, APPROVED, FULL)]
+
+
+def test_bounds_that_are_given_up_take_the_run_with_a_few_rounds_along(program):
+    simulated = program(_needs(NEVER, 2, 9, 1), found_beside_s=3, needed_bound=FOUND[LOOP] + 1, runs_away_beside_it=("g.0",))
+    assert run_for_the_verdict(simulated.gate, "verify")[1] is None
+    refuted = [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT), (ANY_SIZE, SMALLER, SHORT), (ANY_SIZE, APPROVED, SHORT)]
+    assert simulated.ran == [*refuted, (LISTED, APPROVED, LISTED_TRY)] and simulated.gate.search.end is SearchEnd.NOT_SHOWN
+    simulated.ran.clear()
+    assert run_for_the_verdict(simulated.gate, "pointers")[1] is None and simulated.ran == [(LISTED, APPROVED, FULL)]
+    simulated.needs_s[LISTED, APPROVED] = MEMORY
+    simulated.ran.clear()
+    assert run_for_the_verdict(simulated.gate, "pointers")[1] is not None and SMALLER not in {bounds for _, bounds, _ in simulated.ran}
 
 
 @pytest.mark.parametrize("claim, last", [(FAILS, []), (HOLDS, [(LISTED, APPROVED, FULL)])], ids=["an error within a few rounds", "no error within a few rounds"])

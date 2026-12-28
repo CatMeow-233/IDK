@@ -139,5 +139,5 @@ def run_at_the_needed_bounds(gate: CbmcGate, mode: Mode, run_once: Callable[[], 
     run, problem = run_once()
     if _shows_its_bounds(run, problem):
         return run, problem
-    _back_to_the_approved_bounds(gate, mode, run, replace(gate.search, end=SearchEnd.NOT_SHOWN))
+    _back_to_the_approved_bounds(gate, mode, run, replace(gate.search, end=SearchEnd.NOT_SHOWN, needs_more=()))
     return run_once()

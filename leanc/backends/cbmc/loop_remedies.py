@@ -46,7 +46,7 @@ def _listed(items: Collection[str], separator: str) -> str:
 
 def listed_bounds(bounds: Mapping[str, int], too_small: Mapping[str, int] | None = None) -> str:
     known = too_small or {}
-    return _listed([f"{loop}: {bounds[loop]}" + (f" ({known[loop]} is too small)" if loop in known else "") for loop in sorted(bounds)], ", ")
+    return _listed([f"{loop}: {bounds[loop]}" + (f" ({known[loop]} was too small)" if loop in known else "") for loop in sorted(bounds)], ", ")
 
 
 def _described(loop: str, met: MetLoop, so_far: str = "") -> str:

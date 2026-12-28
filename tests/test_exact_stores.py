@@ -145,7 +145,7 @@ def test_a_loop_that_runs_too_often_only_where_bytes_are_lost_is_not_blamed(tmp_
     assert result.outcome is (Outcome.PASS if limit is None else Outcome.TIMEOUT) and "w_tally.0 needs more" not in result.summary + advice, result.summary
     assert any("(verify run) found an input for which w_tally.0 needs more than the approved bound" in note for note in result.details["notes"])
     assert search_of(result)["end"] == SearchEnd.FOUND.value and used_bounds(result)["stores"] == {"w_tally.0": 6}
-    assert (limit is None) == (not advice) and (limit is None or "already lowered the loops to w_tally.0: 6 (4 is too small)" in advice)
+    assert (limit is None) == (not advice) and (limit is None or "already lowered the loops to w_tally.0: 6 (4 was too small)" in advice)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

@@ -356,7 +356,7 @@ def test_a_run_at_smaller_bounds_that_ends_at_a_limit_names_them(tmp_path, monke
     stop_at(monkeypatch, limit, lambda run: run.mode == "verify" and bool(run.smaller))
     result = checked(tmp_path, LOOP)
     [told] = [item.message for item in result.diagnostics if item.rule_id == LOOP_BOUNDS_RULE]
-    assert result.outcome is not Outcome.PASS and "already lowered the loops to twice.0: 4 (3 is too small)" in told and NO_ENTRY in told
+    assert result.outcome is not Outcome.PASS and "already lowered the loops to twice.0: 4 (3 was too small)" in told and NO_ENTRY in told
 
 
 def test_a_property_that_fails_before_the_limit_is_a_counterexample_without_advice_about_loops(tmp_path, monkeypatch):

@@ -39,7 +39,7 @@ def test_a_need_between_two_bounds_of_the_search_is_no_reason_to_say_that_no_ent
     smaller = search.tried if end is SearchEnd.FOUND else {}
     remedy = remedy_for_the_loops(cut_at_the_bound("f.0", "f.1"), search, smaller) or ""
     bound = min(unwind, 32)
-    assert search.end is end and f"f.0: {bound} (16 is too small), f.1: {bound} (16 is too small)" in remedy
+    assert search.end is end and f"f.0: {bound} (16 was too small), f.1: {bound} (16 was too small)" in remedy
     assert IN_BETWEEN in remedy and entry_in(remedy) == {"f.0": 17} and NO_ENTRY not in remedy
 
 
@@ -48,7 +48,7 @@ def test_a_loop_that_keeps_its_bound_beside_a_lowered_one_can_have_the_entry_tha
     search = searched(Program({"f.0": 17, "g.0": 3}), config, "f.0", "g.0")
     assert search.tried == {"g.0": 3}
     remedy = remedy_for_the_loops(cut_at_the_bound("f.0", "g.0"), search, search.tried)
-    assert "f.0: 30 (16 is too small), g.0: 3 (2 is too small)" in (remedy or "") and entry_in(remedy) == {"f.0": 17}
+    assert "f.0: 30 (16 was too small), g.0: 3 (2 was too small)" in (remedy or "") and entry_in(remedy) == {"f.0": 17}
     ends_by_itself = remedy_for_the_loops(cut_at_the_bound("g.0"), search, search.tried) or ""
     assert "f.0" not in ends_by_itself and NO_ENTRY in ends_by_itself
 

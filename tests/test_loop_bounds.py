@@ -194,18 +194,17 @@ def output_of_results(results: list[dict], *texts: str):
     return interpret_output(printed([*texts, ENDED], results))
 
 
-def test_another_text_gets_the_found_bounds_as_a_guess_and_no_conclusion_about_the_first_one():
+def test_another_text_gets_the_found_bounds_as_a_guess_and_no_loop_that_needs_more():
     found = searched(Program({"f.0": 4, "g.0": 3}), verification(), "f.0", "g.0")
-    guess = found.for_another_text()
-    assert (guess.end, guess.smaller, guess.too_small) == (SearchEnd.FOUND, {"f.0": 4, "g.0": 3}, {}) and found.too_small == {"f.0": 3, "g.0": 2}
+    assert found.end is SearchEnd.FOUND and found.for_another_text() == found
     refuted = searched(Program({"f.0": 99, "g.0": 5}), verification(), "f.0", "g.0")
     assert refuted.needs_more == ("f.0",) and refuted.too_small["f.0"] == UNWIND and refuted.rounds and not refuted.for_another_text().rounds
     again = SearchBeside(command(verification()), verification(), refuted.for_another_text()).search()
-    assert (again.end, again.tried, again.needs_more, again.too_small, again.is_answering) == (None, {"g.0": 6}, (), {}, False)
+    assert (again.end, again.tried, again.needs_more, again.too_small, again.is_answering) == (None, {"g.0": 6}, (), {"g.0": 4}, False)
     program = Program({"f.0": 3, "g.0": 5})
     while again.end is None:
         again.one_round(program, 10)
-    assert (again.end, again.tried, again.too_small) == (SearchEnd.FOUND, {"f.0": 3, "g.0": 6}, {"f.0": 2})
+    assert (again.end, again.tried, again.too_small) == (SearchEnd.FOUND, {"f.0": 3, "g.0": 6}, {"f.0": 2, "g.0": 4})
 
 
 def test_a_run_that_refutes_its_bounds_tells_the_search_where_to_go_on():
