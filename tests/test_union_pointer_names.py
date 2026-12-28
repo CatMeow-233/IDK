@@ -100,6 +100,10 @@ IN_PLACE = {
         "struct item item = {(int)v, 0}; struct value *p = malloc(sizeof *p); p->as.item = &item; p->as.item->number++; int seen = p->as.item->number; free(p);",
         "seen == (int)(v + 1) && item.number == seen", "item.number == (int)v",
     ),
+    "a pointer that is moved at an index": (
+        "struct item two = {(int)v, 0}, one = {1, &two}; struct value a; a.as.item = &one; int at = 0; advance(&a.as.item, at);",
+        "a.as.item == &two && number_of(a.as.item) == (int)v", "a.as.item == &one",
+    ),
     "a place of any pointer": ("int cell = 1; struct value a; a.as.list.cells = &cell; put((void **)&a.as.list.cells, &cell, v);", "cell == (int)v", "cell == 1"),
     "another struct": ("int cell = 1; struct value a, *p = &a; p->as.list.cells = &cell; add(p, v % 9);", "cell == (int)(1 + v % 9)", "cell == 1"),
 }
