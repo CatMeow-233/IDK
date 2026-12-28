@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: ml2x-words-in-a-tree
+version: 1
+title: words of the caller in a search tree
+requirement: |
+  Return how often the word was put into the tree, 0 if it is not there.
+language: {name: c, standard: c17}
+target:
+  function: w_count
+  signature: "int w_count(const struct w_word *root, const char *text)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is the count of the word"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 5
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]
