@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from check_agreement_support import checked_text
 from enum_operand_support import SOURCE
 
 from leanc.backends.cbmc import operand_conversions
 from leanc.backends.cbmc.insertions import CROSSING, Insertions, PointerCheckedText, WholeProgram
+from leanc.backends.cbmc.operand_conversions import ReadUnit
 from leanc.rules.clang_tree import RefusedCode, Wrap
 from leanc.rules.union_arrays import UnionText, UnionTexts
 
@@ -35,6 +38,13 @@ def test_two_insertions_that_end_inside_each_other_are_refused_with_both_names(i
     found = str(refused.value)
     assert found.startswith(begin) and found.endswith(end) and middle in found and refused.value.offset == CALL[0]
     assert found.index(one) < found.index(other)
+
+
+def test_the_text_with_looks_holds_every_other_insertion_or_is_refused():
+    unit = ReadUnit(TEXT, inserted=replace(INSIDE_EACH_OTHER, looks=()))
+    assert unit.with_looks((Wrap(*SUM, "<look ", ">"),), WholeProgram()) == INSIDE_EACH_OTHER.every_check(TEXT, WholeProgram())
+    with pytest.raises(RefusedCode, match="each would end inside the other"):
+        unit.with_looks((Wrap(*REST, "<look ", ">"),), WholeProgram())
 
 
 @pytest.mark.usefixtures("needs_clang")

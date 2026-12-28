@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from loop_bounds_support import search_at_once, used_bounds
@@ -68,6 +69,12 @@ def test_one_job_and_four_look_for_the_same_runs(tmp_path, monkeypatch):
         (looked_for,) = [command for *_, command in ran if of_native_paths(command)]
         records.append(json.dumps([compared(result), [argument for argument in looked_for.argv if not argument.endswith(".i")]]))
     assert records[0] == records[1]
+
+
+def test_earlier_tries_and_the_search_for_loop_bounds_count_for_the_share(monkeypatch):
+    monkeypatch.setattr(native_paths, "LEAST_SHARE_S", 0.5)
+    assert native_paths._share_s(SimpleNamespace(used_s=400.0, runs={})) == native_paths.SHARE * (native_paths.OTHER_TOOLS_S + 400.0)
+    assert native_paths._share_s(SimpleNamespace(used_s=-3.5, runs={})) == 0.5
 
 
 def test_no_run_is_looked_for_where_the_probes_reached_a_limit(tmp_path, monkeypatch):
