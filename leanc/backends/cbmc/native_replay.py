@@ -5,7 +5,7 @@ import posixpath
 import re
 import sys
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -29,8 +29,8 @@ from leanc.backends.cbmc.replay_request import (
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, ClangView, preprocessed_input_argv
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, sandbox_visible_path
-from leanc.backends.counterexample.locations import location_from_cbmc
-from leanc.backends.counterexample.properties import is_reach_probe
+from leanc.backends.counterexample.locations import is_cprover_pseudo_file, location_from_cbmc
+from leanc.backends.counterexample.properties import is_reach_probe, property_class
 from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.sanitizer.build import (
     BUILD_FIDELITY_FLAGS,
@@ -91,6 +91,9 @@ HARNESS_FLAGS = (
 )
 RUNTIME_FLAGS = ("-std=c17", "-O0", "-fno-builtin", "-c", "-o")
 WRAP_FLAGS = tuple(f"-Wl,--wrap={name}" for name in ("main", "malloc", "calloc", "realloc"))
+CHECKED_IN_ALL_CODE = frozenset({"assertion", "pointer_dereference", "precondition_instance"})
+CHECKED_IN_EDITABLE_CODE = frozenset({"array_bounds", "division-by-zero", "undefined-shift"})
+SIGNED_ARITHMETIC_RE = re.compile(r"arithmetic overflow on signed (?!.*type conversion)")
 FAILED_CHECK_RE = re.compile(r"LEANC-REPLAY-FAILED (?P<file>[^:]*):(?P<line>[0-9]*):(?P<text>.*)")
 
 FINISHED, CONTRADICTION, ASSUMPTION_FAILED, INPUT_MISSING = 60, 61, 62, 63
@@ -396,6 +399,16 @@ def replay_harness(
     return Replayed({NOT_RUN: built}) if isinstance(built, str) else replay.replay(built)
 
 
+def _is_checked_natively(result: dict, editable: Collection[str]) -> bool:
+    location = location_from_cbmc(result.get("sourceLocation"))
+    if location is None or location.file is None or is_cprover_pseudo_file(location.file):
+        return False
+    description = str(result.get("description"))
+    kind = property_class(result.get("property"), description)
+    in_editable_code = kind in CHECKED_IN_EDITABLE_CODE or SIGNED_ARITHMETIC_RE.match(description) is not None
+    return kind in CHECKED_IN_ALL_CODE or (location.file in editable and in_editable_code)
+
+
 def fails_natively(gate: CbmcGate, violated: Sequence[dict]) -> list[bool | None]:
     nothing_known: list[bool | None] = [None] * len(violated)
     if reason_not_to_replay(gate.ctx) is not None or not gate.inputs.clang_views:
@@ -409,7 +422,13 @@ def fails_natively(gate: CbmcGate, violated: Sequence[dict]) -> list[bool | None
     )
     replay = _new_replay(gate.ctx, STAGE, harness, gate.invocations, gate.limits)
     built = replay.build()
-    return nothing_known if isinstance(built, str) else replay.what_each_path_does(built)
+    if isinstance(built, str):
+        return nothing_known
+    editable = gate.ctx.spec.sources.editable
+    return [
+        fails if fails or _is_checked_natively(result, editable) else None
+        for result, fails in zip(violated, replay.what_each_path_does(built), strict=True)
+    ]
 
 
 def _paths_through_the_harness(gate: CbmcGate) -> list[list[dict]]:

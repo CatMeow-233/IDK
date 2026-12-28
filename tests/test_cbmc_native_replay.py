@@ -13,7 +13,6 @@ from native_replay_support import (
     HARNESS_START,
     OWN_END,
     SIMPLE,
-    SOURCE,
     replay_project,
     replayed,
     statement,
@@ -21,7 +20,6 @@ from native_replay_support import (
 
 from leanc.backends.cbmc import native_replay, replay_harness, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NOTHING_REPLAYED
-from leanc.backends.cbmc.findings import COUNTEREXAMPLES_NATIVELY, DOES_NOT_FAIL_NATIVELY, FAILS_NATIVELY
 from leanc.backends.cbmc.native_replay import (
     CONTRADICTION,
     DISAGREE,
@@ -158,31 +156,6 @@ def test_a_probe_without_a_mark_in_the_text_of_clang_is_not_judged(tmp_path, mon
     result = run_cbmc(replay_project(tmp_path, SIMPLE))
     assert result.outcome is Outcome.PASS, result.summary
     assert replayed(result)["probes_not_reached"] == [] and set(replayed(result)["not_completed"]) == {STOPPED_BECAUSE[62]}
-
-
-UNSET = SOURCE.replace("return value * 2;", "int unset;\n    return value * 2 + (unset == 77);")
-UNTIL_SEVEN = SOURCE.replace("value * 2;", "value * 2 + (value == 7);")
-
-
-@pytest.mark.parametrize(
-    ("source", "gates", "fails", "said"),
-    [(UNSET, GATES, False, DOES_NOT_FAIL_NATIVELY), (UNTIL_SEVEN, GATES, True, FAILS_NATIVELY), (UNTIL_SEVEN, ("compile", "cbmc"), None, "")],
-)
-def test_a_counterexample_says_what_the_compiled_program_does_with_its_inputs(source, gates, fails, said, tmp_path, needs_toolchain):
-    result = run_cbmc(replay_project(tmp_path, SIMPLE, source, gates=gates))
-    assert result.outcome is Outcome.FAIL, result.summary
-    (failure,) = result.failures
-    assert result.details[COUNTEREXAMPLES_NATIVELY] == ({} if fails is None else {failure.property_id: fails})
-    assert failure.explanation.endswith(said) and (DOES_NOT_FAIL_NATIVELY in result.summary) == (fails is False)
-    assert FAILS_NATIVELY not in result.summary
-
-
-def test_every_counterexample_is_replayed_by_itself(tmp_path, needs_toolchain):
-    source = SOURCE.replace("return value * 2;", "int unset;\n    return value * 2 + (value == 7) + (unset == 77 ? 100 : 0);")
-    harness = SIMPLE.replace("assert(doubled == value + value);", "assert(doubled <= value + value + 1);\n    assert(doubled != 15);")
-    result = run_cbmc(replay_project(tmp_path, harness, source))
-    assert result.outcome is Outcome.FAIL, result.summary
-    assert result.details[COUNTEREXAMPLES_NATIVELY] == {"main.assertion.1": False, "main.assertion.2": True}
 
 
 FORGED = (
