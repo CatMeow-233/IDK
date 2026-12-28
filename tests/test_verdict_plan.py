@@ -259,6 +259,15 @@ def test_bounds_and_sizes_of_one_step_are_the_guess_of_the_next(program):
     assert problem is None and simulated.ran == [(LISTED, SMALLER, FULL), (LISTED, APPROVED, FULL)] and not run.smaller
 
 
+def test_found_bounds_that_a_run_does_not_show_are_given_up_for_every_later_run(program):
+    simulated = program(_needs(NEVER, 2, 9, 1), found_beside_s=3, needed_bound=FOUND[LOOP] + 1)
+    for mode in ("verify", "pointers"):
+        run, problem = run_for_the_verdict(simulated.gate, mode)
+        assert problem is None and not run.smaller
+    refuted = [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT), (ANY_SIZE, APPROVED, SHORT)]
+    assert simulated.ran == [*refuted, (LISTED, APPROVED, LISTED_TRY), (LISTED, APPROVED, FULL)]
+
+
 @pytest.mark.parametrize("claim, last", [(FAILS, []), (HOLDS, [(LISTED, APPROVED, FULL)])], ids=["an error within a few rounds", "no error within a few rounds"])
 def test_a_few_rounds_come_first_where_a_loop_needs_more_than_its_approved_bound(program, claim, last):
     simulated = program(_needs(NEVER, 2, 9, 1), arrays_s=0.0, is_found_after_a_limit=True, needs_more_than_approved=True, needed_bound=2 * UNWIND, claim=claim)
