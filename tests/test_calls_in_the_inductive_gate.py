@@ -36,16 +36,23 @@ KEPT_LIMITS = (
 )
 RAISED_BY_ADDRESS = "static void raise_by_one(int *c) { ++*c; } static int raised(int c) { raise_by_one(&c); return c; }"
 SUM = "static int sum(int n) { return n < 2 ? n : sum(n - 1) + sum(n - 2); }"
+SCORE = (
+    "static int weight(int code) { return code == 77 ? @RARE@ : 1; }\n"
+    "static int score(int code, int left) { int r = 0; if (left < 1) goto out; int s = 1, t[2] = {1, 0}; if (left > 5) goto out; const int one = 1;\n"
+    "if (code & 1) { s = weight(code) * t[0]; score(0, left - 1); } r = s * one + t[1]; out: return r; }"
+)
 CALLS_A_TABLE = {"DECLARED": ONE_COUNTER, "COUNTED": "c = counters[a[i] == 77](c);", "BEHIND": ""}
 KEEPS_A_PARAMETER = {"DECLARED": KEPT_LIMITS, "COUNTED": "c++;", "BEHIND": "struct limits limits = {0, n}; use_limits(limits); if (kept->low != 0) c = 0;"}
 ADDS_BY_ADDRESS = {"DECLARED": RAISED_BY_ADDRESS, "COUNTED": "c = raised(c);", "BEHIND": ""}
 STEPS_THROUGH_A_TABLE = {"SECOND": "raised", "COUNTED": "c++;", "STEP": "i = counters[0](i)"}
 CALLS_ITSELF = {"DECLARED": SUM, "COUNTED": "c++;", "BEHIND": "if (sum(3) != 2) c = -1;"}
+SCORES = {"DECLARED": SCORE, "COUNTED": "c++;", "BEHIND": "if (score(n, 1) != 1) c = -1;"}
 RIGHT = {
     "table": CALLS_A_TABLE | {"SECOND": "raised"}, "parameter": KEEPS_A_PARAMETER | {"KEPT": "limits.high > 0 ? &own : &own"},
     "address": ADDS_BY_ADDRESS, "recursion": CALLS_ITSELF, "step": CALLS_A_TABLE | STEPS_THROUGH_A_TABLE,
+    "jump": SCORES | {"RARE": "1"},
 }
-WRONG = {"table": CALLS_A_TABLE | {"SECOND": "0"}, "parameter": KEEPS_A_PARAMETER | {"KEPT": "&limits"}}
+WRONG = {"table": CALLS_A_TABLE | {"SECOND": "0"}, "parameter": KEEPS_A_PARAMETER | {"KEPT": "&limits"}, "jump": SCORES | {"RARE": "9"}}
 
 
 def _judged(tmp_path: Path, parts: dict[str, str]) -> StageResult:

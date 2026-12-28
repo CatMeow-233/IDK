@@ -67,3 +67,13 @@ def compared(values: Mapping[str, list[str]], arguments: Collection[int]) -> str
         f'int r = f_{name}({argument}); __CPROVER_assert(r == {value}, "{name}"); __CPROVER_assert(r != {value}, "{name} is reached");'
         for name, results in values.items() for argument, value in zip(arguments, results, strict=True)
     )
+
+
+def compared_for_any_argument(values: Mapping[str, list[str]], shown: int) -> str:
+    checks = one_of(
+        f"static const int t[] = {{{', '.join(results)}}}; int r = f_{name}(n); "
+        f'__CPROVER_assert(r == t[n], "{name}"); __CPROVER_assert(n != {shown} || r != t[n], "{name} is reached");'
+        for name, results in values.items()
+    )
+    count = len(next(iter(values.values())))
+    return checks.replace("main(void) {", f"main(void) {{ int n = nondet_int(); if (n < 0 || n >= {count}) return 0;")

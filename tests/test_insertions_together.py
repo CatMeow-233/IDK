@@ -19,6 +19,7 @@ from leanc.rules.inserted_checks import (
 )
 from leanc.rules.parameter_copies import GIVEN_PREFIX
 from leanc.rules.pointer_stores import LostStore
+from leanc.rules.skipped_variables import OWN_PREFIX
 from leanc.rules.union_arrays import MARK_OF_AN_ADDED_RECORD
 from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
 from leanc.toolchain.tools import find_cbmc, find_clang
@@ -182,8 +183,11 @@ static long added(struct frame f, int n)
     const char **kept, *text = f.on ? TEXT : "c";
     kept = &text;
     long sum = 0;
-    if (n > 1) sum = steps[n == 5](f, n - 1) + steps[0](f, n - 2) * f.id;
-    else if (n) {{ int *p = &f.id; at[1] = 0; *p += 1; sum = *p == f.id && steps[0](f, 0) > 0 ? steps[0](f, 0) * 2 + added(f, 0) : -1; }}
+    if (!n) goto end;
+    long own = steps[n == 5](f, n - 1), *held = &own;
+    if (n > 1) sum = *held + steps[0](f, n - 2) * f.id;
+    else {{ int *p = &f.id; at[1] = 0; *p += 1; own = *p == f.id && steps[n == 5](f, 0) > 0 ? steps[n == 5](f, 0) * 2 + added(f, 0) : -1; sum = *held; }}
+end:
     strcpy(at, *kept);
     return n ? sum : (long)strlen(at) + f.id;
 }}
@@ -345,10 +349,11 @@ def test_the_checks_of_a_kept_pointer_stand_beside_a_long_array_that_is_set_apar
     ('"ab"', 1, 0, 7, set()), ('"ab"', 1, 1, 24, set()), ('"abc"', 0, 3, 156, set()), ('"ab"', 1, 2, 7, {"the result of the build"}),
     ('"abcd"', 1, 0, 9, {OUTSIDE_THE_NAMED_ARRAY}), ('"ab"', 2, 0, 7, {NO_TRUTH_VALUE}), ('"ab"', 1, 5, 0, {"NULL"}),
 ])
-def test_the_checks_stand_together_in_a_copy_of_a_parameter_a_called_table_and_a_recursion(tmp_path, checks, text, truth, rounds, result, failures):
+def test_the_checks_stand_together_in_a_copy_of_a_parameter_a_called_table_a_moved_declaration_and_a_recursion(tmp_path, checks, text, truth, rounds, result, failures):
     code = CALLS.replace("TEXT", text).replace("TRUTH", str(truth)).replace("ROUNDS", str(rounds)).replace("RESULT", str(result))
     read = checked_text(tmp_path / "project", code, EVERY_CLASS)
-    assert all(inserted in read.text for inserted in (GIVEN_PREFIX, "{ sum = ", f"({{ ({{ __auto_type {CALLED_POINTER}"))
+    inserted = (GIVEN_PREFIX, "__typeof__(long) own; ", OWN_PREFIX, "{ sum = ", f"({{ ({{ __auto_type {CALLED_POINTER}")
+    assert all(part in read.text for part in inserted)
     every_store = {LostStore(SOURCE, line, "added") for line in range(1, code.count("\n"))}
     checked = read.with_exact_stores(every_store).with_pointer_checks(checks)
     model = known_object_model(checks, read.tells.literals) if checks.are_made else ""

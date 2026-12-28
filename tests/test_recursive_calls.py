@@ -64,6 +64,10 @@ SKIPPED = {
     "static int F(int n) { int r = n; if (n < 2) goto out; int s; F_put(n * 10, &s); r = F(n - 1) + s; out: return r; }",
     "two_labels": "static int F(int n) { int r = 1; if (n < 1) goto out; int a = n * 3; if (n < 2) goto less; int b = n * 5; "
     "r = F(n - 1) + F(n - 2) + a + b; less: r += 2; out: return r; }",
+    "list_behind_a_goto": "static int F(int n) { int r = n; if (n < 2) goto out; struct pair p = {.t = {F(n - 1), F(n - 2)}, .b = 2}; r = p.t[0] + p.t[1] * p.b; "
+    "out: return r; }",
+    "literal_in_front_of_a_goto": "static const int *F_kept(const int *p) { return p; } "
+    "static int F(int n) { const int *p; p = F_kept((int[]){n, 3}); int r = n; if (n < 2) goto out; r = F(n - 1) + F(n - 2); out: return r + p[1]; }",
     "initial_value": "static int F(int n) { int r = n < 2 ? n : F(n - 1) + F(n - 2), s = r > 0 && add(F(0), r) > 1; return r + s; }",
 }
 RIGHT_AS_WRITTEN = {
@@ -81,18 +85,12 @@ RIGHT_AS_WRITTEN = {
     "static int F(int n) { int m[2][2] = {{1, 2}, {3, 4}}; int *r = n > 2 ? F_at(m, n)[1] : m[0]; r[1] = 7; return m[0][1] * 10 + m[1][1]; }",
 }
 UNTOUCHED = {
+    "main": "int other(int); int main(void) { int a = 0; if (other(1)) a = other(2) + other(3); return 0; }",
     "without_recursion": "static int F(int n) { if (n) return add(n, 1) + add(n, 2); return n ? add(1, n) : 0; }",
     "a_call_of_the_library": "extern unsigned long strlen(const char *); int F(const char *s) { return s ? (int)strlen(s) : 0; }",
     "kept_literal": "static int F_of(const int *p) { return *p; } static int F(int n) { return n < 2 ? n : F_of((int[]){n}) + F(n - 2); }",
 }
 FIBONACCI = "static unsigned w_fib(unsigned n)\n{\n    return n < 2 ? n : w_fib(n - 1) + w_fib(n - 2);\n}\n"
-NEEDED_BEHIND = {
-    "address": "int s = n * 10; p = &s; r = F(n - 2); out: return *p + r;",
-    "static": "static int s = 3; int t = n; r = F(n - 2) + t; out: return s + r;",
-    "type": "typedef int count; count s = n; r = F(n - 2) + s; out: return (count)r;",
-    "literal": "int s = n; p = (int[]){n, s}; r = F(n - 2); out: return *p + r;",
-    "goto_back": "int s = n; r = F(n - 2) + s; if (r == 99) goto start; out: return r;",
-}
 IN_SEVERAL_FILES = "inline int shown(int n) { if (n) return other(n - 1) + other(n - 2); return 0; }\n"
 
 
@@ -122,14 +120,6 @@ def test_the_value_of_the_first_call_is_never_too_narrow_as_written(tmp_path):
 def test_other_code_is_left_as_it_is(tmp_path, name):
     text = TYPES + named({name: UNTOUCHED[name]})
     assert converted(tmp_path, text) == HEAD + text
-
-
-@pytest.mark.usefixtures("needs_clang")
-@pytest.mark.parametrize("name", NEEDED_BEHIND)
-def test_what_the_code_behind_a_label_needs_stays_outside_a_block(tmp_path, name):
-    code = f"static int F(int n) {{ int r = n, *p = &r; start: if (n < 2) goto out; {NEEDED_BEHIND[name]} }}"
-    kept = converted(tmp_path, named({"kept": code}))
-    assert "{ r = f_kept(n - 2)" in kept and not any(f"goto out; {{ {word}" in kept for word in ("int", "static", "typedef"))
 
 
 @pytest.mark.usefixtures("needs_clang")

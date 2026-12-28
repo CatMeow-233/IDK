@@ -4,17 +4,14 @@ from collections import defaultdict
 from collections.abc import Iterator
 from typing import NamedTuple
 
-from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
+from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY
 from leanc.rules.c_names import LIBC_NAMES
 from leanc.rules.clang_nodes import (
-    ARRAY_DECAY, BINARY_OPERATOR, CALL, LOAD, REFERENCE, called_function, functions_of_several_units, inner, is_automatic, nodes,
-    parts_of_the_object,
+    ARRAY_DECAY, BINARY_OPERATOR, CALL, REFERENCE, called_function, functions_of_several_units, inner, nodes,
 )
-from leanc.rules.clang_tree import IMPLICIT_CAST, INITIALISER_LIST, Wrap, end_offset, source_offset
-from leanc.rules.object_lifetimes import (
-    COMPOUND_LITERAL, DECLARATION, DO, FOR, STATEMENTS_THAT_ARE_BLOCKS, header_and_bodies, statement_end,
-)
-from leanc.rules.skipped_variables import BLOCK, LABELS, blocks_of_skipped_variables
+from leanc.rules.clang_tree import IMPLICIT_CAST, Wrap, end_offset, source_offset
+from leanc.rules.object_lifetimes import DECLARATION, DO, FOR, STATEMENTS_THAT_ARE_BLOCKS, header_and_bodies, statement_end
+from leanc.rules.skipped_variables import BLOCK, LABELS, keeps_a_literal, moved_declarations, own_types
 
 __all__ = ["RecursiveCode", "recursive_code"]
 
@@ -74,13 +71,6 @@ def _holds_a_call(node: dict) -> bool:
     return any(part["kind"] == CALL for part in nodes(node))
 
 
-def _keeps_a_literal(node: dict) -> bool:
-    parts = list(nodes(node))
-    loaded = (parts_of_the_object(inner(part)[0]) for part in parts if part.get("castKind") == LOAD)
-    read_at_once = {id(next((part for part in place if part["kind"] == COMPOUND_LITERAL), None)) for place in loaded}
-    return any(part["kind"] == COMPOUND_LITERAL and id(part) not in read_at_once for part in parts)
-
-
 def _values_that_may_be_skipped(node: dict) -> list[dict]:
     if node["kind"] == CONDITIONAL or (node["kind"] == BINARY_OPERATOR and node["opcode"] in LOGICAL_OPERATORS):
         return inner(node)[1:]
@@ -93,19 +83,6 @@ def _values_that_may_be_skipped(node: dict) -> list[dict]:
     return []
 
 
-def _initial_values(declaration: dict) -> Iterator[dict]:
-    for variable in inner(declaration):
-        if variable["kind"] == VAR_DECL and is_automatic(variable) and "init" in variable and inner(variable)[-1]["kind"] != INITIALISER_LIST:
-            yield inner(variable)[-1]
-
-
-def _skipped_values(code: list[dict], has_labels: bool) -> Iterator[dict]:
-    for node in code:
-        yield from _values_that_may_be_skipped(node)
-        if has_labels and node["kind"] == DECLARATION:
-            yield from _initial_values(node)
-
-
 def _skipped_statements(code: list[dict], has_labels: bool) -> Iterator[dict]:
     for node in code:
         if node["kind"] in STATEMENTS_THAT_ARE_BLOCKS:
@@ -113,7 +90,7 @@ def _skipped_statements(code: list[dict], has_labels: bool) -> Iterator[dict]:
         elif node["kind"] in LABELS:
             yield from inner(node)[-1:]
         elif node["kind"] == FUNCTION_BODY_KIND and has_labels:
-            yield from (statement for statement in inner(node) if not _keeps_a_literal(statement))
+            yield from (statement for statement in inner(node) if not keeps_a_literal(statement))
 
 
 def _value_in_a_block(value: dict) -> Wrap:
@@ -125,18 +102,18 @@ def _value_in_a_block(value: dict) -> Wrap:
 
 
 def recursive_code(root: dict, text: str) -> RecursiveCode:
-    data = text.encode("utf-8")
+    data, typedefs = text.encode("utf-8"), own_types(root)
     values: list[Wrap] = []
     statements: list[Wrap] = []
     for function in _functions_that_may_call_themselves(root):
         code = list(nodes(function))
         has_labels = any(node["kind"] in LABELS for node in code)
-        skipped = filter(_holds_a_call, _skipped_values(code, has_labels))
-        values += [_value_in_a_block(value) for value in skipped if not _keeps_a_literal(value)]
+        skipped = filter(_holds_a_call, (value for node in code for value in _values_that_may_be_skipped(node)))
+        values += [_value_in_a_block(value) for value in skipped if not keeps_a_literal(value)]
         statements += [
             Wrap(source_offset(statement), statement_end(statement, data), *BLOCK)
             for statement in filter(_holds_a_call, _skipped_statements(code, has_labels))
             if statement["kind"] not in LEFT_AS_WRITTEN
         ]
-        statements += blocks_of_skipped_variables(function, data)
+        statements += moved_declarations(function, typedefs, data)
     return RecursiveCode(tuple(values), tuple(statements))
