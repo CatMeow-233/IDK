@@ -147,6 +147,9 @@ class ReadUnit:
         hidden = tuple(hidden_places(self.checked, self.inserted.stores, lost, records))
         return replace(self, inserted=replace(self.inserted, hidden_places=hidden))
 
+    def with_loop_names(self, names: Iterable[Wrap]) -> ReadUnit:
+        return replace(self, inserted=replace(self.inserted, loop_names=tuple(names)))
+
     def with_pointer_checks(self, asked: PointerChecks) -> ReadUnit | None:
         inserted = self.inserted.with_pointer_checks(asked)
         return None if inserted is None else replace(self, inserted=inserted)

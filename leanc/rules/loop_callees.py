@@ -7,7 +7,7 @@ from leanc.lang.clang_ast import FUNCTION_DECL, KIND_KEY, NAME_KEY
 from leanc.rules import clang_tree
 from leanc.rules.clang_nodes import CALL, REFERENCE, Unit, called_function, inner, nodes
 
-__all__ = ["functions_loops_may_run", "functions_main_may_run"]
+__all__ = ["LOOPS", "functions_loops_may_run", "functions_loops_run", "functions_main_may_run"]
 
 MAIN = "main"
 LOOPS = frozenset({"ForStmt", "WhileStmt", "DoStmt"})
@@ -46,9 +46,12 @@ def _functions_run_from(starts: Iterable[dict], units: Sequence[Unit]) -> frozen
     return frozenset(run)
 
 
+def functions_loops_run(parts: Iterable[dict], units: Sequence[Unit]) -> frozenset[str]:
+    return _functions_run_from((node for part in parts for node in nodes(part) if node[KIND_KEY] in LOOPS), units)
+
+
 def functions_loops_may_run(units: Sequence[Unit], with_loops: Collection[str]) -> frozenset[str]:
-    loops = (node for unit in units if unit.name in with_loops for node in unit.nodes() if node[KIND_KEY] in LOOPS)
-    return _functions_run_from(loops, units)
+    return functions_loops_run((part for unit in units if unit.name in with_loops for part in unit.declarations), units)
 
 
 def functions_main_may_run(units: Sequence[Unit]) -> frozenset[str]:

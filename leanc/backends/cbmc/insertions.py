@@ -141,6 +141,7 @@ class Insertions:
     array_flows: frozenset[str] = frozenset()
     unions: UnionTexts = UnionTexts()
     steps: tuple[Wrap, ...] = ()
+    loop_names: tuple[Wrap, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> Insertions | None:
         if not asked.are_made:
@@ -171,6 +172,7 @@ class Insertions:
             Layer("the check of an array", (*self.named_arrays, *self.pointed_elements)),
             Layer("the name of a member array", tuple(self._exact_accesses(program))),
             Layer("a step written as an assignment", self.steps),
+            Layer("a name for a loop contract", self.loop_names),
         )
 
     def refuse_crossings(self, text: str, program: WholeProgram) -> None:

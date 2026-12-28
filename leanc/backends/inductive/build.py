@@ -90,12 +90,14 @@ from leanc.backends.inductive.symbols import claimed_problems, return_kinds
 from leanc.foundation.reasons import Reason
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
+from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import BYTE_ARRAY_BUILT_INS, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS, refused_models
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_callees import functions_loops_may_run
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
+from leanc.rules.loop_names import LoopNames, ReadText, names_for_loops
 from leanc.rules.loop_sites import FunctionEntry
 from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.object_lifetimes import goto_behind
@@ -283,13 +285,15 @@ class _Builder:
         if isinstance(harness, BuildProblem):
             return harness
         every_array = harness.hands_more_arrays_over
+        names = self.names_for_loops(harness.tree, every_array)
         for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel, checks=self.pointer_checks, lost=self.lost_stores, every_array=every_array)
+            text = converted_text(
+                self.ctx, unit.rel, checks=self.pointer_checks, lost=self.lost_stores, every_array=every_array, names=names.wraps[unit.rel]
+            )
             if isinstance(text, BuildProblem):
                 return text
-            self.editable[position] = replace(unit, pp=with_loops_that_run_once_as_blocks(text))
+            self.editable[position] = replace(unit, pp=with_loops_that_run_once_as_blocks(names.with_own_tags(unit.rel, text)))
         self.result.trees += (harness.tree,)
-        self.run_by_loops = functions_loops_may_run(self.result.trees, self.ctx.spec.sources.editable)
         self.result.order = harness.order
         self.literals, self.untold_literals = harness.literals, harness.untold_literals
         for mode, text in harness.texts.items():
@@ -298,6 +302,19 @@ class _Builder:
             if problem is not None:
                 return problem
         return None
+
+    def names_for_loops(self, harness: Unit, every_array: bool) -> LoopNames:
+        reads = [self.ctx.read_units.get((unit.rel, every_array)) for unit in self.editable]
+        texts = [
+            ReadText(tree, read.checked, self.contracts.names_in_the_clauses_of(unit.rel))
+            for unit, tree, read in zip(self.editable, self.result.trees, reads)
+            if read is not None and isinstance(read.checked, str)
+        ]
+        names = names_for_loops(texts, harness) if len(texts) == len(reads) else LoopNames()
+        self.result.names = names
+        self.contracts = self.contracts.with_names(names.renamed)
+        self.run_by_loops = names.run_by_loops(functions_loops_may_run([*self.result.trees, harness], self.ctx.spec.sources.editable))
+        return names
 
     def check_harness_constants(self) -> BuildProblem | None:
         return harness_constant_problem(self.steps, self.root, self.compared_harness, self.harness[BuildMode.VERIFY].text)
@@ -427,7 +444,7 @@ class _Builder:
             return program
         problem = self.editable_reach_problem(program, frozenset().union(*(found.functions for found in flags))) or self.untold_literals
         if problem is None:
-            problem = unchecked_loop_state(program.table, self.result.trees, self.ctx.spec.sources.editable)
+            problem = unchecked_loop_state(program.table, self.result.trees, self.run_by_loops)
             self.result.unchecked_loop_state = () if problem is None else problem.details
         return problem if problem is not None else program
 

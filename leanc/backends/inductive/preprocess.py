@@ -8,6 +8,7 @@ from enum import Enum
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.backends.cbmc.operand_conversions import ReadUnit
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
@@ -18,6 +19,7 @@ from leanc.backends.inductive.problems import BuildProblem, of_the_tool, tool_er
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
+from leanc.rules.clang_tree import Wrap
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
@@ -108,20 +110,22 @@ def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildPr
     return None
 
 
-def _with_exact_stores(ctx: BackendContext, source: str, checks: PointerChecks, lost: Collection[LostStore], every_array: bool) -> str | None:
-    read = ctx.read_units.get((source, every_array))
-    checked = read and read.with_pointer_checks(checks)
-    return checked and normalised_vacuity_text(checked.with_exact_stores(lost).mandatory_checks_beside(checked_program(ctx)))
+def _written_again(ctx: BackendContext, read: ReadUnit | None, checks: PointerChecks, lost: Collection[LostStore], names: Collection[Wrap]) -> str | None:
+    checked = read and read.with_loop_names(names).with_pointer_checks(checks)
+    if checked is None:
+        return None
+    return normalised_vacuity_text((checked.with_exact_stores(lost) if lost else checked).mandatory_checks_beside(checked_program(ctx)))
 
 
 def converted_text(
-    ctx: BackendContext, source: str, *, checks: PointerChecks, lost: Collection[LostStore] = (), every_array: bool = False
+    ctx: BackendContext, source: str, *, checks: PointerChecks, lost: Collection[LostStore] = (), every_array: bool = False,
+    names: Collection[Wrap] = (),
 ) -> str | BuildProblem:
     read = ctx.read_units.get((source, every_array))
     if read is not None and isinstance(read.checked, ToolProblem) and read.checked.outcome is Outcome.INCONCLUSIVE:
         return of_the_tool(read.checked)
-    if lost:
-        return _with_exact_stores(ctx, source, checks, lost, every_array) or tool_error(f"{source} {NO_CONVERTED_TEXT}")
+    if lost or names:
+        return _written_again(ctx, read, checks, lost, names) or tool_error(f"{source} {NO_CONVERTED_TEXT}")
     converted = converted_unit_path(ctx, source, checks, every_array=every_array)
     if converted is None or not converted.is_file():
         return tool_error(f"{source} {NO_CONVERTED_TEXT}")

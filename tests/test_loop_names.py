@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import pytest
+from clang_tree_support import syntax_tree
+
+from leanc.rules.clang_nodes import Unit
+from leanc.rules.clang_tree import wrapped
+from leanc.rules.loop_names import LoopNames, ReadText, names_for_loops
+
+LOOP = "for (int i = 0; i < n; i++) t += {0};"
+TYPES = "struct day {{ const char *name; int n; }};\ntypedef int (*op)(int);\nstatic int one(int x) {{ return x; }}\n"
+
+
+def read(tmp_path, name: str, text: str, in_clauses: frozenset[str] = frozenset()) -> ReadText:
+    return ReadText(Unit(name, syntax_tree(tmp_path, text, name)), text, in_clauses)
+
+
+def named(tmp_path, *units: tuple[str, str, set[str]], harness: str = "int main(void) { return 0; }\n") -> tuple[LoopNames, list[str]]:
+    (tmp_path / "harness").mkdir(exist_ok=True)
+    reads = [read(tmp_path, name, text, frozenset(clauses)) for name, text, clauses in units]
+    names = names_for_loops(reads, read(tmp_path / "harness", "h.c", harness).unit)
+    return names, [wrapped(one.text, names.wraps[one.unit.name]) for one in reads]
+
+
+MOVED = {
+    "static const int days[] = {31, 28};": "static const int days[]  __asm__(\"days_in_f\") = {31, 28};",
+    "static const int days = 3;": "static const int days  __asm__(\"days_in_f\") = 3;",
+    "static const char *const days[2] = {\"a\", \"=\"};": "static const char *const days[2]  __asm__(\"days_in_f\") = {\"a\", \"=\"};",
+    "static const struct day days[] = {{.n = 1}};": "static const struct day days[]  __asm__(\"days_in_f\") = {{.n = 1}};",
+    "static int (*const days[1])(int) = {one};": "static int (*const days[1])(int)  __asm__(\"days_in_f\") = {one};",
+    "static const op days = one;": "static const op days  __asm__(\"days_in_f\") = one;",
+}
+
+
+@pytest.mark.parametrize("declared", MOVED)
+def test_a_constant_of_a_looping_function_is_one_of_the_file(tmp_path, declared):
+    head = TYPES.format()
+    function = f"int f(int n)\n{{\n    {declared}\n    int t = 0;\n    {LOOP.format('(int)sizeof(days)')}\n    return t;\n}}\n"
+    names, [text] = named(tmp_path, ("t.c", head + function, set()))
+    assert MOVED[declared] in text and names.remedies == []
+    at_file_scope = text.removeprefix(head).split("int f(int n)")[0]
+    assert at_file_scope.startswith("static __typeof__(") and at_file_scope.endswith(") days_in_f; ") and "\n" not in at_file_scope
+
+
+KEPT = {
+    "a variable": "static int days[2] = {1, 2};",
+    "a constant of this call": "const int days[2] = {1, 2};",
+    "a constant with a name of its own": 'static const int days __asm__("own") = 3;',
+}
+
+
+@pytest.mark.parametrize("name", KEPT)
+def test_other_objects_of_a_function_stay_as_they_are(tmp_path, name):
+    text = f"int f(int n)\n{{\n    {KEPT[name]}\n    int t = 0;\n    {LOOP.format('(int)sizeof(days)')}\n    return t;\n}}\n"
+    names, written = named(tmp_path, ("t.c", text, set()))
+    assert written == [text] and names.remedies == []
+
+
+def test_a_constant_of_a_function_without_a_loop_stays_as_it_is(tmp_path):
+    text = "int f(int n)\n{\n    static const int days[2] = {1, 2};\n    return days[n & 1];\n}\n"
+    assert named(tmp_path, ("t.c", text, set()))[1] == [text]
+
+
+@pytest.mark.parametrize("declared", ["struct own { int n; }; static const struct own days[1] = {{1}};", "static const struct { int n; } days[1] = {{1}};"])
+def test_a_constant_of_a_type_that_only_the_function_knows_is_named_in_the_message(tmp_path, declared):
+    text = f"int f(int n)\n{{\n    {declared}\n    int t = 0;\n    {LOOP.format('days[0].n')}\n    return t;\n}}\n"
+    names, written = named(tmp_path, ("t.c", text, set()))
+    assert written == [text]
+    [remedy] = names.remedies
+    assert "the constant days at t.c:" in remedy and remedy.endswith("declare days at file scope")
+
+
+FIRST = "static int kept;\nstatic int walk(int n);\nint a(int n) { return walk(n) + sizeof(kept); }\nstatic int walk(int n)\n{\n    for (int i = 0; i < n; i++) kept = i;\n    return kept;\n}\n"
+SECOND = "static int kept;\nstatic int walk(int n) { kept = n; return kept; }\nint b(int n) { return walk(n); }\n"
+
+
+def test_a_static_name_that_two_files_have_gets_a_name_of_its_own_where_a_contract_needs_it(tmp_path):
+    names, [first, second] = named(tmp_path, ("src/first.c".replace("/", "_"), FIRST, {"kept", "i", "n"}), ("second.c", SECOND, set()))
+    assert first == FIRST.replace("walk", "walk_in_src_first").replace("kept", "kept_in_src_first") and second == SECOND
+    assert names.renamed == {"src_first.c": {"kept": "kept_in_src_first", "walk": "walk_in_src_first"}}
+    assert names.as_written("walk_in_src_first") == "walk" and names.as_written("b") == "b"
+    assert names.run_by_loops({"walk", "x"}) == {"walk", "walk_in_src_first", "x"}
+
+
+def test_a_name_that_the_unit_already_uses_is_not_taken(tmp_path):
+    taken = FIRST + "int walk_in_first;\n"
+    _, [first, _] = named(tmp_path, ("first.c", taken, set()), ("second.c", SECOND, set()))
+    assert "static int walk_in_first_2(int n);" in first and first.endswith("int walk_in_first;\n")
+
+
+@pytest.mark.parametrize("harness", ["static int walk(int n) { return n; }\n", "int walk(int n);\n"])
+def test_a_name_of_the_harness_stays_for_the_rule_about_trusted_names(tmp_path, harness):
+    _, written = named(tmp_path, ("first.c", FIRST, set()), ("second.c", SECOND, set()), harness=harness)
+    assert written == [FIRST, SECOND]
+
+
+def test_a_name_that_is_also_a_local_one_is_named_in_the_message(tmp_path):
+    text = FIRST + "int c(int kept) { return kept; }\n"
+    names, [first, _] = named(tmp_path, ("first.c", text, {"kept"}), ("second.c", SECOND, set()))
+    assert "kept_in_first" not in first and "walk_in_first" in first
+    [remedy] = names.remedies
+    assert remedy.startswith("second.c and first.c both have a function or an object named kept") and remedy.endswith("rename the static one")
+
+
+def test_names_of_one_file_stay(tmp_path):
+    names, written = named(tmp_path, ("first.c", FIRST, {"kept"}), ("other.c", "int other(int n) { return n; }\n", set()))
+    assert written[0] == FIRST and not names.renamed
+
+
+NODE = "struct node { int len; };\nunion both { int a; };\n"
+OTHER_NODE = "struct node { short pad; short len; };\nunion both { int a; };\nint of(struct node *p, int n)\n{\n    for (int i = 0; i < n; i++) p->len = (short)sizeof(struct  node); /* struct node */\n    return p->len;\n}\n"
+
+
+def test_a_struct_of_the_same_name_with_other_members_gets_a_name_of_its_own(tmp_path):
+    names, _ = named(tmp_path, ("first.c", NODE, set()), ("second.c", OTHER_NODE, set()))
+    assert names.tags == {"second.c": {"node": "node_in_second"}}
+    renamed = names.with_own_tags("second.c", f'{OTHER_NODE}const char *t = "struct node"; int node; struct nodes;\n')
+    assert renamed == OTHER_NODE.replace("struct node", "struct node_in_second").replace("struct  node", "struct  node_in_second").replace("struct node_in_second */", "struct node */") + (
+        'const char *t = "struct node"; int node; struct nodes;\n'
+    )
+    assert names.with_own_tags("first.c", NODE) == NODE
+
+
+def test_a_struct_that_the_harness_defines_otherwise_is_renamed_in_the_unit(tmp_path):
+    assert named(tmp_path, ("second.c", OTHER_NODE, set()), harness=NODE)[0].tags == {"second.c": {"node": "node_in_second"}}
+    assert not named(tmp_path, ("second.c", OTHER_NODE, set()), harness=OTHER_NODE)[0].tags
