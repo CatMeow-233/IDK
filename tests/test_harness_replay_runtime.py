@@ -153,14 +153,14 @@ def inputs_with(first: int, second: float) -> bytes:
 
 def test_finished_runs_are_written_down_with_their_inputs_and_looks(tmp_path, monkeypatch, needs_clang):
     monkeypatch.setattr(harness_replay_support, "COPIES", 9)
-    paths = [inputs_with(-2, 1.5), inputs_with(6, 0.0), inputs_with(2, -0.0), inputs_with(80, 1.0), inputs_with(0, float("nan"))]
+    paths = [inputs_with(-2, 1.5), inputs_with(6, 0.0), inputs_with(2, -0.0), inputs_with(200, 1.0), inputs_with(0, float("nan"))]
     code, endings, _ = run_program(tmp_path, RUN_WITH_LOOKS, *paths, options=ReplayOption.KEEPS_RUNS)
     runs = [run for run in endings.finished if not run.is_copy]
     assert code == FINISHED and endings.codes[:5] == (FINISHED, 62, FINISHED, FINISHED, FINISHED) and endings.reached == 1 << 2
     word, one, one_and_a_half, no_number = 1 << 64, 0x3FF0000000000000, 0x3FF8000000000000, 0x7FF8000000000000
     assert runs[0] == NativeRun(((1, word - 2), (2, one_and_a_half)), ((8, one_and_a_half),))
     assert runs[1] == NativeRun(((1, 2), (2, 0)), ((7, 0), (7, word - 1), (8, 0)))
-    assert runs[2] == NativeRun(((1, 80), (2, one)), tuple((7, -number % word) for number in range(64)))
+    assert runs[2] == NativeRun(((1, 200), (2, one)), tuple((7, -number % word) for number in range(128)))
     assert runs[3] == NativeRun(((1, 0), (2, no_number)), ((8, no_number),))
     assert len(endings.finished) == 4 + endings.codes[5:].count(FINISHED) > 4
     code, endings, _ = run_program(tmp_path, RUN_WITH_LOOKS, *paths)

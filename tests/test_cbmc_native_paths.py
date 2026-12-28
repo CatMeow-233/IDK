@@ -197,10 +197,10 @@ def run(value: int, is_copy: bool = True) -> NativeRun:
     return NativeRun(((1, value),), ((0, value),), is_copy)
 
 
-def test_half_of_the_runs_come_from_cbmc_and_the_others_from_all_copies():
-    own, copies = [run(number, is_copy=False) for number in range(20)], [run(number) for number in range(10, 110)]
-    chosen = native_paths._runs_to_look_for([*own, *copies, *copies], 8)
-    assert [found.looks[0][1] for found in chosen] == [0, 1, 2, 3, 20, 42, 64, 86]
+def test_half_of_the_runs_come_from_cbmc_and_the_others_differ_most_from_them():
+    own, copies = [run(number, is_copy=False) for number in range(2, 40)], [run(number) for number in (40, 41, 0, 42, 1 << 40, 43, 1, -1 % (1 << 64))]
+    chosen = native_paths._runs_to_look_for([*own, *copies, *copies], 12)
+    assert [found.looks[0][1] for found in chosen] == [2, 4, 8, 16, 32, 3, 0, 1 << 40, 1, -1 % (1 << 64), 5, 6]
     assert native_paths._runs_to_look_for([run(1), run(1)], 8) == [run(1)]
 
 

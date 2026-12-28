@@ -135,12 +135,24 @@ def _input_functions(harness: ReplayHarness) -> str:
     )
 
 
+def _kinds_of_numbers(run: NativeRun) -> set[tuple[str, int, int]]:
+    numbers = [*((INPUTS, at, value) for at, (_, value) in enumerate(run.inputs)), *((SEEN, place, value) for place, value in run.looks)]
+    return {(name, at, value if value < 2 else 1 + value.bit_length()) for name, at, value in numbers}
+
+
 def _runs_to_look_for(runs: Sequence[NativeRun], most: int) -> list[NativeRun]:
     without_addresses = [run for run in runs if not any(value in ADDRESSES for _, value in (*run.inputs, *run.looks))]
-    different = list({(run.inputs, run.looks): run for run in reversed(without_addresses)}.values())[::-1]
-    of_cbmc = [run for run in different if not run.is_copy][: most // 2]
-    copies, room = [run for run in different if run.is_copy], most - len(of_cbmc)
-    return [*of_cbmc, *copies[:: max(1, len(copies) // room)][:room]]
+    different = {(run.inputs, run.looks): run for run in reversed(without_addresses)}.values()
+    left = [(run, _kinds_of_numbers(run)) for run in reversed(different)]
+    chosen: list[NativeRun] = []
+    known: set[tuple[str, int, int]] = set()
+    while left and len(chosen) < most:
+        own = [found for found in left if not found[0].is_copy] if len(chosen) < most // 2 else []
+        best = max(own or left, key=lambda found: len(found[1] - known))
+        left.remove(best)
+        chosen.append(best[0])
+        known |= best[1]
+    return chosen
 
 
 @dataclass(frozen=True)
