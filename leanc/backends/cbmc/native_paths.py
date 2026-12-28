@@ -5,7 +5,7 @@ import struct
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from itertools import combinations, zip_longest
+from itertools import combinations
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, build_cbmc_argv
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
@@ -39,9 +39,9 @@ NOT_A_NUMBER = 0x7FF8000000000000
 WORD = 1 << 64
 ENTRY_POINT_OPTION = "--function"
 ANY_INPUT = f"__VERIFIER_nondet_{INSERTED_PREFIX}"
-RUN, TIMES, SEEN, ALL, MOST, NUMBERS, IS_CUT, NUMBER, RUNS_THE_HARNESS = (
+RUN, TIMES, SEEN, ALL, MOST, NUMBERS, IS_CUT, IS_THE_SAME, NUMBER, RUNS_THE_HARNESS = (
     f"{INSERTED_PREFIX}{name}"
-    for name in ("run", "times", "seen", "all", "most", "numbers", "is_cut", "number", "runs_the_harness")
+    for name in ("run", "times", "seen", "all", "most", "numbers", "is_cut", "is_the_same", "number", "runs_the_harness")
 )
 ANSWER = r"^\[{function}\.assertion\.(?P<number>[0-9]+)\] .*: (?P<status>{holds}|{violated})$"
 FLOAT_AS_BITS = f"""static long long {INSERTED_PREFIX}bits(double value)
@@ -90,24 +90,35 @@ def _by_place(run: NativeRun, looks: int) -> dict[int, list[int]]:
     return found
 
 
+def _numbers_at(place: int, numbers: Sequence[dict[int, list[int]]], any_more: str) -> tuple[str, str]:
+    turns = [len(run[place]) for run in numbers]
+    rows = ([*run[place], *[0] * (max(turns) - len(run[place]))] for run in numbers)
+    has_one = f"at < {turns[0]}" if len(set(turns)) == 1 else f"(at < {min(turns)} || at < {MOST}[place][{RUN}])"
+    choice = f"case {place}: return {has_one} ? {NUMBERS}{place}[{RUN}][at] == value : {any_more};"
+    return _table("long long", f"{NUMBERS}{place}", rows), choice
+
+
 def _definitions(runs: Sequence[NativeRun], looks: int, functions: int, asks_at_each_look: bool = False) -> str:
     numbers = [_by_place(run, looks) for run in runs]
     places = range(looks + functions + 1)
-    rows = (list(zip_longest(*(run[place] for run in numbers), fillvalue=0)) or [(0,) * len(runs)] for place in places)
-    tables = "".join(_table("long long", f"{NUMBERS}{place}", turns) for place, turns in zip(places, rows))
+    any_more = f"{IS_CUT}[{RUN}][0]" if any(run.is_cut for run in runs) else "0"
+    tables, choices = zip(*(_numbers_at(place, numbers, any_more) for place in places if any(run[place] for run in numbers)))
     after_a_look = [f'__CPROVER_assert({SEEN}[0] != {number + 1}, "look");' for number in range(len(runs[0].looks))] if asks_at_each_look else []
     at_the_end = [f'__CPROVER_assert({RUN} != {number}, "native run");' for number in range(len(runs))]
     return f"""extern unsigned {RUN};
 static unsigned {TIMES}[{len(places)}], {SEEN}[2];
 {_table("unsigned", MOST, ([len(run[place]) for run in numbers] for place in places))}\
-{tables}static const long long (*const {NUMBERS}[])[{len(runs)}] = {{{", ".join(f"{NUMBERS}{place}" for place in places)}}};
-{_table("unsigned", ALL, ([len(run.looks), len(run.inputs)] for run in runs))}\
+{"".join(tables)}{_table("unsigned", ALL, ([len(run.looks), len(run.inputs)] for run in runs))}\
 {_table("_Bool", IS_CUT, ([run.is_cut] for run in runs))}{FLOAT_AS_BITS}
+static _Bool {IS_THE_SAME}(unsigned place, unsigned at, long long value)
+{{
+__CPROVER_HIDE:;
+    switch (place) {{ {" ".join(choices)} default: return {any_more}; }}
+}}
 static void {NUMBER}(unsigned place, long long value)
 {{
 __CPROVER_HIDE:;
-    unsigned at = {TIMES}[place]++;
-    __CPROVER_assume(at < {MOST}[place][{RUN}] ? {NUMBERS}[place][at][{RUN}] == value : {IS_CUT}[{RUN}][0]);
+    __CPROVER_assume({IS_THE_SAME}(place, {TIMES}[place]++, value));
 }}
 void {INPUT}(unsigned function, long long value)
 {{
