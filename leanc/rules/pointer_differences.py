@@ -8,12 +8,13 @@ from leanc.rules.inserted_checks import INSERTED_PREFIX, taken_out
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
 from leanc.rules.pointer_checks import points_to_data
 
-__all__ = ["pointer_differences"]
+__all__ = ["HIGH", "LOW", "pointer_differences"]
 
 FROM, TO, LOW, HIGH, IS_NEGATIVE, DISTANCE = (f"{INSERTED_PREFIX}{name}" for name in ("minuend", "subtrahend", "low", "high", "is_negative", "distance"))
 DECLARED = "__auto_type"
+IS_LOWER = f"__CPROVER_same_object({FROM}, {TO}) && __CPROVER_POINTER_OFFSET({FROM}) < __CPROVER_POINTER_OFFSET({TO})"
 BY_THE_SMALLER_PLACE = (
-    f"; _Bool {IS_NEGATIVE} = {FROM} < {TO}; {DECLARED} {LOW} = {IS_NEGATIVE} ? {FROM} : {TO}; "
+    f"; _Bool {IS_NEGATIVE} = {IS_LOWER}; {DECLARED} {LOW} = {IS_NEGATIVE} ? {FROM} : {TO}; "
     f"{DECLARED} {HIGH} = {IS_NEGATIVE} ? {TO} : {FROM}; long {DISTANCE} = {HIGH} - {LOW}; "
     f"{IS_NEGATIVE} ? -{DISTANCE} : {DISTANCE}; }})"
 )

@@ -10,10 +10,17 @@ from front_end_words_support import run_in
 
 from leanc.backends.cbmc.library_models import known_object_model
 from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.counterexample.names import POINTER_DIFFERENCE, without_inserted_names
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 
+OVERFLOW = "arithmetic overflow on signed -"
+REPORTED_AS_WRITTEN = {
+    "two objects": ("int s[5], t[5], *p = s + i, *q = t + j;", "p - q"), "the other way round": ("int s[5], t[5], *p = s + i, *q = t + j;", "q - p"),
+    "a block that is freed": ("char *t = malloc(5), *p = t + i, *q = t + j; if (!t) return; free(t);", "p - q"),
+    "two in one line": ("int s[5], t[5], *p = s + i, *q = t + j;", "((void)(p - q), q - p)"),
+}
 CHECKS = ("--signed-overflow-check", "--pointer-check", "--bounds-check", "--pointer-overflow-check")
 START = f"""# 1 "{SOURCE}"
 struct record {{ int a, b, c; }}; struct holder {{ int head; short parts[6]; }};
@@ -38,7 +45,7 @@ USES = {
 }
 WRONG = {
     "two objects": ("int s[5], t[5], *p = s + i, *q = t + j;", "p - q", "same object violation"),
-    "a signed difference of numbers": ("int a = -2147483647 - (i > 4), b = j;", "a - b", "arithmetic overflow on signed -"),
+    "a signed difference of numbers": ("int a = -2147483647 - (i > 4), b = j;", "a - b", OVERFLOW),
 }
 
 
@@ -71,7 +78,7 @@ def test_every_difference_has_the_value_of_the_build_and_no_report(tmp_path, nam
     assert _native(tmp_path, text) == ""
     assert _failures(tmp_path, whole_program(checked_text(tmp_path / "project", text, ()))) == []
     as_written = _failures(tmp_path, text)
-    assert "difference" not in as_written and any(failure.startswith("arithmetic overflow on signed -") for failure in as_written)
+    assert "difference" not in as_written and any(failure.startswith(OVERFLOW) for failure in as_written)
 
 
 @pytest.mark.parametrize("name", ["variables", "a heap block", "a member"])
@@ -95,6 +102,16 @@ def test_a_wrong_difference_is_still_reported(tmp_path, name):
     declared, difference, failure = WRONG[name]
     text = START + _function(declared, f"long d = {difference}; (void)d;")
     assert any(failure in found for found in _failures(tmp_path, whole_program(checked_text(tmp_path / "project", text, ()))))
+
+
+@pytest.mark.parametrize("name", REPORTED_AS_WRITTEN)
+def test_an_error_is_reported_as_often_as_in_the_code_as_written(tmp_path, name):
+    declared, difference = REPORTED_AS_WRITTEN[name]
+    text = START + _function(declared, f"long d = {difference}; (void)d;")
+    as_written = _failures(tmp_path, text)
+    of_pointers = [f"{found.split(' in ')[0]} in {POINTER_DIFFERENCE}" for found in as_written if OVERFLOW not in found]
+    reported = [without_inserted_names(found) for found in _failures(tmp_path, whole_program(checked_text(tmp_path / "project", text, ())))]
+    assert of_pointers and [found for found in reported if OVERFLOW not in found] == of_pointers and len(reported) <= len(as_written), reported
 
 
 def test_a_difference_outside_a_function_and_beside_a_literal_is_left_as_it_is(tmp_path):
