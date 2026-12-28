@@ -85,7 +85,7 @@ def test_an_index_far_outside_is_found_although_the_address_comes_back_to_the_fi
 
 @pytest.mark.parametrize(("place", "is_copied"), [("line[a]", True), ("rows[0][0]", True), ("made(either->byte).truth", True), ("flags[1]", False), ("either->truth", False)])
 def test_only_a_bool_behind_a_pointer_is_read_through_its_address(tmp_path, place, is_copied):
-    text = checked_text(tmp_path, f"{TABLES}void f(int a, int n) {{ _Bool rows[n][n]; rows[0][0] = 0; (void){place}; }}\n", ()).text
+    text = checked_text(tmp_path, f"{TABLES}void f(int a, int n) {{ _Bool rows[n][2]; rows[0][0] = 0; (void){place}; }}\n", ()).text
     assert text.count(f"= ({place})") == is_copied and text.count(f"= *(unsigned char *)&({place})") == (not is_copied), text
 
 
