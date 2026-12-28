@@ -28,6 +28,7 @@ from leanc.rules.findings import Problem, first_mention_line, violation
 from leanc.rules.glibc_names import GLIBC_NAMES, GLIBC_NAMES_LIBRARIES, GLIBC_NAMES_VERSION
 from leanc.rules.iso_c_library import ISO_C_LIBRARY_NAMES, ISO_C_LIBRARY_REVISION
 from leanc.rules.symbol_types import (
+    COMMON_DEFINITION_TYPE,
     INDIRECT_FUNCTION_TYPES,
     UNDEFINED_TYPES,
     WEAK_DEFINITION_TYPES,
@@ -311,6 +312,10 @@ def _header_inline_problem(name: str, interface: SymbolInterface) -> Problem | N
 def _definition_problem(name: str, nm_type: str, target: str, interface: SymbolInterface | None) -> Problem | None:
     if nm_type in WEAK_DEFINITION_TYPES:
         return Problem("SYMBOL_OVERRIDE", f"weak definition of '{name}' is not allowed")
+    if nm_type == COMMON_DEFINITION_TYPE:
+        return Problem("SYMBOL_OVERRIDE", (f"common definition of '{name}' is not allowed (the attribute common, or -fcommon "
+                       "and no first value): the linker takes another file's definition instead, whatever its length; give "
+                       "it a first value"))
     if nm_type in INDIRECT_FUNCTION_TYPES:
         return Problem("SYMBOL_OVERRIDE", f"indirect function (ifunc) '{name}' is not allowed")
     why = forbidden_definition(name)

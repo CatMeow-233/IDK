@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from integrity_support import compiled_integrity
-from interface_support import DRIVER_TEXT, HARNESS_TEXT, SOURCE, InterfaceProject, messages, rules
+from interface_support import DEFAULT_FLAGS, DRIVER_TEXT, HARNESS_TEXT, SOURCE, InterfaceProject, messages, rules
 
 from leanc.backends import c_interface
 from leanc.backends.native_definitions import NATIVE_COMPILE, NATIVE_SYMBOLS, SymbolPlace, driver_symbols
@@ -240,6 +240,22 @@ def test_an_editable_definition_replaces_a_weak_driver_definition(needs_clang, t
     result = _integrity(tmp_path, project)
     assert result.outcome is Outcome.FAIL and rules(result) == {"SYMBOL_OVERRIDE"}, result.summary
     assert "'nocase_note', which the test driver tests/test_nocase.c defines as a weak or common symbol" in messages(result, "SYMBOL_OVERRIDE")[0]
+
+
+@pytest.mark.parametrize(
+    "definition, flags, why",
+    [
+        ("__attribute__((common)) const int nocase_limits[8];", (), "attribute 'common' is not allowed"),
+        ("int nocase_marks[8];", ("-fcommon",), "common definition of 'nocase_marks' is not allowed"), ("int nocase_marks[8];", (), None),
+        ("int nocase_marks[8] = {0};", ("-fcommon",), None),
+    ],
+)
+def test_a_definition_that_the_linker_drops_for_another_one_is_refused(needs_clang, tmp_path, definition, flags, why):
+    header = EQ_ONLY_HEADER.replace("#include <stddef.h>", "#include <stddef.h>\nextern const int nocase_limits[];\nextern int nocase_marks[];")
+    project = InterfaceProject(header=header, sources={SOURCE: f"{EQ_ONLY_SOURCE}{definition}\n"}, flags=(*DEFAULT_FLAGS, *flags))
+    result = _integrity(tmp_path, project)
+    assert result.outcome is (Outcome.FAIL if why else Outcome.PASS), result.summary
+    assert why is None or [why in message for message in messages(result, "SYMBOL_OVERRIDE")] == [True]
 
 
 def test_header_declared_function_no_one_defines_is_a_dangerous_import(needs_clang, tmp_path):
