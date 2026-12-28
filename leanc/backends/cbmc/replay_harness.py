@@ -10,7 +10,7 @@ from leanc.backends.cbmc.vacuity_divergence import REACH_VERIFY_EXPANSION, Reach
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, REFERENCE, called_function, inner, nodes, without_parentheses
 from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
-from leanc.rules.harness_looks import LOOK_DECLARATIONS, Look, input_noted, looks_at_the_assertions, number_type
+from leanc.rules.harness_looks import LOOK_DECLARATIONS, Look, input_noted, looks_in_the_harness, number_type
 from leanc.rules.pointer_checks import variables_that_start_arbitrary
 from leanc.rules.preprocessor import Origin, origin_lines
 
@@ -144,7 +144,7 @@ class _Harness:
                 self.read_assignment(node)
             if assigns or node["kind"] == COMPOUND_ASSIGNMENT:
                 self.in_order = self.in_order and not all(_holds_a_call(side) for side in inner(node))
-        self.looks = tuple(looks_at_the_assertions(functions, self.text.decode("utf-8")))
+        self.looks = tuple(looks_in_the_harness(inner(root), self.text.decode("utf-8")))
 
     def replayed_text(self) -> str:
         definitions = "".join(

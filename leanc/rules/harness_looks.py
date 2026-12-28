@@ -1,15 +1,21 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+import re
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import islice
 
-from leanc.lang.clang_ast import INLINE_KEY, PLACE_KEY, STATIC_STORAGE, STORAGE_CLASS_KEY
-from leanc.rules.clang_nodes import BINARY_OPERATOR, CALL, REFERENCE, UNARY_OPERATOR, called_function, inner, nodes, type_text
-from leanc.rules.clang_tree import ENUM_CONSTANT_DECL, ENUM_WORD, INTEGERS, Wrap, end_offset, shown_code, source_offset, without_casts, without_parentheses
+from leanc.lang.clang_ast import FUNCTION_DECL, INLINE_KEY, NAME_KEY, PLACE_KEY, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
+from leanc.rules.clang_nodes import BINARY_OPERATOR, CALL, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, called_function, inner, nodes
+from leanc.rules.clang_tree import (
+    BIT_FIELD_MARK, ENUM_CONSTANT_DECL, INTEGERS, Wrap, end_offset, shown_code, source_offset, spelled_type, without_casts, without_parentheses,
+)
+from leanc.rules.declared_types import members
 from leanc.rules.inserted_checks import INSERTED_PREFIX
+from leanc.rules.member_arrays import records_by_name, type_name
 
 __all__ = [
-    "FLOATS", "FLOAT_INPUT", "INPUT", "LOOKED_AT", "LOOKED_AT_FLOAT", "LOOK_DECLARATIONS", "Look", "input_noted", "looks_at_the_assertions", "number_type",
+    "FLOATS", "FLOAT_INPUT", "INPUT", "LOOKED_AT", "LOOKED_AT_FLOAT", "LOOK_DECLARATIONS", "Look", "input_noted", "looks_in_the_harness", "number_type",
 ]
 
 LOOKED_AT, LOOKED_AT_FLOAT = f"{INSERTED_PREFIX}looked_at", f"{INSERTED_PREFIX}looked_at_float"
@@ -25,7 +31,11 @@ JOINS = frozenset({"&&", "||"})
 NEGATION = "!"
 LITERALS = frozenset({"IntegerLiteral", "CharacterLiteral", "FloatingLiteral", "UnaryExprOrTypeTraitExpr"})
 FLOATS = frozenset({"float", "double"})
-QUALIFIERS = frozenset({"const", "volatile"})
+DECLARATIONS, STRUCT, REGISTER_STORAGE = "DeclStmt", "struct", "register"
+PROBE_REACHED = "leanc_replay_reached"
+MOST_ELEMENTS, MOST_NUMBERS_AT_A_PROBE = 8, 32
+ENUM_RE = re.compile(r"enum \w+")
+ARRAY_RE = re.compile(r"(?P<element>[^\[(]*)\[(?P<length>[0-9]+)\](?P<more>(?:\[[0-9]+\])*)")
 
 
 @dataclass(frozen=True)
@@ -36,6 +46,7 @@ class Look:
     code: str
     file: str = ""
     line: int = 0
+    is_beside: bool = False
 
     @property
     def is_floating(self) -> bool:
@@ -43,6 +54,8 @@ class Look:
 
     def wrap(self, number: int) -> Wrap:
         function, seen_as = (LOOKED_AT_FLOAT, "double") if self.is_floating else (LOOKED_AT, "long long")
+        if self.is_beside:
+            return Wrap(self.begin, self.end, f"({function}({number}, ({seen_as})({self.code})), ", ")")
         return Wrap(self.begin, self.end, f"(({self.type}){function}({number}, ({seen_as})(", ")))")
 
 
@@ -81,19 +94,63 @@ def _is_a_constant(node: dict) -> bool:
     return value["kind"] in LITERALS or (value["kind"] == REFERENCE and value["referencedDecl"]["kind"] == ENUM_CONSTANT_DECL)
 
 
+def _number(spelled: str) -> str | None:
+    return spelled if spelled in FLOATS or spelled in INTEGERS or ENUM_RE.fullmatch(spelled) else None
+
+
 def number_type(node: dict) -> str | None:
-    words = [word for word in type_text(node).split() if word not in QUALIFIERS]
-    spelled = " ".join(words)
-    return spelled if spelled in FLOATS or spelled in INTEGERS or words[:1] == [ENUM_WORD] else None
+    return _number(spelled_type(node["type"]))
 
 
-def looks_at_the_assertions(declarations: Iterable[dict], text: str) -> list[Look]:
-    found = []
-    own = (function for function in declarations if not function.get(INLINE_KEY) or function.get(STORAGE_CLASS_KEY) == STATIC_STORAGE)
-    for condition in (condition for function in own for condition in _conditions(function)):
+def _is_a_probe(node: dict) -> bool:
+    if node["kind"] != CALL:
+        return False
+    arguments = inner(node)[1:]
+    reports_a_probe = called_function(node) == ASSERTION and without_casts(arguments[0]).get("value") == "0"
+    return reports_a_probe or called_function(node) == PROBE_REACHED
+
+
+def _probes(node: dict, known: tuple[dict, ...]) -> Iterator[tuple[dict, tuple[dict, ...]]]:
+    if _is_a_probe(node):
+        yield node, known
+        return
+    for part in inner(node):
+        yield from _probes(part, known)
+        if part["kind"] in (DECLARATIONS, PARAMETER_DECL):
+            known += tuple(node for node in (part, *inner(part)) if node["kind"] in (VAR_DECL, PARAMETER_DECL) and node.get(NAME_KEY))
+
+
+def _numbers_in(code: str, spelled: str, records: Mapping[str | None, list[dict]]) -> Iterator[tuple[str, str]]:
+    array, found = ARRAY_RE.fullmatch(spelled), records.get(type_name(spelled), ())
+    if (number := _number(spelled)) is not None:
+        yield code, number
+    elif array is not None:
+        for at in range(min(int(array["length"]), MOST_ELEMENTS)):
+            yield from _numbers_in(f"{code}[{at}]", f"{array['element'].strip()}{array['more']}", records)
+    elif len(found) == 1 and found[0]["tagUsed"] == STRUCT and spelled.count("*") == 0:
+        for member in members(found[0]):
+            if member.get(NAME_KEY) and not member.get(BIT_FIELD_MARK):
+                yield from _numbers_in(f"{code}.{member[NAME_KEY]}", spelled_type(member["type"]), records)
+
+
+def _looks_at_the_probes(functions: Iterable[dict], records: Mapping[str | None, list[dict]]) -> Iterator[Look]:
+    for probe, known in (found for function in functions for found in _probes(function, ())):
+        visible = {variable[NAME_KEY]: variable for variable in known if variable.get(STORAGE_CLASS_KEY) != REGISTER_STORAGE}
+        numbers = (found for name, variable in reversed(visible.items()) for found in _numbers_in(name, spelled_type(variable["type"]), records))
+        for code, number in islice(numbers, MOST_NUMBERS_AT_A_PROBE):
+            yield Look(source_offset(probe), end_offset(probe), number, code, *probe.get(PLACE_KEY, ("", 0)), is_beside=True)
+
+
+def _looks_at_the_assertions(functions: Iterable[dict], text: str) -> Iterator[Look]:
+    for condition in (condition for function in functions for condition in _conditions(function)):
         for node in _looked_at(condition):
             spelled = number_type(node)
             if spelled is not None and _is_plain_text(node) and not _is_a_constant(node):
-                place = node.get(PLACE_KEY, ("", 0))
-                found.append(Look(source_offset(node), end_offset(node), spelled, shown_code(text, node), *place))
-    return sorted(found, key=lambda look: look.begin)
+                yield Look(source_offset(node), end_offset(node), spelled, shown_code(text, node), *node.get(PLACE_KEY, ("", 0)))
+
+
+def looks_in_the_harness(declarations: Sequence[dict], text: str) -> list[Look]:
+    functions = [node for node in declarations if node["kind"] == FUNCTION_DECL]
+    own = [function for function in functions if not function.get(INLINE_KEY) or function.get(STORAGE_CLASS_KEY) == STATIC_STORAGE]
+    looks = [*_looks_at_the_probes(own, records_by_name(declarations)), *_looks_at_the_assertions(own, text)]
+    return sorted(looks, key=lambda look: look.begin)

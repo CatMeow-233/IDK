@@ -17,7 +17,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.clang_tree import INTEGERS
 from leanc.rules.enum_operands import clang_view
 from leanc.rules.harness_looks import (
-    FLOAT_INPUT, FLOATS, INPUT, LOOK_DECLARATIONS, LOOKED_AT, LOOKED_AT_FLOAT, Look, input_noted, looks_at_the_assertions,
+    FLOAT_INPUT, FLOATS, INPUT, LOOK_DECLARATIONS, LOOKED_AT, LOOKED_AT_FLOAT, Look, input_noted, looks_in_the_harness,
 )
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 
@@ -54,14 +54,17 @@ __CPROVER_HIDE:;
 """
 NOT_REPLAYED = "the harness was not replayed"
 CALLS_IN_ANOTHER_ORDER = "the harness calls functions on both sides of an assignment, whose order CBMC and clang choose differently"
-OTHER_ASSERTIONS = "clang and CBMC read different assertions in the harness"
+OTHER_NUMBERS = "clang and CBMC read different numbers in the harness"
 TOO_EXPENSIVE = (
     "the comparison takes about as long as the vacuity run ({vacuity_s:.1f} s), more than a quarter of the CPU time of the other runs of this gate"
 )
-NOTHING_LOOKED_AT = "no run of the compiled program to the end of the harness evaluates a number in an assertion"
+NOTHING_LOOKED_AT = (
+    "no run of the compiled program to the end of the harness has a number to compare: a variable of the harness at a LEANC_REACH, or a number "
+    "in an assertion"
+)
 MISSING_RUN = (
-    "CBMC and the compiled program disagree: with {inputs} the compiled program runs to the end of the harness, where {looks}; "
-    "CBMC has no run with this input and these values, so its answer does not cover this program"
+    "CBMC and the compiled program disagree: with {inputs} the compiled program runs to the end of the harness, and `{code}` is {value} at "
+    "{place}; CBMC has no run with this input and this value, so its answer does not cover this program"
 )
 
 
@@ -163,14 +166,18 @@ class _Comparison:
             return problem.summary if problem else f"CBMC ({LOG_NAME} run) gave no answer for every run"
         return [run for number, run in enumerate(self.runs) if answers[number] == PROPERTY_HOLDS]
 
+    def number_that_cbmc_lacks(self, run: NativeRun) -> tuple[int, int]:
+        prefixes = [replace(run, looks=run.looks[:length]) for length in range(1, len(run.looks) + 1)]
+        missing = replace(self, runs=prefixes).missing_runs()
+        return missing[0].looks[-1] if missing and isinstance(missing, list) else run.looks[-1]
+
     def disagreement(self, run: NativeRun) -> Diagnostic:
         names = {number: name for name, number in self.harness.sites.functions.items()}
         inputs = [f"{names[number]}()={_shown(value, self.harness.input_types[number])}" for number, value in run.inputs]
-        seen = {self.looks[place].code: _shown(value, self.looks[place].type) for place, value in run.looks}
-        last = self.looks[run.looks[-1][0]]
-        values = ", ".join(f"`{code}` is {value}" for code, value in list(seen.items())[-MAX_LISTED_VALUES:])
-        location = Location(file=last.file, line=last.line)
-        message = MISSING_RUN.format(inputs=_listed(inputs), looks=f"{values} ({location.short()})")
+        place, value = self.number_that_cbmc_lacks(run)
+        look = self.looks[place]
+        location = Location(file=look.file, line=look.line)
+        message = MISSING_RUN.format(inputs=_listed(inputs), code=look.code, value=_shown(value, look.type), place=location.short())
         return Diagnostic(tool=TOOL, rule_id=RULE_ID, severity="error", message=message, location=location)
 
 
@@ -199,9 +206,9 @@ def _comparison(gate: CbmcGate, judged: ProgramInputs, replayed: Replayed) -> _C
     vacuity_s = gate.runs["vacuity"].proc.cpu_s
     if COST_BESIDE_THE_VACUITY_RUN * vacuity_s > _share_s(gate):
         return TOO_EXPENSIVE.format(vacuity_s=vacuity_s)
-    looks = looks_at_the_assertions(judged.trees[-1].declarations, clang_view(judged.read[-1][1].checked))
+    looks = looks_in_the_harness(judged.trees[-1].declarations, clang_view(judged.read[-1][1].checked))
     if [look.type for look in looks] != [look.type for look in harness.looks]:
-        return OTHER_ASSERTIONS
+        return OTHER_NUMBERS
     runs = _runs_to_look_for(replayed.runs, MOST_RUNS)
     return _Comparison(gate, judged, harness, looks, runs) if runs else NOTHING_LOOKED_AT
 

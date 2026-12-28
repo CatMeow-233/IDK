@@ -8,7 +8,7 @@ from native_replay_support import HEADER, SIMPLE, SOURCE, replay_project
 from leanc.backends.cbmc import native_paths, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_PATHS_ARE_EVIDENCE, NATIVE_PATHS_LABEL
 from leanc.backends.cbmc.native_paths import (
-    CALLS_IN_ANOTHER_ORDER, COMPARED, DETAIL_KEY, MISSING, MOST_RUNS, NOT_COMPARED, NOT_REPLAYED, NOTHING_LOOKED_AT, OTHER_ASSERTIONS, RULE_ID,
+    CALLS_IN_ANOTHER_ORDER, COMPARED, DETAIL_KEY, MISSING, MOST_RUNS, NOT_COMPARED, NOT_REPLAYED, NOTHING_LOOKED_AT, OTHER_NUMBERS, RULE_ID,
 )
 from leanc.backends.cbmc.replay_request import NativeRun
 from leanc.foundation.models import StageResult
@@ -126,8 +126,8 @@ def lost(result: StageResult) -> str:
 def test_a_value_that_only_the_compiled_program_computes_is_found(tmp_path, needs_toolchain):
     loose = SIMPLE.replace("assert(doubled == value + value);", "assert(doubled >= value + value);")
     found = lost(run_cbmc(replay_project(tmp_path, loose, ONLY_IN_THE_BUILD)))
-    seen = {number: f"with nondet_int()={number} the compiled program runs to the end of the harness, where `doubled` is {2 * number + 1}" for number in (2, 5, 8)}
-    assert any(text in found for text in seen.values()) and found.startswith("harness/h.c:11 "), found
+    ends = [f"with nondet_int()={number} the compiled program runs to the end of the harness, and `doubled` is {2 * number + 1} " for number in (2, 5, 8)]
+    assert any(text in found for text in ends) and found.startswith("harness/h.c:10 "), found
 
 
 @pytest.mark.parametrize(
@@ -152,7 +152,7 @@ def test_a_formula_that_lacks_one_run_is_noticed(change, seen, tmp_path, monkeyp
     assert seen in lost(run_cbmc(replay_project(tmp_path, SIMPLE)))
 
 
-NO_NUMBER = SIMPLE.replace("assert(doubled == value + value);", "")
+NO_NUMBER = "static void called(void) { LEANC_REACH(\"called\"); }\nint main(void) { twice(nondet_int() % 5); called(); return 0; }\n"
 TWO_CALLS = SIMPLE.replace("    LEANC_REACH", "    int pair[1]; pair[nondet_int() * 0] = nondet_int();\n    LEANC_REACH")
 
 
@@ -175,7 +175,7 @@ def test_a_pass_says_why_no_run_was_compared(harness, options, why, tmp_path, ne
     [
         ("_share_s", lambda gate: 0.0, "more than a quarter of the CPU time"),
         ("LEAST_TIMEOUT_S", 0.0, "timed out"),
-        ("looks_at_the_assertions", lambda declarations, text: [], OTHER_ASSERTIONS),
+        ("looks_in_the_harness", lambda declarations, text: [], OTHER_NUMBERS),
         ("LOOKED_AT", "another_function", "gave no answer for every run"),
     ],
 )
