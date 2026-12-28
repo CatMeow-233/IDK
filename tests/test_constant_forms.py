@@ -47,6 +47,14 @@ LITERALS = {
         "static struct entry e[2] = {(struct entry){1 ? \"one\" : 0, {.f = 2}, {3, 4}}, {0 ? \"two\" : 0, (union u){5}, {6}}}; "
         "return (z.y > 1e30f) + (int)(z.x * 2) + (e[n & 1].name ? *e[0].name : 9) + e[n & 1].marks[n >> 1] * 10; }"
     ),
+    "without_braces_of_its_own": (
+        "int F(int n) { static struct line l = {(struct point){1, 2}, 3, 4}, m = {6, 7, (struct point){8, 9}}; "
+        "return l.a.x * 7 + l.a.y * 11 + l.b.x * 13 + l.b.y * 17 + m.a.x + m.a.y * 2 + m.b.x * 3 + m.b.y * 4 + n; }"
+    ),
+    "behind_a_designator": (
+        "int F(int n) { static struct entry m = {.value = (union u){.f = 3}, .name = \"xy\", .marks[1] = 4}, w[3] = {[1] = (struct entry){\"q\", {7}, {1, 2}}}; "
+        "return (m.value.i >> 20) + m.name[n & 1] + m.marks[1] * 100 + m.marks[0] + w[1].value.i * 1000 + w[1].marks[n & 1] + w[0].marks[1] + (w[2].name ? 5 : 6); }"
+    ),
     "a_pointer": "static int *F_p = (int[]){1, 2, 3, 4}; int F(int n) { struct point p = (struct point){n, 2}; return F_p[n] + p.x; }",
 }
 FIELDS = ["int : 0", "signed char : 0", "char : 0", "short : 0", "const int : 0", "signed : 0", "enum kind : 0", "enum kind : 3", "unsigned : 0", "int : 3", "short : 2"]
