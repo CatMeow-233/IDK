@@ -56,6 +56,7 @@ class ConvertedHarness:
     order: OpenOrder
     literals: frozenset[str] | None
     hands_more_arrays_over: bool = False
+    untold_literals: BuildProblem | None = None
 
 
 def _clang(steps: ToolSteps) -> ClangRunner:
@@ -94,14 +95,19 @@ def converted_harness(
     if isinstance(text, ToolProblem):
         return of_the_tool(text)
     has_literal_checks = bool(elsewhere.literals)
+    untold: dict[str, BuildProblem] = {}
     for part, problem in NOT_TOLD_TO_THE_EDITABLE_CODE.items():
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
-            return tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
+            untold[part] = tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
+    untold_literals = untold.pop(LITERALS, None)
+    if untold:
+        return next(iter(untold.values()))
     if elsewhere.names_pointers_in_unions and not program.names_pointers_in_unions:
         return tool_error(POINTERS_NOT_TOLD)
     if program.bytes_in_truth_values and not elsewhere.bytes_in_truth_values:
         return tool_error(BYTES_NOT_TOLD)
     texts = {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}
     kept = without_objects_of(steps.ctx.spec.verification.harness, elsewhere.literals) | read.tells.literals
-    return ConvertedHarness(texts, read.tree, order, kept if has_literal_checks else None, concerns(elsewhere.array_flows, only_here))
+    literals = kept if has_literal_checks or untold_literals else None
+    return ConvertedHarness(texts, read.tree, order, literals, concerns(elsewhere.array_flows, only_here), untold_literals)

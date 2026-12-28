@@ -150,6 +150,7 @@ class _Builder:
     harness_units: dict[BuildMode, TrustedUnit] = field(default_factory=dict)
     entries: tuple[FunctionEntry, ...] = ()
     literals: frozenset[str] | None = None
+    untold_literals: BuildProblem | None = None
     blocks_of_bytes: bool = False
 
     @property
@@ -286,7 +287,7 @@ class _Builder:
             self.editable[position] = replace(unit, pp=text)
         self.result.trees += (harness.tree,)
         self.result.order = harness.order
-        self.literals = harness.literals
+        self.literals, self.untold_literals = harness.literals, harness.untold_literals
         for mode, text in harness.texts.items():
             self.harness[mode] = replace(self.harness[mode], text=text)
             problem = self.lay_out_harness(mode, text, as_written=False)
@@ -417,7 +418,7 @@ class _Builder:
         program = self.checked_link(BuildMode.VERIFY, harness_text, texts)
         if isinstance(program, BuildProblem):
             return program
-        problem = self.editable_reach_problem(program, frozenset().union(*(found.functions for found in flags)))
+        problem = self.editable_reach_problem(program, frozenset().union(*(found.functions for found in flags))) or self.untold_literals
         if problem is None:
             problem = unchecked_loop_state(program.table, self.result.trees, self.ctx.spec.sources.editable)
             self.result.unchecked_loop_state = () if problem is None else problem.details
