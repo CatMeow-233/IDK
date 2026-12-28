@@ -12,7 +12,8 @@ from leanc.rules.clang_nodes import (
     callee_name, inner, nodes, type_text, variables,
 )
 from leanc.rules.clang_tree import (
-    CASTS, COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, TYPEDEF_DECL, RefusedCode, Wrap, children, end_offset, source_offset,
+    CASTS, CODE_IN_A_TYPE, COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, TYPEDEF_DECL, RefusedCode, Wrap, children, end_offset,
+    source_offset,
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value, copied
@@ -271,8 +272,9 @@ def _writes(node: dict, text: str) -> Iterator[LiteralWrite]:
         if POSITION_OF_THE_SIZE.get(called, len(arguments)) < len(arguments):
             yield LiteralWrite(arguments[0], "void *", call=node, size=arguments[POSITION_OF_THE_SIZE[called]])
         else:
-            written = filter(may_be_written_through, written_through(called, arguments))
-            yield from (LiteralWrite(pointer, type_text(pointer), called is not None) for pointer in written)
+            for pointer in filter(may_be_written_through, written_through(called, arguments)):
+                spelled = type_text(pointer)
+                yield LiteralWrite(pointer, f"&*({_written(text, pointer)})" if CODE_IN_A_TYPE in spelled else spelled, called is not None)
 
 
 def literal_writes(code: EvaluatedCode) -> tuple[LiteralWrite, ...]:

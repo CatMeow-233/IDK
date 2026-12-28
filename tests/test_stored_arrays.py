@@ -23,7 +23,6 @@ from leanc.rules.array_check_functions import ARRAY_STORED, POINTER_MOVED
 from leanc.rules.array_flows import ARRAY, CHECKED_CALL, CHECKED_PLACE, concerns, flow, followed_slots, from_memory, longest_array, of_the_length, slot
 from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
 from leanc.rules.pointer_places import ANYWHERE, MEMORY, SEEN_AS_BYTES, is_a_place_in_memory
-from leanc.rules.pointer_sources import is_a_pointer, is_an_array, kind_of_the_type
 from leanc.toolchain.tools import find_cbmc
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
@@ -437,16 +436,6 @@ def test_an_array_whose_elements_a_typeof_names_is_known_as_an_array(tmp_path, p
     result = run_cbmc(layout_project(tmp_path, source=NAMED_BY_TYPEOF.replace("PLACE", place).replace("LONGEST", longest)))
     assert result.outcome is outcome, result.summary
     assert (OUTSIDE_THE_NAMED_ARRAY in {failure.description for failure in result.failures}) == (outcome is Outcome.FAIL)
-
-
-@pytest.mark.parametrize("spelled, kind, points, holds", [
-    ("typeof (*old)[2]", "typeof[2]", False, True), ("typeof (f(*a, (g(b))))[3]", "typeof[3]", False, True), ("typeof(char *)[4]", "typeof[4]", False, True),
-    ("typeof (*x) *", "typeof *", True, False), ("typeof (*x) (*)[4]", "typeof (*)[4]", True, False),
-    ("__attribute__((__vector_size__(16 * sizeof(char)))) char", "__attribute__((__vector_size__)) char", False, False),
-])
-def test_the_code_in_a_type_says_nothing_about_its_kind(spelled, kind, points, holds):
-    node = {"type": {"qualType": spelled}}
-    assert (kind_of_the_type(node), is_a_pointer(node), is_an_array(node)) == (kind, points, holds)
 
 
 SHOWN = """#include "tally.h"

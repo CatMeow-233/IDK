@@ -12,6 +12,7 @@ from leanc.rules.clang_nodes import (
     called_function, inner, is_automatic, taken_addresses, type_text, variables, without_parentheses,
 )
 from leanc.rules.clang_tree import ATTRIBUTE_SUFFIX, COMPOUND_ASSIGNMENT, EXTENSION, INITIALISER_LIST, PARENTHESES, children
+from leanc.rules.pointer_checks import VECTOR_LENGTH
 
 __all__ = [
     "ASSIGNMENT", "BLOCK", "CASTS_OF_A_POINTER", "CONDITIONALS", "CONDITIONAL_WITHOUT_A_MIDDLE", "NULL_POINTER", "OTHER_TYPE", "POINTER",
@@ -22,7 +23,6 @@ __all__ = [
 BLOCK, STATEMENT_EXPRESSION = "CompoundStmt", "StmtExpr"
 CONDITIONALS, CONDITIONAL_WITHOUT_A_MIDDLE = frozenset({"ConditionalOperator", "ChooseExpr"}), "BinaryConditionalOperator"
 POINTER, POINTER_TO_AN_ARRAY, END_OF_AN_ARRAY_TYPE = "*", "(*", "]"
-_CODE_IN_A_TYPE_RE = re.compile(r"(?:(?<=\btypeof) ?|(?<=\b__vector_size__))\(")
 _ARRAY_OF_POINTERS_RE = re.compile(r"\(\*(?:\s*(?:const|volatile|restrict|_Atomic))*\s*\[")
 ASSIGNMENT, ONLY_THE_LAST, BACK = "=", ",", "-"
 SUMS = frozenset({"+", BACK})
@@ -56,20 +56,8 @@ class Source(NamedTuple):
         return self.array is not None and (self.array["kind"] == SUBSCRIPT or self.array.get("opcode") == DEREFERENCE)
 
 
-def _end_of_the_parentheses(text: str, begin: int) -> int:
-    depth = 0
-    for at in range(begin, len(text)):
-        depth += (text[at] == "(") - (text[at] == ")")
-        if depth == 0:
-            return at + 1
-    return len(text)
-
-
 def kind_of_the_type(node: dict) -> str:
-    spelled, kept, at = type_text(node), "", 0
-    while (code := _CODE_IN_A_TYPE_RE.search(spelled, at)) is not None:
-        kept, at = kept + spelled[at : code.start()], _end_of_the_parentheses(spelled, code.end() - 1)
-    return kept + spelled[at:]
+    return type_text(node).replace(VECTOR_LENGTH, "")
 
 
 def is_a_pointer(node: dict) -> bool:

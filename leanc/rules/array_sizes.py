@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from leanc.rules.c_text import group_spans, without_groups
-from leanc.rules.clang_tree import RefusedCode, has_source, nodes, shortened, source_offset
+from leanc.rules.clang_tree import RefusedCode, has_source, nodes, shortened, source_offset, with_shown_code
 
 __all__ = ["CODE_IN_A_SIZE", "VARIABLE_SIZE_RE", "refuse_code_in_array_sizes"]
 
@@ -29,6 +29,6 @@ def _holds_code(spelled: str) -> bool:
 def refuse_code_in_array_sizes(root: dict) -> None:
     for node in nodes(root):
         for described in (node.get("type") or {}, node.get("argType") or {}):
-            spelled = described.get("desugaredQualType") or described.get("qualType") or ""
+            spelled = with_shown_code(described.get("desugaredQualType") or described.get("qualType") or "")
             if SIZE_START in spelled and _holds_code(spelled):
                 raise RefusedCode(CODE_IN_A_SIZE.format(type=shortened(spelled)), source_offset(node) if has_source(node) else None)
