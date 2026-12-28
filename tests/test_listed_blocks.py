@@ -459,14 +459,14 @@ NOTHING_IN_TIME = ProcResult([], "/", 152, None, True, False, 10.0, "", "", cpu_
 
 
 @pytest.mark.parametrize("answers, asked", [
-    ([NOTHING_IN_TIME, None], ["--unwind 5", "--unwind 5 --unwindset f.0:2"]),
-    ([replace(NOTHING_IN_TIME, exit_code=0, timed_out=False)], ["--unwind 5"]),
+    ([NOTHING_IN_TIME, None], ["--unwind 20", "--unwind 20 --unwindset down:3,f.0:9,g.0:10"]),
+    ([replace(NOTHING_IN_TIME, exit_code=0, timed_out=False)], ["--unwind 20"]),
 ], ids=["no answer at the present bounds", "an answer without a list"])
-def test_sizes_are_looked_for_with_few_rounds_where_the_present_bounds_give_no_answer(tmp_path, monkeypatch, answers, asked):
-    gate, argvs = CbmcGate.start(replay_project(tmp_path, SIMPLE)), []
+def test_sizes_are_looked_for_with_the_usual_rounds_where_the_present_bounds_give_no_answer(tmp_path, monkeypatch, answers, asked):
+    gate, argvs = CbmcGate.start(replay_project(tmp_path, SIMPLE, unwind=20)), []
     gate.inputs = ProgramInputs(as_preprocessed=(), verify=("p.i",), vacuity=(), sites=())
     verification = gate.ctx.spec.verification
-    gate.use_search(BoundsSearch(gate.ctx.command(["cbmc"], limits=gate.limits), verification, tried={"f.0": 2, "g.0": verification.unwind}))
+    gate.use_search(BoundsSearch(gate.ctx.command(["cbmc"], limits=gate.limits), verification, tried={"f.0": 2, "g.0": 10, "down": 2, "h.0": 20}))
     listed = "".join(f"[{name}] line 1 size: {'FAILURE' if name.endswith('malloc.assertion.5') else 'SUCCESS'}\n" for name in NOTED_SIZE_PROPERTIES)
     answered = replace(NOTHING_IN_TIME, exit_code=10, timed_out=False, stdout=f"{listed}Generated 127 VCC(s), 1 remaining\n")
     given = iter(answers)

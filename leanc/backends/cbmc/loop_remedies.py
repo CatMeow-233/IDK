@@ -3,13 +3,12 @@ from __future__ import annotations
 import json
 from collections.abc import Collection, Mapping
 
-from leanc.backends.cbmc.loop_bounds import BoundsSearch, MetLoop, MetLoops, SearchEnd, is_a_loop
+from leanc.backends.cbmc.loop_bounds import USUAL_DEPTH, USUAL_ROUNDS, BoundsSearch, MetLoop, MetLoops, SearchEnd, is_a_loop
 from leanc.backends.cbmc.symbol_table import without_link_suffix
 
 __all__ = ["listed_bounds", "remedy_for_the_loops", "with_link_names_explained"]
 
 MAX_LISTED_LOOPS = 5
-USUAL_ROUNDS, USUAL_DEPTH = 8, 3
 LEAST_ENTRY = 3
 LINK_MARK = "$link"
 LINK_NAMES = "CBMC calls the second function of one name f$link1 and the third f$link2"

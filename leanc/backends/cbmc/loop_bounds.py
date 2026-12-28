@@ -40,6 +40,7 @@ ROUND_GROWTH = 1.5
 LEAST_ROUND_LIMIT_S = 1.0
 FIRST_BOUND = 2
 ONE_BY_ONE_UP_TO, TWO_BY_TWO_UP_TO = 4, 8
+USUAL_ROUNDS, USUAL_DEPTH = 8, 3
 SHARE_OF_THE_MEMORY = 4
 UNWINDING_RE = re.compile(
     r"(?P<cut>Not u|U)nwinding (?:loop|recursion) (?P<loop>\S+) iteration (?P<iteration>\d+)(?: file (?P<file>.+) line (?P<line>\d+) function )?"
@@ -192,13 +193,16 @@ class BoundsSearch:
     def approved(self, loop: str) -> int:
         return approved_bounds(self.verification).get(loop, self.verification.unwind)
 
-    @property
-    def lowered(self) -> dict[str, int]:
-        return {loop: bound for loop, bound in self.tried.items() if bound < self.approved(loop)}
+    def _lower(self, bounds: Mapping[str, int]) -> dict[str, int]:
+        return {loop: bound for loop, bound in bounds.items() if bound < self.approved(loop)}
 
     @property
     def smaller(self) -> dict[str, int]:
-        return self.lowered if self.end in (SearchEnd.FOUND, SearchEnd.NOT_ENOUGH) else {}
+        return self._lower(self.tried) if self.end in (SearchEnd.FOUND, SearchEnd.NOT_ENOUGH) else {}
+
+    @property
+    def with_usual_rounds(self) -> dict[str, int]:
+        return self._lower({loop: max(bound, USUAL_ROUNDS + 1 if is_a_loop(loop) else USUAL_DEPTH) for loop, bound in self.tried.items()})
 
     @property
     def with_few_rounds(self) -> dict[str, int]:

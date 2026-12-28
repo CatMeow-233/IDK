@@ -70,8 +70,8 @@ def arrays_are_the_cost(run: CbmcRun) -> bool:
 def found_sizes(gate: CbmcGate, models: LibraryModels) -> FoundSizes | None:
     ctx, limits = gate.ctx, _for_at_most(gate.limits, SEARCH_S)
     texts = texts_that_note_sizes(ctx, gate.inputs, models.with_blocks_by_size(None))
-    tried = gate.search.lowered if gate.search is not None else {}
-    for bounds in [gate.smaller_bounds, *([tried] if tried and tried != gate.smaller_bounds else [])]:
+    usual = gate.search.with_usual_rounds if gate.search is not None and not gate.smaller_bounds else {}
+    for bounds in [gate.smaller_bounds, *([usual] if usual else [])]:
         argv = block_sizes_argv(build_cbmc_argv(ctx, mode="vacuity", inputs=texts, selected=NOTED_SIZE_PROPERTIES, smaller=bounds))
         proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
         gate.used_s += proc.cpu_s
