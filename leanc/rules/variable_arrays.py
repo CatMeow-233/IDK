@@ -99,9 +99,13 @@ def _divisions_in_the_tree(root: dict, code: str) -> set[int]:
     return {code.find(DIVISION, end_offset(dividend), source_offset(divisor)) for dividend, divisor in divided}
 
 
+def _names_a_floating_number(code: str) -> bool:
+    return _FLOATING_TYPE_RE.search(code) is not None or _FLOATING_NUMBER_RE.search(code) is not None
+
+
 def refuse_hidden_quotients(root: dict, text: str) -> None:
     code = without_directives(_code(text))
-    if _FLOATING_TYPE_RE.search(code) is None and _FLOATING_NUMBER_RE.search(code) is None:
+    if not _names_a_floating_number(code):
         return
     shown, opened, divides = _divisions_in_the_tree(root, code), [0], set()
     floating = {node.get("name") for node in nodes(root) if _FLOATING_TYPE_RE.search(type_text(node))}
@@ -111,7 +115,7 @@ def refuse_hidden_quotients(root: dict, text: str) -> None:
         elif token["close"] and len(opened) > 1:
             begin = opened.pop()
             length = code[begin : token.start()]
-            if begin in divides and (_FLOATING_NUMBER_RE.search(length) or not floating.isdisjoint(WORD_RE.findall(length))):
+            if begin in divides and (_names_a_floating_number(length) or not floating.isdisjoint(WORD_RE.findall(length))):
                 raise MisreadCode(QUOTIENT_IN_A_LENGTH.format(length=shortened(length)), begin)
         elif token["division"] and token.start() not in shown:
             divides.add(opened[-1])

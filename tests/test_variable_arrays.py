@@ -73,6 +73,7 @@ REFUSED = {
     "a step in the length": ("char a[v++]; a[0] = 1;", STEP_IN_A_LENGTH.format(length="v++")),
     "a quotient of variables in the length": ("float x[2] = {1, 3}; char a[(x[0] / v < 1) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(x[0] / v < 1) + 1")),
     "a quotient in a constant length": ("static char a[(int)(1.29f / 0.33f < 3.9) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(int)(1.29f / 0.33f < 3.9) + 1")),
+    "a quotient that a cast makes floating": ("static char a[(int)((float)5 / 3) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(int)((float)5 / 3) + 1")),
     "a quotient in the length of a literal": ("char *a = (char[(int)(1.29f / 0.33f < 3.9) + 1]){0}; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(int)(1.29f / 0.33f < 3.9) + 1")),
     "a quotient as a designator": ("char a[3] = {[(int)(1.29f / 0.33f < 3.9)] = 1};", QUOTIENT_IN_A_LENGTH.format(length="(int)(1.29f / 0.33f < 3.9)")),
     "a quotient of a number in the length": ("char a[(v / .5 < 9) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(v / .5 < 9) + 1")),
