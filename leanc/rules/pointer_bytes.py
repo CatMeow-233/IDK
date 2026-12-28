@@ -239,7 +239,8 @@ class _Views:
     def seen(self) -> CopiedPointers:
         for name in self.behind_void[False] if self.behind_void[True] else ():
             self.add(name, self.layouts.of(name))
-        are_bytes = {part: _BYTE_RE.fullmatch(part) is not None for part in self.parts}
+        parts = self.parts if self.names or self.behind_void[True] else ()
+        are_bytes = {part: _BYTE_RE.fullmatch(part) is not None for part in parts}
         return CopiedPointers(tuple(sorted(self.names)), any(are_bytes.values()), not all(are_bytes.values()))
 
 

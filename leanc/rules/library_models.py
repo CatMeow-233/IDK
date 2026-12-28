@@ -30,6 +30,7 @@ __all__ = [
     "OWN_ALLOCATORS",
     "OVERLAPPING_TEXTS",
     "OWN_MODELS",
+    "READERS_OF_PRINTED_TEXTS",
     "READERS_OF_THEIR_ARGUMENTS",
     "SAME_MODEL",
     "TEXT_ENDS",
@@ -53,6 +54,7 @@ TEXT_READERS: frozenset[str] = frozenset({"puts", "fputs"}) | (NUMBER_FUNCTIONS 
 TEXT_ENDS, HIDDEN_PLACE = "__VERIFIER_text_ends", "__VERIFIER_hidden_place"
 EXACT_QUOTIENTS = ("__VERIFIER_quotientf", "__VERIFIER_quotient")
 TEXT_SCAN, NUMBER_READER = "leanc_text_ends_in_array", "leanc_string_to_number"
+READERS_OF_PRINTED_TEXTS: frozenset[str] = FORMAT_ARGUMENT.keys() | {"leanc_text_ends", "leanc_text_limit", "leanc_text_length"}
 LOOP_OF_THE_TEXT_CHECK, LOOP_OF_THE_ARRAY_CHECK = f"{TEXT_SCAN}.0", "__VERIFIER_text_fits.0"
 LOOP_OF_THE_STORED_CHECK = "__VERIFIER_chosen_text_fits.0"
 LOOPS_OVER_A_TEXT = ("puts.0", "fputs.0", f"{NUMBER_READER}.0", "leanc_text_length.0")
