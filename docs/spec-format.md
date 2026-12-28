@@ -95,11 +95,16 @@ CaDiCaL（`LEANC_CADICAL`）與它輪流執行：該次執行被暫停，同一�
 verify 執行用掉 2.5 秒 CPU 時間、而且有迴圈在界限處被截斷時，`cbmc` 關卡在它旁邊尋找更小的迴圈界限（執行暫停時進行，記憶體上限為 `memory_mb` 的四分之一）：
 `--no-assertions --slice-formula` 的執行只看展開斷言，被截斷的迴圈與遞迴都從 2 開始，不夠的才放大（4 以下每次加 1，8 以下加 2，之後加倍），不超過 `unwind` 或
 `unwindset` 的條目。找到之後，verify 以這些界限重新執行；每一次決定判定的執行都必須自己證明所有展開斷言，否則以已批准的界限重跑（有真實的違反時除外）。
+某個輸入需要的輪數超過已批准的界限時，不會有成功：該迴圈留在已批准的界限，其他迴圈用較小的界限重新執行。
 `details.loop_bounds` 的 `used` 是每次執行使用的界限（空的表示已批准的界限），`search` 是尋找的結果。是否找到與執行的快慢有關，判定的意義不變。
 `unwindset` 中什麼都沒有指到的條目列在 `details.cbmc_warnings` 與診斷 `unwindset`；不存在的函式名稱是 `ERROR`。
 兩個檔案各有一個同名的 static 函式 `f` 時，CBMC 把第二個叫作 `f$link1`：條目 `f.0`、`f` 只指第一個，第二個要寫 `f$link1.0`、`f$link1`。
 觸及上限的執行之後，尋找最多再用 `timeout_s` 的十分之一，找到時再執行一次。觸及上限的 vacuity 執行以 `--slice-formula` 再執行一次
 （`details.argv.sliced`）：只丟棄沒有任何假設或探針用到的指定，假設全部保留；它的路徑缺少輸入，所以不用於原生重放。
+
+verify、stores、pointers 三種決定判定的執行，每一種可能嘗試多次：任意大小的堆積區塊、每種實際出現的大小各一個區塊，以及各自找到的更小界限（順序在 `leanc/backends/cbmc/verdict_runs.py`）。
+每一種的所有嘗試與尋找合計最多用 `4 × timeout_s + 55` 秒的 CPU 時間（CBMC 自己的求解器；CaDiCaL 輪流執行的時間另計，最多同樣多）。
+每次執行的記憶體上限是 `memory_mb`，尋找界限時另外最多用四分之一。
 
 CBMC 分析的規模記在 `details.cost`（每次執行的 `program_steps`、`conditions`、`variables`、`clauses`），這些數字與機器快慢無關。
 CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階段：
