@@ -28,6 +28,7 @@ __all__ = [
     "met_in",
     "met_loops",
     "open_loops",
+    "open_loops_below_their_bound",
     "place_of_the_failure",
 ]
 
@@ -147,6 +148,10 @@ def open_loops(output: CbmcOutput) -> list[OpenLoop]:
     return found
 
 
+def open_loops_below_their_bound(output: CbmcOutput, smaller: Collection[str]) -> list[OpenLoop]:
+    return [found for found in open_loops(output) if any(loop in smaller for loop in found.suspects)]
+
+
 def entries_without_effect(output: CbmcOutput, unwindset: Collection[str]) -> list[str]:
     texts = [*_message_texts(output)]
     met = {found["loop"] for text in texts if (found := UNWINDING_RE.match(text)) and not is_a_loop(found["loop"])}
@@ -186,6 +191,15 @@ class BoundsSearch:
 
     def approved(self, loop: str) -> int:
         return approved_bounds(self.verification).get(loop, self.verification.unwind)
+
+    @property
+    def smaller(self) -> dict[str, int]:
+        are_enough_for_the_others = self.end in (SearchEnd.FOUND, SearchEnd.NOT_ENOUGH)
+        return {loop: bound for loop, bound in self.tried.items() if bound < self.approved(loop)} if are_enough_for_the_others else {}
+
+    @property
+    def is_answering(self) -> bool:
+        return self.end is None and bool(self.rounds) and not self.keeps_others_small
 
     def detail(self) -> dict[str, object]:
         return {"end": self.end.value if self.end is not None else None, "tried": dict(self.tried), "too_small": dict(self.too_small)}
@@ -236,11 +250,11 @@ class BoundsSearch:
         larger = {loop for found in still_open for loop in found.suspects if loop in self.tried and not self._is_at_its_bound(loop)}
         certain = {found.suspects[0] for found in still_open if found.is_violated and len(found.suspects) == 1}
         self.too_small |= {loop: self.tried[loop] for loop in sorted(certain & self.tried.keys())}
-        if at_their_bounds:
+        if larger or ran_longer:
+            self.tried |= {loop: min(self.approved(loop), _larger(self.tried[loop])) for loop in larger}
+        elif at_their_bounds:
             self.needs_more = next((found.suspects for found in at_their_bounds if found.is_violated), ())
             self.end = SearchEnd.NOT_ENOUGH if self.needs_more else SearchEnd.NO_ANSWER
-        elif larger or ran_longer:
-            self.tried |= {loop: min(self.approved(loop), _larger(self.tried[loop])) for loop in larger}
         elif still_open:
             self.end = SearchEnd.NO_ANSWER
         else:
@@ -274,7 +288,7 @@ class _Look:
             return False
         while search.end is None and search.next_round_s <= (left_s := FREE_SEARCH_S + SHARE_OF_THE_RUN * cpu.sampled_s - self.used_s):
             self.used_s += search.one_round(lambda command: self.run(command, cpu), left_s)
-        self.ends_the_run = search.end is SearchEnd.FOUND
+        self.ends_the_run = bool(search.smaller)
         return self.ends_the_run
 
 

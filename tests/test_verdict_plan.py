@@ -10,12 +10,13 @@ from loop_bounds_support import ENDED, command, message, unwinding_results, veri
 from record_layout_support import layout_project, tally_source
 
 from leanc.backends.cbmc import bounded_runs, verdict_runs
-from leanc.backends.cbmc.block_size_search import COSTLY_ARRAYS_S, FIRST_TRY_S, LISTED_TRY_S, MOST_BLOCKS_AT_ONCE
+from leanc.backends.cbmc.block_size_search import COSTLY_ARRAYS_S, FIRST_TRY_S, LISTED_TRY_S, MOST_BLOCKS_AT_ONCE, SEARCH_S
+from leanc.backends.cbmc.bounded_runs import SHARE_OF_THE_TIME_LIMIT
 from leanc.backends.cbmc.execution import CbmcRun, tool_problem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, LibraryModels
 from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK, FoundSizes
-from leanc.backends.cbmc.loop_bounds import FREE_SEARCH_S, BoundsSearch, SearchEnd
+from leanc.backends.cbmc.loop_bounds import FREE_SEARCH_S, SHARE_OF_THE_RUN, BoundsSearch, SearchEnd
 from leanc.backends.cbmc.output import CbmcOutput
 from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.backends.cbmc.verdict_runs import run_for_the_verdict, time_of_a_step_s
@@ -74,13 +75,13 @@ class Program:
             results = self._results(blocks) if needs_s <= limits.timeout_s else None
         is_over_time = not is_found and needs_s > limits.timeout_s
         proc = ProcResult([], "/", 0, None, is_over_time, False, used_s, "", "", cpu_s=used_s, stopped=is_found)
-        gate.used_s += used_s
+        gate.used_s += used_s + (FREE_SEARCH_S + SHARE_OF_THE_RUN * used_s if searches else 0)
         output = CbmcOutput([{"messageText": text} for text in texts], results=results, errors=errors)
         run = CbmcRun(mode, [], proc, Path(), "", output, ToolInvocation(tool="cbmc", argv=[], cwd="/"), dict(gate.smaller_bounds))
         return run, tool_problem(run, limits, gate.ctx, expect="result")
 
     def search_after_the_limit(self, gate, *_):
-        gate.used_s += FREE_SEARCH_S
+        gate.used_s += SHARE_OF_THE_TIME_LIMIT * TIME_LIMIT_S
         if self.is_found_after_a_limit and (gate.search is None or gate.search.end is None):
             self._finds_bounds()
 
@@ -100,7 +101,7 @@ def program(begun, monkeypatch):
         simulated = Program(gate, needs, **known)
 
         def found_sizes(*_):
-            gate.used_s += 1
+            gate.used_s += SEARCH_S
             return simulated.sizes
 
         monkeypatch.setattr(gate, "execute_checked", simulated.execute_checked)
@@ -164,7 +165,7 @@ def _ends_within(program: Program, blocks: str, bounds: str, limit_s: float) -> 
     return 0 <= program.needs_s[blocks, bounds] <= limit_s
 
 
-DEAR = (3.0, 30.0, 80.0, NEVER, MEMORY)
+DEAR = (3.0, 30.0, TIME_LIMIT_S - 1, NEVER, MEMORY)
 COSTS = [(approved, smaller) for place, approved in enumerate(DEAR) for smaller in DEAR[: place + 1]]
 HOW_BOUNDS_ARE_FOUND = ({}, {"found_beside_s": 3.0}, {"found_beside_s": 20.0}, {"is_found_after_a_limit": True})
 

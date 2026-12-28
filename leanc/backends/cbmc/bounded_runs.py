@@ -7,7 +7,7 @@ from dataclasses import replace
 from leanc.backends.cbmc.argv import APPROVED_BOUNDS, Mode
 from leanc.backends.cbmc.execution import TOOL, CbmcRun, ToolProblem, stopped_by_a_limit
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.loop_bounds import BoundsSearch, SearchEnd, met_in, open_loops
+from leanc.backends.cbmc.loop_bounds import BoundsSearch, SearchEnd, met_in, open_loops_below_their_bound
 from leanc.backends.cbmc.loop_remedies import listed_bounds, remedy_for_the_loops
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, PROPERTY_VIOLATED
 from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, SymbolTable
@@ -25,6 +25,10 @@ SMALLER_BOUNDS_USED = (
     "CBMC ({mode} run) took long, so Lean C looked for smaller loop bounds and found {bounds}; the runs from here on use them, and CBMC checks in "
     "the runs that decide that no loop needs more"
 )
+A_LOOP_NEEDS_MORE = (
+    "for some input {loops} needs more than the approved bound, so CBMC ({mode} run) cannot end with a success; the runs from here on unroll the other "
+    "loops only as far as they need: {bounds}"
+)
 BOUNDS_DO_NOT_HOLD = (
     "with the smaller loop bounds CBMC did not show in the {mode} run that {loops} ends; that run does not count, and the approved bounds are used again"
 )
@@ -40,7 +44,7 @@ def _left_a_property_undecided(run: CbmcRun) -> bool:
 
 
 def shown_bounds(run: CbmcRun) -> dict[str, int]:
-    is_shown = run.output.results is not None and not open_loops(run.output)
+    is_shown = run.output.results is not None and not open_loops_below_their_bound(run.output, run.smaller)
     return dict(run.smaller) if is_shown else {}
 
 
@@ -71,11 +75,11 @@ def _search_after_the_limit(gate: CbmcGate, mode: Mode, run: CbmcRun) -> None:
 
 
 def _shows_its_bounds(run: CbmcRun, problem: ToolProblem | None) -> bool:
-    return problem is not None or stopped_by_a_limit(run) or _violates_a_property(run) or not open_loops(run.output)
+    return problem is not None or stopped_by_a_limit(run) or _violates_a_property(run) or not open_loops_below_their_bound(run.output, run.smaller)
 
 
 def _back_to_the_approved_bounds(gate: CbmcGate, mode: Mode, run: CbmcRun, search: BoundsSearch) -> None:
-    gate.note(BOUNDS_DO_NOT_HOLD.format(mode=mode, loops=", ".join(map(str, open_loops(run.output)[:MAX_LISTED_LOOPS]))))
+    gate.note(BOUNDS_DO_NOT_HOLD.format(mode=mode, loops=", ".join(map(str, open_loops_below_their_bound(run.output, run.smaller)[:MAX_LISTED_LOOPS]))))
     gate.use_bounds(APPROVED_BOUNDS)
     gate.use_search(search)
 
@@ -91,10 +95,11 @@ def run_at_the_needed_bounds(gate: CbmcGate, mode: Mode, run_once: Callable[[], 
         if not stopped_by_a_limit(run) or (problem is None and _violates_a_property(run)) or not loops_can_be_the_cost(run):
             return run, problem
         _search_after_the_limit(gate, mode, run)
-    if gate.search is None or gate.search.end is not SearchEnd.FOUND:
+    if gate.search is None or not gate.search.smaller:
         return run, problem
     gate.use_the_found_bounds()
-    gate.note(SMALLER_BOUNDS_USED.format(mode=mode, bounds=listed_bounds(gate.smaller_bounds)))
+    why = A_LOOP_NEEDS_MORE if gate.search.needs_more else SMALLER_BOUNDS_USED
+    gate.note(why.format(mode=mode, bounds=listed_bounds(gate.smaller_bounds), loops=" or ".join(gate.search.needs_more)))
     run, problem = run_once()
     if _shows_its_bounds(run, problem):
         return run, problem

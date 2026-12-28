@@ -17,7 +17,7 @@ from leanc.backends.cbmc.block_size_search import (
     seconds_of_a_listed_try,
     use_blocks_by_size,
 )
-from leanc.backends.cbmc.bounded_runs import TriedRun, run_at_the_needed_bounds, told_about_the_loops
+from leanc.backends.cbmc.bounded_runs import SHARE_OF_THE_TIME_LIMIT, TriedRun, run_at_the_needed_bounds, told_about_the_loops
 from leanc.backends.cbmc.cost import unwound_every_loop
 from leanc.backends.cbmc.execution import CbmcRun, ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
@@ -80,7 +80,8 @@ class _Plan:
         return tuple(sorted(self.gate.smaller_bounds.items()))
 
     def _longest_run_s(self) -> float:
-        return (self.ends_at_s - self.gate.used_s - FREE_SEARCH_S) / (1 + SHARE_OF_THE_RUN)
+        searches_s = FREE_SEARCH_S + SHARE_OF_THE_TIME_LIMIT * self.gate.limits.timeout_s
+        return (self.ends_at_s - self.gate.used_s - searches_s) / (1 + SHARE_OF_THE_RUN)
 
     def _try(self, limit_s: float, *, is_short: bool = False) -> TriedRun:
         def run_once() -> TriedRun:
@@ -93,7 +94,8 @@ class _Plan:
             return self.gate.execute_checked(self.mode, limits=limits)
 
         def loops_can_be_the_cost(run: CbmcRun) -> bool:
-            return not (is_short and run.proc.timed_out and unwound_every_loop(run.output))
+            is_answering = self.gate.search is not None and self.gate.search.is_answering
+            return is_answering or not (is_short and run.proc.timed_out and unwound_every_loop(run.output))
 
         run, problem = run_at_the_needed_bounds(self.gate, self.mode, run_once, loops_can_be_the_cost)
         results = None if problem is not None else self.gate.results_that_count(run)

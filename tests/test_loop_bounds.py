@@ -77,7 +77,19 @@ def test_the_loops_of_inserted_checks_stop_at_the_bound_that_their_texts_give_th
 
 def test_a_loop_that_needs_more_than_its_approved_bound_ends_the_search_and_is_named():
     search = searched(Program({"f.0": 7, "g.0": 2}), verification(6), "f.0", "g.0")
-    assert search.end is SearchEnd.NOT_ENOUGH and search.needs_more == ("f.0",)
+    assert search.end is SearchEnd.NOT_ENOUGH and search.needs_more == ("f.0",) and search.smaller == {"g.0": 2}
+
+
+def test_the_other_loops_are_raised_to_their_need_beside_one_that_needs_more_than_its_approved_bound():
+    search = searched(Program({"f.0": 9, "g.0": 5, "down": 3}), verification(f__0=3, down=3), "f.0", "g.0", "down")
+    assert search.end is SearchEnd.NOT_ENOUGH and search.needs_more == ("f.0",) and search.smaller == {"g.0": 6}
+
+
+def test_the_bounds_of_a_search_without_an_end_are_not_used():
+    search = searched(Program({"f.0": 9}), verification(), "f.0", rounds=2)
+    assert search.end is None and search.tried and search.smaller == {} and search.is_answering
+    assert {end: bool(replace(search, end=end).smaller) for end in SearchEnd} == {end: end in (SearchEnd.FOUND, SearchEnd.NOT_ENOUGH) for end in SearchEnd}
+    assert not replace(search, keeps_others_small=True).is_answering and not replace(search, rounds=[]).is_answering
 
 
 def test_a_loop_that_appears_only_after_another_bound_was_raised_joins_the_search():

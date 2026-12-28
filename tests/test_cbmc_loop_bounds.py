@@ -191,6 +191,25 @@ def test_a_loop_that_needs_more_than_the_approved_bound_is_reported_as_without_a
     assert (result.summary, failures(result)) == (approved.summary, failures(approved)) and not any(used_bounds(result).values())
 
 
+RUNS_AWAY = LOOP.replace("    return sum;", "    for (int i = 0; i != value + 60 * (value == 3); i++)\n        sum += i & 0;\n    return sum;")
+
+
+@pytest.mark.parametrize("source, outcome", [(RUNS_AWAY, Outcome.INCONCLUSIVE), (RUNS_AWAY.replace("sum += 2;", "sum += i == 1 ? 3 : 2;"), Outcome.FAIL)], ids=["right", "wrong"])
+@pytest.mark.parametrize("limit", [None, "the time", "the memory"])
+def test_the_other_loops_stay_small_beside_one_that_needs_more_than_its_approved_bound(tmp_path, monkeypatch, source, outcome, limit):
+    never_search_beside_a_run(monkeypatch)
+    approved = checked(tmp_path / "approved", source)
+    if limit is None:
+        search_at_once(monkeypatch)
+    else:
+        stop_at(monkeypatch, limit, lambda run: run.mode == "verify" and not run.smaller)
+    result = checked(tmp_path / "searched", source)
+    assert search_of(result)["end"] == SearchEnd.NOT_ENOUGH.value and used_bounds(result)["verify"] == {"twice.0": 4}, result.summary
+    assert (result.outcome, result.summary, failures(result)) == (outcome, approved.summary, failures(approved)), approved.summary
+    assert outcome is Outcome.FAIL or used_bounds(result)["vacuity"] == {"twice.0": 4}
+    assert any("twice.1 needs more than the approved bound" in note for note in result.details["notes"])
+
+
 def test_the_entries_of_the_user_are_never_exceeded_and_each_has_its_own_bound_in_the_summary(tmp_path, monkeypatch):
     search_at_once(monkeypatch)
     result = checked(tmp_path, LOOP, unwindset={"twice.0": 3})
@@ -305,12 +324,12 @@ def test_a_property_that_fails_before_the_limit_is_a_counterexample_without_advi
     [
         ([{"property": "f.unwind.0", "status": "SUCCESS"}, {"property": "main.assertion.1", "status": "FAILURE"}], {"f.0": 3}),
         *(([{"property": "f.unwind.0", "status": status}], {}) for status in ("FAILURE", "UNKNOWN", "ERROR", None)),
-        ([{"property": "f.unwind.0", "status": "SUCCESS"}, {"property": "down$link1.recursion", "status": "FAILURE"}], {}),
+        ([{"property": "f.unwind.0", "status": "SUCCESS"}, {"property": "down$link1.recursion", "status": "FAILURE"}], {"f.0": 3}),
         ([], {"f.0": 3}),
         (None, {}),
     ],
 )
-def test_a_later_run_gets_only_bounds_that_the_run_itself_showed_to_be_enough(tmp_path, results, shown):
+def test_a_later_run_gets_only_bounds_whose_unwinding_assertions_the_run_itself_showed(tmp_path, results, shown):
     output = CbmcOutput(results=results)
     run = CbmcRun("verify", [], ProcResult([], "/", 0, None, False, False, 0.1, "", ""), tmp_path, "", output, ToolInvocation(tool="cbmc", argv=[], cwd=""), {"f.0": 3})
     assert shown_bounds(run) == shown

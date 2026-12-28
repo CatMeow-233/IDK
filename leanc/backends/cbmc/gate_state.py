@@ -297,8 +297,8 @@ class CbmcGate:
             self.inputs = replace(self.inputs, smaller_bounds=dict(smaller), zeros_are_known=None)
 
     def use_the_found_bounds(self) -> None:
-        if self.search is not None and self.search.end is SearchEnd.FOUND:
-            self.use_bounds(self.search.tried)
+        if self.search is not None and self.search.smaller:
+            self.use_bounds(self.search.smaller)
 
     @property
     def stops_at_a_refused_call(self) -> bool:

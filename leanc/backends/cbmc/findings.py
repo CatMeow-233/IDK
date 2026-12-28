@@ -24,7 +24,7 @@ from leanc.backends.cbmc.execution import (
     ran_out_of_memory,
 )
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
-from leanc.backends.cbmc.loop_bounds import OpenLoop, open_loops, place_of_the_failure
+from leanc.backends.cbmc.loop_bounds import OpenLoop, open_loops, open_loops_below_their_bound, place_of_the_failure
 from leanc.backends.cbmc.loop_remedies import listed_bounds
 from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.properties import PropertyTally
@@ -177,7 +177,8 @@ def _are_insufficient(bounds: dict[str, int]) -> str:
 def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun) -> list[FailureReport]:
     spec = gate.ctx.spec
     reports, left_open = [], {found.property_id: found for found in open_loops(verify_run.output)}
-    for result in tally.unwinding_failed if not verify_run.smaller else ():
+    below = {found.property_id for found in open_loops_below_their_bound(verify_run.output, verify_run.smaller)}
+    for result in (item for item in tally.unwinding_failed if str(item.get("property")) not in below):
         bounds = _approved_bounds_of(gate, [left_open[str(result.get("property"))]])
         repeated = 0 if gate.unmodelled_functions() else repeated_iterations(result, spec.sources.editable)
         failure = unwind_failure(
@@ -215,9 +216,9 @@ def _located(failure: FailureReport) -> str:
 
 
 def insufficient_unwind_text(gate: CbmcGate, reports: list[FailureReport], verify_run: CbmcRun) -> str:
-    left_open = open_loops(verify_run.output)
-    if left_open and verify_run.smaller:
-        loops = ", ".join(map(str, left_open[:MAX_LISTED_ITEMS]))
+    left_open, below = open_loops(verify_run.output), open_loops_below_their_bound(verify_run.output, verify_run.smaller)
+    if below:
+        loops = ", ".join(map(str, below[:MAX_LISTED_ITEMS]))
         return LEFT_OPEN_AT_SMALLER_BOUNDS.format(loops=loops, bounds=listed_bounds(verify_run.smaller))
     if not reports:
         return ""
