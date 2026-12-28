@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from leanc.rules.clang_tree import IMPLICIT_CAST, INITIALISER_LIST, IntegerType, Wrap, children, spelled_type
 from leanc.rules.constant_values import DOUBLE, FLOAT, FLOAT_TO_INTEGER, EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, OUT_OF_RANGE, checked_value
@@ -26,7 +28,7 @@ def _initialises_a_record(node: dict) -> bool:
     return node["kind"] == INITIALISER_LIST and not spelled_type(node.get("type")).endswith(END_OF_AN_ARRAY_TYPE)
 
 
-def float_to_integer_checks(code: EvaluatedCode) -> tuple[Wrap, ...]:
+def float_to_integer_checks(code: EvaluatedCode, bit_fields: Mapping[int, IntegerType]) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
     listed: set[int] = set()
     for node, is_constant in code.evaluated:
@@ -41,8 +43,9 @@ def float_to_integer_checks(code: EvaluatedCode) -> tuple[Wrap, ...]:
             raise code.refusal(UNKNOWN, node)
         if id(node) in listed:
             checks.append(Wrap.cast(operand, kind))
+        limits = bit_fields.get(id(node), kind)
         if value is None:
-            checks.append(checked_value(operand, DOUBLE, range_test(CHECKED_VALUE, kind), OUT_OF_RANGE))
-        elif not kind.values.start - 1 < value < kind.values.stop:
+            checks.append(checked_value(operand, DOUBLE, range_test(CHECKED_VALUE, limits), OUT_OF_RANGE))
+        elif not limits.values.start - 1 < value < limits.values.stop:
             raise code.refusal(OUTSIDE, node)
     return tuple(checks)

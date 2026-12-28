@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 import itertools
+import re
 
 import pytest
-from check_agreement_support import RANGES
+from check_agreement_support import RANGES, checked_text
+from enum_operand_support import SOURCE, is_refused_at
+from front_end_words_support import run_in
 from value_forms_support import converted_program, model_program, native_values, wrong_forms
+
+from leanc.rules.float_conversions import OUTSIDE
+from leanc.rules.inserted_checks import OUT_OF_RANGE
+from leanc.toolchain.tools import find_cbmc
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 
@@ -56,7 +63,7 @@ def _updates_in_place() -> list[str]:
     forms, updates = [], itertools.cycle((("+", "float"), ("*", "float"), ("+", "double")))
     for name, (kind, _) in FIELDS.items():
         if kind != "_Bool":
-            forms += [f"struct fields s = {{0}}, *p = &s; s.{name} = {SMALL}; p->{name} {sign}= ({number})(d / 2); return s.{name};" for sign, number in itertools.islice(updates, 1)]
+            forms += [f"struct fields s = {{0}}, *p = &s; s.{name} = {SMALL}; p->{name} {sign}= ({number})(d / 4); return s.{name};" for sign, number in itertools.islice(updates, 1)]
             forms.append(f"struct fields s = {{0}}; s.{name} = 3; double r = (s.{name} -= d / 8); return r * 10 + s.{name};")
     for kind in RANGES:
         if kind != "_Bool":
@@ -121,3 +128,33 @@ def test_a_target_that_is_named_twice_is_the_same_element_both_times(tmp_path):
     text = model_program("", forms, INPUTS[1:3], native_values(tmp_path, "", forms, INPUTS[1:3]))
     assert wrong_forms(tmp_path, converted_program(tmp_path, text), forms) == (set(), set(), set())
     assert wrong_forms(tmp_path, text, forms)[0] == set(forms)
+
+
+def _limits(kind: str, width: int) -> dict[float, bool]:
+    lowest, highest = (-(1 << width - 1), (1 << width - 1) - 1) if RANGES[kind][1] else (0, (1 << width) - 1)
+    return {lowest - 1.0: False, lowest - 0.5: True, highest + 0.5: True, highest + 1.0: False}
+
+
+def test_a_number_that_does_not_fit_the_bit_field_is_reported(tmp_path):
+    stores = ["s.{name} = d;", "s = (struct fields){{.{name} = d}};", "s.{name} += d;", "struct {{ struct fields in[2]; }} o = {{{{{{1}}, {{.{name} = (0, d)}}}}}};"]
+    cases = [
+        (store.format(name=name), value, fits)
+        for name, (kind, width) in FIELDS.items() if kind != "_Bool" and width <= 40
+        for store in stores
+        for value, fits in _limits(kind, width).items()
+    ]
+    cases += [("s.unsigned_4 = (unsigned)d;", 17.5, True), ("int n = d; s.unsigned_4 = n;", 17.5, True), ("s.int_32 = d;", 2.0**31, False)]
+    functions = "".join(f"static void case_{index}(double d) {{ struct fields s = {{0}}; {store} }}\n" for index, (store, _, _) in enumerate(cases))
+    calls = " ".join(f"case_{index}({value.hex()});" for index, (_, value, _) in enumerate(cases))
+    (tmp_path / "unit.i").write_text(converted_program(tmp_path, f'# 1 "{SOURCE}"\n{DECLARATIONS}{functions}int main(void) {{ {calls} return 0; }}\n'), encoding="utf-8")
+    done = run_in(tmp_path, [str(find_cbmc()), "unit.i"])
+    reported = set(map(int, re.findall(rf"^\[case_(\d+)\..*\] line \d+ {re.escape(OUT_OF_RANGE)}: FAILURE$", done.stdout, re.MULTILINE)))
+    assert reported == {index for index, (_, _, fits) in enumerate(cases) if not fits}
+
+
+@pytest.mark.parametrize("code, constant", [
+    ("static struct fields s = {.unsigned_4 = 15.5 + 1};", "15.5 + 1"), ("void f(struct fields *s) { s->signed_char_5 = -17.0; }", "-17.0"),
+])
+def test_a_constant_that_does_not_fit_the_bit_field_is_refused(tmp_path, code, constant):
+    problem = checked_text(tmp_path, f'# 1 "{SOURCE}"\n{DECLARATIONS}{code}\n', ()).text
+    assert is_refused_at(problem, DECLARATIONS.count("\n") + 1, OUTSIDE.format(code=constant)), problem

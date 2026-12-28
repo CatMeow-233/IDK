@@ -54,7 +54,7 @@ from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
 from leanc.rules.union_arrays import long_arrays_apart
-from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
+from leanc.rules.unchecked_conversions import CheckedConversions, bit_fields_of_numbers, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.whole_pointers import whole_pointer_checks
@@ -361,13 +361,14 @@ class _Unit:
         copied_pointers = None if pointers is None else (*pointers, *compared_pointers(root))
         differences = pointer_differences(root, view)
         read_again = (*differences, *casts, *(access.exact for access in accesses))
+        bit_fields = bit_fields_of_numbers(code)
         texts, accesses_by_the_library = text_checks(code, elements), library_access_checks(code, elements, followed)
         other_checks = (
             *array_index_checks(code, {*texts.rows_in_use, *accesses_by_the_library.rows_in_use}, self.ctx.spec.verification.object_bits),
             *texts.checks,
             *accesses_by_the_library.calls,
             *zero_divisor_checks(code),
-            *float_to_integer_checks(code),
+            *float_to_integer_checks(code, bit_fields),
             *dropped_operands(code),
             *pointer_checks(root),
             *whole_pointer_checks(root),
@@ -375,7 +376,7 @@ class _Unit:
 
         def beside_the_quotients(inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
             quotients = quotient_checks(code, inserted)
-            return *differences, *quotients, *float_updates(code, (*quotients, *inserted)), *other_checks
+            return *differences, *quotients, *float_updates(code, (*quotients, *inserted), bit_fields), *other_checks
 
         mandatory = beside_the_quotients(read_again)
         behind_pointers = (
