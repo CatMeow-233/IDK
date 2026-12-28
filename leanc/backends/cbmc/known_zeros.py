@@ -30,5 +30,6 @@ def keep_the_zeros(gate: CbmcGate) -> None:
         return
     known = replace(gate.inputs, zeros_are_known=True)
     listing = partial(listed_byte_operations, gate, limits_before_the_first_run(gate))
-    is_named_twice = names_a_byte_twice(build_cbmc_argv(gate.ctx, inputs=known.for_mode("verify")), gate.tables, listing)
+    argv = build_cbmc_argv(gate.ctx, inputs=known.for_mode("verify"), smaller=known.smaller_bounds)
+    is_named_twice = names_a_byte_twice(argv, gate.tables, listing)
     gate.inputs = replace(known, zeros_are_known=not is_named_twice)

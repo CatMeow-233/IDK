@@ -8,21 +8,23 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 try:
     import resource
 except ImportError:
     resource = None
 
-from leanc.foundation.cpu_meter import CpuMeter
+from leanc.foundation.cpu_meter import CpuMeter, paused
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.redact import Redaction, environment_redaction
 from leanc.foundation.sandbox import Sandbox, SandboxKind, SandboxMounts
-from leanc.foundation.stream_pump import STDERR, STDOUT, PumpEnd, StopRule, stream_pump
+from leanc.foundation.stream_pump import STDERR, STDOUT, PumpEnd, StopRule, StreamPump, ThreadedStreamPump, stream_pump
 
 POSIX_DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DARWIN_EXTRA_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin"
@@ -101,6 +103,7 @@ class ProcResult:
     cpu_s: float = 0.0
     stopped: bool = False
     earlier: tuple[ProcResult, ...] = ()
+    beside: Any = None
 
     @property
     def ok(self) -> bool:
@@ -322,7 +325,86 @@ def _reap_or_kill(proc: subprocess.Popen, wait_s: float) -> bool:
     return False
 
 
-def run_command(
+@dataclass
+class RunningCommand:
+    display_argv: list[str]
+    launch: _Launch
+    cwd: str
+    proc: subprocess.Popen
+    pump: StreamPump | ThreadedStreamPump
+    cpu: CpuMeter
+    requested: Limits
+    limits: Limits
+    started: float
+    deadline: float
+
+    def __enter__(self) -> RunningCommand:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self.proc.returncode is None:
+            self.finish(PumpEnd.STOPPED)
+
+    @property
+    def printed(self) -> str:
+        return self.pump.output[STDOUT].decode("utf-8", errors="replace")
+
+    def go_on(self, stop: StopRule | None = None) -> PumpEnd:
+        self.pump.stop = stop
+        pump_end = self.pump.run_until(self.deadline)
+        self.deadline = self.pump.deadline
+        return pump_end
+
+    @contextmanager
+    def standing_still(self) -> Iterator[None]:
+        paused_at = time.monotonic()
+        with paused(self.proc.pid):
+            yield
+        waited_s = time.monotonic() - paused_at
+        self.deadline += waited_s
+        self.cpu.sampled_at += waited_s
+
+    def finish(self, pump_end: PumpEnd) -> ProcResult:
+        proc, limits = self.proc, self.limits
+        if pump_end is not PumpEnd.OUTPUTS_CLOSED:
+            _kill_group(proc)
+        self.pump.close()
+        if pump_end is PumpEnd.OUTPUTS_CLOSED:
+            reap_wait_s = max(MIN_REAP_WAIT_S, self.deadline - time.monotonic())
+        else:
+            reap_wait_s = KILLED_CHILD_REAP_TIMEOUT_S
+        reap_timed_out = _reap_or_kill(proc, reap_wait_s)
+        _kill_lingering_group_members(proc)
+        proc.stdout.close()
+        proc.stderr.close()
+
+        rc = proc.returncode
+        duration_s = time.monotonic() - self.started
+        stderr = self.pump.output[STDERR].decode("utf-8", errors="replace")
+        time_limit = ""
+        if pump_end is PumpEnd.DEADLINE_PASSED or reap_timed_out:
+            time_limit = f"{math.ceil(limits.timeout_s)} {WALL_CLOCK_TIME}"
+        elif limits is not self.requested and _reached_cpu_limit(rc, stderr, limits.cpu_s, duration_s):
+            time_limit = f"{limits.cpu_s} {CPU_TIME}"
+        return ProcResult(
+            argv=self.launch.argv,
+            cwd=self.cwd,
+            exit_code=rc if rc is not None and rc >= 0 else None,
+            signal=-rc if rc is not None and rc < 0 else None,
+            timed_out=bool(time_limit),
+            output_truncated=self.pump.truncated,
+            duration_s=duration_s,
+            stdout=self.printed,
+            stderr=stderr,
+            sandbox=self.launch.sandbox_kind,
+            display_argv=self.display_argv,
+            time_limit=time_limit,
+            cpu_s=self.cpu.at_most_s(),
+            stopped=pump_end is PumpEnd.STOPPED,
+        )
+
+
+def start_command(
     argv: Sequence[str],
     *,
     cwd: str | os.PathLike[str],
@@ -332,8 +414,7 @@ def run_command(
     sandbox: "Sandbox | None" = None,
     mounts: "SandboxMounts | None" = None,
     abandoned: int | None = None,
-    stop: StopRule | None = None,
-) -> ProcResult:
+) -> RunningCommand | ProcResult:
     display_argv = _validated_argv(argv)
     requested = limits or Limits()
     cwd = str(cwd)
@@ -370,43 +451,22 @@ def run_command(
             display_argv=display_argv,
         )
 
-    deadline = start + float(limits.timeout_s)
     cpu = CpuMeter(proc.pid, start)
-    pump = stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu, stop, drops_indentation=limits.drops_indentation)
-    pump_end = pump.run_until(deadline)
-    if pump_end is not PumpEnd.OUTPUTS_CLOSED:
-        _kill_group(proc)
-    pump.close()
-    if pump_end is PumpEnd.OUTPUTS_CLOSED:
-        reap_wait_s = max(MIN_REAP_WAIT_S, deadline - time.monotonic())
-    else:
-        reap_wait_s = KILLED_CHILD_REAP_TIMEOUT_S
-    reap_timed_out = _reap_or_kill(proc, reap_wait_s)
-    _kill_lingering_group_members(proc)
-    proc.stdout.close()
-    proc.stderr.close()
-
-    rc = proc.returncode
-    duration_s = time.monotonic() - start
-    stderr = pump.output[STDERR].decode("utf-8", errors="replace")
-    time_limit = ""
-    if pump_end is PumpEnd.DEADLINE_PASSED or reap_timed_out:
-        time_limit = f"{math.ceil(limits.timeout_s)} {WALL_CLOCK_TIME}"
-    elif limits is not requested and _reached_cpu_limit(rc, stderr, limits.cpu_s, duration_s):
-        time_limit = f"{limits.cpu_s} {CPU_TIME}"
-    return ProcResult(
-        argv=launch.argv,
-        cwd=cwd,
-        exit_code=rc if rc is not None and rc >= 0 else None,
-        signal=-rc if rc is not None and rc < 0 else None,
-        timed_out=bool(time_limit),
-        output_truncated=pump.truncated,
-        duration_s=duration_s,
-        stdout=pump.output[STDOUT].decode("utf-8", errors="replace"),
-        stderr=stderr,
-        sandbox=launch.sandbox_kind,
+    pump = stream_pump(proc, stdin_data, limits.max_output_bytes, abandoned, cpu, drops_indentation=limits.drops_indentation)
+    return RunningCommand(
         display_argv=display_argv,
-        time_limit=time_limit,
-        cpu_s=cpu.at_most_s(),
-        stopped=pump_end is PumpEnd.STOPPED,
+        launch=launch,
+        cwd=cwd,
+        proc=proc,
+        pump=pump,
+        cpu=cpu,
+        requested=requested,
+        limits=limits,
+        started=start,
+        deadline=start + float(limits.timeout_s),
     )
+
+
+def run_command(argv: Sequence[str], *, stop: StopRule | None = None, **options: Any) -> ProcResult:
+    running = start_command(argv, **options)
+    return running if isinstance(running, ProcResult) else running.finish(running.go_on(stop))

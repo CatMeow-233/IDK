@@ -8,15 +8,18 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
+from functools import partial
 from multiprocessing.connection import Connection, Pipe, wait
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, Protocol
 
-from leanc.foundation.runner import MIB, SIGNAL_EXIT_STATUS_BASE, Limits, ProcResult, run_command
+from leanc.foundation.cpu_meter import CpuMeter, paused
+from leanc.foundation.runner import MIB, Limits, ProcResult, RunningCommand, start_command
 from leanc.foundation.sandbox import Sandbox, SandboxMounts
-from leanc.foundation.stream_pump import StopRule
+from leanc.foundation.stream_pump import PumpEnd, StopRule
+from leanc.foundation.turns import BesideRule, Turns, any_of, ends_the_same_alone, limits_beside, until
 
-__all__ = ["Command", "Follow", "RunAhead", "SecondTry", "default_jobs", "memory_budget_mb", "nothing_follows"]
+__all__ = ["Beside", "BesideRule", "Command", "Follow", "RunAhead", "RunBeside", "SecondTry", "default_jobs", "memory_budget_mb", "nothing_follows"]
 
 MAX_DEFAULT_JOBS = 4
 MEMORY_OF_AN_UNLIMITED_RUN_MB = 1024
@@ -30,13 +33,20 @@ TEMPORARY_FILES_VARIABLE = "TMPDIR"
 TEMPORARY_FOLDER_PREFIX = "leanc-second-run-"
 
 
+RunBeside = Callable[["Command", CpuMeter], ProcResult]
+
+
+class Beside(Protocol):
+    def begin(self, run: RunBeside) -> BesideRule: ...
+
+
 @dataclass(frozen=True)
 class SecondTry:
     args: tuple[str, ...]
     env: Mapping[str, str]
     directories: tuple[str, ...]
-    stuck: Callable[[float], StopRule]
-    answered: Callable[[ProcResult, ProcResult], bool]
+    stuck: Callable[[float, bool], StopRule]
+    answered: Callable[[str, ProcResult], bool]
 
 
 @dataclass(frozen=True)
@@ -50,6 +60,7 @@ class Command:
     mounts: SandboxMounts | None = None
     outputs: tuple[str, ...] = ()
     second_try: SecondTry | None = None
+    beside: Beside | None = None
     leftovers: tuple[str, ...] = field(default=(), compare=False)
 
     @property
@@ -61,35 +72,92 @@ class Command:
 
     def result(self, abandoned: int | None = None) -> ProcResult:
         _remove(self.outputs)
-        if self.second_try is None:
-            return self._run(abandoned)
-        first = self._run(abandoned, self.second_try.stuck(self.limits.timeout_s))
-        if not first.stopped:
-            return first
-        second = self._second_run(self.second_try, self.limits.timeout_s - first.cpu_s, abandoned)
-        if self.second_try.answered(first, second):
-            return _after([first], second)
-        return _after([first, second], self._run(abandoned))
+        if self.beside is None:
+            return self._result(abandoned)
+        rule = self.beside.begin(partial(self._run_beside, abandoned))
+        return replace(self._result(abandoned, rule), beside=rule.told)
 
-    def _second_run(self, second_try: SecondTry, left_s: float, abandoned: int | None) -> ProcResult:
-        mounts = self.mounts or SandboxMounts()
+    @property
+    def _is_sandboxed(self) -> bool:
+        return self.sandbox is not None and self.sandbox.active
+
+    def _run_beside(self, abandoned: int | None, command: Command, cpu: CpuMeter) -> ProcResult:
+        if not self._is_sandboxed:
+            return command.result(abandoned)
+        paused_at = time.monotonic()
+        with paused(cpu.pid):
+            result = command.result(abandoned)
+        cpu.sampled_at += time.monotonic() - paused_at
+        return result
+
+    def _result(self, abandoned: int | None, beside: BesideRule | None = None) -> ProcResult:
+        started = self._start(abandoned)
+        if isinstance(started, ProcResult):
+            return started
+        with started as first:
+            if self.second_try is None:
+                return first.finish(first.go_on(beside))
+            return self._with_a_second_try(self.second_try, first, abandoned, beside)
+
+    def _with_a_second_try(
+        self, second_try: SecondTry, first: RunningCommand, abandoned: int | None, beside: BesideRule | None
+    ) -> ProcResult:
+        slow, stuck = (second_try.stuck(self.limits.timeout_s, waits) for waits in (True, False))
+        end = first.go_on(any_of(beside, slow if self._is_sandboxed else None, stuck))
+        if self._is_sandboxed and not _is_over(end, beside):
+            second = self._start_beside(second_try, first, abandoned)
+            if second is not None:
+                with second:
+                    return self._in_turns(second_try, Turns(first, second, self.limits, slow, beside))
+            end = first.go_on(any_of(beside, stuck))
+        stopped = first.finish(end)
+        return stopped if _is_over(end, beside) else self._one_after_the_other(second_try, stopped, abandoned)
+
+    def _start_beside(self, second_try: SecondTry, first: RunningCommand, abandoned: int | None) -> RunningCommand | None:
+        with first.standing_still():
+            limits = limits_beside(first.cpu, self.limits)
+            if limits is None:
+                return None
+            second = self._second(second_try, limits, self.env[TEMPORARY_FILES_VARIABLE])._start(abandoned)
+        return None if isinstance(second, ProcResult) else second
+
+    @staticmethod
+    def _in_turns(second_try: SecondTry, turns: Turns) -> ProcResult:
+        own, other = turns.results(second_try.answered)
+        result = _after([own], other) if second_try.answered(own.stdout, other) else _after([other], own)
+        earlier = () if result.stopped else result.earlier
+        return replace(result, earlier=earlier, duration_s=time.monotonic() - turns.first.started)
+
+    def _one_after_the_other(self, second_try: SecondTry, stopped: ProcResult, abandoned: int | None) -> ProcResult:
+        left_s = self.limits.timeout_s - stopped.cpu_s
         with self._folder_for_temporary_files() as folder:
-            second = replace(
-                self,
-                argv=(*self.argv, *second_try.args),
-                env={**self.env, **second_try.env, TEMPORARY_FILES_VARIABLE: folder},
-                mounts=replace(mounts, ro=[*mounts.ro, *second_try.directories]),
-            )
-            return second._run(abandoned, lambda _, cpu: cpu.sampled_s >= left_s)
+            second = self._second(second_try, self.limits, folder)._run(abandoned, until(left_s))
+        if second_try.answered(stopped.stdout, second):
+            return _after([stopped], second)
+        return _after([stopped, second], self._run(abandoned))
+
+    def _second(self, second_try: SecondTry, limits: Limits, folder: str) -> Command:
+        mounts = self.mounts or SandboxMounts()
+        return replace(
+            self,
+            argv=(*self.argv, *second_try.args),
+            limits=limits,
+            env={**self.env, **second_try.env, TEMPORARY_FILES_VARIABLE: folder},
+            mounts=replace(mounts, ro=[*mounts.ro, *second_try.directories]),
+        )
 
     def _folder_for_temporary_files(self) -> AbstractContextManager[str]:
         folder = self.env[TEMPORARY_FILES_VARIABLE]
-        if self.sandbox is not None and self.sandbox.active:
+        if self._is_sandboxed:
             return nullcontext(folder)
         return tempfile.TemporaryDirectory(prefix=TEMPORARY_FOLDER_PREFIX, dir=folder, ignore_cleanup_errors=True)
 
     def _run(self, abandoned: int | None, stop: StopRule | None = None) -> ProcResult:
-        return run_command(
+        started = self._start(abandoned)
+        return started if isinstance(started, ProcResult) else started.finish(started.go_on(stop))
+
+    def _start(self, abandoned: int | None) -> RunningCommand | ProcResult:
+        return start_command(
             self.argv,
             cwd=self.cwd,
             limits=self.limits,
@@ -98,7 +166,6 @@ class Command:
             sandbox=self.sandbox,
             mounts=self.mounts,
             abandoned=abandoned,
-            stop=stop,
         )
 
 
@@ -107,6 +174,10 @@ Follow = Callable[[ProcResult], None]
 
 def nothing_follows(_: ProcResult) -> None:
     return None
+
+
+def _is_over(end: PumpEnd, beside: BesideRule | None) -> bool:
+    return end is not PumpEnd.STOPPED or (beside is not None and beside.ends_the_run)
 
 
 def _after(earlier: Sequence[ProcResult], last: ProcResult) -> ProcResult:
@@ -142,12 +213,6 @@ class _Task:
 
     def waited_for_until(self, command: Command) -> float | None:
         return None if self.command == command else self.launched + command.limits.timeout_s
-
-
-def _ends_the_same_alone(result: ProcResult) -> bool:
-    if result.error is not None or result.timed_out:
-        return False
-    return result.output_truncated or (result.exit_code is not None and result.exit_code < SIGNAL_EXIT_STATUS_BASE)
 
 
 def _serve(connection: Connection) -> NoReturn:
@@ -226,10 +291,12 @@ class RunAhead:
 
     @staticmethod
     def _stands_for(task: _Task, result: ProcResult, command: Command) -> bool:
-        if task.shared and not _ends_the_same_alone(result):
+        if result.stopped:
+            return task.command == command
+        if task.shared and not ends_the_same_alone(result):
             return False
         used_s = result.duration_s if command.limits.busy_until is None else result.cpu_s
-        return task.command == command or (_ends_the_same_alone(result) and used_s <= command.limits.timeout_s)
+        return task.command == command or (ends_the_same_alone(result) and used_s <= command.limits.timeout_s)
 
     def _fits(self, command: Command, kept_free: int = 0) -> bool:
         return sum(task.command.memory_mb for task in self.live) + (1 + kept_free) * command.memory_mb <= self.memory_mb

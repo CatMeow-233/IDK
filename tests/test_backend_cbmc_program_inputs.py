@@ -10,7 +10,7 @@ from cbmc_support import make_cbmc_project
 from record_layout_support import HARNESS as HARNESS_OF_THE_PLACED, SOURCE_FILE, layout_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.argv import MODES, VERIFY_MODES
+from leanc.backends.cbmc.argv import MODES, MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES
 from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, library_models, model_sections
 from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
@@ -91,15 +91,15 @@ def test_every_cbmc_run_reads_only_the_preprocessed_units_of_its_mode(tmp_path):
     assert "leanc_reach" not in (root / "verify" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
 
 
-def test_only_the_verify_runs_scan_the_texts_that_the_calls_check(tmp_path):
+def test_only_the_verify_runs_and_the_search_for_bounds_scan_the_texts_that_the_calls_check(tmp_path):
     ctx = _context(tmp_path, "count_zeros_harness")
     prepared = ProgramInputs(as_preprocessed=(), verify=("verify.i",), vacuity=("vacuity.i",), sites=(), library=("other.i",))
     for functions, reads_another_text in (({"puts", TEXT_ENDS}, True), ({"puts"}, False)):
         text = library_models(functions, (), malloc_may_fail=False, objects=lambda: None).text
         inputs = with_library_models(ctx, prepared, text)
         texts = {mode: [Path(unit).read_text(encoding="utf-8") for unit in inputs.for_mode(mode)[2:]] for mode in MODES}
-        assert {mode: inputs.for_mode(mode)[:2] for mode in MODES} == {mode: ("vacuity.i" if mode == "vacuity" else "verify.i", "other.i") for mode in MODES}
-        assert all((text in read) == (mode in VERIFY_MODES or not reads_another_text) for mode, read in texts.items())
+        assert {mode: inputs.for_mode(mode)[:2] for mode in MODES} == {mode: ("vacuity.i" if mode in VACUITY_MODES else "verify.i", "other.i") for mode in MODES}
+        assert all((text in read) == (mode in MODES_WITH_THE_TEXT_SCANS or not reads_another_text) for mode, read in texts.items())
         assert {_with_the_checks_of(text, read) for [read] in texts.values()} == {text}
 
 
@@ -123,7 +123,7 @@ def test_the_probes_read_the_shorter_checks_beside_known_zeros_too(tmp_path):
     inputs = replace(with_library_models(ctx, prepared, text), zeros_are_known=True)
     assert len({text, known, for_the_probes(known)}) == 3
     read = {mode: Path(inputs.for_mode(mode)[-1]).read_text(encoding="utf-8") for mode in MODES}
-    assert read == {mode: known if mode in VERIFY_MODES else for_the_probes(known) for mode in MODES}
+    assert read == {mode: known if mode in MODES_WITH_THE_TEXT_SCANS else for_the_probes(known) for mode in MODES}
 
 
 def test_the_search_for_block_sizes_reads_the_checks_as_the_probes_do(tmp_path):

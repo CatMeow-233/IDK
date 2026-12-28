@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
-from leanc.backends.cbmc.argv import VERIFY_MODES, Mode
+from leanc.backends.cbmc.argv import APPROVED_BOUNDS, MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES, Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, WholeProgram, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
@@ -71,7 +71,6 @@ CONVERTED_SUFFIX = "_converted"
 POINTERS_SUFFIX, STORES_SUFFIX, ARRAYS_SUFFIX = "_pointers", "_stores", "_arrays"
 OPERANDS_DIR = "operands"
 WHOLE_PROGRAM_FILE = "whole_program.json"
-VACUITY_MODE: Mode = "vacuity"
 PARENT_DIR = ".."
 EDITABLE_ROLE = "editable source"
 HARNESS_ROLE = "harness"
@@ -106,6 +105,7 @@ class ProgramInputs:
     read_by_the_probes: Mapping[str, str] = field(default_factory=dict)
     with_known_zeros: Mapping[str, str] = field(default_factory=dict)
     zeros_are_known: bool | None = None
+    smaller_bounds: Mapping[str, int] = field(default_factory=lambda: APPROVED_BOUNDS)
     read: tuple[tuple[_Unit, ReadUnit], ...] = ()
     program: WholeProgram = WholeProgram()
 
@@ -116,10 +116,10 @@ class ProgramInputs:
     def for_mode(self, mode: Mode) -> tuple[str, ...]:
         models = self.with_known_zeros if self.zeros_are_known else {}
         library = tuple(models.get(path, path) for path in self.library)
-        if mode in VERIFY_MODES:
+        if mode in MODES_WITH_THE_TEXT_SCANS:
             return self.verify + library
         library = tuple(self.read_by_the_probes.get(path, path) for path in library)
-        if mode != VACUITY_MODE:
+        if mode not in VACUITY_MODES:
             return self.verify + library
         if not self.vacuity:
             raise ValueError("the vacuity run was not prepared: no vacuity translation units")

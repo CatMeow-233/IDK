@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import re
 import selectors
@@ -37,14 +38,14 @@ class StreamPump:
         max_output_bytes: int,
         abandoned: int | None,
         cpu: CpuMeter,
-        stop: StopRule | None,
         *,
         drops_indentation: bool,
     ):
         assert proc.stdout is not None and proc.stderr is not None
         self._proc = proc
         self._cpu = cpu
-        self._stop = stop
+        self.stop: StopRule | None = None
+        self.deadline = math.inf
         self._max_output_bytes = max_output_bytes
         self._drops_indentation = drops_indentation
         self._selector = selectors.DefaultSelector()
@@ -70,13 +71,18 @@ class StreamPump:
             stdin.close()
 
     def run_until(self, deadline: float) -> PumpEnd:
+        self.deadline = deadline
         while self._open_outputs:
-            remaining = deadline - time.monotonic()
+            remaining = self.deadline - time.monotonic()
             if remaining <= 0:
                 return PumpEnd.DEADLINE_PASSED
             self._cpu.sample()
-            if self._stop is not None and self._stop(self.output[STDOUT], self._cpu):
-                return PumpEnd.STOPPED
+            if self.stop is not None:
+                asked_at = time.monotonic()
+                is_stopped = self.stop(self.output[STDOUT], self._cpu)
+                self.deadline += time.monotonic() - asked_at
+                if is_stopped:
+                    return PumpEnd.STOPPED
             for key, _ in self._selector.select(timeout=min(remaining, SELECT_POLL_INTERVAL_S)):
                 if key.data == ABANDONED:
                     return PumpEnd.ABANDONED
@@ -196,6 +202,7 @@ class ThreadedStreamPump:
                 self._stdin_closed = True
 
     def run_until(self, deadline: float) -> PumpEnd:
+        self.deadline = deadline
         while True:
             with self._lock:
                 if self.truncated:
@@ -223,10 +230,9 @@ def stream_pump(
     max_output_bytes: int,
     abandoned: int | None,
     cpu: CpuMeter,
-    stop: StopRule | None,
     *,
     drops_indentation: bool = False,
 ) -> StreamPump | ThreadedStreamPump:
     if os.name == "nt":
         return ThreadedStreamPump(proc, stdin_data, max_output_bytes)
-    return StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu, stop, drops_indentation=drops_indentation)
+    return StreamPump(proc, stdin_data, max_output_bytes, abandoned, cpu, drops_indentation=drops_indentation)

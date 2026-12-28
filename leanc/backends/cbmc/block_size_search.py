@@ -4,17 +4,16 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from leanc.backends.cbmc.argv import block_sizes_argv, build_cbmc_argv
+from leanc.backends.cbmc.bounded_runs import TriedRun
 from leanc.backends.cbmc.cost import seconds_on_the_arrays
-from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, ran_out_of_memory, snapshot_cwd
+from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ran_out_of_memory, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import LibraryModels
 from leanc.backends.cbmc.listed_blocks import NOTED_SIZE_PROPERTIES, FoundSizes, sizes_that_occur
 from leanc.backends.cbmc.program_inputs import texts_that_note_sizes
 from leanc.foundation.runner import Limits
 
-__all__ = ["TriedRun", "cpu_s_of_the_first_try", "limits_of_the_first_try", "ran_out", "run_by_block_sizes"]
-
-TriedRun = tuple[CbmcRun, ToolProblem | None]
+__all__ = ["cpu_s_of_the_first_try", "limits_of_the_first_try", "ran_out", "run_by_block_sizes"]
 
 FIRST_TRY_S, COSTLY_ARRAYS_S, SEARCH_S, LISTED_TRY_S = 5.0, 1.0, 10.0, 40.0
 MOST_BLOCKS_AT_ONCE = 80
@@ -52,7 +51,7 @@ def _arrays_are_the_cost(run: CbmcRun) -> bool:
 def _found_sizes(gate: CbmcGate, models: LibraryModels) -> FoundSizes | None:
     ctx, limits = gate.ctx, _for_at_most(gate.limits, SEARCH_S)
     texts = texts_that_note_sizes(ctx, gate.inputs, models.with_blocks_by_size(None))
-    argv = block_sizes_argv(build_cbmc_argv(ctx, mode="vacuity", inputs=texts, selected=NOTED_SIZE_PROPERTIES))
+    argv = block_sizes_argv(build_cbmc_argv(ctx, mode="vacuity", inputs=texts, selected=NOTED_SIZE_PROPERTIES, smaller=gate.smaller_bounds))
     proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
     gate.invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, SEARCH_LOG)))
     return sizes_that_occur(proc.stdout)

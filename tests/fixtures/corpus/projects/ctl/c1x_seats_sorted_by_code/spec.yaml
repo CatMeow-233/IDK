@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: c1x-seats-sorted-by-code
+version: 1
+title: Seats sorted by their code
+requirement: |
+  Sort count seats by code. The loops and the recursion need fewer rounds than
+  the approved bound allows; CBMC runs out of memory at that bound.
+language: {name: c, standard: c17}
+target:
+  function: seats_sort
+  signature: "void seats_sort(struct seat *seats, size_t count)"
+  returns: {type: "void", description: "seats is in order"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the codes are in order"}
+    - {id: POST2, text: "no seat is lost"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/seats.c]
+  headers: [include/seats.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  unwind: 8
+  timeout_s: 20
+  memory_mb: 2048
+gates: [compile, static_analysis, sanitizer, cbmc]

@@ -50,7 +50,7 @@ def _outside_their_objects(run: CbmcRun) -> set[tuple[str, int]]:
 
 
 def _lost(gate: CbmcGate, limits: Limits | None = None) -> frozenset[LostStore] | ToolProblem:
-    argv = build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify"))
+    argv = build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify"), smaller=gate.smaller_bounds)
     try:
         return lost_stores(argv, gate.tables, partial(listed_byte_operations, gate, limits or gate.limits))
     except UnreadableListing as unreadable:
@@ -92,7 +92,7 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     lost = _lost_in(gate, run)
     if isinstance(lost, frozenset) and not records and {(store.file, store.line) for store in lost} <= _outside_their_objects(run):
         return run, None
-    left = lost
+    left, listed_at = lost, gate.smaller_bounds
     if isinstance(lost, frozenset):
         gate.inputs = with_exact_stores(gate.ctx, as_written, lost, records)
         keep_the_zeros(gate)
@@ -108,6 +108,6 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     if problem is not None:
         return exact, replace(problem, summary=NO_STORE_RUN.format(problem=problem.summary, lost=described))
     gate.runs["verify"] = exact
-    if gate.models is not models:
+    if gate.models is not models or exact.smaller != listed_at:
         hold_lost_stores(gate, exact)
     return exact, None

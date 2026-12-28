@@ -4,7 +4,6 @@ import json
 from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -13,13 +12,15 @@ from record_layout_support import HARNESS, layout_project, tally_source
 
 from leanc.backends.cbmc import block_size_search, exact_stores, gate_state, known_objects, known_zeros, run_cbmc, verdict_runs
 from leanc.backends.cbmc.argv import CHECK_FLAGS, SHOW_BYTE_OPERATIONS, VERIFY_MODES
-from leanc.backends.cbmc.execution import ToolProblem, execute_cbmc
+from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, execute_cbmc
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, NO_LISTED_SIZES, WRONG_BLOCK_SIZE, LibraryModels
 from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK, FoundSizes
 from leanc.backends.cbmc.lost_stores import names_a_byte_twice
+from leanc.backends.cbmc.output import MESSAGE_TEXT_KEY, CbmcOutput
 from leanc.backends.cbmc.program_inputs import ProgramInputs
-from leanc.foundation.models import StageResult
+from leanc.foundation.models import StageResult, ToolInvocation
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL, OUTSIDE_THE_NAMED_ARRAY
 from leanc.rules.union_arrays import LONG_ARRAY_IN_A_UNION
@@ -55,8 +56,9 @@ def _answers(monkeypatch, answers: list[list[dict] | Outcome]) -> list[tuple[str
         asked.append((mode, gate.models.text))
         answer = answers.pop(0)
         stopped = isinstance(answer, Outcome)
-        output = SimpleNamespace(results=None if stopped else answer, messages=[], error_texts=lambda: [OUT_OF_MEMORY] * stopped)
-        run = SimpleNamespace(proc=SimpleNamespace(timed_out=answer is Outcome.TIMEOUT, stderr=""), output=output)
+        output = CbmcOutput(results=None if stopped else answer, errors=[{MESSAGE_TEXT_KEY: OUT_OF_MEMORY}] * stopped)
+        proc = ProcResult([], "/", None, None, answer is Outcome.TIMEOUT, False, 0.0, "", "")
+        run = CbmcRun(mode, [], proc, Path(), "", output, ToolInvocation(tool="cbmc", argv=[], cwd="/"))
         return run, ToolProblem(answer, OUT_OF_MEMORY) if stopped else None
 
     monkeypatch.setattr(CbmcGate, "execute_checked", execute_checked)

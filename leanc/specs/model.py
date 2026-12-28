@@ -12,7 +12,8 @@ from leanc.specs.compile_options import flag_rejection
 
 SPEC_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 C_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-UNWINDSET_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*\.\d+$")
+UNWINDSET_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*(?:\.(?:0|[1-9]\d*))?$")
+UNWINDSET_KEY_SHAPES = "'function.N' for loop N of a function (sort.0, sort.1, ...) or 'function' for a function that calls itself"
 PROVER_NAME_RE = re.compile(r"^[A-Za-z0-9_.:+-]{1,40}$")
 LEAN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")
 MAX_UNWIND = 100000
@@ -259,7 +260,7 @@ class VerificationConfig(_M):
     def _unwindset(cls, v: dict[str, int]) -> dict[str, int]:
         for k, b in v.items():
             if not UNWINDSET_KEY_RE.fullmatch(k):
-                raise ValueError(f"unwindset key must look like 'function.N', got {k!r}")
+                raise ValueError(f"unwindset key must look like {UNWINDSET_KEY_SHAPES}, got {k!r}")
             if not (1 <= int(b) <= MAX_UNWIND):
                 raise ValueError(f"unwindset bound out of range for {k!r}")
         return v

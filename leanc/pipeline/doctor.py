@@ -90,7 +90,7 @@ INDUCTIVE_GATE_SUFFIX = " (inductive gate)"
 CPROVER_PIN_CHECK = "cbmc release pin" + INDUCTIVE_GATE_SUFFIX
 CADICAL_ROW = f"{CADICAL} (cbmc and inductive gates)"
 CADICAL_HINT = (
-    "optional: a CBMC run whose own SAT solver is stuck is repeated with it, else the run ends at the time limit; Lean 4.35.0 "
+    "optional: it takes turns with the SAT solver of CBMC where that one is slow; without it the run ends at the time limit; Lean 4.35.0 "
     f"ships it, or install CaDiCaL {' or '.join(MEASURED_CADICAL)} or set {CADICAL_ENV}"
 )
 

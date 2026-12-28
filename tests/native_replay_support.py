@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_LABEL
@@ -26,6 +27,7 @@ SIMPLE = """int main(void)
 BIASED_HEADER = HEADER + "extern int _end;\n#define BIAS (_end - 5)\n"
 BIASED_SOURCE = '#include "p.h"\nint twice(int value)\n{\n    return value * 2 + (value == 7 ? BIAS : 0);\n}\n'
 OWN_END = "int _end = 5;\n"
+ONE_SOURCE: Mapping[str, str] = {}
 
 
 def replay_project(
@@ -35,10 +37,11 @@ def replay_project(
     header: str = HEADER,
     gates: tuple[str, ...] = GATES,
     flags: tuple[str, ...] = (),
+    more_sources: Mapping[str, str] = ONE_SOURCE,
     **verification,
 ) -> BackendContext:
     root = tmp_path / "proj"
-    files = {"include/p.h": header, "src/p.c": source, "harness/h.c": HARNESS_START + harness, "tests/t.c": DRIVER}
+    files = {"include/p.h": header, "src/p.c": source, "harness/h.c": HARNESS_START + harness, "tests/t.c": DRIVER, **more_sources}
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8")
@@ -49,7 +52,7 @@ def replay_project(
             "title": "native replay",
             "requirement": "test",
             "target": {"function": "twice", "signature": "int twice(int value)", "returns": {"type": "int"}},
-            "sources": {"editable": ["src/p.c"], "headers": ["include/p.h"], "include_dirs": ["include"]},
+            "sources": {"editable": ["src/p.c", *more_sources], "headers": ["include/p.h"], "include_dirs": ["include"]},
             "compile": {"flags": list(flags)},
             "tests": {"driver": "tests/t.c", "cases": [{"name": "a", "args": []}]},
             "verification": {"harness": "harness/h.c", "unwind": 5, "timeout_s": 120, **verification},

@@ -3,8 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from functools import partial
 
-from leanc.backends.cbmc.block_size_search import TriedRun, cpu_s_of_the_first_try, limits_of_the_first_try
+from leanc.backends.cbmc.block_size_search import cpu_s_of_the_first_try, limits_of_the_first_try
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
+from leanc.backends.cbmc.bounded_runs import TriedRun, shown_bounds
 from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
@@ -221,10 +222,12 @@ def _also(reasons: list[str]) -> str:
 
 def _pass_summary(gate: CbmcGate, tally: PropertyTally) -> str:
     verification = gate.ctx.spec.verification
+    smaller = len(gate.runs["verify"].smaller)
+    unwound = f"all loops fully unwound{f', {smaller} of them at smaller bounds that CBMC checked' if smaller else ''}"
     probe_count = len(gate.details["vacuity"].get("properties", {}))
     return (
         f"CBMC: all {tally.checked} properties hold for the approved harness within unwind {verification.unwind} "
-        f"(all loops fully unwound; all {probe_count} vacuity probe(s) reachable; "
+        f"({unwound}; all {probe_count} vacuity probe(s) reachable; "
         f"checks: {', '.join(gate.ctx.spec.effective_cbmc_checks())})"
     )
 
@@ -349,11 +352,13 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.gap_reasons.extend(implicit.gap_reasons())
     gate.diagnostics.extend(implicit.diagnostics())
     gate.record_warnings(verify_run)
+    gate.report_entries_without_effect(verify_run)
     verify_run, problem = run_with_exact_stores(gate, verify_run)
     if problem is not None:
         return gate.stopped(problem)
     first_run, as_written = verify_run, gate.inputs
     verify_run = run_with_known_objects(gate, first_run)
+    gate.use_bounds(shown_bounds(verify_run))
     gate.refuse_assigned_conditions(implicit.assigned_conditions)
     results = verify_run.output.results or []
     no_body_callers = gate.record_no_body_properties(results)
@@ -370,7 +375,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     record_dependent_violations(gate, split.dependent)
     counterexamples = report_counterexamples(gate, split.real, verify_run)
     unwind_reports = report_unwind_failures(gate, tally, verify_run)
-    unwind_text = insufficient_unwind_text(gate, unwind_reports)
+    unwind_text = insufficient_unwind_text(gate, unwind_reports, verify_run)
     if counterexamples:
         return counterexample_verdict(gate, ViolationFindings(counterexamples, split, unwind_text), tally, verify_run)
     if tally.undecided:
@@ -381,7 +386,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
             return undecided_verdict(gate, tally, verify_run)
 
     vacuity_problem, vacuity_reasons = (
-        (None, []) if gate.stops_at_a_refused_call else check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_reports))
+        (None, []) if gate.stops_at_a_refused_call else check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_text))
     )
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
@@ -401,6 +406,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
     gate.inputs = as_written
+    gate.use_bounds(shown_bounds(first_run))
     _record_unreached_code(gate, first_run)
     disagreement = native_disagreement(gate)
     if disagreement is not None:

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from leanc.backends.cbmc.argv import approved_bounds
 from leanc.backends.cbmc.bodiless import (
     DependentViolation,
     ViolationSplit,
@@ -22,6 +24,8 @@ from leanc.backends.cbmc.execution import (
     ran_out_of_memory,
 )
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
+from leanc.backends.cbmc.loop_bounds import OpenLoop, open_loops, place_of_the_failure
+from leanc.backends.cbmc.loop_remedies import listed_bounds
 from leanc.backends.cbmc.operand_conversions import NO_OPERAND_AGREEMENT
 from leanc.backends.cbmc.properties import PropertyTally
 from leanc.backends.cbmc.unknown_pointers import lost_store
@@ -48,6 +52,10 @@ UNMODELLED_RULE = "unmodelled-callee"
 STALLED_LOOP_TEXT = (
     "in the trace of {loops} the last iterations changed nothing, so first check in the code whether the loop makes "
     "progress"
+)
+LEFT_OPEN_AT_SMALLER_BOUNDS = (
+    "this run used smaller loop bounds than the approved ones ({bounds}) and does not show that {loops} ends there, so executions with more "
+    "rounds were not explored"
 )
 OPERAND_AGREEMENT = HeldProblemKind(detail_key="operand_problem", consequence=NO_OPERAND_AGREEMENT)
 HOW_TO_STAY_WITHIN_THE_LIMIT = {
@@ -151,16 +159,31 @@ def _at_the_written_goto(gate: CbmcGate, result: dict) -> dict:
     return {**result, **moved, "trace": trace}
 
 
+def _at_the_failing_step(result: dict) -> dict:
+    return {**result, "sourceLocation": place_of_the_failure(result) or result.get("sourceLocation")}
+
+
+def _approved_bounds_of(gate: CbmcGate, left_open: Iterable[OpenLoop]) -> dict[str, int]:
+    verification = gate.ctx.spec.verification
+    approved = approved_bounds(verification)
+    return {loop: approved.get(loop, verification.unwind) for found in left_open for loop in found.suspects}
+
+
+def _are_insufficient(bounds: dict[str, int]) -> str:
+    same = set(bounds.values())
+    return f"unwind bound {same.pop()} is insufficient" if len(same) == 1 else f"unwind bounds ({listed_bounds(bounds)}) are insufficient"
+
+
 def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun) -> list[FailureReport]:
     spec = gate.ctx.spec
-    unwind = spec.verification.unwind
-    reports = []
-    for result in tally.unwinding_failed:
+    reports, left_open = [], {found.property_id: found for found in open_loops(verify_run.output)}
+    for result in tally.unwinding_failed if not verify_run.smaller else ():
+        bounds = _approved_bounds_of(gate, [left_open[str(result.get("property"))]])
         repeated = 0 if gate.unmodelled_functions() else repeated_iterations(result, spec.sources.editable)
         failure = unwind_failure(
-            _at_the_written_goto(gate, result),
+            _at_the_written_goto(gate, _at_the_failing_step(result)),
             raw_ref=verify_run.raw_ref,
-            unwind=unwind,
+            unwind=next(iter(bounds.values())) if len(set(bounds.values())) == 1 else None,
             harness=spec.verification.harness,
             target_function=spec.target.function,
             repeated_iterations=repeated,
@@ -179,7 +202,7 @@ def report_unwind_failures(gate: CbmcGate, tally: PropertyTally, verify_run: Cbm
                 tool=TOOL,
                 rule_id="unwind",
                 severity="warning",
-                message=f"{failure.description} [{failure.property_id}]: unwind bound {unwind} is insufficient",
+                message=f"{failure.description} [{failure.property_id}]: {_are_insufficient(bounds)}",
                 location=failure.location,
             )
         )
@@ -191,15 +214,19 @@ def _located(failure: FailureReport) -> str:
     return f" at {failure.location.short()}" if failure.location else ""
 
 
-def insufficient_unwind_text(gate: CbmcGate, reports: list[FailureReport]) -> str:
+def insufficient_unwind_text(gate: CbmcGate, reports: list[FailureReport], verify_run: CbmcRun) -> str:
+    left_open = open_loops(verify_run.output)
+    if left_open and verify_run.smaller:
+        loops = ", ".join(map(str, left_open[:MAX_LISTED_ITEMS]))
+        return LEFT_OPEN_AT_SMALLER_BOUNDS.format(loops=loops, bounds=listed_bounds(verify_run.smaller))
     if not reports:
         return ""
-    unwind = gate.ctx.spec.verification.unwind
     stalled = [entry["property"] for entry in gate.details["unwind_failures"] if entry["repeated_iterations"]]
     loops = ", ".join(f"{failure.property_id}{_located(failure)}" for failure in reports[:MAX_LISTED_ITEMS])
+    bounds = _are_insufficient(_approved_bounds_of(gate, [found for found in left_open if found.is_violated]))
     return (
-        f"{len(reports)} unwinding assertion(s) failed ({loops}): the unwind bound {unwind} is "
-        "insufficient, so executions needing more iterations were not explored and the result is not sound "
+        f"{len(reports)} unwinding assertion(s) failed ({loops}): the {bounds}, "
+        "so executions needing more iterations were not explored and the result is not sound "
         "for the input space; raising the bound requires a re-approved spec"
         + (f"; {STALLED_LOOP_TEXT.format(loops=', '.join(stalled[:MAX_LISTED_ITEMS]))}" if stalled else "")
     )

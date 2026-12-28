@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from leanc.backends.cbmc.bodiless import UNMODELLED_CONSEQUENCE
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation
+from leanc.backends.cbmc.loop_remedies import listed_bounds, with_link_names_explained
 from leanc.backends.cbmc.static_state import static_state_statement
 from leanc.rules.library_models import TEXT_ENDS
 from leanc.specs.model import InputBound
@@ -29,6 +30,7 @@ OWN_MODELS_TEXT = (
     "give every result of the C library, the functions of characters and numbers those of the C locale)"
 )
 INPUT_BOUND_LABEL = "input bound (as documented in the spec; not compared with the harness, whose code decides the inputs)"
+SMALLER_BOUNDS_LABEL = "Lean C chose smaller bounds for some of them, and the same unwinding assertions check these bounds"
 MAX_LISTED_PLACES = 20
 UNREACHED_CODE_LABEL = "code that no execution reaches, starting at main() of"
 UNREACHED_HARNESS_CODE = "an assertion in such harness code holds only because no execution evaluates it"
@@ -79,7 +81,7 @@ def editable_assumptions_statements(listed: dict[str, list[str]]) -> list[str]:
     return [f"{EDITABLE_ASSUMPTIONS}: {text}"] if text else []
 
 
-def _unwinding_statement(ctx: BackendContext, version: str | None) -> str:
+def _unwinding_statement(ctx: BackendContext, version: str | None, smaller: Mapping[str, int]) -> str:
     verification = ctx.spec.verification
     statement = (
         f"bounded model checking with CBMC {version or '(unknown version)'}: "
@@ -88,6 +90,8 @@ def _unwinding_statement(ctx: BackendContext, version: str | None) -> str:
     if verification.unwindset:
         per_loop = ", ".join(f"{loop}={bound}" for loop, bound in sorted(verification.unwindset.items()))
         statement += f" (per-loop bounds: {per_loop})"
+    if smaller:
+        statement += f"; {SMALLER_BOUNDS_LABEL}: {with_link_names_explained(listed_bounds(smaller))}"
     return statement + (
         "; unwinding assertions are enabled, so a loop needing more iterations makes the result inconclusive"
     )
@@ -220,10 +224,11 @@ def scope_assumptions(
     unreached_code: dict | None = None,
     own_models: Sequence[str] = (),
     native_replay: dict | None = None,
+    smaller_bounds: Mapping[str, int] | None = None,
 ) -> list[str]:
     verification = ctx.spec.verification
     statements = [
-        _unwinding_statement(ctx, version),
+        _unwinding_statement(ctx, version, smaller_bounds or {}),
         "checked property classes: "
         + ", ".join(ctx.spec.effective_cbmc_checks())
         + " - plus every assertion of the approved harness; other properties are not checked",

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 from leanc.backends.cbmc.argv import Mode, build_cbmc_argv
-from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, analysis_options, auxiliary_run_problem, snapshot_cwd
+from leanc.backends.cbmc.execution import (
+    STAGE, TOOL, CbmcRun, ToolProblem, analysis_options, auxiliary_run_problem, snapshot_cwd, stopped_by_a_limit,
+)
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.backends.cbmc.property_selection import SHOW_PROPERTIES_FLAG, property_list, unanswered_properties
@@ -24,6 +26,10 @@ UNWIND_CUTOFF_SUFFIX = " (possibly only because executions beyond the unwind bou
 VACUITY_RULE_ID = "vacuity"
 VACUOUS_STATUS = "vacuous"
 PROPERTY_LIST_LOG = "vacuity-properties"
+SLICED_RUN = (
+    "the vacuity run reached a limit and was repeated without the assignments that no probe and no assumption needs (--slice-formula); its paths "
+    "lack inputs, so the native replay does not use them"
+)
 PROPERTY_LIST_RUN = "cbmc --show-properties of the vacuity program"
 
 
@@ -35,6 +41,7 @@ class VacuityGate(Protocol):
     diagnostics: list[Diagnostic]
     failures: list[FailureReport]
     inputs: ProgramInputs | None
+    smaller_bounds: Mapping[str, int]
 
     def execute_checked(self, mode: Mode, selected: Sequence[str] = ()) -> tuple[CbmcRun, ToolProblem | None]: ...
 
@@ -68,7 +75,8 @@ def _record_failures(gate: VacuityGate, failures: list[FailureReport]) -> None:
 def _vacuity_argv(gate: VacuityGate, selected: Sequence[str] = ()) -> list[str]:
     if gate.inputs is None:
         raise ValueError("the CBMC translation units were not prepared")
-    return build_cbmc_argv(gate.ctx, mode="vacuity", inputs=gate.inputs.for_mode("vacuity"), selected=selected)
+    inputs = gate.inputs.for_mode("vacuity")
+    return build_cbmc_argv(gate.ctx, mode="vacuity", inputs=inputs, selected=selected, smaller=gate.smaller_bounds)
 
 
 def _probe_names(listing: ProcResult) -> list[str] | str:
@@ -103,11 +111,16 @@ def _run_over_the_probes(gate: VacuityGate) -> CbmcRun | ToolProblem:
     if isinstance(probes, ToolProblem):
         return probes
     run, problem = gate.execute_checked("vacuity", probes)
+    if stopped_by_a_limit(run):
+        sliced, still_stopped = gate.execute_checked("sliced", probes)
+        if still_stopped is None:
+            gate.details["notes"].append(SLICED_RUN)
+            run, problem = sliced, None
     if problem is not None:
         return problem
     unanswered = unanswered_properties(run.output.results or [], probes)
     if unanswered:
-        return ToolProblem(Outcome.ERROR, f"CBMC (vacuity run) gave no result for probe(s) {', '.join(unanswered)}")
+        return ToolProblem(Outcome.ERROR, f"CBMC ({run.mode} run) gave no result for probe(s) {', '.join(unanswered)}")
     return run
 
 
