@@ -101,7 +101,7 @@ verify 執行用掉 2.5 秒 CPU 時間、而且有迴圈在界限處被截斷時
 `unwindset` 中什麼都沒有指到的條目列在 `details.cbmc_warnings` 與診斷 `unwindset`；不存在的函式名稱是 `ERROR`。
 兩個檔案各有一個同名的 static 函式 `f` 時，CBMC 把第二個叫作 `f$link1`：條目 `f.0`、`f` 只指第一個，第二個要寫 `f$link1.0`、`f$link1`。
 觸及上限的執行之後，尋找最多再用 `timeout_s` 的十分之一，找到時再執行一次。觸及上限的 vacuity 執行以 `--slice-formula` 再執行一次
-（`details.argv.sliced`）：只丟棄沒有任何假設或探針用到的指定，假設全部保留；它的路徑缺少輸入，所以不用於原生重放。
+（`details.argv.sliced`）：只丟棄沒有任何假設或探針用到的指定，假設全部保留；它的路徑缺少輸入，所以不用於原生重放，也不再尋找 CBMC 必須有的執行。
 
 verify、stores、pointers 三種決定判定的執行，每一種可能嘗試多次：任意大小的堆積區塊、每種實際出現的大小各一個區塊，以及各自找到的更小界限（順序在 `leanc/backends/cbmc/verdict_runs.py`）。
 每一種的所有嘗試與尋找合計最多用 `4 × timeout_s + 55` 秒的 CPU 時間（CBMC 自己的求解器；CaDiCaL 輪流執行的時間另計，最多同樣多）。
