@@ -47,11 +47,11 @@ from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
-from leanc.rules.retyped_pointers import PointerReads
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
 from leanc.rules.union_arrays import UnionTexts, union_texts
+from leanc.rules.union_owners import UnionOwners
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
@@ -126,9 +126,7 @@ class WholeProgram:
     truth_value_holders: frozenset[str] = frozenset()
     order_checks: frozenset[str] = frozenset()
     array_flows: frozenset[str] = frozenset()
-    pointers_in_unions: frozenset[str] = frozenset()
-    pointers_read_as_others: frozenset[str] = frozenset()
-    pointers_read_in_place: frozenset[str] = frozenset()
+    unions_with_pointers: frozenset[str] = frozenset()
     unions_that_start_open: frozenset[str] = frozenset()
     function_calls: frozenset[str] = frozenset()
     owners_of_unions: frozenset[str] = frozenset()
@@ -142,10 +140,12 @@ class WholeProgram:
         return bytes_reach_a_truth_value(flows, self.truth_value_holders)
 
     @property
-    def pointer_reads(self) -> PointerReads:
-        return PointerReads(
-            self.pointers_read_as_others, self.pointers_read_in_place, self.unions_that_start_open, self.function_calls, self.owners_of_unions
-        )
+    def union_owners(self) -> UnionOwners:
+        return UnionOwners(self.unions_that_start_open, self.function_calls, self.owners_of_unions)
+
+    @property
+    def names_pointers_in_unions(self) -> bool:
+        return bool(self.unions_with_pointers) and self.union_owners.leave_the_names
 
 
 class PointerChecks(Enum):
@@ -238,7 +238,7 @@ class _Insertions:
             for check in write.checks
         )
         around = (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
-        return wrapped(text, (*self.unions.beside(program.pointer_reads), *around, *self.named_arrays, *self.pointed_elements, *exact))
+        return wrapped(text, (*self.unions.beside(program.union_owners), *around, *self.named_arrays, *self.pointed_elements, *exact))
 
 
 @dataclass(frozen=True)
@@ -421,12 +421,12 @@ class _Unit:
             return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
         problem = self.changed_meaning(view, inserted.for_clang)
         member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
-        reads = inserted.unions.reads
+        unions = inserted.unions
         tells = WholeProgram(
             member_arrays, literals_behind_pointers(root, view) | inserted.constants.names, writers_used_as_values(root), truth_values_behind_pointers(root),
             *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable), array_flows=inserted.array_flows,
-            pointers_in_unions=inserted.unions.pointers, pointers_read_as_others=reads.as_others, pointers_read_in_place=reads.in_place,
-            unions_that_start_open=reads.start_open, function_calls=reads.calls, owners_of_unions=reads.owners,
+            unions_with_pointers=unions.with_pointers, unions_that_start_open=unions.owners.start_open, function_calls=unions.owners.calls,
+            owners_of_unions=unions.owners.owners,
         )
         return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree))
 

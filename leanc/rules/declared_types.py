@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Collection, Iterator
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from functools import reduce
 from math import prod
@@ -89,13 +89,6 @@ class Held(NamedTuple):
     arrays: bool = False
     pointers: frozenset[str] = frozenset()
     arrays_of_pointers: bool = False
-
-
-class _PointerPlace(NamedTuple):
-    begin: int | None
-    pointer: str
-    member: str
-    is_named: bool
 
 
 UNKNOWN = _Meaning(True, UNKNOWN_POINTER)
@@ -193,26 +186,6 @@ class DeclaredTypes:
         alignment = max(part.alignment for part in parts)
         return _Layout(rounded_up(end, alignment), alignment)
 
-    def _pointer_places(self, record: dict, begin: int | None = 0, *, are_named: bool = True) -> Iterator[_PointerPlace]:
-        is_a_union, place = record["tagUsed"] == UNION, begin
-        for member in members(record):
-            meaning, layout = self.meaning(member), self.layout(member)
-            if not is_a_union:
-                place = None if place is None or layout is None else rounded_up(place, layout.alignment)
-            if meaning.pointer:
-                yield _PointerPlace(place, meaning.pointer, member["id"], are_named)
-            elif meaning.record:
-                yield from self._pointer_places(meaning.record, place, are_named=are_named and meaning.record["tagUsed"] != UNION)
-            if not is_a_union and place is not None:
-                place += layout.size
-
-    def second_pointers(self, union: dict) -> set[str]:
-        places = list(self._pointer_places(union))
-        if any(place.begin is None for place in places):
-            return {place.member for place in places}
-        first = {place.begin: place.pointer for place in reversed(places) if place.is_named}
-        return {place.member for place in places if first.get(place.begin, place.pointer) != place.pointer}
-
     def written_out(self, node: dict, name: str, part: str) -> str:
         is_an_array, pointer, record, number, elements = self.meaning(node)
         lengths = f"[{elements}];" if is_an_array else ";"
@@ -220,9 +193,6 @@ class DeclaredTypes:
             return f"{f'void {POINTER}' if pointer else INT.name if number.startswith(ENUM) else number} {name}{lengths}"
         parts = " ".join(self.written_out(member, f"{part}{index}", part) for index, member in enumerate(members(record)))
         return f"{record['tagUsed']} {{ {parts} }} {name}{lengths}"
-
-    def pointee(self, pointer: str, node: dict) -> Held:
-        return self.held({**node, "type": {"qualType": pointer.removesuffix(POINTER).strip()}}) if pointer.endswith(POINTER) else Held()
 
     def may_hold(self, node: dict, records: Collection[str]) -> bool:
         is_an_array, pointer, record, *_ = self.meaning(node)

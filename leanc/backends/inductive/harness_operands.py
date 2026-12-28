@@ -45,7 +45,6 @@ POINTERS_NOT_TOLD = (
     "unit of the cbmc gate does; Lean C decides by this how CBMC reads such unions in the editable code; make the same calls in the harness of the "
     "cbmc gate"
 )
-DECIDED_BY_THE_CBMC_GATE = ("pointers_read_as_others", "pointers_read_in_place", "unions_that_start_open")
 
 
 @dataclass(frozen=True)
@@ -76,7 +75,7 @@ def converted_harness(
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
     [read] = with_arrays_handed_over([read], elsewhere.array_flows)
-    program = replace(elsewhere | read.tells, **{part: getattr(elsewhere, part) for part in DECIDED_BY_THE_CBMC_GATE})
+    program = replace(elsewhere | read.tells, unions_that_start_open=elsewhere.unions_that_start_open)
     only_here = followed_slots(program.array_flows) - followed_slots(elsewhere.array_flows)
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))
@@ -91,7 +90,7 @@ def converted_harness(
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
             return tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
-    if elsewhere.pointers_in_unions and elsewhere.pointer_reads.may_leave_names and not program.pointer_reads.may_leave_names:
+    if elsewhere.names_pointers_in_unions and not program.names_pointers_in_unions:
         return tool_error(POINTERS_NOT_TOLD)
     if program.bytes_in_truth_values and not elsewhere.bytes_in_truth_values:
         return tool_error(BYTES_NOT_TOLD)

@@ -398,7 +398,7 @@ class _Builder:
         declared = cprover_declarations(program.table)
         if declared:
             return tool_error(f"the linked {mode.value} program {CPROVER_DECLARATION_RULE}", declared)
-        unions = misread_unions(program.table, may_name_pointers=checked_program(self.ctx).pointer_reads.may_leave_names)
+        unions = misread_unions(program.table, may_name_pointers=checked_program(self.ctx).union_owners.leave_the_names)
         if unions:
             return tool_error(MISREAD_UNION, unions)
         undeclared = undeclared_problem(program)

@@ -126,7 +126,7 @@ def shared_definition_problem(ctx: BackendContext, harness: UnitTable, editable:
 
 
 def misread_union_problem(ctx: BackendContext, tables: Iterable[SymbolTable]) -> ToolProblem | None:
-    may_name_pointers = checked_program(ctx).pointer_reads.may_leave_names
+    may_name_pointers = checked_program(ctx).union_owners.leave_the_names
     found = sorted({union for table in tables for union in misread_unions(table, may_name_pointers=may_name_pointers)})
     return _definition_problem(ctx, UNION_RULE_ID, MISREAD_UNION, found)
 

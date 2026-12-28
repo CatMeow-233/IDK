@@ -14,7 +14,7 @@ from leanc.rules.declared_types import POINTER, POINTER_SIZE, RECORDS, UNKNOWN_P
 from leanc.rules.initialisers import DESIGNATOR_STARTS, INITIALISED_MEMBER_OF_A_UNION, OPEN, without_digraphs
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.memory_places import STRING_LITERAL
-from leanc.rules.retyped_pointers import NamedUnions, PointerReads, listed_pointers, pointer_reads
+from leanc.rules.union_owners import UnionOwners, UnionsWithPointers, union_owners
 
 __all__ = ["ADDED_MEMBER", "CAST", "MARK_OF_AN_ADDED_RECORD", "MISREAD_UNION", "NO_END", "START_OF_A_STRUCT", "UnionText", "UnionTexts", "union_texts"]
 
@@ -65,36 +65,31 @@ def _room_for_numbers(size: int, name: str) -> str:
 @dataclass(frozen=True)
 class UnionText:
     apart: tuple[Wrap, ...]
-    pointers: frozenset[str] = frozenset()
     beside_pointers: tuple[Wrap, ...] | None = None
 
-    def beside(self, reads: PointerReads) -> tuple[Wrap, ...]:
-        return self.apart if self.beside_pointers is None or not reads.leave_the_names_of(self.pointers) else self.beside_pointers
+    def beside(self, owners: UnionOwners) -> tuple[Wrap, ...]:
+        return self.apart if self.beside_pointers is None or not owners.leave_the_names else self.beside_pointers
 
 
 @dataclass(frozen=True)
 class _MemberApart:
     designator: str = ""
-    pointers: frozenset[str] = frozenset()
     is_apart_beside_pointers: bool | None = None
 
     def braces(self, begin: int, end: int) -> UnionText:
         beside = None if self.is_apart_beside_pointers is None else (Wrap(begin, end, OPEN, CLOSE),) * self.is_apart_beside_pointers
-        return UnionText((Wrap(begin, end, f"{OPEN}{self.designator}", CLOSE),), self.pointers, beside)
+        return UnionText((Wrap(begin, end, f"{OPEN}{self.designator}", CLOSE),), beside)
 
 
 @dataclass(frozen=True)
 class UnionTexts:
     unions: tuple[UnionText, ...] = ()
-    reads: PointerReads = PointerReads()
+    with_pointers: frozenset[str] = frozenset()
+    owners: UnionOwners = UnionOwners()
 
-    @property
-    def pointers(self) -> frozenset[str]:
-        return frozenset(listed_pointers(union.pointers) for union in self.unions if union.beside_pointers is not None)
-
-    def beside(self, reads: PointerReads) -> list[Wrap]:
+    def beside(self, owners: UnionOwners) -> list[Wrap]:
         around: dict[tuple[int, int], Wrap] = {}
-        for wrap in (wrap for union in self.unions for wrap in union.beside(reads)):
+        for wrap in (wrap for union in self.unions for wrap in union.beside(owners)):
             outer = around.get((wrap.begin, wrap.end), replace(wrap, opening="", closing=""))
             around[wrap.begin, wrap.end] = replace(outer, opening=f"{outer.opening}{wrap.opening}", closing=f"{wrap.closing}{outer.closing}")
         return list(around.values())
@@ -105,7 +100,7 @@ class _Unit:
     types: DeclaredTypes
     code: str
     members_apart: dict[str, _MemberApart] = field(default_factory=dict)
-    named: NamedUnions = field(default_factory=NamedUnions)
+    with_pointers: UnionsWithPointers = field(default_factory=UnionsWithPointers)
 
     def written(self, begin: int, end: int) -> str:
         return " ".join(self.code[begin:end].encode("latin-1").decode("utf-8").split())
@@ -206,7 +201,7 @@ class _Unit:
         may_be_shown = not is_packed and UNKNOWN_POINTER not in pointers and not any(part.arrays_of_pointers for part in held)
         longest = self.longest_member_first(union) if pointers else ""
         if may_be_shown:
-            self.name_the_pointers(union, pointers)
+            self.note_the_pointers(union)
         apart, beside = [], []
         for begin, together in _declared_together(union).items():
             name = self.name_in_the_union(together[0]) + "_packed" * is_packed
@@ -214,23 +209,21 @@ class _Unit:
             is_apart_beside_pointers = has_arrays and not all(map(self._holds_only_pointers, together))
             for member in together:
                 designator = f".{member.get('name')} = " if longest and not apart else ""
-                self.members_apart[member["id"]] = _MemberApart(designator, pointers, is_apart_beside_pointers if may_be_shown else None)
+                self.members_apart[member["id"]] = _MemberApart(designator, is_apart_beside_pointers if may_be_shown else None)
             if is_apart_beside_pointers:
                 start = self.pointers_beside(together[0])
                 beside.append(replace(wrap, closing=f"{wrap.closing} struct {{ {start} }} {START_OF_A_STRUCT}{name};") if start else wrap)
             apart.append(wrap if apart else replace(wrap, opening=f"{wrap.opening}{longest}"))
-        return UnionText(tuple(apart), pointers, tuple(beside) if may_be_shown else None)
+        return UnionText(tuple(apart), tuple(beside) if may_be_shown else None)
 
-    def name_the_pointers(self, union: dict, pointers: frozenset[str]) -> None:
-        self.named.ids.add(union["id"])
-        for member in self.types.second_pointers(union) if len(pointers) > 1 else ():
-            self.named.second_pointers[member].add(listed_pointers(pointers))
+    def note_the_pointers(self, union: dict) -> None:
+        self.with_pointers.names[union["id"]] = union.get("name", UNION)
         size = self.types.layout_of(union)
         for member in members(union):
             layout = self.types.layout(member)
             is_short = size is None or layout is None or layout.size < size.size
             if is_short and any(map(_leads_to_a_record, self.types.held(member).pointers)):
-                self.named.open_links.add(member["id"])
+                self.with_pointers.open_links.add(member["id"])
 
     def set_apart(self, begin: int, name: str, room: str = "") -> Wrap:
         return Wrap(begin, self.end_of_the_declaration(begin), f"{UNION} {{ ", f"{room} char {MARK_OF_AN_ADDED_RECORD}{name}; }};")
@@ -271,4 +264,5 @@ def union_texts(root: dict, text: str) -> UnionTexts:
     for cast in (node for node in written if node.get("castKind") == CAST_TO_A_UNION):
         unit.refuse_a_cast(cast, apart)
     braces = [brace for node in lists for brace in unit.braces_in(node)]
-    return UnionTexts((*apart.values(), *([UnionText(tuple(hidden))] if hidden else []), *braces), pointer_reads(unit.types, unit.named))
+    texts = (*apart.values(), *([UnionText(tuple(hidden))] if hidden else []), *braces)
+    return UnionTexts(texts, frozenset(unit.with_pointers.names.values()), union_owners(unit.types, unit.with_pointers))

@@ -4,9 +4,12 @@ import pytest
 from check_agreement_support import checked_text, whole_program
 from inductive_outcome_support import inductive_outcome
 from library_model_support import symbol_table
-from union_support import check_the_claims_natively, claims, converted, judged, program
+from record_layout_support import layout_project
+from union_support import check_the_claims_natively, claims, judged, program
 
-from leanc.backends.cbmc.operand_conversions import WholeProgram
+from leanc.backends.cbmc.gate import run_cbmc
+from leanc.backends.cbmc.library_models import known_object_model
+from leanc.backends.cbmc.operand_conversions import PointerChecks, WholeProgram
 from leanc.backends.cbmc.symbol_records import misread_unions
 from leanc.backends.inductive.harness_operands import POINTERS_NOT_TOLD
 from leanc.foundation.status import Outcome
@@ -71,13 +74,50 @@ CASES = {
 }
 
 
+OPTIONS = ("--unwind", "5", "--unwinding-assertions", "--object-bits", "10", "--pointer-check", "--bounds-check")
+
+
 def test_pointers_that_keep_their_names_are_read_as_the_compiled_program_does(tmp_path):
     check_the_claims_natively(tmp_path, TYPES, CASES)
     as_written = program(TYPES, CASES, claims(CASES))
-    tells = checked_text(tmp_path, as_written, ()).tells
-    assert {shown for shown in tells.pointers_in_unions if not tells.pointer_reads.leave_the_names_of(frozenset(shown.split(" | ")))} == set()
-    found = judged(tmp_path, CASES, converted(tmp_path, as_written), "--unwind", "5", "--unwinding-assertions", "--object-bits", "10", "--pointer-check", "--bounds-check")
+    read = checked_text(tmp_path, as_written, ())
+    assert read.tells.names_pointers_in_unions and read.tells.unions_with_pointers == {"slot", "union"}
+    found = judged(tmp_path, CASES, whole_program(read), *OPTIONS)
     assert set(found.values()) == {(True, False)}, found
+
+
+IN_PLACE = {
+    "the second pointer": (
+        'struct item item = {(int)v, 0}; struct value a, *p = &a; a.as.item = &item; int seen = p->as.item->number; p->as.text = "xy";',
+        "seen == (int)v && p->as.text[0] == 'x'", "seen == 5",
+    ),
+    "a store": (
+        "int cells[2] = {1, 2}; struct value a, *p = &a; a.as.list.count = 2; a.as.list.cells = cells; for (size_t i = 0; i < p->as.list.count; i++) p->as.list.cells[i] += v % 9;",
+        "cells[0] == 1 + v % 9 && cells[1] == 2 + v % 9", "cells[1] == 2",
+    ),
+    "a block of the heap": (
+        "struct item item = {(int)v, 0}; struct value *p = malloc(sizeof *p); p->as.item = &item; p->as.item->number++; int seen = p->as.item->number; free(p);",
+        "seen == (int)(v + 1) && item.number == seen", "item.number == (int)v",
+    ),
+    "a place of any pointer": ("int cell = 1; struct value a; a.as.list.cells = &cell; put((void **)&a.as.list.cells, &cell, v);", "cell == (int)v", "cell == 1"),
+    "another struct": ("int cell = 1; struct value a, *p = &a; p->as.list.cells = &cell; add(p, v % 9);", "cell == (int)(1 + v % 9)", "cell == 1"),
+}
+RIGHT_WITHOUT_CHECKS = {"a store", "a place of any pointer", "another struct"}
+VIEWS = """union view { const void *raw; const struct other *other; }; struct other { int kind; struct { size_t count; void *cells; } in; };
+static void add(const void *thing, int x) { union view view; view.raw = thing; *(int *)view.other->in.cells += x; }
+static void put(void **place, void *thing, unsigned v) { *place = thing; *(int *)*place = (int)v; }
+"""
+
+
+@pytest.mark.parametrize("checks", [PointerChecks.EVERY_ACCESS, PointerChecks.COPIED_POINTERS])
+def test_the_run_with_pointer_checks_is_right_where_a_pointer_is_followed_in_place(tmp_path, checks):
+    types = TYPES + VIEWS
+    check_the_claims_natively(tmp_path, types, IN_PLACE)
+    read = checked_text(tmp_path, program(types, IN_PLACE, claims(IN_PLACE)), ())
+    assert read.tells.names_pointers_in_unions
+    assert {name for name, held in judged(tmp_path, IN_PLACE, whole_program(read), *OPTIONS).items() if held == (True, False)} == RIGHT_WITHOUT_CHECKS
+    text = whole_program(read.with_pointer_checks(checks)) + known_object_model(checks, read.tells.literals)
+    assert set(judged(tmp_path, IN_PLACE, text, *OPTIONS).values()) == {(True, False)}
 
 
 NODES = """# 1 "src/impl.c"
@@ -90,6 +130,7 @@ TWO_TYPES = "const char *text; Node *operand; struct { long count; const char *n
 MEMBERS = {
     OPERANDS: ({"operand", "pair"}, set()), NAMED: ({"operand", "name", "term"}, {"name", "term"}), TWO_TYPES: ({"text", "operand", "pair"}, set()),
 }
+SEEN = "static int seen(const Node *n) { return n->kind; }"
 MALLOC = "Node *made(void) { return malloc(sizeof(Node)); }"
 IN_USE = {
     "a block with any content": (MALLOC, True),
@@ -99,28 +140,24 @@ IN_USE = {
     "a variable whose union has a value": ("int f(void) { Node n = {.as.number = 1}, m = {1, {2}}; return n.kind + m.kind; }", False),
     "a variable whose union gets a short pointer": ("int f(void) { Node n = {.as.number = 1}, m = {1, {.operand = &n}}; return n.kind + m.kind; }", True),
     "a variable that is cleared": ("int f(void) { Node n = {0}, m = {{0}}; static Node k; return n.kind + k.kind; }", False),
-    "a place of any pointer from a cast": (f"{MALLOC} void put(void **p) {{ *p = 0; }} void g(Node *n) {{ put((void **)&n->as.operand); }}", False),
-    "a place that a function gets": (f"{MALLOC} void put(void *place, void *n) {{ *(void **)place = n; }}", False),
-    "a node seen as another struct": (f"{MALLOC} struct text {{ long n; char *at; }}; char f(Node *n) {{ return *((struct text *)n)->at; }}", False),
-    "a cast to the same pointers": (f"{MALLOC} Node *f(void *p) {{ Node *n = p; return n; }}", True),
-    "a function that compares other structs": (f"{MALLOC} struct text {{ char *at; }}; int f(const void *p, const void *q) {{ const struct text *t = p, *u = q; return *t->at - *u->at; }}", True),
-    "a block of texts": (f"{MALLOC} char **f(void) {{ char **all = malloc(8 * sizeof *all); return all; }}", True),
-    "a null pointer": (f"{MALLOC} int f(Node *n) {{ return n == (void *)0; }}", True),
-    "memory that is given back": (f"{MALLOC} void f(Node *n) {{ free(n); }}", True),
-    "any memory seen as bytes": (f"{MALLOC} unsigned f(const void *p, unsigned long n) {{ const unsigned char *b = p; unsigned h = 0; while (n--) h = h * 31 + *b++; return h; }}", True),
     "a function that calls itself with pointers": (f"{MALLOC} int f(Node *n) {{ Node *next = n; return n->kind ? f(next) : 0; }}", True),
-    "a function that calls itself and holds a node": ("int f(int d) { Node n; n.kind = d; return d ? f(d - 1) : n.kind; }", False),
-    "a node beside a function that calls itself": ("int f(int d) { return d ? f(d - 1) : 0; } int g(int d) { Node n; n.kind = f(d); return n.kind; }", True),
-    "two functions that call each other": ("int f(int d); int g(int d) { return d ? f(d - 1) : 0; } int f(int d) { Node n; n.kind = g(d); return n.kind; }", False),
-    "a parameter": (f"{MALLOC} int f(Node n) {{ return n.kind ? f(n) : 0; }}", False),
+    "a function that calls itself and shows a node": (f"{SEEN} int f(int d) {{ Node n; n.kind = d; return d ? f(d - 1) : seen(&n); }}", False),
+    "a function that calls itself and keeps a node for itself": ("int f(int d) { Node n; n.kind = d; return d ? f(d - 1) : n.kind; }", True),
+    "a node beside a function that calls itself": (f"{SEEN} int f(int d) {{ return d ? f(d - 1) : 0; }} int g(int d) {{ Node n; n.kind = f(d); return seen(&n); }}", True),
+    "two functions that call each other": (f"{SEEN} int f(int d); int g(int d) {{ return d ? f(d - 1) : 0; }} int f(int d) {{ Node n; n.kind = g(d); return seen(&n); }}", False),
+    "a parameter": (f"{MALLOC} int f(const Node *outer, Node n) {{ return n.kind ? f(&n, *outer) : 0; }}", False),
+    "a parameter that nobody shows": (f"{MALLOC} long f(Node n) {{ return n.kind ? f(*n.as.operand) : n.as.number; }}", True),
     "an unnamed object": (f"{MALLOC} int f(int d) {{ const Node *n = &(Node){{0}}; return d ? f(d - 1) : n->kind; }}", False),
-    "a result": (f"{MALLOC} Node one(void); int f(int d) {{ return d ? f(d - 1) : one().kind; }}", False),
+    "a part of an array in a struct": (f"{SEEN} {MALLOC} int f(int d) {{ struct {{ int n; Node all[2]; }} own = {{0}}; return d ? f(d - 1) : seen(own.all + 1); }}", False),
+    "an element that is read": (f"{MALLOC} int f(int d) {{ Node all[2]; all[0].kind = d; return d ? f(d - 1) : all[0].kind; }}", True),
     "a type that is named by an object": (f"{MALLOC} int f(int d, Node *n) {{ __typeof__(*n) own = {{0}}; return d ? f(d - 1, &own) : own.kind; }}", False),
-    "a static object": (f"{MALLOC} int f(int d) {{ static Node n; n.kind = d; return d ? f(d - 1) : n.kind; }}", True),
+    "a static object": (f"{SEEN} {MALLOC} int f(int d) {{ static Node n; n.kind = d; return d ? f(d - 1) : seen(&n); }}", True),
     "a function that others call through a pointer": (
-        "int each(int (*visit)(int), int d) { return visit(d); } int f(int d) { Node n; n.kind = d ? each(f, d - 1) : 0; return n.kind; }", False,
+        f"{SEEN} int each(int (*visit)(int), int d) {{ return visit(d); }} int f(int d) {{ Node n; n.kind = d ? each(f, d - 1) : 0; return seen(&n); }}", False,
     ),
-    "a function that a table names": ("int f(int); int (*const ways[])(int) = {f}; int f(int d) { Node n; n.kind = d ? ways[0](d - 1) : 0; return n.kind; }", False),
+    "a function that a table names": (
+        f"{SEEN} int f(int); int (*const ways[])(int) = {{f}}; int f(int d) {{ Node n; n.kind = d ? ways[0](d - 1) : 0; return seen(&n); }}", False,
+    ),
 }
 
 
@@ -138,29 +175,8 @@ def test_pointers_keep_their_names_where_that_is_safe_and_pays(tmp_path, name, m
     assert (f"{START_OF_A_STRUCT}term;" in text) is (members == NAMED and keeps_names)
     (tmp_path / "unit.i").write_text(text)
     table = symbol_table(tmp_path, "unit.i")
-    assert misread_unions(table, may_name_pointers=read.tells.pointer_reads.may_leave_names) == []
+    assert misread_unions(table, may_name_pointers=read.tells.union_owners.leave_the_names) == []
     assert bool(misread_unions(table, may_name_pointers=False)) is keeps_names
-
-
-READ = {
-    "the first pointer": ("char f(Node *n) { return n->as.text[0]; }", True),
-    "the second pointer": ("int f(Node *n) { return n->as.operand->kind; }", False),
-    "the second pointer behind a cast": ("long f(Node *n) { return *(const long *)n->as.operand; }", False),
-    "the second pointer at an index": ("Node f(Node *n, int i) { return n->as.operand[i]; }", False),
-    "one of two pointers": ("int f(Node *n, Node *m) { return (m ? m : n->as.operand)->kind; }", False),
-    "a pointer at a place of its own": ("char f(Node *n) { return *n->as.pair.name; }", True),
-    "the address of an element": ("Node *f(Node *n, int i) { return &n->as.operand[i]; }", True),
-    "the address of a member": ("int *f(Node *n) { return &n->as.operand->kind; }", True),
-    "the argument of a call": ("int kind(const Node *n) { return n->kind; } int f(Node *n) { return kind(n->as.operand); }", True),
-    "a copy of the pointer": ("int f(Node *n) { const Node *m = n->as.operand; return m->kind; }", True),
-}
-
-
-@pytest.mark.parametrize("name", sorted(READ))
-def test_a_second_pointer_that_is_followed_in_place_sets_the_union_apart(tmp_path, name):
-    code, keeps_names = READ[name]
-    text = converted(tmp_path, f"{NODES.replace('UNION_MEMBERS', TWO_TYPES)}{MALLOC} {code}\n")
-    assert _set_apart(text) == (set() if keeps_names else {"text", "operand", "pair"}), text
 
 
 OPEN = {"unions_that_start_open": frozenset({"n"})}
@@ -169,10 +185,6 @@ OPEN = {"unions_that_start_open": frozenset({"n"})}
 @pytest.mark.parametrize("told, keeps_names", [
     ({}, False),
     (OPEN, True),
-    ({**OPEN, "pointers_read_as_others": frozenset({"struct node *"})}, True),
-    ({**OPEN, "pointers_read_as_others": frozenset({"void *"})}, False),
-    ({**OPEN, "pointers_read_in_place": frozenset({"struct node *"})}, False),
-    ({**OPEN, "pointers_read_in_place": frozenset({"char * | struct node *"})}, True),
     ({**OPEN, "owners_of_unions": frozenset({"f"}), "function_calls": frozenset({"f calls g", "g calls h"})}, True),
     ({**OPEN, "owners_of_unions": frozenset({"f"}), "function_calls": frozenset({"f calls g", "g calls f"})}, False),
     ({**OPEN, "owners_of_unions": frozenset({"g"}), "function_calls": frozenset({"f calls f", "f calls g"})}, True),
@@ -180,15 +192,44 @@ OPEN = {"unions_that_start_open": frozenset({"n"})}
 ])
 def test_one_unit_decides_for_all(tmp_path, told, keeps_names):
     unit = checked_text(tmp_path, f"{NODES.replace('UNION_MEMBERS', OPERANDS)}void put(Node *n) {{ n->as.number = 0; }}\n", ())
-    assert unit.tells.pointers_in_unions == {"struct node *"}
+    assert unit.tells.unions_with_pointers == {"union"} and not unit.tells.names_pointers_in_unions
     assert (ADDED_MEMBER in unit.text_beside(WholeProgram(**told))) is not keeps_names
 
 
 def test_a_function_of_another_unit_can_call_the_owner_again(tmp_path):
     shared = NODES.replace("UNION_MEMBERS", OPERANDS)
-    units = f"{shared}int g(int); int f(int d) {{ Node n; n.kind = g(d); return n.kind; }}\n", f"{shared}int f(int); int g(int d) {{ return d ? f(d - 1) : 0; }}\n"
+    units = f"{shared}int g(int); int seen(Node *); int f(int d) {{ Node n; n.kind = g(d); return seen(&n); }}\n", f"{shared}int f(int); int g(int d) {{ return d ? f(d - 1) : 0; }}\n"
     first, second = (checked_text(tmp_path / str(number), unit, ()).tells for number, unit in enumerate(units))
-    assert first.pointer_reads.may_leave_names and not (first | second).pointer_reads.may_leave_names
+    assert first.names_pointers_in_unions and not (first | second).names_pointers_in_unions
+
+
+FOLLOWED = """#include "w.h"
+#include <stdlib.h>
+struct share { unsigned count; }; struct pair { unsigned low, high; };
+struct node { int kind; union { const struct share *share; const struct pair *pair; } as; };
+static unsigned sum_of(const struct node *node) { return node->kind ? node->as.pair->low + node->as.pair->high : node->as.share->count; }
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    if (count != 4)
+        return 0;
+    const struct pair pair = {table[0], table[1]};
+    struct node *node = malloc(sizeof *node);
+    if (node == NULL)
+        return 0;
+    node->kind = 1;
+    node->as.pair = &pair;
+    unsigned sum = sum_of(node);
+    free(node);
+    return sum == (unsigned)table[0] + CLAIM ? 1 : 9999;
+}
+"""
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("claim, outcome", [("table[1]", Outcome.PASS), ("table[2]", Outcome.FAIL)])
+def test_the_run_with_pointer_checks_gives_the_verdict_of_the_gate(tmp_path, claim, outcome):
+    result = run_cbmc(layout_project(tmp_path, source=FOLLOWED.replace("CLAIM", claim)))
+    assert result.outcome is outcome and "pointers" in result.details["argv"], result.summary
 
 
 POINTED = """#include "tally.h"
@@ -203,7 +244,7 @@ int tally_below(const int *a, int n, int x)
 }
 """
 COUNTDOWN = {"file": "src/tally.c", "line": 8, "invariant": ["left <= n", "0 <= left || left == n"], "assigns": ["left"], "decreases": "left"}
-HOLDING = "static int held(int n) {{ {own}.number = n; return n > 0 ? held(n - 1) : own.number; }}\n"
+HOLDING = "static int held(int n) {{ {own}.number = n; void *shown = &own; return n > 0 && shown ? held(n - 1) : own.number; }}\n"
 HARNESSES = {
     "a union with a pointer": (HOLDING.format(own="union { int number; const int *cell; } own; own"), Outcome.ERROR),
     "a struct of numbers": (HOLDING.format(own="struct { int number; } own; own"), Outcome.PASS),
