@@ -52,7 +52,7 @@ def _functions_with_a_shared_name(tables: Iterable[SymbolTable]) -> frozenset[st
 def told_about_the_loops(gate: CbmcGate, run: CbmcRun, problem: ToolProblem | None) -> ToolProblem | None:
     is_undecided = _left_a_property_undecided(run) and not _violates_a_property(run)
     if stopped_by_a_limit(run) and (problem is not None or is_undecided):
-        remedy = remedy_for_the_loops(met_in(run.output), gate.search, run.smaller, _functions_with_a_shared_name(gate.tables))
+        remedy = remedy_for_the_loops(met_in(run.output), gate.search, run.smaller or gate.smaller_bounds, _functions_with_a_shared_name(gate.tables))
         told = [Diagnostic(tool=TOOL, rule_id=LOOP_BOUNDS_RULE, message=remedy)] if remedy else []
         (problem or gate).diagnostics.extend(told)
     return problem
@@ -80,7 +80,7 @@ def _back_to_the_approved_bounds(gate: CbmcGate, mode: Mode, run: CbmcRun, searc
     gate.use_search(search)
 
 
-def run_at_the_needed_bounds(gate: CbmcGate, mode: Mode, run_once: Callable[[], TriedRun], *, is_a_short_try: bool = False) -> TriedRun:
+def run_at_the_needed_bounds(gate: CbmcGate, mode: Mode, run_once: Callable[[], TriedRun], loops_can_be_the_cost: Callable[[CbmcRun], bool]) -> TriedRun:
     run, problem = run_once()
     if run.smaller:
         if _shows_its_bounds(run, problem):
@@ -88,12 +88,12 @@ def run_at_the_needed_bounds(gate: CbmcGate, mode: Mode, run_once: Callable[[], 
         _back_to_the_approved_bounds(gate, mode, run, gate.search.after_a_run_at_its_bounds(run.output))
         run, problem = run_once()
     if not run.proc.stopped:
-        if not stopped_by_a_limit(run) or (problem is None and _violates_a_property(run)) or (is_a_short_try and run.proc.timed_out):
+        if not stopped_by_a_limit(run) or (problem is None and _violates_a_property(run)) or not loops_can_be_the_cost(run):
             return run, problem
         _search_after_the_limit(gate, mode, run)
     if gate.search is None or gate.search.end is not SearchEnd.FOUND:
         return run, problem
-    gate.use_bounds(gate.search.tried)
+    gate.use_the_found_bounds()
     gate.note(SMALLER_BOUNDS_USED.format(mode=mode, bounds=listed_bounds(gate.smaller_bounds)))
     run, problem = run_once()
     if _shows_its_bounds(run, problem):

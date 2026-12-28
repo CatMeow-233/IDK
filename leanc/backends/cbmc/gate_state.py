@@ -47,7 +47,7 @@ from leanc.backends.cbmc.loop_bounds import BoundsSearch, SearchBeside, SearchEn
 from leanc.backends.cbmc.object_sizes import BlocksOfAnySize, blocks_of_any_size, object_sizes
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
-from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
+from leanc.backends.cbmc.second_solver import how_it_ran, own_solver_s, solver_name, solver_statements
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.cbmc.text_agreement import TextProblem
@@ -165,6 +165,7 @@ class CbmcGate:
     assigned_conditions: list[AssignedCondition] = field(default_factory=list)
     harness_conditions: list[AssignedCondition] = field(default_factory=list)
     search: BoundsSearch | None = None
+    used_s: float = 0.0
 
     @classmethod
     def start(cls, ctx: BackendContext) -> CbmcGate:
@@ -295,6 +296,10 @@ class CbmcGate:
         if smaller != self.smaller_bounds:
             self.inputs = replace(self.inputs, smaller_bounds=dict(smaller), zeros_are_known=None)
 
+    def use_the_found_bounds(self) -> None:
+        if self.search is not None and self.search.end is SearchEnd.FOUND:
+            self.use_bounds(self.search.tried)
+
     @property
     def stops_at_a_refused_call(self) -> bool:
         return any(call["function"] in TEXT_WRITERS for call in self.details["library_models"]["refused"])
@@ -380,6 +385,7 @@ class CbmcGate:
         record = self.reserved.pop(mode)
         inputs, beside = self.inputs.for_mode(mode), self.search_beside(mode)
         run = execute_cbmc(self.ctx, mode, limits or self.limits, inputs, record.log_name, selected, self.smaller_bounds, beside)
+        self.used_s += own_solver_s(run.proc)
         self.invocations.insert(record.position, run.invocation)
         if run.proc.beside is not None:
             self.record_search(run.proc.beside, record.position + 1)
@@ -398,6 +404,7 @@ class CbmcGate:
         return run
 
     def record_search(self, search: BoundsSearch, position: int) -> None:
+        self.used_s += sum(proc.cpu_s for proc in search.rounds)
         self.invocations[position:position] = [proc.to_invocation(TOOL, note=SEARCH_NOTE) for proc in search.rounds]
         self.use_search(search)
 

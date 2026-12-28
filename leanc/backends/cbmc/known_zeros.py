@@ -21,6 +21,7 @@ def limits_before_the_first_run(gate: CbmcGate) -> Limits:
 
 def listed_byte_operations(gate: CbmcGate, limits: Limits, argv: list[str]) -> str | ToolProblem:
     proc = gate.ctx.run(argv, limits=replace(limits, drops_indentation=argv[-1] == JSON_OUTPUT), cwd=snapshot_cwd(gate.ctx))
+    gate.used_s += proc.cpu_s
     gate.invocations.append(proc.to_invocation(TOOL))
     return auxiliary_run_problem(f"cbmc ({BYTE_OPERATIONS})", proc, limits) or proc.stdout
 

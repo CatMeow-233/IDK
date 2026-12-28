@@ -5,7 +5,7 @@ from functools import partial
 
 from leanc.backends.cbmc.block_size_search import cpu_s_of_the_first_try, limits_of_the_first_try
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
-from leanc.backends.cbmc.bounded_runs import TriedRun, shown_bounds
+from leanc.backends.cbmc.bounded_runs import shown_bounds
 from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
@@ -274,15 +274,6 @@ def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits)
         gate.start_ahead("coverage")
 
 
-def _verify(gate: CbmcGate, harness_text: str) -> TriedRun:
-    tried = run_for_the_verdict(gate, "verify", partial(_start_solver_runs, gate, harness_text))
-    _, problem = tried
-    if problem is None or problem.outcome is Outcome.TIMEOUT or not gate.use_blocks_of_bytes():
-        return tried
-    _start_solver_runs(gate, harness_text, limits_of_the_first_try(gate))
-    return _verify(gate, harness_text)
-
-
 def run_cbmc(ctx: BackendContext) -> StageResult:
     gate = CbmcGate.start(ctx)
     verification = ctx.spec.verification
@@ -317,7 +308,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         use_blocks_that_hold_every_store(gate)
         _start_solver_runs(gate, harness_text, limits_of_the_first_try(gate))
         beside = _checks_beside_the_verify_run(gate, inputs, harness_table, editable_tables)
-    verify_run, problem = _verify(gate, harness_text)
+    verify_run, problem = run_for_the_verdict(gate, "verify", partial(_start_solver_runs, gate, harness_text))
     if problem:
         return gate.stopped(problem)
     if isinstance(tables, ToolProblem):

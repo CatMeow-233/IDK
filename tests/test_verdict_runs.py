@@ -8,7 +8,8 @@ from typing import NamedTuple
 
 import pytest
 from front_end_words_support import run_in
-from record_layout_support import HARNESS, layout_project, tally_source
+from record_layout_support import layout_project, tally_source
+from verdict_runs_support import ALREADY_OVER, EVERY_PART, EVERY_PART_HARNESS
 
 from leanc.backends.cbmc import block_size_search, exact_stores, gate_state, known_objects, known_zeros, run_cbmc, verdict_runs
 from leanc.backends.cbmc.argv import CHECK_FLAGS, SHOW_BYTE_OPERATIONS, VERIFY_MODES
@@ -26,7 +27,7 @@ from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL, OUTSIDE_THE_NAME
 from leanc.rules.union_arrays import LONG_ARRAY_IN_A_UNION
 from leanc.toolchain.tools import find_cbmc
 
-ALREADY_OVER, BY_SIZE = 0.001, "heap blocks whose size"
+BY_SIZE = "heap blocks whose size"
 HOLDS, FAILS = "SUCCESS", "FAILURE"
 CLAIM = {"property": "main.assertion.1", "description": "assertion x > 0", "status": HOLDS}
 SIZE = {"property": "malloc.assertion.1", "description": BLOCK_SIZE_CHECK, "status": HOLDS}
@@ -42,9 +43,9 @@ def _results(*checks: dict, **changed: str) -> list[dict]:
 @pytest.fixture
 def gate(tmp_path, monkeypatch) -> CbmcGate:
     gate = CbmcGate.start(layout_project(tmp_path, source=tally_source("")))
-    gate.inputs = ProgramInputs(as_preprocessed=(), verify=(), vacuity=(), sites=())
+    gate.inputs = ProgramInputs(as_preprocessed=(), verify=("w.i",), vacuity=(), sites=())
     gate.models = LibraryModels(("malloc",), WITH_ANY_SIZE, with_blocks_by_size=lambda sizes: BY_LISTED_SIZE)
-    monkeypatch.setattr(block_size_search, "_found_sizes", lambda *_: FoundSizes({"malloc": (1, 2)}, 1))
+    monkeypatch.setattr(verdict_runs, "found_sizes", lambda *_: FoundSizes({"malloc": (1, 2)}, 1))
     monkeypatch.setattr(verdict_runs, "long_union_problem_in", lambda *_: None)
     return gate
 
@@ -131,38 +132,12 @@ def _sources(directory: str) -> list[str]:
 
 def test_no_other_code_starts_a_run_for_the_verdict_or_reads_its_results():
     package = str(Path(verdict_runs.__file__).parent)
-    for call in ("gate.results_that_count(", "return run_by_block_sizes("):
+    for call in ("gate.results_that_count(", "run_at_the_needed_bounds(self."):
         assert sum(text.count(call) for text in _sources(package)) == 1, call
     started = [mode for mode in VERIFY_MODES for text in _sources(package) if f'execute_checked("{mode}"' in text or f'execute("{mode}"' in text]
     assert started == [] and sum(text.count("run_for_the_verdict(gate, ") for text in _sources(package)) == len(VERIFY_MODES)
 
 
-EVERY_PART = """#include <stdlib.h>
-#include <string.h>
-#include "w.h"
-struct totals { unsigned long sum; unsigned count, last; };
-struct summary { unsigned count, last; };
-struct entry { char name[4]; unsigned used; };
-struct view { char *name; };
-unsigned w_tally(const unsigned char *table, size_t count)
-{
-    union { struct entry *p; unsigned long bits; } from, to;
-    struct totals totals = {1, 0, 0};
-    struct summary summary = {table[0] % 2u, 0};
-    *(struct summary *)((char *)&totals + 4) = summary;
-    from.p = calloc((totals.sum >> 32) + 1, sizeof(struct entry));
-    if (from.p == NULL) {
-        return 0;
-    }
-    from.p->used = 7;
-    to.bits = from.bits;
-    struct view view = {to.p[totals.sum >> 32].name};
-    strcat(view.name, count > 2 ? "LONGEST" : "a");
-    unsigned total = from.p->used;
-    free(from.p);
-    return total;
-}
-"""
 CHECKS_OF_THE_POINTERS = {NOT_NULL, KNOWN_OBJECT}
 LISTINGS_WITH_OTHER_BLOCKS = 4
 
@@ -224,8 +199,7 @@ def _properties(place: Path) -> set[tuple[str, str, str]]:
 def test_every_text_for_the_verdict_holds_every_check_of_the_one_before(tmp_path, monkeypatch, longest, outcome):
     monkeypatch.setattr(block_size_search, "FIRST_TRY_S", ALREADY_OVER)
     recorded, decided = _recorded(monkeypatch, tmp_path / "texts"), _recorded_decisions(monkeypatch)
-    harness = HARNESS.replace("total <= 4u * 255u", "total == 7")
-    result: StageResult = run_cbmc(layout_project(tmp_path, source=EVERY_PART.replace("LONGEST", longest), harness=harness))
+    result: StageResult = run_cbmc(layout_project(tmp_path, source=EVERY_PART.replace("LONGEST", longest), harness=EVERY_PART_HARNESS))
     assert result.outcome is outcome, result.summary
     assert (OUTSIDE_THE_NAMED_ARRAY in {failure.description for failure in result.failures}) == (outcome is Outcome.FAIL)
     assert [(run.mode, run.is_listed) for run in recorded] == [
@@ -252,6 +226,5 @@ def test_a_union_with_a_long_array_that_only_a_later_text_holds_gives_no_verdict
         return inputs
 
     monkeypatch.setattr(module, changes_the_text, with_a_union)
-    harness = HARNESS.replace("total <= 4u * 255u", "total == 7")
-    result = run_cbmc(layout_project(tmp_path, source=EVERY_PART.replace("LONGEST", "abc"), harness=harness))
+    result = run_cbmc(layout_project(tmp_path, source=EVERY_PART.replace("LONGEST", "abc"), harness=EVERY_PART_HARNESS))
     assert result.outcome is Outcome.ERROR and LONG_ARRAY_IN_A_UNION in result.summary and "union late" in result.summary, result.summary

@@ -4,8 +4,9 @@ import re
 
 from leanc.backends.cbmc.output import MESSAGE_TEXT_KEY, CbmcOutput
 
+_ALL_UNWOUND_RE = re.compile(r"size of program expression: (?P<program_steps>\d+) steps")
 _FIGURES = (
-    re.compile(r"size of program expression: (?P<program_steps>\d+) steps"),
+    _ALL_UNWOUND_RE,
     re.compile(r"Generated \d+ VCC\(s\), (?P<conditions>\d+) remaining"),
     re.compile(r"(?P<variables>\d+) variables, (?P<clauses>\d+) clauses"),
 )
@@ -34,6 +35,10 @@ def cost_figures(output: CbmcOutput) -> dict[str, int]:
             if found := pattern.match(text):
                 figures.update({name: int(value) for name, value in found.groupdict().items()})
     return figures
+
+
+def unwound_every_loop(output: CbmcOutput) -> bool:
+    return any(_ALL_UNWOUND_RE.match(text) for text in _texts(output))
 
 
 def stopped_in_the_solver(output: CbmcOutput) -> bool:

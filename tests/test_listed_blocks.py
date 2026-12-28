@@ -8,7 +8,7 @@ import pytest
 from library_model_support import run_tool, symbol_table
 from native_replay_support import SIMPLE, replay_project
 
-from leanc.backends.cbmc import block_size_search, gate_state, run_cbmc
+from leanc.backends.cbmc import block_size_search, bounded_runs, gate_state, run_cbmc
 from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc.argv import block_sizes_argv
 from leanc.backends.cbmc.execution import execute_cbmc
@@ -322,6 +322,7 @@ def test_blocks_of_any_size_decide_where_the_list_does_not(tmp_path, needs_cbmc,
 
 def _record_limits(monkeypatch, *, any_size_runs_out: bool) -> list[float]:
     given: list[float] = []
+    monkeypatch.setattr(bounded_runs, "SHARE_OF_THE_TIME_LIMIT", 0)
 
     def execute(ctx, mode, limits, inputs, *rest):
         run = execute_cbmc(ctx, mode, limits, inputs, *rest)

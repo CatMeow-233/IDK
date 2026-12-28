@@ -19,6 +19,7 @@ __all__ = [
     "answered_in_full",
     "answers",
     "how_it_ran",
+    "own_solver_s",
     "second_solver",
     "solver_name",
     "solver_statements",
@@ -86,6 +87,13 @@ def _cadical(ctx: BackendContext) -> str:
 
 def solver_name(ctx: BackendContext, proc: ProcResult) -> str:
     return _cadical(ctx) if EXTERNAL_SOLVER_FLAG in proc.display_argv else OWN_SOLVER
+
+
+def own_solver_s(proc: ProcResult) -> float:
+    earlier_s = sum(run.cpu_s for run in proc.earlier)
+    if EXTERNAL_SOLVER_FLAG in proc.display_argv:
+        return earlier_s
+    return proc.cpu_s - sum(run.cpu_s for run in proc.earlier if EXTERNAL_SOLVER_FLAG in run.display_argv)
 
 
 def how_it_ran(ctx: BackendContext, proc: ProcResult) -> str:

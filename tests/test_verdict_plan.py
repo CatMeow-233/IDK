@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field, replace
+from itertools import product
+from pathlib import Path
+
+import pytest
+from loop_bounds_support import ENDED, command, message, unwinding_results, verification
+from record_layout_support import layout_project, tally_source
+
+from leanc.backends.cbmc import bounded_runs, verdict_runs
+from leanc.backends.cbmc.block_size_search import COSTLY_ARRAYS_S, FIRST_TRY_S, LISTED_TRY_S, MOST_BLOCKS_AT_ONCE
+from leanc.backends.cbmc.execution import CbmcRun, tool_problem
+from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, LibraryModels
+from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK, FoundSizes
+from leanc.backends.cbmc.loop_bounds import FREE_SEARCH_S, BoundsSearch, SearchEnd
+from leanc.backends.cbmc.output import CbmcOutput
+from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.verdict_runs import run_for_the_verdict, time_of_a_step_s
+from leanc.foundation.models import ToolInvocation
+from leanc.foundation.runner import ProcResult
+
+ANY_SIZE, LISTED = "any size", "listed sizes"
+APPROVED, SMALLER = "approved", "smaller"
+LOOP = "f.0"
+FOUND = {LOOP: 4}
+TIME_LIMIT_S = 90.0
+OUT_OF_MEMORY = "Out of memory"
+MEMORY, NEVER = -1.0, math.inf
+HOLDS, FAILS = "SUCCESS", "FAILURE"
+CLAIM = {"property": "main.assertion.1", "description": "assertion x > 0", "status": HOLDS}
+SIZE = {"property": "malloc.assertion.1", "description": BLOCK_SIZE_CHECK, "status": HOLDS}
+OTHER_SIZE = {"property": "leanc_library_other_size.assertion.1", "description": OTHER_SIZE_CHECK, "status": HOLDS}
+TEXTS = tuple(product((ANY_SIZE, LISTED), (APPROVED, SMALLER)))
+
+
+@dataclass
+class Program:
+    gate: CbmcGate
+    needs_s: dict[tuple[str, str], float]
+    found_beside_s: float = NEVER
+    is_found_after_a_limit: bool = False
+    sizes: FoundSizes | None = field(default_factory=lambda: FoundSizes({"malloc": (1, 2)}, 1))
+    arrays_s: float = COSTLY_ARRAYS_S
+    list_is_complete: bool = True
+    needed_bound: int = FOUND[LOOP]
+    ran: list[tuple[str, str, float]] = field(default_factory=list)
+
+    def _finds_bounds(self) -> None:
+        search = BoundsSearch(command(verification()), verification(), tried=dict(FOUND), end=SearchEnd.FOUND)
+        self.gate.use_search(search)
+
+    def _results(self, blocks: str) -> list[dict]:
+        listed = [OTHER_SIZE | {"status": HOLDS if self.list_is_complete else FAILS}] if blocks == LISTED else []
+        return [CLAIM, SIZE, *listed, *unwinding_results({LOOP: self.gate.smaller_bounds.get(LOOP, 40) >= self.needed_bound})]
+
+    def execute_checked(self, mode, limits):
+        gate = self.gate
+        blocks, bounds = LISTED if gate.models.sizes_are_listed else ANY_SIZE, SMALLER if gate.smaller_bounds else APPROVED
+        self.ran.append((blocks, bounds, limits.timeout_s))
+        needs_s = self.needs_s[blocks, bounds]
+        texts, errors, results = [message(LOOP, cut=True), ENDED, f"Runtime Post-process: {self.arrays_s}s"], [], None
+        searches = bounds == APPROVED and (gate.search is None or gate.search.end is None)
+        is_found = searches and self.found_beside_s < min(limits.timeout_s, 1.0 if needs_s == MEMORY else needs_s)
+        if is_found:
+            used_s = self.found_beside_s
+            self._finds_bounds()
+        elif needs_s == MEMORY:
+            used_s, errors = 1.0, [{"messageText": OUT_OF_MEMORY, "messageType": "ERROR"}]
+        else:
+            used_s = min(needs_s, limits.timeout_s)
+            results = self._results(blocks) if needs_s <= limits.timeout_s else None
+        is_over_time = not is_found and needs_s > limits.timeout_s
+        proc = ProcResult([], "/", 0, None, is_over_time, False, used_s, "", "", cpu_s=used_s, stopped=is_found)
+        gate.used_s += used_s
+        output = CbmcOutput([{"messageText": text} for text in texts], results=results, errors=errors)
+        run = CbmcRun(mode, [], proc, Path(), "", output, ToolInvocation(tool="cbmc", argv=[], cwd="/"), dict(gate.smaller_bounds))
+        return run, tool_problem(run, limits, gate.ctx, expect="result")
+
+    def search_after_the_limit(self, gate, *_):
+        gate.used_s += FREE_SEARCH_S
+        if self.is_found_after_a_limit and (gate.search is None or gate.search.end is None):
+            self._finds_bounds()
+
+
+@pytest.fixture(scope="module")
+def begun(tmp_path_factory) -> CbmcGate:
+    return CbmcGate.start(layout_project(tmp_path_factory.mktemp("plan"), source=tally_source("")))
+
+
+@pytest.fixture
+def program(begun, monkeypatch):
+    def made(needs: dict[tuple[str, str], float], **known) -> Program:
+        gate = replace(begun, limits=replace(begun.limits, timeout_s=TIME_LIMIT_S), details={**begun.details, "notes": [], "loop_bounds": {}}, search=None, used_s=0.0)
+        gate.diagnostics = []
+        gate.inputs = ProgramInputs(as_preprocessed=(), verify=(), vacuity=(), sites=())
+        gate.models = LibraryModels(("malloc",), ANY_SIZE, with_blocks_by_size=lambda sizes: LISTED)
+        simulated = Program(gate, needs, **known)
+
+        def found_sizes(*_):
+            gate.used_s += 1
+            return simulated.sizes
+
+        monkeypatch.setattr(gate, "execute_checked", simulated.execute_checked)
+        monkeypatch.setattr(verdict_runs, "found_sizes", found_sizes)
+        monkeypatch.setattr(bounded_runs, "_search_after_the_limit", simulated.search_after_the_limit)
+        return simulated
+
+    monkeypatch.setattr(CbmcGate, "replace_models", lambda gate, models, note: setattr(gate, "models", models) or gate.note(note))
+    monkeypatch.setattr(verdict_runs, "long_union_problem_in", lambda *_: None)
+    monkeypatch.setattr(verdict_runs, "keep_the_zeros", lambda gate: None)
+    return made
+
+
+def _needs(*seconds: float) -> dict[tuple[str, str], float]:
+    return dict(zip(TEXTS, seconds))
+
+
+SHORT, LISTED_TRY, FULL = FIRST_TRY_S, LISTED_TRY_S, TIME_LIMIT_S
+PLANS = {
+    "ends in the short try": (_needs(3, 1, 1, 1), {}, [(ANY_SIZE, APPROVED, SHORT)]),
+    "bounds beside the short try": (_needs(NEVER, 2, 3, 1), {"found_beside_s": 3}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT)]),
+    "the arrays are cheap": (_needs(50, 20, 3, 1), {"arrays_s": 0.5}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL)]),
+    "the arrays are dear": (_needs(50, 20, 3, 1), {}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY)]),
+    "bounds beside the listed blocks": (
+        _needs(NEVER, NEVER, NEVER, 9), {"found_beside_s": 5.5}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY), (LISTED, SMALLER, LISTED_TRY)],
+    ),
+    "bounds after the listed blocks ran out of memory": (
+        _needs(NEVER, NEVER, MEMORY, 9), {"is_found_after_a_limit": True},
+        [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY), (LISTED, SMALLER, LISTED_TRY)],
+    ),
+    "only blocks of any size at the bounds of the listed ones": (
+        _needs(NEVER, 60, NEVER, MEMORY), {"found_beside_s": 5.5},
+        [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY), (LISTED, SMALLER, LISTED_TRY), (ANY_SIZE, SMALLER, FULL)],
+    ),
+    "a long run with listed blocks": (
+        _needs(NEVER, NEVER, 70, NEVER), {},
+        [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY), (ANY_SIZE, APPROVED, FULL), (LISTED, APPROVED, FULL)],
+    ),
+    "no list of sizes": (_needs(60, 1, 1, 1), {"sizes": None}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL)]),
+    "many blocks": (
+        _needs(NEVER, 1, 8, 1), {"sizes": FoundSizes({"malloc": (1,)}, MOST_BLOCKS_AT_ONCE + 1)},
+        [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL), (LISTED, APPROVED, FULL)],
+    ),
+    "the first try runs out of memory": (_needs(MEMORY, 1, 60, 1), {}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, FULL)]),
+    "an incomplete list": (
+        _needs(60, 1, 1, 1), {"list_is_complete": False}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY), (ANY_SIZE, APPROVED, FULL)],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_the_order_of_the_runs_for_a_verdict(program, name):
+    needs, known, runs = PLANS[name]
+    simulated = program(needs, **known)
+    run, problem = run_for_the_verdict(simulated.gate, "verify")
+    assert simulated.ran == runs and problem is None
+    assert [result["property"] for result in run.output.results] == [CLAIM["property"], "f.unwind.0"]
+
+
+def _ends_within(program: Program, blocks: str, bounds: str, limit_s: float) -> bool:
+    return 0 <= program.needs_s[blocks, bounds] <= limit_s
+
+
+DEAR = (3.0, 30.0, 80.0, NEVER, MEMORY)
+COSTS = [(approved, smaller) for place, approved in enumerate(DEAR) for smaller in DEAR[: place + 1]]
+HOW_BOUNDS_ARE_FOUND = ({}, {"found_beside_s": 3.0}, {"found_beside_s": 20.0}, {"is_found_after_a_limit": True})
+
+
+@pytest.mark.parametrize("known", HOW_BOUNDS_ARE_FOUND, ids=str)
+@pytest.mark.parametrize("arrays_s", [0.0, COSTLY_ARRAYS_S])
+def test_no_answer_is_lost_and_no_run_is_made_twice_in_the_time_of_a_step(program, known, arrays_s):
+    for of_any_size, listed in product(COSTS, repeat=2):
+        seconds = (*of_any_size, *listed)
+        simulated = program(_needs(*seconds), arrays_s=arrays_s, **known)
+        _, problem = run_for_the_verdict(simulated.gate, "verify")
+        reached = {(blocks, bounds) for blocks, bounds, _ in simulated.ran}
+        assert problem is None or not any(_ends_within(simulated, *text, TIME_LIMIT_S) for text in reached), (seconds, simulated.ran)
+        assert problem is None or {blocks for blocks, _ in reached} == {ANY_SIZE, LISTED}, (seconds, simulated.ran)
+        assert problem is None or not simulated.is_found_after_a_limit or SMALLER in {bounds for _, bounds in reached}, (seconds, simulated.ran)
+        limits = {text: [limit_s for *ran, limit_s in simulated.ran if tuple(ran) == text] for text in reached}
+        assert all(sorted(set(given)) == given for given in limits.values()), (seconds, simulated.ran)
+        assert simulated.gate.used_s <= time_of_a_step_s(TIME_LIMIT_S), (seconds, simulated.ran)
+        assert problem is None or simulated.gate.models.text == ANY_SIZE

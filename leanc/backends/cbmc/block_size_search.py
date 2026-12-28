@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 
 from leanc.backends.cbmc.argv import block_sizes_argv, build_cbmc_argv
@@ -13,7 +12,19 @@ from leanc.backends.cbmc.listed_blocks import NOTED_SIZE_PROPERTIES, FoundSizes,
 from leanc.backends.cbmc.program_inputs import texts_that_note_sizes
 from leanc.foundation.runner import Limits
 
-__all__ = ["cpu_s_of_the_first_try", "limits_of_the_first_try", "ran_out", "run_by_block_sizes"]
+__all__ = [
+    "FIRST_TRY_S",
+    "LISTED_TRY_S",
+    "SEARCH_S",
+    "are_few",
+    "arrays_are_the_cost",
+    "cpu_s_of_the_first_try",
+    "found_sizes",
+    "limits_of_the_first_try",
+    "ran_out",
+    "seconds_of_a_listed_try",
+    "use_blocks_by_size",
+]
 
 FIRST_TRY_S, COSTLY_ARRAYS_S, SEARCH_S, LISTED_TRY_S = 5.0, 1.0, 10.0, 40.0
 MOST_BLOCKS_AT_ONCE = 80
@@ -34,8 +45,16 @@ def limits_of_the_first_try(gate: CbmcGate) -> Limits:
     return _for_at_most(gate.limits, FIRST_TRY_S)
 
 
+def seconds_of_a_listed_try(gate: CbmcGate) -> float:
+    return min(gate.limits.timeout_s, LISTED_TRY_S)
+
+
 def cpu_s_of_the_first_try(gate: CbmcGate) -> float:
     return FIRST_TRY_S if gate.models is not None and gate.models.sizes_are_listed else 0.0
+
+
+def are_few(found: FoundSizes | None) -> bool:
+    return found is not None and found.most_blocks <= MOST_BLOCKS_AT_ONCE
 
 
 def ran_out(tried: TriedRun) -> bool:
@@ -43,56 +62,22 @@ def ran_out(tried: TriedRun) -> bool:
     return problem is not None and (run.proc.timed_out or ran_out_of_memory(run))
 
 
-def _arrays_are_the_cost(run: CbmcRun) -> bool:
+def arrays_are_the_cost(run: CbmcRun) -> bool:
     seconds = seconds_on_the_arrays(run.output)
     return seconds is None or seconds >= COSTLY_ARRAYS_S
 
 
-def _found_sizes(gate: CbmcGate, models: LibraryModels) -> FoundSizes | None:
+def found_sizes(gate: CbmcGate, models: LibraryModels) -> FoundSizes | None:
     ctx, limits = gate.ctx, _for_at_most(gate.limits, SEARCH_S)
     texts = texts_that_note_sizes(ctx, gate.inputs, models.with_blocks_by_size(None))
     argv = block_sizes_argv(build_cbmc_argv(ctx, mode="vacuity", inputs=texts, selected=NOTED_SIZE_PROPERTIES, smaller=gate.smaller_bounds))
     proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
+    gate.used_s += proc.cpu_s
     gate.invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, SEARCH_LOG)))
     return sizes_that_occur(proc.stdout)
 
 
-def _by_size(models: LibraryModels, found: FoundSizes, of_any_size: LibraryModels) -> LibraryModels:
-    text = models.with_blocks_by_size(found.sizes)
-    return replace(of_any_size, text=text, with_blocks_of_bytes=None, of_any_size=of_any_size)
-
-
-def run_by_block_sizes(gate: CbmcGate, tried: TriedRun, run_again: Callable[[Limits], TriedRun]) -> TriedRun:
-    models = gate.models
-    if models is None or models.with_blocks_by_size is None:
-        return tried
-    of_any_size = replace(models, with_blocks_by_size=None)
-    had_the_full_limit = not tried[0].proc.timed_out or limits_of_the_first_try(gate) == gate.limits
-
-    def by_size(sizes: FoundSizes, limits: Limits) -> TriedRun:
-        gate.replace_models(_by_size(models, sizes, of_any_size), LISTED_SIZES.format(sizes=sizes.describe()))
-        listed = run_again(limits)
-        if listed[1] is not None:
-            gate.use_blocks_of_any_size()
-        return listed
-
-    gate.models = of_any_size
-    gate.ctx.pool.discard()
-    if not had_the_full_limit and not _arrays_are_the_cost(tried[0]):
-        tried, had_the_full_limit = run_again(gate.limits), True
-        if not ran_out(tried):
-            return tried
-        gate.ctx.pool.discard()
-    found = _found_sizes(gate, models)
-    if not had_the_full_limit:
-        if found is not None and found.most_blocks <= MOST_BLOCKS_AT_ONCE:
-            listed = by_size(found, _for_at_most(gate.limits, LISTED_TRY_S))
-            if listed[1] is None:
-                return listed
-            if not listed[0].proc.timed_out or gate.limits.timeout_s <= LISTED_TRY_S:
-                found = None
-        tried = run_again(gate.limits)
-    if found is None or not ran_out(tried):
-        return tried
-    listed = by_size(found, gate.limits)
-    return listed if listed[1] is None else tried
+def use_blocks_by_size(gate: CbmcGate, models: LibraryModels, found: FoundSizes) -> None:
+    text, of_any_size = models.with_blocks_by_size(found.sizes), replace(models, with_blocks_by_size=None)
+    listed = replace(of_any_size, text=text, with_blocks_of_bytes=None, of_any_size=of_any_size)
+    gate.replace_models(listed, LISTED_SIZES.format(sizes=found.describe()))

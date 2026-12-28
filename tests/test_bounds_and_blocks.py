@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+from loop_bounds_support import search_at_once, search_of, used_bounds
+from verdict_runs_support import ALREADY_OVER, OBJECT_BITS, RIGHT, WRONG, bounds_of, every_part, recorded_steps
+
+from leanc.backends.cbmc import block_size_search, known_zeros, run_cbmc
+from leanc.backends.cbmc.argv import JSON_OUTPUT, NO_SELF_LOOPS_TO_ASSUMPTIONS, UNWINDING_ASSERTIONS, VERIFY_MODES
+from leanc.backends.cbmc.loop_bounds import SearchEnd
+from leanc.backends.cbmc.lost_stores import names_a_byte_twice
+from leanc.backends.cbmc.program_inputs import KNOWN_ZEROS_DIR
+from leanc.foundation.runner import ProcResult
+from leanc.foundation.status import Outcome
+
+pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+
+STEPS = {"verify", "stores", "pointers", "bounds", "bytes", "sizes", "properties", "vacuity", "sliced", "coverage"}
+WITHOUT_UNWINDING_ASSERTIONS = {"sizes", "coverage"}
+LIMITS = {
+    "the time": {"timed_out": True, "time_limit": "1 s of CPU time", "exit_code": None, "signal": 9},
+    "the memory": {"stderr": "terminate called after throwing an instance of 'std::bad_alloc'", "exit_code": 134},
+    "the output": {"output_truncated": True, "exit_code": None, "signal": 9},
+    "a killed process": {"exit_code": None, "signal": 9},
+}
+
+
+def _cut_short(result: ProcResult, limit: str) -> ProcResult:
+    return replace(result, stdout=result.stdout[: 2 * len(result.stdout) // 3], **LIMITS[limit])
+
+
+def _with_every_step(monkeypatch, first_try_s: float) -> None:
+    search_at_once(monkeypatch)
+    monkeypatch.setattr(block_size_search, "FIRST_TRY_S", first_try_s)
+
+
+def test_every_step_carries_the_options_of_every_other_one(tmp_path, monkeypatch):
+    _with_every_step(monkeypatch, ALREADY_OVER)
+    ran = recorded_steps(monkeypatch, lambda step, result: _cut_short(result, "the time") if step == "vacuity" else result)
+    result = run_cbmc(every_part(tmp_path))
+    assert result.outcome is Outcome.PASS and {step for step, *_ in ran} == STEPS, result.summary
+    for step, _, command in ran:
+        argv = command.argv
+        assert argv[argv.index("--object-bits") + 1] == str(OBJECT_BITS), step
+        assert command.limits.drops_indentation or JSON_OUTPUT not in argv or step == "properties", step
+        assert (UNWINDING_ASSERTIONS in argv) == (step not in WITHOUT_UNWINDING_ASSERTIONS), step
+        assert (NO_SELF_LOOPS_TO_ASSUMPTIONS in argv) == (step != "coverage"), step
+    used = used_bounds(result)
+    of_the_verdict, of_the_first = used["pointers"], used["stores"]
+    assert of_the_verdict and used["vacuity"] == used["sliced"] == of_the_verdict and used["coverage"] == of_the_first
+    assert {listed for step, listed, _ in ran if step in ("vacuity", "sliced", "coverage")} == {ran[-1][1]}
+
+
+@pytest.mark.parametrize("first_try_s", [ALREADY_OVER, 60.0], ids=["listed sizes", "any size"])
+def test_the_zeros_are_judged_at_the_bounds_of_the_run_that_knows_them(tmp_path, monkeypatch, first_try_s):
+    judged = []
+
+    def recorded(argv, *rest):
+        answer = names_a_byte_twice(argv, *rest)
+        judged.append(([unit for unit in argv if unit.endswith(".i")], bounds_of(argv), answer))
+        return answer
+
+    _with_every_step(monkeypatch, first_try_s)
+    monkeypatch.setattr(known_zeros, "names_a_byte_twice", recorded)
+    ran = recorded_steps(monkeypatch)
+    result = run_cbmc(every_part(tmp_path))
+    assert result.outcome is Outcome.PASS and search_of(result)["end"] == SearchEnd.FOUND.value, result.summary
+    known = [([unit for unit in command.argv if unit.endswith(".i")], bounds_of(command.argv), False) for step, _, command in ran if step in VERIFY_MODES]
+    known = [run for run in known if any(KNOWN_ZEROS_DIR in unit for unit in run[0])]
+    assert known and all(run in judged for run in known)
+    assert len({bounds for _, bounds, _ in known}) == 2
+
+
+@pytest.mark.parametrize("step, limit", [(step, limit) for step, limit in zip(sorted(STEPS), 3 * [*LIMITS])])
+@pytest.mark.parametrize("longest, outcomes", [
+    (RIGHT, {Outcome.PASS, Outcome.INCONCLUSIVE, Outcome.TIMEOUT, Outcome.ERROR}), (WRONG, {Outcome.FAIL, Outcome.INCONCLUSIVE, Outcome.TIMEOUT, Outcome.ERROR}),
+], ids=["right", "wrong"])
+def test_a_limit_in_any_step_leaves_no_partial_result(tmp_path, monkeypatch, longest, outcomes, step, limit):
+    _with_every_step(monkeypatch, ALREADY_OVER)
+    ran = recorded_steps(monkeypatch, lambda name, result: _cut_short(result, limit) if name == step else result)
+    result = run_cbmc(every_part(tmp_path, longest))
+    assert result.outcome in outcomes, result.summary
+    assert longest == WRONG or step == "sliced" or step in {name for name, *_ in ran}
