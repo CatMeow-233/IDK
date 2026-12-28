@@ -306,8 +306,8 @@ class _Gate:
 
     def check_programs(self, steps: ToolSteps) -> BuildProblem | None:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
-        start_bounded_look(steps, self.build.verify.linked, self.ctx.spec.verification.unwind)
         if not self.findings:
+            start_bounded_look(steps, self.build.verify.linked, self.ctx.spec.verification.unwind)
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
         lost = self.lost_access(steps, self.build)
         if lost is not None and lost.lost_stores and not self.findings:
