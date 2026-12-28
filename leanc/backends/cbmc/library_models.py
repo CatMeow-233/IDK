@@ -73,6 +73,7 @@ RANGE_ERROR_NOTED = "leanc_range_error_noted"
 RANGE_ERROR_UNREAD = "leanc_range_error_unread"
 RANGE_ERROR_HELPER = "leanc_library_range_error"
 SHARED_HELPERS = ("leanc_character_class", "leanc_string_to_number")
+BYTES_APART = "leanc_bytes_apart"
 ALLOCATION_HELPER = "leanc_library_allocation_fails"
 MEMORY_HELPER_PREFIX = "__VERIFIER_leanc_"
 MEMORY_HELPERS = (
@@ -323,7 +324,7 @@ def _model_text(
     if blocks_by_size:
         sections[MOVING_ALLOCATOR] = realloc_by_size(sections)
     texts = [_section(sections, name, formats.get(name), notes_compared_bytes=COMPARED_BYTES in called) for name in functions]
-    texts += [sections[helper] for helper in SHARED_HELPERS if any(helper in text for text in texts)]
+    texts += [sections[helper] for helper in (*SHARED_HELPERS, BYTES_APART) if any(helper in text for text in texts)]
     if any(RANGE_ERROR_HELPER in text for text in texts):
         texts.append(sections[RANGE_ERROR_NOTED if ERRNO_FUNCTION in called else RANGE_ERROR_UNREAD])
     if any(TEXT_HELPER_PREFIX in text for text in texts):

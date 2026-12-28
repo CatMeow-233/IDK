@@ -29,6 +29,7 @@ from leanc.rules.library_models import (
     HAVOC_SLICE,
     HIDDEN_PLACE,
     MEASURED_MODELS,
+    OVERLAPPING_TEXTS,
     OWN_ALLOCATORS,
     OWN_MODELS,
     SAME_MODEL,
@@ -52,7 +53,7 @@ HELPER_SECTIONS = {
     "leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails", "leanc_memory",
     "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object", "leanc_known_sizes", "leanc_listed_sizes", "leanc_listed_realloc",
     "leanc_text", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK, HIDDEN_PLACE,
-    "leanc_character_class", "leanc_string_to_number", "leanc_range_error_noted", "leanc_range_error_unread",
+    "leanc_character_class", "leanc_string_to_number", "leanc_bytes_apart", "leanc_range_error_noted", "leanc_range_error_unread",
 }
 NOT_MODELLED_BY_CBMC = {
     HAVOC_SLICE, TEXT_ENDS, "fputc", *SAME_MODEL, *TEXT_WRITERS, CHARACTER_TABLE, "atoll", "div", "ldiv", "lldiv", "strtoll", "strtoul", "strtoull", *C23_STRING_TO_NUMBER_FUNCTIONS,
@@ -121,7 +122,7 @@ def test_no_model_takes_a_value_from_a_function_the_harness_can_define():
 
 
 def test_own_models_replace_undefined_called_functions_only():
-    assert own_models({"strlen", "strcpy", "free"}, set()) == frozenset()
+    assert own_models({"strlen", "strchr", "free"}, set()) == frozenset()
     assert own_models({"strcmp", "strlen"}, {"memcmp"}) == {"strcmp"}
     assert own_models({"malloc", "calloc", "free", ERRNO_FUNCTION}, set()) == {"malloc", "calloc"}
     assert own_models({"realloc"}, set()) == {"realloc", "malloc"} and own_models({"realloc"}, {"malloc"}) == {"realloc"}
@@ -265,7 +266,7 @@ def test_the_own_models_admit_what_the_c_library_does_and_nothing_else(tmp_path,
 
 
 VIOLATIONS = (
-    "memcmp region 1 readable", "memcmp region 2 readable", "strncat src/dst overlap", "strncat writes into its source",
+    "memcmp region 1 readable", "memcmp region 2 readable", *sorted(OVERLAPPING_TEXTS),
     "tolower argument is EOF or an unsigned char", "toupper argument is EOF or an unsigned char",
     "realloc argument is dynamic object", "double free", "free argument has offset zero",
     "dereference failure: deallocated dynamic object in *block", "dereference failure: deallocated dynamic object in *emptied",

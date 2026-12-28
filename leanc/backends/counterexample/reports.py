@@ -8,10 +8,12 @@ from leanc.backends.counterexample.properties import CBMC_TOOL, VACUITY_ID_PREFI
 from leanc.backends.counterexample.trace import (
     call_stack_at_failure,
     failure_index,
+    library_call_at_failure,
     steps_of,
     summarize_trace,
 )
 from leanc.foundation.models import FailureReport, Location
+from leanc.rules.library_models import OVERLAPPING_TEXTS
 
 MAX_UNWIND_TRACE_STEPS = 30
 UNWIND_CUTOFF_CAVEAT = (
@@ -21,7 +23,8 @@ UNWIND_CUTOFF_CAVEAT = (
 
 
 def _failure_location(result: dict, steps: list[dict], property_id: str) -> Location | None:
-    location = location_from_cbmc(result.get("sourceLocation"))
+    call = library_call_at_failure(steps, property_id) if result.get("description") in OVERLAPPING_TEXTS else None
+    location = location_from_cbmc(result.get("sourceLocation")) if call is None else call[1]
     if location is not None:
         return location
     failure_at = failure_index(steps, property_id)

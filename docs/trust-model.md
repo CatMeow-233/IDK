@@ -151,7 +151,8 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 |---|---|---|---|
 | `strcmp` `strncmp` `strcasecmp` `strncasecmp` | 較窄：只有 -1、0、1 | glibc 傳回字元差（-2、255）；同一程式中 clang 把 `strcmp("a", "c")` 算成 -1，glibc 傳回 -2 | 自己的模型：每次呼叫各自傳回正負號正確的任意值，`INT_MIN` 除外 |
 | `memcmp` | 較窄：恰為第一個不同位元組的差 | 沒有 AVX2 的 glibc 在 n = 2 傳回 209715200、n = 4 到 16 傳回 ±1；clang `-O2` 展開為 ±1 | 同上；引數看得出是含填充位元組的記錄，或經由指標呼叫而看不到引數時拒絕 |
-| `strcat` `strncat` | 較窄：目的是 struct 中較後面的成員陣列、原有字串長度未知時，寫入的字元全部遺失；`strncat` 的重疊檢查從 `dst` 開頭算起，漏掉結尾之後的重疊 | `strcat(r->nick, s)` 之後 `r->nick` 在 CBMC 中不變（語料 `atk2/m19_text_added_to_a_later_member`）；同一行文字：glibc 得到 8 個字元，模型 10 個 | 自己的模型：寫入每個字元，並檢查 `strncat` 實際寫入的範圍 |
+| `strcat` `strncat` | 較窄：目的是 struct 中較後面的成員陣列、原有字串長度未知時，寫入的字元全部遺失；`strncat` 的重疊檢查從 `dst` 開頭算起，漏掉結尾之後的重疊，`strcat` 拒絕同一物件內的來源 | `strcat(r->nick, s)` 之後 `r->nick` 在 CBMC 中不變（語料 `atk2/m19_text_added_to_a_later_member`）；同一行文字：glibc 得到 8 個字元，模型 10 個 | 自己的模型：寫入每個字元；讀取的位元組不可以是寫入的位元組，`strncat` 也不可以讀取它所延長的文字 |
+| `strcpy` `strncpy` | 相同，但拒絕正確的複製：`strcpy` 拒絕同一物件內的來源，`strncpy` 要求距離 n，即使文字較早結束 | `strcpy(user->full, user->first)`、把表格的各列上移，在 CBMC 中是反例（語料 `ctl/ft1x_names_of_one_struct`） | 自己的模型：讀取的位元組不可以是寫入的位元組（`strncpy` 總是寫入 n 個）；7 位元組緩衝區的所有內容、位置與 n 和單純的模型及 glibc 比較（`tests/test_text_overlaps.py`）。ASan 不回報 `strncpy` 補的零覆蓋來源，也不回報位於目的結尾的空來源；它會把緊接在 `strncat` 所寫文字之後的來源當成重疊 |
 | `realloc` | 較窄：大小 0 從不傳回 `NULL`；從不傳回原位址 | glibc：大小 0 釋放並傳回 `NULL`；縮小時位址不變 | 自己的模型：兩者都可能；原地成長無法表示（已知缺口）。CBMC 的複製連同舊區塊結尾之後的內容一起取走，`realloc` 增加的位元組因此可能一定是 0、一定是先前較長區塊的值，或全部相同（增加的 `int` 不可能是 77）；自己的模型只寫入舊區塊的位元組，增加的位元組為任意值（語料 `atk2/hb2` 與 `atk2/hb6` 至 `atk2/hb9`） |
 | `putchar` | 較窄：傳回引數本身 | glibc 傳回 `(unsigned char)c`：300 → 44、-5 → 251 | 自己的模型 |
 | `puts` `fputs` | 較窄：不讀字串（`fputs` 只讀第一個位元組） | 沒有結尾的字串通過 | 自己的模型：字串必須在物件內（引數寫的是成員陣列或矩陣的一列時，在該陣列內）結束，字串常值不需要展開；`stdout`、`stderr` 以外的串流必須是整個可讀的 `FILE`（沒有開啟過的 `FILE` 物件未偵測，glibc 在那裡當掉） |
@@ -167,7 +168,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | `div` `ldiv` `lldiv` | 沒有模型 | | 自己的模型：C 的 `/` 與 `%` |
 | `__atomic_test_and_set` | 旗標值不是 0 或 1 時較窄 | 只有 1 視為已設定 | 自己的模型 |
 | `memcpy` `memmove` `memset` `__builtin_memset` `bzero` | 較窄：大小不是常數而目的物件的元素大於一個位元組時，最後一個元素保持原值；固定位移從成員中間開始、寫過成員邊界，或目的可能是兩個不同型別的物件時，也會漏掉位元組 | `memcpy(copy, words, count * sizeof copy[0])` 之後，`copy[count - 1]` 在 CBMC 中仍是舊值 | 自己的模型：對 `tests/test_library_stores.py` 中的形狀（陣列、記錄、union、堆積區塊、兩個物件之一），與逐位元組的迴圈在所有大小與位置上相同，其他形狀以隨機程式與原生執行比較；`bzero` 呼叫自己的 `memset`；程式呼叫其中之一時，大小不是常數的區塊是位元組陣列 |
-| `free` `strlen` `strcpy` `strncpy` `strchr` `strrchr` `abs` `labs` `llabs` `htonl` `htons` `ntohl` `ntohs` `fabs*` `copysign*` `INFINITY` `HUGE_VAL` `NAN` `rand` `random` `time` `abort` `exit` `_Exit` 與記憶體柵欄 | 相同或較寬（`strcpy` 與上面的 `strcat` 拒絕同一物件內的來源；NaN 的正負號與酬載除外） | 所有長度 3 以內的字串與取樣的數值 | CBMC 的模型 |
+| `free` `strlen` `strchr` `strrchr` `abs` `labs` `llabs` `htonl` `htons` `ntohl` `ntohs` `fabs*` `copysign*` `INFINITY` `HUGE_VAL` `NAN` `rand` `random` `time` `abort` `exit` `_Exit` 與記憶體柵欄 | 相同或較寬（NaN 的正負號與酬載除外） | 所有長度 3 以內的字串與取樣的數值 | CBMC 的模型 |
 | `_mm_subs_epi16` `_mm_subs_epu16` `_mm_adds_pi16` `_mm_cvtsi128_si32` `_mm_extract_epi16` 等所用的 `__builtin_ia32_*`（完整清單在 `leanc/rules/library_models.py`） | 相同 | 與純量計算比較所有輸入；`_mm_extract_epi8` 的 `__builtin_ia32_vec_ext_v16qi` 結果不同 | CBMC 的模型；`__builtin_ia32_vec_ext_v16qi` 拒絕 |
 | `memchr` `strnlen` `strstr` `fputc` `putc` | 沒有模型 | | `INCONCLUSIVE`（沒有函式本體） |
 | `sqrt` `exp` `pow` `floor` `ceil` `trunc` `round` `rint` `fmin` `fmax` `setlocale` `__isinf` `__signbit` `rand_r` `strerror` `gmtime` `__builtin_abs` | 較窄 | `sqrt(47558.0)`、`exp(1.0)`、`pow(3, 2) = 9` 的真正結果不可達；零的正負號；`__builtin_abs(INT_MIN)` 不回報 | 拒絕呼叫 |
@@ -284,7 +285,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | 沒有 decreases 的契約 | 不終止的迴圈通過 | decreases 必填 |
 | 迴圈改寫範圍 `__CPROVER_object_upto(a, n * 4)` 的最後一個元素 | CBMC 保留該元素的舊值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | 自帶的範圍模型 |
 | 帶契約的迴圈呼叫含靜態區域變數的函式，或名稱以 `nondet` 開頭的函式；變數名稱以 `$object` 結尾 | DFCC 不檢查也不遺忘這些寫入：迴圈只像執行了兩次 | 定義迴圈的程式碼之語法樹與連結後的符號表 → `INCONCLUSIVE` |
-| 帶契約的迴圈呼叫 harness 中含有迴圈的函式（例如記錄傳送次數的替身） | DFCC 拿沒有契約的迴圈與一個沒有人設定的寫入集比較，之後不再檢查：未列入 assigns 的寫入通過，迴圈只像執行了兩次（已重現） | 這種迴圈視為沒有契約 → `INCONCLUSIVE`（`loop_without_contract`） |
+| 帶契約的迴圈呼叫 harness 中含有迴圈的函式（例如記錄傳送次數的替身） | DFCC 拿沒有契約的迴圈與一個沒有人設定的寫入集比較，之後不再檢查：未列入 assigns 的寫入通過，迴圈只像執行了兩次（語料 `atk2/ft2_letters_counted_by_the_harness`） | 這種迴圈視為沒有契約 → `INCONCLUSIVE`（`loop_without_contract`） |
 | 契約涵蓋指標（`__CPROVER_object_whole(c)`），迴圈透過它寫入 | CBMC 的寫入沒有改變任何物件，指標檢查仍然通過 | CBMC 列出的寫入與指標目標 → `INCONCLUSIVE` |
 | 契約涵蓋指標，迴圈在指標移動前後各讀取一次（`x = *p; p++; y = *p;`） | CBMC 讓兩次讀取得到同一個值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | CBMC 依序列出的步驟：兩次讀取之間指標或可被指到的物件已改變，或沒有任何已知物件的指標在條件判斷中讀取後又被使用 → `INCONCLUSIVE` |
 | 只斷言、不 havoc 的複製模型 | 依目的內容而定的索引缺陷被隱藏 | 模型必須 havoc 目的（`tests/test_inductive_models.py`） |

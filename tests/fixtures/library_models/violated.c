@@ -19,7 +19,7 @@ int main(void)
     switch (nondet_int()) {
     case 0: (void)memcmp(two, nine, 9); break;
     case 1: (void)memcmp(nine, two, 9); break;
-    case 2: strncat(text, text + 7, 8); break;
+    case 2: strncat(text, text + 1, 1); break;
     case 3: strncat(text + 3, text + 5, 2); break;
     case 4: (void)tolower(-5); break;
     case 5: (void)toupper(256); break;
@@ -47,6 +47,9 @@ int main(void)
     case 27: (void)ldiv(c ? LONG_MIN : 1, -1); break;
     case 28: fputc('x', (FILE *)(void *)text); break;
     case 29: putc('x', (FILE *)(void *)text); break;
+    case 30: strcpy(text + 1, text); break;
+    case 31: strncpy(text, text + 4, 5); break;
+    case 32: strcat(text, text + 1); break;
     }
     return 0;
 }
