@@ -134,7 +134,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、
   每個 claimed 函式入口的 `leanc_function:<f>`、每個帶契約迴圈本體的 `leanc_loop:<file>:<line>` 與每次 claimed 呼叫之後的
-  `leanc_return:<f>` 探針時才 PASS。DFCC 之後仍沒有契約的迴圈（harness 與 CBMC 函式庫之外）是 `loop_without_contract`，
+  `leanc_return:<f>` 探針時才 PASS。DFCC 之後仍沒有契約的迴圈（CBMC 函式庫之外；harness 的迴圈只算帶契約的迴圈會執行的，它不能有契約，要由人改寫該 harness 函式）是 `loop_without_contract`，
   CBMC 不會執行（展開它只會得到有界的結果）。未成立的性質從任意狀態出發，可能在真實執行中無法到達，所以是 kind `unproved`、
   原因代碼 `inductive_step_failed` / `suspected_non_termination` / `unwind_insufficient` / `unmodelled_callee` / `property_unproved`，
   永遠不是反例。

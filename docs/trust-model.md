@@ -152,7 +152,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | `strcmp` `strncmp` `strcasecmp` `strncasecmp` | 較窄：只有 -1、0、1 | glibc 傳回字元差（-2、255）；同一程式中 clang 把 `strcmp("a", "c")` 算成 -1，glibc 傳回 -2 | 自己的模型：每次呼叫各自傳回正負號正確的任意值，`INT_MIN` 除外 |
 | `memcmp` | 較窄：恰為第一個不同位元組的差 | 沒有 AVX2 的 glibc 在 n = 2 傳回 209715200、n = 4 到 16 傳回 ±1；clang `-O2` 展開為 ±1 | 同上；引數看得出是含填充位元組的記錄，或經由指標呼叫而看不到引數時拒絕 |
 | `strcat` `strncat` | 較窄：目的是 struct 中較後面的成員陣列、原有字串長度未知時，寫入的字元全部遺失；`strncat` 的重疊檢查從 `dst` 開頭算起，漏掉結尾之後的重疊，`strcat` 拒絕同一物件內的來源 | `strcat(r->nick, s)` 之後 `r->nick` 在 CBMC 中不變（語料 `atk2/m19_text_added_to_a_later_member`）；同一行文字：glibc 得到 8 個字元，模型 10 個 | 自己的模型：寫入每個字元；讀取的位元組不可以是寫入的位元組，`strncat` 也不可以讀取它所延長的文字 |
-| `strcpy` `strncpy` | 相同，但拒絕正確的複製：`strcpy` 拒絕同一物件內的來源，`strncpy` 要求距離 n，即使文字較早結束 | `strcpy(user->full, user->first)`、把表格的各列上移，在 CBMC 中是反例（語料 `ctl/ft1x_names_of_one_struct`） | 自己的模型：讀取的位元組不可以是寫入的位元組（`strncpy` 總是寫入 n 個）；7 位元組緩衝區的所有內容、位置與 n 和單純的模型及 glibc 比較（`tests/test_text_overlaps.py`）。ASan 不回報 `strncpy` 補的零覆蓋來源，也不回報位於目的結尾的空來源；它會把緊接在 `strncat` 所寫文字之後的來源當成重疊 |
+| `strcpy` `strncpy` | 相同，但拒絕正確的複製：`strcpy` 拒絕同一物件內的來源，`strncpy` 要求距離 n，即使文字較早結束 | `strcpy(user->full, user->first)`、把表格的各列上移，在 CBMC 中是反例（語料 `ctl/ft1x_names_of_one_struct`） | 自己的模型：讀取的位元組不可以是寫入的位元組（`strncpy` 總是寫入 n 個）；若程式有任何文字經由 Lean C 看不到全部陣列的指標複製（函式指標、由 struct 或一列得到的字元指標、存在記憶體中的指標、疊放的 struct、假設中的複製），同一物件內的複製是 `UNKNOWN`，因為成員陣列檢查看不到那裡的越界（語料 `atk2/ft3_mark_copied_through_a_function_pointer`，`tests/test_unseen_texts.py`）；7 位元組緩衝區的所有內容、位置與 n 和單純的模型及 glibc 比較（`tests/test_text_overlaps.py`）。ASan 不回報 `strncpy` 補的零覆蓋來源，也不回報位於目的結尾的空來源；它會把緊接在 `strncat` 所寫文字之後的來源當成重疊 |
 | `realloc` | 較窄：大小 0 從不傳回 `NULL`；從不傳回原位址 | glibc：大小 0 釋放並傳回 `NULL`；縮小時位址不變 | 自己的模型：兩者都可能；原地成長無法表示（已知缺口）。CBMC 的複製連同舊區塊結尾之後的內容一起取走，`realloc` 增加的位元組因此可能一定是 0、一定是先前較長區塊的值，或全部相同（增加的 `int` 不可能是 77）；自己的模型只寫入舊區塊的位元組，增加的位元組為任意值（語料 `atk2/hb2` 與 `atk2/hb6` 至 `atk2/hb9`） |
 | `putchar` | 較窄：傳回引數本身 | glibc 傳回 `(unsigned char)c`：300 → 44、-5 → 251 | 自己的模型 |
 | `puts` `fputs` | 較窄：不讀字串（`fputs` 只讀第一個位元組） | 沒有結尾的字串通過 | 自己的模型：字串必須在物件內（引數寫的是成員陣列或矩陣的一列時，在該陣列內）結束，字串常值不需要展開；`stdout`、`stderr` 以外的串流必須是整個可讀的 `FILE`（沒有開啟過的 `FILE` 物件未偵測，glibc 在那裡當掉） |
@@ -243,7 +243,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 * **未宣告的函式從不 PASS（D18）**：goto-cc 以 `--verbosity 2` 執行，`function 'f' is not declared` 警告是 `undeclared_function`
   （`INCONCLUSIVE`）。否則未宣告的 `nondet_ulonglong()` 只產生 `int` 範圍的值，2^40 才出現的缺陷會通過（量測）。
 * **殘留迴圈在 CBMC 之前停止（D9）**：DFCC 之後，`<builtin-library-*>` 與 harness 以外仍沒有契約的迴圈是 `loop_without_contract`
-  （`INCONCLUSIVE`），CBMC 不執行。
+  （`INCONCLUSIVE`），CBMC 不執行；harness 函式中的迴圈若由帶契約的迴圈執行，也是如此。
 * **證據（D10）**：verify 執行是 `cbmc dfcc.goto --no-library <強制檢查> --show-points-to-sets --unwind U --unwinding-assertions
   --no-self-loops-to-assumptions [--object-bits N] --json-ui`，U = max(`verification.unwind`, 最長的 assigns 清單 + 2)。每個契約
   必須對應恰好一個 CBMC 迴圈，並有 `loop_invariant_base`、`loop_invariant_step`、`loop_decreases`、`loop_assigns`、
