@@ -6,7 +6,7 @@ from itertools import product
 from pathlib import Path
 
 import pytest
-from loop_bounds_support import ENDED, command, message, unwinding_results, verification
+from loop_bounds_support import ENDED, UNWIND, command, message, unwinding_results, verification
 from record_layout_support import layout_project, tally_source
 
 from leanc.backends.cbmc import bounded_runs, verdict_runs
@@ -47,15 +47,21 @@ class Program:
     arrays_s: float = COSTLY_ARRAYS_S
     list_is_complete: bool = True
     needed_bound: int = FOUND[LOOP]
+    needs_more_than_approved: bool = False
+    claim: str = HOLDS
     ran: list[tuple[str, str, float]] = field(default_factory=list)
 
     def _searches(self, *, is_found: bool) -> None:
         tried = {LOOP: FOUND[LOOP] if is_found else 2}
-        self.gate.use_search(BoundsSearch(command(verification()), verification(), tried=tried, end=SearchEnd.FOUND if is_found else None))
+        search = BoundsSearch(command(verification()), verification(), tried=tried, end=SearchEnd.FOUND if is_found else None)
+        if self.needs_more_than_approved:
+            search = replace(search, tried={LOOP: UNWIND}, end=SearchEnd.NOT_ENOUGH, needs_more=(LOOP,))
+        self.gate.use_search(search)
 
     def _results(self, blocks: str) -> list[dict]:
         listed = [OTHER_SIZE | {"status": HOLDS if self.list_is_complete else FAILS}] if blocks == LISTED else []
-        return [CLAIM, SIZE, *listed, *unwinding_results({LOOP: self.gate.smaller_bounds.get(LOOP, 40) >= self.needed_bound})]
+        shown = unwinding_results({LOOP: self.gate.smaller_bounds.get(LOOP, UNWIND) >= self.needed_bound})
+        return [CLAIM | {"status": self.claim}, SIZE, *listed, *shown]
 
     def execute_checked(self, mode, limits):
         gate = self.gate
@@ -209,3 +215,12 @@ def test_bounds_and_sizes_of_one_step_are_the_guess_of_the_next(program):
     simulated.ran.clear()
     run, problem = run_for_the_verdict(simulated.gate, "pointers")
     assert problem is None and simulated.ran == [(LISTED, SMALLER, FULL), (LISTED, APPROVED, FULL)] and not run.smaller
+
+
+@pytest.mark.parametrize("claim, last", [(FAILS, []), (HOLDS, [(LISTED, APPROVED, FULL)])], ids=["an error within a few rounds", "no error within a few rounds"])
+def test_a_few_rounds_come_first_where_a_loop_needs_more_than_its_approved_bound(program, claim, last):
+    simulated = program(_needs(NEVER, 2, 9, 1), arrays_s=0.0, is_found_after_a_limit=True, needs_more_than_approved=True, needed_bound=2 * UNWIND, claim=claim)
+    run, problem = run_for_the_verdict(simulated.gate, "verify")
+    assert problem is None and simulated.ran == [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL), (ANY_SIZE, SMALLER, FULL), *last]
+    assert run.smaller == ({LOOP: 8} if claim == FAILS else {})
+    assert simulated.gate.smaller_bounds == run.smaller and [result["status"] for result in run.output.results] == [claim, FAILS]
