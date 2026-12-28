@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import re
+import shutil
 from dataclasses import replace
 
 import pytest
@@ -8,14 +11,18 @@ from verdict_runs_support import ALREADY_OVER, OBJECT_BITS, RIGHT, WRONG, bounds
 
 from leanc.backends.cbmc import block_size_search, known_zeros, run_cbmc
 from leanc.backends.cbmc.argv import JSON_OUTPUT, NO_SELF_LOOPS_TO_ASSUMPTIONS, UNWINDING_ASSERTIONS, VERIFY_MODES
+from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, SEARCH_NOTE
 from leanc.backends.cbmc.loop_bounds import SearchEnd
 from leanc.backends.cbmc.lost_stores import names_a_byte_twice
 from leanc.backends.cbmc.program_inputs import KNOWN_ZEROS_DIR
+from leanc.foundation.run_ahead import RunAhead
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 
+BY_SIZE = "heap blocks whose size"
+CHANGES_WITH_EVERY_RUN = re.compile(r"0x[0-9a-f]{6,}|SOURCE_DATE_EPOCH=[0-9]+|(?<=-)[0-9a-f]{6}(?=\.o\b)")
 STEPS = {"verify", "stores", "pointers", "bounds", "bytes", "sizes", "properties", "vacuity", "sliced", "coverage"}
 WITHOUT_UNWINDING_ASSERTIONS = {"sizes", "coverage"}
 LIMITS = {
@@ -82,3 +89,20 @@ def test_a_limit_in_any_step_leaves_no_partial_result(tmp_path, monkeypatch, lon
     result = run_cbmc(every_part(tmp_path, longest))
     assert result.outcome in outcomes, result.summary
     assert longest == WRONG or step == "sliced" or step in {name for name, *_ in ran}
+
+
+def test_blocks_and_bounds_leave_the_same_record_with_one_job_and_with_four(tmp_path, monkeypatch):
+    _with_every_step(monkeypatch, ALREADY_OVER)
+    records = []
+    for jobs in (1, 4):
+        ctx = every_part(tmp_path)
+        ctx.pool = RunAhead(jobs, 1 << 20)
+        result = run_cbmc(ctx)
+        ctx.pool.close()
+        files = sorted(str(path.relative_to(ctx.run_dir)) for path in ctx.run_dir.rglob("*") if path.is_file())
+        del result.details[LOOP_BOUNDS_DETAIL]["search"]["too_small"]
+        invocations = [(run.tool, run.argv, run.timed_out, run.stdout_path, run.note) for run in result.invocations if run.note != SEARCH_NOTE]
+        records.append(CHANGES_WITH_EVERY_RUN.sub("", json.dumps([result.outcome.value, result.summary, result.details, invocations, files])))
+        assert result.outcome is Outcome.PASS and used_bounds(result)["verify"] and any(BY_SIZE in note for note in result.details["notes"]), result.summary
+        shutil.rmtree(ctx.run_dir)
+    assert records[0] == records[1]
