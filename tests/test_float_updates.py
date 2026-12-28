@@ -4,13 +4,13 @@ import itertools
 import re
 
 import pytest
-from check_agreement_support import RANGES, checked_text
+from check_agreement_support import RANGES, checked_text, whole_program
 from enum_operand_support import SOURCE, is_refused_at
 from front_end_words_support import run_in
 from value_forms_support import converted_program, model_program, native_values, wrong_forms
 
 from leanc.rules.float_conversions import OUTSIDE
-from leanc.rules.inserted_checks import OUT_OF_RANGE
+from leanc.rules.inserted_checks import BEYOND_THE_BIT_FIELD, OUT_OF_RANGE
 from leanc.toolchain.tools import find_cbmc
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -135,7 +135,8 @@ def _limits(kind: str, width: int) -> dict[float, bool]:
     return {lowest - 1.0: False, lowest - 0.5: True, highest + 0.5: True, highest + 1.0: False}
 
 
-def test_a_number_that_does_not_fit_the_bit_field_is_reported(tmp_path):
+@pytest.mark.parametrize("checks", [(), ("conversion",)], ids=["every spec", "conversion"])
+def test_a_number_that_does_not_fit_the_bit_field_is_reported(tmp_path, checks):
     stores = ["s.{name} = d;", "s = (struct fields){{.{name} = d}};", "s.{name} += d;", "struct {{ struct fields in[2]; }} o = {{{{{{1}}, {{.{name} = (0, d)}}}}}};"]
     cases = [
         (store.format(name=name), value, fits)
@@ -146,10 +147,12 @@ def test_a_number_that_does_not_fit_the_bit_field_is_reported(tmp_path):
     cases += [("s.unsigned_4 = (unsigned)d;", 17.5, True), ("int n = d; s.unsigned_4 = n;", 17.5, True), ("s.int_32 = d;", 2.0**31, False)]
     functions = "".join(f"static void case_{index}(double d) {{ struct fields s = {{0}}; {store} }}\n" for index, (store, _, _) in enumerate(cases))
     calls = " ".join(f"case_{index}({value.hex()});" for index, (_, value, _) in enumerate(cases))
-    (tmp_path / "unit.i").write_text(converted_program(tmp_path, f'# 1 "{SOURCE}"\n{DECLARATIONS}{functions}int main(void) {{ {calls} return 0; }}\n'), encoding="utf-8")
+    text = f'# 1 "{SOURCE}"\n{DECLARATIONS}{functions}int main(void) {{ {calls} return 0; }}\n'
+    (tmp_path / "unit.i").write_text(whole_program(checked_text(tmp_path, text, checks)), encoding="utf-8")
     done = run_in(tmp_path, [str(find_cbmc()), "unit.i"])
     reported = set(map(int, re.findall(rf"^\[case_(\d+)\..*\] line \d+ {re.escape(OUT_OF_RANGE)}: FAILURE$", done.stdout, re.MULTILINE)))
     assert reported == {index for index, (_, _, fits) in enumerate(cases) if not fits}
+    assert done.stdout.count(f"{BEYOND_THE_BIT_FIELD}: FAILURE") == 2 * len(checks)
 
 
 @pytest.mark.parametrize("code, constant", [

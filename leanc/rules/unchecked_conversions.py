@@ -70,6 +70,14 @@ _UNNAMED_RE = re.compile(r"(?:struct|union) .*\((?:unnamed|anonymous) .*?(:\d+:\
 KindOf = Callable[[object], IntegerType | None]
 
 
+def _is_a_converted_number(value: dict) -> bool:
+    return value["kind"] == IMPLICIT_CAST and value.get("castKind") == FLOAT_TO_INTEGER
+
+
+def _updates_with_a_number(node: dict) -> bool:
+    return node["kind"] == COMPOUND_ASSIGNMENT and spelled_type(node.get("computeResultType")) in FLOATING_TYPES
+
+
 @dataclass(frozen=True)
 class CheckedConversions:
     into_enums: tuple[Wrap, ...] = ()
@@ -211,6 +219,8 @@ class _Reader:
             self.of_bit_fields.append(Wrap.cast(operand, promoted if is_promoted else source))
 
     def stored(self, target: _BitField | None, value: dict, is_checked: bool) -> None:
+        if _is_a_converted_number(value):
+            return
         converts = value["kind"] == IMPLICIT_CAST and value.get("castKind") == INTEGRAL_CAST
         before = children(value)[0] if converts else value
         if target is not None and target.kind != BOOL and not is_checked and not self.always_fits(before, target.values):
@@ -245,7 +255,7 @@ class _Reader:
         changed = children(node)[0]
         target, kind = self.target_of(changed), self.kind_of(node.get("type"))
         if target is not None:
-            if target.kind != BOOL and not self.keeps_the_range(node, target):
+            if target.kind != BOOL and not _updates_with_a_number(node) and not self.keeps_the_range(node, target):
                 raise self.code.refusal(CHANGED_IN_PLACE, node)
         elif node["kind"] == UNARY_OPERATOR and kind not in (None, BOOL) and kind.bits < INT_BITS and (kind.enum or (counts and not kind.signed)):
             limit = kind.values[INCREMENTS[node["opcode"]]]
@@ -274,10 +284,6 @@ def checked_conversions(code: EvaluatedCode, *, wraps_are_reported: bool) -> Che
     return CheckedConversions(tuple(reader.into_enums), tuple(reader.of_bit_fields), tuple(reader.checks))
 
 
-def _is_a_converted_number(value: dict) -> bool:
-    return value["kind"] == IMPLICIT_CAST and value.get("castKind") == FLOAT_TO_INTEGER
-
-
 def _numbers_stored_by(reader: _Reader, node: dict) -> list[tuple[_BitField | None, dict]]:
     if node["kind"] == INITIALISER_LIST:
         return reader.members_set_by(node)
@@ -288,7 +294,7 @@ def bit_fields_of_numbers(code: EvaluatedCode) -> dict[int, IntegerType]:
     storing = [
         node
         for node, _ in code.evaluated
-        if (node["kind"] == COMPOUND_ASSIGNMENT and spelled_type(node.get("computeResultType")) in FLOATING_TYPES)
+        if _updates_with_a_number(node)
         or ((node["kind"] == INITIALISER_LIST or node.get("opcode") == ASSIGN) and any(map(_is_a_converted_number, children(node))))
     ]
     kind_of = _integers(code)
