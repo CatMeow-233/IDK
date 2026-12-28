@@ -193,9 +193,12 @@ class BoundsSearch:
         return approved_bounds(self.verification).get(loop, self.verification.unwind)
 
     @property
+    def lowered(self) -> dict[str, int]:
+        return {loop: bound for loop, bound in self.tried.items() if bound < self.approved(loop)}
+
+    @property
     def smaller(self) -> dict[str, int]:
-        are_enough_for_the_others = self.end in (SearchEnd.FOUND, SearchEnd.NOT_ENOUGH)
-        return {loop: bound for loop, bound in self.tried.items() if bound < self.approved(loop)} if are_enough_for_the_others else {}
+        return self.lowered if self.end in (SearchEnd.FOUND, SearchEnd.NOT_ENOUGH) else {}
 
     @property
     def with_few_rounds(self) -> dict[str, int]:

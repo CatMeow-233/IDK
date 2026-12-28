@@ -28,7 +28,7 @@ __all__ = [
 
 FIRST_TRY_S, COSTLY_ARRAYS_S, SEARCH_S, LISTED_TRY_S = 5.0, 1.0, 10.0, 40.0
 MOST_BLOCKS_AT_ONCE = 80
-SEARCH_LOG = "sizes of the heap blocks"
+SEARCH_LOG, EXIT_CODES_WITH_RESULTS = "sizes of the heap blocks", (0, 10)
 LISTED_SIZES = (
     "heap blocks whose size is no constant took CBMC too long or too much memory, so each of them became one block for every size that "
     "occurs ({sizes}); a check of the same run shows that no other size occurs, and only runs with these blocks count"
@@ -70,11 +70,15 @@ def arrays_are_the_cost(run: CbmcRun) -> bool:
 def found_sizes(gate: CbmcGate, models: LibraryModels) -> FoundSizes | None:
     ctx, limits = gate.ctx, _for_at_most(gate.limits, SEARCH_S)
     texts = texts_that_note_sizes(ctx, gate.inputs, models.with_blocks_by_size(None))
-    argv = block_sizes_argv(build_cbmc_argv(ctx, mode="vacuity", inputs=texts, selected=NOTED_SIZE_PROPERTIES, smaller=gate.smaller_bounds))
-    proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
-    gate.used_s += proc.cpu_s
-    gate.invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, SEARCH_LOG)))
-    return sizes_that_occur(proc.stdout)
+    tried = gate.search.lowered if gate.search is not None else {}
+    for bounds in [gate.smaller_bounds, *([tried] if tried and tried != gate.smaller_bounds else [])]:
+        argv = block_sizes_argv(build_cbmc_argv(ctx, mode="vacuity", inputs=texts, selected=NOTED_SIZE_PROPERTIES, smaller=bounds))
+        proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
+        gate.used_s += proc.cpu_s
+        gate.invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, SEARCH_LOG)))
+        if proc.exit_code in EXIT_CODES_WITH_RESULTS:
+            return sizes_that_occur(proc.stdout)
+    return None
 
 
 def use_blocks_by_size(gate: CbmcGate, models: LibraryModels, found: FoundSizes) -> None:

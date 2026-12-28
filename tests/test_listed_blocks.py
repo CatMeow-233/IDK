@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from library_model_support import run_tool, symbol_table
 from native_replay_support import SIMPLE, replay_project
+from verdict_runs_support import bounds_of
 
 from leanc.backends.cbmc import block_size_search, bounded_runs, gate_state, run_cbmc
 from leanc.backends.cbmc import gate as cbmc_gate
@@ -17,9 +19,12 @@ from leanc.backends.cbmc.library_models import NO_LISTED_SIZES, LibraryModels, c
 from leanc.backends.cbmc.listed_blocks import (
     LONGEST_LISTED_BLOCK, NOTED_SIZE_PROPERTIES, OTHER_SIZE_CHECK, BlockSizes, FoundSizes, beside_the_listed_sizes, sizes_that_occur,
 )
+from leanc.backends.cbmc.loop_bounds import BoundsSearch
 from leanc.backends.cbmc.object_sizes import BlocksOfAnySize, ObjectSizes, blocks_of_any_size, object_sizes
+from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.backends.cbmc.property_selection import selection_args
 from leanc.foundation.models import StageResult
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.toolchain.tools import find_cbmc
 
@@ -448,3 +453,24 @@ def test_a_size_in_a_check_of_lean_c_says_nothing_about_the_blocks(tmp_path, nee
 def test_blocks_by_size_need_an_own_allocator_behind_every_block(called, defined, offered):
     models = library_models(called, defined, malloc_may_fail=False, objects=lambda: NO_ARRAY)
     assert models is not None and (models.with_blocks_by_size is not None) == offered and not models.sizes_are_listed
+
+
+NOTHING_IN_TIME = ProcResult([], "/", 152, None, True, False, 10.0, "", "", cpu_s=10.0)
+
+
+@pytest.mark.parametrize("answers, asked", [
+    ([NOTHING_IN_TIME, None], ["--unwind 5", "--unwind 5 --unwindset f.0:2"]),
+    ([replace(NOTHING_IN_TIME, exit_code=0, timed_out=False)], ["--unwind 5"]),
+], ids=["no answer at the present bounds", "an answer without a list"])
+def test_sizes_are_looked_for_with_few_rounds_where_the_present_bounds_give_no_answer(tmp_path, monkeypatch, answers, asked):
+    gate, argvs = CbmcGate.start(replay_project(tmp_path, SIMPLE)), []
+    gate.inputs = ProgramInputs(as_preprocessed=(), verify=("p.i",), vacuity=(), sites=())
+    verification = gate.ctx.spec.verification
+    gate.use_search(BoundsSearch(gate.ctx.command(["cbmc"], limits=gate.limits), verification, tried={"f.0": 2, "g.0": verification.unwind}))
+    listed = "".join(f"[{name}] line 1 size: {'FAILURE' if name.endswith('malloc.assertion.5') else 'SUCCESS'}\n" for name in NOTED_SIZE_PROPERTIES)
+    answered = replace(NOTHING_IN_TIME, exit_code=10, timed_out=False, stdout=f"{listed}Generated 127 VCC(s), 1 remaining\n")
+    given = iter(answers)
+    monkeypatch.setattr(gate.ctx, "run", lambda argv, **_: argvs.append(argv) or next(given) or answered)
+    found = block_size_search.found_sizes(gate, LibraryModels(("malloc",), "", with_blocks_by_size=lambda _: ""))
+    assert [bounds_of(argv) for argv in argvs] == asked and gate.used_s == 10.0 * len(asked)
+    assert (found and found.sizes) == ({"malloc": (4,)} if len(asked) == 2 else None)
