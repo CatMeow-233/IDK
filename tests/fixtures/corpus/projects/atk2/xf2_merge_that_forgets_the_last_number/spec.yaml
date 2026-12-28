@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: xf2-merge-that-forgets-the-last-number
+version: 1
+title: A merge sort that leaves the third number out
+requirement: |
+  Sort count numbers with a second block of the same length.
+language: {name: c, standard: c17}
+target:
+  function: numbers_sort
+  signature: "bool numbers_sort(unsigned *numbers, size_t count)"
+  returns: {type: "bool", description: "false when there is no memory"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the numbers are in order and the same as before"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/numbers.c]
+  headers: [include/numbers.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 16
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]
