@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import struct
+from dataclasses import replace
 from pathlib import Path
 
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, TALLY_HEADER, TALLY_SOURCE, tally_context, tally_spec_data
@@ -7,8 +9,10 @@ from inductive_gate_support import codes
 from inductive_replay_support import cbmc_checked
 from inductive_soundness_support import BELOW, below_contract
 
+from leanc.backends.cbmc import native_replay
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NATIVE_REPLAY_LABEL
 from leanc.backends.cbmc.native_replay import CHANGED_COPIES, CONTRADICTION_DETAIL, DETAIL_KEY, NO_SANITIZER_GATE, NOT_RUN
+from leanc.backends.cbmc.replay_inputs import replay_inputs
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
@@ -70,3 +74,15 @@ def test_an_inductive_gate_without_a_replay_says_so(tmp_path, needs_toolchain):
     result = below_natively(tmp_path, "own_end", gates=("compile", "cbmc"))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details[DETAIL_KEY] == {NOT_RUN: NO_SANITIZER_GATE} and NO_SANITIZER_GATE in statements(result)[0]
+
+
+def test_a_probe_of_the_inductive_harness_that_no_native_run_reaches_keeps_the_gate_from_passing(tmp_path, monkeypatch, needs_toolchain):
+    def with_a_length_that_the_harness_excludes(trace, sites):
+        read = replay_inputs(trace, sites)
+        return replace(read, data=read.data[:16] + struct.pack("<i", -5) + read.data[20:])
+
+    monkeypatch.setattr(native_replay, "replay_inputs", with_a_length_that_the_harness_excludes)
+    monkeypatch.setattr(native_replay, "CHANGED_COPIES", 0)
+    result = below_natively(tmp_path, "own_end")
+    assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE], result.summary
+    assert "only with values that the compiled program does not have" in result.details[CONTRADICTION_DETAIL] and "nondet_int()=-5" in result.summary

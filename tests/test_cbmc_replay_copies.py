@@ -308,7 +308,7 @@ def request_with(harness_text: str = "a", constants: tuple[int, ...] = ()) -> by
 def test_the_choice_of_values_depends_on_the_harness_text_only():
     seed = slice(0, 8)
     assert request_with("a", (1, 2))[seed] == request_with("a", (3,))[seed] != request_with("b")[seed]
-    head = struct.pack("<IIIIIIQQ", 1, 9, 1, 64, 500, 2000, len(ONE_PATH.data), 3)
+    head = struct.pack("<IIIIIIIIQQ", 1, 9, 1, 64, 500, 2000, 0, 0, len(ONE_PATH.data), 3)
     assert request_with("a", (3,))[8:] == head + ONE_PATH.data
 
 

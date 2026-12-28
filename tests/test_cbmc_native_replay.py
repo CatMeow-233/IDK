@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import struct
 import subprocess
 from dataclasses import replace
 
@@ -12,6 +13,7 @@ from native_replay_support import (
     HARNESS_START,
     OWN_END,
     SIMPLE,
+    SOURCE,
     replay_project,
     replayed,
     statement,
@@ -19,6 +21,7 @@ from native_replay_support import (
 
 from leanc.backends.cbmc import native_replay, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NOTHING_REPLAYED
+from leanc.backends.cbmc.findings import COUNTEREXAMPLES_NATIVELY, DOES_NOT_FAIL_NATIVELY, FAILS_NATIVELY
 from leanc.backends.cbmc.native_replay import (
     CONTRADICTION,
     DISAGREE,
@@ -114,16 +117,61 @@ def test_every_input_gets_the_value_that_cbmc_chose(tmp_path, needs_toolchain):
     assert replayed(result)["inputs"] > sum(replayed(result)["not_completed"].values())
 
 
-def test_one_changed_byte_of_an_input_is_noticed(tmp_path, monkeypatch, needs_toolchain):
+def test_one_changed_byte_of_an_input_is_noticed_where_no_other_input_reaches_the_probe(tmp_path, monkeypatch, needs_toolchain):
     def changed(trace, sites):
         read = replay_inputs(trace, sites)
         assert read.data.count(OTHER_LETTER[0]) <= 1
         return replace(read, data=read.data.replace(*OTHER_LETTER))
 
     monkeypatch.setattr(native_replay, "replay_inputs", changed)
-    result = run_cbmc(replay_project(tmp_path, EVERY_SOURCE))
-    assert replayed(result)["not_completed"] == {STOPPED_BECAUSE[62]: replayed(result)["inputs"]}
-    assert ": none of " in statement(result) and NOTHING_REPLAYED in statement(result)
+    found = contradiction(run_cbmc(replay_project(tmp_path, EVERY_SOURCE)), "CBMC reaches the LEANC_REACH at harness/h.c:")
+    assert "only with values that the compiled program does not have" in found and "stops at an assumption before it" in found
+
+
+@pytest.mark.parametrize(
+    ("condition", "exact", "outcome", "said"),
+    [
+        ("value == 7", True, Outcome.INCONCLUSIVE, "CBMC reaches the LEANC_REACH"),
+        ("value == 7", False, Outcome.PASS, "; no run came to the LEANC_REACH at harness/h.c:10"),
+        ("value > 0 && value < 9", True, Outcome.PASS, NATIVE_REPLAY_IS_EVIDENCE),
+    ],
+)
+def test_a_probe_counts_as_invented_only_where_every_run_stops_before_it(condition, exact, outcome, said, tmp_path, monkeypatch, needs_toolchain):
+    def with_a_value_that_the_harness_excludes(trace, sites):
+        read = replay_inputs(trace, sites)
+        return replace(read, data=read.data[:16] + struct.pack("<i", -5) + read.data[20:], exact=exact)
+
+    monkeypatch.setattr(native_replay, "replay_inputs", with_a_value_that_the_harness_excludes)
+    monkeypatch.setattr(native_replay, "constants_spelled_in", lambda texts: [])
+    monkeypatch.setattr(native_replay, "CHANGED_COPIES", 64 if exact and "<" in condition else 0)
+    result = run_cbmc(replay_project(tmp_path, SIMPLE.replace("value > 0 && value < 9", condition)))
+    assert result.outcome is outcome, result.summary
+    assert said in (result.summary if outcome is Outcome.INCONCLUSIVE else statement(result))
+
+
+UNSET = SOURCE.replace("return value * 2;", "int unset;\n    return value * 2 + (unset == 77);")
+UNTIL_SEVEN = SOURCE.replace("value * 2;", "value * 2 + (value == 7);")
+
+
+@pytest.mark.parametrize(
+    ("source", "gates", "fails", "said"),
+    [(UNSET, GATES, False, DOES_NOT_FAIL_NATIVELY), (UNTIL_SEVEN, GATES, True, FAILS_NATIVELY), (UNTIL_SEVEN, ("compile", "cbmc"), None, "")],
+)
+def test_a_counterexample_says_what_the_compiled_program_does_with_its_inputs(source, gates, fails, said, tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, SIMPLE, source, gates=gates))
+    assert result.outcome is Outcome.FAIL, result.summary
+    (failure,) = result.failures
+    assert result.details[COUNTEREXAMPLES_NATIVELY] == ({} if fails is None else {failure.property_id: fails})
+    assert failure.explanation.endswith(said) and (DOES_NOT_FAIL_NATIVELY in result.summary) == (fails is False)
+    assert FAILS_NATIVELY not in result.summary
+
+
+def test_every_counterexample_is_replayed_by_itself(tmp_path, needs_toolchain):
+    source = SOURCE.replace("return value * 2;", "int unset;\n    return value * 2 + (value == 7) + (unset == 77 ? 100 : 0);")
+    harness = SIMPLE.replace("assert(doubled == value + value);", "assert(doubled <= value + value + 1);\n    assert(doubled != 15);")
+    result = run_cbmc(replay_project(tmp_path, harness, source))
+    assert result.outcome is Outcome.FAIL, result.summary
+    assert result.details[COUNTEREXAMPLES_NATIVELY] == {"main.assertion.1": False, "main.assertion.2": True}
 
 
 FORGED = (

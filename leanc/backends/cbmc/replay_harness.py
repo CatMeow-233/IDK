@@ -2,22 +2,27 @@ from __future__ import annotations
 
 import bisect
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from operator import itemgetter
 
 from leanc.backends.cbmc.replay_inputs import InputSites, Place
+from leanc.backends.cbmc.vacuity_divergence import REACH_VERIFY_EXPANSION, ReachSite
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, REFERENCE, called_function, inner, nodes, without_parentheses
-from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
+from leanc.rules.harness_looks import LOOK_DECLARATIONS, Look, input_noted, looks_at_the_assertions, number_type
 from leanc.rules.pointer_checks import variables_that_start_arbitrary
-from leanc.rules.preprocessor import origin_lines
+from leanc.rules.preprocessor import Origin, origin_lines
 
-__all__ = ["ReplayHarness", "declared_for_replay", "read_harness"]
+__all__ = ["MOST_MARKED_PLACES", "ReplayHarness", "declared_for_replay", "marked_places", "read_harness"]
 
 RUNTIME_DECLARATIONS = (
     "void __CPROVER_assume(_Bool); void __CPROVER_assert(_Bool, const char *); "
-    "void leanc_replay_input(unsigned, void *, unsigned long);\n"
+    "void leanc_replay_input(unsigned, void *, unsigned long); void leanc_replay_reached(unsigned); "
+    f"{LOOK_DECLARATIONS}\n"
 )
+PROBE_MARK = "(leanc_replay_reached({}))"
+MOST_MARKED_PLACES = 64
 ENTRY_POINT = "main"
 INPUT_FUNCTION_RE = re.compile(r"(?:nondet_|__VERIFIER_nondet_)\w+")
 CALLED_BEFORE_MAIN = frozenset(
@@ -39,10 +44,22 @@ NOT_AUTOMATIC = ("static", "extern")
 class ReplayHarness:
     text: str
     sites: InputSites
+    looks: tuple[Look, ...] = ()
+    input_types: Mapping[int, str] = field(default_factory=dict)
 
 
-def declared_for_replay(harness_text: str) -> str:
-    return RUNTIME_DECLARATIONS + harness_text
+def marked_places(sites: Sequence[ReachSite]) -> dict[Origin, int]:
+    places = dict.fromkeys(site.origin for site in sites if site.origin is not None)
+    return {place: number for number, place in enumerate(places) if number < MOST_MARKED_PLACES}
+
+
+def declared_for_replay(harness_text: str, sites: Sequence[ReachSite] = ()) -> str:
+    places = marked_places(sites)
+    marked = (
+        line.replace(REACH_VERIFY_EXPANSION, PROBE_MARK.format(places[origin])) if origin in places else line
+        for line, origin in zip(harness_text.split("\n"), origin_lines(harness_text))
+    )
+    return RUNTIME_DECLARATIONS + "\n".join(marked)
 
 
 def _holds_a_call(node: dict) -> bool:
@@ -56,7 +73,9 @@ class _Harness:
     variables: dict[Place, int | None] = field(default_factory=dict)
     assigned: dict[Place, str] = field(default_factory=dict)
     valued_twice: set[Place] = field(default_factory=set)
-    insertions: list[tuple[int, str]] = field(default_factory=list)
+    insertions: list[Wrap] = field(default_factory=list)
+    looks: tuple[Look, ...] = ()
+    input_types: dict[int, str] = field(default_factory=dict)
     in_order: bool = True
 
     def __post_init__(self) -> None:
@@ -100,7 +119,8 @@ class _Harness:
                 continue
             self.variables[place] = identifier = self.next_identifier()
             filled = f" leanc_replay_input({identifier}, (void *)&{name}, sizeof {name});"
-            self.insertions.append((statement["range"]["end"]["offset"] + 1, filled))
+            behind = statement["range"]["end"]["offset"] + 1
+            self.insertions.append(Wrap(behind, behind, filled, ""))
 
     def read_assignment(self, node: dict) -> None:
         sides = inner(node)
@@ -117,24 +137,23 @@ class _Harness:
             for statement in inner(node):
                 if statement["kind"] == DECLARATIONS:
                     self.read_declarations(statement, in_block=node["kind"] == FUNCTION_BODY_KIND)
+            if node["kind"] == CALL and called_function(node) in self.functions and (returned := number_type(node)):
+                self.input_types[self.functions[called_function(node)]] = returned
             assigns = node.get("opcode") == ASSIGNS
             if assigns:
                 self.read_assignment(node)
             if assigns or node["kind"] == COMPOUND_ASSIGNMENT:
                 self.in_order = self.in_order and not all(_holds_a_call(side) for side in inner(node))
+        self.looks = tuple(looks_at_the_assertions(functions, self.text.decode("utf-8")))
 
     def replayed_text(self) -> str:
-        pieces: list[bytes] = []
-        start = 0
-        for offset, inserted in sorted(self.insertions, key=itemgetter(0)):
-            pieces += [self.text[start:offset], inserted.encode("utf-8")]
-            start = offset
         definitions = "".join(
             f"\n__typeof__({name}()) {name}(void) {{ __typeof__({name}()) value; "
-            f"leanc_replay_input({identifier}, (void *)&value, sizeof value); return value; }}"
+            f"leanc_replay_input({identifier}, (void *)&value, sizeof value); {input_noted(identifier, self.input_types.get(identifier))}return value; }}"
             for name, identifier in self.functions.items()
         )
-        return b"".join([*pieces, self.text[start:]]).decode("utf-8") + definitions + "\n"
+        looks = (look.wrap(number) for number, look in enumerate(self.looks))
+        return wrapped(self.text.decode("utf-8"), (*self.insertions, *looks)) + definitions + "\n"
 
 
 def read_harness(text: str, syntax_tree: str) -> ReplayHarness:
@@ -145,4 +164,4 @@ def read_harness(text: str, syntax_tree: str) -> ReplayHarness:
     except (KeyError, IndexError, TypeError) as unreadable:
         raise RefusedCode(f"clang's syntax tree of the harness cannot be read ({unreadable!r})") from unreadable
     sites = InputSites(harness.functions, harness.variables, harness.assigned, harness.in_order, frozenset(harness.valued_twice))
-    return ReplayHarness(harness.replayed_text(), sites)
+    return ReplayHarness(harness.replayed_text(), sites, harness.looks, harness.input_types)

@@ -201,7 +201,9 @@ def native_replay_statement(replay: dict) -> str:
         counts += f" ({copies['from_comparisons'] or 'none'} of the copies started were chosen from the comparisons that the program made)"
     evidence = NATIVE_REPLAY_IS_EVIDENCE if _finished(replay) or _finished(copies) else NOTHING_REPLAYED
     stopped = _not_completed("not completed", replay) + _not_completed("changed copies not completed", copies)
-    return f"{NATIVE_REPLAY_LABEL}: {counts}, {evidence}{stopped}"
+    not_reached = ", ".join(replay.get("probes_not_reached", []))
+    probes = f"; no run came to the LEANC_REACH at {not_reached}" if not_reached else ""
+    return f"{NATIVE_REPLAY_LABEL}: {counts}, {evidence}{probes}{stopped}"
 
 
 def scope_assumptions(

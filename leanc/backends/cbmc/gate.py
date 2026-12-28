@@ -15,6 +15,7 @@ from leanc.backends.cbmc.findings import (
     OPERAND_AGREEMENT,
     UNAPPLIED_FLAGS,
     ViolationFindings,
+    compare_with_the_compiled_program,
     counterexample_verdict,
     insufficient_unwind_text,
     model_gap_reasons,
@@ -39,7 +40,7 @@ from leanc.backends.cbmc.harness_definitions import (
 from leanc.backends.cbmc.implicit_int import ImplicitIntCheck, check_implicit_int
 from leanc.backends.cbmc.known_objects import run_with_known_objects
 from leanc.backends.cbmc.known_zeros import keep_the_zeros
-from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay, start_replay_build
+from leanc.backends.cbmc.native_replay import reason_not_to_replay, replay_natively, start_replay_build
 from leanc.backends.cbmc.program_inputs import (
     ProgramInputs,
     approved_harness_problem,
@@ -266,7 +267,9 @@ def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits)
         return
     if reason_not_to_replay(gate.ctx) is None:
         gate.start_ahead("paths", _paths_limits(gate.limits))
-        start_replay_build(gate.ctx, STAGE, gate.ctx.spec.verification.harness, gate.inputs.clang_views[-1], gate.limits)
+        start_replay_build(
+            gate.ctx, STAGE, gate.ctx.spec.verification.harness, gate.inputs.clang_views[-1], gate.inputs.sites, gate.limits
+        )
     else:
         gate.start_ahead("coverage")
 
@@ -372,6 +375,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     unwind_reports = report_unwind_failures(gate, tally, verify_run)
     unwind_text = insufficient_unwind_text(gate, unwind_reports)
     if counterexamples:
+        compare_with_the_compiled_program(gate, split.real, counterexamples)
         return counterexample_verdict(gate, ViolationFindings(counterexamples, split, unwind_text), tally, verify_run)
     if tally.undecided:
         unexplained = ran_out_of_memory(verify_run) or any(
@@ -402,8 +406,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
     gate.inputs = as_written
     _record_unreached_code(gate, first_run)
-    disagreement = native_disagreement(gate)
-    if disagreement is not None:
+    disagreement = replay_natively(gate)
+    if isinstance(disagreement, Diagnostic):
         gate.diagnostics.append(disagreement)
         return gate.finish(Outcome.INCONCLUSIVE, f"CBMC verdict inconclusive: {disagreement.message}")
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))

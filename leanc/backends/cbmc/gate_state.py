@@ -129,6 +129,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "static_state": [],
         "unreached_code": None,
         "native_replay": None,
+        "counterexamples_natively": {},
         "assigned_conditions": [],
         "cbmc_warnings": [],
         "notes": [],

@@ -5,14 +5,17 @@ import re
 import struct
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from enum import IntFlag
 
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputSites, ReplayInputs, ValueKind
 
 __all__ = [
     "MAX_PATHS",
     "MAX_REQUEST_BYTES",
+    "NativeRun",
     "NO_VALUE_SHOWN",
     "ReplayLimits",
+    "ReplayOption",
     "RunEndings",
     "constants_spelled_in",
     "listed_values",
@@ -24,7 +27,7 @@ __all__ = [
 MAX_PATHS = 32
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_CONSTANTS = 4096
-REQUEST = "<QIIIIII"
+REQUEST = "<QIIIIIII4x"
 WORD_BITS = 64
 WORD_BYTES = 8
 FLOAT_FORMATS = {4: "<f", 8: "<d"}
@@ -35,9 +38,16 @@ NO_VALUE_SHOWN = "it reads no value that can be shown"
 CONSTANT_RE = re.compile(r"(?<![\w.])(?P<number>0[xX][0-9a-fA-F]{1,16}|0[bB][01]{1,64}|[0-9]{1,24})[uUlL]*(?![\w.])|'(?P<letter>[^'\\\n])'")
 OCTAL_RE = re.compile(r"0[0-7]+")
 BASE_BY_PREFIX = {"0x": 16, "0b": 2}
-RUN_ENDINGS_RE = re.compile(r"(?P<codes>(?:[0-9]+c? )*)(?:\n(?P<taken>(?:[0-9a-f]{2})*))?")
-FROM_A_COMPARISON = "c"
+_NUMBERS = r"(?: [0-9]+:[0-9]+)*"
+RUN_ENDINGS_RE = re.compile(rf"(?P<codes>(?:[0-9]+c? )*)(?:\n(?P<taken>(?:[0-9a-f]{{2}})*))?(?P<finished>(?:\nc?{_NUMBERS};{_NUMBERS})*)(?:\n=(?P<reached>[0-9]+))?")
+FROM_A_COMPARISON = COPY = "c"
 LEAF_RE = re.compile(rf"[^{re.escape(ValueKind.CONTINUED)}]{re.escape(ValueKind.CONTINUED)}*")
+
+
+class ReplayOption(IntFlag):
+    NONE = 0
+    KEEPS_RUNS = 1
+    REPLAYS_EVERY_PATH = 2
 
 
 @dataclass(frozen=True)
@@ -48,10 +58,19 @@ class ReplayLimits:
 
 
 @dataclass(frozen=True)
+class NativeRun:
+    inputs: tuple[tuple[int, int], ...]
+    looks: tuple[tuple[int, int], ...]
+    is_copy: bool = False
+
+
+@dataclass(frozen=True)
 class RunEndings:
     codes: tuple[int, ...] = ()
     taken: bytes = b""
     from_comparisons: int = 0
+    finished: tuple[NativeRun, ...] = ()
+    reached: int = 0
 
 
 def _constant(found: re.Match) -> int:
@@ -79,12 +98,19 @@ def paths_that_fit(paths: Sequence[ReplayInputs]) -> list[ReplayInputs]:
 
 
 def replay_request(
-    paths: Sequence[ReplayInputs], *, copies: int, constants: Sequence[int], harness_text: str, limits: ReplayLimits
+    paths: Sequence[ReplayInputs],
+    *,
+    copies: int,
+    constants: Sequence[int],
+    harness_text: str,
+    limits: ReplayLimits,
+    options: ReplayOption = ReplayOption.NONE,
 ) -> bytes:
     seed = hashlib.sha256(harness_text.encode("utf-8")).digest()[:WORD_BYTES]
     times_ms = (int(limits.run_s * 1000), int(limits.total_s * 1000))
     header = struct.pack(
-        REQUEST, int.from_bytes(seed, "little"), len(paths), copies, len(constants), limits.memory_mb, *times_ms
+        REQUEST, int.from_bytes(seed, "little"), len(paths), copies, len(constants), limits.memory_mb, *times_ms,
+        options,
     )
     words = struct.pack(f"<{len(paths) + len(constants)}Q", *(len(inputs.data) for inputs in paths), *constants)
     return b"".join([header, words, *(inputs.data for inputs in paths)])
@@ -104,12 +130,21 @@ def _shown_value(content: bytes, shape: str) -> str:
     return "{" + ", ".join(parts[:MAX_LISTED_PARTS]) + more + "}"
 
 
+def _numbers(printed: str) -> tuple[tuple[int, int], ...]:
+    pairs = (pair.split(":") for pair in printed.split())
+    return tuple((int(number), int(value)) for number, value in pairs)
+
+
 def run_endings(printed: str) -> RunEndings:
     read = RUN_ENDINGS_RE.fullmatch(printed)
     if read is None:
         return RunEndings()
     codes = tuple(int(code.removesuffix(FROM_A_COMPARISON)) for code in read["codes"].split())
-    return RunEndings(codes, bytes.fromhex(read["taken"] or ""), read["codes"].count(FROM_A_COMPARISON))
+    finished = (line.split(";") for line in read["finished"].splitlines()[1:])
+    runs = tuple(
+        NativeRun(_numbers(inputs.removeprefix(COPY)), _numbers(looks), inputs.startswith(COPY)) for inputs, looks in finished
+    )
+    return RunEndings(codes, bytes.fromhex(read["taken"] or ""), read["codes"].count(FROM_A_COMPARISON), runs, int(read["reached"] or 0))
 
 
 def listed_values(taken: bytes, sites: InputSites, paths: Sequence[ReplayInputs]) -> str:
