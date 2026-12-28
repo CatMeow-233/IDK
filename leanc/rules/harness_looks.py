@@ -15,7 +15,8 @@ from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.member_arrays import records_by_name, type_name
 
 __all__ = [
-    "FLOATS", "FLOAT_INPUT", "INPUT", "LOOKED_AT", "LOOKED_AT_FLOAT", "LOOK_DECLARATIONS", "PROBE_REACHED", "Look", "input_noted", "looks_in_the_harness", "number_type",
+    "FLOATS", "FLOAT_INPUT", "INPUT", "LOOKED_AT", "LOOKED_AT_FLOAT", "LOOK_DECLARATIONS", "PROBE_REACHED", "Look", "input_noted",
+    "looks_in_the_harness", "number_type",
 ]
 
 LOOKED_AT, LOOKED_AT_FLOAT = f"{INSERTED_PREFIX}looked_at", f"{INSERTED_PREFIX}looked_at_float"
@@ -104,19 +105,21 @@ def number_type(node: dict) -> str | None:
 def _is_a_probe(node: dict) -> bool:
     if node["kind"] != CALL:
         return False
-    arguments = inner(node)[1:]
-    reports_a_probe = called_function(node) == ASSERTION and without_casts(arguments[0]).get("value") == "0"
+    reports_a_probe = called_function(node) == ASSERTION and any(without_casts(first).get("value") == "0" for first in inner(node)[1:2])
     return reports_a_probe or called_function(node) == PROBE_REACHED
 
 
-def _probes(node: dict, known: tuple[dict, ...]) -> Iterator[tuple[dict, tuple[dict, ...]]]:
-    if _is_a_probe(node):
-        yield node, known
-        return
-    for part in inner(node):
-        yield from _probes(part, known)
-        if part["kind"] in (DECLARATIONS, PARAMETER_DECL):
-            known += tuple(node for node in (part, *inner(part)) if node["kind"] in (VAR_DECL, PARAMETER_DECL) and node.get(NAME_KEY))
+def _probes(function: dict) -> Iterator[tuple[dict, list[dict]]]:
+    pending: list[tuple[dict, list[dict]]] = [(function, [])]
+    while pending:
+        node, known = pending.pop()
+        if _is_a_probe(node):
+            yield node, known
+            continue
+        if node["kind"] in (DECLARATIONS, PARAMETER_DECL):
+            known += (part for part in (node, *inner(node)) if part["kind"] in (VAR_DECL, PARAMETER_DECL) and part.get(NAME_KEY))
+        inside = [*known]
+        pending.extend((part, inside) for part in reversed(inner(node)))
 
 
 def _numbers_in(code: str, spelled: str, records: Mapping[str | None, list[dict]]) -> Iterator[tuple[str, str]]:
@@ -133,7 +136,7 @@ def _numbers_in(code: str, spelled: str, records: Mapping[str | None, list[dict]
 
 
 def _looks_at_the_probes(functions: Iterable[dict], records: Mapping[str | None, list[dict]]) -> Iterator[Look]:
-    for probe, known in (found for function in functions for found in _probes(function, ())):
+    for probe, known in (found for function in functions for found in _probes(function)):
         visible = {variable[NAME_KEY]: variable for variable in known if variable.get(STORAGE_CLASS_KEY) != REGISTER_STORAGE}
         numbers = (found for name, variable in reversed(visible.items()) for found in _numbers_in(name, spelled_type(variable["type"]), records))
         for code, number in islice(numbers, MOST_NUMBERS_AT_A_PROBE):
