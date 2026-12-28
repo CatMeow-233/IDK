@@ -87,9 +87,9 @@ def _stopped(result: StageResult) -> str:
 
 def test_two_timeouts_in_different_phases_name_the_phase_outside_the_summary_and_share_the_progress_key(tmp_path, needs_cbmc, monkeypatch):
     wall_clock_out_of_reach(monkeypatch)
-    solving = make_cbmc_project(tmp_path / "solving", src="mul_div", harness="mul_div_harness", function="mul_div", timeout_s=1)
+    solving = make_cbmc_project(tmp_path / "solving", src="mul_div", harness="mul_div_harness", function="mul_div", timeout_s=4)
     unwinding = make_cbmc_project(
-        tmp_path / "unwinding", src="arr_get_ok", harness="arr_get_harness", function="arr_get", timeout_s=1, unwind=100_000
+        tmp_path / "unwinding", src="arr_get_ok", harness="arr_get_harness", function="arr_get", timeout_s=4, unwind=100_000
     )
     (unwinding.snapshot_dir / "src/impl.c").write_text(ENDLESS_LOOP, encoding="utf-8")
     results = [run_cbmc(solving), run_cbmc(unwinding)]
