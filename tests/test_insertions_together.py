@@ -28,6 +28,7 @@ enum e {{ A, B, C }};
 union u {{ unsigned char byte; _Bool on; }};
 struct s {{ float row[2][3]; int cell[2][2]; enum e of; unsigned k : 3; union u u; _Bool loud : 1; unsigned share : 7; }};
 static const char *const names[] = {{"scaled"}};
+static float risen(float *at) {{ *at += 1; return 2; }}
 static int scaled(struct s *p, int i, enum e at, float y, double z)
 {{
     float *v = &p->row[0][0];
@@ -47,6 +48,8 @@ again:;
     signed char round = 127, rounds[3] = {{-128, 127}}, *turn = rounds;
     struct s next = {{.loud = y > 1, .share = (double)y * 2.5}};
     p->cell[at - A][i & 1] += y / z * p->k + p->row[at][i];
+    p->row[(int)(z * 0.5 / 2) & 1][2] /= risen(&p->row[1][2]) * y;
+    kept += (int)(p->row[1][2] * 4 + p->row[0][2]);
     p->cell[1][0] /= (float)(next.loud * 0.5f + y / 0.33f);
     kept += round++ + (int)(cells + i - walk) + (int)(next.loud * 4.0f) + --*turn++;
     kept += ++rounds[turn - rounds];
