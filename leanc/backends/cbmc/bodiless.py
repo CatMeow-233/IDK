@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from leanc.backends.cbmc.symbol_table import without_link_suffix
 from leanc.backends.counterexample.json_fields import as_list
 
 MODELLED_BODILESS_PREFIXES = ("nondet_", "__CPROVER")
@@ -14,6 +15,10 @@ UNMODELLED_CONSEQUENCE = (
     "memory accesses are not checked"
 )
 
+HAS_A_PRIVATE_BODY = (
+    "{function}() has a body at {place}, but it is written `extern inline`, and CBMC keeps such a body to its own file; leave out the word "
+    "inline there"
+)
 UNDECLARED_CONSEQUENCE = (
     "CBMC types an undeclared function as returning int, so each call yields only int values converted to the "
     "type the caller uses (a nondet_* input then covers only part of its type's range); declare the function "
@@ -38,7 +43,7 @@ def is_modelled_bodiless(function: str) -> bool:
 
 def bodiless_function(warning_text: str) -> str | None:
     match = _NO_BODY_RE.search(warning_text)
-    return match.group("function") if match else None
+    return without_link_suffix(match.group("function")) if match else None
 
 
 def no_body_property_function(result: dict) -> str | None:

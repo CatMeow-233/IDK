@@ -7,9 +7,14 @@ from front_end_words_support import run_in
 from record_layout_support import HARNESS, HEADER_FILE, PLAIN_HEADER, SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.cbmc import gate, run_cbmc
-from leanc.backends.cbmc.harness_definitions import DETACHED_CONSEQUENCE, DETACHED_NAME_RULE_ID
-from leanc.backends.cbmc.shared_definitions import UnitTable, detached_names
-from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
+from leanc.backends.cbmc.harness_definitions import (
+    CONSTANT_RULE_ID, DETACHED_CONSEQUENCE, DETACHED_NAME, DETACHED_NAME_RULE_ID, INCOMPATIBLE_RULE_ID, SEVERAL_SYMBOLS,
+)
+from leanc.backends.cbmc.link_order import (
+    contested_names, link_order, names_of_several_symbols, shared_names_of_library_helpers, split_names,
+)
+from leanc.backends.cbmc.shared_definitions import UnitTable, external_definitions
+from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
 from leanc.foundation.status import Outcome
 from leanc.toolchain.tools import find_cbmc
 
@@ -17,61 +22,181 @@ OTHER_FILE = "src/a.c"
 OWNER = "static int level = 1;\nint first(void) { return level++; }\n"
 DEFINER = "int level;\nint second(void) { return level; }\n"
 READER = "extern int level;\nint second(void);\nint main(void) { level = 7; __CPROVER_assert(second() == 7, \"stored\"); return 0; }\n"
-APART = {
-    "one_sharer": ({"a.c": OWNER, "b.c": DEFINER, "h.c": "int first(void);\nint main(void) { return first(); }\n"}, []),
-    "two_static": ({"a.c": OWNER, "b.c": OWNER.replace("first", "third"), "h.c": "int first(void);\nint main(void) { return first(); }\n"}, []),
-    "local_name": ({"a.c": "int first(void) { static int level; return level++; }\n", "b.c": DEFINER, "h.c": READER}, []),
-    "parameter": ({"a.c": "int first(int level) { return level; }\n", "b.c": DEFINER, "h.c": READER}, []),
-    "tag": ({"a.c": "struct level { int v; };\nint first(struct level *l) { return l->v; }\n", "b.c": DEFINER, "h.c": READER}, []),
-    "object": ({"a.c": OWNER, "b.c": DEFINER, "h.c": READER}, ["level"]),
-    "function": (
-        {"a.c": "static int second(void) { return 1; }\nint first(void) { return second(); }\n", "b.c": DEFINER, "h.c": READER}, ["second"],
-    ),
+SPLITS = {
+    "static_object": OWNER,
+    "static_constant": "static const int level = 1;\nint first(void) { return level; }\n",
+    "static_function": "static int level(void) { return 1; }\nint first(void) { return level(); }\n",
+    "extern_inline": "extern inline int level(void) { return 1; }\nint first(void) { return level(); }\n",
+    "typedef_of_a_number": "typedef int level;\nint first(level v) { return v; }\n",
+    "typedef_of_an_enum": "typedef enum { DARK, LIT } level;\nint first(level v) { return v == LIT; }\n",
+    "typedef_of_a_tag": "typedef struct level { int v; } level;\nint first(level *l) { return l->v; }\n",
+    "typedef_of_a_function_pointer": "typedef int (*level)(void);\nint first(level l) { return l(); }\n",
+    "typedef_in_a_sizeof": "typedef struct { char v[7]; } level;\nint first(void) { return (int)sizeof(level); }\n",
+    "typedef_of_a_member": "typedef int level;\nstruct lamp { level v; };\nint first(struct lamp *l) { return l->v; }\n",
 }
+KEEPS_IT_WHOLE = {
+    "unused_typedef": "typedef int level;\nint first(int v) { return v; }\n",
+    "typedef_in_a_block": "int first(int v) { typedef int level; level w = v; return w; }\n",
+    "tag": "struct level { int v; };\nint first(struct level *l) { return l->v; }\n",
+    "enumerator": "enum lamp { level = 4 };\nint first(int v) { return v + level; }\n",
+    "local_name": "int first(void) { static int level; return level++; }\n",
+    "parameter": "int first(int level) { return level; }\n",
+    "member": "struct lamp { int level; };\nint first(struct lamp *l) { return l->level; }\n",
+    "label": "int first(int v) { if (v) goto level; v++; level: return v; }\n",
+    "extern_in_a_block": "int first(void) { extern int level; return level; }\n",
+}
+IN_A_CIRCLE = {
+    "a.c": "static unsigned w_red = 1;\nextern unsigned w_green;\nunsigned w_blue;\nunsigned w_first(void) { return w_red + w_green + w_blue; }\n",
+    "b.c": "static unsigned w_green = 1;\nextern unsigned w_blue;\nunsigned w_red;\nunsigned w_second(void) { return w_red + w_green + w_blue; }\n",
+    "c.c": "static unsigned w_blue = 1;\nextern unsigned w_red;\nunsigned w_green;\nunsigned w_third(void) { return w_red + w_green + w_blue; }\n",
+}
+OPEN_CIRCLE = {**IN_A_CIRCLE, "d.c": "extern unsigned w_red, w_green;\nunsigned w_fourth(void) { return w_red + w_green; }\n"}
+FUNCTIONS_BY_A_TYPE = "typedef int operation(int, int);\noperation add;\nint first(void) { return add(1, 2); }\n"
 LEVEL_HEADER = PLAIN_HEADER.replace("#endif", "extern unsigned w_level;\nunsigned w_step(unsigned step);\n#endif")
 LEVEL_HARNESS = HARNESS.replace("    unsigned total", "    w_level = nondet_uchar();\n    unsigned total")
 STEP = "static unsigned {name};\nunsigned w_step(unsigned step);\nunsigned w_step(unsigned step)\n{{\n    {name} = step;\n    return {name};\n}}\n"
-SOURCE = tally_source("unsigned w_level;", "w_step(0) + (w_level == 0xA7 ? 9 : 0)")
+TYPED_STEP = "typedef unsigned {name};\nunsigned w_step(unsigned step);\nunsigned w_step(unsigned step)\n{{\n    {name} kept = step;\n    return kept;\n}}\n"
+STEPS = {"static": STEP, "typedef": TYPED_STEP}
+WRONG, RIGHT = "w_step(0) + (w_level == 0xA7 ? 9 : 0)", "w_step(0) + (w_level > 255 ? 9 : 0)"
+LEVEL_FILE, LEVEL = "src/z.c", "unsigned w_level;\n"
+
+
+def table_of(directory: Path, *names: str) -> SymbolTable:
+    table = parse_symbol_table(run_in(directory, [str(find_cbmc()), *names, *SHOW_SYMBOL_TABLE]).stdout)
+    assert not isinstance(table, str), table
+    return table
 
 
 def tables(directory: Path, units: dict[str, str]) -> list[UnitTable]:
-    found = []
     for name, text in units.items():
         (directory / name).write_text(text, encoding="utf-8")
-        table = parse_symbol_table(run_in(directory, [str(find_cbmc()), name, *SHOW_SYMBOL_TABLE]).stdout)
-        assert not isinstance(table, str), table
-        found.append(UnitTable(name, table))
-    return found
+    return [UnitTable(name, table_of(directory, name)) for name in units]
+
+
+def linked_as(directory: Path, units: dict[str, str], order: list[int]) -> list[str]:
+    named = {f"{number}_{list(units)[position]}": units[list(units)[position]] for number, position in enumerate(order)}
+    for name, text in named.items():
+        (directory / name).write_text(text, encoding="utf-8")
+    return list(named)
+
+
+def _split(units: list[UnitTable]) -> list[str]:
+    return [item.split(" ")[0] for item in split_names(units)]
+
+
+def holds(directory: Path, names: list[str]) -> bool:
+    shown = run_in(directory, [str(find_cbmc()), *names]).stdout
+    assert "VERIFICATION" in shown, shown
+    return "VERIFICATION SUCCESSFUL" in shown
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-@pytest.mark.parametrize("case", APART)
-def test_a_static_name_that_other_files_share_is_found(tmp_path, case):
-    units, names = APART[case]
-    found = detached_names(tables(tmp_path, units))
-    assert [item.split(" ")[0] for item in found] == names
-    assert all("static: a.c a.c:1" in item and "b.c b.c:" in item and "h.c h.c:" in item for item in found), found
+@pytest.mark.parametrize("case", SPLITS)
+def test_a_private_name_splits_a_shared_one_unless_its_file_is_linked_later(tmp_path, case):
+    units = {"a.c": SPLITS[case], "b.c": DEFINER, "h.c": READER}
+    found = tables(tmp_path, units)
+    assert split_names(found) == ["level (private in a.c a.c:1; shared by b.c b.c:1, h.c h.c:1)"]
+    assert names_of_several_symbols(table_of(tmp_path, *units)) == ["level"] and not holds(tmp_path, list(units))
+    order = link_order(found)
+    renamed = linked_as(tmp_path, units, order)
+    assert split_names([found[position] for position in order]) == []
+    assert names_of_several_symbols(table_of(tmp_path, *renamed)) == [] and holds(tmp_path, renamed)
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-def test_cbmc_gives_each_file_its_own_object_beside_a_static_one(tmp_path):
-    tables(tmp_path, {"a.c": OWNER, "b.c": DEFINER, "h.c": READER})
-    joined = run_in(tmp_path, [str(find_cbmc()), "b.c", "h.c"])
-    apart = run_in(tmp_path, [str(find_cbmc()), "a.c", "b.c", "h.c"])
-    assert "VERIFICATION SUCCESSFUL" in joined.stdout and "VERIFICATION FAILED" in apart.stdout
+@pytest.mark.parametrize("case", KEEPS_IT_WHOLE)
+def test_any_other_use_of_the_name_keeps_the_shared_one_whole(tmp_path, case):
+    units = {"a.c": KEEPS_IT_WHOLE[case], "b.c": DEFINER, "h.c": READER}
+    found = tables(tmp_path, units)
+    assert contested_names(found) == set() and split_names(found) == []
+    assert names_of_several_symbols(table_of(tmp_path, *units)) == [] and holds(tmp_path, list(units))
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_a_name_that_one_other_file_uses_is_not_contested(tmp_path):
+    second_owner = OWNER.replace("first", "third")
+    assert contested_names(tables(tmp_path, {"a.c": OWNER, "b.c": DEFINER, "c.c": second_owner})) == set()
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_names_that_collide_in_a_circle_are_reported(tmp_path):
+    found = tables(tmp_path, OPEN_CIRCLE)
+    assert link_order(found[:3]) == [0, 1, 2] and _split(found[:3]) == ["w_red"]
+    assert link_order(found) == [3, 0, 1, 2] and _split([found[3], *found[:3]]) == []
+    assert link_order(found[1:], linked_before=found[:1]) == [0, 1, 2] and _split(found) == ["w_red"]
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_a_helper_of_the_library_models_is_no_shared_name(tmp_path):
+    units = {"a.c": "int leanc_text_ends;\n", "b.c": "extern int leanc_text_ends;\nint first(void) { return leanc_text_ends; }\n"}
+    assert shared_names_of_library_helpers(tables(tmp_path, units)) == [
+        "leanc_text_ends (private in the library models of Lean C; shared by a.c a.c:1, b.c b.c:1)"
+    ]
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_a_function_declared_by_a_function_type_is_no_definition(tmp_path):
+    declared = tables(tmp_path, {"a.c": FUNCTIONS_BY_A_TYPE})[0].symbols
+    assert external_definitions(declared).keys() == {"first"} and "add" in declared
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
-def test_the_bounded_gate_does_not_pass_a_program_that_cbmc_takes_apart(tmp_path, monkeypatch):
-    def outcome(place: str, name: str):
-        other = ((OTHER_FILE, STEP.format(name=name)),)
-        return run_cbmc(layout_project(tmp_path / place, source=SOURCE, header=LEVEL_HEADER, harness=LEVEL_HARNESS, more_sources=other))
+@pytest.mark.parametrize("step", STEPS)
+def test_the_bounded_gate_links_the_file_of_the_private_name_after_the_others(tmp_path, step):
+    def verdict(place: str, index: str):
+        other = ((OTHER_FILE, STEPS[step].format(name="w_level")), (LEVEL_FILE, LEVEL))
+        source = tally_source("extern unsigned w_level;", index)
+        return run_cbmc(layout_project(tmp_path / place, source=source, header=LEVEL_HEADER, harness=LEVEL_HARNESS, more_sources=other))
 
-    refused = outcome("refused", "w_level")
-    assert refused.outcome is Outcome.ERROR and DETACHED_CONSEQUENCE in refused.summary, refused.summary
-    assert f"w_level (static: {OTHER_FILE} {OTHER_FILE}:1; shared by harness {HEADER_FILE}:" in refused.details[gate.DETACHED_NAMES.detail_key]
-    assert DETACHED_NAME_RULE_ID in {found.rule_id for found in refused.diagnostics}
-    real = outcome("renamed", "w_last")
-    assert real.outcome is Outcome.FAIL and real.failures[0].location.file == SOURCE_FILE, real.summary
-    monkeypatch.setattr(gate, "detached_name_problem", lambda *_: None)
-    assert outcome("not-asked", "w_level").outcome is Outcome.PASS
+    right, wrong = verdict("right", RIGHT), verdict("wrong", WRONG)
+    assert right.outcome is Outcome.PASS, right.summary
+    assert wrong.outcome is Outcome.FAIL and wrong.failures[0].location.file == SOURCE_FILE, wrong.summary
+    linked = [Path(unit).name for unit in right.details["argv"]["verify"] if "_numbered/" in unit]
+    assert sorted(linked) == ["0_w.i", "1_a.i", "2_z.i", "3_w_harness.i"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_name_that_no_order_keeps_whole_is_refused_before_any_counterexample(tmp_path, monkeypatch):
+    def verdict(place: str):
+        files = tuple((f"src/{name}", text) for name, text in IN_A_CIRCLE.items())
+        return run_cbmc(layout_project(tmp_path / place, source=tally_source("", "9"), more_sources=files))
+
+    refused = verdict("refused")
+    assert refused.outcome is Outcome.ERROR and refused.failures == [], refused.summary
+    assert refused.summary.startswith(f"{DETACHED_NAME}: w_red (private in src/a.c src/a.c:1; shared by") and DETACHED_CONSEQUENCE in refused.summary
+    assert {found.rule_id for found in refused.diagnostics} == {DETACHED_NAME_RULE_ID}
+    monkeypatch.setattr(gate, "split_name_problem", lambda *_: None)
+    assert verdict("not-asked").outcome is Outcome.FAIL
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_the_linked_table_is_asked_before_a_pass(tmp_path, monkeypatch):
+    monkeypatch.setattr(gate, "contested_names", lambda _: set())
+    monkeypatch.setattr(gate, "split_name_problem", lambda *_: None)
+    other = ((OTHER_FILE, STEP.format(name="w_level")),)
+    result = run_cbmc(
+        layout_project(tmp_path, source=tally_source(LEVEL, WRONG), header=LEVEL_HEADER, harness=LEVEL_HARNESS, more_sources=other)
+    )
+    assert result.outcome is Outcome.ERROR and result.summary.startswith(f"{SEVERAL_SYMBOLS}: w_level;"), result.summary
+
+
+JOINED = {
+    "result": ("bool w_odd(unsigned step);", "unsigned char w_odd(unsigned step) { return (unsigned char)(step & 2u); }\n", INCOMPATIBLE_RULE_ID),
+    "constant": ("extern unsigned w_odd;", "const unsigned w_odd = 0;\n", CONSTANT_RULE_ID),
+    "alike": ("unsigned char w_odd(unsigned);", "unsigned char w_odd(const unsigned step) { return (unsigned char)(step & 2u); }\n", None),
+    "read_only_view": ("extern const unsigned w_odd;", "unsigned w_odd = 0;\n", None),
+}
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("case", JOINED)
+def test_the_bounded_gate_does_not_pass_declarations_that_do_not_fit(tmp_path, case):
+    declaration, definition, rule = JOINED[case]
+    index = "w_odd(1) ? 0 : 0" if "(" in declaration else "w_odd > 9 ? 0 : 0"
+    source = tally_source(f"#include <stdbool.h>\n{declaration}", index)
+    result = run_cbmc(layout_project(tmp_path, source=source, more_sources=((OTHER_FILE, definition),)))
+    if rule is None:
+        assert result.outcome is Outcome.PASS, result.summary
+    else:
+        assert result.outcome is Outcome.ERROR and rule in {found.rule_id for found in result.diagnostics}, result.summary
+        assert f"w_odd ({OTHER_FILE} {OTHER_FILE}:1, {SOURCE_FILE} {SOURCE_FILE}:3)" in result.summary

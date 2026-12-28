@@ -11,8 +11,10 @@ from leanc.backends.cbmc.library_models import (
     ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, array_check_model, called_library_functions, hidden_place_model, inductive_library,
     known_object_model,
 )
+from leanc.backends.cbmc.link_order import link_order
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.program_inputs import checked_program
+from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.symbol_records import misread_unions
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, reach_sites, vacuity_divergence
@@ -79,6 +81,7 @@ from leanc.backends.inductive.program import (
     editable_tables,
     link_program,
     redefinition_problem,
+    shared_name_problem,
     undeclared_problem,
     write_unit,
 )
@@ -385,10 +388,17 @@ class _Builder:
         redefined = redefinition_problem(tables, mode, trusted)
         if redefined is not None:
             return redefined
+        before = [UnitTable(unit.stem, unit.table) for unit in trusted]
+        named = [UnitTable(unit.rel, table) for unit, table in zip(self.editable, tables)]
+        order = link_order(named, before)
+        misjoined = shared_name_problem([*before, *(named[position] for position in order)])
+        if misjoined is not None:
+            return misjoined
         library = self.library(mode, trusted, tables, [trusted[-1].path, *editable], compiles)
         if isinstance(library, BuildProblem):
             return library
-        return link_program(self.steps, mode, [*trusted, library], editable, self.ctx.spec.sources.editable, compiles)
+        as_linked = [editable[position] for position in order]
+        return link_program(self.steps, mode, [*trusted, library], as_linked, self.ctx.spec.sources.editable, compiles)
 
     def checked_link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:
         program = self.link(mode, harness_text, editable_texts)

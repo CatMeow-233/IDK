@@ -49,7 +49,7 @@ def gate(tmp_path, monkeypatch) -> CbmcGate:
     gate.inputs = ProgramInputs(as_preprocessed=(), verify=("w.i",), vacuity=(), sites=())
     gate.models = LibraryModels(("malloc",), WITH_ANY_SIZE, with_blocks_by_size=lambda sizes: BY_LISTED_SIZE)
     monkeypatch.setattr(verdict_runs, "found_sizes", lambda *_, **__: FoundSizes({"malloc": (1, 2)}, 1))
-    monkeypatch.setattr(verdict_runs, "misread_union_problem_in", lambda *_: None)
+    monkeypatch.setattr(verdict_runs, "linked_program_problem", lambda *_: None)
     return gate
 
 

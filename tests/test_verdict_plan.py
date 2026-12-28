@@ -132,7 +132,7 @@ def program(begun, monkeypatch):
         return simulated
 
     monkeypatch.setattr(CbmcGate, "replace_models", lambda gate, models, note: setattr(gate, "models", models) or gate.note(note))
-    monkeypatch.setattr(verdict_runs, "misread_union_problem_in", lambda *_: None)
+    monkeypatch.setattr(verdict_runs, "linked_program_problem", lambda *_: None)
     monkeypatch.setattr(verdict_runs, "keep_the_zeros", lambda gate: None)
     return made
 

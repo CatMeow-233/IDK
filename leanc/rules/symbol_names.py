@@ -26,6 +26,7 @@ __all__ = [
     "SECOND_NAMES_IN_GLIBC",
     "TWO_SECTIONS",
     "WEAK_WITHOUT_A_DEFINITION",
+    "extern_inline_bodies",
     "is_renamed_by_the_project",
     "names_cbmc_may_misread",
     "names_every_verifier_may_misread",
@@ -87,12 +88,21 @@ def _is_only_declared(node: dict) -> bool:
     return node.get(STORAGE_CLASS_KEY) in ({EXTERN_STORAGE} if node[KIND_KEY] == VAR_DECL else {None, EXTERN_STORAGE})
 
 
+def _has_a_body(function: dict) -> bool:
+    return any(child[KIND_KEY] == FUNCTION_BODY_KIND for child in inner(function))
+
+
 def _defines_its_symbol(node: dict) -> bool:
     if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE or node.get(INLINE_KEY):
         return False
     if node[KIND_KEY] == VAR_DECL:
         return node.get(STORAGE_CLASS_KEY) != EXTERN_STORAGE
-    return any(child[KIND_KEY] == FUNCTION_BODY_KIND for child in inner(node))
+    return _has_a_body(node)
+
+
+def extern_inline_bodies(units: Sequence[Unit]) -> Places:
+    functions = (node for unit in units for node in unit.declarations if node[KIND_KEY] == FUNCTION_DECL and node.get(INLINE_KEY))
+    return {node[PLACE_KEY]: node[NAME_KEY] for node in functions if node.get(STORAGE_CLASS_KEY) == EXTERN_STORAGE and _has_a_body(node)}
 
 
 def _without_a_definition(units: Sequence[Unit]) -> list[dict]:

@@ -5,6 +5,12 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from leanc.backends.cbmc.harness_definitions import (
+    CONST_LEFT_OUT, CONSTANT_CONSEQUENCE, DETACHED_CONSEQUENCE, DETACHED_NAME, INCOMPATIBLE_CONSEQUENCE, INCOMPATIBLE_TYPES, SEVERAL_SYMBOLS,
+)
+from leanc.backends.cbmc.link_order import names_of_several_symbols, split_names
+from leanc.backends.cbmc.shared_definitions import UnitTable
+from leanc.backends.cbmc.shared_types import constants_declared_as_variables, incompatible_declarations
 from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.inductive.link import Undeclared, compile_units, read_symbol_table, undeclared_functions
 from leanc.backends.inductive.problems import BuildProblem, contract_rejected, inconclusive, tool_error
@@ -160,6 +166,17 @@ def redefinition_problem(tables: Sequence[SymbolTable], mode: BuildMode, trusted
     return tool_error(f"{REDEFINITION_RULE} ({mode.value} build)", redefined)
 
 
+def shared_name_problem(units_as_linked: Sequence[UnitTable]) -> BuildProblem | None:
+    for lead, consequence, found in (
+        (DETACHED_NAME, DETACHED_CONSEQUENCE, split_names(units_as_linked)),
+        (INCOMPATIBLE_TYPES, INCOMPATIBLE_CONSEQUENCE, incompatible_declarations(units_as_linked)),
+        (CONST_LEFT_OUT, CONSTANT_CONSEQUENCE, constants_declared_as_variables(units_as_linked)),
+    ):
+        if found:
+            return tool_error(f"{lead}; {consequence}", found)
+    return None
+
+
 def link_program(
     steps: ToolSteps,
     mode: BuildMode,
@@ -182,6 +199,9 @@ def link_program(
     captured = capture_problems(table, [unit.definitions for unit in trusted], editable_files)
     if captured:
         return tool_error("the linked program breaks the trusted-symbol rules (a trusted name redefined, renamed or rebound, or an editable leanc_ name)", captured)
+    several = names_of_several_symbols(table)
+    if several:
+        return tool_error(f"{SEVERAL_SYMBOLS}; {DETACHED_CONSEQUENCE}", several)
     return LinkedProgram(mode, output, table, _undeclared_in(compiles))
 
 
