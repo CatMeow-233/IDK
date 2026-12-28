@@ -8,7 +8,7 @@ from leanc.rules.inserted_checks import INSERTED_PREFIX, taken_out
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
 from leanc.rules.pointer_checks import points_to_data
 
-__all__ = ["HIGH", "LOW", "pointer_differences"]
+__all__ = ["FROM", "HIGH", "LOW", "TO", "pointer_differences"]
 
 FROM, TO, LOW, HIGH, IS_NEGATIVE, DISTANCE = (f"{INSERTED_PREFIX}{name}" for name in ("minuend", "subtrahend", "low", "high", "is_negative", "distance"))
 DECLARED = "__auto_type"

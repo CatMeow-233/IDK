@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
 from front_end_words_support import cbmc_disagrees
@@ -8,6 +10,7 @@ from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_pro
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import ADDRESS_VALUE
+from leanc.rules.pointer_differences import FROM, TO
 
 HEAD = f'# 1 "{SOURCE}"\n'
 WORD = "typedef unsigned long word; struct item { char mark; int size; };\n"
@@ -38,6 +41,7 @@ OTHER_CASTS = [
     "const void *f(const char *p) { return (const void *)((const short *)(const void *)p + 1); }",
     "void __CPROVER_assume(_Bool); int f(const char *p) { __CPROVER_assume(((word)p & 7) == 0); return p[0]; }",
 ]
+_DIFFERENCE_RE = re.compile(rf"\(\{{ __auto_type {FROM} = \((\w+)\); __auto_type {TO} = +/\* - \*/ \((\w+)\); .*? \}}\)")
 ALIGNED = "static int w_aligned(const unsigned char *at)\n{\n    return ((__SIZE_TYPE__)at & 3) == 0;\n}\n"
 CALLED = "    unsigned total = w_tally("
 
@@ -53,7 +57,7 @@ def test_an_address_used_as_a_number_is_refused_at_its_line(tmp_path, text):
 @pytest.mark.parametrize("text", OTHER_CASTS)
 def test_pointers_and_assumptions_about_addresses_are_accepted(tmp_path, text):
     result, _ = converted(enum_context(tmp_path), HEAD + WORD + text)
-    assert result == HEAD + WORD + text, result
+    assert _DIFFERENCE_RE.sub(r"\1 - \2", result) == HEAD + WORD + text, result
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
