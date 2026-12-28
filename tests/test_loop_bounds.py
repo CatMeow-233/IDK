@@ -199,7 +199,7 @@ def test_another_text_gets_the_found_bounds_as_a_guess_and_no_conclusion_about_t
     guess = found.for_another_text()
     assert (guess.end, guess.smaller, guess.too_small) == (SearchEnd.FOUND, {"f.0": 4, "g.0": 3}, {}) and found.too_small == {"f.0": 3, "g.0": 2}
     refuted = searched(Program({"f.0": 99, "g.0": 5}), verification(), "f.0", "g.0")
-    assert refuted.needs_more == ("f.0",) and refuted.too_small["f.0"] == UNWIND
+    assert refuted.needs_more == ("f.0",) and refuted.too_small["f.0"] == UNWIND and refuted.rounds and not refuted.for_another_text().rounds
     again = SearchBeside(command(verification()), verification(), refuted.for_another_text()).search()
     assert (again.end, again.tried, again.needs_more, again.too_small, again.is_answering) == (None, {"g.0": 6}, (), {}, False)
     program = Program({"f.0": 3, "g.0": 5})
@@ -312,6 +312,12 @@ def test_bounds_that_would_save_little_do_not_end_the_run_and_are_kept(needs, ot
     look, stopped_at = looked_at(Program(needs), [step / 4 for step in range(200)], output_of(*texts))
     assert look.told.end is SearchEnd.FOUND and look.told.smaller == {loop: 3 for loop, rounds in needs.items() if rounds == 3}
     assert (stopped_at is None) == goes_on == (not look.ends_the_run)
+
+
+def test_a_run_that_cannot_succeed_ends_however_little_the_bounds_save():
+    needs = {"f.0": 3, "g.0": UNWIND, "h.0": 2 * UNWIND}
+    look, stopped_at = looked_at(Program(needs), [step / 4 for step in range(200)], output_of(*(message(loop, cut=True) for loop in needs), ENDED))
+    assert look.told.end is SearchEnd.NOT_ENOUGH and look.told.smaller == {"f.0": 3} and look.ends_the_run and stopped_at is not None
 
 
 def test_the_search_never_uses_more_than_its_share_of_the_run():

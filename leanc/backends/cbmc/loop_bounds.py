@@ -217,7 +217,7 @@ class BoundsSearch:
         return {**self.smaller, **few} if few else {}
 
     def saves_little(self, texts_of_the_run: Collection[str]) -> bool:
-        lowers_few = self.end is SearchEnd.FOUND and 2 * len(self.tried) < self.cut_loops
+        lowers_few = self.end is SearchEnd.FOUND and 2 * len(self.smaller) < self.cut_loops
         has_unrolled = any(text.startswith(SYMEX_ENDED) for text in texts_of_the_run)
         return lowers_few and has_unrolled and self.unrolled_rounds > NEARLY_ALL_ROUNDS * _rounds_in(texts_of_the_run)
 
