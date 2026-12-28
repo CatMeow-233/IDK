@@ -17,7 +17,8 @@ from leanc.backends.cbmc.operand_conversions import NESTED_TOO_DEEPLY
 from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.clang_tree import integer_types
-from leanc.rules.float_conversions import CHECKED_VALUE, IN_PLACE, OUT_OF_RANGE, OUTSIDE, UNKNOWN
+from leanc.rules.float_conversions import CHECKED_VALUE, OUT_OF_RANGE, OUTSIDE, UNKNOWN
+from leanc.rules.float_updates import IN_PLACE
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -38,6 +39,10 @@ PLACES = {
     "comma": "int f(double x) { return (int)(1.0, x); }",
     "single_precision": "int f(double x) { return (int)((float)x / 2); }",
     "of_a_conversion": "int f(double x) { return (int)((short)x + 0.5f); }",
+    "in_place": "int f(double x) { int r = 1; r += x; return r; }",
+    "in_place_behind_a_pointer": "int f(double x) { unsigned char r[2] = {1, 2}, *p = r; int i = 1; return p[i] *= (float)x; }",
+    "in_place_of_a_bit_field": "struct s { unsigned a : 3; int b : 4; }; int f(double x) { struct s s = {1, 2}; s.b -= x; return s.b; }",
+    "initialiser_of_a_bit_field": "struct s { int a : 4; }; int f(double x) { struct s s = {.a = x}; return s.a; }",
     "atomic": "int f(double x) { _Atomic int r = x; return r + 0; }",
     "declared_with_an_attribute": "extern __attribute__((pure)) double level(int a); int f(double x) { return level(1); }",
     "declared_with_an_attribute_after_the_type": "extern double __attribute__((const)) level(int a); int f(double x) { return level(1); }",
@@ -71,8 +76,9 @@ REFUSED = {
     "int f(__float128 x) { return (int)x; }": UNKNOWN.format(code="(int)x"),
     "static int n = (int)(1 / 0.0);": UNKNOWN.format(code="(int)(1 / 0.0)"),
     "enum mode { OFF, ON }; enum mode f(double x) { return x; }": UNKNOWN.format(code="x"),
-    "int f(int n, double x) { n += x; return n; }": IN_PLACE.format(code="n += x"),
-    "int f(unsigned char *p, float x) { return *p /= x; }": IN_PLACE.format(code="*p /= x"),
+    "int f(int *p, double x) { *p++ += x; return *p; }": IN_PLACE.format(code="*p++ += x"),
+    "int f(int n, long double x) { n += x; return n; }": IN_PLACE.format(code="n += x"),
+    "_Bool f(_Bool b, float x) { b *= x; return b; }": IN_PLACE.format(code="b *= x"),
     "enum mode { OFF, ON }; enum mode f(enum mode m) { m *= 0.5; return m; }": IN_PLACE.format(code="m *= 0.5"),
     f"int f(double {CHECKED_VALUE}) {{ return {CHECKED_VALUE}; }}": f"the text holds the name {CHECKED_VALUE}",
 }

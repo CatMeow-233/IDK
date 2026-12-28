@@ -14,7 +14,9 @@ from leanc.foundation.runner import Limits
 
 __all__ = [
     "FIRST_TRY_S",
+    "LISTED_SIZES",
     "LISTED_TRY_S",
+    "RECORDS_OF_A_BYTE",
     "SEARCH_S",
     "are_few",
     "arrays_are_the_cost",
@@ -29,9 +31,14 @@ __all__ = [
 FIRST_TRY_S, COSTLY_ARRAYS_S, QUICK_SEARCH_S, SEARCH_S, LISTED_TRY_S = 5.0, 1.0, 2.0, 10.0, 40.0
 MOST_BLOCKS_AT_ONCE = 80
 SEARCH_LOG, EXIT_CODES_WITH_RESULTS = "sizes of the heap blocks", (0, 10)
-LISTED_SIZES = (
-    "heap blocks whose size is no constant took CBMC too long or too much memory, so each of them became one block for every size that "
-    "occurs ({sizes}); a check of the same run shows that no other size occurs, and only runs with these blocks count"
+ONE_BLOCK_FOR_EVERY_SIZE = (
+    "became one block for every size that occurs ({sizes}); a check of the same run shows that no other size occurs, and only runs with these blocks "
+    "count"
+)
+LISTED_SIZES = f"heap blocks whose size is no constant took CBMC too long or too much memory, so each of them {ONE_BLOCK_FOR_EVERY_SIZE}"
+RECORDS_OF_A_BYTE = (
+    "CBMC cannot read a record of one byte with bit-fields in a heap block whose size is no constant, so each such block "
+    f"{ONE_BLOCK_FOR_EVERY_SIZE}"
 )
 
 
@@ -81,7 +88,7 @@ def found_sizes(gate: CbmcGate, models: LibraryModels, *, quickly: bool = False)
     return None
 
 
-def use_blocks_by_size(gate: CbmcGate, models: LibraryModels, found: FoundSizes) -> None:
+def use_blocks_by_size(gate: CbmcGate, models: LibraryModels, found: FoundSizes, note: str) -> None:
     text, of_any_size = models.with_blocks_by_size(found.sizes), replace(models, with_blocks_by_size=None)
     listed = replace(of_any_size, text=text, with_blocks_of_bytes=None, of_any_size=of_any_size)
-    gate.replace_models(listed, LISTED_SIZES.format(sizes=found.describe()))
+    gate.replace_models(listed, note.format(sizes=found.describe()))

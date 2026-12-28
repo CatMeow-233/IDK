@@ -68,7 +68,7 @@ def test_a_value_that_a_void_function_returns_is_evaluated_first(tmp_path, code)
 def test_a_floating_divisor_is_compared_with_both_zeros(tmp_path, code):
     text = checked_text(tmp_path, _unit(code), []).text
     expected = f'({{ {MAY_DIVIDE_BY_ZERO.get(code)} {CHECKED_VALUE} = ('
-    assert (expected in text and f'__CPROVER_assert({CHECKED_VALUE} != 0, "{ZERO_DIVISOR}")' in text) if code in MAY_DIVIDE_BY_ZERO else text == _unit(code)
+    assert (expected in text and f'__CPROVER_assert({CHECKED_VALUE} != 0, "{ZERO_DIVISOR}")' in text) if code in MAY_DIVIDE_BY_ZERO else ZERO_DIVISOR not in text
 
 
 @pytest.mark.parametrize("code, check", [*((code, "nan") for code in NO_NAN_TO_FIND), *((code, "float-overflow") for code in FITS_FLOAT)])

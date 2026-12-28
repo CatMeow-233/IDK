@@ -17,7 +17,7 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value, copied
-from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, HIDDEN_PLACE, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS, TEXT_WRITERS
+from leanc.rules.library_models import CPROVER_NAME_PREFIX, EXACT_QUOTIENTS, FORMAT_ARGUMENT, HIDDEN_PLACE, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS, TEXT_WRITERS
 from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
@@ -228,7 +228,7 @@ class LiteralWrite:
 
 
 def refuse_added_names(text: str) -> None:
-    for name in (LITERAL_TEST, POINTER_TO_A_CONSTANT, TEXT_ENDS, HIDDEN_PLACE, *ARRAY_CHECK_FUNCTIONS):
+    for name in (LITERAL_TEST, POINTER_TO_A_CONSTANT, TEXT_ENDS, HIDDEN_PLACE, *EXACT_QUOTIENTS, *ARRAY_CHECK_FUNCTIONS):
         if name in text:
             raise RefusedCode(f"the text holds the name {name}, which Lean C gives to something that it adds to the program")
 

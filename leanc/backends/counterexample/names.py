@@ -6,6 +6,7 @@ from typing import Any
 from leanc.backends.counterexample.json_fields import UNNAMED_MEMBER
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.parameter_copies import GIVEN_PREFIX
+from leanc.rules.pointer_differences import HIGH, LOW
 from leanc.rules.union_arrays import START_OF_A_STRUCT
 
 INTERNAL_NAME_PREFIXES = (
@@ -20,7 +21,7 @@ INTERNAL_NAME_PREFIXES = (
 )
 RESERVED_IDENTIFIER_PREFIX = "__"
 INTERNAL_NAME_MARKERS = ("$", "#", f".{INSERTED_PREFIX}")
-HIDDEN_EXPRESSION = "(...)"
+HIDDEN_EXPRESSION, POINTER_DIFFERENCE = "(...)", "a pointer difference"
 INTERNAL_FUNCTION_PREFIXES = ("__CPROVER", "__VERIFIER")
 SCOPE_SEPARATOR = "::"
 CPROVER_TYPE_ALIASES = (
@@ -36,6 +37,7 @@ _WHOLE_UNNAMED_UNION_RE = re.compile(r"byte_extract_little_endian\(((?:[^()]|\([
 _SUFFIXED_INDEX_RE = re.compile(r"\[(-?\d+)[uUlL]*\]")
 _CHECKED_EXPRESSION_RE = re.compile(rf"(?<![\w$])(?:tmp_statement_expression(?:\$\d+)?|{INSERTED_PREFIX}\w+)")
 _NAME_BESIDE_ANOTHER_RE = re.compile(r"(?<![\w$])\w+(?:\$\$\d+)+\$\$(?=\w)")
+_POINTER_DIFFERENCE_RE = re.compile(rf"\b(?:{HIGH} - {LOW}|{HIGH}|{LOW})\b")
 _BASE_NAME_END_RE = re.compile(r"[\[.]")
 
 
@@ -62,7 +64,7 @@ def without_inserted_names(description: str) -> str:
     while whole != description:
         whole, description = description, _WHOLE_UNNAMED_UNION_RE.sub(r"\1", description)
     description = _UNNAMED_MEMBER_RE.sub("", _NAME_BESIDE_ANOTHER_RE.sub("", description)).replace(START_OF_A_STRUCT, "")
-    return _CHECKED_EXPRESSION_RE.sub(HIDDEN_EXPRESSION, description)
+    return _CHECKED_EXPRESSION_RE.sub(HIDDEN_EXPRESSION, _POINTER_DIFFERENCE_RE.sub(POINTER_DIFFERENCE, description))
 
 
 def is_internal_name(name: str | None) -> bool:

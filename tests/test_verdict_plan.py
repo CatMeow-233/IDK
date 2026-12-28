@@ -35,6 +35,7 @@ HOLDS, FAILS = "SUCCESS", "FAILURE"
 CLAIM = {"property": "main.assertion.1", "description": "assertion x > 0", "status": HOLDS}
 SIZE = {"property": "malloc.assertion.1", "description": BLOCK_SIZE_CHECK, "status": HOLDS}
 OTHER_SIZE = {"property": "leanc_library_other_size.assertion.1", "description": OTHER_SIZE_CHECK, "status": HOLDS}
+A_RECORD_FROM_A_BYTE = {"messageText": "warning: ignoring typecast\n  * type: struct_tag\n      * identifier: tag-flags", "messageType": "WARNING"}
 TEXTS = tuple(product((ANY_SIZE, LISTED), (APPROVED, SMALLER)))
 
 
@@ -54,6 +55,7 @@ class Program:
     needs_more_than_approved: bool = False
     runs_away_beside_it: tuple[str, ...] = ()
     claim: str = HOLDS
+    has_a_record_of_a_byte: bool = False
     rounds: list[ProcResult] = field(default_factory=list)
     ran: list[tuple[str, str, float]] = field(default_factory=list)
 
@@ -92,7 +94,8 @@ class Program:
         is_over_time = not is_stopped and needs_s > limits.timeout_s
         proc = ProcResult([], "/", 0, None, is_over_time, False, used_s, "", "", cpu_s=used_s, stopped=is_stopped)
         gate.used_s += used_s + (FREE_SEARCH_S + SHARE_OF_THE_RUN * used_s if searches else 0)
-        output = CbmcOutput([{"messageText": text} for text in texts], results=results, errors=errors)
+        messages = [{"messageText": text} for text in texts] + [A_RECORD_FROM_A_BYTE] * (self.has_a_record_of_a_byte and blocks == ANY_SIZE)
+        output = CbmcOutput(messages, results=results, errors=errors)
         run = CbmcRun(mode, [blocks], proc, Path(), "", output, ToolInvocation(tool="cbmc", argv=[], cwd="/"), dict(gate.smaller_bounds))
         return run, tool_problem(run, limits, gate.ctx, expect="result")
 
@@ -117,7 +120,7 @@ def begun(tmp_path_factory) -> CbmcGate:
 @pytest.fixture
 def program(begun, monkeypatch):
     def made(needs: dict[tuple[str, str], float], **known) -> Program:
-        gate = replace(begun, limits=replace(begun.limits, timeout_s=TIME_LIMIT_S), details={**begun.details, "notes": [], "loop_bounds": {}}, search=None, used_s=0.0)
+        gate = replace(begun, limits=replace(begun.limits, timeout_s=TIME_LIMIT_S), details={**begun.details, "notes": [], "loop_bounds": {"used": {}, "search": None}}, search=None, used_s=0.0)
         gate.diagnostics = []
         gate.inputs = ProgramInputs(as_preprocessed=(), verify=(), vacuity=(), sites=())
         gate.models = LibraryModels(("malloc",), ANY_SIZE, with_blocks_by_size=lambda sizes: LISTED)
@@ -141,6 +144,7 @@ def _needs(*seconds: float) -> dict[tuple[str, str], float]:
 AN_ANSWER = [ended("")]
 SHORT, LISTED_TRY, FULL = FIRST_TRY_S, LISTED_TRY_S, TIME_LIMIT_S
 LITTLE = {"is_worth_a_restart": False}
+A_BYTE = {"has_a_record_of_a_byte": True}
 PLANS = {
     "ends in the short try": (_needs(3, 1, 1, 1), {}, [(ANY_SIZE, APPROVED, SHORT)]),
     "bounds beside the short try": (_needs(NEVER, 2, 3, 1), {"found_beside_s": 3}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT)]),
@@ -184,6 +188,19 @@ PLANS = {
         _needs(NEVER, 9, 1, 1), {"found_beside_s": 9, "arrays_s": 0.0} | LITTLE,
         [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL), (ANY_SIZE, SMALLER, FULL)],
     ),
+    "a record of one byte": (_needs(3, 1, 2, 1), A_BYTE, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, FULL)]),
+    "a record of one byte whose listed blocks take too long": (_needs(3, 1, NEVER, NEVER), A_BYTE, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, FULL)]),
+    "a record of one byte whose list is incomplete": (
+        _needs(3, 1, 2, 1), A_BYTE | {"first_complete_list": NEVER}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, FULL)],
+    ),
+    "a record of one byte without a list": (_needs(3, 1, 2, 1), A_BYTE | {"sizes": None}, [(ANY_SIZE, APPROVED, SHORT)]),
+    "a record of one byte after a limit and cheap arrays": (
+        _needs(50, 20, 3, 1), A_BYTE | {"arrays_s": 0.5}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL), (LISTED, APPROVED, FULL)],
+    ),
+    "a record of one byte at found bounds": (
+        _needs(NEVER, 2, NEVER, 1), A_BYTE | {"found_beside_s": 3}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT), (LISTED, SMALLER, FULL)],
+    ),
+    "a record of one byte beside listed blocks": (_needs(NEVER, NEVER, 9, 1), A_BYTE, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY)]),
     "no list of sizes": (_needs(60, 1, 1, 1), {"sizes": None}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL)]),
     "many blocks": (
         _needs(NEVER, 1, 8, 1), {"sizes": FoundSizes({"malloc": (1,)}, MOST_BLOCKS_AT_ONCE + 1)},
@@ -207,6 +224,7 @@ def test_the_order_of_the_runs_for_a_verdict(program, name):
     run, problem = run_for_the_verdict(simulated.gate, "verify")
     assert simulated.ran == runs and problem is None
     assert [result["property"] for result in run.output.results] == [CLAIM["property"], "f.unwind.0"]
+    assert run.argv == [simulated.gate.models.text]
 
 
 def _ends_within(program: Program, blocks: str, bounds: str, limit_s: float) -> bool:

@@ -4,10 +4,13 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from leanc.backends.cbmc.arbitrary_values import arbitrary_values
 from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.block_size_search import (
     FIRST_TRY_S,
+    LISTED_SIZES,
     LISTED_TRY_S,
+    RECORDS_OF_A_BYTE,
     SEARCH_S,
     are_few,
     arrays_are_the_cost,
@@ -72,11 +75,16 @@ class _Plan:
                 break
             are_listed, limit_s = next_try
             if are_listed:
-                use_blocks_by_size(self.gate, self.models, self.sizes)
+                use_blocks_by_size(self.gate, self.models, self.sizes, LISTED_SIZES)
             tried = self._try(limit_s)
             given = given if are_listed and tried[1] is not None else tried
+        if self._reads_a_record_from_a_byte(tried) and self._found_sizes() is not None:
+            use_blocks_by_size(self.gate, self.models, self.sizes, RECORDS_OF_A_BYTE)
+            tried = self._try(self.gate.limits.timeout_s)
+            given = tried if tried[1] is None else given
         if given is not tried:
             self.gate.use_blocks_of_any_size()
+            self.gate.record_run(given[0])
         return given
 
     @property
@@ -121,6 +129,10 @@ class _Plan:
         list_is_incomplete = self._are_listed and tried[1] is not None and not ran_out(tried)
         self.sizes = None if list_is_incomplete else self.sizes
         return (list_is_incomplete or ran_out(tried)) and self._longest_run_s() >= LEAST_RUN_S
+
+    def _reads_a_record_from_a_byte(self, tried: TriedRun) -> bool:
+        counts = tried[1] is None and not self._are_listed and self._longest_run_s() >= LEAST_RUN_S
+        return counts and any(value.is_a_record_from_a_byte for value in arbitrary_values(tried[0].output.messages))
 
     def _next_try(self, *, arrays_are_cheap: bool) -> tuple[bool, float] | None:
         limit_s = self.gate.limits.timeout_s

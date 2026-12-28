@@ -13,6 +13,7 @@ from record_layout_support import layout_project, tally_source
 from verdict_runs_support import ALREADY_OVER, EVERY_PART, EVERY_PART_HARNESS
 
 from leanc.backends.cbmc import block_size_search, exact_stores, gate_state, known_objects, known_zeros, run_cbmc, verdict_runs
+from leanc.backends.cbmc.arbitrary_values import ArbitraryValue
 from leanc.backends.cbmc.argv import CHECK_FLAGS, SHOW_BYTE_OPERATIONS, VERIFY_MODES
 from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, execute_cbmc
 from leanc.backends.cbmc.gate_state import CbmcGate
@@ -62,6 +63,7 @@ def _answers(monkeypatch, answers: list[list[dict] | Outcome]) -> list[tuple[str
         output = CbmcOutput(results=None if stopped else answer, errors=[{MESSAGE_TEXT_KEY: OUT_OF_MEMORY}] * stopped)
         proc = ProcResult([], "/", None, None, answer is Outcome.TIMEOUT, False, 0.0, "", "")
         run = CbmcRun(mode, [], proc, Path(), "", output, ToolInvocation(tool="cbmc", argv=[], cwd="/"))
+        gate.record_run(run)
         return run, ToolProblem(answer, OUT_OF_MEMORY) if stopped else None
 
     monkeypatch.setattr(CbmcGate, "execute_checked", execute_checked)
@@ -138,6 +140,17 @@ def test_only_a_search_without_an_answer_starts_again_beside_other_blocks(gate, 
     beside = gate.search_beside("verify")
     assert (beside is not None) == (end is SearchEnd.NO_ANSWER)
     assert beside is None or (beside.search().end, beside.search().tried) == (None, {"w_tally.0": config.unwind})
+
+
+@pytest.mark.parametrize("mode", VERIFY_MODES)
+@pytest.mark.parametrize("listed, counts", [(_results(SIZE, COMPLETE), True), (_results(SIZE), False), (Outcome.TIMEOUT, False)], ids=["complete", "incomplete", "too long"])
+def test_a_record_that_cbmc_cannot_read_is_read_in_blocks_of_the_listed_sizes(gate, monkeypatch, mode, listed, counts):
+    monkeypatch.setattr(verdict_runs, "arbitrary_values", lambda _: [ArbitraryValue("typecast", is_a_record_from_a_byte=True)])
+    asked = _answers(monkeypatch, [_results(SIZE), listed])
+    run, problem = verdict_runs.run_for_the_verdict(gate, mode)
+    assert problem is None and run.output.results == [CLAIM] and asked == [(mode, WITH_ANY_SIZE), (mode, BY_LISTED_SIZE)]
+    assert gate.runs[mode] is run and gate.models.text == (BY_LISTED_SIZE if counts else WITH_ANY_SIZE)
+    assert gate.details["notes"][1:] == [] if counts else [NO_LISTED_SIZES]
 
 
 def _sources(directory: str) -> list[str]:

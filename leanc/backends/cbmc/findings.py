@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUE_RULE_ID, ARBITRARY_VALUES, arbitrary_values, no_certain_answer
 from leanc.backends.cbmc.argv import approved_bounds
 from leanc.backends.cbmc.bodiless import (
     DependentViolation,
@@ -57,6 +58,10 @@ STALLED_LOOP_TEXT = (
 LEFT_OPEN_AT_SMALLER_BOUNDS = (
     "this run used smaller loop bounds than the approved ones ({bounds}) and does not show that {loops} ends there, so executions with more "
     "rounds were not explored"
+)
+COUNTED_ON = (
+    "for a loop that stands directly behind an if or if/else whose condition CBMC knows, CBMC goes on counting where the last execution of the "
+    "loop stopped, so such an inner loop can need a larger bound than its rounds, or a statement like `total += 0;` before it"
 )
 OPERAND_AGREEMENT = HeldProblemKind(detail_key="operand_problem", consequence=NO_OPERAND_AGREEMENT)
 HOW_TO_STAY_WITHIN_THE_LIMIT = {
@@ -124,6 +129,33 @@ def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
         gate.record_unit_problem(location.file if location else None, reason)
         gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=LIMIT_CLASS, severity="warning", message=reason, location=location))
     return real
+
+
+def _named(result: dict) -> str:
+    return f"{result.get('description')} [{result.get('property')}]"
+
+
+def without_uncertain_violations(gate: CbmcGate, violated: list[dict], verify_run: CbmcRun) -> list[dict]:
+    values = arbitrary_values(verify_run.output.messages)
+    gate.details[ARBITRARY_VALUES] = [value.describe() for value in values]
+    if not values:
+        return violated
+    reason = no_certain_answer(values)
+    reported = f"; CBMC reports {', '.join(map(_named, violated[:MAX_LISTED_ITEMS]))}" if violated else ""
+    gate.gap_reasons.append(reason + reported)
+    for file in {value.location.file for value in values if value.location}:
+        gate.record_unit_problem(file, reason)
+    gate.diagnostics.extend(
+        Diagnostic(
+            tool=TOOL,
+            rule_id=ARBITRARY_VALUE_RULE_ID,
+            severity="warning",
+            message=f"{_named(result)} is not shown to be a counterexample: CBMC used an arbitrary value where it cannot compute an expression",
+            location=location_from_cbmc(result.get("sourceLocation")),
+        )
+        for result in violated
+    )
+    return []
 
 
 def report_counterexamples(gate: CbmcGate, violated: list[dict], verify_run: CbmcRun) -> list[FailureReport]:
@@ -231,7 +263,7 @@ def insufficient_unwind_text(gate: CbmcGate, reports: list[FailureReport], verif
     return (
         f"{len(reports)} unwinding assertion(s) failed ({loops}): the {bounds}, "
         "so executions needing more iterations were not explored and the result is not sound "
-        "for the input space; raising the bound requires a re-approved spec"
+        f"for the input space; raising the bound requires a re-approved spec; {COUNTED_ON}"
         + (f"; {STALLED_LOOP_TEXT.format(loops=', '.join(stalled[:MAX_LISTED_ITEMS]))}" if stalled else "")
     )
 

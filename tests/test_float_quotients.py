@@ -10,9 +10,11 @@ from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_pro
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.library_models import model_sections
 from leanc.foundation.status import Outcome
 from leanc.rules.float_quotients import DIVIDED_IN_PLACE, DIVIDED_VECTORS, DIVIDEND, DIVISOR, UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import ZERO_DIVISOR, copied
+from leanc.rules.library_models import EXACT_QUOTIENTS
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -77,7 +79,7 @@ def program(cases: list[Case], expression: str) -> str:
 
 
 def failed(tmp_path: Path, text: str) -> dict[str, set[int]]:
-    (tmp_path / "unit.i").write_text(text, encoding="utf-8")
+    (tmp_path / "unit.i").write_text(text + "".join(model_sections()[name] for name in EXACT_QUOTIENTS), encoding="utf-8")
     done = run_in(tmp_path, [str(find_cbmc()), "unit.i", *WITHOUT_FOLDING])
     assert "VERIFICATION" in done.stdout, done.stdout[-800:]
     found: dict[str, set[int]] = {WRONG: set(), UNSURE_QUOTIENT: set(), ZERO_DIVISOR: set()}
@@ -146,13 +148,13 @@ def test_a_division_in_place_with_an_effect_is_refused(tmp_path, text):
 def test_the_check_reads_the_target_as_the_division_does(tmp_path):
     text = "enum e { A, B }; struct s { float row[2][2]; }; void f(float *p, enum e at, float y) { p[at - B] /= y; }"
     result, _ = converted(enum_context(tmp_path), HEAD + text)
-    assert result.count("(*({ &p[((unsigned int)(at)) - B]; }))") == 3, result
+    assert result.count("(*({ &p[((unsigned int)(at)) - B]; }))") == 2, result
 
 
 @pytest.mark.usefixtures("needs_clang")
 def test_a_name_outside_ascii_is_kept(tmp_path):
     result, _ = converted(enum_context(tmp_path), f"{HEAD}float f(float größe, float y) {{ größe /= y; return größe; }}")
-    assert f"(float)({copied('größe')}) != 0" in result
+    assert f"{DIVIDEND} = ({copied('größe')})" in result
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

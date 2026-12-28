@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: sv5x-litres-of-two-constants
+version: 1
+title: Litres for an order
+requirement: |
+  The litres that 1.29 buys at 0.33 a litre.
+language: {name: c, standard: c17}
+target:
+  function: litres_for
+  signature: "float litres_for(int order)"
+  returns: {type: "float", description: "the litres"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the quotient of the two prices, rounded to float"}
+  safety:
+    - {id: SAFE1, text: "no undefined behaviour", checks: [bounds, pointer, signed-overflow]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 6
+  timeout_s: 120
+inductive:
+  harness: inductive/h.c
+  contracts: inductive/loops.json
+  functions: [litres_for]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

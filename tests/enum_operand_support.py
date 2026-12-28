@@ -57,7 +57,7 @@ _INDEX_CHECK_RE = re.compile(
     rf"|\(__CPROVER_assert\(\((?P<sum>[^\"]*?)\) >= 0 [^\"]*, {_OUTSIDE}\), \((?P=sum)\)\)",
     re.DOTALL,
 )
-_RESULT_RE = re.compile(r"^\[[^\]]+\] line \d+ (?P<form>.*): (?P<verdict>SUCCESS|FAILURE)$", re.MULTILINE)
+_RESULT_RE = re.compile(r"^\[[^\]]+\] line \d+ (?P<form>form \d+): (?P<verdict>SUCCESS|FAILURE)$", re.MULTILINE)
 _OVERFLOW_RE = re.compile(r"^\[form_(?P<form>\d+)\.overflow\.\d+\] line \d+ (?P<kind>.*?) in .*: FAILURE$", re.MULTILINE)
 
 

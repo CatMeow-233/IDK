@@ -18,7 +18,7 @@ from leanc.backends.cbmc.text_models import CHECKS_ON_AGAIN, with_formats_read, 
 from leanc.foundation.models import Diagnostic, Location
 from leanc.rules.array_check_functions import NOTES_FOR_THE_CHECKS
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS,
+    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, EXACT_QUOTIENTS, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS,
     MEASURED_MODELS, MEMORY_WRITERS, MODEL_CALLED_BY, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models,
     refused_models,
 )
@@ -456,7 +456,7 @@ def _agrees_on_the_registers(table: SymbolTable, name: str) -> bool:
     declared = table[name].type_node
     parameters = [named_sub(part, "type") for part in operands(named_sub(declared, "parameters"))]
     floating = [any(node_id(part) in FLOATING_REGISTERS for part in _held(table, one)) for one in [named_sub(declared, "return_type"), *parameters]]
-    return floating == [name in FLOATING_FUNCTIONS] * len(floating)
+    return floating == [name in FLOATING_FUNCTIONS.union(EXACT_QUOTIENTS)] * len(floating)
 
 
 def _declared_otherwise(table: SymbolTable, called: Collection[str]) -> list[RefusedCall]:

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUES
 from leanc.backends.cbmc.argv import APPROVED_BOUNDS, COVER_MODES, VERIFY_MODES, Mode, build_cbmc_argv, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
@@ -117,6 +118,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "unwind_failures": [],
         "unmodelled_violations": [],
         "cbmc_limits": [],
+        ARBITRARY_VALUES: [],
         "bodiless_functions": {"modelled": [], "unmodelled": []},
         "undeclared_functions": [],
         "implicit_int": [],
@@ -386,6 +388,16 @@ class CbmcGate:
         self.invocations.insert(record.position, run.invocation)
         if run.proc.beside is not None:
             self.record_search(run.proc.beside, record.position + 1)
+        self.record_run(run)
+        if run.proc.earlier:
+            self.note(f"CBMC ({mode} run): {how_it_ran(self.ctx, run.proc)}")
+        if not self.details.get("cbmc_version"):
+            self.details["cbmc_version"] = program_version(run.output.program)
+        self.platform = self.platform or run.output.platform
+        return run
+
+    def record_run(self, run: CbmcRun) -> None:
+        mode = run.mode
         self.runs[mode] = run
         self.details["argv"][mode] = run.argv
         self.details[LOOP_BOUNDS_DETAIL]["used"] |= {mode: run.smaller}
@@ -393,12 +405,6 @@ class CbmcGate:
         self.details["cost"][mode] = cost_figures(run.output)
         if not run.proc.timed_out:
             self.details["solver"][mode] = solver_name(self.ctx, run.proc)
-        if run.proc.earlier:
-            self.note(f"CBMC ({mode} run): {how_it_ran(self.ctx, run.proc)}")
-        if not self.details.get("cbmc_version"):
-            self.details["cbmc_version"] = program_version(run.output.program)
-        self.platform = self.platform or run.output.platform
-        return run
 
     def record_search(self, search: BoundsSearch, position: int) -> None:
         self.used_s += sum(proc.cpu_s for proc in search.rounds)

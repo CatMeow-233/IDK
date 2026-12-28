@@ -17,7 +17,7 @@ from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.library_models import array_check_model, library_models
 from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.counterexample.properties import property_class
-from leanc.rules.library_models import TEXT_ENDS
+from leanc.rules.library_models import EXACT_QUOTIENTS, TEXT_ENDS
 from leanc.rules.named_arrays import COMPARED_BYTES, has_array_checks
 from leanc.rules.stored_arrays import APPENDING
 from leanc.rules.writable_literals import literal_test
@@ -182,9 +182,9 @@ def whole_program(read: ReadUnit) -> str:
     assert isinstance(read.text, str), read.text.summary
     added = [literal_test(read.tells.literals)] if read.tells.literals else []
     added += [array_check_model()] if has_array_checks(read.text) else []
-    called = {name for name in (*COMPARISONS, *sorted(APPENDING), COMPARED_BYTES, TEXT_ENDS) if name in read.text}
-    is_seen = read.tells.every_text_is_seen
-    models = library_models(called, (), malloc_may_fail=False, objects=lambda: NO_ARRAY, every_text_is_seen=is_seen) if called & {COMPARED_BYTES, TEXT_ENDS} else None
+    called = {name for name in (*COMPARISONS, *sorted(APPENDING), COMPARED_BYTES, TEXT_ENDS, *EXACT_QUOTIENTS) if name in read.text}
+    is_seen, needs_models = read.tells.every_text_is_seen, called & {COMPARED_BYTES, TEXT_ENDS, *EXACT_QUOTIENTS}
+    models = library_models(called, (), malloc_may_fail=False, objects=lambda: NO_ARRAY, every_text_is_seen=is_seen) if needs_models else None
     return "".join([read.text, *added, models.text if models else ""])
 
 

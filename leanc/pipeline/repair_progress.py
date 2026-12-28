@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUES
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL
@@ -17,7 +18,7 @@ from leanc.pipeline.reason_codes import refused_library_calls, stage_reason_code
 from leanc.specs.model import INDUCTIVE_GATE
 
 PROOF_GATES = ("wp", "lean", INDUCTIVE_GATE)
-DETAILS_NO_CONTRACT_REPAIRS = (EVALUATION_ORDER_DETAIL, UNKNOWN_POINTERS_DETAIL, LOOP_STATE_DETAIL, CONTRADICTION_DETAIL)
+DETAILS_NO_CONTRACT_REPAIRS = (EVALUATION_ORDER_DETAIL, UNKNOWN_POINTERS_DETAIL, LOOP_STATE_DETAIL, CONTRADICTION_DETAIL, ARBITRARY_VALUES)
 STAGES_PROGRESSING_BY_REASON_CODES = (INDUCTIVE_GATE,)
 INCONCLUSIVE_FAILURE_KINDS = ("unwind", "vacuity")
 _DEFINITE_OUTCOMES = (Outcome.PASS, Outcome.FAIL)
