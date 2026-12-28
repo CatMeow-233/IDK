@@ -6,11 +6,11 @@ from itertools import product
 from pathlib import Path
 
 import pytest
-from loop_bounds_support import ENDED, UNWIND, command, message, unwinding_results, verification
+from loop_bounds_support import ENDED, UNWIND, command, ended, message, unwinding_results, verification
 from record_layout_support import layout_project, tally_source
 
 from leanc.backends.cbmc import bounded_runs, verdict_runs
-from leanc.backends.cbmc.block_size_search import COSTLY_ARRAYS_S, FIRST_TRY_S, LISTED_TRY_S, MOST_BLOCKS_AT_ONCE, SEARCH_S
+from leanc.backends.cbmc.block_size_search import COSTLY_ARRAYS_S, FIRST_TRY_S, LISTED_TRY_S, MOST_BLOCKS_AT_ONCE, QUICK_SEARCH_S, SEARCH_S
 from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE, SHARE_OF_THE_TIME_LIMIT
 from leanc.backends.cbmc.execution import CbmcRun, tool_problem
 from leanc.backends.cbmc.gate_state import CbmcGate
@@ -49,11 +49,12 @@ class Program:
     needed_bound: int = FOUND[LOOP]
     needs_more_than_approved: bool = False
     claim: str = HOLDS
+    rounds: list[ProcResult] = field(default_factory=list)
     ran: list[tuple[str, str, float]] = field(default_factory=list)
 
     def _searches(self, *, is_found: bool) -> None:
         tried = {LOOP: FOUND[LOOP] if is_found else 2}
-        search = BoundsSearch(command(verification()), verification(), tried=tried, end=SearchEnd.FOUND if is_found else None)
+        search = BoundsSearch(command(verification()), verification(), tried=tried, rounds=self.rounds, end=SearchEnd.FOUND if is_found else None)
         if self.needs_more_than_approved:
             search = replace(search, tried={LOOP: UNWIND}, end=SearchEnd.NOT_ENOUGH, needs_more=(LOOP,))
         self.gate.use_search(search)
@@ -71,9 +72,10 @@ class Program:
         texts, errors, results = [message(LOOP, cut=True), ENDED, f"Runtime Post-process: {self.arrays_s}s"], [], None
         searches = bounds == APPROVED and (gate.search is None or gate.search.end is None)
         is_found = searches and self.found_beside_s < min(limits.timeout_s, 1.0 if needs_s == MEMORY else needs_s)
+        if is_found or (searches and self.rounds):
+            self._searches(is_found=is_found)
         if is_found:
             used_s = self.found_beside_s
-            self._searches(is_found=True)
         elif needs_s == MEMORY:
             used_s, errors = 1.0, [{"messageText": OUT_OF_MEMORY, "messageType": "ERROR"}]
         else:
@@ -106,8 +108,8 @@ def program(begun, monkeypatch):
         gate.models = LibraryModels(("malloc",), ANY_SIZE, with_blocks_by_size=lambda sizes: LISTED)
         simulated = Program(gate, needs, **known)
 
-        def found_sizes(*_):
-            gate.used_s += SEARCH_S
+        def found_sizes(*_, quickly: bool = False):
+            gate.used_s += QUICK_SEARCH_S if quickly else SEARCH_S
             return simulated.sizes
 
         monkeypatch.setattr(gate, "execute_checked", simulated.execute_checked)
@@ -125,6 +127,7 @@ def _needs(*seconds: float) -> dict[tuple[str, str], float]:
     return dict(zip(TEXTS, seconds))
 
 
+AN_ANSWER = [ended("")]
 SHORT, LISTED_TRY, FULL = FIRST_TRY_S, LISTED_TRY_S, TIME_LIMIT_S
 PLANS = {
     "ends in the short try": (_needs(3, 1, 1, 1), {}, [(ANY_SIZE, APPROVED, SHORT)]),
@@ -145,6 +148,15 @@ PLANS = {
     "a long run with listed blocks": (
         _needs(NEVER, NEVER, 70, NEVER), {},
         [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY), (ANY_SIZE, APPROVED, FULL), (LISTED, APPROVED, FULL)],
+    ),
+    "a search that still answers beside a list that is found quickly": (
+        _needs(NEVER, 20, 3, 1), {"rounds": AN_ANSWER, "is_found_after_a_limit": True}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY)],
+    ),
+    "a search that still answers beside no list": (
+        _needs(NEVER, 3, NEVER, 1), {"rounds": AN_ANSWER, "is_found_after_a_limit": True, "sizes": None}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT)],
+    ),
+    "a search that still answers beside cheap arrays": (
+        _needs(NEVER, 3, 9, 1), {"rounds": AN_ANSWER, "is_found_after_a_limit": True, "arrays_s": 0.0}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT)],
     ),
     "no list of sizes": (_needs(60, 1, 1, 1), {"sizes": None}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL)]),
     "many blocks": (
@@ -173,10 +185,12 @@ def _ends_within(program: Program, blocks: str, bounds: str, limit_s: float) -> 
 
 DEAR = (3.0, 30.0, TIME_LIMIT_S - 1, NEVER, MEMORY)
 COSTS = [(approved, smaller) for place, approved in enumerate(DEAR) for smaller in DEAR[: place + 1]]
-HOW_BOUNDS_ARE_FOUND = ({}, {"found_beside_s": 3.0}, {"found_beside_s": 20.0}, {"is_found_after_a_limit": True})
+HOW_BOUNDS_ARE_FOUND = (
+    {}, {"found_beside_s": 3.0}, {"found_beside_s": 20.0}, {"is_found_after_a_limit": True}, {"is_found_after_a_limit": True, "rounds": AN_ANSWER},
+)
 
 
-@pytest.mark.parametrize("known", HOW_BOUNDS_ARE_FOUND, ids=str)
+@pytest.mark.parametrize("known", HOW_BOUNDS_ARE_FOUND, ids=lambda known: ", ".join(known) or "never")
 @pytest.mark.parametrize("arrays_s", [0.0, COSTLY_ARRAYS_S])
 def test_no_answer_is_lost_and_no_run_is_made_twice_in_the_time_of_a_step(program, known, arrays_s):
     for of_any_size, listed in product(COSTS, repeat=2):

@@ -23,7 +23,7 @@ SILENT_GCC = "#!/bin/sh\nexit 0\n"
 FRAMA_C_FIXTURE = "needs_framac"
 NO_SHORTER_LIMIT_S = 3600.0
 SHORT_LIMITS = {
-    block_size_search: ("FIRST_TRY_S", "SEARCH_S", "LISTED_TRY_S"), known_zeros: ("LISTING_S",), cbmc_gate: ("UNREACHED_CODE_MIN_TIMEOUT_S",),
+    block_size_search: ("FIRST_TRY_S", "QUICK_SEARCH_S", "SEARCH_S", "LISTED_TRY_S"), known_zeros: ("LISTING_S",), cbmc_gate: ("UNREACHED_CODE_MIN_TIMEOUT_S",),
     loop_bounds: ("FIRST_LOOK_S",), second_solver: ("PATIENCE_S",),
 }
 PROVIDER_VARIABLES = ("LEANC_API_KEY", "OPENAI_API_KEY", "LEANC_BASE_URL", "LEANC_MODEL")

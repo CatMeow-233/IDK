@@ -26,7 +26,7 @@ __all__ = [
     "use_blocks_by_size",
 ]
 
-FIRST_TRY_S, COSTLY_ARRAYS_S, SEARCH_S, LISTED_TRY_S = 5.0, 1.0, 10.0, 40.0
+FIRST_TRY_S, COSTLY_ARRAYS_S, QUICK_SEARCH_S, SEARCH_S, LISTED_TRY_S = 5.0, 1.0, 2.0, 10.0, 40.0
 MOST_BLOCKS_AT_ONCE = 80
 SEARCH_LOG, EXIT_CODES_WITH_RESULTS = "sizes of the heap blocks", (0, 10)
 LISTED_SIZES = (
@@ -67,10 +67,10 @@ def arrays_are_the_cost(run: CbmcRun) -> bool:
     return seconds is None or seconds >= COSTLY_ARRAYS_S
 
 
-def found_sizes(gate: CbmcGate, models: LibraryModels) -> FoundSizes | None:
-    ctx, limits = gate.ctx, _for_at_most(gate.limits, SEARCH_S)
+def found_sizes(gate: CbmcGate, models: LibraryModels, *, quickly: bool = False) -> FoundSizes | None:
+    ctx, limits = gate.ctx, _for_at_most(gate.limits, QUICK_SEARCH_S if quickly else SEARCH_S)
     texts = texts_that_note_sizes(ctx, gate.inputs, models.with_blocks_by_size(None))
-    usual = gate.search.with_usual_rounds if gate.search is not None and not gate.smaller_bounds else {}
+    usual = {} if quickly or gate.search is None or gate.smaller_bounds else gate.search.with_usual_rounds
     for bounds in [gate.smaller_bounds, *([usual] if usual else [])]:
         argv = block_sizes_argv(build_cbmc_argv(ctx, mode="vacuity", inputs=texts, selected=NOTED_SIZE_PROPERTIES, smaller=bounds))
         proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))

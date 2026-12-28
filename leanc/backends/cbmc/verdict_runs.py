@@ -56,7 +56,8 @@ class _Plan:
     asked_at: set[Bounds] = field(default_factory=set)
 
     def result(self) -> TriedRun:
-        limits = limits_of_the_first_try(self.gate)
+        models, limits = self.gate.models, limits_of_the_first_try(self.gate)
+        self.models = models if models is not None and models.with_blocks_by_size is not None else None
         tried = given = self._try(limits.timeout_s, is_short=limits != self.gate.limits)
         while self._goes_on_after(tried):
             next_try = self._next_try(arrays_are_cheap=not self._are_listed and not arrays_are_the_cost(tried[0]))
@@ -94,8 +95,10 @@ class _Plan:
             return self.gate.execute_checked(self.mode, limits=limits)
 
         def loops_can_be_the_cost(run: CbmcRun) -> bool:
+            if not (is_short and run.proc.timed_out and unwound_every_loop(run.output)):
+                return True
             is_answering = self.gate.search is not None and self.gate.search.is_answering
-            return is_answering or not (is_short and run.proc.timed_out and unwound_every_loop(run.output))
+            return is_answering and (not arrays_are_the_cost(run) or self._found_sizes(quickly=True) is None)
 
         run, problem = run_at_the_needed_bounds(self.gate, self.mode, run_once, loops_can_be_the_cost)
         results = None if problem is not None else self.gate.results_that_count(run)
@@ -126,16 +129,15 @@ class _Plan:
     def _is_open(self, are_listed: bool, limit_s: float) -> bool:
         return self.not_enough_s.get((are_listed, self._bounds), 0.0) < limit_s
 
-    def _found_sizes(self) -> FoundSizes | None:
+    def _found_sizes(self, *, quickly: bool = False) -> FoundSizes | None:
         if self.sizes is None and self.models is not None and self._bounds not in self.asked_at:
-            self.asked_at.add(self._bounds)
-            self.sizes = found_sizes(self.gate, self.models)
+            self.sizes = found_sizes(self.gate, self.models, quickly=quickly)
+            self.asked_at |= set() if quickly else {self._bounds}
         return self.sizes
 
     def _leave_the_short_try(self) -> None:
-        models = self.gate.models
-        if models is not None and models.with_blocks_by_size is not None:
-            self.models, self.gate.models = models, replace(models, with_blocks_by_size=None)
+        if self.gate.models is not None:
+            self.gate.models = replace(self.gate.models, with_blocks_by_size=None)
         self.gate.use_blocks_of_any_size()
 
 
