@@ -20,6 +20,8 @@ WHAT_THE_TOOLS_MAY_DO_DIFFERENTLY = """#include <limits.h>
 #include <string.h>
 enum shade { DARK, LIGHT = 3000000000u };
 struct mark { unsigned flag : 1; signed char letter; bool set; };
+enum __attribute__((packed)) opcode { NOP = 0x90, RET = 0xc3 };
+struct step { enum opcode opcode; unsigned char operand; };
 double nondet_double(void);
 float nondet_float(void);
 static int calls;
@@ -30,7 +32,9 @@ int main(void)
     int value = nondet_int();
     LEANC_ASSUME(value > 0 && value < 9);
     assert(twice(value) == value + value);
+    struct step step = { nondet_uchar(), nondet_uchar() };
     LEANC_REACH("called");
+    assert((step.opcode == RET) == (step.opcode == 195));
     double level = nondet_double();
     float narrow = nondet_float();
     assert(level == level || level != level);

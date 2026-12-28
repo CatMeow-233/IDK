@@ -10,18 +10,18 @@ from leanc.backends.cbmc.vacuity_divergence import REACH_VERIFY_EXPANSION, Reach
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, REFERENCE, called_function, inner, nodes, without_parentheses
 from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
-from leanc.rules.harness_looks import LOOK_DECLARATIONS, Look, input_noted, looks_in_the_harness, number_type
+from leanc.rules.harness_looks import LOOK_DECLARATIONS, PROBE_REACHED, Look, input_noted, looks_in_the_harness, number_type
 from leanc.rules.pointer_checks import variables_that_start_arbitrary
 from leanc.rules.preprocessor import Origin, origin_lines
 
-__all__ = ["MOST_MARKED_PLACES", "ReplayHarness", "declared_for_replay", "marked_places", "read_harness"]
+__all__ = ["ReplayHarness", "declared_for_replay", "probes_marked_in", "read_harness"]
 
 RUNTIME_DECLARATIONS = (
     "void __CPROVER_assume(_Bool); void __CPROVER_assert(_Bool, const char *); "
-    "void leanc_replay_input(unsigned, void *, unsigned long); void leanc_replay_reached(unsigned); "
+    f"void leanc_replay_input(unsigned, void *, unsigned long); void {PROBE_REACHED}(unsigned); "
     f"{LOOK_DECLARATIONS}\n"
 )
-PROBE_MARK = "(leanc_replay_reached({}))"
+PROBE_MARK = f"{PROBE_REACHED}({{}})"
 MOST_MARKED_PLACES = 64
 ENTRY_POINT = "main"
 INPUT_FUNCTION_RE = re.compile(r"(?:nondet_|__VERIFIER_nondet_)\w+")
@@ -48,18 +48,22 @@ class ReplayHarness:
     input_types: Mapping[int, str] = field(default_factory=dict)
 
 
-def marked_places(sites: Sequence[ReachSite]) -> dict[Origin, int]:
+def _numbered(sites: Sequence[ReachSite]) -> dict[Origin, int]:
     places = dict.fromkeys(site.origin for site in sites if site.origin is not None)
     return {place: number for number, place in enumerate(places) if number < MOST_MARKED_PLACES}
 
 
 def declared_for_replay(harness_text: str, sites: Sequence[ReachSite] = ()) -> str:
-    places = marked_places(sites)
+    places = _numbered(sites)
     marked = (
-        line.replace(REACH_VERIFY_EXPANSION, PROBE_MARK.format(places[origin])) if origin in places else line
+        line.replace(REACH_VERIFY_EXPANSION, f"({PROBE_MARK.format(places[origin])})") if origin in places else line
         for line, origin in zip(harness_text.split("\n"), origin_lines(harness_text))
     )
     return RUNTIME_DECLARATIONS + "\n".join(marked)
+
+
+def probes_marked_in(text: str, sites: Sequence[ReachSite]) -> dict[Origin, int]:
+    return {place: number for place, number in _numbered(sites).items() if PROBE_MARK.format(number) in text}
 
 
 def _holds_a_call(node: dict) -> bool:

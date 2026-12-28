@@ -19,7 +19,7 @@ from native_replay_support import (
     statement,
 )
 
-from leanc.backends.cbmc import native_replay, run_cbmc
+from leanc.backends.cbmc import native_replay, replay_harness, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NOTHING_REPLAYED
 from leanc.backends.cbmc.findings import COUNTEREXAMPLES_NATIVELY, DOES_NOT_FAIL_NATIVELY, FAILS_NATIVELY
 from leanc.backends.cbmc.native_replay import (
@@ -147,6 +147,17 @@ def test_a_probe_counts_as_invented_only_where_every_run_stops_before_it(conditi
     result = run_cbmc(replay_project(tmp_path, SIMPLE.replace("value > 0 && value < 9", condition)))
     assert result.outcome is outcome, result.summary
     assert said in (result.summary if outcome is Outcome.INCONCLUSIVE else statement(result))
+
+
+def test_a_probe_without_a_mark_in_the_text_of_clang_is_not_judged(tmp_path, monkeypatch, needs_toolchain):
+    def without_an_input(trace, sites):
+        return replace(replay_inputs(trace, sites), data=struct.pack("<IIQ", 1, InputKind.UNKNOWN, 0))
+
+    monkeypatch.setattr(native_replay, "replay_inputs", without_an_input)
+    monkeypatch.setattr(replay_harness, "REACH_VERIFY_EXPANSION", "((void)1)")
+    result = run_cbmc(replay_project(tmp_path, SIMPLE))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert replayed(result)["probes_not_reached"] == [] and set(replayed(result)["not_completed"]) == {STOPPED_BECAUSE[62]}
 
 
 UNSET = SOURCE.replace("return value * 2;", "int unset;\n    return value * 2 + (unset == 77);")

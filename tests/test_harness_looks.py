@@ -27,6 +27,7 @@ int main(void)
     struct pair p = { 1, 1, 0 };
     float level = 2;
     enum colour seen = BLUE;
+    __CPROVER_assert(seen, "an enum by itself");
     int values[3] = { 1, 2, 3 }, *first = values;
     if (sum(1, 2) == 3) values[0] = 4;
     assert(sum(p.left, 2) == 3 && (values[1] < counted() || !p.flag));
@@ -52,20 +53,22 @@ def test_every_number_that_an_assertion_compares_and_every_number_that_a_probe_s
     beside = [look for look in looks if look.is_beside]
     looks = [look for look in looks if not look.is_beside]
     assert [(look.code, look.type) for look in beside[:3]] == [("inside", "long"), ("i", "int"), ("depth", "int")]
-    behind_a_block = ["deep", *(f"values[{at}]" for at in range(3)), "seen", "level", "p.left"]
+    behind_a_block = ["deep", *(f"values[{at}]" for at in range(3)), "level", "p.left"]
     parts_of_the_table = ["whole.pair.left", *(f"whole.grid[{row}][{column}]" for row in range(2) for column in range(2))]
     assert [look.code for look in beside[3:]] == [*behind_a_block, *parts_of_the_table, *(f"kept[{at}]" for at in range(8))]
     assert [(look.code, look.type, look.line) for look in looks] == [
-        ("sum(p.left, 2)", "int", 23),
-        ("values[1]", "long", 23),
-        ("counted()", "long", 23),
-        ("p.flag", "unsigned int", 23),
-        ("level", "float", 24),
-        ("seen", "unsigned int", 25),
-        ("counted()", "long", 26),
-        ("p.left", "int", 27),
+        ("seen", "_Bool", 21),
+        ("sum(p.left, 2)", "int", 24),
+        ("values[1]", "long", 24),
+        ("counted()", "long", 24),
+        ("p.flag", "unsigned int", 24),
+        ("level", "float", 25),
+        ("seen", "unsigned int", 26),
+        ("counted()", "long", 27),
+        ("p.left", "int", 28),
     ]
     text = wrapped(program, [look.wrap(number) for number, look in enumerate(looks)] + [look.wrap(90) for look in beside[:2]])
     assert '(lean_c_looked_at(90, (long long)(inside)), (lean_c_looked_at(90, (long long)(i)), __CPROVER_assert(0, "leanc_reach:" "loop")));' in text
-    assert "if (((int)lean_c_looked_at(0, (long long)(sum(p.left, 2)))) == 3 && " in text
-    assert "((float)lean_c_looked_at_float(4, (double)(level))) > 0.5f" in text
+    assert "__CPROVER_assert(((_Bool)lean_c_looked_at(0, (long long)(_Bool)(seen))), " in text
+    assert "if (((int)lean_c_looked_at(1, (long long)(int)(sum(p.left, 2)))) == 3 && " in text
+    assert "((float)lean_c_looked_at_float(5, (double)(float)(level))) > 0.5f" in text

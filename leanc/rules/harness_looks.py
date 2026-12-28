@@ -15,7 +15,7 @@ from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.member_arrays import records_by_name, type_name
 
 __all__ = [
-    "FLOATS", "FLOAT_INPUT", "INPUT", "LOOKED_AT", "LOOKED_AT_FLOAT", "LOOK_DECLARATIONS", "Look", "input_noted", "looks_in_the_harness", "number_type",
+    "FLOATS", "FLOAT_INPUT", "INPUT", "LOOKED_AT", "LOOKED_AT_FLOAT", "LOOK_DECLARATIONS", "PROBE_REACHED", "Look", "input_noted", "looks_in_the_harness", "number_type",
 ]
 
 LOOKED_AT, LOOKED_AT_FLOAT = f"{INSERTED_PREFIX}looked_at", f"{INSERTED_PREFIX}looked_at_float"
@@ -34,7 +34,6 @@ FLOATS = frozenset({"float", "double"})
 DECLARATIONS, STRUCT, REGISTER_STORAGE = "DeclStmt", "struct", "register"
 PROBE_REACHED = "leanc_replay_reached"
 MOST_ELEMENTS, MOST_NUMBERS_AT_A_PROBE = 8, 32
-ENUM_RE = re.compile(r"enum \w+")
 ARRAY_RE = re.compile(r"(?P<element>[^\[(]*)\[(?P<length>[0-9]+)\](?P<more>(?:\[[0-9]+\])*)")
 
 
@@ -56,7 +55,7 @@ class Look:
         function, seen_as = (LOOKED_AT_FLOAT, "double") if self.is_floating else (LOOKED_AT, "long long")
         if self.is_beside:
             return Wrap(self.begin, self.end, f"({function}({number}, ({seen_as})({self.code})), ", ")")
-        return Wrap(self.begin, self.end, f"(({self.type}){function}({number}, ({seen_as})(", ")))")
+        return Wrap(self.begin, self.end, f"(({self.type}){function}({number}, ({seen_as})({self.type})(", ")))")
 
 
 def input_noted(function: int, type_: str | None) -> str:
@@ -95,7 +94,7 @@ def _is_a_constant(node: dict) -> bool:
 
 
 def _number(spelled: str) -> str | None:
-    return spelled if spelled in FLOATS or spelled in INTEGERS or ENUM_RE.fullmatch(spelled) else None
+    return spelled if spelled in FLOATS or spelled in INTEGERS else None
 
 
 def number_type(node: dict) -> str | None:

@@ -12,7 +12,7 @@ from typing import Any
 
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.replay_harness import ReplayHarness, marked_places, read_harness, declared_for_replay
+from leanc.backends.cbmc.replay_harness import ReplayHarness, declared_for_replay, probes_marked_in, read_harness
 from leanc.backends.cbmc.replay_inputs import InputSites, ReplayInputs, replay_inputs
 from leanc.backends.cbmc.replay_request import (
     MAX_PATHS,
@@ -26,8 +26,8 @@ from leanc.backends.cbmc.replay_request import (
     replay_request,
     run_endings,
 )
-from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, ClangView, preprocessed_input_argv
+from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, sandbox_visible_path
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import is_reach_probe
@@ -330,7 +330,7 @@ class _Replay:
         copies = [_why_not_completed(code) for code in codes[len(paths) :]]
         changed_copies = {**_counts(copies), "from_comparisons": endings.from_comparisons if copies else 0}
         stopped = [inputs for code, inputs in zip(codes, paths, strict=False) if code == ASSUMPTION_FAILED and inputs.exact]
-        not_reached = [place for place, number in marked_places(self.harness.probes).items() if not endings.reached >> number & 1]
+        not_reached = [place for place, number in probes_marked_in(harness.text, self.harness.probes).items() if not endings.reached >> number & 1]
         invented = self.probe_that_only_cbmc_reaches(stopped, not_reached, sites)
         if invented is not None:
             return invented
