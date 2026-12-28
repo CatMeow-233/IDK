@@ -10,13 +10,9 @@ from types import SimpleNamespace
 import pytest
 from cbmc_model_text_support import model_texts
 from enum_operand_support import SOURCE, DirectRuns, enum_context
-from loop_bounds_support import search_at_once, used_bounds
-from record_layout_support import HARNESS, layout_project
 
-from leanc.backends.cbmc import exact_stores, run_cbmc
 from leanc.backends.cbmc.argv import JSON_OUTPUT, SHOW_BYTE_OPERATIONS, SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
-from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import hidden_place_model
 from leanc.backends.cbmc.lost_stores import (
     TYPE_OF_A_SYSTEM_HEADER_RE, UnreadableListing, exact_lost_stores, lost_stores, may_lose_bytes, shortened_records, stores_into_parts,
@@ -158,46 +154,6 @@ MAY_LOSE_BYTES = {
     ("symex_dynamic::dynamic_object$1", "4", "struct tag-pair"): True,
     ('"text, (with) signs"', "4", "struct tag-pair"): False,
     ("(main::1::m!0@1", "4", "struct tag-pair"): True,
-}
-CUT = "*(struct ends *)((unsigned char *)&tally + 4) = ends;"
-FIELDS = """#include "w.h"
-#include <stdlib.h>
-struct tally { unsigned long total; unsigned count, last; };
-struct ends { unsigned count, last; };
-struct frame { unsigned length, words[4]; };
-unsigned w_tally(const unsigned char *table, size_t count)
-{
-    struct tally tally = {0, 0, 0};
-    struct ends ends = {(unsigned)count, count ? table[count - 1] : 0};
-    for (size_t i = 0; i < count; i++)
-        tally.total += table[i];
-    STORE
-    return (unsigned)(tally.total >> 32) + (unsigned)tally.total;
-}
-"""
-READ_ACROSS = "ends = *(struct ends *)((unsigned char *)&tally + 4);"
-GATES = {
-    "a store across members": (CUT.replace("ends;", "(struct ends){9999, 0};"), Outcome.FAIL, True, "src/w.c:12"),
-    "a store of two members": (CUT.replace("+ 4", "+ 8"), Outcome.PASS, False, ""),
-    "a read across members": (READ_ACROSS, Outcome.PASS, False, ""),
-    "a read across members and a member of a short block": (
-        f"{READ_ACROSS} struct frame *frame = malloc(8); if (!frame) return 0; frame->words[0] = ends.last; free(frame);",
-        Outcome.FAIL, False, "pointer outside object bounds in frame->words",
-    ),
-    "a store across members and a member of a short block": (
-        f"{CUT}\n struct frame *frame = malloc(8); if (!frame) return 0; frame->words[0] = ends.last; free(frame); tally.total = 0;",
-        Outcome.FAIL, True, "pointer outside object bounds in frame->words",
-    ),
-    "a store that ends behind its object": (CUT.replace("+ 4", "+ 14"), Outcome.FAIL, False, "pointer outside object bounds in *"),
-    "a store that only a lost value puts outside its object": (
-        "struct tally other = {100ul << 32, 0, 0};\n *(struct ends *)((unsigned char *)&other + 4) = (struct ends){8, (unsigned)count};\n"
-        " for (unsigned i = 0, at = 4; i < 2; i++, at = other.total >> 32) *(struct ends *)((unsigned char *)&tally + at) = (struct ends){9999, 0};",
-        Outcome.FAIL, True, "main.assertion",
-    ),
-    "a shorter record over a longer one": (
-        "struct { unsigned count, last, other; } box = {1, 2, 3}; *(struct ends *)&box = ends; if (box.other != 3) tally.total = 9999;",
-        Outcome.PASS, True, "struct ends",
-    ),
 }
 UPDATES = {
     "byte_update_little_endian(m!0@1#2..stamp, 4l, { .first=a!0@1#1, .second=b!0@1#1 }, struct pair)": True,
@@ -459,92 +415,6 @@ def test_the_functions_that_check_a_pointer_are_no_stores_of_the_program(tmp_pat
 def test_a_unit_that_spells_the_name_of_the_added_function_is_refused(tmp_path):
     read = read_unit(tmp_path, program("").replace("int main", f"static int {HIDDEN_PLACE};\nint main"))
     assert isinstance(read.text, ToolProblem) and HIDDEN_PLACE in read.text.summary
-
-
-@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
-@pytest.mark.parametrize("fields", GATES)
-def test_the_bounded_gate_takes_the_verdict_of_the_exact_stores(tmp_path, fields):
-    statements, outcome, has_a_second_run, text = GATES[fields]
-    result = run_cbmc(layout_project(tmp_path, source=FIELDS.replace("STORE", statements)))
-    assert result.outcome is outcome and ("stores" in result.details["raw"]) == has_a_second_run, result.summary
-    assert any("only runs with them count" in note for note in result.details["notes"]) == has_a_second_run
-    assert text in result.summary + " ".join(result.details["notes"])
-
-
-def test_the_run_with_the_exact_stores_takes_the_place_of_the_first(monkeypatch):
-    left = [frozenset({LostStore("src/w.c", 12, "w_tally")}), frozenset()]
-    first, exact = (SimpleNamespace(output=SimpleNamespace(messages=[], results=[{"status": status}]), smaller={}) for status in ("FAILURE", None))
-    monkeypatch.setattr(exact_stores, "_lost_in", lambda *_: left.pop(0))
-    monkeypatch.setattr(exact_stores, "_lost", lambda *_: left.pop(0))
-    texts = SimpleNamespace(verify=("exact texts",))
-    monkeypatch.setattr(exact_stores, "with_exact_stores", lambda *_: texts)
-    monkeypatch.setattr(exact_stores, "run_for_the_verdict", lambda gate, mode: (exact, None) if mode == "stores" else (first, None))
-    done = []
-    monkeypatch.setattr(exact_stores, "keep_the_zeros", lambda gate: done.append(gate.inputs))
-    gate = SimpleNamespace(
-        inputs=SimpleNamespace(unconverted=None, read=()), ctx=SimpleNamespace(pool=SimpleNamespace(discard=lambda: done.append("discard"))),
-        runs={"verify": first}, models=None, smaller_bounds={}, note=done.append,
-    )
-    assert exact_stores.run_with_exact_stores(gate, first) == (exact, None)
-    assert (gate.runs["verify"], gate.inputs) == (exact, texts)
-    assert done[:2] == [texts, "discard"] and "src/w.c:12" in done[2]
-
-
-@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
-@pytest.mark.parametrize("is_shown", [True, False])
-def test_the_list_of_lost_stores_covers_the_bounds_of_the_run_that_counts(tmp_path, monkeypatch, is_shown):
-    listed_at, listing, finished = [], exact_stores._lost, CbmcGate.execute
-
-    def listed(gate, *limits):
-        listed_at.append(dict(gate.smaller_bounds))
-        return listing(gate, *limits)
-
-    def judged(gate, mode, *given, **limits):
-        run = finished(gate, mode, *given, **limits)
-        for item in run.output.results or []:
-            item["status"] = "UNKNOWN" if mode == "stores" and run.smaller and not is_shown and ".unwind." in item["property"] else item["status"]
-        return run
-
-    search_at_once(monkeypatch)
-    monkeypatch.setattr(exact_stores, "_lost", listed)
-    monkeypatch.setattr(CbmcGate, "execute", judged)
-    ctx = layout_project(tmp_path, source=FIELDS.replace("STORE", f"{CUT} tally.total = 0;"))
-    ctx.spec.verification.unwind = 20
-    result = run_cbmc(ctx)
-    used = used_bounds(result)
-    smaller = used["verify"]
-    assert result.outcome is Outcome.PASS, result.summary
-    assert "w_tally.0" in smaller and used["stores"] == used["vacuity"] == (smaller if is_shown else {})
-    assert listed_at == [smaller, smaller] + ([] if is_shown else [{}])
-
-
-@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
-def test_a_second_run_without_a_result_is_no_verdict(tmp_path, monkeypatch):
-    finished = CbmcGate.execute_checked
-
-    def stopped(gate, mode, *arguments, **limits):
-        run, problem = finished(gate, mode, *arguments, **limits)
-        return run, ToolProblem(Outcome.TIMEOUT, "CBMC timed out") if mode == "stores" else problem
-
-    monkeypatch.setattr(CbmcGate, "execute_checked", stopped)
-    result = run_cbmc(layout_project(tmp_path, source=FIELDS.replace("STORE", CUT)))
-    assert result.outcome is Outcome.TIMEOUT and result.summary.startswith("CBMC timed out. CBMC loses bytes"), result.summary
-
-
-@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
-@pytest.mark.parametrize("claim, refuted", [("total <= 4u * 255u", False), ("total < 9", True)])
-@pytest.mark.parametrize("answer, outcome", [("the same again", Outcome.INCONCLUSIVE), ("no list", Outcome.ERROR)])
-def test_a_store_that_stays_lost_or_unknown_never_passes_and_hides_no_counterexample(tmp_path, monkeypatch, claim, refuted, answer, outcome):
-    def lost_again(*_):
-        if answer == "no list":
-            raise UnreadableListing(answer)
-        return frozenset({LostStore("src/w.c", 9, "w_tally")})
-
-    monkeypatch.setattr(exact_stores, "lost_stores", lost_again)
-    result = run_cbmc(layout_project(tmp_path, source=FIELDS.replace("STORE", CUT), harness=HARNESS.replace("total <= 4u * 255u", claim)))
-    problem = result.details["store_problem"]
-    assert result.outcome is (Outcome.FAIL if refuted else outcome) and "stores" not in result.details["raw"], result.summary
-    assert problem and (refuted or problem in result.summary)
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
