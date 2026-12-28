@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/m.c", "line": 6, "invariant": ["left <= n", "0 <= left || left == n"], "assigns": ["left"], "decreases": "left"}]}
