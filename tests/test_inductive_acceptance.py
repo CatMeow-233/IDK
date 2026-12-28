@@ -16,6 +16,7 @@ from inductive_e2e_support import (
 )
 from inductive_iset_support import FIXTURES, INSERT_CLAIM, SPEC_FILE, approved, cli, iset_project
 
+from leanc.backends.inductive.program import LINKED_PROGRAM
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status, exit_code, is_success
 from leanc.specs.loader import load_spec
@@ -183,7 +184,8 @@ def test_the_fixed_iset_claiming_its_insert_target_is_verified_inductive(tmp_pat
     record = inductive_record(payload)
     assert record["details"]["scope"]["functions"] == ["iset_insert"]
     assert record["details"]["timeout_s_per_run"] == ISET_TIMEOUT_S
-    assert not any(invocation["timed_out"] for invocation in record["invocations"])
+    stopped = [invocation["argv"][1] for invocation in record["invocations"] if invocation["timed_out"]]
+    assert all(program.endswith(f"/{LINKED_PROGRAM}") for program in stopped)
 
 
 def test_the_buggy_iset_claiming_its_insert_target_is_unknown_with_the_inductive_codes(tmp_path, capsys):

@@ -21,7 +21,9 @@ from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.symbol_names import misread_names
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, pointers_made_from_integers, unknown_pointer_diagnostic
+from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.trace import steps_of
+from leanc.backends.inductive.bounded_look import LOOK_DETAIL, look_without_contracts, shown_refutations, start_bounded_look
 from leanc.backends.inductive.build import build_inductive
 from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.checks import (
@@ -91,6 +93,7 @@ class _Runs:
     property_classes: dict[str, int] = field(default_factory=dict)
     checks: list[dict] = field(default_factory=list)
     probes: list[dict] = field(default_factory=list)
+    refuted: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -301,6 +304,7 @@ class _Gate:
 
     def check_programs(self, steps: ToolSteps) -> BuildProblem | None:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
+        start_bounded_look(steps, self.build.verify.linked, self.ctx.spec.verification.unwind)
         if not self.findings:
             start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
         lost = self.lost_access(steps, self.build)
@@ -340,12 +344,22 @@ class _Gate:
         program, unwind = build.verify.instrumented, self.runs.unwind
         return lost_access_problem(steps, program, unwind, build.trees, build.tables, are_checked=are_checked)
 
+    def look_without_the_contracts(self, steps: ToolSteps) -> None:
+        unwind = self.ctx.spec.verification.unwind
+        look = look_without_contracts(steps, self.build.verify.linked, unwind)
+        self.details[LOOK_DETAIL] = {"unwind": unwind, "ended": look.ended}
+        if look.refuted:
+            shown = shown_refutations(look.refuted, unwind)
+            self.details[CONTRADICTION_DETAIL] = shown
+            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, shown, location_from_cbmc(look.refuted[0].get("sourceLocation"))))
+            self.runs.refuted = list(look.refuted)
+
     def replay_natively(self) -> None:
         harness = CheckedHarness(
             source=self.ctx.spec.inductive.harness,
             view=self.build.harness_view,
             checks=self.runs.checks,
-            traces=[steps_of(probe["trace"]) for probe in self.runs.probes if probe.get("trace")],
+            traces=[steps_of(probe["trace"]) for probe in self.runs.refuted or self.runs.probes if probe.get("trace")],
         )
         replayed = replay_harness(self.ctx, STAGE, harness, self.invocations, self.build.limits)
         if isinstance(replayed, Diagnostic):
@@ -414,12 +428,14 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     steps = ToolSteps.start(ctx, build.limits)
     problem = build.problem or gate.check(steps)
     dependent = approved_harness_problem(steps, ctx.spec.inductive.harness, build.harness_unit)
+    if problem is None and dependent is None and not gate.findings:
+        gate.look_without_the_contracts(steps)
     gate.absorb_steps(steps)
     gate.record_approved_file_problems(dependent)
     if problem is None and not gate.findings:
         problem = dependent
     if problem is not None:
         return gate.stop(problem)
-    if not gate.findings:
+    if not gate.findings or CONTRADICTION_DETAIL in gate.details:
         gate.replay_natively()
     return gate.verdict()

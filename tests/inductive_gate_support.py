@@ -14,6 +14,7 @@ from inductive_replay_support import (
 
 from leanc.backends.cbmc.library_models import LibraryModels, inductive_library
 from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.bounded_look import LOOK_LABEL
 from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL
 from leanc.backends.inductive.stand_ins import STEPS_HEADING, SymexListing, read_listing
 from leanc.foundation.models import StageResult
@@ -131,6 +132,9 @@ def record_gate(ctx: BackendContext) -> tuple[StageResult, list[dict[str, Any]]]
             listing = read_listing(entry["stdout"])
             assert isinstance(listing, SymexListing) and not any(found.pointers for found in listing.stand_ins.values()), listing
             entry["stdout"] = NO_UNRESOLVED_POINTER
+        elif label == LOOK_LABEL:
+            assert entry["exit_code"] == 0, entry["stdout"]
+            entry["stdout"] = "[]"
     return result, recorder.entries
 
 
