@@ -11,6 +11,7 @@ from leanc.backends.cbmc.bodiless import (
     DependentViolation,
     ViolationSplit,
     call_list,
+    renamed_or_as_spelled,
     undeclared_reason,
     unmodelled_reason,
 )
@@ -336,7 +337,7 @@ def model_gap_reasons(gate: CbmcGate, split: ViolationSplit) -> list[str]:
     private = extern_inline_bodies(gate.inputs.trees) if unmodelled and gate.inputs.trees else {}
     reasons += [
         HAS_A_PRIVATE_BODY.format(function=name, place=Location(file=file, line=line).short())
-        for (file, line), name in private.items() if name in unmodelled
+        for (file, line), name in private.items() if name in renamed_or_as_spelled(unmodelled)
     ]
     if gate.undeclared_functions:
         reasons.append(undeclared_reason(gate.undeclared_functions))

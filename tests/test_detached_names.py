@@ -7,6 +7,7 @@ from front_end_words_support import run_in
 from record_layout_support import HARNESS, HEADER_FILE, PLAIN_HEADER, SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.cbmc import gate, run_cbmc
+from leanc.backends.cbmc.bodiless import HAS_A_PRIVATE_BODY
 from leanc.backends.cbmc.harness_definitions import (
     CONSTANT_RULE_ID, DETACHED_CONSEQUENCE, DETACHED_NAME, DETACHED_NAME_RULE_ID, INCOMPATIBLE_RULE_ID, SEVERAL_SYMBOLS,
 )
@@ -200,3 +201,15 @@ def test_the_bounded_gate_does_not_pass_declarations_that_do_not_fit(tmp_path, c
     else:
         assert result.outcome is Outcome.ERROR and rule in {found.rule_id for found in result.diagnostics}, result.summary
         assert f"w_odd ({OTHER_FILE} {OTHER_FILE}:1, {SOURCE_FILE} {SOURCE_FILE}:3)" in result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("own_use", ["", "unsigned w_twice(unsigned step) { return w_step(step) + w_step(step); }\n"])
+def test_an_extern_inline_body_is_named_in_the_refusal(tmp_path, own_use):
+    header = PLAIN_HEADER.replace("#endif", "unsigned w_step(unsigned step);\n#endif")
+    body = f"extern inline unsigned w_step(unsigned step) {{ return step; }}\n{own_use}"
+    result = run_cbmc(layout_project(tmp_path, source=tally_source("", "w_step(0)"), header=header, more_sources=((OTHER_FILE, body),)))
+    assert result.outcome is Outcome.INCONCLUSIVE and result.failures == [], result.summary
+    assert "body-less function(s) w_step() " in result.summary
+    assert HAS_A_PRIVATE_BODY.format(function="w_step", place=f"{OTHER_FILE}:1") in result.summary
+    assert result.details["bodiless_functions"]["unmodelled"] == [f"w_step{'$link1' if own_use else ''}"]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from leanc.backends.cbmc.symbol_table import without_link_suffix
@@ -43,7 +44,7 @@ def is_modelled_bodiless(function: str) -> bool:
 
 def bodiless_function(warning_text: str) -> str | None:
     match = _NO_BODY_RE.search(warning_text)
-    return without_link_suffix(match.group("function")) if match else None
+    return match.group("function") if match else None
 
 
 def no_body_property_function(result: dict) -> str | None:
@@ -53,11 +54,15 @@ def no_body_property_function(result: dict) -> str | None:
     return bodiless_function(str(result.get("description") or ""))
 
 
+def renamed_or_as_spelled(functions: Collection[str]) -> frozenset[str]:
+    return frozenset(functions) | frozenset(map(without_link_suffix, functions))
+
+
 def undecided_explained_by_unmodelled(result: dict, unmodelled: frozenset[str], no_body_callers: set[str]) -> bool:
     if not unmodelled:
         return False
     description = str(result.get("description") or "")
-    if any(match.group("function") in unmodelled for match in _RETURN_VALUE_IN_TEXT_RE.finditer(description)):
+    if any(match.group("function") in renamed_or_as_spelled(unmodelled) for match in _RETURN_VALUE_IN_TEXT_RE.finditer(description)):
         return True
     location = result.get("sourceLocation")
     if isinstance(location, dict) and location.get("function") in no_body_callers:
@@ -83,9 +88,10 @@ def _returned_function(step: dict) -> str | None:
 
 def unmodelled_return_values_in_trace(result: dict, unmodelled: frozenset[str]) -> list[str]:
     found: list[str] = []
+    named_in_a_trace = renamed_or_as_spelled(unmodelled)
     for step in as_list(result.get("trace")):
         function = _returned_function(step) if isinstance(step, dict) else None
-        if function is not None and function in unmodelled and function not in found:
+        if function is not None and function in named_in_a_trace and function not in found:
             found.append(function)
     return found
 
@@ -118,7 +124,7 @@ def split_violations(violated: list[dict], unmodelled: frozenset[str]) -> Violat
 
 
 def call_list(functions: list[str] | tuple[str, ...]) -> str:
-    return ", ".join(f"{function}()" for function in functions)
+    return ", ".join(dict.fromkeys(f"{without_link_suffix(function)}()" for function in functions))
 
 
 def unmodelled_reason(unmodelled: list[str], dependent: list[DependentViolation]) -> str:
