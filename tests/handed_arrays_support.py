@@ -7,7 +7,7 @@ from pathlib import Path
 from check_agreement_support import checked_text, whole_program
 from front_end_words_support import run_in
 
-from leanc.rules.inserted_checks import OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
+from leanc.rules.inserted_checks import BEHIND_THE_OBJECT, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
 from leanc.toolchain.tools import find_cbmc
 
 DECLARATIONS = """typedef unsigned long size_t;
@@ -64,7 +64,8 @@ HELPERS = {
 SIZES = range(1, 9)
 OBJECTS = "struct item r = ab, *p = &r; char big[64] = {0}; const char *text = &\"aaaaaaaaaaaa\"[12 - b];"
 Cases = dict[str, Callable[[int], bool]]
-ANY_ARRAY = f"(?:{OUTSIDE_THE_ARRAY}|{OUTSIDE_THE_NAMED_ARRAY}|{OUTSIDE_THE_POINTED_ARRAY})"
+ANY_POINTED_ARRAY = f"(?:{OUTSIDE_THE_POINTED_ARRAY}|{BEHIND_THE_OBJECT})"
+ANY_ARRAY = f"(?:{OUTSIDE_THE_ARRAY}|{OUTSIDE_THE_NAMED_ARRAY}|{ANY_POINTED_ARRAY})"
 
 
 def program_of(cases: list[tuple[str, int]]) -> str:
@@ -75,8 +76,8 @@ def program_of(cases: list[tuple[str, int]]) -> str:
             if re.search(rf"\b(?:{name}|{name.replace('held', 'kept')})@", "".join([body, *used])):
                 used.insert(0, helper)
         functions += [part.replace("@", f"_{at}") for part in (*used, body)]
-    calls = " ".join(f"case_{at}();" for at in range(len(cases)))
-    return "\n".join([DECLARATIONS, *functions, f"int main(void) {{ {calls} return 0; }}\n"])
+    calls = " ".join(f"if (chosen == {at}) case_{at}();" for at in range(len(cases)))
+    return "\n".join([DECLARATIONS, *functions, f"int main(void) {{ int chosen; {calls} return 0; }}\n"])
 
 
 def wrongly_judged(directory: Path, expected: Cases, failure: str, sizes: Iterable[int] = SIZES) -> list[tuple[str, int]]:
