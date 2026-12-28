@@ -60,6 +60,7 @@ from leanc.rules.preprocessor import origin_lines
 from leanc.rules.recursive_calls import recursive_code
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.static_values import static_values
+from leanc.rules.store_places import stored_places
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import truth_value_checks, truth_values_behind_pointers
 from leanc.rules.typeof_types import names_of_types
@@ -339,7 +340,7 @@ class _Unit:
         return Insertions(
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
-            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code),
+            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), stored_places=stored_places(code, elements),
         )
 
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:

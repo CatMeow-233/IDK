@@ -231,6 +231,12 @@ SHAPES = {
         "int F(int n) { struct message *m = calloc(4, sizeof *m); if (!m) return n * n; for (int i = 0; i < 4; i++) m[i].as.parts[0] = i * 2; "
         "int r = F_t(m, n) - n; free(m); return r; }"
     ),
+    "stores_through_moved_pointers": (
+        "static void F_w(struct message *m, char *t, int *v, int n) { for (; n > 0; n--, m++) { m->kind += n / 2.0f; m->as.bits.small += 1.5f; "
+        "*t++ = (char)n; t[0] /= 2.0f; v[n & 1] -= m[1].kind; ++m[n & 1].as.parts[1]; } }\n"
+        "int F(int n) { struct message m[5] = {messages[0], messages[1], messages[2]}; struct names p = {\"abc\", \"def\"}; union { int v[2]; long id; } u = {{3, 4}}; "
+        "F_w(m, p.first, u.v, n); return (int)(u.id >> 32) * 100 + m[n].kind + p.first[n] * 10 + m[1].as.parts[1] + p.last[0]; }"
+    ),
 }
 WRONG = {
     "typeof_table_missing": (

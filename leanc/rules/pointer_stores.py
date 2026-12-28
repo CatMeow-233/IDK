@@ -20,7 +20,7 @@ from leanc.rules.writable_literals import (
     ASSIGNMENTS, ATOMIC_ACCESS, PART_OF_A_NUMBER, WRITERS_OF_BYTES, may_be_written_through, pointers_to, written_through,
 )
 
-__all__ = ["UNNAMED_RECORD", "LostStore", "PointerStore", "hidden_places", "pointer_stores"]
+__all__ = ["UNNAMED_RECORD", "LostStore", "PointerStore", "hidden_places", "is_an_assignment", "pointer_stores", "pointers_with_their_holders"]
 
 STORED_PLACE = f"{INSERTED_PREFIX}place"
 UNNAMED_RECORD = ""
@@ -73,13 +73,21 @@ def _record(place: dict) -> str | None:
     return tagged[1] if tagged else None if is_scalar(place) else UNNAMED_RECORD
 
 
+def is_an_assignment(node: dict) -> bool:
+    return node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in ASSIGNMENTS
+
+
+def pointers_with_their_holders(place: dict) -> Iterator[tuple[dict, dict]]:
+    for pointer in pointers_to(place):
+        holder = next((node for node in nodes(place) if any(part is pointer for part in children(node))), None)
+        if holder is not None and not _holds_a_literal(holder):
+            yield pointer, holder
+
+
 def _stores_to(place: dict, lines_of_the_statement: Callable[[], range]) -> Iterator[PointerStore]:
     while place["kind"] == PARENTHESES or place.get("opcode") in PART_OF_A_NUMBER:
         [place] = children(place)
-    for pointer in pointers_to(place):
-        holder = next((node for node in nodes(place) if any(part is pointer for part in children(node))), None)
-        if holder is None or _holds_a_literal(holder):
-            continue
+    for pointer, holder in pointers_with_their_holders(place):
         if holder.get("isArrow"):
             yield PointerStore(_hidden(pointer, "&*"), lines_of_the_statement())
             continue
@@ -90,7 +98,7 @@ def _stores_to(place: dict, lines_of_the_statement: Callable[[], range]) -> Iter
 
 def _stores(node: dict, lines_of: Callable[[dict], range]) -> Iterator[PointerStore]:
     parts = children(node)
-    if node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in ASSIGNMENTS:
+    if is_an_assignment(node):
         yield from _stores_to(parts[0], partial(lines_of, node))
     elif node["kind"] in (CALL, ATOMIC_ACCESS):
         is_a_call = node["kind"] == CALL
