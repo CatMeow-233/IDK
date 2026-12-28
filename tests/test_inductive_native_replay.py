@@ -11,7 +11,7 @@ from inductive_soundness_support import BELOW, below_contract
 
 from leanc.backends.cbmc import native_replay
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NATIVE_REPLAY_LABEL
-from leanc.backends.cbmc.native_replay import CHANGED_COPIES, CONTRADICTION_DETAIL, DETAIL_KEY, NO_SANITIZER_GATE, NOT_RUN
+from leanc.backends.cbmc.native_replay import CHANGED_COPIES, CONTRADICTION_DETAIL, DETAIL_KEY, NO_SANITIZER_GATE, NOT_RUN, NOT_TAKEN_OVER
 from leanc.backends.cbmc.replay_inputs import replay_inputs
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.models import StageResult
@@ -57,6 +57,7 @@ def statements(result: StageResult) -> list[str]:
 def test_a_pass_says_how_many_inputs_of_the_inductive_harness_ran_natively(tmp_path, needs_toolchain):
     result = below_natively(tmp_path, "own_end")
     assert result.outcome is Outcome.PASS, result.summary
+    assert set(result.details[DETAIL_KEY]["not_completed"]) == {NOT_TAKEN_OVER}
     copies = result.details[DETAIL_KEY]["changed_copies"]
     assert copies["inputs"] == CHANGED_COPIES > sum(copies["not_completed"].values())
     assert len(statements(result)) == 1 and NATIVE_REPLAY_IS_EVIDENCE in statements(result)[0]
@@ -79,7 +80,7 @@ def test_an_inductive_gate_without_a_replay_says_so(tmp_path, needs_toolchain):
 def test_a_probe_of_the_inductive_harness_that_no_native_run_reaches_keeps_the_gate_from_passing(tmp_path, monkeypatch, needs_toolchain):
     def with_a_length_that_the_harness_excludes(trace, sites):
         read = replay_inputs(trace, sites)
-        return replace(read, data=read.data[:16] + struct.pack("<i", -5) + read.data[20:])
+        return replace(read, data=read.data[:16] + struct.pack("<i", -5) + read.data[20:], exact=True)
 
     monkeypatch.setattr(native_replay, "replay_inputs", with_a_length_that_the_harness_excludes)
     monkeypatch.setattr(native_replay, "CHANGED_COPIES", 0)

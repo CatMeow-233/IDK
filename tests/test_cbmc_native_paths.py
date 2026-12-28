@@ -204,6 +204,12 @@ def test_half_of_the_runs_come_from_cbmc_and_the_others_differ_most_from_them():
     assert native_paths._runs_to_look_for([run(1), run(1)], 8) == [run(1)]
 
 
+def test_two_inputs_that_are_equal_together_are_looked_for():
+    every_pair = [NativeRun(((1, one), (1, other), (2, 1 << 20 | one)), ((0, 1),), True) for one in range(4) for other in range(4)]
+    chosen = native_paths._runs_to_look_for([*every_pair[1:], every_pair[0]], 10)
+    assert len({(run.inputs[0], run.inputs[1]) for run in chosen}) == 10 and every_pair[0] in chosen
+
+
 def test_a_run_that_holds_an_address_is_not_looked_for():
     address = 0x7F00_0000_1234
     assert native_paths._runs_to_look_for([NativeRun((), ((0, address),)), run(3)], 8) == [run(3)]

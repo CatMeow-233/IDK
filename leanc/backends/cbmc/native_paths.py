@@ -4,6 +4,7 @@ import re
 import struct
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from itertools import combinations
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, build_cbmc_argv
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
@@ -26,7 +27,7 @@ __all__ = ["DETAIL_KEY", "MISSING", "NOT_COMPARED", "RULE_ID", "missing_native_r
 DETAIL_KEY = "native_paths"
 RULE_ID = "native-path"
 LOG_NAME = "native paths"
-MOST_RUNS = 16
+MOST_RUNS, PAIRED_NUMBERS = 16, 8
 MAX_LISTED_VALUES = 6
 LEAST_TIMEOUT_S = 3.0
 LEAST_SHARE_S, SHARE, OTHER_TOOLS_S = 0.5, 0.25, 3.5
@@ -135,9 +136,11 @@ def _input_functions(harness: ReplayHarness) -> str:
     )
 
 
-def _kinds_of_numbers(run: NativeRun) -> set[tuple[str, int, int]]:
-    numbers = [*((INPUTS, at, value) for at, (_, value) in enumerate(run.inputs)), *((SEEN, place, value) for place, value in run.looks)]
-    return {(name, at, value if value < 2 else 1 + value.bit_length()) for name, at, value in numbers}
+def _kinds_of_numbers(run: NativeRun) -> set[tuple]:
+    inputs = [(INPUTS, at, value) for at, (_, value) in enumerate(run.inputs)]
+    looks = [(SEEN, place, value) for place, value in run.looks]
+    kinds = [(name, at, value if value < 2 else 1 + value.bit_length()) for name, at, value in (*inputs, *looks)]
+    return {*kinds, *combinations((*kinds[: min(len(inputs), PAIRED_NUMBERS)], *kinds[len(inputs) :][:PAIRED_NUMBERS]), 2)}
 
 
 def _runs_to_look_for(runs: Sequence[NativeRun], most: int) -> list[NativeRun]:
@@ -145,7 +148,7 @@ def _runs_to_look_for(runs: Sequence[NativeRun], most: int) -> list[NativeRun]:
     different = {(run.inputs, run.looks): run for run in reversed(without_addresses)}.values()
     left = [(run, _kinds_of_numbers(run)) for run in reversed(different)]
     chosen: list[NativeRun] = []
-    known: set[tuple[str, int, int]] = set()
+    known: set[tuple] = set()
     while left and len(chosen) < most:
         own = [found for found in left if not found[0].is_copy] if len(chosen) < most // 2 else []
         best = max(own or left, key=lambda found: len(found[1] - known))

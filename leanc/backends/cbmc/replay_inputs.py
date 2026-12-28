@@ -9,6 +9,7 @@ from typing import Any
 
 from leanc.backends.counterexample.json_fields import as_dict, as_list
 from leanc.backends.counterexample.locations import is_cprover_pseudo_file, location_from_cbmc
+from leanc.foundation.models import Location
 
 __all__ = [
     "ALLOCATION_ID", "HEADER", "InputKind", "InputSites", "MemoryImage", "Place", "ReplayInputs", "ValueKind", "memory_image", "replay_inputs",
@@ -140,6 +141,7 @@ class _Reader:
     data: bytearray = field(default_factory=bytearray)
     allocation: _Allocation | None = None
     valued_once: set[Place] = field(default_factory=set)
+    running: list[tuple[str, Location | None]] = field(default_factory=list)
 
     def put(self, identifier: int, kind: InputKind, content: bytes = b"", shape: bytes = b"") -> None:
         self.data += struct.pack(HEADER, identifier, kind, len(content)) + content + shape
@@ -163,15 +165,20 @@ class _Reader:
             self.assigned(step, str(step.get("lhs")))
 
     def called(self, step: dict) -> None:
-        name = as_dict(step.get("function")).get("displayName")
-        location = location_from_cbmc(step.get("sourceLocation"))
+        function = as_dict(step.get("function"))
+        name = str(function.get("displayName"))
+        location = location_from_cbmc(step.get("sourceLocation")) or (self.running[-1][1] if self.running else None)
+        self.running.append((name, location_from_cbmc(function.get("sourceLocation"))))
         in_project = location is not None and bool(location.file) and not is_cprover_pseudo_file(location.file)
         if self.allocation is None and name in ALLOCATORS and in_project:
             self.allocation = _Allocation(name)
 
     def returned(self, step: dict) -> None:
-        allocation = self.allocation
-        if allocation is None or as_dict(step.get("function")).get("displayName") != allocation.function:
+        allocation, name = self.allocation, as_dict(step.get("function")).get("displayName")
+        names = [running for running, _ in self.running]
+        if name in names:
+            del self.running[len(names) - 1 - names[::-1].index(name) :]
+        if allocation is None or name != allocation.function:
             return
         self.allocation = None
         if allocation.failed:
