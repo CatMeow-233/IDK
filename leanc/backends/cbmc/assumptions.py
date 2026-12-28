@@ -37,6 +37,8 @@ UNREACHED_CODE_BASIS = (
     "after an assumption that blocks every path, code on the line of its function's closing brace, a static function that "
     "nothing refers to, a function with a __CPROVER_HIDE label"
 )
+NATIVE_PATHS_LABEL = "native runs that CBMC must have too"
+NATIVE_PATHS_ARE_EVIDENCE = "evidence that CBMC computes the program as the compiled one does, no proof"
 NATIVE_REPLAY_LABEL = "native replay of the inputs that CBMC chose for paths through the harness"
 NATIVE_REPLAY_IS_EVIDENCE = (
     "without a failed check or a sanitizer report in the compiled program (evidence for these inputs, not a proof that CBMC and "
@@ -206,6 +208,15 @@ def native_replay_statement(replay: dict) -> str:
     return f"{NATIVE_REPLAY_LABEL}: {counts}, {evidence}{probes}{stopped}"
 
 
+def native_paths_statement(paths: dict) -> str:
+    if "not_compared" in paths:
+        return f"{NATIVE_PATHS_LABEL}: not compared ({paths['not_compared']})"
+    compared = f"{NATIVE_PATHS_LABEL}: {paths['compared']} runs of the compiled program to the end of the harness"
+    if paths["missing"]:
+        return f"{compared}; CBMC does not have {paths['missing']} of them"
+    return f"{compared}; CBMC has each of them, with the same input and the same numbers in the assertions: {NATIVE_PATHS_ARE_EVIDENCE}"
+
+
 def scope_assumptions(
     ctx: BackendContext,
     *,
@@ -222,6 +233,7 @@ def scope_assumptions(
     unreached_code: dict | None = None,
     own_models: Sequence[str] = (),
     native_replay: dict | None = None,
+    native_paths: dict | None = None,
 ) -> list[str]:
     verification = ctx.spec.verification
     statements = [
@@ -253,6 +265,8 @@ def scope_assumptions(
         statements.append(_unreached_code_statement(verification.harness, unreached_code))
     if native_replay is not None:
         statements.append(native_replay_statement(native_replay))
+    if native_paths is not None:
+        statements.append(native_paths_statement(native_paths))
     statements += _bodiless_statements(bodiless or {})
     if compile_options is not None:
         statements += _compile_statements(compile_options, list(unapplied_flags or []))

@@ -40,6 +40,7 @@ from leanc.backends.cbmc.harness_definitions import (
 from leanc.backends.cbmc.implicit_int import ImplicitIntCheck, check_implicit_int
 from leanc.backends.cbmc.known_objects import run_with_known_objects
 from leanc.backends.cbmc.known_zeros import keep_the_zeros
+from leanc.backends.cbmc.native_paths import missing_native_run
 from leanc.backends.cbmc.native_replay import reason_not_to_replay, replay_natively, start_replay_build
 from leanc.backends.cbmc.program_inputs import (
     ProgramInputs,
@@ -404,10 +405,12 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.details["constants"] = constants
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
-    gate.inputs = as_written
+    judged, gate.inputs = gate.inputs, as_written
     _record_unreached_code(gate, first_run)
     disagreement = replay_natively(gate)
-    if isinstance(disagreement, Diagnostic):
+    if not isinstance(disagreement, Diagnostic):
+        disagreement = missing_native_run(gate, judged, disagreement)
+    if disagreement is not None:
         gate.diagnostics.append(disagreement)
         return gate.finish(Outcome.INCONCLUSIVE, f"CBMC verdict inconclusive: {disagreement.message}")
     return gate.finish(Outcome.PASS, _pass_summary(gate, tally))

@@ -198,6 +198,7 @@ class _Insertions:
     pointed_elements: tuple[Wrap, ...] = ()
     array_flows: frozenset[str] = frozenset()
     unions: UnionTexts = UnionTexts()
+    looks: tuple[Wrap, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> _Insertions | None:
         if not asked.are_made:
@@ -237,7 +238,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        around = (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
+        around = (*self.looks, *checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
         return wrapped(text, (*self.unions.beside(program.union_owners), *around, *self.named_arrays, *self.pointed_elements, *exact))
 
 
@@ -261,6 +262,9 @@ class ReadUnit:
 
     def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, order=checks))
+
+    def with_looks(self, looks: tuple[Wrap, ...]) -> ReadUnit:
+        return replace(self, inserted=replace(self.inserted, looks=looks))
 
     def with_exact_stores(self, lost: Collection[LostStore], records: Collection[str] = ()) -> ReadUnit:
         hidden = tuple(hidden_places(self.checked, self.inserted.stores, lost, records))

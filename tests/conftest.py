@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from leanc.backends.cbmc import block_size_search, implicit_int, known_zeros
+from leanc.backends.cbmc import block_size_search, implicit_int, known_zeros, native_paths
 from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.sanitizer.plan import find_llvm_symbolizer
 from leanc.foundation.sandbox import detect_sandbox
@@ -24,6 +24,7 @@ FRAMA_C_FIXTURE = "needs_framac"
 NO_SHORTER_LIMIT_S = 3600.0
 SHORT_LIMITS = {
     block_size_search: ("FIRST_TRY_S", "SEARCH_S", "LISTED_TRY_S"), known_zeros: ("LISTING_S",), cbmc_gate: ("UNREACHED_CODE_MIN_TIMEOUT_S",),
+    native_paths: ("LEAST_TIMEOUT_S", "LEAST_SHARE_S"),
 }
 PROVIDER_VARIABLES = ("LEANC_API_KEY", "OPENAI_API_KEY", "LEANC_BASE_URL", "LEANC_MODEL")
 

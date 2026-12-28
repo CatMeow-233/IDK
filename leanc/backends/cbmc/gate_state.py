@@ -129,6 +129,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "static_state": [],
         "unreached_code": None,
         "native_replay": None,
+        "native_paths": None,
         "counterexamples_natively": {},
         "assigned_conditions": [],
         "cbmc_warnings": [],
@@ -212,6 +213,7 @@ class CbmcGate:
             unreached_code=self.details["unreached_code"],
             own_models=self.details["library_models"]["own"],
             native_replay=self.details["native_replay"],
+            native_paths=self.details["native_paths"],
         )
         self.details["assumptions"] = scope + solver_statements(self.details["solver"])
         return StageResult(
