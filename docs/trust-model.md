@@ -284,6 +284,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | 沒有 decreases 的契約 | 不終止的迴圈通過 | decreases 必填 |
 | 迴圈改寫範圍 `__CPROVER_object_upto(a, n * 4)` 的最後一個元素 | CBMC 保留該元素的舊值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | 自帶的範圍模型 |
 | 帶契約的迴圈呼叫含靜態區域變數的函式，或名稱以 `nondet` 開頭的函式；變數名稱以 `$object` 結尾 | DFCC 不檢查也不遺忘這些寫入：迴圈只像執行了兩次 | 定義迴圈的程式碼之語法樹與連結後的符號表 → `INCONCLUSIVE` |
+| 帶契約的迴圈呼叫 harness 中含有迴圈的函式（例如記錄傳送次數的替身） | DFCC 拿沒有契約的迴圈與一個沒有人設定的寫入集比較，之後不再檢查：未列入 assigns 的寫入通過，迴圈只像執行了兩次（已重現） | 這種迴圈視為沒有契約 → `INCONCLUSIVE`（`loop_without_contract`） |
 | 契約涵蓋指標（`__CPROVER_object_whole(c)`），迴圈透過它寫入 | CBMC 的寫入沒有改變任何物件，指標檢查仍然通過 | CBMC 列出的寫入與指標目標 → `INCONCLUSIVE` |
 | 契約涵蓋指標，迴圈在指標移動前後各讀取一次（`x = *p; p++; y = *p;`） | CBMC 讓兩次讀取得到同一個值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | CBMC 依序列出的步驟：兩次讀取之間指標或可被指到的物件已改變，或沒有任何已知物件的指標在條件判斷中讀取後又被使用 → `INCONCLUSIVE` |
 | 只斷言、不 havoc 的複製模型 | 依目的內容而定的索引缺陷被隱藏 | 模型必須 havoc 目的（`tests/test_inductive_models.py`） |

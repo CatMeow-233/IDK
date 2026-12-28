@@ -206,7 +206,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   它必須是 `for` 或 `while`、寫在該原始行上（不是巨集展開出來的迴圈）、`( )` 標頭在同一檔案中結束、本體是 `{` 區塊
   （不是 `;`，也不是 `<%`）。其他情況都是 `contract_rejected`，從不猜測。
 * claimed 呼叫會到達的每個迴圈（harness 與 CBMC 函式庫之外）都需要契約：DFCC 之後仍沒有契約的迴圈是 `loop_without_contract`，
-  CBMC 不會執行。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
+  CBMC 不會執行。harness 自己的迴圈不需要契約，但帶契約的迴圈會呼叫的 harness 函式不可以有迴圈（同樣是 `loop_without_contract`）。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
 * 契約只是提案：CBMC 證明 invariant 在進入時成立、從任意滿足 invariant 的狀態走一步後仍成立、迴圈只寫入 assigns 列出的物件
   （包括被呼叫函式的寫入）、decreases 每步嚴格遞減；沒有任何子句被假設。
 * 迴圈透過指標寫入時，不要移動該指標，也不要把它（或以 `__CPROVER_object_whole` 涵蓋它的物件）列入 assigns：請移動索引（`p[i]`）。

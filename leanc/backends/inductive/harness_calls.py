@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
+from leanc.backends.inductive.harness_loops import starts_of_the_loops
 from leanc.backends.inductive.harness_narrowing import Span, main_exit_problems, pre_call_write_problems
 from leanc.rules.c_names import TERMINATION_NAMES
 from leanc.rules.harness_assumptions import AssumeSite, assume_sites
@@ -90,6 +91,7 @@ class HarnessLayout:
     assumes: tuple[AssumeSite, ...] = ()
     main_body_open: int | None = None
     problems: tuple[str, ...] = ()
+    loop_starts: tuple[tuple[int, str], ...] = ()
 
 
 def body_references(pp: str, name: str) -> list[str]:
@@ -248,7 +250,7 @@ def harness_layout(pp: str, claimed: Sequence[str], harness: str, *, as_written:
     problems += _calls_inside_assumes(view, calls, assumes) + _assume_order_problems(view, calls, assumes)
     problems += _narrowing_problems(view, _main_span(view, main_body_open), calls, assumes) if as_written else []
     problems += _uncalled_problems(calls, claimed)
-    return HarnessLayout(tuple(calls), tuple(assumes), main_body_open, tuple(problems))
+    return HarnessLayout(tuple(calls), tuple(assumes), main_body_open, tuple(problems), starts_of_the_loops(view, harness))
 
 
 def claimed_call_label(function: str) -> str:
@@ -286,16 +288,19 @@ def _assume_wrap(assume: AssumeSite) -> _Wrap:
     return _Wrap(assume.open + 1, f"({{ _Bool {ASSUMED_VALUE} = (", assume.close, f"); {check}; {ASSUMED_VALUE}; }})")
 
 
-def _reset_wrap(main_body_open: int, end: int) -> _Wrap:
-    resets = "".join(f" {flag} = 0;" for flag in HARNESS_FLAGS)
-    return _Wrap(main_body_open + 1, f"{resets} {FREE_ANCHOR_CALL} ", end, "")
+def _in_front(offset: int, text: str, end: int) -> _Wrap:
+    return _Wrap(offset, text, end, "")
+
+
+def _resets() -> str:
+    return "".join(f" {flag} = 0;" for flag in HARNESS_FLAGS) + f" {FREE_ANCHOR_CALL} "
 
 
 def _insertions(pp: str, layout: HarnessLayout, returns: Mapping[str, ReturnKind] | None) -> dict[int, list[str]]:
     if layout.main_body_open is None:
         raise ValueError("the harness layout has no main() body")
     wraps = [
-        _reset_wrap(layout.main_body_open, len(pp) + 1),
+        *(_in_front(offset, text, len(pp) + 1) for offset, text in ((layout.main_body_open + 1, _resets()), *layout.loop_starts)),
         *(_call_wrap(call, returns) for call in layout.calls),
         *(_assume_wrap(assume) for assume in layout.assumes),
     ]
