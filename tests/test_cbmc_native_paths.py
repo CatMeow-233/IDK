@@ -266,6 +266,13 @@ def test_two_inputs_that_are_equal_together_are_looked_for():
     assert len({(run.inputs[0], run.inputs[1]) for run in chosen}) == 10 and every_pair[0] in chosen
 
 
+def test_a_new_input_and_a_new_way_come_before_numbers_that_nothing_sets():
+    unset = [NativeRun(((1, value),), ((0, value), (1, 1 << size), (2, 3 << size)), True) for size in range(4, 60) for value in (0, 1)]
+    other_input, other_way = NativeRun(((1, 2),), ((0, 2),), True), NativeRun(((1, 0),), ((0, 0), (1, 16)), True)
+    chosen = native_paths._runs_to_look_for([*unset, other_way, other_input], 4)
+    assert {run.inputs for run in chosen[:3]} == {((1, value),) for value in range(3)} and chosen[3] == other_way
+
+
 def test_a_run_that_holds_an_address_is_not_looked_for():
     address = 0x7F00_0000_1234
     assert native_paths._runs_to_look_for([NativeRun((), ((0, address),)), run(3)], 8) == [run(3)]
