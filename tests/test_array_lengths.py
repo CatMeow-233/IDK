@@ -14,7 +14,7 @@ from leanc.backends.cbmc.operand_conversions import array_length_problem
 from leanc.foundation.status import Outcome
 from leanc.rules.array_lengths import (
     CHANGED_BY_A_LENGTH, NO_LENGTH, TWO_LENGTHS, UNKNOWN_LENGTH_BEHIND_A_POINTER, UNWRITTEN_LENGTH, length_of, lengths_by_name, listed_for,
-    refuse_another_program,
+    places_of_two_lengths, refuse_another_program,
 )
 from leanc.rules.clang_tree import MisreadCode
 from leanc.rules.inserted_checks import OUTSIDE_THE_ARRAY
@@ -204,7 +204,8 @@ static inline int last(void) {{ extern int far[9]; return far[8]; }}
     read = checked_text(tmp_path, text, ())
     assert read.tells.array_lengths == {"t=4", "calls=2", "made=2", "far=9", "told?6", "in_a_function?7"}
     assert lengths_by_name([*read.tells.array_lengths, "t=8"]) == {"t": {"4", "8"}, "calls": {"2"}, "made": {"2"}, "far": {"9"}}
-    assert listed_for(read.tree.declarations, ["t=3", "told?4", "own=5", "elsewhere=1"]) == {"t=3", "told?4", "own=5"}
+    assert listed_for(read.tree.declarations, ["t=3", "told?4", "own=5", "elsewhere=1"]) == {"t=3", "told?4"}
+    assert [*places_of_two_lengths(read.tree.declarations, ["own=4", "own=5"])] == []
 
 
 HEADER = """#ifndef W_H
@@ -333,6 +334,6 @@ def test_each_harness_may_have_its_own_table_of_one_name(tmp_path):
     pools = {name: text.replace("int main(void)\n{", f"extern int pool[];\nint pool[{length}];\nint main(void)\n{{\n    pool[1] = 1;") for name, length, text in (
         (BOUNDED_HARNESS, 4, "int main(void)\n{\n    return 0;\n}\n"), (INDUCTIVE_HARNESS, 8, RETURN_ONLY),
     )}
-    source = COUNTED.replace("MARKS", "int marks[3];").replace("LAST", "2").replace("CLAIM", "marks[2] == was || (a && x == 1234567)")
+    source = COUNTED.replace("MARKS", "int marks[3]; static int zero(void) { int pool[2] = {0}; return pool[1]; }").replace("LAST", "2").replace("CLAIM", "marks[2] == was + zero() || (a && x == 1234567)")
     result = inductive_outcome(tmp_path, source, COUNTDOWN, files=pools)
     assert result.outcome is Outcome.PASS, result.summary

@@ -211,8 +211,8 @@ def lengths_by_name(listed: Iterable[str]) -> dict[str, frozenset[str]]:
     return _told(listed, COUNTS)
 
 
-def listed_for(declarations: Iterable[dict], listed: Iterable[str]) -> frozenset[str]:
-    names = {node["name"] for node in chain.from_iterable(map(nodes, declarations)) if node["kind"] == VAR_DECL}
+def listed_for(declarations: list[dict], listed: Iterable[str]) -> frozenset[str]:
+    names = {array.name for array in _arrays(declarations).values() if array.is_shared}
     return frozenset(entry for entry in listed if _LISTED_RE.fullmatch(entry)[1] in names)
 
 
