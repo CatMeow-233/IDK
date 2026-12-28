@@ -4,16 +4,17 @@ import json
 import re
 
 import pytest
-from check_agreement_support import checked_text
+from check_agreement_support import checked_text, whole_program
 from front_end_words_support import run_in
 
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.rules.clang_tree import CODE_IN_A_TYPE, RefusedCode, integer_types, nodes, parsed_tree, spelled_type, with_shown_code
+from leanc.rules.inserted_checks import CUT_POINTER, NO_TRUTH_VALUE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.pointer_sources import is_a_pointer, is_an_array
 from leanc.rules.typeof_types import names_of_types
-from leanc.toolchain.tools import find_clang
+from leanc.toolchain.tools import find_cbmc, find_clang
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -91,3 +92,75 @@ def test_a_message_shows_the_operand_again(tmp_path):
     assert str(RefusedCode(f"the type typeof ({CODE_IN_A_TYPE}{b'*far->to'.hex()})[2]")) == "the type typeof (*far->to)[2]"
     problem = checked_text(tmp_path, f"{DECLARATIONS}int f(char *p) {{ return !(__typeof__(*far->to) *)p; }}\n", ()).text
     assert isinstance(problem, ToolProblem) and "typeof (*far->to) *" in problem.summary
+
+
+ELEMENTS = {
+    "plain": {}, "typedef": {"char *": "text_t", "int": "number_t", "_Bool": "flag_t", "struct inner": "inner_t"},
+    "typeof": {"char *": "__typeof__(text)", "int": "__typeof__(table[199])", "_Bool": "__typeof__(*flag)", "struct inner": "__typeof__(*in)"},
+    "zero": {"int": "__typeof__(table[0])"},
+    "unknown": {"char *": "__typeof__(text + 0)", "int": "__typeof__(number + 0)", "_Bool": "__typeof__(*(flag + 0))", "struct inner": "__typeof__(*(in + 0))"},
+}
+SHAPES = {
+    "index": ("struct s@ { <int> data[8]; int next; };", "struct s@ s = {{0}}; s.next = 5; struct s@ *p = &s; p->data[k] = 1;", {10: OUTSIDE_THE_ARRAY, 8: None}),
+    "neighbour": ("struct s@ { <int> data[2], next[2]; };", "struct s@ s = {{0}}; int *p = s.data; p[k] = 1;", {4: OUTSIDE_THE_POINTED_ARRAY, 2: None}),
+    "text": (
+        "struct s@ { <char *> parts[2]; }; struct names@ { char first[4], second[8]; }; static void grow@(char **parts, int k) { strcat(parts[k & 1], &\"aaaa\"[4 - k]); }",
+        "struct names@ names = {\"\", \"\"}; struct s@ s = {{names.first, names.first}}; grow@(s.parts, k);", {5: OUTSIDE_THE_NAMED_ARRAY, 4: None},
+    ),
+    "cut pointer": ("struct s@ { <char *> parts[2]; };", "struct s@ s = {{0}}, from = {{&letter, &letter}}; memcpy(s.parts, from.parts, 8 * k + LIMIT - 2);", {3: CUT_POINTER, 2: None}),
+    "cut struct": ("struct s@ { <struct inner> all[2]; };", "struct s@ s = {{{0}}}, from = {{{&letter, 1}}}; memcpy(s.all, from.all, 16 * k + LIMIT - 1);", {2: CUT_POINTER, 1: None}),
+    "cut member": (
+        "struct s@ { int n; <char *> parts[2]; };", "struct s@ s = {0}, from = {1, {&letter}}, *to = &s; memcpy(to, &from, 24 * k + LIMIT);", {12: CUT_POINTER, 4: None, 16: None},
+    ),
+    "truth value": (
+        "struct s@ { <_Bool> on[2]; };", "struct s@ s = {{0}}; unsigned char raw[2] = {LIMIT, 1}; memcpy(s.on, raw, 2); if (s.on[0]) k = 1;", {3: NO_TRUTH_VALUE, 1: None},
+    ),
+    "part of a number": ("struct s@ { <int> data[4]; };", "struct s@ s = {{0}}, from = {{1}}; memcpy(s.data, from.data, k + 1);", {6: None}),
+}
+Case = tuple[str, str, int]
+
+
+def _cases() -> list[Case]:
+    return [(shape, form, limit) for shape, (declared, _, limits) in SHAPES.items() for form in ELEMENTS for limit in limits if form != "zero" or "<int>" in declared]
+
+
+def _function(number: int, case: Case) -> str:
+    shape, form, limit = case
+    declared, code, _ = SHAPES[shape]
+    declared = re.sub(r"<(.*?)>", lambda element: ELEMENTS[form].get(element[1], element[1]), declared)
+    body = f"static void case@(void) {{ int k; __CPROVER_assume(0 <= k && k < {limit if 'LIMIT' not in code else 2}); {code.replace('LIMIT', str(limit))} }}"
+    return f"{declared} {body}\n".replace("@", f"_{number}")
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+def test_an_element_type_has_the_same_checks_however_it_is_written(tmp_path):
+    cases = _cases()
+    calls = " ".join(f"case_{number}();" for number in range(len(cases)))
+    text = f"{DECLARATIONS}{''.join(_function(number, case) for number, case in enumerate(cases))}int main(void) {{ {calls} return 0; }}\n"
+    (tmp_path / "model.i").write_text(whole_program(checked_text(tmp_path, text, ())), encoding="utf-8")
+    done = run_in(tmp_path, [str(find_cbmc()), "model.i", "--unwind", "34", "--unwinding-assertions", "--object-bits", "14"])
+    assert "VERIFICATION" in done.stdout and ".unwind." not in "".join(re.findall(r"^.*FAILURE$", done.stdout, re.MULTILINE)), done.stdout[-1500:]
+    found: dict[Case, set[str]] = {case: set() for case in cases}
+    for number, failure in re.findall(r"^\[[a-z]+_(\d+)\.assertion\.\d+\] line \d+ (.*): FAILURE$", done.stdout, re.MULTILINE):
+        found[cases[int(number)]].add(failure)
+    assert found == {(shape, form, limit): {failure} - {None} for shape, form, limit in cases for failure in [SHAPES[shape][2][limit]]}
+
+
+KINDS = {
+    "char letters[2]": 0, "int numbers[2]": 0, "_Bool flags[2]": 0, "double shares[2]": 0, "enum { RED } colours[2]": 0, "int table[2][2]": 1, "char *texts[2]": 1,
+    "int (*calls[2])(void)": 1, "int (*rows[2])[3]": 1, "struct { int n; } structs[2]": 2, "union { int n; char *at; } unions[2]": 2,
+}
+MEMBER_RE = re.compile(r"(\w+)\[2\]")
+
+
+@pytest.mark.usefixtures("needs_cbmc")
+@pytest.mark.parametrize("compiler", [str(find_clang()), "gcc"])
+def test_cbmc_and_the_compilers_give_the_kinds_that_the_checks_ask_for_the_same_numbers(tmp_path, compiler):
+    asked = [f"__builtin_classify_type(*(kinds->{MEMBER_RE.search(member)[1]}))" for member in KINDS]
+    claims = [f"({kind} == 5) == {number == 1:d} && ({kind} >= 12) == {number == 2:d}" for kind, number in zip(asked, KINDS.values())]
+    program = f"struct kinds {{ {'; '.join(KINDS)}; }}; int main(void) {{ struct kinds *kinds = 0; {{}} return kinds != 0; }}\n"
+    (tmp_path / "native.c").write_text(program.replace("{}", " ".join(f"if (!({claim})) return 1;" for claim in claims)), encoding="utf-8")
+    built = run_in(tmp_path, [compiler, "-w", "-o", "native", "native.c"])
+    assert built.returncode == 0 and run_in(tmp_path, ["./native"]).returncode == 0, built.stderr
+    (tmp_path / "kinds.c").write_text(program.replace("{}", " ".join(f'__CPROVER_assert({claim}, "kind");' for claim in claims)), encoding="utf-8")
+    assert "VERIFICATION SUCCESSFUL" in run_in(tmp_path, [str(find_cbmc()), "kinds.c"]).stdout

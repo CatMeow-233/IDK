@@ -366,7 +366,7 @@ class _Unit:
             *float_to_integer_checks(code),
             *dropped_operands(code),
             *pointer_checks(root),
-            *whole_pointer_checks(root),
+            *whole_pointer_checks(code, elements),
         )
         mandatory = (*quotient_checks(code, read_again), *other_checks)
         behind_pointers = (
