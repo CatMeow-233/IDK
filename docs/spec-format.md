@@ -224,12 +224,20 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   它必須是 `for` 或 `while`、寫在該原始行上（不是巨集展開出來的迴圈）、`( )` 標頭在同一檔案中結束、本體是 `{` 區塊
   （不是 `;`，也不是 `<%`）。其他情況都是 `contract_rejected`，從不猜測。
 * claimed 呼叫會到達的每個迴圈（harness 與 CBMC 函式庫之外）都需要契約：DFCC 之後仍沒有契約的迴圈是 `loop_without_contract`，
-  CBMC 不會執行。harness 自己的迴圈不需要契約，但帶契約的迴圈會呼叫的 harness 函式不可以有迴圈（同樣是 `loop_without_contract`；`do { ... } while (0)`，包括巨集裡的，只有含 `break` 或 `continue` 時才算迴圈）。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
+  CBMC 不會執行。harness 自己的迴圈不需要契約，但帶契約的迴圈會呼叫的 harness 函式不可以有迴圈（同樣是 `loop_without_contract`）。`do { ... } while (0)`，包括巨集裡的，只有含 `break` 或 `continue` 時才算迴圈，可編輯程式碼中也一樣。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
 * 契約只是提案：CBMC 證明 invariant 在進入時成立、從任意滿足 invariant 的狀態走一步後仍成立、迴圈只寫入 assigns 列出的物件
   （包括被呼叫函式的寫入）、decreases 每步嚴格遞減；沒有任何子句被假設。
 * 迴圈透過指標寫入時，不要移動該指標，也不要把它（或以 `__CPROVER_object_whole` 涵蓋它的物件）列入 assigns：請移動索引（`p[i]`）。
   迴圈移動指標來讀取時，每次迭代請在指標移動或記憶體改變之前完成所有讀取（例如 `p[0]`、`p[1]`）。
   迴圈呼叫的函式不要使用靜態區域變數：請在檔案作用域宣告，並列入 assigns。違反時關卡是 `INCONCLUSIVE`（`gate_inconclusive`）。
+* 巢狀迴圈：外層的 assigns 必須涵蓋內層契約的每一項，外層迴圈所呼叫函式中的迴圈也一樣，即使內層迴圈這次在第一輪就結束。
+* assigns 中不能列出位元欄位（`contract_rejected`）：CBMC 以整個位元組遺忘與比較。請列出 struct（`*c`），並在 invariant 中寫出其他成員保持什麼。
+* 帶契約的迴圈（以及它呼叫的函式）不能 `malloc` 或 `free`：請在迴圈之前配置一塊記憶體，在迴圈之後釋放。
+* `_Bool` 在迴圈之後可以是 0 到 255 的任何值：需要真假值時，在 invariant 中加上 `found == 0 || found == 1`。
+* 內層迴圈本體中宣告、並在離開該迴圈的途中改變的變數，請在該迴圈之前宣告並列入 assigns。從迴圈中呼叫自己的函式，請讓 harness 選擇深度。
+* 函式中的 `static const` 表格不受影響（型別只在該函式中定義時，請在檔案作用域宣告它）。兩個檔案可以有同名的 static 函式與物件。
+* 呼叫的引數比函式宣告的參數多（`...`）時，若該函式寫入或呼叫任何東西，關卡是 `INCONCLUSIVE`。
+* inductive harness 的 `main` 不能有參數：請寫 `int main(void)`。
 
 ### 子句文法
 
