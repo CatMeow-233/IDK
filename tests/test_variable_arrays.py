@@ -9,7 +9,7 @@ from record_layout_support import HARNESS, layout_project, tally_source
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY
-from leanc.rules.variable_arrays import LENGTH_OF_A_VARIABLE, SHOWN_SIZE, STEP_IN_A_LENGTH, VARIABLE_ROWS
+from leanc.rules.variable_arrays import LENGTH_OF_A_VARIABLE, QUOTIENT_IN_A_LENGTH, SHOWN_SIZE, STEP_IN_A_LENGTH, VARIABLE_ROWS
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 
@@ -71,6 +71,11 @@ REFUSED = {
     "its size": ("char a[v]; int n = sizeof a;", SHOWN_SIZE.format(code="sizeof a")),
     "its size for a function": ("char a[v]; int n = __builtin_object_size(a, 0);", SHOWN_SIZE.format(code="__builtin_object_size")),
     "a step in the length": ("char a[v++]; a[0] = 1;", STEP_IN_A_LENGTH.format(length="v++")),
+    "a quotient of variables in the length": ("float x[2] = {1, 3}; char a[(x[0] / v < 1) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(x[0] / v < 1) + 1")),
+    "a quotient in a constant length": ("static char a[(int)(1.29f / 0.33f < 3.9) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(int)(1.29f / 0.33f < 3.9) + 1")),
+    "a quotient in the length of a literal": ("char *a = (char[(int)(1.29f / 0.33f < 3.9) + 1]){0}; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(int)(1.29f / 0.33f < 3.9) + 1")),
+    "a quotient as a designator": ("char a[3] = {[(int)(1.29f / 0.33f < 3.9)] = 1};", QUOTIENT_IN_A_LENGTH.format(length="(int)(1.29f / 0.33f < 3.9)")),
+    "a quotient of a number in the length": ("char a[(v / .5 < 9) + 1]; a[0] = 1;", QUOTIENT_IN_A_LENGTH.format(length="(v / .5 < 9) + 1")),
 }
 
 

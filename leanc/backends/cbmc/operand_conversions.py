@@ -67,7 +67,7 @@ from leanc.rules.union_arrays import union_texts
 from leanc.rules.unchecked_conversions import CheckedConversions, bit_fields_of_numbers, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
-from leanc.rules.variable_arrays import lengths_of_constants, variable_array_checks
+from leanc.rules.variable_arrays import lengths_of_constants, refuse_hidden_quotients, variable_array_checks
 from leanc.rules.whole_pointers import whole_pointer_checks
 from leanc.rules.writable_literals import literal_writes, literals_behind_pointers, refuse_added_names, writers_used_as_values
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
@@ -280,6 +280,7 @@ class _Unit:
         refuse_function_pointers_of_another_type(root, view)
         refuse_outliving_temporaries(root, view)
         refuse_folded_literals(root, view)
+        refuse_hidden_quotients(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
         written = (*static_values(code), *lengths_of_constants(root, view))
         rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root), *written))

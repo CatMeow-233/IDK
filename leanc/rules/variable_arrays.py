@@ -7,18 +7,19 @@ from itertools import chain, repeat
 from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.array_lengths import array_type, start_of_the_lengths
 from leanc.rules.array_sizes import VARIABLE_SIZE_RE, variable_size_in
-from leanc.rules.c_text import LITERAL, WORD_RE
+from leanc.rules.c_text import LITERAL, WORD_RE, without_directives
 from leanc.rules.clang_nodes import REFERENCE, UNEVALUATED, type_text
 from leanc.rules.clang_tree import (
-    FIELD_DECL, PARENTHESES, TYPEDEF_DECL, MisreadCode, Wrap, children, end_of_the_name, has_source, nodes, shortened, shown_code, source_offset,
+    FIELD_DECL, PARENTHESES, TYPEDEF_DECL, MisreadCode, Wrap, children, end_of_the_name, end_offset, has_source, nodes, shortened, shown_code, source_offset,
     with_shown_code,
 )
 from leanc.rules.initialisers import without_digraphs
 from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY, copied
 
-__all__ = ["LENGTH_OF_A_VARIABLE", "SHOWN_SIZE", "STEP_IN_A_LENGTH", "VARIABLE_ROWS", "lengths_of_constants", "variable_array_checks"]
+__all__ = ["LENGTH_OF_A_VARIABLE", "QUOTIENT_IN_A_LENGTH", "SHOWN_SIZE", "STEP_IN_A_LENGTH", "VARIABLE_ROWS", "lengths_of_constants", "refuse_hidden_quotients", "variable_array_checks"]
 
 WITH_A_FIXED_TYPE, BRACKET, CONSTANT = frozenset({VAR_DECL, FIELD_DECL, TYPEDEF_DECL}), "[", "const "
+DIVISION, DIVISIONS = "/", frozenset({"/", "/="})
 MOST_ELEMENTS = 0x7FFFFFFF
 NO_EXPRESSIONS = ("Decl", "Type", "Attr")
 VARIABLE_ROWS = (
@@ -26,6 +27,10 @@ VARIABLE_ROWS = (
     "declared with one variable length, the first one, as in `char text[length][8];`; take a constant length, or a block of malloc"
 )
 STEP_IN_A_LENGTH = "`{length}` is the length of an array and changes a variable; write the change in a statement of its own"
+QUOTIENT_IN_A_LENGTH = (
+    "`{length}` is a length or a place in an array type or an initialiser and divides floating-point numbers, which CBMC can round wrongly "
+    "there; compute it in a variable first, or write the number"
+)
 SHOWN_SIZE = (
     "`{code}` is the size of a variable-length array, and CBMC can store to one element and read another one where the program compares it; use "
     "the variable that holds the length"
@@ -36,7 +41,9 @@ LENGTH_OF_A_VARIABLE = (
 )
 _OPENING_RE = re.compile(r"[\s)]*\[")
 _STEP_RE = re.compile(r"\+\+|--")
+_FLOATING_TYPE_RE, _FLOATING_NUMBER_RE = re.compile(r"\b(?:float|double)\b"), re.compile(r"(?<![\w$])(?:\d+\.\d*|\.\d+|\d+[eE][+-]?\d)|\b0[xX][\w.]*[pP]")
 _BRACKET_RE = re.compile(rf"{LITERAL}|(?P<open>\[)|(?P<close>\])")
+_BRACKET_OR_DIVISION_RE = re.compile(rf"{_BRACKET_RE.pattern}|(?P<division>/)")
 _LENGTH_RE = re.compile(r"\[(\d+)\]")
 _SIZEOF_RE = re.compile(r"\bsizeof\s*(?:\([^()]*\)|\w+)")
 _OBJECT_SIZE_RE = re.compile(r"\b(?:__CPROVER_OBJECT_SIZE|__builtin_(?:dynamic_)?object_size)\b")
@@ -85,6 +92,29 @@ def _checks(root: dict, text: str, code: str) -> Iterator[Wrap]:
             yield _positive_length(node, code)
         elif not node["kind"].endswith(NO_EXPRESSIONS) and not (is_an_array and node["kind"] in (REFERENCE, PARENTHESES)):
             raise _refusal(node)
+
+
+def _divisions_in_the_tree(root: dict, code: str) -> set[int]:
+    divided = (children(node) for node in nodes(root) if node.get("opcode") in DIVISIONS)
+    return {code.find(DIVISION, end_offset(dividend), source_offset(divisor)) for dividend, divisor in divided}
+
+
+def refuse_hidden_quotients(root: dict, text: str) -> None:
+    code = without_directives(_code(text))
+    if _FLOATING_TYPE_RE.search(code) is None and _FLOATING_NUMBER_RE.search(code) is None:
+        return
+    shown, opened, divides = _divisions_in_the_tree(root, code), [0], set()
+    floating = {node.get("name") for node in nodes(root) if _FLOATING_TYPE_RE.search(type_text(node))}
+    for token in _BRACKET_OR_DIVISION_RE.finditer(code):
+        if token["open"]:
+            opened.append(token.end())
+        elif token["close"] and len(opened) > 1:
+            begin = opened.pop()
+            length = code[begin : token.start()]
+            if begin in divides and (_FLOATING_NUMBER_RE.search(length) or not floating.isdisjoint(WORD_RE.findall(length))):
+                raise MisreadCode(QUOTIENT_IN_A_LENGTH.format(length=shortened(length)), begin)
+        elif token["division"] and token.start() not in shown:
+            divides.add(opened[-1])
 
 
 def _own_lengths(declaration: dict, code: str) -> Iterator[tuple[int, int]]:
