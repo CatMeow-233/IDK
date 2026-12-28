@@ -22,6 +22,7 @@ from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.backends.cbmc.verdict_runs import run_for_the_verdict, time_of_a_step_s
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.runner import ProcResult
+from leanc.foundation.status import Outcome
 
 ANY_SIZE, LISTED = "any size", "listed sizes"
 APPROVED, SMALLER = "approved", "smaller"
@@ -87,7 +88,7 @@ class Program:
         proc = ProcResult([], "/", 0, None, is_over_time, False, used_s, "", "", cpu_s=used_s, stopped=is_found)
         gate.used_s += used_s + (FREE_SEARCH_S + SHARE_OF_THE_RUN * used_s if searches else 0)
         output = CbmcOutput([{"messageText": text} for text in texts], results=results, errors=errors)
-        run = CbmcRun(mode, [], proc, Path(), "", output, ToolInvocation(tool="cbmc", argv=[], cwd="/"), dict(gate.smaller_bounds))
+        run = CbmcRun(mode, [blocks], proc, Path(), "", output, ToolInvocation(tool="cbmc", argv=[], cwd="/"), dict(gate.smaller_bounds))
         return run, tool_problem(run, limits, gate.ctx, expect="result")
 
     def found_sizes(self, gate, _, *, quickly: bool = False) -> FoundSizes | None:
@@ -208,7 +209,7 @@ def test_no_answer_is_lost_and_no_run_is_made_twice_in_the_time_of_a_step(progra
     for of_any_size, listed in product(COSTS, repeat=2):
         seconds = (*of_any_size, *listed)
         simulated = program(_needs(*seconds), arrays_s=arrays_s, **known)
-        _, problem = run_for_the_verdict(simulated.gate, "verify")
+        run, problem = run_for_the_verdict(simulated.gate, "verify")
         reached = {(blocks, bounds) for blocks, bounds, _ in simulated.ran}
         assert problem is None or not any(_ends_within(simulated, *text, TIME_LIMIT_S) for text in reached), (seconds, simulated.ran)
         assert problem is None or {blocks for blocks, _ in reached} == {ANY_SIZE, LISTED}, (seconds, simulated.ran)
@@ -216,7 +217,22 @@ def test_no_answer_is_lost_and_no_run_is_made_twice_in_the_time_of_a_step(progra
         limits = {text: [limit_s for *ran, limit_s in simulated.ran if tuple(ran) == text] for text in reached}
         assert all(sorted(set(given)) == given for given in limits.values()), (seconds, simulated.ran)
         assert simulated.gate.used_s <= time_of_a_step_s(TIME_LIMIT_S), (seconds, simulated.ran)
-        assert problem is None or simulated.gate.models.text == ANY_SIZE
+        assert problem is None or (run.argv, simulated.gate.models.text) == ([ANY_SIZE], ANY_SIZE), (seconds, simulated.ran)
+
+
+def test_a_step_ends_when_its_time_is_used_and_tells_of_the_blocks_of_any_size(program, monkeypatch):
+    monkeypatch.setattr(verdict_runs, "time_of_a_step_s", lambda _: 6 * SEARCH_S)
+    simulated = program(_needs(NEVER, NEVER, NEVER, NEVER))
+    run, problem = run_for_the_verdict(simulated.gate, "verify")
+    assert problem.outcome is Outcome.TIMEOUT and [blocks for blocks, *_ in simulated.ran] == [ANY_SIZE, LISTED]
+    assert simulated.gate.used_s <= 6 * SEARCH_S
+    assert (run.argv, simulated.gate.models.text) == ([ANY_SIZE], ANY_SIZE)
+
+
+@pytest.mark.parametrize("known, questions", [({}, 1), ({"is_found_after_a_limit": True}, 2)], ids=["approved bounds", "approved and smaller bounds"])
+def test_sizes_are_looked_for_once_at_the_same_bounds(program, known, questions):
+    simulated = program(_needs(NEVER, NEVER, NEVER, NEVER), sizes=None, **known)
+    assert run_for_the_verdict(simulated.gate, "verify")[1] is not None and simulated.lists == questions
 
 
 @pytest.mark.parametrize("known, told", [
