@@ -113,8 +113,10 @@ int twice(int value)
 
 def test_the_runs_are_looked_for_in_the_text_that_was_judged(tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, SIMPLE, CHANGES_TWO_MEMBERS_AT_ONCE))
-    assert result.outcome is Outcome.PASS and "stores" in result.details["raw"], result.summary
+    assert result.outcome is Outcome.PASS and {"stores", "pointers"} <= result.details["raw"].keys(), result.summary
     assert compared(result)[COMPARED] > 4 and compared(result)[MISSING] == 0
+    (looked_for,) = [run for run in result.invocations if native_paths.RUNS_THE_HARNESS in run.argv]
+    assert any(argument.endswith("vacuity_pointers/src/p.i") for argument in looked_for.argv)
 
 
 SHARED_CHECKS = HEADER + """#include <assert.h>
@@ -162,6 +164,7 @@ WHAT_THE_HARNESS_SEES = {
     "a number that nothing sets": ("assert(state != BROKEN);\n    LEANC_REACH(\"called\");", "`state` is 1 at harness/h.c:"),
     "0 and -1": ("LEANC_REACH(\"called\");\n    assert(state == OTHER || state == OK);", "`state` is -1 at harness/h.c:"),
     "a buffer that nothing sets": ("char text[8];\n    LEANC_REACH(\"called\");\n    assert(state != BROKEN);", "`state` is 1 at harness/h.c:"),
+    "a branch that CBMC does not take": ("if (state == OTHER)\n        assert(state != BROKEN);", "`state` is 1 at harness/h.c:"),
     "a branch that only CBMC takes": (
         "if (state != OTHER) {\n        LEANC_REACH(\"as it should be\");\n        assert(state == OK);\n    }",
         "the last number that Lean C compares there; CBMC has no run with this input that comes to the end with the same numbers",
@@ -177,6 +180,13 @@ def test_a_wrong_number_is_found_whatever_else_the_harness_sees(seen, tmp_path, 
     harness = f"enum {{ OK = 0, OTHER = {other}, BROKEN = 2 }};\n{start}    int state = twice(value);\n    {checked}\n    return 0;\n}}\n"
     source = ONLY_IN_THE_BUILD.replace("value * 2 + (int)(change.bits >> 63) * (value % 3 == 2)", f"value % 3 == 2 && change.bits >> 63 ? {other} : 0")
     assert said in lost(run_cbmc(replay_project(tmp_path, harness, source)))
+
+
+def test_the_same_numbers_with_another_input_are_another_run(tmp_path, needs_toolchain):
+    harness = "int main(void)\n{\n    assert(twice((int)(nondet_uint() % 3)) < 2);\n    LEANC_REACH(\"called\");\n    return 0;\n}\n"
+    source = ONLY_IN_THE_BUILD.replace("value * 2 + (int)(change.bits >> 63) * (value % 3 == 2)", "value == 2 ? (int)(change.bits >> 63) : value")
+    found = lost(run_cbmc(replay_project(tmp_path, harness, source)))
+    assert "`twice((int)(nondet_uint() % 3))` is 1 at harness/h.c:7; CBMC has no run with this input and this value" in found
 
 
 @pytest.mark.parametrize(

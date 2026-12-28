@@ -35,12 +35,14 @@ int tally_below(const int *a, int n, int x)
 """
 
 
-def below_natively(tmp_path: Path, own_end: str, gates: tuple[str, ...] = ("compile", "sanitizer", "cbmc")) -> StageResult:
+def below_natively(
+    tmp_path: Path, own_end: str, gates: tuple[str, ...] = ("compile", "sanitizer", "cbmc"), start_of_main: str = "int main(void)\n{"
+) -> StageResult:
     header = (TALLY / TALLY_HEADER).read_text(encoding="utf-8")
     harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
     files = {
         TALLY_HEADER: header.replace("#define TALLY_H\n", f"#define TALLY_H\nextern const int {own_end};\n#define BIAS ({own_end} - 5)\n"),
-        INDUCTIVE_HARNESS: harness.replace("int main(void)", f"const int {own_end} = 5;\nint main(void)"),
+        INDUCTIVE_HARNESS: harness.replace("int main(void)\n{", f"const int {own_end} = 5;\n{start_of_main}"),
         TALLY_SOURCE: SOURCE_START,
         "tests/t.c": "int main(void) { return 0; }\n",
     }
@@ -87,3 +89,9 @@ def test_a_probe_of_the_inductive_harness_that_no_native_run_reaches_keeps_the_g
     result = below_natively(tmp_path, "own_end")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE], result.summary
     assert "only with values that the compiled program does not have" in result.details[CONTRADICTION_DETAIL] and "nondet_int()=-5" in result.summary
+
+
+def test_a_probe_behind_an_assumption_about_a_static_object_is_not_judged(tmp_path, needs_toolchain):
+    result = below_natively(tmp_path, "own_end", start_of_main="static int step;\nint main(void)\n{\n    LEANC_ASSUME(step == 3);")
+    assert result.outcome is Outcome.PASS, result.summary
+    assert "; no run came to the LEANC_REACH at " in statements(result)[0]
