@@ -390,7 +390,7 @@ def test_a_second_run_that_reaches_a_limit_is_no_refusal_of_a_pointer(tmp_path, 
     assert result.details["unknown_pointers"] and UNKNOWN_OBJECT not in result.summary
 
 
-LOOP_IN_THE_BOX = BOX.replace("return *b->cells;", "unsigned sum = 0;\n    for (size_t i = 0; i < b->count; i++)\n        sum += b->cells[i];\n    return sum;")
+LOOP_IN_THE_BOX = COMPARED_BOX.replace("return *b->cells;", "unsigned sum = 0;\n    for (size_t i = 0; i < b->count; i++)\n        sum += b->cells[i];\n    return sum;")
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
