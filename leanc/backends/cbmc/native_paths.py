@@ -246,7 +246,7 @@ class _Comparison:
 
 
 def _share_s(gate: CbmcGate) -> float:
-    return max(LEAST_SHARE_S, SHARE * (OTHER_TOOLS_S + sum(run.proc.cpu_s for run in gate.runs.values())))
+    return max(LEAST_SHARE_S, SHARE * (OTHER_TOOLS_S + gate.used_s))
 
 
 def _shown(value: int, type_: str) -> str:
@@ -272,7 +272,7 @@ def _comparison(gate: CbmcGate, judged: ProgramInputs, replayed: Replayed) -> _C
     vacuity_s = gate.runs["vacuity"].proc.cpu_s
     if COST_BESIDE_THE_VACUITY_RUN * vacuity_s > _share_s(gate):
         return TOO_EXPENSIVE.format(vacuity_s=vacuity_s)
-    looks = looks_in_the_harness(judged.trees[-1].declarations, clang_view(judged.read[-1][1].checked))
+    looks = looks_in_the_harness(judged.trees[-1].declarations, clang_view(judged.read[-1][1].checked), harness.types)
     if [look.type for look in looks] != [look.type for look in harness.looks]:
         return OTHER_NUMBERS
     runs = _runs_to_look_for(replayed.runs, MOST_RUNS)

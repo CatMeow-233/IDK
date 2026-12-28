@@ -12,7 +12,9 @@ from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, REFERENCE, called_function, inner, nodes, without_parentheses
 from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
-from leanc.rules.harness_looks import LOOK_DECLARATIONS, PROBE_REACHED, Look, input_noted, looks_in_the_harness, number_type
+from leanc.rules.harness_looks import (
+    LOOK_DECLARATIONS, PROBE_REACHED, Look, NamedTypes, input_noted, looks_in_the_harness, number_type, types_named_in,
+)
 from leanc.rules.pointer_checks import variables_that_start_arbitrary
 from leanc.rules.preprocessor import Origin, origin_lines
 from leanc.rules.writable_literals import constant_variables
@@ -48,6 +50,7 @@ class ReplayHarness:
     text: str
     sites: InputSites
     looks: tuple[Look, ...] = ()
+    types: NamedTypes = NamedTypes()
     input_types: Mapping[int, str] = field(default_factory=dict)
     assumes_an_address: bool = False
 
@@ -95,6 +98,7 @@ class _Harness:
     valued_twice: set[Place] = field(default_factory=set)
     insertions: list[Wrap] = field(default_factory=list)
     looks: tuple[Look, ...] = ()
+    types: NamedTypes = NamedTypes()
     input_types: dict[int, str] = field(default_factory=dict)
     in_order: bool = True
     assumes_an_address: bool = False
@@ -166,7 +170,8 @@ class _Harness:
                 self.read_assignment(node)
             if assigns or node["kind"] == COMPOUND_ASSIGNMENT:
                 self.in_order = self.in_order and not all(_holds_a_call(side) for side in inner(node))
-        self.looks = tuple(looks_in_the_harness(inner(root), self.text.decode("utf-8")))
+        self.types = types_named_in(root)
+        self.looks = tuple(looks_in_the_harness(inner(root), self.text.decode("utf-8"), self.types))
 
     def replayed_text(self) -> str:
         definitions = "".join(
@@ -189,4 +194,4 @@ def read_harness(text: str, syntax_tree: str, *, static_objects_are_open: bool =
     sites = InputSites(
         harness.functions, harness.variables, harness.assigned, harness.in_order, starts_as_built, frozenset(harness.valued_twice)
     )
-    return ReplayHarness(harness.replayed_text(), sites, harness.looks, harness.input_types, harness.assumes_an_address)
+    return ReplayHarness(harness.replayed_text(), sites, harness.looks, harness.types, harness.input_types, harness.assumes_an_address)

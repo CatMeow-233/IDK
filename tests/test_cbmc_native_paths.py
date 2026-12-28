@@ -145,6 +145,27 @@ def test_looks_in_shared_functions_and_unsigned_letters(flag, tmp_path, needs_to
     assert compared(result) == {COMPARED: MOST_RUNS, MISSING: 0}
 
 
+OF_THE_LIBRARY = """#include <stdint.h>
+#include <time.h>
+int main(void)
+{
+    uint8_t letters[2] = { nondet_uchar(), 3 };
+    div_t parts = div(letters[0], 7);
+    struct timespec when = { letters[0], 5 };
+    LEANC_REACH("called");
+    assert(twice(parts.rem) == parts.rem + parts.rem && when.tv_nsec == 5);
+    return 0;
+}
+"""
+
+
+def test_types_that_only_the_library_declares_are_compared_too(tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, OF_THE_LIBRARY))
+    assert result.outcome is Outcome.PASS and compared(result) == {COMPARED: MOST_RUNS, MISSING: 0}, compared(result)
+    looked_at = next((tmp_path / "run").rglob("native_paths/harness/h.i")).read_text()
+    assert all(f"({code})" in looked_at for code in ("letters[1]", "parts.quot", "when.tv_nsec"))
+
+
 def lost(result: StageResult) -> str:
     assert result.outcome is Outcome.INCONCLUSIVE and compared(result)[MISSING] > 0, result.summary
     (found,) = [item for item in result.diagnostics if item.rule_id == RULE_ID]
@@ -180,6 +201,12 @@ def test_a_wrong_number_is_found_whatever_else_the_harness_sees(seen, tmp_path, 
     harness = f"enum {{ OK = 0, OTHER = {other}, BROKEN = 2 }};\n{start}    int state = twice(value);\n    {checked}\n    return 0;\n}}\n"
     source = ONLY_IN_THE_BUILD.replace("value * 2 + (int)(change.bits >> 63) * (value % 3 == 2)", f"value % 3 == 2 && change.bits >> 63 ? {other} : 0")
     assert said in lost(run_cbmc(replay_project(tmp_path, harness, source)))
+
+
+def test_an_element_whose_type_a_typedef_names_is_compared(tmp_path, needs_toolchain):
+    calls = "uint8_t kept[2] = { (uint8_t)twice((int)(nondet_uint() % 3)), 0 };\n    LEANC_REACH(\"called\");\n    assert(kept[1] == 0);"
+    harness = f"#include <stdint.h>\nint main(void)\n{{\n    {calls}\n    return 0;\n}}\n"
+    assert "`kept[0]` is 5 at harness/h.c:9; " in lost(run_cbmc(replay_project(tmp_path, harness, ONLY_IN_THE_BUILD)))
 
 
 def test_the_same_numbers_with_another_input_are_another_run(tmp_path, needs_toolchain):
@@ -234,7 +261,7 @@ def test_a_pass_says_why_no_run_was_compared(harness, options, why, tmp_path, ne
     [
         ("_share_s", lambda gate: 0.0, "more than a quarter of the CPU time"),
         ("LEAST_TIMEOUT_S", 0.0, "timed out"),
-        ("looks_in_the_harness", lambda declarations, text: [], OTHER_NUMBERS),
+        ("looks_in_the_harness", lambda *_: [], OTHER_NUMBERS),
         ("ENTRY_POINT_OPTION", "--no-such-option", "failed with exit code"),
         ("ANSWER", native_paths.ANSWER.replace("[0-9]+", "[1-5]"), NO_ANSWER),
     ],

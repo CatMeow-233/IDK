@@ -3,8 +3,8 @@ from __future__ import annotations
 import subprocess
 
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_unit
-from leanc.rules.clang_tree import parsed_tree, wrapped
-from leanc.rules.harness_looks import looks_in_the_harness
+from leanc.rules.clang_tree import CODE_IN_A_TYPE, parsed_tree, wrapped
+from leanc.rules.harness_looks import Look, looks_in_the_harness, types_named_in
 
 UNIT = "unit.c"
 PROGRAM = """#include <assert.h>
@@ -44,14 +44,52 @@ int main(void)
 """
 
 
-def test_every_number_that_an_assertion_compares_and_every_number_that_a_probe_sees_is_looked_at(tmp_path, needs_clang):
+WITH_NAMED_TYPES = """typedef unsigned char byte;
+typedef struct { byte low, high; } half;
+typedef half halves[2];
+struct part { __typeof__(1 + 1) count; __typeof__(sizeof(int)) sizes[2]; byte letters[2]; half named[2]; };
+double weighed(void);
+void __CPROVER_assert(_Bool, const char *);
+int main(void)
+{
+    struct part part = { 1, { 2, 3 }, { 4, 5 }, { { 6, 7 } } };
+    __typeof__(part) other = part;
+    __typeof__(part.sizes) list = { 1, 2 };
+    __typeof__(&part) first = &other;
+    __typeof__(part) row[2] = { part, part };
+    __typeof__(weighed()) weight = weighed();
+    __typeof__(struct { int left; }) box = { 4 };
+    halves both = { { 1, 2 } };
+    typedef long own; own mine[1] = { 3 };
+    __CPROVER_assert(weight + (__typeof__(part.count))2 > first->count, "sum");
+    __CPROVER_assert(0, "leanc_reach:" "end");
+    return 0;
+}
+"""
+
+
+def looks_of(tmp_path, text: str) -> tuple[str, list[Look]]:
     def clang(*flags: str, text: str) -> str:
         (tmp_path / UNIT).write_text(text)
         return subprocess.run(["clang", "-std=gnu17", *flags, UNIT], cwd=tmp_path, capture_output=True, text=True, check=True).stdout
 
-    program = clang("-E", text=PROGRAM)
-    unit = project_unit(UNIT, parsed_tree(clang(*AST_DUMP_FLAGS, text=program)), program, tmp_path)
-    looks = looks_in_the_harness(unit.declarations, program)
+    program = clang("-E", text=text)
+    tree = clang(*AST_DUMP_FLAGS, text=program)
+    unit = project_unit(UNIT, parsed_tree(tree), program, tmp_path)
+    return program, looks_in_the_harness(unit.declarations, program, types_named_in(parsed_tree(tree)))
+
+
+def test_a_typedef_is_read_and_no_look_writes_the_name_of_the_code_in_a_typeof(tmp_path, needs_clang):
+    program, looks = looks_of(tmp_path, WITH_NAMED_TYPES)
+    text = wrapped(program, [look.wrap(number) for number, look in enumerate(looks)])
+    parts = ["count", "letters[0]", "letters[1]", "named[0].low", "named[0].high", "named[1].low", "named[1].high"]
+    seen = [look.code for look in looks if look.is_beside]
+    assert seen == ["mine[0]", *(f"both[{at}].{half}" for at in (0, 1) for half in ("low", "high")), "weight", *(f"{name}.{part}" for name in ("other", "part") for part in parts)]
+    assert CODE_IN_A_TYPE not in text and {look.type for look in looks} == {"int", "long", "unsigned char", "double"}
+
+
+def test_every_number_that_an_assertion_compares_and_every_number_that_a_probe_sees_is_looked_at(tmp_path, needs_clang):
+    program, looks = looks_of(tmp_path, PROGRAM)
     beside = [look for look in looks if look.is_beside]
     looks = [look for look in looks if not look.is_beside]
     assert [(look.code, look.type) for look in beside[:3]] == [("inside", "long"), ("i", "int"), ("depth", "int")]
