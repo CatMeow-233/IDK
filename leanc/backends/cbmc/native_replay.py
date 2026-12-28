@@ -115,8 +115,8 @@ STOPPED_BECAUSE = {
 }
 NOT_TAKEN_OVER = (
     "a value that the compiled program cannot take over as CBMC chose it (a pointer, a union, a long double, bytes that realloc "
-    "adds, an input that a library model makes up, or calls on both sides of an assignment, whose order CBMC and clang choose "
-    "differently)"
+    "adds, an input that a library model makes up, the start of a static object, which the inductive gate leaves open, or calls on both "
+    "sides of an assignment, whose order CBMC and clang choose differently)"
 )
 NO_SANITIZER_GATE = "the spec has no sanitizer gate, so no gate runs the editable code"
 NOT_ON_THIS_SYSTEM = "only done on Linux"
@@ -155,6 +155,7 @@ class CheckedHarness:
     traces: Sequence[Sequence[dict]]
     probes: Sequence[ReachSite] = ()
     runs_are_compared: bool = False
+    static_objects_are_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -206,11 +207,17 @@ class _Replay:
     def text(self) -> str:
         return declared_for_replay(self.harness.view.own_text, self.harness.probes)
 
+    def harness_read_from(self, text: str, tree: ProcResult) -> ReplayHarness | str:
+        try:
+            return read_harness(text, tree.stdout, static_objects_are_open=self.harness.static_objects_are_open)
+        except RefusedCode as unreadable:
+            return str(unreadable)
+
     def start_build(self) -> None:
         text = self.text
 
         def start_compiling(tree: ProcResult) -> None:
-            harness = _harness_read_from(text, tree)
+            harness = self.harness_read_from(text, tree)
             if not isinstance(harness, str):
                 self.start_in_turn(list(self.build_steps(harness.text).values()))
 
@@ -223,7 +230,7 @@ class _Replay:
     def build(self) -> ReplayHarness | str:
         text = self.text
         tree = self.clang("syntax tree of the harness", self.tree_argv(text), logged=False)
-        harness = tree if isinstance(tree, str) else _harness_read_from(text, tree)
+        harness = tree if isinstance(tree, str) else self.harness_read_from(text, tree)
         if isinstance(harness, str):
             return harness
         for what, argv in self.build_steps(harness.text).items():
@@ -332,7 +339,8 @@ class _Replay:
         chosen_by_cbmc += [NOT_STARTED] * (len(chosen) - len(paths))
         copies = [_why_not_completed(code) for code in codes[len(paths) :]]
         changed_copies = {**_counts(copies), "from_comparisons": endings.from_comparisons if copies else 0}
-        stopped = [inputs for code, inputs in zip(codes, paths, strict=False) if code == ASSUMPTION_FAILED and inputs.exact]
+        judged = [] if harness.assumes_an_address else paths
+        stopped = [inputs for code, inputs in zip(codes, judged, strict=False) if code == ASSUMPTION_FAILED and inputs.exact]
         not_reached = [place for place, number in probes_marked_in(harness.text, self.harness.probes).items() if not endings.reached >> number & 1]
         invented = self.probe_that_only_cbmc_reaches(stopped, not_reached, sites)
         if invented is not None:
@@ -364,13 +372,6 @@ def reason_not_to_replay(ctx: BackendContext) -> str | None:
         return NO_SANITIZER_GATE
     allowed, why = ctx.may_execute_untrusted()
     return None if allowed else why
-
-
-def _harness_read_from(text: str, tree: ProcResult) -> ReplayHarness | str:
-    try:
-        return read_harness(text, tree.stdout)
-    except RefusedCode as unreadable:
-        return str(unreadable)
 
 
 def _new_replay(

@@ -8,11 +8,14 @@ from dataclasses import dataclass, field
 from leanc.backends.cbmc.replay_inputs import InputSites, Place
 from leanc.backends.cbmc.vacuity_divergence import REACH_VERIFY_EXPANSION, ReachSite
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
+from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, REFERENCE, called_function, inner, nodes, without_parentheses
 from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
+from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.harness_looks import LOOK_DECLARATIONS, PROBE_REACHED, Look, input_noted, looks_in_the_harness, number_type
 from leanc.rules.pointer_checks import variables_that_start_arbitrary
 from leanc.rules.preprocessor import Origin, origin_lines
+from leanc.rules.writable_literals import constant_variables
 
 __all__ = ["ReplayHarness", "declared_for_replay", "probes_marked_in", "read_harness"]
 
@@ -46,6 +49,7 @@ class ReplayHarness:
     sites: InputSites
     looks: tuple[Look, ...] = ()
     input_types: Mapping[int, str] = field(default_factory=dict)
+    assumes_an_address: bool = False
 
 
 def _numbered(sites: Sequence[ReachSite]) -> dict[Origin, int]:
@@ -70,6 +74,18 @@ def _holds_a_call(node: dict) -> bool:
     return any(part["kind"] == CALL for part in nodes(node))
 
 
+def _assumes_an_address(node: dict) -> bool:
+    return node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS and any(part.get("castKind") == POINTER_TO_INTEGER for part in nodes(node))
+
+
+def _names_an_open_static_object(root: dict) -> bool:
+    beside_the_functions = {node["id"] for node in inner(root)}
+    variables = (node for node in nodes(root) if node["kind"] == VAR_DECL)
+    static = {node["id"] for node in variables if node["id"] in beside_the_functions or node.get("storageClass") in NOT_AUTOMATIC}
+    open_ones = static - constant_variables(root)
+    return any(node["kind"] == REFERENCE and node["referencedDecl"]["id"] in open_ones for node in nodes(root))
+
+
 @dataclass
 class _Harness:
     text: bytes
@@ -81,6 +97,7 @@ class _Harness:
     looks: tuple[Look, ...] = ()
     input_types: dict[int, str] = field(default_factory=dict)
     in_order: bool = True
+    assumes_an_address: bool = False
 
     def __post_init__(self) -> None:
         self.origins = origin_lines(self.text.decode("utf-8"))
@@ -143,6 +160,7 @@ class _Harness:
                     self.read_declarations(statement, in_block=node["kind"] == FUNCTION_BODY_KIND)
             if node["kind"] == CALL and called_function(node) in self.functions and (returned := number_type(node)):
                 self.input_types[self.functions[called_function(node)]] = returned
+            self.assumes_an_address = self.assumes_an_address or _assumes_an_address(node)
             assigns = node.get("opcode") == ASSIGNS
             if assigns:
                 self.read_assignment(node)
@@ -160,12 +178,15 @@ class _Harness:
         return wrapped(self.text.decode("utf-8"), (*self.insertions, *looks)) + definitions + "\n"
 
 
-def read_harness(text: str, syntax_tree: str) -> ReplayHarness:
+def read_harness(text: str, syntax_tree: str, *, static_objects_are_open: bool = False) -> ReplayHarness:
     harness = _Harness(text.encode("utf-8"))
     root = parsed_tree(syntax_tree)
     try:
         harness.read(root)
+        starts_as_built = not (static_objects_are_open and _names_an_open_static_object(root))
     except (KeyError, IndexError, TypeError) as unreadable:
         raise RefusedCode(f"clang's syntax tree of the harness cannot be read ({unreadable!r})") from unreadable
-    sites = InputSites(harness.functions, harness.variables, harness.assigned, harness.in_order, frozenset(harness.valued_twice))
-    return ReplayHarness(harness.replayed_text(), sites, harness.looks, harness.input_types)
+    sites = InputSites(
+        harness.functions, harness.variables, harness.assigned, harness.in_order, starts_as_built, frozenset(harness.valued_twice)
+    )
+    return ReplayHarness(harness.replayed_text(), sites, harness.looks, harness.input_types, harness.assumes_an_address)

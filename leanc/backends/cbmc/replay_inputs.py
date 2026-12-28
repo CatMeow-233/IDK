@@ -53,6 +53,7 @@ class InputSites:
     variables: Mapping[Place, int | None]
     assigned: Mapping[Place, str]
     in_order: bool = True
+    starts_as_built: bool = True
     valued_twice: frozenset[Place] = frozenset()
 
 
@@ -225,7 +226,7 @@ class _Reader:
 
 
 def replay_inputs(trace: Sequence[dict], sites: InputSites) -> ReplayInputs:
-    reader = _Reader(sites, exact=sites.in_order)
+    reader = _Reader(sites, exact=sites.in_order and sites.starts_as_built)
     for step in trace:
         reader.step(step)
     return ReplayInputs(bytes(reader.data), reader.exact)
