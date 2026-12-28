@@ -78,6 +78,25 @@ int main(void)
 }
 """
 
+SOURCE_OF_BYTES = SOURCE.replace("    const struct cell *cells = (const struct cell *)table;\n", "").replace("cells[count - 1].alive", "table[count - 1] >> 1")
+ASSUMED_BEHIND_THE_LAST_CLAIM = """#include <assert.h>
+#include <stdlib.h>
+#include "leanc.h"
+#include "w.h"
+int main(void)
+{
+    size_t count = nondet_size_t();
+    LEANC_ASSUME(count >= 200 && count <= 203);
+    struct cell *cells = calloc(count, sizeof *cells);
+    LEANC_ASSUME(cells != NULL);
+    unsigned age = w_tally((const unsigned char *)cells, count);
+    assert(age <= 127);
+    LEANC_ASSUME(cells[count - 1].alive == 1);
+    LEANC_REACH("aged");
+    return 0;
+}
+"""
+
 
 def _messages(*texts: str) -> list[dict]:
     return [{"messageType": "WARNING", "messageText": text} for text in texts]
@@ -140,6 +159,14 @@ def test_an_arbitrary_value_gives_no_success_and_no_counterexample(tmp_path, cla
     uncertain = [item for item in result.diagnostics if item.rule_id == ARBITRARY_VALUE_RULE_ID]
     assert uncertain and all(item.location.file in (HARNESS_FILE, SOURCE_FILE) for item in uncertain)
     assert "[main.assertion.1]" in result.summary
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_a_probe_that_only_an_arbitrary_value_reaches_is_no_proof_of_a_run(tmp_path):
+    result = run_cbmc(layout_project(tmp_path, source=SOURCE_OF_BYTES, header=HEADER, harness=ASSUMED_BEHIND_THE_LAST_CLAIM))
+    assert result.outcome is Outcome.INCONCLUSIVE and BLOCK_OF_CONSTANT_SIZE in result.summary, result.summary
+    assert result.details[ARBITRARY_VALUES] and result.failures == []
+    assert ARBITRARY_VALUE_RULE_ID not in {item.rule_id for item in result.diagnostics}, "the run that gives the verdict holds the value too"
 
 
 @pytest.mark.parametrize("labels", [(VERIFY_LABEL,), (VACUITY_LABEL,), (VERIFY_LABEL, VACUITY_LABEL)], ids=["verify", "vacuity", "both"])
