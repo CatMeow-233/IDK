@@ -84,7 +84,7 @@ def parse_loops(stdout: str) -> list[GotoLoop] | str:
     return [loop for loop in loops if loop is not None]
 
 
-def residual_loops(loops: list[GotoLoop], harness: str, run_by_contracted_loops: Collection[str] = ()) -> list[GotoLoop]:
+def residual_loops(loops: list[GotoLoop], harness: str, run_by_contracted_loops: Collection[str]) -> list[GotoLoop]:
     return [
         loop
         for loop in loops

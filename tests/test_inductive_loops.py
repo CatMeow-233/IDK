@@ -59,7 +59,7 @@ def test_residual_loops_exclude_library_and_harness_only():
         GotoLoop("helper.0", "include/tally.h", 5, "helper"),
         GotoLoop("anonymous.0", None, None, None),
     ]
-    assert [item.name for item in residual_loops(loops, HARNESS)] == ["tally_clear.0", "helper.0", "anonymous.0"]
+    assert [item.name for item in residual_loops(loops, HARNESS, ())] == ["tally_clear.0", "helper.0", "anonymous.0"]
 
 
 def test_a_loop_of_the_harness_is_residual_where_a_contracted_loop_runs_it():
