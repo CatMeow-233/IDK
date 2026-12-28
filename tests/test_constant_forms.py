@@ -4,6 +4,7 @@ import pytest
 from call_shapes_support import HEAD, compared_for_any_argument, converted, failed_checks, named, results_of_the_build
 from check_agreement_support import checked_text
 from front_end_words_support import run_in
+from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
 from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
@@ -126,3 +127,18 @@ def test_the_gate_reads_the_forms_together(tmp_path):
         harness = HARNESS.replace("total <= 4u * 255u", "total != 1021u || count < 4")
         ctx = layout_project(tmp_path / str(level), source=source.replace("@LEVEL@", str(level)), header=header, harness=harness)
         assert run_cbmc(ctx).outcome is outcome
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+def test_the_inductive_gate_reads_the_forms_and_the_macros_of_math_h(tmp_path):
+    first_line = (
+        "struct low { int part : 4; int : 0; double level; const char *name; }; "
+        "static const struct low start = (struct low){1, __builtin_inff(), 1 ? \"low\" : 0}; "
+        "static int is_low(double x) { double most = __builtin_huge_val(); return __builtin_isless(x, most) && __builtin_isfinite(x); }\n"
+    )
+    loop = "        if (a[i] < x) {\n            c++;\n        }\n"
+    marked = "        c += a[i] < x && @WHEN@;\n"
+    for name, when, outcome in (("right", "is_low(a[i])", Outcome.PASS), ("wrong", "a[i] / (int)start.level", Outcome.INCONCLUSIVE)):
+        source = first_line + SCANNED.replace(loop, marked.replace("@WHEN@", when)).replace("    return c;", "    return c + (c && !start.name) - (start.level != __builtin_inff());")
+        _, result = scanned_inductively(tmp_path / name, source, RETURN_ONLY)
+        assert result.outcome is outcome, result.summary
