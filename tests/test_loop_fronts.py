@@ -7,8 +7,9 @@ from loop_site_support import REL, preprocessed
 from leanc.backends.inductive.annotation import EditableUnit, match_contracts, vacuity_text, verify_text
 from leanc.backends.inductive.harness_loops import with_loops_that_run_once_as_blocks
 from leanc.rules.loop_contracts import parse_loop_contracts
-from leanc.rules.loop_fronts import BEHIND_A_LOOP, IN_FRONT_OF_A_LOOP, statement_end
+from leanc.rules.loop_fronts import BEHIND_A_LOOP, IN_FRONT_OF_A_LOOP, places_of_do_loops, statement_end
 from leanc.rules.loop_sites import Insertion, merged
+from leanc.rules.preprocessor import Origin
 from leanc.rules.unit_view import UnitView
 
 CLAUSES = " __CPROVER_assigns(i) __CPROVER_loop_invariant(((i <= n))) __CPROVER_decreases((n - i)) "
@@ -131,3 +132,8 @@ def test_a_do_loop_that_runs_once_is_a_block(text):
 def test_nothing_outside_a_function_is_a_loop_that_runs_once():
     text = "#define ONCE do { b(); } while (0)\nstruct s { int a; };\n"
     assert with_loops_that_run_once_as_blocks(text) == text
+
+
+def test_a_do_loop_is_known_at_both_of_its_words():
+    text = '# 1 "a.c"\nvoid f(void)\n{\n    do {\n        while (a) b();\n    }\n    while (c);\n    for (;;) do b(); while (c);\n}\nstruct s { int a; };\n'
+    assert places_of_do_loops(UnitView(text)) == {Origin("a.c", line) for line in (3, 6, 7)}

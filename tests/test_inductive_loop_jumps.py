@@ -8,6 +8,7 @@ from inductive_soundness_support import only_codes
 from leanc.backends.inductive import annotation, build
 from leanc.backends.inductive.bounded_look import REFUTED
 from leanc.backends.inductive.linked_program import LOST_JUMP
+from leanc.backends.inductive.loops import NO_CONTRACT_FOR_A_DO_LOOP
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 
@@ -93,3 +94,10 @@ def test_the_run_without_the_contracts_takes_a_wrong_success_away(tmp_path, need
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
     assert REFUTED.format(unwind=6) + "assertion c == n at harness/inductive.c:" in result.summary
     assert result.details["native_contradiction"] in result.summary
+
+
+def test_a_do_loop_of_the_editable_code_is_told_what_to_write(tmp_path, needs_cbmc):
+    macro = "#define FIRST(p, v) do { if ((v) < 0) break; (p) = (v); } while (0)\n"
+    result = checked(tmp_path, macro + function("int i = 0;\nFIRST(i, n);\ndo {\ni--;\n} while (i > 0);\nreturn i;"), [], "c <= n")
+    assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.LOOP_WITHOUT_CONTRACT]
+    assert result.summary.count(NO_CONTRACT_FOR_A_DO_LOOP) == 2, result.summary

@@ -5,11 +5,12 @@ from collections.abc import Collection, Sequence
 
 from leanc.lang.c_expr import AssignsTarget, Member, ObjectUpto, ObjectWhole
 from leanc.rules.loop_sites import MatchedLoop
+from leanc.rules.preprocessor import Origin
 from leanc.rules.unit_view import UnitView
 
 __all__ = [
-    "BEHIND_A_LOOP", "IN_FRONT_OF_A_LOOP", "clause_end", "in_front_of_a_contracted_loop", "is_run_by_another_loop", "statement_end",
-    "tests_for_bit_fields", "while_of_a_do_loop",
+    "BEHIND_A_LOOP", "IN_FRONT_OF_A_LOOP", "clause_end", "in_front_of_a_contracted_loop", "is_run_by_another_loop", "places_of_do_loops",
+    "statement_end",    "tests_for_bit_fields", "while_of_a_do_loop",
 ]
 
 FRONT, ANY = "lean_c_front", "lean_c_any"
@@ -25,6 +26,7 @@ DIRECTIVE = "#"
 _TOKEN_RE = re.compile(r"[\w$]+|\S")
 _LABEL_RE = re.compile(r"(?:case\b[^:;{}]*|[\w$]+)\s*:")
 _ELSE_RE = re.compile(r"\s*else(?![\w$])")
+_DO_RE = re.compile(r"(?<![\w$])do(?![\w$])")
 _LOOP_WHILE_RE = re.compile(r"\s*(while)(?![\w$])")
 
 
@@ -68,6 +70,12 @@ def statement_end(view: UnitView, position: int) -> int | None:
         return None if condition is None else _behind_the_clause(view, condition)
     label = _LABEL_RE.match(view.code, word.start())
     return _behind_the_clause(view, word.start()) if label is None else statement_end(view, label.end())
+
+
+def places_of_do_loops(view: UnitView) -> set[Origin]:
+    loops = (word for word in _DO_RE.finditer(view.code) if view.in_body(word.start()))
+    ends = ((word.start(), while_of_a_do_loop(view, word.end())) for word in loops)
+    return {place for loop in ends for offset in loop if offset is not None and (place := view.origin(offset)) is not None}
 
 
 def _compared(entry: AssignsTarget) -> str:

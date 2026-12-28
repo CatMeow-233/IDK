@@ -52,7 +52,7 @@ from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_
 from leanc.backends.inductive.library_calls import refused_call_problem
 from leanc.backends.inductive.linked_program import linked_program_problem
 from leanc.backends.inductive.loop_state import unchecked_loop_state
-from leanc.backends.inductive.loops import RUN_BY_A_CONTRACTED_LOOP, GotoLoop, instrument, listed_loops, residual_loops
+from leanc.backends.inductive.loops import NO_CONTRACT_FOR_A_DO_LOOP, RUN_BY_A_CONTRACTED_LOOP, GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
     UnitRole,
@@ -97,6 +97,7 @@ from leanc.rules.pointer_stores import LostStore
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_callees import functions_loops_may_run
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
+from leanc.rules.loop_fronts import places_of_do_loops
 from leanc.rules.loop_names import LoopNames, ReadText, names_for_loops
 from leanc.rules.loop_sites import FunctionEntry
 from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
@@ -476,6 +477,13 @@ class _Builder:
         goto = next(found, None)
         return loop if goto is None else replace(loop, file=goto.file, line=goto.line)
 
+    def described(self, loop: GotoLoop) -> str:
+        if loop.is_in(self.inductive.harness):
+            return f"{loop.describe()}{RUN_BY_A_CONTRACTED_LOOP}"
+        do_loops = (places_of_do_loops(UnitView(unit.pp)) for unit in self.editable)
+        is_a_do_loop = any(Origin(loop.file, loop.line) in places for places in do_loops)
+        return f"{loop.describe()}{NO_CONTRACT_FOR_A_DO_LOOP if is_a_do_loop else ''}"
+
     def instrumented(self, program: LinkedProgram) -> BuiltProgram | BuildProblem:
         output = program.path.parent / INSTRUMENTED_PROGRAM
         bodiless = instrument(self.steps, f"{program.mode.value} dfcc", program.path, output)
@@ -487,7 +495,7 @@ class _Builder:
             return loops
         residual = residual_loops(loops, self.inductive.harness, self.run_by_loops)
         if residual:
-            return _residual_problem([self.at_the_written_goto(loop) for loop in residual], self.inductive.harness)
+            return _residual_problem([self.described(self.at_the_written_goto(loop)) for loop in residual])
         problem = linked_program_problem(self.steps, program.path, program.table) if program.mode is BuildMode.VERIFY else None
         return problem or BuiltProgram(program.mode, program.path, output)
 
@@ -529,11 +537,11 @@ class _Builder:
         return None
 
 
-def _residual_problem(residual: list[GotoLoop], harness: str) -> BuildProblem:
+def _residual_problem(residual: list[str]) -> BuildProblem:
     return inconclusive(
         Reason.LOOP_WITHOUT_CONTRACT,
         "after loop-contract instrumentation these loops still have no contract, so CBMC is not run",
-        [f"{loop.describe()}{RUN_BY_A_CONTRACTED_LOOP if loop.is_in(harness) else ''}" for loop in residual],
+        residual,
     )
 
 
