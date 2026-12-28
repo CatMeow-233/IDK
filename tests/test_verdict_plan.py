@@ -45,7 +45,9 @@ class Program:
     is_found_after_a_limit: bool = False
     sizes: FoundSizes | None = field(default_factory=lambda: FoundSizes({"malloc": (1, 2)}, 1))
     arrays_s: float = COSTLY_ARRAYS_S
-    list_is_complete: bool = True
+    quick_question_is_enough: bool = True
+    lists: int = 0
+    first_complete_list: float = 1
     needed_bound: int = FOUND[LOOP]
     needs_more_than_approved: bool = False
     claim: str = HOLDS
@@ -60,7 +62,7 @@ class Program:
         self.gate.use_search(search)
 
     def _results(self, blocks: str) -> list[dict]:
-        listed = [OTHER_SIZE | {"status": HOLDS if self.list_is_complete else FAILS}] if blocks == LISTED else []
+        listed = [OTHER_SIZE | {"status": HOLDS if self.lists >= self.first_complete_list else FAILS}] if blocks == LISTED else []
         shown = unwinding_results({LOOP: self.gate.smaller_bounds.get(LOOP, UNWIND) >= self.needed_bound})
         return [CLAIM | {"status": self.claim}, SIZE, *listed, *shown]
 
@@ -88,6 +90,13 @@ class Program:
         run = CbmcRun(mode, [], proc, Path(), "", output, ToolInvocation(tool="cbmc", argv=[], cwd="/"), dict(gate.smaller_bounds))
         return run, tool_problem(run, limits, gate.ctx, expect="result")
 
+    def found_sizes(self, gate, _, *, quickly: bool = False) -> FoundSizes | None:
+        gate.used_s += QUICK_SEARCH_S if quickly else SEARCH_S
+        if quickly and not self.quick_question_is_enough:
+            return None
+        self.lists += 1
+        return self.sizes
+
     def search_after_the_limit(self, gate, *_):
         gate.used_s += SHARE_OF_THE_TIME_LIMIT * TIME_LIMIT_S
         if gate.search is None or gate.search.end is None:
@@ -108,12 +117,8 @@ def program(begun, monkeypatch):
         gate.models = LibraryModels(("malloc",), ANY_SIZE, with_blocks_by_size=lambda sizes: LISTED)
         simulated = Program(gate, needs, **known)
 
-        def found_sizes(*_, quickly: bool = False):
-            gate.used_s += QUICK_SEARCH_S if quickly else SEARCH_S
-            return simulated.sizes
-
         monkeypatch.setattr(gate, "execute_checked", simulated.execute_checked)
-        monkeypatch.setattr(verdict_runs, "found_sizes", found_sizes)
+        monkeypatch.setattr(verdict_runs, "found_sizes", simulated.found_sizes)
         monkeypatch.setattr(bounded_runs, "_search_after_the_limit", simulated.search_after_the_limit)
         return simulated
 
@@ -158,6 +163,9 @@ PLANS = {
     "a search that still answers beside cheap arrays": (
         _needs(NEVER, 3, 9, 1), {"rounds": AN_ANSWER, "is_found_after_a_limit": True, "arrays_s": 0.0}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT)],
     ),
+    "a quick question without an answer": (
+        _needs(NEVER, 1, 3, 1), {"rounds": AN_ANSWER, "quick_question_is_enough": False}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY)],
+    ),
     "no list of sizes": (_needs(60, 1, 1, 1), {"sizes": None}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL)]),
     "many blocks": (
         _needs(NEVER, 1, 8, 1), {"sizes": FoundSizes({"malloc": (1,)}, MOST_BLOCKS_AT_ONCE + 1)},
@@ -165,7 +173,11 @@ PLANS = {
     ),
     "the first try runs out of memory": (_needs(MEMORY, 1, 60, 1), {}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, FULL)]),
     "an incomplete list": (
-        _needs(60, 1, 1, 1), {"list_is_complete": False}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY), (ANY_SIZE, APPROVED, FULL)],
+        _needs(60, 1, 1, 1), {"first_complete_list": NEVER}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY), (ANY_SIZE, APPROVED, FULL)],
+    ),
+    "a new list at other bounds after an incomplete one": (
+        _needs(NEVER, NEVER, 1, 9), {"first_complete_list": 2, "found_beside_s": 50},
+        [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY), *((ANY_SIZE, bounds, FULL) for bounds in (APPROVED, SMALLER)), (LISTED, SMALLER, FULL)],
     ),
 }
 
