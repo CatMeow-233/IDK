@@ -238,7 +238,8 @@ OPEN = {"unions_that_start_open": frozenset({"n"})}
     ({**OPEN, "owners_of_unions": frozenset({"f"}), "function_calls": frozenset({"f calls g", "g calls h"})}, True),
     ({**OPEN, "owners_of_unions": frozenset({"f"}), "function_calls": frozenset({"f calls g", "g calls f"})}, False),
     ({**OPEN, "owners_of_unions": frozenset({"g"}), "function_calls": frozenset({"f calls f", "f calls g"})}, True),
-    ({**OPEN, "owners_of_unions": frozenset({"f"}), "function_calls": frozenset({"f calls g", " calls h", "h calls f"})}, False),
+    ({**OPEN, "owners_of_unions": frozenset({"f"}), "function_calls": frozenset({"f calls g", "g calls ", " calls h", "h calls f"})}, False),
+    ({**OPEN, "owners_of_unions": frozenset({"f"}), "function_calls": frozenset({"f calls g", " calls h", "h calls f"})}, True),
 ])
 def test_one_unit_decides_for_all(tmp_path, told, keeps_names):
     unit = checked_text(tmp_path, f"{NODES.replace('UNION_MEMBERS', OPERANDS)}void put(Node *n) {{ n->as.number = 0; }}\n", ())

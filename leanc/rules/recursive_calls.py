@@ -1,21 +1,19 @@
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterator
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY
 from leanc.rules.c_names import LIBC_NAMES
-from leanc.rules.clang_nodes import (
-    ARRAY_DECAY, BINARY_OPERATOR, CALL, REFERENCE, called_function, functions_of_several_units, inner, nodes,
-)
+from leanc.rules.clang_nodes import ARRAY_DECAY, BINARY_OPERATOR, CALL, functions_of_several_units, inner, nodes
 from leanc.rules.clang_tree import IMPLICIT_CAST, Wrap, end_offset, source_offset
+from leanc.rules.function_calls import ANY_FUNCTION, callees, function_calls, runs_inside_itself
 from leanc.rules.object_lifetimes import DECLARATION, DO, FOR, STATEMENTS_THAT_ARE_BLOCKS, header_and_bodies, statement_end
 from leanc.rules.skipped_variables import BLOCK, LABELS, keeps_a_literal, moved_declarations, own_types
 
 __all__ = ["RecursiveCode", "recursive_code"]
 
-ENTRY_POINT, ANY_FUNCTION = "main", ""
+ENTRY_POINT = "main"
 OUTSIDE_THE_PROGRAM = ("__builtin_", "__CPROVER_", "__VERIFIER_", "nondet_")
 CONDITIONAL, SHORT_CONDITIONAL, LOGICAL_OPERATORS = "ConditionalOperator", "BinaryConditionalOperator", frozenset({"&&", "||"})
 LEFT_AS_WRITTEN = LABELS | {FUNCTION_BODY_KIND, DECLARATION}
@@ -28,19 +26,6 @@ class RecursiveCode(NamedTuple):
     statements: tuple[Wrap, ...]
 
 
-def _functions_used_by(code: dict) -> Iterator[str]:
-    for node in nodes(code):
-        if node["kind"] == REFERENCE and node["referencedDecl"]["kind"] == FUNCTION_DECL:
-            yield node["referencedDecl"]["name"]
-        elif node["kind"] == CALL and called_function(node) is None:
-            yield ANY_FUNCTION
-
-
-def _used_as_values(root: dict) -> set[str]:
-    called = {id(part) for node in nodes(root) if node["kind"] == CALL and called_function(node) for part in nodes(inner(node)[0])}
-    return {node["referencedDecl"].get("name") for node in nodes(root) if node["kind"] == REFERENCE and id(node) not in called}
-
-
 def _is_another_unit_s(name: str) -> bool:
     return name not in LIBC_NAMES and not name.startswith(OUTSIDE_THE_PROGRAM)
 
@@ -48,23 +33,13 @@ def _is_another_unit_s(name: str) -> bool:
 def _functions_that_may_call_themselves(root: dict) -> list[dict]:
     declared = [node for node in inner(root) if node["kind"] == FUNCTION_DECL]
     functions = {node["name"]: node for node in declared if any(part["kind"] == FUNCTION_BODY_KIND for part in inner(node))}
-    named_elsewhere = {name for name, node in functions.items() if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE} | _used_as_values(root)
-    calls: defaultdict[str, set[str]] = defaultdict(set, {ANY_FUNCTION: named_elsewhere - {ENTRY_POINT}})
-    for name, function in functions.items():
-        calls[name] = {ANY_FUNCTION if used not in functions and _is_another_unit_s(used) else used for used in _functions_used_by(function)}
-
-    def may_call_itself(name: str) -> bool:
-        reached: set[str] = set()
-        pending = list(calls[name])
-        while pending and name not in reached:
-            called = pending.pop()
-            if called not in reached:
-                reached.add(called)
-                pending += calls[called]
-        return name in reached
-
+    named_elsewhere = {name for name, node in functions.items() if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE}
+    called = callees(function_calls(root))
+    for name in set().union(*(called[function] for function in functions)) - {ANY_FUNCTION, *functions}:
+        called[name] = {ANY_FUNCTION} if _is_another_unit_s(name) else set()
+    called[ANY_FUNCTION] = (called[ANY_FUNCTION] | named_elsewhere) - {ENTRY_POINT}
     in_several_units = {id(node) for node in functions_of_several_units(root)}
-    return [node for name, node in functions.items() if id(node) in in_several_units or may_call_itself(name)]
+    return [node for name, node in functions.items() if id(node) in in_several_units or runs_inside_itself(name, called)]
 
 
 def _holds_a_call(node: dict) -> bool:
