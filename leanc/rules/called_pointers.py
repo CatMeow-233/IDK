@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_DECL, RECORD_DECL, VAR_DECL

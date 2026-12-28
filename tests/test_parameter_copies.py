@@ -7,7 +7,7 @@ from enum_operand_support import is_refused_at
 from record_layout_support import layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.counterexample.names import without_inserted_names
 from leanc.foundation.status import Outcome
 from leanc.rules.parameter_copies import GIVEN_PREFIX, STARTS_THE_OTHER_ARGUMENTS

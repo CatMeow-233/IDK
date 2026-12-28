@@ -7,7 +7,7 @@ from enum import Enum
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )

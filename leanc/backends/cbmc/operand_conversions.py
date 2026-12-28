@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass, fields, replace
-from enum import Enum
+from dataclasses import dataclass, replace
 from functools import partial
-from itertools import chain
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.compile_flags import CBMC_DEFAULT_MODE, CBMC_PREPROCESSOR_STANDARDS, STANDARD_FLAG_PREFIX
 from leanc.backends.cbmc.execution import TOOL, ToolProblem, auxiliary_run_problem
+from leanc.backends.cbmc.insertions import Insertions, PointerCheckedText, PointerChecks, WholeProgram
 from leanc.backends.cbmc.text_agreement import WHOLE_CODE_FLAGS, snapshot_file
 from leanc.backends.clang import sandbox_visible_path
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_declarations, project_unit
@@ -18,7 +17,7 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import refuse_address_values
-from leanc.rules.array_flows import concerns, copies_a_text_unseen, every_slot, followed_slots
+from leanc.rules.array_flows import concerns, every_slot, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_lengths import (
     NO_LENGTH, OUTSIDE_FUNCTIONS, OWN_RECORD, Lengths, length_of, listed_lengths, places_of_two_lengths, refuse_another_program,
@@ -27,11 +26,11 @@ from leanc.rules.array_lengths import (
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.assembly import assembly_checks
 from leanc.rules.bit_field_operands import bit_field_casts
-from leanc.rules.byte_flows import byte_flows, bytes_reach_a_truth_value
+from leanc.rules.byte_flows import byte_flows
 from leanc.rules.called_pointers import called_pointers
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, integer_types, parsed_tree, wrapped
-from leanc.rules.constant_objects import ConstantObjects, constant_objects
+from leanc.rules.constant_objects import constant_objects
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
@@ -40,11 +39,11 @@ from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.float_updates import float_updates
 from leanc.rules.folded_literals import refuse_folded_literals
 from leanc.rules.initialisers import refuse_misread_initialisers
-from leanc.rules.inserted_checks import COMMENT_START, INSERTED_NAME_RE, INSERTED_PREFIX
+from leanc.rules.inserted_checks import INSERTED_NAME_RE, INSERTED_PREFIX
 from leanc.rules.loop_callees import functions_main_may_run
 from leanc.rules.loop_exits import loop_exits
 from leanc.rules.loop_headers import refuse_jumps_in_loop_headers
-from leanc.rules.member_arrays import ElementKinds, PointerAccess, may_be_one_kind, pointer_accesses
+from leanc.rules.member_arrays import ElementKinds, pointer_accesses
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
 )
@@ -55,32 +54,29 @@ from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.parameter_copies import parameter_copies
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_differences import pointer_differences
-from leanc.rules.pointer_stores import LostStore, PointerStore, hidden_places, pointer_stores
+from leanc.rules.pointer_stores import LostStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.recursive_calls import recursive_code
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.static_values import static_values
 from leanc.rules.text_arguments import promoted_arguments
-from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
+from leanc.rules.truth_values import truth_value_checks, truth_values_behind_pointers
 from leanc.rules.typeof_types import names_of_types
-from leanc.rules.union_arrays import UnionTexts, union_texts
-from leanc.rules.union_owners import UnionOwners
+from leanc.rules.union_arrays import union_texts
 from leanc.rules.unchecked_conversions import CheckedConversions, bit_fields_of_numbers, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.variable_arrays import lengths_of_constants, variable_array_checks
 from leanc.rules.whole_pointers import whole_pointer_checks
-from leanc.rules.writable_literals import (
-    LiteralWrite, literal_writes, literals_behind_pointers, refuse_added_names, writers_used_as_values,
-)
+from leanc.rules.writable_literals import literal_writes, literals_behind_pointers, refuse_added_names, writers_used_as_values
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
-    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "PointerChecks", "ReadUnit", "WholeProgram", "array_length_problem",
-    "operands_converted", "unit_tree", "with_arrays_handed_over",
+    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "ReadUnit", "array_length_problem", "operands_converted", "unit_tree",
+    "with_arrays_handed_over",
 ]
 
 OPERAND_RULE_ID = "operand-types"
@@ -126,150 +122,11 @@ ClangRunner = Callable[[str, list[str], Limits], ProcResult]
 NO_LENGTHS: Lengths = {}
 
 
-def _in_parentheses(checks: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
-    return tuple(Wrap(check.begin, check.end, "(", ")") for check in checks if check.opening != COMMENT_START)
-
-
-@dataclass(frozen=True)
-class WholeProgram:
-    member_arrays: frozenset[str] = frozenset()
-    literals: frozenset[str] = frozenset()
-    writers_used_as_values: frozenset[str] = frozenset()
-    truth_values_behind_pointers: frozenset[str] = frozenset()
-    byte_flows: frozenset[str] = frozenset()
-    flows_behind_const: frozenset[str] = frozenset()
-    lost_const: frozenset[str] = frozenset()
-    truth_value_holders: frozenset[str] = frozenset()
-    order_checks: frozenset[str] = frozenset()
-    array_flows: frozenset[str] = frozenset()
-    array_lengths: frozenset[str] = frozenset()
-    unions_with_pointers: frozenset[str] = frozenset()
-    unions_that_start_open: frozenset[str] = frozenset()
-    function_calls: frozenset[str] = frozenset()
-    owners_of_unions: frozenset[str] = frozenset()
-
-    def __or__(self, other: WholeProgram) -> WholeProgram:
-        return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
-
-    @property
-    def bytes_in_truth_values(self) -> bool:
-        flows = self.byte_flows | self.flows_behind_const if self.lost_const else self.byte_flows
-        return bytes_reach_a_truth_value(flows, self.truth_value_holders)
-
-    @property
-    def every_text_is_seen(self) -> bool:
-        return not copies_a_text_unseen(self.array_flows)
-
-    @property
-    def union_owners(self) -> UnionOwners:
-        return UnionOwners(self.unions_that_start_open, self.function_calls, self.owners_of_unions)
-
-    @property
-    def names_pointers_in_unions(self) -> bool:
-        return bool(self.unions_with_pointers) and self.union_owners.leave_the_names
-
-
-class PointerChecks(Enum):
-    NONE = "mandatory_checks"
-    EVERY_ACCESS = "mandatory_checks_pointers"
-    COPIED_POINTERS = "mandatory_checks_copied_pointers"
-    COPIED_BESIDE_AN_OPEN_POINTER = "copied beside an open pointer"
-    WITHOUT_OFFSETS = "without offsets"
-
-    @property
-    def are_made(self) -> bool:
-        return self is not PointerChecks.NONE
-
-    @property
-    def in_the_text(self) -> PointerChecks:
-        return self if self in (PointerChecks.NONE, PointerChecks.EVERY_ACCESS) else PointerChecks.COPIED_POINTERS
-
-    @property
-    def include_comparisons(self) -> bool:
-        return self.in_the_text is PointerChecks.COPIED_POINTERS
-
-    @property
-    def keep_null(self) -> bool:
-        return self in (PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS)
-
-
-@dataclass(frozen=True)
-class _PointerChecks:
-    pointers: tuple[Wrap, ...]
-    mandatory: tuple[Wrap, ...]
-
-
-@dataclass(frozen=True)
-class _Insertions:
-    rewrite: EnumRewrite = EnumRewrite((), ())
-    held: tuple[Wrap, ...] = ()
-    mandatory: tuple[Wrap, ...] = ()
-    optional: tuple[Wrap, ...] = ()
-    truth_values: TruthValueChecks = TruthValueChecks()
-    enum_reads: tuple[Wrap, ...] = ()
-    statements: tuple[Wrap, ...] = ()
-    accesses: tuple[PointerAccess, ...] = ()
-    literal_writes: tuple[LiteralWrite, ...] = ()
-    constants: ConstantObjects = ConstantObjects()
-    pointers: _PointerChecks | None = None
-    copied_pointers: _PointerChecks | None = None
-    order: tuple[Wrap, ...] = ()
-    stores: tuple[PointerStore, ...] = ()
-    hidden_places: tuple[Wrap, ...] = ()
-    named_arrays: tuple[Wrap, ...] = ()
-    pointed_elements: tuple[Wrap, ...] = ()
-    array_flows: frozenset[str] = frozenset()
-    unions: UnionTexts = UnionTexts()
-    steps: tuple[Wrap, ...] = ()
-
-    def with_pointer_checks(self, asked: PointerChecks) -> _Insertions | None:
-        if not asked.are_made:
-            return self
-        checks = self.copied_pointers if asked.include_comparisons else self.pointers
-        return checks and replace(self, mandatory=checks.mandatory, statements=(*self.statements, *checks.pointers))
-
-    @property
-    def for_clang(self) -> EnumRewrite:
-        around = _in_parentheses((*self.held, *self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
-        inside = _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
-        return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
-
-    def every_check(self, text: str, program: WholeProgram) -> str:
-        checks = (*self.optional, *self.mandatory, *self.rewrite.operands, *self._truth_values(program), *self.enum_reads)
-        return self._beside(text, checks, program)
-
-    def mandatory_checks(self, text: str, program: WholeProgram) -> str:
-        return self._beside(text, (*self.mandatory, *self.rewrite.operands, *self._truth_values(program)), program)
-
-    def _truth_values(self, program: WholeProgram) -> tuple[Wrap, ...]:
-        checks = self.truth_values
-        if program.bytes_in_truth_values:
-            return tuple(chain(*checks))
-        return checks.in_this_unit + checks.in_shared_functions if program.truth_values_behind_pointers else checks.in_this_unit
-
-    def _beside(self, text: str, checks: tuple[Wrap, ...], program: WholeProgram) -> str:
-        addressed = {(element.begin, element.end) for element in self.pointed_elements}
-        exact = (
-            access.exact
-            for access in self.accesses
-            if may_be_one_kind(access.kinds, program.member_arrays) and (access.exact.begin, access.exact.end) not in addressed
-        )
-        written = (
-            check
-            for write in self.literal_writes
-            if program.literals and (write.is_certain or program.writers_used_as_values)
-            for check in write.checks
-        )
-        around = (*self.held, *checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
-        around = (*self.unions.beside(program.union_owners), *around, *self.named_arrays, *self.pointed_elements)
-        return wrapped(text, (*around, *exact, *self.steps))
-
-
 @dataclass(frozen=True)
 class ReadUnit:
     checked: str | ToolProblem
     tree: Unit | None = None
-    inserted: _Insertions = _Insertions()
+    inserted: Insertions = Insertions()
     tells: WholeProgram = WholeProgram()
     following: Callable[[Collection[str]], ReadUnit] | None = None
 
@@ -410,7 +267,7 @@ class _Unit:
     def integers(self) -> dict[str, IntegerType]:
         return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
 
-    def insertions(self, root: dict, view: str, elements: ElementKinds, followed: Collection[str]) -> _Insertions:
+    def insertions(self, root: dict, view: str, elements: ElementKinds, followed: Collection[str]) -> Insertions:
         refuse_added_names(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
@@ -461,7 +318,7 @@ class _Unit:
 
         mandatory = beside_the_quotients(read_again)
         behind_pointers = (
-            None if checks is None else _PointerChecks(checks, beside_the_quotients((*read_again, *checks))) for checks in (pointers, copied_pointers)
+            None if checks is None else PointerCheckedText(checks, beside_the_quotients((*read_again, *checks))) for checks in (pointers, copied_pointers)
         )
         recursion = recursive_code(root, view)
         truth_values, writes, stores = truth_value_checks(code), literal_writes(code), pointer_stores(code)
@@ -478,7 +335,7 @@ class _Unit:
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
-        return _Insertions(
+        return Insertions(
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
             array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code),
@@ -509,6 +366,10 @@ class _Unit:
             unions_with_pointers=unions.with_pointers, unions_that_start_open=unions.owners.start_open, function_calls=unions.owners.calls,
             owners_of_unions=unions.owners.owners,
         )
+        try:
+            inserted.refuse_crossings(view, tells)
+        except RefusedCode as refused:
+            return ReadUnit(self.refused(refused, view, text), tree)
         return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree, lengths))
 
     def changed_meaning(self, view: str, rewrite: EnumRewrite) -> ToolProblem | None:

@@ -8,8 +8,8 @@ from record_layout_support import layout_project
 from union_support import check_the_claims_natively, claims, judged, program
 
 from leanc.backends.cbmc.gate import run_cbmc
+from leanc.backends.cbmc.insertions import PointerChecks, WholeProgram
 from leanc.backends.cbmc.library_models import known_object_model
-from leanc.backends.cbmc.operand_conversions import PointerChecks, WholeProgram
 from leanc.backends.cbmc.symbol_records import cbmc_records, misread_unions
 from leanc.backends.inductive.harness_operands import POINTERS_NOT_TOLD
 from leanc.foundation.status import Outcome

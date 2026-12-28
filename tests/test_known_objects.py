@@ -12,7 +12,7 @@ from record_layout_support import HARNESS, layout_project
 from leanc.backends.cbmc import exact_stores, run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.program_inputs import _inductive_texts
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, unproved_pointers
 from leanc.backends.inductive import harness_operands

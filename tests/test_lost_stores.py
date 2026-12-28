@@ -13,11 +13,12 @@ from enum_operand_support import SOURCE, DirectRuns, enum_context
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, SHOW_BYTE_OPERATIONS, SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import hidden_place_model
 from leanc.backends.cbmc.lost_stores import (
     TYPE_OF_A_SYSTEM_HEADER_RE, UnreadableListing, exact_lost_stores, lost_stores, may_lose_bytes, shortened_records, stores_into_parts,
 )
-from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, operands_converted
+from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
 from leanc.backends.inductive import gate as inductive_gate

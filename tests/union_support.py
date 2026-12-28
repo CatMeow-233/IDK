@@ -9,7 +9,7 @@ from check_agreement_support import checked_text, whole_program
 from library_model_support import run_tool
 
 from leanc.backends.cbmc import operand_conversions
-from leanc.backends.cbmc.operand_conversions import WholeProgram
+from leanc.backends.cbmc.insertions import WholeProgram
 from leanc.rules.union_arrays import UnionTexts
 from leanc.toolchain.tools import find_cbmc, find_clang
 

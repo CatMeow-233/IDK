@@ -5,7 +5,7 @@ from call_shapes_support import CHOICE, HEAD, compared, converted, failed_checks
 from record_layout_support import layout_project, tally_source, without_the_operand_conversions
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.foundation.status import Outcome
 
 TYPES = (

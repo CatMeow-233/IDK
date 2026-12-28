@@ -8,9 +8,9 @@ from typing import Any
 
 from leanc.backends.cbmc.format_calls import Formats, format_problem, formats_in_use
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.listed_blocks import BlockSizes, beside_the_listed_sizes, realloc_by_size, with_blocks_by_size
 from leanc.backends.cbmc.object_sizes import ObjectSizes
-from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES, components
 from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id

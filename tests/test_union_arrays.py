@@ -13,9 +13,9 @@ from union_support import SOLVER, check_the_claims_natively, claims, converted, 
 
 from leanc.backends.cbmc.argv import build_cbmc_argv
 from leanc.backends.cbmc.gate import run_cbmc
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import called_library_functions, known_object_model, refused_calls
 from leanc.backends.cbmc.object_sizes import object_sizes
-from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.property_selection import PROPERTY_FLAG
 from leanc.backends.cbmc.symbol_records import cbmc_records, misread_unions
 from leanc.foundation.status import Outcome

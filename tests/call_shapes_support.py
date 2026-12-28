@@ -9,8 +9,8 @@ from enum_operand_support import SOURCE
 from front_end_words_support import run_in
 
 from leanc.backends.cbmc.argv import CHECK_FLAGS, RETAIN_TRIVIAL_CHECKS
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import known_object_model
-from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.specs.model import MANDATORY_CHECKS
 from leanc.toolchain.tools import find_cbmc, find_clang
 

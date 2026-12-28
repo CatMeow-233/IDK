@@ -6,9 +6,8 @@ from pathlib import Path
 
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import (
-    ClangRunner, PointerChecks, array_length_problem, operands_converted, unit_tree, with_arrays_handed_over,
-)
+from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.backends.cbmc.operand_conversions import ClangRunner, array_length_problem, operands_converted, unit_tree, with_arrays_handed_over
 from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text

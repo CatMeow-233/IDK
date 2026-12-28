@@ -5,7 +5,7 @@ from call_shapes_support import HEAD, OPTIONS, compared, converted, failed_check
 from check_agreement_support import checked_text, whole_program, with_order_checks
 from front_end_words_support import run_in
 
-from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.rules.called_pointers import CALLED_POINTER
 from leanc.rules.inserted_checks import OPEN_ORDER
 from leanc.toolchain.tools import find_cbmc

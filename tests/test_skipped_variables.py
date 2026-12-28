@@ -3,11 +3,8 @@ from __future__ import annotations
 import pytest
 from call_shapes_support import HEAD, compared_for_any_argument, converted, failed_checks, named, one_of, results_of_the_build
 from check_agreement_support import checked_text
-from record_layout_support import layout_project, tally_source
 
-from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.operand_conversions import PointerChecks
-from leanc.foundation.status import Outcome
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.rules.skipped_variables import CANNOT_BE_MOVED
 
 TYPES = (

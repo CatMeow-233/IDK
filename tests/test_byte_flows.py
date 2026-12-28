@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from front_end_words_support import run_in
 
-from leanc.backends.cbmc.operand_conversions import WholeProgram
+from leanc.backends.cbmc.insertions import WholeProgram
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.rules.byte_flows import byte_flows, bytes_reach_a_truth_value
 from leanc.rules.clang_tree import parsed_tree

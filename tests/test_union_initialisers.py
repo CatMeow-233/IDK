@@ -4,7 +4,7 @@ import pytest
 from check_agreement_support import checked_text
 from union_support import check_the_claims_natively, claims, converted, judged, program
 
-from leanc.backends.cbmc.operand_conversions import WholeProgram
+from leanc.backends.cbmc.insertions import WholeProgram
 
 TYPES = """# 1 "src/impl.c"
 void *malloc(unsigned long); void free(void *);

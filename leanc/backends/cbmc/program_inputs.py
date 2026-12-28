@@ -13,11 +13,12 @@ from typing import Any
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import APPROVED_BOUNDS, MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES, Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
-from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, WholeProgram, array_length_problem, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
+from leanc.backends.cbmc.insertions import PointerChecks, WholeProgram
 from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, hidden_place_model, known_object_model
 from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
+from leanc.backends.cbmc.operand_conversions import ReadUnit, array_length_problem, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,

@@ -7,8 +7,8 @@ from check_agreement_support import checked_text, whole_program, with_order_chec
 from enum_operand_support import SOURCE
 from front_end_words_support import run_in
 
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import hidden_place_model, known_object_model
-from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.rules.array_check_functions import ARRAY_STORED, POINTER_MOVED
 from leanc.rules.called_pointers import CALLED_POINTER
 from leanc.rules.constant_sites import constant_sites

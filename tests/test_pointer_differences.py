@@ -9,7 +9,7 @@ from enum_operand_support import SOURCE
 from front_end_words_support import run_in
 
 from leanc.backends.cbmc.library_models import known_object_model
-from leanc.backends.cbmc.operand_conversions import PointerChecks
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.counterexample.names import POINTER_DIFFERENCE, without_inserted_names
 from leanc.toolchain.tools import find_cbmc, find_clang
 

@@ -12,8 +12,8 @@ from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_so
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.object_sizes import object_sizes
-from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.inductive import build as build_module, run_inductive
 from leanc.backends.inductive.preprocess import converted_text
