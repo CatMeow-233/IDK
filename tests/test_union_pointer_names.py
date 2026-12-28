@@ -10,9 +10,10 @@ from union_support import check_the_claims_natively, claims, judged, program
 from leanc.backends.cbmc.gate import run_cbmc
 from leanc.backends.cbmc.library_models import known_object_model
 from leanc.backends.cbmc.operand_conversions import PointerChecks, WholeProgram
-from leanc.backends.cbmc.symbol_records import misread_unions
+from leanc.backends.cbmc.symbol_records import cbmc_records, misread_unions
 from leanc.backends.inductive.harness_operands import POINTERS_NOT_TOLD
 from leanc.foundation.status import Outcome
+from leanc.rules.record_layout import compare_layouts
 from leanc.rules.union_arrays import ADDED_MEMBER, START_OF_A_STRUCT
 
 TYPES = """# 1 "src/impl.c"
@@ -179,6 +180,51 @@ def test_pointers_keep_their_names_where_that_is_safe_and_pays(tmp_path, name, m
     assert bool(misread_unions(table, may_name_pointers=False)) is keeps_names
 
 
+LINKS = """# 1 "src/impl.c"
+struct link { int kind; union { long number; const char *text; const struct link *one; struct { const struct link *left, *right; } two; } as; };
+int main(void) { struct link first = {0}, link = {1, {VALUE}}; return first.kind + link.kind; }
+"""
+
+
+@pytest.mark.parametrize("value, keeps_names", [(".one = &first", True), (".two = {&first, &first}", False), ('.text = "x"', False), (".number = 1", False)])
+def test_a_short_pointer_to_a_struct_leaves_a_union_open(tmp_path, value, keeps_names):
+    assert checked_text(tmp_path, LINKS.replace("VALUE", value), ()).tells.names_pointers_in_unions is keeps_names
+
+
+SECOND_VIEW = f" {START_OF_A_STRUCT}"
+ODD_MEMBERS = {
+    "an array of pointers": ("Node *slots[2]; Node *operand; struct { struct node *left; long count; } pair;", {"slots", "operand", "pair"}, 0),
+    "pointers and an array in one struct": ("Node *operand; struct { Node *left; char name[8]; Node *right; } pair;", {"pair"}, 1),
+    "a packed struct": ("char name[8]; Node *operand; struct __attribute__((packed)) { char tag; Node *left; } pair;", {"name", "pair"}, 0),
+    "a packed struct of pointers": ("char name[8]; struct __attribute__((packed)) { char tag; Node *left; short end; } pair; long count;", {"name", "pair", "count", "number"}, 0),
+    "a struct of a packed region": ("char name[8]; Node *operand; struct tight pair;", {"name", "pair"}, 0),
+    "an aligned pointer": ("char name[8]; Node *operand; struct { int n; Node *left __attribute__((aligned(16))); long end; } pair;", {"name", "pair"}, 0),
+    "a type that typeof names": ("Node *operand; __typeof__(char [3]) name; __typeof__(Node *) other;", {"name"}, 0),
+    "an array behind a bit-field": ("Node *operand; struct { unsigned kind : 5; Node *left; char name[4]; } pair;", {"pair"}, 0),
+    "a number longer than the pointers": ("Node *operand; struct { long a, b; char name[4]; } pair;", {"pair"}, 0),
+}
+NUMBERS_APART = {"number"}
+TIGHT = "#pragma pack(push, 2)\nstruct tight { char tag; Node *left; };\n#pragma pack(pop)\n"
+
+
+@pytest.mark.parametrize("around", ["UNION", "\n#pragma pack(push, 2)\nUNION\n#pragma pack(pop)\n"])
+@pytest.mark.parametrize("name", sorted(ODD_MEMBERS))
+def test_unions_with_odd_members_keep_their_layout_and_are_accepted(tmp_path, name, around):
+    members, apart, views = ODD_MEMBERS[name]
+    start, _, _ = NODES.partition("struct node {")
+    unit = f"{start}{TIGHT}{around.replace('UNION', f'union as {{ long number; {members} }};')}struct node {{ int kind; union as as; }}; {MALLOC}\n"
+    read = checked_text(tmp_path, unit, ())
+    for told, text in ((read.tells, read.text), (WholeProgram(), read.text_beside(WholeProgram()))):
+        (tmp_path / "before.i").write_text(unit)
+        (tmp_path / "after.i").write_text(text)
+        before, after = (symbol_table(tmp_path, name) for name in ("before.i", "after.i"))
+        assert misread_unions(after, may_name_pointers=told.names_pointers_in_unions) == [], text
+        assert compare_layouts(*(cbmc_records(table, str(tmp_path)) for table in (after, before)), lambda record: True) == []
+    marks = {member for member in ("number", "slots", "operand", "pair", "name", "other", "count") if f"{ADDED_MEMBER}mark_{member};" in read.text}
+    if "pragma" not in around:
+        assert marks == apart | NUMBERS_APART and read.text.count(SECOND_VIEW) == views, read.text
+
+
 OPEN = {"unions_that_start_open": frozenset({"n"})}
 
 
@@ -257,3 +303,15 @@ def test_only_the_inductive_harness_calls_itself(tmp_path, held):
     helper, outcome = HARNESSES[held]
     result = inductive_outcome(tmp_path, POINTED, COUNTDOWN, before_the_harness=helper, in_the_harness="(void)held(1);\n")
     assert result.outcome is outcome and (outcome is Outcome.PASS or POINTERS_NOT_TOLD in result.summary), result.summary
+
+
+IN_PLACE_BEHIND_A_LOOP = POINTED.replace("union place { int number; const int *cell; };", "union place { const char *text; const int *cell; };").replace(
+    "place.cell = &x;", "place.cell = &x; const union place *seen = &place;"
+).replace("*place.cell != x", "*seen->cell != CLAIM")
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("claim, outcome", [("x", Outcome.PASS), ("(x == 7 ? 8 : x)", Outcome.INCONCLUSIVE)])
+def test_the_inductive_gate_follows_a_second_pointer_in_place(tmp_path, claim, outcome):
+    result = inductive_outcome(tmp_path, IN_PLACE_BEHIND_A_LOOP.replace("CLAIM", claim), COUNTDOWN)
+    assert result.outcome is outcome, result.summary

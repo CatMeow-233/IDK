@@ -13,7 +13,7 @@ from leanc.rules.clang_tree import (
     BIT_FIELD_MARK, FIELD_DECL, INT, INTEGERS, RECORD_DECL, TYPEDEF_DECL, children, end_offset, has_source, nodes, source_offset, spelled_type,
 )
 
-__all__ = ["POINTER", "POINTER_SIZE", "RECORDS", "UNKNOWN_POINTER", "DeclaredTypes", "Held", "is_a_definition", "members", "rounded_up"]
+__all__ = ["POINTER", "POINTER_SIZE", "RECORDS", "DeclaredTypes", "Held", "is_a_definition", "members", "rounded_up"]
 
 POINTER, UNKNOWN_POINTER, ATTRIBUTE, NEWLINE, ARRAY_END, FUNCTION_END = "*", "?", "__attribute__", "\n", "]", ")"
 UNION, ENUM, RECORDS, NAMES_THAT_HIDE_A_TYPE, ATTRIBUTE_SUFFIX = "union", "enum ", ("struct ", "union "), ("typeof", "_Atomic"), "Attr"

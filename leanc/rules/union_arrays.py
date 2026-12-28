@@ -10,7 +10,7 @@ from leanc.rules.clang_tree import (
     BIT_FIELD_MARK, INITIALISER_LIST, INT, RECORD_DECL, RefusedCode, Wrap, children, end_offset, has_source, hidden_definitions, nodes, shortened, source_offset,
     spelled_type,
 )
-from leanc.rules.declared_types import POINTER, POINTER_SIZE, RECORDS, UNKNOWN_POINTER, DeclaredTypes, is_a_definition, members, rounded_up
+from leanc.rules.declared_types import POINTER, POINTER_SIZE, RECORDS, DeclaredTypes, is_a_definition, members, rounded_up
 from leanc.rules.initialisers import DESIGNATOR_STARTS, INITIALISED_MEMBER_OF_A_UNION, OPEN, without_digraphs
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.memory_places import STRING_LITERAL
@@ -188,7 +188,7 @@ class _Unit:
         longest = [(self.types.held(member), member) for layout, member in layouts if layout.size == size]
         with_pointers = [member for held, member in longest if held.pointers]
         shows_numbers_only = any(held.arrays and not held.pointers for held, _ in longest)
-        if not with_pointers or shows_numbers_only or with_pointers[0] is first or size % layouts[0][0].alignment:
+        if not with_pointers or shows_numbers_only or with_pointers[0] is first:
             return ""
         return self.types.written_out(with_pointers[0], f"{LONGEST_FIRST}{self.name_in_the_union(with_pointers[0])}", PART) + " "
 
@@ -198,7 +198,7 @@ class _Unit:
         if not has_arrays and not pointers:
             return None
         is_packed = _has(union, PACKED_BY_A_PRAGMA)
-        may_be_shown = not is_packed and UNKNOWN_POINTER not in pointers and not any(part.arrays_of_pointers for part in held)
+        may_be_shown = not any(part.arrays_of_pointers for part in held)
         longest = self.longest_member_first(union) if pointers else ""
         if may_be_shown:
             self.note_the_pointers(union)

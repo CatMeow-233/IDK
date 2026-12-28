@@ -13,6 +13,8 @@ union cell { int *cell; const char *text; };
 union value { int number; const char *text; };
 union real { double real; struct { int *first; const char *second; } two; };
 union deep { union word word; struct { int *first; const char *second; } two; };
+union full { int number; struct { int *first; const char *second; } two; char raw[16]; };
+union unnamed { struct { int low, high; }; struct { int *first; const char *second; } two; };
 struct key { int size; union word words[2]; union word check; };
 struct cells { int n; union cell list[2]; union cell last; };
 struct typed { union value as; int kind; };
@@ -50,6 +52,7 @@ CASES = {
         "struct lead a = {1.25, 7}, b = {.u.real = 1.75, .after = 2}, c = {.u = {2.25}};", "a.u.real == 1.25 && a.after == 7 && b.u.real == 1.75 && b.after == 2 && c.u.real == 2.25", "a.u.real == 0",
     ),
     "a structure in a call": ("union word w = {v}; struct key k = {8, w, w, 5};", "k.words[1].whole == v && k.check.whole == 5", "k.check.whole == v"),
+    "a first member without a name": ('union unnamed u = {{(int)v, 7}}, w = {.two = {cells, "x"}};', "u.low == (int)v && u.high == 7 && w.two.first[1] == 6", "u.high == 0"),
     "a designator through an unnamed struct": (
         "union { struct { int *none; struct { int n; int *cell; } in; }; const char *text; } u = {.in.cell = &cells[1]};", "*u.in.cell == 6 && u.in.n == 0", "u.in.cell == 0",
     ),
@@ -70,6 +73,9 @@ WRITTEN = {
     "struct key k = {.words[1] = 5};": "struct key k = {.words[1] = {{5}}};",
     "struct key k = {.check.whole = 5};": "struct key k = {.check.whole = 5};",
     "union word w = {.whole = 5};": "union word w = {.whole = 5};",
+    "union cell c = {cells};": "union cell c = {{cells}};",
+    "union full f = {5};": "union full f = {{5}};",
+    "union unnamed u = {{5}};": "union unnamed u = {{{5}}};",
     "struct typed t[4] = {0};": "struct typed t[4] = {{{{.number = 0}}}};",
     "struct typed t = {.as = 5};": "struct typed t = {.as = {{.number = 5}}};",
     "struct lead l = {.u = {1.5}, 2};": "struct lead l = {.u = {{.real = 1.5}}, 2};",
