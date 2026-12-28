@@ -23,11 +23,10 @@ SEQUENCE_TYPES = frozenset({"array", "vector"})
 ENUM_TYPE = "c_enum"
 COMPLEX_TYPE = "complex"
 BIT_FIELD_TYPE = "c_bit_field"
-CONSTANT_ID, POINTER, COMMENT = "constant", "pointer", "#"
+CONSTANT_ID, POINTER = "constant", "pointer"
 COMPLEX_PARTS = 2
 HEXADECIMAL_BASE = 16
 MAX_TYPE_DEPTH = 64
-POINTER_BITS = 64
 
 
 class UnreadableType(ValueError):
@@ -36,13 +35,8 @@ class UnreadableType(ValueError):
 
 class _Place(NamedTuple):
     kind: str | None
-    begin: int
-    type: Any
     is_named: bool
     in_an_array: bool
-
-    def is_read_as(self, other: _Place) -> bool:
-        return self[:3] != other[:3] and abs(self.begin - other.begin) < POINTER_BITS
 
 
 def _only_sub(node: Any) -> Any:
@@ -66,23 +60,12 @@ def components(node: Any) -> list[Any]:
     return [component for component in _all_components(node) if not _is_named(component, ADDED_MEMBER)]
 
 
-def _without_comments(node: Any) -> Any:
-    if isinstance(node, list):
-        return [_without_comments(part) for part in node]
-    if not isinstance(node, dict):
-        return node
-    named = {key: _without_comments(value) for key, value in (node.get("namedSub") or {}).items() if not key.startswith(COMMENT)}
-    return {"id": node.get("id"), "namedSub": named, "sub": _without_comments(node.get("sub") or [])}
-
-
-def _reads_another_place(places: list[_Place]) -> bool:
+def _reads_another_place(places: list[_Place], *, may_name_pointers: bool) -> bool:
     named = [place for place in places if place.is_named]
-    pointers = [place for place in places if place.kind == POINTER]
-    if any(place.kind in SEQUENCE_TYPES for place in places) and (
-        any(place.kind != POINTER for place in named) or (named and any(place.in_an_array for place in pointers))
-    ):
+    if not may_name_pointers and any(place.kind == POINTER for place in named):
         return True
-    return any(place.is_read_as(pointer) for place in named if place.kind == POINTER for pointer in pointers)
+    has_pointers_in_arrays = any(place.kind == POINTER and place.in_an_array for place in places)
+    return any(place.kind in SEQUENCE_TYPES for place in places) and (any(place.kind != POINTER for place in named) or (bool(named) and has_pointers_in_arrays))
 
 
 def _is_padding(component: Any) -> bool:
@@ -122,25 +105,23 @@ class TypeSizes:
             found += self.components(self.resolved(member)) if self.is_an_added_union(member) else [component]
         return found
 
-    def places(self, node: Any, begin: int = 0, *, are_named: bool = True, are_added: bool = False, in_an_array: bool = False) -> Iterator[_Place]:
-        is_a_struct, end = node_id(node) == STRUCT, None
+    def places(self, node: Any, *, are_named: bool = True, are_added: bool = False, in_an_array: bool = False) -> Iterator[_Place]:
         for component in _all_components(node):
-            begin = begin if end is None or not is_a_struct else begin + self.width(end)
-            end = named_sub(component, "type")
-            is_added, resolved = _is_named(component, ADDED_MEMBER) or (not is_a_struct and _is_padding(component)), self.resolved(end)
+            member = named_sub(component, "type")
+            is_added = _is_named(component, ADDED_MEMBER) or (node_id(node) == UNION and _is_padding(component))
             if is_added and _is_named(component, START_OF_A_STRUCT):
-                yield from self.places(resolved, begin, are_added=True)
-            elif not is_added and not (are_added and self.is_an_added_union(end)):
-                yield from self._places_of(resolved, begin, are_named and not self.is_an_added_union(end), in_an_array)
+                yield from self.places(self.resolved(member), are_added=True)
+            elif not is_added and not (are_added and self.is_an_added_union(member)):
+                yield from self._places_of(self.resolved(member), are_named and not self.is_an_added_union(member), in_an_array)
 
-    def _places_of(self, node: Any, begin: int, is_named: bool, in_an_array: bool) -> Iterator[_Place]:
+    def _places_of(self, node: Any, is_named: bool, in_an_array: bool) -> Iterator[_Place]:
         kind = node_id(node)
         if kind != STRUCT and is_named or kind not in RECORD_KINDS:
-            yield _Place(kind, begin, _without_comments(node), is_named, in_an_array)
+            yield _Place(kind, is_named, in_an_array)
         if kind in SEQUENCE_TYPES:
-            yield from self._places_of(self.resolved(_only_sub(node)), begin, False, True)
+            yield from self._places_of(self.resolved(_only_sub(node)), False, True)
         elif kind in RECORD_KINDS:
-            yield from self.places(node, begin, are_named=is_named and kind == STRUCT, in_an_array=in_an_array)
+            yield from self.places(node, are_named=is_named and kind == STRUCT, in_an_array=in_an_array)
 
     def _shows_more_than_it_holds(self, union: Any) -> bool:
         shown = [part for part in _all_components(union) if _is_named(part, START_OF_A_STRUCT)]
@@ -149,11 +130,11 @@ class TypeSizes:
     def _longest(self, parts: list[Any]) -> int:
         return max((self.width(named_sub(part, "type")) for part in parts), default=0)
 
-    def is_misread(self, union: Any) -> bool:
+    def is_misread(self, union: Any, *, may_name_pointers: bool) -> bool:
         if _holds_a_mark(union):
             return any(map(_is_padding, _all_components(union)))
         try:
-            return self._shows_more_than_it_holds(union) or _reads_another_place([*self.places(union)])
+            return self._shows_more_than_it_holds(union) or _reads_another_place([*self.places(union)], may_name_pointers=may_name_pointers)
         except UnreadableType:
             return True
 
@@ -291,8 +272,8 @@ def cbmc_records(table: SymbolTable, cwd: str) -> RecordSet:
     return RecordSet(tuple(records.values()), typedefs)
 
 
-def misread_unions(table: SymbolTable) -> list[str]:
+def misread_unions(table: SymbolTable, *, may_name_pointers: bool) -> list[str]:
     types = TypeSizes(table)
     unions = (symbol for symbol in table.values() if symbol.is_type and symbol.type_id == UNION)
-    found = (union for union in unions if types.is_misread(union.type_node))
+    found = (union for union in unions if types.is_misread(union.type_node, may_name_pointers=may_name_pointers))
     return sorted(f"{union.where()}: {record_label(RecordKind.UNION, node_id(named_sub(union.type_node, 'tag')))}" for union in found)

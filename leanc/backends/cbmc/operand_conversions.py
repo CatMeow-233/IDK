@@ -128,9 +128,10 @@ class WholeProgram:
     array_flows: frozenset[str] = frozenset()
     pointers_in_unions: frozenset[str] = frozenset()
     pointers_read_as_others: frozenset[str] = frozenset()
-    pointers_beside_others: frozenset[str] = frozenset()
-    pointers_between_units: frozenset[str] = frozenset()
+    pointers_read_in_place: frozenset[str] = frozenset()
     unions_that_start_open: frozenset[str] = frozenset()
+    function_calls: frozenset[str] = frozenset()
+    owners_of_unions: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
@@ -142,7 +143,9 @@ class WholeProgram:
 
     @property
     def pointer_reads(self) -> PointerReads:
-        return PointerReads(self.pointers_read_as_others, self.pointers_beside_others, self.pointers_between_units, self.unions_that_start_open)
+        return PointerReads(
+            self.pointers_read_as_others, self.pointers_read_in_place, self.unions_that_start_open, self.function_calls, self.owners_of_unions
+        )
 
 
 class PointerChecks(Enum):
@@ -235,7 +238,7 @@ class _Insertions:
             for check in write.checks
         )
         around = (*checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
-        return wrapped(text, (*around, *self.unions.beside(program.pointer_reads), *self.named_arrays, *self.pointed_elements, *exact))
+        return wrapped(text, (*self.unions.beside(program.pointer_reads), *around, *self.named_arrays, *self.pointed_elements, *exact))
 
 
 @dataclass(frozen=True)
@@ -422,8 +425,8 @@ class _Unit:
         tells = WholeProgram(
             member_arrays, literals_behind_pointers(root, view) | inserted.constants.names, writers_used_as_values(root), truth_values_behind_pointers(root),
             *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable), array_flows=inserted.array_flows,
-            pointers_in_unions=inserted.unions.pointers, pointers_read_as_others=reads.as_others, pointers_beside_others=reads.beside_others,
-            pointers_between_units=reads.between_units, unions_that_start_open=reads.start_open,
+            pointers_in_unions=inserted.unions.pointers, pointers_read_as_others=reads.as_others, pointers_read_in_place=reads.in_place,
+            unions_that_start_open=reads.start_open, function_calls=reads.calls, owners_of_unions=reads.owners,
         )
         return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree))
 

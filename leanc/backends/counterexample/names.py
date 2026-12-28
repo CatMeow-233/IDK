@@ -31,7 +31,7 @@ CPROVER_TYPE_ALIASES = (
 _DECORATION_RE = re.compile(r"(?:![0-9]+@[0-9]+|#[0-9]+|\$object)")
 _UNNAMED_MEMBER_RE = re.compile(rf"\.{re.escape(UNNAMED_MEMBER)}\d+")
 _UNNAMED_MEMBERS_RE = re.compile(rf"(?:{_UNNAMED_MEMBER_RE.pattern})+(?=\.(?!\$|{INSERTED_PREFIX}))")
-_WHOLE_UNNAMED_UNION_RE = re.compile(r"byte_extract_little_endian\(((?:[^()]|\([^()]*\))*), 0l, union\)")
+_WHOLE_UNNAMED_UNION_RE = re.compile(r"byte_extract_little_endian\(((?:[^()]|\([^()]*\))*), 0l, (?:(?:const|volatile) )*union\)")
 _SUFFIXED_INDEX_RE = re.compile(r"\[(-?\d+)[uUlL]*\]")
 _CHECKED_EXPRESSION_RE = re.compile(rf"(?<![\w$])(?:tmp_statement_expression(?:\$\d+)?|{INSERTED_PREFIX}\w+)")
 _BASE_NAME_END_RE = re.compile(r"[\[.]")

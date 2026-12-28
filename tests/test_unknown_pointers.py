@@ -299,6 +299,8 @@ READ_FROM_THE_HEAP = {
     ),
     "symex_dynamic::dynamic_object$1#2..next": "a pointer in a block of the heap (dynamic_object$1.next)",
     "put::1::link$object#1": "link in put()",
+    "byte_extract_little_endian(put::1::value!0@2#3..as, 0, signedbv[8]*)": "a pointer in value.as in put()",
+    "byte_extract_little_endian(put::1::value!0@2#3..as, 8, struct tag-n*)": "a pointer in value.as in put()",
     "symex::invalid_object$122!0#1..card": THROUGH_NO_OBJECT,
 }
 

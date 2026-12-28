@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from check_agreement_support import checked_text, whole_program
 from library_model_support import run_tool
 
 from leanc.backends.cbmc import operand_conversions
+from leanc.backends.cbmc.operand_conversions import WholeProgram
 from leanc.rules.union_arrays import UnionTexts
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -41,8 +43,9 @@ def judged(directory: Path, cases: Cases, text: str, *options: str) -> dict[str,
     return {name: (held["right", number], held["wrong", number]) for number, name in enumerate(cases)}
 
 
-def converted(directory: Path, text: str) -> str:
-    return whole_program(checked_text(directory, text, ()))
+def converted(directory: Path, text: str, told: WholeProgram | None = None) -> str:
+    read = checked_text(directory, text, ())
+    return whole_program(read) if told is None else whole_program(replace(read, tells=told))
 
 
 def check_the_claims_natively(directory: Path, types: str, cases: Cases) -> None:

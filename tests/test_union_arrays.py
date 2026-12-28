@@ -21,7 +21,7 @@ from leanc.backends.cbmc.symbol_records import cbmc_records, misread_unions
 from leanc.foundation.status import Outcome
 from leanc.rules.array_check_functions import ARRAY_STORED
 from leanc.rules.record_layout import compare_layouts
-from leanc.rules.union_arrays import ADDED_MEMBER, CAST, MISREAD_UNION, NO_END
+from leanc.rules.union_arrays import ADDED_MEMBER, CAST, MARK_OF_AN_ADDED_RECORD, MISREAD_UNION, NO_END
 from leanc.toolchain.tools import find_cbmc
 
 TYPES = """# 1 "src/impl.c"
@@ -246,8 +246,9 @@ def test_no_element_has_a_name_that_nothing_assigns(tmp_path):
     for text, is_found in ((program(TYPES, CASES, claims(CASES)), True), (converted(tmp_path, program(TYPES, CASES, claims(CASES))), False)):
         (tmp_path / "cases.i").write_text(text, encoding="utf-8")
         steps = run_tool([str(find_cbmc()), "cases.i", *OPTIONS, "--program-only"], tmp_path).stdout
-        assert "Program constraints:" in steps and bool(NEVER_ASSIGNED_RE.search(steps)) is is_found
-        assert bool(misread_unions(symbol_table(tmp_path, "cases.i"))) is is_found
+        read = [line for line in steps.splitlines() if MARK_OF_AN_ADDED_RECORD not in line.partition(" == ")[0]]
+        assert "Program constraints:" in steps and any(map(NEVER_ASSIGNED_RE.search, read)) is is_found
+        assert bool(misread_unions(symbol_table(tmp_path, "cases.i"), may_name_pointers=True)) is is_found
 
 
 LEFT_ALONE = {
@@ -292,7 +293,7 @@ def test_the_added_records_change_no_size_and_no_place(tmp_path):
     (tmp_path / "after.i").write_text(with_records_added)
     tables = [symbol_table(tmp_path, f"{name}.i") for name in ("before", "after")]
     before, after = (cbmc_records(table, str(tmp_path)) for table in tables)
-    assert object_sizes(tables[:1]) == object_sizes(tables[1:]) and misread_unions(tables[1]) == []
+    assert object_sizes(tables[:1]) == object_sizes(tables[1:]) and misread_unions(tables[1], may_name_pointers=True) == []
     assert len(after.records) == len(before.records) == 14 and compare_layouts(after, before, lambda record: True) == []
 
 
@@ -330,7 +331,7 @@ def test_the_symbol_table_shows_a_union_that_is_not_set_apart(tmp_path, name, co
     text = f"{start}int main(void) {{ {code} return 0; }}\n".replace("[90]", f"[{letters - 1}]")
     for file, read, is_found in (("before.i", text, True), ("after.i", converted(tmp_path, text), are_open)):
         (tmp_path / file).write_text(read)
-        assert bool(misread_unions(symbol_table(tmp_path, file))) is is_found
+        assert bool(misread_unions(symbol_table(tmp_path, file), may_name_pointers=True)) is is_found
 
 
 HIDDEN_IN_THE_HARNESS = """#include <assert.h>
@@ -367,7 +368,7 @@ def test_the_gate_refuses_a_union_that_is_not_set_apart(tmp_path, tag, outcome):
 def test_a_struct_that_the_syntax_tree_hides_may_hold_an_array(tmp_path):
     hidden = "int n = sizeof(struct text { byte n; char letters[100]; }); union { struct text text; byte raw[8]; } u = {0};"
     text = checked_text(tmp_path, f'# 1 "src/impl.c"\ntypedef unsigned char byte; int f(void) {{ {hidden} return u.raw[0] + n; }}\n', ()).text
-    assert "union { union { struct text text; char lean_c_union_mark_text : 1; }; union { byte raw[8]; char lean_c_union_mark_raw : 1; }; } u = {{{0}}};" in text
+    assert "union { union { struct text text; char lean_c_union_mark_text; }; union { byte raw[8]; char lean_c_union_mark_raw; }; } u = {{{0}}};" in text
 
 
 @pytest.mark.parametrize("last, refused", [("", []), ("int sum;", ["memcmp"])])
@@ -383,7 +384,7 @@ def test_the_padding_of_an_added_struct_is_none_of_the_program(tmp_path, last, r
 def test_an_added_union_with_padding_is_refused(tmp_path, letters, found):
     text = f'# 1 "src/impl.c"\nunion box {{ int n; _Alignas(16) char letters[{letters}]; short many[130]; }}; int main(void) {{ return sizeof(union box); }}\n'
     (tmp_path / "unit.i").write_text(converted(tmp_path, text))
-    assert misread_unions(symbol_table(tmp_path, "unit.i")) == found
+    assert misread_unions(symbol_table(tmp_path, "unit.i"), may_name_pointers=True) == found
 
 
 NUMBERS, ARRAY = "struct text { byte first, second; };", "struct text { byte letters[3]; };"
@@ -399,7 +400,7 @@ def test_a_type_name_means_what_its_scope_declares(tmp_path, of_the_file, of_the
         "union reply { struct text reply; unsigned kind; };\n"
     )
     read = checked_text(tmp_path, text, ()).text
-    assert [name for name in ("message", "note", "page", "reply") if f"{ADDED_MEMBER}mark_{name} : 1;" in read] == apart, read
+    assert [name for name in ("message", "note", "page", "reply") if f"{ADDED_MEMBER}mark_{name};" in read] == apart, read
 
 
 def test_a_cast_to_a_union_names_the_member(tmp_path):

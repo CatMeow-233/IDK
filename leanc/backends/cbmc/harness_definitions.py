@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
-from leanc.backends.cbmc.program_inputs import ProgramInputs, preprocessed_harness
+from leanc.backends.cbmc.program_inputs import ProgramInputs, checked_program, preprocessed_harness
 from leanc.backends.cbmc.shared_definitions import UnitTable, detached_names, differing_definitions, external_definitions
 from leanc.backends.cbmc.symbol_records import misread_unions
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
@@ -126,7 +126,8 @@ def shared_definition_problem(ctx: BackendContext, harness: UnitTable, editable:
 
 
 def misread_union_problem(ctx: BackendContext, tables: Iterable[SymbolTable]) -> ToolProblem | None:
-    found = sorted({union for table in tables for union in misread_unions(table)})
+    may_name_pointers = checked_program(ctx).pointer_reads.may_leave_names
+    found = sorted({union for table in tables for union in misread_unions(table, may_name_pointers=may_name_pointers)})
     return _definition_problem(ctx, UNION_RULE_ID, MISREAD_UNION, found)
 
 

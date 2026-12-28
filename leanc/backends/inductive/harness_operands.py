@@ -41,9 +41,11 @@ BYTES_NOT_TOLD = (
 )
 
 POINTERS_NOT_TOLD = (
-    "the inductive harness can read a pointer as one of another type (a cast, a copy of its bytes, or a union with pointers), and no unit of the "
-    "cbmc gate does; Lean C decides by this how CBMC reads the unions with pointers in the editable code; do the same in the harness of the cbmc gate"
+    "a function of the inductive harness calls itself while it holds a union with pointers, or lets a function of the editable code do so, and no "
+    "unit of the cbmc gate does; Lean C decides by this how CBMC reads such unions in the editable code; make the same calls in the harness of the "
+    "cbmc gate"
 )
+DECIDED_BY_THE_CBMC_GATE = ("pointers_read_as_others", "pointers_read_in_place", "unions_that_start_open")
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,7 @@ def converted_harness(
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
     [read] = with_arrays_handed_over([read], elsewhere.array_flows)
-    program = replace(elsewhere | read.tells, unions_that_start_open=elsewhere.unions_that_start_open)
+    program = replace(elsewhere | read.tells, **{part: getattr(elsewhere, part) for part in DECIDED_BY_THE_CBMC_GATE})
     only_here = followed_slots(program.array_flows) - followed_slots(elsewhere.array_flows)
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))
@@ -89,8 +91,7 @@ def converted_harness(
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
             return tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
-    kept_names = ({shown for shown in elsewhere.pointers_in_unions if facts.pointer_reads.leave_the_names_of(frozenset({shown}))} for facts in (elsewhere, program))
-    if len({*map(frozenset, kept_names)}) > 1:
+    if elsewhere.pointers_in_unions and elsewhere.pointer_reads.may_leave_names and not program.pointer_reads.may_leave_names:
         return tool_error(POINTERS_NOT_TOLD)
     if program.bytes_in_truth_values and not elsewhere.bytes_in_truth_values:
         return tool_error(BYTES_NOT_TOLD)

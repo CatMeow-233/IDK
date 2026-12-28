@@ -4,18 +4,12 @@ import re
 from itertools import combinations
 from pathlib import Path
 
-import pytest
-from check_agreement_support import checked_text, whole_program
-from inductive_outcome_support import inductive_outcome
 from library_model_support import run_tool, symbol_table
 from union_support import check_the_claims_natively, claims, converted, judged, program
 
-from leanc.backends.cbmc.operand_conversions import WholeProgram
 from leanc.backends.cbmc.symbol_records import TypeSizes, cbmc_records, misread_unions
-from leanc.backends.inductive.harness_operands import POINTERS_NOT_TOLD
-from leanc.foundation.status import Outcome
 from leanc.rules.record_layout import compare_layouts
-from leanc.rules.union_arrays import ADDED_MEMBER, START_OF_A_STRUCT
+from leanc.rules.union_arrays import START_OF_A_STRUCT
 from leanc.toolchain.tools import find_cbmc
 
 TYPES = """# 1 "src/impl.c"
@@ -137,6 +131,12 @@ CASES = {
     "a pointer that a cast stores": (
         "int cell = v; struct entry e = {0}, *p = &e; put((void **)&p->u.cell, &cell); *(int *)*(void **)&p->u = 5;", "cell == 5 && *p->u.cell == 5", "cell == (int)v",
     ),
+    "bit-fields beside pointers": (
+        "struct type { unsigned is_signed : 1, bytes : 4; } number = {1, 4}; struct item item = {(int)v, 0}; struct kind { int kind; "
+        "union { struct type number; unsigned flag : 3; const struct item *item; const char *name; struct { word on : 1, low : 31; int *cell; } wide; } u; }; "
+        "struct kind a = {0}, b, *p = &a; a.u.item = &item; b.u.number = number; b.u.number.bytes++; int seen = p->u.item->number; int cell = 3; p->u.wide.cell = &cell; p->u.wide.on = 1;",
+        "seen == (int)v && b.u.number.bytes == 5 && b.u.number.is_signed && p->u.wide.on && *p->u.wide.cell == 3", "seen == 0",
+    ),
     "a union that typeof defines": (
         "__typeof__(union { word words[2]; byte bytes[8]; }) m = {{v, 1}}; for (int i = 0; i < 1; i++) m.words[i] ^= 5;", "m.bytes[0] == (byte)(v ^ 5)", "m.bytes[0] == (byte)v",
     ),
@@ -159,8 +159,7 @@ CASES = {
 }
 RIGHT_TODAY = {
     "two bytes swapped", "a union in a struct in a union", "numbers of several widths", "bit-fields", "a float beside a number", "unions that a cast and a literal define",
-    "a type that is named after itself",
-    "texts that start a union with pointers",
+    "a type that is named after itself", "texts that start a union with pointers", "bit-fields beside pointers",
 }
 OPTIONS = ("--unwind", "9", "--unwinding-assertions", "--object-bits", "10", "--pointer-check")
 
@@ -193,7 +192,7 @@ def test_no_value_is_read_by_the_name_of_a_member(tmp_path):
     (tmp_path / "cases.i").write_text(converted(tmp_path, program(TYPES, CASES, claims(CASES))), encoding="utf-8")
     steps = run_tool([str(find_cbmc()), "cases.i", *OPTIONS, "--program-only"], tmp_path).stdout
     assert "Program constraints:" in steps and UNION_NAME in steps and _read_by_the_name_of_a_member(steps) == []
-    assert misread_unions(symbol_table(tmp_path, "cases.i")) == []
+    assert misread_unions(symbol_table(tmp_path, "cases.i"), may_name_pointers=False) == []
 
 
 VIEWS = """# 1 "src/impl.c"
@@ -219,9 +218,9 @@ def test_a_second_view_names_only_the_pointers(tmp_path):
     for name, content in (("before.i", VIEWS), ("after.i", text)):
         (tmp_path / name).write_text(content)
     before, after = (symbol_table(tmp_path, name) for name in ("before.i", "after.i"))
-    assert misread_unions(before) == ["src/impl.c:2: union view"] and misread_unions(after) == []
-    named = {(place.kind, place.begin // 64) for place in TypeSizes(after).places(after["tag-view"].type_node) if place.is_named}
-    assert named == {("pointer", number) for number in (0, 1, 2, 4)} and text.count(START_OF_A_STRUCT) == 4
+    found = [misread_unions(table, may_name_pointers=may_name) for table in (before, after) for may_name in (True, False)]
+    assert found == [["src/impl.c:2: union view"]] * 2 + [[], ["src/impl.c:2: union view"]]
+    assert {place.kind for place in TypeSizes(after).places(after["tag-view"].type_node) if place.is_named} == {"pointer"} and text.count(START_OF_A_STRUCT) == 4
     assert compare_layouts(*(cbmc_records(table, str(tmp_path)) for table in (after, before)), lambda record: True) == []
     assert "VERIFICATION SUCCESSFUL" in run_tool([str(find_cbmc()), "after.i", "--pointer-check", "--bounds-check"], tmp_path).stdout
 
@@ -284,113 +283,4 @@ def test_no_union_changes_its_size_or_its_places(tmp_path):
     before, after = (symbol_table(tmp_path, name) for name in ("before.i", "after.i"))
     records = cbmc_records(before, str(tmp_path))
     assert compare_layouts(cbmc_records(after, str(tmp_path)), records, lambda record: True) == [] and len(records.records) > len(pairs)
-    assert misread_unions(after) == [] and len(misread_unions(before)) > 0.8 * len(pairs)
-
-
-NODES = """# 1 "src/impl.c"
-void *malloc(unsigned long); void *calloc(unsigned long, unsigned long);
-typedef struct node Node;
-struct node { int kind; union { long number; UNION_MEMBERS } as; };
-"""
-OPERANDS, NAMED = "Node *operand; struct { struct node *left; const Node *right; } pair;", "Node *operand; char name[8]; struct { enum { PLUS } op; short depth; Node *left; } term;"
-MALLOC = "Node *made(void) { return malloc(sizeof(Node)); }"
-IN_USE = {
-    "a block with any content": (MALLOC, True),
-    "a cleared block": ("Node *f(void) { return calloc(1, sizeof(Node)); }", False),
-    "a variable without a value": ("int f(void) { Node n; n.kind = 1; return n.kind; }", True),
-    "a variable that starts in part": ("int f(void) { Node n = {.as.number = 1}, list[2]; return n.kind; }", True),
-    "a variable that is cleared": ("int f(void) { Node n = {0}, m = {{0}}; static Node k; return n.kind + k.kind; }", False),
-    "a pointer to a pointer from a cast": (f"{MALLOC} void put(void **p) {{ *p = 0; }} void g(Node *n) {{ put((void **)&n->as.operand); }}", False),
-    "a cast to the same pointers": (f"{MALLOC} Node *f(void *p) {{ Node *n = p; return n; }}", True),
-    "a cast to other pointers": (f"{MALLOC} char f(void *p) {{ struct text {{ char *at; }} *t = p; return *t->at; }}", False),
-    "a null pointer": (f"{MALLOC} int f(Node *n) {{ return n == (void *)0; }}", True),
-    "memory that is given back": (f"{MALLOC} void free(void *); void f(Node *n) {{ free(n); }}", True),
-    "memory seen as bytes": (f"{MALLOC} char f(Node *n) {{ return *(char *)n; }}", False),
-    "any memory seen as numbers": (f"{MALLOC} int f(const void *p) {{ return *(const int *)p; }}", False),
-    "a number as an address": (f"{MALLOC} char *f(unsigned long n) {{ return *(char **)n; }}", False),
-    "a copied node": (f"{MALLOC} void f(Node *n, const struct node *m) {{ __builtin_memcpy(n, m, sizeof *n); }}", True),
-    "a copied pointer": (f"{MALLOC} void f(void **p, Node **n) {{ __builtin_memcpy(&p, &n, sizeof p); }}", False),
-    "an argument of a list": (f"{MALLOC} void f(int n, ...) {{ __builtin_va_list l; __builtin_va_start(l, n); *__builtin_va_arg(l, void **) = 0; }}", False),
-    "a struct of a list": (f"struct text {{ char *at; }}; {MALLOC} char f(int n, ...) {{ __builtin_va_list l; __builtin_va_start(l, n); return *__builtin_va_arg(l, struct text).at; }}", False),
-    "a union of pointers to pointers": (f"{MALLOC} void f(Node **n) {{ union {{ Node **n; void **p; }} u = {{n}}; *u.p = 0; }}", False),
-}
-
-
-@pytest.mark.parametrize("members", [OPERANDS, NAMED])
-@pytest.mark.parametrize("name", sorted(IN_USE))
-def test_pointers_keep_their_names_where_nothing_reads_them_as_others(tmp_path, name, members):
-    code, keeps_names = IN_USE[name]
-    unit = f"{NODES.replace('UNION_MEMBERS', members)}{code}\n"
-    text = whole_program(checked_text(tmp_path, unit, ()))
-    marked = {member for member in ("operand", "pair", "name", "term") if f"{ADDED_MEMBER}mark_{member} : 1;" in text}
-    has_arrays = members == NAMED
-    assert marked == ({"name", "term"} if has_arrays else set()) if keeps_names else ({"operand", "name", "term"} if has_arrays else {"operand", "pair"}), text
-    assert (f"{START_OF_A_STRUCT}term;" in text) is (has_arrays and keeps_names)
-    (tmp_path / "unit.i").write_text(text)
-    assert misread_unions(symbol_table(tmp_path, "unit.i")) == []
-
-
-@pytest.mark.parametrize("told, keeps_names", [
-    (WholeProgram(), False),
-    (WholeProgram(unions_that_start_open=frozenset({"malloc"})), True),
-    (WholeProgram(unions_that_start_open=frozenset({"n"}), pointers_read_as_others=frozenset({"struct node *"})), True),
-    (WholeProgram(unions_that_start_open=frozenset({"n"}), pointers_read_as_others=frozenset({"void *"})), False),
-    (WholeProgram(unions_that_start_open=frozenset({"n"}), pointers_beside_others=frozenset({"struct node *", "void **"})), False),
-    (WholeProgram(unions_that_start_open=frozenset({"n"}), pointers_between_units=frozenset({"put:0 as void **", "put:1 as void **"})), True),
-    (WholeProgram(unions_that_start_open=frozenset({"n"}), pointers_between_units=frozenset({"put:0 as void **", "put:0 as struct node **"})), False),
-])
-def test_one_unit_decides_for_all(tmp_path, told, keeps_names):
-    unit = checked_text(tmp_path, f"{NODES.replace('UNION_MEMBERS', OPERANDS)}void put(Node **n) {{ (*n)->as.number = 0; }}\n", ())
-    assert unit.tells.pointers_in_unions == unit.tells.pointers_beside_others == {"struct node *"}
-    assert "put:0 as struct node **" in unit.tells.pointers_between_units
-    assert (ADDED_MEMBER in unit.text_beside(told)) is not keeps_names
-
-
-SHARED = "void put(Node **); Node **kept(Node *); extern const Node shelf[]; void each(void (*)(Node *));"
-OTHER_UNITS = {
-    "the same text": (f"{NODES.replace('UNION_MEMBERS', OPERANDS)}{SHARED}", True),
-    "the tag and a length": (f"{NODES.replace('UNION_MEMBERS', OPERANDS)}void put(struct node **n) {{ }} const struct node shelf[3];", True),
-    "a type of its own": ("struct text { char *at; }; struct text *first(void);", True),
-    "another parameter": ("struct text { char *at; }; void put(struct text **);", False),
-    "a parameter of any type": ("void put(void *);", False),
-    "another result": ("struct text { char *at; }; struct node; struct text **kept(struct node *);", False),
-    "another object": ("extern struct text { char *at; } shelf[];", False),
-    "another object in a block": ("struct text { char *at; }; void f(void) { extern struct text shelf[]; shelf[0].at = 0; }", False),
-    "another function in a block": ("struct text { char *at; }; void f(void) { void put(struct text **); put(0); }", False),
-    "a variable of its own in a block": ("struct text { char *at; }; void f(void) { struct text shelf[2], *kept = shelf; kept->at = 0; }", True),
-    "another function that is called back": ("struct text; void each(void (*)(struct text *));", False),
-    "another struct of this name": ("struct node { int kind; union { long number; char *text; } as; };", False),
-    "another type of this name": ("typedef struct text { char *at; } Node;", False),
-}
-
-
-@pytest.mark.parametrize("name", sorted(OTHER_UNITS))
-def test_units_that_read_one_object_as_two_types_lose_the_names(tmp_path, name):
-    other, keeps_names = OTHER_UNITS[name]
-    units = f"{NODES.replace('UNION_MEMBERS', OPERANDS)}{MALLOC}{SHARED}", other
-    first, second = (checked_text(tmp_path / str(number), f"{unit}\n", ()).tells for number, unit in enumerate(units))
-    assert first.pointer_reads.leave_the_names_of(frozenset({"struct node *"}))
-    assert (first | second).pointer_reads.leave_the_names_of(frozenset({"struct node *"})) is keeps_names
-
-
-POINTED = """#include "tally.h"
-union place { int number; const int *cell; };
-int tally_below(const int *a, int n, int x)
-{
-    union place place;
-    int left = n;
-    place.cell = &x;
-    while (left > 0) { left--; }
-    return a && *place.cell != x ? -1 : 0;
-}
-"""
-COUNTDOWN = {"file": "src/tally.c", "line": 8, "invariant": ["left <= n", "0 <= left || left == n"], "assigns": ["left"], "decreases": "left"}
-CASTS = {"void *": ("int *cell = 0; void **place = (void **)&cell; (void)place;\n", Outcome.ERROR), "int *": ("void *cell = 0; int **place = (int **)&cell; (void)place;\n", Outcome.PASS)}
-
-
-@pytest.mark.usefixtures("needs_toolchain")
-@pytest.mark.parametrize("read", sorted(CASTS))
-def test_a_cast_that_only_the_inductive_harness_has(tmp_path, read):
-    cast, outcome = CASTS[read]
-    result = inductive_outcome(tmp_path, POINTED, COUNTDOWN, in_the_harness=cast)
-    assert result.outcome is outcome and (outcome is Outcome.PASS or POINTERS_NOT_TOLD in result.summary), result.summary
+    assert misread_unions(after, may_name_pointers=True) == [] and len(misread_unions(before, may_name_pointers=False)) > 0.8 * len(pairs)

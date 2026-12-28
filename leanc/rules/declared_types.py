@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from functools import reduce
 from math import prod
@@ -13,7 +13,7 @@ from leanc.rules.clang_tree import (
     BIT_FIELD_MARK, FIELD_DECL, INT, INTEGERS, RECORD_DECL, TYPEDEF_DECL, children, end_offset, has_source, nodes, source_offset, spelled_type,
 )
 
-__all__ = ["ARRAY_END", "FUNCTION_END", "POINTER", "POINTER_SIZE", "UNKNOWN_POINTER", "DeclaredTypes", "Held", "is_a_definition", "members", "rounded_up"]
+__all__ = ["POINTER", "POINTER_SIZE", "RECORDS", "UNKNOWN_POINTER", "DeclaredTypes", "Held", "is_a_definition", "members", "rounded_up"]
 
 POINTER, UNKNOWN_POINTER, ATTRIBUTE, NEWLINE, ARRAY_END, FUNCTION_END = "*", "?", "__attribute__", "\n", "]", ")"
 UNION, ENUM, RECORDS, NAMES_THAT_HIDE_A_TYPE, ATTRIBUTE_SUFFIX = "union", "enum ", ("struct ", "union "), ("typeof", "_Atomic"), "Attr"
@@ -91,6 +91,13 @@ class Held(NamedTuple):
     arrays_of_pointers: bool = False
 
 
+class _PointerPlace(NamedTuple):
+    begin: int | None
+    pointer: str
+    member: str
+    is_named: bool
+
+
 UNKNOWN = _Meaning(True, UNKNOWN_POINTER)
 
 
@@ -125,10 +132,6 @@ class DeclaredTypes:
     def _named(self, name: str) -> list[_Declared]:
         place = _PLACE_RE.search(name)
         return self.declared.get(place[0] if place else name, [])
-
-    def meanings(self) -> Iterator[tuple[str, dict, str]]:
-        named = ((name, found.node) for name, declared in self.declared.items() if _PLACE_RE.match(f"{name})") is None for found in declared)
-        yield from ((name, node, self.shape(node) if node["kind"] == RECORD_DECL else self.pointer(name)) for name, node in named)
 
     def pointer(self, name: str) -> str:
         pointee = _POINTEE_RE.match(name)[0]
@@ -179,16 +182,36 @@ class DeclaredTypes:
         if (is_an_array and not elements) or pointer == UNKNOWN_POINTER or node.get(BIT_FIELD_MARK) or _has_an_attribute(node):
             return None
         size = POINTER_SIZE if pointer else SIZES[INT.name] if number.startswith(ENUM) else SIZES.get(number)
-        element = self._layout_of(record) if record else size and _Layout(size, size)
+        element = self.layout_of(record) if record else size and _Layout(size, size)
         return element and _Layout(element.size * elements, element.alignment)
 
-    def _layout_of(self, record: dict) -> _Layout | None:
+    def layout_of(self, record: dict) -> _Layout | None:
         parts = [self.layout(member) for member in members(record)]
         if None in parts or not parts or _has_an_attribute(record):
             return None
         end = max(part.size for part in parts) if record["tagUsed"] == UNION else reduce(lambda at, part: part.end(at), parts, 0)
         alignment = max(part.alignment for part in parts)
         return _Layout(rounded_up(end, alignment), alignment)
+
+    def _pointer_places(self, record: dict, begin: int | None = 0, *, are_named: bool = True) -> Iterator[_PointerPlace]:
+        is_a_union, place = record["tagUsed"] == UNION, begin
+        for member in members(record):
+            meaning, layout = self.meaning(member), self.layout(member)
+            if not is_a_union:
+                place = None if place is None or layout is None else rounded_up(place, layout.alignment)
+            if meaning.pointer:
+                yield _PointerPlace(place, meaning.pointer, member["id"], are_named)
+            elif meaning.record:
+                yield from self._pointer_places(meaning.record, place, are_named=are_named and meaning.record["tagUsed"] != UNION)
+            if not is_a_union and place is not None:
+                place += layout.size
+
+    def second_pointers(self, union: dict) -> set[str]:
+        places = list(self._pointer_places(union))
+        if any(place.begin is None for place in places):
+            return {place.member for place in places}
+        first = {place.begin: place.pointer for place in reversed(places) if place.is_named}
+        return {place.member for place in places if first.get(place.begin, place.pointer) != place.pointer}
 
     def written_out(self, node: dict, name: str, part: str) -> str:
         is_an_array, pointer, record, number, elements = self.meaning(node)
@@ -198,17 +221,10 @@ class DeclaredTypes:
         parts = " ".join(self.written_out(member, f"{part}{index}", part) for index, member in enumerate(members(record)))
         return f"{record['tagUsed']} {{ {parts} }} {name}{lengths}"
 
-    def shape(self, record: dict) -> str:
-        parts = [(meaning, self.shape(meaning.record) if meaning.record else meaning.pointer or meaning.number) for meaning in map(self.meaning, members(record))]
-        return f"{record['tagUsed']} {{ {' '.join(f'{shape}[{meaning.elements}];' for meaning, shape in parts)} }}"
-
     def pointee(self, pointer: str, node: dict) -> Held:
         return self.held({**node, "type": {"qualType": pointer.removesuffix(POINTER).strip()}}) if pointer.endswith(POINTER) else Held()
 
-    def pointers_behind(self, pointer: str, node: dict) -> frozenset[str]:
-        found, pending = set(), [pointer]
-        while pending:
-            inside = self.pointee(pending.pop(), node).pointers - found
-            found |= inside
-            pending.extend(inside)
-        return frozenset(found)
+    def may_hold(self, node: dict, records: Collection[str]) -> bool:
+        is_an_array, pointer, record, *_ = self.meaning(node)
+        inside = record is not None and (record["id"] in records or any(self.may_hold(member, records) for member in members(record)))
+        return inside or (is_an_array and pointer == UNKNOWN_POINTER)

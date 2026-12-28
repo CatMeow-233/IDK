@@ -42,6 +42,7 @@ THROUGH_NO_OBJECT_RE = re.compile(
 RENAMING_RE = re.compile(r"[!@#]\d+|\$object\b")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
 READ_THROUGH_RE = re.compile(r"byte_extract_\w+\(.*, pointer_offset\((\w+::[^()]*)\), .*")
+READ_FROM_BYTES_RE = re.compile(r"byte_extract_\w+\(([^(),]+), \d+, [^(),]*\*\)")
 READ_AS_A_BYTE_RE = re.compile(r"cast\((.*), unsignedbv\[8\]\*\)")
 MAX_POINTER_CHARS = 80
 HEAP_SCOPE, NO_OBJECT_SCOPE = "symex_dynamic", "symex"
@@ -90,6 +91,7 @@ def _shown(pointer: str, units: Iterable[Unit]) -> str:
         return THROUGH_NO_OBJECT
     name = SCOPE_RE.sub("", RENAMING_RE.sub("", READ_AS_A_BYTE_RE.sub(r"\1", pointer)))
     name = without_inserted_names(name.replace("..", ".").replace("[[", "[").replace("]]", "]"))
+    name = READ_FROM_BYTES_RE.sub(r"a pointer in \1", name)
     shown = COMPUTED if name.startswith(HIDDEN_EXPRESSION) else name[:MAX_POINTER_CHARS]
     if scope == HEAP_SCOPE:
         return f"a pointer in a block of the heap ({shown})"

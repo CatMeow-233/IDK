@@ -268,6 +268,8 @@ def test_a_description_shows_no_name_that_only_the_checked_text_holds():
         "dereference failure: pointer NULL in *m.lean_c_union_start_text.next": "dereference failure: pointer NULL in *m.text.next",
         "array upper bound in byte_extract_little_endian(byte_extract_little_endian(u.m[(signed long int)(i % 4)], 0l, union), 0l, char [208l])[1l]":
             "array upper bound in byte_extract_little_endian(u.m[(signed long int)(i % 4)], 0l, char [208l])[1l]",
+        "pointer NULL in byte_extract_little_endian(byte_extract_little_endian(value->as, 0l, const union), 0l, const char *)":
+            "pointer NULL in byte_extract_little_endian(value->as, 0l, const char *)",
     }
     assert [result["description"] for result in interpret_output(json.dumps([{"result": [{"description": text} for text in found]}])).results] == [*found.values()]
     steps = [{"stepType": "failure", "property": "f.1", "reason": text} for text in found]
