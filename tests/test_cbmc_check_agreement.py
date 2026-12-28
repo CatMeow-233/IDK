@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 from check_agreement_support import (
-    BOUNDS, CONVERSION, FLOATS, INFINITE, NOT_A_NUMBER, RANGES, SHIFT, SIGNED, WRAP, ZERO, Difference, Shape, differences, limits_of, number,
+    BOUNDS, CONVERSION, FLOATS, INFINITE, NOT_A_NUMBER, RANGES, SHIFT, WRAP, ZERO, Difference, Shape, differences, limits_of, number,
 )
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
