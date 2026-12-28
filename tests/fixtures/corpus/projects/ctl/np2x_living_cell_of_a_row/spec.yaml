@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: np2x-living-cell-of-a-row
+version: 1
+title: a living cell
+requirement: |
+  Say whether a cell is alive.
+language: {name: c, standard: c17}
+target:
+  function: is_alive
+  signature: "int is_alive(const struct cell *row, size_t at)"
+  returns: {type: "int", description: "1 for a living cell"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]
