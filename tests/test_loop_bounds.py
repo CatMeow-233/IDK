@@ -297,6 +297,23 @@ def test_the_search_starts_after_the_first_look_and_ends_the_run_only_with_small
     assert stopped_at is None and not look.told.rounds
 
 
+@pytest.mark.parametrize(
+    ("needs", "other_rounds", "has_unrolled", "goes_on"),
+    [
+        ({"f.0": 3, "g.0": UNWIND, "h.0": UNWIND}, 0, True, True),
+        ({"f.0": 3, "g.0": UNWIND, "h.0": UNWIND}, 1, True, False),
+        ({"f.0": 3, "g.0": UNWIND, "h.0": UNWIND}, 0, False, False),
+        ({"f.0": 3, "g.0": 3, "h.0": UNWIND, "i.0": UNWIND}, 0, True, False),
+    ],
+    ids=["one of three loops", "a quarter of the rounds saved", "still unrolling", "two of four loops"],
+)
+def test_bounds_that_would_save_little_do_not_end_the_run_and_are_kept(needs, other_rounds, has_unrolled, goes_on):
+    texts = [*(message(loop, cut=True) for loop in needs), *[message("k.0", cut=False)] * other_rounds, *[ENDED] * has_unrolled]
+    look, stopped_at = looked_at(Program(needs), [step / 4 for step in range(200)], output_of(*texts))
+    assert look.told.end is SearchEnd.FOUND and look.told.smaller == {loop: 3 for loop, rounds in needs.items() if rounds == 3}
+    assert (stopped_at is None) == goes_on == (not look.ends_the_run)
+
+
 def test_the_search_never_uses_more_than_its_share_of_the_run():
     program = Program({"f.0": 38, "g.0": 39, "h.0": 40}, cost_s=1.0)
     for run_s in (3, 10, 40):

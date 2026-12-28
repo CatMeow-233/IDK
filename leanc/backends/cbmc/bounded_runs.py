@@ -14,7 +14,9 @@ from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, SymbolTable
 from leanc.backends.counterexample.properties import is_unwinding_property
 from leanc.foundation.models import Diagnostic
 
-__all__ = ["LOOP_BOUNDS_RULE", "TriedRun", "run_at_the_needed_bounds", "shown_bounds", "told_about_the_loops"]
+__all__ = [
+    "LOOP_BOUNDS_RULE", "TriedRun", "begin_another_text", "run_at_the_needed_bounds", "shown_bounds", "told_about_the_loops", "use_the_found_bounds",
+]
 
 TriedRun = tuple[CbmcRun, ToolProblem | None]
 
@@ -22,8 +24,8 @@ LOOP_BOUNDS_RULE = "loop-bounds"
 SHARE_OF_THE_TIME_LIMIT = 0.1
 MAX_LISTED_LOOPS = 5
 SMALLER_BOUNDS_USED = (
-    "CBMC ({mode} run) took long, so Lean C looked for smaller loop bounds and found {bounds}; the runs from here on use them, and CBMC checks in "
-    "the runs that decide that no loop needs more"
+    "CBMC took long, so Lean C looked for smaller loop bounds and found {bounds}; the runs from here on (the {mode} run first) use them, and CBMC "
+    "checks in the runs that decide that no loop needs more"
 )
 A_LOOP_NEEDS_MORE = (
     "CBMC ({mode} run) found an input for which {loops} needs more than the approved bound, so this run cannot end with a success; the next runs "
@@ -92,6 +94,20 @@ def _note_the_bounds(gate: CbmcGate, mode: Mode, why: str) -> None:
     gate.note(why.format(mode=mode, bounds=listed_bounds(gate.smaller_bounds), loops=" or ".join(gate.search.needs_more)))
 
 
+def use_the_found_bounds(gate: CbmcGate, mode: Mode) -> None:
+    found = APPROVED_BOUNDS if gate.search is None else gate.search.smaller
+    are_new = bool(found) and found != gate.smaller_bounds
+    gate.use_bounds(found)
+    if are_new:
+        _note_the_bounds(gate, mode, A_LOOP_NEEDS_MORE if gate.search.needs_more else SMALLER_BOUNDS_USED)
+
+
+def begin_another_text(gate: CbmcGate, mode: Mode) -> None:
+    if gate.search is not None:
+        gate.use_search(gate.search.for_another_text())
+    use_the_found_bounds(gate, mode)
+
+
 def _run_with_few_rounds(gate: CbmcGate, run_once: Callable[[], TriedRun]) -> TriedRun:
     present = gate.smaller_bounds
     gate.use_bounds(gate.search.with_few_rounds)
@@ -119,8 +135,7 @@ def run_at_the_needed_bounds(gate: CbmcGate, mode: Mode, run_once: Callable[[], 
             return few
     if gate.search is None or not gate.search.smaller:
         return run, problem
-    gate.use_bounds(gate.search.smaller)
-    _note_the_bounds(gate, mode, A_LOOP_NEEDS_MORE if gate.search.needs_more else SMALLER_BOUNDS_USED)
+    use_the_found_bounds(gate, mode)
     run, problem = run_once()
     if _shows_its_bounds(run, problem):
         return run, problem

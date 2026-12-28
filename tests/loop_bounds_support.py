@@ -12,6 +12,7 @@ from leanc.backends.cbmc.execution import CbmcRun
 from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, SEARCH_NOTE, CbmcGate
 from leanc.backends.cbmc.loop_bounds import BoundsSearch, MetLoop, MetLoops, SearchBeside
 from leanc.backends.cbmc.symbol_table import without_link_suffix
+from leanc.foundation.cpu_meter import CpuMeter
 from leanc.foundation.models import StageResult
 from leanc.foundation.run_ahead import Command
 from leanc.foundation.runner import Limits, ProcResult, minimal_env
@@ -26,6 +27,16 @@ def search_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(loop_bounds, "FIRST_LOOK_S", 0.0)
     monkeypatch.setattr(loop_bounds, "GROWTH_BETWEEN_TWO_LOOKS", 0)
     monkeypatch.setattr(loop_bounds, "FREE_SEARCH_S", LONG_ENOUGH_S)
+
+
+def search_once_every_loop_is_unrolled(monkeypatch: pytest.MonkeyPatch) -> None:
+    look = loop_bounds._Look.__call__
+
+    def looks_later(rule: loop_bounds._Look, output: bytearray, cpu: CpuMeter) -> bool:
+        return loop_bounds.SYMEX_ENDED.encode() in output and look(rule, output, cpu)
+
+    search_at_once(monkeypatch)
+    monkeypatch.setattr(loop_bounds._Look, "__call__", looks_later)
 
 
 def never_search_beside_a_run(monkeypatch: pytest.MonkeyPatch) -> None:

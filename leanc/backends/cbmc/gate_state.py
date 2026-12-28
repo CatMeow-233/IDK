@@ -296,11 +296,6 @@ class CbmcGate:
         if smaller != self.smaller_bounds:
             self.inputs = replace(self.inputs, smaller_bounds=dict(smaller), zeros_are_known=None)
 
-    def begin_another_text(self) -> None:
-        if self.search is not None:
-            self.use_search(self.search.for_another_text())
-            self.use_bounds(self.search.smaller)
-
     @property
     def stops_at_a_refused_call(self) -> bool:
         return any(call["function"] in TEXT_WRITERS for call in self.details["library_models"]["refused"])

@@ -42,6 +42,7 @@ FIRST_BOUND = 2
 ONE_BY_ONE_UP_TO, TWO_BY_TWO_UP_TO = 4, 8
 USUAL_ROUNDS, USUAL_DEPTH = 8, 3
 SHARE_OF_THE_MEMORY = 4
+NEARLY_ALL_ROUNDS = 0.8
 UNWINDING_RE = re.compile(
     r"(?P<cut>Not u|U)nwinding (?:loop|recursion) (?P<loop>\S+) iteration (?P<iteration>\d+)(?: file (?P<file>.+) line (?P<line>\d+) function )?"
 )
@@ -100,6 +101,10 @@ def met_loops(texts: Iterable[str]) -> MetLoops:
             loops[found["loop"]] = max(met, loops.get(found["loop"], met), key=lambda loop: loop.iteration)
     others = {loop: met for loop, met in unwound.items() if loop not in cut}
     return MetLoops(cut, end_by_themselves=frozenset(others)) if has_ended else MetLoops(cut, others)
+
+
+def _rounds_in(texts: Iterable[str]) -> int:
+    return sum(UNWINDING_RE.match(text) is not None for text in texts)
 
 
 def _message_texts(output: CbmcOutput) -> Iterable[str]:
@@ -189,6 +194,8 @@ class BoundsSearch:
     end_by_themselves: frozenset[str] = frozenset()
     keeps_others_small: bool = False
     recursions: frozenset[str] = frozenset()
+    cut_loops: int = 0
+    unrolled_rounds: int = 0
 
     def approved(self, loop: str) -> int:
         return approved_bounds(self.verification).get(loop, self.verification.unwind)
@@ -208,6 +215,11 @@ class BoundsSearch:
     def with_few_rounds(self) -> dict[str, int]:
         few = {loop: TWO_BY_TWO_UP_TO for loop in self.needs_more if TWO_BY_TWO_UP_TO < self.approved(loop)}
         return {**self.smaller, **few} if few else {}
+
+    def saves_little(self, texts_of_the_run: Collection[str]) -> bool:
+        lowers_few = self.end is SearchEnd.FOUND and 2 * len(self.tried) < self.cut_loops
+        has_unrolled = any(text.startswith(SYMEX_ENDED) for text in texts_of_the_run)
+        return lowers_few and has_unrolled and self.unrolled_rounds > NEARLY_ALL_ROUNDS * _rounds_in(texts_of_the_run)
 
     @property
     def is_answering(self) -> bool:
@@ -254,6 +266,7 @@ class BoundsSearch:
 
     def _read(self, output: CbmcOutput) -> None:
         still_open, cut = open_loops(output), _cut_loops(output)
+        self.cut_loops, self.unrolled_rounds = len(cut), _rounds_in(_message_texts(output))
         self.recursions |= {loop for loop in cut if not is_a_loop(loop)}
         new = cut.keys() - self.tried.keys()
         ran_longer = new & self.end_by_themselves if self.keeps_others_small else new
@@ -287,6 +300,10 @@ class BoundsSearch:
         return loop in self.tried and self.tried[loop] >= self.approved(loop)
 
 
+def _unwinding_texts(output: bytearray) -> list[str]:
+    return [text.decode("utf-8", "replace") for text in UNWINDING_MESSAGE_RE.findall(output)]
+
+
 @dataclass
 class _Look:
     run: Callable[[Command, CpuMeter], ProcResult]
@@ -299,12 +316,12 @@ class _Look:
         search = self.told
         if search.end is not None or cpu.sampled_s < self.next_look_s:
             return False
-        if not search.tried and not search.start(met_loops(text.decode("utf-8", "replace") for text in UNWINDING_MESSAGE_RE.findall(output))):
+        if not search.tried and not search.start(met_loops(_unwinding_texts(output))):
             self.next_look_s = GROWTH_BETWEEN_TWO_LOOKS * cpu.sampled_s
             return False
         while search.end is None and search.next_round_s <= (left_s := FREE_SEARCH_S + SHARE_OF_THE_RUN * cpu.sampled_s - self.used_s):
             self.used_s += search.one_round(lambda command: self.run(command, cpu), left_s)
-        self.ends_the_run = bool(search.smaller)
+        self.ends_the_run = bool(search.smaller) and not search.saves_little(_unwinding_texts(output))
         return self.ends_the_run
 
 

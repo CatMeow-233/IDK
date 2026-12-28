@@ -7,7 +7,16 @@ from pathlib import Path
 import pytest
 from inductive_build_support import tally_context, tally_spec_data
 from inductive_replay_support import cbmc_checked
-from loop_bounds_support import LIMITS, never_search_beside_a_run, rounds_of_the_search, search_at_once, search_of, stop_at, used_bounds
+from loop_bounds_support import (
+    LIMITS,
+    never_search_beside_a_run,
+    rounds_of_the_search,
+    search_at_once,
+    search_of,
+    search_once_every_loop_is_unrolled,
+    stop_at,
+    used_bounds,
+)
 from native_replay_support import HEADER, replay_project, replayed
 from verdict_runs_support import bounds_of
 
@@ -286,6 +295,27 @@ def test_the_smaller_bounds_do_not_depend_on_the_number_of_jobs(tmp_path, monkey
     assert records[0] == records[1] and records[0][2]["verify"] == {"twice.0": 4}
     ahead = [bounds_of(argv) for argv in started if SHOW_POINTS_TO_SETS in argv]
     assert ahead == [f"--unwind {WIDE}", f"--unwind {WIDE} --unwindset twice.0:4"] * 2
+
+
+AT_ITS_BOUND = "    for (int i = 0; i < value; i++)\n        sum += i & 0;\n"
+SAVES_LITTLE = LOOP.replace("    return sum;", f"{2 * AT_ITS_BOUND}{AT_ITS_BOUND.replace('i < value', 'i < value / 3')}    return sum;")
+
+
+@pytest.mark.parametrize("limit", [None, "the time"])
+@pytest.mark.parametrize("jobs", [1, 4])
+def test_bounds_that_would_save_little_are_used_only_after_a_limit(tmp_path, monkeypatch, limit, jobs):
+    search_once_every_loop_is_unrolled(monkeypatch)
+    if limit is not None:
+        stop_at(monkeypatch, limit, lambda run: run.mode == "verify" and not run.smaller)
+    ctx = project(tmp_path, f'#include "p.h"\n{SAVES_LITTLE}', unwind=4)
+    ctx.pool = RunAhead(jobs, 1 << 20)
+    result = run_cbmc(ctx)
+    ctx.pool.close()
+    found = {"twice.3": 2}
+    assert result.outcome is Outcome.PASS and (search_of(result)["end"], search_of(result)["tried"]) == (SearchEnd.FOUND.value, found), result.summary
+    assert used_bounds(result) == dict.fromkeys(("verify", "vacuity", "paths"), {} if limit is None else found)
+    assert sum(SHOW_POINTS_TO_SETS in item.argv for item in result.invocations) == (1 if limit is None else 2)
+    assert any("looked for smaller loop bounds and found twice.3: 2" in note for note in result.details["notes"]) == (limit is not None)
 
 
 @pytest.mark.parametrize(("limit", "jobs"), [*((limit, 1) for limit in LIMITS), ("the time", 4)])

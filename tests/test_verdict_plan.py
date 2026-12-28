@@ -11,7 +11,7 @@ from record_layout_support import layout_project, tally_source
 
 from leanc.backends.cbmc import bounded_runs, verdict_runs
 from leanc.backends.cbmc.block_size_search import COSTLY_ARRAYS_S, FIRST_TRY_S, LISTED_TRY_S, MOST_BLOCKS_AT_ONCE, QUICK_SEARCH_S, SEARCH_S
-from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE, SHARE_OF_THE_TIME_LIMIT
+from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE, SHARE_OF_THE_TIME_LIMIT, begin_another_text
 from leanc.backends.cbmc.execution import CbmcRun, tool_problem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, LibraryModels
@@ -43,6 +43,7 @@ class Program:
     gate: CbmcGate
     needs_s: dict[tuple[str, str], float]
     found_beside_s: float = NEVER
+    is_worth_a_restart: bool = True
     is_found_after_a_limit: bool = False
     sizes: FoundSizes | None = field(default_factory=lambda: FoundSizes({"malloc": (1, 2)}, 1))
     arrays_s: float = COSTLY_ARRAYS_S
@@ -77,15 +78,16 @@ class Program:
         is_found = searches and self.found_beside_s < min(limits.timeout_s, 1.0 if needs_s == MEMORY else needs_s)
         if is_found or (searches and self.rounds):
             self._searches(is_found=is_found)
-        if is_found:
+        is_stopped = is_found and self.is_worth_a_restart
+        if is_stopped:
             used_s = self.found_beside_s
         elif needs_s == MEMORY:
             used_s, errors = 1.0, [{"messageText": OUT_OF_MEMORY, "messageType": "ERROR"}]
         else:
             used_s = min(needs_s, limits.timeout_s)
             results = self._results(blocks) if needs_s <= limits.timeout_s else None
-        is_over_time = not is_found and needs_s > limits.timeout_s
-        proc = ProcResult([], "/", 0, None, is_over_time, False, used_s, "", "", cpu_s=used_s, stopped=is_found)
+        is_over_time = not is_stopped and needs_s > limits.timeout_s
+        proc = ProcResult([], "/", 0, None, is_over_time, False, used_s, "", "", cpu_s=used_s, stopped=is_stopped)
         gate.used_s += used_s + (FREE_SEARCH_S + SHARE_OF_THE_RUN * used_s if searches else 0)
         output = CbmcOutput([{"messageText": text} for text in texts], results=results, errors=errors)
         run = CbmcRun(mode, [blocks], proc, Path(), "", output, ToolInvocation(tool="cbmc", argv=[], cwd="/"), dict(gate.smaller_bounds))
@@ -135,6 +137,7 @@ def _needs(*seconds: float) -> dict[tuple[str, str], float]:
 
 AN_ANSWER = [ended("")]
 SHORT, LISTED_TRY, FULL = FIRST_TRY_S, LISTED_TRY_S, TIME_LIMIT_S
+LITTLE = {"is_worth_a_restart": False}
 PLANS = {
     "ends in the short try": (_needs(3, 1, 1, 1), {}, [(ANY_SIZE, APPROVED, SHORT)]),
     "bounds beside the short try": (_needs(NEVER, 2, 3, 1), {"found_beside_s": 3}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, SHORT)]),
@@ -166,6 +169,17 @@ PLANS = {
     ),
     "a quick question without an answer": (
         _needs(NEVER, 1, 3, 1), {"rounds": AN_ANSWER, "quick_question_is_enough": False}, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, LISTED_TRY)],
+    ),
+    "bounds that save little beside a run that ends": (_needs(4, 1, 1, 1), {"found_beside_s": 3} | LITTLE, [(ANY_SIZE, APPROVED, SHORT)]),
+    "bounds that save little beside the short try and cheap arrays": (
+        _needs(NEVER, 9, 1, 1), {"found_beside_s": 3, "arrays_s": 0.0} | LITTLE, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, SMALLER, FULL)],
+    ),
+    "bounds that save little beside the short try and dear arrays": (
+        _needs(NEVER, 9, 1, 1), {"found_beside_s": 3} | LITTLE, [(ANY_SIZE, APPROVED, SHORT), (LISTED, SMALLER, LISTED_TRY)],
+    ),
+    "bounds that save little beside a run that reaches the full limit": (
+        _needs(NEVER, 9, 1, 1), {"found_beside_s": 9, "arrays_s": 0.0} | LITTLE,
+        [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL), (ANY_SIZE, SMALLER, FULL)],
     ),
     "no list of sizes": (_needs(60, 1, 1, 1), {"sizes": None}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL)]),
     "many blocks": (
@@ -200,6 +214,7 @@ DEAR = (3.0, 30.0, TIME_LIMIT_S - 1, NEVER, MEMORY)
 COSTS = [(approved, smaller) for place, approved in enumerate(DEAR) for smaller in DEAR[: place + 1]]
 HOW_BOUNDS_ARE_FOUND = (
     {}, {"found_beside_s": 3.0}, {"found_beside_s": 20.0}, {"is_found_after_a_limit": True}, {"is_found_after_a_limit": True, "rounds": AN_ANSWER},
+    {"found_beside_s": 3.0} | LITTLE, {"found_beside_s": 20.0} | LITTLE,
 )
 
 
@@ -271,10 +286,10 @@ def test_what_a_loop_needs_in_one_text_is_not_said_of_the_next_one(program):
     assert simulated.gate.details["loop_bounds"]["search"]["end"] == SearchEnd.FOUND.value
 
 
-def test_what_a_loop_needs_in_a_run_that_does_not_count_is_not_said_of_the_next_one(program):
+def test_what_a_loop_needs_in_a_run_that_does_not_count_is_not_said_of_the_next_one(program, monkeypatch):
     simulated = program(_needs(NEVER, NEVER, 9, 9), needs_more_than_approved=True, found_beside_s=5.5, first_complete_list=NEVER)
-    ended_at, begin = [], simulated.gate.begin_another_text
-    simulated.gate.begin_another_text = lambda: (ended_at.append(simulated.gate.search and simulated.gate.search.end), begin())
+    ended_at = []
+    monkeypatch.setattr(verdict_runs, "begin_another_text", lambda gate, mode: (ended_at.append(gate.search and gate.search.end), begin_another_text(gate, mode)))
     _, problem = run_for_the_verdict(simulated.gate, "verify")
     assert problem is not None and LISTED in {blocks for blocks, *_ in simulated.ran} and ended_at == [None, SearchEnd.NOT_ENOUGH]
 
