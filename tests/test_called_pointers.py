@@ -15,7 +15,7 @@ TYPES = (
     "struct ops { handler open, close; }; struct pair { int a, b; }; typedef struct pair (*maker)(int);\n"
     "static int one(int x) { return (x & 7) + 1; } static int two(int x) { return (x & 3) + 20; } static void set(int v, int *to) { *to = v + 5; }\n"
     "static struct pair made(int x) { struct pair p = {x, x + 1}; return p; } static const int count[4] = {0, 1, 0, 0};\n"
-    "static const int *read_at(int k) { return k == 3 ? 0 : &count[k & 3]; }\n"
+    "static const int *read_at(int k) { return k == 3 ? 0 : &count[k & 3]; } enum { SECOND = 1, NONE }; static const handler known[3] = {one, two};\n"
 )
 RIGHT, WRONG = 1, 3
 ONE_FUNCTION = {
@@ -54,9 +54,18 @@ ONE_FUNCTION = {
     "static int F(int k) { return F_t[k == 3]->open(k); }",
     "volatile_too": "static const volatile handler F_t[2] = {one, 0}; static int F(int k) { return F_t[k == 3](k); }",
     "table_type": "static handlers F_t = {[1] = one}; static int F(int k) { return F_t[k & 3](k); }",
+    "one_by_member": "static const struct ops F_t[2] = {{one, two}, {two, 0}}; static int F(int k) { int at = k == 3; return F_t[at].close(k); }",
+    "one_behind_a_gap": "static const struct { int a : 3, : 0; handler first, second; } F_t[2] = {{1, one, two}, {2, 0, one}}; "
+    "static int F(int k) { int at = k == 3; return F_t[at].first(k); }",
+    "type_of_a_table": "static const handler F_l[2] = {one}; static __typeof__(F_l) F_t = {one, 0}; static int F(int k) { return F_t[k == 3](k); }",
     "literal": "static int F(int k) { return ((const handler[]){one, 0})[k == 3](k); }",
 }
 REPORTED_AS_WRITTEN = {
+    "two_by_member": "static const struct ops F_t[3] = {{one, one}, {one, two}}; static int F(int k) { int at = k - 1; return F_t[at].close(k); }",
+    "two_behind_a_star": "static const handler F_t[3] = {one, &two}; static int F(int k) { return (**F_t[k - 1])(k); }",
+    "two_in_a_local_table": "static int F(int k) { const handler t[3] = {one, two}; int at = k - 1; return t[at](k); }",
+    "two_in_rows": "static const handler F_t[3][2] = {{one, two}, {two, one}}; static int F(int k) { int at = k - 1; return F_t[at][1](k); }",
+    "two_chosen_by_a_call": "static const handler F_t[3] = {one, two}; static int F_at(int k) { return k - 1; } static int F(int k) { return F_t[F_at(k)](k); }",
     "type_of_a_value": "static const handler F_h = one; static __typeof__(F_h) F_t[2] = {one, 0}; static int F(int k) { return F_t[k == 3](k); }",
     "two_functions": "static const handler F_t[4] = {[1] = one, [2] = two}; static int F(int k) { return F_t[k & 3](k); }",
     "not_constant": "static handler F_t[2] = {one, 0}; static int F(int k) { return F_t[k == 3](k); }",
@@ -69,7 +78,21 @@ OBJECT_THAT_CHANGES = (
     "static struct ops F_m = {two}; static const struct ops F_c = {one}; static const struct ops *const F_l[2] = {&F_c, &F_m};\n"
     "static int F(int k) { return F_l[k == 3]->open(k); }"
 )
+LEFT_AS_WRITTEN = ("two_functions", "two_by_member", "two_behind_a_star", "two_in_a_local_table", "two_in_rows", "two_chosen_by_a_call", "not_constant", "parameter")
+OUTSIDE = 5
+CONSTANT_INDEXES = {
+    "variable": f"static const int F_at = {OUTSIDE}; static int F(int k) {{ return k == 3 ? known[F_at](k) : 1; }}",
+    "remainder": f"static int F(int k) {{ return k == 3 ? known[k % 1 + {OUTSIDE}](k) : 1; }}",
+    "mask": f"static int F(int k) {{ return k == 3 ? known[(k & 0) + {OUTSIDE}](k) : 1; }}",
+    "number": f"static int F(int k) {{ return k == 3 ? known[{OUTSIDE}](k) : 1; }}",
+    "masked_enumerator": f"enum {{ F_far = {OUTSIDE} }}; static int F(int k) {{ return k == 3 ? known[F_far & 7](k) : 1; }}",
+    "far_in_front": "static const handler F_t[2] = {one, two}; static int F(int k) { return k == 3 ? F_t[-2](k) : 1; }",
+    "in_front": "static int F(int k) { return k == 3 ? known[-1](k) : 1; }",
+    "missing": "static int F(int k) { return k == 3 ? known[NONE](k) : 1; }",
+}
 UNTOUCHED = [
+    "static const struct ops own = {one, two}, more[2] = {{one}, {two, two}}; static const handler first = one;\n"
+    "static int f(int k) { return own.open(k) + own.close(k) + more[1].close(k) + more[0].open(k) + first(k) + known[SECOND](k) + (*known[0])(k); }\n",
     "static int (*compare)(const void *, const void *); static const char *(*shown)(int), *(*all_shown[2])(int); static const handler *next;\n"
     "static int f(int k) { const struct ops *o = k ? &(const struct ops){one} : 0; return compare(&k, o) + *shown(k) + *all_shown[k](k) + (*next)(k) + o->open(k); }\n",
     "static int f(handler h, const struct ops *o) { return one(1) + (*two)(2) + (&one)(3) + h(4) + (*h)(5) + o->open(6); }\n",
@@ -94,6 +117,33 @@ def test_the_checks_of_the_expression_that_names_the_function_are_made(tmp_path,
         assert as_written == (set() if is_missed else places)
     assert {function.removesuffix("_of").removesuffix("_at") for function, _ in failed_checks(tmp_path, converted(tmp_path, wrong, pointers))} == places
     assert failed_checks(tmp_path, converted(tmp_path, right, pointers)) == {("main", f"{name} is reached") for name in shapes}
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("name", LEFT_AS_WRITTEN)
+def test_a_call_that_keeps_its_checks_is_left_as_it_is(tmp_path, name):
+    assert CALLED_POINTER not in converted(tmp_path, TYPES + named({name: REPORTED_AS_WRITTEN[name]}))
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_an_argument_of_the_call_that_gives_a_table_is_no_entry_of_it(tmp_path):
+    code = "static struct ops picked(handler open) { struct ops o = {open}; return o; }\nstatic int f(int k) { const struct ops o = picked(one); return o.open(k); }\n"
+    assert CALLED_POINTER in converted(tmp_path, TYPES + code)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_an_index_that_cbmc_computes_is_checked(tmp_path):
+    built = results_of_the_build(tmp_path, TYPES, CONSTANT_INDEXES, (RIGHT, WRONG))
+    assert all(right == "1" and "error" in wrong + "error" * ("DEADLYSIGNAL" in wrong) for right, wrong in built.values()), built
+    text = TYPES + named(CONSTANT_INDEXES) + one_of(f"f_{name}({WRONG});" for name in CONSTANT_INDEXES)
+    assert {function for function, _ in failed_checks(tmp_path, converted(tmp_path, text))} == {f"f_{name}" for name in CONSTANT_INDEXES}
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_a_call_in_a_function_of_several_files_is_changed_whatever_this_file_shows_of_the_table(tmp_path):
+    shared = "extern const handler shown[2]; inline int chosen(int k) { return shown[k](k); }\n"
+    beside = converted(tmp_path / "beside", f"{TYPES}{shared}const handler shown[2] = {{one, two}};\n")
+    assert CALLED_POINTER in beside.split("\n")[TYPES.count("\n") + 1]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")

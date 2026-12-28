@@ -384,7 +384,7 @@ class _Unit:
             *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *declared, *assembly_checks(root, view),
             *long_arrays_apart(root, view), *parameter_copies(root, view), *recursion.statements,
         )
-        held = (*called_pointers(root), *recursion.values)
+        held = (*called_pointers(code), *recursion.values)
         reserved = INSERTED_NAME_RE.search(view)
         if reserved is not None and any((held, mandatory, optional, *truth_values, enum_reads, statements, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
