@@ -9,6 +9,7 @@ from front_end_words_support import run_in
 
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
+from leanc.rules.array_indexes import UNKNOWN_ELEMENTS
 from leanc.rules.clang_tree import CODE_IN_A_TYPE, RefusedCode, integer_types, nodes, parsed_tree, spelled_type, with_shown_code
 from leanc.rules.inserted_checks import CUT_POINTER, NO_TRUTH_VALUE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
 from leanc.rules.member_arrays import ElementKinds
@@ -92,6 +93,14 @@ def test_a_message_shows_the_operand_again(tmp_path):
     assert str(RefusedCode(f"the type typeof ({CODE_IN_A_TYPE}{b'*far->to'.hex()})[2]")) == "the type typeof (*far->to)[2]"
     problem = checked_text(tmp_path, f"{DECLARATIONS}int f(char *p) {{ return !(__typeof__(*far->to) *)p; }}\n", ()).text
     assert isinstance(problem, ToolProblem) and "typeof (*far->to) *" in problem.summary
+
+
+@pytest.mark.parametrize("other", ["char *", "int *"])
+def test_a_text_behind_a_typeof_is_refused_whatever_the_declarations_tell(tmp_path, other):
+    use = "int puts(const char *); int f(struct s *s, int k) { return puts(&s->shown[k]); }"
+    text = f"{DECLARATIONS}struct s {{ __typeof__(*text) shown[2]; }}; {use} int g({other}text) {{ return text != 0; }}\n"
+    problem = checked_text(tmp_path, text, ()).text
+    assert isinstance(problem, ToolProblem) and UNKNOWN_ELEMENTS.format(code="&s->shown[k]") in problem.summary
 
 
 ELEMENTS = {

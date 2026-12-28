@@ -295,7 +295,7 @@ class TextArrays:
 
     def type_of_a_text(self, pointer: dict) -> str:
         pointed_to = self.pointed_to(pointer)
-        if len(self.elements.typedefs.get(_element(pointed_to), ())) > 1:
+        if len(self.elements.typedefs.get(_element(pointed_to), ())) > 1 and not _is_written_with_typeof(pointer):
             raise self.arrays.code.refusal(TWO_TYPES_OF_ONE_NAME, pointer)
         return pointed_to
 
